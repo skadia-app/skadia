@@ -1,5 +1,6 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type {
@@ -11,6 +12,7 @@ import type {
   WorkshopTotals,
   WorkshopView,
 } from '@/api/workshop'
+import { ModalShell } from '@/components/ui/ModalShell'
 import { i18n } from '@/i18n/i18n'
 import { PartDetail, type PartDetailProps } from './PartDetail'
 import { PartMaintenance } from './PartMaintenance'
@@ -183,6 +185,46 @@ it('names the position with the layout of the equipment holding the part when th
   expect(status()).toBe('Mounted · First bicycle · Pedals')
 })
 
+it('offers a position to a mounted part that can still take one', async () => {
+  const loose: WorkshopRow = {
+    ...tire,
+    typeKey: 'bike.wheel',
+    today: { ...location('first-bike', mountedSecond, ''), position: undefined, slot: undefined, needsPosition: true },
+  }
+  respond(loose)
+  const bike: WorkshopRow = {
+    ...tire,
+    target: { kind: 'gear', id: 'first-bike' },
+    name: 'First bicycle',
+    typeKey: 'bike',
+    definition: {
+      template: { key: 'bike', slots: [{ key: 'wheel_front', componentType: 'bike.wheel' }] },
+    } as unknown as WorkshopRow['definition'],
+  }
+  hooks.workshop.mockImplementation((request: WorkshopQuery) => ({
+    data: view(request.view === 'equipment' ? { gear: bike } : { part: loose }),
+    isError: false,
+  }))
+  const onChange = vi.fn()
+  const user = userEvent.setup()
+  const { unmount } = show('', { onChange })
+  expect(status()).toBe('Mounted · First bicycle')
+  await user.click(screen.getByRole('button', { name: 'Assign position' }))
+  expect(onChange).toHaveBeenLastCalledWith('position', expect.objectContaining({ name: 'Front tire' }))
+  unmount()
+  // A part the layout has no position for stays as it is.
+  hooks.workshop.mockImplementation((request: WorkshopQuery) => ({
+    data: view(
+      request.view === 'equipment'
+        ? { gear: bike }
+        : { part: { ...loose, today: { ...loose.today, needsPosition: undefined } } },
+    ),
+    isError: false,
+  }))
+  show('', { onChange })
+  expect(screen.queryByRole('button', { name: 'Assign position' })).toBeNull()
+})
+
 it('closes the detail from the keyboard and offers a retry while it is unavailable', async () => {
   const onClose = vi.fn()
   const refetch = vi.fn()
@@ -201,6 +243,39 @@ it('announces loading instead of an empty detail', () => {
   hooks.workshop.mockReturnValue({ data: undefined, isError: false })
   show()
   expect(screen.getByRole('status').textContent).toMatch(/loading parts/i)
+})
+
+it('keeps the swap button in place so focus returns to it when the swap dialog is closed', async () => {
+  respond()
+  function Page() {
+    const [open, setOpen] = useState(false)
+    return (
+      <>
+        <Harness props={{ onChange: intent => intent === 'swap' && setOpen(true) }} />
+        {open && (
+          <ModalShell onClose={() => setOpen(false)} ariaLabel="Swap">
+            <button type="button" onClick={() => setOpen(false)}>
+              Cancel
+            </button>
+          </ModalShell>
+        )}
+      </>
+    )
+  }
+  const user = userEvent.setup()
+  render(
+    <MemoryRouter>
+      <Page />
+    </MemoryRouter>,
+  )
+  const swap = screen.getByRole('button', { name: /^swap$/i })
+  swap.focus()
+  await user.keyboard('{Enter}')
+  const dialog = screen.getByRole('dialog')
+  expect(dialog.contains(document.activeElement)).toBe(true)
+  await user.keyboard('{Escape}')
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(document.activeElement).toBe(swap)
 })
 
 it('shows initial and refilled volume of a part with a fill', async () => {
@@ -362,6 +437,60 @@ it('records and edits each interval and measurement from links below its bar', a
   expect(screen.queryByRole('button', { name: 'Edit Rotation' })).toBeNull()
   await user.click(screen.getByRole('button', { name: 'Plan maintenance' }))
   expect(onChange).toHaveBeenLastCalledWith('interval', expect.objectContaining({ name: 'Front tire' }))
+})
+
+it('offers detaching from a stored assembly and bringing a retired part back to storage', async () => {
+  const user = userEvent.setup()
+  const items = async () => {
+    await user.click(screen.getByRole('button', { name: 'More actions for Front tire' }))
+    const names = within(await screen.findByRole('menu'))
+      .getAllByRole('menuitem')
+      .map(item => item.textContent)
+    await user.keyboard('{Escape}')
+    return names
+  }
+  const stored = { state: 'stored' as const, parentId: 'spare-wheel', free: false, active: false, reminders: true }
+  respond({ ...tire, today: stored, at: stored })
+  const { unmount } = show('', { onChange: vi.fn() })
+  expect(await items()).toContain('Detach from stored part')
+  unmount()
+  const retired = { state: 'retired' as const, free: true, active: false, reminders: false }
+  respond({ ...tire, today: retired, at: retired })
+  const { unmount: unmountRetired } = show('', { onChange: vi.fn() })
+  expect(screen.queryByRole('button', { name: /^swap$/i })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^log maintenance$/i })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^plan maintenance$/i })).toBeNull()
+  expect(await items()).toEqual(['Back to storage', 'Edit'])
+  unmountRetired()
+  const consumed = { state: 'consumed' as const, free: true, active: false, reminders: false }
+  respond({ ...tire, today: consumed, at: consumed })
+  show('', { onChange: vi.fn() })
+  expect(screen.queryByRole('button', { name: /^swap$/i })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^log maintenance$/i })).toBeNull()
+  expect(await items()).toEqual(['Edit'])
+})
+
+it('mounts a free part as its main action and offers no storage for it', async () => {
+  for (const state of ['stored', 'new', 'unknown'] as const) {
+    const free = { state, free: true, active: false, reminders: true }
+    respond({ ...tire, today: free, at: free })
+    const onChange = vi.fn()
+    const user = userEvent.setup()
+    const { unmount } = show('', { onChange })
+    expect(screen.queryByRole('button', { name: /^swap$/i })).toBeNull()
+    const mount = screen.getByRole('button', { name: /^mount$/i })
+    expect(mount.className).toContain('bg-accent-DEFAULT')
+    await user.click(mount)
+    expect(onChange).toHaveBeenLastCalledWith('mount', expect.objectContaining({ name: 'Front tire' }))
+    await user.click(screen.getByRole('button', { name: 'More actions for Front tire' }))
+    expect(
+      within(await screen.findByRole('menu'))
+        .getAllByRole('menuitem')
+        .map(item => item.textContent),
+    ).toEqual(['Plan maintenance', 'Retire', 'Edit'])
+    await user.keyboard('{Escape}')
+    unmount()
+  }
 })
 
 it('shows the reminders of a part that left the list it was opened from', () => {

@@ -8230,6 +8230,7 @@
         "install": "Montar: {{type}}",
         "pour": "Llenar con: {{type}}"
       },
+      "moreActions": "Más acciones para {{name}}",
       "back": "Volver a las piezas",
       "noDocuments": "No hay documentos",
       "downloadDocument": "Descargar {{name}}",

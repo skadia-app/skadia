@@ -8230,6 +8230,7 @@
         "install": "Monta: {{type}}",
         "pour": "Riempi con: {{type}}"
       },
+      "moreActions": "Altre azioni per {{name}}",
       "back": "Torna ai componenti",
       "noDocuments": "Nessun documento",
       "downloadDocument": "Scarica {{name}}",

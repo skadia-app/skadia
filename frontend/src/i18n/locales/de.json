@@ -8230,6 +8230,7 @@
         "install": "{{type}} einbauen",
         "pour": "{{type}} einfüllen"
       },
+      "moreActions": "Weitere Aktionen für {{name}}",
       "back": "Zurück zu den Teilen",
       "noDocuments": "Keine Dokumente",
       "downloadDocument": "{{name}} herunterladen",

@@ -1,6 +1,7 @@
-import { ChevronLeft, X } from 'lucide-react'
+import { ArrowLeftRight, ChevronLeft, Ellipsis, Link2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useWorkshop, type WorkshopFilters, type WorkshopQuery, type WorkshopRow } from '@/api/workshop'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { useGearSchema } from '@/lib/gearSchema'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -9,8 +10,10 @@ import { PartIcon } from './PartIcon'
 import { careActions } from './careActions'
 import type { CareEditor } from './maintenance/types'
 import { assemblyTemplate, layoutOf } from './editor/catalog'
+import { allowsIntent, offersSwap, type PartEditorIntent } from './editor/plan'
 import { useCareSummary } from './careSummary'
 import { PartMaintenance } from './PartMaintenance'
+import { usePartActionLabel } from './usePartActionLabel'
 import { formatAgeSince, formatPartAge, partAgeBasis } from './partAge'
 import { formatLocalDay, partDate } from './dates'
 import {
@@ -18,9 +21,10 @@ import {
   partStateLabel,
   partTypeLabel,
   type WorkshopPartChange,
+  type WorkshopPartIntent,
   type WorkshopPartMaintenance,
 } from './partPresentation'
-import { secondaryClass } from './controls'
+import { secondaryClass, inlineLinkClass, primaryClass } from './controls'
 import type { WorkshopSelection } from './selection'
 import { brandModelName } from './identityCodes'
 import { confirmed } from './rows'
@@ -45,6 +49,7 @@ export interface PartDetailProps {
   beside?: boolean
 }
 
+const mainAction = 'grow basis-24 whitespace-nowrap'
 export function PartDetail({
   partId,
   query,
@@ -59,6 +64,7 @@ export function PartDetail({
   beside = false,
 }: PartDetailProps) {
   const { t, i18n } = useTranslation()
+  const actionLabel = usePartActionLabel()
   const schema = useGearSchema()
   const language = supportedLanguageFrom(i18n.language)
   const partQuery: WorkshopQuery = {
@@ -118,9 +124,25 @@ export function PartDetail({
   const actions = !!onChange && !selection.historical && confirmed(row)
   const typeLabel = partTypeLabel(schema, row, language)
   const types = componentTypeMap(schema)
-  // A retired or consumed part has left service: it takes no work.
+  // A retired or consumed part has left service: it takes no work or changes of place.
   const ended = location.state === 'retired' || location.state === 'consumed'
+  const placed = !!(location.gearId || location.parentId)
   const age = row.age && formatPartAge(row.age, zone, t)
+  // A part on a stored assembly has no equipment: it can leave the assembly for storage.
+  const onStoredAssembly = !!location.parentId && !location.gearId && !ended
+  const allows = (intent: PartEditorIntent) => allowsIntent(schema, row, intent, location)
+  const menu: WorkshopPartIntent[] = [
+    ...(ended ? [] : (['interval'] as const)),
+    ...(onStoredAssembly && allows('store') ? (['detach'] as const) : []),
+    ...(['transfer', 'store', 'retire', 'reactivate', 'edit'] as const).filter(
+      intent =>
+        allows(intent) &&
+        // A free part is mounted with the primary action.
+        (intent !== 'transfer' || placed),
+    ),
+  ]
+  const swaps = offersSwap(schema, row, location)
+
   const { record, edit } = careActions(row, onChange, onCare)
 
   return (
@@ -178,7 +200,61 @@ export function PartDetail({
               .join(' · ')}
           </span>
         )}
+        {/* A part the takeover could not place gets its position where it is. */}
+        {actions && location.needsPosition && (
+          <button type="button" className={inlineLinkClass} onClick={() => onChange?.('position', row)}>
+            {t('workshop.parts.actions.position')}
+          </button>
+        )}
       </div>
+      {actions && (
+        <div className={ended ? 'flex justify-end' : 'flex items-start gap-2'}>
+          {/* The main actions keep their labels on one line; a narrow panel stacks them beside the menu. */}
+          {!ended && (
+            <div className="flex min-w-0 flex-1 flex-wrap gap-2">
+              {placed ? (
+                swaps && (
+                  <button
+                    type="button"
+                    className={`${secondaryClass} ${mainAction}`}
+                    onClick={() => onChange?.('swap', row)}
+                  >
+                    <ArrowLeftRight className="size-4" aria-hidden="true" />
+                    {actionLabel('swap', row)}
+                  </button>
+                )
+              ) : (
+                <button
+                  type="button"
+                  className={`${primaryClass} ${mainAction}`}
+                  onClick={() => onChange?.('mount', row)}
+                >
+                  <Link2 className="size-4" aria-hidden="true" />
+                  {t('workshop.parts.actions.mount')}
+                </button>
+              )}
+            </div>
+          )}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                className={secondaryClass}
+                aria-label={t('workshop.parts.moreActions', { name: row.name })}
+              >
+                <Ellipsis className="size-4" aria-hidden="true" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {menu.map(action => (
+                <DropdownMenuItem key={action} onSelect={() => onChange?.(action, row)}>
+                  {t(`workshop.parts.actions.${action}`)}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      )}
       <div className="space-y-3 pt-1">
         <PartMaintenance
           heading

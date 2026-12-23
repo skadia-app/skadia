@@ -8230,6 +8230,7 @@
         "install": "Fit {{type}}",
         "pour": "Fill with {{type}}"
       },
+      "moreActions": "More actions for {{name}}",
       "back": "Back to parts",
       "noDocuments": "No documents",
       "downloadDocument": "Download {{name}}",
