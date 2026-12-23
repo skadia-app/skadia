@@ -23,8 +23,13 @@ export interface ZoneDetail {
 
 export interface SportZones {
   sport: number
+  /** 0 for the sport as a whole */
+  sub_sport: number
+  sport_type: string
+  sub_type: string
   sport_label: string
-  zones: Record<string, ZoneDetail | null> // keys: "hr", "power", "speed"
+  /** By type: "hr", "power", "speed", and "thresholds" and "profile" for thresholds without zones. */
+  zones: Record<string, ZoneDetail | null>
 }
 
 export interface TrainingZonesResponse {

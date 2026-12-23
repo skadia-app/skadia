@@ -49,6 +49,7 @@ interface TrackMapProps {
   sportType: string
   subType?: string | null
   fitSportId?: number
+  fitSubSportId?: number
   hasGps: boolean
   /** True only when activity_tracks.track_full stores sub-second high-rate GPS vertices. */
   hasHighRateTrack?: boolean
@@ -136,6 +137,7 @@ export default function TrackMap({
   sportType,
   subType,
   fitSportId,
+  fitSubSportId,
   hasGps,
   hasHighRateTrack = false,
   zoomRange,
@@ -247,7 +249,12 @@ export default function TrackMap({
 
   const metricColoring = useMetricColoring({
     streams,
-    activity: { sport_type: sportType, sub_type: subType ?? null, fit_sport_id: fitSportId },
+    activity: {
+      sport_type: sportType,
+      sub_type: subType ?? null,
+      fit_sport_id: fitSportId,
+      fit_sub_sport_id: fitSubSportId,
+    },
     hasGps,
     zoomRange,
     map: mapInstance,

@@ -86,6 +86,7 @@ export interface Activity {
   // FIT SDK sport ID — used for training-zones lookup (see training_zones.SportZones.sport).
   // Optional because older activities imported before FIT SDK Phase 3 may not have it.
   fit_sport_id?: number
+  fit_sub_sport_id?: number
   is_electric: boolean
   is_virtual: boolean
   is_commute: boolean

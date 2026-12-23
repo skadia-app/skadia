@@ -4,14 +4,18 @@ import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { updateUserProfile } from '@/api/settings'
 import type { UserProfile } from '@/api/types'
-import { fetchTrainingZones } from '@/api/trainingZones'
+import { fetchTrainingZones, type SportZones } from '@/api/trainingZones'
+import { supportedLanguageFrom } from '@/i18n/localizedString'
 import ZoneEditorCard from '@/components/zones/ZoneEditor'
+import { fitSportLabel } from '@/components/zones/fitSportLabel'
 import { USER_PROFILE_KEY, useUserProfile } from '@/hooks/useUserProfile'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { weightFromDisplayValue, weightInputUnit, weightToDisplayValue } from '@/lib/units'
 
+const sportTabKey = (s: SportZones) => `${s.sport}:${s.sub_sport}`
+
 export default function PhysiologicalProfilePage() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
   const { options: unitOptions } = useUnitFormatters()
 
@@ -22,12 +26,12 @@ export default function PhysiologicalProfilePage() {
     queryFn: fetchTrainingZones,
   })
 
-  const [activeSportTab, setActiveSportTab] = useState<number | null>(null)
+  const [activeSportTab, setActiveSportTab] = useState<string | null>(null)
 
   // Set first sport as default tab once data arrives
   useEffect(() => {
     if (zonesData?.sports?.length && activeSportTab === null) {
-      setActiveSportTab(zonesData.sports[0].sport)
+      setActiveSportTab(sportTabKey(zonesData.sports[0]))
     }
   }, [zonesData, activeSportTab])
 
@@ -301,26 +305,26 @@ export default function PhysiologicalProfilePage() {
             <div className="flex flex-wrap gap-1 border-b border-neutral-200 dark:border-neutral-700 pb-0">
               {zonesData.sports.map(s => (
                 <button
-                  key={s.sport}
+                  key={sportTabKey(s)}
                   type="button"
-                  onClick={() => setActiveSportTab(s.sport)}
+                  onClick={() => setActiveSportTab(sportTabKey(s))}
                   className={[
                     'px-3 py-2 text-sm font-medium rounded-t-lg border-b-2 -mb-px transition-colors',
-                    activeSportTab === s.sport
+                    activeSportTab === sportTabKey(s)
                       ? 'border-accent-DEFAULT text-accent-DEFAULT dark:text-accent-400'
                       : 'border-transparent text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200',
                   ].join(' ')}
                 >
-                  {s.sport_label}
+                  {fitSportLabel(s, supportedLanguageFrom(i18n.language))}
                 </button>
               ))}
             </div>
 
             {/* Active sport zone editor */}
             {zonesData.sports
-              .filter(s => s.sport === activeSportTab)
+              .filter(s => sportTabKey(s) === activeSportTab)
               .map(s => (
-                <ZoneEditorCard key={s.sport} sportZones={s} />
+                <ZoneEditorCard key={sportTabKey(s)} sportZones={s} />
               ))}
           </>
         )}

@@ -1,11 +1,16 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type React from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { ZONE_TYPES, type SportZones } from '@/api/trainingZones'
+import { ZONE_TYPES, type SportZones, updateTrainingZones } from '@/api/trainingZones'
 import { ToastProvider } from '@/lib/toast'
 import ZoneEditorCard from './ZoneEditor'
+
+vi.mock('@/api/trainingZones', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/trainingZones')>()),
+  updateTrainingZones: vi.fn(async () => {}),
+}))
 
 vi.mock('@/providers/UserProvider', () => ({
   useUser: () => ({ locale: 'en', units: 'imperial' }),
@@ -65,6 +70,16 @@ describe('ZoneEditorCard unit preferences', () => {
   })
 })
 
+it('saves the zones of a sub-sport for this sub-sport', async () => {
+  renderWithProviders(<ZoneEditorCard sportZones={{ ...sportZones(), sub_sport: 3, sub_type: 'trail' }} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Save Power zones' }))
+  await waitFor(() =>
+    expect(updateTrainingZones).toHaveBeenCalledWith(
+      expect.objectContaining({ sport: 1, sub_sport: 3, zone_type: 'power', functional_threshold_power: 280 }),
+    ),
+  )
+})
+
 function renderWithProviders(ui: React.ReactElement) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   return render(
@@ -77,6 +92,9 @@ function renderWithProviders(ui: React.ReactElement) {
 function sportZones(): SportZones {
   return {
     sport: 1,
+    sub_sport: 0,
+    sport_type: 'running',
+    sub_type: 'generic',
     sport_label: 'Running',
     zones: {
       [ZONE_TYPES.HR]: {

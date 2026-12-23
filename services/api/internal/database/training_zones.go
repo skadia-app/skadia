@@ -77,16 +77,19 @@ func (db *DB) UpsertTrainingZonesManual(ctx context.Context, zone *model.Trainin
 	return db.UpsertTrainingZones(ctx, &manual)
 }
 
-// GetTrainingZones returns all training zones for a user, optionally filtered by sport
-// and sub_sport.  Pass nil for sport to return zones for all sports.
+// GetTrainingZones returns the training zones of a user, optionally of one
+// sport and sub-sport. Older rows of device files without a sub-sport hold 255,
+// the FIT value for "not set"; they count for the sport as a whole.
 func (db *DB) GetTrainingZones(ctx context.Context, userID string, sport, subSport *int16) ([]model.TrainingZone, error) {
 	query := `
-		SELECT id, user_id, sport, sub_sport, zone_type,
+		SELECT DISTINCT ON (sport, sub.id, zone_type)
+		       z.id, user_id, sport, sub.id, zone_type,
 		       max_heart_rate, threshold_heart_rate, functional_threshold_power,
 		       threshold_speed_mps,
 		       hr_calc_type, pwr_calc_type,
 		       zone_names, zone_highs, source_type, created_at, updated_at
-		FROM training_zones
+		FROM training_zones z
+		CROSS JOIN LATERAL (SELECT CASE sub_sport WHEN 255 THEN 0 ELSE sub_sport END::smallint AS id) sub
 		WHERE user_id = $1`
 	args := []any{userID}
 
@@ -94,11 +97,11 @@ func (db *DB) GetTrainingZones(ctx context.Context, userID string, sport, subSpo
 		query += ` AND sport = $2`
 		args = append(args, *sport)
 		if subSport != nil {
-			query += ` AND sub_sport = $3`
+			query += ` AND sub.id = $3`
 			args = append(args, *subSport)
 		}
 	}
-	query += ` ORDER BY sport, sub_sport, zone_type`
+	query += ` ORDER BY sport, sub.id, zone_type, source_type_priority(source_type) DESC, updated_at DESC`
 
 	rows, err := db.Pool.Query(ctx, query, args...)
 	if err != nil {

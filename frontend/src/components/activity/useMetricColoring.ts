@@ -189,7 +189,7 @@ export function buildHighRateSportFeatures(
 
 export interface UseMetricColoringArgs {
   streams: StreamPoint[]
-  activity: Pick<Activity, 'sport_type' | 'sub_type' | 'fit_sport_id'>
+  activity: Pick<Activity, 'sport_type' | 'sub_type' | 'fit_sport_id' | 'fit_sub_sport_id'>
   hasGps: boolean
   zoomRange: ZoomRange | null
   map: maplibregl.Map | null
@@ -322,7 +322,7 @@ export function useMetricColoring(args: UseMetricColoringArgs): UseMetricColorin
   // previous activity bleeding into an activity with configured zones.
   useEffect(() => {
     setModeByMetric({})
-  }, [activity.sport_type, activity.sub_type, activity.fit_sport_id])
+  }, [activity.sport_type, activity.sub_type, activity.fit_sport_id, activity.fit_sub_sport_id])
 
   const { data: zonesData } = useQuery({
     queryKey: ['training-zones'],
@@ -345,7 +345,7 @@ export function useMetricColoring(args: UseMetricColoringArgs): UseMetricColorin
   const sportZones = useMemo(() => {
     if (!zonesData) return null
     return matchSportZones(activity, zonesData.sports)
-  }, [zonesData, activity.sport_type, activity.sub_type, activity.fit_sport_id])
+  }, [zonesData, activity.sport_type, activity.sub_type, activity.fit_sport_id, activity.fit_sub_sport_id])
 
   const zonesAvailable = useCallback(
     (m: Metric): boolean => {

@@ -2,6 +2,8 @@ package database_test
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -76,7 +78,7 @@ func TestUpsertTrainingZonesManual_KeepsOtherThresholds(t *testing.T) {
 	for _, zoneType := range []string{"hr", "speed"} {
 		if _, err := pool.Exec(t.Context(), `
 			INSERT INTO training_zones (user_id, sport, sub_sport, zone_type, source_type, max_heart_rate, threshold_heart_rate, functional_threshold_power, threshold_speed_mps)
-			VALUES ($1, 2, 0, $2, 'garmin_fit', 188, 160, 330, 9)`, user, zoneType); err != nil {
+			VALUES ($1, 2, 255, $2, 'garmin_fit', 188, 160, 330, 9)`, user, zoneType); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -123,4 +125,47 @@ func TestUpsertTrainingZonesManual_KeepsOtherThresholds(t *testing.T) {
 	check("next file of the device", 193, 165, 170, 350)
 	imported(nil, nil, nil)
 	check("file without thresholds", 193, 165, 170, 350)
+}
+
+// Device files without a sub-sport used to be stored under the FIT value for
+// "not set".
+func TestGetTrainingZones_UnsetSubSportIsWholeSport(t *testing.T) {
+	pool := testdb.Open(t)
+	db := &database.DB{Pool: pool}
+	user := trainingZonesTestUser(t, pool)
+	insert := func(subSport int16, zoneType, source string, ftp int32, age string) {
+		t.Helper()
+		if _, err := pool.Exec(t.Context(), `
+			INSERT INTO training_zones (user_id, sport, sub_sport, zone_type, source_type, functional_threshold_power, updated_at)
+			VALUES ($1, 1, $2, $3, $4, $5, now() - $6::interval)`, user, subSport, zoneType, source, ftp, age); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert(255, "hr", "garmin_fit", 300, "1 day")
+	insert(255, "power", "garmin_fit", 310, "1 day")
+	insert(0, "power", "garmin_fit", 320, "1 hour")
+	insert(255, "speed", "garmin_fit", 330, "1 hour")
+	insert(0, "speed", model.ZoneSourceManual, 340, "1 day")
+	insert(3, "power", "garmin_fit", 350, "1 hour")
+
+	sport, whole := int16(1), int16(0)
+	for name, tc := range map[string]struct {
+		subSport *int16
+		want     []string
+	}{
+		"whole sport": {&whole, []string{"0 hr 300", "0 power 320", "0 speed 340"}},
+		"all":         {nil, []string{"0 hr 300", "0 power 320", "0 speed 340", "3 power 350"}},
+	} {
+		zones, err := db.GetTrainingZones(t.Context(), user, &sport, tc.subSport)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, z := range zones {
+			got = append(got, fmt.Sprintf("%d %s %d", z.SubSport, z.ZoneType, *z.FunctionalThresholdPower))
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: got %q, want %q", name, got, tc.want)
+		}
+	}
 }

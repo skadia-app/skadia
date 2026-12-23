@@ -101,8 +101,8 @@ interface ZoneSectionConfig {
   copyKey: 'heartRate' | 'power' | 'speed'
   /** Read threshold from ZoneDetail into display units */
   readThreshold: (d: ZoneDetail, units: UnitSystem) => number | null
-  /** Build the API payload from sport + display-unit state */
-  buildPayload: (sport: number, state: ZoneState, units: UnitSystem) => TrainingZoneUpdate
+  /** Build the API payload of the section from its display-unit state */
+  buildPayload: (state: ZoneState, units: UnitSystem) => Omit<TrainingZoneUpdate, 'sport' | 'sub_sport'>
   /** True when save should be disabled (beyond isPending) */
   isSaveDisabled: (state: ZoneState) => boolean
 }
@@ -132,6 +132,7 @@ interface ZoneEditorStrings {
 
 function ZoneSection({
   sport,
+  subSport,
   detail,
   disabled,
   config,
@@ -139,6 +140,7 @@ function ZoneSection({
   units,
 }: {
   sport: number
+  subSport: number
   detail: ZoneDetail
   disabled: boolean
   config: ZoneSectionConfig
@@ -165,7 +167,7 @@ function ZoneSection({
   }, [detail, units]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const mutation = useZoneSave(
-    s => config.buildPayload(sport, s, units),
+    s => ({ sport, sub_sport: subSport, ...config.buildPayload(s, units) }),
     strings.sections[config.copyKey].successTitle,
     strings.sections[config.copyKey].errorTitle,
   )
@@ -238,11 +240,9 @@ const HR_CONFIG: ZoneSectionConfig = {
   unit: 'bpm',
   copyKey: 'heartRate',
   readThreshold: d => d.threshold_heart_rate ?? 0,
-  buildPayload: (sport, state) => {
+  buildPayload: state => {
     const { zone_names, zone_highs } = rowsToNamesHighs(state.rows)
     return {
-      sport,
-      sub_sport: 0,
       zone_type: ZONE_TYPES.HR,
       threshold_heart_rate: (state.threshold ?? 0) > 0 ? (state.threshold as number) : undefined,
       zone_names,
@@ -260,11 +260,9 @@ const POWER_CONFIG: ZoneSectionConfig = {
   unit: 'W',
   copyKey: 'power',
   readThreshold: d => d.functional_threshold_power ?? 0,
-  buildPayload: (sport, state) => {
+  buildPayload: state => {
     const { zone_names, zone_highs } = rowsToNamesHighs(state.rows)
     return {
-      sport,
-      sub_sport: 0,
       zone_type: ZONE_TYPES.POWER,
       functional_threshold_power: (state.threshold ?? 0) > 0 ? (state.threshold as number) : undefined,
       zone_names,
@@ -285,11 +283,9 @@ const SPEED_CONFIG: ZoneSectionConfig = {
   copyKey: 'speed',
   readThreshold: (d, units) =>
     d.threshold_speed_mps != null ? roundDisplaySpeed(speedToDisplayValue(d.threshold_speed_mps, units)) : null,
-  buildPayload: (sport, state, units) => {
+  buildPayload: (state, units) => {
     const { zone_names, zone_highs } = rowsToNamesHighs(state.rows)
     return {
-      sport,
-      sub_sport: 0,
       zone_type: ZONE_TYPES.SPEED,
       threshold_speed_mps: state.threshold != null ? speedFromDisplayValue(state.threshold, units) : undefined,
       zone_names,
@@ -359,6 +355,7 @@ export default function ZoneEditorCard({ sportZones, disabled = false }: ZoneEdi
       {hr && (
         <ZoneSection
           sport={sportZones.sport}
+          subSport={sportZones.sub_sport}
           detail={hr}
           disabled={disabled}
           config={HR_CONFIG}
@@ -372,6 +369,7 @@ export default function ZoneEditorCard({ sportZones, disabled = false }: ZoneEdi
           {hr && <div className="border-t border-neutral-200 dark:border-neutral-700" />}
           <ZoneSection
             sport={sportZones.sport}
+            subSport={sportZones.sub_sport}
             detail={power}
             disabled={disabled}
             config={POWER_CONFIG}
@@ -386,6 +384,7 @@ export default function ZoneEditorCard({ sportZones, disabled = false }: ZoneEdi
           {(hr || power) && <div className="border-t border-neutral-200 dark:border-neutral-700" />}
           <ZoneSection
             sport={sportZones.sport}
+            subSport={sportZones.sub_sport}
             detail={speed}
             disabled={disabled}
             config={SPEED_CONFIG}

@@ -26,6 +26,7 @@ interface Props {
   sportType: string
   subType?: string | null
   fitSportId?: number
+  fitSubSportId?: number
   hasGps: boolean
   hasHighRateTrack?: boolean
   onClose: () => void
@@ -42,6 +43,7 @@ export default function MapFullscreen({
   sportType,
   subType,
   fitSportId,
+  fitSubSportId,
   hasGps,
   hasHighRateTrack = false,
   onClose,
@@ -86,7 +88,12 @@ export default function MapFullscreen({
 
   const metricColoring = useMetricColoring({
     streams,
-    activity: { sport_type: sportType, sub_type: subType ?? null, fit_sport_id: fitSportId },
+    activity: {
+      sport_type: sportType,
+      sub_type: subType ?? null,
+      fit_sport_id: fitSportId,
+      fit_sub_sport_id: fitSubSportId,
+    },
     hasGps,
     zoomRange,
     map: mapInstance,

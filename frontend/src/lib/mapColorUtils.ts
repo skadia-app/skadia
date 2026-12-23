@@ -255,20 +255,29 @@ export { TEMPERATURE_RANGE } // re-export for component usage
 // ─── Sport zone matching ──────────────────────────────────────────────────────
 
 /**
- * Match an activity to its training-zones entry via fit_sport_id.
+ * The training zones for an activity, chosen for each zone type in the order
+ * the training load uses: own entries before imported zones, then those of the
+ * sub-sport before those of the sport as a whole.
  *
- * Label-based fallback is intentionally NOT implemented — backend sport_label
- * is locale-dependent (deutsch) while frontend labels may differ for sub-sport
- * variants (e.g. "Gravel" vs backend-aggregated "Radfahren").
- *
- * Activities without fit_sport_id (pre-FIT-SDK-Phase-3 imports) cannot use
- * zone coloring — documented limitation.
+ * Activities without fit_sport_id cannot use zone coloring. Labels are no
+ * fallback, they depend on the language.
  */
-export function matchSportZones(activity: { fit_sport_id?: number | null }, allZones: SportZones[]): SportZones | null {
+export function matchSportZones(
+  activity: { fit_sport_id?: number | null; fit_sub_sport_id?: number | null },
+  allZones: SportZones[],
+): SportZones | null {
   if (activity.fit_sport_id == null) return null
-  const matches = allZones.filter(z => z.sport === activity.fit_sport_id)
-  if (matches.length === 0) return null
-  return matches[0]
+  const ofSport = allZones.filter(z => z.sport === activity.fit_sport_id)
+  const whole = ofSport.find(z => z.sub_sport === 0)
+  const exact = ofSport.find(z => z.sub_sport !== 0 && z.sub_sport === activity.fit_sub_sport_id)
+  if (!whole || !exact) return exact ?? whole ?? null
+  const zones = { ...whole.zones }
+  for (const [type, detail] of Object.entries(exact.zones)) {
+    if (detail && (detail.source_type === 'manual_override' || zones[type]?.source_type !== 'manual_override')) {
+      zones[type] = detail
+    }
+  }
+  return { ...exact, zones }
 }
 
 // ─── Pace derivation ──────────────────────────────────────────────────────────

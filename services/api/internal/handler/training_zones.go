@@ -15,23 +15,21 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
-// Zone type constants shared with other packages.
-const (
-	ZoneTypeHR    = "hr"
-	ZoneTypePower = "power"
-	ZoneTypeSpeed = "speed"
-)
-
 // TrainingZonesResponse is the top-level response for GET /api/v1/training-zones.
 type TrainingZonesResponse struct {
 	Sports []SportZones `json:"sports"`
 }
 
-// SportZones groups all zone details for a single sport (keyed by fit_sport_id).
+// SportZones groups all zone details for a sport and sub-sport.
 type SportZones struct {
-	Sport      int16                  `json:"sport"`
-	SportLabel string                 `json:"sport_label"`
-	Zones      map[string]*ZoneDetail `json:"zones"` // keys: "hr", "power", "speed"
+	Sport      int16  `json:"sport"`     // FIT sport ID
+	SubSport   int16  `json:"sub_sport"` // FIT sub-sport ID, 0 for the sport as a whole
+	SportType  string `json:"sport_type"`
+	SubType    string `json:"sub_type"`
+	SportLabel string `json:"sport_label"`
+	// Zones by type: "hr", "power" and "speed", and "thresholds" and "profile"
+	// for thresholds without zones.
+	Zones map[string]*ZoneDetail `json:"zones"`
 }
 
 // ZoneDetail holds the configuration for one zone type.
@@ -44,17 +42,25 @@ type ZoneDetail struct {
 	SourceType               string    `json:"source_type"`
 }
 
-// sportLabelFromFitID converts a FIT sport integer to a German display label.
-func sportLabelFromFitID(id int16) string {
-	sportType := fitimport.SportToString(typedef.Sport(id))
-	return sport.SportLabel(sportType, "")
+func newSportZones(sportID, subSportID int16) *SportZones {
+	sportType := fitimport.SportToString(typedef.Sport(sportID))
+	subType := fitimport.SubSportToString(typedef.SubSport(subSportID))
+	return &SportZones{
+		Sport:      sportID,
+		SubSport:   subSportID,
+		SportType:  sportType,
+		SubType:    subType,
+		SportLabel: sport.SportDetailLabel(sportType, subType),
+		Zones:      make(map[string]*ZoneDetail),
+	}
 }
 
 // modelZoneToDetail converts a model.TrainingZone into the API ZoneDetail DTO.
 func modelZoneToDetail(z *model.TrainingZone) *ZoneDetail {
 	d := &ZoneDetail{
-		ZoneNames:          z.ZoneNames,
-		ZoneHighs:          z.ZoneHighs,
+		// Thresholds without zones have no lists.
+		ZoneNames:          append([]string{}, z.ZoneNames...),
+		ZoneHighs:          append([]float64{}, z.ZoneHighs...),
 		ThresholdHeartRate: z.ThresholdHeartRate,
 		SourceType:         z.SourceType,
 	}
@@ -68,9 +74,27 @@ func modelZoneToDetail(z *model.TrainingZone) *ZoneDetail {
 	return d
 }
 
+// groupBySubSport returns the zones of a sport with one entry for the sport as
+// a whole, also without zones, and one for each sub-sport. The zones must be
+// ordered by sub-sport.
+func groupBySubSport(zones []model.TrainingZone, sportID int16) []*SportZones {
+	groups := []*SportZones{newSportZones(sportID, 0)}
+	for i := range zones {
+		z := &zones[i]
+		if z.Sport != sportID {
+			continue
+		}
+		if groups[len(groups)-1].SubSport != z.SubSport {
+			groups = append(groups, newSportZones(z.Sport, z.SubSport))
+		}
+		groups[len(groups)-1].Zones[z.ZoneType] = modelZoneToDetail(z)
+	}
+	return groups
+}
+
 // GetTrainingZonesAll returns all training zones for the authenticated user,
-// grouped by sport.  The sport list is the union of sports that already have
-// stored zones and distinct fit_sport_id values present in the user's activities.
+// grouped by sport and sub-sport. Sports of the user's activities that
+// have no zones yet are listed without zones.
 //
 // GET /api/v1/training-zones
 func (h *Handler) GetTrainingZonesAll(w http.ResponseWriter, r *http.Request) {
@@ -86,41 +110,16 @@ func (h *Handler) GetTrainingZonesAll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Build a map from sport ID → SportZones, populated with the actual zone data.
-	bySport := make(map[int16]*SportZones)
-	for i := range allZones {
-		z := &allZones[i]
-		sz, exists := bySport[z.Sport]
-		if !exists {
-			sz = &SportZones{
-				Sport:      z.Sport,
-				SportLabel: sportLabelFromFitID(z.Sport),
-				Zones:      make(map[string]*ZoneDetail),
-			}
-			bySport[z.Sport] = sz
-		}
-		sz.Zones[z.ZoneType] = modelZoneToDetail(z)
-	}
-
-	// Also include sports from activities that have no zones yet (empty Zones map).
 	sportIDs, err := h.DB.GetAllTrainingZoneSports(r.Context(), userID)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", fmt.Sprintf("failed to list sports: %v", err), r.URL.Path)
 		return
 	}
 
-	resp := TrainingZonesResponse{
-		Sports: make([]SportZones, 0, len(sportIDs)),
-	}
+	resp := TrainingZonesResponse{Sports: make([]SportZones, 0, len(sportIDs))}
 	for _, sid := range sportIDs {
-		if sz, exists := bySport[sid]; exists {
-			resp.Sports = append(resp.Sports, *sz)
-		} else {
-			resp.Sports = append(resp.Sports, SportZones{
-				Sport:      sid,
-				SportLabel: sportLabelFromFitID(sid),
-				Zones:      make(map[string]*ZoneDetail),
-			})
+		for _, g := range groupBySubSport(allZones, sid) {
+			resp.Sports = append(resp.Sports, *g)
 		}
 	}
 
@@ -172,6 +171,14 @@ func (h *Handler) UpdateTrainingZones(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.SubSport < 0 || req.SubSport > int16(typedef.SubSportInvalid) {
+		httputil.WriteError(w, http.StatusUnprocessableEntity, "Validation Error", "sub_sport must be a FIT sub-sport ID", r.URL.Path)
+		return
+	}
+	if req.SubSport == int16(typedef.SubSportInvalid) {
+		req.SubSport = 0 // "not set" is the sport as a whole
+	}
+
 	// zone_highs must be strictly ascending
 	for i := range len(req.ZoneHighs) - 1 {
 		if req.ZoneHighs[i] >= req.ZoneHighs[i+1] {
@@ -181,17 +188,17 @@ func (h *Handler) UpdateTrainingZones(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch req.ZoneType {
-	case ZoneTypeHR:
+	case model.ZoneTypeHR:
 		if req.ThresholdHeartRate == nil || *req.ThresholdHeartRate <= 0 {
 			httputil.WriteError(w, http.StatusUnprocessableEntity, "Validation Error", "threshold_heart_rate must be > 0 for HR zones", r.URL.Path)
 			return
 		}
-	case ZoneTypePower:
+	case model.ZoneTypePower:
 		if req.FunctionalThresholdPower == nil || *req.FunctionalThresholdPower <= 0 {
 			httputil.WriteError(w, http.StatusUnprocessableEntity, "Validation Error", "functional_threshold_power must be > 0 for power zones", r.URL.Path)
 			return
 		}
-	case ZoneTypeSpeed:
+	case model.ZoneTypeSpeed:
 		// threshold_speed_mps is optional for speed zones; no extra check required
 	default:
 		httputil.WriteError(w, http.StatusUnprocessableEntity, "Validation Error", fmt.Sprintf("unknown zone_type %q (expected: hr, power, speed)", req.ZoneType), r.URL.Path)

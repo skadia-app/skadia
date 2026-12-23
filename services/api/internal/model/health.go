@@ -322,6 +322,8 @@ const (
 	ZoneTypeHR    = "hr"
 	ZoneTypePower = "power"
 	ZoneTypeSpeed = "speed"
+	// ZoneTypeThresholds holds the thresholds of a device file without zones.
+	ZoneTypeThresholds = "thresholds"
 )
 
 // TrainingZone represents a zone configuration for a sport.
