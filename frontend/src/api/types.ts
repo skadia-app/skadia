@@ -821,6 +821,8 @@ export interface GearServiceInterval {
   interval_type: string
   metric_key: string
   interval_value: number
+  /** Use since the last service; absent when unknown. */
+  current_value?: number | null
   is_recurring: boolean
   last_service_at?: string | null
   last_service_distance_m?: number | null
