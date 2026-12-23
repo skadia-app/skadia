@@ -7225,6 +7225,11 @@
         "high": "High",
         "low": "Low"
       },
+      "springType": "Spring type",
+      "springAir": "Air spring",
+      "springCoil": "Coil spring",
+      "springRate": "Spring rate",
+      "preloadTurns": "Preload (turns)",
       "snapshotComponents_one": "Mounted when saved · {{count}} part",
       "snapshotComponents_other": "Mounted when saved · {{count}} parts",
       "activateHelp": "“Activate” makes this the bike’s current setup. The mounted parts stay as they are."

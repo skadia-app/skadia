@@ -7225,6 +7225,11 @@
         "high": "Haute",
         "low": "Basse"
       },
+      "springType": "Type de ressort",
+      "springAir": "Ressort pneumatique",
+      "springCoil": "Ressort hélicoïdal",
+      "springRate": "Raideur du ressort",
+      "preloadTurns": "Précharge (tours)",
       "snapshotComponents_one": "Monté lors de l’enregistrement · {{count}} pièce",
       "snapshotComponents_other": "Monté lors de l’enregistrement · {{count}} pièces",
       "activateHelp": "« Activer » fait de ce réglage le réglage actuel du vélo. Les pièces montées restent telles quelles."

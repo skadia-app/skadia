@@ -7225,6 +7225,11 @@
         "high": "Alta",
         "low": "Bassa"
       },
+      "springType": "Tipo di molla",
+      "springAir": "Molla ad aria",
+      "springCoil": "Molla elicoidale",
+      "springRate": "Rigidità della molla",
+      "preloadTurns": "Precarico (giri)",
       "snapshotComponents_one": "Montato al salvataggio · {{count}} componente",
       "snapshotComponents_other": "Montati al salvataggio · {{count}} componenti",
       "activateHelp": "“Attiva” rende questo il setup attuale della bici. I componenti montati restano come sono."

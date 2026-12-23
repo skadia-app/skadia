@@ -37,10 +37,18 @@ function tirePressureBarValue(
   return technicalNumber(Math.round((convertUnit(psi, 'psi', 'bar') ?? 0) * 100) / 100, language, false)
 }
 
+export const springRateUnits = ['lb_per_in', 'n_per_mm']
+
+export type SuspensionFields = ReturnType<typeof suspensionFields>
+
 function suspensionFields(source: Record<string, unknown>, language: string) {
   return {
+    spring_type: jsonString(source, 'spring_type'),
     travel_mm: jsonValue(source, language, 'travel_mm'),
     pressure_psi: jsonValue(source, language, 'pressure_psi'),
+    spring_rate: jsonValue(source, language, 'spring_rate'),
+    spring_rate_unit: jsonString(source, 'spring_rate_unit'),
+    preload_turns: jsonValue(source, language, 'preload_turns'),
     lsr: jsonValue(source, language, 'lsr'),
     hsr: jsonValue(source, language, 'hsr'),
     lsc: jsonValue(source, language, 'lsc'),
@@ -93,6 +101,17 @@ export function serializeSetupSection(fields: Record<string, string>) {
     if (raw.trim()) result[key] = fieldValue(raw)
   }
   return Object.keys(result).length ? result : null
+}
+
+/** Only the values of the chosen spring type; a setup without one keeps its pressure. */
+export function serializeSuspension(fields: SuspensionFields) {
+  const { pressure_psi, spring_rate, spring_rate_unit, preload_turns, ...shared } = fields
+  return serializeSetupSection({
+    ...shared,
+    ...(fields.spring_type === 'coil'
+      ? { spring_rate, spring_rate_unit: spring_rate ? spring_rate_unit || springRateUnits[0] : '', preload_turns }
+      : { pressure_psi }),
+  })
 }
 
 export function serializeTires(fields: ReturnType<typeof bikeSetupFields>['tires'], original: BikeSetup['tires']) {

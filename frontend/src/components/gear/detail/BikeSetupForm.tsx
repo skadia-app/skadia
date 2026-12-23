@@ -1,10 +1,20 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { BikeSetupCreatePayload, BikeSetupUpdatePayload } from '@/api/gear'
 import type { BikeSetup } from '@/api/types'
+import DecimalInput from '../inputs/DecimalInput'
+import UnitNumberInput from '../inputs/UnitNumberInput'
 import { NumberField } from '../workshop/NumberField'
+import { parseSignedDecimal } from '@/lib/decimalInput'
 import { technicalNumber } from '@/lib/technicalUnits'
-import { bikeSetupFields, serializeSetupSection, serializeTires } from './bikeSetupFields'
+import {
+  bikeSetupFields,
+  serializeSetupSection,
+  serializeSuspension,
+  serializeTires,
+  springRateUnits,
+  type SuspensionFields,
+} from './bikeSetupFields'
 
 export default function BikeSetupForm({
   setup,
@@ -36,6 +46,11 @@ export default function BikeSetupForm({
   }
 
   const sample = (value: number) => technicalNumber(value, i18n.language, false)
+  const springTypes = [
+    { value: '', label: t('gearPages.common.notSet') },
+    { value: 'air', label: t('gearPages.setups.springAir') },
+    { value: 'coil', label: t('gearPages.setups.springCoil') },
+  ]
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -49,8 +64,8 @@ export default function BikeSetupForm({
       is_active: isActive,
       // On update, false deletes the snapshot. Only request a fresh capture when selected.
       ...(setup && !captureComponents ? {} : { capture_components: captureComponents }),
-      suspension_front: serializeSetupSection(fields.suspension_front),
-      suspension_rear: serializeSetupSection(fields.suspension_rear),
+      suspension_front: serializeSuspension(fields.suspension_front),
+      suspension_rear: serializeSuspension(fields.suspension_rear),
       tires: serializeTires(fields.tires, initialTires),
       contact_points: serializeSetupSection(fields.contact_points),
       brakes: serializeSetupSection(fields.brakes),
@@ -86,15 +101,22 @@ export default function BikeSetupForm({
 
       <SetupSection label={t('gearPages.setups.frontSuspension')}>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+          <SelectField
+            label={t('gearPages.setups.springType')}
+            {...field('suspension_front', 'spring_type')}
+            options={springTypes}
+          />
           <SetupField
             label={t('gearPages.setups.travelMm')}
             {...field('suspension_front', 'travel_mm')}
             placeholder="150"
           />
-          <SetupField
-            label={t('gearPages.setups.pressurePsi')}
-            {...field('suspension_front', 'pressure_psi')}
-            placeholder="65"
+          <SpringFields
+            fields={fields.suspension_front}
+            update={changes =>
+              setFields(prev => ({ ...prev, suspension_front: { ...prev.suspension_front, ...changes } }))
+            }
+            pressurePlaceholder="65"
           />
           <SetupField
             label={t('gearPages.setups.sagPercent')}
@@ -110,15 +132,22 @@ export default function BikeSetupForm({
 
       <SetupSection label={t('gearPages.setups.rearSuspension')}>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+          <SelectField
+            label={t('gearPages.setups.springType')}
+            {...field('suspension_rear', 'spring_type')}
+            options={springTypes}
+          />
           <SetupField
             label={t('gearPages.setups.travelMm')}
             {...field('suspension_rear', 'travel_mm')}
             placeholder="140"
           />
-          <SetupField
-            label={t('gearPages.setups.pressurePsi')}
-            {...field('suspension_rear', 'pressure_psi')}
-            placeholder="180"
+          <SpringFields
+            fields={fields.suspension_rear}
+            update={changes =>
+              setFields(prev => ({ ...prev, suspension_rear: { ...prev.suspension_rear, ...changes } }))
+            }
+            pressurePlaceholder="180"
           />
           <SetupField
             label={t('gearPages.setups.sagPercent')}
@@ -300,6 +329,60 @@ export default function BikeSetupForm({
 
 const fieldClass =
   'w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm px-2.5 py-1.5 text-neutral-900 dark:text-neutral-100'
+
+/** What sets the spring: its pressure, or the rate and preload of a coil. */
+function SpringFields({
+  fields,
+  update,
+  pressurePlaceholder,
+}: {
+  fields: SuspensionFields
+  update: (changes: Partial<SuspensionFields>) => void
+  pressurePlaceholder: string
+}) {
+  const { t, i18n } = useTranslation()
+  const id = useId()
+  const number = (text: string) => {
+    const value = parseSignedDecimal(text)
+    return Number.isNaN(value) ? null : value
+  }
+  const text = (value: number | null) => (value === null ? '' : technicalNumber(value, i18n.language, false))
+  if (fields.spring_type !== 'coil')
+    return (
+      <SetupField
+        label={t('gearPages.setups.pressurePsi')}
+        value={fields.pressure_psi}
+        onChange={pressure_psi => update({ pressure_psi })}
+        placeholder={pressurePlaceholder}
+      />
+    )
+  return (
+    <>
+      <div>
+        <label htmlFor={id} className="block text-xs text-neutral-500 mb-1">
+          {t('gearPages.setups.springRate')}
+        </label>
+        <UnitNumberInput
+          id={id}
+          value={{ value: number(fields.spring_rate), unit: fields.spring_rate_unit || springRateUnits[0] }}
+          allowedUnits={springRateUnits}
+          onChange={rate => update({ spring_rate: text(rate.value), spring_rate_unit: rate.unit })}
+        />
+      </div>
+      <div>
+        <label htmlFor={`${id}-preload`} className="block text-xs text-neutral-500 mb-1">
+          {t('gearPages.setups.preloadTurns')}
+        </label>
+        <DecimalInput
+          id={`${id}-preload`}
+          value={number(fields.preload_turns)}
+          onChange={turns => update({ preload_turns: text(turns) })}
+          className={fieldClass}
+        />
+      </div>
+    </>
+  )
+}
 
 interface SetupSectionProps {
   label: string

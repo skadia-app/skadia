@@ -7225,6 +7225,11 @@
         "high": "High",
         "low": "Low"
       },
+      "springType": "Federart",
+      "springAir": "Luftfeder",
+      "springCoil": "Stahlfeder",
+      "springRate": "Federrate",
+      "preloadTurns": "Vorspannung (Umdrehungen)",
       "snapshotComponents_one": "Beim Speichern montiert · {{count}} Teil",
       "snapshotComponents_other": "Beim Speichern montiert · {{count}} Teile",
       "activateHelp": "„Aktivieren“ macht dieses Setup zum aktuellen Setup des Rades. Die montierten Teile bleiben, wie sie sind."

@@ -864,6 +864,43 @@ describe('BikeSetupsSection — Setup tab', () => {
     )
   })
 
+  it('records rate and preload of a coil spring instead of a pressure', async () => {
+    const user = userEvent.setup()
+    const setup = {
+      ...MOCK_SETUP_1,
+      suspension_front: { travel_mm: 150, pressure_psi: 65 },
+      suspension_rear: { travel_mm: 140, pressure_psi: 180, lsr: 6 },
+    }
+    vi.mocked(listBikeSetups).mockResolvedValue([setup])
+    vi.mocked(updateBikeSetup).mockResolvedValueOnce(setup)
+    renderPage('/gear/g1?tab=setups')
+
+    const tab = await screen.findByRole('tabpanel', { name: 'Setups' })
+    await user.click(await within(tab).findByRole('button', { name: 'Bearbeiten' }))
+    await user.click(within(tab).getByRole('button', { name: 'Hintere Federung' }))
+    expect(within(tab).getByLabelText('Druck (psi)')).toHaveValue('180')
+    await user.selectOptions(within(tab).getByLabelText('Federart'), 'coil')
+    expect(within(tab).queryByLabelText('Druck (psi)')).not.toBeInTheDocument()
+    await user.type(within(tab).getByLabelText('Federrate'), '450')
+    await user.type(within(tab).getByLabelText('Vorspannung (Umdrehungen)'), '1,5')
+    await user.selectOptions(within(tab).getByLabelText('Einheit'), 'n_per_mm')
+    expect(within(tab).getByLabelText('Federrate')).toHaveValue('78,81')
+    await user.selectOptions(within(tab).getByLabelText('Einheit'), 'lb_per_in')
+    await user.click(within(tab).getByRole('button', { name: 'Speichern' }))
+
+    await waitFor(() => expect(updateBikeSetup).toHaveBeenCalledOnce())
+    const payload = vi.mocked(updateBikeSetup).mock.calls[0][1]
+    expect(payload.suspension_front).toEqual(setup.suspension_front)
+    expect(payload.suspension_rear).toEqual({
+      spring_type: 'coil',
+      travel_mm: 140,
+      spring_rate: 450,
+      spring_rate_unit: 'lb_per_in',
+      preload_turns: 1.5,
+      lsr: 6,
+    })
+  })
+
   it('keeps the original tire width unit when the setup refreshes during editing', async () => {
     const user = userEvent.setup()
     const setup = { ...MOCK_SETUP_1, tires: { front_width_mm: 57 } }

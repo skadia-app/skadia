@@ -7225,6 +7225,11 @@
         "high": "Alta",
         "low": "Baja"
       },
+      "springType": "Tipo de muelle",
+      "springAir": "Muelle de aire",
+      "springCoil": "Muelle helicoidal",
+      "springRate": "Constante del muelle",
+      "preloadTurns": "Precarga (vueltas)",
       "snapshotComponents_one": "Montado al guardar · {{count}} pieza",
       "snapshotComponents_other": "Montado al guardar · {{count}} piezas",
       "activateHelp": "«Activar» convierte este ajuste en el actual de la bicicleta. Las piezas montadas se quedan como están."
