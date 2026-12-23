@@ -148,6 +148,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The layer list of the main map no longer opens partly outside the window when only a few base maps are offered or the window is narrow.
 - Map overlays below the activities stay below the tracks while a route is planned. In the views without activities and in Terra incognita they follow the order of the layer list.
 - On narrow screens the buttons at the lower edge of the main map no longer cover each other or the sources of the map. The sources can be folded away there and make room when the map is moved.
+- The choice of the map, the view modes and the suggested routes stay at the lower edge of the main map when no visible map or layer names a source, for example with a base map of your own without one. Before, they were moved out of view.
 - The forms for map layers can be scrolled when they are taller than the window, so the button to save stays within reach.
 - The track preview in the photo gallery shows the map attribution below the map, so a long one is no longer cut off.
 - Personal exports preserve separate originals with the same filename and keep each file's companion metadata with it. Restore accepts the new layout and unambiguous older native archive layouts.
