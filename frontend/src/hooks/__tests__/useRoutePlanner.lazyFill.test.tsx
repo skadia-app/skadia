@@ -33,15 +33,7 @@ describe('useRoutePlanner lazy-fill elevation profiles', () => {
     // Reset getElevationAtVerticesChunked mock to a safe default (returns empty array).
     getElevationAtVerticesChunkedMock.mockResolvedValue([])
 
-    const { getProfileDefaults, cacheServerDefaults } = await import('@/lib/routingProfiles')
-    vi.mocked(getProfileDefaults).mockReturnValue(null)
-    vi.mocked(cacheServerDefaults).mockReset()
-
-    const { getProfileDefaults: fetchProfileDefaults, getElevationProfile } = await import('@/api/routes')
-    vi.mocked(fetchProfileDefaults).mockResolvedValue({
-      profile: 'hiking',
-      uphill_cost: 7,
-    } as any)
+    const { getElevationProfile } = await import('@/api/routes')
     // Default: getElevationProfile resolves with empty profile (no DEM available)
     vi.mocked(getElevationProfile).mockResolvedValue({ profile: [] })
   })
@@ -164,8 +156,6 @@ describe('useRoutePlanner lazy-fill elevation profiles', () => {
     // Note: moveWaypoint only fires _calculateSegment when profileConfig is set.
     // We must wait for the profile to be hydrated (status='ready') before
     // calling moveWaypoint, otherwise the move is a no-op for segments.
-    const { getProfileDefaults } = await import('@/lib/routingProfiles')
-    vi.mocked(getProfileDefaults).mockReturnValue({ profile: 'hiking', uphill_cost: 7 } as any)
 
     // Keep getElevationProfile in-flight until we manually resolve it
     let resolveGetElev!: (v: { profile: ElevationPoint[] }) => void
@@ -220,7 +210,7 @@ describe('useRoutePlanner lazy-fill elevation profiles', () => {
 
     // Wait for profile to be ready (required for moveWaypoint to trigger recalc)
     await waitFor(() => {
-      expect(result.current.profile.status).toBe('ready')
+      expect(result.current.capabilities).not.toBeNull()
     })
 
     // User moves a waypoint — triggers _calculateSegment → new segments array
@@ -364,15 +354,13 @@ describe('useRoutePlanner lazy-fill elevation profiles', () => {
   it('TestLazyFillToast_OnlyShownOncePerSession', async () => {
     // Legacy route migration is silent on successful coordinate-elevation fill.
     // Repeated route loads must not produce informational toasts.
-    const { getProfileDefaults } = await import('@/lib/routingProfiles')
-    vi.mocked(getProfileDefaults).mockReturnValue({ profile: 'hiking', uphill_cost: 7 } as any)
 
     sessionStorage.removeItem('skadia.lazy_fill_notice_shown')
     addToastMock.mockClear()
 
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
     await waitFor(() => {
-      expect(result.current.profile.status).toBe('ready')
+      expect(result.current.capabilities).not.toBeNull()
     })
 
     // First legacy route load — coord-Z fills the profile silently
@@ -399,8 +387,6 @@ describe('useRoutePlanner lazy-fill elevation profiles', () => {
     // Routes created from activities may lack an elevation profile.
     // loadRoute MUST trigger legacy route migration, NOT computeInternalRoute.
     // Stage 1 fills from coord-Z (3D geometry). Migration is read-only.
-    const { getProfileDefaults } = await import('@/lib/routingProfiles')
-    vi.mocked(getProfileDefaults).mockReturnValue({ profile: 'hiking', uphill_cost: 7 } as any)
 
     computeInternalRouteMock.mockClear()
 

@@ -336,19 +336,13 @@ export const FIELD_METADATA: FieldMeta[] = [
   },
 ]
 
-// ─── Server Defaults Cache ────────────────────────────────────────────────
-
-/**
- * In-memory cache: profile name → server defaults.
- * Populated by fetchAndCacheServerDefaults(), consumed by getProfileDefaults().
- */
-const serverDefaultsCache = new Map<string, ProfileConfig>()
+// ─── Profile Defaults ─────────────────────────────────────────────────────
 
 /** Convert a server ProfileDefaultsResponse into a ProfileConfig. */
-export function serverResponseToConfig(resp: ProfileDefaultsResponse): ProfileConfig {
+function serverResponseToConfig(resp: ProfileDefaultsResponse): ProfileConfig {
   const cfg: ProfileConfig = { profile: resp.profile }
 
-  // Map all numeric/boolean fields — skip nulls (leave undefined → fallback to TS defaults)
+  // null means a blocked way type or a field the profile does not set.
   const numericKeys: (keyof ProfileDefaultsResponse & keyof ProfileConfig)[] = [
     'uphill_cost',
     'downhill_cost',
@@ -373,6 +367,7 @@ export function serverResponseToConfig(resp: ProfileDefaultsResponse): ProfileCo
     'turn_cost',
     'initial_cost_road',
     'pass0_coefficient',
+    'snap_threshold_m',
     'path_cost',
     'track_cost',
     'track_grade1_cost',
@@ -414,30 +409,53 @@ export function serverResponseToConfig(resp: ProfileDefaultsResponse): ProfileCo
   return cfg
 }
 
-/** Cache server defaults for a profile. Called from ProfileEditor on fetch. */
-export function cacheServerDefaults(name: string, resp: ProfileDefaultsResponse): void {
-  serverDefaultsCache.set(name, serverResponseToConfig(resp))
+/** Snap distance shown until the server has named that of the profile. */
+const DEFAULT_SNAP_THRESHOLD_M = 100
+
+/** Comparable form of a profile value. The router reads an unset value as 0 or off. */
+function comparable(value: unknown): string {
+  const empty = !value || (typeof value === 'object' && Object.keys(value).length === 0)
+  return JSON.stringify(empty ? null : value)
 }
 
-/** Get cached server defaults, if available. */
-export function getCachedServerDefaults(name: string): ProfileConfig | undefined {
-  return serverDefaultsCache.get(name)
+/** All values of a profile: the user's own over the defaults, as far as these have been loaded. */
+export function effectiveProfile(config: ProfileConfig, defaults: ProfileDefaultsResponse | undefined): ProfileConfig {
+  const set = Object.entries(config).filter(([, value]) => value != null)
+  return {
+    snap_threshold_m: DEFAULT_SNAP_THRESHOLD_M,
+    ...(defaults && serverResponseToConfig(defaults)),
+    ...(Object.fromEntries(set) as unknown as ProfileConfig),
+  }
 }
 
-// ─── Helpers ───────────────────────────────────────────────────────────────
-
-/**
- * Get cached server defaults for a profile. Returns null when not yet fetched.
- * Server cache is the single source of truth — no hardcoded TS fallback.
- */
-export function getProfileDefaults(name: string): ProfileConfig | null {
-  const cached = serverDefaultsCache.get(name)
-  if (cached) return { ...cached }
-  return null
+/** Whether two profiles have the same values, no matter which of them are defaults. */
+export function sameProfile(
+  a: ProfileConfig,
+  b: ProfileConfig,
+  defaults: ProfileDefaultsResponse | undefined,
+): boolean {
+  if (a.profile !== b.profile) return false
+  const [first, second] = [effectiveProfile(a, defaults), effectiveProfile(b, defaults)]
+  const keys = Object.keys({ ...first, ...second }) as (keyof ProfileConfig)[]
+  return keys.every(key => comparable(first[key]) === comparable(second[key]))
 }
 
-export function mergeProfile(base: ProfileConfig, overrides: Partial<ProfileConfig>): ProfileConfig {
-  return { ...base, ...overrides }
+export function withoutProfileValues(config: ProfileConfig, keys: readonly (keyof ProfileConfig)[]): ProfileConfig {
+  const next = { ...config }
+  for (const key of keys) delete next[key]
+  return next
+}
+
+/** Sets a value. A profile holds only values that differ from its defaults. */
+export function withProfileValue<K extends keyof ProfileConfig>(
+  config: ProfileConfig,
+  key: K,
+  value: ProfileConfig[K],
+  defaults: ProfileDefaultsResponse | undefined,
+): ProfileConfig {
+  const withValue = { ...config, [key]: value }
+  const reset = withoutProfileValues(config, [key])
+  return defaults && sameProfile(withValue, reset, defaults) ? reset : withValue
 }
 
 export const SECTION_LABEL_KEYS: Record<FieldSection, `routePlanner.profileEditor.sections.${FieldSection}`> = {

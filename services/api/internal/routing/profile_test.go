@@ -1,11 +1,13 @@
 package routing
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -1175,4 +1177,94 @@ func TestProfilesLoaded(t *testing.T) {
 	if ProfilesLoaded() {
 		t.Fatal("empty set counts as loaded")
 	}
+}
+
+// Clients send the profile name with the values that differ from
+// ProfileDefaults, so both must describe the profile the router uses.
+func TestProfileDefaults_MatchRouterCosts(t *testing.T) {
+	assertSameCosts := func(t *testing.T, name string) {
+		t.Helper()
+		defaults, err := ProfileDefaults(name)
+		if err != nil {
+			t.Fatalf("ProfileDefaults(%q): %v", name, err)
+		}
+		raw, err := json.Marshal(defaults)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var full ProfileConfig
+		if err := json.Unmarshal(raw, &full); err != nil {
+			t.Fatal(err)
+		}
+		byName, err := BuildCostConfig(ProfileConfig{Profile: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		withDefaults, err := BuildCostConfig(full)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for hw := range uint64(32) {
+			for tracktype := range uint64(6) {
+				tags := hw | tracktype<<11
+				if got, want := withDefaults.EdgeCost(tags, 0), byName.EdgeCost(tags, 0); got != want {
+					t.Errorf("%s: highway %d, tracktype %d: cost with defaults = %+v, by name = %+v", name, hw, tracktype, got, want)
+				}
+			}
+		}
+		scalars := func(c *CostConfig) CostConfig {
+			s := *c
+			s.EdgeCost, s.EdgeCostRaw = nil, nil
+			return s
+		}
+		if got, want := scalars(withDefaults), scalars(byName); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: config with defaults = %+v, by name = %+v", name, got, want)
+		}
+	}
+
+	for _, name := range ValidProfileNames {
+		t.Run("shipped/"+name, func(t *testing.T) {
+			assertSameCosts(t, name)
+			defaults, err := ProfileDefaults(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if defaults.SnapThresholdM == nil {
+				t.Error("SnapThresholdM = nil, want the distance the router uses")
+			}
+		})
+	}
+
+	t.Run("customized", func(t *testing.T) {
+		saveAndRestoreBuiltins(t)
+		dir := t.TempDir()
+		// Footways stay blocked for road. Types missing here use the costs of the router.
+		profile := `{
+			"profile": "road", "name": "Test Road",
+			"uphill_cost": 9, "downhill_cost": 4,
+			"uphill_cutoff_pct": 2, "downhill_cutoff_pct": 3,
+			"elev_penalty_buffer_m": 5, "elev_max_buffer_m": 10, "elev_buffer_reduce": 0.01,
+			"allow_steps": false, "turn_cost": 20, "pass0_coefficient": 2.5, "snap_threshold_m": 60,
+			"footway_cost": 3, "cycleway_cost": 4.5, "residential_cost": 6, "track_grade2_cost": 7
+		}`
+		if err := os.WriteFile(filepath.Join(dir, "road.json"), []byte(profile), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadBuiltinProfiles(dir); err != nil {
+			t.Fatal(err)
+		}
+		assertSameCosts(t, "road")
+
+		defaults, err := ProfileDefaults("road")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if defaults.CyclewayCost == nil || *defaults.CyclewayCost != 4.5 {
+			t.Errorf("CyclewayCost = %v, want the value of the file, 4.5", defaults.CyclewayCost)
+		}
+		if defaults.FootwayCost != nil {
+			t.Errorf("FootwayCost = %v, want nil for a blocked type", *defaults.FootwayCost)
+		}
+	})
 }

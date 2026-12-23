@@ -1,12 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { act, waitFor } from '@testing-library/react'
 import type { PlannedRoute, RouteWaypoint } from '@/api/routes'
-import {
-  computeInternalRouteMock,
-  createCurrentStateFixture,
-  makeTestRoute,
-  readyProfile,
-} from './useRoutePlanner.test-support'
+import { computeInternalRouteMock, createCurrentStateFixture, makeTestRoute } from './useRoutePlanner.test-support'
 
 // About 111 m between neighbouring vertices.
 const line = Array.from({ length: 11 }, (_, i) => [11, 47 + i * 0.001])
@@ -51,7 +46,7 @@ describe('useRoutePlanner with waypoints of an imported route', () => {
     act(() => result.current.loadRoute(route))
     await waitFor(() => expect(result.current.lazyFillInProgress).toBe(false))
     await act(async () => {
-      await readyProfile(result).saveRouteAsync({})
+      await result.current.profile.saveRouteAsync({})
     })
 
     const payload = vi.mocked(updateRoute).mock.calls[0][1]

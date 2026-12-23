@@ -852,7 +852,7 @@ func (r *UnifiedRouter) buildDenseApproach(
 // (click_dst).
 func (r *UnifiedRouter) addApproach(result *RouteResult, srcVE, dstVE *VirtualEndpoint,
 	cfg *CostConfig, includeFrom, includeTo bool) {
-	snapThreshold := float64(100)
+	snapThreshold := float64(defaultSnapThresholdM)
 	if cfg.SnapThresholdM > 0 {
 		snapThreshold = float64(cfg.SnapThresholdM)
 	}

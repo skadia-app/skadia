@@ -51,7 +51,7 @@ export function useWaypointEditing(
       const s = getState()
       const updated = assignWaypointTypes([...s.waypoints, newWp])
       updateState(prev => ({ ...prev, waypoints: updated }))
-      if (updated.length >= 2 && s.profileConfig) {
+      if (updated.length >= 2) {
         void calculateSegment(updated[updated.length - 2], newWp)
       }
     },
@@ -82,7 +82,7 @@ export function useWaypointEditing(
       const newWaypoints = s.waypoints.map(w => (w.id === wpId ? { ...w, latlng: newLatlng } : w))
       updateState(prev => ({ ...prev, waypoints: newWaypoints }))
       const idx = newWaypoints.findIndex(w => w.id === wpId)
-      if (idx === -1 || !s.profileConfig) return
+      if (idx === -1) return
       // Return immediately while routing the two neighbours in order.
       const adjacent = newWaypoints.slice(Math.max(0, idx - 1), idx + 2)
       void routeWaypoints(adjacent, { endpointsMoved: true })

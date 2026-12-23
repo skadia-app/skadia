@@ -14,7 +14,7 @@ import {
 import type { PlannerActions, RoutePlannerState } from './state'
 import { serializeRouteStats } from './stats'
 
-function routePayload(state: RoutePlannerState, profile: string): Partial<PlannedRoute> | null {
+function routePayload(state: RoutePlannerState): Partial<PlannedRoute> | null {
   const coordinates = combinedCoordinates(segmentsInWaypointOrder(state.segments, state.waypoints))
   if (coordinates.length < 2) return null
   const totals = segmentTotals(state.segments)
@@ -22,7 +22,7 @@ function routePayload(state: RoutePlannerState, profile: string): Partial<Planne
     waypoints: state.waypoints,
     segments: state.segments,
     geometry_geojson: JSON.stringify({ type: 'LineString', coordinates }),
-    profile,
+    profile: state.profileConfig.profile,
     sport_type: state.sportType,
     sub_type: state.subType,
     is_electric: state.isElectric,
@@ -50,16 +50,7 @@ export function useRouteSaving({ getState, updateState }: PlannerActions, loadRo
 
   const { mutate, mutateAsync, isPending, error } = useMutation({
     mutationFn: ({ state: latest, overrides }: SaveRequest) => {
-      if (!latest.profileConfig) {
-        addToast({
-          type: 'error',
-          title: t('routePlanner.hook.routeNotReadyToSave'),
-          message: t('routePlanner.hook.profileDefaultsNotLoaded'),
-          duration: 0,
-        })
-        return Promise.reject(new Error('profileConfig not loaded'))
-      }
-      const route = routePayload(latest, latest.profileConfig.profile)
+      const route = routePayload(latest)
       if (!route) {
         addToast({
           type: 'error',
