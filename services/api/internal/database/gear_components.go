@@ -305,7 +305,7 @@ func (db *DB) ApplyGearComponents(ctx context.Context, tx pgx.Tx, gearID, userID
 		// UPDATE — gear_id is also in the WHERE so a forged id pointing at
 		// another gear (and thus another user's data) cannot be touched.
 		if _, ok := existingIDs[item.ID]; !ok {
-			return fmt.Errorf("apply components: id %s not found on gear %s", item.ID, gearID)
+			return fmt.Errorf("apply components: %w: %s on gear %s", ErrComponentNotFound, item.ID, gearID)
 		}
 		tag, err := tx.Exec(ctx,
 			`UPDATE gear_components

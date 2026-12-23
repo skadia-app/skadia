@@ -143,6 +143,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Changing equipment through the API with a part that belongs to other equipment answers `400` instead of `500`.
 - Restored workout templates without a source hash can be listed and opened again.
 - An import no longer changes training zones you entered yourself. Before, a device file replaced the values, and the zones were still marked as manual. Values replaced this way cannot be recovered, so check your own zones once. Saving zones also keeps the thresholds a device stored with them.
 - Training zones of a sub-sport, such as mountain biking, have their own tab in the physiological profile and are saved for this sub-sport. Before, only one of several zone sets of a sport was visible, and saving it changed the zones of the sport as a whole. The colors of a track on the map use the zones of the sub-sport too. Zones from a device file without a sub-sport now count for the whole sport. `GET /api/v1/training-zones` lists each sub-sport on its own with `sub_sport`, `sport_type` and `sub_type`, and `zone_names` and `zone_highs` are always lists.
