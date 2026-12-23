@@ -1564,6 +1564,7 @@
       "photosIndexed": "{{current}} / {{total}} fotos indexadas",
       "photosAnalyzed": "{{current}} / {{total}} fotos analizadas",
       "activities": "{{current}} / {{total}} actividades",
+      "recordingPairs": "{{current}} / {{total}} pares comparados",
       "categories": "{{current}} / {{total}} categorías",
       "tours": "{{current}} / {{total}} tours",
       "tiles": "{{current}} / {{total}} teselas",
@@ -1602,7 +1603,9 @@
       "dataImportPhase": "Importando fase {{phase}}",
       "generic": "Procesando",
       "unknownCode": "Fase desconocida",
-      "valueCheckPreview": "Vista previa"
+      "valueCheckPreview": "Vista previa",
+      "fusionFullCheck": "Comparando todas las grabaciones",
+      "fusionChangeCheck": "Comparando las grabaciones nuevas y modificadas"
     },
     "segmentEntity": "Segmento \"{{name}}\"",
     "segmentFallback": "Segmento",

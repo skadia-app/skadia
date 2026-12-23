@@ -13,6 +13,13 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// Phases of fusion_queue_compute: whether the pass compares all pairs or only
+// those that are new or changed since the last pass.
+const (
+	JobPhaseFusionFullCheck   = "fusion_full_check"
+	JobPhaseFusionChangeCheck = "fusion_change_check"
+)
+
 // FusionPair is a pair of recordings the candidate search lists, in canonical
 // order (ActivityIDA < ActivityIDB).
 type FusionPair struct {
@@ -49,6 +56,16 @@ func (p FusionPass) Pending() []FusionPair {
 		}
 	}
 	return pending
+}
+
+// JobPhase returns the job phase of the pass. It compares everything when no
+// result is known, as in the first pass of an account, after
+// RequestFusionRescan or with a new version of the comparison.
+func (p FusionPass) JobPhase() string {
+	if len(p.Pairs) > 0 && len(p.Pending()) == len(p.Pairs) {
+		return JobPhaseFusionFullCheck
+	}
+	return JobPhaseFusionChangeCheck
 }
 
 // FusionPairResult is the outcome of one comparison. Candidate is nil when the

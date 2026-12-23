@@ -97,11 +97,11 @@ export function JobRow({ job, viewer }: { job: ActiveJob; viewer: JobViewer }) {
                 ? job.phase?.startsWith('landmarks:')
                   ? getJobPhaseLabel(job.phase)
                   : t('jobs.progress.tiles', { current: job.progress_current, total: job.progress_total })
-                : job.job_type === 'activity_recompute_all' ||
-                    job.job_type === 'activity_recompute' ||
-                    job.job_type === 'fusion_queue_compute'
+                : job.job_type === 'activity_recompute_all' || job.job_type === 'activity_recompute'
                   ? t('jobs.progress.activities', { current: job.progress_current, total: job.progress_total })
-                  : `${Math.round((job.progress_current / job.progress_total) * 100)}%`
+                  : job.job_type === 'fusion_queue_compute'
+                    ? t('jobs.progress.recordingPairs', { current: job.progress_current, total: job.progress_total })
+                    : `${Math.round((job.progress_current / job.progress_total) * 100)}%`
       : (job.job_type === 'garmin_import' || job.job_type === 'strava_import') &&
           job.status === 'running' &&
           job.progress_total > 0

@@ -1564,6 +1564,7 @@
       "photosIndexed": "{{current}} / {{total}} foto indicizzate",
       "photosAnalyzed": "{{current}} / {{total}} foto analizzate",
       "activities": "{{current}} / {{total}} attività",
+      "recordingPairs": "{{current}} / {{total}} coppie confrontate",
       "categories": "{{current}} / {{total}} categorie",
       "tours": "{{current}} / {{total}} tour",
       "tiles": "{{current}} / {{total}} tile",
@@ -1602,7 +1603,9 @@
       "dataImportPhase": "Importazione fase {{phase}}",
       "generic": "Elaborazione",
       "unknownCode": "Fase sconosciuta",
-      "valueCheckPreview": "Anteprima"
+      "valueCheckPreview": "Anteprima",
+      "fusionFullCheck": "Confronto di tutte le registrazioni",
+      "fusionChangeCheck": "Confronto delle registrazioni nuove e modificate"
     },
     "segmentEntity": "Segmento \"{{name}}\"",
     "segmentFallback": "Segmento",

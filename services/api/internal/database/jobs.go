@@ -151,6 +151,16 @@ func (db *DB) UpdateBackgroundJobPhase(ctx context.Context, jobID, phase string)
 	return err
 }
 
+// StartBackgroundJobPhase sets the phase and starts its progress at 0 of total
+// in one step, so a reader never sees the new phase with the old progress.
+func (db *DB) StartBackgroundJobPhase(ctx context.Context, jobID, phase string, total int64) error {
+	_, err := db.Pool.Exec(ctx,
+		`UPDATE background_jobs SET phase = $2, progress_current = 0, progress_total = $3 WHERE id = $1`,
+		jobID, phase, total,
+	)
+	return err
+}
+
 // UpdateBackgroundJobProgress updates the progress counter for a job.
 func (db *DB) UpdateBackgroundJobProgress(ctx context.Context, jobID string, current int64) error {
 	_, err := db.bestEffortExecutor(ctx).Exec(ctx,

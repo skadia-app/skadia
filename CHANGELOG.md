@@ -111,6 +111,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - FIT files that add nothing count as skipped in the import history: a course or segment that is already present, a segment that is disabled on the device, and a sensor file or workout without usable data. The response to such an upload contains `skip_reason`.
 - The dialog for a sport type conflict shows each source once, as a card you select. The third card keeps the current sport and names it. Before you apply a sport, you can switch electric assist, indoor and virtual on or off if they fit the sport. The import queue calls the matching button “Keep current” instead of “Discard”.
 - The search for possible duplicates (fusion candidates) compares only new and changed recordings with those of the same time instead of all of them after every import, deletion or change. Changes during a run no longer repeat the whole search, and an interrupted run continues where it stopped. The first search after the update compares all recordings once. Saving the import settings compares only the pairs that a changed overlap threshold or time window concerns.
+- The jobs menu shows whether the search for fusion candidates compares all recordings or only new and changed ones, and counts the compared pairs.
 
 ### Removed
 

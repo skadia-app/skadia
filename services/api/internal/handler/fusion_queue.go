@@ -618,7 +618,7 @@ func (h *Handler) runFusionPass(ctx context.Context, jobID, userID string) error
 	}
 	pending := pass.Pending()
 	slog.Info("fusion queue compute: comparing", "job_id", jobID, "pairs", len(pending), "listed", len(pass.Pairs))
-	h.DB.ResetBackgroundJobProgress(ctx, jobID, int64(len(pending))) //nolint:errcheck
+	h.DB.StartBackgroundJobPhase(ctx, jobID, pass.JobPhase(), int64(len(pending))) //nolint:errcheck
 
 	comparison := fusionComparison{
 		h:       h,

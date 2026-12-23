@@ -177,10 +177,24 @@ describe('jobLabels', () => {
     }
   })
 
-  it('names the value check preview phase in job rows and no other phase', async () => {
+  it('names the value check preview phase in job rows and not a general phase', async () => {
     await i18n.changeLanguage('de')
-    expect(getJobRowPhaseLabel({ phase: 'value_check_preview' })).toBe('Vorschau')
-    expect(getJobRowPhaseLabel({ phase: 'download' })).toBeNull()
-    expect(getJobRowPhaseLabel({ phase: undefined })).toBeNull()
+    expect(getJobRowPhaseLabel({ status: 'completed', phase: 'value_check_preview' })).toBe('Vorschau')
+    expect(getJobRowPhaseLabel({ status: 'running', phase: 'download' })).toBeNull()
+    expect(getJobRowPhaseLabel({ status: 'running', phase: undefined })).toBeNull()
+  })
+
+  it('names the kind of a fusion candidate pass while it runs, in all locales', async () => {
+    const labels = new Set<string>()
+    for (const locale of ['de', 'en', 'fr', 'it', 'es']) {
+      await i18n.changeLanguage(locale)
+      for (const phase of ['fusion_full_check', 'fusion_change_check'] as const) {
+        const label = getJobRowPhaseLabel({ status: 'running', phase })
+        expect(label, locale).not.toBe(i18n.t('jobs.phase.unknownCode'))
+        labels.add(label ?? '')
+        expect(getJobRowPhaseLabel({ status: 'completed', phase })).toBeNull()
+      }
+    }
+    expect(labels.size).toBe(10)
   })
 })

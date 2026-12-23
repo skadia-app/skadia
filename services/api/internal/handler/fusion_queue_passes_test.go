@@ -107,6 +107,9 @@ func TestFusionQueue_StoredBatchSurvivesProcessEnd(t *testing.T) {
 	fusionDays(t, db, userID, 4)
 	pass := loadFusionTestPass(t, db, userID)
 	keys := fusionKeys(pass.Pairs)
+	if pass.JobPhase() != database.JobPhaseFusionFullCheck {
+		t.Error("the first pass of an account is not marked as such")
+	}
 	batch := compareFusionTestPairs(t, db, userID, pass, pass.Pairs[:2])
 	for range 2 { // a repeated batch, as after a lost confirmation, changes nothing
 		if err := db.StoreFusionResults(ctx, userID, pass, batch); err != nil {
@@ -115,6 +118,9 @@ func TestFusionQueue_StoredBatchSurvivesProcessEnd(t *testing.T) {
 	}
 	if !fusionTestCacheStale(t, db, userID) {
 		t.Fatal("storing a batch made the cache current")
+	}
+	if loadFusionTestPass(t, db, userID).JobPhase() != database.JobPhaseFusionChangeCheck {
+		t.Error("a pass that continues is marked as the first")
 	}
 	compared := recordFusionCompares(h, userID, nil)
 	runFusionJob(t, h, userID)

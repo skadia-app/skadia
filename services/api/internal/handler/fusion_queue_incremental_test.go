@@ -484,7 +484,15 @@ func TestFusionQueue_ChangeDuringPassIsCaughtUp(t *testing.T) {
 	}
 	assertFusionCompares(t, &catchUp, "catch-up", want...)
 	assertFusionCandidatesComplete(t, db, userID, "after the catch-up")
-	t.Logf("progress: %v", phases)
+
+	// The catch-up starts its own progress under a phase of its own.
+	wantPhases := []string{"fusion_full_check 0/4", "fusion_full_check 1/4", "fusion_full_check 2/4", "fusion_full_check 3/4"}
+	for i := range want {
+		wantPhases = append(wantPhases, fmt.Sprintf("fusion_change_check %d/%d", i, len(want)))
+	}
+	if !slices.Equal(phases, wantPhases) {
+		t.Errorf("job progress = %q, want %q", phases, wantPhases)
+	}
 }
 
 func TestFusionQueue_FailedComparisonIsNotDone(t *testing.T) {

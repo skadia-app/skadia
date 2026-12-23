@@ -81,6 +81,8 @@ const JOB_NOTIFICATION_STATUSES = new Set(['running', 'completed', 'failed'])
 const JOB_PHASE_LABEL_KEYS: Record<string, string> = {
   enrichment: 'enrichment',
   value_check_preview: 'valueCheckPreview',
+  fusion_full_check: 'fusionFullCheck',
+  fusion_change_check: 'fusionChangeCheck',
   splitting: 'splitting',
   download: 'download',
   filter: 'filter',
@@ -163,9 +165,14 @@ export function getJobPhaseLabel(phase: string): string {
 // must not read as a run that changes data.
 const JOB_ROW_PHASES = new Set(['value_check_preview'])
 
+// Phases a row names only while the job runs: they say what the progress counts.
+const RUNNING_JOB_ROW_PHASES = new Set(['fusion_full_check', 'fusion_change_check'])
+
 /** The phase label a job row shows under its type label, or null. */
-export function getJobRowPhaseLabel(job: Pick<ActiveJob, 'phase'>): string | null {
-  return job.phase && JOB_ROW_PHASES.has(job.phase) ? getJobPhaseLabel(job.phase) : null
+export function getJobRowPhaseLabel(job: Pick<ActiveJob, 'phase' | 'status'>): string | null {
+  if (!job.phase) return null
+  const named = JOB_ROW_PHASES.has(job.phase) || (job.status === 'running' && RUNNING_JOB_ROW_PHASES.has(job.phase))
+  return named ? getJobPhaseLabel(job.phase) : null
 }
 
 export function getJobMessageLabel(job: Pick<ActiveJob, 'message_code' | 'params'>): string | null {
