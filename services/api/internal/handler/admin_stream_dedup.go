@@ -746,7 +746,7 @@ func (h *Handler) applyStreamDedupActivity(
 		effectiveHasGPS := cand.HasGPS
 		var recomputeErrs []error
 		if conflictItem.ConflictGroups > 0 && hasGPSConflictColumn(conflictItem.Columns) {
-			hasGPS, trackErr := h.DB.RebuildActivityTrackAndPublic(recomputeCtx, cand.ActivityID, cand.UserID)
+			hasGPS, trackErr := h.DB.RebuildActivityTrack(recomputeCtx, cand.ActivityID)
 			if trackErr != nil {
 				slog.Warn("stream dedup: rebuild activity track and privacy mask failed",
 					"job_id", jobID, "activity_id", cand.ActivityID, "error", trackErr)

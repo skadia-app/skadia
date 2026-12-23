@@ -147,8 +147,15 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to apply metadata overrides", r.URL.Path)
 		return
 	}
-	if err := applyFusionSportSelection(ctx, tx, h.DB, merged.ID, req.Sport, req.GroupID); err != nil {
+	sportChanged, err := applyFusionSportSelection(ctx, tx, h.DB, merged.ID, req.Sport, req.GroupID)
+	if err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+		return
+	}
+	// After the sport selection: it may lift an exclusion.
+	if err := applyFusionDisplaySettings(ctx, tx, merged.ID, ids, req.Sport != nil); err != nil {
+		slog.Error("fusion-merge: apply display settings failed", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to apply display settings", r.URL.Path)
 		return
 	}
 
@@ -158,6 +165,7 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 	}
 
 	fp := input.finalizeParams(merged)
+	fp.sportChanged = sportChanged
 	mergeWarnings, mergedTotals, err := h.applyFusionTxExtras(ctx, tx, fp)
 	if err != nil {
 		slog.Error("fusion-merge: applyFusionTxExtras failed, rolling back", "merged_id", merged.ID, "error", err)

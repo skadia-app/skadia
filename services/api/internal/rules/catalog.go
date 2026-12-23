@@ -1,8 +1,10 @@
 package rules
 
 import (
+	"slices"
 	"strings"
 
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
@@ -180,7 +182,7 @@ func buildFields() []FieldDefinition {
 				f.Reference = "tag"
 				f.Resolver = "tags"
 			case "visibility":
-				f.Options = strings.Fields("private bekannte instanz federation public")
+				f.Options = slices.Clone(model.ActivityVisibilityLevels)
 			case "has_lift":
 				f.Inputs = []string{"lift_count"}
 				f.Nullable = true

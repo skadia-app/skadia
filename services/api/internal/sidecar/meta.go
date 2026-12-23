@@ -47,18 +47,21 @@ type MetaFile struct {
 	CreatedAt        time.Time `json:"created_at"`
 
 	// v3 — User-editable fields (not regenerable from FIT)
-	Description   string   `json:"description,omitempty"`
-	Tags          []string `json:"tags,omitempty"`
-	GearID        string   `json:"gear_id,omitempty"`
-	GearName      string   `json:"gear_name,omitempty"`
-	Visibility    string   `json:"visibility,omitempty"`
-	WorkoutFeel   *int     `json:"workout_feel,omitempty"`
-	WorkoutRpe    *int     `json:"workout_rpe,omitempty"`
-	IsElectric    bool     `json:"is_electric,omitempty"`
-	IsElectricOld bool     `json:"is_ebike,omitempty"` // legacy compat for old exports
-	IsVirtual     bool     `json:"is_virtual,omitempty"`
-	IsManualEntry bool     `json:"is_manual_entry,omitempty"`
-	Source        string   `json:"source,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Tags        []string `json:"tags,omitempty"`
+	GearID      string   `json:"gear_id,omitempty"`
+	GearName    string   `json:"gear_name,omitempty"`
+	Visibility  string   `json:"visibility,omitempty"`
+	// Files written before these two fields existed parse with them empty.
+	HideMap        bool           `json:"hide_map,omitempty"`
+	DataVisibility map[string]any `json:"data_visibility,omitempty"`
+	WorkoutFeel    *int           `json:"workout_feel,omitempty"`
+	WorkoutRpe     *int           `json:"workout_rpe,omitempty"`
+	IsElectric     bool           `json:"is_electric,omitempty"`
+	IsElectricOld  bool           `json:"is_ebike,omitempty"` // legacy compat for old exports
+	IsVirtual      bool           `json:"is_virtual,omitempty"`
+	IsManualEntry  bool           `json:"is_manual_entry,omitempty"`
+	Source         string         `json:"source,omitempty"`
 
 	// v3.1 — Felder die für vollständigen Restore nötig sind
 	UserID                 string   `json:"user_id"`
@@ -135,6 +138,8 @@ func GenerateMetaFull(activityID string, data *model.ActivityData, activity *mod
 		m.Tags = activity.Tags
 		m.GearID = derefStr(activity.GearID)
 		m.Visibility = activity.Visibility
+		m.HideMap = activity.HideMap
+		m.DataVisibility = activity.DataVisibility
 		m.WorkoutFeel = activity.WorkoutFeel
 		m.WorkoutRpe = activity.WorkoutRpe
 		m.SportType = activity.SportType

@@ -57,6 +57,9 @@ func runSplitTransition(ctx context.Context, h *Handler, item database.ValueTran
 			res.AltitudeRestore = restore
 			return *res
 		}
+	} else {
+		// The earlier run may have stopped before the follow-up steps.
+		h.rebuildPart2Heatmap(ctx, item.UserID, item.Split.NewActivityID)
 	}
 	res := runDEMApplyTransition(ctx, h, item)
 	res.AltitudeRestore = restore

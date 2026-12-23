@@ -24,7 +24,7 @@ func TestApplyFusionSportSelectionPersistsTupleAndModifiers(t *testing.T) {
 
 	isElectric := true
 	isVirtual := true
-	if err := applyFusionSportSelection(ctx, db.Pool, db, activityID, &FusionSportSelection{
+	if _, err := applyFusionSportSelection(ctx, db.Pool, db, activityID, &FusionSportSelection{
 		SportType:  "mountain_biking",
 		IsElectric: &isElectric,
 		IsVirtual:  &isVirtual,
@@ -69,7 +69,7 @@ func TestApplyFusionSportSelectionKeepsParsedSnapshotAndClearsVirtualHeatmap(t *
 	}
 
 	isVirtual := false
-	if err := applyFusionSportSelection(ctx, db.Pool, db, activityID, &FusionSportSelection{
+	if _, err := applyFusionSportSelection(ctx, db.Pool, db, activityID, &FusionSportSelection{
 		SportType: "cycling",
 		SubType:   "mountain",
 		IsVirtual: &isVirtual,
@@ -102,7 +102,7 @@ func TestApplyFusionSportSelectionKeepsHeatmapExclusion(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE activities SET exclude_from_heatmap = true WHERE id = $1`, activityID); err != nil {
 		t.Fatal(err)
 	}
-	if err := applyFusionSportSelection(ctx, pool, db, activityID, &FusionSportSelection{SportType: "cycling"}, nil); err != nil {
+	if _, err := applyFusionSportSelection(ctx, pool, db, activityID, &FusionSportSelection{SportType: "cycling"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	var virtual, excluded bool

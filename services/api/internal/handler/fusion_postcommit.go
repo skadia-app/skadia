@@ -25,6 +25,13 @@ func (h *Handler) postCommitFusionCleanup(ctx context.Context, p fusionFinalizeP
 	cleanupCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 
+	// Runs last on every return: it can take minutes and must not use up the
+	// time of the steps for the merged activity.
+	defer func() {
+		if err := h.reconcileGroupSportChange(ctx, p.userID, p.sportChanged, false); err != nil {
+			slog.Warn("fusion-merge: reconcile group members failed", "merged_id", p.merged.ID, "error", err)
+		}
+	}()
 	refreshSources := sync.OnceFunc(func() { h.refreshFusionSources(ctx, p) })
 	defer refreshSources()
 
@@ -125,8 +132,7 @@ func (h *Handler) rebuildFusionArtifacts(ctx context.Context, p fusionFinalizePa
 	}
 
 	// Rebuild track + heatmap AFTER commit — only now can db.Pool see the new
-	// merged activity and its streams. EnsureActivityTrack is used because
-	// RebuildActivityTrack only UPDATEs an existing row (which doesn't exist yet).
+	// merged activity and its streams.
 	if freshMerged.HasGPS {
 		if err := h.DB.EnsureActivityTrack(ctx, p.merged.ID); err != nil {
 			if ctx.Err() == nil {
