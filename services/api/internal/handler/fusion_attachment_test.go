@@ -75,10 +75,19 @@ func TestFusionFITAttachmentWithSinglePoolConnection(t *testing.T) {
 	if !found {
 		t.Fatal("attachment lacks its session")
 	}
-	// The dedicated lock must be gone when attachment returns.
-	var unlocked bool
-	if err := f.pool.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended('activity_postprocess:' || $1, 0))`, id).Scan(&unlocked); err != nil || !unlocked {
-		t.Fatalf("attachment retained its lock: unlocked=%t err=%v", unlocked, err)
+	// Attachment releases its lock by closing the connection that holds it.
+	// The server frees the lock when it has noticed, shortly after the return.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var unlocked bool
+		if err := f.pool.QueryRow(t.Context(), `SELECT pg_try_advisory_xact_lock(hashtextextended('activity_postprocess:' || $1, 0))`, id).Scan(&unlocked); err != nil {
+			t.Fatal(err)
+		}
+		if unlocked {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("attachment retained its lock")
+		}
 	}
 }
 
