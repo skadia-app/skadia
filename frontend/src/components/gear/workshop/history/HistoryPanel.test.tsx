@@ -177,6 +177,26 @@ describe('History route', () => {
     expect(retry).toHaveBeenCalledOnce()
   })
 
+  it('starts review against the revision of the completed operation context', () => {
+    records.mockImplementation((query: WorkshopQuery, enabled) =>
+      !enabled
+        ? result()
+        : result(
+            response(query, {
+              operations: query.section === 'operations' ? [operation] : [],
+            }),
+          ),
+    )
+    const { start } = show(`${filters}&history=operations`)
+    fireEvent.click(screen.getByRole('button', { name: 'Korrigieren' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Änderungen prüfen' }))
+    expect(start).toHaveBeenCalledWith(
+      [expect.objectContaining({ kind: 'status', supersedes: operation.id, at: operation.at })],
+      expect.any(Function),
+      'complete',
+    )
+  })
+
   it('names the activities of evidence rows by their titles and an untitled one as such', () => {
     const row = (activityId: string, activityTitle?: string): WorkshopEvidence => ({
       target,

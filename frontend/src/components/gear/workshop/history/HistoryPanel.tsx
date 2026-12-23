@@ -13,10 +13,11 @@ import { useRecords } from '../useRecords'
 import { lookup, nameOf } from '../rows'
 import type { useWorkshopLinks } from '../workshopLinks'
 import type { StartReview } from '../WorkshopConfirmation'
-import type { HistorySection, RetroactiveContext } from './types'
+import type { HistorySection, RetroactiveContext, HistoryEdit } from './types'
 import { intervalGroups } from './historyGroups'
 import { positionLabels } from '../positionLabels'
 import { legacyPointLink } from '../review/legacyPoints'
+import { useCorrectionRecords } from './useCorrectionRecords'
 import { WorkshopHistory } from './WorkshopHistory'
 import { LoadFailed, Loading, ReadState } from '../readState'
 
@@ -45,6 +46,7 @@ export function HistoryPanel(props: HistoryPanelProps) {
 function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, onRetroactive }: HistoryPanelProps) {
   const { t, i18n } = useTranslation()
   const schema = useGearSchema()
+  const [editor, setEditor] = useState<HistoryEdit | null>(null)
   const [lastValid, setLastValid] = useState<Range>()
   const { from, through, asOf, activity } = selection.range
   const valid = selection.rangeValid && selection.asOfValid
@@ -55,6 +57,7 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
   const range = valid ? selection.range : lastValid
   const language = supportedLanguageFrom(i18n.language)
   const positionLabel = positionLabels(rows, schema, language)
+  const scoped = Boolean(gearId || partId)
   const scope: WorkshopQuery = { view: 'history', gear: gearId, part: partId, mount: 'period' }
   const position = links.search.get('position') || undefined
   const requested = sections.find(item => item === links.search.get('history'))
@@ -77,6 +80,8 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
     !!range && section === 'intervals' && !!intervals.view?.counts.legacyConflicts,
   )
   const active = { intervals, operations, evidence, audit }[section]
+
+  const correction = useCorrectionRecords(scope, scoped ? { ...range, position } : undefined, !!editor)
 
   const view: WorkshopView | undefined = active.view
   function setSection(next: HistorySection) {
@@ -118,11 +123,13 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
         section={section}
         onSectionChange={setSection}
         operations={operations.view?.operations}
+        {...correction.dialog}
         audit={audit.view?.audit}
         intervals={intervals.view?.intervals}
         evidence={evidence.view?.evidence}
         legacyConflicts={legacy.view?.legacyConflicts}
         legacyServices={carried.view?.events?.filter(event => event.legacy && !event.operationId)}
+        onEditingChange={setEditor}
         onTargetSelect={links.openTarget}
         onLegacyConflict={conflict => {
           const { target } = conflict
@@ -132,8 +139,11 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
           if (open) open()
           else links.navigate(links.url(undefined, { tab: 'review', component: null }))
         }}
-        receipts={active.view?.receipts}
-        measurementSeries={active.view?.measurementSeries}
+        receipts={[...(active.view?.receipts ?? []), ...(correction.context?.receipts ?? [])]}
+        measurementSeries={{
+          ...correction.context?.measurementSeries,
+          ...active.view?.measurementSeries,
+        }}
         onActivitySelect={links.reviewLinks.onActivity}
         onSnapshot={selection.setAsOf}
         onRetroactive={onRetroactive}
@@ -148,7 +158,9 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
               }),
             )
         }}
-        onReview={(changes, done) => start(changes, done, view?.revision)}
+        onReview={(changes, done) =>
+          start(changes, done, editor ? (correction.context?.revision ?? view?.revision) : view?.revision)
+        }
         hasMore={{
           intervals: !!intervals.more && !intervals.failed,
           operations: !!operations.more && !operations.failed,

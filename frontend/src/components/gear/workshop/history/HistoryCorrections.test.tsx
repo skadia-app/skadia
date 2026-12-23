@@ -1,0 +1,141 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { WorkshopLocation } from '@/api/workshop'
+import { gearSchema } from '@/lib/generatedGearSchema'
+import { careAccount, careOperation, waxed, waxing } from '@/test/workshopCareAccount'
+import { createWorkshopServer, fakeRow, type FakeAccountSeed } from '@/test/workshopFakeServer'
+import type { StartReview } from '../WorkshopConfirmation'
+import { useWorkshopSelection } from '../selection'
+import { useWorkshopLinks } from '../workshopLinks'
+import { HistoryPanel } from './HistoryPanel'
+
+const { apiClient } = vi.hoisted(() => ({ apiClient: vi.fn() }))
+vi.mock('@/api/client', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/client')>()),
+  apiClient,
+}))
+vi.mock('@/lib/auth', () => ({ isAuthenticated: () => false, apiFetch: vi.fn() }))
+vi.mock('@/providers/UserProvider', () => ({
+  useCurrentUserId: () => 'owner',
+  useUser: () => ({ locale: 'de', units: 'metric' }),
+  useAccountCurrency: () => 'EUR',
+}))
+
+const start = vi.fn<StartReview>()
+const seed = careAccount()
+
+function History({ rows }: { rows: ReturnType<ReturnType<typeof createWorkshopServer>['rows']> }) {
+  const links = useWorkshopLinks()
+  const selection = useWorkshopSelection('Europe/Berlin', new Date('2025-06-01'))
+  return (
+    <HistoryPanel
+      rows={rows}
+      selection={selection}
+      links={links}
+      zone="Europe/Berlin"
+      start={start}
+      onRetroactive={vi.fn()}
+    />
+  )
+}
+
+function show(account: FakeAccountSeed = seed) {
+  const server = createWorkshopServer({ owner: account }, () => 'owner')
+  apiClient.mockImplementation((path: string, options?: object) => server.handle(path, options))
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter initialEntries={['/gear?tab=history&history=operations']}>
+        <History rows={server.rows()} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+const dialog = () => within(screen.getByRole('dialog'))
+async function entry(id: string) {
+  const find = () => document.querySelector<HTMLElement>(`[data-operation="${id}"]`)
+  await vi.waitFor(() => expect(find()).not.toBeNull())
+  return within(find()!)
+}
+const review = () => fireEvent.click(dialog().getByRole('button', { name: 'Änderungen prüfen' }))
+
+beforeEach(() => {
+  apiClient.mockReset()
+  start.mockClear()
+})
+
+describe('Corrections in the history', () => {
+  it('settles the work of a cancelled task together with it', async () => {
+    show()
+    fireEvent.click((await entry('waxing-op')).getByRole('button', { name: 'Stornieren' }))
+    expect(await dialog().findByRole('radio', { name: /^Behalten/ })).toBeChecked()
+    review()
+    expect(start.mock.lastCall?.[0]).toMatchObject([
+      { kind: 'cancel', supersedes: 'waxing-op' },
+      {
+        kind: 'service',
+        supersedes: 'waxed-op',
+        at: waxed.at,
+        data: { service: { event: { taskIds: [], description: waxing.name } } },
+      },
+    ])
+    fireEvent.click(dialog().getByRole('radio', { name: 'Ebenfalls entfernen' }))
+    await vi.waitFor(() => expect(dialog().getByRole('button', { name: 'Änderungen prüfen' })).toBeEnabled())
+    review()
+    expect(start.mock.lastCall?.[0]).toMatchObject([
+      { kind: 'cancel', supersedes: 'waxing-op' },
+      { kind: 'cancel', supersedes: 'waxed-op' },
+    ])
+  })
+
+  /** A bike with both wheels and a chain that were mounted together. */
+  function mountedTogether(): FakeAccountSeed {
+    const row = (
+      kind: 'gear' | 'part',
+      id: string,
+      name: string,
+      typeKey: string,
+      place: Partial<WorkshopLocation>,
+    ) => {
+      const at = { state: 'mounted', free: false, active: true, reminders: true, ...place } as WorkshopLocation
+      const base = fakeRow(kind, id, name, typeKey, { at, today: at })
+      const template = gearSchema.templates?.find(item => item.key === typeKey)
+      return { ...base, identity: { ...base.identity!, definition: { target: base.target, typeKey, template } } }
+    }
+    const on = (slot: string) => ({ gearId: 'bike', slot })
+    return {
+      rows: [
+        row('gear', 'bike', 'Tourenrad', 'bike', { state: 'active' }),
+        row('gear', 'other', 'Stadtrad', 'bike', { state: 'active' }),
+        row('part', 'front', 'Vorderrad', 'bike.wheel', on('wheel_front')),
+        row('part', 'rear', 'Hinterrad', 'bike.wheel', on('wheel_rear')),
+        row('part', 'chain', 'Kette', 'bike.chain', on('chain')),
+      ],
+      records: {
+        operations: [
+          careOperation('mounting', {
+            kind: 'move',
+            target: { kind: 'part', id: 'front' },
+            data: {
+              moves: [
+                { partId: 'front', ...on('wheel_front') },
+                { partId: 'rear', ...on('wheel_rear') },
+                { partId: 'chain', ...on('chain') },
+              ],
+            },
+          }),
+        ],
+      },
+    }
+  }
+  it('says how many parts a mounting concerns, and once that they stay', async () => {
+    show(mountedTogether())
+    const listed = await entry('mounting')
+    fireEvent.click(listed.getByRole('button', { name: 'Stornieren' }))
+    expect(dialog().getByText('und 2 weitere Teile')).toBeInTheDocument()
+    expect(dialog().getAllByText(/in deinem Bestand/)).toHaveLength(1)
+    expect(dialog().getByText(/^Alle 3 Teile bleiben in deinem Bestand/)).toBeInTheDocument()
+  })
+})
