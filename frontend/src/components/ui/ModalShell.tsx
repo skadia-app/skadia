@@ -21,6 +21,8 @@ interface ModalShellProps {
   ariaLabelledBy?: string
   /** Accessible name when no visible heading names the dialog. */
   ariaLabel?: string
+  /** Id of the element that explains the dialog, e.g. the question of a confirmation. */
+  ariaDescribedBy?: string
 }
 
 export function ModalShell({
@@ -30,6 +32,7 @@ export function ModalShell({
   className,
   ariaLabelledBy,
   ariaLabel,
+  ariaDescribedBy,
 }: ModalShellProps) {
   const { t } = useTranslation()
   const panelRef = useRef<HTMLDivElement>(null)
@@ -172,6 +175,7 @@ export function ModalShell({
       aria-modal="true"
       aria-labelledby={ariaLabelledBy}
       aria-label={ariaLabelledBy ? undefined : (ariaLabel ?? t('common.dialog'))}
+      aria-describedby={ariaDescribedBy}
       onFocus={e => {
         ownFocus.current = e.nativeEvent
       }}
