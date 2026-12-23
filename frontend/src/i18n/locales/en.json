@@ -8316,6 +8316,9 @@
       "recordFor": "Log maintenance for {{name}}",
       "recordReadingFor": "Record a reading for {{name}}",
       "editFor": "Edit {{name}}",
+      "lastMeasurement": "Latest reading",
+      "showAllMeasurements": "Show all",
+      "lifetimeUsage": "Total usage",
       "measurements": {
         "title": "Measurement series",
         "addSeries": "New series",

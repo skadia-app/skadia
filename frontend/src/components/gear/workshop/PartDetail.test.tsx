@@ -451,6 +451,12 @@ it('offers a position to a mounted part that can still take one', async () => {
   expect(screen.queryByRole('button', { name: 'Assign position' })).toBeNull()
 })
 
+it('adds the measurements tab only when measurements are provided', () => {
+  respond()
+  show('', { renderMeasurements: () => <p>Measurements stub</p> })
+  expect(tab(/^measurements$/i)).toBeTruthy()
+})
+
 it('closes the detail from the keyboard and offers a retry while it is unavailable', async () => {
   const onClose = vi.fn()
   const refetch = vi.fn()
@@ -686,6 +692,11 @@ const cared: WorkshopRow = {
     ],
   },
 }
+const readings = [
+  { id: 'p1', seriesId: tread.id, at: day('2026-04-01'), order: 1, value: 3.8, operationId: 'o1', target: tire.target },
+  { id: 'p2', seriesId: tread.id, at: day('2026-05-20'), order: 2, value: 2.3, operationId: 'o2', target: tire.target },
+]
+
 it('records and edits each interval and measurement from links below its bar', async () => {
   respond(cared)
   const onChange = vi.fn()
@@ -715,6 +726,41 @@ it('records and edits each interval and measurement from links below its bar', a
   expect(screen.queryByRole('button', { name: 'Edit Rotation' })).toBeNull()
   await user.click(screen.getByRole('button', { name: 'Plan maintenance' }))
   expect(onChange).toHaveBeenLastCalledWith('interval', expect.objectContaining({ name: 'Front tire' }))
+})
+
+it('summarises the latest reading and the total usage, and opens all readings', async () => {
+  respond(cared)
+  const user = userEvent.setup()
+  show('', { renderMeasurements: () => <p>Measurements stub</p> })
+  expect(screen.getByRole('heading', { name: 'Latest reading' })).toBeTruthy()
+  expect(screen.getByText('2.3 mm')).toBeTruthy()
+  expect(screen.getByRole('heading', { name: 'Total usage' })).toBeTruthy()
+  expect(screen.getByText('60.0 km')).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: 'Show all' }))
+  expect(tab(/^measurements$/i).getAttribute('aria-selected')).toBe('true')
+  expect(screen.getByText('Measurements stub')).toBeTruthy()
+})
+
+it('charts each measurement series with its limit and edits single readings', async () => {
+  const { PartMeasurements } = await import('./PartMeasurements')
+  hooks.pages.mockReturnValue(success(view({ section: 'points', points: readings })))
+  const onEdit = vi.fn()
+  const user = userEvent.setup()
+  render(<PartMeasurements row={cared} zone="UTC" onEdit={onEdit} />)
+  expect(hooks.pages).toHaveBeenCalledWith(
+    expect.objectContaining({ view: 'part', part: 'tire', section: 'points' }),
+    true,
+  )
+  expect(screen.getByRole('img', { name: 'Trend of Tread depth' })).toBeTruthy()
+  expect(screen.getByText('Warning at 2 mm or below')).toBeTruthy()
+  const values = screen.getAllByRole('listitem').map(item => item.textContent)
+  expect(values).toEqual([expect.stringContaining('2.3 mm'), expect.stringContaining('3.8 mm')])
+  await user.click(screen.getByRole('button', { name: /Edit reading from Apr 1, 2026/ }))
+  expect(onEdit).toHaveBeenLastCalledWith({ kind: 'point', point: readings[0], target: tire.target })
+  await user.click(screen.getByRole('button', { name: /^record reading$/i }))
+  expect(onEdit).toHaveBeenLastCalledWith({ kind: 'point', seriesId: 'tread-series', target: tire.target })
+  await user.click(screen.getByRole('button', { name: 'New series' }))
+  expect(onEdit).toHaveBeenLastCalledWith({ kind: 'series', target: tire.target })
 })
 
 it('marks usage per equipment that is only proven in part, or estimated', async () => {

@@ -8316,6 +8316,9 @@
       "recordFor": "Registra manutenzione per {{name}}",
       "recordReadingFor": "Registra una misura per {{name}}",
       "editFor": "Modifica {{name}}",
+      "lastMeasurement": "Ultima misura",
+      "showAllMeasurements": "Mostra tutto",
+      "lifetimeUsage": "Utilizzo totale",
       "measurements": {
         "title": "Serie di misure",
         "addSeries": "Nuova serie",

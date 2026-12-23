@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { ArrowLeftRight, ChevronLeft, Ellipsis, Link2, Wrench, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useWorkshop, type WorkshopFilters, type WorkshopRow } from '@/api/workshop'
@@ -7,8 +7,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { useGearSchema } from '@/lib/gearSchema'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
-import { formatVolume } from './format'
+import { compareChangeInstants } from './changeTimeValue'
+import { formatVolume, formatWorkshopTotal } from './format'
 import { PartIcon } from './PartIcon'
+import { measurementText, measurementNumber } from './maintenance/conditionText'
 import { careActions } from './careActions'
 import type { CareEditor } from './maintenance/types'
 import { assemblyTemplate, layoutOf } from './editor/catalog'
@@ -22,6 +24,7 @@ import { formatLocalDay, partDate } from './dates'
 import {
   partPositionLabel,
   partStateLabel,
+  preferredPartMetrics,
   partTypeLabel,
   type WorkshopPartChange,
   type WorkshopPartIntent,
@@ -29,6 +32,7 @@ import {
   type WorkshopPartTask,
 } from './partPresentation'
 import { secondaryClass, inlineLinkClass, primaryClass } from './controls'
+import { usageMetricLabels } from '@/lib/gearUsageMetrics'
 import type { WorkshopSelection } from './selection'
 import { brandModelName } from './identityCodes'
 import { confirmed } from './rows'
@@ -44,6 +48,8 @@ export interface PartDetailProps {
   onChange?: WorkshopPartChange
   maintenance?: WorkshopPartMaintenance
   equipmentNames?: ReadonlyMap<string, string>
+  /** `past` tells that the part is shown at an earlier day, where nothing is changed. */
+  renderMeasurements?: (row: WorkshopRow, past: boolean) => ReactNode
   positionLabel?: (position: string) => string
   /** Opens a maintenance or measurement editor for this part. */
   onCare?: (editor: CareEditor) => void
@@ -53,7 +59,7 @@ export interface PartDetailProps {
   beside?: boolean
 }
 
-type DetailTab = 'maintenance' | 'usage'
+type DetailTab = 'maintenance' | 'usage' | 'measurements'
 
 const mainAction = 'grow basis-24 whitespace-nowrap'
 export function PartDetail({
@@ -64,6 +70,7 @@ export function PartDetail({
   onChange,
   maintenance: listed,
   equipmentNames,
+  renderMeasurements,
   positionLabel,
   onCare,
   parts = [],
@@ -276,7 +283,7 @@ export function PartDetail({
           aria-label={t('workshop.parts.detailTabs')}
           className="h-auto w-full flex-wrap justify-start gap-x-1 rounded-none border-b border-neutral-200 bg-transparent p-0 dark:border-neutral-800 dark:bg-transparent"
         >
-          {['maintenance', 'usage'].map(tab => (
+          {['maintenance', 'usage', ...(renderMeasurements ? ['measurements'] : [])].map(tab => (
             <TabsTrigger
               key={tab}
               value={tab}
@@ -296,6 +303,12 @@ export function PartDetail({
           />
           <p className="text-xs text-neutral-600 dark:text-neutral-400">{t('workshop.parts.todayState')}</p>
           {row.fill && <PartFill fill={row.fill} zone={zone} />}
+          <LastMeasurement
+            row={row}
+            zone={zone}
+            onShowAll={renderMeasurements ? () => selectTab('measurements') : undefined}
+          />
+          <PartLifetime row={row} />
         </TabsContent>
         <TabsContent value="usage" className="space-y-3 pt-1">
           <PartUsage
@@ -310,6 +323,11 @@ export function PartDetail({
             }
           />
         </TabsContent>
+        {renderMeasurements && (
+          <TabsContent value="measurements" className="pt-1">
+            {renderMeasurements(row, selection.historical)}
+          </TabsContent>
+        )}
       </Tabs>
     </article>
   )
@@ -353,6 +371,60 @@ function ServiceAction({
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
+  )
+}
+
+/** The newest reading of any measurement series of the part. */
+function LastMeasurement({ row, zone, onShowAll }: { row: WorkshopRow; zone: string; onShowAll?: () => void }) {
+  const { t, i18n } = useTranslation()
+  const names = new Map(row.care?.series?.map(series => [series.id, series]))
+  const readings = (row.care?.measurements ?? []).flatMap(status =>
+    status.latest ? [{ ...status, latest: status.latest }] : [],
+  )
+  const latest = readings.sort((a, b) => compareChangeInstants(b.latest.at, a.latest.at))[0]
+  if (!latest) return null
+  const series = names.get(latest.id)
+  const number = measurementNumber(i18n.language)
+  return (
+    <section className="space-y-1 pt-1">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold">{t('workshop.parts.lastMeasurement')}</h3>
+        {onShowAll && (
+          <button type="button" className={`text-sm ${inlineLinkClass}`} onClick={onShowAll}>
+            {t('workshop.parts.showAllMeasurements')}
+          </button>
+        )}
+      </div>
+      <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+        <span className="text-neutral-600 dark:text-neutral-400">
+          {[series?.name, partDate(latest.latest.at, zone, i18n.language)].filter(Boolean).join(' · ')}
+        </span>
+        <span className={`font-semibold tabular-nums ${latest.warning ? 'text-rose-700 dark:text-rose-300' : ''}`}>
+          {measurementText(latest.latest.value, series?.unit ?? latest.unit, number, t)}
+        </span>
+      </div>
+    </section>
+  )
+}
+
+/** Lifetime usage of the part in its preferred metrics. */
+function PartLifetime({ row }: { row: WorkshopRow }) {
+  const { t } = useTranslation()
+  const units = useUnitFormatters()
+  const metrics = preferredPartMetrics(row.definition?.defaults?.metrics).filter(metric => row.lifetime[metric])
+  if (!metrics.length) return null
+  return (
+    <section className="space-y-1 pt-1">
+      <h3 className="text-sm font-semibold">{t('workshop.parts.lifetimeUsage')}</h3>
+      <dl className="grid grid-cols-3 gap-3 tabular-nums">
+        {metrics.slice(0, 3).map(metric => (
+          <div key={metric} className="min-w-0 text-xs">
+            <dt className="text-neutral-600 dark:text-neutral-400">{t(usageMetricLabels[metric])}</dt>
+            <dd className="text-sm font-semibold">{formatWorkshopTotal(metric, row.lifetime, units)}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
   )
 }
 

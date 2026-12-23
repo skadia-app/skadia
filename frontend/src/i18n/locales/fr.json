@@ -8316,6 +8316,9 @@
       "recordFor": "Enregistrer un entretien pour {{name}}",
       "recordReadingFor": "Enregistrer une mesure pour {{name}}",
       "editFor": "Modifier {{name}}",
+      "lastMeasurement": "Dernière mesure",
+      "showAllMeasurements": "Tout afficher",
+      "lifetimeUsage": "Utilisation totale",
       "measurements": {
         "title": "Séries de mesures",
         "addSeries": "Nouvelle série",
