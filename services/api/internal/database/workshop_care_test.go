@@ -97,6 +97,38 @@ func TestWorkshopCareBatch(t *testing.T) {
 	}
 }
 
+func TestWorkshopComponentServiceReaders(t *testing.T) {
+	db, owner := gearTestDB(t)
+	ctx := t.Context()
+	at := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	part := WorkshopRef{Kind: "part", LocalRef: "p"}
+	r := WorkshopRequest{RequestID: uuid.NewString(), Revision: "0", Changes: []WorkshopChange{
+		{Kind: "takeover", At: at, Target: WorkshopRef{Kind: "account"}, Data: json.RawMessage(`{"zone":"UTC"}`)},
+		{Kind: "create", At: at, Order: 1, Target: part, Data: json.RawMessage(`{"identity":{"typeKey":"bike.chain","name":"Spare"}}`)},
+		{Kind: "service", Ref: "check", At: at, Order: 2, Target: part, Data: json.RawMessage(`{"service":{"task":{"name":"Inspect","zone":"UTC","start":"` + at.Format(time.RFC3339) + `","conditions":[{"metric":"distance_m","limit":200000}]}}}`)},
+		{Kind: "service", Ref: "work", At: at, Order: 3, Target: part, Data: json.RawMessage(`{"service":{"event":{"taskIds":["check"],"description":"Inspection"}}}`)},
+		{Kind: "cost", At: at, Order: 4, Target: part, Data: json.RawMessage(`{"cost":{"posting":{"kind":"service","state":"booked","amount":"12.5","currency":"EUR","storage":true,"serviceId":"work"}}}`)},
+	}}
+	preview, err := db.PreviewWorkshop(ctx, owner, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Digest = preview.Digest
+	result, err := db.CommitWorkshop(ctx, owner, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := result.References["p"].ID
+	intervals, err := db.ListServiceIntervals(ctx, owner, id)
+	if err != nil || len(intervals) != 1 || intervals[0].ID != result.OperationIDs[2] || intervals[0].LastServiceAt == nil || intervals[0].IntervalValue != 200000 {
+		t.Errorf("interval: %+v %v", intervals, err)
+	}
+	events, err := db.ListServiceEvents(ctx, owner, id)
+	if err != nil || len(events) != 1 || events[0].IntervalID == nil || *events[0].IntervalID != result.OperationIDs[2] || events[0].Cost == nil || *events[0].Cost != 12.5 || events[0].CreatedAt == "" {
+		t.Errorf("event: %+v %v", events, err)
+	}
+}
+
 // Equipment recorded with its usage so far and a goal counts that usage towards the goal from the first day.
 func TestWorkshopGoalCountsOpening(t *testing.T) {
 	db, owner := gearTestDB(t)

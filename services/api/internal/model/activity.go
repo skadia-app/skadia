@@ -899,6 +899,8 @@ type ChainRotationMember struct {
 
 // GearServiceEvent represents a service event performed on a component.
 type GearServiceEvent struct {
+	IntervalIDs    []string           `json:"interval_ids,omitempty"`
+	Charges        []ServiceCharge    `json:"charges,omitempty"`
 	ID             string             `json:"id"`
 	ComponentID    string             `json:"component_id"`
 	IntervalID     *string            `json:"interval_id,omitempty"`
@@ -909,6 +911,12 @@ type GearServiceEvent struct {
 	Notes          *string            `json:"notes,omitempty"`
 	MetricSnapshot map[string]float64 `json:"metric_snapshot,omitempty"`
 	CreatedAt      string             `json:"created_at"`
+}
+
+// ServiceCharge retains split costs in their own currencies.
+type ServiceCharge struct {
+	Amount   string `json:"amount"`
+	Currency string `json:"currency"`
 }
 
 // ComponentTypePreset represents a predefined component type.
@@ -925,17 +933,24 @@ type ComponentTypePreset struct {
 
 // GearServiceInterval represents a maintenance schedule for a component.
 type GearServiceInterval struct {
-	ID                     string   `json:"id"`
-	ComponentID            string   `json:"component_id"`
-	Name                   string   `json:"name"`
-	IntervalType           string   `json:"interval_type"` // legacy alias for metric_key
-	MetricKey              string   `json:"metric_key"`
-	IntervalValue          float64  `json:"interval_value"`
-	IsRecurring            bool     `json:"is_recurring"`
-	LastServiceAt          *string  `json:"last_service_at,omitempty"`
-	LastServiceDistanceM   *float64 `json:"last_service_distance_m,omitempty"`
-	LastServiceMetricValue *float64 `json:"last_service_metric_value,omitempty"`
-	NextDueAt              *string  `json:"next_due_at,omitempty"`
+	Conditions             []ServiceCondition `json:"conditions,omitempty"`
+	ID                     string             `json:"id"`
+	ComponentID            string             `json:"component_id"`
+	Name                   string             `json:"name"`
+	IntervalType           string             `json:"interval_type"` // legacy alias for metric_key
+	MetricKey              string             `json:"metric_key"`
+	IntervalValue          float64            `json:"interval_value"`
+	CurrentValue           *float64           `json:"current_value,omitempty"` // use since the last service; absent when unknown
+	IsRecurring            bool               `json:"is_recurring"`
+	LastServiceAt          *string            `json:"last_service_at,omitempty"`
+	LastServiceDistanceM   *float64           `json:"last_service_distance_m,omitempty"`
+	LastServiceMetricValue *float64           `json:"last_service_metric_value,omitempty"`
+	NextDueAt              *string            `json:"next_due_at,omitempty"`
+}
+
+type ServiceCondition struct {
+	MetricKey     string  `json:"metric_key"`
+	IntervalValue float64 `json:"interval_value"`
 }
 
 // GearServiceIntervalCreate is the request body for creating a maintenance interval.

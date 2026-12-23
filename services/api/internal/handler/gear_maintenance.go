@@ -24,7 +24,7 @@ func (h *Handler) ListServiceEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	events, err := h.DB.ListServiceEvents(r.Context(), componentID)
+	events, err := h.DB.ListServiceEvents(r.Context(), userID, componentID)
 	if err != nil {
 		slog.Error("list service events failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list service events", r.URL.Path)
@@ -113,7 +113,7 @@ func (h *Handler) ListServiceIntervals(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "component not found", r.URL.Path)
 		return
 	}
-	intervals, err := h.DB.ListServiceIntervals(r.Context(), componentID)
+	intervals, err := h.DB.ListServiceIntervals(r.Context(), userID, componentID)
 	if err != nil {
 		slog.Error("list service intervals failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list service intervals", r.URL.Path)

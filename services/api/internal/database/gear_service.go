@@ -29,19 +29,6 @@ func scanServiceEventRow(e *model.GearServiceEvent, row pgx.Row) error {
 	)
 }
 
-func (db *DB) ListServiceEvents(ctx context.Context, componentID string) ([]model.GearServiceEvent, error) {
-	rows, err := db.Pool.Query(ctx,
-		`SELECT id, component_id, interval_id, performed_at::text, distance_at_m,
-		 description, cost, notes, metric_snapshot, created_at::text
-		 FROM gear_service_events WHERE component_id = $1
-		 ORDER BY performed_at DESC`, componentID,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("list service events: %w", err)
-	}
-	return scanList(rows, scanServiceEventRow, "service event", "service events")
-}
-
 func (db *DB) CreateServiceEvent(ctx context.Context, componentID string, create *ServiceEventCreate) (*model.GearServiceEvent, error) {
 	var e model.GearServiceEvent
 	tx, err := db.Pool.Begin(ctx)
@@ -218,18 +205,6 @@ func scanServiceIntervalRow(interval *model.GearServiceInterval, row pgx.Row) er
 	)
 }
 
-func (db *DB) ListServiceIntervals(ctx context.Context, componentID string) ([]model.GearServiceInterval, error) {
-	rows, err := db.Pool.Query(ctx,
-		`SELECT `+serviceIntervalSelectCols+`
-		 FROM gear_service_intervals
-		 WHERE component_id = $1
-		 ORDER BY name`, componentID)
-	if err != nil {
-		return nil, fmt.Errorf("list service intervals: %w", err)
-	}
-	return scanList(rows, scanServiceIntervalRow, "service interval", "service intervals")
-}
-
 func (db *DB) CreateServiceInterval(ctx context.Context, componentID string, create *model.GearServiceIntervalCreate) (*model.GearServiceInterval, error) {
 	if !gearmetrics.Metric(create.MetricKey).Is(gearmetrics.Interval) {
 		return nil, fmt.Errorf("unsupported service metric %q", create.MetricKey)
@@ -320,4 +295,49 @@ func (db *DB) VerifyServiceIntervalOwnership(ctx context.Context, intervalID, us
 		 JOIN gear g ON gc.gear_id = g.id
 		 WHERE gsi.id = $1 AND g.user_id = $2`, intervalID, userID,
 	).Scan(&id)
+}
+
+const serviceEventSelectCols = `e.id, e.component_id, e.interval_id, e.performed_at::text, e.distance_at_m,
+	e.description, e.cost, e.notes, e.metric_snapshot, e.created_at::text`
+
+func serviceEventFields(e *model.GearServiceEvent) []any {
+	return []any{&e.ID, &e.ComponentID, &e.IntervalID, &e.PerformedAt, &e.DistanceAtM,
+		&e.Description, &e.Cost, &e.Notes, &e.MetricSnapshot, &e.CreatedAt}
+}
+
+func readServiceEvents(ctx context.Context, tx pgx.Tx, componentID string) ([]model.GearServiceEvent, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT `+serviceEventSelectCols+`
+		 FROM gear_service_events e WHERE e.component_id = $1
+		 ORDER BY e.performed_at DESC`, componentID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list service events: %w", err)
+	}
+	return scanList(rows, scanServiceEventRow, "service event", "service events")
+}
+
+func serviceIntervalFields(interval *model.GearServiceInterval) []any {
+	return []any{
+		&interval.ID, &interval.ComponentID, &interval.Name, &interval.IntervalType, &interval.MetricKey,
+		&interval.IntervalValue, &interval.IsRecurring, &interval.LastServiceAt,
+		&interval.LastServiceDistanceM, &interval.LastServiceMetricValue, &interval.NextDueAt,
+	}
+}
+
+// readServiceIntervals lists the intervals of a part with the use since the
+// last service, evaluated like the maintenance reminders.
+func readServiceIntervals(ctx context.Context, tx pgx.Tx, owner, componentID string) ([]model.GearServiceInterval, error) {
+	rows, err := tx.Query(ctx, maintenanceEvaluationSQL+`
+		 SELECT `+serviceIntervalSelectCols+`,
+		        (SELECT e.current_value FROM evaluated e WHERE e.interval_id = i.id)
+		 FROM gear_service_intervals i
+		 WHERE component_id = @component_id
+		 ORDER BY name`, GearMaintenanceFilter{ComponentID: componentID, IncludeRetired: true}.args(owner))
+	if err != nil {
+		return nil, fmt.Errorf("list service intervals: %w", err)
+	}
+	return scanList(rows, func(interval *model.GearServiceInterval, row pgx.Row) error {
+		return row.Scan(append(serviceIntervalFields(interval), &interval.CurrentValue)...)
+	}, "service interval", "service intervals")
 }

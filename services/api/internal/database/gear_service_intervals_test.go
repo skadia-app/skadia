@@ -44,7 +44,7 @@ func TestServiceIntervalCRUD(t *testing.T) {
 	}
 
 	// --- List ---
-	intervals, err := db.ListServiceIntervals(ctx, componentID)
+	intervals, err := db.ListServiceIntervals(ctx, userID, componentID)
 	if err != nil {
 		t.Fatalf("ListServiceIntervals: %v", err)
 	}
@@ -85,7 +85,7 @@ func TestServiceIntervalCRUD(t *testing.T) {
 	if err := db.DeleteServiceInterval(ctx, created.ID); err != nil {
 		t.Fatalf("DeleteServiceInterval: %v", err)
 	}
-	intervals, err = db.ListServiceIntervals(ctx, componentID)
+	intervals, err = db.ListServiceIntervals(ctx, userID, componentID)
 	if err != nil {
 		t.Fatalf("ListServiceIntervals after delete: %v", err)
 	}

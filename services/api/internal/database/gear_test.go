@@ -352,7 +352,7 @@ func TestDeleteServiceEventRestoresPreviousIntervalReset(t *testing.T) {
 	if err := db.DeleteServiceEvent(ctx, second.ID); err != nil {
 		t.Fatalf("DeleteServiceEvent: %v", err)
 	}
-	intervals, err := db.ListServiceIntervals(ctx, component.ID)
+	intervals, err := db.ListServiceIntervals(ctx, userID, component.ID)
 	if err != nil {
 		t.Fatalf("ListServiceIntervals: %v", err)
 	}
