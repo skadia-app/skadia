@@ -45,6 +45,16 @@ export async function loginWithEmail(email: string, password: string): Promise<{
   return res.json() as Promise<{ token: string }>
 }
 
+/** A refused auth request with the server's error code and, if given, when to try again. */
+export class AuthRequestError extends Error {
+  constructor(
+    readonly code: string,
+    readonly retryAfterS?: number,
+  ) {
+    super(code)
+  }
+}
+
 export async function register(
   email: string,
   username: string,
@@ -58,7 +68,7 @@ export async function register(
   })
   if (!res.ok) {
     const data = (await res.json().catch(() => ({}))) as { error?: string }
-    throw new Error(data.error ?? 'Registration failed')
+    throw new AuthRequestError(data.error ?? 'registration_failed', Number(res.headers.get('Retry-After')) || undefined)
   }
   return res.json() as Promise<{ status: string }>
 }
