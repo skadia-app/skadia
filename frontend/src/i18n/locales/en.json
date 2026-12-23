@@ -6667,11 +6667,45 @@
       "discardCancel": "Keep editing"
     },
     "costs": {
+      "actions": {
+        "changeSplit": "Change the split"
+      },
       "fields": {
         "amountInvalid": "Enter an amount such as 12.50.",
         "amountDigits": "Amounts in {{currency}} have at most {{digits}} decimal places.",
         "amountWhole": "Amounts in {{currency}} have no decimal places.",
-        "unknownGear": "Unknown equipment"
+        "subject": "Equipment or part",
+        "payer": "Costs count towards",
+        "choosePayer": "Choose equipment or stock",
+        "stock": "Stock",
+        "stockPurchase": "Stock purchase",
+        "unknownGear": "Unknown equipment",
+        "amount": "Amount",
+        "currency": "Currency",
+        "kind": "Booking type",
+        "service": "Service entry",
+        "noServiceLink": "Booking without a service link",
+        "existingService": "Linked service entry",
+        "funding": "Original purchase",
+        "noFunding": "No separate purchase selected",
+        "existingFunding": "Linked purchase",
+        "fundingHelp": "The original purchase covers the material cost.",
+        "serviceOption": "{{name}} · {{date}}",
+        "postingOption": "{{name}} · {{date}} · {{amount}}",
+        "allPostings": "All bookings",
+        "choosePosting": "Choose a booking",
+        "posting": "Booking",
+        "unknownPart": "Unknown part",
+        "undated": "This booking has no date yet. Enter when it took place.",
+        "lockedPosting": "Greyed-out details are fixed once a booking is recorded. To change them, reverse the booking and add it again.",
+        "lockedOthers": "The other greyed-out details are fixed once a booking is recorded. To change them, reverse the booking and add it again with the same receipt.",
+        "lockedStock": "A stock purchase always counts as a purchase for the stock.",
+        "lockedSplit": "The amount and currency come from a split receipt. Change them at the receipt with “{{action}}”."
+      },
+      "kinds": {
+        "purchase": "Purchase",
+        "service": "Service",
+        "document": "Other expense with receipt"
       },
       "price": {
         "question": "What did it cost?",
@@ -6682,6 +6716,9 @@
         "includedHelp": "For example, included in the purchase price or on another invoice. No amount is added.",
         "unknownPrice": "Amount not known",
         "unknownPriceHelp": "The costs stay marked as open. Totals then show known amounts only."
+      },
+      "issues": {
+        "unknownDate": "Booking date unknown"
       },
       "receipts": {
         "title": "Receipts",
@@ -6697,6 +6734,16 @@
         "downloadFailed": "Could not download the receipt.",
         "deleted": "Receipt deleted",
         "unnamed": "Receipt without a name"
+      },
+      "decisions": {
+        "loading": "Loading linked bookings…"
+      },
+      "problems": {
+        "subject": "Choose a piece of equipment or a part.",
+        "currency": "Choose a currency.",
+        "payer": "Choose what the costs count towards.",
+        "receipt": "Choose the receipt.",
+        "receiptUsed": "This receipt already belongs to another booking. Split it or choose a different receipt."
       }
     },
     "rotation": {

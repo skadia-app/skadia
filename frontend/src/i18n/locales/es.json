@@ -6667,11 +6667,45 @@
       "discardCancel": "Seguir editando"
     },
     "costs": {
+      "actions": {
+        "changeSplit": "Cambiar la división"
+      },
       "fields": {
         "amountInvalid": "Introduce un importe, por ejemplo 12,50.",
         "amountDigits": "Los importes en {{currency}} tienen como máximo {{digits}} decimales.",
         "amountWhole": "Los importes en {{currency}} no tienen decimales.",
-        "unknownGear": "Equipamiento desconocido"
+        "subject": "Equipamiento o pieza",
+        "payer": "Costes asignados a",
+        "choosePayer": "Elige un equipamiento o el almacén",
+        "stock": "Almacén",
+        "stockPurchase": "Compra para almacén",
+        "unknownGear": "Equipamiento desconocido",
+        "amount": "Importe",
+        "currency": "Moneda",
+        "kind": "Tipo de apunte",
+        "service": "Entrada de mantenimiento",
+        "noServiceLink": "Apunte sin vínculo a un mantenimiento",
+        "existingService": "Entrada de mantenimiento vinculada",
+        "funding": "Compra original",
+        "noFunding": "Ninguna compra independiente seleccionada",
+        "existingFunding": "Compra vinculada",
+        "fundingHelp": "La compra original cubre el coste del material.",
+        "serviceOption": "{{name}} · {{date}}",
+        "postingOption": "{{name}} · {{date}} · {{amount}}",
+        "allPostings": "Todos los apuntes",
+        "choosePosting": "Elige un apunte",
+        "posting": "Apunte",
+        "unknownPart": "Pieza desconocida",
+        "undated": "Este apunte aún no tiene fecha. Indica de cuándo es.",
+        "lockedPosting": "Los datos en gris quedan fijados al registrar el apunte. Para cambiarlos, anula el apunte y regístralo de nuevo.",
+        "lockedOthers": "Los demás datos en gris quedan fijados al registrar el apunte. Para cambiarlos, anula el apunte y regístralo de nuevo con el mismo justificante.",
+        "lockedStock": "Una compra para almacén siempre cuenta como compra del almacén.",
+        "lockedSplit": "El importe y la moneda proceden de un justificante dividido. Cámbialos en el justificante con «{{action}}»."
+      },
+      "kinds": {
+        "purchase": "Compra",
+        "service": "Mantenimiento",
+        "document": "Otro gasto con justificante"
       },
       "price": {
         "question": "¿Cuánto ha costado?",
@@ -6682,6 +6716,9 @@
         "includedHelp": "Por ejemplo, incluido en el precio de compra o en otra factura. No se añade ningún importe.",
         "unknownPrice": "Importe desconocido",
         "unknownPriceHelp": "Los costes quedan marcados como pendientes. Los totales muestran entonces solo los importes conocidos."
+      },
+      "issues": {
+        "unknownDate": "Fecha del apunte desconocida"
       },
       "receipts": {
         "title": "Justificantes",
@@ -6697,6 +6734,16 @@
         "downloadFailed": "No se ha podido descargar el justificante.",
         "deleted": "Justificante eliminado",
         "unnamed": "Justificante sin nombre"
+      },
+      "decisions": {
+        "loading": "Cargando los apuntes vinculados…"
+      },
+      "problems": {
+        "subject": "Elige un equipamiento o una pieza.",
+        "currency": "Elige una moneda.",
+        "payer": "Elige a qué se asignan los costes.",
+        "receipt": "Elige el justificante.",
+        "receiptUsed": "Este justificante ya pertenece a otro apunte. Divídelo o elige otro."
       }
     },
     "rotation": {

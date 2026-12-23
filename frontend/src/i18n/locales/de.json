@@ -6667,11 +6667,45 @@
       "discardCancel": "Weiter bearbeiten"
     },
     "costs": {
+      "actions": {
+        "changeSplit": "Aufteilung ändern"
+      },
       "fields": {
         "amountInvalid": "Gib einen Betrag wie 12,50 ein.",
         "amountDigits": "Beträge in {{currency}} haben höchstens {{digits}} Nachkommastellen.",
         "amountWhole": "Beträge in {{currency}} haben keine Nachkommastellen.",
-        "unknownGear": "Unbekannte Ausrüstung"
+        "subject": "Ausrüstung oder Teil",
+        "payer": "Kosten zählen zu",
+        "choosePayer": "Ausrüstung oder Lager auswählen",
+        "stock": "Lager",
+        "stockPurchase": "Lagerkauf",
+        "unknownGear": "Unbekannte Ausrüstung",
+        "amount": "Betrag",
+        "currency": "Währung",
+        "kind": "Buchungsart",
+        "service": "Wartungseintrag",
+        "noServiceLink": "Buchung ohne Wartungsbezug",
+        "existingService": "Verknüpfter Wartungseintrag",
+        "funding": "Ursprünglicher Kauf",
+        "noFunding": "Kein separater Kauf ausgewählt",
+        "existingFunding": "Verknüpfter Kauf",
+        "fundingHelp": "Der ursprüngliche Kauf deckt die Materialkosten.",
+        "serviceOption": "{{name}} · {{date}}",
+        "postingOption": "{{name}} · {{date}} · {{amount}}",
+        "allPostings": "Alle Buchungen",
+        "choosePosting": "Buchung auswählen",
+        "posting": "Buchung",
+        "unknownPart": "Unbekanntes Teil",
+        "undated": "Diese Buchung hat bisher kein Datum. Gib an, von wann sie ist.",
+        "lockedPosting": "Ausgegraute Angaben stehen nach dem Erfassen fest. Um sie zu ändern, storniere die Buchung und erfasse sie neu.",
+        "lockedOthers": "Die übrigen ausgegrauten Angaben stehen nach dem Erfassen fest. Um sie zu ändern, storniere die Buchung und erfasse sie mit demselben Beleg neu.",
+        "lockedStock": "Ein Lagerkauf zählt immer als Kauf für das Lager.",
+        "lockedSplit": "Betrag und Währung stammen aus einem aufgeteilten Beleg. Ändere sie beim Beleg über „{{action}}“."
+      },
+      "kinds": {
+        "purchase": "Kauf",
+        "service": "Wartung",
+        "document": "Sonstige Ausgabe mit Beleg"
       },
       "price": {
         "question": "Was hat es gekostet?",
@@ -6682,6 +6716,9 @@
         "includedHelp": "Zum Beispiel im Kaufpreis oder in einer anderen Rechnung enthalten. Es kommt kein Betrag dazu.",
         "unknownPrice": "Betrag nicht bekannt",
         "unknownPriceHelp": "Die Kosten bleiben als offen vermerkt. Summen zeigen dann nur die bekannten Beträge."
+      },
+      "issues": {
+        "unknownDate": "Buchungsdatum unbekannt"
       },
       "receipts": {
         "title": "Belege",
@@ -6697,6 +6734,16 @@
         "downloadFailed": "Der Beleg konnte nicht heruntergeladen werden.",
         "deleted": "Beleg gelöscht",
         "unnamed": "Beleg ohne Namen"
+      },
+      "decisions": {
+        "loading": "Verknüpfte Buchungen werden geladen…"
+      },
+      "problems": {
+        "subject": "Wähle eine Ausrüstung oder ein Teil aus.",
+        "currency": "Wähle eine Währung aus.",
+        "payer": "Wähle aus, wozu die Kosten zählen.",
+        "receipt": "Wähle einen Beleg aus.",
+        "receiptUsed": "Dieser Beleg gehört schon zu einer anderen Buchung. Teile ihn auf oder wähle einen anderen Beleg."
       }
     },
     "rotation": {

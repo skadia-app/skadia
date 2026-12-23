@@ -6667,11 +6667,45 @@
       "discardCancel": "Continuer la modification"
     },
     "costs": {
+      "actions": {
+        "changeSplit": "Modifier la répartition"
+      },
       "fields": {
         "amountInvalid": "Saisis un montant, par exemple 12,50.",
         "amountDigits": "Les montants en {{currency}} ont au plus {{digits}} décimales.",
         "amountWhole": "Les montants en {{currency}} n’ont pas de décimales.",
-        "unknownGear": "Équipement inconnu"
+        "subject": "Équipement ou pièce",
+        "payer": "Coûts imputés à",
+        "choosePayer": "Choisis un équipement ou le stock",
+        "stock": "Stock",
+        "stockPurchase": "Achat pour le stock",
+        "unknownGear": "Équipement inconnu",
+        "amount": "Montant",
+        "currency": "Devise",
+        "kind": "Type d’écriture",
+        "service": "Entrée d’entretien",
+        "noServiceLink": "Écriture sans lien avec une intervention",
+        "existingService": "Entrée d’entretien liée",
+        "funding": "Achat d’origine",
+        "noFunding": "Aucun achat distinct sélectionné",
+        "existingFunding": "Achat lié",
+        "fundingHelp": "L’achat d’origine couvre le coût du matériel.",
+        "serviceOption": "{{name}} · {{date}}",
+        "postingOption": "{{name}} · {{date}} · {{amount}}",
+        "allPostings": "Toutes les écritures",
+        "choosePosting": "Choisis une écriture",
+        "posting": "Écriture",
+        "unknownPart": "Pièce inconnue",
+        "undated": "Cette écriture n’a pas encore de date. Indique quand elle a eu lieu.",
+        "lockedPosting": "Les informations grisées sont fixées une fois l’écriture enregistrée. Pour les modifier, contrepasse l’écriture et enregistre-la à nouveau.",
+        "lockedOthers": "Les autres informations grisées sont fixées une fois l’écriture enregistrée. Pour les modifier, contrepasse l’écriture et enregistre-la à nouveau avec le même justificatif.",
+        "lockedStock": "Un achat pour le stock compte toujours comme achat affecté au stock.",
+        "lockedSplit": "Le montant et la devise proviennent d’un justificatif réparti. Modifie-les au niveau du justificatif avec « {{action}} »."
+      },
+      "kinds": {
+        "purchase": "Achat",
+        "service": "Entretien",
+        "document": "Autre dépense avec justificatif"
       },
       "price": {
         "question": "Combien cela a-t-il coûté ?",
@@ -6682,6 +6716,9 @@
         "includedHelp": "Par exemple inclus dans le prix d’achat ou dans une autre facture. Aucun montant n’est ajouté.",
         "unknownPrice": "Montant inconnu",
         "unknownPriceHelp": "Les coûts restent signalés comme ouverts. Les totaux n’affichent alors que les montants connus."
+      },
+      "issues": {
+        "unknownDate": "Date d’écriture inconnue"
       },
       "receipts": {
         "title": "Justificatifs",
@@ -6697,6 +6734,16 @@
         "downloadFailed": "Le justificatif n’a pas pu être téléchargé.",
         "deleted": "Justificatif supprimé",
         "unnamed": "Justificatif sans nom"
+      },
+      "decisions": {
+        "loading": "Chargement des écritures liées…"
+      },
+      "problems": {
+        "subject": "Choisis un équipement ou une pièce.",
+        "currency": "Choisis une devise.",
+        "payer": "Choisis à quoi imputer les coûts.",
+        "receipt": "Choisis le justificatif.",
+        "receiptUsed": "Ce justificatif appartient déjà à une autre écriture. Répartis-le ou choisis-en un autre."
       }
     },
     "rotation": {

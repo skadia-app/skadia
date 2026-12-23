@@ -6667,11 +6667,45 @@
       "discardCancel": "Continua a modificare"
     },
     "costs": {
+      "actions": {
+        "changeSplit": "Modifica la ripartizione"
+      },
       "fields": {
         "amountInvalid": "Inserisci un importo, ad esempio 12,50.",
         "amountDigits": "Gli importi in {{currency}} hanno al massimo {{digits}} decimali.",
         "amountWhole": "Gli importi in {{currency}} non hanno decimali.",
-        "unknownGear": "Attrezzatura sconosciuta"
+        "subject": "Attrezzatura o componente",
+        "payer": "Costi attribuiti a",
+        "choosePayer": "Scegli un’attrezzatura o il magazzino",
+        "stock": "Magazzino",
+        "stockPurchase": "Acquisto per il magazzino",
+        "unknownGear": "Attrezzatura sconosciuta",
+        "amount": "Importo",
+        "currency": "Valuta",
+        "kind": "Tipo di registrazione",
+        "service": "Voce di manutenzione",
+        "noServiceLink": "Registrazione senza collegamento alla manutenzione",
+        "existingService": "Voce di manutenzione collegata",
+        "funding": "Acquisto originale",
+        "noFunding": "Nessun acquisto separato selezionato",
+        "existingFunding": "Acquisto collegato",
+        "fundingHelp": "L’acquisto originale copre il costo del materiale.",
+        "serviceOption": "{{name}} · {{date}}",
+        "postingOption": "{{name}} · {{date}} · {{amount}}",
+        "allPostings": "Tutte le registrazioni",
+        "choosePosting": "Scegli una registrazione",
+        "posting": "Registrazione",
+        "unknownPart": "Componente sconosciuto",
+        "undated": "Questa registrazione non ha ancora una data. Indica a quando risale.",
+        "lockedPosting": "I dati in grigio restano fissi dopo la registrazione. Per modificarli, storna la registrazione e inseriscila di nuovo.",
+        "lockedOthers": "Gli altri dati in grigio restano fissi dopo la registrazione. Per modificarli, storna la registrazione e inseriscila di nuovo con lo stesso giustificativo.",
+        "lockedStock": "Un acquisto per il magazzino conta sempre come acquisto del magazzino.",
+        "lockedSplit": "Importo e valuta provengono da un giustificativo ripartito. Modificali nel giustificativo con «{{action}}»."
+      },
+      "kinds": {
+        "purchase": "Acquisto",
+        "service": "Manutenzione",
+        "document": "Altra spesa con giustificativo"
       },
       "price": {
         "question": "Quanto è costato?",
@@ -6682,6 +6716,9 @@
         "includedHelp": "Per esempio incluso nel prezzo d’acquisto o in un’altra fattura. Non si aggiunge alcun importo.",
         "unknownPrice": "Importo non noto",
         "unknownPriceHelp": "I costi restano segnati come aperti. I totali mostrano quindi solo gli importi noti."
+      },
+      "issues": {
+        "unknownDate": "Data di registrazione sconosciuta"
       },
       "receipts": {
         "title": "Giustificativi",
@@ -6697,6 +6734,16 @@
         "downloadFailed": "Impossibile scaricare il giustificativo.",
         "deleted": "Giustificativo eliminato",
         "unnamed": "Giustificativo senza nome"
+      },
+      "decisions": {
+        "loading": "Caricamento delle registrazioni collegate…"
+      },
+      "problems": {
+        "subject": "Scegli un’attrezzatura o un componente.",
+        "currency": "Scegli una valuta.",
+        "payer": "Scegli a cosa attribuire i costi.",
+        "receipt": "Scegli il giustificativo.",
+        "receiptUsed": "Questo giustificativo appartiene già a un’altra registrazione. Ripartiscilo o scegline un altro."
       }
     },
     "rotation": {
