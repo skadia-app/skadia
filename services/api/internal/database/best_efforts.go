@@ -885,9 +885,9 @@ type NearMiss struct {
 	Category    string   `json:"category"`
 	SportGroup  string   `json:"sport_group"`
 	DiffSeconds int      `json:"diff_seconds,omitempty"` // for time-based PRs (dist / hm)
-	DiffWatts   float64  `json:"diff_watts,omitempty"`   // for power PRs
+	DiffWatts   float64  `json:"diff_watts,omitempty"`   // for all others, in the unit of the category
 	PRTimeS     *int     `json:"pr_time_s,omitempty"`
-	PRWatts     *float64 `json:"pr_watts,omitempty"`
+	PRWatts     *float64 `json:"pr_watts,omitempty"` // same unit as DiffWatts
 }
 
 // nearMisses returns the efforts that almost beat the best effort of another

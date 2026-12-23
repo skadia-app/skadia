@@ -23,8 +23,10 @@ export interface NearMiss {
   category: string
   sport_group: string
   diff_seconds?: number
+  /** Difference in the unit of the category: watts, meters or seconds. */
   diff_watts?: number
   pr_time_s?: number
+  /** Current record in the same unit as `diff_watts`. */
   pr_watts?: number
 }
 
