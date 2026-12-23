@@ -370,6 +370,27 @@ func scanActionAuditRow(row pgx.Row) (*database.AgentAuditRow, error) {
 	return &r, nil
 }
 
+const (
+	actionCompletionAttempts = 3
+	actionCompletionTimeout  = 10 * time.Second
+)
+
+// maxConcurrentActions bounds the confirmed actions that run at once in this
+// process, well below the size of the connection pool.
+const maxConcurrentActions = 8
+
+// actionSlots admits confirmed actions. An action holds the transaction that
+// records its outcome while its tool reads, or commits a change to the
+// workshop journal, over another connection. Without a bound, enough actions
+// at once would hold every connection and wait for each other forever.
+var actionSlots = make(chan struct{}, maxConcurrentActions)
+
+// actionHooks run once the action is recorded as executed.
+type actionHooks struct {
+	async []func(context.Context)
+	sync  []func(context.Context) error
+}
+
 func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, actionID string, req ToolExecutionRequest, row *database.AgentAuditRow, caller CallerContext, source string, existing existingActionFunc) (any, error) {
 	tool, err := e.writeTool(row.ToolName)
 	if err != nil {
@@ -388,6 +409,12 @@ func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, action
 		_ = e.completePendingActionError(ctx, row, actionID, caller, source, err)
 		return nil, err
 	}
+	select {
+	case actionSlots <- struct{}{}:
+		defer func() { <-actionSlots }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	tx, auditRow, err := e.beginPendingAuditTx(ctx, req)
 	if err != nil {
 		return nil, err
@@ -405,34 +432,55 @@ func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, action
 	}
 	// The consumed confirmation is authoritative for its source.
 	source = confirmedAuditSource(consumed)
-	var afterCommit []func(context.Context)
-	var afterCommitSync []func(context.Context) error
-	result, execErr := tool.ExecuteWrite(ctx, &WriteExecutionDeps{
-		Deps:            e.Deps,
-		Tx:              tx,
-		AfterCommit:     &afterCommit,
-		AfterCommitSync: &afterCommitSync,
-	}, row.UserID, req.Args)
+	// A journal entry of the workshop commits before this transaction and
+	// carries the name of the action. Completing the action can therefore be
+	// repeated: a write in tx was rolled back, and the journal answers with
+	// the entry it has.
+	complete := func(tx pgx.Tx) (result any, hooks actionHooks, execErr, err error) {
+		defer tx.Rollback(context.WithoutCancel(ctx))
+		result, execErr = tool.ExecuteWrite(database.WithWorkshopRequest(ctx, fmt.Sprintf("assistant-action:%d", row.ID)), &WriteExecutionDeps{
+			Deps:            e.Deps,
+			Tx:              tx,
+			AfterCommit:     &hooks.async,
+			AfterCommitSync: &hooks.sync,
+		}, row.UserID, req.Args)
+		if execErr != nil {
+			return nil, hooks, execErr, nil
+		}
+		// The write is done; a caller that left must not undo its record.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), actionCompletionTimeout)
+		defer cancel()
+		if err = e.Deps.DB.CompletePendingAuditWithSource(ctx, tx, row.ID, string(ActionStatusExecuted), source, actionDetailJSON(caller, "", "", result)); err == nil {
+			err = tx.Commit(ctx)
+		}
+		return result, hooks, nil, err
+	}
+	result, hooks, execErr, err := complete(tx)
+	for attempt := 1; err != nil && attempt < actionCompletionAttempts && ctx.Err() == nil; attempt++ {
+		if tx, auditRow, err = e.beginPendingAuditTx(ctx, req); err != nil {
+			continue
+		}
+		if tx == nil {
+			return existing(auditRow)
+		}
+		result, hooks, execErr, err = complete(tx)
+	}
 	if execErr != nil {
-		_ = tx.Rollback(ctx)
 		_ = e.audit().CompletePendingWithSource(ctx, row.UserID, row.ID, string(ActionStatusError), source, actionDetailJSON(caller, "", execErr.Error(), nil))
 		return nil, execErr
 	}
-	if err := e.Deps.DB.CompletePendingAuditWithSource(ctx, tx, row.ID, string(ActionStatusExecuted), source, actionDetailJSON(caller, "", "", result)); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
+	if err != nil {
 		return nil, err
 	}
 	var syncErrs []error
-	for _, hook := range afterCommitSync {
+	for _, hook := range hooks.sync {
 		if hook != nil {
 			if err := hook(ctx); err != nil {
 				syncErrs = append(syncErrs, err)
 			}
 		}
 	}
-	for _, hook := range afterCommit {
+	for _, hook := range hooks.async {
 		if hook != nil {
 			go hook(context.Background())
 		}

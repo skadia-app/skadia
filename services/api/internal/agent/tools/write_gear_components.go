@@ -328,7 +328,7 @@ func executeAddGearComponent(ctx context.Context, deps *WriteExecutionDeps, user
 	if err := requireOwnedGear(ctx, deps, in.GearID, userID); err != nil {
 		return nil, err
 	}
-	component, err := database.CreateComponentTx(ctx, deps.Tx, in.GearID, &model.GearComponentCreate{
+	create := &model.GearComponentCreate{
 		Name:              in.Name,
 		Type:              in.Type,
 		ParentComponentID: trimPtr(in.ParentComponentID),
@@ -340,11 +340,17 @@ func executeAddGearComponent(ctx context.Context, deps *WriteExecutionDeps, user
 		SerialNumber:      trimPtr(in.SerialNumber),
 		Notes:             in.Notes,
 		PresetGearTypeKey: trimPtr(in.PresetGearTypeKey),
-	})
-	if errors.Is(err, database.ErrParentComponentNotFound) {
-		return nil, fmt.Errorf("FORBIDDEN")
 	}
-	if err != nil {
+	var component *model.GearComponent
+	if err := assistantWrite(ctx, deps, userID, func(ctx context.Context) (err error) {
+		component, err = deps.DB.CreateComponent(ctx, in.GearID, create)
+		return err
+	}, func() (err error) {
+		component, err = database.CreateComponentTx(ctx, deps.Tx, in.GearID, create)
+		return err
+	}); errors.Is(err, database.ErrParentComponentNotFound) {
+		return nil, fmt.Errorf("FORBIDDEN")
+	} else if err != nil {
 		return nil, err
 	}
 	return map[string]any{"affected_id": component.ID, "gear_id": in.GearID, "component_id": component.ID, "status": "ok"}, nil
@@ -362,8 +368,12 @@ func executeUpdateGearComponentStatus(ctx context.Context, deps *WriteExecutionD
 	if err != nil {
 		return nil, err
 	}
-	if err := database.UpdateComponentStatusTx(ctx, deps.Tx, in.ComponentID, userID, in.Status); err != nil {
-		return nil, ownedComponentError(err)
+	if err := assistantWrite(ctx, deps, userID, func(ctx context.Context) error {
+		return deps.DB.UpdateComponentStatus(ctx, in.ComponentID, userID, in.Status)
+	}, func() error {
+		return ownedComponentError(database.UpdateComponentStatusTx(ctx, deps.Tx, in.ComponentID, userID, in.Status))
+	}); err != nil {
+		return nil, err
 	}
 	return map[string]any{"affected_id": in.ComponentID, "gear_id": gearID, "component_id": in.ComponentID, "component_status": in.Status, "status": "ok"}, nil
 }
@@ -383,15 +393,22 @@ func executeRecordGearServiceEvent(ctx context.Context, deps *WriteExecutionDeps
 	if strings.TrimSpace(in.PerformedAt) == "" {
 		return nil, fmt.Errorf("INVALID_ARGUMENT")
 	}
-	event, err := database.InsertServiceEventOwnerVerified(ctx, deps.Tx, in.ComponentID, &database.ServiceEventCreate{
+	create := &database.ServiceEventCreate{
 		IntervalID:  trimPtr(in.IntervalID),
 		PerformedAt: strings.TrimSpace(in.PerformedAt),
 		DistanceAtM: in.DistanceAtM,
 		Description: in.Description,
 		Cost:        in.Cost,
 		Notes:       in.Notes,
-	})
-	if err != nil {
+	}
+	var event *model.GearServiceEvent
+	if err := assistantWrite(ctx, deps, userID, func(ctx context.Context) (err error) {
+		event, err = deps.DB.CreateServiceEvent(ctx, in.ComponentID, create)
+		return err
+	}, func() (err error) {
+		event, err = database.InsertServiceEventOwnerVerified(ctx, deps.Tx, in.ComponentID, create)
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	return map[string]any{"affected_id": event.ID, "gear_id": gearID, "component_id": in.ComponentID, "service_event_id": event.ID, "status": "ok"}, nil
@@ -443,11 +460,22 @@ func executeCreateChainRotation(ctx context.Context, deps *WriteExecutionDeps, u
 	if err := requireOwnedGear(ctx, deps, in.GearID, userID); err != nil {
 		return nil, err
 	}
-	groupID, err := database.CreateChainRotationTx(ctx, deps.Tx, userID, in.GearID, &database.ChainRotationGroupCreate{
+	create := &database.ChainRotationGroupCreate{
 		Name: in.Name, ComponentIDs: in.ComponentIDs, SwapIntervalKM: in.SwapIntervalKM, SwapIntervalHM: in.SwapIntervalHM,
 		SwapIntervalMetricKey: in.SwapIntervalMetricKey, SwapIntervalValue: in.SwapIntervalValue,
-	})
-	if err != nil {
+	}
+	var groupID string
+	if err := assistantWrite(ctx, deps, userID, func(ctx context.Context) error {
+		group, err := deps.DB.CreateChainRotation(ctx, userID, in.GearID, create)
+		if err != nil {
+			return err
+		}
+		groupID = group.ID
+		return nil
+	}, func() (err error) {
+		groupID, err = database.CreateChainRotationTx(ctx, deps.Tx, userID, in.GearID, create)
+		return err
+	}); err != nil {
 		return nil, ownedComponentError(err)
 	}
 	return map[string]any{"affected_id": groupID, "chain_rotation_id": groupID, "gear_id": in.GearID, "member_count": len(in.ComponentIDs), "status": "ok"}, nil
@@ -468,7 +496,7 @@ func executeUpdateGearDefaultPredicates(ctx context.Context, deps *WriteExecutio
 	if err != nil {
 		return nil, err
 	}
-	g, err := deps.DB.UpdateGearTx(ctx, deps.Tx, in.GearID, &model.GearUpdate{ApplicableSportPredicates: &predicates})
+	g, err := updateGear(ctx, deps, userID, in.GearID, &model.GearUpdate{ApplicableSportPredicates: &predicates})
 	if err != nil {
 		return nil, err
 	}
@@ -679,10 +707,9 @@ func summarizeBatchSetActivityGear(ctx context.Context, deps *Deps, userID strin
 func requireOwnedComponent(ctx context.Context, deps *WriteExecutionDeps, componentID, userID string) (string, string, error) {
 	var gearID, name string
 	err := deps.Tx.QueryRow(ctx, `
-		SELECT gc.gear_id::text, gc.name
+		SELECT coalesce(gc.gear_id::text,''), gc.name
 		FROM gear_components gc
-		JOIN gear g ON g.id = gc.gear_id
-		WHERE gc.id = $1 AND g.user_id = $2`,
+		WHERE gc.id = $1 AND gc.user_id = $2`,
 		componentID, userID,
 	).Scan(&gearID, &name)
 	if err != nil {
@@ -726,12 +753,16 @@ func validateChainRotationOwnership(ctx context.Context, deps *Deps, userID stri
 	if err != nil {
 		return "", nil, err
 	}
+	// The workshop keeps the spare members in stock, on no gear.
+	stock, err := deps.DB.WorkshopTakenOver(ctx, userID)
+	if err != nil {
+		return "", nil, err
+	}
 	rows, err := deps.DB.Pool.Query(ctx, `
 		SELECT gc.id::text, gc.name
 		FROM gear_components gc
-		JOIN gear g ON g.id = gc.gear_id
-		WHERE gc.gear_id = $1 AND g.user_id = $2 AND gc.id = ANY($3::uuid[])`,
-		in.GearID, userID, in.ComponentIDs,
+		WHERE (gc.gear_id = $1 OR $4 AND gc.gear_id IS NULL) AND gc.user_id = $2 AND gc.id = ANY($3::uuid[])`,
+		in.GearID, userID, in.ComponentIDs, stock,
 	)
 	if err != nil {
 		return "", nil, err
