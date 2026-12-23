@@ -6691,6 +6691,7 @@
         "distance_m": "Distanz",
         "moving_time_s": "Bewegungszeit",
         "elapsed_time_s": "Verstrichene Zeit",
+        "activity_count": "Einsätze",
         "elevation_gain_m": "Höhenmeter",
         "elevation_loss_m": "Abstieg",
         "use_days": "Einsatztage",
@@ -6957,6 +6958,29 @@
         "mountChanges": "Durch diese Änderung endet auch diese eingetragene Montage zu einem anderen Zeitpunkt.",
         "fieldInUse": "In diesem Feld sind schon Werte eingetragen, die zur neuen Feldart oder Einheit nicht passen. Lass die Feldart, wie sie ist, oder lege dafür ein neues Feld an."
       },
+      "choices": {
+        "opening": "{{metric}}: Welcher Anfangsstand gilt für {{name}}?",
+        "openingChoice": {
+          "source": "Vom Duplikat übernehmen ({{value}})",
+          "primary": "Behalten ({{value}})"
+        },
+        "event": "Ist das derselbe Eintrag? {{source}} und {{primary}}",
+        "eventChoice": {
+          "same": "Derselbe Eintrag",
+          "separate": "Getrennte Einträge"
+        },
+        "follower": "{{kind}} am {{at}} an {{name}} baut auf einem Einbau auf, der jetzt wegfällt. Soll dieser Eintrag unverändert bleiben?",
+        "followerChoice": {
+          "retain": "Unverändert behalten"
+        },
+        "mounting": {
+          "later": "Ab {{start}} ist {{other}} eingetragen. Soll die angegebene Montage von {{name}} dort enden?",
+          "earlier": "{{other}} ist für {{period}} eingetragen. Soll dieser Eintrag der angegebenen Montage von {{name}} weichen?"
+        },
+        "mountingChoice": {
+          "confirm": "Ja, so übernehmen"
+        }
+      },
       "unsaved": {
         "title": "Änderungen verwerfen?",
         "message": "Nicht gespeicherte Eingaben gehen verloren."
@@ -7073,6 +7097,7 @@
       "unknownType": "Unbekannter Teiletyp"
     },
     "header": {
+      "today": "Heute",
       "activities": {
         "bike": "Fahrten",
         "shoes": "Läufe",

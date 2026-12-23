@@ -6691,6 +6691,7 @@
         "distance_m": "Distancia",
         "moving_time_s": "Tiempo en movimiento",
         "elapsed_time_s": "Tiempo transcurrido",
+        "activity_count": "Usos",
         "elevation_gain_m": "Desnivel positivo",
         "elevation_loss_m": "Desnivel negativo",
         "use_days": "Días de uso",
@@ -6957,6 +6958,29 @@
         "mountChanges": "Con este cambio, este montaje registrado también termina en otro momento.",
         "fieldInUse": "Este campo ya tiene valores que no encajan con el nuevo tipo de campo o la nueva unidad. Deja el tipo de campo como está o crea un campo nuevo."
       },
+      "choices": {
+        "opening": "{{metric}}: ¿qué valor inicial se aplica a {{name}}?",
+        "openingChoice": {
+          "source": "Tomar del duplicado ({{value}})",
+          "primary": "Mantener ({{value}})"
+        },
+        "event": "¿Es la misma entrada? {{source}} y {{primary}}",
+        "eventChoice": {
+          "same": "Misma entrada",
+          "separate": "Entradas separadas"
+        },
+        "follower": "{{kind}} del {{at}} en {{name}} depende de un montaje que ahora se retira. ¿Mantener esta entrada sin cambios?",
+        "followerChoice": {
+          "retain": "Mantener sin cambios"
+        },
+        "mounting": {
+          "later": "{{other}} está registrado desde el {{start}}. ¿Debe terminar ahí el montaje indicado de {{name}}?",
+          "earlier": "{{other}} está registrado para {{period}}. ¿Debe esta entrada ceder el sitio al montaje indicado de {{name}}?"
+        },
+        "mountingChoice": {
+          "confirm": "Sí, aplicar"
+        }
+      },
       "unsaved": {
         "title": "¿Descartar cambios?",
         "message": "Se perderán las entradas no guardadas."
@@ -7073,6 +7097,7 @@
       "unknownType": "Tipo de pieza desconocido"
     },
     "header": {
+      "today": "Hoy",
       "activities": {
         "bike": "Salidas",
         "shoes": "Carreras",

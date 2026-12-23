@@ -6691,6 +6691,7 @@
         "distance_m": "Distanza",
         "moving_time_s": "Tempo in movimento",
         "elapsed_time_s": "Tempo trascorso",
+        "activity_count": "Utilizzi",
         "elevation_gain_m": "Dislivello positivo",
         "elevation_loss_m": "Dislivello negativo",
         "use_days": "Giorni di utilizzo",
@@ -6957,6 +6958,29 @@
         "mountChanges": "Con questa modifica anche questo montaggio registrato termina in un altro momento.",
         "fieldInUse": "Questo campo contiene già valori che non corrispondono al nuovo tipo di campo o alla nuova unità. Lascia il tipo di campo com’è o crea un nuovo campo."
       },
+      "choices": {
+        "opening": "{{metric}}: quale valore iniziale vale per {{name}}?",
+        "openingChoice": {
+          "source": "Prendi dal duplicato ({{value}})",
+          "primary": "Mantieni ({{value}})"
+        },
+        "event": "È la stessa voce? {{source}} e {{primary}}",
+        "eventChoice": {
+          "same": "Stessa voce",
+          "separate": "Voci separate"
+        },
+        "follower": "{{kind}} del {{at}} su {{name}} dipende da un montaggio che viene ora rimosso. Mantenere questa voce invariata?",
+        "followerChoice": {
+          "retain": "Mantieni invariata"
+        },
+        "mounting": {
+          "later": "{{other}} è registrato dal {{start}}. Il montaggio indicato di {{name}} deve terminare lì?",
+          "earlier": "{{other}} è registrato per {{period}}. Questa voce deve cedere il posto al montaggio indicato di {{name}}?"
+        },
+        "mountingChoice": {
+          "confirm": "Sì, applica"
+        }
+      },
       "unsaved": {
         "title": "Scartare le modifiche?",
         "message": "Gli input non salvati andranno persi."
@@ -7073,6 +7097,7 @@
       "unknownType": "Tipo di componente sconosciuto"
     },
     "header": {
+      "today": "Oggi",
       "activities": {
         "bike": "Uscite",
         "shoes": "Corse",

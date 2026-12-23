@@ -6691,6 +6691,7 @@
         "distance_m": "Distance",
         "moving_time_s": "Moving time",
         "elapsed_time_s": "Elapsed time",
+        "activity_count": "Uses",
         "elevation_gain_m": "Elevation gain",
         "elevation_loss_m": "Elevation loss",
         "use_days": "Days of use",
@@ -6957,6 +6958,29 @@
         "mountChanges": "With this change, this recorded mounting ends at a different time as well.",
         "fieldInUse": "This field already has recorded values that do not fit the new field type or unit. Keep the field type as it is, or create a new field for it."
       },
+      "choices": {
+        "opening": "{{metric}}: which opening balance applies to {{name}}?",
+        "openingChoice": {
+          "source": "Take from the duplicate ({{value}})",
+          "primary": "Keep ({{value}})"
+        },
+        "event": "Is this the same entry? {{source}} and {{primary}}",
+        "eventChoice": {
+          "same": "Same entry",
+          "separate": "Separate entries"
+        },
+        "follower": "{{kind}} on {{at}} for {{name}} builds on an installation that is now removed. Keep this entry unchanged?",
+        "followerChoice": {
+          "retain": "Keep unchanged"
+        },
+        "mounting": {
+          "later": "{{other}} is recorded from {{start}}. Should the mounting of {{name}} you entered end there?",
+          "earlier": "{{other}} is recorded for {{period}}. Should this entry give way to the mounting of {{name}} you entered?"
+        },
+        "mountingChoice": {
+          "confirm": "Yes, apply this"
+        }
+      },
       "unsaved": {
         "title": "Discard changes?",
         "message": "Unsaved input will be lost."
@@ -7073,6 +7097,7 @@
       "unknownType": "Unknown part type"
     },
     "header": {
+      "today": "Today",
       "activities": {
         "bike": "Rides",
         "shoes": "Runs",

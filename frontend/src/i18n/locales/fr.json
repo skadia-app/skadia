@@ -6691,6 +6691,7 @@
         "distance_m": "Distance",
         "moving_time_s": "Temps en mouvement",
         "elapsed_time_s": "Temps écoulé",
+        "activity_count": "Utilisations",
         "elevation_gain_m": "Dénivelé positif",
         "elevation_loss_m": "Dénivelé négatif",
         "use_days": "Jours d’utilisation",
@@ -6957,6 +6958,29 @@
         "mountChanges": "Avec cette modification, ce montage enregistré se termine lui aussi à un autre moment.",
         "fieldInUse": "Ce champ contient déjà des valeurs qui ne correspondent pas au nouveau type de champ ou à la nouvelle unité. Garde le type de champ actuel ou crée un nouveau champ."
       },
+      "choices": {
+        "opening": "{{metric}} : quelle valeur initiale s’applique à {{name}} ?",
+        "openingChoice": {
+          "source": "Reprendre du doublon ({{value}})",
+          "primary": "Conserver ({{value}})"
+        },
+        "event": "S’agit-il de la même entrée ? {{source}} et {{primary}}",
+        "eventChoice": {
+          "same": "Même entrée",
+          "separate": "Entrées distinctes"
+        },
+        "follower": "{{kind}} du {{at}} sur {{name}} dépend d’un montage qui est maintenant retiré. Garder cette entrée telle quelle ?",
+        "followerChoice": {
+          "retain": "Garder telle quelle"
+        },
+        "mounting": {
+          "later": "{{other}} est enregistré à partir du {{start}}. Le montage saisi de {{name}} doit-il s’arrêter là ?",
+          "earlier": "{{other}} est enregistré pour {{period}}. Cette entrée doit-elle céder la place au montage saisi de {{name}} ?"
+        },
+        "mountingChoice": {
+          "confirm": "Oui, appliquer"
+        }
+      },
       "unsaved": {
         "title": "Annuler les modifications ?",
         "message": "Les saisies non enregistrées seront perdues."
@@ -7073,6 +7097,7 @@
       "unknownType": "Type de pièce inconnu"
     },
     "header": {
+      "today": "Aujourd’hui",
       "activities": {
         "bike": "Sorties",
         "shoes": "Courses",
