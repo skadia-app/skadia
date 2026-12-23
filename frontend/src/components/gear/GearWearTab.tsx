@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import { listServiceEvents, listServiceIntervals } from '@/api/gear'
 import type { Gear, GearComponent, GearServiceEvent, GearServiceInterval } from '@/api/types'
+import { formatMoney } from '@/lib/currency'
 import { formatDuration } from '@/lib/utils'
 import { formatUsageMetric } from '@/lib/gearUsageMetrics'
 import { displayServiceIntervalName } from '@/lib/i18nDisplay'
@@ -86,7 +87,13 @@ export default function GearWearTab({ item }: GearWearTabProps) {
         isLoading={intervalsLoading}
         unitFormatters={unitFormatters}
       />
-      <RecentServiceEvents itemId={item.id} rows={recentEvents} isLoading={eventsLoading} locale={i18n.language} />
+      <RecentServiceEvents
+        itemId={item.id}
+        rows={recentEvents}
+        isLoading={eventsLoading}
+        locale={i18n.language}
+        currency={item.currency}
+      />
     </div>
   )
 }
@@ -173,11 +180,13 @@ function RecentServiceEvents({
   rows,
   isLoading,
   locale,
+  currency,
 }: {
   itemId: string
   rows: Array<{ component: GearComponent; event: GearServiceEvent }>
   isLoading: boolean
   locale: string
+  currency?: string
 }) {
   const { t } = useTranslation()
   return (
@@ -207,7 +216,7 @@ function RecentServiceEvents({
                 <div className="font-medium text-neutral-800 dark:text-neutral-100">{component.name}</div>
                 <div className="text-xs text-neutral-500 dark:text-neutral-400">
                   {event.description || t('gearPages.wear.serviceRecorded')}
-                  {event.cost != null && ` - ${event.cost.toFixed(2)} EUR`}
+                  {event.cost != null && ` - ${formatMoney(event.cost, currency, locale)}`}
                 </div>
               </div>
               <span className="text-xs text-neutral-500 dark:text-neutral-400 whitespace-nowrap">

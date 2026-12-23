@@ -699,6 +699,8 @@ export interface Gear {
   notes?: string | null
   attributes?: Record<string, unknown> | null
   weight_g?: number | null
+  /** Read-only: currency of the prices recorded with the equipment and its components; missing when unknown. */
+  currency?: string
   components?: GearComponent[]
   created_at: string
   // Fields added to mirror model.Gear — present on GET responses but not

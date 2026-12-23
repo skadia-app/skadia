@@ -6673,6 +6673,7 @@
       "notes": "Notes",
       "purchaseDate": "Date d’achat",
       "purchasePriceEur": "Prix d’achat (EUR)",
+      "purchasePrice": "Prix d’achat",
       "recommendedOption": "{{label}} (recommandé)",
       "removeDefaultAria": "Retirer le sport par défaut {{index}}",
       "searchType": "Rechercher un type...",

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { amountLabel } from '@/lib/currency'
 import { getActiveSchema } from '@/lib/gearSchema'
 import { gearSchemaLabelCandidates, gearTypeScope } from '@/lib/gearSchemaHelpers'
 import { weightLabel } from '@/lib/technicalUnits'
@@ -35,12 +36,15 @@ function isUsefulComponentPreset(
 export default function ComponentForm({
   component,
   gearType,
+  currency,
   onSave,
   onCancel,
   isSaving,
 }: {
   component?: GearComponent
   gearType: string
+  /** Currency the equipment records its prices in. */
+  currency?: string
   onSave: (data: ComponentFormData) => void
   onCancel: () => void
   isSaving?: boolean
@@ -209,7 +213,7 @@ export default function ComponentForm({
           type="number"
           value={purchasePrice}
           onChange={e => setPurchasePrice(e.target.value)}
-          placeholder={t('gearPages.form.purchasePriceEur')}
+          placeholder={amountLabel(t('gearPages.form.purchasePrice'), currency)}
           step="0.01"
           className="border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 text-sm focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
         />

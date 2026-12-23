@@ -9,6 +9,7 @@ import {
   type PendingReviewGear,
 } from '@/api/documents'
 import { downloadGearDocumentFile } from '@/api/gear'
+import { formatMoney } from '@/lib/currency'
 import { weightText } from '@/lib/technicalUnits'
 import { useUser } from '@/providers/UserProvider'
 import { useToast } from '@/lib/toast'
@@ -263,7 +264,7 @@ function PendingGearCard({
                     <>
                       <span className="text-neutral-500 dark:text-neutral-400">{t('documentReview.fields.price')}</span>
                       <span className="text-neutral-800 dark:text-neutral-200">
-                        {item.purchase_price} {item.currency || 'EUR'}
+                        {formatMoney(item.purchase_price, item.currency, i18n.language)}
                       </span>
                     </>
                   )}

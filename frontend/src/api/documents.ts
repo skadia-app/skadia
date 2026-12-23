@@ -5,7 +5,6 @@ export interface PendingReviewGear extends Gear {
   review_status: 'pending_review' | 'confirmed' | 'rejected' | 'none'
   source_document_id?: string
   purchase_price?: number | null
-  currency?: string | null
   weight_g?: number | null
 }
 

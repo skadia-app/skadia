@@ -61,7 +61,7 @@ async function clickShowSource() {
   fireEvent.click(await screen.findByRole('button', { name: 'Show source document' }))
 }
 
-describe('DocumentReviewPage source document', () => {
+describe('DocumentReviewPage', () => {
   beforeEach(async () => {
     await i18n.changeLanguage('en')
     mocks.fetchPendingReviewGear.mockResolvedValue([PENDING_ITEM])
@@ -73,6 +73,12 @@ describe('DocumentReviewPage source document', () => {
     cleanup()
     vi.restoreAllMocks()
     vi.clearAllMocks()
+  })
+
+  it('shows the price the document stated in its currency', async () => {
+    mocks.fetchPendingReviewGear.mockResolvedValue([{ ...PENDING_ITEM, purchase_price: 1299.5, currency: 'CHF' }])
+    renderPage()
+    expect(await screen.findByText(/CHF\s1,299\.50/)).toBeInTheDocument()
   })
 
   it('fetches the source document by its id and shows a PDF in the opened tab', async () => {

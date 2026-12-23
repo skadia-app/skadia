@@ -11,6 +11,7 @@ import {
   deleteServiceInterval,
 } from '@/api/gear'
 import type { GearStatus, GearServiceEvent, GearServiceInterval } from '@/api/types'
+import { amountLabel, formatMoney } from '@/lib/currency'
 import {
   formatUsageMetric,
   intervalMetrics,
@@ -35,7 +36,15 @@ const typicalLimits: Record<IntervalMetric, number> = {
   elapsed_days: 90,
 }
 
-export default function ServiceEventsPanel({ componentId, status }: { componentId: string; status: GearStatus }) {
+export default function ServiceEventsPanel({
+  componentId,
+  status,
+  currency,
+}: {
+  componentId: string
+  status: GearStatus
+  currency?: string
+}) {
   const { t, i18n } = useTranslation()
   const unitFormatters = useUnitFormatters()
   const isActive = status === 'active'
@@ -256,7 +265,7 @@ export default function ServiceEventsPanel({ componentId, status }: { componentI
               type="number"
               value={cost}
               onChange={e => setCost(e.target.value)}
-              placeholder={t('gearPages.service.costPlaceholder')}
+              placeholder={amountLabel(t('gearPages.service.costPlaceholder'), currency)}
               step="0.01"
               className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm px-2.5 py-1.5 text-neutral-900 dark:text-neutral-100"
             />
@@ -305,7 +314,9 @@ export default function ServiceEventsPanel({ componentId, status }: { componentI
                 </span>
                 {e.description && <span>{e.description}</span>}
                 {e.cost != null && (
-                  <span className="text-emerald-600 dark:text-emerald-400">{e.cost.toFixed(2)} EUR</span>
+                  <span className="text-emerald-600 dark:text-emerald-400">
+                    {formatMoney(e.cost, currency, i18n.language)}
+                  </span>
                 )}
               </div>
               <button

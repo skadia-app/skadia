@@ -14,11 +14,13 @@ import TransferDialog from './TransferDialog'
 export default function ComponentsList({
   gearId,
   gearType,
+  currency,
   components,
   focusComponentId,
 }: {
   gearId: string
   gearType: string
+  currency?: string
   components: GearComponent[]
   focusComponentId?: string | null
 }) {
@@ -87,6 +89,7 @@ export default function ComponentsList({
         <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-4 mb-4">
           <ComponentForm
             gearType={gearType}
+            currency={currency}
             onSave={data => addMutation.mutate(data)}
             onCancel={() => setAdding(false)}
             isSaving={addMutation.isPending}
@@ -106,6 +109,7 @@ export default function ComponentsList({
                 <ComponentForm
                   component={comp}
                   gearType={gearType}
+                  currency={currency}
                   onSave={data => editMutation.mutate({ id: comp.id, data })}
                   onCancel={() => setEditingId(null)}
                   isSaving={editMutation.isPending}
@@ -205,7 +209,9 @@ export default function ComponentsList({
 
                   {historyId === comp.id && <ComponentHistoryPanel componentId={comp.id} />}
 
-                  {serviceId === comp.id && <ServiceEventsPanel componentId={comp.id} status={comp.status} />}
+                  {serviceId === comp.id && (
+                    <ServiceEventsPanel componentId={comp.id} status={comp.status} currency={currency} />
+                  )}
                 </div>
               )}
             </div>
