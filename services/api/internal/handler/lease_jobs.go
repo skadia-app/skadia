@@ -106,13 +106,20 @@ var leaseJobHandlers = map[string]leaseJobRunFunc{
 	database.JobTypeValueBulk: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
 		return h.runValueBulkJob(ctx, job, workerID, ttl)
 	},
+	database.JobTypeWorkshopTakeover: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
+		return h.runWorkshopTakeoverJob(ctx, job, workerID, ttl)
+	},
 }
 
 // leaseJobLongTypes are the lease job types that walk a selection of a
 // user's activities (see the package comment above on fair scheduling).
+// workshop_takeover reads and rewrites an account's whole gear history and
+// is started by the sweep, not by a user action, so it never takes the
+// reserved slot.
 var leaseJobLongTypes = map[string]bool{
-	database.JobTypeValueCheck: true,
-	database.JobTypeValueBulk:  true,
+	database.JobTypeValueCheck:       true,
+	database.JobTypeValueBulk:        true,
+	database.JobTypeWorkshopTakeover: true,
 }
 
 func leaseJobTypes() []string {
@@ -311,7 +318,8 @@ func (r *leaseJobRunner) loop(ctx context.Context) {
 // ensureJobs inserts the stream_recompute and value_transition jobs that
 // pending queue rows lack (a crash between commit and job insert, or a
 // lost race with a completing job), so every tick restores correctness
-// without relying on the in-process wake-up.
+// without relying on the in-process wake-up. It also starts the workshop
+// takeover of accounts that are due.
 func (r *leaseJobRunner) ensureJobs(ctx context.Context) {
 	n, err := r.db.EnsureDerivedRecomputeJobs(ctx)
 	switch {
@@ -331,6 +339,7 @@ func (r *leaseJobRunner) ensureJobs(ctx context.Context) {
 	case n > 0:
 		slog.Info("lease jobs: value transition jobs restored", "count", n)
 	}
+	r.ensureWorkshopTakeoverJobs(ctx)
 }
 
 // claimAll claims jobs while a slot is free and a job is claimable. While
