@@ -120,7 +120,7 @@ func TestMetricsFIT_AcclimationIsNoHRV(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := parseMetricsFIT(raw, "user-1"); got == nil || len(got.HRVNightValues) != 0 || len(got.HRVSnapshots) != 0 {
+	if got := parseMetricsFIT(raw, "user-1", time.UTC); got == nil || len(got.HRVNightValues) != 0 || len(got.HRVSnapshots) != 0 {
 		t.Errorf("acclimation read as HRV: %+v", got)
 	}
 }

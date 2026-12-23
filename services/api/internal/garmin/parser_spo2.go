@@ -33,6 +33,7 @@ func decodeSpO2(raw []byte, userID string) (parsedSpo2Data, error) {
 		return parsedSpo2Data{}, fmt.Errorf("decode spo2 FIT: %w", err)
 	}
 
+	offsets := collectFITOffsets(fit.Messages)
 	var snapshots []model.HealthSpO2Snapshot
 	for i := range fit.Messages {
 		msg := &fit.Messages[i]
@@ -54,6 +55,7 @@ func decodeSpO2(raw []byte, userID string) (parsedSpo2Data, error) {
 				conf = &c
 			}
 			snapshots = append(snapshots, model.HealthSpO2Snapshot{
+				Origin:        model.HealthOrigin{FITOffsetSeconds: offsets.seconds(s.Timestamp)},
 				UserID:        userID,
 				MeasuredAtUTC: s.Timestamp,
 				SpO2Pct:       &spo2Val,
@@ -83,6 +85,7 @@ func decodeSpO2(raw []byte, userID string) (parsedSpo2Data, error) {
 					conf = &c
 				}
 				snapshots = append(snapshots, model.HealthSpO2Snapshot{
+					Origin:        model.HealthOrigin{FITOffsetSeconds: offsets.seconds(slotTS)},
 					UserID:        userID,
 					MeasuredAtUTC: slotTS,
 					SpO2Pct:       &spo2Val,

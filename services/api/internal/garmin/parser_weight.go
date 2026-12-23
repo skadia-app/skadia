@@ -32,6 +32,7 @@ func decodeWeight(raw []byte, userID string) (parsedWeightData, error) {
 		return parsedWeightData{}, fmt.Errorf("decode weight FIT: %w", err)
 	}
 
+	offsets := collectFITOffsets(fit.Messages)
 	var entries []*model.HealthWeightEntry
 	for i := range fit.Messages {
 		msg := &fit.Messages[i]
@@ -48,6 +49,7 @@ func decodeWeight(raw []byte, userID string) (parsedWeightData, error) {
 
 			// Weight: uint16 /100 → kg, *1000 → grams
 			entry := &model.HealthWeightEntry{
+				Origin:        model.HealthOrigin{FITOffsetSeconds: offsets.seconds(ws.Timestamp)},
 				UserID:        userID,
 				MeasuredAtUTC: ws.Timestamp,
 				WeightG:       int(float64(ws.Weight) / 100.0 * 1000.0),
