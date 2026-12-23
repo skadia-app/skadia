@@ -12,6 +12,7 @@ import {
 import { WORKSHOP_PAGE_LIMIT } from '@/api/workshopGuard'
 import { useUnitFormatters, type UnitFormatters } from '@/lib/useUnitFormatters'
 import { PartEvidence } from './PartEvidence'
+import { legacyPointLabel } from './review/legacyPoints'
 import { fieldClass, inputClass, secondaryClass, inlineLinkClass, partSegment, partSegmentItem } from './controls'
 import { partDate } from './dates'
 import { usageMetricLabels } from '@/lib/gearUsageMetrics'
@@ -62,6 +63,10 @@ const tickVisibility: Record<number, string> = {
 const gridLines = {
   backgroundImage: 'linear-gradient(to right, color-mix(in srgb, currentColor 14%, transparent) 1px, transparent 1px)',
   backgroundSize: '25% 100%',
+}
+
+const hatching = {
+  backgroundImage: 'repeating-linear-gradient(135deg, currentColor 0 2px, transparent 2px 6px)',
 }
 
 function intervalKey(interval: WorkshopInterval) {
@@ -155,6 +160,11 @@ export function Timeline({
   }
   const partName = (id: string) => names.get(id) ?? t('workshop.parts.unnamedPart')
   const selectedInterval = selection ? undefined : rows.find(row => intervalKey(row) === selected)
+  const conflicts = useWorkshopPages({ ...timelineQuery, section: 'legacyConflicts' }, !!first?.counts.legacyConflicts)
+  const returnedConflicts = conflicts.data?.pages.flatMap(page => page.legacyConflicts) ?? view?.legacyConflicts ?? []
+  // Points that wait for a part's place leave its period unclear. The view carries no period for them, so they
+  // are listed instead of drawn.
+  const mountingConflicts = returnedConflicts.filter(conflict => conflict.action === 'mount')
   const positionName = (row: WorkshopInterval) =>
     (row.position && (positionLabel?.(row.position) || row.position)) || ''
   const equipmentName = (gearId: string) => equipmentNames?.get(gearId) ?? ''
@@ -490,6 +500,42 @@ export function Timeline({
             </li>
           ))}
         </ul>
+      )}
+      {!!mountingConflicts.length && (
+        <div className="space-y-1.5 text-sm">
+          <p className="text-amber-800 dark:text-amber-300">
+            {t('workshop.parts.timeline.unknown', { count: mountingConflicts.length })}
+          </p>
+          <ul className="divide-y divide-neutral-200 rounded-lg border border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
+            {mountingConflicts.map(conflict => (
+              <li
+                key={JSON.stringify([conflict.target.id, conflict.record, conflict.code])}
+                className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2"
+              >
+                <span
+                  className="inline-block h-4 w-8 shrink-0 rounded-sm border border-current text-neutral-500 dark:text-neutral-400"
+                  style={hatching}
+                  aria-hidden="true"
+                />
+                <span className="font-medium">{t('workshop.parts.timeline.unclear')}</span>
+                {onSelect ? (
+                  <button
+                    type="button"
+                    className={`wrap-anywhere ${inlineLinkClass}`}
+                    onClick={() => onSelect(conflict.target.id)}
+                  >
+                    {partName(conflict.target.id)}
+                  </button>
+                ) : (
+                  <span className="wrap-anywhere">{partName(conflict.target.id)}</span>
+                )}
+                <span className="text-xs text-neutral-600 dark:text-neutral-400">
+                  {legacyPointLabel(conflict.code, t)} · {t('workshop.parts.timeline.unclearNoPeriod')}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
       {/* A page that shows the sections itself also loads more of them. */}
       {!selection && <LoadMore query={intervals} />}
