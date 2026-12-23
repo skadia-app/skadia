@@ -545,6 +545,51 @@ func applyFusionSportSelection(ctx context.Context, q database.Querier, db *data
 	return nil, nil
 }
 
+// applyFusionDisplaySettings gives the merged activity the strictest settings
+// of the recordings with the given ids (the sources and the legs of multisport
+// sources): it contains data of all of them, so it must not show more than any
+// single one. A virtual recording is excluded from the heatmap by its flag;
+// with sportChosen the user has decided whether the result is virtual, and
+// that exclusion no longer counts.
+func applyFusionDisplaySettings(ctx context.Context, tx pgx.Tx, mergedID string, ids []string, sportChosen bool) error {
+	rows, err := tx.Query(ctx, `
+		SELECT COALESCE(visibility, ''), COALESCE(hide_map, false), data_visibility, exclude_from_stats, exclude_from_heatmap AND NOT ($2 AND is_virtual)
+		FROM activities WHERE id = ANY($1::uuid[])`, ids, sportChosen)
+	if err != nil {
+		return fmt.Errorf("load display settings: %w", err)
+	}
+	narrowest := "public"
+	var hideMap, excludeStats, excludeHeatmap bool
+	dataVisibility := map[string]any{}
+	var visibility string
+	var hide, noStats, noHeatmap bool
+	var data map[string]any
+	if _, err := pgx.ForEachRow(rows, []any{&visibility, &hide, &data, &noStats, &noHeatmap}, func() error {
+		narrowest = model.NarrowestVisibility(narrowest, visibility)
+		hideMap = hideMap || hide
+		excludeStats = excludeStats || noStats
+		excludeHeatmap = excludeHeatmap || noHeatmap
+		dataVisibility = model.CombineDataVisibility(dataVisibility, data)
+		data = nil
+		return nil
+	}); err != nil {
+		return fmt.Errorf("load display settings: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE activities
+		SET visibility = $2,
+		    hide_map = $3,
+		    data_visibility = $4,
+		    exclude_from_stats = $5,
+		    exclude_from_heatmap = exclude_from_heatmap OR $6
+		WHERE id = $1`,
+		mergedID, narrowest, hideMap, dataVisibility, excludeStats, excludeHeatmap,
+	); err != nil {
+		return fmt.Errorf("apply display settings: %w", err)
+	}
+	return nil
+}
+
 func boolFromSelection(preferred, fallback *bool, defaultValue bool) bool {
 	if preferred != nil {
 		return *preferred
