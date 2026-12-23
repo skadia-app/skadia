@@ -3,7 +3,7 @@ import { useState, useRef, useCallback } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useToast } from '@/lib/toast'
-import { useMapLayers } from '@/hooks/useMapLayers'
+import { invalidateMapLayers, useMapLayers } from '@/hooks/useMapLayers'
 import { useSystemLayerKeys } from '@/hooks/useSystemLayerKeys'
 import { patchSystemLayerVisibility, type SystemLayerVisibility } from '@/api/mapLayers'
 
@@ -207,8 +207,7 @@ export function SystemLayerVisibilityAdminSection() {
       patchSystemLayerVisibility(key, body),
     onSuccess: () => {
       addToast({ type: 'success', title: t('mapLayersAdmin.systemVisibility.toastSaved') })
-      qc.invalidateQueries({ queryKey: ['map-layers'] })
-      qc.invalidateQueries({ queryKey: ['admin-map-layers'] })
+      void invalidateMapLayers(qc)
     },
     onError: (err: unknown) => {
       const msg = err instanceof Error ? err.message : String(err)

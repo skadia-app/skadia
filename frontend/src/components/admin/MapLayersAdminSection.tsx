@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { useToast } from '@/lib/toast'
-import { useAdminMapLayers } from '@/hooks/useMapLayers'
+import { invalidateMapLayers, useAdminMapLayers } from '@/hooks/useMapLayers'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import {
   createMapLayer,
@@ -145,10 +145,9 @@ interface LayerModalProps {
   /** Where a new layer is listed. */
   position: number
   onClose: () => void
-  onSaved: () => void
 }
 
-function LayerModal({ layer, capabilityKeys, labels, position, onClose, onSaved }: LayerModalProps) {
+function LayerModal({ layer, capabilityKeys, labels, position, onClose }: LayerModalProps) {
   const { t } = useTranslation()
   const { addToast } = useToast()
   const qc = useQueryClient()
@@ -176,17 +175,14 @@ function LayerModal({ layer, capabilityKeys, labels, position, onClose, onSaved 
     },
     onSuccess: () => {
       addToast({ type: 'success', title: layer ? labels.toastUpdated : labels.toastCreated })
-      qc.invalidateQueries({ queryKey: ['map-layers'] })
-      qc.invalidateQueries({ queryKey: ['admin-map-layers'] })
-      onSaved()
+      void invalidateMapLayers(qc)
       onClose()
     },
     onError: (err: unknown) => {
       const { text, closesForm } = layerSaveError(err, form, layer, t)
       addToast({ type: 'error', title: text, duration: 0 })
       if (!closesForm) return
-      qc.invalidateQueries({ queryKey: ['map-layers'] })
-      qc.invalidateQueries({ queryKey: ['admin-map-layers'] })
+      void invalidateMapLayers(qc)
       onClose()
     },
   })
@@ -480,8 +476,7 @@ export function MapLayersAdminSection() {
     mutationFn: (id: number) => deleteMapLayer(id),
     onSuccess: () => {
       addToast({ type: 'success', title: labels.toastDeleted })
-      qc.invalidateQueries({ queryKey: ['map-layers'] })
-      qc.invalidateQueries({ queryKey: ['admin-map-layers'] })
+      void invalidateMapLayers(qc)
       setDeleteTarget(null)
     },
     onError: (err: unknown) => {
@@ -496,10 +491,7 @@ export function MapLayersAdminSection() {
     onSuccess: () => {
       addToast({ type: 'success', title: labels.toastSortSaved })
       // The next move starts from the list this one has led to.
-      return Promise.all([
-        qc.invalidateQueries({ queryKey: ['map-layers'] }),
-        qc.invalidateQueries({ queryKey: ['admin-map-layers'] }),
-      ])
+      return invalidateMapLayers(qc)
     },
     onError: (err: unknown) => {
       const msg = err instanceof Error ? err.message : String(err)
@@ -626,7 +618,6 @@ export function MapLayersAdminSection() {
           labels={labels}
           position={lastPosition(layers)}
           onClose={() => setShowModal(false)}
-          onSaved={() => setShowModal(false)}
         />
       )}
 
