@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
 
 	"github.com/jackc/pgx/v5"
 
@@ -232,4 +233,73 @@ func (db *DB) VerifyChainRotationOwnership(ctx context.Context, groupID, userID 
 		`SELECT crg.id FROM chain_rotation_groups crg JOIN gear g ON crg.gear_id = g.id
 		 WHERE crg.id = $1 AND g.user_id = $2`, groupID, userID,
 	).Scan(&id)
+}
+
+func readChainRotation(ctx context.Context, q Querier, gearID string) (*model.ChainRotationGroup, error) {
+	var g model.ChainRotationGroup
+	err := q.QueryRow(ctx,
+		`SELECT id, user_id, gear_id, name, swap_interval_km, swap_interval_hm,
+		        swap_interval_metric_key, swap_interval_value, created_at::text
+		 FROM chain_rotation_groups WHERE gear_id = $1`, gearID,
+	).Scan(&g.ID, &g.UserID, &g.GearID, &g.Name, &g.SwapIntervalKM, &g.SwapIntervalHM,
+		&g.SwapIntervalMetricKey, &g.SwapIntervalValue, &g.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get chain rotation: %w", err)
+	}
+
+	// Older records hold the limit in one of two plain columns. State it the
+	// same way for all; contradicting columns stay as recorded.
+	recorded := workshop.LegacyInterval{Value: g.SwapIntervalValue, KM: g.SwapIntervalKM, HM: g.SwapIntervalHM}
+	if g.SwapIntervalMetricKey != nil {
+		recorded.Metric = workshop.Metric(*g.SwapIntervalMetricKey)
+	}
+	if interval, err := recorded.Decode(); err == nil {
+		setLegacyInterval(&g, interval)
+	}
+
+	members, err := listChainMembers(ctx, q, g.ID)
+	if err != nil {
+		return nil, err
+	}
+	g.Members = members
+	return &g, nil
+}
+
+func listChainMembers(ctx context.Context, q Querier, groupID string) ([]model.ChainRotationMember, error) {
+	rows, err := q.Query(ctx,
+		`SELECT m.id, m.group_id, m.component_id, COALESCE(gc.name, ''), m.position, m.is_active,
+		 m.total_distance_m, m.total_elevation_gain_m, m.total_elevation_loss_m,
+		 m.total_moving_time_s, m.total_time_s, m.total_activities, m.last_swapped_at::text
+		 FROM chain_rotation_members m
+		 LEFT JOIN gear_components gc ON gc.id = m.component_id
+		 WHERE m.group_id = $1
+		 ORDER BY m.position`, groupID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list chain members: %w", err)
+	}
+	defer rows.Close()
+
+	var items []model.ChainRotationMember
+	for rows.Next() {
+		var m model.ChainRotationMember
+		if err := rows.Scan(
+			&m.ID, &m.GroupID, &m.ComponentID, &m.ComponentName, &m.Position, &m.IsActive,
+			&m.TotalDistanceM, &m.TotalElevationGainM, &m.TotalElevationLossM,
+			&m.TotalMovingTimeS, &m.TotalTimeS, &m.TotalActivities, &m.LastSwappedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan chain member: %w", err)
+		}
+		items = append(items, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list chain members: %w", err)
+	}
+	if items == nil {
+		items = []model.ChainRotationMember{}
+	}
+	return items, nil
 }

@@ -9,6 +9,64 @@ import (
 	"github.com/google/uuid"
 )
 
+func TestWorkshopRotationTransferBatch(t *testing.T) {
+	db, owner := gearTestDB(t)
+	ctx := t.Context()
+	at := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Hour)
+	r := WorkshopRequest{RequestID: uuid.NewString(), Revision: "0"}
+	add := func(kind, target, ref, data string) {
+		r.Changes = append(r.Changes, WorkshopChange{Kind: kind, Target: WorkshopRef{Kind: target, LocalRef: ref}, At: at, Order: int64(len(r.Changes)), Data: json.RawMessage(data)})
+	}
+	add("takeover", "account", "", `{"zone":"UTC"}`)
+	for _, id := range []string{"road", "tour"} {
+		add("create", "gear", id, `{"identity":{"typeKey":"bike.road","templateKey":"bike","name":"`+id+`","attributes":{"bike.drivetrain_type":"chain_derailleur","bike.speeds":12}}}`)
+	}
+	add("create", "part", "chain", `{"identity":{"typeKey":"bike.chain","name":"Chain","attributes":{"bike.speeds":12}}}`)
+	add("rotation", "gear", "road", `{"rotation":{"kind":"create","group":{"position":"chain","memberIds":["chain"],"interval":{"metric":"distance_m","limit":500000}}}}`)
+	preview, err := db.PreviewWorkshop(ctx, owner, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Digest = preview.Digest
+	result, err := db.CommitWorkshop(ctx, owner, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	member := result.References["chain"].ID
+	r = WorkshopRequest{RequestID: uuid.NewString(), Revision: result.Revision, Changes: []WorkshopChange{
+		{Kind: "rotation", At: at.Add(time.Minute), Target: WorkshopRef{Kind: "gear", ID: result.References["tour"].ID}, Data: json.RawMessage(`{"rotation":{"kind":"create","group":{"position":"chain","memberIds":["` + member + `"]}}}`)},
+	}}
+	preview, err = db.PreviewWorkshop(ctx, owner, r)
+	if err != nil || len(preview.Issues) != 1 || preview.Issues[0].Code != "rotation_transfer" {
+		t.Fatalf("unconfirmed transfer: %v %+v", err, preview.Issues)
+	}
+	r.Digest = preview.Digest
+	if _, err = db.CommitWorkshop(ctx, owner, r); !errors.Is(err, ErrWorkshopInvalid) {
+		t.Fatalf("transfer without approval: %v", err)
+	}
+	r.Decisions = map[string]string{preview.Issues[0].Key: "transfer"}
+	preview, err = db.PreviewWorkshop(ctx, owner, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Digest = preview.Digest
+	if _, err = db.CommitWorkshop(ctx, owner, r); err != nil {
+		t.Fatal(err)
+	}
+	s, err := loadWorkshopSnapshot(ctx, db.Pool, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := db.WorkshopChainRotation(ctx, owner, result.References["tour"].ID)
+	if err != nil || legacy == nil || len(legacy.Members) != 1 || legacy.Members[0].ComponentID != member {
+		t.Fatalf("old reader: %+v %v", legacy, err)
+	}
+	groups := s.projection.Rotations
+	if len(groups) != 2 || len(groups[0].MemberIDs) != 0 || len(groups[1].MemberIDs) != 1 || groups[1].MemberIDs[0] != member {
+		t.Fatalf("groups: %+v", groups)
+	}
+}
+
 // Gear from before the takeover keeps its free layout. It still offers the
 // drive of its type, so its first rotation can be created.
 func TestWorkshopRotationForLegacyGearWithoutLayout(t *testing.T) {
