@@ -6670,6 +6670,10 @@
       "actions": {
         "changeSplit": "Cambiar la división"
       },
+      "postings": {
+        "paidBy": "Costes asignados a {{payer}}",
+        "bareAmount": "{{amount}} · importe sin moneda"
+      },
       "fields": {
         "amountInvalid": "Introduce un importe, por ejemplo 12,50.",
         "amountDigits": "Los importes en {{currency}} tienen como máximo {{digits}} decimales.",
@@ -6707,6 +6711,12 @@
         "service": "Mantenimiento",
         "document": "Otro gasto con justificante"
       },
+      "states": {
+        "booked": "Importe registrado",
+        "included": "Incluido en el precio de compra",
+        "unknownPrice": "Precio desconocido",
+        "ambiguous": "Apunte incierto"
+      },
       "price": {
         "question": "¿Cuánto ha costado?",
         "none": "No registrar nada",
@@ -6718,7 +6728,8 @@
         "unknownPriceHelp": "Los costes quedan marcados como pendientes. Los totales muestran entonces solo los importes conocidos."
       },
       "issues": {
-        "unknownDate": "Fecha del apunte desconocida"
+        "unknownDate": "Fecha del apunte desconocida",
+        "unknownPayer": "Asignación de los costes desconocida"
       },
       "receipts": {
         "title": "Justificantes",
@@ -6732,6 +6743,7 @@
         "loadFailed": "No se han podido cargar los documentos disponibles.",
         "downloading": "Descargando…",
         "downloadFailed": "No se ha podido descargar el justificante.",
+        "split": "Justificante dividido",
         "deleted": "Justificante eliminado",
         "unnamed": "Justificante sin nombre"
       },
@@ -6741,6 +6753,9 @@
       },
       "decisions": {
         "loading": "Cargando los apuntes vinculados…"
+      },
+      "impact": {
+        "title": "Efectos sobre los costes"
       },
       "problems": {
         "subject": "Elige un equipamiento o una pieza.",

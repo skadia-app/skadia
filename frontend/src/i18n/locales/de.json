@@ -6670,6 +6670,10 @@
       "actions": {
         "changeSplit": "Aufteilung ändern"
       },
+      "postings": {
+        "paidBy": "Kosten zählen zu {{payer}}",
+        "bareAmount": "{{amount}} · Betrag ohne Währung"
+      },
       "fields": {
         "amountInvalid": "Gib einen Betrag wie 12,50 ein.",
         "amountDigits": "Beträge in {{currency}} haben höchstens {{digits}} Nachkommastellen.",
@@ -6707,6 +6711,12 @@
         "service": "Wartung",
         "document": "Sonstige Ausgabe mit Beleg"
       },
+      "states": {
+        "booked": "Betrag erfasst",
+        "included": "Im Kaufpreis enthalten",
+        "unknownPrice": "Preis unbekannt",
+        "ambiguous": "Buchung unklar"
+      },
       "price": {
         "question": "Was hat es gekostet?",
         "none": "Nichts eintragen",
@@ -6718,7 +6728,8 @@
         "unknownPriceHelp": "Die Kosten bleiben als offen vermerkt. Summen zeigen dann nur die bekannten Beträge."
       },
       "issues": {
-        "unknownDate": "Buchungsdatum unbekannt"
+        "unknownDate": "Buchungsdatum unbekannt",
+        "unknownPayer": "Zuordnung der Kosten unbekannt"
       },
       "receipts": {
         "title": "Belege",
@@ -6732,6 +6743,7 @@
         "loadFailed": "Die verfügbaren Dokumente konnten nicht geladen werden.",
         "downloading": "Download läuft…",
         "downloadFailed": "Der Beleg konnte nicht heruntergeladen werden.",
+        "split": "Aufgeteilter Beleg",
         "deleted": "Beleg gelöscht",
         "unnamed": "Beleg ohne Namen"
       },
@@ -6741,6 +6753,9 @@
       },
       "decisions": {
         "loading": "Verknüpfte Buchungen werden geladen…"
+      },
+      "impact": {
+        "title": "Folgen für die Kosten"
       },
       "problems": {
         "subject": "Wähle eine Ausrüstung oder ein Teil aus.",

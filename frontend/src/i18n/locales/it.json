@@ -6670,6 +6670,10 @@
       "actions": {
         "changeSplit": "Modifica la ripartizione"
       },
+      "postings": {
+        "paidBy": "Costi attribuiti a {{payer}}",
+        "bareAmount": "{{amount}} · importo senza valuta"
+      },
       "fields": {
         "amountInvalid": "Inserisci un importo, ad esempio 12,50.",
         "amountDigits": "Gli importi in {{currency}} hanno al massimo {{digits}} decimali.",
@@ -6707,6 +6711,12 @@
         "service": "Manutenzione",
         "document": "Altra spesa con giustificativo"
       },
+      "states": {
+        "booked": "Importo registrato",
+        "included": "Incluso nel prezzo d’acquisto",
+        "unknownPrice": "Prezzo sconosciuto",
+        "ambiguous": "Registrazione incerta"
+      },
       "price": {
         "question": "Quanto è costato?",
         "none": "Non registrare nulla",
@@ -6718,7 +6728,8 @@
         "unknownPriceHelp": "I costi restano segnati come aperti. I totali mostrano quindi solo gli importi noti."
       },
       "issues": {
-        "unknownDate": "Data di registrazione sconosciuta"
+        "unknownDate": "Data di registrazione sconosciuta",
+        "unknownPayer": "Attribuzione dei costi sconosciuta"
       },
       "receipts": {
         "title": "Giustificativi",
@@ -6732,6 +6743,7 @@
         "loadFailed": "Impossibile caricare i documenti disponibili.",
         "downloading": "Download in corso…",
         "downloadFailed": "Impossibile scaricare il giustificativo.",
+        "split": "Giustificativo ripartito",
         "deleted": "Giustificativo eliminato",
         "unnamed": "Giustificativo senza nome"
       },
@@ -6741,6 +6753,9 @@
       },
       "decisions": {
         "loading": "Caricamento delle registrazioni collegate…"
+      },
+      "impact": {
+        "title": "Effetti sui costi"
       },
       "problems": {
         "subject": "Scegli un’attrezzatura o un componente.",

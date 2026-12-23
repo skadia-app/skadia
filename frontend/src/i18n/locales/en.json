@@ -6670,6 +6670,10 @@
       "actions": {
         "changeSplit": "Change the split"
       },
+      "postings": {
+        "paidBy": "Costs count towards {{payer}}",
+        "bareAmount": "{{amount}} · amount without currency"
+      },
       "fields": {
         "amountInvalid": "Enter an amount such as 12.50.",
         "amountDigits": "Amounts in {{currency}} have at most {{digits}} decimal places.",
@@ -6707,6 +6711,12 @@
         "service": "Service",
         "document": "Other expense with receipt"
       },
+      "states": {
+        "booked": "Amount recorded",
+        "included": "Included in purchase price",
+        "unknownPrice": "Price unknown",
+        "ambiguous": "Booking unclear"
+      },
       "price": {
         "question": "What did it cost?",
         "none": "Record nothing",
@@ -6718,7 +6728,8 @@
         "unknownPriceHelp": "The costs stay marked as open. Totals then show known amounts only."
       },
       "issues": {
-        "unknownDate": "Booking date unknown"
+        "unknownDate": "Booking date unknown",
+        "unknownPayer": "Unknown what the costs count towards"
       },
       "receipts": {
         "title": "Receipts",
@@ -6732,6 +6743,7 @@
         "loadFailed": "Could not load available documents.",
         "downloading": "Downloading…",
         "downloadFailed": "Could not download the receipt.",
+        "split": "Allocated receipt",
         "deleted": "Receipt deleted",
         "unnamed": "Receipt without a name"
       },
@@ -6741,6 +6753,9 @@
       },
       "decisions": {
         "loading": "Loading linked bookings…"
+      },
+      "impact": {
+        "title": "Effects on costs"
       },
       "problems": {
         "subject": "Choose a piece of equipment or a part.",

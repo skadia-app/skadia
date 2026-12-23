@@ -6670,6 +6670,10 @@
       "actions": {
         "changeSplit": "Modifier la répartition"
       },
+      "postings": {
+        "paidBy": "Coûts imputés à {{payer}}",
+        "bareAmount": "{{amount}} · montant sans devise"
+      },
       "fields": {
         "amountInvalid": "Saisis un montant, par exemple 12,50.",
         "amountDigits": "Les montants en {{currency}} ont au plus {{digits}} décimales.",
@@ -6707,6 +6711,12 @@
         "service": "Entretien",
         "document": "Autre dépense avec justificatif"
       },
+      "states": {
+        "booked": "Montant enregistré",
+        "included": "Inclus dans le prix d’achat",
+        "unknownPrice": "Prix inconnu",
+        "ambiguous": "Écriture incertaine"
+      },
       "price": {
         "question": "Combien cela a-t-il coûté ?",
         "none": "Ne rien enregistrer",
@@ -6718,7 +6728,8 @@
         "unknownPriceHelp": "Les coûts restent signalés comme ouverts. Les totaux n’affichent alors que les montants connus."
       },
       "issues": {
-        "unknownDate": "Date d’écriture inconnue"
+        "unknownDate": "Date d’écriture inconnue",
+        "unknownPayer": "Imputation des coûts inconnue"
       },
       "receipts": {
         "title": "Justificatifs",
@@ -6732,6 +6743,7 @@
         "loadFailed": "Les documents disponibles n’ont pas pu être chargés.",
         "downloading": "Téléchargement…",
         "downloadFailed": "Le justificatif n’a pas pu être téléchargé.",
+        "split": "Justificatif réparti",
         "deleted": "Justificatif supprimé",
         "unnamed": "Justificatif sans nom"
       },
@@ -6741,6 +6753,9 @@
       },
       "decisions": {
         "loading": "Chargement des écritures liées…"
+      },
+      "impact": {
+        "title": "Effets sur les coûts"
       },
       "problems": {
         "subject": "Choisis un équipement ou une pièce.",
