@@ -6738,6 +6738,12 @@
       "componentTypes": "Part types",
       "gearTypes": "Equipment types",
       "attributes": "Fields",
+      "new": {
+        "templates": "New template",
+        "componentTypes": "New part type",
+        "gearTypes": "New equipment type",
+        "attributes": "New field"
+      },
       "addAlternative": "Start a group of alternatives",
       "addCondition": "Add condition",
       "addDefault": "Set a default value",
@@ -6824,6 +6830,24 @@
       "unitGroup": "Unit group",
       "visibility": "Show when",
       "warning": "Warning threshold (%)",
+      "errors": {
+        "reference": "Still in use or missing. Check the linked fields, types and templates.",
+        "cycle": "Remove a circular link in the type or template hierarchy.",
+        "key": "A key is already in use or reserved. Create a fresh copy.",
+        "name": "Enter a name and check the translations.",
+        "position": "Check the position name and group.",
+        "condition": "Check the conditions and offer the position for at least one value.",
+        "unit": "Choose a compatible unit.",
+        "quantity": "Choose a matching quantity or volume field.",
+        "target": "Choose a valid target or specify its category and assignment role.",
+        "task": "Check the task name, positive limits and warning values.",
+        "closure": "Select the other positions required to close this assembly.",
+        "alternative": "Add a second position to the same group of alternatives.",
+        "defaults": "The default value does not fit this field. Complete or remove it.",
+        "nesting": "Check the nested template and its linked positions.",
+        "options": "Add at least one option.",
+        "rotation": "The wear measurement for rotation no longer fits. Choose another one or use the default."
+      },
       "promote": "Defaults for {{type}}",
       "promoteField": "Use {{name}} as a default",
       "promoted": "New items of type {{type}} will use the value from {{name}}.",
@@ -7042,7 +7066,8 @@
         "setLimit": "Set a limit"
       },
       "fields": {
-        "series": "Measurement series"
+        "series": "Measurement series",
+        "remindBefore": "Reminder before the limit ({{unit}})"
       },
       "filters": {
         "all": "All",
@@ -7138,6 +7163,10 @@
         "point": "Reading recorded",
         "event": "Maintenance logged",
         "removed": "Earlier entry removed"
+      },
+      "units": {
+        "activity_count": "uses",
+        "elapsed_days": "days"
       },
       "rule": {
         "single": "After {{limits}}",
@@ -7788,6 +7817,13 @@
       "equipment": "Equipment",
       "general": "Parts and accessories",
       "inSport": "{{sport}} · {{group}}"
+    },
+    "partUsage": {
+      "label": "Wear and consumables",
+      "all": "Wear and consumables: all",
+      "any": "All parts",
+      "wear": "Wear parts",
+      "consumable": "Consumables"
     },
     "problems": {
       "busy": "Another change to your equipment is being saved right now. Your entries are kept – try again in a moment.",

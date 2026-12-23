@@ -6738,6 +6738,12 @@
       "componentTypes": "Types de pièces",
       "gearTypes": "Types d’équipement",
       "attributes": "Champs",
+      "new": {
+        "templates": "Nouveau modèle",
+        "componentTypes": "Nouveau type de pièce",
+        "gearTypes": "Nouveau type d’équipement",
+        "attributes": "Nouveau champ"
+      },
       "addAlternative": "Créer un groupe d’alternatives",
       "addCondition": "Ajouter une condition",
       "addDefault": "Définir une valeur par défaut",
@@ -6824,6 +6830,24 @@
       "unitGroup": "Groupe d’unités",
       "visibility": "Afficher si",
       "warning": "Seuil d’avertissement (%)",
+      "errors": {
+        "reference": "Élément utilisé ou manquant. Vérifie les champs, types et modèles liés.",
+        "cycle": "Supprime une référence circulaire dans les types ou modèles.",
+        "key": "Une clé est utilisée ou réservée. Crée une nouvelle copie.",
+        "name": "Saisis un nom et vérifie les traductions.",
+        "position": "Vérifie le nom et le groupe de la position.",
+        "condition": "Vérifie les conditions et propose la position pour au moins une valeur.",
+        "unit": "Choisis une unité compatible.",
+        "quantity": "Choisis un champ de quantité ou de volume adapté.",
+        "target": "Choisis une cible valide ou précise sa catégorie et son rôle.",
+        "task": "Vérifie le nom de la tâche, les limites positives et les avertissements.",
+        "closure": "Choisis les autres positions requises pour fermer cet ensemble.",
+        "alternative": "Ajoute une deuxième position au groupe d’alternatives.",
+        "defaults": "La valeur par défaut ne convient pas à ce champ. Complète-la ou retire-la.",
+        "nesting": "Vérifie le modèle imbriqué et les positions liées.",
+        "options": "Ajoute au moins une option.",
+        "rotation": "La mesure d’usure pour la rotation ne convient plus. Choisis-en une autre ou reprends la valeur par défaut."
+      },
       "promote": "Valeurs par défaut pour {{type}}",
       "promoteField": "Utiliser {{name}} par défaut",
       "promoted": "Les nouveaux exemplaires de type {{type}} utiliseront la valeur de {{name}}.",
@@ -7042,7 +7066,8 @@
         "setLimit": "Définir un seuil"
       },
       "fields": {
-        "series": "Série de mesures"
+        "series": "Série de mesures",
+        "remindBefore": "Rappel avant le seuil ({{unit}})"
       },
       "filters": {
         "all": "Toutes",
@@ -7138,6 +7163,10 @@
         "point": "Mesure consignée",
         "event": "Entretien consigné",
         "removed": "Ancienne entrée supprimée"
+      },
+      "units": {
+        "activity_count": "utilisations",
+        "elapsed_days": "jours"
       },
       "rule": {
         "single": "Après {{limits}}",
@@ -7788,6 +7817,13 @@
       "equipment": "Équipement",
       "general": "Pièces et accessoires",
       "inSport": "{{sport}} · {{group}}"
+    },
+    "partUsage": {
+      "label": "Usure et consommables",
+      "all": "Usure et consommables : tous",
+      "any": "Toutes les pièces",
+      "wear": "Pièces d’usure",
+      "consumable": "Consommables"
     },
     "problems": {
       "busy": "Une autre modification de ton équipement est en cours d’enregistrement. Tes saisies sont conservées – réessaie dans un instant.",
