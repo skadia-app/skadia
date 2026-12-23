@@ -24,7 +24,7 @@ func attrWithSubfields(key string, subs ...Attribute) Attribute {
 // ValueType attribute accepts a Go string value.
 func TestValidateAttributeValue_StringAcceptsString(t *testing.T) {
 	a := attr("climb.harness_size", "string")
-	if err := validateAttributeValue(a, "M"); err != nil {
+	if err := Schema.validateAttributeValue(a, "M"); err != nil {
 		t.Errorf("expected no error for string value, got %v", err)
 	}
 }
@@ -33,7 +33,7 @@ func TestValidateAttributeValue_StringAcceptsString(t *testing.T) {
 // ValueType attribute rejects an integer value (regression case).
 func TestValidateAttributeValue_StringRejectsInt(t *testing.T) {
 	a := attr("climb.harness_size", "string")
-	if err := validateAttributeValue(a, 42); err == nil {
+	if err := Schema.validateAttributeValue(a, 42); err == nil {
 		t.Error("expected error for int value on string attribute, got nil")
 	}
 }
@@ -42,7 +42,7 @@ func TestValidateAttributeValue_StringRejectsInt(t *testing.T) {
 // ValueType attribute rejects a boolean value.
 func TestValidateAttributeValue_StringRejectsBool(t *testing.T) {
 	a := attr("some.flag", "string")
-	if err := validateAttributeValue(a, true); err == nil {
+	if err := Schema.validateAttributeValue(a, true); err == nil {
 		t.Error("expected error for bool value on string attribute, got nil")
 	}
 }
@@ -51,10 +51,10 @@ func TestValidateAttributeValue_StringRejectsBool(t *testing.T) {
 // ValueType attribute accepts a Go bool value.
 func TestValidateAttributeValue_BoolAcceptsBool(t *testing.T) {
 	a := attr("gear.is_primary", "boolean")
-	if err := validateAttributeValue(a, true); err != nil {
+	if err := Schema.validateAttributeValue(a, true); err != nil {
 		t.Errorf("expected no error for bool value, got %v", err)
 	}
-	if err := validateAttributeValue(a, false); err != nil {
+	if err := Schema.validateAttributeValue(a, false); err != nil {
 		t.Errorf("expected no error for false bool value, got %v", err)
 	}
 }
@@ -63,7 +63,7 @@ func TestValidateAttributeValue_BoolAcceptsBool(t *testing.T) {
 // ValueType attribute rejects the string "true" (regression case).
 func TestValidateAttributeValue_BoolRejectsStringTrue(t *testing.T) {
 	a := attr("gear.is_primary", "boolean")
-	if err := validateAttributeValue(a, "true"); err == nil {
+	if err := Schema.validateAttributeValue(a, "true"); err == nil {
 		t.Error("expected error for string 'true' on boolean attribute, got nil")
 	}
 }
@@ -72,7 +72,7 @@ func TestValidateAttributeValue_BoolRejectsStringTrue(t *testing.T) {
 // ValueType attribute rejects a numeric value.
 func TestValidateAttributeValue_BoolRejectsNumber(t *testing.T) {
 	a := attr("gear.is_primary", "boolean")
-	if err := validateAttributeValue(a, float64(1)); err == nil {
+	if err := Schema.validateAttributeValue(a, float64(1)); err == nil {
 		t.Error("expected error for numeric value on boolean attribute, got nil")
 	}
 }
@@ -82,7 +82,7 @@ func TestValidateAttributeValue_BoolRejectsNumber(t *testing.T) {
 // (regression case — default-accept branch).
 func TestValidateAttributeValue_UnknownValueTypeReturnsError(t *testing.T) {
 	a := attr("gear.mystery", "future_type")
-	if err := validateAttributeValue(a, "anything"); err == nil {
+	if err := Schema.validateAttributeValue(a, "anything"); err == nil {
 		t.Error("expected error for unknown ValueType, got nil")
 	}
 }
@@ -93,7 +93,7 @@ func TestValidateAttributeValue_UnknownValueTypeReturnsError(t *testing.T) {
 // ValueType attribute rejects a non-map value.
 func TestValidateAttributeValue_ObjectRejectsNonMap(t *testing.T) {
 	a := attrWithSubfields("geo", attr("geo.size", "number"))
-	if err := validateAttributeValue(a, "not a map"); err == nil {
+	if err := Schema.validateAttributeValue(a, "not a map"); err == nil {
 		t.Error("expected error for non-map value on object attribute, got nil")
 	}
 }
@@ -109,7 +109,7 @@ func TestValidateAttributeValue_ObjectAcceptsValidSubfields(t *testing.T) {
 		"geo.width": float64(42),
 		"geo.label": "ok",
 	}
-	if err := validateAttributeValue(a, val); err != nil {
+	if err := Schema.validateAttributeValue(a, val); err != nil {
 		t.Errorf("expected no error for valid subfields, got %v", err)
 	}
 }
@@ -124,7 +124,7 @@ func TestValidateAttributeValue_ObjectRejectsUnknownSubkey(t *testing.T) {
 		"geo.width":   float64(42),
 		"geo.unknown": "garbage",
 	}
-	if err := validateAttributeValue(a, val); err == nil {
+	if err := Schema.validateAttributeValue(a, val); err == nil {
 		t.Error("expected error for unknown subkey, got nil")
 	}
 }
@@ -139,7 +139,7 @@ func TestValidateAttributeValue_ObjectSubfieldEnumInvalidValue(t *testing.T) {
 	val := map[string]any{
 		"geo.position": "sideways",
 	}
-	if err := validateAttributeValue(a, val); err == nil {
+	if err := Schema.validateAttributeValue(a, val); err == nil {
 		t.Error("expected error for invalid enum subfield value, got nil")
 	}
 }
@@ -153,7 +153,7 @@ func TestValidateAttributeValue_ObjectSubfieldEnumValidValue(t *testing.T) {
 	val := map[string]any{
 		"geo.position": "front",
 	}
-	if err := validateAttributeValue(a, val); err != nil {
+	if err := Schema.validateAttributeValue(a, val); err != nil {
 		t.Errorf("expected no error for valid enum subfield, got %v", err)
 	}
 }
@@ -167,7 +167,7 @@ func TestValidateAttributeValue_ObjectSubfieldNumberTypeMismatch(t *testing.T) {
 	val := map[string]any{
 		"geo.size": "large",
 	}
-	if err := validateAttributeValue(a, val); err == nil {
+	if err := Schema.validateAttributeValue(a, val); err == nil {
 		t.Error("expected error for string value on number subfield, got nil")
 	}
 }
@@ -188,7 +188,7 @@ func TestValidateAttributeValue_DeepSubfieldRecursion(t *testing.T) {
 			"inner.val": float64(10),
 		},
 	}
-	if err := validateAttributeValue(outer, validVal); err != nil {
+	if err := Schema.validateAttributeValue(outer, validVal); err != nil {
 		t.Errorf("expected no error for valid deep nesting, got %v", err)
 	}
 
@@ -198,7 +198,7 @@ func TestValidateAttributeValue_DeepSubfieldRecursion(t *testing.T) {
 			"inner.val": "not-a-number",
 		},
 	}
-	if err := validateAttributeValue(outer, invalidVal); err == nil {
+	if err := Schema.validateAttributeValue(outer, invalidVal); err == nil {
 		t.Error("expected error for invalid deep leaf type, got nil")
 	}
 
@@ -209,7 +209,7 @@ func TestValidateAttributeValue_DeepSubfieldRecursion(t *testing.T) {
 			"inner.extra": "garbage",
 		},
 	}
-	if err := validateAttributeValue(outer, extraKeyVal); err == nil {
+	if err := Schema.validateAttributeValue(outer, extraKeyVal); err == nil {
 		t.Error("expected error for extra key in inner subfields, got nil")
 	}
 }
@@ -229,14 +229,14 @@ func unitNumberAttr(key string, allowedUnits ...string) Attribute {
 func TestValidateUnitNumberAcceptsObjectValue(t *testing.T) {
 	a := unitNumberAttr("bike.travel", "mm", "in")
 	val := map[string]any{"value": float64(140), "unit": "mm"}
-	if err := validateAttributeValue(a, val); err != nil {
+	if err := Schema.validateAttributeValue(a, val); err != nil {
 		t.Errorf("expected no error for valid unit_number object, got %v", err)
 	}
 }
 
 func TestValidateUnitNumberAcceptsLegacyPlainNumber(t *testing.T) {
 	a := unitNumberAttr("bike.travel", "mm", "in")
-	if err := validateAttributeValue(a, float64(140)); err != nil {
+	if err := Schema.validateAttributeValue(a, float64(140)); err != nil {
 		t.Errorf("expected no error for plain number (legacy), got %v", err)
 	}
 }
@@ -244,7 +244,7 @@ func TestValidateUnitNumberAcceptsLegacyPlainNumber(t *testing.T) {
 func TestValidateUnitNumberRejectsUnknownUnit(t *testing.T) {
 	a := unitNumberAttr("bike.travel", "mm")
 	val := map[string]any{"value": float64(140), "unit": "in"}
-	if err := validateAttributeValue(a, val); err == nil {
+	if err := Schema.validateAttributeValue(a, val); err == nil {
 		t.Error("expected error for unknown unit, got nil")
 	}
 }
@@ -252,7 +252,7 @@ func TestValidateUnitNumberRejectsUnknownUnit(t *testing.T) {
 func TestValidateUnitNumberRejectsNonNumericValue(t *testing.T) {
 	a := unitNumberAttr("bike.travel", "mm")
 	val := map[string]any{"value": "not-a-number", "unit": "mm"}
-	if err := validateAttributeValue(a, val); err == nil {
+	if err := Schema.validateAttributeValue(a, val); err == nil {
 		t.Error("expected error for non-numeric value in unit_number object, got nil")
 	}
 }
@@ -260,14 +260,14 @@ func TestValidateUnitNumberRejectsNonNumericValue(t *testing.T) {
 func TestValidateUnitNumberRejectsMissingValueKey(t *testing.T) {
 	a := unitNumberAttr("bike.travel", "mm")
 	val := map[string]any{"unit": "mm"}
-	if err := validateAttributeValue(a, val); err == nil {
+	if err := Schema.validateAttributeValue(a, val); err == nil {
 		t.Error("expected error for unit_number object missing 'value' key, got nil")
 	}
 }
 
 func TestValidateUnitNumberRejectsString(t *testing.T) {
 	a := unitNumberAttr("bike.travel", "mm")
-	if err := validateAttributeValue(a, "140mm"); err == nil {
+	if err := Schema.validateAttributeValue(a, "140mm"); err == nil {
 		t.Error("expected error for string value on unit_number, got nil")
 	}
 }
@@ -280,7 +280,7 @@ func searchEnumAttr(key, optionSetKey string) Attribute {
 
 func TestValidateSearchEnumAcceptsValidKey(t *testing.T) {
 	a := searchEnumAttr("bike.position", "position.front_rear")
-	if err := validateAttributeValue(a, "front"); err != nil {
+	if err := Schema.validateAttributeValue(a, "front"); err != nil {
 		t.Errorf("expected no error for valid search_enum key, got %v", err)
 	}
 }
@@ -290,14 +290,14 @@ func TestValidateSearchEnumAcceptsValidKey(t *testing.T) {
 // This matches the UX contract where freetext entry is always allowed.
 func TestValidateSearchEnumAcceptsAnyString(t *testing.T) {
 	a := searchEnumAttr("bike.position", "position.front_rear")
-	if err := validateAttributeValue(a, "sideways"); err != nil {
+	if err := Schema.validateAttributeValue(a, "sideways"); err != nil {
 		t.Errorf("expected no error for freetext search_enum value, got %v", err)
 	}
 }
 
 func TestValidateSearchEnumRejectsNonString(t *testing.T) {
 	a := searchEnumAttr("bike.position", "position.front_rear")
-	if err := validateAttributeValue(a, 42); err == nil {
+	if err := Schema.validateAttributeValue(a, 42); err == nil {
 		t.Error("expected error for non-string on search_enum, got nil")
 	}
 }
@@ -311,7 +311,7 @@ func multiEnumAttr(key, optionSetKey string) Attribute {
 func TestValidateMultiEnumAcceptsValidArray(t *testing.T) {
 	a := multiEnumAttr("bike.position", "position.front_rear")
 	val := []any{"front", "rear"}
-	if err := validateAttributeValue(a, val); err != nil {
+	if err := Schema.validateAttributeValue(a, val); err != nil {
 		t.Errorf("expected no error for valid multi_enum array, got %v", err)
 	}
 }
@@ -319,7 +319,7 @@ func TestValidateMultiEnumAcceptsValidArray(t *testing.T) {
 func TestValidateMultiEnumRejectsDuplicate(t *testing.T) {
 	a := multiEnumAttr("bike.position", "position.front_rear")
 	val := []any{"front", "front"}
-	if err := validateAttributeValue(a, val); err == nil {
+	if err := Schema.validateAttributeValue(a, val); err == nil {
 		t.Error("expected error for duplicate in multi_enum, got nil")
 	}
 }
@@ -327,21 +327,21 @@ func TestValidateMultiEnumRejectsDuplicate(t *testing.T) {
 func TestValidateMultiEnumRejectsUnknownKey(t *testing.T) {
 	a := multiEnumAttr("bike.position", "position.front_rear")
 	val := []any{"front", "sideways"}
-	if err := validateAttributeValue(a, val); err == nil {
+	if err := Schema.validateAttributeValue(a, val); err == nil {
 		t.Error("expected error for unknown key in multi_enum, got nil")
 	}
 }
 
 func TestValidateMultiEnumRejectsNonArray(t *testing.T) {
 	a := multiEnumAttr("bike.position", "position.front_rear")
-	if err := validateAttributeValue(a, "front"); err == nil {
+	if err := Schema.validateAttributeValue(a, "front"); err == nil {
 		t.Error("expected error for non-array on multi_enum, got nil")
 	}
 }
 
 func TestValidateMultiEnumAcceptsEmptyArray(t *testing.T) {
 	a := multiEnumAttr("bike.position", "position.front_rear")
-	if err := validateAttributeValue(a, []any{}); err != nil {
+	if err := Schema.validateAttributeValue(a, []any{}); err != nil {
 		t.Errorf("expected no error for empty multi_enum array, got %v", err)
 	}
 }
@@ -400,7 +400,7 @@ func TestValidateObjectAttributeRejectsMissingRequiredSubfield(t *testing.T) {
 	}
 	// Object value missing required "reach" subfield.
 	val := map[string]any{"stack": float64(600)}
-	if err := validateObjectAttribute(a, val); err == nil {
+	if err := Schema.validateObjectAttribute(a, val); err == nil {
 		t.Error("expected error for missing required subfield, got nil")
 	}
 }
@@ -414,7 +414,7 @@ func TestValidateObjectAttributeRequiredSubfieldPresentNoError(t *testing.T) {
 		},
 	}
 	val := map[string]any{"reach": float64(450)}
-	if err := validateObjectAttribute(a, val); err != nil {
+	if err := Schema.validateObjectAttribute(a, val); err != nil {
 		t.Errorf("expected no error when required subfield present, got %v", err)
 	}
 }
@@ -518,7 +518,7 @@ func TestValidateObjectSubfieldShowWhenRespectsLocalScope(t *testing.T) {
 		"sub.a": "y",
 		"sub.b": "not-a-number", // invalid
 	}
-	if err := validateObjectAttribute(a, activeVal); err == nil {
+	if err := Schema.validateObjectAttribute(a, activeVal); err == nil {
 		t.Error("expected error for invalid active subfield show_when, got nil")
 	}
 
@@ -527,7 +527,7 @@ func TestValidateObjectSubfieldShowWhenRespectsLocalScope(t *testing.T) {
 		"sub.a": "z",
 		"sub.b": "not-a-number", // invalid but inactive
 	}
-	if err := validateObjectAttribute(a, inactiveVal); err != nil {
+	if err := Schema.validateObjectAttribute(a, inactiveVal); err != nil {
 		t.Errorf("expected no error for inactive subfield show_when, got %v", err)
 	}
 }
