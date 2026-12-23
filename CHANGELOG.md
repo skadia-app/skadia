@@ -176,6 +176,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - On narrow screens the import history can be scrolled sideways. Before, the duration, the activity and the date were cut off.
 - The import history lists a sensor file, course, workout or segment from the hot folder under its own type when the import fails. Before, it appeared as an activity.
 - The place search lists a street with a very common name once. Before, a long street could appear as several results when the map data splits it into many parts.
+- The number of activities on the page of a segment counts an activity once, also if it passed the segment several times.
 - The buttons above a segment wrap on narrow screens. Before, some of them were outside of the page.
 - Segments you publish again, and segments whose earlier version you restore, get their efforts calculated again. The same goes for a second manual recalculation. Before, Skadia returned the finished run of the first request and calculated nothing.
 - Publishing or changing a segment while its efforts are being calculated no longer fails now and then. One step waits for the other.
