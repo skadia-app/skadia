@@ -814,6 +814,11 @@ func TestMigration_GearItemJSONBAndAssignments_Down(t *testing.T) {
 		}
 	})
 
+	// The later assignment review trigger reuses the ownership function.
+	// Release that dependency within this historical schema transaction.
+	if _, err := tx.Exec(ctx, `DROP TRIGGER workshop_assignment_review_owner ON workshop_assignment_reviews`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := tx.Exec(ctx, downSQL); err != nil {
 		t.Fatalf("apply down.sql: %v", err)
 	}
