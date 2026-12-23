@@ -8324,6 +8324,7 @@
         "chart": "Verlauf von {{name}}",
         "beyondLimit": "{{value}} · Verschleißgrenze erreicht"
       },
+      "usageByEquipment": "Nutzung je Ausrüstung",
       "otherEquipment": "Andere Ausrüstung",
       "attach": {
         "help": "Wähle ein Teil aus dem Lager, das an {{name}} angebracht wird. Position und Zeitpunkt legst du im nächsten Schritt fest.",
@@ -8358,6 +8359,7 @@
         "bought": "gekauft {{ago}}"
       },
       "latestReading": "{{name}}: {{value}}",
+      "mountedNow": "Jetzt montiert",
       "places": {
         "stored": "Benutzt und eingelagert",
         "archive": "Archiv"

@@ -8324,6 +8324,7 @@
         "chart": "Trend of {{name}}",
         "beyondLimit": "{{value}} · wear limit reached"
       },
+      "usageByEquipment": "Usage per equipment",
       "otherEquipment": "Other equipment",
       "attach": {
         "help": "Choose a stored part to attach to {{name}}. You set the position and time in the next step.",
@@ -8358,6 +8359,7 @@
         "bought": "bought {{ago}}"
       },
       "latestReading": "{{name}}: {{value}}",
+      "mountedNow": "Mounted now",
       "places": {
         "stored": "Used and stored",
         "archive": "Archive"

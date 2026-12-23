@@ -8324,6 +8324,7 @@
         "chart": "Évolution de {{name}}",
         "beyondLimit": "{{value}} · seuil d’usure atteint"
       },
+      "usageByEquipment": "Utilisation par équipement",
       "otherEquipment": "Autre équipement",
       "attach": {
         "help": "Choisis une pièce en stock à fixer sur {{name}}. Tu définis la position et la date à l’étape suivante.",
@@ -8358,6 +8359,7 @@
         "bought": "acheté {{ago}}"
       },
       "latestReading": "{{name}} : {{value}}",
+      "mountedNow": "Montée actuellement",
       "places": {
         "stored": "Utilisées et stockées",
         "archive": "Archives"

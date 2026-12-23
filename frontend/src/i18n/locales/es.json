@@ -8324,6 +8324,7 @@
         "chart": "Evolución de {{name}}",
         "beyondLimit": "{{value}} · límite de desgaste alcanzado"
       },
+      "usageByEquipment": "Uso por equipamiento",
       "otherEquipment": "Otro equipamiento",
       "attach": {
         "help": "Elige una pieza almacenada para montarla en {{name}}. La posición y el momento los defines en el siguiente paso.",
@@ -8358,6 +8359,7 @@
         "bought": "comprado {{ago}}"
       },
       "latestReading": "{{name}}: {{value}}",
+      "mountedNow": "Montada ahora",
       "places": {
         "stored": "Usadas y almacenadas",
         "archive": "Archivo"

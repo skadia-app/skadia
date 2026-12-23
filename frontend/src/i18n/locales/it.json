@@ -8324,6 +8324,7 @@
         "chart": "Andamento di {{name}}",
         "beyondLimit": "{{value}} · soglia di usura raggiunta"
       },
+      "usageByEquipment": "Utilizzo per attrezzatura",
       "otherEquipment": "Altra attrezzatura",
       "attach": {
         "help": "Scegli un componente in magazzino da montare su {{name}}. Posizione e momento li imposti al passo successivo.",
@@ -8358,6 +8359,7 @@
         "bought": "acquistato {{ago}}"
       },
       "latestReading": "{{name}}: {{value}}",
+      "mountedNow": "Ora montato",
       "places": {
         "stored": "Usati e in magazzino",
         "archive": "Archivio"

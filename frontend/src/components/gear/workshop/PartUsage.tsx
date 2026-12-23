@@ -1,13 +1,14 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { WorkshopMetric, WorkshopFilters, WorkshopTotals, WorkshopRow } from '@/api/workshop'
+import type { WorkshopInterval, WorkshopMetric, WorkshopFilters, WorkshopTotals, WorkshopRow } from '@/api/workshop'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { compareChangeInstants } from './changeTimeValue'
 import { CertaintyNotes } from './CertaintyNotes'
-import { formatWorkshopTotal } from './format'
+import { formatWorkshopReading, formatWorkshopTotal, sumReadings } from './format'
 import { formatUsageMetric, readingMetrics, usageMetricLabels } from '@/lib/gearUsageMetrics'
 import { startUnknown } from './mountedSpan'
 import { PartEvidence } from './PartEvidence'
+import { preferredPartMetrics } from './partPresentation'
 import { secondaryClass, inlineLinkClass } from './controls'
 import { partDate } from './dates'
 import type { WorkshopSelection } from './selection'
@@ -126,7 +127,56 @@ export function PartUsage({
       {showEvidence && evidenceQuery && (
         <PartEvidence query={evidenceQuery} equipmentNames={equipmentNames} metric={metric} />
       )}
+      <UsageByEquipment row={row} spans={spans.view?.intervals ?? []} equipmentNames={equipmentNames} />
     </div>
+  )
+}
+
+/** Lifetime usage split by the equipment the part was mounted on. */
+function UsageByEquipment({
+  row,
+  spans,
+  equipmentNames,
+}: {
+  row: WorkshopRow
+  spans: readonly WorkshopInterval[]
+  equipmentNames?: ReadonlyMap<string, string>
+}) {
+  const { t } = useTranslation()
+  const units = useUnitFormatters()
+  // Days of use do not add up over spans: two of them can share a day.
+  const metrics = preferredPartMetrics(row.definition?.defaults?.metrics)
+    .filter(metric => metric !== 'use_days')
+    .slice(0, 3)
+  const byGear = new Map<string, WorkshopTotals[]>()
+  for (const span of spans) byGear.set(span.gearId, [...(byGear.get(span.gearId) ?? []), span.totals])
+  if (!byGear.size) return null
+  return (
+    <section className="space-y-1 border-t border-neutral-200 pt-3 dark:border-neutral-800">
+      <h3 className="text-sm font-semibold">{t('workshop.parts.usageByEquipment')}</h3>
+      <ul className="divide-y divide-neutral-200 text-sm dark:divide-neutral-800">
+        {[...byGear].map(([gearId, totals]) => (
+          <li key={gearId} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 py-1.5">
+            <span className="min-w-0 wrap-anywhere">
+              {equipmentNames?.get(gearId) ?? t('workshop.parts.otherEquipment')}
+              {gearId === row.today.gearId && (
+                <span className="ms-2 whitespace-nowrap rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300">
+                  {t('workshop.parts.mountedNow')}
+                </span>
+              )}
+            </span>
+            <span className="text-xs tabular-nums text-neutral-700 dark:text-neutral-300">
+              {metrics
+                .flatMap(metric => {
+                  const sum = sumReadings(totals.flatMap(total => total[metric] ?? []))
+                  return sum ? formatWorkshopReading(metric, sum, units) : []
+                })
+                .join(' · ')}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }
 

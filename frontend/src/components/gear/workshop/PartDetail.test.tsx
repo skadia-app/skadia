@@ -186,7 +186,7 @@ const equipmentNames = new Map([
   ['second-bike', 'Second bicycle'],
 ])
 
-function respond(row: WorkshopRow = tire) {
+function respond(row: WorkshopRow = tire, intervals = sections) {
   hooks.workshop.mockReturnValue({ data: view({ part: row }), isError: false })
   hooks.pages.mockImplementation((request: WorkshopQuery) => {
     switch (request.section) {
@@ -196,7 +196,7 @@ function respond(row: WorkshopRow = tire) {
         return success(view({ section: 'evidence', evidence: evidence(count), counts: { ...counts, evidence: count } }))
       }
       default:
-        return success(view({ section: 'intervals', intervals: sections, items: [row] }))
+        return success(view({ section: 'intervals', intervals, items: [row] }))
     }
   })
 }
@@ -322,6 +322,9 @@ it('names place and start of the running span and shows direct and assembly moun
   await user.click(screen.getByRole('button', { name: /^since mounting$/i }))
   expect(screen.getByText(/^First bicycle · Spare wheel · .*Since May 1, 2026$/)).toBeTruthy()
   expect(screen.queryByRole('button', { name: /^since attachment$/i })).toBeNull()
+  const perEquipment = screen.getByRole('heading', { name: 'Usage per equipment' }).closest('section') as HTMLElement
+  expect(within(perEquipment).getByText('First bicycle').textContent).toContain('Mounted now')
+  expect(within(perEquipment).getByText('Second bicycle').textContent).not.toContain('Mounted now')
   unmount()
 
   const earlier = { ...inWheel, directSince: day('2026-04-01') }
@@ -712,6 +715,42 @@ it('records and edits each interval and measurement from links below its bar', a
   expect(screen.queryByRole('button', { name: 'Edit Rotation' })).toBeNull()
   await user.click(screen.getByRole('button', { name: 'Plan maintenance' }))
   expect(onChange).toHaveBeenLastCalledWith('interval', expect.objectContaining({ name: 'Front tire' }))
+})
+
+it('marks usage per equipment that is only proven in part, or estimated', async () => {
+  const later = { ...sections[0], start: mountedSecond, end: undefined }
+  const partly = { ...counter(9000), minimum: 8000, certainty: 'minimum' as const }
+  const estimate = { ...counter(20000), certainty: 'estimate' as const }
+  respond()
+  hooks.pages.mockReturnValue(
+    success(
+      view({
+        intervals: [
+          sections[0],
+          { ...later, totals: { distance_m: partly } },
+          { ...sections[1], totals: { distance_m: estimate } },
+        ],
+      }),
+    ),
+  )
+  const user = userEvent.setup()
+  show()
+  await user.click(tab(/^usage$/i))
+  const perEquipment = screen.getByRole('heading', { name: 'Usage per equipment' }).closest('section') as HTMLElement
+  expect(within(perEquipment).getByText(/^≥ 38\.0 km/)).toBeTruthy()
+  expect(within(perEquipment).getByText(/^≈ 20\.0 km/)).toBeTruthy()
+})
+
+it('marks the usage on an equipment as a minimum when a counter reading leaves the time open', async () => {
+  const [first, second] = sections
+  const lower: WorkshopCounter = { ...counter(30000), complete: false, certainty: 'minimum', historyGap: true }
+  respond(tire, [{ ...first, totals: { ...first.totals, distance_m: lower } }, second])
+  const user = userEvent.setup()
+  show()
+  await user.click(tab(/^usage$/i))
+  const perEquipment = screen.getByRole('heading', { name: 'Usage per equipment' }).closest('section') as HTMLElement
+  expect(within(perEquipment).getByText('First bicycle').closest('li')).toHaveTextContent(/≥ 30(\.0)? km/)
+  expect(within(perEquipment).getByText('Second bicycle').closest('li')).not.toHaveTextContent('≥')
 })
 
 it('offers detaching from a stored assembly and bringing a retired part back to storage', async () => {
