@@ -1,7 +1,9 @@
+import { useState } from 'react'
 import { ArrowLeftRight, ChevronLeft, Ellipsis, Link2, Wrench, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { useWorkshop, type WorkshopFilters, type WorkshopQuery, type WorkshopRow } from '@/api/workshop'
+import { useWorkshop, type WorkshopFilters, type WorkshopRow } from '@/api/workshop'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { useGearSchema } from '@/lib/gearSchema'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -14,6 +16,7 @@ import { allowsIntent, offersSwap, type PartEditorIntent } from './editor/plan'
 import { useCareSummary } from './careSummary'
 import { PartMaintenance } from './PartMaintenance'
 import { usePartActionLabel } from './usePartActionLabel'
+import { PartUsage } from './PartUsage'
 import { formatAgeSince, formatPartAge, partAgeBasis } from './partAge'
 import { formatLocalDay, partDate } from './dates'
 import {
@@ -50,6 +53,8 @@ export interface PartDetailProps {
   beside?: boolean
 }
 
+type DetailTab = 'maintenance' | 'usage'
+
 const mainAction = 'grow basis-24 whitespace-nowrap'
 export function PartDetail({
   partId,
@@ -66,9 +71,13 @@ export function PartDetail({
 }: PartDetailProps) {
   const { t, i18n } = useTranslation()
   const actionLabel = usePartActionLabel()
+  // The tab belongs to the shown part: another part starts on maintenance.
+  const [tabState, setTabState] = useState<{ partId: string; tab: DetailTab }>({ partId, tab: 'maintenance' })
+  const tab = tabState.partId === partId ? tabState.tab : 'maintenance'
+  const selectTab = (next: string) => setTabState({ partId, tab: next as DetailTab })
   const schema = useGearSchema()
   const language = supportedLanguageFrom(i18n.language)
-  const partQuery: WorkshopQuery = {
+  const partFilters: WorkshopFilters = {
     ...query,
     ...selection.range,
     view: 'part',
@@ -77,10 +86,11 @@ export function PartDetail({
     search: undefined,
     status: undefined,
     interval: undefined,
-    section: 'items',
-    limit: 1,
   }
-  const detail = useWorkshop(partQuery, selection.rangeValid && selection.asOfValid)
+  const detail = useWorkshop(
+    { ...partFilters, section: 'items', limit: 1 },
+    selection.rangeValid && selection.asOfValid,
+  )
   const row: WorkshopRow | undefined = detail.data?.part
   // A part that left the list it was opened from, e.g. a tyre stored by a swap, keeps its own reminders.
   const care = useCareSummary(detail.data?.zone)
@@ -261,17 +271,46 @@ export function PartDetail({
           </DropdownMenu>
         </div>
       )}
-      <div className="space-y-3 pt-1">
-        <PartMaintenance
-          heading
-          value={maintenance ?? { tasks: [] }}
-          onCreate={actions && !ended ? () => onChange?.('interval', row) : undefined}
-          onRecord={actions ? record : undefined}
-          onEdit={actions && onCare ? edit : undefined}
-        />
-        <p className="text-xs text-neutral-600 dark:text-neutral-400">{t('workshop.parts.todayState')}</p>
-        {row.fill && <PartFill fill={row.fill} zone={zone} />}
-      </div>
+      <Tabs value={tab} onValueChange={selectTab}>
+        <TabsList
+          aria-label={t('workshop.parts.detailTabs')}
+          className="h-auto w-full flex-wrap justify-start gap-x-1 rounded-none border-b border-neutral-200 bg-transparent p-0 dark:border-neutral-800 dark:bg-transparent"
+        >
+          {['maintenance', 'usage'].map(tab => (
+            <TabsTrigger
+              key={tab}
+              value={tab}
+              className="-mb-px whitespace-normal rounded-none border-b-2 border-transparent px-2 py-1.5 text-xs data-[state=active]:border-accent-DEFAULT data-[state=active]:bg-transparent data-[state=active]:text-accent-DEFAULT data-[state=active]:shadow-none dark:data-[state=active]:bg-transparent"
+            >
+              {t(`workshop.parts.tabs.${tab}`)}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        <TabsContent value="maintenance" className="space-y-3 pt-1">
+          <PartMaintenance
+            heading
+            value={maintenance ?? { tasks: [] }}
+            onCreate={actions && !ended ? () => onChange?.('interval', row) : undefined}
+            onRecord={actions ? record : undefined}
+            onEdit={actions && onCare ? edit : undefined}
+          />
+          <p className="text-xs text-neutral-600 dark:text-neutral-400">{t('workshop.parts.todayState')}</p>
+          {row.fill && <PartFill fill={row.fill} zone={zone} />}
+        </TabsContent>
+        <TabsContent value="usage" className="space-y-3 pt-1">
+          <PartUsage
+            row={row}
+            query={partFilters}
+            equipmentNames={equipmentNames}
+            zone={zone}
+            selection={selection}
+            // The running spans are today's, whatever day the page shows.
+            place={
+              selection.historical ? undefined : { parent: parentName || undefined, position: position || undefined }
+            }
+          />
+        </TabsContent>
+      </Tabs>
     </article>
   )
 }

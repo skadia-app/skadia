@@ -8232,12 +8232,31 @@
       },
       "moreActions": "Altre azioni per {{name}}",
       "back": "Torna ai componenti",
+      "detailTabs": "Sezioni del componente",
+      "tabs": {
+        "maintenance": "Manutenzione",
+        "usage": "Utilizzo",
+        "history": "Cronologia",
+        "measurements": "Misurazioni",
+        "documents": "Foto e documenti"
+      },
       "noDocuments": "Nessun documento",
       "downloadDocument": "Scarica {{name}}",
       "downloadFailed": "Non è stato possibile scaricare il documento.",
       "attachDocument": "Aggiungi documento",
       "uploadFailed": "Non è stato possibile caricare il documento.",
+      "usage": {
+        "period": "Nel periodo",
+        "lifetime": "Totale",
+        "mount": "Dal montaggio",
+        "direct": "Dal fissaggio diretto"
+      },
+      "opening": "Valore iniziale di {{value}} al {{date}}",
+      "unattributed": "{{value}} senza attribuzione",
+      "confirmed": "{{value}} confermati",
       "noEvidence": "Nessuna attività corrispondente",
+      "evidence": "Mostra attività",
+      "evidenceFor": "Mostra attività per {{metric}}",
       "evidenceCount_one": "{{count}} attività trovata",
       "evidenceCount_other": "{{count}} attività trovate",
       "source": {
@@ -8305,6 +8324,7 @@
         "chart": "Andamento di {{name}}",
         "beyondLimit": "{{value}} · soglia di usura raggiunta"
       },
+      "otherEquipment": "Altra attrezzatura",
       "attach": {
         "help": "Scegli un componente in magazzino da montare su {{name}}. Posizione e momento li imposti al passo successivo.",
         "part": "Componente in magazzino",

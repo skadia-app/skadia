@@ -8232,12 +8232,31 @@
       },
       "moreActions": "More actions for {{name}}",
       "back": "Back to parts",
+      "detailTabs": "Part detail sections",
+      "tabs": {
+        "maintenance": "Maintenance",
+        "usage": "Usage",
+        "history": "History",
+        "measurements": "Measurements",
+        "documents": "Photos and documents"
+      },
       "noDocuments": "No documents",
       "downloadDocument": "Download {{name}}",
       "downloadFailed": "The document could not be downloaded.",
       "attachDocument": "Add document",
       "uploadFailed": "The document could not be uploaded.",
+      "usage": {
+        "period": "In period",
+        "lifetime": "Lifetime",
+        "mount": "Since mounting",
+        "direct": "Since attachment"
+      },
+      "opening": "Opening balance {{value}} on {{date}}",
+      "unattributed": "{{value}} unattributed",
+      "confirmed": "{{value}} confirmed",
       "noEvidence": "No matching activities",
+      "evidence": "Show activities",
+      "evidenceFor": "Show activities for {{metric}}",
       "evidenceCount_one": "{{count}} activity found",
       "evidenceCount_other": "{{count}} activities found",
       "source": {
@@ -8305,6 +8324,7 @@
         "chart": "Trend of {{name}}",
         "beyondLimit": "{{value}} · wear limit reached"
       },
+      "otherEquipment": "Other equipment",
       "attach": {
         "help": "Choose a stored part to attach to {{name}}. You set the position and time in the next step.",
         "part": "Stored part",

@@ -5,6 +5,8 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type {
   WorkshopCounter,
+  WorkshopEvidence,
+  WorkshopInterval,
   WorkshopLocation,
   WorkshopMetric,
   WorkshopQuery,
@@ -19,8 +21,8 @@ import { PartMaintenance } from './PartMaintenance'
 import type { WorkshopPartMaintenance } from './partPresentation'
 import { useWorkshopSelection } from './selection'
 
-const hooks = vi.hoisted(() => ({ workshop: vi.fn() }))
-vi.mock('@/api/workshop', () => ({ useWorkshop: hooks.workshop }))
+const hooks = vi.hoisted(() => ({ pages: vi.fn(), workshop: vi.fn() }))
+vi.mock('@/api/workshop', () => ({ useWorkshopPages: hooks.pages, useWorkshop: hooks.workshop }))
 vi.mock('@/providers/UserProvider', () => ({
   useCurrentUserId: () => 'synthetic-owner',
   useUser: () => ({ locale: 'en', units: 'metric' }),
@@ -69,6 +71,8 @@ const location = (gearId: string, since: string, position: string): WorkshopLoca
   reminders: true,
 })
 
+// One ride per mounting section: 30 km on the first bike, 40 km in storage, 20 km on the second bike, then
+// 10 km after returning to the first bike. The selected range covers the last two rides.
 const tire: WorkshopRow = {
   target: { kind: 'part', id: 'tire' },
   name: 'Front tire',
@@ -124,6 +128,59 @@ function view(overrides: Partial<WorkshopView> = {}): WorkshopView {
   }
 }
 
+const sections: WorkshopInterval[] = [
+  {
+    partId: 'tire',
+    gearId: 'first-bike',
+    position: 'front',
+    start: mountedFirst,
+    end: day('2026-03-01'),
+    visible: { start: mountedFirst, end: day('2026-03-01') },
+    continuesBefore: false,
+    continuesAfter: false,
+    atAsOf: false,
+    totals: totals({ distance_m: 30000, moving_time_s: 3600, activity_count: 1 }),
+  },
+  {
+    partId: 'tire',
+    gearId: 'second-bike',
+    position: 'rear',
+    start: day('2026-03-15'),
+    end: day('2026-04-15'),
+    visible: { start: day('2026-03-15'), end: day('2026-04-15') },
+    continuesBefore: false,
+    continuesAfter: false,
+    atAsOf: false,
+    totals: totals({ distance_m: 20000, moving_time_s: 3600, activity_count: 1 }),
+  },
+]
+
+function evidence(count: number): WorkshopEvidence[] {
+  return Array.from({ length: count }, (_, index) => ({
+    target: { kind: 'part', id: 'tire' },
+    gearId: 'first-bike',
+    activityId: `ride-${index + 1}`,
+    // The first activity has a title; the others are named by their start.
+    activityTitle: index === 0 ? 'Morning loop' : undefined,
+    sessionId: `session-${index + 1}`,
+    startedAt: day(`2026-05-0${index + 1}`),
+    suppressed: false,
+    provisional: false,
+    readings: {
+      distance_m: { value: 10000, source: 'recorded' },
+      elevation_gain_m: { value: 150, source: 'recorded' },
+    },
+  }))
+}
+
+const success = (page: WorkshopView) => ({
+  data: { pages: [page] },
+  isSuccess: true,
+  isPending: false,
+  isFetching: false,
+  hasNextPage: false,
+})
+
 const equipmentNames = new Map([
   ['first-bike', 'First bicycle'],
   ['second-bike', 'Second bicycle'],
@@ -131,6 +188,17 @@ const equipmentNames = new Map([
 
 function respond(row: WorkshopRow = tire) {
   hooks.workshop.mockReturnValue({ data: view({ part: row }), isError: false })
+  hooks.pages.mockImplementation((request: WorkshopQuery) => {
+    switch (request.section) {
+      case 'evidence': {
+        // Evidence follows the same restriction as the totals it explains.
+        const count = request.interval ? 1 : request.from ? 2 : 3
+        return success(view({ section: 'evidence', evidence: evidence(count), counts: { ...counts, evidence: count } }))
+      }
+      default:
+        return success(view({ section: 'intervals', intervals: sections, items: [row] }))
+    }
+  })
 }
 
 function Harness({ props = {} }: { props?: Partial<PartDetailProps> }) {
@@ -155,6 +223,13 @@ function show(search = '', props: Partial<PartDetailProps> = {}) {
   )
 }
 
+const tab = (name: RegExp) => screen.getByRole('tab', { name })
+const lastEvidence = () =>
+  hooks.pages.mock.calls
+    .map(([request]) => request as WorkshopQuery)
+    .filter(request => request.section === 'evidence')
+    .at(-1)
+const links = () => screen.queryAllByRole('link').filter(link => link.getAttribute('href')?.startsWith('/activities/'))
 const status = () => screen.getByText(/^(Mounted|New|Stored|Retired) ·/).textContent
 
 beforeEach(async () => {
@@ -162,7 +237,132 @@ beforeEach(async () => {
 })
 
 afterEach(() => {
+  hooks.pages.mockReset()
   hooks.workshop.mockReset()
+})
+
+it('shows usage for the selected range, the lifetime and since mounting, each with its own linked activities', async () => {
+  respond()
+  const user = userEvent.setup()
+  show('?from=2026-05-01&through=2026-05-31')
+  expect(hooks.workshop).toHaveBeenCalledWith(
+    expect.objectContaining({
+      view: 'part',
+      part: 'tire',
+      gear: 'first-bike',
+      from: '2026-05-01',
+      through: '2026-05-31',
+      mount: 'period',
+    }),
+    true,
+  )
+  await user.click(tab(/^usage$/i))
+  const scope = (name: RegExp) => screen.getByRole('button', { name })
+  expect(scope(/^in period$/i).getAttribute('aria-pressed')).toBe('true')
+  expect(screen.getByText('30.0 km')).toBeTruthy()
+  expect(screen.getByText('500 m')).toBeTruthy()
+  await user.click(scope(/^show activities$/i))
+  expect(links()).toHaveLength(2)
+  expect(links().map(link => link.textContent)).toEqual(['Morning loop', expect.stringMatching(/May 2, 2026/)])
+  expect(lastEvidence()).toEqual(
+    expect.objectContaining({ section: 'evidence', part: 'tire', from: '2026-05-01', through: '2026-05-31' }),
+  )
+
+  await user.click(scope(/^lifetime$/i))
+  expect(screen.getByText('60.0 km')).toBeTruthy()
+  expect(screen.getByText('1,100 m')).toBeTruthy()
+  expect(screen.queryByText('30.0 km')).toBeNull()
+  expect(links()).toHaveLength(0)
+  await user.click(scope(/^show activities$/i))
+  expect(links()).toHaveLength(3)
+  const lifetime = lastEvidence() as WorkshopQuery
+  expect(lifetime).toEqual(expect.objectContaining({ section: 'evidence', part: 'tire' }))
+  expect(lifetime.from).toBeUndefined()
+  expect(lifetime.through).toBeUndefined()
+
+  await user.click(scope(/^since mounting$/i))
+  expect(screen.getByText('10.0 km')).toBeTruthy()
+  expect(screen.getByText('150 m')).toBeTruthy()
+  await user.click(scope(/^show activities$/i))
+  expect(links()).toHaveLength(1)
+  expect(lastEvidence()).toEqual(
+    expect.objectContaining({ section: 'evidence', part: 'tire', gear: 'first-bike', interval: mountedSecond }),
+  )
+})
+
+it('opens on the whole usage with its opening balance when no period is chosen, even without a ride', async () => {
+  const opening = { target: tire.target, at: day('2026-01-10'), value: 5_000_000, source: 'user', estimated: false }
+  const distance = { ...counter(5_000_000), opening }
+  respond({
+    ...tire,
+    totals: totals({ distance_m: 0, activity_count: 0 }),
+    lifetime: { ...totals({ activity_count: 0 }), distance_m: distance },
+  })
+  const user = userEvent.setup()
+  show()
+  await user.click(tab(/^usage$/i))
+  expect(screen.getByRole('button', { name: /^lifetime$/i }).getAttribute('aria-pressed')).toBe('true')
+  expect(screen.getByText(/^Opening balance 5,000(\.0)? km on Jan 10, 2026$/)).toBeTruthy()
+  // The period belongs to one total only, so its control appears with that total.
+  expect(screen.queryByRole('combobox', { name: 'Usage period' })).toBeNull()
+  await user.click(screen.getByRole('button', { name: /^in period$/i }))
+  expect(screen.getByRole('combobox', { name: 'Usage period' })).toBeTruthy()
+  expect(screen.queryByText(/^Opening balance/)).toBeNull()
+})
+
+it('names place and start of the running span and shows direct and assembly mounting once when they coincide', async () => {
+  const since = day('2026-05-01')
+  const inWheel = { ...tire.today, parentId: 'wheel', since, directSince: since }
+  const parts = [{ ...tire, target: { kind: 'part' as const, id: 'wheel' }, name: 'Spare wheel' }]
+  const row = { ...tire, today: inWheel, at: inWheel, sinceDirect: tire.sinceMount }
+  respond(row)
+  const user = userEvent.setup()
+  const { unmount } = show('', { parts })
+  await user.click(tab(/^usage$/i))
+  await user.click(screen.getByRole('button', { name: /^since mounting$/i }))
+  expect(screen.getByText(/^First bicycle · Spare wheel · .*Since May 1, 2026$/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /^since attachment$/i })).toBeNull()
+  unmount()
+
+  const earlier = { ...inWheel, directSince: day('2026-04-01') }
+  respond({ ...row, today: earlier, at: earlier })
+  show('', { parts })
+  await user.click(tab(/^usage$/i))
+  await user.click(screen.getByRole('button', { name: /^since attachment$/i }))
+  expect(screen.getByText(/^Spare wheel · .*Since Apr 1, 2026$/)).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: /^since mounting$/i }))
+  expect(screen.getByText('First bicycle · Since May 1, 2026')).toBeTruthy()
+})
+
+it('shows the lifetime figures and all linked activities when no range is selected', async () => {
+  respond()
+  const user = userEvent.setup()
+  show()
+  await user.click(tab(/^usage$/i))
+  await user.click(screen.getByRole('button', { name: /^lifetime$/i }))
+  await user.click(screen.getByRole('button', { name: /^show activities$/i }))
+  expect(links().map(link => link.getAttribute('href'))).toEqual([
+    '/activities/ride-1',
+    '/activities/ride-2',
+    '/activities/ride-3',
+  ])
+})
+
+it('limits the evidence to one metric when its total is chosen', async () => {
+  respond()
+  const user = userEvent.setup()
+  show()
+  await user.click(tab(/^usage$/i))
+  await user.click(screen.getByRole('button', { name: /show activities for elevation gain/i }))
+  const rows = within(screen.getAllByRole('list')[0]).getAllByRole('listitem')
+  expect(rows.length).toBeGreaterThan(0)
+  for (const row of rows) {
+    expect(
+      within(row)
+        .getAllByRole('term')
+        .map(term => term.textContent),
+    ).toEqual(['Elevation gain'])
+  }
 })
 
 it('shows the part with number and current place, offering swap but no past entry in today’s view', async () => {
@@ -252,6 +452,7 @@ it('closes the detail from the keyboard and offers a retry while it is unavailab
   const onClose = vi.fn()
   const refetch = vi.fn()
   hooks.workshop.mockReturnValue({ data: undefined, isError: true, refetch })
+  hooks.pages.mockReturnValue(success(view()))
   const user = userEvent.setup()
   show('', { onClose })
   const back = screen.getByRole('button', { name: /back to parts/i })
@@ -263,6 +464,7 @@ it('closes the detail from the keyboard and offers a retry while it is unavailab
 })
 
 it('announces loading instead of an empty detail', () => {
+  hooks.pages.mockReturnValue({})
   hooks.workshop.mockReturnValue({ data: undefined, isError: false })
   show()
   expect(screen.getByRole('status').textContent).toMatch(/loading parts/i)

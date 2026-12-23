@@ -8232,12 +8232,31 @@
       },
       "moreActions": "Autres actions pour {{name}}",
       "back": "Retour aux pièces",
+      "detailTabs": "Rubriques de la pièce",
+      "tabs": {
+        "maintenance": "Entretien",
+        "usage": "Utilisation",
+        "history": "Historique",
+        "measurements": "Mesures",
+        "documents": "Photos et documents"
+      },
       "noDocuments": "Aucun document",
       "downloadDocument": "Télécharger {{name}}",
       "downloadFailed": "Le document n’a pas pu être téléchargé.",
       "attachDocument": "Ajouter un document",
       "uploadFailed": "Le document n’a pas pu être envoyé.",
+      "usage": {
+        "period": "Sur la période",
+        "lifetime": "Depuis le début",
+        "mount": "Depuis le montage",
+        "direct": "Depuis la fixation directe"
+      },
+      "opening": "Valeur initiale de {{value}} au {{date}}",
+      "unattributed": "{{value}} sans attribution",
+      "confirmed": "{{value}} confirmés",
       "noEvidence": "Aucune activité correspondante",
+      "evidence": "Afficher les activités",
+      "evidenceFor": "Afficher les activités pour {{metric}}",
       "evidenceCount_one": "{{count}} activité trouvée",
       "evidenceCount_other": "{{count}} activités trouvées",
       "source": {
@@ -8305,6 +8324,7 @@
         "chart": "Évolution de {{name}}",
         "beyondLimit": "{{value}} · seuil d’usure atteint"
       },
+      "otherEquipment": "Autre équipement",
       "attach": {
         "help": "Choisis une pièce en stock à fixer sur {{name}}. Tu définis la position et la date à l’étape suivante.",
         "part": "Pièce en stock",

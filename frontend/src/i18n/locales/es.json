@@ -8232,12 +8232,31 @@
       },
       "moreActions": "Más acciones para {{name}}",
       "back": "Volver a las piezas",
+      "detailTabs": "Secciones de la pieza",
+      "tabs": {
+        "maintenance": "Mantenimiento",
+        "usage": "Uso",
+        "history": "Historial",
+        "measurements": "Mediciones",
+        "documents": "Fotos y documentos"
+      },
       "noDocuments": "No hay documentos",
       "downloadDocument": "Descargar {{name}}",
       "downloadFailed": "No se pudo descargar el documento.",
       "attachDocument": "Añadir documento",
       "uploadFailed": "No se pudo subir el documento.",
+      "usage": {
+        "period": "En el período",
+        "lifetime": "Total",
+        "mount": "Desde el montaje",
+        "direct": "Desde la fijación directa"
+      },
+      "opening": "Valor inicial de {{value}} el {{date}}",
+      "unattributed": "{{value}} sin atribuir",
+      "confirmed": "{{value}} confirmados",
       "noEvidence": "No hay actividades coincidentes",
+      "evidence": "Mostrar actividades",
+      "evidenceFor": "Mostrar actividades para {{metric}}",
       "evidenceCount_one": "{{count}} actividad encontrada",
       "evidenceCount_other": "{{count}} actividades encontradas",
       "source": {
@@ -8305,6 +8324,7 @@
         "chart": "Evolución de {{name}}",
         "beyondLimit": "{{value}} · límite de desgaste alcanzado"
       },
+      "otherEquipment": "Otro equipamiento",
       "attach": {
         "help": "Elige una pieza almacenada para montarla en {{name}}. La posición y el momento los defines en el siguiente paso.",
         "part": "Pieza almacenada",

@@ -8232,12 +8232,31 @@
       },
       "moreActions": "Weitere Aktionen für {{name}}",
       "back": "Zurück zu den Teilen",
+      "detailTabs": "Bereiche der Teiledetails",
+      "tabs": {
+        "maintenance": "Wartung",
+        "usage": "Nutzung",
+        "history": "Historie",
+        "measurements": "Messwerte",
+        "documents": "Fotos und Dokumente"
+      },
       "noDocuments": "Keine Dokumente",
       "downloadDocument": "{{name}} herunterladen",
       "downloadFailed": "Das Dokument konnte nicht heruntergeladen werden.",
       "attachDocument": "Dokument hinzufügen",
       "uploadFailed": "Das Dokument konnte nicht hochgeladen werden.",
+      "usage": {
+        "period": "Im Zeitraum",
+        "lifetime": "Insgesamt",
+        "mount": "Seit Montage",
+        "direct": "Seit direkter Montage"
+      },
+      "opening": "Anfangsstand {{value}} am {{date}}",
+      "unattributed": "{{value}} ohne Zuordnung",
+      "confirmed": "{{value}} bestätigt",
       "noEvidence": "Keine passenden Aktivitäten",
+      "evidence": "Aktivitäten anzeigen",
+      "evidenceFor": "Aktivitäten für {{metric}} anzeigen",
       "evidenceCount_one": "{{count}} passende Aktivität",
       "evidenceCount_other": "{{count}} passende Aktivitäten",
       "source": {
@@ -8305,6 +8324,7 @@
         "chart": "Verlauf von {{name}}",
         "beyondLimit": "{{value}} · Verschleißgrenze erreicht"
       },
+      "otherEquipment": "Andere Ausrüstung",
       "attach": {
         "help": "Wähle ein Teil aus dem Lager, das an {{name}} angebracht wird. Position und Zeitpunkt legst du im nächsten Schritt fest.",
         "part": "Teil aus dem Lager",
