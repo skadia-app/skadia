@@ -1,10 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import type { WorkshopLocation, WorkshopRow } from '@/api/workshop'
 import { gearSchema, type PartDefaults } from '@/lib/generatedGearSchema'
-import { removalDisposition, targets, withType } from './catalog'
+import { metadata, removalDisposition, targets, withType } from './catalog'
 import { suggestedSlot } from './placement'
 import { occupancy } from './positions'
-import { initialDraft, planPart, type EditorInput } from './plan'
+import {
+  allowsIntent,
+  initialDraft,
+  planPart,
+  retroactiveIntents,
+  serializeIdentity,
+  type EditorInput,
+  type PartEditorIntent,
+} from './plan'
 
 function row(
   id: string,
@@ -222,6 +230,41 @@ describe('Inventory and technical snapshots', () => {
       { partId: 'old', parentId: 'newPart', slot: 'tire' },
     ])
   })
+  it('keeps new identity and history data separate from copied settings', () => {
+    const old = row('old', 'bike.spoke', { parentId: 'wheel', slot: 'spoke' }, { quantity: 32 })
+    const replacement = row('new', 'bike.spoke', { state: 'stored', free: true }, { quantity: 24 })
+    Object.assign(old.identity!, { serialNumber: '123', purchasedAt: '2026-01-02' })
+    Object.assign(replacement.identity!, { serialNumber: '987' })
+    const input: EditorInput = { ...base, row: old, inventory: [old, replacement, wheel] }
+    const identity = { typeKey: old.typeKey, name: 'Fresh' }
+    const fresh = make(input, { identity })
+    expect(fresh.copyIntervals).toBe(true)
+    expect(fresh.identity).toMatchObject({ attributes: {} })
+    expect(fresh.identity?.serialNumber).toBeUndefined()
+    // A stock part of the same kind takes over the position's intervals too, unless unticked.
+    const reserve = make(input, { replacement: 'new' })
+    expect(reserve.copyIntervals).toBe(true)
+    expect(reserve.context.copyIntervals).toBe(true)
+    expect(make(input, { replacement: 'new', copyIntervals: false }).copyIntervals).toBe(false)
+    // One that was ridden before has its own state, so they are only offered.
+    const ridden = { ...replacement, lifetime: { distance_m: { value: 1000 } } } as unknown as WorkshopRow
+    const used = { ...input, inventory: [old, ridden, wheel] }
+    expect(make(used, { replacement: 'new' }).copyIntervals).toBe(false)
+    expect(make(used, { replacement: 'new', copyIntervals: true }).copyIntervals).toBe(true)
+    expect(reserve.changes.map(c => c.kind)).toEqual(['move'])
+    const copied = make(input, { replacement: 'new', copy: ['quantity'] })
+    expect(copied.identity).toMatchObject({ serialNumber: '987', attributes: { quantity: 32 } })
+    expect(copied.identity?.purchasedAt).toBeUndefined()
+    expect(copied.changes.map(c => c.kind)).toEqual(['edit', 'move'])
+  })
+  it('keeps a serial number that was recorded as an attribute', () => {
+    const recorded = row('old', 'bike.wheel', {}, { serial_number: ' W-1 ', material: 'carbon' })
+    expect(metadata(recorded)).toMatchObject({ serialNumber: 'W-1', attributes: { material: 'carbon' } })
+    expect(metadata(recorded).attributes).not.toHaveProperty('serial_number')
+    expect(metadata({ ...recorded, identity: undefined }).serialNumber).toBe('W-1')
+    const saved = serializeIdentity({ name: 'Rad', typeKey: 'bike.wheel', attributes: { serial_number: 'W-2' } })
+    expect(saved).toMatchObject({ serialNumber: 'W-2', attributes: {} })
+  })
   it('excludes descendant locations, occupied slots and retired or incompatible reserves', () => {
     const deeper = row('inner', 'bike.hub', { parentId: 'cassette' })
     const cycle = make({ ...base, intent: 'transfer', inventory: [...inventory, deeper] }, { parent: 'part:inner' })
@@ -250,6 +293,16 @@ describe('Inventory and technical snapshots', () => {
     expect(plan.problem).toBeUndefined()
     expect(plan.changes.map(c => c.kind)).toEqual(['create', 'edit', 'move', 'edit'])
     expect(plan.changes.at(-1)?.data.identity).toMatchObject({ attributes: { 'bike.tire_setup': 'tubeless' } })
+  })
+  it('uses the interval at the chosen time and leaves a set attached during storage', () => {
+    const stored = make({ ...base, intent: 'store' }, {})
+    expect(stored.changes[0].data.moves).toEqual([{ partId: 'wheel' }])
+    expect(stored.actions).toEqual([])
+    const retired = make({ ...base, row: spokes, intent: 'retire' }, {})
+    expect(retired.changes.map(c => c.kind)).toEqual(['move', 'status'])
+    const source = row('old', 'bike.tire', { state: 'retired' })
+    const restored = make({ ...base, row: source, intent: 'reactivate' }, {})
+    expect(restored.changes).toMatchObject([{ kind: 'status', data: { state: 'stored' } }])
   })
 })
 describe('Catalog-driven placements', () => {
@@ -341,7 +394,18 @@ it('discards the contents of an open wheel without declaring a replacement or re
   ])
 })
 
+it('creates a reserve of the requested type without assigning a mount', () => {
+  const input: EditorInput = { ...base, intent: 'create', row: undefined, initialTypeKey: 'bike.chain' }
+  const draft = initialDraft(gearSchema, input)
+  draft.identity.name = 'Reserve'
+  const result = planPart(gearSchema, input, draft)
+  expect(result.problem).toBeUndefined()
+  expect(result.changes.map(c => c.kind)).toEqual(['create'])
+  expect(result.context.typeKey).toBe('bike.chain')
+})
+
 describe('Stored assemblies', () => {
+  const storedWheel = row('spareWheel', 'bike.wheel', { state: 'stored', free: true })
   it('starts a swap with another type when the switch was chosen directly', () => {
     const input: EditorInput = { ...base, row: fill, initialTypeKey: 'bike.tube' }
     expect(initialDraft(gearSchema, input).identity.typeKey).toBe('bike.tube')
@@ -364,6 +428,13 @@ describe('Stored assemblies', () => {
     expect(tube.brand).toBeUndefined()
     // A part that is no fill starts empty when it is swapped.
     expect(initialDraft(gearSchema, { ...base, row: { ...tire, brand: 'Acme' } }).identity.brand).toBeUndefined()
+  })
+
+  it('detaches a part from a stored assembly without changing its state', () => {
+    const onStored = row('storedTire', 'bike.tire', { state: 'stored', parentId: 'spareWheel', slot: 'tire' })
+    const plan = make({ ...base, intent: 'store', row: onStored, inventory: [storedWheel, onStored] }, {})
+    expect(plan.problem).toBeUndefined()
+    expect(plan.changes).toMatchObject([{ kind: 'move', data: { moves: [{ partId: 'storedTire' }] } }])
   })
 })
 
@@ -585,6 +656,18 @@ describe('Compatible choices', () => {
   })
 })
 
+it('reads opening balances typed with a decimal comma', () => {
+  const input: EditorInput = { ...base, intent: 'create', row: undefined, inventory: [], equipment: [bike] }
+  const plan = make(input, {
+    identity: { name: 'Spare chain', typeKey: 'bike.chain' },
+    parent: '',
+    balances: { distance_m: '12,5', moving_time_s: '1,5', activity_count: '3' },
+  })
+  expect(plan.changes.find(change => change.kind === 'opening')?.data).toMatchObject({
+    balances: { distance_m: 12500, moving_time_s: 5400, activity_count: 3 },
+  })
+})
+
 describe('Removal default', () => {
   // The catalog marks rim tape as discarded on removal; storing stays possible.
   const discarded: PartDefaults = { behavior: 'reusable', removalDefault: 'retire' }
@@ -680,5 +763,53 @@ describe('Fill amounts', () => {
     expect(initialDraft(gearSchema, { ...base, row: litres, intent: 'swap' }).fills).toEqual({})
     expect(initialDraft(gearSchema, { ...base, row: fill, intent: 'work' }).fills).toEqual({})
     expect(initialDraft(gearSchema, { ...base, row: tire, intent: 'swap' }).fills).toEqual({})
+  })
+})
+
+describe('Identity codes and links', () => {
+  const input: EditorInput = { ...base, intent: 'create', row: undefined, inventory: [], equipment: [bike] }
+  const create = (identity: Partial<ReturnType<typeof initialDraft>['identity']>) =>
+    make(input, { identity: { name: 'Spare chain', typeKey: 'bike.chain', ...identity }, parent: '' })
+
+  it('sends codes and cleaned links with the identity', () => {
+    const plan = create({
+      attributes: { gtin: '4006381333931', manufacturer_part_number: ' CN-116 ' },
+      links: [{ url: ' https://shop.example/chain ', label: ' ' }, { url: '' }],
+    })
+    expect(plan.problem).toBeUndefined()
+    expect(plan.changes[0].data).toMatchObject({
+      identity: {
+        attributes: { gtin: '4006381333931', manufacturer_part_number: 'CN-116' },
+        links: [{ url: 'https://shop.example/chain' }],
+      },
+    })
+    expect(create({ links: [{ url: '' }] }).changes[0].data).toMatchObject({ identity: { links: undefined } })
+  })
+
+  it('refuses invalid codes and links', () => {
+    expect(create({ attributes: { gtin: '4006381333932' } }).problem).toBe('codes')
+    expect(create({ links: [{ url: 'javascript:alert(1)' }] }).problem).toBe('links')
+    expect(create({ links: [{ url: '', label: 'Shop' }] }).problem).toBe('links')
+  })
+})
+
+describe('Changes a part takes', () => {
+  const intents: PartEditorIntent[] = ['edit', 'swap', 'transfer', 'store', 'retire', 'reactivate', 'work']
+  const at = (part: WorkshopRow, location: Partial<WorkshopLocation>) => ({ ...part, at: { ...part.at, ...location } })
+  const gone = { gearId: undefined, parentId: undefined, slot: undefined, free: true }
+  it.each([
+    ['a mounted part', tire, ['edit', 'swap', 'transfer', 'store', 'retire', 'work']],
+    ['a stored part', at(tire, { ...gone, state: 'stored' }), ['edit', 'transfer', 'retire']],
+    ['a part whose place is unknown', at(tire, { ...gone, free: false }), ['edit', 'transfer', 'store', 'retire']],
+    ['a retired part', at(tire, { ...gone, state: 'retired' }), ['edit', 'reactivate']],
+    ['a used-up part', at(tire, { ...gone, state: 'consumed' }), ['edit']],
+    ['a fill', fill, ['edit', 'swap', 'work']],
+  ])('names the same changes for %s that the plan accepts', (_, row, expected) => {
+    expect(intents.filter(intent => allowsIntent(gearSchema, row, intent))).toEqual(expected)
+    expect(intents.filter(intent => make({ ...base, row, intent }, {}).problem !== 'unavailable')).toEqual(expected)
+  })
+  it('records work in the past only where the kind of part takes it', () => {
+    expect(retroactiveIntents(gearSchema, fill)).toEqual(['swap', 'work', 'edit'])
+    expect(retroactiveIntents(gearSchema, tire)).toEqual(['swap', 'transfer', 'store', 'retire', 'edit'])
   })
 })
