@@ -1,0 +1,33 @@
+package model
+
+import "time"
+
+// ActivitySummary identifies an activity in lists and previews outside the
+// activity list: title, time, sport, places and key figures.
+type ActivitySummary struct {
+	ID             string    `json:"id"`
+	Title          *string   `json:"title"`
+	DisplayTitle   *string   `json:"display_title,omitempty"`
+	TitleAuto      *string   `json:"title_auto,omitempty"`
+	TitleIsManual  bool      `json:"title_is_manual"`
+	StartedAt      time.Time `json:"started_at"`
+	Timezone       *string   `json:"timezone,omitempty"`
+	SportType      string    `json:"sport_type"`
+	SubType        *string   `json:"sub_type,omitempty"`
+	IsElectric     bool      `json:"is_electric"`
+	IsIndoor       bool      `json:"is_indoor"`
+	IsVirtual      bool      `json:"is_virtual"`
+	HasGPS         bool      `json:"has_gps"`
+	StartCity      *string   `json:"start_city,omitempty"`
+	EndCity        *string   `json:"end_city,omitempty"`
+	StartState     *string   `json:"start_state,omitempty"`
+	StartCountry   *string   `json:"start_country,omitempty"`
+	DistanceM      *float64  `json:"distance_m,omitempty"`
+	ElevationGainM *float64  `json:"elevation_gain_m,omitempty"`
+	TimerTimeS     *int      `json:"timer_time_s,omitempty"`
+	MovingTimeS    *int      `json:"moving_time_s,omitempty"`
+	ElapsedTimeS   *int      `json:"elapsed_time_s,omitempty"`
+	AvgSpeedMS     *float64  `json:"avg_speed_ms,omitempty"`
+	AvgHeartRate   *float64  `json:"avg_heart_rate,omitempty"`
+	AvgPowerW      *float64  `json:"avg_power_w,omitempty"`
+}
