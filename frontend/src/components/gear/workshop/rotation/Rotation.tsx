@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { AlertTriangle, Ellipsis, Pencil, Plus } from 'lucide-react'
+import { AlertTriangle, Ellipsis, Pencil, Plus, Repeat2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { localizeString, supportedLanguageFrom } from '@/i18n/localizedString'
@@ -8,15 +8,18 @@ import { useGearSchema } from '@/lib/gearSchema'
 import { rotationMetrics, type RotationMetric, formatUsageMetric, usageMetricLabels } from '@/lib/gearUsageMetrics'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { partPositionLabel } from '../partPresentation'
-import { secondaryClass } from '../controls'
+import { secondaryClass, primaryClass } from '../controls'
 import { RotationEditor } from './RotationEditor'
 import { RotationRow } from './RotationRow'
+import { SwapDialog } from './SwapDialog'
 import {
   driveSpeeds,
   holderText,
   limitStatus,
+  missesSpeeds,
   partSpeeds,
   rotationCommand,
+  rotationMountCommand,
   rotationPositions,
   speedChanges,
   speedMisfit,
@@ -24,6 +27,7 @@ import {
 import type { RotationProps } from './types'
 import type { RotationMemberView, RotationView } from '@/api/workshop'
 import { mergedRotation } from '../rebase'
+import type { ResolvedChangeTime } from '../changeTimeValue'
 import { nameOf } from '../rows'
 import { componentTypeMap } from '@/lib/gearSchemaHelpers'
 
@@ -133,6 +137,7 @@ function RotationSection({
     interval?: boolean
   }>()
   const [sort, setSort] = useState<RotationMetric>()
+  const [pendingMember, setPendingMember] = useState<string>()
   const schema = useGearSchema()
   const section = useRef<HTMLElement>(null)
   useEffect(() => {
@@ -141,6 +146,8 @@ function RotationSection({
     section.current?.scrollIntoView?.({ block: 'nearest' })
   }, [focusId, group.id])
   const current = group.rows.find(row => row.partId === group.activePartId)
+  const next = group.rows.find(row => row.partId === group.nextPartId && row.candidate.selectable)
+  const pending = group.rows.find(row => row.partId === pendingMember && row.candidate.selectable)
   const reserves = group.rows.filter(row => row.partId !== group.activePartId)
   const stagedRows = sort
     ? [...reserves].sort((a, b) => {
@@ -160,6 +167,14 @@ function RotationSection({
   }
   const conciseName = (id: string) => parts.get(id)?.name ?? t('workshop.parts.unnamedPart')
   const message = rotationSummary(group, current, units, t)
+  // Reserves that need a confirmation, e.g. past their limit, are never suggested but can still be swapped in.
+  const manualChoice = reserves.some(row => row.candidate.selectable)
+  const suggestionReason =
+    group.noSuggestionReason === 'rotationPaused' || group.noSuggestionReason === 'noMembers'
+      ? group.noSuggestionReason
+      : manualChoice
+        ? 'manualOnly'
+        : 'noEligibleReserve'
   const slot = positions.find(position => position.key === group.position)
   const speedsOf = (row: RotationMemberView) => {
     const part = parts.get(row.partId)
@@ -170,7 +185,21 @@ function RotationSection({
     slot,
     group.rows.map(row => ({ speeds: speedsOf(row), mounted: row.partId === group.activePartId })),
   )
+  const asksSpeed = (row: RotationMemberView) =>
+    !!row.candidate.confirmations?.includes('unknownSpeed') && missesSpeeds(schema, parts.get(row.partId), slot)
 
+  function reviewSwap(row: RotationMemberView, time: Extract<ResolvedChangeTime, { ok: true }>, speeds?: number) {
+    const move = rotationMountCommand(group, row, time)
+    if (!move) return
+    const recorded = speeds ? speedChanges(schema, parts, [{ partId: row.partId, speeds }], time.at) : []
+    onReview([...recorded, move], closeSwap)
+  }
+  function closeSwap() {
+    setPendingMember(undefined)
+  }
+  function choose(row: RotationMemberView) {
+    if (!readOnly && row.candidate.selectable) setPendingMember(row.partId)
+  }
   return (
     <section
       ref={section}
@@ -243,12 +272,30 @@ function RotationSection({
             )}
             {message}
           </p>
+          {current && next && (
+            <p className="wrap-anywhere text-sm text-neutral-600 dark:text-neutral-400">
+              {t('workshop.rotation.sequence', { from: conciseName(current.partId), to: conciseName(next.partId) })}
+            </p>
+          )}
+          {!next && !group.paused && (
+            <p className="text-xs text-neutral-600 dark:text-neutral-400">
+              {t(`workshop.rotation.suggestion.${suggestionReason}`)}
+            </p>
+          )}
           {group.paused && replace && !group.activePartId && (
             <p className="text-xs text-neutral-600 dark:text-neutral-400">
               {t('workshop.rotation.unenrolledOccupant', { name: conciseName(group.occupantPartId ?? '') })}
             </p>
           )}
         </div>
+        {next && !readOnly && (
+          <button type="button" className={primaryClass} onClick={() => choose(next)}>
+            <Repeat2 className="size-4 shrink-0" aria-hidden="true" />
+            {t(replace ? 'workshop.rotation.replaceWith' : 'workshop.rotation.mountPart', {
+              name: conciseName(next.partId),
+            })}
+          </button>
+        )}
       </div>
       {reserves.length > 1 && (
         <label className="flex flex-wrap items-center gap-2 text-xs text-neutral-600 dark:text-neutral-400">
@@ -289,6 +336,7 @@ function RotationSection({
             onMeasure={
               !readOnly && onMeasure ? options => onMeasure({ kind: 'part', id: row.partId }, options) : undefined
             }
+            onSwap={!readOnly ? () => choose(row) : undefined}
           />
         ))}
       </ul>
@@ -313,6 +361,24 @@ function RotationSection({
                 () => setSettings(undefined),
               )
             }
+          />,
+          document.body,
+        )}
+      {!readOnly &&
+        pending &&
+        createPortal(
+          <SwapDialog
+            key={pending.partId}
+            gear={gear}
+            group={group}
+            row={pending}
+            zone={zone}
+            from={group.occupantPartId && conciseName(group.occupantPartId)}
+            name={conciseName(pending.partId)}
+            asksSpeed={asksSpeed(pending)}
+            drive={drive}
+            onClose={closeSwap}
+            onSwap={(time, speeds) => reviewSwap(pending, time, speeds)}
           />,
           document.body,
         )}

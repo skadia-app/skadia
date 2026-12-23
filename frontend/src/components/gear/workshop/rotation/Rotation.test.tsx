@@ -210,6 +210,43 @@ it('reads a proven minimum aloud the way it is shown', () => {
   expect(screen.getByText(spare)).toBeInTheDocument()
 })
 
+it('asks for confirmation before previewing a warned chain and keeps known incompatibilities unavailable', () => {
+  const warned = {
+    ...reserve,
+    candidate: { selectable: true, confirmations: ['wearWarning', 'unresolvedCompatibility'] },
+  }
+  const { onReview } = setup({
+    rotations: [
+      { ...group, nextPartId: undefined, noSuggestionReason: 'noEligibleReserve', rows: [active, warned, rejected] },
+    ],
+  })
+  expect(screen.queryByRole('button', { name: /swap to eleven|auf eleven/i })).toBeNull()
+  expect(screen.getByText(/incompatible number|unpassende gangzahl/i)).toBeTruthy()
+  // A reserve that needs confirming is still offered, so the note must not claim there is none.
+  expect(screen.queryByText(/keine freie und geeignete reserve|no free, suitable reserve/i)).toBeNull()
+  expect(screen.getByText(/something is still open on every reserve|bei jeder Reserve noch etwas offen/i)).toBeTruthy()
+  const swap = screen.getByRole('button', { name: new RegExp(`swap to ${b.name}|auf ${b.name}`, 'i') })
+  // The row action carries the same word as the swap everywhere else in the workshop.
+  expect(swap).toHaveTextContent(/^(Swap|Wechseln)$/)
+  fireEvent.click(swap)
+  const dialog = within(screen.getByRole('dialog'))
+  expect(dialog.getByText(/open wear warning|verschleißhinweis/i)).toBeTruthy()
+  expect(onReview).not.toHaveBeenCalled()
+  fireEvent.click(dialog.getByRole('button', { name: /änderungen prüfen/i }))
+  expect(onReview).toHaveBeenCalledWith(
+    [
+      expect.objectContaining({
+        kind: 'move',
+        target: b.target,
+        data: {
+          moves: [{ partId: a.target.id }, { partId: b.target.id, gearId: gear.target.id, slot: usedSlot }],
+        },
+      }),
+    ],
+    expect.any(Function),
+  )
+})
+
 it('names a position outside the equipment template instead of showing its key', () => {
   setup({ rotations: [{ ...group, position: 'chain' }] })
   expect(screen.queryByText('chain')).toBeNull()
@@ -439,6 +476,12 @@ it('states the remaining usage, the exact limit and an overrun of the mounted ch
   expect(screen.getByText(/20[.,]0? km überfällig|20[.,]0? km overdue/i)).toBeTruthy()
 })
 
+it('shows the serial number apart from the name and states the next change in the summary strip', () => {
+  setup()
+  expect(screen.getAllByText(`#${a.number}`)[0]).toHaveClass('text-xs')
+  expect(screen.getByText(/158[.,]0? km/).closest('div')).toHaveTextContent(`${a.name} → ${b.name}`)
+})
+
 it('measures the interval in moving time and ascent as well', () => {
   const time = { ...group, interval: { metric: 'moving_time_s' as const, limit: 36_000 } }
   const { rerender } = render(
@@ -465,6 +508,32 @@ it('measures the interval in moving time and ascent as well', () => {
     />,
   )
   expect(screen.getByText(/wechsel fällig|change due/i)).toBeTruthy()
+})
+
+it('proposes the next chain for an empty slot and mounts it without removing anything', () => {
+  const onReview = vi.fn()
+  const empty: RotationView = {
+    ...group,
+    activePartId: undefined,
+    occupantPartId: undefined,
+    nextPartId: b.target.id,
+    nextAction: 'mount',
+    rows: [reserve, { ...active, state: 'stored', availability: location, candidate: { selectable: true } }, rejected],
+  }
+  render(<Rotation {...setupProps({ rotations: [empty], onReview })} />)
+  expect(screen.getByText(/kein teil montiert|no part mounted/i)).toBeTruthy()
+  fireEvent.click(screen.getAllByRole('button', { name: new RegExp(`${b.name}.*montieren|mount ${b.name}`, 'i') })[0])
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /änderungen prüfen/i }))
+  expect(onReview).toHaveBeenCalledWith(
+    [
+      expect.objectContaining({
+        kind: 'move',
+        target: b.target,
+        data: { moves: [{ partId: b.target.id, gearId: gear.target.id, slot: usedSlot }] },
+      }),
+    ],
+    expect.any(Function),
+  )
 })
 
 it('keeps sorting the reserve from changing any mounting', () => {
@@ -700,6 +769,63 @@ describe('chains that can join', () => {
     act(() => committed())
     expect(screen.queryByRole('dialog')).toBeNull()
   })
+
+  it('names the open number of speeds at the reserve and records it with the swap', () => {
+    const open: RotationMemberView = {
+      ...reserve,
+      partId: 'Unmarked',
+      candidate: { selectable: true, confirmations: ['unknownSpeed'] },
+    }
+    const { onReview } = setup({
+      gear: speedGear,
+      inventory: [...inventory, a],
+      rotations: [{ ...group, nextPartId: undefined, noSuggestionReason: 'noEligibleReserve', rows: [active, open] }],
+    })
+    expect(memberRow('Unmarked')).toHaveTextContent(/number of speeds not confirmed|gangzahl noch nicht bestätigt/i)
+    fireEvent.click(screen.getByRole('button', { name: /swap to Unmarked|auf Unmarked/i }))
+    const dialog = within(screen.getByRole('dialog'))
+    const submit = dialog.getByRole('button', { name: /änderungen prüfen/i })
+    expect(submit).toBeDisabled()
+    fireEvent.change(dialog.getByRole('textbox', { name: /speeds of|gangzahl von/i }), { target: { value: '12' } })
+    fireEvent.click(submit)
+    expect(onReview.mock.lastCall![0]).toMatchObject([
+      { kind: 'edit', target: { id: 'Unmarked' } },
+      { kind: 'move', data: { moves: [{ partId: a.target.id }, { partId: 'Unmarked' }] } },
+    ])
+  })
+})
+
+it('asks when a chain was swapped and keeps the entries until the swap is saved', () => {
+  const { onReview } = setup()
+  fireEvent.click(screen.getAllByRole('button', { name: new RegExp(`swap to ${b.name}|auf ${b.name}`, 'i') })[0])
+  const dialog = within(screen.getByRole('dialog'))
+  expect(onReview).not.toHaveBeenCalled()
+  const mode = dialog.getByRole('combobox', { name: /effective time|zeitpunkt/i })
+  fireEvent.change(mode, { target: { value: 'date' } })
+  const submit = dialog.getByRole('button', { name: /änderungen prüfen/i })
+  fireEvent.change(dialog.getByLabelText(/^(date|datum)$/i), { target: { value: '' } })
+  expect(submit).toBeDisabled()
+  // The mounted chain went on in March, so it cannot come off before.
+  fireEvent.change(dialog.getByLabelText(/^(date|datum)$/i), { target: { value: '2026-02-10' } })
+  expect(submit).toHaveAccessibleDescription(new RegExp(`${a.name}.*(since|seit)`, 'i'))
+  expect(submit).toBeDisabled()
+  fireEvent.change(dialog.getByLabelText(/^(date|datum)$/i), { target: { value: '2026-03-10' } })
+  fireEvent.change(dialog.getByLabelText(/^(time|uhrzeit)$/i), { target: { value: '18:30' } })
+  fireEvent.click(submit)
+  const [changes, committed] = onReview.mock.lastCall!
+  expect(changes).toEqual([
+    expect.objectContaining({
+      kind: 'move',
+      at: '2026-03-10T18:30:00.000Z',
+      data: expect.objectContaining({
+        moves: [{ partId: a.target.id }, { partId: b.target.id, gearId: gear.target.id, slot: usedSlot }],
+      }),
+    }),
+  ])
+  // Leaving the preview returns to the dialog as it was filled in.
+  expect(mode).toHaveValue('date')
+  act(() => committed())
+  expect(screen.queryByRole('dialog')).toBeNull()
 })
 
 it('says what dismissing a review point leaves as it is', () => {

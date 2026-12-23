@@ -7151,6 +7151,7 @@
       "positiveLimit": "Introduce un límite mayor que cero.",
       "missingPosition": "Elige una posición.",
       "missingSpeeds": "Introduce el número de velocidades de {{name}}.",
+      "beforeCurrent": "{{name}} solo está en uso desde el {{date}}. Elige un momento posterior.",
       "every": "Cada {{limit}}",
       "noLimit": "Sin intervalo de cambio",
       "members": "Cadenas en rotación",
@@ -7169,6 +7170,8 @@
       "measure": "Registrar alargamiento",
       "measureFor": "Registrar alargamiento de {{name}}",
       "wearWarning": "Límite de alargamiento alcanzado",
+      "confirmWear": "Esta pieza tiene un aviso de desgaste pendiente.",
+      "confirmFit": "La compatibilidad en esta posición está por determinar.",
       "enrollIncoming": "Añadir {{name}} a {{group}}",
       "unenrolledOccupant": "{{name}} está montada fuera de este grupo.",
       "reserveSort": "Ordenar las reservas por uso total",
@@ -7184,6 +7187,12 @@
       "replaceWith": "Cambiar a {{name}}",
       "mountPart": "Montar {{name}}",
       "sequence": "{{from}} → {{to}}",
+      "suggestion": {
+        "rotationPaused": "La rotación está en pausa.",
+        "noMembers": "Añade piezas al grupo para iniciar la rotación.",
+        "noEligibleReserve": "No hay ninguna reserva libre y apta para sugerir automáticamente.",
+        "manualOnly": "Sin sugerencia, porque a cada reserva le falta algo. Lo que falta aparece abajo, junto a la cadena."
+      },
       "since": "Montada desde el {{date}}",
       "lastStint": "Último uso del {{start}} al {{end}}",
       "lastStintUnknownEnd": "Último uso desde el {{start}}",
@@ -7245,7 +7254,8 @@
       "speedField": "Velocidades",
       "speedsFor": "Número de velocidades de {{name}}",
       "speedStored": "Se guardará con la pieza.",
-      "speedStoredDrive": "La transmisión tiene {{drive}} velocidades. Se guardará con la pieza."
+      "speedStoredDrive": "La transmisión tiene {{drive}} velocidades. Se guardará con la pieza.",
+      "confirmSpeed": "No se conoce el número de velocidades de la transmisión."
     },
     "care": {
       "title": "Plan de mantenimiento",

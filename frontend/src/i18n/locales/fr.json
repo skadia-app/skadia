@@ -7151,6 +7151,7 @@
       "positiveLimit": "Saisis une limite supérieure à zéro.",
       "missingPosition": "Choisis une position.",
       "missingSpeeds": "Indique encore le nombre de vitesses de {{name}}.",
+      "beforeCurrent": "{{name}} n’est en place que depuis le {{date}}. Choisis un moment ultérieur.",
       "every": "Tous les {{limit}}",
       "noLimit": "Aucun intervalle de remplacement défini",
       "members": "Chaînes en alternance",
@@ -7169,6 +7170,8 @@
       "measure": "Relever l’allongement",
       "measureFor": "Relever l’allongement de {{name}}",
       "wearWarning": "Limite d’allongement atteinte",
+      "confirmWear": "Cette pièce présente une alerte d’usure.",
+      "confirmFit": "La compatibilité à cette position reste à vérifier.",
       "enrollIncoming": "Ajouter {{name}} à {{group}}",
       "unenrolledOccupant": "{{name}} est montée en dehors de ce groupe.",
       "reserveSort": "Trier les pièces de réserve par utilisation totale",
@@ -7184,6 +7187,12 @@
       "replaceWith": "Remplacer par {{name}}",
       "mountPart": "Monter {{name}}",
       "sequence": "{{from}} → {{to}}",
+      "suggestion": {
+        "rotationPaused": "La rotation est en pause.",
+        "noMembers": "Ajoute des pièces au groupe pour démarrer la rotation.",
+        "noEligibleReserve": "Aucune pièce de réserve libre et compatible ne peut être proposée automatiquement.",
+        "manualOnly": "Pas de suggestion, car il reste un point à régler sur chaque réserve. Il est indiqué ci-dessous pour chaque chaîne."
+      },
       "since": "Montée depuis le {{date}}",
       "lastStint": "Dernière utilisation du {{start}} au {{end}}",
       "lastStintUnknownEnd": "Dernière utilisation à partir du {{start}}",
@@ -7245,7 +7254,8 @@
       "speedField": "Vitesses",
       "speedsFor": "Nombre de vitesses de {{name}}",
       "speedStored": "Sera enregistré avec la pièce.",
-      "speedStoredDrive": "La transmission a {{drive}} vitesses. Sera enregistré avec la pièce."
+      "speedStoredDrive": "La transmission a {{drive}} vitesses. Sera enregistré avec la pièce.",
+      "confirmSpeed": "Le nombre de vitesses de la transmission est inconnu."
     },
     "care": {
       "title": "Plan d’entretien",

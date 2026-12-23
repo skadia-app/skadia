@@ -7151,6 +7151,7 @@
       "positiveLimit": "Inserisci un limite maggiore di zero.",
       "missingPosition": "Scegli una posizione.",
       "missingSpeeds": "Inserisci il numero di velocità di {{name}}.",
+      "beforeCurrent": "{{name}} è in uso solo dal {{date}}. Scegli un momento successivo.",
       "every": "Ogni {{limit}}",
       "noLimit": "Nessun intervallo di sostituzione impostato",
       "members": "Catene a rotazione",
@@ -7169,6 +7170,8 @@
       "measure": "Registra allungamento",
       "measureFor": "Registra l’allungamento di {{name}}",
       "wearWarning": "Limite di allungamento raggiunto",
+      "confirmWear": "Questo componente ha un avviso di usura aperto.",
+      "confirmFit": "La compatibilità in questa posizione è da verificare.",
       "enrollIncoming": "Aggiungi {{name}} a {{group}}",
       "unenrolledOccupant": "{{name}} è montato fuori da questo gruppo.",
       "reserveSort": "Ordina le riserve per utilizzo totale",
@@ -7184,6 +7187,12 @@
       "replaceWith": "Sostituisci con {{name}}",
       "mountPart": "Monta {{name}}",
       "sequence": "{{from}} → {{to}}",
+      "suggestion": {
+        "rotationPaused": "La rotazione è in pausa.",
+        "noMembers": "Aggiungi componenti al gruppo per avviare la rotazione.",
+        "noEligibleReserve": "Non è disponibile una riserva libera e idonea da suggerire automaticamente.",
+        "manualOnly": "Nessun suggerimento, perché per ogni riserva manca ancora qualcosa. Cosa manca è indicato sotto, accanto alla catena."
+      },
       "since": "Montato dal {{date}}",
       "lastStint": "Ultimo utilizzo dal {{start}} al {{end}}",
       "lastStintUnknownEnd": "Ultimo utilizzo dal {{start}}",
@@ -7245,7 +7254,8 @@
       "speedField": "Velocità",
       "speedsFor": "Numero di velocità di {{name}}",
       "speedStored": "Verrà salvato con il componente.",
-      "speedStoredDrive": "La trasmissione ha {{drive}} velocità. Verrà salvato con il componente."
+      "speedStoredDrive": "La trasmissione ha {{drive}} velocità. Verrà salvato con il componente.",
+      "confirmSpeed": "Il numero di velocità della trasmissione non è noto."
     },
     "care": {
       "title": "Piano di manutenzione",

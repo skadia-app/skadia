@@ -7151,6 +7151,7 @@
       "positiveLimit": "Gib eine Grenze größer als null ein.",
       "missingPosition": "Wähle eine Position.",
       "missingSpeeds": "Trag noch die Gangzahl von {{name}} ein.",
+      "beforeCurrent": "{{name}} ist erst seit {{date}} montiert. Wähle einen späteren Zeitpunkt.",
       "every": "Alle {{limit}}",
       "noLimit": "Kein Wechselintervall festgelegt",
       "members": "Ketten im Wechsel",
@@ -7169,6 +7170,8 @@
       "measure": "Längung erfassen",
       "measureFor": "Längung für {{name}} erfassen",
       "wearWarning": "Längungsgrenze erreicht",
+      "confirmWear": "Für dieses Teil liegt ein Verschleißhinweis vor.",
+      "confirmFit": "Die Passung an dieser Position ist ungeklärt.",
       "enrollIncoming": "{{name}} in {{group}} aufnehmen",
       "unenrolledOccupant": "{{name}} ist montiert und gehört nicht zu dieser Gruppe.",
       "reserveSort": "Reserve nach Gesamtnutzung sortieren",
@@ -7184,6 +7187,12 @@
       "replaceWith": "Auf {{name}} wechseln",
       "mountPart": "{{name}} montieren",
       "sequence": "{{from}} → {{to}}",
+      "suggestion": {
+        "rotationPaused": "Die Rotation pausiert.",
+        "noMembers": "Nimm Teile in die Gruppe auf, um die Rotation zu starten.",
+        "noEligibleReserve": "Es steht keine freie und geeignete Reserve für einen Vorschlag bereit.",
+        "manualOnly": "Kein Vorschlag, weil bei jeder Reserve noch etwas offen ist. Was fehlt, steht unten bei der Kette."
+      },
       "since": "Montiert seit {{date}}",
       "lastStint": "Letzter Einsatz {{start}} bis {{end}}",
       "lastStintUnknownEnd": "Letzter Einsatz ab {{start}}",
@@ -7245,7 +7254,8 @@
       "speedField": "Gangzahl",
       "speedsFor": "Gangzahl von {{name}}",
       "speedStored": "Wird am Teil gespeichert.",
-      "speedStoredDrive": "Gefahren wird {{drive}}-fach. Wird am Teil gespeichert."
+      "speedStoredDrive": "Gefahren wird {{drive}}-fach. Wird am Teil gespeichert.",
+      "confirmSpeed": "Welche Gangzahl gefahren wird, ist nicht bekannt."
     },
     "care": {
       "title": "Wartungsplan",

@@ -7151,6 +7151,7 @@
       "positiveLimit": "Enter a limit greater than zero.",
       "missingPosition": "Choose a position.",
       "missingSpeeds": "Enter the number of speeds of {{name}}.",
+      "beforeCurrent": "{{name}} has only been mounted since {{date}}. Choose a later time.",
       "every": "Every {{limit}}",
       "noLimit": "No change interval set",
       "members": "Chains taking turns",
@@ -7169,6 +7170,8 @@
       "measure": "Record elongation",
       "measureFor": "Record elongation for {{name}}",
       "wearWarning": "Elongation limit reached",
+      "confirmWear": "This part has an open wear warning.",
+      "confirmFit": "Compatibility at this position is unresolved.",
       "enrollIncoming": "Add {{name}} to {{group}}",
       "unenrolledOccupant": "{{name}} is mounted outside this group.",
       "reserveSort": "Sort reserves by lifetime usage",
@@ -7184,6 +7187,12 @@
       "replaceWith": "Swap to {{name}}",
       "mountPart": "Mount {{name}}",
       "sequence": "{{from}} → {{to}}",
+      "suggestion": {
+        "rotationPaused": "Rotation is paused.",
+        "noMembers": "Add parts to the group to start rotation.",
+        "noEligibleReserve": "No free, suitable reserve is available for automatic suggestion.",
+        "manualOnly": "No suggestion, because something is still open on every reserve. What is missing is shown with each chain below."
+      },
       "since": "Mounted since {{date}}",
       "lastStint": "Last use {{start}} to {{end}}",
       "lastStintUnknownEnd": "Last use from {{start}}",
@@ -7245,7 +7254,8 @@
       "speedField": "Speeds",
       "speedsFor": "Number of speeds of {{name}}",
       "speedStored": "Will be saved with the part.",
-      "speedStoredDrive": "The drivetrain runs {{drive}}-speed. Will be saved with the part."
+      "speedStoredDrive": "The drivetrain runs {{drive}}-speed. Will be saved with the part.",
+      "confirmSpeed": "The drivetrain’s number of speeds is not known."
     },
     "care": {
       "title": "Maintenance plan",
