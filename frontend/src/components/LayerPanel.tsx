@@ -8,6 +8,7 @@ import type { LayerEntry } from '@/hooks/useLayerOrder'
 import { useSystemLayerVisibility } from '@/hooks/useSystemLayerVisibility'
 import OverlayLegend from '@/components/OverlayLegend'
 import OverlayStatusNote from '@/components/OverlayStatusNote'
+import { COVERAGE_GROUPS, coverageVisibilityKey, type CoverageGroup } from '@/lib/coverageLayers'
 import { layerNeedsHttpsAddress } from '@/lib/mapLayerAddress'
 import { MapLayerSections } from '@/components/MapLayerGroups'
 import { mapLayerId } from '@/lib/mapLayerSource'
@@ -330,83 +331,42 @@ function SummitsRow({
   )
 }
 
-const COVERAGE_ENTRY_MAP: Record<string, keyof CoverageOverlayState> = {
-  'coverage-nature': 'nature',
-  'coverage-noise': 'noise',
-  'coverage-traffic': 'trafficUrban',
-}
-
-const COVERAGE_META: Record<
-  keyof CoverageOverlayState,
-  {
-    labelKey: string
-    dot: string
-    layerLabelKeys: Record<string, string>
-  }
-> = {
-  nature: {
-    labelKey: 'map.layers.coverage.nature',
-    dot: 'bg-green-500',
-    layerLabelKeys: {
-      forest: 'map.layers.coverage.forest',
-      water: 'map.layers.coverage.water',
-      riverProximity: 'map.layers.coverage.riverProximity',
-      protected: 'map.layers.coverage.protected',
-      landuse: 'map.layers.coverage.landuse',
-    },
-  },
-  noise: {
-    labelKey: 'map.layers.coverage.noise',
-    dot: 'bg-purple-500',
-    layerLabelKeys: {},
-  },
-  trafficUrban: {
-    labelKey: 'map.layers.coverage.trafficUrban',
-    dot: 'bg-orange-500',
-    layerLabelKeys: {
-      traffic: 'map.layers.coverage.traffic',
-      urbanization: 'map.layers.coverage.urbanization',
-    },
-  },
-}
-
 function CoverageRow({
   drag,
-  compositeKey,
+  group,
   state,
   onUpdate,
   onToggleLayer,
 }: {
   drag: RowDragProps
-  compositeKey: keyof CoverageOverlayState
+  group: CoverageGroup
   state: CoverageCompositeState
   onUpdate: (key: keyof CoverageOverlayState, update: Partial<CoverageCompositeState>) => void
   onToggleLayer: (composite: keyof CoverageOverlayState, layer: string, enabled: boolean) => void
 }) {
-  const meta = COVERAGE_META[compositeKey]
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
-  const sublayerKeys = Object.keys(meta.layerLabelKeys)
-  const enabledSublayerCount = sublayerKeys.filter(k => state.layers[k] ?? true).length
+  const toggles = group.sublayers.flatMap(({ toggle }) => toggle ?? [])
+  const enabledSublayerCount = toggles.filter(({ key }) => state.layers[key] ?? true).length
   const sublabelId = useId()
 
   return (
     <div>
       <div className={rowClasses(drag)} {...rowDragHandlers(drag)}>
         <DragHandle dragging={drag.isDragging} />
-        <ColorDot className={meta.dot} />
+        <ColorDot className={group.dot} />
         <label className="flex items-center gap-2 text-xs cursor-pointer flex-1 min-w-0">
           <input
             type="checkbox"
             checked={state.enabled}
-            onChange={e => onUpdate(compositeKey, { enabled: e.target.checked })}
+            onChange={e => onUpdate(group.key, { enabled: e.target.checked })}
             className="w-3.5 h-3.5 rounded border-neutral-300 dark:border-neutral-600 accent-accent-DEFAULT cursor-pointer"
           />
           <span className="truncate text-neutral-700 dark:text-neutral-200">
-            {t(meta.labelKey)}
-            {sublayerKeys.length > 0 && (
+            {t(group.labelKey)}
+            {toggles.length > 0 && (
               <span className="ml-1.5 text-neutral-400 dark:text-neutral-500 tabular-nums">
-                ({enabledSublayerCount}/{sublayerKeys.length})
+                ({enabledSublayerCount}/{toggles.length})
               </span>
             )}
           </span>
@@ -418,13 +378,13 @@ function CoverageRow({
         <div className="mb-1">
           <OpacityRow
             value={state.opacity}
-            onChange={v => onUpdate(compositeKey, { opacity: v })}
+            onChange={v => onUpdate(group.key, { opacity: v })}
             labelId={sublabelId}
             disabled={!state.enabled}
           />
-          {sublayerKeys.length > 0 && (
+          {toggles.length > 0 && (
             <div className="ml-9 mr-2 border-l border-neutral-200 dark:border-neutral-700 pl-3 py-1 space-y-1">
-              {Object.entries(meta.layerLabelKeys).map(([key, labelKey]) => (
+              {toggles.map(({ key, labelKey }) => (
                 <label
                   key={key}
                   className="flex items-center gap-2 text-[11px] cursor-pointer text-neutral-600 dark:text-neutral-300"
@@ -432,7 +392,7 @@ function CoverageRow({
                   <input
                     type="checkbox"
                     checked={state.layers[key] ?? true}
-                    onChange={e => onToggleLayer(compositeKey, key, e.target.checked)}
+                    onChange={e => onToggleLayer(group.key, key, e.target.checked)}
                     className="w-3.5 h-3.5 rounded border-neutral-300 dark:border-neutral-600 accent-accent-DEFAULT cursor-pointer"
                     disabled={!state.enabled}
                   />
@@ -640,20 +600,6 @@ const SYSTEM_ABOVE_META: Record<SystemAboveKey, { fallbackKey: string; visKey: s
 
 type LayerDragApi = ReturnType<typeof useLayerDrag>
 
-const COVERAGE_KEYS = ['coverage-nature', 'coverage-noise', 'coverage-traffic'] as const
-
-const COVERAGE_SUBLAYERS_BY_ENTRY: Record<string, string[]> = {
-  'coverage-nature': [
-    'coverage_landuse',
-    'coverage_forest',
-    'coverage_water',
-    'coverage_river_proximity',
-    'coverage_protected',
-  ],
-  'coverage-noise': ['coverage_noise'],
-  'coverage-traffic': ['coverage_urbanization', 'coverage_traffic'],
-}
-
 // Shared row renderer used by both zones — the entry's zone is layout-only.
 // Any layer type (system vector, coverage raster, user raster) must render in
 // whatever zone it currently sits in, otherwise cross-zone drag silently drops it.
@@ -701,18 +647,15 @@ function renderLayerRow(
     )
   }
 
-  if ((COVERAGE_KEYS as readonly string[]).includes(entry.key)) {
-    const sublayers = COVERAGE_SUBLAYERS_BY_ENTRY[entry.key] ?? []
-    const anyAdminEnabled = sublayers.length === 0 || sublayers.some(k => visibility(k).enabled)
-    if (!anyAdminEnabled) return null
-    const compositeKey = COVERAGE_ENTRY_MAP[entry.key]
-    if (!compositeKey) return null
+  const coverageGroup = COVERAGE_GROUPS.find(group => group.entryKey === entry.key)
+  if (coverageGroup) {
+    if (!coverageGroup.sublayers.some(sublayer => visibility(coverageVisibilityKey(sublayer)).enabled)) return null
     return (
       <CoverageRow
         key={entry.key}
         drag={drag}
-        compositeKey={compositeKey}
-        state={rest.coverageState[compositeKey]}
+        group={coverageGroup}
+        state={rest.coverageState[coverageGroup.key]}
         onUpdate={rest.onCoverageUpdate}
         onToggleLayer={rest.onCoverageToggleLayer}
       />
@@ -866,9 +809,7 @@ export function LayerPanel(props: LayerPanelProps & { buttonRounded?: boolean })
 
   const anyActive =
     Object.values(props.overlayState).some(Boolean) ||
-    props.coverageState.nature.enabled ||
-    props.coverageState.noise.enabled ||
-    props.coverageState.trafficUrban.enabled ||
+    Object.values(props.coverageState).some(group => group.enabled) ||
     props.userOverlays.some(l => l.enabled) ||
     props.systemOverlays.some(l => props.systemOverlayEnabled[l.key])
 

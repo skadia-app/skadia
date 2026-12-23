@@ -1,6 +1,7 @@
 import { useRef, useEffect, useState, useCallback, useMemo } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useLocation } from 'react-router-dom'
+import { COVERAGE_GROUPS, coverageDrawingOrder, coverageLayerId } from '@/lib/coverageLayers'
 import { onCameraMoved } from '@/lib/mapCamera'
 import { mapLayerId } from '@/lib/mapLayerSource'
 import { isOwnMapLayer, userMapLayerId } from '@/lib/userMapLayer'
@@ -96,15 +97,9 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
 
   useEffect(() => {
     if (styleVersion === 0 || !coverageTilesAvailable) return
-    registerIds('coverage-nature', [
-      'coverage-landuse-layer',
-      'coverage-forest-layer',
-      'coverage-water-layer',
-      'coverage-river_proximity-layer',
-      'coverage-protected-layer',
-    ])
-    registerIds('coverage-noise', ['coverage-noise-layer'])
-    registerIds('coverage-traffic', ['coverage-urbanization-layer', 'coverage-traffic-layer'])
+    for (const group of COVERAGE_GROUPS) {
+      registerIds(group.entryKey, coverageDrawingOrder(group).map(coverageLayerId))
+    }
   }, [styleVersion, coverageTilesAvailable, registerIds])
   const [overlayState, setOverlayState] = useState<MapOverlayState>(() => {
     try {

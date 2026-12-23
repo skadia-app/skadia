@@ -1,6 +1,7 @@
 // frontend/src/hooks/useLayerOrder.ts
 import { useCallback, useState } from 'react'
 import type * as maplibregl from 'maplibre-gl'
+import { COVERAGE_GROUPS } from '@/lib/coverageLayers'
 import { layersOfOverlay } from '@/lib/mapOverlay'
 
 export interface LayerEntry {
@@ -23,9 +24,7 @@ const SYSTEM_DEFAULTS: LayerEntry[] = [
   { key: 'forests', zone: 'above', maplibreIds: ['forests-layer'] },
   { key: 'visitedPois', zone: 'above', maplibreIds: ['visited-pois-layer'] },
   { key: 'amenities', zone: 'above', maplibreIds: ['pois-layer'] },
-  { key: 'coverage-nature', zone: 'below', maplibreIds: [] },
-  { key: 'coverage-noise', zone: 'below', maplibreIds: [] },
-  { key: 'coverage-traffic', zone: 'below', maplibreIds: [] },
+  ...COVERAGE_GROUPS.map(({ entryKey }): LayerEntry => ({ key: entryKey, zone: 'below', maplibreIds: [] })),
 ]
 
 // Fix 2: validate saved items and merge missing SYSTEM_DEFAULTS keys;
