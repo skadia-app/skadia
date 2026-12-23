@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import type * as maplibregl from '@/lib/maplibre'
@@ -14,7 +14,7 @@ import { customMarkerColor } from '@/lib/cssColor'
 import type { MapRef } from './mapRef'
 
 function markerFeatures(
-  allMarkers: (CustomMapMarker & { mapColor: string })[],
+  allMarkers: (CustomMapMarker & { mapColor?: string })[],
   drag?: { id: string; lng: number; lat: number },
 ): GeoJSON.FeatureCollection {
   return {
@@ -44,7 +44,7 @@ export function useCustomMapMarkers(mapRef: MapRef, styleVersion: number, showCu
   })
 
   // Load all markers for visible maps
-  const { data: allMarkers = [] } = useQuery({
+  const { data: visibleMarkers = [] } = useQuery({
     queryKey: [
       'all-custom-map-markers',
       customMaps
@@ -53,22 +53,16 @@ export function useCustomMapMarkers(mapRef: MapRef, styleVersion: number, showCu
         .join(','),
     ],
     queryFn: async () => {
-      const results = await Promise.all(
-        customMaps
-          .filter(m => m.is_visible)
-          .map(m =>
-            listCustomMapMarkers(m.id).then(markers =>
-              markers.map(mk => ({
-                ...mk,
-                mapColor: m.color,
-              })),
-            ),
-          ),
-      )
+      const results = await Promise.all(customMaps.filter(m => m.is_visible).map(m => listCustomMapMarkers(m.id)))
       return results.flat()
     },
     enabled: customMaps.length > 0,
   })
+  // The map color is joined here: cached with the markers it would stay old after a change.
+  const allMarkers = useMemo(() => {
+    const mapColors = new Map(customMaps.map(m => [m.id, m.color]))
+    return visibleMarkers.map(mk => ({ ...mk, mapColor: mapColors.get(mk.map_id) }))
+  }, [visibleMarkers, customMaps])
   // Create marker mutation
   const createMarkerMutation = useMutation({
     mutationFn: ({ mapID, lat, lng, name }: { mapID: string; lat: number; lng: number; name: string }) =>
