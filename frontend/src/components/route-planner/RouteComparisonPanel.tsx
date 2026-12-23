@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { RouteSuggestion } from '@/api/routes'
 import type { VariantDescriptor } from '@/api/routes'
+import { suggestedLengthM } from '@/hooks/routePlanner/suggestion'
 import { useToast } from '@/lib/toast'
 import { INTERACTIVE_DESCRIPTOR_KEYS } from '@/lib/descriptorFilter'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -107,9 +108,10 @@ export default function RouteComparisonPanel({
       <div className="space-y-1">
         {suggestions.map((s, i) => {
           const isHovered = hoveredIndex === i
+          const distance = formatDistanceCompact(suggestedLengthM(s))
           const ariaLabel = t('routePlanner.comparison.routeAria', {
             number: i + 1,
-            distance: formatDistanceCompact(s.distance_m),
+            distance,
             ascent: formatElevation(s.ascent_m),
           })
           return (
@@ -148,7 +150,7 @@ export default function RouteComparisonPanel({
 
                 {/* Distance */}
                 <span className="text-xs font-semibold text-neutral-900 dark:text-neutral-100 w-16 text-right tabular-nums">
-                  {formatDistanceCompact(s.distance_m)}
+                  {distance}
                 </span>
 
                 {/* Ascent */}

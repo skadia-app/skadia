@@ -15,12 +15,15 @@ type RouteCandidate struct {
 	Leg2   *routing.RouteResult
 	Merged *routing.RouteResult
 
+	// DistanceM includes the approach, as the length shown in the planner does.
+	// The distance_m of a suggestion is WaysDistanceM.
 	DistanceM float64
 	AscentM   float64
 	DescentM  float64
 	AvgFlat   float32
-	// WholeWaysAscentM is the climb that the selection compares, as the
-	// reachability search does.
+	// WaysDistanceM and WholeWaysAscentM are the length and the climb that the
+	// selection compares.
+	WaysDistanceM    float64
 	WholeWaysAscentM float64
 
 	// Distance-weighted averages across merged route.

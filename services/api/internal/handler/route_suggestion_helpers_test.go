@@ -256,7 +256,8 @@ func TestDeriveCandidateMetrics_CalmScoreClampAndInvert(t *testing.T) {
 // the scalar fields are copied 1:1 regardless of coverage state.
 func TestDeriveCandidateMetrics_PreservesDistanceAscentAvgFlatNodeID(t *testing.T) {
 	built := []RouteCandidate{{
-		DistanceM:        15000,
+		DistanceM:        16000,
+		WaysDistanceM:    15000,
 		AscentM:          550,
 		WholeWaysAscentM: 500,
 		AvgFlat:          0.8,
