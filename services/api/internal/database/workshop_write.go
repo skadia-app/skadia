@@ -2,6 +2,8 @@ package database
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -35,6 +37,17 @@ type WorkshopIssue struct {
 	Scope      string         `json:"scope,omitempty"`
 	Parameters map[string]any `json:"parameters,omitempty"`
 	Choices    []string       `json:"choices,omitempty"`
+}
+
+func workshopDigest(parts ...any) (string, error) {
+	h := sha256.New()
+	enc := json.NewEncoder(h)
+	for _, p := range parts {
+		if err := enc.Encode(p); err != nil {
+			return "", err
+		}
+	}
+	return fmt.Sprintf("%x", h.Sum(nil)), nil
 }
 
 func (db *DB) workshopTx(ctx context.Context, userID string, opts pgx.TxOptions) (pgx.Tx, error) {
