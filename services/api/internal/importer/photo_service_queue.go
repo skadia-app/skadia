@@ -5,13 +5,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 )
 
-// ResolveQueuedPhoto assigns a queued image_no_match item to a specific activity.
+// ResolveQueuedPhoto assigns a queued photo to a specific activity.
 // It loads the file from ShadowFS, runs ProcessPhoto, marks the queue item as
 // resolved, and cleans up the temporary files.
 func (s *Service) ResolveQueuedPhoto(ctx context.Context, userID, queueEntryID, targetActivityID string) (*PhotoResult, error) {
@@ -32,8 +33,8 @@ func (s *Service) ResolveQueuedPhotoWithOptions(callerCtx context.Context, userI
 	if err != nil || item == nil {
 		return nil, fmt.Errorf("queue item not found: %w", err)
 	}
-	if item.QueueType != "image_no_match" {
-		return nil, fmt.Errorf("queue item is not an image_no_match entry (got %q)", item.QueueType)
+	if !slices.Contains(database.PhotoQueueTypes, item.QueueType) {
+		return nil, fmt.Errorf("queue item is not a photo (got %q)", item.QueueType)
 	}
 	if item.Status != "pending" {
 		return nil, database.ErrPhotoImportQueueNotPending
@@ -82,7 +83,7 @@ func (s *Service) ResolveQueuedPhotoWithOptions(callerCtx context.Context, userI
 		},
 		func(ctx context.Context, result *PhotoResult) error {
 			// 4. Cleanup: mark resolved + delete temp files
-			if resolveErr := s.DB.ResolvePendingPhotoImportQueueItem(ctx, queueEntryID, userID, targetActivityID); resolveErr != nil {
+			if resolveErr := s.DB.ResolvePendingPhotoImportQueueItem(ctx, queueEntryID, userID, targetActivityID, result.Status == "duplicate_phash"); resolveErr != nil {
 				if cleanupErr := s.compensateFailedQueuedPhotoResolve(processingCtx, userID, result, mutationSnapshot); cleanupErr != nil {
 					return fmt.Errorf("resolve import queue item: %w; cleanup assigned photo: %v", resolveErr, cleanupErr)
 				}

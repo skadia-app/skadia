@@ -313,6 +313,14 @@
       "confirmMessage": "Per questi elementi, entrambe le fonti corrispondono allo sport salvato. Vengono chiusi e ogni attività mantiene il suo sport.",
       "done_one": "{{count}} conflitto di sport risolto",
       "done_other": "{{count}} conflitti di sport risolti"
+    },
+    "ignoredPhotos": {
+      "hint_one": "L'importazione non fa più domande su {{count}} foto.",
+      "hint_other": "L'importazione non fa più domande su {{count}} foto.",
+      "action": "Chiedi di nuovo",
+      "confirmTitle": "Chiedere di nuovo cosa fare con queste foto?",
+      "confirmMessage": "Se la prossima importazione non trova un'attività per una di queste foto, la rimetterà in coda, anche se l'hai scartata.",
+      "done": "La prossima importazione chiederà di nuovo cosa fare con queste foto."
     }
   },
   "mapLayers": {

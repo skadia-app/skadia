@@ -39,6 +39,28 @@ func (s *Service) ProcessPhotoWithOptions(ctx context.Context, userID, activityI
 // processPhotoWithOptionsLocked requires the user's photo dedup lock. Queue
 // resolution keeps that lock until its mutation is either accepted or undone.
 func (s *Service) processPhotoWithOptionsLocked(ctx context.Context, userID, activityID string, photoBytes []byte, meta PhotoMetadata, opts PhotoProcessOptions) (*PhotoResult, error) {
+	hashArr := sha256.Sum256(photoBytes)
+	fileHash := hex.EncodeToString(hashArr[:])
+	result, err := s.processHashedPhoto(ctx, userID, activityID, photoBytes, fileHash, meta, opts)
+	if err != nil {
+		return nil, err
+	}
+	switch result.Status {
+	case "created", "replaced", "duplicate_exact":
+		// The photo is on an activity now, so an earlier discard no longer counts.
+		// A discard during a queue assignment undoes the assignment and stays.
+		opts.afterPhotoResolution(func() {
+			if err := runQueuedPhotoCleanup(ctx, func(ctx context.Context) error {
+				return s.DB.UnignoreImportPhoto(ctx, userID, fileHash)
+			}); err != nil {
+				slog.Warn("importer: clear discarded photo failed", "reason", importdiag.LogReason(err))
+			}
+		})
+	}
+	return result, nil
+}
+
+func (s *Service) processHashedPhoto(ctx context.Context, userID, activityID string, photoBytes []byte, fileHash string, meta PhotoMetadata, opts PhotoProcessOptions) (*PhotoResult, error) {
 	// Load enrichment settings once — used for pHash threshold, preview size, and clip frames.
 	enrichSettings, err := s.DB.GetEnrichmentSettings(ctx, userID)
 	if err != nil {
@@ -46,9 +68,6 @@ func (s *Service) processPhotoWithOptionsLocked(ctx context.Context, userID, act
 	}
 
 	// 1. SHA256 exact dedup
-	hashArr := sha256.Sum256(photoBytes)
-	fileHash := hex.EncodeToString(hashArr[:])
-
 	locSrc := sanitizePhotoLocationSource(meta.LocationSource)
 	if existing, err := s.DB.GetActivityPhotoByHash(ctx, userID, fileHash); err == nil && existing != nil {
 		return s.finalizeExactActivityPhotoDuplicate(ctx, existing, userID, activityID, meta, locSrc, opts)
@@ -227,7 +246,8 @@ func (s *Service) storeActivityPhotoDerivatives(ctx context.Context, userID, pho
 // immediately processed via ProcessPhoto (status: "matched").
 // Otherwise the photo is stored in ShadowFS and a corresponding import_queue
 // record (queue_type="image_no_match") is created (status: "queued"), unless
-// the user already has the photo or is still to assign it (status: "duplicate").
+// the user already has the photo, is still to assign it or discarded it
+// (status: "duplicate").
 func (s *Service) ProcessOrphanPhoto(ctx context.Context, userID string, photoBytes []byte, meta PhotoMetadata) (*OrphanResult, error) {
 	// 1. Time-based activity lookup
 	if meta.TakenAt != nil {
@@ -253,7 +273,7 @@ func (s *Service) ProcessOrphanPhoto(ctx context.Context, userID string, photoBy
 	defer finish()
 	hashArr := sha256.Sum256(photoBytes)
 	fileHash := hex.EncodeToString(hashArr[:])
-	known, err := s.DB.PhotoStoredOrQueued(ctx, userID, int64(len(photoBytes)), fileHash)
+	known, err := s.DB.PhotoNeedsNoQuestion(ctx, userID, int64(len(photoBytes)), fileHash)
 	if err != nil {
 		return nil, fmt.Errorf("look up orphan photo: %w", err)
 	}

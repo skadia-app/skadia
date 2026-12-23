@@ -9,9 +9,11 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
@@ -68,6 +70,38 @@ func TestUploadMediaAutoAssignUsesActivityPhotoDedupPipeline(t *testing.T) {
 	}
 	if got := handlerActivityPhotoRowCount(t, pool, userID); got != 1 {
 		t.Fatalf("activity_photos rows after auto-assign duplicate = %d, want 1", got)
+	}
+}
+
+func TestUploadedPhotoWithoutCaptureTimeCanBeAssigned(t *testing.T) {
+	pool := fusionTestPool(t)
+	db := &database.DB{Pool: pool}
+	userID := insertTestUser(t, pool)
+	activityID := insertMinimalActivity(t, db, userID)
+	fs := newActivityPhotoStorageTestFS(t, pool)
+	h := &Handler{DB: db, ShadowFS: fs, ImportService: importer.NewService(db, fs, nil)}
+
+	upload := httptest.NewRequest(http.MethodPost, "/api/v1/upload/media", nil)
+	queued := h.processMediaImage(upload, userID, "no-time.jpg", "image/jpeg", jpegPatternTestImage(t, 48, 48, 95))
+	if queued.QueueID == nil || *queued.QueueType != "image_no_exif" {
+		t.Fatalf("upload = %+v, want a queued photo without capture time", queued)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/import-queue/"+*queued.QueueID+"/assign", strings.NewReader(`{"activity_id":"`+activityID+`"}`))
+	routeCtx := chi.NewRouteContext()
+	routeCtx.URLParams.Add("id", *queued.QueueID)
+	ctx := context.WithValue(withUserAndAdmin(req.Context(), userID, false), chi.RouteCtxKey, routeCtx)
+	rec := httptest.NewRecorder()
+	h.AssignImportQueueItem(rec, req.WithContext(ctx))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("assign = %d %s, want 201", rec.Code, rec.Body)
+	}
+	photos, err := db.ListActivityPhotos(t.Context(), activityID, userID)
+	if err != nil || len(photos) != 1 {
+		t.Fatalf("photos of the activity = %d, error %v, want 1", len(photos), err)
+	}
+	if item, err := db.GetImportQueueItem(t.Context(), *queued.QueueID, userID); err != nil || item.Status != "resolved" {
+		t.Fatalf("queue item = %+v, error %v, want resolved", item, err)
 	}
 }
 

@@ -199,6 +199,7 @@ var GDPRRegistry = map[string]TableCategory{
 	"gear_rule_action_state": System,
 	// hotfolder_imports removed — table never existed in DB (stale aspirational entry, Mig cleanup)
 	"import_queue":                         System, // transiente Import-Queue
+	"import_ignored_photos":                System, // fingerprints of photos the import queue leaves out
 	"komoot_credentials":                   System,
 	"notifications":                        System,
 	"refresh_tokens":                       System,

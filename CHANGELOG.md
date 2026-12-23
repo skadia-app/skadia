@@ -46,6 +46,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - You can look at a PDF in the import queue before you choose its type and the gear it belongs to.
 - The import queue can be filtered by type, with the number of entries of each, and sorted by the date of the import or of the activity.
 - Sport type conflicts in which both sources fit the stored sport are marked in the import queue, and one button closes all of them after a confirmation; the activities keep their sport. In the API these entries have `settled: true` in `GET /api/v1/import-queue`, and `POST /api/v1/import-queue/resolve-settled` closes them and returns their number in `resolved`.
+- Imports no longer ask again about a photo you discarded in the import queue. If you upload it to an activity, or an import finds its activity, it is added as usual. Photos you assigned are not asked about again either if Skadia already keeps a nearly identical one. In the API, `GET` and `DELETE /api/v1/import-queue/ignored-photos` count and clear these photos.
+- The import queue shows how many photos imports no longer ask about. “Ask again” lets the next import ask about them, after a confirmation.
 
 ### Changed
 
@@ -293,6 +295,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - If the PDF viewer cannot be loaded, the preview of a document says so and that you can still download the document.
 - The preview of a document can be used with the keyboard: the focus moves into it, stays there and returns when it closes.
 - A sport type conflict in the import queue whose activity no longer exists can be discarded.
+- Photos you uploaded without a capture time or without exactly one matching activity can be assigned in the import queue. Before, this ended with an error.
 - After you answer a sport type conflict, the activity, the activity lists and the import queue show the result at once.
 
 ### Security

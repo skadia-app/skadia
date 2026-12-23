@@ -155,6 +155,7 @@ const UNAFFECTED: Record<string, string[]> = {
     'lift-recompute-poll',
     'import-queue',
     'import-queue-count',
+    'import-queue-ignored-photos',
     'imports',
     'data-export-latest',
   ],

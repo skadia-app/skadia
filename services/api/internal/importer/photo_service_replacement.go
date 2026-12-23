@@ -19,6 +19,7 @@ type replaceActivityPhotoOriginalRequest struct {
 	meta         PhotoMetadata
 	contentType  string
 	fileHash     string
+	replacedHash string
 	pHash        int64
 	width        int
 	height       int
@@ -66,12 +67,12 @@ func (s *Service) replaceActivityPhotoOriginal(ctx context.Context, req replaceA
 	var currentFileID string
 	var currentWidth, currentHeight *int
 	if err := tx.QueryRow(ctx,
-		`SELECT COALESCE(file_id::text, ''), width, height
+		`SELECT COALESCE(file_id::text, ''), COALESCE(file_hash, ''), width, height
 		 FROM activity_photos
 		 WHERE id = $1 AND user_id = $2
 		 FOR UPDATE`,
 		req.photoID, req.userID,
-	).Scan(&currentFileID, &currentWidth, &currentHeight); err != nil {
+	).Scan(&currentFileID, &req.replacedHash, &currentWidth, &currentHeight); err != nil {
 		return nil, fmt.Errorf("replace photo reload: %w", err)
 	}
 
@@ -173,6 +174,12 @@ func (s *Service) replaceActivityPhotoOriginal(ctx context.Context, req replaceA
 
 func (s *Service) finishReplacedPhotoStorage(ctx context.Context, req replaceActivityPhotoOriginalRequest, oldFileID, newFileID string) error {
 	return runQueuedPhotoCleanup(ctx, func(ctx context.Context) error {
+		// The smaller file is no longer stored, but the user need not place it again.
+		if req.replacedHash != "" {
+			if err := s.DB.IgnoreImportPhoto(ctx, req.userID, req.replacedHash); err != nil {
+				slog.Warn("importer: ignore replaced photo failed", "photo_id", req.photoID, "reason", importdiag.LogReason(err))
+			}
+		}
 		if oldFileID != "" && oldFileID != newFileID && s.ShadowFS != nil {
 			if err := s.finalizeReplacedPhotoOriginal(ctx, req.userID, oldFileID, newFileID); err != nil {
 				slog.Warn("importer: archive replaced photo original failed", "photo_id", req.photoID, "old_file_id", oldFileID, "new_file_id", newFileID, "reason", importdiag.LogReason(err))

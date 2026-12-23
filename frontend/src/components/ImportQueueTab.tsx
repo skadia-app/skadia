@@ -12,6 +12,8 @@ import {
   resolvePdfQueueItem,
   downloadQueueFile,
   resolveSettledSportConflicts,
+  fetchIgnoredPhotoCount,
+  clearIgnoredPhotos,
   type ImportQueueItem,
 } from '@/api/importQueue'
 import type { ActivityPreview } from '@/api/activitySummary'
@@ -797,6 +799,58 @@ function QueueItemCard({ item, onRefresh }: ItemProps) {
   )
 }
 
+/** Photos imports no longer ask about, and the way to be asked again. */
+function IgnoredPhotos({ className = '' }: { className?: string }) {
+  const { t } = useTranslation()
+  const { addToast } = useToast()
+  const queryClient = useQueryClient()
+  const [confirming, setConfirming] = useState(false)
+  const { data: count = 0 } = useQuery({
+    queryKey: ['import-queue-ignored-photos'],
+    queryFn: fetchIgnoredPhotoCount,
+    staleTime: 30_000,
+  })
+  const clearMutation = useMutation({
+    mutationFn: clearIgnoredPhotos,
+    onSuccess: () => {
+      addToast({ type: 'success', title: t('importQueue.ignoredPhotos.done') })
+      return queryClient.invalidateQueries({ queryKey: ['import-queue-ignored-photos'] })
+    },
+    onSettled: () => setConfirming(false),
+  })
+  if (count === 0) return null
+
+  return (
+    <div
+      className={`flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-neutral-600 dark:text-neutral-400 ${className}`}
+    >
+      <span>{t('importQueue.ignoredPhotos.hint', { count })}</span>
+      <button
+        type="button"
+        onClick={() => {
+          clearMutation.reset()
+          setConfirming(true)
+        }}
+        className="cursor-pointer rounded-lg border border-neutral-300 px-3 py-1.5 text-xs text-neutral-700 transition-colors hover:bg-neutral-100 dark:border-neutral-600 dark:text-neutral-300 dark:hover:bg-neutral-800"
+      >
+        {t('importQueue.ignoredPhotos.action')}
+      </button>
+      <QueueActionError error={clearMutation.error} />
+      {confirming && (
+        <ConfirmModal
+          title={t('importQueue.ignoredPhotos.confirmTitle')}
+          message={t('importQueue.ignoredPhotos.confirmMessage')}
+          confirmLabel={t('importQueue.ignoredPhotos.action')}
+          confirmClass="bg-accent-DEFAULT hover:bg-accent-600"
+          isPending={clearMutation.isPending}
+          onConfirm={() => clearMutation.mutate()}
+          onClose={() => setConfirming(false)}
+        />
+      )}
+    </div>
+  )
+}
+
 // ---------------------------------------------------------------------------
 // Main export
 // ---------------------------------------------------------------------------
@@ -823,6 +877,7 @@ export default function ImportQueueTab() {
   const onRefresh = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: ['import-queue'] })
     queryClient.invalidateQueries({ queryKey: ['import-queue-count'] })
+    queryClient.invalidateQueries({ queryKey: ['import-queue-ignored-photos'] })
   }, [queryClient])
 
   const settledMutation = useMutation({
@@ -867,6 +922,7 @@ export default function ImportQueueTab() {
         </svg>
         <p className="text-sm font-medium">{t('importQueue.emptyTitle')}</p>
         <p className="text-xs">{t('importQueue.emptyDescription')}</p>
+        <IgnoredPhotos className="justify-center pt-4" />
       </div>
     )
   }
@@ -929,6 +985,8 @@ export default function ImportQueueTab() {
       {shown.map(item => (
         <QueueItemCard key={item.id} item={item} onRefresh={onRefresh} />
       ))}
+
+      <IgnoredPhotos />
 
       {confirmSettled && (
         <ConfirmModal

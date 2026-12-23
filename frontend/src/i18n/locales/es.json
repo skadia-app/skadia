@@ -313,6 +313,14 @@
       "confirmMessage": "En estos elementos, ambas fuentes encajan con el deporte guardado. Se cierran y cada actividad mantiene su deporte.",
       "done_one": "{{count}} conflicto de deporte resuelto",
       "done_other": "{{count}} conflictos de deporte resueltos"
+    },
+    "ignoredPhotos": {
+      "hint_one": "La importación ya no pregunta por {{count}} foto.",
+      "hint_other": "La importación ya no pregunta por {{count}} fotos.",
+      "action": "Volver a preguntar",
+      "confirmTitle": "¿Volver a preguntar por estas fotos?",
+      "confirmMessage": "Si la próxima importación no encuentra una actividad para una de estas fotos, la pondrá de nuevo en la cola, aunque la hayas descartado.",
+      "done": "La próxima importación volverá a preguntar por estas fotos."
     }
   },
   "mapLayers": {

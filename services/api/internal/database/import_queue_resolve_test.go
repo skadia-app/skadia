@@ -312,6 +312,8 @@ func TestResolvePendingPhotoImportQueueItem(t *testing.T) {
 		wantResolved                           bool
 	}{
 		{"pending_photo", "image_no_match", "pending", "resolved", "completed", true},
+		{"pending_upload_without_time", "image_no_exif", "pending", "resolved", "completed", true},
+		{"pending_upload_without_activity", "image_ambiguous", "pending", "resolved", "completed", true},
 		{"dismissed_photo", "image_no_match", "dismissed", "dismissed", "queued", false},
 		{"resolved_photo", "image_no_match", "resolved", "resolved", "queued", false},
 		{"pending_other_kind", "pdf_untyped", "pending", "pending", "queued", false},
@@ -330,7 +332,7 @@ func TestResolvePendingPhotoImportQueueItem(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = db.ResolvePendingPhotoImportQueueItem(ctx, queueID, userID, activityID)
+			err = db.ResolvePendingPhotoImportQueueItem(ctx, queueID, userID, activityID, false)
 			if tc.wantResolved && err != nil || !tc.wantResolved && !errors.Is(err, ErrPhotoImportQueueNotPending) {
 				t.Fatalf("photo queue transition resolved=%t: %v", tc.wantResolved, err)
 			}
