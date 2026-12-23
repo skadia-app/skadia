@@ -6643,6 +6643,9 @@
       },
       "mounting": {
         "add": "Add past mounting"
+      },
+      "rotation": {
+        "dismissed": "Dismiss case: {{point}}"
       }
     },
     "catalog": {
@@ -6752,7 +6755,9 @@
         "restFailed": "Could not check whether the receipt is fully booked."
       },
       "decisions": {
-        "loading": "Loading linked bookings…"
+        "loading": "Loading linked bookings…",
+        "keep": "Keep booking",
+        "reverse": "Reverse booking"
       },
       "impact": {
         "title": "Effects on costs"
@@ -6768,7 +6773,9 @@
       }
     },
     "rotation": {
-      "noLimit": "No change interval set"
+      "every": "Every {{limit}}",
+      "noLimit": "No change interval set",
+      "members": "Chains taking turns"
     },
     "care": {
       "stateHeading": "{{state}} · {{count}}",
@@ -6866,6 +6873,13 @@
       "origin": {
         "default": "From the defaults",
         "earlier": "From earlier entries"
+      },
+      "recorded": {
+        "task": "Maintenance planned",
+        "series": "Measurement series set up",
+        "point": "Reading recorded",
+        "event": "Maintenance logged",
+        "removed": "Earlier entry removed"
       },
       "rule": {
         "single": "After {{limits}}",
@@ -7392,7 +7406,31 @@
         "partialReplacement": "Partial replacement",
         "repair": "Repair"
       },
+      "event": {
+        "order": "Entry {{order}} at this time",
+        "others_one": "and {{count}} more part",
+        "others_other": "and {{count}} more parts",
+        "corrected": "Corrected",
+        "affected": "Affected equipment and parts",
+        "mountedAt": "Mounted on",
+        "detached": "Removed",
+        "volume": "{{value}} {{unit}}",
+        "pieces_one": "{{count}} piece",
+        "pieces_other": "{{count}} pieces",
+        "unknownSize": "Set size unknown",
+        "readingSeries": "{{name}} · {{unit}}",
+        "readingValue": "Reading · {{value}}",
+        "stockCost": "Booked to stock",
+        "mergedCosts": "Duplicate bookings were merged",
+        "rotation": {
+          "create": "Group created",
+          "set": "Group changed",
+          "dissolve": "Group dissolved"
+        }
+      },
       "activity": {
+        "before": "Before the activity",
+        "after": "After the activity",
         "untitled": "Activity"
       },
       "correction": {

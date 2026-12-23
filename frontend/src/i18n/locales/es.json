@@ -6643,6 +6643,9 @@
       },
       "mounting": {
         "add": "Añadir montaje pasado"
+      },
+      "rotation": {
+        "dismissed": "Descartar el caso: {{point}}"
       }
     },
     "catalog": {
@@ -6752,7 +6755,9 @@
         "restFailed": "No se pudo comprobar si el justificante está registrado por completo."
       },
       "decisions": {
-        "loading": "Cargando los apuntes vinculados…"
+        "loading": "Cargando los apuntes vinculados…",
+        "keep": "Conservar apunte",
+        "reverse": "Anular apunte"
       },
       "impact": {
         "title": "Efectos sobre los costes"
@@ -6768,7 +6773,9 @@
       }
     },
     "rotation": {
-      "noLimit": "Sin intervalo de cambio"
+      "every": "Cada {{limit}}",
+      "noLimit": "Sin intervalo de cambio",
+      "members": "Cadenas en rotación"
     },
     "care": {
       "stateHeading": "{{state}} · {{count}}",
@@ -6866,6 +6873,13 @@
       "origin": {
         "default": "De los valores predeterminados",
         "earlier": "De entradas anteriores"
+      },
+      "recorded": {
+        "task": "Mantenimiento planificado",
+        "series": "Serie de mediciones creada",
+        "point": "Medición registrada",
+        "event": "Mantenimiento registrado",
+        "removed": "Entrada anterior eliminada"
       },
       "rule": {
         "single": "Después de {{limits}}",
@@ -7392,7 +7406,31 @@
         "partialReplacement": "Sustitución parcial",
         "repair": "Reparación"
       },
+      "event": {
+        "order": "Entrada {{order}} a esta hora",
+        "others_one": "y {{count}} pieza más",
+        "others_other": "y {{count}} piezas más",
+        "corrected": "Corregido",
+        "affected": "Equipamiento y piezas afectados",
+        "mountedAt": "Montado en",
+        "detached": "Desmontado",
+        "volume": "{{value}} {{unit}}",
+        "pieces_one": "{{count}} pieza",
+        "pieces_other": "{{count}} piezas",
+        "unknownSize": "Tamaño del conjunto desconocido",
+        "readingSeries": "{{name}} · {{unit}}",
+        "readingValue": "Medición · {{value}}",
+        "stockCost": "Registrado en almacén",
+        "mergedCosts": "Se han fusionado los apuntes duplicados",
+        "rotation": {
+          "create": "Grupo creado",
+          "set": "Grupo modificado",
+          "dissolve": "Grupo disuelto"
+        }
+      },
       "activity": {
+        "before": "Antes de la actividad",
+        "after": "Después de la actividad",
         "untitled": "Actividad"
       },
       "correction": {

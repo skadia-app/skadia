@@ -6643,6 +6643,9 @@
       },
       "mounting": {
         "add": "Ajouter un montage passé"
+      },
+      "rotation": {
+        "dismissed": "Ignorer ce cas : {{point}}"
       }
     },
     "catalog": {
@@ -6752,7 +6755,9 @@
         "restFailed": "Impossible de vérifier si le justificatif est entièrement comptabilisé."
       },
       "decisions": {
-        "loading": "Chargement des écritures liées…"
+        "loading": "Chargement des écritures liées…",
+        "keep": "Conserver l’écriture",
+        "reverse": "Contrepasser l’écriture"
       },
       "impact": {
         "title": "Effets sur les coûts"
@@ -6768,7 +6773,9 @@
       }
     },
     "rotation": {
-      "noLimit": "Aucun intervalle de remplacement défini"
+      "every": "Tous les {{limit}}",
+      "noLimit": "Aucun intervalle de remplacement défini",
+      "members": "Chaînes en alternance"
     },
     "care": {
       "stateHeading": "{{state}} · {{count}}",
@@ -6866,6 +6873,13 @@
       "origin": {
         "default": "Issue des réglages par défaut",
         "earlier": "Issue d’anciennes entrées"
+      },
+      "recorded": {
+        "task": "Entretien planifié",
+        "series": "Série de mesures créée",
+        "point": "Mesure consignée",
+        "event": "Entretien consigné",
+        "removed": "Ancienne entrée supprimée"
       },
       "rule": {
         "single": "Après {{limits}}",
@@ -7392,7 +7406,31 @@
         "partialReplacement": "Remplacement partiel",
         "repair": "Réparation"
       },
+      "event": {
+        "order": "Entrée {{order}} à cette heure",
+        "others_one": "et {{count}} autre pièce",
+        "others_other": "et {{count}} autres pièces",
+        "corrected": "Corrigé",
+        "affected": "Équipements et pièces concernés",
+        "mountedAt": "Monté sur",
+        "detached": "Démonté",
+        "volume": "{{value}} {{unit}}",
+        "pieces_one": "{{count}} pièce",
+        "pieces_other": "{{count}} pièces",
+        "unknownSize": "Taille du jeu inconnue",
+        "readingSeries": "{{name}} · {{unit}}",
+        "readingValue": "Mesure · {{value}}",
+        "stockCost": "Comptabilisé en stock",
+        "mergedCosts": "Les écritures en double ont été fusionnées",
+        "rotation": {
+          "create": "Groupe créé",
+          "set": "Groupe modifié",
+          "dissolve": "Groupe dissous"
+        }
+      },
       "activity": {
+        "before": "Avant l’activité",
+        "after": "Après l’activité",
         "untitled": "Activité"
       },
       "correction": {

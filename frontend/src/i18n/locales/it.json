@@ -6643,6 +6643,9 @@
       },
       "mounting": {
         "add": "Aggiungi montaggio passato"
+      },
+      "rotation": {
+        "dismissed": "Ignora il caso: {{point}}"
       }
     },
     "catalog": {
@@ -6752,7 +6755,9 @@
         "restFailed": "Impossibile verificare se il giustificativo è registrato per intero."
       },
       "decisions": {
-        "loading": "Caricamento delle registrazioni collegate…"
+        "loading": "Caricamento delle registrazioni collegate…",
+        "keep": "Mantieni la registrazione",
+        "reverse": "Storna la registrazione"
       },
       "impact": {
         "title": "Effetti sui costi"
@@ -6768,7 +6773,9 @@
       }
     },
     "rotation": {
-      "noLimit": "Nessun intervallo di sostituzione impostato"
+      "every": "Ogni {{limit}}",
+      "noLimit": "Nessun intervallo di sostituzione impostato",
+      "members": "Catene a rotazione"
     },
     "care": {
       "stateHeading": "{{state}} · {{count}}",
@@ -6866,6 +6873,13 @@
       "origin": {
         "default": "Dalle impostazioni predefinite",
         "earlier": "Da voci precedenti"
+      },
+      "recorded": {
+        "task": "Manutenzione pianificata",
+        "series": "Serie di misurazioni creata",
+        "point": "Misurazione registrata",
+        "event": "Manutenzione registrata",
+        "removed": "Voce precedente rimossa"
       },
       "rule": {
         "single": "Dopo {{limits}}",
@@ -7392,7 +7406,31 @@
         "partialReplacement": "Sostituzione parziale",
         "repair": "Riparazione"
       },
+      "event": {
+        "order": "Voce {{order}} a quest’ora",
+        "others_one": "e {{count}} altro componente",
+        "others_other": "e altri {{count}} componenti",
+        "corrected": "Corretto",
+        "affected": "Attrezzatura e componenti interessati",
+        "mountedAt": "Montato su",
+        "detached": "Smontato",
+        "volume": "{{value}} {{unit}}",
+        "pieces_one": "{{count}} pezzo",
+        "pieces_other": "{{count}} pezzi",
+        "unknownSize": "Dimensione del set sconosciuta",
+        "readingSeries": "{{name}} · {{unit}}",
+        "readingValue": "Misurazione · {{value}}",
+        "stockCost": "Registrato a magazzino",
+        "mergedCosts": "Le registrazioni duplicate sono state unite",
+        "rotation": {
+          "create": "Gruppo creato",
+          "set": "Gruppo modificato",
+          "dissolve": "Gruppo sciolto"
+        }
+      },
       "activity": {
+        "before": "Prima dell’attività",
+        "after": "Dopo l’attività",
         "untitled": "Attività"
       },
       "correction": {

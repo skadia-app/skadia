@@ -6643,6 +6643,9 @@
       },
       "mounting": {
         "add": "Montage nachtragen"
+      },
+      "rotation": {
+        "dismissed": "Prüffall verwerfen: {{point}}"
       }
     },
     "catalog": {
@@ -6752,7 +6755,9 @@
         "restFailed": "Es ließ sich nicht prüfen, ob der Beleg vollständig verbucht ist."
       },
       "decisions": {
-        "loading": "Verknüpfte Buchungen werden geladen…"
+        "loading": "Verknüpfte Buchungen werden geladen…",
+        "keep": "Buchung behalten",
+        "reverse": "Buchung stornieren"
       },
       "impact": {
         "title": "Folgen für die Kosten"
@@ -6768,7 +6773,9 @@
       }
     },
     "rotation": {
-      "noLimit": "Kein Wechselintervall festgelegt"
+      "every": "Alle {{limit}}",
+      "noLimit": "Kein Wechselintervall festgelegt",
+      "members": "Ketten im Wechsel"
     },
     "care": {
       "stateHeading": "{{state}} · {{count}}",
@@ -6866,6 +6873,13 @@
       "origin": {
         "default": "Aus den Vorgaben",
         "earlier": "Aus früheren Einträgen"
+      },
+      "recorded": {
+        "task": "Wartung geplant",
+        "series": "Messreihe eingerichtet",
+        "point": "Messwert erfasst",
+        "event": "Wartung erfasst",
+        "removed": "Früheren Eintrag entfernt"
       },
       "rule": {
         "single": "Nach {{limits}}",
@@ -7392,7 +7406,31 @@
         "partialReplacement": "Teilersatz",
         "repair": "Reparatur"
       },
+      "event": {
+        "order": "{{order}}. Eintrag zu dieser Uhrzeit",
+        "others_one": "und {{count}} weiteres Teil",
+        "others_other": "und {{count}} weitere Teile",
+        "corrected": "Korrigiert",
+        "affected": "Betroffene Ausrüstung und Teile",
+        "mountedAt": "Montiert an",
+        "detached": "Ausgebaut",
+        "volume": "{{value}} {{unit}}",
+        "pieces_one": "{{count}} Stück",
+        "pieces_other": "{{count}} Stück",
+        "unknownSize": "Satzgröße unbekannt",
+        "readingSeries": "{{name}} · {{unit}}",
+        "readingValue": "Messwert · {{value}}",
+        "stockCost": "Ans Lager gebucht",
+        "mergedCosts": "Doppelte Buchungen wurden zusammengeführt",
+        "rotation": {
+          "create": "Gruppe angelegt",
+          "set": "Gruppe geändert",
+          "dissolve": "Gruppe aufgelöst"
+        }
+      },
       "activity": {
+        "before": "Vor der Aktivität",
+        "after": "Nach der Aktivität",
         "untitled": "Aktivität"
       },
       "correction": {
