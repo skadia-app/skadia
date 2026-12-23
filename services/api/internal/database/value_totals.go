@@ -1381,7 +1381,8 @@ const multisportParentSQL = `EXISTS (
 		                  WHERE m.merged_id = a.id AND m.source_id = c.id))`
 
 // multisportParentIDSQL is activity a's multisport parent, NULL for a
-// fusion source hidden under its merged activity.
+// fusion source hidden under its merged activity. The database function
+// skadia_reject_grouped_multisport_leg uses the same rule.
 const multisportParentIDSQL = `(CASE WHEN EXISTS (
 		SELECT 1 FROM activity_fusion_memberships m
 		WHERE m.merged_id = a.parent_id AND m.source_id = a.id)

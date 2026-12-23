@@ -410,13 +410,15 @@ func TestFusionMergeMultisportRoundTrip(t *testing.T) {
 				// the preferred recording when its first leg ends.
 				other := e.activityWith(wtPoints()[60:62])
 				req.Sources = []string{other, hr, parent}
-				req.GroupID = new(e.fvGroup(parent, hr, other, child))
+				req.GroupID = new(e.fvGroup(parent, hr, other))
 				req.FieldMap["gps"] = "fuse"
 				req.GPSFusionConfig = &GPSFusionConfig{PrimarySource: parent, ExtendTrack: true}
 				req.Sport = &FusionSportSelection{SportType: "running"}
 			}
 			legRequest := FusionMergeRequest{Sources: []string{hr, child}, GroupID: req.GroupID, FieldMap: map[string]string{"gps": child}}
-			call(http.MethodPost, "/merge", mustJSON(legRequest), http.StatusBadRequest)
+			if body := call(http.MethodPost, "/merge", mustJSON(legRequest), http.StatusBadRequest).Body.String(); !strings.Contains(body, "individual leg") {
+				t.Fatalf("leg rejected for another reason: %s", body)
+			}
 			invalid := req
 			invalid.Sport = &FusionSportSelection{SportType: " Multisport "}
 			call(http.MethodPost, "/merge", mustJSON(invalid), http.StatusBadRequest)

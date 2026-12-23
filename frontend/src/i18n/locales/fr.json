@@ -761,6 +761,7 @@
       "description": "{{count}} activités seront regroupées dans un groupe Multisport. Les activités originales restent entièrement conservées.",
       "nameLabel": "Nom du groupe (facultatif)",
       "error": "Erreur {{status}} : {{message}}",
+      "severalRecordings": "Au moins une activité se compose de plusieurs enregistrements. Dissous d'abord ce groupe, puis tu pourras utiliser l'activité dans un multisport.",
       "cancel": "Annuler",
       "creating": "Création...",
       "create": "Créer le groupe",
@@ -10384,7 +10385,7 @@
     "title": "Lié à un groupe",
     "crossGroupWarning": "Les deux activités font déjà partie de groupes d’enregistrement <em>différents</em>. Une fusion les retirera de leurs groupes actuels.",
     "ownGroupArrow": "→ groupe propre",
-    "isPartOfGroup": "fait partie d’un groupe d’enregistrement",
+    "isPartOfGroup": "fait partie d’un groupe d’enregistrements",
     "withOtherRecordings_one": "avec {{count}} autre enregistrement",
     "withOtherRecordings_other": "avec {{count}} autres enregistrements",
     "fusionQuestionSuffix": ". Comment veux-tu les fusionner ?",
@@ -10393,8 +10394,10 @@
     "otherActivity": "autre activité",
     "toasts": {
       "alreadyInOtherGroupTitle": "Activité déjà dans un autre groupe",
-      "alreadyInOtherGroupMessage": "Cette activité appartient déjà à un autre groupe d’enregistrement. Tu peux la fusionner séparément.",
-      "extendGroupFailedTitle": "Impossible d’étendre le groupe"
+      "alreadyInOtherGroupMessage": "Cette activité appartient déjà à un autre groupe d’enregistrements. Tu peux la fusionner séparément.",
+      "extendGroupFailedTitle": "Impossible d’étendre le groupe",
+      "multisportLegTitle": "Partie d’une activité multisport",
+      "multisportLegMessage": "Cette activité fait partie d’une activité multisport et ne peut pas rejoindre un groupe d’enregistrements. Pour la fusionner, sélectionne l’activité multisport entière."
     }
   },
   "tags": {
