@@ -7301,6 +7301,9 @@
         "activity_count_other": "{{value}} uses",
         "elapsed_days_one": "{{value}} day",
         "elapsed_days_other": "{{value}} days"
+      },
+      "problems": {
+        "costs": "Complete the cost details."
       }
     },
     "editor": {

@@ -7301,6 +7301,9 @@
         "activity_count_other": "{{value}} Einsätze",
         "elapsed_days_one": "{{value}} Tag",
         "elapsed_days_other": "{{value}} Tage"
+      },
+      "problems": {
+        "costs": "Vervollständige die Angaben zu den Kosten."
       }
     },
     "editor": {
