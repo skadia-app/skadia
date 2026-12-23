@@ -127,71 +127,6 @@ func TestFusionMerge_TitleSourceFailureRollsBackTX(t *testing.T) {
 	})
 }
 
-// ─── Finding R2-2: fusionMergeActivityTags inner-loop warnings ────────────────
-
-// TestFusionMergeActivityTags_InsertFailureReturnsWarning verifies that when the
-// inner-loop tag-INSERT inside fusionMergeActivityTags fails, the function returns
-// a non-empty warnings slice (not just slog-only) and no fatal error.
-func TestFusionMergeActivityTags_InsertFailureReturnsWarning(t *testing.T) {
-	pool := fusionTestPool(t)
-	ctx := context.Background()
-	db := &database.DB{Pool: pool}
-	userID := insertTestUser(t, pool)
-
-	// Create activities and a tag on the source.
-	sourceAct := insertMinimalActivity(t, db, userID)
-	targetAct := insertMinimalActivity(t, db, userID)
-
-	tagID := uuid.New().String()
-	if _, err := pool.Exec(ctx,
-		`INSERT INTO tags (id, user_id, name, color, activity_count) VALUES ($1, $2, 'test-warn-tag', '#ffffff', 0)`,
-		tagID, userID,
-	); err != nil {
-		t.Fatalf("insert tag: %v", err)
-	}
-	t.Cleanup(func() {
-		pool.Exec(context.Background(), "DELETE FROM tags WHERE id = $1", tagID) //nolint:errcheck
-	})
-	if _, err := pool.Exec(ctx,
-		`INSERT INTO activity_tags (activity_id, tag_id, assigned_by) VALUES ($1, $2, 'test')`,
-		sourceAct, tagID,
-	); err != nil {
-		t.Fatalf("assign tag to source: %v", err)
-	}
-
-	// Wrap in a real tx and inject a mockTx that fails on the activity_tags INSERT.
-	realTx, err := pool.Begin(ctx)
-	if err != nil {
-		t.Fatalf("begin tx: %v", err)
-	}
-	defer realTx.Rollback(ctx) //nolint:errcheck
-
-	injectedErr := fmt.Errorf("injected: activity_tags insert failure")
-	mt := &mockTx{
-		Tx:          realTx,
-		shouldFail:  sqlContains("insert into activity_tags"),
-		injectedErr: injectedErr,
-	}
-
-	warns, err := fusionMergeActivityTags(ctx, mt, targetAct, sourceAct)
-	if err != nil {
-		t.Fatalf("fusionMergeActivityTags returned fatal error: %v", err)
-	}
-	if len(warns) == 0 {
-		t.Error("expected non-empty warnings after tag INSERT failure, got none")
-	}
-	found := false
-	for _, w := range warns {
-		if w.Code == "tags_incomplete" {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Errorf("expected tag-related warning, got: %v", warns)
-	}
-}
-
 // TestFusionMerge_GearCopyFailureReturnsWarning verifies that a non-fatal gear
 // copy failure produces a warning string in fusionMergeResponse.Warnings.
 // It calls applyFusionTxExtras directly via a mockTx that injects a failure on
@@ -206,7 +141,7 @@ func TestFusionMerge_GearCopyFailureReturnsWarning(t *testing.T) {
 	actA := insertMinimalActivity(t, db, userID)
 	actB := insertMinimalActivity(t, db, userID)
 
-	// Give actB a primary gear assignment so copyGearIfPresent attempts the
+	// Give actB a primary gear assignment so applyFusionGear attempts the
 	// aga upsert on the merged activity (which the mock tx below fails).
 	gearID := uuid.New().String()
 	if _, err := pool.Exec(ctx,
@@ -246,7 +181,7 @@ func TestFusionMerge_GearCopyFailureReturnsWarning(t *testing.T) {
 	}
 	defer realTx.Rollback(ctx) //nolint:errcheck
 
-	// copyGearIfPresent now writes activity_gear_assignments via an
+	// applyFusionGear writes activity_gear_assignments via an
 	// INSERT … ON CONFLICT upsert. Match on the aga INSERT to inject failure.
 	mt := &mockTx{
 		Tx:          realTx,

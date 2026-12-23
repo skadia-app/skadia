@@ -17,39 +17,49 @@ import (
 
 // Derive GPS availability and aggregate values from the completed stream.
 // Keep the selected sources' totals where the stream has no measurement.
-// An aggregate failure also skips elevation, yielding a single warning.
-func (h *Handler) computeFusionTotals(ctx context.Context, tx database.Querier, p fusionFinalizeParams) (*database.FileTotals, *fusionWarning, error) {
+// An aggregate failure also skips elevation, yielding a single warning. GPS
+// availability decides about the map and later processing, so it is required.
+func (h *Handler) computeFusionTotals(ctx context.Context, tx pgx.Tx, p fusionFinalizeParams) (*database.FileTotals, *fusionWarning, error) {
 	if _, err := tx.Exec(ctx, `
 		UPDATE activities SET has_gps = EXISTS(
 			SELECT 1 FROM activity_streams
 			WHERE activity_id = $1 AND lat IS NOT NULL AND lng IS NOT NULL
 		) WHERE id = $1`, p.merged.ID,
 	); err != nil {
-		slog.Warn("fusion-merge: has_gps recompute from streams failed",
-			"action", "fusion_merge_has_gps_recompute_nonfatal",
-			"merged_id", p.merged.ID, "error", err)
+		return nil, nil, fmt.Errorf("determine GPS availability: %w", err)
 	}
 
 	totals, err := readFusionTotalsColumns(ctx, tx, p.merged.ID, p.metadataSourceID, p.fieldMap)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read merged totals: %w", err)
 	}
-	streamTotals, err := recomputeFusionAggregates(ctx, tx, p.merged.ID)
+	var streamTotals database.FileTotals
+	ok, err := optionalFusionStep(ctx, tx, "fusion_merge_aggregate_recompute_nonfatal", func(sp pgx.Tx) error {
+		var err error
+		streamTotals, err = recomputeFusionAggregates(ctx, sp, p.merged.ID)
+		return err
+	}, "merged_id", p.merged.ID)
 	if err != nil {
-		slog.Warn("fusion-merge: aggregate recompute from streams failed",
-			"action", "fusion_merge_aggregate_recompute_nonfatal",
-			"merged_id", p.merged.ID, "error", err)
+		return nil, nil, fmt.Errorf("recompute aggregates: %w", err)
+	}
+	if !ok {
 		return &totals, &fusionWarning{Code: "values_not_updated", Message: "aggregate recompute failed — merged activity retains metadata-source stats"}, nil
 	}
 	totals.DistanceM = coalesceF64(streamTotals.DistanceM, totals.DistanceM)
 	totals.AvgSpeedMS = coalesceF64(streamTotals.AvgSpeedMS, totals.AvgSpeedMS)
 	totals.MaxSpeedMS = coalesceF64(streamTotals.MaxSpeedMS, totals.MaxSpeedMS)
 
-	gain, loss, hasData, err := h.computeElevationFromStreams(ctx, tx, p.merged.ID)
+	var gain, loss float64
+	var hasData bool
+	ok, err = optionalFusionStep(ctx, tx, "fusion_merge_elevation_compute_nonfatal", func(sp pgx.Tx) error {
+		var err error
+		gain, loss, hasData, err = h.computeElevationFromStreams(ctx, sp, p.merged.ID)
+		return err
+	}, "merged_id", p.merged.ID)
 	if err != nil {
-		slog.Warn("fusion-merge: elevation compute failed",
-			"action", "fusion_merge_elevation_compute_nonfatal",
-			"merged_id", p.merged.ID, "error", err)
+		return nil, nil, fmt.Errorf("compute elevation: %w", err)
+	}
+	if !ok {
 		return &totals, &fusionWarning{Code: "elevation_approximate", Message: "elevation could not be computed from streams — values may be approximate"}, nil
 	}
 	if hasData {

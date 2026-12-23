@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -393,11 +392,11 @@ var sessionOnlyCOALESCECols = []string{
 //  2. Override FieldMap-correlated aggregates from designated sources
 //  3. COALESCE session-only fields from non-richest sources
 //
-// Returns (warnings, nil) when non-fatal steps fail (aggregate/COALESCE overrides).
-// Returns (nil, err) only for the fatal Step 1 (NULL external IDs).
+// Steps 2 and 3 are optional: a failed override leaves the values of the
+// metadata source and returns a warning. An error requires a rollback.
 func applyFusionMetadataOverrides(
 	ctx context.Context,
-	q database.Querier,
+	tx pgx.Tx,
 	mergedID string,
 	richestSourceID string,
 	fieldMap map[string]string,
@@ -407,7 +406,7 @@ func applyFusionMetadataOverrides(
 	// activity wasn't recorded by a single device, so frontends that derive a
 	// device label from these fields would otherwise mis-label it as the
 	// metadata source's device (e.g. "Garmin Instinct 2X") instead of "Fusion".
-	if _, err := q.Exec(ctx, `UPDATE activities SET
+	if _, err := tx.Exec(ctx, `UPDATE activities SET
 		garmin_activity_id = NULL,
 		strava_activity_id = NULL,
 		komoot_tour_id = NULL,
@@ -429,8 +428,8 @@ func applyFusionMetadataOverrides(
 		if sourceID == richestSourceID || sourceID == "fuse" {
 			continue // already correct from INSERT SELECT, or GPS fuse
 		}
-		cols, ok := fieldMapAggregates[field]
-		if !ok {
+		cols := fieldMapAggregates[field]
+		if len(cols) == 0 {
 			continue
 		}
 		// Build SET clause: col1 = s.col1, col2 = s.col2, ...
@@ -442,9 +441,14 @@ func applyFusionMetadataOverrides(
 			`UPDATE activities t SET %s FROM activities s WHERE t.id = $1 AND s.id = $2`,
 			strings.Join(setClauses, ", "),
 		)
-		if _, err := q.Exec(ctx, query, mergedID, sourceID); err != nil {
-			slog.Warn("fusion metadata: fieldmap aggregate override failed",
-				"field", field, "source", sourceID, "error", err)
+		ok, err := optionalFusionStep(ctx, tx, "fusion_merge_field_aggregates_nonfatal", func(sp pgx.Tx) error {
+			_, err := sp.Exec(ctx, query, mergedID, sourceID)
+			return err
+		}, "field", field, "source", sourceID)
+		if err != nil {
+			return nil, fmt.Errorf("override aggregates of field %s: %w", field, err)
+		}
+		if !ok {
 			warnings = append(warnings, fusionWarning{
 				Code: "values_not_updated", Params: map[string]any{"field": field},
 				Message: fmt.Sprintf("aggregate override for field %q failed — values may be from the metadata source", field),
@@ -479,9 +483,14 @@ func applyFusionMetadataOverrides(
 			strings.Join(setClauses, ", "),
 		)
 		for _, src := range otherSources {
-			if _, err := q.Exec(ctx, coalQuery, mergedID, src.id); err != nil {
-				slog.Warn("fusion metadata: COALESCE session fields failed",
-					"source", src.id, "error", err)
+			ok, err := optionalFusionStep(ctx, tx, "fusion_merge_session_fields_nonfatal", func(sp pgx.Tx) error {
+				_, err := sp.Exec(ctx, coalQuery, mergedID, src.id)
+				return err
+			}, "source", src.id)
+			if err != nil {
+				return nil, fmt.Errorf("fill session fields: %w", err)
+			}
+			if !ok {
 				warnings = append(warnings, fusionWarning{
 					Code: "details_incomplete", Params: map[string]any{"activity_id": src.id},
 					Message: fmt.Sprintf("session fields COALESCE from source %s failed — some session data may be missing", src.id),

@@ -590,11 +590,10 @@ func TestFusionMerge_AggregateFailureSkipsElevation(t *testing.T) {
 			if err != nil {
 				return nil, err
 			}
-			// Fail the aggregate recompute UPDATE (it touches "avg_speed_ms" or
-			// "distance_m" — match on "coalesce" which is distinctive to that block).
+			// Only the aggregate recompute UPDATE reads from the subquery "sub".
 			return &mockTx{
 				Tx:          realTx,
-				shouldFail:  sqlContains("avg_speed_ms", "max_dist"),
+				shouldFail:  sqlContains("coalesce(sub.min_speed"),
 				injectedErr: injectedErr,
 			}, nil
 		},

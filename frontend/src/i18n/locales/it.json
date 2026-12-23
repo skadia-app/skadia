@@ -11863,7 +11863,6 @@
         "gear_not_copied": "L’attrezzatura non è stata copiata. Assegnala tu all’attività.",
         "gear_unavailable": "L’attrezzatura non è stata copiata: all’inizio dell’attività era in deposito o dismessa, oppure la sua cronologia non è chiara. Controllala nel Workshop.",
         "tags_incomplete": "Non tutti i tag sono stati copiati. Controlla i tag dell’attività.",
-        "tags_outdated": "I tag potrebbero non essere mostrati o filtrati correttamente ovunque. Controlla i tag dell’attività.",
         "values_not_updated": "Alcuni valori provengono ancora dalla sorgente principale perché non è stato possibile ricalcolarli.",
         "details_incomplete": "Mancano alcuni dati delle altre sorgenti.",
         "elevation_approximate": "Non è stato possibile ricalcolare il dislivello, che potrebbe essere impreciso.",

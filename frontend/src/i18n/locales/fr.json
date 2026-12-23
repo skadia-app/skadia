@@ -11863,7 +11863,6 @@
         "gear_not_copied": "L’équipement n’a pas été repris. Attribue-le toi-même à l’activité.",
         "gear_unavailable": "L’équipement n’a pas été repris : il était rangé ou retiré au début de l’activité, ou son historique n’est pas clair. Vérifie-le dans l’atelier.",
         "tags_incomplete": "Tous les tags n’ont pas été repris. Vérifie les tags de l’activité.",
-        "tags_outdated": "Les tags ne sont peut-être pas affichés ou filtrés correctement partout. Vérifie les tags de l’activité.",
         "values_not_updated": "Certaines valeurs viennent encore de la source principale, car elles n’ont pas pu être recalculées.",
         "details_incomplete": "Certaines informations des autres sources manquent.",
         "elevation_approximate": "Le dénivelé n’a pas pu être recalculé et peut être inexact.",
