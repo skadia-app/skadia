@@ -97,6 +97,15 @@ func (s *workshopSnapshot) itemDetails(target workshop.Target) map[string]any {
 	return map[string]any{key: target.ID, "names": map[string]WorkshopName{target.ID: {Name: item.Name, Number: item.Number}}}
 }
 
+// WorkshopViolationDetails returns what names the cause of an
+// ErrWorkshopInvalid, if anything does.
+func WorkshopViolationDetails(err error) map[string]any {
+	if invalid, ok := errors.AsType[*WorkshopInvalidError](err); ok {
+		return invalid.Details
+	}
+	return nil
+}
+
 // WorkshopViolation returns what an ErrWorkshopInvalid violates.
 func WorkshopViolation(err error) (condition string, issues []WorkshopIssue) {
 	if invalid, ok := errors.AsType[*WorkshopInvalidError](err); ok {

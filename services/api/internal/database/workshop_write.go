@@ -37,6 +37,9 @@ type WorkshopRequest struct {
 	Changes   []WorkshopChange  `json:"changes"`
 	Decisions map[string]string `json:"decisions,omitempty"`
 	Digest    string            `json:"digest,omitempty"`
+	// asked names the parts whose mountings the findings of planned changes
+	// ask about.
+	asked map[string]bool
 }
 
 type WorkshopRef struct {
@@ -54,6 +57,9 @@ type WorkshopChange struct {
 	Data       json.RawMessage `json:"data"`
 	Supersedes string          `json:"supersedes,omitempty"`
 	BeforeID   string          `json:"beforeId,omitempty"`
+	// planned marks what the server worked out for a stated mounting. The
+	// findings of that plan ask about the mountings it meets.
+	planned bool
 }
 
 type WorkshopImpact struct {
@@ -632,7 +638,17 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 	if r.Revision != s.revision {
 		return preview, p, ErrWorkshopStale
 	}
-	var err error
+	r, corrections, blocked, err := s.planCorrections(r)
+	if err != nil {
+		return preview, p, err
+	}
+	preview.Issues = append(preview.Issues, corrections...)
+	if blocked {
+		preview.Operations = []workshop.Operation{}
+		preview.Digest, err = s.digest(hash, preview)
+		return preview, p, err
+	}
+
 	recorded := s.catalog
 	refs := workshopReferences{}
 	bindings := operationBindings{}
@@ -745,6 +761,18 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 	if err != nil {
 		return preview, p, err
 	}
+	var entered []workshop.Operation // what the request states itself
+	planned := workshop.PlannedEntries{IDs: map[string]bool{}, Asked: r.asked, Recorded: s.projection.Timeline}
+	for i, op := range preview.Operations {
+		if r.Changes[i].planned {
+			planned.IDs[op.ID] = true
+		} else {
+			entered = append(entered, op)
+		}
+	}
+	if err := p.CheckPlaces(p, preview.Operations, planned); err != nil {
+		return preview, p, s.contradictsHistory(err)
+	}
 	if err := p.CheckSplits(s.projection, preview.Operations); err != nil {
 		return preview, p, s.contradictsHistory(err)
 	}
@@ -764,6 +792,18 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 		return preview, p, err
 	}
 	preview.Issues = append(preview.Issues, notMounted...)
+	met, err := workshop.MountingEffects(s.projection, p, entered)
+	if err != nil {
+		return preview, p, invalidWorkshop(WorkshopInvalidData, err)
+	}
+	changed, err := workshop.ChangedMountings(s.projection, p, preview.Operations)
+	if err != nil {
+		return preview, p, invalidWorkshop(WorkshopInvalidData, err)
+	}
+	met = append(met, slices.DeleteFunc(changed, func(m workshop.MountingEffect) bool { return r.asked[m.PartID] })...)
+	for _, m := range met {
+		preview.Issues = append(preview.Issues, mountingEffectIssue(m))
+	}
 	issues, err := s.checkAnchors(ctx, tx, p, preview.Operations)
 	if err != nil {
 		return preview, p, err
