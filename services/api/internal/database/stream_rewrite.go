@@ -255,40 +255,7 @@ func (db *DB) AcquireActivityPostProcessLock(ctx context.Context, activityID str
 // advisory lock for admin stream deduplication. When acquired is true, the caller
 // must invoke unlock() to release (or destroy on unlock failure) the pinned session.
 func (db *DB) TryAcquireAdminStreamDedupLock(ctx context.Context) (func(), bool, error) {
-	conn, err := db.Pool.Acquire(ctx)
-	if err != nil {
-		return nil, false, fmt.Errorf("acquire connection for admin stream dedup lock: %w", err)
-	}
-	var acquired bool
-	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, LockAdminStreamDedup).Scan(&acquired); err != nil {
-		if ctx.Err() != nil {
-			destroyPooledConn(conn)
-		} else {
-			conn.Release()
-		}
-		return nil, false, fmt.Errorf("pg_try_advisory_lock admin_stream_dedup: %w", err)
-	}
-	if !acquired {
-		conn.Release()
-		return nil, false, nil
-	}
-	var once sync.Once
-	unlock := func() {
-		once.Do(func() {
-			unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			var unlocked bool
-			err := conn.QueryRow(unlockCtx, `SELECT pg_advisory_unlock($1)`, LockAdminStreamDedup).Scan(&unlocked)
-			if err != nil || !unlocked {
-				slog.Warn("admin stream dedup advisory unlock failed; closing backend session",
-					"unlocked", unlocked, "error", err)
-				destroyPooledConn(conn)
-				return
-			}
-			conn.Release()
-		})
-	}
-	return unlock, true, nil
+	return db.TryAcquireSessionAdvisoryLock(ctx, LockAdminStreamDedup, "admin stream dedup")
 }
 
 // HasStreamPoints reports whether activity_streams currently stores at least

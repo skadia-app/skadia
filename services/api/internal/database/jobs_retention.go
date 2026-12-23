@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"sync"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // backgroundJobTerminalStatuses lists background_jobs statuses after which a
@@ -184,6 +186,14 @@ func (db *DB) TryAcquireSessionAdvisoryLock(ctx context.Context, key int64, name
 		conn.Release()
 		return nil, false, nil
 	}
+	return sessionAdvisoryUnlock(conn, key, name), true, nil
+}
+
+// sessionAdvisoryUnlock returns the release of a session-level advisory lock
+// held on conn. It does not depend on the context of the caller, runs once,
+// and returns the connection to the pool, or closes the backend session when
+// the unlock fails so that the lock cannot leak into a reused connection.
+func sessionAdvisoryUnlock(conn *pgxpool.Conn, key int64, name string) func() {
 	var once sync.Once
 	return func() {
 		once.Do(func() {
@@ -197,5 +207,5 @@ func (db *DB) TryAcquireSessionAdvisoryLock(ctx context.Context, key int64, name
 			}
 			conn.Release()
 		})
-	}, true, nil
+	}
 }

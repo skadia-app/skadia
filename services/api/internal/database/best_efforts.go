@@ -3,9 +3,7 @@ package database
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"math/rand/v2"
-	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -95,22 +93,7 @@ func (db *DB) tryBestEffortSession(ctx context.Context, userID string) (*pgxpool
 }
 
 func newBestEffortUnlocker(conn *pgxpool.Conn, key int64, userID string) func() {
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			var unlocked bool
-			err := conn.QueryRow(unlockCtx, "SELECT pg_advisory_unlock($1)", key).Scan(&unlocked)
-			if err != nil || !unlocked {
-				slog.Warn("best_effort advisory unlock failed; closing backend session",
-					"user_id", userID, "unlocked", unlocked, "error", err)
-				destroyPooledConn(conn)
-				return
-			}
-			conn.Release()
-		})
-	}
+	return sessionAdvisoryUnlock(conn, key, "best efforts of user "+userID)
 }
 
 // DeleteOrphanedBestEfforts removes best_efforts rows for the user whose
