@@ -7019,13 +7019,45 @@
       "freePositions": "Freie Positionen, die die Vorlage behält: {{positions}}"
     },
     "costs": {
+      "table": {
+        "date": "Datum",
+        "item": "Wofür",
+        "kind": "Art",
+        "amount": "Betrag"
+      },
       "title": "Kosten",
+      "loading": "Buchungen werden geladen …",
       "actions": {
-        "changeSplit": "Aufteilung ändern"
+        "editNamed": "{{name}}: Buchung bearbeiten",
+        "moreNamed": "{{name}}: weitere Aktionen",
+        "create": "Buchung erfassen",
+        "bookReceipt": "Als Ausgabe buchen",
+        "evidence": "Als Nachweis verknüpfen",
+        "reviewPosting": "Buchung prüfen",
+        "split": "Beleg aufteilen",
+        "changeSplit": "Aufteilung ändern",
+        "merge": "Dubletten zusammenführen",
+        "addShare": "Anteil hinzufügen",
+        "removeShare": "Anteil entfernen",
+        "completePosting": "Währung und Zuordnung ergänzen"
       },
       "postings": {
+        "title": "Buchungen",
+        "empty": "Keine Buchungen in dieser Auswahl.",
+        "noTotals": "Für diese Auswahl liegt keine Summe vor.",
+        "partialTotal": "Nur bekannte Beträge",
+        "dateRule": "Für Buchungen zählt das Buchungsdatum. Überträgst du ein Teil, bleibt die ursprüngliche Zuordnung der Kosten erhalten.",
+        "related": "Käufe verbauter Teile",
+        "relatedHelp": "Diese Buchungen gehören zum Lager oder zu anderer Ausrüstung. Die Ausrüstungssumme enthält sie nicht.",
         "paidBy": "Kosten zählen zu {{payer}}",
-        "bareAmount": "{{amount}} · Betrag ohne Währung"
+        "sum": "Summe",
+        "sumIn": "Summe {{currency}}",
+        "bareAmount": "{{amount}} · Betrag ohne Währung",
+        "legacyAmount": "Älterer Kaufpreis ohne Währung und Zuordnung – in keiner Summe enthalten, bis du beides ergänzt.",
+        "undated": {
+          "title": "Ohne Datum",
+          "help": "Diese Buchungen haben kein Datum und zählen deshalb in keinem Zeitraum mit. Gib ein Buchungsdatum an, um sie einem Zeitraum zuzuordnen."
+        }
       },
       "fields": {
         "amountInvalid": "Gib einen Betrag wie 12,50 ein.",
@@ -7081,8 +7113,28 @@
         "unknownPriceHelp": "Die Kosten bleiben als offen vermerkt. Summen zeigen dann nur die bekannten Beträge."
       },
       "issues": {
+        "count_one": "{{count}} Angabe zur Prüfung",
+        "count_other": "{{count}} Angaben zur Prüfung",
+        "ambiguousPosting": "Betrag oder Einordnung der Buchung sind zu klären.",
+        "ambiguousReceipt": "Verwendung des Belegs unklar",
         "unknownDate": "Buchungsdatum unbekannt",
-        "unknownPayer": "Zuordnung der Kosten unbekannt"
+        "unknownCurrency": "Währung unbekannt",
+        "unknownPayer": "Zuordnung der Kosten unbekannt",
+        "unknownPrice": "Preis unbekannt"
+      },
+      "ratios": {
+        "perDistance": "Pro {{distance}}",
+        "perMovingHour": "Pro Bewegungsstunde"
+      },
+      "overview": {
+        "spending": "Ausgaben",
+        "usage": "Kosten nach Nutzung",
+        "categories": {
+          "purchase": "Kauf von Ausrüstung",
+          "parts": "Kauf von Teilen",
+          "service": "Wartung",
+          "other": "Sonstige Ausgaben mit Beleg"
+        }
       },
       "receipts": {
         "title": "Belege",
@@ -7103,8 +7155,23 @@
         "unnamed": "Beleg ohne Namen"
       },
       "split": {
+        "help": "Teile den Belegbetrag auf mindestens zwei Buchungen oder Wartungseinträge auf. Alle Anteile verwenden dieselbe Währung.",
+        "nothing": "Es gibt noch keine Buchung und keinen Wartungseintrag, auf die sich ein Beleg verteilen lässt.",
+        "bookFirst": "Erfasse zuerst eine Buchung.",
         "remaining": "Noch aufzuteilen: {{amount}}",
-        "restFailed": "Es ließ sich nicht prüfen, ob der Beleg vollständig verbucht ist."
+        "exceeded": "{{amount}} zu viel verteilt",
+        "done": "Vollständig aufgeteilt",
+        "missingShare": "Alles verteilt, aber ein Anteil hat noch keinen Betrag.",
+        "restFailed": "Es ließ sich nicht prüfen, ob der Beleg vollständig verbucht ist.",
+        "dissolves": "Mit nur einem Anteil ist der Beleg nicht mehr aufgeteilt und gehört ganz zu dieser Buchung.",
+        "share": "Anteil {{number}}",
+        "allocation": "Zuordnen zu",
+        "chooseAllocation": "Buchung oder Wartungseintrag auswählen",
+        "existingPostings": "Vorhandene Buchungen",
+        "serviceEntries": "Wartungseinträge für neue Buchungen",
+        "shareAmount": "Anteil ({{currency}})",
+        "alreadyCharged": "Für diese Wartung gibt es bereits eine Buchung. Wähle die Buchung, wenn der Anteil ihren Betrag ersetzen soll.",
+        "fixed": "Diese Buchung gehört schon zu dem Beleg. Ihre Zuordnung bleibt."
       },
       "decisions": {
         "title": "Folgen für jede Buchung festlegen",
@@ -7119,6 +7186,52 @@
         "duplicateHelp": "Bestätige, dass beide Buchungen dieselbe Ausgabe beschreiben. Die verbleibende Buchung behält die Nachweise beider Einträge.",
         "assemblyCost": "Diese Buchung bezieht sich auf Arbeit aus dem Baugruppenvorgang."
       },
+      "editor": {
+        "posting": "Buchung",
+        "split": "Beleg aufteilen",
+        "evidence": "Beleg verknüpfen",
+        "reverse": "Buchung stornieren",
+        "duplicate": "Doppelte Buchungen zusammenführen"
+      },
+      "comparison": {
+        "title": "Zeiträume vergleichen",
+        "chooseTarget": "Ausrüstung oder Teil auswählen",
+        "chooseDates": "Gib Anfang und Ende beider Zeiträume an.",
+        "currentSubject": "Aktuelle Auswahl",
+        "yearToDate": "Dieses Jahr bis heute mit dem Vorjahr",
+        "noDifference": "Ohne Differenz, wo für mindestens einen Zeitraum nur ein Mindestwert (≥) oder ein Teil der Beträge bekannt ist.",
+        "first": "Erster Zeitraum",
+        "second": "Zweiter Zeitraum",
+        "apply": "Vergleichen",
+        "type": "Teileart",
+        "allTypes": "Alle Teilearten",
+        "noLifetimes": "Keine Teilehistorien in dieser Auswahl.",
+        "incomplete": "Historie unvollständig",
+        "ongoing": "Noch nicht abgeschlossen",
+        "removalReason": "Ausbaugrund · {{reason}}",
+        "mountedTime": "Montagedauer",
+        "positions": "Einbauorte",
+        "unspecifiedPosition": "Position nicht angegeben",
+        "since": "Seit {{date}}",
+        "average_one": "Durchschnitt aus {{count}} abgeschlossenen Teil",
+        "average_other": "Durchschnitt aus {{count}} abgeschlossenen Teilen",
+        "difference": "Differenz (1 − 2)",
+        "generations_one": "{{count}} Teil",
+        "generations_other": "{{count}} Teile",
+        "singles_one": "{{count}} Teileart mit nur einem Teil",
+        "singles_other": "{{count}} Teilearten mit nur einem Teil",
+        "noAverage": "In einen Durchschnitt zählen nur ausgemusterte oder verbrauchte Teile mit vollständiger Historie.",
+        "parts": "Teile vergleichen",
+        "allGear": "Gesamte Ausrüstung",
+        "position": "Position",
+        "status": "Status",
+        "details": "Alle Werte und Einbauorte",
+        "averageParts": "Eingerechnet: {{names}}",
+        "averageBasis": "{{known}} von {{count}} Teilen",
+        "averageMounted": "Ø Montagedauer {{duration}}",
+        "clearPosition": "Filter entfernen",
+        "positionFilter": "Position: {{position}}"
+      },
       "impact": {
         "title": "Folgen für die Kosten"
       },
@@ -7132,7 +7245,12 @@
         "splitUnpriced": "Ein aufgeteilter Beleg passt nur zu einer Buchung mit Betrag. Gib den Betrag an oder wähle den Beleg ab.",
         "receiptCurrency": "Der Betrag auf dem Beleg hat keine Währung.",
         "posting": "Wähle eine Buchung aus.",
-        "linked": "Der Beleg gehört schon zu dieser Buchung."
+        "linked": "Der Beleg gehört schon zu dieser Buchung.",
+        "share": "Anteil {{number}}: {{problem}}",
+        "shareCurrency": "Die Währung der Buchung passt nicht zur Währung des Belegs.",
+        "shareUndated": "Die Buchung hat kein Datum. Ergänze es zuerst in der Buchung.",
+        "shareTwice": "Zwei Anteile haben dieselbe Zuordnung.",
+        "shareMissing": "Eine Buchung dieses Belegs hat noch keinen Anteil. Füge sie hinzu."
       }
     },
     "rotation": {

@@ -7019,13 +7019,45 @@
       "freePositions": "Posiciones libres que conserva la plantilla: {{positions}}"
     },
     "costs": {
+      "table": {
+        "date": "Fecha",
+        "item": "Para",
+        "kind": "Tipo",
+        "amount": "Importe"
+      },
       "title": "Costes",
+      "loading": "Cargando los apuntes…",
       "actions": {
-        "changeSplit": "Cambiar la división"
+        "editNamed": "{{name}}: editar apunte",
+        "moreNamed": "{{name}}: más acciones",
+        "create": "Registrar apunte",
+        "bookReceipt": "Registrar como gasto",
+        "evidence": "Vincular como justificante",
+        "reviewPosting": "Revisar apunte",
+        "split": "Dividir el justificante",
+        "changeSplit": "Cambiar la división",
+        "merge": "Fusionar duplicados",
+        "addShare": "Añadir parte",
+        "removeShare": "Quitar parte",
+        "completePosting": "Añadir moneda y asignación"
       },
       "postings": {
+        "title": "Apuntes",
+        "empty": "No hay apuntes en esta selección.",
+        "noTotals": "No hay un total para esta selección.",
+        "partialTotal": "Solo importes conocidos",
+        "dateRule": "La fecha del apunte determina el periodo. Si transfieres una pieza, se conserva la asignación original de los costes.",
+        "related": "Compras de piezas montadas",
+        "relatedHelp": "Estos apuntes corresponden al almacén o a otro equipamiento. El total del equipamiento los excluye.",
         "paidBy": "Costes asignados a {{payer}}",
-        "bareAmount": "{{amount}} · importe sin moneda"
+        "sum": "Total",
+        "sumIn": "Total {{currency}}",
+        "bareAmount": "{{amount}} · importe sin moneda",
+        "legacyAmount": "Precio de compra anterior sin moneda ni asignación: no se incluye en ningún total hasta que añadas ambas.",
+        "undated": {
+          "title": "Sin fecha",
+          "help": "Estos apuntes no tienen fecha, así que no cuentan en ningún periodo. Indica una fecha del apunte para situarlos en uno."
+        }
       },
       "fields": {
         "amountInvalid": "Introduce un importe, por ejemplo 12,50.",
@@ -7081,8 +7113,28 @@
         "unknownPriceHelp": "Los costes quedan marcados como pendientes. Los totales muestran entonces solo los importes conocidos."
       },
       "issues": {
+        "count_one": "{{count}} elemento por revisar",
+        "count_other": "{{count}} elementos por revisar",
+        "ambiguousPosting": "Falta confirmar el importe o la clasificación del apunte.",
+        "ambiguousReceipt": "Asignación del justificante incierta",
         "unknownDate": "Fecha del apunte desconocida",
-        "unknownPayer": "Asignación de los costes desconocida"
+        "unknownCurrency": "Moneda desconocida",
+        "unknownPayer": "Asignación de los costes desconocida",
+        "unknownPrice": "Precio desconocido"
+      },
+      "ratios": {
+        "perDistance": "Por {{distance}}",
+        "perMovingHour": "Por hora en movimiento"
+      },
+      "overview": {
+        "spending": "Gastos",
+        "usage": "Coste por uso",
+        "categories": {
+          "purchase": "Compra de equipamiento",
+          "parts": "Compra de piezas",
+          "service": "Mantenimiento",
+          "other": "Otros gastos con justificante"
+        }
       },
       "receipts": {
         "title": "Justificantes",
@@ -7103,8 +7155,23 @@
         "unnamed": "Justificante sin nombre"
       },
       "split": {
+        "help": "Distribuye el total del justificante entre al menos dos apuntes o entradas de mantenimiento. Todas las partes usan la misma moneda.",
+        "nothing": "Todavía no hay ningún apunte ni mantenimiento entre los que dividir un justificante.",
+        "bookFirst": "Registra primero un apunte.",
         "remaining": "Queda por repartir: {{amount}}",
-        "restFailed": "No se pudo comprobar si el justificante está registrado por completo."
+        "exceeded": "{{amount}} repartidos de más",
+        "done": "Repartido por completo",
+        "missingShare": "Todo está repartido, pero una parte aún no tiene importe.",
+        "restFailed": "No se pudo comprobar si el justificante está registrado por completo.",
+        "dissolves": "Con una sola parte, el justificante deja de estar dividido y pertenece por completo a este apunte.",
+        "share": "Parte {{number}}",
+        "allocation": "Asignar a",
+        "chooseAllocation": "Elige un apunte o una entrada de mantenimiento",
+        "existingPostings": "Apuntes existentes",
+        "serviceEntries": "Entradas de mantenimiento para apuntes nuevos",
+        "shareAmount": "Parte ({{currency}})",
+        "alreadyCharged": "Este mantenimiento ya tiene un apunte. Elígelo si la parte debe sustituir su importe.",
+        "fixed": "Este apunte ya pertenece al justificante. Su asignación no cambia."
       },
       "decisions": {
         "title": "Decidir qué hacer con cada apunte",
@@ -7119,6 +7186,52 @@
         "duplicateHelp": "Confirma que ambos apuntes corresponden al mismo gasto. El apunte conservado mantiene los justificantes de los dos.",
         "assemblyCost": "Este apunte se refiere a un trabajo generado por la operación del conjunto."
       },
+      "editor": {
+        "posting": "Apunte",
+        "split": "Dividir un justificante",
+        "evidence": "Vincular un justificante",
+        "reverse": "Anular apunte",
+        "duplicate": "Fusionar apuntes duplicados"
+      },
+      "comparison": {
+        "title": "Comparar periodos",
+        "chooseTarget": "Elige equipamiento o pieza",
+        "chooseDates": "Indica el inicio y el final de ambos periodos.",
+        "currentSubject": "Selección actual",
+        "yearToDate": "Este año hasta hoy y el año anterior",
+        "noDifference": "Sin diferencia cuando al menos un periodo solo tiene un mínimo documentado (≥) o parte de los importes.",
+        "first": "Primer periodo",
+        "second": "Segundo periodo",
+        "apply": "Comparar",
+        "type": "Tipo de pieza",
+        "allTypes": "Todos los tipos de pieza",
+        "noLifetimes": "No hay historiales de piezas en esta selección.",
+        "incomplete": "Historial incompleto",
+        "ongoing": "Aún sin terminar",
+        "removalReason": "Motivo del desmontaje · {{reason}}",
+        "mountedTime": "Tiempo montado",
+        "positions": "Posiciones de montaje",
+        "unspecifiedPosition": "Posición sin especificar",
+        "since": "Desde el {{date}}",
+        "average_one": "Media de {{count}} pieza al final de su vida útil",
+        "average_other": "Media de {{count}} piezas al final de su vida útil",
+        "difference": "Diferencia (1 − 2)",
+        "generations_one": "{{count}} pieza",
+        "generations_other": "{{count}} piezas",
+        "singles_one": "{{count}} tipo de pieza con una sola pieza",
+        "singles_other": "{{count}} tipos de pieza con una sola pieza",
+        "noAverage": "En una media solo cuentan las piezas retiradas o consumidas con historial completo.",
+        "parts": "Comparar piezas",
+        "allGear": "Todo el equipamiento",
+        "position": "Posición",
+        "status": "Estado",
+        "details": "Todos los valores y posiciones",
+        "averageParts": "Incluidas: {{names}}",
+        "averageBasis": "{{known}} de {{count}} piezas",
+        "averageMounted": "Tiempo montado Ø {{duration}}",
+        "clearPosition": "Quitar filtro",
+        "positionFilter": "Posición: {{position}}"
+      },
       "impact": {
         "title": "Efectos sobre los costes"
       },
@@ -7132,7 +7245,12 @@
         "splitUnpriced": "Un justificante dividido solo sirve para un apunte con importe. Indica el importe o quita la selección del justificante.",
         "receiptCurrency": "El importe del justificante no tiene moneda.",
         "posting": "Elige el apunte.",
-        "linked": "El justificante ya pertenece a este apunte."
+        "linked": "El justificante ya pertenece a este apunte.",
+        "share": "Parte {{number}}: {{problem}}",
+        "shareCurrency": "La moneda del apunte no coincide con la del justificante.",
+        "shareUndated": "El apunte no tiene fecha. Añádela primero en el apunte.",
+        "shareTwice": "Dos partes tienen la misma asignación.",
+        "shareMissing": "Un apunte de este justificante aún no tiene una parte. Añádelo."
       }
     },
     "rotation": {

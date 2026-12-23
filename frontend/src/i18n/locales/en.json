@@ -7019,13 +7019,45 @@
       "freePositions": "Free positions the template keeps: {{positions}}"
     },
     "costs": {
+      "table": {
+        "date": "Date",
+        "item": "For",
+        "kind": "Kind",
+        "amount": "Amount"
+      },
       "title": "Costs",
+      "loading": "Loading bookings…",
       "actions": {
-        "changeSplit": "Change the split"
+        "editNamed": "{{name}}: edit booking",
+        "moreNamed": "{{name}}: more actions",
+        "create": "Add booking",
+        "bookReceipt": "Book as expense",
+        "evidence": "Link as evidence",
+        "reviewPosting": "Review booking",
+        "split": "Split receipt",
+        "changeSplit": "Change the split",
+        "merge": "Merge duplicates",
+        "addShare": "Add allocation",
+        "removeShare": "Remove allocation",
+        "completePosting": "Add currency and what it counts towards"
       },
       "postings": {
+        "title": "Bookings",
+        "empty": "No bookings in this selection.",
+        "noTotals": "No total is available for this selection.",
+        "partialTotal": "Known amounts only",
+        "dateRule": "Bookings follow their booking date. If you transfer a part, its costs still count towards the original equipment or stock.",
+        "related": "Purchases of related parts",
+        "relatedHelp": "These bookings belong to stock or other equipment. The equipment total excludes them.",
         "paidBy": "Costs count towards {{payer}}",
-        "bareAmount": "{{amount}} · amount without currency"
+        "sum": "Total",
+        "sumIn": "Total {{currency}}",
+        "bareAmount": "{{amount}} · amount without currency",
+        "legacyAmount": "Earlier purchase price without a currency or what it counts towards – not included in any total until you add both.",
+        "undated": {
+          "title": "No date",
+          "help": "These bookings have no date, so they count towards no period. Add a booking date to place them in one."
+        }
       },
       "fields": {
         "amountInvalid": "Enter an amount such as 12.50.",
@@ -7081,8 +7113,28 @@
         "unknownPriceHelp": "The costs stay marked as open. Totals then show known amounts only."
       },
       "issues": {
+        "count_one": "{{count}} item to review",
+        "count_other": "{{count}} items to review",
+        "ambiguousPosting": "The booking needs a confirmed amount or classification.",
+        "ambiguousReceipt": "Receipt allocation unclear",
         "unknownDate": "Booking date unknown",
-        "unknownPayer": "Unknown what the costs count towards"
+        "unknownCurrency": "Currency unknown",
+        "unknownPayer": "Unknown what the costs count towards",
+        "unknownPrice": "Price unknown"
+      },
+      "ratios": {
+        "perDistance": "Per {{distance}}",
+        "perMovingHour": "Per moving hour"
+      },
+      "overview": {
+        "spending": "Spending",
+        "usage": "Cost by usage",
+        "categories": {
+          "purchase": "Equipment purchase",
+          "parts": "Parts purchase",
+          "service": "Service",
+          "other": "Other expenses with receipt"
+        }
       },
       "receipts": {
         "title": "Receipts",
@@ -7103,8 +7155,23 @@
         "unnamed": "Receipt without a name"
       },
       "split": {
+        "help": "Allocate the receipt total to at least two bookings or service entries. Each share uses the same currency.",
+        "nothing": "There is no booking or service entry yet that a receipt could be split between.",
+        "bookFirst": "Add a booking first.",
         "remaining": "Left to split: {{amount}}",
-        "restFailed": "Could not check whether the receipt is fully booked."
+        "exceeded": "{{amount}} too much allocated",
+        "done": "Fully split",
+        "missingShare": "Everything is allocated, but one share has no amount yet.",
+        "restFailed": "Could not check whether the receipt is fully booked.",
+        "dissolves": "With a single share, the receipt is no longer split and belongs to this booking alone.",
+        "share": "Allocation {{number}}",
+        "allocation": "Allocate to",
+        "chooseAllocation": "Choose a booking or a service entry",
+        "existingPostings": "Existing bookings",
+        "serviceEntries": "Service entries for new bookings",
+        "shareAmount": "Share ({{currency}})",
+        "alreadyCharged": "This service already has a booking. Choose that booking if the allocation should replace its amount.",
+        "fixed": "This booking already belongs to the receipt. What it counts towards stays the same."
       },
       "decisions": {
         "title": "Decide what happens to each booking",
@@ -7119,6 +7186,52 @@
         "duplicateHelp": "Confirm that both bookings describe the same expense. The retained booking keeps the evidence from both.",
         "assemblyCost": "This booking refers to work created by the assembly operation."
       },
+      "editor": {
+        "posting": "Booking",
+        "split": "Split a receipt",
+        "evidence": "Link a receipt",
+        "reverse": "Reverse booking",
+        "duplicate": "Merge duplicate bookings"
+      },
+      "comparison": {
+        "title": "Compare periods",
+        "chooseTarget": "Choose equipment or a part",
+        "chooseDates": "Enter the start and end of both periods.",
+        "currentSubject": "Current selection",
+        "yearToDate": "This year to date and last year",
+        "noDifference": "No difference where at least one period only has a proven minimum (≥) or some of its amounts.",
+        "first": "First period",
+        "second": "Second period",
+        "apply": "Compare",
+        "type": "Part type",
+        "allTypes": "All part types",
+        "noLifetimes": "No part histories in this selection.",
+        "incomplete": "History incomplete",
+        "ongoing": "Not finished yet",
+        "removalReason": "Removal reason · {{reason}}",
+        "mountedTime": "Time mounted",
+        "positions": "Places mounted",
+        "unspecifiedPosition": "Position unspecified",
+        "since": "Since {{date}}",
+        "average_one": "Average of {{count}} finished part",
+        "average_other": "Average of {{count}} finished parts",
+        "difference": "Difference (1 − 2)",
+        "generations_one": "{{count}} part",
+        "generations_other": "{{count}} parts",
+        "singles_one": "{{count}} part type with only one part",
+        "singles_other": "{{count}} part types with only one part",
+        "noAverage": "Only retired or used-up parts with a complete history count towards an average.",
+        "parts": "Compare parts",
+        "allGear": "All equipment",
+        "position": "Position",
+        "status": "Status",
+        "details": "All values and places",
+        "averageParts": "Included: {{names}}",
+        "averageBasis": "{{known}} of {{count}} parts",
+        "averageMounted": "Ø time mounted {{duration}}",
+        "clearPosition": "Remove filter",
+        "positionFilter": "Position: {{position}}"
+      },
       "impact": {
         "title": "Effects on costs"
       },
@@ -7132,7 +7245,12 @@
         "splitUnpriced": "A split receipt only fits a booking with an amount. Enter the amount or deselect the receipt.",
         "receiptCurrency": "The amount on the receipt has no currency.",
         "posting": "Choose the booking.",
-        "linked": "The receipt already belongs to this booking."
+        "linked": "The receipt already belongs to this booking.",
+        "share": "Allocation {{number}}: {{problem}}",
+        "shareCurrency": "The booking’s currency does not match the receipt’s.",
+        "shareUndated": "The booking has no date. Add it to the booking first.",
+        "shareTwice": "Two allocations go to the same entry.",
+        "shareMissing": "A booking of this receipt has no allocation yet. Add it."
       }
     },
     "rotation": {

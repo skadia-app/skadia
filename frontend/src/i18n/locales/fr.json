@@ -7019,13 +7019,45 @@
       "freePositions": "Positions libres conservées dans le modèle : {{positions}}"
     },
     "costs": {
+      "table": {
+        "date": "Date",
+        "item": "Pour",
+        "kind": "Type",
+        "amount": "Montant"
+      },
       "title": "Coûts",
+      "loading": "Chargement des écritures…",
       "actions": {
-        "changeSplit": "Modifier la répartition"
+        "editNamed": "{{name}} : modifier l’écriture",
+        "moreNamed": "{{name}} : autres actions",
+        "create": "Enregistrer une écriture",
+        "bookReceipt": "Comptabiliser comme dépense",
+        "evidence": "Lier comme justificatif",
+        "reviewPosting": "Vérifier l’écriture",
+        "split": "Répartir le justificatif",
+        "changeSplit": "Modifier la répartition",
+        "merge": "Fusionner les doublons",
+        "addShare": "Ajouter une part",
+        "removeShare": "Retirer la part",
+        "completePosting": "Ajouter la devise et l’imputation"
       },
       "postings": {
+        "title": "Écritures",
+        "empty": "Aucune écriture dans cette sélection.",
+        "noTotals": "Aucun total pour cette sélection.",
+        "partialTotal": "Uniquement les montants connus",
+        "dateRule": "La date d’écriture détermine la période. Si tu transfères une pièce, l’imputation d’origine des coûts est conservée.",
+        "related": "Achats des pièces montées",
+        "relatedHelp": "Ces écritures concernent le stock ou un autre équipement. Le total de l’équipement les exclut.",
         "paidBy": "Coûts imputés à {{payer}}",
-        "bareAmount": "{{amount}} · montant sans devise"
+        "sum": "Total",
+        "sumIn": "Total {{currency}}",
+        "bareAmount": "{{amount}} · montant sans devise",
+        "legacyAmount": "Ancien prix d’achat sans devise ni imputation – exclu de tous les totaux tant que tu n’ajoutes pas les deux.",
+        "undated": {
+          "title": "Sans date",
+          "help": "Ces écritures n’ont pas de date et ne comptent donc dans aucune période. Indique une date d’écriture pour les placer dans une période."
+        }
       },
       "fields": {
         "amountInvalid": "Saisis un montant, par exemple 12,50.",
@@ -7081,8 +7113,28 @@
         "unknownPriceHelp": "Les coûts restent signalés comme ouverts. Les totaux n’affichent alors que les montants connus."
       },
       "issues": {
+        "count_one": "{{count}} élément à vérifier",
+        "count_other": "{{count}} éléments à vérifier",
+        "ambiguousPosting": "Le montant ou la catégorie de l’écriture reste à confirmer.",
+        "ambiguousReceipt": "Affectation du justificatif incertaine",
         "unknownDate": "Date d’écriture inconnue",
-        "unknownPayer": "Imputation des coûts inconnue"
+        "unknownCurrency": "Devise inconnue",
+        "unknownPayer": "Imputation des coûts inconnue",
+        "unknownPrice": "Prix inconnu"
+      },
+      "ratios": {
+        "perDistance": "Pour {{distance}}",
+        "perMovingHour": "Par heure en mouvement"
+      },
+      "overview": {
+        "spending": "Dépenses",
+        "usage": "Coût selon l’usage",
+        "categories": {
+          "purchase": "Achat d’équipement",
+          "parts": "Achat de pièces",
+          "service": "Entretien",
+          "other": "Autres dépenses avec justificatif"
+        }
       },
       "receipts": {
         "title": "Justificatifs",
@@ -7103,8 +7155,23 @@
         "unnamed": "Justificatif sans nom"
       },
       "split": {
+        "help": "Répartis le total du justificatif entre au moins deux écritures ou entrées d’entretien. Toutes les parts utilisent la même devise.",
+        "nothing": "Il n’y a pas encore d’écriture ni d’entretien sur lesquels répartir un justificatif.",
+        "bookFirst": "Enregistre d’abord une écriture.",
         "remaining": "Reste à répartir : {{amount}}",
-        "restFailed": "Impossible de vérifier si le justificatif est entièrement comptabilisé."
+        "exceeded": "{{amount}} répartis en trop",
+        "done": "Entièrement réparti",
+        "missingShare": "Tout est réparti, mais une part n’a pas encore de montant.",
+        "restFailed": "Impossible de vérifier si le justificatif est entièrement comptabilisé.",
+        "dissolves": "Avec une seule part, le justificatif n’est plus réparti et appartient entièrement à cette écriture.",
+        "share": "Part {{number}}",
+        "allocation": "Affecter à",
+        "chooseAllocation": "Choisis une écriture ou une entrée d’entretien",
+        "existingPostings": "Écritures existantes",
+        "serviceEntries": "Entrées d’entretien pour de nouvelles écritures",
+        "shareAmount": "Part ({{currency}})",
+        "alreadyCharged": "Cette intervention a déjà une écriture. Choisis cette écriture si la part doit remplacer son montant.",
+        "fixed": "Cette écriture est déjà liée au justificatif. Son affectation ne change pas."
       },
       "decisions": {
         "title": "Décider du sort de chaque écriture",
@@ -7119,6 +7186,52 @@
         "duplicateHelp": "Confirme que les deux écritures décrivent la même dépense. L’écriture conservée garde les justificatifs des deux.",
         "assemblyCost": "Cette écriture se rapporte à une intervention créée par l’opération sur l’ensemble."
       },
+      "editor": {
+        "posting": "Écriture",
+        "split": "Répartir un justificatif",
+        "evidence": "Lier un justificatif",
+        "reverse": "Contrepasser l’écriture",
+        "duplicate": "Fusionner des écritures en double"
+      },
+      "comparison": {
+        "title": "Comparer les périodes",
+        "chooseTarget": "Choisis un équipement ou une pièce",
+        "chooseDates": "Indique le début et la fin des deux périodes.",
+        "currentSubject": "Sélection actuelle",
+        "yearToDate": "Cette année à ce jour et l’année précédente",
+        "noDifference": "Pas de différence si au moins une période n’a qu’un minimum attesté (≥) ou une partie des montants.",
+        "first": "Première période",
+        "second": "Deuxième période",
+        "apply": "Comparer",
+        "type": "Type de pièce",
+        "allTypes": "Tous les types de pièces",
+        "noLifetimes": "Aucun historique de pièce dans cette sélection.",
+        "incomplete": "Historique incomplet",
+        "ongoing": "Pas encore terminé",
+        "removalReason": "Motif du démontage · {{reason}}",
+        "mountedTime": "Durée de montage",
+        "positions": "Emplacements de montage",
+        "unspecifiedPosition": "Emplacement non précisé",
+        "since": "Depuis le {{date}}",
+        "average_one": "Moyenne sur {{count}} pièce en fin de vie",
+        "average_other": "Moyenne sur {{count}} pièces en fin de vie",
+        "difference": "Différence (1 − 2)",
+        "generations_one": "{{count}} pièce",
+        "generations_other": "{{count}} pièces",
+        "singles_one": "{{count}} type de pièce avec une seule pièce",
+        "singles_other": "{{count}} types de pièces avec une seule pièce",
+        "noAverage": "Seules les pièces retirées ou consommées dont l’historique est complet comptent dans une moyenne.",
+        "parts": "Comparer les pièces",
+        "allGear": "Tout l’équipement",
+        "position": "Emplacement",
+        "status": "État",
+        "details": "Toutes les valeurs et tous les emplacements",
+        "averageParts": "Pris en compte : {{names}}",
+        "averageBasis": "{{known}} pièces sur {{count}}",
+        "averageMounted": "Durée de montage Ø {{duration}}",
+        "clearPosition": "Retirer le filtre",
+        "positionFilter": "Position : {{position}}"
+      },
       "impact": {
         "title": "Effets sur les coûts"
       },
@@ -7132,7 +7245,12 @@
         "splitUnpriced": "Un justificatif réparti ne convient qu’à une écriture avec montant. Indique le montant ou désélectionne le justificatif.",
         "receiptCurrency": "Le montant du justificatif n’a pas de devise.",
         "posting": "Choisis l’écriture.",
-        "linked": "Le justificatif appartient déjà à cette écriture."
+        "linked": "Le justificatif appartient déjà à cette écriture.",
+        "share": "Part {{number}} : {{problem}}",
+        "shareCurrency": "La devise de l’écriture ne correspond pas à celle du justificatif.",
+        "shareUndated": "L’écriture n’a pas de date. Ajoute-la d’abord dans l’écriture.",
+        "shareTwice": "Deux parts ont la même affectation.",
+        "shareMissing": "Une écriture de ce justificatif n’a pas encore de part. Ajoute-la."
       }
     },
     "rotation": {
