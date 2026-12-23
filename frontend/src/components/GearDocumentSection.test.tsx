@@ -344,6 +344,31 @@ describe('GearDocumentSection', () => {
     pdfMock.pageState = 'ready'
   })
 
+  it('is a dialog that keeps the focus and returns it', async () => {
+    const user = userEvent.setup()
+    pdfMock.broken = false
+    openPdfFixture('pdf-1', 'focus.pdf')
+
+    renderSection()
+    const opener = (await screen.findByText('focus.pdf')).closest('button')
+    if (!opener) throw new Error('the document is no button')
+    await user.click(opener)
+
+    const dialog = screen.getByRole('dialog', { name: 'focus.pdf' })
+    await within(dialog).findByTestId('pdf-page')
+    const first = within(dialog).getByRole('button', { name: i18n.t('common.close') })
+    expect(first).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(dialog).toContainElement(document.activeElement as HTMLElement)
+    expect(first).not.toHaveFocus()
+    await user.tab()
+    expect(first).toHaveFocus()
+
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(opener).toHaveFocus()
+  })
+
   it('prints the rendered pages of the loaded document from the page itself', async () => {
     const user = userEvent.setup()
     const openSpy = vi.spyOn(window, 'open').mockReturnValue(null)

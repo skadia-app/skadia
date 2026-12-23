@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react'
 import 'react-pdf/dist/Page/TextLayer.css'
 import 'react-pdf/dist/Page/AnnotationLayer.css'
 import { Printer } from 'lucide-react'
@@ -6,7 +6,7 @@ import type { PDFDocumentProxy } from 'pdfjs-dist'
 import { useTranslation } from 'react-i18next'
 import ConfirmModal from '@/components/ConfirmModal'
 import { Spinner } from '@/components/ui/Spinner'
-import { useEscapeKey } from '@/hooks/useEscapeKey'
+import { useDialogFocus } from '@/hooks/useDialogFocus'
 import { pdfjsDocumentOptions, pdfjsWorkerSrc } from '@/lib/pdfjsAssets'
 import { LARGE_PRINT_PAGES, preparePrint, type PreparedPrint } from '@/lib/printPdfDocument'
 import { useToast } from '@/lib/toast'
@@ -276,7 +276,8 @@ export default function DocumentPreviewPanel({
     window.addEventListener('mouseup', onUp)
   }, [])
 
-  useEscapeKey(onClose, !confirmLargePrint)
+  const titleId = useId()
+  const { panelRef, handleKeyDown, handleFocus } = useDialogFocus(onClose)
 
   const isPdf = contentType === 'application/pdf'
   const isImage = contentType.startsWith('image/')
@@ -301,7 +302,14 @@ export default function DocumentPreviewPanel({
 
       {/* Panel */}
       <div
-        className="relative w-full max-w-none bg-white dark:bg-neutral-900 shadow-2xl border-l border-neutral-200 dark:border-neutral-800 flex flex-col animate-slide-in-right"
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        onKeyDown={handleKeyDown}
+        onFocus={handleFocus}
+        className="relative w-full max-w-none bg-white dark:bg-neutral-900 shadow-2xl border-l border-neutral-200 dark:border-neutral-800 flex flex-col animate-slide-in-right outline-none"
         style={{ width: `min(100vw, ${panelWidth}px)` }}
         onClick={e => e.stopPropagation()}
       >
@@ -315,7 +323,7 @@ export default function DocumentPreviewPanel({
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-neutral-100 dark:border-neutral-800">
           <div className="min-w-0">
-            <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 truncate">
+            <h3 id={titleId} className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 truncate">
               {title || filename}
             </h3>
             <p className="text-xs text-neutral-500 mt-0.5">{details}</p>
