@@ -86,6 +86,25 @@ describe('Personal catalog', () => {
     expect((await screen.findByText('Travel set')).closest('li')).toHaveFocus()
     expect(screen.getByRole('searchbox')).toHaveValue('')
   })
+  it('creates a personal list and validates missing choices before submitting it with the field', async () => {
+    const { review } = await show()
+    click('Fields')
+    click('New field')
+    set('Field name', 'Finish style')
+    set('Field type', 'enum')
+    click('Review changes')
+    expect(screen.getByRole('alert')).toHaveTextContent('Finish style · Add at least one option.')
+    expect(review).not.toHaveBeenCalled()
+    click('Add option')
+    set('Option', 'Matte')
+    click('Review changes')
+    const catalog = review.mock.calls[0][0][0].data.catalog
+    expect(catalog.attributes).toEqual([
+      ...own.attributes,
+      expect.objectContaining({ valueType: 'enum', optionSetKey: catalog.optionSets[0].key }),
+    ])
+    expect(catalog.optionSets[0].options[0].labelDe).toBe('Matte')
+  })
   it('keeps an unsaved draft across views, warns before the page closes and asks before discarding it', async () => {
     const { unmount } = await show()
     click('Part types')

@@ -6740,7 +6740,8 @@
       "attributes": "Champs",
       "new": {
         "componentTypes": "Nouveau type de pièce",
-        "gearTypes": "Nouveau type d’équipement"
+        "gearTypes": "Nouveau type d’équipement",
+        "attributes": "Nouveau champ"
       },
       "addAlternative": "Créer un groupe d’alternatives",
       "addCondition": "Ajouter une condition",

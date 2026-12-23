@@ -6740,7 +6740,8 @@
       "attributes": "Felder",
       "new": {
         "componentTypes": "Neuer Teiletyp",
-        "gearTypes": "Neuer Ausrüstungstyp"
+        "gearTypes": "Neuer Ausrüstungstyp",
+        "attributes": "Neues Feld"
       },
       "addAlternative": "Neue Alternativgruppe anlegen",
       "addCondition": "Bedingung hinzufügen",
