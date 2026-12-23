@@ -244,6 +244,7 @@ func TestAPIScopePolicy_ChiWalkParityAndSecurityInvariants(t *testing.T) {
 		route(http.MethodGet, "/api/v1/gear/workshop"),
 		route(http.MethodPost, "/api/v1/gear/workshop/preview"),
 		route(http.MethodPost, "/api/v1/gear/workshop/commit"),
+		route(http.MethodPost, "/api/v1/gear/workshop/restore-notices/{id}/dismiss"),
 	} {
 		if _, ok := validRoutes[rk]; !ok {
 			t.Errorf("workshop route %s %s is not registered", rk.Method, rk.Pattern)

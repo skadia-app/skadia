@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
@@ -110,6 +112,22 @@ func (h *Handler) PreviewWorkshop(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) CommitWorkshop(w http.ResponseWriter, r *http.Request) {
 	workshopChange(h, w, r, h.DB.CommitWorkshop)
+}
+
+// DismissWorkshopRestoreNotice closes a restore notice of the workshop
+// review (POST /gear/workshop/restore-notices/{id}/dismiss).
+func (h *Handler) DismissWorkshopRestoreNotice(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	id := chi.URLParam(r, "id")
+	if !databaseID(id) {
+		workshopResponse(w, r, nil, database.ErrWorkshopTarget)
+		return
+	}
+	err := h.DB.DismissWorkshopRestoreNotice(r.Context(), userID, id)
+	workshopResponse(w, r, map[string]string{"id": id}, err)
 }
 
 // workshopResponse writes the result or the refusal of a workshop route.

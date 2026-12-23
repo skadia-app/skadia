@@ -572,6 +572,7 @@ func mountAPIRoutes(
 			r.Get("/gear/distinct-pairs", h.ListDistinctGear)
 			r.Group(func(r chi.Router) {
 				r.Use(handler.RequireRecordIDs)
+				r.Post("/gear/workshop/restore-notices/{id}/dismiss", h.DismissWorkshopRestoreNotice)
 				r.Put("/gear/{id}/distinct-from/{otherId}", h.KeepGearDistinct)
 				r.Delete("/gear/{id}/distinct-from/{otherId}", h.AllowGearDuplicate)
 				r.Patch("/gear/{id}/review", h.PatchGearReview)
