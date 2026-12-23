@@ -8780,7 +8780,9 @@
         "status": "Status"
       },
       "tabs": {
-        "data": "Stammdaten"
+        "label": "Bereiche der Ausrüstung",
+        "data": "Stammdaten",
+        "wear": "Wartung & Verschleiß"
       },
       "required": {
         "message": "Diese Ausrüstung wird inzwischen in der Werkstatt geführt. Die Änderung wurde nicht gespeichert – erfasse sie dort mit Vorschau.",
@@ -8899,7 +8901,7 @@
       "backToGear": "← Ausrüstung",
       "backToOverview": "Zurück zur Übersicht",
       "error": "Fehler",
-      "loadingGear": "Lade Ausrüstung...",
+      "loadingGear": "Ausrüstung wird geladen …",
       "no": "Nein",
       "notSet": "Nicht gesetzt",
       "now": "Jetzt",

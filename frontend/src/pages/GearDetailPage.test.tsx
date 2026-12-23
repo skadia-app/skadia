@@ -2,11 +2,12 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import { beforeEach, describe, it, expect, vi } from 'vitest'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 import GearDetailPage from './GearDetailPage'
 import type { Gear, GearComponent, ChainRotationGroup, BikeSetup, ComponentTypePreset } from '@/api/types'
+import { noticeCounts } from '@/test/noticeCounts'
 import {
   createServiceInterval,
   createChainRotation,
@@ -119,26 +120,105 @@ vi.mock('@/lib/modal', () => ({
 
 vi.mock('@/providers/UserProvider', () => ({
   useUser: () => mockUserPrefs,
-  useCurrentUserId: () => 'owner-a',
+  useCurrentUserId: () => mockWorkshop.user,
+}))
+
+// The workshop endpoint answers per account; accounts that keep their equipment
+// history in the workshop ("activated") get the workshop tabs.
+const mockWorkshop = vi.hoisted(() => ({
+  user: 'owner-a',
+  activated: {} as Record<string, boolean>,
+  notices: {} as Record<string, unknown>,
+  requests: [] as { user: string; path: string }[],
+}))
+
+vi.mock('@/api/client', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/client')>()),
+  apiClient: vi.fn((path: string) => {
+    const user = mockWorkshop.user
+    mockWorkshop.requests.push({ user, path })
+    if (!path.startsWith('/gear/workshop')) return Promise.reject(new Error(`unexpected request ${path}`))
+    const query = new URLSearchParams(path.split('?')[1] ?? '')
+    return Promise.resolve(workshopView(query, !!mockWorkshop.activated[user], mockWorkshop.notices[user]))
+  }),
 }))
 
 vi.mock('@/components/GearDocumentSection', () => ({ default: () => null }))
 vi.mock('@/components/GearForm', () => ({ default: () => null }))
+vi.mock('@/components/gear/workshop/detail/EquipmentOverview', () => ({
+  EquipmentOverview: () => <p>workshop overview body</p>,
+}))
+vi.mock('@/components/gear/workshop/detail/EquipmentComponents', () => ({
+  EquipmentComponents: () => <p>workshop parts body</p>,
+}))
+vi.mock('@/components/gear/workshop/detail/EquipmentCare', () => ({
+  EquipmentCare: () => <p>workshop care body</p>,
+}))
+vi.mock('@/components/gear/workshop/detail/EquipmentCosts', () => ({
+  EquipmentCosts: () => <p>workshop costs body</p>,
+}))
+vi.mock('@/components/gear/workshop/history/HistoryPanel', () => ({
+  HistoryPanel: () => <p>workshop history body</p>,
+}))
 
-function renderPage(initialPath = '/gear/g1') {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+function workshopView(query: URLSearchParams, activated: boolean, notices?: unknown) {
+  const where = { state: 'active', free: false, active: true, reminders: true }
+  const gearId = query.get('gear') ?? 'g1'
   return {
-    client,
-    ...render(
-      <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={[initialPath]}>
-          <Routes>
-            <Route path="/gear/:id" element={<GearDetailPage />} />
-          </Routes>
-        </MemoryRouter>
-      </QueryClientProvider>,
-    ),
+    revision: 'r1',
+    zone: 'UTC',
+    activated,
+    now: '2026-03-02T10:00:00Z',
+    asOf: '2026-03-02T10:00:00Z',
+    range: {},
+    view: query.get('view') ?? 'equipment',
+    section: query.get('section') ?? 'items',
+    mount: 'current',
+    gear: {
+      target: { kind: 'gear', id: gearId },
+      name: 'Testrad',
+      typeKey: 'bike',
+      review: 'none',
+      today: where,
+      at: where,
+      totals: { distance_m: { value: 1000 } },
+      lifetime: {},
+      notices,
+    },
+    items: [],
+    positions: [],
+    intervals: [],
+    operations: [],
+    evidence: [],
+    proposals: null,
+    conflicts: [],
+    legacyConflicts: [],
+    rotations: [],
+    counts: {},
   }
+}
+
+function LocationProbe() {
+  const location = useLocation()
+  return <output data-testid="location">{location.search}</output>
+}
+
+function renderPage(
+  initialPath = '/gear/g1',
+  client = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } }),
+) {
+  const tree = () => (
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[initialPath]}>
+        <Routes>
+          <Route path="/gear/:id" element={<GearDetailPage />} />
+        </Routes>
+        <LocationProbe />
+      </MemoryRouter>
+    </QueryClientProvider>
+  )
+  const result = render(tree())
+  return { client, ...result, rerenderPage: () => result.rerender(tree()) }
 }
 
 function componentPresetFixture(overrides: Partial<ComponentTypePreset> = {}): ComponentTypePreset {
@@ -154,6 +234,10 @@ function componentPresetFixture(overrides: Partial<ComponentTypePreset> = {}): C
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mockWorkshop.user = 'owner-a'
+  mockWorkshop.activated = {}
+  mockWorkshop.notices = {}
+  mockWorkshop.requests = []
   mockUserPrefs.locale = 'de'
   mockUserPrefs.units = 'metric'
   vi.mocked(fetchGearDetail).mockResolvedValue(MOCK_GEAR)
@@ -1100,5 +1184,135 @@ describe('BikeSetupsSection — Setup tab', () => {
     // No component-mutation prompt / dialog should have appeared.
     expect(screen.queryByText(/Teile.*geändert/i)).not.toBeInTheDocument()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+})
+
+const overdueInspection = {
+  counts: noticeCounts({ open: 4, tasks: 3, measurements: 1, parts: 1, all: 6, due: 3, dueSoon: 1, unclear: 2 }),
+  matches: 4,
+  rows: null,
+  first: {
+    id: 'notice-inspect',
+    kind: 'task',
+    name: 'Vorderreifen prüfen',
+    target: { kind: 'part', id: 'tyre' },
+    targetName: 'Vorderreifen #42',
+    state: 'overdue',
+  },
+}
+
+describe('GearDetailPage before and after the workshop takeover', () => {
+  it('keeps the original header, tabs and editors for accounts not yet in the workshop', async () => {
+    renderPage('/gear/g1')
+    const tabs = await screen.findAllByRole('tab')
+    expect(tabs.map(tab => tab.textContent)).toEqual(['Stammdaten', 'Sportarten', 'Teile', 'Setups', 'Verschleiß'])
+    expect(screen.getByRole('button', { name: 'Status ändern' })).toBeInTheDocument()
+    expect(screen.queryByText('workshop parts body')).not.toBeInTheDocument()
+    expect(screen.queryByText('Heute')).not.toBeInTheDocument()
+  })
+
+  it('shows the workshop header and tabs for accounts kept in the workshop', async () => {
+    const user = userEvent.setup()
+    mockWorkshop.activated['owner-a'] = true
+    renderPage('/gear/g1')
+    expect(await screen.findByText('workshop parts body')).toBeInTheDocument()
+    const tabs = screen.getAllByRole('tab')
+    expect(tabs.map(tab => tab.textContent)).toEqual([
+      'Teile',
+      'Wartung & Verschleiß',
+      'Historie',
+      'Kosten',
+      'Setups',
+      'Stammdaten',
+    ])
+    // Phones wrap the tabs into rows of 40 px targets instead of a strip that scrolls out of sight.
+    const tabList = screen.getByRole('tablist', { name: 'Bereiche der Ausrüstung' })
+    expect(tabList).toHaveClass('flex-wrap', 'w-full', 'sm:flex-nowrap')
+    expect(tabList).not.toHaveClass('w-max')
+    for (const tab of tabs) expect(tab).toHaveClass('max-sm:min-h-10', 'max-sm:flex-auto')
+    expect(screen.getByRole('tab', { name: 'Teile' })).toHaveAttribute('data-state', 'active')
+    expect(screen.queryByRole('button', { name: 'Status ändern' })).not.toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Status ändern' })).toBeInTheDocument()
+    for (const [name, body, search] of [
+      ['Wartung & Verschleiß', 'workshop care body', '?tab=wear'],
+      ['Historie', 'workshop history body', '?tab=history'],
+      ['Kosten', 'workshop costs body', '?tab=costs'],
+    ] as const) {
+      await user.click(screen.getByRole('tab', { name }))
+      expect(await screen.findByText(body)).toBeInTheDocument()
+      expect(screen.getByTestId('location')).toHaveTextContent(search)
+    }
+    await user.click(screen.getByRole('tab', { name: 'Setups' }))
+    expect(await screen.findByRole('heading', { name: 'Setups' })).toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: 'Stammdaten' }))
+    expect(await screen.findByText('workshop overview body')).toBeInTheDocument()
+    expect(screen.getByTestId('location')).toHaveTextContent('?tab=data')
+  })
+
+  it('marks the maintenance tab while the header alone counts what is due', async () => {
+    mockWorkshop.activated['owner-a'] = true
+    mockWorkshop.notices['owner-a'] = overdueInspection
+    renderPage('/gear/g1')
+    const tab = await screen.findByRole('tab', { name: 'Wartung & Verschleiß, 3 jetzt fällig' })
+    expect(tab).toHaveTextContent(/^Wartung & Verschleiß$/)
+    expect(screen.getAllByText(/3 jetzt fällig/)).toHaveLength(1)
+    expect(screen.getByRole('tab', { name: 'Historie' })).toBeInTheDocument()
+  })
+
+  it('shows the scope in the breadcrumb and adds equipment from the picker', async () => {
+    const user = userEvent.setup()
+    mockWorkshop.activated['owner-a'] = true
+    renderPage('/gear/g1?period=thisYear')
+    const crumb = await screen.findByRole('link', { name: 'Räder' })
+    expect(crumb).toHaveAttribute('href', '/gear?period=thisYear&type=bike')
+    const picker = screen.getByRole('combobox', { name: 'Ausrüstung wechseln' })
+    await user.selectOptions(picker, '＋ Ausrüstung hinzufügen')
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    expect(picker).toHaveValue('g1')
+  })
+
+  it('falls back from setups to components for equipment other than bikes', async () => {
+    mockWorkshop.activated['owner-a'] = true
+    vi.mocked(fetchGearDetail).mockResolvedValue({
+      ...MOCK_GEAR,
+      type: 'shoes.running',
+      scope: 'shoes',
+      components: [],
+    })
+    renderPage('/gear/g1?tab=setups')
+    expect(await screen.findByText('workshop parts body')).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'Setups' })).not.toBeInTheDocument()
+  })
+
+  it("shows today's most urgent notice in every tab and keeps the range when opening it", async () => {
+    const user = userEvent.setup()
+    mockWorkshop.activated['owner-a'] = true
+    mockWorkshop.notices['owner-a'] = overdueInspection
+    renderPage('/gear/g1?tab=costs&period=lastYear')
+    expect(await screen.findByText('workshop costs body')).toBeInTheDocument()
+    const today = await screen.findByRole('button', { name: /Vorderreifen #42 · Vorderreifen prüfen/ })
+    expect(screen.getByRole('button', { name: '3 jetzt fällig · 1 bald fällig · 2 zu klären' })).toBeInTheDocument()
+    await user.click(today)
+    // Case 23: the header opens the overdue inspection and keeps the earlier range for the way back.
+    await waitFor(() =>
+      expect(screen.getByTestId('location').textContent).toBe(
+        '?period=lastYear&tab=wear&care=tasks&focus=notice-inspect&careFilter=all',
+      ),
+    )
+    expect(await screen.findByText('workshop care body')).toBeInTheDocument()
+  })
+
+  it('does not show workshop data of the previous account after switching accounts', async () => {
+    mockWorkshop.activated['owner-a'] = true
+    mockWorkshop.notices['owner-a'] = overdueInspection
+    const { rerenderPage } = renderPage('/gear/g1')
+    expect(await screen.findByRole('button', { name: /Vorderreifen prüfen/ })).toBeInTheDocument()
+
+    mockWorkshop.user = 'owner-b'
+    rerenderPage()
+    expect(await screen.findByRole('tab', { name: 'Stammdaten' })).toBeInTheDocument()
+    expect(screen.queryByText(/Vorderreifen prüfen/)).not.toBeInTheDocument()
+    expect(screen.queryByText('workshop parts body')).not.toBeInTheDocument()
+    expect(mockWorkshop.requests.some(request => request.user === 'owner-b')).toBe(true)
   })
 })
