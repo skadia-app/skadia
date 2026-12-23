@@ -6570,6 +6570,9 @@
       "links": {
         "newTab": "(se abre en una pestaña nueva)"
       }
+    },
+    "problems": {
+      "busy": "Ahora mismo se está guardando otro cambio de tu equipamiento. Lo que has escrito se conserva: inténtalo de nuevo en un momento."
     }
   },
   "gearPages": {
@@ -9329,6 +9332,32 @@
         "completedMessage": "La actividad se fusionó correctamente.",
         "failedTitle": "Fusion fallida",
         "primarySetMessage": "La actividad fusionada ahora es primaria para el grupo."
+      },
+      "warnings": {
+        "title_missing": "La fuente elegida no tiene título. Se mantiene el título predeterminado.",
+        "title_not_copied": "No se ha aplicado el título elegido. Cámbialo en la actividad.",
+        "gear_missing": "La fuente elegida no tiene equipamiento. Se mantiene el de la fuente principal.",
+        "gear_not_copied": "No se ha copiado el equipamiento. Asígnalo tú a la actividad.",
+        "gear_unavailable": "No se ha copiado el equipamiento: al empezar la actividad estaba guardado o retirado, o su historial no está claro. Revísalo en el taller.",
+        "tags_incomplete": "No se han copiado todos los tags. Revisa los tags de la actividad.",
+        "tags_outdated": "Puede que los tags no se muestren o filtren bien en todas partes. Revisa los tags de la actividad.",
+        "values_not_updated": "Algunos valores siguen siendo los de la fuente principal porque no se han podido recalcular.",
+        "details_incomplete": "Faltan algunos datos de las otras fuentes.",
+        "elevation_approximate": "No se ha podido recalcular el desnivel y puede ser inexacto.",
+        "lifts_may_return": "Puede que se vuelvan a proponer remontes que rechazaste.",
+        "file_details_incomplete": "En el archivo FIT de la actividad fusionada faltan algunos datos de los archivos originales.",
+        "file_details_missing": "El archivo FIT de la actividad fusionada solo contiene las mediciones. Faltan los demás datos de los archivos originales.",
+        "file_not_attached": "No se ha podido guardar el archivo FIT de la actividad fusionada. Las mediciones están completas.",
+        "other": "Algunos datos no se han aplicado como elegiste. Revisa la actividad."
+      },
+      "failures": {
+        "fusion_busy": "Se está modificando una de las actividades o ya hay otra fusión en curso. Inténtalo de nuevo en un momento.",
+        "fusion_sources_changed": "El grupo de una actividad acaba de cambiar. Revisa tu selección e inténtalo de nuevo.",
+        "fusion_source_missing": "Una de las actividades o su grupo ya no existe. Vuelve a elegir las fuentes.",
+        "fusion_already_merged": "Al menos una de estas actividades ya pertenece a una fusión. Quítala de la selección.",
+        "fusion_source_is_leg": "Una selección es solo un tramo de una actividad multideporte. Elige la actividad completa.",
+        "split_in_progress": "Se está dividiendo una de las actividades. Fusiónalas cuando haya terminado.",
+        "other": "No se han podido fusionar las actividades."
       }
     },
     "recordingGroup": {

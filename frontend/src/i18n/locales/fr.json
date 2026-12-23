@@ -6570,6 +6570,9 @@
       "links": {
         "newTab": "(s’ouvre dans un nouvel onglet)"
       }
+    },
+    "problems": {
+      "busy": "Une autre modification de ton équipement est en cours d’enregistrement. Tes saisies sont conservées – réessaie dans un instant."
     }
   },
   "gearPages": {
@@ -9329,6 +9332,32 @@
         "completedMessage": "L'activité a été fusionnée.",
         "failedTitle": "Fusion échouée",
         "primarySetMessage": "L'activité fusionnée est maintenant primaire pour le groupe."
+      },
+      "warnings": {
+        "title_missing": "La source choisie n’a pas de titre. Le titre par défaut est conservé.",
+        "title_not_copied": "Le titre choisi n’a pas été repris. Modifie-le dans l’activité.",
+        "gear_missing": "La source choisie n’a pas d’équipement. Celui de la source principale est conservé.",
+        "gear_not_copied": "L’équipement n’a pas été repris. Attribue-le toi-même à l’activité.",
+        "gear_unavailable": "L’équipement n’a pas été repris : il était rangé ou retiré au début de l’activité, ou son historique n’est pas clair. Vérifie-le dans l’atelier.",
+        "tags_incomplete": "Tous les tags n’ont pas été repris. Vérifie les tags de l’activité.",
+        "tags_outdated": "Les tags ne sont peut-être pas affichés ou filtrés correctement partout. Vérifie les tags de l’activité.",
+        "values_not_updated": "Certaines valeurs viennent encore de la source principale, car elles n’ont pas pu être recalculées.",
+        "details_incomplete": "Certaines informations des autres sources manquent.",
+        "elevation_approximate": "Le dénivelé n’a pas pu être recalculé et peut être inexact.",
+        "lifts_may_return": "Des remontées que tu as refusées seront peut-être proposées à nouveau.",
+        "other": "Certaines informations n’ont pas été reprises comme choisi. Vérifie l’activité.",
+        "file_details_incomplete": "Certaines informations des fichiers d’origine manquent dans le fichier FIT de l’activité fusionnée.",
+        "file_details_missing": "Le fichier FIT de l’activité fusionnée ne contient que les mesures. Les autres informations des fichiers d’origine manquent.",
+        "file_not_attached": "Le fichier FIT de l’activité fusionnée n’a pas pu être enregistré. Les mesures sont complètes."
+      },
+      "failures": {
+        "fusion_busy": "Une des activités est en cours de modification, ou une autre fusion est déjà en cours. Réessaie dans un instant.",
+        "fusion_sources_changed": "Le groupe d’une activité vient de changer. Vérifie ta sélection et réessaie.",
+        "fusion_source_missing": "Une des activités ou son groupe n’existe plus. Choisis à nouveau les sources.",
+        "fusion_already_merged": "Au moins une de ces activités fait déjà partie d’une fusion. Retire-la de la sélection.",
+        "fusion_source_is_leg": "Une sélection n’est qu’une partie d’une activité multisport. Choisis plutôt l’activité entière.",
+        "split_in_progress": "Une des activités est en cours de division. Fusionne-les une fois que c’est terminé.",
+        "other": "Les activités n’ont pas pu être fusionnées."
       }
     },
     "recordingGroup": {

@@ -6570,6 +6570,9 @@
       "links": {
         "newTab": "(opens in a new tab)"
       }
+    },
+    "problems": {
+      "busy": "Another change to your equipment is being saved right now. Your entries are kept – try again in a moment."
     }
   },
   "gearPages": {
@@ -9329,6 +9332,32 @@
         "completedMessage": "The activity was fused successfully.",
         "failedTitle": "Fusion failed",
         "primarySetMessage": "The fused activity is now primary for the group."
+      },
+      "warnings": {
+        "title_missing": "The chosen source has no title. The default title stays.",
+        "title_not_copied": "The chosen title was not applied. Change it in the activity.",
+        "gear_missing": "The chosen source has no gear. The gear of the main source stays.",
+        "gear_not_copied": "The gear was not copied. Assign it to the activity yourself.",
+        "gear_unavailable": "The gear was not copied: it was in storage or retired when the activity started, or its history is unclear. Check it in the workshop.",
+        "tags_incomplete": "Not all tags were copied. Check the tags of the activity.",
+        "tags_outdated": "The tags may not be shown or filtered correctly everywhere. Check the tags of the activity.",
+        "values_not_updated": "Some values still come from the main source because they could not be recalculated.",
+        "details_incomplete": "Some details from the other sources are missing.",
+        "elevation_approximate": "The elevation could not be recalculated and may be inaccurate.",
+        "lifts_may_return": "Lifts you rejected may be suggested again.",
+        "file_details_incomplete": "Some details from the original files are missing in the FIT file of the fused activity.",
+        "file_details_missing": "The FIT file of the fused activity only contains the measurements. Other details from the original files are missing.",
+        "file_not_attached": "The FIT file of the fused activity could not be saved. The measurements are complete.",
+        "other": "Some details were not applied as chosen. Check the activity."
+      },
+      "failures": {
+        "fusion_busy": "One of the activities is being changed, or another fusion is already running. Try again in a moment.",
+        "fusion_sources_changed": "The group of an activity has just changed. Check your selection and try again.",
+        "fusion_source_missing": "One of the activities or its group no longer exists. Choose the sources again.",
+        "fusion_already_merged": "At least one of these activities already belongs to a fusion. Remove it from the selection.",
+        "fusion_source_is_leg": "One selection is only a leg of a multisport activity. Choose the whole activity instead.",
+        "split_in_progress": "One of the activities is being split. Fuse them once that is done.",
+        "other": "The activities could not be fused."
       }
     },
     "recordingGroup": {

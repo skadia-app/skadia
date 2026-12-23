@@ -28,12 +28,21 @@ export async function revertFusion(activityId: string): Promise<void> {
   return apiClient<void>(`/activities/${activityId}/revert-fusion`, { method: 'POST' })
 }
 
+/** A part of a completed merge that did not turn out as chosen; `message` is the English fallback. */
+interface FusionWarning {
+  code: string
+  params?: Record<string, unknown>
+  message: string
+}
+
 export interface FusionMergeResponse {
   id: string
   /** Non-fatal backend warnings (gear copy failed, title nil, etc.).
    *  Absent or empty means no warnings. Read defensively — older servers
    *  always omit this field. */
   warnings?: string[]
+  /** The same warnings in the same order with their codes. */
+  warning_details?: FusionWarning[]
 }
 
 export async function executeFusionMerge(req: FusionMergeRequest): Promise<FusionMergeResponse> {
