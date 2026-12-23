@@ -43,8 +43,10 @@ func TestTrySessionLock(t *testing.T) {
 		t.Fatal("lock acquired twice")
 	}
 
-	lock.Unlock()
-	lock.Unlock()
+	// Every call returns the result of the first.
+	if first, second := lock.Unlock(), lock.Unlock(); !first || !second {
+		t.Fatalf("Unlock of a held lock = %t, then %t; want true both times", first, second)
+	}
 	if got := pool.Stat().AcquiredConns(); got != 0 {
 		t.Fatalf("connections still acquired after Unlock = %d", got)
 	}
@@ -77,14 +79,74 @@ func TestTrySessionLockClosesTheSessionAfterAFailedQuery(t *testing.T) {
 		return pid
 	}
 	before := backend()
-	if lock, err := dbutil.TrySessionLock(t.Context(), pool, testLockKey, "test"); err == nil {
+	lock, err := dbutil.TrySessionLock(t.Context(), pool, testLockKey, "test")
+	if err == nil {
 		if lock != nil {
 			lock.Unlock()
 		}
 		t.Fatal("the failed lock query went unnoticed")
 	}
+	if errors.Is(err, dbutil.ErrSessionLockNoConnection) {
+		t.Fatalf("a failed lock query is reported as a missing connection: %v", err)
+	}
 	if after := backend(); after == before {
 		t.Fatal("the session of the failed lock query serves the next caller")
+	}
+}
+
+// A caller that tells a missing connection from a failed lock statement
+// relies on the marker error. The cause must stay visible next to it.
+func TestSessionLockReportsAMissingConnection(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for name, take := range map[string]func(context.Context, *pgxpool.Pool, int64, string) (*dbutil.SessionLock, error){
+		"TrySessionLock":     dbutil.TrySessionLock,
+		"AcquireSessionLock": dbutil.AcquireSessionLock,
+	} {
+		_, err := take(ctx, pool, testLockKey, "test")
+		if !errors.Is(err, dbutil.ErrSessionLockNoConnection) || !errors.Is(err, context.Canceled) {
+			t.Fatalf("%s without a connection = %v, want the marker and context.Canceled", name, err)
+		}
+	}
+	if got := pool.Stat().AcquiredConns(); got != 0 {
+		t.Fatalf("connections still acquired = %d", got)
+	}
+}
+
+// A release that the server does not confirm is reported, and the session
+// that may still hold the lock does not go back to the pool.
+func TestUnlockReportsAnUnconfirmedRelease(t *testing.T) {
+	pool := testdb.Open(t)
+	lock := tryLock(t, pool)
+	if lock == nil {
+		t.Fatal("free lock not acquired")
+	}
+	var pid int
+	if err := lock.Conn().QueryRow(t.Context(),
+		`SELECT pg_backend_pid() FROM pg_advisory_unlock($1)`, testLockKey).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	if first, second := lock.Unlock(), lock.Unlock(); first || second {
+		t.Fatalf("Unlock = %t, then %t, although the session no longer held the lock", first, second)
+	}
+	// The server ends the closed session in the background.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var alive bool
+		if err := pool.QueryRow(t.Context(),
+			`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1)`, pid).Scan(&alive); err != nil {
+			t.Fatal(err)
+		}
+		// The pool gives the slot of a closed connection back in the background.
+		if !alive && pool.Stat().AcquiredConns() == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("session of the unconfirmed release still open = %t, connections acquired = %d",
+				alive, pool.Stat().AcquiredConns())
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -112,7 +174,9 @@ func TestSessionLockEndsWithItsSession(t *testing.T) {
 	if _, err := lock.Conn().Exec(t.Context(), `SELECT 1`); err == nil {
 		t.Fatal("statement on the lost session succeeded")
 	}
-	lock.Unlock()
+	if lock.Unlock() {
+		t.Fatal("Unlock reported a release that the lost session could not confirm")
+	}
 	// The pool gives the slot of a closed connection back in the background.
 	deadline := time.Now().Add(5 * time.Second)
 	for pool.Stat().AcquiredConns() != 1 {

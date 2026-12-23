@@ -51,7 +51,7 @@ func (db *DB) AcquireBestEffortLock(ctx context.Context, userID string) (context
 			return nil, nil, err
 		}
 		if lock != nil {
-			return context.WithValue(ctx, bestEffortSessionKey{db.Pool}, lock.Conn()), lock.Unlock, nil
+			return context.WithValue(ctx, bestEffortSessionKey{db.Pool}, lock.Conn()), func() { lock.Unlock() }, nil
 		}
 		timer := time.NewTimer(backoff + time.Duration(rand.Int64N(int64(backoff/2))))
 		select {
