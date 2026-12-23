@@ -1,13 +1,218 @@
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { WorkshopDirectSpan, WorkshopMountUse, WorkshopPreview, WorkshopRow, WorkshopTarget } from '@/api/workshop'
+import {
+  useCurrentInventory,
+  useWorkshopRevision,
+  type WorkshopRequest,
+  type WorkshopChange,
+  type WorkshopDirectSpan,
+  type WorkshopMountUse,
+  type WorkshopTarget,
+  type WorkshopView,
+  type WorkshopRow,
+  type WorkshopResult,
+  type WorkshopPreview,
+} from '@/api/workshop'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { useGearSchema } from '@/lib/gearSchema'
-import { formatUsageMetric } from '@/lib/gearUsageMetrics'
+import { CatalogImpact, savedCatalog } from './catalog/CatalogImpact'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
-import { formatChangeInstant } from './dates'
-import { markReading } from './format'
+import { ChangePreview } from './ChangePreview'
+import { createWorkshopRequest, movedTo } from './changeRequest'
+import { CostImpactView } from './costs/CostImpactView'
+import { useRowNames } from './equipmentNames'
 import { positionLabels } from './positionLabels'
-import { mountedOn } from './rows'
+import { previewLabel } from './previewNames'
+import { IdentityImpact } from './IdentityImpact'
+import { MaintenanceImpact } from './maintenance/MaintenanceImpact'
+import { RotationImpact } from './rotation/RotationImpact'
+import { ReviewImpact } from './review/ReviewImpact'
+import type { ReviewLinks } from './review/reviewTypes'
+import { isOlderRevision, oldestRevision, rebaseChanges, replacesRecords, type DraftBase } from './rebase'
+import type { Refusal } from './refusal'
+import { lookup, mountedOn, uniqueRows, withDetails } from './rows'
+import { formatChangeInstant } from './dates'
+import { formatUsageMetric } from '@/lib/gearUsageMetrics'
+import { markReading } from './format'
+
+type Batch = readonly WorkshopChange<object>[]
+type Done = (result: WorkshopResult) => void
+/** Takes the reason back to the editor when the change cannot be recorded as entered. */
+export type Refused = (refusal: Refusal) => void
+interface Review {
+  /** The batch the dialog opened with. */
+  request: WorkshopRequest
+  /** The changes under review; after a change elsewhere they are applied to the state in `base`. */
+  changes: Batch
+  base: DraftBase
+  /** The entries the user saw while changing them. */
+  origin: readonly WorkshopRow[]
+  /** The draft is known to be older than what the page has read since. */
+  outdated: boolean
+  done?: Done
+  refused?: Refused
+  /** Answers to the questions of the batch this one amends. */
+  answers?: Readonly<Record<string, string>>
+}
+/**
+ * Opens the confirmation. `done` closes the form the changes come from; without it there is none to go back to. `base` is the state the changes were built from: a draft that was open for a while passes
+ * what it started with, never the page's newer revision. `refused` takes back why the change cannot be recorded.
+ */
+export type StartReview = (changes: Batch, done?: Done, base?: string | DraftBase, refused?: Refused) => void
+/** The changes and their base with "now" at this moment. */
+function atThisMoment(changes: Batch, base: DraftBase): { changes: Batch; base: DraftBase } {
+  if (!base.now) return { changes, base }
+  const now = new Date().toISOString()
+  return { changes: movedTo(changes, base.now, now), base: { ...base, now } }
+}
+export function useConfirmation(
+  view: WorkshopView,
+  rows: readonly WorkshopRow[],
+  links: ReviewLinks,
+  /** The revision of the inventory among the rows, which can be older than the page. */
+  inventoryRevision?: string,
+) {
+  const [pending, setPending] = useState<Review>()
+  const currentRevision = useWorkshopRevision()
+  const currentInventory = useCurrentInventory()
+  const start: StartReview = (entered, done, from, refused) => {
+    const built =
+      typeof from === 'object'
+        ? from
+        : {
+            revision:
+              from ?? (replacesRecords(entered) ? oldestRevision(view.revision, inventoryRevision) : view.revision),
+            rows,
+            rotations: view.rotations,
+          }
+    const { changes, base } = atThisMoment(entered, built)
+    const records = replacesRecords(entered)
+    setPending({
+      request: createWorkshopRequest(base.revision, changes),
+      changes,
+      base,
+      origin: base.rows,
+      outdated:
+        typeof from !== 'string' &&
+        (isOlderRevision(base.revision, view.revision) || (records && !!base.rowsOfOtherTime)),
+      done,
+      refused,
+    })
+  }
+  // The rows of an earlier time say what a change replaces; places and names in the preview are those of today.
+  const shown = pending
+    ? pending.base.asOf
+      ? uniqueRows(pending.base.rows, rows)
+      : uniqueRows(rows, pending.base.rows)
+    : rows
+  const rowName = useRowNames(pending ? shown : [])
+  function name(target: WorkshopTarget) {
+    const row = lookup(shown, target)
+    return row && rowName(row)
+  }
+  // Equipment of the same name is told apart in the effects as well, as in the choice before.
+  const told = shown.map(row => (row.target.kind === 'gear' ? { ...row, name: rowName(row), number: undefined } : row))
+  function amend(changes: Batch, revision: string, answers: Readonly<Record<string, string>>) {
+    if (!pending) return
+    const base = { ...pending.base, revision }
+    const request = createWorkshopRequest(revision, changes)
+    setPending({ ...pending, request, changes, base, outdated: false, answers })
+  }
+  /** The batch for the current state, with what was saved elsewhere since the draft was opened. */
+  async function refresh({ request, ...review }: Review) {
+    const records = replacesRecords(review.changes)
+    const inventory = records
+      ? await currentInventory(review.base.asOf)
+      : { ...review.base, revision: await currentRevision() }
+    // A change dated before what was saved in between would come before it and have no effect.
+    const { changes, base } = atThisMoment(review.changes, review.base)
+    const current: DraftBase = {
+      ...inventory,
+      rows: base.asOf ? withDetails(inventory.rows, base.rows) : inventory.rows,
+      asOf: base.asOf,
+      now: base.now,
+    }
+    const rebased = records ? rebaseChanges(changes, base, current) : changes
+    // The dialog stays; only its batch and the state it is compared with move on. What differs only because the user
+    // saw the entry at another time was not changed elsewhere.
+    const next = {
+      changes: rebased,
+      base: records ? current : { ...base, revision: current.revision },
+      origin: records && base.rowsOfOtherTime ? current.rows : review.origin,
+    }
+    setPending(shown => (shown?.request === request ? { ...shown, ...next } : shown))
+    return createWorkshopRequest(inventory.revision, rebased)
+  }
+  const confirmation = pending && (
+    <ChangePreview
+      request={pending.request}
+      zone={view.zone}
+      targetLabel={name}
+      answers={pending.answers}
+      // Only a form has something to close once its change is saved.
+      direct={!pending.done}
+      onBack={refusal => {
+        setPending(undefined)
+        if (refusal) pending.refused?.(refusal)
+      }}
+      onCommitted={result => {
+        setPending(undefined)
+        pending.done?.(result)
+      }}
+      outdated={pending.outdated}
+      // A catalog change replaces the whole personal catalog. Sending it again on top of a newer state would undo what
+      // was saved in between, so its editor has to compare first.
+      refreshRequest={savedCatalog(pending.changes) ? undefined : () => refresh(pending)}
+    >
+      {(preview, answers) => (
+        <>
+          <CatalogImpact changes={pending.changes} rows={shown} />
+          <IdentityImpact
+            operations={preview.operations}
+            rows={uniqueRows(shown, pending.base.rows)}
+            origin={pending.origin}
+          />
+          {!pending.base.asOf && <StaysMounted preview={preview} rows={shown} />}
+          {!preview.merge && (
+            <MountChanges preview={preview} zone={view.zone} name={previewLabel(preview, name)} rows={shown} />
+          )}
+          <MaintenanceImpact
+            impact={preview.serviceImpact}
+            operations={preview.operations}
+            rows={told}
+            names={preview.names}
+            zone={view.zone}
+          />
+          <CostImpactView
+            impact={preview.costImpact}
+            operations={preview.operations}
+            rows={told}
+            zone={view.zone}
+            receiptTitles={preview.receiptTitles}
+            names={preview.names}
+          />
+          <RotationImpact
+            inventory={shown}
+            operations={preview.operations}
+            references={preview.references}
+            names={preview.names}
+            rotations={pending.base.rotations ?? view.rotations}
+            onEnroll={change => amend([...pending.changes, change], preview.revision, answers)}
+          />
+          <ReviewImpact
+            {...links}
+            inventory={shown}
+            preview={preview}
+            changes={pending.changes}
+            zone={view.zone}
+            onAmend={changes => amend(changes, preview.revision, answers)}
+          />
+        </>
+      )}
+    </ChangePreview>
+  )
+  return { start, confirmation }
+}
 
 /** Says how many parts stay on equipment that is retired. */
 export function StaysMounted({ preview, rows }: { preview: WorkshopPreview; rows: readonly WorkshopRow[] }) {
