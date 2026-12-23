@@ -17,6 +17,7 @@ import { haversineM } from '@/lib/geoUtils'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { cn, findClosestIdx } from '@/lib/utils'
 import { EDIT_COLOR } from './editorColors'
+import { BarButton, SegmentEditorBar, type SegmentEditorBarActions } from './SegmentEditorBar'
 
 echarts.use([
   LineChart,
@@ -35,7 +36,7 @@ export interface TrackPoint {
   elevation?: number | null
 }
 
-export interface TrackModeBottomBarProps {
+export interface TrackModeBottomBarProps extends SegmentEditorBarActions {
   trackPoints: TrackPoint[]
   range: [number, number]
   onRangeChange: (r: [number, number]) => void
@@ -45,7 +46,6 @@ export interface TrackModeBottomBarProps {
   onReset: () => void
   /** Resets everything: geometry selection plus all form fields. */
   onResetAll: () => void
-  onPreviewOrSave: () => void
   /** Fired when the hover position on the chart changes. index = track-point index (0-based), null = no hover. */
   onHover?: (index: number | null) => void
 }
@@ -53,7 +53,7 @@ export interface TrackModeBottomBarProps {
 export function TrackModeBottomBar(props: TrackModeBottomBarProps) {
   const { t } = useTranslation()
   const { formatDistanceCompact, formatElevation } = useUnitFormatters()
-  const { trackPoints, range, onRangeChange, onCommitRange, onReverse, onReset, onResetAll, onPreviewOrSave, onHover } =
+  const { trackPoints, range, onRangeChange, onCommitRange, onReverse, onReset, onResetAll, onHover, ...actions } =
     props
   const chartRef = useRef<HTMLDivElement | null>(null)
   const echartsInstanceRef = useRef<echarts.ECharts | null>(null)
@@ -400,175 +400,141 @@ export function TrackModeBottomBar(props: TrackModeBottomBarProps) {
   }
 
   return (
-    <div className="border-t border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 px-3 pt-2 pb-2">
-      {/* Row 1 — Elevation brush chart */}
-      <div className="mb-1.5">
-        <div className="flex items-center gap-2 px-0 pb-1">
-          <span className="text-[10px] font-semibold tracking-wider text-neutral-500 dark:text-neutral-400 uppercase">
-            {t('segmentEditor.sidebar.fields.elevationProfile')}
-          </span>
-          <span className="text-[10px] text-neutral-400 dark:text-neutral-600">
-            {t('segmentEditor.track.brushHint')}
-          </span>
-          <div className="flex-1" />
-          {isZoomed && (
-            <button
-              type="button"
-              onClick={handleZoomReset}
-              title={t('segmentEditor.track.resetZoomTitle')}
-              className={cn(
-                'flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px]',
-                'bg-neutral-200 dark:bg-neutral-700 text-neutral-600 dark:text-neutral-300',
-                'hover:bg-neutral-300 dark:hover:bg-neutral-600 transition-colors',
-              )}
-            >
-              <ZoomIn className="size-2.5" />
-              <span>{t('segmentEditor.track.resetZoom')}</span>
-            </button>
-          )}
-        </div>
-        <div className="relative">
-          <div ref={chartRef} className="h-[116px] w-full" />
-          {!hasElevation && (
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-              <span className="text-xs text-neutral-400 dark:text-neutral-600">
-                {t('segmentEditor.track.noElevation')}
+    <SegmentEditorBar
+      {...actions}
+      canSave
+      header={
+        <>
+          {/* Row 1 — Elevation brush chart */}
+          <div className="mb-1.5">
+            <div className="flex items-center gap-2 px-0 pb-1">
+              <span className="text-[10px] font-semibold tracking-wider text-neutral-500 dark:text-neutral-400 uppercase">
+                {t('segmentEditor.sidebar.fields.elevationProfile')}
               </span>
+              <span className="text-[10px] text-neutral-400 dark:text-neutral-600">
+                {t('segmentEditor.track.brushHint')}
+              </span>
+              <div className="flex-1" />
+              {isZoomed && (
+                <button
+                  type="button"
+                  onClick={handleZoomReset}
+                  title={t('segmentEditor.track.resetZoomTitle')}
+                  className={cn(
+                    'flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px]',
+                    'bg-neutral-200 dark:bg-neutral-700 text-neutral-600 dark:text-neutral-300',
+                    'hover:bg-neutral-300 dark:hover:bg-neutral-600 transition-colors',
+                  )}
+                >
+                  <ZoomIn className="size-2.5" />
+                  <span>{t('segmentEditor.track.resetZoom')}</span>
+                </button>
+              )}
             </div>
-          )}
-        </div>
-      </div>
+            <div className="relative">
+              <div ref={chartRef} className="h-[116px] w-full" />
+              {!hasElevation && (
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                  <span className="text-xs text-neutral-400 dark:text-neutral-600">
+                    {t('segmentEditor.track.noElevation')}
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
 
-      {/* Row 2 — Pointer-capture dual-thumb range slider */}
-      {/* setStart/setEnd from useRangeBrush fire onBrushChange → onRangeChange (state update).
+          {/* Row 2 — Pointer-capture dual-thumb range slider */}
+          {/* setStart/setEnd from useRangeBrush fire onBrushChange → onRangeChange (state update).
           onCommitRange is called on pointerUp via DualRangeSlider.onCommit (fitBounds). */}
-      <div className="mb-2 flex items-center gap-2">
-        <span className="w-14 shrink-0 font-mono text-xs text-neutral-500 dark:text-neutral-500">{startDistance}</span>
-        <DualRangeSlider
-          min={0}
-          max={trackPoints.length - 1}
-          start={range[0]}
-          end={range[1]}
-          onStartChange={setStart}
-          onEndChange={setEnd}
-          onCommit={onCommitRange}
-        />
-        <span className="w-14 shrink-0 text-right font-mono text-xs text-neutral-500 dark:text-neutral-500">
-          {endDistance}
-        </span>
-      </div>
-
-      {/* Row 3 — Stepper controls + action buttons */}
-      <div className="flex items-center gap-2">
-        <PillGroup
-          label={t('segmentDetail.controls.start')}
-          value={range[0]}
-          totalPoints={trackPoints.length}
-          onPrev={() => setStart(range[0] - 1)}
-          onNext={() => setStart(range[0] + 1)}
-          handleRef={startRef}
-          onKeyDown={handleKeyDown('start')}
-        />
-        <PillGroup
-          label={t('segmentEditor.track.end')}
-          value={range[1]}
-          totalPoints={trackPoints.length}
-          onPrev={() => setEnd(range[1] - 1)}
-          onNext={() => setEnd(range[1] + 1)}
-          handleRef={endRef}
-          onKeyDown={handleKeyDown('end')}
-        />
-        <span className="ml-1 text-xs text-neutral-400 dark:text-neutral-600">
-          {t('segmentEditor.track.keyboardHint')}
-        </span>
-
-        <div className="flex-1" />
-
-        {/* Reverse */}
-        <button
-          type="button"
-          onClick={onReverse}
-          title={t('segmentEditor.common.reverseDirection')}
-          className={cn(
-            'flex items-center gap-1.5 rounded-md px-2 py-1 text-xs',
-            'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300',
-            'border border-neutral-200 dark:border-neutral-700',
-            'transition-colors hover:bg-neutral-200 dark:hover:bg-neutral-700 hover:text-neutral-900 dark:hover:text-white',
-          )}
-        >
-          <ArrowLeftRight className="size-3.5" />
-          <span>{t('segmentEditor.common.reverse')}</span>
-        </button>
-
-        {/* Reset geometry only, separate from the full reset. */}
-        <button
-          type="button"
-          onClick={onReset}
-          title={t('segmentEditor.track.resetGeometryTitle')}
-          className={cn(
-            'rounded-md px-2 py-1 text-xs',
-            'bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400',
-            'border border-neutral-200 dark:border-neutral-700',
-            'transition-colors hover:bg-neutral-200 dark:hover:bg-neutral-700 hover:text-neutral-700 dark:hover:text-neutral-300',
-          )}
-        >
-          {t('segmentEditor.track.geometry')}
-        </button>
-
-        {/* Reset all: geometry plus form fields, with inline confirmation. */}
-        {confirmResetAll ? (
-          <span className="flex items-center gap-1 text-xs">
-            <span className="shrink-0 text-neutral-600 dark:text-neutral-300">
-              {t('segmentEditor.track.resetAllConfirm')}
+          <div className="mb-2 flex items-center gap-2">
+            <span className="w-14 shrink-0 font-mono text-xs text-neutral-500 dark:text-neutral-500">
+              {startDistance}
             </span>
-            <button
-              type="button"
-              onClick={() => {
-                setConfirmResetAll(false)
-                onResetAll()
-              }}
-              className="rounded-md border border-red-300 dark:border-red-700 bg-red-50 dark:bg-red-900/40 px-2 py-1 text-xs font-medium text-red-700 dark:text-red-300 transition-colors hover:bg-red-100 dark:hover:bg-red-900/60"
-            >
-              {t('common.yes')}
-            </button>
-            <button
-              type="button"
-              onClick={() => setConfirmResetAll(false)}
-              className="rounded-md border border-neutral-200 dark:border-neutral-700 bg-neutral-100 dark:bg-neutral-800 px-2 py-1 text-xs text-neutral-600 dark:text-neutral-300 transition-colors hover:bg-neutral-200 dark:hover:bg-neutral-700"
-            >
-              {t('common.no')}
-            </button>
+            <DualRangeSlider
+              min={0}
+              max={trackPoints.length - 1}
+              start={range[0]}
+              end={range[1]}
+              onStartChange={setStart}
+              onEndChange={setEnd}
+              onCommit={onCommitRange}
+            />
+            <span className="w-14 shrink-0 text-right font-mono text-xs text-neutral-500 dark:text-neutral-500">
+              {endDistance}
+            </span>
+          </div>
+        </>
+      }
+    >
+      <PillGroup
+        label={t('segmentDetail.controls.start')}
+        value={range[0]}
+        totalPoints={trackPoints.length}
+        onPrev={() => setStart(range[0] - 1)}
+        onNext={() => setStart(range[0] + 1)}
+        handleRef={startRef}
+        onKeyDown={handleKeyDown('start')}
+      />
+      <PillGroup
+        label={t('segmentEditor.track.end')}
+        value={range[1]}
+        totalPoints={trackPoints.length}
+        onPrev={() => setEnd(range[1] - 1)}
+        onNext={() => setEnd(range[1] + 1)}
+        handleRef={endRef}
+        onKeyDown={handleKeyDown('end')}
+      />
+      <span className="ml-1 text-xs text-neutral-400 dark:text-neutral-600">
+        {t('segmentEditor.track.keyboardHint')}
+      </span>
+
+      <div className="flex-1" />
+
+      <BarButton
+        icon={<ArrowLeftRight />}
+        label={t('segmentEditor.common.reverse')}
+        title={t('segmentEditor.common.reverseDirection')}
+        onClick={onReverse}
+      />
+      {/* Reset geometry only, separate from the full reset. */}
+      <BarButton
+        label={t('segmentEditor.track.geometry')}
+        title={t('segmentEditor.track.resetGeometryTitle')}
+        onClick={onReset}
+      />
+
+      {/* Reset all: geometry plus form fields, with inline confirmation. */}
+      {confirmResetAll ? (
+        <span className="flex items-center gap-1 text-xs">
+          <span className="shrink-0 text-neutral-600 dark:text-neutral-300">
+            {t('segmentEditor.track.resetAllConfirm')}
           </span>
-        ) : (
           <button
             type="button"
-            onClick={() => setConfirmResetAll(true)}
-            title={t('segmentEditor.track.resetAllTitle')}
-            className={cn(
-              'rounded-md px-2 py-1 text-xs',
-              'bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400',
-              'border border-neutral-200 dark:border-neutral-700',
-              'transition-colors hover:bg-neutral-200 dark:hover:bg-neutral-700 hover:text-neutral-700 dark:hover:text-neutral-300',
-            )}
+            onClick={() => {
+              setConfirmResetAll(false)
+              onResetAll()
+            }}
+            className="rounded-md border border-red-300 dark:border-red-700 bg-red-50 dark:bg-red-900/40 px-2 py-1 text-xs font-medium text-red-700 dark:text-red-300 transition-colors hover:bg-red-100 dark:hover:bg-red-900/60"
           >
-            {t('segmentEditor.track.everything')}
+            {t('common.yes')}
           </button>
-        )}
-
-        {/* Primary CTA — orange accent */}
-        <button
-          type="button"
-          onClick={onPreviewOrSave}
-          className={cn(
-            'rounded-md px-3 py-1 text-xs font-medium text-white transition-colors shadow-sm',
-            'bg-accent-DEFAULT hover:bg-accent-600',
-            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT focus-visible:ring-offset-1',
-          )}
-        >
-          {t('common.save')}
-        </button>
-      </div>
-    </div>
+          <button
+            type="button"
+            onClick={() => setConfirmResetAll(false)}
+            className="rounded-md border border-neutral-200 dark:border-neutral-700 bg-neutral-100 dark:bg-neutral-800 px-2 py-1 text-xs text-neutral-600 dark:text-neutral-300 transition-colors hover:bg-neutral-200 dark:hover:bg-neutral-700"
+          >
+            {t('common.no')}
+          </button>
+        </span>
+      ) : (
+        <BarButton
+          label={t('segmentEditor.track.everything')}
+          title={t('segmentEditor.track.resetAllTitle')}
+          onClick={() => setConfirmResetAll(true)}
+        />
+      )}
+    </SegmentEditorBar>
   )
 }
 

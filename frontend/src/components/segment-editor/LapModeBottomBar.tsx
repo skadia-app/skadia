@@ -2,21 +2,21 @@
 import { Flag } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
+import { BarButton, SegmentEditorBar, type SegmentEditorBarActions } from './SegmentEditorBar'
 
-export interface LapModeBottomBarProps {
+export interface LapModeBottomBarProps extends SegmentEditorBarActions {
   detectedLaps: number
   onBack: () => void
-  onPreviewOrSave: () => void
 }
 
-export function LapModeBottomBar({ detectedLaps, onBack, onPreviewOrSave }: LapModeBottomBarProps) {
+export function LapModeBottomBar({ detectedLaps, onBack, ...actions }: LapModeBottomBarProps) {
   const { t } = useTranslation()
   const hasLaps = detectedLaps >= 1
 
   return (
-    <div className="flex h-[52px] items-center gap-2 border-t border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 px-3">
+    <SegmentEditorBar {...actions} canSave={hasLaps}>
       {/* Lap count indicator */}
-      <div className="flex items-center gap-1.5">
+      <div className="flex flex-1 items-center gap-1.5">
         <Flag
           className={cn(
             'size-3.5 shrink-0',
@@ -33,37 +33,7 @@ export function LapModeBottomBar({ detectedLaps, onBack, onPreviewOrSave }: LapM
           </span>
         )}
       </div>
-
-      <div className="flex-1" />
-
-      {/* Back */}
-      <button
-        type="button"
-        onClick={onBack}
-        className={cn(
-          'rounded-md px-2 py-1 text-xs',
-          'bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400',
-          'border border-neutral-200 dark:border-neutral-700',
-          'transition-colors hover:bg-neutral-200 dark:hover:bg-neutral-700 hover:text-neutral-700 dark:hover:text-neutral-300',
-        )}
-      >
-        {t('common.back')}
-      </button>
-
-      {/* Primary CTA — orange accent */}
-      <button
-        type="button"
-        onClick={onPreviewOrSave}
-        disabled={!hasLaps}
-        className={cn(
-          'rounded-md px-3 py-1 text-xs font-medium text-white transition-colors shadow-sm',
-          'bg-accent-DEFAULT hover:bg-accent-600',
-          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT focus-visible:ring-offset-1',
-          'disabled:pointer-events-none disabled:opacity-40',
-        )}
-      >
-        {t('common.save')}
-      </button>
-    </div>
+      <BarButton label={t('common.back')} onClick={onBack} />
+    </SegmentEditorBar>
   )
 }

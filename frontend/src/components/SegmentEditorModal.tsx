@@ -180,21 +180,19 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
               onReverse={track.handleTrackReverse}
               onReset={handleRangeReset}
               onResetAll={handleFullReset}
-              onPreviewOrSave={handleSave}
+              onSave={handleSave}
               onHover={track.setHoverIndex}
             />
           )}
           {mode === 'draw' && (
             <DrawModeBottomBar drawing={drawing} distanceKm={info?.distanceKm ?? 0} onSave={handleSave} />
           )}
-          {mode === 'lap' && (
-            <LapModeBottomBar detectedLaps={detectedLaps} onBack={clearLaps} onPreviewOrSave={handleSave} />
-          )}
+          {mode === 'lap' && <LapModeBottomBar detectedLaps={detectedLaps} onBack={clearLaps} onSave={handleSave} />}
           {mode === 'checkpoint' && (
             <CheckpointModeBottomBar
               controlCount={checkpointControls.length}
               onClear={clearCheckpoints}
-              onPreviewOrSave={handleSave}
+              onSave={handleSave}
             />
           )}
         </div>

@@ -133,11 +133,11 @@ vi.mock('@/hooks/useCapabilities', () => ({ useCapabilities: () => ({}) }))
 vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'de', units: 'metric' }) }))
 // The track chart requires a canvas renderer; this test asserts the actual map preview instead.
 vi.mock('./segment-editor/TrackModeBottomBar', () => ({
-  TrackModeBottomBar: (props: { onReverse: () => void; onResetAll: () => void; onPreviewOrSave: () => void }) => (
+  TrackModeBottomBar: (props: { onReverse: () => void; onResetAll: () => void; onSave: () => void }) => (
     <>
       <button onClick={props.onReverse}>reverse</button>
       <button onClick={props.onResetAll}>reset all</button>
-      <button onClick={props.onPreviewOrSave}>save track</button>
+      <button onClick={props.onSave}>save track</button>
     </>
   ),
 }))
