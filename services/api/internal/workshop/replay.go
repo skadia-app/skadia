@@ -106,6 +106,14 @@ func (p Projection) nameEntries(err error) error {
 	return err
 }
 
+func Replay(history []Operation) (Projection, error) {
+	p, err := replayInventoryAndCare(history)
+	if err == nil && p.hasRotations() {
+		p.Rotations, err = replayRotations(p.journal, p.rotationBaseline(), nil)
+	}
+	return p, err
+}
+
 func replayInventoryAndCare(history []Operation) (Projection, error) {
 	p, err := replayJournal(history)
 	return p, p.nameEntries(err)
