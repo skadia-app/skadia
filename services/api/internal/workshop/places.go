@@ -2,6 +2,7 @@ package workshop
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 )
 
@@ -183,4 +184,78 @@ func (r *assemblyReplay) chain(id string) (parts []string, entries []Contradicti
 		parts, entries = append(parts, id), append(entries, r.placed[id])
 	}
 	return parts, entries
+}
+
+// PlannedEntries tells CheckPlaces which entries PlanMountings made.
+type PlannedEntries struct {
+	IDs   map[string]bool
+	Asked map[string]bool // the parts that the findings of the plan ask about
+	// Recorded holds the mountings before the change.
+	Recorded Timeline
+}
+
+// settles reports whether a planned entry may take the place of the part: the
+// user is asked about it, or its mounting ended at that time already, as when
+// the plan writes the entry again that ended it.
+func (e PlannedEntries) settles(op Operation, part string) bool {
+	return e.IDs[op.ID] && (e.Asked[part] || slices.ContainsFunc(e.Recorded.Direct, func(s DirectSpan) bool {
+		return s.PartID == part && s.End.Equal(op.At)
+	}))
+}
+
+// CheckPlaces refuses entries about to be saved that put a part to a place
+// which another part still holds that they do not name: the user has to say
+// what happens to it. A correction may only do so where the entry it corrects
+// already gave that place away. It and a cancellation can change which of the
+// other parts yields, and so can a new entry for later ones; the comparison
+// of the mountings shows that.
+//
+// before is the account without the conversions among the entries. Such an
+// entry places what the converted gear carried anew, throughout the history.
+func (p Projection) CheckPlaces(before Projection, added []Operation, plan PlannedEntries) error {
+	converted := slices.ContainsFunc(added, func(op Operation) bool { return op.Kind == "conversion" })
+	for _, d := range p.Assembly.displaced {
+		i := slices.IndexFunc(added, func(op Operation) bool {
+			return op.ID == d.change || op.Kind == "takeover" && slices.ContainsFunc(p.Legacy.Baseline, func(c Change) bool { return c.ID == d.change })
+		})
+		if i < 0 && (!converted || slices.ContainsFunc(before.Assembly.displaced, func(o displacement) bool { return o.change == d.change && o.part == d.part })) ||
+			i >= 0 && (plan.settles(added[i], d.part) || p.backdated(d, added[i]) || p.gaveAway(d, added[i])) {
+			continue
+		}
+		return p.nameEntries(fmt.Errorf("change %q: %w", d.change, d.conflict))
+	}
+	return nil
+}
+
+// backdated reports whether a part came to the place only with an entry that
+// was recorded after the one which takes the place from it.
+func (p Projection) backdated(d displacement, op Operation) bool {
+	return slices.ContainsFunc(p.Operations, func(o Operation) bool {
+		return o.Sequence > op.Sequence && slices.ContainsFunc(d.held, func(e ContradictingEntry) bool { return e.order == o.Order && e.at.Equal(o.At) })
+	})
+}
+
+// gaveAway reports whether the entry that op corrects gave the same place to
+// a part, whichever it was and whenever that was.
+func (p Projection) gaveAway(d displacement, op Operation) bool {
+	at, corrects := p.journal.index[op.Supersedes]
+	if !corrects {
+		return false
+	}
+	prior, err := DecodeEffects(p.journal.recorded[at])
+	if err != nil {
+		return false
+	}
+	type place struct {
+		parent Target
+		slot   string
+	}
+	placeOf := func(m Move) place { return place{p.holder(directParent(m.ParentID, m.GearID)), m.Slot} }
+	for _, m := range p.journal.effects[op.ID].Moves {
+		if slices.Contains(d.claimant, p.current(Target{PartTarget, m.PartID}).ID) &&
+			!slices.ContainsFunc(prior.Moves, func(was Move) bool { return placeOf(was) == placeOf(m) }) {
+			return false
+		}
+	}
+	return true
 }
