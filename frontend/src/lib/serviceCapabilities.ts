@@ -23,7 +23,9 @@ export interface MapServiceLayer {
   /** Contains further layers of the list. Some services draw nothing for it. */
   isGroup: boolean
   /** Styles to choose from besides the one the service uses on its own. */
-  styles: { name: string; title: string }[]
+  styles: { name: string; title: string /** Address of its image, as the service writes it. */; legend?: string }[]
+  /** The same for the style the service uses on its own. */
+  legend?: string
   /** Hides everything below it, so it is meant as a base map. */
   opaque: boolean
   /** The times it can be drawn for, as the service lists them; null when it has none. */
@@ -112,6 +114,10 @@ export const onlyOpaque = (formats: string[]): boolean => findFormat(formats, TR
 /** The format to request, undefined when browsers can show none. A base map is much smaller as a photo. */
 export const preferredFormat = (formats: string[], role: MapLayerRole): string | undefined =>
   findFormat(formats, role === 'base' ? [...OPAQUE, ...TRANSPARENT] : [...TRANSPARENT, ...OPAQUE])
+
+/** True for an image that browsers show. */
+export const isShownImage = (format: string): boolean =>
+  /^image\/svg/i.test(format) || findFormat([format], [...TRANSPARENT, ...OPAQUE]) !== undefined
 
 /** The area inside the map, null when the sides are no valid one or it is the whole world. */
 export function boundingArea(sides: (string | null | undefined)[]): MapArea | null {

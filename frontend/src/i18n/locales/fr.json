@@ -961,12 +961,24 @@
         "current": "Actuel",
         "earlier": "{{name}} : date précédente",
         "later": "{{name}} : date suivante",
+        "slider": "{{name}} : frise chronologique",
+        "play": "{{name}} : lire les dates",
+        "pause": "{{name}} : mettre en pause",
+        "showCurrent": "{{name}} : afficher l’état actuel",
         "loading": "Chargement des dates…",
         "unreachable": "Les dates disponibles ne peuvent pas être chargées pour le moment.",
         "none": "Le service n’indique aucune date.",
-        "drawing": "Chargement de la carte pour cette date…",
+        "drawing": "Chargement de la carte…",
+        "outdated": "Pas encore d’état plus récent. Dernier chargement : {{time}}.",
         "noData": "Aucune donnée pour cette date (vérifié au centre de la carte).",
         "failed": "Le service ne fournit pas la carte pour cette date pour le moment."
+      },
+      "legend": {
+        "show": "Légende",
+        "of": "Légende pour {{name}}",
+        "loading": "Chargement de la légende…",
+        "none": "Le service ne propose pas de légende.",
+        "unreachable": "La légende ne peut pas être chargée pour le moment."
       }
     },
     "customMapPanel": {

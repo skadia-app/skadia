@@ -1,7 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { MapLayer } from '@/api/mapLayers'
-import { wms130 } from '@/test/wmsService'
-import { loadTimes, MAX_STEPS, neighbours, parseTimes, timeFormatter } from './wmsTime'
+import { describe, expect, it, vi } from 'vitest'
+import { endFormatter, MAX_STEPS, neighbours, parseTimes, type TimeStep, timeFormatter, timesAround } from './wmsTime'
 
 const NOW = Date.UTC(2031, 4, 1, 12, 2, 30)
 const values = (listed: string) => parseTimes(listed, NOW).map(({ value }) => value)
@@ -153,39 +151,44 @@ it('shows a time of day in the zone of the browser and a date as it is', () => {
   expect(format({ ...time, at: time.at + 30_000 })).toBe(`${format(time)}:30`)
 })
 
-describe('loadTimes', () => {
-  afterEach(() => vi.unstubAllGlobals())
+describe('timesAround', () => {
+  const step = (at: number): TimeStep => ({ value: `${at}`, at, precision: 'time' })
+  /** From 0 to 99, the newest first. */
+  const steps = Array.from({ length: 100 }, (_, i) => step(99 - i))
+  const ends = (at: number, of = steps) => {
+    const around = timesAround(of, at)
+    return [around.length, around[0]?.at, around.at(-1)?.at]
+  }
 
-  const layer = {
-    url_template:
-      'https://{switch:a,b}.example.org/wms?key=k&SERVICE=WMS&VERSION=1.3.0&LAYERS=relief,rain%2Csnow&TIME={time}&BBOX={bbox-epsg-3857}',
-  } as MapLayer
-  const answer = (layers: string) =>
-    vi.fn(async (_address: string) => new Response(wms130({ layers: `<Layer>${layers}</Layer>` })))
+  it.each([
+    ['as many before as after', 50, [24, 39, 62]],
+    ['more after the first ones', 3, [24, 0, 23]],
+    ['the first ones after a time before all', -5, [24, 0, 23]],
+    ['more before the last ones', 95, [24, 76, 99]],
+    ['the last ones before a time after all', 500, [24, 76, 99]],
+  ])('has %s', (_, at, expected) => {
+    expect(ends(at)).toEqual(expected)
+  })
 
-  it('asks the service of the map for the times of its layers', async () => {
-    const named = (name: string, times: string) => `<Layer><Name>${name}</Name>${times}</Layer>`
-    const fetchMock = answer(
-      named('snow', '<Dimension name="time">2029</Dimension>') +
-        named('relief', '') +
-        named('rain,snow', '<Dimension name="time">2030</Dimension>'),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-    expect(await loadTimes(layer, new AbortController().signal)).toMatchObject([{ value: '2030' }])
-    expect(fetchMock.mock.calls.map(([address]) => address)).toEqual([
-      'https://a.example.org/wms?key=k&SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities',
+  it('has all when there are few', () => {
+    expect(ends(50, steps.slice(0, 5))).toEqual([5, 95, 99])
+    expect(ends(50, [])).toEqual([0, undefined, undefined])
+  })
+})
+
+describe('endFormatter', () => {
+  const ends = (first: Date, last: Date, precision: TimeStep['precision'] = 'time') => {
+    const steps = [first, last].map((date): TimeStep => ({ value: '', at: date.getTime(), precision }))
+    return steps.map(endFormatter('de', steps[0], steps[1]))
+  }
+
+  it('leaves out what both ends share', () => {
+    expect(ends(new Date(2031, 4, 1, 10), new Date(2031, 4, 1, 12, 30))).toEqual(['10:00', '12:30'])
+    expect(ends(new Date(2031, 4, 1, 23), new Date(2031, 4, 2, 1))).toEqual(['01.05., 23:00', '02.05., 01:00'])
+    expect(ends(new Date(2030, 11, 31, 23), new Date(2031, 0, 1, 1))).toEqual([
+      '31.12.2030, 23:00',
+      '01.01.2031, 01:00',
     ])
-  })
-
-  it('also finds the times when the comma between the names is escaped', async () => {
-    vi.stubGlobal('fetch', answer('<Name>snow</Name><Dimension name="time">2030</Dimension>'))
-    expect(await loadTimes(layer, new AbortController().signal)).toMatchObject([{ value: '2030' }])
-  })
-
-  it('has none for a map without them and fails without an answer', async () => {
-    vi.stubGlobal('fetch', answer('<Name>relief</Name>'))
-    expect(await loadTimes(layer, new AbortController().signal)).toEqual([])
-    vi.stubGlobal('fetch', async () => new Response('', { status: 500 }))
-    await expect(loadTimes(layer, new AbortController().signal)).rejects.toThrow('refused')
+    expect(ends(new Date(Date.UTC(2030, 0, 1)), new Date(Date.UTC(2031, 0, 1)), 'year')).toEqual(['2030', '2031'])
   })
 })

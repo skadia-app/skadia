@@ -10,18 +10,31 @@ const LONGEST_WAIT_S = 60
 const SPREAD_MS = 2_000
 
 /** The part of a tile of the map library that is used here. */
-interface FailedTile {
+export interface FailedTile {
   state: string
+  /** The image of a raster tile, also a former one while a newer one is loading. */
+  texture?: unknown
   /** 0 when no longer on the map. */
   uses: number
   tileID: { canonical: { z: number; x: number; y: number } }
 }
 
 /** What the map library sends with the error of a tile; its types only have `error`. */
-interface TileErrorEvent extends ErrorEvent {
+export interface TileErrorEvent extends ErrorEvent {
   error: Error & { status?: number; url?: string; body?: Blob }
   sourceId?: string
   tile?: FailedTile
+}
+
+/** True while a tile that failed leaves a gap on the map. */
+export const leavesGap = ({ state, uses }: FailedTile): boolean => state === 'errored' && uses > 0
+
+/**
+ * Keeps the image of a tile when a newer one could not be loaded. The map
+ * library asks for it when the old one expires, and would show nothing then.
+ */
+export function keepImage(tile: FailedTile): void {
+  if (tile.state === 'errored' && tile.texture) tile.state = 'loaded'
 }
 
 /** Seconds after which the server wants to be asked again, null when it does not say. */
@@ -44,7 +57,7 @@ export function retryTiles(map: MapLibreMap): void {
   let removed = false
 
   function forgetOthers() {
-    for (const tile of failed) if (tile.state !== 'errored' || tile.uses === 0) failed.delete(tile)
+    for (const tile of failed) if (!leavesGap(tile)) failed.delete(tile)
   }
 
   function retry(sourceId: string, tile: FailedTile) {

@@ -69,17 +69,32 @@ const requestPart = (url: URL, name: string) => queryParts(url).find(part => par
 /** Value of a parameter of an entered request. */
 const requestParameter = (url: URL, name: string): string | undefined => partValue(requestPart(url, name))
 
-/** The names of the layers that an address for images asks for, among those the service offers. */
-export function requestedLayers(address: string, offered: readonly string[]): string[] {
+/** The names in a list of an address for images, among those the service offers. */
+function requestedNames(address: string, list: 'layers' | 'styles', offered: readonly string[]): string[] {
   const url = webAddress(address)
-  const names = (url && requestPart(url, 'layers'))?.replace(/^[^=]*=?/, '') ?? ''
+  const names = (url && requestPart(url, list))?.replace(/^[^=]*=?/, '')
+  if (!names) return []
   return (
     names
       .split(',')
-      .flatMap(part => partValue(`name=${part}`) || [])
+      .map(part => partValue(`name=${part}`) ?? '')
       // An escaped comma belongs to a name, but some programs also escape those between the names.
       .flatMap(name => (offered.includes(name) ? [name] : name.split(',')))
   )
+}
+
+/** The names of the layers that an address for images asks for, among those the service offers. */
+export const requestedLayers = (address: string, offered: readonly string[]): string[] =>
+  requestedNames(address, 'layers', offered).filter(Boolean)
+
+/** The style of each of these layers, among those the service offers; an empty one leaves it to the service. */
+export const requestedStyles = (address: string, offered: readonly string[]): string[] =>
+  requestedNames(address, 'styles', offered)
+
+/** Whether an address asks a map service (WMS) for images, so that the service can be asked about its layers. */
+export function asksForImages(address: string): boolean {
+  const url = webAddress(address)
+  return url !== null && requestParameter(url, 'request')?.toLowerCase() === 'getmap'
 }
 
 /**
@@ -117,6 +132,13 @@ function withEntered(url: URL, entered: URL): URL {
 export function imageAddress(named: string | null, entered: URL): URL {
   const url = named ? serviceAddress(named, entered.href) : null
   return url ? withEntered(url, entered) : entered
+}
+
+/** Address of the image with a legend that the service at the entered address names. */
+export function legendAddress(named: string, entered: string): string | undefined {
+  const service = serviceAddress(entered)
+  const url = service && secureAddress(named, service.href)
+  return url ? withEntered(url, service).href : undefined
 }
 
 /** An address for single tiles that a service names, with the placeholders of the tile address. */

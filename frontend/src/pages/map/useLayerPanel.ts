@@ -18,6 +18,7 @@ import type { MapOverlayState } from '@/lib/mapFilterState'
 import type * as maplibregl from '@/lib/maplibre'
 import type { MapRef } from './mapRef'
 import { reconcileMapLayerOrder } from './mapLayerOrder'
+import type { TimeProgress } from './drawOverlays'
 import { useMapOverlays } from './useMapOverlays'
 
 const defaultOverlayState: MapOverlayState = {
@@ -31,12 +32,10 @@ const defaultOverlayState: MapOverlayState = {
 }
 
 /** The overlays with a choice of times that are switched on, by their id on the map. */
-export interface OverlayTimesState {
+export interface OverlayTimesState extends TimeProgress {
   layers: MapLayer[]
   times: Record<string, TimeStep | null>
   onSetTime: (id: string, time: TimeStep | null) => void
-  /** Overlays that still show their former time. */
-  slow: readonly string[]
 }
 
 export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
@@ -78,7 +77,7 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
       }),
     [overlayLayers, sysOverlayEnabled, sysOverlayOpacity, overlayTimes],
   )
-  const { status: overlayStatus, slowTimes } = useMapOverlays(mapRef, styleVersion, shownOverlays, applyOrderRef)
+  const { status: overlayStatus, progress } = useMapOverlays(mapRef, styleVersion, shownOverlays, applyOrderRef)
 
   // Whether there is data for a chosen time is checked in the middle of the map.
   useEffect(() => {
@@ -226,7 +225,7 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
       .map(({ layer }) => layer),
     times: overlayTimes,
     onSetTime: handleSetOverlayTime,
-    slow: slowTimes,
+    ...progress,
   }
   return { panel, times, applyOrderRef, applyOrder, registerIds }
 }

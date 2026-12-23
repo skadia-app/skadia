@@ -11,6 +11,7 @@ import {
   type Credit,
   descend,
   identifier,
+  isShownImage,
   isWebAddress,
   type LayerProblem,
   link,
@@ -103,7 +104,8 @@ interface Inherited {
   groups: string[]
   /** Only names of the projection of the map, the usual one first. */
   projections: string[]
-  styles: { name: string; title: string }[]
+  styles: MapServiceLayer['styles']
+  legend: string | undefined
   opaque: boolean
   /** The service only draws the whole layer. */
   whole: boolean
@@ -142,10 +144,16 @@ function withOwnProjections(layer: Element, inherited: string[]): string[] {
   return [...new Set([...inherited, ...own])].sort((a, b) => Number(isUsual(b)) - Number(isUsual(a)))
 }
 
+/** Address of the image with the legend of a style. */
+function legendOf(style: Element): string | undefined {
+  const image = children(style, 'LegendURL').find(legend => isShownImage(text(legend, 'Format') ?? ''))
+  return (image && link(descend(image, 'OnlineResource'))) || undefined
+}
+
 function withOwnStyles(layer: Element, inherited: Inherited['styles']): Inherited['styles'] {
   const own = children(layer, 'Style').flatMap(style => {
     const name = identifier(style, 'Name')
-    return name ? [{ name, title: text(style, 'Title') ?? name }] : []
+    return name ? [{ name, title: text(style, 'Title') ?? name, legend: legendOf(style) }] : []
   })
   return own.length === 0 ? inherited : uniqueStyles([...inherited, ...own])
 }
@@ -164,10 +172,13 @@ function ownSize(layer: Element, name: string, inherited: number | null): number
 /** What a layer has together with what it takes over from the groups it is in. */
 function inherit(layer: Element, from: Inherited): Inherited {
   const area = ownArea(layer)
+  // Services usually draw a layer in the first of its styles.
+  const [first] = children(layer, 'Style')
   return {
     groups: from.groups,
     projections: withOwnProjections(layer, from.projections),
     styles: withOwnStyles(layer, from.styles),
+    legend: first ? legendOf(first) : from.legend,
     opaque: flag(layer, 'opaque') ?? from.opaque,
     whole: flag(layer, 'noSubsets') ?? from.whole,
     // Zero stands for any size.
@@ -199,6 +210,7 @@ function readLayer(layer: Element, from: Inherited, requests: WmsRequests, found
       groups: here.groups,
       isGroup: inside.length > 0,
       styles: here.styles,
+      legend: here.legend,
       opaque: here.opaque || onlyOpaque(requests.formats),
       projections: here.projections,
       area: here.area,
@@ -224,6 +236,7 @@ const NOTHING_INHERITED: Inherited = {
   groups: [],
   projections: [],
   styles: [],
+  legend: undefined,
   opaque: false,
   whole: false,
   fixedSize: [null, null],
