@@ -887,6 +887,7 @@ func mountAPIRoutes(
 
 			// Recording Groups
 			r.Get("/recording-groups", h.GetRecordingGroups)
+			r.Post("/recording-groups", h.CreateRecordingGroup)
 			r.Get("/recording-groups/{id}", h.GetRecordingGroup)
 			r.Get("/recording-groups/{id}/members", h.GetRecordingGroupMembers)
 			r.Post("/recording-groups/{id}/members", h.AddGroupMember)

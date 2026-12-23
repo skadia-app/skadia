@@ -102,7 +102,11 @@ export default function FusionPage() {
   // ── Data loading ─────────────────────────────────────────────────────────────
 
   // Load group members when ?group= is set
-  const { data: groupMembers = [], isLoading: loadingGroup } = useQuery({
+  const {
+    data: groupMembers = [],
+    isLoading: loadingGroup,
+    isFetching: refreshingGroup,
+  } = useQuery({
     queryKey: ['recording-group-members', groupId],
     queryFn: () => fetchRecordingGroupMembers(groupId!),
     enabled: !!groupId,
@@ -117,7 +121,8 @@ export default function FusionPage() {
   // Auto-populate sources on first load — from group members or ?ids= param.
   // Uses a ref so that neither branch can fire twice and they don't race each other.
   useEffect(() => {
-    if (initialisedRef.current) return
+    // Cached members may be from before an activity joined the group.
+    if (initialisedRef.current || refreshingGroup) return
     if (groupMembers.length > 0) {
       initialisedRef.current = true
       // Prefer members that are not currently baked into another fusion
@@ -136,7 +141,7 @@ export default function FusionPage() {
         setSelectedSources(ids)
       }
     }
-  }, [groupMembers, idsParam])
+  }, [groupMembers, refreshingGroup, idsParam])
 
   // Build the pool of available activity IDs for the dropdowns
   // When from group: all group members. When from ids: just those ids (no extra candidates).

@@ -116,6 +116,30 @@ func (db *DB) refreshAfterGroupMemberChange(ctx context.Context, before Recordin
 	db.StartQueuedRecompute(ctx, before.userID)
 }
 
+// GroupRecordings puts activities of the user into a new recording group. The
+// automatic rule chooses the primary activity.
+//
+// Returns ErrFusionOperationInProgress, ErrActivityNotFound, ErrFusionSource,
+// ErrMultisportLeg or ErrInOtherRecordingGroup when they cannot be grouped.
+func (db *DB) GroupRecordings(ctx context.Context, userID string, activityIDs []string) (*RecordingGroup, error) {
+	var groupID string
+	before, err := db.changeRecordingGroupMembers(ctx, userID, nil, activityIDs, func(tx pgx.Tx) (bool, error) {
+		if err := lockRecordingGroupCandidatesTx(ctx, tx, userID, activityIDs); err != nil {
+			return false, err
+		}
+		var err error
+		groupID, err = createRecordingGroupTx(ctx, tx, userID, activityIDs, "", "")
+		return err == nil, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	db.refreshAfterGroupMemberChange(ctx, *before, "group recordings")
+	// The group is committed: a client that has left must not turn it into an
+	// error, which would keep the caller from what follows the change.
+	return db.settledRecordingGroup(context.WithoutCancel(ctx), groupID)
+}
+
 // JoinRecordingGroup adds an activity of the user to one of the user's
 // recording groups. It reports false if the activity is a member already.
 //

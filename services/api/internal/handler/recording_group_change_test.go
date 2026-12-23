@@ -48,12 +48,14 @@ func TestRecordingGroupChangesDuringFusion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	free := []string{insertMinimalActivity(t, db, userID), insertMinimalActivity(t, db, userID)}
 	requests := []struct {
 		name  string
 		serve http.HandlerFunc
 		body  any
 		want  int
 	}{
+		{"create", h.CreateRecordingGroup, groupRecordingsBody(free[0], free[1]), http.StatusCreated},
 		{"join", h.AddGroupMember, map[string]any{"activity_id": joiner}, http.StatusOK},
 		{"primary", h.SetRecordingGroupPrimary, map[string]any{"activity_id": second}, http.StatusOK},
 		{"automatic primary", h.SetRecordingGroupPrimary, map[string]any{"automatic": true}, http.StatusOK},
@@ -83,6 +85,9 @@ func TestRecordingGroupChangesDuringFusion(t *testing.T) {
 	}
 	if members, err := db.GetRecordingGroupMembers(t.Context(), group.ID); err != nil || len(members) != 2 {
 		t.Errorf("members = %d, err %v; want the group unchanged", len(members), err)
+	}
+	if n := recordingGroupCount(t, db, userID); n != 1 {
+		t.Errorf("groups = %d, want no new one", n)
 	}
 	if err := tx.Rollback(t.Context()); err != nil {
 		t.Fatal(err)

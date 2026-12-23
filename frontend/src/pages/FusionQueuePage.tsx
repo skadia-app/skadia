@@ -14,12 +14,21 @@ import {
 import { useToast } from '@/lib/toast'
 import DuplicateReviewPanel from '@/components/DuplicateReviewPanel'
 import FusionGroupContextDialog from '@/components/fusion/FusionGroupContextDialog'
+import { useGroupRecordings } from '@/components/fusion/useGroupRecordings'
+import { fusionPairGroups } from '@/lib/fusionPairGroups'
 import { fmtDateCompact } from '@/lib/format'
 import { sportDetailLabel } from '@/lib/sportTaxonomy'
 import { isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
-function CandidateRow({ c, onDismissed }: { c: FusionQueueEntry; onDismissed: () => void }) {
+interface CandidateRowProps {
+  c: FusionQueueEntry
+  onDismissed: () => void
+  /** Shared by all rows: grouping one pair can settle others of the same trip. */
+  grouping: ReturnType<typeof useGroupRecordings>
+}
+
+function CandidateRow({ c, onDismissed, grouping }: CandidateRowProps) {
   const { addToast } = useToast()
   const { t, i18n } = useTranslation()
   const { formatDistanceCompact } = useUnitFormatters()
@@ -27,7 +36,23 @@ function CandidateRow({ c, onDismissed }: { c: FusionQueueEntry; onDismissed: ()
   const navigate = useNavigate()
   const [showGroupDialog, setShowGroupDialog] = useState(false)
 
-  const hasGroupContext = (c.group_id_a ?? null) !== null || (c.group_id_b ?? null) !== null
+  const { isGrouping, createGroup, joinGroup } = grouping
+
+  const pair = fusionPairGroups({
+    activityIdA: c.activity_id_a,
+    activityIdB: c.activity_id_b,
+    groupIdA: c.group_id_a,
+    groupIdB: c.group_id_b,
+  })
+
+  // Neither activity in a group: a new one. One in a group: the other joins it.
+  async function handleGroupOnly() {
+    const grouped =
+      pair.relation === 'one-grouped'
+        ? await joinGroup(pair.groupId, pair.externalActivityId)
+        : await createGroup([c.activity_id_a, c.activity_id_b])
+    if (grouped) addToast({ type: 'success', title: t('fusionGroupContext.toasts.grouped') })
+  }
 
   async function handleDismiss() {
     try {
@@ -53,7 +78,7 @@ function CandidateRow({ c, onDismissed }: { c: FusionQueueEntry; onDismissed: ()
   }
 
   function handleFusionClick() {
-    if (!hasGroupContext) {
+    if (pair.relation === 'ungrouped') {
       navigate(`/fusion?ids=${c.activity_id_a},${c.activity_id_b}`)
       return
     }
@@ -62,7 +87,7 @@ function CandidateRow({ c, onDismissed }: { c: FusionQueueEntry; onDismissed: ()
 
   return (
     <>
-      <div className="flex items-start gap-4 py-3 border-b border-neutral-100 dark:border-neutral-800 last:border-0">
+      <div className="flex flex-col sm:flex-row items-start gap-x-4 gap-y-2 py-3 border-b border-neutral-100 dark:border-neutral-800 last:border-0">
         <div className="flex-1 min-w-0">
           <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
             <div className="min-w-0">
@@ -106,24 +131,41 @@ function CandidateRow({ c, onDismissed }: { c: FusionQueueEntry; onDismissed: ()
             })}
           </p>
         </div>
-        <div className="flex items-center gap-2 flex-shrink-0">
-          <button
-            onClick={handleFusionClick}
-            className="cursor-pointer px-3 py-1.5 text-xs rounded-lg bg-accent-DEFAULT text-white hover:bg-accent-600 transition-colors"
-          >
-            {t('workshopOperations.fusionQueue.merge')}
-          </button>
-          <button
-            onClick={handleDismiss}
-            className="cursor-pointer px-3 py-1.5 text-xs rounded-lg border border-neutral-300 dark:border-neutral-600 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors"
-            title={t('workshopOperations.fusionQueue.dismissTitle')}
-          >
-            {t('workshopOperations.fusionQueue.dismiss')}
-          </button>
-        </div>
+        {/* A pair within one group is settled; only an outdated list shows it. */}
+        {pair.relation !== 'same-group' && (
+          <div className="flex flex-wrap items-center gap-2 sm:flex-shrink-0">
+            <button
+              onClick={handleFusionClick}
+              disabled={isGrouping}
+              className="cursor-pointer px-3 py-1.5 text-xs rounded-lg bg-accent-DEFAULT text-white hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            >
+              {t('workshopOperations.fusionQueue.merge')}
+            </button>
+            {pair.relation !== 'different-groups' && (
+              <button
+                onClick={handleGroupOnly}
+                disabled={isGrouping}
+                className="cursor-pointer px-3 py-1.5 text-xs rounded-lg border border-neutral-300 dark:border-neutral-600 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                title={t('fusionGroupContext.groupOnlyHint')}
+              >
+                {pair.relation === 'one-grouped'
+                  ? t('fusionGroupContext.groupOnly')
+                  : t('workshopOperations.fusionQueue.groupOnly')}
+              </button>
+            )}
+            <button
+              onClick={handleDismiss}
+              disabled={isGrouping}
+              className="cursor-pointer px-3 py-1.5 text-xs rounded-lg border border-neutral-300 dark:border-neutral-600 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              title={t('workshopOperations.fusionQueue.dismissTitle')}
+            >
+              {t('workshopOperations.fusionQueue.dismiss')}
+            </button>
+          </div>
+        )}
       </div>
 
-      {showGroupDialog && (
+      {showGroupDialog && pair.relation !== 'same-group' && (
         <FusionGroupContextDialog
           activityIdA={c.activity_id_a}
           titleA={c.title_a}
@@ -142,6 +184,7 @@ export default function FusionQueuePage() {
   const { t } = useTranslation()
   const { addToast } = useToast()
   const queryClient = useQueryClient()
+  const grouping = useGroupRecordings()
 
   const { data, isLoading, refetch } = useQuery<RecordingGroup[]>({
     queryKey: ['recording-groups'],
@@ -250,7 +293,12 @@ export default function FusionQueuePage() {
           ) : (
             <div>
               {queueItems.map(c => (
-                <CandidateRow key={`${c.activity_id_a}-${c.activity_id_b}`} c={c} onDismissed={handleDismissed} />
+                <CandidateRow
+                  key={`${c.activity_id_a}-${c.activity_id_b}`}
+                  c={c}
+                  onDismissed={handleDismissed}
+                  grouping={grouping}
+                />
               ))}
             </div>
           )}

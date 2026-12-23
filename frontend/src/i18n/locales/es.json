@@ -11854,6 +11854,7 @@
       "groupBadge": "Grupo",
       "candidateMeta": "{{overlap}}% de solapamiento · {{minutes}} min de diferencia",
       "merge": "Fusionar",
+      "groupOnly": "Solo agrupar",
       "dismiss": "No fusionar",
       "dismissTitle": "No volver a sugerir este par",
       "gpsSimilarityPairs": "Pares de similitud GPS",
@@ -13077,18 +13078,23 @@
     "isPartOfGroup": "forma parte de un grupo de grabaciones",
     "withOtherRecordings_one": "con {{count}} grabación adicional",
     "withOtherRecordings_other": "con {{count}} grabaciones adicionales",
-    "fusionQuestionSuffix": ". ¿Cómo quieres fusionarlas?",
-    "pairOnly": "Solo estas dos",
-    "wholeGroupPlus": "Grupo completo + {{activity}}",
+    "actionQuestionSuffix": ". ¿Qué quieres hacer?",
+    "pairOnly": "Fusionar solo estas dos",
+    "groupOnly": "Solo añadir al grupo",
+    "groupOnlyHint": "Tratarlas como grabaciones de la misma salida sin fusionarlas. En las estadísticas solo cuenta una de ellas.",
+    "wholeGroupPlus": "Fusionar el grupo completo + {{activity}}",
     "otherActivity": "otra actividad",
     "toasts": {
       "alreadyInOtherGroupTitle": "Actividad ya en otro grupo",
       "alreadyInOtherGroupMessage": "Esta actividad ya pertenece a otro grupo de grabaciones. Puedes fusionarla por separado.",
-      "extendGroupFailedTitle": "No se pudo ampliar el grupo",
-      "multisportLegTitle": "Parte de una actividad multideporte",
-      "multisportLegMessage": "Esta actividad forma parte de una actividad multideporte y no puede entrar en un grupo de grabaciones. Para fusionarla, selecciona la actividad multideporte completa.",
       "fusionInProgressTitle": "Otra fusión sigue en curso",
-      "fusionInProgressMessage": "Vuelve a intentarlo cuando termine."
+      "fusionInProgressMessage": "Vuelve a intentarlo cuando termine.",
+      "grouped": "Grabaciones agrupadas",
+      "groupFailedTitle": "No se pudieron agrupar las grabaciones",
+      "fusionSourceTitle": "Ya fusionada",
+      "fusionSourceMessage": "Esta actividad se fusionó en otra y no puede entrar en un grupo de grabaciones. Usa el resultado de la fusión.",
+      "multisportLegTitle": "Parte de una actividad multideporte",
+      "multisportLegMessage": "Esta actividad forma parte de una actividad multideporte y no puede entrar en un grupo de grabaciones. Para fusionarla, selecciona la actividad multideporte completa."
     }
   },
   "tags": {

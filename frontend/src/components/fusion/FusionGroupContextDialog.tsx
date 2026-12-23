@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { useToast } from '@/lib/toast'
-import { fetchRecordingGroup, addGroupMember } from '@/api/recordingGroups'
-import { ApiError } from '@/api/client'
+import { fetchRecordingGroup } from '@/api/recordingGroups'
+import { fusionPairGroups } from '@/lib/fusionPairGroups'
+import { useGroupRecordings } from './useGroupRecordings'
 
 interface FusionGroupContextDialogProps {
   /** ID of activity A */
@@ -29,8 +30,9 @@ interface FusionGroupContextDialogProps {
  *
  * Two main cases:
  *  - Single group: one activity in a group, the other is external.
- *    Offers pair-only OR group-mode fusion with the external activity.
- *  - Cross-group: both activities in different groups.
+ *    Offers pair-only OR group-mode fusion with the external activity, and
+ *    adding it to the group without a fusion.
+ *  - Different groups: both activities in a group of their own.
  *    Only pair-only fusion is offered, with an explanatory info text.
  */
 export default function FusionGroupContextDialog({
@@ -43,36 +45,24 @@ export default function FusionGroupContextDialog({
   onClose,
 }: FusionGroupContextDialogProps) {
   const navigate = useNavigate()
-  const queryClient = useQueryClient()
   const { t } = useTranslation()
   const { addToast } = useToast()
-  const [isAdding, setIsAdding] = useState(false)
+  const { isGrouping, joinGroup } = useGroupRecordings()
+  const [isOpeningFusion, setIsOpeningFusion] = useState(false)
 
-  // Normalize API strings: treat empty string as null (defense against
-  // backend JSON-serialization drift where pgx *string may produce "").
-  // All logic below uses these normalized values. (R4-11)
-  const groupIdANormalized = groupIdA || null
-  const groupIdBNormalized = groupIdB || null
-
-  // Determine case
-  const isCrossGroup =
-    groupIdANormalized !== null && groupIdBNormalized !== null && groupIdANormalized !== groupIdBNormalized
-
-  // For single-group case: which group is it, and which activity is external?
-  const groupId = isCrossGroup ? null : (groupIdANormalized ?? groupIdBNormalized)
-  // Guard with isCrossGroup so these variables are only used in the single-group
-  // rendering branch. Without the guard, when both groupIdANormalized and
-  // groupIdBNormalized are non-null the ternary silently picks "A is in group,
-  // B is external" — semantically wrong even though the cross-group branch
-  // doesn't render them.
-  const inGroupActivityTitle = !isCrossGroup ? (groupIdANormalized ? titleA : titleB) : null
-  const externalActivityId = !isCrossGroup ? (groupIdANormalized ? activityIdB : activityIdA) : null
+  const pair = fusionPairGroups({ activityIdA, activityIdB, groupIdA, groupIdB })
+  const isCrossGroup = pair.relation === 'different-groups'
+  const { groupId, externalActivityId } =
+    pair.relation === 'one-grouped' ? pair : { groupId: null, externalActivityId: null }
+  const externalIsB = externalActivityId === activityIdB
+  const inGroupActivityTitle = externalIsB ? titleA : titleB
+  const externalActivityTitle = externalIsB ? titleB : titleA
 
   // Fetch group member count (only in single-group case)
   const { data: groupData } = useQuery({
     queryKey: ['recording-group', groupId],
     queryFn: () => fetchRecordingGroup(groupId!),
-    enabled: !isCrossGroup && groupId !== null,
+    enabled: groupId !== null,
   })
 
   const otherMemberCount = groupData ? groupData.members.length - 1 : null
@@ -85,46 +75,21 @@ export default function FusionGroupContextDialog({
   // Group mode: add the external activity, then navigate to group fusion.
   async function handleGroupMode() {
     if (!groupId || !externalActivityId) return
-    setIsAdding(true)
-    try {
-      await addGroupMember(groupId, externalActivityId)
-      // Invalidate before navigating so that if navigation fails (back-button,
-      // route guard) the stale pair entry is already gone from the queue and
-      // the new group membership is visible without a manual F5.
-      await queryClient.invalidateQueries({ queryKey: ['recording-groups'] })
-      await queryClient.invalidateQueries({ queryKey: ['fusion-queue'] })
-      navigate(`/fusion?group=${groupId}`)
-    } catch (err) {
-      const status = err instanceof ApiError ? err.status : 0
-      if (err instanceof ApiError && err.json?.code === 'multisport_leg') {
-        addToast({
-          type: 'error',
-          title: t('fusionGroupContext.toasts.multisportLegTitle'),
-          message: t('fusionGroupContext.toasts.multisportLegMessage'),
-          duration: 0,
-        })
-      } else if (status === 409) {
-        addToast({
-          type: 'error',
-          title: t('fusionGroupContext.toasts.alreadyInOtherGroupTitle'),
-          message: t('fusionGroupContext.toasts.alreadyInOtherGroupMessage'),
-          duration: 0,
-        })
-      } else {
-        addToast({
-          type: 'error',
-          title: t('fusionGroupContext.toasts.extendGroupFailedTitle'),
-          message: err instanceof Error ? err.message : t('common.unknownError'),
-          duration: 0,
-        })
-      }
-    } finally {
-      setIsAdding(false)
-    }
+    setIsOpeningFusion(true)
+    if (await joinGroup(groupId, externalActivityId)) navigate(`/fusion?group=${groupId}`)
+    setIsOpeningFusion(false)
+  }
+
+  // Group only: the recordings stay separate and count once.
+  async function handleGroupOnly() {
+    if (!groupId || !externalActivityId) return
+    if (!(await joinGroup(groupId, externalActivityId))) return
+    addToast({ type: 'success', title: t('fusionGroupContext.toasts.grouped') })
+    onClose()
   }
 
   return (
-    <ModalShell onClose={onClose} maxWidth="max-w-md">
+    <ModalShell onClose={isGrouping ? () => {} : onClose} maxWidth="max-w-md">
       <div className="space-y-4">
         {/* Title */}
         <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
@@ -165,17 +130,21 @@ export default function FusionGroupContextDialog({
               {otherMemberCount !== null && otherMemberCount > 0 && (
                 <> {t('fusionGroupContext.withOtherRecordings', { count: otherMemberCount })}</>
               )}
-              {t('fusionGroupContext.fusionQuestionSuffix')}
+              {t('fusionGroupContext.actionQuestionSuffix')}
+            </p>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400">
+              <span className="block font-medium">{t('fusionGroupContext.groupOnly')}</span>
+              {t('fusionGroupContext.groupOnlyHint')}
             </p>
           </>
         )}
 
         {/* Action buttons */}
-        <div className="flex items-center gap-2 pt-1">
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
           {/* Cancel — left side */}
           <button
             onClick={onClose}
-            disabled={isAdding}
+            disabled={isGrouping}
             className="cursor-pointer mr-auto px-3 py-2 text-sm border border-neutral-300 dark:border-neutral-600 text-neutral-600 dark:text-neutral-400 rounded-lg hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
             {t('common.cancel')}
@@ -184,27 +153,37 @@ export default function FusionGroupContextDialog({
           {/* Pair-only (always shown) */}
           <button
             onClick={handlePairOnly}
-            disabled={isAdding}
+            disabled={isGrouping}
             className="cursor-pointer px-3 py-2 text-sm border border-neutral-300 dark:border-neutral-600 text-neutral-700 dark:text-neutral-300 rounded-lg hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
             {t('fusionGroupContext.pairOnly')}
           </button>
 
+          {groupId && (
+            <button
+              onClick={handleGroupOnly}
+              disabled={isGrouping}
+              className="cursor-pointer px-3 py-2 text-sm border border-neutral-300 dark:border-neutral-600 text-neutral-700 dark:text-neutral-300 rounded-lg hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            >
+              {t('fusionGroupContext.groupOnly')}
+            </button>
+          )}
+
           {/* Group-mode (only in single-group case) */}
-          {!isCrossGroup && groupId && (
+          {groupId && (
             <button
               onClick={handleGroupMode}
-              disabled={isAdding}
-              className="cursor-pointer flex items-center gap-2 px-3 py-2 text-sm font-medium bg-orange-500 hover:bg-orange-600 text-white rounded-lg disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              disabled={isGrouping}
+              className="cursor-pointer flex items-center gap-2 px-3 py-2 text-sm font-medium bg-accent-DEFAULT hover:bg-accent-600 text-white rounded-lg disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
-              {isAdding && (
+              {isOpeningFusion && (
                 <svg className="h-3.5 w-3.5 animate-spin" fill="none" viewBox="0 0 24 24">
                   <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                   <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
                 </svg>
               )}
               {t('fusionGroupContext.wholeGroupPlus', {
-                activity: (groupIdANormalized ? titleB : titleA) || t('fusionGroupContext.otherActivity'),
+                activity: externalActivityTitle || t('fusionGroupContext.otherActivity'),
               })}
             </button>
           )}

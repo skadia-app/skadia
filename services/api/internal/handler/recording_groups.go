@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -284,6 +286,58 @@ func (h *Handler) reconcileGroupSportChange(ctx context.Context, userID string, 
 	return h.reconcileActivitySnapshots(ctx, userID, slices.Sorted(maps.Keys(before)), before, skipFilePath)
 }
 
+type createRecordingGroupRequest struct {
+	ActivityIDs []string `json:"activity_ids"`
+}
+
+// maxCreatedGroupMembers bounds one request; recordings of the same trip are few.
+const maxCreatedGroupMembers = 50
+
+// CreateRecordingGroup godoc
+// POST /api/v1/recording-groups
+// Body: {"activity_ids": ["uuid", "uuid"]}
+// Groups recordings of the same trip without merging them and returns the new
+// group with 201. The primary activity is chosen automatically.
+// Returns 409 Conflict if one of the activities already belongs to a group,
+// with the code multisport_leg if one is a leg of a multisport activity, and
+// with fusion_busy while another fusion operation of the user runs.
+// Returns 400 with the code fusion_source if one was merged into another
+// activity, and 404 if one does not exist or belongs to another user.
+func (h *Handler) CreateRecordingGroup(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	body, ok := httputil.DecodeJSON[createRecordingGroupRequest](w, r)
+	if !ok {
+		return
+	}
+	ids := make([]string, 0, len(body.ActivityIDs))
+	for _, raw := range body.ActivityIDs {
+		id, err := uuid.Parse(raw)
+		if err != nil {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "activity_ids must be UUIDs", r.URL.Path)
+			return
+		}
+		ids = append(ids, id.String())
+	}
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	if len(ids) < 2 || len(ids) > maxCreatedGroupMembers {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request",
+			fmt.Sprintf("activity_ids must name 2 to %d different activities", maxCreatedGroupMembers), r.URL.Path)
+		return
+	}
+
+	group, err := h.DB.GroupRecordings(r.Context(), userID, ids)
+	if err != nil {
+		writeRecordingGroupError(w, r, "create recording group", err)
+		return
+	}
+	h.scheduleGroupAnalyticsRefresh(userID)
+	httputil.WriteJSON(w, http.StatusCreated, group)
+}
+
 type addGroupMemberRequest struct {
 	ActivityID string `json:"activity_id"`
 }
@@ -297,6 +351,7 @@ type addGroupMemberRequest struct {
 // also applies to a leg that has been a member since before legs were rejected.
 // Returns 400 with the code fusion_source if the activity was merged into
 // another one.
+// The code is fusion_busy while another fusion operation of the user runs.
 func (h *Handler) AddGroupMember(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {

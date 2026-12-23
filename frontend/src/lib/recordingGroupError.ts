@@ -11,11 +11,29 @@ interface ErrorText {
  * sends. `fallback` is the text for every other failure.
  */
 export function recordingGroupErrorText(err: unknown, t: TFunction, fallback: ErrorText): ErrorText {
-  const code = err instanceof ApiError ? err.json?.code : undefined
-  if (code === 'fusion_busy') {
+  if (!(err instanceof ApiError)) return fallback
+  switch (err.json?.code) {
+    case 'fusion_busy':
+      return {
+        title: t('fusionGroupContext.toasts.fusionInProgressTitle'),
+        message: t('fusionGroupContext.toasts.fusionInProgressMessage'),
+      }
+    case 'multisport_leg':
+      return {
+        title: t('fusionGroupContext.toasts.multisportLegTitle'),
+        message: t('fusionGroupContext.toasts.multisportLegMessage'),
+      }
+    case 'fusion_source':
+      return {
+        title: t('fusionGroupContext.toasts.fusionSourceTitle'),
+        message: t('fusionGroupContext.toasts.fusionSourceMessage'),
+      }
+  }
+  // The only conflict without a code.
+  if (err.status === 409) {
     return {
-      title: t('fusionGroupContext.toasts.fusionInProgressTitle'),
-      message: t('fusionGroupContext.toasts.fusionInProgressMessage'),
+      title: t('fusionGroupContext.toasts.alreadyInOtherGroupTitle'),
+      message: t('fusionGroupContext.toasts.alreadyInOtherGroupMessage'),
     }
   }
   return fallback

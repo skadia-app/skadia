@@ -120,7 +120,7 @@ type RecordingGroupWithMembers struct {
 // back after the commit and reflects the stored primary and origin.
 //
 // It neither takes the per-user fusion lock nor checks who owns the members;
-// the tests set up groups with it. GroupMatchingRecordings does both.
+// the tests set up groups with it. GroupRecordings does both.
 func (db *DB) CreateRecordingGroup(ctx context.Context, userID string, memberActivityIDs []string, primaryActivityID string, sportType string) (*RecordingGroup, error) {
 	if len(memberActivityIDs) < 2 {
 		return nil, fmt.Errorf("recording group requires at least 2 members, got %d", len(memberActivityIDs))
@@ -140,9 +140,13 @@ func (db *DB) CreateRecordingGroup(ctx context.Context, userID string, memberAct
 		return nil, fmt.Errorf("commit recording group: %w", err)
 	}
 	db.StartQueuedRecompute(ctx, userID)
+	return db.settledRecordingGroup(ctx, groupID)
+}
 
-	// The membership trigger settles the primary and its origin at commit;
-	// return the stored state.
+// settledRecordingGroup returns a group that was just created. The membership
+// trigger settles the primary and its origin at commit, so it reads the stored
+// state.
+func (db *DB) settledRecordingGroup(ctx context.Context, groupID string) (*RecordingGroup, error) {
 	stored, err := db.GetRecordingGroup(ctx, groupID)
 	if err != nil {
 		return nil, err

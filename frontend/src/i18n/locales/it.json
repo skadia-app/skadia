@@ -11854,6 +11854,7 @@
       "groupBadge": "Gruppo",
       "candidateMeta": "{{overlap}}% sovrapposizione · {{minutes}} min differenza",
       "merge": "Fondi",
+      "groupOnly": "Solo raggruppa",
       "dismiss": "Non fondere",
       "dismissTitle": "Non suggerire più questa coppia",
       "gpsSimilarityPairs": "Coppie con similarità GPS",
@@ -13077,18 +13078,23 @@
     "isPartOfGroup": "fa parte di un gruppo di registrazioni",
     "withOtherRecordings_one": "con {{count}} altra registrazione",
     "withOtherRecordings_other": "con {{count}} altre registrazioni",
-    "fusionQuestionSuffix": ". Come vuoi eseguire la fusion?",
-    "pairOnly": "Solo queste due",
-    "wholeGroupPlus": "Intero gruppo + {{activity}}",
+    "actionQuestionSuffix": ". Che cosa vuoi fare?",
+    "pairOnly": "Fondi solo queste due",
+    "groupOnly": "Aggiungi solo al gruppo",
+    "groupOnlyHint": "Considerale registrazioni della stessa uscita senza fonderle. Nelle statistiche ne conta solo una.",
+    "wholeGroupPlus": "Fondi l’intero gruppo + {{activity}}",
     "otherActivity": "altra attività",
     "toasts": {
       "alreadyInOtherGroupTitle": "Attività già in un altro gruppo",
       "alreadyInOtherGroupMessage": "Questa attività appartiene già a un altro gruppo di registrazioni. Puoi fonderla separatamente.",
-      "extendGroupFailedTitle": "Impossibile estendere il gruppo",
-      "multisportLegTitle": "Parte di un’attività multisport",
-      "multisportLegMessage": "Questa attività fa parte di un’attività multisport e non può entrare in un gruppo di registrazioni. Per fonderla, seleziona l’intera attività multisport.",
       "fusionInProgressTitle": "Un’altra fusione è ancora in corso",
-      "fusionInProgressMessage": "Riprova quando è terminata."
+      "fusionInProgressMessage": "Riprova quando è terminata.",
+      "grouped": "Registrazioni raggruppate",
+      "groupFailedTitle": "Impossibile raggruppare le registrazioni",
+      "fusionSourceTitle": "Già fusa",
+      "fusionSourceMessage": "Questa attività è stata fusa in un’altra e non può entrare in un gruppo di registrazioni. Usa il risultato della fusione.",
+      "multisportLegTitle": "Parte di un’attività multisport",
+      "multisportLegMessage": "Questa attività fa parte di un’attività multisport e non può entrare in un gruppo di registrazioni. Per fonderla, seleziona l’intera attività multisport."
     }
   },
   "tags": {

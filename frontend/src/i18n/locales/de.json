@@ -11854,6 +11854,7 @@
       "groupBadge": "Gruppe",
       "candidateMeta": "{{overlap}}% Überlappung · {{minutes}} min Zeitdifferenz",
       "merge": "Fusionieren",
+      "groupOnly": "Nur gruppieren",
       "dismiss": "Nicht fusionieren",
       "dismissTitle": "Dieses Paar nicht mehr vorschlagen",
       "gpsSimilarityPairs": "GPS-Ähnlichkeitspaare",
@@ -13077,18 +13078,23 @@
     "isPartOfGroup": "ist Teil einer Aufnahmegruppe",
     "withOtherRecordings_one": "mit {{count}} weiterer Aufnahme",
     "withOtherRecordings_other": "mit {{count}} weiteren Aufnahmen",
-    "fusionQuestionSuffix": ". Wie möchtest du fusionieren?",
-    "pairOnly": "Nur diese beiden",
-    "wholeGroupPlus": "Ganze Gruppe + {{activity}}",
+    "actionQuestionSuffix": ". Was möchtest du tun?",
+    "pairOnly": "Nur diese beiden fusionieren",
+    "groupOnly": "Nur zur Gruppe hinzufügen",
+    "groupOnlyHint": "Als Aufnahmen derselben Tour zusammenfassen, ohne sie zu fusionieren. In der Statistik zählt dann nur eine davon.",
+    "wholeGroupPlus": "Ganze Gruppe + {{activity}} fusionieren",
     "otherActivity": "andere Aktivität",
     "toasts": {
       "alreadyInOtherGroupTitle": "Aktivität bereits in anderer Gruppe",
       "alreadyInOtherGroupMessage": "Diese Aktivität gehört bereits einer anderen Aufnahmegruppe an. Du kannst sie einzeln fusionieren.",
-      "extendGroupFailedTitle": "Gruppe konnte nicht erweitert werden",
-      "multisportLegTitle": "Teil einer Multisport-Aktivität",
-      "multisportLegMessage": "Diese Aktivität ist Teil einer Multisport-Aktivität und kann nicht in eine Aufnahmegruppe. Wähle zum Fusionieren die ganze Multisport-Aktivität.",
       "fusionInProgressTitle": "Andere Fusion läuft noch",
-      "fusionInProgressMessage": "Versuche es noch einmal, sobald sie fertig ist."
+      "fusionInProgressMessage": "Versuche es noch einmal, sobald sie fertig ist.",
+      "grouped": "Aufnahmen gruppiert",
+      "groupFailedTitle": "Aufnahmen konnten nicht gruppiert werden",
+      "fusionSourceTitle": "Bereits fusioniert",
+      "fusionSourceMessage": "Diese Aktivität ist in einer Fusion aufgegangen und kann nicht in eine Aufnahmegruppe. Nimm stattdessen das Ergebnis der Fusion.",
+      "multisportLegTitle": "Teil einer Multisport-Aktivität",
+      "multisportLegMessage": "Diese Aktivität ist Teil einer Multisport-Aktivität und kann nicht in eine Aufnahmegruppe. Wähle zum Fusionieren die ganze Multisport-Aktivität."
     }
   },
   "tags": {

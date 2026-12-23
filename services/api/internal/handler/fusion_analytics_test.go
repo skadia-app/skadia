@@ -215,4 +215,11 @@ func TestRecordingGroupChangesRefreshTrainingLoad(t *testing.T) {
 	change("repeated join", h.AddGroupMember, map[string]any{"activity_id": ids[3]})
 	change("dissolve", h.DissolveRecordingGroup, nil)
 	waitForRefresh(100)
+
+	rr := requestRecordingGroup(t, h.CreateRecordingGroup, user, "", groupRecordingsBody(ids[2], ids[3]))
+	var created database.RecordingGroup
+	if err := json.Unmarshal(rr.Body.Bytes(), &created); err != nil || created.PrimaryActivityID == nil {
+		t.Fatalf("create: status = %d, body = %s, err %v", rr.Code, rr.Body, err)
+	}
+	waitForRefresh(load[ids[0]] + load[ids[1]] + load[*created.PrimaryActivityID])
 }
