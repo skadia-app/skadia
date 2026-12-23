@@ -31,6 +31,15 @@ func TestBrakePadsHaveNoDefaultUsageInterval(t *testing.T) {
 			check(key, part.Tasks)
 		}
 	}
+	for key, template := range r.Templates {
+		for _, slot := range template.Slots {
+			if !strings.Contains(slot.ComponentType, "brake_pad") {
+				continue
+			}
+			part, _ := r.Part(slot.ComponentType)
+			check(key+"/"+slot.Key, slot.Defaults(part).Tasks)
+		}
+	}
 	if pads < 3 {
 		t.Fatalf("expected the brake pad types, found %d", pads)
 	}

@@ -65,19 +65,29 @@ func (r *Registry) AddAttribute(key string, a Attribute)    { add(r, r.Attribute
 func (r *Registry) AddUnits(key string, units []string)     { add(r, r.Units, key, units) }
 func (r *Registry) AddOptions(key string, options []string) { add(r, r.OptionSets, key, options) }
 
-// Part returns the effective defaults, following actual parent keys.
+// Part returns the effective system defaults, following actual parent keys.
 // An unrecognized type or a cycle cannot acquire a valid fallback.
 func (r Registry) Part(key string) (PartDefaults, bool) {
-	var p PartDefaults
+	return r.PartWithPersonalDefaults(key, nil)
+}
+
+// PartWithPersonalDefaults searches the personal layer first, using the
+// most specific type in each layer independently.
+func (r Registry) PartWithPersonalDefaults(key string, overrides map[string]PartDefaults) (PartDefaults, bool) {
+	var system, personal PartDefaults
 	for range len(r.ComponentTypes) {
 		t, ok := r.ComponentTypes[key]
 		if !ok {
 			return PartDefaults{}, false
 		}
 		if t.Workshop != nil {
-			p = p.Inherit(*t.Workshop)
+			system = system.Inherit(*t.Workshop)
+		}
+		if own, ok := overrides[key]; ok {
+			personal = personal.Inherit(own)
 		}
 		if t.ParentKey == "" {
+			p := personal.Inherit(system)
 			if p.Behavior == "" {
 				p.Behavior = BehaviorReusable
 			}

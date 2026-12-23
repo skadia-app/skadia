@@ -285,6 +285,11 @@ func (r Registry) validateSlot(t WorkshopTemplate, s WorkshopSlot) error {
 	if !ok {
 		return fmt.Errorf("unknown component type %q", s.ComponentType)
 	}
+	if len(s.Measurements) > 0 || len(s.Tasks) > 0 {
+		if err := r.validatePart(s.ComponentType, s.Defaults(part)); err != nil {
+			return err
+		}
+	}
 	if s.Group != "" && t.Groups[s.Group] == nil {
 		return fmt.Errorf("unknown group %q", s.Group)
 	}
