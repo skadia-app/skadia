@@ -6,17 +6,18 @@ import { linkClass, mutedClass } from '../controls'
 import { ExchangeList } from './ExchangeList'
 import { HistoryOperationFacts, OperationIcon, OperationTitle, OperationTarget, type FactProps } from './HistoryFacts'
 import { eventFacts, exchangeTitle, joinTransfers, type HistoryEvent } from './historyEvents'
-import { historyEditability } from './historyModel'
-import type { HistoryEdit } from './types'
+import { historyEditability, servicePayload } from './historyModel'
+import type { WorkshopHistoryProps, HistoryEdit } from './types'
 
 // A change of a whole build lists many parts; the rest opens on request.
 const shownEntries = 4
 
-type EventProps = FactProps & {
-  event: HistoryEvent
-  focusId?: string
-  onEdit: (edit: HistoryEdit) => void
-}
+type EventProps = FactProps &
+  Pick<WorkshopHistoryProps, 'historicalTarget' | 'onSnapshot' | 'onRetroactive' | 'onServiceCosts'> & {
+    event: HistoryEvent
+    focusId?: string
+    onEdit: (edit: HistoryEdit) => void
+  }
 
 /** One change with what it did. Its versions, order and corrections sit in the details. */
 export function HistoryEventItem({ event, focusId, onEdit, ...props }: EventProps) {
@@ -37,6 +38,7 @@ export function HistoryEventItem({ event, focusId, onEdit, ...props }: EventProp
   const facts = eventFacts(event)
   const hidden = all ? 0 : Math.max(0, exchanges.length - shownEntries) + Math.max(0, facts.length - shownEntries)
   const limit = all ? undefined : shownEntries
+  const { onSnapshot, onRetroactive } = props
 
   return (
     <li
@@ -72,6 +74,28 @@ export function HistoryEventItem({ event, focusId, onEdit, ...props }: EventProp
             {t('workshop.history.event.showMore', { count: hidden })}
           </button>
         )}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          {onSnapshot && (
+            <button type="button" className={linkClass} onClick={() => onSnapshot(at)}>
+              {t('workshop.history.actions.snapshot')}
+            </button>
+          )}
+          {onRetroactive && (
+            <button
+              type="button"
+              className={linkClass}
+              onClick={() =>
+                onRetroactive({
+                  target: lead.target.kind === 'account' ? props.historicalTarget : lead.target,
+                  at,
+                  sourceOperation: lead,
+                })
+              }
+            >
+              {t('workshop.history.actions.retroactive')}
+            </button>
+          )}
+        </div>
         <details open={open} onToggle={toggle => setOpen(toggle.currentTarget.open)}>
           <summary className={`w-fit ${linkClass}`}>
             {t('workshop.history.event.details', { count: operations.length })}
@@ -98,7 +122,7 @@ export function HistoryEventItem({ event, focusId, onEdit, ...props }: EventProp
                   )}
                   {operation.supersedes && <span>{t('workshop.history.event.corrected')}</span>}
                 </p>
-                <OperationActions operation={operation} onEdit={onEdit} />
+                <OperationActions operation={operation} onEdit={onEdit} {...props} />
               </li>
             ))}
           </ul>
@@ -111,7 +135,8 @@ export function HistoryEventItem({ event, focusId, onEdit, ...props }: EventProp
 function OperationActions({
   operation,
   onEdit,
-}: Pick<EventProps, 'onEdit'> & {
+  onServiceCosts,
+}: Pick<EventProps, 'onEdit' | 'onServiceCosts'> & {
   operation: WorkshopOperation
 }) {
   const { t } = useTranslation()
@@ -121,6 +146,11 @@ function OperationActions({
       {editability === 'editable' && (
         <button type="button" className={linkClass} onClick={() => onEdit({ operation, mode: 'correct' })}>
           {t('workshop.history.actions.correct')}
+        </button>
+      )}
+      {(servicePayload(operation)?.event || operation.kind === 'cost') && onServiceCosts && (
+        <button type="button" className={linkClass} onClick={() => onServiceCosts(operation)}>
+          {t('workshop.costs.title')}
         </button>
       )}
       {editability !== 'recorded' && (

@@ -7,7 +7,7 @@ import { useAuthSessionRevision } from '@/lib/authSession'
 import { compareChangeInstants } from '../changeTimeValue'
 import { formatChangeInstant } from '../dates'
 import { useCurrentUserId } from '@/providers/UserProvider'
-import { fieldClass, inputClass, mutedClass, secondaryClass } from '../controls'
+import { fieldClass, inputClass, linkClass, mutedClass, secondaryClass } from '../controls'
 import { CorrectionDialog } from './CorrectionDialog'
 import { TargetLink } from './HistoryFacts'
 import { HistoryEventItem } from './HistoryEventItem'
@@ -32,7 +32,7 @@ export function WorkshopHistory(props: WorkshopHistoryProps) {
 
 function HistoryPanel(props: WorkshopHistoryProps) {
   const { t } = useTranslation()
-  const { view, hasMore, onLoadMore } = props
+  const { view, historicalTarget, onRetroactive, hasMore, onLoadMore } = props
   const operations = props.operations ?? view.operations ?? []
   const [filter, setFilter] = useState<HistoryFilter>('all')
   const [editor, setEditor] = useState<HistoryEdit | null>(null)
@@ -86,7 +86,20 @@ function HistoryPanel(props: WorkshopHistoryProps) {
 
   return (
     <section className="space-y-4">
-      <h3 className="text-lg font-semibold">{t('workshop.history.title')}</h3>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <h3 className="text-lg font-semibold">{t('workshop.history.title')}</h3>
+        {onRetroactive && (view.asOf || view.now) && (
+          <button
+            type="button"
+            className={secondaryClass}
+            onClick={() => {
+              onRetroactive({ target: historicalTarget, at: view.asOf === view.now ? undefined : view.asOf })
+            }}
+          >
+            {t('workshop.history.actions.retroactive')}
+          </button>
+        )}
+      </div>
       <label className={`${fieldClass} max-w-xs`}>
         {t('workshop.history.event.filter')}
         <select
@@ -164,6 +177,11 @@ function CarriedService({ event, ...props }: WorkshopHistoryProps & { event: Ser
             {text}
           </p>
         ))}
+        {props.onSnapshot && (
+          <button type="button" className={linkClass} onClick={() => props.onSnapshot?.(event.at)}>
+            {t('workshop.history.actions.snapshot')}
+          </button>
+        )}
       </div>
       <time className={`shrink-0 text-end tabular-nums ${mutedClass}`} dateTime={event.at}>
         {formatChangeInstant(event.at, i18n.language, props.zone)}
