@@ -47,6 +47,7 @@ type WorkshopView struct {
 	Zone           string                  `json:"zone"`
 	Activated      bool                    `json:"activated"`
 	TakenOverAt    *time.Time              `json:"takenOverAt,omitempty"`
+	Takeover       *WorkshopTakeoverState  `json:"takeover,omitempty"`
 	Now            time.Time               `json:"now"`
 	AsOf           time.Time               `json:"asOf"`
 	Range          workshop.Window         `json:"range"`
@@ -233,6 +234,10 @@ func (db *DB) WorkshopView(ctx context.Context, userID string, q WorkshopQuery) 
 			return WorkshopView{}, err
 		}
 	}
+	takeover, err := loadWorkshopTakeoverState(ctx, tx, userID, s)
+	if err != nil {
+		return WorkshopView{}, err
+	}
 	v, err := s.view(q, time.Now().UTC())
 	if err != nil {
 		return WorkshopView{}, err
@@ -263,6 +268,7 @@ func (db *DB) WorkshopView(ctx context.Context, userID string, q WorkshopQuery) 
 	if err = tx.Commit(ctx); err != nil {
 		return WorkshopView{}, err
 	}
+	v.Takeover = takeover
 	return v, nil
 }
 

@@ -1,6 +1,7 @@
 package database
 
 import (
+	"encoding/json"
 	"testing"
 )
 
@@ -24,5 +25,23 @@ func (f takeoverFixture) exec(t *testing.T, sql string, args ...any) {
 	t.Helper()
 	if _, err := f.db.Pool.Exec(t.Context(), sql, args...); err != nil {
 		t.Fatalf("%s: %v", sql, err)
+	}
+}
+
+func TestWorkshopTakeoverStateJSON(t *testing.T) {
+	raw, err := json.Marshal(WorkshopView{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := fields["takeover"]; ok {
+		t.Fatal("a view without state names the takeover")
+	}
+	raw, err = json.Marshal(WorkshopTakeoverState{State: WorkshopTakeoverStateChecking})
+	if err != nil || string(raw) != `{"state":"checking"}` {
+		t.Fatalf("minimal state %s: %v", raw, err)
 	}
 }
