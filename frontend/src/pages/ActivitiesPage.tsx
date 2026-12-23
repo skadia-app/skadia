@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import type { Activity } from '@/api/types'
 import { apiFetch } from '@/lib/auth'
+import { invalidateAfterSportAnswer } from '@/lib/sportConflictInvalidation'
 import RecomputeModal from '@/components/RecomputeModal'
 import DeleteConfirmModal from '@/components/DeleteConfirmModal'
 import SportConflictModal from '@/components/SportConflictModal'
@@ -144,7 +145,7 @@ function ActivitiesList({ userId }: { userId: string | undefined }) {
           onClose={() => setConflictActivity(null)}
           onResolved={() => {
             setConflictActivity(null)
-            queryClient.invalidateQueries({ queryKey: ['activities'] })
+            invalidateAfterSportAnswer(queryClient, conflictActivity.id)
           }}
         />
       )}

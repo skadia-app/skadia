@@ -55,13 +55,15 @@ const queueItem = (id: string, item_type: ImportQueueItem['item_type'], fields: 
 function renderQueue(items: ImportQueueItem[]) {
   mocks.fetchImportQueue.mockResolvedValue(items)
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(<ImportQueueTab />, {
+  const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+  render(<ImportQueueTab />, {
     wrapper: ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={queryClient}>
         <MemoryRouter>{children}</MemoryRouter>
       </QueryClientProvider>
     ),
   })
+  return { invalidate }
 }
 
 describe('ImportQueueTab triage', () => {
@@ -139,7 +141,7 @@ describe('ImportQueueTab triage', () => {
         settled,
         metadata: { activity_id: id, platform_sport: 'running', file_sport: 'running' },
       })
-    renderQueue([conflict('one', true), conflict('two', true), conflict('three')])
+    const { invalidate } = renderQueue([conflict('one', true), conflict('two', true), conflict('three')])
 
     expect(await screen.findByText('2 sport conflicts without a contradiction')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Resolve all' }))
@@ -151,6 +153,8 @@ describe('ImportQueueTab triage', () => {
     await waitFor(() =>
       expect(mocks.addToast).toHaveBeenCalledWith({ type: 'success', title: '2 sport conflicts resolved' }),
     )
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['activities'] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['activity'] })
     await waitFor(() => expect(screen.queryByText(/without a contradiction/)).not.toBeInTheDocument())
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })

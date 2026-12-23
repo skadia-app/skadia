@@ -25,6 +25,7 @@ import { useToast } from '@/lib/toast'
 import { useClickOutside } from '@/hooks/useClickOutside'
 import { useActiveJobs } from '@/lib/useActiveJobs'
 import { invalidateAfterFusion } from '@/lib/fusionCacheInvalidation'
+import { invalidateAfterSportAnswer } from '@/lib/sportConflictInvalidation'
 import { availableReprocessScopeKeys } from '@/lib/reprocessScopes'
 import ActivityQuickEditModal from '@/components/activity/ActivityQuickEditModal'
 import ReprocessScopeModal from '@/components/activity/ReprocessScopeModal'
@@ -527,7 +528,7 @@ export default function ActivityActionBar({ activity, onOpenValueSources }: Acti
           onClose={() => setConflictOpen(false)}
           onResolved={() => {
             setConflictOpen(false)
-            queryClient.invalidateQueries({ queryKey: ['activity', activity.id] })
+            invalidateAfterSportAnswer(queryClient, activity.id)
           }}
         />
       )}

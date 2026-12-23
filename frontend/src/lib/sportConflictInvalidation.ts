@@ -1,0 +1,16 @@
+import type { QueryClient } from '@tanstack/react-query'
+import { ACTIVITY_LIST_QUERY_KEYS } from '@/lib/valueCheckInvalidation'
+
+/** Other views that show or count the sport of an activity. */
+const SPORT_READER_KEYS = ['activities-search', 'activity-children', 'recording-group', 'sport-type-stats']
+
+/**
+ * After an answer to a sport conflict: the import queue, the lists that show
+ * the sport, groups and multisport activities, and the detail of the activity, or of all activities without an id.
+ */
+export function invalidateAfterSportAnswer(qc: QueryClient, activityId?: string): void {
+  for (const key of ['import-queue', 'import-queue-count', ...ACTIVITY_LIST_QUERY_KEYS, ...SPORT_READER_KEYS]) {
+    qc.invalidateQueries({ queryKey: [key] })
+  }
+  qc.invalidateQueries({ queryKey: activityId ? ['activity', activityId] : ['activity'] })
+}

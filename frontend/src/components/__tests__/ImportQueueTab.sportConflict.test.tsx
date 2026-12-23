@@ -207,6 +207,18 @@ describe('ImportQueueTab sport conflict tuples', () => {
     await waitFor(() => expect(mocks.resolveSportConflict).toHaveBeenCalledWith('activity-1', undefined))
   })
 
+  it('refreshes the activity and the lists that show its sport after an answer', async () => {
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    await renderQueue(conflictItem({ sportType: 'cycling' }, { sportType: 'running' }))
+
+    fireEvent.click(screen.getByRole('button', { name: `Strava ${label({ sportType: 'cycling' })}` }))
+
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['activity', 'activity-1'] }))
+    for (const key of ['activities', 'recording-group', 'activity-children', 'import-queue', 'import-queue-count']) {
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: [key] })
+    }
+  })
+
   it('removes the entry of an activity that no longer exists without answering it', async () => {
     const item = { ...conflictItem({ sportType: 'cycling' }, { sportType: 'running' }), activity_summary: undefined }
     mocks.fetchImportQueue.mockResolvedValue([item])

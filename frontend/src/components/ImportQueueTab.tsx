@@ -22,6 +22,7 @@ import { fetchActivities } from '@/api/activities'
 import { displayActivityTitle } from '@/lib/activityTitle'
 import { fmtBytes, fmtDateCompact, fmtDateMedium } from '@/lib/format'
 import { importSourceLabel } from '@/lib/importSource'
+import { invalidateAfterSportAnswer } from '@/lib/sportConflictInvalidation'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import {
   activitySportTuple,
@@ -576,7 +577,7 @@ function ImportErrorItem({ item, onRefresh }: ItemProps) {
 
 function SportConflictItem({ item, onRefresh }: ItemProps) {
   return item.activity_summary ? (
-    <SportConflictQuestion item={item} activity={item.activity_summary} onRefresh={onRefresh} />
+    <SportConflictQuestion item={item} activity={item.activity_summary} />
   ) : (
     <OrphanedSportConflict item={item} onRefresh={onRefresh} />
   )
@@ -606,10 +607,12 @@ function OrphanedSportConflict({ item, onRefresh }: ItemProps) {
   )
 }
 
-function SportConflictQuestion({ item, activity, onRefresh }: ItemProps & { activity: ActivityPreview }) {
+function SportConflictQuestion({ item, activity }: { item: ImportQueueItem; activity: ActivityPreview }) {
   const { t, i18n } = useTranslation()
+  const queryClient = useQueryClient()
   const language = supportedLanguageFrom(i18n.language)
   const { addToast } = useToast()
+  const onAnswered = () => invalidateAfterSportAnswer(queryClient, activity.id)
   // Legacy items may carry only one side; each present side stays choosable.
   const tuples: Record<SportConflictSide, SportConflictSourceTuple | null> = {
     platform: sportConflictSourceTuple(item.metadata, 'platform', activity),
@@ -625,7 +628,7 @@ function SportConflictQuestion({ item, activity, onRefresh }: ItemProps & { acti
       const tuple = side ? tuples[side] : null
       await resolveSportConflict(activity.id, tuple ? sportConflictSourcePayload(tuple) : undefined)
     },
-    onSuccess: onRefresh,
+    onSuccess: onAnswered,
     onError: (err, side) => {
       if (side && isInvalidSportTupleError(err)) {
         // The conflict stays pending; let the user pick a specific sport.
@@ -718,7 +721,7 @@ function SportConflictQuestion({ item, activity, onRefresh }: ItemProps & { acti
           open
           initialFocusSide={pickerSide}
           onClose={() => setPickerSide(null)}
-          onResolved={onRefresh}
+          onResolved={onAnswered}
         />
       )}
     </div>
@@ -835,7 +838,7 @@ export default function ImportQueueTab() {
     // A failure can come after some of the entries are closed.
     onSettled: () => {
       setConfirmSettled(false)
-      onRefresh()
+      invalidateAfterSportAnswer(queryClient)
     },
   })
 
