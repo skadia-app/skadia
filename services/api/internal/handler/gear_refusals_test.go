@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -149,4 +150,56 @@ func TestCreateChainRotationTrimsName(t *testing.T) {
 	if w.Code != http.StatusCreated || err != nil || group == nil || group.Name != name {
 		t.Fatalf("status %d, group %+v, %v: %s", w.Code, group, err, w.Body)
 	}
+}
+
+// Values the caller can correct are refused with 400, a failing database is
+// a server error.
+func TestServiceIntervalErrors(t *testing.T) {
+	gearAccounts(t, func(t *testing.T, h *Handler, userID, gearID string, pool *pgxpool.Pool) {
+		part, err := h.DB.CreateComponent(t.Context(), gearID, &model.GearComponentCreate{Name: "Fork", Type: "bike.fork"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		interval, err := h.DB.CreateServiceInterval(t.Context(), part.ID, &model.GearServiceIntervalCreate{Name: "Clean", MetricKey: "distance_m", IntervalValue: 1000})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for label, body := range map[string]string{
+			"unsupported metric": `{"name":"Clean","metric_key":"net_ascent_m","interval_value":100}`,
+			"zero value":         `{"name":"Clean","metric_key":"distance_m","interval_value":0}`,
+			"unreadable name":    `{"name":"Cl\u0000ean","metric_key":"distance_m","interval_value":100}`,
+		} {
+			if w := gearCall(t, h.CreateServiceInterval, userID, part.ID, body); w.Code != http.StatusBadRequest {
+				t.Errorf("create with %s: status %d, want 400: %s", label, w.Code, w.Body)
+			}
+			if w := gearCall(t, h.UpdateServiceInterval, userID, interval.ID, body); w.Code != http.StatusBadRequest {
+				t.Errorf("update with %s: status %d, want 400: %s", label, w.Code, w.Body)
+			}
+		}
+		// The workshop names an unreadable date as an invalid change.
+		for action, w := range map[string]*httptest.ResponseRecorder{
+			"create": gearCall(t, h.CreateServiceInterval, userID, part.ID, `{"name":"Clean","metric_key":"distance_m","interval_value":100,"last_service_at":"soon"}`),
+			"update": gearCall(t, h.UpdateServiceInterval, userID, interval.ID, `{"last_service_at":"soon"}`),
+		} {
+			if w.Code != http.StatusBadRequest && w.Code != http.StatusUnprocessableEntity {
+				t.Errorf("%s with an unreadable date: status %d, want 400 or 422: %s", action, w.Code, w.Body)
+			}
+		}
+		if _, err := h.DB.CreateServiceInterval(t.Context(), uuid.NewString(), &model.GearServiceIntervalCreate{Name: "Clean", MetricKey: "distance_m", IntervalValue: 1}); !errors.Is(err, database.ErrComponentNotFound) {
+			t.Errorf("create on a part that is gone: %v", err)
+		}
+		if w := gearCall(t, h.UpdateServiceInterval, userID, uuid.NewString(), `{"name":"Clean"}`); w.Code != http.StatusNotFound {
+			t.Errorf("unknown interval: status %d, want 404: %s", w.Code, w.Body)
+		}
+
+		broken := gearHandlerWithoutDatabase(t, pool)
+		if w := gearCall(t, broken.UpdateServiceInterval, userID, interval.ID, `{"name":"Wash"}`); w.Code != http.StatusInternalServerError {
+			t.Errorf("update without a database: status %d, want 500: %s", w.Code, w.Body)
+		}
+		w := httptest.NewRecorder()
+		writeServiceIntervalError(w, httptest.NewRequest(http.MethodPost, "/", nil), "create", broken.DB.Pool.Ping(t.Context()))
+		if w.Code != http.StatusInternalServerError {
+			t.Errorf("create without a database: status %d, want 500: %s", w.Code, w.Body)
+		}
+	})
 }

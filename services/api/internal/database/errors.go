@@ -20,7 +20,9 @@ var (
 	// ErrRotationMetric names a swap interval in a metric rotations do not offer.
 	ErrRotationMetric = errors.New("unsupported swap interval metric")
 	// ErrRotationName reports a missing or too long name of a rotation.
-	ErrRotationName           = fmt.Errorf("a rotation name needs 1 to %d characters", MaxRotationName)
+	ErrRotationName = fmt.Errorf("a rotation name needs 1 to %d characters", MaxRotationName)
+	// ErrServiceInterval reports settings of a service interval the caller has to correct.
+	ErrServiceInterval        = errors.New("invalid service interval")
 	ErrServiceEventNotFound   = errors.New("service event not found")
 	ErrBikeSetupNotFound      = errors.New("bike setup not found")
 	ErrReadOnly               = errors.New("read-only")

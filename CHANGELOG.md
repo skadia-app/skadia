@@ -143,6 +143,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Creating or changing a service interval through the API answers `500` when the database fails. Before, it answered `400` as if the request were wrong.
 - Requests about a part of equipment answer `500` when the database fails. Before, they answered `404` as if the part did not exist.
 - Creating a chain rotation follows the same rule for the name as renaming it: 1 to 100 characters without surrounding spaces. The limit counts characters, so a name with umlauts is no longer refused too early. The form for a new rotation says when saving it fails.
 - Changing equipment through the API with a part that belongs to other equipment answers `400` instead of `500`.
