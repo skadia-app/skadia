@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useMemo } from 'react'
-import type { GearSchema, GearType, GearTypeSlot } from '@/lib/generatedGearSchema'
+import type { GearType, GearTypeSlot } from '@/lib/generatedGearSchema'
+import type { EffectiveGearSchema } from '@/lib/gearSchema'
 import type { GearComponent } from '@/api/types'
 import ComponentDetailModal from '@/components/gear/ComponentDetailModal'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
@@ -8,8 +9,9 @@ import { useTranslation } from 'react-i18next'
 
 export interface ComponentSlotListProps {
   gearType: GearType
-  schema: GearSchema
+  schema: EffectiveGearSchema
   components: GearComponent[]
+  gearAttributes?: Record<string, unknown>
   onComponentSave: (data: Partial<GearComponent>, existingId?: string) => void
   /** Called with the new ordered array of free-component IDs after a drag-and-drop reorder */
   onFreeComponentReorder?: (orderedIds: string[]) => void
@@ -19,6 +21,7 @@ export default function ComponentSlotList({
   gearType,
   schema,
   components,
+  gearAttributes,
   onComponentSave,
   onFreeComponentReorder,
 }: ComponentSlotListProps) {
@@ -196,6 +199,7 @@ export default function ComponentSlotList({
           component={editingComponent}
           schema={schema}
           sourceGearTypeKey={gearType.key}
+          gearAttributes={gearAttributes}
           onSave={handleSave}
           onCancel={handleCancel}
         />

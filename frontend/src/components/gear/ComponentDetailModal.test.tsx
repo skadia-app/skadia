@@ -77,6 +77,27 @@ function makeComponent(overrides: Partial<GearComponent> = {}): GearComponent {
 }
 
 describe('ComponentDetailModal', () => {
+  it('removes a number that was cleared', () => {
+    const save = vi.fn()
+    const component = makeComponent({ attributes: { 'bike.fork.travel': { value: 120, unit: 'mm' } } })
+    render(
+      <ComponentDetailModal slot={forkSlot} component={component} schema={schema} onSave={save} onCancel={vi.fn()} />,
+    )
+    fireEvent.change(screen.getByLabelText('Federweg'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ attributes: {} }))
+  })
+
+  it('does not save a number that cannot be read', () => {
+    const save = vi.fn()
+    render(<ComponentDetailModal slot={forkSlot} component={null} schema={schema} onSave={save} onCancel={vi.fn()} />)
+    const travel = screen.getByLabelText('Federweg')
+    fireEvent.change(travel, { target: { value: '12,5x' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(save).not.toHaveBeenCalled()
+    expect(travel).toHaveFocus()
+  })
+
   it('TestRendersAllSubfieldsForComponentType', () => {
     render(
       <ComponentDetailModal slot={forkSlot} component={null} schema={schema} onSave={vi.fn()} onCancel={vi.fn()} />,
