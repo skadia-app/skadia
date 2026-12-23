@@ -1,7 +1,10 @@
 package workshop
 
 import (
+	"slices"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/gear/catalog"
 )
 
 // legacyRotationWindow is the mounting window of one legacy rotation member
@@ -165,6 +168,39 @@ func (w *legacyRotationWindow) clip(spans []*legacyMount, at time.Time) {
 		}
 		if !m.end.IsZero() && !m.start.Before(m.end) {
 			m.rejected = true
+		}
+	}
+}
+
+// PlaceRotations puts the reconstructed members of each rotation group on
+// the one rotation slot of the gear's layout that takes all of them, so
+// that the group can be taken over at that position. Where another part held
+// the slot at the same time, the positions stay open.
+func (r *LegacyReport) PlaceRotations(registry catalog.Registry, definitions map[Target]AssemblyDefinition) {
+	for _, g := range r.Evidence.Rotations {
+		gear, ids := g.GearID, r.rotated[g.ID]
+		if len(ids) == 0 {
+			continue
+		}
+		slots := slices.DeleteFunc(rotationSlots(registry, definitions[Target{GearTarget, gear}]), func(slot catalog.WorkshopSlot) bool {
+			return slices.ContainsFunc(ids, func(id string) bool {
+				return !definitions[Target{PartTarget, id}].matches(registry, slot.ComponentType)
+			})
+		})
+		if len(slots) != 1 {
+			continue
+		}
+		placed := slices.Clone(r.Baseline)
+		for i := range placed {
+			placed[i].Moves = slices.Clone(placed[i].Moves)
+			for j, m := range placed[i].Moves {
+				if m.GearID == gear && m.Slot == "" && slices.Contains(ids, m.PartID) {
+					placed[i].Moves[j].Slot, placed[i].Moves[j].Exclusive = slots[0].Key, true
+				}
+			}
+		}
+		if _, err := BuildTimeline(placed); err == nil {
+			r.Baseline = placed
 		}
 	}
 }
