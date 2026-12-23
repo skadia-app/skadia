@@ -454,6 +454,22 @@ func TestRunStagingImportPreservesUnownedFlatNodes(t *testing.T) {
 	}
 }
 
+// importFixtureState says how far the fixture script of
+// TestRunStagingImportConcurrentFlatNodes got. The script writes
+// <schema>.path as its last step before the progress line. A file from the
+// start of the import means that the script got that far in time: the line
+// was then written and did not arrive, or the script stalled right before
+// it. A missing or late file means that the script was slow earlier.
+func importFixtureState(dir, schema string, started time.Time) string {
+	waited := time.Since(started).Round(time.Millisecond)
+	info, err := os.Stat(filepath.Join(dir, schema+".path"))
+	if err != nil {
+		return fmt.Sprintf("after %s the script had not written %s.path (%v)", waited, schema, err)
+	}
+	return fmt.Sprintf("the script wrote %s.path %s after the import started; waited %s",
+		schema, info.ModTime().Sub(started).Round(time.Millisecond), waited)
+}
+
 func TestRunStagingImportConcurrentFlatNodes(t *testing.T) {
 	for _, firstFails := range []bool{false, true} {
 		t.Run(map[bool]string{false: "success", true: "failure"}[firstFails], func(t *testing.T) {
@@ -500,6 +516,7 @@ IFS= read -r owner < "$flat" || exit 72
 				r := &capturingReporter{PhaseReporter: phase}
 				result := make(chan bool, 1)
 				done := make(chan struct{})
+				started := time.Now()
 				go func() {
 					defer close(done)
 					_, ok := p.runStagingImportWithCache(ctx, region, PipelineConfig{}, schema, "area.pbf", "import.lua", 0, r)
@@ -515,8 +532,12 @@ IFS= read -r owner < "$flat" || exit 72
 				})
 				select {
 				case <-phase.entered:
+				case <-done:
+					// The import is over, so its report can be read.
+					t.Fatalf("import ended before its execution barrier: code %q, error %v, last output %v; %s",
+						r.code, r.params["error"], r.params["last_output"], importFixtureState(dir, schema, started))
 				case <-ctx.Done():
-					t.Fatal("import did not reach its execution barrier")
+					t.Fatalf("import did not reach its execution barrier: %s", importFixtureState(dir, schema, started))
 				}
 				path, err := os.ReadFile(filepath.Join(dir, schema+".path"))
 				if err != nil {
