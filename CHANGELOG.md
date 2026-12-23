@@ -330,6 +330,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - A dismissed recording is no longer grouped automatically with the result of a merge when it was dismissed for one of the merged recordings. The page of the fusion candidates offers the two for you to decide. After undoing the merge, the candidate stays dismissed; before, it appeared again.
 - API instances that start at the same time apply pending migrations one after the other. Before, two of them could run the same migration. Instances of an earlier version do not take part.
 - A migration that the database server aborts to resolve a deadlock now runs again. Before, the upgrade stopped right away and left the database marked as dirty. If the deadlock keeps returning, the upgrade stops as before.
+- The documents of an item load again if one of them was saved with an amount that is not a number, which the API accepted in earlier versions. The amount is removed, the document stays. Restoring an older data export does the same and says so.
 
 ### Security
 

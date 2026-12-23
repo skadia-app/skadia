@@ -1,0 +1,1 @@
+ALTER TABLE gear_documents DROP CONSTRAINT gear_documents_amount_number;

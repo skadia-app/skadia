@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/storedfile"
 )
@@ -48,4 +49,16 @@ func (e *Engine) importedFileHead(ctx context.Context, userID, fileID string) []
 		return nil
 	}
 	return head
+}
+
+// clearImportedDocumentAmount removes the amount "NaN", which uploads of
+// earlier versions stored and the database now rejects. The document is kept
+// without it.
+func clearImportedDocumentAmount(row map[string]any) bool {
+	amount, ok := stringVal(row["document_amount"])
+	if !ok || !strings.EqualFold(amount, "NaN") {
+		return false
+	}
+	row["document_amount"] = nil
+	return true
 }
