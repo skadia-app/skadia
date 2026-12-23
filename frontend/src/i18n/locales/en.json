@@ -6924,12 +6924,20 @@
         "dismissFailed": "The notice could not be closed. Try again."
       },
       "unproven": {
+        "title": "Mounting still unclear",
+        "explain": "These parts are assigned to this equipment, but nothing proves that they are mounted. They count neither as mounted nor as stock.",
         "place": "Mounting unclear",
         "unknownType": "Unknown part type: “{{text}}”",
         "chooseType": "Choose part type",
         "typeTitle": "Choose the part type of {{name}}",
         "original": "Text from the import: “{{text}}”",
         "afterType": "The part then stays unclear at {{gear}} until you check its mounting.",
+        "checkMount": "Check mounting",
+        "notMounted": "Not mounted",
+        "discard": "Discard",
+        "discardTitle": "Discard {{name}}?",
+        "discardExplain": "The import proposal is deleted. Importing again can create it once more.",
+        "discardFailed": "The proposal could not be deleted. Try again.",
         "list": "Parts without a recognized type"
       },
       "holder": "Equipment or assembly",

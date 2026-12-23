@@ -6924,12 +6924,20 @@
         "dismissFailed": "Impossible de fermer l’avis. Réessaie."
       },
       "unproven": {
+        "title": "Montage à clarifier",
+        "explain": "Ces pièces sont associées à cet équipement, mais rien ne prouve qu’elles sont montées. Elles ne comptent ni comme montées ni comme stock.",
         "place": "Montage à clarifier",
         "unknownType": "Type de pièce inconnu : « {{text}} »",
         "chooseType": "Choisir le type de pièce",
         "typeTitle": "Choisir le type de pièce de {{name}}",
         "original": "Texte de l’import : « {{text}} »",
         "afterType": "La pièce reste ensuite à clarifier sur {{gear}} jusqu’à ce que tu vérifies son montage.",
+        "checkMount": "Vérifier le montage",
+        "notMounted": "Pas montée",
+        "discard": "Écarter",
+        "discardTitle": "Écarter {{name}} ?",
+        "discardExplain": "La proposition d’import est supprimée. Un nouvel import peut la recréer.",
+        "discardFailed": "La proposition n’a pas pu être supprimée. Réessaie.",
         "list": "Pièces sans type reconnu"
       },
       "holder": "Équipement ou ensemble",

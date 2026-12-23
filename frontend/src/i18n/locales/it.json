@@ -6924,12 +6924,20 @@
         "dismissFailed": "Impossibile chiudere l’avviso. Riprova."
       },
       "unproven": {
+        "title": "Montaggio da chiarire",
+        "explain": "Questi componenti sono associati a questa attrezzatura, ma nulla prova che siano montati. Non contano né come montati né come scorta.",
         "place": "Montaggio da chiarire",
         "unknownType": "Tipo di componente sconosciuto: “{{text}}”",
         "chooseType": "Scegli il tipo di componente",
         "typeTitle": "Scegli il tipo di componente di {{name}}",
         "original": "Testo dall’importazione: “{{text}}”",
         "afterType": "Il componente resta poi da chiarire su {{gear}} finché non verifichi il montaggio.",
+        "checkMount": "Verifica montaggio",
+        "notMounted": "Non montato",
+        "discard": "Scarta",
+        "discardTitle": "Scartare {{name}}?",
+        "discardExplain": "La proposta di importazione viene eliminata. Una nuova importazione può ricrearla.",
+        "discardFailed": "Impossibile eliminare la proposta. Riprova.",
         "list": "Componenti senza tipo riconosciuto"
       },
       "holder": "Attrezzatura o gruppo",

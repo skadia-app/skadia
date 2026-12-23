@@ -6924,12 +6924,20 @@
         "dismissFailed": "Der Hinweis ließ sich nicht schließen. Versuche es noch einmal."
       },
       "unproven": {
+        "title": "Einbau noch unklar",
+        "explain": "Diese Teile sind dieser Ausrüstung zugeordnet, ihr Einbau ist aber nicht belegt. Sie zählen weder als montiert noch als Lagerbestand.",
         "place": "Einbau unklar",
         "unknownType": "Unbekannte Teileart: „{{text}}“",
         "chooseType": "Teileart wählen",
         "typeTitle": "Teileart für {{name}} wählen",
         "original": "Text aus dem Import: „{{text}}“",
         "afterType": "Danach steht das Teil bei {{gear}} als unklar, bis du die Montage prüfst.",
+        "checkMount": "Montage prüfen",
+        "notMounted": "Nicht montiert",
+        "discard": "Verwerfen",
+        "discardTitle": "{{name}} verwerfen?",
+        "discardExplain": "Der Importvorschlag wird gelöscht. Ein erneuter Import kann ihn wieder anlegen.",
+        "discardFailed": "Der Vorschlag konnte nicht gelöscht werden. Versuche es erneut.",
         "list": "Teile ohne erkannte Teileart"
       },
       "holder": "Ausrüstung oder Baugruppe",

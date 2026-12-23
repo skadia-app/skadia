@@ -6924,12 +6924,20 @@
         "dismissFailed": "No se pudo cerrar el aviso. Inténtalo de nuevo."
       },
       "unproven": {
+        "title": "Montaje por aclarar",
+        "explain": "Estas piezas están asignadas a este equipamiento, pero nada demuestra que estén montadas. No cuentan ni como montadas ni como existencias.",
         "place": "Montaje por aclarar",
         "unknownType": "Tipo de pieza desconocido: «{{text}}»",
         "chooseType": "Elegir tipo de pieza",
         "typeTitle": "Elegir el tipo de pieza de {{name}}",
         "original": "Texto de la importación: «{{text}}»",
         "afterType": "Después, la pieza queda por aclarar en {{gear}} hasta que compruebes su montaje.",
+        "checkMount": "Comprobar montaje",
+        "notMounted": "No montada",
+        "discard": "Descartar",
+        "discardTitle": "¿Descartar {{name}}?",
+        "discardExplain": "La propuesta de importación se elimina. Una nueva importación puede volver a crearla.",
+        "discardFailed": "No se pudo eliminar la propuesta. Inténtalo de nuevo.",
         "list": "Piezas sin tipo reconocido"
       },
       "holder": "Equipamiento o conjunto",
