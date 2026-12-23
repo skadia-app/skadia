@@ -31,6 +31,7 @@ import type { PMCDataPoint } from '@/api/stats'
 import { sportColor, sportLabel } from '@/lib/sportTaxonomy'
 import { displayActivityTitle } from '@/lib/activityTitle'
 import { dateFnsLocaleForLanguage, normTz, type DateFnsLocale } from '@/lib/format'
+import { useTheme } from '@/lib/theme'
 import { formatDuration } from '@/lib/utils'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import DateRangePopover from '@/components/DateRangePopover'
@@ -206,19 +207,19 @@ export default function CalendarPage() {
 
   // ── Task 5: Fetch Health Data ──────────────────────────────────────────────
   const { data: healthDailies } = useQuery({
-    queryKey: ['health-daily', fromStr, toStr],
+    queryKey: ['health', 'daily', fromStr, toStr],
     queryFn: () => fetchHealthDailySummary(fromStr, toStr),
     enabled: showHealthData && tab === 'weeks',
   })
 
   const { data: healthSleepData } = useQuery({
-    queryKey: ['health-sleep', fromStr, toStr],
+    queryKey: ['health', 'sleep', fromStr, toStr],
     queryFn: () => fetchHealthSleep(fromStr, toStr),
     enabled: showHealthData && tab === 'weeks',
   })
 
   const { data: healthHRVData } = useQuery({
-    queryKey: ['health-hrv', fromStr, toStr],
+    queryKey: ['health', 'hrv', fromStr, toStr],
     queryFn: () => fetchHealthHRV(fromStr, toStr),
     enabled: showHealthData && tab === 'weeks',
   })
@@ -1149,6 +1150,7 @@ interface YearHeatmapProps {
 }
 
 function YearHeatmapView({ activitiesByDate, year }: YearHeatmapProps) {
+  const isDark = useTheme().theme === 'dark'
   const { t, i18n } = useTranslation()
   const containerRef = useRef<HTMLDivElement>(null)
   const language = supportedLanguageFrom(i18n.language)
@@ -1182,7 +1184,6 @@ function YearHeatmapView({ activitiesByDate, year }: YearHeatmapProps) {
 
     const chart = echarts.init(containerRef.current, undefined, { renderer: 'canvas' })
 
-    const isDark = document.documentElement.classList.contains('dark')
     const textColor = isDark ? '#999' : '#666'
     const borderColor = isDark ? '#262626' : '#fff'
 
@@ -1252,7 +1253,7 @@ function YearHeatmapView({ activitiesByDate, year }: YearHeatmapProps) {
       observer.disconnect()
       chart.dispose()
     }
-  }, [heatmapData, maxTSS, year, t, language])
+  }, [heatmapData, maxTSS, year, t, language, isDark])
 
   return (
     <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden">

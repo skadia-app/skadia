@@ -147,12 +147,17 @@ func ReadAccountTimeZone(ctx context.Context, q rowQuerier, userID string) (stri
 // AccountNow returns the present time in the zone of the account, for readers
 // that need the current calendar day of the user.
 func (db *DB) AccountNow(ctx context.Context, userID string) (time.Time, error) {
+	return db.InAccountZone(ctx, userID, time.Now())
+}
+
+// InAccountZone returns an instant in the zone of the account.
+func (db *DB) InAccountZone(ctx context.Context, userID string, at time.Time) (time.Time, error) {
 	zone, err := db.AccountTimeZone(ctx, userID)
 	if err != nil {
 		return time.Time{}, err
 	}
 	_, loc := timezone.Resolve(zone)
-	return time.Now().In(loc), nil
+	return at.In(loc), nil
 }
 
 // SetActivityTimezone stores the time zone determined for one activity of the

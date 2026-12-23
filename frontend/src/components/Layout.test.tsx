@@ -21,6 +21,15 @@ vi.mock('@/hooks/useCapabilities', () => ({
 vi.mock('@/components/ActiveJobsIndicator', () => ({ default: () => null }))
 vi.mock('@/components/EmailVerifiedBanner', () => ({ EmailVerifiedBanner: () => null }))
 vi.mock('@/components/ImportHub', () => ({ default: () => <button type="button">Import</button> }))
+vi.mock('@/components/health/HealthEntryDialog', () => ({
+  default: ({ onClose }: { onClose: () => void }) => (
+    <div role="dialog">
+      <button type="button" onClick={onClose}>
+        Fertig
+      </button>
+    </div>
+  ),
+}))
 vi.mock('@/components/NotificationCenter', () => ({ default: () => null }))
 vi.mock('@/components/UserMenu', () => ({ default: () => <button type="button">User</button> }))
 
@@ -85,6 +94,15 @@ describe('Layout navigation', () => {
     await user.click(screen.getByRole('button', { name: 'Menü öffnen' }))
     expect(screen.getByRole('menuitem', { name: 'Einstellungen' })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'Administration' })).not.toBeInTheDocument()
+  })
+
+  it('opens the measurement dialog outside of the header', async () => {
+    const user = userEvent.setup()
+    renderLayout('/dashboard')
+    await user.click(screen.getByRole('button', { name: 'Messwerte eintragen' }))
+    expect(screen.getByRole('banner')).not.toContainElement(screen.getByRole('dialog'))
+    await user.click(screen.getByRole('button', { name: 'Fertig' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
   it('opens on mouse hover without stealing focus and stays open on immediate click', async () => {

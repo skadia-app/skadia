@@ -4918,16 +4918,8 @@
     "noActivities": "Aún no hay actividades"
   },
   "healthDashboard": {
-    "title": "Salud",
-    "measurement": "Medición",
-    "bloodPressureAnalyticsHint": "Los datos de presión arterial se muestran en Analytics.",
     "charts": {
-      "steps": "Pasos",
-      "sleep": "Sueño",
-      "hrv": "HRV — variabilidad de la frecuencia cardiaca",
-      "weight": "Peso",
-      "bloodPressure": "Presión arterial",
-      "trainingLoad": "Carga de entrenamiento"
+      "sleep": "Sueño"
     }
   },
   "healthContextCards": {
@@ -4936,34 +4928,6 @@
       "minutes": "{{minutes}} min"
     },
     "stageTooltip": "{{stage}}: {{duration}}"
-  },
-  "healthOverview": {
-    "steps": "Pasos",
-    "goal": "Objetivo: {{value}}",
-    "sleep": "Sueño",
-    "score": "Score: {{value}}",
-    "noMeasurement": "Sin medición",
-    "weight": "Peso",
-    "readiness": "Readiness"
-  },
-  "healthReadiness": {
-    "today": "Readiness hoy",
-    "outOf100": "de 100",
-    "recoveryHours": "Tiempo de recuperación: {{hours}}h",
-    "levels": {
-      "LOW": "Bajo",
-      "MODERATE": "Moderado",
-      "HIGH": "Alto",
-      "unknown": "Desconocido"
-    },
-    "factors": {
-      "hrvWeeklyAvg": "HRV (media semanal)",
-      "sleepScore": "Sleep score",
-      "hrvFactor": "Factor HRV",
-      "sleepHistory": "Historial de sueño",
-      "stressHistory": "Historial de estrés",
-      "recoveryTime": "Tiempo de recuperación"
-    }
   },
   "analyticsReadiness": {
     "title": "Readiness",
@@ -5143,86 +5107,54 @@
     }
   },
   "healthCharts": {
-    "stepsCount": "{{count}} pasos",
-    "goal": "Objetivo: {{value}}",
-    "score": "Score: {{value}}",
-    "sevenDayAverage": "Media 7 días",
     "hrvDayValue": "Valor del día (RMSSD)",
-    "hrvOtherReadings": "Otras mediciones",
     "hrvKinds": {
       "snapshot": "Medición (RMSSD)",
       "nightAverage": "Media de la noche (RMSSD)",
       "weeklyAverage": "Media semanal de HRV de la plataforma"
     },
-    "weight": "Peso",
-    "bodyFat": "Grasa corporal",
-    "atlShortTerm": "ATL (corto plazo)",
-    "ctlLongTerm": "CTL (largo plazo)",
     "sleepStages": {
       "deep": "Sueño profundo",
       "light": "Sueño ligero",
-      "rem": "REM",
-      "awake": "Despierto"
-    },
-    "acwrStatus": {
-      "BALANCED": "Equilibrado",
-      "HIGH": "Alto",
-      "OVERREACHING": "Sobrecarga",
-      "LOW": "Bajo"
-    },
-    "noStepsData": "No hay datos de pasos disponibles",
-    "noSleepData": "No hay datos de sueño disponibles",
-    "noHrvData": "No hay datos HRV disponibles",
-    "noWeightData": "No hay datos de peso disponibles",
-    "noTrainingLoadData": "No hay datos de carga de entrenamiento disponibles"
+      "rem": "REM"
+    }
   },
   "healthDialogs": {
+    "title": "Introducir mediciones",
+    "time": "Momento",
+    "now": "Ahora",
+    "changeTime": "Cambiar",
+    "useNow": "Usar la hora actual",
+    "weight": "Peso",
+    "bodyFat": "Grasa corporal",
+    "moreBodyValues": "Más valores corporales",
+    "muscleMass": "Masa muscular",
+    "boneMass": "Masa ósea",
+    "leanBodyMass": "Masa magra",
+    "skeletalMuscle": "Músculo esquelético",
+    "protein": "Proteína",
+    "subcutaneousFat": "Grasa subcutánea",
+    "bodyWater": "Agua corporal",
+    "bloodPressure": "Presión arterial",
+    "systolic": "Sistólica",
+    "diastolic": "Diastólica",
+    "pulse": "Pulso",
+    "restingHeartRate": "Frecuencia cardiaca en reposo",
+    "range": "De {{min}} a {{max}} {{unit}}",
+    "needsWeight": "También hace falta un peso",
+    "needsBothPressures": "Introduce ambos valores de presión arterial",
+    "refused": "El servidor no ha aceptado el momento. Comprueba la fecha y la hora, también el reloj de tu dispositivo",
+    "future": "El momento está en el futuro",
+    "invalidTime": "Introduce una fecha y una hora completas y válidas",
+    "empty": "Introduce al menos un valor",
     "conflictTitle": "¿Reemplazar los valores existentes?",
-    "conflictMessage": "Hay una medición con otros valores a esa hora. Solo se reemplazarán los campos que has rellenado.",
+    "conflictMessage": "Ya hay otros valores: {{values}}. Solo se reemplazarán los valores que has introducido.",
     "replaceValues": "Reemplazar valores",
-    "manualMeasurement": "Introducir medición manual",
-    "dateTime": "Fecha & hora",
     "save": "Guardar",
     "saving": "Guardando…",
-    "saveFailed": "No se pudo guardar",
-    "bloodPressure": {
-      "title": "Registrar presión arterial",
-      "saved": "Presión arterial guardada",
-      "systolic": "Sistólica",
-      "diastolic": "Diastólica",
-      "pulseOptional": "Pulso (opcional)",
-      "category": "Categoría ESH/ESC 2018",
-      "categories": {
-        "optimal": "Óptima",
-        "normal": "Normal",
-        "highNormal": "Normal-alta",
-        "hypertensionGrade1": "Hipertensión grado 1",
-        "hypertensionGrade2": "Hipertensión grado 2",
-        "hypertensionGrade3": "Hipertensión grado 3"
-      }
-    },
-    "weight": {
-      "title": "Registrar peso",
-      "saved": "Peso guardado",
-      "weight": "Peso",
-      "invalidWeight": "Introduce un peso válido",
-      "bodyFat": "Grasa corporal",
-      "autoBmi": "Auto: {{value}} kg/m²",
-      "extendedBodyComposition": "Composición corporal ampliada",
-      "muscleMass": "Masa muscular",
-      "boneMass": "Masa ósea",
-      "protein": "Proteína",
-      "subcutaneousFat": "Grasa subcutánea",
-      "skeletalMuscle": "Músculo esquelético",
-      "leanBodyMass": "Masa magra",
-      "bodyWater": "Agua corporal",
-      "bmiClasses": {
-        "underweight": "Bajo peso",
-        "normal": "Peso normal",
-        "overweight": "Sobrepeso",
-        "obesity": "Obesidad"
-      }
-    }
+    "saved": "Mediciones guardadas",
+    "savedValues": "Guardado: {{values}}",
+    "saveFailed": "No guardado: {{values}}"
   },
   "physiologicalProfile": {
     "backToWorkshop": "← Taller",
@@ -9386,7 +9318,6 @@
       "loading": "Cargando…",
       "median": "Mediana",
       "metric": "Métrica",
-      "minutes": "Minutos",
       "mlRequired": "Esta función requiere el servicio ML.",
       "nextRefreshHint": "Los datos se analizarán en la próxima actualización.",
       "notCalculated": "Aún no calculado",
@@ -9509,7 +9440,7 @@
     },
     "hrvAnalysis": {
       "title": "Análisis HRV",
-      "subtitle": "Media semanal de la plataforma con detección de anomalías",
+      "subtitle": "Valores diarios y media semanal de la plataforma con detección de anomalías",
       "anomaly": "Anomalía",
       "anomalyCount_one": "{{count}} anomalía",
       "anomalyCount_other": "{{count}} anomalías",
@@ -9530,7 +9461,6 @@
       "loading": "Cargando datos de correlación HRV...",
       "loadFailed": "No se pudieron cargar los datos de correlación HRV",
       "noData": "No hay datos de correlación HRV disponibles",
-      "noDataHint": "Se necesitan datos HRV y TSS",
       "interpretations": {
         "strongPositive": "Correlación positiva fuerte",
         "moderatePositive": "Correlación positiva moderada",
@@ -9539,36 +9469,31 @@
         "moderateNegative": "Correlación negativa moderada",
         "weakNegative": "Correlación negativa débil",
         "none": "Sin correlación significativa"
-      },
-      "presets": {
-        "thirtyDays": "30 d",
-        "ninetyDays": "90 d",
-        "oneYear": "1 a",
-        "all": "Todo"
       }
     },
     "healthMetrics": {
-      "title": "Métricas de salud",
+      "title": "Últimos valores",
+      "subtitle": "De los últimos 12 meses",
+      "trend": "Media de los últimos 7 valores frente a los valores anteriores: {{value}}",
       "loadFailed": "No se pudieron cargar las métricas de salud",
       "noData": "No hay métricas de salud disponibles",
       "metrics": {
         "rhr": "Frecuencia cardiaca en reposo",
+        "hrvDay": "HRV diaria",
         "hrvRmssd": "Media semanal de HRV",
         "sleepDuration": "Duración del sueño",
         "sleepScore": "Calidad del sueño",
         "weight": "Peso",
         "steps": "Pasos",
         "stress": "Nivel de estrés",
-        "bodyBattery": "Body Battery"
+        "bodyBattery": "Body Battery",
+        "bloodPressure": "Presión arterial"
       }
     },
     "sleep": {
       "title": "Análisis del sueño",
       "averageDuration": "Duración media de sueño: {{value}}",
       "averageScore": "Score medio: {{value}}",
-      "durationHoursMinutes": "{{hours}} h {{minutes}} min",
-      "durationMinutes": "{{minutes}} min",
-      "minutesValue": "{{value}} min",
       "axisHours": "{{value}} h",
       "loading": "Cargando datos de sueño…",
       "loadFailed": "No se pudieron cargar los datos de sueño",
