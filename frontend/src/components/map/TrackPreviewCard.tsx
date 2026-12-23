@@ -6,10 +6,9 @@ import type { TrackPreviewItem } from '@/api/heatmap'
 import AuthenticatedImage from '@/components/AuthenticatedImage'
 import { SportIcon } from '@/components/SportIcon'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
-import { activityPlaceText } from '@/lib/activityFacts'
+import { activityFacts, activityPlaceText } from '@/lib/activityFacts'
 import { displayActivityTitle } from '@/lib/activityTitle'
-import { fmtDateTime, fmtDuration } from '@/lib/format'
-import { formatSpeedValue } from '@/lib/sportFieldLabels'
+import { fmtDateTime } from '@/lib/format'
 import { sportColor, sportDetailLabel } from '@/lib/sportTaxonomy'
 import { getTagBadgeStyle } from '@/lib/tagUtils'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -50,21 +49,7 @@ export function TrackPreviewCard({
   const dateTimeLabel = fmtDateTime(item.started_at, item.timezone, unitFormatters.options.locale)
 
   const place = activityPlaceText(item)
-
-  const elevationGain = unitFormatters.formatElevationGain(item.elevation_gain_m)
-  const durationSeconds = item.moving_time_s ?? item.elapsed_time_s
-  const durationLabel = fmtDuration(durationSeconds, 'human')
-
-  const secondaryMetrics: string[] = []
-  if (item.avg_speed_ms != null && item.avg_speed_ms > 0) {
-    secondaryMetrics.push(formatSpeedValue(item.avg_speed_ms, item.sport_type, undefined, unitFormatters.options))
-  }
-  if (item.avg_heart_rate != null && item.avg_heart_rate > 0) {
-    secondaryMetrics.push(`${Math.round(item.avg_heart_rate)} bpm`)
-  }
-  if (item.avg_power_w != null && item.avg_power_w > 0) {
-    secondaryMetrics.push(`${Math.round(item.avg_power_w)} W`)
-  }
+  const facts = activityFacts(item, unitFormatters)
 
   const visibleTags = item.tags.slice(0, MAX_VISIBLE_TAGS)
   const overflowTagCount = item.tags.length - visibleTags.length
@@ -186,14 +171,14 @@ export function TrackPreviewCard({
 
         <div className="pt-1.5 border-t border-neutral-100 dark:border-neutral-800 space-y-1.5">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm font-semibold text-neutral-900 dark:text-neutral-100 tabular-nums">
-            <span>{unitFormatters.formatDistance(item.distance_m)}</span>
-            {elevationGain !== null && <span>{elevationGain}</span>}
-            <span>{durationLabel}</span>
+            {facts.main.map(fact => (
+              <span key={fact}>{fact}</span>
+            ))}
           </div>
 
-          {secondaryMetrics.length > 0 && (
+          {facts.averages.length > 0 && (
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-neutral-600 dark:text-neutral-400 tabular-nums">
-              {secondaryMetrics.map((metric, idx) => (
+              {facts.averages.map((metric, idx) => (
                 <span key={metric}>
                   {idx > 0 && <span className="mr-2.5 text-neutral-300 dark:text-neutral-700">·</span>}
                   {metric}
