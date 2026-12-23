@@ -36,6 +36,8 @@ type fusionFinalizeParams struct {
 	fitLevel         bool
 	originals        []fusionOriginal
 	groupFlagsBefore database.RecordingGroupFlagSnapshot
+	// Group members that got the chosen sport, as they were before.
+	sportChanged map[string]*model.Activity
 }
 
 func (m *fusionMergeInput) finalizeParams(merged *model.Activity) fusionFinalizeParams {

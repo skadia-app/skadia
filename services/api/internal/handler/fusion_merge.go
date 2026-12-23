@@ -147,17 +147,18 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to apply metadata overrides", r.URL.Path)
 		return
 	}
-	if err := applyFusionSportSelection(ctx, tx, h.DB, merged.ID, req.Sport, req.GroupID); err != nil {
+	sportChanged, err := applyFusionSportSelection(ctx, tx, h.DB, merged.ID, req.Sport, req.GroupID)
+	if err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
 		return
 	}
-
 	if err := h.mergeFusionStreamsTx(ctx, tx, input, merged.ID); err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), r.URL.Path)
 		return
 	}
 
 	fp := input.finalizeParams(merged)
+	fp.sportChanged = sportChanged
 	mergeWarnings, mergedTotals, err := h.applyFusionTxExtras(ctx, tx, fp)
 	if err != nil {
 		slog.Error("fusion-merge: applyFusionTxExtras failed, rolling back", "merged_id", merged.ID, "error", err)
