@@ -6796,12 +6796,15 @@
     "images": {
       "addPhoto": "+ Ajouter une photo",
       "addPhotoShort": "+ Photo",
+      "delete": "Supprimer la photo « {{name}} »",
       "deleteMessage": "La photo sera supprimée définitivement.",
       "deleteTitle": "Supprimer la photo ?",
       "empty": "Aucune photo. Dépose des photos ici ou utilise « Ajouter une photo ».",
       "title": "Photos",
       "uploadFailed": "Échec du téléversement : {{message}}",
-      "uploading": "Téléversement..."
+      "uploading": "Téléversement...",
+      "open": "Agrandir la photo « {{name}} »",
+      "deleteFailed": "La photo n’a pas pu être supprimée. Réessaie."
     },
     "errors": {
       "createFailed": "Erreur lors de la création : {{message}}",

@@ -6796,12 +6796,15 @@
     "images": {
       "addPhoto": "+ Añadir foto",
       "addPhotoShort": "+ Foto",
+      "delete": "Eliminar la foto «{{name}}»",
       "deleteMessage": "La foto se eliminará definitivamente.",
       "deleteTitle": "¿Eliminar foto?",
       "empty": "No hay fotos. Suelta fotos aquí o usa «Añadir foto».",
       "title": "Fotos",
       "uploadFailed": "Error al subir: {{message}}",
-      "uploading": "Subiendo..."
+      "uploading": "Subiendo...",
+      "open": "Ampliar la foto «{{name}}»",
+      "deleteFailed": "No se pudo eliminar la foto. Inténtalo de nuevo."
     },
     "errors": {
       "createFailed": "Error al crear: {{message}}",

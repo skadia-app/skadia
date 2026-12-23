@@ -6796,12 +6796,15 @@
     "images": {
       "addPhoto": "+ Foto hinzufügen",
       "addPhotoShort": "+ Foto",
+      "delete": "Foto „{{name}}“ löschen",
       "deleteMessage": "Das Foto wird unwiderruflich gelöscht.",
       "deleteTitle": "Foto löschen?",
       "empty": "Noch keine Fotos. Zieh Fotos hierher oder nutze „Foto hinzufügen“.",
       "title": "Fotos",
       "uploadFailed": "Upload fehlgeschlagen: {{message}}",
-      "uploading": "Wird hochgeladen..."
+      "uploading": "Wird hochgeladen...",
+      "open": "Foto „{{name}}“ vergrößern",
+      "deleteFailed": "Das Foto konnte nicht gelöscht werden. Versuch es noch einmal."
     },
     "errors": {
       "createFailed": "Fehler beim Erstellen: {{message}}",
