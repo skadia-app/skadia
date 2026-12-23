@@ -11,8 +11,7 @@ import { useCapabilities } from '@/hooks/useCapabilities'
 import { useMapLayersMerged } from '@/hooks/useMapLayers'
 import { useUserMapLayers, useUserMapLayersMutations } from '@/hooks/useUserMapLayers'
 import { useLayerOrder } from '@/hooks/useLayerOrder'
-import type { MapLayer, UserMapLayer } from '@/api/mapLayers'
-import { useCurrentUserId } from '@/providers/UserProvider'
+import type { MapLayer } from '@/api/mapLayers'
 import { useCoverageOverlays } from '@/hooks/useCoverageOverlays'
 import type { LayerPanelState } from '@/components/LayerPanel'
 import type { MapOverlayState } from '@/lib/mapFilterState'
@@ -122,36 +121,17 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
     setOverlayTimes(prev => ({ ...prev, [id]: time }))
   }, [])
 
-  // User layer mutations for the overlay picker
-  const userLayerMutations = useUserMapLayersMutations()
-  const userMapLayersUserId = useCurrentUserId()
-
-  const handlePatchUserLayerFromPicker = useCallback(
-    (id: number, patch: Partial<{ enabled: boolean; default_opacity: number }>) => {
-      const queryKey = ['user-map-layers', userMapLayersUserId] as const
-      void queryClient.cancelQueries({ queryKey })
-      const optimisticPrev = queryClient.getQueryData<UserMapLayer[]>(queryKey)
-      queryClient.setQueryData<UserMapLayer[]>(queryKey, old =>
-        (old ?? []).map(l => (l.id === id ? { ...l, ...patch } : l)),
-      )
-      userLayerMutations.update.mutate({ id, body: patch, optimisticPrev })
-    },
-    [userLayerMutations.update, queryClient, userMapLayersUserId],
-  )
+  const { updateOptimistic: patchUserLayer, preview: previewUserLayer } = useUserMapLayersMutations()
 
   // Live preview during drag — cache-only, NO network PATCH. The slider's
   // pointer-up handler triggers the single committing PATCH via
-  // handlePatchUserLayerFromPicker. At step=5 a 0→100 drag fires 21 onChange
+  // patchUserLayer. At step=5 a 0→100 drag fires 21 onChange
   // events; one PATCH per step trips the backend rate limiter (HTTP 429),
   // and each failed PATCH rolls the cache back to the pre-mutation value,
   // which the controlled slider then visibly snaps to.
   const handleLiveOpacityFromPicker = useCallback(
-    (id: number, opacity: number) => {
-      queryClient.setQueryData<UserMapLayer[]>(['user-map-layers', userMapLayersUserId], old =>
-        (old ?? []).map(l => (l.id === id ? { ...l, default_opacity: opacity } : l)),
-      )
-    },
-    [queryClient, userMapLayersUserId],
+    (id: number, opacity: number) => previewUserLayer(id, { default_opacity: opacity }),
+    [previewUserLayer],
   )
 
   // location.state: activateSegmentsOverlay — for example from SegmentsPage
@@ -200,7 +180,7 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
     onToggleSystemOverlay: handleToggleSystemOverlay,
     onSetSystemOverlayOpacity: handleSetSystemOverlayOpacity,
     userOverlays: userOverlaysForPicker,
-    onPatchUserLayer: handlePatchUserLayerFromPicker,
+    onPatchUserLayer: patchUserLayer,
     onLiveOpacityPreview: handleLiveOpacityFromPicker,
     layerEntries,
     onMoveTo: moveLayerTo,

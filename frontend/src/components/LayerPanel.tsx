@@ -6,6 +6,7 @@ import type { CoverageOverlayState, CoverageCompositeState } from '@/hooks/useCo
 import type { MapLayer, UserMapLayer } from '@/api/mapLayers'
 import type { LayerEntry } from '@/hooks/useLayerOrder'
 import { useSystemLayerVisibility } from '@/hooks/useSystemLayerVisibility'
+import type { UserMapLayerDisplay } from '@/hooks/useUserMapLayers'
 import OverlayLegend from '@/components/OverlayLegend'
 import OverlayStatusNote from '@/components/OverlayStatusNote'
 import { COVERAGE_GROUPS, coverageVisibilityKey, type CoverageGroup } from '@/lib/coverageLayers'
@@ -32,7 +33,7 @@ export interface LayerPanelState {
   /** Of the overlays with an external vector style, by the id of the overlay on the map. */
   overlayStatus: Record<string, OverlayStatus>
   userOverlays: UserMapLayer[]
-  onPatchUserLayer: (id: number, patch: Partial<Pick<UserMapLayer, 'enabled' | 'default_opacity'>>) => void
+  onPatchUserLayer: (id: number, patch: UserMapLayerDisplay) => void
   /** Live-preview hook: writes opacity into the local query cache
    * (driving the map's setPaintProperty via paint-update) without sending a
    * network PATCH. The slider uses this on every drag step and only calls
@@ -431,7 +432,7 @@ function UserLayerRow({
   drag: RowDragProps
   layer: UserMapLayer
   status: OverlayStatus | undefined
-  onPatch: (id: number, patch: Partial<Pick<UserMapLayer, 'enabled' | 'default_opacity'>>) => void
+  onPatch: (id: number, patch: UserMapLayerDisplay) => void
   onLiveOpacity: (id: number, opacity: number) => void
 }) {
   const { t } = useTranslation()
