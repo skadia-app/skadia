@@ -8331,6 +8331,8 @@
       },
       "usageByEquipment": "Utilisation par équipement",
       "otherEquipment": "Autre équipement",
+      "editMasterData": "Modifier les données de base",
+      "openSetupPart": "{{value}} : ouvrir {{name}}",
       "assembly": {
         "title": "Ensemble",
         "empty": "Aucune pièce fixée pour l’instant.",

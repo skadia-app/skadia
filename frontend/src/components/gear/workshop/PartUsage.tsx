@@ -1,6 +1,9 @@
 import { useState } from 'react'
+import { ChevronRight } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { WorkshopInterval, WorkshopMetric, WorkshopFilters, WorkshopTotals, WorkshopRow } from '@/api/workshop'
+import { supportedLanguageFrom } from '@/i18n/localizedString'
+import { useGearSchema } from '@/lib/gearSchema'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { compareChangeInstants } from './changeTimeValue'
 import { CertaintyNotes } from './CertaintyNotes'
@@ -8,6 +11,7 @@ import { formatWorkshopReading, formatWorkshopTotal, sumReadings } from './forma
 import { formatUsageMetric, readingMetrics, usageMetricLabels } from '@/lib/gearUsageMetrics'
 import { startUnknown } from './mountedSpan'
 import { PartEvidence } from './PartEvidence'
+import { type AssemblySetup, partFieldValues } from './partFields'
 import { preferredPartMetrics } from './partPresentation'
 import { secondaryClass, inlineLinkClass } from './controls'
 import { partDate } from './dates'
@@ -24,6 +28,9 @@ export function PartUsage({
   zone,
   selection,
   place,
+  setups = [],
+  onSelectPart,
+  onEdit,
 }: {
   row: WorkshopRow
   query: WorkshopFilters
@@ -32,6 +39,11 @@ export function PartUsage({
   selection: WorkshopSelection
   /** Where the part sits today, below its equipment. */
   place?: { parent?: string; position?: string }
+  /** Settings of the assembly the part belongs to, e.g. how its wheel holds air. */
+  setups?: readonly AssemblySetup[]
+  onSelectPart?: (partId: string) => void
+  /** Opens the editor for the part's master data and opening balances. */
+  onEdit?: () => void
 }) {
   const { t, i18n } = useTranslation()
   // Without a period the whole usage comes first; it is the only total that contains the opening balance.
@@ -128,6 +140,12 @@ export function PartUsage({
         <PartEvidence query={evidenceQuery} equipmentNames={equipmentNames} metric={metric} />
       )}
       <UsageByEquipment row={row} spans={spans.view?.intervals ?? []} equipmentNames={equipmentNames} />
+      <PartFields row={row} setups={setups} onSelectPart={onSelectPart} />
+      {onEdit && (
+        <button type="button" className={`${secondaryClass} w-full`} onClick={onEdit}>
+          {t('workshop.parts.editMasterData')}
+        </button>
+      )}
     </div>
   )
 }
@@ -177,6 +195,53 @@ function UsageByEquipment({
         ))}
       </ul>
     </section>
+  )
+}
+
+/** Technical fields, own fields and assembly settings of the part. */
+function PartFields({
+  row,
+  setups,
+  onSelectPart,
+}: {
+  row: WorkshopRow
+  setups: readonly AssemblySetup[]
+  onSelectPart?: (partId: string) => void
+}) {
+  const { t, i18n } = useTranslation()
+  const schema = useGearSchema()
+  const language = supportedLanguageFrom(i18n.language)
+  const fields = partFieldValues(schema, row, t, language)
+  if (!fields.length && !setups.length) return null
+  return (
+    <dl className="divide-y divide-neutral-200 border-t border-neutral-200 text-sm dark:divide-neutral-800 dark:border-neutral-800">
+      {setups.map(setup => (
+        <div key={setup.key} className="flex flex-wrap items-baseline justify-between gap-x-3 py-1.5">
+          <dt className="text-neutral-600 dark:text-neutral-400">{setup.label}</dt>
+          <dd className="font-medium">
+            {setup.part && onSelectPart ? (
+              <button
+                type="button"
+                className={`inline-flex items-center gap-0.5 ${inlineLinkClass}`}
+                aria-label={t('workshop.parts.openSetupPart', { value: setup.value, name: setup.part.name })}
+                onClick={() => setup.part && onSelectPart(setup.part.target.id)}
+              >
+                {setup.value}
+                <ChevronRight className="size-4" aria-hidden="true" />
+              </button>
+            ) : (
+              setup.value
+            )}
+          </dd>
+        </div>
+      ))}
+      {fields.map(field => (
+        <div key={field.key} className="flex flex-wrap items-baseline justify-between gap-x-3 py-1.5">
+          <dt className="text-neutral-600 dark:text-neutral-400">{field.label}</dt>
+          <dd className="font-medium wrap-anywhere">{field.value}</dd>
+        </div>
+      ))}
+    </dl>
   )
 }
 

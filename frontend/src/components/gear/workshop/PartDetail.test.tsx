@@ -868,6 +868,33 @@ it('says since when the current fill is in and how often it was refilled since',
   }
 })
 
+it('names brand, model and model year and shows trade item numbers and links', async () => {
+  const identity = {
+    name: tire.name,
+    typeKey: tire.typeKey,
+    brand: 'Synthetic',
+    model: 'Trail 2.4',
+    attributes: { gtin: '4006381333931', manufacturer_part_number: 'TR-24', model_year: 2025 },
+    links: [{ url: 'https://shop.example/tires/trail', label: 'Shop' }, { url: 'javascript:alert(1)' }],
+    notes: 'Bought as a spare',
+    purchasedAt: '2026-01-23',
+    definition: { target: tire.target, typeKey: tire.typeKey },
+  }
+  respond({ ...tire, identity } as WorkshopRow)
+  const user = userEvent.setup()
+  show()
+  expect(screen.getByText(/Synthetic Trail 2\.4 \(2025\)/)).toBeTruthy()
+  await user.click(tab(/^usage$/i))
+  expect(screen.getByText('EAN/GTIN').nextElementSibling?.textContent).toBe('4006381333931')
+  expect(screen.getByText('Manufacturer part number').nextElementSibling?.textContent).toBe('TR-24')
+  const link = screen.getByRole('link', { name: /Shop/ })
+  expect(link.getAttribute('href')).toBe('https://shop.example/tires/trail')
+  expect(link.getAttribute('rel')).toBe('noopener noreferrer')
+  expect(screen.getByText('javascript:alert(1)').closest('a')).toBeNull()
+  await user.click(tab(/^photos and documents$/i))
+  expect(screen.getByText('Purchased on Jan 23, 2026')).toBeTruthy()
+})
+
 it('keeps the notes and links of a part in view on every tab', async () => {
   // The shape the server sends: notes only in the identity, links in both places, a null top-level note.
   const links = [{ url: 'https://example.test/tyre', label: 'Tyre page' }]
@@ -1053,6 +1080,96 @@ it('charts each measurement series with its limit and edits single readings', as
   expect(onEdit).toHaveBeenLastCalledWith({ kind: 'point', seriesId: 'tread-series', target: tire.target })
   await user.click(screen.getByRole('button', { name: 'New series' }))
   expect(onEdit).toHaveBeenLastCalledWith({ kind: 'series', target: tire.target })
+})
+
+it('lists usage per equipment, technical fields and the assembly setting with a link to its part', async () => {
+  const wheel: WorkshopRow = {
+    ...tire,
+    target: { kind: 'part', id: 'wheel' },
+    name: 'Front wheel',
+    typeKey: 'bike.wheel',
+    identity: {
+      name: 'Front wheel',
+      typeKey: 'bike.wheel',
+      definition: {
+        target: { kind: 'part', id: 'wheel' },
+        typeKey: 'bike.wheel',
+        options: { 'bike.tire_setup': 'tubeless' },
+        template: {
+          key: 'wheel',
+          labels: { en: 'Wheel' },
+          slots: [
+            {
+              key: 'tube',
+              componentType: 'bike.tube',
+              alternative: 'inflation',
+              when: [{ ref: 'bike.tire_setup', values: ['clincher_tube'] }],
+            },
+            {
+              key: 'sealant',
+              componentType: 'bike.tubeless_sealant',
+              alternative: 'inflation',
+              when: [{ ref: 'bike.tire_setup', values: ['tubeless'] }],
+            },
+          ],
+        },
+      },
+      fields: {
+        'bike.tire_setup': {
+          key: 'bike.tire_setup',
+          labelDe: 'Reifenaufbau',
+          labels: { en: 'Tire setup' },
+          valueType: 'enum',
+          optionSetKey: 'setups',
+        },
+      },
+      optionSets: {
+        setups: { key: 'setups', options: [{ key: 'tubeless', labelDe: 'Tubeless', labels: { en: 'Tubeless' } }] },
+      },
+    } as unknown as WorkshopRow['identity'],
+  }
+  const child: WorkshopRow = {
+    ...tire,
+    today: { ...tire.today, parentId: 'wheel' },
+    identity: {
+      name: 'Front tire',
+      typeKey: 'bike.tire',
+      attributes: { casing: 'double' },
+      freeFields: [{ key: 'f1', label: 'Compound', value: 'soft' }],
+      definition: { target: tire.target, typeKey: 'bike.tire' },
+      fields: { casing: { key: 'casing', labelDe: 'Karkasse', labels: { en: 'Casing' }, valueType: 'string' } },
+    } as unknown as WorkshopRow['identity'],
+  }
+  const sealant: WorkshopRow = {
+    ...tire,
+    target: { kind: 'part', id: 'sealant' },
+    name: 'Sealant front',
+    today: { ...tire.today, parentId: 'wheel', slot: 'sealant' },
+    at: { ...tire.at, parentId: 'wheel', slot: 'sealant' },
+  }
+  respond(child)
+  hooks.workshop.mockImplementation((request: WorkshopQuery) => ({
+    data: view({ part: request.part === 'wheel' ? wheel : child }),
+    isError: false,
+  }))
+  const onSelectPart = vi.fn()
+  const onChange = vi.fn()
+  const user = userEvent.setup()
+  show('', { onSelectPart, onChange, parts: [child, sealant] })
+  expect(hooks.workshop).toHaveBeenCalledWith(expect.objectContaining({ view: 'part', part: 'wheel' }), true)
+  await user.click(tab(/^usage$/i))
+  expect(hooks.pages).toHaveBeenCalledWith(expect.objectContaining({ part: 'tire', section: 'intervals' }), true)
+  const perEquipment = screen.getByRole('heading', { name: 'Usage per equipment' }).closest('section') as HTMLElement
+  expect(within(perEquipment).getByText('First bicycle')).toBeTruthy()
+  expect(within(perEquipment).getByText('Second bicycle')).toBeTruthy()
+  expect(screen.getByText('Casing')).toBeTruthy()
+  expect(screen.getByText('double')).toBeTruthy()
+  expect(screen.getByText('Compound')).toBeTruthy()
+  expect(screen.getByText('Tire setup')).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: 'Tubeless: open Sealant front' }))
+  expect(onSelectPart).toHaveBeenCalledWith('sealant')
+  await user.click(screen.getByRole('button', { name: 'Edit master data' }))
+  expect(onChange).toHaveBeenLastCalledWith('edit', expect.objectContaining({ name: 'Front tire' }))
 })
 
 it('marks usage per equipment that is only proven in part, or estimated', async () => {

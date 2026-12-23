@@ -8331,6 +8331,8 @@
       },
       "usageByEquipment": "Nutzung je Ausrüstung",
       "otherEquipment": "Andere Ausrüstung",
+      "editMasterData": "Stammdaten bearbeiten",
+      "openSetupPart": "{{value}}: {{name}} öffnen",
       "assembly": {
         "title": "Baugruppe",
         "empty": "Noch keine Teile angebracht.",

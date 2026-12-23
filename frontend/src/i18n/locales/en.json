@@ -8331,6 +8331,8 @@
       },
       "usageByEquipment": "Usage per equipment",
       "otherEquipment": "Other equipment",
+      "editMasterData": "Edit master data",
+      "openSetupPart": "{{value}}: open {{name}}",
       "assembly": {
         "title": "Assembly",
         "empty": "No parts attached yet.",

@@ -116,7 +116,7 @@ export function PartDetail({
   // A part that left the list it was opened from, e.g. a tyre stored by a swap, keeps its own reminders.
   const care = useCareSummary(detail.data?.zone)
   const maintenance = listed ?? (row && care.parts([row], []).get(row.target.id))
-  // What holds this part: the assembly, with its template, or else the equipment, with its layout.
+  // What holds this part: the assembly, with its template and settings, or else the equipment, with its layout.
   const location = selection.historical ? row?.at : row?.today
   const parentId = location?.parentId
   const holderGearId = parentId ? undefined : location?.gearId
@@ -383,6 +383,19 @@ export function PartDetail({
             place={
               selection.historical ? undefined : { parent: parentName || undefined, position: position || undefined }
             }
+            setups={
+              parent
+                ? assemblySetups(
+                    schema,
+                    parent,
+                    parts.filter(item => item.at.parentId === parent.target.id),
+                    t,
+                    language,
+                  )
+                : []
+            }
+            onSelectPart={onSelectPart}
+            onEdit={actions ? () => onChange?.('edit', row) : undefined}
           />
         </TabsContent>
         <TabsContent value="history" className="space-y-4 pt-1">

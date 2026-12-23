@@ -8331,6 +8331,8 @@
       },
       "usageByEquipment": "Utilizzo per attrezzatura",
       "otherEquipment": "Altra attrezzatura",
+      "editMasterData": "Modifica dati di base",
+      "openSetupPart": "{{value}}: apri {{name}}",
       "assembly": {
         "title": "Gruppo",
         "empty": "Ancora nessun componente montato.",
