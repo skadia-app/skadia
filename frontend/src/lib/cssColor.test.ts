@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isHexColor, safeCssColor } from './cssColor'
+import { customMarkerColor, DEFAULT_CUSTOM_MAP_COLOR, isHexColor, safeCssColor } from './cssColor'
 
 describe('safeCssColor', () => {
   it('keeps hex colors', () => {
@@ -35,5 +35,14 @@ describe('safeCssColor', () => {
       expect(isHexColor(v)).toBe(false)
       expect(safeCssColor(v, '#F97316')).toBe('#F97316')
     }
+  })
+})
+
+describe('customMarkerColor', () => {
+  it('uses the marker color, else the map color, else the default', () => {
+    expect(customMarkerColor('#00aa00', '#2244ff')).toBe('#00aa00')
+    expect(customMarkerColor(null, '#2244ff')).toBe('#2244ff')
+    expect(customMarkerColor('red', '#2244ff')).toBe('#2244ff')
+    expect(customMarkerColor(undefined, 'blue')).toBe(DEFAULT_CUSTOM_MAP_COLOR)
   })
 })
