@@ -6869,6 +6869,7 @@
     "parts": {
       "loading": "Cargando piezas…",
       "loadMore": "Cargar más",
+      "unnamedPart": "Pieza",
       "status": {
         "new": "Nunca montada",
         "mounted": "Montada",
@@ -6911,6 +6912,19 @@
       "coveredByOpening": "Incluido en el valor inicial",
       "countedAtFirstActivity": "Abrir el primer tramo contabilizado",
       "overrides": "Correcciones de asignación",
+      "timeline": {
+        "title": "Cronología de montaje",
+        "empty": "No hay intervalos de montaje confirmados en el período.",
+        "span": "Del {{from}} al {{through}}",
+        "ongoing": "hoy",
+        "atSnapshot": "Montada en la fecha de referencia",
+        "continuesBefore": "Comienza antes del período",
+        "continuesAfter": "Continúa después del período",
+        "snapshotAtStart": "Ver el estado en el momento del montaje",
+        "selectedRange": "Mostrar el período seleccionado",
+        "wholeSpan": "Mostrar el intervalo completo",
+        "earlier": "{{date}} o antes"
+      },
       "age": {
         "label": "Antigüedad: {{age}}",
         "years_one": "{{count}} año",

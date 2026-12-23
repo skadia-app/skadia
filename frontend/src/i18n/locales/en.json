@@ -6869,6 +6869,7 @@
     "parts": {
       "loading": "Loading parts…",
       "loadMore": "Load more",
+      "unnamedPart": "Part",
       "status": {
         "new": "Never mounted",
         "mounted": "Mounted",
@@ -6911,6 +6912,19 @@
       "coveredByOpening": "Covered by opening balance",
       "countedAtFirstActivity": "Open first counted leg",
       "overrides": "Assignment corrections",
+      "timeline": {
+        "title": "Mounting timeline",
+        "empty": "No confirmed mounting intervals in this period.",
+        "span": "{{from}} to {{through}}",
+        "ongoing": "ongoing",
+        "atSnapshot": "Mounted at snapshot",
+        "continuesBefore": "Starts before the period",
+        "continuesAfter": "Continues after the period",
+        "snapshotAtStart": "View at mounting time",
+        "selectedRange": "Show selected period",
+        "wholeSpan": "Show entire interval",
+        "earlier": "{{date}} or earlier"
+      },
       "age": {
         "label": "Age: {{age}}",
         "years_one": "{{count}} year",

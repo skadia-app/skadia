@@ -6869,6 +6869,7 @@
     "parts": {
       "loading": "Teile werden geladen …",
       "loadMore": "Mehr laden",
+      "unnamedPart": "Teil",
       "status": {
         "new": "Noch nie montiert",
         "mounted": "Montiert",
@@ -6911,6 +6912,19 @@
       "coveredByOpening": "Im Anfangsstand enthalten",
       "countedAtFirstActivity": "Ersten gezählten Abschnitt öffnen",
       "overrides": "Korrekturen der Zuordnung",
+      "timeline": {
+        "title": "Montagezeitleiste",
+        "empty": "Keine belegten Montageabschnitte im Zeitraum.",
+        "span": "{{from}} bis {{through}}",
+        "ongoing": "heute",
+        "atSnapshot": "Am Stichtag montiert",
+        "continuesBefore": "Beginnt vor dem Zeitraum",
+        "continuesAfter": "Setzt sich nach dem Zeitraum fort",
+        "snapshotAtStart": "Stand bei Montage ansehen",
+        "selectedRange": "Gewählten Zeitraum zeigen",
+        "wholeSpan": "Ganzen Abschnitt zeigen",
+        "earlier": "{{date}} oder früher"
+      },
       "age": {
         "label": "Alter: {{age}}",
         "years_one": "{{count}} Jahr",

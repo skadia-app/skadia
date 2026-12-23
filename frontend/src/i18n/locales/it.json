@@ -6869,6 +6869,7 @@
     "parts": {
       "loading": "Caricamento dei componenti…",
       "loadMore": "Carica altro",
+      "unnamedPart": "Componente",
       "status": {
         "new": "Mai montato",
         "mounted": "Montato",
@@ -6911,6 +6912,19 @@
       "coveredByOpening": "Incluso nel valore iniziale",
       "countedAtFirstActivity": "Apri il primo segmento conteggiato",
       "overrides": "Correzioni di assegnazione",
+      "timeline": {
+        "title": "Cronologia dei montaggi",
+        "empty": "Nessun intervallo di montaggio confermato nel periodo.",
+        "span": "Dal {{from}} al {{through}}",
+        "ongoing": "oggi",
+        "atSnapshot": "Montato alla data di riferimento",
+        "continuesBefore": "Inizia prima del periodo",
+        "continuesAfter": "Prosegue dopo il periodo",
+        "snapshotAtStart": "Mostra lo stato al montaggio",
+        "selectedRange": "Mostra il periodo selezionato",
+        "wholeSpan": "Mostra l’intero intervallo",
+        "earlier": "{{date}} o prima"
+      },
       "age": {
         "label": "Età: {{age}}",
         "years_one": "{{count}} anno",
