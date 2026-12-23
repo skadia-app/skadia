@@ -46,7 +46,7 @@ func (h *Handler) AdminBackfillActivityCountries(w http.ResponseWriter, r *http.
 	}
 
 	entityName := "Aktivitätsländer"
-	jobID, created, err := h.DB.InsertBackgroundJobGuarded(
+	jobID, created, err := h.registerJobGuarded(
 		r.Context(), adminID, backfill.ActivityCountriesJobType, nil, &entityName, int64(candidates),
 	)
 	if err != nil {

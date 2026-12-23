@@ -315,7 +315,9 @@ func (h *Handler) startRuleApplication(w http.ResponseWriter, r *http.Request, u
 	if ruleID != nil {
 		name, kind = fmt.Sprintf("Apply rule '%s'", active[0].Name), database.JobTypeApplyRule
 	}
-	id, created, err := h.DB.InsertRuleApplyJobGuarded(r.Context(), userID, kind, ruleID, &name, int64(len(ids)))
+	insertCtx, cancelInsert := jobInsertContext(r.Context())
+	id, created, err := h.DB.InsertRuleApplyJobGuarded(insertCtx, userID, kind, ruleID, &name, int64(len(ids)))
+	cancelInsert()
 	if err != nil {
 		slog.Error("reserve rule application", "error", err)
 		httputil.WriteError(w, 500, "Internal Error", "failed to create rule job", r.URL.Path)

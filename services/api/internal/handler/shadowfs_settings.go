@@ -17,6 +17,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
@@ -577,9 +578,29 @@ const renameJobType = "shadowfs_rename"
 // the insert does not end with ctx, see jobInsertContext; a caller that
 // must not start new jobs once ctx is done checks that itself.
 func (h *Handler) registerRenameJob(ctx context.Context, userID string) (jobID string, registered bool, err error) {
-	insertCtx, cancel := jobInsertContext(ctx)
-	defer cancel()
-	return h.DB.InsertBackgroundJobGuarded(insertCtx, userID, renameJobType, nil, nil, 0)
+	return h.registerJobGuarded(ctx, userID, renameJobType, nil, nil, 0)
+}
+
+// errRenameUnfinished is what the job of a rename run reports when the run
+// did not get to its regular end. The reason is in the log: the text of a
+// database error does not belong into a field the user reads.
+var errRenameUnfinished = errors.New("rename did not finish")
+
+// finishRenameJob ends the job of a rename run: as completed when the run
+// got to its regular end (runErr is nil), as failed otherwise, with the stop
+// code when the run was stopped. A file that could not be renamed is logged
+// and does not fail the job. Like before, nobody is notified.
+func (h *Handler) finishRenameJob(ctx context.Context, jobID string, runErr error) {
+	failed, errText := runErr != nil, ""
+	if failed {
+		errText = legacyJobErrorText(ctx, runErr)
+	}
+	if err := completeJob(h.DB, completeJobPause, jobID, failed, errText, database.CompleteJobOptions{
+		SuppressSuccessNotification: true,
+		SuppressFailureNotification: true,
+	}); err != nil {
+		slog.Error("rename-execute: the job could not be ended and stays on running", "job_id", jobID, "error", err)
+	}
 }
 
 // executeFileRenameBackground performs the actual file rename work in a background goroutine.
@@ -587,19 +608,10 @@ func (h *Handler) registerRenameJob(ctx context.Context, userID string) (jobID s
 // goroutine starts, ensuring admin mid-job changes do not affect an already-started rename job.
 func (h *Handler) executeFileRenameBackground(ctx context.Context, userID, fileType, basePath, jobID,
 	schemaSnapshot, libraryDirSnapshot string) {
-	// Use detached context so cleanup updates survive graceful shutdown.
-	// If ctx is cancelled (shutdown), the background_jobs status update and
-	// is_renaming reset must still run to avoid stranded rows.
-	defer func() {
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if _, err := h.DB.Pool.Exec(cleanupCtx,
-			`UPDATE background_jobs SET status = 'completed', finished_at = NOW() WHERE id = $1`,
-			jobID,
-		); err != nil {
-			slog.Warn("rename-execute: complete job failed", "job_id", jobID, "error", err)
-		}
-	}()
+	// The job ends as failed unless the run gets to its regular end: an
+	// early return, a stop and a panic all leave runErr set.
+	runErr := errRenameUnfinished
+	defer func() { h.finishRenameJob(ctx, jobID, runErr) }()
 
 	// Pinned connection for advisory lock — must not be returned to pool mid-lock.
 	conn, err := h.DB.Pool.Acquire(ctx)
@@ -688,7 +700,16 @@ func (h *Handler) executeFileRenameBackground(ctx context.Context, userID, fileT
 	}()
 
 	renamed := 0
+	// lastFileDone tells whether the file handled last got to its end. Only
+	// the last file of the run needs it: a stop during an earlier one ends
+	// the run before the next file.
+	lastFileDone := true
 	for _, f := range files {
+		// A stopped run leaves the remaining files as they are.
+		if ctx.Err() != nil {
+			return
+		}
+		lastFileDone = false
 		if fileType == "activity" {
 			rendered, err := shadowfs.RenderActivityFilePath(ctx, shadowfs.ActivityFileRefreshRequest{
 				Pool:               h.DB.Pool,
@@ -724,6 +745,7 @@ func (h *Handler) executeFileRenameBackground(ctx context.Context, userID, fileT
 				if refreshed {
 					renamed++
 				}
+				lastFileDone = true
 				continue
 			}
 		}
@@ -748,6 +770,7 @@ func (h *Handler) executeFileRenameBackground(ctx context.Context, userID, fileT
 			); err != nil {
 				slog.Warn("rename-execute: clear is_renaming (unchanged)", "id", f.id, "error", err)
 			}
+			lastFileDone = true
 			continue
 		}
 
@@ -812,8 +835,15 @@ func (h *Handler) executeFileRenameBackground(ctx context.Context, userID, fileT
 		_ = root.Close()
 
 		renamed++
+		lastFileDone = true
 	}
 
+	// A stop that kept the last file from being handled ends the run like a
+	// stop before any other file.
+	if ctx.Err() != nil && !lastFileDone {
+		return
+	}
+	runErr = nil
 	slog.Info("rename-execute: done", "user_id", userID, "file_type", fileType, "renamed", renamed)
 }
 

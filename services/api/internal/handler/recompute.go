@@ -76,7 +76,7 @@ func (h *Handler) RecomputeActivity(w http.ResponseWriter, r *http.Request) {
 	if activityName == nil {
 		activityName = &activity.SportType
 	}
-	jobID, err := h.DB.InsertBackgroundJob(r.Context(), userID, "activity_recompute", &id, activityName, 1)
+	jobID, err := h.registerJob(r.Context(), userID, "activity_recompute", &id, activityName, 1)
 	if err != nil {
 		writeRecomputeJobInsertError(w, r, err)
 		return
@@ -163,7 +163,7 @@ func (h *Handler) startMultisportRecompute(w http.ResponseWriter, r *http.Reques
 	if parentName == nil {
 		parentName = new("Multisport")
 	}
-	jobID, err := h.DB.InsertBackgroundJob(r.Context(), userID, "recompute_multisport", &id, parentName, int64(len(children)+1))
+	jobID, err := h.registerJob(r.Context(), userID, "recompute_multisport", &id, parentName, int64(len(children)+1))
 	if err != nil {
 		slog.Error("reprocess multisport: create job failed", "id", id, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to create background job", r.URL.Path)
@@ -354,7 +354,7 @@ func (h *Handler) RecomputeAllTSS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	entityName := "TSS-Neuberechnung"
-	jobID, created, err := h.DB.InsertBackgroundJobGuarded(r.Context(), userID,
+	jobID, created, err := h.registerJobGuarded(r.Context(), userID,
 		"recompute_all_tss", nil, &entityName, 0)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Job creation failed", err.Error(), r.URL.Path)

@@ -6,7 +6,9 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/skadia-app/skadia/services/api/internal/auth"
@@ -90,10 +92,21 @@ func TestCompressionOnlySettingsAudit(t *testing.T) {
 	}
 }
 
+// changesCompression reports the statements of a compression run. The tests
+// below let them fail before they are sent: a run that a test starts must
+// leave the compression of the test database as it was.
+func changesCompression(sql string) bool {
+	return strings.Contains(sql, "activity_streams")
+}
+
 func TestCompressionJobFailureAuditsOnlyCommittedSettings(t *testing.T) {
 	pool := fusionTestPool(t)
 	adminID := insertTestUser(t, pool, WithIsAdmin(true))
-	h := newTestHandler(t, pool)
+	// The request stays open; the statement that registers the job fails.
+	var failInsert atomic.Bool
+	h := newTestHandler(t, hookedTestPool(t, queryHook{fail: func(sql string) bool {
+		return changesCompression(sql) || failInsert.Load() && strings.Contains(sql, "'compression_toggle'")
+	}}))
 	t.Setenv("HOTFOLDER_MODE", "disabled")
 	t.Setenv("MAX_UPLOAD_SIZE", "")
 	h.Settings = settings.NewSettingsStore(h.DB, "", "local")
@@ -109,7 +122,7 @@ func TestCompressionJobFailureAuditsOnlyCommittedSettings(t *testing.T) {
 	})
 	want := strconv.FormatBool(h.Settings.Get("timescale.compression").Value != "true")
 	ctx := context.WithValue(t.Context(), middleware.UserIDKey, adminID)
-	put := func(ctx context.Context, extra string, wantCode int) {
+	put := func(extra string, wantCode int) string {
 		t.Helper()
 		w := httptest.NewRecorder()
 		body := `{"timescale.compression":"` + want + `"` + extra + `}`
@@ -117,10 +130,21 @@ func TestCompressionJobFailureAuditsOnlyCommittedSettings(t *testing.T) {
 		if w.Code != wantCode || strings.Contains(w.Body.String(), "timescale.compression") {
 			t.Fatalf("status %d body %s", w.Code, w.Body.String())
 		}
+		return w.Body.String()
 	}
-	cancelled, cancel := context.WithCancel(ctx)
-	cancel()
-	put(cancelled, "", http.StatusInternalServerError)
+	failInsert.Store(true)
+	// Only the answer to a failed registration lists the settings it kept.
+	if body := put("", http.StatusInternalServerError); !strings.Contains(body, `"changed":[]`) {
+		t.Fatalf("failed registration answered %s", body)
+	}
+	if body := put(`,"limits.max_upload_bytes":"25600000"`, http.StatusInternalServerError); !strings.Contains(body, `"changed":["limits.max_upload_bytes"]`) {
+		t.Fatalf("failed registration answered %s", body)
+	}
+	failInsert.Store(false)
+	var jobs int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM background_jobs WHERE user_id=$1`, adminID).Scan(&jobs); err != nil || jobs != 0 {
+		t.Fatalf("failed registration left %d jobs: %v", jobs, err)
+	}
 
 	otherAdmin := insertTestUser(t, pool, WithIsAdmin(true))
 	jobID, created, err := h.DB.InsertCompressionJob(ctx, otherAdmin)
@@ -132,16 +156,68 @@ func TestCompressionJobFailureAuditsOnlyCommittedSettings(t *testing.T) {
 			t.Errorf("clean up compression job: %v", err)
 		}
 	}()
-	put(ctx, "", http.StatusConflict)
-	put(ctx, `,"limits.max_upload_bytes":"25600000"`, http.StatusConflict)
-	if h.Settings.Get("limits.max_upload_bytes").Value != "25600000" {
+	put("", http.StatusConflict)
+	put(`,"limits.max_upload_bytes":"51200000"`, http.StatusConflict)
+	if h.Settings.Get("limits.max_upload_bytes").Value != "51200000" {
 		t.Fatal("other setting not committed")
 	}
-	var total, matched int
-	err = pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE details->>'changed_keys'='limits.max_upload_bytes'
-	    AND details->>'after_limits.max_upload_bytes'='25600000' AND NOT details ? 'after_timescale.compression')
-	    FROM auth_audit_log WHERE user_id=$1 AND event_type='admin_settings_update'`, adminID).Scan(&total, &matched)
-	if err != nil || total != 1 || matched != 1 {
-		t.Fatalf("audit total=%d matched=%d error=%v", total, matched, err)
+	// One entry for each request that kept the other setting, none of them
+	// with the compression that did not start.
+	var total, failed, running int
+	err = pool.QueryRow(ctx, `SELECT count(*),
+	    count(*) FILTER (WHERE details->>'after_limits.max_upload_bytes'='25600000'),
+	    count(*) FILTER (WHERE details->>'after_limits.max_upload_bytes'='51200000')
+	    FROM auth_audit_log WHERE user_id=$1 AND event_type='admin_settings_update'
+	    AND details->>'changed_keys'='limits.max_upload_bytes' AND NOT details ? 'after_timescale.compression'`, adminID).Scan(&total, &failed, &running)
+	if err != nil || total != 2 || failed != 1 || running != 1 {
+		t.Fatalf("audit total=%d after a failed registration=%d with a running job=%d error=%v", total, failed, running, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM auth_audit_log WHERE user_id=$1 AND event_type='admin_settings_update'`, adminID).Scan(&total); err != nil || total != 2 {
+		t.Fatalf("audit entries of the administrator = %d, want 2: %v", total, err)
+	}
+}
+
+// A client that leaves does not take its compression change with it: the job
+// is registered, runs and ends.
+func TestCompressionJobStartsForAClosedRequest(t *testing.T) {
+	pool := fusionTestPool(t)
+	adminID := insertTestUser(t, pool, WithIsAdmin(true))
+	h := newTestHandler(t, hookedTestPool(t, queryHook{fail: changesCompression}))
+	h.Settings = settings.NewSettingsStore(h.DB, "", "local")
+	before := h.Settings.Get("timescale.compression").Value
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), "DELETE FROM background_jobs WHERE user_id=$1", adminID); err != nil {
+			t.Errorf("clean up compression job: %v", err)
+		}
+	})
+	closed, closeRequest := context.WithCancel(context.WithValue(t.Context(), middleware.UserIDKey, adminID))
+	closeRequest()
+	w := httptest.NewRecorder()
+	body := `{"timescale.compression":"` + strconv.FormatBool(before != "true") + `"}`
+	h.AdminPutSettings(w, httptest.NewRequestWithContext(closed, "PUT", "/api/v1/admin/settings", strings.NewReader(body)))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d body %s", w.Code, w.Body.String())
+	}
+	// The run ends as failed at its first statement on the table.
+	var status string
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		var jobs int
+		err := pool.QueryRow(t.Context(), `SELECT count(*), COALESCE(min(status), '') FROM background_jobs
+		    WHERE user_id=$1 AND job_type='compression_toggle'`, adminID).Scan(&jobs, &status)
+		if err != nil || jobs != 1 {
+			t.Fatalf("compression jobs of the administrator = %d, want 1: %v", jobs, err)
+		}
+		if status != "running" || time.Now().After(deadline) {
+			break
+		}
+	}
+	if status != "failed" {
+		t.Fatalf("compression job is %q, want it ended as failed", status)
+	}
+	if err := h.Settings.Reload(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.Settings.Get("timescale.compression").Value; got != before {
+		t.Fatalf("compression setting changed from %q to %q", before, got)
 	}
 }

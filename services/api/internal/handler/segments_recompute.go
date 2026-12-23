@@ -50,8 +50,11 @@ const segmentRecomputeEffortRanks = "effort_ranks"
 
 // insertSegmentRanksJob inserts the running segment_recompute row of a
 // rank refresh, marked so that a takeover resumes it as a rank refresh and
-// not as the full re-match the job type otherwise stands for.
-func (h *Handler) insertSegmentRanksJob(ctx context.Context, userID, segmentID, name string) (string, error) {
+// not as the full re-match the job type otherwise stands for. The insert
+// does not end with the context of the caller, see jobInsertContext.
+func (h *Handler) insertSegmentRanksJob(parent context.Context, userID, segmentID, name string) (string, error) {
+	ctx, cancel := jobInsertContext(parent)
+	defer cancel()
 	tx, err := h.DB.Pool.Begin(ctx)
 	if err != nil {
 		return "", err

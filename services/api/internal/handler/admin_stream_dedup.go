@@ -288,7 +288,7 @@ func (h *Handler) startAdminStreamDedup(w http.ResponseWriter, r *http.Request, 
 		entityName = "Stream Timestamp Dedup (dry-run)"
 	}
 
-	jobID, created, err := h.DB.InsertBackgroundJobGuarded(
+	jobID, created, err := h.registerJobGuarded(
 		r.Context(),
 		adminStreamDedupSystemUser,
 		adminStreamDedupJobType,

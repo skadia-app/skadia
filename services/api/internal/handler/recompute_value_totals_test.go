@@ -195,9 +195,22 @@ type rvtEnv struct {
 	userID string
 }
 
+// rvtStaleTiles removes, once per test process, the elevation tiles of these
+// tests that an earlier process left behind when it was stopped before its
+// cleanups ran: a tile over the test track changes what every later run in
+// that database sees. A new tile helper adds its source prefix to the
+// pattern below.
+var rvtStaleTiles sync.Once
+
 func newRVTEnv(t *testing.T) *rvtEnv {
 	t.Helper()
 	pool := fusionTestPool(t)
+	rvtStaleTiles.Do(func() {
+		if _, err := pool.Exec(context.Background(),
+			`DELETE FROM dem.raster_tiles WHERE source ~ '^lidar_(rvt|vdd|vtd|dpw|dcs)_'`); err != nil {
+			t.Fatalf("remove stale test tiles: %v", err)
+		}
+	})
 	fs := rvtShadowFS{mu: &sync.Mutex{}, blobs: map[string][]byte{}}
 	h := newTestHandler(t, pool)
 	h.ShadowFS = fs

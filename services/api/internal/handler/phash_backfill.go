@@ -61,7 +61,7 @@ func (h *Handler) StartPhashBackfill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	jobID, err := h.DB.InsertBackgroundJob(r.Context(), userID, "phash_backfill", nil, nil, int64(len(photos)))
+	jobID, err := h.registerJob(r.Context(), userID, "phash_backfill", nil, nil, int64(len(photos)))
 	if err != nil {
 		slog.Error("phash backfill: failed to create background job", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to create job", r.URL.Path)

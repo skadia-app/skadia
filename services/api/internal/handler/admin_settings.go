@@ -199,7 +199,9 @@ func (h *Handler) AdminPutSettings(w http.ResponseWriter, r *http.Request) {
 	// The key is NOT written by Put(); the job writes it after successful completion.
 	if compressionChange != nil {
 		newVal := *compressionChange
-		jobID, created, err := h.DB.InsertCompressionJob(r.Context(), adminID)
+		insertCtx, cancelInsert := jobInsertContext(r.Context())
+		jobID, created, err := h.DB.InsertCompressionJob(insertCtx, adminID)
+		cancelInsert()
 		if err != nil || !created {
 			// Other settings are already committed. Report and audit only those.
 			keys, meta := settingsAuditChanges(changed, beforeValues, nil)

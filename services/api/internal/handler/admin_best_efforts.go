@@ -52,7 +52,7 @@ func (h *Handler) RecalcAllUsersBestEfforts(w http.ResponseWriter, r *http.Reque
 	entityName := "Bestleistungen (alle User)"
 	// Use fixed "system" user so the job guard prevents parallel runs regardless of which admin triggers it.
 	systemUser := "00000000-0000-0000-0000-000000000000"
-	jobID, created, err := h.DB.InsertBackgroundJobGuarded(r.Context(), systemUser,
+	jobID, created, err := h.registerJobGuarded(r.Context(), systemUser,
 		"recalc_best_efforts_all", nil, &entityName, 0)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Job creation failed", err.Error(), r.URL.Path)

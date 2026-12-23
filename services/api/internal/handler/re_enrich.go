@@ -99,7 +99,7 @@ func (h *Handler) ReEnrichActivities(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Create background job
-	jobID, err := h.DB.InsertBackgroundJob(r.Context(), userID,
+	jobID, err := h.registerJob(r.Context(), userID,
 		"activity_re_enrich", nil, nil, int64(len(ids)))
 	if err != nil {
 		slog.Error("re-enrich: create job failed", "error", err)

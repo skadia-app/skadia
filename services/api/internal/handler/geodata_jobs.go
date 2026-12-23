@@ -73,11 +73,13 @@ func (h *Handler) recordGeodataChange(q geodata.Querier, c geodataChange) {
 // geodata job while the cluster-wide geodata slot is free (one job that
 // writes OSM tables or geodata files at a time, scheduled runs included).
 // busy reports that another geodata job holds the slot; no row is inserted
-// then.
+// then. The claim does not end with ctx, see jobInsertContext.
 func (h *Handler) insertGeodataJob(ctx context.Context, userID, jobType string, entityID, entityName *string, total int64) (jobID string, busy bool, err error) {
-	busy, err = h.DB.BeginGeodataJob(ctx, func(tx pgx.Tx) error {
+	insertCtx, cancel := jobInsertContext(ctx)
+	defer cancel()
+	busy, err = h.DB.BeginGeodataJob(insertCtx, func(tx pgx.Tx) error {
 		var insErr error
-		jobID, insErr = h.DB.InsertBackgroundJobTx(ctx, tx, userID, jobType, entityID, entityName, total)
+		jobID, insErr = h.DB.InsertBackgroundJobTx(insertCtx, tx, userID, jobType, entityID, entityName, total)
 		return insErr
 	})
 	if err != nil || busy {

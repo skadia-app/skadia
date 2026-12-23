@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -14,6 +16,8 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
+	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 func TestGetLibraryDirResponseShape(t *testing.T) {
@@ -790,5 +794,163 @@ func TestExecuteFileRenameReportsRenameStartedAtTheSameMoment(t *testing.T) {
 	h.ExecuteFileRename(w, req)
 	if raw := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(raw, `"status":"rename_in_progress"`) {
 		t.Fatalf("status = %d, body = %s; want 200 rename_in_progress", w.Code, raw)
+	}
+}
+
+// The run ends its job with its own outcome: a run that is stopped before it
+// gets to the files has renamed nothing and must not report the job as
+// completed.
+func TestRenameRunEndsItsJobWithItsOutcome(t *testing.T) {
+	stopped, stop := context.WithCancel(context.Background())
+	stop()
+	for _, tt := range []struct {
+		name       string
+		ctx        context.Context
+		wantStatus string
+		wantError  string
+	}{
+		{"run to the end", context.Background(), "completed", ""},
+		{"stopped before the files", stopped, "failed", tasks.CodeCancelled},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			pool := fusionTestPool(t)
+			h := newAdminRenameHandler(t, pool)
+			userID := insertTestUser(t, pool)
+			t.Cleanup(func() { cleanupBgJobs(t, pool, userID) })
+			jobID, registered, err := h.registerRenameJob(context.Background(), userID)
+			if err != nil || !registered {
+				t.Fatalf("register rename job: registered=%v err=%v", registered, err)
+			}
+
+			h.executeFileRenameBackground(tt.ctx, userID, "activity", h.Config.LibraryBasePath, jobID, "{year}/{month}", "library")
+
+			var status, errText string
+			if err := pool.QueryRow(context.Background(),
+				`SELECT status, COALESCE(error, '') FROM background_jobs WHERE id = $1`, jobID,
+			).Scan(&status, &errText); err != nil {
+				t.Fatal(err)
+			}
+			if status != tt.wantStatus || errText != tt.wantError {
+				t.Fatalf("job ended as %q with error %q, want %q with error %q", status, errText, tt.wantStatus, tt.wantError)
+			}
+		})
+	}
+}
+
+// A stop ends the job as failed when it keeps a file from being renamed,
+// the last one included; a stop after the last file leaves the run completed.
+func TestRenameRunStoppedAtAFile(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		stopAt      int  // the stop comes with this update of a file path
+		afterUpdate bool // after that update instead of before it
+		wantStatus  string
+		wantError   string
+		wantRenamed int
+	}{
+		{"in the first file", 1, false, "failed", tasks.CodeCancelled, 0},
+		{"in the last file", 2, false, "failed", tasks.CodeCancelled, 1},
+		{"after the last file", 2, true, "completed", "", 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, stop := context.WithCancel(context.Background())
+			defer stop()
+			// The hook runs on the goroutine of the run, so plain counters do.
+			var started, ended int
+			pool := hookedTestPool(t, queryHook{
+				text: "SET storage_path",
+				onStart: func() {
+					if started++; !tt.afterUpdate && started == tt.stopAt {
+						stop()
+					}
+				},
+				onEnd: func() {
+					if ended++; tt.afterUpdate && ended == tt.stopAt {
+						stop()
+					}
+				},
+			})
+			h := newAdminRenameHandler(t, pool)
+			userID := insertTestUser(t, pool)
+			t.Cleanup(func() {
+				cleanupBgJobs(t, pool, userID)
+				if _, err := pool.Exec(context.Background(), `DELETE FROM user_files WHERE user_id = $1`, userID); err != nil {
+					t.Logf("cleanup user files: %v", err)
+				}
+			})
+
+			base := h.Config.LibraryBasePath
+			oldDir := filepath.Join("library", shadowfs.DirForType("document"), "old")
+			if err := os.MkdirAll(filepath.Join(base, oldDir), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{"first.txt", "second.txt"} {
+				if err := os.WriteFile(filepath.Join(base, oldDir, name), []byte("text"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := pool.Exec(context.Background(), `
+					INSERT INTO user_files
+						(id, user_id, file_type, storage_backend, storage_path,
+						 content_type, file_name, size_bytes, has_sidecar, is_renaming, status)
+					VALUES (gen_random_uuid(), $1, 'document', 'local', $2,
+						'text/plain', $3, 4, false, false, 'active')
+				`, userID, filepath.Join(oldDir, name), name); err != nil {
+					t.Fatalf("seed file: %v", err)
+				}
+			}
+			jobID, registered, err := h.registerRenameJob(context.Background(), userID)
+			if err != nil || !registered {
+				t.Fatalf("register rename job: registered=%v err=%v", registered, err)
+			}
+
+			h.executeFileRenameBackground(ctx, userID, "document", base, jobID, "{title}", "library")
+
+			var status, errText string
+			if err := pool.QueryRow(context.Background(),
+				`SELECT status, COALESCE(error, '') FROM background_jobs WHERE id = $1`, jobID,
+			).Scan(&status, &errText); err != nil {
+				t.Fatal(err)
+			}
+			if status != tt.wantStatus || errText != tt.wantError {
+				t.Errorf("job ended as %q with error %q, want %q with error %q", status, errText, tt.wantStatus, tt.wantError)
+			}
+			var renamed, renaming int
+			if err := pool.QueryRow(context.Background(),
+				`SELECT COUNT(*) FILTER (WHERE storage_path NOT LIKE '%/old/%'),
+				        COUNT(*) FILTER (WHERE is_renaming)
+				 FROM user_files WHERE user_id = $1`, userID,
+			).Scan(&renamed, &renaming); err != nil {
+				t.Fatal(err)
+			}
+			if renamed != tt.wantRenamed || renaming != 0 {
+				t.Errorf("%d file(s) renamed, %d left marked as renaming; want %d and 0", renamed, renaming, tt.wantRenamed)
+			}
+		})
+	}
+}
+
+// finishRenameJob ends the job of a run that did not get to its regular end
+// as failed, with a text that does not carry the cause: that one belongs
+// into the log.
+func TestFinishRenameJobEndsAnUnfinishedRunAsFailed(t *testing.T) {
+	pool := fusionTestPool(t)
+	h := newAdminRenameHandler(t, pool)
+	userID := insertTestUser(t, pool)
+	t.Cleanup(func() { cleanupBgJobs(t, pool, userID) })
+	jobID, registered, err := h.registerRenameJob(context.Background(), userID)
+	if err != nil || !registered {
+		t.Fatalf("register rename job: registered=%v err=%v", registered, err)
+	}
+
+	h.finishRenameJob(context.Background(), jobID, errRenameUnfinished)
+
+	var status, errText string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT status, COALESCE(error, '') FROM background_jobs WHERE id = $1`, jobID,
+	).Scan(&status, &errText); err != nil {
+		t.Fatal(err)
+	}
+	if status != "failed" || errText != errRenameUnfinished.Error() {
+		t.Fatalf("job ended as %q with error %q, want failed with %q", status, errText, errRenameUnfinished)
 	}
 }
