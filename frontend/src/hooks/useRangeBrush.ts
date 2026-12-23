@@ -1,9 +1,9 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useRef } from 'react'
 
 export interface UseRangeBrushOptions {
   totalPoints: number
-  initial?: [number, number]
-  onBrushChange?: (range: [number, number]) => void
+  range: [number, number]
+  onChange: (range: [number, number]) => void
   /**
    * Optional function that converts an ECharts X-axis coordinate value
    * (e.g. cumulative km) to a track-point index.
@@ -15,7 +15,6 @@ export interface UseRangeBrushOptions {
 }
 
 export interface UseRangeBrushResult {
-  range: [number, number]
   setRange: (r: [number, number]) => void
   setStart: (i: number) => void
   setEnd: (i: number) => void
@@ -40,49 +39,37 @@ function clampRange(r: [number, number], total: number): [number, number] {
   return [s, e]
 }
 
-export function useRangeBrush(opts: UseRangeBrushOptions): UseRangeBrushResult {
-  const { totalPoints, initial, onBrushChange, coordToIndex } = opts
-  const [range, setRangeState] = useState<[number, number]>(clampRange(initial ?? [0, totalPoints - 1], totalPoints))
+/** Turns brush, slider and keys into changes of a range that the caller keeps. */
+export function useRangeBrush({
+  totalPoints,
+  range,
+  onChange,
+  coordToIndex,
+}: UseRangeBrushOptions): UseRangeBrushResult {
   const echartsRef = useRef<EchartsLike | null>(null)
-  const onBrushChangeRef = useRef(onBrushChange)
-  onBrushChangeRef.current = onBrushChange
+  // Several changes can arrive before the next render, so each one builds on the last.
+  const latestRange = useRef(range)
+  latestRange.current = range
+  const onChangeRef = useRef(onChange)
+  onChangeRef.current = onChange
   const coordToIndexRef = useRef(coordToIndex)
   coordToIndexRef.current = coordToIndex
 
   const setRange = useCallback(
-    (r: [number, number]) => {
-      const clamped = clampRange(r, totalPoints)
-      setRangeState(clamped)
-      onBrushChangeRef.current?.(clamped)
+    (next: [number, number]) => {
+      latestRange.current = clampRange(next, totalPoints)
+      onChangeRef.current(latestRange.current)
     },
     [totalPoints],
   )
-
-  const setStart = useCallback((i: number) => {
-    setRangeState(prev => {
-      // Clamp i to valid range, but preserve prev[1] (end does not move).
-      // start must be in [0, end-1].
-      const end = prev[1]
-      const s = Math.max(0, Math.min(i, end - 1))
-      const next: [number, number] = [s, end]
-      onBrushChangeRef.current?.(next)
-      return next
-    })
-  }, [])
-
+  // The other end does not move.
+  const setStart = useCallback(
+    (i: number) => setRange([Math.min(i, latestRange.current[1] - 1), latestRange.current[1]]),
+    [setRange],
+  )
   const setEnd = useCallback(
-    (i: number) => {
-      setRangeState(prev => {
-        // Clamp i to valid range, but preserve prev[0] (start does not move).
-        // end must be in [start+1, totalPoints-1].
-        const start = prev[0]
-        const e = Math.max(start + 1, Math.min(i, totalPoints - 1))
-        const next: [number, number] = [start, e]
-        onBrushChangeRef.current?.(next)
-        return next
-      })
-    },
-    [totalPoints],
+    (i: number) => setRange([latestRange.current[0], Math.max(i, latestRange.current[0] + 1)]),
+    [setRange],
   )
 
   const bindEcharts = useCallback(
@@ -126,5 +113,5 @@ export function useRangeBrush(opts: UseRangeBrushOptions): UseRangeBrushResult {
     [setRange],
   )
 
-  return { range, setRange, setStart, setEnd, bindEcharts }
+  return { setRange, setStart, setEnd, bindEcharts }
 }

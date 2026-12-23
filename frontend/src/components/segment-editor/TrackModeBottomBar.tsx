@@ -108,14 +108,12 @@ export function TrackModeBottomBar(props: TrackModeBottomBarProps) {
 
   const { bindEcharts, setStart, setEnd } = useRangeBrush({
     totalPoints: trackPoints.length,
-    initial: range,
-    onBrushChange: r => {
-      onRangeChange(r)
-      // NOTE: map sync (onCommitRange) is triggered separately:
-      //   - brush: called after brushEnd (which is debounced at 30 ms)
-      //   - slider: called on pointerUp via the DualRangeSlider onCommit prop
-      //   - keyboard: called explicitly in handleKeyDown
-    },
+    range,
+    // The map follows separately, with onCommitRange:
+    //   - brush: called after brushEnd (which is debounced at 30 ms)
+    //   - slider: called on pointerUp via the DualRangeSlider onCommit prop
+    //   - keyboard: called explicitly in handleKeyDown
+    onChange: onRangeChange,
     coordToIndex,
   })
 
@@ -444,7 +442,7 @@ export function TrackModeBottomBar(props: TrackModeBottomBarProps) {
           </div>
 
           {/* Row 2 — Pointer-capture dual-thumb range slider */}
-          {/* setStart/setEnd from useRangeBrush fire onBrushChange → onRangeChange (state update).
+          {/* setStart/setEnd from useRangeBrush fire onRangeChange.
           onCommitRange is called on pointerUp via DualRangeSlider.onCommit (fitBounds). */}
           <div className="mb-2 flex items-center gap-2">
             <span className="w-14 shrink-0 font-mono text-xs text-neutral-500 dark:text-neutral-500">

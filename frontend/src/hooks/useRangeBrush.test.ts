@@ -1,49 +1,82 @@
+import { useState } from 'react'
 import { describe, it, expect, vi } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
 import { useRangeBrush } from './useRangeBrush'
 
+/** Keeps the range like the editor does, which also changes it on its own. */
+function setUp(totalPoints: number, initial: [number, number]) {
+  const onChange = vi.fn()
+  const { result } = renderHook(() => {
+    const [range, setFromOutside] = useState(initial)
+    const brush = useRangeBrush({
+      totalPoints,
+      range,
+      onChange: next => {
+        onChange(next)
+        setFromOutside(next)
+      },
+    })
+    return { ...brush, range, setFromOutside }
+  })
+  return { result, onChange }
+}
+
 describe('useRangeBrush', () => {
   it('clamps range to [0, N-1] and enforces end >= start + 1', () => {
-    const { result } = renderHook(() => useRangeBrush({ totalPoints: 100, initial: [10, 30] }))
-    expect(result.current.range).toEqual([10, 30])
+    const { result } = setUp(100, [10, 30])
 
     act(() => result.current.setRange([20, 15]))
-    expect(result.current.range[0]).toBeLessThan(result.current.range[1])
+    expect(result.current.range).toEqual([20, 21])
 
     act(() => result.current.setRange([-5, 200]))
     expect(result.current.range).toEqual([0, 99])
 
     act(() => result.current.setRange([50, 50]))
-    expect(result.current.range[1]).toBeGreaterThan(result.current.range[0])
+    expect(result.current.range).toEqual([50, 51])
   })
 
   it('setStart and setEnd clamp against each other', () => {
-    const { result } = renderHook(() => useRangeBrush({ totalPoints: 100, initial: [10, 30] }))
+    const { result } = setUp(100, [10, 30])
     act(() => result.current.setStart(50)) // would exceed end=30
-    expect(result.current.range[0]).toBe(29) // clamped to end-1
+    expect(result.current.range).toEqual([29, 30]) // clamped to end-1
 
     act(() => result.current.setEnd(5)) // would be below start=29
-    expect(result.current.range[1]).toBe(30) // clamped to start+1
+    expect(result.current.range).toEqual([29, 30]) // clamped to start+1
+
+    act(() => result.current.setStart(-5))
+    act(() => result.current.setEnd(500))
+    expect(result.current.range).toEqual([0, 99])
   })
 
-  it('onBrushChange fires with new range', () => {
-    const cb = vi.fn()
-    const { result } = renderHook(() => useRangeBrush({ totalPoints: 100, initial: [0, 99], onBrushChange: cb }))
+  it('moves one end and keeps the other one where the caller put it', () => {
+    const { result } = setUp(100, [30, 60])
+    act(() => result.current.setFromOutside([0, 99]))
+    act(() => result.current.setEnd(98))
+    expect(result.current.range).toEqual([0, 98])
+  })
+
+  it('builds on the last change when several arrive before the next render', () => {
+    const { result } = setUp(100, [10, 30])
+    act(() => {
+      result.current.setStart(15)
+      result.current.setEnd(25)
+    })
+    expect(result.current.range).toEqual([15, 25])
+  })
+
+  it('reports the new range', () => {
+    const { result, onChange } = setUp(100, [0, 99])
     act(() => result.current.setRange([10, 20]))
-    expect(cb).toHaveBeenCalledWith([10, 20])
+    expect(onChange).toHaveBeenCalledWith([10, 20])
   })
 
-  it('clampRange rejects total < 2 — returns [0, 0] defensive fallback', () => {
-    // Modal must guard against this at call site (trackPoints.length >= 2),
-    // but the hook must not crash when total=1 or total=0.
-    const { result: r1 } = renderHook(() => useRangeBrush({ totalPoints: 1, initial: [0, 0] }))
-    expect(r1.current.range).toEqual([0, 0])
-
-    const { result: r0 } = renderHook(() => useRangeBrush({ totalPoints: 0, initial: [0, 0] }))
-    expect(r0.current.range).toEqual([0, 0])
-
-    // setRange on total=1 hook still returns [0, 0] — no crash
-    act(() => r1.current.setRange([0, 0]))
-    expect(r1.current.range).toEqual([0, 0])
+  it('does not crash without two points', () => {
+    // The editor opens only with trackPoints.length >= 2.
+    for (const total of [0, 1]) {
+      const { result } = setUp(total, [0, 0])
+      act(() => result.current.setRange([0, 0]))
+      act(() => result.current.setStart(1))
+      expect(result.current.range).toEqual([0, 0])
+    }
   })
 })
