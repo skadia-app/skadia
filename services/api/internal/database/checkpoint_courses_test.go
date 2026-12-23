@@ -451,7 +451,7 @@ func TestCheckpointCourseRollbackRestoresControls(t *testing.T) {
 		t.Fatalf("mutate checkpoint control: %v", err)
 	}
 
-	if _, err := db.RollbackSegmentVersionRevision(ctx, course.ID, revision.ID, userID, false, "restore controls"); err != nil {
+	if _, err := db.RollbackSegmentVersionRevision(ctx, course.ID, revision.ID, userID, false, "restore controls", false); err != nil {
 		t.Fatalf("RollbackSegmentVersionRevision: %v", err)
 	}
 	controls, err := db.GetCheckpointControls(ctx, versionID)

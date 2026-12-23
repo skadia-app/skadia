@@ -427,7 +427,7 @@ func TestRollbackKeepsSegmentAccess(t *testing.T) {
 					t.Fatalf("change access: %v", err)
 				}
 			}
-			if _, err := db.RollbackSegmentVersionRevision(ctx, segment.ID, revision.ID, ownerID, false, "undo"); err != nil {
+			if _, err := db.RollbackSegmentVersionRevision(ctx, segment.ID, revision.ID, ownerID, false, "undo", false); err != nil {
 				t.Fatalf("RollbackSegmentVersionRevision: %v", err)
 			}
 			assertSegmentVersionVisibility(t, db, segment.ID, tc.current, 1)

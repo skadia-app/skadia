@@ -128,7 +128,7 @@ func TestFinishedRunIsNotReused(t *testing.T) {
 			t.Fatalf("UpdateSegmentVersionValidity: %v", err)
 		}
 		finishSegmentRecalculationRun(t, db, *change.RecalculationRunID)
-		rollback, err := db.RollbackSegmentVersionRevision(ctx, segmentID, change.ID, ownerID, false, "undo")
+		rollback, err := db.RollbackSegmentVersionRevision(ctx, segmentID, change.ID, ownerID, false, "undo", false)
 		if err != nil {
 			t.Fatalf("RollbackSegmentVersionRevision: %v", err)
 		}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -126,14 +127,20 @@ func TestUpdateSegmentVersionValidityRequiresOwnerOrAdmin_DB(t *testing.T) {
 
 	r := chi.NewRouter()
 	r.Patch("/api/v1/segments/{id}/versions/{version_id}/validity", h.UpdateSegmentVersionValidity)
-	body := `{"operation_id":"not-owner","valid_from_at":null,"valid_until_at":null,"recalculate":true}`
-	req := httptest.NewRequest(http.MethodPatch, "/api/v1/segments/"+segmentID+"/versions/"+versionID+"/validity", bytes.NewBufferString(body))
-	req = req.WithContext(withUserAndAdmin(req.Context(), otherID, false))
-	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("status = %d, want 403; body: %s", rec.Code, rec.Body.String())
+	r.Get("/api/v1/segments/{id}/versions/revisions", h.ListSegmentVersionRevisions)
+	for _, tc := range []struct{ method, path, body, want string }{
+		{http.MethodPatch, "/" + versionID + "/validity",
+			`{"operation_id":"not-owner","valid_from_at":null,"valid_until_at":null,"recalculate":true}`, "only the owner may show a segment"},
+		// Reading the history is not a step that shows the segment to more people.
+		{http.MethodGet, "/revisions", "", "not authorized"},
+	} {
+		req := httptest.NewRequest(tc.method, "/api/v1/segments/"+segmentID+"/versions"+tc.path, strings.NewReader(tc.body))
+		req = req.WithContext(withUserAndAdmin(req.Context(), otherID, false))
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), tc.want) {
+			t.Errorf("%s %s = %d %s, want 403 %q", tc.method, tc.path, rec.Code, rec.Body.String(), tc.want)
+		}
 	}
 }
 

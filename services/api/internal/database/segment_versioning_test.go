@@ -390,7 +390,7 @@ func TestRollbackSegmentVersionRevisionRestoresBoundsGeometryAndSchedulesRun(t *
 		t.Fatalf("UpdateSegmentVersionValidity: %v", err)
 	}
 
-	rollback, err := db.RollbackSegmentVersionRevision(ctx, segmentID, revision.ID, userID, false, "test rollback")
+	rollback, err := db.RollbackSegmentVersionRevision(ctx, segmentID, revision.ID, userID, false, "test rollback", false)
 	if err != nil {
 		t.Fatalf("RollbackSegmentVersionRevision: %v", err)
 	}
@@ -433,7 +433,7 @@ func TestRollbackSegmentVersionRevisionRetiresVersionsAbsentFromSnapshot(t *test
 		t.Fatal("new version not found")
 	}
 
-	if _, err := db.RollbackSegmentVersionRevision(ctx, segmentID, revision.ID, userID, false, "test rollback"); err != nil {
+	if _, err := db.RollbackSegmentVersionRevision(ctx, segmentID, revision.ID, userID, false, "test rollback", false); err != nil {
 		t.Fatalf("RollbackSegmentVersionRevision: %v", err)
 	}
 	var restoredFrom *time.Time
@@ -613,7 +613,7 @@ func TestImportSegmentComparesActiveVersion(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if _, err := db.RollbackSegmentVersionRevision(ctx, segmentID, revision.ID, userID, false, "restore course geometry"); err != nil {
+				if _, err := db.RollbackSegmentVersionRevision(ctx, segmentID, revision.ID, userID, false, "restore course geometry", false); err != nil {
 					t.Fatal(err)
 				}
 			} else {

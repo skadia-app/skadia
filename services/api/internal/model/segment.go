@@ -119,6 +119,8 @@ type SegmentVersionValidityUpdate struct {
 	Reason              string     `json:"reason,omitempty"`
 	Recalculate         bool       `json:"recalculate"`
 	EquivalenceDecision string     `json:"equivalence_decision,omitempty"`
+	// PrivacyZoneConfirmed answers the 409 "Privacy Confirmation Required".
+	PrivacyZoneConfirmed bool `json:"privacy_zone_confirmed,omitempty"`
 }
 
 type SegmentGeometryUpdate struct {
@@ -130,6 +132,8 @@ type SegmentGeometryUpdate struct {
 	Recalculate         bool            `json:"recalculate"`
 	EquivalenceDecision string          `json:"equivalence_decision,omitempty"`
 	EquivalenceEvidence map[string]any  `json:"equivalence_evidence,omitempty"`
+	// PrivacyZoneConfirmed answers the 409 "Privacy Confirmation Required".
+	PrivacyZoneConfirmed bool `json:"privacy_zone_confirmed,omitempty"`
 }
 
 type SegmentVersionRevision struct {
