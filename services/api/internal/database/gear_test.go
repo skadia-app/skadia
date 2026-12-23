@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	gearpkg "github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
 func gearTestDB(t *testing.T) (*DB, string) {
@@ -897,6 +899,150 @@ func TestMergeGearDoesNotDiscardSecondPurchase(t *testing.T) {
 	var count int
 	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM gear WHERE user_id=$1 AND purchase_price=45`, owner).Scan(&count); err != nil || count != 2 {
 		t.Fatalf("purchase count=%d, %v", count, err)
+	}
+}
+
+func TestWorkshopGearMerge(t *testing.T) {
+	db, owner := gearTestDB(t)
+	_, other := gearTestDB(t)
+	ctx := t.Context()
+	run := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.Pool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	source, primary, paid, foreign, doc, activity := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	run(`INSERT INTO gear(id,user_id,name,type,scope,purchase_price,garmin_gear_id) VALUES
+ ($1,$2,'Road 2','bike','bike',NULL,'source-key'),($3,$2,'Road','bike','bike',90,NULL),
+ ($4,$2,'Road 3','bike','bike',30,NULL),($5,$6,'Road','bike','bike',NULL,NULL)`, source, owner, primary, paid, foreign, other)
+	carry, retired := uuid.NewString(), uuid.NewString()
+	run(`INSERT INTO gear(id,user_id,name,type,scope,total_distance_m,status,is_retired)
+ VALUES($1,$2,'Road 4','bike','bike',5800,'active',false),($3,$2,'Road 5','bike','bike',0,'retired',true)`, carry, owner, retired)
+	run(`INSERT INTO gear_documents(id,user_id,gear_id,original_filename,content_type,file_size_bytes,processing_status)
+ VALUES($1,$2,$3,'Receipt','application/pdf',10,'processed')`, doc, owner, source)
+	run(`UPDATE gear SET source_document_id=$1 WHERE id=$2`, doc, source)
+	revision := func() string {
+		t.Helper()
+		var rev string
+		if err := db.Pool.QueryRow(ctx, `SELECT revision::text FROM workshop_accounts WHERE user_id=$1`, owner).Scan(&rev); err != nil {
+			t.Fatal(err)
+		}
+		return rev
+	}
+	at := time.Now().UTC().Add(-time.Hour)
+	request := WorkshopRequest{RequestID: uuid.NewString(), Revision: "0", Changes: []WorkshopChange{
+		{Kind: "takeover", At: at, Target: WorkshopRef{Kind: "account"}, Data: json.RawMessage(`{"zone":"UTC"}`)},
+	}}
+	preview, err := db.PreviewWorkshop(ctx, owner, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Digest = preview.Digest
+	if _, err := db.CommitWorkshop(ctx, owner, request); err != nil {
+		t.Fatal(err)
+	}
+	run(`INSERT INTO activities(id,user_id,sport_type,started_at,distance_m,is_group_secondary) VALUES($1,$2,'cycling',now(),30000,false)`, activity, owner)
+	run(`INSERT INTO activity_gear_assignments(user_id,activity_id,gear_id,role_key,source,distance_m_override) VALUES($1,$2,$3,'primary','user',28000)`, owner, activity, source)
+	merge := func(from, to string) WorkshopRequest {
+		data, _ := json.Marshal(map[string]string{"primaryId": to})
+		return WorkshopRequest{RequestID: uuid.NewString(), Revision: revision(), Changes: []WorkshopChange{
+			{Kind: "merge", At: time.Now().UTC(), Order: 1, Target: WorkshopRef{Kind: "gear", ID: from}, Data: data},
+		}}
+	}
+	if _, err = db.PreviewWorkshop(ctx, owner, merge(source, foreign)); !errors.Is(err, ErrWorkshopTarget) {
+		t.Fatalf("foreign destination: %v", err)
+	}
+	if _, err = db.PreviewWorkshop(ctx, owner, merge(source, source)); !errors.Is(err, ErrWorkshopInvalid) {
+		t.Fatalf("self merge: %v", err)
+	}
+	blocked := func(from, code string) {
+		t.Helper()
+		r := merge(from, primary)
+		p, err := db.PreviewWorkshop(ctx, owner, r)
+		if err != nil || len(p.Issues) != 1 || p.Issues[0].Code != code {
+			t.Fatalf("expected %s, got %+v: %v", code, p.Issues, err)
+		}
+		r.Digest = p.Digest
+		if _, err := db.CommitWorkshop(ctx, owner, r); !errors.Is(err, ErrWorkshopInvalid) {
+			t.Fatalf("blocked merge: %v", err)
+		}
+	}
+	blocked(paid, "mergeDuplicateEvent")
+	blocked(retired, "mergeStatus")
+	run(`UPDATE gear_documents SET processing_status='pending' WHERE id=$1`, doc)
+	blocked(source, "conversionDocumentProcessing")
+	run(`UPDATE gear_documents SET processing_status='processed' WHERE id=$1`, doc)
+	run(`INSERT INTO activity_gear_assignments(user_id,activity_id,gear_id,role_key,source) VALUES($1,$2,$3,'secondary','user')`, owner, activity, primary)
+	run(`UPDATE activity_gear_assignments SET distance_m_override=20000 WHERE gear_id=$1`, primary)
+	blocked(source, "mergeSharedActivities")
+	run(`UPDATE activity_gear_assignments SET distance_m_override=NULL WHERE gear_id=$1`, primary)
+	confirm := func() WorkshopRequest {
+		t.Helper()
+		r := merge(source, primary)
+		p, err := db.PreviewWorkshop(ctx, owner, r)
+		if err != nil || len(p.Issues) != 0 || len(p.Impact) != 2 {
+			t.Fatalf("preview %+v %+v: %v", p.Issues, p.Impact, err)
+		}
+		e, err := workshop.DecodeEffects(p.Operations[0])
+		if err != nil || e.Merge == nil || e.Merge.PrimaryID != primary || !reflect.DeepEqual(e.Merge.ActivityIDs, []string{activity}) || !reflect.DeepEqual(e.Merge.DocumentIDs, []string{doc}) {
+			t.Fatalf("evidence: %+v %v", e, err)
+		}
+		// The activity recorded with both counts once.
+		m := p.Merge
+		if m == nil || m.Result == nil || !m.KeepsAlias || m.SharedActivities != 1 || m.Moved["activities"] != 1 || m.Moved["documents"] != 1 ||
+			m.Source.Target.ID != source || m.Source.Totals[workshop.DistanceM].Value != 28000 || m.Primary.Totals[workshop.DistanceM].Value != 30000 ||
+			m.Result.Totals[workshop.DistanceM].Value != 28000 || m.Result.Totals[workshop.Uses].Value != 1 || m.Result.LastUsedAt == nil {
+			t.Fatalf("consequences: %+v", m)
+		}
+		r.Digest = p.Digest
+		return r
+	}
+	request = confirm()
+	run(`UPDATE gear_documents SET title='Original' WHERE id=$1`, doc)
+	if _, err := db.CommitWorkshop(ctx, owner, request); !errors.Is(err, ErrWorkshopStale) {
+		t.Fatalf("stale confirmation: %v", err)
+	}
+	request = confirm()
+	altered := request
+	altered.Changes = []WorkshopChange{request.Changes[0]}
+	altered.Changes[0].Data = merge(source, paid).Changes[0].Data
+	if _, err := db.CommitWorkshop(ctx, owner, altered); !errors.Is(err, ErrWorkshopStale) {
+		t.Fatalf("reused confirmation on another target: %v", err)
+	}
+	var wg sync.WaitGroup
+	var results [2]WorkshopResult
+	var failures [2]error
+	for i := range 2 {
+		wg.Go(func() { results[i], failures[i] = db.CommitWorkshop(ctx, owner, request) })
+	}
+	wg.Wait()
+	if failures[0] != nil || failures[1] != nil || !reflect.DeepEqual(results[0], results[1]) {
+		t.Fatalf("concurrent merge: %+v %v", results, failures)
+	}
+	var intact bool
+	err = db.Pool.QueryRow(ctx, `SELECT
+ EXISTS(SELECT FROM gear WHERE id=$1 AND source_document_id=$2 AND review_status='converted' AND garmin_gear_id='source-key') AND
+ EXISTS(SELECT FROM gear WHERE id=$3 AND total_distance_m=28000 AND total_activities=1 AND purchase_price=90) AND
+ EXISTS(SELECT FROM gear_documents WHERE id=$2 AND gear_id=$3) AND
+ (SELECT count(*)=1 AND bool_and(gear_id=$3 AND role_key='primary' AND distance_m_override=28000 AND source='user')
+   FROM activity_gear_assignments WHERE activity_id=$4) AND
+ (SELECT count(*) FROM workshop_operations WHERE user_id=$5 AND kind='merge')=1`, source, doc, primary, activity, owner).Scan(&intact)
+	if err != nil || !intact {
+		t.Fatalf("missing evidence: %v", err)
+	}
+	if dest, _, err := db.GarminGear(ctx, owner, "source-key"); err != nil || dest != primary {
+		t.Fatalf("import target: %q %v", dest, err)
+	}
+	if dest, err := db.MergedGearID(ctx, other, source); err != nil || dest != "" {
+		t.Fatalf("foreign redirect: %q %v", dest, err)
+	}
+	view, err := db.WorkshopView(ctx, owner, WorkshopQuery{Gear: source, Section: "operations"})
+	if err != nil || view.Gear == nil || view.Gear.Target.ID != primary || view.RedirectedFrom != source || len(view.Operations) != 1 || view.Operations[0].Kind != "merge" || !view.Operations[0].Final {
+		t.Fatalf("redirect: %+v %v", view.Operations, err)
+	}
+	if _, err := db.PreviewWorkshop(ctx, owner, merge(source, primary)); !errors.Is(err, ErrWorkshopTarget) {
+		t.Fatalf("merged twice: %v", err)
 	}
 }
 

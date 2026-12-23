@@ -9,6 +9,8 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
+
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
 // --- Strava Import Jobs ---
@@ -106,6 +108,27 @@ func (db *DB) FindActivityIDAtTime(ctx context.Context, userID string, ts time.T
 // FailStravaImportJob marks a running job as failed.
 func (db *DB) FailStravaImportJob(ctx context.Context, jobID string, errs []string) error {
 	return db.completeImportJob(ctx, "strava_import_jobs", jobID, ImportJobOutcome{Failed: true, Errors: errs})
+}
+
+// --- Strava helper methods ---
+
+// GearIDsByName returns all confirmed gear of the account with exactly this
+// name, of any scope if scope is empty. Converted gear cannot be assigned
+// anymore and is left out.
+func (db *DB) GearIDsByName(ctx context.Context, userID, scope, name string) ([]string, error) {
+	rows, err := db.Pool.Query(ctx,
+		`SELECT id::text FROM gear WHERE user_id = $1 AND name = $2 AND ($3 = '' OR scope = $3)
+		 AND `+workshop.ConfirmedSQL+` ORDER BY id`,
+		userID, name, scope,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("find gear by name: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("find gear by name: %w", err)
+	}
+	return ids, nil
 }
 
 func privacyZoneExistsByName(ctx context.Context, q rowQuerier, userID, name string) (bool, error) {

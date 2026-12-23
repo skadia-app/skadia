@@ -123,6 +123,39 @@ func TestWorkshopCompatMergeObstacles(t *testing.T) {
 	wantConflict(t, WorkshopConflictHistory, err)
 }
 
+// Parts still suggested for the duplicate follow the merge and can be
+// confirmed at the remaining item.
+func TestWorkshopMergeMovesSuggestedParts(t *testing.T) {
+	db := mapLayerTestDB(t)
+	f := switchedCompatFixture(t, db)
+	ctx := t.Context()
+	primary, source := f.bike(t, "Road", "bike.road"), f.bike(t, "Road 2", "bike.road")
+	imported, err := db.ImportParts(ctx, f.owner, source, []ImportedEquipment{{Source: []string{"export", "Thing"}, Name: "Thing", Type: "other"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	part := imported[0].ID
+	x := workshopMergeTest{t, db, f.owner}
+	r := x.merge(WorkshopRef{Kind: "gear", ID: source}, primary, nil)
+	preview, err := db.PreviewWorkshop(ctx, f.owner, r)
+	if err != nil || len(preview.blocking()) != 0 || preview.Merge.Moved["parts"] != 1 {
+		t.Fatalf("preview: %+v %v", preview, err)
+	}
+	r.Digest = preview.Digest
+	if _, err := db.CommitWorkshop(ctx, f.owner, r); err != nil {
+		t.Fatal(err)
+	}
+	approve, err := workshopIdentityChange("approve", WorkshopRef{Kind: workshop.PartTarget, ID: part}, time.Now().UTC(), 1,
+		workshop.IdentityInput{TypeKey: "bike.saddle", ApproveProposal: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.commit(approve)
+	if at := f.snapshot(t).projection.Lifecycle.At(workshopPart(part), time.Now()); at.PresumedGearID != primary {
+		t.Fatalf("confirmed part is presumed at %+v", at)
+	}
+}
+
 func TestConversionBindingFollowsTheJournal(t *testing.T) {
 	bike := workshopGear("bike")
 	codes := func(p workshop.Projection) []string {

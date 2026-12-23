@@ -263,3 +263,44 @@ func TestWorkshopImportWaitsForEquipmentWriters(t *testing.T) {
 		t.Errorf("%d operations, want the takeover and 3 imported items", n)
 	}
 }
+
+// Activity processing keeps updating the totals and raising the revision
+// while an import records equipment. Neither side may fail.
+func TestWorkshopImportDuringActivityProcessing(t *testing.T) {
+	ctx := t.Context()
+	db := mapLayerTestDB(t)
+	f := newTakeoverFixture(t, db)
+	f.run(t, WorkshopTakeoverOptions{})
+	importing := WithWorkshopSource(ctx, WorkshopSourceImport)
+	stop, done := make(chan struct{}), make(chan error, 1)
+	go func() {
+		for {
+			select {
+			case <-stop:
+				done <- nil
+				return
+			case <-time.After(2 * time.Millisecond):
+			}
+			if _, err := db.Pool.Exec(ctx, `UPDATE gear SET total_distance_m=total_distance_m+1 WHERE id=$1`, f.gear); err != nil {
+				done <- err
+				return
+			}
+		}
+	}()
+	for i := range 5 {
+		name := fmt.Sprintf("Chain %d", i)
+		if _, err := db.ImportParts(importing, f.owner, f.gear, []ImportedEquipment{{Source: []string{"export", name}, Name: name, Type: "bike.chain", KnownType: true}}); err != nil {
+			t.Errorf("import part %d: %v", i, err)
+		}
+		if _, err := db.CreateGear(importing, f.owner, &model.GearCreate{Name: fmt.Sprintf("Bike %d", i), Type: "bike"}); err != nil {
+			t.Errorf("import equipment %d: %v", i, err)
+		}
+	}
+	close(stop)
+	if err := <-done; err != nil {
+		t.Errorf("activity processing: %v", err)
+	}
+	if n := f.operations(t); n != 11 {
+		t.Errorf("%d operations, want the takeover and 10 imported items", n)
+	}
+}
