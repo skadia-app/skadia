@@ -6772,6 +6772,9 @@
     },
     "care": {
       "stateHeading": "{{state}} · {{count}}",
+      "fields": {
+        "series": "Série de mesures"
+      },
       "filters": {
         "all": "Toutes",
         "open": "En cours",
@@ -6779,6 +6782,9 @@
         "dueSoon": "Bientôt à échéance",
         "measurement": "Alertes de mesure",
         "unclear": "À clarifier"
+      },
+      "notices": {
+        "task": "Tâche d’entretien"
       },
       "states": {
         "current": "Dans les temps",
@@ -6829,6 +6835,12 @@
         "forecastRange": "vers {{range}}, à utilisation constante",
         "insufficientForecast": "Pas encore assez d’utilisations pour une estimation",
         "estimateProgress": "Environ {{value}} sur {{limit}}"
+      },
+      "empty": {
+        "readings": "Aucune mesure enregistrée pour le moment."
+      },
+      "impact": {
+        "title": "Effets sur l’entretien"
       },
       "reported": {
         "dueSoon": "Bientôt à échéance selon l’ancien état",

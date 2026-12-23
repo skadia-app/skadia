@@ -6772,6 +6772,9 @@
     },
     "care": {
       "stateHeading": "{{state}} · {{count}}",
+      "fields": {
+        "series": "Messreihe"
+      },
       "filters": {
         "all": "Alle",
         "open": "Offen",
@@ -6779,6 +6782,9 @@
         "dueSoon": "Bald fällig",
         "measurement": "Messhinweise",
         "unclear": "Stand klären"
+      },
+      "notices": {
+        "task": "Wartungsaufgabe"
       },
       "states": {
         "current": "Im Plan",
@@ -6829,6 +6835,12 @@
         "forecastRange": "ca. {{range}}, bei gleichbleibender Nutzung",
         "insufficientForecast": "Noch zu wenig Einsätze für eine Schätzung",
         "estimateProgress": "Etwa {{value}} von {{limit}}"
+      },
+      "empty": {
+        "readings": "Noch keine Messwerte erfasst."
+      },
+      "impact": {
+        "title": "Folgen für die Wartung"
       },
       "reported": {
         "dueSoon": "Nach altem Stand bald fällig",

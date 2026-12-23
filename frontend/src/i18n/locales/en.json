@@ -6772,6 +6772,9 @@
     },
     "care": {
       "stateHeading": "{{state}} · {{count}}",
+      "fields": {
+        "series": "Measurement series"
+      },
       "filters": {
         "all": "All",
         "open": "Open",
@@ -6779,6 +6782,9 @@
         "dueSoon": "Due soon",
         "measurement": "Measurement notices",
         "unclear": "To clarify"
+      },
+      "notices": {
+        "task": "Maintenance task"
       },
       "states": {
         "current": "On schedule",
@@ -6829,6 +6835,12 @@
         "forecastRange": "around {{range}}, if usage stays the same",
         "insufficientForecast": "Not enough uses yet for an estimate",
         "estimateProgress": "About {{value}} of {{limit}}"
+      },
+      "empty": {
+        "readings": "No readings recorded yet."
+      },
+      "impact": {
+        "title": "Effects on maintenance"
       },
       "reported": {
         "dueSoon": "Due soon by earlier records",

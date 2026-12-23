@@ -6772,6 +6772,9 @@
     },
     "care": {
       "stateHeading": "{{state}} · {{count}}",
+      "fields": {
+        "series": "Serie di misurazioni"
+      },
       "filters": {
         "all": "Tutti",
         "open": "Aperte",
@@ -6779,6 +6782,9 @@
         "dueSoon": "In scadenza a breve",
         "measurement": "Avvisi di misurazione",
         "unclear": "Da chiarire"
+      },
+      "notices": {
+        "task": "Intervento di manutenzione"
       },
       "states": {
         "current": "Nei tempi",
@@ -6829,6 +6835,12 @@
         "forecastRange": "circa {{range}}, con utilizzo invariato",
         "insufficientForecast": "Ancora troppo pochi utilizzi per una stima",
         "estimateProgress": "Circa {{value}} di {{limit}}"
+      },
+      "empty": {
+        "readings": "Ancora nessuna misurazione registrata."
+      },
+      "impact": {
+        "title": "Effetti sulla manutenzione"
       },
       "reported": {
         "dueSoon": "In scadenza a breve secondo i dati precedenti",

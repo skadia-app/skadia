@@ -6772,6 +6772,9 @@
     },
     "care": {
       "stateHeading": "{{state}} · {{count}}",
+      "fields": {
+        "series": "Serie de mediciones"
+      },
       "filters": {
         "all": "Todos",
         "open": "Abiertas",
@@ -6779,6 +6782,9 @@
         "dueSoon": "Próximas a vencer",
         "measurement": "Avisos de medición",
         "unclear": "Por aclarar"
+      },
+      "notices": {
+        "task": "Tarea de mantenimiento"
       },
       "states": {
         "current": "Al día",
@@ -6829,6 +6835,12 @@
         "forecastRange": "hacia {{range}}, con el mismo uso",
         "insufficientForecast": "Aún hay muy pocos usos para una estimación",
         "estimateProgress": "Aproximadamente {{value}} de {{limit}}"
+      },
+      "empty": {
+        "readings": "Aún no hay mediciones registradas."
+      },
+      "impact": {
+        "title": "Efectos sobre el mantenimiento"
       },
       "reported": {
         "dueSoon": "Próxima a vencer según los datos anteriores",
