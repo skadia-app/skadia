@@ -232,8 +232,11 @@ def torch_pins(repo):
     found = {ML_DOCKERFILE: version}
     patterns = {
         COMPOSE_FILE: r"^\s+TORCH_PACKAGE:\s*\$\{ML_TORCH_PACKAGE:-torch==([0-9.]+(?:\+[\w.]+)?)",
-        ENV_EXAMPLE: r"^ML_TORCH_PACKAGE=torch==([0-9.]+(?:\+[\w.]+)?)",
+        ENV_EXAMPLE: r"^#[ \t]*ML_TORCH_PACKAGE=torch==([0-9.]+(?:\+[\w.]+)?)",
     }
+    if re.search(r"^ML_TORCH_PACKAGE=.", repo.read(ENV_EXAMPLE), re.M):
+        # Setup copies the template into .env, where a set version outlives updates.
+        raise WatchError(f"{ENV_EXAMPLE} must not set ML_TORCH_PACKAGE")
     for path, pattern in patterns.items():
         found[path] = find(pattern, repo.read(path), f"torch version in {path}")[1]
     if set(found.values()) != {version}:

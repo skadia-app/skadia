@@ -204,7 +204,6 @@ LICENSE_OVERRIDES = {
     "tsfel": "BSD License classifier; exact BSD variant not declared in PyPI metadata",
     "ruptures": "BSD-2-Clause",
     "python-json-logger": "BSD-2-Clause",
-    "torch": "BSD-3-Clause",
     "transformers": "Apache-2.0",
     "Pillow": "MIT-CMU",
     "pillow-heif": "BSD-3-Clause; package metadata also lists bundled-license files",

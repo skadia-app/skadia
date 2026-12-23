@@ -411,7 +411,7 @@ services:
       context: ./services/ml
       dockerfile: Dockerfile
       args:
-        TORCH_PACKAGE: ${ML_TORCH_PACKAGE:-torch==2.10.0+cpu}
+        TORCH_PACKAGE: ${ML_TORCH_PACKAGE:-torch==2.16.0+cpu}
         TORCH_INDEX_URL: ${ML_TORCH_INDEX_URL:-https://download.pytorch.org/whl/cpu}
         SKADIA_GIT_COMMIT: ${SKADIA_GIT_COMMIT:-unknown}
         SKADIA_GIT_COMMIT_TIME: ${SKADIA_GIT_COMMIT_TIME:-unknown}
