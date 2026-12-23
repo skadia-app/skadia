@@ -3996,7 +3996,6 @@
     "errors": {
       "conflict": "Hay valores distintos de {{field}} para {{name}}{{values}}. Las asignaciones no han cambiado.",
       "updateFailed": "No se pudo actualizar la asignación del equipamiento.",
-      "endpointUnavailable": "El endpoint API todavía no está disponible en el backend en ejecución.",
       "retry": "Inténtalo de nuevo.",
       "notFound": "Este equipamiento o esta asignación ya no existe. Recarga la página."
     },
@@ -6924,12 +6923,20 @@
         "dismissFailed": "No se pudo cerrar el aviso. Inténtalo de nuevo."
       },
       "unproven": {
+        "title": "Montaje por aclarar",
+        "explain": "Estas piezas están asignadas a este equipamiento, pero nada demuestra que estén montadas. No cuentan ni como montadas ni como existencias.",
         "place": "Montaje por aclarar",
         "unknownType": "Tipo de pieza desconocido: «{{text}}»",
         "chooseType": "Elegir tipo de pieza",
         "typeTitle": "Elegir el tipo de pieza de {{name}}",
         "original": "Texto de la importación: «{{text}}»",
         "afterType": "Después, la pieza queda por aclarar en {{gear}} hasta que compruebes su montaje.",
+        "checkMount": "Comprobar montaje",
+        "notMounted": "No montada",
+        "discard": "Descartar",
+        "discardTitle": "¿Descartar {{name}}?",
+        "discardExplain": "La propuesta de importación se elimina. Una nueva importación puede volver a crearla.",
+        "discardFailed": "No se pudo eliminar la propuesta. Inténtalo de nuevo.",
         "list": "Piezas sin tipo reconocido"
       },
       "holder": "Equipamiento o conjunto",
@@ -6937,6 +6944,7 @@
       "mounting": {
         "add": "Añadir montaje pasado",
         "addTitle": "Añadir montaje pasado: {{name}}",
+        "correct": "Corregir este montaje",
         "correctTitle": "Corregir montaje: {{name}}",
         "explain": "Indica dónde estaba la pieza y desde cuándo.",
         "presumed": "Probablemente en {{gear}}: así consta en los datos anteriores. El período no está documentado.",
@@ -6955,6 +6963,7 @@
         "changeType": "Cambiar tipo de pieza"
       },
       "start": {
+        "action": "Definir el inicio para varias piezas",
         "title": "Definir inicio: {{name}}",
         "explain": "Indica desde cuándo se usaba el equipamiento con las piezas elegidas. Los registros posteriores se conservan.",
         "earliest": "Primer uso registrado: {{date}}",
@@ -6994,6 +7003,9 @@
           "unconfirmed": "Clara, pero aún sin confirmar"
         }
       },
+      "openCount_one": "{{count}} caso abierto",
+      "openCount_other": "{{count}} casos abiertos",
+      "duplicates": "Equipamiento y piezas registrados dos veces",
       "rotation": {
         "concerns": "Afecta a {{name}}",
         "addMounting": "Añadir un montaje pasado de {{name}}",
@@ -8457,7 +8469,10 @@
       "deleteDocumentFailed": "No se pudo eliminar el documento."
     },
     "header": {
+      "navigation": "Navegación del taller",
+      "selectEquipment": "Cambiar de equipamiento",
       "today": "Hoy",
+      "noNotices": "Ningún mantenimiento pendiente",
       "activities": {
         "bike": "Salidas",
         "shoes": "Carreras",
@@ -8475,7 +8490,11 @@
         "winter_other": "{{count}} rutas",
         "other_one": "{{count}} actividad",
         "other_other": "{{count}} actividades"
-      }
+      },
+      "expandNotice": "Mostrar el aviso completo",
+      "collapseNotice": "Contraer el aviso",
+      "nothingDue": "Nada pendiente",
+      "next": "Nada pendiente · A continuación: {{task}}"
     },
     "range": {
       "usage": "Período de uso",
@@ -8514,7 +8533,26 @@
       "noActivitiesYet": "Aún no hay actividades asignadas."
     },
     "equipment": {
+      "titles": {
+        "create": "Crear equipamiento",
+        "edit": "Editar equipamiento",
+        "status": "Cambiar estado",
+        "opening": "Editar valores iniciales",
+        "sports": "Editar asignaciones de deportes",
+        "geometry": "Editar geometría",
+        "zone": "Cambiar zona horaria del taller"
+      },
+      "classify": "Abrir la revisión",
+      "rawType": "Tipo anterior: {{type}}. Selecciona un tipo disponible para guardar los cambios.",
+      "noGeometry": "Este tipo no tiene campos de geometría.",
+      "componentsHelp": "Las piezas con una posición compatible se montarán. Las demás se añadirán al inventario.",
       "status": {
+        "label": "Estado desde el momento seleccionado",
+        "mounted_one": "{{count}} pieza sigue montada",
+        "mounted_other": "{{count}} piezas siguen montadas",
+        "keep": "Dejar montado",
+        "store": "Guardar todo en el almacén",
+        "storeHelp": "Los conjuntos, como las ruedas, permanecen unidos.",
         "stays_one": "{{count}} pieza sigue montada.",
         "stays_other": "{{count}} piezas siguen montadas."
       },
@@ -8523,13 +8561,54 @@
         "help": "Introduce el uso acumulado hasta el momento seleccionado. Deja un campo en blanco para mantener su valor.",
         "estimated": "Valor estimado: {{metric}}",
         "existing": "Valor anterior {{value}} · {{date}}",
-        "recorded": "Los valores iniciales registrados se modifican en el historial."
+        "recorded": "Los valores iniciales registrados se modifican en el historial.",
+        "none": "Aún no hay valores iniciales registrados."
       },
       "zone": {
+        "label": "Zona horaria del taller",
+        "help": "El taller usa esta zona horaria para los días y los periodos del calendario.",
         "effect": "Los momentos registrados no cambian, pero su día del calendario puede desplazarse. Los planes de mantenimiento existentes conservan su zona horaria."
       },
       "errors": {
-        "openingValues": "Los valores iniciales deben ser mayores o iguales a cero. Introduce el número de actividades como un entero."
+        "invalidTime": "Elige el momento actual o uno anterior válido.",
+        "missingEquipment": "Este equipamiento no está disponible.",
+        "classification": "Confirma primero si esta entrada es un equipamiento o una pieza, o revisa la propuesta asociada.",
+        "unknownType": "Selecciona un tipo de equipamiento disponible para {{detail}}.",
+        "templateUnavailable": "La plantilla de este equipamiento ya no está disponible, por lo que sus datos no se pueden cambiar.",
+        "invalidMetadata": "Comprueba el nombre, la fecha de compra y el peso.",
+        "unknownPartType": "El tipo de pieza {{detail}} no está disponible en el catálogo actual.",
+        "componentCost": "Registra la compra de {{detail}} cuando esté en el inventario.",
+        "openingValues": "Los valores iniciales deben ser mayores o iguales a cero. Introduce el número de actividades como un entero.",
+        "noValues": "Introduce al menos un valor inicial.",
+        "sameZone": "Ya es la zona horaria del taller. Elige otra.",
+        "invalidCodes": "Revisa el año del modelo, el EAN/GTIN y la referencia.",
+        "invalidLinks": "Revisa los enlaces: solo direcciones http o https completas, como máximo 10.",
+        "firstTask": "Introduce un objetivo o un intervalo de revisión mayor que cero, con los días en números enteros."
+      },
+      "start": {
+        "assembly": "Montaje",
+        "later": "Crear sin piezas",
+        "template": "Aplicar la plantilla «{{name}}»",
+        "templateHelp": "Después de guardar, eliges las piezas de la plantilla.",
+        "capture": "Crear una plantilla a partir de una bicicleta existente",
+        "captureHelp": "Después de guardar, creas la plantilla. Luego aplícala al nuevo equipamiento.",
+        "parts": "Introducir las piezas ahora",
+        "shoes": {
+          "usage": "Distancia recorrida",
+          "limit": "Distancia objetivo",
+          "help": "El plan de mantenimiento lo indica antes de alcanzar el objetivo. La distancia ya recorrida cuenta.",
+          "task": "Distancia objetivo"
+        },
+        "rope": {
+          "usage": "Usos hasta ahora",
+          "limit": "Revisar cada",
+          "help": "El intervalo empieza al crear la cuerda y tras cada revisión registrada.",
+          "task": "Revisión"
+        }
+      },
+      "use": {
+        "title": "Uso total",
+        "showParts": "Mostrar piezas"
       }
     },
     "history": {
@@ -8695,30 +8774,142 @@
       }
     },
     "detail": {
+      "retroactive": {
+        "choose": "¿Qué quieres registrar en este momento?"
+      },
+      "overview": {
+        "allNotices_one": "Ver {{count}} tarea",
+        "allNotices_other": "Ver las {{count}} tareas",
+        "recentChanges": "Últimos cambios",
+        "facts": "Compra y estado",
+        "status": "Estado"
+      },
       "tabs": {
-        "data": "Datos básicos"
+        "label": "Secciones del equipamiento",
+        "data": "Datos básicos",
+        "wear": "Mantenimiento y desgaste"
       },
       "required": {
         "message": "Este equipamiento ahora se gestiona en el taller. El cambio no se ha guardado: regístralo allí con una vista previa.",
+        "open": "Abrir en el taller",
         "reasons": {
           "history": "Este cambio afecta al historial registrado del equipamiento y no se ha guardado. Regístralo en el taller con una vista previa.",
           "mount": "Para este cambio hay que elegir en el taller una posición o un conjunto. No se ha guardado.",
           "cost": "Un precio de compra necesita moneda y asignación. El cambio no se ha guardado: registra la compra como apunte en el taller.",
           "review": "Este cambio contradice el historial registrado y no se ha guardado. Revisa las entradas afectadas en el taller.",
           "rotation": "Este equipamiento tiene varias rotaciones de cadenas. Elige en el taller a cuál te refieres."
-        }
+        },
+        "reload": "Volver a cargar"
       },
+      "unavailable": "El taller no se puede cargar ahora. Ves los datos guardados anteriormente, que pueden estar desactualizados.",
       "held": {
         "title": "Tu equipamiento ahora se gestiona en el taller",
         "carry": "Lo que has escrito sigue aquí. Puedes llevártelo y continuar allí.",
         "stay": "Para que no pierdas lo que has escrito, la página solo cambia cuando termines o abras el taller.",
         "carryAction": "Llevar los datos",
         "open": "Abrir el taller",
-        "later": "Más tarde"
+        "later": "Más tarde",
+        "parts": "En el formulario anterior también cambiaste piezas: {{names}}. Introdúcelo en la sección Piezas."
       }
     },
     "home": {
-      "inStock": "En el almacén"
+      "filterCategory": "Filtrar por categoría",
+      "allCategories": "Todas las categorías",
+      "filterStatus": "Filtrar por estado",
+      "search": "Buscar equipamiento",
+      "layoutTitle": "Vista del equipamiento",
+      "layout": {
+        "cards": "Tarjetas",
+        "list": "Lista"
+      },
+      "noMatches": "Ningún equipamiento coincide.",
+      "empty": "Aún no hay equipamiento registrado.",
+      "openMaintenance": "Mantenimientos abiertos",
+      "toPlan": "Al plan de mantenimiento",
+      "toStock": "Al almacén de piezas",
+      "inStock": "En el almacén",
+      "stock": "Disponible en el almacén",
+      "stockEmpty": "No hay piezas libres en el almacén.",
+      "stockEmptyCategory": "No hay piezas libres de esta categoría en el almacén.",
+      "recent": "Hecho recientemente",
+      "moreCategories": "Más categorías y dispositivos",
+      "openNotice": "Ver",
+      "addPart": "Añadir pieza al almacén",
+      "tabs": {
+        "label": "Secciones del equipamiento",
+        "home": "Resumen",
+        "inventory": "Piezas",
+        "maintenance": "Mantenimiento",
+        "history": "Historial"
+      },
+      "allWork": "Registro de mantenimiento completo",
+      "noWork": "Todavía no hay trabajos registrados.",
+      "welcome": {
+        "title": "Te damos la bienvenida: este es tu equipamiento",
+        "addGear": "Añadir tu primer equipamiento"
+      },
+      "devices": "Dispositivos",
+      "emptyAnalysis": "Las comparaciones aparecen en cuanto hayas añadido equipamiento o piezas.",
+      "historyViews": {
+        "label": "Vista del historial",
+        "history": "Cronología",
+        "analysis": "Comparaciones"
+      },
+      "createMenu": "Plantillas y catálogo"
+    },
+    "stock": {
+      "purchases": {
+        "summary": "Compras para almacén · {{total}}",
+        "help": "Todas las compras para el almacén en el periodo elegido, sin asignar a ningún equipamiento, incluso después del montaje.",
+        "loading": "Cargando compras para almacén…",
+        "failed": "No se pudieron cargar las compras para almacén.",
+        "unassigned": "Sin pieza",
+        "undated": "Sin fecha"
+      }
+    },
+    "takeoverNotice": {
+      "title": "El cambio al historial del taller está pendiente",
+      "metric": "Valor afectado: {{metric}}.",
+      "items": "Entradas afectadas",
+      "unnamedGear": "Equipamiento sin nombre",
+      "unnamedPart": "Pieza sin nombre",
+      "atGear": "en {{gear}}",
+      "openGear": "Abrir {{gear}}",
+      "openStock": "Ir al equipamiento",
+      "cause": {
+        "balance_loss": "El total guardado de {{metric}} no se puede derivar de tus actividades. Revisa el valor y la fecha de montaje.",
+        "invalid_identity": "La entrada está registrada dos veces.",
+        "unresolved_assignment": "Hay actividades asignadas a este equipamiento, que ya no existe. Asígnalas a otro equipamiento.",
+        "invalidParent": "La pieza está montada en una entrada a la que no corresponde. Móntala en el equipamiento o en un conjunto adecuado.",
+        "fillRequiresAssembly": "El relleno no está asignado a ninguna rueda. Asígnalo a la rueda en la que está.",
+        "initialFillRequired": "Falta el primer relleno para la recarga. Registra primero el relleno.",
+        "other": "Esta entrada no se puede incorporar así al historial. Revisa sus datos."
+      },
+      "unbalanced": {
+        "balance_loss": "Los totales guardados no se pueden derivar por completo de tus actividades y valores iniciales.",
+        "invalid_identity": "Un equipamiento o una pieza está registrado dos veces o sin un identificador válido.",
+        "unresolved_assignment": "Una actividad está asignada a un equipamiento que ya no existe.",
+        "cost_overflow": "La suma de los costes registrados es demasiado alta para incorporarla.",
+        "source_totals": "Tus datos cambiaron durante la comprobación y no cuadran.",
+        "other": "Tus datos anteriores de equipamiento no cuadran.",
+        "action": "Mientras tanto, todo funciona como siempre. En cuanto cambien tus datos de equipamiento, se comprobará de nuevo automáticamente. Si el aviso sigue apareciendo, contacta con la administración."
+      },
+      "blocked": {
+        "message": "Algunos de tus datos anteriores no se pueden incorporar al historial.",
+        "action": "Mientras tanto, todo funciona como siempre. En cuanto cambies los datos afectados, se comprobará de nuevo automáticamente. Si el aviso sigue apareciendo, contacta con la administración."
+      },
+      "retrying": {
+        "message": "El último intento encontró un problema temporal.",
+        "at": "Un nuevo intento empieza automáticamente el {{time}}. No tienes que hacer nada.",
+        "later": "Un nuevo intento empieza automáticamente. No tienes que hacer nada."
+      },
+      "fixItems": "Mientras tanto, todo funciona como siempre. Tras tu cambio, se comprobará de nuevo automáticamente.",
+      "failed": {
+        "title": "El cambio al historial del taller ha fallado",
+        "permanent": "Al trasladar los datos de tu equipamiento se produjo un error que un nuevo intento no resolvería.",
+        "exhausted": "Varios intentos fallaron por un problema del servidor.",
+        "action": "Tus datos actuales no han cambiado y todo funciona como siempre. La administración está informada. Un nuevo intento empieza automáticamente tras una actualización del servidor o un cambio en tu equipamiento."
+      }
     },
     "names": {
       "purchased": "comprado el {{date}}",
@@ -8800,7 +8991,7 @@
   "gearPages": {
     "actions": {
       "add": "Añadir",
-      "addGear": "Añadir equipo",
+      "addGear": "Añadir equipamiento",
       "cancel": "Cancelar",
       "delete": "Eliminar",
       "edit": "Editar",
@@ -8812,10 +9003,10 @@
     },
     "common": {
       "areYouSure": "¿Seguro?",
-      "backToGear": "← Equipo",
+      "backToGear": "← Equipamiento",
       "backToOverview": "Volver al resumen",
       "error": "Error",
-      "loadingGear": "Cargando equipo...",
+      "loadingGear": "Cargando el equipamiento…",
       "no": "No",
       "notSet": "Sin definir",
       "now": "Ahora",
@@ -8852,8 +9043,8 @@
       "total": "Total"
     },
     "detail": {
-      "allGear": "Equipo",
-      "notFound": "Equipo no encontrado.",
+      "allGear": "Equipamiento",
+      "notFound": "Equipamiento no encontrado.",
       "purchased": "Comprado el {{date}}",
       "tabs": {
         "data": "Datos",
@@ -8863,12 +9054,12 @@
       }
     },
     "gearPage": {
-      "title": "Equipo",
-      "subtitle": "Gestiona equipo, dispositivos y sensores.",
-      "duplicateTitle": "Duplicados de equipo",
-      "emptyCategory": "Todavía no hay equipo en esta categoría.",
+      "title": "Equipamiento",
+      "subtitle": "Gestiona equipamiento, dispositivos y sensores.",
+      "duplicateTitle": "Duplicados de equipamiento",
+      "emptyCategory": "Todavía no hay equipamiento en esta categoría.",
       "imageLoadFailed": "Imagen no cargada",
-      "newGear": "Nuevo equipo",
+      "newGear": "Nuevo equipamiento",
       "recorders": "Dispositivos de grabación",
       "sensors": "Sensores",
       "categories": {
@@ -8877,9 +9068,9 @@
         "winter": "Esquís, snowboards, bastones y raquetas de nieve",
         "water": "SUP, tablas, barcos, remos y velas",
         "diving": "Ordenadores de buceo, botellas, reguladores y trajes",
-        "climb": "Equipo de escalada, arneses, cascos y cuerdas",
+        "climb": "Equipamiento de escalada, arneses, cascos y cuerdas",
         "apparel": "Maillots, pantalones, chaquetas y ropa deportiva",
-        "other": "Otro equipo sin categoría propia",
+        "other": "Otro equipamiento sin categoría propia",
         "recorders": "Garmin, Wahoo, Apple Watch y otros dispositivos de grabación",
         "sensors": "Sensores de frecuencia cardiaca, potenciómetros, sensores de cadencia y más"
       }
@@ -8917,7 +9108,6 @@
       "noMatches": "Sin resultados",
       "notes": "Notas",
       "purchaseDate": "Fecha de compra",
-      "purchasePriceEur": "Precio de compra (EUR)",
       "purchasePrice": "Precio de compra",
       "recommendedOption": "{{label}} (recomendado)",
       "removeDefaultAria": "Quitar deporte predeterminado {{index}}",
@@ -8928,7 +9118,6 @@
       "typeSuggestions": "Sugerencias de tipo",
       "useCustomType": "Usar «{{value}}»",
       "weight": "Peso",
-      "weightG": "Peso (g)",
       "yes": "Sí",
       "placeholders": {
         "name": {
@@ -9045,10 +9234,6 @@
       "saveFailed": "Error al guardar."
     },
     "merge": {
-      "failed": "No se pudo combinar.",
-      "found": "{{count}} posibles duplicados encontrados.",
-      "ignore": "Ignorar",
-      "keepName": "Mantener {{name}}",
       "confirm": "Unir",
       "conflict": {
         "type": "Los dos artículos del equipamiento tienen tipos distintos. Iguala el tipo antes de unirlos.",
@@ -9254,7 +9439,6 @@
       "lsrClicks": "Clics LSR",
       "minimumOne": "Debe quedar al menos un ajuste.",
       "new": "Crear ajuste",
-      "newShort": "+ Nuevo",
       "pressurePsi": "Presión (psi)",
       "rearModel": "Modelo trasero",
       "rearPadType": "Tipo de pastilla trasera",
@@ -9267,7 +9451,6 @@
       "saddleHeightMm": "Altura del sillín (mm)",
       "saddleModel": "Modelo de sillín",
       "setActive": "Marcar como activo",
-      "snapshotComponents": "Instantánea de {{count}} componentes",
       "snapshotNote": "Esta lista solo registra lo que estaba montado al guardar. No cambia nada en la bicicleta.",
       "stemLengthMm": "Longitud de potencia (mm)",
       "tires": "Neumáticos",
@@ -10501,9 +10684,7 @@
       "clarify": "Aclarar el estado"
     },
     "gear": {
-      "title": "Equipamiento",
-      "none": "Sin equipo",
-      "remove": "Quitar"
+      "title": "Equipamiento"
     },
     "filters": {
       "trigger": "Filtros",
@@ -10969,7 +11150,11 @@
     },
     "navigation": {
       "previousYear": "Año anterior",
-      "nextYear": "Año siguiente"
+      "nextYear": "Año siguiente",
+      "previousWeeks_one": "{{count}} semana atrás",
+      "previousWeeks_other": "{{count}} semanas atrás",
+      "nextWeeks_one": "{{count}} semana adelante",
+      "nextWeeks_other": "{{count}} semanas adelante"
     },
     "summary": {
       "distance": "Distancia",
@@ -11010,6 +11195,17 @@
     "heatmap": {
       "title": "Heatmap TSS {{year}}",
       "description": "Carga de entrenamiento diaria (TSS). Solo actividades con TSS calculado, por ejemplo ciclismo con medidor de Power o zonas HR."
+    },
+    "maintenance": {
+      "toggle": "Mantenimiento",
+      "forecast": "Prevista {{when}} si tu uso se mantiene igual",
+      "forecastShort": "hacia {{when}}",
+      "more": "+{{count}} mantenimiento",
+      "legend": {
+        "deadline": "Fecha límite fija",
+        "forecast": "Previsión si tu uso se mantiene igual",
+        "due": "Vencida, se muestra hoy"
+      }
     },
     "hrvWeeklyShort": "media 7 d"
   },

@@ -8,6 +8,7 @@ import type { EffectiveGearSchema } from '@/lib/gearSchema'
 import { gearSchema } from '@/lib/generatedGearSchema'
 import { fakeRow } from '@/test/workshopFakeServer'
 import { ApplyTemplate } from './apply/ApplyTemplate'
+import { EquipmentEditor } from './equipment/EquipmentEditor'
 import { PartEditor } from './PartEditor'
 
 vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'en', units: 'metric' }) }))
@@ -73,6 +74,16 @@ it('removes the cleared numbers of a part', () => {
   const review = vi.fn()
   const part = row('part', 'bike.saddle')
   show(<PartEditor {...time} intent="edit" row={part} equipment={[]} inventory={[part]} onReview={review} />)
+  clearNumbers()
+  send('Review changes')
+  expect(attributes(review)).toEqual({})
+})
+
+it('removes the cleared numbers of equipment', () => {
+  const review = vi.fn()
+  show(
+    <EquipmentEditor intent="edit" row={row('gear', 'bike')} at={at} zone="UTC" onReview={review} onClose={vi.fn()} />,
+  )
   clearNumbers()
   send('Review changes')
   expect(attributes(review)).toEqual({})

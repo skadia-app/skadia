@@ -2,11 +2,13 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import { beforeEach, describe, it, expect, vi } from 'vitest'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 import GearDetailPage from './GearDetailPage'
+import { ApiError } from '@/api/client'
 import type { Gear, GearComponent, ChainRotationGroup, BikeSetup, ComponentTypePreset } from '@/api/types'
+import { noticeCounts } from '@/test/noticeCounts'
 import {
   createServiceInterval,
   createChainRotation,
@@ -19,6 +21,7 @@ import {
   updateChainRotation,
   listBikeSetups,
   updateBikeSetup,
+  updateGear,
   updateGearStatus,
   uploadGearDocument,
   uploadComponentDocument,
@@ -28,6 +31,7 @@ import {
   createBikeSetup,
   activateBikeSetup,
   fetchComponentPresets,
+  getGearCosts,
 } from '@/api/gear'
 
 const mockUserPrefs = vi.hoisted((): { locale: string; units: 'metric' | 'imperial' } => ({
@@ -118,26 +122,132 @@ vi.mock('@/lib/modal', () => ({
 
 vi.mock('@/providers/UserProvider', () => ({
   useUser: () => mockUserPrefs,
-  useCurrentUserId: () => 'owner-a',
+  useCurrentUserId: () => mockWorkshop.user,
+}))
+
+// The workshop endpoint answers per account; accounts that keep their equipment
+// history in the workshop ("activated") get the workshop tabs.
+const mockWorkshop = vi.hoisted(() => ({
+  user: 'owner-a',
+  activated: {} as Record<string, boolean>,
+  notices: {} as Record<string, unknown>,
+  takeover: {} as Record<string, unknown>,
+  // Merged or converted equipment: the workshop names its successor.
+  redirects: {} as Record<string, { kind: 'gear' | 'part'; id: string }>,
+  // Workshop reads that fail before answering again.
+  failures: [] as ApiError[],
+  requests: [] as { user: string; path: string }[],
+}))
+
+vi.mock('@/api/client', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/client')>()),
+  apiClient: vi.fn((path: string) => {
+    const user = mockWorkshop.user
+    mockWorkshop.requests.push({ user, path })
+    if (!path.startsWith('/gear/workshop')) return Promise.reject(new Error(`unexpected request ${path}`))
+    const failure = mockWorkshop.failures.shift()
+    if (failure) return Promise.reject(failure)
+    const query = new URLSearchParams(path.split('?')[1] ?? '')
+    const requested = query.get('gear') ?? ''
+    const successor = mockWorkshop.redirects[requested]
+    if (successor?.kind === 'gear') query.set('gear', successor.id)
+    const view = {
+      ...workshopView(query, !!mockWorkshop.activated[user], mockWorkshop.notices[user]),
+      takeover: mockWorkshop.takeover[user],
+    }
+    if (!successor) return Promise.resolve(view)
+    if (successor.kind === 'gear') return Promise.resolve({ ...view, redirectedFrom: requested })
+    const { gear, ...rest } = view
+    return Promise.resolve({
+      ...rest,
+      redirectedFrom: requested,
+      view: 'part',
+      part: { ...gear, target: { kind: 'part', id: successor.id }, typeKey: 'chain' },
+    })
+  }),
 }))
 
 vi.mock('@/components/GearDocumentSection', () => ({ default: () => null }))
-vi.mock('@/components/GearForm', () => ({ default: () => null }))
+vi.mock('@/components/gear/workshop/detail/EquipmentOverview', () => ({
+  EquipmentOverview: () => <p>workshop overview body</p>,
+}))
+vi.mock('@/components/gear/workshop/detail/EquipmentComponents', () => ({
+  EquipmentComponents: () => <p>workshop parts body</p>,
+}))
+vi.mock('@/components/gear/workshop/detail/EquipmentCare', () => ({
+  EquipmentCare: () => <p>workshop care body</p>,
+}))
+vi.mock('@/components/gear/workshop/detail/EquipmentCosts', () => ({
+  EquipmentCosts: () => <p>workshop costs body</p>,
+}))
+vi.mock('@/components/gear/workshop/history/HistoryPanel', () => ({
+  HistoryPanel: () => <p>workshop history body</p>,
+}))
 
-function renderPage(initialPath = '/gear/g1') {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+function workshopView(query: URLSearchParams, activated: boolean, notices?: unknown) {
+  const where = { state: 'active', free: false, active: true, reminders: true }
+  const gearId = query.get('gear') ?? 'g1'
   return {
-    client,
-    ...render(
-      <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={[initialPath]}>
-          <Routes>
-            <Route path="/gear/:id" element={<GearDetailPage />} />
-          </Routes>
-        </MemoryRouter>
-      </QueryClientProvider>,
-    ),
+    revision: 'r1',
+    zone: 'UTC',
+    activated,
+    now: '2026-03-02T10:00:00Z',
+    asOf: '2026-03-02T10:00:00Z',
+    range: {},
+    view: query.get('view') ?? 'equipment',
+    section: query.get('section') ?? 'items',
+    mount: 'current',
+    gear: {
+      target: { kind: 'gear', id: gearId },
+      name: 'Testrad',
+      typeKey: 'bike',
+      review: 'none',
+      today: where,
+      at: where,
+      totals: { distance_m: { value: 1000 } },
+      lifetime: {},
+      notices,
+    },
+    items: [],
+    positions: [],
+    intervals: [],
+    operations: [],
+    evidence: [],
+    proposals: null,
+    conflicts: [],
+    legacyConflicts: [],
+    rotations: [],
+    counts: {},
   }
+}
+
+function LocationProbe() {
+  const location = useLocation()
+  return (
+    <>
+      <output data-testid="location">{location.search}</output>
+      <output data-testid="pathname">{location.pathname}</output>
+    </>
+  )
+}
+
+function renderPage(
+  initialPath = '/gear/g1',
+  client = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } }),
+) {
+  const tree = () => (
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[initialPath]}>
+        <Routes>
+          <Route path="/gear/:id" element={<GearDetailPage />} />
+          <Route path="/gear" element={<p>workshop overview page</p>} />
+        </Routes>
+        <LocationProbe />
+      </MemoryRouter>
+    </QueryClientProvider>
+  )
+  const result = render(tree())
+  return { client, ...result, rerenderPage: () => result.rerender(tree()) }
 }
 
 function componentPresetFixture(overrides: Partial<ComponentTypePreset> = {}): ComponentTypePreset {
@@ -153,6 +263,13 @@ function componentPresetFixture(overrides: Partial<ComponentTypePreset> = {}): C
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mockWorkshop.user = 'owner-a'
+  mockWorkshop.activated = {}
+  mockWorkshop.notices = {}
+  mockWorkshop.takeover = {}
+  mockWorkshop.redirects = {}
+  mockWorkshop.failures = []
+  mockWorkshop.requests = []
   mockUserPrefs.locale = 'de'
   mockUserPrefs.units = 'metric'
   vi.mocked(fetchGearDetail).mockResolvedValue(MOCK_GEAR)
@@ -177,6 +294,24 @@ describe('GearDetailPage tabs', () => {
     vi.mocked(fetchComponentPresets).mockResolvedValue([])
   })
 
+  it('drops a total once it covers several currencies or cannot be refreshed', async () => {
+    const total = { gear_id: 'g1', user_id: 'owner', name: 'Testrad', total_cost: 100, currency: 'EUR' }
+    vi.mocked(getGearCosts).mockResolvedValueOnce(total)
+    const { client } = renderPage()
+    expect(await screen.findByText(/^100,00\s€$/)).toBeInTheDocument()
+    vi.mocked(getGearCosts).mockResolvedValueOnce('mixedCurrencies')
+    await client.invalidateQueries({ queryKey: ['gear-costs'] })
+    expect(await screen.findByText(/mehreren Währungen/)).toBeInTheDocument()
+    expect(screen.queryByText(/^100,00\s€$/)).toBeNull()
+
+    vi.mocked(getGearCosts).mockResolvedValueOnce(total)
+    await client.invalidateQueries({ queryKey: ['gear-costs'] })
+    expect(await screen.findByText(/^100,00\s€$/)).toBeInTheDocument()
+    vi.mocked(getGearCosts).mockRejectedValueOnce(new Error('offline'))
+    await client.invalidateQueries({ queryKey: ['gear-costs'] })
+    await waitFor(() => expect(screen.queryByText(/^100,00\s€$/)).toBeNull())
+  })
+
   it('updates the cached gear and status badge after changing status', async () => {
     const user = userEvent.setup()
     const stored = { ...MOCK_GEAR, status: 'stored' as const }
@@ -194,10 +329,13 @@ describe('GearDetailPage tabs', () => {
   it('uploads photos and refreshes the correct gallery for gear and components', async () => {
     const user = userEvent.setup()
     const file = new File(['photo'], 'photo.jpg', { type: 'image/jpeg' })
-    renderPage()
+    const { client } = renderPage()
+    const invalidate = vi.spyOn(client, 'invalidateQueries')
 
     await user.upload(await screen.findByLabelText('+ Foto hinzufügen'), file)
     await waitFor(() => expect(fetchGearDocuments).toHaveBeenCalledTimes(2))
+    // The page header and the lists show the photo the workshop rows name.
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: expect.arrayContaining(['workshop']) })
     expect(uploadGearDocument).toHaveBeenCalledWith('g1', file)
     expect(uploadComponentDocument).not.toHaveBeenCalled()
 
@@ -640,6 +778,25 @@ describe('ChainRotation edit form', () => {
     })
   })
 
+  it('shows a rotation without an interval as such and never saves one that nobody entered', async () => {
+    const user = userEvent.setup()
+    vi.mocked(getChainRotation).mockResolvedValue({
+      ...MOCK_ROTATION,
+      swap_interval_metric_key: undefined,
+      swap_interval_value: undefined,
+    })
+    vi.mocked(updateChainRotation).mockResolvedValue(undefined as any)
+
+    renderPage('/gear/g1?tab=wear')
+
+    expect(await screen.findByText('Kein Wechselintervall festgelegt')).toBeInTheDocument()
+    expect(screen.queryByText(/500/)).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Rotationsintervall bearbeiten' }))
+    expect(screen.getByRole('spinbutton')).toHaveValue(null)
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(updateChainRotation).toHaveBeenCalledWith('rot1', { name: 'Kettenrotation' })
+  })
+
   it('TestChainRotationCreateUsesVisibleDisplayUnits', async () => {
     const user = userEvent.setup()
     mockUserPrefs.locale = 'en'
@@ -1059,5 +1216,287 @@ describe('BikeSetupsSection — Setup tab', () => {
     // No component-mutation prompt / dialog should have appeared.
     expect(screen.queryByText(/Teile.*geändert/i)).not.toBeInTheDocument()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+})
+
+const overdueInspection = {
+  counts: noticeCounts({ open: 4, tasks: 3, measurements: 1, parts: 1, all: 6, due: 3, dueSoon: 1, unclear: 2 }),
+  matches: 4,
+  rows: null,
+  first: {
+    id: 'notice-inspect',
+    kind: 'task',
+    name: 'Vorderreifen prüfen',
+    target: { kind: 'part', id: 'tyre' },
+    targetName: 'Vorderreifen #42',
+    state: 'overdue',
+  },
+}
+
+describe('GearDetailPage before and after the workshop takeover', () => {
+  beforeEach(() => {
+    // The original parts list scrolls a linked part into view; jsdom has no layout.
+    Element.prototype.scrollIntoView = vi.fn()
+  })
+
+  it('keeps the original header, tabs and editors for accounts not yet in the workshop', async () => {
+    renderPage('/gear/g1')
+    const tabs = await screen.findAllByRole('tab')
+    expect(tabs.map(tab => tab.textContent)).toEqual(['Stammdaten', 'Sportarten', 'Teile', 'Setups', 'Verschleiß'])
+    expect(screen.getByRole('button', { name: 'Status ändern' })).toBeInTheDocument()
+    expect(screen.queryByText('workshop parts body')).not.toBeInTheDocument()
+    expect(screen.queryByText('Heute')).not.toBeInTheDocument()
+  })
+
+  it('explains on the original page that the switch to the workshop history waits for a retry', async () => {
+    mockWorkshop.takeover['owner-a'] = { state: 'retrying', nextAttemptAt: '2030-01-02T10:00:00Z' }
+    renderPage('/gear/g1')
+    const notice = await screen.findByText('Die Umstellung auf die Werkstatthistorie wartet')
+    expect(notice.closest('[role="status"]')).toHaveTextContent('Du musst nichts tun.')
+    expect(screen.getByRole('button', { name: 'Status ändern' })).toBeInTheDocument()
+  })
+
+  it('shows the workshop header and tabs for accounts kept in the workshop', async () => {
+    const user = userEvent.setup()
+    mockWorkshop.activated['owner-a'] = true
+    renderPage('/gear/g1')
+    expect(await screen.findByText('workshop parts body')).toBeInTheDocument()
+    const tabs = screen.getAllByRole('tab')
+    expect(tabs.map(tab => tab.textContent)).toEqual([
+      'Teile',
+      'Wartung & Verschleiß',
+      'Historie',
+      'Kosten',
+      'Setups',
+      'Stammdaten',
+    ])
+    // Phones wrap the tabs into rows of 40 px targets instead of a strip that scrolls out of sight.
+    const tabList = screen.getByRole('tablist', { name: 'Bereiche der Ausrüstung' })
+    expect(tabList).toHaveClass('flex-wrap', 'w-full', 'sm:flex-nowrap')
+    expect(tabList).not.toHaveClass('w-max')
+    for (const tab of tabs) expect(tab).toHaveClass('max-sm:min-h-10', 'max-sm:flex-auto')
+    expect(screen.getByRole('tab', { name: 'Teile' })).toHaveAttribute('data-state', 'active')
+    expect(screen.queryByRole('button', { name: 'Status ändern' })).not.toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Status ändern' })).toBeInTheDocument()
+    for (const [name, body, search] of [
+      ['Wartung & Verschleiß', 'workshop care body', '?tab=wear'],
+      ['Historie', 'workshop history body', '?tab=history'],
+      ['Kosten', 'workshop costs body', '?tab=costs'],
+    ] as const) {
+      await user.click(screen.getByRole('tab', { name }))
+      expect(await screen.findByText(body)).toBeInTheDocument()
+      expect(screen.getByTestId('location')).toHaveTextContent(search)
+    }
+    await user.click(screen.getByRole('tab', { name: 'Setups' }))
+    expect(await screen.findByRole('heading', { name: 'Setups' })).toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: 'Stammdaten' }))
+    expect(await screen.findByText('workshop overview body')).toBeInTheDocument()
+    expect(screen.getByTestId('location')).toHaveTextContent('?tab=data')
+  })
+
+  it('marks the maintenance tab while the header alone counts what is due', async () => {
+    mockWorkshop.activated['owner-a'] = true
+    mockWorkshop.notices['owner-a'] = overdueInspection
+    renderPage('/gear/g1')
+    const tab = await screen.findByRole('tab', { name: 'Wartung & Verschleiß, 3 jetzt fällig' })
+    expect(tab).toHaveTextContent(/^Wartung & Verschleiß$/)
+    expect(screen.getAllByText(/3 jetzt fällig/)).toHaveLength(1)
+    expect(screen.getByRole('tab', { name: 'Historie' })).toBeInTheDocument()
+  })
+
+  it('shows the scope in the breadcrumb and adds equipment from the picker', async () => {
+    const user = userEvent.setup()
+    mockWorkshop.activated['owner-a'] = true
+    renderPage('/gear/g1?period=thisYear')
+    const crumb = await screen.findByRole('link', { name: 'Räder' })
+    expect(crumb).toHaveAttribute('href', '/gear?period=thisYear&type=bike')
+    const picker = screen.getByRole('combobox', { name: 'Ausrüstung wechseln' })
+    await user.selectOptions(picker, '＋ Ausrüstung hinzufügen')
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    expect(picker).toHaveValue('g1')
+  })
+
+  it('falls back from setups to components for equipment other than bikes', async () => {
+    mockWorkshop.activated['owner-a'] = true
+    vi.mocked(fetchGearDetail).mockResolvedValue({
+      ...MOCK_GEAR,
+      type: 'shoes.running',
+      scope: 'shoes',
+      components: [],
+    })
+    renderPage('/gear/g1?tab=setups')
+    expect(await screen.findByText('workshop parts body')).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'Setups' })).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['', ''],
+    ['?tab=stammdaten', '?tab=data'],
+    ['?tab=overview', '?tab=data'],
+    ['?tab=overview&section=sports', '?tab=data&section=sports'],
+    ['?section=geometry', '?section=geometry&tab=data'],
+    ['?tab=geometry', '?tab=data&section=geometry'],
+    ['?tab=sports&period=thisYear', '?tab=data&period=thisYear&section=sports'],
+    ['?tab=data', '?tab=data'],
+    ['?tab=components&component=c1', '?tab=components&component=c1'],
+    ['?part=c1', '?component=c1&tab=components'],
+    ['?tab=components&part=c1', '?tab=components&component=c1'],
+    ['?tab=setups', '?tab=setups'],
+    ['?tab=wear', '?tab=wear'],
+  ])('rewrites the older workshop link %s to %s', async (from, to) => {
+    mockWorkshop.activated['owner-a'] = true
+    renderPage(`/gear/g1${from}`)
+    await screen.findAllByRole('tab')
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe(to))
+  })
+
+  it.each([
+    ['?tab=overview', '', 'Stammdaten'],
+    ['?tab=overview&section=sports', '?tab=sports', 'Sportarten'],
+    ['?section=geometry', '?tab=geometry', 'Stammdaten'],
+    ['?tab=data', '', 'Stammdaten'],
+    ['?tab=history', '', 'Stammdaten'],
+    ['?tab=costs&period=thisYear', '?period=thisYear', 'Stammdaten'],
+    ['?part=c1', '?component=c1&tab=components', 'Teile'],
+    ['?tab=sports', '?tab=sports', 'Sportarten'],
+    ['?tab=wear', '?tab=wear', 'Verschleiß'],
+  ])('opens %s on the original tabs before the takeover as %s', async (from, to, active) => {
+    renderPage(`/gear/g1${from}`)
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe(to))
+    expect(await screen.findByRole('tab', { name: active })).toHaveAttribute('data-state', 'active')
+  })
+
+  it("shows today's most urgent notice in every tab and keeps the range when opening it", async () => {
+    const user = userEvent.setup()
+    mockWorkshop.activated['owner-a'] = true
+    mockWorkshop.notices['owner-a'] = overdueInspection
+    renderPage('/gear/g1?tab=costs&period=lastYear')
+    expect(await screen.findByText('workshop costs body')).toBeInTheDocument()
+    const today = await screen.findByRole('button', { name: /Vorderreifen #42 · Vorderreifen prüfen/ })
+    expect(screen.getByRole('button', { name: '3 jetzt fällig · 1 bald fällig · 2 zu klären' })).toBeInTheDocument()
+    await user.click(today)
+    // Case 23: the header opens the overdue inspection and keeps the earlier range for the way back.
+    await waitFor(() =>
+      expect(screen.getByTestId('location').textContent).toBe(
+        '?period=lastYear&tab=wear&care=tasks&focus=notice-inspect&careFilter=all',
+      ),
+    )
+    expect(await screen.findByText('workshop care body')).toBeInTheDocument()
+  })
+
+  it('does not show workshop data of the previous account after switching accounts', async () => {
+    mockWorkshop.activated['owner-a'] = true
+    mockWorkshop.notices['owner-a'] = overdueInspection
+    const { rerenderPage } = renderPage('/gear/g1')
+    expect(await screen.findByRole('button', { name: /Vorderreifen prüfen/ })).toBeInTheDocument()
+
+    mockWorkshop.user = 'owner-b'
+    rerenderPage()
+    expect(await screen.findByRole('tab', { name: 'Stammdaten' })).toBeInTheDocument()
+    expect(screen.queryByText(/Vorderreifen prüfen/)).not.toBeInTheDocument()
+    expect(screen.queryByText('workshop parts body')).not.toBeInTheDocument()
+    expect(mockWorkshop.requests.some(request => request.user === 'owner-b')).toBe(true)
+  })
+})
+
+describe('GearDetailPage for merged or converted equipment', () => {
+  it('opens the kept equipment for an address of merged equipment', async () => {
+    mockWorkshop.activated['owner-a'] = true
+    mockWorkshop.redirects['g-old'] = { kind: 'gear', id: 'g1' }
+    vi.mocked(fetchGearDetail).mockImplementation(id =>
+      id === 'g1' ? Promise.resolve(MOCK_GEAR) : Promise.reject(new ApiError(404, 'not found')),
+    )
+    renderPage('/gear/g-old?tab=history&period=thisYear')
+    expect(await screen.findByText('workshop history body')).toBeInTheDocument()
+    expect(screen.getByTestId('pathname')).toHaveTextContent('/gear/g1')
+    expect(screen.getByTestId('location')).toHaveTextContent('?tab=history&period=thisYear')
+    expect(screen.queryByText(/Ausrüstung nicht gefunden/)).not.toBeInTheDocument()
+  })
+
+  it('opens the part for an address of equipment converted into a part', async () => {
+    mockWorkshop.activated['owner-a'] = true
+    mockWorkshop.redirects['g-old'] = { kind: 'part', id: 'p-chain' }
+    vi.mocked(fetchGearDetail).mockRejectedValue(new ApiError(404, 'not found'))
+    renderPage('/gear/g-old?period=thisYear&tab=costs')
+    expect(await screen.findByText('workshop overview page')).toBeInTheDocument()
+    expect(screen.getByTestId('pathname')).toHaveTextContent(/^\/gear$/)
+    expect(screen.getByTestId('location')).toHaveTextContent('?period=thisYear&tab=components&component=p-chain')
+  })
+
+  it('still reports equipment that does not exist', async () => {
+    mockWorkshop.activated['owner-a'] = true
+    vi.mocked(fetchGearDetail).mockRejectedValue(new ApiError(404, 'not found'))
+    renderPage('/gear/missing')
+    expect(await screen.findByText(/Ausrüstung nicht gefunden/)).toBeInTheDocument()
+  })
+})
+
+describe('GearDetailPage when the workshop cannot be read', () => {
+  it('keeps the address and loads the workshop again on request', async () => {
+    const user = userEvent.setup()
+    mockWorkshop.activated['owner-a'] = true
+    // The first read and both retries fail.
+    mockWorkshop.failures = [0, 1, 2].map(() => new ApiError(503, 'unavailable'))
+    renderPage('/gear/g1?tab=history')
+    const notice = await screen.findByRole('alert')
+    expect(notice).toHaveTextContent('Die Werkstatt lässt sich gerade nicht laden.')
+    expect(screen.getByTestId('location')).toHaveTextContent('?tab=history')
+    await user.click(within(notice).getByRole('button', { name: 'Erneut versuchen' }))
+    expect(await screen.findByText('workshop history body')).toBeInTheDocument()
+    expect(screen.getByTestId('location')).toHaveTextContent('?tab=history')
+  })
+
+  it('keeps the original page without a notice for equipment the workshop does not list', async () => {
+    mockWorkshop.failures = [new ApiError(404, 'not found')]
+    renderPage('/gear/g1')
+    expect(await screen.findByRole('button', { name: 'Status ändern' })).toBeInTheDocument()
+    expect(screen.queryByText(/Die Werkstatt lässt sich gerade nicht laden/)).not.toBeInTheDocument()
+  })
+})
+
+describe('GearDetailPage writes that now belong in the workshop', () => {
+  it('takes the entries of the open form along when the server refuses to save them', async () => {
+    const user = userEvent.setup()
+    const problem = { status: 409, code: 'workshop_preview_required', target: { kind: 'part', id: 'c1' } }
+    vi.mocked(updateGear).mockRejectedValueOnce(new ApiError(409, JSON.stringify(problem), problem))
+    renderPage('/gear/g1')
+    await user.click(await screen.findByRole('button', { name: 'Bearbeiten' }))
+    const name = screen.getByLabelText(/^Name/)
+    await user.clear(name)
+    await user.type(name, 'Umbenanntes Rad')
+    mockWorkshop.activated['owner-a'] = true
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await user.click(await screen.findByRole('button', { name: 'In der Werkstatt öffnen' }))
+    const editor = await screen.findByRole('dialog')
+    expect(within(editor).getByLabelText(/^Name/)).toHaveValue('Umbenanntes Rad')
+    expect(screen.getByTestId('pathname')).toHaveTextContent('/gear/g1')
+  })
+
+  it('offers to open the workshop when the server requires a preview', async () => {
+    const user = userEvent.setup()
+    const problem = { status: 409, code: 'workshop_preview_required', title: 'Workshop preview required' }
+    vi.mocked(updateGearStatus).mockRejectedValueOnce(new ApiError(409, JSON.stringify(problem), problem))
+    renderPage('/gear/g1')
+
+    await user.click(await screen.findByRole('button', { name: 'Status ändern' }))
+    // The account was taken over meanwhile, e.g. in another tab.
+    mockWorkshop.activated['owner-a'] = true
+    await user.click(screen.getByRole('button', { name: 'Einlagern' }))
+
+    const notice = await screen.findByRole('alert')
+    expect(notice).toHaveTextContent('Die Änderung wurde nicht gespeichert')
+    await user.click(within(notice).getByRole('button', { name: 'In der Werkstatt öffnen' }))
+    expect(await screen.findByText('workshop parts body')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('keeps other failed writes out of the workshop notice', async () => {
+    const user = userEvent.setup()
+    vi.mocked(updateGearStatus).mockRejectedValueOnce(new ApiError(409, '{}', { code: 'gear.name_ambiguous' }))
+    renderPage('/gear/g1')
+    await user.click(await screen.findByRole('button', { name: 'Status ändern' }))
+    await user.click(screen.getByRole('button', { name: 'Einlagern' }))
+    await waitFor(() => expect(updateGearStatus).toHaveBeenCalled())
+    expect(screen.queryByText(/In der Werkstatt öffnen/)).not.toBeInTheDocument()
   })
 })

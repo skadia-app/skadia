@@ -3996,7 +3996,6 @@
     "errors": {
       "conflict": "Für {{name}} gibt es unterschiedliche Angaben zu {{field}}{{values}}. Die Zuordnungen bleiben unverändert.",
       "updateFailed": "Ausrüstungszuordnung konnte nicht geändert werden.",
-      "endpointUnavailable": "Der API-Endpunkt ist im laufenden Backend noch nicht verfügbar.",
       "retry": "Bitte erneut versuchen.",
       "notFound": "Diese Ausrüstung oder Zuordnung gibt es nicht mehr. Lade die Seite neu."
     },
@@ -6924,12 +6923,20 @@
         "dismissFailed": "Der Hinweis ließ sich nicht schließen. Versuche es noch einmal."
       },
       "unproven": {
+        "title": "Einbau noch unklar",
+        "explain": "Diese Teile sind dieser Ausrüstung zugeordnet, ihr Einbau ist aber nicht belegt. Sie zählen weder als montiert noch als Lagerbestand.",
         "place": "Einbau unklar",
         "unknownType": "Unbekannte Teileart: „{{text}}“",
         "chooseType": "Teileart wählen",
         "typeTitle": "Teileart für {{name}} wählen",
         "original": "Text aus dem Import: „{{text}}“",
         "afterType": "Danach steht das Teil bei {{gear}} als unklar, bis du die Montage prüfst.",
+        "checkMount": "Montage prüfen",
+        "notMounted": "Nicht montiert",
+        "discard": "Verwerfen",
+        "discardTitle": "{{name}} verwerfen?",
+        "discardExplain": "Der Importvorschlag wird gelöscht. Ein erneuter Import kann ihn wieder anlegen.",
+        "discardFailed": "Der Vorschlag konnte nicht gelöscht werden. Versuche es erneut.",
         "list": "Teile ohne erkannte Teileart"
       },
       "holder": "Ausrüstung oder Baugruppe",
@@ -6937,6 +6944,7 @@
       "mounting": {
         "add": "Montage nachtragen",
         "addTitle": "Montage nachtragen: {{name}}",
+        "correct": "Diese Montage korrigieren",
         "correctTitle": "Montage korrigieren: {{name}}",
         "explain": "Gib an, wo das Teil war und ab wann.",
         "presumed": "Vermutlich an {{gear}}: So steht es in den bisherigen Daten. Der Zeitraum ist nicht belegt.",
@@ -6955,6 +6963,7 @@
         "changeType": "Teileart ändern"
       },
       "start": {
+        "action": "Beginn für mehrere Teile festlegen",
         "title": "Beginn festlegen: {{name}}",
         "explain": "Lege fest, ab wann die Ausrüstung mit den gewählten Teilen in Gebrauch war. Spätere Einträge bleiben erhalten.",
         "earliest": "Früheste erfasste Nutzung: {{date}}",
@@ -6994,6 +7003,9 @@
           "unconfirmed": "Eindeutig, aber noch nicht bestätigt"
         }
       },
+      "openCount_one": "{{count}} offener Fall",
+      "openCount_other": "{{count}} offene Fälle",
+      "duplicates": "Doppelt angelegte Ausrüstung und Teile",
       "rotation": {
         "concerns": "Betrifft {{name}}",
         "addMounting": "Montage für {{name}} nachtragen",
@@ -8457,7 +8469,10 @@
       "deleteDocumentFailed": "Der Beleg konnte nicht gelöscht werden."
     },
     "header": {
+      "navigation": "Werkstattnavigation",
+      "selectEquipment": "Ausrüstung wechseln",
       "today": "Heute",
+      "noNotices": "Keine Wartung offen",
       "activities": {
         "bike": "Fahrten",
         "shoes": "Läufe",
@@ -8475,7 +8490,11 @@
         "winter_other": "{{count}} Touren",
         "other_one": "{{count}} Aktivität",
         "other_other": "{{count}} Aktivitäten"
-      }
+      },
+      "expandNotice": "Ganzen Hinweis zeigen",
+      "collapseNotice": "Hinweis einklappen",
+      "nothingDue": "Nichts fällig",
+      "next": "Nichts fällig · Als Nächstes: {{task}}"
     },
     "range": {
       "usage": "Nutzungszeitraum",
@@ -8514,7 +8533,26 @@
       "noActivitiesYet": "Noch keine Aktivitäten zugeordnet."
     },
     "equipment": {
+      "titles": {
+        "create": "Ausrüstung anlegen",
+        "edit": "Ausrüstung bearbeiten",
+        "status": "Status ändern",
+        "opening": "Anfangsstände bearbeiten",
+        "sports": "Sportzuordnungen bearbeiten",
+        "geometry": "Geometrie bearbeiten",
+        "zone": "Werkstatt-Zeitzone ändern"
+      },
+      "classify": "Zur Klärung",
+      "rawType": "Bisheriger Typ: {{type}}. Wähle einen verfügbaren Typ, um die Änderungen zu speichern.",
+      "noGeometry": "Für diesen Typ sind keine Geometriefelder hinterlegt.",
+      "componentsHelp": "Teile mit passendem Einbauplatz werden eingebaut. Weitere Teile werden im Bestand erfasst.",
       "status": {
+        "label": "Status ab dem gewählten Zeitpunkt",
+        "mounted_one": "{{count}} Teil ist noch montiert",
+        "mounted_other": "{{count}} Teile sind noch montiert",
+        "keep": "Montiert lassen",
+        "store": "Alle einlagern",
+        "storeHelp": "Baugruppen wie Laufräder bleiben zusammen.",
         "stays_one": "{{count}} Teil bleibt montiert.",
         "stays_other": "{{count}} Teile bleiben montiert."
       },
@@ -8523,13 +8561,54 @@
         "help": "Erfasse die gesamte Nutzung bis zum gewählten Zeitpunkt. Leere Felder lassen den Anfangsstand unverändert.",
         "estimated": "Geschätzt: {{metric}}",
         "existing": "Bisher {{value}} · Stand {{date}}",
-        "recorded": "Erfasste Anfangsstände änderst du in der Historie."
+        "recorded": "Erfasste Anfangsstände änderst du in der Historie.",
+        "none": "Noch keine Anfangsstände erfasst."
       },
       "zone": {
+        "label": "Zeitzone der Werkstatt",
+        "help": "Die Werkstatt verwendet diese Zeitzone für Kalendertage und Zeiträume.",
         "effect": "Gespeicherte Zeitpunkte bleiben gleich, ihr Kalendertag kann sich dadurch verschieben. Bestehende Wartungspläne behalten ihre bisherige Zeitzone."
       },
       "errors": {
-        "openingValues": "Anfangsstände müssen mindestens null betragen. Gib die Anzahl der Aktivitäten als ganze Zahl an."
+        "invalidTime": "Wähle einen gültigen Zeitpunkt in der Vergangenheit oder jetzt.",
+        "missingEquipment": "Diese Ausrüstung ist nicht verfügbar.",
+        "classification": "Bestätige zuerst, ob dieser Eintrag eine Ausrüstung oder ein Teil ist, oder prüfe den zugehörigen Vorschlag.",
+        "unknownType": "Wähle einen verfügbaren Ausrüstungstyp für {{detail}}.",
+        "templateUnavailable": "Die Vorlage dieser Ausrüstung ist nicht mehr verfügbar. Ihre Angaben lassen sich deshalb nicht ändern.",
+        "invalidMetadata": "Prüfe Name, Kaufdatum und Gewicht.",
+        "unknownPartType": "Der Teiletyp {{detail}} ist im aktuellen Katalog nicht verfügbar.",
+        "componentCost": "Erfasse den Kauf für {{detail}} nach dem Anlegen im Bestand.",
+        "openingValues": "Anfangsstände müssen mindestens null betragen. Gib die Anzahl der Aktivitäten als ganze Zahl an.",
+        "noValues": "Gib mindestens einen Anfangsstand ein.",
+        "sameZone": "Das ist schon die Zeitzone der Werkstatt. Wähle eine andere.",
+        "invalidCodes": "Prüfe das Modelljahr, die EAN/GTIN und die Teilenummer.",
+        "invalidLinks": "Prüfe die Links: nur vollständige http- oder https-Adressen, höchstens 10.",
+        "firstTask": "Gib beim Ziel oder bei der Prüfung einen Wert über null an, Tage als ganze Zahl."
+      },
+      "start": {
+        "assembly": "Aufbau",
+        "later": "Ohne Teile anlegen",
+        "template": "Vorlage „{{name}}“ anwenden",
+        "templateHelp": "Nach dem Speichern wählst du die Teile der Vorlage aus.",
+        "capture": "Vorlage aus vorhandenem Rad erstellen",
+        "captureHelp": "Nach dem Speichern erstellst du die Vorlage. Wende sie danach auf die neue Ausrüstung an.",
+        "parts": "Teile jetzt eintragen",
+        "shoes": {
+          "usage": "Bisherige Strecke",
+          "limit": "Zielstrecke",
+          "help": "Der Wartungsplan weist vor dem Ziel darauf hin. Die bisherige Strecke zählt mit.",
+          "task": "Zielstrecke"
+        },
+        "rope": {
+          "usage": "Bisherige Einsätze",
+          "limit": "Prüfen alle",
+          "help": "Die Frist beginnt mit dem Anlegen und nach jeder erfassten Prüfung neu.",
+          "task": "Prüfung"
+        }
+      },
+      "use": {
+        "title": "Nutzung insgesamt",
+        "showParts": "Teile anzeigen"
       }
     },
     "history": {
@@ -8695,30 +8774,142 @@
       }
     },
     "detail": {
+      "retroactive": {
+        "choose": "Was möchtest du zu diesem Zeitpunkt nachtragen?"
+      },
+      "overview": {
+        "allNotices_one": "{{count}} Aufgabe ansehen",
+        "allNotices_other": "Alle {{count}} Aufgaben ansehen",
+        "recentChanges": "Letzte Änderungen",
+        "facts": "Kauf und Status",
+        "status": "Status"
+      },
       "tabs": {
-        "data": "Stammdaten"
+        "label": "Bereiche der Ausrüstung",
+        "data": "Stammdaten",
+        "wear": "Wartung & Verschleiß"
       },
       "required": {
         "message": "Diese Ausrüstung wird inzwischen in der Werkstatt geführt. Die Änderung wurde nicht gespeichert – erfasse sie dort mit Vorschau.",
+        "open": "In der Werkstatt öffnen",
         "reasons": {
           "history": "Diese Änderung betrifft die erfasste Historie der Ausrüstung und wurde nicht gespeichert. Erfasse sie in der Werkstatt mit Vorschau.",
           "mount": "Für diese Änderung muss in der Werkstatt eine Position oder Baugruppe gewählt werden. Sie wurde nicht gespeichert.",
           "cost": "Ein Kaufpreis braucht eine Währung und die Angabe, wozu er zählt. Die Änderung wurde nicht gespeichert – erfasse den Kauf in der Werkstatt als Buchung.",
           "review": "Diese Änderung widerspricht der erfassten Historie und wurde nicht gespeichert. Prüfe die betroffenen Einträge in der Werkstatt.",
           "rotation": "Diese Ausrüstung hat mehrere Kettenrotationen. Wähle in der Werkstatt, welche du meinst."
-        }
+        },
+        "reload": "Neu laden"
       },
+      "unavailable": "Die Werkstatt lässt sich gerade nicht laden. Du siehst die bisher gespeicherten Angaben; sie können veraltet sein.",
       "held": {
         "title": "Deine Ausrüstung wird jetzt in der Werkstatt geführt",
         "carry": "Deine Eingaben sind noch da. Du kannst sie übernehmen und dort weitermachen.",
         "stay": "Damit deine Eingaben hier nicht verloren gehen, wechselt die Seite erst, wenn du fertig bist oder die Werkstatt öffnest.",
         "carryAction": "Eingaben übernehmen",
         "open": "Werkstatt öffnen",
-        "later": "Später"
+        "later": "Später",
+        "parts": "Im bisherigen Formular hast du auch Teile geändert: {{names}}. Trage das im Bereich Teile ein."
       }
     },
     "home": {
-      "inStock": "Im Lager"
+      "filterCategory": "Bereich filtern",
+      "allCategories": "Alle Bereiche",
+      "filterStatus": "Status filtern",
+      "search": "Ausrüstung suchen",
+      "layoutTitle": "Darstellung der Ausrüstung",
+      "layout": {
+        "cards": "Karten",
+        "list": "Liste"
+      },
+      "noMatches": "Keine passende Ausrüstung.",
+      "empty": "Noch keine Ausrüstung erfasst.",
+      "openMaintenance": "Offene Wartungen",
+      "toPlan": "Zum Wartungsplan",
+      "toStock": "Zum Teilelager",
+      "inStock": "Im Lager",
+      "stock": "Im Lager verfügbar",
+      "stockEmpty": "Keine freien Teile im Lager.",
+      "stockEmptyCategory": "Keine freien Teile dieser Kategorie im Lager.",
+      "recent": "Zuletzt erledigt",
+      "moreCategories": "Weitere Bereiche und Geräte",
+      "openNotice": "Ansehen",
+      "addPart": "Teil einlagern",
+      "tabs": {
+        "label": "Bereiche der Ausrüstung",
+        "home": "Übersicht",
+        "inventory": "Teile",
+        "maintenance": "Wartung",
+        "history": "Historie"
+      },
+      "allWork": "Ganzes Protokoll",
+      "noWork": "Noch keine Arbeiten erfasst.",
+      "welcome": {
+        "title": "Willkommen bei deiner Ausrüstung",
+        "addGear": "Erste Ausrüstung anlegen"
+      },
+      "devices": "Geräte",
+      "emptyAnalysis": "Vergleiche erscheinen, sobald du Ausrüstung oder Teile erfasst hast.",
+      "historyViews": {
+        "label": "Ansicht der Historie",
+        "history": "Zeitleiste",
+        "analysis": "Vergleiche"
+      },
+      "createMenu": "Vorlagen und Katalog"
+    },
+    "stock": {
+      "purchases": {
+        "summary": "Lagerkäufe · {{total}}",
+        "help": "Alle Käufe für das Lager im gewählten Zeitraum, ohne Zuordnung zu einer Ausrüstung – auch nach der Montage.",
+        "loading": "Lagerkäufe werden geladen…",
+        "failed": "Die Lagerkäufe konnten nicht geladen werden.",
+        "unassigned": "Ohne Teil",
+        "undated": "Ohne Datum"
+      }
+    },
+    "takeoverNotice": {
+      "title": "Die Umstellung auf die Werkstatthistorie wartet",
+      "metric": "Betroffener Wert: {{metric}}.",
+      "items": "Betroffene Einträge",
+      "unnamedGear": "Ausrüstung ohne Namen",
+      "unnamedPart": "Teil ohne Namen",
+      "atGear": "an {{gear}}",
+      "openGear": "{{gear}} öffnen",
+      "openStock": "Zur Ausrüstung",
+      "cause": {
+        "balance_loss": "Der gespeicherte Gesamtwert für {{metric}} lässt sich nicht aus deinen Aktivitäten herleiten. Prüfe den Wert und das Einbaudatum.",
+        "invalid_identity": "Der Eintrag ist doppelt erfasst.",
+        "unresolved_assignment": "Aktivitäten sind dieser Ausrüstung zugeordnet, die es nicht mehr gibt. Ordne sie einer anderen Ausrüstung zu.",
+        "invalidParent": "Das Teil ist an einem Eintrag montiert, an den es nicht passt. Montiere es an der Ausrüstung oder einer passenden Baugruppe.",
+        "fillRequiresAssembly": "Die Füllung ist keinem Laufrad zugeordnet. Ordne sie dem Laufrad zu, in dem sie sich befindet.",
+        "initialFillRequired": "Für das Nachfüllen fehlt die erste Füllung. Erfasse zuerst die Füllung.",
+        "other": "Dieser Eintrag lässt sich so nicht in die Historie übernehmen. Prüfe seine Angaben."
+      },
+      "unbalanced": {
+        "balance_loss": "Die gespeicherten Gesamtwerte lassen sich nicht vollständig aus deinen Aktivitäten und Anfangsständen herleiten.",
+        "invalid_identity": "Eine Ausrüstung oder ein Teil ist doppelt oder ohne gültige Kennung erfasst.",
+        "unresolved_assignment": "Eine Aktivität ist einer Ausrüstung zugeordnet, die es nicht mehr gibt.",
+        "cost_overflow": "Die erfassten Kosten sind in Summe zu groß, um sie zu übernehmen.",
+        "source_totals": "Deine Daten haben sich während der Prüfung geändert und ergeben keine stimmige Summe.",
+        "other": "Deine bisherigen Ausrüstungsdaten ergeben keine stimmige Summe.",
+        "action": "Bis dahin kannst du alles wie gewohnt nutzen. Sobald sich deine Ausrüstungsdaten ändern, wird automatisch erneut geprüft. Bleibt der Hinweis, wende dich an die Administration."
+      },
+      "blocked": {
+        "message": "Einige deiner bisherigen Angaben lassen sich nicht in die Historie übernehmen.",
+        "action": "Bis dahin kannst du alles wie gewohnt nutzen. Sobald du die betroffenen Angaben änderst, wird automatisch erneut geprüft. Bleibt der Hinweis, wende dich an die Administration."
+      },
+      "retrying": {
+        "message": "Beim letzten Versuch gab es eine vorübergehende Störung.",
+        "at": "Ein neuer Versuch startet automatisch am {{time}}. Du musst nichts tun.",
+        "later": "Ein neuer Versuch startet automatisch. Du musst nichts tun."
+      },
+      "fixItems": "Bis dahin funktioniert alles wie gewohnt. Nach deiner Änderung wird automatisch erneut geprüft.",
+      "failed": {
+        "title": "Die Umstellung auf die Werkstatthistorie ist fehlgeschlagen",
+        "permanent": "Beim Übernehmen deiner Ausrüstungsdaten ist ein Fehler aufgetreten, den ein neuer Versuch nicht behebt.",
+        "exhausted": "Mehrere Versuche sind an einer Störung des Servers gescheitert.",
+        "action": "Deine bisherigen Daten sind unverändert und du kannst alles wie gewohnt nutzen. Die Administration ist informiert. Nach einem Update des Servers oder einer Änderung an deiner Ausrüstung startet automatisch ein neuer Versuch."
+      }
     },
     "names": {
       "purchased": "gekauft {{date}}",
@@ -8815,7 +9006,7 @@
       "backToGear": "← Ausrüstung",
       "backToOverview": "Zurück zur Übersicht",
       "error": "Fehler",
-      "loadingGear": "Lade Ausrüstung...",
+      "loadingGear": "Ausrüstung wird geladen …",
       "no": "Nein",
       "notSet": "Nicht gesetzt",
       "now": "Jetzt",
@@ -8917,7 +9108,6 @@
       "noMatches": "Keine Treffer",
       "notes": "Notizen",
       "purchaseDate": "Kaufdatum",
-      "purchasePriceEur": "Kaufpreis (EUR)",
       "purchasePrice": "Kaufpreis",
       "recommendedOption": "{{label}} (empfohlen)",
       "removeDefaultAria": "Standard-Sportart {{index}} entfernen",
@@ -8928,7 +9118,6 @@
       "typeSuggestions": "Typvorschläge",
       "useCustomType": "„{{value}}“ verwenden",
       "weight": "Gewicht",
-      "weightG": "Gewicht (g)",
       "yes": "Ja",
       "placeholders": {
         "name": {
@@ -9045,10 +9234,6 @@
       "saveFailed": "Speichern fehlgeschlagen."
     },
     "merge": {
-      "failed": "Das Zusammenführen ist fehlgeschlagen.",
-      "found": "{{count}} mögliche Duplikate gefunden.",
-      "ignore": "Ignorieren",
-      "keepName": "{{name}} behalten",
       "confirm": "Zusammenführen",
       "conflict": {
         "type": "Die beiden Ausrüstungsgegenstände haben unterschiedliche Typen. Gleiche den Typ an, bevor du sie zusammenführst.",
@@ -9254,7 +9439,6 @@
       "lsrClicks": "LSR-Klicks",
       "minimumOne": "Mindestens ein Setup bleibt erhalten.",
       "new": "Setup anlegen",
-      "newShort": "+ Neu",
       "pressurePsi": "Druck (psi)",
       "rearModel": "Hinten: Modell",
       "rearPadType": "Hinten: Belagtyp",
@@ -9267,7 +9451,6 @@
       "saddleHeightMm": "Sattelhöhe (mm)",
       "saddleModel": "Sattelmodell",
       "setActive": "Als aktiv markieren",
-      "snapshotComponents": "{{count}} Komponenten-Snapshot",
       "snapshotNote": "Diese Liste hält nur fest, was beim Speichern montiert war. Sie ändert nichts am Rad.",
       "stemLengthMm": "Vorbaulänge (mm)",
       "tires": "Reifen",
@@ -10501,9 +10684,7 @@
       "clarify": "Stand klären"
     },
     "gear": {
-      "title": "Ausrüstung",
-      "none": "Keine Ausrüstung",
-      "remove": "Entfernen"
+      "title": "Ausrüstung"
     },
     "filters": {
       "trigger": "Filter",
@@ -10969,7 +11150,11 @@
     },
     "navigation": {
       "previousYear": "Vorheriges Jahr",
-      "nextYear": "Nächstes Jahr"
+      "nextYear": "Nächstes Jahr",
+      "previousWeeks_one": "{{count}} Woche zurück",
+      "previousWeeks_other": "{{count}} Wochen zurück",
+      "nextWeeks_one": "{{count}} Woche vor",
+      "nextWeeks_other": "{{count}} Wochen vor"
     },
     "summary": {
       "distance": "Distanz",
@@ -11010,6 +11195,17 @@
     "heatmap": {
       "title": "TSS-Heatmap {{year}}",
       "description": "Tägliche Trainingsbelastung (TSS). Nur Aktivitäten mit berechnetem TSS, zum Beispiel Radfahren mit Leistungsmesser oder HR-Zonen."
+    },
+    "maintenance": {
+      "toggle": "Wartung",
+      "forecast": "Voraussichtlich {{when}}, bei gleichbleibender Nutzung",
+      "forecastShort": "ca. {{when}}",
+      "more": "+{{count}} Wartung",
+      "legend": {
+        "deadline": "Feste Frist",
+        "forecast": "Prognose bei gleichbleibender Nutzung",
+        "due": "Fällig, steht auf heute"
+      }
     },
     "hrvWeeklyShort": "Ø 7 T"
   },

@@ -3996,7 +3996,6 @@
     "errors": {
       "conflict": "{{name}} has conflicting entries for {{field}}{{values}}. Assignments are unchanged.",
       "updateFailed": "Gear assignment could not be updated.",
-      "endpointUnavailable": "The API endpoint is not available in the running backend yet.",
       "retry": "Please try again.",
       "notFound": "This gear or assignment no longer exists. Reload the page."
     },
@@ -6924,12 +6923,20 @@
         "dismissFailed": "The notice could not be closed. Try again."
       },
       "unproven": {
+        "title": "Mounting still unclear",
+        "explain": "These parts are assigned to this equipment, but nothing proves that they are mounted. They count neither as mounted nor as stock.",
         "place": "Mounting unclear",
         "unknownType": "Unknown part type: “{{text}}”",
         "chooseType": "Choose part type",
         "typeTitle": "Choose the part type of {{name}}",
         "original": "Text from the import: “{{text}}”",
         "afterType": "The part then stays unclear at {{gear}} until you check its mounting.",
+        "checkMount": "Check mounting",
+        "notMounted": "Not mounted",
+        "discard": "Discard",
+        "discardTitle": "Discard {{name}}?",
+        "discardExplain": "The import proposal is deleted. Importing again can create it once more.",
+        "discardFailed": "The proposal could not be deleted. Try again.",
         "list": "Parts without a recognized type"
       },
       "holder": "Equipment or assembly",
@@ -6937,6 +6944,7 @@
       "mounting": {
         "add": "Add past mounting",
         "addTitle": "Add past mounting: {{name}}",
+        "correct": "Correct this mounting",
         "correctTitle": "Correct mounting: {{name}}",
         "explain": "Enter where the part was and from when.",
         "presumed": "Presumably on {{gear}}: that is what the earlier records say. The period is not documented.",
@@ -6955,6 +6963,7 @@
         "changeType": "Change part type"
       },
       "start": {
+        "action": "Set the start for several parts",
         "title": "Set start: {{name}}",
         "explain": "Set from when the equipment was in use with the selected parts. Later entries are kept.",
         "earliest": "Earliest recorded use: {{date}}",
@@ -6994,6 +7003,9 @@
           "unconfirmed": "Clear, but not confirmed yet"
         }
       },
+      "openCount_one": "{{count}} open case",
+      "openCount_other": "{{count}} open cases",
+      "duplicates": "Equipment and parts recorded twice",
       "rotation": {
         "concerns": "Concerns {{name}}",
         "addMounting": "Add past mounting for {{name}}",
@@ -8457,7 +8469,10 @@
       "deleteDocumentFailed": "Could not delete the document."
     },
     "header": {
+      "navigation": "Workshop navigation",
+      "selectEquipment": "Switch equipment",
       "today": "Today",
+      "noNotices": "No open maintenance",
       "activities": {
         "bike": "Rides",
         "shoes": "Runs",
@@ -8475,7 +8490,11 @@
         "winter_other": "{{count}} tours",
         "other_one": "{{count}} activity",
         "other_other": "{{count}} activities"
-      }
+      },
+      "expandNotice": "Show full notice",
+      "collapseNotice": "Collapse notice",
+      "nothingDue": "Nothing due",
+      "next": "Nothing due · Up next: {{task}}"
     },
     "range": {
       "usage": "Usage period",
@@ -8514,7 +8533,26 @@
       "noActivitiesYet": "No activities assigned yet."
     },
     "equipment": {
+      "titles": {
+        "create": "Create equipment",
+        "edit": "Edit equipment",
+        "status": "Change status",
+        "opening": "Edit opening balances",
+        "sports": "Edit sport assignments",
+        "geometry": "Edit geometry",
+        "zone": "Change workshop time zone"
+      },
+      "classify": "Open reconciliation",
+      "rawType": "Previous type: {{type}}. Select an available type to save the changes.",
+      "noGeometry": "There are no geometry fields for this type.",
+      "componentsHelp": "Parts with a matching position are installed. Other parts are added to inventory.",
       "status": {
+        "label": "Status from the selected time",
+        "mounted_one": "{{count}} part is still mounted",
+        "mounted_other": "{{count}} parts are still mounted",
+        "keep": "Leave mounted",
+        "store": "Put all into storage",
+        "storeHelp": "Assemblies such as wheels stay together.",
         "stays_one": "{{count}} part stays mounted.",
         "stays_other": "{{count}} parts stay mounted."
       },
@@ -8523,13 +8561,54 @@
         "help": "Enter the total usage up to the selected time. Leave a field blank to keep its existing reading.",
         "estimated": "Estimated: {{metric}}",
         "existing": "Previous balance {{value}} · {{date}}",
-        "recorded": "Recorded opening balances are changed in the history."
+        "recorded": "Recorded opening balances are changed in the history.",
+        "none": "No opening balances recorded yet."
       },
       "zone": {
+        "label": "Workshop time zone",
+        "help": "The workshop uses this time zone for calendar days and periods.",
         "effect": "Recorded times stay the same, but the calendar day they fall on can shift. Existing maintenance plans keep their previous time zone."
       },
       "errors": {
-        "openingValues": "Opening balances must be zero or greater. Enter the activity count as a whole number."
+        "invalidTime": "Choose a valid time in the past or now.",
+        "missingEquipment": "This equipment is unavailable.",
+        "classification": "First confirm whether this entry is equipment or a part, or review the proposal associated with it.",
+        "unknownType": "Select an available equipment type for {{detail}}.",
+        "templateUnavailable": "The template of this equipment is no longer available, so its details cannot be changed.",
+        "invalidMetadata": "Check the name, purchase date and weight.",
+        "unknownPartType": "The part type {{detail}} is unavailable in the current catalog.",
+        "componentCost": "Record the purchase of {{detail}} once it is in inventory.",
+        "openingValues": "Opening balances must be zero or greater. Enter the activity count as a whole number.",
+        "noValues": "Enter at least one opening balance.",
+        "sameZone": "This is already the workshop time zone. Choose another one.",
+        "invalidCodes": "Check the model year, EAN/GTIN and part number.",
+        "invalidLinks": "Check the links: only complete http or https addresses, at most 10.",
+        "firstTask": "Enter a goal or inspection interval above zero, with days as a whole number."
+      },
+      "start": {
+        "assembly": "Parts",
+        "later": "Create without parts",
+        "template": "Apply the “{{name}}” template",
+        "templateHelp": "After saving, you choose the template’s parts.",
+        "capture": "Create a template from an existing bike",
+        "captureHelp": "After saving, you create the template. Then apply it to the new equipment.",
+        "parts": "Enter parts now",
+        "shoes": {
+          "usage": "Distance so far",
+          "limit": "Goal distance",
+          "help": "The maintenance plan points it out before the goal is reached. The distance so far counts.",
+          "task": "Goal distance"
+        },
+        "rope": {
+          "usage": "Uses so far",
+          "limit": "Inspect every",
+          "help": "The interval starts when you create the rope and after each logged inspection.",
+          "task": "Inspection"
+        }
+      },
+      "use": {
+        "title": "Total use",
+        "showParts": "Show parts"
       }
     },
     "history": {
@@ -8695,30 +8774,142 @@
       }
     },
     "detail": {
+      "retroactive": {
+        "choose": "What would you like to record at this time?"
+      },
+      "overview": {
+        "allNotices_one": "Show {{count}} task",
+        "allNotices_other": "Show all {{count}} tasks",
+        "recentChanges": "Recent changes",
+        "facts": "Purchase and status",
+        "status": "Status"
+      },
       "tabs": {
-        "data": "Master data"
+        "label": "Equipment sections",
+        "data": "Master data",
+        "wear": "Maintenance & wear"
       },
       "required": {
         "message": "This equipment is now kept in the workshop. The change was not saved – record it there with a preview.",
+        "open": "Open in the workshop",
         "reasons": {
           "history": "This change affects the equipment’s recorded history and was not saved. Record it in the workshop with a preview.",
           "mount": "This change needs a position or assembly chosen in the workshop. It was not saved.",
           "cost": "A purchase price needs a currency and what it counts towards. The change was not saved – record the purchase as a booking in the workshop.",
           "review": "This change conflicts with the recorded history and was not saved. Review the affected entries in the workshop.",
           "rotation": "This equipment has several chain rotations. Choose in the workshop which one you mean."
-        }
+        },
+        "reload": "Reload"
       },
+      "unavailable": "The workshop cannot be loaded right now. You are seeing the previously stored details, which may be out of date.",
       "held": {
         "title": "Your equipment is now kept in the workshop",
         "carry": "Your entries are still here. You can take them along and continue there.",
         "stay": "To keep your entries here, the page only switches once you are done or open the workshop.",
         "carryAction": "Take entries along",
         "open": "Open the workshop",
-        "later": "Later"
+        "later": "Later",
+        "parts": "You also changed parts in the previous form: {{names}}. Enter that under Parts."
       }
     },
     "home": {
-      "inStock": "In storage"
+      "filterCategory": "Filter by category",
+      "allCategories": "All categories",
+      "filterStatus": "Filter by status",
+      "search": "Search equipment",
+      "layoutTitle": "Equipment layout",
+      "layout": {
+        "cards": "Cards",
+        "list": "List"
+      },
+      "noMatches": "No matching equipment.",
+      "empty": "No equipment recorded yet.",
+      "openMaintenance": "Open maintenance",
+      "toPlan": "Maintenance plan",
+      "toStock": "Parts in stock",
+      "inStock": "In storage",
+      "stock": "Available in stock",
+      "stockEmpty": "No free parts in stock.",
+      "stockEmptyCategory": "No free parts of this category in stock.",
+      "recent": "Recently done",
+      "moreCategories": "More categories and devices",
+      "openNotice": "View",
+      "addPart": "Add part to stock",
+      "tabs": {
+        "label": "Equipment sections",
+        "home": "Overview",
+        "inventory": "Parts",
+        "maintenance": "Maintenance",
+        "history": "History"
+      },
+      "allWork": "Full service log",
+      "noWork": "No work recorded yet.",
+      "welcome": {
+        "title": "Welcome to your gear",
+        "addGear": "Add your first gear"
+      },
+      "devices": "Devices",
+      "emptyAnalysis": "Comparisons appear once you have added gear or parts.",
+      "historyViews": {
+        "label": "History view",
+        "history": "Timeline",
+        "analysis": "Comparisons"
+      },
+      "createMenu": "Templates and catalog"
+    },
+    "stock": {
+      "purchases": {
+        "summary": "Stock purchases · {{total}}",
+        "help": "All purchases for the stock in the selected period, not assigned to any equipment – even after mounting.",
+        "loading": "Loading stock purchases…",
+        "failed": "The stock purchases could not be loaded.",
+        "unassigned": "No part",
+        "undated": "No date"
+      }
+    },
+    "takeoverNotice": {
+      "title": "The switch to the workshop history is waiting",
+      "metric": "Affected value: {{metric}}.",
+      "items": "Affected entries",
+      "unnamedGear": "Unnamed equipment",
+      "unnamedPart": "Unnamed part",
+      "atGear": "on {{gear}}",
+      "openGear": "Open {{gear}}",
+      "openStock": "Go to equipment",
+      "cause": {
+        "balance_loss": "The stored {{metric}} total cannot be derived from your activities. Check the value and the installation date.",
+        "invalid_identity": "The entry is recorded twice.",
+        "unresolved_assignment": "Activities are assigned to this equipment, which no longer exists. Assign them to other equipment.",
+        "invalidParent": "The part is mounted on an entry it does not fit. Mount it on the equipment or a matching assembly.",
+        "fillRequiresAssembly": "The fill is not assigned to a wheel. Assign it to the wheel it is in.",
+        "initialFillRequired": "The first fill is missing for the top-up. Record the fill first.",
+        "other": "This entry cannot be transferred to the history as it is. Check its details."
+      },
+      "unbalanced": {
+        "balance_loss": "The stored totals cannot be fully derived from your activities and opening balances.",
+        "invalid_identity": "A piece of equipment or a part is recorded twice or without a valid ID.",
+        "unresolved_assignment": "An activity is assigned to equipment that no longer exists.",
+        "cost_overflow": "The recorded costs add up to more than can be transferred.",
+        "source_totals": "Your data changed during the check and does not add up.",
+        "other": "Your earlier equipment data does not add up.",
+        "action": "Until then, everything works as before. As soon as your equipment data changes, it is checked again automatically. If this notice stays, contact your administrator."
+      },
+      "blocked": {
+        "message": "Some of your earlier entries cannot be transferred to the history.",
+        "action": "Until then, everything works as before. As soon as you change the affected entries, it is checked again automatically. If this notice stays, contact your administrator."
+      },
+      "retrying": {
+        "message": "The last attempt ran into a temporary problem.",
+        "at": "A new attempt starts automatically on {{time}}. You don’t need to do anything.",
+        "later": "A new attempt starts automatically. You don’t need to do anything."
+      },
+      "fixItems": "Until then, everything works as before. After your change, it is checked again automatically.",
+      "failed": {
+        "title": "The switch to the workshop history has failed",
+        "permanent": "An error occurred while moving your equipment data, and trying again would not fix it.",
+        "exhausted": "Several attempts failed because of a server problem.",
+        "action": "Your existing data is unchanged and everything works as before. The administrators have been informed. A new attempt starts automatically after a server update or a change to your equipment."
+      }
     },
     "names": {
       "purchased": "bought {{date}}",
@@ -8815,7 +9006,7 @@
       "backToGear": "← Gear",
       "backToOverview": "Back to overview",
       "error": "Error",
-      "loadingGear": "Loading gear...",
+      "loadingGear": "Loading gear…",
       "no": "No",
       "notSet": "Not set",
       "now": "Now",
@@ -8917,7 +9108,6 @@
       "noMatches": "No matches",
       "notes": "Notes",
       "purchaseDate": "Purchase date",
-      "purchasePriceEur": "Purchase price (EUR)",
       "purchasePrice": "Purchase price",
       "recommendedOption": "{{label}} (recommended)",
       "removeDefaultAria": "Remove default sport {{index}}",
@@ -8928,7 +9118,6 @@
       "typeSuggestions": "Type suggestions",
       "useCustomType": "Use “{{value}}”",
       "weight": "Weight",
-      "weightG": "Weight (g)",
       "yes": "Yes",
       "placeholders": {
         "name": {
@@ -9045,10 +9234,6 @@
       "saveFailed": "Save failed."
     },
     "merge": {
-      "failed": "The merge failed.",
-      "found": "{{count}} possible duplicates found.",
-      "ignore": "Ignore",
-      "keepName": "Keep {{name}}",
       "confirm": "Merge",
       "conflict": {
         "type": "The two items have different types. Make the types match before merging them.",
@@ -9254,7 +9439,6 @@
       "lsrClicks": "LSR clicks",
       "minimumOne": "At least one setup must remain.",
       "new": "Create setup",
-      "newShort": "+ New",
       "pressurePsi": "Pressure (psi)",
       "rearModel": "Rear model",
       "rearPadType": "Rear pad type",
@@ -9267,7 +9451,6 @@
       "saddleHeightMm": "Saddle height (mm)",
       "saddleModel": "Saddle model",
       "setActive": "Mark as active",
-      "snapshotComponents": "{{count}} component snapshot",
       "snapshotNote": "This list only records what was mounted when the setup was saved. It does not change the bike.",
       "stemLengthMm": "Stem length (mm)",
       "tires": "Tires",
@@ -10501,9 +10684,7 @@
       "clarify": "Clarify status"
     },
     "gear": {
-      "title": "Gear",
-      "none": "No gear",
-      "remove": "Remove"
+      "title": "Gear"
     },
     "filters": {
       "trigger": "Filters",
@@ -10969,7 +11150,11 @@
     },
     "navigation": {
       "previousYear": "Previous year",
-      "nextYear": "Next year"
+      "nextYear": "Next year",
+      "previousWeeks_one": "Back {{count}} week",
+      "previousWeeks_other": "Back {{count}} weeks",
+      "nextWeeks_one": "Forward {{count}} week",
+      "nextWeeks_other": "Forward {{count}} weeks"
     },
     "summary": {
       "distance": "Distance",
@@ -11010,6 +11195,17 @@
     "heatmap": {
       "title": "TSS heatmap {{year}}",
       "description": "Daily training load (TSS). Only activities with calculated TSS, for example cycling with a power meter or HR zones."
+    },
+    "maintenance": {
+      "toggle": "Maintenance",
+      "forecast": "Expected {{when}} if usage stays the same",
+      "forecastShort": "approx. {{when}}",
+      "more": "+{{count}} maintenance",
+      "legend": {
+        "deadline": "Fixed deadline",
+        "forecast": "Forecast if usage stays the same",
+        "due": "Due, shown on today"
+      }
     },
     "hrvWeeklyShort": "7d avg"
   },

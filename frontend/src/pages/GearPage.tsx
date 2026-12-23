@@ -14,7 +14,7 @@ import {
   Snowflake,
   Waves,
 } from 'lucide-react'
-import { fetchGear, createGear, fetchGearDocuments, downloadGearDocumentBlob } from '@/api/gear'
+import { fetchGear, createGear, downloadGearDocumentBlob } from '@/api/gear'
 import { fetchDevices } from '@/api/hardware'
 import type { Gear, GearStatus } from '@/api/types'
 import { sportLabel } from '@/lib/sportTaxonomy'
@@ -27,12 +27,58 @@ import GearForm from '@/components/GearForm'
 import MaintenanceAlerts from '@/components/MaintenanceAlerts'
 import GearMergePanel from '@/components/GearMergePanel'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { useWorkshop, type WorkshopTakeoverState } from '@/api/workshop'
+import { useHeldDraft } from '@/components/gear/workshop/HeldDraft'
+import { WorkshopGear } from '@/components/gear/workshop/account/WorkshopGear'
+import { PageSkeleton } from '@/components/gear/workshop/PageSkeleton'
+import { useWorkshopRequired, WorkshopAccountNotice } from '@/components/gear/workshop/WorkshopRequired'
+import { useCurrentUserId } from '@/providers/UserProvider'
+import { useGearDocuments } from '@/components/gear/useDocuments'
 
 function parseGearScope(raw: string | null): GearCategoryScope | null {
   return isGearCategoryScope(raw) ? raw : null
 }
 
+/**
+ * Accounts whose equipment history is kept in the workshop get the workshop
+ * views. Until then, or when the workshop cannot be read, the page stays as it was.
+ */
 export default function GearPage() {
+  const user = useCurrentUserId()
+  return <AccountGearPage key={user} user={user} />
+}
+
+function AccountGearPage({ user }: { user: string }) {
+  const head = useWorkshop({ view: 'inventory', limit: 1 })
+  const held = useHeldDraft(!!head.data?.activated)
+  if (head.data?.activated && !held.held) return <WorkshopGear view={head.data} draft={held.carried} />
+  if (user !== 'anon' && !head.data && !head.isError) {
+    return <PageSkeleton />
+  }
+  return (
+    <LegacyGearPage
+      takeover={head.data?.takeover}
+      held={held}
+      onRetry={head.isError ? () => void head.refetch() : undefined}
+    />
+  )
+}
+
+/**
+ * The original overview. `onRetry` is set when the workshop could not be
+ * read; writes the server already expects in the workshop offer to open it.
+ */
+function LegacyGearPage({
+  takeover,
+  held,
+  onRetry,
+}: {
+  takeover?: WorkshopTakeoverState
+  held: ReturnType<typeof useHeldDraft>
+  onRetry?: () => void
+}) {
+  const required = useWorkshopRequired()
+  const notice = <WorkshopAccountNotice required={required} held={held} onRetry={onRetry} takeover={takeover} />
   const queryClient = useQueryClient()
   const [searchParams] = useSearchParams()
   const { t, i18n } = useTranslation()
@@ -87,15 +133,11 @@ export default function GearPage() {
     const titleLabel = categoryScope ? gearCategoryLabel(categoryScope, language) : typeFilter
 
     if (gearLoading) {
-      return (
-        <div className="flex items-center justify-center h-64 text-neutral-400">
-          {t('gearPages.common.loadingGear')}
-        </div>
-      )
+      return <PageSkeleton />
     }
 
     return (
-      <div className="space-y-6">
+      <div className="space-y-6" {...held.watch}>
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
             <Link
@@ -137,6 +179,8 @@ export default function GearPage() {
           </div>
         </div>
 
+        {notice}
+
         <MaintenanceAlerts scope={categoryScope ?? undefined} />
 
         {showMerge && (
@@ -157,6 +201,7 @@ export default function GearPage() {
             </h2>
             <GearForm
               categoryScope={categoryScope ?? 'other'}
+              draftRef={held.draft}
               onSave={data => createMutation.mutate(data)}
               onCancel={() => setShowForm(false)}
               isSaving={createMutation.isPending}
@@ -278,6 +323,8 @@ export default function GearPage() {
         <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">{t('gearPages.gearPage.subtitle')}</p>
       </div>
 
+      {notice}
+
       <MaintenanceAlerts />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -313,10 +360,7 @@ function GearCardImage({ gearId }: { gearId: string }) {
   const { t } = useTranslation()
   const [blobUrl, setBlobUrl] = useState<string | null>(null)
   const [loadFailed, setLoadFailed] = useState(false)
-  const { data: docs } = useQuery({
-    queryKey: ['gear-documents', gearId],
-    queryFn: () => fetchGearDocuments(gearId),
-  })
+  const { data: docs } = useGearDocuments(gearId)
   const firstPhoto = docs?.find(d => d.content_type.startsWith('image/'))
 
   useEffect(() => {

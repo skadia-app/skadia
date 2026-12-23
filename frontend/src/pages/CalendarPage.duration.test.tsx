@@ -6,7 +6,10 @@ import { format } from 'date-fns'
 import '@/i18n/i18n'
 import CalendarPage from './CalendarPage'
 
-vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'en', units: 'metric' }) }))
+vi.mock('@/providers/UserProvider', () => ({
+  useUser: () => ({ locale: 'en', units: 'metric' }),
+  useCurrentUserId: () => 'user-1',
+}))
 vi.mock('@/api/stats', () => ({ fetchPMC: async () => [] }))
 vi.mock('@/api/health', () => ({
   fetchHealthDailySummary: async () => [],

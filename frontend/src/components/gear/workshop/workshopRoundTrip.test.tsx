@@ -42,6 +42,7 @@ import {
 import { i18n } from '@/i18n/i18n'
 import { authSession, resetAuthSession } from '@/lib/authSession'
 import { gearSchema } from '@/lib/generatedGearSchema'
+import type { Gear } from '@/api/types'
 import { ReviewCenter } from './review/ReviewCenter'
 import { reviewChange } from './review/reviewModel'
 import { createWorkshopServer, fakeRow, type WorkshopFakeServer } from '@/test/workshopFakeServer'
@@ -50,6 +51,7 @@ import { ApplyTemplate } from './apply/ApplyTemplate'
 import { CatalogManager } from './catalog/CatalogManager'
 import { pick } from '@/test/picker'
 import { mergeDraft } from './catalog/model'
+import { EquipmentEditor } from './equipment/EquipmentEditor'
 import { PartEditor } from './PartEditor'
 import { type StartReview, useConfirmation } from './WorkshopConfirmation'
 import { nameOf } from './rows'
@@ -574,6 +576,86 @@ describe('template round trips', () => {
     expect(rows).toHaveLength(instances)
     expect(rows.slice(0, 2)).toEqual(['Travel kit|active|-', 'Case #1|mounted|Travel kit'])
     expect(operations().filter(row => row.startsWith('create'))).toHaveLength(instances)
+  })
+})
+
+describe('equipment round trips', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('de')
+  })
+  const target = { kind: 'gear', id: 'existing' }
+  const stored: WorkshopRow = fakeRow('gear', 'existing', 'Tourenrad', 'bike', {
+    scope: 'bike',
+    identity: {
+      name: 'Tourenrad',
+      typeKey: 'bike',
+      scope: 'bike',
+      condition: 'used',
+      attributes: { 'bike.geometry': { reach: 30 }, 'legacy.field': 'retained' },
+      definition: { target, typeKey: 'bike', scope: 'bike' },
+    },
+  })
+  const gear = {
+    id: target.id,
+    user_id: 'a',
+    name: 'Alias',
+    type: 'bike',
+    scope: 'bike',
+    status: 'active',
+    is_retired: false,
+    created_at: at,
+  } as Gear
+
+  it('renames equipment without losing stored attributes', async () => {
+    connect({ a: { rows: [stored] } })
+    const editor = mount(
+      <Page
+        editor={({ start }) => (
+          <EquipmentEditor
+            intent="edit"
+            at={at}
+            gear={gear}
+            row={stored}
+            onClose={vi.fn()}
+            onReview={changes => start(changes, () => {})}
+          />
+        )}
+      />,
+    )
+    await screen.findByRole('list', { name: 'Persisted' })
+    set('Name *', 'Reiserad')
+    fireEvent.click(screen.getByRole('button', { name: 'Änderungen prüfen' }))
+    await apply()
+    await waitFor(() => expect(server.operations()).toHaveLength(1))
+    editor.unmount()
+    await reload()
+    expect(persisted()).toEqual(['Reiserad|active|-'])
+    expect(operations()[0]).toContain('"legacy.field":"retained"')
+  })
+
+  it('retires equipment and shows the state after a reload', async () => {
+    connect({ a: { rows: [stored] } })
+    const editor = mount(
+      <Page
+        editor={({ start }) => (
+          <EquipmentEditor
+            intent="status"
+            status="retired"
+            at={at}
+            row={stored}
+            onClose={vi.fn()}
+            onReview={changes => start(changes, () => {})}
+          />
+        )}
+      />,
+    )
+    await screen.findByRole('list', { name: 'Persisted' })
+    fireEvent.click(screen.getByRole('button', { name: 'Änderungen prüfen' }))
+    await apply()
+    await waitFor(() => expect(server.operations()).toHaveLength(1))
+    editor.unmount()
+    await reload()
+    expect(persisted()).toEqual(['Tourenrad|retired|-'])
   })
 })
 

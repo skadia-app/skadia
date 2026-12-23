@@ -3996,7 +3996,6 @@
     "errors": {
       "conflict": "Les valeurs de {{field}} diffèrent pour {{name}}{{values}}. Les affectations restent inchangées.",
       "updateFailed": "Impossible de modifier l’affectation du matériel.",
-      "endpointUnavailable": "L'endpoint API n'est pas encore disponible dans le backend en cours d'exécution.",
       "retry": "Réessaie.",
       "notFound": "Cet équipement ou cette attribution n'existe plus. Recharge la page."
     },
@@ -6924,12 +6923,20 @@
         "dismissFailed": "Impossible de fermer l’avis. Réessaie."
       },
       "unproven": {
+        "title": "Montage à clarifier",
+        "explain": "Ces pièces sont associées à cet équipement, mais rien ne prouve qu’elles sont montées. Elles ne comptent ni comme montées ni comme stock.",
         "place": "Montage à clarifier",
         "unknownType": "Type de pièce inconnu : « {{text}} »",
         "chooseType": "Choisir le type de pièce",
         "typeTitle": "Choisir le type de pièce de {{name}}",
         "original": "Texte de l’import : « {{text}} »",
         "afterType": "La pièce reste ensuite à clarifier sur {{gear}} jusqu’à ce que tu vérifies son montage.",
+        "checkMount": "Vérifier le montage",
+        "notMounted": "Pas montée",
+        "discard": "Écarter",
+        "discardTitle": "Écarter {{name}} ?",
+        "discardExplain": "La proposition d’import est supprimée. Un nouvel import peut la recréer.",
+        "discardFailed": "La proposition n’a pas pu être supprimée. Réessaie.",
         "list": "Pièces sans type reconnu"
       },
       "holder": "Équipement ou ensemble",
@@ -6937,6 +6944,7 @@
       "mounting": {
         "add": "Ajouter un montage passé",
         "addTitle": "Ajouter un montage passé : {{name}}",
+        "correct": "Corriger ce montage",
         "correctTitle": "Corriger le montage : {{name}}",
         "explain": "Indique où se trouvait la pièce et à partir de quand.",
         "presumed": "Probablement sur {{gear}} : c’est ce qu’indiquent les données existantes. La période n’est pas attestée.",
@@ -6955,6 +6963,7 @@
         "changeType": "Changer le type de pièce"
       },
       "start": {
+        "action": "Définir le début pour plusieurs pièces",
         "title": "Définir le début : {{name}}",
         "explain": "Indique à partir de quand l’équipement était utilisé avec les pièces choisies. Les entrées ultérieures sont conservées.",
         "earliest": "Première utilisation enregistrée : {{date}}",
@@ -6994,6 +7003,9 @@
           "unconfirmed": "Clair, mais pas encore confirmé"
         }
       },
+      "openCount_one": "{{count}} cas ouvert",
+      "openCount_other": "{{count}} cas ouverts",
+      "duplicates": "Équipements et pièces enregistrés en double",
       "rotation": {
         "concerns": "Concerne {{name}}",
         "addMounting": "Ajouter un montage passé pour {{name}}",
@@ -8457,7 +8469,10 @@
       "deleteDocumentFailed": "Le document n’a pas pu être supprimé."
     },
     "header": {
+      "navigation": "Navigation de l’atelier",
+      "selectEquipment": "Changer d’équipement",
       "today": "Aujourd’hui",
+      "noNotices": "Aucun entretien en attente",
       "activities": {
         "bike": "Sorties",
         "shoes": "Courses",
@@ -8475,7 +8490,11 @@
         "winter_other": "{{count}} randonnées",
         "other_one": "{{count}} activité",
         "other_other": "{{count}} activités"
-      }
+      },
+      "expandNotice": "Afficher toute la remarque",
+      "collapseNotice": "Réduire la remarque",
+      "nothingDue": "Rien à faire",
+      "next": "Rien à faire · À venir : {{task}}"
     },
     "range": {
       "usage": "Période d’utilisation",
@@ -8514,7 +8533,26 @@
       "noActivitiesYet": "Aucune activité attribuée pour l’instant."
     },
     "equipment": {
+      "titles": {
+        "create": "Créer un équipement",
+        "edit": "Modifier l’équipement",
+        "status": "Modifier le statut",
+        "opening": "Modifier les valeurs initiales",
+        "sports": "Modifier les affectations sportives",
+        "geometry": "Modifier la géométrie",
+        "zone": "Changer le fuseau horaire de l’atelier"
+      },
+      "classify": "Ouvrir la vérification",
+      "rawType": "Type précédent : {{type}}. Sélectionne un type disponible pour enregistrer les modifications.",
+      "noGeometry": "Ce type ne possède aucun champ de géométrie.",
+      "componentsHelp": "Les pièces disposant d’un emplacement compatible sont montées. Les autres pièces sont ajoutées à l’inventaire.",
       "status": {
+        "label": "Statut à partir de la date sélectionnée",
+        "mounted_one": "{{count}} pièce est encore montée",
+        "mounted_other": "{{count}} pièces sont encore montées",
+        "keep": "Laisser monté",
+        "store": "Tout mettre en stock",
+        "storeHelp": "Les ensembles comme les roues restent assemblés.",
         "stays_one": "{{count}} pièce reste montée.",
         "stays_other": "{{count}} pièces restent montées."
       },
@@ -8523,13 +8561,54 @@
         "help": "Saisis l’utilisation cumulée jusqu’à la date sélectionnée. Laisse un champ vide pour conserver sa valeur.",
         "estimated": "Estimation : {{metric}}",
         "existing": "Valeur initiale précédente {{value}} · {{date}}",
-        "recorded": "Les valeurs initiales enregistrées se modifient dans l’historique."
+        "recorded": "Les valeurs initiales enregistrées se modifient dans l’historique.",
+        "none": "Aucune valeur initiale enregistrée."
       },
       "zone": {
+        "label": "Fuseau horaire de l’atelier",
+        "help": "L’atelier utilise ce fuseau horaire pour les jours et les périodes du calendrier.",
         "effect": "Les moments enregistrés restent les mêmes, mais leur jour de calendrier peut se décaler. Les plans d’entretien existants gardent leur fuseau horaire."
       },
       "errors": {
-        "openingValues": "Les valeurs initiales doivent être positives ou nulles. Saisis un nombre entier d’activités."
+        "invalidTime": "Sélectionne une date et une heure valides, passées ou actuelles.",
+        "missingEquipment": "Cet équipement est indisponible.",
+        "classification": "Confirme d’abord que cette entrée est un équipement ou une pièce, ou vérifie la proposition associée.",
+        "unknownType": "Sélectionne un type d’équipement disponible pour {{detail}}.",
+        "templateUnavailable": "Le modèle de cet équipement n’est plus disponible. Ses informations ne peuvent donc pas être modifiées.",
+        "invalidMetadata": "Vérifie le nom, la date d’achat et le poids.",
+        "unknownPartType": "Le type de pièce {{detail}} est indisponible dans le catalogue actuel.",
+        "componentCost": "Enregistre l’achat de {{detail}} une fois la pièce dans l’inventaire.",
+        "openingValues": "Les valeurs initiales doivent être positives ou nulles. Saisis un nombre entier d’activités.",
+        "noValues": "Saisis au moins une valeur initiale.",
+        "sameZone": "C’est déjà le fuseau horaire de l’atelier. Choisis-en un autre.",
+        "invalidCodes": "Vérifie l’année du modèle, l’EAN/GTIN et la référence.",
+        "invalidLinks": "Vérifie les liens : uniquement des adresses http ou https complètes, 10 au maximum.",
+        "firstTask": "Saisis un objectif ou un intervalle de contrôle supérieur à zéro, les jours en nombre entier."
+      },
+      "start": {
+        "assembly": "Montage",
+        "later": "Créer sans pièces",
+        "template": "Appliquer le modèle « {{name}} »",
+        "templateHelp": "Après l’enregistrement, tu choisis les pièces du modèle.",
+        "capture": "Créer un modèle à partir d’un vélo existant",
+        "captureHelp": "Après l’enregistrement, tu crées le modèle. Applique-le ensuite au nouvel équipement.",
+        "parts": "Saisir les pièces maintenant",
+        "shoes": {
+          "usage": "Distance parcourue",
+          "limit": "Distance cible",
+          "help": "Le plan d’entretien le signale avant que l’objectif soit atteint. La distance déjà parcourue compte.",
+          "task": "Distance cible"
+        },
+        "rope": {
+          "usage": "Utilisations à ce jour",
+          "limit": "Contrôler tous les",
+          "help": "L’intervalle démarre à la création, puis après chaque contrôle enregistré.",
+          "task": "Contrôle"
+        }
+      },
+      "use": {
+        "title": "Utilisation totale",
+        "showParts": "Afficher les pièces"
       }
     },
     "history": {
@@ -8695,30 +8774,142 @@
       }
     },
     "detail": {
+      "retroactive": {
+        "choose": "Que veux-tu consigner à ce moment ?"
+      },
+      "overview": {
+        "allNotices_one": "Voir {{count}} tâche",
+        "allNotices_other": "Voir les {{count}} tâches",
+        "recentChanges": "Dernières modifications",
+        "facts": "Achat et statut",
+        "status": "Statut"
+      },
       "tabs": {
-        "data": "Données de base"
+        "label": "Sections de l’équipement",
+        "data": "Données de base",
+        "wear": "Entretien et usure"
       },
       "required": {
         "message": "Cet équipement est désormais géré dans l’atelier. La modification n’a pas été enregistrée – consigne-la là-bas avec un aperçu.",
+        "open": "Ouvrir dans l’atelier",
         "reasons": {
           "history": "Cette modification touche l’historique enregistré de l’équipement et n’a pas été enregistrée. Consigne-la dans l’atelier avec un aperçu.",
           "mount": "Pour cette modification, il faut choisir une position ou un assemblage dans l’atelier. Elle n’a pas été enregistrée.",
           "cost": "Un prix d’achat nécessite une devise et une imputation. La modification n’a pas été enregistrée – consigne l’achat comme écriture dans l’atelier.",
           "review": "Cette modification contredit l’historique enregistré et n’a pas été enregistrée. Vérifie les entrées concernées dans l’atelier.",
           "rotation": "Cet équipement a plusieurs rotations de chaînes. Choisis dans l’atelier celle qui est concernée."
-        }
+        },
+        "reload": "Recharger"
       },
+      "unavailable": "L’atelier ne peut pas être chargé pour le moment. Tu vois les informations enregistrées auparavant, qui peuvent être obsolètes.",
       "held": {
         "title": "Ton équipement est désormais géré dans l’atelier",
         "carry": "Tes saisies sont toujours là. Tu peux les reprendre et continuer là-bas.",
         "stay": "Pour que tes saisies ne soient pas perdues, la page ne change que lorsque tu as terminé ou que tu ouvres l’atelier.",
         "carryAction": "Reprendre les saisies",
         "open": "Ouvrir l’atelier",
-        "later": "Plus tard"
+        "later": "Plus tard",
+        "parts": "Dans l’ancien formulaire, tu as aussi modifié des pièces : {{names}}. Saisis-le dans la section Pièces."
       }
     },
     "home": {
-      "inStock": "En stock"
+      "filterCategory": "Filtrer par catégorie",
+      "allCategories": "Toutes les catégories",
+      "filterStatus": "Filtrer par statut",
+      "search": "Rechercher un équipement",
+      "layoutTitle": "Affichage de l’équipement",
+      "layout": {
+        "cards": "Cartes",
+        "list": "Liste"
+      },
+      "noMatches": "Aucun équipement correspondant.",
+      "empty": "Aucun équipement enregistré pour l’instant.",
+      "openMaintenance": "Entretiens ouverts",
+      "toPlan": "Vers le plan d’entretien",
+      "toStock": "Vers le stock de pièces",
+      "inStock": "En stock",
+      "stock": "Disponible en stock",
+      "stockEmpty": "Aucune pièce libre en stock.",
+      "stockEmptyCategory": "Aucune pièce libre de cette catégorie en stock.",
+      "recent": "Récemment effectué",
+      "moreCategories": "Autres catégories et appareils",
+      "openNotice": "Voir",
+      "addPart": "Ajouter une pièce au stock",
+      "tabs": {
+        "label": "Sections de l’équipement",
+        "home": "Vue d’ensemble",
+        "inventory": "Pièces",
+        "maintenance": "Entretien",
+        "history": "Historique"
+      },
+      "allWork": "Journal d’entretien complet",
+      "noWork": "Aucun travail enregistré pour l’instant.",
+      "welcome": {
+        "title": "Bienvenue : voici ton équipement",
+        "addGear": "Ajouter ton premier équipement"
+      },
+      "devices": "Appareils",
+      "emptyAnalysis": "Les comparaisons apparaissent dès que tu as ajouté un équipement ou des pièces.",
+      "historyViews": {
+        "label": "Affichage de l’historique",
+        "history": "Chronologie",
+        "analysis": "Comparaisons"
+      },
+      "createMenu": "Modèles et catalogue"
+    },
+    "stock": {
+      "purchases": {
+        "summary": "Achats pour le stock · {{total}}",
+        "help": "Tous les achats pour le stock sur la période choisie, sans attribution à un équipement – même après le montage.",
+        "loading": "Chargement des achats pour le stock…",
+        "failed": "Impossible de charger les achats pour le stock.",
+        "unassigned": "Sans pièce",
+        "undated": "Sans date"
+      }
+    },
+    "takeoverNotice": {
+      "title": "Le passage à l’historique de l’atelier est en attente",
+      "metric": "Valeur concernée : {{metric}}.",
+      "items": "Entrées concernées",
+      "unnamedGear": "Équipement sans nom",
+      "unnamedPart": "Pièce sans nom",
+      "atGear": "sur {{gear}}",
+      "openGear": "Ouvrir {{gear}}",
+      "openStock": "Aller à l’équipement",
+      "cause": {
+        "balance_loss": "Le total enregistré pour {{metric}} ne peut pas être déduit de tes activités. Vérifie la valeur et la date de montage.",
+        "invalid_identity": "L’entrée est enregistrée en double.",
+        "unresolved_assignment": "Des activités sont associées à cet équipement, qui n’existe plus. Associe-les à un autre équipement.",
+        "invalidParent": "La pièce est montée sur une entrée qui ne lui correspond pas. Monte-la sur l’équipement ou sur un ensemble adapté.",
+        "fillRequiresAssembly": "Le remplissage n’est associé à aucune roue. Associe-le à la roue dans laquelle il se trouve.",
+        "initialFillRequired": "Le premier remplissage manque pour l’appoint. Enregistre d’abord le remplissage.",
+        "other": "Cette entrée ne peut pas être reprise telle quelle dans l’historique. Vérifie ses données."
+      },
+      "unbalanced": {
+        "balance_loss": "Les totaux enregistrés ne peuvent pas être entièrement déduits de tes activités et de tes valeurs initiales.",
+        "invalid_identity": "Un équipement ou une pièce est enregistré en double ou sans identifiant valide.",
+        "unresolved_assignment": "Une activité est associée à un équipement qui n’existe plus.",
+        "cost_overflow": "La somme des coûts enregistrés est trop élevée pour être reprise.",
+        "source_totals": "Tes données ont changé pendant la vérification et ne concordent pas.",
+        "other": "Tes données d’équipement précédentes ne concordent pas.",
+        "action": "En attendant, tout fonctionne comme d’habitude. Dès que tes données d’équipement changent, une nouvelle vérification a lieu automatiquement. Si ce message persiste, contacte l’administration."
+      },
+      "blocked": {
+        "message": "Certaines de tes données précédentes ne peuvent pas être reprises dans l’historique.",
+        "action": "En attendant, tout fonctionne comme d’habitude. Dès que tu modifies les données concernées, une nouvelle vérification a lieu automatiquement. Si ce message persiste, contacte l’administration."
+      },
+      "retrying": {
+        "message": "La dernière tentative a rencontré un problème passager.",
+        "at": "Une nouvelle tentative démarre automatiquement le {{time}}. Tu n’as rien à faire.",
+        "later": "Une nouvelle tentative démarre automatiquement. Tu n’as rien à faire."
+      },
+      "fixItems": "En attendant, tout fonctionne comme d’habitude. Après ta modification, une nouvelle vérification a lieu automatiquement.",
+      "failed": {
+        "title": "Le passage à l’historique de l’atelier a échoué",
+        "permanent": "Une erreur est survenue lors de la reprise de tes données d’équipement, et une nouvelle tentative ne la corrigerait pas.",
+        "exhausted": "Plusieurs tentatives ont échoué à cause d’un problème du serveur.",
+        "action": "Tes données actuelles sont inchangées et tout fonctionne comme d’habitude. L’administration est informée. Une nouvelle tentative démarre automatiquement après une mise à jour du serveur ou une modification de ton équipement."
+      }
     },
     "names": {
       "purchased": "acheté le {{date}}",
@@ -8815,7 +9006,7 @@
       "backToGear": "← Équipement",
       "backToOverview": "Retour à la vue d’ensemble",
       "error": "Erreur",
-      "loadingGear": "Chargement de l’équipement...",
+      "loadingGear": "Chargement de l’équipement…",
       "no": "Non",
       "notSet": "Non défini",
       "now": "Maintenant",
@@ -8917,7 +9108,6 @@
       "noMatches": "Aucun résultat",
       "notes": "Notes",
       "purchaseDate": "Date d’achat",
-      "purchasePriceEur": "Prix d’achat (EUR)",
       "purchasePrice": "Prix d’achat",
       "recommendedOption": "{{label}} (recommandé)",
       "removeDefaultAria": "Retirer le sport par défaut {{index}}",
@@ -8928,7 +9118,6 @@
       "typeSuggestions": "Suggestions de type",
       "useCustomType": "Utiliser « {{value}} »",
       "weight": "Poids",
-      "weightG": "Poids (g)",
       "yes": "Oui",
       "placeholders": {
         "name": {
@@ -9045,10 +9234,6 @@
       "saveFailed": "Échec de l’enregistrement."
     },
     "merge": {
-      "failed": "La fusion a échoué.",
-      "found": "{{count}} doublons possibles trouvés.",
-      "ignore": "Ignorer",
-      "keepName": "Garder {{name}}",
       "confirm": "Fusionner",
       "conflict": {
         "type": "Les deux équipements ont des types différents. Harmonise le type avant de les fusionner.",
@@ -9254,7 +9439,6 @@
       "lsrClicks": "Clics LSR",
       "minimumOne": "Au moins un réglage doit rester.",
       "new": "Créer un réglage",
-      "newShort": "+ Nouveau",
       "pressurePsi": "Pression (psi)",
       "rearModel": "Modèle arrière",
       "rearPadType": "Type de plaquette arrière",
@@ -9267,7 +9451,6 @@
       "saddleHeightMm": "Hauteur de selle (mm)",
       "saddleModel": "Modèle de selle",
       "setActive": "Marquer comme actif",
-      "snapshotComponents": "Instantané de {{count}} composants",
       "snapshotNote": "Cette liste indique seulement ce qui était monté lors de l’enregistrement. Elle ne change rien sur le vélo.",
       "stemLengthMm": "Longueur de potence (mm)",
       "tires": "Pneus",
@@ -10501,9 +10684,7 @@
       "clarify": "Clarifier l’état"
     },
     "gear": {
-      "title": "Équipement",
-      "none": "Aucun équipement",
-      "remove": "Retirer"
+      "title": "Équipement"
     },
     "filters": {
       "trigger": "Filtres",
@@ -10969,7 +11150,11 @@
     },
     "navigation": {
       "previousYear": "Année précédente",
-      "nextYear": "Année suivante"
+      "nextYear": "Année suivante",
+      "previousWeeks_one": "{{count}} semaine en arrière",
+      "previousWeeks_other": "{{count}} semaines en arrière",
+      "nextWeeks_one": "{{count}} semaine en avant",
+      "nextWeeks_other": "{{count}} semaines en avant"
     },
     "summary": {
       "distance": "Distance",
@@ -11010,6 +11195,17 @@
     "heatmap": {
       "title": "Heatmap TSS {{year}}",
       "description": "Charge d'entraînement quotidienne (TSS). Uniquement les activités avec TSS calculé, par exemple le cyclisme avec capteur de Power ou zones HR."
+    },
+    "maintenance": {
+      "toggle": "Entretien",
+      "forecast": "Prévu {{when}} si ton utilisation reste la même",
+      "forecastShort": "vers {{when}}",
+      "more": "+{{count}} entretien",
+      "legend": {
+        "deadline": "Échéance fixe",
+        "forecast": "Prévision si ton utilisation reste la même",
+        "due": "À échéance, affiché aujourd’hui"
+      }
     },
     "hrvWeeklyShort": "moy. 7 j"
   },
