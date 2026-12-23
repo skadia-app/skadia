@@ -3,12 +3,11 @@ package strava
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"strings"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -34,12 +33,11 @@ func (g *GearImporter) Name() string        { return "gear" }
 func (g *GearImporter) Description() string { return "Ausrustung (Fahrräder, Schuhe, Komponenten)" }
 func (g *GearImporter) Priority() int       { return 20 }
 
-var gearFiles = []string{"bikes.csv", "shoes.csv", "components.csv"}
-
 func (g *GearImporter) Detect(src ExportSource) (bool, int, error) {
 	found, count := false, 0
 	var firstErr error
-	for _, file := range gearFiles {
+	for _, file := range []string{gearFiles[0].file, gearFiles[1].file, partsFile} {
+		// The import reports a file that cannot be read.
 		detected, rows, err := detectCSV(src, file)
 		found = found || detected
 		count += rows
@@ -49,262 +47,171 @@ func (g *GearImporter) Detect(src ExportSource) (bool, int, error) {
 }
 
 func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*ImportResult, error) {
+	// On a switched account each new item becomes a workshop entry from this import.
+	ctx = database.WithWorkshopSource(ctx, database.WorkshopSourceImport)
 	result := &ImportResult{}
 
-	// Maps Strava bike name → skadia gear ID (for component assignment)
-	bikeNameToID := make(map[string]string)
-
-	var batchIDPtr *string
-	if params.JobID != "" {
-		batchIDPtr = &params.JobID
-	}
-
-	bikesRows, bikesErr := params.Source.ReadCSV(gearFiles[0])
-	shoesRows, shoesErr := params.Source.ReadCSV(gearFiles[1])
-	compRows, compErr := params.Source.ReadCSV(gearFiles[2])
-	for i, err := range []error{bikesErr, shoesErr, compErr} {
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			reason := importutil.SafeErrorReason(err)
-			slog.Warn("strava gear: cannot read file", "file_index", i+1, "reason", importutil.LogReason(err))
-			result.Fail(importutil.FailedFileUnreadable, gearFiles[i], fmt.Sprintf("gear file %d (csv): %s", i+1, reason))
-		}
-	}
-
+	files := []string{gearFiles[0].file, gearFiles[1].file, partsFile}
+	fileRows := make([][][]string, len(files))
+	unreadable := make([]error, len(files))
 	total := 0
-	if bikesErr == nil && len(bikesRows) >= 2 {
-		total += len(bikesRows) - 1
-	}
-	if shoesErr == nil && len(shoesRows) >= 2 {
-		total += len(shoesRows) - 1
-	}
-	if compErr == nil && len(compRows) >= 2 {
-		total += len(compRows) - 1
+	for i, file := range files {
+		fileRows[i], unreadable[i] = exportRows(params.Source, file)
+		total += max(len(fileRows[i])-1, 0)
 	}
 	current := 0
-
-	// --- Bikes ---
-	if bikesErr == nil && len(bikesRows) >= 2 {
-		hdr := CSVHeader(bikesRows[0])
-		for i, row := range bikesRows[1:] {
-			current++
-			if params.OnProgress != nil {
-				params.OnProgress(current, total, fmt.Sprintf("gear: %d/%d", current, total))
-			}
-
-			name := hdrVal(row, hdr, "Fahrradname")
-			brand := hdrVal(row, hdr, "Fahrradmarke")
-			modelStr := hdrVal(row, hdr, "Fahrradmodell")
-			sports := hdrVal(row, hdr, "Fahrrad-Standardsportarten")
-
-			// Derive a meaningful display name
-			displayName := buildGearName(name, brand, modelStr)
-
-			tracker := params.DB.NewImportTracker(ctx, params.UserID, "strava", "", nil, batchIDPtr, model.ImportTypeGear)
-			tracker.Processing(ctx)
-
-			modifiers := map[string]any{}
-			if isElectricBikeGear(sports, displayName) {
-				modifiers["is_electric"] = true
-			}
-
-			// Check for duplicate by name
-			exists, gearID, err := params.DB.GearExistsByNameForUser(ctx, params.UserID, displayName)
-			if err != nil {
-				reason := importutil.SafeErrorReason(err)
-				slog.Warn("strava gear: check exists failed", "module", "gear", "category", "bike", "row", i+1, "reason", importutil.LogReason(err))
-				result.Fail(importutil.FailedEntryNotSaved, displayName, fmt.Sprintf("gear bike row %d: %s", i+1, reason))
-				tracker.Error(ctx, err)
-				continue
-			}
-			if exists {
-				result.Skipped++
-				bikeNameToID[name] = gearID
-				tracker.Skipped(ctx, "duplicate", nil)
-				continue
-			}
-
-			var brandPtr, modelPtr *string
-			if brand != "" {
-				brandPtr = &brand
-			}
-			if modelStr != "" {
-				modelPtr = &modelStr
-			}
-
-			var applicablePredicates *[]gear.GearDefaultPredicate
-			if sports != "" {
-				_, preds := mapStravaDefaultSportDefaults(sports)
-				applicablePredicates = &preds
-			}
-
-			create := &model.GearCreate{
-				Name:                      displayName,
-				Type:                      "bike",
-				Brand:                     brandPtr,
-				Model:                     modelPtr,
-				ApplicableSportPredicates: applicablePredicates,
-				Modifiers:                 modifiers,
-			}
-
-			gear, err := params.DB.CreateGear(ctx, params.UserID, create)
-			if err != nil {
-				reason := importutil.SafeErrorReason(err)
-				slog.Warn("strava gear: create bike failed", "module", "gear", "category", "bike", "row", i+1, "reason", importutil.LogReason(err))
-				result.Fail(importutil.FailedEntryNotSaved, displayName, fmt.Sprintf("gear bike row %d: %s", i+1, reason))
-				tracker.Error(ctx, errors.New(reason))
-				continue
-			}
-			bikeNameToID[name] = gear.ID
-			tracker.Completed(ctx, "")
-			result.Imported++
-			slog.Info("strava gear: imported bike", "id", gear.ID)
+	progress := func() {
+		current++
+		if params.OnProgress != nil {
+			params.OnProgress(current, total, fmt.Sprintf("gear: %d/%d", current, total))
 		}
 	}
-
-	// --- Shoes ---
-	if shoesErr == nil && len(shoesRows) >= 2 {
-		hdr := CSVHeader(shoesRows[0])
-		for i, row := range shoesRows[1:] {
-			current++
-			if params.OnProgress != nil {
-				params.OnProgress(current, total, fmt.Sprintf("gear: %d/%d", current, total))
-			}
-
-			name := hdrVal(row, hdr, "Schuhname")
-			brand := hdrVal(row, hdr, "Schuhmarke")
-			modelStr := hdrVal(row, hdr, "Schuhmodell")
-			sports := hdrVal(row, hdr, "Schuh-Standardsportarten")
-
-			displayName := buildGearName(name, brand, modelStr)
-
-			tracker := params.DB.NewImportTracker(ctx, params.UserID, "strava", "", nil, batchIDPtr, model.ImportTypeGear)
-			tracker.Processing(ctx)
-
-			// Check for duplicate by name
-			exists, _, err := params.DB.GearExistsByNameForUser(ctx, params.UserID, displayName)
-			if err != nil {
-				reason := importutil.SafeErrorReason(err)
-				slog.Warn("strava gear: check exists failed", "module", "gear", "category", "shoes", "row", i+1, "reason", importutil.LogReason(err))
-				result.Fail(importutil.FailedEntryNotSaved, displayName, fmt.Sprintf("gear shoes row %d: %s", i+1, reason))
-				tracker.Error(ctx, err)
-				continue
-			}
-			if exists {
-				result.Skipped++
-				tracker.Skipped(ctx, "duplicate", nil)
-				continue
-			}
-
-			var brandPtr, modelPtr *string
-			if brand != "" {
-				brandPtr = &brand
-			}
-			if modelStr != "" {
-				modelPtr = &modelStr
-			}
-
-			var applicablePredicates *[]gear.GearDefaultPredicate
-			if sports != "" {
-				_, preds := mapStravaDefaultSportDefaults(sports)
-				applicablePredicates = &preds
-			}
-
-			create := &model.GearCreate{
-				Name:                      displayName,
-				Type:                      mapStravaShoeType(sports),
-				Brand:                     brandPtr,
-				Model:                     modelPtr,
-				ApplicableSportPredicates: applicablePredicates,
-			}
-
-			gear, err := params.DB.CreateGear(ctx, params.UserID, create)
-			if err != nil {
-				reason := importutil.SafeErrorReason(err)
-				slog.Warn("strava gear: create shoes failed", "module", "gear", "category", "shoes", "row", i+1, "reason", importutil.LogReason(err))
-				result.Fail(importutil.FailedEntryNotSaved, displayName, fmt.Sprintf("gear shoes row %d: %s", i+1, reason))
-				tracker.Error(ctx, errors.New(reason))
-				continue
-			}
-			tracker.Completed(ctx, "")
-			result.Imported++
-			slog.Info("strava gear: imported shoes", "id", gear.ID)
-		}
+	fail := func(count *importutil.KindResult, file, items int, reason string, err error) {
+		slog.Warn("strava gear: file not imported", "module", "gear", "file_index", file+1, "reason", importutil.LogReason(err))
+		count.Fail(items, reason, files[file])
+		result.Errors = append(result.Errors, fmt.Sprintf("gear file %d (csv): %s", file+1, importutil.SafeErrorReason(err)))
 	}
 
-	// --- Components ---
-	if compErr == nil && len(compRows) >= 2 {
-		hdr := CSVHeader(compRows[0])
-		for i, row := range compRows[1:] {
-			current++
-			if params.OnProgress != nil {
-				params.OnProgress(current, total, fmt.Sprintf("gear: %d/%d", current, total))
-			}
-
-			bikeName := hdrVal(row, hdr, "Fahrradname")
-			compType := hdrVal(row, hdr, "Komponentenart")
-			compBrand := hdrVal(row, hdr, "Komponentenmarke")
-			compModel := hdrVal(row, hdr, "Komponentenmodell")
-
-			gearID, ok := bikeNameToID[bikeName]
-			if !ok || gearID == "" {
-				// Try to look up gear by name
-				exists, id, err := params.DB.GearExistsByNameForUser(ctx, params.UserID, bikeName)
-				if err != nil {
-					result.Fail(importutil.FailedEntryNotSaved, bikeName+": "+compType, fmt.Sprintf("gear component row %d: %s", i+1, importutil.SafeErrorReason(err)))
-					continue
-				}
-				if !exists {
-					result.Skipped++
-					continue
-				}
-				gearID = id
-				bikeNameToID[bikeName] = gearID
-			}
-
-			compName := compType
-			if compModel != "" {
-				compName = compType + " " + compModel
-			}
-
-			var brandPtr, modelPtr *string
-			if compBrand != "" {
-				b := strings.TrimSpace(compBrand)
-				brandPtr = &b
-			}
-			if compModel != "" {
-				m := strings.TrimSpace(compModel)
-				modelPtr = &m
-			}
-
-			mappedType := mapComponentType(compType)
-			exists, err := g.skipOrUpdateExistingComponent(ctx, params, gearID, compName, mappedType, i+1)
-			if err != nil {
-				result.Fail(importutil.FailedEntryNotSaved, bikeName+": "+compType, fmt.Sprintf("gear component row %d: %s", i+1, importutil.SafeErrorReason(err)))
-				continue
-			}
-			if exists {
-				result.Skipped++
-				continue
-			}
-
-			create := &model.GearComponentCreate{
-				Name:  compName,
-				Type:  mappedType,
-				Brand: brandPtr,
-				Model: modelPtr,
-			}
-
-			if _, err := params.DB.CreateComponent(ctx, gearID, create); err != nil {
-				slog.Warn("strava gear: create component failed", "module", "gear", "category", "component", "row", i+1, "type", mappedType, "reason", importutil.LogReason(err))
-				result.Fail(importutil.FailedEntryNotSaved, bikeName+": "+compType, fmt.Sprintf("gear component row %d: %s", i+1, importutil.SafeErrorReason(err)))
-				continue
-			}
-			result.Imported++
+	gearCount := importutil.KindResult{Kind: "gear"}
+	var bikes []sourceGear
+	for i, f := range gearFiles {
+		rows := fileRows[i]
+		if err := unreadable[i]; err != nil {
+			fail(&gearCount, i, 1, importutil.FailedFileUnreadable, err)
+			continue
+		}
+		gears, err := matchSourceGear(ctx, params.DB, params.UserID, f, rows)
+		if err != nil {
+			fail(&gearCount, i, len(rows)-1, importutil.FailedEntryNotSaved, err)
+			continue
+		}
+		g.importGear(ctx, params, f, rows, gears, progress, &gearCount, result)
+		if f.scope == "bike" {
+			bikes = gears
 		}
 	}
+	result.AddKind(gearCount)
 
-	slog.Info("strava gear import done", "imported", result.Imported, "skipped", result.Skipped)
+	partCount := importutil.KindResult{Kind: "parts"}
+	last := len(files) - 1
+	if err := unreadable[last]; err != nil {
+		fail(&partCount, last, 1, importutil.FailedFileUnreadable, err)
+	} else if rows := fileRows[last]; len(rows) > 1 {
+		g.importParts(ctx, params, rows, bikes, progress, &partCount, result)
+	}
+	result.AddKind(partCount)
+
+	slog.Info("strava gear import done", "imported", result.Imported, "skipped", result.Skipped, "open", result.Open, "errors", len(result.Errors))
 	return result, nil
+}
+
+// importGear creates the gear of one file that the account does not have yet.
+func (g *GearImporter) importGear(ctx context.Context, params ImportParams, f gearFile, rows [][]string, gears []sourceGear, progress func(), count *importutil.KindResult, result *ImportResult) {
+	for i := range gears {
+		row := &gears[i]
+		progress()
+		tracker := params.DB.NewImportTracker(ctx, params.UserID, "strava", "", nil, jobBatchID(params), model.ImportTypeGear)
+		tracker.Processing(ctx)
+
+		switch {
+		case row.match.Open():
+			count.Open++
+			importutil.AddReview(&count.Review, importutil.ReviewGearMatch, row.displayName)
+			tracker.Skipped(ctx, database.ErrWorkshopPreviewRequired.Error(), nil)
+			continue
+		case row.match.ID != "":
+			count.Skipped++
+			tracker.Skipped(ctx, "duplicate", nil)
+			continue
+		}
+
+		create := &model.GearCreate{ID: row.match.SourceID, Name: row.displayName, Type: "bike", Brand: optional(row.brand), Model: optional(row.model)}
+		if row.sports != "" {
+			_, preds := mapStravaDefaultSportDefaults(row.sports)
+			create.ApplicableSportPredicates = &preds
+		}
+		if f.scope == "shoes" {
+			create.Type = mapStravaShoeType(row.sports)
+		} else if isElectricBikeGear(row.sports, row.displayName) {
+			create.Modifiers = map[string]any{"is_electric": true}
+		}
+		created, err := params.DB.CreateGear(ctx, params.UserID, create)
+		if err != nil {
+			// Another import may have created the same row meanwhile.
+			if now, matchErr := matchSourceGear(ctx, params.DB, params.UserID, f, rows); matchErr == nil && now[i].match.ID != "" {
+				row.match = now[i].match
+				count.Skipped++
+				tracker.Skipped(ctx, "duplicate", nil)
+				continue
+			}
+			slog.Warn("strava gear: create failed", "module", "gear", "category", f.scope, "row", i+1, "reason", importutil.LogReason(err))
+			count.Fail(1, importutil.FailedEntryNotSaved, row.displayName)
+			result.Errors = append(result.Errors, fmt.Sprintf("gear %s row %d: %s", f.scope, i+1, importutil.SafeErrorReason(err)))
+			tracker.Error(ctx, err)
+			continue
+		}
+		row.match.ID = created.ID
+		count.Created++
+		if row.match.Similar {
+			importutil.AddReview(&count.Review, importutil.ReviewSimilar, row.displayName)
+		}
+		tracker.Completed(ctx, "")
+	}
+}
+
+// importParts creates the parts of the bikes that are not there yet by name.
+func (g *GearImporter) importParts(ctx context.Context, params ImportParams, rows [][]string, bikes []sourceGear, progress func(), count *importutil.KindResult, result *ImportResult) {
+	hdr := CSVHeader(rows[0])
+	for i, row := range rows[1:] {
+		progress()
+		bikeName, compType := hdrVal(row, hdr, "Fahrradname"), hdrVal(row, hdr, "Komponentenart")
+		compBrand, compModel := hdrVal(row, hdr, "Komponentenmarke"), hdrVal(row, hdr, "Komponentenmodell")
+		compName := strings.TrimSpace(compType + " " + compModel)
+		label := strings.TrimPrefix(bikeName+": "+compName, ": ")
+		fail := func(err error) {
+			count.Fail(1, importutil.FailedEntryNotSaved, label)
+			result.Errors = append(result.Errors, fmt.Sprintf("gear component row %d: %s", i+1, importutil.SafeErrorReason(err)))
+		}
+
+		bike, err := gearNamed(ctx, params.DB, params.UserID, "bike", bikeName, bikes)
+		if err != nil {
+			fail(err)
+			continue
+		}
+		gearID := bike.single()
+		if gearID == "" {
+			count.Open++
+			importutil.AddReview(&count.Review, importutil.ReviewPartGear, label)
+			continue
+		}
+
+		mappedType := mapComponentType(compType)
+		exists, err := g.skipOrUpdateExistingComponent(ctx, params, gearID, compName, mappedType, i+1)
+		if err != nil {
+			fail(err)
+			continue
+		}
+		if exists {
+			count.Skipped++
+			continue
+		}
+		create := &model.GearComponentCreate{Name: compName, Type: mappedType, Brand: optional(compBrand), Model: optional(compModel)}
+		if _, err := params.DB.CreateComponent(ctx, gearID, create); err != nil {
+			slog.Warn("strava gear: create component failed", "module", "gear", "category", "component", "row", i+1, "type", mappedType, "reason", importutil.LogReason(err))
+			fail(err)
+			continue
+		}
+		count.Created++
+	}
+}
+
+func jobBatchID(params ImportParams) *string { return optional(params.JobID) }
+
+func optional(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }
 
 // buildGearName constructs a display name from name, brand, and model fields.

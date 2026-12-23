@@ -51,8 +51,10 @@ func TestUnreadableColumnsStopTheExportOrTheirModule(t *testing.T) {
 		{"activities", with("activities.csv", french), nil, "activities: unsupported export language"},
 		{"activities selected", with("activities.csv", french), []string{"activities"}, "activities: unsupported export language"},
 		{"activities not selected", with("activities.csv", french), []string{"routes"}, ""},
-		{"gear", with("shoes.csv", [][]string{{"Nom"}, {"Example"}}), nil, "gear: unsupported format"},
-		{"components", with("components.csv", [][]string{{"Fahrradname", "Type"}, {"Example bike", "Chaîne"}}), nil, "gear: unsupported format"},
+		{"gear", map[string][][]string{"activities.csv": german["activities.csv"], "shoes.csv": {{"Nom"}, {"Example"}}}, nil, "gear: unsupported format"},
+		{"components", map[string][][]string{"activities.csv": german["activities.csv"], "components.csv": {{"Fahrradname", "Type"}, {"Example bike", "Chaîne"}}}, nil, "gear: unsupported format"},
+		// The import leaves out this file only, see TestGearImporterMissingColumns.
+		{"one of the gear files", with("shoes.csv", [][]string{{"Nom"}, {"Example"}}), nil, ""},
 		{"gear not selected", with("shoes.csv", [][]string{{"Nom"}, {"Example"}}), []string{"activities"}, ""},
 		{"profile", with("profile.csv", [][]string{{"Sexe", "Poids"}, {"Homme", "70.0"}}), []string{"profile"}, "profile: unsupported format"},
 		{"media", with("media.csv", [][]string{{"Fichier"}, {"media/example.jpg"}}), []string{"media"}, "media: unsupported format"},
