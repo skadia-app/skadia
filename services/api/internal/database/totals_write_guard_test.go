@@ -61,6 +61,8 @@ var totalsWriterExceptions = []totalsWriterException{
 		"initial INSERT of the second part of a split; both parts get ApplyActivityTotals right after"},
 	{"internal/dataimport/value_decisions_dem.go", "markImportedDEMDecisionsFallbackTx",
 		"data import: turns imported dem decisions into the dem_unavailable fallback and sets the elevation columns to the file values of the same rows, in the transaction that inserts them (the imported streams carry recorded altitude)"},
+	{"internal/database/testdb/equipment.go", "SeedLegacyEquipment",
+		"test data only: synthetic activities whose totals belong to the equipment totals inserted with them"},
 
 	// Dynamic SET lists: the scanner cannot see the column names, another
 	// guard keeps the governed columns out.
