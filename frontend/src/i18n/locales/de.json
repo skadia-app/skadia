@@ -473,102 +473,6 @@
       "bavariaLandslides": "Rutschungen Bayern (Gefahrenhinweis)"
     }
   },
-  "searchList": {
-    "noMatch": "Nichts passt zur Suche.",
-    "more_one": "{{count}} weiterer Eintrag. Grenze die Liste mit der Suche ein.",
-    "more_other": "{{count}} weitere Einträge. Grenze die Liste mit der Suche ein."
-  },
-  "mapSource": {
-    "applied": "Die Felder sind ausgefüllt. Prüfe mit „{{test}}“, ob der Dienst Bilder liefert, und vergleiche die Attribution mit den Angaben des Anbieters."
-  },
-  "mapService": {
-    "title": "Kartendienst durchsuchen (WMS oder WMTS, optional)",
-    "hint": "Gib die Adresse eines Kartendienstes ein und wähle Ebenen daraus. Dein Browser fragt den Dienst dafür direkt ab. Antwortet er mit WMS und du möchtest WMTS, hänge ?SERVICE=WMTS an die Adresse an, oder &SERVICE=WMTS, wenn sie schon ein ? enthält.",
-    "address": "Adresse des Dienstes",
-    "load": "Ebenen anzeigen",
-    "loading": "Ebenen werden geladen …",
-    "found_one": "{{service}}: {{count}} Ebene",
-    "found_other": "{{service}}: {{count}} Ebenen",
-    "terms": "Angaben des Anbieters",
-    "fees": "Kosten und Lizenz:",
-    "access": "Einschränkungen:",
-    "noTerms": "Der Dienst nennt keine Nutzungsbedingungen. Prüfe sie beim Anbieter.",
-    "search": "Ebenen suchen",
-    "layers": "Ebenen",
-    "limit_one": "Dieser Dienst erlaubt nur {{count}} Ebene je Karte.",
-    "limit_other": "Dieser Dienst erlaubt höchstens {{count}} Ebenen je Karte.",
-    "style": "Stil für „{{title}}“",
-    "defaultStyle": "Standard des Dienstes",
-    "apply": "Felder ausfüllen",
-    "layerProblems": {
-      "projection": "Nicht nutzbar: Der Dienst bietet diese Ebene nicht in der Projektion der Karte an (EPSG:3857).",
-      "scale": "Nicht nutzbar: Der Dienst zeichnet diese Ebene bei keiner Zoomstufe der Karte.",
-      "format": "Nicht nutzbar: Der Dienst bietet kein Bildformat an, das der Browser zeigen kann.",
-      "size": "Nicht nutzbar: Der Dienst liefert diese Ebene nicht in Kacheln.",
-      "grid": "Nicht nutzbar: Die Kacheln dieser Ebene liegen in einem anderen Raster als die der Karte.",
-      "levelNames": "Nicht nutzbar: Der Dienst benennt seine Zoomstufen so, dass Skadia daraus keine Adresse bilden kann (zum Beispiel 05 statt 5).",
-      "parameters": "Nicht nutzbar: Der Dienst verlangt für diese Ebene Angaben, die Skadia nicht kennt."
-    },
-    "manual": "Kennst du die Adresse einer Ebene, kannst du sie unten selbst eintragen.",
-    "problems": {
-      "invalid_address": "Das ist keine gültige Webadresse.",
-      "unreachable": "Der Dienst ist nicht erreichbar oder erlaubt keinen direkten Abruf durch den Browser. Skadia fragt immer über https.",
-      "timeout": "Der Dienst hat nicht innerhalb von 60 Sekunden geantwortet.",
-      "too_large": "Die Antwort des Dienstes ist zu groß (mehr als 10 MB).",
-      "no_service": "Unter dieser Adresse antwortet kein Kartendienst, den Skadia lesen kann (WMS oder WMTS). Bei manchen Diensten mit WMTS brauchst du die Adresse der Datei WMTSCapabilities.xml.",
-      "no_layers": "Der Dienst bietet keine Ebenen an.",
-      "refused": "Der Dienst lehnt die Anfrage ab (Status {{status}}).",
-      "service_error": "Der Dienst meldet einen Fehler: {{message}}"
-    },
-    "chosen_one": "Gewählte Ebene",
-    "chosen_other": "Gewählte Ebenen, die unterste zuerst",
-    "remove": "Entfernen",
-    "removeLayer": "„{{title}}“ entfernen",
-    "role": "Verwenden als",
-    "group": "Gruppe mit weiteren Ebenen. Manche Dienste zeichnen dafür nichts.",
-    "times": "Mit Zeitauswahl auf der Karte, wenn du sie als Overlay verwendest.",
-    "imageHost": "Die Kartenbilder kommen von {{host}}.",
-    "noCommonProjection": "Diese Ebenen lassen sich nicht verbinden, weil der Dienst sie in verschiedenen Projektionen anbietet."
-  },
-  "imageryIndex": {
-    "title": "Luftbild oder Karte aus einem Verzeichnis wählen (optional)",
-    "hint": "Das öffentliche Verzeichnis nennt Luftbilder und Karten aus aller Welt, die für das Zeichnen von OpenStreetMap zusammengestellt sind. Dein Browser lädt es direkt vom Anbieter:",
-    "terms": "Das Verzeichnis sagt nicht, ob du eine Karte in Skadia nutzen darfst. Lies vor dem Speichern die Angaben zur Lizenz.",
-    "load": "Verzeichnis laden (etwa {{size}} MB)",
-    "loading": "Das Verzeichnis wird geladen …",
-    "loaded_one": "Das Verzeichnis hat {{count}} nutzbare Karte.",
-    "loaded_other": "Das Verzeichnis hat {{count}} nutzbare Karten.",
-    "coverage": "Abdeckung",
-    "local": "Ausschnitt ({{count}})",
-    "worldwide": "Weltweit ({{count}})",
-    "section": "Der Ausschnitt ist der, den die Hauptkarte zuletzt gezeigt hat.",
-    "firstSection": "Der Ausschnitt ist die Startansicht der Hauptkarte, weil noch kein anderer gespeichert ist.",
-    "leftOut": "Die Suche gilt für die gewählte Abdeckung. Karten, die Skadia nicht zeigen kann, fehlen, zum Beispiel solche mit einem Zugangsschlüssel.",
-    "entries": "Karten",
-    "search": "Karten suchen",
-    "use": "Übernehmen",
-    "useEntry": "„{{name}}“ übernehmen",
-    "license": "Angaben zur Lizenz",
-    "noLicense": "Lizenz unbekannt",
-    "credit": "Quelle: {{credit}}",
-    "maybeOnlyForOsm": "Die Erlaubnis des Anbieters gilt möglicherweise nur für OpenStreetMap. Für andere Zwecke kann die Karte verboten sein.",
-    "categories": {
-      "photo": "Luftbild",
-      "map": "Karte",
-      "osmbasedmap": "Karte aus OpenStreetMap-Daten",
-      "elevation": "Gelände",
-      "other": "Sonstiges",
-      "historicphoto": "Älteres Luftbild",
-      "historicmap": "Historische Karte",
-      "qa": "Prüfkarte für OpenStreetMap"
-    },
-    "problems": {
-      "unreachable": "Das Verzeichnis ist nicht erreichbar. Du kannst die Karte trotzdem von Hand eintragen.",
-      "timeout": "Das Verzeichnis hat nicht rechtzeitig geantwortet. Versuche es später noch einmal.",
-      "too_large": "Das Verzeichnis ist größer als erwartet und wurde nicht geladen.",
-      "changed": "Das Verzeichnis antwortet anders als erwartet. Du kannst die Karte trotzdem von Hand eintragen."
-    }
-  },
   "mapLayersAdmin": {
     "title": "Karten-Layer (Admin)",
     "description": "Systemweite Kachel-Layer: Reihenfolge, Sichtbarkeit, URL und Fähigkeiten.",
@@ -1452,7 +1356,6 @@
       "provider_error": "Fehler beim Social Login. Bitte versuche es erneut.",
       "exchange_failed": "Anmeldung fehlgeschlagen. Bitte versuche es erneut.",
       "invalid_state": "Ungültige Sitzung. Bitte versuche es erneut.",
-      "invalid_timezone": "Nicht unterstützte Zeitzone.",
       "email_required": "E-Mail-Adresse ist erforderlich.",
       "token_and_password_required": "Token und neues Passwort sind erforderlich.",
       "account_deletion_started": "Die endgültige Löschung hat bereits begonnen. Dieses Konto kann nicht mehr wiederhergestellt werden.",
@@ -1507,7 +1410,8 @@
       "invalid_expiry": "Das gewählte Ablaufdatum liegt außerhalb des zulässigen Bereichs.",
       "invalid_api_key_id": "Ungültige API-Schlüssel-ID.",
       "api_key_not_found": "API-Schlüssel nicht gefunden.",
-      "session_auth_required": "Dieser Endpunkt erfordert einen interaktiven Login und kann nicht mit einem API-Schlüssel aufgerufen werden."
+      "session_auth_required": "Dieser Endpunkt erfordert einen interaktiven Login und kann nicht mit einem API-Schlüssel aufgerufen werden.",
+      "invalid_timezone": "Nicht unterstützte Zeitzone."
     }
   },
   "jobs": {
@@ -8601,7 +8505,6 @@
     }
   },
   "calendar": {
-    "hrvWeeklyShort": "Ø 7 T",
     "title": "Kalender",
     "healthData": "Gesundheitsdaten",
     "week": "Woche",
@@ -8658,7 +8561,8 @@
     "heatmap": {
       "title": "TSS-Heatmap {{year}}",
       "description": "Tägliche Trainingsbelastung (TSS). Nur Aktivitäten mit berechnetem TSS, zum Beispiel Radfahren mit Leistungsmesser oder HR-Zonen."
-    }
+    },
+    "hrvWeeklyShort": "Ø 7 T"
   },
   "manualActivity": {
     "title": "Aktivität erstellen",
@@ -10257,7 +10161,12 @@
   },
   "unitNumberInput": {
     "unit": "Einheit",
-    "unitLabel": "Einheit: {{unit}}"
+    "unitLabel": "Einheit: {{unit}}",
+    "units": {
+      "clicks": "Klicks",
+      "turns": "Umdrehungen",
+      "pieces": "Stück"
+    }
   },
   "activityTables": {
     "splits": {
@@ -12583,6 +12492,102 @@
       "once_too_close_other": "Dieser Zeitpunkt liegt zu nah an einem anderen Lauf dieser Aufgabe. Halte mindestens {{count}} Stunden Abstand.",
       "event_schedule_exists": "Das Neuauswerten nach Kartenupdates gibt es schon. Die Seite wurde aktualisiert.",
       "rate_limited": "Diese Aufgabe lief gerade erst. Bitte versuche es später erneut."
+    }
+  },
+  "searchList": {
+    "noMatch": "Nichts passt zur Suche.",
+    "more_one": "{{count}} weiterer Eintrag. Grenze die Liste mit der Suche ein.",
+    "more_other": "{{count}} weitere Einträge. Grenze die Liste mit der Suche ein."
+  },
+  "mapSource": {
+    "applied": "Die Felder sind ausgefüllt. Prüfe mit „{{test}}“, ob der Dienst Bilder liefert, und vergleiche die Attribution mit den Angaben des Anbieters."
+  },
+  "mapService": {
+    "title": "Kartendienst durchsuchen (WMS oder WMTS, optional)",
+    "hint": "Gib die Adresse eines Kartendienstes ein und wähle Ebenen daraus. Dein Browser fragt den Dienst dafür direkt ab. Antwortet er mit WMS und du möchtest WMTS, hänge ?SERVICE=WMTS an die Adresse an, oder &SERVICE=WMTS, wenn sie schon ein ? enthält.",
+    "address": "Adresse des Dienstes",
+    "load": "Ebenen anzeigen",
+    "loading": "Ebenen werden geladen …",
+    "found_one": "{{service}}: {{count}} Ebene",
+    "found_other": "{{service}}: {{count}} Ebenen",
+    "terms": "Angaben des Anbieters",
+    "fees": "Kosten und Lizenz:",
+    "access": "Einschränkungen:",
+    "noTerms": "Der Dienst nennt keine Nutzungsbedingungen. Prüfe sie beim Anbieter.",
+    "search": "Ebenen suchen",
+    "layers": "Ebenen",
+    "limit_one": "Dieser Dienst erlaubt nur {{count}} Ebene je Karte.",
+    "limit_other": "Dieser Dienst erlaubt höchstens {{count}} Ebenen je Karte.",
+    "style": "Stil für „{{title}}“",
+    "defaultStyle": "Standard des Dienstes",
+    "apply": "Felder ausfüllen",
+    "layerProblems": {
+      "projection": "Nicht nutzbar: Der Dienst bietet diese Ebene nicht in der Projektion der Karte an (EPSG:3857).",
+      "scale": "Nicht nutzbar: Der Dienst zeichnet diese Ebene bei keiner Zoomstufe der Karte.",
+      "format": "Nicht nutzbar: Der Dienst bietet kein Bildformat an, das der Browser zeigen kann.",
+      "size": "Nicht nutzbar: Der Dienst liefert diese Ebene nicht in Kacheln.",
+      "grid": "Nicht nutzbar: Die Kacheln dieser Ebene liegen in einem anderen Raster als die der Karte.",
+      "levelNames": "Nicht nutzbar: Der Dienst benennt seine Zoomstufen so, dass Skadia daraus keine Adresse bilden kann (zum Beispiel 05 statt 5).",
+      "parameters": "Nicht nutzbar: Der Dienst verlangt für diese Ebene Angaben, die Skadia nicht kennt."
+    },
+    "manual": "Kennst du die Adresse einer Ebene, kannst du sie unten selbst eintragen.",
+    "problems": {
+      "invalid_address": "Das ist keine gültige Webadresse.",
+      "unreachable": "Der Dienst ist nicht erreichbar oder erlaubt keinen direkten Abruf durch den Browser. Skadia fragt immer über https.",
+      "timeout": "Der Dienst hat nicht innerhalb von 60 Sekunden geantwortet.",
+      "too_large": "Die Antwort des Dienstes ist zu groß (mehr als 10 MB).",
+      "no_service": "Unter dieser Adresse antwortet kein Kartendienst, den Skadia lesen kann (WMS oder WMTS). Bei manchen Diensten mit WMTS brauchst du die Adresse der Datei WMTSCapabilities.xml.",
+      "no_layers": "Der Dienst bietet keine Ebenen an.",
+      "refused": "Der Dienst lehnt die Anfrage ab (Status {{status}}).",
+      "service_error": "Der Dienst meldet einen Fehler: {{message}}"
+    },
+    "chosen_one": "Gewählte Ebene",
+    "chosen_other": "Gewählte Ebenen, die unterste zuerst",
+    "remove": "Entfernen",
+    "removeLayer": "„{{title}}“ entfernen",
+    "role": "Verwenden als",
+    "group": "Gruppe mit weiteren Ebenen. Manche Dienste zeichnen dafür nichts.",
+    "times": "Mit Zeitauswahl auf der Karte, wenn du sie als Overlay verwendest.",
+    "imageHost": "Die Kartenbilder kommen von {{host}}.",
+    "noCommonProjection": "Diese Ebenen lassen sich nicht verbinden, weil der Dienst sie in verschiedenen Projektionen anbietet."
+  },
+  "imageryIndex": {
+    "title": "Luftbild oder Karte aus einem Verzeichnis wählen (optional)",
+    "hint": "Das öffentliche Verzeichnis nennt Luftbilder und Karten aus aller Welt, die für das Zeichnen von OpenStreetMap zusammengestellt sind. Dein Browser lädt es direkt vom Anbieter:",
+    "terms": "Das Verzeichnis sagt nicht, ob du eine Karte in Skadia nutzen darfst. Lies vor dem Speichern die Angaben zur Lizenz.",
+    "load": "Verzeichnis laden (etwa {{size}} MB)",
+    "loading": "Das Verzeichnis wird geladen …",
+    "loaded_one": "Das Verzeichnis hat {{count}} nutzbare Karte.",
+    "loaded_other": "Das Verzeichnis hat {{count}} nutzbare Karten.",
+    "coverage": "Abdeckung",
+    "local": "Ausschnitt ({{count}})",
+    "worldwide": "Weltweit ({{count}})",
+    "section": "Der Ausschnitt ist der, den die Hauptkarte zuletzt gezeigt hat.",
+    "firstSection": "Der Ausschnitt ist die Startansicht der Hauptkarte, weil noch kein anderer gespeichert ist.",
+    "leftOut": "Die Suche gilt für die gewählte Abdeckung. Karten, die Skadia nicht zeigen kann, fehlen, zum Beispiel solche mit einem Zugangsschlüssel.",
+    "entries": "Karten",
+    "search": "Karten suchen",
+    "use": "Übernehmen",
+    "useEntry": "„{{name}}“ übernehmen",
+    "license": "Angaben zur Lizenz",
+    "noLicense": "Lizenz unbekannt",
+    "credit": "Quelle: {{credit}}",
+    "maybeOnlyForOsm": "Die Erlaubnis des Anbieters gilt möglicherweise nur für OpenStreetMap. Für andere Zwecke kann die Karte verboten sein.",
+    "categories": {
+      "photo": "Luftbild",
+      "map": "Karte",
+      "osmbasedmap": "Karte aus OpenStreetMap-Daten",
+      "elevation": "Gelände",
+      "other": "Sonstiges",
+      "historicphoto": "Älteres Luftbild",
+      "historicmap": "Historische Karte",
+      "qa": "Prüfkarte für OpenStreetMap"
+    },
+    "problems": {
+      "unreachable": "Das Verzeichnis ist nicht erreichbar. Du kannst die Karte trotzdem von Hand eintragen.",
+      "timeout": "Das Verzeichnis hat nicht rechtzeitig geantwortet. Versuche es später noch einmal.",
+      "too_large": "Das Verzeichnis ist größer als erwartet und wurde nicht geladen.",
+      "changed": "Das Verzeichnis antwortet anders als erwartet. Du kannst die Karte trotzdem von Hand eintragen."
     }
   }
 }

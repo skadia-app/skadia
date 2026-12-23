@@ -1,8 +1,11 @@
 package gear
 
-import "slices"
+import (
+	"fmt"
+	"slices"
 
-import "fmt"
+	"github.com/skadia-app/skadia/services/api/internal/gear/catalog"
+)
 
 // UserSchemaDefinition carries per-type user customizations.
 // Users may extend existing GearTypes with extra attributes and extra
@@ -66,6 +69,7 @@ func MergeSchemaWithUserCustom(base GearSchema, custom []UserSchemaDefinition) (
 		UnitGroups:      base.UnitGroups,
 		GearTypes:       make([]GearType, len(base.GearTypes)),
 		ComponentTypes:  base.ComponentTypes,
+		Templates:       base.Templates,
 		Attributes:      make([]Attribute, len(base.Attributes)),
 		OptionSets:      make([]OptionSet, len(base.OptionSets)),
 	}
@@ -107,12 +111,12 @@ func MergeSchemaWithUserCustom(base GearSchema, custom []UserSchemaDefinition) (
 			if _, isSys := sysKeys[ek]; !isSys {
 				return GearSchema{}, fmt.Errorf("gear schema merge: ExtraAttrKey %q is not a known attribute", ek)
 			}
-			if !containsStr(gt.AttributeKeys, ek) {
+			if !slices.Contains(gt.AttributeKeys, ek) {
 				gt.AttributeKeys = append(gt.AttributeKeys, ek)
 			}
 		}
 		for _, ea := range def.ExtraAttributes {
-			if !containsStr(gt.AttributeKeys, ea.Key) {
+			if !slices.Contains(gt.AttributeKeys, ea.Key) {
 				gt.AttributeKeys = append(gt.AttributeKeys, ea.Key)
 			}
 		}
@@ -144,10 +148,6 @@ func MergeSchemaWithUserCustom(base GearSchema, custom []UserSchemaDefinition) (
 	return result, nil
 }
 
-func containsStr(ss []string, s string) bool {
-	return slices.Contains(ss, s)
-}
-
 func hasOptionValue(os OptionSet, key string) bool {
 	for _, v := range os.Options {
 		if v.Key == key {
@@ -155,4 +155,29 @@ func hasOptionValue(os OptionSet, key string) bool {
 		}
 	}
 	return false
+}
+
+// WorkshopCatalog adapts the schema to the shared catalog validator.
+func (s GearSchema) WorkshopCatalog() catalog.Registry {
+	r := catalog.NewRegistry(s.Templates)
+	for _, gt := range s.GearTypes {
+		r.AddGearType(gt.Key, catalog.Type{ParentKey: gt.ParentKey, Scope: gt.Scope, AttributeKeys: gt.AttributeKeys, Role: gt.DefaultAssignmentRoleKey, Ages: gt.Ages})
+	}
+	for _, ct := range s.ComponentTypes {
+		r.AddComponentType(ct.Key, catalog.Type{ParentKey: ct.ParentKey, AttributeKeys: ct.AttributeKeys, Workshop: ct.Workshop})
+	}
+	for _, a := range s.Attributes {
+		r.AddAttribute(a.Key, catalog.Attribute{ValueType: a.ValueType, OptionSetKey: a.OptionSetKey, UnitGroup: a.UnitGroup})
+	}
+	for _, ug := range s.UnitGroups {
+		r.AddUnits(ug.Key, ug.AllowedUnits)
+	}
+	for _, os := range s.OptionSets {
+		keys := make([]string, len(os.Options))
+		for i, opt := range os.Options {
+			keys[i] = opt.Key
+		}
+		r.AddOptions(os.Key, keys)
+	}
+	return r
 }

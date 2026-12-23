@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 // ValidationError is a structured error from gear attribute/modifier/scope/predicate validation.
@@ -23,6 +24,11 @@ func (e *ValidationError) Error() string {
 // are missing from attrs produce a validation error.
 func ValidateAttributes(typeKey string, attrs map[string]any) *ValidationError {
 	allowedKeys := resolveAttributeKeys(typeKey)
+	if _, known := LookupGearType(typeKey); known {
+		for _, k := range CatalogAttributeKeys(true) {
+			allowedKeys[k] = true
+		}
+	}
 
 	// Collect the full Attribute definitions for show_when-aware validation.
 	var allowedAttrs []Attribute
@@ -42,6 +48,10 @@ func ValidateAttributes(typeKey string, attrs map[string]any) *ValidationError {
 // show_when.field in vals equals show_when.value. Inactive attributes are
 // silently skipped — even values submitted for inactive fields are ignored.
 func validateWithShowWhen(allowedAttrs []Attribute, vals map[string]any) *ValidationError {
+	return Schema.validateWithShowWhen(allowedAttrs, vals)
+}
+
+func (s GearSchema) validateWithShowWhen(allowedAttrs []Attribute, vals map[string]any) *ValidationError {
 	// Compute the active set: attributes whose show_when condition is satisfied.
 	active := make([]Attribute, 0, len(allowedAttrs))
 	activeKeys := make(map[string]bool, len(allowedAttrs))
@@ -94,7 +104,7 @@ func validateWithShowWhen(allowedAttrs []Attribute, vals map[string]any) *Valida
 		if !found {
 			continue
 		}
-		if err := validateAttributeValue(attr, val); err != nil {
+		if err := s.validateAttributeValue(attr, val); err != nil {
 			return err
 		}
 	}
@@ -185,7 +195,10 @@ func resolveAttributeKeys(typeKey string) map[string]bool {
 	return result
 }
 
-func validateAttributeValue(attr Attribute, val any) *ValidationError {
+func (s GearSchema) validateAttributeValue(attr Attribute, val any) *ValidationError {
+	if err := validateCatalogAttribute(attr.Key, val, time.Now()); err != nil {
+		return err
+	}
 	switch attr.ValueType {
 	case "enum":
 		strVal, ok := val.(string)
@@ -196,7 +209,7 @@ func validateAttributeValue(attr Attribute, val any) *ValidationError {
 				Message: fmt.Sprintf("attribute %q expects a string value", attr.Key),
 			}
 		}
-		os, ok := LookupOptionSet(attr.OptionSetKey)
+		os, ok := s.optionSet(attr.OptionSetKey)
 		if !ok {
 			// Option set not found: we cannot validate the value.
 			return nil
@@ -227,7 +240,7 @@ func validateAttributeValue(attr Attribute, val any) *ValidationError {
 			}
 		}
 	case "multi_enum":
-		return validateMultiEnumValue(attr, val)
+		return s.validateMultiEnumValue(attr, val)
 	case "unit_number":
 		return validateUnitNumberValue(attr, val)
 	case "number":
@@ -258,7 +271,7 @@ func validateAttributeValue(attr Attribute, val any) *ValidationError {
 			}
 		}
 	case "geometry", "object":
-		return validateObjectAttribute(attr, val)
+		return s.validateObjectAttribute(attr, val)
 	default:
 		return &ValidationError{
 			Field:   attr.Key,
@@ -343,7 +356,7 @@ func validateUnitNumberValue(attr Attribute, val any) *ValidationError {
 // validateMultiEnumValue validates a multi_enum attribute value.
 // Accepts []any (or []string) where every element is a valid option key in the
 // referenced OptionSet. Duplicates are rejected.
-func validateMultiEnumValue(attr Attribute, val any) *ValidationError {
+func (s GearSchema) validateMultiEnumValue(attr Attribute, val any) *ValidationError {
 	arrVal, ok := val.([]any)
 	if !ok {
 		return &ValidationError{
@@ -353,7 +366,7 @@ func validateMultiEnumValue(attr Attribute, val any) *ValidationError {
 		}
 	}
 
-	os, hasOptionSet := LookupOptionSet(attr.OptionSetKey)
+	os, hasOptionSet := s.optionSet(attr.OptionSetKey)
 
 	seen := make(map[string]bool, len(arrVal))
 	for i, item := range arrVal {
@@ -403,7 +416,7 @@ func validateMultiEnumValue(attr Attribute, val any) *ValidationError {
 // Subfields, rejecting extra keys and recursively validating each subfield.
 // Required subfields must be present in the object value.
 // show_when conditions on subfields use sibling subfield values as scope.
-func validateObjectAttribute(attr Attribute, val any) *ValidationError {
+func (s GearSchema) validateObjectAttribute(attr Attribute, val any) *ValidationError {
 	objVal, ok := val.(map[string]any)
 	if !ok {
 		return &ValidationError{
@@ -458,7 +471,7 @@ func validateObjectAttribute(attr Attribute, val any) *ValidationError {
 			// Subfield is declared but inactive — silently ignore.
 			continue
 		}
-		if err := validateAttributeValue(sf, subVal); err != nil {
+		if err := s.validateAttributeValue(sf, subVal); err != nil {
 			return err
 		}
 	}

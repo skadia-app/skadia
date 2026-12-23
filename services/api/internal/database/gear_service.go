@@ -231,7 +231,7 @@ func (db *DB) ListServiceIntervals(ctx context.Context, componentID string) ([]m
 }
 
 func (db *DB) CreateServiceInterval(ctx context.Context, componentID string, create *model.GearServiceIntervalCreate) (*model.GearServiceInterval, error) {
-	if !gearmetrics.IsServiceMetric(create.MetricKey) {
+	if !gearmetrics.Metric(create.MetricKey).Is(gearmetrics.Interval) {
 		return nil, fmt.Errorf("unsupported service metric %q", create.MetricKey)
 	}
 	if create.IntervalValue <= 0 {
@@ -259,7 +259,7 @@ func (db *DB) UpdateServiceInterval(ctx context.Context, intervalID string, upda
 		b.Set("name", *update.Name)
 	}
 	if update.MetricKey != nil {
-		if !gearmetrics.IsServiceMetric(*update.MetricKey) {
+		if !gearmetrics.Metric(*update.MetricKey).Is(gearmetrics.Interval) {
 			return nil, fmt.Errorf("unsupported service metric %q", *update.MetricKey)
 		}
 		b.Set("metric_key", *update.MetricKey)

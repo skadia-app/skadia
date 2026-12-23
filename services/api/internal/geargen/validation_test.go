@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/skadia-app/skadia/services/api/internal/gear/catalog"
 	"github.com/skadia-app/skadia/services/api/internal/geargen"
 )
 
@@ -704,5 +705,133 @@ func TestValidateRejectsCrossScopeShowWhen(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "top_level_typ") {
 		t.Errorf("error should mention cross-scope show_when.field, got: %v", err)
+	}
+}
+
+func TestWorkshopCatalogRejectsInvalidDefinitions(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		change  func(*catalog.Registry)
+		problem string
+	}{
+		{"cycle", func(r *catalog.Registry) { r.ComponentTypes["bike.tire"] = catalog.Type{ParentKey: "bike.front_tire"} }, "cyclic parent"},
+		{"unknown parent", func(r *catalog.Registry) { r.ComponentTypes["bike.chain"] = catalog.Type{ParentKey: "missing"} }, "parent"},
+		{"invalid unit", func(r *catalog.Registry) { r.ComponentTypes["bike.chain"].Workshop.Measurements[0].Unit = "ml" }, "unit"},
+		{"invalid rotation", func(r *catalog.Registry) { r.ComponentTypes["bike.chain"].Workshop.RotationMeasurement = "unknown" }, "rotation"},
+		{"speed text", func(r *catalog.Registry) { r.ComponentTypes["bike.chain"].Workshop.SpeedAttribute = "dimensions" }, "speed"},
+		{"invalid set", func(r *catalog.Registry) {
+			r.ComponentTypes["bike.spoke"].Workshop.QuantityAttribute = "bike.spoke_type"
+		}, "quantity"},
+		{"wrong source", func(r *catalog.Registry) { r.ComponentTypes["bike.tubeless_sealant"].Workshop.SourceGearType = "bike" }, "consumable"},
+		{"unknown carrier", func(r *catalog.Registry) { r.ComponentTypes["bike.chainring"].Workshop.MountsOn = []string{"missing"} }, "mount on"},
+		{"unknown removal", func(r *catalog.Registry) { r.ComponentTypes["bike.rim_tape"].Workshop.RemovalDefault = "discard" }, "removal"},
+		{"fill removal", func(r *catalog.Registry) {
+			r.ComponentTypes["bike.tubeless_sealant"].Workshop.RemovalDefault = catalog.RemovalRetire
+		}, "removal"},
+		{"nonvolume", func(r *catalog.Registry) {
+			r.ComponentTypes["bike.tubeless_sealant"].Workshop.QuantityAttribute = "quantity"
+		}, "volume"},
+		{"broken condition", func(r *catalog.Registry) {
+			s, _ := r.Templates["bike"].Slot("shock")
+			s.When[0].Values = []string{"fully"}
+		}, "invalid condition value"},
+		{"contradictory condition", func(r *catalog.Registry) {
+			s, _ := r.Templates["bike"].Slot("chain")
+			s.When[0].OptionalValues = s.When[0].Values
+		}, "condition"},
+		{"unknown child", func(r *catalog.Registry) {
+			s, _ := r.Templates["bike"].Slot("wheel_front")
+			s.Projects["unknown"] = "front"
+		}, "projection"},
+		{"unknown omission", func(r *catalog.Registry) {
+			s, _ := r.Templates["bike"].Slot("wheel_front")
+			s.Omits[0] = "unknown"
+		}, "omission"},
+		{"mismatched type", func(r *catalog.Registry) {
+			s, _ := r.Templates["bike"].Slot("wheel_front")
+			s.Projects["hub"] = "chain"
+		}, "incompatible projected slot"},
+		{"duplicate projection", func(r *catalog.Registry) {
+			s, _ := r.Templates["bike"].Slot("wheel_front")
+			s.Projects["tire"] = "tire_rear"
+		}, "duplicate projected"},
+		{"single alternative", func(r *catalog.Registry) {
+			tpl := r.Templates["bike.wheel"]
+			for i, s := range tpl.Slots {
+				if s.Key == "tube" {
+					tpl.Slots[i].Alternative = ""
+				}
+			}
+		}, "missing alternative"},
+		{"impossible closure", func(r *catalog.Registry) {
+			s, _ := r.Templates["bike.wheel"].Slot("sealant")
+			s.RequiresClosed[0] = "tube"
+		}, "closure"},
+		{"template cycle", func(r *catalog.Registry) {
+			tpl := r.Templates["case"]
+			tpl.Slots[0].ComponentType = "other.case"
+			tpl.Slots[0].Template = "case"
+		}, "cyclic template"},
+		{"task count", func(r *catalog.Registry) { r.Templates["ski"].Tasks[0].Conditions[0].Limit = 2.5 }, "condition"},
+		{"task lead", func(r *catalog.Registry) { r.Templates["ski"].Tasks[0].Conditions[0].Lead = new(6) }, "lead"},
+		{"duplicate key", func(r *catalog.Registry) { r.AddComponentType("bike.chain", catalog.Type{}) }, "duplicate"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := geargen.Load(filepath.Join(repoRoot(t), "config", "gear-schema.yaml"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := s.WorkshopCatalog()
+			tc.change(&r)
+			if err := r.Validate(); err == nil || !strings.Contains(err.Error(), tc.problem) {
+				t.Fatalf("expected %q, got %v", tc.problem, err)
+			}
+		})
+	}
+}
+
+func TestValidateWorkshopTemplateReference(t *testing.T) {
+	s := validSchemaForValidation()
+	s.Templates = []catalog.WorkshopTemplate{{Key: "example", Labels: catalog.Labels{"de": "Test"}, GearType: "missing"}}
+	if err := geargen.Validate(s, taxonomyDir(t), modifiersPath(t)); err == nil || !strings.Contains(err.Error(), "missing") {
+		t.Fatalf("unresolved template gear type: %v", err)
+	}
+}
+
+func TestValidateRejectsHiddenAttributeOutsideType(t *testing.T) {
+	s := validSchemaForValidation()
+	s.GearTypes[0].HiddenAttributeKeys = []string{"missing"}
+	if err := geargen.Validate(s, taxonomyDir(t), modifiersPath(t)); err == nil || !strings.Contains(err.Error(), "hidden_attribute_key") {
+		t.Fatalf("hidden field outside the type: %v", err)
+	}
+}
+
+func TestPartTypesHaveOneGroup(t *testing.T) {
+	load := func() *geargen.Schema {
+		s, err := geargen.Load(filepath.Join(repoRoot(t), "config", "gear-schema.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	ungrouped := load()
+	for i := range ungrouped.ComponentTypes {
+		if ungrouped.ComponentTypes[i].Key == "bike.chain" {
+			ungrouped.ComponentTypes[i].Group = ""
+		}
+	}
+	moved := load()
+	for i := range moved.Templates[0].Slots {
+		if moved.Templates[0].Slots[i].Key == "chain" {
+			moved.Templates[0].Slots[i].Group = "wheels"
+		}
+	}
+	for want, s := range map[string]*geargen.Schema{
+		`component_type "bike.chain" has no group`: ungrouped,
+		`slot "chain" is listed under "wheels"`:    moved,
+	} {
+		if err := geargen.Validate(s, taxonomyDir(t), modifiersPath(t)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("want %q, got %v", want, err)
+		}
 	}
 }

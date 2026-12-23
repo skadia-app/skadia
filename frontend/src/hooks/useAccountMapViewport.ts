@@ -1,10 +1,10 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
-import { authSession, subscribeAuthSession, getAuthSessionGeneration } from '@/lib/authSession'
+import { useEffect, useState } from 'react'
+import { authSession, useAuthSessionRevision } from '@/lib/authSession'
 import { beginViewportSession } from '@/lib/mapViewport'
 
 /** Only camera consumers wait for the account viewport; other routes stay independent. */
 export function useAccountMapViewport(userId: string | undefined): boolean {
-  useSyncExternalStore(subscribeAuthSession, getAuthSessionGeneration)
+  useAuthSessionRevision()
   const session = authSession
   const [loaded, setLoaded] = useState<{ userId: string; session: typeof authSession } | null>(null)
   useEffect(() => {

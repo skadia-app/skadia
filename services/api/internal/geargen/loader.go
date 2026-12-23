@@ -9,6 +9,8 @@ import (
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"gopkg.in/yaml.v3"
+
+	"github.com/skadia-app/skadia/services/api/internal/gear/catalog"
 )
 
 //go:embed schema.json
@@ -161,7 +163,10 @@ type GearType struct {
 	Scope                    string                  `yaml:"scope"`
 	ParentKey                string                  `yaml:"parent_key,omitempty"`
 	DefaultAssignmentRoleKey string                  `yaml:"default_assignment_role_key"`
+	Ages                     bool                    `yaml:"ages,omitempty"`
 	AttributeKeys            []string                `yaml:"attribute_keys,omitempty"`
+	HiddenAttributeKeys      []string                `yaml:"hidden_attribute_keys,omitempty"`
+	Hidden                   bool                    `yaml:"hidden,omitempty"`
 	ModifierKeys             []string                `yaml:"modifier_keys,omitempty"`
 	ApplicableSports         []Predicate             `yaml:"applicable_sports,omitempty"`
 	Slots                    []GearTypeSlot          `yaml:"slots,omitempty"`
@@ -171,23 +176,34 @@ type GearType struct {
 // ComponentType describes a reusable component kind (e.g. bike fork, shock)
 // with optional subtypes and associated attribute keys.
 type ComponentType struct {
-	Key           string    `yaml:"key"`
-	LabelDE       string    `yaml:"label_de"`
-	Labels        LocaleMap `yaml:"labels"`
-	ParentKey     string    `yaml:"parent_key,omitempty"`
-	SubtypeKeys   []string  `yaml:"subtype_keys,omitempty"`
-	AttributeKeys []string  `yaml:"attribute_keys,omitempty"`
+	Workshop      *catalog.PartDefaults `yaml:"workshop"`
+	Key           string                `yaml:"key"`
+	LabelDE       string                `yaml:"label_de"`
+	Labels        LocaleMap             `yaml:"labels"`
+	ParentKey     string                `yaml:"parent_key,omitempty"`
+	SubtypeKeys   []string              `yaml:"subtype_keys,omitempty"`
+	AttributeKeys []string              `yaml:"attribute_keys,omitempty"`
+	// HiddenAttributeKeys are own or inherited fields that are no longer
+	// offered for this type and its subtypes. Stored values stay valid.
+	HiddenAttributeKeys []string `yaml:"hidden_attribute_keys,omitempty"`
+	// Hidden types are not offered for new parts. Existing parts keep them.
+	Hidden bool `yaml:"hidden,omitempty"`
+	// Group is the subject group of the type within its sport and Usage tells
+	// wear parts from consumables. Subtypes inherit both from their parent.
+	Group string `yaml:"group,omitempty"`
+	Usage string `yaml:"usage,omitempty"`
 }
 
 // Schema is the parsed, validated representation of a gear-schema.yaml file.
 type Schema struct {
-	Version         int              `yaml:"version"`
-	AssignmentRoles []AssignmentRole `yaml:"assignment_roles"`
-	OptionSets      []OptionSet      `yaml:"option_sets"`
-	UnitGroups      []UnitGroup      `yaml:"unit_groups,omitempty"`
-	Attributes      []Attribute      `yaml:"attributes"`
-	GearTypes       []GearType       `yaml:"gear_types"`
-	ComponentTypes  []ComponentType  `yaml:"component_types,omitempty"`
+	Templates       []catalog.WorkshopTemplate `yaml:"templates"`
+	Version         int                        `yaml:"version"`
+	AssignmentRoles []AssignmentRole           `yaml:"assignment_roles"`
+	OptionSets      []OptionSet                `yaml:"option_sets"`
+	UnitGroups      []UnitGroup                `yaml:"unit_groups,omitempty"`
+	Attributes      []Attribute                `yaml:"attributes"`
+	GearTypes       []GearType                 `yaml:"gear_types"`
+	ComponentTypes  []ComponentType            `yaml:"component_types,omitempty"`
 }
 
 // Load reads and validates path against the embedded JSONSchema, then unmarshals

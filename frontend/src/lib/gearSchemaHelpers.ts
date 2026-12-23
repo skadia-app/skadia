@@ -9,12 +9,19 @@ import type { GearCategoryScope, GearTypeOption } from './gearSchemaTypes'
 import { isGearCategoryScope } from './gearSchemaTypes'
 
 type GearSchemaLabelSource = {
+  key?: string
   labelDe: string
   labels?: Parameters<typeof localizeString>[0]
 }
 
 export function gearSchemaLabel(item: GearSchemaLabelSource, language?: SupportedLanguage): string {
-  return localizeString(item.labels, language) || item.labelDe
+  return (
+    localizeString(item.labels, language) ||
+    item.labelDe ||
+    Object.values(item.labels ?? {}).find(Boolean) ||
+    item.key ||
+    ''
+  )
 }
 
 export function gearSchemaLabelCandidates(item: GearSchemaLabelSource): string[] {
@@ -25,6 +32,16 @@ export function gearSchemaLabelCandidates(item: GearSchemaLabelSource): string[]
     if (label) labels.add(label)
   }
   return [...labels]
+}
+
+/** Localized label of a part type, or undefined for an unknown key, e.g. a type entered as text. */
+export function componentTypeLabel(
+  schema: Pick<GearSchema, 'componentTypes'>,
+  typeKey: string,
+  language?: SupportedLanguage,
+): string | undefined {
+  const type = componentTypeMap(schema).get(typeKey)
+  return type && gearSchemaLabel(type, language)
 }
 
 /** Localized label of an activity gear assignment role, or undefined for an unknown key. */
@@ -45,23 +62,18 @@ export function gearTypeDefaultsToPrimary(schema: GearSchema, typeKey: string): 
 // ── Path label helpers ────────────────────────────────────────────────────────
 
 function gearTypeAncestors(schema: GearSchema, typeKey: string): GearType[] {
-  const byKey = new Map(schema.gearTypes.map(gt => [gt.key, gt]))
-  const path: GearType[] = []
-  const seen = new Set<string>()
-  for (let current = typeKey; current && !seen.has(current); ) {
-    seen.add(current)
-    const item = byKey.get(current)
-    if (!item) break
-    path.push(item)
-    current = item.parentKey ?? ''
-  }
-  return path.reverse()
+  return typeAncestry(typesByKey(schema.gearTypes), typeKey).reverse()
+}
+
+/** The names along a type path; a type named like the one above it is not repeated. */
+export function typePathNames(path: readonly Parameters<typeof gearSchemaLabel>[0][], language?: SupportedLanguage) {
+  return path.map(item => gearSchemaLabel(item, language)).filter((name, index, names) => name !== names[index - 1])
 }
 
 export function gearTypePathLabel(schema: GearSchema, typeKey: string, language?: SupportedLanguage): string {
   const path = gearTypeAncestors(schema, typeKey)
   if (path.length === 0) return typeKey
-  return path.map(item => gearSchemaLabel(item, language)).join(' / ')
+  return typePathNames(path, language).join(' / ')
 }
 
 const LEGACY_GEAR_TYPE_LABELS: Record<string, string> = {
@@ -94,17 +106,10 @@ export function gearTypeScope(schema: GearSchema, typeKey: string, fallbackScope
 }
 
 export function gearTypeAppliesToTarget(schema: GearSchema, sourceTypeKey: string, targetTypeKey: string): boolean {
-  if (sourceTypeKey === targetTypeKey) return true
-  const byKey = new Map(schema.gearTypes.map(gt => [gt.key, gt]))
-  const seen = new Set<string>()
-  for (let current = targetTypeKey; current && !seen.has(current); ) {
-    seen.add(current)
-    const item = byKey.get(current)
-    if (!item?.parentKey) return false
-    if (item.parentKey === sourceTypeKey) return true
-    current = item.parentKey
-  }
-  return false
+  return (
+    sourceTypeKey === targetTypeKey ||
+    typeAncestry(typesByKey(schema.gearTypes), targetTypeKey).some(type => type.parentKey === sourceTypeKey)
+  )
 }
 
 export function gearMatchesCategoryScope(
@@ -123,12 +128,32 @@ export function gearTypeMatchesScope(typeKey: string, scope: GearCategoryScope, 
   return gearTypeScope(schema, typeKey) === scope
 }
 
+/** Whether a key belongs to an entry the account added itself rather than to the shared catalog. */
+export function isPersonalKey(key: string) {
+  return key.startsWith('personal.')
+}
+
+/** Whether a type is one the account has deleted; it stays hidden in the catalog to name the items recorded with it. */
+export function isRemovedType(type: { key: string; hidden?: boolean }) {
+  return !!type.hidden && isPersonalKey(type.key)
+}
+
+/** The type of a new item like one of this type: a deleted type gives way to the closest one above it, if any. */
+export function typeForNew(
+  types: readonly { key: string; parentKey?: string; hidden?: boolean }[] | undefined,
+  key: string,
+) {
+  const ancestry = typeAncestry(typesByKey(types), key)
+  return ancestry.length ? (ancestry.find(type => !isRemovedType(type))?.key ?? '') : key
+}
+
 function hasManualChild(schema: GearSchema, typeKey: string): boolean {
   // A parent type that has at least one selectable child should not appear itself
   // as a selectable option (user selects the leaf, not the parent).
   // The generated schema does not have a manual_selectable flag; we use the
   // heuristic that if any gear type has parentKey === typeKey it is a parent.
-  return schema.gearTypes.some(gt => gt.parentKey === typeKey)
+  // Adding a personal subtype must not remove an existing type from the picker.
+  return schema.gearTypes.some(gt => gt.parentKey === typeKey && !isPersonalKey(gt.key))
 }
 
 export function gearTypeOptionsForScope(
@@ -136,7 +161,7 @@ export function gearTypeOptionsForScope(
   scope: GearCategoryScope,
   language?: SupportedLanguage,
 ): GearTypeOption[] {
-  return schema.gearTypes
+  return offered(schema.gearTypes)
     .filter(gt => gearTypeMatchesScope(gt.key, scope, schema))
     .filter(gt => gt.defaultAssignmentRoleKey !== 'consumable')
     .filter(gt => !hasManualChild(schema, gt.key))
@@ -144,22 +169,127 @@ export function gearTypeOptionsForScope(
     .sort((a, b) => a.label.localeCompare(b.label, language ?? FALLBACK_LANGUAGE))
 }
 
+/**
+ * The equipment type with exactly this name, also one the list only offers through its subtypes, e.g. "Running shoes".
+ * An offered type wins over a wider one of the same name; a name several types share stays open.
+ */
+export function gearTypeNamed(
+  schema: GearSchema,
+  text: string,
+  scope?: GearCategoryScope,
+  language?: SupportedLanguage,
+): string | undefined {
+  const name = text.trim().toLowerCase()
+  if (!name) return undefined
+  const matches = offered(schema.gearTypes).filter(
+    type =>
+      type.defaultAssignmentRoleKey !== 'consumable' &&
+      (!scope || gearTypeMatchesScope(type.key, scope, schema)) &&
+      [gearSchemaLabel(type, language), gearTypePathLabel(schema, type.key, language)].some(
+        label => label.toLowerCase() === name,
+      ),
+  )
+  const listed = matches.filter(type => !hasManualChild(schema, type.key))
+  const [match, other] = listed.length ? listed : matches
+  return other ? undefined : match?.key
+}
+
 // ── Attribute helpers ─────────────────────────────────────────────────────────
 
-export function gearTypeAttributes(schema: GearSchema, typeKey: string): Attribute[] {
+/** Stored values, whose hidden fields are kept, or 'all' for every field a value is valid for. */
+type HiddenFields = Readonly<Record<string, unknown>> | null | 'all'
+
+/** Fields to offer for an equipment type. Fields the catalog hides appear only with a stored value. */
+export function gearTypeAttributes(schema: GearSchema, typeKey: string, hidden?: HiddenFields): Attribute[] {
+  return resolveAttributes(schema, gearTypeAncestors(schema, typeKey), hidden)
+}
+
+/** Fields to offer for a part type. Fields the catalog hides appear only with a stored value. */
+export function componentTypeAttributes(schema: GearSchema, typeKey: string, hidden?: HiddenFields): Attribute[] {
+  return resolveAttributes(schema, typeAncestry(componentTypeMap(schema), typeKey).reverse(), hidden)
+}
+
+function resolveAttributes(
+  schema: GearSchema,
+  types: readonly { attributeKeys?: string[]; hiddenAttributeKeys?: string[] }[],
+  hidden?: HiddenFields,
+): Attribute[] {
   const attrByKey = new Map(schema.attributes.map(a => [a.key, a]))
-  const seen = new Set<string>()
-  const out: Attribute[] = []
-  for (const ancestor of gearTypeAncestors(schema, typeKey)) {
-    for (const key of ancestor.attributeKeys) {
-      if (seen.has(key)) continue
-      const attr = attrByKey.get(key)
-      if (!attr) continue
-      seen.add(key)
-      out.push(attr)
-    }
+  const offered = new Map<string, boolean>()
+  for (const type of types) {
+    for (const key of type.attributeKeys ?? []) offered.set(key, true)
+    for (const key of type.hiddenAttributeKeys ?? []) offered.set(key, false)
   }
-  return out
+  return [...offered].flatMap(([key, shown]) => {
+    const attr = attrByKey.get(key)
+    return attr && (shown || hidden === 'all' || hidden?.[key] != null) ? [withEffectiveUnits(schema, attr)] : []
+  })
+}
+
+/** Types or templates to offer: without hidden ones, except the one already chosen. */
+export function offered<T extends { key: string; hidden?: boolean }>(
+  items: readonly T[] | undefined,
+  chosen?: string,
+): T[] {
+  return (items ?? []).filter(item => !item.hidden || item.key === chosen)
+}
+
+function withEffectiveUnits(schema: GearSchema, attr: Attribute): Attribute {
+  const allowedUnits = attr.allowedUnits?.length
+    ? attr.allowedUnits
+    : schema.unitGroups?.find(group => group.key === attr.unitGroup)?.allowedUnits
+  const subfields = attr.subfields?.map(field => withEffectiveUnits(schema, field))
+  return allowedUnits === attr.allowedUnits && !subfields ? attr : { ...attr, allowedUnits, subfields }
+}
+
+const typeMaps = new WeakMap<readonly unknown[], ReadonlyMap<string, unknown>>()
+
+/** Types by their key, built once per list. */
+export function typesByKey<T extends { key: string }>(types: readonly T[] = []): ReadonlyMap<string, T> {
+  let map = typeMaps.get(types) as ReadonlyMap<string, T> | undefined
+  if (!map) {
+    map = new Map(types.map(type => [type.key, type]))
+    typeMaps.set(types, map)
+  }
+  return map
+}
+
+/** Remembers what is derived from a schema for a key, as long as the schema exists. */
+export function perSchema<S extends object, K, T, R extends unknown[]>(derive: (schema: S, key: K, ...rest: R) => T) {
+  const results = new WeakMap<S, Map<K, T>>()
+  return (schema: S, key: K, ...rest: R): T => {
+    const known = results.get(schema) ?? new Map<K, T>()
+    results.set(schema, known)
+    if (!known.has(key)) known.set(key, derive(schema, key, ...rest))
+    return known.get(key) as T
+  }
+}
+
+export function componentTypeMap(schema: Pick<GearSchema, 'componentTypes'>) {
+  return typesByKey(schema.componentTypes)
+}
+
+/** The type followed by the types above it; ends at an unknown type or a circle. */
+export function typeAncestry<T extends { parentKey?: string }>(types: ReadonlyMap<string, T>, key: string): T[] {
+  const result: T[] = []
+  for (let type = types.get(key); type && !result.includes(type); type = types.get(type.parentKey ?? ''))
+    result.push(type)
+  return result
+}
+
+/** Whether equipment with this assignment role takes parts; supplies and sensors do not. */
+export function holdsParts(assignmentRole: string | undefined): boolean {
+  return assignmentRole !== 'consumable' && assignmentRole !== 'sensor'
+}
+
+export function schemaAttributeDefaults(
+  types: readonly { key: string; parentKey?: string }[],
+  typeKey: string,
+  defaults: Readonly<Record<string, Record<string, unknown>>> | undefined,
+): Record<string, unknown> {
+  if (!defaults) return {}
+  const ancestors = typeAncestry(typesByKey(types), typeKey).reverse()
+  return Object.assign({}, ...ancestors.map(type => defaults[type.key]))
 }
 
 // ── Option set resolution (supports future extends chain) ─────────────────────
