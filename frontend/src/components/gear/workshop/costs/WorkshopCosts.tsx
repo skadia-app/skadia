@@ -1,6 +1,12 @@
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { type WorkshopTarget, type CostKind, type CostPosting, type WorkshopCostView } from '@/api/workshop'
+import {
+  type WorkshopTarget,
+  type CostKind,
+  type CostPosting,
+  type CurrencyCost,
+  type WorkshopCostView,
+} from '@/api/workshop'
 import { useAuthSessionRevision } from '@/lib/authSession'
 import { useCurrentUserId } from '@/providers/UserProvider'
 import { compareChangeInstants } from '../changeTimeValue'
@@ -19,6 +25,7 @@ import { useCurrencyOrder } from './currencyOrder'
 import { formatCostAmount } from './ledgerCommands'
 import { type PostingFacts, usePostingFacts } from './PostingFacts'
 import { ReceiptLinks } from './ReceiptControls'
+import { useUsageRatio } from './usageRatio'
 import type { WorkshopCostsProps } from './types'
 import { Loading } from '../readState'
 
@@ -230,7 +237,7 @@ const categoryColor: Record<CostCategory, string> = {
   other: 'bg-neutral-400',
 }
 
-/** Total per currency with its split into purchase, parts and service. */
+/** Total per currency with its split into purchase, parts and service, next to the cost per use. */
 function CostOverview({ costs, bounded }: { costs?: WorkshopCostView | null; bounded: boolean }) {
   const { t, i18n } = useTranslation()
   const order = useCurrencyOrder()
@@ -291,6 +298,15 @@ function CostOverview({ costs, bounded }: { costs?: WorkshopCostView | null; bou
                 </>
               )}
             </section>
+            <section
+              className="space-y-3 rounded-xl border border-neutral-200 p-4 dark:border-neutral-800"
+              aria-label={t('workshop.costs.overview.usage')}
+            >
+              <h4 className="text-sm font-semibold text-neutral-600 dark:text-neutral-400">
+                {t('workshop.costs.overview.usage')}
+              </h4>
+              <UsageRatios total={total} className="space-y-2 text-sm" />
+            </section>
           </div>
         )
       })}
@@ -320,6 +336,22 @@ function PostingSum({ postings, bounded }: { postings: readonly CostPosting[]; b
           <dd className="tabular-nums">
             {formatCostAmount(unitsToAmount(categoryTotal(entry)), currency, i18n.language)}
           </dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+/** Cost per distance and per hour of one currency total, rounded for comparison. */
+function UsageRatios({ total, className }: { total: CurrencyCost; className: string }) {
+  const ratioOf = useUsageRatio()
+  const ratios = (['perKm', 'perMovingHour'] as const).map(key => ratioOf(key, total[key], total.currency))
+  return (
+    <dl className={className}>
+      {ratios.map(ratio => (
+        <div key={ratio.label} className="flex flex-wrap justify-between gap-x-3">
+          <dt>{ratio.label}</dt>
+          <dd className="font-medium tabular-nums">{ratio.text}</dd>
         </div>
       ))}
     </dl>

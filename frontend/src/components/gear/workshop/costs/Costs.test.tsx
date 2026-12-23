@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GearDocument } from '@/api/types'
 import { PartCostFields, ServiceCostFields } from './CostAttachments'
-import { offeredMoney, receiptMoney, stockPayer } from './ledgerCommands'
+import { formatRatio, offeredMoney, receiptMoney, stockPayer } from './ledgerCommands'
 import { PostingEditor } from './PostingEditor'
 import { CostImpactView } from './CostImpactView'
 import { WorkshopCosts } from './WorkshopCosts'
@@ -381,6 +381,7 @@ describe('Workshop cost allocations and reports', () => {
       expect.stringMatching(/^Kauf von Teilen60,25\s€$/),
       expect.stringMatching(/^Wartung40,25\s€$/),
     ])
+    expect(screen.getByRole('region', { name: 'Kosten nach Nutzung' })).toBeTruthy()
     expect(screen.getByText('Summe').nextElementSibling?.textContent).toMatch(/1\.000,50\s€/)
     fireEvent.change(screen.getByLabelText('Buchungsart'), { target: { value: 'service' } })
     expect(screen.getByText('Summe').nextElementSibling?.textContent).toMatch(/40,25\s€/)
@@ -435,6 +436,25 @@ describe('Workshop cost allocations and reports', () => {
     const line = (id: string) => within(document.querySelector<HTMLElement>(`[data-posting="${id}"]`)!)
     expect(line('own').queryByText(/Kosten zählen zu/)).toBeNull()
     expect(line('stock').getByText(/Kosten zählen zu/)).toBeTruthy()
+  })
+
+  it('rounds the cost per use and refers every distance to 100 km', () => {
+    account.currency = 'EUR'
+    expect(formatRatio(0.165756235197, 'EUR', 'de')).toBe('0,17\u00a0€')
+    expect(formatRatio(0.0004567, 'EUR', 'de')).toBe('0,000457\u00a0€')
+    expect(formatRatio(undefined, 'EUR', 'de')).toBe('—')
+    const costs = {
+      ...base,
+      totals: [
+        { ...currencyTotal('EUR', '12.5'), perKm: '0.01275334558', perMovingHour: '0.165756235197' },
+        { ...currencyTotal('CHF', '250'), perKm: '0.25' },
+      ],
+    }
+    show(<WorkshopCosts costs={costs} rows={rows} zone="Europe/Berlin" query={{ gear: 'bike' }} onReview={review} />)
+    const [usage, francs] = screen.getAllByRole('region', { name: 'Kosten nach Nutzung' })
+    expect(within(usage).getByText('Pro 100 km').nextElementSibling?.textContent).toMatch(/^1,28\s€$/)
+    expect(within(francs).getByText('Pro 100 km').nextElementSibling?.textContent).toMatch(/^25,00\sCHF$/)
+    expect(within(usage).getByText('Pro Bewegungsstunde').nextElementSibling?.textContent).toMatch(/^0,17\s€$/)
   })
 
   it('names the receipts of a preview by the titles the preview sends', () => {

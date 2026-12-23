@@ -7098,8 +7098,13 @@
         "unknownDate": "Fecha del apunte desconocida",
         "unknownPayer": "Asignación de los costes desconocida"
       },
+      "ratios": {
+        "perDistance": "Por {{distance}}",
+        "perMovingHour": "Por hora en movimiento"
+      },
       "overview": {
         "spending": "Gastos",
+        "usage": "Coste por uso",
         "categories": {
           "purchase": "Compra de equipamiento",
           "parts": "Compra de piezas",

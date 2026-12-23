@@ -7098,8 +7098,13 @@
         "unknownDate": "Booking date unknown",
         "unknownPayer": "Unknown what the costs count towards"
       },
+      "ratios": {
+        "perDistance": "Per {{distance}}",
+        "perMovingHour": "Per moving hour"
+      },
       "overview": {
         "spending": "Spending",
+        "usage": "Cost by usage",
         "categories": {
           "purchase": "Equipment purchase",
           "parts": "Parts purchase",

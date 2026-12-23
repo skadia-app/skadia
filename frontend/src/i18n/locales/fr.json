@@ -7098,8 +7098,13 @@
         "unknownDate": "Date d’écriture inconnue",
         "unknownPayer": "Imputation des coûts inconnue"
       },
+      "ratios": {
+        "perDistance": "Pour {{distance}}",
+        "perMovingHour": "Par heure en mouvement"
+      },
       "overview": {
         "spending": "Dépenses",
+        "usage": "Coût selon l’usage",
         "categories": {
           "purchase": "Achat d’équipement",
           "parts": "Achat de pièces",

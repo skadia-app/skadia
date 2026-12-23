@@ -7098,8 +7098,13 @@
         "unknownDate": "Buchungsdatum unbekannt",
         "unknownPayer": "Zuordnung der Kosten unbekannt"
       },
+      "ratios": {
+        "perDistance": "Pro {{distance}}",
+        "perMovingHour": "Pro Bewegungsstunde"
+      },
       "overview": {
         "spending": "Ausgaben",
+        "usage": "Kosten nach Nutzung",
         "categories": {
           "purchase": "Kauf von Ausrüstung",
           "parts": "Kauf von Teilen",

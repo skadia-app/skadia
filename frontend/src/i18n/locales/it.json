@@ -7098,8 +7098,13 @@
         "unknownDate": "Data di registrazione sconosciuta",
         "unknownPayer": "Attribuzione dei costi sconosciuta"
       },
+      "ratios": {
+        "perDistance": "Per {{distance}}",
+        "perMovingHour": "Per ora in movimento"
+      },
       "overview": {
         "spending": "Spese",
+        "usage": "Costi per utilizzo",
         "categories": {
           "purchase": "Acquisto di attrezzatura",
           "parts": "Acquisto di componenti",
