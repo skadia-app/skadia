@@ -29,7 +29,7 @@ export function extractElevationProfile(raw: unknown): RouteElevationPoint[] | u
   for (const point of raw) {
     if (point == null || typeof point !== 'object') continue
     const { dist_m, ele_m } = point as Record<string, unknown>
-    if (typeof dist_m === 'number' && (ele_m === null || typeof ele_m === 'number')) {
+    if (typeof dist_m === 'number' && Number.isFinite(dist_m) && (ele_m === null || typeof ele_m === 'number')) {
       profile.push({ dist_m, ele_m })
     }
   }

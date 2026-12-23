@@ -31,7 +31,7 @@ export function hasElevations({ elevation_profile }: RouteSegment): boolean {
 export function segmentLengthM(segment: RouteSegment): number {
   const lengths = [segment.elevation_profile?.at(-1)?.dist_m, segment.total_distance_m]
   return (
-    lengths.find(m => m != null && Number.isFinite(m) && m > 0 && !endsEarly(m, segment)) ?? segment.distance_m ?? 0
+    lengths.find(m => m != null && Number.isFinite(m) && m > 0 && !endsEarly(m, [segment])) ?? segment.distance_m ?? 0
   )
 }
 
@@ -40,17 +40,40 @@ export function segmentLengthM(segment: RouteSegment): number {
  * line. A recorded distance can be longer than the drawn line, so a length that
  * reaches the end of the line is complete too.
  */
-function endsEarly(lengthM: number, { distance_m, geometry }: RouteSegment): boolean {
+function endsEarly(lengthM: number, segments: RouteSegment[]): boolean {
   const isShorterThan = (lineM: number) => lengthM < Math.max(lineM / 2, lineM * 0.98 - 50)
-  return isShorterThan(distance_m ?? 0) && (!geometry || isShorterThan(lineLengthM(geometry.coordinates)))
+  return (
+    isShorterThan(sumOf(segments, segment => segment.distance_m ?? 0)) &&
+    (segments.some(segment => !segment.geometry) ||
+      isShorterThan(sumOf(segments, segment => lineLengthM(segment.geometry?.coordinates))))
+  )
 }
+
+/** Whether a profile runs along these segments, from their start to their end. */
+export function runsAlong(profile: RouteElevationPoint[], segments: RouteSegment[]): boolean {
+  const endM = profile.at(-1)?.dist_m ?? 0
+  // Profiles can cover approaches that the lengths of old segments leave out.
+  const lengthM = Math.max(
+    routeLengthM(segments),
+    sumOf(segments, segment => lineLengthM(segmentCoordinates(segment))),
+  )
+  return (
+    endM > 0 &&
+    endM <= lengthM * 1.02 + 50 &&
+    !endsEarly(endM, segments) &&
+    profile.every((p, i) => i === 0 || p.dist_m >= profile[i - 1].dist_m)
+  )
+}
+
+const sumOf = (segments: RouteSegment[], lengthM: (segment: RouteSegment) => number) =>
+  segments.reduce((sum, segment) => sum + lengthM(segment), 0)
 
 function lineLengthM(line: GeoJSON.Position[] | undefined): number {
   return line?.length ? cumulativeDistancesM(line).at(-1)! : 0
 }
 
 export function routeLengthM(segments: RouteSegment[]): number {
-  return segments.reduce((sum, segment) => sum + segmentLengthM(segment), 0)
+  return sumOf(segments, segmentLengthM)
 }
 
 /** How much of a segment's length its approaches take up. */
