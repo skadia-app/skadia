@@ -16,7 +16,7 @@ import { DRAWN_LINE_CASING_LAYER } from './useSegmentDrawingMap'
 export const ACTIVITY_TRACK_ARROWS_LAYER = 'activity-track-arrows'
 
 /** The lowest layer of each mode. */
-const OVERLAY_LAYERS = ['activity-track-line', DRAWN_LINE_CASING_LAYER, 'checkpoint-display-line', 'lap-segment-1']
+const OVERLAY_LAYERS = ['activity-track-line', DRAWN_LINE_CASING_LAYER, 'checkpoint-display-line']
 
 interface SegmentEditorMapOptions {
   mode: SegmentEditorModalProps['mode']

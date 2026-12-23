@@ -11,11 +11,9 @@ import type { TrackPoint } from './TrackModeBottomBar'
 import { buildNewSegmentSportPatch } from './segmentSave'
 
 interface EditorGeometry {
-  trackPoints: TrackPoint[]
   editedTrackPoints: TrackPoint[]
   range: [number, number]
   drawnCoords: [number, number][]
-  lapCrossings: number[]
   checkpointControls: CheckpointControl[]
 }
 
@@ -45,7 +43,7 @@ export function useSegmentPublication({
   onMissingField,
   geometry,
 }: PublishSegmentOptions) {
-  const { trackPoints, editedTrackPoints, range, drawnCoords, lapCrossings, checkpointControls } = geometry
+  const { editedTrackPoints, range, drawnCoords, checkpointControls } = geometry
   const navigate = useNavigate()
   const { t } = useTranslation()
   const { addToast } = useToast()
@@ -80,22 +78,13 @@ export function useSegmentPublication({
           privacy_zone_confirmed: zoneConfirmed || undefined,
         })
       }
-      // Build coordinates array (note: editedTrackPoints includes reverse)
-      const coords =
-        mode === 'track'
-          ? editedTrackPoints.slice(range[0], range[1] + 1).map(p => [p.lng, p.lat])
-          : mode === 'draw'
-            ? drawnCoords
-            : // Lap-mode: only the single lap between the first two crossings.
-              // lapCrossings[0..1] are point-indices into trackPoints; save is
-              // disabled (LapModeBottomBar) when lapCrossings.length < 2.
-              mode === 'lap' && lapCrossings.length >= 2
-              ? trackPoints.slice(lapCrossings[0], lapCrossings[1] + 1).map(p => [p.lng, p.lat])
-              : trackPoints.map(p => [p.lng, p.lat]) // fallback: full track (should not reach)
-
       const geojson_track = JSON.stringify({
         type: 'LineString',
-        coordinates: coords,
+        coordinates:
+          mode === 'track'
+            ? // Includes a reversed direction.
+              editedTrackPoints.slice(range[0], range[1] + 1).map(p => [p.lng, p.lat])
+            : drawnCoords,
       })
 
       // Strip pure-UI flag before send

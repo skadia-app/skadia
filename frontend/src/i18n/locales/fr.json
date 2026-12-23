@@ -11130,11 +11130,6 @@
       "moveDown": "Descendre le checkpoint",
       "remove": "Supprimer le checkpoint"
     },
-    "lap": {
-      "clickTrackHint": "Cliquer sur la trace — définir départ/arrivée",
-      "detected_one": "{{count}} tour détecté",
-      "detected_other": "{{count}} tours détectés"
-    },
     "draw": {
       "points_one": "{{count}} point",
       "points_other": "{{count}} points",

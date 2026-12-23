@@ -11130,11 +11130,6 @@
       "moveDown": "Checkpoint nach unten",
       "remove": "Checkpoint entfernen"
     },
-    "lap": {
-      "clickTrackHint": "Auf Track klicken — Start/Ziel setzen",
-      "detected_one": "{{count}} Runde erkannt",
-      "detected_other": "{{count}} Runden erkannt"
-    },
     "draw": {
       "points_one": "{{count}} Punkt",
       "points_other": "{{count}} Punkte",

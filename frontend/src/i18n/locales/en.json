@@ -11130,11 +11130,6 @@
       "moveDown": "Move checkpoint down",
       "remove": "Remove checkpoint"
     },
-    "lap": {
-      "clickTrackHint": "Click track — set start/finish",
-      "detected_one": "{{count}} lap detected",
-      "detected_other": "{{count}} laps detected"
-    },
     "draw": {
       "points_one": "{{count}} point",
       "points_other": "{{count}} points",
