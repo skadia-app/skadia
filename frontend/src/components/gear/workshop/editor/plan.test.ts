@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { WorkshopLocation, WorkshopRow } from '@/api/workshop'
-import { gearSchema } from '@/lib/generatedGearSchema'
-import { targets, withType } from './catalog'
+import { gearSchema, type PartDefaults } from '@/lib/generatedGearSchema'
+import { removalDisposition, targets, withType } from './catalog'
 import { suggestedSlot } from './placement'
 import { occupancy } from './positions'
 import { initialDraft, planPart, type EditorInput } from './plan'
@@ -68,7 +68,43 @@ describe('Mount destinations', () => {
   })
 })
 
+describe('Part editor batches', () => {
+  it('changes the wheel and moves its cassette at one boundary while the fill stays on the stored wheel', () => {
+    const plan = make(base, {
+      identity: { name: 'Spare', typeKey: 'bike.wheel', templateKey: 'bike.wheel' },
+      children: { cassette: 'take' },
+    })
+    expect(plan.problem).toBeUndefined()
+    expect(plan.changes.map(c => c.kind)).toEqual(['create', 'move'])
+    expect(plan.changes[1].data.moves).toEqual(
+      expect.arrayContaining([
+        { partId: 'wheel' },
+        { partId: 'newPart', gearId: 'bike', slot: 'wheel_rear' },
+        { partId: 'cassette', parentId: 'newPart', slot: 'cassette' },
+      ]),
+    )
+    expect(plan.actions).toEqual([])
+  })
+})
 describe('Inventory and technical snapshots', () => {
+  it('takes a tire recorded on the bike along with its wheel unless told otherwise', () => {
+    const outer = row('outer', 'bike.tire', { gearId: 'bike', slot: 'tire_rear' })
+    const other = { ...row('other', 'bike', { state: 'active' }) }
+    const input = { ...base, intent: 'transfer' as const, inventory: [wheel, outer], equipment: [bike, other] }
+    const to = { parent: 'gear:other', slot: 'wheel_rear' }
+    const plan = make(input, to)
+    expect(plan.problem).toBeUndefined()
+    expect(plan.companions.map(item => item.row.target.id)).toEqual(['outer'])
+    expect(plan.changes[0].data.moves).toEqual([
+      { partId: 'wheel', gearId: 'other', slot: 'wheel_rear' },
+      { partId: 'outer', parentId: 'wheel', slot: 'tire' },
+    ])
+    expect(make(input, { ...to, children: { outer: 'stay' } }).changes[0].data.moves).toEqual([
+      { partId: 'wheel', gearId: 'other', slot: 'wheel_rear' },
+    ])
+    // A tire recorded in the wheel already goes along.
+    expect(make({ ...input, inventory }, to).companions).toEqual([])
+  })
   it('keeps the position on another holder where it is free, else takes the only free one', () => {
     const other = row('other', 'bike', { state: 'active' })
     const plain = { ...other, identity: { ...other.identity!, definition: { target: other.target, typeKey: 'bike' } } }
@@ -81,6 +117,20 @@ describe('Inventory and technical snapshots', () => {
       const taken = row('taken', 'bike.wheel', { gearId: 'other', slot: 'wheel_front' })
       expect(suggest(holder, 'bike.wheel', 'wheel_front', [taken])).toBe('wheel_rear')
     }
+  })
+  it('reparents a directly mounted tire when a new wheel occupies its projected position', () => {
+    const direct = row('old', 'bike.tire', { slot: 'tire_front', gearId: 'bike' })
+    const input: EditorInput = { ...base, intent: 'create', row: undefined, inventory: [direct], gearId: 'bike' }
+    const plan = make(input, {
+      identity: { typeKey: wheel.typeKey, name: 'Front', templateKey: wheel.typeKey },
+      slot: 'wheel_front',
+      children: { old: 'take' },
+    })
+    expect(plan.problem).toBeUndefined()
+    expect(plan.changes[1].data.moves).toEqual([
+      { partId: 'newPart', gearId: 'bike', slot: 'wheel_front' },
+      { partId: 'old', parentId: 'newPart', slot: 'tire' },
+    ])
   })
   it('excludes descendant locations, occupied slots and retired or incompatible reserves', () => {
     const deeper = row('inner', 'bike.hub', { parentId: 'cassette' })
@@ -170,6 +220,119 @@ describe('Catalog-driven placements', () => {
     const plan = make({ ...base, row: part, intent: 'transfer', gearId: 'bike', inventory: [part] }, {})
     expect(plan.problem).toBeUndefined()
     expect(plan.changes[0].data.moves).toEqual([{ partId: 'recorded', gearId: 'bike', slot: 'chain' }])
+  })
+})
+
+describe('Stored assemblies', () => {
+  it('starts a swap with another type when the switch was chosen directly', () => {
+    const input: EditorInput = { ...base, row: fill, initialTypeKey: 'bike.tube' }
+    expect(initialDraft(gearSchema, input).identity.typeKey).toBe('bike.tube')
+    expect(initialDraft(gearSchema, { ...input, initialTypeKey: undefined }).identity.typeKey).toBe(fill.typeKey)
+  })
+})
+
+describe('Parts taken over without a position', () => {
+  const legacyWheel = row('legacyWheel', 'bike.wheel', { gearId: 'bike' })
+  const legacyTire = row('legacyTire', 'bike.tire', { gearId: 'bike', parentId: 'legacyWheel' })
+  const spare = row('spare', 'bike.tire', { state: 'stored', free: true, active: false })
+  const brakeA = row('brakeA', 'bike.brake', { gearId: 'bike' })
+  const brakeB = row('brakeB', 'bike.brake', { gearId: 'bike' })
+  const spareBrake = row('spareBrake', 'bike.brake', { state: 'stored', free: true, active: false })
+  const stock = [legacyWheel, legacyTire, spare, brakeA, brakeB, spareBrake]
+
+  it('gives a stock replacement the only position of its type in the same assembly', () => {
+    const plan = make({ ...base, row: legacyTire, inventory: stock }, { replacement: 'spare' })
+    expect(plan.problem).toBeUndefined()
+    expect(plan.changes.find(c => c.kind === 'move')?.data.moves).toContainEqual({
+      partId: 'spare',
+      parentId: 'legacyWheel',
+      slot: 'tire',
+    })
+  })
+
+  it('asks for the position when front and rear both fit', () => {
+    const input: EditorInput = { ...base, row: brakeA, inventory: stock }
+    const open = make(input, { replacement: 'spareBrake' })
+    expect(open.problem).toBe('slot')
+    expect(open.positions.map(p => p.slot.key)).toEqual(['brake_front', 'brake_rear'])
+    const chosen = make(input, { replacement: 'spareBrake', swapSlot: 'brake_rear' })
+    expect(chosen.problem).toBeUndefined()
+    expect(chosen.changes.find(c => c.kind === 'move')?.data.moves).toContainEqual({
+      partId: 'spareBrake',
+      gearId: 'bike',
+      slot: 'brake_rear',
+    })
+  })
+})
+
+describe('Positions other parts hold', () => {
+  const free = { state: 'stored' as const, free: true, active: false }
+  const front = row('front', 'bike.brake', { gearId: 'bike', slot: 'brake_front' })
+  const rear = row('rear', 'bike.brake', { gearId: 'bike', slot: 'brake_rear' })
+  const loose = row('loose', 'bike.brake', { gearId: 'bike' })
+  const spare = row('spare', 'bike.brake', free)
+  const second = row('second', 'bike', { state: 'active' })
+  const stock = [front, rear, loose, spare]
+  const swap = (source: WorkshopRow, inventory = stock): EditorInput => ({
+    ...base,
+    row: source,
+    inventory,
+    equipment: [bike, second],
+  })
+
+  it('names what blocks the swap of a part without a position instead of asking for one', () => {
+    const plan = make(swap(loose), { replacement: 'spare' })
+    expect(plan.problem).toBe('occupied')
+    expect(plan.occupied?.map(p => [p.slot.key, p.occupant?.name])).toEqual([
+      ['brake_front', 'front'],
+      ['brake_rear', 'rear'],
+    ])
+    // The way on: the part without a position replaces one of the others.
+    const input = { ...swap(front), initialReplacement: 'loose' }
+    const on = make(input, {})
+    expect(on.problem).toBeUndefined()
+    expect(on.changes[0].data.moves).toEqual([
+      { partId: 'front' },
+      { partId: 'loose', gearId: 'bike', slot: 'brake_front' },
+    ])
+  })
+
+  it('keeps a position that was chosen before it was taken rather than moving on to the free one', () => {
+    const plan = make(swap(loose, [front, loose, spare]), { replacement: 'spare', swapSlot: 'brake_front' })
+    expect(plan.problem).toBe('occupied')
+    expect(plan.occupied?.map(p => p.occupant?.name)).toEqual(['front'])
+  })
+
+  it('offers the old part only positions that are free after the swap', () => {
+    const away = { replacement: 'spare', disposition: 'transfer' as const }
+    const there = row('there', 'bike.brake', { gearId: 'second', slot: 'brake_front' })
+    const inventory = [front, rear, spare, there]
+    const open = make(swap(front, inventory), { ...away, parent: 'gear:second' })
+    expect(open.departure?.positions.map(p => [p.slot.key, p.occupant?.name])).toEqual([
+      ['brake_front', 'there'],
+      ['brake_rear', undefined],
+    ])
+    expect(open.problem).toBeUndefined()
+    expect(open.changes[0].data.moves).toContainEqual({ partId: 'front', gearId: 'second', slot: 'brake_rear' })
+    const taken = make(swap(front, inventory), { ...away, parent: 'gear:second', slot: 'brake_front' })
+    expect(taken.problem).toBe('departureOccupied')
+    // The replacement takes the position the old part just left.
+    const same = make(swap(front, inventory), { ...away, parent: 'gear:bike', slot: 'brake_front' })
+    expect(same.problem).toBe('departureOccupied')
+    expect(same.departure?.positions.map(p => p.occupant?.name)).toEqual(['spare', 'rear'])
+  })
+
+  it('gives the old part a position of its own when the other part of an exchange has none', () => {
+    const other = row('other', 'bike.brake', { gearId: 'second' })
+    const input = swap(front, [front, rear, other])
+    const exchange = { replacement: 'other', disposition: 'exchange' as const }
+    expect(make(input, exchange).problem).toBe('departure')
+    const plan = make(input, { ...exchange, slot: 'brake_rear' })
+    expect(plan.problem).toBeUndefined()
+    expect(plan.changes[0].data.moves).toEqual([
+      { partId: 'front', gearId: 'second', slot: 'brake_rear' },
+      { partId: 'other', gearId: 'bike', slot: 'brake_front' },
+    ])
   })
 })
 
@@ -265,6 +428,17 @@ describe('Compatible choices', () => {
     expect(make(swap, { ...away, slot: 'chain_spare' }).problem).toBeUndefined()
   })
 
+  it('offers replacements of the same kind only, keeping free ones apart from mounted ones to exchange', async () => {
+    const { acceptsReplacement } = await import('./catalog')
+    const candidates = all.filter(p => acceptsReplacement(gearSchema, bike, chain, p)).map(p => p.target.id)
+    expect(candidates).toEqual(['spare-chain', 'other-chain'])
+    // A part without a position of the template: only the same kind replaces it.
+    const headset = row('headset', 'bike.headset', { gearId: 'bike' })
+    const spareHeadset = row('spare-headset', 'bike.headset', { state: 'stored', free: true, active: false })
+    const unslotted = [...all, headset, spareHeadset].filter(p => acceptsReplacement(gearSchema, bike, headset, p))
+    expect(unslotted.map(p => p.target.id)).toEqual(['spare-headset'])
+  })
+
   it('names parts with number and place so that equal names stay apart', async () => {
     const { placedTitle } = await import('./fields')
     const rows = [bike, otherBike, wheel, { ...spareChain, number: 7 }]
@@ -272,5 +446,64 @@ describe('Compatible choices', () => {
     expect(placedTitle(tire, rows, 'In stock')).toBe('tire · wheel')
     expect(placedTitle(otherChain, rows, 'In stock')).toBe('other-chain · other-bike')
     expect(placedTitle(bike, rows, 'In stock')).toBe('bike')
+  })
+})
+
+describe('Removal default', () => {
+  // The catalog marks rim tape as discarded on removal; storing stays possible.
+  const discarded: PartDefaults = { behavior: 'reusable', removalDefault: 'retire' }
+  const schema = {
+    ...gearSchema,
+    componentTypes: gearSchema.componentTypes?.map(type =>
+      type.key === 'bike.rim_tape' ? { ...type, workshop: { ...type.workshop, ...discarded } } : type,
+    ),
+  }
+
+  it('preselects discarding a removed part whose type says so', () => {
+    expect(removalDisposition(schema, tape)).toBe('retire')
+    expect(initialDraft(schema, { ...base, row: tape }).disposition).toBe('retire')
+    expect(removalDisposition(schema, tire)).toBe('store')
+    expect(initialDraft(schema, { ...base, row: tire }).disposition).toBe('store')
+  })
+
+  it('follows the current catalog rather than the defaults frozen with the part', () => {
+    const frozen = {
+      ...tape,
+      identity: {
+        name: tape.name,
+        typeKey: tape.typeKey,
+        definition: {
+          target: tape.target,
+          typeKey: tape.typeKey,
+          defaults: { behavior: 'reusable', removalDefault: 'store' },
+        },
+      },
+    } satisfies WorkshopRow
+    expect(removalDisposition(schema, frozen)).toBe('retire')
+    const kept = {
+      ...gearSchema,
+      componentTypes: gearSchema.componentTypes?.map(type =>
+        type.key === 'bike.rim_tape' ? { ...type, workshop: { ...type.workshop, removalDefault: undefined } } : type,
+      ),
+    }
+    const definition = { ...frozen.identity.definition, defaults: discarded }
+    expect(removalDisposition(kept, { ...frozen, identity: { ...frozen.identity, definition } })).toBe('store')
+  })
+
+  it('retires the old tape by default and stores it when chosen', () => {
+    const input = { ...base, row: tape }
+    const identity = { name: 'Spare', typeKey: tape.typeKey }
+    const statuses = (disposition?: 'store') => {
+      const draft = {
+        ...initialDraft(schema, input),
+        identity,
+        fills: { fill: { choice: 'renew' as const, volume: '0.09', unit: 'l', closed: true } },
+      }
+      const plan = planPart(schema, input, disposition ? { ...draft, disposition } : draft)
+      expect(plan.problem).toBeUndefined()
+      return plan.changes.filter(c => c.kind === 'status').map(c => [c.target, c.data])
+    }
+    expect(statuses()).toEqual([[{ kind: 'part', id: 'tape' }, expect.objectContaining({ state: 'retired' })]])
+    expect(statuses('store')).toEqual([])
   })
 })
