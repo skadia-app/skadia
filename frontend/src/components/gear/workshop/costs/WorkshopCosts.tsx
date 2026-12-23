@@ -254,7 +254,16 @@ function CostsPanel(props: WorkshopCostsProps) {
         </section>
       )}
       {editor &&
-        createPortal(<CostDialog editor={editor} props={props} onClose={() => setEditor(null)} />, document.body)}
+        createPortal(
+          <CostDialog
+            key={editor.kind}
+            editor={editor}
+            props={props}
+            onCreate={() => setEditor({ kind: 'posting' })}
+            onClose={() => setEditor(null)}
+          />,
+          document.body,
+        )}
     </section>
   )
 }
@@ -459,7 +468,17 @@ function AccountSplit(props: ComponentProps<typeof SplitEditor>) {
   )
 }
 
-function CostDialog({ editor, props, onClose }: { editor: Editor; props: WorkshopCostsProps; onClose: () => void }) {
+function CostDialog({
+  editor,
+  props,
+  onCreate,
+  onClose,
+}: {
+  editor: Editor
+  props: WorkshopCostsProps
+  onCreate: () => void
+  onClose: () => void
+}) {
   const { t } = useTranslation()
   const ledger = props.allCosts ?? props.costs
   const onReview = (changes: CostChange[]) => props.onReview(changes, onClose)
@@ -481,7 +500,9 @@ function CostDialog({ editor, props, onClose }: { editor: Editor; props: Worksho
       {editor.kind === 'posting' && (
         <PostingEditor {...props} {...records} {...actions} posting={editor.posting} receiptId={editor.receiptId} />
       )}
-      {editor.kind === 'split' && <AccountSplit {...props} {...records} {...actions} receiptId={editor.receiptId} />}
+      {editor.kind === 'split' && (
+        <AccountSplit {...props} {...records} {...actions} receiptId={editor.receiptId} onCreate={onCreate} />
+      )}
       {editor.kind === 'evidence' && ledger && (
         <AttachEvidence {...props} {...actions} ledger={ledger} receiptId={editor.receiptId} />
       )}

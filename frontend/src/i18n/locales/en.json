@@ -7156,6 +7156,8 @@
       },
       "split": {
         "help": "Allocate the receipt total to at least two bookings or service entries. Each share uses the same currency.",
+        "nothing": "There is no booking or service entry yet that a receipt could be split between.",
+        "bookFirst": "Add a booking first.",
         "remaining": "Left to split: {{amount}}",
         "exceeded": "{{amount}} too much allocated",
         "done": "Fully split",

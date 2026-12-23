@@ -815,6 +815,17 @@ describe('Workshop cost allocations and reports', () => {
     expect(await screen.findByText(/^Es ließ sich nicht prüfen/, undefined, { timeout: 5000 })).toBeVisible()
   })
 
+  it('leads to the first booking when there is nothing to split a receipt between', () => {
+    show(<WorkshopCosts costs={base} rows={rows} events={[]} zone="Europe/Berlin" query={{}} onReview={review} />)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Beleg aufteilen' })[0])
+    const dialog = within(screen.getByRole('dialog', { name: 'Beleg aufteilen' }))
+    expect(dialog.getByText(/^Es gibt noch keine Buchung und keinen Wartungseintrag/)).toBeVisible()
+    expect(dialog.queryByLabelText('Zuordnen zu')).toBeNull()
+    expect(confirm()).toHaveAccessibleDescription('Erfasse zuerst eine Buchung.')
+    fireEvent.click(dialog.getByRole('button', { name: 'Buchung erfassen' }))
+    expect(screen.getByRole('dialog', { name: 'Buchung' })).toBeVisible()
+  })
+
   it('names what a cancelled share leaves of a split receipt, at the receipt and in the preview', async () => {
     const share = (id: string, amount: string, payerGearId: string): CostPosting => ({
       id,

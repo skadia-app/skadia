@@ -7156,6 +7156,8 @@
       },
       "split": {
         "help": "Distribuye el total del justificante entre al menos dos apuntes o entradas de mantenimiento. Todas las partes usan la misma moneda.",
+        "nothing": "Todavía no hay ningún apunte ni mantenimiento entre los que dividir un justificante.",
+        "bookFirst": "Registra primero un apunte.",
         "remaining": "Queda por repartir: {{amount}}",
         "exceeded": "{{amount}} repartidos de más",
         "done": "Repartido por completo",

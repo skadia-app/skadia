@@ -4,7 +4,7 @@ import { parseCurrency } from '@/lib/currency'
 import { useAccountCurrency } from '@/providers/UserProvider'
 import { ChangeTime, type ChangeTimeValue } from '../ChangeTime'
 import { keptTime, resolveChangeTime } from '../changeTimeValue'
-import { CareForm, fieldClass, inputClass, linkClass, mutedClass } from '../controls'
+import { CareForm, fieldClass, inputClass, linkClass, mutedClass, secondaryClass } from '../controls'
 import {
   costCommand,
   createReceipt,
@@ -28,6 +28,7 @@ import { MoneyFields, PayerField, serviceLabel, usePostingLabel } from './Postin
 import { ReceiptPicker } from './ReceiptControls'
 import type { CostChange, WorkshopCostsProps } from './types'
 import type { TimeRecords } from '../useTimeRecords'
+import { useLeaveDialog } from '../WorkshopDialog'
 
 interface Allocation {
   key: string
@@ -40,6 +41,8 @@ interface Props
   extends Pick<WorkshopCostsProps, 'rows' | 'costs' | 'allCosts' | 'events' | 'documents' | 'zone' | 'query'>,
     TimeRecords {
   receiptId?: string
+  /** Goes on with a new booking, for an account that has nothing yet to share a receipt among. */
+  onCreate?: () => void
   onReview: (changes: CostChange[]) => void
   onClose: () => void
 }
@@ -55,10 +58,12 @@ export function SplitEditor({
   activities,
   operations,
   receiptId,
+  onCreate,
   onReview,
   onClose,
 }: Props) {
   const { t, i18n } = useTranslation()
+  const leave = useLeaveDialog()
   const postingLabel = usePostingLabel(rows, zone)
   const ledger = allCosts ?? costs
   const postings = ledger?.postings ?? []
@@ -83,6 +88,7 @@ export function SplitEditor({
   const eligiblePostings = postings.filter(
     item => item.state === 'booked' && (!normalizedCurrency || item.currency === normalizedCurrency),
   )
+  const nothingToShare = !postings.some(item => item.state === 'booked') && !!events && !events.length
   const uploadTarget = rows.find(row => row.target.id === (query.part || query.gear))?.target
   const completeOriginal = [...originalLinks].every(id => drafts.some(item => item.reference === `posting:${id}`))
   const sum =
@@ -101,6 +107,7 @@ export function SplitEditor({
 
   /** What is still missing, from the top of the form to its end. */
   function findProblem() {
+    if (nothingToShare) return t('workshop.costs.split.bookFirst')
     if (uploading) return t('workshop.costs.receipts.uploading')
     if (!selected) return t('workshop.costs.problems.receipt')
     const wrong = amountProblem(amount, currency, moneyOf(selected).amount)
@@ -199,6 +206,16 @@ export function SplitEditor({
       }}
     >
       {!dissolves && <p className={mutedClass}>{t('workshop.costs.split.help')}</p>}
+      {nothingToShare && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
+          <p className="min-w-0 flex-1 basis-60">{t('workshop.costs.split.nothing')}</p>
+          {onCreate && (
+            <button type="button" className={secondaryClass} onClick={() => leave(onCreate)}>
+              {t('workshop.costs.actions.create')}
+            </button>
+          )}
+        </div>
+      )}
       <ReceiptPicker
         single
         target={uploadTarget}
@@ -224,111 +241,113 @@ export function SplitEditor({
       <p className="text-sm font-semibold tabular-nums" role="status">
         {sum}
       </p>
-      <div className="space-y-3">
-        {drafts.map((draft, index) => {
-          const [kind, id] = unpack(draft.reference)
-          const fixed = kind === 'posting' && originalLinks.has(id)
-          const original = kind === 'posting' ? postings.find(item => item.id === id) : undefined
-          const service = kind === 'event' ? events?.find(item => item.id === id) : undefined
-          const charged = service && postings.some(item => item.serviceId === service.id && item.state === 'booked')
-          return (
-            <fieldset key={draft.key} className="space-y-2 border-b border-neutral-200 pb-2 dark:border-neutral-800">
-              <legend className="mb-1 text-sm font-medium">
-                {t('workshop.costs.split.share', { number: index + 1 })}
-              </legend>
-              <label className={fieldClass}>
-                {t('workshop.costs.split.allocation')}
-                <select
-                  className={inputClass}
-                  required
-                  value={draft.reference}
-                  disabled={fixed}
-                  onChange={event => {
-                    const value = event.target.value
-                    const [kind, id] = unpack(value)
-                    const current = kind === 'posting' ? postings.find(item => item.id === id) : undefined
-                    const target = kind === 'event' ? events?.find(item => item.id === id)?.target : current?.target
-                    update(draft.key, {
-                      reference: value,
-                      amount: current?.amount ?? '',
-                      payer: current?.storage ? stockPayer : (current?.payerGearId ?? suggestedPayer(target, rows)),
-                    })
-                  }}
-                >
-                  <option value="">{t('workshop.costs.split.chooseAllocation')}</option>
-                  <optgroup label={t('workshop.costs.split.existingPostings')}>
-                    {postings
-                      .filter(item => item === original || eligiblePostings.includes(item))
-                      .map(item => (
+      {!nothingToShare && (
+        <div className="space-y-3">
+          {drafts.map((draft, index) => {
+            const [kind, id] = unpack(draft.reference)
+            const fixed = kind === 'posting' && originalLinks.has(id)
+            const original = kind === 'posting' ? postings.find(item => item.id === id) : undefined
+            const service = kind === 'event' ? events?.find(item => item.id === id) : undefined
+            const charged = service && postings.some(item => item.serviceId === service.id && item.state === 'booked')
+            return (
+              <fieldset key={draft.key} className="space-y-2 border-b border-neutral-200 pb-2 dark:border-neutral-800">
+                <legend className="mb-1 text-sm font-medium">
+                  {t('workshop.costs.split.share', { number: index + 1 })}
+                </legend>
+                <label className={fieldClass}>
+                  {t('workshop.costs.split.allocation')}
+                  <select
+                    className={inputClass}
+                    required
+                    value={draft.reference}
+                    disabled={fixed}
+                    onChange={event => {
+                      const value = event.target.value
+                      const [kind, id] = unpack(value)
+                      const current = kind === 'posting' ? postings.find(item => item.id === id) : undefined
+                      const target = kind === 'event' ? events?.find(item => item.id === id)?.target : current?.target
+                      update(draft.key, {
+                        reference: value,
+                        amount: current?.amount ?? '',
+                        payer: current?.storage ? stockPayer : (current?.payerGearId ?? suggestedPayer(target, rows)),
+                      })
+                    }}
+                  >
+                    <option value="">{t('workshop.costs.split.chooseAllocation')}</option>
+                    <optgroup label={t('workshop.costs.split.existingPostings')}>
+                      {postings
+                        .filter(item => item === original || eligiblePostings.includes(item))
+                        .map(item => (
+                          <option
+                            key={item.id}
+                            value={`posting:${item.id}`}
+                            disabled={
+                              !item.at ||
+                              drafts.some(other => other.key !== draft.key && other.reference === `posting:${item.id}`)
+                            }
+                          >
+                            {postingLabel(item)}
+                          </option>
+                        ))}
+                    </optgroup>
+                    <optgroup label={t('workshop.costs.split.serviceEntries')}>
+                      {events?.map(event => (
                         <option
-                          key={item.id}
-                          value={`posting:${item.id}`}
-                          disabled={
-                            !item.at ||
-                            drafts.some(other => other.key !== draft.key && other.reference === `posting:${item.id}`)
-                          }
+                          key={event.id}
+                          value={`event:${event.id}`}
+                          disabled={drafts.some(
+                            other => other.key !== draft.key && other.reference === `event:${event.id}`,
+                          )}
                         >
-                          {postingLabel(item)}
+                          {serviceLabel(event, i18n.language, zone, t)}
                         </option>
                       ))}
-                  </optgroup>
-                  <optgroup label={t('workshop.costs.split.serviceEntries')}>
-                    {events?.map(event => (
-                      <option
-                        key={event.id}
-                        value={`event:${event.id}`}
-                        disabled={drafts.some(
-                          other => other.key !== draft.key && other.reference === `event:${event.id}`,
-                        )}
-                      >
-                        {serviceLabel(event, i18n.language, zone, t)}
-                      </option>
-                    ))}
-                  </optgroup>
-                </select>
-              </label>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className={fieldClass}>
-                  {t('workshop.costs.split.shareAmount', { currency: normalizedCurrency ?? '—' })}
-                  <AmountField
-                    value={draft.amount}
-                    onChange={amount => update(draft.key, { amount })}
-                    currency={currency}
-                    recorded={original?.amount}
-                  />
+                    </optgroup>
+                  </select>
                 </label>
-                <PayerField
-                  rows={rows}
-                  value={draft.payer}
-                  onChange={value => update(draft.key, { payer: value })}
-                  locked={!!original?.payerGearId || !!original?.storage}
-                />
-              </div>
-              {fixed && <p className={mutedClass}>{t('workshop.costs.split.fixed')}</p>}
-              {charged && <p className={mutedClass}>{t('workshop.costs.split.alreadyCharged')}</p>}
-              {drafts.length > least && !fixed && (
-                <button
-                  className={linkClass}
-                  type="button"
-                  data-edits
-                  onClick={() => setDrafts(items => items.filter(item => item.key !== draft.key))}
-                >
-                  {t('workshop.costs.actions.removeShare')}
-                </button>
-              )}
-            </fieldset>
-          )
-        })}
-        {dissolves && <p className={mutedClass}>{t('workshop.costs.split.dissolves')}</p>}
-        <button
-          className={linkClass}
-          type="button"
-          data-edits
-          onClick={() => setDrafts(items => [...items, makeRow()])}
-        >
-          {t('workshop.costs.actions.addShare')}
-        </button>
-      </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className={fieldClass}>
+                    {t('workshop.costs.split.shareAmount', { currency: normalizedCurrency ?? '—' })}
+                    <AmountField
+                      value={draft.amount}
+                      onChange={amount => update(draft.key, { amount })}
+                      currency={currency}
+                      recorded={original?.amount}
+                    />
+                  </label>
+                  <PayerField
+                    rows={rows}
+                    value={draft.payer}
+                    onChange={value => update(draft.key, { payer: value })}
+                    locked={!!original?.payerGearId || !!original?.storage}
+                  />
+                </div>
+                {fixed && <p className={mutedClass}>{t('workshop.costs.split.fixed')}</p>}
+                {charged && <p className={mutedClass}>{t('workshop.costs.split.alreadyCharged')}</p>}
+                {drafts.length > least && !fixed && (
+                  <button
+                    className={linkClass}
+                    type="button"
+                    data-edits
+                    onClick={() => setDrafts(items => items.filter(item => item.key !== draft.key))}
+                  >
+                    {t('workshop.costs.actions.removeShare')}
+                  </button>
+                )}
+              </fieldset>
+            )
+          })}
+          {dissolves && <p className={mutedClass}>{t('workshop.costs.split.dissolves')}</p>}
+          <button
+            className={linkClass}
+            type="button"
+            data-edits
+            onClick={() => setDrafts(items => [...items, makeRow()])}
+          >
+            {t('workshop.costs.actions.addShare')}
+          </button>
+        </div>
+      )}
     </CareForm>
   )
 }

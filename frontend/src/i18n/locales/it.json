@@ -7156,6 +7156,8 @@
       },
       "split": {
         "help": "Ripartisci il totale del giustificativo tra almeno due registrazioni o voci di manutenzione. Tutte le quote usano la stessa valuta.",
+        "nothing": "Non c’è ancora nessuna registrazione o manutenzione su cui ripartire un giustificativo.",
+        "bookFirst": "Aggiungi prima una registrazione.",
         "remaining": "Ancora da ripartire: {{amount}}",
         "exceeded": "{{amount}} ripartiti in eccesso",
         "done": "Ripartito completamente",

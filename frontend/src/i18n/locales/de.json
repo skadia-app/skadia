@@ -7156,6 +7156,8 @@
       },
       "split": {
         "help": "Teile den Belegbetrag auf mindestens zwei Buchungen oder Wartungseinträge auf. Alle Anteile verwenden dieselbe Währung.",
+        "nothing": "Es gibt noch keine Buchung und keinen Wartungseintrag, auf die sich ein Beleg verteilen lässt.",
+        "bookFirst": "Erfasse zuerst eine Buchung.",
         "remaining": "Noch aufzuteilen: {{amount}}",
         "exceeded": "{{amount}} zu viel verteilt",
         "done": "Vollständig aufgeteilt",

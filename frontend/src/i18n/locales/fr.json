@@ -7156,6 +7156,8 @@
       },
       "split": {
         "help": "Répartis le total du justificatif entre au moins deux écritures ou entrées d’entretien. Toutes les parts utilisent la même devise.",
+        "nothing": "Il n’y a pas encore d’écriture ni d’entretien sur lesquels répartir un justificatif.",
+        "bookFirst": "Enregistre d’abord une écriture.",
         "remaining": "Reste à répartir : {{amount}}",
         "exceeded": "{{amount}} répartis en trop",
         "done": "Entièrement réparti",
