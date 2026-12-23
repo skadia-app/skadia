@@ -22,7 +22,7 @@ global.ResizeObserver = class {
 Object.defineProperty(window, 'matchMedia', {
   writable: true,
   value: vi.fn((query: string) => ({
-    matches: false,
+    matches: query === '(min-width: 1024px)',
     media: query,
     onchange: null,
     addEventListener: vi.fn(),
@@ -798,7 +798,7 @@ describe('LiftReviewModal — Critic fix regressions', () => {
     })
   })
 
-  // F26: useIsDesktop does not throw without window
+  // F26: the layout query does not throw without a match
   // (tested indirectly — the wrapper must render without error even in jsdom where
   // matchMedia is mocked and window.innerWidth is typically 0/1024-less)
   it('F26: component mounts without throwing when window.innerWidth is not set', () => {
