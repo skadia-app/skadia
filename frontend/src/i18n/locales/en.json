@@ -1669,6 +1669,10 @@
         "titleFailed": "Requested area not set up: {{label}}",
         "bodyFailed": "An error occurred while setting up \"{{label}}\". Contact the admins if needed."
       }
+    },
+    "workshopTakeoverFailed": {
+      "title": "Workshop history could not be set up",
+      "body": "At least one account keeps using its previous equipment data. The server log names the cause under “workshop_takeover”. A new attempt starts automatically after a server update."
     }
   },
   "admin": {
@@ -3704,7 +3708,7 @@
       "unknownTag": "tag not found"
     },
     "warnings": {
-      "gear_reference_invalid": "A piece of gear in this rule was skipped because it is no longer available. Check the action.",
+      "gear_reference_invalid": "A piece of gear in this rule was skipped because it is unavailable, in storage or retired, or its assignment is unclear. Check the action and the gear's history.",
       "task_not_found": "The scheduled task of this rule no longer exists or does not belong to your account. Choose another one.",
       "task_disabled": "The scheduled task of this rule is disabled. Enable it in the Workshop, otherwise the rule starts nothing.",
       "task_not_startable": "The task of this rule cannot be started (event-driven, retired or switched off on the server). Choose another schedule.",
@@ -3767,7 +3771,11 @@
       "legacy_time_of_day": "Replace the old time of day with a light phase.",
       "invalid_operand": "Check the comparison value.",
       "invalid_operator": "Choose a supported operator.",
-      "invalid_params": "Check the action settings."
+      "invalid_params": "Check the action settings.",
+      "gear_assigned": "Gear is already assigned",
+      "gear_stored": "Gear was in storage at that time",
+      "gear_retired": "Gear was retired at that time",
+      "gear_unresolved": "Assignment unclear: decide in the workshop"
     }
   },
   "tagsPage": {

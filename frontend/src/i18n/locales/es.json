@@ -1669,6 +1669,10 @@
         "titleFailed": "Zona solicitada no configurada: {{label}}",
         "bodyFailed": "Se produjo un error al configurar «{{label}}». Si hace falta, ponte en contacto con los administradores."
       }
+    },
+    "workshopTakeoverFailed": {
+      "title": "No se pudo configurar el historial del taller",
+      "body": "Al menos una cuenta sigue usando sus datos de equipamiento anteriores. El registro del servidor indica la causa en «workshop_takeover». Un nuevo intento empieza automáticamente tras una actualización del servidor."
     }
   },
   "admin": {
@@ -3704,7 +3708,7 @@
       "unknownTag": "tag no encontrado"
     },
     "warnings": {
-      "gear_reference_invalid": "Un equipo de esta regla se omitió porque ya no está disponible. Revisa la acción.",
+      "gear_reference_invalid": "Un equipamiento de esta regla se omitió porque no está disponible, está guardado o retirado, o su asignación está por aclarar. Revisa la acción y el historial del equipamiento.",
       "task_not_found": "La tarea programada de esta regla ya no existe o no pertenece a tu cuenta. Elige otra.",
       "task_disabled": "La tarea programada de esta regla está desactivada. Actívala en el Taller; de lo contrario la regla no inicia nada.",
       "task_not_startable": "La tarea de esta regla no se puede iniciar (por eventos, retirada o desactivada en el servidor). Elige otra programación.",
@@ -3767,7 +3771,11 @@
       "legacy_time_of_day": "Sustituye el antiguo momento del día por una fase de luz.",
       "invalid_operand": "Comprueba el valor de comparación.",
       "invalid_operator": "Elige un operador admitido.",
-      "invalid_params": "Comprueba la configuración de la acción."
+      "invalid_params": "Comprueba la configuración de la acción.",
+      "gear_assigned": "Equipo ya asignado",
+      "gear_stored": "Equipamiento guardado en ese momento",
+      "gear_retired": "Equipamiento retirado en ese momento",
+      "gear_unresolved": "Asignación por aclarar: decide en el taller"
     }
   },
   "tagsPage": {

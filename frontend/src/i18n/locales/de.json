@@ -1669,6 +1669,10 @@
         "titleFailed": "Angefragtes Gebiet nicht eingerichtet: {{label}}",
         "bodyFailed": "Beim Einrichten von „{{label}}“ ist ein Fehler aufgetreten. Sprich bei Bedarf die Admins an."
       }
+    },
+    "workshopTakeoverFailed": {
+      "title": "Werkstatthistorie konnte nicht eingerichtet werden",
+      "body": "Mindestens ein Konto nutzt weiter seine bisherigen Ausrüstungsdaten. Die Ursache steht im Serverprotokoll unter „workshop_takeover“. Nach einem Update des Servers startet automatisch ein neuer Versuch."
     }
   },
   "admin": {
@@ -3704,7 +3708,7 @@
       "unknownTag": "Tag nicht gefunden"
     },
     "warnings": {
-      "gear_reference_invalid": "Eine Ausrüstung dieser Regel wurde übersprungen, weil sie nicht mehr verfügbar ist. Prüfe die Aktion.",
+      "gear_reference_invalid": "Eine Ausrüstung dieser Regel wurde übersprungen, weil sie nicht verfügbar, eingelagert oder ausgemustert ist oder ihre Zuordnung ungeklärt ist. Prüfe die Aktion und den Verlauf der Ausrüstung.",
       "task_not_found": "Die geplante Aufgabe dieser Regel gibt es nicht mehr oder sie gehört nicht zu deinem Konto. Wähle eine andere.",
       "task_disabled": "Die geplante Aufgabe dieser Regel ist deaktiviert. Aktiviere sie in der Werkstatt, sonst startet die Regel nichts.",
       "task_not_startable": "Die Aufgabe dieser Regel lässt sich nicht starten (ereignisgesteuert, eingestellt oder auf dem Server abgeschaltet). Wähle einen anderen Zeitplan.",
@@ -3767,7 +3771,11 @@
       "legacy_time_of_day": "Ersetze die alte Tageszeit durch eine Lichtphase.",
       "invalid_operand": "Prüfe den Vergleichswert.",
       "invalid_operator": "Wähle einen unterstützten Operator.",
-      "invalid_params": "Prüfe die Einstellungen der Aktion."
+      "invalid_params": "Prüfe die Einstellungen der Aktion.",
+      "gear_assigned": "Ausrüstung ist bereits zugeordnet",
+      "gear_stored": "Ausrüstung war zu diesem Zeitpunkt eingelagert",
+      "gear_retired": "Ausrüstung war zu diesem Zeitpunkt ausgemustert",
+      "gear_unresolved": "Zuordnung ungeklärt: Entscheide in der Werkstatt"
     }
   },
   "tagsPage": {

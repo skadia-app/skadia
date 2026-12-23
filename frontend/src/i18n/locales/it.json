@@ -1669,6 +1669,10 @@
         "titleFailed": "Zona richiesta non configurata: {{label}}",
         "bodyFailed": "Si è verificato un errore durante la configurazione di «{{label}}». Se serve, contatta gli amministratori."
       }
+    },
+    "workshopTakeoverFailed": {
+      "title": "Impossibile configurare la cronologia del Workshop",
+      "body": "Almeno un account continua a usare i dati precedenti dell’attrezzatura. Il log del server indica la causa alla voce “workshop_takeover”. Un nuovo tentativo parte automaticamente dopo un aggiornamento del server."
     }
   },
   "admin": {
@@ -3704,7 +3708,7 @@
       "unknownTag": "tag non trovato"
     },
     "warnings": {
-      "gear_reference_invalid": "Un'attrezzatura di questa regola è stata saltata perché non è più disponibile. Controlla l'azione.",
+      "gear_reference_invalid": "Un'attrezzatura di questa regola è stata saltata perché non è disponibile, è in deposito o dismessa, oppure la sua assegnazione è da chiarire. Controlla l'azione e la cronologia dell'attrezzatura.",
       "task_not_found": "L'operazione pianificata di questa regola non esiste più o non appartiene al tuo account. Scegline un'altra.",
       "task_disabled": "L'operazione pianificata di questa regola è disattivata. Attivala nel Workshop, altrimenti la regola non avvia nulla.",
       "task_not_startable": "L'operazione di questa regola non può essere avviata (guidata da eventi, ritirata o disattivata sul server). Scegli un'altra pianificazione.",
@@ -3767,7 +3771,11 @@
       "legacy_time_of_day": "Sostituisci il vecchio orario con una fase di luce.",
       "invalid_operand": "Verifica il valore di confronto.",
       "invalid_operator": "Scegli un operatore supportato.",
-      "invalid_params": "Verifica le impostazioni dell’azione."
+      "invalid_params": "Verifica le impostazioni dell’azione.",
+      "gear_assigned": "Attrezzatura già assegnata",
+      "gear_stored": "Attrezzatura in deposito in quel momento",
+      "gear_retired": "Attrezzatura dismessa in quel momento",
+      "gear_unresolved": "Assegnazione da chiarire: decidi nel Workshop"
     }
   },
   "tagsPage": {

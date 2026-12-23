@@ -1669,6 +1669,10 @@
         "titleFailed": "Zone demandée non mise en place : {{label}}",
         "bodyFailed": "Une erreur s'est produite lors de la mise en place de « {{label}} ». Contacte les administrateurs si besoin."
       }
+    },
+    "workshopTakeoverFailed": {
+      "title": "L’historique de l’atelier n’a pas pu être mis en place",
+      "body": "Au moins un compte continue d’utiliser ses données d’équipement précédentes. Le journal du serveur indique la cause sous « workshop_takeover ». Une nouvelle tentative démarre automatiquement après une mise à jour du serveur."
     }
   },
   "admin": {
@@ -3704,7 +3708,7 @@
       "unknownTag": "tag introuvable"
     },
     "warnings": {
-      "gear_reference_invalid": "Un équipement de cette règle a été ignoré car il n'est plus disponible. Vérifie l'action.",
+      "gear_reference_invalid": "Un équipement de cette règle a été ignoré car il est indisponible, rangé ou retiré, ou parce que son attribution reste à clarifier. Vérifie l'action et l'historique de l'équipement.",
       "task_not_found": "La tâche planifiée de cette règle n'existe plus ou n'appartient pas à ton compte. Choisis-en une autre.",
       "task_disabled": "La tâche planifiée de cette règle est désactivée. Active-la dans l'Atelier, sinon la règle ne démarre rien.",
       "task_not_startable": "La tâche de cette règle ne peut pas être démarrée (pilotée par événement, retirée ou désactivée sur le serveur). Choisis un autre planning.",
@@ -3767,7 +3771,11 @@
       "legacy_time_of_day": "Remplace l’ancien moment de la journée par une phase de luminosité.",
       "invalid_operand": "Vérifie la valeur de comparaison.",
       "invalid_operator": "Choisis un opérateur pris en charge.",
-      "invalid_params": "Vérifie les paramètres de l’action."
+      "invalid_params": "Vérifie les paramètres de l’action.",
+      "gear_assigned": "Équipement déjà attribué",
+      "gear_stored": "Équipement rangé à ce moment-là",
+      "gear_retired": "Équipement retiré à ce moment-là",
+      "gear_unresolved": "Attribution à clarifier : décide dans l'atelier"
     }
   },
   "tagsPage": {
