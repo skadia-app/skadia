@@ -16,6 +16,7 @@ const OVERLAY_LAYERS = ['activity-track-line', DRAWN_LINE_CASING_LAYER, 'checkpo
 
 interface SegmentEditorMapOptions {
   mode: SegmentEditorModalProps['mode']
+  /** In the direction the track is shown in. */
   trackPoints: TrackPoint[]
 }
 
@@ -49,15 +50,18 @@ function addArrowLayer(m: maplibregl.Map) {
   img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(arrowSvg)
 }
 
-function addActivityTrackLayer(map: maplibregl.Map, trackPoints: TrackPoint[]) {
-  map.addSource('activity-track', {
-    type: 'geojson',
-    data: {
-      type: 'Feature',
-      geometry: { type: 'LineString', coordinates: trackPoints.map(p => [p.lng, p.lat]) },
-      properties: {},
-    },
-  })
+function showActivityTrack(map: maplibregl.Map, trackPoints: TrackPoint[]) {
+  const data: GeoJSON.Feature = {
+    type: 'Feature',
+    geometry: { type: 'LineString', coordinates: trackPoints.map(p => [p.lng, p.lat]) },
+    properties: {},
+  }
+  const source = map.getSource('activity-track') as maplibregl.GeoJSONSource | undefined
+  if (source) {
+    source.setData(data)
+    return
+  }
+  map.addSource('activity-track', { type: 'geojson', data })
   map.addLayer({
     id: 'activity-track-line',
     type: 'line',
@@ -200,14 +204,9 @@ export function useSegmentEditorMap({ mode, trackPoints }: SegmentEditorMapOptio
     if (!map) return
 
     // Own the activity-track source and layer on both initial style load and style restores.
-    if (mode === 'track') {
-      const current = trackPointsRef.current
-      if (current && current.length >= 2 && !map.getSource('activity-track')) {
-        addActivityTrackLayer(map, current)
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [styleVersion]) // only styleVersion — other state is read via refs / stable closures
+    // The direction arrows follow the order of the points.
+    if (mode === 'track' && trackPoints.length >= 2) showActivityTrack(map, trackPoints)
+  }, [mode, trackPoints, styleVersion])
 
   // ── Heatmap toggle useEffect ──────────────────────────────────────────────
   useEffect(() => {
@@ -225,7 +224,6 @@ export function useSegmentEditorMap({ mode, trackPoints }: SegmentEditorMapOptio
   return {
     mapContainerRef,
     mapRef,
-    trackPointsRef,
     hasStyle,
     styleVersion,
     selectedKey,

@@ -131,7 +131,15 @@ vi.mock('@/api/segments', async importOriginal => ({
 vi.mock('@/hooks/useCapabilities', () => ({ useCapabilities: () => ({}) }))
 vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'de', units: 'metric' }) }))
 // The track chart requires a canvas renderer; this test asserts the actual map preview instead.
-vi.mock('./segment-editor/TrackModeBottomBar', () => ({ TrackModeBottomBar: () => null }))
+vi.mock('./segment-editor/TrackModeBottomBar', () => ({
+  TrackModeBottomBar: (props: { onReverse: () => void; onResetAll: () => void; onPreviewOrSave: () => void }) => (
+    <>
+      <button onClick={props.onReverse}>reverse</button>
+      <button onClick={props.onResetAll}>reset all</button>
+      <button onClick={props.onPreviewOrSave}>save track</button>
+    </>
+  ),
+}))
 
 const points = [
   { lng: 12, lat: 47 },
@@ -218,13 +226,13 @@ function dragPoint(map: TestMap, from: [number, number], to: [number, number]) {
   act(() => void map.emit('click', ...to))
 }
 
-const isDrawing = () => screen.queryByRole('button', { name: 'Fertig' }) !== null
 /** The coordinates of the last saved segment. */
 const savedLine = (): [number, number][] => {
   const { geojson_track } = createSegment.mock.lastCall![0] as { geojson_track: string }
   return JSON.parse(geojson_track).coordinates
 }
 
+const isDrawing = () => screen.queryByRole('button', { name: 'Fertig' }) !== null
 const discardDialog = () => screen.queryByRole('dialog', { name: 'Änderungen verwerfen?' })
 const pressEscape = () => fireEvent.keyDown(window, { key: 'Escape' })
 
@@ -346,6 +354,66 @@ describe('SegmentEditorModal with a deferred basemap', () => {
     expect(pointPositions(map)[0]).toEqual([12.002, 47.001])
     for (let i = 0; i < 4; i++) fireEvent.click(screen.getByRole('button', { name: /^Rückgängig/ }))
     expect(pointPositions(map)).toEqual([[12, 47]])
+  })
+
+  it('reverses the track, its arrows and the selection, and counts that as a change', () => {
+    const onClose = vi.fn()
+    const trackPoints = [12, 12.01, 12.02, 12.03].map(lng => ({ lng, lat: 47 }))
+    const { map, changeStyle } = openWithDeferredStyle('track', { trackPoints, onClose })
+    const lngs = (source: string) => coordinates(mapData(map, source)).map(([lng]) => lng)
+    act(() => void map.emit('click', 12.01, 47))
+    expect(lngs('segment-preview')).toEqual([12.01, 12.02, 12.03])
+
+    fireEvent.click(screen.getByRole('button', { name: 'reverse' }))
+    expect(lngs('activity-track')).toEqual([12.03, 12.02, 12.01, 12])
+    expect(lngs('segment-preview')).toEqual([12.03, 12.02, 12.01])
+    changeStyle()
+    expect(lngs('activity-track')).toEqual([12.03, 12.02, 12.01, 12])
+    expect(map.getStyle().layers.map(layer => layer.id)).toEqual([
+      'activity-track-line',
+      'segment-preview-line-casing',
+      'segment-preview-line',
+    ])
+
+    fireEvent.click(screen.getByRole('button', { name: 'reset all' }))
+    expect(lngs('activity-track')).toEqual([12, 12.01, 12.02, 12.03])
+    expect(lngs('segment-preview')).toEqual([])
+
+    // The whole track in the other direction is a change too.
+    fireEvent.click(screen.getByRole('button', { name: 'reverse' }))
+    pressEscape()
+    expect(discardDialog()).toBeVisible()
+    pressEscape()
+    fireEvent.click(screen.getByRole('button', { name: 'reset all' }))
+    pressEscape()
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('saves the selected section in the direction shown', async () => {
+    createSegment.mockClear()
+    const onSuccess = vi.fn()
+    const trackPoints = [12, 12.01, 12.02, 12.03].map(lng => ({ lng, lat: 47 }))
+    const { map } = openWithDeferredStyle('track', { trackPoints, onSuccess })
+    act(() => void map.emit('click', 12.01, 47))
+    fireEvent.click(screen.getByRole('button', { name: 'reverse' }))
+    fireEvent.change(screen.getByPlaceholderText('Segmentname'), { target: { value: 'Test line' } })
+    fireEvent.click(screen.getByRole('button', { name: 'save track' }))
+
+    await waitFor(() => expect(onSuccess).toHaveBeenCalled())
+    expect(savedLine().map(([lng]) => lng)).toEqual([12.03, 12.02, 12.01])
+  })
+
+  it('shows the selected section below the direction arrows', () => {
+    const { map } = openWithDeferredStyle('track')
+    // The arrows arrive once their image is loaded.
+    map.addLayer({ id: 'activity-track-arrows', type: 'symbol', source: 'activity-track' })
+    act(() => void map.emit('click', 12.01, 47))
+    expect(map.getStyle().layers.map(layer => layer.id)).toEqual([
+      'activity-track-line',
+      'segment-preview-line-casing',
+      'segment-preview-line',
+      'activity-track-arrows',
+    ])
   })
 
   it.each([{ trackPoints: [] }, { trackPoints: [points[0]] }])(
@@ -554,6 +622,11 @@ describe('SegmentEditorModal with a deferred basemap', () => {
     fireEvent.change(visibility, { target: { value: 'public' } })
     fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
 
+    // Escape closes the question and nothing else.
+    pressEscape()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+
     const confirmation = screen.getByRole('dialog', { name: 'Exakte Geometrie veröffentlichen?' })
     expect(createCheckpointCourse).not.toHaveBeenCalled()
     fireEvent.click(within(confirmation).getByRole('button', { name: 'Veröffentlichen' }))
@@ -582,11 +655,6 @@ describe('SegmentEditorModal with a deferred basemap', () => {
     expect(onClose).not.toHaveBeenCalled()
 
     fireEvent.click(within(confirmation).getByRole('button', { name: 'Abbrechen' }))
-    // Escape closes the question and nothing else.
-    pressEscape()
-    expect(screen.queryByRole('dialog')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
-
     expect(screen.queryByRole('dialog', { name: 'Änderungen verwerfen?' })).toBeNull()
 
     fireEvent.keyDown(window, { key: 'Escape' })
