@@ -2,6 +2,7 @@ package pmc
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -115,5 +116,34 @@ func TestRecalculatePMCClearsCurveWithoutActivities(t *testing.T) {
 	}
 	if left != 0 || otherLeft == 0 {
 		t.Errorf("curve rows = %d (other account %d), want none and the other account's kept", left, otherLeft)
+	}
+}
+
+// A read that fails says nothing about the activities: the stored curve stays
+// and the caller learns of the error.
+func TestRecalculatePMCKeepsCurveWhenReadFails(t *testing.T) {
+	pool := testdb.Open(t)
+	user := insertCurveUser(t, pool)
+	insertCurveActivity(t, pool, user, 5, 80)
+	for name, statement := range map[string]string{
+		"first activity": "MIN(started_at)",
+		"daily load":     "SUM(a.computed_tss)",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := (&Service{DB: &database.DB{Pool: pool}}).RecalculatePMC(t.Context(), user, time.Time{}); err != nil {
+				t.Fatal(err)
+			}
+			want := readCurve(t, pool, user)
+			if want.load != 80 {
+				t.Fatalf("load before = %.0f, want 80", want.load)
+			}
+			svc := &Service{DB: &database.DB{Pool: testdb.OpenFailing(t, statement)}}
+			if err := svc.RecalculatePMC(t.Context(), user, time.Time{}); !errors.Is(err, context.Canceled) {
+				t.Errorf("error = %v, want that of the failed read", err)
+			}
+			if got := readCurve(t, pool, user); got != want {
+				t.Errorf("curve = %+v, want it unchanged: %+v", got, want)
+			}
+		})
 	}
 }

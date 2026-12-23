@@ -2,7 +2,6 @@ package database
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"time"
@@ -241,11 +240,13 @@ func (db *DB) GetEarliestActivityDate(ctx context.Context, userID string) (time.
 		`SELECT MIN(started_at) FROM activities WHERE user_id = $1`,
 		userID,
 	).Scan(&t)
-	if errors.Is(err, pgx.ErrNoRows) || t == nil {
-		return time.Time{}, nil
-	}
+	// The error first: without activities the query returns NULL, and callers
+	// clear what they stored.
 	if err != nil {
 		return time.Time{}, fmt.Errorf("get earliest activity date: %w", err)
+	}
+	if t == nil {
+		return time.Time{}, nil
 	}
 	return *t, nil
 }
