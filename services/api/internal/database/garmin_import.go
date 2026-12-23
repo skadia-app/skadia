@@ -2,12 +2,12 @@ package database
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -34,7 +34,7 @@ func (db *DB) CreateGarminImportJob(ctx context.Context, userID, sourcePath stri
 func (db *DB) GetGarminImportJob(ctx context.Context, userID, jobID string) (map[string]any, error) {
 	row := db.Pool.QueryRow(ctx,
 		`SELECT id, status, total_modules, completed_modules,
-		        current_module, errors, started_at, completed_at, created_at
+		        current_module, module_results, errors, started_at, completed_at, created_at
 		 FROM garmin_import_jobs
 		 WHERE id = $1 AND user_id = $2`,
 		jobID, userID,
@@ -75,40 +75,14 @@ func (db *DB) UpdateGarminImportModuleProgress(ctx context.Context, jobID string
 	return err
 }
 
-// CompleteGarminImportJob marks a running job as completed, optionally recording
-// non-fatal errors. A job that already ended (e.g. reaped as interrupted) is
-// left unchanged.
-func (db *DB) CompleteGarminImportJob(ctx context.Context, jobID string, errs []string) error {
-	var errJSON []byte
-	if len(errs) > 0 {
-		errJSON, _ = json.Marshal(importdiag.JobErrors(errs))
-	}
-	_, err := db.Pool.Exec(ctx,
-		`UPDATE garmin_import_jobs
-		 SET status = 'completed', current_module = NULL, completed_at = now(), errors = $2
-		 WHERE id = $1 AND status = 'running'`,
-		jobID, errJSON,
-	)
-	if err != nil {
-		return fmt.Errorf("complete garmin import job: %w", err)
-	}
-	return nil
+// CompleteGarminImportJob ends a running job with its outcome.
+func (db *DB) CompleteGarminImportJob(ctx context.Context, jobID string, outcome ImportJobOutcome) error {
+	return db.completeImportJob(ctx, "garmin_import_jobs", jobID, outcome)
 }
 
-// FailGarminImportJob marks a running job as failed. A job that already ended is
-// left unchanged.
+// FailGarminImportJob marks a running job as failed.
 func (db *DB) FailGarminImportJob(ctx context.Context, jobID string, errs []string) error {
-	errJSON, _ := json.Marshal(importdiag.JobErrors(errs))
-	_, err := db.Pool.Exec(ctx,
-		`UPDATE garmin_import_jobs
-		 SET status = 'failed', current_module = NULL, completed_at = now(), errors = $2
-		 WHERE id = $1 AND status = 'running'`,
-		jobID, errJSON,
-	)
-	if err != nil {
-		return fmt.Errorf("fail garmin import job: %w", err)
-	}
-	return nil
+	return db.completeImportJob(ctx, "garmin_import_jobs", jobID, ImportJobOutcome{Failed: true, Errors: errs})
 }
 
 // ListActiveGarminImportJobs gibt laufende (und kürzlich abgeschlossene) Garmin-Import-Jobs

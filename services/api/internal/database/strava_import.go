@@ -2,7 +2,6 @@ package database
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -33,7 +32,7 @@ func (db *DB) CreateStravaImportJob(ctx context.Context, userID, sourcePath stri
 func (db *DB) GetStravaImportJob(ctx context.Context, userID, jobID string) (map[string]any, error) {
 	row := db.Pool.QueryRow(ctx,
 		`SELECT id, status, total_modules, completed_modules,
-		        current_module, errors, started_at, completed_at, created_at
+		        current_module, module_results, errors, started_at, completed_at, created_at
 		 FROM strava_import_jobs
 		 WHERE id = $1 AND user_id = $2`,
 		jobID, userID,
@@ -74,24 +73,9 @@ func (db *DB) UpdateStravaImportModuleProgress(ctx context.Context, jobID string
 	return err
 }
 
-// CompleteStravaImportJob marks a running job as completed, optionally recording
-// non-fatal errors. A job that already ended (e.g. reaped as interrupted) is
-// left unchanged.
-func (db *DB) CompleteStravaImportJob(ctx context.Context, jobID string, errs []string) error {
-	var errJSON []byte
-	if len(errs) > 0 {
-		errJSON, _ = json.Marshal(importdiag.JobErrors(errs))
-	}
-	_, err := db.Pool.Exec(ctx,
-		`UPDATE strava_import_jobs
-		 SET status = 'completed', current_module = NULL, completed_at = now(), errors = $2
-		 WHERE id = $1 AND status = 'running'`,
-		jobID, errJSON,
-	)
-	if err != nil {
-		return fmt.Errorf("complete strava import job: %w", err)
-	}
-	return nil
+// CompleteStravaImportJob ends a running job with its outcome.
+func (db *DB) CompleteStravaImportJob(ctx context.Context, jobID string, outcome ImportJobOutcome) error {
+	return db.completeImportJob(ctx, "strava_import_jobs", jobID, outcome)
 }
 
 // ListActiveStravaImportJobs gibt laufende (und kürzlich abgeschlossene) Strava-Import-Jobs
@@ -119,39 +103,9 @@ func (db *DB) FindActivityIDAtTime(ctx context.Context, userID string, ts time.T
 	return id, err
 }
 
-// FailStravaImportJob marks a running job as failed. A job that already ended is
-// left unchanged.
+// FailStravaImportJob marks a running job as failed.
 func (db *DB) FailStravaImportJob(ctx context.Context, jobID string, errs []string) error {
-	errJSON, _ := json.Marshal(importdiag.JobErrors(errs))
-	_, err := db.Pool.Exec(ctx,
-		`UPDATE strava_import_jobs
-		 SET status = 'failed', current_module = NULL, completed_at = now(), errors = $2
-		 WHERE id = $1 AND status = 'running'`,
-		jobID, errJSON,
-	)
-	if err != nil {
-		return fmt.Errorf("fail strava import job: %w", err)
-	}
-	return nil
-}
-
-// --- Strava helper methods ---
-
-// GearExistsByNameForUser checks whether a gear item with the given name already exists for this user.
-// Returns (exists, gearID, error).
-func (db *DB) GearExistsByNameForUser(ctx context.Context, userID, name string) (bool, string, error) {
-	var id string
-	err := db.Pool.QueryRow(ctx,
-		`SELECT id FROM gear WHERE user_id = $1 AND name = $2 LIMIT 1`,
-		userID, name,
-	).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, "", nil
-	}
-	if err != nil {
-		return false, "", err
-	}
-	return true, id, nil
+	return db.completeImportJob(ctx, "strava_import_jobs", jobID, ImportJobOutcome{Failed: true, Errors: errs})
 }
 
 func privacyZoneExistsByName(ctx context.Context, q rowQuerier, userID, name string) (bool, error) {
@@ -226,4 +180,21 @@ func (db *DB) GetActivityIDByStravaID(ctx context.Context, userID string, strava
 		userID, stravaID,
 	).Scan(&id)
 	return id, err
+}
+
+// GearExistsByNameForUser checks whether a gear item with the given name already exists for this user.
+// Returns (exists, gearID, error).
+func (db *DB) GearExistsByNameForUser(ctx context.Context, userID, name string) (bool, string, error) {
+	var id string
+	err := db.Pool.QueryRow(ctx,
+		`SELECT id FROM gear WHERE user_id = $1 AND name = $2 LIMIT 1`,
+		userID, name,
+	).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, "", nil
+	}
+	if err != nil {
+		return false, "", err
+	}
+	return true, id, nil
 }
