@@ -289,7 +289,7 @@ func fusionMergeActivityTags(ctx context.Context, q database.Querier, targetID, 
 // savepoint. createMergedActivity already sets has_edits = true.
 // Non-fatal: gear is user-visible but can be reassigned manually after merge,
 // and the savepoint keeps the enclosing merge transaction usable on SQL error.
-// Returns a warning if the copy failed, else nil.
+// Returns a warning if the merged activity did not get the gear, else nil.
 func (h *Handler) copyGearIfPresent(ctx context.Context, tx database.Querier, mergedID, srcID string, gearID *string) *fusionWarning {
 	if gearID == nil || *gearID == "" {
 		return nil
@@ -303,7 +303,8 @@ func (h *Handler) copyGearIfPresent(ctx context.Context, tx database.Querier, me
 			"error", err)
 		return warning
 	}
-	if _, err := database.SetPrimaryGearForActivityTx(ctx, tx, mergedID, *gearID, "fusion"); err != nil {
+	assigned, err := database.SetPrimaryGearForActivityTx(ctx, tx, mergedID, *gearID, "fusion")
+	if err != nil {
 		if _, rbErr := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT fusion_gear_copy"); rbErr != nil {
 			slog.Warn("fusion-merge: ROLLBACK TO SAVEPOINT fusion_gear_copy failed",
 				"action", "fusion_merge_gear_copy_rollback_failed",
@@ -332,9 +333,19 @@ func (h *Handler) copyGearIfPresent(ctx context.Context, tx database.Querier, me
 			"src", srcID,
 			"error", err)
 	}
+	if !assigned {
+		return fusionGearUnavailable(map[string]any{"gear_id": *gearID})
+	}
 	return nil
 }
 
 func fusionGearNotCopied() *fusionWarning {
 	return &fusionWarning{Code: "gear_not_copied", Message: "gear could not be copied — please reassign it manually after merge"}
+}
+
+func fusionGearUnavailable(params map[string]any) *fusionWarning {
+	return &fusionWarning{
+		Code: "gear_unavailable", Params: params,
+		Message: "Gear was unavailable or its status needs review at the merged activity start. Check its workshop history.",
+	}
 }

@@ -123,6 +123,15 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 	if !input.checkSourcesTx(w, r, tx) {
 		return
 	}
+	acquired, err := database.TryLockWorkshopAssignmentsTx(ctx, tx, userID)
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to lock gear assignments", r.URL.Path)
+		return
+	}
+	if !acquired {
+		writeFusionConflict(w, r, "workshop_busy", "gear is being updated, retry fusion")
+		return
+	}
 	// The preflight used unlocked rows. Repeat the source selection from
 	// locked metadata before using any field, time range or file reference.
 	acts, err := database.LoadLockedFusionSourcesTx(ctx, tx, userID, req.Sources, ids)
@@ -168,6 +177,12 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 
 	fp := input.finalizeParams(merged)
 	fp.sportChanged = sportChanged
+	// Workshop eligibility depends on the start of the merged timeline.
+	if err := updateFusionWindowTx(ctx, tx, &fp); err != nil {
+		slog.Error("fusion-merge: determine window failed", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to determine recording window", r.URL.Path)
+		return
+	}
 	mergeWarnings, mergedTotals, err := h.applyFusionTxExtras(ctx, tx, fp)
 	if err != nil {
 		slog.Error("fusion-merge: applyFusionTxExtras failed, rolling back", "merged_id", merged.ID, "error", err)
@@ -179,11 +194,6 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 	if err := input.hideFusionSourcesTx(ctx, tx, merged.ID); err != nil {
 		slog.Error("fusion-merge: hide sources failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "hide sources failed: "+err.Error(), r.URL.Path)
-		return
-	}
-	if err := updateFusionWindowTx(ctx, tx, &fp); err != nil {
-		slog.Error("fusion-merge: determine window failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to determine recording window", r.URL.Path)
 		return
 	}
 	groups, err := h.recordFusionMembershipsTx(ctx, tx, input, merged.ID)

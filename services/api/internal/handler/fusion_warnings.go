@@ -23,8 +23,9 @@ func fusionWarningMessages(warnings []fusionWarning) []string {
 	return messages
 }
 
-// Codes of refused merges. A merge that waits for a split answers
-// split_in_progress, as every other write does.
+// Codes of refused merges. A merge that waits for an equipment change answers
+// workshop_busy and one that waits for a split split_in_progress, as every
+// other write does.
 const (
 	fusionCodeBusy           = "fusion_busy"
 	fusionCodeSourcesChanged = "fusion_sources_changed"
