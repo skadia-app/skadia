@@ -56,8 +56,31 @@ const TRACKS_LAYER_IDS = [
   'heatmap-track-highlight-line',
 ] as const
 
-export function trackHighlightFilter(trackIds: readonly string[]): maplibregl.FilterSpecification {
-  return ['in', ['get', 'activity_id'], ['literal', [...trackIds]]]
+const TRACK_FEATURES = { source: HEATMAP_SOURCE_ID, sourceLayer: 'heatmap_lines' } as const
+const IS_HIGHLIGHTED: maplibregl.ExpressionSpecification = ['boolean', ['feature-state', 'highlighted'], false]
+// Highlighted ids per tracks source; a rebuilt source starts empty.
+const appliedTrackHighlights = new WeakMap<object, ReadonlySet<string>>()
+
+/**
+ * Marks the given activities as highlighted. Uses feature state instead of a
+ * layer filter: a filter change makes MapLibre parse every loaded tile again,
+ * and quick changes (hovering down a list) then queue up for seconds.
+ * Only the difference to the last call is sent: removing the states of the
+ * whole source layer and setting the new ones would keep ids set earlier in
+ * the same frame.
+ */
+export function applyTrackHighlight(map: maplibregl.Map, trackIds: readonly string[]) {
+  const source = map.getSource(HEATMAP_SOURCE_ID)
+  if (!source) return
+  const previous = appliedTrackHighlights.get(source) ?? new Set<string>()
+  const next = new Set(trackIds)
+  for (const id of previous) {
+    if (!next.has(id)) map.removeFeatureState({ ...TRACK_FEATURES, id })
+  }
+  for (const id of next) {
+    if (!previous.has(id)) map.setFeatureState({ ...TRACK_FEATURES, id }, { highlighted: true })
+  }
+  appliedTrackHighlights.set(source, next)
 }
 
 export function computeTracksOpacity(
@@ -113,11 +136,15 @@ export function addActivityLayers(
       tiles: [tileUrl],
       minzoom: 0,
       maxzoom: 14,
+      promoteId: { heatmap_lines: 'activity_id' },
     })
 
     const lineColor = buildMapLineColor(filters.colorConfig, globalSportColors)
     const { lineOpacity, glowOpacity } = computeTracksOpacity(filters.opacity, highlightedTrackIds.length > 0)
-    const highlightFilter = trackHighlightFilter(highlightedTrackIds)
+
+    // No layer sets a layout, so all four share one bucket per tile. Round caps
+    // would also overlap at every vertex of the two-point track segments and
+    // draw beads into the semi-transparent lines.
 
     // Subtle glow layer below the actual tracks
     map.addLayer({
@@ -152,16 +179,11 @@ export function addActivityLayers(
       type: 'line',
       source: HEATMAP_SOURCE_ID,
       'source-layer': 'heatmap_lines',
-      filter: highlightFilter,
-      layout: {
-        'line-cap': 'round',
-        'line-join': 'round',
-      },
       paint: {
         'line-color': '#FFFFFF',
-        'line-width': 8,
+        'line-width': ['case', IS_HIGHLIGHTED, 8, 0],
         'line-blur': 2,
-        'line-opacity': 0.9,
+        'line-opacity': ['case', IS_HIGHLIGHTED, 0.9, 0],
       },
     })
 
@@ -171,17 +193,13 @@ export function addActivityLayers(
       type: 'line',
       source: HEATMAP_SOURCE_ID,
       'source-layer': 'heatmap_lines',
-      filter: highlightFilter,
-      layout: {
-        'line-cap': 'round',
-        'line-join': 'round',
-      },
       paint: {
         'line-color': lineColor,
-        'line-width': 4,
-        'line-opacity': 1,
+        'line-width': ['case', IS_HIGHLIGHTED, 4, 0],
+        'line-opacity': ['case', IS_HIGHLIGHTED, 1, 0],
       },
     })
+    applyTrackHighlight(map, highlightedTrackIds)
   } else {
     // Heatmap: 5 stacked glow layers — alpha compositing creates natural
     // brightness differences: heavily used routes glow brighter/warmer.

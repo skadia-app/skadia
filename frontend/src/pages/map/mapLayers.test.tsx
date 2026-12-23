@@ -55,6 +55,8 @@ function mapFixture() {
     removeSource: (id: string) => sources.delete(id),
     setPaintProperty: vi.fn(),
     setFilter: vi.fn(),
+    setFeatureState: vi.fn(),
+    removeFeatureState: vi.fn(),
     getCanvas: () => canvas,
     getCenter: () => ({ lng: 2, lat: 3 }),
     getZoom: () => 9,
@@ -116,12 +118,23 @@ describe('map page layers', () => {
       highlightedTrackIds: ['track', 'other'],
       selection: { ...selected, showLocationTags: false },
     })
-    expect(map.setFilter).toHaveBeenCalledWith('heatmap-track-highlight-line', [
-      'in',
-      ['get', 'activity_id'],
-      ['literal', ['track', 'other']],
+    // Feature state only: a filter or data-driven paint change would parse every loaded tile again.
+    const target = { source: 'heatmap', sourceLayer: 'heatmap_lines' }
+    expect(map.addSource).toHaveBeenCalledWith(
+      'heatmap',
+      expect.objectContaining({ promoteId: { heatmap_lines: 'activity_id' } }),
+    )
+    expect(map.setFeatureState.mock.calls).toEqual([
+      [{ ...target, id: 'track' }, { highlighted: true }],
+      [{ ...target, id: 'other' }, { highlighted: true }],
     ])
     expect(map.addSource).toHaveBeenCalledTimes(1)
+    expect(map.setFilter).not.toHaveBeenCalled()
+    expect(map.setPaintProperty.mock.calls.slice(-2)).toEqual([
+      ['heatmap-lines', 'line-opacity', expect.any(Number)],
+      ['heatmap-tracks-glow', 'line-opacity', expect.any(Number)],
+    ])
+    expect(map.setPaintProperty.mock.calls.every(([, , value]) => typeof value === 'number')).toBe(true)
 
     rerender({ ...active, viewMode: 'heatmap', currentUserId: 'second' })
     expect(map.addSource).toHaveBeenCalledTimes(2)
@@ -154,6 +167,60 @@ describe('map page layers', () => {
     layers.clear()
     rerender({ ...active, styleVersion: 2 })
     expect(layers.has('heatmap-lines')).toBe(true)
+  })
+
+  it('switches the highlight by feature state only and keeps it on a rebuilt source', () => {
+    const { map, mapRef, layers, wrapper } = mapFixture()
+    const applyOrderRef = { current: vi.fn() }
+    const uniform = { mode: 'uniform' as const, uniformColor: '#123456', colors: {} }
+    const globalSportColors = {}
+    const initialProps = { highlightedTrackIds: [] as string[], colorConfig: uniform }
+    const { rerender } = renderHook(
+      ({ highlightedTrackIds, colorConfig }: typeof initialProps) => {
+        const { filters } = useMapFilters()
+        useActivityLayers({
+          mapRef,
+          applyOrderRef,
+          styleVersion: 1,
+          currentUserId: 'first',
+          viewMode: 'tracks',
+          highlightedTrackIds,
+          filters: { ...filters, colorConfig },
+          globalSportColors,
+        })
+      },
+      { wrapper, initialProps },
+    )
+    expect(layers.has('heatmap-track-highlight-line')).toBe(true)
+    for (const id of ['heatmap-track-highlight-halo', 'heatmap-track-highlight-line']) {
+      const [spec] = map.addLayer.mock.calls.find(([layer]) => layer.id === id)!
+      expect(spec).not.toHaveProperty('filter')
+      expect(JSON.stringify((spec as { paint?: unknown }).paint)).toContain('["feature-state","highlighted"]')
+    }
+    // One shared (default) layout keeps all tracks layers in one bucket per tile.
+    expect(map.addLayer.mock.calls.map(([layer]) => (layer as { layout?: unknown }).layout)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ])
+
+    const target = { source: 'heatmap', sourceLayer: 'heatmap_lines' }
+    rerender({ ...initialProps, highlightedTrackIds: ['one', 'two'] })
+    map.setFeatureState.mockClear()
+    rerender({ ...initialProps, highlightedTrackIds: ['two', 'three'] })
+    // Only the difference: clearing the whole layer and setting again would keep ids set earlier in the same frame.
+    expect(map.removeFeatureState.mock.calls).toEqual([[{ ...target, id: 'one' }]])
+    expect(map.setFeatureState.mock.calls).toEqual([[{ ...target, id: 'three' }, { highlighted: true }]])
+
+    map.setFeatureState.mockClear()
+    rerender({ highlightedTrackIds: ['two', 'three'], colorConfig: { ...uniform, uniformColor: '#654321' } })
+    expect(map.addSource).toHaveBeenCalledTimes(2)
+    expect(map.setFeatureState.mock.calls).toEqual([
+      [{ ...target, id: 'two' }, { highlighted: true }],
+      [{ ...target, id: 'three' }, { highlighted: true }],
+    ])
+    expect(map.setFilter).not.toHaveBeenCalled()
   })
 
   it('detaches segment and custom marker handlers on toggles, style changes and unmount', () => {
