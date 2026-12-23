@@ -473,102 +473,6 @@
       "bavariaLandslides": "Bavaria: landslides (hazard indication)"
     }
   },
-  "searchList": {
-    "noMatch": "Nothing matches the search.",
-    "more_one": "{{count}} more entry. Use the search to narrow the list.",
-    "more_other": "{{count}} more entries. Use the search to narrow the list."
-  },
-  "mapSource": {
-    "applied": "The fields are filled in. Use “{{test}}” to check whether the service delivers images, and compare the attribution with the information from the provider."
-  },
-  "mapService": {
-    "title": "Browse a map service (WMS or WMTS, optional)",
-    "hint": "Enter the address of a map service and choose layers from it. Your browser asks the service directly. If it answers with WMS and you want WMTS, add ?SERVICE=WMTS to the address, or &SERVICE=WMTS if it already has a ?.",
-    "address": "Address of the service",
-    "load": "Show layers",
-    "loading": "Loading layers …",
-    "found_one": "{{service}}: {{count}} layer",
-    "found_other": "{{service}}: {{count}} layers",
-    "terms": "Information from the provider",
-    "fees": "Fees and license:",
-    "access": "Restrictions:",
-    "noTerms": "The service does not name any terms of use. Check them with the provider.",
-    "search": "Search layers",
-    "layers": "Layers",
-    "limit_one": "This service allows only {{count}} layer per map.",
-    "limit_other": "This service allows at most {{count}} layers per map.",
-    "style": "Style for “{{title}}”",
-    "defaultStyle": "Default of the service",
-    "apply": "Fill in fields",
-    "layerProblems": {
-      "projection": "Not usable: the service does not offer this layer in the projection of the map (EPSG:3857).",
-      "scale": "Not usable: the service does not draw this layer at any zoom level of the map.",
-      "format": "Not usable: the service offers no image format that browsers can show.",
-      "size": "Not usable: the service does not deliver this layer in tiles.",
-      "grid": "Not usable: the tiles of this layer lie in a different grid than those of the map.",
-      "levelNames": "Not usable: the service names its zoom levels in a way that Skadia cannot turn into an address (for example 05 instead of 5).",
-      "parameters": "Not usable: the service asks for values for this layer that Skadia does not know."
-    },
-    "manual": "If you know the address of a layer, you can enter it yourself below.",
-    "problems": {
-      "invalid_address": "This is not a valid web address.",
-      "unreachable": "The service cannot be reached or does not allow browsers to access it directly. Skadia always asks over https.",
-      "timeout": "The service did not answer within 60 seconds.",
-      "too_large": "The answer of the service is too large (more than 10 MB).",
-      "no_service": "No map service that Skadia can read answers at this address (WMS or WMTS). Some services with WMTS need the address of the file WMTSCapabilities.xml.",
-      "no_layers": "The service offers no layers.",
-      "refused": "The service refuses the request (status {{status}}).",
-      "service_error": "The service reports an error: {{message}}"
-    },
-    "chosen_one": "Chosen layer",
-    "chosen_other": "Chosen layers, the lowest first",
-    "remove": "Remove",
-    "removeLayer": "Remove “{{title}}”",
-    "role": "Use as",
-    "group": "Group with further layers. Some services draw nothing for it.",
-    "times": "You can choose the time on the map if you use it as an overlay.",
-    "imageHost": "The map images come from {{host}}.",
-    "noCommonProjection": "These layers cannot be combined, because the service offers them in different projections."
-  },
-  "imageryIndex": {
-    "title": "Choose an aerial image or map from an index (optional)",
-    "hint": "The public index lists aerial images and maps from all over the world, collected for drawing OpenStreetMap. Your browser loads it directly from the provider:",
-    "terms": "The index does not say whether you may use a map in Skadia. Read the license information before you save.",
-    "load": "Load index (about {{size}} MB)",
-    "loading": "Loading the index …",
-    "loaded_one": "The index has {{count}} usable map.",
-    "loaded_other": "The index has {{count}} usable maps.",
-    "coverage": "Coverage",
-    "local": "Section ({{count}})",
-    "worldwide": "Worldwide ({{count}})",
-    "section": "The section is the one the main map showed last.",
-    "firstSection": "The section is the first view of the main map, because no other one is stored yet.",
-    "leftOut": "The search covers the chosen coverage. Maps Skadia cannot show are left out, for example those that need an access key.",
-    "entries": "Maps",
-    "search": "Search maps",
-    "use": "Use",
-    "useEntry": "Use “{{name}}”",
-    "license": "License information",
-    "noLicense": "License unknown",
-    "credit": "Source: {{credit}}",
-    "maybeOnlyForOsm": "The permission of the provider may be for OpenStreetMap only. Other uses of the map may be forbidden.",
-    "categories": {
-      "photo": "Aerial image",
-      "map": "Map",
-      "osmbasedmap": "Map from OpenStreetMap data",
-      "elevation": "Terrain",
-      "other": "Other",
-      "historicphoto": "Older aerial image",
-      "historicmap": "Historic map",
-      "qa": "Quality check map for OpenStreetMap"
-    },
-    "problems": {
-      "unreachable": "The index cannot be reached. You can still enter the map by hand.",
-      "timeout": "The index did not answer in time. Try again later.",
-      "too_large": "The index is larger than expected and was not loaded.",
-      "changed": "The index answers in an unexpected way. You can still enter the map by hand."
-    }
-  },
   "mapLayersAdmin": {
     "title": "Map layers (admin)",
     "description": "System-wide tile layers: order, visibility, URL, and capabilities.",
@@ -1452,7 +1356,6 @@
       "provider_error": "Social login failed. Please try again.",
       "exchange_failed": "Sign-in failed. Please try again.",
       "invalid_state": "Invalid session. Please try again.",
-      "invalid_timezone": "Unsupported time zone.",
       "email_required": "Email address is required.",
       "token_and_password_required": "Token and new password are required.",
       "account_deletion_started": "Permanent deletion has already started. This account can no longer be restored.",
@@ -1507,7 +1410,8 @@
       "invalid_expiry": "The selected expiration date is outside the allowed range.",
       "invalid_api_key_id": "Invalid API key ID.",
       "api_key_not_found": "API key not found.",
-      "session_auth_required": "This endpoint requires an interactive session login and cannot be accessed with an API key."
+      "session_auth_required": "This endpoint requires an interactive session login and cannot be accessed with an API key.",
+      "invalid_timezone": "Unsupported time zone."
     }
   },
   "jobs": {
@@ -8601,7 +8505,6 @@
     }
   },
   "calendar": {
-    "hrvWeeklyShort": "7d avg",
     "title": "Calendar",
     "healthData": "Health data",
     "week": "Week",
@@ -8658,7 +8561,8 @@
     "heatmap": {
       "title": "TSS heatmap {{year}}",
       "description": "Daily training load (TSS). Only activities with calculated TSS, for example cycling with a power meter or HR zones."
-    }
+    },
+    "hrvWeeklyShort": "7d avg"
   },
   "manualActivity": {
     "title": "Create activity",
@@ -12583,6 +12487,102 @@
       "once_too_close_other": "This time is too close to another run of this task. Keep at least {{count}} hours apart.",
       "event_schedule_exists": "Reprocessing after map data updates already exists. The page has been refreshed.",
       "rate_limited": "This task ran only recently. Please try again later."
+    }
+  },
+  "searchList": {
+    "noMatch": "Nothing matches the search.",
+    "more_one": "{{count}} more entry. Use the search to narrow the list.",
+    "more_other": "{{count}} more entries. Use the search to narrow the list."
+  },
+  "mapSource": {
+    "applied": "The fields are filled in. Use “{{test}}” to check whether the service delivers images, and compare the attribution with the information from the provider."
+  },
+  "mapService": {
+    "title": "Browse a map service (WMS or WMTS, optional)",
+    "hint": "Enter the address of a map service and choose layers from it. Your browser asks the service directly. If it answers with WMS and you want WMTS, add ?SERVICE=WMTS to the address, or &SERVICE=WMTS if it already has a ?.",
+    "address": "Address of the service",
+    "load": "Show layers",
+    "loading": "Loading layers …",
+    "found_one": "{{service}}: {{count}} layer",
+    "found_other": "{{service}}: {{count}} layers",
+    "terms": "Information from the provider",
+    "fees": "Fees and license:",
+    "access": "Restrictions:",
+    "noTerms": "The service does not name any terms of use. Check them with the provider.",
+    "search": "Search layers",
+    "layers": "Layers",
+    "limit_one": "This service allows only {{count}} layer per map.",
+    "limit_other": "This service allows at most {{count}} layers per map.",
+    "style": "Style for “{{title}}”",
+    "defaultStyle": "Default of the service",
+    "apply": "Fill in fields",
+    "layerProblems": {
+      "projection": "Not usable: the service does not offer this layer in the projection of the map (EPSG:3857).",
+      "scale": "Not usable: the service does not draw this layer at any zoom level of the map.",
+      "format": "Not usable: the service offers no image format that browsers can show.",
+      "size": "Not usable: the service does not deliver this layer in tiles.",
+      "grid": "Not usable: the tiles of this layer lie in a different grid than those of the map.",
+      "levelNames": "Not usable: the service names its zoom levels in a way that Skadia cannot turn into an address (for example 05 instead of 5).",
+      "parameters": "Not usable: the service asks for values for this layer that Skadia does not know."
+    },
+    "manual": "If you know the address of a layer, you can enter it yourself below.",
+    "problems": {
+      "invalid_address": "This is not a valid web address.",
+      "unreachable": "The service cannot be reached or does not allow browsers to access it directly. Skadia always asks over https.",
+      "timeout": "The service did not answer within 60 seconds.",
+      "too_large": "The answer of the service is too large (more than 10 MB).",
+      "no_service": "No map service that Skadia can read answers at this address (WMS or WMTS). Some services with WMTS need the address of the file WMTSCapabilities.xml.",
+      "no_layers": "The service offers no layers.",
+      "refused": "The service refuses the request (status {{status}}).",
+      "service_error": "The service reports an error: {{message}}"
+    },
+    "chosen_one": "Chosen layer",
+    "chosen_other": "Chosen layers, the lowest first",
+    "remove": "Remove",
+    "removeLayer": "Remove “{{title}}”",
+    "role": "Use as",
+    "group": "Group with further layers. Some services draw nothing for it.",
+    "times": "You can choose the time on the map if you use it as an overlay.",
+    "imageHost": "The map images come from {{host}}.",
+    "noCommonProjection": "These layers cannot be combined, because the service offers them in different projections."
+  },
+  "imageryIndex": {
+    "title": "Choose an aerial image or map from an index (optional)",
+    "hint": "The public index lists aerial images and maps from all over the world, collected for drawing OpenStreetMap. Your browser loads it directly from the provider:",
+    "terms": "The index does not say whether you may use a map in Skadia. Read the license information before you save.",
+    "load": "Load index (about {{size}} MB)",
+    "loading": "Loading the index …",
+    "loaded_one": "The index has {{count}} usable map.",
+    "loaded_other": "The index has {{count}} usable maps.",
+    "coverage": "Coverage",
+    "local": "Section ({{count}})",
+    "worldwide": "Worldwide ({{count}})",
+    "section": "The section is the one the main map showed last.",
+    "firstSection": "The section is the first view of the main map, because no other one is stored yet.",
+    "leftOut": "The search covers the chosen coverage. Maps Skadia cannot show are left out, for example those that need an access key.",
+    "entries": "Maps",
+    "search": "Search maps",
+    "use": "Use",
+    "useEntry": "Use “{{name}}”",
+    "license": "License information",
+    "noLicense": "License unknown",
+    "credit": "Source: {{credit}}",
+    "maybeOnlyForOsm": "The permission of the provider may be for OpenStreetMap only. Other uses of the map may be forbidden.",
+    "categories": {
+      "photo": "Aerial image",
+      "map": "Map",
+      "osmbasedmap": "Map from OpenStreetMap data",
+      "elevation": "Terrain",
+      "other": "Other",
+      "historicphoto": "Older aerial image",
+      "historicmap": "Historic map",
+      "qa": "Quality check map for OpenStreetMap"
+    },
+    "problems": {
+      "unreachable": "The index cannot be reached. You can still enter the map by hand.",
+      "timeout": "The index did not answer in time. Try again later.",
+      "too_large": "The index is larger than expected and was not loaded.",
+      "changed": "The index answers in an unexpected way. You can still enter the map by hand."
     }
   }
 }

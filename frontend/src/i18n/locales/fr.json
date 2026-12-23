@@ -473,102 +473,6 @@
       "bavariaLandslides": "Bavière : glissements de terrain (indication de danger)"
     }
   },
-  "searchList": {
-    "noMatch": "Rien ne correspond à la recherche.",
-    "more_one": "{{count}} autre entrée. Affine la liste avec la recherche.",
-    "more_other": "{{count}} autres entrées. Affine la liste avec la recherche."
-  },
-  "mapSource": {
-    "applied": "Les champs sont remplis. Vérifie avec « {{test}} » que le service fournit des images et compare l’attribution avec les informations du fournisseur."
-  },
-  "mapService": {
-    "title": "Parcourir un service cartographique (WMS ou WMTS, facultatif)",
-    "hint": "Saisis l’adresse d’un service cartographique et choisis des couches. Ton navigateur interroge le service directement. S’il répond en WMS et que tu veux WMTS, ajoute ?SERVICE=WMTS à l’adresse, ou &SERVICE=WMTS si elle contient déjà un ?.",
-    "address": "Adresse du service",
-    "load": "Afficher les couches",
-    "loading": "Chargement des couches …",
-    "found_one": "{{service}} : {{count}} couche",
-    "found_other": "{{service}} : {{count}} couches",
-    "terms": "Informations du fournisseur",
-    "fees": "Coûts et licence :",
-    "access": "Restrictions :",
-    "noTerms": "Le service n’indique aucune condition d’utilisation. Vérifie-les auprès du fournisseur.",
-    "search": "Rechercher des couches",
-    "layers": "Couches",
-    "limit_one": "Ce service n’autorise que {{count}} couche par carte.",
-    "limit_other": "Ce service autorise au maximum {{count}} couches par carte.",
-    "style": "Style de « {{title}} »",
-    "defaultStyle": "Style par défaut du service",
-    "apply": "Remplir les champs",
-    "layerProblems": {
-      "projection": "Inutilisable : le service ne propose pas cette couche dans la projection de la carte (EPSG:3857).",
-      "scale": "Inutilisable : le service ne dessine cette couche à aucun niveau de zoom de la carte.",
-      "format": "Inutilisable : le service ne propose aucun format d’image que le navigateur peut afficher.",
-      "size": "Inutilisable : le service ne fournit pas cette couche en tuiles.",
-      "grid": "Inutilisable : les tuiles de cette couche suivent une autre grille que celles de la carte.",
-      "levelNames": "Inutilisable : le service nomme ses niveaux de zoom de telle façon que Skadia ne peut pas en former une adresse (par exemple 05 au lieu de 5).",
-      "parameters": "Inutilisable : le service exige pour cette couche des valeurs que Skadia ne connaît pas."
-    },
-    "manual": "Si tu connais l’adresse d’une couche, tu peux la saisir toi-même plus bas.",
-    "problems": {
-      "invalid_address": "Ce n’est pas une adresse web valide.",
-      "unreachable": "Le service est injoignable ou n’autorise pas l’accès direct par le navigateur. Skadia utilise toujours https.",
-      "timeout": "Le service n’a pas répondu dans les 60 secondes.",
-      "too_large": "La réponse du service est trop volumineuse (plus de 10 Mo).",
-      "no_service": "Aucun service cartographique lisible par Skadia ne répond à cette adresse (WMS ou WMTS). Pour certains services WMTS, il faut l’adresse du fichier WMTSCapabilities.xml.",
-      "no_layers": "Le service ne propose aucune couche.",
-      "refused": "Le service refuse la requête (statut {{status}}).",
-      "service_error": "Le service signale une erreur : {{message}}"
-    },
-    "chosen_one": "Couche choisie",
-    "chosen_other": "Couches choisies, la plus basse en premier",
-    "remove": "Retirer",
-    "removeLayer": "Retirer « {{title}} »",
-    "role": "Utiliser comme",
-    "group": "Groupe avec d’autres couches. Certains services ne dessinent rien pour lui.",
-    "times": "Tu peux choisir la date sur la carte si tu l’utilises en superposition.",
-    "imageHost": "Les images de la carte viennent de {{host}}.",
-    "noCommonProjection": "Ces couches ne peuvent pas être combinées, car le service les propose dans des projections différentes."
-  },
-  "imageryIndex": {
-    "title": "Choisir une photo aérienne ou une carte dans un répertoire (facultatif)",
-    "hint": "Le répertoire public recense des photos aériennes et des cartes du monde entier, réunies pour dessiner OpenStreetMap. Ton navigateur le charge directement auprès du fournisseur :",
-    "terms": "Le répertoire ne dit pas si tu as le droit d’utiliser une carte dans Skadia. Lis les informations sur la licence avant d’enregistrer.",
-    "load": "Charger le répertoire (environ {{size}} Mo)",
-    "loading": "Chargement du répertoire…",
-    "loaded_one": "Le répertoire contient {{count}} carte utilisable.",
-    "loaded_other": "Le répertoire contient {{count}} cartes utilisables.",
-    "coverage": "Couverture",
-    "local": "Zone ({{count}})",
-    "worldwide": "Monde entier ({{count}})",
-    "section": "La zone est celle que la carte principale a affichée en dernier.",
-    "firstSection": "La zone est la vue initiale de la carte principale, car aucune autre n’est encore enregistrée.",
-    "leftOut": "La recherche porte sur la couverture choisie. Les cartes que Skadia ne peut pas afficher sont absentes, par exemple celles qui exigent une clé d’accès.",
-    "entries": "Cartes",
-    "search": "Rechercher des cartes",
-    "use": "Utiliser",
-    "useEntry": "Utiliser « {{name}} »",
-    "license": "Informations sur la licence",
-    "noLicense": "Licence inconnue",
-    "credit": "Source : {{credit}}",
-    "maybeOnlyForOsm": "L’autorisation du fournisseur ne vaut peut-être que pour OpenStreetMap. D’autres usages de la carte peuvent être interdits.",
-    "categories": {
-      "photo": "Photo aérienne",
-      "map": "Carte",
-      "osmbasedmap": "Carte à partir de données OpenStreetMap",
-      "elevation": "Relief",
-      "other": "Autre",
-      "historicphoto": "Photo aérienne plus ancienne",
-      "historicmap": "Carte historique",
-      "qa": "Carte de contrôle pour OpenStreetMap"
-    },
-    "problems": {
-      "unreachable": "Le répertoire n’est pas joignable. Tu peux quand même saisir la carte à la main.",
-      "timeout": "Le répertoire n’a pas répondu à temps. Réessaie plus tard.",
-      "too_large": "Le répertoire est plus grand que prévu et n’a pas été chargé.",
-      "changed": "Le répertoire répond de façon inattendue. Tu peux quand même saisir la carte à la main."
-    }
-  },
   "mapLayersAdmin": {
     "title": "Layers de carte (admin)",
     "description": "Layers de tuiles système : ordre, visibilité, URL et capacités.",
@@ -1452,7 +1356,6 @@
       "provider_error": "Échec du Social Login. Réessaie.",
       "exchange_failed": "Échec de la connexion. Réessaie.",
       "invalid_state": "Session invalide. Réessaie.",
-      "invalid_timezone": "Fuseau horaire non pris en charge.",
       "email_required": "Adresse e-mail requise.",
       "token_and_password_required": "Token et nouveau mot de passe requis.",
       "account_deletion_started": "La suppression définitive a déjà commencé. Ce compte ne peut plus être restauré.",
@@ -1507,7 +1410,8 @@
       "invalid_expiry": "La date d’expiration sélectionnée est hors de la plage autorisée.",
       "invalid_api_key_id": "Identifiant de clé API invalide.",
       "api_key_not_found": "Clé API introuvable.",
-      "session_auth_required": "Ce point de terminaison requiert une connexion de session interactive et ne peut pas être utilisé avec une clé API."
+      "session_auth_required": "Ce point de terminaison requiert une connexion de session interactive et ne peut pas être utilisé avec une clé API.",
+      "invalid_timezone": "Fuseau horaire non pris en charge."
     }
   },
   "jobs": {
@@ -8601,7 +8505,6 @@
     }
   },
   "calendar": {
-    "hrvWeeklyShort": "moy. 7 j",
     "title": "Calendrier",
     "healthData": "Données de santé",
     "week": "Semaine",
@@ -8658,7 +8561,8 @@
     "heatmap": {
       "title": "Heatmap TSS {{year}}",
       "description": "Charge d'entraînement quotidienne (TSS). Uniquement les activités avec TSS calculé, par exemple le cyclisme avec capteur de Power ou zones HR."
-    }
+    },
+    "hrvWeeklyShort": "moy. 7 j"
   },
   "manualActivity": {
     "title": "Créer une activité",
@@ -12583,6 +12487,102 @@
       "once_too_close_other": "Ce moment est trop proche d’une autre exécution de cette tâche. Garde au moins {{count}} heures d’écart.",
       "event_schedule_exists": "Le reprocessing après les mises à jour des données cartographiques existe déjà. La page a été actualisée.",
       "rate_limited": "Cette tâche vient de s’exécuter. Réessaie plus tard."
+    }
+  },
+  "searchList": {
+    "noMatch": "Rien ne correspond à la recherche.",
+    "more_one": "{{count}} autre entrée. Affine la liste avec la recherche.",
+    "more_other": "{{count}} autres entrées. Affine la liste avec la recherche."
+  },
+  "mapSource": {
+    "applied": "Les champs sont remplis. Vérifie avec « {{test}} » que le service fournit des images et compare l’attribution avec les informations du fournisseur."
+  },
+  "mapService": {
+    "title": "Parcourir un service cartographique (WMS ou WMTS, facultatif)",
+    "hint": "Saisis l’adresse d’un service cartographique et choisis des couches. Ton navigateur interroge le service directement. S’il répond en WMS et que tu veux WMTS, ajoute ?SERVICE=WMTS à l’adresse, ou &SERVICE=WMTS si elle contient déjà un ?.",
+    "address": "Adresse du service",
+    "load": "Afficher les couches",
+    "loading": "Chargement des couches …",
+    "found_one": "{{service}} : {{count}} couche",
+    "found_other": "{{service}} : {{count}} couches",
+    "terms": "Informations du fournisseur",
+    "fees": "Coûts et licence :",
+    "access": "Restrictions :",
+    "noTerms": "Le service n’indique aucune condition d’utilisation. Vérifie-les auprès du fournisseur.",
+    "search": "Rechercher des couches",
+    "layers": "Couches",
+    "limit_one": "Ce service n’autorise que {{count}} couche par carte.",
+    "limit_other": "Ce service autorise au maximum {{count}} couches par carte.",
+    "style": "Style de « {{title}} »",
+    "defaultStyle": "Style par défaut du service",
+    "apply": "Remplir les champs",
+    "layerProblems": {
+      "projection": "Inutilisable : le service ne propose pas cette couche dans la projection de la carte (EPSG:3857).",
+      "scale": "Inutilisable : le service ne dessine cette couche à aucun niveau de zoom de la carte.",
+      "format": "Inutilisable : le service ne propose aucun format d’image que le navigateur peut afficher.",
+      "size": "Inutilisable : le service ne fournit pas cette couche en tuiles.",
+      "grid": "Inutilisable : les tuiles de cette couche suivent une autre grille que celles de la carte.",
+      "levelNames": "Inutilisable : le service nomme ses niveaux de zoom de telle façon que Skadia ne peut pas en former une adresse (par exemple 05 au lieu de 5).",
+      "parameters": "Inutilisable : le service exige pour cette couche des valeurs que Skadia ne connaît pas."
+    },
+    "manual": "Si tu connais l’adresse d’une couche, tu peux la saisir toi-même plus bas.",
+    "problems": {
+      "invalid_address": "Ce n’est pas une adresse web valide.",
+      "unreachable": "Le service est injoignable ou n’autorise pas l’accès direct par le navigateur. Skadia utilise toujours https.",
+      "timeout": "Le service n’a pas répondu dans les 60 secondes.",
+      "too_large": "La réponse du service est trop volumineuse (plus de 10 Mo).",
+      "no_service": "Aucun service cartographique lisible par Skadia ne répond à cette adresse (WMS ou WMTS). Pour certains services WMTS, il faut l’adresse du fichier WMTSCapabilities.xml.",
+      "no_layers": "Le service ne propose aucune couche.",
+      "refused": "Le service refuse la requête (statut {{status}}).",
+      "service_error": "Le service signale une erreur : {{message}}"
+    },
+    "chosen_one": "Couche choisie",
+    "chosen_other": "Couches choisies, la plus basse en premier",
+    "remove": "Retirer",
+    "removeLayer": "Retirer « {{title}} »",
+    "role": "Utiliser comme",
+    "group": "Groupe avec d’autres couches. Certains services ne dessinent rien pour lui.",
+    "times": "Tu peux choisir la date sur la carte si tu l’utilises en superposition.",
+    "imageHost": "Les images de la carte viennent de {{host}}.",
+    "noCommonProjection": "Ces couches ne peuvent pas être combinées, car le service les propose dans des projections différentes."
+  },
+  "imageryIndex": {
+    "title": "Choisir une photo aérienne ou une carte dans un répertoire (facultatif)",
+    "hint": "Le répertoire public recense des photos aériennes et des cartes du monde entier, réunies pour dessiner OpenStreetMap. Ton navigateur le charge directement auprès du fournisseur :",
+    "terms": "Le répertoire ne dit pas si tu as le droit d’utiliser une carte dans Skadia. Lis les informations sur la licence avant d’enregistrer.",
+    "load": "Charger le répertoire (environ {{size}} Mo)",
+    "loading": "Chargement du répertoire…",
+    "loaded_one": "Le répertoire contient {{count}} carte utilisable.",
+    "loaded_other": "Le répertoire contient {{count}} cartes utilisables.",
+    "coverage": "Couverture",
+    "local": "Zone ({{count}})",
+    "worldwide": "Monde entier ({{count}})",
+    "section": "La zone est celle que la carte principale a affichée en dernier.",
+    "firstSection": "La zone est la vue initiale de la carte principale, car aucune autre n’est encore enregistrée.",
+    "leftOut": "La recherche porte sur la couverture choisie. Les cartes que Skadia ne peut pas afficher sont absentes, par exemple celles qui exigent une clé d’accès.",
+    "entries": "Cartes",
+    "search": "Rechercher des cartes",
+    "use": "Utiliser",
+    "useEntry": "Utiliser « {{name}} »",
+    "license": "Informations sur la licence",
+    "noLicense": "Licence inconnue",
+    "credit": "Source : {{credit}}",
+    "maybeOnlyForOsm": "L’autorisation du fournisseur ne vaut peut-être que pour OpenStreetMap. D’autres usages de la carte peuvent être interdits.",
+    "categories": {
+      "photo": "Photo aérienne",
+      "map": "Carte",
+      "osmbasedmap": "Carte à partir de données OpenStreetMap",
+      "elevation": "Relief",
+      "other": "Autre",
+      "historicphoto": "Photo aérienne plus ancienne",
+      "historicmap": "Carte historique",
+      "qa": "Carte de contrôle pour OpenStreetMap"
+    },
+    "problems": {
+      "unreachable": "Le répertoire n’est pas joignable. Tu peux quand même saisir la carte à la main.",
+      "timeout": "Le répertoire n’a pas répondu à temps. Réessaie plus tard.",
+      "too_large": "Le répertoire est plus grand que prévu et n’a pas été chargé.",
+      "changed": "Le répertoire répond de façon inattendue. Tu peux quand même saisir la carte à la main."
     }
   }
 }
