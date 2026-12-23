@@ -15,6 +15,7 @@ vi.mock('@/api/customMaps', () => {
     lat: 46.5,
     lng: 9.5,
     color,
+    description: 'Water tap',
   })
   return {
     listCustomMaps: vi.fn(async () => [
@@ -46,12 +47,14 @@ async function openEditor(marker: string) {
   return { invalidate }
 }
 
-async function savedColor() {
+async function savedFields() {
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(updateCustomMapMarker).toHaveBeenCalledTimes(1))
   // The request body is JSON, so a key holding undefined is not sent.
-  return JSON.parse(JSON.stringify(vi.mocked(updateCustomMapMarker).mock.calls[0][2])).color
+  return JSON.parse(JSON.stringify(vi.mocked(updateCustomMapMarker).mock.calls[0][2]))
 }
+
+const savedColor = async () => (await savedFields()).color
 
 const useMapColor = () => screen.getByRole('checkbox', { name: 'Use map color' })
 
@@ -60,7 +63,7 @@ function pickColor(current: string, next: string) {
   fireEvent.change(screen.getByPlaceholderText('#RRGGBB'), { target: { value: next } })
 }
 
-describe('CustomMapsPanel marker color', () => {
+describe('CustomMapsPanel marker editor', () => {
   beforeEach(async () => {
     await i18n.changeLanguage('en')
     vi.mocked(updateCustomMapMarker).mockClear()
@@ -113,5 +116,21 @@ describe('CustomMapsPanel marker color', () => {
     expect(useMapColor()).not.toBeChecked()
 
     expect(await savedColor()).toBe('#AA0000')
+  })
+
+  it('removes the description', async () => {
+    await openEditor('Plain marker')
+    fireEvent.change(screen.getByDisplayValue('Water tap'), { target: { value: ' ' } })
+
+    expect((await savedFields()).description).toBe('')
+  })
+
+  it('leaves out an unchanged description', async () => {
+    await openEditor('Plain marker')
+    fireEvent.change(screen.getByDisplayValue('Plain marker'), { target: { value: 'Renamed marker' } })
+
+    const fields = await savedFields()
+    expect(fields.name).toBe('Renamed marker')
+    expect(fields.description).toBeUndefined()
   })
 })

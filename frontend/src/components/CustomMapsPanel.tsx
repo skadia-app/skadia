@@ -441,7 +441,9 @@ export default function CustomMapsPanel({ onAddMarkerMode, addMarkerModeMapID, o
                 try {
                   await updateCustomMapMarker(editingMarker.map_id, editingMarker.id, {
                     name: editName.trim(),
-                    description: editDescription.trim() || undefined,
+                    // An unchanged description is left out, so a marker without one keeps none.
+                    description:
+                      editDescription === (editingMarker.description ?? '') ? undefined : editDescription.trim(),
                     // Sent only when it differs from the stored value, so saving never pins the
                     // map color. A stored value that is not a hex color is removed.
                     color: editColor === (editingMarker.color ?? null) ? undefined : editColor,
