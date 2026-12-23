@@ -48,7 +48,7 @@ function RecentEntry({
   const { row } = read
   const gearId = part ? row?.today?.gearId : event.target.id
   const gear = gearId ? (lookup(equipment, { kind: 'gear', id: gearId })?.name ?? read.gear?.name) : undefined
-  const { title } = workTitle(event, row, i18n.language, t)
+  const { title } = workTitle(event, row, t)
   // The names of the tasks are still on their way; a stand-in text would only be replaced by them.
   const unnamed = read.pending && !event.description && !event.work
   const where = part ? [row?.name, gear ?? (row && t('workshop.home.inStock'))] : [row?.name ?? gear]

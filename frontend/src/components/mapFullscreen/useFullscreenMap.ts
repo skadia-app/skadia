@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { TFunction } from 'i18next'
+import { applyMapStyle } from '@/lib/applyMapStyle'
 import * as maplibregl from '@/lib/maplibre'
 import type { StreamPoint } from '@/api/types'
 import type { UseBaseMapStyleResult } from '@/hooks/useBaseMapStyle'
@@ -312,13 +313,13 @@ export function useFullscreenMapLifecycle(
   // ── Style switcher effect ─────────────────────────────────────────────────
   useEffect(() => {
     const map = mapRef.current
-    if (!map || !resolvedStyle || !resolvedStyleKey || appliedStyleKeyRef.current === resolvedStyleKey) return
-    appliedStyleKeyRef.current = resolvedStyleKey
-    pendingCameraRestoreRef.current = {
-      kind: 'style',
-      camera: { center: map.getCenter(), zoom: map.getZoom() },
-    }
-    map.setStyle(resolvedStyle)
+    if (!map) return
+    applyMapStyle(map, resolvedStyle, resolvedStyleKey, appliedStyleKeyRef, () => {
+      pendingCameraRestoreRef.current = {
+        kind: 'style',
+        camera: { center: map.getCenter(), zoom: map.getZoom() },
+      }
+    })
   }, [resolvedStyle, resolvedStyleKey])
 
   return applyCameraFit

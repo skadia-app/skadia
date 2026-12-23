@@ -15,6 +15,7 @@ import {
   geodataApiStatus,
 } from '@/api/geodata'
 import { addDays, dayIn, knownZone } from '@/lib/accountDay'
+import { formatList } from '@/lib/format'
 
 function locale(): string {
   return i18n.language || 'de'
@@ -401,7 +402,7 @@ export interface PlannedChangeContent {
 /** Features as a readable list, e.g. "Kartendaten und Höhendaten". */
 export function featureList(features: readonly string[] | null | undefined): string {
   const fs = (features ?? []).filter(f => typeof f === 'string')
-  return new Intl.ListFormat(locale(), { style: 'long', type: 'conjunction' }).format(fs.map(featureLabel))
+  return formatList(fs.map(featureLabel))
 }
 
 /**
@@ -420,7 +421,7 @@ export function plannedChangeText(change: PlannedChangeContent): string {
   if (typeof change.offline_detail === 'number') {
     parts.push(i18n.t('geodata.planned.change.offlineDetail', { zoom: change.offline_detail }))
   }
-  return new Intl.ListFormat(locale(), { style: 'long', type: 'conjunction' }).format(parts)
+  return formatList(parts)
 }
 
 /** Notification keys of a planned change that ran, was skipped or was refused. */
@@ -599,7 +600,7 @@ export function volumeLabel(volume: string): string {
 
 /** Volume names of one file system as a readable list. */
 export function volumeList(volumes: readonly string[]): string {
-  return new Intl.ListFormat(locale(), { style: 'long', type: 'conjunction' }).format(volumes.map(volumeLabel))
+  return formatList(volumes.map(volumeLabel))
 }
 
 export function categoryLabel(id: string): string {
@@ -855,7 +856,7 @@ export function redownloadBytes(area: GeoArea): number | null {
 function areaList(value: unknown, areaLabel: (id: string) => string): string {
   if (!Array.isArray(value)) return ''
   const labels = value.filter((v): v is string => typeof v === 'string').map(areaLabel)
-  return new Intl.ListFormat(locale(), { style: 'long', type: 'conjunction' }).format(labels)
+  return formatList(labels)
 }
 
 /** Country name of an ISO 3166-1 alpha-2 code in the UI language; the code itself when unknown. */
@@ -928,7 +929,7 @@ export function planWarningText(w: GeoPlanWarning, areaLabel: (id: string) => st
         : []
       return i18n.t('geodata.planWarnings.offline_seams', {
         area,
-        old: new Intl.ListFormat(locale(), { style: 'long', type: 'conjunction' }).format(dates),
+        old: formatList(dates),
       })
     }
     // `area` is the new rectangle (`new-<n>`), `inside` the area it lies in.

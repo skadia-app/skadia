@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useQueries } from '@tanstack/react-query'
+import { applyMapStyle } from '@/lib/applyMapStyle'
 import { fmtDateTime } from '@/lib/format'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import type { SupportedLanguage } from '@/i18n/languages'
@@ -777,10 +778,7 @@ function ComparisonMap({
   }, [gpsActivities, activities, hasStyle])
 
   useEffect(() => {
-    const map = mapRef.current
-    if (!map || !resolvedStyle || !resolvedStyleKey || appliedStyleKeyRef.current === resolvedStyleKey) return
-    appliedStyleKeyRef.current = resolvedStyleKey
-    map.setStyle(resolvedStyle)
+    applyMapStyle(mapRef.current, resolvedStyle, resolvedStyleKey, appliedStyleKeyRef)
   }, [resolvedStyle, resolvedStyleKey])
 
   if (gpsActivities.length === 0) {

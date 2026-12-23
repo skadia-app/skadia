@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useWorkshop, type LifetimeAverage, type LifetimeRow } from '@/api/workshop'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
+import { formatList } from '@/lib/format'
 import { useGearSchema } from '@/lib/gearSchema'
 import { componentTypeMap, typeAncestry } from '@/lib/gearSchemaHelpers'
 import { formatUsageMetric, readingMetrics } from '@/lib/gearUsageMetrics'
@@ -230,7 +231,7 @@ function AverageFacts({ average, names }: { average: LifetimeAverage; names: Nam
       <h4 className="font-medium">{t('workshop.costs.comparison.average', { count })}</h4>
       <p className={`${mutedClass} [overflow-wrap:anywhere]`}>
         {t('workshop.costs.comparison.averageParts', {
-          names: new Intl.ListFormat(i18n.language).format(average.partIds.map(id => names('part', id))),
+          names: formatList(average.partIds.map(id => names('part', id))),
         })}
       </p>
       <dl className="flex flex-wrap gap-x-6 gap-y-2">

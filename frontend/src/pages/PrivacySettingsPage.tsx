@@ -1,6 +1,7 @@
 import { useRef, useEffect, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { applyMapStyle } from '@/lib/applyMapStyle'
 import * as maplibregl from '@/lib/maplibre'
 import { escapeHtml } from '@/lib/html'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
@@ -145,10 +146,7 @@ function OverviewMap({ zones, onZoneClick }: OverviewMapProps) {
   }, [hasStyle])
 
   useEffect(() => {
-    const map = mapRef.current
-    if (!map || !resolvedStyle || !resolvedStyleKey || appliedStyleKeyRef.current === resolvedStyleKey) return
-    appliedStyleKeyRef.current = resolvedStyleKey
-    map.setStyle(resolvedStyle)
+    applyMapStyle(mapRef.current, resolvedStyle, resolvedStyleKey, appliedStyleKeyRef)
   }, [resolvedStyle, resolvedStyleKey])
 
   // Update circles + markers whenever zones change

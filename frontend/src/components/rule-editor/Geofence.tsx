@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
+import { applyMapStyle } from '@/lib/applyMapStyle'
 import { distanceFromDisplayValue, distanceToDisplayValue, distanceInputUnit } from '@/lib/units'
 import { roundRuleNumber, METERS_PER_MILE } from './units'
 import { inputClass } from './catalog'
@@ -156,10 +157,7 @@ function CircleGeofenceInner({
   }, [hasStyle])
 
   useEffect(() => {
-    const map = mapRef.current
-    if (!map || !resolvedStyle || !resolvedStyleKey || appliedStyleKeyRef.current === resolvedStyleKey) return
-    appliedStyleKeyRef.current = resolvedStyleKey
-    map.setStyle(resolvedStyle)
+    applyMapStyle(mapRef.current, resolvedStyle, resolvedStyleKey, appliedStyleKeyRef)
   }, [resolvedStyle, resolvedStyleKey])
 
   useEffect(() => {

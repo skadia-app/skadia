@@ -1,4 +1,5 @@
 import { useRef, useEffect, useState, useCallback, useMemo } from 'react'
+import { applyMapStyle } from '@/lib/applyMapStyle'
 import type * as maplibregl from '@/lib/maplibre'
 import type { BaseStyle } from '@/lib/mapStyles'
 import {
@@ -137,16 +138,14 @@ export function useMapStyle(
   // is null while loading) so cold loads never get stuck on an interim base.
   useEffect(() => {
     const map = mapRef.current
-    if (!map || !resolvedBaseStyle || !resolvedStyleKey) return
-    if (appliedStyleKeyRef.current === resolvedStyleKey) return
+    if (!map) return
     const hadAppliedStyle = appliedStyleKeyRef.current !== null
-    appliedStyleKeyRef.current = resolvedStyleKey
-
-    if (hadAppliedStyle) {
-      // Save camera before setStyle() — persistent style.load handler restores it.
-      pendingCameraRestoreRef.current = { center: map.getCenter(), zoom: map.getZoom() }
-    }
-    map.setStyle(resolvedBaseStyle)
+    applyMapStyle(map, resolvedBaseStyle, resolvedStyleKey, appliedStyleKeyRef, () => {
+      if (hadAppliedStyle) {
+        // Save camera before setStyle() — persistent style.load handler restores it.
+        pendingCameraRestoreRef.current = { center: map.getCenter(), zoom: map.getZoom() }
+      }
+    })
   }, [resolvedBaseStyle, resolvedStyleKey])
   return { initialMapStyle, handleMapStyleLoad }
 }

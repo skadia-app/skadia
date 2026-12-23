@@ -1,3 +1,4 @@
+import { applyMapStyle } from '@/lib/applyMapStyle'
 import * as maplibregl from '@/lib/maplibre'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
@@ -486,10 +487,7 @@ export default function TrackMap({
 
   // Re-style main track map when base layer / theme / language changes.
   useEffect(() => {
-    const map = mapRef.current
-    if (!map || !resolvedStyle || !resolvedStyleKey || appliedStyleKeyRef.current === resolvedStyleKey) return
-    appliedStyleKeyRef.current = resolvedStyleKey
-    map.setStyle(resolvedStyle)
+    applyMapStyle(mapRef.current, resolvedStyle, resolvedStyleKey, appliedStyleKeyRef)
   }, [resolvedStyle, resolvedStyleKey])
 
   // Track-summary POIs use route-planner-style GeoJSON layers instead of DOM markers:
@@ -842,10 +840,7 @@ export default function TrackMap({
   }, [locationPin?.lat, locationPin?.lng, locationPin?.name, locationPin?.color, hasStyle]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    const map = locationPinMapRef.current
-    if (!map || !resolvedStyle || !resolvedStyleKey || appliedPinStyleKeyRef.current === resolvedStyleKey) return
-    appliedPinStyleKeyRef.current = resolvedStyleKey
-    map.setStyle(resolvedStyle)
+    applyMapStyle(locationPinMapRef.current, resolvedStyle, resolvedStyleKey, appliedPinStyleKeyRef)
   }, [resolvedStyle, resolvedStyleKey])
 
   // Hover-Marker: Index bezieht sich auf das volle streams-Array,

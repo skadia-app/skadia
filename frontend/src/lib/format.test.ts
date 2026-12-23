@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { i18n } from '@/i18n/i18n'
-import { dateFnsLocaleForLanguage, fmtDateCompact, fmtDay, fmtDurationMin, fmtPower } from './format'
+import { dateFnsLocaleForLanguage, fmtDateCompact, fmtDay, fmtDurationMin, fmtPower, formatList } from './format'
 
 describe('format helpers locale defaults', () => {
   it('uses the active i18n language when no explicit locale is supplied', async () => {
@@ -8,6 +8,18 @@ describe('format helpers locale defaults', () => {
 
     expect(fmtDateCompact('2026-05-31T12:00:00Z', 'UTC')).toBe('05/31/2026')
     expect(fmtPower(1234.6)).toBe('1,235 W')
+  })
+
+  it('joins names into a list in the active language', async () => {
+    await i18n.changeLanguage('en')
+    expect(formatList(['a', 'b', 'c'])).toBe('a, b, and c')
+
+    // Only English is in the initial bundle; the list follows the language, not the catalog.
+    await i18n.changeLanguage('de')
+    expect(formatList(['a', 'b', 'c'])).toBe('a, b und c')
+    expect(formatList(['a'])).toBe('a')
+    expect(formatList([])).toBe('')
+    await i18n.changeLanguage('en')
   })
 
   it('resolves date-fns locales from supported app languages', () => {

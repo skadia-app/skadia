@@ -7,7 +7,7 @@ import ConfirmModal from '@/components/ConfirmModal'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { Spinner } from '@/components/ui/Spinner'
 import { useUserProfile } from '@/hooks/useUserProfile'
-import { fmtLocalDateTimeInput } from '@/lib/format'
+import { fmtLocalDateTimeInput, formatList } from '@/lib/format'
 import { useToast } from '@/lib/toast'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { cn } from '@/lib/utils'
@@ -92,7 +92,7 @@ function MeasurementField({ field, value, error, describedBy, readOnly, onChange
 
 /** Enter weight, blood pressure and resting heart rate in one go. */
 export default function HealthEntryDialog({ onClose }: { onClose: () => void }) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const { options } = useUnitFormatters()
   const { addToast } = useToast()
   const queryClient = useQueryClient()
@@ -113,8 +113,7 @@ export default function HealthEntryDialog({ onClose }: { onClose: () => void }) 
   const { data: profile } = useUserProfile()
   const bmi = previewBmi(values, profile?.height_cm, options.units)
 
-  const names = (entries: HealthEntry[]) =>
-    new Intl.ListFormat(i18n.language, { style: 'long', type: 'conjunction' }).format(entries.map(e => t(e.labelKey)))
+  const names = (entries: HealthEntry[]) => formatList(entries.map(e => t(e.labelKey)))
 
   const { mutate, isPending } = useMutation({
     // Without a connection the request fails at once instead of waiting for one.

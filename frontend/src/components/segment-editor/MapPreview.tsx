@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import * as maplibregl from '@/lib/maplibre'
+import { applyMapStyle } from '@/lib/applyMapStyle'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
@@ -95,10 +96,7 @@ export function MapPreview({ geojsonTrack, height = '200px', className }: MapPre
   }, [geojsonTrack, hasStyle])
 
   useEffect(() => {
-    const map = mapRef.current
-    if (!map || !mapStyle || !styleKey || appliedStyleKeyRef.current === styleKey) return
-    appliedStyleKeyRef.current = styleKey
-    map.setStyle(mapStyle)
+    applyMapStyle(mapRef.current, mapStyle, styleKey, appliedStyleKeyRef)
   }, [mapStyle, styleKey])
 
   if (!geojsonTrack) {
