@@ -8164,7 +8164,7 @@
         "activity_time_changed": "Die Zeit der Aktivität hat sich geändert. Der ursprüngliche Werkstattzeitpunkt bleibt bestehen.",
         "activity_status_conflict": "Der Status der Ausrüstung beim Start der Aktivität verhindert diese Zuordnung.",
         "exclusiveAlternative": "Dieser Exklusivplatz ist bereits durch ein anderes Teil belegt.",
-        "incompatiblePreset": "Die gewählte Ausrüstung passt nicht zur Ausrüstungsdefinition dieses Teils.",
+        "incompatiblePreset": "Dieses Teil ist auf einen anderen Ausrüstungstyp festgelegt. Wähle eine passende Ausrüstung oder ändere beim Teil den voreingestellten Ausrüstungstyp.",
         "incompatibleScope": "Der Einsatzzweck des gewählten Eintrags passt nicht zu diesem Teil.",
         "unknownPartType": "Bestätige vor der Montage den Teiletyp.",
         "unknownParentType": "Bestätige vor der Montage den Typ der Baugruppe.",

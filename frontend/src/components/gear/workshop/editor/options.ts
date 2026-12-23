@@ -1,12 +1,21 @@
 import type { TFunction } from 'i18next'
+import type { WorkshopIdentityInput } from '@/api/workshop'
 import type { DisplayOptionValue } from '@/components/gear/inputs/SearchableEnumInput'
 import type { SupportedLanguage } from '@/i18n/languages'
 import type { EffectiveGearSchema } from '@/lib/gearSchema'
-import { gearSchemaLabel, offered, optionSetOptions, componentTypeMap, perSchema } from '@/lib/gearSchemaHelpers'
+import {
+  gearSchemaLabel,
+  holdsParts,
+  offered,
+  optionSetOptions,
+  componentTypeMap,
+  perSchema,
+} from '@/lib/gearSchemaHelpers'
 import type { Attribute } from '@/lib/generatedGearSchema'
 import { GEAR_CATEGORY_SCOPES, type GearCategoryScope, gearCategoryLabel } from '@/lib/gearSchemaTypes'
 import { unitLabel } from '@/lib/technicalUnits'
 import { partGroup, partGroupNamer } from '../partGroups'
+import { defaultsForType } from '../catalog/defaults'
 import { parentPath } from './catalog'
 
 const shownOptions = 4
@@ -57,6 +66,28 @@ export function gearTypeOptions(schema: EffectiveGearSchema, language: Supported
       detail: parentPath(schema.gearTypes, type.key, language),
     }))
     .sort((a, b) => rank(a.scope) - rank(b.scope) || a.displayLabel.localeCompare(b.displayLabel, language))
+}
+
+/**
+ * The types of equipment a part can be limited to: those of its area that hold parts. The one already chosen stays
+ * available, by its key once the account has deleted it. The older form of a mounted part offers only the types below
+ * that of its equipment.
+ */
+export function presetOptions(
+  schema: EffectiveGearSchema,
+  part: Pick<WorkshopIdentityInput, 'typeKey' | 'scope' | 'presetGearTypeKey'>,
+  language: SupportedLanguage,
+): DisplayOptionValue[] {
+  const chosen = part.presetGearTypeKey
+  const scopes = part.scope ? [part.scope] : defaultsForType(schema, part.typeKey).scopes
+  const options: DisplayOptionValue[] = gearTypeOptions(schema, language, chosen).filter(
+    type =>
+      type.key === chosen ||
+      (holdsParts(type.defaultAssignmentRoleKey) && (!scopes?.length || !type.scope || scopes.includes(type.scope))),
+  )
+  return !chosen || options.some(type => type.key === chosen)
+    ? options
+    : [{ key: chosen, labelDe: chosen, displayLabel: chosen }, ...options]
 }
 
 /** The types that list each field themselves, with the area each belongs to. */

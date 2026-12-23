@@ -331,7 +331,9 @@ func parentIssue(r catalog.Registry, parent, part AssemblyDefinition) string {
 // returns an empty code.
 func outerGearIssue(r catalog.Registry, gear, part AssemblyDefinition) string {
 	switch {
-	case gear.holdsNoParts() || part.PresetGearTypeKey != "" && !gear.matches(r, part.PresetGearTypeKey):
+	case gear.holdsNoParts():
+		return "invalidParent"
+	case part.PresetGearTypeKey != "" && !gear.matches(r, part.PresetGearTypeKey):
 		return "incompatiblePreset"
 	case !part.allowsScope(gear.Scope):
 		return "incompatibleScope"

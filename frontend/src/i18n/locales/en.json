@@ -8164,7 +8164,7 @@
         "activity_time_changed": "The activity time has changed. The original workshop time was preserved.",
         "activity_status_conflict": "The equipment status at the activity start prevents this assignment.",
         "exclusiveAlternative": "Another part already occupies this exclusive position.",
-        "incompatiblePreset": "The selected equipment does not match the part’s equipment definition.",
+        "incompatiblePreset": "This part is limited to another gear type. Choose matching equipment or change the gear type preset of the part.",
         "incompatibleScope": "The selected item is outside the part’s intended scope.",
         "unknownPartType": "Confirm the part type before mounting it.",
         "unknownParentType": "Confirm the assembly type before mounting the part.",

@@ -84,6 +84,31 @@ func TestCatalogLayoutChecksGearWithoutOne(t *testing.T) {
 	}
 }
 
+// Inside an assembly the equipment outside decides by its type and area.
+func TestOuterGearIssue(t *testing.T) {
+	r := gear.Schema.WorkshopCatalog()
+	bike := AssemblyDefinition{Target: Target{GearTarget, "bike"}, TypeKey: "bike.gravel", Scope: "bike"}
+	sensor := AssemblyDefinition{Target: Target{GearTarget, "sensor"}, TypeKey: "sensor", Role: "sensor"}
+	part := func(preset string) AssemblyDefinition {
+		return AssemblyDefinition{Target: Target{PartTarget, "tire"}, TypeKey: "bike.tire", PresetGearTypeKey: preset}
+	}
+	for name, tc := range map[string]struct {
+		gear, part AssemblyDefinition
+		code       string
+	}{
+		"no preset":              {bike, part(""), ""},
+		"same type":              {bike, part("bike.gravel"), ""},
+		"type above":             {bike, part("bike"), ""},
+		"other type":             {bike, part("bike.mtb"), "incompatiblePreset"},
+		"single item":            {sensor, part(""), "invalidParent"},
+		"single item and preset": {sensor, part("bike"), "invalidParent"},
+	} {
+		if got := outerGearIssue(r, tc.gear, tc.part); got != tc.code {
+			t.Errorf("%s = %q, want %q", name, got, tc.code)
+		}
+	}
+}
+
 // A layout that has the position but excludes it offers nothing to choose.
 func TestCompatibilityWithoutPositionNamesTheReason(t *testing.T) {
 	r := gear.Schema.WorkshopCatalog()

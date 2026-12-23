@@ -8164,7 +8164,7 @@
         "activity_time_changed": "L’heure de l’activité a changé. L’heure d’origine de l’Atelier a été conservée.",
         "activity_status_conflict": "L’état de l’équipement au début de l’activité empêche cette affectation.",
         "exclusiveAlternative": "Une autre pièce occupe déjà cet emplacement exclusif.",
-        "incompatiblePreset": "L’équipement sélectionné ne correspond pas à la définition de cette pièce.",
+        "incompatiblePreset": "Cette pièce est réservée à un autre type d’équipement. Choisis un équipement adapté ou modifie le type d’équipement prédéfini de la pièce.",
         "incompatibleScope": "L’élément sélectionné ne correspond pas à l’usage prévu de cette pièce.",
         "unknownPartType": "Confirme le type de pièce avant de la monter.",
         "unknownParentType": "Confirme le type de l’ensemble avant de monter la pièce.",

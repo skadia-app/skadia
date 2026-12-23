@@ -8164,7 +8164,7 @@
         "activity_time_changed": "La hora de la actividad ha cambiado. Se conserva la hora original del Taller.",
         "activity_status_conflict": "El estado del equipamiento al inicio de la actividad impide esta asignación.",
         "exclusiveAlternative": "Otra pieza ya ocupa esta posición exclusiva.",
-        "incompatiblePreset": "El equipamiento seleccionado no coincide con la definición de esta pieza.",
+        "incompatiblePreset": "Esta pieza está limitada a otro tipo de equipamiento. Elige un equipamiento adecuado o cambia el tipo de equipamiento predefinido de la pieza.",
         "incompatibleScope": "El elemento seleccionado queda fuera del uso previsto de esta pieza.",
         "unknownPartType": "Confirma el tipo de pieza antes de montarla.",
         "unknownParentType": "Confirma el tipo de conjunto antes de montar la pieza.",

@@ -189,4 +189,38 @@ describe('partPayer', () => {
     expect(note).toHaveTextContent('2026')
     expect(note.closest('div')).toContainElement(screen.getByRole('textbox', { name: 'Distance (km)' }))
   })
+
+  it('shows the equipment type a part is limited to and lets it be cleared', async () => {
+    const chain = item('chain', 'bike.chain')
+    chain.identity = { ...chain.identity!, presetGearTypeKey: 'bike.gravel' }
+    const review = show(vi.fn(), { intent: 'edit', row: chain, inventory: [chain] })
+    const preset = screen.getByRole('combobox', { name: 'Gear type preset' })
+    expect(preset).toHaveValue('Gravel bike')
+    fireEvent.focus(preset)
+    const names = screen.getAllByRole('option').map(option => option.textContent)
+    expect(names[0]).toBe('No preset')
+    expect(names.length).toBeGreaterThan(5)
+    // Types of the same name are told apart, and a chain goes on no shoe.
+    expect(new Set(names).size).toBe(names.length)
+    expect(names.join()).not.toMatch(/shoe/i)
+    fireEvent.click(screen.getByRole('option', { name: 'No preset' }))
+    await waitFor(() => {
+      submit()
+      expect(review).toHaveBeenCalled()
+    })
+    const identity = review.mock.calls[0][0][0].data.identity
+    expect(identity.typeKey).toBe('bike.chain')
+    expect(identity.presetGearTypeKey).toBeUndefined()
+  })
+
+  it('names a limiting type the account has deleted and lets it be cleared', () => {
+    const chain = item('chain', 'bike.chain')
+    chain.identity = { ...chain.identity!, presetGearTypeKey: 'custom.cargo' }
+    show(vi.fn(), { intent: 'edit', row: chain, inventory: [chain] })
+    const preset = screen.getByRole('combobox', { name: 'Gear type preset' })
+    expect(preset).toHaveValue('custom.cargo')
+    fireEvent.focus(preset)
+    fireEvent.click(screen.getByRole('option', { name: 'No preset' }))
+    expect(preset).toHaveValue('No preset')
+  })
 })

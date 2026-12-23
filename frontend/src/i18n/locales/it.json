@@ -8164,7 +8164,7 @@
         "activity_time_changed": "L’orario dell’attività è cambiato. Il momento originale del Workshop è stato mantenuto.",
         "activity_status_conflict": "Lo stato dell’attrezzatura all’inizio dell’attività impedisce l’assegnazione.",
         "exclusiveAlternative": "Un altro componente occupa già questa posizione esclusiva.",
-        "incompatiblePreset": "L’attrezzatura selezionata non corrisponde alla definizione del componente.",
+        "incompatiblePreset": "Questo componente è limitato a un altro tipo di attrezzatura. Scegli un’attrezzatura adatta o cambia il tipo di attrezzatura predefinito del componente.",
         "incompatibleScope": "L’elemento selezionato non rientra nell’uso previsto per il componente.",
         "unknownPartType": "Conferma il tipo di componente prima del montaggio.",
         "unknownParentType": "Conferma il tipo di gruppo prima di montare il componente.",
