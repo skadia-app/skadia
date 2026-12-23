@@ -8331,6 +8331,12 @@
       },
       "usageByEquipment": "Utilisation par équipement",
       "otherEquipment": "Autre équipement",
+      "assembly": {
+        "title": "Ensemble",
+        "empty": "Aucune pièce fixée pour l’instant.",
+        "attachStored": "Fixer depuis le stock",
+        "createNew": "Ajouter une nouvelle pièce"
+      },
       "attach": {
         "help": "Choisis une pièce en stock à fixer sur {{name}}. Tu définis la position et la date à l’étape suivante.",
         "part": "Pièce en stock",

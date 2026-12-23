@@ -8331,6 +8331,12 @@
       },
       "usageByEquipment": "Usage per equipment",
       "otherEquipment": "Other equipment",
+      "assembly": {
+        "title": "Assembly",
+        "empty": "No parts attached yet.",
+        "attachStored": "Attach from stock",
+        "createNew": "Add a new part"
+      },
       "attach": {
         "help": "Choose a stored part to attach to {{name}}. You set the position and time in the next step.",
         "part": "Stored part",

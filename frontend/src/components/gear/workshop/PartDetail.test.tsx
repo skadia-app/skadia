@@ -1091,6 +1091,36 @@ it('marks the usage on an equipment as a minimum when a counter reading leaves t
   expect(within(perEquipment).getByText('Second bicycle').closest('li')).not.toHaveTextContent('≥')
 })
 
+it('lists the parts of an assembly and attaches or adds parts to it', async () => {
+  const wheel: WorkshopRow = {
+    ...tire,
+    target: { kind: 'part', id: 'wheel' },
+    name: 'Front wheel',
+    identity: {
+      name: 'Front wheel',
+      typeKey: 'bike.wheel',
+      definition: {
+        target: { kind: 'part', id: 'wheel' },
+        typeKey: 'bike.wheel',
+        template: { key: 'wheel', labels: { en: 'Wheel' }, slots: [{ key: 'tire', componentType: 'bike.tire' }] },
+      },
+    } as unknown as WorkshopRow['identity'],
+  }
+  const mountedTire: WorkshopRow = { ...tire, today: { ...tire.today, parentId: 'wheel' } }
+  respond(wheel)
+  const onChange = vi.fn()
+  const onSelectPart = vi.fn()
+  const user = userEvent.setup()
+  show('', { onChange, onSelectPart, parts: [mountedTire, wheel] })
+  const assembly = screen.getByRole('region', { name: 'Assembly' })
+  await user.click(within(assembly).getByRole('button', { name: 'Front tire' }))
+  expect(onSelectPart).toHaveBeenCalledWith('tire')
+  await user.click(within(assembly).getByRole('button', { name: 'Attach from stock' }))
+  expect(onChange).toHaveBeenLastCalledWith('attach', expect.objectContaining({ name: 'Front wheel' }))
+  await user.click(within(assembly).getByRole('button', { name: 'Add a new part' }))
+  expect(onChange).toHaveBeenLastCalledWith('create', expect.objectContaining({ name: 'Front wheel' }))
+})
+
 it('offers detaching from a stored assembly and bringing a retired part back to storage', async () => {
   const user = userEvent.setup()
   const items = async () => {

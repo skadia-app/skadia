@@ -16,6 +16,7 @@ import { careActions } from './careActions'
 import type { CareEditor } from './maintenance/types'
 import { assemblyTemplate, layoutOf } from './editor/catalog'
 import { allowsIntent, offersSwap, type PartEditorIntent } from './editor/plan'
+import { PartAssembly } from './PartAssembly'
 import { useCareSummary } from './careSummary'
 import { PartMaintenance } from './PartMaintenance'
 import { PartOperations } from './PartOperations'
@@ -23,6 +24,7 @@ import { usePartActionLabel } from './usePartActionLabel'
 import { PartUsage } from './PartUsage'
 import { formatAgeSince, formatPartAge, partAgeBasis } from './partAge'
 import { formatLocalDay, partDate, partInstant } from './dates'
+import { assemblySetups } from './partFields'
 import { Timeline } from './Timeline'
 import {
   partPositionLabel,
@@ -42,6 +44,7 @@ import { confirmed } from './rows'
 import { LinkList } from './IdentityExtras'
 import { PartNumber } from './PartNumber'
 import { ReadState } from './readState'
+import { useRecords } from './useRecords'
 import { componentTypeMap } from '@/lib/gearSchemaHelpers'
 
 export interface PartDetailProps {
@@ -57,7 +60,9 @@ export interface PartDetailProps {
   positionLabel?: (position: string) => string
   /** Opens a maintenance or measurement editor for this part. */
   onCare?: (editor: CareEditor) => void
-  /** Parts of the page, used to name the assembly that holds the part. */
+  /** Shows another part, e.g. one of the parts mounted in this assembly. */
+  onSelectPart?: (partId: string) => void
+  /** Parts of the page, used for the parts mounted in an assembly. */
   parts?: readonly WorkshopRow[]
   /** Shown beside the list, so there is nothing to go back to: closing is a plain cross. */
   beside?: boolean
@@ -77,7 +82,8 @@ export function PartDetail({
   renderMeasurements,
   positionLabel,
   onCare,
-  parts = [],
+  onSelectPart,
+  parts: listedParts = [],
   beside = false,
 }: PartDetailProps) {
   const { t, i18n } = useTranslation()
@@ -104,6 +110,9 @@ export function PartDetail({
     selection.rangeValid && selection.asOfValid,
   )
   const row: WorkshopRow | undefined = detail.data?.part
+  // The page lists its parts at its own day; what an assembly held at the day chosen here is read for that day.
+  const pastParts = useRecords({ view: 'inventory', mount: 'all', kind: 'part', asOf: day }, !!day, true)
+  const parts = day ? (pastParts.view?.items ?? []) : listedParts
   // A part that left the list it was opened from, e.g. a tyre stored by a swap, keeps its own reminders.
   const care = useCareSummary(detail.data?.zone)
   const maintenance = listed ?? (row && care.parts([row], []).get(row.target.id))
@@ -152,6 +161,10 @@ export function PartDetail({
   const actions = !!onChange && !selection.historical && confirmed(row)
   const typeLabel = partTypeLabel(schema, row, language)
   const types = componentTypeMap(schema)
+  const mounted = parts.filter(
+    item => (selection.historical ? item.at : item.today).parentId === row.target.id && item.target.kind === 'part',
+  )
+  const isAssembly = !!row.identity?.definition.template?.slots?.length || mounted.length > 0
   // A retired or consumed part has left service: it takes no work or changes of place.
   const ended = location.state === 'retired' || location.state === 'consumed'
   const placed = !!(location.gearId || location.parentId)
@@ -162,11 +175,12 @@ export function PartDetail({
   const menu: WorkshopPartIntent[] = [
     ...(ended ? [] : (['interval'] as const)),
     ...(onStoredAssembly && allows('store') ? (['detach'] as const) : []),
-    ...(['transfer', 'store', 'retire', 'reactivate', 'edit'] as const).filter(
+    ...(['transfer', 'store', 'retire', 'reactivate', 'create', 'edit'] as const).filter(
       intent =>
         allows(intent) &&
         // A free part is mounted with the primary action.
-        (intent !== 'transfer' || placed),
+        (intent !== 'transfer' || placed) &&
+        (intent !== 'create' || isAssembly),
     ),
   ]
   const swaps = offersSwap(schema, row, location)
@@ -254,6 +268,16 @@ export function PartDetail({
         </p>
       )}
       <LinkList links={identity?.links ?? row.links} />
+      {isAssembly && (
+        <PartAssembly
+          mounted={mounted}
+          setups={assemblySetups(schema, row, mounted, t, language)}
+          types={types}
+          onSelectPart={onSelectPart}
+          onAttach={actions && !ended ? () => onChange?.('attach', row) : undefined}
+          onCreate={actions && !ended ? () => onChange?.('create', row) : undefined}
+        />
+      )}
       {actions && (
         <div className={ended ? 'flex justify-end' : 'flex items-start gap-2'}>
           {/* The main actions keep their labels on one line; a narrow panel stacks them beside the menu. */}
@@ -300,7 +324,7 @@ export function PartDetail({
             <DropdownMenuContent align="end">
               {menu.map(action => (
                 <DropdownMenuItem key={action} onSelect={() => onChange?.(action, row)}>
-                  {t(`workshop.parts.actions.${action}`)}
+                  {t(`workshop.parts.actions.${action === 'create' ? 'createChild' : action}`)}
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>

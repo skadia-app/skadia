@@ -8331,6 +8331,12 @@
       },
       "usageByEquipment": "Uso por equipamiento",
       "otherEquipment": "Otro equipamiento",
+      "assembly": {
+        "title": "Conjunto",
+        "empty": "Aún no hay piezas montadas.",
+        "attachStored": "Montar desde el almacén",
+        "createNew": "Añadir una pieza nueva"
+      },
       "attach": {
         "help": "Elige una pieza almacenada para montarla en {{name}}. La posición y el momento los defines en el siguiente paso.",
         "part": "Pieza almacenada",

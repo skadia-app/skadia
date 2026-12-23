@@ -8331,6 +8331,12 @@
       },
       "usageByEquipment": "Nutzung je Ausrüstung",
       "otherEquipment": "Andere Ausrüstung",
+      "assembly": {
+        "title": "Baugruppe",
+        "empty": "Noch keine Teile angebracht.",
+        "attachStored": "Aus dem Lager anbringen",
+        "createNew": "Neues Teil anlegen"
+      },
       "attach": {
         "help": "Wähle ein Teil aus dem Lager, das an {{name}} angebracht wird. Position und Zeitpunkt legst du im nächsten Schritt fest.",
         "part": "Teil aus dem Lager",
