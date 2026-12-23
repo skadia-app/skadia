@@ -1,6 +1,7 @@
 package workshop
 
 import (
+	"cmp"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -170,6 +171,93 @@ func cancelled(entries func(*journal)) func(*journal) {
 	}
 }
 
+// The mounting or membership a rotation point asks for ends it, not only an
+// edit of the rotation itself.
+func TestLegacyRotationPointsFollowHistory(t *testing.T) {
+	member := func(id, group, part string, position int, active bool, swapped int) LegacyMember {
+		m := LegacyMember{ID: id, GroupID: group, PartID: part, Position: position, Active: new(active)}
+		if swapped != 0 {
+			m.LastSwappedAt = day(swapped)
+		}
+		return m
+	}
+	chain := func(id string) LegacyItem {
+		return LegacyItem{Target: Target{ID: id}, State: "active", GearID: "bike", Slot: "chain", InstalledAt: day(1)}
+	}
+	swap := func(j *journal, at int, on, off string) {
+		moves := []string{}
+		if off != "" {
+			moves = append(moves, `{"partId":"`+off+`"}`)
+		}
+		if on != "" {
+			moves = append(moves, `{"partId":"`+on+`","gearId":"bike","slot":"chain"}`)
+		}
+		j.add("move", cmp.Or(on, off), day(at), "", `{"moves":[`+strings.Join(moves, ",")+`]}`)
+	}
+	settled := func(ids ...string) *RotationBaseline {
+		return &RotationBaseline{At: day(20), Groups: []RotationGroup{{ID: "g", GearID: "bike", Position: "chain", Legacy: true, MemberIDs: ids}}}
+	}
+	// a and b were swapped more than once: the mountings of days 1 to 5 are open.
+	wrapped := LegacyEvidence{Items: legacyItems(chain("a"), chain("b")), Rotations: []LegacyRotation{{ID: "g", GearID: "bike"}},
+		Members: []LegacyMember{member("ma", "g", "a", 1, false, 7), member("mb", "g", "b", 2, true, 5)}}
+	// Both chains count as active.
+	both := LegacyEvidence{Items: legacyItems(chain("a"), chain("b")), Rotations: wrapped.Rotations,
+		Members: []LegacyMember{member("ma", "g", "a", 1, true, 0), member("mb", "g", "b", 2, true, 0)}}
+	both.Items[3].GearID, both.Items[3].Slot, both.Items[3].State = "", "", "stored"
+	both.Items[3].InstalledAt = time.Time{}
+	unclear := []LegacyConflict{{Target: Target{GearTarget, "bike"}, Record: LegacyReference{"chain_rotation_members", "mb"}, Code: "rotation_membership_unresolved"}}
+	rotation := func(j *journal, data string) {
+		j.add("rotation", "bike", day(21), "", `{"rotation":`+data+`}`)
+		j.ops[len(j.ops)-1].Target.Kind = GearTarget
+	}
+	for _, tc := range []struct {
+		name     string
+		evidence LegacyEvidence
+		points   []LegacyConflict
+		members  []string
+		entries  func(*journal)
+		before   string
+		after    string
+	}{
+		{"which is mounted", both, nil, []string{"a", "b"}, func(j *journal) { swap(j, 20, "b", "a") }, "rotation_conflict:bike rotation_conflict:bike", ""},
+		{"earlier mounting", wrapped, nil, []string{"a", "b"}, func(j *journal) { swap(j, 1, "b", "") }, "rotation_history_incomplete:bike", ""},
+		{"earlier mounting with a gap", wrapped, nil, []string{"a", "b"}, func(j *journal) { swap(j, 2, "b", "") }, "rotation_history_incomplete:bike", "rotation_history_incomplete:bike"},
+		{"emptied in between", wrapped, nil, []string{"a", "b"}, func(j *journal) { swap(j, 1, "b", ""); swap(j, 3, "", "b") }, "rotation_history_incomplete:bike", ""},
+		{"position without a rotation", wrapped, nil, nil, func(j *journal) { swap(j, 1, "b", "") }, "rotation_history_incomplete:bike", ""},
+		{"joined another rotation", LegacyEvidence{Items: both.Items, Members: wrapped.Members}, unclear, []string{"a"}, func(j *journal) {
+			rotation(j, `{"kind":"create","group":{"position":"other","memberIds":["b"]}}`)
+		}, "rotation_membership_unresolved:bike", ""},
+		{"joined its rotation", LegacyEvidence{Items: both.Items, Members: wrapped.Members}, unclear, []string{"a"}, func(j *journal) {
+			rotation(j, `{"kind":"set","group":{"id":"g","legacy":true,"position":"chain","memberIds":["a","b"]}}`)
+		}, "rotation_membership_unresolved:bike", ""},
+		{"left as it is", wrapped, unclear, []string{"a"}, func(j *journal) {
+			rotation(j, `{"kind":"dismiss","point":{"kind":"chain_rotation_groups","id":"g","code":"rotation_history_incomplete"}}`)
+		}, "rotation_history_incomplete:bike rotation_membership_unresolved:bike", "rotation_membership_unresolved:bike"},
+		{"one point of a rotation nobody took over", both, unclear, nil, func(j *journal) {
+			rotation(j, `{"kind":"dismiss","point":{"kind":"chain_rotation_members","id":"mb","code":"rotation_membership_unresolved"}}`)
+		}, "rotation_conflict:bike rotation_conflict:bike rotation_membership_unresolved:bike", "rotation_conflict:bike rotation_conflict:bike"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var rotations *RotationBaseline
+			if tc.members != nil {
+				rotations = settled(tc.members...)
+			}
+			open := func(entries func(*journal)) string {
+				return openPointsWith(t, tc.evidence, rotations, tc.points, nil, entries)
+			}
+			if got := open(nil); got != tc.before {
+				t.Errorf("before %q, want %q", got, tc.before)
+			}
+			if got := open(tc.entries); got != tc.after {
+				t.Errorf("after %q, want %q", got, tc.after)
+			}
+			if got := open(cancelled(tc.entries)); got != tc.before {
+				t.Errorf("cancelled %q, want %q", got, tc.before)
+			}
+		})
+	}
+}
+
 // The points about maintenance tasks follow from the records themselves: a
 // corrected or removed record has none.
 func TestLegacyServicePointsFollowHistory(t *testing.T) {
@@ -209,6 +297,28 @@ func TestLegacyServicePointsFollowHistory(t *testing.T) {
 				t.Errorf("cancelled %q", got)
 			}
 		})
+	}
+}
+
+// A point about a rotation names it with its members, so that the user can
+// tell which one it is and set it up again.
+func TestLegacyRotationPointDescribesItsGroup(t *testing.T) {
+	e := LegacyEvidence{Rotations: []LegacyRotation{{ID: "g", GearID: "bike", Name: "Summer chains", IntervalKM: new(400.0)}, {ID: "h", GearID: "bike"}},
+		Members: []LegacyMember{{ID: "mb", GroupID: "g", PartID: "b", Position: 2}, {ID: "ma", GroupID: "g", PartID: "a", Position: 1}}}
+	review := Projection{Legacy: &Takeover{Evidence: e}}.NewLegacyReview(UsageIndex{}, nil)
+	describe := func(kind, id, code string) LegacyConflict {
+		return review.Described(LegacyConflict{Target: Target{GearTarget, "bike"}, Record: LegacyReference{kind, id}, Code: code})
+	}
+	got := describe("chain_rotation_members", "mb", "rotation_membership_unresolved")
+	if got.Action != LegacyActionRotation || got.Rotation == nil || got.Rotation.ID != "g" || got.Rotation.Name != "Summer chains" ||
+		!slices.Equal(got.Rotation.MemberIDs, []string{"a", "b"}) || got.Rotation.PartID != "b" || got.Rotation.Interval == nil || got.Rotation.Interval.Limit != 400000 {
+		t.Errorf("member point %+v %+v", got, got.Rotation)
+	}
+	if got = describe("chain_rotation_groups", "h", "rotation_history_incomplete"); got.Action != LegacyActionOpen || got.Rotation == nil || got.Rotation.PartID != "" || got.Rotation.MemberIDs == nil {
+		t.Errorf("group point %+v %+v", got, got.Rotation)
+	}
+	if got = describe("gear", "bike", "balance_conflict"); got.Rotation != nil {
+		t.Errorf("other point %+v", got.Rotation)
 	}
 }
 
