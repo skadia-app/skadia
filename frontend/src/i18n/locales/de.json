@@ -8459,6 +8459,8 @@
       "deleteDocumentFailed": "Der Beleg konnte nicht gelöscht werden."
     },
     "header": {
+      "navigation": "Werkstattnavigation",
+      "selectEquipment": "Ausrüstung wechseln",
       "today": "Heute",
       "activities": {
         "bike": "Fahrten",

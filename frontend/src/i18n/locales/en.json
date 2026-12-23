@@ -8459,6 +8459,8 @@
       "deleteDocumentFailed": "Could not delete the document."
     },
     "header": {
+      "navigation": "Workshop navigation",
+      "selectEquipment": "Switch equipment",
       "today": "Today",
       "activities": {
         "bike": "Rides",

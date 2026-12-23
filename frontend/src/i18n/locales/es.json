@@ -8459,6 +8459,8 @@
       "deleteDocumentFailed": "No se pudo eliminar el documento."
     },
     "header": {
+      "navigation": "Navegación del taller",
+      "selectEquipment": "Cambiar de equipamiento",
       "today": "Hoy",
       "activities": {
         "bike": "Salidas",

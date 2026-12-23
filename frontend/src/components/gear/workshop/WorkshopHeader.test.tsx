@@ -42,6 +42,7 @@ function renderHeader(props: Partial<ComponentProps<typeof WorkshopHeader>> & { 
       <WorkshopHeader
         gear={gear}
         selection={useWorkshopSelection('UTC', new Date('2026-03-30T00:00:00Z'))}
+        inventoryHref="/gear"
         {...props}
       />
     )
@@ -63,6 +64,15 @@ const totals = {
   activity_count: { value: 34 },
 } as never
 
+it('shows the scope between the workshop and the equipment name and links it to the filtered list', () => {
+  renderHeader({
+    scopeHref: '/gear?type=bike',
+    equipment: [gear, { id: 'shoes', name: 'Trail shoes' }],
+    onEquipmentChange: vi.fn(),
+  })
+  expect(screen.getByRole('link', { name: 'Bikes' }).getAttribute('href')).toBe('/gear?type=bike')
+})
+
 it('leads with the days of use and the uses of equipment that measures no distance', () => {
   const used = { ...(totals as object), use_days: { value: 12 } } as never
   const labels = () => screen.getAllByRole('term').map(term => term.textContent)
@@ -73,6 +83,17 @@ it('leads with the days of use and the uses of equipment that measures no distan
   renderHeader({ totals: used })
   expect(labels().at(0)).toBe('Distance')
   expect(labels().at(-1)).toBe('Days of use')
+})
+
+it('offers adding equipment from the picker without switching away', () => {
+  const onAdd = vi.fn()
+  const onEquipmentChange = vi.fn()
+  renderHeader({ equipment: [gear], onEquipmentChange, onAddEquipment: onAdd })
+  const picker = screen.getByRole('combobox', { name: 'Switch equipment' })
+  fireEvent.change(picker, { target: { value: '__add-equipment__' } })
+  expect(onAdd).toHaveBeenCalledOnce()
+  expect(onEquipmentChange).not.toHaveBeenCalled()
+  expect(screen.getByRole('option', { name: /Add gear/ })).toBeTruthy()
 })
 
 it('names the activity count after the equipment scope', () => {
@@ -138,6 +159,20 @@ it('names a past day only while the page shows one, since the day is chosen in t
   expect(screen.getByRole('button', { name: 'Equipment on Mar 1, 2026' })).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Current equipment' }))
   expect(screen.queryByRole('button', { name: /equipment on/i })).toBeNull()
+})
+
+it('gives the equipment picker the full width of a row on phones', () => {
+  renderHeader({
+    scopeHref: '/gear?type=bike',
+    equipment: [gear, { id: 'shoes', name: 'Trail shoes' }],
+    onEquipmentChange: vi.fn(),
+    onEdit: vi.fn(),
+    onStatusChange: vi.fn(),
+  })
+  const picker = screen.getByRole('combobox', { name: 'Switch equipment' })
+  expect(picker).toHaveClass('max-sm:grow')
+  expect(picker.parentElement).toHaveClass('max-sm:w-full')
+  expect(picker.parentElement).not.toContainElement(screen.getByRole('button', { name: 'Edit' }))
 })
 
 it('shows the photo the equipment row names, or a drawing without one', async () => {
