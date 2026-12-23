@@ -146,6 +146,9 @@ func (db *DB) publishRouteSnapshotAsCourseTx(ctx context.Context, tx pgx.Tx, inp
 		if strings.TrimSpace(input.CompatibilityPreset) == "" {
 			compatibilityPreset = target.SegmentType
 		}
+		if err := checkSegmentTypeChange(target.SegmentType, compatibilityPreset); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrRoutePublicationValidation, err)
+		}
 	}
 
 	var segmentID, versionID string
@@ -326,7 +329,7 @@ func (db *DB) CreateRouteDerivedCourseTx(ctx context.Context, tx pgx.Tx, input R
 	if segmentType == "" {
 		segmentType = "standard"
 	}
-	if segmentType != "standard" && segmentType != "trail" && segmentType != "lap" {
+	if segmentType != "standard" && segmentType != "trail" && segmentType != SegmentTypeLap {
 		return "", "", fmt.Errorf("%w: unsupported compatibility preset %q", ErrRoutePublicationValidation, segmentType)
 	}
 	predicates, predicatesJSON, err := routeCoursePredicates(segmentType, input.Snapshot)
@@ -341,7 +344,7 @@ func (db *DB) CreateRouteDerivedCourseTx(ctx context.Context, tx pgx.Tx, input R
 			created_by, name, description, sport_group, segment_type, visibility,
 			access_scope_id, route_hash, allowed_predicates, bidirectional, elevation_kind
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, true, 'hilly')
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $5 <> 'lap', 'hilly')
 		RETURNING id
 	`, input.ActorUserID, input.Snapshot.RouteName, input.Snapshot.RouteDescription,
 		sportGroup, segmentType, input.Visibility, input.AccessScopeID, input.Snapshot.GeometryHash, predicatesJSON,
@@ -349,7 +352,7 @@ func (db *DB) CreateRouteDerivedCourseTx(ctx context.Context, tx pgx.Tx, input R
 		return "", "", fmt.Errorf("insert route-derived course segment: %w", err)
 	}
 
-	trackGeoJSON, err := normalizeSegmentTrackForTypeTx(ctx, tx, segmentType, input.Snapshot.GeometryGeoJSON)
+	trackGeoJSON, err := normalizeSegmentTrackForType(ctx, tx, segmentType, input.Snapshot.GeometryGeoJSON)
 	if err != nil {
 		return "", "", err
 	}
@@ -394,14 +397,14 @@ func (db *DB) CreateRouteDerivedCourseVersionTx(ctx context.Context, tx pgx.Tx, 
 	if segmentType == "" {
 		segmentType = "standard"
 	}
-	if segmentType != "standard" && segmentType != "trail" && segmentType != "lap" {
+	if segmentType != "standard" && segmentType != "trail" && segmentType != SegmentTypeLap {
 		return "", nil, fmt.Errorf("%w: unsupported compatibility preset %q", ErrRoutePublicationValidation, segmentType)
 	}
 	predicates, predicatesJSON, err := routeCoursePredicates(segmentType, input.Snapshot)
 	if err != nil {
 		return "", nil, err
 	}
-	trackGeoJSON, err := normalizeSegmentTrackForTypeTx(ctx, tx, segmentType, input.Snapshot.GeometryGeoJSON)
+	trackGeoJSON, err := normalizeSegmentTrackForType(ctx, tx, segmentType, input.Snapshot.GeometryGeoJSON)
 	if err != nil {
 		return "", nil, err
 	}

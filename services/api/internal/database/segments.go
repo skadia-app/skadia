@@ -97,7 +97,6 @@ type CandidateSegment struct {
 	SportGroup             string
 	DistanceM              float64
 	SegmentType            string
-	TypeMeta               map[string]any
 	TrackWKB               []byte // Segment track as WKB for in-memory Hausdorff
 	Bidirectional          bool
 	ActivityTraitBucketKey string
@@ -132,7 +131,7 @@ func (db *DB) GetSpatialCandidateSegments(ctx context.Context, activityID, userI
 			WHERE $5::uuid[] IS NULL OR v.segment_id = ANY($5)
 		)
 		SELECT s.id, sv.id, s.sport_group, COALESCE(s.distance_m, 0),
-		       s.segment_type, COALESCE(s.segment_type_meta, '{}'),
+		       s.segment_type,
 		       ST_AsBinary(sv.track), s.bidirectional,
 		       cep.activity_trait_bucket_key, cep.rank_allowed,
 		       cep.completion_allowed, cep.source_hash
@@ -159,15 +158,11 @@ func (db *DB) GetSpatialCandidateSegments(ctx context.Context, activityID, userI
 	var result []CandidateSegment
 	for rows.Next() {
 		var c CandidateSegment
-		var rawMeta json.RawMessage
 		if err := rows.Scan(&c.SegmentID, &c.VersionID, &c.SportGroup, &c.DistanceM,
-			&c.SegmentType, &rawMeta, &c.TrackWKB, &c.Bidirectional,
+			&c.SegmentType, &c.TrackWKB, &c.Bidirectional,
 			&c.ActivityTraitBucketKey, &c.RankAllowed, &c.CompletionAllowed,
 			&c.EligibilitySourceHash); err != nil {
 			return nil, fmt.Errorf("scan candidate segment: %w", err)
-		}
-		if len(rawMeta) > 0 && string(rawMeta) != "{}" {
-			_ = json.Unmarshal(rawMeta, &c.TypeMeta)
 		}
 		result = append(result, c)
 	}
@@ -188,8 +183,7 @@ func ApplyCandidateEligibilityToEffort(e *model.SegmentEffort, candidate Candida
 func (db *DB) GetCheckpointCandidateSegments(ctx context.Context, activityID, userID, activityTraitBucketKey string, activityDate time.Time, onlySegmentIDs ...string) ([]CheckpointCandidateSegment, error) {
 	query := `
 		SELECT s.id, sv.id, s.sport_group, COALESCE(s.distance_m, 0),
-		       s.segment_type, COALESCE(s.segment_type_meta, '{}'),
-		       s.bidirectional,
+		       s.segment_type, s.bidirectional,
 		       cep.activity_trait_bucket_key, cep.rank_allowed,
 		       cep.completion_allowed, cep.source_hash
 		FROM segments s
@@ -236,15 +230,11 @@ func (db *DB) GetCheckpointCandidateSegments(ctx context.Context, activityID, us
 	var versionIDs []string
 	for rows.Next() {
 		var c CheckpointCandidateSegment
-		var rawMeta json.RawMessage
 		if err := rows.Scan(&c.SegmentID, &c.VersionID, &c.SportGroup, &c.DistanceM,
-			&c.SegmentType, &rawMeta, &c.Bidirectional,
+			&c.SegmentType, &c.Bidirectional,
 			&c.ActivityTraitBucketKey, &c.RankAllowed, &c.CompletionAllowed,
 			&c.EligibilitySourceHash); err != nil {
 			return nil, fmt.Errorf("scan checkpoint candidate segment: %w", err)
-		}
-		if len(rawMeta) > 0 && string(rawMeta) != "{}" {
-			_ = json.Unmarshal(rawMeta, &c.TypeMeta)
 		}
 		result = append(result, c)
 		versionIDs = append(versionIDs, c.VersionID)
@@ -324,36 +314,19 @@ type SegmentEndpoints struct {
 	LengthM  float64
 }
 
-// GetSegmentEndpoints returns start/end point coordinates and geographic length of a segment version.
-func (db *DB) GetSegmentEndpoints(ctx context.Context, versionID string) (*SegmentEndpoints, error) {
-	var ep SegmentEndpoints
-	err := db.Pool.QueryRow(ctx, `
-		SELECT ST_Y(ST_StartPoint(track)), ST_X(ST_StartPoint(track)),
-		       ST_Y(ST_EndPoint(track)), ST_X(ST_EndPoint(track)),
-		       ST_Length(track::geography)
-		FROM segment_versions
-		WHERE id = $1 AND track IS NOT NULL`, versionID,
-	).Scan(&ep.StartLat, &ep.StartLng, &ep.EndLat, &ep.EndLng, &ep.LengthM)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("get segment endpoints: %w", err)
-	}
-	return &ep, nil
-}
+// segmentEndpointColumns are the columns of SegmentEndpoints, read from a line named track.
+const segmentEndpointColumns = `ST_Y(ST_StartPoint(track)), ST_X(ST_StartPoint(track)),
+	ST_Y(ST_EndPoint(track)), ST_X(ST_EndPoint(track)),
+	ST_Length(track::geography)`
 
-// GetSegmentEndpointsBatch returns endpoints for multiple segment versions in a single query.
+// GetSegmentEndpointsBatch returns the ends and the length of segment versions.
 func (db *DB) GetSegmentEndpointsBatch(ctx context.Context, versionIDs []string) (map[string]*SegmentEndpoints, error) {
 	if len(versionIDs) == 0 {
 		return map[string]*SegmentEndpoints{}, nil
 	}
 
 	rows, err := db.Pool.Query(ctx, `
-		SELECT id,
-		       ST_Y(ST_StartPoint(track)), ST_X(ST_StartPoint(track)),
-		       ST_Y(ST_EndPoint(track)), ST_X(ST_EndPoint(track)),
-		       ST_Length(track::geography)
+		SELECT id, `+segmentEndpointColumns+`
 		FROM segment_versions
 		WHERE id = ANY($1) AND track IS NOT NULL`, versionIDs,
 	)

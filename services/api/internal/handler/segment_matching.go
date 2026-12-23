@@ -22,6 +22,7 @@ const (
 	endpointProximityM         = 40.0 // proximity to segment start/end
 	subTrackLengthTolerancePct = 0.40 // ±40% length tolerance
 	minSegmentEffortTimeS      = 5    // minimum effort duration
+	minSegmentMatchPoints      = 5    // minimum number of GPS points of an activity
 )
 
 // MatchActivitySegments matches an activity against all segments visible to the user.
@@ -101,15 +102,10 @@ func collectSegmentEfforts(ctx context.Context, db *database.DB, activityID, use
 	matchedSegmentIDs = make(map[string]struct{})
 	candidateSegmentIDs = make(map[string]struct{})
 
-	activityContext, err := db.GetSegmentMatchActivityContext(ctx, activityID)
+	activityContext, bucketKey, ok, err := segmentMatchBucket(ctx, db, activityID, sportType, subType)
 	if err != nil {
-		return nil, nil, nil, nil, 0, fmt.Errorf("get segment match activity context: %w", err)
+		return nil, nil, nil, nil, 0, err
 	}
-	bucketKey, ok := sport.ActivityTraitBucketKeyForActivityLegacyCandidate(sportType, subType, sport.ActivityModifierState{
-		IsIndoor:   activityContext.IsIndoor,
-		IsVirtual:  activityContext.IsVirtual,
-		IsElectric: activityContext.IsElectric,
-	})
 	if !ok {
 		slog.Debug("segment matching: no activity trait bucket", "activity_id", activityID, "sport_type", sportType, "sub_type", subType)
 		return nil, nil, matchedSegmentIDs, candidateSegmentIDs, 0, nil
@@ -176,39 +172,41 @@ func collectSegmentEfforts(ctx context.Context, db *database.DB, activityID, use
 		}
 	}
 
-	if len(gpsStream) < 5 || len(candidates) == 0 {
+	if len(gpsStream) < minSegmentMatchPoints || len(candidates) == 0 {
 		return allEfforts, checkpointMatches, matchedSegmentIDs, candidateSegmentIDs, matchCount, nil
 	}
 
-	// 3. Batch-load endpoints for all non-lap candidates
-	var nonLapVersionIDs []string
+	// 3. Batch-load the endpoints and lengths of all candidates
+	versionIDs := make([]string, 0, len(candidates))
 	for _, cand := range candidates {
-		if cand.SegmentType != "lap" {
-			nonLapVersionIDs = append(nonLapVersionIDs, cand.VersionID)
-		}
+		versionIDs = append(versionIDs, cand.VersionID)
 	}
-	endpointMap, err := db.GetSegmentEndpointsBatch(ctx, nonLapVersionIDs)
+	endpointMap, err := db.GetSegmentEndpointsBatch(ctx, versionIDs)
 	if err != nil {
 		return nil, nil, nil, nil, 0, fmt.Errorf("batch endpoint load: %w", err)
 	}
 
-	source := effortSource{activityID: activityID, userID: userID, sportType: sportType, subType: subType, gearID: gearID, stream: gpsStream}
+	source := effortSource{activityID: activityID, userID: userID, sportType: sportType, subType: subType, gearID: gearID}
 
 	for _, cand := range candidates {
-		// Lap segments: use crossing detection instead of sub-track matching
-		if cand.SegmentType == "lap" {
-			lapEfforts, count := matchLapSegment(source, cand)
-			allEfforts = append(allEfforts, lapEfforts...)
-			matchCount += count
-			if count > 0 {
-				matchedSegmentIDs[cand.SegmentID] = struct{}{}
-			}
-			continue
-		}
-
 		// Look up endpoints from batch result
 		endpoints := endpointMap[cand.VersionID]
 		if endpoints == nil {
+			continue
+		}
+
+		// Lap courses: passes of the finish instead of sub-track matching
+		if cand.SegmentType == database.SegmentTypeLap {
+			ride := newFinishRide(gpsStream, endpoints.StartLat, endpoints.StartLng)
+			laps := ride.laps(endpoints.LengthM)
+			for _, lap := range laps {
+				allEfforts = append(allEfforts, source.effort(cand, ride.points(lap), ride.elapsedSeconds(lap), false)) // laps have no direction
+			}
+			if len(laps) > 0 {
+				matchCount += len(laps)
+				matchedSegmentIDs[cand.SegmentID] = struct{}{}
+				slog.Info("lap segment matched", "activity_id", activityID, "segment_id", cand.SegmentID, "laps", len(laps))
+			}
 			continue
 		}
 
@@ -264,12 +262,13 @@ func collectSegmentEfforts(ctx context.Context, db *database.DB, activityID, use
 			}
 
 			// 7. Elapsed time
-			if elapsedSeconds(gpsStream, trav.startIdx, trav.endIdx) < minSegmentEffortTimeS {
+			elapsedS := elapsedSeconds(gpsStream, trav.startIdx, trav.endIdx)
+			if elapsedS < minSegmentEffortTimeS {
 				continue
 			}
 
 			// 8. In-memory metrics from GPS stream (no DB round-trip).
-			effort := source.effort(cand, trav.startIdx, trav.endIdx, trav.isReverse)
+			effort := source.effort(cand, gpsStream[trav.startIdx:trav.endIdx+1], elapsedS, trav.isReverse)
 			allEfforts = append(allEfforts, effort)
 			matchedSegmentIDs[cand.SegmentID] = struct{}{}
 			matchCount++
@@ -299,19 +298,33 @@ func collectSegmentEfforts(ctx context.Context, db *database.DB, activityID, use
 	return allEfforts, checkpointMatches, matchedSegmentIDs, candidateSegmentIDs, matchCount, nil
 }
 
+// segmentMatchBucket returns the trait bucket that decides which segments take
+// an activity. It is false for an activity that no segment takes.
+func segmentMatchBucket(ctx context.Context, db *database.DB, activityID, sportType, subType string) (database.SegmentMatchActivityContext, string, bool, error) {
+	activityContext, err := db.GetSegmentMatchActivityContext(ctx, activityID)
+	if err != nil {
+		return activityContext, "", false, fmt.Errorf("get segment match activity context: %w", err)
+	}
+	bucketKey, ok := sport.ActivityTraitBucketKeyForActivityLegacyCandidate(sportType, subType, sport.ActivityModifierState{
+		IsIndoor:   activityContext.IsIndoor,
+		IsVirtual:  activityContext.IsVirtual,
+		IsElectric: activityContext.IsElectric,
+	})
+	return activityContext, bucketKey, ok, nil
+}
+
 // effortSource is the activity that efforts are taken from.
 type effortSource struct {
 	activityID, userID string
 	sportType, subType string
 	gearID             *string
-	stream             []database.GPSStreamPoint
 }
 
-// effort is the ride over a segment between two points of the stream, both included.
-func (a effortSource) effort(cand database.CandidateSegment, startIdx, endIdx int, isReverse bool) *model.SegmentEffort {
-	avgSpeed, avgHR, avgPower, elevGain := computeEffortMetrics(a.stream, startIdx, endIdx)
+// effort is a ride over a segment, from the first to the last of its points.
+func (a effortSource) effort(cand database.CandidateSegment, ride []database.GPSStreamPoint, elapsedS int, isReverse bool) *model.SegmentEffort {
+	avgSpeed, avgHR, avgPower, elevGain := computeEffortMetrics(ride, 0, len(ride)-1)
 	var distance *float64
-	if distM := estimateSubTrackLength(a.stream[startIdx : endIdx+1]); distM > 0 {
+	if distM := estimateSubTrackLength(ride); distM > 0 {
 		distance = &distM
 	}
 	effort := &model.SegmentEffort{
@@ -319,8 +332,8 @@ func (a effortSource) effort(cand database.CandidateSegment, startIdx, endIdx in
 		SegmentVersionID: cand.VersionID,
 		ActivityID:       a.activityID,
 		UserID:           a.userID,
-		StartedAt:        a.stream[startIdx].Time,
-		ElapsedTimeS:     elapsedSeconds(a.stream, startIdx, endIdx),
+		StartedAt:        ride[0].Time,
+		ElapsedTimeS:     elapsedS,
 		IsReverse:        isReverse,
 		SportType:        a.sportType,
 		SubType:          a.subType,
@@ -461,10 +474,14 @@ func isReasonableLength(subTrack []database.GPSStreamPoint, segmentLengthM float
 		return true // unknown segment length, skip check
 	}
 
+	minLen, maxLen := reasonableLengths(segmentLengthM)
 	subTrackLength := estimateSubTrackLength(subTrack)
-	minLen := segmentLengthM * (1.0 - subTrackLengthTolerancePct)
-	maxLen := segmentLengthM * (1.0 + subTrackLengthTolerancePct)
 	return subTrackLength >= minLen && subTrackLength <= maxLen
+}
+
+// reasonableLengths returns the shortest and longest ride that counts for a segment of the length.
+func reasonableLengths(segmentLengthM float64) (minM, maxM float64) {
+	return segmentLengthM * (1 - subTrackLengthTolerancePct), segmentLengthM * (1 + subTrackLengthTolerancePct)
 }
 
 // estimateSubTrackLength computes the total haversine distance of a sub-track.
@@ -506,67 +523,6 @@ func checkpointSamplesFromGPSStream(stream []database.GPSStreamPoint) []database
 
 func databaseCheckpointDistanceM(lat1, lng1, lat2, lng2 float64) float64 {
 	return geo.DistanceHaversine(lat1, lng1, lat2, lng2)
-}
-
-const lapFinishProximityM = 30.0
-const lapMinGapM = 100.0 // minimum GPS distance between two crossings
-
-// matchLapSegment detects each individual lap traversal for a closed-loop segment.
-// It finds all GPS points within lapFinishProximityM of the finish_point stored in
-// segment_type_meta, groups them into crossing events separated by lapMinGapM,
-// and creates one segment_effort per crossing pair.
-func matchLapSegment(source effortSource, cand database.CandidateSegment) ([]*model.SegmentEffort, int) {
-	gpsStream := source.stream
-	// Extract finish_point from segment_type_meta
-	finishLat, finishLng, ok := extractFinishPoint(cand.TypeMeta)
-	if !ok {
-		slog.Warn("lap segment missing finish_point in type_meta", "segment_id", cand.SegmentID)
-		return nil, 0
-	}
-
-	// Find all indices near finish point
-	nearFinish := findProximityIndices(gpsStream, finishLat, finishLng, lapFinishProximityM)
-	if len(nearFinish) < 2 {
-		return nil, 0
-	}
-
-	// Group into crossing events (separated by at least lapMinGapM of GPS distance)
-	crossings := groupLapCrossings(gpsStream, nearFinish, lapMinGapM)
-	if len(crossings) < 2 {
-		return nil, 0
-	}
-
-	var efforts []*model.SegmentEffort
-	for i := 1; i < len(crossings); i++ {
-		startIdx := crossings[i-1]
-		endIdx := crossings[i]
-		if elapsedSeconds(gpsStream, startIdx, endIdx) < minSegmentEffortTimeS {
-			continue
-		}
-		efforts = append(efforts, source.effort(cand, startIdx, endIdx, false)) // laps have no direction concept
-	}
-
-	count := len(efforts)
-	if count > 0 {
-		slog.Info("lap segment matched", "activity_id", source.activityID,
-			"segment_id", cand.SegmentID, "laps", count)
-	}
-	return efforts, count
-}
-
-// extractFinishPoint reads finish_lat and finish_lng from segment_type_meta.
-func extractFinishPoint(meta map[string]any) (lat, lng float64, ok bool) {
-	if meta == nil {
-		return 0, 0, false
-	}
-	latV, hasLat := meta["finish_lat"]
-	lngV, hasLng := meta["finish_lng"]
-	if !hasLat || !hasLng {
-		return 0, 0, false
-	}
-	lat, ok1 := latV.(float64)
-	lng, ok2 := lngV.(float64)
-	return lat, lng, ok1 && ok2
 }
 
 func gpsPointPower(p *database.GPSStreamPoint) (time.Time, *int) { return p.Time, p.PowerW }
@@ -650,23 +606,4 @@ func computeAscentDescentFromStream(stream []database.GPSStreamPoint, startIdx, 
 		}
 	}
 	return
-}
-
-// groupLapCrossings takes all indices near the finish point and returns
-// one representative index per crossing event, separated by minGapM of travel.
-func groupLapCrossings(stream []database.GPSStreamPoint, indices []int, minGapM float64) []int {
-	if len(indices) == 0 {
-		return nil
-	}
-	var crossings []int
-	crossings = append(crossings, indices[0])
-
-	for _, idx := range indices[1:] {
-		last := crossings[len(crossings)-1]
-		dist := estimateSubTrackLength(stream[last : idx+1])
-		if dist >= minGapM {
-			crossings = append(crossings, idx)
-		}
-	}
-	return crossings
 }

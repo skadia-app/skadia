@@ -95,10 +95,10 @@ func (h *Handler) UpdateSegment(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid elevation_kind", r.URL.Path)
 		return
 	}
-	if update.ElevationKind != nil || update.ClimbType != nil || update.SegmentType != nil || effectiveSegType == "lap" {
+	if update.ElevationKind != nil || update.ClimbType != nil || update.SegmentType != nil || effectiveSegType == database.SegmentTypeLap {
 		update.ElevationKind = &elevationKind
 	}
-	if effectiveSegType == "lap" {
+	if effectiveSegType == database.SegmentTypeLap {
 		standardClimb := "standard"
 		update.ClimbType = &standardClimb
 	}
@@ -130,6 +130,9 @@ func (h *Handler) UpdateSegment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		if writeSegmentTypeChangeError(w, r, err) {
+			return
+		}
 		if errors.Is(err, database.ErrSegmentValidation) {
 			httputil.WriteError(w, http.StatusUnprocessableEntity, "Validation Error", err.Error(), r.URL.Path)
 			return
@@ -227,4 +230,14 @@ func (h *Handler) DeleteSegment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// writeSegmentTypeChangeError answers an attempt to turn a segment into a lap
+// course or back, and reports whether err is one.
+func writeSegmentTypeChangeError(w http.ResponseWriter, r *http.Request, err error) bool {
+	if !errors.Is(err, database.ErrSegmentTypeChangeUnsupported) {
+		return false
+	}
+	httputil.WriteProblem(w, http.StatusUnprocessableEntity, "Validation Error", database.ErrSegmentTypeChangeUnsupported.Error(), "segment_type_change_unsupported", r.URL.Path)
+	return true
 }

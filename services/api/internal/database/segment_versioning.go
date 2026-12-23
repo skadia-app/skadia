@@ -368,6 +368,10 @@ func (db *DB) UpdateSegmentVersionGeometry(ctx context.Context, segmentID, versi
 	if err := validateSegmentGeometryUpdateTx(ctx, tx, update); err != nil {
 		return nil, err
 	}
+	trackGeoJSON, err := normalizeSegmentTrackForType(ctx, tx, before.Segment.SegmentType, string(update.TrackGeoJSON))
+	if err != nil {
+		return nil, err
+	}
 
 	var newVersionID string
 	if err := tx.QueryRow(ctx, `
@@ -397,7 +401,7 @@ func (db *DB) UpdateSegmentVersionGeometry(ctx context.Context, segmentID, versi
 		       'course_gps_v1', 1, $4
 		FROM next_version, g, closed
 		RETURNING id
-	`, segmentID, versionID, string(update.TrackGeoJSON), boundary, actorUserID, affectedUntil).Scan(&newVersionID); err != nil {
+	`, segmentID, versionID, trackGeoJSON, boundary, actorUserID, affectedUntil).Scan(&newVersionID); err != nil {
 		return nil, segmentVersioningPgError("insert segment geometry version", err)
 	}
 	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, segmentID); err != nil {
@@ -479,6 +483,12 @@ func (db *DB) RollbackSegmentVersionRevision(ctx context.Context, segmentID, rev
 	var restore SegmentVersionSnapshot
 	if err := json.Unmarshal(beforeRaw, &restore); err != nil {
 		return nil, fmt.Errorf("decode rollback snapshot: %w", err)
+	}
+	if err := checkSegmentTypeChange(before.Segment.SegmentType, restore.Segment.SegmentType); err != nil {
+		return nil, err
+	}
+	if restore.Segment.SegmentType == SegmentTypeLap {
+		restore.fixLapFields()
 	}
 	if err := restoreSegmentSnapshotTx(ctx, tx, restore); err != nil {
 		return nil, err

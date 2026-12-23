@@ -1,6 +1,7 @@
 package database
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 
@@ -122,6 +123,18 @@ func segmentPredicatesForCreate(segmentType string, requested []sport.Predicate)
 		}
 	}
 	return normalized, nil
+}
+
+// segmentSportsForCreate returns the sports a new segment is stored with.
+func segmentSportsForCreate(segmentType, sportGroup string, requested []sport.Predicate) ([]sport.Predicate, string, error) {
+	predicates, err := segmentPredicatesForCreate(segmentType, requested)
+	if err != nil {
+		return nil, "", err
+	}
+	if predicates != nil {
+		return predicates, segmentSportGroupFromPredicates(predicates), nil
+	}
+	return nil, cmp.Or(sportGroup, "generic"), nil
 }
 
 func segmentPredicatesForUpdate(segmentType string, raw json.RawMessage) ([]sport.Predicate, bool, error) {
