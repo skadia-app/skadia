@@ -6561,6 +6561,33 @@
     }
   },
   "workshop": {
+    "apply": {
+      "current": "Bisheriger Wert an {{name}}",
+      "defaults": "Vorgaben für {{name}}",
+      "incompatible": "Behalte die bisherige Regel oder lass diese Änderung aus, um die Historie zu erhalten.",
+      "match": "Welche Aufgabe entspricht {{name}}?",
+      "measurements": "Messvorgaben übernehmen",
+      "newTask": "Als eigene Aufgabe anlegen",
+      "none": "Keine Übernahme",
+      "omitted": "Diese Felder passen nicht zum Ziel oder die Aufgaben haben keine gültige Wiederholung. {{names}}",
+      "prior": "Vorgänger · {{name}}",
+      "replace": "Regel für {{name}} ersetzen und den neu berechneten Stand prüfen.",
+      "resolve": "Wert auswählen…",
+      "since": "Weiterzählen ab {{time}}",
+      "start": "Beginn beim Einbau · {{time}}",
+      "takeField": "{{name}} vom Vorgänger übernehmen",
+      "templateFields": "Technische Eigenschaften der Vorlage übernehmen",
+      "templateTasks": "Wartungsregeln der Vorlage übernehmen",
+      "typeTasks": "Wartungsregeln des Teiletyps übernehmen",
+      "use": "„{{name}}“ übernehmen aus",
+      "errors": {
+        "defaults": "Klär die abweichenden Werte und bestätige das Ersetzen von Regeln."
+      },
+      "chooseSource": "Quelle auswählen…",
+      "lastDone": "„{{name}}“ zuletzt erledigt am (optional)",
+      "newPart": "Neues Teil",
+      "defaultsNew": "Vorgaben für das neue Teil"
+    },
     "shell": {
       "mounts": "Geänderte Montagezeiträume",
       "cancelLater": "Du kannst die Änderung später in der Historie stornieren."

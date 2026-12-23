@@ -6561,6 +6561,33 @@
     }
   },
   "workshop": {
+    "apply": {
+      "current": "Valor actual de {{name}}",
+      "defaults": "Valores predeterminados para {{name}}",
+      "incompatible": "Mantén la regla actual u omite este cambio para conservar el historial.",
+      "match": "¿Qué tarea corresponde a {{name}}?",
+      "measurements": "Usar definiciones de medición",
+      "newTask": "Crear una tarea aparte",
+      "none": "No copiar",
+      "omitted": "Estos campos no son compatibles o las tareas no tienen una repetición válida. {{names}}",
+      "prior": "Pieza anterior · {{name}}",
+      "replace": "Sustituir la regla de {{name}} y revisar el estado recalculado.",
+      "resolve": "Elegir un valor…",
+      "since": "Continuar contando desde {{time}}",
+      "start": "Inicio en el montaje · {{time}}",
+      "takeField": "Copiar {{name}} de la pieza anterior",
+      "templateFields": "Usar los datos técnicos de la plantilla",
+      "templateTasks": "Usar las reglas de mantenimiento de la plantilla",
+      "typeTasks": "Usar las reglas de mantenimiento del tipo de pieza",
+      "use": "Tomar «{{name}}» de",
+      "errors": {
+        "defaults": "Resuelve los valores en conflicto y confirma los cambios de reglas."
+      },
+      "chooseSource": "Elegir un origen…",
+      "lastDone": "«{{name}}» realizado por última vez el (opcional)",
+      "newPart": "Pieza nueva",
+      "defaultsNew": "Valores predeterminados para la pieza nueva"
+    },
     "shell": {
       "mounts": "Periodos de montaje modificados",
       "cancelLater": "Puedes anular el cambio más tarde en el historial."

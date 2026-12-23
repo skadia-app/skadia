@@ -6561,6 +6561,33 @@
     }
   },
   "workshop": {
+    "apply": {
+      "current": "Valore attuale di {{name}}",
+      "defaults": "Valori predefiniti per {{name}}",
+      "incompatible": "Mantieni la regola attuale o ignora questa modifica per conservare la cronologia.",
+      "match": "Quale attività corrisponde a {{name}}?",
+      "measurements": "Usa le definizioni delle misure",
+      "newTask": "Crea attività separata",
+      "none": "Non copiare",
+      "omitted": "Questi campi non sono compatibili o le attività non hanno una ricorrenza valida. {{names}}",
+      "prior": "Componente precedente · {{name}}",
+      "replace": "Sostituisci la regola per {{name}} e verifica lo stato ricalcolato.",
+      "resolve": "Scegli un valore…",
+      "since": "Continua il conteggio da {{time}}",
+      "start": "Inizio al montaggio · {{time}}",
+      "takeField": "Copia {{name}} dal componente precedente",
+      "templateFields": "Usa i dati tecnici del modello",
+      "templateTasks": "Usa le regole di manutenzione del modello",
+      "typeTasks": "Usa le regole di manutenzione del tipo di componente",
+      "use": "Riprendi «{{name}}» da",
+      "errors": {
+        "defaults": "Risolvi i conflitti di valori e conferma le sostituzioni di regole."
+      },
+      "chooseSource": "Scegli una fonte…",
+      "lastDone": "«{{name}}» eseguito l’ultima volta il (facoltativo)",
+      "newPart": "Nuovo componente",
+      "defaultsNew": "Valori predefiniti per il nuovo componente"
+    },
     "shell": {
       "mounts": "Periodi di montaggio modificati",
       "cancelLater": "Puoi annullare la modifica più tardi nella cronologia."

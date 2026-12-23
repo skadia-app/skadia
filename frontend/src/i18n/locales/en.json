@@ -6561,6 +6561,33 @@
     }
   },
   "workshop": {
+    "apply": {
+      "current": "Current value on {{name}}",
+      "defaults": "Defaults for {{name}}",
+      "incompatible": "Keep the existing rule or skip this change to preserve the recorded history.",
+      "match": "Which task corresponds to {{name}}?",
+      "measurements": "Use measurement definitions",
+      "newTask": "Create a separate task",
+      "none": "Do not copy",
+      "omitted": "Skipped because these fields are incompatible or the tasks do not recur under a valid rule. {{names}}",
+      "prior": "Previous part · {{name}}",
+      "replace": "Replace the rule for {{name}} and review the recalculated status.",
+      "resolve": "Choose a value…",
+      "since": "Continue counting from {{time}}",
+      "start": "Start at installation · {{time}}",
+      "takeField": "Copy {{name}} from the previous part",
+      "templateFields": "Use technical details from the template",
+      "templateTasks": "Use maintenance rules from the template",
+      "typeTasks": "Use maintenance rules from the part type",
+      "use": "Take “{{name}}” from",
+      "errors": {
+        "defaults": "Resolve the conflicting values and confirm any rule replacements."
+      },
+      "chooseSource": "Choose a source…",
+      "lastDone": "“{{name}}” last done on (optional)",
+      "newPart": "New part",
+      "defaultsNew": "Defaults for the new part"
+    },
     "shell": {
       "mounts": "Changed installation periods",
       "cancelLater": "You can cancel the change later in the history."

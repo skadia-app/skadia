@@ -6561,6 +6561,33 @@
     }
   },
   "workshop": {
+    "apply": {
+      "current": "Valeur actuelle de {{name}}",
+      "defaults": "Valeurs par défaut pour {{name}}",
+      "incompatible": "Garde la règle actuelle ou ignore cette modification pour préserver l’historique.",
+      "match": "Quelle tâche correspond à {{name}} ?",
+      "measurements": "Utiliser les définitions de mesure",
+      "newTask": "Créer une tâche distincte",
+      "none": "Ne pas copier",
+      "omitted": "Ces champs sont incompatibles ou ces tâches n’ont pas de récurrence valide. {{names}}",
+      "prior": "Pièce précédente · {{name}}",
+      "replace": "Remplacer la règle de {{name}} et vérifier le nouvel état.",
+      "resolve": "Choisir une valeur…",
+      "since": "Poursuivre le suivi depuis le {{time}}",
+      "start": "Début au montage · {{time}}",
+      "takeField": "Copier {{name}} depuis la pièce précédente",
+      "templateFields": "Utiliser les données techniques du modèle",
+      "templateTasks": "Utiliser les règles d’entretien du modèle",
+      "typeTasks": "Utiliser les règles d’entretien du type de pièce",
+      "use": "Reprendre « {{name}} » depuis",
+      "errors": {
+        "defaults": "Résous les conflits de valeurs et confirme les remplacements de règles."
+      },
+      "chooseSource": "Choisir une source…",
+      "lastDone": "« {{name}} » effectué la dernière fois le (facultatif)",
+      "newPart": "Nouvelle pièce",
+      "defaultsNew": "Valeurs par défaut pour la nouvelle pièce"
+    },
     "shell": {
       "mounts": "Périodes de montage modifiées",
       "cancelLater": "Tu pourras annuler la modification plus tard dans l’historique."
