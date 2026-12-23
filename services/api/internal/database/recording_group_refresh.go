@@ -99,10 +99,8 @@ func loadRecordingGroupRefreshTargets(ctx context.Context, q Querier, userID str
 // that changed is_group_secondary so the totals commit atomically with the
 // flag change.
 func (db *DB) refreshRecordingGroupGearOn(ctx context.Context, q Querier, targets recordingGroupRefreshTargets) error {
-	for _, gearID := range targets.gearIDs {
-		if err := db.refreshGearAndDependentUsageStatsOwnerVerifiedOn(ctx, q, gearID); err != nil {
-			return fmt.Errorf("refresh recording group gear usage: %w", err)
-		}
+	if err := db.refreshGearAndDependentUsageStatsOwnerVerifiedOn(ctx, q, targets.gearIDs...); err != nil {
+		return fmt.Errorf("refresh recording group gear usage: %w", err)
 	}
 	return nil
 }

@@ -1,6 +1,7 @@
 package database
 
 import (
+	"math"
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
@@ -34,4 +35,34 @@ func metricObjectSQL(columns map[workshop.Metric]string, alias string, zero bool
 		b.WriteString("'" + string(metric) + "'," + column)
 	}
 	return "jsonb_build_object(" + b.String() + ")"
+}
+
+// storedTotals are the values of those columns. They hold only the supported
+// sum of each metric; the workshop keeps missing and conflicting readings.
+type storedTotals struct {
+	Distance float64 `json:"distance"`
+	Gain     float64 `json:"gain"`
+	Loss     float64 `json:"loss"`
+	Moving   int64   `json:"moving"`
+	Elapsed  int64   `json:"elapsed"`
+	Uses     int64   `json:"uses"`
+}
+
+func projectTotals(value func(workshop.Metric) float64) storedTotals {
+	return storedTotals{
+		Distance: value(workshop.DistanceM), Gain: value(workshop.ElevationGainM), Loss: value(workshop.ElevationLossM),
+		Moving: wholeTotal(value(workshop.MovingTimeS)), Elapsed: wholeTotal(value(workshop.ElapsedTimeS)), Uses: wholeTotal(value(workshop.Uses)),
+	}
+}
+
+func counterTotals(counters map[workshop.Metric]workshop.Counter) storedTotals {
+	return projectTotals(func(m workshop.Metric) float64 { return counters[m].Value })
+}
+
+// wholeTotal bounds a total instead of overflowing the integer column.
+func wholeTotal(value float64) int64 {
+	if value >= math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return int64(value)
 }
