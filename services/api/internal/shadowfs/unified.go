@@ -575,7 +575,8 @@ func insertFile(ctx context.Context, q database.Querier, entry FileEntry, file F
 		onConflict = `
 			 ON CONFLICT (user_id, file_type, parent_id) WHERE file_type = 'edit' AND parent_id IS NOT NULL DO UPDATE SET
 			    size_bytes = EXCLUDED.size_bytes, file_hash = EXCLUDED.file_hash,
-			    content_type = EXCLUDED.content_type, storage_path = EXCLUDED.storage_path,
+			    content_type = EXCLUDED.content_type, storage_backend = EXCLUDED.storage_backend,
+			    storage_path = EXCLUDED.storage_path,
 			    updated_at = NOW()`
 	} else if file.StorageBackend == "s3" {
 		// S3: content-addressed — upsert by (storage_backend, storage_path).
