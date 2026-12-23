@@ -6914,13 +6914,30 @@
         "dismissFailed": "Der Hinweis ließ sich nicht schließen. Versuche es noch einmal."
       },
       "unproven": {
-        "place": "Einbau unklar"
+        "place": "Einbau unklar",
+        "original": "Text aus dem Import: „{{text}}“"
       },
       "holder": "Ausrüstung oder Baugruppe",
       "assemblies": "Baugruppen",
       "mounting": {
         "add": "Montage nachtragen",
-        "reversed": "Das Ende muss nach dem Beginn liegen."
+        "addTitle": "Montage nachtragen: {{name}}",
+        "correctTitle": "Montage korrigieren: {{name}}",
+        "explain": "Gib an, wo das Teil war und ab wann.",
+        "presumed": "Vermutlich an {{gear}}: So steht es in den bisherigen Daten. Der Zeitraum ist nicht belegt.",
+        "recorded": "Eingetragen: {{place}}, {{period}}",
+        "type": "Teileart",
+        "typeSince": "Teileart gilt ab",
+        "sinceMounting": "Beginn dieser Montage",
+        "sinceDate": "Früheres Datum",
+        "typeLate": "Die Teileart muss spätestens ab dem Beginn der Montage gelten.",
+        "reversed": "Das Ende muss nach dem Beginn liegen.",
+        "neighbours": "Teile direkt davor und danach",
+        "together": "Wechsel gemeinsam verschieben",
+        "gap": "Nur dieses Teil ändern; dazwischen kann eine Lücke bleiben",
+        "preview": "Zeiten gelten in {{zone}}. Die Vorschau zeigt die Folgen und die Nutzung je Montage.",
+        "previewOpen": "Ohne Ende gilt die Montage bis zum nächsten eingetragenen Wechsel. Zeiten gelten in {{zone}}. Die Vorschau zeigt die Folgen und die Nutzung je Montage.",
+        "changeType": "Teileart ändern"
       },
       "rotation": {
         "dismissed": "Prüffall verwerfen: {{point}}",
@@ -6929,6 +6946,7 @@
       "problems": {
         "start": "Gib einen Beginn in der Vergangenheit an.",
         "end": "Gib ein Ende in der Vergangenheit an.",
+        "typeSince": "Gib an, ab wann die Teileart gilt.",
         "value": "Gib den Wert als Zahl ab null an.",
         "mounts": "Gib zu jeder Montage Ort, Position und Zeitraum an.",
         "readings": "Wähle für jede Kennzahl einen Stand."

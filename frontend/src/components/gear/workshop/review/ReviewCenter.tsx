@@ -16,6 +16,7 @@ import { linkClass, secondaryClass } from '../controls'
 import { partDate } from '../dates'
 import { usageMetricLabels } from '@/lib/gearUsageMetrics'
 import { ActivityName } from './ActivityName'
+import { MountingEditor } from './MountingEditor'
 import { ReviewFactEditor, type ReviewFact } from './ReviewFactEditor'
 import { legacyActionLabel, legacyGroups, legacyPointLink } from './legacyPoints'
 import { RestoreNotices } from './RestoreNotices'
@@ -32,9 +33,10 @@ export function ReviewCenter({ view, inventory, onReview, moreCases, onChangeZon
   // A page that already loads the complete inventory passes it in; the center
   // then reads only the head of the view for its counts and does not page again.
   const paging = inventory === undefined
+  // Its editors offer the positions of the recorded layouts, which only the detailed rows carry.
   const items = useWorkshopPages(
     paging
-      ? { view: 'inventory', section: 'items', limit: WORKSHOP_PAGE_LIMIT }
+      ? { view: 'inventory', section: 'items', detail: true, limit: WORKSHOP_PAGE_LIMIT }
       : { view: 'inventory', section: 'items', limit: 1 },
   )
   const live = items.data?.pages[0] ?? view
@@ -43,6 +45,7 @@ export function ReviewCenter({ view, inventory, onReview, moreCases, onChangeZon
   const conflicts = useWorkshopPages({ view: 'inventory', section: 'conflicts' }, hasConflicts)
   const legacy = useWorkshopPages({ view: 'inventory', section: 'legacyConflicts' }, hasLegacy)
   const [fact, setFact] = useState<ReviewFact>()
+  const [mounting, setMounting] = useState<WorkshopRow>()
   const workshopZone = live?.zone ?? 'UTC'
   const active = live?.activated === true
   const rows = new Map(
@@ -82,6 +85,10 @@ export function ReviewCenter({ view, inventory, onReview, moreCases, onChangeZon
     const { target, metric, action } = issue
     if (action === 'status' || action === 'opening')
       return () => setFact({ target, mode: action as ReviewFact['mode'], metric })
+    if (action === 'mount') {
+      const row = target.kind === 'part' ? rows.get(target.id) : undefined
+      return row ? () => setMounting(row) : undefined
+    }
     const open = legacyPointLink(issue, gearOf(target), links)
     return open ?? (action === 'positions' ? () => openTarget(target, links) : undefined)
   }
@@ -210,6 +217,19 @@ export function ReviewCenter({ view, inventory, onReview, moreCases, onChangeZon
             row={rows.get(fact.target.id)}
             zone={workshopZone}
             onClose={() => setFact(undefined)}
+            onReview={onReview}
+          />,
+          document.body,
+        )}
+      {mounting &&
+        !guarded &&
+        createPortal(
+          <MountingEditor
+            row={mounting}
+            gearId={gearOf(mounting.target)}
+            zone={workshopZone}
+            inventory={[...rows.values()]}
+            onClose={() => setMounting(undefined)}
             onReview={onReview}
           />,
           document.body,

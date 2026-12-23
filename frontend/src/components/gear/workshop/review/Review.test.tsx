@@ -689,7 +689,7 @@ it('reads only the head of the inventory when the page passes the complete inven
   unmount()
   // Without it, the center pages through the inventory itself.
   render(<ReviewCenter onReview={vi.fn()} />)
-  expect(hooks.pages).toHaveBeenCalledWith({ view: 'inventory', section: 'items', limit: 200 })
+  expect(hooks.pages).toHaveBeenCalledWith({ view: 'inventory', section: 'items', detail: true, limit: 200 })
   expect(fetchNextPage).toHaveBeenCalled()
 })
 
@@ -697,6 +697,52 @@ it('says that nothing is open when the page passes the inventory and more pages 
   hooks.pages.mockReturnValue({ ...success(view()), hasNextPage: true, fetchNextPage: vi.fn() })
   render(<ReviewCenter onReview={vi.fn()} inventory={[existing]} />)
   expect(screen.getByText('Keine offenen Prüffälle.')).toBeInTheDocument()
+})
+
+it('offers to add the missing mounting of a review point under one name', () => {
+  const unclear = { state: 'unknown', active: false, free: false, reminders: true, presumedGearId: 'trail' } as const
+  const bike = { ...fixture, target: { kind: 'gear', id: 'trail' }, name: 'Trail bike', typeKey: 'bike' }
+  hooks.pages.mockReturnValue(
+    success(
+      view({
+        legacyConflicts: [
+          {
+            target: part,
+            record: { kind: 'gear_components', id: 'x' },
+            code: 'unconfirmed_mount',
+            source: 'x',
+            subject: 'mount',
+            action: 'mount',
+          },
+        ],
+        counts: { ...view().counts, legacyConflicts: 1 },
+      }),
+    ),
+  )
+  const openPart = vi.fn()
+  // The page's rows carry the recorded layout; the head the center reads itself does not.
+  const recorded = {
+    ...bike,
+    identity: {
+      typeKey: 'bike',
+      name: bike.name,
+      definition: { template: { key: 'own', slots: [{ key: 'left-drive', componentType: 'bike.chain' }] } },
+    },
+  } as unknown as WorkshopRow
+  render(
+    <ReviewCenter
+      view={view({ items: [bike] })}
+      inventory={[recorded, { ...existing, today: unclear, at: unclear }]}
+      onReview={vi.fn()}
+      onPart={openPart}
+    />,
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Details öffnen' }))
+  expect(openPart).toHaveBeenCalledWith(part.id)
+  fireEvent.click(screen.getByRole('button', { name: 'Montage nachtragen' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'Montage nachtragen: Test chain #42' }))
+  expect(dialog.getByText(/^Vermutlich an Trail bike/)).toBeInTheDocument()
+  expect(dialog.getByLabelText('Position')).toHaveValue('left-drive')
 })
 
 it('does not say that nothing is open while the page lists further cases', () => {

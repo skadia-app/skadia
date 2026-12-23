@@ -6914,13 +6914,30 @@
         "dismissFailed": "The notice could not be closed. Try again."
       },
       "unproven": {
-        "place": "Mounting unclear"
+        "place": "Mounting unclear",
+        "original": "Text from the import: “{{text}}”"
       },
       "holder": "Equipment or assembly",
       "assemblies": "Assemblies",
       "mounting": {
         "add": "Add past mounting",
-        "reversed": "The end must be after the start."
+        "addTitle": "Add past mounting: {{name}}",
+        "correctTitle": "Correct mounting: {{name}}",
+        "explain": "Enter where the part was and from when.",
+        "presumed": "Presumably on {{gear}}: that is what the earlier records say. The period is not documented.",
+        "recorded": "Recorded: {{place}}, {{period}}",
+        "type": "Part type",
+        "typeSince": "Part type applies from",
+        "sinceMounting": "Start of this mounting",
+        "sinceDate": "Earlier date",
+        "typeLate": "The part type must apply from the start of the mounting at the latest.",
+        "reversed": "The end must be after the start.",
+        "neighbours": "Parts directly before and after",
+        "together": "Move the swap for both parts",
+        "gap": "Change only this part; a gap may remain in between",
+        "preview": "Times are in {{zone}}. The preview shows the effects and the usage of each mounting.",
+        "previewOpen": "Without an end, the mounting lasts until the next recorded change. Times are in {{zone}}. The preview shows the effects and the usage of each mounting.",
+        "changeType": "Change part type"
       },
       "rotation": {
         "dismissed": "Dismiss case: {{point}}",
@@ -6929,6 +6946,7 @@
       "problems": {
         "start": "Enter a start in the past.",
         "end": "Enter an end in the past.",
+        "typeSince": "Enter when the part type applies from.",
         "value": "Enter the value as a number of zero or more.",
         "mounts": "Enter the place, position and period of every mounting.",
         "readings": "Choose a reading for every metric."

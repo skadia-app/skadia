@@ -6914,13 +6914,30 @@
         "dismissFailed": "No se pudo cerrar el aviso. Inténtalo de nuevo."
       },
       "unproven": {
-        "place": "Montaje por aclarar"
+        "place": "Montaje por aclarar",
+        "original": "Texto de la importación: «{{text}}»"
       },
       "holder": "Equipamiento o conjunto",
       "assemblies": "Conjuntos",
       "mounting": {
         "add": "Añadir montaje pasado",
-        "reversed": "El final debe ser posterior al inicio."
+        "addTitle": "Añadir montaje pasado: {{name}}",
+        "correctTitle": "Corregir montaje: {{name}}",
+        "explain": "Indica dónde estaba la pieza y desde cuándo.",
+        "presumed": "Probablemente en {{gear}}: así consta en los datos anteriores. El período no está documentado.",
+        "recorded": "Registrado: {{place}}, {{period}}",
+        "type": "Tipo de pieza",
+        "typeSince": "Tipo válido desde",
+        "sinceMounting": "Inicio de este montaje",
+        "sinceDate": "Fecha anterior",
+        "typeLate": "El tipo de pieza debe ser válido como muy tarde desde el inicio del montaje.",
+        "reversed": "El final debe ser posterior al inicio.",
+        "neighbours": "Piezas justo antes y después",
+        "together": "Mover el cambio para ambas piezas",
+        "gap": "Cambiar solo esta pieza; puede quedar un hueco",
+        "preview": "Las horas son en {{zone}}. La vista previa muestra los efectos y el uso de cada montaje.",
+        "previewOpen": "Sin final, el montaje dura hasta el siguiente cambio registrado. Las horas son en {{zone}}. La vista previa muestra los efectos y el uso de cada montaje.",
+        "changeType": "Cambiar tipo de pieza"
       },
       "rotation": {
         "dismissed": "Descartar el caso: {{point}}",
@@ -6929,6 +6946,7 @@
       "problems": {
         "start": "Indica un inicio en el pasado.",
         "end": "Indica un final en el pasado.",
+        "typeSince": "Indica desde cuándo se aplica el tipo de pieza.",
         "value": "Indica el valor como número a partir de cero.",
         "mounts": "Indica lugar, posición y periodo de cada montaje.",
         "readings": "Elige un valor para cada indicador."

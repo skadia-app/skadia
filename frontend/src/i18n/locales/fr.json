@@ -6914,13 +6914,30 @@
         "dismissFailed": "Impossible de fermer l’avis. Réessaie."
       },
       "unproven": {
-        "place": "Montage à clarifier"
+        "place": "Montage à clarifier",
+        "original": "Texte de l’import : « {{text}} »"
       },
       "holder": "Équipement ou ensemble",
       "assemblies": "Ensembles",
       "mounting": {
         "add": "Ajouter un montage passé",
-        "reversed": "La fin doit être postérieure au début."
+        "addTitle": "Ajouter un montage passé : {{name}}",
+        "correctTitle": "Corriger le montage : {{name}}",
+        "explain": "Indique où se trouvait la pièce et à partir de quand.",
+        "presumed": "Probablement sur {{gear}} : c’est ce qu’indiquent les données existantes. La période n’est pas attestée.",
+        "recorded": "Enregistré : {{place}}, {{period}}",
+        "type": "Type de pièce",
+        "typeSince": "Type valable à partir de",
+        "sinceMounting": "Début de ce montage",
+        "sinceDate": "Date antérieure",
+        "typeLate": "Le type de pièce doit s’appliquer au plus tard dès le début du montage.",
+        "reversed": "La fin doit être postérieure au début.",
+        "neighbours": "Pièces juste avant et après",
+        "together": "Déplacer le changement pour les deux pièces",
+        "gap": "Modifier seulement cette pièce ; un intervalle vide peut subsister",
+        "preview": "Les heures sont en {{zone}}. L’aperçu montre les effets et l’utilisation par montage.",
+        "previewOpen": "Sans fin, le montage dure jusqu’au prochain changement enregistré. Les heures sont en {{zone}}. L’aperçu montre les effets et l’utilisation par montage.",
+        "changeType": "Changer le type de pièce"
       },
       "rotation": {
         "dismissed": "Ignorer ce cas : {{point}}",
@@ -6929,6 +6946,7 @@
       "problems": {
         "start": "Indique un début dans le passé.",
         "end": "Indique une fin dans le passé.",
+        "typeSince": "Indique à partir de quand ce type de pièce s’applique.",
         "value": "Indique la valeur sous forme de nombre à partir de zéro.",
         "mounts": "Indique le lieu, l’emplacement et la période de chaque montage.",
         "readings": "Choisis un relevé pour chaque indicateur."

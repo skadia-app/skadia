@@ -6914,13 +6914,30 @@
         "dismissFailed": "Impossibile chiudere l’avviso. Riprova."
       },
       "unproven": {
-        "place": "Montaggio da chiarire"
+        "place": "Montaggio da chiarire",
+        "original": "Testo dall’importazione: “{{text}}”"
       },
       "holder": "Attrezzatura o gruppo",
       "assemblies": "Gruppi",
       "mounting": {
         "add": "Aggiungi montaggio passato",
-        "reversed": "La fine deve essere successiva all’inizio."
+        "addTitle": "Aggiungi montaggio passato: {{name}}",
+        "correctTitle": "Correggi montaggio: {{name}}",
+        "explain": "Indica dove si trovava il componente e da quando.",
+        "presumed": "Probabilmente su {{gear}}: così risulta dai dati esistenti. Il periodo non è documentato.",
+        "recorded": "Registrato: {{place}}, {{period}}",
+        "type": "Tipo di componente",
+        "typeSince": "Tipo valido da",
+        "sinceMounting": "Inizio di questo montaggio",
+        "sinceDate": "Data precedente",
+        "typeLate": "Il tipo di componente deve valere al più tardi dall’inizio del montaggio.",
+        "reversed": "La fine deve essere successiva all’inizio.",
+        "neighbours": "Componenti subito prima e dopo",
+        "together": "Sposta il cambio per entrambi i componenti",
+        "gap": "Modifica solo questo componente; può restare un intervallo vuoto",
+        "preview": "Gli orari sono in {{zone}}. L’anteprima mostra gli effetti e l’utilizzo per montaggio.",
+        "previewOpen": "Senza una fine, il montaggio vale fino al prossimo cambio registrato. Gli orari sono in {{zone}}. L’anteprima mostra gli effetti e l’utilizzo per montaggio.",
+        "changeType": "Cambia tipo di componente"
       },
       "rotation": {
         "dismissed": "Ignora il caso: {{point}}",
@@ -6929,6 +6946,7 @@
       "problems": {
         "start": "Indica un inizio nel passato.",
         "end": "Indica una fine nel passato.",
+        "typeSince": "Indica da quando vale il tipo di componente.",
         "value": "Indica il valore come numero a partire da zero.",
         "mounts": "Indica luogo, posizione e periodo di ogni montaggio.",
         "readings": "Scegli un valore per ogni indicatore."
