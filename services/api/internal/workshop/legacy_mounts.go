@@ -38,6 +38,7 @@ func (r *LegacyReport) project(items map[Target]LegacyItem) error {
 		}
 	}
 	r.addSwaps(histories)
+	r.rotationParts = r.rotationWindows(items, histories)
 	var mounts []*legacyMount
 	for _, item := range r.Evidence.Items {
 		if !item.confirmed() {
@@ -46,6 +47,7 @@ func (r *LegacyReport) project(items map[Target]LegacyItem) error {
 		}
 		consistent := item.Retired == nil || *item.Retired == (item.State == "retired")
 		when, source := r.At, legacyUndated
+		var rotation *legacyRotationWindow
 		if !item.RetiredAt.IsZero() {
 			consistent = consistent && item.State == "retired" && !item.RetiredAt.After(r.At)
 			when, source = item.RetiredAt, "retired_at"
@@ -56,7 +58,8 @@ func (r *LegacyReport) project(items map[Target]LegacyItem) error {
 		if item.Target.Kind == PartTarget {
 			h := histories[item.Target.ID]
 			fill := slices.Contains(r.Evidence.Fills, item.Target.ID)
-			mounts = append(mounts, r.partMounts(items, item, h, consistent, fill)...)
+			rotation = r.rotationParts[item.Target.ID]
+			mounts = append(mounts, r.partMounts(items, item, h, consistent, fill, rotation)...)
 			if item.State == "retired" {
 				for _, s := range h.swaps {
 					if s.OldPartID == item.Target.ID && (item.RemovedAt.IsZero() || item.RemovedAt.Equal(s.At)) {
@@ -66,7 +69,8 @@ func (r *LegacyReport) project(items map[Target]LegacyItem) error {
 			}
 		}
 		if consistent {
-			r.Statuses = append(r.Statuses, LegacyStatus{Target: item.Target, At: when.UTC(), Source: source, State: item.State})
+			r.Statuses = append(r.Statuses, LegacyStatus{Target: item.Target, At: when.UTC(), Source: source, State: item.State,
+				Reserve: item.Target.Kind == PartTarget && rotation != nil && rotation.reserve})
 		} else {
 			r.statusConflict(item.Target)
 		}
@@ -134,7 +138,7 @@ func (i LegacyItem) retired() bool {
 	return i.State == StatusRetired || i.Retired != nil && *i.Retired
 }
 
-func (r *LegacyReport) partMounts(items map[Target]LegacyItem, item LegacyItem, h *legacyHistory, consistent, fill bool) []*legacyMount {
+func (r *LegacyReport) partMounts(items map[Target]LegacyItem, item LegacyItem, h *legacyHistory, consistent, fill bool, rotation *legacyRotationWindow) []*legacyMount {
 	id := item.Target.ID
 	consistent = consistent && !h.ambiguousSwap
 	active := consistent && item.State == "active"
@@ -211,7 +215,14 @@ func (r *LegacyReport) partMounts(items map[Target]LegacyItem, item LegacyItem, 
 			}
 		}
 	}
+	if rotation != nil {
+		rotation.clip(spans, r.At)
+	}
 	r.rejectOverlaps(spans, "overlap")
+	if rotation != nil && rotation.reserve {
+		// A rotation member in reserve stays mounted only in its windows.
+		return spans
+	}
 	currentRoot := len(h.locations) == 0 && len(h.swaps) == 0 && item.InstalledAt.IsZero()
 	var open *legacyMount
 	for _, m := range spans {

@@ -13,6 +13,11 @@ import (
 // rows that cannot safely become mounts, statuses or balances.
 type LegacyReport struct {
 	Takeover
+	// rotationParts holds the proven windows of legacy rotation members and
+	// rotated the members per reconstructed group; they serve the takeover
+	// that builds the report and are not stored.
+	rotationParts map[string]*legacyRotationWindow
+	rotated       map[string][]string
 }
 
 type LegacyEvidence struct {
@@ -311,6 +316,7 @@ func ReconcileLegacy(at time.Time, e LegacyEvidence, rows []Assignment) (LegacyR
 	if _, err = BuildLifecycle(timeline, r.statusChanges()); err != nil {
 		return LegacyReport{}, err
 	}
+	r.checkRotations(timeline)
 	return r, nil
 }
 
@@ -319,4 +325,30 @@ func ReconcileLegacy(at time.Time, e LegacyEvidence, rows []Assignment) (LegacyR
 // orders, so they may differ in the last bits without any missing ride.
 func sameLegacyTotal(stored, recomputed float64) bool {
 	return math.Abs(stored-recomputed) <= 1e-6*max(1, math.Abs(stored))
+}
+
+func (r *LegacyReport) checkRotations(t Timeline) {
+	mounted := map[string]string{}
+	for _, span := range t.Effective {
+		if span.End.IsZero() {
+			mounted[span.PartID] = span.GearID
+		}
+	}
+	groups := r.Evidence.rotationGroups()
+	active := map[string]int{}
+	for _, g := range groups {
+		for _, m := range g.members {
+			if m.Active != nil && *m.Active {
+				active[g.ID]++
+			}
+			if m.PartID == "" || g.GearID == "" || m.Active == nil || *m.Active != (mounted[m.PartID] == g.GearID) || m.misplaced || m.LastSwappedAt.After(r.At) {
+				r.conflict(Target{GearTarget, g.GearID}, LegacyReference{legacyRotationMember, m.ID}, "rotation_conflict")
+			}
+		}
+	}
+	for _, g := range groups {
+		if active[g.ID] != 1 {
+			r.conflict(Target{GearTarget, g.GearID}, LegacyReference{legacyRotationGroup, g.ID}, "rotation_conflict")
+		}
+	}
 }

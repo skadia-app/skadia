@@ -127,3 +127,59 @@ func TestLegacyFillFollowsItsAssembly(t *testing.T) {
 		t.Fatalf("unclassified fill %+v", tl.Direct)
 	}
 }
+
+// The legacy swap order dates the rotation windows. A rotation that went
+// round more than once hides the earlier windows and stays a review case;
+// two active members are no rotation the swaps can date.
+func TestLegacyRotationWindows(t *testing.T) {
+	chain := func(id string) LegacyItem {
+		c := legacyItem(id, "bike", "")
+		c.InstalledAt = legacyAt(1)
+		return c
+	}
+	member := func(id string, position int, active bool, swapped time.Time) LegacyMember {
+		return LegacyMember{ID: "m" + id, GroupID: "g", PartID: id, Position: position, Active: new(active), LastSwappedAt: swapped}
+	}
+	evidence := func(members ...LegacyMember) LegacyEvidence {
+		return LegacyEvidence{Items: []LegacyItem{legacyItem("bike", "", ""), chain("a"), chain("b"), chain("c")},
+			Rotations: []LegacyRotation{{ID: "g", GearID: "bike"}}, Members: members}
+	}
+	spans := func(tl Timeline, id string) []Span {
+		var out []Span
+		for _, s := range tl.Effective {
+			if s.PartID == id {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	// a → b at day 4, b → c at day 6.
+	r, tl := legacyReport(t, evidence(member("a", 1, false, legacyAt(4)), member("b", 2, false, legacyAt(6)), member("c", 3, true, time.Time{})))
+	a, b, c := spans(tl, "a"), spans(tl, "b"), spans(tl, "c")
+	if len(a) != 1 || !a[0].Start.Equal(legacyAt(1)) || !a[0].End.Equal(legacyAt(4)) ||
+		len(b) != 1 || !b[0].Start.Equal(legacyAt(4)) || !b[0].End.Equal(legacyAt(6)) ||
+		len(c) != 1 || !c[0].Start.Equal(legacyAt(6)) || !c[0].End.IsZero() || hasLegacyConflict(r, "rotation_history_incomplete") || hasLegacyConflict(r, "rotation_conflict") {
+		t.Fatalf("complete rotation a %+v b %+v c %+v conflicts %+v", a, b, c, r.Conflicts)
+	}
+	// a → b at day 3, b → a at day 5, a → b at day 7: only the last windows are known.
+	r, tl = legacyReport(t, evidence(member("a", 1, false, legacyAt(7)), member("b", 2, true, legacyAt(5))))
+	a, b = spans(tl, "a"), spans(tl, "b")
+	if len(a) != 1 || !a[0].Start.Equal(legacyAt(5)) || !a[0].End.Equal(legacyAt(7)) || len(b) != 1 || !b[0].Start.Equal(legacyAt(7)) ||
+		!hasLegacyConflict(r, "rotation_history_incomplete") {
+		t.Fatalf("wrapped rotation a %+v b %+v conflicts %+v", a, b, r.Conflicts)
+	}
+	// Two active members keep their legacy mounts and the review case.
+	r, tl = legacyReport(t, evidence(member("a", 1, true, legacyAt(4)), member("b", 2, true, time.Time{})))
+	if len(spans(tl, "a")) != 1 || !spans(tl, "a")[0].End.IsZero() || !hasLegacyConflict(r, "rotation_conflict") {
+		t.Fatalf("contradictory rotation %+v conflicts %+v", tl.Effective, r.Conflicts)
+	}
+	// A chain recorded in two groups dates neither of them.
+	e := evidence(member("a", 1, false, legacyAt(4)), member("b", 2, true, time.Time{}))
+	e.Rotations = append(e.Rotations, LegacyRotation{ID: "h", GearID: "bike"})
+	second := member("b", 1, false, legacyAt(3))
+	second.ID, second.GroupID = "second", "h"
+	e.Members = append(e.Members, second)
+	if _, tl = legacyReport(t, e); len(spans(tl, "a")) != 1 || !spans(tl, "a")[0].End.IsZero() {
+		t.Fatalf("shared member %+v", tl.Effective)
+	}
+}
