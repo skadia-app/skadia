@@ -13,6 +13,7 @@ import type {
 } from '@/api/workshop'
 import { i18n } from '@/i18n/i18n'
 import { Timeline } from './Timeline'
+import { timelineLanes } from './timelineLanes'
 
 const hooks = vi.hoisted(() => ({ pages: vi.fn() }))
 vi.mock('@/api/workshop', () => ({ useWorkshopPages: hooks.pages }))
@@ -534,4 +535,163 @@ it('exposes the same current-date state on the as-of entry in the list', async (
   await user.click(screen.getByRole('button', { name: /^list$/i }))
   const buttons = within(screen.getByRole('list')).getAllByRole('button')
   expect(buttons.map(button => button.getAttribute('aria-current'))).toEqual([null, null, 'date'])
+})
+
+it('narrows chart and list to one assembly group and shows the distance of each part at the right edge', async () => {
+  respond()
+  const user = userEvent.setup()
+  show({
+    groupOf: row =>
+      row.partId === 'tire-a' ? { key: 'front', label: 'Front wheel' } : { key: 'rear', label: 'Rear wheel' },
+  })
+  const select = screen.getByRole('combobox', { name: 'Assembly group' })
+  expect(
+    within(select)
+      .getAllByRole('option')
+      .map(option => option.textContent),
+  ).toEqual(['All assembly groups', 'Front wheel', 'Rear wheel'])
+  expect(allBars()).toHaveLength(3)
+  await user.selectOptions(select, 'rear')
+  expect(allBars()).toHaveLength(1)
+  expect(allBars()[0]).toHaveAccessibleName(/Tire B #27/)
+  await user.click(screen.getByRole('button', { name: /^list$/i }))
+  expect(within(screen.getByRole('list')).getAllByRole('listitem')).toHaveLength(1)
+  await user.selectOptions(select, '')
+  expect(within(screen.getByRole('list')).getAllByRole('listitem')).toHaveLength(3)
+})
+
+it('offers no group filter for a single group and marks a part that is still mounted in the accent colour', () => {
+  const open = interval({
+    partId: 'tire-a',
+    start: day('2026-04-01'),
+    end: undefined,
+    visible: { start: day('2026-04-01') },
+  })
+  respond(view({ intervals: [january, open] }))
+  show({ groupOf: () => ({ key: 'wheel', label: 'Wheel' }) })
+  expect(screen.queryByRole('combobox', { name: 'Assembly group' })).toBeNull()
+  const [ended, current] = allBars()
+  expect(ended.className).toContain('bg-neutral-300')
+  expect(current.className).toContain('bg-accent-DEFAULT ')
+})
+
+it('names the last day of a selected range on the axis, not the exclusive end', () => {
+  respond()
+  show()
+  const ticks = Array.from(document.querySelectorAll('time')).map(node => node.lastElementChild?.textContent)
+  expect(ticks[0]).toBe('Jan 15, 2026')
+  expect(ticks.at(-1)).toBe('Apr 15, 2026')
+})
+
+it('fits the chart to the box it sits in and leaves out the date ticks a narrow box has no room for', () => {
+  respond()
+  show()
+  const ticks = Array.from(document.querySelectorAll('time'))
+  const chart = ticks[0].closest('.\\@container')
+  // No minimum width: a side panel gets no sideways scrolling that cuts off the last ticks.
+  expect(chart).not.toBeNull()
+  expect(chart?.querySelector('[class*="min-w-[30rem]"]')).toBeNull()
+  // Start and end always show; the middle from a medium box, the quarters only on a wide one.
+  expect(ticks.map(node => node.className)).toEqual([
+    '',
+    'hidden @3xl:inline',
+    'hidden @lg:inline',
+    'hidden @3xl:inline',
+    '',
+  ])
+  // The narrowest box names the days in their short form.
+  expect(ticks[0].firstElementChild).toHaveClass('@sm:hidden')
+  expect(ticks[0].firstElementChild?.textContent).toBe('1/15/26')
+  expect(ticks[0].lastElementChild).toHaveClass('hidden', '@sm:inline')
+})
+
+it('counts hours on the axis of a one-day range and scales a one-hour mounting to it', () => {
+  const brief = interval({ partId: 'tire-b', start: '2026-02-10T06:00:00Z', end: '2026-02-10T12:00:00Z' })
+  respond(view({ range: { start: day('2026-02-10'), end: day('2026-02-11') }, intervals: [brief] }))
+  show()
+  const ticks = Array.from(document.querySelectorAll('time')).map(node => node.lastElementChild?.textContent)
+  expect(ticks[1]).toMatch(/^2\/10, 0?6:00\sAM$/)
+  expect(ticks.at(-1)).toMatch(/^2\/11, /)
+  expect(allBars()[0].style.width).toBe('25%')
+})
+
+it('names moving time and distance of the shown sections of each part, apart from the bars', () => {
+  respond()
+  show()
+  // Tire A has two sections of 30 km and 1:30 h each in the range, tire B one.
+  const numbers = [...document.querySelectorAll('ol > li')].map(node => node.textContent)
+  expect(numbers[0]).toMatch(/^Tire A #12Distance 60\.0 km · Moving time 3/)
+  expect(numbers[1]).toMatch(/^Tire B #27Distance 30\.0 km · Moving time 1/)
+  expect(screen.getByText(/bars show how long a part was mounted/i)).toBeTruthy()
+})
+
+it('keeps the consecutive parts of a position in one lane and numbers them', () => {
+  respond(view({ intervals: [january, { ...middle, position: 'front' }, april] }))
+  show()
+  expect(screen.getAllByText('Front')).toHaveLength(1)
+  const parts = screen.getAllByRole('listitem')
+  expect(parts.map(node => node.textContent)).toEqual([
+    expect.stringMatching(/^1Tire A #12/),
+    expect.stringMatching(/^2Tire B #27/),
+  ])
+  expect(allBars().map(bar => bar.textContent)).toEqual(['1', '2', '1'])
+})
+
+it('separates parts mounted at one position at the same time and parts without a position', () => {
+  const twin = interval({ partId: 'tire-b', start: day('2026-01-20'), end: day('2026-03-01') })
+  const loose = (partId: string) => interval({ partId, position: undefined, start: day('2026-03-01') })
+  expect(timelineLanes([january, twin]).map(lane => lane.parts)).toEqual([['tire-a'], ['tire-b']])
+  expect(timelineLanes([loose('tire-a'), loose('tire-b')])).toHaveLength(2)
+})
+
+it('leaves an unknown start and a missing end open instead of drawing a limit', () => {
+  const taken = interval({ partId: 'tire-a', start: day('2026-02-01'), end: day('2026-03-01') })
+  const current = interval({ partId: 'tire-b', start: day('2026-03-01'), end: undefined })
+  respond(view({ takenOverAt: day('2026-02-01'), intervals: [taken, current] }))
+  show()
+  const [first, last] = allBars()
+  expect(first).toHaveAccessibleName(/Feb 1, 2026 or earlier to Mar 1, 2026/)
+  expect([...first.querySelectorAll('[data-open]')].map(node => node.getAttribute('data-open'))).toEqual(['start'])
+  expect([...last.querySelectorAll('[data-open]')].map(node => node.getAttribute('data-open'))).toEqual(['end'])
+})
+
+it('starts with the list on a phone and still offers the chart', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+  respond()
+  show()
+  expect(screen.getByRole('button', { name: /^list$/i })).toHaveAttribute('aria-pressed', 'true')
+  await userEvent.setup().click(screen.getByRole('button', { name: /^timeline$/i }))
+  expect(document.querySelector('time')).not.toBeNull()
+  vi.unstubAllGlobals()
+})
+
+it('groups the account-wide chart by equipment, sorted by position, and folds an equipment away', async () => {
+  const gravel = interval({ partId: 'tire-b', gearId: 'gravel', position: 'front', start: day('2026-02-01') })
+  const rear = { ...january, position: 'rear' }
+  respond(view({ intervals: [gravel, rear, middle, { ...april, position: 'front' }] }))
+  const user = userEvent.setup()
+  show({
+    query: { from: '2026-01-15', through: '2026-04-15' },
+    equipmentNames: new Map([
+      ['bike', 'Trail bike'],
+      ['gravel', 'Gravel bike'],
+    ]),
+  })
+  const groups = screen.getAllByRole('group')
+  expect(groups.map(group => group.getAttribute('aria-label'))).toEqual(['Gravel bike', 'Trail bike'])
+  const trail = within(groups[1])
+  // Front comes before rear; within rear tire A started earlier than tire B.
+  expect(
+    trail.getAllByRole('button', { name: /^Tire [AB] #\d+ · / }).map(bar => bar.getAttribute('aria-label')),
+  ).toEqual([
+    expect.stringMatching(/^Tire A #12 · Apr 1/),
+    expect.stringMatching(/^Tire A #12 · Jan 1/),
+    expect.stringMatching(/^Tire B #27 · Feb 1/),
+  ])
+  const toggle = screen.getByRole('button', { name: /^Trail bike/, expanded: true })
+  expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  expect(toggle).toHaveTextContent('2 parts')
+  await user.click(toggle)
+  expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  expect(allBars()).toHaveLength(1)
 })
