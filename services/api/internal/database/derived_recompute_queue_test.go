@@ -367,19 +367,27 @@ func TestDerivedRecompute_UsersWithPending(t *testing.T) {
 }
 
 // Every attempt would fail while the activity is being imported, so the row
-// waits instead of using its attempts, but not forever.
-func TestDerivedRecompute_WaitsForImport(t *testing.T) {
-	const importing = `UPDATE activities SET import_pending_hash = 'pending' WHERE id = $1`
+// waits instead of using its attempts, but not forever. The rows of a deleted
+// account wait until it is restored.
+func TestDerivedRecompute_WaitsForImportAndDeletedAccount(t *testing.T) {
+	const (
+		importing = `UPDATE activities SET import_pending_hash = 'pending' WHERE id = $1`
+		deleted   = `UPDATE users SET deleted_at = now() WHERE id = (SELECT user_id FROM activities WHERE id = $1)`
+	)
 	for name, c := range map[string]struct {
 		change string
 		parent bool
 		ready  bool
+		// restored: ready once the account is no longer deleted.
+		restored bool
 	}{
 		"no import":                 {change: `SELECT $1::uuid`, ready: true},
 		"import running":            {change: importing},
 		"another part is imported":  {change: importing, parent: true, ready: true},
 		"import stopped":            {change: `WITH i AS (` + importing + `) UPDATE activity_derived_recompute_queue SET requested_at = now() - interval '2 hours' WHERE activity_id = $1`, ready: true},
 		"re-check during an import": {change: `WITH i AS (` + importing + `) UPDATE activity_derived_recompute_queue SET recheck_totals = true WHERE activity_id = $1`, ready: true},
+		"account deleted":           {change: deleted, restored: true},
+		"re-check, account deleted": {change: `WITH u AS (` + deleted + `) UPDATE activity_derived_recompute_queue SET recheck_totals = true WHERE activity_id = $1`, restored: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newVTEnv(t)
@@ -395,21 +403,29 @@ func TestDerivedRecompute_WaitsForImport(t *testing.T) {
 			if _, err := e.pool.Exec(e.ctx, c.change, target); err != nil {
 				t.Fatal(err)
 			}
-			items, err := e.db.ClaimDerivedRecompute(e.ctx, e.user, 10, nil)
-			if err != nil {
+			check := func(when string, ready bool) {
+				t.Helper()
+				items, err := e.db.ClaimDerivedRecompute(e.ctx, e.user, 10, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				n, err := e.db.CountDerivedRecompute(e.ctx, e.user)
+				if err != nil {
+					t.Fatal(err)
+				}
+				users, err := e.db.UsersWithPendingDerivedRecompute(e.ctx, JobTypeStreamRecompute)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if listed := slices.Contains(users, e.user); (len(items) == 1) != ready || (n == 1) != ready || listed != ready {
+					t.Errorf("%s: claimed %d, counted %d, user listed %v; want ready = %v for all", when, len(items), n, listed, ready)
+				}
+			}
+			check("after the change", c.ready)
+			if _, err := e.pool.Exec(e.ctx, `UPDATE users SET deleted_at = NULL WHERE id = $1`, e.user); err != nil {
 				t.Fatal(err)
 			}
-			n, err := e.db.CountDerivedRecompute(e.ctx, e.user)
-			if err != nil {
-				t.Fatal(err)
-			}
-			users, err := e.db.UsersWithPendingDerivedRecompute(e.ctx, JobTypeStreamRecompute)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if listed := slices.Contains(users, e.user); (len(items) == 1) != c.ready || (n == 1) != c.ready || listed != c.ready {
-				t.Errorf("claimed %d, counted %d, user listed %v; want ready = %v for all", len(items), n, listed, c.ready)
-			}
+			check("account restored", c.ready || c.restored)
 		})
 	}
 }
