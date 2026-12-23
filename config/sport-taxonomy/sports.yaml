@@ -290,6 +290,31 @@ sports:
       fr: "Course d'obstacles"
       it: "Corsa a ostacoli"
       es: "Carrera de obstáculos"
+  - sub_type: canicross
+    labels:
+      de: Canicross
+      en: "Canicross"
+      fr: "Canicross"
+      it: "Canicross"
+      es: "Canicross"
+    details:
+      de: Canicross
+      en: "Canicross"
+      fr: "Canicross"
+      it: "Canicross"
+      es: "Canicross"
+    auto_titles:
+      de: Canicross
+      en: "Canicross"
+      fr: "Canicross"
+      it: "Canicross"
+      es: "Canicross"
+    traits:
+      environments: [land]
+      movement_families: [run]
+      equipment_families: [animal]
+      activity_form: single
+      propulsion_modes: [human, animal]
 
 - sport_type: walking
   category_key: run
@@ -1141,6 +1166,31 @@ sports:
       fr: "Ski de fond skating"
       it: "Sci di fondo skating"
       es: "Esquí de fondo skating"
+  - sub_type: skijoring
+    labels:
+      de: Skijöring
+      en: "Skijoring"
+      fr: "Ski-joëring"
+      it: "Skijöring"
+      es: "Skijoring"
+    details:
+      de: Skijöring
+      en: "Skijoring"
+      fr: "Ski-joëring"
+      it: "Skijöring"
+      es: "Skijoring"
+    auto_titles:
+      de: Skijöring
+      en: "Skijoring"
+      fr: "Ski-joëring"
+      it: "Skijöring"
+      es: "Skijoring"
+    traits:
+      environments: [snow]
+      movement_families: [glide]
+      equipment_families: [ski, animal]
+      activity_form: single
+      propulsion_modes: [human, animal]
 
 - sport_type: snowboarding
   category_key: winter
@@ -2596,6 +2646,36 @@ sports:
       it: "Tabata"
       es: "Tabata"
 
+- sport_type: hybrid_racing
+  category_key: fitness
+  labels:
+    de: Hybrid Racing
+    en: "Hybrid racing"
+    fr: "Hybrid racing"
+    it: "Hybrid racing"
+    es: "Hybrid racing"
+  auto_titles:
+    de: Hybrid Racing
+    en: "Hybrid racing"
+    fr: "Hybrid racing"
+    it: "Hybrid racing"
+    es: "Hybrid racing"
+  segment_group: generic
+  typically_has_gps: false
+  moving_threshold: 0
+  is_indoor: false
+  traits:
+    environments: [indoor, land]
+    movement_families: [run, generic]
+    equipment_families: [machine, weights]
+    activity_form: single
+    propulsion_modes: [human]
+  modifier_applicability:
+    is_electric: false
+    is_indoor: true
+    is_virtual: false
+    is_commute: false
+
 - sport_type: dance
   category_key: fitness
   labels:
@@ -3327,6 +3407,36 @@ sports:
     is_virtual: false
     is_commute: false
 
+- sport_type: softball
+  category_key: game
+  labels:
+    de: Softball
+    en: "Softball"
+    fr: "Softball"
+    it: "Softball"
+    es: "Sóftbol"
+  auto_titles:
+    de: Softball
+    en: "Softball"
+    fr: "Softball"
+    it: "Softball"
+    es: "Sóftbol"
+  segment_group: generic
+  typically_has_gps: false
+  moving_threshold: 0
+  is_indoor: false
+  traits:
+    environments: [land]
+    movement_families: [run, strike, throw]
+    equipment_families: [ball, stick]
+    activity_form: single
+    propulsion_modes: [human]
+  modifier_applicability:
+    is_electric: false
+    is_indoor: false
+    is_virtual: false
+    is_commute: false
+
 - sport_type: golf
   category_key: game
   labels:
@@ -3378,6 +3488,36 @@ sports:
   traits:
     environments: [land]
     movement_families: [throw, walk]
+    equipment_families: [disc]
+    activity_form: single
+    propulsion_modes: [human]
+  modifier_applicability:
+    is_electric: false
+    is_indoor: false
+    is_virtual: false
+    is_commute: false
+
+- sport_type: ultimate
+  category_key: game
+  labels:
+    de: Ultimate
+    en: "Ultimate"
+    fr: "Ultimate"
+    it: "Ultimate"
+    es: "Ultimate"
+  auto_titles:
+    de: Ultimate
+    en: "Ultimate"
+    fr: "Ultimate"
+    it: "Ultimate"
+    es: "Ultimate"
+  segment_group: generic
+  typically_has_gps: true
+  moving_threshold: 0.2
+  is_indoor: false
+  traits:
+    environments: [land]
+    movement_families: [run, throw]
     equipment_families: [disc]
     activity_form: single
     propulsion_modes: [human]

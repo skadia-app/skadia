@@ -201,6 +201,7 @@ describe('sport taxonomy aliases', () => {
       'fitness_equipment',
       'strength_training',
       'hiit',
+      'hybrid_racing',
       'yoga',
       'pilates',
       'mobility',
@@ -245,6 +246,19 @@ describe('sport taxonomy aliases', () => {
     expect(sportLabel('archery')).toBe('Bogenschießen')
     expect(sportLabel('shooting')).toBe('Schießen')
     expect(sportLabel('geocaching')).toBe('Geocaching')
+  })
+
+  it.each([
+    ['softball', null, ['Softball', 'Softball', 'Softball', 'Softball', 'Sóftbol']],
+    ['ultimate', null, ['Ultimate', 'Ultimate', 'Ultimate', 'Ultimate', 'Ultimate']],
+    ['hybrid_racing', null, ['Hybrid Racing', 'Hybrid racing', 'Hybrid racing', 'Hybrid racing', 'Hybrid racing']],
+    ['running', 'canicross', ['Canicross', 'Canicross', 'Canicross', 'Canicross', 'Canicross']],
+    ['cross_country_skiing', 'skijoring', ['Skijöring', 'Skijoring', 'Ski-joëring', 'Skijöring', 'Skijoring']],
+  ] as const)('labels %s/%s in every UI language', (sportType, subType, labels) => {
+    const languages = ['de', 'en', 'fr', 'it', 'es'] as const
+
+    expect(languages.map(language => sportLabel(sportType, subType, { language }))).toEqual(labels)
+    expect(isSelectableSportTuple(sportType, subType)).toBe(true)
   })
 
   it('exposes lifecycle metadata for fallback taxonomy values', () => {

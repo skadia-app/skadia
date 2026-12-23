@@ -69,12 +69,12 @@ presets:
         entries:
           - category_key: fitness
             label_mode: with_parent
-            sport_order: [training, fitness_equipment, strength_training, hiit, yoga, pilates, mobility, floor_climbing, dance, jump_rope, meditation, boxing, mixed_martial_arts]
+            sport_order: [training, fitness_equipment, strength_training, hiit, hybrid_racing, yoga, pilates, mobility, floor_climbing, dance, jump_rope, meditation, boxing, mixed_martial_arts]
       - key: game
         label_ref: category:game
         entries:
           - category_key: game
-            sport_order: [soccer, basketball, american_football, rugby, lacrosse, hockey, volleyball, tennis, racket, cricket, baseball, golf, disc_golf]
+            sport_order: [soccer, basketball, american_football, rugby, lacrosse, hockey, volleyball, tennis, racket, cricket, baseball, softball, golf, disc_golf, ultimate]
       - key: climb
         label_ref: category:climb
         entries:
@@ -181,8 +181,8 @@ presets:
         entries:
           - category_key: fitness
             label_mode: with_parent
-            sport_order: [training, fitness_equipment, strength_training, hiit, yoga, pilates, mobility, floor_climbing, dance, jump_rope, meditation, boxing, mixed_martial_arts]
+            sport_order: [training, fitness_equipment, strength_training, hiit, hybrid_racing, yoga, pilates, mobility, floor_climbing, dance, jump_rope, meditation, boxing, mixed_martial_arts]
           - category_key: game
-            sport_order: [soccer, basketball, american_football, rugby, lacrosse, hockey, volleyball, tennis, racket, cricket, baseball, golf, disc_golf]
+            sport_order: [soccer, basketball, american_football, rugby, lacrosse, hockey, volleyball, tennis, racket, cricket, baseball, softball, golf, disc_golf, ultimate]
           - category_key: other
             sport_order: [generic, unknown]
