@@ -1,7 +1,7 @@
-import { useState, useEffect } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { register, getAuthConfig, type AuthConfig } from '@/api/auth'
+import { AuthRequestError, register, getAuthConfig, type AuthConfig } from '@/api/auth'
 import { isAuthenticated } from '@/lib/auth'
 import { getRequestedLanguage } from '@/i18n/i18n'
 import { AUTH_INPUT_CLASS } from '@/pages/auth/styles'
@@ -20,12 +20,13 @@ export default function RegisterPage() {
   const [success, setSuccess] = useState(false)
   const [registrationStatus, setRegistrationStatus] = useState<string | null>(null)
   const [config, setConfig] = useState<AuthConfig | null>(null)
+  const [configFailed, setConfigFailed] = useState(false)
+  // The server refuses open registration while it cannot send the confirmation mail.
+  const mailMissing = config?.registration_mode === 'open' && !config.smtp_configured && !config.bootstrap_mode
 
-  useEffect(() => {
-    if (isAuthenticated()) {
-      navigate('/activities', { replace: true })
-      return
-    }
+  const loadConfig = useCallback(() => {
+    setConfigFailed(false)
+
     getAuthConfig()
       .then(cfg => {
         if (cfg.registration_mode === 'invite' && !cfg.bootstrap_mode) {
@@ -34,8 +35,13 @@ export default function RegisterPage() {
         }
         setConfig(cfg)
       })
-      .catch(() => {})
+      .catch(() => setConfigFailed(true))
   }, [navigate])
+
+  useEffect(() => {
+    if (isAuthenticated()) navigate('/activities', { replace: true })
+    else loadConfig()
+  }, [navigate, loadConfig])
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -56,8 +62,8 @@ export default function RegisterPage() {
       setRegistrationStatus(res.status)
       setSuccess(true)
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'registration_failed'
-      setError(getAuthErrorMessage(msg))
+      if (err instanceof AuthRequestError) setError(getAuthErrorMessage(err.code, err.retryAfterS))
+      else setError(getAuthErrorMessage('connection_error'))
     } finally {
       setLoading(false)
     }
@@ -65,6 +71,12 @@ export default function RegisterPage() {
 
   if (success) {
     const isBootstrapAdmin = registrationStatus === 'admin_created'
+    // Without mail delivery the account waits for approval and no message is sent.
+    const successText = isBootstrapAdmin
+      ? 'auth.register.bootstrapSuccessDescription'
+      : registrationStatus === 'created'
+        ? 'auth.errors.account_pending_approval'
+        : 'auth.register.successDescription'
     return (
       <div className="min-h-screen flex items-center justify-center bg-white dark:bg-neutral-950">
         <div className="w-full max-w-sm space-y-6 px-4">
@@ -73,9 +85,7 @@ export default function RegisterPage() {
             <p className="text-sm text-green-700 dark:text-green-400 font-medium">
               {t(isBootstrapAdmin ? 'auth.register.bootstrapSuccessTitle' : 'auth.register.successTitle')}
             </p>
-            <p className="text-sm text-green-600 dark:text-green-500 mt-1">
-              {t(isBootstrapAdmin ? 'auth.register.bootstrapSuccessDescription' : 'auth.register.successDescription')}
-            </p>
+            <p className="text-sm text-green-600 dark:text-green-500 mt-1">{t(successText)}</p>
           </div>
           <div className="text-center">
             <Link to="/login" className="text-sm text-accent-DEFAULT hover:underline">
@@ -96,6 +106,24 @@ export default function RegisterPage() {
           <div className="rounded-md border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100">
             <p className="font-medium">{t('auth.register.bootstrapTitle')}</p>
             <p className="mt-1">{t('auth.register.bootstrapDescription')}</p>
+          </div>
+        )}
+
+        {mailMissing && (
+          <p
+            role="status"
+            className="rounded-md border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100"
+          >
+            {t('auth.register.mailMissing')}
+          </p>
+        )}
+
+        {configFailed && (
+          <div role="alert" className="space-y-2 text-sm text-red-600 dark:text-red-400">
+            <p>{t('auth.register.loadFailed')}</p>
+            <button type="button" onClick={loadConfig} className="cursor-pointer font-medium underline">
+              {t('common.retry')}
+            </button>
           </div>
         )}
 
@@ -145,7 +173,7 @@ export default function RegisterPage() {
           />
           <button
             type="submit"
-            disabled={loading || config === null}
+            disabled={loading || config === null || mailMissing}
             className="w-full cursor-pointer px-4 py-3 rounded-lg bg-neutral-900 dark:bg-neutral-100
                        text-white dark:text-neutral-900 font-medium text-sm
                        hover:bg-neutral-800 dark:hover:bg-neutral-200

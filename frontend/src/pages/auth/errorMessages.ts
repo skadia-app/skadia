@@ -18,8 +18,10 @@ const LEGACY_ERROR_CODES: Record<string, string> = {
   unknown_provider: 'provider_error',
 }
 
-/** Auth error code -> user-facing message lookup. */
-export function getAuthErrorMessage(code: string): string {
+/** Auth error code -> user-facing message lookup, with the waiting time where the server names one. */
+export function getAuthErrorMessage(code: string, retryAfterS?: number): string {
+  if (code === 'too_many_requests' && retryAfterS && retryAfterS > 0)
+    return i18n.t('auth.errors.too_many_requests_retry', { minutes: Math.ceil(retryAfterS / 60) })
   const key = `auth.errors.${LEGACY_ERROR_CODES[code] ?? code}`
   return i18n.exists(key) ? i18n.t(key) : i18n.t('auth.errors.unknown_error')
 }
