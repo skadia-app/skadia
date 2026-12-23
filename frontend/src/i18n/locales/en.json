@@ -8230,6 +8230,7 @@
         "install": "Fit {{type}}",
         "pour": "Fill with {{type}}"
       },
+      "back": "Back to parts",
       "noDocuments": "No documents",
       "downloadDocument": "Download {{name}}",
       "downloadFailed": "The document could not be downloaded.",
@@ -8300,6 +8301,7 @@
         "next": "Next",
         "fromStock": "Fit a part from storage"
       },
+      "since": "Since {{date}}",
       "age": {
         "label": "Age: {{age}}",
         "years_one": "{{count}} year",

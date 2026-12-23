@@ -8230,6 +8230,7 @@
         "install": "{{type}} einbauen",
         "pour": "{{type}} einfüllen"
       },
+      "back": "Zurück zu den Teilen",
       "noDocuments": "Keine Dokumente",
       "downloadDocument": "{{name}} herunterladen",
       "downloadFailed": "Das Dokument konnte nicht heruntergeladen werden.",
@@ -8300,6 +8301,7 @@
         "next": "Weiter",
         "fromStock": "Teil aus dem Lager montieren"
       },
+      "since": "Seit {{date}}",
       "age": {
         "label": "Alter: {{age}}",
         "years_one": "{{count}} Jahr",

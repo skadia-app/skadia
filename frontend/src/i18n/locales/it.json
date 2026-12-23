@@ -8230,6 +8230,7 @@
         "install": "Monta: {{type}}",
         "pour": "Riempi con: {{type}}"
       },
+      "back": "Torna ai componenti",
       "noDocuments": "Nessun documento",
       "downloadDocument": "Scarica {{name}}",
       "downloadFailed": "Non è stato possibile scaricare il documento.",
@@ -8300,6 +8301,7 @@
         "next": "Avanti",
         "fromStock": "Monta un componente dal magazzino"
       },
+      "since": "Dal {{date}}",
       "age": {
         "label": "Età: {{age}}",
         "years_one": "{{count}} anno",

@@ -8230,6 +8230,7 @@
         "install": "Monter : {{type}}",
         "pour": "Remplir avec : {{type}}"
       },
+      "back": "Retour aux pièces",
       "noDocuments": "Aucun document",
       "downloadDocument": "Télécharger {{name}}",
       "downloadFailed": "Le document n’a pas pu être téléchargé.",
@@ -8300,6 +8301,7 @@
         "next": "Suivant",
         "fromStock": "Monter une pièce du stock"
       },
+      "since": "Depuis le {{date}}",
       "age": {
         "label": "Âge : {{age}}",
         "years_one": "{{count}} an",
