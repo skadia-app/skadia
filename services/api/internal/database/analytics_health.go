@@ -408,44 +408,43 @@ func buildMetricFromPoints(points []HealthMetricPoint, name, unit string) *Healt
 
 // ActivityGlucosePoint holds average blood glucose for one activity.
 type ActivityGlucosePoint struct {
-	ActivityID string  `json:"activity_id"`
-	StartedAt  string  `json:"started_at"`
-	AvgGlucose float64 `json:"avg_glucose"`
+	ActivityID   string    `json:"activity_id"`
+	CalendarDate string    `json:"calendar_date"`
+	StartedAt    time.Time `json:"started_at"`
+	AvgGlucose   float64   `json:"avg_glucose"`
 }
 
-// GetActivityGlucose returns per-activity average glucose values for a user
-// within the given time range, ordered by activity start time ascending.
+// GetActivityGlucose returns the average glucose of each activity that counts
+// for a day from..to, by start time. The day is the same as for the training
+// load.
 func (db *DB) GetActivityGlucose(ctx context.Context, userID string, from, to time.Time) ([]ActivityGlucosePoint, error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT
-			a.id AS activity_id,
-			a.started_at::text AS started_at,
-			AVG(s.glucose_mg_dl) AS avg_glucose
-		FROM activities a
-		JOIN activity_streams s ON s.activity_id = a.id
-		WHERE a.user_id = $1
-		  AND `+visibleActivityFilter+`
-		  AND s.glucose_mg_dl IS NOT NULL
-		  AND a.started_at BETWEEN $2 AND $3
-		  AND s.time >= $2 AND s.time < $3
-		GROUP BY a.id, a.started_at
-		ORDER BY a.started_at ASC
-	`, userID, from, to)
+	var points []ActivityGlucosePoint
+	err := db.withUnknownZones(ctx, userID, func(broken []string) error {
+		// Local days differ from UTC days by less than a day. The end for the
+		// streams leaves room for long recordings and spares the newer chunks.
+		rows, err := db.Pool.Query(ctx, `
+			SELECT a.id::text, to_char(d.day, 'YYYY-MM-DD'), a.started_at, AVG(s.glucose_mg_dl)
+			FROM activities a
+			JOIN users u ON u.id = a.user_id
+			CROSS JOIN LATERAL (SELECT `+activityLoadDaySQL("a.started_at", "$4::text[]")+` AS day) d
+			JOIN activity_streams s ON s.activity_id = a.id
+			WHERE a.user_id = $1
+			  AND `+visibleActivityFilter+`
+			  AND d.day BETWEEN $2::date AND $3::date
+			  AND a.started_at BETWEEN $2::date - interval '2 days' AND $3::date + interval '2 days'
+			  AND s.glucose_mg_dl IS NOT NULL
+			  AND s.time BETWEEN $2::date - interval '2 days' AND $3::date + interval '60 days'
+			GROUP BY a.id, d.day, a.started_at
+			ORDER BY a.started_at
+		`, userID, from, to, broken)
+		if err != nil {
+			return err
+		}
+		points, err = pgx.CollectRows(rows, pgx.RowToStructByPos[ActivityGlucosePoint])
+		return err
+	})
 	if err != nil {
 		return nil, fmt.Errorf("get activity glucose: %w", err)
 	}
-	defer rows.Close()
-
-	var result []ActivityGlucosePoint
-	for rows.Next() {
-		var p ActivityGlucosePoint
-		if err := rows.Scan(&p.ActivityID, &p.StartedAt, &p.AvgGlucose); err != nil {
-			return nil, fmt.Errorf("scan activity glucose point: %w", err)
-		}
-		result = append(result, p)
-	}
-	if result == nil {
-		result = []ActivityGlucosePoint{}
-	}
-	return result, rows.Err()
+	return points, nil
 }

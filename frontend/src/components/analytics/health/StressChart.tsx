@@ -33,7 +33,7 @@ export default function StressChart() {
 
       const means = dailyMeans(
         data,
-        entry => entry.measured_at_utc.split('T')[0],
+        entry => entry.calendar_date,
         entry => entry.stress_level,
       )
       const dates = [...means.keys()]

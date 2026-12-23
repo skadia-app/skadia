@@ -267,9 +267,13 @@ func (h *Handler) GetActivityGlucose(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	filter := ParseFilters(r)
+	from, to, err := h.accountDates(r, userID)
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to determine the current day", r.URL.Path)
+		return
+	}
 
-	points, err := h.DB.GetActivityGlucose(r.Context(), userID, filter.From, filter.To)
+	points, err := h.DB.GetActivityGlucose(r.Context(), userID, from, to)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Glucose Query Failed",
 			err.Error(), r.URL.Path)
