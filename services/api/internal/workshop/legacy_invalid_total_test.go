@@ -3,9 +3,97 @@ package workshop
 import (
 	"fmt"
 	"math/rand/v2"
+	"reflect"
+	"slices"
 	"testing"
 	"time"
 )
+
+// A stored total that is no valid count does not hold the takeover back.
+// It is treated as unknown: the usage recorded with the entry still counts,
+// no opening balance carries it over, and a review point names the entry
+// and metric until the user records a counter reading.
+func TestLegacyInvalidStoredTotalBecomesReviewPoint(t *testing.T) {
+	chain := legacyItem("chain", "bike", "")
+	chain.InstalledAt = legacyAt(2)
+	chain.Values = map[Metric]*float64{DistanceM: new(-1500.0), Uses: new(1.5)}
+	tire := legacyItem("tire", "bike", "")
+	tire.InstalledAt = legacyAt(2)
+	tire.Values = map[Metric]*float64{DistanceM: new(90000.0)}
+	bike := legacyItem("bike", "", "")
+	bike.Values = map[Metric]*float64{MovingTimeS: new(-60.0)}
+	ride := Assignment{GearID: "bike", ActivityID: "ride", StartedAt: legacyAt(5), DistanceM: new(20000.0), MovingTimeS: new(int64(3600))}
+
+	r, err := ReconcileLegacy(legacyAt(10), LegacyEvidence{Items: []LegacyItem{bike, chain, tire}}, []Assignment{ride})
+	if err != nil {
+		t.Fatalf("takeover blocked: %v", err)
+	}
+	var points []LegacyConflict
+	for _, c := range r.Conflicts {
+		if c.Code == LegacyInvalidTotal {
+			points = append(points, c)
+		}
+	}
+	want := []LegacyConflict{
+		{Target: bike.Target, Record: LegacyReference{"gear", "bike"}, Code: LegacyInvalidTotal, Source: "gear", Metric: MovingTimeS},
+		{Target: chain.Target, Record: LegacyReference{"gear_components", "chain"}, Code: LegacyInvalidTotal, Source: "gear_components", Metric: DistanceM},
+		{Target: chain.Target, Record: LegacyReference{"gear_components", "chain"}, Code: LegacyInvalidTotal, Source: "gear_components", Metric: Uses},
+	}
+	if !reflect.DeepEqual(points, want) {
+		t.Fatalf("review points %+v", points)
+	}
+	// The invalid value itself is not compared with the recorded usage.
+	if hasLegacyConflict(r, "balance_conflict") {
+		t.Fatalf("invalid total reported as a balance conflict: %+v", r.Conflicts)
+	}
+	for _, o := range r.Openings {
+		if o.Target != tire.Target {
+			t.Fatalf("invalid total carried over: %+v", o)
+		}
+	}
+	reading := func(target Target, m Metric) LegacyReading {
+		i := slices.IndexFunc(r.Reconciliation, func(x LegacyReading) bool { return x.Target == target && x.Metric == m })
+		if i < 0 {
+			t.Fatalf("no reading for %s %s", target.ID, m)
+		}
+		return r.Reconciliation[i]
+	}
+	if got := reading(chain.Target, DistanceM); got.Source != "invalid" || *got.Stored != -1500 || got.Result == nil || *got.Result != 20000 {
+		t.Fatalf("chain distance %+v", got)
+	}
+	if got := reading(chain.Target, Uses); got.Source != "invalid" || *got.Stored != 1.5 || got.Result == nil || *got.Result != 1 {
+		t.Fatalf("chain uses %+v", got)
+	}
+	if got := reading(tire.Target, DistanceM); got.Source != "opening" || *got.Result != 90000 {
+		t.Fatalf("valid sibling %+v", got)
+	}
+	// Before keeps the stored values the source sums hold; after counts the
+	// recorded usage in their place.
+	if r.Before.PartUsage[DistanceM] != 88500 || r.After.PartUsage[DistanceM] != 110000 ||
+		r.Before.GearUsage[MovingTimeS] != -60 || r.After.GearUsage[MovingTimeS] != 3600 {
+		t.Fatalf("before %+v after %+v", r.Before, r.After)
+	}
+	explained := map[[2]string]float64{}
+	for _, e := range r.Explanations() {
+		explained[[2]string{e.Scope, string(e.Metric)}] += e.Delta
+		if e.Code == LegacyInvalidTotalRemoved && e.Count != 1 {
+			t.Fatalf("explanation %+v", e)
+		}
+	}
+	for _, check := range []struct {
+		scope         string
+		metric        Metric
+		before, after map[Metric]float64
+	}{
+		{PartTarget, DistanceM, r.Before.PartUsage, r.After.PartUsage},
+		{PartTarget, Uses, r.Before.PartUsage, r.After.PartUsage},
+		{GearTarget, MovingTimeS, r.Before.GearUsage, r.After.GearUsage},
+	} {
+		if got, want := explained[[2]string{check.scope, string(check.metric)}], check.after[check.metric]-check.before[check.metric]; got != want {
+			t.Fatalf("%s %s explained %v, changed %v", check.scope, check.metric, got, want)
+		}
+	}
+}
 
 // Totals beyond any representable sum still stop the takeover: nothing
 // could show what they were.
