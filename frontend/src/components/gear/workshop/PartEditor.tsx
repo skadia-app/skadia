@@ -15,6 +15,7 @@ import { IdentityFields } from './editor/IdentityFields'
 import type { CatalogChange } from './editor/OwnType'
 import { initialDraft, planPart, type Draft, type EditorInput, type PartEditorContext } from './editor/plan'
 import { nameOf } from './rows'
+import { CopyChoices, Replacement } from './editor/Replacement'
 
 export type { PartEditorContext, PartEditorIntent } from './editor/plan'
 export interface PartEditorProps extends EditorInput {
@@ -51,6 +52,7 @@ function EditorForm(props: PartEditorProps) {
   const { problem, source } = plan
   const update = (patch: Partial<Draft>) => setDraft(prev => ({ ...prev, ...patch }))
   const fields = { schema, plan, draft, update }
+  const swapping = intent === 'swap'
   const registering = intent === 'create'
   const editing = intent === 'edit'
   const moving = intent === 'transfer'
@@ -120,6 +122,7 @@ function EditorForm(props: PartEditorProps) {
           </div>
         )}
         {moving && destination}
+        {swapping && <Replacement {...fields} inventory={inventory} equipment={equipment} />}
         {!registering && time}
         {(editing || plan.isNew) && (
           <IdentityFields {...fields} onCatalog={props.onCatalog}>
@@ -132,6 +135,7 @@ function EditorForm(props: PartEditorProps) {
             )}
           </IdentityFields>
         )}
+        {swapping && !plan.discardOnly && <CopyChoices {...fields} />}
         {(editing || plan.isNew) && !plan.fill && <Balances {...fields} units={units} zone={props.zone} />}
         {!editing && !registering && (
           <label className={fieldClass}>
@@ -141,7 +145,12 @@ function EditorForm(props: PartEditorProps) {
         )}
         {problem && (attempted || problem === 'history') && (
           <p role="alert" tabIndex={-1} data-error={problem} className="text-sm text-rose-700 dark:text-rose-300">
-            {t('workshop.editor.errors.' + problem, { name: source && nameOf(source) })}
+            {t('workshop.editor.errors.' + problem, {
+              name: source && nameOf(source),
+              other:
+                (problem === 'exchange' ? plan.existing : plan.departure?.occupant)?.name ||
+                t('workshop.editor.replacement'),
+            })}
           </p>
         )}
         {problem === 'history' && editing && row?.identity && (

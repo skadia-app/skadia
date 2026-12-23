@@ -6,6 +6,8 @@ import type { EffectiveGearSchema } from '@/lib/gearSchema'
 import { gearSchema } from '@/lib/generatedGearSchema'
 import { PartEditor, type PartEditorProps } from './PartEditor'
 import type { WorkshopRow } from '@/api/workshop'
+import { initialDraft, planPart } from './editor/plan'
+import { Replacement } from './editor/Replacement'
 
 beforeEach(async () => {
   await i18n.changeLanguage('en')
@@ -264,10 +266,33 @@ describe('Replacing a part taken over without a position', () => {
     }
   }
   const bike = placed('bike', { state: 'active' })
+  const brakeA = placed('brakeA', { gearId: 'bike' })
+  const brakeB = placed('brakeB', { gearId: 'bike' })
   const spare = placed('spareBrake', { state: 'stored', free: true, active: false })
+
+  it('asks for the position when several fit and moves the replacement there', () => {
+    const { review } = show({ intent: 'swap', row: brakeA, equipment: [bike], inventory: [brakeA, brakeB, spare] })
+    const slotSelect = () =>
+      screen.queryAllByLabelText('Position').find((e): e is HTMLSelectElement => e instanceof HTMLSelectElement)
+    set('Replacement part', 'spareBrake')
+    const position = slotSelect()
+    if (!position) throw new Error('no position select')
+    expect([...position.options].filter(o => !o.disabled).map(o => o.value)).toEqual(['brake_front', 'brake_rear'])
+    submit()
+    expect(review).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(position)
+    fireEvent.change(position, { target: { value: 'brake_rear' } })
+    set('Where should brakeA go?', 'retire')
+    expect(position.value).toBe('brake_rear')
+    submit()
+    expect(review).toHaveBeenCalledOnce()
+    const move = review.mock.calls[0][0].find((c: { kind: string }) => c.kind === 'move')
+    expect(move.data.moves).toContainEqual({ partId: 'spareBrake', gearId: 'bike', slot: 'brake_rear' })
+  })
 
   describe('when other parts hold the positions', () => {
     const front = placed('frontBrake', { gearId: 'bike', slot: 'brake_front' })
+    const rear = placed('rearBrake', { gearId: 'bike', slot: 'brake_rear' })
     const choices = (label: string) =>
       [...screen.getByLabelText<HTMLSelectElement>(label).options].slice(1).map(o => [o.text, o.disabled])
 
@@ -278,6 +303,80 @@ describe('Replacing a part taken over without a position', () => {
         ['Rear brake', false],
       ])
       expect(screen.getByLabelText('Position')).toHaveValue('brake_rear')
+    })
+
+    it('does the same where the old part goes, and for suggested names without a layout', () => {
+      const plain = placed('plain', { state: 'active' })
+      plain.target = { kind: 'gear', id: 'plain' }
+      plain.typeKey = 'bike'
+      plain.identity!.definition = { typeKey: 'bike', target: plain.target }
+      const there = placed('thereBrake', { gearId: 'plain', slot: 'brake_front' })
+      const inventory = [front, rear, there, spare]
+      show({ intent: 'swap', row: front, equipment: [bike, plain], inventory })
+      set('Replacement part', 'spareBrake')
+      set('Where should frontBrake go?', 'transfer')
+      set('Mount on', 'gear:bike')
+      expect(choices('Position')).toEqual([
+        ['Front brake · occupied by spareBrake', true],
+        ['Rear brake · occupied by rearBrake', true],
+      ])
+      set('Mount on', 'gear:plain')
+      expect(choices('Position (optional)').slice(0, 2)).toEqual([
+        ['Front brake · occupied by thereBrake', true],
+        ['Rear brake', false],
+      ])
+      // The only free position is chosen, whether the bike has a layout of its own or not.
+      expect(screen.getByLabelText('Position (optional)')).toHaveValue('brake_rear')
+    })
+  })
+
+  describe('offering mounted parts to exchange positions with', () => {
+    const swap = () => show({ intent: 'swap', row: brakeA, equipment: [bike], inventory: [brakeA, brakeB, spare] })
+    const group = () => screen.getByRole('button', { name: /Mounted – exchange positions/ })
+
+    it('keeps them collapsed behind a counted row after the stock', () => {
+      swap()
+      const replacement = screen.getByLabelText('Replacement part')
+      expect([...replacement.querySelectorAll('option')].map(o => o.value)).toEqual(['', 'spareBrake'])
+      expect(group()).toHaveTextContent('Mounted – exchange positions (1)')
+      expect(group()).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByRole('radio')).toBeNull()
+    })
+
+    it('expands on click and selects a mounted part', () => {
+      swap()
+      fireEvent.click(group())
+      expect(group()).toHaveAttribute('aria-expanded', 'true')
+      fireEvent.click(screen.getByRole('radio', { name: /brakeB/ }))
+      expect(screen.getByRole('radio', { name: /brakeB/ })).toBeChecked()
+      expect(screen.getByLabelText('Replacement part')).toHaveValue('brakeB')
+      expect(screen.getByLabelText('Where should brakeA go?')).toHaveValue('exchange')
+      fireEvent.change(screen.getByLabelText('Replacement part'), { target: { value: 'spareBrake' } })
+      expect(screen.getByRole('radio', { name: /brakeB/ })).not.toBeChecked()
+    })
+
+    it('starts expanded when a mounted part is already chosen', () => {
+      const input = {
+        at: '2026-03-19T13:00:00Z',
+        intent: 'swap' as const,
+        row: brakeA,
+        equipment: [bike],
+        inventory: [brakeA, brakeB, spare],
+      }
+      const draft = { ...initialDraft(gearSchema, input), replacement: 'brakeB', disposition: 'exchange' as const }
+      render(
+        <Replacement
+          schema={gearSchema}
+          plan={planPart(gearSchema, input, draft, 'metric')}
+          draft={draft}
+          update={vi.fn()}
+          equipment={input.equipment}
+          inventory={input.inventory}
+        />,
+      )
+      expect(group()).toHaveAttribute('aria-expanded', 'true')
+      expect(screen.getByRole('radio', { name: /brakeB/ })).toBeChecked()
+      expect(screen.getByLabelText('Replacement part')).toHaveValue('brakeB')
     })
   })
 })

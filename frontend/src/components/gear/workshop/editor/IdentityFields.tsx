@@ -28,6 +28,7 @@ import { formatLocalDay } from '../dates'
 import { IdentityCodeFields, LinksEditor } from '../IdentityExtras'
 import { NumberField } from '../NumberField'
 import { identityCodeLabels, identityCodesFor, isIdentityCodeKey } from '../identityCodes'
+import { usePartActionLabel } from '../usePartActionLabel'
 
 type FreeField = NonNullable<WorkshopIdentityInput['freeFields']>[number]
 function ExtraField({
@@ -106,6 +107,7 @@ export function IdentityFields({
 }) {
   const { t, i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
+  const actionLabel = usePartActionLabel()
   const { units } = useUser()
   const uid = useId()
   const [confirm, setConfirm] = useState<{ next: WorkshopIdentityInput; lost: string[]; kept: string[] }>()
@@ -138,6 +140,14 @@ export function IdentityFields({
       presetGearTypeKey: undefined,
     })
   }
+  const alternative = plan.intent === 'swap' && plan.oldSlot?.alternative
+  const alternateTypes = alternative
+    ? (plan.srcParent?.identity?.definition.template?.slots?.flatMap(slot => {
+        if (slot.alternative !== alternative || slot.componentType === identity.typeKey) return []
+        const type = types.find(t => t.key === slot.componentType)
+        return type ? [type] : []
+      }) ?? [])
+    : []
   function apply(next: WorkshopIdentityInput) {
     update({ identity: next, children: {}, slot: '', copy: [], copyIntervals: undefined, setupConfirmed: false })
     setConfirm(undefined)
@@ -213,6 +223,21 @@ export function IdentityFields({
   const filled = partDefaults(schema, identity.typeKey).behavior === 'fill'
   return (
     <>
+      {alternateTypes.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {alternateTypes.map(type => (
+            <button
+              type="button"
+              data-edits
+              className={linkButtonClass}
+              key={type.key}
+              onClick={() => choose(type.key)}
+            >
+              {actionLabel('swap', plan.source, type.key)}
+            </button>
+          ))}
+        </div>
+      )}
       <div className={grid}>
         <div className={fieldClass} data-error="type">
           <label htmlFor={uid}>{t('gearPages.form.type')}</label>
