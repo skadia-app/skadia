@@ -7,12 +7,12 @@ import { usePlaceLabel } from '../usePlaceLabel'
 import { remindsOf, targetKey } from '../rows'
 import { dueRule } from './conditionText'
 import { mutedClass, primaryClass, secondaryClass } from '../controls'
-import { attention, isStored, reminder, type CareState, type Reminder } from './noticeState'
+import { attention, isStored, matchesFilter, reminder, type CareState, type Reminder } from './noticeState'
 import { careTone } from './careTone'
 import { listColumns, listGrid, rowActionsClass, rowClass } from './listLayout'
 import { RowActions } from './RowActions'
 import type { CareRow } from './types'
-import type { DueState, Notice, ServiceTask, TaskForecast, TaskStatus } from '@/api/workshop'
+import type { DueState, Notice, NoticeFilter, ServiceTask, TaskForecast, TaskStatus } from '@/api/workshop'
 import { partDate } from '../dates'
 
 type Section = 'due' | 'clarify' | 'next' | 'stored' | 'completed' | 'retired'
@@ -91,17 +91,27 @@ function sectionOf(item: Reminder, stored: boolean): Section {
 
 export function TaskList({
   rows,
+  filter,
+  matches,
   notices,
   renderNotice,
   complete,
+  onShowAll,
+  focusId,
   ...props
 }: ListActions & {
   rows: readonly CareRow[]
+  filter: NoticeFilter
+  /** The tasks the server found for the filter. */
+  matches?: ReadonlySet<string>
   /** Reminders without a task in `rows`, e.g. wear limits and rotations. */
   notices: readonly Notice[]
   renderNotice: (notice: Notice) => ReactNode
-  /** Whether every reminder is loaded, so that a section can state its size. */
+  /** Whether every match is loaded, so that a section can state its size. */
   complete: boolean
+  /** Leaves the filter; offered when nothing matches it. */
+  onShowAll: () => void
+  focusId?: string
 }) {
   const { t, i18n } = useTranslation()
   const units = useUnitFormatters()
@@ -109,15 +119,27 @@ export function TaskList({
   const gears = new Map(rows.filter(row => row.target.kind === 'gear').map(row => [row.target.id, row]))
   const entries: (TaskEntry | NoticeEntry)[] = [
     ...notices.map(notice => ({ notice, ...reminder(notice) })),
-    ...taskEntries(rows),
+    ...taskEntries(rows).filter(
+      entry => entry.task.id === focusId || (matchesFilter(entry, filter) && (!matches || matches.has(entry.task.id))),
+    ),
   ]
-  if (!entries.length) return <p className={mutedClass}>{t('workshop.care.empty.tasks')}</p>
+  if (!entries.length)
+    return (
+      <div className="space-y-2">
+        <p className={mutedClass}>{t(filter === 'all' ? 'workshop.care.empty.tasks' : 'workshop.care.empty.filter')}</p>
+        {filter !== 'all' && (
+          <button type="button" className={secondaryClass} onClick={onShowAll}>
+            {t('workshop.care.actions.showAll')}
+          </button>
+        )}
+      </div>
+    )
   const grouped = new Map<Section, (TaskEntry | NoticeEntry)[]>()
   for (const entry of entries) {
     const section = sectionOf(entry, 'notice' in entry ? !!entry.notice.stored : isStored(entry.row, gears))
     grouped.set(section, [...(grouped.get(section) ?? []), entry])
   }
-  const nothingDue = !grouped.has('due')
+  const nothingDue = (filter === 'all' || filter === 'open') && !grouped.has('due')
   const dueInStock = grouped.get('stored')?.some(entry => attention(entry) === 'due')
   return (
     <div className={`space-y-5 ${listGrid}`}>
@@ -133,7 +155,10 @@ export function TaskList({
           listed && (
             <section key={section} className={`space-y-1 ${listColumns}`}>
               <h4 className={`text-sm font-semibold md:col-span-full ${tone ?? ''}`}>
-                {complete ? t('workshop.care.stateHeading', { state: t(heading), count: listed.length }) : t(heading)}
+                {/* How much is due stands above the list; here the heading only marks it. */}
+                {complete && section !== 'due'
+                  ? t('workshop.care.stateHeading', { state: t(heading), count: listed.length })
+                  : t(heading)}
               </h4>
               <ul
                 className={`divide-y divide-neutral-200 border-y border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800 ${listColumns}`}

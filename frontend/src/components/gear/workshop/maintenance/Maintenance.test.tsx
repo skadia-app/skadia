@@ -619,9 +619,59 @@ describe('Workshop combined care view', () => {
     expect(screen.queryByRole('button', { name: 'Wartung erfassen' })).toBeNull()
   })
 
+  it('falls back to the task tab when the rotation tab is requested without a rotation view', () => {
+    render(<WorkshopMaintenance {...props} rows={[careRow()]} tab="rotation" />)
+    expect(screen.getByRole('radiogroup', { name: 'Aufgaben filtern' })).toBeInTheDocument()
+    expect(listed('Kette prüfen')).toBeInTheDocument()
+  })
+
   it('leaves out filter chips that would all count zero', () => {
     render(<WorkshopMaintenance {...props} rows={[]} notices={board([])} />)
     expect(screen.queryByRole('radiogroup', { name: 'Aufgaben filtern' })).toBeNull()
+  })
+
+  it('offers only filters with a match, each with the count of the notice board', () => {
+    const onFilterChange = vi.fn()
+    render(
+      <WorkshopMaintenance
+        {...props}
+        rows={[careRow()]}
+        notices={board([], { open: 4, measurements: 1, rotations: 2, unclear: 1, all: 6, due: 4, current: 1 })}
+        onFilterChange={onFilterChange}
+      />,
+    )
+    const chips = within(screen.getByRole('radiogroup', { name: 'Aufgaben filtern' })).getAllByRole('radio')
+    // The rotation notices count although the task rows hold one due task only.
+    expect(chips.map(chip => chip.textContent)).toEqual([
+      'Alle · 6',
+      'Offen · 4',
+      'Jetzt fällig · 4',
+      'Messhinweise · 1',
+      'Stand klären · 1',
+    ])
+    expect(chips[0]).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(chips[2])
+    expect(onFilterChange).toHaveBeenCalledWith('due')
+    expect(chips[2]).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it('keeps list and counts of the last filter while the next one loads and offers the way back', () => {
+    const onFilterChange = vi.fn()
+    const due = notice({ id: 'overdue-task', kind: 'task', state: 'due', task: status('overdue-task', 'due') })
+    const view = (extra: Partial<MaintenanceProps>) => (
+      <WorkshopMaintenance {...props} rows={[careRow()]} onFilterChange={onFilterChange} {...extra} />
+    )
+    const { rerender } = render(view({ notices: board([due], { unclear: 1, all: 3 }) }))
+    rerender(view({ filter: 'unclear', loading: true, listStatus: <p role="status">Wartungsplan wird geladen …</p> }))
+    expect(screen.getByRole('status')).toHaveTextContent('Wartungsplan wird geladen …')
+    expect(screen.getByRole('radio', { name: 'Jetzt fällig · 1' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Stand klären · 1' })).toHaveAttribute('aria-checked', 'true')
+    expect(listed('Kette prüfen')).toBeInTheDocument()
+    rerender(view({ filter: 'unclear', notices: { ...board([]), counts: board([due]).counts } }))
+    expect(listed('Kette prüfen')).toBeNull()
+    expect(screen.getByText('Keine Aufgabe passt zu diesem Filter.')).toBeInTheDocument()
+    fireEvent.click(button('Alle Aufgaben anzeigen'))
+    expect(onFilterChange).toHaveBeenLastCalledWith('all')
   })
 
   it('says that nothing is due, keeps open questions apart from what comes next and lists stock last', () => {
@@ -643,6 +693,27 @@ describe('Workshop combined care view', () => {
     expect(headings).toEqual(['Stand klären · 1', 'Als Nächstes · 2', 'Im Lager · 1'])
     const order = [...document.querySelectorAll<HTMLElement>('[data-care-id]')].map(item => item.dataset.careId)
     expect(order).toEqual(['question', 'soon', 'next', 'stock-task'])
+  })
+
+  it('groups tasks under state headings with their counts and fills the action only for due tasks', () => {
+    render(<WorkshopMaintenance {...props} rows={[careRow()]} />)
+    expect(screen.getByRole('heading', { name: 'Jetzt fällig' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Als Nächstes · 1' })).toBeInTheDocument()
+    const due = within(listed('Kette prüfen')!.closest('li') as HTMLElement)
+    const current = within(listed('Bremsen prüfen')!.closest('li') as HTMLElement)
+    expect(due.getByRole('button', { name: 'Erledigung erfassen: Kette prüfen' })).toHaveClass('bg-accent-DEFAULT')
+    expect(current.getByRole('button', { name: 'Erledigung erfassen: Bremsen prüfen' })).not.toHaveClass(
+      'bg-accent-DEFAULT',
+    )
+    expect(current.getByRole('button', { name: 'Bearbeiten' })).toBeInTheDocument()
+    expect(current.getByRole('button', { name: 'Löschen' })).toBeInTheDocument()
+  })
+
+  it('lists a reached wear limit with the tasks that are due now', () => {
+    const wear = notice({ id: chainWear, kind: 'measurement', state: 'wearLimit', name: 'Längung' })
+    render(<WorkshopMaintenance {...props} rows={[careRow()]} notices={board([wear])} />)
+    const headings = screen.getAllByRole('heading', { level: 4 }).map(item => item.textContent)
+    expect(headings).toEqual(['Jetzt fällig', 'Als Nächstes · 1'])
   })
 
   it('lists what has used the larger share of its limit first, then the earlier date', () => {
@@ -676,6 +747,14 @@ describe('Workshop combined care view', () => {
     expect(screen.getByText('Heute ist nichts fällig')).toBeInTheDocument()
   })
 
+  it('says how much of what is due lies in stock', () => {
+    const due = ['bike', 'shelf'].map(id =>
+      notice({ id, kind: 'task', state: 'due', name: id, stored: id === 'shelf' }),
+    )
+    render(<WorkshopMaintenance {...props} rows={[]} notices={board(due)} />)
+    expect(screen.getByRole('radio', { name: 'Jetzt fällig · 2 (1 im Lager)' })).toBeInTheDocument()
+  })
+
   it('takes a reading from a reached wear limit in the plan', () => {
     const latest = reading('worn', since, 1, 0.6)
     const wear = notice({
@@ -689,7 +768,60 @@ describe('Workshop combined care view', () => {
     fireEvent.click(button('Messwert erfassen'))
     expect(dialog().getByLabelText('Messreihe')).toHaveValue(series.id)
   })
+
+  it('counts the tasks of the plan independently of the filter', () => {
+    const rotation = notice({
+      id: 'rotation-a',
+      kind: 'rotation',
+      state: 'due',
+      name: 'Kettenwechsel',
+      rotation: {
+        id: 'rotation-a',
+        target: gear,
+        metric: 'distance_m',
+        limit: 500000,
+        minimum: 500000,
+        complete: true,
+      },
+    })
+    const wear = notice({ id: chainWear, kind: 'measurement', state: 'wearLimit', name: 'Längung' })
+    const unclearTask = notice({ id: 'unclear-task', kind: 'task', state: 'unclear', name: 'Federgabel warten' })
+    const warning = notice({ id: 'soon-task', kind: 'task', state: 'dueSoon', name: 'Einsätze zählen' })
+    const rows = [rotation, wear, unclearTask, warning]
+    const all = board(rows)
+    const view = (filter: string, matches: Notice[]) => (
+      <WorkshopMaintenance
+        {...props}
+        rows={[]}
+        notices={{ ...all, matches: matches.length, rows: matches }}
+        filter={filter as never}
+      />
+    )
+    const { rerender } = render(view('all', rows))
+    for (const name of ['Jetzt fällig · 2', 'Bald fällig · 1', 'Stand klären · 1'])
+      expect(screen.getByRole('radio', { name })).toBeInTheDocument()
+    expect(screen.queryByText(/jetzt fällig/)).toBeNull()
+    for (const name of ['Kettenwechsel', 'Längung', 'Federgabel warten', 'Einsätze zählen']) {
+      expect(screen.getByRole('button', { name })).toBeInTheDocument()
+    }
+    rerender(view('due', [rotation, wear]))
+    expect(screen.getByRole('button', { name: 'Kettenwechsel' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Längung' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Federgabel warten' })).toBeNull()
+    rerender(view('measurement', [wear]))
+    expect(screen.getByRole('button', { name: 'Längung' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Kettenwechsel' })).toBeNull()
+    expect(screen.queryByText('Keine Aufgaben in dieser Auswahl.')).toBeNull()
+    rerender(view('unclear', [unclearTask]))
+    expect(screen.getByRole('button', { name: 'Federgabel warten' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Einsätze zählen' })).toBeNull()
+    for (const name of ['Jetzt fällig · 2', 'Bald fällig · 1', 'Stand klären · 1'])
+      expect(screen.getByRole('radio', { name })).toBeInTheDocument()
+    expect(screen.queryByText(/jetzt fällig/)).toBeNull()
+  })
 })
+
+const chainWear = 'chain-reading'
 
 describe('Workshop care view notice focus', () => {
   beforeEach(() => rotationView.mockClear())
@@ -724,6 +856,74 @@ describe('Workshop care view notice focus', () => {
     render(<WorkshopMaintenance {...props} rows={[]} notices={board([rotation])} onRotationNotice={onRotationNotice} />)
     fireEvent.click(screen.getByRole('button', { name: 'Kettenwechsel' }))
     expect(onRotationNotice).toHaveBeenCalledWith(rotation)
+  })
+
+  it('follows a measurement notice to its series and keeps the chosen filter for the way back', () => {
+    const wear = notice({
+      id: series.id,
+      kind: 'measurement',
+      state: 'wearLimit',
+      measurement: measurement(undefined, true),
+    })
+    const row = careRow({ measurements: [measurement(reading('now', '2025-03-01T08:00:00Z', 1, 0.5), true)] })
+    render(<WorkshopMaintenance {...props} rows={[row]} notices={board([wear])} />)
+    fireEvent.click(screen.getByRole('radio', { name: /^Offen/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Längung' }))
+    expect(button('Messungen')).toHaveAttribute('aria-current', 'page')
+    expect(careItem(series.id)).toHaveFocus()
+    fireEvent.click(button('Aufgaben'))
+    expect(screen.getByRole('radio', { name: /^Offen/ })).toHaveAttribute('aria-checked', 'true')
+    expect(listed('Bremsen prüfen')).toBeNull()
+    expect(listed('Kette prüfen')).toBeInTheDocument()
+  })
+
+  it('shows a followed task despite a contradicting filter and restores the filter without it', () => {
+    const view = (focusId?: string, filter: 'due' | 'measurement' = 'due') => (
+      <WorkshopMaintenance {...props} rows={[careRow()]} filter={filter} focusId={focusId} />
+    )
+    const { rerender } = render(view())
+    expect(listed('Kette prüfen')).toBeInTheDocument()
+    expect(listed('Bremsen prüfen')).toBeNull()
+    rerender(view('current-task'))
+    expect(listed('Bremsen prüfen')).toBeInTheDocument()
+    expect(careItem('current-task')).toHaveFocus()
+    rerender(view())
+    expect(listed('Bremsen prüfen')).toBeNull()
+    expect(screen.getByRole('radio', { name: /^Jetzt fällig/ })).toHaveAttribute('aria-checked', 'true')
+    rerender(view(undefined, 'measurement'))
+    expect(listed('Kette prüfen')).toBeNull()
+    rerender(view('current-task', 'measurement'))
+    expect(listed('Bremsen prüfen')).toBeInTheDocument()
+    expect(listed('Kette prüfen')).toBeNull()
+  })
+
+  it('keeps a followed notice in the list of notices outside the loaded rows', () => {
+    const wear = notice({ id: 'elsewhere', kind: 'measurement', state: 'wearLimit', name: 'Profil' })
+    const { rerender } = render(<WorkshopMaintenance {...props} rows={[]} notices={board([wear])} filter="unclear" />)
+    expect(screen.queryByRole('button', { name: 'Profil' })).toBeNull()
+    rerender(<WorkshopMaintenance {...props} rows={[]} notices={board([wear])} filter="unclear" focusId="elsewhere" />)
+    expect(screen.getByRole('button', { name: 'Profil' })).toBeInTheDocument()
+  })
+
+  it('limits a filtered list to the tasks the server found', () => {
+    const definitions = ['found', 'missed'].map(id => ({ ...task, id, name: id }))
+    const tasks = definitions.map(({ id }) => status(id, 'due'))
+    const found = notice({ id: 'found', kind: 'task', state: 'due', task: tasks[0] })
+    const view = (focusId?: string) => (
+      <WorkshopMaintenance
+        {...props}
+        rows={[careRow({ definitions, tasks })]}
+        notices={board([found])}
+        filter="due"
+        onFilterChange={vi.fn()}
+        focusId={focusId}
+      />
+    )
+    const { rerender } = render(view())
+    expect(listed('found')).toBeInTheDocument()
+    expect(listed('missed')).toBeNull()
+    rerender(view('missed'))
+    expect(listed('missed')).toBeInTheDocument()
   })
 
   it('replaces the lists with the list status', () => {

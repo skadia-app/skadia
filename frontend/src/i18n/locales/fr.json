@@ -7224,6 +7224,7 @@
         "reading": "Mesure",
         "missingLimit": "Cette série de mesures n’a pas de seuil d’usure. Rien ne te préviendra donc quand la pièce sera usée.",
         "readingUnit": "Mesure en {{unit}}",
+        "filter": "Filtrer les tâches",
         "target": "Équipement ou pièce",
         "chooseTarget": "Choisis un équipement ou une pièce",
         "unknownStart": "Le début est encore inconnu",
@@ -7298,7 +7299,8 @@
         "tasks": "Aucune tâche dans cette sélection.",
         "measurements": "Aucune série de mesures pour le moment.",
         "readings": "Aucune mesure enregistrée pour le moment.",
-        "log": "Aucune intervention enregistrée sur cette période."
+        "log": "Aucune intervention enregistrée sur cette période.",
+        "filter": "Aucune tâche ne correspond à ce filtre."
       },
       "editor": {
         "task": "Tâche d’entretien",

@@ -7224,6 +7224,7 @@
         "reading": "Valor medido",
         "missingLimit": "Esta serie de mediciones no tiene límite de desgaste. Nada te avisará cuando la pieza esté gastada.",
         "readingUnit": "Valor medido en {{unit}}",
+        "filter": "Filtrar tareas",
         "target": "Equipamiento o pieza",
         "chooseTarget": "Elige equipamiento o pieza",
         "unknownStart": "El inicio aún se desconoce",
@@ -7298,7 +7299,8 @@
         "tasks": "No hay tareas en esta selección.",
         "measurements": "Aún no hay series de mediciones.",
         "readings": "Aún no hay mediciones registradas.",
-        "log": "No hay trabajos registrados en este periodo."
+        "log": "No hay trabajos registrados en este periodo.",
+        "filter": "Ninguna tarea coincide con este filtro."
       },
       "editor": {
         "task": "Tarea de mantenimiento",

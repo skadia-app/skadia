@@ -7224,6 +7224,7 @@
         "reading": "Messwert",
         "missingLimit": "Diese Messreihe hat keine Verschleißgrenze. Deshalb weist dich nichts darauf hin, wenn das Teil verschlissen ist.",
         "readingUnit": "Messwert in {{unit}}",
+        "filter": "Aufgaben filtern",
         "target": "Ausrüstung oder Teil",
         "chooseTarget": "Ausrüstung oder Teil auswählen",
         "unknownStart": "Beginn ist noch unbekannt",
@@ -7298,7 +7299,8 @@
         "tasks": "Keine Aufgaben in dieser Auswahl.",
         "measurements": "Noch keine Messreihen vorhanden.",
         "readings": "Noch keine Messwerte erfasst.",
-        "log": "In diesem Zeitraum sind keine Arbeiten erfasst."
+        "log": "In diesem Zeitraum sind keine Arbeiten erfasst.",
+        "filter": "Keine Aufgabe passt zu diesem Filter."
       },
       "editor": {
         "task": "Wartungsaufgabe",

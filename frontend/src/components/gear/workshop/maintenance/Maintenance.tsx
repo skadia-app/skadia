@@ -2,6 +2,7 @@ import { History, Plus, Repeat2, Ruler, Wrench } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
+import { Pill } from '@/components/ui/Pill'
 import { useAuthSessionRevision } from '@/lib/authSession'
 import { useCurrentUserId } from '@/providers/UserProvider'
 import { CareStatus, MeasurementList, TargetContext, TargetName, taskOrigin, WorkLog } from './CareLists'
@@ -10,11 +11,12 @@ import { fieldClass, inputClass, linkClass, mutedClass, primaryClass, secondaryC
 import { deletableEvent } from './commands'
 import { DeleteCareEditor } from './DeleteCareEditor'
 import { MeasurementEditor } from './MeasurementEditor'
+import { filterCount, filterText, matchesFilter, noticeFilters, reminder } from './noticeState'
 import { TaskEditor } from './TaskEditor'
 import { TaskList } from './TaskList'
 import { rowActionsClass } from './listLayout'
 import type { CareChange, CareEditor, CareTab, CareView, MaintenanceProps } from './types'
-import type { CareSection, Notice, ServiceSeries } from '@/api/workshop'
+import type { CareSection, Notice, NoticeFilter, ServiceSeries } from '@/api/workshop'
 import { useCareEditorRecords } from './useCareEditorRecords'
 import { WorkEditor } from './WorkEditor'
 import { ReadState, SkeletonRows } from '../readState'
@@ -45,12 +47,21 @@ function MaintenancePanel(props: MaintenanceProps) {
   const care = useCareSummary(zone)
   const place = usePlaceLabel(rows)
   const [localTab, setLocalTab] = useState<CareView>('tasks')
+  const [localFilter, setLocalFilter] = useState<NoticeFilter>('all')
   const [editor, edit] = useState<CareEditor | null>(null)
   const [noticeFocus, setNoticeFocus] = useState<string>()
   const panel = useRef<HTMLDivElement>(null)
   const requestedTab = props.tab ?? localTab
   const tab = requestedTab === 'rotation' && !props.rotation ? 'tasks' : requestedTab
+  const filter = props.filter ?? localFilter
   const focus = noticeFocus ?? focusId
+  // The last loaded filter keeps its list and counts in place until the next one has arrived.
+  const [settled, settle] = useState({ filter, notices })
+  if (notices && notices !== settled.notices) settle({ filter, notices })
+  const shown = notices || !props.loading ? { filter, notices } : settled
+  const counts = (notices ?? settled.notices)?.counts
+  // Filters without a match only push the others apart.
+  const chips = noticeFilters.filter(name => name === 'all' || name === filter || !counts || filterCount(name, counts))
 
   function selectTab(value: CareView) {
     setLocalTab(value)
@@ -70,7 +81,15 @@ function MaintenancePanel(props: MaintenanceProps) {
   }, [editor, tab, focus, rows, events])
 
   const tasksInRows = new Set(rows.flatMap(row => (row.care?.definitions ?? []).map(task => task.id)))
-  const extraNotices = (notices?.rows ?? []).filter(notice => !notice.task || !tasksInRows.has(notice.task.id))
+  const extraNotices = (shown.notices?.rows ?? []).filter(notice => {
+    if (notice.task && tasksInRows.has(notice.task.id)) return false
+    // A followed notice stays visible even when the chosen filter would hide it.
+    return notice.id === focus || matchesFilter(reminder(notice), shown.filter)
+  })
+  const noticeTasks =
+    shown.filter !== 'all' && props.onFilterChange && shown.notices
+      ? new Set((shown.notices.rows ?? []).flatMap(notice => (notice.task ? [notice.task.id] : [])))
+      : undefined
   const byTarget = new Map(rows.map(row => [targetKey(row.target), row]))
   const section: CareSection | undefined =
     tab === 'tasks' ? 'notices' : tab === 'measurements' ? 'points' : tab === 'log' ? 'events' : undefined
@@ -97,6 +116,12 @@ function MaintenancePanel(props: MaintenanceProps) {
       setNoticeFocus(notice.id)
     } else if (notice.kind === 'rotation') onRotationNotice?.(notice)
     else onTargetSelect?.(notice.target)
+  }
+
+  function selectFilter(value: NoticeFilter) {
+    setLocalFilter(value)
+    setNoticeFocus(undefined)
+    props.onFilterChange?.(value)
   }
 
   function renderNotice(notice: Notice) {
@@ -197,10 +222,46 @@ function MaintenancePanel(props: MaintenanceProps) {
           })}
         </nav>
         <div ref={panel} className="space-y-4 p-4">
-          {tab !== 'rotation' && props.listStatus}
-          {props.loading && tab !== 'rotation' && <SkeletonRows rows={4} />}
-          {tab === 'tasks' && !props.listStatus && !props.loading && (
-            <TaskList {...listProps} notices={extraNotices} renderNotice={renderNotice} complete={!hasMore?.notices} />
+          {tab === 'tasks' && (
+            <div className="flex flex-wrap items-center gap-2">
+              {chips.length > 1 && (
+                <div
+                  role="radiogroup"
+                  aria-label={t('workshop.care.fields.filter')}
+                  className="flex flex-wrap items-center gap-2"
+                >
+                  {chips.map(name => (
+                    <Pill
+                      key={name}
+                      size="sm"
+                      role="radio"
+                      ariaChecked={filter === name}
+                      active={filter === name}
+                      onClick={() => selectFilter(name)}
+                    >
+                      {filterText(name, counts, t)}
+                    </Pill>
+                  ))}
+                </div>
+              )}
+              {props.loading && props.listStatus}
+            </div>
+          )}
+          {(tab === 'tasks' ? !props.loading : tab !== 'rotation') && props.listStatus}
+          {props.loading && (tab === 'tasks' ? !shown.notices : tab !== 'rotation') && <SkeletonRows rows={4} />}
+          {tab === 'tasks' && (!props.listStatus || (props.loading && shown.notices)) && (
+            <div aria-busy={props.loading} className={props.loading ? 'opacity-60' : undefined}>
+              <TaskList
+                {...listProps}
+                filter={shown.filter}
+                matches={noticeTasks}
+                notices={extraNotices}
+                renderNotice={renderNotice}
+                complete={!hasMore?.notices}
+                onShowAll={() => selectFilter('all')}
+                focusId={focus}
+              />
+            </div>
           )}
           {tab === 'measurements' && !props.listStatus && <MeasurementList {...listProps} points={points ?? []} />}
           {tab === 'log' && !props.listStatus && (

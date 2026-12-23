@@ -7224,6 +7224,7 @@
         "reading": "Misurazione",
         "missingLimit": "Questa serie di misurazioni non ha una soglia di usura. Nulla ti avviserà quando il componente sarà usurato.",
         "readingUnit": "Misurazione in {{unit}}",
+        "filter": "Filtra le attività",
         "target": "Attrezzatura o componente",
         "chooseTarget": "Scegli un’attrezzatura o un componente",
         "unknownStart": "L’inizio è ancora sconosciuto",
@@ -7298,7 +7299,8 @@
         "tasks": "Nessun intervento in questa selezione.",
         "measurements": "Nessuna serie di misurazioni.",
         "readings": "Ancora nessuna misurazione registrata.",
-        "log": "Nessun lavoro registrato in questo periodo."
+        "log": "Nessun lavoro registrato in questo periodo.",
+        "filter": "Nessuna attività corrisponde a questo filtro."
       },
       "editor": {
         "task": "Intervento di manutenzione",

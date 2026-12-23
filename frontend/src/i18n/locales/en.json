@@ -7224,6 +7224,7 @@
         "reading": "Reading",
         "missingLimit": "This measurement series has no wear limit, so nothing will tell you when the part is worn.",
         "readingUnit": "Reading in {{unit}}",
+        "filter": "Filter tasks",
         "target": "Equipment or part",
         "chooseTarget": "Choose equipment or part",
         "unknownStart": "The start is still unknown",
@@ -7298,7 +7299,8 @@
         "tasks": "No tasks in this selection.",
         "measurements": "No measurement series yet.",
         "readings": "No readings recorded yet.",
-        "log": "No work recorded in this period."
+        "log": "No work recorded in this period.",
+        "filter": "No task matches this filter."
       },
       "editor": {
         "task": "Maintenance task",
