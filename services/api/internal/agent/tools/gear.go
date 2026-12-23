@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
 var getGearStatsInputSchema = json.RawMessage(`{
@@ -317,7 +318,7 @@ func executeGetGearStats(ctx context.Context, deps *Deps, userID string, args js
 		return nil, err
 	}
 
-	conditions := []string{"user_id = $1"}
+	conditions := []string{"user_id = $1", workshop.NotConvertedSQL}
 	params := []any{userID}
 	if req.GearID != "" {
 		params = append(params, req.GearID)
@@ -458,7 +459,7 @@ func executeGearList(ctx context.Context, deps *Deps, userID string, args json.R
 		return nil, err
 	}
 
-	conditions := []string{"user_id = $1"}
+	conditions := []string{"user_id = $1", workshop.NotConvertedSQL}
 	params := []any{userID}
 	if req.Status != "" {
 		params = append(params, req.Status)

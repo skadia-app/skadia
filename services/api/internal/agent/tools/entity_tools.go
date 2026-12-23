@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
 type resolveEntityArgs struct {
@@ -97,7 +98,7 @@ func executeResolveEntity(ctx context.Context, deps *Deps, userID string, raw js
 		sql = `
 			SELECT id::text, name, 'gear' AS entity_type, type, status, is_retired
 			FROM gear
-			WHERE user_id = $1 AND name ILIKE $2
+			WHERE user_id = $1 AND ` + workshop.NotConvertedSQL + ` AND name ILIKE $2
 			ORDER BY is_retired ASC, name ASC
 			LIMIT $3`
 		params = []any{userID, query, limit}
@@ -150,7 +151,7 @@ func executeFindGear(ctx context.Context, deps *Deps, userID string, raw json.Ra
 		SELECT id::text, name, type, scope, status, is_retired,
 		       total_distance_m, total_time_s, total_activities
 		FROM gear
-		WHERE user_id = $1
+		WHERE user_id = $1 AND ` + workshop.NotConvertedSQL + `
 		  AND name ILIKE $2
 		  AND ($3 = '' OR type = $3 OR type LIKE ($3 || '.%'))
 		  AND ($4::boolean OR COALESCE(is_retired, false) = false)

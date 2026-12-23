@@ -11,6 +11,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/rules"
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
 type ruleConfirmationPreview struct {
@@ -108,7 +109,7 @@ func ruleTargetNames(ctx context.Context, deps *Deps, userID string, targets []m
 	}
 	rows, err := queryRowsForUser(ctx, deps, userID, `
   SELECT id::text AS id, name FROM tags WHERE user_id=$1 AND id=ANY($2::uuid[])
-  UNION ALL SELECT id::text, name FROM gear WHERE user_id=$1 AND id=ANY($3::uuid[])
+  UNION ALL SELECT id::text, name FROM gear WHERE user_id=$1 AND id=ANY($3::uuid[]) AND `+workshop.NotConvertedSQL+`
   UNION ALL SELECT id::text, COALESCE(NULLIF(custom_name,''),NULLIF(product_name,''),NULLIF(manufacturer,''),type)
     FROM devices WHERE user_id=$1 AND id=ANY($4::uuid[])
   UNION ALL SELECT id::text, name FROM segments WHERE created_by=$1 AND id=ANY($5::uuid[])
