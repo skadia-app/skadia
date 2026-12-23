@@ -6567,7 +6567,23 @@
       }
     },
     "catalog": {
+      "kind": {
+        "string": "Texto",
+        "number": "Número",
+        "boolean": "Sí o no",
+        "enum": "Opción única",
+        "enum_with_freetext": "Opción o texto libre",
+        "search_enum": "Opción con búsqueda",
+        "multi_enum": "Opción múltiple",
+        "unit_number": "Número con unidad",
+        "object": "Subcampos"
+      },
       "otherTypes": "Otros tipos de pieza",
+      "typeFieldOptions": "{{names}} y {{count}} más",
+      "areas": {
+        "several": "En varias áreas",
+        "none": "Aún sin usar en ningún tipo"
+      },
       "discardConfirm": "Descartar",
       "discardCancel": "Seguir editando"
     },

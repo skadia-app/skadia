@@ -6567,7 +6567,23 @@
       }
     },
     "catalog": {
+      "kind": {
+        "string": "Text",
+        "number": "Number",
+        "boolean": "Yes or no",
+        "enum": "Single choice",
+        "enum_with_freetext": "Choice or custom text",
+        "search_enum": "Searchable choice",
+        "multi_enum": "Multiple choice",
+        "unit_number": "Number with unit",
+        "object": "Nested fields"
+      },
       "otherTypes": "Other part types",
+      "typeFieldOptions": "{{names}} and {{count}} more",
+      "areas": {
+        "several": "In several areas",
+        "none": "Not used by any type yet"
+      },
       "discardConfirm": "Discard",
       "discardCancel": "Keep editing"
     },

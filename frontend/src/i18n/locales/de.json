@@ -6567,7 +6567,23 @@
       }
     },
     "catalog": {
+      "kind": {
+        "string": "Text",
+        "number": "Zahl",
+        "boolean": "Ja oder Nein",
+        "enum": "Einfachauswahl",
+        "enum_with_freetext": "Auswahl oder Freitext",
+        "search_enum": "Durchsuchbare Auswahl",
+        "multi_enum": "Mehrfachauswahl",
+        "unit_number": "Zahl mit Einheit",
+        "object": "Unterfelder"
+      },
       "otherTypes": "Weitere Teiletypen",
+      "typeFieldOptions": "{{names}} und {{count}} weitere",
+      "areas": {
+        "several": "In mehreren Bereichen",
+        "none": "Noch keinem Typ zugeordnet"
+      },
       "discardConfirm": "Verwerfen",
       "discardCancel": "Weiter bearbeiten"
     },
