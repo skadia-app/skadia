@@ -214,7 +214,7 @@ var ErrEmailCollision = fmt.Errorf("email already registered")
 
 // allUserColumns is the shared column list for scanning a full model.User.
 const allUserColumns = `id, username, display_name, email, is_admin, is_active,
-	COALESCE(locale, 'en'), COALESCE(units, 'metric'), created_at, updated_at, password_hash, email_verified, registration_source,
+	COALESCE(locale, 'en'), COALESCE(units, 'metric'), currency, created_at, updated_at, password_hash, email_verified, registration_source,
 	password_changed_at, last_login_at, failed_login_count, login_delay_until,
 	deleted_at, must_change_password, pending_email, COALESCE(timezone, ''), pending_approval`
 
@@ -223,7 +223,7 @@ func scanUser(row pgx.Row) (*model.User, error) {
 	var u model.User
 	err := row.Scan(
 		&u.ID, &u.Username, &u.DisplayName, &u.Email,
-		&u.IsAdmin, &u.IsActive, &u.Locale, &u.Units, &u.CreatedAt, &u.UpdatedAt,
+		&u.IsAdmin, &u.IsActive, &u.Locale, &u.Units, &u.Currency, &u.CreatedAt, &u.UpdatedAt,
 		&u.PasswordHash, &u.EmailVerified, &u.RegistrationSrc,
 		&u.PasswordChangedAt, &u.LastLoginAt, &u.FailedLoginCount, &u.LoginDelayUntil,
 		&u.DeletedAt, &u.MustChangePassword, &u.PendingEmail, &u.Timezone,
@@ -817,6 +817,8 @@ func (db *DB) CheckUsernameCollision(ctx context.Context, username, excludeUserI
 // stored value.
 type AccountUpdate struct {
 	Username, DisplayName, Locale, Units, Timezone *string
+	// Currency is the default currency; an empty string removes it.
+	Currency *string
 }
 
 // accountZoneLockTimeout limits each wait for a lock while a zone change holds
@@ -827,7 +829,9 @@ const accountZoneLockTimeout = "100ms"
 // UpdateAccount stores the changes in one transaction. When the time zone
 // changes, the activities whose training load now counts for another day are
 // queued in the same transaction (enqueueAccountZoneChangeTx). It returns
-// ErrUnknownTimeZone for an unknown zone.
+// ErrUnknownTimeZone for an unknown zone. A new currency also applies to
+// equipment without any recorded amount; its prices would otherwise be in one
+// the user never chose.
 //
 // A zone change needs the user's row and queue rows of many activities. No
 // fixed order suits every other writer: a delete queues dependent activities
@@ -865,6 +869,15 @@ func updateAccountTx(ctx context.Context, tx pgx.Tx, userID string, in AccountUp
 			return 0, err
 		}
 	}
+	newCurrency := in.Currency != nil && *in.Currency != ""
+	if newCurrency {
+		// The equipment refuses changes while a workshop change runs. Wait for
+		// its end instead of failing, and before the user's row is locked: the
+		// workshop change may need it.
+		if err := shareWorkshop(ctx, tx, userID); err != nil {
+			return 0, err
+		}
+	}
 	var previous, current string
 	// Lock the row so concurrent updates see the latest zone.
 	if err := tx.QueryRow(ctx, `
@@ -888,11 +901,23 @@ func updateAccountTx(ctx context.Context, tx pgx.Tx, userID string, in AccountUp
 			locale       = COALESCE($3, locale),
 			units        = COALESCE($4, units),
 			timezone     = COALESCE($5, timezone),
+			currency     = CASE WHEN $6::text IS NULL THEN currency ELSE NULLIF($6, '') END,
 			updated_at   = NOW()
 		WHERE id = $1
 		RETURNING timezone`,
-		userID, in.DisplayName, in.Locale, in.Units, in.Timezone).Scan(&current); err != nil {
+		userID, in.DisplayName, in.Locale, in.Units, in.Timezone, in.Currency).Scan(&current); err != nil {
 		return 0, err
+	}
+	if newCurrency {
+		if _, err := tx.Exec(ctx, `
+			UPDATE gear g SET currency = $2
+			WHERE g.user_id = $1 AND g.currency IS DISTINCT FROM $2 AND g.purchase_price IS NULL
+			  AND NOT `+workshopActiveSQL("$1")+`
+			  AND NOT EXISTS (SELECT FROM gear_components c WHERE c.gear_id = g.id AND c.purchase_price IS NOT NULL)
+			  AND NOT EXISTS (SELECT FROM gear_service_events s JOIN gear_components c ON c.id = s.component_id
+			                  WHERE c.gear_id = g.id AND s.cost IS NOT NULL)`, userID, *in.Currency); err != nil {
+			return 0, fmt.Errorf("update equipment currency: %w", err)
+		}
 	}
 	if previous == current {
 		return 0, nil
