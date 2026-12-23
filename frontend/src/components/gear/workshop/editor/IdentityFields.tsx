@@ -2,8 +2,9 @@ import { type ReactNode, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { deepEqual } from '@/lib/deepEqual'
 import { isEmptyValue } from '@/lib/emptyValue'
-import { weightLabel } from '@/lib/technicalUnits'
+import { unitLabel, weightLabel } from '@/lib/technicalUnits'
 import { useUser } from '@/providers/UserProvider'
+import { Plus } from 'lucide-react'
 import type { WorkshopIdentityInput } from '@/api/workshop'
 import ConfirmModal from '@/components/ConfirmModal'
 import WeightInput from '@/components/gear/inputs/WeightInput'
@@ -21,10 +22,74 @@ import {
   withType,
 } from './catalog'
 import { grid, Section, SelectField, type FieldsProps } from './fields'
-import { fieldClass, inputClass } from '../controls'
+import { fieldClass, inputClass, linkButtonClass } from '../controls'
 import { formatLocalDay } from '../dates'
 import { IdentityCodeFields, LinksEditor } from '../IdentityExtras'
+import { NumberField } from '../NumberField'
 import { identityCodeLabels, identityCodesFor, isIdentityCodeKey } from '../identityCodes'
+
+type FreeField = NonNullable<WorkshopIdentityInput['freeFields']>[number]
+function ExtraField({
+  field,
+  change,
+  remove,
+}: {
+  field: FreeField
+  change: (f: FreeField) => void
+  remove: () => void
+}) {
+  const { t } = useTranslation()
+  return (
+    <div className="space-y-1">
+      <div className={grid}>
+        <label className={fieldClass}>
+          {t('workshop.editor.fieldName')}
+          <input
+            className={inputClass}
+            value={field.label}
+            required
+            onChange={e => change({ ...field, label: e.target.value })}
+          />
+        </label>
+        {typeof field.value === 'boolean' ? (
+          <SelectField
+            label={t('workshop.editor.fieldValue')}
+            value={String(field.value)}
+            onChange={v => change({ ...field, value: v === 'true' })}
+          >
+            <option value="true">{t('gearPages.form.yes')}</option>
+            <option value="false">{t('gearPages.form.no')}</option>
+          </SelectField>
+        ) : (
+          <label className={fieldClass}>
+            {t('workshop.editor.fieldValue')} {field.unit && unitLabel(field.unit, t)}
+            {typeof field.value === 'number' || field.value === null ? (
+              <NumberField
+                className={inputClass}
+                signed
+                required
+                value={String(field.value ?? '')}
+                onChange={text =>
+                  change({ ...field, value: text && Number.isFinite(Number(text)) ? Number(text) : null })
+                }
+              />
+            ) : (
+              <input
+                className={inputClass}
+                value={String(field.value ?? '')}
+                required
+                onChange={e => change({ ...field, value: e.target.value })}
+              />
+            )}
+          </label>
+        )}
+      </div>
+      <button className={linkButtonClass} type="button" data-edits onClick={remove}>
+        {t('gearPages.actions.remove')}
+      </button>
+    </div>
+  )
+}
 
 export function IdentityFields({
   schema,
@@ -43,6 +108,7 @@ export function IdentityFields({
   const [confirm, setConfirm] = useState<{ next: WorkshopIdentityInput; lost: string[]; kept: string[] }>()
   const identity = draft.identity
   const attributes = identity.attributes ?? {}
+  const extras = identity.freeFields ?? []
   const patch = (changes: Partial<WorkshopIdentityInput>) => update({ identity: { ...identity, ...changes } })
   // A field the catalog hides stays while its stored value is edited.
   const [stored] = useState(attributes)
@@ -105,6 +171,7 @@ export function IdentityFields({
     identity.model,
     ...codes.filter(key => !isEmptyValue(attributes[key])).map(key => t(identityCodeLabels[key])),
     ...fields.filter(a => !isEmptyValue(attributes[a.key])).map(a => gearSchemaLabel(a, language)),
+    ...extras.map(f => f.label),
   ]
     .filter(Boolean)
     .join(' · ')
@@ -198,6 +265,26 @@ export function IdentityFields({
               // A cleared number keeps its unit here; what is empty is left out when the part is sent.
               onChange={(key, value) => patch({ attributes: { ...attributes, [key]: value } })}
             />
+            {extras.map(field => (
+              <ExtraField
+                key={field.key}
+                field={field}
+                change={next => patch({ freeFields: extras.map(f => (f === field ? next : f)) })}
+                remove={() => patch({ freeFields: extras.filter(f => f !== field) })}
+              />
+            ))}
+            <div className="flex flex-wrap gap-x-4">
+              <button
+                className={linkButtonClass}
+                type="button"
+                onClick={() =>
+                  patch({ freeFields: [...extras, { key: 'field_' + crypto.randomUUID(), label: '', value: '' }] })
+                }
+              >
+                <Plus aria-hidden className="size-4" />
+                {t('workshop.editor.addField')}
+              </button>
+            </div>
           </div>
           <label className={fieldClass}>
             {t('gearPages.form.notes')}

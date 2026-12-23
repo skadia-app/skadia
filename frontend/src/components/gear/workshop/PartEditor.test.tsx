@@ -94,6 +94,37 @@ describe('PartEditor', () => {
       },
     ])
   })
+  it('reopens the failing section and keeps unrelated metadata during edit', () => {
+    const { review } = show({ intent: 'edit', row: part, inventory: [part] })
+    set('Field name', '')
+    submit()
+    expect(review).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('Field name').closest('details')?.open).toBe(true)
+    expect(document.activeElement).toBe(screen.getByLabelText('Field name'))
+    set('Field name', 'Alloy')
+    set('Brand', 'Model works')
+    submit()
+    const identity = review.mock.calls[0][0][0].data.identity
+    expect(identity).toMatchObject({
+      name: 'Spare',
+      brand: 'Model works',
+      serialNumber: '123',
+      attributes: { quantity: 32 },
+      freeFields: [{ key: 'alloy', label: 'Alloy', value: 'A' }],
+    })
+    expect(identity).not.toHaveProperty('definition')
+  })
+  it('reads a number of an own field in the notation of the language', () => {
+    const field = { key: 'gap', label: 'Gap', value: 1.5 }
+    const measured = { ...part, identity: { ...part.identity!, freeFields: [field] } }
+    const { review } = show({ intent: 'edit', row: measured, inventory: [measured] })
+    set('Value', 'wide')
+    submit()
+    expect(review).not.toHaveBeenCalled()
+    set('Value', '-2,25')
+    submit()
+    expect(review.mock.calls[0][0][0].data.identity.freeFields).toEqual([{ ...field, value: -2.25 }])
+  })
   it('records trade item numbers and links of a part and keeps them through a type change', () => {
     const linked = { ...part, identity: { ...part.identity!, links: [{ url: 'https://shop.example/spokes' }] } }
     const { review } = show({ intent: 'edit', row: linked, inventory: [linked] })
