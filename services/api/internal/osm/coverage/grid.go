@@ -122,6 +122,12 @@ func (g *CoverageGrid) SamplePoint(p orb.Point) uint8 {
 // SampleLine samples a LineString at ~intervalM spacing. O(n + m) amortized.
 // Pre-computes cumulative distances, then walks segIdx forward (never backward).
 func (g *CoverageGrid) SampleLine(ls orb.LineString, intervalM float64) []uint8 {
+	return sampleLine(ls, intervalM, g.SamplePoint)
+}
+
+// sampleLine returns the values sample gives for points along ls, about
+// intervalM apart.
+func sampleLine(ls orb.LineString, intervalM float64, sample func(orb.Point) uint8) []uint8 {
 	if len(ls) < 2 {
 		return nil
 	}
@@ -134,7 +140,7 @@ func (g *CoverageGrid) SampleLine(ls orb.LineString, intervalM float64) []uint8 
 	totalM := cumDist[len(ls)-1]
 	if totalM < 1.0 {
 		mid := orb.Point{(ls[0][0] + ls[len(ls)-1][0]) / 2, (ls[0][1] + ls[len(ls)-1][1]) / 2}
-		return []uint8{g.SamplePoint(mid)}
+		return []uint8{sample(mid)}
 	}
 
 	nSamples := max(2, min(1000, int(math.Ceil(totalM/intervalM))))
@@ -157,7 +163,7 @@ func (g *CoverageGrid) SampleLine(ls orb.LineString, intervalM float64) []uint8 
 			ls[segIdx][0] + frac*(ls[segIdx+1][0]-ls[segIdx][0]),
 			ls[segIdx][1] + frac*(ls[segIdx+1][1]-ls[segIdx][1]),
 		}
-		results = append(results, g.SamplePoint(pt))
+		results = append(results, sample(pt))
 	}
 	return results
 }
