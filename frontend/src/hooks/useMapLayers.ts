@@ -84,12 +84,11 @@ function buildResult(
   }
 }
 
-export function useMapLayers(): UseMapLayersResult {
+function useCatalog(query: { queryKey: string[]; queryFn: () => Promise<MapLayerCatalog> }): UseMapLayersResult {
   const { data: caps, isLoading: capsLoading } = useCapabilities()
 
   const { data, isLoading, isSuccess } = useQuery({
-    queryKey: ['map-layers'],
-    queryFn: fetchMapLayers,
+    ...query,
     staleTime: 5 * 60_000,
     refetchOnWindowFocus: 'always',
   })
@@ -98,6 +97,10 @@ export function useMapLayers(): UseMapLayersResult {
     () => buildResult(data, isLoading, isSuccess, caps, capsLoading),
     [data, isLoading, isSuccess, caps, capsLoading],
   )
+}
+
+export function useMapLayers(): UseMapLayersResult {
+  return useCatalog({ queryKey: ['map-layers'], queryFn: fetchMapLayers })
 }
 
 export interface UseMapLayersMergedResult extends UseMapLayersResult {
@@ -142,19 +145,7 @@ export function useMapLayersMerged(): UseMapLayersMergedResult {
  * backend before they ever reach the client.
  */
 export function useAdminMapLayers(): UseMapLayersResult {
-  const { data: caps, isLoading: capsLoading } = useCapabilities()
-
-  const { data, isLoading, isSuccess } = useQuery({
-    queryKey: ['admin-map-layers'],
-    queryFn: fetchAdminMapLayers,
-    staleTime: 5 * 60_000,
-    refetchOnWindowFocus: 'always',
-  })
-
-  return useMemo(
-    () => buildResult(data, isLoading, isSuccess, caps, capsLoading),
-    [data, isLoading, isSuccess, caps, capsLoading],
-  )
+  return useCatalog({ queryKey: ['admin-map-layers'], queryFn: fetchAdminMapLayers })
 }
 
 /** Reloads both lists of the maps of the installation: the one for all users and the one for administrators. */
