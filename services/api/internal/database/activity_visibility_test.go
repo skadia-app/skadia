@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"maps"
 	"testing"
 	"time"
 
@@ -294,6 +295,36 @@ func TestAnalyticsLeaveOutExcludedActivities(t *testing.T) {
 			t.Errorf("activities of the workout = %+v, err = %v; want the counted one", activities, err)
 		}
 	})
+}
+
+// The sport filters also serve the activity list, which shows excluded
+// activities.
+func TestSportTypeStatsCountVisibleActivitiesInRange(t *testing.T) {
+	f := newVisibilityFixture(t)
+	merged, source, excluded, earlier := f.activity(t, 20000), f.activity(t, 21000), f.activity(t, 5000), f.activity(t, 6000)
+	f.exec(t, `UPDATE activities SET parent_id = $1 WHERE id = $2`, merged, source)
+	f.membership(t, merged, source)
+	f.exec(t, `UPDATE activities SET sport_type = 'running', exclude_from_stats = true WHERE id = $1`, excluded)
+	f.exec(t, `UPDATE activities SET sport_type = 'hiking', started_at = started_at - INTERVAL '10 days' WHERE id = $1`, earlier)
+	counts := func(from, to *time.Time) map[string]int {
+		t.Helper()
+		rows, err := f.db.GetSportTypeStats(t.Context(), f.userID, from, to)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]int{}
+		for _, row := range rows {
+			out[row.SportType] = row.Count
+		}
+		return out
+	}
+	if got, want := counts(nil, nil), map[string]int{"cycling": 1, "running": 1, "hiking": 1}; !maps.Equal(got, want) {
+		t.Errorf("all sports = %v, want %v", got, want)
+	}
+	from, to := f.day.AddDate(0, 0, -1), f.day.AddDate(0, 0, 1)
+	if got, want := counts(&from, &to), map[string]int{"cycling": 1, "running": 1}; !maps.Equal(got, want) {
+		t.Errorf("sports in the range = %v, want %v", got, want)
+	}
 }
 
 // Dissolving a group changes which recordings count. Stored gear totals follow.

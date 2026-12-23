@@ -181,21 +181,23 @@ type SportTypeStatRow struct {
 }
 
 // GetSportTypeStats returns the activity count per sport tuple for a user,
-// ordered by count descending. When from/to are non-nil, restricts to activities
-// whose start_time falls in [from, to] (inclusive lower, inclusive upper).
+// ordered by count descending. The filters offer the sports it returns, also
+// the filter of the activity list, so activities left out of the statistics are
+// included. When from/to are non-nil, restricts to activities whose start falls
+// in [from, to] (inclusive lower, inclusive upper).
 func (db *DB) GetSportTypeStats(ctx context.Context, userID string, from, to *time.Time) ([]SportTypeStatRow, error) {
 	args := []any{userID}
-	where := "user_id = $1"
+	where := "a.user_id = $1 AND " + visibleActivityFilter
 	if from != nil {
 		args = append(args, *from)
-		where += fmt.Sprintf(" AND start_time >= $%d", len(args))
+		where += fmt.Sprintf(" AND a.started_at >= $%d", len(args))
 	}
 	if to != nil {
 		args = append(args, *to)
-		where += fmt.Sprintf(" AND start_time <= $%d", len(args))
+		where += fmt.Sprintf(" AND a.started_at <= $%d", len(args))
 	}
 	q := `SELECT sport_type, sub_type, COUNT(*)::int AS count
-		FROM activities
+		FROM activities a
 		WHERE ` + where + `
 		GROUP BY sport_type, sub_type
 		ORDER BY count DESC`
