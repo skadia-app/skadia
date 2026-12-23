@@ -1,7 +1,7 @@
 import type { TFunction } from 'i18next'
 import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { WorkshopMetric, WorkshopOpening, WorkshopSpan } from '@/api/workshop'
+import type { WorkshopMetric, WorkshopOpening, WorkshopSpan, WorkshopRow } from '@/api/workshop'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { useGearSchema } from '@/lib/gearSchema'
 import { defaultCareName } from '@/lib/careNames'
@@ -14,8 +14,21 @@ import { inlineLinkClass, PrimaryAction, secondaryClass } from '../controls'
 import { partDate } from '../dates'
 import { useAmountText } from '../costs/PostingFacts'
 import { ReceiptLinks } from '../costs/ReceiptControls'
-import { addReplacedMount, addReviewEvent, amendConversion } from './reviewModel'
-import type { ReviewConversion, ReviewConversionEvent, ReviewConversionInput, ReviewImpactProps } from './reviewTypes'
+import { ReviewMountFields, type ReviewMountDraft } from './ReviewInputs'
+import {
+  addReplacedMount,
+  addReviewEvent,
+  amendConversion,
+  reviewMountChanges,
+  reviewMountProblem,
+} from './reviewModel'
+import type {
+  ReviewChange,
+  ReviewConversion,
+  ReviewConversionEvent,
+  ReviewConversionInput,
+  ReviewImpactProps,
+} from './reviewTypes'
 
 const stale = {
   conversionStaleActivity: 'additionalActivities',
@@ -123,6 +136,7 @@ export function ReviewImpact({ preview, changes, onAmend, inventory = [], zone =
       ))}
       {issues.map(issue => {
         const conflict = issue.parameters?.conflict as ReviewConflict | undefined
+        const conversion = conversions.find(item => item.sourceGearId === issue.target.id)
         const amend =
           changes &&
           onAmend &&
@@ -271,6 +285,15 @@ export function ReviewImpact({ preview, changes, onAmend, inventory = [], zone =
                 {t('workshop.review.conversion.recheck')}
               </button>
             )}
+            {issue.code === 'conversionMissingActivity' && conversion && changes && onAmend && (
+              <MissingMountEditor
+                conversion={conversion}
+                zone={zone}
+                inventory={inventory}
+                changes={changes}
+                onAmend={onAmend}
+              />
+            )}
           </section>
         )
       })}
@@ -395,6 +418,73 @@ function DocumentLinks({ ids }: { ids: readonly string[] }) {
     <div className="space-y-1">
       <p className="text-xs font-medium">{t('gearPages.documents.title')}</p>
       <ReceiptLinks ids={ids} receipts={named} />
+    </div>
+  )
+}
+
+function MissingMountEditor({
+  conversion,
+  zone,
+  inventory,
+  changes,
+  onAmend,
+}: {
+  conversion: ReviewConversion
+  zone: string
+  inventory: readonly WorkshopRow[]
+  changes: readonly ReviewChange[]
+  onAmend: (changes: readonly ReviewChange[]) => void
+}) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const [mount, setMount] = useState<ReviewMountDraft>({
+    key: 'preview-mount',
+    gearId: '',
+    slot: '',
+    from: '',
+    hasEnd: false,
+  })
+  if (!open)
+    return (
+      <button type="button" className={secondaryClass} onClick={() => setOpen(true)}>
+        {t('workshop.review.conversion.addMount')}
+      </button>
+    )
+  const problem = reviewMountProblem([mount])
+  function apply() {
+    if (problem) return
+    const index = changes.findIndex(
+      change => change.kind === 'conversion' && change.target.id === conversion.sourceGearId,
+    )
+    if (index < 0) return
+    const input = (changes[index].data as { conversion: ReviewConversionInput }).conversion
+    if (!input.partId) return
+    const target =
+      input.action === 'convert'
+        ? ({ kind: 'part', localRef: input.partId } as const)
+        : ({ kind: 'part', id: input.partId } as const)
+    const adjusted = changes.map(change =>
+      change.kind === 'create' &&
+      change.target.localRef === input.partId &&
+      compareChangeInstants(change.at, mount.from) > 0
+        ? { ...change, at: mount.from }
+        : change,
+    )
+    onAmend([...adjusted.slice(0, index), ...reviewMountChanges(target, [mount]), ...adjusted.slice(index)])
+  }
+  return (
+    <div className="space-y-2">
+      <ReviewMountFields
+        mount={mount}
+        inventory={inventory}
+        type={inventory.find(row => row.target.id === conversion.partId)?.typeKey ?? conversion.sourceTypeKey}
+        zone={zone}
+        sourceId={conversion.sourceGearId}
+        onChange={setMount}
+      />
+      <div className="flex flex-wrap items-center gap-2">
+        <PrimaryAction problem={problem && t(problem)} onAction={apply} />
+      </div>
     </div>
   )
 }
