@@ -119,35 +119,6 @@ func (db *DB) RefreshCountingGear(ctx context.Context, userID string, b Counting
 	return db.refreshUsage(ctx, userID, "", gear, false)
 }
 
-// StaleHeatmapActivities returns those of the user's activities ids whose
-// heatmap rows do not match their settings: rows of an activity that is
-// excluded or virtual, or missing rows of one that is shown. Recordings that
-// became secondaries of a group keep their rows: all recordings of a group may
-// be drawn, and counting each group once is tracked in #181.
-func (db *DB) StaleHeatmapActivities(ctx context.Context, userID string, ids []string) ([]string, error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT a.id::text
-		FROM activities a
-		CROSS JOIN LATERAL (
-			SELECT EXISTS (SELECT FROM heatmap_lines h WHERE h.activity_id = a.id) AS lines,
-			       EXISTS (SELECT FROM heatmap_points h WHERE h.activity_id = a.id) AS points
-		) stored
-		WHERE a.user_id = $1 AND a.id = ANY($2::uuid[])
-		  AND CASE WHEN a.has_gps AND NOT a.is_virtual AND NOT a.exclude_from_heatmap
-		           THEN NOT a.is_group_secondary AND NOT (stored.lines AND stored.points)
-		                AND EXISTS (SELECT FROM activity_tracks t WHERE t.activity_id = a.id AND t.track_full IS NOT NULL)
-		           ELSE stored.lines OR stored.points END
-		ORDER BY a.id`, userID, ids)
-	if err != nil {
-		return nil, fmt.Errorf("find stale heatmap rows: %w", err)
-	}
-	stale, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return nil, fmt.Errorf("find stale heatmap rows: %w", err)
-	}
-	return stale, nil
-}
-
 // CountCountingChanges returns the number of the user's pending changes.
 func (db *DB) CountCountingChanges(ctx context.Context, userID string) (int64, error) {
 	var n int64

@@ -656,10 +656,9 @@ func (h *Handler) applySidecarEdits(ctx context.Context, activityID, userID stri
 		return err
 	}
 	if gpsChanged {
-		if err := h.DB.RebuildHeatmapData(ctx, activityID); err != nil {
+		if err := h.DB.RebuildActivityHeatmapAtomic(ctx, userID, activityID); err != nil {
 			slog.Error("editor: rebuild heatmap failed", "id", activityID, "error", err)
 		}
-		h.DB.InvalidateTerraIncognitaCache(ctx, userID)
 	}
 	if haveStreams && (gpsChanged || hasHR) {
 		if err := h.recalcActivityMetricsFromStreams(ctx, activityID, userID); err != nil {

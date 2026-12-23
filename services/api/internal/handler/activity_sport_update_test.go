@@ -88,11 +88,7 @@ func TestUpdateActivityVirtualToggleRefreshesHeatmapRows(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("insert track: %v", err)
 	}
-	activity, err := db.GetActivity(context.Background(), activityID)
-	if err != nil {
-		t.Fatalf("GetActivity: %v", err)
-	}
-	if err := db.InsertHeatmapData(context.Background(), userID, activityID, activity.SportType, activity.SubType, activity.StartedAt, 50); err != nil {
+	if err := db.RebuildActivityHeatmapAtomic(context.Background(), userID, activityID); err != nil {
 		t.Fatalf("insert heatmap: %v", err)
 	}
 	var heatmapLines int

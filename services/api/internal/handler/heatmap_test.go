@@ -14,18 +14,13 @@ import (
 )
 
 // Settings that cannot be read are an error, not the defaults.
-func TestHeatmapHandlersReportUnreadableSettings(t *testing.T) {
+func TestGetHeatmapSettingsReportsUnreadableSettings(t *testing.T) {
 	h := &Handler{DB: &database.DB{Pool: testdb.OpenFailing(t, "heatmap_sample_interval_m")}}
-	for name, call := range map[string]http.HandlerFunc{
-		"settings": h.GetHeatmapSettings,
-		"backfill": h.BackfillHeatmap,
-	} {
-		req := httptest.NewRequest(http.MethodPost, "/", nil)
-		req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, uuid.NewString()))
-		w := httptest.NewRecorder()
-		call(w, req)
-		if w.Code != http.StatusInternalServerError {
-			t.Errorf("%s: status %d, want 500", name, w.Code)
-		}
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, uuid.NewString()))
+	w := httptest.NewRecorder()
+	h.GetHeatmapSettings(w, req)
+	if w.Code != http.StatusInternalServerError {
+		t.Errorf("status %d, want 500", w.Code)
 	}
 }

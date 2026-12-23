@@ -883,7 +883,7 @@ func TestReconcileAfterChange_ConcurrentSportVsVirtualHeatmapSerialization(t *te
 		if _, err := rec.ReconcileAfterChange(ctx, before, &after, ReconcileOptions{}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := db.BackfillHeatmapAll(ctx, userID, 20); err != nil {
+		if _, err := db.BackfillHeatmapAll(ctx, userID); err != nil {
 			t.Fatal(err)
 		}
 		assertZeroHeatmapAndClearedCache(t)

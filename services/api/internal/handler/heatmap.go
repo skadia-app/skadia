@@ -13,14 +13,7 @@ func (h *Handler) BackfillHeatmap(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	settings, err := h.DB.GetHeatmapSettings(r.Context(), userID)
-	if err != nil {
-		slog.Error("backfill heatmap failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to backfill heatmap", r.URL.Path)
-		return
-	}
-
-	count, err := h.DB.BackfillHeatmapAll(r.Context(), userID, settings.SamplingIntervalM)
+	count, err := h.DB.BackfillHeatmapAll(r.Context(), userID)
 	if err != nil {
 		slog.Error("backfill heatmap failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to backfill heatmap", r.URL.Path)

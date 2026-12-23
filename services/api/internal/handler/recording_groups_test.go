@@ -693,7 +693,7 @@ func TestSetRecordingGroupSportTypeUpdatesMemberHeatmap(t *testing.T) {
 	if err := db.InsertTrack(ctx, act1, []model.TrackPoint{{Lat: -47.2, Lng: -128.4}, {Lat: -47.201, Lng: -128.4}, {Lat: -47.202, Lng: -128.4}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.RebuildHeatmapData(ctx, act1); err != nil {
+	if err := db.RebuildActivityHeatmapAtomic(ctx, userID, act1); err != nil {
 		t.Fatal(err)
 	}
 	group, err := db.CreateRecordingGroup(ctx, userID, []string{act1, act2}, act1, "")

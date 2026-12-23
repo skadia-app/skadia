@@ -4,151 +4,59 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-// InsertHeatmapData inserts both heatmap_lines and heatmap_points for an
-// activity in a single transaction, sharing the expensive track decomposition
-// (skadia_heatmap_track_lines). Uses COALESCE(track_public, track_full) so
-// privacy zones are respected: every part of a masked track is decomposed on
-// its own, so no line bridges a masked gap. Segments longer than 2000 m (GPS
-// teleportation jumps) are treated as group boundaries: each contiguous group
-// of points is stored as a separate row so that straight "teleportation
-// lines" never appear in the heatmap.
-func (db *DB) InsertHeatmapData(ctx context.Context, userID, activityID, sportType string, subType *string, startedAt time.Time, intervalM int) error {
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("insert heatmap data: begin tx: %w", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
+// heatmapDrawnSQL is the condition that the heatmap draws the activity a.
+const heatmapDrawnSQL = `a.has_gps AND NOT a.is_virtual AND NOT a.exclude_from_heatmap AND NOT a.is_group_secondary`
 
-	// Step 1: Shared track decomposition into temp table (dropped on commit).
-	_, err = tx.Exec(ctx, `
-		CREATE TEMP TABLE _heatmap_groups ON COMMIT DROP AS
-		SELECT l.geom
-		FROM activity_tracks t
-		CROSS JOIN LATERAL skadia_heatmap_track_lines(COALESCE(t.track_public, t.track_full)) AS l(geom)
-		WHERE t.activity_id = $1
-		  AND t.track_full IS NOT NULL`,
-		activityID,
-	)
+// StaleHeatmapActivities returns the user's activities whose heatmap rows do not
+// match their settings: rows of an activity that is excluded or virtual, or
+// missing rows of one that is drawn. ids limits the check to these activities;
+// nil checks all. Recordings that became secondaries of a group keep their
+// rows: all recordings of a group may be drawn, and counting each group once is
+// tracked in #181.
+func (db *DB) StaleHeatmapActivities(ctx context.Context, userID string, ids []string) ([]string, error) {
+	rows, err := db.Pool.Query(ctx, `
+		SELECT a.id::text
+		FROM activities a
+		CROSS JOIN LATERAL (
+			SELECT EXISTS (SELECT FROM heatmap_lines h WHERE h.activity_id = a.id) AS lines,
+			       EXISTS (SELECT FROM heatmap_points h WHERE h.activity_id = a.id) AS points
+		) stored
+		WHERE a.user_id = $1 AND ($2::uuid[] IS NULL OR a.id = ANY($2::uuid[]))
+		  AND CASE WHEN `+heatmapDrawnSQL+`
+		           THEN NOT (stored.lines AND stored.points)
+		                AND EXISTS (SELECT FROM activity_tracks t WHERE t.activity_id = a.id AND t.track_full IS NOT NULL
+		                            AND NOT ST_IsEmpty(COALESCE(t.track_public, t.track_full)))
+		           WHEN a.has_gps AND NOT a.is_virtual AND NOT a.exclude_from_heatmap THEN false
+		           ELSE stored.lines OR stored.points END
+		ORDER BY a.id`, userID, ids)
 	if err != nil {
-		return fmt.Errorf("insert heatmap data: create temp table: %w", err)
+		return nil, fmt.Errorf("find stale heatmap rows: %w", err)
 	}
-
-	// Step 2: Insert into heatmap_lines from the shared decomposition.
-	_, err = tx.Exec(ctx, `
-		INSERT INTO heatmap_lines (user_id, activity_id, sport_type, sub_type, geom, geom_3857, activity_date)
-		SELECT $1, $2, $3, $5, geom, ST_Transform(geom, 3857), $4::date
-		FROM _heatmap_groups
-		WHERE geom IS NOT NULL`,
-		userID, activityID, sportType, startedAt, subType,
-	)
+	stale, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		return fmt.Errorf("insert heatmap data: insert lines: %w", err)
+		return nil, fmt.Errorf("find stale heatmap rows: %w", err)
 	}
-
-	// Step 3: Insert into heatmap_points (with ST_Segmentize) from the shared decomposition.
-	_, err = tx.Exec(ctx, `
-		INSERT INTO heatmap_points (user_id, activity_id, sport_type, sub_type, activity_date, geom)
-		SELECT $1, $2, $3, $5, $4::date,
-		       (ST_DumpPoints(ST_Segmentize(geom::geography, $6)::geometry)).geom
-		FROM _heatmap_groups
-		WHERE geom IS NOT NULL`,
-		userID, activityID, sportType, startedAt, subType, intervalM,
-	)
-	if err != nil {
-		return fmt.Errorf("insert heatmap data: insert points: %w", err)
-	}
-
-	return tx.Commit(ctx)
+	return stale, nil
 }
 
-// DeleteHeatmapData removes both heatmap_lines and heatmap_points for an activity.
-func (db *DB) DeleteHeatmapData(ctx context.Context, activityID string) error {
-	_, err := db.Pool.Exec(ctx, `DELETE FROM heatmap_lines WHERE activity_id = $1`, activityID)
+// BackfillHeatmapAll rebuilds the heatmap rows of all activities of the user
+// for which they are missing or out of date and returns their number.
+func (db *DB) BackfillHeatmapAll(ctx context.Context, userID string) (int, error) {
+	stale, err := db.StaleHeatmapActivities(ctx, userID, nil)
 	if err != nil {
-		return fmt.Errorf("delete heatmap lines: %w", err)
+		return 0, fmt.Errorf("backfill heatmap: %w", err)
 	}
-	_, err = db.Pool.Exec(ctx, `DELETE FROM heatmap_points WHERE activity_id = $1`, activityID)
-	if err != nil {
-		return fmt.Errorf("delete heatmap points: %w", err)
+	for i, id := range stale {
+		if err := db.RebuildActivityHeatmapAtomic(ctx, userID, id); err != nil {
+			return i, fmt.Errorf("backfill heatmap: %w", err)
+		}
 	}
-	return nil
-}
-
-// BackfillHeatmapAll populates both heatmap_lines and heatmap_points for all
-// existing activities of a user that are missing from EITHER table, sharing
-// the expensive track decomposition. Returns the number of activities processed.
-func (db *DB) BackfillHeatmapAll(ctx context.Context, userID string, intervalM int) (int, error) {
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("backfill heatmap: begin tx: %w", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-
-	// Step 1: Find activities missing from either table and decompose tracks.
-	_, err = tx.Exec(ctx, `
-		CREATE TEMP TABLE _backfill_groups ON COMMIT DROP AS
-		WITH activities_to_fill AS (
-		  SELECT a.id AS activity_id, a.user_id, a.sport_type, a.sub_type, a.started_at
-		  FROM activities a
-		  JOIN activity_tracks t ON t.activity_id = a.id
-		  WHERE a.user_id = $1
-		    AND t.track_full IS NOT NULL
-		    AND a.has_gps AND NOT a.is_virtual
-		    AND NOT a.exclude_from_heatmap
-		    AND NOT a.is_group_secondary
-		    AND (
-		        NOT EXISTS (SELECT 1 FROM heatmap_lines h WHERE h.activity_id = a.id)
-		        OR NOT EXISTS (SELECT 1 FROM heatmap_points h WHERE h.activity_id = a.id)
-		    )
-		)
-		SELECT af.activity_id, af.user_id, af.sport_type, af.sub_type, af.started_at, l.geom
-		FROM activities_to_fill af
-		JOIN activity_tracks t ON t.activity_id = af.activity_id
-		CROSS JOIN LATERAL skadia_heatmap_track_lines(COALESCE(t.track_public, t.track_full)) AS l(geom)`,
-		userID,
-	)
-	if err != nil {
-		return 0, fmt.Errorf("backfill heatmap: create temp table: %w", err)
-	}
-
-	// Step 2: Insert into heatmap_lines (skip activities already present).
-	_, err = tx.Exec(ctx, `
-		INSERT INTO heatmap_lines (user_id, activity_id, sport_type, sub_type, geom, geom_3857, activity_date)
-		SELECT user_id, activity_id, sport_type, sub_type, geom, ST_Transform(geom, 3857), started_at::date
-		FROM _backfill_groups bg
-		WHERE geom IS NOT NULL
-		  AND NOT EXISTS (SELECT 1 FROM heatmap_lines h WHERE h.activity_id = bg.activity_id)`,
-	)
-	if err != nil {
-		return 0, fmt.Errorf("backfill heatmap: insert lines: %w", err)
-	}
-
-	// Step 3: Insert into heatmap_points (skip activities already present).
-	result, err := tx.Exec(ctx, `
-		INSERT INTO heatmap_points (user_id, activity_id, sport_type, sub_type, activity_date, geom)
-		SELECT user_id, activity_id, sport_type, sub_type, started_at::date,
-		       (ST_DumpPoints(ST_Segmentize(geom::geography, $1)::geometry)).geom
-		FROM _backfill_groups bg
-		WHERE geom IS NOT NULL
-		  AND NOT EXISTS (SELECT 1 FROM heatmap_points h WHERE h.activity_id = bg.activity_id)`,
-		intervalM,
-	)
-	if err != nil {
-		return 0, fmt.Errorf("backfill heatmap: insert points: %w", err)
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return 0, fmt.Errorf("backfill heatmap: commit: %w", err)
-	}
-
-	// Return distinct activity count from the backfill (approximate via points rows).
-	return int(result.RowsAffected()), nil
+	return len(stale), nil
 }
 
 // GetHeatmapSettings returns all heatmap-related settings for a user.
@@ -188,14 +96,13 @@ func (db *DB) UpdateHeatmapSettings(ctx context.Context, userID string, s *model
 	return err
 }
 
-// RebuildActivityHeatmapAtomic serializes per-activity heatmap rebuilds inside
-// one database transaction. It acquires a transaction-scoped advisory lock for
-// activityID, reloads live eligibility and metadata from activities under
-// FOR SHARE, deletes existing heatmap rows, and inserts fresh heatmap_lines
-// and heatmap_points from the committed track only when the activity still
-// exists and is eligible (has_gps && !is_virtual && !exclude_from_heatmap &&
-// !is_group_secondary). The user's Terra Incognita cache is invalidated after
-// the transaction commits.
+// RebuildActivityHeatmapAtomic is the only writer of heatmap_lines and
+// heatmap_points. It replaces the rows of one activity of the user in one
+// transaction, which holds an advisory lock per activity and a share lock on
+// the activity: concurrent rebuilds cannot duplicate rows, and flags cannot
+// change in between. An activity that is not drawn (heatmapDrawnSQL) or no
+// longer exists only loses its rows; that of another user is left alone. The
+// user's Terra Incognita cache is invalidated after the commit.
 func (db *DB) RebuildActivityHeatmapAtomic(ctx context.Context, userID, activityID string) error {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
@@ -210,111 +117,79 @@ func (db *DB) RebuildActivityHeatmapAtomic(ctx context.Context, userID, activity
 		return fmt.Errorf("rebuild activity heatmap: advisory lock: %w", err)
 	}
 
-	var (
-		ownerID            string
-		sportType          string
-		subType            *string
-		startedAt          time.Time
-		hasGPS             bool
-		isVirtual          bool
-		excludeFromHeatmap bool
-		isGroupSecondary   bool
-	)
-	err = tx.QueryRow(ctx, `
-		SELECT user_id::text, sport_type, sub_type, started_at,
-		       has_gps, is_virtual, exclude_from_heatmap, is_group_secondary
-		FROM activities
-		WHERE id = $1
-		FOR SHARE`,
-		activityID,
-	).Scan(&ownerID, &sportType, &subType, &startedAt, &hasGPS, &isVirtual, &excludeFromHeatmap, &isGroupSecondary)
-	if errors.Is(err, pgx.ErrNoRows) {
-		if _, delErr := tx.Exec(ctx, `DELETE FROM heatmap_lines WHERE activity_id = $1`, activityID); delErr != nil {
-			return fmt.Errorf("rebuild activity heatmap: clear missing activity lines: %w", delErr)
-		}
-		if _, delErr := tx.Exec(ctx, `DELETE FROM heatmap_points WHERE activity_id = $1`, activityID); delErr != nil {
-			return fmt.Errorf("rebuild activity heatmap: clear missing activity points: %w", delErr)
-		}
-		if commitErr := tx.Commit(ctx); commitErr != nil {
-			return fmt.Errorf("rebuild activity heatmap: commit missing activity cleanup: %w", commitErr)
-		}
-		if userID != "" {
-			if cacheErr := db.InvalidateTerraIncognitaCacheErr(ctx, userID); cacheErr != nil {
-				return fmt.Errorf("rebuild activity heatmap: invalidate cache: %w", cacheErr)
-			}
-		}
-		return nil
-	}
-	if err != nil {
+	var ownerID string
+	err = tx.QueryRow(ctx, `SELECT user_id::text FROM activities WHERE id = $1 FOR SHARE`, activityID).Scan(&ownerID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("rebuild activity heatmap: load activity: %w", err)
 	}
-	if userID != "" && ownerID != userID {
+	if err == nil && ownerID != userID {
 		return nil
 	}
 
-	if _, err := tx.Exec(ctx, `DELETE FROM heatmap_lines WHERE activity_id = $1`, activityID); err != nil {
-		return fmt.Errorf("rebuild activity heatmap: clear lines: %w", err)
+	for _, table := range []string{"heatmap_lines", "heatmap_points"} {
+		if _, err := tx.Exec(ctx, `DELETE FROM `+table+` WHERE activity_id = $1 AND user_id = $2`, activityID, userID); err != nil {
+			return fmt.Errorf("rebuild activity heatmap: clear %s: %w", table, err)
+		}
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM heatmap_points WHERE activity_id = $1`, activityID); err != nil {
-		return fmt.Errorf("rebuild activity heatmap: clear points: %w", err)
+	// A statement of its own: it sees what was committed while the lock was
+	// awaited, also in other rows.
+	var drawn bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM activities a WHERE a.id = $1 AND `+heatmapDrawnSQL+`)`, activityID).Scan(&drawn); err != nil {
+		return fmt.Errorf("rebuild activity heatmap: check activity: %w", err)
 	}
-
-	if hasGPS && !isVirtual && !excludeFromHeatmap && !isGroupSecondary {
-		settings, err := loadHeatmapSettings(ctx, tx, ownerID)
+	if drawn {
+		settings, err := loadHeatmapSettings(ctx, tx, userID)
 		if err != nil {
 			return fmt.Errorf("rebuild activity heatmap: %w", err)
 		}
-
-		if _, err := tx.Exec(ctx, `
-			CREATE TEMP TABLE _heatmap_activity_rebuild ON COMMIT DROP AS
-			SELECT l.geom
-			FROM activity_tracks t
-			CROSS JOIN LATERAL skadia_heatmap_track_lines(COALESCE(t.track_public, t.track_full)) AS l(geom)
-			WHERE t.activity_id = $1
-			  AND t.track_full IS NOT NULL`,
-			activityID,
-		); err != nil {
-			return fmt.Errorf("rebuild activity heatmap: decompose track: %w", err)
-		}
-
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO heatmap_lines (user_id, activity_id, sport_type, sub_type, geom, geom_3857, activity_date)
-			SELECT $1, $2, $3, $5, geom, ST_Transform(geom, 3857), $4::date
-			FROM _heatmap_activity_rebuild
-			WHERE geom IS NOT NULL`,
-			ownerID, activityID, sportType, startedAt, subType,
-		); err != nil {
-			return fmt.Errorf("rebuild activity heatmap: insert lines: %w", err)
-		}
-
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO heatmap_points (user_id, activity_id, sport_type, sub_type, activity_date, geom)
-			SELECT $1, $2, $3, $5, $4::date,
-			       (ST_DumpPoints(ST_Segmentize(geom::geography, $6)::geometry)).geom
-			FROM _heatmap_activity_rebuild
-			WHERE geom IS NOT NULL`,
-			ownerID, activityID, sportType, startedAt, subType, settings.SamplingIntervalM,
-		); err != nil {
-			return fmt.Errorf("rebuild activity heatmap: insert points: %w", err)
+		if err := insertHeatmapRowsTx(ctx, tx, activityID, settings.SamplingIntervalM); err != nil {
+			return fmt.Errorf("rebuild activity heatmap: %w", err)
 		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("rebuild activity heatmap: commit: %w", err)
 	}
-	if err := db.InvalidateTerraIncognitaCacheErr(ctx, ownerID); err != nil {
+	if err := db.InvalidateTerraIncognitaCacheErr(ctx, userID); err != nil {
 		return fmt.Errorf("rebuild activity heatmap: invalidate cache: %w", err)
 	}
 	return nil
 }
 
-// RebuildRuleActivityHeatmap delegates to RebuildActivityHeatmapAtomic so rule
-// and import paths always serialize per activity and validate live eligibility.
-func (db *DB) RebuildRuleActivityHeatmap(ctx context.Context, a *model.Activity) error {
-	if a == nil {
-		return nil
+// insertHeatmapRowsTx inserts both kinds of heatmap rows of an activity from one
+// decomposition of its track (skadia_heatmap_track_lines). The public track is
+// used if there is one, so privacy zones are respected: every part of a masked
+// track is decomposed on its own, and no line bridges a masked gap. A jump of
+// the GPS position starts a new line. The caller removes old rows.
+func insertHeatmapRowsTx(ctx context.Context, tx pgx.Tx, activityID string, intervalM int) error {
+	if _, err := tx.Exec(ctx, `
+		CREATE TEMP TABLE _heatmap_rebuild ON COMMIT DROP AS
+		SELECT a.user_id, a.id AS activity_id, a.sport_type, a.sub_type, a.started_at::date AS activity_date, l.geom
+		FROM activities a
+		JOIN activity_tracks t ON t.activity_id = a.id
+		CROSS JOIN LATERAL skadia_heatmap_track_lines(COALESCE(t.track_public, t.track_full)) AS l(geom)
+		WHERE a.id = $1 AND t.track_full IS NOT NULL AND l.geom IS NOT NULL`,
+		activityID,
+	); err != nil {
+		return fmt.Errorf("decompose track: %w", err)
 	}
-	return db.RebuildActivityHeatmapAtomic(ctx, a.UserID, a.ID)
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO heatmap_lines (user_id, activity_id, sport_type, sub_type, geom, geom_3857, activity_date)
+		SELECT user_id, activity_id, sport_type, sub_type, geom, ST_Transform(geom, 3857), activity_date
+		FROM _heatmap_rebuild`,
+	); err != nil {
+		return fmt.Errorf("insert lines: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO heatmap_points (user_id, activity_id, sport_type, sub_type, activity_date, geom)
+		SELECT user_id, activity_id, sport_type, sub_type, activity_date,
+		       (ST_DumpPoints(ST_Segmentize(geom::geography, $1)::geometry)).geom
+		FROM _heatmap_rebuild`,
+		intervalM,
+	); err != nil {
+		return fmt.Errorf("insert points: %w", err)
+	}
+	return nil
 }
 
 // HeatmapExclusionSQL returns the value of exclude_from_heatmap for an UPDATE
