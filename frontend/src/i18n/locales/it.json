@@ -6042,6 +6042,25 @@
     "pagination": {
       "loadingMore": "Caricamento altre route...",
       "allLoaded": "Tutte le route sono state caricate"
+    },
+    "openSport": {
+      "notice_one": "{{count}} percorso importato non ha ancora uno sport.",
+      "notice_other": "{{count}} percorsi importati non hanno ancora uno sport.",
+      "assign": "Scegli lo sport",
+      "title": "Completa lo sport",
+      "intro": "Per questi percorsi la fonte non ha indicato uno sport che Skadia conosce. Scegline uno per tutti e modifica solo le eccezioni.",
+      "forAll": "Sport per tutti",
+      "choose": "Scegli lo sport",
+      "sameAsAll": "Come sopra",
+      "keepOpen": "Lascia aperto",
+      "forRoute": "Sport per {{name}}",
+      "partial": "Questi sono i primi {{shown}} di {{total}} percorsi. Gli altri seguono dopo il salvataggio.",
+      "save_one": "Salva {{count}} percorso",
+      "save_other": "Salva {{count}} percorsi",
+      "saving": "Salvataggio …",
+      "saved_one": "Sport salvato per {{count}} percorso",
+      "saved_other": "Sport salvato per {{count}} percorsi",
+      "failed": "Non è stato possibile salvare gli sport."
     }
   },
   "segmentDetail": {

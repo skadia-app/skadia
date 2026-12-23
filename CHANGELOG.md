@@ -37,6 +37,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Activity details of rides show the average power while pedalling below the average power, which counts freewheeling as 0 W. It appears if the recording contains freewheeling.
 - The upload menu can cancel files that still wait, one at a time or all at once, including photos and documents. A file that is already being processed finishes and shows its result. After an upload you can clear the finished files from the list; failed ones stay in the list.
 - More equipment and part types, including power meters, with usage figures that fit the sport, such as days on snow, falls held by a rope or operating hours.
+- Routes without a sport can be given one together, from the import result or the route list.
 
 ### Changed
 

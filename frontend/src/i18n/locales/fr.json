@@ -6042,6 +6042,25 @@
     "pagination": {
       "loadingMore": "Chargement d'autres routes...",
       "allLoaded": "Toutes les routes sont chargées"
+    },
+    "openSport": {
+      "notice_one": "{{count}} itinéraire importé n'a pas encore de sport.",
+      "notice_other": "{{count}} itinéraires importés n'ont pas encore de sport.",
+      "assign": "Choisir le sport",
+      "title": "Compléter le sport",
+      "intro": "La source n'a indiqué aucun sport connu de Skadia pour ces itinéraires. Choisis-en un pour tous et modifie seulement les exceptions.",
+      "forAll": "Sport pour tous",
+      "choose": "Choisir le sport",
+      "sameAsAll": "Comme ci-dessus",
+      "keepOpen": "Laisser ouvert",
+      "forRoute": "Sport pour {{name}}",
+      "partial": "Voici les {{shown}} premiers itinéraires sur {{total}}. Les autres suivront après l'enregistrement.",
+      "save_one": "Enregistrer {{count}} itinéraire",
+      "save_other": "Enregistrer {{count}} itinéraires",
+      "saving": "Enregistrement …",
+      "saved_one": "Sport enregistré pour {{count}} itinéraire",
+      "saved_other": "Sport enregistré pour {{count}} itinéraires",
+      "failed": "Les sports n'ont pas pu être enregistrés."
     }
   },
   "segmentDetail": {

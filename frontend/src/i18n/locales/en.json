@@ -6042,6 +6042,25 @@
     "pagination": {
       "loadingMore": "Loading more routes...",
       "allLoaded": "All routes loaded"
+    },
+    "openSport": {
+      "notice_one": "{{count}} imported route has no sport yet.",
+      "notice_other": "{{count}} imported routes have no sport yet.",
+      "assign": "Choose sport",
+      "title": "Add missing sport",
+      "intro": "The source named no sport that Skadia knows for these routes. Choose one for all and change only the exceptions.",
+      "forAll": "Sport for all",
+      "choose": "Choose sport",
+      "sameAsAll": "Same as above",
+      "keepOpen": "Leave open",
+      "forRoute": "Sport for {{name}}",
+      "partial": "These are the first {{shown}} of {{total}} routes. The rest follow after you save.",
+      "save_one": "Save {{count}} route",
+      "save_other": "Save {{count}} routes",
+      "saving": "Saving …",
+      "saved_one": "Sport saved for {{count}} route",
+      "saved_other": "Sport saved for {{count}} routes",
+      "failed": "The sports could not be saved."
     }
   },
   "segmentDetail": {

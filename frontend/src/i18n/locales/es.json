@@ -6042,6 +6042,25 @@
     "pagination": {
       "loadingMore": "Cargando más rutas...",
       "allLoaded": "Todas las rutas cargadas"
+    },
+    "openSport": {
+      "notice_one": "{{count}} ruta importada aún no tiene deporte.",
+      "notice_other": "{{count}} rutas importadas aún no tienen deporte.",
+      "assign": "Elegir deporte",
+      "title": "Completar el deporte",
+      "intro": "La fuente no indicó para estas rutas ningún deporte que Skadia conozca. Elige uno para todas y cambia solo las excepciones.",
+      "forAll": "Deporte para todas",
+      "choose": "Elegir deporte",
+      "sameAsAll": "Igual que arriba",
+      "keepOpen": "Dejar abierto",
+      "forRoute": "Deporte para {{name}}",
+      "partial": "Estas son las primeras {{shown}} de {{total}} rutas. Las demás vienen después de guardar.",
+      "save_one": "Guardar {{count}} ruta",
+      "save_other": "Guardar {{count}} rutas",
+      "saving": "Guardando …",
+      "saved_one": "Deporte guardado para {{count}} ruta",
+      "saved_other": "Deporte guardado para {{count}} rutas",
+      "failed": "No se pudieron guardar los deportes."
     }
   },
   "segmentDetail": {
