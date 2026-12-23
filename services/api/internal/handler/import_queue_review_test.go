@@ -247,3 +247,34 @@ func TestResolveSettledSportConflictsReachesBeyondTheList(t *testing.T) {
 		t.Fatalf("resolve: %d %s", rec.Code, rec.Body)
 	}
 }
+
+func TestIgnoredImportPhotosBelongToTheAccount(t *testing.T) {
+	h, userID := sportConflictTestHandler(t)
+	_, otherID := sportConflictTestHandler(t)
+	call := func(method, user string, handle http.HandlerFunc) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, "/api/v1/import-queue/ignored-photos", nil)
+		rec := httptest.NewRecorder()
+		handle(rec, req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, user)))
+		return rec
+	}
+	count := func(user, want string) {
+		t.Helper()
+		if rec := call(http.MethodGet, user, h.CountIgnoredImportPhotos); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != want {
+			t.Fatalf("count = %d %s, want %s", rec.Code, rec.Body, want)
+		}
+	}
+	for user, hashes := range map[string][]string{userID: {"a1", "b2", "a1"}, otherID: {"a1"}} {
+		for _, hash := range hashes {
+			if err := h.DB.IgnoreImportPhoto(t.Context(), user, hash); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	count(userID, `{"count":2}`)
+	if rec := call(http.MethodDelete, userID, h.ClearIgnoredImportPhotos); rec.Code != http.StatusNoContent {
+		t.Fatalf("clear = %d %s", rec.Code, rec.Body)
+	}
+	count(userID, `{"count":0}`)
+	count(otherID, `{"count":1}`)
+}

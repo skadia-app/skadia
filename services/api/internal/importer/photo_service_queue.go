@@ -82,7 +82,7 @@ func (s *Service) ResolveQueuedPhotoWithOptions(callerCtx context.Context, userI
 		},
 		func(ctx context.Context, result *PhotoResult) error {
 			// 4. Cleanup: mark resolved + delete temp files
-			if resolveErr := s.DB.ResolvePendingPhotoImportQueueItem(ctx, queueEntryID, userID, targetActivityID); resolveErr != nil {
+			if resolveErr := s.DB.ResolvePendingPhotoImportQueueItem(ctx, queueEntryID, userID, targetActivityID, result.Status == "duplicate_phash"); resolveErr != nil {
 				if cleanupErr := s.compensateFailedQueuedPhotoResolve(processingCtx, userID, result, mutationSnapshot); cleanupErr != nil {
 					return fmt.Errorf("resolve import queue item: %w; cleanup assigned photo: %v", resolveErr, cleanupErr)
 				}

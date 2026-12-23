@@ -330,7 +330,7 @@ func TestResolvePendingPhotoImportQueueItem(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = db.ResolvePendingPhotoImportQueueItem(ctx, queueID, userID, activityID)
+			err = db.ResolvePendingPhotoImportQueueItem(ctx, queueID, userID, activityID, false)
 			if tc.wantResolved && err != nil || !tc.wantResolved && !errors.Is(err, ErrPhotoImportQueueNotPending) {
 				t.Fatalf("photo queue transition resolved=%t: %v", tc.wantResolved, err)
 			}

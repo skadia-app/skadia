@@ -1286,6 +1286,8 @@ func TestResolveQueuedPhotoRestoresReplacementWhenQueueResolveFails(t *testing.T
 				queued.QueueEntryID, userID).Scan(&queueState); err != nil || queueState != tc.wantQueue {
 				t.Errorf("queue state = %q, want %q: %v", queueState, tc.wantQueue, err)
 			}
+			// Only a discard is remembered, also when it interrupts the assignment.
+			assertIgnoredPhotos(t, svc, userID, queueChanges)
 			if got := activeMediaCount(t, pool, userID); got != 2 {
 				t.Errorf("active media after rollback = %d, want existing and queued originals", got)
 			}
@@ -1434,6 +1436,212 @@ func TestProcessOrphanPhotoAsksOnlyOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	process(userID, "duplicate")
+}
+
+func TestDiscardedPhotoIsNotQueuedAgain(t *testing.T) {
+	ctx := t.Context()
+	svc, pool, userID, activityID := newPhotoServiceStorageFixture(t)
+	otherUserID := insertImporterPhotoTestUser(t, pool)
+	body := jpegPhotoTestBytes(t, 24, 24, color.RGBA{R: 10, G: 120, B: 60, A: 255}, 90)
+	process := func(user, want string) *OrphanResult {
+		t.Helper()
+		result, err := svc.ProcessOrphanPhoto(ctx, user, body, PhotoMetadata{OriginalFilename: "again.jpg", ContentType: "image/jpeg"})
+		if err != nil || result.Status != want {
+			t.Fatalf("result = %+v, error %v, want %s", result, err, want)
+		}
+		return result
+	}
+	discard := func() {
+		t.Helper()
+		if err := svc.DB.DeleteImportQueueItem(ctx, process(userID, "queued").QueueEntryID, userID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ignored := func(want int) {
+		t.Helper()
+		assertIgnoredPhotos(t, svc, userID, want)
+	}
+
+	discard()
+	ignored(1)
+	process(userID, "duplicate")
+
+	other := process(otherUserID, "queued")
+	if err := svc.DB.DeleteImportQueueItem(ctx, other.QueueEntryID, userID); err != nil {
+		t.Fatal(err)
+	}
+	process(otherUserID, "duplicate") // still queued: another account cannot discard it
+	ignored(1)
+
+	if err := svc.DB.ClearIgnoredImportPhotos(ctx, userID); err != nil {
+		t.Fatal(err)
+	}
+	discard()
+	ignored(1)
+
+	// Adding the photo to an activity still works and ends the discard, so
+	// the import asks again once the photo is gone.
+	photo, err := svc.ProcessPhoto(ctx, userID, activityID, body, PhotoMetadata{OriginalFilename: "again.jpg", ContentType: "image/jpeg"})
+	if err != nil || photo.Status != "created" {
+		t.Fatalf("upload = %+v, error %v", photo, err)
+	}
+	ignored(0)
+	if _, err := pool.Exec(ctx, `DELETE FROM activity_photos WHERE id = $1`, photo.PhotoID); err != nil {
+		t.Fatal(err)
+	}
+	dismissed := process(userID, "queued")
+	if err := svc.DB.UpdateImportQueueStatus(ctx, dismissed.QueueEntryID, userID, "dismissed", nil); err != nil {
+		t.Fatal(err)
+	}
+	process(userID, "duplicate")
+}
+
+func TestDiscardedPhotoStillFindsItsActivity(t *testing.T) {
+	ctx := t.Context()
+	svc, pool, userID, activityID := newPhotoServiceStorageFixture(t)
+	body := jpegPhotoTestBytes(t, 24, 24, color.RGBA{R: 40, G: 20, B: 160, A: 255}, 90)
+	meta := PhotoMetadata{OriginalFilename: "later.jpg", ContentType: "image/jpeg"}
+	queued, err := svc.ProcessOrphanPhoto(ctx, userID, body, meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DB.DeleteImportQueueItem(ctx, queued.QueueEntryID, userID); err != nil {
+		t.Fatal(err)
+	}
+	var startedAt time.Time
+	if err := pool.QueryRow(ctx, `SELECT started_at FROM activities WHERE id = $1`, activityID).Scan(&startedAt); err != nil {
+		t.Fatal(err)
+	}
+	assertIgnoredPhotos(t, svc, userID, 1)
+	meta.TakenAt = &startedAt
+	result, err := svc.ProcessOrphanPhoto(ctx, userID, body, meta)
+	if err != nil || result.Status != "matched" || result.ActivityID != activityID {
+		t.Fatalf("result = %+v, error %v, want the photo on its activity", result, err)
+	}
+	assertIgnoredPhotos(t, svc, userID, 0)
+}
+
+// The queue still asks about a photo that reached its activity another way. A
+// discard there counts once the photo is no longer stored.
+func TestDiscardedEntryOfStoredPhoto(t *testing.T) {
+	ctx := t.Context()
+	svc, pool, userID, activityID := newPhotoServiceStorageFixture(t)
+	body := jpegPhotoTestBytes(t, 24, 24, color.RGBA{R: 200, G: 20, B: 90, A: 255}, 90)
+	meta := PhotoMetadata{OriginalFilename: "both.jpg", ContentType: "image/jpeg"}
+	queued, err := svc.ProcessOrphanPhoto(ctx, userID, body, meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := svc.ProcessPhoto(ctx, userID, activityID, body, meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DB.DeleteImportQueueItem(ctx, queued.QueueEntryID, userID); err != nil {
+		t.Fatal(err)
+	}
+	assertIgnoredPhotos(t, svc, userID, 0)
+	if _, err := pool.Exec(ctx, `DELETE FROM activity_photos WHERE id = $1`, stored.PhotoID); err != nil {
+		t.Fatal(err)
+	}
+	assertIgnoredPhotos(t, svc, userID, 1)
+}
+
+// The new photo row exists already when its thumbnail is written.
+func TestDiscardUndoesRunningAssignment(t *testing.T) {
+	ctx := t.Context()
+	svc, pool, userID, activityID := newPhotoServiceStorageFixture(t)
+	body := encodeJPEGImage(t, photoPatternImage(400, 400), 90)
+	meta := PhotoMetadata{OriginalFilename: "undone.jpg", ContentType: "image/jpeg"}
+	queued, err := svc.ProcessOrphanPhoto(ctx, userID, body, meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	discards := 0
+	svc.ShadowFS = &photoReplacementStorageObserver{ShadowFS: svc.ShadowFS, afterPut: func(entry shadowfs.FileEntry, _ shadowfs.FileRecord) {
+		if entry.FileType != "thumb" || discards != 0 {
+			return
+		}
+		discards++
+		if err := svc.DB.DeleteImportQueueItem(ctx, queued.QueueEntryID, userID); err != nil {
+			t.Error(err)
+		}
+	}}
+	if _, err := svc.ResolveQueuedPhoto(ctx, userID, queued.QueueEntryID, activityID); err == nil || discards != 1 {
+		t.Fatalf("assignment error = %v after %d discards, want an undone assignment", err, discards)
+	}
+	if got := activityPhotoRowCount(t, pool, userID); got != 0 {
+		t.Fatalf("activity photos = %d, want 0", got)
+	}
+	assertIgnoredPhotos(t, svc, userID, 1)
+}
+
+func assertIgnoredPhotos(t *testing.T, svc *Service, userID string, want int) {
+	t.Helper()
+	if got, err := svc.DB.CountIgnoredImportPhotos(t.Context(), userID); err != nil || got != want {
+		t.Fatalf("ignored photos = %d, error %v, want %d", got, err, want)
+	}
+}
+
+// Of two nearly identical photos only the larger one is kept. The import must
+// not ask about the other one again, whichever was assigned first.
+func TestNearlyIdenticalPhotoIsNotQueuedAgain(t *testing.T) {
+	small := encodeJPEGImage(t, photoPatternImage(300, 300), 90)
+	large := encodeJPEGImage(t, photoPatternImage(600, 600), 90)
+	for name, order := range map[string][2][]byte{
+		"smaller_photo_last":  {large, small},
+		"smaller_photo_first": {small, large},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			svc, pool, userID, activityID := newPhotoServiceStorageFixture(t)
+			setPhotoPhashThreshold(t, pool, userID, 64)
+			meta := PhotoMetadata{OriginalFilename: "similar.jpg", ContentType: "image/jpeg"}
+			for _, body := range order {
+				queued, err := svc.ProcessOrphanPhoto(ctx, userID, body, meta)
+				if err != nil || queued.Status != "queued" {
+					t.Fatalf("first import = %+v, error %v", queued, err)
+				}
+				if _, err := svc.ResolveQueuedPhoto(ctx, userID, queued.QueueEntryID, activityID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, body := range order {
+				if again, err := svc.ProcessOrphanPhoto(ctx, userID, body, meta); err != nil || again.Status != "duplicate" {
+					t.Fatalf("second import = %+v, error %v, want duplicate", again, err)
+				}
+			}
+			assertIgnoredPhotos(t, svc, userID, 1)
+			// An upload that is not stored either does not bring the question back.
+			if again, err := svc.ProcessPhoto(ctx, userID, activityID, small, meta); err != nil || again.Status != "duplicate_phash" {
+				t.Fatalf("upload = %+v, error %v, want duplicate_phash", again, err)
+			}
+			assertIgnoredPhotos(t, svc, userID, 1)
+		})
+	}
+}
+
+// An upload can replace a photo from the import queue. The user has already
+// placed the smaller one.
+func TestPhotoReplacedByUploadIsNotQueuedAgain(t *testing.T) {
+	ctx := t.Context()
+	svc, pool, userID, activityID := newPhotoServiceStorageFixture(t)
+	setPhotoPhashThreshold(t, pool, userID, 64)
+	small := encodeJPEGImage(t, photoPatternImage(300, 300), 90)
+	meta := PhotoMetadata{OriginalFilename: "similar.jpg", ContentType: "image/jpeg"}
+	queued, err := svc.ProcessOrphanPhoto(ctx, userID, small, meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ResolveQueuedPhoto(ctx, userID, queued.QueueEntryID, activityID); err != nil {
+		t.Fatal(err)
+	}
+	uploaded, err := svc.ProcessPhoto(ctx, userID, activityID, encodeJPEGImage(t, photoPatternImage(600, 600), 90), meta)
+	if err != nil || uploaded.Status != "replaced" {
+		t.Fatalf("upload = %+v, error %v, want replaced", uploaded, err)
+	}
+	if again, err := svc.ProcessOrphanPhoto(ctx, userID, small, meta); err != nil || again.Status != "duplicate" {
+		t.Fatalf("second import = %+v, error %v, want duplicate", again, err)
+	}
 }
 
 func TestParallelImportsQueuePhotoOnce(t *testing.T) {

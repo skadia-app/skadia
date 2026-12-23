@@ -133,6 +133,9 @@ func (db *DB) UpdateImportQueueStatus(ctx context.Context, id, userID, status st
 	}
 	defer tx.Rollback(ctx)
 
+	if err := ignoreQueuedPhoto(ctx, tx, id, userID); err != nil {
+		return fmt.Errorf("dismiss queue: %w", err)
+	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE import_queue
 		SET status = $1, resolved_at = $2
@@ -156,7 +159,8 @@ func (db *DB) UpdateImportQueueStatus(ctx context.Context, id, userID, status st
 	return tx.Commit(ctx)
 }
 
-// DeleteImportQueueItem hard-deletes an item (dismiss).
+// DeleteImportQueueItem hard-deletes an item (dismiss). Imports do not ask
+// about a discarded photo again.
 func (db *DB) DeleteImportQueueItem(ctx context.Context, id, userID string) error {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
@@ -164,6 +168,9 @@ func (db *DB) DeleteImportQueueItem(ctx context.Context, id, userID string) erro
 	}
 	defer tx.Rollback(ctx)
 
+	if err := ignoreQueuedPhoto(ctx, tx, id, userID); err != nil {
+		return fmt.Errorf("delete queue: %w", err)
+	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE import_log
 		SET status = 'skipped', updated_at = NOW()
@@ -257,7 +264,7 @@ type ActivityTimeMatch struct {
 // activityID may be empty (e.g. resolving without an activity assignment);
 // when non-empty it is written to the import_log.activity_id column.
 func (db *DB) ResolveImportQueueItem(ctx context.Context, id, userID, activityID string) error {
-	return db.resolveImportQueueItem(ctx, id, userID, activityID, false)
+	return db.resolveImportQueueItem(ctx, id, userID, activityID, false, false)
 }
 
 // ErrPhotoImportQueueNotPending means an assignment no longer has a pending photo to resolve.
@@ -265,17 +272,24 @@ var ErrPhotoImportQueueNotPending = errors.New("photo queue item is no longer pe
 
 // ResolvePendingPhotoImportQueueItem acknowledges exactly one pending unmatched photo.
 // A missing or already handled item leaves both the queue and its import log untouched.
-func (db *DB) ResolvePendingPhotoImportQueueItem(ctx context.Context, id, userID, activityID string) error {
-	return db.resolveImportQueueItem(ctx, id, userID, activityID, true)
+// notStored means Skadia kept a nearly identical photo instead of this file;
+// imports then do not ask about the file again.
+func (db *DB) ResolvePendingPhotoImportQueueItem(ctx context.Context, id, userID, activityID string, notStored bool) error {
+	return db.resolveImportQueueItem(ctx, id, userID, activityID, true, notStored)
 }
 
-func (db *DB) resolveImportQueueItem(ctx context.Context, id, userID, activityID string, pendingPhotoOnly bool) error {
+func (db *DB) resolveImportQueueItem(ctx context.Context, id, userID, activityID string, pendingPhotoOnly, ignorePhoto bool) error {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("resolve queue: begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx)
 
+	if ignorePhoto {
+		if err := ignoreQueuedPhoto(ctx, tx, id, userID); err != nil {
+			return fmt.Errorf("resolve queue: %w", err)
+		}
+	}
 	query := `
 		UPDATE import_queue
 		SET status = 'resolved', resolved_at = NOW()

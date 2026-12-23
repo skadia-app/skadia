@@ -88,3 +88,32 @@ func (h *Handler) ResolveSettledSportConflicts(w http.ResponseWriter, r *http.Re
 	}
 	httputil.WriteJSON(w, http.StatusOK, map[string]int64{"resolved": resolved})
 }
+
+// CountIgnoredImportPhotos handles GET /api/v1/import-queue/ignored-photos.
+// Imports do not ask about these photos again.
+func (h *Handler) CountIgnoredImportPhotos(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	count, err := h.DB.CountIgnoredImportPhotos(r.Context(), userID)
+	if httputil.HandleImportDBErr(w, r, err, "queue item not found") {
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]int{"count": count})
+}
+
+// ClearIgnoredImportPhotos handles DELETE /api/v1/import-queue/ignored-photos.
+// The next import that contains such a photo asks about it again.
+func (h *Handler) ClearIgnoredImportPhotos(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	if err := h.DB.ClearIgnoredImportPhotos(r.Context(), userID); err != nil {
+		slog.Error("clear ignored import photos failed", "reason", importdiag.LogReason(err))
+		httputil.WriteProblem(w, http.StatusInternalServerError, "Internal Error", "database error", "", "")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
