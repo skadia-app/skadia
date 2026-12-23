@@ -9271,7 +9271,8 @@
       "deleteKeepsBookings": "Le registrazioni del Workshop con questo giustificativo mantengono il loro importo e mostrano «Giustificativo eliminato». Componenti e attrezzatura restano.",
       "bookUnderCosts": "Registra gli importi in “Costi”",
       "amountUnderCosts": "Registri poi l’importo in “Costi”.",
-      "loadFailed": "Impossibile caricare il documento."
+      "loadFailed": "Impossibile caricare il documento.",
+      "viewerFailed": "Impossibile caricare il visualizzatore PDF. Puoi scaricare il documento."
     },
     "images": {
       "addPhoto": "+ Aggiungi foto",

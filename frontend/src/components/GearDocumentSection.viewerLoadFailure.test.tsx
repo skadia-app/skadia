@@ -47,7 +47,7 @@ describe('GearDocumentSection preview when the viewer cannot be loaded', () => {
     vi.mocked(downloadGearDocument).mockResolvedValue(new Blob(['%PDF-1.4'], { type: 'application/pdf' }))
   })
 
-  it('says the preview could not be loaded instead of showing an unsupported file', async () => {
+  it('says the viewer could not be loaded instead of showing an unsupported file', async () => {
     const user = userEvent.setup()
     render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -57,7 +57,7 @@ describe('GearDocumentSection preview when the viewer cannot be loaded', () => {
 
     await user.click(await screen.findByText('receipt.pdf'))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('Die Vorschau konnte nicht geladen werden')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Der PDF-Betrachter konnte nicht geladen werden')
     expect(screen.queryByText('Vorschau nicht verfügbar')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Löschen' })).toBeInTheDocument()
   })

@@ -9271,7 +9271,8 @@
       "deleteKeepsBookings": "Werkstatt-Buchungen mit diesem Beleg behalten ihren Betrag und zeigen „Beleg gelöscht“. Teile und Ausrüstung bleiben erhalten.",
       "bookUnderCosts": "Beträge unter „Kosten“ buchen",
       "amountUnderCosts": "Den Betrag buchst du danach unter „Kosten“.",
-      "loadFailed": "Das Dokument konnte nicht geladen werden."
+      "loadFailed": "Das Dokument konnte nicht geladen werden.",
+      "viewerFailed": "Der PDF-Betrachter konnte nicht geladen werden. Du kannst das Dokument herunterladen."
     },
     "images": {
       "addPhoto": "+ Foto hinzufügen",

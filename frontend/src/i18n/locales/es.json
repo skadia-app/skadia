@@ -9271,7 +9271,8 @@
       "deleteKeepsBookings": "Los apuntes del taller con este justificante conservan su importe y muestran «Justificante eliminado». Las piezas y el equipamiento se mantienen.",
       "bookUnderCosts": "Registrar importes en «Costes»",
       "amountUnderCosts": "El importe lo registras después en «Costes».",
-      "loadFailed": "No se pudo cargar el documento."
+      "loadFailed": "No se pudo cargar el documento.",
+      "viewerFailed": "No se pudo cargar el visor de PDF. Puedes descargar el documento."
     },
     "images": {
       "addPhoto": "+ Añadir foto",

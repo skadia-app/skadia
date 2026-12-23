@@ -9271,7 +9271,8 @@
       "deleteKeepsBookings": "Workshop bookings with this receipt keep their amount and show “Receipt deleted”. Parts and equipment stay.",
       "bookUnderCosts": "Book amounts under “Costs”",
       "amountUnderCosts": "You book the amount afterwards under “Costs”.",
-      "loadFailed": "The document could not be loaded."
+      "loadFailed": "The document could not be loaded.",
+      "viewerFailed": "The PDF viewer could not be loaded. You can download the document."
     },
     "images": {
       "addPhoto": "+ Add photo",

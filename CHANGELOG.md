@@ -290,6 +290,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The preview of a track on the map leaves out the distance and the duration if the activity has none, instead of showing them empty.
 - Import errors in the import queue no longer offer to try again. The button did nothing, because the original file is not stored there. The entry now says to import the file again.
 - The preview of a document of a gear item fits the width of a phone.
+- If the PDF viewer cannot be loaded, the preview of a document says so and that you can still download the document.
 
 ### Security
 

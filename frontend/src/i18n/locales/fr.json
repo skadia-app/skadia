@@ -9271,7 +9271,8 @@
       "deleteKeepsBookings": "Les écritures de l’atelier liées à ce justificatif gardent leur montant et affichent « Justificatif supprimé ». Les pièces et l’équipement sont conservés.",
       "bookUnderCosts": "Saisir les montants sous « Coûts »",
       "amountUnderCosts": "Tu saisis ensuite le montant sous « Coûts ».",
-      "loadFailed": "Le document n’a pas pu être chargé."
+      "loadFailed": "Le document n’a pas pu être chargé.",
+      "viewerFailed": "La visionneuse PDF n’a pas pu être chargée. Tu peux télécharger le document."
     },
     "images": {
       "addPhoto": "+ Ajouter une photo",

@@ -65,6 +65,7 @@ export default function DocumentPreviewPanel({
   const [printNotStarted, setPrintNotStarted] = useState(false)
   const [currentPage, setCurrentPage] = useState(1)
   const [pdfModule, setPdfModule] = useState<typeof import('react-pdf') | null>(null)
+  const [viewerFailed, setViewerFailed] = useState(false)
   const [zoom, setZoom] = useState(1)
   const [panelWidth, setPanelWidth] = useState(() => {
     if (typeof window === 'undefined') return 720
@@ -99,6 +100,7 @@ export default function DocumentPreviewPanel({
   useEffect(() => {
     if (contentType !== 'application/pdf') return
     let cancelled = false
+    setViewerFailed(false)
     import('react-pdf')
       .then(mod => {
         if (cancelled) return
@@ -106,7 +108,7 @@ export default function DocumentPreviewPanel({
         setPdfModule(mod)
       })
       .catch(() => {
-        if (!cancelled) setPreviewFailed(true)
+        if (!cancelled) setViewerFailed(true)
       })
     return () => {
       cancelled = true
@@ -280,9 +282,10 @@ export default function DocumentPreviewPanel({
   const isImage = contentType.startsWith('image/')
   // The sheet is never wider than the window, so a page fits on a phone.
   const pdfWidth = Math.round((Math.min(panelWidth, window.innerWidth) - 48) * zoom)
+  const failureText = onDelete ? 'gearPages.documents.previewLoadFailed' : 'gearPages.documents.loadFailed'
   const previewFailureNotice = (
     <div role="alert" className="flex items-center justify-center h-64 text-center text-sm text-neutral-500">
-      {t(onDelete ? 'gearPages.documents.previewLoadFailed' : 'gearPages.documents.loadFailed')}
+      {t(viewerFailed && !previewFailed ? 'gearPages.documents.viewerFailed' : failureText)}
     </div>
   )
   const previewSpinner = (
@@ -405,7 +408,7 @@ export default function DocumentPreviewPanel({
 
         {/* Content */}
         <div className="flex-1 overflow-auto p-5">
-          {previewFailed ? (
+          {previewFailed || viewerFailed ? (
             previewFailureNotice
           ) : !blobUrl || (isPdf && !pdfModule) ? (
             previewSpinner
