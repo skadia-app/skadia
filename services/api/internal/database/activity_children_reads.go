@@ -2,7 +2,6 @@ package database
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -53,20 +52,16 @@ func readChildFusionMetadata(ctx context.Context, tx pgx.Tx, accountID string, r
 	for i := range result.Children {
 		childIDs[i] = result.Children[i].ID
 	}
-	fusionTx, err := tx.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin fusion savepoint: %w", err)
-	}
-	memberships, counts, readErr := getFusionMembershipsForActivities(ctx, fusionTx, childIDs, accountID)
-	if readErr != nil {
-		if err := fusionTx.Rollback(ctx); err != nil {
-			return fmt.Errorf("restore fusion savepoint: %w", errors.Join(readErr, err))
-		}
-		result.FusionError = readErr
-		return nil
-	}
-	if err := fusionTx.Commit(ctx); err != nil {
-		return fmt.Errorf("release fusion savepoint: %w", err)
+	var memberships map[string][]FusionMembership
+	var counts map[string]int
+	var err error
+	result.FusionError, err = RunOptionalStep(ctx, tx, func(sp pgx.Tx) error {
+		var readErr error
+		memberships, counts, readErr = getFusionMembershipsForActivities(ctx, sp, childIDs, accountID)
+		return readErr
+	})
+	if err != nil || result.FusionError != nil {
+		return err
 	}
 	// Assign only after both queries and the savepoint release succeed, so
 	// a failed count query cannot expose a half-populated metadata response.

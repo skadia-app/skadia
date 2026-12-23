@@ -48,7 +48,10 @@ func (db *DB) deleteActivity(ctx context.Context, userID, id string, restoredSou
 		return fmt.Errorf("delete activity: snapshot gear: %w", err)
 	}
 
-	groupFlags := snapshotRecordingGroupFlagsBestEffort(ctx, tx, userID, []string{id})
+	groupFlags, err := snapshotRecordingGroupFlagsBestEffort(ctx, tx, userID, []string{id})
+	if err != nil {
+		return fmt.Errorf("delete activity: %w", err)
+	}
 	// Activities whose value decisions use the deleted one as group source
 	// are re-checked; queued before the delete clears the reference.
 	recheckUsers, err := enqueueValueDecisionDependentsTx(ctx, tx, userID, []string{id})
@@ -102,7 +105,10 @@ func (db *DB) DeleteMultisportParent(ctx context.Context, userID, parentID strin
 	if err != nil {
 		return fmt.Errorf("delete multisport parent: snapshot gear: %w", err)
 	}
-	groupFlags := snapshotRecordingGroupFlagsBestEffort(ctx, tx, userID, deletedIDs)
+	groupFlags, err := snapshotRecordingGroupFlagsBestEffort(ctx, tx, userID, deletedIDs)
+	if err != nil {
+		return fmt.Errorf("delete multisport parent: %w", err)
+	}
 	if _, err := tx.Exec(ctx,
 		`DELETE FROM activities WHERE id = $1 AND user_id = $2 AND sport_type = 'multisport'`,
 		lockedID, userID); err != nil {
@@ -181,7 +187,10 @@ func (db *DB) deleteActivities(ctx context.Context, userID string, ids, selected
 		return 0, fmt.Errorf("delete activities: snapshot gear: %w", err)
 	}
 
-	groupFlags := snapshotRecordingGroupFlagsBestEffort(ctx, tx, userID, ids)
+	groupFlags, err := snapshotRecordingGroupFlagsBestEffort(ctx, tx, userID, ids)
+	if err != nil {
+		return 0, fmt.Errorf("delete activities: %w", err)
+	}
 	// Activities whose value decisions use a deleted one as group source
 	// are re-checked; queued before the delete clears the reference.
 	recheckUsers, err := enqueueValueDecisionDependentsTx(ctx, tx, userID, ids)

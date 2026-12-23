@@ -25,7 +25,7 @@ type ActivityZoneDistributionInputs struct {
 func (db *DB) GetOwnedActivityZoneDistributionInputs(ctx context.Context, userID, activityID string) (ActivityZoneDistributionInputs, error) {
 	var result ActivityZoneDistributionInputs
 	err := db.withOwnedActivityMeasurementTx(ctx, userID, activityID, "self", func(tx pgx.Tx, rootID string) error {
-		readErr, err := runReadSavepoint(ctx, tx, func(sp pgx.Tx) error {
+		readErr, err := RunOptionalStep(ctx, tx, func(sp pgx.Tx) error {
 			var err error
 			result.FITZones, err = getTimeInZones(ctx, sp, rootID, nil, nil)
 			return err
@@ -40,7 +40,7 @@ func (db *DB) GetOwnedActivityZoneDistributionInputs(ctx context.Context, userID
 			return nil
 		}
 
-		readErr, err = runReadSavepoint(ctx, tx, func(sp pgx.Tx) error {
+		readErr, err = RunOptionalStep(ctx, tx, func(sp pgx.Tx) error {
 			var err error
 			result.MaxHR, err = getZoneProfileMaxHR(ctx, sp)
 			return err
@@ -52,7 +52,7 @@ func (db *DB) GetOwnedActivityZoneDistributionInputs(ctx context.Context, userID
 			// No available profile means the HR fallback supplies no zones.
 			return nil
 		}
-		_, err = runReadSavepoint(ctx, tx, func(sp pgx.Tx) error {
+		_, err = RunOptionalStep(ctx, tx, func(sp pgx.Tx) error {
 			var err error
 			result.HeartRates, err = getActivityZoneHeartRates(ctx, sp, rootID)
 			return err

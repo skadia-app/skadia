@@ -251,27 +251,26 @@ func (db *DB) ScheduleRecordingGroupFlagRefresh(before RecordingGroupFlagSnapsho
 	})
 }
 
-// snapshotRecordingGroupFlagsBestEffort takes the snapshot inside tx behind a
-// savepoint. A failed snapshot is logged and yields an empty snapshot, so the
-// caller's mutation still proceeds; only the follow-up refresh is skipped.
-func snapshotRecordingGroupFlagsBestEffort(ctx context.Context, tx pgx.Tx, userID string, activityIDs []string) RecordingGroupFlagSnapshot {
+// snapshotRecordingGroupFlagsBestEffort takes the snapshot inside tx as an
+// optional step. A failed snapshot is logged and yields an empty snapshot, so
+// the caller's mutation still proceeds; only the follow-up refresh is skipped.
+// An error means that tx cannot continue.
+func snapshotRecordingGroupFlagsBestEffort(ctx context.Context, tx pgx.Tx, userID string, activityIDs []string) (RecordingGroupFlagSnapshot, error) {
 	empty := RecordingGroupFlagSnapshot{userID: userID}
-	if _, err := tx.Exec(ctx, "SAVEPOINT sp_group_flag_snapshot"); err != nil {
-		slog.Warn("recording group snapshot: savepoint", "user_id", userID, "activity_ids", activityIDs, "error", err)
-		return empty
-	}
-	snap, err := SnapshotRecordingGroupFlags(ctx, tx, userID, nil, activityIDs)
+	snap := empty
+	stepErr, err := RunOptionalStep(ctx, tx, func(sp pgx.Tx) error {
+		var err error
+		snap, err = SnapshotRecordingGroupFlags(ctx, sp, userID, nil, activityIDs)
+		return err
+	})
 	if err != nil {
-		slog.Warn("recording group snapshot failed; group refresh skipped", "user_id", userID, "activity_ids", activityIDs, "error", err)
-		if _, rbErr := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT sp_group_flag_snapshot"); rbErr != nil {
-			slog.Warn("recording group snapshot: rollback savepoint", "user_id", userID, "error", rbErr)
-		}
-		return empty
+		return empty, fmt.Errorf("snapshot recording group flags: %w", err)
 	}
-	if _, err := tx.Exec(ctx, "RELEASE SAVEPOINT sp_group_flag_snapshot"); err != nil {
-		slog.Warn("recording group snapshot: release savepoint", "user_id", userID, "error", err)
+	if stepErr != nil {
+		slog.Warn("recording group snapshot failed; group refresh skipped", "user_id", userID, "activity_ids", activityIDs, "error", stepErr)
+		return empty, nil
 	}
-	return snap
+	return snap, nil
 }
 
 // diffRecordingGroupFlags returns the activities whose is_group_secondary flag

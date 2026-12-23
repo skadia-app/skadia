@@ -40,13 +40,13 @@ func TestOptionalActivityMeasurementRead(t *testing.T) {
 	t.Run("success_and_recoverable_sql_error", func(t *testing.T) {
 		tx := begin(t)
 		var value int
-		readErr, txErr := runReadSavepoint(t.Context(), tx, func(sp pgx.Tx) error {
+		readErr, txErr := RunOptionalStep(t.Context(), tx, func(sp pgx.Tx) error {
 			return sp.QueryRow(t.Context(), "SELECT 21").Scan(&value)
 		})
 		if value != 21 || readErr != nil || txErr != nil {
 			t.Fatalf("optional success: value=%d readErr=%v txErr=%v", value, readErr, txErr)
 		}
-		readErr, txErr = runReadSavepoint(t.Context(), tx, func(sp pgx.Tx) error {
+		readErr, txErr = RunOptionalStep(t.Context(), tx, func(sp pgx.Tx) error {
 			_, err := sp.Exec(t.Context(), "SELECT 1 / 0")
 			return err
 		})
@@ -67,7 +67,7 @@ func TestOptionalActivityMeasurementRead(t *testing.T) {
 		tx := begin(t)
 		_, err := tx.Exec(t.Context(), "SELECT 1 / 0")
 		assertSQLState(t, err, "22012")
-		readErr, txErr := runReadSavepoint(t.Context(), tx, func(pgx.Tx) error {
+		readErr, txErr := RunOptionalStep(t.Context(), tx, func(pgx.Tx) error {
 			t.Fatal("optional read started on an aborted outer transaction")
 			return nil
 		})
@@ -81,7 +81,7 @@ func TestOptionalActivityMeasurementRead(t *testing.T) {
 		tx := begin(t)
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		readErr, txErr := runReadSavepoint(ctx, tx, func(sp pgx.Tx) error {
+		readErr, txErr := RunOptionalStep(ctx, tx, func(sp pgx.Tx) error {
 			_, err := sp.Exec(ctx, "SELECT 1 / 0")
 			assertSQLState(t, err, "22012")
 			cancel()
@@ -100,7 +100,7 @@ func TestOptionalActivityMeasurementRead(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			tx := begin(t)
 			// The outer context stays alive, so the rollback itself succeeds.
-			readErr, txErr := runReadSavepoint(t.Context(), tx, func(pgx.Tx) error {
+			readErr, txErr := RunOptionalStep(t.Context(), tx, func(pgx.Tx) error {
 				return fmt.Errorf("optional query: %w", tc.err)
 			})
 			if readErr != nil || !errors.Is(txErr, tc.err) {

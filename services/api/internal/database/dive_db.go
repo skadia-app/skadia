@@ -44,7 +44,7 @@ func (db *DB) GetOwnedActivityDiveInfo(ctx context.Context, userID, activityID s
 		}
 
 		var stats *model.DivePo2Stats
-		result.Po2Error, err = runReadSavepoint(ctx, tx, func(savepoint pgx.Tx) error {
+		result.Po2Error, err = RunOptionalStep(ctx, tx, func(savepoint pgx.Tx) error {
 			var readErr error
 			stats, readErr = getDivePo2StatsFrom(ctx, savepoint, rootID, "FROM public.skadia_activity_measurement_stream")
 			return readErr

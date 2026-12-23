@@ -398,7 +398,7 @@ func (db *DB) GetOwnedActivityBestEffortDetail(ctx context.Context, userID, acti
 			return nil
 		}
 		var percentiles map[string]float64
-		result.PercentileError, err = runReadSavepoint(ctx, tx, func(sp pgx.Tx) error {
+		result.PercentileError, err = RunOptionalStep(ctx, tx, func(sp pgx.Tx) error {
 			var readErr error
 			percentiles, readErr = getEffortPercentiles(ctx, sp, placed, accountID)
 			return readErr
