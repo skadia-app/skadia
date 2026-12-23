@@ -13,7 +13,7 @@ import { inputClass, linkButtonClass, mutedClass, PrimaryAction, primaryClass, s
 import { fieldFormat } from '../editor/options'
 import { fieldValueText } from '../partFields'
 import { useLabels } from './controls'
-import { PartType } from './Types'
+import { EquipmentType, PartType } from './Types'
 import {
   mergeDraft,
   catalogChange,
@@ -168,6 +168,7 @@ function Edit({
       )}
       <fieldset disabled={pending || !!blocked} className="min-w-0 space-y-3">
         {kind === 'componentTypes' && <PartType {...fields} />}
+        {kind === 'gearTypes' && <EquipmentType {...fields} />}
       </fieldset>
       {!!lost?.length && (
         <p role="status" className={mutedClass}>
@@ -429,7 +430,7 @@ function Catalog({
                     </select>
                   </div>
                 )}
-                {kind === 'componentTypes' && (
+                {(kind === 'componentTypes' || kind === 'gearTypes') && (
                   <button type="button" className={primaryClass} onClick={() => add(createEntry(kind))}>
                     <Plus className="size-4" aria-hidden />
                     {t('workshop.catalog.new.' + kind)}
@@ -443,6 +444,7 @@ function Catalog({
                   const description = listId + item.key
                   const template = kind === 'templates' ? (item as Template) : undefined
                   const extended = hasOverride(item)
+                  const editable = kind === 'componentTypes' || kind === 'gearTypes'
                   return (
                     <li
                       key={item.key}
@@ -471,7 +473,7 @@ function Catalog({
                           )}
                         </div>
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                          {kind === 'componentTypes' && (
+                          {editable && (
                             <button
                               type="button"
                               className={linkButtonClass}

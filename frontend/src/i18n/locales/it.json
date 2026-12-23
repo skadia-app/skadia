@@ -6739,7 +6739,8 @@
       "gearTypes": "Tipi di attrezzatura",
       "attributes": "Campi",
       "new": {
-        "componentTypes": "Nuovo tipo di componente"
+        "componentTypes": "Nuovo tipo di componente",
+        "gearTypes": "Nuovo tipo di attrezzatura"
       },
       "addAlternative": "Crea gruppo di alternative",
       "addCondition": "Aggiungi condizione",

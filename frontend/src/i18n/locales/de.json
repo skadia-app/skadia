@@ -6739,7 +6739,8 @@
       "gearTypes": "Ausrüstungstypen",
       "attributes": "Felder",
       "new": {
-        "componentTypes": "Neuer Teiletyp"
+        "componentTypes": "Neuer Teiletyp",
+        "gearTypes": "Neuer Ausrüstungstyp"
       },
       "addAlternative": "Neue Alternativgruppe anlegen",
       "addCondition": "Bedingung hinzufügen",

@@ -2,11 +2,11 @@ import type { ComponentProps } from 'react'
 
 import type { LocalizedString } from '@/i18n/localizedString'
 import { gearCategoryLabel, GEAR_CATEGORY_SCOPES } from '@/lib/gearSchemaTypes'
-import { componentTypeAttributes, componentTypeMap } from '@/lib/gearSchemaHelpers'
+import { componentTypeAttributes, gearTypeAttributes, componentTypeMap } from '@/lib/gearSchemaHelpers'
 import type { PersonalCatalog } from '@/lib/gearSchema'
 import type { PartDefaults, Attribute } from '@/lib/generatedGearSchema'
 import { partTypeOptions, path } from '../editor/catalog'
-import { SelectField, Section } from '../editor/fields'
+import { SelectField, grid, Section } from '../editor/fields'
 import { fieldOptions, gearTypeOptions } from '../editor/options'
 import { Picker } from '../editor/Picker'
 import { Add, Name, Values, Remove, useLabels, FieldList, Defaults } from './controls'
@@ -261,6 +261,56 @@ export function PartType(props: TypeProps) {
           {t('workshop.catalog.synonym')}
         </Add>
       </Section>
+    </>
+  )
+}
+
+export function EquipmentType(props: TypeProps) {
+  const { schema, typeKey } = props
+  const { t, label, language } = useLabels()
+  const type = typeDraft('gearTypes', props)
+  const { own, overlay, patch } = type
+  const fields = gearTypeAttributes(schema, typeKey, overlay?.attributeDefaults)
+  return (
+    <>
+      {own && (
+        <>
+          <NameAndParent
+            own={own}
+            choices={gearTypeOptions(schema, language, own.parentKey).filter(
+              g => !path(schema.gearTypes, g.key).includes(typeKey),
+            )}
+            patch={patch}
+          />
+          <div className={grid}>
+            <SelectField
+              label={t('workshop.catalog.scope')}
+              value={own.scope ?? ''}
+              onChange={scope => patch({ scope })}
+            >
+              <option value="">{t('workshop.catalog.inherit')}</option>
+              {GEAR_CATEGORY_SCOPES.map(k => (
+                <option key={k} value={k}>
+                  {gearCategoryLabel(k, language)}
+                </option>
+              ))}
+            </SelectField>
+            <SelectField
+              label={t('workshop.catalog.assignment')}
+              value={own.defaultAssignmentRoleKey ?? ''}
+              onChange={defaultAssignmentRoleKey => patch({ defaultAssignmentRoleKey })}
+            >
+              <option value="">{t('workshop.catalog.inherit')}</option>
+              {schema.assignmentRoles.map(r => (
+                <option key={r.key} value={r.key}>
+                  {label(r)}
+                </option>
+              ))}
+            </SelectField>
+          </div>
+        </>
+      )}
+      <TypeFields schema={schema} fields={fields} type={type} />
     </>
   )
 }

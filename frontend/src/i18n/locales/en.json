@@ -6739,7 +6739,8 @@
       "gearTypes": "Equipment types",
       "attributes": "Fields",
       "new": {
-        "componentTypes": "New part type"
+        "componentTypes": "New part type",
+        "gearTypes": "New equipment type"
       },
       "addAlternative": "Start a group of alternatives",
       "addCondition": "Add condition",
