@@ -6809,6 +6809,33 @@
         "other_other": "{{count}} activités"
       }
     },
+    "range": {
+      "usage": "Période d’utilisation",
+      "editDates": "Modifier les dates",
+      "reset": "Réinitialiser la période d’utilisation",
+      "dateSpan": "Du {{from}} au {{through}}",
+      "from": "Du",
+      "through": "Au",
+      "apply": "Appliquer",
+      "invalidRange": "Saisis une date de début et une date de fin valides dans l’ordre chronologique.",
+      "presets": {
+        "all": "Depuis le début",
+        "last30": "30 derniers jours",
+        "thisYear": "Cette année",
+        "lastYear": "Année dernière",
+        "custom": "Dates personnalisées"
+      },
+      "noActivities": "Aucune activité sur la période. L’état actuel de l’entretien reste visible.",
+      "resetShort": "Réinitialiser",
+      "scope": {
+        "equipment": "Modifie l’utilisation, les coûts, l’historique et le journal. L’entretien à faire se rapporte toujours à aujourd’hui.",
+        "list": "Modifie l’utilisation dans la liste. L’entretien à faire se rapporte toujours à aujourd’hui.",
+        "parts": "Modifie l’utilisation des pièces et les achats. L’entretien à faire se rapporte toujours à aujourd’hui.",
+        "care": "Modifie le journal et les mesures. L’entretien à faire se rapporte toujours à aujourd’hui.",
+        "history": "Détermine les entrées et l’utilisation affichées dans l’historique."
+      },
+      "noActivitiesYet": "Aucune activité attribuée pour l’instant."
+    },
     "history": {
       "activity": {
         "untitled": "Activité"

@@ -6809,6 +6809,33 @@
         "other_other": "{{count}} activities"
       }
     },
+    "range": {
+      "usage": "Usage period",
+      "editDates": "Edit dates",
+      "reset": "Reset usage period",
+      "dateSpan": "{{from}} to {{through}}",
+      "from": "From",
+      "through": "Through",
+      "apply": "Apply",
+      "invalidRange": "Enter a valid start and end date in chronological order.",
+      "presets": {
+        "all": "All time",
+        "last30": "Last 30 days",
+        "thisYear": "This year",
+        "lastYear": "Last year",
+        "custom": "Custom dates"
+      },
+      "noActivities": "No activities in this period. Current maintenance status stays visible.",
+      "resetShort": "Reset",
+      "scope": {
+        "equipment": "Changes usage, costs, history and log. Due maintenance always refers to today.",
+        "list": "Changes the usage in the list. Due maintenance always refers to today.",
+        "parts": "Changes the usage of parts and the purchases. Due maintenance always refers to today.",
+        "care": "Changes the log and the readings. Due maintenance always refers to today.",
+        "history": "Sets which entries and which usage the history shows."
+      },
+      "noActivitiesYet": "No activities assigned yet."
+    },
     "history": {
       "activity": {
         "untitled": "Activity"

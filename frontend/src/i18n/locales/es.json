@@ -6809,6 +6809,33 @@
         "other_other": "{{count}} actividades"
       }
     },
+    "range": {
+      "usage": "Período de uso",
+      "editDates": "Editar fechas",
+      "reset": "Restablecer el período de uso",
+      "dateSpan": "Del {{from}} al {{through}}",
+      "from": "Desde",
+      "through": "Hasta",
+      "apply": "Aplicar",
+      "invalidRange": "Introduce una fecha de inicio y otra de fin válidas en orden cronológico.",
+      "presets": {
+        "all": "Todo el tiempo",
+        "last30": "Últimos 30 días",
+        "thisYear": "Este año",
+        "lastYear": "Año anterior",
+        "custom": "Fechas personalizadas"
+      },
+      "noActivities": "No hay actividades en el período. El estado actual del mantenimiento sigue visible.",
+      "resetShort": "Restablecer",
+      "scope": {
+        "equipment": "Cambia el uso, los costes, el historial y el registro. El mantenimiento pendiente siempre se refiere a hoy.",
+        "list": "Cambia el uso en la lista. El mantenimiento pendiente siempre se refiere a hoy.",
+        "parts": "Cambia el uso de las piezas y las compras. El mantenimiento pendiente siempre se refiere a hoy.",
+        "care": "Cambia el registro y las mediciones. El mantenimiento pendiente siempre se refiere a hoy.",
+        "history": "Determina qué entradas y qué uso muestra el historial."
+      },
+      "noActivitiesYet": "Aún no hay actividades asignadas."
+    },
     "history": {
       "activity": {
         "untitled": "Actividad"

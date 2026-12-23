@@ -6809,6 +6809,33 @@
         "other_other": "{{count}} Aktivitäten"
       }
     },
+    "range": {
+      "usage": "Nutzungszeitraum",
+      "editDates": "Zeitraum bearbeiten",
+      "reset": "Zeitraum zurücksetzen",
+      "dateSpan": "{{from}} bis {{through}}",
+      "from": "Von",
+      "through": "Bis",
+      "apply": "Anwenden",
+      "invalidRange": "Gib ein gültiges Anfangs- und Enddatum in dieser Reihenfolge ein.",
+      "presets": {
+        "all": "Gesamt",
+        "last30": "Letzte 30 Tage",
+        "thisYear": "Dieses Jahr",
+        "lastYear": "Vorjahr",
+        "custom": "Eigener Zeitraum"
+      },
+      "noActivities": "Keine Aktivitäten im Zeitraum. Die aktuellen Wartungsstände bleiben sichtbar.",
+      "resetShort": "Zurücksetzen",
+      "scope": {
+        "equipment": "Ändert Nutzung, Kosten, Historie und Protokoll. Fällige Wartung gilt immer für heute.",
+        "list": "Ändert die Nutzung in der Liste. Fällige Wartung gilt immer für heute.",
+        "parts": "Ändert die Nutzung der Teile und die Käufe. Fällige Wartung gilt immer für heute.",
+        "care": "Ändert Protokoll und Messwerte. Fällige Wartung gilt immer für heute.",
+        "history": "Bestimmt, welche Einträge und welche Nutzung die Historie zeigt."
+      },
+      "noActivitiesYet": "Noch keine Aktivitäten zugeordnet."
+    },
     "history": {
       "activity": {
         "untitled": "Aktivität"

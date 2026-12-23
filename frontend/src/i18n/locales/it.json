@@ -6809,6 +6809,33 @@
         "other_other": "{{count}} attività"
       }
     },
+    "range": {
+      "usage": "Periodo di utilizzo",
+      "editDates": "Modifica date",
+      "reset": "Reimposta il periodo di utilizzo",
+      "dateSpan": "Dal {{from}} al {{through}}",
+      "from": "Dal",
+      "through": "Al",
+      "apply": "Applica",
+      "invalidRange": "Inserisci una data di inizio e una di fine valide in ordine cronologico.",
+      "presets": {
+        "all": "Tutto il periodo",
+        "last30": "Ultimi 30 giorni",
+        "thisYear": "Quest’anno",
+        "lastYear": "Anno scorso",
+        "custom": "Date personalizzate"
+      },
+      "noActivities": "Nessuna attività nel periodo. Lo stato attuale della manutenzione resta visibile.",
+      "resetShort": "Reimposta",
+      "scope": {
+        "equipment": "Cambia utilizzo, costi, cronologia e registro. La manutenzione in scadenza si riferisce sempre a oggi.",
+        "list": "Cambia l’utilizzo nell’elenco. La manutenzione in scadenza si riferisce sempre a oggi.",
+        "parts": "Cambia l’utilizzo dei componenti e gli acquisti. La manutenzione in scadenza si riferisce sempre a oggi.",
+        "care": "Cambia il registro e le misurazioni. La manutenzione in scadenza si riferisce sempre a oggi.",
+        "history": "Determina quali voci e quale utilizzo mostra la cronologia."
+      },
+      "noActivitiesYet": "Nessuna attività ancora assegnata."
+    },
     "history": {
       "activity": {
         "untitled": "Attività"
