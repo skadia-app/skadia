@@ -8277,11 +8277,26 @@
         }
       },
       "interval": {
-        "empty": "No hay periodos de montaje en esta selección."
+        "empty": "No hay periodos de montaje en esta selección.",
+        "details": "Periodo de montaje",
+        "open": "Sigue montado",
+        "openDetails": "Abrir periodo",
+        "selectedUsage": "Uso durante el periodo seleccionado",
+        "wholeUsage": "Uso durante todo el periodo de montaje",
+        "showWhole": "Mostrar el periodo completo",
+        "limitToSelection": "Limitar al periodo seleccionado",
+        "removalReason": "Motivo del desmontaje · {{reason}}"
+      },
+      "usage": {
+        "opening": "Incluye el valor inicial"
       },
       "activity": {
         "before": "Antes de la actividad",
         "after": "Después de la actividad",
+        "empty": "No hay registros de actividad en esta selección.",
+        "suppressed": "Excluida porque hay un registro más específico asignado.",
+        "provisional": "Asignación provisional",
+        "countedAt": "El uso se cuenta con el primer registro válido.",
         "untitled": "Actividad"
       },
       "correction": {

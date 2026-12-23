@@ -8277,11 +8277,26 @@
         }
       },
       "interval": {
-        "empty": "Keine Montageabschnitte in dieser Auswahl."
+        "empty": "Keine Montageabschnitte in dieser Auswahl.",
+        "details": "Montageabschnitt",
+        "open": "Weiterhin montiert",
+        "openDetails": "Abschnitt öffnen",
+        "selectedUsage": "Nutzung im gewählten Zeitraum",
+        "wholeUsage": "Nutzung im gesamten Montageabschnitt",
+        "showWhole": "Ganzen Abschnitt zeigen",
+        "limitToSelection": "Auf gewählten Zeitraum begrenzen",
+        "removalReason": "Ausbaugrund · {{reason}}"
+      },
+      "usage": {
+        "opening": "Mit Anfangsstand"
       },
       "activity": {
         "before": "Vor der Aktivität",
         "after": "Nach der Aktivität",
+        "empty": "Keine Aktivitätsnachweise in dieser Auswahl.",
+        "suppressed": "Wegen einer genauer zugeordneten Aufzeichnung nicht mitgezählt.",
+        "provisional": "Vorläufige Zuordnung",
+        "countedAt": "Der Einsatz zählt bei der ersten passenden Aufzeichnung.",
         "untitled": "Aktivität"
       },
       "correction": {

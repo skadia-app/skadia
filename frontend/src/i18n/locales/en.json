@@ -8277,11 +8277,26 @@
         }
       },
       "interval": {
-        "empty": "No mounting periods in this selection."
+        "empty": "No mounting periods in this selection.",
+        "details": "Mounting period",
+        "open": "Still mounted",
+        "openDetails": "Open period details",
+        "selectedUsage": "Usage in the selected range",
+        "wholeUsage": "Usage over the whole mounting period",
+        "showWhole": "Show whole mounting period",
+        "limitToSelection": "Limit to selected range",
+        "removalReason": "Removal reason · {{reason}}"
+      },
+      "usage": {
+        "opening": "Includes opening balance"
       },
       "activity": {
         "before": "Before the activity",
         "after": "After the activity",
+        "empty": "No activity evidence in this selection.",
+        "suppressed": "Excluded because a more specific recording is assigned.",
+        "provisional": "Provisional assignment",
+        "countedAt": "The use is counted with its first eligible recording.",
         "untitled": "Activity"
       },
       "correction": {

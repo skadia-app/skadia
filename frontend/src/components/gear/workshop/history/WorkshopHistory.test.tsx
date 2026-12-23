@@ -1,6 +1,13 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { WorkshopIdentity, WorkshopInterval, WorkshopOperation, WorkshopTotals } from '@/api/workshop'
+import type {
+  WorkshopEvidence,
+  WorkshopIdentity,
+  WorkshopInterval,
+  WorkshopOperation,
+  WorkshopTotals,
+} from '@/api/workshop'
+import { intervalEvidence } from './historyModel'
 import type { WorkshopHistoryProps } from './types'
 import { WorkshopHistory } from './WorkshopHistory'
 import { MemoryRouter, useLocation } from 'react-router-dom'
@@ -251,6 +258,50 @@ describe('Workshop history', () => {
     expect(document.querySelector('[data-operation]')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Korrigieren' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Stornieren' })).toBeNull()
+  })
+
+  it('uses half-open mounting intervals and preserves the snapshot when widening only the detail', () => {
+    const interval: WorkshopInterval = {
+      partId: target.id,
+      gearId: gear.id,
+      start: instant,
+      end: later,
+      position: 'front',
+      totals: {},
+      visible: { start: '2025-05-02T00:00:00Z', end: later },
+      continuesBefore: true,
+      continuesAfter: false,
+      atAsOf: true,
+    }
+    function reading(id: string, time: string): WorkshopEvidence {
+      return {
+        target,
+        gearId: gear.id,
+        activityId: id,
+        sessionId: id,
+        startedAt: time,
+        suppressed: false,
+        provisional: false,
+        readings: {},
+      }
+    }
+    const evidence = [
+      reading('before-filter', instant),
+      reading('within-filter', '2025-05-02T07:00:00Z'),
+      reading('at-end', later),
+    ]
+    expect(intervalEvidence(evidence, interval, false).map(item => item.activityId)).toEqual(['within-filter'])
+    expect(intervalEvidence(evidence, interval, true).map(item => item.activityId)).toEqual([
+      'before-filter',
+      'within-filter',
+    ])
+    const onIntervalSelect = vi.fn()
+    const onSnapshot = vi.fn()
+    show({ intervals: [interval], evidence, onIntervalSelect, onSnapshot })
+    fireEvent.click(button('Abschnitt öffnen'))
+    fireEvent.click(button('Ganzen Abschnitt zeigen'))
+    expect(onIntervalSelect.mock.calls).toEqual([[{ interval, whole: false }], [{ interval, whole: true }]])
+    expect(onSnapshot).not.toHaveBeenCalled()
   })
 
   it('lists mountings in a stable order with real bounds and marks the snapshot only when one is chosen', () => {

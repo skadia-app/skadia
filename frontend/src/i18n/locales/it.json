@@ -8277,11 +8277,26 @@
         }
       },
       "interval": {
-        "empty": "Nessun periodo di montaggio in questa selezione."
+        "empty": "Nessun periodo di montaggio in questa selezione.",
+        "details": "Periodo di montaggio",
+        "open": "Ancora montato",
+        "openDetails": "Apri il periodo",
+        "selectedUsage": "Utilizzo nel periodo selezionato",
+        "wholeUsage": "Utilizzo nell’intero periodo di montaggio",
+        "showWhole": "Mostra l’intero periodo",
+        "limitToSelection": "Limita al periodo selezionato",
+        "removalReason": "Motivo dello smontaggio · {{reason}}"
+      },
+      "usage": {
+        "opening": "Comprende il valore iniziale"
       },
       "activity": {
         "before": "Prima dell’attività",
         "after": "Dopo l’attività",
+        "empty": "Nessun riscontro di attività in questa selezione.",
+        "suppressed": "Esclusa perché è assegnata una registrazione più specifica.",
+        "provisional": "Assegnazione provvisoria",
+        "countedAt": "L’utilizzo è conteggiato con la prima registrazione valida.",
         "untitled": "Attività"
       },
       "correction": {

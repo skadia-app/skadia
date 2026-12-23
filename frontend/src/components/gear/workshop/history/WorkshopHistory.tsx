@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Wrench } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
-import type { ServiceEvent } from '@/api/workshop'
+import type { WorkshopInterval, ServiceEvent } from '@/api/workshop'
 import { useAuthSessionRevision } from '@/lib/authSession'
 import { compareChangeInstants } from '../changeTimeValue'
 import { formatChangeInstant } from '../dates'
@@ -19,10 +19,11 @@ import {
   type HistoryEvent,
   type HistoryFilter,
 } from './historyEvents'
-import { IntervalList } from './IntervalHistory'
-import type { HistorySection, WorkshopHistoryProps, HistoryEdit } from './types'
+import { sameInterval } from './historyModel'
+import { EvidenceList, IntervalDetail, IntervalList } from './IntervalHistory'
+import type { HistoryIntervalContext, HistorySection, WorkshopHistoryProps, HistoryEdit } from './types'
 
-const tabs: HistorySection[] = ['intervals', 'operations']
+const tabs: HistorySection[] = ['intervals', 'operations', 'evidence']
 
 export function WorkshopHistory(props: WorkshopHistoryProps) {
   const account = useCurrentUserId()
@@ -35,15 +36,41 @@ export function WorkshopHistory(props: WorkshopHistoryProps) {
 
 function HistoryPanel(props: WorkshopHistoryProps) {
   const { t } = useTranslation()
-  const { view, historicalTarget, onRetroactive, hasMore, onLoadMore } = props
+  const {
+    view,
+    historicalTarget,
+    onRetroactive,
+    renderTimeline,
+    renderEvidence,
+    onIntervalSelect,
+    hasMore,
+    onLoadMore,
+  } = props
   const operations = props.operations ?? view.operations ?? []
   const intervals = props.intervals ?? view.intervals ?? []
-  const [tab, changeTab] = useState<HistorySection>(props.section ?? (intervals.length ? 'intervals' : 'operations'))
+  const evidence = props.evidence ?? view.evidence ?? []
+  const [tab, changeTab] = useState<HistorySection>(
+    props.section ?? (intervals.length || renderTimeline ? 'intervals' : 'operations'),
+  )
   const activeSection = props.section ?? tab
   const [filter, setFilter] = useState<HistoryFilter>('all')
   const [editor, setEditor] = useState<HistoryEdit | null>(null)
+  const [selection, setSelection] = useState<HistoryIntervalContext>()
+  const detail = useRef<HTMLDivElement>(null)
   const operationList = useRef<HTMLUListElement>(null)
   const focusedNode = useRef<HTMLElement | null>(null)
+  const intervalTrigger = useRef<HTMLElement | null>(null)
+  const selected = intervals.find(interval => sameInterval(interval, selection?.interval))
+  const whole = selection?.whole ?? false
+  const endReason =
+    selected?.end &&
+    operations.find(
+      item =>
+        item.data?.reason &&
+        compareChangeInstants(item.at, selected.end ?? '') === 0 &&
+        (item.data.moves?.some(move => move.partId === selected.partId) ||
+          (item.kind === 'status' && item.target.kind === 'part' && item.target.id === selected.partId)),
+    )?.data?.reason
   const relations = { exchanges: view.exchanges, batches: view.batches }
   const events = historyEvents(operations, relations).filter(event =>
     event.operations.some(operation => matchesFilter(operation, filter)),
@@ -69,8 +96,35 @@ function HistoryPanel(props: WorkshopHistoryProps) {
 
   function setSection(section: HistorySection) {
     changeTab(section)
+    setSelection(undefined)
     props.onSectionChange?.(section)
   }
+
+  function selectInterval(interval: WorkshopInterval) {
+    intervalTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const context = { interval, whole: false }
+    setSelection(context)
+    onIntervalSelect?.(context)
+  }
+
+  function changeWhole(whole: boolean) {
+    if (!selected) return
+    const context = { interval: selected, whole }
+    setSelection(context)
+    onIntervalSelect?.(context)
+  }
+
+  function closeInterval() {
+    props.onIntervalClose?.()
+    setSelection(undefined)
+    intervalTrigger.current?.focus()
+  }
+
+  useEffect(() => {
+    if (!selection || !detail.current) return
+    detail.current.focus({ preventScroll: true })
+    detail.current.scrollIntoView?.({ block: 'nearest' })
+  }, [selection])
 
   function changeEditor(next: HistoryEdit | null) {
     setEditor(next)
@@ -95,13 +149,49 @@ function HistoryPanel(props: WorkshopHistoryProps) {
     }
   }, [activeSection, props.focusId, operations])
 
+  const intervalList = (shown: readonly WorkshopInterval[]) => (
+    <IntervalList
+      {...props}
+      takenOverAt={view.takenOverAt}
+      intervals={shown}
+      selected={selected}
+      onSelect={selectInterval}
+    />
+  )
   const lists: Partial<Record<HistorySection, () => React.ReactNode>> = {
-    intervals: () =>
-      intervals.length > 0 ? (
-        <IntervalList {...props} takenOverAt={view.takenOverAt} intervals={intervals} />
-      ) : (
-        <p className={mutedClass}>{t('workshop.history.interval.empty')}</p>
-      ),
+    intervals: () => (
+      <>
+        {/* The timeline switches between its chart and this list; without one the list stands alone. */}
+        {renderTimeline
+          ? renderTimeline({ intervals, selected, onSelect: selectInterval, renderList: intervalList })
+          : intervals.length > 0 && intervalList(intervals)}
+        {!intervals.length && <p className={mutedClass}>{t('workshop.history.interval.empty')}</p>}
+        {selected && (
+          <div
+            className="rounded focus-visible:outline-2 focus-visible:outline-accent-DEFAULT"
+            ref={detail}
+            tabIndex={-1}
+          >
+            <IntervalDetail
+              {...props}
+              takenOverAt={view.takenOverAt}
+              interval={selected}
+              whole={whole}
+              endReason={endReason || undefined}
+              totals={whole ? (view.intervalTotals ?? {}) : selected.totals}
+              evidence={evidence}
+              more={hasMore?.evidence}
+              loadingMore={props.loadingMore?.evidence}
+              onMore={onLoadMore ? () => onLoadMore('evidence') : undefined}
+              onWhole={onIntervalSelect && changeWhole}
+              onClose={closeInterval}
+              detailState={props.detailState}
+              detailAfter={props.detailAfter}
+            />
+          </div>
+        )}
+      </>
+    ),
     operations: () =>
       entries.length ? (
         <ul
@@ -127,6 +217,8 @@ function HistoryPanel(props: WorkshopHistoryProps) {
           {t(hasMore?.operations ? 'workshop.history.event.noLoadedMatches' : 'workshop.history.event.empty')}
         </p>
       ),
+    evidence: () =>
+      renderEvidence?.() ?? <EvidenceList {...props} evidence={evidence} loadingMore={props.loadingMore?.evidence} />,
   }
 
   return (
