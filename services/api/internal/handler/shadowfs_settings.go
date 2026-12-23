@@ -523,35 +523,6 @@ func (h *Handler) ExecuteFileRename(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Guard: check for an already-running rename job for this user+type.
-	var existingCount int
-	if err := h.DB.Pool.QueryRow(ctx,
-		`SELECT COUNT(*) FROM background_jobs
-		 WHERE job_type = 'shadowfs_rename' AND user_id = $1 AND status = 'running'`,
-		userID,
-	).Scan(&existingCount); err != nil {
-		slog.Error("rename-execute: check existing job", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "database error", r.URL.Path)
-		return
-	}
-	if existingCount > 0 {
-		httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "rename_in_progress"})
-		return
-	}
-
-	// Register background job for ActiveJobsIndicator visibility.
-	var jobID string
-	if err := h.DB.Pool.QueryRow(ctx,
-		`INSERT INTO background_jobs (id, job_type, user_id, status)
-		 VALUES (gen_random_uuid(), 'shadowfs_rename', $1, 'running')
-		 RETURNING id`,
-		userID,
-	).Scan(&jobID); err != nil {
-		slog.Error("rename-execute: insert background_job", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "database error", r.URL.Path)
-		return
-	}
-
 	// Foreground: resolve schema and library dir once, pass as snapshot to background.
 	// This ensures admin mid-job changes do not affect an already-started rename job.
 	renderer := shadowfs.NewSchemaRenderer()
@@ -572,16 +543,43 @@ func (h *Handler) ExecuteFileRename(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Return immediately — actual rename work runs in background.
+	jobID, registered, err := h.registerRenameJob(ctx, userID)
+	if err != nil {
+		slog.Error("rename-execute: insert background_job", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "database error", r.URL.Path)
+		return
+	}
+	if !registered {
+		httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "rename_in_progress"})
+		return
+	}
+
+	// The job exists: start its run before anything else can go wrong. The
+	// actual rename work runs in background via shutdown.Go for
+	// graceful-shutdown awareness.
+	shutdown.Go("rename-execute:"+userID+":"+fileType, func(bgCtx context.Context) {
+		h.executeFileRenameBackground(bgCtx, userID, fileType, basePath, jobID, schemaSnapshot, libraryDirSnapshot)
+	})
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"status": "ok",
 		"job_id": jobID,
 	})
+}
 
-	// Run the rename work in background via shutdown.Go for graceful-shutdown awareness.
-	shutdown.Go("rename-execute:"+userID+":"+fileType, func(bgCtx context.Context) {
-		h.executeFileRenameBackground(bgCtx, userID, fileType, basePath, jobID, schemaSnapshot, libraryDirSnapshot)
-	})
+// renameJobType is the background job of a library file rename. One may run
+// per user (idx_bg_jobs_one_running).
+const renameJobType = "shadowfs_rename"
+
+// registerRenameJob registers the rename job of userID; registered is false
+// when one is already running. The caller must then start
+// executeFileRenameBackground, the only place that ends the job: a job left
+// on 'running' blocks every later rename of the user. For the same reason
+// the insert does not end with ctx, see jobInsertContext; a caller that
+// must not start new jobs once ctx is done checks that itself.
+func (h *Handler) registerRenameJob(ctx context.Context, userID string) (jobID string, registered bool, err error) {
+	insertCtx, cancel := jobInsertContext(ctx)
+	defer cancel()
+	return h.DB.InsertBackgroundJobGuarded(insertCtx, userID, renameJobType, nil, nil, 0)
 }
 
 // executeFileRenameBackground performs the actual file rename work in a background goroutine.

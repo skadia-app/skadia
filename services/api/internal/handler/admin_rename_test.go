@@ -12,12 +12,11 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
+	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
 // newAdminRenameHandler builds a Handler wired with the DB pool, a test
@@ -119,8 +118,8 @@ func TestAdminRenameRejectsS3Backend(t *testing.T) {
 }
 
 // TestAdminRenameUserReturnsInProgressWhenDuplicate:
-// A pre-existing running shadowfs_rename row for the user → second INSERT
-// hits idx_bg_jobs_one_running (23505) → 200 + rename_in_progress.
+// A pre-existing running shadowfs_rename row for the user → the second
+// request finds it (idx_bg_jobs_one_running) → 200 + rename_in_progress.
 func TestAdminRenameUserReturnsInProgressWhenDuplicate(t *testing.T) {
 	pool := fusionTestPool(t)
 	h := newAdminRenameHandler(t, pool)
@@ -198,8 +197,8 @@ func TestAdminRenameBulkAdvisoryLockSerializes(t *testing.T) {
 }
 
 // TestAdminRenameBulkSkipsUsersWithRunningPerUserJob:
-// User X already has a running shadowfs_rename row → bulk iterates, hits
-// 23505 for X, skips it, proceeds for the remaining users. Verified via
+// User X already has a running shadowfs_rename row → bulk iterates, finds
+// the running job of X, skips X, proceeds for the remaining users. Verified via
 // returned user_count (all users enumerated) + X's bg-job row not replaced.
 func TestAdminRenameBulkSkipsUsersWithRunningPerUserJob(t *testing.T) {
 	pool := fusionTestPool(t)
@@ -246,7 +245,7 @@ func TestAdminRenameBulkSkipsUsersWithRunningPerUserJob(t *testing.T) {
 	}
 
 	// Give the bg goroutine a short moment to attempt its INSERTs.
-	// (It will either skip X with 23505 or succeed for Y and run the rename.)
+	// (It will either skip X or succeed for Y and run the rename.)
 	time.Sleep(200 * time.Millisecond)
 
 	// Verify the seeded running job for X is still there (not replaced).
@@ -263,7 +262,7 @@ func TestAdminRenameBulkSkipsUsersWithRunningPerUserJob(t *testing.T) {
 
 // TestAdminRenameBulkSkippedUsersDontBreakLoop:
 // Seed running jobs for two users. Bulk must still return ok + user_count
-// covering all active users (processing loop doesn't abort on 23505).
+// covering all active users (processing loop doesn't abort on a skipped user).
 func TestAdminRenameBulkSkippedUsersDontBreakLoop(t *testing.T) {
 	pool := fusionTestPool(t)
 	h := newAdminRenameHandler(t, pool)
@@ -332,20 +331,111 @@ func TestAdminRenameBulkUnknownFileTypeRejected(t *testing.T) {
 	}
 }
 
-// cancelAtQuery ends a request context when a query with a given text starts.
-type cancelAtQuery struct {
-	text   string
-	cancel context.CancelFunc
-}
-
-func (c cancelAtQuery) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	if strings.Contains(data.SQL, c.text) {
-		c.cancel()
+// requireRenameStartedAndEnded checks the answer of a rename that started
+// and waits until its background run has ended the job.
+func requireRenameStartedAndEnded(t *testing.T, pool *pgxpool.Pool, rr *httptest.ResponseRecorder) {
+	t.Helper()
+	raw := rr.Body.String()
+	var body struct {
+		Status string `json:"status"`
+		JobID  string `json:"job_id"`
 	}
-	return ctx
+	if rr.Code == http.StatusOK {
+		if err := json.Unmarshal([]byte(raw), &body); err != nil {
+			t.Fatalf("decode response %s: %v", raw, err)
+		}
+	}
+	if body.Status != "ok" || body.JobID == "" {
+		t.Fatalf("status = %d, body = %s; want 200 with status ok and a job id", rr.Code, raw)
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		var status string
+		if err := pool.QueryRow(context.Background(),
+			`SELECT status FROM background_jobs WHERE id = $1`, body.JobID).Scan(&status); err != nil {
+			t.Fatalf("read rename job %s: %v", body.JobID, err)
+		}
+		if status != "running" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("rename job %s is still running; nothing ended it", body.JobID)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
 }
 
-func (cancelAtQuery) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+// The rename an administrator starts for one user registers its job without
+// depending on the request, like the user's own rename: a client that goes
+// away at that moment must not leave a running job without a run to end it.
+func TestAdminRenameUserStartsRunWhenRequestIsCancelled(t *testing.T) {
+	requestCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	pool := hookedTestPool(t, queryHook{text: "INSERT INTO background_jobs", onStart: cancel})
+	h := newAdminRenameHandler(t, pool)
+	targetID := insertTestUser(t, pool)
+	t.Cleanup(func() { cleanupBgJobs(t, pool, targetID) })
+
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", targetID)
+	rctx.URLParams.Add("type", "activity")
+	req := httptest.NewRequestWithContext(context.WithValue(requestCtx, chi.RouteCtxKey, rctx), http.MethodPost,
+		"/api/v1/admin/users/"+targetID+"/files/activity/rename-execute", nil)
+	rr := httptest.NewRecorder()
+	h.PostAdminRenameUser(rr, req)
+	if requestCtx.Err() == nil {
+		t.Fatal("the request was not cancelled while the job was registered")
+	}
+	requireRenameStartedAndEnded(t, pool, rr)
+}
+
+// A shutdown ends the bulk rename: it must not go on to register a job for
+// every remaining user, since none of those jobs would rename anything.
+func TestAdminRenameBulkStopsRegisteringJobsAtShutdown(t *testing.T) {
+	// The first job the bulk run registers stands for the shutdown signal.
+	pool := hookedTestPool(t, queryHook{text: "INSERT INTO background_jobs", onStart: func() {
+		shutdown.Cancel("admin-rename-bulk:activity")
+	}})
+	h := newAdminRenameHandler(t, pool)
+	userX := insertTestUser(t, pool)
+	userY := insertTestUser(t, pool)
+	seedLocalActivityFileForRename(t, pool, userX)
+	seedLocalActivityFileForRename(t, pool, userY)
+	t.Cleanup(func() { cleanupBgJobs(t, pool, userX, userY) })
+
+	if rr := doAdminRenameBulk(t, h, `{"file_type":"activity"}`); rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rr.Code, rr.Body.String())
+	}
+
+	// The bulk run holds its lock until it is over.
+	other := &database.DB{Pool: fusionTestPool(t)}
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		unlock, free, err := other.TryAcquireSessionAdvisoryLock(context.Background(), bulkRenameAdvisoryLockKey, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if free {
+			unlock()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the bulk rename did not end")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	var jobs int
+	if err := pool.QueryRow(context.Background(),
+		`SELECT COUNT(*) FROM background_jobs
+		 WHERE job_type = 'shadowfs_rename' AND user_id = ANY($1::text[])`,
+		[]string{userX, userY}).Scan(&jobs); err != nil {
+		t.Fatal(err)
+	}
+	if jobs > 1 {
+		t.Fatalf("the bulk rename registered %d jobs for the two users after the shutdown signal, want at most the one in flight", jobs)
+	}
+}
 
 // A client that goes away while the bulk rename reads its users must not
 // leave the lock behind: the connection that holds it returns to the pool,
@@ -353,16 +443,7 @@ func (cancelAtQuery) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEnd
 func TestAdminRenameBulkReleasesLockWhenRequestIsCancelled(t *testing.T) {
 	requestCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	cfg, err := pgxpool.ParseConfig(testdb.RequireSafeDSN(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.ConnConfig.Tracer = cancelAtQuery{text: "LEFT JOIN user_file_schemas", cancel: cancel}
-	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool := hookedTestPool(t, queryHook{text: "LEFT JOIN user_file_schemas", onStart: cancel})
 	h := newAdminRenameHandler(t, pool)
 
 	req := httptest.NewRequestWithContext(requestCtx, http.MethodPost, "/api/v1/admin/rename-execute-bulk",

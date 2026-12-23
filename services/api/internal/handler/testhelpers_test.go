@@ -5,10 +5,12 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
@@ -25,6 +27,49 @@ func fusionTestPool(t *testing.T) *pgxpool.Pool {
 		t.Fatalf("pgxpool.New: %v", err)
 	}
 	t.Cleanup(func() { pool.Close() })
+	return pool
+}
+
+// queryHook is a pgx tracer for tests: it calls onStart before and onEnd
+// after every Query, QueryRow or Exec whose statement text contains text.
+// Either may be nil. Batches and COPY do not pass through it.
+type queryHook struct {
+	text    string
+	onStart func()
+	onEnd   func()
+}
+
+type queryHookMatch struct{}
+
+func (h queryHook) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if !strings.Contains(data.SQL, h.text) {
+		return ctx
+	}
+	if h.onStart != nil {
+		h.onStart()
+	}
+	return context.WithValue(ctx, queryHookMatch{}, true)
+}
+
+func (h queryHook) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryEndData) {
+	if h.onEnd != nil && ctx.Value(queryHookMatch{}) != nil {
+		h.onEnd()
+	}
+}
+
+// hookedTestPool opens a pool of its own whose statements pass through hook.
+func hookedTestPool(t *testing.T, hook queryHook) *pgxpool.Pool {
+	t.Helper()
+	cfg, err := pgxpool.ParseConfig(testdb.RequireSafeDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ConnConfig.Tracer = hook
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
 	return pool
 }
 

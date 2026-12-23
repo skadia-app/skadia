@@ -8,7 +8,6 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -18,8 +17,9 @@ import (
 // PostAdminRenameUser triggers a per-user+type rename executed in the background.
 // The foreground resolves schema + library-dir snapshots so that admin mid-job
 // changes do not affect an already-started rename job.
-// Relies on the unique partial index idx_bg_jobs_one_running (user_id, job_type)
-// WHERE status='running' — duplicate INSERT returns 23505 → 200 + rename_in_progress.
+// One rename job may run per user (unique partial index
+// idx_bg_jobs_one_running): a request that finds one gets 200 +
+// rename_in_progress.
 // POST /api/v1/admin/users/{id}/files/{type}/rename-execute
 func (h *Handler) PostAdminRenameUser(w http.ResponseWriter, r *http.Request) {
 	if h.rejectS3LibraryMutation(w, r) {
@@ -80,30 +80,21 @@ func (h *Handler) PostAdminRenameUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Insert background job. Unique partial index idx_bg_jobs_one_running
-	// rejects a second concurrent running shadowfs_rename for this user.
-	var jobID string
-	err = h.DB.Pool.QueryRow(ctx,
-		`INSERT INTO background_jobs (id, job_type, user_id, status)
-		 VALUES (gen_random_uuid(), 'shadowfs_rename', $1, 'running')
-		 RETURNING id`,
-		targetID).Scan(&jobID)
+	jobID, registered, err := h.registerRenameJob(ctx, targetID)
 	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-			httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "rename_in_progress"})
-			return
-		}
 		slog.Error("admin-rename: insert job", "error", err, "target_id", targetID)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "db", r.URL.Path)
 		return
 	}
-
-	httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "job_id": jobID})
+	if !registered {
+		httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "rename_in_progress"})
+		return
+	}
 
 	shutdown.Go("admin-rename:"+targetID+":"+fileType, func(bgCtx context.Context) {
 		h.executeFileRenameBackground(bgCtx, targetID, fileType, basePath, jobID, schemaSnap, dirSnap)
 	})
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "job_id": jobID})
 }
 
 // PostAdminRenameBulk kicks off a rename for all active users for one fileType.
@@ -115,9 +106,9 @@ func (h *Handler) PostAdminRenameUser(w http.ResponseWriter, r *http.Request) {
 //   - Batch-JOIN against users ⟕ user_file_schemas to pre-resolve ALL user
 //     snapshots in one round-trip (scales to 100k users).
 //   - Per-user shadowfs_rename rows are inserted iteratively in the
-//     background goroutine. 23505 from idx_bg_jobs_one_running = user has a
-//     running per-user job already (user-triggered or from a previous bulk);
-//     skip — do not block the rest of the bulk run.
+//     background goroutine. A user who has a running per-user job already
+//     (user-triggered or from a previous bulk) is skipped and does not block
+//     the rest of the bulk run.
 //
 // POST /api/v1/admin/rename-execute-bulk
 // Body: {"file_type": "activity"}
@@ -247,7 +238,7 @@ func (h *Handler) PostAdminRenameBulk(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// candidate_count = users matched before the background loop; not all may
-	// actually start (some skipped via 23505 when a per-user rename is already
+	// actually start (some are skipped because a per-user rename is already
 	// running). started_count is only knowable after the background goroutine
 	// completes — see logs for the full breakdown.
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
@@ -270,26 +261,23 @@ func (h *Handler) PostAdminRenameBulk(w http.ResponseWriter, r *http.Request) {
 		// Each started goroutine may still produce 0 renames if files need no path change.
 		started := 0
 
-		for _, s := range snaps {
-			// Try to register per-user job. 23505 = user already has a
-			// running shadowfs_rename job (unique partial index). Skip.
-			var perUserJobID string
-			err := h.DB.Pool.QueryRow(bgCtx,
-				`INSERT INTO background_jobs (id, job_type, user_id, status)
-				 VALUES (gen_random_uuid(), 'shadowfs_rename', $1, 'running')
-				 RETURNING id`, s.uid).Scan(&perUserJobID)
+		for i, s := range snaps {
+			// Registering a job does not end with bgCtx, so a shutdown has
+			// to stop the loop here: every remaining user would otherwise
+			// get a job that renames nothing.
+			if bgCtx.Err() != nil {
+				skipped += len(snaps) - i
+				break
+			}
+			// Register the per-user job. A user who already has a running
+			// rename job is skipped.
+			perUserJobID, registered, err := h.registerRenameJob(bgCtx, s.uid)
 			if err != nil {
-				var pgErr *pgconn.PgError
-				if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-					// Unique partial index idx_bg_jobs_one_running: user already has
-					// a running shadowfs_rename job — skip without error.
-					skipped++
-					continue
-				}
-				// NIT #39: pgx.ErrNoRows is impossible for INSERT...RETURNING id
-				// (an INSERT either succeeds, conflicts, or errors — never ErrNoRows).
-				// That dead branch has been removed.
 				slog.Warn("admin-rename-bulk: insert per-user job", "error", err, "uid", s.uid)
+				skipped++
+				continue
+			}
+			if !registered {
 				skipped++
 				continue
 			}
