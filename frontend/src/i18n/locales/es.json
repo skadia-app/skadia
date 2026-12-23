@@ -8251,7 +8251,18 @@
       "countedAtFirstActivity": "Abrir el primer tramo contabilizado",
       "overrides": "Correcciones de asignación",
       "fill": {
-        "initialUnknown": "Desconocido"
+        "initial": "Llenado inicial",
+        "initialUnknown": "Desconocido",
+        "refilled": "Total añadido",
+        "lastRefill": "Última reposición",
+        "since": "Llenado desde el {{date}} ({{ago}})",
+        "refills_one": "desde entonces {{count}} reposición",
+        "refills_other": "desde entonces {{count}} reposiciones",
+        "noRefills": "sin reposiciones desde entonces",
+        "sinceUnknown": "Fecha de llenado desconocida",
+        "refillCount_one": "{{count}} reposición",
+        "refillCount_other": "{{count}} reposiciones",
+        "noRefillCount": "sin reposiciones"
       },
       "timeline": {
         "title": "Cronología de montaje",

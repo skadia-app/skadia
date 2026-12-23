@@ -8251,7 +8251,18 @@
       "countedAtFirstActivity": "Ersten gezählten Abschnitt öffnen",
       "overrides": "Korrekturen der Zuordnung",
       "fill": {
-        "initialUnknown": "Unbekannt"
+        "initial": "Erstfüllung",
+        "initialUnknown": "Unbekannt",
+        "refilled": "Insgesamt nachgefüllt",
+        "lastRefill": "Zuletzt nachgefüllt",
+        "since": "Befüllt seit {{date}} ({{ago}})",
+        "refills_one": "seither {{count}}× nachgefüllt",
+        "refills_other": "seither {{count}}× nachgefüllt",
+        "noRefills": "seither nicht nachgefüllt",
+        "sinceUnknown": "Füllbeginn unbekannt",
+        "refillCount_one": "{{count}}× nachgefüllt",
+        "refillCount_other": "{{count}}× nachgefüllt",
+        "noRefillCount": "nicht nachgefüllt"
       },
       "timeline": {
         "title": "Montagezeitleiste",

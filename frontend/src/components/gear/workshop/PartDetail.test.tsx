@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -201,6 +201,52 @@ it('announces loading instead of an empty detail', () => {
   hooks.workshop.mockReturnValue({ data: undefined, isError: false })
   show()
   expect(screen.getByRole('status').textContent).toMatch(/loading parts/i)
+})
+
+it('shows initial and refilled volume of a part with a fill', async () => {
+  const filled: WorkshopRow = {
+    ...tire,
+    fill: {
+      initialMl: 90,
+      refilledMl: 35,
+      lastRefill: { at: day('2026-04-01'), volumeMl: 35 } as NonNullable<WorkshopRow['fill']>['lastRefill'],
+    },
+  }
+  respond(filled)
+  show()
+  expect(screen.getByText('90 mL')).toBeTruthy()
+  expect(screen.getAllByText('35 mL').length).toBeGreaterThan(0)
+})
+
+it('says since when the current fill is in and how often it was refilled since', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-12-19T12:00:00Z'))
+  try {
+    const lastRefill = { at: day('2026-10-02'), volumeMl: 30 } as NonNullable<WorkshopRow['fill']>['lastRefill']
+    respond({ ...tire, fill: { initialMl: 90, refilledMl: 60, lastRefill, since: '2025-11-03', refillCount: 2 } })
+    show()
+    expect(screen.getByText('Filled since Nov 3, 2025 (1 year 1 month ago) · 2 refills since')).toBeTruthy()
+    // The last refill stays visible next to the line.
+    expect(screen.getByText('Last refill').nextElementSibling?.textContent).toContain('30 mL')
+    cleanup()
+    respond({ ...tire, fill: { initialMl: 90, refilledMl: 0, since: '2026-12-19', refillCount: 0 } })
+    show()
+    expect(screen.getByText('Filled since Dec 19, 2026 (today) · not refilled since')).toBeTruthy()
+    cleanup()
+    // A taken-over fill without a known fill date still counts its refills.
+    respond({ ...tire, fill: { refilledMl: 30, lastRefill, refillCount: 1 } })
+    show()
+    expect(screen.getByText('Fill date unknown · 1 refill')).toBeTruthy()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('marks the initial volume of a taken-over fill as unknown', async () => {
+  const taken: WorkshopRow = { ...tire, fill: { refilledMl: 0 } }
+  respond(taken)
+  show()
+  expect(screen.getByText('Initial fill').nextElementSibling?.textContent).toBe('Unknown')
 })
 
 it('keeps interval figures, capped progress and the state wording readable without colour', async () => {

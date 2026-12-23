@@ -3,14 +3,16 @@ import { useTranslation } from 'react-i18next'
 import { useWorkshop, type WorkshopFilters, type WorkshopQuery, type WorkshopRow } from '@/api/workshop'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { useGearSchema } from '@/lib/gearSchema'
+import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { formatVolume } from './format'
 import { PartIcon } from './PartIcon'
 import { careActions } from './careActions'
 import type { CareEditor } from './maintenance/types'
 import { assemblyTemplate, layoutOf } from './editor/catalog'
 import { useCareSummary } from './careSummary'
 import { PartMaintenance } from './PartMaintenance'
-import { formatPartAge, partAgeBasis } from './partAge'
-import { partDate } from './dates'
+import { formatAgeSince, formatPartAge, partAgeBasis } from './partAge'
+import { formatLocalDay, partDate } from './dates'
 import {
   partPositionLabel,
   partStateLabel,
@@ -186,7 +188,53 @@ export function PartDetail({
           onEdit={actions && onCare ? edit : undefined}
         />
         <p className="text-xs text-neutral-600 dark:text-neutral-400">{t('workshop.parts.todayState')}</p>
+        {row.fill && <PartFill fill={row.fill} zone={zone} />}
       </div>
     </article>
+  )
+}
+
+function PartFill({ fill, zone }: { fill: NonNullable<WorkshopRow['fill']>; zone: string }) {
+  const { t } = useTranslation()
+  const units = useUnitFormatters()
+  const number = (ml: number) => formatVolume(ml, units.options.locale)
+  const date = fill.since && formatLocalDay(fill.since, units.options.locale)
+  const ago = fill.since && formatAgeSince(fill.since, zone, t, { ago: true })
+  const known = !!(date && ago)
+  // Without a known fill date the count stands on its own instead of counting "since" that date.
+  const refills =
+    fill.refillCount === undefined
+      ? undefined
+      : fill.refillCount
+        ? t(known ? 'workshop.parts.fill.refills' : 'workshop.parts.fill.refillCount', { count: fill.refillCount })
+        : t(known ? 'workshop.parts.fill.noRefills' : 'workshop.parts.fill.noRefillCount')
+  const summary = known
+    ? t('workshop.parts.fill.since', { date, ago })
+    : refills && t('workshop.parts.fill.sinceUnknown')
+  return (
+    <div className="space-y-2">
+      {summary && <p className="text-sm">{[summary, refills].filter(Boolean).join(' · ')}</p>}
+      <dl className="grid grid-cols-2 gap-3 text-xs tabular-nums">
+        <div>
+          <dt>{t('workshop.parts.fill.initial')}</dt>
+          <dd className="font-semibold">
+            {fill.initialMl === undefined ? t('workshop.parts.fill.initialUnknown') : number(fill.initialMl)}
+          </dd>
+        </div>
+        <div>
+          <dt>{t('workshop.parts.fill.refilled')}</dt>
+          <dd className="font-semibold">{number(fill.refilledMl)}</dd>
+        </div>
+        {fill.lastRefill && (
+          <div className="col-span-2">
+            <dt>{t('workshop.parts.fill.lastRefill')}</dt>
+            <dd>
+              {partDate(fill.lastRefill.at, zone, units.options.locale, true)}
+              {fill.lastRefill.volumeMl !== undefined && ` · ${number(fill.lastRefill.volumeMl)}`}
+            </dd>
+          </div>
+        )}
+      </dl>
+    </div>
   )
 }

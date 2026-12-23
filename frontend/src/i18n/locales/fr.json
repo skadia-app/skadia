@@ -8251,7 +8251,18 @@
       "countedAtFirstActivity": "Ouvrir le premier tronçon comptabilisé",
       "overrides": "Corrections d’attribution",
       "fill": {
-        "initialUnknown": "Inconnu"
+        "initial": "Remplissage initial",
+        "initialUnknown": "Inconnu",
+        "refilled": "Total ajouté",
+        "lastRefill": "Dernier appoint",
+        "since": "Rempli depuis le {{date}} ({{ago}})",
+        "refills_one": "{{count}} appoint depuis",
+        "refills_other": "{{count}} appoints depuis",
+        "noRefills": "aucun appoint depuis",
+        "sinceUnknown": "Date de remplissage inconnue",
+        "refillCount_one": "{{count}} appoint",
+        "refillCount_other": "{{count}} appoints",
+        "noRefillCount": "aucun appoint"
       },
       "timeline": {
         "title": "Chronologie des montages",

@@ -8251,7 +8251,18 @@
       "countedAtFirstActivity": "Open first counted leg",
       "overrides": "Assignment corrections",
       "fill": {
-        "initialUnknown": "Unknown"
+        "initial": "Initial fill",
+        "initialUnknown": "Unknown",
+        "refilled": "Total added",
+        "lastRefill": "Last refill",
+        "since": "Filled since {{date}} ({{ago}})",
+        "refills_one": "{{count}} refill since",
+        "refills_other": "{{count}} refills since",
+        "noRefills": "not refilled since",
+        "sinceUnknown": "Fill date unknown",
+        "refillCount_one": "{{count}} refill",
+        "refillCount_other": "{{count}} refills",
+        "noRefillCount": "no refills"
       },
       "timeline": {
         "title": "Mounting timeline",

@@ -8251,7 +8251,18 @@
       "countedAtFirstActivity": "Apri il primo segmento conteggiato",
       "overrides": "Correzioni di assegnazione",
       "fill": {
-        "initialUnknown": "Sconosciuto"
+        "initial": "Riempimento iniziale",
+        "initialUnknown": "Sconosciuto",
+        "refilled": "Totale rabboccato",
+        "lastRefill": "Ultimo rabbocco",
+        "since": "Riempito dal {{date}} ({{ago}})",
+        "refills_one": "da allora {{count}} rabbocco",
+        "refills_other": "da allora {{count}} rabbocchi",
+        "noRefills": "da allora nessun rabbocco",
+        "sinceUnknown": "Data di riempimento sconosciuta",
+        "refillCount_one": "{{count}} rabbocco",
+        "refillCount_other": "{{count}} rabbocchi",
+        "noRefillCount": "nessun rabbocco"
       },
       "timeline": {
         "title": "Cronologia dei montaggi",
