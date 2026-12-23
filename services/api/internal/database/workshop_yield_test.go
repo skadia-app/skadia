@@ -1,7 +1,11 @@
 package database
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
+	"slices"
 	"testing"
 	"time"
 
@@ -22,6 +26,128 @@ func (x workshopSwapTest) entry(part string, at time.Time) string {
 func (x workshopSwapTest) part(typeKey, name string) string {
 	x.t.Helper()
 	return x.commit(x.create("part", "part", `{"typeKey":"`+typeKey+`","name":"`+name+`"}`)).References["part"].ID
+}
+
+// Correcting or cancelling an entry can end the mounting of a part it does not
+// name at another time. That is saved, and the preview shows it.
+func TestWorkshopCorrectionShiftsWhoYields(t *testing.T) {
+	open := time.Time{}
+	chain := func(x workshopSwapTest, part string) workshop.Move {
+		return workshop.Move{PartID: part, GearID: x.bike, Slot: "chain"}
+	}
+	correct := func(at time.Time, entry, part string, moves ...workshop.Move) WorkshopChange {
+		c := workshopMoves(at, part, moves...)
+		c.Supersedes = entry
+		return c
+	}
+	// The mounting of a part that the preview gives up and the one it plans.
+	shows := func(x workshopSwapTest, p WorkshopPreview, part string, from, until, now time.Time) {
+		x.t.Helper()
+		has := func(spans []workshop.DirectSpan, end time.Time) bool {
+			return slices.ContainsFunc(spans, func(s workshop.DirectSpan) bool {
+				return s.PartID == part && s.Start.Equal(from) && s.End.Equal(end)
+			})
+		}
+		if !has(p.MountImpact.Before.Direct, until) || !has(p.MountImpact.After.Direct, now) {
+			x.t.Errorf("the preview leaves out %s: %+v", part, p.MountImpact)
+		}
+	}
+	// The parts that the entry does not name, with the end their mounting gets.
+	notices := func(x workshopSwapTest, p WorkshopPreview, want map[string]time.Time) {
+		x.t.Helper()
+		got := map[string]time.Time{}
+		for _, issue := range p.Issues {
+			if issue.Code != workshop.MountingChanges {
+				continue
+			}
+			until, err := time.Parse(time.RFC3339Nano, fmt.Sprint(issue.Parameters["until"]))
+			if err != nil || issue.Severity != WorkshopWarning || issue.Parameters["gearId"] != x.bike || p.Names[issue.Target.ID].Name == "" {
+				x.t.Errorf("notice %+v", issue)
+			}
+			got[issue.Target.ID] = until
+		}
+		if !maps.EqualFunc(got, want, time.Time.Equal) {
+			x.t.Errorf("notices %v, want %v", got, want)
+		}
+	}
+	save := func(x workshopSwapTest, change WorkshopChange) WorkshopPreview {
+		x.t.Helper()
+		r := x.request(change)
+		p := x.preview(r)
+		r.Digest = p.Digest
+		if _, err := x.db.CommitWorkshop(x.t.Context(), x.owner, r); err != nil {
+			x.t.Fatalf("%v %+v", err, p.Issues)
+		}
+		return p
+	}
+
+	t.Run("swap between two others cancelled", func(t *testing.T) {
+		x := newWorkshopSwapTest(t)
+		third := x.part("bike.chain", "Third chain")
+		x.commit(workshopMoves(x.day(30), third, workshop.Move{PartID: x.second}, chain(x, third)))
+		p := save(x, WorkshopChange{Kind: "cancel", At: time.Now().UTC().Truncate(time.Microsecond), Target: workshopPartRef(x.second), Data: json.RawMessage(`{}`), Supersedes: x.entry(x.second, x.day(20))})
+		shows(x, p, x.first, x.day(10), x.day(20), x.day(30))
+		x.want(map[string][][2]time.Time{x.first: {{x.day(10), x.day(30)}}, third: {{x.day(30), open}}})
+	})
+	t.Run("swap moved behind the next one", func(t *testing.T) {
+		x := newWorkshopSwapTest(t)
+		third := x.part("bike.chain", "Third chain")
+		x.commit(workshopMoves(x.day(30), third, workshop.Move{PartID: x.second}, chain(x, third)))
+		entry := x.entry(x.second, x.day(20))
+		// The first chain has left by then, so taking it off means nothing.
+		p := x.preview(x.request(correct(x.day(32), entry, x.second, workshop.Move{PartID: x.first}, chain(x, x.second))))
+		if issues := workshopBlockers(p); len(issues) != 1 || issues[0].Code != WorkshopIssueNotMounted || issues[0].Target.ID != x.first {
+			t.Fatalf("issues %+v", issues)
+		}
+		p = save(x, correct(x.day(32), entry, x.second, chain(x, x.second)))
+		shows(x, p, third, x.day(30), open, x.day(32))
+		notices(x, p, map[string]time.Time{x.first: x.day(30), third: x.day(32)})
+		x.want(map[string][][2]time.Time{x.first: {{x.day(10), x.day(30)}}, third: {{x.day(30), x.day(32)}}, x.second: {{x.day(32), open}}})
+	})
+	t.Run("entry moved that an earlier part ends at", func(t *testing.T) {
+		x := newWorkshopSwapTest(t)
+		late := x.part("bike.chain", "Late chain")
+		x.commit(workshopMoves(x.day(5), late, chain(x, late)))
+		for _, day := range []int{12, 8} {
+			until := x.mounts()[late][0][1]
+			p := save(x, correct(x.day(day), x.entry(x.first, until), x.first, chain(x, x.first)))
+			shows(x, p, late, x.day(5), until, x.day(day))
+			notices(x, p, map[string]time.Time{late: x.day(day)})
+			x.want(map[string][][2]time.Time{late: {{x.day(5), x.day(day)}}, x.first: {{x.day(day), x.day(20)}}, x.second: {{x.day(20), open}}})
+		}
+	})
+	t.Run("another part in the entry", func(t *testing.T) {
+		x := newWorkshopSwapTest(t)
+		late, other := x.part("bike.chain", "Late chain"), x.part("bike.chain", "Other chain")
+		x.commit(workshopMoves(x.day(5), late, chain(x, late)))
+		save(x, correct(x.day(10), x.entry(x.first, x.day(10)), x.first, chain(x, other)))
+		x.want(map[string][][2]time.Time{late: {{x.day(5), x.day(10)}}, other: {{x.day(10), x.day(20)}}, x.second: {{x.day(20), open}}})
+	})
+	t.Run("saved again after a merge", func(t *testing.T) {
+		x := newWorkshopSwapTest(t)
+		made := x.commit(x.request(
+			x.create("gear", "dup", `{"typeKey":"bike.road","templateKey":"bike","name":"Bike again"}`),
+			x.create("part", "w1", `{"typeKey":"bike.wheel","name":"First wheel"}`),
+			x.create("part", "w2", `{"typeKey":"bike.wheel","name":"Second wheel"}`),
+		).Changes...).References
+		dup, w1, w2 := made["dup"].ID, made["w1"].ID, made["w2"].ID
+		front := func(part, bike string) workshop.Move {
+			return workshop.Move{PartID: part, GearID: bike, Slot: "wheel_front"}
+		}
+		x.commit(workshopMoves(x.day(10), w1, front(w1, dup)))
+		x.commit(workshopMoves(x.day(5), w2, front(w2, dup)))
+		r := x.merge(WorkshopRef{Kind: "gear", ID: dup}, x.bike, nil)
+		r.Digest = x.preview(r).Digest
+		if _, err := x.db.CommitWorkshop(t.Context(), x.owner, r); err != nil {
+			t.Fatal(err)
+		}
+		before := x.mounts()
+		p := save(x, correct(x.day(10), x.entry(w1, x.day(10)), w1, front(w1, x.bike)))
+		if len(p.MountImpact.Before.Direct)+len(p.MountImpact.After.Direct) != 0 {
+			t.Errorf("changes %+v", p.MountImpact)
+		}
+		x.want(before)
+	})
 }
 
 // Whoever puts a part to a place that another one holds has to name that one,

@@ -258,3 +258,147 @@ func (db *DB) FindGearDuplicates(ctx context.Context, userID string) ([][2]strin
 	}
 	return pairs, nil
 }
+
+// gearMergeMove carries the rows of one table that reference the merged
+// duplicate over to the surviving gear item. Every statement receives
+// $1 = owner, $2 = surviving item, $3 = duplicate and restricts itself to the
+// owner's rows, either by the row's user_id or through the duplicate's
+// ownership (verified and locked before the moves run).
+type gearMergeMove struct {
+	table, column string
+	sql           string // empty when another entry or a later step covers the column
+}
+
+// gearMergeMoves covers every foreign key to gear(id). Deleting the
+// duplicate cascades (or nulls) whatever still points at it, so each
+// reference is moved first. TestMergeGearHandlesEveryGearReference fails
+// when a new reference is added without an entry here.
+var gearMergeMoves = []gearMergeMove{
+	// Proposals that wait for a decision, see moveGearProposalsTx.
+	{"workshop_assignment_reviews", "gear_id", ""},
+	// An activity that uses both items keeps one row, see
+	// moveGearReferencesTx.
+	{"activity_gear_assignments", "gear_id", `
+		UPDATE activity_gear_assignments SET gear_id = $2, updated_at = now()
+		 WHERE gear_id = $3 AND user_id = $1`},
+	// Gear the user took off an activity, see moveGearRemovalsTx.
+	{"activity_gear_removals", "gear_id", ""},
+	{"gear_components", "gear_id", `
+		UPDATE gear_components SET gear_id = $2
+		 WHERE gear_id = $3 AND user_id = $1`},
+	{"component_assignments", "gear_id", `
+		UPDATE component_assignments SET gear_id = $2
+		 WHERE gear_id = $3 AND EXISTS (SELECT FROM gear_components c WHERE c.id=component_assignments.component_id AND c.user_id=$1)`},
+	{"gear_component_swap_events", "gear_id", `
+		UPDATE gear_component_swap_events SET gear_id = $2 WHERE gear_id = $3 AND user_id = $1`},
+	// Rotation members reference the group and components, so they follow.
+	{"chain_rotation_groups", "gear_id", `
+		UPDATE chain_rotation_groups SET gear_id = $2 WHERE gear_id = $3 AND user_id = $1`},
+	// An item has at most one active setup: the surviving item keeps its own
+	// and receives the duplicate's setups as inactive ones.
+	{"bike_setups", "gear_id", `
+		UPDATE bike_setups s
+		   SET gear_id = $2,
+		       is_active = COALESCE(s.is_active, false)
+		                   AND NOT EXISTS (SELECT FROM bike_setups p WHERE p.gear_id = $2 AND p.is_active)
+		 WHERE s.gear_id = $3 AND EXISTS (SELECT FROM gear WHERE id = $3 AND user_id = $1)`},
+	{"gear_documents", "gear_id", `
+		UPDATE gear_documents SET gear_id = $2 WHERE gear_id = $3 AND user_id = $1`},
+	// Rule delivery state is keyed by (rule, gear). Where both items have
+	// state for the same rule the surviving item's state wins.
+	{"gear_rule_action_state", "gear_id", `
+		DELETE FROM gear_rule_action_state s
+		 WHERE s.gear_id = $3 AND s.user_id = $1
+		   AND EXISTS (SELECT FROM gear_rule_action_state p
+		                WHERE p.rule_id = s.rule_id AND p.gear_id = $2 AND p.user_id = $1)`},
+	{"gear_rule_action_state", "gear_id", `
+		UPDATE gear_rule_action_state SET gear_id = $2 WHERE gear_id = $3 AND user_id = $1`},
+	{"segment_efforts", "gear_id", `
+		UPDATE segment_efforts SET gear_id = $2 WHERE gear_id = $3 AND user_id = $1`},
+	// What the user keeps apart from the duplicate stays apart from the
+	// surviving item. One statement covers both columns.
+	{"gear_distinct_pairs", "gear_a", `
+		WITH moved AS (
+			DELETE FROM gear_distinct_pairs WHERE user_id = $1 AND (gear_a = $3 OR gear_b = $3) RETURNING *)
+		INSERT INTO gear_distinct_pairs (user_id, gear_a, gear_b, created_at)
+		SELECT user_id, $2::uuid, CASE WHEN gear_a = $3 THEN gear_b ELSE gear_a END, created_at
+		  FROM moved WHERE gear_a <> $2 AND gear_b <> $2
+		ON CONFLICT DO NOTHING`},
+	{"gear_distinct_pairs", "gear_b", ""},
+}
+
+// gearMergeActivitiesSQL lists the owner's activities the merge rewrites
+// (assignments of the duplicate $2, its removals, its proposals or its
+// pending registration), in lock order.
+const gearMergeActivitiesSQL = `
+	SELECT a.id::text FROM activities a
+	 WHERE a.user_id = $1
+	   AND (EXISTS (SELECT FROM activity_gear_assignments g
+	                 WHERE g.activity_id = a.id AND g.user_id = $1 AND g.gear_id = $2::uuid)
+	        OR EXISTS (SELECT FROM activity_gear_removals r WHERE r.activity_id = a.id AND r.gear_id = $2::uuid)
+	        OR EXISTS (SELECT FROM workshop_assignment_reviews p
+	                    WHERE p.activity_id = a.id AND p.user_id = $1 AND p.gear_id = $2::uuid)
+	        OR $2::uuid = ANY (a.rule_pending_gear_ids))
+	 ORDER BY a.id`
+
+func queryGearMergeActivities(ctx context.Context, tx pgx.Tx, query string, args ...any) ([]string, error) {
+	rows, err := tx.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// Journal merges preserve the source as an alias. Only activity, document
+// and segment evidence, gear taken off activities, proposed assignments, the
+// parts still suggested for it and the pairs kept apart follow the primary; the journal places
+// confirmed parts. Legacy merges remove the source and must move all its
+// dependents.
+func moveGearReferencesTx(ctx context.Context, tx pgx.Tx, userID, primaryID, secondaryID string, evidenceOnly bool) error {
+	shared, err := queryGearMergeActivities(ctx, tx, `
+		SELECT DISTINCT a.activity_id::text FROM activity_gear_assignments a
+		  JOIN activity_gear_assignments b ON b.activity_id = a.activity_id AND b.user_id = a.user_id
+		 WHERE a.user_id = $1 AND a.gear_id = $2 AND b.gear_id = $3::uuid`, userID, secondaryID, primaryID)
+	if err != nil {
+		return fmt.Errorf("merge gear: shared activities: %w", err)
+	}
+	affected, err := queryGearMergeActivities(ctx, tx, gearMergeActivitiesSQL, userID, secondaryID)
+	if err != nil {
+		return fmt.Errorf("merge gear: affected activities: %w", err)
+	}
+	for _, m := range gearMergeMoves {
+		if evidenceOnly {
+			switch m.table {
+			case "activity_gear_assignments", "gear_documents", "segment_efforts", "gear_distinct_pairs":
+			case "gear_components":
+				m.sql += ` AND review_status='pending_review'`
+			default:
+				continue
+			}
+		}
+		if m.sql == "" {
+			continue // covered by another statement
+		}
+		if _, err := tx.Exec(ctx, m.sql, userID, primaryID, secondaryID); err != nil {
+			return fmt.Errorf("merge gear: move %s: %w", m.table, err)
+		}
+	}
+	// One activity is one use of the merged item.
+	if _, err := mergeDuplicateTargetsTx(ctx, tx, userID, primaryID, shared); err != nil {
+		return fmt.Errorf("merge gear: unite activities: %w", err)
+	}
+	if err := moveGearRemovalsTx(ctx, tx, userID, secondaryID, primaryID, affected); err != nil {
+		return fmt.Errorf("merge gear: %w", err)
+	}
+	if err := moveGearProposalsTx(ctx, tx, userID, secondaryID, primaryID, affected); err != nil {
+		return fmt.Errorf("merge gear: %w", err)
+	}
+	// Stored files of moved documents name their gear as parent.
+	if _, err := tx.Exec(ctx, `
+		UPDATE user_files SET parent_id = $2
+		 WHERE user_id = $1 AND parent_type = 'gear' AND parent_id = $3`,
+		userID, primaryID, secondaryID); err != nil {
+		return fmt.Errorf("merge gear: move file parents: %w", err)
+	}
+	return nil
+}

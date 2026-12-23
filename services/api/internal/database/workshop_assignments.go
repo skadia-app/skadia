@@ -150,6 +150,31 @@ func settleChosenGearTx(ctx context.Context, tx pgx.Tx, userID, gearID string, a
 	return nil
 }
 
+// moveGearProposalsTx carries the open proposals of a merged item over to the
+// item that stays. Both names stand for one item, so one proposal is left per
+// activity, for the primary role if either had it. Nothing is left to decide
+// where the activity has the item that stays or the user took it off. Callers
+// move assignments and removals first. activityIDs is the set of source
+// activities, locked by the caller.
+func moveGearProposalsTx(ctx context.Context, tx pgx.Tx, userID, fromID, toID string, activityIDs []string) error {
+	if _, err := tx.Exec(ctx, `WITH moved AS (
+  DELETE FROM workshop_assignment_reviews WHERE user_id=$1 AND gear_id=$2 AND activity_id=ANY($4::uuid[]) RETURNING *)
+ INSERT INTO workshop_assignment_reviews AS kept(user_id,activity_id,gear_id,started_at,source,role_key)
+ SELECT r.user_id,r.activity_id,$3::uuid,r.started_at,r.source,r.role_key FROM moved r
+  WHERE NOT EXISTS (SELECT FROM activity_gear_assignments s WHERE s.user_id=r.user_id AND s.activity_id=r.activity_id AND s.gear_id=$3)
+   AND NOT EXISTS (SELECT FROM activity_gear_removals t WHERE t.activity_id=r.activity_id AND t.gear_id=$3)
+ ON CONFLICT (user_id,activity_id,gear_id) DO UPDATE SET role_key='primary' WHERE excluded.role_key='primary' AND kept.role_key<>'primary'`,
+		userID, fromID, toID, activityIDs); err != nil {
+		return fmt.Errorf("move proposed gear: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM workshop_assignment_reviews r WHERE r.user_id=$1 AND r.gear_id=$2 AND r.activity_id=ANY($3::uuid[])
+   AND (EXISTS (SELECT FROM activity_gear_assignments s WHERE s.user_id=r.user_id AND s.activity_id=r.activity_id AND s.gear_id=r.gear_id)
+     OR EXISTS (SELECT FROM activity_gear_removals t WHERE t.activity_id=r.activity_id AND t.gear_id=r.gear_id))`, userID, toID, activityIDs); err != nil {
+		return fmt.Errorf("drop settled proposals of merged gear: %w", err)
+	}
+	return nil
+}
+
 // GearBlock is the reason why gear cannot be assigned to an activity
 // automatically; it is empty if nothing speaks against it.
 type GearBlock string

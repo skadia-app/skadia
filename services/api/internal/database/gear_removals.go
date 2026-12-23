@@ -46,15 +46,17 @@ func forgetGearRemovalsTx(ctx context.Context, q Querier, userID string, activit
 }
 
 // moveGearRemovalsTx carries the user's entries of a merged item over to the
-// item that stays. activityIDs is the source activity set already locked and rechecked.
+// item that stays. activityIDs is the set of source activities, locked by the caller.
 func moveGearRemovalsTx(ctx context.Context, q Querier, userID, fromID, toID string, activityIDs []string) error {
 	if _, err := q.Exec(ctx, `
+		WITH moved AS (
+			DELETE FROM activity_gear_removals r
+			 USING activities a, gear g
+			 WHERE a.id = r.activity_id AND a.user_id = $1 AND g.id = $3 AND g.user_id = $1
+			   AND r.gear_id = $2 AND r.activity_id = ANY($4::uuid[])
+			RETURNING r.activity_id, r.removed_at)
 		INSERT INTO activity_gear_removals (activity_id, gear_id, removed_at)
-		SELECT r.activity_id, g.id, r.removed_at
-		  FROM activity_gear_removals r
-		  JOIN activities a ON a.id = r.activity_id AND a.user_id = $1
-		  JOIN gear g ON g.id = $3 AND g.user_id = $1
-		 WHERE r.gear_id = $2 AND r.activity_id = ANY($4::uuid[])
+		SELECT activity_id, $3, removed_at FROM moved
 		ON CONFLICT DO NOTHING`, userID, fromID, toID, activityIDs); err != nil {
 		return fmt.Errorf("move removed gear: %w", err)
 	}

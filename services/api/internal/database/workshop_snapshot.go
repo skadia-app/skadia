@@ -32,6 +32,8 @@ type WorkshopItem struct {
 }
 
 type workshopSnapshot struct {
+	merge         *workshop.Merge
+	mergeSource   workshop.Target
 	conversions   []workshop.Conversion
 	seeds         map[string]string
 	registrations []workshop.Identity

@@ -134,6 +134,8 @@ type WorkshopPreview struct {
 	Legacy        *workshop.LegacyReport     `json:"legacy,omitempty"`
 	Impact        []WorkshopImpact           `json:"impact"`
 	Issues        []WorkshopIssue            `json:"issues"`
+	// Merge describes a merge side by side; other changes have none.
+	Merge *MergeSummary `json:"merge,omitempty"`
 	// ReceiptTitles names the receipts the operations and cost impact refer
 	// to, by ID; receipts without a name or file are left out.
 	ReceiptTitles map[string]string `json:"receiptTitles,omitempty"`
@@ -372,6 +374,17 @@ func (db *DB) commitWorkshopOnce(ctx context.Context, userID string, r WorkshopR
 	if len(preview.blocking()) > 0 {
 		return empty, &WorkshopInvalidError{Condition: WorkshopInvalidUnsettled, Issues: preview.blocking()}
 	}
+	if s.merge != nil {
+		// Beyond the approved evidence, the user may have taken the merged
+		// gear off activities, which now applies to the primary.
+		var affected []string
+		if affected, err = queryGearMergeActivities(ctx, tx, gearMergeActivitiesSQL, userID, s.mergeSource.ID); err != nil {
+			return empty, err
+		}
+		if err = lockWorkshopActivities(ctx, tx, userID, append(affected, s.merge.ActivityIDs...)); err != nil {
+			return empty, err
+		}
+	}
 	if err = lockWorkshopConversionActivities(ctx, tx, userID, s.conversions); err != nil {
 		return empty, err
 	}
@@ -390,11 +403,16 @@ func (db *DB) commitWorkshopOnce(ctx context.Context, userID string, r WorkshopR
 	if err = applyWorkshopConversions(ctx, tx, userID, s.conversions); err != nil {
 		return empty, err
 	}
+	if s.merge != nil {
+		if err = s.applyMerge(ctx, tx); err != nil {
+			return empty, err
+		}
+	}
 	if err = s.projectEdits(ctx, tx, p); err != nil {
 		return empty, err
 	}
 	for i, item := range s.items {
-		if item.Target.Kind == workshop.GearTarget && p.Redirects[item.Target.ID] != "" {
+		if item.Target.Kind == workshop.GearTarget && p.Redirects[item.Target.ID] != "" || p.Merges[item.Target] != (workshop.Target{}) {
 			s.items[i].Review = workshop.ReviewConverted
 		}
 	}
@@ -698,6 +716,12 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 		} else {
 			if s.takeover == nil && preview.Legacy == nil {
 				return preview, p, invalidWorkshop(WorkshopInvalidInactive, nil)
+			}
+			if op.Kind == "merge" {
+				if len(r.Changes) != 1 || change.Target.LocalRef != "" || change.Ref != "" {
+					return preview, p, invalidWorkshop(WorkshopInvalidData, nil)
+				}
+				return s.planMerge(ctx, tx, preview, op, hash, r.Decisions)
 			}
 			if op.Kind == "conversion" {
 				input, err := s.conversionInput(op, refs)
