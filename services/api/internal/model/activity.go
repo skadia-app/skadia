@@ -770,6 +770,7 @@ type GearUpdate struct {
 // + activity totals). Frontend sends slot_key and attributes back; the rest
 // is read-only analytics.
 type GearComponent struct {
+	PartNumber        int64   `json:"part_number"`
 	ID                string  `json:"id"`
 	GearID            string  `json:"gear_id"`
 	ParentComponentID *string `json:"parent_component_id,omitempty"`

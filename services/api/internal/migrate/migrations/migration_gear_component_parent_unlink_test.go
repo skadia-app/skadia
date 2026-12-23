@@ -75,8 +75,9 @@ func TestMigration_GearComponentParentUnlink(t *testing.T) {
 	if got := parentOf(own); got != nil {
 		t.Errorf("component is still its own parent")
 	}
-	exec(`DELETE FROM gear WHERE id = $1`, secondGearID)
+	// Later schemas keep the components of deleted gear, so delete the parent itself.
+	exec(`DELETE FROM gear_components WHERE id = $1`, parent)
 	if got := parentOf(kept); got != nil {
-		t.Errorf("parent after deleting its gear = %s, want none", *got)
+		t.Errorf("parent after deleting it = %s, want none", *got)
 	}
 }
