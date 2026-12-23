@@ -8258,10 +8258,21 @@
         "untitled": "Actividad"
       },
       "correction": {
+        "editTitle": "Corregir operación",
         "cancelTitle": "Anular operación",
         "cancelHelp": "La vista previa comprueba toda la operación y sus efectos posteriores.",
         "readOnly": "Registrado como referencia",
+        "specialized": "Abre la función original para editar esta operación.",
+        "orderPreserved": "En el mismo instante se conserva el orden original salvo que elijas una operación que deba ir después.",
+        "keepAnchor": "Conservar el vínculo con la actividad en ese momento",
         "detachDriftedAnchor": "La corrección fija una fecha y retira el vínculo desactualizado con la actividad.",
+        "state": "Estado registrado",
+        "reason": "Motivo",
+        "count": "Número de piezas",
+        "volume": "Cantidad en {{unit}}",
+        "note": "Nota",
+        "description": "Trabajo realizado",
+        "measurement": "Valor medido",
         "loading": "Los datos de esta operación aún no se han cargado.",
         "remains": "«{{name}}» permanece en tu inventario. Solo se anula el montaje.",
         "remainAll": "Las {{count}} piezas permanecen en tu inventario. Solo se anula el montaje."

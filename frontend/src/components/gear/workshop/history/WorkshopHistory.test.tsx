@@ -71,6 +71,7 @@ beforeEach(() => {})
 
 const dialog = () => within(screen.getByRole('dialog'))
 const button = (name: string) => screen.getByRole('button', { name })
+const confirm = () => dialog().getByRole('button', { name: 'Änderungen prüfen' })
 
 describe('Workshop history', () => {
   it('lists each operation with an icon for its kind and the time in a column of its own', () => {
@@ -169,6 +170,61 @@ describe('Workshop history', () => {
     expect(screen.getByText('Gruppe geändert · Sommerketten')).toBeVisible()
     expect(screen.getByText('Ketten im Wechsel').parentElement).toHaveTextContent('Füllung')
     expect(screen.getByText('Gruppe aufgelöst')).toBeVisible()
+  })
+
+  it('keeps the original timestamp precision and can insert the corrected action before a distinct live same-instant operation', () => {
+    const neighbor = operation({
+      id: 'neighbor',
+      sequence: 11,
+      order: 2,
+      kind: 'status',
+      data: { state: 'stored' },
+      requestId: 'other-batch',
+    })
+    const { onReview } = show({ operations: [operation(), neighbor] })
+    const item = screen.getByText('35 ml').closest('[data-operation]') as HTMLElement
+    fireEvent.click(within(item).getByRole('button', { name: 'Korrigieren' }))
+    const count = dialog().getByLabelText('Menge in ml')
+    fireEvent.change(count, { target: { value: '46' } })
+    const order = dialog().getByRole('combobox', { name: 'Reihenfolge zur selben Uhrzeit' })
+    expect(within(order).getAllByRole('option')).toHaveLength(2)
+    fireEvent.change(order, { target: { value: 'neighbor' } })
+    fireEvent.click(confirm())
+    expect(onReview).toHaveBeenCalledOnce()
+    expect(onReview.mock.calls[0][0]).toMatchObject([
+      {
+        kind: 'work',
+        target,
+        at: instant,
+        beforeId: 'neighbor',
+        supersedes: 'operation',
+        data: { actions: [{ kind: 'refill', partId: target.id, parentId: parent.id, volume: 46, unit: 'ml' }] },
+      },
+    ])
+    expect(dialog().getByLabelText('Menge in ml')).toHaveValue('46')
+  })
+
+  it('checks a corrected number of pieces against the size of the set and says why it cannot stand', () => {
+    const set = { kind: 'part', id: 'spokes' }
+    const spokes = { target: set, name: 'Speichen', typeKey: 'bike.spoke', attributes: { quantity: 32 } }
+    const repair = operation({
+      target: set,
+      data: { actions: [{ kind: 'partialReplacement', partId: set.id, parentId: parent.id, count: 40 }] },
+    })
+    show({ rows: [...rows, spokes], operations: [repair] })
+    fireEvent.click(screen.getByRole('button', { name: 'Korrigieren' }))
+    const count = dialog().getByLabelText('Stückzahl')
+    // What was recorded once stays possible, so a note can still be corrected.
+    expect(confirm()).toBeEnabled()
+    for (const amount of ['33', '32', '1.5', '']) {
+      fireEvent.change(count, { target: { value: amount } })
+      expect(dialog().getByRole('alert')).toHaveTextContent('unter der Satzgröße')
+      expect(confirm()).toBeDisabled()
+      expect(confirm()).toHaveAccessibleDescription(/unter der Satzgröße/)
+    }
+    fireEvent.change(count, { target: { value: '31' } })
+    expect(dialog().queryByRole('alert')).toBeNull()
+    expect(confirm()).toBeEnabled()
   })
 
   it('offers neither a correction nor a cancellation for an entry the server calls permanent', () => {

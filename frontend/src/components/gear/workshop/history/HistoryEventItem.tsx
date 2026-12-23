@@ -101,6 +101,11 @@ function OperationActions({
   const editability = historyEditability(operation)
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      {editability === 'editable' && (
+        <button type="button" className={linkClass} onClick={() => onEdit({ operation, mode: 'correct' })}>
+          {t('workshop.history.actions.correct')}
+        </button>
+      )}
       {editability !== 'recorded' && (
         <button type="button" className={linkClass} onClick={() => onEdit({ operation, mode: 'cancel' })}>
           {t('workshop.history.actions.cancelOperation')}

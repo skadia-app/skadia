@@ -8258,10 +8258,21 @@
         "untitled": "Activity"
       },
       "correction": {
+        "editTitle": "Correct operation",
         "cancelTitle": "Cancel operation",
         "cancelHelp": "The preview checks the entire operation and its later effects.",
         "readOnly": "Recorded for reference",
+        "specialized": "Open the original feature to edit this operation.",
+        "orderPreserved": "The original order applies at the same instant unless you choose an operation to precede.",
+        "keepAnchor": "Keep the activity link for this time",
         "detachDriftedAnchor": "The correction records a fixed time and removes the outdated activity link.",
+        "state": "Recorded state",
+        "reason": "Reason",
+        "count": "Number of pieces",
+        "volume": "Quantity in {{unit}}",
+        "note": "Note",
+        "description": "Work performed",
+        "measurement": "Reading",
         "loading": "The details of this operation have not loaded yet.",
         "remains": "“{{name}}” stays in your inventory. Only the mounting is undone.",
         "remainAll": "All {{count}} parts stay in your inventory. Only the mounting is undone."

@@ -79,7 +79,7 @@ function HistoryPanel(props: WorkshopHistoryProps) {
       )}
       {editor &&
         createPortal(
-          <CorrectionDialog {...props} operation={editor.operation} onClose={() => changeEditor(null)} />,
+          <CorrectionDialog {...props} editor={editor} operations={operations} onClose={() => changeEditor(null)} />,
           document.body,
         )}
     </section>

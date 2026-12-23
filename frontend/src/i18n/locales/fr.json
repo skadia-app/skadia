@@ -8258,10 +8258,21 @@
         "untitled": "Activité"
       },
       "correction": {
+        "editTitle": "Corriger l’opération",
         "cancelTitle": "Annuler l’opération",
         "cancelHelp": "L’aperçu vérifie l’opération entière et ses effets ultérieurs.",
         "readOnly": "Enregistré à titre indicatif",
+        "specialized": "Ouvre la fonction d’origine pour modifier cette opération.",
+        "orderPreserved": "Au même instant, l’ordre d’origine s’applique sauf si tu choisis l’opération à précéder.",
+        "keepAnchor": "Conserver le lien avec l’activité à cette date",
         "detachDriftedAnchor": "La correction fixe une date et retire le lien obsolète avec l’activité.",
+        "state": "État enregistré",
+        "reason": "Motif",
+        "count": "Nombre de pièces",
+        "volume": "Quantité en {{unit}}",
+        "note": "Note",
+        "description": "Intervention effectuée",
+        "measurement": "Mesure",
         "loading": "Les données de cette opération ne sont pas encore chargées.",
         "remains": "« {{name}} » reste dans ton stock. Seul le montage est annulé.",
         "remainAll": "Les {{count}} pièces restent dans ton stock. Seul le montage est annulé."
