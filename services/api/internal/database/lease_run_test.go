@@ -247,8 +247,8 @@ func TestStartQueuedRecompute_WakesOnlyWhenAJobStarts(t *testing.T) {
 		_, _ = e.pool.Exec(context.Background(), `DELETE FROM background_jobs WHERE user_id = $1`, e.user)
 	})
 	var wakes atomic.Int32
-	e.db.SetDerivedRecomputeWake(func(string) { wakes.Add(1) })
-	t.Cleanup(func() { e.db.SetDerivedRecomputeWake(nil) })
+	e.db.SetLeaseJobWake(func(string) { wakes.Add(1) })
+	t.Cleanup(func() { e.db.SetLeaseJobWake(nil) })
 
 	e.db.StartQueuedRecompute(e.ctx, e.user)
 	if n := wakes.Load(); n != 1 {

@@ -31,10 +31,9 @@ type DB struct {
 	// workerID is the worker identity stamped on every session of Pool;
 	// empty for pools opened with New.
 	workerID string
-	// derivedRecomputeWake wakes this process's lease job runner after a
-	// stream_recompute job was enqueued (SetDerivedRecomputeWake); nil
-	// until the runner starts.
-	derivedRecomputeWake atomic.Pointer[func(userID string)]
+	// leaseJobWake wakes this process's lease job runner after a job was
+	// enqueued (SetLeaseJobWake); nil until the runner starts.
+	leaseJobWake atomic.Pointer[func(userID string)]
 	// valueTotalsChanged runs after a background re-check changed the
 	// governed totals of an activity (SetValueTotalsChangedHook).
 	valueTotalsChanged atomic.Pointer[func(ctx context.Context, userID, activityID string)]

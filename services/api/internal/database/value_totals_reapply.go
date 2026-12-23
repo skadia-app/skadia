@@ -311,7 +311,7 @@ func (db *DB) StartQueuedRecompute(ctx context.Context, userIDs ...string) {
 			continue
 		}
 		if started {
-			db.wakeDerivedRecompute(u)
+			db.wakeLeaseJobRunner(u)
 		}
 	}
 }

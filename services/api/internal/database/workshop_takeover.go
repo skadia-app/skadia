@@ -554,24 +554,11 @@ func recordWorkshopTakeoverActivation(ctx context.Context, tx pgx.Tx, userID str
 	return err
 }
 
-// WorkshopTakeoverJobParams are the run_params of a workshop_takeover job.
-type WorkshopTakeoverJobParams struct {
-	// UserID must equal the job's user.
-	UserID string `json:"user_id"`
-}
-
 // InsertWorkshopTakeoverJob inserts the user's workshop_takeover lease job;
 // started is false when one is already running.
 func (db *DB) InsertWorkshopTakeoverJob(ctx context.Context, userID string) (bool, error) {
-	params, err := json.Marshal(WorkshopTakeoverJobParams{UserID: userID})
-	if err != nil {
-		return false, err
-	}
-	_, started, err := db.InsertLeaseJob(ctx, userID, JobTypeWorkshopTakeover, params)
-	if err != nil {
-		return false, fmt.Errorf("insert workshop takeover job: %w", err)
-	}
-	return started, nil
+	_, started, err := db.insertUserLeaseJob(ctx, userID, JobTypeWorkshopTakeover)
+	return started, err
 }
 
 // EnsureWorkshopTakeoverJobs starts a takeover job for at most limit

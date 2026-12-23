@@ -2,7 +2,6 @@ package database
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -258,27 +257,20 @@ func startUserJobs(users []string, insert func(userID string) (bool, error)) (in
 	return n, nil
 }
 
-// StreamRecomputeJobParams are the run_params of a stream_recompute lease
-// job.
-type StreamRecomputeJobParams struct {
-	// UserID must equal the job's user.
-	UserID string `json:"user_id"`
-}
-
-// SetDerivedRecomputeWake installs the function that wakes this process's
-// lease job runner after a stream_recompute job was enqueued (nil removes
-// it). The wake-up only shortens the wait: the runner's periodic sweep
-// (EnsureDerivedRecomputeJobs) finds every pending row without it.
-func (db *DB) SetDerivedRecomputeWake(fn func(userID string)) {
+// SetLeaseJobWake installs the function that wakes this process's
+// lease job runner after a job was enqueued (nil removes it). The wake-up
+// only shortens the wait: the runner's periodic sweep finds every pending
+// row without it.
+func (db *DB) SetLeaseJobWake(fn func(userID string)) {
 	if fn == nil {
-		db.derivedRecomputeWake.Store(nil)
+		db.leaseJobWake.Store(nil)
 		return
 	}
-	db.derivedRecomputeWake.Store(&fn)
+	db.leaseJobWake.Store(&fn)
 }
 
-func (db *DB) wakeDerivedRecompute(userID string) {
-	if fn := db.derivedRecomputeWake.Load(); fn != nil {
+func (db *DB) wakeLeaseJobRunner(userID string) {
+	if fn := db.leaseJobWake.Load(); fn != nil {
 		(*fn)(userID)
 	}
 }
@@ -287,15 +279,8 @@ func (db *DB) wakeDerivedRecompute(userID string) {
 // started = false: a stream_recompute job is already running for the user
 // and drains the queue (it re-checks the queue when it completes).
 func (db *DB) InsertStreamRecomputeJob(ctx context.Context, userID string) (bool, error) {
-	params, err := json.Marshal(StreamRecomputeJobParams{UserID: userID})
-	if err != nil {
-		return false, err
-	}
-	_, started, err := db.InsertLeaseJob(ctx, userID, JobTypeStreamRecompute, params)
-	if err != nil {
-		return false, fmt.Errorf("insert stream recompute job: %w", err)
-	}
-	return started, nil
+	_, started, err := db.insertUserLeaseJob(ctx, userID, JobTypeStreamRecompute)
+	return started, err
 }
 
 // skipStreamRecomputeJobInsert makes AfterTotalsChange skip the job insert

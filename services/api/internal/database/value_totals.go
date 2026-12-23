@@ -300,7 +300,7 @@ func (db *DB) afterEffectiveTotalsChange(ctx context.Context, ch TotalsChange) e
 		}
 		if started {
 			// A running job drains the new row without a wake-up.
-			db.wakeDerivedRecompute(ch.UserID)
+			db.wakeLeaseJobRunner(ch.UserID)
 		}
 	}
 	if _, err := db.RefreshGearUsageForActivityMetricChange(ctx, ch.ActivityID, ch.UserID); err != nil {

@@ -10,8 +10,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -122,20 +120,9 @@ func (h *Handler) runStreamRecomputeJob(ctx context.Context, job *database.Lease
 	db := h.DB
 	// A failed job leaves its rows queued; the sweep starts the next one.
 	// Notifying each of them would repeat every tick.
-	silentFail := database.CompleteJobOptions{SuppressSuccessNotification: true, SuppressFailureNotification: true}
-	fail := func(msg string) error {
-		slog.Error("stream_recompute job failed", "job_id", job.ID, "user_id", job.UserID, "error", msg)
-		return db.CompleteLeaseJob(context.WithoutCancel(ctx), job.ID, workerID, database.LeaseJobCompletion{Failed: true, Error: msg, Notify: silentFail})
-	}
-	var params database.StreamRecomputeJobParams
-	if err := json.Unmarshal(job.Params, &params); err != nil {
-		return fail("invalid params")
-	}
-	if params.UserID != "" && params.UserID != job.UserID {
-		return fail("params user does not match the job user")
-	}
-	if _, err := uuid.Parse(job.UserID); err != nil {
-		return fail("invalid user")
+	fail := func(msg string) error { return h.failUserLeaseJob(ctx, job, workerID, msg) }
+	if problem := userLeaseJobProblem(job); problem != "" {
+		return fail(problem)
 	}
 
 	cursor := job.Cursor
@@ -150,7 +137,7 @@ func (h *Handler) runStreamRecomputeJob(ctx context.Context, job *database.Lease
 	})
 	defer run.Close()
 	runCtx := run.Ctx()
-	onErr := func(err error) error { return run.Error(err, silentFail) }
+	onErr := func(err error) error { return run.Error(err, silentLeaseJob) }
 	record := func(activityID string, failed, dropped, bulk bool) {
 		run.Lock()
 		cursor = activityID
@@ -192,7 +179,7 @@ func (h *Handler) runStreamRecomputeJob(ctx context.Context, job *database.Lease
 		}
 
 		segments := map[string]struct{}{}
-		var earliest time.Time
+		curve := false
 		errs := make([]error, len(items))
 		for i, it := range items {
 			if i > 0 && budget.spent() {
@@ -217,9 +204,7 @@ func (h *Handler) runStreamRecomputeJob(ctx context.Context, job *database.Lease
 			for _, s := range res.SegmentIDs {
 				segments[s] = struct{}{}
 			}
-			if !res.StartedAt.IsZero() && (earliest.IsZero() || res.StartedAt.Before(earliest)) {
-				earliest = res.StartedAt
-			}
+			curve = curve || res.Curve
 			if errors.Is(errs[i], pmc.ErrRecalcLockTimeout) {
 				// The next activities would wait for the same lock.
 				items, errs = items[:i+1], errs[:i+1]
@@ -230,7 +215,7 @@ func (h *Handler) runStreamRecomputeJob(ctx context.Context, job *database.Lease
 		if err := run.Advance(); err != nil {
 			return onErr(err)
 		}
-		if err := h.finishStreamRecomputeBatch(runCtx, job.UserID, segments, earliest); err != nil {
+		if err := h.refreshCrossActivityResults(runCtx, job.UserID, slices.Sorted(maps.Keys(segments)), curve); err != nil {
 			if runCtx.Err() != nil {
 				return run.Stopped()
 			}
@@ -363,23 +348,18 @@ func (h *Handler) restartQueuedLeaseJob(ctx context.Context, jobType, userID str
 	}
 }
 
-// finishStreamRecomputeBatch refreshes what spans the activities of a batch:
-// the ranks of the segments that had efforts of them, the PMC from the
-// earliest start on and the analytics cache.
-func (h *Handler) finishStreamRecomputeBatch(ctx context.Context, userID string, segments map[string]struct{}, earliest time.Time) error {
+// refreshCrossActivityResults refreshes the stored results that span
+// activities: the ranks of the segments, the training load curve (with curve)
+// and the analytics cache. A failed one does not hold back the others.
+func (h *Handler) refreshCrossActivityResults(ctx context.Context, userID string, segmentIDs []string, curve bool) error {
 	var errs []error
-	ids := make([]string, 0, len(segments))
-	for id := range segments {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	for _, id := range ids {
+	for _, id := range segmentIDs {
 		if err := h.DB.UpdateSegmentEffortRanks(ctx, id); err != nil {
 			errs = append(errs, fmt.Errorf("segment ranks %s: %w", id, err))
 		}
 	}
-	if h.PMC != nil && !earliest.IsZero() {
-		if err := h.PMC.RecalculatePMC(ctx, userID, earliest); err != nil {
+	if h.PMC != nil && curve {
+		if err := h.PMC.RecalculatePMC(ctx, userID, time.Time{}); err != nil {
 			errs = append(errs, fmt.Errorf("recalculate PMC: %w", err))
 		}
 	}
@@ -393,8 +373,9 @@ func (h *Handler) finishStreamRecomputeBatch(ctx context.Context, userID string,
 type streamDerivedResult struct {
 	// SegmentIDs had active efforts of the activity before the recompute.
 	SegmentIDs []string
-	// StartedAt is the activity's start (zero when nothing was recomputed).
-	StartedAt time.Time
+	// Curve: the training load curve is due, because the activity's load
+	// counts for its day.
+	Curve bool
 }
 
 // recomputePointTotals derives from the stored streams what the activity itself
@@ -501,7 +482,7 @@ func (h *Handler) recomputeStreamDerived(ctx context.Context, activityID, userID
 	}
 	if parent {
 		// The parent's own training load still counts for its day.
-		res.StartedAt = act.StartedAt
+		res.Curve = true
 		return res, nil
 	}
 
@@ -563,6 +544,6 @@ func (h *Handler) recomputeStreamDerived(ctx context.Context, activityID, userID
 	if _, err := h.recomputeActivityTSS(ctx, userID, activityID); err != nil {
 		errs = append(errs, fmt.Errorf("training load: %w", err))
 	}
-	res.StartedAt = act.StartedAt
+	res.Curve = true
 	return res, errors.Join(errs...)
 }

@@ -28,7 +28,7 @@ func TestAfterTotalsChange_InsertsStreamRecomputeJob(t *testing.T) {
 	e := newVTEnv(t)
 	drqCleanupJobs(e)
 	var woken []string
-	e.db.SetDerivedRecomputeWake(func(u string) { woken = append(woken, u) })
+	e.db.SetLeaseJobWake(func(u string) { woken = append(woken, u) })
 
 	id := e.activity(vtAct{})
 	if ch := e.apply(id, TotalsOptions{UserDecision: drqGPS()}); !ch.RecomputeQueued {

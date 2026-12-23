@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
@@ -570,20 +569,9 @@ func valueTransitionItem(it database.ValueTransition) string {
 func (h *Handler) runValueTransitionJob(ctx context.Context, job *database.LeaseJob, workerID string, ttl time.Duration) error {
 	db := h.DB
 	// A failed job leaves its rows pending; the sweep starts the next one.
-	silentFail := database.CompleteJobOptions{SuppressSuccessNotification: true, SuppressFailureNotification: true}
-	fail := func(msg string) error {
-		slog.Error("value_transition job failed", "job_id", job.ID, "user_id", job.UserID, "error", msg)
-		return db.CompleteLeaseJob(context.WithoutCancel(ctx), job.ID, workerID, database.LeaseJobCompletion{Failed: true, Error: msg, Notify: silentFail})
-	}
-	var params database.ValueTransitionJobParams
-	if err := json.Unmarshal(job.Params, &params); err != nil {
-		return fail("invalid params")
-	}
-	if params.UserID != "" && params.UserID != job.UserID {
-		return fail("params user does not match the job user")
-	}
-	if _, err := uuid.Parse(job.UserID); err != nil {
-		return fail("invalid user")
+	fail := func(msg string) error { return h.failUserLeaseJob(ctx, job, workerID, msg) }
+	if problem := userLeaseJobProblem(job); problem != "" {
+		return fail(problem)
 	}
 
 	cursor := job.Cursor
@@ -598,7 +586,7 @@ func (h *Handler) runValueTransitionJob(ctx context.Context, job *database.Lease
 	})
 	defer run.Close()
 	runCtx := run.Ctx()
-	onErr := func(err error) error { return run.Error(err, silentFail) }
+	onErr := func(err error) error { return run.Error(err, silentLeaseJob) }
 	record := func(activityID string, failed bool, restore *database.AltitudeRestore) {
 		run.Lock()
 		cursor = activityID

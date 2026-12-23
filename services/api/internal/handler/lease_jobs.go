@@ -68,7 +68,7 @@ const (
 )
 
 // leaseShortRunTime and leaseShortRunItems bound one run of a short lease
-// job (stream_recompute, value_transition): after either the job yields.
+// job (leaseJobShortTypes): after either the job yields.
 // Variables for tests.
 var (
 	leaseShortRunTime  = 30 * time.Second
@@ -252,7 +252,7 @@ func (h *Handler) StartLeaseJobRunner() {
 		leaseRunner = r
 		_, _, maxConns := h.leaseJobConcurrency()
 		h.DB.SetValueCheckExtraWorkers(leaseJobExtraConns(maxConns, cap(r.slots)))
-		h.DB.SetDerivedRecomputeWake(func(string) { r.wake() })
+		h.DB.SetLeaseJobWake(func(string) { r.wake() })
 		h.DB.SetValueTotalsChangedHook(h.refreshActivityMetaCompanion)
 		shutdown.Go("lease-job-runner", r.loop)
 	})
@@ -315,31 +315,54 @@ func (r *leaseJobRunner) loop(ctx context.Context) {
 	}
 }
 
-// ensureJobs inserts the stream_recompute and value_transition jobs that
-// pending queue rows lack (a crash between commit and job insert, or a
-// lost race with a completing job), so every tick restores correctness
-// without relying on the in-process wake-up. It also starts the workshop
-// takeover of accounts that are due.
+// silentLeaseJob completes the jobs of the server's own queues without a
+// notification. A failed one leaves its rows queued and the sweep starts the
+// next, so notifying would repeat every tick.
+var silentLeaseJob = database.CompleteJobOptions{SuppressSuccessNotification: true, SuppressFailureNotification: true}
+
+// failUserLeaseJob ends such a job as failed.
+func (h *Handler) failUserLeaseJob(ctx context.Context, job *database.LeaseJob, workerID, msg string) error {
+	slog.Error("lease jobs: job failed", "job_id", job.ID, "job_type", job.JobType, "user_id", job.UserID, "error", msg)
+	return h.DB.CompleteLeaseJob(context.WithoutCancel(ctx), job.ID, workerID,
+		database.LeaseJobCompletion{Failed: true, Error: msg, Notify: silentLeaseJob})
+}
+
+// userLeaseJobProblem returns why a job with database.UserLeaseJobParams
+// cannot run, or "".
+func userLeaseJobProblem(job *database.LeaseJob) string {
+	var params database.UserLeaseJobParams
+	if err := json.Unmarshal(job.Params, &params); err != nil {
+		return "invalid params"
+	}
+	if params.UserID != job.UserID {
+		return "params user does not match the job user"
+	}
+	if _, err := uuid.Parse(job.UserID); err != nil {
+		return "invalid user"
+	}
+	return ""
+}
+
+// ensureJobs inserts the stream_recompute and
+// value_transition jobs that pending queue rows lack (a crash between commit
+// and job insert, or a lost race with a completing job), so every tick
+// restores correctness without relying on the in-process wake-up. It also
+// starts the workshop takeover of accounts that are due.
 func (r *leaseJobRunner) ensureJobs(ctx context.Context) {
-	n, err := r.db.EnsureDerivedRecomputeJobs(ctx)
-	switch {
-	case err != nil:
-		if ctx.Err() == nil {
-			slog.Warn("lease jobs: stream recompute sweep failed", "error", err)
-		}
-	case n > 0:
-		slog.Info("lease jobs: stream recompute jobs restored", "count", n)
-	}
-	n, err = r.db.EnsureValueTransitionJobs(ctx)
-	switch {
-	case err != nil:
-		if ctx.Err() == nil {
-			slog.Warn("lease jobs: value transition sweep failed", "error", err)
-		}
-	case n > 0:
-		slog.Info("lease jobs: value transition jobs restored", "count", n)
-	}
+	r.ensureJobsOf(ctx, database.JobTypeStreamRecompute, r.db.EnsureDerivedRecomputeJobs)
+	r.ensureJobsOf(ctx, database.JobTypeValueTransition, r.db.EnsureValueTransitionJobs)
 	r.ensureWorkshopTakeoverJobs(ctx)
+}
+
+// ensureJobsOf runs one sweep of ensureJobs and logs its outcome.
+func (r *leaseJobRunner) ensureJobsOf(ctx context.Context, jobType string, ensure func(context.Context) (int, error)) {
+	n, err := ensure(ctx)
+	if err != nil && ctx.Err() == nil {
+		slog.Warn("lease jobs: sweep failed", "job_type", jobType, "error", err)
+	}
+	if n > 0 {
+		slog.Info("lease jobs: jobs started", "job_type", jobType, "count", n)
+	}
 }
 
 // claimAll claims jobs while a slot is free and a job is claimable. While

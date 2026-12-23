@@ -7,8 +7,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
@@ -30,20 +28,9 @@ func (h *Handler) workshopAutoTakeover() bool {
 // a transient failure is retried by the sweep after its backoff.
 func (h *Handler) runWorkshopTakeoverJob(ctx context.Context, job *database.LeaseJob, workerID string, ttl time.Duration) error {
 	db := h.DB
-	silent := database.CompleteJobOptions{SuppressSuccessNotification: true, SuppressFailureNotification: true}
-	fail := func(msg string) error {
-		slog.Error("workshop_takeover job failed", "job_id", job.ID, "user_id", job.UserID, "error", msg)
-		return db.CompleteLeaseJob(context.WithoutCancel(ctx), job.ID, workerID, database.LeaseJobCompletion{Failed: true, Error: msg, Notify: silent})
-	}
-	var params database.WorkshopTakeoverJobParams
-	if err := json.Unmarshal(job.Params, &params); err != nil {
-		return fail("invalid params")
-	}
-	if params.UserID != job.UserID {
-		return fail("params user does not match the job user")
-	}
-	if _, err := uuid.Parse(job.UserID); err != nil {
-		return fail("invalid user")
+	fail := func(msg string) error { return h.failUserLeaseJob(ctx, job, workerID, msg) }
+	if problem := userLeaseJobProblem(job); problem != "" {
+		return fail(problem)
 	}
 	if job.Crashed() {
 		msg := database.LeaseItemCrashedError()
@@ -60,7 +47,7 @@ func (h *Handler) runWorkshopTakeoverJob(ctx context.Context, job *database.Leas
 	})
 	defer run.Close()
 	if _, err := run.Begin("account"); err != nil {
-		return run.Error(err, silent)
+		return run.Error(err, silentLeaseJob)
 	}
 	var out database.WorkshopTakeoverResult
 	var runErr error
@@ -80,7 +67,7 @@ func (h *Handler) runWorkshopTakeoverJob(ctx context.Context, job *database.Leas
 	result = out
 	run.Unlock()
 	meta, _ := json.Marshal(out)
-	completion := database.LeaseJobCompletion{Metadata: meta, Notify: silent}
+	completion := database.LeaseJobCompletion{Metadata: meta, Notify: silentLeaseJob}
 	if runErr != nil {
 		level := slog.LevelWarn
 		if out.Outcome == database.WorkshopTakeoverFailed || errors.Is(runErr, database.ErrLeaseItemPanicked) {
@@ -103,13 +90,7 @@ func (r *leaseJobRunner) ensureWorkshopTakeoverJobs(ctx context.Context) {
 	if !r.h.workshopAutoTakeover() {
 		return
 	}
-	n, err := r.db.EnsureWorkshopTakeoverJobs(ctx, workshopTakeoverSweepLimit)
-	switch {
-	case err != nil:
-		if ctx.Err() == nil {
-			slog.Warn("lease jobs: workshop takeover sweep failed", "error", err)
-		}
-	case n > 0:
-		slog.Info("lease jobs: workshop takeover jobs started", "count", n)
-	}
+	r.ensureJobsOf(ctx, database.JobTypeWorkshopTakeover, func(ctx context.Context) (int, error) {
+		return r.db.EnsureWorkshopTakeoverJobs(ctx, workshopTakeoverSweepLimit)
+	})
 }
