@@ -104,6 +104,14 @@ body {
   }
 }
 
+/* Native controls, scrollbars and pickers follow the chosen theme. */
+:root {
+  color-scheme: light;
+}
+:root.dark {
+  color-scheme: dark;
+}
+
 /* react-day-picker dark mode support */
 .rdp-root {
   --rdp-accent-color: var(--color-accent-DEFAULT, #F97316);

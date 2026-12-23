@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '@/api/client'
 import { i18n } from '@/i18n/i18n'
 import { ToastProvider } from '@/lib/toast'
 import type { FusionQueueEntry } from '@/api/importWizard'
@@ -251,5 +252,51 @@ describe('Fusion into a recording group', () => {
     expect(await screen.findByText(i18n.t('workshopOperations.fusion.toasts.primarySetMessage'))).toBeInTheDocument()
     expect(mocks.executeFusionMerge).toHaveBeenCalledWith(expect.objectContaining({ group_id: 'group-1' }))
     expect(screen.queryByRole('button', { name: i18n.t('common.no') })).not.toBeInTheDocument()
+  })
+
+  async function fuse() {
+    render(
+      <>
+        <FusionPage />
+        <ToastContainer />
+      </>,
+      { wrapper: wrapper('/fusion?group=group-1') },
+    )
+    const button = await screen.findByRole('button', { name: i18n.t('workshopOperations.fusion.merge') })
+    await waitFor(() => expect(button).toBeEnabled())
+    fireEvent.click(button)
+  }
+
+  it('words the warnings of the server itself and names each reason once', async () => {
+    mocks.executeFusionMerge.mockResolvedValue({
+      id: 'fused-1',
+      warnings: ['Gear was unavailable', 'tag t-1 could not be linked', 'tag t-2 could not be linked'],
+      warning_details: [
+        { code: 'gear_unavailable', params: { gear_id: 'gear-1' }, message: 'Gear was unavailable' },
+        { code: 'tags_incomplete', params: { tag_id: 't-1' }, message: 'tag t-1 could not be linked' },
+        { code: 'tags_incomplete', params: { tag_id: 't-2' }, message: 'tag t-2 could not be linked' },
+      ],
+    })
+    await fuse()
+
+    expect(
+      await screen.findByText(
+        `${i18n.t('workshopOperations.fusion.warnings.gear_unavailable')} · ${i18n.t('workshopOperations.fusion.warnings.tags_incomplete')}`,
+      ),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/could not be linked/)).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['workshop_busy', 'workshop.problems.busy'],
+    ['fusion_already_merged', 'workshopOperations.fusion.failures.fusion_already_merged'],
+    ['something_new', 'workshopOperations.fusion.failures.other'],
+  ])('explains the refusal %s without showing the raw answer', async (code, key) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    mocks.executeFusionMerge.mockRejectedValue(new ApiError(409, 'raw server text', { code }))
+    await fuse()
+
+    expect(await screen.findByText(i18n.t(key))).toBeInTheDocument()
+    expect(screen.queryByText(/raw server text/)).not.toBeInTheDocument()
   })
 })

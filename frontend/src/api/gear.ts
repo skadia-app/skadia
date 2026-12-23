@@ -1,4 +1,4 @@
-import { apiClient, apiDownload, apiUpload, API_BASE } from './client'
+import { apiClient, apiDownload, ApiError, apiUpload, API_BASE } from './client'
 import { getToken } from '@/lib/auth'
 import type { GearCategoryScope } from '@/lib/gearSchemaTypes'
 import type {
@@ -12,6 +12,7 @@ import type {
   ComponentTypePreset,
   BikeSetup,
   GearDocument,
+  GearCosts,
   GearCostSummary,
 } from './types'
 
@@ -319,6 +320,12 @@ export async function listComponentDocuments(componentId: string): Promise<GearD
   return apiClient<GearDocument[]>(`/gear/components/${componentId}/documents`)
 }
 
-export async function getGearCosts(id: string): Promise<GearCostSummary> {
-  return apiClient<GearCostSummary>(`/gear/${id}/costs`)
+export async function getGearCosts(id: string): Promise<GearCosts> {
+  try {
+    return await apiClient<GearCostSummary>(`/gear/${id}/costs`)
+  } catch (error) {
+    // A result of its own, so it replaces a total loaded before the second currency.
+    if (error instanceof ApiError && error.json?.error === 'workshop_mixed_currencies') return 'mixedCurrencies'
+    throw error
+  }
 }

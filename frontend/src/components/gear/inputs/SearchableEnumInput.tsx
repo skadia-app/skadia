@@ -1,10 +1,21 @@
-import { useState, useMemo, useEffect, useRef } from 'react'
+import { Fragment, useState, useMemo, useEffect, useRef } from 'react'
 import type { OptionValue } from '@/lib/generatedGearSchema'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
-import { gearSchemaLabel } from '@/lib/gearSchemaHelpers'
+import { gearSchemaLabel, isPersonalKey } from '@/lib/gearSchemaHelpers'
 import { useTranslation } from 'react-i18next'
+import { inputClass } from '../workshop/controls'
+import { cn } from '@/lib/utils'
 
-type DisplayOptionValue = OptionValue & { displayLabel?: string }
+/**
+ * Neighbouring options with the same heading are listed below it, and the detail stands under the name to tell options
+ * of the same name apart. The search finds options by both and by keywords that are not shown.
+ */
+export type DisplayOptionValue = OptionValue & {
+  displayLabel?: string
+  heading?: string
+  detail?: string
+  keywords?: readonly string[]
+}
 
 export interface SearchableEnumInputProps {
   id?: string
@@ -15,6 +26,11 @@ export interface SearchableEnumInputProps {
   allowFreeText?: boolean
   placeholder?: string
   disabled?: boolean
+  required?: boolean
+  /** Id of the message that explains why the value is refused. */
+  errorId?: string
+  /** The height of the fields in the gear forms; without it the higher one of the settings. */
+  compact?: boolean
 }
 
 export default function SearchableEnumInput({
@@ -25,6 +41,9 @@ export default function SearchableEnumInput({
   allowFreeText = false,
   placeholder,
   disabled = false,
+  required,
+  errorId,
+  compact = false,
 }: SearchableEnumInputProps) {
   const { t, i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
@@ -39,6 +58,7 @@ export default function SearchableEnumInput({
   const [activeIndex, setActiveIndex] = useState(-1)
   const listRef = useRef<HTMLDivElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
+  const pressed = useRef(false)
 
   // Sync query with externally-controlled value label
   const selectedOption = options.find(o => o.key === value)
@@ -49,13 +69,39 @@ export default function SearchableEnumInput({
     if (!open) setQuery(displayValue)
   }, [open, displayValue])
 
+  useEffect(() => {
+    if (!open) return
+    pressed.current = false
+    const press = () => (pressed.current = true)
+    const release = () => (pressed.current = false)
+    document.addEventListener('mousedown', press, true)
+    document.addEventListener('mouseup', release, true)
+    return () => {
+      document.removeEventListener('mousedown', press, true)
+      document.removeEventListener('mouseup', release, true)
+    }
+  }, [open])
+
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase()
     if (!needle || query === displayValue) return options
-    return options.filter(o => {
-      const label = optionLabel(o, language)
-      return label.toLowerCase().includes(needle) || o.key.toLowerCase().includes(needle)
+    const found = options.flatMap(option => {
+      const rank = matchRank(option, needle, language)
+      return rank === undefined ? [] : [{ option, rank }]
     })
+    // The best match leads, and what stands below the same heading stays together.
+    const best = new Map<string | undefined, number>()
+    for (const { option, rank } of found)
+      best.set(option.heading, Math.min(rank, best.get(option.heading) ?? Number.POSITIVE_INFINITY))
+    const groups = [...best.keys()]
+    return found
+      .sort(
+        (a, b) =>
+          best.get(a.option.heading)! - best.get(b.option.heading)! ||
+          groups.indexOf(a.option.heading) - groups.indexOf(b.option.heading) ||
+          a.rank - b.rank,
+      )
+      .map(({ option }) => option)
   }, [options, query, displayValue, language])
 
   // Whether the current query is a custom value (not matching any option key or label exactly)
@@ -80,6 +126,17 @@ export default function SearchableEnumInput({
     setOpen(false)
   }
 
+  /** The one option that the typed text names exactly, with or without its synonyms, or the only option left. */
+  function typedOption(onlyMatch: boolean) {
+    const typed = query.trim().toLowerCase()
+    if (!typed || query === displayValue) return undefined
+    const exact = options.filter(o =>
+      [o.key, optionLabel(o, language), schemaOptionLabel(o, language)].some(name => name.toLowerCase() === typed),
+    )
+    if (exact.length) return exact.length === 1 ? exact[0] : undefined
+    return onlyMatch && filtered.length === 1 ? filtered[0] : undefined
+  }
+
   function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (!open) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -90,8 +147,10 @@ export default function SearchableEnumInput({
     }
 
     if (e.key === 'Escape') {
+      // Closes the list only, not the dialog around it.
+      e.stopPropagation()
+      setQuery('')
       setOpen(false)
-      e.currentTarget.blur()
       return
     }
 
@@ -110,11 +169,11 @@ export default function SearchableEnumInput({
           chooseCustom()
         }
       } else if (e.key === 'Enter') {
-        // When nothing highlighted but freetext allowed
-        if (isCustomValue) {
-          e.preventDefault()
-          chooseCustom()
-        }
+        // An open list never submits the form with the value before the search.
+        e.preventDefault()
+        const typed = typedOption(true)
+        if (typed) choose(typed.key)
+        else if (isCustomValue) chooseCustom()
       }
     }
   }
@@ -122,10 +181,16 @@ export default function SearchableEnumInput({
   return (
     <div
       ref={containerRef}
-      className="relative"
+      className="relative font-normal"
       onBlur={e => {
         const next = e.relatedTarget as Node | null
         if (!next || !containerRef.current?.contains(next)) {
+          const typed = open && typedOption(false)
+          // A new value can move the page, e.g. show the fields of a type. The button being
+          // pressed stays under the pointer until it is released.
+          if (typed && pressed.current)
+            document.addEventListener('mouseup', () => onChange(typed.key), { once: true, capture: true })
+          else if (typed) onChange(typed.key)
           setOpen(false)
           setActiveIndex(-1)
         }
@@ -141,8 +206,17 @@ export default function SearchableEnumInput({
         type="text"
         value={open ? query : displayValue}
         disabled={disabled}
+        required={required}
+        aria-invalid={!!errorId || undefined}
+        aria-describedby={errorId}
         placeholder={resolvedPlaceholder}
         onFocus={() => {
+          setQuery('')
+          setOpen(true)
+          setActiveIndex(-1)
+        }}
+        onClick={() => {
+          if (open) return
           setQuery('')
           setOpen(true)
           setActiveIndex(-1)
@@ -153,7 +227,7 @@ export default function SearchableEnumInput({
           setOpen(true)
         }}
         onKeyDown={handleKeyDown}
-        className="w-full rounded border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-3 py-2 text-sm text-neutral-900 dark:text-neutral-100 focus:outline-none focus:ring-2 focus:ring-accent-DEFAULT disabled:opacity-50"
+        className={compact ? inputClass : cn(inputClass, 'px-3 py-2')}
       />
       {open && (
         <div
@@ -164,22 +238,34 @@ export default function SearchableEnumInput({
         >
           {filtered.length > 0 ? (
             filtered.map((opt, idx) => (
-              <button
-                key={opt.key}
-                id={`${inputId}-option-${idx}`}
-                type="button"
-                role="option"
-                aria-selected={opt.key === value}
-                onMouseDown={e => e.preventDefault()}
-                onClick={() => choose(opt.key)}
-                className={`block w-full px-3 py-2 text-left text-sm text-neutral-800 dark:text-neutral-100 cursor-pointer ${
-                  activeIndex === idx
-                    ? 'bg-accent-50 dark:bg-accent-900/30'
-                    : 'hover:bg-neutral-100 dark:hover:bg-neutral-800'
-                }`}
-              >
-                {optionLabel(opt, language)}
-              </button>
+              <Fragment key={opt.key}>
+                {opt.heading && opt.heading !== filtered[idx - 1]?.heading && (
+                  <div
+                    role="presentation"
+                    className="px-3 pt-3 pb-1 text-xs font-semibold text-neutral-500 dark:text-neutral-400"
+                  >
+                    {opt.heading}
+                  </div>
+                )}
+                <button
+                  id={`${inputId}-option-${idx}`}
+                  type="button"
+                  role="option"
+                  aria-selected={opt.key === value}
+                  onMouseDown={e => e.preventDefault()}
+                  onClick={() => choose(opt.key)}
+                  className={`block w-full px-3 py-2 text-left text-sm text-neutral-800 dark:text-neutral-100 cursor-pointer ${
+                    activeIndex === idx
+                      ? 'bg-accent-50 dark:bg-accent-900/30'
+                      : 'hover:bg-neutral-100 dark:hover:bg-neutral-800'
+                  }`}
+                >
+                  {optionLabel(opt, language)}
+                  {opt.detail && (
+                    <span className="block text-xs text-neutral-600 dark:text-neutral-400">{opt.detail}</span>
+                  )}
+                </button>
+              </Fragment>
             ))
           ) : !isCustomValue ? (
             <div className="px-3 py-2 text-sm text-neutral-400">{strings.noResults}</div>
@@ -205,6 +291,23 @@ export default function SearchableEnumInput({
       )}
     </div>
   )
+}
+
+/**
+ * How well an option answers a search, 0 best: its name, the start of the name, the start of a word in it, any part of
+ * it, else what else is known about the option. Undefined if nothing matches.
+ */
+function matchRank(option: DisplayOptionValue, needle: string, language: ReturnType<typeof supportedLanguageFrom>) {
+  const label = optionLabel(option, language).toLowerCase()
+  const names = [label, schemaOptionLabel(option, language).toLowerCase()]
+  if (names.includes(needle)) return 0
+  if (names.some(name => name.startsWith(needle))) return 1
+  if (label.split(/[^\p{L}\p{N}]+/u).some(word => word.startsWith(needle))) return 2
+  if (label.includes(needle)) return 3
+  // The random keys of own entries would match by chance.
+  const key = isPersonalKey(option.key) ? '' : option.key
+  const others = [key, option.heading ?? '', option.detail ?? '', ...(option.keywords ?? [])]
+  return others.some(text => text.toLowerCase().includes(needle)) ? 4 : undefined
 }
 
 function optionLabel(option: DisplayOptionValue, language: ReturnType<typeof supportedLanguageFrom>): string {

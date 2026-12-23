@@ -118,6 +118,7 @@ vi.mock('@/lib/modal', () => ({
 
 vi.mock('@/providers/UserProvider', () => ({
   useUser: () => mockUserPrefs,
+  useCurrentUserId: () => 'owner-a',
 }))
 
 vi.mock('@/components/GearDocumentSection', () => ({ default: () => null }))
@@ -185,7 +186,7 @@ describe('GearDetailPage tabs', () => {
     await user.click(await screen.findByRole('button', { name: 'Status ändern' }))
     await user.click(screen.getByRole('button', { name: 'Einlagern' }))
 
-    expect(await screen.findByText('Gelagert')).toBeInTheDocument()
+    expect(await screen.findByText('Eingelagert')).toBeInTheDocument()
     expect(updateGearStatus).toHaveBeenCalledWith('g1', 'stored')
     expect(client.getQueryData(['gear-detail', 'g1'])).toEqual(stored)
   })
@@ -200,7 +201,7 @@ describe('GearDetailPage tabs', () => {
     expect(uploadGearDocument).toHaveBeenCalledWith('g1', file)
     expect(uploadComponentDocument).not.toHaveBeenCalled()
 
-    await user.click(screen.getByRole('tab', { name: 'Komponenten' }))
+    await user.click(screen.getByRole('tab', { name: 'Teile' }))
     await user.click(await screen.findByRole('button', { name: /Testkette/ }))
     await user.upload(await screen.findByLabelText('+ Foto'), file)
     await waitFor(() => expect(listComponentDocuments).toHaveBeenCalledTimes(2))
@@ -286,7 +287,7 @@ describe('GearDetailPage tabs', () => {
   it('TestComponentsTabShowsEditableComponentsWithoutChainRotationOrSetups', async () => {
     renderPage('/gear/g1?tab=components')
 
-    expect(await screen.findByRole('heading', { name: 'Komponenten' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Teile' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Kettenrotation' })).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Setups' })).not.toBeInTheDocument()
   })
@@ -350,7 +351,7 @@ describe('GearDetailPage tabs', () => {
     renderPage('/gear/g1?tab=setups')
 
     expect(await screen.findByTestId('components-crud')).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Komponenten' })).toHaveAttribute('data-state', 'active')
+    expect(screen.getByRole('tab', { name: 'Teile' })).toHaveAttribute('data-state', 'active')
     expect(screen.queryByRole('tab', { name: 'Setups' })).not.toBeInTheDocument()
   })
 
@@ -561,7 +562,7 @@ describe('Component transfer', () => {
     renderPage('/gear/g1?tab=components')
 
     const crudSection = await screen.findByTestId('components-crud')
-    await user.click(within(crudSection).getByRole('button', { name: 'Transfer' }))
+    await user.click(within(crudSection).getByRole('button', { name: 'Übertragen' }))
 
     const select = within(crudSection).getByDisplayValue('Zielausrüstung wählen...')
     expect(
@@ -793,7 +794,7 @@ describe('BikeSetupsSection — Setup tab', () => {
 
     expect(await screen.findByRole('heading', { name: 'Setups' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Setups' })).toHaveAttribute('data-state', 'active')
-    expect(screen.getByText('Noch keine Setups vorhanden.')).toBeInTheDocument()
+    expect(await screen.findByText('Noch keine Setups vorhanden.')).toBeInTheDocument()
   })
 
   it('TestBikeSetupDropdownSwitchesSelectedSetup', async () => {
@@ -863,6 +864,43 @@ describe('BikeSetupsSection — Setup tab', () => {
     )
   })
 
+  it('records rate and preload of a coil spring instead of a pressure', async () => {
+    const user = userEvent.setup()
+    const setup = {
+      ...MOCK_SETUP_1,
+      suspension_front: { travel_mm: 150, pressure_psi: 65 },
+      suspension_rear: { travel_mm: 140, pressure_psi: 180, lsr: 6 },
+    }
+    vi.mocked(listBikeSetups).mockResolvedValue([setup])
+    vi.mocked(updateBikeSetup).mockResolvedValueOnce(setup)
+    renderPage('/gear/g1?tab=setups')
+
+    const tab = await screen.findByRole('tabpanel', { name: 'Setups' })
+    await user.click(await within(tab).findByRole('button', { name: 'Bearbeiten' }))
+    await user.click(within(tab).getByRole('button', { name: 'Hintere Federung' }))
+    expect(within(tab).getByLabelText('Druck (psi)')).toHaveValue('180')
+    await user.selectOptions(within(tab).getByLabelText('Federart'), 'coil')
+    expect(within(tab).queryByLabelText('Druck (psi)')).not.toBeInTheDocument()
+    await user.type(within(tab).getByLabelText('Federrate'), '450')
+    await user.type(within(tab).getByLabelText('Vorspannung (Umdrehungen)'), '1,5')
+    await user.selectOptions(within(tab).getByLabelText('Einheit'), 'n_per_mm')
+    expect(within(tab).getByLabelText('Federrate')).toHaveValue('78,81')
+    await user.selectOptions(within(tab).getByLabelText('Einheit'), 'lb_per_in')
+    await user.click(within(tab).getByRole('button', { name: 'Speichern' }))
+
+    await waitFor(() => expect(updateBikeSetup).toHaveBeenCalledOnce())
+    const payload = vi.mocked(updateBikeSetup).mock.calls[0][1]
+    expect(payload.suspension_front).toEqual(setup.suspension_front)
+    expect(payload.suspension_rear).toEqual({
+      spring_type: 'coil',
+      travel_mm: 140,
+      spring_rate: 450,
+      spring_rate_unit: 'lb_per_in',
+      preload_turns: 1.5,
+      lsr: 6,
+    })
+  })
+
   it('keeps the original tire width unit when the setup refreshes during editing', async () => {
     const user = userEvent.setup()
     const setup = { ...MOCK_SETUP_1, tires: { front_width_mm: 57 } }
@@ -894,7 +932,7 @@ describe('BikeSetupsSection — Setup tab', () => {
 
       const tab = await screen.findByRole('tabpanel', { name: 'Setups' })
       await user.click(await within(tab).findByRole('button', { name: 'Bearbeiten' }))
-      if (recapture) await user.click(within(tab).getByRole('checkbox', { name: /Aktuelle Komponenten mitschreiben/ }))
+      if (recapture) await user.click(within(tab).getByRole('checkbox', { name: /Montierte Teile festhalten/ }))
       await user.click(within(tab).getByRole('button', { name: 'Speichern' }))
 
       await waitFor(() => expect(updateBikeSetup).toHaveBeenCalledOnce())
@@ -907,7 +945,7 @@ describe('BikeSetupsSection — Setup tab', () => {
   )
 
   it('TestBikeSetupCaptureComponentsFlagSent', async () => {
-    // Open "+ Neu", fill in a name, check "Aktuelle Komponenten mitschreiben", submit.
+    // Open "Setup anlegen", fill in a name, check "Montierte Teile festhalten", submit.
     const user = userEvent.setup()
     const newSetup: BikeSetup = { ...MOCK_SETUP_1, id: 's10', name: 'Neues Setup', is_active: false }
     vi.mocked(listBikeSetups).mockResolvedValueOnce([MOCK_SETUP_1]).mockResolvedValueOnce([MOCK_SETUP_1, newSetup])
@@ -918,16 +956,16 @@ describe('BikeSetupsSection — Setup tab', () => {
     // Wait for initial render.
     await screen.findByRole('combobox', { name: /Setup auswählen/i })
 
-    // Click "+ Neu".
-    const neuBtn = screen.getByRole('button', { name: '+ Neu' })
+    // Click "Setup anlegen".
+    const neuBtn = screen.getByRole('button', { name: 'Setup anlegen' })
     await user.click(neuBtn)
 
     // Fill in the name field.
     const nameInput = await screen.findByPlaceholderText('z. B. Park-Setup')
     await user.type(nameInput, 'Neues Setup')
 
-    // Check "Aktuelle Komponenten mitschreiben".
-    const captureCheckbox = screen.getByRole('checkbox', { name: /Aktuelle Komponenten mitschreiben/i })
+    // Check "Montierte Teile festhalten".
+    const captureCheckbox = screen.getByRole('checkbox', { name: /Montierte Teile festhalten/i })
     await user.click(captureCheckbox)
     expect(captureCheckbox).toBeChecked()
 
@@ -950,7 +988,7 @@ describe('BikeSetupsSection — Setup tab', () => {
     renderPage('/gear/g1?tab=setups')
 
     await screen.findByRole('combobox', { name: /Setup auswählen/i })
-    await user.click(screen.getByRole('button', { name: '+ Neu' }))
+    await user.click(screen.getByRole('button', { name: 'Setup anlegen' }))
 
     await user.type(await screen.findByPlaceholderText('z. B. Park-Setup'), 'Unit Setup')
     await user.click(screen.getByRole('button', { name: 'Hintere Federung' }))
@@ -989,33 +1027,10 @@ describe('BikeSetupsSection — Setup tab', () => {
     renderPage('/gear/g1?tab=setups')
 
     await screen.findByRole('combobox', { name: /Setup auswählen/i })
-    await user.click(screen.getByRole('button', { name: '+ Neu' }))
+    await user.click(screen.getByRole('button', { name: 'Setup anlegen' }))
 
-    expect(screen.getByLabelText(/Speichert eine Momentaufnahme der montierten Komponenten/i)).toBeInTheDocument()
+    expect(screen.getByLabelText(/Speichert im Setup eine Liste der Teile/i)).toBeInTheDocument()
     expect(screen.queryByText('ⓘ')).not.toBeInTheDocument()
-  })
-
-  it('TestBikeSetupSnapshotRendersInfoBanner', async () => {
-    // Render a setup with component_snapshot; expand the collapsible; assert info banner.
-    const user = userEvent.setup()
-    vi.mocked(listBikeSetups).mockResolvedValue([MOCK_SETUP_WITH_SNAPSHOT])
-
-    renderPage('/gear/g1?tab=setups')
-
-    // Wait for the section to render.
-    await screen.findByRole('combobox', { name: /Setup auswählen/i })
-
-    // The collapsible toggle must be present.
-    const toggle = await screen.findByRole('button', { name: /2 Komponenten-Snapshot/i })
-    await user.click(toggle)
-
-    // After expanding, the info note must be visible.
-    await waitFor(() => {
-      expect(screen.getByRole('note')).toBeInTheDocument()
-    })
-    expect(screen.getByRole('note')).toHaveTextContent(
-      'Dieser Snapshot zeigt die beim Speichern montierten Komponenten.',
-    )
   })
 
   it('TestBikeSetupActivationDoesNotPromptComponentChange', async () => {
@@ -1042,7 +1057,7 @@ describe('BikeSetupsSection — Setup tab', () => {
     })
 
     // No component-mutation prompt / dialog should have appeared.
-    expect(screen.queryByText(/Komponenten.*geändert/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Teile.*geändert/i)).not.toBeInTheDocument()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })

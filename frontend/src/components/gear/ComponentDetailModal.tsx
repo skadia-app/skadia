@@ -1,9 +1,19 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import type { GearSchema, ComponentType, GearTypeSlot, GearType, Attribute } from '@/lib/generatedGearSchema'
+import type { GearTypeSlot, GearType } from '@/lib/generatedGearSchema'
+import type { EffectiveGearSchema } from '@/lib/gearSchema'
 import type { GearComponent } from '@/api/types'
-import { gearSchemaLabel, optionSetOptions } from '@/lib/gearSchemaHelpers'
+import {
+  componentTypeAttributes,
+  offered,
+  gearSchemaLabel,
+  optionSetOptions,
+  schemaAttributeDefaults,
+} from '@/lib/gearSchemaHelpers'
+import { inputClass } from '@/components/gear/workshop/controls'
 import RecursiveSubfieldRenderer from '@/components/gear/RecursiveSubfieldRenderer'
 import { deepEqual } from '@/lib/deepEqual'
+import { withoutEmptyValues } from '@/lib/emptyValue'
+import { reportInvalidField } from './formValidity'
 import { isAttributeVisible, type EvalContext } from '@/lib/gearConditionEval'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { useTranslation } from 'react-i18next'
@@ -13,7 +23,7 @@ export interface ComponentDetailModalProps {
   slot: GearTypeSlot | null
   /** Existing component data, or null for a new component */
   component: GearComponent | null
-  schema: GearSchema
+  schema: EffectiveGearSchema
   /**
    * Optional: the key of the gear this component belongs to. When set, the
    * preset-gear-type selector is narrowed to that gear type and its
@@ -88,7 +98,7 @@ export default function ComponentDetailModal({
     cancel: t('gearZones.componentDetail.cancel'),
   }
   const [componentTypeKey, setComponentTypeKey] = useState(component?.type ?? slot?.componentType ?? '')
-  const [attributes, setAttributes] = useState<Record<string, unknown>>(() =>
+  const [attributeEdits, setAttributes] = useState<Record<string, unknown>>(() =>
     typeof component?.attributes === 'object' && component.attributes ? component.attributes : {},
   )
   const [presetGearTypeKey, setPresetGearTypeKey] = useState<string>(component?.preset_gear_type_key ?? '')
@@ -105,6 +115,7 @@ export default function ComponentDetailModal({
       ? component.attributes
       : ({} as Record<string, unknown>),
   )
+  const dialog = useRef<HTMLDivElement>(null)
   const initialPresetRef = useRef(component?.preset_gear_type_key ?? '')
 
   function isDirty(): boolean {
@@ -115,7 +126,7 @@ export default function ComponentDetailModal({
     // form is unchanged. deepEqual also treats `undefined` values as missing
     // keys, so deleting an attribute (setting it to undefined) reads as
     // dirty against an initial value, not against an absent key.
-    return !deepEqual(attributes, initialAttributesRef.current)
+    return !deepEqual(attributeEdits, initialAttributesRef.current)
   }
 
   // Prompts the user if there are unsaved changes, then calls onCancel if confirmed.
@@ -123,7 +134,7 @@ export default function ComponentDetailModal({
     if (isDirty() && !window.confirm(strings.unsavedChangesConfirm)) return
     onCancel()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onCancel, componentTypeKey, attributes, presetGearTypeKey, strings])
+  }, [onCancel, componentTypeKey, attributeEdits, presetGearTypeKey, strings])
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
@@ -137,17 +148,15 @@ export default function ComponentDetailModal({
     return () => document.removeEventListener('keydown', handleKeyDown)
   }, [handleKeyDown])
 
-  // Find the resolved ComponentType from schema
   const componentTypes = schema.componentTypes ?? []
-  const resolvedType: ComponentType | undefined = componentTypes.find(ct => ct.key === componentTypeKey)
+  const attributes = {
+    ...(!component ? schemaAttributeDefaults(componentTypes, componentTypeKey, schema.componentAttributeDefaults) : {}),
+    ...attributeEdits,
+  }
 
   // Resolve the subfields/attributes for the selected component type
-  const attrByKey = new Map(schema.attributes.map(a => [a.key, a]))
-  const schemaAttributeKeys = new Set(resolvedType?.attributeKeys ?? [])
-  const allComponentAttributes: Attribute[] = (resolvedType?.attributeKeys ?? [])
-    .map(key => attrByKey.get(key))
-    .filter(Boolean)
-    .map(a => a!)
+  const allComponentAttributes = componentTypeAttributes(schema, componentTypeKey, attributes)
+  const schemaAttributeKeys = new Set(allComponentAttributes.map(attribute => attribute.key))
 
   // Build eval context for cross-item visibility
   const evalCtx: EvalContext = {
@@ -200,13 +209,14 @@ export default function ComponentDetailModal({
   // Eligible preset gear types: the source gear's type and its descendants.
   // The empty option ("Keine Voreinstellung") clears the lock.
   const presetEligibleKeys = gearTypeDescendants(schema.gearTypes ?? [], sourceGearTypeKey ?? '')
-  const presetOptions = (schema.gearTypes ?? []).filter(g => presetEligibleKeys.has(g.key))
+  const presetOptions = offered(schema.gearTypes, presetGearTypeKey).filter(g => presetEligibleKeys.has(g.key))
 
   function handleSave() {
+    if (reportInvalidField(dialog.current)) return
     onSave({
       type: componentTypeKey,
-      slot_key: slot?.key ?? null,
-      attributes,
+      slot_key: slot?.key ?? component?.slot_key ?? null,
+      attributes: withoutEmptyValues(attributes),
       // null clears the preset; the api/gear.ts wrapper translates null to ""
       // for the backend's three-state pointer semantics (omit=unchanged,
       // ""=clear, "key"=set). A non-empty value locks the component to that
@@ -219,6 +229,7 @@ export default function ComponentDetailModal({
 
   return (
     <div
+      ref={dialog}
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -260,10 +271,13 @@ export default function ComponentDetailModal({
                   setComponentTypeKey(e.target.value)
                   setAttributes({})
                 }}
-                className="w-full rounded border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-3 py-2 text-sm text-neutral-900 dark:text-neutral-100 focus:outline-none focus:ring-2 focus:ring-accent-DEFAULT"
+                className={inputClass}
               >
                 <option value="">{strings.selectType}</option>
-                {componentTypes.map(ct => (
+                {componentTypeKey && !componentTypes.some(type => type.key === componentTypeKey) && (
+                  <option value={componentTypeKey}>{componentTypeKey}</option>
+                )}
+                {offered(componentTypes, componentTypeKey).map(ct => (
                   <option key={ct.key} value={ct.key}>
                     {gearSchemaLabel(ct, language)}
                   </option>
@@ -287,7 +301,7 @@ export default function ComponentDetailModal({
                 id="component-preset-gear-type-select"
                 value={presetGearTypeKey}
                 onChange={e => setPresetGearTypeKey(e.target.value)}
-                className="w-full rounded border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-3 py-2 text-sm text-neutral-900 dark:text-neutral-100 focus:outline-none focus:ring-2 focus:ring-accent-DEFAULT"
+                className={inputClass}
               >
                 <option value="">{strings.presetGearTypeNone}</option>
                 {presetOptions.map(g => (
@@ -309,6 +323,7 @@ export default function ComponentDetailModal({
               depth={1}
               onChange={handleAttrChange}
               resolveOptions={resolveOptions}
+              evalCtx={evalCtx}
             />
           ) : componentTypeKey ? (
             <p className="text-sm text-neutral-500 dark:text-neutral-400">{strings.noAttributes}</p>

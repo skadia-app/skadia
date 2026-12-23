@@ -9,6 +9,9 @@ import {
   type PendingReviewGear,
 } from '@/api/documents'
 import { downloadGearDocumentFile } from '@/api/gear'
+import { formatMoney } from '@/lib/currency'
+import { weightText } from '@/lib/technicalUnits'
+import { useUser } from '@/providers/UserProvider'
 import { useToast } from '@/lib/toast'
 import { triggerBlobDownload } from '@/lib/utils'
 
@@ -152,7 +155,8 @@ function PendingGearCard({
   isConfirming: boolean
   isRejecting: boolean
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const { units } = useUser()
   const [editing, setEditing] = useState(false)
   const [editData, setEditData] = useState({
     name: item.name,
@@ -260,7 +264,7 @@ function PendingGearCard({
                     <>
                       <span className="text-neutral-500 dark:text-neutral-400">{t('documentReview.fields.price')}</span>
                       <span className="text-neutral-800 dark:text-neutral-200">
-                        {item.purchase_price} {item.currency || 'EUR'}
+                        {formatMoney(item.purchase_price, item.currency, i18n.language)}
                       </span>
                     </>
                   )}
@@ -269,7 +273,9 @@ function PendingGearCard({
                       <span className="text-neutral-500 dark:text-neutral-400">
                         {t('documentReview.fields.weight')}
                       </span>
-                      <span className="text-neutral-800 dark:text-neutral-200">{item.weight_g} g</span>
+                      <span className="text-neutral-800 dark:text-neutral-200">
+                        {weightText(item.weight_g, units, i18n.language)}
+                      </span>
                     </>
                   )}
                   {item.notes && (

@@ -52,6 +52,50 @@ describe('ActivityGearSection', () => {
     fetchActivity.mockResolvedValue({ id: 'activity-1', gear_assignments: [] } as unknown as Activity)
   })
 
+  it('links assigned gear to its equipment as it was at the start of the activity', () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const assignment = {
+      id: 'assignment-1',
+      gear_id: 'gear-1',
+      gear_name: 'Prototyp Trail 2020',
+      gear_type: 'bike.mtb.enduro',
+      role_key: 'bike',
+      role_label: '',
+    }
+    render(<ActivityGearSection activityId="activity-1" assignments={[assignment]} />, {
+      wrapper: wrapper(queryClient),
+    })
+    expect(screen.getByRole('link', { name: 'Prototyp Trail 2020' })).toHaveAttribute(
+      'href',
+      '/gear/gear-1?activity=activity-1',
+    )
+  })
+
+  it('tells equipment of the same name apart, assigned or on offer', async () => {
+    const pair = (id: string, purchased_at: string) => ({
+      id,
+      name: 'Laufschuh Zwilling',
+      type: 'shoes.running',
+      is_retired: false,
+      purchased_at,
+    })
+    fetchGear.mockResolvedValue([pair('one', '2026-03-01'), pair('two', '2026-05-01')])
+    const assignment = {
+      id: 'assignment-1',
+      gear_id: 'one',
+      gear_name: 'Laufschuh Zwilling',
+      gear_type: 'shoes.running',
+      role_key: 'primary',
+      role_label: '',
+    }
+    render(<ActivityGearSection activityId="activity-1" assignments={[assignment]} />, {
+      wrapper: wrapper(new QueryClient({ defaultOptions: { queries: { retry: false } } })),
+    })
+    expect(await screen.findByRole('link', { name: /Laufschuh Zwilling · gekauft/ })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Ausrüstung hinzufügen' }))
+    expect(await screen.findByRole('option', { name: /Laufschuh Zwilling · gekauft/ })).toBeInTheDocument()
+  })
+
   it('surfaces failed assignment mutations instead of silently resetting the selector', async () => {
     addActivityGearAssignment.mockRejectedValue(new ApiError(404, 'not found'))
     const { user } = renderSection()
@@ -61,7 +105,9 @@ describe('ActivityGearSection', () => {
 
     expect(addActivityGearAssignment).toHaveBeenCalledWith('activity-1', 'gear-1')
     expect(await screen.findByText('Ausrüstungszuordnung konnte nicht geändert werden.')).toBeInTheDocument()
-    expect(screen.getByText('Der API-Endpunkt ist im laufenden Backend noch nicht verfügbar.')).toBeInTheDocument()
+    expect(
+      screen.getByText('Diese Ausrüstung oder Zuordnung gibt es nicht mehr. Lade die Seite neu.'),
+    ).toBeInTheDocument()
   })
 
   it('localizes visible assignment controls and errors in English', async () => {
@@ -75,7 +121,7 @@ describe('ActivityGearSection', () => {
     await user.selectOptions(await screen.findByRole('combobox', { name: 'Choose gear' }), 'gear-1')
 
     expect(await screen.findByText('Gear assignment could not be updated.')).toBeInTheDocument()
-    expect(screen.getByText('The API endpoint is not available in the running backend yet.')).toBeInTheDocument()
+    expect(screen.getByText('This gear or assignment no longer exists. Reload the page.')).toBeInTheDocument()
     expect(screen.queryByText('Ausrüstungszuordnung konnte nicht geändert werden.')).not.toBeInTheDocument()
   })
 
@@ -102,11 +148,15 @@ describe('ActivityGearSection', () => {
       ],
     } as unknown as Activity)
     const { queryClient, user } = renderSection()
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
 
     await user.click(screen.getByRole('button', { name: 'Ausrüstung hinzufügen' }))
     await user.selectOptions(await screen.findByRole('combobox', { name: 'Ausrüstung wählen' }), 'gear-1')
 
     await waitFor(() => expect(fetchActivity).toHaveBeenCalledWith('activity-1'))
+    // The linked equipment page, also at the activity start, shows the new assignment.
+    for (const key of ['workshop', 'gear-detail', 'gear-costs', 'maintenance-alerts'])
+      await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: [key] }))
     expect(queryClient.getQueryData<Activity>(['activity', 'activity-1'])?.gear_assignments?.[0]?.gear_name).toBe(
       'Prototyp Trail 2020',
     )
@@ -172,6 +222,24 @@ describe('ActivityGearSection', () => {
     expect(addActivityGearAssignment).toHaveBeenCalledWith('activity-1', 'bike-b', 'primary')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     await waitFor(() => expect(fetchActivity).toHaveBeenCalledWith('activity-1'))
+  })
+
+  it.each([
+    ['workshop_assignment_stored', /war beim Start dieser Aktivität eingelagert/],
+    ['workshop_assignment_retired', /war beim Start dieser Aktivität ausgemustert/],
+    ['workshop_assignment_new', /war beim Start dieser Aktivität nicht im Einsatz/],
+  ])('explains %s and links to the gear instead of suggesting a retry', async (code, text) => {
+    addActivityGearAssignment.mockRejectedValueOnce(new ApiError(409, 'Gear was not active', { code }))
+    const { user } = renderSection()
+    await user.click(screen.getByRole('button', { name: 'Ausrüstung hinzufügen' }))
+    await user.selectOptions(await screen.findByRole('combobox'), 'gear-1')
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(text)
+    expect(alert).not.toHaveTextContent(/erneut/)
+    expect(within(alert).getByRole('link', { name: '„Prototyp Trail 2020“ öffnen' })).toHaveAttribute(
+      'href',
+      '/gear/gear-1',
+    )
   })
 
   it('identifies conflicting usage values without refreshing a rejected change', async () => {

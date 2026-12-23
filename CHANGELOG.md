@@ -36,7 +36,9 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - `POST /api/v1/health/resting-heart-rate` stores a resting heart rate you measured yourself. It counts for the day of `measured_at` in the account time zone and answers `409 Conflict` like the other health entries if it would replace a protected value. These requests now answer `400` for an invalid measurement time instead of using the present time, and for a time in the future or before 1900.
 - Activity details of rides show the average power while pedalling below the average power, which counts freewheeling as 0 W. It appears if the recording contains freewheeling.
 - The upload menu can cancel files that still wait, one at a time or all at once, including photos and documents. A file that is already being processed finishes and shows its result. After an upload you can clear the finished files from the list; failed ones stay in the list.
+- Set the currency of your account in the settings. New purchases, costs and receipts use it. Existing amounts keep their currency, and amounts in different currencies are listed separately instead of being added up.
 - More equipment and part types, including power meters, with usage figures that fit the sport, such as days on snow, falls held by a rope or operating hours.
+- Mark two similar items as not the same, so that they are no longer suggested as duplicates.
 - Routes without a sport can be given one together, from the import result or the route list.
 
 ### Changed
@@ -86,6 +88,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Best efforts in activity details load much faster in accounts with many activities, most of all for activities without best efforts (#361).
 - An open Skadia page causes much less database work while no jobs run. The server checks every 5 seconds with one query for all open pages whether jobs changed, and reads and sends only what did. Every open page still receives the complete state once a minute.
 - Malformed equipment and component IDs in API paths return `404 Not Found`, like unknown ones. Rate-limited endpoints consistently report the error code `too_many_requests`.
+- Merging equipment shows a preview first: what moves, what is combined and what stands in the way. `POST /api/v1/gear/{id}/merge` now requires the `digest` returned by `POST /api/v1/gear/{id}/merge/preview`.
 - Equipment imports report every item, part and assignment they could not match with certainty, with the original text, instead of guessing. Same-named items stay separate, parts are offered for review, and importing the same export again creates no duplicates.
 - Imports recognise more part types and accept exports with missing columns. Shoes, helmets and other gear recorded next to a bike are offered for the activity, and an activity whose recording already has a bike does not get a second one.
 
@@ -235,9 +238,11 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Merging duplicate equipment keeps the duplicate's receipts and documents, chain rotations, setups, component installation history, swap events, segment efforts and automation state, and takes over its purchase price, purchase date and provider link when the kept item has none. An activity that uses both items keeps one entry and counts once. Merges that would need a decision, such as two different purchases or two active components in the same slot, are rejected instead of discarding data.
 - Automation rules and running imports that referred to a merged duplicate now refer to the kept item. A merge is rejected and names the rules to edit first when a rule would change its meaning, for example because it names both items or excludes the duplicate. Equipment usage rules with confirmed notification or webhook delivery have to be confirmed again after the merge; the merge lists them.
 - Equipment with components that have a purchase date or a mounting time loads again on the equipment detail pages and when a setup is captured, instead of failing.
+- Opening a PDF receipt or document in the gear documents no longer reloads the preview over and over. If a preview cannot be loaded, it now says so and the document can still be deleted.
 - Replacing a component through `POST /api/v1/gear/{id}/components/swap` mounts the new component in the named position.
 - Repeating a request with an `Idempotency-Key` no longer creates a second item when the earlier request cannot be checked; the request is rejected instead.
 - Merging or splitting activities keeps shoes, helmets and open gear suggestions.
+- Equipment lists, details and chain rotations show the new distances right after activities are merged or a merge is undone.
 
 ### Security
 

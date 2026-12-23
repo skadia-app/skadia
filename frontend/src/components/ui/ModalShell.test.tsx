@@ -1,5 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { createPortal } from 'react-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { i18n } from '@/i18n/i18n'
 import { ModalShell } from './ModalShell'
@@ -52,6 +53,48 @@ describe('ModalShell', () => {
     await waitFor(() => expect(panel()).toHaveFocus())
   })
 
+  it('takes the focus back from the page behind it, but not from its own content elsewhere in the page', () => {
+    const page = (open: boolean) => (
+      <>
+        <button type="button">Menu</button>
+        {open && (
+          <ModalShell onClose={() => {}}>
+            <input aria-label="Name" />
+            {createPortal(<input aria-label="Popover" />, document.body)}
+          </ModalShell>
+        )}
+      </>
+    )
+    const { rerender } = render(page(false))
+    const menu = screen.getByRole('button', { name: 'Menu' })
+    menu.focus()
+    rerender(page(true))
+    menu.focus()
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveFocus()
+    screen.getByRole('textbox', { name: 'Popover' }).focus()
+    expect(screen.getByRole('textbox', { name: 'Popover' })).toHaveFocus()
+    rerender(page(false))
+    expect(menu).toHaveFocus()
+  })
+
+  it('leaves the focus with a menu that holds it until the menu closes', () => {
+    render(
+      <>
+        <button type="button">Menu</button>
+        <Dialog step="start" />
+      </>,
+    )
+    const menu = screen.getByRole('button', { name: 'Menu' })
+    const hold = (event: FocusEvent) => event.target !== menu && menu.focus()
+    document.addEventListener('focusin', hold)
+    menu.focus()
+    document.removeEventListener('focusin', hold)
+    expect(menu).toHaveFocus()
+    screen.getByRole('button', { name: 'Start' }).focus()
+    menu.focus()
+    expect(screen.getByRole('button', { name: 'Start' })).toHaveFocus()
+  })
+
   it('keeps the focus in the panel when the focused button is removed', async () => {
     const { rerender } = render(<Dialog step="start" />)
     screen.getByRole('button', { name: 'Start' }).focus()
@@ -74,6 +117,11 @@ describe('ModalShell', () => {
 
     fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' })
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('brings its own text colour for both themes, wherever it is rendered', () => {
+    render(<Dialog step="start" />)
+    expect(panel()).toHaveClass('text-neutral-900', 'dark:text-neutral-100')
   })
 
   it('leaves the focus alone while a modal opened on top of it has it', async () => {

@@ -77,7 +77,7 @@ describe('ComponentSlotList', () => {
     fireEvent.click(screen.getByTestId('add-component-button'))
     // Free-component modal opens (slot is null — shows component type selector)
     expect(screen.getByRole('dialog')).toBeInTheDocument()
-    expect(screen.getByLabelText('Bauteiltyp')).toBeInTheDocument()
+    expect(screen.getByLabelText('Teiletyp')).toBeInTheDocument()
   })
 
   it('TestSlotMarkedOptionalIsLabeledOptional', () => {

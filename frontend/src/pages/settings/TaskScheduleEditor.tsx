@@ -167,10 +167,7 @@ export default function TaskScheduleEditor(props: TaskScheduleEditorProps) {
   const [saving, setSaving] = useState(false)
   const [preview, setPreview] = useState<PreviewState>({ status: 'idle' })
 
-  const zones = useMemo(() => {
-    const all = supportedTimeZones()
-    return all.includes(form.timezone) ? all : [form.timezone, ...all]
-  }, [form.timezone])
+  const zones = useMemo(() => supportedTimeZones(form.timezone), [form.timezone])
 
   const timingOptions = useMemo<FrequencyOptions>(() => (minIntervalS > 0 ? { minIntervalS } : {}), [minIntervalS])
   const built = useMemo(() => buildTiming(form, timingOptions), [form, timingOptions])

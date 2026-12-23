@@ -1,5 +1,9 @@
 {
   "common": {
+    "currency": {
+      "choose": "Cerca una valuta",
+      "unknown": "“{{value}}” non è una valuta conosciuta. Scegline una dall’elenco."
+    },
     "settings": "Impostazioni",
     "logout": "Esci",
     "language": "Lingua",
@@ -999,9 +1003,12 @@
     },
     "preferences": {
       "title": "Visualizzazione",
-      "description": "Lingua, unità e fuso orario per il tuo account.",
+      "description": "Lingua, unità, valuta e fuso orario per il tuo account.",
       "languageLabel": "Lingua",
       "unitsLabel": "Unità",
+      "currencyLabel": "Valuta",
+      "currencyNone": "Nessuna predefinita, scegli ogni volta",
+      "currencyHelp": "Preselezionata per i nuovi importi. Gli importi e le ricevute salvati mantengono la loro valuta.",
       "timezoneLabel": "Fuso orario",
       "timezoneHint": "Questo fuso orario determina il giorno del carico di allenamento delle attività senza un fuso registrato, del sonno importato e della prontezza. Anche le tue nuove pianificazioni lo usano. Se lo modifichi, il carico viene aggiornato in background.",
       "useBrowserTimezone": "Usa il fuso orario del browser ({{timezone}})",
@@ -1295,6 +1302,8 @@
       "hasAccount": "Hai già un account?",
       "successTitle": "Registrazione riuscita!",
       "successDescription": "Ti abbiamo inviato un'e-mail di conferma. Clicca sul link nell'e-mail per attivare l'account.",
+      "mailMissing": "Al momento non puoi registrarti su questo server perché l'invio di e-mail non è configurato. Contatta l'amministrazione.",
+      "loadFailed": "Impossibile caricare la registrazione.",
       "bootstrapTitle": "Configurazione iniziale",
       "bootstrapDescription": "Stai creando il primo account di questa installazione Skadia. Questo account riceve automaticamente i diritti di amministratore.",
       "bootstrapSuccessTitle": "Account amministratore creato!",
@@ -1392,6 +1401,8 @@
       "display_name_too_long": "Il nome visualizzato può avere al massimo 100 caratteri.",
       "invalid_confirmation": "Conferma non valida. Controlla l'inserimento e riprova.",
       "too_many_requests": "Troppe richieste. Attendi un momento.",
+      "too_many_requests_retry": "Troppi tentativi. Riprova tra {{minutes}} min.",
+      "configuration_unavailable": "Le impostazioni del server non sono al momento disponibili. Riprova tra poco.",
       "internal_error": "Si è verificato un errore interno.",
       "invalid_request": "Richiesta non valida.",
       "invalid_locale": "La lingua selezionata non è supportata.",
@@ -1413,6 +1424,7 @@
       "invalid_api_key_id": "ID chiave API non valido.",
       "api_key_not_found": "Chiave API non trovata.",
       "session_auth_required": "Questo endpoint richiede un login di sessione interattivo e non può essere chiamato con una chiave API.",
+      "invalid_currency": "Valuta non supportata.",
       "invalid_timezone": "Fuso orario non supportato."
     }
   },
@@ -1664,6 +1676,10 @@
         "titleFailed": "Zona richiesta non configurata: {{label}}",
         "bodyFailed": "Si è verificato un errore durante la configurazione di «{{label}}». Se serve, contatta gli amministratori."
       }
+    },
+    "workshopTakeoverFailed": {
+      "title": "Impossibile configurare la cronologia del Workshop",
+      "body": "Almeno un account continua a usare i dati precedenti dell’attrezzatura. Il log del server indica la causa alla voce “workshop_takeover”. Un nuovo tentativo parte automaticamente dopo un aggiornamento del server."
     }
   },
   "admin": {
@@ -3565,7 +3581,7 @@
         "visibility": "Visibilità",
         "title": "Titolo",
         "description": "Descrizione",
-        "elapsed_time_s": "Tempo totale",
+        "elapsed_time_s": "Tempo trascorso",
         "moving_time_s": "Tempo in movimento",
         "weekday": "Giorno della settimana",
         "month": "Mese",
@@ -3598,7 +3614,7 @@
         "gear_id": "Attrezzatura",
         "gear_total_distance_m": "Distanza totale",
         "gear_total_moving_time_s": "Tempo in movimento totale",
-        "gear_total_time_s": "Tempo totale",
+        "gear_total_time_s": "Tempo trascorso totale",
         "gear_total_elevation_gain_m": "Dislivello positivo totale",
         "gear_total_elevation_loss_m": "Dislivello negativo totale",
         "gear_total_activities": "Attività totali",
@@ -3699,7 +3715,7 @@
       "unknownTag": "tag non trovato"
     },
     "warnings": {
-      "gear_reference_invalid": "Un'attrezzatura di questa regola è stata saltata perché non è più disponibile. Controlla l'azione.",
+      "gear_reference_invalid": "Un'attrezzatura di questa regola è stata saltata perché non è disponibile, è in deposito o dismessa, oppure la sua assegnazione è da chiarire. Controlla l'azione e la cronologia dell'attrezzatura.",
       "task_not_found": "L'operazione pianificata di questa regola non esiste più o non appartiene al tuo account. Scegline un'altra.",
       "task_disabled": "L'operazione pianificata di questa regola è disattivata. Attivala nel Workshop, altrimenti la regola non avvia nulla.",
       "task_not_startable": "L'operazione di questa regola non può essere avviata (guidata da eventi, ritirata o disattivata sul server). Scegli un'altra pianificazione.",
@@ -3762,7 +3778,11 @@
       "legacy_time_of_day": "Sostituisci il vecchio orario con una fase di luce.",
       "invalid_operand": "Verifica il valore di confronto.",
       "invalid_operator": "Scegli un operatore supportato.",
-      "invalid_params": "Verifica le impostazioni dell’azione."
+      "invalid_params": "Verifica le impostazioni dell’azione.",
+      "gear_assigned": "Attrezzatura già assegnata",
+      "gear_stored": "Attrezzatura in deposito in quel momento",
+      "gear_retired": "Attrezzatura dismessa in quel momento",
+      "gear_unresolved": "Assegnazione da chiarire: decidi nel Workshop"
     }
   },
   "tagsPage": {
@@ -3977,7 +3997,14 @@
       "conflict": "I valori di {{field}} per {{name}} sono diversi{{values}}. Le assegnazioni restano invariate.",
       "updateFailed": "Impossibile modificare l’assegnazione dell’attrezzatura.",
       "endpointUnavailable": "L'endpoint API non è ancora disponibile nel backend in esecuzione.",
-      "retry": "Riprova."
+      "retry": "Riprova.",
+      "notFound": "Questa attrezzatura o assegnazione non esiste più. Ricarica la pagina."
+    },
+    "blocked": {
+      "stored": "«{{name}}» era in deposito all'inizio di questa attività. Scegli un'altra attrezzatura o correggi la sua cronologia.",
+      "retired": "«{{name}}» era dismessa all'inizio di questa attività. Scegli un'altra attrezzatura o correggi la sua cronologia.",
+      "other": "«{{name}}» non era in uso all'inizio di questa attività. Scegli un'altra attrezzatura o correggi la sua cronologia.",
+      "open": "Apri «{{name}}»"
     }
   },
   "activityQuickEdit": {
@@ -6533,6 +6560,201 @@
       }
     }
   },
+  "workshop": {
+    "review": {
+      "unproven": {
+        "place": "Montaggio da chiarire"
+      }
+    },
+    "catalog": {
+      "otherTypes": "Altri tipi di componenti"
+    },
+    "costs": {
+      "fields": {
+        "unknownGear": "Attrezzatura sconosciuta"
+      }
+    },
+    "rotation": {
+      "noLimit": "Nessun intervallo di sostituzione impostato"
+    },
+    "care": {
+      "stateHeading": "{{state}} · {{count}}",
+      "filters": {
+        "all": "Tutti",
+        "open": "Aperte",
+        "due": "Da fare ora",
+        "dueSoon": "In scadenza a breve",
+        "measurement": "Avvisi di misurazione",
+        "unclear": "Da chiarire"
+      },
+      "states": {
+        "wearLimit": "Soglia di usura raggiunta"
+      },
+      "metrics": {
+        "distance_m": "Distanza",
+        "moving_time_s": "Tempo in movimento",
+        "elapsed_time_s": "Tempo trascorso",
+        "elevation_gain_m": "Dislivello positivo",
+        "elevation_loss_m": "Dislivello negativo",
+        "use_days": "Giorni di utilizzo",
+        "elapsed_days": "Giorni di calendario"
+      },
+      "status": {
+        "progress": "{{value}} di {{limit}}",
+        "minimumProgress": "Almeno {{value}} di {{limit}}",
+        "remaining": "Mancano {{value}}",
+        "maximumRemaining": "Mancano al massimo {{value}}",
+        "minimumOverBy": "Almeno {{value}} oltre la soglia",
+        "overBy": "{{value}} oltre la soglia",
+        "otherConditions_one": "{{count}} altra condizione",
+        "otherConditions_other": "{{count}} altre condizioni",
+        "deadline": "Scadenza di calendario · {{date}}",
+        "calendarSince": "Giorni di calendario contati dal {{date}}",
+        "noForecast": "Previsione non disponibile",
+        "forecastBasis": "{{days}} giorni validi e {{uses}} utilizzi in 90 giorni completi al {{asOf}}.",
+        "forecastMissing": "Per una previsione mancano {{days}} giorni e {{uses}} utilizzi.",
+        "inactiveForecast": "La previsione è sospesa finché l’elemento non è in uso attivo.",
+        "rate": "In media {{value}} al giorno",
+        "unknownStart": "Conferma l’inizio dell’intervento per stabilire il contatore.",
+        "invalidDefinition": "Controlla l’intervallo importato.",
+        "measurementValue": "{{value}} {{unit}}",
+        "maximum": "Avviso da {{value}} {{unit}}",
+        "minimum": "Avviso a {{value}} {{unit}} o meno",
+        "noLimit": "Senza soglia di usura.",
+        "readings_one": "{{count}} misurazione",
+        "readings_other": "{{count}} misurazioni",
+        "workEntry": "Voce di manutenzione",
+        "trend": "Andamento delle misurazioni registrate",
+        "unusedForecast": "Nessuna previsione – non usato negli ultimi 90 giorni",
+        "forecastRange": "circa {{range}}, con utilizzo invariato",
+        "insufficientForecast": "Ancora troppo pochi utilizzi per una stima",
+        "estimateProgress": "Circa {{value}} di {{limit}}"
+      },
+      "counts": {
+        "due_one": "{{count}} da fare ora",
+        "due_other": "{{count}} da fare ora",
+        "dueSoon_one": "{{count}} in scadenza",
+        "dueSoon_other": "{{count}} in scadenza",
+        "unclear_one": "{{count}} da chiarire",
+        "unclear_other": "{{count}} da chiarire",
+        "stored": "{{count}} in magazzino"
+      },
+      "rule": {
+        "single": "Dopo {{limits}}",
+        "first": "Dopo {{limits}}, a seconda di cosa si raggiunge prima",
+        "reminder": "Avviso {{leads}} prima",
+        "silent": "Senza avviso in anticipo"
+      },
+      "after": {
+        "distance_m": "{{value}}",
+        "moving_time_s": "{{value}} in movimento",
+        "elevation_gain_m": "{{value}} di salita",
+        "elevation_loss_m": "{{value}} di discesa",
+        "activity_count_one": "{{value}} utilizzo",
+        "activity_count_other": "{{value}} utilizzi",
+        "elapsed_days_one": "{{value}} giorno",
+        "elapsed_days_other": "{{value}} giorni"
+      },
+      "before": {
+        "distance_m": "{{value}}",
+        "moving_time_s": "{{value}}",
+        "elevation_gain_m": "{{value}} di salita",
+        "elevation_loss_m": "{{value}} di discesa",
+        "activity_count_one": "{{value}} utilizzo",
+        "activity_count_other": "{{value}} utilizzi",
+        "elapsed_days_one": "{{value}} giorno",
+        "elapsed_days_other": "{{value}} giorni"
+      }
+    },
+    "editor": {
+      "review": "Verifica le modifiche",
+      "errors": {
+        "above": "Risolvi prima i punti indicati più in alto nel modulo."
+      },
+      "decimalReading": "Letto come {{value}}"
+    },
+    "changes": {
+      "preview": {
+        "loading": "Calcolo degli effetti…"
+      },
+      "targets": {
+        "account": "Workshop",
+        "gear": "Attrezzatura",
+        "part": "Componente",
+        "other": "Elemento"
+      },
+      "kinds": {
+        "takeover": "Acquisizione dell’inventario",
+        "zone": "Cambio di fuso orario",
+        "create": "Aggiunta",
+        "approve": "Conferma",
+        "edit": "Modifica",
+        "catalog": "Modifica del catalogo",
+        "move": "Cambio di montaggio",
+        "status": "Cambio di stato",
+        "opening": "Valore iniziale",
+        "share": "Utilizzo precedente",
+        "cancel": "Annullamento",
+        "work": "Intervento in officina",
+        "assignmentReview": "Verifica dell’assegnazione",
+        "conversion": "Conversione dell’inventario",
+        "other": "Operazione",
+        "service": "Manutenzione",
+        "rotation": "Rotazione catene",
+        "cost": "Registrazione",
+        "merge": "Unione",
+        "measurementPoint": "Misurazione",
+        "measurementSeries": "Serie di misurazioni",
+        "receipt": "Giustificativo",
+        "maintenanceTask": "Pianificazione della manutenzione",
+        "serviceRemoved": "Elimina voce di manutenzione precedente"
+      }
+    },
+    "parts": {
+      "status": {
+        "new": "Mai montato",
+        "mounted": "Montato",
+        "consumed": "Consumata"
+      },
+      "positions": {
+        "front": "{{part}} anteriore",
+        "rear": "{{part}} posteriore",
+        "unknown": "Posizione sconosciuta"
+      },
+      "unknownType": "Tipo di componente sconosciuto"
+    },
+    "home": {
+      "inStock": "In magazzino"
+    },
+    "names": {
+      "purchased": "acquistato il {{date}}",
+      "created": "aggiunto il {{date}}",
+      "ordinal": "n. {{index}}"
+    },
+    "identity": {
+      "gtin": "EAN/GTIN",
+      "partNumber": "Codice articolo del produttore",
+      "modelYear": "Anno del modello",
+      "links": {
+        "newTab": "(si apre in una nuova scheda)"
+      }
+    },
+    "partGroups": {
+      "chassis": "Telaio e sospensioni",
+      "wheels": "Ruote",
+      "drive": "Trasmissione",
+      "brakes": "Freni",
+      "cockpit": "Manubrio e cavi",
+      "seat": "Seduta",
+      "electric": "Elettrica e luci",
+      "equipment": "Accessori",
+      "general": "Componenti e accessori",
+      "inSport": "{{sport}} · {{group}}"
+    },
+    "problems": {
+      "busy": "È in corso il salvataggio di un’altra modifica alla tua attrezzatura. I dati inseriti restano: riprova tra un momento."
+    }
+  },
   "gearPages": {
     "actions": {
       "add": "Aggiungi",
@@ -6562,7 +6784,7 @@
     "status": {
       "all": "Tutti",
       "active": "Attivo",
-      "stored": "In deposito",
+      "stored": "In magazzino",
       "retired": "Dismesso",
       "unknown": "Stato sconosciuto"
     },
@@ -6570,7 +6792,7 @@
       "activate": "Attiva",
       "change": "Cambia stato",
       "retire": "Dismetti",
-      "store": "Metti in deposito"
+      "store": "Metti in magazzino"
     },
     "metrics": {
       "activities": "Attività",
@@ -6581,6 +6803,7 @@
       "time": "Tempo"
     },
     "costs": {
+      "mixedCurrencies": "I costi sono in più valute, quindi non c’è un totale comune.",
       "perHour": "Costo per ora",
       "perDistanceUnit": "Costo per {{unit}}",
       "title": "Costi",
@@ -6630,6 +6853,8 @@
       "sensor": "Sensore"
     },
     "form": {
+      "category": "Categoria",
+      "chooseCategory": "Scegli una categoria",
       "addDefault": "Aggiungi sport predefinito",
       "allSportSubtypes": "Tutte le varianti {{label}}",
       "brand": "Marca",
@@ -6645,11 +6870,13 @@
       "name": "Nome",
       "nameRequired": "Nome *",
       "nameRequiredError": "Il nome è obbligatorio.",
+      "typeRequiredError": "Scegli un tipo.",
       "no": "No",
       "noMatches": "Nessun risultato",
       "notes": "Note",
       "purchaseDate": "Data di acquisto",
       "purchasePriceEur": "Prezzo di acquisto (EUR)",
+      "purchasePrice": "Prezzo di acquisto",
       "recommendedOption": "{{label}} (consigliato)",
       "removeDefaultAria": "Rimuovi sport predefinito {{index}}",
       "searchType": "Cerca tipo...",
@@ -6657,7 +6884,7 @@
       "subType": "Sottotipo",
       "type": "Tipo",
       "typeSuggestions": "Suggerimenti tipo",
-      "useCustomType": "Usa \"{{value}}\"",
+      "useCustomType": "Usa «{{value}}»",
       "weight": "Peso",
       "weightG": "Peso (g)",
       "yes": "Sì",
@@ -6692,7 +6919,8 @@
           "apparel": "es. 180",
           "other": "Peso in grammi"
         }
-      }
+      },
+      "customTypeHint": "“{{value}}” non è nell’elenco e viene salvato come nome personale in “Altro”."
     },
     "documents": {
       "add": "+ Aggiungi documento",
@@ -6708,6 +6936,7 @@
       "empty": "Nessun documento.",
       "fileHint": "PDF, JPG, PNG - max. 10 MB",
       "previewUnavailable": "Anteprima non disponibile",
+      "previewLoadFailed": "Impossibile caricare l’anteprima. Puoi comunque eliminare il documento qui sotto.",
       "print": "Stampa",
       "printFailed": "Stampa non riuscita",
       "printPreparing": "Preparazione della stampa ({{done}}/{{total}})",
@@ -6751,17 +6980,23 @@
       "placeholders": {
         "title": "es. ricevuta",
         "amount": "0.00"
-      }
+      },
+      "deleteKeepsBookings": "Le registrazioni del Workshop con questo giustificativo mantengono il loro importo e mostrano «Giustificativo eliminato». Componenti e attrezzatura restano.",
+      "bookUnderCosts": "Registra gli importi in “Costi”",
+      "amountUnderCosts": "Registri poi l’importo in “Costi”."
     },
     "images": {
       "addPhoto": "+ Aggiungi foto",
       "addPhotoShort": "+ Foto",
+      "delete": "Elimina la foto «{{name}}»",
       "deleteMessage": "La foto verrà eliminata definitivamente.",
       "deleteTitle": "Eliminare la foto?",
-      "empty": "Nessuna immagine. Trascina foto qui o usa il pulsante.",
-      "title": "Immagini",
+      "empty": "Nessuna foto. Trascina qui le foto o usa “Aggiungi foto”.",
+      "title": "Foto",
       "uploadFailed": "Caricamento non riuscito: {{message}}",
-      "uploading": "Caricamento..."
+      "uploading": "Caricamento...",
+      "open": "Ingrandisci la foto «{{name}}»",
+      "deleteFailed": "Non è stato possibile eliminare la foto. Riprova."
     },
     "errors": {
       "createFailed": "Errore durante la creazione: {{message}}",
@@ -6772,8 +7007,93 @@
       "found": "{{count}} possibili duplicati trovati.",
       "ignore": "Ignora",
       "keepName": "Mantieni {{name}}",
+      "confirm": "Unisci",
+      "conflict": {
+        "type": "I due elementi dell’attrezzatura hanno tipi diversi. Uniforma il tipo prima di unirli.",
+        "scope": "I due elementi dell’attrezzatura appartengono a categorie diverse e non possono essere uniti.",
+        "purchase": "I due elementi dell’attrezzatura hanno dati d’acquisto diversi. Rimuovi il prezzo d’acquisto da uno dei due prima di unirli.",
+        "external_id": "Entrambi gli elementi dell’attrezzatura sono collegati a una voce di un servizio connesso. Non possono essere uniti automaticamente.",
+        "attributes": "Una caratteristica ha valori diversi nei due elementi dell’attrezzatura. Uniforma le caratteristiche prima di unirli.",
+        "modifiers": "I filtri predefiniti dei due elementi dell’attrezzatura si contraddicono. Uniformali prima di unirli.",
+        "sport_predicates": "I due elementi dell’attrezzatura hanno sport predefiniti diversi. Uniformali prima di unirli.",
+        "activities": "Almeno un’attività ha dati contraddittori per le due voci, ad esempio una distanza diversa. Uniformali nell’attività prima di unirle.",
+        "component_slot": "Entrambi gli elementi dell’attrezzatura hanno un componente attivo nella stessa posizione. Smontane uno prima di unirli.",
+        "chain_rotation": "Entrambi gli elementi dell’attrezzatura hanno una rotazione delle catene. Sciogline una prima di unirli.",
+        "busy": "L’attrezzatura è in corso di modifica altrove, ad esempio da un’importazione. Riprova tra un momento.",
+        "rules": "L’unione cambierebbe il significato di queste regole. Modificale prima:",
+        "generic": "Non è stato possibile unire gli elementi dell’attrezzatura.",
+        "changed": "Nel frattempo qualcosa è cambiato. Controlla di nuovo le conseguenze."
+      },
       "noneFound": "Nessun duplicato trovato.",
-      "searching": "Ricerca duplicati..."
+      "openRules": "Apri le regole",
+      "revokedDelivery_one": "{{count}} regola deve essere autorizzata di nuovo per l’invio perché è cambiata:",
+      "revokedDelivery_other": "{{count}} regole devono essere autorizzate di nuovo per l’invio perché sono cambiate:",
+      "searching": "Ricerca duplicati...",
+      "title": "Unisci «{{source}}» a «{{primary}}»",
+      "comparison": "Confronto",
+      "goes": "confluisce nell’altra",
+      "stays": "resta",
+      "after": "Dopo",
+      "lastUse": "Ultimo utilizzo",
+      "neverUsed": "Mai",
+      "sharedActivities_one": "{{count}} attività è registrata con entrambe le voci e poi conta una sola volta.",
+      "sharedActivities_other": "{{count}} attività sono registrate con entrambe le voci e poi contano una sola volta ciascuna.",
+      "recounted": "I totali vengono ricalcolati dalle attività. L’utilizzo senza attività va perso.",
+      "takesOver": "«{{name}}» riceve:",
+      "alias": "«{{source}}» resta nella cronologia come voce ritirata. I vecchi link e le importazioni portano poi a «{{primary}}». L’operazione non si può annullare.",
+      "removed": "«{{source}}» viene eliminata. I dati mancanti in «{{primary}}» vengono prima completati da «{{source}}». L’operazione non si può annullare.",
+      "blocked": "Le due voci non si possono ancora unire:",
+      "settleFirst": "Risolvi prima i punti indicati.",
+      "revokesDelivery_one": "Dopo dovrai autorizzare di nuovo {{count}} regola, perché il suo invio cambia:",
+      "revokesDelivery_other": "Dopo dovrai autorizzare di nuovo {{count}} regole, perché il loro invio cambia:",
+      "done": "«{{source}}» è stata unita a «{{primary}}».",
+      "open": "Apri «{{name}}»",
+      "which": "Quale voce deve restare?",
+      "compare": "Mostra le conseguenze",
+      "keepBoth": "Mantieni entrambe",
+      "keepFailed": "Salvataggio non riuscito. Riprova.",
+      "kept_one": "{{count}} coppia resta separata",
+      "kept_other": "{{count}} coppie restano separate",
+      "pair": "{{a}} e {{b}}",
+      "suggestAgain": "Proponi di nuovo",
+      "searchFailed": "La ricerca dei duplicati non è riuscita.",
+      "found_one": "{{count}} possibile duplicato trovato.",
+      "found_other": "{{count}} possibili duplicati trovati.",
+      "manual": "Scegli tu due voci",
+      "manualHint": "Scegli due voci dello stesso tipo. Prima di unirle vedi tutte le conseguenze.",
+      "manualHintParts": "I componenti non vengono proposti automaticamente, perché spesso ce ne sono diversi uguali. Scegli due voci dello stesso tipo. Prima di unirle vedi tutte le conseguenze.",
+      "kind": "Che cosa vuoi confrontare?",
+      "source": "Voce doppia",
+      "primary": "Questa voce resta",
+      "choose": "Scegli",
+      "noPartner": "Non c’è una seconda voce di questo tipo.",
+      "chooseBoth": "Scegli entrambe le voci.",
+      "moved": {
+        "activities_one": "{{count}} attività",
+        "activities_other": "{{count}} attività",
+        "documents_one": "{{count}} documento",
+        "documents_other": "{{count}} documenti",
+        "parts_one": "{{count}} componente montato ora o in passato",
+        "parts_other": "{{count}} componenti montati ora o in passato",
+        "maintenance_one": "{{count}} voce di manutenzione",
+        "maintenance_other": "{{count}} voci di manutenzione",
+        "measurements_one": "{{count}} misurazione",
+        "measurements_other": "{{count}} misurazioni",
+        "tasks_one": "{{count}} intervento di manutenzione previsto",
+        "tasks_other": "{{count}} interventi di manutenzione previsti",
+        "costs_one": "{{count}} registrazione",
+        "costs_other": "{{count}} registrazioni",
+        "setups_one": "{{count}} configurazione",
+        "setups_other": "{{count}} configurazioni",
+        "rotations_one": "{{count}} rotazione delle catene",
+        "rotations_other": "{{count}} rotazioni delle catene",
+        "rules_one": "{{count}} regola",
+        "rules_other": "{{count}} regole"
+      },
+      "kinds": {
+        "gear": "Attrezzatura",
+        "part": "Componenti"
+      }
     },
     "components": {
       "choosePreset": "Scegli preset...",
@@ -6792,7 +7112,8 @@
       "transferComponent": "Trasferisci componente",
       "transferFailed": "Trasferimento non riuscito.",
       "transferHistory": "Cronologia trasferimenti",
-      "typeRequired": "Tipo *"
+      "typeRequired": "Tipo *",
+      "invalidTotal": "{{value}} · totale non valido"
     },
     "componentCategories": {
       "accessories": "Accessori",
@@ -6866,8 +7187,8 @@
     "setups": {
       "activeDeleteDisabled": "I setup attivi non possono essere eliminati.",
       "brakes": "Freni",
-      "captureComponents": "Acquisisci componenti attuali",
-      "captureComponentsHelp": "Salva uno snapshot dei componenti montati in questo setup.",
+      "captureComponents": "Registra i componenti montati",
+      "captureComponentsHelp": "Salva nel setup un elenco dei componenti montati in questo momento.",
       "cassette": "Cassetta",
       "chainLengthLinks": "Lunghezza catena (maglie)",
       "chainring": "Corona",
@@ -6905,7 +7226,7 @@
       "saddleModel": "Modello sella",
       "setActive": "Imposta come attivo",
       "snapshotComponents": "Snapshot di {{count}} componenti",
-      "snapshotNote": "Questo snapshot mostra i componenti montati al salvataggio del setup.",
+      "snapshotNote": "Questo elenco registra solo ciò che era montato al salvataggio. Non cambia nulla sulla bici.",
       "stemLengthMm": "Lunghezza attacco (mm)",
       "tires": "Pneumatici",
       "title": "Setup",
@@ -6914,13 +7235,23 @@
         "intendedUse": "es. bike park, tour, gara",
         "name": "es. setup park",
         "notes": "Note setup",
-        "padType": "es. metalliche"
+        "padType": "es. metalliche",
+        "tireModel": "es. tassellatura pronunciata",
+        "saddleModel": "es. sella 145 mm"
       },
       "sagPercent": "Affondamento (%)",
       "flipchip": {
         "high": "Alta",
         "low": "Bassa"
-      }
+      },
+      "springType": "Tipo di molla",
+      "springAir": "Molla ad aria",
+      "springCoil": "Molla elicoidale",
+      "springRate": "Rigidità della molla",
+      "preloadTurns": "Precarico (giri)",
+      "snapshotComponents_one": "Montato al salvataggio · {{count}} componente",
+      "snapshotComponents_other": "Montati al salvataggio · {{count}} componenti",
+      "activateHelp": "“Attiva” rende questo il setup attuale della bici. I componenti montati restano come sono."
     },
     "subtypes": {
       "mountain": "MTB",
@@ -8124,7 +8455,8 @@
       "entryCount_other": "{{count}} voci",
       "due": "Manutenzione dovuta",
       "dueSoon": "In scadenza",
-      "overdueBy": "Scaduta da {{amount}}"
+      "overdueBy": "Scaduta da {{amount}}",
+      "clarify": "Chiarisci lo stato"
     },
     "gear": {
       "title": "Attrezzatura",
@@ -9089,8 +9421,8 @@
     "reprocess": {
       "title": "Rielabora",
       "description": "Rielabora attività: in base all'ambito, i file originali vengono analizzati di nuovo oppure i dati derivati vengono aggiornati dalla base Enrichment esistente. {{preservation}}",
-      "preservationCopy": "Titoli, descrizioni e visibilità manuali vengono conservati. I Tags restano invariati solo se \"Tags\" non è selezionato; con \"Tags\", i Tags di automazione e di sistema vengono rivalutati.",
-      "preservationWithoutTags": "Titoli, descrizioni e visibilità manuali vengono conservati. I Tags restano invariati finché \"Tags\" non è selezionato.",
+      "preservationCopy": "Titoli, descrizioni e visibilità manuali vengono conservati. I Tags restano invariati solo se «Tags» non è selezionato; con «Tags», i Tags di automazione e di sistema vengono rivalutati.",
+      "preservationWithoutTags": "Titoli, descrizioni e visibilità manuali vengono conservati. I Tags restano invariati finché «Tags» non è selezionato.",
       "modeAll": "Tutte / filtri",
       "modeSelection": "Selezione",
       "searchPlaceholder": "Cerca titolo o sport...",
@@ -9285,6 +9617,32 @@
         "completedMessage": "Attività fusa correttamente.",
         "failedTitle": "Fusion non riuscita",
         "primarySetMessage": "L'attività fusa è ora primaria per il gruppo."
+      },
+      "warnings": {
+        "title_missing": "La sorgente scelta non ha un titolo. Resta il titolo predefinito.",
+        "title_not_copied": "Il titolo scelto non è stato applicato. Modificalo nell’attività.",
+        "gear_missing": "La sorgente scelta non ha attrezzatura. Resta quella della sorgente principale.",
+        "gear_not_copied": "L’attrezzatura non è stata copiata. Assegnala tu all’attività.",
+        "gear_unavailable": "L’attrezzatura non è stata copiata: all’inizio dell’attività era in deposito o dismessa, oppure la sua cronologia non è chiara. Controllala nel Workshop.",
+        "tags_incomplete": "Non tutti i tag sono stati copiati. Controlla i tag dell’attività.",
+        "tags_outdated": "I tag potrebbero non essere mostrati o filtrati correttamente ovunque. Controlla i tag dell’attività.",
+        "values_not_updated": "Alcuni valori provengono ancora dalla sorgente principale perché non è stato possibile ricalcolarli.",
+        "details_incomplete": "Mancano alcuni dati delle altre sorgenti.",
+        "elevation_approximate": "Non è stato possibile ricalcolare il dislivello, che potrebbe essere impreciso.",
+        "lifts_may_return": "Gli impianti che hai rifiutato potrebbero essere proposti di nuovo.",
+        "other": "Alcuni dati non sono stati applicati come scelto. Controlla l’attività.",
+        "file_details_incomplete": "Nel file FIT dell’attività fusa mancano alcuni dati dei file originali.",
+        "file_details_missing": "Il file FIT dell’attività fusa contiene solo le misurazioni. Mancano gli altri dati dei file originali.",
+        "file_not_attached": "Non è stato possibile salvare il file FIT dell’attività fusa. Le misurazioni sono complete."
+      },
+      "failures": {
+        "fusion_busy": "Una delle attività è in fase di modifica oppure è già in corso un’altra fusione. Riprova tra un momento.",
+        "fusion_sources_changed": "Il gruppo di un’attività è appena cambiato. Controlla la selezione e riprova.",
+        "fusion_source_missing": "Una delle attività o il suo gruppo non esiste più. Scegli di nuovo le sorgenti.",
+        "fusion_already_merged": "Almeno una di queste attività fa già parte di una fusione. Rimuovila dalla selezione.",
+        "fusion_source_is_leg": "Una selezione è solo una parte di un’attività multisport. Scegli invece l’attività intera.",
+        "split_in_progress": "Una delle attività è in fase di divisione. Fondile quando è terminata.",
+        "other": "Non è stato possibile fondere le attività."
       }
     },
     "recordingGroup": {
@@ -9879,7 +10237,7 @@
   "gearZones": {
     "componentDetail": {
       "componentType": "Tipo di componente",
-      "noAttributes": "Nessun attributo definito per questo tipo di componente.",
+      "noAttributes": "Nessun campo definito per questo tipo di componente.",
       "selectType": "Scegli tipo...",
       "presetGearType": "Tipo di attrezzatura predefinito",
       "presetGearTypeNone": "Nessun preset",
@@ -9925,14 +10283,14 @@
     },
     "multiEnumInput": {
       "searchPlaceholder": "Cerca...",
-      "noOptions": "Nessun'altra opzione",
+      "noOptions": "Nessun’altra opzione",
       "removeChip": "Rimuovi {{label}}",
-      "customValueLabel": "Usa \"{{value}}\""
+      "customValueLabel": "Usa «{{value}}»"
     },
     "searchableEnumInput": {
       "searchPlaceholder": "Cerca...",
       "noResults": "Nessun risultato",
-      "customValueLabel": "Usa \"{{value}}\""
+      "customValueLabel": "Usa «{{value}}»"
     },
     "zoneEditor": {
       "source": {
@@ -10241,7 +10599,12 @@
       "clicks": "clic",
       "turns": "giri",
       "pieces": "pezzi"
-    }
+    },
+    "reenter": "Questo valore non si può convertire. Inseriscilo di nuovo in {{unit}}.",
+    "invalid": "Inserisci un numero.",
+    "invalidWhole": "Inserisci un numero intero senza separatori.",
+    "atLeast": "Inserisci almeno {{value}}.",
+    "atMost": "Inserisci al massimo {{value}}."
   },
   "activityTables": {
     "splits": {

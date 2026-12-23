@@ -5,7 +5,10 @@ import '@testing-library/jest-dom'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ApiError } from '@/api/client'
+import { fetchGear } from '@/api/gear'
 import { createManualActivity } from '@/api/manualActivity'
+import type { Gear } from '@/api/types'
 import { i18n } from '@/i18n/i18n'
 import { ToastProvider } from '@/lib/toast'
 import ManualActivityPage from './ManualActivityPage'
@@ -125,5 +128,37 @@ describe('ManualActivityPage units', () => {
     expect(payload?.distance_m).toBeCloseTo(3500, 3)
     expect(payload?.elevation_gain_m).toBeCloseTo(120, 3)
     expect(payload?.elevation_loss_m).toBeCloseTo(30, 3)
+  })
+})
+
+describe('ManualActivityPage gear', () => {
+  beforeEach(async () => {
+    mockNavigate.mockReset()
+    vi.mocked(createManualActivity).mockClear()
+    await i18n.changeLanguage('en')
+  })
+
+  it('explains at the gear field why the chosen gear is refused and keeps the form', async () => {
+    vi.mocked(fetchGear).mockResolvedValue([{ id: 'gear-1', name: 'Test Bike' } as Gear])
+    vi.mocked(createManualActivity).mockRejectedValueOnce(
+      new ApiError(409, 'Gear was stored at activity start.', { code: 'workshop_assignment_stored' }),
+    )
+    renderManualActivityPage()
+    const user = userEvent.setup()
+    const field = screen.getByRole('combobox', { name: /Gear/ })
+    await screen.findByRole('option', { name: 'Test Bike' })
+    await user.selectOptions(field, 'gear-1')
+    await user.click(screen.getByRole('button', { name: 'Create activity' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('“Test Bike” was in storage when this activity started')
+    const link = within(alert).getByRole('link', { name: /Open “Test Bike”/ })
+    expect(link).toHaveAttribute('href', '/gear/gear-1')
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(field).toHaveFocus()
+    expect(mockNavigate).not.toHaveBeenCalled()
+
+    await user.selectOptions(field, '')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })

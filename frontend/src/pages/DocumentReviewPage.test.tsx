@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { i18n } from '@/i18n/i18n'
 
+vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'de', units: 'metric' }) }))
+
 const mocks = vi.hoisted(() => ({
   fetchPendingReviewGear: vi.fn(),
   downloadGearDocumentFile: vi.fn(),
@@ -59,7 +61,7 @@ async function clickShowSource() {
   fireEvent.click(await screen.findByRole('button', { name: 'Show source document' }))
 }
 
-describe('DocumentReviewPage source document', () => {
+describe('DocumentReviewPage', () => {
   beforeEach(async () => {
     await i18n.changeLanguage('en')
     mocks.fetchPendingReviewGear.mockResolvedValue([PENDING_ITEM])
@@ -71,6 +73,12 @@ describe('DocumentReviewPage source document', () => {
     cleanup()
     vi.restoreAllMocks()
     vi.clearAllMocks()
+  })
+
+  it('shows the price the document stated in its currency', async () => {
+    mocks.fetchPendingReviewGear.mockResolvedValue([{ ...PENDING_ITEM, purchase_price: 1299.5, currency: 'CHF' }])
+    renderPage()
+    expect(await screen.findByText(/CHF\s1,299\.50/)).toBeInTheDocument()
   })
 
   it('fetches the source document by its id and shows a PDF in the opened tab', async () => {

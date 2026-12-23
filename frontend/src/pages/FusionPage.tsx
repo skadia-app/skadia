@@ -18,6 +18,7 @@ import StreamChartContainer from '@/components/comparison/StreamChartContainer'
 import FusionFieldTable, { FUSION_FIELDS } from '@/components/fusion/FusionFieldTable'
 import { useToast } from '@/lib/toast'
 import { invalidateAfterFusion } from '@/lib/fusionCacheInvalidation'
+import { fusionFailureText, fusionWarningTexts } from '@/lib/fusionMessages'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
 // ── Source letter labels ───────────────────────────────────────────────────────
@@ -415,18 +416,19 @@ export default function FusionPage() {
       // older server versions that don't send the field).
       // Aggregate into a single toast to avoid stacking multiple duration:0 blockers
       // when the backend emits several warnings at once (R2-8).
-      if (result.warnings && result.warnings.length > 0) {
-        const warningMessage = result.warnings.join(' · ')
+      const warnings = fusionWarningTexts(result, t)
+      if (warnings.length > 0) {
+        const warningMessage = warnings.join(' · ')
         // Long warning lists switch to sticky-mode (duration:0) per
         // frontend/CLAUDE.md — user must dismiss explicitly to ensure they've
         // read the context. Threshold: ≥3 warnings or >200 chars. Below the
         // threshold the linear formula is bounded to 8–15 s so short messages
         // don't linger unnecessarily. (R4-9)
-        const isLongOrMany = result.warnings.length >= 3 || warningMessage.length > 200
+        const isLongOrMany = warnings.length >= 3 || warningMessage.length > 200
         const warningDuration = isLongOrMany ? 0 : Math.max(8000, Math.min(15000, warningMessage.length * 80))
         addToast({
           type: 'warning',
-          title: t('workshopOperations.fusion.toasts.warningTitle', { count: result.warnings.length }),
+          title: t('workshopOperations.fusion.toasts.warningTitle', { count: warnings.length }),
           message: warningMessage,
           duration: warningDuration,
         })
@@ -447,7 +449,7 @@ export default function FusionPage() {
       addToast({
         type: 'error',
         title: t('workshopOperations.fusion.toasts.failedTitle'),
-        message: err instanceof Error ? err.message : t('common.unknownError'),
+        message: fusionFailureText(err, t),
         duration: 0,
       })
     } finally {

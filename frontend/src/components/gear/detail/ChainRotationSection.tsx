@@ -3,40 +3,35 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { getChainRotation, createChainRotation, updateChainRotation, swapChain, deleteChainRotation } from '@/api/gear'
 import type { GearComponent, ChainRotationMember } from '@/api/types'
-import { USAGE_METRIC_LABELS, type ServiceMetricKey } from '@/lib/gearUsageMetrics'
-import { useUnitFormatters } from '@/lib/useUnitFormatters'
-import { distanceToDisplayValue, type UnitSystem } from '@/lib/units'
 import {
-  formatGearUsageMetricValue,
-  gearMetricInputToBase,
-  gearMetricBaseToInputValue,
-  gearMetricInputUnit,
-} from './gearMetrics'
+  formatUsageMetric,
+  limitMetric,
+  metricInput,
+  rotationMetrics,
+  storedTotal,
+  usageMetricLabels,
+  type RotationMetric,
+} from '@/lib/gearUsageMetrics'
+import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import type { UnitSystem } from '@/lib/units'
 
-const CHAIN_ROTATION_METRICS = [
-  'distance_m',
-  'moving_time_s',
-  'elapsed_time_s',
-  'elevation_gain_m',
-  'elevation_loss_m',
-] as const satisfies readonly ServiceMetricKey[]
-type ChainRotationMetricKey = (typeof CHAIN_ROTATION_METRICS)[number]
-const DEFAULT_INTERVAL_KM = 500
+/** Suggested in the form of a new rotation only. */
+const SUGGESTED_INTERVAL_M = 500_000
 
 interface RotationDraft {
   name: string
-  metric: ChainRotationMetricKey
+  metric: RotationMetric
   interval: string
 }
 
-function rotationPayload({ name, metric, interval }: RotationDraft, units: UnitSystem) {
-  const value = gearMetricInputToBase(metric, interval, units)
-  return {
-    name,
-    swap_interval_metric_key: metric,
-    swap_interval_value: metric === 'distance_m' && !value ? DEFAULT_INTERVAL_KM * 1000 : value,
-  }
+function rotationPayload({ name, metric, interval }: RotationDraft, units: UnitSystem, current?: number) {
+  // An empty field means no interval; it is never replaced by a suggestion.
+  const value = metricInput(metric, units).value(interval, current)
+  return { name, ...(value > 0 && { swap_interval_metric_key: metric, swap_interval_value: value }) }
 }
+
+const invalidInterval = ({ metric, interval }: RotationDraft, units: UnitSystem) =>
+  interval !== '' && !(metricInput(metric, units).value(interval) > 0)
 
 export default function ChainRotationSection({ gearId, components }: { gearId: string; components: GearComponent[] }) {
   const { t } = useTranslation()
@@ -48,9 +43,9 @@ export default function ChainRotationSection({ gearId, components }: { gearId: s
   const [draft, setDraft] = useState<RotationDraft>(() => ({
     name: t('gearPages.chainRotation.defaultName'),
     metric: 'distance_m',
-    interval: String(distanceToDisplayValue(DEFAULT_INTERVAL_KM * 1000, units)),
+    interval: metricInput('distance_m', units).text(SUGGESTED_INTERVAL_M),
   }))
-  const [sortMetric, setSortMetric] = useState<ChainRotationMetricKey>('distance_m')
+  const [sortMetric, setSortMetric] = useState<RotationMetric>('distance_m')
   const [selectedComps, setSelectedComps] = useState<Set<string>>(new Set())
   const [edit, setEdit] = useState<RotationDraft | null>(null)
   const [editSuccess, setEditSuccess] = useState(false)
@@ -60,8 +55,8 @@ export default function ChainRotationSection({ gearId, components }: { gearId: s
     queryFn: () => getChainRotation(gearId),
   })
 
-  const metric = (rotation?.swap_interval_metric_key || 'distance_m') as ChainRotationMetricKey
-  const intervalValue = rotation?.swap_interval_value ?? (rotation?.swap_interval_km ?? DEFAULT_INTERVAL_KM) * 1000
+  const metric = limitMetric<RotationMetric>((rotation?.swap_interval_metric_key || 'distance_m') as RotationMetric)
+  const intervalValue = rotation?.swap_interval_value ?? null
 
   const createMut = useMutation({
     mutationFn: () =>
@@ -92,7 +87,14 @@ export default function ChainRotationSection({ gearId, components }: { gearId: s
 
   const updateMut = useMutation({
     mutationFn: ({ id, values }: { id: string; values: RotationDraft }) =>
-      updateChainRotation(id, rotationPayload({ ...values, name: values.name.trim() }, units)),
+      updateChainRotation(
+        id,
+        rotationPayload(
+          { ...values, name: values.name.trim() },
+          units,
+          values.metric === metric ? (intervalValue ?? undefined) : undefined,
+        ),
+      ),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['chain-rotation', gearId] })
       setEdit(null)
@@ -106,7 +108,11 @@ export default function ChainRotationSection({ gearId, components }: { gearId: s
   function openEdit() {
     if (!rotation) return
 
-    setEdit({ name: rotation.name, metric, interval: String(gearMetricBaseToInputValue(metric, intervalValue, units)) })
+    setEdit({
+      name: rotation.name,
+      metric,
+      interval: intervalValue === null ? '' : metricInput(metric, units).text(intervalValue),
+    })
     setEditSuccess(false)
   }
 
@@ -194,7 +200,7 @@ export default function ChainRotationSection({ gearId, components }: { gearId: s
             </button>
             <button
               onClick={() => createMut.mutate()}
-              disabled={selectedComps.size < 2 || createMut.isPending}
+              disabled={selectedComps.size < 2 || invalidInterval(draft, units) || createMut.isPending}
               className="px-3 py-1.5 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               {selectedComps.size < 2
@@ -215,9 +221,11 @@ export default function ChainRotationSection({ gearId, components }: { gearId: s
                 <span className="text-xs text-emerald-600 dark:text-emerald-400">{t('gearPages.common.saved')}</span>
               )}
               <span className="text-xs text-neutral-500">
-                {t('gearPages.chainRotation.swapEvery', {
-                  value: formatGearUsageMetricValue(metric, intervalValue, unitFormatters),
-                })}
+                {intervalValue === null
+                  ? t('workshop.rotation.noLimit')
+                  : t('gearPages.chainRotation.swapEvery', {
+                      value: formatUsageMetric(metric, intervalValue, unitFormatters),
+                    })}
               </span>
               {!edit && (
                 <button
@@ -261,7 +269,7 @@ export default function ChainRotationSection({ gearId, components }: { gearId: s
                 </button>
                 <button
                   onClick={() => updateMut.mutate({ id: rotation.id, values: edit })}
-                  disabled={!edit.interval || !edit.name.trim() || updateMut.isPending}
+                  disabled={invalidInterval(edit, units) || !edit.name.trim() || updateMut.isPending}
                   className="px-2.5 py-1 rounded text-xs font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                 >
                   {updateMut.isPending ? '...' : t('gearPages.actions.save')}
@@ -339,12 +347,12 @@ function RotationFields({
         <select
           id={metricId}
           value={value.metric}
-          onChange={e => onChange({ ...value, metric: e.target.value as ChainRotationMetricKey })}
+          onChange={e => onChange({ ...value, metric: e.target.value as RotationMetric })}
           className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm px-2.5 py-1.5 text-neutral-900 dark:text-neutral-100"
         >
-          {CHAIN_ROTATION_METRICS.map(m => (
+          {rotationMetrics.map(m => (
             <option key={m} value={m}>
-              {USAGE_METRIC_LABELS[m]}
+              {t(usageMetricLabels[m])}
             </option>
           ))}
         </select>
@@ -352,7 +360,7 @@ function RotationFields({
       <div>
         <label className="block text-xs text-neutral-500 mb-1">
           {t('gearPages.chainRotation.swapIntervalWithUnit', {
-            unit: gearMetricInputUnit(value.metric, units, t),
+            unit: metricInput(value.metric, units).unit,
           })}
         </label>
         <input
@@ -366,22 +374,6 @@ function RotationFields({
   )
 }
 
-/** Return the member's accumulated value for the given metric. */
-function chainRotationMemberValue(member: ChainRotationMember, metric: ChainRotationMetricKey): number {
-  switch (metric) {
-    case 'distance_m':
-      return member.total_distance_m ?? 0
-    case 'moving_time_s':
-      return member.total_moving_time_s ?? 0
-    case 'elapsed_time_s':
-      return member.total_time_s ?? 0
-    case 'elevation_gain_m':
-      return member.total_elevation_gain_m ?? 0
-    case 'elevation_loss_m':
-      return member.total_elevation_loss_m ?? 0
-  }
-}
-
 function RotationMembers({
   members,
   metric,
@@ -390,36 +382,34 @@ function RotationMembers({
   setSortMetric,
 }: {
   members: ChainRotationMember[]
-  metric: ChainRotationMetricKey
-  intervalValue: number
-  sortMetric: ChainRotationMetricKey
-  setSortMetric: (metric: ChainRotationMetricKey) => void
+  metric: RotationMetric
+  intervalValue: number | null
+  sortMetric: RotationMetric
+  setSortMetric: (metric: RotationMetric) => void
 }) {
   const { t } = useTranslation()
   const unitFormatters = useUnitFormatters()
   if (!members?.length) return null
-  const sortedMembers = [...members].sort(
-    (a, b) => chainRotationMemberValue(b, sortMetric) - chainRotationMemberValue(a, sortMetric),
-  )
+  const sortedMembers = [...members].sort((a, b) => storedTotal(b, sortMetric) - storedTotal(a, sortMetric))
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between mb-1">
         <span className="text-xs text-neutral-400">{t('gearPages.chainRotation.sorting')}</span>
         <select
           value={sortMetric}
-          onChange={e => setSortMetric(e.target.value as ChainRotationMetricKey)}
+          onChange={e => setSortMetric(e.target.value as RotationMetric)}
           className="text-xs rounded border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-1.5 py-0.5 text-neutral-700 dark:text-neutral-300"
         >
-          {CHAIN_ROTATION_METRICS.map(m => (
+          {rotationMetrics.map(m => (
             <option key={m} value={m}>
-              {USAGE_METRIC_LABELS[m]}
+              {t(usageMetricLabels[m])}
             </option>
           ))}
         </select>
       </div>
       {sortedMembers.map(m => {
-        const currentValue = chainRotationMemberValue(m, metric)
-        const progress = intervalValue > 0 ? Math.min((currentValue / intervalValue) * 100, 100) : 0
+        const currentValue = storedTotal(m, metric)
+        const progress = intervalValue ? Math.min((currentValue / intervalValue) * 100, 100) : 0
         const isDue = progress >= 100
 
         return (
@@ -440,16 +430,18 @@ function RotationMembers({
                   )}
                 </span>
                 <span className={isDue ? 'text-rose-500 font-medium' : 'text-neutral-500'}>
-                  {formatGearUsageMetricValue(metric, currentValue, unitFormatters)} /{' '}
-                  {formatGearUsageMetricValue(metric, intervalValue, unitFormatters)}
+                  {formatUsageMetric(metric, currentValue, unitFormatters)}
+                  {intervalValue !== null && ` / ${formatUsageMetric(metric, intervalValue, unitFormatters)}`}
                 </span>
               </div>
-              <div className="w-full h-1 rounded-full bg-neutral-200 dark:bg-neutral-700 mt-0.5">
-                <div
-                  className={`h-full rounded-full transition-all ${isDue ? 'bg-rose-500' : 'bg-accent-400'}`}
-                  style={{ width: `${progress}%` }}
-                />
-              </div>
+              {intervalValue !== null && (
+                <div className="w-full h-1 rounded-full bg-neutral-200 dark:bg-neutral-700 mt-0.5">
+                  <div
+                    className={`h-full rounded-full transition-all ${isDue ? 'bg-rose-500' : 'bg-accent-400'}`}
+                    style={{ width: `${progress}%` }}
+                  />
+                </div>
+              )}
             </div>
           </div>
         )

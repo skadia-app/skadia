@@ -1,9 +1,22 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { render as renderForm, screen, fireEvent, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type { ReactElement } from 'react'
 import '@testing-library/jest-dom'
 import { describe, expect, it, vi } from 'vitest'
 
 import GearForm from './GearForm'
-import type { Gear } from '@/api/types'
+import type { Gear, GearComponent } from '@/api/types'
+import { gearSchemaQueryKey, getActiveSchema, type EffectiveGearSchema } from '@/lib/gearSchema'
+import { authSession } from '@/lib/authSession'
+import { inputClass } from './gear/workshop/controls'
+
+vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'de', units: 'metric' }) }))
+
+function render(form: ReactElement, schema?: EffectiveGearSchema) {
+  const client = new QueryClient()
+  if (schema) client.setQueryData([...gearSchemaQueryKey, authSession.revision], { schema, etag: null })
+  return renderForm(<QueryClientProvider client={client}>{form}</QueryClientProvider>)
+}
 
 describe('GearForm', () => {
   it('hides custom subtype input until a type is selected in scoped create forms', () => {
@@ -14,6 +27,54 @@ describe('GearForm', () => {
     expect(screen.queryByPlaceholderText('z. B. Regler, Anzug, Computer')).not.toBeInTheDocument()
   })
 
+  it('finds types of every category while none is chosen and takes the category from the type', () => {
+    const onSave = vi.fn()
+    render(<GearForm onSave={onSave} onCancel={() => {}} />)
+    const category = screen.getByRole('combobox', { name: 'Kategorie' })
+    expect(category).toHaveValue('')
+
+    fireEvent.change(screen.getByLabelText('Name *'), { target: { value: 'Hardtail' } })
+    const type = screen.getByRole('combobox', { name: 'Typ' })
+    fireEvent.focus(type)
+    fireEvent.change(type, { target: { value: 'mtb' } })
+    const options = screen.getAllByRole('option').filter(option => option.closest('[role="listbox"]'))
+    expect(options.length).toBeGreaterThan(1)
+    fireEvent.mouseDown(options[0])
+    fireEvent.click(options[0])
+    expect(category).toHaveValue('bike')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({ scope: 'bike', type: expect.stringMatching(/^bike\.mtb/) }),
+    )
+  })
+
+  it('keeps a free type when its category follows and drops a type of another category', () => {
+    const onSave = vi.fn()
+    render(<GearForm onSave={onSave} onCancel={() => {}} />)
+    const category = screen.getByRole('combobox', { name: 'Kategorie' })
+    fireEvent.change(screen.getByLabelText('Name *'), { target: { value: 'Prototyp' } })
+    const type = () => screen.getByRole('combobox', { name: 'Typ' })
+    fireEvent.focus(type())
+    fireEvent.change(type(), { target: { value: 'Eigenbau' } })
+    expect(category).toBeRequired()
+    expect(category).toHaveValue('')
+    fireEvent.change(category, { target: { value: 'bike' } })
+    expect(type()).toHaveValue('Eigenbau')
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(onSave).toHaveBeenLastCalledWith(
+      expect.objectContaining({ scope: 'bike', type: 'other', sub_type: 'Eigenbau' }),
+    )
+
+    fireEvent.change(type(), { target: { value: 'mtb' } })
+    const option = screen.getAllByRole('option').filter(item => item.closest('[role="listbox"]'))[0]
+    fireEvent.mouseDown(option)
+    fireEvent.click(option)
+    expect(type()).not.toHaveValue('mtb')
+    fireEvent.change(category, { target: { value: 'diving' } })
+    expect(type()).toHaveValue('')
+  })
+
   it('submits a manually entered type under the current scope', () => {
     const onSave = vi.fn()
     render(<GearForm categoryScope="diving" onSave={onSave} onCancel={() => {}} />)
@@ -22,7 +83,7 @@ describe('GearForm', () => {
     const typeInput = screen.getByRole('combobox', { name: 'Typ' })
     fireEvent.focus(typeInput)
     fireEvent.change(typeInput, { target: { value: 'dos' } })
-    expect(screen.getByText('"dos" verwenden')).toBeInTheDocument()
+    expect(screen.getByText('„dos“ verwenden')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
 
@@ -34,6 +95,23 @@ describe('GearForm', () => {
         sub_type: 'dos',
       }),
     )
+  })
+
+  it('saves the type whose name was typed in full and says when a name becomes a personal one', () => {
+    const onSave = vi.fn()
+    render(<GearForm onSave={onSave} onCancel={() => {}} />)
+    const type = screen.getByRole('combobox', { name: 'Typ' })
+    fireEvent.change(screen.getByLabelText('Name *'), { target: { value: 'Alpha' } })
+    fireEvent.change(type, { target: { value: 'renn' } })
+    expect(screen.getByText(/„renn“ steht nicht in der Liste/)).toBeInTheDocument()
+    fireEvent.change(type, { target: { value: 'rennrad' } })
+    expect(screen.queryByText(/steht nicht in der Liste/)).not.toBeInTheDocument()
+    fireEvent.submit(type.closest('form')!)
+    expect(onSave).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: 'bike.road', scope: 'bike', sub_type: null }),
+    )
+    fireEvent.blur(type)
+    expect(type).toHaveValue('Rennrad')
   })
 
   it('derives predicate defaults from stored predicates when saving', () => {
@@ -165,6 +243,23 @@ describe('GearForm', () => {
     expect(sportSelect.querySelector('option[value="sky_diving"]')).not.toBeInTheDocument()
   })
 
+  it.each(['bike.mtb', 'climbing.shoes'])('gives every field of %s the height and frame of the other forms', type => {
+    const { container } = render(
+      <GearForm
+        gear={gearFixture({ type, applicable_sport_predicates: [{ sport_type: 'cycling' }] })}
+        onSave={vi.fn()}
+        onCancel={() => {}}
+      />,
+    )
+    const fields = [...container.querySelectorAll('input:not([type=checkbox]), select, textarea')]
+    expect(fields.length).toBeGreaterThan(8)
+    const missing = fields.filter(field => inputClass.split(' ').some(name => !field.classList.contains(name)))
+    expect(missing.map(field => field.id || field.getAttribute('aria-label'))).toEqual([])
+    // The names of the fields share one size and colour.
+    const labels = [...container.querySelectorAll('label, label > span')].filter(label => !label.closest('fieldset'))
+    expect(labels.map(label => label.className).filter(name => /text-neutral|text-xs/.test(name))).toEqual([])
+  })
+
   it('hides consumables from the bike type picker', () => {
     render(<GearForm categoryScope="bike" onSave={vi.fn()} onCancel={() => {}} />)
 
@@ -217,7 +312,7 @@ describe('GearForm', () => {
         modifiers: { is_electric: true },
       }),
     )
-    expect(onSave.mock.calls[0][0].attributes).not.toHaveProperty('bike.modifier')
+    expect(onSave.mock.calls[0][0]).not.toHaveProperty('attributes')
   })
 })
 
@@ -261,13 +356,12 @@ describe('GearForm — slot integration', () => {
     expect(screen.queryByTestId('add-component-button')).not.toBeInTheDocument()
   })
 
-  it('TestSubmitsAllAttributesPlusComponentsOnSave', () => {
-    // Gear with existing components
+  it('omits the components key on a metadata-only save for gear with slots', () => {
     const onSave = vi.fn()
     render(
       <GearForm
         gear={gearFixture({
-          type: 'bike',
+          type: 'bike.road',
           name: 'Test Bike',
           components: [
             {
@@ -291,13 +385,67 @@ describe('GearForm — slot integration', () => {
         onCancel={() => {}}
       />,
     )
+    expect(screen.getByTestId('add-component-button')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Name *'), { target: { value: 'Renamed bike' } })
     fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
-    // components should NOT be included for gear types without slots
-    // (current bike type has no slots in schema)
+    expect(onSave).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: 'Renamed bike' }))
+    expect(onSave.mock.calls[0][0]).not.toHaveProperty('components')
+  })
+
+  it('omits the legacy editor and its payload when workshop components take over', () => {
+    const onSave = vi.fn()
+    render(
+      <GearForm
+        gear={gearFixture({ type: 'bike.road' })}
+        onSave={onSave}
+        onCancel={() => {}}
+        showComponents={() => false}
+      />,
+    )
+
+    expect(screen.queryByTestId('add-component-button')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
     expect(onSave).toHaveBeenCalledTimes(1)
-    const saved = onSave.mock.calls[0][0] as Gear
-    // components is undefined when type has no slots
-    expect(saved.components).toBeUndefined()
+    expect(onSave.mock.calls[0][0]).not.toHaveProperty('components')
+  })
+
+  it('inserts a new component and keeps the existing component IDs and parent links', () => {
+    const gear = gearFixture({ type: 'bike.road' })
+    const parent: GearComponent = {
+      id: '00000000-0000-4000-8000-000000000001',
+      gear_id: gear.id,
+      name: 'Wheel',
+      type: 'bike.wheel',
+      total_distance_m: 0,
+      total_elevation_gain_m: 0,
+      total_elevation_loss_m: 0,
+      total_moving_time_s: 0,
+      total_time_s: 0,
+      total_activities: 0,
+      is_retired: false,
+      status: 'active',
+    }
+    const child: GearComponent = {
+      ...parent,
+      id: '00000000-0000-4000-8000-000000000002',
+      parent_component_id: parent.id,
+      name: 'Tire',
+      type: 'bike.tire',
+    }
+    const onSave = vi.fn<(data: Partial<Gear>) => void>()
+    render(<GearForm gear={{ ...gear, components: [parent, child] }} onSave={onSave} onCancel={() => {}} />)
+
+    fireEvent.click(screen.getByTestId('add-component-button'))
+    const modal = within(screen.getByRole('dialog'))
+    fireEvent.change(modal.getByRole('combobox', { name: 'Teiletyp' }), { target: { value: 'bike.light' } })
+    fireEvent.click(modal.getByRole('button', { name: 'Speichern' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    expect(onSave.mock.calls[0][0].components).toEqual([
+      parent,
+      child,
+      expect.objectContaining({ id: '', type: 'bike.light' }),
+    ])
   })
 
   it('submits a component added in the form without an ID', () => {
@@ -376,6 +524,40 @@ describe('GearForm — slot integration', () => {
     expect(ids).toEqual(expect.arrayContaining(['free-b', 'free-a']))
     expect(ids.indexOf('free-b')).toBeLessThan(ids.indexOf('free-a'))
   })
+})
+
+it('uses a personal type, inherited fields and typed defaults through normal creation', () => {
+  const generated = getActiveSchema()
+  const onSave = vi.fn()
+  render(<GearForm categoryScope="climb" onSave={onSave} onCancel={() => {}} />, {
+    ...generated,
+    gearTypes: [
+      ...generated.gearTypes,
+      {
+        key: 'personal.harness',
+        scope: 'climb',
+        labelDe: 'Trainingsgurt',
+        parentKey: 'climb.harness',
+        defaultAssignmentRoleKey: 'worn',
+        attributeKeys: ['personal.loops'],
+        modifierKeys: [],
+      },
+    ],
+    attributes: [...generated.attributes, { key: 'personal.loops', labelDe: 'Schlaufen', valueType: 'number' }],
+    gearAttributeDefaults: { 'personal.harness': { 'personal.loops': 4 } },
+  })
+
+  fireEvent.focus(screen.getByRole('combobox', { name: 'Typ' }))
+  expect(screen.getByRole('option', { name: 'Klettergurt' })).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('option', { name: 'Klettergurt / Trainingsgurt' }))
+  fireEvent.change(screen.getByLabelText('Name *'), { target: { value: 'Training harness' } })
+  expect(screen.getByRole('textbox', { name: 'Gurtgröße' })).toBeInTheDocument()
+  expect(screen.getByRole('spinbutton', { name: 'Schlaufen' })).toHaveValue(4)
+  fireEvent.change(screen.getByRole('spinbutton', { name: 'Schlaufen' }), { target: { value: '5' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+  expect(onSave).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ type: 'personal.harness', attributes: { 'personal.loops': 5 } }),
+  )
 })
 
 // ── R2-10 tests: schema-driven kombi-group replaces SHOCK_KOMBI_PAIR ──────────
@@ -469,7 +651,7 @@ describe('GearForm — recommended values + custom dropdown + mullet', () => {
 
     fireEvent.focus(wheelInput!)
     fireEvent.change(wheelInput!, { target: { value: '26.25' } })
-    fireEvent.click(screen.getByText('"26.25" verwenden'))
+    fireEvent.click(screen.getByText('„26.25“ verwenden'))
 
     const customInput = document.querySelector('#gear-attr-bike\\.wheel_size') as HTMLInputElement | null
     expect(customInput).not.toBeNull()

@@ -13,6 +13,7 @@ import LiftInspectorMap, { splitTrackAtGaps, getConfidenceKey } from './LiftInsp
 import LiftHelpModal from './LiftHelpModal'
 import { liftDisplayLabel } from './liftLabel'
 import LiftDetectionHeader from './LiftDetectionHeader'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
 
 // Matches PAUSE_GAP_THRESHOLD_S in LiftInspectorMap — must stay in sync with
 // backend enrichment/lifts/window.go SmartRecMaxGapS default (75s).
@@ -42,20 +43,6 @@ export function nextLiftJobPhase(phase: JobPhase, liftJobRunning: boolean | unde
   if (phase === 'starting' && liftJobRunning === false) return 'done'
   if (phase === 'running' && liftJobRunning === false) return 'done'
   return phase
-}
-
-function useIsDesktop(): boolean {
-  // Guard against SSR / environments without window (e.g. test runners using jsdom
-  // with a narrow viewport) — default false so mobile layout is the safe fallback.
-  const [isDesktop, setIsDesktop] = useState(() => (typeof window !== 'undefined' ? window.innerWidth >= 1024 : false))
-  useEffect(() => {
-    if (typeof window === 'undefined') return
-    const mq = window.matchMedia('(min-width: 1024px)')
-    const handler = (e: MediaQueryListEvent) => setIsDesktop(e.matches)
-    mq.addEventListener('change', handler)
-    return () => mq.removeEventListener('change', handler)
-  }, [])
-  return isDesktop
 }
 
 // Color-coded source+confidence badge matching the inspector map's liftColor() colors.
@@ -142,7 +129,7 @@ export default function LiftReviewModal({
   const jobRunning = jobPhase === 'starting' || jobPhase === 'running'
   const startTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const listItemRefs = useRef<Map<string, HTMLElement>>(new Map())
-  const isDesktop = useIsDesktop()
+  const isDesktop = useMediaQuery('(min-width: 1024px)')
 
   // Poll /jobs/active every 2 s while a job may be in flight (starting or running).
   // TanStack Query v5 removed onSuccess from useQuery — side effects live in useEffect.

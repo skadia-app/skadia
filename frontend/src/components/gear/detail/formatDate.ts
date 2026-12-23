@@ -10,9 +10,15 @@ export function formatDateShort(dateStr: string, locale: string): string {
   }
 }
 
+/** A calendar day such as the purchase date, the same in every time zone. */
 export function formatDateLong(dateStr: string, locale: string): string {
   try {
-    return new Date(dateStr).toLocaleDateString(locale || undefined, { day: '2-digit', month: 'long', year: 'numeric' })
+    return new Date(dateStr).toLocaleDateString(locale || undefined, {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+      timeZone: 'UTC',
+    })
   } catch {
     return dateStr
   }

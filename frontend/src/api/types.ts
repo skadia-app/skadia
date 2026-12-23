@@ -699,6 +699,8 @@ export interface Gear {
   notes?: string | null
   attributes?: Record<string, unknown> | null
   weight_g?: number | null
+  /** Read-only: currency of the prices recorded with the equipment and its components; missing when unknown. */
+  currency?: string
   components?: GearComponent[]
   created_at: string
   // Fields added to mirror model.Gear — present on GET responses but not
@@ -821,6 +823,8 @@ export interface GearServiceInterval {
   interval_type: string
   metric_key: string
   interval_value: number
+  /** Use since the last service; absent when unknown. */
+  current_value?: number | null
   is_recurring: boolean
   last_service_at?: string | null
   last_service_distance_m?: number | null
@@ -847,6 +851,14 @@ export interface MaintenanceAlert {
   is_overdue: boolean
   current_value: number
   threshold_value: number
+  /** The value comes from earlier records without a proven interval start. */
+  unconfirmed?: boolean
+  /** The catalog default behind the interval. */
+  interval_key?: string
+  /** The calendar date (YYYY-MM-DD) of a deadline, which counts no usage. */
+  due_on?: string
+  /** The unit of a measurement's values. */
+  unit?: string
 }
 
 export interface BikeSetupComponentEntry {
@@ -1020,6 +1032,9 @@ export interface PowerCurveResponse {
   ftp_w?: number | null
   weight_kg?: number | null
 }
+
+/** Costs of one piece of equipment, or the fact that they have no common total. */
+export type GearCosts = GearCostSummary | 'mixedCurrencies'
 
 export interface GearCostSummary {
   gear_id: string

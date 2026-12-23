@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   distanceFromDisplayValue,
+  costPerDistance,
   distanceInputUnit,
   distanceToDisplayValue,
   elevationFromDisplayValue,
@@ -10,6 +11,7 @@ import {
   paceDisplayUnit,
   paceToDisplayValue,
   formatDistance,
+  formatDisplayNumber,
   formatDistanceCompact,
   formatElevation,
   formatHeartRate,
@@ -90,6 +92,12 @@ describe('localized unit formatting', () => {
     expect(distanceInputUnit('imperial')).toBe('mi')
   })
 
+  it('refers a cost per kilometre to 100 km or 100 mi', () => {
+    expect(costPerDistance(0.25, 'metric')).toEqual({ cost: 25, distance: '100 km' })
+    expect(costPerDistance(0.25, 'imperial').cost).toBeCloseTo(40.2336)
+    expect(costPerDistance(undefined, 'imperial')).toEqual({ cost: undefined, distance: '100 mi' })
+  })
+
   it('converts elevation input values without changing stored meters', () => {
     expect(elevationToDisplayValue(100, 'metric')).toBe(100)
     expect(elevationFromDisplayValue(100, 'metric')).toBe(100)
@@ -129,5 +137,14 @@ describe('localized unit formatting', () => {
     expect(weightToDisplayValue(70, 'imperial')).toBeCloseTo(154.323583526)
     expect(weightFromDisplayValue(154.323583526, 'imperial')).toBeCloseTo(70)
     expect(weightInputUnit('imperial')).toBe('lb')
+  })
+
+  it('writes negative values with the typographic minus sign', () => {
+    const de = { units: 'metric' as const, locale: 'de-DE' }
+    expect(formatDistanceCompact(-1500, de)).toBe('\u22121,5 km')
+    expect(formatDistance(-1500, { units: 'metric', locale: 'en-US' })).toBe('\u22121.5 km')
+    expect(formatTemperature(-5, de)).toBe('\u22125 °C')
+    expect(formatDistance(1500, de)).toBe('1,5 km')
+    expect(formatDisplayNumber(new Intl.NumberFormat('de-DE'), -1234.5)).toBe('\u22121.234,5')
   })
 })

@@ -1,9 +1,12 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { createManualActivity } from '@/api/manualActivity'
 import { fetchGear } from '@/api/gear'
+import { gearAssignmentBlock, type GearAssignmentBlock } from '@/api/workshopGuard'
+import GearAssignmentBlocked from '@/components/activity/GearAssignmentBlocked'
+import { useDuplicateNameDetails } from '@/components/gear/workshop/equipmentNames'
 import { fetchTags } from '@/api/tags'
 import { CATEGORIES, SPORT_DEFS, manualActivitySportOptions } from '@/lib/sportTaxonomy'
 import { localizeString, supportedLanguageFrom } from '@/i18n/localizedString'
@@ -75,6 +78,9 @@ export default function ManualActivityPage() {
   // Rechte Spalte
   const [selectedTags, setSelectedTags] = useState<string[]>([])
   const [gearId, setGearId] = useState('')
+  // The refused choice stays explained until another gear is chosen or the form is sent again.
+  const [gearBlock, setGearBlock] = useState<GearAssignmentBlock>()
+  const gearSelect = useRef<HTMLSelectElement>(null)
   const [isElectric, setIsElectric] = useState(false)
   const [isVirtual, setIsVirtual] = useState(false)
   const [rpe, setRpe] = useState<number | null>(null)
@@ -87,6 +93,7 @@ export default function ManualActivityPage() {
     queryKey: ['gear', 'active'],
     queryFn: () => fetchGear('active'),
   })
+  const nameDetails = useDuplicateNameDetails(gearList, gearList)
 
   const { data: tagList = [] } = useQuery<Tag[]>({
     queryKey: ['tags'],
@@ -139,6 +146,7 @@ export default function ManualActivityPage() {
     const startedAt = new Date(`${date}T${time}:00`).toISOString()
 
     setSubmitting(true)
+    setGearBlock(undefined)
     try {
       const result = await createManualActivity({
         sport_type: sportType,
@@ -159,7 +167,13 @@ export default function ManualActivityPage() {
       })
       addToast({ type: 'success', title: t('manualActivity.toasts.created') })
       navigate(`/activities/${result.id}`)
-    } catch {
+    } catch (error) {
+      const block = gearAssignmentBlock(error)
+      if (block) {
+        setGearBlock(block)
+        gearSelect.current?.focus()
+        return
+      }
       addToast({ type: 'error', title: t('common.error'), message: t('manualActivity.toasts.createFailed') })
     } finally {
       setSubmitting(false)
@@ -477,22 +491,46 @@ export default function ManualActivityPage() {
 
             {/* Gear */}
             <div>
-              <label className="mb-1.5 block text-sm font-medium text-neutral-600 dark:text-neutral-300">
+              <label
+                htmlFor="manual-activity-gear"
+                className="mb-1.5 block text-sm font-medium text-neutral-600 dark:text-neutral-300"
+              >
                 {t('manualActivity.fields.gear')}{' '}
                 <span className="text-neutral-500 font-normal">{t('manualActivity.optional')}</span>
               </label>
               <select
+                ref={gearSelect}
+                id="manual-activity-gear"
                 value={gearId}
-                onChange={e => setGearId(e.target.value)}
+                onChange={e => {
+                  setGearId(e.target.value)
+                  setGearBlock(undefined)
+                }}
+                aria-invalid={!!gearBlock}
+                aria-describedby={gearBlock ? 'manual-activity-gear-blocked' : undefined}
                 className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 focus:border-accent-DEFAULT focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
               >
                 <option value="">{t('manualActivity.none')}</option>
                 {gearList.map(gear => (
                   <option key={gear.id} value={gear.id}>
-                    {gear.name}
+                    {[gear.name, nameDetails.get(gear.id)].filter(Boolean).join(' · ')}
                   </option>
                 ))}
               </select>
+              {gearBlock && (
+                <div
+                  id="manual-activity-gear-blocked"
+                  role="alert"
+                  className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-300"
+                >
+                  <GearAssignmentBlocked
+                    block={gearBlock}
+                    gearId={gearId}
+                    name={gearList.find(gear => gear.id === gearId)?.name ?? ''}
+                    newTab
+                  />
+                </div>
+              )}
             </div>
 
             {/* Electric-assist toggle — currently only for bike sports */}

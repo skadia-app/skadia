@@ -7,10 +7,11 @@ import { resolve } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GearDocumentSection from './GearDocumentSection'
-import { downloadGearDocument, fetchGearDocuments } from '@/api/gear'
+import { downloadGearDocument, fetchGearDocuments, uploadGearDocument } from '@/api/gear'
 import type { GearDocument } from '@/api/types'
 import { i18n } from '@/i18n/i18n'
 
+vi.mock('@/providers/UserProvider', () => ({ useAccountCurrency: () => undefined, useCurrentUserId: () => 'owner' }))
 vi.mock('@/api/gear', () => ({
   fetchGearDocuments: vi.fn(() => Promise.resolve([])),
   uploadGearDocument: vi.fn(),
@@ -129,11 +130,11 @@ let objectUrlCounter = 0
 URL.createObjectURL = vi.fn(() => `blob:${window.location.origin}/test-${++objectUrlCounter}`)
 URL.revokeObjectURL = vi.fn()
 
-function renderSection() {
+function renderSection(onShowCosts?: () => void) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
-      <GearDocumentSection gearId="gear-1" />
+      <GearDocumentSection gearId="gear-1" onShowCosts={onShowCosts} />
     </QueryClientProvider>,
   )
 }
@@ -143,13 +144,70 @@ describe('GearDocumentSection', () => {
     await i18n.changeLanguage('de')
   })
 
+  it('sums documented amounts per currency and asks for the currency of a new one', async () => {
+    const doc = (id: string, amount: number, currency?: string) =>
+      ({
+        id,
+        title: id,
+        content_type: 'application/pdf',
+        doc_type: 'receipt',
+        file_size_bytes: 1,
+        document_amount: amount,
+        document_currency: currency,
+      }) as GearDocument
+    vi.mocked(fetchGearDocuments).mockResolvedValue([
+      doc('a', 10, 'EUR'),
+      doc('b', 5, 'CHF'),
+      doc('c', 2.5, 'EUR'),
+      doc('d', 3),
+    ])
+    renderSection()
+    expect(await screen.findByText('Dokumentierte Kosten: 12,50 € · 5,00 CHF · 3,00')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: /Dokument hinzufügen/ }))
+    await userEvent.upload(
+      document.querySelector('input[type="file"]')!,
+      new File(['%PDF'], 'bill.pdf', { type: 'application/pdf' }),
+    )
+    const upload = screen.getByRole('button', { name: 'Hochladen' })
+    expect(upload).toBeEnabled()
+    await userEvent.type(screen.getByPlaceholderText('0.00'), '20')
+    expect(upload).toBeDisabled()
+    await userEvent.type(screen.getByRole('combobox', { name: 'Währung' }), 'sek{Enter}')
+    expect(upload).toBeEnabled()
+    await userEvent.click(upload)
+    expect(vi.mocked(uploadGearDocument).mock.calls[0][2]).toMatchObject({
+      document_amount: 20,
+      document_currency: 'SEK',
+    })
+  })
+
+  it('leaves amounts to the cost page where there is one', async () => {
+    const showCosts = vi.fn()
+    vi.mocked(fetchGearDocuments).mockResolvedValue([
+      { id: 'a', content_type: 'application/pdf', doc_type: 'receipt', file_size_bytes: 1, document_amount: 10 },
+    ] as GearDocument[])
+    renderSection(showCosts)
+    await userEvent.click(await screen.findByRole('button', { name: 'Beträge unter „Kosten“ buchen' }))
+    expect(showCosts).toHaveBeenCalledOnce()
+    expect(screen.queryByText(/Dokumentierte Kosten/)).toBeNull()
+
+    await userEvent.click(screen.getByRole('button', { name: '+ Dokument hinzufügen' }))
+    expect(screen.getByText('Den Betrag buchst du danach unter „Kosten“.')).toBeInTheDocument()
+    expect(screen.queryByPlaceholderText('0.00')).toBeNull()
+    expect(screen.queryByRole('combobox', { name: 'Währung' })).toBeNull()
+  })
+
   it('uses catalog-only generic placeholders for document upload fields', async () => {
     const user = userEvent.setup()
     vi.mocked(fetchGearDocuments).mockResolvedValue([])
 
     const { container } = renderSection()
 
-    await user.click(await screen.findByRole('button', { name: 'Dokumente' }))
+    const toggle = await screen.findByRole('button', { name: 'Dokumente' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
     await user.click(await screen.findByRole('button', { name: '+ Dokument hinzufügen' }))
 
     expect(container.querySelector('input[type="text"]')).toHaveAttribute('placeholder', 'z. B. Kaufbeleg')
@@ -506,6 +564,20 @@ describe('GearDocumentSection', () => {
     unmount()
     pdfMock.document.numPages = 2
     printSpy.mockRestore()
+  })
+
+  it('tells before deleting a receipt that workshop bookings keep their amounts', async () => {
+    const user = userEvent.setup()
+    openPdfFixture('pdf-receipt', 'receipt.pdf')
+    renderSection()
+    await user.click(await screen.findByText('receipt.pdf'))
+    await user.click(await screen.findByRole('button', { name: 'Löschen' }))
+    expect(await screen.findByText('Dokument löschen?')).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'Werkstatt-Buchungen mit diesem Beleg behalten ihren Betrag und zeigen „Beleg gelöscht“. Teile und Ausrüstung bleiben erhalten.',
+      ),
+    ).toBeInTheDocument()
   })
 
   it('uses generic labels for unknown document type and processing status values', async () => {
