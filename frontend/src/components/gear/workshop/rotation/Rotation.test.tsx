@@ -1,7 +1,12 @@
-import { fireEvent, render, screen } from '@testing-library/react'
-import { expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
 import type { WorkshopOperation, RotationMemberView, RotationUsage, RotationView, WorkshopRow } from '@/api/workshop'
+import { WorkshopMaintenance } from '../maintenance/Maintenance'
+import { countNotices } from '@/test/noticeCounts'
+import type { CareRow } from '../maintenance/types'
+import { Rotation } from './Rotation'
 import { RotationImpact } from './RotationImpact'
+import type { RotationProps } from './types'
 
 vi.mock('@/providers/UserProvider', () => ({
   useUser: () => ({ locale: 'en', units: 'metric' }),
@@ -156,6 +161,140 @@ const group: RotationView = {
   paused: false,
 }
 
+function setup(overrides: Partial<RotationProps> = {}) {
+  const onReview = vi.fn()
+  const onMeasure = vi.fn()
+  const onNewPart = vi.fn()
+  const props: RotationProps = {
+    gear,
+    inventory: [a, b, incompatible, newChain],
+    rotations: [group],
+    onReview,
+    onMeasure,
+    onNewPart,
+    ...overrides,
+  }
+  return { props, onReview, onMeasure, onNewPart, ...render(<Rotation {...props} />) }
+}
+
+it('separates active and previous usage, shows a measured zero, and sorts only the reserve display', () => {
+  const { onMeasure, onReview } = setup()
+  expect(screen.getByText(/158[.,]0? km/)).toBeTruthy()
+  expect(screen.getByText(/0\.00 %/)).toBeTruthy()
+  expect(screen.queryByText(/limit reached|längungsgrenze erreicht/i)).toBeNull()
+  const bars = screen.getAllByRole('progressbar')
+  expect(bars[0]).toHaveAttribute('aria-valuenow', '68.4')
+  expect(bars[1]).toHaveAttribute('aria-valuenow', '88')
+  fireEvent.change(screen.getByRole('combobox', { name: /sort reserves|reserve nach/i }), {
+    target: { value: 'distance_m' },
+  })
+  expect(screen.getAllByRole('listitem')[0]).toHaveTextContent(a.name)
+  fireEvent.click(screen.getByRole('button', { name: new RegExp(`elongation.*${a.name}|längung.*${a.name}`, 'i') }))
+  expect(onMeasure).toHaveBeenCalledWith(a.target, {
+    key,
+    unit: '%',
+    direction: 'increasing',
+    seriesId: 'series-a',
+    limit: 0.5,
+  })
+  expect(onReview).not.toHaveBeenCalled()
+})
+
+it('reads a proven minimum aloud the way it is shown', () => {
+  const partial = { ...active, progress: { ...active.progress!, complete: false } }
+  setup({ rotations: [{ ...group, rows: [reserve, partial, rejected] }] })
+  const [mounted, spare] = screen.getAllByRole('progressbar').map(bar => bar.getAttribute('aria-valuetext') ?? '')
+  expect(mounted).toMatch(/^≥ /)
+  expect(screen.getByText(mounted)).toBeInTheDocument()
+  expect(spare).not.toContain('≥')
+  expect(screen.getByText(spare)).toBeInTheDocument()
+})
+
+it('names a position outside the equipment template instead of showing its key', () => {
+  setup({ rotations: [{ ...group, position: 'chain' }] })
+  expect(screen.queryByText('chain')).toBeNull()
+  expect(screen.getAllByText(/^(Chain|Kette)$/).length).toBeGreaterThan(0)
+})
+
+it('edits an interval on the existing group without a mount and clears it independently', () => {
+  const { onReview } = setup()
+  fireEvent.click(screen.getByRole('button', { name: /every 500|alle 500/i }))
+  let dialog = within(screen.getByRole('dialog'))
+  fireEvent.change(dialog.getByRole('combobox', { name: /metric|kennzahl/i }), { target: { value: 'moving_time_s' } })
+  const limit = dialog.getByRole('textbox')
+  fireEvent.change(limit, { target: { value: '0' } })
+  const save = dialog.getByRole('button', { name: /änderungen prüfen/i })
+  expect(save).toBeDisabled()
+  expect(save).toHaveAccessibleDescription(/greater than zero|größer als null/i)
+  fireEvent.change(limit, { target: { value: '4.5' } })
+  fireEvent.click(dialog.getByRole('button', { name: /änderungen prüfen/i }))
+  expect(onReview).toHaveBeenLastCalledWith(
+    [
+      expect.objectContaining({
+        kind: 'rotation',
+        data: {
+          rotation: {
+            kind: 'set',
+            group: expect.objectContaining({
+              id: group.id,
+              memberIds: group.memberIds,
+              order: group.order,
+              interval: { metric: 'moving_time_s', limit: 16_200 },
+            }),
+          },
+        },
+      }),
+    ],
+    expect.any(Function),
+  )
+  act(() => onReview.mock.lastCall?.[1]())
+  expect(screen.queryByRole('dialog')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /every 500|alle 500/i }))
+  dialog = within(screen.getByRole('dialog'))
+  fireEvent.click(dialog.getByRole('checkbox', { name: /set a change limit|wechselgrenze festlegen/i }))
+  fireEvent.click(dialog.getByRole('button', { name: /änderungen prüfen/i }))
+  expect(onReview).toHaveBeenLastCalledWith(
+    [
+      expect.objectContaining({
+        kind: 'rotation',
+        data: { rotation: { kind: 'set', group: expect.objectContaining({ interval: undefined }) } },
+      }),
+    ],
+    expect.any(Function),
+  )
+})
+
+it('creates a group at another catalog position with an explicit member order', () => {
+  const { onReview } = setup()
+  fireEvent.click(screen.getByRole('button', { name: /add rotation group|rotationsgruppe anlegen/i }))
+  const dialog = within(screen.getByRole('dialog'))
+  expect(dialog.getByRole('combobox', { name: /drive position|antriebsposition/i })).toHaveValue(otherSlot)
+  fireEvent.click(dialog.getByRole('checkbox', { name: new RegExp(a.name) }))
+  fireEvent.click(dialog.getByRole('checkbox', { name: new RegExp(b.name) }))
+  fireEvent.click(dialog.getByRole('checkbox', { name: /explicit order|reihenfolge festlegen/i }))
+  fireEvent.click(dialog.getByRole('button', { name: new RegExp(`move ${a.name}.*down|${a.name}.*nach unten`, 'i') }))
+  fireEvent.click(dialog.getByRole('button', { name: /änderungen prüfen/i }))
+  expect(onReview).toHaveBeenCalledWith(
+    [
+      expect.objectContaining({
+        kind: 'rotation',
+        target: gear.target,
+        data: {
+          rotation: {
+            kind: 'create',
+            group: expect.objectContaining({
+              position: otherSlot,
+              memberIds: [a.target.id, b.target.id],
+              order: [b.target.id, a.target.id],
+            }),
+          },
+        },
+      }),
+    ],
+    expect.any(Function),
+  )
+})
+
 function operation(kind: string, data: WorkshopOperation['data']): WorkshopOperation {
   return {
     kind,
@@ -218,6 +357,28 @@ it('offers to enroll an eligible non-member installed by the proposed move', () 
   )
 })
 
+it('shows a paused group’s actual occupant and keeps historical rendering free of write actions', () => {
+  const { onReview } = setup({
+    readOnly: true,
+    rotations: [
+      {
+        ...group,
+        activePartId: undefined,
+        occupantPartId: newChain.target.id,
+        nextPartId: undefined,
+        paused: true,
+        canEnrollOccupant: true,
+        rows: [reserve, rejected],
+      },
+    ],
+  })
+  expect(screen.getByText(/rotation paused|rotation pausiert/i)).toBeTruthy()
+  expect(screen.getByText(/fresh chain/i)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /montiertes teil aufnehmen|add mounted part/i })).toBeNull()
+  expect(screen.queryByRole('button', { name: /längung erfassen|record elongation/i })).toBeNull()
+  expect(onReview).not.toHaveBeenCalled()
+})
+
 it('offers a newly declared incoming part by its original batch reference', () => {
   const onEnroll = vi.fn()
   const target = { kind: 'part', id: 'preview-generated-part' }
@@ -246,6 +407,299 @@ it('offers a newly declared incoming part by its original batch reference', () =
       },
     }),
   )
+})
+
+const memberRow = (name: string) =>
+  screen.getAllByRole('listitem').find(item => item.textContent?.includes(name)) as HTMLElement
+
+const progressOf = (metric: 'distance_m' | 'moving_time_s' | 'elevation_gain_m', limit: number, used: number) => ({
+  metric,
+  limit,
+  minimum: used,
+  fraction: used / limit,
+  complete: true,
+  due: used >= limit,
+  unclear: false,
+  remaining: used < limit ? limit - used : undefined,
+  overrun: used > limit ? used - limit : undefined,
+})
+const withProgress = (progress: RotationMemberView['progress']): RotationView => ({
+  ...group,
+  rows: [reserve, { ...active, progress }, rejected],
+})
+
+it('states the remaining usage, the exact limit and an overrun of the mounted chain', () => {
+  const { rerender } = render(
+    <Rotation {...setupProps({ rotations: [withProgress(progressOf('distance_m', 500_000, 342_000))] })} />,
+  )
+  expect(screen.getByText(/158[.,]0? km/)).toBeTruthy()
+  rerender(<Rotation {...setupProps({ rotations: [withProgress(progressOf('distance_m', 500_000, 500_000))] })} />)
+  expect(screen.getByText(/wechsel fällig|change due/i)).toBeTruthy()
+  rerender(<Rotation {...setupProps({ rotations: [withProgress(progressOf('distance_m', 500_000, 520_000))] })} />)
+  expect(screen.getByText(/20[.,]0? km überfällig|20[.,]0? km overdue/i)).toBeTruthy()
+})
+
+it('measures the interval in moving time and ascent as well', () => {
+  const time = { ...group, interval: { metric: 'moving_time_s' as const, limit: 36_000 } }
+  const { rerender } = render(
+    <Rotation
+      {...setupProps({
+        rotations: [
+          { ...time, rows: [reserve, { ...active, progress: progressOf('moving_time_s', 36_000, 28_800) }, rejected] },
+        ],
+      })}
+    />,
+  )
+  expect(screen.getByText(/nächster wechsel in 2 hr|next change in 2 hr/i)).toBeTruthy()
+  const climb = { ...group, interval: { metric: 'elevation_gain_m' as const, limit: 10_000 } }
+  rerender(
+    <Rotation
+      {...setupProps({
+        rotations: [
+          {
+            ...climb,
+            rows: [reserve, { ...active, progress: progressOf('elevation_gain_m', 10_000, 10_000) }, rejected],
+          },
+        ],
+      })}
+    />,
+  )
+  expect(screen.getByText(/wechsel fällig|change due/i)).toBeTruthy()
+})
+
+it('keeps sorting the reserve from changing any mounting', () => {
+  const { onReview } = setup()
+  fireEvent.change(screen.getByRole('combobox', { name: /sort reserves|reserve nach/i }), {
+    target: { value: 'moving_time_s' },
+  })
+  fireEvent.change(screen.getByRole('combobox', { name: /sort reserves|reserve nach/i }), { target: { value: '' } })
+  expect(onReview).not.toHaveBeenCalled()
+})
+
+it('offers the elongation action alone for an unmeasured chain, shows a measured zero and flags the limit', () => {
+  const { onMeasure } = setup()
+  const reserveRow = memberRow(b.name)
+  expect(within(reserveRow).queryByText(/elongation|längung(?! erfassen)/i)).toBeNull()
+  fireEvent.click(within(reserveRow).getByRole('button', { name: /längung.*erfassen|elongation/i }))
+  expect(onMeasure).toHaveBeenCalledWith(b.target, expect.objectContaining({ key, unit: '%', direction: 'increasing' }))
+  expect(onMeasure.mock.calls[0]?.[1].seriesId).toBeUndefined()
+  const activeRow = memberRow(a.name)
+  expect(within(activeRow).getByText(/0[.,]00\s?%/)).toBeTruthy()
+  expect(within(activeRow).queryByText(/limit reached|längungsgrenze erreicht/i)).toBeNull()
+})
+
+it('flags an elongation exactly at the limit and clears the flag after a correction below it', () => {
+  const measured = (value: number, warning: boolean): RotationMemberView => ({
+    ...active,
+    measurement: {
+      ...active.measurement!,
+      latest: { id: 'measure-a', seriesId: 'series-a', at: initial, order: 1, value },
+      warning,
+    },
+  })
+  const view = (row: RotationMemberView) => (
+    <Rotation {...setupProps({ rotations: [{ ...group, rows: [reserve, row, rejected] }] })} />
+  )
+  const { rerender } = render(view(measured(0.5, true)))
+  expect(within(memberRow(a.name)).getByText('0.50 %', { selector: 'strong' })).toBeTruthy()
+  expect(screen.getByText(/limit reached|längungsgrenze erreicht/i)).toBeTruthy()
+  rerender(view(measured(0.4, false)))
+  expect(within(memberRow(a.name)).getByText('0.40 %', { selector: 'strong' })).toBeTruthy()
+  expect(screen.queryByText(/limit reached|längungsgrenze erreicht/i)).toBeNull()
+})
+
+it('focuses the followed group and can leave the title to the surrounding view', () => {
+  const second = { ...group, id: 'rotation-b', position: otherSlot, name: 'Auxiliary chains' }
+  const view = (focusId?: string) => (
+    <Rotation {...setupProps({ rotations: [group, second], focusId, showTitle: false })} />
+  )
+  const { rerender } = render(view())
+  expect(screen.queryByRole('heading', { level: 2 })).toBeNull()
+  expect(document.activeElement).toBe(document.body)
+  rerender(view('rotation-b'))
+  expect(screen.getByRole('region', { name: 'Auxiliary chains' })).toHaveFocus()
+  rerender(view('rotation-a'))
+  expect(screen.getByRole('region', { name: 'Training chains' })).toHaveFocus()
+})
+
+it('keeps the title when the rotation stands alone', () => {
+  render(<Rotation {...setupProps()} />)
+  expect(screen.getByRole('heading', { level: 2 })).toBeTruthy()
+})
+
+it('explains rotation groups when there are none and opens the editor from the empty state', () => {
+  setup({ rotations: [] })
+  expect(screen.getAllByRole('button')).toHaveLength(1)
+  expect(screen.getByText(/rotation group lets you take turns|Rotationsgruppe wechselst du/i)).toBeTruthy()
+  fireEvent.click(
+    screen.getByRole('button', { name: /create the first rotation group|erste rotationsgruppe anlegen/i }),
+  )
+  expect(screen.getByRole('dialog')).toBeTruthy()
+})
+
+it('only explains rotation groups when the page is read-only', () => {
+  setup({ rotations: [], readOnly: true })
+  expect(screen.queryByRole('button', { name: /first rotation group|erste rotationsgruppe/i })).toBeNull()
+})
+
+function setupProps(overrides: Partial<RotationProps> = {}): RotationProps {
+  return {
+    gear,
+    inventory: [a, b, incompatible, newChain],
+    rotations: [group],
+    onReview: vi.fn(),
+    onNewPart: vi.fn(),
+    ...overrides,
+  }
+}
+
+function combined(open: 'tasks' | 'rotation' = 'tasks') {
+  const onReview = vi.fn()
+  const rows: CareRow[] = [
+    { name: 'Training equipment', target: gear.target, care: null },
+    { name: b.name, number: b.number, target: b.target, care: null },
+  ]
+  const notice = {
+    id: group.id,
+    kind: 'rotation' as const,
+    state: 'due' as const,
+    target: gear.target,
+    gearId: gear.target.id,
+    name: 'Chain change',
+    rotation: {
+      id: group.id,
+      target: gear.target,
+      metric: 'distance_m' as const,
+      limit: 500_000,
+      minimum: 500_000,
+      complete: true,
+    },
+  }
+  render(
+    <WorkshopMaintenance
+      rows={rows}
+      zone="UTC"
+      now="2026-03-10T10:00:00Z"
+      tab={open === 'tasks' ? undefined : open}
+      notices={{
+        counts: countNotices([notice]),
+        matches: 1,
+        rows: [notice],
+      }}
+      onReview={onReview}
+      rotation={({ focusId, edit }) => (
+        <Rotation
+          {...setupProps({ focusId, showTitle: false })}
+          onMeasure={(target, options) =>
+            edit({ kind: 'point', target, seriesId: options.seriesId, preset: { ...options, name: 'Elongation' } })
+          }
+        />
+      )}
+    />,
+  )
+  return { onReview }
+}
+
+it('follows a rotation notice into the rotation tab and focuses its group', () => {
+  combined()
+  fireEvent.click(screen.getByRole('button', { name: 'Chain change' }))
+  expect(screen.getByRole('region', { name: 'Training chains' })).toHaveFocus()
+  expect(screen.queryAllByRole('heading', { level: 2 })).toHaveLength(0)
+})
+
+it('records an elongation for a reserve chain with percent and rising direction preselected', () => {
+  const { onReview } = combined('rotation')
+  const reserveRow = memberRow(b.name)
+  fireEvent.click(within(reserveRow).getByRole('button', { name: /längung.*erfassen|elongation/i }))
+  const dialog = within(screen.getByRole('dialog'))
+  expect(dialog.getByLabelText('Einheit')).toHaveValue('%')
+  expect(dialog.getByLabelText('Verschleißrichtung')).toHaveValue('increasing')
+  fireEvent.change(dialog.getByLabelText('Messwert in %'), { target: { value: '0' } })
+  fireEvent.click(dialog.getByRole('button', { name: 'Änderungen prüfen' }))
+  expect(onReview.mock.calls[0]?.[0]).toMatchObject([
+    { target: b.target, data: { service: { series: { key, unit: '%', direction: 'increasing' } } } },
+    { target: b.target, data: { service: { point: { value: 0 } } } },
+  ])
+})
+
+describe('chains that can join', () => {
+  const speedGear: WorkshopRow = {
+    ...gear,
+    definition: {
+      ...gear.definition!,
+      numbers: { 'bike.speeds': 12 },
+      template: {
+        ...gear.definition!.template!,
+        slots: gear.definition!.template!.slots.map(slot => ({ ...slot, speedAttribute: 'bike.speeds' })),
+      },
+    },
+  }
+  const chain = (id: string, speeds?: number, today: Partial<WorkshopRow['today']> = {}): WorkshopRow => ({
+    ...item(id, id, 1),
+    number: undefined,
+    today: { ...location, ...today },
+    identity: {
+      name: id,
+      typeKey: 'bike.chain',
+      attributes: speeds ? { 'bike.speeds': speeds } : undefined,
+      definition: {
+        target: { kind: 'part', id },
+        typeKey: 'bike.chain',
+        numbers: speeds ? { 'bike.speeds': speeds } : undefined,
+      },
+    },
+  })
+  const tourer: WorkshopRow = { ...gear, target: { kind: 'gear', id: 'tourer' }, name: 'Tourer' }
+  const inventory = [
+    speedGear,
+    tourer,
+    chain('Fits', 12),
+    chain('Narrow', 11),
+    chain('Unmarked'),
+    chain('Away', 12, { state: 'mounted', gearId: 'tourer', free: false }),
+    { ...chain('Imported', 12), review: 'pending_review' },
+    { ...chain('Pedals'), typeKey: 'bike.pedals' },
+  ]
+
+  it('shows where each chain is and locks the ones that cannot join with the reason', () => {
+    setup({ gear: speedGear, inventory, rotations: [] })
+    fireEvent.click(screen.getByRole('button', { name: /create the first|erste rotationsgruppe/i }))
+    const box = (name: string) => screen.getByRole('checkbox', { name })
+    expect(box('Fits')).toBeEnabled()
+    expect(box('Fits')).toHaveAccessibleDescription(/12-(speed|fach)/)
+    expect(box('Narrow')).toBeDisabled()
+    expect(box('Narrow')).toHaveAccessibleDescription(/11-(speed|fach).*12-(speed|fach)/)
+    expect(box('Away')).toBeDisabled()
+    expect(box('Away')).toHaveAccessibleDescription(/(mounted on|montiert an) Tourer/i)
+    expect(box('Imported')).toBeDisabled()
+    expect(box('Imported')).toHaveAccessibleDescription(/not confirmed|nicht bestätigt/i)
+    expect(screen.queryByRole('checkbox', { name: 'Pedals' })).toBeNull()
+  })
+
+  it('asks for a missing number of speeds, records it with the group and keeps the inputs until it is saved', () => {
+    const { onReview } = setup({ gear: speedGear, inventory, rotations: [] })
+    fireEvent.click(screen.getByRole('button', { name: /create the first|erste rotationsgruppe/i }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Unmarked' }))
+    const submit = screen.getByRole('button', { name: /änderungen prüfen/i })
+    expect(submit).toBeDisabled()
+    expect(submit).toHaveAccessibleDescription(/number of speeds of Unmarked|Gangzahl von Unmarked/i)
+    const speeds = screen.getByRole('textbox', { name: /speeds of Unmarked|gangzahl von Unmarked/i })
+    fireEvent.change(speeds, { target: { value: '11' } })
+    expect(screen.getByRole('alert')).toHaveTextContent(/11.*12/)
+    expect(submit).toBeDisabled()
+    expect(submit).toHaveAccessibleDescription(/Unmarked: 11.*12/)
+    fireEvent.change(speeds, { target: { value: '12' } })
+    fireEvent.click(submit)
+    const [changes, committed] = onReview.mock.lastCall!
+    expect(changes).toMatchObject([
+      { kind: 'edit', target: { id: 'Unmarked' }, data: { identity: { attributes: { 'bike.speeds': 12 } } } },
+      { kind: 'rotation', data: { rotation: { kind: 'create', group: { memberIds: ['Unmarked'] } } } },
+    ])
+    // Leaving the preview returns to the filled-in form; only saving closes it.
+    expect(speeds).toHaveValue('12')
+    act(() => committed())
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
 })
 
 it('says what dismissing a review point leaves as it is', () => {
