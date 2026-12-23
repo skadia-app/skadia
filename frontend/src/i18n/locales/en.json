@@ -6668,7 +6668,20 @@
     },
     "costs": {
       "fields": {
+        "amountInvalid": "Enter an amount such as 12.50.",
+        "amountDigits": "Amounts in {{currency}} have at most {{digits}} decimal places.",
+        "amountWhole": "Amounts in {{currency}} have no decimal places.",
         "unknownGear": "Unknown equipment"
+      },
+      "price": {
+        "question": "What did it cost?",
+        "none": "Record nothing",
+        "noneHelp": "You can add the costs later.",
+        "booked": "Enter an amount",
+        "included": "Already paid for",
+        "includedHelp": "For example, included in the purchase price or on another invoice. No amount is added.",
+        "unknownPrice": "Amount not known",
+        "unknownPriceHelp": "The costs stay marked as open. Totals then show known amounts only."
       },
       "receipts": {
         "title": "Receipts",

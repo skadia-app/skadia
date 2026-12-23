@@ -6668,7 +6668,20 @@
     },
     "costs": {
       "fields": {
+        "amountInvalid": "Gib einen Betrag wie 12,50 ein.",
+        "amountDigits": "Beträge in {{currency}} haben höchstens {{digits}} Nachkommastellen.",
+        "amountWhole": "Beträge in {{currency}} haben keine Nachkommastellen.",
         "unknownGear": "Unbekannte Ausrüstung"
+      },
+      "price": {
+        "question": "Was hat es gekostet?",
+        "none": "Nichts eintragen",
+        "noneHelp": "Du kannst die Kosten später nachtragen.",
+        "booked": "Betrag eingeben",
+        "included": "Schon mitbezahlt",
+        "includedHelp": "Zum Beispiel im Kaufpreis oder in einer anderen Rechnung enthalten. Es kommt kein Betrag dazu.",
+        "unknownPrice": "Betrag nicht bekannt",
+        "unknownPriceHelp": "Die Kosten bleiben als offen vermerkt. Summen zeigen dann nur die bekannten Beträge."
       },
       "receipts": {
         "title": "Belege",

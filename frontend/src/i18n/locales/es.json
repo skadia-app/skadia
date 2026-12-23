@@ -6668,7 +6668,20 @@
     },
     "costs": {
       "fields": {
+        "amountInvalid": "Introduce un importe, por ejemplo 12,50.",
+        "amountDigits": "Los importes en {{currency}} tienen como máximo {{digits}} decimales.",
+        "amountWhole": "Los importes en {{currency}} no tienen decimales.",
         "unknownGear": "Equipamiento desconocido"
+      },
+      "price": {
+        "question": "¿Cuánto ha costado?",
+        "none": "No registrar nada",
+        "noneHelp": "Puedes añadir los costes más tarde.",
+        "booked": "Introducir un importe",
+        "included": "Ya pagado",
+        "includedHelp": "Por ejemplo, incluido en el precio de compra o en otra factura. No se añade ningún importe.",
+        "unknownPrice": "Importe desconocido",
+        "unknownPriceHelp": "Los costes quedan marcados como pendientes. Los totales muestran entonces solo los importes conocidos."
       },
       "receipts": {
         "title": "Justificantes",

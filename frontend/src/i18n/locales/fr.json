@@ -6668,7 +6668,20 @@
     },
     "costs": {
       "fields": {
+        "amountInvalid": "Saisis un montant, par exemple 12,50.",
+        "amountDigits": "Les montants en {{currency}} ont au plus {{digits}} décimales.",
+        "amountWhole": "Les montants en {{currency}} n’ont pas de décimales.",
         "unknownGear": "Équipement inconnu"
+      },
+      "price": {
+        "question": "Combien cela a-t-il coûté ?",
+        "none": "Ne rien enregistrer",
+        "noneHelp": "Tu peux ajouter les coûts plus tard.",
+        "booked": "Saisir un montant",
+        "included": "Déjà payé",
+        "includedHelp": "Par exemple inclus dans le prix d’achat ou dans une autre facture. Aucun montant n’est ajouté.",
+        "unknownPrice": "Montant inconnu",
+        "unknownPriceHelp": "Les coûts restent signalés comme ouverts. Les totaux n’affichent alors que les montants connus."
       },
       "receipts": {
         "title": "Justificatifs",

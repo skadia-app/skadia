@@ -6668,7 +6668,20 @@
     },
     "costs": {
       "fields": {
+        "amountInvalid": "Inserisci un importo, ad esempio 12,50.",
+        "amountDigits": "Gli importi in {{currency}} hanno al massimo {{digits}} decimali.",
+        "amountWhole": "Gli importi in {{currency}} non hanno decimali.",
         "unknownGear": "Attrezzatura sconosciuta"
+      },
+      "price": {
+        "question": "Quanto è costato?",
+        "none": "Non registrare nulla",
+        "noneHelp": "Puoi aggiungere i costi più tardi.",
+        "booked": "Inserisci un importo",
+        "included": "Già pagato",
+        "includedHelp": "Per esempio incluso nel prezzo d’acquisto o in un’altra fattura. Non si aggiunge alcun importo.",
+        "unknownPrice": "Importo non noto",
+        "unknownPriceHelp": "I costi restano segnati come aperti. I totali mostrano quindi solo gli importi noti."
       },
       "receipts": {
         "title": "Giustificativi",
