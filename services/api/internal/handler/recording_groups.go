@@ -1,16 +1,21 @@
 package handler
 
 import (
+	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
@@ -264,13 +269,32 @@ func (h *Handler) SetRecordingGroupSportType(w http.ResponseWriter, r *http.Requ
 		tuple.IsVirtual = body.IsVirtual
 	}
 
-	if err := h.DB.SetRecordingGroupSportType(r.Context(), groupID, tuple); err != nil {
+	before, err := h.DB.SetRecordingGroupSportType(r.Context(), userID, groupID, tuple)
+	if errors.Is(err, database.ErrNotFound) {
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "recording group not found", r.URL.Path)
+		return
+	}
+	if err != nil {
 		slog.Error("set recording group sport type", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to set sport type", r.URL.Path)
 		return
 	}
+	if err := h.reconcileGroupSportChange(r.Context(), userID, before, deferActivityFileRefresh(r)); err != nil {
+		slog.Error("set recording group sport type: reconcile members failed", "group_id", groupID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "sport type set, but updating the members failed", r.URL.Path)
+		return
+	}
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// reconcileGroupSportChange updates the derived data of the members returned by
+// SetRecordingGroupSportTypeTx. The change is committed and a repeated request
+// finds nothing left to do, so it outlives the request.
+func (h *Handler) reconcileGroupSportChange(ctx context.Context, userID string, before map[string]*model.Activity, skipFilePath bool) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+	defer cancel()
+	return h.reconcileActivitySnapshots(ctx, userID, slices.Sorted(maps.Keys(before)), before, skipFilePath)
 }
 
 type addGroupMemberRequest struct {

@@ -487,16 +487,19 @@ func applyFusionMetadataOverrides(
 	return warnings, nil
 }
 
-func applyFusionSportSelection(ctx context.Context, q database.Querier, db *database.DB, mergedID string, selection *FusionSportSelection, groupID *string) error {
+// applyFusionSportSelection applies the sport the user chose for the result,
+// also to the members of the group it is merged in. It returns those as they
+// were before, to be reconciled after the commit.
+func applyFusionSportSelection(ctx context.Context, q database.Querier, db *database.DB, mergedID string, selection *FusionSportSelection, groupID *string) (map[string]*model.Activity, error) {
 	if selection == nil {
-		return nil
+		return nil, nil
 	}
 	tuple, patch, err := sporttax.NormalizeSelectableSportTuple(selection.SportType, selection.SubType)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if tuple.SportType == "multisport" {
-		return errors.New("choose a single sport for the merged recording")
+		return nil, errors.New("choose a single sport for the merged recording")
 	}
 	isElectric := boolFromSelection(selection.IsElectric, patch.IsElectric, false)
 	isIndoor := boolFromSelection(selection.IsIndoor, patch.IsIndoor, sporttax.IsIndoor(tuple.SportType, tuple.SubType))
@@ -520,28 +523,26 @@ func applyFusionSportSelection(ctx context.Context, q database.Querier, db *data
 		mergedID, tuple.SportType, subType, isElectric, isIndoor, isVirtual,
 	)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if groupID != nil && *groupID != "" {
 		tx, ok := q.(pgx.Tx)
 		if !ok {
-			return fmt.Errorf("recording group sport sync requires transaction")
+			return nil, fmt.Errorf("recording group sport sync requires transaction")
 		}
 		var subTypePtr *string
 		if tuple.SubType != "" {
 			subTypePtr = &tuple.SubType
 		}
-		if err := db.SetRecordingGroupSportTypeTx(ctx, tx, *groupID, database.RecordingGroupSportTuple{
+		return db.SetRecordingGroupSportTypeTx(ctx, tx, *groupID, database.RecordingGroupSportTuple{
 			SportType:  tuple.SportType,
 			SubType:    subTypePtr,
 			IsElectric: new(isElectric),
 			IsIndoor:   new(isIndoor),
 			IsVirtual:  new(isVirtual),
-		}); err != nil {
-			return err
-		}
+		})
 	}
-	return nil
+	return nil, nil
 }
 
 func boolFromSelection(preferred, fallback *bool, defaultValue bool) bool {

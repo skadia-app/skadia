@@ -55,7 +55,7 @@ func TestHeatmapExclusionSurvivesOtherChanges(t *testing.T) {
 				groupID, id, insert(t, false)); err != nil {
 				t.Fatal(err)
 			}
-			if err := db.SetRecordingGroupSportType(ctx, groupID, RecordingGroupSportTuple{SportType: "running", IsVirtual: virtual}); err != nil {
+			if _, err := db.SetRecordingGroupSportType(ctx, userID, groupID, RecordingGroupSportTuple{SportType: "running", IsVirtual: virtual}); err != nil {
 				t.Fatal(err)
 			}
 		}
