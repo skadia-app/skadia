@@ -361,28 +361,26 @@ function GeocodingBackfillBlock() {
     try {
       const { job_id, total } = await startGeocodingBackfill()
       setActiveJobId(job_id)
-      // Seed the active-jobs cache so the progress bar appears immediately —
-      // otherwise we wait up to 2s for the first refetch before anything renders.
-      //
-      // Tradeoff: the seeded job briefly appears in the global ActiveJobsIndicator
-      // until the next /jobs/active refetch confirms it (or the SSE `init` frame
-      // arrives, whichever is sooner). We accept this minor flicker because the
-      // alternative — invalidate + await a round-trip — delays the local progress
-      // bar by 100-300ms on every click, which feels sluggish in the common case.
-      // The seed is harmless: identical shape, same job_id, so the server's view
-      // overwrites it cleanly without UI churn.
-      queryClient.setQueryData<{ jobs: unknown[]; pending_enrichments: number } | undefined>(['active-jobs'], prev => {
-        const seed = {
-          id: job_id,
-          job_type: 'geocoding_backfill',
-          status: 'running' as const,
-          progress_current: 0,
-          progress_total: total,
-          started_at: new Date().toISOString(),
-        }
-        if (!prev) return { jobs: [seed], pending_enrichments: 0 }
-        return { ...prev, jobs: [...(prev.jobs as unknown[]), seed] }
-      })
+      // Seed the active-jobs cache so the progress bar appears immediately
+      // instead of with the next poll about two seconds later, whose list
+      // replaces the seed. If the job stream reported the job before this
+      // response arrived, its entry stays.
+      queryClient.setQueryData<{ jobs: { id: string }[]; pending_enrichments: number } | undefined>(
+        ['active-jobs'],
+        prev => {
+          const seed = {
+            id: job_id,
+            job_type: 'geocoding_backfill',
+            status: 'running' as const,
+            progress_current: 0,
+            progress_total: total,
+            started_at: new Date().toISOString(),
+          }
+          if (!prev) return { jobs: [seed], pending_enrichments: 0 }
+          if (prev.jobs.some(job => job.id === job_id)) return prev
+          return { ...prev, jobs: [...prev.jobs, seed] }
+        },
+      )
     } catch (err) {
       // Structured error_code discriminates user-recoverable conditions from
       // genuine failures. The backend guarantees well-known codes via

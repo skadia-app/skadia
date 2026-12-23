@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -618,6 +619,43 @@ const SystemJobUserID = "system"
 // for bulk value changes.
 var collapsedCompletionJobTypes = []string{"fusion_queue_compute", JobTypeStreamRecompute, JobTypeValueTransition}
 
+// listedBackgroundJobsSQL selects the background jobs of the @owners that a
+// job list may show: running ones and those that ended within their display
+// window.
+const listedBackgroundJobsSQL = `
+	SELECT id, user_id, job_type, entity_id, entity_name, status, phase,
+	       progress_current, progress_total, started_at, finished_at, error,
+	       COALESCE(metadata, '{}'::jsonb) AS metadata,
+	       task_key, cancellable
+	FROM background_jobs
+	WHERE user_id = ANY(@owners::text[])
+	  AND (task_key IS NULL
+	       OR status = 'failed'
+	       OR NOT (task_key = ANY(COALESCE(@hidden_tasks::text[], '{}'::text[]))))
+	  AND (
+	        status = 'running'
+	        OR (status = 'failed'
+	            AND finished_at > NOW() - INTERVAL '5 minutes'
+	            AND NOT (job_type = 'fusion_queue_compute' AND COALESCE(error, '') IN ('cancelled', 'interrupted')))
+	        OR (status = 'completed'
+	            AND NOT (job_type = ANY(@collapsed_types::text[]))
+	            AND finished_at > NOW() - INTERVAL '5 minutes')
+	        OR (status = 'cancelled'
+	            AND finished_at > NOW() - INTERVAL '5 minutes')
+	        OR (status = 'completed'
+	            AND job_type = ANY(@collapsed_types::text[])
+	            AND finished_at > NOW() - INTERVAL '30 seconds')
+	      )`
+
+// backgroundJobOwners returns the owners of the background jobs these users
+// see.
+func backgroundJobOwners(userIDs []string, includeSystem bool) []string {
+	if includeSystem {
+		return append(slices.Clone(userIDs), SystemJobUserID)
+	}
+	return userIDs
+}
+
 // ListActiveBackgroundJobs returns running jobs first, followed by recently
 // completed, failed or cancelled jobs for one user (a cancelled job stays
 // listed like a completed one, so clients watching the list see it end).
@@ -634,47 +672,30 @@ var collapsedCompletionJobTypes = []string{"fusion_queue_compute", JobTypeStream
 func (db *DB) ListActiveBackgroundJobs(ctx context.Context, userID string, includeSystem bool, hiddenTaskKeys []string) ([]BackgroundJob, error) {
 	rows, err := db.Pool.Query(ctx, `
 		WITH ranked AS (
-			SELECT id, user_id, job_type, entity_id, entity_name, status, phase,
-			       progress_current, progress_total, started_at, finished_at, error,
-			       COALESCE(metadata, '{}'::jsonb) AS metadata,
-			       task_key, cancellable,
+			SELECT listed.*,
 			       ROW_NUMBER() OVER (
 			           PARTITION BY job_type, status
 			           ORDER BY finished_at DESC NULLS LAST, started_at DESC, id DESC
 			       ) AS status_rank
-			FROM background_jobs
-			WHERE (user_id = $1 OR ($2::boolean AND user_id = $3))
-			  AND (task_key IS NULL
-			       OR status = 'failed'
-			       OR NOT (task_key = ANY(COALESCE($4::text[], '{}'::text[]))))
-			  AND (
-			        status = 'running'
-			        OR (status = 'failed'
-			            AND finished_at > NOW() - INTERVAL '5 minutes'
-			            AND NOT (job_type = 'fusion_queue_compute' AND COALESCE(error, '') IN ('cancelled', 'interrupted')))
-			        OR (status = 'completed'
-			            AND NOT (job_type = ANY($5::text[]))
-			            AND finished_at > NOW() - INTERVAL '5 minutes')
-			        OR (status = 'cancelled'
-			            AND finished_at > NOW() - INTERVAL '5 minutes')
-			        OR (status = 'completed'
-			            AND job_type = ANY($5::text[])
-			            AND finished_at > NOW() - INTERVAL '30 seconds')
-			      )
+			FROM (`+listedBackgroundJobsSQL+`) listed
 		)
 		SELECT id, user_id, job_type, entity_id, entity_name, status, phase,
 		       progress_current, progress_total, started_at, finished_at, error, metadata,
 		       task_key, cancellable
 		FROM ranked
 		WHERE status != 'completed'
-		   OR NOT (job_type = ANY($5::text[]))
+		   OR NOT (job_type = ANY(@collapsed_types::text[]))
 		   OR status_rank = 1
 		ORDER BY
 			CASE WHEN status = 'running' THEN 0 ELSE 1 END,
 			CASE WHEN status = 'running' THEN started_at ELSE COALESCE(finished_at, started_at) END DESC,
 			started_at DESC,
 			id ASC
-	`, userID, includeSystem, SystemJobUserID, hiddenTaskKeys, collapsedCompletionJobTypes)
+	`, pgx.StrictNamedArgs{
+		"owners":          backgroundJobOwners([]string{userID}, includeSystem),
+		"hidden_tasks":    hiddenTaskKeys,
+		"collapsed_types": collapsedCompletionJobTypes,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -749,12 +770,35 @@ func (db *DB) HasRunningJobGlobal(ctx context.Context, jobType string) (bool, er
 	return exists, err
 }
 
-// CountPendingEnrichments zählt Aktivitäten mit enrichment_status='pending' für einen User.
+// CountPendingEnrichments counts the user's activities that still wait for
+// their enrichment.
 func (db *DB) CountPendingEnrichments(ctx context.Context, userID string) (int, error) {
+	counts, err := db.PendingEnrichmentCounts(ctx, []string{userID})
+	return counts[userID], err
+}
+
+// PendingEnrichmentCounts returns CountPendingEnrichments of several users.
+// Users without such activities are missing from the result.
+func (db *DB) PendingEnrichmentCounts(ctx context.Context, userIDs []string) (map[string]int, error) {
+	return db.countByUser(ctx,
+		`SELECT user_id::text, COUNT(*) FROM activities
+		 WHERE user_id = ANY($1::uuid[]) AND enrichment_status = 'pending' GROUP BY user_id`, userIDs)
+}
+
+// countByUser runs a query that returns user IDs with a count each.
+func (db *DB) countByUser(ctx context.Context, query string, userIDs []string) (map[string]int, error) {
+	rows, err := db.Pool.Query(ctx, query, userIDs)
+	if err != nil {
+		return nil, err
+	}
+	counts := map[string]int{}
+	var userID string
 	var count int
-	err := db.Pool.QueryRow(ctx,
-		`SELECT COUNT(*) FROM activities WHERE user_id = $1 AND enrichment_status = 'pending'`,
-		userID,
-	).Scan(&count)
-	return count, err
+	if _, err := pgx.ForEachRow(rows, []any{&userID, &count}, func() error {
+		counts[userID] = count
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return counts, nil
 }
