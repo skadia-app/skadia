@@ -1347,6 +1347,19 @@ attributes:
     labels: {de: "Lagerposition", en: "Bearing position", fr: "Position du roulement", it: "Posizione cuscinetto", es: "Posición del rodamiento"}
     value_type: search_enum
     option_set_key: bike.frame_bearing.position
+  # ---- Catalog-wide identity attributes (every part and equipment type) ----
+  - key: gtin
+    label_de: EAN/GTIN
+    labels: {de: "EAN/GTIN", en: "EAN/GTIN", fr: "EAN/GTIN", it: "EAN/GTIN", es: "EAN/GTIN"}
+    value_type: string
+  - key: manufacturer_part_number
+    label_de: Herstellerteilenummer
+    labels: {de: "Herstellerteilenummer", en: "Manufacturer part number", fr: "Référence fabricant", it: "Codice articolo del produttore", es: "Referencia del fabricante"}
+    value_type: string
+  - key: model_year
+    label_de: Modelljahr
+    labels: {de: "Modelljahr", en: "Model year", fr: "Année modèle", it: "Anno modello", es: "Año del modelo"}
+    value_type: number
   # ---- Generic component attributes ----
   - key: serial_number
     label_de: Seriennummer

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 // ValidationError is a structured error from gear attribute/modifier/scope/predicate validation.
@@ -23,6 +24,11 @@ func (e *ValidationError) Error() string {
 // are missing from attrs produce a validation error.
 func ValidateAttributes(typeKey string, attrs map[string]any) *ValidationError {
 	allowedKeys := resolveAttributeKeys(typeKey)
+	if _, known := LookupGearType(typeKey); known {
+		for _, k := range CatalogAttributeKeys(true) {
+			allowedKeys[k] = true
+		}
+	}
 
 	// Collect the full Attribute definitions for show_when-aware validation.
 	var allowedAttrs []Attribute
@@ -186,6 +192,9 @@ func resolveAttributeKeys(typeKey string) map[string]bool {
 }
 
 func validateAttributeValue(attr Attribute, val any) *ValidationError {
+	if err := validateCatalogAttribute(attr.Key, val, time.Now()); err != nil {
+		return err
+	}
 	switch attr.ValueType {
 	case "enum":
 		strVal, ok := val.(string)

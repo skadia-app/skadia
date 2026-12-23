@@ -10249,6 +10249,42 @@ export const gearSchema: GearSchema = {
       "optionSetKey": "bike.frame_bearing.position"
     },
     {
+      "key": "gtin",
+      "labelDe": "EAN/GTIN",
+      "labels": {
+        "de": "EAN/GTIN",
+        "en": "EAN/GTIN",
+        "es": "EAN/GTIN",
+        "fr": "EAN/GTIN",
+        "it": "EAN/GTIN"
+      },
+      "valueType": "string"
+    },
+    {
+      "key": "manufacturer_part_number",
+      "labelDe": "Herstellerteilenummer",
+      "labels": {
+        "de": "Herstellerteilenummer",
+        "en": "Manufacturer part number",
+        "es": "Referencia del fabricante",
+        "fr": "Référence fabricant",
+        "it": "Codice articolo del produttore"
+      },
+      "valueType": "string"
+    },
+    {
+      "key": "model_year",
+      "labelDe": "Modelljahr",
+      "labels": {
+        "de": "Modelljahr",
+        "en": "Model year",
+        "es": "Año del modelo",
+        "fr": "Année modèle",
+        "it": "Anno modello"
+      },
+      "valueType": "number"
+    },
+    {
       "key": "serial_number",
       "labelDe": "Seriennummer",
       "labels": {

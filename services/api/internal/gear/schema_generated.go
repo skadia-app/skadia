@@ -1400,6 +1400,18 @@ var Schema = GearSchema{
 			OptionSetKey: "bike.frame_bearing.position",
 		},
 		{
+			Key: "gtin", LabelDE: "EAN/GTIN", ValueType: "string",
+			Labels: localizedLabels("EAN/GTIN", map[string]string{"de": "EAN/GTIN", "en": "EAN/GTIN", "es": "EAN/GTIN", "fr": "EAN/GTIN", "it": "EAN/GTIN"}),
+		},
+		{
+			Key: "manufacturer_part_number", LabelDE: "Herstellerteilenummer", ValueType: "string",
+			Labels: localizedLabels("Herstellerteilenummer", map[string]string{"de": "Herstellerteilenummer", "en": "Manufacturer part number", "es": "Referencia del fabricante", "fr": "Référence fabricant", "it": "Codice articolo del produttore"}),
+		},
+		{
+			Key: "model_year", LabelDE: "Modelljahr", ValueType: "number",
+			Labels: localizedLabels("Modelljahr", map[string]string{"de": "Modelljahr", "en": "Model year", "es": "Año del modelo", "fr": "Année modèle", "it": "Anno modello"}),
+		},
+		{
 			Key: "serial_number", LabelDE: "Seriennummer", ValueType: "string",
 			Labels: localizedLabels("Seriennummer", map[string]string{"de": "Seriennummer", "en": "Serial number", "es": "Número de serie", "fr": "Numéro de série", "it": "Numero di serie"}),
 		},
