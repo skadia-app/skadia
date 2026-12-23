@@ -183,6 +183,7 @@ export interface WorkshopTemplate {
   metrics?: string[];
   tasks?: TaskDefault[];
   groups?: Record<string, LocalizedString>;
+  hidden?: boolean;
   slots: WorkshopSlot[];
 }
 

@@ -76,7 +76,8 @@ type TaskCondition struct {
 }
 
 // WorkshopTemplate describes optional positions for one gear or assembly
-// type. AttributeKeys are the inputs used when applying this template.
+// type. AttributeKeys are the inputs used when applying this template. A
+// hidden template is not offered; it still names positions of parts that use it.
 type WorkshopTemplate struct {
 	Key           string            `yaml:"key" json:"key"`
 	Labels        Labels            `yaml:"labels" json:"labels"`
@@ -86,6 +87,7 @@ type WorkshopTemplate struct {
 	Metrics       []string          `yaml:"metrics" json:"metrics,omitempty"`
 	Tasks         []TaskDefault     `yaml:"tasks" json:"tasks,omitempty"`
 	Groups        map[string]Labels `yaml:"groups" json:"groups,omitempty"`
+	Hidden        bool              `yaml:"hidden" json:"hidden,omitempty"`
 	Slots         []WorkshopSlot    `yaml:"slots" json:"slots"`
 }
 

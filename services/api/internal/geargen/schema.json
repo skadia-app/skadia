@@ -336,6 +336,7 @@
         "gear_type": {"$ref": "#/$defs/key"},
         "component_type": {"$ref": "#/$defs/key"},
         "attribute_keys": {"$ref": "#/$defs/keys"},
+        "hidden": {"type": "boolean"},
         "metrics": {"$ref": "#/$defs/keys"},
         "tasks": {"type": "array", "items": {"$ref": "#/$defs/task_default"}},
         "groups": {

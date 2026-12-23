@@ -28,6 +28,7 @@ func TestResolveComponentType(t *testing.T) {
 		"Hintere Stoßdämpfer":     "bike.shock",
 		"Vordere Bremsbeläge":     "bike.front_brake_pads",
 		"Hinterradbremse":         "bike.brake",
+		"Schnürsenkel":            "shoes.laces",
 		// A full name is unambiguous where the short key is not.
 		"Display": "bike.display", "Speed sensor": "bike.speed_sensor", "Geschwindigkeitssensor": "bike.speed_sensor",
 		// The duplicate that is no longer offered does not make a name ambiguous.
@@ -35,7 +36,7 @@ func TestResolveComponentType(t *testing.T) {
 		// The general type wins within one branch of the catalog.
 		"hub": "bike.hub",
 		// Several unrelated types, or none.
-		"Derailleur": "", "Schaltung": "", "Stoßdämpfer": "", "Kettenöl": "",
+		"seat": "", "Derailleur": "", "Schaltung": "", "Stoßdämpfer": "", "Kettenöl": "",
 		"other": "", "bike.unknown": "", "": "", " - ": "",
 	} {
 		got, ok := r.Resolve(text)
@@ -48,6 +49,9 @@ func TestResolveComponentType(t *testing.T) {
 	}
 	if got, ok := r.ResolveFor("bike", "Sitz"); ok {
 		t.Errorf("bike part resolved to %q", got)
+	}
+	if got, _ := r.ResolveFor("water", "Sitz"); got != "watercraft.seat" {
+		t.Errorf("water seat resolved to %q", got)
 	}
 	if !r.Related("bike.tire", "bike.front_tire") || !r.Related("bike.front_tire", "bike.tire") || r.Related("bike.front_tire", "bike.rear_tire") || r.Related("other", "bike.tire") {
 		t.Error("related types")

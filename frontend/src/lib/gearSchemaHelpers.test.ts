@@ -8,6 +8,7 @@ import {
   gearSchemaLabelCandidates,
   gearTypeDefaultsToPrimary,
   gearTypePathLabel,
+  offered,
   typeAncestry,
   typesByKey,
   holdsParts,
@@ -83,6 +84,13 @@ describe('hidden catalog entries', () => {
     expect(position()).toEqual(['position.front_rear'])
     expect(position({ position: 'front' })).toEqual(['position.front_rear', 'position'])
     expect(position('all')).toEqual(['position.front_rear', 'position'])
+  })
+
+  it('offers only checked bike and wheel templates besides the own and the chosen one', () => {
+    const own = { key: 'personal.shoes', labels: { de: 'Meine Schuhe' }, gearType: 'shoes', slots: [] }
+    const templates = [...(gearSchema.templates ?? []), own]
+    expect(offered(templates).map(template => template.key)).toEqual(['bike', 'bike.wheel', 'personal.shoes'])
+    expect(offered(templates, 'ski').map(template => template.key)).toContain('ski')
   })
 
   it('offers a field again that a subtype lists itself', () => {

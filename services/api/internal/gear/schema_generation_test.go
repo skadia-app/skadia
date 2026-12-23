@@ -991,6 +991,17 @@ func TestWorkshopTemplateCoverageAndInheritance(t *testing.T) {
 	if err := r.Validate(); err != nil {
 		t.Fatal(err)
 	}
+	scopes := map[string]bool{}
+	for _, tpl := range s.Templates {
+		if gt, ok := gearpkg.LookupGearType(tpl.GearType); ok && len(tpl.Slots) > 0 && len(tpl.Metrics) > 0 {
+			scopes[gt.Scope] = true
+		}
+	}
+	for _, scope := range []string{"bike", "shoes", "water", "winter", "diving", "climb", "apparel", "other"} {
+		if !scopes[scope] {
+			t.Errorf("missing %s workshop template", scope)
+		}
+	}
 	for _, key := range []string{"bike.front_tire", "bike.rear_tire", "bike.tire"} {
 		part, ok := r.Part(key)
 		if !ok || part.Behavior != "reusable" || part.Icon != "tire" || len(part.Measurements) != 1 || part.Measurements[0].Unit != "mm" || len(part.Tasks) == 0 {
@@ -1001,6 +1012,7 @@ func TestWorkshopTemplateCoverageAndInheritance(t *testing.T) {
 		{"bike", "shock", "bike.frame_design", "full_suspension", "hardtail"},
 		{"bike", "chain", "bike.drivetrain_type", "chain_derailleur", "belt_drive"},
 		{"bike.wheel", "rotor", "brake_type", "disc", "road_caliper"},
+		{"apparel", "liner", "apparel.removable_liner", "yes", "no"},
 	} {
 		tpl := r.Templates[tc.template]
 		slot, ok := tpl.Slot(tc.slot)

@@ -1036,6 +1036,13 @@ option_sets:
       - {key: classic, label_de: Langlauf klassisch, labels: {de: Langlauf klassisch, en: Cross-country classic, fr: Ski de fond classique, it: Fondo classico, es: Fondo clásico}}
       - {key: skating, label_de: Langlauf Skating, labels: {de: Langlauf Skating, en: Cross-country skating, fr: Ski de fond skating, it: Fondo skating, es: Fondo skating}}
       - {key: backcountry, label_de: Backcountry-Langlauf, labels: {de: Backcountry-Langlauf, en: Backcountry Nordic, fr: Ski de randonnée nordique, it: Sci escursionismo, es: Esquí nórdico de travesía}}
+  - key: ski.binding_type
+    options:
+      - {key: alpine, label_de: Alpin, labels: {de: Alpin, en: Alpine, fr: Alpine, it: Alpino, es: Alpina}}
+      - {key: pin, label_de: Pin (Tour), labels: {de: Pin (Tour), en: Pin (touring), fr: À inserts (randonnée), it: Ad attacchini (scialpinismo), es: De pines (travesía)}}
+      - {key: frame, label_de: Rahmen (Tour), labels: {de: Rahmen (Tour), en: Frame (touring), fr: À plaque (randonnée), it: A telaio (scialpinismo), es: De placa (travesía)}}
+      - {key: telemark, label_de: Telemark, labels: {de: Telemark, en: Telemark, fr: Télémark, it: Telemark, es: Telemark}}
+      - {key: cross_country, label_de: Langlauf, labels: {de: Langlauf, en: Cross-country, fr: Ski de fond, it: Fondo, es: Fondo}}
   - key: snowboard.type
     options:
       - {key: all_mountain, label_de: Allmountain, labels: {de: Allmountain, en: All-mountain, fr: All-mountain, it: All-mountain, es: All-mountain}}
@@ -1171,6 +1178,11 @@ attributes:
     label_de: Gangzahl
     labels: {de: Gangzahl, en: Number of speeds, fr: Nombre de vitesses, it: Numero di velocità, es: Número de velocidades}
     value_type: number
+  - key: apparel.removable_liner
+    label_de: Herausnehmbares Innenfutter
+    labels: {de: Herausnehmbares Innenfutter, en: Removable liner, fr: Doublure amovible, it: Fodera rimovibile, es: Forro extraíble}
+    value_type: enum
+    option_set_key: yes_no
   # ---- Bike: frame & geometry ----
   - key: bike.frame_material
     label_de: Rahmenmaterial
@@ -2354,6 +2366,11 @@ attributes:
     labels: {de: Bauart, en: Type, fr: Type, it: Tipo, es: Tipo}
     value_type: search_enum
     option_set_key: climb.belay_type
+  - key: ski.binding_type
+    label_de: Bindungsart
+    labels: {de: Bindungsart, en: Binding type, fr: Type de fixation, it: Tipo di attacco, es: Tipo de fijación}
+    value_type: search_enum
+    option_set_key: ski.binding_type
   - key: watercraft.construction
     label_de: Bauweise
     labels: {de: Bauweise, en: Construction, fr: Construction, it: Costruzione, es: Construcción}
@@ -3325,6 +3342,82 @@ component_types:
     labels: {de: Einzelspeiche, en: Individual spoke, fr: Rayon individuel, it: Raggio singolo, es: Radio individual}
     workshop: {behavior: reusable, scopes: [bike], icon: spoke}
     attribute_keys: [bike.spoke_type, bike.spoke_length_mm]
+  - key: shoes.insole
+    usage: wear
+    group: general
+    label_de: Einlegesohle
+    labels: {de: Einlegesohle, en: Insole, fr: Semelle intérieure, it: Soletta, es: Plantilla}
+    workshop:
+      behavior: reusable
+      icon: insole
+      scopes: [shoes]
+      metrics: [distance_m, activity_count]
+      synonyms:
+        - {de: Einlage, en: Footbed, fr: Semelle de propreté, it: Plantare, es: Plantilla interior}
+    attribute_keys: [shoes.size]
+  - key: shoes.laces
+    usage: wear
+    group: general
+    label_de: Schnürsenkel
+    labels: {de: Schnürsenkel, en: Shoelaces, fr: Lacets, it: Lacci, es: Cordones}
+    workshop: {behavior: reusable, icon: laces, scopes: [shoes]}
+    attribute_keys: [length_cm]
+  - key: ski.binding
+    group: general
+    label_de: Bindung
+    labels: {de: Bindung, en: Binding, fr: Fixation, it: Attacco, es: Fijación}
+    workshop: {behavior: reusable, icon: binding, scopes: [winter]}
+    attribute_keys: [ski.binding_type]
+  - key: ski.skin
+    usage: wear
+    group: general
+    label_de: Steigfell
+    labels: {de: Steigfell, en: Climbing skin, fr: Peau de montée, it: Pelle di foca, es: Piel de foca}
+    workshop:
+      behavior: reusable
+      icon: skin
+      scopes: [winter]
+      metrics: [elevation_gain_m, distance_m]
+      synonyms:
+        - {de: Skifell, en: Ski skin, fr: Peau de phoque, it: Pelle da sci, es: Piel de ascenso}
+    attribute_keys: [length_cm]
+  - key: watercraft.seat
+    group: general
+    label_de: Sitz
+    labels: {de: Sitz, en: Seat, fr: Siège, it: Sedile, es: Asiento}
+    workshop: {behavior: reusable, icon: seat, scopes: [water]}
+    attribute_keys: [material, dimensions]
+  - key: dive_mask.strap
+    group: general
+    label_de: Maskenband
+    labels: {de: Maskenband, en: Mask strap, fr: Sangle de masque, it: Cinghiolo della maschera, es: Correa de máscara}
+    workshop: {behavior: reusable, icon: strap, scopes: [diving]}
+  - key: climb.rope_bag
+    group: general
+    label_de: Seiltasche
+    labels: {de: Seiltasche, en: Rope bag, fr: Sac à corde, it: Sacco portacorda, es: Bolsa para cuerda}
+    workshop: {behavior: reusable, icon: bag, scopes: [climb]}
+  - key: apparel.liner
+    group: general
+    label_de: Innenfutter
+    labels: {de: Innenfutter, en: Liner, fr: Doublure, it: Fodera, es: Forro}
+    workshop: {behavior: reusable, icon: liner, scopes: [apparel]}
+  - key: other.case
+    group: general
+    label_de: Hülle
+    labels: {de: Hülle, en: Case, fr: Étui, it: Custodia, es: Funda}
+    workshop: {behavior: reusable, icon: case, scopes: [other]}
+  - key: other.insert
+    group: general
+    label_de: Einsatz
+    labels: {de: Einsatz, en: Insert, fr: Insert, it: Inserto, es: Inserto}
+    workshop: {behavior: reusable, icon: insert, scopes: [other]}
+  - key: other.accessory
+    group: general
+    label_de: Zubehör
+    labels: {de: Zubehör, en: Accessory, fr: Accessoire, it: Accessorio, es: Accesorio}
+    workshop: {behavior: reusable, icon: accessory, scopes: [climb, other]}
+
 gear_types:
   # ---- Bike hierarchy ----
   - key: bike
@@ -4674,3 +4767,73 @@ templates:
       - key: cassette
         component_type: bike.cassette
         when: [{ref: bike.drivetrain_type, values: [chain_derailleur]}]
+  - key: shoes
+    hidden: true
+    gear_type: shoes
+    labels: {de: Schuhpaar, en: Pair of shoes, fr: Paire de chaussures, it: Paio di scarpe, es: Par de zapatos}
+    metrics: [distance_m, activity_count]
+    slots:
+      - {key: insole, component_type: shoes.insole}
+      - {key: laces, component_type: shoes.laces}
+  - key: ski
+    hidden: true
+    gear_type: ski
+    labels: {de: Skipaar, en: Pair of skis, fr: Paire de skis, it: Paio di sci, es: Par de esquís}
+    metrics: [elevation_gain_m, elevation_loss_m, activity_count]
+    tasks:
+      - key: wax
+        labels: {de: Wachsen, en: Wax, fr: Farter, it: Sciolinare, es: Encerar}
+        conditions: [{metric: activity_count, limit: 6, lead: 1}]
+    slots:
+      - {key: binding, component_type: ski.binding}
+      - {key: skin, component_type: ski.skin}
+  - key: kayak
+    hidden: true
+    gear_type: watercraft.kayak
+    labels: {de: Kajak, en: Kayak, fr: Kayak, it: Kayak, es: Kayak}
+    metrics: [moving_time_s, distance_m]
+    slots:
+      - {key: seat, component_type: watercraft.seat, multiple: true}
+  - key: mask
+    hidden: true
+    gear_type: dive_mask
+    labels: {de: Tauchmaske, en: Diving mask, fr: Masque de plongée, it: Maschera da sub, es: Máscara de buceo}
+    metrics: [activity_count]
+    slots:
+      - {key: strap, component_type: dive_mask.strap}
+  - key: rope
+    hidden: true
+    gear_type: climb.rope
+    labels: {de: Kletterseil, en: Climbing rope, fr: Corde d’escalade, it: Corda da arrampicata, es: Cuerda de escalada}
+    metrics: [activity_count]
+    slots:
+      - {key: bag, component_type: climb.rope_bag, template: rope_bag}
+  - key: rope_bag
+    hidden: true
+    component_type: climb.rope_bag
+    labels: {de: Seiltasche, en: Rope bag, fr: Sac à corde, it: Sacco portacorda, es: Bolsa para cuerda}
+    slots:
+      - {key: accessory, component_type: other.accessory, multiple: true}
+  - key: apparel
+    hidden: true
+    gear_type: apparel.jacket
+    labels: {de: Jacke, en: Jacket, fr: Veste, it: Giacca, es: Chaqueta}
+    attribute_keys: [apparel.removable_liner]
+    metrics: [activity_count]
+    slots:
+      - key: liner
+        component_type: apparel.liner
+        when: [{ref: apparel.removable_liner, values: ["yes"]}]
+  - key: other
+    hidden: true
+    gear_type: other
+    labels: {de: Sonstiges, en: Other, fr: Autre, it: Altro, es: Otros}
+    metrics: [activity_count]
+    slots:
+      - {key: case, component_type: other.case, template: case}
+  - key: case
+    hidden: true
+    component_type: other.case
+    labels: {de: Hülle, en: Case, fr: Étui, it: Custodia, es: Funda}
+    slots:
+      - {key: insert, component_type: other.insert}

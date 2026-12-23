@@ -1166,6 +1166,13 @@ var Schema = GearSchema{
 			{Key: "skating", LabelDE: "Langlauf Skating", Labels: localizedLabels("Langlauf Skating", map[string]string{"de": "Langlauf Skating", "en": "Cross-country skating", "es": "Fondo skating", "fr": "Ski de fond skating", "it": "Fondo skating"})},
 			{Key: "backcountry", LabelDE: "Backcountry-Langlauf", Labels: localizedLabels("Backcountry-Langlauf", map[string]string{"de": "Backcountry-Langlauf", "en": "Backcountry Nordic", "es": "Esquí nórdico de travesía", "fr": "Ski de randonnée nordique", "it": "Sci escursionismo"})},
 		}},
+		{Key: "ski.binding_type", Options: []OptionValue{
+			{Key: "alpine", LabelDE: "Alpin", Labels: localizedLabels("Alpin", map[string]string{"de": "Alpin", "en": "Alpine", "es": "Alpina", "fr": "Alpine", "it": "Alpino"})},
+			{Key: "pin", LabelDE: "Pin (Tour)", Labels: localizedLabels("Pin (Tour)", map[string]string{"de": "Pin (Tour)", "en": "Pin (touring)", "es": "De pines (travesía)", "fr": "À inserts (randonnée)", "it": "Ad attacchini (scialpinismo)"})},
+			{Key: "frame", LabelDE: "Rahmen (Tour)", Labels: localizedLabels("Rahmen (Tour)", map[string]string{"de": "Rahmen (Tour)", "en": "Frame (touring)", "es": "De placa (travesía)", "fr": "À plaque (randonnée)", "it": "A telaio (scialpinismo)"})},
+			{Key: "telemark", LabelDE: "Telemark", Labels: localizedLabels("Telemark", map[string]string{"de": "Telemark", "en": "Telemark", "es": "Telemark", "fr": "Télémark", "it": "Telemark"})},
+			{Key: "cross_country", LabelDE: "Langlauf", Labels: localizedLabels("Langlauf", map[string]string{"de": "Langlauf", "en": "Cross-country", "es": "Fondo", "fr": "Ski de fond", "it": "Fondo"})},
+		}},
 		{Key: "snowboard.type", Options: []OptionValue{
 			{Key: "all_mountain", LabelDE: "Allmountain", Labels: localizedLabels("Allmountain", map[string]string{"de": "Allmountain", "en": "All-mountain", "es": "All-mountain", "fr": "All-mountain", "it": "All-mountain"})},
 			{Key: "freestyle", LabelDE: "Freestyle", Labels: localizedLabels("Freestyle", map[string]string{"de": "Freestyle", "en": "Freestyle", "es": "Freestyle", "fr": "Freestyle", "it": "Freestyle"})},
@@ -1254,6 +1261,11 @@ var Schema = GearSchema{
 		{
 			Key: "bike.speeds", LabelDE: "Gangzahl", ValueType: "number",
 			Labels: localizedLabels("Gangzahl", map[string]string{"de": "Gangzahl", "en": "Number of speeds", "es": "Número de velocidades", "fr": "Nombre de vitesses", "it": "Numero di velocità"}),
+		},
+		{
+			Key: "apparel.removable_liner", LabelDE: "Herausnehmbares Innenfutter", ValueType: "enum",
+			Labels:       localizedLabels("Herausnehmbares Innenfutter", map[string]string{"de": "Herausnehmbares Innenfutter", "en": "Removable liner", "es": "Forro extraíble", "fr": "Doublure amovible", "it": "Fodera rimovibile"}),
+			OptionSetKey: "yes_no",
 		},
 		{
 			Key: "bike.frame_material", LabelDE: "Rahmenmaterial", ValueType: "search_enum",
@@ -2411,6 +2423,11 @@ var Schema = GearSchema{
 			Key: "climb.belay_type", LabelDE: "Bauart", ValueType: "search_enum",
 			Labels:       localizedLabels("Bauart", map[string]string{"de": "Bauart", "en": "Type", "es": "Tipo", "fr": "Type", "it": "Tipo"}),
 			OptionSetKey: "climb.belay_type",
+		},
+		{
+			Key: "ski.binding_type", LabelDE: "Bindungsart", ValueType: "search_enum",
+			Labels:       localizedLabels("Bindungsart", map[string]string{"de": "Bindungsart", "en": "Binding type", "es": "Tipo de fijación", "fr": "Type de fixation", "it": "Tipo di attacco"}),
+			OptionSetKey: "ski.binding_type",
 		},
 		{
 			Key: "watercraft.construction", LabelDE: "Bauweise", ValueType: "search_enum",
@@ -5296,6 +5313,143 @@ var Schema = GearSchema{
 				Scopes:   []string{"bike"},
 			},
 		},
+		{
+			Key:           "shoes.insole",
+			LabelDE:       "Einlegesohle",
+			Labels:        localizedLabels("Einlegesohle", map[string]string{"de": "Einlegesohle", "en": "Insole", "es": "Plantilla", "fr": "Semelle intérieure", "it": "Soletta"}),
+			AttributeKeys: []string{"shoes.size"},
+			Group:         "general",
+			Usage:         "wear",
+			Workshop: &catalog.PartDefaults{
+				Behavior: "reusable",
+				Icon:     "insole",
+				Scopes:   []string{"shoes"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Einlage", "en": "Footbed", "es": "Plantilla interior", "fr": "Semelle de propreté", "it": "Plantare"},
+				},
+				Metrics: []string{"distance_m", "activity_count"},
+			},
+		},
+		{
+			Key:           "shoes.laces",
+			LabelDE:       "Schnürsenkel",
+			Labels:        localizedLabels("Schnürsenkel", map[string]string{"de": "Schnürsenkel", "en": "Shoelaces", "es": "Cordones", "fr": "Lacets", "it": "Lacci"}),
+			AttributeKeys: []string{"length_cm"},
+			Group:         "general",
+			Usage:         "wear",
+			Workshop: &catalog.PartDefaults{
+				Behavior: "reusable",
+				Icon:     "laces",
+				Scopes:   []string{"shoes"},
+			},
+		},
+		{
+			Key:           "ski.binding",
+			LabelDE:       "Bindung",
+			Labels:        localizedLabels("Bindung", map[string]string{"de": "Bindung", "en": "Binding", "es": "Fijación", "fr": "Fixation", "it": "Attacco"}),
+			AttributeKeys: []string{"ski.binding_type"},
+			Group:         "general",
+			Workshop: &catalog.PartDefaults{
+				Behavior: "reusable",
+				Icon:     "binding",
+				Scopes:   []string{"winter"},
+			},
+		},
+		{
+			Key:           "ski.skin",
+			LabelDE:       "Steigfell",
+			Labels:        localizedLabels("Steigfell", map[string]string{"de": "Steigfell", "en": "Climbing skin", "es": "Piel de foca", "fr": "Peau de montée", "it": "Pelle di foca"}),
+			AttributeKeys: []string{"length_cm"},
+			Group:         "general",
+			Usage:         "wear",
+			Workshop: &catalog.PartDefaults{
+				Behavior: "reusable",
+				Icon:     "skin",
+				Scopes:   []string{"winter"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Skifell", "en": "Ski skin", "es": "Piel de ascenso", "fr": "Peau de phoque", "it": "Pelle da sci"},
+				},
+				Metrics: []string{"elevation_gain_m", "distance_m"},
+			},
+		},
+		{
+			Key:           "watercraft.seat",
+			LabelDE:       "Sitz",
+			Labels:        localizedLabels("Sitz", map[string]string{"de": "Sitz", "en": "Seat", "es": "Asiento", "fr": "Siège", "it": "Sedile"}),
+			AttributeKeys: []string{"material", "dimensions"},
+			Group:         "general",
+			Workshop: &catalog.PartDefaults{
+				Behavior: "reusable",
+				Icon:     "seat",
+				Scopes:   []string{"water"},
+			},
+		},
+		{
+			Key:     "dive_mask.strap",
+			LabelDE: "Maskenband",
+			Labels:  localizedLabels("Maskenband", map[string]string{"de": "Maskenband", "en": "Mask strap", "es": "Correa de máscara", "fr": "Sangle de masque", "it": "Cinghiolo della maschera"}),
+			Group:   "general",
+			Workshop: &catalog.PartDefaults{
+				Behavior: "reusable",
+				Icon:     "strap",
+				Scopes:   []string{"diving"},
+			},
+		},
+		{
+			Key:     "climb.rope_bag",
+			LabelDE: "Seiltasche",
+			Labels:  localizedLabels("Seiltasche", map[string]string{"de": "Seiltasche", "en": "Rope bag", "es": "Bolsa para cuerda", "fr": "Sac à corde", "it": "Sacco portacorda"}),
+			Group:   "general",
+			Workshop: &catalog.PartDefaults{
+				Behavior: "reusable",
+				Icon:     "bag",
+				Scopes:   []string{"climb"},
+			},
+		},
+		{
+			Key:     "apparel.liner",
+			LabelDE: "Innenfutter",
+			Labels:  localizedLabels("Innenfutter", map[string]string{"de": "Innenfutter", "en": "Liner", "es": "Forro", "fr": "Doublure", "it": "Fodera"}),
+			Group:   "general",
+			Workshop: &catalog.PartDefaults{
+				Behavior: "reusable",
+				Icon:     "liner",
+				Scopes:   []string{"apparel"},
+			},
+		},
+		{
+			Key:     "other.case",
+			LabelDE: "Hülle",
+			Labels:  localizedLabels("Hülle", map[string]string{"de": "Hülle", "en": "Case", "es": "Funda", "fr": "Étui", "it": "Custodia"}),
+			Group:   "general",
+			Workshop: &catalog.PartDefaults{
+				Behavior: "reusable",
+				Icon:     "case",
+				Scopes:   []string{"other"},
+			},
+		},
+		{
+			Key:     "other.insert",
+			LabelDE: "Einsatz",
+			Labels:  localizedLabels("Einsatz", map[string]string{"de": "Einsatz", "en": "Insert", "es": "Inserto", "fr": "Insert", "it": "Inserto"}),
+			Group:   "general",
+			Workshop: &catalog.PartDefaults{
+				Behavior: "reusable",
+				Icon:     "insert",
+				Scopes:   []string{"other"},
+			},
+		},
+		{
+			Key:     "other.accessory",
+			LabelDE: "Zubehör",
+			Labels:  localizedLabels("Zubehör", map[string]string{"de": "Zubehör", "en": "Accessory", "es": "Accesorio", "fr": "Accessoire", "it": "Accessorio"}),
+			Group:   "general",
+			Workshop: &catalog.PartDefaults{
+				Behavior: "reusable",
+				Icon:     "accessory",
+				Scopes:   []string{"climb", "other"},
+			},
+		},
 	},
 	Templates: []catalog.WorkshopTemplate{
 		catalog.WorkshopTemplate{
@@ -5561,6 +5715,153 @@ var Schema = GearSchema{
 							Values: []string{"chain_derailleur"},
 						},
 					},
+				},
+			},
+		},
+		catalog.WorkshopTemplate{
+			Key:      "shoes",
+			Labels:   catalog.Labels{"de": "Schuhpaar", "en": "Pair of shoes", "es": "Par de zapatos", "fr": "Paire de chaussures", "it": "Paio di scarpe"},
+			GearType: "shoes",
+			Metrics:  []string{"distance_m", "activity_count"},
+			Hidden:   true,
+			Slots: []catalog.WorkshopSlot{
+				catalog.WorkshopSlot{
+					Key:           "insole",
+					ComponentType: "shoes.insole",
+				},
+				catalog.WorkshopSlot{
+					Key:           "laces",
+					ComponentType: "shoes.laces",
+				},
+			},
+		},
+		catalog.WorkshopTemplate{
+			Key:      "ski",
+			Labels:   catalog.Labels{"de": "Skipaar", "en": "Pair of skis", "es": "Par de esquís", "fr": "Paire de skis", "it": "Paio di sci"},
+			GearType: "ski",
+			Metrics:  []string{"elevation_gain_m", "elevation_loss_m", "activity_count"},
+			Tasks: []catalog.TaskDefault{
+				catalog.TaskDefault{
+					Key:    "wax",
+					Labels: catalog.Labels{"de": "Wachsen", "en": "Wax", "es": "Encerar", "fr": "Farter", "it": "Sciolinare"},
+					Conditions: []catalog.TaskCondition{
+						catalog.TaskCondition{
+							Metric: "activity_count",
+							Limit:  6,
+							Lead:   new(int(1)),
+						},
+					},
+				},
+			},
+			Hidden: true,
+			Slots: []catalog.WorkshopSlot{
+				catalog.WorkshopSlot{
+					Key:           "binding",
+					ComponentType: "ski.binding",
+				},
+				catalog.WorkshopSlot{
+					Key:           "skin",
+					ComponentType: "ski.skin",
+				},
+			},
+		},
+		catalog.WorkshopTemplate{
+			Key:      "kayak",
+			Labels:   catalog.Labels{"de": "Kajak", "en": "Kayak", "es": "Kayak", "fr": "Kayak", "it": "Kayak"},
+			GearType: "watercraft.kayak",
+			Metrics:  []string{"moving_time_s", "distance_m"},
+			Hidden:   true,
+			Slots: []catalog.WorkshopSlot{
+				catalog.WorkshopSlot{
+					Key:           "seat",
+					ComponentType: "watercraft.seat",
+					Multiple:      true,
+				},
+			},
+		},
+		catalog.WorkshopTemplate{
+			Key:      "mask",
+			Labels:   catalog.Labels{"de": "Tauchmaske", "en": "Diving mask", "es": "Máscara de buceo", "fr": "Masque de plongée", "it": "Maschera da sub"},
+			GearType: "dive_mask",
+			Metrics:  []string{"activity_count"},
+			Hidden:   true,
+			Slots: []catalog.WorkshopSlot{
+				catalog.WorkshopSlot{
+					Key:           "strap",
+					ComponentType: "dive_mask.strap",
+				},
+			},
+		},
+		catalog.WorkshopTemplate{
+			Key:      "rope",
+			Labels:   catalog.Labels{"de": "Kletterseil", "en": "Climbing rope", "es": "Cuerda de escalada", "fr": "Corde d’escalade", "it": "Corda da arrampicata"},
+			GearType: "climb.rope",
+			Metrics:  []string{"activity_count"},
+			Hidden:   true,
+			Slots: []catalog.WorkshopSlot{
+				catalog.WorkshopSlot{
+					Key:           "bag",
+					ComponentType: "climb.rope_bag",
+					Template:      "rope_bag",
+				},
+			},
+		},
+		catalog.WorkshopTemplate{
+			Key:           "rope_bag",
+			Labels:        catalog.Labels{"de": "Seiltasche", "en": "Rope bag", "es": "Bolsa para cuerda", "fr": "Sac à corde", "it": "Sacco portacorda"},
+			ComponentType: "climb.rope_bag",
+			Hidden:        true,
+			Slots: []catalog.WorkshopSlot{
+				catalog.WorkshopSlot{
+					Key:           "accessory",
+					ComponentType: "other.accessory",
+					Multiple:      true,
+				},
+			},
+		},
+		catalog.WorkshopTemplate{
+			Key:           "apparel",
+			Labels:        catalog.Labels{"de": "Jacke", "en": "Jacket", "es": "Chaqueta", "fr": "Veste", "it": "Giacca"},
+			GearType:      "apparel.jacket",
+			AttributeKeys: []string{"apparel.removable_liner"},
+			Metrics:       []string{"activity_count"},
+			Hidden:        true,
+			Slots: []catalog.WorkshopSlot{
+				catalog.WorkshopSlot{
+					Key:           "liner",
+					ComponentType: "apparel.liner",
+					When: []catalog.SlotCondition{
+						catalog.SlotCondition{
+							Ref:    "apparel.removable_liner",
+							Values: []string{"yes"},
+						},
+					},
+				},
+			},
+		},
+		catalog.WorkshopTemplate{
+			Key:      "other",
+			Labels:   catalog.Labels{"de": "Sonstiges", "en": "Other", "es": "Otros", "fr": "Autre", "it": "Altro"},
+			GearType: "other",
+			Metrics:  []string{"activity_count"},
+			Hidden:   true,
+			Slots: []catalog.WorkshopSlot{
+				catalog.WorkshopSlot{
+					Key:           "case",
+					ComponentType: "other.case",
+					Template:      "case",
+				},
+			},
+		},
+		catalog.WorkshopTemplate{
+			Key:           "case",
+			Labels:        catalog.Labels{"de": "Hülle", "en": "Case", "es": "Funda", "fr": "Étui", "it": "Custodia"},
+			ComponentType: "other.case",
+			Hidden:        true,
+			Slots: []catalog.WorkshopSlot{
+				catalog.WorkshopSlot{
+					Key:           "insert",
+					ComponentType: "other.insert",
 				},
 			},
 		},

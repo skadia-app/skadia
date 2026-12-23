@@ -767,6 +767,13 @@ func TestWorkshopCatalogRejectsInvalidDefinitions(t *testing.T) {
 			s, _ := r.Templates["bike.wheel"].Slot("sealant")
 			s.RequiresClosed[0] = "tube"
 		}, "closure"},
+		{"template cycle", func(r *catalog.Registry) {
+			tpl := r.Templates["case"]
+			tpl.Slots[0].ComponentType = "other.case"
+			tpl.Slots[0].Template = "case"
+		}, "cyclic template"},
+		{"task count", func(r *catalog.Registry) { r.Templates["ski"].Tasks[0].Conditions[0].Limit = 2.5 }, "condition"},
+		{"task lead", func(r *catalog.Registry) { r.Templates["ski"].Tasks[0].Conditions[0].Lead = new(6) }, "lead"},
 		{"duplicate key", func(r *catalog.Registry) { r.AddComponentType("bike.chain", catalog.Type{}) }, "duplicate"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
