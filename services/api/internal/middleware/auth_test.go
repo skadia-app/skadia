@@ -1,7 +1,9 @@
 package middleware_test
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -81,6 +83,28 @@ func TestJWTAuthRejectsInactiveUserEvenWithValidToken(t *testing.T) {
 
 	if rr.Code != http.StatusUnauthorized {
 		t.Fatalf("status=%d, want 401 for inactive user", rr.Code)
+	}
+}
+
+// A client that leaves during the account check is not signed in, and its
+// request is no failure of the server.
+func TestJWTAuthKeepsClosedRequestOutOfErrorLog(t *testing.T) {
+	db := &database.DB{Pool: testdb.Open(t)}
+	secret := []byte(strings.Repeat("a", 32))
+	token, err := auth.IssueJWT(uuid.NewString(), false, true, false, secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logged bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	ctx, closeRequest := context.WithCancel(t.Context())
+	closeRequest()
+	next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("request passed without account check") })
+	middleware.Logger(middleware.NewJWTAuthWithDB(secret, db).Middleware(next)).ServeHTTP(httptest.NewRecorder(), requestWithBearer(t, token).WithContext(ctx))
+	if strings.Contains(logged.String(), "level=ERROR") || !strings.Contains(logged.String(), "status=499") {
+		t.Fatalf("log: %s", &logged)
 	}
 }
 

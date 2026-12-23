@@ -2,7 +2,11 @@ package middleware
 
 import (
 	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -55,4 +59,43 @@ func TestLoggerChatDeadlineAndDisconnect(t *testing.T) {
 		t.Fatalf("heartbeat %q: %v", line, err)
 	}
 	<-stopped
+}
+
+// A client that leaves is no server error; a failure or a timeout while the
+// client still waits is one.
+func TestLoggerSeparatesClosedRequestsFromFailures(t *testing.T) {
+	var logged bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	closed, closeRequest := context.WithCancel(t.Context())
+	closeRequest()
+	expired, stop := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer stop()
+	answer := func(code int) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) }
+	}
+	for name, tc := range map[string]struct {
+		ctx     context.Context
+		handler http.HandlerFunc
+		status  int
+		level   string
+	}{
+		"closed, server error":    {closed, answer(http.StatusServiceUnavailable), 503, "ERROR"},
+		"closed, left unanswered": {closed, func(http.ResponseWriter, *http.Request) {}, 499, "INFO"},
+		"closed after the answer": {closed, answer(http.StatusOK), 200, "INFO"},
+		"closed after a body":     {closed, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("{}")) }, 200, "INFO"},
+		"failure":                 {t.Context(), answer(http.StatusInternalServerError), 500, "ERROR"},
+		"timeout":                 {expired, answer(http.StatusServiceUnavailable), 503, "ERROR"},
+	} {
+		logged.Reset()
+		Logger(tc.handler).ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(tc.ctx, http.MethodGet, "/", nil))
+		var entry struct {
+			Level  string
+			Status int
+		}
+		if err := json.Unmarshal(logged.Bytes(), &entry); err != nil || entry.Status != tc.status || entry.Level != tc.level {
+			t.Errorf("%s: %s %v", name, &logged, err)
+		}
+	}
 }

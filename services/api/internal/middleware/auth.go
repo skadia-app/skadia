@@ -296,6 +296,10 @@ func (j *JWTAuth) authenticateJWT(w http.ResponseWriter, r *http.Request, tokenS
 				writeJSONError(w, http.StatusUnauthorized, "invalid or inactive account")
 				return
 			}
+			if ClientGone(r, err) {
+				writeJSONError(w, statusClientClosed, "client closed request")
+				return
+			}
 			slog.Error("JWT account state revalidation failed", "error", err)
 			writeJSONError(w, http.StatusServiceUnavailable, "auth state unavailable")
 			return
@@ -379,6 +383,10 @@ func (j *JWTAuth) authenticateAPIKey(w http.ResponseWriter, r *http.Request, raw
 				j.rl.Allow(failKey, 10.0/60, 20)
 			}
 			writeJSONError(w, http.StatusUnauthorized, "invalid or expired API key")
+			return
+		}
+		if ClientGone(r, err) {
+			writeJSONError(w, statusClientClosed, "client closed request")
 			return
 		}
 		slog.Error("API key authentication lookup failed", "error", err)
