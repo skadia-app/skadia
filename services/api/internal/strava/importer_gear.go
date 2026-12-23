@@ -12,6 +12,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
 // GearImporter reads bikes, shoes, and components from a Strava export.
@@ -97,7 +98,9 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 	if err := unreadable[last]; err != nil {
 		fail(&partCount, last, 1, importutil.FailedFileUnreadable, err)
 	} else if rows := fileRows[last]; len(rows) > 1 {
-		g.importParts(ctx, params, rows, bikes, progress, &partCount, result)
+		if err := g.importParts(ctx, params, rows, bikes, progress, &partCount, result); err != nil {
+			fail(&partCount, last, len(rows)-1, importutil.FailedEntryNotSaved, err)
+		}
 	}
 	result.AddKind(partCount)
 
@@ -159,50 +162,110 @@ func (g *GearImporter) importGear(ctx context.Context, params ImportParams, f ge
 	}
 }
 
-// importParts creates the parts of the bikes that are not there yet by name.
-func (g *GearImporter) importParts(ctx context.Context, params ImportParams, rows [][]string, bikes []sourceGear, progress func(), count *importutil.KindResult, result *ImportResult) {
+// importParts records the parts of the bikes. The export does not say when a
+// part was mounted or whether it still is, so it lists every generation. The
+// type of a part the account has already stays, because it may have been chosen
+// by hand. An error means that no part was handled.
+func (g *GearImporter) importParts(ctx context.Context, params ImportParams, rows [][]string, bikes []sourceGear, progress func(), count *importutil.KindResult, result *ImportResult) error {
+	switched, err := params.DB.WorkshopTakenOver(ctx, params.UserID)
+	if err != nil {
+		return fmt.Errorf("read workshop state: %w", err)
+	}
+	type sourcePart struct {
+		label, gearID, typeText string
+		index                   int // of the row among those of its bike
+	}
+	types := gear.Schema.ComponentTypeResolver()
 	hdr := CSVHeader(rows[0])
-	for i, row := range rows[1:] {
-		progress()
-		bikeName, compType := hdrVal(row, hdr, "Fahrradname"), hdrVal(row, hdr, "Komponentenart")
-		compBrand, compModel := hdrVal(row, hdr, "Komponentenmarke"), hdrVal(row, hdr, "Komponentenmodell")
-		compName := strings.TrimSpace(compType + " " + compModel)
-		label := strings.TrimPrefix(bikeName+": "+compName, ": ")
-		fail := func(err error) {
-			count.Fail(1, importutil.FailedEntryNotSaved, label)
-			result.Errors = append(result.Errors, fmt.Sprintf("gear component row %d: %s", i+1, importutil.SafeErrorReason(err)))
+	parts := make([]sourcePart, 0, len(rows)-1)
+	var gearIDs []string
+	byGear := map[string][]database.ImportedEquipment{}
+	bikeIDs := map[string]namedGear{}
+	for _, row := range rows[1:] {
+		bikeName, typeText := hdrVal(row, hdr, "Fahrradname"), hdrVal(row, hdr, "Komponentenart")
+		brand, modelName := hdrVal(row, hdr, "Komponentenmarke"), hdrVal(row, hdr, "Komponentenmodell")
+		name := strings.TrimSpace(typeText + " " + modelName)
+		if name == "" {
+			name = cmp.Or(brand, "other")
 		}
-
-		bike, err := gearNamed(ctx, params.DB, params.UserID, "bike", bikeName, bikes)
+		bike, known := bikeIDs[bikeName]
+		if !known {
+			if bike, err = gearNamed(ctx, params.DB, params.UserID, "bike", bikeName, bikes); err != nil {
+				return err
+			}
+			bikeIDs[bikeName] = bike
+		}
+		part := sourcePart{label: strings.TrimPrefix(bikeName+": "+name, ": "), typeText: typeText}
+		if part.gearID = bike.single(); part.gearID != "" {
+			part.index = len(byGear[part.gearID])
+			if part.index == 0 {
+				gearIDs = append(gearIDs, part.gearID)
+			}
+			// A type without a match keeps the text of the export, so that it
+			// can be recognized and corrected.
+			mapped, known := types.ResolveFor("bike", typeText)
+			byGear[part.gearID] = append(byGear[part.gearID], database.ImportedEquipment{
+				Source: []string{"strava", bikeName, typeText, brand, modelName}, Name: name, Brand: brand, Model: modelName,
+				Type: cmp.Or(mapped, typeText, "other"), KnownType: known})
+		}
+		parts = append(parts, part)
+	}
+	matches := map[string][]database.ImportMatch{}
+	for i, gearID := range gearIDs {
+		found, err := params.DB.ImportParts(ctx, params.UserID, gearID, byGear[gearID])
 		if err != nil {
-			fail(err)
-			continue
+			slog.Warn("strava gear: parts of a bike not imported", "module", "gear", "category", "component", "bike", i+1, "parts", len(byGear[gearID]), "reason", importutil.LogReason(err))
+			result.Errors = append(result.Errors, fmt.Sprintf("gear component bike %d: %s", i+1, importutil.SafeErrorReason(err)))
+			params.DB.NewImportTracker(ctx, params.UserID, "strava", "", nil, jobBatchID(params), model.ImportTypeGear).Error(ctx, err)
 		}
-		gearID := bike.single()
-		if gearID == "" {
+		matches[gearID] = found
+		for range byGear[gearID] {
+			progress()
+		}
+	}
+
+	for _, part := range parts {
+		if part.gearID == "" {
+			progress()
 			count.Open++
-			importutil.AddReview(&count.Review, importutil.ReviewPartGear, label)
+			importutil.AddReview(&count.Review, importutil.ReviewPartGear, part.label)
 			continue
 		}
-
-		mappedType := mapComponentType(compType)
-		exists, err := g.skipOrUpdateExistingComponent(ctx, params, gearID, compName, mappedType, i+1)
-		if err != nil {
-			fail(err)
+		if matches[part.gearID] == nil {
+			count.Fail(1, importutil.FailedEntryNotSaved, part.label)
 			continue
 		}
-		if exists {
+		row, match := byGear[part.gearID][part.index], matches[part.gearID][part.index]
+		if !match.Created {
+			switch {
+			case match.Review == workshop.ReviewPending:
+				count.Open++
+				importutil.AddReview(&count.Review, importutil.ReviewPartType, part.label)
+				continue
+			case match.Unproven:
+				importutil.AddReview(&count.Review, importutil.ReviewPartPlace, part.label)
+			case !row.KnownType && match.ID != "" && match.Type == part.typeText:
+				importutil.AddReview(&count.Review, importutil.ReviewPartType, part.label)
+			}
 			count.Skipped++
 			continue
 		}
-		create := &model.GearComponentCreate{Name: compName, Type: mappedType, Brand: optional(compBrand), Model: optional(compModel)}
-		if _, err := params.DB.CreateComponent(ctx, gearID, create); err != nil {
-			slog.Warn("strava gear: create component failed", "module", "gear", "category", "component", "row", i+1, "type", mappedType, "reason", importutil.LogReason(err))
-			fail(err)
-			continue
+		if match.Similar {
+			importutil.AddReview(&count.Review, importutil.ReviewSimilar, part.label)
+		}
+		if !row.KnownType {
+			importutil.AddReview(&count.Review, importutil.ReviewPartType, part.label)
+			if switched {
+				count.Open++
+				continue
+			}
 		}
 		count.Created++
+		if switched {
+			importutil.AddReview(&count.Review, importutil.ReviewPartPlace, part.label)
+		}
 	}
+	return nil
 }
 
 func jobBatchID(params ImportParams) *string { return optional(params.JobID) }
@@ -322,58 +385,6 @@ func boolString(value bool) string {
 	return "false"
 }
 
-// mapComponentType normalises German component type names.
-func mapComponentType(compType string) string {
-	compType = strings.TrimSpace(compType)
-	lower := strings.ToLower(compType)
-	switch {
-	case containsAnyFolded(lower, "kettenblatt", "chainring"):
-		return "bike.chainring"
-	case containsAnyFolded(lower, "kette", "chain"):
-		return "bike.chain"
-	case strings.Contains(lower, "rahmen"):
-		return "bike.frame"
-	case containsAnyFolded(lower, "gabel", "fork"):
-		return "bike.fork"
-	case containsAnyFolded(lower, "daempfer", "dämpfer", "shock"):
-		return "bike.shock"
-	case containsAnyFolded(lower, "reifen", "tire"):
-		return "bike.tire"
-	case containsAnyFolded(lower, "schlauch", "tube"):
-		return "bike.tube"
-	case containsAnyFolded(lower, "kassette", "cassette", "zahnkranz"):
-		return "bike.cassette"
-	case containsAnyFolded(lower, "bremsbelag", "bremsbeläg", "brake pad", "pad"):
-		return "bike.brake_pads"
-	case containsAnyFolded(lower, "bremse", "brake"):
-		return "bike.brake"
-	case strings.Contains(lower, "pedale"), strings.Contains(lower, "pedal"):
-		return "bike.pedals"
-	case strings.Contains(lower, "sattelstütze"), strings.Contains(lower, "sattelstuetze"), strings.Contains(lower, "seatpost"):
-		return "bike.seatpost"
-	case strings.Contains(lower, "sattel"), strings.Contains(lower, "saddle"):
-		return "bike.saddle"
-	case strings.Contains(lower, "lenker"), strings.Contains(lower, "handlebar"):
-		return "bike.handlebar"
-	case strings.Contains(lower, "vorbau"), strings.Contains(lower, "stem"):
-		return "bike.stem"
-	case strings.Contains(lower, "kurbel"), strings.Contains(lower, "crank"):
-		return "bike.crank_arms"
-	case strings.Contains(lower, "umwerfer"), strings.Contains(lower, "front derailleur"):
-		return "bike.front_derailleur"
-	case strings.Contains(lower, "schaltwerk"), strings.Contains(lower, "derailleur"):
-		return "bike.rear_derailleur"
-	case strings.Contains(lower, "laufrad"), strings.Contains(lower, "wheel"):
-		return "bike.wheel"
-	case strings.Contains(lower, "felge"), strings.Contains(lower, "rim"):
-		return "bike.rim"
-	case strings.Contains(lower, "nabe"), strings.Contains(lower, "hub"):
-		return "bike.hub"
-	default:
-		return "other"
-	}
-}
-
 func containsAnyFolded(value string, needles ...string) bool {
 	lower := strings.ToLower(value)
 	for _, needle := range needles {
@@ -382,22 +393,4 @@ func containsAnyFolded(value string, needles ...string) bool {
 		}
 	}
 	return false
-}
-
-func (g *GearImporter) skipOrUpdateExistingComponent(ctx context.Context, params ImportParams, gearID, name, mappedType string, rowNum int) (bool, error) {
-	candidates, err := params.DB.FindComponentsByName(ctx, gearID, name)
-	if err != nil {
-		slog.Warn("strava gear: find existing component failed", "module", "gear", "category", "component", "row", rowNum, "reason", importutil.LogReason(err))
-		return false, err
-	}
-	if len(candidates) == 0 {
-		return false, nil
-	}
-	if mappedType != "" && candidates[0].Type != mappedType {
-		if _, err := params.DB.UpdateComponent(ctx, candidates[0].ID, nil, &mappedType, nil, nil, nil, nil, nil, nil, nil, nil, nil); err != nil {
-			slog.Warn("strava gear: update existing component type failed", "module", "gear", "category", "component", "row", rowNum, "type", mappedType, "reason", importutil.LogReason(err))
-			return true, err
-		}
-	}
-	return true, nil
 }

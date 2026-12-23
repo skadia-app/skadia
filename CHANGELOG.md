@@ -86,6 +86,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Best efforts in activity details load much faster in accounts with many activities, most of all for activities without best efforts (#361).
 - An open Skadia page causes much less database work while no jobs run. The server checks every 5 seconds with one query for all open pages whether jobs changed, and reads and sends only what did. Every open page still receives the complete state once a minute.
 - Malformed equipment and component IDs in API paths return `404 Not Found`, like unknown ones. Rate-limited endpoints consistently report the error code `too_many_requests`.
+- Equipment imports report every item, part and assignment they could not match with certainty, with the original text, instead of guessing. Same-named items stay separate, parts are offered for review, and importing the same export again creates no duplicates.
 
 ### Removed
 
