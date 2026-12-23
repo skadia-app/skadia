@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -33,7 +34,7 @@ func (m sportFlowShadowFS) Get(_ context.Context, _, fileID string) (io.ReadClos
 	defer m.mu.Unlock()
 	blob, ok := m.blobs[fileID]
 	if !ok {
-		return nil, fmt.Errorf("file %s not found", fileID)
+		return nil, fmt.Errorf("file %s: %w", fileID, os.ErrNotExist)
 	}
 	return io.NopCloser(bytes.NewReader(blob)), nil
 }

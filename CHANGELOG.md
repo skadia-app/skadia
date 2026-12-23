@@ -108,6 +108,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 - When the same sensor file, course, workout or segment is imported twice at the same time, its original file is stored once. An import no longer fails because another one takes the same file name at that moment.
 - If the measurements of a Garmin sensor file cannot be stored completely, the import keeps the rest, such as the resting heart rate of the day, and the import history says that some records failed.
+- Restoring an account export keeps the saved edits of an activity available in the editor, and they can be applied right away. Before, the editor showed none. Accounts restored earlier stay as they are.
+- If the storage cannot be read for a moment, the editor reports an error instead of showing no edits, and a new trim or split no longer replaces the edits saved before.
 - On narrow screens the import history can be scrolled sideways. Before, the duration, the activity and the date were cut off.
 - The import history lists a sensor file, course, workout or segment from the hot folder under its own type when the import fails. Before, it appeared as an activity.
 - The place search lists a street with a very common name once. Before, a long street could appear as several results when the map data splits it into many parts.

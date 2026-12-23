@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -62,6 +63,9 @@ func (b *S3Backend) Read(ctx context.Context, path string, opts *BackendOpts) (i
 		Bucket: aws.String(b.bucket(opts)),
 		Key:    aws.String(path),
 	})
+	if _, missing := errors.AsType[*s3types.NoSuchKey](err); missing {
+		err = errors.Join(os.ErrNotExist, err) // as the local storage reports it
+	}
 	if err != nil {
 		return nil, fmt.Errorf("s3 get %s: %w", path, err)
 	}

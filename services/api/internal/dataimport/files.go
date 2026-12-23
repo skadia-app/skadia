@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
@@ -246,7 +248,6 @@ func (e *Engine) importFileByID(
 		if newID, ok := idMap.GetIfExists(*rec.ParentID); ok {
 			parentID = &newID
 		}
-		// else: parent not yet imported — leave nil, will be set when parent is created.
 	}
 
 	entry := shadowfs.FileEntry{
@@ -457,5 +458,30 @@ func (e *Engine) importEditSidecars(
 				fmt.Sprintf("Edit sidecar %s: %v", oldFileID, err))
 		}
 	}
+	if err := linkEditSidecars(ctx, e.DB, userID); err != nil {
+		return fmt.Errorf("link edits to their activities: %w", err)
+	}
 	return nil
+}
+
+// linkEditSidecars lets the activities refer to their edit files. Their rows are
+// stored first, because the files need the new activity IDs. The owner recorded
+// with the file decides, not the exported reference: that is empty in exports of
+// accounts restored without it, and a merged activity can name the file of its
+// source. Edits that the user has saved in the meantime stay.
+func linkEditSidecars(ctx context.Context, pool *pgxpool.Pool, userID string) error {
+	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		if err := setImportUserRLS(ctx, tx, userID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			WITH edits AS (
+			    SELECT id, parent_id FROM user_files
+			    WHERE user_id = $1 AND file_type = 'edit' AND parent_type = 'activity'
+			    FOR KEY SHARE
+			)
+			UPDATE activities a SET sidecar_file_id = edits.id FROM edits
+			WHERE a.id = edits.parent_id AND a.user_id = $1 AND a.sidecar_file_id IS NULL`, userID)
+		return err
+	})
 }

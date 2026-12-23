@@ -6,9 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -45,21 +45,11 @@ func (h *Handler) GetActivityEdits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Load sidecar from ShadowFS via owned sidecar_file_id.
-	var rawData []byte
-	sidecarFileID, err := ownedEditSidecarFileID(r.Context(), h.DB.Pool, userID, activityID)
+	sidecar, _, err := h.loadEditSidecar(r.Context(), userID, activityID)
 	if err != nil {
-		slog.Error("editor: resolve edit sidecar failed", "id", activityID, "error", err)
+		slog.Error("editor: load edit sidecar failed", "id", activityID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load edit sidecar", r.URL.Path)
 		return
-	}
-
-	if sidecarFileID != "" && h.ShadowFS != nil {
-		rc, getErr := h.ShadowFS.Get(r.Context(), userID, sidecarFileID)
-		if getErr == nil {
-			rawData, _ = io.ReadAll(rc)
-			rc.Close()
-		}
 	}
 
 	resp := editDraftResponse{
@@ -68,12 +58,8 @@ func (h *Handler) GetActivityEdits(w http.ResponseWriter, r *http.Request) {
 		CreatedAt:  time.Now(),
 		UpdatedAt:  time.Now(),
 		Edits:      []editor.Edit{}}
-	if rawData != nil {
-		if err := json.Unmarshal(rawData, &resp.EditSidecar); err != nil {
-			slog.Error("editor: unmarshal sidecar failed", "id", activityID, "error", err)
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to parse edit sidecar", r.URL.Path)
-			return
-		}
+	if sidecar != nil {
+		resp.EditSidecar = *sidecar
 	}
 
 	edits, err := h.DB.ListActivityWindowEdits(r.Context(), activityID, userID)
@@ -494,39 +480,18 @@ func (h *Handler) ApplyActivityEdits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 1. Load the owned sidecar from ShadowFS.
-	var sidecar editor.EditSidecar
-	hasSidecar := false
-	{
-		var rawSidecar []byte
-		sfID, resolveErr := ownedEditSidecarFileID(r.Context(), h.DB.Pool, userID, activityID)
-		if resolveErr != nil {
-			slog.Error("editor: resolve edit sidecar failed", "id", activityID, "error", resolveErr)
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load edit sidecar", r.URL.Path)
-			return
-		}
-		if sfID != "" && h.ShadowFS != nil {
-			if rc, getErr := h.ShadowFS.Get(r.Context(), userID, sfID); getErr == nil {
-				rawSidecar, _ = io.ReadAll(rc)
-				rc.Close()
-			}
-		}
-		if rawSidecar != nil {
-			if err := json.Unmarshal(rawSidecar, &sidecar); err != nil {
-				slog.Error("editor: unmarshal sidecar failed", "id", activityID, "error", err)
-				httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to parse edit sidecar", r.URL.Path)
-				return
-			}
-			hasSidecar = len(sidecar.Edits) > 0
-		}
+	draft, _, err := h.loadEditSidecar(r.Context(), userID, activityID)
+	if err != nil {
+		slog.Error("editor: load edit sidecar failed", "id", activityID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load edit sidecar", r.URL.Path)
+		return
+	}
+	if draft != nil && len(draft.Edits) == 0 {
+		draft = nil
 	}
 
-	// 2.-4. Trim from the draft, full recompute from the original file,
-	// smoothing edits on the fresh streams.
-	var draft *editor.EditSidecar
-	if hasSidecar {
-		draft = &sidecar
-	}
+	// Trim from the draft, full recompute from the original file, smoothing
+	// edits on the fresh streams.
 	if err := h.applyEditDraft(r.Context(), activityID, userID, draft, nil); err != nil {
 		var trimErr *draftTrimError
 		switch {
@@ -589,6 +554,13 @@ var errDraftRecompute = errors.New("recompute from original file failed")
 func (h *Handler) applyEditDraft(ctx context.Context, activityID, userID string, draft *editor.EditSidecar, scope map[string]bool) error {
 	if draft != nil {
 		points, err := h.DB.GetStreamPoints(ctx, activityID)
+		if err == nil && len(points) == 0 {
+			// A restored account has the original file, but no streams yet.
+			if err := h.reprocessActivity(ctx, activityID, userID, scope, 0, false, nil); err != nil {
+				return fmt.Errorf("%w: %w", errDraftRecompute, err)
+			}
+			points, err = h.DB.GetStreamPoints(ctx, activityID)
+		}
 		if err != nil {
 			return fmt.Errorf("load streams: %w", err)
 		}
@@ -822,6 +794,30 @@ func (h *Handler) recalcActivityMetricsFromStreams(ctx context.Context, activity
 		fields["max_heart_rate"] = *metrics.MaxHR
 	}
 	return h.DB.UpdateEnrichmentFields(ctx, activityID, fields)
+}
+
+// loadEditSidecar returns the saved edits of an activity with the ID of their
+// file, and nil if there are none or their file is missing. With any other
+// error the edits exist, so the caller must not store others in their place.
+func (h *Handler) loadEditSidecar(ctx context.Context, userID, activityID string) (*editor.EditSidecar, string, error) {
+	fileID, err := ownedEditSidecarFileID(ctx, h.DB.Pool, userID, activityID)
+	if err != nil || fileID == "" || h.ShadowFS == nil {
+		return nil, "", err
+	}
+	file, err := h.ShadowFS.Get(ctx, userID, fileID)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fileID, nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	defer file.Close()
+	var sidecar editor.EditSidecar
+	if err := json.NewDecoder(file).Decode(&sidecar); err != nil {
+		return nil, "", fmt.Errorf("read edits: %w", err)
+	}
+	sidecar.ActivityID = activityID // Restored edits name the activity of the exported account.
+	return &sidecar, fileID, nil
 }
 
 // ownedEditSidecarFileID returns activityID's edit sidecar file ID only when

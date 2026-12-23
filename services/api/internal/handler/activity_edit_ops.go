@@ -43,7 +43,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -1414,8 +1413,8 @@ func mergeStreamFieldsTx(ctx context.Context, tx pgx.Tx, targetID, sourceID stri
 
 // ── Sidecar helpers ───────────────────────────────────────────────────────────
 
-// appendSidecarEdits loads the existing sidecar (ShadowFS preferred, legacy S3 as fallback),
-// appends the given edits, and saves it back. Errors are logged as warnings (best-effort).
+// appendSidecarEdits appends the given edits to the saved ones. Errors are
+// logged as warnings (best-effort); saved edits that cannot be read stay as they are.
 func (h *Handler) appendSidecarEdits(ctx context.Context, userID, activityID string, edits []editor.Edit) {
 	if h.ShadowFS == nil {
 		return
@@ -1430,34 +1429,13 @@ func (h *Handler) appendSidecarEdits(ctx context.Context, userID, activityID str
 	}
 	defer unlock()
 
-	// ── Load existing sidecar ──────────────────────────────────────────────
-	var rawData []byte
-
-	// Try ShadowFS first (via owned sidecar_file_id on the activity).
-	sidecarFileID, resolveErr := ownedEditSidecarFileID(ctx, h.DB.Pool, userID, activityID)
-	if resolveErr != nil {
-		slog.Warn("edit-ops: resolve edit sidecar failed", "activity_id", activityID, "error", resolveErr)
+	sidecar, sidecarFileID, err := h.loadEditSidecar(ctx, userID, activityID)
+	if err != nil {
+		slog.Warn("edit-ops: load edit sidecar failed", "activity_id", activityID, "error", err)
 		return
 	}
-
-	if sidecarFileID != "" {
-		rc, getErr := h.ShadowFS.Get(ctx, userID, sidecarFileID)
-		if getErr == nil {
-			rawData, _ = io.ReadAll(rc)
-			rc.Close()
-		}
-	}
-
-	var sidecar editor.EditSidecar
-	if rawData != nil {
-		if jsonErr := json.Unmarshal(rawData, &sidecar); jsonErr != nil {
-			sidecar = editor.EditSidecar{Version: 1, ActivityID: activityID}
-		}
-	} else {
-		sidecar = editor.EditSidecar{Version: 1, ActivityID: activityID}
-	}
-	if sidecar.Edits == nil {
-		sidecar.Edits = []editor.Edit{}
+	if sidecar == nil {
+		sidecar = &editor.EditSidecar{ActivityID: activityID}
 	}
 	sidecar.Edits = append(sidecar.Edits, edits...)
 	sidecar.UpdatedAt = time.Now()
@@ -1468,7 +1446,7 @@ func (h *Handler) appendSidecarEdits(ctx context.Context, userID, activityID str
 		sidecar.Version = 1
 	}
 
-	data, _ := json.Marshal(&sidecar)
+	data, _ := json.Marshal(sidecar)
 
 	// ── Save sidecar via ShadowFS ────────────────────────────────────────
 	// Delete the previous sidecar file to avoid orphans.
