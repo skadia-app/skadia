@@ -7136,6 +7136,7 @@
       }
     },
     "rotation": {
+      "title": "Kettenrotation",
       "create": "Rotationsgruppe anlegen",
       "interval": "Wechselintervall",
       "every": "Alle {{limit}}",
@@ -7168,6 +7169,7 @@
       }
     },
     "care": {
+      "title": "Wartungsplan",
       "stateHeading": "{{state}} · {{count}}",
       "actions": {
         "addReading": "Messwert erfassen",

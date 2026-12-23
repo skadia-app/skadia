@@ -7136,6 +7136,7 @@
       }
     },
     "rotation": {
+      "title": "Chain rotation",
       "create": "Add rotation group",
       "interval": "Change interval",
       "every": "Every {{limit}}",
@@ -7168,6 +7169,7 @@
       }
     },
     "care": {
+      "title": "Maintenance plan",
       "stateHeading": "{{state}} · {{count}}",
       "actions": {
         "addReading": "Record reading",

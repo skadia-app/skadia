@@ -7136,6 +7136,7 @@
       }
     },
     "rotation": {
+      "title": "Rotation des chaînes",
       "create": "Ajouter un groupe de rotation",
       "interval": "Intervalle de remplacement",
       "every": "Tous les {{limit}}",
@@ -7168,6 +7169,7 @@
       }
     },
     "care": {
+      "title": "Plan d’entretien",
       "stateHeading": "{{state}} · {{count}}",
       "actions": {
         "addReading": "Consigner une mesure",

@@ -7136,6 +7136,7 @@
       }
     },
     "rotation": {
+      "title": "Rotazione delle catene",
       "create": "Aggiungi gruppo di rotazione",
       "interval": "Intervallo di sostituzione",
       "every": "Ogni {{limit}}",
@@ -7168,6 +7169,7 @@
       }
     },
     "care": {
+      "title": "Piano di manutenzione",
       "stateHeading": "{{state}} · {{count}}",
       "actions": {
         "addReading": "Registra misurazione",
