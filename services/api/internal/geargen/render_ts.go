@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+
+	"github.com/skadia-app/skadia/services/api/internal/gearmetrics"
 )
 
 // RenderTS generates a TypeScript source file with interfaces and a constant
@@ -334,6 +336,21 @@ export interface GearSchema {
 	if err != nil {
 		return "", fmt.Errorf("marshal gear schema to JSON: %w", err)
 	}
+
+	type tsUsageMetric struct {
+		Key      gearmetrics.Metric `json:"key"`
+		Kind     gearmetrics.Kind   `json:"kind"`
+		Purposes []string           `json:"purposes"`
+	}
+	var metrics []tsUsageMetric
+	for _, d := range gearmetrics.Definitions() {
+		metrics = append(metrics, tsUsageMetric{d.Metric, d.Kind, d.Purposes.Names()})
+	}
+	metricBytes, err := json.MarshalIndent(metrics, "", "  ")
+	if err != nil {
+		return "", fmt.Errorf("marshal usage metrics to JSON: %w", err)
+	}
+	fmt.Fprintf(&buf, "export const usageMetrics = %s as const;\n\n", metricBytes)
 
 	fmt.Fprintf(&buf, "export const gearSchema: GearSchema = %s;\n", jsonBytes)
 

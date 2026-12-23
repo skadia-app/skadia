@@ -112,6 +112,74 @@ export interface GearSchema {
   componentTypes?: ComponentType[];
 }
 
+export const usageMetrics = [
+  {
+    "key": "distance_m",
+    "kind": "distance",
+    "purposes": [
+      "counter",
+      "interval",
+      "rotation"
+    ]
+  },
+  {
+    "key": "elevation_gain_m",
+    "kind": "elevation",
+    "purposes": [
+      "counter",
+      "interval",
+      "rotation"
+    ]
+  },
+  {
+    "key": "elevation_loss_m",
+    "kind": "elevation",
+    "purposes": [
+      "counter",
+      "interval",
+      "rotation"
+    ]
+  },
+  {
+    "key": "moving_time_s",
+    "kind": "duration",
+    "purposes": [
+      "counter",
+      "interval",
+      "rotation"
+    ]
+  },
+  {
+    "key": "elapsed_time_s",
+    "kind": "duration",
+    "purposes": [
+      "counter"
+    ]
+  },
+  {
+    "key": "activity_count",
+    "kind": "count",
+    "purposes": [
+      "counter",
+      "interval"
+    ]
+  },
+  {
+    "key": "use_days",
+    "kind": "days",
+    "purposes": [
+      "derived"
+    ]
+  },
+  {
+    "key": "elapsed_days",
+    "kind": "days",
+    "purposes": [
+      "interval"
+    ]
+  }
+] as const;
+
 export const gearSchema: GearSchema = {
   "assignmentRoles": [
     {
