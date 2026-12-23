@@ -15,6 +15,10 @@ func TestMigration_AutomationRuleDefaults_OwnerRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
+	// Restore the trigger dependencies and ownership of the historical schema.
+	if _, err := tx.Exec(ctx, readMigrationSQL(t, "*_workshop_revisions.down.sql")); err != nil {
+		t.Fatal(err)
+	}
 	exec := func(sql string, args ...any) {
 		t.Helper()
 		if _, err := tx.Exec(ctx, sql, args...); err != nil {
