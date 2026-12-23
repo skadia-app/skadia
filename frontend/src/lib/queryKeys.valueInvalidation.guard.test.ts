@@ -202,6 +202,7 @@ const UNAFFECTED: Record<string, string[]> = {
   'gear lists, components and documents that show names, status and service state only': [
     'gear-list',
     'gear-documents',
+    'gear-document-image',
     'gear-duplicate-candidates',
     'gear-distinct-pairs',
     'gear-for-transfer',

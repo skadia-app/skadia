@@ -6562,12 +6562,109 @@
   },
   "workshop": {
     "review": {
+      "openDetails": "Ouvrir les détails",
+      "openPartsList": "Ouvrir la liste des pièces",
+      "openTasks": "Ouvrir le plan d’entretien",
+      "legacyHelp": {
+        "balance_conflict": "Le total enregistré ne correspond pas à l’utilisation issue de tes activités. Indique quelle valeur s’applique à partir de quand.",
+        "invalid_total": "Le total enregistré n’était pas valide, par exemple négatif, et n’a pas été repris. Tant que tu n’as pas saisi de valeur initiale, seule l’utilisation issue de tes activités compte.",
+        "status_conflict": "Le statut ne correspond pas à la date de démontage ou de mise hors service. Indique depuis quand le statut s’applique.",
+        "unconfirmed_mount": "La pièce est enregistrée sans emplacement de montage. Indique où et depuis quand elle est montée.",
+        "parent_conflict": "La pièce est enregistrée dans un ensemble où elle ne peut pas être montée, par exemple parce qu’il était déjà mis hors service. Indique où et depuis quand elle est montée.",
+        "unfit_place": "Ce type de pièce ne va pas sur cet équipement. L’utilisation continue d’y compter jusqu’à ce que tu corriges le type de l’équipement ou de la pièce, ou que tu indiques où la pièce est montée.",
+        "parent_cycle": "Ces pièces sont enregistrées comme sous-pièces l’une de l’autre. Indique pour chacune sur quoi elle est montée.",
+        "slot_conflict": "Plusieurs pièces étaient enregistrées à la même position en même temps. Indique pour chacune quand et où elle était montée.",
+        "overlap": "La pièce était enregistrée comme montée plusieurs fois sur la même période, donc aucun de ces montages n’a été repris. Indique quand et où elle était montée.",
+        "mount_conflict": "Un montage sans fin ne correspond pas au statut ou à l’équipement actuel de la pièce et n’a pas été repris. Ajoute-le avec sa fin.",
+        "missing_removal": "La pièce était ensuite sur un autre équipement, mais son démontage précédent n’est pas enregistré. Ajoute le montage antérieur avec sa fin.",
+        "swap_conflict": "Un remplacement enregistré ne correspond pas aux autres montages et n’a pas été repris. Indique quand et où la pièce était montée.",
+        "invalid_swap": "Il manque à ce remplacement une date, une position ou un équipement exploitable. Ajoute les montages des pièces concernées.",
+        "invalid_location": "La période ou l’équipement de ce montage n’est pas exploitable, il n’a donc pas été repris. Indique quand et où la pièce était montée.",
+        "missing_counterpart": "Lors d’un remplacement sur cet équipement, l’ancienne ou la nouvelle pièce n’existe plus. Ajoute le montage à la pièce qui était montée avant ou après.",
+        "activity_status_conflict": "Des activités sont attribuées à cet équipement alors qu’il n’était plus actif. Corrige depuis quand le statut s’applique.",
+        "cost_review": "Un justificatif avec montant ne peut pas être associé avec certitude à une écriture. Vérifie s’il justifie un achat ou des coûts distincts.",
+        "cost_currency": "Aucune devise n’a jamais été saisie pour ces montants et ton compte en utilise plusieurs. Indique la devise dans l’écriture.",
+        "cost_date": "Ces écritures n’ont pas de date. Elles ne comptent dans les analyses par période qu’une fois la date ajoutée.",
+        "rotation_conflict": "La chaîne active enregistrée ne correspond pas à l’historique de montage. Vérifie quelle chaîne est montée et ajoute les montages manquants en choisissant le nom de la chaîne.",
+        "rotation_history_incomplete": "La rotation des chaînes a fait plusieurs tours. Seuls les derniers changements sont connus ; l’utilisation antérieure reste à la valeur reprise. Tu peux ajouter des montages antérieurs en choisissant le nom de la chaîne.",
+        "rotation_position_unresolved": "Aucune position de chaîne n’a pu être déterminée pour cette rotation, elle n’a donc pas été reprise. Recrée-la sur l’équipement.",
+        "rotation_position_conflict": "Chaque position n’a qu’une rotation, aucune n’a donc été reprise. Recrée la bonne sur l’équipement.",
+        "rotation_interval_unresolved": "L’intervalle de changement enregistré était illisible et manque désormais. Saisis-le à nouveau dans la rotation.",
+        "rotation_membership_unresolved": "Une chaîne ne convient pas à cette rotation ou appartient à plusieurs. Ajoute-la de nouveau à la bonne rotation si nécessaire.",
+        "rotation_order_unresolved": "L’ordre enregistré des chaînes est contradictoire. Définis-le à nouveau dans la rotation.",
+        "service_definition_incomplete": "Il manque à la tâche son nom ou l’indication de sa répétition. Complète-la dans le plan d’entretien.",
+        "invalid_service_interval": "L’intervalle enregistré n’est pas valide, la tâche n’envoie donc aucun rappel. Corrige-le dans le plan d’entretien.",
+        "repeated_service_completion": "Cette tâche unique a plusieurs entrées. Vérifie dans le plan d’entretien laquelle est correcte.",
+        "positions_unresolved": "Certaines pièces montées n’ont pas encore de position. Attribue-les dans la liste des pièces."
+      },
+      "openBookings": "Ouvrir les écritures",
+      "fact": {
+        "status": "Corriger l’état",
+        "opening": "Consigner une valeur initiale"
+      },
+      "legacy": {
+        "unknownName": "Entrée d’inventaire",
+        "invalid_location": "Montage invalide",
+        "invalid_swap": "Remplacement invalide",
+        "status_conflict": "États contradictoires",
+        "missing_counterpart": "Un élément correspondant manque",
+        "activity_status_conflict": "Conflit entre l’activité et l’état de l’équipement",
+        "balance_conflict": "Valeur initiale en conflit avec les justificatifs",
+        "invalid_total": "Total invalide non repris",
+        "unconfirmed_item": "Entrée d’inventaire à confirmer",
+        "missing_predecessor_start": "Début du montage précédent manquant",
+        "missing_removal": "Date de démontage manquante",
+        "overlap": "Intervalles de montage qui se chevauchent",
+        "slot_conflict": "Positions de montage contradictoires",
+        "swap_conflict": "Justificatifs de remplacement contradictoires",
+        "mount_conflict": "Justificatifs de montage contradictoires",
+        "unconfirmed_mount": "Montage non confirmé",
+        "parent_conflict": "Ensemble incertain",
+        "unfit_place": "Pièce inadaptée à l’équipement",
+        "parent_cycle": "Relation circulaire entre ensembles",
+        "cost_review": "Écriture à vérifier",
+        "rotation_conflict": "Historique de rotation à vérifier",
+        "cost_currency": "Montant sans devise",
+        "cost_date": "Écriture sans date",
+        "rotation_history_incomplete": "Historique de rotation connu en partie seulement",
+        "rotation_position_unresolved": "Position de la rotation des chaînes incertaine",
+        "rotation_position_conflict": "Plusieurs rotations pour la même position",
+        "rotation_interval_unresolved": "Intervalle de changement de la rotation non valide",
+        "rotation_membership_unresolved": "Chaîne de la rotation non reprise",
+        "rotation_order_unresolved": "Ordre de la rotation incertain",
+        "service_definition_incomplete": "Tâche d’entretien incomplète",
+        "invalid_service_interval": "Intervalle d’entretien non valide",
+        "repeated_service_completion": "Tâche unique effectuée plusieurs fois",
+        "positions_unresolved": "Attribuer les positions",
+        "other": "Justificatif historique à vérifier"
+      },
       "unproven": {
         "place": "Montage à clarifier"
+      },
+      "mounting": {
+        "add": "Ajouter un montage passé"
       }
     },
     "catalog": {
-      "otherTypes": "Autres types de pièces"
+      "kind": {
+        "string": "Texte",
+        "number": "Nombre",
+        "boolean": "Oui ou non",
+        "enum": "Choix unique",
+        "enum_with_freetext": "Choix ou texte libre",
+        "search_enum": "Choix avec recherche",
+        "multi_enum": "Choix multiple",
+        "unit_number": "Nombre avec unité",
+        "object": "Sous-champs"
+      },
+      "otherTypes": "Autres types de pièces",
+      "typeFieldOptions": "{{names}} et {{count}} autres",
+      "areas": {
+        "several": "Dans plusieurs domaines",
+        "none": "Pas encore utilisé par un type"
+      },
+      "discardConfirm": "Abandonner",
+      "discardCancel": "Continuer la modification"
     },
     "costs": {
       "fields": {
@@ -6594,6 +6691,7 @@
         "distance_m": "Distance",
         "moving_time_s": "Temps en mouvement",
         "elapsed_time_s": "Temps écoulé",
+        "activity_count": "Utilisations",
         "elevation_gain_m": "Dénivelé positif",
         "elevation_loss_m": "Dénivelé négatif",
         "use_days": "Jours d’utilisation",
@@ -6667,15 +6765,164 @@
       }
     },
     "editor": {
+      "addField": "Ajouter un champ personnalisé",
+      "assemblies": "Ensembles",
+      "bottle": "Achat utilisé",
+      "changeType": "Utiliser {{type}} ?",
+      "children": "Pièces montées",
+      "choose": "Choisir…",
+      "closed": "Tout est remonté après l’intervention.",
+      "condition": "État à l’achat",
+      "copyFields": "Copier les caractéristiques techniques",
+      "copyIntervals": "Copier les intervalles d’entretien périodique",
+      "copyValue": "{{field}} · {{old}} → {{next}}",
+      "count": "Nombre remplacé",
+      "create": "Créer une pièce",
+      "departure": "Que faire de {{name}} ?",
+      "destination": "Monter sur",
+      "discard": "Jeter le liquide",
+      "estimated": "Ces valeurs sont estimées",
+      "exchange": "Échanger les positions",
+      "fieldName": "Nom du champ",
+      "fieldValue": "Valeur",
+      "fillStays": "{{name}} reste dans l’ensemble sauf si tu le retires ci-dessous.",
+      "freeSlot": "Position (facultative)",
+      "initialFill": "Premier remplissage",
+      "keep": "Conserver le liquide",
+      "kept": "Ces données sont conservées ({{fields}}).",
+      "lost": "Ces champs ne s’appliquent plus et seront supprimés ({{fields}}).",
+      "new": "Neuve",
+      "noBottle": "Aucun achat associé",
+      "noTemplate": "Sans modèle",
+      "partialUnknown": "Je n’ai remplacé qu’une partie du jeu. Le nombre total est inconnu.",
+      "purchase": "Achat et état",
+      "reason": "Motif (facultatif)",
+      "renewOrSwitch": "Remplacer le liquide ou changer le montage",
+      "replaceSet": "Remplacer le jeu complet",
+      "replacement": "Pièce de remplacement",
       "review": "Vérifier les modifications",
+      "setSize": "Taille du jeu · {{size}}",
+      "setup": "Passer {{name}} à {{values}} lors du remplacement",
+      "share": "{{metric}} depuis ce montage",
+      "side": "Côté",
+      "slot": "Position",
+      "stay": "Laisser en place",
+      "stock": "En stock",
+      "take": "Déplacer sur {{name}}",
+      "technical": "Caractéristiques techniques",
+      "template": "Modèle d’ensemble",
+      "usage": "Utilisation antérieure",
+      "used": "D’occasion",
+      "volume": "Volume",
       "errors": {
         "above": "Règle d’abord les points indiqués plus haut dans le formulaire."
       },
-      "decimalReading": "Lu comme {{value}}"
+      "refresh": "Annuler les modifications et charger les données à cette date",
+      "ownType": {
+        "open": "Type personnel",
+        "title": "Type de pièce personnel",
+        "name": "Nom du type",
+        "copyFrom": "Reprendre les valeurs par défaut de",
+        "fields": "Autres champs, séparés par des virgules",
+        "help": "Le type est enregistré dans ton catalogue et s’applique aux nouvelles pièces. Tu le confirmes d’abord.",
+        "create": "Créer le type",
+        "remember": "Mémoriser les noms de champs pour {{type}}",
+        "group": "Groupe",
+        "noGroup": "Autres pièces (sans valeurs par défaut)"
+      },
+      "mountedSwap": "Montées – échanger les positions",
+      "mountedSwapCount": "Montées – échanger les positions ({{count}})",
+      "noSlot": "Sans position",
+      "otherSlot": "Autre position …",
+      "otherSlotName": "Nom de la position",
+      "decimalReading": "Lu comme {{value}}",
+      "dispose": "Jeter",
+      "fill": {
+        "before": "Rempli jusqu’ici",
+        "after": "Ensuite",
+        "atLeast": "au moins {{value}}",
+        "empty": "Aucun liquide"
+      },
+      "occupiedBy": "{{position}} · occupée par {{name}}",
+      "replaceBy": "Remplacer {{old}} par {{name}}",
+      "replaceOther": "Remplacer {{name}}",
+      "fillStaysMounted": "{{name}} reste dans l’ensemble."
     },
     "changes": {
+      "time": {
+        "title": "Date et heure d’effet",
+        "date": "Date",
+        "clock": "Heure",
+        "today": "Aujourd’hui",
+        "activity": "Activité",
+        "activityOption": "{{title}} · {{at}}",
+        "chooseActivity": "Choisis une activité",
+        "offset": "Décalage UTC",
+        "chooseOffset": "Choisis un décalage UTC",
+        "sameInstant": "Ordre à la même heure",
+        "originalOrder": "Conserver l’ordre d’origine",
+        "afterAll": "Après les opérations enregistrées",
+        "beforeOperation": "Avant {{operation}} ({{number}})",
+        "zone": "Fuseau horaire de l’Atelier · {{zone}}",
+        "dayStart": "Une date sans heure compte à partir du début de ce jour dans le fuseau horaire de l’Atelier.",
+        "modes": {
+          "now": "Maintenant",
+          "date": "Date et heure",
+          "dateOnly": "Date seule",
+          "before": "Avant une activité",
+          "after": "Après une activité",
+          "original": "Date et heure d’origine"
+        },
+        "errors": {
+          "invalid": "Saisis une date et une heure valides.",
+          "gap": "Cette heure n’existe pas dans le fuseau horaire de l’Atelier. Choisis une autre heure.",
+          "fold": "Cette heure se répète à cette date. Choisis le décalage UTC.",
+          "chooseActivity": "Choisis l’activité avant ou après laquelle la modification s’applique.",
+          "missingEnd": "Cette activité n’a pas d’heure de fin. Saisis une date et une heure précises.",
+          "future": "Choisis l’heure actuelle ou une heure antérieure.",
+          "orderChanged": "L’opération a changé d’heure. Choisis à nouveau l’ordre."
+        },
+        "loading": "Chargement de l’état à ce moment…"
+      },
       "preview": {
-        "loading": "Calcul des effets…"
+        "back": "Revenir à la modification",
+        "confirm": "Appliquer la modification",
+        "retrySave": "Réessayer d’enregistrer",
+        "retryPreview": "Réessayer l’aperçu",
+        "loading": "Calcul des effets…",
+        "saving": "Enregistrement de la modification…",
+        "saved": "Modification enregistrée.",
+        "issues": "Conflits et avertissements",
+        "operations": "Opérations",
+        "earlierOrder": "Avant une opération existante",
+        "correction": "Corrige une opération précédente",
+        "moveTo": "{{part}} → {{destination}}",
+        "removeFrom": "Démonter {{part}}",
+        "deletes": "Suppression : {{entry}}",
+        "cancels": "Annulation : {{entry}}",
+        "impact": "Changements d’utilisation",
+        "blocked": "À résoudre",
+        "blockedConfirm": "La modification ne peut pas être appliquée ainsi. Règle les points signalés ou reviens à la modification.",
+        "warning": "Avertissement",
+        "metric": "Indicateur",
+        "before": "Avant",
+        "after": "Après",
+        "removed": "Supprimé",
+        "positionFrom": "Emplacement vérifié à partir du {{at}}",
+        "affectedActivities_one": "{{count}} activité concernée",
+        "affectedActivities_other": "{{count}} activités concernées",
+        "transferGroup": "Confirmer le changement de groupe pour {{part}}",
+        "existingIssues": "Les avertissements antérieurs figurent sous « {{review}} ».",
+        "dependentEntry": "Entrée concernée : {{entry}}",
+        "mountedUntil": "Le nouveau montage dure jusqu’au {{at}}.",
+        "changedUntil": "Ce montage dure alors jusqu’au {{at}}.",
+        "changedOpen": "Ce montage se poursuit alors sans fin.",
+        "changedNone": "Ce montage disparaît alors.",
+        "speedMismatch": "{{speeds}} vitesses, la transmission en a {{drive}}",
+        "checkAgain": "Vérifier à nouveau",
+        "newPart": "{{name}} (nouveau)",
+        "field": "Donnée",
+        "changedElsewhere": "Modifié ailleurs entre-temps. L’enregistrement garde ta saisie."
       },
       "targets": {
         "account": "Atelier",
@@ -6708,13 +6955,233 @@
         "receipt": "Justificatif",
         "maintenanceTask": "Planification de l’entretien",
         "serviceRemoved": "Supprimer une entrée d’entretien antérieure"
+      },
+      "issues": {
+        "other": "Vérifie l’élément concerné avant de continuer.",
+        "activity_time_changed": "L’heure de l’activité a changé. L’heure d’origine de l’Atelier a été conservée.",
+        "activity_status_conflict": "L’état de l’équipement au début de l’activité empêche cette affectation.",
+        "exclusiveAlternative": "Une autre pièce occupe déjà cet emplacement exclusif.",
+        "incompatiblePreset": "L’équipement sélectionné ne correspond pas à la définition de cette pièce.",
+        "incompatibleScope": "L’élément sélectionné ne correspond pas à l’usage prévu de cette pièce.",
+        "unknownPartType": "Confirme le type de pièce avant de la monter.",
+        "unknownParentType": "Confirme le type de l’ensemble avant de monter la pièce.",
+        "unknownGearType": "Confirme le type d’équipement avant de monter la pièce.",
+        "invalidParent": "Choisis un ensemble ou un équipement valide.",
+        "fillRequiresAssembly": "Sélectionne l’ensemble qui contient le liquide.",
+        "unknownSlot": "L’emplacement sélectionné est indisponible sur cet élément.",
+        "chooseSlot": "Choisis l’emplacement de montage.",
+        "incompatibleType": "Le type de pièce ne convient pas à cet endroit.",
+        "incompatibleBehavior": "La pièce ne peut pas être utilisée à cet emplacement.",
+        "incompatibleTemplate": "Le modèle appliqué ne permet pas cette pièce.",
+        "excludedSlot": "La configuration exclut l’emplacement sélectionné.",
+        "optionalSlot": "L’emplacement est facultatif pour cette configuration.",
+        "invalidSpeed": "Le nombre de vitesses est invalide pour cette pièce.",
+        "unknownSpeed": "Le nombre de vitesses compatible reste à confirmer.",
+        "incompatibleSpeed": "Le nombre de vitesses est incompatible avec l’ensemble sélectionné.",
+        "missingMount": "La pièce n’est pas montée dans cet ensemble à ce moment-là. Vérifie la date et le montage.",
+        "notMounted": "La pièce n’est pas encore montée à ce moment-là et ne peut pas être démontée. Choisis un moment après son montage.",
+        "invalidRepair": "Un liquide ne se répare pas. Renouvelle-le ou fais l’appoint.",
+        "notSet": "Seule une partie d’un jeu peut être remplacée. Cette pièce n’est pas un jeu.",
+        "invalidCount": "Saisis un entier positif inférieur à la taille du jeu.",
+        "confirmUnknownSize": "La taille du jeu est inconnue. Confirme le remplacement partiel du jeu.",
+        "replaceSet": "Cela remplace le jeu entier. Choisis plutôt « Remplacer le jeu complet ».",
+        "invalidSetSize": "La taille du jeu doit être un entier positif.",
+        "inactiveFill": "Ce liquide n’est pas actif dans l’ensemble à ce moment-là. Vérifie la date et le premier remplissage.",
+        "initialFillRequired": "Le premier remplissage de ce liquide manque. Saisis-le d’abord.",
+        "invalidVolume": "Saisis un volume positif en ml ou en l.",
+        "incompatiblePurchase": "L’achat associé ne correspond pas à ce liquide.",
+        "inactivePurchase": "L’achat associé était déjà retiré à ce moment-là.",
+        "chooseFillDisposition": "L’ensemble qui contient le liquide change. Indique quoi faire du liquide.",
+        "invalidRenewal": "Le liquide renouvelé ou jeté ne correspond pas à ce que contient l’ensemble ensuite. Vérifie le nouveau liquide.",
+        "fillStillMounted": "Le liquide reste dans l’ensemble. Il ne peut être renouvelé ou jeté que s’il en sort.",
+        "fillTransfer": "Un liquide ne peut pas passer dans un autre ensemble. Renouvelle-le ou jette-le.",
+        "openAssembly": "Il manque encore une pièce requise. Monte-la avant de saisir le liquide.",
+        "confirmClosed": "Confirme que tout est remonté.",
+        "unmountedFill": "Le liquide n’est dans aucun ensemble. Associe-le à l’ensemble qui le contient.",
+        "conversionRule": "Modifie ou supprime la référence à l’équipement dans la règle.",
+        "conversionProcessing": "Une activité est en cours de traitement. Attends la fin du traitement.",
+        "conversionPendingAssignment": "Résous l’affectation d’équipement en attente.",
+        "conversionRunningJob": "Un job applique les règles. Actualise l’aperçu à la fin du job.",
+        "conversionSetup": "Vérifie la configuration enregistrée de l’équipement avant la conversion.",
+        "conversionRotation": "Résous le groupe de rotation de l’équipement avant la conversion.",
+        "conversionDocumentProcessing": "Un document est en cours de traitement. Attends la fin du traitement.",
+        "conversionProposal": "Une pièce issue d’un import est encore proposée pour cet équipement. Confirme ou écarte d’abord la proposition.",
+        "conversionMissingActivity": "Une activité enregistrée manque dans les périodes de montage proposées.",
+        "conversionAdditionalActivity": "Les périodes de montage proposées ajoutent une activité à vérifier.",
+        "conversionDuplicateEvent": "Vérifie les deux opérations potentiellement identiques et confirme ton choix.",
+        "conversionOpening": "Choisis le relevé initial à conserver pour chaque indicateur concerné.",
+        "conversionCounterConflict": "Le relevé initial est incompatible avec l’utilisation enregistrée.",
+        "conversionCostConflict": "Les coûts liés diffèrent. Vérifie les deux écritures avant de les fusionner.",
+        "conversionStatusConflict": "L’historique des états est incompatible avec l’affectation proposée.",
+        "conversionOverrideConflict": "Les valeurs d’utilisation corrigées diffèrent entre la source et la destination.",
+        "conversionChild": "Confirme l’emplacement de montage de la sous-pièce.",
+        "conversionReplacedMount": "Vérifie la période de montage existante que la conversion remplacerait.",
+        "conversionEvidenceChanged": "Les données enregistrées ont changé. Vérifie ta sélection à partir des justificatifs actuels.",
+        "rotation_transfer": "Cette pièce appartient déjà à un autre groupe de rotation.",
+        "mergeOpening": "Les deux ont une valeur initiale différente. Choisis laquelle s’applique.",
+        "mergeDuplicateEvent": "Deux entrées pourraient être identiques. Choisis si elles vont ensemble.",
+        "mergeDocumentProcessing": "Un document est encore en cours de traitement. Attends la fin du traitement.",
+        "mergeType": "Seuls des éléments du même type et de la même catégorie peuvent être fusionnés.",
+        "mergeSharedActivities": "Au moins une activité contient des informations contradictoires pour les deux, par exemple une distance différente. Harmonise-les d’abord dans l’activité.",
+        "mergeCostConflict": "Les coûts liés diffèrent. Vérifie les deux écritures avant la fusion.",
+        "mergeAmbiguousEvent": "Les entrées choisies ne correspondent plus de façon univoque. Actualise l’aperçu.",
+        "mergeIncompatible": "Les historiques ne peuvent pas être fusionnés.",
+        "mergeMounts": "Les pièces montées se contredisent. Règle d’abord le montage.",
+        "mergeCounterConflict": "La fusion créerait une contradiction dans les valeurs d’utilisation.",
+        "mergeChain": "L’un des éléments a déjà été fusionné.",
+        "mergeStatus": "Les deux éléments doivent avoir le même statut.",
+        "mergeAssembly": "Un montage ou un travail d’atelier en cours empêche la fusion.",
+        "mergeRotation": "Règle le groupe de rotation avant la fusion.",
+        "mergeOpeningCoverage": "La valeur initiale choisie compterait deux fois des activités antérieures.",
+        "replacement_follower": "Une opération ultérieure concerne une pièce dont le montage est maintenant retiré. Garde-la telle quelle, ou corrige-la ou annule-la aussi.",
+        "dependentOperation": "Une entrée enregistrée plus tard repose sur l’état actuel et deviendrait invalide avec cette modification. Corrige ou annule d’abord cette entrée.",
+        "rotationUnconfirmed": "Le type de cette pièce n’est pas encore confirmé. Confirme d’abord la pièce.",
+        "rotationRetired": "Cette pièce est réformée ou usée et ne peut pas être utilisée en alternance.",
+        "rotationInAssembly": "Cette pièce fait partie d’un ensemble. Retire-la d’abord.",
+        "rotationMountedElsewhere": "Cette pièce est montée sur un autre équipement.",
+        "rotationPlaceUnknown": "L’emplacement actuel de cette pièce est inconnu. Range-la ou monte-la d’abord.",
+        "mountOverlap": "La période saisie chevauche un montage enregistré.",
+        "mountCovered": "Il ne resterait rien d’un montage enregistré. Choisis une autre période ou annule d’abord l’autre entrée dans l’historique.",
+        "mountInAssembly": "La pièce est arrivée sur cet équipement avec son ensemble. Corrige le montage de l’ensemble.",
+        "mountWithWork": "Cette entrée contient aussi une intervention ou un changement d’état. Corrige-la directement dans l’historique.",
+        "mountRetired": "La pièce était retirée pendant cette période. Termine le montage avant, ou corrige d’abord son état dans l’historique.",
+        "mountConsumed": "La pièce était consommée à partir de ce moment. Termine le montage avant, ou corrige d’abord cette entrée dans l’historique.",
+        "mountIneffective": "Ce montage ne changerait rien : la pièce y est déjà enregistrée à ce moment. Choisis un autre moment ou corrige le montage enregistré.",
+        "mountShortens": "À ce moment, la pièce est déjà enregistrée ailleurs. Le montage enregistré se termine alors quand le nouveau commence.",
+        "mountLimited": "Un autre montage est déjà enregistré ensuite. Le nouveau se termine quand celui-ci commence.",
+        "mountChanges": "Avec cette modification, ce montage enregistré se termine lui aussi à un autre moment.",
+        "fieldInUse": "Ce champ contient déjà des valeurs qui ne correspondent pas au nouveau type de champ ou à la nouvelle unité. Garde le type de champ actuel ou crée un nouveau champ."
+      },
+      "choices": {
+        "opening": "{{metric}} : quelle valeur initiale s’applique à {{name}} ?",
+        "openingChoice": {
+          "source": "Reprendre du doublon ({{value}})",
+          "primary": "Conserver ({{value}})"
+        },
+        "event": "S’agit-il de la même entrée ? {{source}} et {{primary}}",
+        "eventChoice": {
+          "same": "Même entrée",
+          "separate": "Entrées distinctes"
+        },
+        "follower": "{{kind}} du {{at}} sur {{name}} dépend d’un montage qui est maintenant retiré. Garder cette entrée telle quelle ?",
+        "followerChoice": {
+          "retain": "Garder telle quelle"
+        },
+        "mounting": {
+          "later": "{{other}} est enregistré à partir du {{start}}. Le montage saisi de {{name}} doit-il s’arrêter là ?",
+          "earlier": "{{other}} est enregistré pour {{period}}. Cette entrée doit-elle céder la place au montage saisi de {{name}} ?"
+        },
+        "mountingChoice": {
+          "confirm": "Oui, appliquer"
+        }
+      },
+      "unsaved": {
+        "title": "Annuler les modifications ?",
+        "message": "Les saisies non enregistrées seront perdues."
       }
     },
     "parts": {
+      "loading": "Chargement des pièces…",
+      "loadMore": "Afficher la suite",
+      "otherGroup": "Autres pièces",
+      "unnamedPart": "Pièce",
       "status": {
         "new": "Jamais montée",
         "mounted": "Montée",
-        "consumed": "Consommée"
+        "consumed": "Consommée",
+        "available": "En stock"
+      },
+      "actions": {
+        "create": "Ajouter une pièce",
+        "swap": "Remplacer",
+        "transfer": "Transférer",
+        "store": "Mettre en stock",
+        "retire": "Mettre hors service",
+        "edit": "Modifier",
+        "backdate": "Ajouter une entrée passée",
+        "reactivate": "Remettre en stock",
+        "detach": "Détacher de la pièce stockée",
+        "attach": "Fixer une pièce",
+        "createChild": "Ajouter une sous-pièce",
+        "work": "Enregistrer une intervention",
+        "mount": "Monter",
+        "refill": "Faire l’appoint : {{type}}",
+        "partial": "Remplacer des pièces isolées",
+        "position": "Attribuer une position",
+        "renew": "Remplacer le liquide",
+        "interval": "Planifier un entretien",
+        "install": "Monter : {{type}}",
+        "pour": "Remplir avec : {{type}}"
+      },
+      "noEvidence": "Aucune activité correspondante",
+      "evidenceCount_one": "{{count}} activité trouvée",
+      "evidenceCount_other": "{{count}} activités trouvées",
+      "source": {
+        "recorded": "Enregistré",
+        "liftAdjusted": "Corrigé des remontées",
+        "override": "Corrigé manuellement",
+        "conflicting": "Corrections contradictoires",
+        "assignedLegs": "Comptabilisé dans les tronçons attribués",
+        "missing": "Valeur manquante"
+      },
+      "coveredByOpening": "Inclus dans la valeur initiale",
+      "countedAtFirstActivity": "Ouvrir le premier tronçon comptabilisé",
+      "overrides": "Corrections d’attribution",
+      "timeline": {
+        "title": "Chronologie des montages",
+        "chart": "Chronologie",
+        "list": "Liste",
+        "empty": "Aucun intervalle de montage confirmé sur la période.",
+        "dateAxis": "Dates",
+        "group": "Ensemble",
+        "allGroups": "Tous les ensembles",
+        "span": "Du {{from}} au {{through}}",
+        "ongoing": "aujourd’hui",
+        "atSnapshot": "Montée à la date de référence",
+        "continuesBefore": "Commence avant la période",
+        "continuesAfter": "Se poursuit après la période",
+        "unknown_one": "{{count}} montage à vérifier",
+        "unknown_other": "{{count}} montages à vérifier",
+        "snapshotAtStart": "Voir l’état au montage",
+        "selectedRange": "Afficher la période choisie",
+        "wholeSpan": "Afficher l’intégralité de l’intervalle",
+        "unclear": "Montage incertain",
+        "unclearNoPeriod": "Aucune période connue : aucune barre n’est tracée.",
+        "legendMounted": "Monté",
+        "legendRemoved": "Démonté",
+        "legendSnapshot": "Date de référence",
+        "partCount_one": "{{count}} pièce",
+        "partCount_other": "{{count}} pièces",
+        "earlier": "{{date}} ou avant",
+        "barMeaning": "Les barres indiquent la durée de montage d’une pièce. Le temps de déplacement et la distance viennent de tes activités.",
+        "legendOpen": "Début ou fin ouverts"
+      },
+      "age": {
+        "label": "Âge : {{age}}",
+        "years_one": "{{count}} an",
+        "years_other": "{{count}} ans",
+        "months_one": "{{count}} mois",
+        "months_other": "{{count}} mois",
+        "days_one": "{{count}} jour",
+        "days_other": "{{count}} jours",
+        "yearsMonths": "{{years}} et {{months}}",
+        "purchase": "acheté le {{date}}",
+        "firstMount": "monté pour la première fois le {{date}}",
+        "ago": {
+          "years_one": "{{count}} an",
+          "years_other": "{{count}} ans",
+          "months_one": "{{count}} mois",
+          "months_other": "{{count}} mois",
+          "days_one": "{{count}} jour",
+          "days_other": "{{count}} jours",
+          "phrase": "il y a {{age}}",
+          "today": "aujourd’hui"
+        },
+        "bought": "acheté {{ago}}"
+      },
+      "places": {
+        "stored": "Utilisées et stockées",
+        "archive": "Archives"
       },
       "positions": {
         "front": "{{part}} avant",
@@ -6722,6 +7189,95 @@
         "unknown": "Position inconnue"
       },
       "unknownType": "Type de pièce inconnu"
+    },
+    "header": {
+      "today": "Aujourd’hui",
+      "activities": {
+        "bike": "Sorties",
+        "shoes": "Courses",
+        "winter": "Randonnées",
+        "other": "Activités"
+      },
+      "useDayCount_one": "{{count}} jour d’utilisation",
+      "useDayCount_other": "{{count}} jours d’utilisation",
+      "activityCount": {
+        "bike_one": "{{count}} sortie",
+        "bike_other": "{{count}} sorties",
+        "shoes_one": "{{count}} course",
+        "shoes_other": "{{count}} courses",
+        "winter_one": "{{count}} randonnée",
+        "winter_other": "{{count}} randonnées",
+        "other_one": "{{count}} activité",
+        "other_other": "{{count}} activités"
+      }
+    },
+    "range": {
+      "usage": "Période d’utilisation",
+      "editDates": "Modifier les dates",
+      "reset": "Réinitialiser la période d’utilisation",
+      "dateSpan": "Du {{from}} au {{through}}",
+      "from": "Du",
+      "through": "Au",
+      "apply": "Appliquer",
+      "equipmentDate": "Configuration à une date",
+      "equipmentOn": "Configuration du {{date}}",
+      "snapshotDay": "Date de référence",
+      "currentEquipment": "Configuration actuelle",
+      "activityStart": "Configuration au début de l’activité",
+      "invalidRange": "Saisis une date de début et une date de fin valides dans l’ordre chronologique.",
+      "invalidSnapshot": "Choisis aujourd’hui ou une date antérieure.",
+      "presets": {
+        "all": "Depuis le début",
+        "last30": "30 derniers jours",
+        "thisYear": "Cette année",
+        "lastYear": "Année dernière",
+        "custom": "Dates personnalisées"
+      },
+      "noActivities": "Aucune activité sur la période. L’état actuel de l’entretien reste visible.",
+      "resetShort": "Réinitialiser",
+      "activityStartNamed": "Configuration lors de « {{title}} » · {{date}}",
+      "scope": {
+        "equipment": "Modifie l’utilisation, les coûts, l’historique et le journal. L’entretien à faire se rapporte toujours à aujourd’hui.",
+        "list": "Modifie l’utilisation dans la liste. L’entretien à faire se rapporte toujours à aujourd’hui.",
+        "parts": "Modifie l’utilisation des pièces et les achats. L’entretien à faire se rapporte toujours à aujourd’hui.",
+        "care": "Modifie le journal et les mesures. L’entretien à faire se rapporte toujours à aujourd’hui.",
+        "history": "Détermine les entrées et l’utilisation affichées dans l’historique."
+      },
+      "noActivitiesYet": "Aucune activité attribuée pour l’instant."
+    },
+    "history": {
+      "activity": {
+        "untitled": "Activité"
+      },
+      "correction": {
+        "detachDriftedAnchor": "La correction fixe une date et retire le lien obsolète avec l’activité."
+      },
+      "route": {
+        "loadFailed": "Le chargement a échoué."
+      }
+    },
+    "detail": {
+      "tabs": {
+        "data": "Données de base"
+      },
+      "required": {
+        "message": "Cet équipement est désormais géré dans l’atelier. La modification n’a pas été enregistrée – consigne-la là-bas avec un aperçu.",
+        "reasons": {
+          "history": "Cette modification touche l’historique enregistré de l’équipement et n’a pas été enregistrée. Consigne-la dans l’atelier avec un aperçu.",
+          "mount": "Pour cette modification, il faut choisir une position ou un assemblage dans l’atelier. Elle n’a pas été enregistrée.",
+          "cost": "Un prix d’achat nécessite une devise et une imputation. La modification n’a pas été enregistrée – consigne l’achat comme écriture dans l’atelier.",
+          "review": "Cette modification contredit l’historique enregistré et n’a pas été enregistrée. Vérifie les entrées concernées dans l’atelier.",
+          "rotation": "Cet équipement a plusieurs rotations de chaînes. Choisis dans l’atelier celle qui est concernée."
+        }
+      },
+      "held": {
+        "title": "Ton équipement est désormais géré dans l’atelier",
+        "carry": "Tes saisies sont toujours là. Tu peux les reprendre et continuer là-bas.",
+        "stay": "Pour que tes saisies ne soient pas perdues, la page ne change que lorsque tu as terminé ou que tu ouvres l’atelier.",
+        "carryAction": "Reprendre les saisies",
+        "open": "Ouvrir l’atelier",
+        "later": "Plus tard"
+      }
     },
     "home": {
       "inStock": "En stock"
@@ -6735,9 +7291,30 @@
       "gtin": "EAN/GTIN",
       "partNumber": "Référence fabricant",
       "modelYear": "Année du modèle",
+      "problems": {
+        "gtin": "EAN/GTIN non valide : 8, 12, 13 ou 14 chiffres avec une clé de contrôle correcte.",
+        "partNumber": "La référence peut contenir au plus {{length}} caractères.",
+        "modelYear": "Saisis une année du modèle entre {{min}} et {{max}}."
+      },
       "links": {
+        "title": "Liens",
+        "url": "Adresse",
+        "label": "Libellé (facultatif)",
+        "add": "Ajouter un lien",
+        "remove": "Retirer le lien",
+        "limit": "{{count}} liens au maximum.",
+        "invalid": "Saisis une adresse complète commençant par http:// ou https://.",
+        "missing": "Saisis une adresse ou retire le lien.",
         "newTab": "(s’ouvre dans un nouvel onglet)"
       }
+    },
+    "certainty": {
+      "minimum": "Au moins {{value}} sont attestés",
+      "historyGap": "Utilisation inconnue pour une partie de la période",
+      "missingReadings_one": "Cette valeur manque pour {{count}} activité",
+      "missingReadings_other": "Cette valeur manque pour {{count}} activités",
+      "conflict": "Données contradictoires, à vérifier",
+      "provisional": "Provisoire"
     },
     "partGroups": {
       "chassis": "Châssis",
@@ -6752,7 +7329,27 @@
       "inSport": "{{sport}} · {{group}}"
     },
     "problems": {
-      "busy": "Une autre modification de ton équipement est en cours d’enregistrement. Tes saisies sont conservées – réessaie dans un instant."
+      "busy": "Une autre modification de ton équipement est en cours d’enregistrement. Tes saisies sont conservées – réessaie dans un instant.",
+      "importing": "Un import est en cours et peut aussi modifier ton équipement. Tes saisies sont conservées – réessaie quand il sera terminé.",
+      "changed": "Ton équipement a été modifié entre-temps. La modification n’est pas encore enregistrée – vérifie-la avec l’état actuel.",
+      "notFound": "Cet équipement, cette pièce ou une entrée concernée n’existe plus. Vérifie ta sélection.",
+      "entry": "Une entrée concernant {{name}} est en cause.",
+      "entryAt": "Une entrée concernant {{name}} du {{at}} est en cause.",
+      "openEntry": "Voir l’entrée",
+      "invalid": {
+        "request": "La modification est arrivée incomplète. Recharge la page et saisis-la à nouveau.",
+        "too_many_changes": "Cette modification comporte trop d’étapes ; {{max}} au maximum sont possibles à la fois. Répartis-la en plusieurs modifications.",
+        "time": "Le moment manque, se situe dans le futur ou ne correspond pas à l’ordre des étapes. Vérifie la date et l’heure.",
+        "not_active": "Ton équipement n’est pas encore géré dans l’atelier. Recharge l’état actuel.",
+        "data": "Des informations manquent ou ne correspondent pas à cette modification. Vérifie tes saisies.",
+        "identity": "Le nom, le type ou une autre caractéristique de l’équipement ou de la pièce n’est pas valide. Vérifie ces informations.",
+        "decision": "Une de tes réponses ne correspond plus aux questions de l’aperçu. Vérifie à nouveau la modification.",
+        "already_decided": "Cette proposition a déjà été traitée. Reviens en arrière pour voir l’état actuel.",
+        "activity_time": "L’activité choisie commence ou se termine désormais à un autre moment. Choisis à nouveau le moment.",
+        "history": "Cette modification contredit l’historique enregistré. Vérifie le moment et les entrées avant et après.",
+        "unsettled": "Des points restent à régler avant l’enregistrement. Vérifie à nouveau la modification pour les voir.",
+        "other": "Cette modification ne peut pas être enregistrée telle quelle. Vérifie le moment et tes saisies."
+      }
     }
   },
   "gearPages": {

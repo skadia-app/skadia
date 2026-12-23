@@ -6562,12 +6562,109 @@
   },
   "workshop": {
     "review": {
+      "openDetails": "Details öffnen",
+      "openPartsList": "Teileliste öffnen",
+      "openTasks": "Wartungsplan öffnen",
+      "legacyHelp": {
+        "balance_conflict": "Der gespeicherte Gesamtwert passt nicht zur Nutzung aus deinen Aktivitäten. Lege fest, ab wann welcher Stand gilt.",
+        "invalid_total": "Der gespeicherte Gesamtwert war ungültig, zum Beispiel negativ, und wurde nicht übernommen. Bis du einen Anfangsstand erfasst, zählt nur die Nutzung aus deinen Aktivitäten.",
+        "status_conflict": "Status und Ausbau- oder Ausmusterungsdatum passen nicht zusammen. Ergänze, seit wann der Status gilt.",
+        "unconfirmed_mount": "Das Teil ist ohne Montageplatz erfasst. Gib an, wo und seit wann es montiert ist.",
+        "parent_conflict": "Das Teil ist in einer Baugruppe erfasst, in der es nicht montiert sein kann, zum Beispiel weil sie schon ausgemustert war. Gib an, wo und seit wann es montiert ist.",
+        "unfit_place": "Diese Teileart gehört nicht an diese Ausrüstung. Die Nutzung zählt dort weiter, bis du die Art der Ausrüstung oder des Teils korrigierst oder angibst, wo das Teil montiert ist.",
+        "parent_cycle": "Diese Teile sind gegenseitig als Unterteil eingetragen. Gib für jedes an, woran es montiert ist.",
+        "slot_conflict": "An derselben Position waren gleichzeitig mehrere Teile erfasst. Gib für jedes an, wann es wo montiert war.",
+        "overlap": "Das Teil war für dieselbe Zeit mehrfach montiert eingetragen, deshalb wurde keine dieser Montagen übernommen. Trag nach, wann es wo montiert war.",
+        "mount_conflict": "Eine Montage ohne Ende passt nicht zum heutigen Status oder zur heutigen Ausrüstung des Teils und wurde nicht übernommen. Trag sie mit ihrem Ende nach.",
+        "missing_removal": "Das Teil war später an anderer Ausrüstung, sein Ausbau davor ist aber nicht erfasst. Trag die frühere Montage mit ihrem Ende nach.",
+        "swap_conflict": "Ein erfasster Wechsel passt nicht zu den übrigen Montagen und wurde nicht übernommen. Trag nach, wann das Teil wo montiert war.",
+        "invalid_swap": "Diesem Wechsel fehlt eine brauchbare Angabe zu Datum, Position oder Ausrüstung. Trag die Montagen der beteiligten Teile nach.",
+        "invalid_location": "Zeitraum oder Ausrüstung dieser Montage sind nicht brauchbar, deshalb wurde sie nicht übernommen. Trag nach, wann das Teil wo montiert war.",
+        "missing_counterpart": "Bei einem Wechsel an dieser Ausrüstung ist das alte oder das neue Teil nicht mehr vorhanden. Trag bei dem Teil, das davor oder danach montiert war, die Montage nach.",
+        "activity_status_conflict": "Aktivitäten sind dieser Ausrüstung zugeordnet, obwohl sie da nicht mehr aktiv war. Korrigiere, seit wann der Status gilt.",
+        "cost_review": "Ein Beleg mit Betrag lässt sich keiner Buchung sicher zuordnen. Prüfe, ob er einen Kauf belegt oder eigene Kosten sind.",
+        "cost_currency": "Für diese Beträge war nie eine Währung erfasst und dein Konto nutzt mehrere. Lege die Währung in der Buchung fest.",
+        "cost_date": "Für diese Buchungen fehlt ein Datum. Sie zählen erst in Auswertungen nach Zeitraum, wenn du ein Datum ergänzt.",
+        "rotation_conflict": "Die gespeicherte aktive Kette passt nicht zum Montageverlauf. Prüfe, welche Kette montiert ist, und trag fehlende Montagen über den Namen der Kette nach.",
+        "rotation_history_incomplete": "Die Kettenrotation wurde mehrfach durchgewechselt. Bekannt sind nur die letzten Wechsel; die Nutzung davor bleibt beim übernommenen Stand. Frühere Montagen kannst du über den Namen der Kette nachtragen.",
+        "rotation_position_unresolved": "Für diese Rotation ließ sich keine Kettenposition bestimmen, deshalb wurde sie nicht übernommen. Lege sie an der Ausrüstung neu an.",
+        "rotation_position_conflict": "Pro Position gibt es nur eine Rotation, deshalb wurde keine davon übernommen. Lege die richtige an der Ausrüstung neu an.",
+        "rotation_interval_unresolved": "Das gespeicherte Wechselintervall war nicht lesbar und fehlt jetzt. Trage es in der Rotation neu ein.",
+        "rotation_membership_unresolved": "Eine Kette passt nicht zu dieser Rotation oder gehört zu mehreren. Nimm sie bei Bedarf wieder in die richtige Rotation auf.",
+        "rotation_order_unresolved": "Die gespeicherte Reihenfolge der Ketten ist widersprüchlich. Lege sie in der Rotation neu fest.",
+        "service_definition_incomplete": "Der Aufgabe fehlt der Name oder die Angabe, ob sie sich wiederholt. Ergänze sie im Wartungsplan.",
+        "invalid_service_interval": "Das gespeicherte Intervall ist ungültig, deshalb erinnert die Aufgabe nicht. Korrigiere es im Wartungsplan.",
+        "repeated_service_completion": "Zu dieser einmaligen Aufgabe gibt es mehrere Einträge. Prüfe im Wartungsplan, welcher stimmt.",
+        "positions_unresolved": "Einige montierte Teile haben noch keine Position. Ordne sie in der Teileliste zu."
+      },
+      "openBookings": "Buchungen öffnen",
+      "fact": {
+        "status": "Status korrigieren",
+        "opening": "Anfangsstand erfassen"
+      },
+      "legacy": {
+        "unknownName": "Bestandseintrag",
+        "invalid_location": "Ungültiger Montagenachweis",
+        "invalid_swap": "Ungültiger Wechselnachweis",
+        "status_conflict": "Widersprüchliche Statusangaben",
+        "missing_counterpart": "Ein Gegenstück fehlt",
+        "activity_status_conflict": "Aktivität und Ausrüstungsstatus widersprechen sich",
+        "balance_conflict": "Anfangsstand widerspricht den Nachweisen",
+        "invalid_total": "Ungültiger Gesamtwert nicht übernommen",
+        "unconfirmed_item": "Bestandseintrag erfordert eine Bestätigung",
+        "missing_predecessor_start": "Beginn der vorherigen Montage fehlt",
+        "missing_removal": "Ausbaudatum fehlt",
+        "overlap": "Überschneidende Montageabschnitte",
+        "slot_conflict": "Widersprüchliche Montagepositionen",
+        "swap_conflict": "Widersprüchliche Wechselnachweise",
+        "mount_conflict": "Widersprüchliche Montagenachweise",
+        "unconfirmed_mount": "Montage ist nicht belegt",
+        "parent_conflict": "Unklare Baugruppe",
+        "unfit_place": "Teil passt nicht zur Ausrüstung",
+        "parent_cycle": "Zirkuläre Baugruppenbeziehung",
+        "cost_review": "Buchung muss geprüft werden",
+        "rotation_conflict": "Rotationsverlauf muss geprüft werden",
+        "cost_currency": "Betrag ohne Währung",
+        "cost_date": "Buchung ohne Datum",
+        "rotation_history_incomplete": "Rotationsverlauf nur teilweise bekannt",
+        "rotation_position_unresolved": "Position der Kettenrotation unklar",
+        "rotation_position_conflict": "Mehrere Rotationen für dieselbe Position",
+        "rotation_interval_unresolved": "Wechselintervall der Rotation ungültig",
+        "rotation_membership_unresolved": "Kette der Rotation nicht übernommen",
+        "rotation_order_unresolved": "Reihenfolge der Rotation unklar",
+        "service_definition_incomplete": "Wartungsaufgabe unvollständig",
+        "invalid_service_interval": "Wartungsintervall ungültig",
+        "repeated_service_completion": "Einmalige Aufgabe mehrfach erledigt",
+        "positions_unresolved": "Positionen zuordnen",
+        "other": "Historischer Nachweis muss geprüft werden"
+      },
       "unproven": {
         "place": "Einbau unklar"
+      },
+      "mounting": {
+        "add": "Montage nachtragen"
       }
     },
     "catalog": {
-      "otherTypes": "Weitere Teiletypen"
+      "kind": {
+        "string": "Text",
+        "number": "Zahl",
+        "boolean": "Ja oder Nein",
+        "enum": "Einfachauswahl",
+        "enum_with_freetext": "Auswahl oder Freitext",
+        "search_enum": "Durchsuchbare Auswahl",
+        "multi_enum": "Mehrfachauswahl",
+        "unit_number": "Zahl mit Einheit",
+        "object": "Unterfelder"
+      },
+      "otherTypes": "Weitere Teiletypen",
+      "typeFieldOptions": "{{names}} und {{count}} weitere",
+      "areas": {
+        "several": "In mehreren Bereichen",
+        "none": "Noch keinem Typ zugeordnet"
+      },
+      "discardConfirm": "Verwerfen",
+      "discardCancel": "Weiter bearbeiten"
     },
     "costs": {
       "fields": {
@@ -6594,6 +6691,7 @@
         "distance_m": "Distanz",
         "moving_time_s": "Bewegungszeit",
         "elapsed_time_s": "Verstrichene Zeit",
+        "activity_count": "Einsätze",
         "elevation_gain_m": "Höhenmeter",
         "elevation_loss_m": "Abstieg",
         "use_days": "Einsatztage",
@@ -6667,15 +6765,164 @@
       }
     },
     "editor": {
+      "addField": "Eigenes Feld hinzufügen",
+      "assemblies": "Baugruppen",
+      "bottle": "Entnahme aus Kauf",
+      "changeType": "{{type}} verwenden?",
+      "children": "Angebaute Teile",
+      "choose": "Auswählen…",
+      "closed": "Nach der Arbeit ist alles wieder zusammengebaut.",
+      "condition": "Zustand beim Kauf",
+      "copyFields": "Technische Eigenschaften übernehmen",
+      "copyIntervals": "Wiederkehrende Wartungsintervalle übernehmen",
+      "copyValue": "{{field}} · {{old}} → {{next}}",
+      "count": "Ersetzte Stückzahl",
+      "create": "Neues Teil anlegen",
+      "departure": "Wohin mit {{name}}?",
+      "destination": "Montageort",
+      "discard": "Füllung entsorgen",
+      "estimated": "Die Werte sind geschätzt",
+      "exchange": "Positionen tauschen",
+      "fieldName": "Feldname",
+      "fieldValue": "Wert",
+      "fillStays": "{{name}} bleibt in der Baugruppe, wenn du die Füllung unten nicht entfernst.",
+      "freeSlot": "Position (optional)",
+      "initialFill": "Erstfüllung",
+      "keep": "Füllung beibehalten",
+      "kept": "Diese Angaben bleiben erhalten ({{fields}}).",
+      "lost": "Diese Felder passen nicht und entfallen ({{fields}}).",
+      "new": "Neu",
+      "noBottle": "Kein Kauf verknüpft",
+      "noTemplate": "Ohne Vorlage",
+      "partialUnknown": "Ich habe nur einen Teil des Satzes ersetzt. Die Gesamtzahl ist unbekannt.",
+      "purchase": "Kauf und Zustand",
+      "reason": "Grund (optional)",
+      "renewOrSwitch": "Füllung ersetzen oder Aufbau wechseln",
+      "replaceSet": "Satz wechseln",
+      "replacement": "Ersatzteil",
       "review": "Änderungen prüfen",
+      "setSize": "Satzgröße · {{size}}",
+      "setup": "Aufbau von {{name}} beim Wechsel auf {{values}} umstellen",
+      "share": "Davon seit dieser Montage ({{metric}})",
+      "side": "Seite",
+      "slot": "Position",
+      "stay": "Am bisherigen Ort lassen",
+      "stock": "Im Lager",
+      "take": "An {{name}} umhängen",
+      "technical": "Technische Eigenschaften",
+      "template": "Baugruppenvorlage",
+      "usage": "Bisherige Nutzung",
+      "used": "Gebraucht",
+      "volume": "Menge",
       "errors": {
         "above": "Kläre zuerst die Hinweise oben im Formular."
       },
-      "decimalReading": "Gelesen als {{value}}"
+      "refresh": "Eingaben verwerfen und Angaben für diesen Zeitpunkt laden",
+      "ownType": {
+        "open": "Eigener Typ",
+        "title": "Eigener Teiletyp",
+        "name": "Typname",
+        "copyFrom": "Vorgaben übernehmen von",
+        "fields": "Weitere Felder, mit Komma getrennt",
+        "help": "Der Typ wird in deinem Katalog gespeichert und gilt für neu angelegte Teile. Du bestätigst ihn vorher.",
+        "create": "Typ anlegen",
+        "remember": "Feldnamen für {{type}} merken",
+        "group": "Gruppe",
+        "noGroup": "Weitere Teile (ohne Vorgaben)"
+      },
+      "mountedSwap": "Montiert – Positionen tauschen",
+      "mountedSwapCount": "Montiert – Positionen tauschen ({{count}})",
+      "noSlot": "Ohne Position",
+      "otherSlot": "Andere Position …",
+      "otherSlotName": "Name der Position",
+      "decimalReading": "Gelesen als {{value}}",
+      "dispose": "Entsorgen",
+      "fill": {
+        "before": "Bisher eingefüllt",
+        "after": "Danach",
+        "atLeast": "mindestens {{value}}",
+        "empty": "Keine Füllung"
+      },
+      "occupiedBy": "{{position}} · belegt durch {{name}}",
+      "replaceBy": "{{old}} durch {{name}} ersetzen",
+      "replaceOther": "{{name}} wechseln",
+      "fillStaysMounted": "{{name}} bleibt in der Baugruppe."
     },
     "changes": {
+      "time": {
+        "title": "Zeitpunkt",
+        "date": "Datum",
+        "clock": "Uhrzeit",
+        "today": "Heute",
+        "activity": "Aktivität",
+        "activityOption": "{{title}} · {{at}}",
+        "chooseActivity": "Aktivität auswählen",
+        "offset": "UTC-Abweichung",
+        "chooseOffset": "UTC-Abweichung auswählen",
+        "sameInstant": "Reihenfolge zur selben Uhrzeit",
+        "originalOrder": "Ursprüngliche Reihenfolge beibehalten",
+        "afterAll": "Nach den bereits erfassten Vorgängen",
+        "beforeOperation": "Vor {{operation}} ({{number}})",
+        "zone": "Werkstattzeitzone · {{zone}}",
+        "dayStart": "Ein Datum ohne Uhrzeit gilt ab dem Beginn dieses Tages in der Werkstattzeitzone.",
+        "modes": {
+          "now": "Jetzt",
+          "date": "Datum und Uhrzeit",
+          "dateOnly": "Nur Datum",
+          "before": "Vor einer Aktivität",
+          "after": "Nach einer Aktivität",
+          "original": "Ursprünglicher Zeitpunkt"
+        },
+        "errors": {
+          "invalid": "Gib ein gültiges Datum und eine gültige Uhrzeit ein.",
+          "gap": "Diese Uhrzeit gibt es in der Werkstattzeitzone nicht. Wähle eine andere Uhrzeit.",
+          "fold": "Diese Uhrzeit kommt an diesem Datum zweimal vor. Wähle die UTC-Abweichung.",
+          "chooseActivity": "Wähle die Aktivität, vor oder nach der die Änderung gilt.",
+          "missingEnd": "Diese Aktivität hat keine Endzeit. Gib Datum und Uhrzeit direkt ein.",
+          "future": "Wähle jetzt oder einen früheren Zeitpunkt.",
+          "orderChanged": "Der Vorgang liegt nicht mehr zu dieser Uhrzeit. Wähle die Reihenfolge erneut."
+        },
+        "loading": "Der Stand zu diesem Zeitpunkt wird geladen…"
+      },
       "preview": {
-        "loading": "Folgen werden berechnet…"
+        "back": "Zurück zur Bearbeitung",
+        "confirm": "Änderung übernehmen",
+        "retrySave": "Speichern erneut versuchen",
+        "retryPreview": "Vorschau erneut versuchen",
+        "loading": "Folgen werden berechnet…",
+        "saving": "Änderung wird gespeichert…",
+        "saved": "Änderung gespeichert.",
+        "issues": "Konflikte und Hinweise",
+        "operations": "Vorgänge",
+        "earlierOrder": "Vor einem vorhandenen Vorgang",
+        "correction": "Korrigiert einen früheren Vorgang",
+        "moveTo": "{{part}} → {{destination}}",
+        "removeFrom": "{{part}} ausbauen",
+        "deletes": "Löschen: {{entry}}",
+        "cancels": "Storno: {{entry}}",
+        "impact": "Änderungen der Nutzung",
+        "blocked": "Klärung erforderlich",
+        "blockedConfirm": "So lässt sich die Änderung nicht übernehmen. Kläre die markierten Punkte oder geh zurück zur Bearbeitung.",
+        "warning": "Hinweis",
+        "metric": "Kennzahl",
+        "before": "Vorher",
+        "after": "Nachher",
+        "removed": "Entfällt",
+        "positionFrom": "Montageort erst ab {{at}} belegt",
+        "affectedActivities_one": "{{count}} betroffene Aktivität",
+        "affectedActivities_other": "{{count}} betroffene Aktivitäten",
+        "transferGroup": "Gruppenwechsel für {{part}} bestätigen",
+        "existingIssues": "Frühere Hinweise stehen unter „{{review}}“.",
+        "dependentEntry": "Betroffener Eintrag: {{entry}}",
+        "mountedUntil": "Die neue Montage gilt bis {{at}}.",
+        "changedUntil": "Diese Montage gilt dann bis {{at}}.",
+        "changedOpen": "Diese Montage läuft dann ohne Ende weiter.",
+        "changedNone": "Diese Montage entfällt dann.",
+        "speedMismatch": "{{speeds}}-fach, gefahren wird {{drive}}-fach",
+        "checkAgain": "Erneut prüfen",
+        "newPart": "{{name}} (neu)",
+        "field": "Angabe",
+        "changedElsewhere": "Inzwischen anderswo geändert. Beim Speichern gilt deine Angabe."
       },
       "targets": {
         "account": "Werkstatt",
@@ -6708,13 +6955,233 @@
         "receipt": "Beleg",
         "maintenanceTask": "Wartungsplanung",
         "serviceRemoved": "Früheren Wartungseintrag löschen"
+      },
+      "issues": {
+        "other": "Prüfe den betroffenen Eintrag vor dem Übernehmen.",
+        "activity_time_changed": "Die Zeit der Aktivität hat sich geändert. Der ursprüngliche Werkstattzeitpunkt bleibt bestehen.",
+        "activity_status_conflict": "Der Status der Ausrüstung beim Start der Aktivität verhindert diese Zuordnung.",
+        "exclusiveAlternative": "Dieser Exklusivplatz ist bereits durch ein anderes Teil belegt.",
+        "incompatiblePreset": "Die gewählte Ausrüstung passt nicht zur Ausrüstungsdefinition dieses Teils.",
+        "incompatibleScope": "Der Einsatzzweck des gewählten Eintrags passt nicht zu diesem Teil.",
+        "unknownPartType": "Bestätige vor der Montage den Teiletyp.",
+        "unknownParentType": "Bestätige vor der Montage den Typ der Baugruppe.",
+        "unknownGearType": "Bestätige vor der Montage den Typ der Ausrüstung.",
+        "invalidParent": "Wähle eine gültige Baugruppe oder Ausrüstung.",
+        "fillRequiresAssembly": "Wähle die Baugruppe, in der sich die Füllung befindet.",
+        "unknownSlot": "Die gewählte Position ist an diesem Eintrag nicht verfügbar.",
+        "chooseSlot": "Wähle die Montageposition.",
+        "incompatibleType": "Der Teiletyp passt nicht an diesen Platz.",
+        "incompatibleBehavior": "Das Teil kann an der gewählten Position nicht eingesetzt werden.",
+        "incompatibleTemplate": "Die angewandte Vorlage lässt dieses Teil nicht zu.",
+        "excludedSlot": "Die Konfiguration schließt die gewählte Position aus.",
+        "optionalSlot": "Die Position ist in dieser Konfiguration optional.",
+        "invalidSpeed": "Die Gangzahl ist für dieses Teil ungültig.",
+        "unknownSpeed": "Die passende Gangzahl ist noch nicht bestätigt.",
+        "incompatibleSpeed": "Die Gangzahl ist mit der gewählten Baugruppe unverträglich.",
+        "missingMount": "Das Teil ist zu diesem Zeitpunkt nicht in dieser Baugruppe montiert. Prüfe Datum und Montage.",
+        "notMounted": "Das Teil ist zu diesem Zeitpunkt noch nicht montiert und kann nicht ausgebaut werden. Wähle einen Zeitpunkt nach seiner Montage.",
+        "invalidRepair": "Eine Füllung lässt sich nicht reparieren. Erneuere sie oder fülle nach.",
+        "notSet": "Nur bei einem Satz lässt sich ein Teil ersetzen. Dieses Teil ist kein Satz.",
+        "invalidCount": "Gib eine positive ganze Zahl unter der Satzgröße ein.",
+        "confirmUnknownSize": "Die Satzgröße ist unbekannt. Bestätige, dass du nur einen Teil des Satzes ersetzt hast.",
+        "replaceSet": "Damit ersetzt du den ganzen Satz. Wähle dafür „Satz wechseln“.",
+        "invalidSetSize": "Die Satzgröße muss eine positive ganze Zahl sein.",
+        "inactiveFill": "Diese Füllung ist zu diesem Zeitpunkt nicht in der Baugruppe aktiv. Prüfe das Datum und die Erstfüllung.",
+        "initialFillRequired": "Für diese Füllung fehlt die Erstfüllung. Erfasse sie zuerst.",
+        "invalidVolume": "Gib eine positive Menge in ml oder l ein.",
+        "incompatiblePurchase": "Der verknüpfte Kauf passt nicht zu dieser Füllung.",
+        "inactivePurchase": "Der verknüpfte Kauf war zu diesem Zeitpunkt bereits ausgemustert.",
+        "chooseFillDisposition": "Die Baugruppe mit der Füllung ändert sich. Entscheide, was mit der Füllung passiert.",
+        "invalidRenewal": "Die erneuerte oder entsorgte Füllung passt nicht zu dem, was danach in der Baugruppe ist. Prüfe die neue Füllung.",
+        "fillStillMounted": "Die Füllung bleibt in der Baugruppe. Sie lässt sich nur erneuern oder entsorgen, wenn sie herauskommt.",
+        "fillTransfer": "Eine Füllung kann nicht in eine andere Baugruppe wechseln. Erneuere oder entsorge sie.",
+        "openAssembly": "Ein benötigtes Teil fehlt noch. Montiere es, bevor du die Füllung erfasst.",
+        "confirmClosed": "Bestätige, dass alles wieder zusammengebaut ist.",
+        "unmountedFill": "Die Füllung ist keiner Baugruppe zugeordnet. Ordne sie der Baugruppe zu, in der sie sich befindet.",
+        "conversionRule": "Ändere oder entferne den Ausrüstungsbezug in der Regel.",
+        "conversionProcessing": "Eine Aktivität wird noch verarbeitet. Warte, bis die Verarbeitung abgeschlossen ist.",
+        "conversionPendingAssignment": "Kläre die ausstehende Ausrüstungszuordnung.",
+        "conversionRunningJob": "Ein Job wendet gerade Regeln an. Aktualisiere die Vorschau, sobald er fertig ist.",
+        "conversionSetup": "Prüfe vor der Umstellung das gespeicherte Setup der Ausrüstung.",
+        "conversionRotation": "Kläre vor der Umstellung die Rotationsgruppe der Ausrüstung.",
+        "conversionDocumentProcessing": "Ein Dokument wird noch verarbeitet. Warte, bis die Verarbeitung abgeschlossen ist.",
+        "conversionProposal": "Für diese Ausrüstung ist noch ein Teil aus einem Import vorgeschlagen. Bestätige oder verwirf den Vorschlag zuerst.",
+        "conversionMissingActivity": "Eine erfasste Aktivität fehlt in den vorgeschlagenen Montageabschnitten.",
+        "conversionAdditionalActivity": "Die vorgeschlagenen Montageabschnitte fügen eine Aktivität hinzu, die du prüfen musst.",
+        "conversionDuplicateEvent": "Prüfe, ob die zwei Vorgänge identisch sind, und bestätige deine Auswahl.",
+        "conversionOpening": "Wähle für jede betroffene Kennzahl den Anfangsstand, der erhalten bleiben soll.",
+        "conversionCounterConflict": "Der Anfangsstand widerspricht der erfassten Nutzung.",
+        "conversionCostConflict": "Die verknüpften Kosten unterscheiden sich. Prüfe beide Buchungen vor dem Zusammenführen.",
+        "conversionStatusConflict": "Die Statushistorie widerspricht der vorgeschlagenen Zuordnung.",
+        "conversionOverrideConflict": "Die überschriebenen Nutzungswerte von Quelle und Ziel unterscheiden sich.",
+        "conversionChild": "Bestätige die Montage des Unterteils.",
+        "conversionReplacedMount": "Prüfe den vorhandenen Montageabschnitt, den die Umstellung ersetzen würde.",
+        "conversionEvidenceChanged": "Die erfassten Angaben haben sich geändert. Prüfe deine Auswahl anhand der aktuellen Nachweise.",
+        "rotation_transfer": "Dieses Teil gehört bereits zu einer anderen Rotationsgruppe.",
+        "mergeOpening": "Beide haben einen unterschiedlichen Anfangsstand. Wähle, welcher gilt.",
+        "mergeDuplicateEvent": "Zwei Einträge könnten derselbe sein. Wähle, ob sie zusammengehören.",
+        "mergeDocumentProcessing": "Ein Dokument wird noch verarbeitet. Warte, bis die Verarbeitung abgeschlossen ist.",
+        "mergeType": "Nur gleiche Typen im selben Bereich lassen sich zusammenführen.",
+        "mergeSharedActivities": "Mindestens eine Aktivität hat bei beiden widersprüchliche Angaben, zum Beispiel eine andere Strecke. Gleiche sie dort zuerst an.",
+        "mergeCostConflict": "Die verknüpften Kosten unterscheiden sich. Prüfe beide Buchungen vor dem Zusammenführen.",
+        "mergeAmbiguousEvent": "Die gewählten Einträge passen nicht mehr eindeutig zusammen. Aktualisiere die Vorschau.",
+        "mergeIncompatible": "Die Verläufe lassen sich nicht zusammenführen.",
+        "mergeMounts": "Montierte Teile widersprechen sich. Kläre zuerst die Montage.",
+        "mergeCounterConflict": "Nach dem Zusammenführen entstünde ein Widerspruch in den Nutzungswerten.",
+        "mergeChain": "Ein beteiligter Eintrag wurde bereits zusammengeführt.",
+        "mergeStatus": "Der Status beider Einträge muss übereinstimmen.",
+        "mergeAssembly": "Offene Montage- oder Werkstattarbeit verhindert das Zusammenführen.",
+        "mergeRotation": "Kläre vor dem Zusammenführen die Rotationsgruppe.",
+        "mergeOpeningCoverage": "Der gewählte Anfangsstand würde frühere Aktivitäten doppelt zählen.",
+        "replacement_follower": "Ein späterer Vorgang betrifft ein Teil, dessen Einbau jetzt wegfällt. Behalte ihn unverändert oder korrigiere bzw. storniere ihn mit.",
+        "dependentOperation": "Ein später erfasster Eintrag baut auf dem bisherigen Stand auf und würde durch diese Änderung ungültig. Korrigiere oder storniere zuerst diesen Eintrag.",
+        "rotationUnconfirmed": "Der Typ dieses Teils ist noch nicht bestätigt. Bestätige das Teil zuerst.",
+        "rotationRetired": "Dieses Teil ist ausgemustert oder verbraucht und kann nicht im Wechsel gefahren werden.",
+        "rotationInAssembly": "Dieses Teil gehört zu einer Baugruppe. Löse es zuerst heraus.",
+        "rotationMountedElsewhere": "Dieses Teil ist an einer anderen Ausrüstung montiert.",
+        "rotationPlaceUnknown": "Es ist nicht bekannt, wo dieses Teil gerade ist. Lagere es ein oder montiere es zuerst.",
+        "mountOverlap": "Der angegebene Zeitraum überschneidet sich mit einer eingetragenen Montage.",
+        "mountCovered": "Von einer eingetragenen Montage bliebe nichts übrig. Wähle einen anderen Zeitraum oder storniere zuerst den anderen Eintrag in der Historie.",
+        "mountInAssembly": "Das Teil kam mit seiner Baugruppe an diese Ausrüstung. Korrigiere die Montage der Baugruppe.",
+        "mountWithWork": "Dieser Eintrag enthält auch eine Arbeit oder einen Statuswechsel. Korrigiere ihn direkt in der Historie.",
+        "mountRetired": "Das Teil war in diesem Zeitraum ausgemustert. Lass die Montage vorher enden oder korrigiere zuerst seinen Status in der Historie.",
+        "mountConsumed": "Das Teil war ab diesem Zeitpunkt verbraucht. Lass die Montage vorher enden oder korrigiere zuerst den Eintrag dazu in der Historie.",
+        "mountIneffective": "Diese Montage würde nichts ändern: Für diesen Zeitpunkt ist das Teil dort schon eingetragen. Wähle einen anderen Zeitpunkt oder korrigiere die eingetragene Montage.",
+        "mountShortens": "Für diesen Zeitpunkt ist das Teil schon woanders eingetragen. Die eingetragene Montage endet dann, wenn die neue beginnt.",
+        "mountLimited": "Danach ist schon eine andere Montage eingetragen. Die neue endet, wenn die eingetragene beginnt.",
+        "mountChanges": "Durch diese Änderung endet auch diese eingetragene Montage zu einem anderen Zeitpunkt.",
+        "fieldInUse": "In diesem Feld sind schon Werte eingetragen, die zur neuen Feldart oder Einheit nicht passen. Lass die Feldart, wie sie ist, oder lege dafür ein neues Feld an."
+      },
+      "choices": {
+        "opening": "{{metric}}: Welcher Anfangsstand gilt für {{name}}?",
+        "openingChoice": {
+          "source": "Vom Duplikat übernehmen ({{value}})",
+          "primary": "Behalten ({{value}})"
+        },
+        "event": "Ist das derselbe Eintrag? {{source}} und {{primary}}",
+        "eventChoice": {
+          "same": "Derselbe Eintrag",
+          "separate": "Getrennte Einträge"
+        },
+        "follower": "{{kind}} am {{at}} an {{name}} baut auf einem Einbau auf, der jetzt wegfällt. Soll dieser Eintrag unverändert bleiben?",
+        "followerChoice": {
+          "retain": "Unverändert behalten"
+        },
+        "mounting": {
+          "later": "Ab {{start}} ist {{other}} eingetragen. Soll die angegebene Montage von {{name}} dort enden?",
+          "earlier": "{{other}} ist für {{period}} eingetragen. Soll dieser Eintrag der angegebenen Montage von {{name}} weichen?"
+        },
+        "mountingChoice": {
+          "confirm": "Ja, so übernehmen"
+        }
+      },
+      "unsaved": {
+        "title": "Änderungen verwerfen?",
+        "message": "Nicht gespeicherte Eingaben gehen verloren."
       }
     },
     "parts": {
+      "loading": "Teile werden geladen …",
+      "loadMore": "Mehr laden",
+      "otherGroup": "Weitere Teile",
+      "unnamedPart": "Teil",
       "status": {
         "new": "Noch nie montiert",
         "mounted": "Montiert",
-        "consumed": "Verbraucht"
+        "consumed": "Verbraucht",
+        "available": "Im Lager"
+      },
+      "actions": {
+        "create": "Teil hinzufügen",
+        "swap": "Wechseln",
+        "transfer": "Übertragen",
+        "store": "Einlagern",
+        "retire": "Ausmustern",
+        "edit": "Bearbeiten",
+        "backdate": "Nachtrag beginnen",
+        "reactivate": "Zurück ins Lager",
+        "detach": "Vom Lagerteil lösen",
+        "attach": "Teil anbringen",
+        "createChild": "Unterteil hinzufügen",
+        "work": "Arbeit erfassen",
+        "mount": "Montieren",
+        "refill": "{{type}} ergänzen",
+        "partial": "Einzelne ersetzen",
+        "position": "Position zuordnen",
+        "renew": "Füllung ersetzen",
+        "interval": "Wartung planen",
+        "install": "{{type}} einbauen",
+        "pour": "{{type}} einfüllen"
+      },
+      "noEvidence": "Keine passenden Aktivitäten",
+      "evidenceCount_one": "{{count}} passende Aktivität",
+      "evidenceCount_other": "{{count}} passende Aktivitäten",
+      "source": {
+        "recorded": "Aufgezeichnet",
+        "liftAdjusted": "Um Liftfahrt bereinigt",
+        "override": "Manuell korrigiert",
+        "conflicting": "Widersprüchliche Korrekturen",
+        "assignedLegs": "In zugeordneten Abschnitten erfasst",
+        "missing": "Wert fehlt"
+      },
+      "coveredByOpening": "Im Anfangsstand enthalten",
+      "countedAtFirstActivity": "Ersten gezählten Abschnitt öffnen",
+      "overrides": "Korrekturen der Zuordnung",
+      "timeline": {
+        "title": "Montagezeitleiste",
+        "chart": "Zeitleiste",
+        "list": "Liste",
+        "empty": "Keine belegten Montageabschnitte im Zeitraum.",
+        "dateAxis": "Datum",
+        "group": "Baugruppe",
+        "allGroups": "Alle Baugruppen",
+        "span": "{{from}} bis {{through}}",
+        "ongoing": "heute",
+        "atSnapshot": "Am Stichtag montiert",
+        "continuesBefore": "Beginnt vor dem Zeitraum",
+        "continuesAfter": "Setzt sich nach dem Zeitraum fort",
+        "unknown_one": "{{count}} Montageeintrag ist zu prüfen",
+        "unknown_other": "{{count}} Montageeinträge sind zu prüfen",
+        "snapshotAtStart": "Stand bei Montage ansehen",
+        "selectedRange": "Gewählten Zeitraum zeigen",
+        "wholeSpan": "Ganzen Abschnitt zeigen",
+        "unclear": "Montage unklar",
+        "unclearNoPeriod": "Kein Zeitraum bekannt, deshalb wird kein Balken gezeichnet.",
+        "legendMounted": "Montiert",
+        "legendRemoved": "Ausgebaut",
+        "legendSnapshot": "Stichtag",
+        "partCount_one": "{{count}} Teil",
+        "partCount_other": "{{count}} Teile",
+        "earlier": "{{date}} oder früher",
+        "barMeaning": "Balken zeigen, wie lange ein Teil montiert war. Bewegungszeit und Distanz stammen aus deinen Aktivitäten.",
+        "legendOpen": "Beginn oder Ende offen"
+      },
+      "age": {
+        "label": "Alter: {{age}}",
+        "years_one": "{{count}} Jahr",
+        "years_other": "{{count}} Jahre",
+        "months_one": "{{count}} Monat",
+        "months_other": "{{count}} Monate",
+        "days_one": "{{count}} Tag",
+        "days_other": "{{count}} Tage",
+        "yearsMonths": "{{years}} {{months}}",
+        "purchase": "gekauft am {{date}}",
+        "firstMount": "erstmals montiert am {{date}}",
+        "ago": {
+          "years_one": "{{count}} Jahr",
+          "years_other": "{{count}} Jahren",
+          "months_one": "{{count}} Monat",
+          "months_other": "{{count}} Monaten",
+          "days_one": "{{count}} Tag",
+          "days_other": "{{count}} Tagen",
+          "phrase": "vor {{age}}",
+          "today": "heute"
+        },
+        "bought": "gekauft {{ago}}"
+      },
+      "places": {
+        "stored": "Benutzt und eingelagert",
+        "archive": "Archiv"
       },
       "positions": {
         "front": "{{part}} vorne",
@@ -6722,6 +7189,95 @@
         "unknown": "Unbekannte Position"
       },
       "unknownType": "Unbekannter Teiletyp"
+    },
+    "header": {
+      "today": "Heute",
+      "activities": {
+        "bike": "Fahrten",
+        "shoes": "Läufe",
+        "winter": "Touren",
+        "other": "Aktivitäten"
+      },
+      "useDayCount_one": "{{count}} Einsatztag",
+      "useDayCount_other": "{{count}} Einsatztage",
+      "activityCount": {
+        "bike_one": "{{count}} Fahrt",
+        "bike_other": "{{count}} Fahrten",
+        "shoes_one": "{{count}} Lauf",
+        "shoes_other": "{{count}} Läufe",
+        "winter_one": "{{count}} Tour",
+        "winter_other": "{{count}} Touren",
+        "other_one": "{{count}} Aktivität",
+        "other_other": "{{count}} Aktivitäten"
+      }
+    },
+    "range": {
+      "usage": "Nutzungszeitraum",
+      "editDates": "Zeitraum bearbeiten",
+      "reset": "Zeitraum zurücksetzen",
+      "dateSpan": "{{from}} bis {{through}}",
+      "from": "Von",
+      "through": "Bis",
+      "apply": "Anwenden",
+      "equipmentDate": "Ausstattung an einem Stichtag",
+      "equipmentOn": "Ausstattung am {{date}}",
+      "snapshotDay": "Stichtag",
+      "currentEquipment": "Aktuelle Ausstattung",
+      "activityStart": "Ausstattung beim Aktivitätsstart",
+      "invalidRange": "Gib ein gültiges Anfangs- und Enddatum in dieser Reihenfolge ein.",
+      "invalidSnapshot": "Wähle heute oder einen früheren Tag.",
+      "presets": {
+        "all": "Gesamt",
+        "last30": "Letzte 30 Tage",
+        "thisYear": "Dieses Jahr",
+        "lastYear": "Vorjahr",
+        "custom": "Eigener Zeitraum"
+      },
+      "noActivities": "Keine Aktivitäten im Zeitraum. Die aktuellen Wartungsstände bleiben sichtbar.",
+      "resetShort": "Zurücksetzen",
+      "activityStartNamed": "Ausstattung bei „{{title}}“ · {{date}}",
+      "scope": {
+        "equipment": "Ändert Nutzung, Kosten, Historie und Protokoll. Fällige Wartung gilt immer für heute.",
+        "list": "Ändert die Nutzung in der Liste. Fällige Wartung gilt immer für heute.",
+        "parts": "Ändert die Nutzung der Teile und die Käufe. Fällige Wartung gilt immer für heute.",
+        "care": "Ändert Protokoll und Messwerte. Fällige Wartung gilt immer für heute.",
+        "history": "Bestimmt, welche Einträge und welche Nutzung die Historie zeigt."
+      },
+      "noActivitiesYet": "Noch keine Aktivitäten zugeordnet."
+    },
+    "history": {
+      "activity": {
+        "untitled": "Aktivität"
+      },
+      "correction": {
+        "detachDriftedAnchor": "Die Korrektur erfasst einen festen Zeitpunkt und löst den veralteten Aktivitätsbezug."
+      },
+      "route": {
+        "loadFailed": "Das konnte nicht geladen werden."
+      }
+    },
+    "detail": {
+      "tabs": {
+        "data": "Stammdaten"
+      },
+      "required": {
+        "message": "Diese Ausrüstung wird inzwischen in der Werkstatt geführt. Die Änderung wurde nicht gespeichert – erfasse sie dort mit Vorschau.",
+        "reasons": {
+          "history": "Diese Änderung betrifft die erfasste Historie der Ausrüstung und wurde nicht gespeichert. Erfasse sie in der Werkstatt mit Vorschau.",
+          "mount": "Für diese Änderung muss in der Werkstatt eine Position oder Baugruppe gewählt werden. Sie wurde nicht gespeichert.",
+          "cost": "Ein Kaufpreis braucht eine Währung und die Angabe, wozu er zählt. Die Änderung wurde nicht gespeichert – erfasse den Kauf in der Werkstatt als Buchung.",
+          "review": "Diese Änderung widerspricht der erfassten Historie und wurde nicht gespeichert. Prüfe die betroffenen Einträge in der Werkstatt.",
+          "rotation": "Diese Ausrüstung hat mehrere Kettenrotationen. Wähle in der Werkstatt, welche du meinst."
+        }
+      },
+      "held": {
+        "title": "Deine Ausrüstung wird jetzt in der Werkstatt geführt",
+        "carry": "Deine Eingaben sind noch da. Du kannst sie übernehmen und dort weitermachen.",
+        "stay": "Damit deine Eingaben hier nicht verloren gehen, wechselt die Seite erst, wenn du fertig bist oder die Werkstatt öffnest.",
+        "carryAction": "Eingaben übernehmen",
+        "open": "Werkstatt öffnen",
+        "later": "Später"
+      }
     },
     "home": {
       "inStock": "Im Lager"
@@ -6735,9 +7291,30 @@
       "gtin": "EAN/GTIN",
       "partNumber": "Herstellerteilenummer",
       "modelYear": "Modelljahr",
+      "problems": {
+        "gtin": "Keine gültige EAN/GTIN: 8, 12, 13 oder 14 Ziffern mit passender Prüfziffer.",
+        "partNumber": "Die Teilenummer darf höchstens {{length}} Zeichen lang sein.",
+        "modelYear": "Gib ein Modelljahr zwischen {{min}} und {{max}} ein."
+      },
       "links": {
+        "title": "Links",
+        "url": "Adresse",
+        "label": "Bezeichnung (optional)",
+        "add": "Link hinzufügen",
+        "remove": "Link entfernen",
+        "limit": "Höchstens {{count}} Links.",
+        "invalid": "Gib eine vollständige Adresse mit http:// oder https:// ein.",
+        "missing": "Gib eine Adresse ein oder entferne den Link.",
         "newTab": "(öffnet in neuem Tab)"
       }
+    },
+    "certainty": {
+      "minimum": "Belegt sind mindestens {{value}}",
+      "historyGap": "Nutzung nicht für die ganze Zeit bekannt",
+      "missingReadings_one": "Bei {{count}} Aktivität fehlt dieser Wert",
+      "missingReadings_other": "Bei {{count}} Aktivitäten fehlt dieser Wert",
+      "conflict": "Widersprüchliche Angaben, bitte prüfen",
+      "provisional": "Vorläufig"
     },
     "partGroups": {
       "chassis": "Fahrwerk",
@@ -6752,7 +7329,27 @@
       "inSport": "{{sport}} · {{group}}"
     },
     "problems": {
-      "busy": "Gerade wird eine andere Änderung an deiner Ausrüstung gespeichert. Deine Eingaben bleiben erhalten – versuche es in einem Moment noch einmal."
+      "busy": "Gerade wird eine andere Änderung an deiner Ausrüstung gespeichert. Deine Eingaben bleiben erhalten – versuche es in einem Moment noch einmal.",
+      "importing": "Gerade läuft ein Import, der auch deine Ausrüstung ändern kann. Deine Eingaben bleiben erhalten – versuche es noch einmal, wenn er fertig ist.",
+      "changed": "Deine Ausrüstung wurde inzwischen geändert. Die Änderung ist noch nicht gespeichert – prüfe sie mit dem aktuellen Stand.",
+      "notFound": "Diese Ausrüstung, dieses Teil oder ein betroffener Eintrag ist nicht mehr vorhanden. Prüfe deine Auswahl.",
+      "entry": "Betroffen ist ein Eintrag zu {{name}}.",
+      "entryAt": "Betroffen ist ein Eintrag zu {{name}} vom {{at}}.",
+      "openEntry": "Eintrag ansehen",
+      "invalid": {
+        "request": "Die Änderung ist unvollständig angekommen. Lade die Seite neu und erfasse sie noch einmal.",
+        "too_many_changes": "Diese Änderung umfasst zu viele Einzelschritte; höchstens {{max}} sind auf einmal möglich. Teile sie in mehrere Änderungen auf.",
+        "time": "Der Zeitpunkt fehlt, liegt in der Zukunft oder passt nicht zur Reihenfolge der Schritte. Prüfe Datum und Uhrzeit.",
+        "not_active": "Deine Ausrüstung wird noch nicht in der Werkstatt geführt. Lade den aktuellen Stand neu.",
+        "data": "Angaben fehlen oder passen nicht zu dieser Änderung. Prüfe deine Eingaben.",
+        "identity": "Name, Typ oder ein anderes Merkmal der Ausrüstung oder des Teils ist ungültig. Prüfe diese Angaben.",
+        "decision": "Eine deiner Antworten passt nicht mehr zu den Fragen der Vorschau. Prüfe die Änderung noch einmal.",
+        "already_decided": "Über diesen Vorschlag ist bereits entschieden. Gehe zurück, um den aktuellen Stand zu sehen.",
+        "activity_time": "Die gewählte Aktivität beginnt oder endet inzwischen zu einer anderen Zeit. Wähle den Zeitpunkt noch einmal.",
+        "history": "Die Änderung widerspricht der erfassten Historie. Prüfe den Zeitpunkt und die Einträge davor und danach.",
+        "unsettled": "Vor dem Speichern sind noch Punkte zu klären. Prüfe die Änderung noch einmal, um sie zu sehen.",
+        "other": "Diese Änderung lässt sich so nicht übernehmen. Prüfe den Zeitpunkt und deine Eingaben."
+      }
     }
   },
   "gearPages": {
