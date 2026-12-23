@@ -1,4 +1,4 @@
-import type { Gear, GearDefaultSportPredicate, GearStatus } from '@/api/types'
+import type { Gear, GearComponent, GearDefaultSportPredicate, GearStatus } from '@/api/types'
 import type { WorkshopIdentityInput, WorkshopLink, WorkshopRef, WorkshopRow } from '@/api/workshop'
 import { withoutEmptyValues } from '@/lib/emptyValue'
 import type { EffectiveGearSchema } from '@/lib/gearSchema'
@@ -6,12 +6,22 @@ import { gearTypeAppliesToTarget, gearTypeAttributes } from '@/lib/gearSchemaHel
 import { isGearCategoryScope } from '@/lib/gearSchemaTypes'
 import { type CounterMetric, isWholeMetric } from '@/lib/gearUsageMetrics'
 import { isPastInstant } from '../changeTimeValue'
-import { withRecorded, withSerial } from '../editor/catalog'
+import { fittingSlots, partDefaults, slotAvailability, withRecorded, withSerial } from '../editor/catalog'
 import { identityCodeKeys, identityCodeProblem } from '../identityCodes'
 import { cleanLinks, linksProblem } from '../identityLinks'
 import { isWorkshopDay } from '../dates'
 import { confirmed } from '../rows'
-import { EquipmentError, type EquipmentChange, type EquipmentOpeningValue, type EquipmentTime } from './equipmentTypes'
+import { equipmentStart } from './typeStart'
+import {
+  EquipmentError,
+  type EquipmentChange,
+  type EquipmentFirstTask,
+  type EquipmentOpeningValue,
+  type EquipmentReviewContext,
+  type EquipmentTime,
+} from './equipmentTypes'
+
+const newEquipmentRef = 'equipment'
 
 interface EquipmentEvidence {
   gear?: Gear
@@ -281,4 +291,94 @@ function equipmentOpeningsFor(target: WorkshopRef, values: readonly EquipmentOpe
     if (group.length) changes.push(change('opening', target, time, { balances: entryBalances(group), estimated }))
   }
   return changes
+}
+
+export function equipmentCreateChanges(
+  patch: EquipmentPatch,
+  opening: readonly EquipmentOpeningValue[],
+  time: EquipmentTime,
+  schema: EffectiveGearSchema,
+  { followUp, task }: { followUp?: EquipmentReviewContext['followUp']; task?: EquipmentFirstTask } = {},
+) {
+  const identity = equipmentIdentity({}, patch, schema)
+  const gearTarget = { kind: 'gear', localRef: newEquipmentRef } as const
+  const components = patch.components ?? []
+  const ranked = equipmentStart(schema, identity.typeKey)
+    .templates.map(template => ({
+      template,
+      matches: components.filter(component => directInitialSlot(component, template, schema, identity)).length,
+    }))
+    .sort((a, b) => b.matches - a.matches)
+  const template = ranked[0]?.matches ? ranked[0].template : undefined
+  if (template) identity.templateKey = template.key
+  const changes: EquipmentChange[] = [change('create', gearTarget, time, { identity })]
+  const storedParts: string[] = []
+  for (const [index, component] of components.entries()) {
+    const target = { kind: 'part', localRef: `component-${index + 1}` } as const
+    const typeKey = component.type_key || component.type
+    if (!schema.componentTypes?.some(type => type.key === typeKey)) throw new EquipmentError('unknownPartType', typeKey)
+    const name = component.name.trim() || typeKey
+    if (component.purchase_price != null) throw new EquipmentError('componentCost', name)
+    const purchasedAt = padDate(component.purchase_date)
+    const part: WorkshopIdentityInput = {
+      name,
+      typeKey,
+      condition: 'new',
+      brand: component.brand ?? undefined,
+      model: component.model ?? undefined,
+      attributes: component.attributes ?? undefined,
+      notes: component.notes ?? undefined,
+      weightG: component.weight_g ?? undefined,
+      serialNumber: component.serial_number ?? undefined,
+      purchasedAt,
+      presetGearTypeKey: component.preset_gear_type_key ?? undefined,
+    }
+    changes.push(change('create', target, time, { identity: part }))
+    const slot = template && directInitialSlot(component, template, schema, identity)
+    if (slot)
+      changes.push(
+        change('move', target, time, { moves: [{ partId: target.localRef, gearId: newEquipmentRef, slot: slot.key }] }),
+      )
+    else storedParts.push(name)
+  }
+  changes.push(...equipmentOpeningsFor(gearTarget, opening, time))
+  if (task) changes.push(...firstTaskChanges(gearTarget, task, opening, time))
+  return {
+    changes,
+    context: {
+      gearRef: newEquipmentRef,
+      followUp,
+      storedParts: storedParts.length ? storedParts : undefined,
+    } satisfies EquipmentReviewContext,
+  }
+}
+
+/** The first task counts the usage recorded so far: it starts just before the opening and is credited with all of it. */
+function firstTaskChanges(
+  target: WorkshopRef,
+  { name, metric, limit, zone, oneOff }: EquipmentFirstTask,
+  opening: readonly EquipmentOpeningValue[],
+  time: EquipmentTime,
+): EquipmentChange[] {
+  if (!Number.isFinite(limit) || limit <= 0 || (metric === 'elapsed_days' && !Number.isSafeInteger(limit)))
+    throw new EquipmentError('firstTask')
+  const used = opening.find(entry => entry.metric === metric)
+  const start = used ? new Date(Date.parse(time.at) - 1).toISOString() : time.at
+  const task = { name, zone, start, oneOff, conditions: [{ metric, limit }] }
+  return [
+    change('service', target, time, { service: { task } }),
+    ...(used ? [change('share', target, time, { since: start, balances: { [used.metric]: used.value } })] : []),
+  ]
+}
+
+function directInitialSlot(
+  component: GearComponent,
+  template: NonNullable<EffectiveGearSchema['templates']>[number],
+  schema: EffectiveGearSchema,
+  identity: WorkshopIdentityInput,
+) {
+  const typeKey = component.type_key || component.type
+  const slot = fittingSlots(schema, template, { typeKey }).find(item => item.key === component.slot_key)
+  if (!slot || slot.requiresClosed?.length || partDefaults(schema, typeKey).behavior === 'fill') return undefined
+  return slotAvailability(slot, identity.attributes ?? {}) === 'excluded' ? undefined : slot
 }
