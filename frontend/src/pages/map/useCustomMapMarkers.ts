@@ -10,7 +10,7 @@ import {
   updateCustomMapMarker,
   type CustomMapMarker,
 } from '@/api/customMaps'
-import { DEFAULT_CUSTOM_MAP_COLOR, safeCssColor } from '@/lib/cssColor'
+import { customMarkerColor } from '@/lib/cssColor'
 import type { MapRef } from './mapRef'
 
 function markerFeatures(
@@ -25,7 +25,7 @@ function markerFeatures(
       properties: {
         id: mk.id,
         name: mk.name,
-        color: safeCssColor(mk.color, safeCssColor(mk.mapColor, DEFAULT_CUSTOM_MAP_COLOR)),
+        color: customMarkerColor(mk.color, mk.mapColor),
         map_id: mk.map_id,
       },
     })),

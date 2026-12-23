@@ -19,7 +19,7 @@ import { useModal } from '@/lib/modal'
 import { useToast } from '@/lib/toast'
 import AuthenticatedImage from '@/components/AuthenticatedImage'
 import ColorPicker from '@/components/ColorPicker'
-import { DEFAULT_CUSTOM_MAP_COLOR, safeCssColor } from '@/lib/cssColor'
+import { customMarkerColor } from '@/lib/cssColor'
 import { ModalShell } from '@/components/ui/ModalShell'
 
 interface Props {
@@ -259,7 +259,7 @@ export default function CustomMapsPanel({ onAddMarkerMode, addMarkerModeMapID, o
                       >
                         <span
                           className="w-2 h-2 rounded-full flex-shrink-0"
-                          style={{ backgroundColor: marker.color ?? map.color }}
+                          style={{ backgroundColor: customMarkerColor(marker.color, map.color) }}
                         />
                         <button
                           className="flex-1 truncate text-left hover:text-accent-DEFAULT cursor-pointer"
@@ -268,7 +268,7 @@ export default function CustomMapsPanel({ onAddMarkerMode, addMarkerModeMapID, o
                             setEditName(marker.name)
                             setEditDescription(marker.description ?? '')
                             // A stored value that is not a hex color starts as the default.
-                            setEditColor(safeCssColor(marker.color, safeCssColor(map.color, DEFAULT_CUSTOM_MAP_COLOR)))
+                            setEditColor(customMarkerColor(marker.color, map.color))
                           }}
                         >
                           {marker.name}
