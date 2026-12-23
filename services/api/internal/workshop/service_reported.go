@@ -30,3 +30,40 @@ func newReportedIntervals(p Projection) reportedIntervals {
 	}
 	return r
 }
+
+// usage adds the uses since the takeover to the recorded consumption. It is
+// empty when the records stated none or the evaluation predates them.
+func (r reportedIntervals) usage(a ServiceTask, x UsageIndex, asOf time.Time) (map[Metric]float64, error) {
+	d, ok := r.intervals[a.ID]
+	if !ok || asOf.Before(r.at) {
+		return nil, nil
+	}
+	item := r.parts[d.PartID]
+	if d.Metric == ElapsedDays {
+		since := d.LastServiceAt
+		if since.IsZero() {
+			since = item.InstalledAt
+		}
+		if since.IsZero() {
+			return nil, nil
+		}
+		zone, err := LoadZone(a.Zone)
+		if err != nil {
+			return nil, err
+		}
+		return map[Metric]float64{ElapsedDays: float64(max(0, CalendarDays(since, asOf, zone)))}, nil
+	}
+	total := item.Values[d.Metric]
+	if total == nil || !validAmount(*total) {
+		return nil, nil
+	}
+	value := *total
+	if d.LastValue != nil && validAmount(*d.LastValue) {
+		value = max(0, value-*d.LastValue)
+	}
+	counters, err := x.Counters(CounterQuery{Target: a.Target, Mode: Running, Start: r.at, End: asOf.Add(time.Nanosecond)})
+	if err != nil {
+		return nil, err
+	}
+	return map[Metric]float64{d.Metric: value + counters[d.Metric].Minimum}, nil
+}

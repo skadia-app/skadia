@@ -6,6 +6,123 @@ import (
 	"time"
 )
 
+func TestForecastEligibleUseAndLocalDays(t *testing.T) {
+	zone, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := func(day, hour int) time.Time { return time.Date(2026, 3, day, hour, 0, 0, 0, zone) }
+	now := at(31, 15)
+	// Unknown activity status before March 3, then two active windows on March 5.
+	active := []ActiveSpan{
+		{GearID: "a", Start: at(5, 16)},
+		{GearID: "a", Start: at(3, 10), End: at(5, 12)},
+		{GearID: "b", Start: at(30, 0)},
+	}
+	mounts := []Span{
+		{PartID: "p", GearID: "a", Start: at(2, 0), End: at(30, 0)},
+		{PartID: "p", GearID: "b", Start: at(30, 10)},
+	}
+	var rows []Assignment
+	for i, day := range []int{2, 3, 4, 5, 6, 7, 30, 31} {
+		rows = append(rows, Assignment{ActivityID: fmt.Sprint(i), GearID: "a", StartedAt: at(day, 12), DistanceM: new(56000.)})
+	}
+	rows[6].GearID = "b"
+	rows[7].GearID = "b"
+	uses, err := ResolveUsage(rows, mounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := NewUsageIndex(uses, time.UTC)
+	task := MaintenanceTask{ID: "check", Target: Target{PartTarget, "p"}, Zone: "UTC", Start: at(31, 0), Conditions: []MaintenanceCondition{{Metric: DistanceM, Limit: 76000}, {Metric: ElapsedDays, Limit: 5}}}
+	tasks, err := evaluateTasks(t, index, Projection{}, now, []MaintenanceTask{task})
+	if err != nil {
+		t.Fatal(err)
+	}
+	forecast := func() TaskForecast {
+		t.Helper()
+		got, err := index.Forecast(now, zone, tasks, active, mounts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got[0]
+	}
+	// 20 km left at 10 km a day: two days, widened to a window that starts
+	// tomorrow at the earliest.
+	f := forecast()
+	if f.EligibleDays != 28 || f.Uses != 5 || f.Conditions[0].DailyRate != 10000 || !f.Estimated || !f.DueAt.Equal(at(32, 0)) || !f.ThroughExclusive.Equal(at(31, 0)) ||
+		f.DueWindow == nil || !f.DueWindow.From.Equal(at(32, 0)) || f.DueWindow.Through.Before(at(35, 0)) || f.Conditions[0].DueWindow == nil {
+		t.Fatal(f)
+	}
+	// The exact calendar deadline comes before the window opens.
+	tasks[0].Conditions[0].Remaining = 200000
+	f = forecast()
+	if f.Estimated || f.DueWindow != nil || !f.DueAt.Equal(tasks[0].DueAt) || f.Conditions[0].DueAt.IsZero() || f.Conditions[1].DueWindow != nil {
+		t.Fatal(f)
+	}
+	mounts[1].End = now
+	f = forecast()
+	if f.Active || !f.Conditions[0].DueAt.IsZero() || f.Estimated || !f.DueAt.Equal(tasks[0].DueAt) {
+		t.Fatal(f)
+	}
+	mounts[1].End = time.Time{}
+	active[1].Start = at(4, 0)
+	f = forecast()
+	if !f.Active || f.MissingDays != 1 || f.MissingUses != 1 || !f.Conditions[0].DueAt.IsZero() {
+		t.Fatal(f)
+	}
+}
+
+func TestForecastWindowAndEvidence(t *testing.T) {
+	now := time.Date(2026, 5, 1, 1, 0, 0, 0, time.UTC)
+	today := now.Truncate(24 * time.Hour)
+	gear := Target{GearTarget, "g"}
+	active := []ActiveSpan{{GearID: gear.ID, Start: today.AddDate(-1, 0, 0)}}
+	for _, tc := range []struct {
+		name      string
+		gap, zero bool
+		want      bool
+	}{
+		{"known", false, false, true}, {"incomplete", true, false, false}, {"zero", false, true, false},
+	} {
+		var rows []Assignment
+		for i, days := range []int{-91, -90, -88, -80, -70, -1, 0} {
+			distance := 10.
+			if tc.zero {
+				distance = 0
+			}
+			rows = append(rows, Assignment{ActivityID: fmt.Sprint(i), GearID: gear.ID, StartedAt: today.AddDate(0, 0, days), DistanceM: &distance})
+		}
+		uses, err := ResolveUsage(rows, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		index := NewUsageIndex(uses, time.UTC)
+		task := MaintenanceTask{ID: "t", Target: gear, Zone: "UTC", Start: today, Conditions: []MaintenanceCondition{{Metric: DistanceM, Limit: 20}, {Metric: Uses, Limit: 3}}}
+		var p Projection
+		if tc.gap {
+			// Nothing says how much of the opening belongs to the interval.
+			p.Openings = map[Target]map[Metric]Opening{gear: {DistanceM: {Target: gear, At: now, Value: 1000, Source: "manual"}}}
+		}
+		tasks, err := evaluateTasks(t, index, p, now, []MaintenanceTask{task})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := index.Forecast(now, time.UTC, tasks, active, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := got[0]
+		if f.EligibleDays != 90 || f.Uses != 5 || f.Conditions[0].DueAt.IsZero() == tc.want || f.Conditions[1].DueAt.IsZero() != tc.gap || f.Estimated == tc.gap {
+			t.Fatalf("%s: %+v", tc.name, f)
+		}
+		got, err = index.Forecast(now, time.UTC, tasks, nil, nil)
+		if err != nil || got[0].MissingDays != 28 || got[0].MissingUses != 5 || !got[0].DueAt.IsZero() {
+			t.Fatalf("%+v %v", got, err)
+		}
+	}
+}
+
 // The window is centred on the exact projected day: 17 uses in 28 days
 // leave 28 days for 17 more. One use on each of 17 days spreads it by
 // ceil(sqrt(28) * 0.497 / 0.607) = 5 days.
@@ -23,5 +140,49 @@ func TestForecastExactDaysDespiteFractionalDailyRate(t *testing.T) {
 	got, err := NewUsageIndex(uses, time.UTC).Forecast(now, time.UTC, []TaskStatus{task}, []ActiveSpan{{GearID: "ski", Start: now.AddDate(0, 0, -28)}}, nil)
 	if err != nil || got[0].DueWindow == nil || !got[0].DueAt.Equal(now.AddDate(0, 0, 23)) || !got[0].DueWindow.Through.Equal(now.AddDate(0, 0, 33)) {
 		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+// Legacy gear is known to be active only from the takeover, but the
+// rides recorded with it before prove it in use since the first of them.
+// A part mounted there since then forecasts from those rides too.
+func TestForecastUsesRecordedRidesBeforeTakeover(t *testing.T) {
+	day := func(d int) time.Time { return time.Date(2026, 3, d, 12, 0, 0, 0, time.UTC) }
+	takeover := day(25)
+	mounts := []Span{{PartID: "pads", GearID: "bike", Start: day(1)}}
+	var rows []Assignment
+	for i, d := range []int{5, 10, 15, 20, 24} {
+		rows = append(rows, Assignment{ActivityID: fmt.Sprint(i), GearID: "bike", StartedAt: day(d), DistanceM: new(20000.)})
+	}
+	uses, err := ResolveUsage(rows, mounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := NewUsageIndex(uses, time.UTC)
+	p := Projection{
+		Legacy:    &Takeover{At: takeover, Statuses: []LegacyStatus{{Target: Target{GearTarget, "bike"}, At: takeover, State: "active", Source: "takeover"}}},
+		Lifecycle: Lifecycle{active: map[string][]Window{"bike": {{Start: takeover}}}},
+	}
+	task := MaintenanceTask{ID: "pads", Target: Target{PartTarget, "pads"}, Zone: "UTC", Start: day(1), Conditions: []MaintenanceCondition{{Metric: DistanceM, Limit: 800000}}}
+	now := day(31)
+	tasks, err := evaluateTasks(t, index, Projection{}, now, []MaintenanceTask{task})
+	if err != nil {
+		t.Fatal(err)
+	}
+	forecast := func() TaskForecast {
+		t.Helper()
+		got, err := index.Forecast(now, time.UTC, tasks, index.ActiveSpans(p), mounts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got[0]
+	}
+	if f := forecast(); f.Uses != 5 || f.EligibleDays != 26 || f.MissingUses != 0 || f.MissingDays != 2 {
+		t.Fatalf("legacy gear %+v", f)
+	}
+	// A dated status of the gear, not the takeover, starts its activity.
+	p.Legacy.Statuses[0].Source = "retired_at"
+	if f := forecast(); f.Uses != 0 || f.EligibleDays != 6 {
+		t.Fatalf("dated status %+v", f)
 	}
 }

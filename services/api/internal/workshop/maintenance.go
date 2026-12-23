@@ -134,6 +134,81 @@ func (a MaintenanceTask) validate(zone *time.Location) (time.Time, error) {
 	return time.Time{}, nil
 }
 
+// Activities at a service instant follow the service. Only explicit task
+// selections reset the running counters.
+func (x UsageIndex) taskStatus(a MaintenanceTask, asOf, deadline time.Time, zone *time.Location, last ServiceEvent, e MaintenanceEvidence) (TaskStatus, error) {
+	s := TaskStatus{ID: a.ID, Target: a.Target, OneOff: a.OneOff, Since: a.Start, LastServiceID: last.ID, State: Current, Primary: -1}
+	if last.ID != "" {
+		if a.OneOff {
+			s.State = Completed
+			return s, nil
+		}
+		s.Since = last.At
+	}
+	if a.Date != "" {
+		s.DueAt = deadline
+		days := CalendarDays(deadline, asOf, zone)
+		s.State = dueState(float64(days), 0, true, days >= -a.LeadDays)
+		return s, nil
+	}
+	q := CounterQuery{Target: a.Target, Mode: Running, Start: s.Since, End: asOf.Add(time.Nanosecond), Openings: e.Openings}
+	if e.UnknownStart {
+		q.Gaps = usageGaps()
+	}
+	if e.ConfirmedStart.Equal(s.Since) {
+		q.Confirmed = e.Confirmed
+	}
+	totals, err := x.Counters(q)
+	if err != nil {
+		return TaskStatus{}, err
+	}
+	calendarStart := s.Since
+	if !e.CalendarStart.IsZero() {
+		calendarStart = e.CalendarStart
+	}
+	percent := catalog.WarningPercent(a.WarningPercent)
+	for i, c := range a.Conditions {
+		counter := totals[c.Metric]
+		if c.Metric == ElapsedDays {
+			elapsed := float64(CalendarDays(calendarStart, asOf, zone))
+			counter = Counter{Value: elapsed, Minimum: elapsed, Source: "calendar"}
+			counter.qualify(e.UnknownStart)
+		}
+		status := c.evaluate(counter, percent)
+		if value, ok := e.Reported[c.Metric]; ok && !status.Complete {
+			if state := c.due(value, true, percent); duePriority(state) < duePriority(status.State) {
+				status.Reported = &ReportedUsage{Value: value, State: state}
+				if s.Reported == "" || duePriority(state) < duePriority(s.Reported) {
+					s.Reported = state
+				}
+			}
+		}
+		// Without a known start the deadline is only a latest possible date.
+		// A limit counted from a later service can end past the calendar; the
+		// days still count, without a date to name.
+		if c.Metric == ElapsedDays && !e.UnknownStart {
+			status.Since = calendarStart
+			y, m, d := calendarStart.In(zone).Date()
+			day := time.Date(y, m, d+int(c.Limit), 0, 0, 0, 0, time.UTC)
+			if day.Year() <= 9999 {
+				status.DueAt = dayBoundary(day, zone)
+				if s.DueAt.IsZero() || status.DueAt.Before(s.DueAt) {
+					s.DueAt = status.DueAt
+				}
+			}
+		}
+		s.Conditions = append(s.Conditions, status)
+		if s.Primary < 0 || status.moreUrgent(s.Conditions[s.Primary]) {
+			s.Primary = i
+		}
+	}
+	s.State = s.Conditions[s.Primary].State
+	if s.Reported != "" && duePriority(s.State) <= duePriority(s.Reported) {
+		s.Reported = ""
+	}
+	return s, nil
+}
+
 func (c MaintenanceCondition) evaluate(counter Counter, percent float64) ConditionStatus {
 	s := ConditionStatus{
 		MaintenanceCondition: c, Value: counter.Value, Minimum: counter.Minimum,
