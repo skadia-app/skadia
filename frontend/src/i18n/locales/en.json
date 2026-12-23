@@ -8339,6 +8339,8 @@
         "description": "Work performed",
         "measurement": "Reading",
         "loading": "The details of this operation have not loaded yet.",
+        "loadingCosts": "Loading bookings for this cancellation…",
+        "decideCostBelow": "Decide the fate of this booking below.",
         "replacementFollower": "This later operation affects the replacement or fill. Decide in the preview how to handle it if it remains dependent.",
         "remains": "“{{name}}” stays in your inventory. Only the mounting is undone.",
         "remainAll": "All {{count}} parts stay in your inventory. Only the mounting is undone."

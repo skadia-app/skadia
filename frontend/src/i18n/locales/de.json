@@ -8339,6 +8339,8 @@
         "description": "Durchgeführte Arbeit",
         "measurement": "Messwert",
         "loading": "Die Angaben zu diesem Vorgang sind noch nicht geladen.",
+        "loadingCosts": "Buchungen für das Storno werden geladen…",
+        "decideCostBelow": "Entscheide unten, was mit dieser Buchung geschehen soll.",
         "replacementFollower": "Dieser spätere Vorgang betrifft das Ersatzteil oder die Füllung. Über verbleibende Abhängigkeiten entscheidest du in der Vorschau.",
         "remains": "„{{name}}“ bleibt in deinem Bestand. Zurückgenommen wird nur die Montage.",
         "remainAll": "Alle {{count}} Teile bleiben in deinem Bestand. Zurückgenommen wird nur die Montage."

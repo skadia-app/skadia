@@ -1,21 +1,28 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { WorkshopOperation } from '@/api/workshop'
+import type { CostPosting, WorkshopOperation } from '@/api/workshop'
 import { useGearSchema } from '@/lib/gearSchema'
 import { compareChangeInstants, type ChangeTimeContext } from '../changeTimeValue'
 import { formatChangeInstant } from '../dates'
+import { CostDecisionFields, type CostChoices } from '../costs/CostDecisions'
+import { postingDecision } from '../costs/ledgerCommands'
 import { setSizeOf } from '../editor/workRules'
 import { CareForm, fieldClass, inputClass, mutedClass, secondaryClass } from '../controls'
 import { CorrectionFields, resolvedCorrection, startCorrection, type CorrectionDraft } from './CorrectionFields'
 import { HistoryOperationFacts, historyTargetName, OperationTarget, OperationTitle } from './HistoryFacts'
 import {
+  cancellationCost,
   cancelHistory,
   chronological,
   correctHistory,
+  costPayload,
   historyEditability,
   mountedParts,
+  operationServices,
   relatedHistory,
+  relatedPostings,
   replacementFollower,
+  servicePayload,
 } from './historyModel'
 import type { HistoryChange, HistoryEdit, WorkshopHistoryProps } from './types'
 import { WorkshopDialog } from '../WorkshopDialog'
@@ -42,6 +49,7 @@ interface Props
     | 'onReview'
     | 'editorReadState'
     | 'editorReady'
+    | 'onNeedCancellationContext'
   > {
   editor: HistoryEdit
   operations: readonly WorkshopOperation[]
@@ -54,6 +62,7 @@ export function CorrectionDialog({ editor, operations, onClose, ...props }: Prop
   const { operation, mode } = editor
   const [draft, setDraft] = useState(() => startCorrection(operation))
   const [selected, setSelected] = useState<Record<string, RelatedEdit | undefined>>({})
+  const [choices, setChoices] = useState<CostChoices>({})
   const changed = new Set([operation.id, ...Object.keys(selected).filter(key => selected[key])])
   const context: ChangeTimeContext = {
     zone: props.zone,
@@ -85,18 +94,50 @@ export function CorrectionDialog({ editor, operations, onClose, ...props }: Prop
   const remaining = mountedParts(cancelled)
   const followsReplacement = (candidate: WorkshopOperation) =>
     cancelled.some(item => replacementFollower(item, candidate))
+  const knownCosts = props.costs
+  const needsCosts = cancelled.some(
+    item =>
+      !!servicePayload(item)?.event ||
+      item.data?.actions?.some(action => action.postingIds?.length || action.taskIds?.length) ||
+      !!costPayload(item)?.posting ||
+      operations.some(candidate => candidate.requestId === item.requestId && !!costPayload(candidate)?.posting),
+  )
+  const requestContext = props.onNeedCancellationContext
+  useEffect(() => {
+    requestContext?.(needsCosts, false)
+  }, [needsCosts, requestContext])
+
+  const linked = knownCosts
+    ? [
+        ...new Map(
+          cancelled
+            .flatMap(item => relatedPostings(item, knownCosts, props.serviceEvents, operations))
+            .map(posting => [posting.id, posting]),
+        ).values(),
+      ]
+    : []
+  const accountedFor = new Set(linked.map(posting => knownCosts?.operations?.[posting.id]))
+  const removedServices = new Set(cancelled.flatMap(item => [...operationServices(item, props.serviceEvents)]))
+  const cannotKeep = ({ serviceId }: CostPosting) =>
+    !!serviceId &&
+    cancelled.some(item => item.data?.actions?.some(action => serviceId === `${item.id}:${action.partId}`))
+  const resolutionNeeded = linked.some(
+    posting => !choices[posting.id] || (choices[posting.id] === 'keep' && cannotKeep(posting)),
+  )
   const editable = historyEditability(operation)
   function problem() {
     if (editable === 'recorded') return t('workshop.history.correction.readOnly')
     if (mode === 'correct' && editable !== 'editable') return t('workshop.history.correction.specialized')
     if (props.editorReady === false) return t('workshop.history.correction.loading')
+    if (needsCosts && !knownCosts) return t('workshop.history.correction.loadingCosts')
     if (correction?.problem) return t(correction.problem)
     for (const item of related) {
       const current = selected[item.operation.id]
-      if (current?.mode !== 'correct') continue
+      if (accountedFor.has(item.operation.id) || current?.mode !== 'correct') continue
       const wrong = resolve(item.operation, current.draft).problem
       if (wrong) return t(wrong)
     }
+    if (resolutionNeeded) return t('workshop.care.problems.bookings')
   }
 
   const relatedIDs = new Set(related.map(item => item.operation.id))
@@ -117,13 +158,17 @@ export function CorrectionDialog({ editor, operations, onClose, ...props }: Prop
     const selectedOps = [
       { operation, current: mode === 'cancel' ? ({ mode } as const) : ({ mode, draft } as const) },
       ...related.flatMap(item => {
-        const current = selected[item.operation.id]
+        const current = accountedFor.has(item.operation.id) ? undefined : selected[item.operation.id]
         return current ? [{ operation: item.operation, current }] : []
       }),
     ].sort((a, b) => chronological(a.operation, b.operation))
     for (const { operation, current } of selectedOps) {
       if (current.mode === 'cancel') {
-        const change = cancelHistory(operation, now.toISOString(), props.serviceEvents)
+        const ownPosting = knownCosts?.postings?.find(posting => knownCosts.operations?.[posting.id] === operation.id)
+        const change =
+          ownPosting && costPayload(operation)?.posting
+            ? postingDecision(ownPosting, 'reverse', now.toISOString())
+            : cancelHistory(operation, now.toISOString(), props.serviceEvents)
         if (!change) return
         changes.push(change)
       } else {
@@ -131,6 +176,18 @@ export function CorrectionDialog({ editor, operations, onClose, ...props }: Prop
         if (resolved.problem !== undefined) return
         changes.push(correctHistory(operation, resolved.time, resolved.data))
       }
+    }
+    for (const posting of linked) {
+      const choice = choices[posting.id]
+      if (!choice) return
+      changes.push(
+        ...cancellationCost(
+          posting,
+          choice,
+          now.toISOString(),
+          !!posting.serviceId && removedServices.has(posting.serviceId),
+        ),
+      )
     }
     props.onReview(changes, onClose)
   }
@@ -180,9 +237,12 @@ export function CorrectionDialog({ editor, operations, onClose, ...props }: Prop
             <ul className="divide-y divide-neutral-200 dark:divide-neutral-700">
               {related.map(item => {
                 const follower = followsReplacement(item.operation)
-                const current = selected[item.operation.id]
+                const current =
+                  accountedFor.has(item.operation.id) && selected[item.operation.id]?.mode === 'correct'
+                    ? undefined
+                    : selected[item.operation.id]
                 const editability = historyEditability(item.operation)
-                const locked = editability === 'recorded'
+                const locked = editability === 'recorded' || accountedFor.has(item.operation.id)
                 return (
                   <li key={item.operation.id} className="space-y-2 py-2">
                     <p className="flex flex-wrap gap-x-2 text-sm">
@@ -197,7 +257,13 @@ export function CorrectionDialog({ editor, operations, onClose, ...props }: Prop
                     </p>
                     {follower && <p className={mutedClass}>{t('workshop.history.correction.replacementFollower')}</p>}
                     {locked ? (
-                      <p className={mutedClass}>{t('workshop.history.correction.readOnly')}</p>
+                      <p className={mutedClass}>
+                        {t(
+                          accountedFor.has(item.operation.id)
+                            ? 'workshop.history.correction.decideCostBelow'
+                            : 'workshop.history.correction.readOnly',
+                        )}
+                      </p>
                     ) : (
                       <label className={fieldClass}>
                         {t('workshop.history.correction.disposition')}
@@ -266,6 +332,15 @@ export function CorrectionDialog({ editor, operations, onClose, ...props }: Prop
           </section>
         )}
         {props.editorReadState}
+        {!!linked.length && (
+          <CostDecisionFields
+            postings={linked}
+            choices={choices}
+            onChange={(id, choice) => setChoices(previous => ({ ...previous, [id]: choice }))}
+            cannotKeep={cannotKeep}
+            receipts={knownCosts?.receipts}
+          />
+        )}
       </CareForm>
     </WorkshopDialog>
   )

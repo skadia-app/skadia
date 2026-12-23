@@ -272,6 +272,62 @@ describe('Workshop history', () => {
     expect(screen.queryByRole('button', { name: 'Stornieren' })).toBeNull()
   })
 
+  it('requires an explicit booking decision and supports cancelling a dependent operation in the same batch', () => {
+    const initial = operation({
+      data: {
+        actions: [
+          {
+            kind: 'initialFill',
+            partId: target.id,
+            parentId: parent.id,
+            volume: 90,
+            unit: 'ml',
+            postingIds: ['paid-fill'],
+          },
+        ],
+      },
+    })
+    const follower = operation({ id: 'later-refill', at: later, sequence: 12, requestId: 'followup-batch' })
+    const identity = operation({ id: 'identity', kind: 'create', sequence: 9, order: 0, data: {}, final: true })
+    const costs: WorkshopCostView = {
+      totals: [],
+      relatedPurchases: [],
+      issues: [],
+      receipts: [],
+      operations: {},
+      receiptOperations: {},
+      postings: [
+        {
+          id: 'paid-fill',
+          kind: 'purchase',
+          target,
+          state: 'booked',
+          amount: '20',
+          currency: 'EUR',
+          storage: true,
+          at: instant,
+        },
+      ],
+    }
+    const { onReview } = show({ operations: [initial, follower, identity], costs })
+    fireEvent.click(
+      within(document.querySelector('[data-operation="operation"]') as HTMLElement).getByRole('button', {
+        name: 'Stornieren',
+      }),
+    )
+    expect(dialog().getByText('Nur zur Nachverfolgung')).toBeTruthy()
+    expect(confirm()).toBeDisabled()
+    expect(confirm()).toHaveAccessibleDescription('Entscheide, was mit jeder Buchung geschehen soll.')
+    fireEvent.change(dialog().getByLabelText('Entscheidung zu diesem Vorgang'), { target: { value: 'cancel' } })
+    fireEvent.change(dialog().getByRole('combobox', { name: /20,00/ }), { target: { value: 'reverse' } })
+    fireEvent.click(confirm())
+    expect(onReview.mock.calls[0][0]).toMatchObject([
+      { kind: 'cancel', supersedes: 'operation', target },
+      { kind: 'cancel', supersedes: 'later-refill', target },
+      { kind: 'cost', target, data: { cost: { decision: { postingId: 'paid-fill', action: 'reverse' } } } },
+    ])
+  })
+
   it('leaves the later service decision to the shared preview while showing the follower', () => {
     const swap = operation({
       kind: 'move',

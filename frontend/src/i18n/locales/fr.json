@@ -8339,6 +8339,8 @@
         "description": "Intervention effectuée",
         "measurement": "Mesure",
         "loading": "Les données de cette opération ne sont pas encore chargées.",
+        "loadingCosts": "Chargement des écritures pour cette annulation…",
+        "decideCostBelow": "Décide ci-dessous du sort de cette écriture.",
         "replacementFollower": "Cette opération ultérieure concerne la pièce de remplacement ou le liquide. L’aperçu te permet de traiter les dépendances restantes.",
         "remains": "« {{name}} » reste dans ton stock. Seul le montage est annulé.",
         "remainAll": "Les {{count}} pièces restent dans ton stock. Seul le montage est annulé."
