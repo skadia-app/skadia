@@ -267,3 +267,69 @@ func TestConfirmedReviewStates(t *testing.T) {
 		}
 	}
 }
+
+func TestRecordedTemplateStaysWithItsItem(t *testing.T) {
+	own := catalog.WorkshopTemplate{Key: "personal.disc", ComponentType: "bike.wheel", AttributeKeys: []string{"bike.speeds"}}
+	c, err := gear.MergePersonalCatalog(gear.Schema, gear.PersonalCatalog{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wheel, other := Target{PartTarget, "wheel"}, Target{PartTarget, "other"}
+	recorded := Identity{Definition: AssemblyDefinition{Target: wheel, TypeKey: "bike.wheel", Template: &own}}
+	p := Projection{versions: map[Target][]identityVersion{wheel: {{identity: &recorded}, {identity: &Identity{}}}}}
+	input := IdentityInput{TypeKey: "bike.wheel", TemplateKey: own.Key, Name: "Wheel", Attributes: map[string]any{"bike.speeds": 12}}
+	resolve := func(c gear.AccountCatalog, target Target, input IdentityInput) (Identity, error) {
+		return ResolveIdentity(p.WithRecorded(c, target, input), target, input)
+	}
+	if item, err := resolve(c, wheel, input); err != nil || item.Definition.Template.Key != own.Key {
+		t.Fatalf("removed template: %+v, %v", item, err)
+	}
+	if _, err := resolve(c, other, input); err == nil {
+		t.Fatal("another part took up a removed template")
+	}
+	if _, known := c.WorkshopCatalog().Templates[own.Key]; known {
+		t.Fatal("changed the catalog of the account")
+	}
+	current := own
+	current.Metrics = []string{"distance_m"}
+	if item, err := resolve(c.With(func(s *gear.GearSchema) { s.Templates = append(s.Templates, current) }), wheel, input); err != nil || len(item.Definition.Template.Metrics) != 1 {
+		t.Fatalf("the catalog's version comes first: %+v, %v", item, err)
+	}
+}
+
+func TestRecordedDefinitionsStayWithTheirItem(t *testing.T) {
+	own, err := gear.MergePersonalCatalog(gear.Schema, gear.PersonalCatalog{
+		Attributes:     []gear.Attribute{{Key: "personal.note", Labels: gear.LocalizedString{"en": "Note"}, ValueType: "string"}},
+		ComponentTypes: []gear.ComponentType{{Key: "personal.wheel", Labels: gear.LocalizedString{"en": "Own wheel"}, ParentKey: "bike.wheel", AttributeKeys: []string{"personal.note"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wheel := Target{PartTarget, "wheel"}
+	input := IdentityInput{TypeKey: "personal.wheel", Name: "Wheel", Attributes: map[string]any{"personal.note": "blue"}}
+	recorded, err := ResolveIdentity(own, wheel, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Projection{versions: map[Target][]identityVersion{wheel: {{identity: &recorded}}}}
+	c := gear.NewAccountCatalog(gear.Schema)
+
+	// Another type does not take the field over.
+	input.TypeKey = "bike.wheel"
+	if _, err := ResolveIdentity(p.WithRecorded(c, wheel, input), wheel, input); err == nil {
+		t.Fatal("the field of a removed type reached another type")
+	}
+	input.Attributes = nil
+	if _, err := ResolveIdentity(p.WithRecorded(c, wheel, input), wheel, input); err != nil {
+		t.Fatalf("cannot leave a removed type: %v", err)
+	}
+
+	read := p.WithRecordedTypes(c)
+	i := slices.IndexFunc(read.ComponentTypes, func(t gear.ComponentType) bool { return t.Key == "personal.wheel" })
+	if i < 0 || read.ComponentTypes[i].Labels["en"] != "Own wheel" || !catalog.IsA(read.WorkshopCatalog().ComponentTypes, "personal.wheel", "bike.wheel") {
+		t.Fatalf("the inventory does not know the removed type: %d", i)
+	}
+	if _, known := c.WorkshopCatalog().ComponentTypes["personal.wheel"]; known || len(c.ComponentTypes) != len(gear.Schema.ComponentTypes) {
+		t.Fatal("changed the catalog of the account")
+	}
+}
