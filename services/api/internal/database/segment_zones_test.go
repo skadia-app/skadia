@@ -108,6 +108,33 @@ func (f *segmentZoneFixture) setValidity(t *testing.T, segmentID, versionID, act
 	return err
 }
 
+func (f *segmentZoneFixture) publishRoute(t *testing.T, target *model.RouteCoursePublication, visibility string, confirmed bool) (*model.RouteCoursePublication, error) {
+	t.Helper()
+	input := f.routeCourse(t, visibility)
+	input.PrivacyZoneConfirmed = confirmed
+	if target != nil {
+		input.PublishPolicy = "new_version_same_course"
+		input.TargetPublicationID = &target.ID
+		input.TargetCourseSegmentID = &target.CourseSegmentID
+		input.TargetCourseSegmentVersionID = &target.CourseSegmentVersionID
+	}
+	return f.db.PublishRouteSnapshotAsCourse(t.Context(), input)
+}
+
+// routeCourse is a reviewed route, ready to be published as a new course.
+func (f *segmentZoneFixture) routeCourse(t *testing.T, visibility string) model.PublishRouteSnapshotInput {
+	t.Helper()
+	_, snapshot := createRoutePublicationTestSnapshot(t, f.db, f.ownerID, "zone route")
+	if err := insertRoutePublicationReviewStates(t, f.db, snapshot.ID, snapshot.SnapshotHash, "public", "safe", true); err != nil {
+		t.Fatalf("review route: %v", err)
+	}
+	return model.PublishRouteSnapshotInput{
+		RouteSnapshotID: snapshot.ID, ActorUserID: f.ownerID, SourceRouteVersion: snapshot.SourceRouteVersion,
+		PublishPolicy: "new_course", EquivalenceDecision: "version_specific", Visibility: visibility,
+		CompatibilityPreset: "standard", OperationID: uuid.NewString(),
+	}
+}
+
 // state covers everything a refused request must leave alone.
 func (f *segmentZoneFixture) state(t *testing.T) string {
 	t.Helper()
@@ -248,6 +275,25 @@ func TestSegmentExposureAsksInPrivacyZone(t *testing.T) {
 			dropSegmentZoneConfirmation(t, db, segmentID)
 			return existing(segmentID, func(confirmed bool) error {
 				_, err := db.RollbackSegmentVersionRevision(t.Context(), segmentID, revisionID, ownerID, false, "undo", confirmed)
+				return err
+			})
+		}},
+		{"course from a route", func(t *testing.T) func(bool) (string, error) {
+			return func(confirmed bool) (string, error) {
+				publication, err := f.publishRoute(t, nil, "public", confirmed)
+				if err != nil {
+					return "", err
+				}
+				return publication.CourseSegmentID, nil
+			}
+		}},
+		{"new version from a route", func(t *testing.T) func(bool) (string, error) {
+			first, err := f.publishRoute(t, nil, "private", false)
+			if err != nil {
+				t.Fatalf("publish the first version: %v", err)
+			}
+			return existing(first.CourseSegmentID, func(confirmed bool) error {
+				_, err := f.publishRoute(t, first, "public", confirmed)
 				return err
 			})
 		}},

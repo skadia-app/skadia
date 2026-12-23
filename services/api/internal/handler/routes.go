@@ -58,6 +58,7 @@ type PublishRouteCourseRequest struct {
 	TargetCourseSegmentVersionID *string        `json:"target_course_segment_version_id,omitempty"`
 	CompatibilityEvidence        map[string]any `json:"compatibility_evidence,omitempty"`
 	OperationID                  string         `json:"operation_id"`
+	PrivacyZoneConfirmed         bool           `json:"privacy_zone_confirmed,omitempty"`
 }
 
 type PublishRouteCourseResponse struct {
@@ -726,7 +727,11 @@ func (h *Handler) PublishRouteCourse(w http.ResponseWriter, r *http.Request) {
 		TargetCourseSegmentVersionID: req.TargetCourseSegmentVersionID,
 		CompatibilityEvidence:        req.CompatibilityEvidence,
 		OperationID:                  req.OperationID,
+		PrivacyZoneConfirmed:         req.PrivacyZoneConfirmed,
 	})
+	if writeSegmentExposureError(w, r, err) {
+		return
+	}
 	if errors.Is(err, database.ErrVersionMismatch) {
 		httputil.WriteError(w, http.StatusPreconditionFailed, "Precondition Failed", "route snapshot version changed", r.URL.Path)
 		return

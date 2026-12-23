@@ -102,19 +102,25 @@ func (db *DB) publishSegmentTx(ctx context.Context, tx pgx.Tx, segmentID, actorI
 	return true, ownerID, name, nil
 }
 
+// ensureSegmentPublishAllowedTx keeps courses made from a route behind the
+// review of the route: they can be published here only if the state published
+// last from the route was public, that is after they were withdrawn.
 func ensureSegmentPublishAllowedTx(ctx context.Context, tx pgx.Tx, segmentID string) error {
-	var routeDerived bool
+	var audience string
 	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1
-			FROM route_course_publications
-			WHERE course_segment_id = $1
-			  AND publication_state = 'published'
-		)
-	`, segmentID).Scan(&routeDerived); err != nil {
+		SELECT visibility_snapshot
+		FROM route_course_publications
+		WHERE course_segment_id = $1
+		  AND publication_state = 'published'
+		ORDER BY created_at DESC, id DESC
+		LIMIT 1
+	`, segmentID).Scan(&audience); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
 		return fmt.Errorf("check route-derived segment publish: %w", err)
 	}
-	if routeDerived {
+	if audience != "public" {
 		return fmt.Errorf("%w: route-derived courses must be published through route publication", ErrRoutePublicationValidation)
 	}
 	return nil
