@@ -1,12 +1,15 @@
 package gear_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	gearpkg "github.com/skadia-app/skadia/services/api/internal/gear"
+	"github.com/skadia-app/skadia/services/api/internal/gear/catalog"
 	"github.com/skadia-app/skadia/services/api/internal/geargen"
 )
 
@@ -441,6 +444,13 @@ func TestGeneratedSchemaIncludesLocalizedLabelsForCommonGearDetailGaps(t *testin
 }
 
 func TestGeneratedSchemaIncludesLocalizedLabelsForTranslationTraps(t *testing.T) {
+	assertFiveLocaleLabels(t, generatedGearTypeLabels(t, "shoes.hiking.low"), map[string]string{
+		"de": "Niedrige Wanderschuhe",
+		"en": "Low hiking shoes",
+		"fr": "Chaussures de randonnée basses",
+		"it": "Scarpe da trekking basse",
+		"es": "Zapatillas de senderismo bajas",
+	})
 	assertFiveLocaleLabels(t, generatedOptionLabels(t, "bike.brake_type", "cantilever"), map[string]string{
 		"de": "Cantilever",
 		"en": "Cantilever brake",
@@ -970,4 +980,91 @@ func firstDiffLineBytes(got, want []byte) (line int, gotLine, wantLine string) {
 		return min(len(gotLines), len(wantLines)) + 1, "(EOF)", "(EOF)"
 	}
 	return 0, "", ""
+}
+
+func TestWorkshopTemplateCoverageAndInheritance(t *testing.T) {
+	s, err := gearpkg.MergeSchemaWithUserCustom(gearpkg.Schema, []gearpkg.UserSchemaDefinition{{TypeKey: "bike"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := s.WorkshopCatalog()
+	if err := r.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	scopes := map[string]bool{}
+	for _, tpl := range s.Templates {
+		if gt, ok := gearpkg.LookupGearType(tpl.GearType); ok && len(tpl.Slots) > 0 && len(tpl.Metrics) > 0 {
+			scopes[gt.Scope] = true
+		}
+	}
+	for _, scope := range []string{"bike", "shoes", "water", "winter", "diving", "climb", "apparel", "other"} {
+		if !scopes[scope] {
+			t.Errorf("missing %s workshop template", scope)
+		}
+	}
+	for _, key := range []string{"bike.front_tire", "bike.rear_tire", "bike.tire"} {
+		part, ok := r.Part(key)
+		if !ok || part.Behavior != "reusable" || part.Icon != "tire" || len(part.Measurements) != 1 || part.Measurements[0].Unit != "mm" || len(part.Tasks) == 0 {
+			t.Errorf("%s: %+v", key, part)
+		}
+	}
+	for _, tc := range []struct{ template, slot, ref, offered, excluded string }{
+		{"bike", "shock", "bike.frame_design", "full_suspension", "hardtail"},
+		{"bike", "chain", "bike.drivetrain_type", "chain_derailleur", "belt_drive"},
+		{"bike.wheel", "rotor", "brake_type", "disc", "road_caliper"},
+		{"apparel", "liner", "apparel.removable_liner", "yes", "no"},
+	} {
+		tpl := r.Templates[tc.template]
+		slot, ok := tpl.Slot(tc.slot)
+		if !ok || slot.Availability(nil) != "optional" || slot.Availability(map[string]string{tc.ref: tc.offered}) != "offered" || slot.Availability(map[string]string{tc.ref: tc.excluded}) != "excluded" {
+			t.Errorf("unexpected conditions on %s.%s: %+v", tc.template, tc.slot, slot)
+		}
+	}
+}
+
+func TestWorkshopTemplatePositionsAndKeyMatching(t *testing.T) {
+	r := gearpkg.Schema.WorkshopCatalog()
+	if !reflect.DeepEqual(r, loadTestSchema(t).WorkshopCatalog()) {
+		t.Fatal("generated defaults or template references differ from the workshop source")
+	}
+	bike := r.Templates["bike"]
+	positions := bike.Positions("bike.wheel", "tire")
+	if len(positions) != 2 || positions["wheel_front"] != "tire_front" || positions["wheel_rear"] != "tire_rear" {
+		t.Fatalf("unexpected tire positions %v", positions)
+	}
+	rear, _ := bike.Slot("tire_rear")
+	if !r.Accepts(rear, "bike.front_tire") || r.Accepts(rear, "bike.wheel") || r.Accepts(rear, "bike.tire.unregistered") {
+		t.Fatal("position must match by type ancestry, independently of names")
+	}
+	chain, _ := bike.Slot("chain")
+	r.AddComponentType("custom.drive", catalog.Type{ParentKey: "bike.chain", Workshop: &catalog.PartDefaults{Icon: "other"}})
+	part, ok := r.Part("custom.drive")
+	if !ok || !r.Accepts(chain, "custom.drive") || part.Icon != "other" || part.RotationMeasurement != "chain_elongation" || part.SpeedAttribute != "bike.speeds" || chain.SpeedAttribute != "bike.speeds" {
+		t.Fatalf("rotation and speed must survive subtype inheritance: %+v", part)
+	}
+	for _, key := range []string{"tube", "sealant"} {
+		slot, _ := r.Templates["bike.wheel"].Slot(key)
+		if slot.Availability(map[string]string{"bike.tire_setup": "tubeless_ready"}) != "optional" {
+			t.Fatal("tubeless-ready alone does not determine the assembly")
+		}
+	}
+}
+
+func TestWorkshopTemplateWireFormat(t *testing.T) {
+	source := loadTestSchema(t)
+	ts, err := geargen.RenderTS(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, payload, found := strings.Cut(ts, "export const gearSchema: GearSchema = ")
+	if !found {
+		t.Fatal("missing serialized TypeScript schema")
+	}
+	var schema gearpkg.GearSchema
+	if err := json.Unmarshal([]byte(strings.TrimSuffix(strings.TrimSpace(payload), ";")), &schema); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(schema.WorkshopCatalog(), gearpkg.Schema.WorkshopCatalog()) {
+		t.Fatal("generated TypeScript and Go workshop catalogs disagree")
+	}
 }

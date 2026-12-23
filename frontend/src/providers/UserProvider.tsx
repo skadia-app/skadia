@@ -1,11 +1,11 @@
-import { createContext, useContext, useEffect, useSyncExternalStore } from 'react'
+import { createContext, useContext, useEffect } from 'react'
 import { Outlet } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getMe, updateMe, type MeData } from '@/api/auth'
 import { i18n, setLanguagePreference } from '@/i18n/i18n'
 import type { SupportedLanguage } from '@/i18n/languages'
 import type { UnitSystem } from '@/lib/units'
-import { getAuthSessionGeneration, subscribeAuthSession } from '@/lib/authSession'
+import { useAuthSessionRevision } from '@/lib/authSession'
 import { FALLBACK_LANGUAGE } from '@/i18n/languages'
 
 interface UserContextType {
@@ -25,8 +25,8 @@ interface UserContextType {
 const UserContext = createContext<UserContextType | null>(null)
 
 export function UserProvider({ children }: { children: React.ReactNode }) {
-  const generation = useSyncExternalStore(subscribeAuthSession, getAuthSessionGeneration)
-  return <SessionUserProvider key={generation}>{children}</SessionUserProvider>
+  const session = useAuthSessionRevision()
+  return <SessionUserProvider key={session}>{children}</SessionUserProvider>
 }
 
 function SessionUserProvider({ children }: { children: React.ReactNode }) {

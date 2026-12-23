@@ -405,6 +405,9 @@ export function manualActivitySportOptions(): SportDef[] {
   return SPORT_DEFS.filter(s => s.sportType !== 'unknown' && (s.selectable || s.subTypes.some(st => st.selectable)))
 }
 
+/** Sport of an imported route whose source named none that Skadia knows. */
+export const OPEN_SPORT_TYPE = 'unknown'
+
 export function routeSportOptions(language?: SupportedLanguage): RouteSportOption[] {
   return GENERATED_SEGMENT_PROJECTION.routeOptions.map(option => ({
     sportType: option.sportType,

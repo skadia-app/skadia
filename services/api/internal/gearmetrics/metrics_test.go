@@ -1,41 +1,29 @@
 package gearmetrics
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
-func TestMetricKeysExposeDescent(t *testing.T) {
-	if !IsUsageMetric("elevation_loss_m") {
-		t.Fatalf("elevation_loss_m must be accepted as a usage metric")
+func TestMetricsPerPurpose(t *testing.T) {
+	for name, tc := range map[string]struct {
+		purpose Purpose
+		want    []Metric
+	}{
+		"counters":  {Counter, []Metric{DistanceM, ElevationGainM, ElevationLossM, MovingTimeS, ElapsedTimeS, Uses}},
+		"intervals": {Interval, []Metric{DistanceM, ElevationGainM, ElevationLossM, MovingTimeS, Uses, ElapsedDays}},
+		"derived":   {Derived, []Metric{UseDays}},
+		"rotations": {Rotation, []Metric{DistanceM, ElevationGainM, ElevationLossM, MovingTimeS}},
+	} {
+		if got := For(tc.purpose); !slices.Equal(got, tc.want) {
+			t.Errorf("%s = %v, want %v", name, got, tc.want)
+		}
 	}
-	if IsUsageMetric("DROP TABLE activities") {
-		t.Fatalf("unknown metric must not be accepted")
+	unknown := Metric("DROP TABLE activities")
+	if UseDays.Is(Counter|Interval|Rotation) || !UseDays.Whole() {
+		t.Error("days of use can be entered or limited")
 	}
-}
-
-func TestActivityAggregateExprsAreWhitelisted(t *testing.T) {
-	expr, ok := ActivityAggregateExpr("elevation_loss_m", "a")
-	if !ok {
-		t.Fatalf("elevation_loss_m aggregate missing")
-	}
-	if expr != "COALESCE(SUM(COALESCE(a.elevation_loss_m, 0)), 0)" {
-		t.Fatalf("unexpected expr: %s", expr)
-	}
-	if _, ok := ActivityAggregateExpr("elevation_loss_m", "a;DROP TABLE activities"); ok {
-		t.Fatalf("unsafe alias must be rejected")
-	}
-}
-
-func TestLegacySwapIntervalMapsToElevationGain(t *testing.T) {
-	key, ok := LegacyIntervalMetric("swap_interval_hm")
-	if !ok || key != MetricElevationGainM {
-		t.Fatalf("legacy hm interval must map to elevation gain, got %q ok=%v", key, ok)
-	}
-}
-
-func TestElapsedDaysIsServiceMetricButNotActivityAggregate(t *testing.T) {
-	if !IsServiceMetric("elapsed_days") {
-		t.Fatalf("elapsed_days must remain valid for service intervals")
-	}
-	if _, ok := ActivityAggregateExpr("elapsed_days", "a"); ok {
-		t.Fatalf("elapsed_days is date-based and must not be an activity SUM aggregate")
+	if unknown.Is(Counter|Interval|Rotation) || unknown.Whole() || unknown.Unit() != "" {
+		t.Error("unknown metric accepted")
 	}
 }

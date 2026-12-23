@@ -1,101 +1,133 @@
+// Package gearmetrics defines the usage readings of equipment and parts once:
+// their keys, their order, what their values count and where each applies.
 package gearmetrics
 
-type UsageMetric string
+import "slices"
+
+type Metric string
 
 const (
-	MetricDistanceM      UsageMetric = "distance_m"
-	MetricMovingTimeS    UsageMetric = "moving_time_s"
-	MetricElapsedTimeS   UsageMetric = "elapsed_time_s"
-	MetricActivityCount  UsageMetric = "activity_count"
-	MetricElapsedDays    UsageMetric = "elapsed_days"
-	MetricElevationGainM UsageMetric = "elevation_gain_m"
-	MetricElevationLossM UsageMetric = "elevation_loss_m"
-	MetricNetAscentM     UsageMetric = "net_ascent_m"
-	MetricNetDescentM    UsageMetric = "net_descent_m"
-	MetricLiftAscentM    UsageMetric = "lift_ascent_m"
-	MetricLiftDescentM   UsageMetric = "lift_descent_m"
+	DistanceM      Metric = "distance_m"
+	MovingTimeS    Metric = "moving_time_s"
+	ElapsedTimeS   Metric = "elapsed_time_s"
+	ElevationGainM Metric = "elevation_gain_m"
+	ElevationLossM Metric = "elevation_loss_m"
+	Uses           Metric = "activity_count"
+	UseDays        Metric = "use_days"
+	ElapsedDays    Metric = "elapsed_days"
 )
 
-var usageMetrics = map[UsageMetric]struct{}{
-	MetricDistanceM:      {},
-	MetricMovingTimeS:    {},
-	MetricElapsedTimeS:   {},
-	MetricActivityCount:  {},
-	MetricElevationGainM: {},
-	MetricElevationLossM: {},
-	MetricNetAscentM:     {},
-	MetricNetDescentM:    {},
-	MetricLiftAscentM:    {},
-	MetricLiftDescentM:   {},
-}
+// Kind is what a stored value counts, always in its base unit.
+type Kind string
 
-func IsUsageMetric(metric string) bool {
-	_, ok := usageMetrics[UsageMetric(metric)]
-	return ok
-}
+const (
+	Distance  Kind = "distance"  // Metres travelled.
+	Elevation Kind = "elevation" // Metres climbed or descended.
+	Duration  Kind = "duration"  // Seconds.
+	Count     Kind = "count"     // Whole uses.
+	Days      Kind = "days"      // Whole calendar days.
+)
 
-func ProductiveServiceMetrics() []UsageMetric {
-	return []UsageMetric{
-		MetricDistanceM,
-		MetricMovingTimeS,
-		MetricElapsedTimeS,
-		MetricActivityCount,
-		MetricElapsedDays,
-		MetricElevationGainM,
-		MetricElevationLossM,
-	}
-}
+// Purpose is a place that accepts some of the metrics.
+type Purpose uint8
 
-func IsServiceMetric(metric string) bool {
-	for _, m := range ProductiveServiceMetrics() {
-		if string(m) == metric {
-			return true
+const (
+	// Counter adds up over activities and can carry an opening balance.
+	Counter Purpose = 1 << iota
+	// Interval is a maintenance limit.
+	Interval
+	// Rotation is a limit for swapping the parts of a rotation.
+	Rotation
+	// Derived is read from the dates of the activities. It is reported with the
+	// counters, but nobody can enter it: a balance does not say when it arose.
+	Derived
+)
+
+// Names lists the purposes in the keys shared with the web application.
+func (p Purpose) Names() []string {
+	var out []string
+	for i, name := range []string{"counter", "interval", "rotation", "derived"} {
+		if p&(1<<i) != 0 {
+			out = append(out, name)
 		}
 	}
-	return false
+	return out
 }
 
-func ActivityAggregateExpr(metric string, alias string) (string, bool) {
-	prefix := ""
-	if alias != "" {
-		if alias != "a" {
-			return "", false
+type Definition struct {
+	Metric   Metric
+	Kind     Kind
+	Purposes Purpose
+}
+
+// The order applies to every listing.
+var definitions = []Definition{
+	{DistanceM, Distance, Counter | Interval | Rotation},
+	{ElevationGainM, Elevation, Counter | Interval | Rotation},
+	{ElevationLossM, Elevation, Counter | Interval | Rotation},
+	{MovingTimeS, Duration, Counter | Interval | Rotation},
+	// Hours of use are moving time. Elapsed time stays readable where it was
+	// recorded and takes no new limits.
+	{ElapsedTimeS, Duration, Counter},
+	{Uses, Count, Counter | Interval},
+	{UseDays, Days, Derived},
+	{ElapsedDays, Days, Interval},
+}
+
+func Definitions() []Definition { return slices.Clone(definitions) }
+
+// For lists the metrics of one purpose in their common order.
+func For(p Purpose) []Metric {
+	var out []Metric
+	for _, d := range definitions {
+		if d.Purposes&p != 0 {
+			out = append(out, d.Metric)
 		}
-		prefix = alias + "."
 	}
-	switch UsageMetric(metric) {
-	case MetricDistanceM:
-		return "COALESCE(SUM(COALESCE(" + prefix + "distance_m, 0)), 0)", true
-	case MetricMovingTimeS:
-		return "COALESCE(SUM(COALESCE(" + prefix + "moving_time_s, 0)), 0)", true
-	case MetricElapsedTimeS:
-		return "COALESCE(SUM(COALESCE(" + prefix + "elapsed_time_s, 0)), 0)", true
-	case MetricActivityCount:
-		return "COUNT(*)", true
-	case MetricElevationGainM:
-		return "COALESCE(SUM(COALESCE(" + prefix + "elevation_gain_m, 0)), 0)", true
-	case MetricElevationLossM:
-		return "COALESCE(SUM(COALESCE(" + prefix + "elevation_loss_m, 0)), 0)", true
-	case MetricNetAscentM:
-		return "COALESCE(SUM(COALESCE(" + prefix + "net_ascent_m, 0)), 0)", true
-	case MetricNetDescentM:
-		return "COALESCE(SUM(COALESCE(" + prefix + "net_descent_m, 0)), 0)", true
-	case MetricLiftAscentM:
-		return "COALESCE(SUM(COALESCE(" + prefix + "lift_ascent_m, 0)), 0)", true
-	case MetricLiftDescentM:
-		return "COALESCE(SUM(COALESCE(" + prefix + "lift_descent_m, 0)), 0)", true
-	default:
-		return "", false
-	}
+	return out
 }
 
-func LegacyIntervalMetric(name string) (UsageMetric, bool) {
-	switch name {
-	case "swap_interval_km":
-		return MetricDistanceM, true
-	case "swap_interval_hm":
-		return MetricElevationGainM, true
-	default:
-		return "", false
+func find(m Metric) (Definition, bool) {
+	i := slices.IndexFunc(definitions, func(d Definition) bool { return d.Metric == m })
+	if i < 0 {
+		return Definition{}, false
 	}
+	return definitions[i], true
+}
+
+// Is reports whether a metric serves the purpose.
+func (m Metric) Is(p Purpose) bool {
+	d, ok := find(m)
+	return ok && d.Purposes&p != 0
+}
+
+// LimitMetric is the metric a recorded limit is measured on: hours are moving
+// time, also for limits set while elapsed time was still offered.
+func LimitMetric(m Metric) Metric {
+	if m == ElapsedTimeS {
+		return MovingTimeS
+	}
+	return m
+}
+
+// Whole reports whether the metric only takes whole numbers.
+func (m Metric) Whole() bool {
+	d, _ := find(m)
+	return d.Kind == Count || d.Kind == Days
+}
+
+// Unit is the base unit named in maintenance responses, empty if unknown.
+func (m Metric) Unit() string {
+	d, _ := find(m)
+	switch d.Kind {
+	case Distance, Elevation:
+		return "m"
+	case Duration:
+		return "s"
+	case Count:
+		return "count"
+	case Days:
+		return "days"
+	}
+	return ""
 }

@@ -55,6 +55,14 @@ func (a activitySport) gearFit(predicates []GearDefaultPredicate) sportFit {
 	return fitOther
 }
 
+// MadeForSport reports whether gear with these effective predicates is made
+// for an activity with this sport. Sports that stand for several disciplines
+// have no gear of their own.
+func MadeForSport(predicates []GearDefaultPredicate, sportType, subType string) bool {
+	activity, known := resolveActivitySport(sportType, subType)
+	return known && activity.groupsGear() && activity.gearFit(predicates) == fitMatching
+}
+
 // fitsPredicate ignores sub-types. Broad fallback sports have no gear of their
 // own, so gear sharing their movement and equipment fits them. The sport type
 // decides whether it is a fallback, its sub-type (an indoor bike among fitness

@@ -5,12 +5,17 @@ import (
 	"fmt"
 	"regexp"
 	"strconv"
+	"sync"
 	"time"
 	_ "time/tzdata" // names must not depend on the zone files of the host
 )
 
 // recordedOffset is a fixed UTC offset as stored in activities.timezone.
 var recordedOffset = regexp.MustCompile(`^(?:UTC)?([+-])([0-9]{2}):([0-9]{2})$`)
+
+// loaded keeps every zone in use (name -> *time.Location). Reading one takes
+// longer than evaluating a maintenance task in it.
+var loaded sync.Map
 
 // Load loads an IANA time zone by name. Unlike time.LoadLocation it rejects
 // "", "Local", "localtime" and "posixrules": they stand for the zone of
@@ -20,10 +25,14 @@ func Load(name string) (*time.Location, error) {
 	case "", "Local", "localtime", "posixrules":
 		return nil, fmt.Errorf("%q is not an IANA time zone name", name)
 	}
+	if loc, ok := loaded.Load(name); ok {
+		return loc.(*time.Location), nil
+	}
 	loc, err := time.LoadLocation(name)
 	if err != nil {
 		return nil, fmt.Errorf("unknown time zone %q", name)
 	}
+	loaded.Store(name, loc)
 	return loc, nil
 }
 

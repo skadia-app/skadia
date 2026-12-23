@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+
+	"github.com/skadia-app/skadia/services/api/internal/gear/catalog"
+	"github.com/skadia-app/skadia/services/api/internal/gearmetrics"
 )
 
 // RenderTS generates a TypeScript source file with interfaces and a constant
@@ -102,19 +105,101 @@ export interface GearType {
   scope: string;
   parentKey?: string;
   defaultAssignmentRoleKey: string;
+  ages?: boolean;
   attributeKeys: string[];
+  hiddenAttributeKeys?: string[];
+  hidden?: boolean;
   modifierKeys: string[];
   slots?: GearTypeSlot[];
   recommended?: RecommendedConstraints;
 }
 
+export interface MeasurementDefault {
+  key: string;
+  labels: LocalizedString;
+  unitGroup: string;
+  unit: string;
+  direction: 'increasing' | 'decreasing';
+  limit?: number;
+}
+
+export interface TaskCondition {
+  metric: string;
+  limit: number;
+  lead?: number;
+}
+
+export interface TaskDefault {
+  key: string;
+  labels: LocalizedString;
+  conditions: TaskCondition[];
+  warningPercent?: number;
+}
+
+export interface PartDefaults {
+  behavior?: 'reusable' | 'set' | 'fill';
+  icon?: string;
+  scopes?: string[];
+  mountsOn?: string[];
+  synonyms?: LocalizedString[];
+  metrics?: string[];
+  quantityAttribute?: string;
+  sourceGearType?: string;
+  speedAttribute?: string;
+  rotationMeasurement?: string;
+  removalDefault?: 'store' | 'retire';
+  ages?: boolean;
+  measurements?: MeasurementDefault[];
+  tasks?: TaskDefault[];
+}
+
+export interface SlotCondition {
+  ref: string;
+  values: string[];
+  optionalValues?: string[];
+}
+
+export interface WorkshopSlot {
+  key: string;
+  labels?: LocalizedString;
+  componentType: string;
+  group?: string;
+  multiple?: boolean;
+  alternative?: string;
+  when?: SlotCondition[];
+  speedAttribute?: string;
+  template?: string;
+  projects?: Record<string, string>;
+  omits?: string[];
+  requiresClosed?: string[];
+}
+
+export interface WorkshopTemplate {
+  key: string;
+  labels: LocalizedString;
+  gearType?: string;
+  componentType?: string;
+  attributeKeys?: string[];
+  metrics?: string[];
+  tasks?: TaskDefault[];
+  groups?: Record<string, LocalizedString>;
+  hidden?: boolean;
+  slots: WorkshopSlot[];
+}
+
 export interface ComponentType {
+  workshop?: PartDefaults;
   key: string;
   labelDe: string;
   labels?: LocalizedString;
   parentKey?: string;
   subtypeKeys?: string[];
   attributeKeys?: string[];
+  hiddenAttributeKeys?: string[];
+  hidden?: boolean;
+  /** Subject group within the sport and kind of use; subtypes inherit both. */
+  group?: string;
+  usage?: 'wear' | 'consumable';
 }
 
 export interface GearSchema {
@@ -124,6 +209,7 @@ export interface GearSchema {
   attributes: Attribute[];
   gearTypes: GearType[];
   componentTypes?: ComponentType[];
+  templates?: WorkshopTemplate[];
 }
 
 `)
@@ -197,26 +283,35 @@ export interface GearSchema {
 		Scope                    string                    `json:"scope"`
 		ParentKey                string                    `json:"parentKey,omitempty"`
 		DefaultAssignmentRoleKey string                    `json:"defaultAssignmentRoleKey"`
+		Ages                     bool                      `json:"ages,omitempty"`
 		AttributeKeys            []string                  `json:"attributeKeys"`
+		HiddenAttributeKeys      []string                  `json:"hiddenAttributeKeys,omitempty"`
+		Hidden                   bool                      `json:"hidden,omitempty"`
 		ModifierKeys             []string                  `json:"modifierKeys"`
 		Slots                    []tsGearTypeSlot          `json:"slots,omitempty"`
 		Recommended              *tsRecommendedConstraints `json:"recommended,omitempty"`
 	}
 	type tsComponentType struct {
-		Key           string    `json:"key"`
-		LabelDe       string    `json:"labelDe"`
-		Labels        LocaleMap `json:"labels"`
-		ParentKey     string    `json:"parentKey,omitempty"`
-		SubtypeKeys   []string  `json:"subtypeKeys,omitempty"`
-		AttributeKeys []string  `json:"attributeKeys,omitempty"`
+		Workshop            *catalog.PartDefaults `json:"workshop,omitempty"`
+		Key                 string                `json:"key"`
+		LabelDe             string                `json:"labelDe"`
+		Labels              LocaleMap             `json:"labels"`
+		ParentKey           string                `json:"parentKey,omitempty"`
+		SubtypeKeys         []string              `json:"subtypeKeys,omitempty"`
+		AttributeKeys       []string              `json:"attributeKeys,omitempty"`
+		HiddenAttributeKeys []string              `json:"hiddenAttributeKeys,omitempty"`
+		Hidden              bool                  `json:"hidden,omitempty"`
+		Group               string                `json:"group,omitempty"`
+		Usage               string                `json:"usage,omitempty"`
 	}
 	type tsGearSchema struct {
-		AssignmentRoles []tsAssignmentRole `json:"assignmentRoles"`
-		OptionSets      []tsOptionSet      `json:"optionSets"`
-		UnitGroups      []tsUnitGroup      `json:"unitGroups,omitempty"`
-		Attributes      []tsAttribute      `json:"attributes"`
-		GearTypes       []tsGearType       `json:"gearTypes"`
-		ComponentTypes  []tsComponentType  `json:"componentTypes,omitempty"`
+		Templates       []catalog.WorkshopTemplate `json:"templates,omitempty"`
+		AssignmentRoles []tsAssignmentRole         `json:"assignmentRoles"`
+		OptionSets      []tsOptionSet              `json:"optionSets"`
+		UnitGroups      []tsUnitGroup              `json:"unitGroups,omitempty"`
+		Attributes      []tsAttribute              `json:"attributes"`
+		GearTypes       []tsGearType               `json:"gearTypes"`
+		ComponentTypes  []tsComponentType          `json:"componentTypes,omitempty"`
 	}
 
 	convertConds := func(conds []Condition) []tsCondition {
@@ -254,7 +349,7 @@ export interface GearSchema {
 		return out
 	}
 
-	data := tsGearSchema{}
+	data := tsGearSchema{Templates: schema.Templates}
 	for _, r := range schema.AssignmentRoles {
 		data.AssignmentRoles = append(data.AssignmentRoles, tsAssignmentRole{
 			Key:               r.Key,
@@ -298,7 +393,10 @@ export interface GearSchema {
 			Scope:                    gt.Scope,
 			ParentKey:                gt.ParentKey,
 			DefaultAssignmentRoleKey: gt.DefaultAssignmentRoleKey,
+			Ages:                     gt.Ages,
 			AttributeKeys:            attrKeys,
+			HiddenAttributeKeys:      gt.HiddenAttributeKeys,
+			Hidden:                   gt.Hidden,
 			ModifierKeys:             modKeys,
 		}
 		for _, s := range gt.Slots {
@@ -321,12 +419,17 @@ export interface GearSchema {
 	}
 	for _, ct := range schema.ComponentTypes {
 		data.ComponentTypes = append(data.ComponentTypes, tsComponentType{
-			Key:           ct.Key,
-			LabelDe:       ct.LabelDE,
-			Labels:        labelsFor(ct.LabelDE, ct.Labels),
-			ParentKey:     ct.ParentKey,
-			SubtypeKeys:   ct.SubtypeKeys,
-			AttributeKeys: ct.AttributeKeys,
+			Workshop:            ct.Workshop,
+			Key:                 ct.Key,
+			LabelDe:             ct.LabelDE,
+			Labels:              labelsFor(ct.LabelDE, ct.Labels),
+			ParentKey:           ct.ParentKey,
+			SubtypeKeys:         ct.SubtypeKeys,
+			AttributeKeys:       ct.AttributeKeys,
+			HiddenAttributeKeys: ct.HiddenAttributeKeys,
+			Hidden:              ct.Hidden,
+			Group:               ct.Group,
+			Usage:               ct.Usage,
 		})
 	}
 
@@ -334,6 +437,21 @@ export interface GearSchema {
 	if err != nil {
 		return "", fmt.Errorf("marshal gear schema to JSON: %w", err)
 	}
+
+	type tsUsageMetric struct {
+		Key      gearmetrics.Metric `json:"key"`
+		Kind     gearmetrics.Kind   `json:"kind"`
+		Purposes []string           `json:"purposes"`
+	}
+	var metrics []tsUsageMetric
+	for _, d := range gearmetrics.Definitions() {
+		metrics = append(metrics, tsUsageMetric{d.Metric, d.Kind, d.Purposes.Names()})
+	}
+	metricBytes, err := json.MarshalIndent(metrics, "", "  ")
+	if err != nil {
+		return "", fmt.Errorf("marshal usage metrics to JSON: %w", err)
+	}
+	fmt.Fprintf(&buf, "export const usageMetrics = %s as const;\n\n", metricBytes)
 
 	fmt.Fprintf(&buf, "export const gearSchema: GearSchema = %s;\n", jsonBytes)
 
