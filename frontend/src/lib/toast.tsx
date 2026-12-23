@@ -12,6 +12,7 @@ export interface Toast {
   type: ToastType
   title: string
   message?: string
+  /** Milliseconds until ToastContainer closes the shown toast; 0 keeps it open. */
   duration?: number
   group?: string
   action?: ToastAction
@@ -37,23 +38,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     setToasts(prev => prev.filter(t => t.group !== group))
   }, [])
 
-  const addToast = useCallback(
-    (toast: Omit<Toast, 'id'>) => {
-      const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`
-      const newToast: Toast = { ...toast, id }
-
-      setToasts(prev => [...prev, newToast])
-
-      if (toast.duration !== 0) {
-        setTimeout(() => {
-          removeToast(id)
-        }, toast.duration ?? 4000)
-      }
-
-      return id
-    },
-    [removeToast],
-  )
+  const addToast = useCallback((toast: Omit<Toast, 'id'>) => {
+    const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`
+    setToasts(prev => [...prev, { ...toast, id }])
+    return id
+  }, [])
 
   return <ToastContext.Provider value={{ toasts, addToast, removeToast, clearGroup }}>{children}</ToastContext.Provider>
 }
