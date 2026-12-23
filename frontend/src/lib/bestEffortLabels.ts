@@ -2,7 +2,9 @@ import { fmtDuration, fmtDist } from '@/lib/format'
 import { localizeString, type LocalizedString } from '@/i18n/localizedString'
 import type { SupportedLanguage } from '@/i18n/languages'
 import {
+  FEET_PER_METER,
   formatDistance as formatUnitDistance,
+  formatDistanceCompact,
   formatElevation as formatUnitElevation,
   formatPower as formatUnitPower,
   formatSpeed as formatUnitSpeed,
@@ -91,6 +93,24 @@ export function formatBestEffortValue(
   if (elapsed_time_s != null) return fmtDuration(elapsed_time_s)
   if (value_numeric != null) return value_numeric.toLocaleString(unitOptions?.locale, { maximumFractionDigits: 1 })
   return '—'
+}
+
+// Difference between two values of a category that has no fixed distance or
+// height. Small distances keep meters instead of rounding to 0.0 km, and a
+// difference that would round to zero shows the smallest unit as its limit.
+export function formatBestEffortDifference(
+  category: string,
+  difference: number,
+  unitOptions: UnitFormatOptions,
+): string {
+  const isLength = category.startsWith('sup_') && category !== 'sup_longest_duration'
+  const smallest = isLength && unitOptions.units === 'imperial' ? 1 / FEET_PER_METER : 1
+  if (difference > 0 && difference < smallest / 2) {
+    return `< ${formatBestEffortDifference(category, smallest, unitOptions)}`
+  }
+  if (category === 'sup_longest_distance') return formatDistanceCompact(difference, unitOptions)
+  if (category === 'sup_longest_duration') return fmtDuration(Math.round(difference), 'abbr')
+  return formatBestEffortValue(category, null, difference, unitOptions)
 }
 
 // ── Distance lookup for speed calculation ─────────────────────────────────────

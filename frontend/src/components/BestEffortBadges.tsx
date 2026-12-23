@@ -4,12 +4,11 @@ import { useTranslation } from 'react-i18next'
 import { useClickOutside } from '@/hooks/useClickOutside'
 import { addExclusion } from '@/api/bestEfforts'
 import { useToast } from '@/lib/toast'
-import { categoryLabel, formatBestEffortValue } from '@/lib/bestEffortLabels'
+import { categoryLabel, formatBestEffortDifference, formatBestEffortValue } from '@/lib/bestEffortLabels'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import type { BestEffortRanked, NearMiss } from '@/api/bestEfforts'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { fmtDuration } from '@/lib/format'
-import { formatPower } from '@/lib/units'
 
 // ── Rank badge styling ────────────────────────────────────────────────────────
 
@@ -181,7 +180,7 @@ function NearMissBadge({ miss }: { miss: NearMiss }) {
   if (miss.diff_seconds != null) {
     diffText = fmtDuration(miss.diff_seconds, 'abbr')
   } else if (miss.diff_watts != null) {
-    diffText = formatPower(miss.diff_watts, unitFormatters.options)
+    diffText = formatBestEffortDifference(miss.category, miss.diff_watts, unitFormatters.options)
   } else {
     return null
   }

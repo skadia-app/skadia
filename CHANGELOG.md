@@ -244,6 +244,11 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Repeating a request with an `Idempotency-Key` no longer creates a second item when the earlier request cannot be checked; the request is rejected instead.
 - Merging or splitting activities keeps shoes, helmets and open gear suggestions.
 - Equipment lists, details and chain rotations show the new distances right after activities are merged or a merge is undone.
+- Renaming your library files no longer gets stuck when the request is interrupted right after it starts. Before, the rename could stay marked as running, and every later rename of the account reported a rename in progress.
+- The stream clean-up for administrators can start its next batch as soon as the previous one is reported as finished. Before, the next batch could fail with a message that another run was still active.
+- Merging activities no longer fails completely when only the title, tags, rejected lifts or a derived value cannot be copied. The merged activity is saved and a warning names what is missing. Tags that cannot be copied are left out completely, so the displayed tags always match the tag filters.
+- Undoing a merge now happens completely or not at all. If it fails, the merged activity, its source recordings and all files stay as they were, and undoing can be repeated.
+- The hint for a narrowly missed record shows the difference in the right unit for longest distance, longest duration, most elevation gain and biggest climb. Before, it appeared in watts.
 
 ### Security
 

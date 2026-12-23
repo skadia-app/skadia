@@ -31,4 +31,21 @@ describe('BestEffortBadges unit formatting', () => {
     expect(screen.getByText('12,346 W off 20 min PR')).toBeInTheDocument()
     expect(screen.queryByText('12346 W off 20 min PR')).not.toBeInTheDocument()
   })
+
+  it.each([
+    ['sup_longest_distance', 800, '2,625 ft off'],
+    ['sup_longest_duration', 95, '1m 35s off'],
+    ['sup_most_elevation', 10, '33 ft off'],
+    ['sup_biggest_climb', 5, '16 ft off'],
+  ])('shows the difference of %s in its own unit', (category, diff_watts, expected) => {
+    render(
+      <BestEffortBadges
+        activityId="activity-1"
+        bestEfforts={[]}
+        nearMisses={[{ category, sport_group: 'cycling', diff_watts }]}
+      />,
+    )
+
+    expect(screen.getByText(new RegExp(`^${expected} `))).toBeInTheDocument()
+  })
 })
