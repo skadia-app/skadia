@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { i18n } from '@/i18n/i18n'
 import { row, workshopResponse, type HomeAccount } from '@/test/workshopHomeFixtures'
 import { downloadGearDocument } from '@/api/gear'
+import { useCatalogDrafts } from '@/components/gear/workshop/catalog/drafts'
 import GearPage from './GearPage'
 
 // Synthetic accounts: the workshop endpoint answers per signed-in user.
@@ -43,6 +44,7 @@ function body(name: string) {
 vi.mock('@/components/gear/workshop/Parts', () => ({ Parts: body('parts') }))
 vi.mock('@/components/gear/workshop/account/AccountMaintenance', () => ({ AccountMaintenance: body('maintenance') }))
 vi.mock('@/components/gear/workshop/account/AccountAnalysis', () => ({ AccountAnalysis: body('analysis') }))
+vi.mock('@/components/gear/workshop/catalog/CatalogManager', () => ({ CatalogManager: body('templates') }))
 vi.mock('@/components/gear/workshop/history/HistoryPanel', () => ({ HistoryPanel: body('history') }))
 vi.mock('@/providers/UserProvider', () => ({
   useAccountCurrency: () => 'EUR',
@@ -181,6 +183,20 @@ describe('GearPage in the workshop', () => {
     expect(await screen.findByText('history body')).toBeInTheDocument()
   })
 
+  it('reaches templates and the catalog where equipment is created', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByRole('button', { name: 'Templates and catalog' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Manage catalog' }))
+    expect(await screen.findByText('templates body')).toBeInTheDocument()
+    expect(address()).toHaveTextContent('/gear?tab=templates')
+    expect(typeof bodies.props.templates.onApply).toBe('function')
+    expect(renderHook(useCatalogDrafts).result.current.capture).toBeUndefined()
+    await user.click(screen.getByRole('button', { name: 'Templates and catalog' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Create a template from existing equipment' }))
+    expect(renderHook(useCatalogDrafts).result.current.capture).toEqual({ selected: '', choices: {} })
+  })
+
   // Addresses of earlier versions, of links in other pages and of the equipment page.
   it.each([
     ['?tab=home', 'Open maintenance', '?tab=home'],
@@ -190,6 +206,7 @@ describe('GearPage in the workshop', () => {
     ['?tab=costs&component=spare', 'parts body', '?tab=inventory&component=spare'],
     ['?tab=maintenance&care=log&focus=e1', 'maintenance body', '?tab=maintenance&care=log&focus=e1'],
     ['?tab=analysis&equipment=a-bike', 'analysis body', '?tab=analysis&equipment=a-bike'],
+    ['?tab=templates', 'templates body', '?tab=templates'],
     ['?tab=history&focus=op1', 'history body', '?tab=history&focus=op1'],
     ['?tab=unheard-of', 'Open maintenance', '?tab=unheard-of'],
   ])('opens the address %s', async (search, marker, current) => {
@@ -217,5 +234,16 @@ describe('GearPage in the workshop', () => {
         '/gear?tab=maintenance&care=tasks&focus=n1&careFilter=all',
       ),
     )
+  })
+
+  it('keeps adding a part to stock in the menu on phones', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    expect((await screen.findByRole('button', { name: 'Add part to stock' })).className).toContain('hidden')
+    await user.click(screen.getByRole('button', { name: 'Templates and catalog' }))
+    const item = await screen.findByRole('menuitem', { name: 'Add part to stock' })
+    expect(item.className).toContain('md:hidden')
+    await user.click(item)
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
   })
 })

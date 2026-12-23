@@ -1,8 +1,11 @@
 import { useEffect } from 'react'
-import { PackagePlus, Plus } from 'lucide-react'
+import { ChevronDown, FolderCog, PackagePlus, Plus, Shapes } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { WorkshopView } from '@/api/workshop'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { CatalogManager } from '../catalog/CatalogManager'
+import { startCapture } from '../catalog/drafts'
 import { useCareSummary } from '../careSummary'
 import { HistoryPanel } from '../history/HistoryPanel'
 import { primaryClass, secondaryClass, partSegment, partSegmentItem } from '../controls'
@@ -23,7 +26,7 @@ import { WorkshopHome } from './WorkshopHome'
 /** The areas of the equipment page. Comparisons are a view of the history. */
 const accountTabs = ['home', 'inventory', 'maintenance', 'history'] as const
 /** Pages below the areas, each with its own address. */
-const accountPages = ['analysis'] as const
+const accountPages = ['analysis', 'templates'] as const
 type AccountTab = (typeof accountTabs)[number] | (typeof accountPages)[number]
 const addresses: readonly AccountTab[] = [...accountTabs, ...accountPages]
 
@@ -93,21 +96,67 @@ export function WorkshopGear({ view }: WorkshopGearProps) {
           <div className="flex flex-wrap items-center gap-2">
             {/* The parts page offers the same action with its list. */}
             {!empty && tab !== 'inventory' && (
-              <button type="button" className={secondaryClass} onClick={() => editors.open('create')}>
+              <button
+                type="button"
+                className={`${secondaryClass} max-md:hidden`}
+                onClick={() => editors.open('create')}
+              >
                 <PackagePlus className="size-4" aria-hidden="true" />
                 {t('workshop.home.addPart')}
               </button>
             )}
-            {!empty && (
-              <button
-                type="button"
-                className={`${createClass} inline-flex items-center gap-1.5`}
-                onClick={() => editors.openEquipment('create')}
-              >
-                <Plus className="size-4" aria-hidden="true" />
-                {t('gearPages.actions.addGear')}
-              </button>
-            )}
+            {/* Templates and the catalog serve creating equipment, so they open from its button. */}
+            <div className="flex">
+              {!empty && (
+                <button
+                  type="button"
+                  className={`${createClass} inline-flex items-center gap-1.5 rounded-e-none`}
+                  onClick={() => editors.openEquipment('create')}
+                >
+                  <Plus className="size-4" aria-hidden="true" />
+                  {t('gearPages.actions.addGear')}
+                </button>
+              )}
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    className={
+                      empty
+                        ? `${secondaryClass}`
+                        : `${createClass} inline-flex items-center rounded-s-none px-2 ${tab === 'inventory' ? 'border-s-0' : 'border-s border-white/40'}`
+                    }
+                    aria-label={empty ? undefined : t('workshop.home.createMenu')}
+                  >
+                    {empty && t('workshop.home.createMenu')}
+                    <ChevronDown className="size-4" aria-hidden="true" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {!empty && (
+                    <DropdownMenuItem className="md:hidden" onSelect={() => editors.open('create')}>
+                      <PackagePlus className="size-4" aria-hidden="true" />
+                      {t('workshop.home.addPart')}
+                    </DropdownMenuItem>
+                  )}
+                  {!empty && (
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        startCapture()
+                        open('templates')
+                      }}
+                    >
+                      <Shapes className="size-4" aria-hidden="true" />
+                      {t('workshop.catalog.fromInventory')}
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuItem onSelect={() => open('templates')}>
+                    <FolderCog className="size-4" aria-hidden="true" />
+                    {t('workshop.catalog.title')}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
           </div>
         </div>
         {showsReferenceDate(selection) && <ReferenceDate state={selection} zone={view.zone} />}
@@ -189,6 +238,15 @@ export function WorkshopGear({ view }: WorkshopGearProps) {
           </>
         )}
       </TabsContent>
+      {tab === 'templates' && (
+        <CatalogManager
+          revision={view.revision}
+          onReview={(changes, revision, saved) => editors.start(changes, saved, revision)}
+          onApply={editors.openTemplate}
+          equipment={rows.filter(row => row.target.kind === 'gear')}
+          inventory={rows.filter(row => row.target.kind === 'part')}
+        />
+      )}
       {editors.element}
     </Tabs>
   )

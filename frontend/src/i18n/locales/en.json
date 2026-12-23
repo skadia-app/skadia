@@ -8848,7 +8848,8 @@
         "label": "History view",
         "history": "Timeline",
         "analysis": "Comparisons"
-      }
+      },
+      "createMenu": "Templates and catalog"
     },
     "stock": {
       "purchases": {

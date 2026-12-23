@@ -8848,7 +8848,8 @@
         "label": "Vista della cronologia",
         "history": "Andamento",
         "analysis": "Confronti"
-      }
+      },
+      "createMenu": "Modelli e catalogo"
     },
     "stock": {
       "purchases": {
