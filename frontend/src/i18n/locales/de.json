@@ -5166,6 +5166,7 @@
     "useNow": "Jetzt verwenden",
     "weight": "Gewicht",
     "bodyFat": "Körperfett",
+    "bmi": "BMI {{value}}",
     "moreBodyValues": "Weitere Körperwerte",
     "muscleMass": "Muskelmasse",
     "boneMass": "Knochenmasse",

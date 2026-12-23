@@ -5166,6 +5166,7 @@
     "useNow": "Use the present time",
     "weight": "Weight",
     "bodyFat": "Body fat",
+    "bmi": "BMI {{value}}",
     "moreBodyValues": "More body values",
     "muscleMass": "Muscle mass",
     "boneMass": "Bone mass",
