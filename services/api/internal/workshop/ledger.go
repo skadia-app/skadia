@@ -332,6 +332,14 @@ func costAmount(amount string) *big.Rat {
 	return value
 }
 
+func costDecimal(amount *big.Rat, scale int) string {
+	s := amount.FloatString(scale)
+	if strings.Contains(s, ".") {
+		s = strings.TrimRight(strings.TrimRight(s, "0"), ".")
+	}
+	return s
+}
+
 func (l Ledger) validateReceiptLinks() error {
 	links := make(map[string][]CostPosting)
 	for _, p := range l.postings {
@@ -429,4 +437,10 @@ func CorrectCostPosting(original, replacement CostPosting) (CostPosting, error) 
 	replacement.ReceiptIDs = unionIDs(original.ReceiptIDs, replacement.ReceiptIDs)
 	replacement.SourceIDs = unionIDs(original.SourceIDs, replacement.SourceIDs)
 	return normalizePosting(replacement)
+}
+
+func cloneCostPosting(p CostPosting) CostPosting {
+	p.ReceiptIDs = slices.Clone(p.ReceiptIDs)
+	p.SourceIDs = slices.Clone(p.SourceIDs)
+	return p
 }
