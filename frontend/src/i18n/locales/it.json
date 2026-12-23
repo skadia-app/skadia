@@ -6561,6 +6561,9 @@
     }
   },
   "workshop": {
+    "catalog": {
+      "otherTypes": "Altri tipi di componenti"
+    },
     "costs": {
       "fields": {
         "unknownGear": "Attrezzatura sconosciuta"
