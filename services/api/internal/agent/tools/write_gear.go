@@ -371,16 +371,8 @@ func normalizeAgentComponentType(typeKey string) (string, error) {
 	if typeKey == "" {
 		return "", fmt.Errorf("INVALID_ARGUMENT")
 	}
-	for _, componentType := range gearpkg.Schema.ComponentTypes {
-		tail := componentType.Key
-		if idx := strings.LastIndex(tail, "."); idx >= 0 && idx+1 < len(tail) {
-			tail = tail[idx+1:]
-		}
-		if strings.EqualFold(typeKey, componentType.Key) ||
-			strings.EqualFold(typeKey, tail) ||
-			strings.EqualFold(typeKey, componentType.LabelDE) {
-			return tail, nil
-		}
+	if key, ok := gearpkg.Schema.ComponentTypeResolver().Resolve(typeKey); ok {
+		return key, nil
 	}
 	return "", fmt.Errorf("gear.unknown_component_type")
 }

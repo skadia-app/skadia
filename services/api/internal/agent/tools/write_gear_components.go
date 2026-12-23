@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	gearpkg "github.com/skadia-app/skadia/services/api/internal/gear"
+	"github.com/skadia-app/skadia/services/api/internal/gearmetrics"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -89,7 +91,18 @@ var updateGearDefaultPredicatesInputSchema = json.RawMessage(`{
   "additionalProperties": false
 }`)
 
-var createChainRotationInputSchema = json.RawMessage(`{
+// rotationMetrics stands in the input schema for the metrics a rotation accepts.
+const rotationMetrics = `["rotation metrics"]`
+
+func withRotationMetrics(schema string) json.RawMessage {
+	keys, err := json.Marshal(gearmetrics.For(gearmetrics.Rotation))
+	if err != nil {
+		panic(err)
+	}
+	return bytes.Replace([]byte(schema), []byte(rotationMetrics), keys, 1)
+}
+
+var createChainRotationInputSchema = withRotationMetrics(`{
   "type": "object",
   "properties": {
     "gear_id": {"type": "string", "format": "uuid"},
@@ -102,7 +115,7 @@ var createChainRotationInputSchema = json.RawMessage(`{
     },
     "swap_interval_km": {"type": "number", "minimum": 0},
     "swap_interval_hm": {"type": "number", "minimum": 0},
-    "swap_interval_metric_key": {"type": "string", "enum": ["distance_m", "moving_time_s", "elapsed_time_s", "elevation_gain_m", "elevation_loss_m"]},
+    "swap_interval_metric_key": {"type": "string", "enum": ["rotation metrics"]},
     "swap_interval_value": {"type": "number", "minimum": 0}
   },
   "required": ["gear_id", "name", "component_ids"],
