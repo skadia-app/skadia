@@ -101,7 +101,3 @@ export function useGearSchema(): EffectiveGearSchema {
 export function getActiveSchema(): GearSchema {
   return generated
 }
-
-export function lookupGearType(key: string): GearType | undefined {
-  return generated.gearTypes.find(gt => gt.key === key)
-}

@@ -4,14 +4,15 @@ import type { Gear, GearDefaultModifiers, GearDefaultSportPredicate, GearCompone
 import { selectableSportTupleOptions, sportDetailLabel } from '@/lib/sportTaxonomy'
 import { modifierLabel, type SportModifierKey } from '@/lib/sportModifiers'
 import { GearApplicableModifierKeys } from '@/lib/generatedGearApplicableModifiers'
-import { getActiveSchema, lookupGearType } from '@/lib/gearSchema'
-import type { Attribute, RecommendedAttribute } from '@/lib/gearSchema'
+import { getActiveSchema, useGearSchemaQuery } from '@/lib/gearSchema'
+import type { Attribute, GearSchema, RecommendedAttribute } from '@/lib/gearSchema'
 import {
   gearSchemaLabel,
   gearTypeOptionsForScope,
   gearTypeAttributes,
   gearTypeScope,
   optionSetOptions,
+  schemaAttributeDefaults,
 } from '@/lib/gearSchemaHelpers'
 import type { GearCategoryScope, GearTypeOption } from '@/lib/gearSchemaTypes'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
@@ -19,6 +20,12 @@ import type { SupportedLanguage } from '@/i18n/languages'
 import ComponentSlotList from '@/components/gear/ComponentSlotList'
 import { isAttributeVisible, type EvalContext } from '@/lib/gearConditionEval'
 import SearchableEnumInput from '@/components/gear/inputs/SearchableEnumInput'
+import RecursiveSubfieldRenderer from '@/components/gear/RecursiveSubfieldRenderer'
+import WeightInput from '@/components/gear/inputs/WeightInput'
+import { deepEqual } from '@/lib/deepEqual'
+import { withoutEmptyValues } from '@/lib/emptyValue'
+import { weightLabel } from '@/lib/technicalUnits'
+import { useUser } from '@/providers/UserProvider'
 import {
   fieldClass,
   FormActions,
@@ -26,6 +33,7 @@ import {
   linkButtonClass,
   secondaryClass,
 } from '@/components/gear/workshop/controls'
+import { isIdentityCodeKey } from '@/components/gear/workshop/identityCodes'
 
 // ── Scope-aware placeholders ──────────────────────────────────────────────────
 
@@ -59,19 +67,13 @@ interface GearPredicateOption {
   label: string
 }
 
-// ── Scope derivation from gear type key ───────────────────────────────────────
-
-function scopeForType(typeKey: string): GearCategoryScope {
-  if (!typeKey) return 'other'
-  return gearTypeScope(getActiveSchema(), typeKey)
-}
-
 // ── Main component ────────────────────────────────────────────────────────────
 
 export default function GearForm({ gear, categoryScope, onSave, onCancel, isSaving }: GearFormProps) {
   const { t, i18n } = useTranslation()
+  const { units } = useUser()
   const language = supportedLanguageFrom(i18n.language)
-  const schema = getActiveSchema()
+  const { data: catalog, isLoading: isLoadingCatalog } = useGearSchemaQuery()
   const baseSportOptions = useMemo(() => {
     const tupleOptions = selectableSportTupleOptions(language)
     const parentsWithSubtypes = new Set(tupleOptions.filter(option => option.subType).map(option => option.value))
@@ -90,6 +92,7 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
 
   const [name, setName] = useState(gear?.name ?? '')
   const [type, setType] = useState(gear?.type ?? '')
+  const schema = catalog?.schema ?? getActiveSchema()
   const [customTypeLabel, setCustomTypeLabel] = useState('')
   const [subType, setSubType] = useState(gear?.sub_type ?? '')
   const [brand, setBrand] = useState(gear?.brand ?? '')
@@ -98,43 +101,47 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
   const [defaultPredicateRows, setDefaultPredicateRows] = useState<GearPredicateRow[]>(() =>
     predicateRowsFromGear(gear),
   )
-  const [attributes, setAttributes] = useState<Record<string, string>>(() => {
-    const raw = gear?.attributes ?? {}
-    return Object.fromEntries(
-      Object.entries(raw as Record<string, unknown>).map(([k, v]) => [k, v == null ? '' : String(v)]),
-    )
-  })
+  const [attributeEdits, setAttributeEdits] = useState<Record<string, unknown>>({})
   const [modifiers, setModifiers] = useState<GearModifierValues>(() => modifierValuesFromGear(gear))
   const [notes, setNotes] = useState(gear?.notes ?? '')
-  const [weightG, setWeightG] = useState(gear?.weight_g?.toString() ?? '')
-  const [components, setComponents] = useState<GearComponent[]>(gear?.components ?? [])
+  const [weightG, setWeightG] = useState(gear?.weight_g ?? undefined)
+  const [componentEdits, setComponentEdits] = useState<GearComponent[] | null>(null)
+  const components = componentEdits ?? gear?.components ?? []
 
   // Derive scope: prefer explicit prop, then derive from type, then fallback to 'other'.
-  const scope: GearCategoryScope = categoryScope ?? (type ? scopeForType(type) : 'other')
+  const sameType = gear?.type === type
+  const scope: GearCategoryScope = categoryScope ?? gearTypeScope(schema, type, sameType ? gear?.scope : null)
+  const attributes: Record<string, unknown> = {
+    ...(!gear ? schemaAttributeDefaults(schema.gearTypes, type, catalog?.schema.gearAttributeDefaults) : {}),
+    ...gear?.attributes,
+    ...attributeEdits,
+  }
 
   // Schema-driven type options scoped to the current category.
   const typeOptions = useMemo((): GearTypeOption[] => {
     const scoped = gearTypeOptionsForScope(schema, scope, language)
     if (type && !scoped.some(opt => opt.value === type)) {
       const current = schema.gearTypes.find(gt => gt.key === type)
-      if (current) {
-        return [{ value: current.key, label: gearSchemaLabel(current, language) }, ...scoped]
-      }
+      if (current) return [{ value: current.key, label: gearSchemaLabel(current, language) }, ...scoped]
+      if (type === gear?.type) return [{ value: type, label: type }, ...scoped]
     }
     return scoped
-  }, [schema, scope, type, language])
+  }, [schema, scope, type, language, gear?.type])
 
   // Auto-select single option for new gear (no gear.id) in 'other' scope.
   useEffect(() => {
-    if (!gear && !type && scope === 'other' && typeOptions.length === 1) {
+    if (!isLoadingCatalog && !gear && !type && scope === 'other' && typeOptions.length === 1) {
       setType(typeOptions[0].value)
     }
-  }, [gear, scope, type, typeOptions])
+  }, [gear, isLoadingCatalog, scope, type, typeOptions])
 
-  const selectedSchemaType = lookupGearType(type)
+  const selectedSchemaType = schema.gearTypes.find(gt => gt.key === type)
   const showCustomSubType = type !== '' && (!selectedSchemaType || type === 'other')
   const selectedAttributes = type
-    ? gearTypeAttributes(schema, type).filter(attr => attr.key !== GEAR_MODIFIER_ATTRIBUTE_KEY)
+    ? gearTypeAttributes(schema, type, attributes).filter(
+        // Catalog-wide codes such as the model year have their own inputs.
+        attr => attr.key !== GEAR_MODIFIER_ATTRIBUTE_KEY && !isIdentityCodeKey(attr.key),
+      )
     : []
   const hasSlots = (selectedSchemaType?.slots?.length ?? 0) > 0
 
@@ -145,8 +152,8 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
   const duplicateDefaultRowIds = useMemo(() => duplicatePredicateRowIds(defaultPredicateRows), [defaultPredicateRows])
   const hasDuplicateDefaultPredicates = duplicateDefaultRowIds.size > 0
 
-  function setAttribute(key: string, value: string) {
-    setAttributes(prev => ({ ...prev, [key]: value }))
+  function setAttribute(key: string, value: unknown) {
+    setAttributeEdits(prev => ({ ...prev, [key]: value }))
   }
 
   function setModifier(key: SportModifierKey, value: boolean) {
@@ -155,7 +162,12 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
 
   function handleComponentSave(data: Partial<GearComponent>, existingId?: string) {
     if (existingId) {
-      setComponents(prev => prev.map(c => (c.id === existingId ? { ...c, ...data } : c)))
+      const current = components.find(component => component.id === existingId)
+      if (!current) return
+      const updated = { ...current, ...data }
+      if (!deepEqual(current, updated)) {
+        setComponentEdits(components.map(component => (component.id === existingId ? updated : component)))
+      }
     } else {
       // Generate a local placeholder id until backend assigns a real one.
       const localId = `${LOCAL_ID_PREFIX}${Date.now()}`
@@ -176,7 +188,7 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
         status: data.status ?? 'active',
         attributes: data.attributes ?? null,
       }
-      setComponents(prev => [...prev, component])
+      setComponentEdits([...components, component])
     }
   }
 
@@ -184,27 +196,24 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
   // it round-trips through Submit. Slotted components keep their slot-driven
   // order; only the unslotted tail is reordered by the DnD handler.
   function handleFreeComponentReorder(orderedIds: string[]) {
-    setComponents(prev => {
-      const slotted = prev.filter(c => !!c.slot_key)
-      const freeById = new Map(prev.filter(c => !c.slot_key).map(c => [c.id, c]))
-      const reorderedFree: GearComponent[] = []
-      for (const id of orderedIds) {
-        const match = freeById.get(id)
-        if (match) reorderedFree.push(match)
+    const slotted = components.filter(component => !!component.slot_key)
+    const freeById = new Map(components.filter(component => !component.slot_key).map(c => [c.id, c]))
+    const reorderedFree: GearComponent[] = []
+    for (const id of orderedIds) {
+      const match = freeById.get(id)
+      if (match) {
+        reorderedFree.push(match)
+        freeById.delete(id)
       }
-      // Append any free components the caller didn't include (defence against
-      // an out-of-sync caller) so we never silently drop data.
-      for (const c of freeById.values()) {
-        if (!orderedIds.includes(c.id)) reorderedFree.push(c)
-      }
-      return [...slotted, ...reorderedFree]
-    })
+    }
+    // Preserve components omitted by an out-of-date reorder event.
+    setComponentEdits([...slotted, ...reorderedFree, ...freeById.values()])
   }
 
   function handleTypeChange(nextType: string) {
     setType(nextType)
     if (nextType) setCustomTypeLabel('')
-    if (schema.gearTypes.some(gt => gt.key === nextType)) {
+    if (type !== nextType && schema.gearTypes.some(gt => gt.key === nextType)) {
       setSubType('')
     }
   }
@@ -229,13 +238,19 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
     if (!name.trim() || !payloadType) return
     if (hasDuplicateDefaultPredicates) return
     const defaultSportPredicates = predicatesFromRows(defaultPredicateRows)
-    const payloadSubType = type ? (showCustomSubType ? subType.trim() || null : null) : customType || null
+    const payloadSubType = type ? (showCustomSubType || sameType ? subType.trim() || null : null) : customType || null
 
     const allowedAttributeKeys = new Set(selectedAttributes.map(attr => attr.key))
     const isMullet = attributes[MULLET_WHEEL_PAIR.unified] === 'mullet'
     const payloadAttributes = Object.fromEntries(
-      Object.entries(attributes).filter(([key, value]) => {
-        if (!allowedAttributeKeys.has(key) || value === '') return false
+      Object.entries(withoutEmptyValues(attributes)).filter(([key]) => {
+        if (key === GEAR_MODIFIER_ATTRIBUTE_KEY) return false
+        if (
+          !allowedAttributeKeys.has(key) &&
+          !isIdentityCodeKey(key) &&
+          !(sameType && Object.hasOwn(gear?.attributes ?? {}, key))
+        )
+          return false
         if ((key === MULLET_WHEEL_PAIR.front || key === MULLET_WHEEL_PAIR.rear) && !isMullet) return false
         return true
       }),
@@ -243,10 +258,15 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
     const payloadModifiers = Object.fromEntries(
       Object.entries(scope === 'bike' ? modifiers : {}).filter(([, value]) => value === true),
     )
+    const payloadComponents = hasSlots
+      ? componentEdits?.map(component =>
+          component.id.startsWith(LOCAL_ID_PREFIX) ? { ...component, id: '' } : component,
+        )
+      : undefined
 
     onSave({
       name: name.trim(),
-      type: payloadType,
+      ...(!sameType ? { type: payloadType } : {}),
       scope,
       sub_type: payloadSubType,
       brand: brand.trim() || null,
@@ -254,11 +274,10 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
       purchased_at: purchasedAt || null,
       applicable_sport_predicates: defaultSportPredicates,
       notes: notes.trim() || null,
-      attributes: payloadAttributes,
+      ...(!sameType || Object.keys(attributeEdits).length > 0 ? { attributes: payloadAttributes } : {}),
       modifiers: payloadModifiers,
-      weight_g: weightG ? parseInt(weightG, 10) : null,
-      // The server assigns the IDs of components added in this form.
-      components: hasSlots ? components.map(c => (c.id.startsWith(LOCAL_ID_PREFIX) ? { ...c, id: '' } : c)) : undefined,
+      weight_g: weightG ?? null,
+      ...(payloadComponents ? { components: payloadComponents } : {}),
     })
   }
 
@@ -292,7 +311,6 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
         onChange={handleTypeChange}
         onCustomValueChange={setCustomTypeLabel}
       />
-
       {/* Custom sub-type for schema-unknown types */}
       {showCustomSubType && (
         <div className={fieldClass}>
@@ -347,15 +365,13 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
           />
         </div>
         <div className={fieldClass}>
-          <label htmlFor="gear-weight">{t('gearPages.form.weightG')}</label>
-          <input
+          <label htmlFor="gear-weight">{weightLabel(units, t)}</label>
+          <WeightInput
             id="gear-weight"
-            type="number"
-            min={0}
             value={weightG}
-            onChange={e => setWeightG(e.target.value)}
+            onChange={setWeightG}
             className={inputClass}
-            placeholder={t(`gearPages.form.placeholders.weight.${scope}`)}
+            placeholder={units === 'metric' ? t(`gearPages.form.placeholders.weight.${scope}`) : undefined}
           />
         </div>
       </div>
@@ -380,6 +396,7 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
             gearType={selectedSchemaType}
             schema={schema}
             components={components}
+            gearAttributes={attributes}
             onComponentSave={handleComponentSave}
             onFreeComponentReorder={handleFreeComponentReorder}
           />
@@ -517,12 +534,12 @@ const MULLET_WHEEL_PAIR = {
 } as const
 
 interface GearAttributeFieldsProps {
-  schema: ReturnType<typeof getActiveSchema>
+  schema: GearSchema
   language: ReturnType<typeof supportedLanguageFrom>
   attributes: Attribute[]
-  values: Record<string, string>
+  values: Record<string, unknown>
   recommended?: RecommendedAttribute[]
-  onChange: (key: string, value: string) => void
+  onChange: (key: string, value: unknown) => void
 }
 
 function GearAttributeFields({
@@ -647,7 +664,7 @@ function GearAttributeFields({
       // Build a compact readout for numeric kombi pairs (e.g. shock dimensions).
       const valA = values[attrA.key]
       const valB = values[attrB.key]
-      const kombiReadout = valA && valB ? `${valA}×${valB} mm` : null
+      const kombiReadout = valA && valB ? `${String(valA)}×${String(valB)} mm` : null
 
       rows.push(
         <div key={`kombi-${attr.kombiGroup}`} className="col-span-full space-y-1">
@@ -701,17 +718,17 @@ function GearAttributeFields({
 // ── Single gear attribute input ───────────────────────────────────────────────
 
 interface GearAttributeInputProps {
-  schema: ReturnType<typeof getActiveSchema>
+  schema: GearSchema
   language: ReturnType<typeof supportedLanguageFrom>
   attr: Attribute
-  values: Record<string, string>
+  values: Record<string, unknown>
   recommendedValues?: (string | number | boolean)[]
-  onChange: (key: string, value: string) => void
+  onChange: (key: string, value: unknown) => void
 }
 
 function GearAttributeInput({ schema, language, attr, values, recommendedValues, onChange }: GearAttributeInputProps) {
   const { t } = useTranslation()
-  const currentValue = values[attr.key] ?? ''
+  const currentValue = String(values[attr.key] ?? '')
   const inputId = `gear-attr-${attr.key}`
 
   const opts = optionSetOptions(schema, attr.optionSetKey)
@@ -743,6 +760,20 @@ function GearAttributeInput({ schema, language, attr, values, recommendedValues,
   const inputOptions = searchableOptions ?? opts
   const attrLabel = gearSchemaLabel(attr, language)
 
+  if (attr.subfields?.length || ['unit_number', 'multi_enum', 'boolean'].includes(attr.valueType)) {
+    return (
+      <RecursiveSubfieldRenderer
+        subfields={[attr]}
+        values={values}
+        prefix="gear"
+        depth={1}
+        onChange={onChange}
+        resolveOptions={key => optionSetOptions(schema, key)}
+        evalCtx={{ self: values, gear: values }}
+      />
+    )
+  }
+
   if (hasOptions) {
     return (
       <label className={fieldClass}>
@@ -766,8 +797,12 @@ function GearAttributeInput({ schema, language, attr, values, recommendedValues,
       <input
         id={inputId}
         type={attr.valueType === 'number' ? 'number' : 'text'}
+        step={attr.valueType === 'number' ? 'any' : undefined}
         value={currentValue}
-        onChange={e => onChange(attr.key, e.target.value)}
+        onChange={e => {
+          const value = e.target.value
+          onChange(attr.key, attr.valueType === 'number' && value !== '' ? e.target.valueAsNumber : value)
+        }}
         className={inputClass}
       />
     </label>
