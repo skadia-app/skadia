@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -158,30 +157,28 @@ func (h *Handler) PostAdminRenameBulk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Acquire a pinned connection for the advisory lock. The lock is
-	// session-scoped (pg_advisory_lock), so the connection MUST be held
-	// across foreground + background goroutine and only released when
-	// the bulk run finishes.
-	conn, err := h.DB.Pool.Acquire(ctx)
+	// The lock is session-scoped and stays on its own connection across the
+	// foreground and the background goroutine, until the bulk run finishes.
+	// unlock does not depend on the request: it must also release the lock
+	// when the client has gone away.
+	unlock, locked, err := h.DB.TryAcquireSessionAdvisoryLock(ctx, bulkRenameAdvisoryLockKey, "admin bulk rename")
 	if err != nil {
-		slog.Error("admin-rename-bulk: acquire conn", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "acquire conn", r.URL.Path)
-		return
-	}
-
-	var locked bool
-	if err := conn.QueryRow(ctx,
-		`SELECT pg_try_advisory_lock($1)`, bulkRenameAdvisoryLockKey).Scan(&locked); err != nil {
-		conn.Release()
 		slog.Error("admin-rename-bulk: try lock", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "lock", r.URL.Path)
 		return
 	}
 	if !locked {
-		conn.Release()
 		httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "bulk_rename_in_progress"})
 		return
 	}
+	// The background run takes the lock over at the end of this handler. On
+	// every earlier way out, a panic included, the handler releases it.
+	handedOver := false
+	defer func() {
+		if !handedOver {
+			unlock()
+		}
+	}()
 
 	// Batch-JOIN: one query, all users + their schema override (if any).
 	canEditSchemas := h.Settings != nil && h.Settings.Get("library.user_can_edit_schemas").Value == "true"
@@ -207,8 +204,6 @@ func (h *Handler) PostAdminRenameBulk(w http.ResponseWriter, r *http.Request) {
 		  )
 	`, body.FileType)
 	if err != nil {
-		_, _ = conn.Exec(ctx, `SELECT pg_advisory_unlock($1)`, bulkRenameAdvisoryLockKey)
-		conn.Release()
 		slog.Error("admin-rename-bulk: batch query", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "batch query", r.URL.Path)
 		return
@@ -246,8 +241,6 @@ func (h *Handler) PostAdminRenameBulk(w http.ResponseWriter, r *http.Request) {
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		_, _ = conn.Exec(ctx, `SELECT pg_advisory_unlock($1)`, bulkRenameAdvisoryLockKey)
-		conn.Release()
 		slog.Error("admin-rename-bulk: rows err", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "rows err", r.URL.Path)
 		return
@@ -266,16 +259,11 @@ func (h *Handler) PostAdminRenameBulk(w http.ResponseWriter, r *http.Request) {
 	basePath := h.Config.LibraryBasePath
 	fileType := body.FileType
 
+	handedOver = true
 	shutdown.Go("admin-rename-bulk:"+fileType, func(bgCtx context.Context) {
-		// Release advisory lock at end (independent of per-user outcomes).
-		// Use a detached context so the unlock still fires even when bgCtx is
-		// cancelled during graceful shutdown (MED #15).
-		defer func() {
-			unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			_, _ = conn.Exec(unlockCtx, `SELECT pg_advisory_unlock($1)`, bulkRenameAdvisoryLockKey)
-			conn.Release()
-		}()
+		// Release the lock at the end, whatever happened to the single users
+		// and also when bgCtx ends during a graceful shutdown.
+		defer unlock()
 
 		skipped := 0
 		// "started" reflects goroutines dispatched; actual rename completion is async.

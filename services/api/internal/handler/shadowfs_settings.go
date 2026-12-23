@@ -591,8 +591,7 @@ func (h *Handler) executeFileRenameBackground(ctx context.Context, userID, fileT
 	schemaSnapshot, libraryDirSnapshot string) {
 	// Use detached context so cleanup updates survive graceful shutdown.
 	// If ctx is cancelled (shutdown), the background_jobs status update and
-	// is_renaming reset must still run to avoid stranded rows. Mirrors
-	// admin_rename.go MED #15 fix (R2 HIGH #1).
+	// is_renaming reset must still run to avoid stranded rows.
 	defer func() {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
