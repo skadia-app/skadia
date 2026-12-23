@@ -57,7 +57,7 @@ func TestFilterComponentPresetsDropsGearTypeLabelsAndKeepsCompatibleAncestors(t 
 		{ID: "bike-component", Name: "Kette", Category: "drivetrain", GearType: &bikePresetGearType},
 	}
 
-	got := filterComponentPresetsForGearType(presets, "shoes.running")
+	got := filterComponentPresetsForGearType(presets, "shoes.running", gearpkg.Schema)
 
 	if len(got) != 1 {
 		t.Fatalf("filtered presets = %#v, want only Schnürsenkel", got)

@@ -254,7 +254,7 @@ func (h *Handler) GetComponentHistory(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) ListComponentPresets(w http.ResponseWriter, r *http.Request) {
-	_, ok := httputil.RequireUserID(w, r)
+	owner, ok := httputil.RequireUserID(w, r)
 	if !ok {
 		return
 	}
@@ -268,19 +268,23 @@ func (h *Handler) ListComponentPresets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	presets = filterComponentPresetsForGearType(presets, gearType)
+	schema, ok := h.gearRequestSchema(w, r, owner)
+	if !ok {
+		return
+	}
+	presets = filterComponentPresetsForGearType(presets, gearType, schema)
 	httputil.WriteJSON(w, http.StatusOK, presets)
 }
 
-func filterComponentPresetsForGearType(presets []model.ComponentTypePreset, gearType string) []model.ComponentTypePreset {
-	componentLabels := make(map[string]struct{}, len(gearpkg.Schema.ComponentTypes))
-	for _, ct := range gearpkg.Schema.ComponentTypes {
+func filterComponentPresetsForGearType(presets []model.ComponentTypePreset, gearType string, schema gearpkg.GearSchema) []model.ComponentTypePreset {
+	componentLabels := make(map[string]struct{}, len(schema.ComponentTypes))
+	for _, ct := range schema.ComponentTypes {
 		componentLabels[strings.ToLower(ct.LabelDE)] = struct{}{}
 	}
 
 	targetScope := ""
 	if gearType != "" {
-		for _, gt := range gearpkg.Schema.GearTypes {
+		for _, gt := range schema.GearTypes {
 			if gt.Key == gearType {
 				targetScope = gt.Scope
 				break
@@ -289,7 +293,7 @@ func filterComponentPresetsForGearType(presets []model.ComponentTypePreset, gear
 	}
 
 	gearLabels := make(map[string]struct{})
-	for _, gt := range gearpkg.Schema.GearTypes {
+	for _, gt := range schema.GearTypes {
 		if targetScope != "" && gt.Scope != targetScope {
 			continue
 		}
@@ -299,7 +303,7 @@ func filterComponentPresetsForGearType(presets []model.ComponentTypePreset, gear
 	out := make([]model.ComponentTypePreset, 0, len(presets))
 	for _, preset := range presets {
 		if gearType != "" && preset.GearType != nil && *preset.GearType != "" &&
-			!gearpkg.Schema.GearTypeAppliesToTarget(*preset.GearType, gearType) {
+			!schema.GearTypeAppliesToTarget(*preset.GearType, gearType) {
 			continue
 		}
 
