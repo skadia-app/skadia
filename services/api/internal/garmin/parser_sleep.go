@@ -143,7 +143,7 @@ func processSleepFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS,
 	}
 
 	filename := fmt.Sprintf("sleep_%s.fit", parsed.FirstTS.UTC().Format("20060102T150405Z"))
-	if err := storeHealthFIT(ctx, db, fs, data, userID, "sleep", filename, parsed.FirstTS); err != nil {
+	if err := storeHealthFIT(ctx, fs, data, userID, "sleep", filename, parsed.FirstTS); err != nil {
 		return err
 	}
 

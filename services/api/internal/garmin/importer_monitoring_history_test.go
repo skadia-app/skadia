@@ -90,7 +90,7 @@ func TestMonitoringImportKeepsOneHistoryEntryPerArchive(t *testing.T) {
 	var progress []string
 	result, err := (&MonitoringFITImporter{}).Import(context.Background(), ImportParams{
 		Source: src, UserID: userID, DB: db,
-		OnProgress: func(_, _ int, msg string) { progress = append(progress, msg) },
+		OnProgress: func(_, _ int, msg string) { progress = append(progress, msg) }, ShadowFS: &archiveOnly{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -203,7 +203,7 @@ func TestMonitoringImportKeepsHistoryPerCourse(t *testing.T) {
 	})
 	src := monitoringExport(t, [][2]string{{"course.fit", string(syntheticCourseFIT(t))}, {"a.fit", monitoringFixture(t)}})
 
-	result, err := (&MonitoringFITImporter{}).Import(context.Background(), ImportParams{Source: src, UserID: userID, DB: db})
+	result, err := (&MonitoringFITImporter{}).Import(context.Background(), ImportParams{Source: src, UserID: userID, DB: db, ShadowFS: &archiveOnly{}})
 	if err != nil || result.Imported != 2 || len(result.Errors) != 0 {
 		t.Fatalf("import = %+v, %v", result, err)
 	}
@@ -243,7 +243,7 @@ func TestMonitoringImportFindsExtractedArchives(t *testing.T) {
 	if available, count, err := (&MonitoringFITImporter{}).Detect(src); err != nil || !available || count != 1 {
 		t.Errorf("detect: %v, %d, %v", available, count, err)
 	}
-	result, err := (&MonitoringFITImporter{}).Import(t.Context(), ImportParams{Source: src, UserID: insertGarminProgressTestUser(t, db), DB: db})
+	result, err := (&MonitoringFITImporter{}).Import(t.Context(), ImportParams{Source: src, UserID: insertGarminProgressTestUser(t, db), DB: db, ShadowFS: &archiveOnly{}})
 	if err != nil || result.Imported != 1 || len(result.Errors) > 0 {
 		t.Errorf("import: %+v, %v", result, err)
 	}

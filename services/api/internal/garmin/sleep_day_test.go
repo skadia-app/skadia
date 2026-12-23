@@ -80,7 +80,7 @@ func TestSleepExportAndDevice(t *testing.T) {
 				for i := range 3 {
 					start := time.Date(2026, 6, 15+i, 3, 0, 0, 0, time.UTC)
 					raw := sleepNightFIT(t, start, start.Add(8*time.Hour), uint8(81+i))
-					if err := processSleepFIT(t.Context(), p.DB, nil, raw, p.UserID, &monitoringWindow{}); err != nil {
+					if err := processSleepFIT(t.Context(), p.DB, &archiveOnly{}, raw, p.UserID, &monitoringWindow{}); err != nil {
 						t.Errorf("device night %d: %v", i, err)
 					}
 				}
@@ -132,7 +132,7 @@ func TestSleepExportAndDeviceInAnotherZone(t *testing.T) {
 		}
 		for i := range hours {
 			start, end := night(i)
-			if err := processSleepFIT(t.Context(), p.DB, nil, sleepNightFIT(t, start, end, uint8(81+i)), p.UserID, &monitoringWindow{}); err != nil {
+			if err := processSleepFIT(t.Context(), p.DB, &archiveOnly{}, sleepNightFIT(t, start, end, uint8(81+i)), p.UserID, &monitoringWindow{}); err != nil {
 				t.Errorf("device night %d: %v", i, err)
 			}
 		}
@@ -167,7 +167,7 @@ func TestSleepWithoutEnd(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := processSleepFIT(t.Context(), p.DB, nil, raw, p.UserID, &monitoringWindow{}); !errors.Is(err, database.ErrIncompleteSleep) {
+	if err := processSleepFIT(t.Context(), p.DB, &archiveOnly{}, raw, p.UserID, &monitoringWindow{}); !errors.Is(err, database.ErrIncompleteSleep) {
 		t.Errorf("error %v, want ErrIncompleteSleep", err)
 	}
 	nights, err := p.DB.GetHealthSleep(t.Context(), p.UserID, "2024-01-01", today.AddDate(0, 0, 1).Format(time.DateOnly))

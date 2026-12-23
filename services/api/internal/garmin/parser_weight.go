@@ -131,7 +131,7 @@ func processWeightFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS
 		return err
 	}
 
-	if err := storeHealthFIT(ctx, db, fs, data, userID, "weight",
+	if err := storeHealthFIT(ctx, fs, data, userID, "weight",
 		fmt.Sprintf("weight_%s.fit", parsed.FileTS.Format("20060102_150405")), parsed.FileTS); err != nil {
 		return err
 	}

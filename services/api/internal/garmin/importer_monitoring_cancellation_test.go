@@ -101,7 +101,7 @@ func TestMonitoringProgressCancellationStartsNoNewHistory(t *testing.T) {
 	user := insertGarminProgressTestUser(t, db)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	result, err := (&MonitoringFITImporter{}).Import(ctx, ImportParams{Source: monitoringExport(t, [][2]string{{"sensor.fit", monitoringFixture(t)}}), DB: db, UserID: user, OnProgress: func(int, int, string) { cancel() }})
+	result, err := (&MonitoringFITImporter{}).Import(ctx, ImportParams{Source: monitoringExport(t, [][2]string{{"sensor.fit", monitoringFixture(t)}}), DB: db, UserID: user, OnProgress: func(int, int, string) { cancel() }, ShadowFS: &archiveOnly{}})
 	if !errors.Is(err, context.Canceled) || result.Imported != 0 {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
@@ -126,7 +126,8 @@ func TestMonitoringRecognizedReadFailuresKeepTheirType(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-			}})
+			}, ShadowFS: &archiveOnly{},
+			})
 			if err != nil || result.Imported != 1 || len(result.Errors) != 1 {
 				t.Fatalf("result=%+v err=%v", result, err)
 			}
@@ -154,7 +155,7 @@ func TestMonitoringUnsupportedFITLeavesNoHistory(t *testing.T) {
 	if available, count, err := (&MonitoringFITImporter{}).Detect(src); err != nil || available || count != 0 {
 		t.Fatalf("settings detect=%v/%d err=%v", available, count, err)
 	}
-	result, err := (&MonitoringFITImporter{}).Import(t.Context(), ImportParams{Source: src, DB: db, UserID: user})
+	result, err := (&MonitoringFITImporter{}).Import(t.Context(), ImportParams{Source: src, DB: db, UserID: user, ShadowFS: &archiveOnly{}})
 	if err != nil || result.Imported != 0 || len(result.Errors) != 0 {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
@@ -169,7 +170,7 @@ func TestMonitoringCountsOnlyForProgressConsumer(t *testing.T) {
 			db := monitoringTestDB(t)
 			user := insertGarminProgressTestUser(t, db)
 			src := &monitoringObservedSource{DirSource: monitoringExport(t, [][2]string{{"sensor.fit", monitoringFixture(t)}})}
-			params := ImportParams{Source: src, DB: db, UserID: user}
+			params := ImportParams{Source: src, DB: db, UserID: user, ShadowFS: &archiveOnly{}}
 			if progress {
 				params.OnProgress = func(int, int, string) {}
 			}
@@ -240,7 +241,7 @@ func TestMonitoringRepeatedCourseIsSkipped(t *testing.T) {
 	user := insertGarminProgressTestUser(t, db)
 	t.Cleanup(func() { _, _ = db.Pool.Exec(context.Background(), `DELETE FROM routes WHERE user_id=$1`, user) })
 	src := monitoringExport(t, [][2]string{{"course.fit", string(syntheticCourseFIT(t))}})
-	params := ImportParams{Source: src, DB: db, UserID: user}
+	params := ImportParams{Source: src, DB: db, UserID: user, ShadowFS: &archiveOnly{}}
 	first, err := (&MonitoringFITImporter{}).Import(t.Context(), params)
 	if err != nil || first.Imported != 1 {
 		t.Fatalf("first=%+v err=%v", first, err)
@@ -306,7 +307,7 @@ func TestMonitoringAlreadyCanceledDoesNotFindArchives(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	src := &monitoringObservedSource{DirSource: monitoringExport(t)}
-	_, err := (&MonitoringFITImporter{}).Import(ctx, ImportParams{Source: src})
+	_, err := (&MonitoringFITImporter{}).Import(ctx, ImportParams{Source: src, ShadowFS: &archiveOnly{}})
 	if !errors.Is(err, context.Canceled) || src.finds != 0 || src.opens != 0 {
 		t.Fatalf("err=%v finds=%d opens=%d", err, src.finds, src.opens)
 	}
@@ -324,7 +325,7 @@ func TestMonitoringSupportedCountMatchesFinalProgress(t *testing.T) {
 		t.Fatalf("detect=%v/%d err=%v", available, count, err)
 	}
 	var progress []string
-	result, err := (&MonitoringFITImporter{}).Import(t.Context(), ImportParams{Source: src, DB: db, UserID: user, OnProgress: func(_, _ int, msg string) { progress = append(progress, msg) }})
+	result, err := (&MonitoringFITImporter{}).Import(t.Context(), ImportParams{Source: src, DB: db, UserID: user, OnProgress: func(_, _ int, msg string) { progress = append(progress, msg) }, ShadowFS: &archiveOnly{}})
 	if err != nil || result.Imported != 1 || len(result.Errors) != 0 || len(progress) != 1 || progress[0] != "monitoring: 1/1" {
 		t.Fatalf("result=%+v err=%v progress=%v", result, err, progress)
 	}
@@ -342,7 +343,8 @@ func TestMonitoringSingleRecognizedReadFailureHasSensorHistory(t *testing.T) {
 		if err := src.file.Close(); err != nil {
 			t.Fatal(err)
 		}
-	}})
+	}, ShadowFS: &archiveOnly{},
+	})
 	if err != nil || result.Imported != 0 || len(result.Errors) != 1 {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}

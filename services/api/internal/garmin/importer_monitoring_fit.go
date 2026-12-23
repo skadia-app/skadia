@@ -502,7 +502,7 @@ func processMonitorMainFIT(ctx context.Context, db *database.DB, fs shadowfs.Sha
 		}
 	}
 	var writes fitWrites
-	if err := storeHealthFIT(ctx, db, fs, data, userID, "monitor_main", fmt.Sprintf("monitor_main_%s.fit", fileTS.Format("20060102_150405")), fileTS); err != nil {
+	if err := storeHealthFIT(ctx, fs, data, userID, "monitor_main", fmt.Sprintf("monitor_main_%s.fit", fileTS.Format("20060102_150405")), fileTS); err != nil {
 		return err
 	}
 
@@ -535,7 +535,7 @@ func processMetricsFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowF
 		}
 	}
 	var writes fitWrites
-	if err := storeHealthFIT(ctx, db, fs, data, userID, "hrv_night", fmt.Sprintf("hrv_night_%s.fit", fileTS.Format("20060102_150405")), fileTS); err != nil {
+	if err := storeHealthFIT(ctx, fs, data, userID, "hrv_night", fmt.Sprintf("hrv_night_%s.fit", fileTS.Format("20060102_150405")), fileTS); err != nil {
 		return err
 	}
 	for _, readiness := range result.TrainingReadiness {

@@ -25,11 +25,11 @@ func TestMultiDeviceMerge(t *testing.T) {
 	// userID := "test-user-multi-device"
 	//
 	// // Import monitoring_b from device A (HR + stress for ts T1)
-	// errA := processMonitoringBFIT(ctx, db, nil, deviceA_fit_bytes, userID)
+	// errA := processMonitoringBFIT(ctx, db, &archiveOnly{}, deviceA_fit_bytes, userID)
 	// if errA != nil { t.Fatalf("device A import: %v", errA) }
 	//
 	// // Import monitoring_b from device B (body_battery for same ts T1)
-	// errB := processMonitoringBFIT(ctx, db, nil, deviceB_fit_bytes, userID)
+	// errB := processMonitoringBFIT(ctx, db, &archiveOnly{}, deviceB_fit_bytes, userID)
 	// if errB != nil { t.Fatalf("device B import: %v", errB) }
 	//
 	// // Verify merged row has all 3 values
@@ -56,7 +56,7 @@ func TestSleepFirstWrite(t *testing.T) {
 	// userID := "test-user-sleep-first"
 	//
 	// // Import sleep FIT without prior JSON
-	// err := processSleepFIT(ctx, db, nil, sleep_fit_bytes, userID)
+	// err := processSleepFIT(ctx, db, &archiveOnly{}, sleep_fit_bytes, userID)
 	// if err != nil { t.Fatalf("processSleepFIT: %v", err) }
 	//
 	// // Verify sleep_start_utc/end_utc populated from Event messages

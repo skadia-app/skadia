@@ -100,6 +100,9 @@ type FileEntry struct {
 	// DistinctUpload gives each write its own object and record, even when
 	// their contents and parent are identical. Use for independently deleted revisions.
 	DistinctUpload bool
+	// OncePerContent returns the record of an active file of the same user and
+	// type with the same content, if there is one, instead of storing it again.
+	OncePerContent bool
 	// QuotaCreditFileID lets callers replace/assign one already-active file
 	// without temporarily mutating its status just to pass the quota precheck.
 	QuotaCreditFileID string

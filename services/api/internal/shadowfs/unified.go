@@ -201,8 +201,8 @@ func (u *UnifiedShadowFS) effectiveMaxUserBytes(ctx context.Context) int64 {
 	return u.maxUserBytes
 }
 
-func (u *UnifiedShadowFS) diskUsageWithQuotaCredit(ctx context.Context, userID, creditFileID string) (int64, error) {
-	used, err := diskUsage(ctx, u.pool, userID)
+func diskUsageWithQuotaCredit(ctx context.Context, q database.Querier, userID, creditFileID string) (int64, error) {
+	used, err := diskUsage(ctx, q, userID)
 	if err != nil {
 		return 0, err
 	}
@@ -210,7 +210,7 @@ func (u *UnifiedShadowFS) diskUsageWithQuotaCredit(ctx context.Context, userID, 
 		return used, nil
 	}
 	var credit int64
-	err = u.pool.QueryRow(ctx,
+	err = q.QueryRow(ctx,
 		`SELECT COALESCE(size_bytes, 0)
 		 FROM user_files
 		 WHERE id = $1 AND user_id = $2 AND status = 'active'
@@ -310,6 +310,15 @@ func (u *UnifiedShadowFS) Put(ctx context.Context, entry FileEntry, data io.Read
 
 // PutStream stores a file without forcing callers to buffer the entire object.
 func (u *UnifiedShadowFS) PutStream(ctx context.Context, entry FileEntry, data io.Reader) (FileRecord, error) {
+	if hash, ok := canonicalSHA256(entry.FileHash); ok && entry.OncePerContent {
+		rec, err := findContent(ctx, u.pool, entry, hash)
+		if err == nil {
+			return rec, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return FileRecord{}, fmt.Errorf("shadowfs: find content: %w", err)
+		}
+	}
 	if err := u.ensureWritableStorage(ctx); err != nil {
 		return FileRecord{}, err
 	}
@@ -328,9 +337,12 @@ func (u *UnifiedShadowFS) PutStream(ctx context.Context, entry FileEntry, data i
 	}
 
 	// 3. Quota pre-check (excludes thumb/preview — they don't count toward quota).
-	maxUserBytes := u.effectiveMaxUserBytes(ctx)
-	if entry.FileType != "thumb" && entry.FileType != "preview" && maxUserBytes > 0 {
-		used, err := u.diskUsageWithQuotaCredit(ctx, entry.UserID, entry.QuotaCreditFileID)
+	maxUserBytes := int64(0) // unlimited
+	if entry.FileType != "thumb" && entry.FileType != "preview" {
+		maxUserBytes = u.effectiveMaxUserBytes(ctx)
+	}
+	if maxUserBytes > 0 {
+		used, err := diskUsageWithQuotaCredit(ctx, u.pool, entry.UserID, entry.QuotaCreditFileID)
 		if err != nil {
 			return FileRecord{}, fmt.Errorf("shadowfs: quota check: %w", err)
 		}
@@ -391,38 +403,21 @@ func (u *UnifiedShadowFS) PutStream(ctx context.Context, entry FileEntry, data i
 			return FileRecord{}, err
 		}
 
-		// Collision resolution (skip for edit sidecars — they upsert).
-		if entry.FileType != "edit" {
-			storagePath = ResolveCollision(u.basePath, storagePath)
-			for attempt := range 10 {
-				exists, existsErr := be.Exists(ctx, storagePath, opts)
-				if existsErr != nil {
-					return FileRecord{}, fmt.Errorf("shadowfs: collision check: %w", existsErr)
-				}
-				if !exists {
-					break
-				}
-				storagePath = ResolveCollision(u.basePath, storagePath)
-				if attempt == 9 {
-					return FileRecord{}, fmt.Errorf("shadowfs: exhausted 10 race retries")
-				}
+		if entry.FileType == "edit" { // Edit sidecars replace the previous one.
+			written, fileHash, err = streamingBE.WriteStream(ctx, storagePath, stream, contentType, false, expectedHash, opts)
+		} else {
+			newFileBE, ok := be.(newFileBackend)
+			if !ok {
+				return FileRecord{}, fmt.Errorf("shadowfs: backend %q cannot name new files", targetName)
 			}
+			wanted := storagePath
+			storagePath, written, fileHash, err = newFileBE.WriteNew(ctx, wanted, stream, expectedHash, func() (string, error) {
+				return u.freeName(ctx, wanted)
+			})
 		}
-
-		exclusive := entry.FileType != "edit"
-		hashForValidation := ""
-		if hasExpectedSHA {
-			hashForValidation = expectedHash
+		if err != nil {
+			return FileRecord{}, fmt.Errorf("shadowfs: write: %w", err)
 		}
-		w, hash, writeErr := streamingBE.WriteStream(ctx, storagePath, stream, contentType, exclusive, hashForValidation, opts)
-		if writeErr != nil {
-			if errors.Is(writeErr, os.ErrExist) {
-				return FileRecord{}, fmt.Errorf("shadowfs: streaming collision after upload; retry import: %w", writeErr)
-			}
-			return FileRecord{}, fmt.Errorf("shadowfs: write: %w", writeErr)
-		}
-		written = w
-		fileHash = hash
 
 	case "s3":
 		if !hasExpectedSHA {
@@ -456,90 +451,146 @@ func (u *UnifiedShadowFS) PutStream(ctx context.Context, entry FileEntry, data i
 	}
 
 	// 6. Database INSERT/UPSERT.
-	var rec FileRecord
 	sizeBytes := entry.SizeBytes
 	if sizeBytes == 0 {
 		sizeBytes = written
 	}
+	rec, err := u.register(ctx, entry, FileRecord{
+		ContentType:    contentType,
+		StorageBackend: targetName,
+		StoragePath:    storagePath,
+		SizeBytes:      sizeBytes,
+		FileHash:       &fileHash,
+	}, maxUserBytes)
+	if err != nil {
+		u.discardWritten(ctx, be, targetName, entry, storagePath, opts)
+		return FileRecord{}, fmt.Errorf("shadowfs: insert user_files: %w", err)
+	}
+	if entry.OncePerContent && (rec.StorageBackend != targetName || rec.StoragePath != storagePath) {
+		// Another import stored the same content in the meantime.
+		u.discardWritten(ctx, be, targetName, entry, storagePath, opts)
+	}
+	return rec, nil
+}
 
+// freeName returns path or, if that is taken, the next name that neither a
+// local file nor a record has. The file of a record can be missing.
+func (u *UnifiedShadowFS) freeName(ctx context.Context, path string) (string, error) {
+	var lookupErr error
+	name := resolveCollision(u.basePath, path, func(candidate string) bool {
+		if lookupErr != nil {
+			return false
+		}
+		registered := false
+		lookupErr = u.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_files
+			WHERE storage_backend = 'local' AND storage_path = $1)`, candidate).Scan(&registered)
+		return registered
+	})
+	return name, lookupErr
+}
+
+// discardWritten removes a file that was written but not registered. It stays
+// if a record refers to its path, which also happens when the confirmation of a
+// commit is lost; the lock waits for a commit that is still running. An S3 key
+// made from the content stays too, because another import may just be
+// registering the same object, unless the account is gone.
+func (u *UnifiedShadowFS) discardWritten(ctx context.Context, be StorageBackend, backend string, entry FileEntry, storagePath string, opts *BackendOpts) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	var keep bool
+	err := pgx.BeginFunc(ctx, u.pool, func(tx pgx.Tx) error {
+		if err := lockRegistration(ctx, tx, entry.UserID); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `
+			SELECT EXISTS (SELECT 1 FROM user_files WHERE storage_backend = $1 AND storage_path = $2)
+			    OR ($3 AND EXISTS (SELECT 1 FROM users WHERE id = $4))`,
+			backend, storagePath, backend == "s3" && !entry.DistinctUpload, entry.UserID).Scan(&keep)
+	})
+	if err == nil && !keep {
+		err = be.Delete(ctx, storagePath, opts)
+	}
+	if err != nil {
+		slog.Error("shadowfs: cleanup of an unregistered file failed", "reason", importdiag.LogReason(err))
+	}
+}
+
+// register adds a written file to user_files. With OncePerContent it returns
+// the record of an import that has stored the same content since the check
+// before the write instead. A file over the quota (0: none) is not registered,
+// so nothing ever refers to a file that is taken back.
+//
+// The lock is per user and held for this short transaction only, not while the
+// file is written.
+func (u *UnifiedShadowFS) register(ctx context.Context, entry FileEntry, file FileRecord, maxUserBytes int64) (FileRecord, error) {
+	if !entry.OncePerContent && maxUserBytes <= 0 {
+		return insertFile(ctx, u.pool, entry, file)
+	}
+	var rec FileRecord
+	err := pgx.BeginFunc(ctx, u.pool, func(tx pgx.Tx) error {
+		if err := lockRegistration(ctx, tx, entry.UserID); err != nil {
+			return err
+		}
+		var err error
+		if entry.OncePerContent {
+			if rec, err = findContent(ctx, tx, entry, *file.FileHash); !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+		}
+		if rec, err = insertFile(ctx, tx, entry, file); err != nil {
+			return err
+		}
+		if entry.OncePerContent && rec.Status != "active" {
+			return errors.New("shadowfs: file is being deleted; retry import")
+		}
+		if maxUserBytes <= 0 {
+			return nil
+		}
+		used, err := diskUsageWithQuotaCredit(ctx, tx, entry.UserID, entry.QuotaCreditFileID)
+		if err != nil {
+			return fmt.Errorf("quota check: %w", err)
+		}
+		if used > maxUserBytes {
+			return fmt.Errorf("%w: used %d > %d", ErrQuotaExceeded, used, maxUserBytes)
+		}
+		return nil
+	})
+	if err != nil {
+		return FileRecord{}, err
+	}
+	return rec, nil
+}
+
+// lockRegistration waits for the other registrations of the user.
+func lockRegistration(ctx context.Context, tx pgx.Tx, userID string) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, advisoryLockKey("shadowfs:register:"+userID))
+	return err
+}
+
+func insertFile(ctx context.Context, q database.Querier, entry FileEntry, file FileRecord) (FileRecord, error) {
+	// Local: plain insert, the file has a name of its own.
+	onConflict := ""
 	if entry.FileType == "edit" {
 		// Edit sidecar: upsert by (user_id, file_type, parent_id) per spec §3.2.
-		err = u.pool.QueryRow(ctx,
-			`INSERT INTO user_files (user_id, file_type, file_name, content_type, storage_backend,
-			    storage_path, size_bytes, file_hash, parent_type, parent_id, has_sidecar, status)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'active')
+		onConflict = `
 			 ON CONFLICT (user_id, file_type, parent_id) WHERE file_type = 'edit' AND parent_id IS NOT NULL DO UPDATE SET
 			    size_bytes = EXCLUDED.size_bytes, file_hash = EXCLUDED.file_hash,
 			    content_type = EXCLUDED.content_type, storage_path = EXCLUDED.storage_path,
-			    updated_at = NOW()
-			 RETURNING id, user_id, file_type, file_name, content_type, storage_backend,
-			    storage_path, size_bytes, file_hash, parent_type, parent_id, has_sidecar,
-			    is_renaming, status, replaced_by, created_at, updated_at`,
-			entry.UserID, entry.FileType, entry.FileName, contentType, targetName,
-			storagePath, sizeBytes, fileHash, entry.ParentType, entry.ParentID, entry.HasSidecar,
-		).Scan(&rec.ID, &rec.UserID, &rec.FileType, &rec.FileName, &rec.ContentType,
-			&rec.StorageBackend, &rec.StoragePath, &rec.SizeBytes, &rec.FileHash,
-			&rec.ParentType, &rec.ParentID, &rec.HasSidecar, &rec.IsRenaming,
-			&rec.Status, &rec.ReplacedBy, &rec.CreatedAt, &rec.UpdatedAt)
-	} else if targetName == "s3" {
+			    updated_at = NOW()`
+	} else if file.StorageBackend == "s3" {
 		// S3: content-addressed — upsert by (storage_backend, storage_path).
-		err = u.pool.QueryRow(ctx,
-			`INSERT INTO user_files (user_id, file_type, file_name, content_type, storage_backend,
-			    storage_path, size_bytes, file_hash, parent_type, parent_id, has_sidecar, status)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'active')
+		onConflict = `
 			 ON CONFLICT (storage_backend, storage_path)
 			 DO UPDATE SET file_name = EXCLUDED.file_name, content_type = EXCLUDED.content_type,
-			    size_bytes = EXCLUDED.size_bytes, file_hash = EXCLUDED.file_hash, updated_at = NOW()
-			 RETURNING id, user_id, file_type, file_name, content_type, storage_backend,
-			    storage_path, size_bytes, file_hash, parent_type, parent_id, has_sidecar,
-			    is_renaming, status, replaced_by, created_at, updated_at`,
-			entry.UserID, entry.FileType, entry.FileName, contentType, targetName,
-			storagePath, sizeBytes, fileHash, entry.ParentType, entry.ParentID, entry.HasSidecar,
-		).Scan(&rec.ID, &rec.UserID, &rec.FileType, &rec.FileName, &rec.ContentType,
-			&rec.StorageBackend, &rec.StoragePath, &rec.SizeBytes, &rec.FileHash,
-			&rec.ParentType, &rec.ParentID, &rec.HasSidecar, &rec.IsRenaming,
-			&rec.Status, &rec.ReplacedBy, &rec.CreatedAt, &rec.UpdatedAt)
-	} else {
-		// Local: plain insert (collision already resolved via O_EXCL).
-		err = u.pool.QueryRow(ctx,
-			`INSERT INTO user_files (user_id, file_type, file_name, content_type, storage_backend,
-			    storage_path, size_bytes, file_hash, parent_type, parent_id, has_sidecar, status)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'active')
-			 RETURNING id, user_id, file_type, file_name, content_type, storage_backend,
-			    storage_path, size_bytes, file_hash, parent_type, parent_id, has_sidecar,
-			    is_renaming, status, replaced_by, created_at, updated_at`,
-			entry.UserID, entry.FileType, entry.FileName, contentType, targetName,
-			storagePath, sizeBytes, fileHash, entry.ParentType, entry.ParentID, entry.HasSidecar,
-		).Scan(&rec.ID, &rec.UserID, &rec.FileType, &rec.FileName, &rec.ContentType,
-			&rec.StorageBackend, &rec.StoragePath, &rec.SizeBytes, &rec.FileHash,
-			&rec.ParentType, &rec.ParentID, &rec.HasSidecar, &rec.IsRenaming,
-			&rec.Status, &rec.ReplacedBy, &rec.CreatedAt, &rec.UpdatedAt)
+			    size_bytes = EXCLUDED.size_bytes, file_hash = EXCLUDED.file_hash, updated_at = NOW()`
 	}
-	if err != nil {
-		// Cleanup written file on DB failure.
-		if delErr := be.Delete(ctx, storagePath, opts); delErr != nil {
-			slog.Error("shadowfs: cleanup after DB error failed",
-				"database_reason", importdiag.LogReason(err), "cleanup_reason", importdiag.LogReason(delErr))
-		}
-		return FileRecord{}, fmt.Errorf("shadowfs: insert user_files: %w", err)
-	}
-
-	// 7. Post-write quota check.
-	if entry.FileType != "thumb" && entry.FileType != "preview" && maxUserBytes > 0 && written > 0 {
-		used, qErr := u.diskUsageWithQuotaCredit(ctx, entry.UserID, entry.QuotaCreditFileID)
-		if qErr != nil {
-			slog.Warn("shadowfs: post-write quota check failed", "reason", importdiag.LogReason(qErr))
-		} else if used > maxUserBytes {
-			// Roll back: delete file + DB row.
-			if delErr := be.Delete(ctx, storagePath, opts); delErr != nil {
-				slog.Error("shadowfs: quota rollback delete failed", "file_id", rec.ID, "reason", importdiag.LogReason(delErr))
-			}
-			_, _ = u.pool.Exec(ctx, `DELETE FROM user_files WHERE id = $1`, rec.ID)
-			return FileRecord{}, fmt.Errorf("%w: post-write used %d > %d", ErrQuotaExceeded, used, maxUserBytes)
-		}
-	}
-
-	return rec, nil
+	return scanFileRecord(q.QueryRow(ctx,
+		`INSERT INTO user_files (user_id, file_type, file_name, content_type, storage_backend,
+		    storage_path, size_bytes, file_hash, parent_type, parent_id, has_sidecar, status)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'active')`+onConflict+`
+		 RETURNING `+fileRecordColumns,
+		entry.UserID, entry.FileType, entry.FileName, file.ContentType, file.StorageBackend,
+		file.StoragePath, file.SizeBytes, file.FileHash, entry.ParentType, entry.ParentID, entry.HasSidecar))
 }
 
 func s3UploadPath(entry FileEntry, dir, fileHash, ext string) string {

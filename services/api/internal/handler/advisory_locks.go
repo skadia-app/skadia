@@ -26,6 +26,7 @@ package handler
 //	handler/media_limits.go                      | derived: hashtextextended("activity_photo_limit:"+userID+":"+activityID, 0) | per-activity media-count limit
 //	handler/media_limits.go                      | derived: hashtextextended("route_photo_limit:"+userID+":"+routeID, 0)       | per-route media-count limit
 //	shadowfs/unified.go                         | derived: advisoryLockKey("shadowfs:"+userID)             | per-user ShadowFS reconciliation
+//	shadowfs/unified.go                         | derived: advisoryLockKey("shadowfs:register:"+userID)    | per-user registration of files with a quota or stored once per content (tx-scoped)
 //	database/best_efforts.go                    | derived: dbutil.AdvisoryLockKey("best_effort:"+userID)   | per-user best-effort computation
 //	database/stream_rewrite.go                  | derived: hashtextextended('activity_postprocess:'||id, 0) | per-activity postprocess / fusion cleanup / delete serialization (outer)
 //	database/stream_rewrite.go                  | derived: hashtextextended('activity_streams:'||id, 0)     | per-activity stream rewrite / delete serialization (inner, tx-scoped)

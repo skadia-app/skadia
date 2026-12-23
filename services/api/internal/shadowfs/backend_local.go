@@ -22,6 +22,8 @@ type LocalBackend struct {
 	basePath string
 }
 
+var _ newFileBackend = (*LocalBackend)(nil)
+
 // NewLocalBackend creates a LocalBackend rooted at basePath.
 func NewLocalBackend(basePath string) *LocalBackend {
 	return &LocalBackend{basePath: basePath}
@@ -47,6 +49,46 @@ func (b *LocalBackend) Write(ctx context.Context, path string, data io.Reader, c
 }
 
 func (b *LocalBackend) WriteStream(ctx context.Context, path string, data io.Reader, contentType string, exclusive bool, expectedHash string, opts *BackendOpts) (int64, string, error) {
+	if exclusive {
+		if exists, err := b.Exists(ctx, path, opts); err != nil {
+			return 0, "", err
+		} else if exists {
+			return 0, "", os.ErrExist
+		}
+	}
+	return b.writeAndPlace(ctx, path, data, expectedHash, func(root *os.Root, tmpRel string) error {
+		rel := filepath.Clean(path)
+		if exclusive {
+			return root.Link(tmpRel, rel)
+		}
+		return root.Rename(tmpRel, rel)
+	})
+}
+
+// WriteNew stores data under the first name that is still free once the data is
+// written. nextName returns a free name in the directory of path. If another
+// process takes it first, it is asked again.
+func (b *LocalBackend) WriteNew(ctx context.Context, path string, data io.Reader, expectedHash string, nextName func() (string, error)) (storagePath string, written int64, hash string, err error) {
+	written, hash, err = b.writeAndPlace(ctx, path, data, expectedHash, func(root *os.Root, tmpRel string) error {
+		for range 100 {
+			if storagePath, err = nextName(); err != nil {
+				return err
+			}
+			if err := ValidateRelPath(b.basePath, storagePath); err != nil {
+				return err
+			}
+			if err := root.Link(tmpRel, filepath.Clean(storagePath)); !errors.Is(err, os.ErrExist) {
+				return err
+			}
+		}
+		return os.ErrExist
+	})
+	return storagePath, written, hash, err
+}
+
+// writeAndPlace writes data to a temporary file next to path. Once it is
+// complete, place gives it its name.
+func (b *LocalBackend) writeAndPlace(ctx context.Context, path string, data io.Reader, expectedHash string, place func(root *os.Root, tmpRel string) error) (int64, string, error) {
 	if err := ValidateRelPath(b.basePath, path); err != nil {
 		return 0, "", fmt.Errorf("path traversal blocked: %w", err)
 	}
@@ -63,13 +105,6 @@ func (b *LocalBackend) WriteStream(ctx context.Context, path string, data io.Rea
 	if dir := filepath.Dir(rel); dir != "." {
 		if err := root.MkdirAll(dir, 0o755); err != nil {
 			return 0, "", fmt.Errorf("mkdir: %w", err)
-		}
-	}
-	if exclusive {
-		if _, err := root.Stat(rel); err == nil {
-			return 0, "", os.ErrExist
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return 0, "", err
 		}
 	}
 
@@ -106,11 +141,7 @@ func (b *LocalBackend) WriteStream(ctx context.Context, path string, data io.Rea
 	if ctx.Err() != nil {
 		return 0, "", ctx.Err()
 	}
-	if exclusive {
-		if err := root.Link(tmpRel, rel); err != nil {
-			return 0, "", err
-		}
-	} else if err := root.Rename(tmpRel, rel); err != nil {
+	if err := place(root, tmpRel); err != nil {
 		return 0, "", err
 	}
 	removeTmp = true

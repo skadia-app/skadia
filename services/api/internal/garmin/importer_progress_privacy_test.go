@@ -584,7 +584,7 @@ func TestGarminFailedWeightWritesReported(t *testing.T) {
 	dir := t.TempDir()
 	writeGarminActivitiesZip(t, dir, map[string][]byte{"weight.fit": data})
 	// A missing user causes every weight insert to violate its foreign key.
-	result, err := (&MonitoringFITImporter{}).Import(t.Context(), ImportParams{Source: NewDirSource(dir), UserID: uuid.NewString(), DB: db})
+	result, err := (&MonitoringFITImporter{}).Import(t.Context(), ImportParams{Source: NewDirSource(dir), UserID: uuid.NewString(), DB: db, ShadowFS: &archiveOnly{}})
 	if err != nil || result.Imported != 0 || !slices.Equal(result.Errors, []string{"monitoring file 1 row 1 (fit): database error"}) {
 		t.Fatalf("result %+v, %v", result, err)
 	}
@@ -603,7 +603,7 @@ func TestGarminRefreshesHistoricalMonitoringSamples(t *testing.T) {
 	}
 	dir := t.TempDir()
 	writeGarminActivitiesZip(t, dir, map[string][]byte{"monitoring.fit": data})
-	result, err := (&MonitoringFITImporter{}).Import(ctx, ImportParams{Source: NewDirSource(dir), UserID: user, DB: db})
+	result, err := (&MonitoringFITImporter{}).Import(ctx, ImportParams{Source: NewDirSource(dir), UserID: user, DB: db, ShadowFS: &archiveOnly{}})
 	if err != nil || result.Imported != 1 || len(result.Errors) > 0 {
 		t.Fatalf("monitoring import: %+v %v", result, err)
 	}

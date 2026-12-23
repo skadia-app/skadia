@@ -45,3 +45,9 @@ type StorageBackend interface {
 type StreamingBackend interface {
 	WriteStream(ctx context.Context, path string, data io.Reader, contentType string, exclusive bool, expectedHash string, opts *BackendOpts) (written int64, hash string, err error)
 }
+
+// newFileBackend is the local storage, where files have readable names that
+// two processes can want at the same time.
+type newFileBackend interface {
+	WriteNew(ctx context.Context, path string, data io.Reader, expectedHash string, nextName func() (string, error)) (storagePath string, written int64, hash string, err error)
+}

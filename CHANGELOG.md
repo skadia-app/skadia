@@ -104,6 +104,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- When the same sensor file, course, workout or segment is imported twice at the same time, its original file is stored once. An import no longer fails because another one takes the same file name at that moment.
 - The place search lists a street with a very common name once. Before, a long street could appear as several results when the map data splits it into many parts.
 - The buttons above a segment wrap on narrow screens. Before, some of them were outside of the page.
 - Segments you publish again, and segments whose earlier version you restore, get their efforts calculated again. The same goes for a second manual recalculation. Before, Skadia returned the finished run of the first request and calculated nothing.

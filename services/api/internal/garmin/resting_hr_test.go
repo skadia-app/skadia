@@ -119,10 +119,10 @@ func TestRestingHR_LastOfLocalDayAcrossFiles(t *testing.T) {
 	fileLater := makeFile(time.Date(2026, 6, 15, 20, 0, 0, 0, time.UTC), 50, 52)
 	fileEarlier := makeFile(time.Date(2026, 6, 15, 8, 0, 0, 0, time.UTC), 57, 55)
 
-	if err := processMonitoringBFIT(ctx, db, nil, fileLater, userID, nil); err != nil {
+	if err := processMonitoringBFIT(ctx, db, &archiveOnly{}, fileLater, userID, nil); err != nil {
 		t.Fatalf("process later file: %v", err)
 	}
-	if err := processMonitoringBFIT(ctx, db, nil, fileEarlier, userID, nil); err != nil {
+	if err := processMonitoringBFIT(ctx, db, &archiveOnly{}, fileEarlier, userID, nil); err != nil {
 		t.Fatalf("process earlier file: %v", err)
 	}
 
@@ -227,7 +227,7 @@ func TestRestingHR_ClockAndZoneChange(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := processMonitoringBFIT(t.Context(), p.DB, nil, raw, p.UserID, nil); err != nil {
+		if err := processMonitoringBFIT(t.Context(), p.DB, &archiveOnly{}, raw, p.UserID, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

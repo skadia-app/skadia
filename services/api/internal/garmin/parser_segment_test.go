@@ -218,7 +218,7 @@ func TestSegmentImport(t *testing.T) {
 				tc.prepare()
 			}
 			for _, file := range tc.files {
-				if handled, err := RouteFITByType(ctx, db, nil, file, userID, fitFileTypeSegment); !handled || err != nil {
+				if handled, err := RouteFITByType(ctx, db, &archiveOnly{}, file, userID, fitFileTypeSegment); !handled || err != nil {
 					t.Fatalf("route = %v, %v", handled, err)
 				}
 			}
@@ -248,7 +248,7 @@ func TestSegmentImportAtTheSameTime(t *testing.T) {
 	var group errgroup.Group
 	for range 6 {
 		group.Go(func() error {
-			_, err := RouteFITByType(ctx, db, nil, file, userID, fitFileTypeSegment)
+			_, err := RouteFITByType(ctx, db, &archiveOnly{}, file, userID, fitFileTypeSegment)
 			return err
 		})
 	}

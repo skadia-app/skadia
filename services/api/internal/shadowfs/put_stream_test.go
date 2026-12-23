@@ -148,6 +148,15 @@ func (b *recordingStreamingBackend) WriteStream(_ context.Context, path string, 
 	return b.write(path, data, contentType, expectedHash)
 }
 
+func (b *recordingStreamingBackend) WriteNew(ctx context.Context, _ string, data io.Reader, expectedHash string, nextName func() (string, error)) (string, int64, string, error) {
+	path, err := nextName()
+	if err != nil {
+		return "", 0, "", err
+	}
+	written, hash, err := b.WriteStream(ctx, path, data, "", true, expectedHash, nil)
+	return path, written, hash, err
+}
+
 func (b *recordingStreamingBackend) write(path string, data io.Reader, contentType, expectedHash string) (int64, string, error) {
 	b.lastPath = path
 	b.lastContentType = contentType

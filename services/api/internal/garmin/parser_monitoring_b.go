@@ -419,7 +419,7 @@ func processMonitoringBFIT(ctx context.Context, db *database.DB, fs shadowfs.Sha
 		return err
 	}
 
-	if err := storeHealthFIT(ctx, db, fs, data, userID, "monitoring_b",
+	if err := storeHealthFIT(ctx, fs, data, userID, "monitoring_b",
 		fmt.Sprintf("monitoring_b_%s.fit", parsed.FileTS.Format("20060102_150405")), parsed.FileTS); err != nil {
 		return err
 	}

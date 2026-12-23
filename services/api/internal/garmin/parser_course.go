@@ -52,7 +52,7 @@ func processCourseFITWithResult(ctx context.Context, db *database.DB, fs shadowf
 				}
 			}
 		}
-		if err := storeHealthFIT(ctx, db, fs, data, userID, "route", fmt.Sprintf("%s_course.fit", fileTS.Format("2006-01-02")), fileTS); err != nil {
+		if err := storeHealthFIT(ctx, fs, data, userID, "route", fmt.Sprintf("%s_course.fit", fileTS.Format("2006-01-02")), fileTS); err != nil {
 			return false, err
 		}
 	}

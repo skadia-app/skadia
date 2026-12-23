@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -12,7 +13,6 @@ import (
 	"github.com/muktihari/fit/profile/basetype"
 	"github.com/muktihari/fit/proto"
 
-	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
@@ -39,43 +39,34 @@ func firstFITTimestamp(messages []proto.Message) time.Time {
 	return time.Now().UTC()
 }
 
-// storeHealthFIT stores a health FIT file in ShadowFS for GDPR export and storage migration.
-// Skips storage if fs is nil or file already exists (file_hash dedup).
-func storeHealthFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID, fileType, filename string, ts time.Time) error {
+var errNoArchive = errors.New("file access failed")
+
+// storeHealthFIT archives a FIT file that is not an activity, once per user and
+// content. After an error the file must not be reported as imported: a caller
+// may delete its source once it is.
+func storeHealthFIT(ctx context.Context, fs shadowfs.ShadowFS, data []byte, userID, fileType, filename string, ts time.Time) error {
 	if fs == nil {
-		return nil
+		return errNoArchive
 	}
-
-	fileHash := sha256hex(data)
-
-	// File-level dedup: skip Put if already stored
-	var existingID string
-	err := db.Pool.QueryRow(ctx,
-		`SELECT id FROM user_files WHERE user_id = $1 AND file_type = 'health' AND file_hash = $2`,
-		userID, fileHash).Scan(&existingID)
-	if err == nil {
-		return nil
-	}
-
-	_, err = fs.Put(ctx, shadowfs.FileEntry{
+	_, err := fs.Put(ctx, shadowfs.FileEntry{
 		UserID:      userID,
 		FileType:    "health",
 		ContentType: "application/vnd.ant.fit",
 		FileName:    filename,
 		SizeBytes:   int64(len(data)),
-		FileHash:    fileHash,
+		FileHash:    sha256hex(data),
 		Tags: map[string]string{
 			"type":  fileType,
 			"year":  ts.Format("2006"),
 			"month": ts.Format("01"),
 			"day":   ts.Format("02"),
 		},
+		OncePerContent: true,
 	}, bytes.NewReader(data))
 	if err != nil {
 		slog.Warn("storeHealthFIT: ShadowFS.Put failed", "type", fileType, "reason", importutil.LogReason(err))
-		return err
 	}
-	return nil
+	return err
 }
 
 func sha256hex(data []byte) string {
