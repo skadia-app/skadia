@@ -62,6 +62,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
+- Running-form baselines and trends now use an account-bound database snapshot. Standard recording visibility, metric calculations, date filters and API-key scopes are unchanged.
 - Workout lists and details read templates, steps and linked activities from one consistent account-bound snapshot. Their response fields and API-key restrictions are unchanged.
 - Lift candidates and effective lift settings are read in one account-bound snapshot. Reading default settings no longer creates a settings row. Optional lift labels require a matching own effort and a visible segment.
 - A new privacy zone also covers segments you have already published or shared. When you add, enlarge, move, switch on or import a zone, your segments in the added area become private. Skadia names them after saving and in a notification, and the segment list has a filter for them. On the page of each segment you can share it again or keep it private. Deleting a zone does not show a segment again.
