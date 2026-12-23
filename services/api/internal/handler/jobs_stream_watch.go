@@ -197,8 +197,8 @@ func readJobStreamCounts(ctx context.Context, db *database.DB, userIDs []string)
 		if pendingErr == nil {
 			counts.pendingEnrichments = new(pending[userID])
 		}
-		if unreadErr == nil {
-			counts.unreadNotifications = new(unread[userID])
+		if unreadCount, ok := unread[userID]; ok {
+			counts.unreadNotifications = new(unreadCount)
 		}
 		return counts
 	}

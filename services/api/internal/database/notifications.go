@@ -3,7 +3,10 @@ package database
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -104,50 +107,113 @@ func (db *DB) ListNotifications(ctx context.Context, userID string, limit int) (
 	if limit <= 0 {
 		limit = 50
 	}
-	rows, err := db.Pool.Query(ctx, `
+	var results []model.Notification
+	err := db.withRequestTxOptions(ctx, userID, pgx.TxOptions{AccessMode: pgx.ReadOnly}, "", func(tx pgx.Tx, accountID string) error {
+		rows, err := tx.Query(ctx, `
 		SELECT id, user_id, category, title, body, COALESCE(data, '{}'::jsonb), read, created_at
 		FROM notifications
 		WHERE user_id = $1
 		ORDER BY created_at DESC
 		LIMIT $2
-	`, userID, limit)
-	if err != nil {
-		return nil, fmt.Errorf("list notifications: %w", err)
-	}
-	defer rows.Close()
+	`, accountID, limit)
+		if err != nil {
+			return fmt.Errorf("list notifications: %w", err)
+		}
+		defer rows.Close()
 
-	var results []model.Notification
-	for rows.Next() {
-		var n model.Notification
-		var data []byte
-		if err := rows.Scan(&n.ID, &n.UserID, &n.Category, &n.Title, &n.Body, &data, &n.Read, &n.CreatedAt); err != nil {
-			return nil, fmt.Errorf("scan notification: %w", err)
-		}
-		if len(data) > 0 {
-			if err := json.Unmarshal(data, &n.Data); err != nil {
-				return nil, fmt.Errorf("unmarshal notification data: %w", err)
+		for rows.Next() {
+			var n model.Notification
+			var data []byte
+			if err := rows.Scan(&n.ID, &n.UserID, &n.Category, &n.Title, &n.Body, &data, &n.Read, &n.CreatedAt); err != nil {
+				return fmt.Errorf("scan notification: %w", err)
 			}
+			if len(data) > 0 {
+				if err := json.Unmarshal(data, &n.Data); err != nil {
+					return fmt.Errorf("unmarshal notification data: %w", err)
+				}
+			}
+			results = append(results, n)
 		}
-		results = append(results, n)
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
 	}
-	return results, rows.Err()
+	return results, nil
 }
 
 // GetUnreadCount returns the number of unread notifications for a user.
 func (db *DB) GetUnreadCount(ctx context.Context, userID string) (int, error) {
-	counts, err := db.UnreadCounts(ctx, []string{userID})
-	return counts[userID], err
+	var count int
+	err := db.withRequestTxOptions(ctx, userID, pgx.TxOptions{AccessMode: pgx.ReadOnly}, "", func(tx pgx.Tx, accountID string) error {
+		return tx.QueryRow(ctx,
+			"SELECT COUNT(*) FROM notifications WHERE user_id = $1 AND NOT read",
+			accountID,
+		).Scan(&count)
+	})
+	if err != nil {
+		return 0, fmt.Errorf("get unread count: %w", err)
+	}
+	return count, nil
 }
 
-// UnreadCounts returns GetUnreadCount of several users. Users without unread
-// notifications are missing from the result.
+// notificationCountWorkers bounds the pool usage of a shared stream probe.
+// Counts stay account-bound; multiple tabs for an account share one result.
+const notificationCountWorkers = 4
+const notificationCountTimeout = 2 * time.Second
+
+// UnreadCounts samples each distinct account in its own short Request
+// transaction. Successful zero counts are explicit; missing keys are failed or
+// canceled reads, never zero. A partial failure preserves other accounts' results.
 func (db *DB) UnreadCounts(ctx context.Context, userIDs []string) (map[string]int, error) {
-	counts, err := db.countByUser(ctx,
-		"SELECT user_id::text, COUNT(*) FROM notifications WHERE user_id = ANY($1::uuid[]) AND NOT read GROUP BY user_id", userIDs)
-	if err != nil {
-		return nil, fmt.Errorf("get unread count: %w", err)
+	unique := make(map[string]struct{}, len(userIDs))
+	for _, userID := range userIDs {
+		unique[userID] = struct{}{}
 	}
-	return counts, nil
+	jobs := make(chan string, len(unique))
+	for userID := range unique {
+		jobs <- userID
+	}
+	close(jobs)
+	counts := make(map[string]int, len(unique))
+	var mu sync.Mutex
+	var failures []error
+	var workers sync.WaitGroup
+	for range min(notificationCountWorkers, len(unique)) {
+		workers.Go(func() {
+			for userID := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				count, err := db.sampleUnreadCount(ctx, userID)
+				mu.Lock()
+				if err != nil {
+					failures = append(failures, err)
+				} else {
+					counts[userID] = count
+				}
+				mu.Unlock()
+			}
+		})
+	}
+	workers.Wait()
+	if err := ctx.Err(); err != nil {
+		failures = append(failures, err)
+	}
+	return counts, errors.Join(failures...)
+}
+
+// sampleUnreadCount bounds one account attempt and isolates its panic from
+// the shared watch. Worker goroutines are outside the watch's recover frame.
+func (db *DB) sampleUnreadCount(ctx context.Context, userID string) (count int, err error) {
+	readCtx, cancel := context.WithTimeout(ctx, notificationCountTimeout)
+	defer cancel()
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("notification count panicked: %v", recovered)
+		}
+	}()
+	return db.GetUnreadCount(readCtx, userID)
 }
 
 // MarkRead marks a single notification as read, checking ownership.

@@ -1086,6 +1086,7 @@ func openNonSuperuserExportPool(t *testing.T, ctx context.Context, adminPool *pg
 
 	selectPolicyIdent := pgx.Identifier{roleName + "_bg_jobs_select"}.Sanitize()
 	updatePolicyIdent := pgx.Identifier{roleName + "_bg_jobs_update"}.Sanitize()
+	notifyPolicyIdent := pgx.Identifier{roleName + "_notifications_insert"}.Sanitize()
 
 	t.Cleanup(func() {
 		cleanupCtx := context.Background()
@@ -1094,6 +1095,9 @@ func openNonSuperuserExportPool(t *testing.T, ctx context.Context, adminPool *pg
 			roleName,
 		); err != nil {
 			t.Errorf("terminate backends for %s: %v", roleName, err)
+		}
+		if _, err := adminPool.Exec(cleanupCtx, fmt.Sprintf(`DROP POLICY IF EXISTS %s ON notifications`, notifyPolicyIdent)); err != nil {
+			t.Errorf("drop notification policy %s: %v", notifyPolicyIdent, err)
 		}
 		if _, err := adminPool.Exec(cleanupCtx, fmt.Sprintf(`DROP POLICY IF EXISTS %s ON background_jobs`, updatePolicyIdent)); err != nil {
 			t.Errorf("drop update policy %s: %v", updatePolicyIdent, err)
@@ -1137,6 +1141,7 @@ func openNonSuperuserExportPool(t *testing.T, ctx context.Context, adminPool *pg
 		fmt.Sprintf(`GRANT EXECUTE ON FUNCTION pg_catalog.set_config(text, text, boolean) TO %s`, ident),
 		fmt.Sprintf(`CREATE POLICY %s ON background_jobs FOR SELECT TO %s USING (job_type = 'gdpr_export')`, selectPolicyIdent, ident),
 		fmt.Sprintf(`CREATE POLICY %s ON background_jobs FOR UPDATE TO %s USING (job_type = 'gdpr_export') WITH CHECK (job_type = 'gdpr_export')`, updatePolicyIdent, ident),
+		fmt.Sprintf(`CREATE POLICY %s ON notifications FOR INSERT TO %s WITH CHECK (data->'params'->>'jobType' = 'gdpr_export')`, notifyPolicyIdent, ident),
 	} {
 		if _, err := adminPool.Exec(ctx, stmt); err != nil {
 			t.Fatalf("grant/policy for %s (%s): %v", roleName, stmt, err)

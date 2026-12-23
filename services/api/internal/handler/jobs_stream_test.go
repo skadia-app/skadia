@@ -297,8 +297,8 @@ func TestIdleJobStreamsShareOneProbeAndReloadOnlyChangedLists(t *testing.T) {
 	if got := queries.count("probe") - probes; got != 7 {
 		t.Errorf("7 probes for %d streams took %d statements, want 7", streams, got)
 	}
-	if got := queries.count("count") - counts; got != 2 {
-		t.Errorf("reading the counters for %d streams took %d statements, want 2", streams, got)
+	if got := queries.count("count") - counts; got != streams+1 {
+		t.Errorf("reading the counters for %d accounts took %d statements, want one shared pending count plus one bound notification count per account", streams, got)
 	}
 
 	// The event for this change is the first after the snapshot: the probes
