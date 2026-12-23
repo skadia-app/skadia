@@ -1,0 +1,1045 @@
+{
+ "operations": [
+  {
+   "id": "5eaea522-b9b1-5a48-8403-ae0661e07724",
+   "requestId": "db35d263-fad1-451b-807e-130fca52f87a",
+   "sequence": 1,
+   "at": "2026-03-14T23:30:00Z",
+   "order": 0,
+   "kind": "takeover",
+   "version": 1,
+   "source": "legacy",
+   "target": {
+    "kind": "account",
+    "id": "95a2c05d-c14b-4531-8235-3cc8b38f557f"
+   },
+   "data": {
+    "zone": "Europe/Berlin",
+    "legacy": {
+     "at": "2026-03-14T23:30:00Z",
+     "baseline": [],
+     "evidence": {
+      "costs": [],
+      "items": [],
+      "swaps": [],
+      "members": [],
+      "services": {
+       "zone": "Europe/Berlin",
+       "events": [],
+       "intervals": []
+      },
+      "locations": [],
+      "rotations": []
+     },
+     "openings": [],
+     "statuses": [],
+     "conflicts": [],
+     "rotations": {
+      "at": "2026-03-14T23:30:00Z",
+      "groups": []
+     }
+    }
+   }
+  },
+  {
+   "id": "99438a79-f186-53bf-9764-2c4e82f04013",
+   "requestId": "db35d263-fad1-451b-807e-130fca52f87a",
+   "sequence": 2,
+   "at": "2026-03-14T23:30:00Z",
+   "order": 0,
+   "kind": "create",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "gear",
+    "id": "c8b6695e-a576-5604-bcc4-e8492b730f39"
+   },
+   "data": {
+    "identity": {
+     "name": "Road",
+     "scope": "bike",
+     "labels": {
+      "de": "Rennrad",
+      "en": "Road bike",
+      "es": "Bicicleta de carretera",
+      "fr": "V\u00e9lo de route",
+      "it": "Bici da strada"
+     },
+     "labelDe": "Rennrad",
+     "typeKey": "bike.road",
+     "condition": "new",
+     "definition": {
+      "role": "primary",
+      "scope": "bike",
+      "target": {
+       "id": "c8b6695e-a576-5604-bcc4-e8492b730f39",
+       "kind": "gear"
+      },
+      "typeKey": "bike.road",
+      "template": {
+       "key": "bike",
+       "slots": [
+        {
+         "key": "frame",
+         "group": "chassis",
+         "componentType": "bike.frame"
+        },
+        {
+         "key": "fork",
+         "group": "chassis",
+         "componentType": "bike.fork"
+        },
+        {
+         "key": "shock",
+         "when": [
+          {
+           "ref": "bike.frame_design",
+           "values": [
+            "full_suspension"
+           ]
+          }
+         ],
+         "group": "chassis",
+         "componentType": "bike.shock"
+        },
+        {
+         "key": "wheel_front",
+         "group": "wheels",
+         "labels": {
+          "de": "Vorderrad",
+          "en": "Front wheel",
+          "es": "Rueda delantera",
+          "fr": "Roue avant",
+          "it": "Ruota anteriore"
+         },
+         "projects": {
+          "hub": "hub_front",
+          "rim": "rim_front",
+          "tire": "tire_front",
+          "tube": "tube_front",
+          "rotor": "rotor_front",
+          "spoke": "spoke_front",
+          "sealant": "sealant_front",
+          "cassette": "cassette_front",
+          "rim_tape": "rim_tape_front",
+          "individual_spoke": "individual_spoke_front"
+         },
+         "template": "bike.wheel",
+         "componentType": "bike.wheel"
+        },
+        {
+         "key": "wheel_rear",
+         "group": "wheels",
+         "labels": {
+          "de": "Hinterrad",
+          "en": "Rear wheel",
+          "es": "Rueda trasera",
+          "fr": "Roue arri\u00e8re",
+          "it": "Ruota posteriore"
+         },
+         "projects": {
+          "hub": "hub_rear",
+          "rim": "rim_rear",
+          "tire": "tire_rear",
+          "tube": "tube_rear",
+          "rotor": "rotor_rear",
+          "spoke": "spoke_rear",
+          "sealant": "sealant_rear",
+          "cassette": "drivetrain",
+          "rim_tape": "rim_tape_rear",
+          "individual_spoke": "individual_spoke_rear"
+         },
+         "template": "bike.wheel",
+         "componentType": "bike.wheel"
+        },
+        {
+         "key": "tire_front",
+         "group": "wheels",
+         "labels": {
+          "de": "Vorderreifen",
+          "en": "Front tire",
+          "es": "Neum\u00e1tico delantero",
+          "fr": "Pneu avant",
+          "it": "Pneumatico anteriore"
+         },
+         "componentType": "bike.tire"
+        },
+        {
+         "key": "tire_rear",
+         "group": "wheels",
+         "labels": {
+          "de": "Hinterreifen",
+          "en": "Rear tire",
+          "es": "Neum\u00e1tico trasero",
+          "fr": "Pneu arri\u00e8re",
+          "it": "Pneumatico posteriore"
+         },
+         "componentType": "bike.tire"
+        },
+        {
+         "key": "drivetrain",
+         "when": [
+          {
+           "ref": "bike.drivetrain_type",
+           "values": [
+            "chain_derailleur"
+           ]
+          }
+         ],
+         "group": "drive",
+         "componentType": "bike.cassette"
+        },
+        {
+         "key": "chain",
+         "when": [
+          {
+           "ref": "bike.drivetrain_type",
+           "values": [
+            "chain_derailleur"
+           ],
+           "optionalValues": [
+            "hub_gear",
+            "gearbox_hub",
+            "singlespeed",
+            "fixed_gear"
+           ]
+          }
+         ],
+         "group": "drive",
+         "alternative": "drive_medium",
+         "componentType": "bike.chain",
+         "speedAttribute": "bike.speeds"
+        },
+        {
+         "key": "belt",
+         "when": [
+          {
+           "ref": "bike.drivetrain_type",
+           "values": [
+            "belt_drive"
+           ],
+           "optionalValues": [
+            "hub_gear",
+            "gearbox_hub",
+            "singlespeed",
+            "fixed_gear"
+           ]
+          }
+         ],
+         "group": "drive",
+         "alternative": "drive_medium",
+         "componentType": "bike.belt"
+        },
+        {
+         "key": "brake_front",
+         "group": "brakes",
+         "labels": {
+          "de": "Vorderradbremse",
+          "en": "Front brake",
+          "es": "Freno delantero",
+          "fr": "Frein avant",
+          "it": "Freno anteriore"
+         },
+         "componentType": "bike.brake"
+        },
+        {
+         "key": "brake_rear",
+         "group": "brakes",
+         "labels": {
+          "de": "Hinterradbremse",
+          "en": "Rear brake",
+          "es": "Freno trasero",
+          "fr": "Frein arri\u00e8re",
+          "it": "Freno posteriore"
+         },
+         "componentType": "bike.brake"
+        },
+        {
+         "key": "pads_front",
+         "when": [
+          {
+           "ref": "brake_type",
+           "values": [
+            "disc",
+            "v_brake",
+            "cantilever",
+            "road_caliper",
+            "u_brake"
+           ]
+          }
+         ],
+         "group": "brakes",
+         "labels": {
+          "de": "Bremsbel\u00e4ge vorne",
+          "en": "Front brake pads",
+          "es": "Pastillas delanteras",
+          "fr": "Plaquettes avant",
+          "it": "Pastiglie anteriori"
+         },
+         "componentType": "bike.brake_pads"
+        },
+        {
+         "key": "pads_rear",
+         "when": [
+          {
+           "ref": "brake_type",
+           "values": [
+            "disc",
+            "v_brake",
+            "cantilever",
+            "road_caliper",
+            "u_brake"
+           ]
+          }
+         ],
+         "group": "brakes",
+         "labels": {
+          "de": "Bremsbel\u00e4ge hinten",
+          "en": "Rear brake pads",
+          "es": "Pastillas traseras",
+          "fr": "Plaquettes arri\u00e8re",
+          "it": "Pastiglie posteriori"
+         },
+         "componentType": "bike.brake_pads"
+        },
+        {
+         "key": "saddle",
+         "componentType": "bike.saddle"
+        },
+        {
+         "key": "handlebar",
+         "componentType": "bike.handlebar"
+        },
+        {
+         "key": "pedals",
+         "componentType": "bike.pedals"
+        }
+       ],
+       "groups": {
+        "drive": {
+         "de": "Antrieb",
+         "en": "Drivetrain",
+         "es": "Transmisi\u00f3n",
+         "fr": "Transmission",
+         "it": "Trasmissione"
+        },
+        "brakes": {
+         "de": "Bremsen",
+         "en": "Brakes",
+         "es": "Frenos",
+         "fr": "Freins",
+         "it": "Freni"
+        },
+        "wheels": {
+         "de": "Laufr\u00e4der",
+         "en": "Wheels",
+         "es": "Ruedas",
+         "fr": "Roues",
+         "it": "Ruote"
+        },
+        "chassis": {
+         "de": "Fahrwerk",
+         "en": "Chassis",
+         "es": "Chasis",
+         "fr": "Ch\u00e2ssis",
+         "it": "Telaio e sospensioni"
+        }
+       },
+       "labels": {
+        "de": "Fahrrad",
+        "en": "Bike",
+        "es": "Bicicleta",
+        "fr": "V\u00e9lo",
+        "it": "Bici"
+       },
+       "metrics": [
+        "distance_m",
+        "elevation_gain_m",
+        "moving_time_s"
+       ],
+       "gearType": "bike",
+       "attributeKeys": [
+        "bike.frame_design",
+        "bike.drivetrain_type",
+        "bike.speeds",
+        "brake_type"
+       ]
+      },
+      "typePath": [
+       "bike.road",
+       "bike"
+      ]
+     },
+     "templateKey": "bike",
+     "applicableSportPredicates": [
+      {
+       "sub_type": "road",
+       "sport_type": "cycling"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "c78c3727-baee-5eef-8db7-5b13870e5d25",
+   "requestId": "db35d263-fad1-451b-807e-130fca52f87a",
+   "sequence": 3,
+   "at": "2026-03-14T23:30:00Z",
+   "order": 0,
+   "kind": "create",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "part",
+    "id": "2630aef4-d4d6-50fd-9200-632e79ef8349"
+   },
+   "data": {
+    "identity": {
+     "name": "Wheel",
+     "labels": {
+      "de": "Laufrad",
+      "en": "Wheel",
+      "es": "Rueda",
+      "fr": "Roue",
+      "it": "Ruota"
+     },
+     "labelDe": "Laufrad",
+     "typeKey": "bike.wheel",
+     "condition": "new",
+     "definition": {
+      "target": {
+       "id": "2630aef4-d4d6-50fd-9200-632e79ef8349",
+       "kind": "part"
+      },
+      "typeKey": "bike.wheel",
+      "defaults": {
+       "icon": "wheel",
+       "scopes": [
+        "bike"
+       ],
+       "behavior": "reusable"
+      },
+      "template": {
+       "key": "bike.wheel",
+       "slots": [
+        {
+         "key": "tire",
+         "componentType": "bike.tire"
+        },
+        {
+         "key": "hub",
+         "componentType": "bike.hub"
+        },
+        {
+         "key": "rim",
+         "componentType": "bike.rim"
+        },
+        {
+         "key": "spoke",
+         "alternative": "spokes",
+         "componentType": "bike.spoke"
+        },
+        {
+         "key": "individual_spoke",
+         "multiple": true,
+         "alternative": "spokes",
+         "componentType": "bike.individual_spoke"
+        },
+        {
+         "key": "rim_tape",
+         "componentType": "bike.rim_tape"
+        },
+        {
+         "key": "tube",
+         "when": [
+          {
+           "ref": "bike.tire_setup",
+           "values": [
+            "clincher_tube"
+           ],
+           "optionalValues": [
+            "tubeless_ready",
+            "insert"
+           ]
+          }
+         ],
+         "alternative": "inflation",
+         "componentType": "bike.tube"
+        },
+        {
+         "key": "sealant",
+         "when": [
+          {
+           "ref": "bike.tire_setup",
+           "values": [
+            "tubeless"
+           ],
+           "optionalValues": [
+            "tubeless_ready",
+            "insert"
+           ]
+          }
+         ],
+         "alternative": "inflation",
+         "componentType": "bike.tubeless_sealant",
+         "requiresClosed": [
+          "tire",
+          "rim_tape"
+         ]
+        },
+        {
+         "key": "rotor",
+         "when": [
+          {
+           "ref": "brake_type",
+           "values": [
+            "disc"
+           ]
+          }
+         ],
+         "componentType": "bike.brake_rotor"
+        },
+        {
+         "key": "cassette",
+         "when": [
+          {
+           "ref": "bike.drivetrain_type",
+           "values": [
+            "chain_derailleur"
+           ]
+          }
+         ],
+         "componentType": "bike.cassette"
+        }
+       ],
+       "labels": {
+        "de": "Laufrad",
+        "en": "Wheel",
+        "es": "Rueda",
+        "fr": "Roue",
+        "it": "Ruota"
+       },
+       "metrics": [
+        "distance_m",
+        "moving_time_s"
+       ],
+       "attributeKeys": [
+        "bike.tire_setup",
+        "brake_type",
+        "bike.drivetrain_type"
+       ],
+       "componentType": "bike.wheel"
+      },
+      "typePath": [
+       "bike.wheel"
+      ]
+     },
+     "templateKey": "bike.wheel"
+    }
+   }
+  },
+  {
+   "id": "4f6e2d60-7fe1-54aa-be5d-da83e9b46645",
+   "requestId": "db35d263-fad1-451b-807e-130fca52f87a",
+   "sequence": 4,
+   "at": "2026-03-14T23:30:00Z",
+   "order": 0,
+   "kind": "create",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "part",
+    "id": "03057178-9797-52e2-ac2d-c83e39efeab9"
+   },
+   "data": {
+    "identity": {
+     "name": "Tire",
+     "labels": {
+      "de": "Reifen",
+      "en": "Tire",
+      "es": "Neum\u00e1tico",
+      "fr": "Pneu",
+      "it": "Pneumatico"
+     },
+     "labelDe": "Reifen",
+     "typeKey": "bike.tire",
+     "condition": "new",
+     "definition": {
+      "target": {
+       "id": "03057178-9797-52e2-ac2d-c83e39efeab9",
+       "kind": "part"
+      },
+      "typeKey": "bike.tire",
+      "defaults": {
+       "icon": "tire",
+       "tasks": [
+        {
+         "key": "inspect",
+         "labels": {
+          "de": "Pr\u00fcfen",
+          "en": "Inspect",
+          "es": "Inspeccionar",
+          "fr": "Contr\u00f4ler",
+          "it": "Controllare"
+         },
+         "conditions": [
+          {
+           "limit": 108000,
+           "metric": "moving_time_s"
+          }
+         ]
+        }
+       ],
+       "scopes": [
+        "bike"
+       ],
+       "behavior": "reusable",
+       "synonyms": [
+        {
+         "de": "Mantel",
+         "en": "Tyre",
+         "es": "Cubierta",
+         "fr": "Pneumatique",
+         "it": "Copertone"
+        }
+       ],
+       "measurements": [
+        {
+         "key": "tread_depth",
+         "unit": "mm",
+         "labels": {
+          "de": "Profiltiefe",
+          "en": "Tread depth",
+          "es": "Profundidad del dibujo",
+          "fr": "Profondeur de sculpture",
+          "it": "Profondit\u00e0 del battistrada"
+         },
+         "direction": "decreasing",
+         "unitGroup": "length"
+        }
+       ]
+      },
+      "typePath": [
+       "bike.tire"
+      ]
+     },
+     "unitGroups": {
+      "length": {
+       "key": "length",
+       "labels": {
+        "de": "L\u00e4nge",
+        "en": "Length",
+        "es": "Longitud",
+        "fr": "Longueur",
+        "it": "Lunghezza"
+       },
+       "labelDe": "L\u00e4nge",
+       "allowedUnits": [
+        "mm",
+        "in"
+       ],
+       "canonicalUnit": "mm"
+      }
+     },
+     "purchasedAt": "2025-05-01"
+    }
+   }
+  },
+  {
+   "id": "ca9b708f-5d1b-55c4-be01-6cb4103e145f",
+   "requestId": "db35d263-fad1-451b-807e-130fca52f87a",
+   "sequence": 5,
+   "at": "2026-03-14T23:30:00Z",
+   "order": 0,
+   "kind": "create",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "part",
+    "id": "39e02704-6755-5356-b85d-181addd2494f"
+   },
+   "data": {
+    "identity": {
+     "name": "Sealant",
+     "labels": {
+      "de": "Dichtmilch",
+      "en": "Tubeless sealant",
+      "es": "Sellante tubeless",
+      "fr": "Pr\u00e9ventif tubeless",
+      "it": "Sigillante tubeless"
+     },
+     "labelDe": "Dichtmilch",
+     "typeKey": "bike.tubeless_sealant",
+     "condition": "new",
+     "definition": {
+      "target": {
+       "id": "39e02704-6755-5356-b85d-181addd2494f",
+       "kind": "part"
+      },
+      "typeKey": "bike.tubeless_sealant",
+      "defaults": {
+       "icon": "tubeless_sealant",
+       "tasks": [
+        {
+         "key": "check_level",
+         "labels": {
+          "de": "F\u00fcllstand pr\u00fcfen",
+          "en": "Check level",
+          "es": "Comprobar el nivel",
+          "fr": "V\u00e9rifier le niveau",
+          "it": "Controllare il livello"
+         },
+         "conditions": [
+          {
+           "limit": 90,
+           "metric": "elapsed_days"
+          }
+         ]
+        }
+       ],
+       "scopes": [
+        "bike"
+       ],
+       "behavior": "fill",
+       "synonyms": [
+        {
+         "de": "Tubeless Milch",
+         "en": "Sealant fluid",
+         "es": "L\u00edquido sellante",
+         "fr": "Liquide pr\u00e9ventif",
+         "it": "Liquido sigillante"
+        }
+       ],
+       "sourceGearType": "bike.consumable.tire_sealant",
+       "quantityAttribute": "volume"
+      },
+      "typePath": [
+       "bike.tubeless_sealant"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "id": "e57a44bf-9b07-5869-b5ba-7dc888ab305e",
+   "requestId": "db35d263-fad1-451b-807e-130fca52f87a",
+   "sequence": 6,
+   "at": "2026-03-14T23:30:00Z",
+   "order": 0,
+   "kind": "create",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "part",
+    "id": "a20f7946-2bc2-5b22-9268-1c8b0a6985e1"
+   },
+   "data": {
+    "identity": {
+     "name": "Spare chain",
+     "labels": {
+      "de": "Kette",
+      "en": "Chain",
+      "es": "Cadena",
+      "fr": "Cha\u00eene",
+      "it": "Catena"
+     },
+     "labelDe": "Kette",
+     "typeKey": "bike.chain",
+     "condition": "new",
+     "definition": {
+      "target": {
+       "id": "a20f7946-2bc2-5b22-9268-1c8b0a6985e1",
+       "kind": "part"
+      },
+      "typeKey": "bike.chain",
+      "defaults": {
+       "icon": "chain",
+       "scopes": [
+        "bike"
+       ],
+       "behavior": "reusable",
+       "synonyms": [
+        {
+         "de": "Fahrradkette",
+         "en": "Drive chain",
+         "es": "Cadena de bicicleta",
+         "fr": "Cha\u00eene de v\u00e9lo",
+         "it": "Catena della bici"
+        }
+       ],
+       "measurements": [
+        {
+         "key": "chain_elongation",
+         "unit": "%",
+         "labels": {
+          "de": "L\u00e4ngung",
+          "en": "Elongation",
+          "es": "Elongaci\u00f3n",
+          "fr": "Allongement",
+          "it": "Allungamento"
+         },
+         "direction": "increasing",
+         "unitGroup": "percent"
+        }
+       ],
+       "speedAttribute": "bike.speeds",
+       "rotationMeasurement": "chain_elongation"
+      },
+      "typePath": [
+       "bike.chain"
+      ]
+     },
+     "unitGroups": {
+      "percent": {
+       "key": "percent",
+       "labels": {
+        "de": "Prozent",
+        "en": "Percent",
+        "es": "Porcentaje",
+        "fr": "Pourcentage",
+        "it": "Percentuale"
+       },
+       "labelDe": "Prozent",
+       "allowedUnits": [
+        "%"
+       ],
+       "canonicalUnit": "%"
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": "65b13090-3292-5b8d-b5f2-f277baa9cde1",
+   "requestId": "db35d263-fad1-451b-807e-130fca52f87a",
+   "sequence": 7,
+   "at": "2026-03-14T23:30:00Z",
+   "order": 0,
+   "kind": "move",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "part",
+    "id": "2630aef4-d4d6-50fd-9200-632e79ef8349"
+   },
+   "data": {
+    "moves": [
+     {
+      "slot": "wheel_front",
+      "gearId": "c8b6695e-a576-5604-bcc4-e8492b730f39",
+      "partId": "2630aef4-d4d6-50fd-9200-632e79ef8349"
+     },
+     {
+      "slot": "tire",
+      "partId": "03057178-9797-52e2-ac2d-c83e39efeab9",
+      "parentId": "2630aef4-d4d6-50fd-9200-632e79ef8349"
+     },
+     {
+      "slot": "sealant",
+      "partId": "39e02704-6755-5356-b85d-181addd2494f",
+      "parentId": "2630aef4-d4d6-50fd-9200-632e79ef8349"
+     }
+    ],
+    "actions": [
+     {
+      "kind": "initialFill",
+      "unit": "ml",
+      "partId": "39e02704-6755-5356-b85d-181addd2494f",
+      "volume": 80,
+      "parentId": "2630aef4-d4d6-50fd-9200-632e79ef8349",
+      "confirmedClosed": true
+     }
+    ]
+   }
+  },
+  {
+   "id": "f8209816-dc63-5f31-a861-7f88c3f3a992",
+   "requestId": "db35d263-fad1-451b-807e-130fca52f87a",
+   "sequence": 8,
+   "at": "2026-03-14T23:30:00Z",
+   "order": 0,
+   "kind": "work",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "part",
+    "id": "39e02704-6755-5356-b85d-181addd2494f"
+   },
+   "data": {
+    "actions": [
+     {
+      "kind": "refill",
+      "unit": "ml",
+      "partId": "39e02704-6755-5356-b85d-181addd2494f",
+      "volume": 25,
+      "parentId": "2630aef4-d4d6-50fd-9200-632e79ef8349"
+     }
+    ]
+   }
+  },
+  {
+   "id": "79f15860-bac1-50f4-9ff9-0114ebbf86d0",
+   "requestId": "db35d263-fad1-451b-807e-130fca52f87a",
+   "sequence": 9,
+   "at": "2026-03-14T23:30:00Z",
+   "order": 0,
+   "kind": "service",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "part",
+    "id": "a20f7946-2bc2-5b22-9268-1c8b0a6985e1"
+   },
+   "data": {
+    "service": {
+     "series": {
+      "key": "chain_elongation",
+      "name": "Elongation",
+      "unit": "%",
+      "limit": 0.5,
+      "direction": "increasing"
+     }
+    }
+   }
+  },
+  {
+   "id": "170608da-6c7c-566e-801a-bcb4575d91ee",
+   "requestId": "db35d263-fad1-451b-807e-130fca52f87a",
+   "sequence": 10,
+   "at": "2026-03-14T23:30:00Z",
+   "order": 0,
+   "kind": "service",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "part",
+    "id": "a20f7946-2bc2-5b22-9268-1c8b0a6985e1"
+   },
+   "data": {
+    "service": {
+     "point": {
+      "value": 0.3,
+      "seriesId": "79f15860-bac1-50f4-9ff9-0114ebbf86d0"
+     }
+    }
+   }
+  },
+  {
+   "id": "f87bdec9-cf25-5a4b-8d57-786c3b5def52",
+   "requestId": "83592ad4-9722-4037-833c-b2461127f775",
+   "sequence": 11,
+   "at": "2026-03-16T23:30:00Z",
+   "order": 0,
+   "kind": "create",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "part",
+    "id": "a99811be-07c2-59d3-bad2-7ff4fb88fbcd"
+   },
+   "data": {
+    "identity": {
+     "name": "Sealant",
+     "labels": {
+      "de": "Dichtmilch",
+      "en": "Tubeless sealant",
+      "es": "Sellante tubeless",
+      "fr": "Pr\u00e9ventif tubeless",
+      "it": "Sigillante tubeless"
+     },
+     "labelDe": "Dichtmilch",
+     "typeKey": "bike.tubeless_sealant",
+     "condition": "new",
+     "definition": {
+      "target": {
+       "id": "a99811be-07c2-59d3-bad2-7ff4fb88fbcd",
+       "kind": "part"
+      },
+      "typeKey": "bike.tubeless_sealant",
+      "defaults": {
+       "icon": "tubeless_sealant",
+       "tasks": [
+        {
+         "key": "check_level",
+         "labels": {
+          "de": "F\u00fcllstand pr\u00fcfen",
+          "en": "Check level",
+          "es": "Comprobar el nivel",
+          "fr": "V\u00e9rifier le niveau",
+          "it": "Controllare il livello"
+         },
+         "conditions": [
+          {
+           "limit": 90,
+           "metric": "elapsed_days"
+          }
+         ]
+        }
+       ],
+       "scopes": [
+        "bike"
+       ],
+       "behavior": "fill",
+       "synonyms": [
+        {
+         "de": "Tubeless Milch",
+         "en": "Sealant fluid",
+         "es": "L\u00edquido sellante",
+         "fr": "Liquide pr\u00e9ventif",
+         "it": "Liquido sigillante"
+        }
+       ],
+       "sourceGearType": "bike.consumable.tire_sealant",
+       "quantityAttribute": "volume"
+      },
+      "typePath": [
+       "bike.tubeless_sealant"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "id": "86d73e9a-cb4c-52fb-a9fd-077104bf6caf",
+   "requestId": "83592ad4-9722-4037-833c-b2461127f775",
+   "sequence": 12,
+   "at": "2026-03-16T23:30:00Z",
+   "order": 0,
+   "kind": "move",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "part",
+    "id": "39e02704-6755-5356-b85d-181addd2494f"
+   },
+   "data": {
+    "moves": [
+     {
+      "partId": "39e02704-6755-5356-b85d-181addd2494f"
+     },
+     {
+      "slot": "sealant",
+      "partId": "a99811be-07c2-59d3-bad2-7ff4fb88fbcd",
+      "parentId": "2630aef4-d4d6-50fd-9200-632e79ef8349"
+     }
+    ],
+    "actions": [
+     {
+      "kind": "renewFill",
+      "partId": "39e02704-6755-5356-b85d-181addd2494f",
+      "parentId": "2630aef4-d4d6-50fd-9200-632e79ef8349",
+      "replacementPartId": "a99811be-07c2-59d3-bad2-7ff4fb88fbcd"
+     },
+     {
+      "kind": "initialFill",
+      "unit": "ml",
+      "partId": "a99811be-07c2-59d3-bad2-7ff4fb88fbcd",
+      "volume": 60,
+      "parentId": "2630aef4-d4d6-50fd-9200-632e79ef8349",
+      "confirmedClosed": true
+     }
+    ]
+   }
+  }
+ ]
+}

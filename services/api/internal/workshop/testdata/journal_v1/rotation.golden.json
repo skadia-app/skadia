@@ -1,0 +1,2695 @@
+{
+ "Anchors": null,
+ "Assembly": {
+  "Changes": [
+   {
+    "At": "2026-12-19T14:35:26.757588Z",
+    "ID": "c564d318-a3e8-550d-9db7-10413530a9de",
+    "Moves": null,
+    "Order": 2
+   },
+   {
+    "At": "2026-12-19T14:35:26.757588Z",
+    "ID": "a3ee14d3-cace-5d69-918c-1ebfa141cf85",
+    "Moves": null,
+    "Order": 3
+   },
+   {
+    "At": "2026-12-19T14:35:26.757588Z",
+    "ID": "b00fd808-4d62-5750-83a5-cbb8596af78f",
+    "Moves": null,
+    "Order": 4
+   }
+  ],
+  "Events": null,
+  "Fills": {},
+  "Issues": null,
+  "Lifecycle": {},
+  "Statuses": [
+   {
+    "At": "2026-12-19T14:35:26.757588Z",
+    "Order": 2,
+    "Source": "manual",
+    "State": "active",
+    "Target": {
+     "ID": "6b770b5f-3d4d-55ca-bc30-ec8d3e925d50",
+     "Kind": "gear"
+    }
+   },
+   {
+    "At": "2026-12-19T14:35:26.757588Z",
+    "Order": 3,
+    "Source": "manual",
+    "State": "active",
+    "Target": {
+     "ID": "afb14e19-ed0c-5bf5-a4b7-b6861077ab6e",
+     "Kind": "gear"
+    }
+   },
+   {
+    "At": "2026-12-19T14:35:26.757588Z",
+    "Order": 4,
+    "Source": "manual",
+    "State": "new",
+    "Target": {
+     "ID": "d87ed337-0fda-5fac-b060-4178c2bf3280",
+     "Kind": "part"
+    }
+   }
+  ],
+  "Timeline": {
+   "Direct": null,
+   "Effective": null
+  }
+ },
+ "Catalog": null,
+ "Changes": null,
+ "Conversions": null,
+ "Costs": {
+  "Ledger": {},
+  "Operations": {},
+  "ReceiptOperations": {}
+ },
+ "Definitions": {
+  "map[ID:6b770b5f-3d4d-55ca-bc30-ec8d3e925d50 Kind:gear]": {
+   "Defaults": null,
+   "Numbers": null,
+   "Options": {
+    "bike.drivetrain_type": "chain_derailleur"
+   },
+   "PresetGearTypeKey": "",
+   "Role": "primary",
+   "Scope": "bike",
+   "Target": {
+    "ID": "6b770b5f-3d4d-55ca-bc30-ec8d3e925d50",
+    "Kind": "gear"
+   },
+   "Template": {
+    "AttributeKeys": [
+     "bike.frame_design",
+     "bike.drivetrain_type",
+     "bike.speeds",
+     "brake_type"
+    ],
+    "ComponentType": "",
+    "GearType": "bike",
+    "Groups": {
+     "brakes": {
+      "de": "Bremsen",
+      "en": "Brakes",
+      "es": "Frenos",
+      "fr": "Freins",
+      "it": "Freni"
+     },
+     "chassis": {
+      "de": "Fahrwerk",
+      "en": "Chassis",
+      "es": "Chasis",
+      "fr": "Châssis",
+      "it": "Telaio e sospensioni"
+     },
+     "drive": {
+      "de": "Antrieb",
+      "en": "Drivetrain",
+      "es": "Transmisión",
+      "fr": "Transmission",
+      "it": "Trasmissione"
+     },
+     "wheels": {
+      "de": "Laufräder",
+      "en": "Wheels",
+      "es": "Ruedas",
+      "fr": "Roues",
+      "it": "Ruote"
+     }
+    },
+    "Key": "bike",
+    "Labels": {
+     "de": "Fahrrad",
+     "en": "Bike",
+     "es": "Bicicleta",
+     "fr": "Vélo",
+     "it": "Bici"
+    },
+    "Metrics": [
+     "distance_m",
+     "elevation_gain_m",
+     "moving_time_s"
+    ],
+    "Slots": [
+     {
+      "Alternative": "",
+      "AttributeDefaults": null,
+      "ComponentType": "bike.frame",
+      "Group": "chassis",
+      "Key": "frame",
+      "Labels": null,
+      "Measurements": null,
+      "Multiple": false,
+      "Projects": null,
+      "RequiresClosed": null,
+      "SpeedAttribute": "",
+      "Tasks": null,
+      "Template": "",
+      "When": null
+     },
+     {
+      "Alternative": "",
+      "AttributeDefaults": null,
+      "ComponentType": "bike.fork",
+      "Group": "chassis",
+      "Key": "fork",
+      "Labels": null,
+      "Measurements": null,
+      "Multiple": false,
+      "Projects": null,
+      "RequiresClosed": null,
+      "SpeedAttribute": "",
+      "Tasks": null,
+      "Template": "",
+      "When": null
+     },
+     {
+      "Alternative": "",
+      "AttributeDefaults": null,
+      "ComponentType": "bike.shock",
+      "Group": "chassis",
+      "Key": "shock",
+      "Labels": null,
+      "Measurements": null,
+      "Multiple": false,
+      "Projects": null,
+      "RequiresClosed": null,
+      "SpeedAttribute": "",
+      "Tasks": null,
+      "Template": "",
+      "When": [
+       {
+        "OptionalValues": null,
+        "Ref": "bike.frame_design",
+        "Values": [
+         "full_suspension"
+        ]
+       }
+      ]
+     },
+     {
+      "Alternative": "",
+      "AttributeDefaults": null,
+      "ComponentType": "bike.wheel",
+      "Group": "wheels",
+      "Key": "wheel_front",
+      "Labels": {
+       "de": "Vorderrad",
+       "en": "Front wheel",
+       "es": "Rueda delantera",
+       "fr": "Roue avant",
+       "it": "Ruota anteriore"
+      },
+      "Measurements": null,
+      "Multiple": false,
+      "Projects": {
+       "cassette": "cassette_front",
+       "hub": "hub_front",
+       "individual_spoke": "individual_spoke_front",
+       "rim": "rim_front",
+       "rim_tape": "rim_tape_front",
+       "rotor": "rotor_front",
+       "sealant": "sealant_front",
+       "spoke": "spoke_front",
+       "tire": "tire_front",
+       "tube": "tube_front"
+      },
+      "RequiresClosed": null,
+      "SpeedAttribute": "",
+      "Tasks": null,
+      "Template": "bike.wheel",
+      "When": null
+     },
+     {
+      "Alternative": "",
+      "AttributeDefaults": null,
+      "ComponentType": "bike.wheel",
+      "Group": "wheels",
+      "Key": "wheel_rear",
+      "Labels": {
+       "de": "Hinterrad",
+       "en": "Rear wheel",
+       "es": "Rueda trasera",
+       "fr": "Roue arrière",
+       "it": "Ruota posteriore"
+      },
+      "Measurements": null,
+      "Multiple": false,
+      "Projects": {
+       "cassette": "drivetrain",
+       "hub": "hub_rear",
+       "individual_spoke": "individual_spoke_rear",
+       "rim": "rim_rear",
+       "rim_tape": "rim_tape_rear",
+       "rotor": "rotor_rear",
+       "sealant": "sealant_rear",
+       "spoke": "spoke_rear",
+       "tire": "tire_rear",
+       "tube": "tube_rear"
+      },
+      "RequiresClosed": null,
+      "SpeedAttribute": "",
+      "Tasks": null,
+      "Template": "bike.wheel",
+      "When": null
+     },
+     {
+      "Alternative": "",
+      "AttributeDefaults": null,
+      "ComponentType": "bike.tire",
+      "Group": "wheels",
+      "Key": "tire_front",
+      "Labels": {
+       "de": "Vorderreifen",
+       "en": "Front tire",
+       "es": "Neumático delantero",
+       "fr": "Pneu avant",
+       "it": "Pneumatico anteriore"
+      },
+      "Measurements": null,
+      "Multiple": false,
+      "Projects": null,
+      "RequiresClosed": null,
+      "SpeedAttribute": "",
+      "Tasks": null,
+      "Template": "",
+      "When": null
+     },
+     {
+      "Alternative": "",
+      "AttributeDefaults": null,
+      "ComponentType": "bike.tire",
+      "Group": "wheels",
+      "Key": "tire_rear",
+      "Labels": {
+       "de": "Hinterreifen",
+       "en": "Rear tire",
+       "es": "Neumático trasero",
+       "fr": "Pneu arrière",
+       "it": "Pneumatico posteriore"
+      },
+      "Measurements": null,
+      "Multiple": false,
+      "Projects": null,
+      "RequiresClosed": null,
+      "SpeedAttribute": "",
+      "Tasks": null,
+      "Template": "",
+      "When": null
+     },
+     {
+      "Alternative": "",
+      "AttributeDefaults": null,
+      "ComponentType": "bike.cassette",
+      "Group": "drive",
+      "Key": "drivetrain",
+      "Labels": null,
+      "Measurements": null,
+      "Multiple": false,
+      "Projects": null,
+      "RequiresClosed": null,
+      "SpeedAttribute": "",
+      "Tasks": null,
+      "Template": "",
+      "When": [
+       {
+        "OptionalValues": null,
+        "Ref": "bike.drivetrain_type",
+        "Values": [
+         "chain_derailleur"
+        ]
+       }
+      ]
+     },
+     {
+      "Alternative": "drive_medium",
+      "AttributeDefaults": null,
+      "ComponentType": "bike.chain",
+      "Group": "drive",
+      "Key": "chain",
+      "Labels": null,
+      "Measurements": null,
+      "Multiple": false,
+      "Projects": null,
+      "RequiresClosed": null,
+      "SpeedAttribute": "bike.speeds",
+      "Tasks": null,
+      "Template": "",
+      "When": [
+       {
+        "OptionalValues": [
+         "hub_gear",
+         "gearbox_hub",
+         "singlespeed",
+         "fixed_gear"
+        ],
+        "Ref": "bike.drivetrain_type",
+        "Values": [
+         "chain_derailleur"
+        ]
+       }
+      ]
+     },
+     {
+      "Alternative": "drive_medium",
+      "AttributeDefaults": null,
+      "ComponentType": "bike.belt",
+      "Group": "drive",
+      "Key": "belt",
+      "Labels": null,
+      "Measurements": null,
+      "Multiple": false,
+      "Projects": null,
+      "RequiresClosed": null,
+      "SpeedAttribute": "",
+      "Tasks": null,
+      "Template": "",
+      "When": [
+       {
+        "OptionalValues": [
+         "hub_gear",
+         "gearbox_hub",
+         "singlespeed",
+         "fixed_gear"
+        ],
+        "Ref": "bike.drivetrain_type",
+        "Values": [
+         "belt_drive"
+        ]
+       }
+      ]
+     },
+     {
+      "Alternative": "",
+      "AttributeDefaults": null,
+      "ComponentType": "bike.brake",
+      "Group": "brakes",
+      "Key": "brake_front",
+      "Labels": {
+       "de": "Vorderradbremse",
+       "en": "Front brake",
+       "es": "Freno delantero",
+       "fr": "Frein avant",
+       "it": "Freno anteriore"
+      },
+      "Measurements": null,
+      "Multiple": false,
+      "Projects": null,
+      "RequiresClosed": null,
+      "SpeedAttribute": "",
+      "Tasks": null,
+      "Template": "",
+      "When": null
+     },
+     {
+      "Alternative": "",
+      "AttributeDefaults": null,
+      "ComponentType": "bike.brake",
+      "Group": "brakes",
+      "Key": "brake_rear",
+      "Labels": {
+       "de": "Hinterradbremse",
+       "en": "Rear brake",
+       "es": "Freno trasero",
+       "fr": "Frein arrière",
+       "it": "Freno posteriore"
+      },
+      "Measurements": null,
+      "Multiple": false,
+      "Projects": null,
+      "RequiresClosed": null,
+      "SpeedAttribute": "",
+      "Tasks": null,
+      "Template": "",
+      "When": null
+     },
+     {
+      "Alternative": "",
+      "AttributeDefaults": null,
+      "ComponentType": "bike.brake_pads",
+      "Group": "brakes",
+      "Key": "pads_front",
+      "Labels": {
+       "de": "Bremsbeläge vorne",
+       "en": "Front brake pads",
+       "es": "Pastillas delanteras",
+       "fr": "Plaquettes avant",
+       "it": "Pastiglie anteriori"
+      },
+      "Measurements": null,
+      "Multiple": false,
+      "Projects": null,
+      "RequiresClosed": null,
+      "SpeedAttribute": "",
+      "Tasks": null,
+      "Template": "",
+      "When": [
+       {
+        "OptionalValues": null,
+        "Ref": "brake_type",
+        "Values": [
+         "disc",
+         "v_brake",
+         "cantilever",
+         "road_caliper",
+         "u_brake"
+        ]
+       }
+      ]
+     },
+     {
+      "Alternative": "",
+      "AttributeDefaults": null,
+      "ComponentType": "bike.brake_pads",
+      "Group": "brakes",
+      "Key": "pads_rear",
+      "Labels": {
+       "de": "Bremsbeläge hinten",
+       "en": "Rear brake pads",
+       "es": "Pastillas traseras",
+       "fr": "Plaquettes arrière",
+       "it": "Pastiglie posteriori"
+      },
+      "Measurements": null,
+      "Multiple": false,
+      "Projects": null,
+      "RequiresClosed": null,
+      "SpeedAttribute": "",
+      "Tasks": null,
+      "Template": "",
+      "When": [
+       {
+        "OptionalValues": null,
+        "Ref": "brake_type",
+        "Values": [
+         "disc",
+         "v_brake",
+         "cantilever",
+         "road_caliper",
+         "u_brake"
+        ]
+       }
+      ]
+     },
+     {
+      "Alternative": "",
+      "AttributeDefaults": null,
+      "ComponentType": "bike.saddle",
+      "Group": "",
+      "Key": "saddle",
+      "Labels": null,
+      "Measurements": null,
+      "Multiple": false,
+      "Projects": null,
+      "RequiresClosed": null,
+      "SpeedAttribute": "",
+      "Tasks": null,
+      "Template": "",
+      "When": null
+     },
+     {
+      "Alternative": "",
+      "AttributeDefaults": null,
+      "ComponentType": "bike.handlebar",
+      "Group": "",
+      "Key": "handlebar",
+      "Labels": null,
+      "Measurements": null,
+      "Multiple": false,
+      "Projects": null,
+      "RequiresClosed": null,
+      "SpeedAttribute": "",
+      "Tasks": null,
+      "Template": "",
+      "When": null
+     },
+     {
+      "Alternative": "",
+      "AttributeDefaults": null,
+      "ComponentType": "bike.pedals",
+      "Group": "",
+      "Key": "pedals",
+      "Labels": null,
+      "Measurements": null,
+      "Multiple": false,
+      "Projects": null,
+      "RequiresClosed": null,
+      "SpeedAttribute": "",
+      "Tasks": null,
+      "Template": "",
+      "When": null
+     }
+    ],
+    "Tasks": null
+   },
+   "TypeKey": "bike.road",
+   "TypePath": [
+    "bike.road",
+    "bike"
+   ]
+  },
+  "map[ID:afb14e19-ed0c-5bf5-a4b7-b6861077ab6e Kind:gear]": {
+   "Defaults": null,
+   "Numbers": null,
+   "Options": {
+    "bike.drivetrain_type": "chain_derailleur"
+   },
+   "PresetGearTypeKey": "",
+   "Role": "primary",
+   "Scope": "bike",
+   "Target": {
+    "ID": "afb14e19-ed0c-5bf5-a4b7-b6861077ab6e",
+    "Kind": "gear"
+   },
+   "Template": {
+    "AttributeKeys": [
+     "bike.frame_design",
+     "bike.drivetrain_type",
+     "bike.speeds",
+     "brake_type"
+    ],
+    "ComponentType": "",
+    "GearType": "bike",
+    "Groups": {
+     "brakes": {
+      "de": "Bremsen",
+      "en": "Brakes",
+      "es": "Frenos",
+      "fr": "Freins",
+      "it": "Freni"
+     },
+     "chassis": {
+      "de": "Fahrwerk",
+      "en": "Chassis",
+      "es": "Chasis",
+      "fr": "Châssis",
+      "it": "Telaio e sospensioni"
+     },
+     "drive": {
+      "de": "Antrieb",
+      "en": "Drivetrain",
+      "es": "Transmisión",
+      "fr": "Transmission",
+      "it": "Trasmissione"
+     },
+     "wheels": {
+      "de": "Laufräder",
+      "en": "Wheels",
+      "es": "Ruedas",
+      "fr": "Roues",
+      "it": "Ruote"
+     }
+    },
+    "Key": "bike",
+    "Labels": {
+     "de": "Fahrrad",
+     "en": "Bike",
+     "es": "Bicicleta",
+     "fr": "Vélo",
+     "it": "Bici"
+    },
+    "Metrics": [
+     "distance_m",
+     "elevation_gain_m",
+     "moving_time_s"
+    ],
+    "Slots": [
+     {
+      "Alternative": "",
+      "AttributeDefaults": null,
+      "ComponentType": "bike.frame",
+      "Group": "chassis",
+      "Key": "frame",
+      "Labels": null,
+      "Measurements": null,
+      "Multiple": false,
+      "Projects": null,
+      "RequiresClosed": null,
+      "SpeedAttribute": "",
+      "Tasks": null,
+      "Template": "",
+      "When": null
+     },
+     {
+      "Alternative": "",
+      "AttributeDefaults": null,
+      "ComponentType": "bike.fork",
+      "Group": "chassis",
+      "Key": "fork",
+      "Labels": null,
+      "Measurements": null,
+      "Multiple": false,
+      "Projects": null,
+      "RequiresClosed": null,
+      "SpeedAttribute": "",
+      "Tasks": null,
+      "Template": "",
+      "When": null
+     },
+     {
+      "Alternative": "",
+      "AttributeDefaults": null,
+      "ComponentType": "bike.shock",
+      "Group": "chassis",
+      "Key": "shock",
+      "Labels": null,
+      "Measurements": null,
+      "Multiple": false,
+      "Projects": null,
+      "RequiresClosed": null,
+      "SpeedAttribute": "",
+      "Tasks": null,
+      "Template": "",
+      "When": [
+       {
+        "OptionalValues": null,
+        "Ref": "bike.frame_design",
+        "Values": [
+         "full_suspension"
+        ]
+       }
+      ]
+     },
+     {
+      "Alternative": "",
+      "AttributeDefaults": null,
+      "ComponentType": "bike.wheel",
+      "Group": "wheels",
+      "Key": "wheel_front",
+      "Labels": {
+       "de": "Vorderrad",
+       "en": "Front wheel",
+       "es": "Rueda delantera",
+       "fr": "Roue avant",
+       "it": "Ruota anteriore"
+      },
+      "Measurements": null,
+      "Multiple": false,
+      "Projects": {
+       "cassette": "cassette_front",
+       "hub": "hub_front",
+       "individual_spoke": "individual_spoke_front",
+       "rim": "rim_front",
+       "rim_tape": "rim_tape_front",
+       "rotor": "rotor_front",
+       "sealant": "sealant_front",
+       "spoke": "spoke_front",
+       "tire": "tire_front",
+       "tube": "tube_front"
+      },
+      "RequiresClosed": null,
+      "SpeedAttribute": "",
+      "Tasks": null,
+      "Template": "bike.wheel",
+      "When": null
+     },
+     {
+      "Alternative": "",
+      "AttributeDefaults": null,
+      "ComponentType": "bike.wheel",
+      "Group": "wheels",
+      "Key": "wheel_rear",
+      "Labels": {
+       "de": "Hinterrad",
+       "en": "Rear wheel",
+       "es": "Rueda trasera",
+       "fr": "Roue arrière",
+       "it": "Ruota posteriore"
+      },
+      "Measurements": null,
+      "Multiple": false,
+      "Projects": {
+       "cassette": "drivetrain",
+       "hub": "hub_rear",
+       "individual_spoke": "individual_spoke_rear",
+       "rim": "rim_rear",
+       "rim_tape": "rim_tape_rear",
+       "rotor": "rotor_rear",
+       "sealant": "sealant_rear",
+       "spoke": "spoke_rear",
+       "tire": "tire_rear",
+       "tube": "tube_rear"
+      },
+      "RequiresClosed": null,
+      "SpeedAttribute": "",
+      "Tasks": null,
+      "Template": "bike.wheel",
+      "When": null
+     },
+     {
+      "Alternative": "",
+      "AttributeDefaults": null,
+      "ComponentType": "bike.tire",
+      "Group": "wheels",
+      "Key": "tire_front",
+      "Labels": {
+       "de": "Vorderreifen",
+       "en": "Front tire",
+       "es": "Neumático delantero",
+       "fr": "Pneu avant",
+       "it": "Pneumatico anteriore"
+      },
+      "Measurements": null,
+      "Multiple": false,
+      "Projects": null,
+      "RequiresClosed": null,
+      "SpeedAttribute": "",
+      "Tasks": null,
+      "Template": "",
+      "When": null
+     },
+     {
+      "Alternative": "",
+      "AttributeDefaults": null,
+      "ComponentType": "bike.tire",
+      "Group": "wheels",
+      "Key": "tire_rear",
+      "Labels": {
+       "de": "Hinterreifen",
+       "en": "Rear tire",
+       "es": "Neumático trasero",
+       "fr": "Pneu arrière",
+       "it": "Pneumatico posteriore"
+      },
+      "Measurements": null,
+      "Multiple": false,
+      "Projects": null,
+      "RequiresClosed": null,
+      "SpeedAttribute": "",
+      "Tasks": null,
+      "Template": "",
+      "When": null
+     },
+     {
+      "Alternative": "",
+      "AttributeDefaults": null,
+      "ComponentType": "bike.cassette",
+      "Group": "drive",
+      "Key": "drivetrain",
+      "Labels": null,
+      "Measurements": null,
+      "Multiple": false,
+      "Projects": null,
+      "RequiresClosed": null,
+      "SpeedAttribute": "",
+      "Tasks": null,
+      "Template": "",
+      "When": [
+       {
+        "OptionalValues": null,
+        "Ref": "bike.drivetrain_type",
+        "Values": [
+         "chain_derailleur"
+        ]
+       }
+      ]
+     },
+     {
+      "Alternative": "drive_medium",
+      "AttributeDefaults": null,
+      "ComponentType": "bike.chain",
+      "Group": "drive",
+      "Key": "chain",
+      "Labels": null,
+      "Measurements": null,
+      "Multiple": false,
+      "Projects": null,
+      "RequiresClosed": null,
+      "SpeedAttribute": "bike.speeds",
+      "Tasks": null,
+      "Template": "",
+      "When": [
+       {
+        "OptionalValues": [
+         "hub_gear",
+         "gearbox_hub",
+         "singlespeed",
+         "fixed_gear"
+        ],
+        "Ref": "bike.drivetrain_type",
+        "Values": [
+         "chain_derailleur"
+        ]
+       }
+      ]
+     },
+     {
+      "Alternative": "drive_medium",
+      "AttributeDefaults": null,
+      "ComponentType": "bike.belt",
+      "Group": "drive",
+      "Key": "belt",
+      "Labels": null,
+      "Measurements": null,
+      "Multiple": false,
+      "Projects": null,
+      "RequiresClosed": null,
+      "SpeedAttribute": "",
+      "Tasks": null,
+      "Template": "",
+      "When": [
+       {
+        "OptionalValues": [
+         "hub_gear",
+         "gearbox_hub",
+         "singlespeed",
+         "fixed_gear"
+        ],
+        "Ref": "bike.drivetrain_type",
+        "Values": [
+         "belt_drive"
+        ]
+       }
+      ]
+     },
+     {
+      "Alternative": "",
+      "AttributeDefaults": null,
+      "ComponentType": "bike.brake",
+      "Group": "brakes",
+      "Key": "brake_front",
+      "Labels": {
+       "de": "Vorderradbremse",
+       "en": "Front brake",
+       "es": "Freno delantero",
+       "fr": "Frein avant",
+       "it": "Freno anteriore"
+      },
+      "Measurements": null,
+      "Multiple": false,
+      "Projects": null,
+      "RequiresClosed": null,
+      "SpeedAttribute": "",
+      "Tasks": null,
+      "Template": "",
+      "When": null
+     },
+     {
+      "Alternative": "",
+      "AttributeDefaults": null,
+      "ComponentType": "bike.brake",
+      "Group": "brakes",
+      "Key": "brake_rear",
+      "Labels": {
+       "de": "Hinterradbremse",
+       "en": "Rear brake",
+       "es": "Freno trasero",
+       "fr": "Frein arrière",
+       "it": "Freno posteriore"
+      },
+      "Measurements": null,
+      "Multiple": false,
+      "Projects": null,
+      "RequiresClosed": null,
+      "SpeedAttribute": "",
+      "Tasks": null,
+      "Template": "",
+      "When": null
+     },
+     {
+      "Alternative": "",
+      "AttributeDefaults": null,
+      "ComponentType": "bike.brake_pads",
+      "Group": "brakes",
+      "Key": "pads_front",
+      "Labels": {
+       "de": "Bremsbeläge vorne",
+       "en": "Front brake pads",
+       "es": "Pastillas delanteras",
+       "fr": "Plaquettes avant",
+       "it": "Pastiglie anteriori"
+      },
+      "Measurements": null,
+      "Multiple": false,
+      "Projects": null,
+      "RequiresClosed": null,
+      "SpeedAttribute": "",
+      "Tasks": null,
+      "Template": "",
+      "When": [
+       {
+        "OptionalValues": null,
+        "Ref": "brake_type",
+        "Values": [
+         "disc",
+         "v_brake",
+         "cantilever",
+         "road_caliper",
+         "u_brake"
+        ]
+       }
+      ]
+     },
+     {
+      "Alternative": "",
+      "AttributeDefaults": null,
+      "ComponentType": "bike.brake_pads",
+      "Group": "brakes",
+      "Key": "pads_rear",
+      "Labels": {
+       "de": "Bremsbeläge hinten",
+       "en": "Rear brake pads",
+       "es": "Pastillas traseras",
+       "fr": "Plaquettes arrière",
+       "it": "Pastiglie posteriori"
+      },
+      "Measurements": null,
+      "Multiple": false,
+      "Projects": null,
+      "RequiresClosed": null,
+      "SpeedAttribute": "",
+      "Tasks": null,
+      "Template": "",
+      "When": [
+       {
+        "OptionalValues": null,
+        "Ref": "brake_type",
+        "Values": [
+         "disc",
+         "v_brake",
+         "cantilever",
+         "road_caliper",
+         "u_brake"
+        ]
+       }
+      ]
+     },
+     {
+      "Alternative": "",
+      "AttributeDefaults": null,
+      "ComponentType": "bike.saddle",
+      "Group": "",
+      "Key": "saddle",
+      "Labels": null,
+      "Measurements": null,
+      "Multiple": false,
+      "Projects": null,
+      "RequiresClosed": null,
+      "SpeedAttribute": "",
+      "Tasks": null,
+      "Template": "",
+      "When": null
+     },
+     {
+      "Alternative": "",
+      "AttributeDefaults": null,
+      "ComponentType": "bike.handlebar",
+      "Group": "",
+      "Key": "handlebar",
+      "Labels": null,
+      "Measurements": null,
+      "Multiple": false,
+      "Projects": null,
+      "RequiresClosed": null,
+      "SpeedAttribute": "",
+      "Tasks": null,
+      "Template": "",
+      "When": null
+     },
+     {
+      "Alternative": "",
+      "AttributeDefaults": null,
+      "ComponentType": "bike.pedals",
+      "Group": "",
+      "Key": "pedals",
+      "Labels": null,
+      "Measurements": null,
+      "Multiple": false,
+      "Projects": null,
+      "RequiresClosed": null,
+      "SpeedAttribute": "",
+      "Tasks": null,
+      "Template": "",
+      "When": null
+     }
+    ],
+    "Tasks": null
+   },
+   "TypeKey": "bike.road",
+   "TypePath": [
+    "bike.road",
+    "bike"
+   ]
+  },
+  "map[ID:d87ed337-0fda-5fac-b060-4178c2bf3280 Kind:part]": {
+   "Defaults": {
+    "Behavior": "reusable",
+    "Icon": "chain",
+    "Measurements": [
+     {
+      "Direction": "increasing",
+      "Key": "chain_elongation",
+      "Labels": {
+       "de": "Längung",
+       "en": "Elongation",
+       "es": "Elongación",
+       "fr": "Allongement",
+       "it": "Allungamento"
+      },
+      "Limit": null,
+      "Unit": "%",
+      "UnitGroup": "percent"
+     }
+    ],
+    "Metrics": null,
+    "QuantityAttribute": "",
+    "RemovalDefault": "",
+    "RotationMeasurement": "chain_elongation",
+    "Scopes": [
+     "bike"
+    ],
+    "SourceGearType": "",
+    "SpeedAttribute": "bike.speeds",
+    "Synonyms": [
+     {
+      "de": "Fahrradkette",
+      "en": "Drive chain",
+      "es": "Cadena de bicicleta",
+      "fr": "Chaîne de vélo",
+      "it": "Catena della bici"
+     }
+    ],
+    "Tasks": null
+   },
+   "Numbers": null,
+   "Options": null,
+   "PresetGearTypeKey": "",
+   "Role": "",
+   "Scope": "",
+   "Target": {
+    "ID": "d87ed337-0fda-5fac-b060-4178c2bf3280",
+    "Kind": "part"
+   },
+   "Template": null,
+   "TypeKey": "bike.chain",
+   "TypePath": [
+    "bike.chain"
+   ]
+  }
+ },
+ "Identities": {
+  "map[ID:6b770b5f-3d4d-55ca-bc30-ec8d3e925d50 Kind:gear]": {
+   "Definition": {
+    "Defaults": null,
+    "Numbers": null,
+    "Options": {
+     "bike.drivetrain_type": "chain_derailleur"
+    },
+    "PresetGearTypeKey": "",
+    "Role": "primary",
+    "Scope": "bike",
+    "Target": {
+     "ID": "6b770b5f-3d4d-55ca-bc30-ec8d3e925d50",
+     "Kind": "gear"
+    },
+    "Template": {
+     "AttributeKeys": [
+      "bike.frame_design",
+      "bike.drivetrain_type",
+      "bike.speeds",
+      "brake_type"
+     ],
+     "ComponentType": "",
+     "GearType": "bike",
+     "Groups": {
+      "brakes": {
+       "de": "Bremsen",
+       "en": "Brakes",
+       "es": "Frenos",
+       "fr": "Freins",
+       "it": "Freni"
+      },
+      "chassis": {
+       "de": "Fahrwerk",
+       "en": "Chassis",
+       "es": "Chasis",
+       "fr": "Châssis",
+       "it": "Telaio e sospensioni"
+      },
+      "drive": {
+       "de": "Antrieb",
+       "en": "Drivetrain",
+       "es": "Transmisión",
+       "fr": "Transmission",
+       "it": "Trasmissione"
+      },
+      "wheels": {
+       "de": "Laufräder",
+       "en": "Wheels",
+       "es": "Ruedas",
+       "fr": "Roues",
+       "it": "Ruote"
+      }
+     },
+     "Key": "bike",
+     "Labels": {
+      "de": "Fahrrad",
+      "en": "Bike",
+      "es": "Bicicleta",
+      "fr": "Vélo",
+      "it": "Bici"
+     },
+     "Metrics": [
+      "distance_m",
+      "elevation_gain_m",
+      "moving_time_s"
+     ],
+     "Slots": [
+      {
+       "Alternative": "",
+       "AttributeDefaults": null,
+       "ComponentType": "bike.frame",
+       "Group": "chassis",
+       "Key": "frame",
+       "Labels": null,
+       "Measurements": null,
+       "Multiple": false,
+       "Projects": null,
+       "RequiresClosed": null,
+       "SpeedAttribute": "",
+       "Tasks": null,
+       "Template": "",
+       "When": null
+      },
+      {
+       "Alternative": "",
+       "AttributeDefaults": null,
+       "ComponentType": "bike.fork",
+       "Group": "chassis",
+       "Key": "fork",
+       "Labels": null,
+       "Measurements": null,
+       "Multiple": false,
+       "Projects": null,
+       "RequiresClosed": null,
+       "SpeedAttribute": "",
+       "Tasks": null,
+       "Template": "",
+       "When": null
+      },
+      {
+       "Alternative": "",
+       "AttributeDefaults": null,
+       "ComponentType": "bike.shock",
+       "Group": "chassis",
+       "Key": "shock",
+       "Labels": null,
+       "Measurements": null,
+       "Multiple": false,
+       "Projects": null,
+       "RequiresClosed": null,
+       "SpeedAttribute": "",
+       "Tasks": null,
+       "Template": "",
+       "When": [
+        {
+         "OptionalValues": null,
+         "Ref": "bike.frame_design",
+         "Values": [
+          "full_suspension"
+         ]
+        }
+       ]
+      },
+      {
+       "Alternative": "",
+       "AttributeDefaults": null,
+       "ComponentType": "bike.wheel",
+       "Group": "wheels",
+       "Key": "wheel_front",
+       "Labels": {
+        "de": "Vorderrad",
+        "en": "Front wheel",
+        "es": "Rueda delantera",
+        "fr": "Roue avant",
+        "it": "Ruota anteriore"
+       },
+       "Measurements": null,
+       "Multiple": false,
+       "Projects": {
+        "cassette": "cassette_front",
+        "hub": "hub_front",
+        "individual_spoke": "individual_spoke_front",
+        "rim": "rim_front",
+        "rim_tape": "rim_tape_front",
+        "rotor": "rotor_front",
+        "sealant": "sealant_front",
+        "spoke": "spoke_front",
+        "tire": "tire_front",
+        "tube": "tube_front"
+       },
+       "RequiresClosed": null,
+       "SpeedAttribute": "",
+       "Tasks": null,
+       "Template": "bike.wheel",
+       "When": null
+      },
+      {
+       "Alternative": "",
+       "AttributeDefaults": null,
+       "ComponentType": "bike.wheel",
+       "Group": "wheels",
+       "Key": "wheel_rear",
+       "Labels": {
+        "de": "Hinterrad",
+        "en": "Rear wheel",
+        "es": "Rueda trasera",
+        "fr": "Roue arrière",
+        "it": "Ruota posteriore"
+       },
+       "Measurements": null,
+       "Multiple": false,
+       "Projects": {
+        "cassette": "drivetrain",
+        "hub": "hub_rear",
+        "individual_spoke": "individual_spoke_rear",
+        "rim": "rim_rear",
+        "rim_tape": "rim_tape_rear",
+        "rotor": "rotor_rear",
+        "sealant": "sealant_rear",
+        "spoke": "spoke_rear",
+        "tire": "tire_rear",
+        "tube": "tube_rear"
+       },
+       "RequiresClosed": null,
+       "SpeedAttribute": "",
+       "Tasks": null,
+       "Template": "bike.wheel",
+       "When": null
+      },
+      {
+       "Alternative": "",
+       "AttributeDefaults": null,
+       "ComponentType": "bike.tire",
+       "Group": "wheels",
+       "Key": "tire_front",
+       "Labels": {
+        "de": "Vorderreifen",
+        "en": "Front tire",
+        "es": "Neumático delantero",
+        "fr": "Pneu avant",
+        "it": "Pneumatico anteriore"
+       },
+       "Measurements": null,
+       "Multiple": false,
+       "Projects": null,
+       "RequiresClosed": null,
+       "SpeedAttribute": "",
+       "Tasks": null,
+       "Template": "",
+       "When": null
+      },
+      {
+       "Alternative": "",
+       "AttributeDefaults": null,
+       "ComponentType": "bike.tire",
+       "Group": "wheels",
+       "Key": "tire_rear",
+       "Labels": {
+        "de": "Hinterreifen",
+        "en": "Rear tire",
+        "es": "Neumático trasero",
+        "fr": "Pneu arrière",
+        "it": "Pneumatico posteriore"
+       },
+       "Measurements": null,
+       "Multiple": false,
+       "Projects": null,
+       "RequiresClosed": null,
+       "SpeedAttribute": "",
+       "Tasks": null,
+       "Template": "",
+       "When": null
+      },
+      {
+       "Alternative": "",
+       "AttributeDefaults": null,
+       "ComponentType": "bike.cassette",
+       "Group": "drive",
+       "Key": "drivetrain",
+       "Labels": null,
+       "Measurements": null,
+       "Multiple": false,
+       "Projects": null,
+       "RequiresClosed": null,
+       "SpeedAttribute": "",
+       "Tasks": null,
+       "Template": "",
+       "When": [
+        {
+         "OptionalValues": null,
+         "Ref": "bike.drivetrain_type",
+         "Values": [
+          "chain_derailleur"
+         ]
+        }
+       ]
+      },
+      {
+       "Alternative": "drive_medium",
+       "AttributeDefaults": null,
+       "ComponentType": "bike.chain",
+       "Group": "drive",
+       "Key": "chain",
+       "Labels": null,
+       "Measurements": null,
+       "Multiple": false,
+       "Projects": null,
+       "RequiresClosed": null,
+       "SpeedAttribute": "bike.speeds",
+       "Tasks": null,
+       "Template": "",
+       "When": [
+        {
+         "OptionalValues": [
+          "hub_gear",
+          "gearbox_hub",
+          "singlespeed",
+          "fixed_gear"
+         ],
+         "Ref": "bike.drivetrain_type",
+         "Values": [
+          "chain_derailleur"
+         ]
+        }
+       ]
+      },
+      {
+       "Alternative": "drive_medium",
+       "AttributeDefaults": null,
+       "ComponentType": "bike.belt",
+       "Group": "drive",
+       "Key": "belt",
+       "Labels": null,
+       "Measurements": null,
+       "Multiple": false,
+       "Projects": null,
+       "RequiresClosed": null,
+       "SpeedAttribute": "",
+       "Tasks": null,
+       "Template": "",
+       "When": [
+        {
+         "OptionalValues": [
+          "hub_gear",
+          "gearbox_hub",
+          "singlespeed",
+          "fixed_gear"
+         ],
+         "Ref": "bike.drivetrain_type",
+         "Values": [
+          "belt_drive"
+         ]
+        }
+       ]
+      },
+      {
+       "Alternative": "",
+       "AttributeDefaults": null,
+       "ComponentType": "bike.brake",
+       "Group": "brakes",
+       "Key": "brake_front",
+       "Labels": {
+        "de": "Vorderradbremse",
+        "en": "Front brake",
+        "es": "Freno delantero",
+        "fr": "Frein avant",
+        "it": "Freno anteriore"
+       },
+       "Measurements": null,
+       "Multiple": false,
+       "Projects": null,
+       "RequiresClosed": null,
+       "SpeedAttribute": "",
+       "Tasks": null,
+       "Template": "",
+       "When": null
+      },
+      {
+       "Alternative": "",
+       "AttributeDefaults": null,
+       "ComponentType": "bike.brake",
+       "Group": "brakes",
+       "Key": "brake_rear",
+       "Labels": {
+        "de": "Hinterradbremse",
+        "en": "Rear brake",
+        "es": "Freno trasero",
+        "fr": "Frein arrière",
+        "it": "Freno posteriore"
+       },
+       "Measurements": null,
+       "Multiple": false,
+       "Projects": null,
+       "RequiresClosed": null,
+       "SpeedAttribute": "",
+       "Tasks": null,
+       "Template": "",
+       "When": null
+      },
+      {
+       "Alternative": "",
+       "AttributeDefaults": null,
+       "ComponentType": "bike.brake_pads",
+       "Group": "brakes",
+       "Key": "pads_front",
+       "Labels": {
+        "de": "Bremsbeläge vorne",
+        "en": "Front brake pads",
+        "es": "Pastillas delanteras",
+        "fr": "Plaquettes avant",
+        "it": "Pastiglie anteriori"
+       },
+       "Measurements": null,
+       "Multiple": false,
+       "Projects": null,
+       "RequiresClosed": null,
+       "SpeedAttribute": "",
+       "Tasks": null,
+       "Template": "",
+       "When": [
+        {
+         "OptionalValues": null,
+         "Ref": "brake_type",
+         "Values": [
+          "disc",
+          "v_brake",
+          "cantilever",
+          "road_caliper",
+          "u_brake"
+         ]
+        }
+       ]
+      },
+      {
+       "Alternative": "",
+       "AttributeDefaults": null,
+       "ComponentType": "bike.brake_pads",
+       "Group": "brakes",
+       "Key": "pads_rear",
+       "Labels": {
+        "de": "Bremsbeläge hinten",
+        "en": "Rear brake pads",
+        "es": "Pastillas traseras",
+        "fr": "Plaquettes arrière",
+        "it": "Pastiglie posteriori"
+       },
+       "Measurements": null,
+       "Multiple": false,
+       "Projects": null,
+       "RequiresClosed": null,
+       "SpeedAttribute": "",
+       "Tasks": null,
+       "Template": "",
+       "When": [
+        {
+         "OptionalValues": null,
+         "Ref": "brake_type",
+         "Values": [
+          "disc",
+          "v_brake",
+          "cantilever",
+          "road_caliper",
+          "u_brake"
+         ]
+        }
+       ]
+      },
+      {
+       "Alternative": "",
+       "AttributeDefaults": null,
+       "ComponentType": "bike.saddle",
+       "Group": "",
+       "Key": "saddle",
+       "Labels": null,
+       "Measurements": null,
+       "Multiple": false,
+       "Projects": null,
+       "RequiresClosed": null,
+       "SpeedAttribute": "",
+       "Tasks": null,
+       "Template": "",
+       "When": null
+      },
+      {
+       "Alternative": "",
+       "AttributeDefaults": null,
+       "ComponentType": "bike.handlebar",
+       "Group": "",
+       "Key": "handlebar",
+       "Labels": null,
+       "Measurements": null,
+       "Multiple": false,
+       "Projects": null,
+       "RequiresClosed": null,
+       "SpeedAttribute": "",
+       "Tasks": null,
+       "Template": "",
+       "When": null
+      },
+      {
+       "Alternative": "",
+       "AttributeDefaults": null,
+       "ComponentType": "bike.pedals",
+       "Group": "",
+       "Key": "pedals",
+       "Labels": null,
+       "Measurements": null,
+       "Multiple": false,
+       "Projects": null,
+       "RequiresClosed": null,
+       "SpeedAttribute": "",
+       "Tasks": null,
+       "Template": "",
+       "When": null
+      }
+     ],
+     "Tasks": null
+    },
+    "TypeKey": "bike.road",
+    "TypePath": [
+     "bike.road",
+     "bike"
+    ]
+   },
+   "Fields": {
+    "bike.drivetrain_type": {
+     "AllowedUnits": null,
+     "AppliesToGearWhen": null,
+     "Key": "bike.drivetrain_type",
+     "KombiGroup": "",
+     "LabelDE": "Antriebsart",
+     "Labels": {
+      "de": "Antriebsart",
+      "en": "Drivetrain type",
+      "es": "Tipo de transmisión",
+      "fr": "Type de transmission",
+      "it": "Tipo trasmissione"
+     },
+     "OptionSetKey": "bike.drivetrain_type",
+     "Required": false,
+     "ShowWhen": null,
+     "Subfields": null,
+     "UnitGroup": "",
+     "ValueType": "search_enum",
+     "VisibleWhen": null
+    }
+   },
+   "IdentityInput": {
+    "ApplicableSportPredicates": [
+     {
+      "Modifiers": null,
+      "SportType": "cycling",
+      "SubType": "road"
+     }
+    ],
+    "ApproveProposal": false,
+    "Attributes": {
+     "bike.drivetrain_type": "chain_derailleur"
+    },
+    "Brand": "",
+    "Condition": "new",
+    "FreeFields": null,
+    "Model": "",
+    "Modifiers": null,
+    "Name": "road",
+    "Notes": "",
+    "PreferredUnits": null,
+    "PresetGearTypeKey": "",
+    "PurchasedAt": "",
+    "Scope": "bike",
+    "SerialNumber": "",
+    "SubType": "",
+    "TemplateKey": "bike",
+    "TypeKey": "bike.road",
+    "WeightG": null
+   },
+   "LabelDE": "Rennrad",
+   "Labels": {
+    "de": "Rennrad",
+    "en": "Road bike",
+    "es": "Bicicleta de carretera",
+    "fr": "Vélo de route",
+    "it": "Bici da strada"
+   },
+   "OptionSets": {
+    "bike.drivetrain_type": {
+     "Key": "bike.drivetrain_type",
+     "Options": [
+      {
+       "Key": "chain_derailleur",
+       "LabelDE": "Kettenschaltung",
+       "Labels": {
+        "de": "Kettenschaltung",
+        "en": "Derailleur drivetrain",
+        "es": "Transmisión con desviador",
+        "fr": "Transmission à dérailleur",
+        "it": "Trasmissione a deragliatore"
+       }
+      },
+      {
+       "Key": "hub_gear",
+       "LabelDE": "Nabenschaltung",
+       "Labels": {
+        "de": "Nabenschaltung",
+        "en": "Hub gear",
+        "es": "Cambio de buje",
+        "fr": "Moyeu à vitesses",
+        "it": "Cambio al mozzo"
+       }
+      },
+      {
+       "Key": "gearbox_hub",
+       "LabelDE": "Getriebe-Nabe",
+       "Labels": {
+        "de": "Getriebe-Nabe",
+        "en": "Gearbox hub",
+        "es": "Buje con caja de cambios",
+        "fr": "Moyeu à boîte de vitesses",
+        "it": "Mozzo con cambio integrato"
+       }
+      },
+      {
+       "Key": "singlespeed",
+       "LabelDE": "Singlespeed",
+       "Labels": {
+        "de": "Singlespeed",
+        "en": "Single speed",
+        "es": "Velocidad única",
+        "fr": "Vitesse unique",
+        "it": "Singola velocità"
+       }
+      },
+      {
+       "Key": "fixed_gear",
+       "LabelDE": "Fixed Gear",
+       "Labels": {
+        "de": "Fixed Gear",
+        "en": "Fixed gear",
+        "es": "Piñón fijo",
+        "fr": "Engin fixe",
+        "it": "Scatto fisso"
+       }
+      },
+      {
+       "Key": "belt_drive",
+       "LabelDE": "Riemenantrieb",
+       "Labels": {
+        "de": "Riemenantrieb",
+        "en": "Belt drive",
+        "es": "Transmisión por correa",
+        "fr": "Transmission par courroie",
+        "it": "Trasmissione a cinghia"
+       }
+      },
+      {
+       "Key": "direct_drive",
+       "LabelDE": "Direktantrieb",
+       "Labels": {
+        "de": "Direktantrieb",
+        "en": "Direct drive",
+        "es": "Transmisión directa",
+        "fr": "Entraînement direct",
+        "it": "Trasmissione diretta"
+       }
+      },
+      {
+       "Key": "no_drive",
+       "LabelDE": "Kein Antrieb",
+       "Labels": {
+        "de": "Kein Antrieb",
+        "en": "No drive",
+        "es": "Sin transmisión",
+        "fr": "Sans entraînement",
+        "it": "Senza trasmissione"
+       }
+      }
+     ]
+    }
+   },
+   "UnitGroups": null
+  },
+  "map[ID:afb14e19-ed0c-5bf5-a4b7-b6861077ab6e Kind:gear]": {
+   "Definition": {
+    "Defaults": null,
+    "Numbers": null,
+    "Options": {
+     "bike.drivetrain_type": "chain_derailleur"
+    },
+    "PresetGearTypeKey": "",
+    "Role": "primary",
+    "Scope": "bike",
+    "Target": {
+     "ID": "afb14e19-ed0c-5bf5-a4b7-b6861077ab6e",
+     "Kind": "gear"
+    },
+    "Template": {
+     "AttributeKeys": [
+      "bike.frame_design",
+      "bike.drivetrain_type",
+      "bike.speeds",
+      "brake_type"
+     ],
+     "ComponentType": "",
+     "GearType": "bike",
+     "Groups": {
+      "brakes": {
+       "de": "Bremsen",
+       "en": "Brakes",
+       "es": "Frenos",
+       "fr": "Freins",
+       "it": "Freni"
+      },
+      "chassis": {
+       "de": "Fahrwerk",
+       "en": "Chassis",
+       "es": "Chasis",
+       "fr": "Châssis",
+       "it": "Telaio e sospensioni"
+      },
+      "drive": {
+       "de": "Antrieb",
+       "en": "Drivetrain",
+       "es": "Transmisión",
+       "fr": "Transmission",
+       "it": "Trasmissione"
+      },
+      "wheels": {
+       "de": "Laufräder",
+       "en": "Wheels",
+       "es": "Ruedas",
+       "fr": "Roues",
+       "it": "Ruote"
+      }
+     },
+     "Key": "bike",
+     "Labels": {
+      "de": "Fahrrad",
+      "en": "Bike",
+      "es": "Bicicleta",
+      "fr": "Vélo",
+      "it": "Bici"
+     },
+     "Metrics": [
+      "distance_m",
+      "elevation_gain_m",
+      "moving_time_s"
+     ],
+     "Slots": [
+      {
+       "Alternative": "",
+       "AttributeDefaults": null,
+       "ComponentType": "bike.frame",
+       "Group": "chassis",
+       "Key": "frame",
+       "Labels": null,
+       "Measurements": null,
+       "Multiple": false,
+       "Projects": null,
+       "RequiresClosed": null,
+       "SpeedAttribute": "",
+       "Tasks": null,
+       "Template": "",
+       "When": null
+      },
+      {
+       "Alternative": "",
+       "AttributeDefaults": null,
+       "ComponentType": "bike.fork",
+       "Group": "chassis",
+       "Key": "fork",
+       "Labels": null,
+       "Measurements": null,
+       "Multiple": false,
+       "Projects": null,
+       "RequiresClosed": null,
+       "SpeedAttribute": "",
+       "Tasks": null,
+       "Template": "",
+       "When": null
+      },
+      {
+       "Alternative": "",
+       "AttributeDefaults": null,
+       "ComponentType": "bike.shock",
+       "Group": "chassis",
+       "Key": "shock",
+       "Labels": null,
+       "Measurements": null,
+       "Multiple": false,
+       "Projects": null,
+       "RequiresClosed": null,
+       "SpeedAttribute": "",
+       "Tasks": null,
+       "Template": "",
+       "When": [
+        {
+         "OptionalValues": null,
+         "Ref": "bike.frame_design",
+         "Values": [
+          "full_suspension"
+         ]
+        }
+       ]
+      },
+      {
+       "Alternative": "",
+       "AttributeDefaults": null,
+       "ComponentType": "bike.wheel",
+       "Group": "wheels",
+       "Key": "wheel_front",
+       "Labels": {
+        "de": "Vorderrad",
+        "en": "Front wheel",
+        "es": "Rueda delantera",
+        "fr": "Roue avant",
+        "it": "Ruota anteriore"
+       },
+       "Measurements": null,
+       "Multiple": false,
+       "Projects": {
+        "cassette": "cassette_front",
+        "hub": "hub_front",
+        "individual_spoke": "individual_spoke_front",
+        "rim": "rim_front",
+        "rim_tape": "rim_tape_front",
+        "rotor": "rotor_front",
+        "sealant": "sealant_front",
+        "spoke": "spoke_front",
+        "tire": "tire_front",
+        "tube": "tube_front"
+       },
+       "RequiresClosed": null,
+       "SpeedAttribute": "",
+       "Tasks": null,
+       "Template": "bike.wheel",
+       "When": null
+      },
+      {
+       "Alternative": "",
+       "AttributeDefaults": null,
+       "ComponentType": "bike.wheel",
+       "Group": "wheels",
+       "Key": "wheel_rear",
+       "Labels": {
+        "de": "Hinterrad",
+        "en": "Rear wheel",
+        "es": "Rueda trasera",
+        "fr": "Roue arrière",
+        "it": "Ruota posteriore"
+       },
+       "Measurements": null,
+       "Multiple": false,
+       "Projects": {
+        "cassette": "drivetrain",
+        "hub": "hub_rear",
+        "individual_spoke": "individual_spoke_rear",
+        "rim": "rim_rear",
+        "rim_tape": "rim_tape_rear",
+        "rotor": "rotor_rear",
+        "sealant": "sealant_rear",
+        "spoke": "spoke_rear",
+        "tire": "tire_rear",
+        "tube": "tube_rear"
+       },
+       "RequiresClosed": null,
+       "SpeedAttribute": "",
+       "Tasks": null,
+       "Template": "bike.wheel",
+       "When": null
+      },
+      {
+       "Alternative": "",
+       "AttributeDefaults": null,
+       "ComponentType": "bike.tire",
+       "Group": "wheels",
+       "Key": "tire_front",
+       "Labels": {
+        "de": "Vorderreifen",
+        "en": "Front tire",
+        "es": "Neumático delantero",
+        "fr": "Pneu avant",
+        "it": "Pneumatico anteriore"
+       },
+       "Measurements": null,
+       "Multiple": false,
+       "Projects": null,
+       "RequiresClosed": null,
+       "SpeedAttribute": "",
+       "Tasks": null,
+       "Template": "",
+       "When": null
+      },
+      {
+       "Alternative": "",
+       "AttributeDefaults": null,
+       "ComponentType": "bike.tire",
+       "Group": "wheels",
+       "Key": "tire_rear",
+       "Labels": {
+        "de": "Hinterreifen",
+        "en": "Rear tire",
+        "es": "Neumático trasero",
+        "fr": "Pneu arrière",
+        "it": "Pneumatico posteriore"
+       },
+       "Measurements": null,
+       "Multiple": false,
+       "Projects": null,
+       "RequiresClosed": null,
+       "SpeedAttribute": "",
+       "Tasks": null,
+       "Template": "",
+       "When": null
+      },
+      {
+       "Alternative": "",
+       "AttributeDefaults": null,
+       "ComponentType": "bike.cassette",
+       "Group": "drive",
+       "Key": "drivetrain",
+       "Labels": null,
+       "Measurements": null,
+       "Multiple": false,
+       "Projects": null,
+       "RequiresClosed": null,
+       "SpeedAttribute": "",
+       "Tasks": null,
+       "Template": "",
+       "When": [
+        {
+         "OptionalValues": null,
+         "Ref": "bike.drivetrain_type",
+         "Values": [
+          "chain_derailleur"
+         ]
+        }
+       ]
+      },
+      {
+       "Alternative": "drive_medium",
+       "AttributeDefaults": null,
+       "ComponentType": "bike.chain",
+       "Group": "drive",
+       "Key": "chain",
+       "Labels": null,
+       "Measurements": null,
+       "Multiple": false,
+       "Projects": null,
+       "RequiresClosed": null,
+       "SpeedAttribute": "bike.speeds",
+       "Tasks": null,
+       "Template": "",
+       "When": [
+        {
+         "OptionalValues": [
+          "hub_gear",
+          "gearbox_hub",
+          "singlespeed",
+          "fixed_gear"
+         ],
+         "Ref": "bike.drivetrain_type",
+         "Values": [
+          "chain_derailleur"
+         ]
+        }
+       ]
+      },
+      {
+       "Alternative": "drive_medium",
+       "AttributeDefaults": null,
+       "ComponentType": "bike.belt",
+       "Group": "drive",
+       "Key": "belt",
+       "Labels": null,
+       "Measurements": null,
+       "Multiple": false,
+       "Projects": null,
+       "RequiresClosed": null,
+       "SpeedAttribute": "",
+       "Tasks": null,
+       "Template": "",
+       "When": [
+        {
+         "OptionalValues": [
+          "hub_gear",
+          "gearbox_hub",
+          "singlespeed",
+          "fixed_gear"
+         ],
+         "Ref": "bike.drivetrain_type",
+         "Values": [
+          "belt_drive"
+         ]
+        }
+       ]
+      },
+      {
+       "Alternative": "",
+       "AttributeDefaults": null,
+       "ComponentType": "bike.brake",
+       "Group": "brakes",
+       "Key": "brake_front",
+       "Labels": {
+        "de": "Vorderradbremse",
+        "en": "Front brake",
+        "es": "Freno delantero",
+        "fr": "Frein avant",
+        "it": "Freno anteriore"
+       },
+       "Measurements": null,
+       "Multiple": false,
+       "Projects": null,
+       "RequiresClosed": null,
+       "SpeedAttribute": "",
+       "Tasks": null,
+       "Template": "",
+       "When": null
+      },
+      {
+       "Alternative": "",
+       "AttributeDefaults": null,
+       "ComponentType": "bike.brake",
+       "Group": "brakes",
+       "Key": "brake_rear",
+       "Labels": {
+        "de": "Hinterradbremse",
+        "en": "Rear brake",
+        "es": "Freno trasero",
+        "fr": "Frein arrière",
+        "it": "Freno posteriore"
+       },
+       "Measurements": null,
+       "Multiple": false,
+       "Projects": null,
+       "RequiresClosed": null,
+       "SpeedAttribute": "",
+       "Tasks": null,
+       "Template": "",
+       "When": null
+      },
+      {
+       "Alternative": "",
+       "AttributeDefaults": null,
+       "ComponentType": "bike.brake_pads",
+       "Group": "brakes",
+       "Key": "pads_front",
+       "Labels": {
+        "de": "Bremsbeläge vorne",
+        "en": "Front brake pads",
+        "es": "Pastillas delanteras",
+        "fr": "Plaquettes avant",
+        "it": "Pastiglie anteriori"
+       },
+       "Measurements": null,
+       "Multiple": false,
+       "Projects": null,
+       "RequiresClosed": null,
+       "SpeedAttribute": "",
+       "Tasks": null,
+       "Template": "",
+       "When": [
+        {
+         "OptionalValues": null,
+         "Ref": "brake_type",
+         "Values": [
+          "disc",
+          "v_brake",
+          "cantilever",
+          "road_caliper",
+          "u_brake"
+         ]
+        }
+       ]
+      },
+      {
+       "Alternative": "",
+       "AttributeDefaults": null,
+       "ComponentType": "bike.brake_pads",
+       "Group": "brakes",
+       "Key": "pads_rear",
+       "Labels": {
+        "de": "Bremsbeläge hinten",
+        "en": "Rear brake pads",
+        "es": "Pastillas traseras",
+        "fr": "Plaquettes arrière",
+        "it": "Pastiglie posteriori"
+       },
+       "Measurements": null,
+       "Multiple": false,
+       "Projects": null,
+       "RequiresClosed": null,
+       "SpeedAttribute": "",
+       "Tasks": null,
+       "Template": "",
+       "When": [
+        {
+         "OptionalValues": null,
+         "Ref": "brake_type",
+         "Values": [
+          "disc",
+          "v_brake",
+          "cantilever",
+          "road_caliper",
+          "u_brake"
+         ]
+        }
+       ]
+      },
+      {
+       "Alternative": "",
+       "AttributeDefaults": null,
+       "ComponentType": "bike.saddle",
+       "Group": "",
+       "Key": "saddle",
+       "Labels": null,
+       "Measurements": null,
+       "Multiple": false,
+       "Projects": null,
+       "RequiresClosed": null,
+       "SpeedAttribute": "",
+       "Tasks": null,
+       "Template": "",
+       "When": null
+      },
+      {
+       "Alternative": "",
+       "AttributeDefaults": null,
+       "ComponentType": "bike.handlebar",
+       "Group": "",
+       "Key": "handlebar",
+       "Labels": null,
+       "Measurements": null,
+       "Multiple": false,
+       "Projects": null,
+       "RequiresClosed": null,
+       "SpeedAttribute": "",
+       "Tasks": null,
+       "Template": "",
+       "When": null
+      },
+      {
+       "Alternative": "",
+       "AttributeDefaults": null,
+       "ComponentType": "bike.pedals",
+       "Group": "",
+       "Key": "pedals",
+       "Labels": null,
+       "Measurements": null,
+       "Multiple": false,
+       "Projects": null,
+       "RequiresClosed": null,
+       "SpeedAttribute": "",
+       "Tasks": null,
+       "Template": "",
+       "When": null
+      }
+     ],
+     "Tasks": null
+    },
+    "TypeKey": "bike.road",
+    "TypePath": [
+     "bike.road",
+     "bike"
+    ]
+   },
+   "Fields": {
+    "bike.drivetrain_type": {
+     "AllowedUnits": null,
+     "AppliesToGearWhen": null,
+     "Key": "bike.drivetrain_type",
+     "KombiGroup": "",
+     "LabelDE": "Antriebsart",
+     "Labels": {
+      "de": "Antriebsart",
+      "en": "Drivetrain type",
+      "es": "Tipo de transmisión",
+      "fr": "Type de transmission",
+      "it": "Tipo trasmissione"
+     },
+     "OptionSetKey": "bike.drivetrain_type",
+     "Required": false,
+     "ShowWhen": null,
+     "Subfields": null,
+     "UnitGroup": "",
+     "ValueType": "search_enum",
+     "VisibleWhen": null
+    }
+   },
+   "IdentityInput": {
+    "ApplicableSportPredicates": [
+     {
+      "Modifiers": null,
+      "SportType": "cycling",
+      "SubType": "road"
+     }
+    ],
+    "ApproveProposal": false,
+    "Attributes": {
+     "bike.drivetrain_type": "chain_derailleur"
+    },
+    "Brand": "",
+    "Condition": "new",
+    "FreeFields": null,
+    "Model": "",
+    "Modifiers": null,
+    "Name": "tour",
+    "Notes": "",
+    "PreferredUnits": null,
+    "PresetGearTypeKey": "",
+    "PurchasedAt": "",
+    "Scope": "bike",
+    "SerialNumber": "",
+    "SubType": "",
+    "TemplateKey": "bike",
+    "TypeKey": "bike.road",
+    "WeightG": null
+   },
+   "LabelDE": "Rennrad",
+   "Labels": {
+    "de": "Rennrad",
+    "en": "Road bike",
+    "es": "Bicicleta de carretera",
+    "fr": "Vélo de route",
+    "it": "Bici da strada"
+   },
+   "OptionSets": {
+    "bike.drivetrain_type": {
+     "Key": "bike.drivetrain_type",
+     "Options": [
+      {
+       "Key": "chain_derailleur",
+       "LabelDE": "Kettenschaltung",
+       "Labels": {
+        "de": "Kettenschaltung",
+        "en": "Derailleur drivetrain",
+        "es": "Transmisión con desviador",
+        "fr": "Transmission à dérailleur",
+        "it": "Trasmissione a deragliatore"
+       }
+      },
+      {
+       "Key": "hub_gear",
+       "LabelDE": "Nabenschaltung",
+       "Labels": {
+        "de": "Nabenschaltung",
+        "en": "Hub gear",
+        "es": "Cambio de buje",
+        "fr": "Moyeu à vitesses",
+        "it": "Cambio al mozzo"
+       }
+      },
+      {
+       "Key": "gearbox_hub",
+       "LabelDE": "Getriebe-Nabe",
+       "Labels": {
+        "de": "Getriebe-Nabe",
+        "en": "Gearbox hub",
+        "es": "Buje con caja de cambios",
+        "fr": "Moyeu à boîte de vitesses",
+        "it": "Mozzo con cambio integrato"
+       }
+      },
+      {
+       "Key": "singlespeed",
+       "LabelDE": "Singlespeed",
+       "Labels": {
+        "de": "Singlespeed",
+        "en": "Single speed",
+        "es": "Velocidad única",
+        "fr": "Vitesse unique",
+        "it": "Singola velocità"
+       }
+      },
+      {
+       "Key": "fixed_gear",
+       "LabelDE": "Fixed Gear",
+       "Labels": {
+        "de": "Fixed Gear",
+        "en": "Fixed gear",
+        "es": "Piñón fijo",
+        "fr": "Engin fixe",
+        "it": "Scatto fisso"
+       }
+      },
+      {
+       "Key": "belt_drive",
+       "LabelDE": "Riemenantrieb",
+       "Labels": {
+        "de": "Riemenantrieb",
+        "en": "Belt drive",
+        "es": "Transmisión por correa",
+        "fr": "Transmission par courroie",
+        "it": "Trasmissione a cinghia"
+       }
+      },
+      {
+       "Key": "direct_drive",
+       "LabelDE": "Direktantrieb",
+       "Labels": {
+        "de": "Direktantrieb",
+        "en": "Direct drive",
+        "es": "Transmisión directa",
+        "fr": "Entraînement direct",
+        "it": "Trasmissione diretta"
+       }
+      },
+      {
+       "Key": "no_drive",
+       "LabelDE": "Kein Antrieb",
+       "Labels": {
+        "de": "Kein Antrieb",
+        "en": "No drive",
+        "es": "Sin transmisión",
+        "fr": "Sans entraînement",
+        "it": "Senza trasmissione"
+       }
+      }
+     ]
+    }
+   },
+   "UnitGroups": null
+  },
+  "map[ID:d87ed337-0fda-5fac-b060-4178c2bf3280 Kind:part]": {
+   "Definition": {
+    "Defaults": {
+     "Behavior": "reusable",
+     "Icon": "chain",
+     "Measurements": [
+      {
+       "Direction": "increasing",
+       "Key": "chain_elongation",
+       "Labels": {
+        "de": "Längung",
+        "en": "Elongation",
+        "es": "Elongación",
+        "fr": "Allongement",
+        "it": "Allungamento"
+       },
+       "Limit": null,
+       "Unit": "%",
+       "UnitGroup": "percent"
+      }
+     ],
+     "Metrics": null,
+     "QuantityAttribute": "",
+     "RemovalDefault": "",
+     "RotationMeasurement": "chain_elongation",
+     "Scopes": [
+      "bike"
+     ],
+     "SourceGearType": "",
+     "SpeedAttribute": "bike.speeds",
+     "Synonyms": [
+      {
+       "de": "Fahrradkette",
+       "en": "Drive chain",
+       "es": "Cadena de bicicleta",
+       "fr": "Chaîne de vélo",
+       "it": "Catena della bici"
+      }
+     ],
+     "Tasks": null
+    },
+    "Numbers": null,
+    "Options": null,
+    "PresetGearTypeKey": "",
+    "Role": "",
+    "Scope": "",
+    "Target": {
+     "ID": "d87ed337-0fda-5fac-b060-4178c2bf3280",
+     "Kind": "part"
+    },
+    "Template": null,
+    "TypeKey": "bike.chain",
+    "TypePath": [
+     "bike.chain"
+    ]
+   },
+   "Fields": null,
+   "IdentityInput": {
+    "ApplicableSportPredicates": null,
+    "ApproveProposal": false,
+    "Attributes": null,
+    "Brand": "",
+    "Condition": "new",
+    "FreeFields": null,
+    "Model": "",
+    "Modifiers": null,
+    "Name": "Chain",
+    "Notes": "",
+    "PreferredUnits": null,
+    "PresetGearTypeKey": "",
+    "PurchasedAt": "",
+    "Scope": "",
+    "SerialNumber": "",
+    "SubType": "",
+    "TemplateKey": "",
+    "TypeKey": "bike.chain",
+    "WeightG": null
+   },
+   "LabelDE": "Kette",
+   "Labels": {
+    "de": "Kette",
+    "en": "Chain",
+    "es": "Cadena",
+    "fr": "Chaîne",
+    "it": "Catena"
+   },
+   "OptionSets": null,
+   "UnitGroups": {
+    "percent": {
+     "AllowedUnits": [
+      "%"
+     ],
+     "CanonicalUnit": "%",
+     "Key": "percent",
+     "LabelDE": "Prozent",
+     "Labels": {
+      "de": "Prozent",
+      "en": "Percent",
+      "es": "Porcentaje",
+      "fr": "Pourcentage",
+      "it": "Percentuale"
+     }
+    }
+   }
+  }
+ },
+ "Legacy": {
+  "At": "2026-12-19T14:35:26.757588Z",
+  "Baseline": [],
+  "Conflicts": [],
+  "CostDefaults": null,
+  "Evidence": {
+   "Costs": [],
+   "Currencies": null,
+   "Fills": null,
+   "Items": [],
+   "Locations": [],
+   "Members": [],
+   "Rotations": [],
+   "Services": {
+    "Events": [],
+    "Intervals": [],
+    "Zone": "UTC"
+   },
+   "Swaps": []
+  },
+  "Inventory": null,
+  "Openings": [],
+  "Rotations": {
+   "At": "2026-12-19T14:35:26.757588Z",
+   "Groups": []
+  },
+  "Statuses": []
+ },
+ "Lifecycle": {},
+ "Merges": null,
+ "Openings": {},
+ "Operations": [
+  {
+   "At": "2026-12-19T14:35:26.757588Z",
+   "BeforeID": "",
+   "Data": "{\n    \"zone\": \"UTC\",\n    \"legacy\": {\n     \"at\": \"2026-12-19T14:35:26.757588Z\",\n     \"baseline\": [],\n     \"evidence\": {\n      \"costs\": [],\n      \"items\": [],\n      \"swaps\": [],\n      \"members\": [],\n      \"services\": {\n       \"zone\": \"UTC\",\n       \"events\": [],\n       \"intervals\": []\n      },\n      \"locations\": [],\n      \"rotations\": []\n     },\n     \"openings\": [],\n     \"statuses\": [],\n     \"conflicts\": [],\n     \"rotations\": {\n      \"at\": \"2026-12-19T14:35:26.757588Z\",\n      \"groups\": []\n     }\n    }\n   }",
+   "ID": "36cdb118-6817-586f-aea3-3ebf585905f8",
+   "Kind": "takeover",
+   "Order": 1,
+   "RequestID": "f20b0ca6-2c9a-4e0c-bbc2-f1ee4aa16968",
+   "Sequence": 1,
+   "Source": "legacy",
+   "Supersedes": "",
+   "Target": {
+    "ID": "77e8a8d7-079f-4578-8121-b06f6bd1a89f",
+    "Kind": "account"
+   },
+   "Version": 1
+  },
+  {
+   "At": "2026-12-19T14:35:26.757588Z",
+   "BeforeID": "",
+   "Data": "{\n    \"identity\": {\n     \"name\": \"road\",\n     \"scope\": \"bike\",\n     \"fields\": {\n      \"bike.drivetrain_type\": {\n       \"key\": \"bike.drivetrain_type\",\n       \"labels\": {\n        \"de\": \"Antriebsart\",\n        \"en\": \"Drivetrain type\",\n        \"es\": \"Tipo de transmisi\\u00f3n\",\n        \"fr\": \"Type de transmission\",\n        \"it\": \"Tipo trasmissione\"\n       },\n       \"labelDe\": \"Antriebsart\",\n       \"valueType\": \"search_enum\",\n       \"optionSetKey\": \"bike.drivetrain_type\"\n      }\n     },\n     \"labels\": {\n      \"de\": \"Rennrad\",\n      \"en\": \"Road bike\",\n      \"es\": \"Bicicleta de carretera\",\n      \"fr\": \"V\\u00e9lo de route\",\n      \"it\": \"Bici da strada\"\n     },\n     \"labelDe\": \"Rennrad\",\n     \"typeKey\": \"bike.road\",\n     \"condition\": \"new\",\n     \"attributes\": {\n      \"bike.drivetrain_type\": \"chain_derailleur\"\n     },\n     \"definition\": {\n      \"role\": \"primary\",\n      \"scope\": \"bike\",\n      \"target\": {\n       \"id\": \"6b770b5f-3d4d-55ca-bc30-ec8d3e925d50\",\n       \"kind\": \"gear\"\n      },\n      \"options\": {\n       \"bike.drivetrain_type\": \"chain_derailleur\"\n      },\n      \"typeKey\": \"bike.road\",\n      \"template\": {\n       \"key\": \"bike\",\n       \"slots\": [\n        {\n         \"key\": \"frame\",\n         \"group\": \"chassis\",\n         \"componentType\": \"bike.frame\"\n        },\n        {\n         \"key\": \"fork\",\n         \"group\": \"chassis\",\n         \"componentType\": \"bike.fork\"\n        },\n        {\n         \"key\": \"shock\",\n         \"when\": [\n          {\n           \"ref\": \"bike.frame_design\",\n           \"values\": [\n            \"full_suspension\"\n           ]\n          }\n         ],\n         \"group\": \"chassis\",\n         \"componentType\": \"bike.shock\"\n        },\n        {\n         \"key\": \"wheel_front\",\n         \"group\": \"wheels\",\n         \"labels\": {\n          \"de\": \"Vorderrad\",\n          \"en\": \"Front wheel\",\n          \"es\": \"Rueda delantera\",\n          \"fr\": \"Roue avant\",\n          \"it\": \"Ruota anteriore\"\n         },\n         \"projects\": {\n          \"hub\": \"hub_front\",\n          \"rim\": \"rim_front\",\n          \"tire\": \"tire_front\",\n          \"tube\": \"tube_front\",\n          \"rotor\": \"rotor_front\",\n          \"spoke\": \"spoke_front\",\n          \"sealant\": \"sealant_front\",\n          \"cassette\": \"cassette_front\",\n          \"rim_tape\": \"rim_tape_front\",\n          \"individual_spoke\": \"individual_spoke_front\"\n         },\n         \"template\": \"bike.wheel\",\n         \"componentType\": \"bike.wheel\"\n        },\n        {\n         \"key\": \"wheel_rear\",\n         \"group\": \"wheels\",\n         \"labels\": {\n          \"de\": \"Hinterrad\",\n          \"en\": \"Rear wheel\",\n          \"es\": \"Rueda trasera\",\n          \"fr\": \"Roue arri\\u00e8re\",\n          \"it\": \"Ruota posteriore\"\n         },\n         \"projects\": {\n          \"hub\": \"hub_rear\",\n          \"rim\": \"rim_rear\",\n          \"tire\": \"tire_rear\",\n          \"tube\": \"tube_rear\",\n          \"rotor\": \"rotor_rear\",\n          \"spoke\": \"spoke_rear\",\n          \"sealant\": \"sealant_rear\",\n          \"cassette\": \"drivetrain\",\n          \"rim_tape\": \"rim_tape_rear\",\n          \"individual_spoke\": \"individual_spoke_rear\"\n         },\n         \"template\": \"bike.wheel\",\n         \"componentType\": \"bike.wheel\"\n        },\n        {\n         \"key\": \"tire_front\",\n         \"group\": \"wheels\",\n         \"labels\": {\n          \"de\": \"Vorderreifen\",\n          \"en\": \"Front tire\",\n          \"es\": \"Neum\\u00e1tico delantero\",\n          \"fr\": \"Pneu avant\",\n          \"it\": \"Pneumatico anteriore\"\n         },\n         \"componentType\": \"bike.tire\"\n        },\n        {\n         \"key\": \"tire_rear\",\n         \"group\": \"wheels\",\n         \"labels\": {\n          \"de\": \"Hinterreifen\",\n          \"en\": \"Rear tire\",\n          \"es\": \"Neum\\u00e1tico trasero\",\n          \"fr\": \"Pneu arri\\u00e8re\",\n          \"it\": \"Pneumatico posteriore\"\n         },\n         \"componentType\": \"bike.tire\"\n        },\n        {\n         \"key\": \"drivetrain\",\n         \"when\": [\n          {\n           \"ref\": \"bike.drivetrain_type\",\n           \"values\": [\n            \"chain_derailleur\"\n           ]\n          }\n         ],\n         \"group\": \"drive\",\n         \"componentType\": \"bike.cassette\"\n        },\n        {\n         \"key\": \"chain\",\n         \"when\": [\n          {\n           \"ref\": \"bike.drivetrain_type\",\n           \"values\": [\n            \"chain_derailleur\"\n           ],\n           \"optionalValues\": [\n            \"hub_gear\",\n            \"gearbox_hub\",\n            \"singlespeed\",\n            \"fixed_gear\"\n           ]\n          }\n         ],\n         \"group\": \"drive\",\n         \"alternative\": \"drive_medium\",\n         \"componentType\": \"bike.chain\",\n         \"speedAttribute\": \"bike.speeds\"\n        },\n        {\n         \"key\": \"belt\",\n         \"when\": [\n          {\n           \"ref\": \"bike.drivetrain_type\",\n           \"values\": [\n            \"belt_drive\"\n           ],\n           \"optionalValues\": [\n            \"hub_gear\",\n            \"gearbox_hub\",\n            \"singlespeed\",\n            \"fixed_gear\"\n           ]\n          }\n         ],\n         \"group\": \"drive\",\n         \"alternative\": \"drive_medium\",\n         \"componentType\": \"bike.belt\"\n        },\n        {\n         \"key\": \"brake_front\",\n         \"group\": \"brakes\",\n         \"labels\": {\n          \"de\": \"Vorderradbremse\",\n          \"en\": \"Front brake\",\n          \"es\": \"Freno delantero\",\n          \"fr\": \"Frein avant\",\n          \"it\": \"Freno anteriore\"\n         },\n         \"componentType\": \"bike.brake\"\n        },\n        {\n         \"key\": \"brake_rear\",\n         \"group\": \"brakes\",\n         \"labels\": {\n          \"de\": \"Hinterradbremse\",\n          \"en\": \"Rear brake\",\n          \"es\": \"Freno trasero\",\n          \"fr\": \"Frein arri\\u00e8re\",\n          \"it\": \"Freno posteriore\"\n         },\n         \"componentType\": \"bike.brake\"\n        },\n        {\n         \"key\": \"pads_front\",\n         \"when\": [\n          {\n           \"ref\": \"brake_type\",\n           \"values\": [\n            \"disc\",\n            \"v_brake\",\n            \"cantilever\",\n            \"road_caliper\",\n            \"u_brake\"\n           ]\n          }\n         ],\n         \"group\": \"brakes\",\n         \"labels\": {\n          \"de\": \"Bremsbel\\u00e4ge vorne\",\n          \"en\": \"Front brake pads\",\n          \"es\": \"Pastillas delanteras\",\n          \"fr\": \"Plaquettes avant\",\n          \"it\": \"Pastiglie anteriori\"\n         },\n         \"componentType\": \"bike.brake_pads\"\n        },\n        {\n         \"key\": \"pads_rear\",\n         \"when\": [\n          {\n           \"ref\": \"brake_type\",\n           \"values\": [\n            \"disc\",\n            \"v_brake\",\n            \"cantilever\",\n            \"road_caliper\",\n            \"u_brake\"\n           ]\n          }\n         ],\n         \"group\": \"brakes\",\n         \"labels\": {\n          \"de\": \"Bremsbel\\u00e4ge hinten\",\n          \"en\": \"Rear brake pads\",\n          \"es\": \"Pastillas traseras\",\n          \"fr\": \"Plaquettes arri\\u00e8re\",\n          \"it\": \"Pastiglie posteriori\"\n         },\n         \"componentType\": \"bike.brake_pads\"\n        },\n        {\n         \"key\": \"saddle\",\n         \"componentType\": \"bike.saddle\"\n        },\n        {\n         \"key\": \"handlebar\",\n         \"componentType\": \"bike.handlebar\"\n        },\n        {\n         \"key\": \"pedals\",\n         \"componentType\": \"bike.pedals\"\n        }\n       ],\n       \"groups\": {\n        \"drive\": {\n         \"de\": \"Antrieb\",\n         \"en\": \"Drivetrain\",\n         \"es\": \"Transmisi\\u00f3n\",\n         \"fr\": \"Transmission\",\n         \"it\": \"Trasmissione\"\n        },\n        \"brakes\": {\n         \"de\": \"Bremsen\",\n         \"en\": \"Brakes\",\n         \"es\": \"Frenos\",\n         \"fr\": \"Freins\",\n         \"it\": \"Freni\"\n        },\n        \"wheels\": {\n         \"de\": \"Laufr\\u00e4der\",\n         \"en\": \"Wheels\",\n         \"es\": \"Ruedas\",\n         \"fr\": \"Roues\",\n         \"it\": \"Ruote\"\n        },\n        \"chassis\": {\n         \"de\": \"Fahrwerk\",\n         \"en\": \"Chassis\",\n         \"es\": \"Chasis\",\n         \"fr\": \"Ch\\u00e2ssis\",\n         \"it\": \"Telaio e sospensioni\"\n        }\n       },\n       \"labels\": {\n        \"de\": \"Fahrrad\",\n        \"en\": \"Bike\",\n        \"es\": \"Bicicleta\",\n        \"fr\": \"V\\u00e9lo\",\n        \"it\": \"Bici\"\n       },\n       \"metrics\": [\n        \"distance_m\",\n        \"elevation_gain_m\",\n        \"moving_time_s\"\n       ],\n       \"gearType\": \"bike\",\n       \"attributeKeys\": [\n        \"bike.frame_design\",\n        \"bike.drivetrain_type\",\n        \"bike.speeds\",\n        \"brake_type\"\n       ]\n      },\n      \"typePath\": [\n       \"bike.road\",\n       \"bike\"\n      ]\n     },\n     \"optionSets\": {\n      \"bike.drivetrain_type\": {\n       \"key\": \"bike.drivetrain_type\",\n       \"options\": [\n        {\n         \"key\": \"chain_derailleur\",\n         \"labels\": {\n          \"de\": \"Kettenschaltung\",\n          \"en\": \"Derailleur drivetrain\",\n          \"es\": \"Transmisi\\u00f3n con desviador\",\n          \"fr\": \"Transmission \\u00e0 d\\u00e9railleur\",\n          \"it\": \"Trasmissione a deragliatore\"\n         },\n         \"labelDe\": \"Kettenschaltung\"\n        },\n        {\n         \"key\": \"hub_gear\",\n         \"labels\": {\n          \"de\": \"Nabenschaltung\",\n          \"en\": \"Hub gear\",\n          \"es\": \"Cambio de buje\",\n          \"fr\": \"Moyeu \\u00e0 vitesses\",\n          \"it\": \"Cambio al mozzo\"\n         },\n         \"labelDe\": \"Nabenschaltung\"\n        },\n        {\n         \"key\": \"gearbox_hub\",\n         \"labels\": {\n          \"de\": \"Getriebe-Nabe\",\n          \"en\": \"Gearbox hub\",\n          \"es\": \"Buje con caja de cambios\",\n          \"fr\": \"Moyeu \\u00e0 bo\\u00eete de vitesses\",\n          \"it\": \"Mozzo con cambio integrato\"\n         },\n         \"labelDe\": \"Getriebe-Nabe\"\n        },\n        {\n         \"key\": \"singlespeed\",\n         \"labels\": {\n          \"de\": \"Singlespeed\",\n          \"en\": \"Single speed\",\n          \"es\": \"Velocidad \\u00fanica\",\n          \"fr\": \"Vitesse unique\",\n          \"it\": \"Singola velocit\\u00e0\"\n         },\n         \"labelDe\": \"Singlespeed\"\n        },\n        {\n         \"key\": \"fixed_gear\",\n         \"labels\": {\n          \"de\": \"Fixed Gear\",\n          \"en\": \"Fixed gear\",\n          \"es\": \"Pi\\u00f1\\u00f3n fijo\",\n          \"fr\": \"Engin fixe\",\n          \"it\": \"Scatto fisso\"\n         },\n         \"labelDe\": \"Fixed Gear\"\n        },\n        {\n         \"key\": \"belt_drive\",\n         \"labels\": {\n          \"de\": \"Riemenantrieb\",\n          \"en\": \"Belt drive\",\n          \"es\": \"Transmisi\\u00f3n por correa\",\n          \"fr\": \"Transmission par courroie\",\n          \"it\": \"Trasmissione a cinghia\"\n         },\n         \"labelDe\": \"Riemenantrieb\"\n        },\n        {\n         \"key\": \"direct_drive\",\n         \"labels\": {\n          \"de\": \"Direktantrieb\",\n          \"en\": \"Direct drive\",\n          \"es\": \"Transmisi\\u00f3n directa\",\n          \"fr\": \"Entra\\u00eenement direct\",\n          \"it\": \"Trasmissione diretta\"\n         },\n         \"labelDe\": \"Direktantrieb\"\n        },\n        {\n         \"key\": \"no_drive\",\n         \"labels\": {\n          \"de\": \"Kein Antrieb\",\n          \"en\": \"No drive\",\n          \"es\": \"Sin transmisi\\u00f3n\",\n          \"fr\": \"Sans entra\\u00eenement\",\n          \"it\": \"Senza trasmissione\"\n         },\n         \"labelDe\": \"Kein Antrieb\"\n        }\n       ]\n      }\n     },\n     \"templateKey\": \"bike\",\n     \"applicableSportPredicates\": [\n      {\n       \"sub_type\": \"road\",\n       \"sport_type\": \"cycling\"\n      }\n     ]\n    }\n   }",
+   "ID": "c564d318-a3e8-550d-9db7-10413530a9de",
+   "Kind": "create",
+   "Order": 2,
+   "RequestID": "f20b0ca6-2c9a-4e0c-bbc2-f1ee4aa16968",
+   "Sequence": 2,
+   "Source": "manual",
+   "Supersedes": "",
+   "Target": {
+    "ID": "6b770b5f-3d4d-55ca-bc30-ec8d3e925d50",
+    "Kind": "gear"
+   },
+   "Version": 1
+  },
+  {
+   "At": "2026-12-19T14:35:26.757588Z",
+   "BeforeID": "",
+   "Data": "{\n    \"identity\": {\n     \"name\": \"tour\",\n     \"scope\": \"bike\",\n     \"fields\": {\n      \"bike.drivetrain_type\": {\n       \"key\": \"bike.drivetrain_type\",\n       \"labels\": {\n        \"de\": \"Antriebsart\",\n        \"en\": \"Drivetrain type\",\n        \"es\": \"Tipo de transmisi\\u00f3n\",\n        \"fr\": \"Type de transmission\",\n        \"it\": \"Tipo trasmissione\"\n       },\n       \"labelDe\": \"Antriebsart\",\n       \"valueType\": \"search_enum\",\n       \"optionSetKey\": \"bike.drivetrain_type\"\n      }\n     },\n     \"labels\": {\n      \"de\": \"Rennrad\",\n      \"en\": \"Road bike\",\n      \"es\": \"Bicicleta de carretera\",\n      \"fr\": \"V\\u00e9lo de route\",\n      \"it\": \"Bici da strada\"\n     },\n     \"labelDe\": \"Rennrad\",\n     \"typeKey\": \"bike.road\",\n     \"condition\": \"new\",\n     \"attributes\": {\n      \"bike.drivetrain_type\": \"chain_derailleur\"\n     },\n     \"definition\": {\n      \"role\": \"primary\",\n      \"scope\": \"bike\",\n      \"target\": {\n       \"id\": \"afb14e19-ed0c-5bf5-a4b7-b6861077ab6e\",\n       \"kind\": \"gear\"\n      },\n      \"options\": {\n       \"bike.drivetrain_type\": \"chain_derailleur\"\n      },\n      \"typeKey\": \"bike.road\",\n      \"template\": {\n       \"key\": \"bike\",\n       \"slots\": [\n        {\n         \"key\": \"frame\",\n         \"group\": \"chassis\",\n         \"componentType\": \"bike.frame\"\n        },\n        {\n         \"key\": \"fork\",\n         \"group\": \"chassis\",\n         \"componentType\": \"bike.fork\"\n        },\n        {\n         \"key\": \"shock\",\n         \"when\": [\n          {\n           \"ref\": \"bike.frame_design\",\n           \"values\": [\n            \"full_suspension\"\n           ]\n          }\n         ],\n         \"group\": \"chassis\",\n         \"componentType\": \"bike.shock\"\n        },\n        {\n         \"key\": \"wheel_front\",\n         \"group\": \"wheels\",\n         \"labels\": {\n          \"de\": \"Vorderrad\",\n          \"en\": \"Front wheel\",\n          \"es\": \"Rueda delantera\",\n          \"fr\": \"Roue avant\",\n          \"it\": \"Ruota anteriore\"\n         },\n         \"projects\": {\n          \"hub\": \"hub_front\",\n          \"rim\": \"rim_front\",\n          \"tire\": \"tire_front\",\n          \"tube\": \"tube_front\",\n          \"rotor\": \"rotor_front\",\n          \"spoke\": \"spoke_front\",\n          \"sealant\": \"sealant_front\",\n          \"cassette\": \"cassette_front\",\n          \"rim_tape\": \"rim_tape_front\",\n          \"individual_spoke\": \"individual_spoke_front\"\n         },\n         \"template\": \"bike.wheel\",\n         \"componentType\": \"bike.wheel\"\n        },\n        {\n         \"key\": \"wheel_rear\",\n         \"group\": \"wheels\",\n         \"labels\": {\n          \"de\": \"Hinterrad\",\n          \"en\": \"Rear wheel\",\n          \"es\": \"Rueda trasera\",\n          \"fr\": \"Roue arri\\u00e8re\",\n          \"it\": \"Ruota posteriore\"\n         },\n         \"projects\": {\n          \"hub\": \"hub_rear\",\n          \"rim\": \"rim_rear\",\n          \"tire\": \"tire_rear\",\n          \"tube\": \"tube_rear\",\n          \"rotor\": \"rotor_rear\",\n          \"spoke\": \"spoke_rear\",\n          \"sealant\": \"sealant_rear\",\n          \"cassette\": \"drivetrain\",\n          \"rim_tape\": \"rim_tape_rear\",\n          \"individual_spoke\": \"individual_spoke_rear\"\n         },\n         \"template\": \"bike.wheel\",\n         \"componentType\": \"bike.wheel\"\n        },\n        {\n         \"key\": \"tire_front\",\n         \"group\": \"wheels\",\n         \"labels\": {\n          \"de\": \"Vorderreifen\",\n          \"en\": \"Front tire\",\n          \"es\": \"Neum\\u00e1tico delantero\",\n          \"fr\": \"Pneu avant\",\n          \"it\": \"Pneumatico anteriore\"\n         },\n         \"componentType\": \"bike.tire\"\n        },\n        {\n         \"key\": \"tire_rear\",\n         \"group\": \"wheels\",\n         \"labels\": {\n          \"de\": \"Hinterreifen\",\n          \"en\": \"Rear tire\",\n          \"es\": \"Neum\\u00e1tico trasero\",\n          \"fr\": \"Pneu arri\\u00e8re\",\n          \"it\": \"Pneumatico posteriore\"\n         },\n         \"componentType\": \"bike.tire\"\n        },\n        {\n         \"key\": \"drivetrain\",\n         \"when\": [\n          {\n           \"ref\": \"bike.drivetrain_type\",\n           \"values\": [\n            \"chain_derailleur\"\n           ]\n          }\n         ],\n         \"group\": \"drive\",\n         \"componentType\": \"bike.cassette\"\n        },\n        {\n         \"key\": \"chain\",\n         \"when\": [\n          {\n           \"ref\": \"bike.drivetrain_type\",\n           \"values\": [\n            \"chain_derailleur\"\n           ],\n           \"optionalValues\": [\n            \"hub_gear\",\n            \"gearbox_hub\",\n            \"singlespeed\",\n            \"fixed_gear\"\n           ]\n          }\n         ],\n         \"group\": \"drive\",\n         \"alternative\": \"drive_medium\",\n         \"componentType\": \"bike.chain\",\n         \"speedAttribute\": \"bike.speeds\"\n        },\n        {\n         \"key\": \"belt\",\n         \"when\": [\n          {\n           \"ref\": \"bike.drivetrain_type\",\n           \"values\": [\n            \"belt_drive\"\n           ],\n           \"optionalValues\": [\n            \"hub_gear\",\n            \"gearbox_hub\",\n            \"singlespeed\",\n            \"fixed_gear\"\n           ]\n          }\n         ],\n         \"group\": \"drive\",\n         \"alternative\": \"drive_medium\",\n         \"componentType\": \"bike.belt\"\n        },\n        {\n         \"key\": \"brake_front\",\n         \"group\": \"brakes\",\n         \"labels\": {\n          \"de\": \"Vorderradbremse\",\n          \"en\": \"Front brake\",\n          \"es\": \"Freno delantero\",\n          \"fr\": \"Frein avant\",\n          \"it\": \"Freno anteriore\"\n         },\n         \"componentType\": \"bike.brake\"\n        },\n        {\n         \"key\": \"brake_rear\",\n         \"group\": \"brakes\",\n         \"labels\": {\n          \"de\": \"Hinterradbremse\",\n          \"en\": \"Rear brake\",\n          \"es\": \"Freno trasero\",\n          \"fr\": \"Frein arri\\u00e8re\",\n          \"it\": \"Freno posteriore\"\n         },\n         \"componentType\": \"bike.brake\"\n        },\n        {\n         \"key\": \"pads_front\",\n         \"when\": [\n          {\n           \"ref\": \"brake_type\",\n           \"values\": [\n            \"disc\",\n            \"v_brake\",\n            \"cantilever\",\n            \"road_caliper\",\n            \"u_brake\"\n           ]\n          }\n         ],\n         \"group\": \"brakes\",\n         \"labels\": {\n          \"de\": \"Bremsbel\\u00e4ge vorne\",\n          \"en\": \"Front brake pads\",\n          \"es\": \"Pastillas delanteras\",\n          \"fr\": \"Plaquettes avant\",\n          \"it\": \"Pastiglie anteriori\"\n         },\n         \"componentType\": \"bike.brake_pads\"\n        },\n        {\n         \"key\": \"pads_rear\",\n         \"when\": [\n          {\n           \"ref\": \"brake_type\",\n           \"values\": [\n            \"disc\",\n            \"v_brake\",\n            \"cantilever\",\n            \"road_caliper\",\n            \"u_brake\"\n           ]\n          }\n         ],\n         \"group\": \"brakes\",\n         \"labels\": {\n          \"de\": \"Bremsbel\\u00e4ge hinten\",\n          \"en\": \"Rear brake pads\",\n          \"es\": \"Pastillas traseras\",\n          \"fr\": \"Plaquettes arri\\u00e8re\",\n          \"it\": \"Pastiglie posteriori\"\n         },\n         \"componentType\": \"bike.brake_pads\"\n        },\n        {\n         \"key\": \"saddle\",\n         \"componentType\": \"bike.saddle\"\n        },\n        {\n         \"key\": \"handlebar\",\n         \"componentType\": \"bike.handlebar\"\n        },\n        {\n         \"key\": \"pedals\",\n         \"componentType\": \"bike.pedals\"\n        }\n       ],\n       \"groups\": {\n        \"drive\": {\n         \"de\": \"Antrieb\",\n         \"en\": \"Drivetrain\",\n         \"es\": \"Transmisi\\u00f3n\",\n         \"fr\": \"Transmission\",\n         \"it\": \"Trasmissione\"\n        },\n        \"brakes\": {\n         \"de\": \"Bremsen\",\n         \"en\": \"Brakes\",\n         \"es\": \"Frenos\",\n         \"fr\": \"Freins\",\n         \"it\": \"Freni\"\n        },\n        \"wheels\": {\n         \"de\": \"Laufr\\u00e4der\",\n         \"en\": \"Wheels\",\n         \"es\": \"Ruedas\",\n         \"fr\": \"Roues\",\n         \"it\": \"Ruote\"\n        },\n        \"chassis\": {\n         \"de\": \"Fahrwerk\",\n         \"en\": \"Chassis\",\n         \"es\": \"Chasis\",\n         \"fr\": \"Ch\\u00e2ssis\",\n         \"it\": \"Telaio e sospensioni\"\n        }\n       },\n       \"labels\": {\n        \"de\": \"Fahrrad\",\n        \"en\": \"Bike\",\n        \"es\": \"Bicicleta\",\n        \"fr\": \"V\\u00e9lo\",\n        \"it\": \"Bici\"\n       },\n       \"metrics\": [\n        \"distance_m\",\n        \"elevation_gain_m\",\n        \"moving_time_s\"\n       ],\n       \"gearType\": \"bike\",\n       \"attributeKeys\": [\n        \"bike.frame_design\",\n        \"bike.drivetrain_type\",\n        \"bike.speeds\",\n        \"brake_type\"\n       ]\n      },\n      \"typePath\": [\n       \"bike.road\",\n       \"bike\"\n      ]\n     },\n     \"optionSets\": {\n      \"bike.drivetrain_type\": {\n       \"key\": \"bike.drivetrain_type\",\n       \"options\": [\n        {\n         \"key\": \"chain_derailleur\",\n         \"labels\": {\n          \"de\": \"Kettenschaltung\",\n          \"en\": \"Derailleur drivetrain\",\n          \"es\": \"Transmisi\\u00f3n con desviador\",\n          \"fr\": \"Transmission \\u00e0 d\\u00e9railleur\",\n          \"it\": \"Trasmissione a deragliatore\"\n         },\n         \"labelDe\": \"Kettenschaltung\"\n        },\n        {\n         \"key\": \"hub_gear\",\n         \"labels\": {\n          \"de\": \"Nabenschaltung\",\n          \"en\": \"Hub gear\",\n          \"es\": \"Cambio de buje\",\n          \"fr\": \"Moyeu \\u00e0 vitesses\",\n          \"it\": \"Cambio al mozzo\"\n         },\n         \"labelDe\": \"Nabenschaltung\"\n        },\n        {\n         \"key\": \"gearbox_hub\",\n         \"labels\": {\n          \"de\": \"Getriebe-Nabe\",\n          \"en\": \"Gearbox hub\",\n          \"es\": \"Buje con caja de cambios\",\n          \"fr\": \"Moyeu \\u00e0 bo\\u00eete de vitesses\",\n          \"it\": \"Mozzo con cambio integrato\"\n         },\n         \"labelDe\": \"Getriebe-Nabe\"\n        },\n        {\n         \"key\": \"singlespeed\",\n         \"labels\": {\n          \"de\": \"Singlespeed\",\n          \"en\": \"Single speed\",\n          \"es\": \"Velocidad \\u00fanica\",\n          \"fr\": \"Vitesse unique\",\n          \"it\": \"Singola velocit\\u00e0\"\n         },\n         \"labelDe\": \"Singlespeed\"\n        },\n        {\n         \"key\": \"fixed_gear\",\n         \"labels\": {\n          \"de\": \"Fixed Gear\",\n          \"en\": \"Fixed gear\",\n          \"es\": \"Pi\\u00f1\\u00f3n fijo\",\n          \"fr\": \"Engin fixe\",\n          \"it\": \"Scatto fisso\"\n         },\n         \"labelDe\": \"Fixed Gear\"\n        },\n        {\n         \"key\": \"belt_drive\",\n         \"labels\": {\n          \"de\": \"Riemenantrieb\",\n          \"en\": \"Belt drive\",\n          \"es\": \"Transmisi\\u00f3n por correa\",\n          \"fr\": \"Transmission par courroie\",\n          \"it\": \"Trasmissione a cinghia\"\n         },\n         \"labelDe\": \"Riemenantrieb\"\n        },\n        {\n         \"key\": \"direct_drive\",\n         \"labels\": {\n          \"de\": \"Direktantrieb\",\n          \"en\": \"Direct drive\",\n          \"es\": \"Transmisi\\u00f3n directa\",\n          \"fr\": \"Entra\\u00eenement direct\",\n          \"it\": \"Trasmissione diretta\"\n         },\n         \"labelDe\": \"Direktantrieb\"\n        },\n        {\n         \"key\": \"no_drive\",\n         \"labels\": {\n          \"de\": \"Kein Antrieb\",\n          \"en\": \"No drive\",\n          \"es\": \"Sin transmisi\\u00f3n\",\n          \"fr\": \"Sans entra\\u00eenement\",\n          \"it\": \"Senza trasmissione\"\n         },\n         \"labelDe\": \"Kein Antrieb\"\n        }\n       ]\n      }\n     },\n     \"templateKey\": \"bike\",\n     \"applicableSportPredicates\": [\n      {\n       \"sub_type\": \"road\",\n       \"sport_type\": \"cycling\"\n      }\n     ]\n    }\n   }",
+   "ID": "a3ee14d3-cace-5d69-918c-1ebfa141cf85",
+   "Kind": "create",
+   "Order": 3,
+   "RequestID": "f20b0ca6-2c9a-4e0c-bbc2-f1ee4aa16968",
+   "Sequence": 3,
+   "Source": "manual",
+   "Supersedes": "",
+   "Target": {
+    "ID": "afb14e19-ed0c-5bf5-a4b7-b6861077ab6e",
+    "Kind": "gear"
+   },
+   "Version": 1
+  },
+  {
+   "At": "2026-12-19T14:35:26.757588Z",
+   "BeforeID": "",
+   "Data": "{\n    \"identity\": {\n     \"name\": \"Chain\",\n     \"labels\": {\n      \"de\": \"Kette\",\n      \"en\": \"Chain\",\n      \"es\": \"Cadena\",\n      \"fr\": \"Cha\\u00eene\",\n      \"it\": \"Catena\"\n     },\n     \"labelDe\": \"Kette\",\n     \"typeKey\": \"bike.chain\",\n     \"condition\": \"new\",\n     \"definition\": {\n      \"target\": {\n       \"id\": \"d87ed337-0fda-5fac-b060-4178c2bf3280\",\n       \"kind\": \"part\"\n      },\n      \"typeKey\": \"bike.chain\",\n      \"defaults\": {\n       \"icon\": \"chain\",\n       \"scopes\": [\n        \"bike\"\n       ],\n       \"behavior\": \"reusable\",\n       \"synonyms\": [\n        {\n         \"de\": \"Fahrradkette\",\n         \"en\": \"Drive chain\",\n         \"es\": \"Cadena de bicicleta\",\n         \"fr\": \"Cha\\u00eene de v\\u00e9lo\",\n         \"it\": \"Catena della bici\"\n        }\n       ],\n       \"measurements\": [\n        {\n         \"key\": \"chain_elongation\",\n         \"unit\": \"%\",\n         \"labels\": {\n          \"de\": \"L\\u00e4ngung\",\n          \"en\": \"Elongation\",\n          \"es\": \"Elongaci\\u00f3n\",\n          \"fr\": \"Allongement\",\n          \"it\": \"Allungamento\"\n         },\n         \"direction\": \"increasing\",\n         \"unitGroup\": \"percent\"\n        }\n       ],\n       \"speedAttribute\": \"bike.speeds\",\n       \"rotationMeasurement\": \"chain_elongation\"\n      },\n      \"typePath\": [\n       \"bike.chain\"\n      ]\n     },\n     \"unitGroups\": {\n      \"percent\": {\n       \"key\": \"percent\",\n       \"labels\": {\n        \"de\": \"Prozent\",\n        \"en\": \"Percent\",\n        \"es\": \"Porcentaje\",\n        \"fr\": \"Pourcentage\",\n        \"it\": \"Percentuale\"\n       },\n       \"labelDe\": \"Prozent\",\n       \"allowedUnits\": [\n        \"%\"\n       ],\n       \"canonicalUnit\": \"%\"\n      }\n     }\n    }\n   }",
+   "ID": "b00fd808-4d62-5750-83a5-cbb8596af78f",
+   "Kind": "create",
+   "Order": 4,
+   "RequestID": "f20b0ca6-2c9a-4e0c-bbc2-f1ee4aa16968",
+   "Sequence": 4,
+   "Source": "manual",
+   "Supersedes": "",
+   "Target": {
+    "ID": "d87ed337-0fda-5fac-b060-4178c2bf3280",
+    "Kind": "part"
+   },
+   "Version": 1
+  },
+  {
+   "At": "2026-12-19T14:35:26.757588Z",
+   "BeforeID": "",
+   "Data": "{\n    \"rotation\": {\n     \"kind\": \"create\",\n     \"group\": {\n      \"id\": \"\",\n      \"gearId\": \"\",\n      \"interval\": {\n       \"limit\": 500000,\n       \"metric\": \"distance_m\"\n      },\n      \"position\": \"chain\",\n      \"memberIds\": [\n       \"d87ed337-0fda-5fac-b060-4178c2bf3280\"\n      ]\n     }\n    }\n   }",
+   "ID": "76130872-0979-5b39-b1ac-3dec2940dfe4",
+   "Kind": "rotation",
+   "Order": 5,
+   "RequestID": "f20b0ca6-2c9a-4e0c-bbc2-f1ee4aa16968",
+   "Sequence": 5,
+   "Source": "manual",
+   "Supersedes": "",
+   "Target": {
+    "ID": "6b770b5f-3d4d-55ca-bc30-ec8d3e925d50",
+    "Kind": "gear"
+   },
+   "Version": 1
+  },
+  {
+   "At": "2026-12-19T14:36:26.757588Z",
+   "BeforeID": "",
+   "Data": "{\n    \"rotation\": {\n     \"kind\": \"create\",\n     \"group\": {\n      \"id\": \"\",\n      \"gearId\": \"\",\n      \"position\": \"chain\",\n      \"memberIds\": [\n       \"d87ed337-0fda-5fac-b060-4178c2bf3280\"\n      ]\n     },\n     \"approvals\": [\n      {\n       \"partId\": \"d87ed337-0fda-5fac-b060-4178c2bf3280\",\n       \"fromGroupId\": \"76130872-0979-5b39-b1ac-3dec2940dfe4\"\n      }\n     ]\n    }\n   }",
+   "ID": "2e30079a-5540-5c48-815c-8f1bd7224258",
+   "Kind": "rotation",
+   "Order": 1,
+   "RequestID": "fcdb8049-3cc7-427f-9017-c1c58581dc71",
+   "Sequence": 6,
+   "Source": "manual",
+   "Supersedes": "",
+   "Target": {
+    "ID": "afb14e19-ed0c-5bf5-a4b7-b6861077ab6e",
+    "Kind": "gear"
+   },
+   "Version": 1
+  }
+ ],
+ "Redirects": {},
+ "Rotations": [
+  {
+   "CreatedAt": "2026-12-19T14:35:26.757588Z",
+   "GearID": "6b770b5f-3d4d-55ca-bc30-ec8d3e925d50",
+   "ID": "76130872-0979-5b39-b1ac-3dec2940dfe4",
+   "Interval": {
+    "Limit": 500000,
+    "Metric": "distance_m"
+   },
+   "Legacy": false,
+   "MemberIDs": [],
+   "Name": "",
+   "Order": null,
+   "Position": "chain"
+  },
+  {
+   "CreatedAt": "2026-12-19T14:36:26.757588Z",
+   "GearID": "afb14e19-ed0c-5bf5-a4b7-b6861077ab6e",
+   "ID": "2e30079a-5540-5c48-815c-8f1bd7224258",
+   "Interval": null,
+   "Legacy": false,
+   "MemberIDs": [
+    "d87ed337-0fda-5fac-b060-4178c2bf3280"
+   ],
+   "Name": "",
+   "Order": null,
+   "Position": "chain"
+  }
+ ],
+ "Services": {
+  "Aliases": null,
+  "Conflicts": null,
+  "Events": null,
+  "Points": null,
+  "Series": null,
+  "Tasks": null
+ },
+ "Statuses": [
+  {
+   "At": "2026-12-19T14:35:26.757588Z",
+   "Order": 2,
+   "Source": "manual",
+   "State": "active",
+   "Target": {
+    "ID": "6b770b5f-3d4d-55ca-bc30-ec8d3e925d50",
+    "Kind": "gear"
+   }
+  },
+  {
+   "At": "2026-12-19T14:35:26.757588Z",
+   "Order": 3,
+   "Source": "manual",
+   "State": "active",
+   "Target": {
+    "ID": "afb14e19-ed0c-5bf5-a4b7-b6861077ab6e",
+    "Kind": "gear"
+   }
+  },
+  {
+   "At": "2026-12-19T14:35:26.757588Z",
+   "Order": 4,
+   "Source": "manual",
+   "State": "new",
+   "Target": {
+    "ID": "d87ed337-0fda-5fac-b060-4178c2bf3280",
+    "Kind": "part"
+   }
+  }
+ ],
+ "Timeline": {
+  "Direct": null,
+  "Effective": null
+ },
+ "Zone": "UTC"
+}

@@ -1,0 +1,288 @@
+{
+ "operations": [
+  {
+   "id": "ab44139e-4f61-5664-8d20-eceeaa32cbaf",
+   "requestId": "f8540fdd-8c8d-5847-91ab-58b748496504",
+   "sequence": 1,
+   "at": "2026-12-19T15:35:22.162892Z",
+   "order": 0,
+   "kind": "takeover",
+   "version": 1,
+   "source": "legacy",
+   "target": {
+    "kind": "account",
+    "id": "815d3be9-d18b-4463-aebe-0c2faa0313f0"
+   },
+   "data": {
+    "zone": "UTC",
+    "legacy": {
+     "at": "2026-12-19T15:35:22.162892Z",
+     "baseline": [],
+     "evidence": {
+      "costs": [],
+      "items": [
+       {
+        "state": "active",
+        "review": "none",
+        "target": {
+         "id": "16ea2e5c-1b97-4d16-8cbb-f5d70deac8ce",
+         "kind": "gear"
+        },
+        "values": {
+         "distance_m": 0,
+         "moving_time_s": 0,
+         "activity_count": 0,
+         "elapsed_time_s": 0,
+         "elevation_gain_m": 0,
+         "elevation_loss_m": 0
+        },
+        "retired": false
+       }
+      ],
+      "swaps": [],
+      "members": [],
+      "services": {
+       "zone": "UTC",
+       "events": [],
+       "intervals": []
+      },
+      "locations": [],
+      "rotations": [],
+      "currencies": [
+       "EUR"
+      ]
+     },
+     "openings": [
+      {
+       "at": "2026-12-19T15:35:22.162892Z",
+       "value": 0,
+       "metric": "distance_m",
+       "source": "gear",
+       "target": {
+        "id": "16ea2e5c-1b97-4d16-8cbb-f5d70deac8ce",
+        "kind": "gear"
+       },
+       "estimated": true
+      },
+      {
+       "at": "2026-12-19T15:35:22.162892Z",
+       "value": 0,
+       "metric": "moving_time_s",
+       "source": "gear",
+       "target": {
+        "id": "16ea2e5c-1b97-4d16-8cbb-f5d70deac8ce",
+        "kind": "gear"
+       },
+       "estimated": true
+      },
+      {
+       "at": "2026-12-19T15:35:22.162892Z",
+       "value": 0,
+       "metric": "elapsed_time_s",
+       "source": "gear",
+       "target": {
+        "id": "16ea2e5c-1b97-4d16-8cbb-f5d70deac8ce",
+        "kind": "gear"
+       },
+       "estimated": true
+      },
+      {
+       "at": "2026-12-19T15:35:22.162892Z",
+       "value": 0,
+       "metric": "elevation_gain_m",
+       "source": "gear",
+       "target": {
+        "id": "16ea2e5c-1b97-4d16-8cbb-f5d70deac8ce",
+        "kind": "gear"
+       },
+       "estimated": true
+      },
+      {
+       "at": "2026-12-19T15:35:22.162892Z",
+       "value": 0,
+       "metric": "elevation_loss_m",
+       "source": "gear",
+       "target": {
+        "id": "16ea2e5c-1b97-4d16-8cbb-f5d70deac8ce",
+        "kind": "gear"
+       },
+       "estimated": true
+      },
+      {
+       "at": "2026-12-19T15:35:22.162892Z",
+       "value": 0,
+       "metric": "activity_count",
+       "source": "gear",
+       "target": {
+        "id": "16ea2e5c-1b97-4d16-8cbb-f5d70deac8ce",
+        "kind": "gear"
+       },
+       "estimated": true
+      }
+     ],
+     "statuses": [
+      {
+       "at": "2026-12-19T15:35:22.162892Z",
+       "order": 0,
+       "state": "active",
+       "source": "takeover",
+       "target": {
+        "id": "16ea2e5c-1b97-4d16-8cbb-f5d70deac8ce",
+        "kind": "gear"
+       }
+      }
+     ],
+     "conflicts": [
+      {
+       "code": "balance_conflict",
+       "metric": "distance_m",
+       "record": {
+        "id": "16ea2e5c-1b97-4d16-8cbb-f5d70deac8ce",
+        "kind": "gear"
+       },
+       "source": "gear",
+       "target": {
+        "id": "16ea2e5c-1b97-4d16-8cbb-f5d70deac8ce",
+        "kind": "gear"
+       }
+      },
+      {
+       "code": "balance_conflict",
+       "metric": "moving_time_s",
+       "record": {
+        "id": "16ea2e5c-1b97-4d16-8cbb-f5d70deac8ce",
+        "kind": "gear"
+       },
+       "source": "gear",
+       "target": {
+        "id": "16ea2e5c-1b97-4d16-8cbb-f5d70deac8ce",
+        "kind": "gear"
+       }
+      },
+      {
+       "code": "balance_conflict",
+       "metric": "elapsed_time_s",
+       "record": {
+        "id": "16ea2e5c-1b97-4d16-8cbb-f5d70deac8ce",
+        "kind": "gear"
+       },
+       "source": "gear",
+       "target": {
+        "id": "16ea2e5c-1b97-4d16-8cbb-f5d70deac8ce",
+        "kind": "gear"
+       }
+      },
+      {
+       "code": "balance_conflict",
+       "metric": "elevation_gain_m",
+       "record": {
+        "id": "16ea2e5c-1b97-4d16-8cbb-f5d70deac8ce",
+        "kind": "gear"
+       },
+       "source": "gear",
+       "target": {
+        "id": "16ea2e5c-1b97-4d16-8cbb-f5d70deac8ce",
+        "kind": "gear"
+       }
+      },
+      {
+       "code": "balance_conflict",
+       "metric": "elevation_loss_m",
+       "record": {
+        "id": "16ea2e5c-1b97-4d16-8cbb-f5d70deac8ce",
+        "kind": "gear"
+       },
+       "source": "gear",
+       "target": {
+        "id": "16ea2e5c-1b97-4d16-8cbb-f5d70deac8ce",
+        "kind": "gear"
+       }
+      },
+      {
+       "code": "balance_conflict",
+       "metric": "activity_count",
+       "record": {
+        "id": "16ea2e5c-1b97-4d16-8cbb-f5d70deac8ce",
+        "kind": "gear"
+       },
+       "source": "gear",
+       "target": {
+        "id": "16ea2e5c-1b97-4d16-8cbb-f5d70deac8ce",
+        "kind": "gear"
+       }
+      }
+     ],
+     "inventory": [
+      {
+       "name": "Tour",
+       "scope": "bike",
+       "typeKey": "bike",
+       "condition": "used",
+       "definition": {
+        "role": "primary",
+        "scope": "bike",
+        "target": {
+         "id": "16ea2e5c-1b97-4d16-8cbb-f5d70deac8ce",
+         "kind": "gear"
+        },
+        "typeKey": "bike",
+        "typePath": [
+         "bike"
+        ]
+       },
+       "applicableSportPredicates": []
+      }
+     ],
+     "rotations": {
+      "at": "2026-12-19T15:35:22.162892Z",
+      "groups": []
+     }
+    }
+   }
+  },
+  {
+   "id": "b19e7a40-ee4f-547b-b46e-31ebb5daa5f6",
+   "requestId": "65ff173a-95fe-40b9-bcad-38ddaf734d43",
+   "sequence": 2,
+   "at": "2026-12-19T15:35:22.194788168Z",
+   "order": 0,
+   "kind": "approve",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "gear",
+    "id": "b1f1379d-b9e2-4b58-b17d-ea46d56bd306"
+   },
+   "data": {
+    "identity": {
+     "name": "Found",
+     "scope": "bike",
+     "labels": {
+      "de": "Fahrrad",
+      "en": "Bike",
+      "es": "Bicicleta",
+      "fr": "V\u00e9lo",
+      "it": "Bici"
+     },
+     "labelDe": "Fahrrad",
+     "typeKey": "bike",
+     "condition": "new",
+     "definition": {
+      "role": "primary",
+      "scope": "bike",
+      "target": {
+       "id": "b1f1379d-b9e2-4b58-b17d-ea46d56bd306",
+       "kind": "gear"
+      },
+      "typeKey": "bike",
+      "typePath": [
+       "bike"
+      ]
+     },
+     "approveProposal": true,
+     "applicableSportPredicates": []
+    }
+   }
+  }
+ ]
+}
