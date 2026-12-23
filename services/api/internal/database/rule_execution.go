@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 
@@ -172,10 +173,22 @@ func (t usageTotals) input(id string) map[string]any {
 
 const usageColumns = `total_distance_m,total_elevation_gain_m,total_elevation_loss_m,total_moving_time_s,total_time_s,total_activities,NOT is_retired AND status<>'retired'`
 
-func readUsage(ctx context.Context, tx pgx.Tx, userID, id string) (usageTotals, error) {
-	var t usageTotals
-	err := tx.QueryRow(ctx, `SELECT `+usageColumns+` FROM gear WHERE user_id=$1 AND id=$2 FOR UPDATE`, userID, id).Scan(&t.distance, &t.gain, &t.loss, &t.moving, &t.elapsed, &t.count, &t.active)
-	return t, err
+func readUsage(ctx context.Context, tx pgx.Tx, userID string, ids []string) (map[string]usageTotals, error) {
+	rows, err := tx.Query(ctx, `SELECT id::text,`+usageColumns+` FROM gear WHERE user_id=$1 AND id=ANY($2::uuid[]) ORDER BY id FOR UPDATE`, userID, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	totals := map[string]usageTotals{}
+	for rows.Next() {
+		var id string
+		var t usageTotals
+		if err := rows.Scan(&id, &t.distance, &t.gain, &t.loss, &t.moving, &t.elapsed, &t.count, &t.active); err != nil {
+			return nil, err
+		}
+		totals[id] = t
+	}
+	return totals, rows.Err()
 }
 
 // lockGear locks the union in one order and returns only owned requested IDs,
@@ -409,33 +422,22 @@ func (db *DB) changeAndRefreshUsage(ctx context.Context, userID, activityID stri
 				return err
 			}
 		}
-		changed := map[string]usageTotals{}
-		for _, id := range ids {
-			var pending bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM activities WHERE user_id=$1 AND cardinality(rule_pending_gear_ids)>0 AND $2=ANY(rule_pending_gear_ids))`, userID, id).Scan(&pending); err != nil {
+		var before map[string]usageTotals
+		if deliver {
+			if before, err = readUsage(ctx, tx, userID, ids); err != nil {
 				return err
-			}
-			if pending {
-				continue
-			}
-			before, err := readUsage(ctx, tx, userID, id)
-			if err != nil {
-				return err
-			}
-			if err := db.refreshGearAndDependentUsageStatsOwnerVerifiedOn(ctx, tx, id); err != nil {
-				return err
-			}
-			if !deliver || !before.active || slices.Contains(abandoned, id) {
-				continue
-			}
-			after, err := readUsage(ctx, tx, userID, id)
-			if err != nil {
-				return err
-			}
-			if before != after {
-				changed[id] = after
 			}
 		}
+		if err := db.refreshGearAndDependentUsageStatsOwnerVerifiedOn(ctx, tx, ids...); err != nil || !deliver {
+			return err
+		}
+		changed, err := readUsage(ctx, tx, userID, ids)
+		if err != nil {
+			return err
+		}
+		maps.DeleteFunc(changed, func(id string, after usageTotals) bool {
+			return !before[id].active || before[id] == after || slices.Contains(abandoned, id)
+		})
 		if len(changed) == 0 {
 			return nil
 		}
