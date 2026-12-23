@@ -1,5 +1,25 @@
+import type {
+  WorkshopRef,
+  WorkshopTarget,
+  ServiceEvent,
+  CostPosting,
+  CostReceipt,
+  WorkshopCostView,
+} from '@/api/workshop'
+import { parseLegacyId } from '../legacyReference'
+import type { GearDocument } from '@/api/types'
 import { formatMoney, parseCurrency } from '@/lib/currency'
-import { toUnits } from './costBreakdown'
+import type { OriginalChangeTime, ResolvedChangeTime } from '../changeTimeValue'
+import { toUnits, unitsToAmount } from './costBreakdown'
+import type { CostCancellation, CostChange, CostEntry, CostPayload, CostRow } from './types'
+import { targetKey } from '../rows'
+
+export const stockTarget: WorkshopRef = { kind: 'account' }
+export const stockPayer = ':stock'
+
+export function costTargetKey(target?: WorkshopTarget) {
+  return target?.id && target.kind ? targetKey(target) : ':account'
+}
 
 const grouped =
   /^\d{1,3}(?:(?:\.\d{3})+,\d+|(?:,\d{3})+\.\d+|(?:\.\d{3}){2,}|(?:,\d{3}){2,}|(?:[\s'’]\d{3})+(?:[.,]\d+)?)$/
@@ -37,6 +57,44 @@ export function exactSplit(amount: string, shares: readonly string[], least = 2)
   )
 }
 
+/** The bookings with an amount that belong to a receipt. */
+export function bookedShares(receiptId: string, postings: readonly CostPosting[]) {
+  return postings.filter(posting => posting.state === 'booked' && posting.receiptIds?.includes(receiptId))
+}
+
+/** What the bookings of a split receipt leave of its amount; nothing for other receipts and once it is used up. */
+export function openRest(receipt: CostReceipt | undefined, postings: readonly CostPosting[]) {
+  if (!receipt?.split || !receipt.amount) return undefined
+  const rest = remainingUnits(
+    receipt.amount,
+    bookedShares(receipt.id, postings).map(posting => posting.amount ?? ''),
+  )
+  return rest !== undefined && rest > 0n ? unitsToAmount(rest) : undefined
+}
+
+interface Money {
+  amount?: string
+  currency?: string
+}
+
+/** What a receipt states: the ledger's record first, else what was noted with its file. */
+export function receiptMoney(receipt?: Money, document?: GearDocument): Money {
+  // Files stored without an amount can carry a currency nobody chose.
+  const noted = document?.document_amount == null ? undefined : document
+  return {
+    amount: receipt?.amount || (noted && String(noted.document_amount)),
+    currency: receipt?.currency || noted?.document_currency,
+  }
+}
+
+/**
+ * Starting values of the money fields. The account's currency is offered only for an amount still to be entered;
+ * a recorded amount without a currency waits for an explicit choice.
+ */
+export function offeredMoney(known: Money, accountCurrency?: string) {
+  return { amount: known.amount ?? '', currency: known.currency || (known.amount ? '' : (accountCurrency ?? '')) }
+}
+
 export function formatCostAmount(amount: string | undefined | null, code: string | undefined, lang: string) {
   const value = typeof amount === 'string' && /^\d+(?:\.\d+)?$/.test(amount) ? amount : undefined
   if (value === undefined) return '—'
@@ -72,4 +130,99 @@ export function formatRatio(value: number | undefined, code: string | undefined,
   const digits: Intl.NumberFormatOptions =
     value > 0 && value < 0.01 ? { maximumSignificantDigits: 3 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 }
   return new Intl.NumberFormat(lang, currency ? { style: 'currency', currency, ...digits } : digits).format(value)
+}
+
+export function costCommand(
+  target: WorkshopRef,
+  time: string | Extract<ResolvedChangeTime, { ok: true }>,
+  cost: CostPayload,
+  supersedes?: string,
+): CostChange {
+  const { at, anchor, beforeId } =
+    typeof time === 'string' ? { at: time, anchor: undefined, beforeId: undefined } : time
+  return { kind: 'cost', target, at, beforeId, data: { cost, anchor }, supersedes }
+}
+
+export function costTarget(posting: CostPosting) {
+  return posting.target?.id ? posting.target : stockTarget
+}
+
+/** Whose costs an expense most likely is: the equipment itself, or the one a part is mounted on; empty when open. */
+export function suggestedPayer(target: WorkshopTarget | undefined, rows: readonly CostRow[]) {
+  if (target?.kind === 'gear') return target.id
+  return rows.find(row => target && targetKey(row.target) === targetKey(target))?.today?.gearId ?? ''
+}
+
+export function payerEntry(value: string) {
+  return value === stockPayer ? { storage: true } : { payerGearId: value || undefined }
+}
+
+export function serviceReference(event: Pick<ServiceEvent, 'legacy' | 'id'>) {
+  return event.legacy ? { legacyServiceId: event.id } : { serviceId: event.id }
+}
+
+export function createReceipt(receipt: CostReceipt, at: string, costs?: WorkshopCostView | null) {
+  const { id, amount, currency, split } = receipt
+  return costCommand(stockTarget, at, { receipt: { id, amount, currency, split } }, costs?.receiptOperations?.[id])
+}
+
+export function registerReceiptLinks(ids: readonly string[], at: string, costs?: WorkshopCostView | null) {
+  const known = new Set(costs?.receipts?.map(receipt => receipt.id))
+  return [...new Set(ids)].filter(id => !known.has(id)).map(id => createReceipt({ id }, at))
+}
+
+/** The time a posting was recorded with, if it has one. */
+export function postingTime(posting?: CostPosting, costs?: WorkshopCostView | null): OriginalChangeTime | undefined {
+  if (!posting?.at) return undefined
+  const anchor = costs?.anchors?.[posting.id]
+  return {
+    at: posting.at,
+    anchor: anchor && { activityId: anchor.activityId, boundary: anchor.boundary },
+    drifted: anchor?.drifted,
+  }
+}
+
+export function editPosting(
+  costs: WorkshopCostView,
+  original: CostPosting,
+  entry: Partial<CostEntry>,
+  time: CostChange['at'] | Extract<ResolvedChangeTime, { ok: true }>,
+) {
+  const {
+    kind,
+    state,
+    payerGearId,
+    storage,
+    amount,
+    currency,
+    serviceId,
+    fundingPostingId,
+    chargeReceiptId,
+    receiptIds,
+  } = original
+  return costCommand(
+    costTarget(original),
+    time,
+    {
+      posting: {
+        kind,
+        state: state === 'ambiguous' ? 'unknownPrice' : state,
+        payerGearId,
+        storage,
+        amount,
+        currency,
+        ...(serviceId ? serviceReference({ id: serviceId, legacy: costs.legacyServices?.includes(serviceId) }) : {}),
+        fundingPostingId,
+        chargeReceiptId,
+        receiptIds,
+        ...entry,
+        legacy: parseLegacyId(original.id),
+      },
+    },
+    costs.operations?.[original.id],
+  )
+}
+
+export function postingDecision(posting: CostPosting, action: CostCancellation, at: string) {
+  return costCommand(costTarget(posting), at, { decision: { postingId: posting.id, action } })
 }
