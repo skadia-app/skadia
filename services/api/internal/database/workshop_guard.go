@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
@@ -181,4 +182,33 @@ func (db *DB) withWorkshopPreview(ctx context.Context, owner string, plan func(t
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+var ErrWorkshopPreviewRequired = errors.New("workshop_preview_required")
+
+// IsWorkshopPreviewRequired recognizes both preflight conflicts and rejected
+// writes, including wrapped errors from legacy methods and assistant tools.
+func IsWorkshopPreviewRequired(err error) bool {
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	return errors.Is(err, ErrWorkshopPreviewRequired) || ok && pgErr.Code == "SK409"
+}
+
+// IsWorkshopBusy recognizes a legacy write refused only because another
+// writer holds the account's workshop lock. Retrying later succeeds.
+func IsWorkshopBusy(err error) bool {
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	return errors.Is(err, ErrWorkshopBusy) || ok && pgErr.Code == "SK423"
+}
+
+// RequireLegacyWorkshopTx rejects ambiguous operations even if a particular
+// payload happens to change no guarded columns (e.g. a full component list).
+func RequireLegacyWorkshopTx(ctx context.Context, tx pgx.Tx, userID string) error {
+	_, err := tx.Exec(ctx, `SELECT workshop_require_legacy($1)`, userID)
+	if IsWorkshopPreviewRequired(err) {
+		return ErrWorkshopPreviewRequired
+	}
+	if IsWorkshopBusy(err) {
+		return ErrWorkshopBusy
+	}
+	return err
 }

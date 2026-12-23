@@ -9,11 +9,14 @@ import (
 // Sentinel errors returned by DB functions. Callers should use errors.Is
 // instead of string-matching on err.Error().
 var (
-	ErrNotFound               = errors.New("not found")
-	ErrActivityNotFound       = errors.New("activity not found")
-	ErrGearNotFound           = errors.New("gear not found")
-	ErrComponentNotFound      = errors.New("component not found")
-	ErrChainRotationNotFound  = errors.New("chain rotation not found")
+	ErrNotFound              = errors.New("not found")
+	ErrActivityNotFound      = errors.New("activity not found")
+	ErrGearNotFound          = errors.New("gear not found")
+	ErrGearMergeSelf         = errors.New("gear cannot be merged into itself")
+	ErrComponentNotFound     = errors.New("component not found")
+	ErrChainRotationNotFound = errors.New("chain rotation not found")
+	// ErrRotationMetric names a swap interval in a metric rotations do not offer.
+	ErrRotationMetric         = errors.New("unsupported swap interval metric")
 	ErrServiceEventNotFound   = errors.New("service event not found")
 	ErrBikeSetupNotFound      = errors.New("bike setup not found")
 	ErrReadOnly               = errors.New("read-only")

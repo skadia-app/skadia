@@ -31,12 +31,33 @@ var (
 	ErrWorkshopServerOnly = fmt.Errorf("%w: operation kind is created by the server only", ErrWorkshopInvalid)
 )
 
+// workshopServerOnlyKinds are operation kinds no client request may
+// contain. A takeover switches the account to the workshop journal; only
+// RunWorkshopTakeover plans and commits it, after its blocker checks, and
+// records the outcome in workshop_takeover_checks. An archive restore
+// replays the user's own journal without a request.
+var workshopServerOnlyKinds = map[string]bool{"takeover": true}
+
+// ValidateClient rejects a request from a client (the workshop preview and
+// commit endpoints) that contains an operation kind only the server
+// creates. Server code builds its requests itself and does not call it.
+func (r WorkshopRequest) ValidateClient() error {
+	for _, change := range r.Changes {
+		if workshopServerOnlyKinds[change.Kind] {
+			return ErrWorkshopServerOnly
+		}
+	}
+	return nil
+}
+
 type WorkshopRequest struct {
 	RequestID string            `json:"requestId"`
 	Revision  string            `json:"revision"`
 	Changes   []WorkshopChange  `json:"changes"`
 	Decisions map[string]string `json:"decisions,omitempty"`
 	Digest    string            `json:"digest,omitempty"`
+	// source is set only by the server for changes it derives itself.
+	source string
 	// asked names the parts whose mountings the findings of planned changes
 	// ask about.
 	asked map[string]bool
@@ -46,6 +67,8 @@ type WorkshopRef struct {
 	Kind     string `json:"kind"`
 	ID       string `json:"id,omitempty"`
 	LocalRef string `json:"localRef,omitempty"`
+	// createID is the ID the server chose for a created item.
+	createID string
 }
 
 type WorkshopChange struct {
@@ -278,8 +301,22 @@ func (db *DB) workshopTx(ctx context.Context, userID string, opts pgx.TxOptions)
 	return beginUserTx(ctx, db.Pool, userID, opts)
 }
 
-// workshopCommit adjusts an attempt to commit.
+// workshopCommit adjusts a commit for callers other than the API request.
 type workshopCommit struct {
+	// tryLock returns ErrWorkshopBusy instead of waiting for the lock.
+	tryLock bool
+	// prepare runs under the lock before the plan; an error aborts.
+	prepare func(ctx context.Context, tx pgx.Tx) error
+	// derive builds the changes of a derived request from the locked state
+	// they are planned on. It may write what needs no journal entry itself;
+	// without a change that is all the commit does.
+	derive func(ctx context.Context, tx pgx.Tx, s *workshopSnapshot) ([]WorkshopChange, error)
+	// record runs after the journal was appended, in the same transaction.
+	record func(ctx context.Context, tx pgx.Tx, preview WorkshopPreview, revision string) error
+	// source marks a change the server derived from an older endpoint,
+	// import or assistant. It is planned against the current revision and
+	// committed only when the plan raises no blocking issue.
+	source string
 	// holdRevision makes other writers of the source data wait for this
 	// commit instead of making it stale. The commit then reads after it has
 	// its locks: a snapshot taken before them fails again with every write
@@ -294,18 +331,26 @@ func (db *DB) CommitWorkshop(ctx context.Context, userID string, r WorkshopReque
 }
 
 func (db *DB) commitWorkshop(ctx context.Context, userID string, r WorkshopRequest, c workshopCommit) (WorkshopResult, error) {
-	hash, err := r.hash(userID)
-	if err != nil {
-		return WorkshopResult{}, err
+	var hash string
+	if c.source == "" {
+		var err error
+		hash, err = r.hash(userID)
+		if err != nil {
+			return WorkshopResult{}, err
+		}
+		if r.Digest == "" {
+			return WorkshopResult{}, invalidWorkshop(WorkshopInvalidRequest, nil)
+		}
 	}
-	if r.Digest == "" {
-		return WorkshopResult{}, invalidWorkshop(WorkshopInvalidRequest, nil)
+	attempts := 10
+	if c.tryLock {
+		attempts = 3
 	}
-	for i := range 10 {
+	for i := range attempts {
 		// Activity processing raises the revision with every write. An
 		// account it keeps changing would never see a commit succeed, so
 		// later attempts hold the revision from the start.
-		c.holdRevision = i >= 2
+		c.holdRevision = i >= 2 && !c.tryLock
 		result, err := db.commitWorkshopOnce(ctx, userID, r, hash, c)
 		if !isTransientPgError(err) {
 			return result, err
@@ -328,7 +373,15 @@ func (db *DB) commitWorkshopOnce(ctx context.Context, userID string, r WorkshopR
 		return empty, err
 	}
 	defer tx.Rollback(ctx)
-	if err := lockWorkshop(ctx, tx, userID); err != nil {
+	if c.tryLock {
+		// Legacy writers only try the shared side of this lock. Waiting here
+		// would make all of them fail until the current holder finishes.
+		if locked, err := tryLockWorkshop(ctx, tx, userID); err != nil {
+			return empty, err
+		} else if !locked {
+			return empty, ErrWorkshopBusy
+		}
+	} else if err := lockWorkshop(ctx, tx, userID); err != nil {
 		return empty, err
 	}
 	var old WorkshopResult
@@ -336,7 +389,9 @@ func (db *DB) commitWorkshopOnce(ctx context.Context, userID string, r WorkshopR
 	err = tx.QueryRow(ctx, `SELECT COALESCE(body_hash=$3 AND digest=$4,false),COALESCE(result,'{}')
  FROM workshop_requests WHERE user_id=$1 AND id=$2`, userID, r.RequestID, hash, r.Digest).Scan(&matches, &old)
 	if err == nil {
-		if !matches {
+		// The server names a derived request after its cause, see
+		// WithWorkshopRequest: the same name is the same change.
+		if !matches && c.source == "" {
 			return empty, ErrWorkshopStale
 		}
 		return old, nil
@@ -344,16 +399,24 @@ func (db *DB) commitWorkshopOnce(ctx context.Context, userID string, r WorkshopR
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return empty, err
 	}
-	if c.holdRevision {
+	if c.prepare != nil || c.holdRevision {
 		// Other writers of equipment lock the account row last, when their
-		// transaction raises the revision. Lock in the same order.
+		// transaction raises the revision. Lock in the same order; prepare
+		// may take a part number from the account row.
 		if err := lockWorkshopInventory(ctx, tx, userID); err != nil {
 			return empty, err
 		}
+	}
+	if c.holdRevision {
 		if err := ensureWorkshopAccount(ctx, tx, userID); err != nil {
 			return empty, err
 		}
 		if err := holdWorkshopRevision(ctx, tx, userID); err != nil {
+			return empty, err
+		}
+	}
+	if c.prepare != nil {
+		if err := c.prepare(ctx, tx); err != nil {
 			return empty, err
 		}
 	}
@@ -364,9 +427,30 @@ func (db *DB) commitWorkshopOnce(ctx context.Context, userID string, r WorkshopR
 	if err != nil {
 		return empty, err
 	}
+	if c.source != "" {
+		if c.derive != nil {
+			if r.Changes, err = c.derive(ctx, tx, s); err != nil {
+				return empty, err
+			}
+			if len(r.Changes) == 0 {
+				return empty, tx.Commit(ctx)
+			}
+		}
+		// A derived change has no client preview to compare against.
+		r.Revision, r.source = s.revision, c.source
+		if hash, err = r.hash(userID); err != nil {
+			return empty, err
+		}
+	}
 	preview, p, err := s.planRequest(ctx, tx, r, hash)
 	if err != nil {
 		return empty, err
+	}
+	if c.source != "" {
+		if conflict := workshopCompatConflict(preview); conflict != nil {
+			return empty, conflict
+		}
+		r.Digest = preview.Digest
 	}
 	if preview.Digest != r.Digest {
 		return empty, ErrWorkshopStale
@@ -430,6 +514,11 @@ func (db *DB) commitWorkshopOnce(ctx context.Context, userID string, r WorkshopR
 	}
 	if err := appendWorkshopOperations(ctx, tx, userID, preview.Operations); err != nil {
 		return empty, err
+	}
+	if c.record != nil {
+		if err := c.record(ctx, tx, preview, out.Revision); err != nil {
+			return empty, err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return empty, err
@@ -705,7 +794,7 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 		var err error
 		op := workshop.Operation{ID: uuid.NewSHA1(uuid.MustParse(r.RequestID), []byte(s.owner+":"+strconv.Itoa(i))).String(),
 			RequestID: r.RequestID, Sequence: sequence, At: change.At.UTC(), Target: workshop.Target{Kind: change.Target.Kind, ID: target},
-			Kind: change.Kind, Version: 1, Data: change.Data, Source: "manual", Supersedes: change.Supersedes, BeforeID: change.BeforeID}
+			Kind: change.Kind, Version: 1, Data: change.Data, Source: cmp.Or(r.source, "manual"), Supersedes: change.Supersedes, BeforeID: change.BeforeID}
 		if change.Ref != "" && (op.Kind != "service" && op.Kind != "cost" || op.Supersedes != "" || !localWorkshopName.MatchString(change.Ref) || bindings[change.Ref] != "") {
 			return preview, p, invalidWorkshop(WorkshopInvalidRequest, nil)
 		}

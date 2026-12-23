@@ -49,6 +49,9 @@ func (s *workshopSnapshot) register(ctx context.Context, tx pgx.Tx, refs worksho
 			return invalidWorkshop(WorkshopInvalidRequest, nil)
 		}
 		op.Target.ID = uuid.NewSHA1(uuid.MustParse(op.ID), []byte("inventory:"+ref.LocalRef)).String()
+		if ref.createID != "" {
+			op.Target.ID = ref.createID
+		}
 		refs[ref.LocalRef] = op.Target
 	} else if op.Kind == "edit" {
 		id, err := refs.resolve(s, op.Target.Kind, op.Target.ID)
