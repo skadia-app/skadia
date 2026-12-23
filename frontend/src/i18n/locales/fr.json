@@ -6538,6 +6538,9 @@
     }
   },
   "workshop": {
+    "rotation": {
+      "noLimit": "Aucun intervalle de remplacement défini"
+    },
     "care": {
       "metrics": {
         "distance_m": "Distance",

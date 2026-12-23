@@ -6538,6 +6538,9 @@
     }
   },
   "workshop": {
+    "rotation": {
+      "noLimit": "Kein Wechselintervall festgelegt"
+    },
     "care": {
       "metrics": {
         "distance_m": "Distanz",
