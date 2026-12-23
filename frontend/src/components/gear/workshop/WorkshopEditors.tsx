@@ -4,6 +4,9 @@ import { type WorkshopResult, type WorkshopRow, type WorkshopView } from '@/api/
 import { useCatalogAddition } from './catalog/useCatalogAddition'
 import { ChangeTime, type ChangeTimeValue } from './ChangeTime'
 import { resolveChangeTime } from './changeTimeValue'
+import { EditorDialog } from './maintenance/Maintenance'
+import { CareCost } from './maintenance/CareCost'
+import type { CareCostContext, CareEditor, MaintenanceProps } from './maintenance/types'
 import { PartEditorHost } from './editor/PartEditorHost'
 import { WorkshopDialog } from './WorkshopDialog'
 import { isPartIntent, type PartEditorContext, type PartEditorIntent } from './editor/plan'
@@ -17,28 +20,31 @@ import { useConfirmation } from './WorkshopConfirmation'
 import type { useWorkshopLinks } from './workshopLinks'
 import { LoadFailed, ReadState } from './readState'
 
-type Editor = {
-  kind: 'part'
-  intent: PartEditorIntent
-  row?: WorkshopRow
-  time: ChangeTimeValue
-  initialTypeKey?: string
-  initialSlot?: string
-  initialReplacement?: string
-  /** The editor went on to the other way of dealing with a fill or set. */
-  mode?: 'swap' | 'work'
-}
+type Editor =
+  | {
+      kind: 'part'
+      intent: PartEditorIntent
+      row?: WorkshopRow
+      time: ChangeTimeValue
+      initialTypeKey?: string
+      initialSlot?: string
+      initialReplacement?: string
+      /** The editor went on to the other way of dealing with a fill or set. */
+      mode?: 'swap' | 'work'
+    }
+  | { kind: 'care'; editor: CareEditor; row?: WorkshopRow }
 
 export interface WorkshopEditorsInput {
   /** The view whose revision and zone the confirmation starts from. */
   view: WorkshopView
   /** The equipment row of the page, with its identity. */
   gearRow?: WorkshopRow
-  /** Parts of the page, used for names in previews. */
+  /** Parts of the page, used for names in previews and as care targets. */
   rows: readonly WorkshopRow[]
   links: ReturnType<typeof useWorkshopLinks>
   /** Load the complete account inventory, e.g. while a rotation needs spare parts. */
   inventoryNeeded?: boolean
+  renderCostFields?: (context: CareCostContext) => ReactNode
 }
 
 /** What an open editor works on: the entries as they were when it opened. */
@@ -56,7 +62,14 @@ function builtFrom(base: EditorBase, { past, rows }: DatedInventory, now?: strin
  * One editor host per page: it owns which editor is open, the change time of
  * part editors and the confirmation of every workshop change.
  */
-export function useWorkshopEditors({ view, gearRow, rows, links, inventoryNeeded = false }: WorkshopEditorsInput) {
+export function useWorkshopEditors({
+  view,
+  gearRow,
+  rows,
+  links,
+  inventoryNeeded = false,
+  renderCostFields,
+}: WorkshopEditorsInput) {
   const actionLabel = usePartActionLabel()
   const [editor, setEditor] = useState<Editor>()
   // Editors need the frozen definitions (templates, slots, fields) of every
@@ -64,6 +77,11 @@ export function useWorkshopEditors({ view, gearRow, rows, links, inventoryNeeded
   const inventory = useRecords(inventoryQuery, inventoryNeeded || !!editor, true)
   const inventoryRows = inventory.view?.items ?? []
   const all = uniqueRows(gearRow && [gearRow], rows, inventoryRows)
+  // The entry's own target is always among the rows, even where the page lists
+  // none of its own, as in the parts stock.
+  const careTargetRow =
+    editor?.kind === 'care' && editor.editor.target ? (lookup(all, editor.editor.target) ?? editor.row) : undefined
+  const careRows = uniqueRows(gearRow && [gearRow], rows, careTargetRow && [careTargetRow])
   const { start, confirmation } = useConfirmation(view, all, links.reviewLinks, inventory.view?.revision)
   const addToCatalog = useCatalogAddition(start)
   const zone = view.zone
@@ -85,12 +103,26 @@ export function useWorkshopEditors({ view, gearRow, rows, links, inventoryNeeded
   const close = () => show()
   const now = (): ChangeTimeValue => ({ mode: 'now' })
 
-  const open: WorkshopPartChange = (intent, row, _taskId, options) => {
-    if (isPartIntent(intent)) show({ kind: 'part', intent, row, time: now(), initialTypeKey: options?.typeKey })
+  const open: WorkshopPartChange = (intent, row, taskId, options) => {
+    if (intent === 'service' || intent === 'interval') {
+      const target = row?.target
+      show({
+        kind: 'care',
+        editor: intent === 'service' ? { kind: 'event', target, taskId } : { kind: 'task', target },
+        row,
+      })
+    } else if (isPartIntent(intent)) {
+      show({ kind: 'part', intent, row, time: now(), initialTypeKey: options?.typeKey })
+    }
   }
 
   function openNewPart(typeKey: string, slot?: string) {
     show({ kind: 'part', intent: 'create', time: now(), initialTypeKey: typeKey, initialSlot: slot })
+  }
+
+  /** Opens a maintenance or measurement editor, e.g. to edit one interval of a part. */
+  function openCare(editor: CareEditor) {
+    show({ kind: 'care', editor })
   }
 
   /**
@@ -125,8 +157,27 @@ export function useWorkshopEditors({ view, gearRow, rows, links, inventoryNeeded
     setEditor(current => (current?.kind === 'part' ? { ...current, time: value } : current))
   }
 
+  const careProps: MaintenanceProps = {
+    rows: careRows,
+    zone,
+    now: view.now,
+    onReview: (changes, onCommitted) => start(changes, () => onCommitted()),
+    // Work on equipment or a part can carry its cost, as from the maintenance plan.
+    renderCostFields:
+      renderCostFields ??
+      (context => (
+        <CareCost
+          context={context}
+          rows={careRows}
+          gearId={gearRow?.target.kind === 'gear' ? gearRow.target.id : undefined}
+        />
+      )),
+  }
+
   let dialog: ReactNode = null
-  if (editor?.kind === 'part') {
+  if (editor?.kind === 'care') {
+    dialog = <EditorDialog editor={editor.editor} props={careProps} onClose={close} />
+  } else if (editor?.kind === 'part') {
     const { resolved, now, recordsAt, render } = time(editor.time, updateTime)
     const row = editor.row && (lookup(base?.inventory ?? inventoryRows, editor.row.target) ?? editor.row)
     dialog = (
@@ -189,6 +240,7 @@ export function useWorkshopEditors({ view, gearRow, rows, links, inventoryNeeded
   return {
     open,
     openNewPart,
+    openCare,
     start,
     inventory: inventoryRows,
     inventoryPending: inventory.pending,

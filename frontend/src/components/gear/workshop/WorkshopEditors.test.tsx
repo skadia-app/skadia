@@ -8,7 +8,7 @@ import { i18n } from '@/i18n/i18n'
 import { useWorkshopEditors, type WorkshopEditorsInput } from './WorkshopEditors'
 import { useWorkshopLinks } from './workshopLinks'
 
-const { records, start, partEditor, review } = vi.hoisted(() => ({
+const { records, start, partEditor, careDialog, review } = vi.hoisted(() => ({
   // The part the part editor's change keeps working on, e.g. the replacement of a swap.
   review: {
     target: { kind: 'part', localRef: 'newPart' } as { kind: string; id?: string; localRef?: string },
@@ -16,6 +16,7 @@ const { records, start, partEditor, review } = vi.hoisted(() => ({
   records: vi.fn(),
   start: vi.fn(),
   partEditor: vi.fn(),
+  careDialog: vi.fn(),
 }))
 
 vi.mock('@/lib/gearSchema', async importOriginal => {
@@ -44,6 +45,12 @@ vi.mock('./editor/PartEditorHost', () => ({
         part editor {props.intent}
       </button>
     )
+  },
+}))
+vi.mock('./maintenance/Maintenance', () => ({
+  EditorDialog: (props: { editor: { kind: string } }) => {
+    careDialog(props)
+    return <div>care editor {props.editor.kind}</div>
   },
 }))
 vi.mock('@/providers/UserProvider', () => ({
@@ -85,6 +92,12 @@ function Host(props: Partial<WorkshopEditorsInput>) {
       <p data-testid="search">{search}</p>
       <button type="button" onClick={() => editors.open('swap', chain)}>
         swap
+      </button>
+      <button type="button" onClick={() => editors.open('service', chain, 'task-1')}>
+        service
+      </button>
+      <button type="button" onClick={() => editors.open('interval', chain)}>
+        interval
       </button>
       {editors.element}
     </>
@@ -231,5 +244,36 @@ describe('useWorkshopEditors', () => {
     expect(container.contains(editor)).toBe(false)
     expect(sheet.compareDocumentPosition(editor) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(editor.closest('[role="dialog"]')?.parentElement).toBe(document.body)
+  })
+
+  it('logs maintenance with its cost', () => {
+    show()
+    fireEvent.click(screen.getByRole('button', { name: 'service' }))
+    expect(careDialog.mock.lastCall?.[0].props.renderCostFields).toEqual(expect.any(Function))
+  })
+
+  it('routes service and interval intents to the care editors', () => {
+    show()
+    fireEvent.click(screen.getByRole('button', { name: 'service' }))
+    expect(careDialog.mock.lastCall?.[0].editor).toEqual({ kind: 'event', target: chain.target, taskId: 'task-1' })
+    expect(careDialog.mock.lastCall?.[0].props.rows.map((item: WorkshopRow) => item.name)).toEqual([
+      'Trail bike',
+      'Chain #3',
+    ])
+    fireEvent.click(screen.getByRole('button', { name: 'interval' }))
+    expect(careDialog.mock.lastCall?.[0].editor).toEqual({ kind: 'task', target: chain.target })
+
+    const onCommitted = vi.fn()
+    careDialog.mock.lastCall?.[0].props.onReview([{ kind: 'service' }], onCommitted)
+    act(() => start.mock.lastCall?.[1]())
+    expect(onCommitted).toHaveBeenCalled()
+  })
+
+  it('reaches the chosen part from pages that list no rows of their own, such as the parts stock', () => {
+    show({ gearRow: undefined, rows: [] })
+    for (const intent of ['service', 'interval']) {
+      fireEvent.click(screen.getByRole('button', { name: intent }))
+      expect(careDialog.mock.lastCall?.[0].props.rows).toEqual([chain])
+    }
   })
 })
