@@ -6701,7 +6701,7 @@
       "subType": "Subtype",
       "type": "Type",
       "typeSuggestions": "Type suggestions",
-      "useCustomType": "Use \"{{value}}\"",
+      "useCustomType": "Use “{{value}}”",
       "weight": "Weight",
       "weightG": "Weight (g)",
       "yes": "Yes",
@@ -6827,7 +6827,7 @@
       "chooseTarget": "Choose target gear...",
       "customType": "Custom type",
       "empty": "No parts yet.",
-      "hierarchy": "Component hierarchy",
+      "hierarchy": "Part hierarchy",
       "history": "History",
       "loadingHistory": "Loading history...",
       "noCompatibleTarget": "No compatible target found.",
@@ -6836,7 +6836,7 @@
       "serialNumber": "Serial number",
       "title": "Parts",
       "transfer": "Transfer",
-      "transferComponent": "Transfer component",
+      "transferComponent": "Transfer part",
       "transferFailed": "Transfer failed.",
       "transferHistory": "Transfer history",
       "typeRequired": "Type *",
@@ -9108,7 +9108,7 @@
         "profileTitle": "Physiological profile",
         "profileDescription": "Manage body data, FTP, LTHR, and heart-rate values",
         "gearTitle": "Gear",
-        "gearDescription": "Manage bikes, shoes, accessories, and components",
+        "gearDescription": "Manage bikes, shoes, accessories, and parts",
         "tagsTitle": "Tags",
         "tagsDescription": "Create and manage tags for activities",
         "rulesTitle": "Automation rules",
@@ -9137,8 +9137,8 @@
     "reprocess": {
       "title": "Reprocess",
       "description": "Reprocess activities: depending on scope, original files are parsed again or derived data is updated from the existing Enrichment basis. {{preservation}}",
-      "preservationCopy": "Manual titles, descriptions, and visibility are preserved. Tags remain unchanged only when \"Tags\" is not selected; with \"Tags\", automation and system tags are evaluated again.",
-      "preservationWithoutTags": "Manual titles, descriptions, and visibility are preserved. Tags remain unchanged as long as \"Tags\" is not selected.",
+      "preservationCopy": "Manual titles, descriptions, and visibility are preserved. Tags remain unchanged only when “Tags” is not selected; with “Tags”, automation and system tags are evaluated again.",
+      "preservationWithoutTags": "Manual titles, descriptions, and visibility are preserved. Tags remain unchanged as long as “Tags” is not selected.",
       "modeAll": "All / filters",
       "modeSelection": "Selection",
       "searchPlaceholder": "Search title or sport...",
@@ -9952,12 +9952,12 @@
   },
   "gearZones": {
     "componentDetail": {
-      "componentType": "Component type",
-      "noAttributes": "No attributes are defined for this component type.",
+      "componentType": "Part type",
+      "noAttributes": "No fields are defined for this part type.",
       "selectType": "Choose type...",
       "presetGearType": "Gear type preset",
       "presetGearTypeNone": "No preset",
-      "presetGearTypeHelp": "You can only transfer this component to gear of the selected type.",
+      "presetGearTypeHelp": "You can only transfer this part to gear of the selected type.",
       "unsavedChangesConfirm": "Discard changes? Unsaved input will be lost.",
       "customFieldsHeader": "Custom fields",
       "customFieldsHint": "Custom fields are stored separately from the schema.",
@@ -9967,19 +9967,19 @@
       "customFieldSave": "Add",
       "customFieldCancel": "Cancel",
       "deleteCustomField": "Delete {{field}}",
-      "defaultComponentTitle": "Component",
+      "defaultComponentTitle": "Part",
       "close": "Close",
       "save": "Save",
       "cancel": "Cancel"
     },
     "componentSlotList": {
-      "addComponent": "+ Add component",
+      "addComponent": "+ Add part",
       "optional": "(optional)",
       "noComponent": "—",
       "componentArrow": "▸"
     },
     "componentsTab": {
-      "empty": "No components yet."
+      "empty": "No parts yet."
     },
     "sportsTab": {
       "title": "Default sports",
@@ -10001,12 +10001,12 @@
       "searchPlaceholder": "Search...",
       "noOptions": "No more options",
       "removeChip": "Remove {{label}}",
-      "customValueLabel": "Use \"{{value}}\""
+      "customValueLabel": "Use “{{value}}”"
     },
     "searchableEnumInput": {
       "searchPlaceholder": "Search...",
       "noResults": "No results",
-      "customValueLabel": "Use \"{{value}}\""
+      "customValueLabel": "Use “{{value}}”"
     },
     "zoneEditor": {
       "source": {

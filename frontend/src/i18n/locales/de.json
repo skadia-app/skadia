@@ -3570,7 +3570,7 @@
         "visibility": "Sichtbarkeit",
         "title": "Titel",
         "description": "Beschreibung",
-        "elapsed_time_s": "Gesamtzeit",
+        "elapsed_time_s": "Verstrichene Zeit",
         "moving_time_s": "Bewegungszeit",
         "weekday": "Wochentag",
         "month": "Monat",
@@ -3603,7 +3603,7 @@
         "gear_id": "Ausrüstung",
         "gear_total_distance_m": "Gesamtdistanz",
         "gear_total_moving_time_s": "Gesamt-Bewegungszeit",
-        "gear_total_time_s": "Gesamtzeit",
+        "gear_total_time_s": "Verstrichene Zeit gesamt",
         "gear_total_elevation_gain_m": "Höhenmeter gesamt",
         "gear_total_elevation_loss_m": "Höhenverlust gesamt",
         "gear_total_activities": "Aktivitäten gesamt",
@@ -6701,7 +6701,7 @@
       "subType": "Untertyp",
       "type": "Typ",
       "typeSuggestions": "Typvorschläge",
-      "useCustomType": "\"{{value}}\" verwenden",
+      "useCustomType": "„{{value}}“ verwenden",
       "weight": "Gewicht",
       "weightG": "Gewicht (g)",
       "yes": "Ja",
@@ -6827,7 +6827,7 @@
       "chooseTarget": "Zielausrüstung wählen...",
       "customType": "Eigener Typ",
       "empty": "Noch keine Teile.",
-      "hierarchy": "Komponenten-Hierarchie",
+      "hierarchy": "Aufbau der Teile",
       "history": "Historie",
       "loadingHistory": "Lade Historie...",
       "noCompatibleTarget": "Kein kompatibles Ziel gefunden.",
@@ -6836,7 +6836,7 @@
       "serialNumber": "Seriennummer",
       "title": "Teile",
       "transfer": "Übertragen",
-      "transferComponent": "Komponente übertragen",
+      "transferComponent": "Teil übertragen",
       "transferFailed": "Übertragung fehlgeschlagen.",
       "transferHistory": "Übertragungen",
       "typeRequired": "Typ *",
@@ -9108,7 +9108,7 @@
         "profileTitle": "Physiologisches Profil",
         "profileDescription": "Körperdaten, FTP, LTHR und Herzfrequenz-Werte verwalten",
         "gearTitle": "Ausrüstung",
-        "gearDescription": "Räder, Schuhe, Zubehör und Komponenten verwalten",
+        "gearDescription": "Räder, Schuhe, Zubehör und Teile verwalten",
         "tagsTitle": "Tags",
         "tagsDescription": "Tags für Aktivitäten erstellen und verwalten",
         "rulesTitle": "Automatisierungsregeln",
@@ -9137,8 +9137,8 @@
     "reprocess": {
       "title": "Neu verarbeiten",
       "description": "Aktivitäten neu verarbeiten: Je nach Umfang werden Originaldateien erneut geparst oder abgeleitete Daten aus bestehender Enrichment-Basis aktualisiert. {{preservation}}",
-      "preservationCopy": "Manuelle Titel, Beschreibung und Sichtbarkeit bleiben erhalten. Tags bleiben nur unverändert, wenn \"Tags\" nicht ausgewählt ist; bei \"Tags\" werden Automations- und Systemtags neu ausgewertet.",
-      "preservationWithoutTags": "Manuelle Titel, Beschreibung und Sichtbarkeit bleiben erhalten. Tags bleiben unverändert, solange \"Tags\" nicht ausgewählt ist.",
+      "preservationCopy": "Manuelle Titel, Beschreibung und Sichtbarkeit bleiben erhalten. Tags bleiben nur unverändert, wenn „Tags“ nicht ausgewählt ist; bei „Tags“ werden Automations- und Systemtags neu ausgewertet.",
+      "preservationWithoutTags": "Manuelle Titel, Beschreibung und Sichtbarkeit bleiben erhalten. Tags bleiben unverändert, solange „Tags“ nicht ausgewählt ist.",
       "modeAll": "Alle / Filter",
       "modeSelection": "Auswahl",
       "searchPlaceholder": "Titel oder Sportart suchen...",
@@ -9804,7 +9804,7 @@
       "duration": "Dauer",
       "elevationGain": "Höhenmeter",
       "elevationGainUp": "Höhenmeter ↑",
-      "elevationLoss": "Tiefenmeter",
+      "elevationLoss": "Abstieg",
       "elevationLossDown": "Höhenmeter ↓",
       "movingTime": "Bewegungszeit",
       "time": "Zeit",
@@ -9952,12 +9952,12 @@
   },
   "gearZones": {
     "componentDetail": {
-      "componentType": "Bauteiltyp",
-      "noAttributes": "Keine Attribute für diesen Bauteiltyp definiert.",
+      "componentType": "Teiletyp",
+      "noAttributes": "Für diesen Teiletyp sind keine Felder definiert.",
       "selectType": "Typ wählen...",
       "presetGearType": "Voreingestellter Ausrüstungstyp",
       "presetGearTypeNone": "Keine Voreinstellung",
-      "presetGearTypeHelp": "Die Komponente kann nur auf Ausrüstung des gewählten Typs übertragen werden.",
+      "presetGearTypeHelp": "Das Teil kann nur auf Ausrüstung des gewählten Typs übertragen werden.",
       "unsavedChangesConfirm": "Änderungen verwerfen? Nicht gespeicherte Eingaben gehen verloren.",
       "customFieldsHeader": "Eigene Felder",
       "customFieldsHint": "Custom-Felder werden separat vom Schema gespeichert.",
@@ -9967,19 +9967,19 @@
       "customFieldSave": "Hinzufügen",
       "customFieldCancel": "Abbrechen",
       "deleteCustomField": "{{field}} löschen",
-      "defaultComponentTitle": "Komponente",
+      "defaultComponentTitle": "Teil",
       "close": "Schließen",
       "save": "Speichern",
       "cancel": "Abbrechen"
     },
     "componentSlotList": {
-      "addComponent": "+ Komponente hinzufügen",
+      "addComponent": "+ Teil hinzufügen",
       "optional": "(optional)",
       "noComponent": "—",
       "componentArrow": "▸"
     },
     "componentsTab": {
-      "empty": "Keine Komponenten vorhanden."
+      "empty": "Keine Teile vorhanden."
     },
     "sportsTab": {
       "title": "Standard-Sportarten",
@@ -10001,12 +10001,12 @@
       "searchPlaceholder": "Suchen...",
       "noOptions": "Keine weiteren Optionen",
       "removeChip": "{{label}} entfernen",
-      "customValueLabel": "\"{{value}}\" verwenden"
+      "customValueLabel": "„{{value}}“ verwenden"
     },
     "searchableEnumInput": {
       "searchPlaceholder": "Suchen...",
       "noResults": "Keine Treffer",
-      "customValueLabel": "\"{{value}}\" verwenden"
+      "customValueLabel": "„{{value}}“ verwenden"
     },
     "zoneEditor": {
       "source": {

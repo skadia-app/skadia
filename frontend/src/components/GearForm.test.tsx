@@ -22,7 +22,7 @@ describe('GearForm', () => {
     const typeInput = screen.getByRole('combobox', { name: 'Typ' })
     fireEvent.focus(typeInput)
     fireEvent.change(typeInput, { target: { value: 'dos' } })
-    expect(screen.getByText('"dos" verwenden')).toBeInTheDocument()
+    expect(screen.getByText('„dos“ verwenden')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
 
@@ -469,7 +469,7 @@ describe('GearForm — recommended values + custom dropdown + mullet', () => {
 
     fireEvent.focus(wheelInput!)
     fireEvent.change(wheelInput!, { target: { value: '26.25' } })
-    fireEvent.click(screen.getByText('"26.25" verwenden'))
+    fireEvent.click(screen.getByText('„26.25“ verwenden'))
 
     const customInput = document.querySelector('#gear-attr-bike\\.wheel_size') as HTMLInputElement | null
     expect(customInput).not.toBeNull()

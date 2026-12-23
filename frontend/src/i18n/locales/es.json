@@ -40,7 +40,7 @@
   "devicePages": {
     "recorders": "Dispositivos de grabación",
     "sensors": "Sensores",
-    "gearBack": "Equipo",
+    "gearBack": "Equipamiento",
     "unknown": "Desconocido",
     "unknownDevice": "Dispositivo desconocido",
     "untitledActivity": "Sin título",
@@ -122,7 +122,7 @@
     "segments": "Segmentos",
     "imports": "Importaciones",
     "training": "Entrenamiento",
-    "gear": "Equipo",
+    "gear": "Equipamiento",
     "workshop": "Taller",
     "workshopOverview": "Vista general del taller",
     "settings": "Ajustes",
@@ -230,7 +230,7 @@
     "selectActivityPlaceholder": "Seleccionar actividad...",
     "possibleActivities": "Actividades posibles:",
     "duplicateOf": "Posible duplicado de",
-    "gearLoading": "Cargando equipo...",
+    "gearLoading": "Cargando equipamiento...",
     "noFilename": "No hay nombre de archivo disponible",
     "itemTypes": {
       "image_no_exif": "Falta fecha de captura",
@@ -249,7 +249,7 @@
     },
     "messages": {
       "missingExif": "Falta la fecha de captura EXIF; selecciona manualmente la actividad correspondiente.",
-      "pdfUntyped": "Elige el tipo de documento y el equipo donde debe guardarse el PDF.",
+      "pdfUntyped": "Elige el tipo de documento y el equipamiento donde debe guardarse el PDF.",
       "noRealConflict": "No hay conflicto real - ambas fuentes indican",
       "unsupportedItem": "Este elemento no se puede procesar automáticamente.",
       "sportConflictSeparator": "vs"
@@ -1488,7 +1488,7 @@
       "geodataRefresh": "Actualizar los geodatos",
       "geodataRebuildDerived": "Reconstruir datos derivados",
       "geodataChangeArea": "Cambio de zona programado",
-      "activityDerivedRefresh": "Actualizar datos de equipo y remontes",
+      "activityDerivedRefresh": "Actualizar datos de equipamiento y remontes",
       "geodataOfflineMap": "Mapa sin conexión",
       "valueCheck": "Comprobación de valores",
       "streamRecompute": "Recálculo de los datos del recorrido",
@@ -1851,7 +1851,7 @@
           "description": "Para valores de entrenamiento inusuales"
         },
         "gear": {
-          "label": "Alertas de equipo",
+          "label": "Alertas de equipamiento",
           "description": "Mantenimiento y desgaste"
         },
         "chat": {
@@ -3046,7 +3046,7 @@
       "onImport": "Al importar",
       "onEnrichmentComplete": "Después de Enrichment",
       "onManualApply": "Solo manual",
-      "onGearUsageUpdate": "Cuando cambia el uso del equipo"
+      "onGearUsageUpdate": "Cuando cambia el uso del equipamiento"
     },
     "stopFurtherRules": "Detener reglas posteriores",
     "conditionsRequired": "Condiciones *",
@@ -3092,7 +3092,7 @@
       "sportType": "Tipo de deporte",
       "subSportType": "Subtipo de deporte",
       "addSportType": "Añadir tipo de deporte",
-      "unlistedGear": "Equipo no listado ({{id}})",
+      "unlistedGear": "Equipamiento no listado ({{id}})",
       "choose": "Elegir...",
       "from": "desde",
       "to": "hasta",
@@ -3126,7 +3126,7 @@
       "sensor_temp": "Temperatura del sensor",
       "weather": "Tiempo meteorológico",
       "location": "Ubicación",
-      "gear": "Equipo",
+      "gear": "Equipamiento",
       "tags": "Tags",
       "media": "Medios",
       "visibility": "Visibilidad",
@@ -3360,7 +3360,7 @@
       "no": "No"
     },
     "actionTypes": {
-      "setGear": "Asignar equipo",
+      "setGear": "Asignar equipamiento",
       "addTag": "Añadir tag",
       "removeTag": "Quitar tag",
       "setVisibility": "Definir visibilidad",
@@ -3374,7 +3374,7 @@
       "runTask": "Iniciar tarea"
     },
     "actionParams": {
-      "chooseGear": "Elegir equipo...",
+      "chooseGear": "Elegir equipamiento...",
       "chooseTag": "Elegir tag...",
       "chooseVisibility": "Elegir visibilidad...",
       "setSportType": "Definir tipo de deporte",
@@ -3404,7 +3404,7 @@
       "runTaskNeverFires": "Esta regla se ejecuta «{{trigger}}». Entonces la acción nunca inicia una tarea, solo al importar y después de Enrichment."
     },
     "validation": {
-      "chooseGear": "elegir equipo",
+      "chooseGear": "elegir equipamiento",
       "chooseTag": "elegir tag",
       "chooseVisibility": "elegir visibilidad",
       "chooseSport": "elegir tipo de deporte",
@@ -3418,7 +3418,7 @@
       "numericConditionValueRequired": "La condición numérica necesita un valor numérico válido en el grupo {{index}}",
       "numericConditionValueRequiredInBranch": "La condición numérica necesita un valor numérico válido en la rama «Si no, si» {{branch}}, grupo {{index}}",
       "duplicateSportAction": "Selecciona el deporte una sola vez en la rama {{index}}.",
-      "gearNotificationText": "Quita los marcadores de la notificación de equipo en la rama {{index}}.",
+      "gearNotificationText": "Quita los marcadores de la notificación de equipamiento en la rama {{index}}.",
       "duplicateSportSelection": "La selección de deporte contiene duplicados en el grupo {{index}}",
       "chooseSchedule": "Elegir una tarea programada"
     },
@@ -3540,7 +3540,7 @@
         "commute": "Desplazamiento"
       },
       "actions": {
-        "set_gear": "Equipo",
+        "set_gear": "Equipamiento",
         "add_tag": "Tag",
         "remove_tag": "Quitar tag",
         "set_visibility": "Visibilidad",
@@ -3570,7 +3570,7 @@
         "visibility": "Visibilidad",
         "title": "Título",
         "description": "Descripción",
-        "elapsed_time_s": "Tiempo total",
+        "elapsed_time_s": "Tiempo transcurrido",
         "moving_time_s": "Tiempo en movimiento",
         "weekday": "Día de la semana",
         "month": "Mes",
@@ -3600,10 +3600,10 @@
         "start_state": "Región",
         "start_country": "País",
         "end_city": "Ciudad final",
-        "gear_id": "Equipo",
+        "gear_id": "Equipamiento",
         "gear_total_distance_m": "Distancia total",
         "gear_total_moving_time_s": "Tiempo en movimiento total",
-        "gear_total_time_s": "Tiempo total",
+        "gear_total_time_s": "Tiempo transcurrido total",
         "gear_total_elevation_gain_m": "Ascenso total",
         "gear_total_elevation_loss_m": "Descenso total",
         "gear_total_activities": "Actividades totales",
@@ -3957,17 +3957,17 @@
     "hint": "Haz clic para alternar entre incluir, excluir y quitar."
   },
   "activityGear": {
-    "add": "Añadir equipo",
-    "none": "Sin equipo",
-    "choose": "Elegir equipo",
-    "noActiveGear": "No hay equipo activo disponible",
+    "add": "Añadir equipamiento",
+    "none": "Sin equipamiento",
+    "choose": "Elegir equipamiento",
+    "noActiveGear": "No hay equipamiento activo disponible",
     "matchingSport": "Para {{sport}}",
     "unrestrictedGear": "Sin deporte",
-    "otherGear": "Otro equipo",
-    "updating": "Actualizando equipo...",
+    "otherGear": "Otro equipamiento",
+    "updating": "Actualizando equipamiento...",
     "remove": "Quitar {{name}}",
-    "makePrimary": "Establecer como equipo principal",
-    "makePrimaryFor": "Establecer {{name}} como equipo principal",
+    "makePrimary": "Establecer como equipamiento principal",
+    "makePrimaryFor": "Establecer {{name}} como equipamiento principal",
     "conflicts": {
       "distance_m_override": "distancia en m",
       "moving_time_s_override": "tiempo en movimiento en s",
@@ -3980,7 +3980,7 @@
     },
     "errors": {
       "conflict": "Hay valores distintos de {{field}} para {{name}}{{values}}. Las asignaciones no han cambiado.",
-      "updateFailed": "No se pudo actualizar la asignación del equipo.",
+      "updateFailed": "No se pudo actualizar la asignación del equipamiento.",
       "endpointUnavailable": "El endpoint API todavía no está disponible en el backend en ejecución.",
       "retry": "Inténtalo de nuevo."
     },
@@ -4188,7 +4188,7 @@
       "measuredAt": "Hora de medición"
     },
     "title": "Importación de datos",
-    "description": "Importa actividades, equipo y perfiles desde una exportación local.",
+    "description": "Importa actividades, equipamiento y perfiles desde una exportación local.",
     "loading": "Cargando…",
     "tabs": {
       "queue": "Cola"
@@ -4258,7 +4258,7 @@
         "photo": "Foto",
         "video": "Vídeo",
         "document": "Documento",
-        "gear": "Equipo",
+        "gear": "Equipamiento",
         "segment": "Segmento",
         "archive": "Archivo",
         "unknown": "Desconocido"
@@ -6241,7 +6241,7 @@
     "recording": "Grabación",
     "weather": "Tiempo",
     "tags": "Tags",
-    "gear": "Equipo",
+    "gear": "Equipamiento",
     "platforms": "Plataformas",
     "bestEfforts": {
       "title": "Best efforts",
@@ -6665,11 +6665,11 @@
     "filter": {
       "device": "Dispositivo",
       "devicesAndSensors": "Dispositivos y sensores",
-      "gear": "Equipo",
-      "gearAndDevices": "Equipo y dispositivos",
+      "gear": "Equipamiento",
+      "gearAndDevices": "Equipamiento y dispositivos",
       "hint": "Haz clic para incluir, de nuevo para excluir.",
       "noResults": "Sin resultados",
-      "placeholder": "Buscar equipo...",
+      "placeholder": "Buscar equipamiento...",
       "sensor": "Sensor"
     },
     "form": {
@@ -6701,7 +6701,7 @@
       "subType": "Subtipo",
       "type": "Tipo",
       "typeSuggestions": "Sugerencias de tipo",
-      "useCustomType": "Usar \"{{value}}\"",
+      "useCustomType": "Usar «{{value}}»",
       "weight": "Peso",
       "weightG": "Peso (g)",
       "yes": "Sí",
@@ -6824,10 +6824,10 @@
     },
     "components": {
       "choosePreset": "Elegir preajuste...",
-      "chooseTarget": "Elegir equipo de destino...",
+      "chooseTarget": "Elegir equipamiento de destino...",
       "customType": "Tipo personalizado",
       "empty": "No hay piezas.",
-      "hierarchy": "Jerarquía de componentes",
+      "hierarchy": "Jerarquía de piezas",
       "history": "Historial",
       "loadingHistory": "Cargando historial...",
       "noCompatibleTarget": "No se encontró un destino compatible.",
@@ -6836,7 +6836,7 @@
       "serialNumber": "Número de serie",
       "title": "Piezas",
       "transfer": "Transferir",
-      "transferComponent": "Transferir componente",
+      "transferComponent": "Transferir pieza",
       "transferFailed": "Error al transferir.",
       "transferHistory": "Historial de transferencias",
       "typeRequired": "Tipo *",
@@ -7112,7 +7112,7 @@
       "selectAll": "Seleccionar todo",
       "deselectAll": "Deseleccionar todo",
       "groups": {
-        "gear": "Equipo",
+        "gear": "Equipamiento",
         "activities": "Actividades",
         "health": "Salud",
         "tags": "Etiquetas",
@@ -7120,16 +7120,16 @@
         "routes": "Rutas"
       },
       "tools": {
-        "create_gear": "Crear equipo",
-        "update_gear_metadata": "Modificar metadatos del equipo",
-        "retire_gear": "Retirar equipo",
-        "set_activity_gear": "Asignar equipo a una actividad",
-        "batch_set_activity_gear": "Asignar equipo a varias actividades",
-        "add_gear_component": "Crear un componente del equipo",
+        "create_gear": "Crear equipamiento",
+        "update_gear_metadata": "Modificar metadatos del equipamiento",
+        "retire_gear": "Retirar equipamiento",
+        "set_activity_gear": "Asignar equipamiento a una actividad",
+        "batch_set_activity_gear": "Asignar equipamiento a varias actividades",
+        "add_gear_component": "Crear un componente del equipamiento",
         "update_gear_component_status": "Modificar estado del componente",
         "record_gear_service_event": "Registrar evento de service",
         "create_chain_rotation": "Crear rotación de cadenas",
-        "update_gear_default_predicates": "Modificar las reglas predeterminadas del equipo",
+        "update_gear_default_predicates": "Modificar las reglas predeterminadas del equipamiento",
         "update_activity_metadata": "Modificar metadatos de actividad",
         "rename_activity": "Renombrar actividad",
         "tag_activity": "Etiquetar actividad",
@@ -7526,7 +7526,7 @@
       },
       "document_extract": {
         "label": "Documentos",
-        "description": "Extracción de texto de OCR/PDF, documentos del equipo y campos estructurados."
+        "description": "Extracción de texto de OCR/PDF, documentos del equipamiento y campos estructurados."
       },
       "markdown_extract": {
         "label": "Markdown",
@@ -7570,7 +7570,7 @@
       "title": "Prompts OCR",
       "description": "Instrucciones propias para reconocimiento de documentos. Vacío = prompt predeterminado.",
       "invoice": "Facturas",
-      "gearDocuments": "Documentos del equipo",
+      "gearDocuments": "Documentos del equipamiento",
       "placeholder": "Usar prompt predeterminado (dejar vacío)"
     },
     "shared": {
@@ -7788,7 +7788,7 @@
           "add": "añadir"
         },
         "tag": "Tag",
-        "gear": "Equipo",
+        "gear": "Equipamiento",
         "name": "Nombre",
         "rule": {
           "warning": "Acciones sensibles",
@@ -7885,19 +7885,19 @@
           "summary": "Guardar la ruta '{{route}}'"
         },
         "create_gear": {
-          "summary": "Crear nuevo equipo: {{gear}} ({{type}}), componentes: {{components}}"
+          "summary": "Crear nuevo equipamiento: {{gear}} ({{type}}), componentes: {{components}}"
         },
         "update_gear_metadata": {
-          "summary": "Modificar el equipo {{gear}}: {{fields}}"
+          "summary": "Modificar el equipamiento {{gear}}: {{fields}}"
         },
         "retire_gear": {
-          "summary": "Retirar el equipo {{gear}}"
+          "summary": "Retirar el equipamiento {{gear}}"
         },
         "set_activity_gear": {
-          "summary": "Asignar el equipo {{gear}} a la actividad {{activity}} como principal"
+          "summary": "Asignar el equipamiento {{gear}} a la actividad {{activity}} como principal"
         },
         "add_gear_component": {
-          "summary": "Añadir el componente {{component}} ({{type}}) al equipo {{gear}}"
+          "summary": "Añadir el componente {{component}} ({{type}}) al equipamiento {{gear}}"
         },
         "update_gear_component_status": {
           "summary": "Establecer el estado del componente {{component}} en {{status}}"
@@ -7906,19 +7906,19 @@
           "summary": "Registrar {{description}} del componente {{component}} el {{date}}"
         },
         "create_chain_rotation": {
-          "summary": "Crear la rotación de cadenas {{name}} para el equipo {{gear}} con {{count}} componentes",
-          "summary_one": "Crear la rotación de cadenas {{name}} para el equipo {{gear}} con {{count}} componente",
-          "summary_other": "Crear la rotación de cadenas {{name}} para el equipo {{gear}} con {{count}} componentes"
+          "summary": "Crear la rotación de cadenas {{name}} para el equipamiento {{gear}} con {{count}} componentes",
+          "summary_one": "Crear la rotación de cadenas {{name}} para el equipamiento {{gear}} con {{count}} componente",
+          "summary_other": "Crear la rotación de cadenas {{name}} para el equipamiento {{gear}} con {{count}} componentes"
         },
         "update_gear_default_predicates": {
-          "summary": "Reemplazar las condiciones predeterminadas del equipo {{gear}} ({{count}} condiciones)",
-          "summary_one": "Reemplazar las condiciones predeterminadas del equipo {{gear}} ({{count}} condición)",
-          "summary_other": "Reemplazar las condiciones predeterminadas del equipo {{gear}} ({{count}} condiciones)"
+          "summary": "Reemplazar las condiciones predeterminadas del equipamiento {{gear}} ({{count}} condiciones)",
+          "summary_one": "Reemplazar las condiciones predeterminadas del equipamiento {{gear}} ({{count}} condición)",
+          "summary_other": "Reemplazar las condiciones predeterminadas del equipamiento {{gear}} ({{count}} condiciones)"
         },
         "batch_set_activity_gear": {
-          "summary": "Establecer el equipo {{gear}} como principal para {{count}} actividades",
-          "summary_one": "Establecer el equipo {{gear}} como principal para {{count}} actividad",
-          "summary_other": "Establecer el equipo {{gear}} como principal para {{count}} actividades"
+          "summary": "Establecer el equipamiento {{gear}} como principal para {{count}} actividades",
+          "summary_one": "Establecer el equipamiento {{gear}} como principal para {{count}} actividad",
+          "summary_other": "Establecer el equipamiento {{gear}} como principal para {{count}} actividades"
         },
         "record_health_metric": {
           "summary": "Registrar {{metric}} = {{value}} para el {{date}}"
@@ -8175,7 +8175,7 @@
       "overdueBy": "Vencido por {{amount}}"
     },
     "gear": {
-      "title": "Equipo",
+      "title": "Equipamiento",
       "none": "Sin equipo",
       "remove": "Quitar"
     },
@@ -8415,7 +8415,7 @@
         "athlete": "Atleta",
         "time": "Tiempo",
         "date": "Fecha",
-        "gear": "Equipo"
+        "gear": "Equipamiento"
       }
     },
     "toasts": {
@@ -8705,7 +8705,7 @@
       "activityTitle": "Título",
       "description": "Descripción",
       "tags": "Tags",
-      "gear": "Equipo",
+      "gear": "Equipamiento",
       "electricAssist": "Asistencia eléctrica",
       "virtual": "Virtual",
       "rpe": "Esfuerzo percibido (RPE)",
@@ -9103,12 +9103,12 @@
     },
     "workshop": {
       "title": "Taller",
-      "description": "Gestiona tus datos importados y tu equipo.",
+      "description": "Gestiona tus datos importados y tu equipamiento.",
       "sections": {
         "profileTitle": "Perfil fisiológico",
         "profileDescription": "Gestionar datos corporales, FTP, LTHR y valores de frecuencia cardiaca",
-        "gearTitle": "Equipo",
-        "gearDescription": "Gestionar bicicletas, zapatillas, accesorios y componentes",
+        "gearTitle": "Equipamiento",
+        "gearDescription": "Gestionar bicicletas, zapatillas, accesorios y piezas",
         "tagsTitle": "Tags",
         "tagsDescription": "Crear y gestionar Tags para actividades",
         "rulesTitle": "Reglas de automatización",
@@ -9116,7 +9116,7 @@
         "reprocessTitle": "Reprocesar",
         "reprocessDescription": "Volver a pasar actividades por la Enrichment-Pipeline",
         "documentReviewTitle": "Revisión de documentos",
-        "documentReviewDescription": "Revisar y confirmar equipo detectado en facturas",
+        "documentReviewDescription": "Revisar y confirmar equipamiento detectado en facturas",
         "fusionTitle": "Candidatos Fusion",
         "fusionDescription": "Detectar y fusionar actividades de varios dispositivos",
         "reviewTitle": "Importaciones sin resolver",
@@ -9137,8 +9137,8 @@
     "reprocess": {
       "title": "Reprocesar",
       "description": "Reprocesar actividades: según el alcance, los archivos originales se analizan de nuevo o los datos derivados se actualizan desde la base Enrichment existente. {{preservation}}",
-      "preservationCopy": "Los títulos, descripciones y visibilidad manuales se conservan. Los Tags solo permanecen sin cambios si \"Tags\" no está seleccionado; con \"Tags\", los Tags de automatización y sistema se vuelven a evaluar.",
-      "preservationWithoutTags": "Los títulos, descripciones y visibilidad manuales se conservan. Los Tags permanecen sin cambios mientras \"Tags\" no esté seleccionado.",
+      "preservationCopy": "Los títulos, descripciones y visibilidad manuales se conservan. Los Tags solo permanecen sin cambios si «Tags» no está seleccionado; con «Tags», los Tags de automatización y sistema se vuelven a evaluar.",
+      "preservationWithoutTags": "Los títulos, descripciones y visibilidad manuales se conservan. Los Tags permanecen sin cambios mientras «Tags» no esté seleccionado.",
       "modeAll": "Todas / filtros",
       "modeSelection": "Selección",
       "searchPlaceholder": "Buscar título o deporte...",
@@ -9406,7 +9406,7 @@
         "speed": "Velocidad",
         "title": "Título",
         "tags": "Tags",
-        "gear": "Equipo"
+        "gear": "Equipamiento"
       }
     },
     "renamePreview": {
@@ -9752,7 +9752,7 @@
       "cards": {
         "sport": "Deporte",
         "country": "País",
-        "gear": "Equipo",
+        "gear": "Equipamiento",
         "distanceBucket": "Distribución de distancia"
       }
     },
@@ -9842,7 +9842,7 @@
     },
     "placeholders": {
       "noDistance": "Sin distancia",
-      "noGear": "Sin equipo",
+      "noGear": "Sin equipamiento",
       "unknown": "Desconocido"
     },
     "powerDuration": {
@@ -9952,12 +9952,12 @@
   },
   "gearZones": {
     "componentDetail": {
-      "componentType": "Tipo de componente",
-      "noAttributes": "No hay atributos definidos para este tipo de componente.",
+      "componentType": "Tipo de pieza",
+      "noAttributes": "No hay campos definidos para este tipo de pieza.",
       "selectType": "Elegir tipo...",
-      "presetGearType": "Tipo de equipo predefinido",
+      "presetGearType": "Tipo de equipamiento predefinido",
       "presetGearTypeNone": "Sin preajuste",
-      "presetGearTypeHelp": "Vincula el componente a un tipo de equipo. Solo podrás transferirlo a equipos compatibles.",
+      "presetGearTypeHelp": "Vincula la pieza a un tipo de equipamiento. Solo podrás transferirla a equipamientos compatibles.",
       "unsavedChangesConfirm": "¿Descartar cambios? Se perderán las entradas no guardadas.",
       "customFieldsHeader": "Campos personalizados",
       "customFieldsHint": "Los campos personalizados se guardan por separado del esquema.",
@@ -9967,19 +9967,19 @@
       "customFieldSave": "Añadir",
       "customFieldCancel": "Cancelar",
       "deleteCustomField": "Eliminar {{field}}",
-      "defaultComponentTitle": "Componente",
+      "defaultComponentTitle": "Pieza",
       "close": "Cerrar",
       "save": "Guardar",
       "cancel": "Cancelar"
     },
     "componentSlotList": {
-      "addComponent": "+ Añadir componente",
+      "addComponent": "+ Añadir pieza",
       "optional": "(opcional)",
       "noComponent": "—",
       "componentArrow": "▸"
     },
     "componentsTab": {
-      "empty": "No hay componentes."
+      "empty": "No hay piezas."
     },
     "sportsTab": {
       "title": "Deportes predeterminados",
@@ -10001,12 +10001,12 @@
       "searchPlaceholder": "Buscar...",
       "noOptions": "No hay más opciones",
       "removeChip": "Eliminar {{label}}",
-      "customValueLabel": "Usar \"{{value}}\""
+      "customValueLabel": "Usar «{{value}}»"
     },
     "searchableEnumInput": {
       "searchPlaceholder": "Buscar...",
       "noResults": "Sin resultados",
-      "customValueLabel": "Usar \"{{value}}\""
+      "customValueLabel": "Usar «{{value}}»"
     },
     "zoneEditor": {
       "source": {

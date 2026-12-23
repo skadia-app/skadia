@@ -108,7 +108,7 @@ describe('MultiEnumInput', () => {
     const input = screen.getByRole('combobox')
     fireEvent.focus(input)
     fireEvent.change(input, { target: { value: 'ShimStack' } })
-    fireEvent.click(screen.getByText('"ShimStack" verwenden'))
+    fireEvent.click(screen.getByText('„ShimStack“ verwenden'))
 
     expect(onChange).toHaveBeenCalledWith(['positive', 'ShimStack'])
   })

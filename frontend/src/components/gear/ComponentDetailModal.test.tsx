@@ -179,7 +179,7 @@ describe('ComponentDetailModal', () => {
     // Render without slot so the type selector appears — changing it makes the form dirty
     render(<ComponentDetailModal slot={null} component={null} schema={schema} onSave={vi.fn()} onCancel={onCancel} />)
     // Select a component type to make the form dirty
-    const typeSelect = screen.getByLabelText('Bauteiltyp')
+    const typeSelect = screen.getByLabelText('Teiletyp')
     fireEvent.change(typeSelect, { target: { value: 'bike.fork' } })
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(window.confirm).toHaveBeenCalledTimes(1)
@@ -191,7 +191,7 @@ describe('ComponentDetailModal', () => {
     const onCancel = vi.fn()
     vi.spyOn(window, 'confirm').mockReturnValue(false)
     render(<ComponentDetailModal slot={null} component={null} schema={schema} onSave={vi.fn()} onCancel={onCancel} />)
-    const typeSelect = screen.getByLabelText('Bauteiltyp')
+    const typeSelect = screen.getByLabelText('Teiletyp')
     fireEvent.change(typeSelect, { target: { value: 'bike.fork' } })
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(window.confirm).toHaveBeenCalledTimes(1)
@@ -327,7 +327,7 @@ describe('ComponentDetailModal', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     render(<ComponentDetailModal slot={null} component={null} schema={schema} onSave={vi.fn()} onCancel={onCancel} />)
     // Make form dirty by selecting a component type
-    const typeSelect = screen.getByLabelText('Bauteiltyp')
+    const typeSelect = screen.getByLabelText('Teiletyp')
     fireEvent.change(typeSelect, { target: { value: 'bike.fork' } })
     // Click on the backdrop div itself
     const backdrop = screen.getByRole('dialog')

@@ -3570,7 +3570,7 @@
         "visibility": "Visibilité",
         "title": "Titre",
         "description": "Description",
-        "elapsed_time_s": "Temps total",
+        "elapsed_time_s": "Temps écoulé",
         "moving_time_s": "Temps en mouvement",
         "weekday": "Jour de semaine",
         "month": "Mois",
@@ -3603,7 +3603,7 @@
         "gear_id": "Équipement",
         "gear_total_distance_m": "Distance totale",
         "gear_total_moving_time_s": "Temps en mouvement total",
-        "gear_total_time_s": "Temps total",
+        "gear_total_time_s": "Temps écoulé total",
         "gear_total_elevation_gain_m": "Dénivelé positif total",
         "gear_total_elevation_loss_m": "Dénivelé négatif total",
         "gear_total_activities": "Activités totales",
@@ -6625,7 +6625,7 @@
     },
     "costs": {
       "perHour": "Coût par heure",
-      "perDistanceUnit": "Coût par {{unit}}",
+      "perDistanceUnit": "Coût pour {{unit}}",
       "title": "Coûts",
       "total": "Total"
     },
@@ -6753,18 +6753,18 @@
       "fileHint": "PDF, JPG, PNG - max. 10 Mo",
       "previewUnavailable": "Aperçu non disponible",
       "print": "Imprimer",
-      "printFailed": "L'impression a échoué",
-      "printPreparing": "Préparation de l'impression ({{done}}/{{total}})",
+      "printFailed": "L’impression a échoué",
+      "printPreparing": "Préparation de l’impression ({{done}}/{{total}})",
       "printPrepared": "Impression préparée",
-      "printCancel": "Annuler la préparation de l'impression",
-      "printCancelled": "Préparation de l'impression annulée",
+      "printCancel": "Annuler la préparation de l’impression",
+      "printCancelled": "Préparation de l’impression annulée",
       "printFailedHint": "Télécharge le document et imprime-le avec un programme de ton appareil.",
       "printLargeConfirm": "Imprimer quand même",
-      "printLargeHint": "Pour les longs documents, mieux vaut télécharger le fichier et l'imprimer avec un programme de ton appareil.",
-      "printLargeMessage_one": "Ce document compte {{count}} page. Sa préparation pour l'impression prend du temps, demande beaucoup de mémoire et imprime les pages en résolution réduite.",
-      "printLargeMessage_other": "Ce document compte {{count}} pages. Sa préparation pour l'impression prend du temps, demande beaucoup de mémoire et imprime les pages en résolution réduite.",
+      "printLargeHint": "Pour les longs documents, mieux vaut télécharger le fichier et l’imprimer avec un programme de ton appareil.",
+      "printLargeMessage_one": "Ce document compte {{count}} page. Sa préparation pour l’impression prend du temps, demande beaucoup de mémoire et imprime les pages en résolution réduite.",
+      "printLargeMessage_other": "Ce document compte {{count}} pages. Sa préparation pour l’impression prend du temps, demande beaucoup de mémoire et imprime les pages en résolution réduite.",
       "printLargeTitle": "Imprimer un long document ?",
-      "printNotStarted": "Le navigateur n'a pas ouvert la boîte de dialogue d'impression.",
+      "printNotStarted": "Le navigateur n’a pas ouvert la boîte de dialogue d’impression.",
       "printNow": "Imprimer maintenant",
       "resizePreview": "Redimensionner l’aperçu",
       "title": "Documents",
@@ -6827,7 +6827,7 @@
       "chooseTarget": "Choisir l’équipement cible...",
       "customType": "Type personnalisé",
       "empty": "Aucune pièce.",
-      "hierarchy": "Hiérarchie des composants",
+      "hierarchy": "Hiérarchie des pièces",
       "history": "Historique",
       "loadingHistory": "Chargement de l’historique...",
       "noCompatibleTarget": "Aucune cible compatible.",
@@ -6836,7 +6836,7 @@
       "serialNumber": "Numéro de série",
       "title": "Pièces",
       "transfer": "Transférer",
-      "transferComponent": "Transférer le composant",
+      "transferComponent": "Transférer la pièce",
       "transferFailed": "Échec du transfert.",
       "transferHistory": "Historique de transfert",
       "typeRequired": "Type *",
@@ -9108,7 +9108,7 @@
         "profileTitle": "Profil physiologique",
         "profileDescription": "Gérer les données corporelles, FTP, LTHR et les valeurs de fréquence cardiaque",
         "gearTitle": "Équipement",
-        "gearDescription": "Gérer vélos, chaussures, accessoires et composants",
+        "gearDescription": "Gérer vélos, chaussures, accessoires et pièces",
         "tagsTitle": "Tags",
         "tagsDescription": "Créer et gérer les tags des activités",
         "rulesTitle": "Règles d'automatisation",
@@ -9137,8 +9137,8 @@
     "reprocess": {
       "title": "Reprocesser",
       "description": "Reprocesser les activités : selon le périmètre, les fichiers originaux sont à nouveau analysés ou les données dérivées sont mises à jour depuis la base Enrichment existante. {{preservation}}",
-      "preservationCopy": "Les titres, descriptions et la visibilité manuels sont conservés. Les Tags ne restent inchangés que si \"Tags\" n'est pas sélectionné ; avec \"Tags\", les Tags d'automatisation et système sont réévalués.",
-      "preservationWithoutTags": "Les titres, descriptions et la visibilité manuels sont conservés. Les Tags restent inchangés tant que \"Tags\" n'est pas sélectionné.",
+      "preservationCopy": "Les titres, descriptions et la visibilité manuels sont conservés. Les Tags ne restent inchangés que si « Tags » n’est pas sélectionné ; avec « Tags », les Tags d’automatisation et système sont réévalués.",
+      "preservationWithoutTags": "Les titres, descriptions et la visibilité manuels sont conservés. Les Tags restent inchangés tant que « Tags » n’est pas sélectionné.",
       "modeAll": "Tous / filtres",
       "modeSelection": "Sélection",
       "searchPlaceholder": "Rechercher un titre ou un sport...",
@@ -9952,12 +9952,12 @@
   },
   "gearZones": {
     "componentDetail": {
-      "componentType": "Type de composant",
-      "noAttributes": "Aucun attribut n'est défini pour ce type de composant.",
+      "componentType": "Type de pièce",
+      "noAttributes": "Aucun champ n’est défini pour ce type de pièce.",
       "selectType": "Choisir un type...",
       "presetGearType": "Type d’équipement prédéfini",
       "presetGearTypeNone": "Aucun préréglage",
-      "presetGearTypeHelp": "Tu peux transférer ce composant uniquement vers un équipement du type choisi.",
+      "presetGearTypeHelp": "Tu peux transférer cette pièce uniquement vers un équipement du type choisi.",
       "unsavedChangesConfirm": "Annuler les modifications ? Les saisies non enregistrées seront perdues.",
       "customFieldsHeader": "Champs personnalisés",
       "customFieldsHint": "Les champs personnalisés sont stockés séparément du schéma.",
@@ -9967,19 +9967,19 @@
       "customFieldSave": "Ajouter",
       "customFieldCancel": "Annuler",
       "deleteCustomField": "Supprimer {{field}}",
-      "defaultComponentTitle": "Composant",
+      "defaultComponentTitle": "Pièce",
       "close": "Fermer",
       "save": "Enregistrer",
       "cancel": "Annuler"
     },
     "componentSlotList": {
-      "addComponent": "+ Ajouter un composant",
+      "addComponent": "+ Ajouter une pièce",
       "optional": "(facultatif)",
       "noComponent": "—",
       "componentArrow": "▸"
     },
     "componentsTab": {
-      "empty": "Aucun composant pour le moment."
+      "empty": "Aucune pièce pour le moment."
     },
     "sportsTab": {
       "title": "Sports par défaut",
@@ -10001,12 +10001,12 @@
       "searchPlaceholder": "Rechercher...",
       "noOptions": "Aucune autre option",
       "removeChip": "Supprimer {{label}}",
-      "customValueLabel": "Utiliser \"{{value}}\""
+      "customValueLabel": "Utiliser « {{value}} »"
     },
     "searchableEnumInput": {
       "searchPlaceholder": "Rechercher...",
       "noResults": "Aucun résultat",
-      "customValueLabel": "Utiliser \"{{value}}\""
+      "customValueLabel": "Utiliser « {{value}} »"
     },
     "zoneEditor": {
       "source": {
@@ -10014,28 +10014,28 @@
         "manual": "Manuel"
       },
       "saving": "Enregistrement...",
-      "empty": "Aucune zone d'entraînement pour ce sport. Importe un fichier FIT avec des données de zones.",
+      "empty": "Aucune zone d’entraînement pour ce sport. Importe un fichier FIT avec des données de zones.",
       "sections": {
         "heartRate": {
           "heading": "Zones Heart Rate",
           "thresholdPlaceholder": "p. ex. 165",
           "saveLabel": "Enregistrer les zones Heart Rate",
           "successTitle": "Zones Heart Rate enregistrées",
-          "errorTitle": "Erreur lors de l'enregistrement des zones Heart Rate"
+          "errorTitle": "Erreur lors de l’enregistrement des zones Heart Rate"
         },
         "power": {
           "heading": "Zones Power",
           "thresholdPlaceholder": "p. ex. 280",
           "saveLabel": "Enregistrer les zones Power",
           "successTitle": "Zones Power enregistrées",
-          "errorTitle": "Erreur lors de l'enregistrement des zones Power"
+          "errorTitle": "Erreur lors de l’enregistrement des zones Power"
         },
         "speed": {
           "heading": "Zones Speed",
           "thresholdPlaceholder": "Facultatif",
           "saveLabel": "Enregistrer les zones Speed",
           "successTitle": "Zones Speed enregistrées",
-          "errorTitle": "Erreur lors de l'enregistrement des zones Speed"
+          "errorTitle": "Erreur lors de l’enregistrement des zones Speed"
         }
       }
     }

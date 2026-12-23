@@ -92,8 +92,8 @@ describe('SearchableEnumInput', () => {
     fireEvent.focus(input)
     fireEvent.change(input, { target: { value: 'Bamboo' } })
     // Custom option should appear
-    expect(screen.getByText('"Bamboo" verwenden')).toBeInTheDocument()
-    fireEvent.click(screen.getByText('"Bamboo" verwenden'))
+    expect(screen.getByText('„Bamboo“ verwenden')).toBeInTheDocument()
+    fireEvent.click(screen.getByText('„Bamboo“ verwenden'))
     expect(onChange).toHaveBeenCalledWith('Bamboo')
   })
 
@@ -104,7 +104,7 @@ describe('SearchableEnumInput', () => {
     fireEvent.focus(input)
     fireEvent.change(input, { target: { value: 'Bamboo' } })
     // No custom option should appear
-    expect(screen.queryByText('"Bamboo" verwenden')).not.toBeInTheDocument()
+    expect(screen.queryByText('„Bamboo“ verwenden')).not.toBeInTheDocument()
     expect(onChange).not.toHaveBeenCalled()
   })
 

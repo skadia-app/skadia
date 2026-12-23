@@ -3570,7 +3570,7 @@
         "visibility": "Visibilità",
         "title": "Titolo",
         "description": "Descrizione",
-        "elapsed_time_s": "Tempo totale",
+        "elapsed_time_s": "Tempo trascorso",
         "moving_time_s": "Tempo in movimento",
         "weekday": "Giorno della settimana",
         "month": "Mese",
@@ -3603,7 +3603,7 @@
         "gear_id": "Attrezzatura",
         "gear_total_distance_m": "Distanza totale",
         "gear_total_moving_time_s": "Tempo in movimento totale",
-        "gear_total_time_s": "Tempo totale",
+        "gear_total_time_s": "Tempo trascorso totale",
         "gear_total_elevation_gain_m": "Dislivello positivo totale",
         "gear_total_elevation_loss_m": "Dislivello negativo totale",
         "gear_total_activities": "Attività totali",
@@ -6613,7 +6613,7 @@
       "activate": "Attiva",
       "change": "Cambia stato",
       "retire": "Dismetti",
-      "store": "Metti in deposito"
+      "store": "Metti in magazzino"
     },
     "metrics": {
       "activities": "Attività",
@@ -6701,7 +6701,7 @@
       "subType": "Sottotipo",
       "type": "Tipo",
       "typeSuggestions": "Suggerimenti tipo",
-      "useCustomType": "Usa \"{{value}}\"",
+      "useCustomType": "Usa «{{value}}»",
       "weight": "Peso",
       "weightG": "Peso (g)",
       "yes": "Sì",
@@ -9137,8 +9137,8 @@
     "reprocess": {
       "title": "Rielabora",
       "description": "Rielabora attività: in base all'ambito, i file originali vengono analizzati di nuovo oppure i dati derivati vengono aggiornati dalla base Enrichment esistente. {{preservation}}",
-      "preservationCopy": "Titoli, descrizioni e visibilità manuali vengono conservati. I Tags restano invariati solo se \"Tags\" non è selezionato; con \"Tags\", i Tags di automazione e di sistema vengono rivalutati.",
-      "preservationWithoutTags": "Titoli, descrizioni e visibilità manuali vengono conservati. I Tags restano invariati finché \"Tags\" non è selezionato.",
+      "preservationCopy": "Titoli, descrizioni e visibilità manuali vengono conservati. I Tags restano invariati solo se «Tags» non è selezionato; con «Tags», i Tags di automazione e di sistema vengono rivalutati.",
+      "preservationWithoutTags": "Titoli, descrizioni e visibilità manuali vengono conservati. I Tags restano invariati finché «Tags» non è selezionato.",
       "modeAll": "Tutte / filtri",
       "modeSelection": "Selezione",
       "searchPlaceholder": "Cerca titolo o sport...",
@@ -9953,7 +9953,7 @@
   "gearZones": {
     "componentDetail": {
       "componentType": "Tipo di componente",
-      "noAttributes": "Nessun attributo definito per questo tipo di componente.",
+      "noAttributes": "Nessun campo definito per questo tipo di componente.",
       "selectType": "Scegli tipo...",
       "presetGearType": "Tipo di attrezzatura predefinito",
       "presetGearTypeNone": "Nessun preset",
@@ -9999,14 +9999,14 @@
     },
     "multiEnumInput": {
       "searchPlaceholder": "Cerca...",
-      "noOptions": "Nessun'altra opzione",
+      "noOptions": "Nessun’altra opzione",
       "removeChip": "Rimuovi {{label}}",
-      "customValueLabel": "Usa \"{{value}}\""
+      "customValueLabel": "Usa «{{value}}»"
     },
     "searchableEnumInput": {
       "searchPlaceholder": "Cerca...",
       "noResults": "Nessun risultato",
-      "customValueLabel": "Usa \"{{value}}\""
+      "customValueLabel": "Usa «{{value}}»"
     },
     "zoneEditor": {
       "source": {
