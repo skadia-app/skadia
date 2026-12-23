@@ -324,6 +324,12 @@
     }
   },
   "mapLayers": {
+    "fields": {
+      "name": "Name",
+      "attribution": "Attribution",
+      "defaultOpacity": "Default opacity (%)",
+      "rasterTiles": "Raster tiles (XYZ, TMS, WMS)"
+    },
     "category": {
       "label": "Category",
       "hint": "The map selection and the settings group the maps by it."
@@ -530,15 +536,12 @@
     "systemDeleteDisabled": "Layers that are part of Skadia cannot be deleted",
     "loading": "Loading layers...",
     "fields": {
-      "name": "Name",
       "role": "Role",
       "roleBase": "Base map",
       "roleOverlay": "Overlay",
       "sourceKind": "Source",
       "urlTemplate": "URL template (tile URL)",
       "styleUrl": "External vector style URL",
-      "attribution": "Attribution",
-      "defaultOpacity": "Default opacity (%)",
       "enabled": "Enabled",
       "requiresCapability": "Requires capability",
       "capabilityNone": "(none)",
@@ -573,7 +576,6 @@
       "loading": "Loading system layers..."
     },
     "sourceKinds": {
-      "rasterTiles": "Raster tiles (XYZ, TMS, WMS)",
       "vectorStyle": "Vector style (MapLibre)",
       "protomapsOffline": "Protomaps offline"
     },
@@ -9765,13 +9767,10 @@
         "saving": "Saving..."
       },
       "fields": {
-        "name": "Name",
         "role": "Type",
         "sourceKind": "Format",
         "urlTemplate": "Tile URL template",
-        "styleUrl": "Style URL",
-        "attribution": "Attribution",
-        "defaultOpacity": "Default opacity (%)"
+        "styleUrl": "Style URL"
       },
       "roles": {
         "base": "Map (base)",
@@ -9780,11 +9779,7 @@
         "overlayHint": "Draws over the background map."
       },
       "sourceKinds": {
-        "raster": "Raster tiles (XYZ, TMS, WMS)",
         "vector": "Vector Style (MapLibre Style URL)"
-      },
-      "placeholders": {
-        "styleUrl": "https://example.com/style.json"
       },
       "validation": {
         "urlRequired": "URL must not be empty."

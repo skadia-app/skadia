@@ -324,6 +324,12 @@
     }
   },
   "mapLayers": {
+    "fields": {
+      "name": "Nome",
+      "attribution": "Attribuzione",
+      "defaultOpacity": "Opacità predefinita (%)",
+      "rasterTiles": "Tile raster (XYZ, TMS, WMS)"
+    },
     "category": {
       "label": "Categoria",
       "hint": "La scelta delle mappe e le impostazioni raggruppano le mappe per categoria."
@@ -530,15 +536,12 @@
     "systemDeleteDisabled": "I layer che fanno parte di Skadia non possono essere eliminati",
     "loading": "Caricamento layer...",
     "fields": {
-      "name": "Nome",
       "role": "Ruolo",
       "roleBase": "Mappa base",
       "roleOverlay": "Overlay",
       "sourceKind": "Fonte",
       "urlTemplate": "Template URL (tile URL)",
       "styleUrl": "URL dello stile vettoriale esterno",
-      "attribution": "Attribuzione",
-      "defaultOpacity": "Opacità predefinita (%)",
       "enabled": "Attivo",
       "requiresCapability": "Richiede capacità",
       "capabilityNone": "(nessuna)",
@@ -573,7 +576,6 @@
       "loading": "Caricamento layer di sistema..."
     },
     "sourceKinds": {
-      "rasterTiles": "Tile raster (XYZ, TMS, WMS)",
       "vectorStyle": "Stile vettoriale (MapLibre)",
       "protomapsOffline": "Protomaps offline"
     },
@@ -9765,13 +9767,10 @@
         "saving": "Salvataggio..."
       },
       "fields": {
-        "name": "Nome",
         "role": "Tipo",
         "sourceKind": "Formato",
         "urlTemplate": "Modello URL tile",
-        "styleUrl": "URL stile",
-        "attribution": "Attribuzione",
-        "defaultOpacity": "Opacità predefinita (%)"
+        "styleUrl": "URL stile"
       },
       "roles": {
         "base": "Mappa (base)",
@@ -9780,11 +9779,7 @@
         "overlayHint": "Si sovrappone alla mappa di sfondo."
       },
       "sourceKinds": {
-        "raster": "Tile raster (XYZ, TMS, WMS)",
         "vector": "Vector Style (MapLibre Style URL)"
-      },
-      "placeholders": {
-        "styleUrl": "https://example.com/style.json"
       },
       "validation": {
         "urlRequired": "L’URL non può essere vuoto."

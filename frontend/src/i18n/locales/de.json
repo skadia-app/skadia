@@ -324,6 +324,12 @@
     }
   },
   "mapLayers": {
+    "fields": {
+      "name": "Name",
+      "attribution": "Attribution",
+      "defaultOpacity": "Standard-Deckkraft (%)",
+      "rasterTiles": "Raster-Tiles (XYZ, TMS, WMS)"
+    },
     "category": {
       "label": "Kategorie",
       "hint": "Die Kartenauswahl und die Einstellungen ordnen die Karten danach."
@@ -530,15 +536,12 @@
     "systemDeleteDisabled": "Layer, die zu Skadia gehören, können nicht gelöscht werden",
     "loading": "Lade Layer...",
     "fields": {
-      "name": "Name",
       "role": "Rolle",
       "roleBase": "Basiskarte",
       "roleOverlay": "Überlagerung",
       "sourceKind": "Quelle",
       "urlTemplate": "URL-Vorlage (Tile-URL)",
       "styleUrl": "Style-URL (externe Vektorkarte)",
-      "attribution": "Attribution",
-      "defaultOpacity": "Standard-Deckkraft (%)",
       "enabled": "Aktiviert",
       "requiresCapability": "Benötigt Fähigkeit",
       "capabilityNone": "(keine)",
@@ -573,7 +576,6 @@
       "loading": "Lade System-Layer..."
     },
     "sourceKinds": {
-      "rasterTiles": "Raster-Tiles (XYZ, TMS, WMS)",
       "vectorStyle": "Vector Style (MapLibre)",
       "protomapsOffline": "Protomaps Offline"
     },
@@ -9765,13 +9767,10 @@
         "saving": "Speichere..."
       },
       "fields": {
-        "name": "Name",
         "role": "Typ",
         "sourceKind": "Format",
         "urlTemplate": "Tile-URL-Vorlage",
-        "styleUrl": "Style-URL",
-        "attribution": "Attribution",
-        "defaultOpacity": "Standard-Deckkraft (%)"
+        "styleUrl": "Style-URL"
       },
       "roles": {
         "base": "Karte (Basis)",
@@ -9780,11 +9779,7 @@
         "overlayHint": "Legt sich über die Hintergrundkarte."
       },
       "sourceKinds": {
-        "raster": "Raster-Tiles (XYZ, TMS, WMS)",
         "vector": "Vector Style (MapLibre Style-URL)"
-      },
-      "placeholders": {
-        "styleUrl": "https://example.com/style.json"
       },
       "validation": {
         "urlRequired": "URL darf nicht leer sein."

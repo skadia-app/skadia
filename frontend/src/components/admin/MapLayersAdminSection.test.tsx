@@ -717,6 +717,16 @@ describe('MapLayersAdminSection', () => {
     },
   )
 
+  it('keeps the addresses when the kind of source changes', async () => {
+    render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: 'Layer hinzufügen' }))
+    fireEvent.change(screen.getByLabelText('URL-Vorlage (Tile-URL)'), { target: { value: NEW_ADDRESS } })
+    const source = screen.getByLabelText('Quelle')
+    fireEvent.change(source, { target: { value: 'vector_style' } })
+    fireEvent.change(source, { target: { value: 'raster_tiles' } })
+    expect(screen.getByLabelText('URL-Vorlage (Tile-URL)')).toHaveValue(NEW_ADDRESS)
+  })
+
   it('keeps offline attribution and zoom fields but omits an external style address', async () => {
     render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
     fireEvent.click(await screen.findByRole('button', { name: 'Layer hinzufügen' }))

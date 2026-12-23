@@ -10,17 +10,24 @@ import ConfirmModal from '@/components/ConfirmModal'
 import ImageryIndexField from '@/components/ImageryIndexField'
 import MapAddressField from '@/components/MapAddressField'
 import MapCategoryField from '@/components/MapCategoryField'
+import {
+  MapAttributionField,
+  MapNameField,
+  MapOpacityField,
+  MapPeakNamesField,
+  MapRoleField,
+  MapSourceKindField,
+  MapStyleAddressField,
+} from '@/components/MapLayerFormFields'
 import MapLayerList from '@/components/MapLayerList'
 import MapProxyField from '@/components/MapProxyField'
 import MapSecretField from '@/components/MapSecretField'
-import VectorOverlayHint from '@/components/VectorOverlayHint'
 import MapServiceField from '@/components/MapServiceField'
 import MapTemplateField from '@/components/MapTemplateField'
 import MapTileFields from '@/components/MapTileFields'
 import MapZoomFields from '@/components/MapZoomFields'
 import { layerNeedsHttpsAddress } from '@/lib/mapLayerAddress'
 import {
-  addressMissing,
   changedValues,
   emptyLayerForm,
   layerFormProblems,
@@ -50,7 +57,6 @@ function useCustomLayerLabels() {
     modalSave: t('common.save'),
     modalSaving: t('components.userCustomLayers.modal.saving'),
     modalCancel: t('common.cancel'),
-    fieldName: t('components.userCustomLayers.fields.name'),
     fieldRole: t('components.userCustomLayers.fields.role'),
     fieldRoleBase: t('components.userCustomLayers.roles.base'),
     fieldRoleBaseHint: t('components.userCustomLayers.roles.baseHint'),
@@ -59,12 +65,6 @@ function useCustomLayerLabels() {
     fieldSourceKind: t('components.userCustomLayers.fields.sourceKind'),
     fieldUrlTemplate: t('components.userCustomLayers.fields.urlTemplate'),
     fieldStyleUrl: t('components.userCustomLayers.fields.styleUrl'),
-    fieldStyleUrlPlaceholder: t('components.userCustomLayers.placeholders.styleUrl'),
-    fieldUrlEmptyHint: t('components.userCustomLayers.validation.urlRequired'),
-    fieldAttribution: t('components.userCustomLayers.fields.attribution'),
-    fieldDefaultOpacity: t('components.userCustomLayers.fields.defaultOpacity'),
-    fieldLabelsPeaks: t('mapLayers.labelsPeaks.label'),
-    fieldLabelsPeaksHint: t('mapLayers.labelsPeaks.hint'),
     privacyTitle: t('components.userCustomLayers.privacy.title'),
     privacyLine1: t('components.userCustomLayers.privacy.line1'),
     privacyLine1Proxied: t('components.userCustomLayers.privacy.line1Proxied'),
@@ -84,7 +84,7 @@ function useCustomLayerLabels() {
     badgeVector: t('components.userCustomLayers.badges.vector'),
     badgeHttpsRequired: t('components.userCustomLayers.badges.httpsRequired'),
     badgeHttpsRequiredTitle: t('components.userCustomLayers.badges.httpsRequiredTitle'),
-    sourceRaster: t('components.userCustomLayers.sourceKinds.raster'),
+    sourceRaster: t('mapLayers.fields.rasterTiles'),
     sourceVector: t('components.userCustomLayers.sourceKinds.vector'),
     loading: t('components.userCustomLayers.loading'),
   }
@@ -178,75 +178,36 @@ function LayerModal({ layer, position, onClose }: LayerModalProps) {
         {layer === null && <MapServiceField id="user-layer-modal-service" form={form} onChange={patch} />}
         {layer === null && <ImageryIndexField form={form} onChange={patch} />}
 
-        {/* Name */}
-        <div className="space-y-1">
-          <label
-            htmlFor="user-layer-modal-name"
-            className="block text-sm font-medium text-neutral-700 dark:text-neutral-300"
-          >
-            {LABELS.fieldName}
-          </label>
-          <input
-            id="user-layer-modal-name"
-            type="text"
-            value={form.name}
-            onChange={e => patch({ name: e.target.value })}
-            className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT"
-          />
-        </div>
+        <MapNameField id="user-layer-modal-name" form={form} onChange={patch} />
 
         <MapCategoryField id="user-layer-modal-category" form={form} onChange={patch} />
 
-        {/* Role — radio group */}
-        <fieldset className="space-y-1">
-          <legend className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{LABELS.fieldRole}</legend>
-          <div className="flex gap-4">
-            {(['overlay', 'base'] as const).map(r => (
-              <label key={r} className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="radio"
-                  name="user-layer-role"
-                  value={r}
-                  checked={form.role === r}
-                  onChange={() => patch({ role: r })}
-                  className="accent-accent-DEFAULT"
-                />
-                <span className="text-sm text-neutral-700 dark:text-neutral-300">
-                  {r === 'base' ? LABELS.fieldRoleBase : LABELS.fieldRoleOverlay}
-                </span>
-              </label>
-            ))}
-          </div>
+        <MapRoleField
+          id="user-layer-role"
+          form={form}
+          label={LABELS.fieldRole}
+          options={[
+            { value: 'overlay', label: LABELS.fieldRoleOverlay },
+            { value: 'base', label: LABELS.fieldRoleBase },
+          ]}
+          onChange={patch}
+        >
           <p className="text-xs text-neutral-400 dark:text-neutral-500">
             {form.role === 'base' ? LABELS.fieldRoleBaseHint : LABELS.fieldRoleOverlayHint}
           </p>
-        </fieldset>
+        </MapRoleField>
 
-        {/* Source kind — dropdown */}
-        <div className="space-y-1">
-          <label
-            htmlFor="user-layer-modal-source-kind"
-            className="block text-sm font-medium text-neutral-700 dark:text-neutral-300"
-          >
-            {LABELS.fieldSourceKind}
-          </label>
-          <select
-            id="user-layer-modal-source-kind"
-            value={form.source_kind}
-            onChange={e => {
-              // Clear both URL fields when switching to avoid stale values carrying over.
-              patch({
-                source_kind: e.target.value as 'raster_tiles' | 'vector_style',
-                url_template: '',
-                style_url: '',
-              })
-            }}
-            className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT"
-          >
-            <option value="raster_tiles">{LABELS.sourceRaster}</option>
-            <option value="vector_style">{LABELS.sourceVector}</option>
-          </select>
-        </div>
+        <MapSourceKindField<LayerFormState['source_kind']>
+          id="user-layer-modal-source-kind"
+          value={form.source_kind}
+          label={LABELS.fieldSourceKind}
+          options={[
+            { value: 'raster_tiles', label: LABELS.sourceRaster },
+            { value: 'vector_style', label: LABELS.sourceVector },
+          ]}
+          // An address does not carry over to another kind of source.
+          onChange={source_kind => patch({ source_kind, url_template: '', style_url: '' })}
+        />
 
         {/* URL — switches based on source_kind */}
         {!isVectorSource ? (
@@ -259,28 +220,12 @@ function LayerModal({ layer, position, onClose }: LayerModalProps) {
             onChange={patch}
           />
         ) : (
-          <div className="space-y-1">
-            <label
-              htmlFor="user-layer-modal-style-url"
-              className="block text-sm font-medium text-neutral-700 dark:text-neutral-300"
-            >
-              {LABELS.fieldStyleUrl}
-            </label>
-            <input
-              id="user-layer-modal-style-url"
-              type="url"
-              required
-              aria-describedby="user-layer-modal-overlay-hint"
-              value={form.style_url}
-              onChange={e => patch({ style_url: e.target.value })}
-              placeholder={LABELS.fieldStyleUrlPlaceholder}
-              className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT"
-            />
-            <VectorOverlayHint id="user-layer-modal-overlay-hint" form={form} />
-            {addressMissing(form) && (
-              <p className="text-xs text-red-500 dark:text-red-400">{LABELS.fieldUrlEmptyHint}</p>
-            )}
-          </div>
+          <MapStyleAddressField
+            id="user-layer-modal-style-url"
+            label={LABELS.fieldStyleUrl}
+            form={form}
+            onChange={patch}
+          />
         )}
 
         {!isVectorSource && (
@@ -303,21 +248,7 @@ function LayerModal({ layer, position, onClose }: LayerModalProps) {
         {/* A vector style supplies its own attribution and zoom range. */}
         {!isVectorSource && (
           <>
-            <div className="space-y-1">
-              <label
-                htmlFor="user-layer-modal-attribution"
-                className="block text-sm font-medium text-neutral-700 dark:text-neutral-300"
-              >
-                {LABELS.fieldAttribution}
-              </label>
-              <textarea
-                id="user-layer-modal-attribution"
-                value={form.attribution}
-                onChange={e => patch({ attribution: e.target.value })}
-                rows={2}
-                className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT resize-none"
-              />
-            </div>
+            <MapAttributionField id="user-layer-modal-attribution" form={form} onChange={patch} />
 
             <MapZoomFields id="user-layer-modal" form={form} invalid={problems.zoom} onChange={patch} />
           </>
@@ -325,40 +256,9 @@ function LayerModal({ layer, position, onClose }: LayerModalProps) {
 
         {!isVectorSource && <MapTileFields id="user-layer-modal" form={form} onChange={patch} />}
 
-        {/* Opacity */}
-        <div className="space-y-1">
-          <label className="flex items-center justify-between text-sm font-medium text-neutral-700 dark:text-neutral-300">
-            <span>{LABELS.fieldDefaultOpacity}</span>
-            <span className="tabular-nums text-neutral-500">{form.default_opacity_pct}%</span>
-          </label>
-          <input
-            type="range"
-            min={0}
-            max={100}
-            value={form.default_opacity_pct}
-            onChange={e => patch({ default_opacity_pct: e.target.value })}
-            className="w-full accent-accent-DEFAULT"
-          />
-        </div>
+        <MapOpacityField id="user-layer-modal-opacity" form={form} onChange={patch} />
 
-        {/* Base map writes its own summit names */}
-        {form.role === 'base' && (
-          <div className="space-y-1">
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={form.labels_peaks}
-                onChange={e => patch({ labels_peaks: e.target.checked })}
-                aria-describedby="user-layer-modal-labels-peaks-hint"
-                className="h-4 w-4 rounded border-neutral-300 accent-accent-DEFAULT"
-              />
-              <span className="text-sm text-neutral-700 dark:text-neutral-300">{LABELS.fieldLabelsPeaks}</span>
-            </label>
-            <p id="user-layer-modal-labels-peaks-hint" className="text-xs text-neutral-400 dark:text-neutral-500">
-              {LABELS.fieldLabelsPeaksHint}
-            </p>
-          </div>
-        )}
+        <MapPeakNamesField id="user-layer-modal-labels-peaks" form={form} onChange={patch} />
 
         {/* Actions */}
         <div className="flex gap-2 pt-2 border-t border-neutral-200 dark:border-neutral-700">

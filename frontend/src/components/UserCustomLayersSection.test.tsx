@@ -346,6 +346,22 @@ describe('UserCustomLayersSection', () => {
     expect(mockFetchUserMapLayers).toHaveBeenCalledTimes(2)
   })
 
+  it('empties the address for another kind of source and marks a missing style address', async () => {
+    render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Bearbeiten' }))[0])
+    const source = screen.getByLabelText('Format')
+    fireEvent.change(source, { target: { value: 'vector_style' } })
+    const address = screen.getByLabelText('Style-URL')
+    expect(address).toHaveAttribute('aria-invalid', 'true')
+    expect(address).toHaveAccessibleDescription(/URL darf nicht leer sein/)
+    fireEvent.change(address, { target: { value: 'https://maps.example.org/style.json' } })
+    expect(address).toHaveAttribute('aria-invalid', 'false')
+    expect(address).not.toHaveAccessibleDescription(/leer/)
+    fireEvent.change(source, { target: { value: 'raster_tiles' } })
+    expect(screen.getByLabelText(/URL/)).toHaveValue('')
+    expect(screen.getByRole('slider', { name: /^Standard-Deckkraft/ })).toBeInTheDocument()
+  })
+
   it('offers templates only for new layers', async () => {
     render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
     fireEvent.click((await screen.findAllByRole('button', { name: 'Bearbeiten' }))[0])

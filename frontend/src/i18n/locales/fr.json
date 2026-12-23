@@ -324,6 +324,12 @@
     }
   },
   "mapLayers": {
+    "fields": {
+      "name": "Nom",
+      "attribution": "Attribution",
+      "defaultOpacity": "Opacité par défaut (%)",
+      "rasterTiles": "Tuiles raster (XYZ, TMS, WMS)"
+    },
     "category": {
       "label": "Catégorie",
       "hint": "Le choix des cartes et les paramètres regroupent les cartes par catégorie."
@@ -530,15 +536,12 @@
     "systemDeleteDisabled": "Les layers qui font partie de Skadia ne peuvent pas être supprimés",
     "loading": "Chargement des layers...",
     "fields": {
-      "name": "Nom",
       "role": "Rôle",
       "roleBase": "Carte de base",
       "roleOverlay": "Overlay",
       "sourceKind": "Source",
       "urlTemplate": "Modèle d'URL (tile URL)",
       "styleUrl": "URL du style vectoriel externe",
-      "attribution": "Attribution",
-      "defaultOpacity": "Opacité par défaut (%)",
       "enabled": "Activé",
       "requiresCapability": "Capacité requise",
       "capabilityNone": "(aucune)",
@@ -573,7 +576,6 @@
       "loading": "Chargement des layers système..."
     },
     "sourceKinds": {
-      "rasterTiles": "Tuiles raster (XYZ, TMS, WMS)",
       "vectorStyle": "Style vectoriel (MapLibre)",
       "protomapsOffline": "Protomaps hors ligne"
     },
@@ -9765,13 +9767,10 @@
         "saving": "Enregistrement..."
       },
       "fields": {
-        "name": "Nom",
         "role": "Type",
         "sourceKind": "Format",
         "urlTemplate": "Modèle d’URL de tuile",
-        "styleUrl": "URL du style",
-        "attribution": "Attribution",
-        "defaultOpacity": "Opacité par défaut (%)"
+        "styleUrl": "URL du style"
       },
       "roles": {
         "base": "Carte (fond)",
@@ -9780,11 +9779,7 @@
         "overlayHint": "S’affiche au-dessus de la carte de fond."
       },
       "sourceKinds": {
-        "raster": "Tuiles raster (XYZ, TMS, WMS)",
         "vector": "Style vectoriel (URL du style MapLibre)"
-      },
-      "placeholders": {
-        "styleUrl": "https://example.com/style.json"
       },
       "validation": {
         "urlRequired": "L’URL ne doit pas être vide."

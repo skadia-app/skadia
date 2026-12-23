@@ -324,6 +324,12 @@
     }
   },
   "mapLayers": {
+    "fields": {
+      "name": "Nombre",
+      "attribution": "Atribución",
+      "defaultOpacity": "Opacidad predeterminada (%)",
+      "rasterTiles": "Teselas ráster (XYZ, TMS, WMS)"
+    },
     "category": {
       "label": "Categoría",
       "hint": "La selección de mapas y los ajustes agrupan los mapas por categoría."
@@ -530,15 +536,12 @@
     "systemDeleteDisabled": "Las capas que forman parte de Skadia no se pueden eliminar",
     "loading": "Cargando capas...",
     "fields": {
-      "name": "Nombre",
       "role": "Rol",
       "roleBase": "Mapa base",
       "roleOverlay": "Capa superpuesta",
       "sourceKind": "Fuente",
       "urlTemplate": "Plantilla de URL de teselas",
       "styleUrl": "URL del estilo vectorial externo",
-      "attribution": "Atribución",
-      "defaultOpacity": "Opacidad predeterminada (%)",
       "enabled": "Activado",
       "requiresCapability": "Requiere capacidad",
       "capabilityNone": "(ninguna)",
@@ -573,7 +576,6 @@
       "loading": "Cargando capas del sistema..."
     },
     "sourceKinds": {
-      "rasterTiles": "Teselas ráster (XYZ, TMS, WMS)",
       "vectorStyle": "Estilo vectorial (MapLibre)",
       "protomapsOffline": "Protomaps sin conexión"
     },
@@ -9765,13 +9767,10 @@
         "saving": "Guardando..."
       },
       "fields": {
-        "name": "Nombre",
         "role": "Tipo",
         "sourceKind": "Formato",
         "urlTemplate": "Plantilla de URL de teselas",
-        "styleUrl": "URL de estilo",
-        "attribution": "Atribución",
-        "defaultOpacity": "Opacidad predeterminada (%)"
+        "styleUrl": "URL de estilo"
       },
       "roles": {
         "base": "Mapa (base)",
@@ -9780,11 +9779,7 @@
         "overlayHint": "Se dibuja sobre el mapa de fondo."
       },
       "sourceKinds": {
-        "raster": "Teselas ráster (XYZ, TMS, WMS)",
         "vector": "Vector Style (MapLibre Style URL)"
-      },
-      "placeholders": {
-        "styleUrl": "https://example.com/style.json"
       },
       "validation": {
         "urlRequired": "La URL no puede estar vacía."
