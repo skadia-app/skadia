@@ -4,7 +4,14 @@ import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
 import { fetchGear } from '@/api/gear'
-import { getGearDuplicateCandidates, mergeGear, previewGearMerge, type GearMergePreview } from '@/api/gearMerge'
+import {
+  getDistinctGear,
+  getGearDuplicateCandidates,
+  mergeGear,
+  previewGearMerge,
+  setGearDistinct,
+  type GearMergePreview,
+} from '@/api/gearMerge'
 import type { Gear } from '@/api/types'
 import type { WorkshopTotals, MergeRecord } from '@/api/workshop'
 import { i18n } from '@/i18n/i18n'
@@ -60,6 +67,7 @@ beforeEach(async () => {
   await i18n.changeLanguage('en')
   vi.resetAllMocks()
   vi.mocked(getGearDuplicateCandidates).mockResolvedValue([['copy', 'road']])
+  vi.mocked(getDistinctGear).mockResolvedValue([])
   vi.mocked(fetchGear).mockResolvedValue([gear('copy', 'Road bike (import)', 2), gear('road', 'Road bike', 5)])
   vi.mocked(previewGearMerge).mockResolvedValue(preview)
   vi.mocked(mergeGear).mockResolvedValue({ status: 'merged', primary_id: 'road', revoked_delivery_rules: [] })
@@ -128,6 +136,18 @@ describe('GearMergePanel', () => {
     expect(alert).toHaveTextContent('Commute')
     expect(within(alert).getByRole('link', { name: 'Open rules' })).toHaveAttribute('href', '/workshop/rules')
     expect(screen.getByRole('button', { name: confirmName })).toBeDisabled()
+  })
+
+  it('stores that both stay and lets the user withdraw it', async () => {
+    renderPanel()
+    vi.mocked(getGearDuplicateCandidates).mockResolvedValue([])
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep both' }))
+    vi.mocked(getDistinctGear).mockResolvedValue([{ gear_ids: ['copy', 'road'], created_at: '2026-03-04T10:00:00Z' }])
+    expect(await screen.findByText('No duplicates found.')).toBeVisible()
+    expect(setGearDistinct).toHaveBeenCalledWith('copy', 'road', true)
+    fireEvent.click(await screen.findByText('1 pair stays separate'))
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest again: Road bike (import) and Road bike' }))
+    await waitFor(() => expect(setGearDistinct).toHaveBeenLastCalledWith('copy', 'road', false))
   })
 
   it('reports a failed search instead of finding nothing', async () => {

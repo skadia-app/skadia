@@ -203,6 +203,7 @@ const UNAFFECTED: Record<string, string[]> = {
     'gear-list',
     'gear-documents',
     'gear-duplicate-candidates',
+    'gear-distinct-pairs',
     'gear-for-transfer',
     'pending-review-gear',
     'bike-setups',

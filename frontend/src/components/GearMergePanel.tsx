@@ -1,14 +1,15 @@
 import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
-import type { GearMergeRuleRef } from '@/api/gearMerge'
+import { getDistinctGear, setGearDistinct, type GearMergeRuleRef } from '@/api/gearMerge'
 import type { Gear } from '@/api/types'
 import type { WorkshopTarget } from '@/api/workshop'
 import { DirectMergeDialog, RuleList } from '@/components/gear/merge/DirectMergeDialog'
 import type { MergeNames } from '@/components/gear/merge/MergeComparison'
 import { useGearDuplicates } from '@/components/gear/merge/useGearDuplicates'
 import { useDuplicateNameDetails } from '@/components/gear/workshop/equipmentNames'
-import { mutedClass, secondaryClass } from '@/components/gear/workshop/controls'
+import { linkClass, mutedClass, secondaryClass } from '@/components/gear/workshop/controls'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
 type Merged = MergeNames & { target: WorkshopTarget; revokedRules?: readonly GearMergeRuleRef[] }
@@ -19,20 +20,32 @@ export interface GearMergePanelProps {
   onClose: () => void
 }
 
-/** Finds equipment recorded twice and leads to the merge of two entries. */
+/** Finds equipment recorded twice, remembers what is not, and leads to the merge of two entries. */
 export default function GearMergePanel({ onClose }: GearMergePanelProps) {
   const { t } = useTranslation()
+  const client = useQueryClient()
   const [comparing, setComparing] = useState<Merged & { sourceId: string }>()
   const [merged, setMerged] = useState<Merged>()
 
-  const { suggestions, gear, pairs } = useGearDuplicates()
+  const { suggestions, gear, both, pairs } = useGearDuplicates()
+  const distinct = useQuery({ queryKey: ['gear-distinct-pairs'], queryFn: getDistinctGear })
   const details = useDuplicateNameDetails(gear.data ?? [], gear.data ?? [])
   const label = (item: Gear) => {
     const detail = details.get(item.id)
     return detail ? `${item.name} (${detail})` : item.name
   }
 
-  const queries = [suggestions, gear]
+  const separate = useMutation({
+    mutationFn: ({ pair: [a, b], apart }: { pair: readonly [string, string]; apart: boolean }) =>
+      setGearDistinct(a, b, apart),
+    onSuccess: () =>
+      Promise.all(
+        ['gear-duplicate-candidates', 'gear-distinct-pairs'].map(key => client.invalidateQueries({ queryKey: [key] })),
+      ),
+  })
+
+  const kept = (distinct.data ?? []).flatMap(pair => both(pair.gear_ids))
+  const queries = [suggestions, distinct, gear]
   const failed = queries.filter(query => query.isError)
   const items = (gear.data ?? []).map(item => ({
     target: { kind: 'gear', id: item.id } as const,
@@ -85,14 +98,54 @@ export default function GearMergePanel({ onClose }: GearMergePanelProps) {
           {pairs.length ? t('gearPages.merge.found', { count: pairs.length }) : t('gearPages.merge.noneFound')}
         </p>
       )}
+      {separate.isError && (
+        <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">
+          {t('gearPages.merge.keepFailed')}
+        </p>
+      )}
       {failed.length === 0 && pairs.length > 0 && (
         <ul className="divide-y divide-neutral-200 border-y border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
           {pairs.map(pair => (
             <li key={pair.map(item => item.id).join(':')} className="py-3">
-              <SuggestedPair pair={pair} label={label} onCompare={compare} />
+              <SuggestedPair
+                pair={pair}
+                label={label}
+                disabled={separate.isPending}
+                onCompare={compare}
+                onKeepBoth={() => separate.mutate({ pair: [pair[0].id, pair[1].id], apart: true })}
+              />
             </li>
           ))}
         </ul>
+      )}
+      {kept.length > 0 && (
+        <details className="text-sm">
+          <summary className="cursor-pointer rounded font-medium focus-visible:outline-2 focus-visible:outline-accent-DEFAULT">
+            {t('gearPages.merge.kept', { count: kept.length })}
+          </summary>
+          <ul className="mt-2 divide-y divide-neutral-200 dark:divide-neutral-800">
+            {kept.map(([a, b]) => {
+              const name = t('gearPages.merge.pair', { a: label(a), b: label(b) })
+              return (
+                <li
+                  key={`${a.id}:${b.id}`}
+                  className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2"
+                >
+                  <span className="min-w-0 wrap-anywhere">{name}</span>
+                  <button
+                    type="button"
+                    className={linkClass}
+                    aria-label={`${t('gearPages.merge.suggestAgain')}: ${name}`}
+                    disabled={separate.isPending}
+                    onClick={() => separate.mutate({ pair: [a.id, b.id], apart: false })}
+                  >
+                    {t('gearPages.merge.suggestAgain')}
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        </details>
       )}
       <button type="button" className={secondaryClass} onClick={onClose}>
         {t('common.close')}
@@ -116,11 +169,15 @@ export default function GearMergePanel({ onClose }: GearMergePanelProps) {
 function SuggestedPair({
   pair,
   label,
+  disabled,
   onCompare,
+  onKeepBoth,
 }: {
   pair: readonly [Gear, Gear]
   label: (item: Gear) => string
+  disabled: boolean
   onCompare: (source: WorkshopTarget, primary: WorkshopTarget) => void
+  onKeepBoth: () => void
 }) {
   const { t } = useTranslation()
   const { formatDistanceCompact } = useUnitFormatters()
@@ -163,6 +220,9 @@ function SuggestedPair({
           onClick={() => onCompare({ kind: 'gear', id: sourceId }, { kind: 'gear', id: primaryId })}
         >
           {t('gearPages.merge.compare')}
+        </button>
+        <button type="button" className={secondaryClass} disabled={disabled} onClick={onKeepBoth}>
+          {t('gearPages.merge.keepBoth')}
         </button>
       </div>
     </fieldset>

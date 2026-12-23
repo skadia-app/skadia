@@ -38,6 +38,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The upload menu can cancel files that still wait, one at a time or all at once, including photos and documents. A file that is already being processed finishes and shows its result. After an upload you can clear the finished files from the list; failed ones stay in the list.
 - Set the currency of your account in the settings. New purchases, costs and receipts use it. Existing amounts keep their currency, and amounts in different currencies are listed separately instead of being added up.
 - More equipment and part types, including power meters, with usage figures that fit the sport, such as days on snow, falls held by a rope or operating hours.
+- Mark two similar items as not the same, so that they are no longer suggested as duplicates.
 - Routes without a sport can be given one together, from the import result or the route list.
 
 ### Changed
