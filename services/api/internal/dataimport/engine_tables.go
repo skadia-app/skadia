@@ -230,6 +230,10 @@ func (e *Engine) runPhase5b(ctx context.Context, userID string, idMap *IDMap, de
 		return fmt.Errorf("phase5b: %w", err)
 	}
 
+	if err := database.CorrectMixedMultisportFlagsTx(ctx, tx, refs.childIDs); err != nil {
+		return fmt.Errorf("phase5b: %w", err)
+	}
+
 	if err := settleImportedRecordingGroupPrimariesTx(ctx, tx, refs.groupIDs, refs.unresolvedGroupIDs); err != nil {
 		return fmt.Errorf("phase5b: %w", err)
 	}

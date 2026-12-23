@@ -55,7 +55,7 @@ func (db *DB) GetLifetimeStats(ctx context.Context, userID string, whereClause s
 			COALESCE(SUM(COALESCE(lift_distance_m, 0)), 0)             AS lift_distance_m
 		FROM activities a
 		WHERE a.user_id = $1
-		  AND ` + visibleActivityFilter + whereClause
+		  AND ` + CountedActivitySQL(CountingTotals) + whereClause
 
 	allArgs := append([]any{userID}, args...)
 	var s LifetimeStats
@@ -88,7 +88,7 @@ func (db *DB) GetLifetimeStats(ctx context.Context, userID string, whereClause s
 			END
 		) AS vc(country_code) ON true
 		WHERE a.user_id = $1
-		  AND ` + visibleActivityFilter + whereClause
+		  AND ` + CountedActivitySQL(CountingPlaces) + whereClause
 	if err := db.Pool.QueryRow(ctx, countryQuery, allArgs...).Scan(&s.Countries); err != nil {
 		return nil, fmt.Errorf("get lifetime countries: %w", err)
 	}
@@ -127,7 +127,7 @@ func (db *DB) GetEddingtonData(ctx context.Context, userID string, metric string
 		SELECT ` + aggExpr + ` AS value
 		FROM activities a
 		WHERE a.user_id = $1
-		  AND ` + visibleActivityFilter + whereClause + `
+		  AND ` + CountedActivitySQL(CountingTotals) + whereClause + `
 		GROUP BY ` + activityLocalDateSQL("a") + `
 		ORDER BY value DESC`
 
@@ -244,7 +244,7 @@ func (db *DB) GetDistribution(ctx context.Context, userID string, distType strin
 		FROM activities a
 		` + joinClause + `
 		WHERE a.user_id = $1
-		  AND ` + visibleActivityFilter + whereClause + `
+		  AND ` + CountedActivitySQL(CountingTotals) + whereClause + `
 		GROUP BY ` + groupBy + `
 		ORDER BY value DESC`
 
@@ -295,7 +295,7 @@ func (db *DB) GetYearlyOverview(ctx context.Context, userID string) ([]YearlyOve
 			COALESCE(SUM(moving_time_s), 0)     AS duration_s
 		FROM activities a
 		WHERE a.user_id = $1
-		  AND ` + visibleActivityFilter + `
+		  AND ` + CountedActivitySQL(CountingTotals) + `
 		GROUP BY year, month
 		ORDER BY year DESC, month`
 
@@ -329,7 +329,7 @@ func (db *DB) GetActiveDays(ctx context.Context, userID string) ([]time.Time, er
 		SELECT DISTINCT ` + activityLocalDateSQL("a") + ` AS day
 		FROM activities a
 		WHERE a.user_id = $1
-		  AND ` + visibleActivityFilter + `
+		  AND ` + CountedActivitySQL(CountingTotals) + `
 		ORDER BY day`
 
 	rows, err := db.Pool.Query(ctx, query, userID)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -84,6 +85,17 @@ func (h *Handler) refreshActivityMetaCompanion(ctx context.Context, userID, acti
 		return
 	}
 	sidecar.WriteMetaCompanion(ctx, h.ShadowFS, h.DB, userID, activityID, *act.FileID, nil, act)
+}
+
+// refreshReleasedMetaCompanions rewrites the .meta companions of activities that
+// have lost their multisport activity and may have taken over its exclusions.
+// The change is committed, so it has a budget of its own.
+func (h *Handler) refreshReleasedMetaCompanions(ctx context.Context, userID string, activityIDs []string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	for _, id := range activityIDs {
+		h.refreshActivityMetaCompanion(ctx, userID, id)
+	}
 }
 
 // originalFileReadable reports whether the activity's original file is

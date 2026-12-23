@@ -707,6 +707,7 @@
       "nameLabel": "Group name (optional)",
       "error": "Error {{status}}: {{message}}",
       "severalRecordings": "At least one activity consists of several recordings. Dissolve that group first, then you can use the activity as part of a multisport activity.",
+      "alreadyMultisport": "At least one activity is a multisport activity itself. Dissolve it first, then you can use its parts together with the others.",
       "cancel": "Cancel",
       "creating": "Creating...",
       "create": "Create group",

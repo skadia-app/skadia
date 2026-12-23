@@ -12,14 +12,17 @@ function create(response: Response) {
 describe('GroupModal', () => {
   afterEach(() => vi.unstubAllGlobals())
 
-  it('explains that a selected activity consists of several recordings', async () => {
+  it.each([
+    ['activity_in_recording_group', 'activities.groupModal.severalRecordings'],
+    ['activity_has_legs', 'activities.groupModal.alreadyMultisport'],
+  ])('explains the rejection %s', async (code, text) => {
     create(
-      new Response(JSON.stringify({ status: 409, code: 'activity_in_recording_group' }), {
+      new Response(JSON.stringify({ status: 409, code }), {
         status: 409,
         headers: { 'Content-Type': 'application/problem+json' },
       }),
     )
-    expect(await screen.findByText(i18n.t('activities.groupModal.severalRecordings'))).toBeInTheDocument()
+    expect(await screen.findByText(i18n.t(text))).toBeInTheDocument()
   })
 
   it('shows status and text of any other error', async () => {

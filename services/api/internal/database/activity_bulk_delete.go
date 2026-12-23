@@ -35,8 +35,8 @@ func (db *DB) DeleteSelectedActivities(ctx context.Context, userID string, selec
 }
 
 // DeleteActivitySelection deletes the parent and optionally its sources after
-// revalidating all previously locked IDs. Retained sources are detached by the
-// parent foreign key inside the deletion transaction, never before it commits.
+// revalidating all previously locked IDs. Retained legs and sources are detached
+// inside the deletion transaction, never before it commits.
 func (db *DB) DeleteActivitySelection(ctx context.Context, userID, id string, expectedIDs []string, deleteSources bool) error {
 	ids := []string{id}
 	if deleteSources {

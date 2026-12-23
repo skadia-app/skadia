@@ -48,47 +48,6 @@ func DeleteRevertedFusionTx(ctx context.Context, tx pgx.Tx, userID, id string, s
 	return deletion, err
 }
 
-// DeleteMultisportParent deletes the multisport group parent parentID of
-// userID. The caller releases the group's children first. A parent that no
-// longer exists is not an error.
-func (db *DB) DeleteMultisportParent(ctx context.Context, userID, parentID string) error {
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("delete multisport parent: begin tx: %w", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-	// The parent has no stream rows, but the cascade still runs per chunk of
-	// activity_streams; custom plans keep it from decompressing them.
-	if err := forceCustomPlanTx(ctx, tx); err != nil {
-		return fmt.Errorf("delete multisport parent: %w", err)
-	}
-	var lockedID string
-	err = tx.QueryRow(ctx, `SELECT id::text FROM activities
-		WHERE id = $1 AND user_id = $2 AND sport_type = 'multisport' FOR UPDATE`, parentID, userID).Scan(&lockedID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("delete multisport parent: lock parent: %w", err)
-	}
-	deletedIDs := []string{lockedID}
-	usage, err := snapshotActivityGearForDeleteTx(ctx, tx, userID, deletedIDs, nil)
-	if err != nil {
-		return fmt.Errorf("delete multisport parent: snapshot gear: %w", err)
-	}
-	if _, err := tx.Exec(ctx,
-		`DELETE FROM activities WHERE id = $1 AND user_id = $2 AND sport_type = 'multisport'`,
-		lockedID, userID); err != nil {
-		return fmt.Errorf("delete multisport parent: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("delete multisport parent: commit: %w", err)
-	}
-	db.refreshGearAfterActivityDelete(ctx, userID, usage)
-	db.StartCountingRefresh(ctx, userID)
-	return nil
-}
-
 // DeleteActivities deletes multiple activities by ID that belong to the given user.
 // Returns the number of rows deleted. Activities not owned by userID are silently ignored.
 func (db *DB) DeleteActivities(ctx context.Context, userID string, ids []string) (int64, error) {
@@ -135,9 +94,8 @@ type ActivityDeletion struct {
 }
 
 // deleteActivitiesTx deletes single recordings, selections and reverted fusion
-// results. DeleteMultisportParent has its own path. Files are not touched: the
-// caller lists them before and removes them after the commit, when it also calls
-// FinishActivityDeletion.
+// results. Files are not touched: the caller lists them before and removes them
+// after the commit, when it also calls FinishActivityDeletion.
 // restoredSourceIDs become visible with the deletion, but no longer have a link
 // to the deleted activities.
 func deleteActivitiesTx(ctx context.Context, tx pgx.Tx, userID string, ids, restoredSourceIDs []string) (ActivityDeletion, error) {
@@ -183,6 +141,9 @@ func deleteActivitiesTx(ctx context.Context, tx pgx.Tx, userID string, ids, rest
 		return deletion, fmt.Errorf("delete activities: collect photo attachments: %w", err)
 	}
 
+	if _, err := detachMultisportLegs(ctx, tx, userID, ids); err != nil {
+		return deletion, fmt.Errorf("delete activities: %w", err)
+	}
 	rows, err = tx.Query(ctx, `DELETE FROM activities WHERE user_id = $1 AND id = ANY($2::uuid[]) RETURNING id::text`, userID, ids)
 	if err != nil {
 		return deletion, fmt.Errorf("delete activities: %w", err)

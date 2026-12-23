@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
@@ -205,7 +206,31 @@ func resolveActivitySelectionIDs(ctx context.Context, pool *pgxpool.Pool, userID
 	}, nil
 }
 
+// buildActivitySelectionPlan selects the activities a search finds and a write
+// tool changes: every visible one, also those left out of the statistics.
 func buildActivitySelectionPlan(userID string, criteria activitySelectionCriteria, now time.Time) (*activitySelectionPlan, error) {
+	plan, err := buildActivityCriteriaPlan(userID, criteria, now)
+	if err != nil {
+		return nil, err
+	}
+	plan.Conditions = visibleUnlessNamed(plan.Conditions, len(plan.Criteria.ActivityIDs) > 0)
+	return plan, nil
+}
+
+// buildActivityCountingPlan selects the activities that count in an area, like
+// the matching statistic of the app.
+func buildActivityCountingPlan(userID string, area database.CountingArea, criteria activitySelectionCriteria, now time.Time) (*activitySelectionPlan, error) {
+	plan, err := buildActivityCriteriaPlan(userID, criteria, now)
+	if err != nil {
+		return nil, err
+	}
+	plan.Conditions = append(plan.Conditions, database.CountedActivitySQL(area))
+	return plan, nil
+}
+
+// buildActivityCriteriaPlan holds the criteria alone. Callers decide whether
+// the activities have to be visible or to count.
+func buildActivityCriteriaPlan(userID string, criteria activitySelectionCriteria, now time.Time) (*activitySelectionPlan, error) {
 	normalized, err := normalizeActivitySelectionCriteria(criteria)
 	if err != nil {
 		return nil, err
@@ -280,8 +305,6 @@ func buildActivitySelectionPlan(userID string, criteria activitySelectionCriteri
 		params = append(params, normalized.TagName)
 		conditions = append(conditions, fmt.Sprintf("EXISTS (SELECT 1 FROM activity_tags at JOIN tags t ON t.id = at.tag_id WHERE at.activity_id = a.id AND t.user_id = a.user_id AND lower(t.name) = lower($%d))", len(params)))
 	}
-	conditions = visibleUnlessNamed(conditions, len(normalized.ActivityIDs) > 0)
-
 	return &activitySelectionPlan{
 		Criteria:            normalized,
 		CriteriaForResponse: activitySelectionCriteriaResponse(normalized, defaultDaysApplied),

@@ -51,6 +51,12 @@ func TestClusteringQuery(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		// An activity left out of the statistics is no sample.
+		if _, err := tx.Exec(ctx, `INSERT INTO activities (user_id, sport_type, title, started_at, elapsed_time_s, exclude_from_stats)
+ VALUES ($1, 'running', 'Excluded', now(), 7200, true)`, uid); err != nil {
+			t.Fatal(err)
+		}
+
 		var count, maxHR, elapsed int
 		var locale string
 		if err := tx.QueryRow(ctx, `SELECT count(*), max(max_hr), max(elapsed_s), max(locale) FROM (`+string(query)+`) AS samples`, uid).Scan(&count, &maxHR, &elapsed, &locale); err != nil {

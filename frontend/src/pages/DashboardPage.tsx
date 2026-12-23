@@ -8,6 +8,7 @@ import type { Activity } from '@/api/types'
 import { SportIcon } from '@/components/SportIcon'
 import { sportLabel, sportColor } from '@/lib/sportTaxonomy'
 import { displayActivityTitle } from '@/lib/activityTitle'
+import { sumActivities } from '@/lib/activityTotals'
 import { formatDuration } from '@/lib/utils'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { normTz } from '@/lib/format'
@@ -75,14 +76,7 @@ export default function DashboardPage() {
   // ── This Week Stats ────────────────────────────────────────────────────────
 
   const weekActivities: Activity[] = weekActivitiesData?.activities ?? []
-  const weekStats = useMemo(() => {
-    return {
-      count: weekActivities.length,
-      distance: weekActivities.reduce((sum, a) => sum + (a.distance_m ?? 0), 0),
-      duration: weekActivities.reduce((sum, a) => sum + (a.moving_time_s ?? a.elapsed_time_s ?? 0), 0),
-      elevation: weekActivities.reduce((sum, a) => sum + (a.elevation_gain_m ?? 0), 0),
-    }
-  }, [weekActivities])
+  const weekStats = useMemo(() => sumActivities(weekActivities), [weekActivities])
 
   // ── HRV trend ─────────────────────────────────────────────────────────────
 
@@ -110,9 +104,9 @@ export default function DashboardPage() {
           </div>
           <div className="grid grid-cols-2 gap-y-2 gap-x-3">
             <MiniStat label={t('dashboardPage.activities')} value={String(weekStats.count)} />
-            <MiniStat label={t('dashboardPage.distance')} value={formatDistanceCompact(weekStats.distance)} />
-            <MiniStat label={t('dashboardPage.time')} value={formatDuration(weekStats.duration)} />
-            <MiniStat label={t('dashboardPage.elevation')} value={formatElevation(weekStats.elevation)} />
+            <MiniStat label={t('dashboardPage.distance')} value={formatDistanceCompact(weekStats.distanceM)} />
+            <MiniStat label={t('dashboardPage.time')} value={formatDuration(weekStats.durationS)} />
+            <MiniStat label={t('dashboardPage.elevation')} value={formatElevation(weekStats.elevationM)} />
           </div>
         </div>
 

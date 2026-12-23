@@ -707,6 +707,7 @@
       "nameLabel": "Nombre del grupo (opcional)",
       "error": "Error {{status}}: {{message}}",
       "severalRecordings": "Al menos una actividad consta de varias grabaciones. Separa primero ese grupo y después podrás usar la actividad como parte de un multideporte.",
+      "alreadyMultisport": "Al menos una actividad ya es un multideporte. Disuélvela primero y después podrás usar sus partes junto con las demás.",
       "cancel": "Cancelar",
       "creating": "Creando...",
       "create": "Crear grupo",

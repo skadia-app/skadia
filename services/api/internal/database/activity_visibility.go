@@ -10,9 +10,10 @@ const visibleActivityFilter = `EXISTS (
           AND NOT recording.is_secondary
     )`
 
-// VisibleActivitySQL returns the condition that selects visible recordings.
-// Aggregates over activities use it so that merged and grouped recordings are
-// not counted twice. The activity list and best efforts have their own rule,
+// VisibleActivitySQL returns the condition that selects visible recordings, for
+// lists, searches and selections: merged and grouped recordings appear once, and
+// activities left out of the statistics are included. Sums and rankings use
+// CountedActivitySQL. The activity list and best efforts have their own rule,
 // which also leaves out a source chosen as the primary of its group. The
 // activity row must be aliased as a.
 func VisibleActivitySQL() string {

@@ -2,12 +2,14 @@ package database
 
 import (
 	"context"
+	"maps"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 type visibilityFixture struct {
@@ -218,6 +220,111 @@ func TestAnalyticsCountHiddenRecordingsOnce(t *testing.T) {
 		f.assertCounted(t, own, 20000)
 		other.assertCounted(t, foreign, 30000)
 	})
+}
+
+// An activity left out of the statistics counts nowhere, and neither do the
+// legs of an excluded multisport activity. The counted activity is the longest:
+// records and best efforts do not follow the exclusion yet.
+func TestAnalyticsLeaveOutExcludedActivities(t *testing.T) {
+	exclude := `UPDATE activities SET exclude_from_stats = true WHERE id = $1`
+
+	t.Run("activity", func(t *testing.T) {
+		f := newVisibilityFixture(t)
+		counted, excluded := f.activity(t, 20000), f.activity(t, 19000)
+		f.exec(t, exclude, excluded)
+		f.assertCounted(t, counted, 20000)
+	})
+
+	t.Run("multisport activity with its legs", func(t *testing.T) {
+		f := newVisibilityFixture(t)
+		counted, parent, leg := f.activity(t, 20000), f.activity(t, 19000), f.activity(t, 9000)
+		f.exec(t, `UPDATE activities SET parent_id = $1 WHERE id = $2`, parent, leg)
+		f.exec(t, exclude, parent)
+		f.assertCounted(t, counted, 20000)
+	})
+
+	t.Run("leg alone", func(t *testing.T) {
+		f := newVisibilityFixture(t)
+		parent, leg := f.activity(t, 20000), f.activity(t, 9000)
+		f.exec(t, `UPDATE activities SET parent_id = $1 WHERE id = $2`, parent, leg)
+		f.exec(t, exclude, leg)
+		f.assertCounted(t, parent, 20000)
+	})
+
+	t.Run("sum of the load", func(t *testing.T) {
+		f := newVisibilityFixture(t)
+		f.activity(t, 20000)
+		f.exec(t, exclude, f.activity(t, 19000))
+		volume, err := f.db.GetTrainingVolume(t.Context(), f.userID, "day", "tss", "", nil)
+		if err != nil || len(volume) != 1 || volume[0].Value != 50 {
+			t.Errorf("training volume = %+v, err = %v; want a load of 50", volume, err)
+		}
+	})
+
+	t.Run("running form", func(t *testing.T) {
+		f := newVisibilityFixture(t)
+		f.day = time.Now().UTC().AddDate(0, 0, -1)
+		counted, excluded := f.activity(t, 10000), f.activity(t, 10000)
+		f.exec(t, `UPDATE activities SET sport_type = 'running', running_form_tier = 1, running_form_duty_factor = 0.30 WHERE user_id = $1`, f.userID)
+		f.exec(t, exclude, excluded)
+		baseline, err := f.db.GetRunningFormBaseline(t.Context(), f.userID)
+		if err != nil || baseline.ActivityCount != 1 {
+			t.Errorf("running form baseline = %+v, err = %v; want one activity", baseline, err)
+		}
+		trend, err := f.db.GetRunningFormTrend(t.Context(), f.userID, nil, nil)
+		if err != nil || len(trend) != 1 || trend[0].ActivityID != counted {
+			t.Errorf("running form trend = %+v, err = %v; want the counted activity", trend, err)
+		}
+	})
+
+	t.Run("workout", func(t *testing.T) {
+		f := newVisibilityFixture(t)
+		counted, excluded := f.activity(t, 10000), f.activity(t, 9000)
+		workoutID, err := f.db.UpsertWorkout(t.Context(), f.userID, model.WorkoutRecord{}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.exec(t, `UPDATE activities SET workout_id = $2 WHERE user_id = $1`, f.userID, workoutID)
+		f.exec(t, exclude, excluded)
+		workouts, err := f.db.ListWorkouts(t.Context(), f.userID, 10, 0)
+		if err != nil || len(workouts) != 1 || workouts[0].ActivityCount == nil || *workouts[0].ActivityCount != 1 {
+			t.Errorf("workouts = %+v, err = %v; want one with one activity", workouts, err)
+		}
+		_, _, activities, err := f.db.GetWorkout(t.Context(), workoutID, f.userID)
+		if err != nil || len(activities) != 1 || activities[0].ID != counted {
+			t.Errorf("activities of the workout = %+v, err = %v; want the counted one", activities, err)
+		}
+	})
+}
+
+// The sport filters also serve the activity list, which shows excluded
+// activities.
+func TestSportTypeStatsCountVisibleActivitiesInRange(t *testing.T) {
+	f := newVisibilityFixture(t)
+	merged, source, excluded, earlier := f.activity(t, 20000), f.activity(t, 21000), f.activity(t, 5000), f.activity(t, 6000)
+	f.exec(t, `UPDATE activities SET parent_id = $1 WHERE id = $2`, merged, source)
+	f.membership(t, merged, source)
+	f.exec(t, `UPDATE activities SET sport_type = 'running', exclude_from_stats = true WHERE id = $1`, excluded)
+	f.exec(t, `UPDATE activities SET sport_type = 'hiking', started_at = started_at - INTERVAL '10 days' WHERE id = $1`, earlier)
+	counts := func(from, to *time.Time) map[string]int {
+		t.Helper()
+		rows, err := f.db.GetSportTypeStats(t.Context(), f.userID, from, to)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]int{}
+		for _, row := range rows {
+			out[row.SportType] = row.Count
+		}
+		return out
+	}
+	if got, want := counts(nil, nil), map[string]int{"cycling": 1, "running": 1, "hiking": 1}; !maps.Equal(got, want) {
+		t.Errorf("all sports = %v, want %v", got, want)
+	}
+	from, to := f.day.AddDate(0, 0, -1), f.day.AddDate(0, 0, 1)
+	if got, want := counts(&from, &to), map[string]int{"cycling": 1, "running": 1}; !maps.Equal(got, want) {
+		t.Errorf("sports in the range = %v, want %v", got, want)
+	}
 }
 
 // Dissolving a group changes which recordings count. Stored gear totals follow.

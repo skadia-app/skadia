@@ -16,11 +16,11 @@ SELECT a.id,
 FROM activities a
 JOIN users u ON u.id = a.user_id
 WHERE a.user_id = $1::uuid AND a.elapsed_time_s > 0
-    -- Count each recording once.
+    -- Only activities that count in the statistics, each recording once.
     AND EXISTS (
-        SELECT 1 FROM skadia_activity_recordings recording
-        WHERE recording.activity_id = a.id AND recording.user_id = a.user_id
-          AND NOT recording.is_secondary
+        SELECT 1 FROM skadia_counted_activities counted
+        WHERE counted.activity_id = a.id AND counted.user_id = a.user_id
+          AND counted.in_totals
     )
 ORDER BY a.started_at DESC, a.id
 LIMIT 2000

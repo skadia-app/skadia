@@ -822,3 +822,75 @@ func TestDurationAndBatchSelectionKeepParentAndLeg(t *testing.T) {
 		t.Fatalf("batch: %+v %v", selection, err)
 	}
 }
+
+// A search and the write tools reach every visible activity. Sums leave out
+// what does not count in the app's statistics either.
+func TestAssistantSumsOnlyCountedActivities(t *testing.T) {
+	now := time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC)
+	counted, visible := database.CountedActivitySQL(database.CountingTotals), database.VisibleActivitySQL()
+	check := func(name, sql string, err error, want, not string) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !strings.Contains(sql, want) || strings.Contains(sql, not) {
+			t.Errorf("%s selects the wrong activities:\n%s", name, sql)
+		}
+	}
+	sql, _, err := buildAggregateStatsSQL("user-1", aggregateStatsArgs{}, now)
+	check("aggregate stats", sql, err, counted, visible)
+	sql, _, _, err = buildAggregateTimeSeriesSQL("user-1", aggregateTimeSeriesArgs{}, now)
+	check("time series", sql, err, counted, visible)
+	sql, _, err = buildComparePeriodSQL("user-1", "2026-05-01", "2026-05-12", comparePeriodsArgs{})
+	check("period comparison", sql, err, counted, visible)
+	sql, _, err = buildQueryActivitiesSQL("user-1", queryActivitiesArgs{}, now)
+	_, where, _ := strings.Cut(sql, "FROM activities a WHERE")
+	check("search", where, err, visible, counted)
+	plan, err := buildActivitySelectionPlan("user-1", activitySelectionCriteria{}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("selection for write tools", strings.Join(plan.Conditions, " AND "), nil, visible, counted)
+}
+
+// The sums of the assistant follow the statistics, also with the rights of its
+// restricted database login.
+func TestActivityToolSumsLeaveOutExcludedActivities(t *testing.T) {
+	ctx := t.Context()
+	pool := testdb.Open(t)
+	userID := insertActivityToolUser(t, pool)
+	insertActivityToolActivity(t, pool, userID, "Counted ride")
+	excluded := insertActivityToolActivity(t, pool, userID, "Excluded race")
+	leg := insertActivityToolActivity(t, pool, userID, "Leg of the race")
+	if _, err := pool.Exec(ctx, `UPDATE activities SET exclude_from_stats = (id = $1), parent_id = CASE WHEN id = $2 THEN $1::uuid END
+		WHERE id IN ($1, $2)`, excluded, leg); err != nil {
+		t.Fatal(err)
+	}
+	deps := &Deps{Readonly: testdb.OpenReadonly(t)}
+	now := time.Now().UTC()
+	sql, params, err := buildAggregateStatsSQL(userID, aggregateStatsArgs{Metric: "count"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := queryRowsForUser(ctx, deps, userID, sql, params...)
+	if err != nil || len(rows) != 1 || rows[0]["activity_count"] != int64(1) {
+		t.Errorf("aggregate = %v, err = %v; want one activity", rows, err)
+	}
+	period, err := queryPeriodStats(ctx, deps, userID, now.AddDate(0, 0, -30).Format(time.DateOnly), now.AddDate(0, 0, 1).Format(time.DateOnly), comparePeriodsArgs{})
+	if err != nil || period["count"] != int64(1) {
+		t.Errorf("period = %v, err = %v; want one activity", period, err)
+	}
+	sql, params, err = buildQueryActivitiesSQL(userID, queryActivitiesArgs{}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err = queryRowsForUser(ctx, deps, userID, sql, params...)
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("listed = %d, err = %v; want all activities", len(rows), err)
+	}
+	for _, row := range rows {
+		if want := row["title"] != "Counted ride"; row["excluded_from_stats"] != want {
+			t.Errorf("%v: excluded = %v, want %t", row["title"], row["excluded_from_stats"], want)
+		}
+	}
+}

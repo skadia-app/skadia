@@ -707,6 +707,7 @@
       "nameLabel": "Gruppenname (optional)",
       "error": "Fehler {{status}}: {{message}}",
       "severalRecordings": "Mindestens eine Aktivität besteht aus mehreren Aufzeichnungen. Löse diese Gruppe zuerst auf, dann kannst du die Aktivität als Teil eines Multisports verwenden.",
+      "alreadyMultisport": "Mindestens eine Aktivität ist selbst ein Multisport. Löse sie zuerst auf, dann kannst du ihre Teile zusammen mit den anderen verwenden.",
       "cancel": "Abbrechen",
       "creating": "Erstelle...",
       "create": "Gruppe erstellen",

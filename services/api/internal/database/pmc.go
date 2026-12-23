@@ -20,10 +20,9 @@ const storedTrainingLoadFilter = `a.computed_tss IS NOT NULL
 
 // trainingLoadFilter selects the activities, aliased as a, whose load counts in
 // the training load curve.
-const trainingLoadFilter = storedTrainingLoadFilter + `
+var trainingLoadFilter = storedTrainingLoadFilter + `
 		  AND a.computed_tss > 0
-		  AND NOT a.exclude_from_stats
-		  AND ` + visibleActivityFilter
+		  AND ` + CountedActivitySQL(CountingLoad)
 
 // ActivityDay returns the calendar day (YYYY-MM-DD) of startedAt in the
 // activity's recorded zone, else in the account zone. An empty activityID

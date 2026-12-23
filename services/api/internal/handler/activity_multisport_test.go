@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -642,5 +643,210 @@ func TestAddGroupMemberWaitsForNewMultisportLeg(t *testing.T) {
 	}
 	if code := <-status; code != http.StatusConflict {
 		t.Errorf("status = %d, want 409", code)
+	}
+}
+
+func TestGroupActivitiesRejectsMultisportAsLeg(t *testing.T) {
+	h, userID, ids := multisportGroupTestHandler(t)
+	w := requestMultisportGroup(t, h, userID, ids)
+	var parent model.Activity
+	if err := json.Unmarshal(w.Body.Bytes(), &parent); err != nil || w.Code != http.StatusCreated {
+		t.Fatalf("create: status = %d, err = %v", w.Code, err)
+	}
+	other := uuid.NewString()
+	if _, err := h.DB.Pool.Exec(t.Context(), `INSERT INTO activities (id, user_id, sport_type, started_at)
+		VALUES ($1, $2, 'running', '2026-01-03 08:00Z')`, other, userID); err != nil {
+		t.Fatal(err)
+	}
+	w = requestMultisportGroup(t, h, userID, []string{parent.ID, other})
+	var problem struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &problem); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != http.StatusConflict || problem.Code != "activity_has_legs" {
+		t.Fatalf("status = %d, code = %q; want 409, activity_has_legs", w.Code, problem.Code)
+	}
+	var linked int
+	if err := h.DB.Pool.QueryRow(t.Context(), `SELECT count(*) FROM activities WHERE user_id = $1 AND parent_id IS NOT NULL
+		AND id NOT IN ($2, $3)`, userID, ids[0], ids[1]).Scan(&linked); err != nil || linked != 0 {
+		t.Fatalf("newly linked activities = %d, err = %v; want 0", linked, err)
+	}
+}
+
+// What did not count as part of a multisport activity must not count again
+// once its parts stand alone, whether it was dissolved or deleted.
+func TestLegsKeepTheExclusionsOfTheirParent(t *testing.T) {
+	for name, remove := range map[string]func(*testing.T, *Handler, string, string){
+		"dissolved": func(t *testing.T, h *Handler, userID, parentID string) {
+			if w := requestActivityDelete(t, h, userID, parentID+"/group"); w.Code != http.StatusNoContent {
+				t.Fatalf("status = %d, body = %s", w.Code, w.Body)
+			}
+		},
+		"deleted": func(t *testing.T, h *Handler, userID, parentID string) {
+			if n, err := h.DB.DeleteActivities(t.Context(), userID, []string{parentID}); err != nil || n != 1 {
+				t.Fatalf("deleted = %d, err = %v", n, err)
+			}
+		},
+	} {
+		for _, column := range []string{"exclude_from_stats", "exclude_from_heatmap"} {
+			t.Run(name+" "+column, func(t *testing.T) {
+				h, userID, ids := multisportGroupTestHandler(t)
+				w := requestMultisportGroup(t, h, userID, ids)
+				var parent model.Activity
+				if err := json.Unmarshal(w.Body.Bytes(), &parent); err != nil || w.Code != http.StatusCreated {
+					t.Fatalf("create: status = %d, err = %v", w.Code, err)
+				}
+				if _, err := h.DB.Pool.Exec(t.Context(), `UPDATE activities SET `+column+` = true WHERE id = $1`, parent.ID); err != nil {
+					t.Fatal(err)
+				}
+				remove(t, h, userID, parent.ID)
+				var alone, excluded, other int
+				if err := h.DB.Pool.QueryRow(t.Context(), `SELECT count(*) FILTER (WHERE parent_id IS NULL),
+					count(*) FILTER (WHERE `+column+`), count(*) FILTER (WHERE exclude_from_stats AND exclude_from_heatmap)
+					FROM activities WHERE id = ANY($1::uuid[])`, ids).Scan(&alone, &excluded, &other); err != nil {
+					t.Fatal(err)
+				}
+				if alone != 2 || excluded != 2 || other != 0 {
+					t.Fatalf("legs alone = %d, with %s = %d, with both = %d; want 2, 2, 0", alone, column, excluded, other)
+				}
+			})
+		}
+	}
+}
+
+// A virtual multisport activity is left out of the heatmap because of its flag.
+// A leg that is not virtual must not take that over.
+func TestLegsOfVirtualParentStayInHeatmap(t *testing.T) {
+	h, userID, ids := multisportGroupTestHandler(t)
+	w := requestMultisportGroup(t, h, userID, ids)
+	var parent model.Activity
+	if err := json.Unmarshal(w.Body.Bytes(), &parent); err != nil || w.Code != http.StatusCreated {
+		t.Fatalf("create: status = %d, err = %v", w.Code, err)
+	}
+	if _, err := h.DB.Pool.Exec(t.Context(), `UPDATE activities SET is_virtual = true, exclude_from_heatmap = true
+		WHERE id = ANY($1::uuid[])`, []string{parent.ID, ids[0]}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := h.DB.DeleteActivities(t.Context(), userID, []string{parent.ID}); err != nil || n != 1 {
+		t.Fatalf("deleted = %d, err = %v", n, err)
+	}
+	var virtual, outdoor bool
+	if err := h.DB.Pool.QueryRow(t.Context(), `SELECT bool_or(exclude_from_heatmap) FILTER (WHERE id = $1),
+		bool_or(exclude_from_heatmap) FILTER (WHERE id = $2) FROM activities`, ids[0], ids[1]).Scan(&virtual, &outdoor); err != nil {
+		t.Fatal(err)
+	}
+	if !virtual || outdoor {
+		t.Errorf("excluded from the heatmap: virtual leg = %t, other leg = %t; want only the virtual one", virtual, outdoor)
+	}
+}
+
+// The sums count the multisport activity instead of its legs. It must not bring
+// back activities that did not count alone.
+func TestMultisportGroupTakesExclusionsOfAllLegs(t *testing.T) {
+	for _, excluded := range []int{1, 2} {
+		t.Run(fmt.Sprint(excluded), func(t *testing.T) {
+			h, userID, ids := multisportGroupTestHandler(t)
+			if _, err := h.DB.Pool.Exec(t.Context(), `UPDATE activities SET exclude_from_stats = true, exclude_from_heatmap = true
+				WHERE id = ANY($1::uuid[])`, ids[:excluded]); err != nil {
+				t.Fatal(err)
+			}
+			w := requestMultisportGroup(t, h, userID, ids)
+			var parent model.Activity
+			if err := json.Unmarshal(w.Body.Bytes(), &parent); err != nil || w.Code != http.StatusCreated {
+				t.Fatalf("create: status = %d, err = %v", w.Code, err)
+			}
+			var stats, heatmap bool
+			if err := h.DB.Pool.QueryRow(t.Context(), `SELECT exclude_from_stats, exclude_from_heatmap FROM activities WHERE id = $1`,
+				parent.ID).Scan(&stats, &heatmap); err != nil {
+				t.Fatal(err)
+			}
+			if want := excluded == 2; stats != want || heatmap != want {
+				t.Errorf("excluded from statistics = %t, from heatmap = %t; want %t", stats, heatmap, want)
+			}
+			if parent.ExcludeFromStats != stats || parent.ExcludeFromHeatmap != heatmap {
+				t.Errorf("response: excluded from statistics = %t, from heatmap = %t", parent.ExcludeFromStats, parent.ExcludeFromHeatmap)
+			}
+		})
+	}
+}
+
+func requestActivityDelete(t *testing.T, h *Handler, userID, path string) *httptest.ResponseRecorder {
+	t.Helper()
+	router := chi.NewRouter()
+	router.Delete("/api/v1/activities/{id}/group", h.UngroupActivities)
+	router.Delete("/api/v1/activities/{id}", h.DeleteActivity)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequestWithContext(context.WithValue(context.Background(), middleware.UserIDKey, userID),
+		http.MethodDelete, "/api/v1/activities/"+path, nil))
+	return w
+}
+
+// The .meta companion of a leg lists its exclusions. It must follow when the
+// leg takes over those of its dissolved multisport activity.
+func TestReleasedLegsRewriteTheirCompanion(t *testing.T) {
+	h, userID, ids := multisportGroupTestHandler(t)
+	fs := sportFlowShadowFS{mu: &sync.Mutex{}, blobs: map[string][]byte{}, metas: map[string][]byte{}}
+	h.ShadowFS = fs
+	fileID := uuid.NewString()
+	if _, err := h.DB.Pool.Exec(t.Context(), `INSERT INTO user_files (id, user_id, file_type, file_name, content_type,
+			storage_backend, storage_path, size_bytes, file_hash, has_sidecar, status)
+		VALUES ($1, $2, 'activity', 'leg.fit', 'application/octet-stream', 'local', $3, 1, $3, false, 'active')`, fileID, userID, "leg-"+fileID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.DB.Pool.Exec(t.Context(), `UPDATE activities SET file_id = $1 WHERE id = $2`, fileID, ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	w := requestMultisportGroup(t, h, userID, ids)
+	var parent model.Activity
+	if err := json.Unmarshal(w.Body.Bytes(), &parent); err != nil || w.Code != http.StatusCreated {
+		t.Fatalf("create: status = %d, err = %v", w.Code, err)
+	}
+	if _, err := h.DB.Pool.Exec(t.Context(), `UPDATE activities SET exclude_from_stats = true WHERE id = $1`, parent.ID); err != nil {
+		t.Fatal(err)
+	}
+	if w := requestActivityDelete(t, h, userID, parent.ID+"/group"); w.Code != http.StatusNoContent {
+		t.Fatalf("dissolve: status = %d, body = %s", w.Code, w.Body)
+	}
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	var meta struct {
+		ExcludeFromStats bool `json:"exclude_from_stats"`
+	}
+	if err := json.Unmarshal(fs.metas[fileID+".meta"], &meta); err != nil || !meta.ExcludeFromStats {
+		t.Fatalf("companion = %s, err = %v; want the exclusion", fs.metas[fileID+".meta"], err)
+	}
+}
+
+// Dissolving a multisport activity and deleting one of its legs lock the same
+// activities. Neither may end in a deadlock.
+func TestUngroupActivitiesWhileALegIsDeleted(t *testing.T) {
+	h, userID, _ := multisportGroupTestHandler(t)
+	for range 10 {
+		first, second := uuid.NewString(), uuid.NewString()
+		if _, err := h.DB.Pool.Exec(t.Context(), `INSERT INTO activities (id, user_id, sport_type, started_at)
+			SELECT id, $2, 'running', now() FROM unnest($1::uuid[]) id`, []string{first, second}, userID); err != nil {
+			t.Fatal(err)
+		}
+		w := requestMultisportGroup(t, h, userID, []string{first, second})
+		var parent model.Activity
+		if err := json.Unmarshal(w.Body.Bytes(), &parent); err != nil || w.Code != http.StatusCreated {
+			t.Fatalf("create: status = %d, err = %v", w.Code, err)
+		}
+		start, results := make(chan struct{}), make(chan *httptest.ResponseRecorder, 2)
+		for _, path := range []string{parent.ID + "/group", first} {
+			go func() {
+				<-start
+				results <- requestActivityDelete(t, h, userID, path)
+			}()
+		}
+		close(start)
+		for range cap(results) {
+			// The loser of the race may be asked to retry.
+			if w := <-results; w.Code != http.StatusNoContent && w.Code != http.StatusConflict {
+				t.Fatalf("status = %d, body = %s", w.Code, w.Body)
+			}
+		}
 	}
 }
