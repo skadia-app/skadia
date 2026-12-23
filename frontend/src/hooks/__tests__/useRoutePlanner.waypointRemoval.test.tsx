@@ -9,7 +9,6 @@ import {
   makeTestRoute,
   makeWpList,
   okRoute,
-  readyProfile,
 } from './useRoutePlanner.test-support'
 
 const profile = [
@@ -69,7 +68,7 @@ describe('useRoutePlanner removing a waypoint named by an imported course', () =
     computeInternalRouteMock.mockResolvedValue({ status: 'no_data', waypoints: [0] })
     const { result } = await renderReady()
     act(() => result.current.loadRoute(importedRoute()))
-    await act(async () => readyProfile(result).recalculate())
+    await act(async () => result.current.profile.recalculate())
     const failed = () => {
       const error = result.current.calculationError
       return error?.kind === 'routing' ? error.segments.map(seg => `${seg.fromWaypointId}-${seg.toWaypointId}`) : null
@@ -114,7 +113,7 @@ describe('useRoutePlanner removing a waypoint named by an imported course', () =
       await result.current.forceMigrateAndSave()
     })
 
-    expect(readyProfile(result).saveError).toBeNull()
+    expect(result.current.profile.saveError).toBeNull()
     expect(legs(result)).toEqual(['a-c', 'c-d'])
   })
 

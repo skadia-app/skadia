@@ -1,94 +1,116 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { renderHook, waitFor, act } from '@testing-library/react'
 import type { QueryClient } from '@tanstack/react-query'
-import type { ProfileConfig } from '@/lib/routingProfiles'
+import type { Capabilities } from '@/api/routes'
 import {
   useRoutePlanner,
-  createNullProfileFixture,
+  createCurrentStateFixture,
   addToastMock,
   computeInternalRouteMock,
   makeTestRoute,
 } from './useRoutePlanner.test-support'
 
-describe('useRoutePlanner profile lifecycle without an initial profile', () => {
+describe('useRoutePlanner routing profile', () => {
   let qc: QueryClient
-  const { reset, wrapper } = createNullProfileFixture()
+  const { reset, wrapper, renderReady } = createCurrentStateFixture()
 
   beforeEach(async () => {
     qc = await reset()
-
-    const { getProfileDefaults: fetchProfileDefaults } = await import('@/api/routes')
-    // Loading a route can leave a one-shot mount response unconsumed.
-    vi.mocked(fetchProfileDefaults).mockReset()
-    vi.mocked(fetchProfileDefaults).mockResolvedValue({
-      profile: 'hiking',
-      uphill_cost: 7,
-    } as any)
+    const { getProfileDefaults } = await import('@/api/routes')
+    vi.mocked(getProfileDefaults).mockClear()
   })
 
-  it('starts with profile.status === loading before server fetch', () => {
-    const { result } = renderHook(() => useRoutePlanner(), { wrapper })
-    expect(result.current.profile.status).toBe('loading')
-  })
+  const calculatedProfiles = () => computeInternalRouteMock.mock.calls.map(call => call[2])
 
-  it('populates profile to ready after server fetch resolves', async () => {
-    const { getProfileDefaults } = await import('@/lib/routingProfiles')
-    const hikingProfile = { profile: 'hiking', uphill_cost: 7 } as any
-    vi.mocked(getProfileDefaults).mockReturnValue(hikingProfile)
-
-    const { result } = renderHook(() => useRoutePlanner(), { wrapper })
-    await waitFor(() => {
-      expect(result.current.profile.status).toBe('ready')
-    })
-    if (result.current.profile.status === 'ready') {
-      expect(result.current.profile.name).toBe('hiking')
-    }
-  })
-
-  it('shows error toast when mount-fetch fails; profile.status stays loading', async () => {
-    const { getProfileDefaults: fetchProfileDefaults } = await import('@/api/routes')
-    vi.mocked(fetchProfileDefaults).mockRejectedValueOnce(new Error('network'))
-
-    const { result } = renderHook(() => useRoutePlanner(), { wrapper })
-
-    await waitFor(() => {
-      expect(addToastMock).toHaveBeenCalledWith(
-        expect.objectContaining({
-          type: 'error',
-          title: expect.stringContaining('Profil-Defaults'),
-        }),
-      )
-    })
-    expect(result.current.profile.status).toBe('loading')
-  })
-
-  it('addWaypoint before mount-fetch resolves does not crash (profile still loading)', async () => {
-    let resolveMount: (v: any) => void
-    const mountPromise = new Promise<any>(r => {
-      resolveMount = r
-    })
-    const { getProfileDefaults: fetchProfileDefaults } = await import('@/api/routes')
-    vi.mocked(fetchProfileDefaults).mockImplementationOnce(() => mountPromise)
-
-    const { result } = renderHook(() => useRoutePlanner(), { wrapper })
-    expect(result.current.profile.status).toBe('loading')
+  it('plans with the name of the profile and asks for no defaults', async () => {
+    const { getProfileDefaults } = await import('@/api/routes')
+    localStorage.setItem('skadia-routing-profile', 'mtb')
+    const { result } = await renderReady()
+    expect(result.current.profile.config).toEqual({ profile: 'mtb' })
 
     await act(async () => {
-      await result.current.addWaypoint([47.0, 11.0])
+      await result.current.addWaypoint([47, 11])
+      await result.current.addWaypoint([47.1, 11.1])
     })
 
-    expect(result.current.waypoints.length).toBeGreaterThan(0)
-
-    await act(async () => {
-      resolveMount({ profile: 'hiking', uphill_cost: 7 })
-      await new Promise(r => setTimeout(r, 0))
-    })
+    expect(calculatedProfiles()).toEqual([{ profile: 'mtb' }])
+    expect(getProfileDefaults).not.toHaveBeenCalled()
   })
 
-  it('Profilwechsel behaelt geladene Route sichtbar waehrend Neuberechnung laeuft', async () => {
-    const { getProfileDefaults } = await import('@/lib/routingProfiles')
-    vi.mocked(getProfileDefaults).mockReturnValue({ profile: 'hiking', uphill_cost: 7 } as any)
+  it.each([null, 'outdoor', 'fastbike'])('starts with hiking when the browser remembers %s', async stored => {
+    if (stored) localStorage.setItem('skadia-routing-profile', stored)
+    const { result } = await renderReady()
+    expect(result.current.profile.name).toBe('hiking')
+  })
 
+  it.each([
+    ['outdoor', 'cycling', 'mountain', 'mtb'],
+    ['hiking-mountain', 'hiking', undefined, 'hiking'],
+    ['fastbike', 'cycling', 'road', 'road'],
+    ['fastbike', 'cycling', undefined, 'trekking'],
+    ['gravel', 'cycling', 'mountain', 'gravel'],
+  ])('recalculates a route saved with %s for %s %s with %s', async (profile, sport_type, sub_type, expected) => {
+    const before = expected === 'gravel' ? 'mtb' : 'gravel'
+    localStorage.setItem('skadia-routing-profile', before)
+    const { result } = await renderReady()
+    expect(result.current.profile.name).toBe(before)
+
+    act(() => result.current.loadRoute(makeTestRoute({ profile, sport_type, sub_type })))
+    expect(result.current.profile.name).toBe(expected)
+
+    await act(async () => {
+      await result.current.moveWaypoint('wp2', [47.2, 11.2])
+    })
+    expect(calculatedProfiles()).toMatchObject([{ profile: expected }])
+  })
+
+  it('takes the profile of the last loaded route', async () => {
+    const { result } = await renderReady()
+    const draft = makeTestRoute({ profile: 'mtb' })
+    const newSegments = makeTestRoute().segments
+    act(() => {
+      result.current.loadRouteDraft(draft)
+      draft.profile = 'road'
+      draft.segments = newSegments
+      result.current.loadRouteDraft(draft)
+    })
+    expect(result.current.profile.name).toBe('road')
+    expect(result.current.segments).toBe(newSegments)
+    expect(computeInternalRouteMock).not.toHaveBeenCalled()
+  })
+
+  it('does not recalculate when the profile keeps its values', async () => {
+    const { result } = await renderReady()
+    act(() => result.current.loadRoute(makeTestRoute()))
+    await act(async () => {
+      await result.current.profile.setAndRecalculate({ profile: 'hiking' })
+    })
+    expect(computeInternalRouteMock).not.toHaveBeenCalled()
+  })
+
+  it('routes waypoints set before the available routers are known', async () => {
+    const { getCapabilities } = await import('@/api/routes')
+    const capabilities = await getCapabilities()
+    let arrive!: () => void
+    vi.mocked(getCapabilities).mockReturnValueOnce(
+      new Promise<Capabilities>(resolve => {
+        arrive = () => resolve(capabilities)
+      }),
+    )
+    const { result } = renderHook(() => useRoutePlanner(), { wrapper })
+    await act(async () => {
+      await result.current.addWaypoint([47, 11])
+      await result.current.addWaypoint([47.1, 11.1])
+    })
+    expect(computeInternalRouteMock).not.toHaveBeenCalled()
+
+    await act(async () => arrive())
+    await waitFor(() => expect(result.current.segments).toHaveLength(1))
+    expect(computeInternalRouteMock).toHaveBeenCalledTimes(1)
+    expect(result.current.isCalculating).toBe(false)
+  })
+
+  it('keeps the loaded line visible while a new profile is calculated', async () => {
     let resolveRoute!: (value: GeoJSON.FeatureCollection) => void
     computeInternalRouteMock.mockImplementationOnce(
       () =>
@@ -98,23 +120,15 @@ describe('useRoutePlanner profile lifecycle without an initial profile', () => {
     )
 
     const route = makeTestRoute()
-    const { result } = renderHook(() => useRoutePlanner(), { wrapper })
-
-    await waitFor(() => {
-      expect(result.current.profile.status).toBe('ready')
-    })
+    const { result } = await renderReady()
 
     act(() => {
       result.current.loadRoute(route)
     })
     expect(result.current.segments).toHaveLength(1)
 
-    const readyProfile = result.current.profile
-    if (readyProfile.status !== 'ready') {
-      throw new Error('profile defaults not ready')
-    }
     await act(async () => {
-      void readyProfile.setAndRecalculate({ profile: 'mtb', uphill_cost: 4 } as any)
+      void result.current.profile.setAndRecalculate({ profile: 'mtb', uphill_cost: 4 })
     })
 
     expect(result.current.isCalculating).toBe(true)
@@ -147,118 +161,9 @@ describe('useRoutePlanner profile lifecycle without an initial profile', () => {
     expect(result.current.segments[0].distance_m).toBe(5000)
   })
 
-  it('mount-fetch does not overwrite profileConfig set by loadRoute', async () => {
-    const { getProfileDefaults: fetchProfileDefaults } = await import('@/api/routes')
-    const { getProfileDefaults, cacheServerDefaults, serverResponseToConfig } = await import('@/lib/routingProfiles')
-    type DefaultsResponse = Awaited<ReturnType<typeof fetchProfileDefaults>>
-
-    let resolveMountFetch!: (value: DefaultsResponse) => void
-    const mountFetchPromise = new Promise<DefaultsResponse>(resolve => {
-      resolveMountFetch = resolve
-    })
-    vi.mocked(fetchProfileDefaults).mockReturnValueOnce(mountFetchPromise)
-
-    const mtbProfileConfig: ProfileConfig = { profile: 'mtb', uphill_cost: 5 }
-    const hikingDefaults: DefaultsResponse & { snap_threshold_m: number | null } = {
-      profile: 'hiking',
-      uphill_cost: 7,
-      downhill_cost: null,
-      uphill_cutoff_pct: null,
-      downhill_cutoff_pct: null,
-      elev_penalty_buffer_m: null,
-      elev_max_buffer_m: null,
-      elev_buffer_reduce: null,
-      max_sac_scale: null,
-      sac_preferred: null,
-      max_mtb_scale: null,
-      max_via_ferrata: null,
-      allow_unscaled_via_ferrata: null,
-      max_trail_visibility: null,
-      trail_visibility_penalty: null,
-      allow_steps: null,
-      allow_ferries: null,
-      forest_bonus: null,
-      noise_penalty: null,
-      traffic_penalty: null,
-      protected_bonus: null,
-      cycleroute_boost: null,
-      hikeroute_boost: null,
-      wet_weather: null,
-      path_preference: null,
-      turn_cost: null,
-      initial_cost_road: null,
-      pass0_coefficient: null,
-      path_cost: null,
-      track_cost: null,
-      track_grade1_cost: null,
-      track_grade2_cost: null,
-      track_grade3_cost: null,
-      track_grade4_cost: null,
-      track_grade5_cost: null,
-      footway_cost: null,
-      cycleway_cost: null,
-      bridleway_cost: null,
-      pedestrian_cost: null,
-      residential_cost: null,
-      service_cost: null,
-      unclassified_cost: null,
-      tertiary_cost: null,
-      secondary_cost: null,
-      primary_cost: null,
-      snap_threshold_m: null,
-    }
-    const profileCache = new Map<string, ProfileConfig>([['mtb', mtbProfileConfig]])
-    vi.mocked(getProfileDefaults).mockImplementation(name => {
-      const cached = profileCache.get(name)
-      return cached ? { ...cached } : null
-    })
-    vi.mocked(cacheServerDefaults).mockImplementation((name, response) => {
-      profileCache.set(name, serverResponseToConfig(response))
-    })
-
-    const { result } = renderHook(() => useRoutePlanner(), { wrapper })
-    await waitFor(() => {
-      expect(fetchProfileDefaults).toHaveBeenCalledTimes(1)
-      expect(fetchProfileDefaults).toHaveBeenCalledWith('hiking')
-    })
-    expect(result.current.profile.status).toBe('loading')
-
-    act(() => {
-      result.current.loadRoute({
-        id: 'route-1',
-        profile: 'mtb',
-        sport_type: 'mountain_biking',
-        waypoints: [],
-        segments: [],
-        total_distance_m: 0,
-        total_elevation_gain: 0,
-        total_elevation_loss: 0,
-        name: 'Test Route',
-        created_at: '',
-        updated_at: '',
-      } as any)
-    })
-
-    expect(result.current.profile).toMatchObject({ status: 'ready', name: 'mtb' })
-    expect(result.current.profile).toHaveProperty('config', mtbProfileConfig)
-
-    await act(async () => {
-      resolveMountFetch(hikingDefaults)
-      await mountFetchPromise
-    })
-    await waitFor(() => {
-      expect(cacheServerDefaults).toHaveBeenCalledWith('hiking', hikingDefaults)
-      expect(profileCache.get('hiking')).toStrictEqual({ profile: 'hiking', uphill_cost: 7 })
-    })
-
-    expect(result.current.profile).toMatchObject({ status: 'ready', name: 'mtb' })
-    expect(result.current.profile).toHaveProperty('config', mtbProfileConfig)
-  })
-
-  it('skips profile-defaults hydration, suppresses error toast, and keeps BRouter planning/saving operational when badrouter is unavailable', async () => {
+  it('plans and saves with BRouter when the built-in router is unavailable', async () => {
     const routesMod = await import('@/api/routes')
     const { getCapabilities, getProfileDefaults: fetchProfileDefaults } = routesMod
-    vi.mocked(fetchProfileDefaults).mockClear()
     const computeRouteSpy = vi.spyOn(routesMod, 'computeRoute').mockResolvedValue({
       type: 'FeatureCollection',
       features: [
@@ -310,10 +215,9 @@ describe('useRoutePlanner profile lifecycle without an initial profile', () => {
 
       await waitFor(() => {
         expect(result.current.routingEngine).toBe('brouter')
-        expect(result.current.profile.status).toBe('ready')
       })
 
-      // BRouter waypoint planning + saving must work without BadRouter profile defaults.
+      // BRouter waypoint planning + saving must work without the built-in router.
       await act(async () => {
         result.current.addWaypoint([47.0, 11.0])
         result.current.addWaypoint([47.1, 11.1])
@@ -323,13 +227,9 @@ describe('useRoutePlanner profile lifecycle without an initial profile', () => {
         expect(result.current.segments).toHaveLength(1)
       })
 
-      const readyProfile = result.current.profile
-      expect(readyProfile.status).toBe('ready')
-      if (readyProfile.status === 'ready') {
-        await act(async () => {
-          await readyProfile.saveRouteAsync({ name: 'BRouter Route' })
-        })
-      }
+      await act(async () => {
+        await result.current.profile.saveRouteAsync({ name: 'BRouter Route' })
+      })
       expect(createRouteSpy).toHaveBeenCalledWith(
         expect.objectContaining({
           name: 'BRouter Route',
@@ -337,7 +237,7 @@ describe('useRoutePlanner profile lifecycle without an initial profile', () => {
         }),
       )
 
-      // Also verify loadRoute and loadRouteDraft preserve loaded profile name and skip BadRouter fetch.
+      // Also verify loadRoute and loadRouteDraft keep the profile of the route.
       act(() => {
         result.current.loadRoute({
           id: 'route-core-1',
@@ -353,10 +253,7 @@ describe('useRoutePlanner profile lifecycle without an initial profile', () => {
           updated_at: '',
         } as any)
       })
-      expect(result.current.profile.status).toBe('ready')
-      if (result.current.profile.status === 'ready') {
-        expect(result.current.profile.name).toBe('mtb')
-      }
+      expect(result.current.profile.name).toBe('mtb')
 
       act(() => {
         result.current.loadRouteDraft({
@@ -373,9 +270,7 @@ describe('useRoutePlanner profile lifecycle without an initial profile', () => {
           updated_at: '',
         } as any)
       })
-      if (result.current.profile.status === 'ready') {
-        expect(result.current.profile.name).toBe('road')
-      }
+      expect(result.current.profile.name).toBe('road')
 
       expect(fetchProfileDefaults).not.toHaveBeenCalled()
       expect(addToastMock).not.toHaveBeenCalled()
@@ -385,10 +280,9 @@ describe('useRoutePlanner profile lifecycle without an initial profile', () => {
     }
   })
 
-  it('does not overwrite loaded route profile or trigger recalculateAll when badrouter transitions false -> true', async () => {
+  it('keeps a loaded route unchanged when the built-in router becomes available', async () => {
     const { getCapabilities, getProfileDefaults: fetchProfileDefaults } = await import('@/api/routes')
     localStorage.setItem('skadia-routing-profile', 'hiking')
-    vi.mocked(fetchProfileDefaults).mockClear()
     computeInternalRouteMock.mockClear()
     vi.mocked(getCapabilities)
       .mockResolvedValueOnce({
@@ -465,62 +359,8 @@ describe('useRoutePlanner profile lifecycle without an initial profile', () => {
       expect(getCapabilities).toHaveBeenCalledTimes(2)
     })
 
-    expect(result.current.profile.status).toBe('ready')
-    if (result.current.profile.status === 'ready') {
-      expect(result.current.profile.name).toBe('mtb')
-    }
+    expect(result.current.profile.name).toBe('mtb')
     expect(fetchProfileDefaults).not.toHaveBeenCalled()
     expect(computeInternalRouteMock).not.toHaveBeenCalled()
-  })
-
-  it('treats 503 feature_unavailable from profile-defaults gracefully without error toast or clearing stored profile', async () => {
-    const { ApiError } = await import('@/api/client')
-    const { getProfileDefaults: fetchProfileDefaults } = await import('@/api/routes')
-    localStorage.setItem('skadia-routing-profile', 'mtb')
-    vi.mocked(fetchProfileDefaults).mockClear()
-    const unavailableErr = new ApiError(503, '{"code":"feature_unavailable"}', {
-      status: 503,
-      code: 'feature_unavailable',
-      detail: 'feature badrouter is unavailable: missing_artifacts',
-    })
-    vi.mocked(fetchProfileDefaults).mockRejectedValueOnce(unavailableErr).mockRejectedValueOnce(unavailableErr)
-
-    try {
-      const { result } = renderHook(() => useRoutePlanner(), { wrapper })
-
-      await waitFor(() => {
-        expect(fetchProfileDefaults).toHaveBeenCalledWith('mtb')
-        expect(result.current.profile.status).toBe('ready')
-      })
-
-      act(() => {
-        result.current.loadRoute({
-          id: 'route-503-race',
-          profile: 'hiking',
-          sport_type: 'hiking',
-          waypoints: [],
-          segments: [],
-          total_distance_m: 0,
-          total_elevation_gain: 0,
-          total_elevation_loss: 0,
-          name: 'Race Route',
-          created_at: '',
-          updated_at: '',
-        } as any)
-      })
-
-      await waitFor(() => {
-        expect(fetchProfileDefaults).toHaveBeenCalledWith('hiking')
-      })
-
-      expect(addToastMock).not.toHaveBeenCalled()
-      expect(localStorage.getItem('skadia-routing-profile')).toBe('mtb')
-    } finally {
-      localStorage.removeItem('skadia-routing-profile')
-      vi.mocked(fetchProfileDefaults).mockResolvedValue({
-        profile: 'hiking',
-        uphill_cost: 7,
-      } as any)
-    }
   })
 })

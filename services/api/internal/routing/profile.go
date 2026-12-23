@@ -134,11 +134,7 @@ func BuildCostConfig(p ProfileConfig) (*CostConfig, error) {
 	cfg.EdgeCost = buildEdgeCostClosure(merged)
 	setAvgCostPerKm(cfg, p.Profile)
 
-	if merged.SnapThresholdM != nil {
-		cfg.SnapThresholdM = *merged.SnapThresholdM
-	} else {
-		cfg.SnapThresholdM = 100 // default
-	}
+	cfg.SnapThresholdM = effectiveSnapThresholdM(merged)
 
 	cfg.EdgeCostRaw = cfg.EdgeCost
 
@@ -245,6 +241,26 @@ func derefBool(p *bool) bool {
 	return *p
 }
 
+// defaultSnapThresholdM applies to profiles that set no snap distance.
+const defaultSnapThresholdM = 100
+
+func effectiveSnapThresholdM(p ProfileConfig) float32 {
+	if p.SnapThresholdM != nil {
+		return *p.SnapThresholdM
+	}
+	return defaultSnapThresholdM
+}
+
+// effectiveHighwayCost returns the cost the router applies for a highway type:
+// the profile value clamped to [0.5, 50], or def without one. A type that def
+// blocks stays blocked.
+func effectiveHighwayCost(value *float32, def float32) float32 {
+	if value == nil || def >= costBlocked {
+		return def
+	}
+	return max(0.5, min(*value, 50.0))
+}
+
 // --- EdgeCost closure builder ---
 
 func buildEdgeCostClosure(p ProfileConfig) func(tags1, tags2 uint64) EdgeCostFactors {
@@ -286,17 +302,9 @@ func buildEdgeCostClosure(p ProfileConfig) func(tags1, tags2 uint64) EdgeCostFac
 		trackGradeCosts[tt] = profileHighwayCostDefault(profile, 15, uint8(tt))
 	}
 
-	// Apply user overrides with clamp [0.5, 50.0].
-	// Skip override if default is costBlocked (permanently blocked type — safety).
 	clampOverride := func(p *float32, indices ...int) {
-		if p == nil {
-			return
-		}
 		for _, i := range indices {
-			if hwCosts[i] >= costBlocked {
-				continue
-			}
-			hwCosts[i] = max(0.5, min(*p, 50.0))
+			hwCosts[i] = effectiveHighwayCost(p, hwCosts[i])
 		}
 	}
 	clampOverride(p.PathCost, 16)
@@ -313,10 +321,7 @@ func buildEdgeCostClosure(p ProfileConfig) func(tags1, tags2 uint64) EdgeCostFac
 
 	// Track overrides: TrackCost sets ONLY unknown grade (index 0)
 	clampTrack := func(p *float32, idx int) {
-		if p == nil || trackGradeCosts[idx] >= costBlocked {
-			return
-		}
-		trackGradeCosts[idx] = max(0.5, min(*p, 50.0))
+		trackGradeCosts[idx] = effectiveHighwayCost(p, trackGradeCosts[idx])
 	}
 	clampTrack(p.TrackCost, 0)
 	clampTrack(p.TrackGrade1Cost, 1)
@@ -1174,33 +1179,32 @@ func ProfileDefaults(name string) (*ProfileDefaultsResponse, error) {
 		WetWeather:      base.WetWeather,
 		PathPreference:  base.PathPreference,
 		InitialCostRoad: base.InitialCostRoad,
-		SnapThresholdM:  base.SnapThresholdM,
+		SnapThresholdM:  new(effectiveSnapThresholdM(base)),
 	}
 
-	setIfPassable := func(dst **float32, cost float32) {
-		if cost >= costBlocked {
-			*dst = nil
-		} else {
-			*dst = new(cost)
+	// The loaded profile comes first, as in buildEdgeCostClosure.
+	setIfPassable := func(dst **float32, value *float32, hw, tracktype uint8) {
+		if cost := effectiveHighwayCost(value, profileHighwayCostDefault(name, hw, tracktype)); cost < costBlocked {
+			*dst = &cost
 		}
 	}
-	setIfPassable(&r.PathCost, profileHighwayCostDefault(name, 16, 0))
-	setIfPassable(&r.TrackCost, profileHighwayCostDefault(name, 15, 0))
-	setIfPassable(&r.TrackGrade1Cost, profileHighwayCostDefault(name, 15, 1))
-	setIfPassable(&r.TrackGrade2Cost, profileHighwayCostDefault(name, 15, 2))
-	setIfPassable(&r.TrackGrade3Cost, profileHighwayCostDefault(name, 15, 3))
-	setIfPassable(&r.TrackGrade4Cost, profileHighwayCostDefault(name, 15, 4))
-	setIfPassable(&r.TrackGrade5Cost, profileHighwayCostDefault(name, 15, 5))
-	setIfPassable(&r.FootwayCost, profileHighwayCostDefault(name, 17, 0))
-	setIfPassable(&r.CyclewayCost, profileHighwayCostDefault(name, 18, 0))
-	setIfPassable(&r.BridlewayCost, profileHighwayCostDefault(name, 19, 0))
-	setIfPassable(&r.PedestrianCost, profileHighwayCostDefault(name, 21, 0))
-	setIfPassable(&r.ResidentialCost, profileHighwayCostDefault(name, 11, 0))
-	setIfPassable(&r.ServiceCost, profileHighwayCostDefault(name, 14, 0))
-	setIfPassable(&r.UnclassifiedCost, profileHighwayCostDefault(name, 13, 0))
-	setIfPassable(&r.TertiaryCost, profileHighwayCostDefault(name, 9, 0))
-	setIfPassable(&r.SecondaryCost, profileHighwayCostDefault(name, 7, 0))
-	setIfPassable(&r.PrimaryCost, profileHighwayCostDefault(name, 5, 0))
+	setIfPassable(&r.PathCost, base.PathCost, 16, 0)
+	setIfPassable(&r.TrackCost, base.TrackCost, 15, 0)
+	setIfPassable(&r.TrackGrade1Cost, base.TrackGrade1Cost, 15, 1)
+	setIfPassable(&r.TrackGrade2Cost, base.TrackGrade2Cost, 15, 2)
+	setIfPassable(&r.TrackGrade3Cost, base.TrackGrade3Cost, 15, 3)
+	setIfPassable(&r.TrackGrade4Cost, base.TrackGrade4Cost, 15, 4)
+	setIfPassable(&r.TrackGrade5Cost, base.TrackGrade5Cost, 15, 5)
+	setIfPassable(&r.FootwayCost, base.FootwayCost, 17, 0)
+	setIfPassable(&r.CyclewayCost, base.CyclewayCost, 18, 0)
+	setIfPassable(&r.BridlewayCost, base.BridlewayCost, 19, 0)
+	setIfPassable(&r.PedestrianCost, base.PedestrianCost, 21, 0)
+	setIfPassable(&r.ResidentialCost, base.ResidentialCost, 11, 0)
+	setIfPassable(&r.ServiceCost, base.ServiceCost, 14, 0)
+	setIfPassable(&r.UnclassifiedCost, base.UnclassifiedCost, 13, 0)
+	setIfPassable(&r.TertiaryCost, base.TertiaryCost, 9, 0)
+	setIfPassable(&r.SecondaryCost, base.SecondaryCost, 7, 0)
+	setIfPassable(&r.PrimaryCost, base.PrimaryCost, 5, 0)
 
 	return r, nil
 }

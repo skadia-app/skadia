@@ -1,15 +1,16 @@
-import { useCallback } from 'react'
+import { useCallback, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   computeInternalRoute,
+  type Capabilities,
   type PlannedRoute,
   type RouteSegment,
   type RouteSubSegment,
   type RouteSuggestion,
   type RouteWaypoint,
 } from '@/api/routes'
+import { featureAvailable } from '@/lib/deploymentCapabilities'
 import { cumulativeDistancesM } from '@/lib/geoUtils'
-import type { ProfileConfig } from '@/lib/routingProfiles'
 import { useToast } from '@/lib/toast'
 import { migrateRouteCached, needsMigration } from '../migrateRoute'
 import {
@@ -21,17 +22,12 @@ import {
 } from './geometry'
 import { routeWithGeometryFallback, sampleViaPointsFromGeometry } from './legacyGeometry'
 import { placeOnRecalculatedLine, splitAtWaypoints } from './waypointLegs'
+import { profileNameForRoute } from './profileNames'
 import { routingCalculationError, routingFailureOf, type RoutingFailure } from './routingErrors'
 import type { PlannerActions, RoutePlannerState } from './state'
 import { extractRouteStatsFromFeature, routeStatsForLoadedRoute, segmentKey, statsFromSuggestion } from './stats'
-import type { useProfileDefaults } from './useProfileDefaults'
 
-function withLoadedRoute(
-  state: RoutePlannerState,
-  route: PlannedRoute,
-  saved: boolean,
-  profileConfig: ProfileConfig | null,
-): RoutePlannerState {
+function withLoadedRoute(state: RoutePlannerState, route: PlannedRoute, saved: boolean): RoutePlannerState {
   return {
     ...state,
     editSession: Symbol(),
@@ -41,7 +37,7 @@ function withLoadedRoute(
     routeSchemaVersion: saved ? (route.route_schema_version ?? 0) : null,
     waypoints: route.waypoints,
     segments: route.segments,
-    profileConfig,
+    profileConfig: { profile: profileNameForRoute(route) },
     sportType: route.sport_type,
     subType: route.sub_type ?? null,
     isElectric: route.is_electric ?? false,
@@ -73,7 +69,7 @@ function joinedLegs(route: PlannedRoute): { line: GeoJSON.LineString; cuts: numb
 
 // Legacy routes may have only a saved line. Sample it as vias while retaining
 // the original line until the built-in router returns usable geometry.
-async function hydrateSavedLine(route: PlannedRoute, config: ProfileConfig): Promise<Partial<RoutePlannerState>> {
+async function hydrateSavedLine(route: PlannedRoute): Promise<Partial<RoutePlannerState>> {
   const from = route.waypoints[0]
   const to = route.waypoints[route.waypoints.length - 1]
   const { line, cuts } = joinedLegs(route)
@@ -84,7 +80,7 @@ async function hydrateSavedLine(route: PlannedRoute, config: ProfileConfig): Pro
   })
 
   try {
-    const result = await computeInternalRoute(from.latlng, to.latlng, config, via)
+    const result = await computeInternalRoute(from.latlng, to.latlng, { profile: profileNameForRoute(route) }, via)
     const failure = routingFailureOf(result)
     if (failure) return fail(failure)
     const feature = result.features[0]
@@ -114,11 +110,15 @@ async function hydrateSavedLine(route: PlannedRoute, config: ProfileConfig): Pro
 
 export function useRouteLoading(
   { getState, updateState }: PlannerActions,
-  resolveProfile: ReturnType<typeof useProfileDefaults>,
+  capabilities: Capabilities | undefined,
   resetScalePin: () => void,
 ) {
   const { t } = useTranslation()
   const { addToast } = useToast()
+  // The page loads its first route with the callback of its first render, when
+  // the capabilities may not have been known yet.
+  const badRouterMissing = useRef(false)
+  badRouterMissing.current = capabilities !== undefined && !featureAvailable(capabilities, 'badrouter')
 
   const load = useCallback(
     (incoming: PlannedRoute, mode: 'saved' | 'draft') => {
@@ -126,11 +126,10 @@ export function useRouteLoading(
       const loaded = routeWithGeometryFallback(incoming)
       const route = { ...loaded, segments: segmentsInWaypointOrder(loaded.segments, loaded.waypoints) }
       const saved = mode === 'saved'
-      const { profile, cached, skipFetch } = resolveProfile(route, saved ? route.id : null)
-      updateState(s => withLoadedRoute(s, route, saved, cached ?? (skipFetch ? { profile } : s.profileConfig)))
+      updateState(s => withLoadedRoute(s, route, saved))
       if (!saved) return
 
-      const hasSavedLine = incoming.segments.length === 0 && !skipFetch && route.segments.length > 0
+      const hasSavedLine = incoming.segments.length === 0 && !badRouterMissing.current && route.segments.length > 0
       if (!hasSavedLine && !needsMigration(route)) return
 
       // Only the owning request can finish the pending load. Editing the
@@ -149,7 +148,7 @@ export function useRouteLoading(
       // Migration fills missing profiles in memory. Only a newly routed
       // saved line sets the pending-save hint.
       if (hasSavedLine) {
-        void hydrateSavedLine(route, cached ?? { profile }).then(finish)
+        void hydrateSavedLine(route).then(finish)
       } else {
         void migrateRouteCached(route).then(
           segments => finish({ segments }),
@@ -166,7 +165,7 @@ export function useRouteLoading(
         )
       }
     },
-    [getState, updateState, resolveProfile, resetScalePin, addToast, t],
+    [getState, updateState, resetScalePin, addToast, t],
   )
 
   const loadRoute = useCallback((route: PlannedRoute) => load(route, 'saved'), [load])

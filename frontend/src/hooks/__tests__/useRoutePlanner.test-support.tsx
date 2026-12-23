@@ -86,15 +86,6 @@ vi.mock('@/api/routes', async () => {
   }
 })
 
-vi.mock('@/lib/routingProfiles', async () => {
-  const actual = await vi.importActual<typeof import('@/lib/routingProfiles')>('@/lib/routingProfiles')
-  return {
-    ...actual,
-    getProfileDefaults: vi.fn().mockReturnValue(null),
-    cacheServerDefaults: vi.fn(),
-  }
-})
-
 vi.mock('@/lib/toast', async () => {
   const actual = await vi.importActual<typeof import('@/lib/toast')>('@/lib/toast')
   return {
@@ -202,7 +193,7 @@ export function makeTestRoute(overrides: Partial<PlannedRoute> = {}): PlannedRou
   }
 }
 
-export function createNullProfileFixture() {
+export function createPlannerFixture() {
   let qc: QueryClient
 
   async function reset() {
@@ -210,9 +201,6 @@ export function createNullProfileFixture() {
     addToastMock.mockClear()
     localStorage.removeItem('skadia-routing-profile')
 
-    const { getProfileDefaults, cacheServerDefaults } = await import('@/lib/routingProfiles')
-    vi.mocked(getProfileDefaults).mockReturnValue(null)
-    vi.mocked(cacheServerDefaults).mockReset()
     return qc
   }
 
@@ -236,12 +224,6 @@ export const okRoute = (coords: number[][]) => ({
   ],
 })
 
-export function readyProfile(result: { current: ReturnType<typeof useRoutePlanner> }) {
-  const profile = result.current.profile
-  if (profile.status !== 'ready') throw new Error('profile not ready')
-  return profile
-}
-
 export function createCurrentStateFixture() {
   let qc: QueryClient
 
@@ -258,13 +240,7 @@ export function createCurrentStateFixture() {
         [11.1, 47.1],
       ]),
     )
-
-    const { getProfileDefaults, cacheServerDefaults } = await import('@/lib/routingProfiles')
-    vi.mocked(getProfileDefaults).mockReturnValue({ profile: 'hiking', uphill_cost: 7 } as any)
-    vi.mocked(cacheServerDefaults).mockReset()
-
-    const { getProfileDefaults: fetchProfileDefaults } = await import('@/api/routes')
-    vi.mocked(fetchProfileDefaults).mockResolvedValue({ profile: 'hiking', uphill_cost: 7 } as any)
+    return qc
   }
 
   const wrapper = ({ children }: { children: React.ReactNode }) => (
@@ -276,7 +252,7 @@ export function createCurrentStateFixture() {
   async function renderReady() {
     const hook = renderHook(() => useRoutePlanner(), { wrapper })
     await waitFor(() => {
-      expect(hook.result.current.profile.status).toBe('ready')
+      expect(hook.result.current.capabilities).not.toBeNull()
     })
     return hook
   }

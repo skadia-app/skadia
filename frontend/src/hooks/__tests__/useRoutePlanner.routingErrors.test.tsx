@@ -103,13 +103,6 @@ describe('useRoutePlanner routing failures', () => {
     clearMigrationCache()
     getElevationAtVerticesChunkedMock.mockResolvedValue([])
     computeInternalRouteMock.mockReset()
-
-    const { getProfileDefaults, cacheServerDefaults } = await import('@/lib/routingProfiles')
-    vi.mocked(getProfileDefaults).mockReturnValue({ profile: 'hiking', uphill_cost: 7 } as any)
-    vi.mocked(cacheServerDefaults).mockReset()
-
-    const { getProfileDefaults: fetchProfileDefaults } = await import('@/api/routes')
-    vi.mocked(fetchProfileDefaults).mockResolvedValue({ profile: 'hiking', uphill_cost: 7 } as any)
   })
 
   const wrapper = ({ children }: { children: React.ReactNode }) => (
@@ -121,7 +114,7 @@ describe('useRoutePlanner routing failures', () => {
   async function renderReady() {
     const hook = renderHook(() => useRoutePlanner(), { wrapper })
     await waitFor(() => {
-      expect(hook.result.current.profile.status).toBe('ready')
+      expect(hook.result.current.capabilities).not.toBeNull()
     })
     return hook
   }
@@ -213,7 +206,6 @@ describe('useRoutePlanner routing failures', () => {
         ])
       })
       const profile = result.current.profile
-      if (profile.status !== 'ready') throw new Error('profile not ready')
       await act(async () => {
         await profile.recalculate()
       })
@@ -397,7 +389,6 @@ describe('useRoutePlanner routing failures', () => {
 
     computeInternalRouteMock.mockResolvedValue({ status: 'no_route', error: 'x' })
     const profile = result.current.profile
-    if (profile.status !== 'ready') throw new Error('profile not ready')
     await act(async () => {
       await profile.setAndRecalculate({ profile: 'mtb', uphill_cost: 4 } as any)
     })

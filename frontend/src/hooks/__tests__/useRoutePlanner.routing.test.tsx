@@ -1,10 +1,8 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { renderHook, waitFor, act } from '@testing-library/react'
+import { waitFor, act } from '@testing-library/react'
 import {
-  useRoutePlanner,
   createCurrentStateFixture,
   okRoute,
-  readyProfile,
   computeInternalRouteMock,
   makeTestRoute,
 } from './useRoutePlanner.test-support'
@@ -17,7 +15,7 @@ import {
 // update, the updater runs during the next render and the action sees nothing.
 
 describe('useRoutePlanner reads the current state in actions', () => {
-  const { reset, renderReady, wrapper } = createCurrentStateFixture()
+  const { reset, renderReady } = createCurrentStateFixture()
 
   beforeEach(reset)
 
@@ -46,9 +44,9 @@ describe('useRoutePlanner reads the current state in actions', () => {
         }),
       )
       await act(async () => {
-        const current = readyProfile(result)
+        const current = result.current.profile
         if (mode === 'recalculate') void current.recalculate()
-        if (mode === 'profile') void current.setAndRecalculate({ profile: 'hiking' })
+        if (mode === 'profile') void current.setAndRecalculate({ profile: 'mtb' })
         if (mode === 'engine') void result.current.setRoutingEngine('badrouter')
         await result.current.addWaypoint([41, 11])
       })
@@ -70,7 +68,7 @@ describe('useRoutePlanner reads the current state in actions', () => {
     })
 
     await act(async () => {
-      await readyProfile(result).recalculate()
+      await result.current.profile.recalculate()
     })
 
     expect(computeInternalRouteMock).toHaveBeenCalledTimes(1)
@@ -85,7 +83,7 @@ describe('useRoutePlanner reads the current state in actions', () => {
   it('recalculate in the same batch as loading a route computes the loaded route', async () => {
     const route = makeTestRoute()
     const { result } = await renderReady()
-    const profile = readyProfile(result)
+    const profile = result.current.profile
 
     await act(async () => {
       result.current.loadRoute(route)
@@ -111,7 +109,7 @@ describe('useRoutePlanner reads the current state in actions', () => {
 
     computeInternalRouteMock.mockResolvedValue({ status: 'no_route', error: 'x' })
     await act(async () => {
-      await readyProfile(result).recalculate()
+      await result.current.profile.recalculate()
     })
     expect(computeInternalRouteMock).toHaveBeenCalledTimes(1)
 
@@ -128,7 +126,7 @@ describe('useRoutePlanner reads the current state in actions', () => {
   it('setAndRecalculate in the same batch as loading a route computes the loaded route', async () => {
     const route = makeTestRoute()
     const { result } = await renderReady()
-    const profile = readyProfile(result)
+    const profile = result.current.profile
 
     await act(async () => {
       result.current.loadRoute(route)
@@ -182,76 +180,6 @@ describe('useRoutePlanner reads the current state in actions', () => {
       expect(result.current.isCalculating).toBe(false)
     })
     expect(result.current.segments[0].mode).toBe('routed')
-  })
-
-  it('routes waypoints set before the profile defaults arrive once they arrive', async () => {
-    let resolveMount!: (v: any) => void
-    const { getProfileDefaults: fetchProfileDefaults } = await import('@/api/routes')
-    vi.mocked(fetchProfileDefaults).mockImplementationOnce(
-      () =>
-        new Promise<any>(r => {
-          resolveMount = r
-        }),
-    )
-
-    const { result } = renderHook(() => useRoutePlanner(), { wrapper })
-    await waitFor(() => {
-      expect(vi.mocked(fetchProfileDefaults)).toHaveBeenCalled()
-    })
-    expect(result.current.profile.status).toBe('loading')
-
-    await act(async () => {
-      await result.current.addWaypoint([47.0, 11.0])
-    })
-    await act(async () => {
-      await result.current.addWaypoint([47.1, 11.1])
-    })
-    expect(computeInternalRouteMock).not.toHaveBeenCalled()
-
-    await act(async () => {
-      resolveMount({ profile: 'hiking', uphill_cost: 7 })
-    })
-
-    await waitFor(() => {
-      expect(computeInternalRouteMock).toHaveBeenCalledTimes(1)
-    })
-    await waitFor(() => {
-      expect(result.current.segments).toHaveLength(1)
-      expect(result.current.isCalculating).toBe(false)
-    })
-  })
-
-  it('discards late profile defaults when the same draft object is reloaded with new segments', async () => {
-    const { result } = await renderReady()
-    const { getProfileDefaults: fetchDefaults } = await import('@/api/routes')
-    const { getProfileDefaults, cacheServerDefaults } = await import('@/lib/routingProfiles')
-    const response = { ...(await fetchDefaults('mtb')), profile: 'mtb' }
-    let finish!: () => void
-    vi.mocked(fetchDefaults).mockReturnValueOnce(
-      new Promise(resolve => {
-        finish = () => resolve(response)
-      }),
-    )
-    vi.mocked(getProfileDefaults)
-      .mockReturnValueOnce(null)
-      .mockImplementation(profile => ({ profile }))
-    const draft = makeTestRoute({ profile: 'mtb' })
-    const newSegments = makeTestRoute().segments
-
-    await act(async () => {
-      result.current.loadRouteDraft(draft)
-      draft.profile = 'road'
-      draft.segments = newSegments
-      result.current.loadRouteDraft(draft)
-      finish()
-    })
-
-    expect(cacheServerDefaults).toHaveBeenCalledWith('mtb', response)
-    expect(readyProfile(result).name).toBe('road')
-    expect(result.current.segments).toBe(newSegments)
-    expect(result.current.editingRouteId).toBeNull()
-    expect(result.current.routeSchemaVersion).toBeNull()
-    expect(computeInternalRouteMock).not.toHaveBeenCalled()
   })
 
   it('keeps saved geometry on engine switches until the target profile changes', async () => {
