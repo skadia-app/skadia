@@ -1,10 +1,12 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
 var getGearStatsInputSchema = json.RawMessage(`{
@@ -317,7 +320,7 @@ func executeGetGearStats(ctx context.Context, deps *Deps, userID string, args js
 		return nil, err
 	}
 
-	conditions := []string{"user_id = $1"}
+	conditions := []string{"user_id = $1", workshop.NotConvertedSQL}
 	params := []any{userID}
 	if req.GearID != "" {
 		params = append(params, req.GearID)
@@ -427,15 +430,20 @@ func executeGetGearDocuments(ctx context.Context, deps *Deps, userID string, arg
 			docs[i]["extracted_data"] = nil
 		}
 	}
-	totalCost, currency := totalDocumentCost(docs)
+	totals := documentCosts(docs)
 	result := map[string]any{
 		"documents": docs,
 		"count":     len(docs),
 	}
-	if totalCost != 0 {
-		result["total_cost"] = math.Round(totalCost*100) / 100
-		if currency != "" {
-			result["total_cost_currency"] = currency
+	if len(totals) > 1 {
+		result["total_cost_by_currency"] = totals
+	}
+	if len(totals) == 1 {
+		for currency, total := range totals {
+			result["total_cost"] = total
+			if currency != unknownCurrency {
+				result["total_cost_currency"] = currency
+			}
 		}
 	}
 	return result, nil
@@ -458,7 +466,7 @@ func executeGearList(ctx context.Context, deps *Deps, userID string, args json.R
 		return nil, err
 	}
 
-	conditions := []string{"user_id = $1"}
+	conditions := []string{"user_id = $1", workshop.NotConvertedSQL}
 	params := []any{userID}
 	if req.Status != "" {
 		params = append(params, req.Status)
@@ -515,7 +523,7 @@ func executeGearComponentDetail(ctx context.Context, deps *Deps, userID string, 
 		return nil, err
 	}
 
-	conditions := []string{"gc.gear_id = $1", "g.user_id = $2"}
+	conditions := []string{"gc.gear_id = $1", "gc.user_id = $2"}
 	params := []any{req.GearID, userID}
 	if !req.IncludeRetired {
 		conditions = append(conditions, "gc.is_retired = false")
@@ -533,7 +541,6 @@ func executeGearComponentDetail(ctx context.Context, deps *Deps, userID string, 
 			       gc.total_elevation_gain_m, gc.total_time_s,
 			       gc.installed_at::text, gc.removed_at::text
 			  FROM gear_components gc
-			  JOIN gear g ON g.id = gc.gear_id
 			 WHERE `+strings.Join(conditions, " AND ")+`
 			 ORDER BY gc.name`, params...)
 		if err != nil {
@@ -568,10 +575,6 @@ func executeGearServiceEvents(ctx context.Context, deps *Deps, userID string, ar
 		return nil, err
 	}
 
-	orderSQL := "DESC"
-	if strings.EqualFold(req.Order, "asc") {
-		orderSQL = "ASC"
-	}
 	limit := req.Limit
 	if limit <= 0 {
 		limit = 10
@@ -580,41 +583,23 @@ func executeGearServiceEvents(ctx context.Context, deps *Deps, userID string, ar
 		limit = 100
 	}
 
-	var events []map[string]any
-	if err := withReadonlyPoolUserTx(ctx, pool, userID, func(tx pgx.Tx) error {
-		var rows pgx.Rows
-		var err error
-		if req.ComponentID != "" {
-			rows, err = tx.Query(ctx, `
-				SELECT gse.id::text, gse.performed_at::text, gse.description, gse.notes,
-				       gc.name AS component_name, gc.type AS component_type
-				  FROM gear_service_events gse
-				  JOIN gear_components gc ON gc.id = gse.component_id
-				  JOIN gear g ON g.id = gc.gear_id
-				 WHERE gse.component_id = $1
-				   AND g.user_id = $2
-				 ORDER BY gse.performed_at `+orderSQL+`
-				 LIMIT $3`, req.ComponentID, userID, limit)
-		} else {
-			rows, err = tx.Query(ctx, `
-				SELECT gse.id::text, gse.performed_at::text, gse.description, gse.notes,
-				       gc.name AS component_name, gc.type AS component_type
-				  FROM gear_service_events gse
-				  JOIN gear_components gc ON gc.id = gse.component_id
-				  JOIN gear g ON g.id = gc.gear_id
-				 WHERE gc.gear_id = $1
-				   AND g.user_id = $2
-				 ORDER BY gse.performed_at `+orderSQL+`
-				 LIMIT $3`, req.GearID, userID, limit)
-		}
-		if err != nil {
-			return fmt.Errorf("gear service events: %w", err)
-		}
-		defer rows.Close()
-		events, err = scanGearServiceEventRows(rows)
-		return err
-	}); err != nil {
-		return nil, err
+	entries, err := database.GetServiceHistory(ctx, pool, userID, strings.TrimSpace(req.GearID), strings.TrimSpace(req.ComponentID))
+	if err != nil {
+		return nil, fmt.Errorf("gear service events: %w", err)
+	}
+	if strings.EqualFold(req.Order, "asc") {
+		slices.Reverse(entries)
+	}
+	events := []map[string]any{}
+	for _, e := range entries[:min(limit, len(entries))] {
+		events = append(events, map[string]any{
+			"id":             e.ID,
+			"performed_at":   e.PerformedAt,
+			"description":    nullableString(e.Description),
+			"notes":          nullableString(e.Notes),
+			"component_name": e.ItemName,
+			"component_type": e.ItemType,
+		})
 	}
 	return map[string]any{"events": events, "count": len(events)}, nil
 }
@@ -746,16 +731,21 @@ func executeQueryGearMaintenance(ctx context.Context, deps *Deps, userID string,
 		}
 		components = append(components, row)
 		for _, interval := range c.Intervals {
-			if interval["due_status"] != "overdue" && interval["due_status"] != "due_soon" {
+			reported := interval["reported_status"]
+			if interval["due_status"] != "overdue" && interval["due_status"] != "due_soon" && reported == nil {
 				continue
 			}
-			alerts = append(alerts, map[string]any{
+			alert := map[string]any{
 				"gear_id": row["gear_id"], "gear_name": row["gear_name"],
 				"component_id": row["component_id"], "component_name": row["component_name"],
 				"interval_id": interval["interval_id"], "interval_name": interval["interval_name"],
 				"metric_key": interval["metric_key"], "is_overdue": interval["due_status"] == "overdue",
 				"current_value": interval["current_value"], "threshold_value": interval["threshold_value"],
-			})
+			}
+			if reported != nil {
+				alert["reported_status"] = reported
+			}
+			alerts = append(alerts, alert)
 		}
 	}
 	result := map[string]any{
@@ -929,31 +919,27 @@ func listGearDocumentsForTool(ctx context.Context, pool *pgxpool.Pool, userID, g
 	return docs, nil
 }
 
-func totalDocumentCost(docs []map[string]any) (float64, string) {
-	var total float64
-	var currency string
+const unknownCurrency = "unknown"
+
+// documentCosts sums the amounts per currency; different currencies have no
+// common total.
+func documentCosts(docs []map[string]any) map[string]float64 {
+	totals := map[string]float64{}
 	for _, doc := range docs {
 		amount := numberValue(doc["document_amount"])
-		docCurrency := stringValue(doc["document_currency"])
-		if extracted, ok := doc["extracted_data"].(map[string]any); ok {
-			if amount == 0 {
-				amount = numberValue(extracted["total_amount"])
-			}
-			if amount == 0 {
-				amount = numberValue(extracted["amount"])
-			}
-			if docCurrency == "" {
-				docCurrency = stringValue(extracted["currency"])
-			}
+		currency := stringValue(doc["document_currency"])
+		if extracted, ok := doc["extracted_data"].(map[string]any); ok && amount == 0 {
+			amount = cmp.Or(numberValue(extracted["total_amount"]), numberValue(extracted["amount"]))
+			currency = cmp.Or(stringValue(extracted["currency"]), currency)
 		}
 		if amount != 0 {
-			total += amount
-			if currency == "" {
-				currency = docCurrency
-			}
+			totals[cmp.Or(strings.ToUpper(strings.TrimSpace(currency)), unknownCurrency)] += amount
 		}
 	}
-	return total, currency
+	for currency, total := range totals {
+		totals[currency] = math.Round(total*100) / 100
+	}
+	return totals
 }
 
 func scanGearComponentRows(rows pgx.Rows) ([]map[string]any, error) {
@@ -986,31 +972,6 @@ func scanGearComponentRows(rows pgx.Rows) ([]map[string]any, error) {
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("scan gear components: %w", err)
-	}
-	return out, nil
-}
-
-func scanGearServiceEventRows(rows pgx.Rows) ([]map[string]any, error) {
-	out := []map[string]any{}
-	for rows.Next() {
-		var (
-			id, performedAt, componentName, componentType string
-			description, notes                            *string
-		)
-		if err := rows.Scan(&id, &performedAt, &description, &notes, &componentName, &componentType); err != nil {
-			return nil, fmt.Errorf("scan gear service events: %w", err)
-		}
-		out = append(out, map[string]any{
-			"id":             id,
-			"performed_at":   performedAt,
-			"description":    nullableString(description),
-			"notes":          nullableString(notes),
-			"component_name": componentName,
-			"component_type": componentType,
-		})
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("scan gear service events: %w", err)
 	}
 	return out, nil
 }

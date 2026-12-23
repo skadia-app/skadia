@@ -881,7 +881,7 @@ func splitAlreadyAppliedTx(ctx context.Context, tx pgx.Tx, s activitySplit) (boo
 // transaction, which holds the activity's post-process lock outside (lock
 // order: see the top of this file): part 1 keeps the activity (window and
 // totals up to the split point), part 2 is created as s.newID with a copy
-// of the stored rows of its window, its track, the primary gear and no value
+// of the stored rows of its window, its track, the gear and no value
 // decisions. Both parts get their audit row and their totals
 // (applyWindowTotals). The caller makes sure the stored altitude is not
 // elevation model altitude.
@@ -1012,21 +1012,21 @@ func (h *Handler) splitActivityTx(ctx context.Context, tx pgx.Tx, s activitySpli
 		return ch1, ch2, err
 	}
 
-	// Mirror the source activity's primary gear assignment onto the new
-	// activity. Best-effort inside a savepoint: split should not fail if
-	// no gear was assigned. Source value 'split' is informational; the row
-	// remains semantically a primary assignment.
-	if err := pgx.BeginFunc(ctx, tx, func(sp pgx.Tx) error {
-		_, err := sp.Exec(ctx, `
-				INSERT INTO activity_gear_assignments
-					(id, user_id, activity_id, gear_id, role_key, source, quantity)
-				SELECT gen_random_uuid(), aga.user_id, $2::uuid, aga.gear_id, 'primary', 'split', 1
-				FROM activity_gear_assignments aga
-				WHERE aga.activity_id = $1::uuid AND aga.role_key = 'primary'
-				ON CONFLICT (activity_id) WHERE role_key = 'primary' DO NOTHING`, s.activityID, s.newID)
-		return err
-	}); err != nil {
-		slog.Warn("split: copy gear assignment to new activity failed", "id", s.activityID, "new_id", s.newID, "error", err)
+	// The second part starts at a different instant and needs its own
+	// eligibility check. A missing source assignment needs no action.
+	var gearID string
+	err = tx.QueryRow(ctx, `SELECT gear_id FROM activity_gear_assignments
+ WHERE user_id=$1 AND activity_id=$2 AND role_key='primary'`, s.userID, s.activityID).Scan(&gearID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return ch1, ch2, fmt.Errorf("read split gear: %w", err)
+	}
+	if gearID != "" {
+		if _, err := database.SetPrimaryGearForActivityTx(ctx, tx, s.newID, gearID, "split"); err != nil {
+			return ch1, ch2, fmt.Errorf("inherit split gear: %w", err)
+		}
+	}
+	if _, err := database.InheritGearTx(ctx, tx, database.GearInheritance{ActivityID: s.newID, PrimaryGearID: gearID, SourceIDs: []string{s.activityID}, Source: "split"}); err != nil {
+		return ch1, ch2, fmt.Errorf("inherit split gear: %w", err)
 	}
 
 	if err := database.ReplaceTimerEventsTx(ctx, tx, s.newID, p.events, p.metrics2.StartedAt, p.metrics2.EndedAt); err != nil {
@@ -1189,6 +1189,9 @@ func (h *Handler) SplitActivity(w http.ResponseWriter, r *http.Request) {
 	}
 	err = h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
 		ch1, ch2, queued = database.TotalsChange{}, database.TotalsChange{}, false
+		if err := database.LockWorkshopAssignmentsTx(ctx, tx, userID); err != nil {
+			return err
+		}
 		// Idempotency guard: a retried request does not split twice.
 		if done, err := splitAlreadyAppliedTx(ctx, tx, s); err != nil {
 			return err
@@ -1305,11 +1308,7 @@ func writeSplitRequiresRecordedAltitude(w http.ResponseWriter, r *http.Request, 
 		Instance:              r.URL.Path,
 		ReapplyElevationModel: oneStep,
 	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(http.StatusUnprocessableEntity)
-	if err := json.NewEncoder(w).Encode(body); err != nil {
-		slog.Error("failed to encode JSON response", "error", err)
-	}
+	httputil.WriteProblemBody(w, http.StatusUnprocessableEntity, body)
 }
 
 // nilIfZero returns nil for a zero value, for columns that store no value

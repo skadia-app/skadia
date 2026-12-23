@@ -185,7 +185,7 @@ func TestFusionMergeGearChoices(t *testing.T) {
 					t.Fatalf("applyFusionSelections returned error: %v", err)
 				}
 				if tc.wantWarn {
-					if len(warnings) != 1 || !strings.Contains(strings.ToLower(warnings[0]), "gear") {
+					if len(warnings) != 1 || warnings[0].Code != "gear_missing" {
 						t.Fatalf("expected one gear fallback warning, got: %v", warnings)
 					}
 				} else if len(warnings) != 0 {
@@ -301,7 +301,7 @@ func TestFusionMergeGearChoices(t *testing.T) {
 				}
 				found := false
 				for _, w := range warnings {
-					if strings.Contains(strings.ToLower(w), "gear") {
+					if w.Code == "gear_not_copied" {
 						found = true
 						break
 					}
@@ -332,8 +332,8 @@ func TestFusionMergeGearChoices(t *testing.T) {
 		// subsequent SQL in the same transaction does not hit SQLSTATE 25P02.
 		nonexistentGear := uuid.New().String()
 		warning := h.copyGearIfPresent(ctx, tx, merged.ID, meta, &nonexistentGear)
-		if !strings.Contains(strings.ToLower(warning), "gear") {
-			t.Fatalf("expected gear warning on real DB failure, got %q", warning)
+		if warning == nil || warning.Code != "gear_not_copied" {
+			t.Fatalf("expected gear warning on real DB failure, got %v", warning)
 		}
 		var one int
 		if err := tx.QueryRow(ctx, `SELECT 1`).Scan(&one); err != nil || one != 1 {
@@ -415,8 +415,9 @@ func TestFusionMerge_GearSourceHTTP(t *testing.T) {
 				t.Fatalf("decode response: %v", err)
 			}
 			if tc.wantWarn {
-				if len(resp.Warnings) != 1 || !strings.Contains(strings.ToLower(resp.Warnings[0]), "gear") {
-					t.Fatalf("expected one gear fallback warning, got: %v", resp.Warnings)
+				if len(resp.Warnings) != 1 || !strings.Contains(strings.ToLower(resp.Warnings[0]), "gear") ||
+					len(resp.WarningDetails) != 1 || resp.WarningDetails[0].Code != "gear_missing" || resp.WarningDetails[0].Message != resp.Warnings[0] {
+					t.Fatalf("expected one gear fallback warning, got: %+v", resp)
 				}
 			} else if len(resp.Warnings) != 0 {
 				t.Fatalf("unexpected warnings: %v", resp.Warnings)
@@ -549,7 +550,7 @@ func TestFusionMerge_CopiesCommittedConcurrentPrimaryGearEdit(t *testing.T) {
 			assertBusy := func(wantDetail string, activityCount int) {
 				t.Helper()
 				rr := merge()
-				if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), wantDetail) {
+				if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), wantDetail) || !strings.Contains(rr.Body.String(), `"code":"fusion_busy"`) {
 					t.Fatalf("Fusion with a busy recording: got %d %s", rr.Code, rr.Body.String())
 				}
 				var count int

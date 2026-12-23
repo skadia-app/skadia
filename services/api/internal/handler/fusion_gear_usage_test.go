@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -107,6 +108,97 @@ func (tx cancelOnFusionCommitTx) Commit(ctx context.Context) error {
 	}
 	tx.cancel()
 	return nil
+}
+
+// A merged activity keeps the shoes and the helmet of all its recordings, also
+// where one recording has them in first place, and counts each of them once.
+func TestFusionMergeKeepsSecondaryGear(t *testing.T) {
+	pool := fusionGearUsageTestPool(t)
+	h := &Handler{DB: &database.DB{Pool: pool}}
+	at := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	for name, tc := range map[string]struct {
+		switched bool
+		warnings []string
+		gear     []string
+		open     []string
+	}{
+		"before the switch": {gear: []string{"Bike:primary", "Glasses:worn", "Helmet:worn", "Shoes:worn"}},
+		"after the switch":  {switched: true, warnings: []string{"gear_unavailable"}, gear: []string{"Bike:primary", "Helmet:worn", "Shoes:worn"}, open: []string{"Glasses:worn"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			user := insertFusionGearUsageUser(t, pool)
+			t.Cleanup(shutdown.Reset)
+			items := map[string]string{}
+			for item, typeKey := range map[string]string{"Bike": "bike", "Spare": "bike", "Shoes": "shoes", "Helmet": "helmet"} {
+				var id string
+				if err := pool.QueryRow(ctx, `INSERT INTO gear(user_id,name,type,scope) VALUES($1,$2,$3,$3) RETURNING id`, user, item, typeKey).Scan(&id); err != nil {
+					t.Fatal(err)
+				}
+				items[item] = id
+			}
+			first, second, third := insertFusionGearUsageActivity(t, h.DB, user), insertFusionGearUsageActivity(t, h.DB, user), insertFusionGearUsageActivity(t, h.DB, user)
+			if _, err := pool.Exec(ctx, `UPDATE activities SET distance_m=25000, started_at=$2, ended_at=$3 WHERE user_id=$1`, user, at, at.Add(30*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			var glasses string
+			if tc.switched {
+				commit := func(revision string, change database.WorkshopChange) database.WorkshopResult {
+					t.Helper()
+					request := database.WorkshopRequest{RequestID: uuid.NewString(), Revision: revision, Changes: []database.WorkshopChange{change}}
+					preview, err := h.DB.PreviewWorkshop(ctx, user, request)
+					if err != nil {
+						t.Fatal(err)
+					}
+					request.Digest = preview.Digest
+					result, err := h.DB.CommitWorkshop(ctx, user, request)
+					if err != nil {
+						t.Fatal(err)
+					}
+					return result
+				}
+				result := commit("0", database.WorkshopChange{Kind: "takeover", At: at.Add(-time.Hour), Target: database.WorkshopRef{Kind: "account"}, Data: json.RawMessage(`{"zone":"UTC"}`)})
+				// The history of the glasses starts after the recordings.
+				items["Glasses"] = commit(result.Revision, database.WorkshopChange{Kind: "create", At: at.Add(30 * time.Minute), Target: database.WorkshopRef{Kind: "gear", LocalRef: "a"},
+					Data: json.RawMessage(`{"identity":{"typeKey":"helmet","name":"Glasses"}}`)}).References["a"].ID
+			} else if err := pool.QueryRow(ctx, `INSERT INTO gear(user_id,name,type,scope) VALUES($1,'Glasses','helmet','helmet') RETURNING id`, user).Scan(&glasses); err != nil {
+				t.Fatal(err)
+			} else {
+				items["Glasses"] = glasses
+			}
+			for _, a := range []struct{ activity, gear, role string }{
+				{first, "Bike", "primary"}, {first, "Helmet", "worn"}, {second, "Shoes", "primary"}, {second, "Helmet", "worn"}, {second, "Glasses", "worn"}, {third, "Spare", "primary"},
+			} {
+				if _, err := pool.Exec(ctx, `INSERT INTO activity_gear_assignments(user_id,activity_id,gear_id,role_key,source) VALUES($1,$2,$3,$4,'import')`, user, a.activity, items[a.gear], a.role); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rr := httptest.NewRecorder()
+			h.FusionMerge(rr, httptest.NewRequestWithContext(fusionGearUsageContext(ctx, user, false), http.MethodPost, "/api/v1/fusion-merge",
+				strings.NewReader(fusionGearUsageJSON(t, FusionMergeRequest{Sources: []string{first, second, third}, FieldMap: map[string]string{"hr": second}, GearSource: &first}))))
+			var response fusionMergeResponse
+			if rr.Code != http.StatusCreated || json.Unmarshal(rr.Body.Bytes(), &response) != nil {
+				t.Fatalf("merge: %d %s", rr.Code, rr.Body)
+			}
+			var warnings, gear, open, uses []string
+			for _, w := range response.WarningDetails {
+				warnings = append(warnings, w.Code)
+			}
+			if err := pool.QueryRow(ctx, `SELECT
+ ARRAY(SELECT g.name||':'||s.role_key FROM activity_gear_assignments s JOIN gear g ON g.id=s.gear_id WHERE s.activity_id=$2 ORDER BY 1),
+ ARRAY(SELECT g.name||':'||r.role_key FROM workshop_assignment_reviews r JOIN gear g ON g.id=r.gear_id WHERE r.activity_id=$2 AND r.source='fusion' ORDER BY 1),
+ ARRAY(SELECT name||' '||total_activities||' '||total_distance_m FROM gear WHERE user_id=$1 AND name IN ('Bike','Helmet','Shoes','Spare') ORDER BY 1)`,
+				user, response.ID).Scan(&gear, &open, &uses); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(warnings, tc.warnings) || !slices.Equal(gear, tc.gear) || !slices.Equal(open, tc.open) {
+				t.Errorf("warnings %v, gear %v, open %v", warnings, gear, open)
+			}
+			if want := []string{"Bike 1 25000", "Helmet 1 25000", "Shoes 1 25000", "Spare 0 0"}; !slices.Equal(uses, want) {
+				t.Errorf("usage %v, want %v", uses, want)
+			}
+		})
+	}
 }
 
 // Ad-hoc fusion retains source assignments for undo, but hidden sources must
@@ -241,7 +333,7 @@ func TestFusionMerge_AdHocGearUsageAndRevert(t *testing.T) {
 			}
 			assertUsage(selected, 1, 25000)
 			assertUsage(unselected, 0, 0)
-			assertUsage(accessory, 0, 0)
+			assertUsage(accessory, 1, 12000)
 			if legGear != "" {
 				assertUsage(legGear, 0, 0)
 			}
@@ -301,7 +393,7 @@ func TestFusionMerge_AdHocGearUsageAndRevert(t *testing.T) {
 				}
 				assertUsage(selected, 1, 25000)
 				assertUsage(unselected, 0, 0)
-				assertUsage(accessory, 0, 0)
+				assertUsage(accessory, 1, 12000)
 				assertUsage(replacementGear, 1, 25000)
 				var assignments int
 				if err := pool.QueryRow(ctx, `SELECT count(*) FROM activity_gear_assignments
@@ -333,7 +425,7 @@ func TestFusionMerge_AdHocGearUsageAndRevert(t *testing.T) {
 				// result and visible metadata source currently use its bike.
 				assertUsage(gearA, 2, 50000)
 				assertUsage(gearB, 1, 18000)
-				assertUsage(accessory, 1, 12000)
+				assertUsage(accessory, 2, 24000)
 				if sourceAssignments() != originalAssignments {
 					t.Error("partial revert changed original assignments")
 				}

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -113,5 +114,37 @@ func TestCreateManualActivityRules(t *testing.T) {
 				t.Fatalf("meta writes=%d gear=%q err=%v", files.metaWrites, meta.GearID, err)
 			}
 		})
+	}
+}
+
+func TestManualActivityWorkshopConflict(t *testing.T) {
+	ctx := t.Context()
+	h, db, owner, _ := systemSyncHandlerEnv(t)
+	dir := t.TempDir()
+	h.ShadowFS = shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 1, 0, "", "", "")
+	gear := pipelineGear(t, db, owner, "Initial", false)
+	// The gear was stored when the ride took place. An unknown state alone
+	// would not reject the explicit choice.
+	req := database.WorkshopRequest{RequestID: uuid.NewString(), Revision: "0", Changes: []database.WorkshopChange{
+		{Kind: "takeover", At: time.Now().UTC().Truncate(time.Microsecond), Target: database.WorkshopRef{Kind: "account"}, Data: json.RawMessage(`{"zone":"UTC"}`)},
+		{Kind: "status", At: time.Date(2020, 3, 1, 0, 0, 0, 0, time.UTC), Order: 1, Target: database.WorkshopRef{Kind: "gear", ID: gear}, Data: json.RawMessage(`{"state":"stored"}`)},
+	}}
+	preview, err := db.PreviewWorkshop(ctx, owner, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Digest = preview.Digest
+	if _, err := db.CommitWorkshop(ctx, owner, req); err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(CreateManualActivityRequest{SportType: "cycling", StartedAt: "2020-03-10T10:00:00Z", ElapsedTimeS: 1800, GearID: gear})
+	rr := httptest.NewRecorder()
+	h.CreateManualActivity(rr, ruleSafetyRequest(http.MethodPost, "/api/v1/activities/manual", owner, "", string(body)))
+	if rr.Code != http.StatusConflict {
+		t.Errorf("status %d: %s", rr.Code, rr.Body)
+	}
+	var count int
+	if err := db.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM activities WHERE user_id=$1)+(SELECT count(*) FROM user_files WHERE user_id=$1)`, owner).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("left %d activity or file records: %v", count, err)
 	}
 }

@@ -323,7 +323,7 @@ func executeApplyAutomationRuleRetroactively(ctx context.Context, deps *WriteExe
 		return nil, err
 	}
 	jobName := fmt.Sprintf("Apply rule '%s'", rule.Name)
-	jobID, created, err := deps.DB.InsertRuleApplyJobGuardedTx(ctx, deps.Tx, userID, "rule_apply", &args.RuleID, &jobName, int64(len(activityIDs)))
+	jobID, created, err := deps.DB.InsertRuleApplyJobGuardedTx(ctx, deps.Tx, userID, database.JobTypeApplyRule, &args.RuleID, &jobName, int64(len(activityIDs)))
 	if err != nil {
 		return nil, err
 	}

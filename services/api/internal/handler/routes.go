@@ -472,13 +472,18 @@ func (h *Handler) UpdateRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	sportWasOpen := existing.SportType == sport.UnknownSportType
 	if err := applyRoutePatch(existing, fields); err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
 		return
 	}
-	if err := normalizeRouteSportForRequest(existing); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
-		return
+	// An imported route whose sport is still open stays editable. A known sport
+	// cannot be opened again.
+	if !sportWasOpen || sport.CanonicalSportTypeID(existing.SportType) != sport.UnknownSportType {
+		if err := normalizeRouteSportForRequest(existing); err != nil {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+			return
+		}
 	}
 
 	// IDs are never patchable — reassert from URL/context for UpdateRoute's

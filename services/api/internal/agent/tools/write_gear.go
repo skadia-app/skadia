@@ -218,7 +218,7 @@ func executeCreateGear(ctx context.Context, deps *WriteExecutionDeps, userID str
 	if err != nil {
 		return nil, err
 	}
-	g, err := deps.DB.CreateGearTx(ctx, deps.Tx, userID, &model.GearCreate{
+	create := &model.GearCreate{
 		Name:                      strings.TrimSpace(in.Name),
 		Type:                      strings.TrimSpace(in.GearType),
 		Scope:                     strings.TrimSpace(in.Scope),
@@ -228,8 +228,15 @@ func executeCreateGear(ctx context.Context, deps *WriteExecutionDeps, userID str
 		Attributes:                in.Attributes,
 		Modifiers:                 in.Modifiers,
 		Components:                components,
-	})
-	if err != nil {
+	}
+	var g *model.Gear
+	if err := assistantWrite(ctx, deps, userID, func(ctx context.Context) (err error) {
+		g, err = deps.DB.CreateGear(ctx, userID, create)
+		return err
+	}, func() (err error) {
+		g, err = deps.DB.CreateGearTx(ctx, deps.Tx, userID, create)
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	componentResults := make([]map[string]any, 0, len(g.Components))
@@ -261,11 +268,25 @@ func executeUpdateGearMetadata(ctx context.Context, deps *WriteExecutionDeps, us
 		Notes:      in.Fields.Notes,
 		Attributes: in.Fields.Attributes,
 	}
-	g, err := deps.DB.UpdateGearTx(ctx, deps.Tx, in.GearID, update)
+	g, err := updateGear(ctx, deps, userID, in.GearID, update)
 	if err != nil {
 		return nil, err
 	}
 	return map[string]any{"affected_id": g.ID, "gear_id": g.ID, "status": "ok"}, nil
+}
+
+func updateGear(ctx context.Context, deps *WriteExecutionDeps, userID, gearID string, update *model.GearUpdate) (g *model.Gear, err error) {
+	err = assistantWrite(ctx, deps, userID, func(ctx context.Context) (err error) {
+		g, err = deps.DB.UpdateGear(ctx, gearID, update)
+		return err
+	}, func() (err error) {
+		g, err = deps.DB.UpdateGearTx(ctx, deps.Tx, gearID, update)
+		return err
+	})
+	if err == nil && g == nil {
+		err = database.ErrGearNotFound
+	}
+	return g, err
 }
 
 func executeRetireGear(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
@@ -279,12 +300,21 @@ func executeRetireGear(ctx context.Context, deps *WriteExecutionDeps, userID str
 	if err := requireOwnedGear(ctx, deps, in.GearID, userID); err != nil {
 		return nil, err
 	}
-	if in.RetirementDateISO != nil {
-		if _, err := deps.DB.UpdateGearTx(ctx, deps.Tx, in.GearID, &model.GearUpdate{RetiredAt: trimPtr(in.RetirementDateISO)}); err != nil {
-			return nil, err
+	if err := assistantWrite(ctx, deps, userID, func(ctx context.Context) error {
+		// The workshop records the retirement at the stated date.
+		var date string
+		if in.RetirementDateISO != nil {
+			date = strings.TrimSpace(*in.RetirementDateISO)
 		}
-	}
-	if err := deps.DB.UpdateGearStatusTx(ctx, deps.Tx, in.GearID, userID, "retired"); err != nil {
+		return deps.DB.RecordGearStatus(ctx, userID, in.GearID, "retired", date)
+	}, func() error {
+		if in.RetirementDateISO != nil {
+			if _, err := deps.DB.UpdateGearTx(ctx, deps.Tx, in.GearID, &model.GearUpdate{RetiredAt: trimPtr(in.RetirementDateISO)}); err != nil {
+				return err
+			}
+		}
+		return deps.DB.UpdateGearStatusTx(ctx, deps.Tx, in.GearID, userID, "retired")
+	}); err != nil {
 		return nil, err
 	}
 	return map[string]any{"affected_id": in.GearID, "gear_id": in.GearID, "status": "ok"}, nil
@@ -371,16 +401,8 @@ func normalizeAgentComponentType(typeKey string) (string, error) {
 	if typeKey == "" {
 		return "", fmt.Errorf("INVALID_ARGUMENT")
 	}
-	for _, componentType := range gearpkg.Schema.ComponentTypes {
-		tail := componentType.Key
-		if idx := strings.LastIndex(tail, "."); idx >= 0 && idx+1 < len(tail) {
-			tail = tail[idx+1:]
-		}
-		if strings.EqualFold(typeKey, componentType.Key) ||
-			strings.EqualFold(typeKey, tail) ||
-			strings.EqualFold(typeKey, componentType.LabelDE) {
-			return tail, nil
-		}
+	if key, ok := gearpkg.Schema.ComponentTypeResolver().Resolve(typeKey); ok {
+		return key, nil
 	}
 	return "", fmt.Errorf("gear.unknown_component_type")
 }
@@ -468,6 +490,9 @@ func ownedGearName(ctx context.Context, deps *Deps, gearID, userID string) (stri
 	g, err := deps.DB.GetGear(ctx, gearID)
 	if err != nil {
 		return "", err
+	}
+	if g == nil {
+		return "", database.ErrGearNotFound
 	}
 	return g.Name, nil
 }
