@@ -3,6 +3,7 @@ package workshop
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -126,6 +127,10 @@ func TestIdentityRejectsInvalidInput(t *testing.T) {
 		{PartTarget, IdentityInput{TypeKey: "bike.chain", Name: "A", Attributes: map[string]any{"model_year": 2020}}},
 		{GearTarget, IdentityInput{TypeKey: "bike", Name: "A", Attributes: map[string]any{"model_year": 1899}}},
 		{GearTarget, IdentityInput{TypeKey: "bike", Name: "A", Attributes: map[string]any{"model_year": 2020.5}}},
+		{GearTarget, IdentityInput{TypeKey: "bike", Name: "A", Links: []Link{{URL: "ftp://shop.example/bike"}}}},
+		{GearTarget, IdentityInput{TypeKey: "bike", Name: "A", Links: []Link{{URL: "shop.example/bike"}}}},
+		{GearTarget, IdentityInput{TypeKey: "bike", Name: "A", Links: []Link{{URL: "https://shop.example/bike", Label: strings.Repeat("x", 81)}}}},
+		{GearTarget, IdentityInput{TypeKey: "bike", Name: "A", Links: slices.Repeat([]Link{{URL: "https://shop.example/bike"}}, 11)}},
 	} {
 		if _, err := ResolveIdentity(c, Target{tc.kind, "id"}, tc.input); err == nil {
 			t.Errorf("accepted %+v", tc.input)
@@ -158,6 +163,20 @@ func TestIdentityCatalogAttributes(t *testing.T) {
 		ComponentOverrides: map[string]gear.ComponentOverride{"bike.chain": {AttributeDefaults: map[string]any{"gtin": "96385074"}}},
 	}); err == nil {
 		t.Fatal("accepted a trade item number as a type default")
+	}
+}
+
+// Links are kept with the identity.
+func TestIdentityLinks(t *testing.T) {
+	c := gear.AccountCatalog{GearSchema: gear.Schema}
+	links := []Link{{URL: "https://shop.example/bikes/road.html", Label: "Shop"}, {URL: "http://maker.example/manual"}}
+	bike, err := ResolveIdentity(c, Target{GearTarget, "bike"}, IdentityInput{TypeKey: "bike.road", Name: "Road", Links: links})
+	if err != nil {
+		t.Fatal(err)
+	}
+	links[0].Label = "changed"
+	if len(bike.Links) != 2 || bike.Links[0] != (Link{URL: "https://shop.example/bikes/road.html", Label: "Shop"}) || bike.Links[1].URL != "http://maker.example/manual" {
+		t.Fatalf("links %+v", bike.Links)
 	}
 }
 

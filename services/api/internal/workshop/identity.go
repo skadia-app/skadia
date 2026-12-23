@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/gear/catalog"
@@ -60,7 +62,37 @@ type IdentityInput struct {
 	Attributes                map[string]any              `json:"attributes,omitempty"`
 	FreeFields                []FreeField                 `json:"freeFields,omitempty"`
 	PreferredUnits            map[string]string           `json:"preferredUnits,omitempty"`
+	Links                     []Link                      `json:"links,omitempty"`
 	ApproveProposal           bool                        `json:"approveProposal,omitempty"`
+}
+
+// Link points to a web page about the item, such as where it was bought.
+type Link struct {
+	URL   string `json:"url"`
+	Label string `json:"label,omitempty"`
+}
+
+const (
+	maxIdentityLinks = 10
+	maxLinkURL       = 2048
+	maxLinkLabel     = 80
+)
+
+// validateLinks accepts up to ten absolute http(s) links with trimmed
+// values.
+func validateLinks(links []Link) error {
+	if len(links) > maxIdentityLinks {
+		return fmt.Errorf("too many links")
+	}
+	for _, l := range links {
+		u, err := url.Parse(l.URL)
+		if err != nil || l.URL != strings.TrimSpace(l.URL) || len(l.URL) > maxLinkURL ||
+			u.Scheme != "http" && u.Scheme != "https" || u.Host == "" ||
+			l.Label != strings.TrimSpace(l.Label) || utf8.RuneCountInString(l.Label) > maxLinkLabel {
+			return fmt.Errorf("invalid link")
+		}
+	}
+	return nil
 }
 
 // FreeField values are text, a boolean or a number with optional units.
@@ -106,6 +138,9 @@ func ResolveIdentity(c gear.AccountCatalog, target Target, input IdentityInput) 
 	}
 	if input.WeightG != nil && (*input.WeightG < 0 || *input.WeightG > math.MaxInt32) {
 		return Identity{}, fmt.Errorf("invalid weight")
+	}
+	if err := validateLinks(input.Links); err != nil {
+		return Identity{}, err
 	}
 	r := c.WorkshopCatalog()
 	item := Identity{IdentityInput: input, Definition: baseDefinition(r, target, input.TypeKey, input.Scope)}
