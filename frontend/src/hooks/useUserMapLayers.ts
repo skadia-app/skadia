@@ -50,7 +50,12 @@ export function useUserMapLayersMutations() {
   const pendingBodies = useRef(new Map<number, Partial<UserMapLayer>>())
   const pendingSnapshots = useRef(new Map<number, UserMapLayer[] | undefined>())
 
-  const create = useMutation({ mutationFn: createUserMapLayer, onSuccess: invalidate })
+  const create = useMutation({
+    mutationFn: createUserMapLayer,
+    onSuccess: invalidate,
+    // Another tab may have used up the limit. The message does not wait for the list.
+    onError: () => void invalidate(),
+  })
   const update = useMutation({
     mutationKey: ['user-map-layer-update'],
     mutationFn: ({ id, body }: UpdateUserMapLayerVars) => patchUserMapLayer(id, body),

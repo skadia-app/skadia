@@ -1,6 +1,5 @@
 // User-managed custom tile-URL layers section in Settings → Karte tab.
 import { useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useToast } from '@/lib/toast'
 import { useUserMapLayers, useUserMapLayersMutations } from '@/hooks/useUserMapLayers'
@@ -108,7 +107,6 @@ function LayerModal({ layer, position, onClose }: LayerModalProps) {
   const { t } = useTranslation()
   const LABELS = useCustomLayerLabels()
   const { addToast } = useToast()
-  const qc = useQueryClient()
   const mutations = useUserMapLayersMutations()
   const [form, setForm] = useState<LayerFormState>(() => (layer ? layerToForm(layer) : emptyLayerForm('overlay')))
 
@@ -140,7 +138,6 @@ function LayerModal({ layer, position, onClose }: LayerModalProps) {
         {
           onSuccess: () => {
             addToast({ type: 'success', title: LABELS.toastUpdated })
-            qc.invalidateQueries({ queryKey: ['user-map-layers'] })
             onClose()
           },
           onError: handleError,
@@ -153,7 +150,6 @@ function LayerModal({ layer, position, onClose }: LayerModalProps) {
         {
           onSuccess: () => {
             addToast({ type: 'success', title: LABELS.toastCreated })
-            qc.invalidateQueries({ queryKey: ['user-map-layers'] })
             onClose()
           },
           onError: handleError,
@@ -394,7 +390,6 @@ export function UserCustomLayersSection() {
   const { t } = useTranslation()
   const LABELS = useCustomLayerLabels()
   const { addToast } = useToast()
-  const qc = useQueryClient()
   const mutations = useUserMapLayersMutations()
   const { data: userLayers = [], isLoading } = useUserMapLayers()
 
@@ -413,7 +408,6 @@ export function UserCustomLayersSection() {
     mutations.remove.mutate(layer.id, {
       onSuccess: () => {
         addToast({ type: 'success', title: LABELS.toastDeleted })
-        qc.invalidateQueries({ queryKey: ['user-map-layers'] })
         setDeleteTarget(null)
       },
       onError: (err: unknown) => {
