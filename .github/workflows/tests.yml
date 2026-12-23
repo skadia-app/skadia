@@ -573,7 +573,10 @@ jobs:
 
       - name: Test the test-database helper
         run: |
-          bash -n scripts/test_db.sh scripts/test_db_internal/test.sh
+          # bash -n reads one file per call.
+          for script in scripts/test_db.sh scripts/test_db_internal/*.sh; do
+            bash -n "$script"
+          done
           scripts/test_db_internal/test.sh
 
       - name: Show the test database log
@@ -602,27 +605,50 @@ jobs:
 
       - name: Test changed-paths action
         run: |
-          bash -n .github/actions/changed-paths/changed-paths.sh scripts/ci_changed_paths_internal/test.sh
+          # bash -n reads one file per call.
+          for script in .github/actions/changed-paths/changed-paths.sh \
+              scripts/ci_changed_paths_internal/test.sh; do
+            bash -n "$script"
+          done
           scripts/ci_changed_paths_internal/test.sh
 
       - name: Test the test database action
         run: |
-          bash -n .github/actions/test-postgres/test-postgres.sh scripts/ci_test_postgres_internal/test.sh
+          # bash -n reads one file per call.
+          for script in .github/actions/test-postgres/*.sh \
+              scripts/ci_test_postgres_internal/test.sh; do
+            bash -n "$script"
+          done
           scripts/ci_test_postgres_internal/test.sh
 
       - name: Test the Go test shard selection
         run: |
-          bash -n scripts/go-test-shard.sh scripts/go_test_shard_internal/test.sh scripts/go_test_shard_internal/selection.sh
+          # bash -n reads one file per call.
+          for script in scripts/go-test-shard.sh \
+              scripts/go_test_shard_internal/test.sh \
+              scripts/go_test_shard_internal/selection.sh; do
+            bash -n "$script"
+          done
           scripts/go_test_shard_internal/test.sh
 
       - name: Test migration finalizer
         run: |
-          bash -n scripts/finalize-migration.sh scripts/finalize_migration_internal/test.sh
+          # bash -n reads one file per call.
+          for script in scripts/finalize-migration.sh \
+              scripts/finalize_migration_internal/test.sh; do
+            bash -n "$script"
+          done
           scripts/finalize_migration_internal/test.sh
 
       - name: Test setup scripts
         run: |
-          bash -n scripts/setup.sh scripts/init-garage.sh scripts/setup_internal/test.sh scripts/init_garage_internal/test.sh
+          # bash -n reads one file per call.
+          for script in scripts/setup.sh \
+              scripts/init-garage.sh \
+              scripts/setup_internal/test.sh \
+              scripts/init_garage_internal/test.sh; do
+            bash -n "$script"
+          done
           scripts/setup_internal/test.sh
           scripts/init_garage_internal/test.sh
 
