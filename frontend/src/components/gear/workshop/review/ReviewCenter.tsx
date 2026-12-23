@@ -21,8 +21,10 @@ import { confirmed } from '../rows'
 import { ActivityName } from './ActivityName'
 import { ConversionEditor } from './ConversionEditor'
 import { MountingEditor } from './MountingEditor'
+import { awaitsType, ProposalEditor } from './ProposalEditor'
 import { ReviewFactEditor, type ReviewFact } from './ReviewFactEditor'
 import { legacyActionLabel, legacyGroups, legacyPointLink } from './legacyPoints'
+import { reviewChange } from './reviewModel'
 import { RestoreNotices } from './RestoreNotices'
 import { RotationPoint } from './RotationPoint'
 import { TakeoverReport } from './TakeoverReport'
@@ -54,6 +56,7 @@ export function ReviewCenter({ view, inventory, onReview, moreCases, onChangeZon
   const [conversion, setConversion] = useState<WorkshopRow>()
   const [fact, setFact] = useState<ReviewFact>()
   const [mounting, setMounting] = useState<WorkshopRow>()
+  const [untyped, setUntyped] = useState<WorkshopRow>()
   const workshopZone = live?.zone ?? 'UTC'
   const active = live?.activated === true
   const rows = new Map(
@@ -66,6 +69,8 @@ export function ReviewCenter({ view, inventory, onReview, moreCases, onChangeZon
   const gearReview = [...rows.values()].filter(
     row => !!row.classification && row.target.kind === 'gear' && confirmed(row),
   )
+  const documents = [...rows.values()].filter(row => row.review === 'pending_review' && !awaitsType(row))
+  const imports = [...rows.values()].filter(awaitsType)
   const conflictsList = hasConflicts ? (conflicts.data?.pages.flatMap(page => page.conflicts) ?? []) : []
   const legacyList = hasLegacy ? (legacy.data?.pages.flatMap(page => page.legacyConflicts) ?? []) : []
   const anchors = live?.anchorIssues ?? []
@@ -91,6 +96,9 @@ export function ReviewCenter({ view, inventory, onReview, moreCases, onChangeZon
 
   useAllPages(items, paging)
 
+  function approveDocument(row: WorkshopRow) {
+    onReview([reviewChange('approve', row.target, { identity: { typeKey: row.typeKey, approveProposal: true } })])
+  }
   /** The step that settles a point, here or on the page that holds it; undefined where only the item itself helps. */
   function settle(issue: WorkshopLegacyConflict) {
     const { target, metric, action } = issue
@@ -98,7 +106,7 @@ export function ReviewCenter({ view, inventory, onReview, moreCases, onChangeZon
       return () => setFact({ target, mode: action as ReviewFact['mode'], metric })
     if (action === 'mount') {
       const row = target.kind === 'part' ? rows.get(target.id) : undefined
-      return row ? () => setMounting(row) : undefined
+      return row && !awaitsType(row) ? () => setMounting(row) : undefined
     }
     const open = legacyPointLink(issue, gearOf(target), links)
     return open ?? (action === 'positions' ? () => openTarget(target, links) : undefined)
@@ -156,6 +164,49 @@ export function ReviewCenter({ view, inventory, onReview, moreCases, onChangeZon
                 >
                   {t('workshop.review.conversion.review')}
                 </button>
+              </div>
+            </li>
+          ))}
+        </ReviewList>
+      )}
+      {imports.length > 0 && (
+        <ReviewList title={t('workshop.review.unproven.list')}>
+          {imports.map(row => (
+            <li className="flex flex-wrap items-center justify-between gap-2 py-2" key={row.target.id}>
+              <div className="min-w-0 wrap-anywhere">
+                <p className="font-semibold">{placeLabel(row.target)}</p>
+                <p className="text-xs text-neutral-600 dark:text-neutral-400">
+                  {t('workshop.review.unproven.unknownType', { text: row.typeKey })}
+                </p>
+              </div>
+              <button type="button" className={secondaryClass} disabled={guarded} onClick={() => setUntyped(row)}>
+                {t('workshop.review.unproven.chooseType')}
+              </button>
+            </li>
+          ))}
+        </ReviewList>
+      )}
+      {documents.length > 0 && (
+        <ReviewList title={t('workshop.review.documents')}>
+          {documents.map(row => (
+            <li className="flex flex-wrap items-center justify-between gap-2 py-2" key={row.target.id}>
+              <p className="wrap-anywhere">
+                <strong>{row.name}</strong> · {recordedTypeLabel(schema, row, language)}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className={secondaryClass}
+                  disabled={guarded}
+                  onClick={() => approveDocument(row)}
+                >
+                  {t('workshop.review.approveDocument')}
+                </button>
+                {links.onDocuments && (
+                  <button type="button" className={secondaryClass} onClick={links.onDocuments}>
+                    {t('workshop.review.openDocuments')}
+                  </button>
+                )}
               </div>
             </li>
           ))}
@@ -262,6 +313,8 @@ export function ReviewCenter({ view, inventory, onReview, moreCases, onChangeZon
         (!hasLegacy || legacy.isSuccess) &&
         (!paging || !items.hasNextPage) &&
         !gearReview.length &&
+        !documents.length &&
+        !imports.length &&
         !conflictsList.length &&
         !legacyList.length &&
         !anchors.length &&
@@ -278,6 +331,17 @@ export function ReviewCenter({ view, inventory, onReview, moreCases, onChangeZon
             onReview={onReview}
             onGear={links.onGear}
             onPart={links.onPart}
+          />,
+          document.body,
+        )}
+      {untyped &&
+        !guarded &&
+        createPortal(
+          <ProposalEditor
+            row={untyped}
+            gearName={name(gearOf(untyped.target) ?? '', 'gear')}
+            onClose={() => setUntyped(undefined)}
+            onReview={onReview}
           />,
           document.body,
         )}

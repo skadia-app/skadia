@@ -6672,7 +6672,10 @@
       "openHistory": "Apri cronologia",
       "openActivity": "Apri attività",
       "openRules": "Apri regola",
+      "openDocuments": "Apri verifica documenti",
+      "documents": "Proposte da documenti",
       "documentNumber": "Documento {{number}}",
+      "approveDocument": "Verifica l’approvazione della proposta",
       "assignmentConflicts": "Assegnazioni in conflitto",
       "historyConflicts": "Voci storiche da verificare",
       "legacyCount_one": "{{count}} voce",
@@ -6921,7 +6924,12 @@
       },
       "unproven": {
         "place": "Montaggio da chiarire",
-        "original": "Testo dall’importazione: “{{text}}”"
+        "unknownType": "Tipo di componente sconosciuto: “{{text}}”",
+        "chooseType": "Scegli il tipo di componente",
+        "typeTitle": "Scegli il tipo di componente di {{name}}",
+        "original": "Testo dall’importazione: “{{text}}”",
+        "afterType": "Il componente resta poi da chiarire su {{gear}} finché non verifichi il montaggio.",
+        "list": "Componenti senza tipo riconosciuto"
       },
       "holder": "Attrezzatura o gruppo",
       "assemblies": "Gruppi",

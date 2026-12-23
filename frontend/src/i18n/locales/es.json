@@ -6672,7 +6672,10 @@
       "openHistory": "Abrir historial",
       "openActivity": "Abrir actividad",
       "openRules": "Abrir regla",
+      "openDocuments": "Abrir revisión de documentos",
+      "documents": "Propuestas de documentos",
       "documentNumber": "Documento {{number}}",
+      "approveDocument": "Revisar la aprobación de la propuesta",
       "assignmentConflicts": "Asignaciones contradictorias",
       "historyConflicts": "Elementos del historial para revisar",
       "legacyCount_one": "{{count}} entrada",
@@ -6921,7 +6924,12 @@
       },
       "unproven": {
         "place": "Montaje por aclarar",
-        "original": "Texto de la importación: «{{text}}»"
+        "unknownType": "Tipo de pieza desconocido: «{{text}}»",
+        "chooseType": "Elegir tipo de pieza",
+        "typeTitle": "Elegir el tipo de pieza de {{name}}",
+        "original": "Texto de la importación: «{{text}}»",
+        "afterType": "Después, la pieza queda por aclarar en {{gear}} hasta que compruebes su montaje.",
+        "list": "Piezas sin tipo reconocido"
       },
       "holder": "Equipamiento o conjunto",
       "assemblies": "Conjuntos",

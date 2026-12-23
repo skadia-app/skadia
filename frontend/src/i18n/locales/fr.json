@@ -6672,7 +6672,10 @@
       "openHistory": "Ouvrir l’historique",
       "openActivity": "Ouvrir l’activité",
       "openRules": "Ouvrir la règle",
+      "openDocuments": "Ouvrir la vérification des documents",
+      "documents": "Propositions issues de documents",
       "documentNumber": "Document {{number}}",
+      "approveDocument": "Prévisualiser la validation de la proposition",
       "assignmentConflicts": "Attributions contradictoires",
       "historyConflicts": "Éléments d’historique à vérifier",
       "legacyCount_one": "{{count}} entrée",
@@ -6921,7 +6924,12 @@
       },
       "unproven": {
         "place": "Montage à clarifier",
-        "original": "Texte de l’import : « {{text}} »"
+        "unknownType": "Type de pièce inconnu : « {{text}} »",
+        "chooseType": "Choisir le type de pièce",
+        "typeTitle": "Choisir le type de pièce de {{name}}",
+        "original": "Texte de l’import : « {{text}} »",
+        "afterType": "La pièce reste ensuite à clarifier sur {{gear}} jusqu’à ce que tu vérifies son montage.",
+        "list": "Pièces sans type reconnu"
       },
       "holder": "Équipement ou ensemble",
       "assemblies": "Ensembles",

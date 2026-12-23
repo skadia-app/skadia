@@ -628,6 +628,18 @@ it('names both sides of a possible duplicate with their price, also without a cu
   expect(priced + measured).not.toMatch(/purchase|posting|measurement|wax|no-such-key/)
 })
 
+it('shows types by their name and leaves a text the catalog does not know as written', () => {
+  const bike = { ...source, target: { kind: 'gear', id: 'trail' }, name: 'Stadtrad', typeKey: 'bike' } as const
+  const manual = { ...existing, name: 'Manual', typeKey: 'Eigenbau', review: 'pending_review' } as const
+  hooks.pages.mockReturnValue(success(view({ items: [source, bike, manual] })))
+  render(<ReviewCenter onReview={vi.fn()} />)
+  expect(screen.getByText(/ · Kette$/)).toBeInTheDocument()
+  expect(screen.getByText(/ · Fahrrad$/)).toBeInTheDocument()
+  expect(screen.queryByText(/bike/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Test chain prüfen' }))
+  expect(within(screen.getByRole('dialog')).getByText(/^Kette · /)).toBeInTheDocument()
+})
+
 it('names the role of converted assignments and links the activity only where it can be opened', () => {
   const converted = {
     ...preview([]),
@@ -749,6 +761,28 @@ it('says that nothing is open when the page passes the inventory and more pages 
   hooks.pages.mockReturnValue({ ...success(view()), hasNextPage: true, fetchNextPage: vi.fn() })
   render(<ReviewCenter onReview={vi.fn()} inventory={[existing]} />)
   expect(screen.getByText('Keine offenen Prüffälle.')).toBeInTheDocument()
+})
+
+it('asks for the part type of an import and names the equipment it belongs to', () => {
+  const unclear = { state: 'unknown', active: false, free: false, reminders: true, presumedGearId: 'trail' } as const
+  const bike = { ...fixture, target: { kind: 'gear', id: 'trail' }, name: 'Trail bike', typeKey: 'bike' }
+  const proposal = {
+    ...fixture,
+    target: { kind: 'part', id: 'crank' },
+    name: 'Alpha',
+    typeKey: 'Kettenradgarnitur',
+    review: 'pending_review',
+    today: unclear,
+    at: unclear,
+  }
+  hooks.pages.mockReturnValue({ data: { pages: [view()] }, isSuccess: true })
+  render(<ReviewCenter view={view()} inventory={[bike, proposal]} onReview={vi.fn()} />)
+  const row = screen.getByText('Alpha · Trail bike').closest('li') as HTMLElement
+  expect(within(row).getByText('Unbekannte Teileart: „Kettenradgarnitur“')).toBeTruthy()
+  // It is no document proposal, which could be approved with its recorded type.
+  expect(screen.queryByRole('button', { name: 'Vorschlag zur Freigabe prüfen' })).toBeNull()
+  fireEvent.click(within(row).getByRole('button', { name: 'Teileart wählen' }))
+  expect(within(screen.getByRole('dialog')).getByText(/Danach steht das Teil bei Trail bike als unklar/)).toBeTruthy()
 })
 
 it('offers to add the missing mounting of a review point under one name', () => {

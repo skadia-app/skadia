@@ -6672,7 +6672,10 @@
       "openHistory": "Historie öffnen",
       "openActivity": "Aktivität öffnen",
       "openRules": "Regel öffnen",
+      "openDocuments": "Belegprüfung öffnen",
+      "documents": "Belegvorschläge",
       "documentNumber": "Beleg {{number}}",
+      "approveDocument": "Vorschlag zur Freigabe prüfen",
       "assignmentConflicts": "Widersprüchliche Zuordnungen",
       "historyConflicts": "Historische Prüffälle",
       "legacyCount_one": "{{count}} Eintrag",
@@ -6921,7 +6924,12 @@
       },
       "unproven": {
         "place": "Einbau unklar",
-        "original": "Text aus dem Import: „{{text}}“"
+        "unknownType": "Unbekannte Teileart: „{{text}}“",
+        "chooseType": "Teileart wählen",
+        "typeTitle": "Teileart für {{name}} wählen",
+        "original": "Text aus dem Import: „{{text}}“",
+        "afterType": "Danach steht das Teil bei {{gear}} als unklar, bis du die Montage prüfst.",
+        "list": "Teile ohne erkannte Teileart"
       },
       "holder": "Ausrüstung oder Baugruppe",
       "assemblies": "Baugruppen",

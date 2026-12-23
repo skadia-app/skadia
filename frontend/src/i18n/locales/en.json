@@ -6672,7 +6672,10 @@
       "openHistory": "Open history",
       "openActivity": "Open activity",
       "openRules": "Open rule",
+      "openDocuments": "Open document review",
+      "documents": "Document proposals",
       "documentNumber": "Document {{number}}",
+      "approveDocument": "Preview proposal approval",
       "assignmentConflicts": "Conflicting assignments",
       "historyConflicts": "Historical review items",
       "legacyCount_one": "{{count}} entry",
@@ -6921,7 +6924,12 @@
       },
       "unproven": {
         "place": "Mounting unclear",
-        "original": "Text from the import: “{{text}}”"
+        "unknownType": "Unknown part type: “{{text}}”",
+        "chooseType": "Choose part type",
+        "typeTitle": "Choose the part type of {{name}}",
+        "original": "Text from the import: “{{text}}”",
+        "afterType": "The part then stays unclear at {{gear}} until you check its mounting.",
+        "list": "Parts without a recognized type"
       },
       "holder": "Equipment or assembly",
       "assemblies": "Assemblies",
