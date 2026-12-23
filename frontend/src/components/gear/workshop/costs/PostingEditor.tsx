@@ -20,6 +20,7 @@ import {
   postingTime,
   receiptMoney,
   registerReceiptLinks,
+  remainingUnits,
   serviceReference,
   stockPayer,
   stockTarget,
@@ -32,6 +33,7 @@ import { AmountField } from './AmountField'
 import { useAmountProblem } from './amountProblem'
 import { PriceChoice, type PriceState } from './PriceChoice'
 import { ReceiptPicker } from './ReceiptControls'
+import { useSplitRest } from './splitReceipts'
 import type { CostChange, CostEntry, CostRow, WorkshopCostsProps } from './types'
 import { partDate } from '../dates'
 import type { TimeRecords } from '../useTimeRecords'
@@ -239,6 +241,7 @@ export function PostingEditor({
       (!item.at || !timeResolved.ok || compareChangeInstants(item.at, timeResolved.at) <= 0),
   )
   const splitReceipts = new Set(ledger?.receipts?.filter(item => item.split).map(item => item.id))
+  const restOf = useSplitRest(ledger?.receipts, posting?.id)
   const charged = useMemo(
     () =>
       new Set(
@@ -249,8 +252,8 @@ export function PostingEditor({
     [allPostings, posting?.id],
   )
   const locked = new Set(posting?.receiptIds)
-  // A receipt that is booked, as a whole or in shares, takes no other booking.
-  const blocked = new Set([...charged, ...splitReceipts])
+  // A split receipt takes another booking only for what a cancelled share left open.
+  const blocked = new Set([...charged, ...splitReceipts].filter(id => !splitReceipts.has(id) || !restOf(id)))
   const split = !!ledger?.receipts?.some(receipt => receipt.split && posting?.receiptIds?.includes(receipt.id))
   const selectedPayer = targetIsStock ? stockPayer : payer
   const effective = kind === 'document' ? 'booked' : state
@@ -258,6 +261,7 @@ export function PostingEditor({
   const normalizedAmount = parseAmount(amount)
   const normalizedCurrency = parseCurrency(currency)
   const proof = [...new Set([...receiptIds, ...(kind === 'document' && charge ? [charge] : [])])]
+  const joinedSplits = proof.filter(id => splitReceipts.has(id) && !locked.has(id))
   const problem = findProblem()
 
   /** What is still missing, from the top of the form to its end. */
@@ -276,6 +280,16 @@ export function PostingEditor({
       if (!charge) return t('workshop.costs.problems.receipt')
       if (blocked.has(charge) && posting?.chargeReceiptId !== charge) return t('workshop.costs.problems.receiptUsed')
     }
+    for (const id of joinedSplits) {
+      if (effective !== 'booked') return t('workshop.costs.problems.splitUnpriced')
+      const rest = restOf(id)
+      if (!rest) return t('workshop.costs.problems.receiptUsed')
+      const left = remainingUnits(rest.amount, [amount])
+      if (rest.currency !== normalizedCurrency || left === undefined || left < 0n)
+        return t('workshop.costs.problems.splitRest', {
+          amount: formatCostAmount(rest.amount, rest.currency, i18n.language),
+        })
+    }
   }
 
   function chargeReceipt(id: string) {
@@ -284,7 +298,7 @@ export function PostingEditor({
       ledger?.receipts?.find(item => item.id === id),
       documents?.find(item => item.id === id),
     )
-    if (!amount && stated.amount) setAmount(stated.amount)
+    if (!amount && stated.amount) setAmount(restOf(id)?.amount ?? stated.amount)
     // The receipt's currency replaces an offered one, never one the user picked.
     if (!currencyChosen && stated.currency) setCurrency(stated.currency)
   }
@@ -335,6 +349,14 @@ export function PostingEditor({
               ledger,
             ),
           )
+        }
+        // A booking of the whole receipt ends a split that has no share left.
+        for (const id of joinedSplits) {
+          const rest = restOf(id)
+          if (rest?.unshared && normalizedAmount && remainingUnits(rest.amount, [normalizedAmount]) === 0n)
+            changes.push(
+              createReceipt({ id, amount: rest.amount, currency: rest.currency, split: false }, resolved.at, ledger),
+            )
         }
         changes.push(
           posting && ledger

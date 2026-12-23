@@ -6735,6 +6735,10 @@
         "deleted": "Justificante eliminado",
         "unnamed": "Justificante sin nombre"
       },
+      "split": {
+        "remaining": "Queda por repartir: {{amount}}",
+        "restFailed": "No se pudo comprobar si el justificante está registrado por completo."
+      },
       "decisions": {
         "loading": "Cargando los apuntes vinculados…"
       },
@@ -6743,7 +6747,9 @@
         "currency": "Elige una moneda.",
         "payer": "Elige a qué se asignan los costes.",
         "receipt": "Elige el justificante.",
-        "receiptUsed": "Este justificante ya pertenece a otro apunte. Divídelo o elige otro."
+        "receiptUsed": "Este justificante ya pertenece a otro apunte. Divídelo o elige otro.",
+        "splitRest": "Del justificante dividido quedan {{amount}}. El importe no puede ser mayor y debe estar en la misma moneda.",
+        "splitUnpriced": "Un justificante dividido solo sirve para un apunte con importe. Indica el importe o quita la selección del justificante."
       }
     },
     "rotation": {

@@ -6735,6 +6735,10 @@
         "deleted": "Giustificativo eliminato",
         "unnamed": "Giustificativo senza nome"
       },
+      "split": {
+        "remaining": "Ancora da ripartire: {{amount}}",
+        "restFailed": "Impossibile verificare se il giustificativo è registrato per intero."
+      },
       "decisions": {
         "loading": "Caricamento delle registrazioni collegate…"
       },
@@ -6743,7 +6747,9 @@
         "currency": "Scegli una valuta.",
         "payer": "Scegli a cosa attribuire i costi.",
         "receipt": "Scegli il giustificativo.",
-        "receiptUsed": "Questo giustificativo appartiene già a un’altra registrazione. Ripartiscilo o scegline un altro."
+        "receiptUsed": "Questo giustificativo appartiene già a un’altra registrazione. Ripartiscilo o scegline un altro.",
+        "splitRest": "Del giustificativo ripartito restano {{amount}}. L’importo non può essere più alto e deve essere nella stessa valuta.",
+        "splitUnpriced": "Un giustificativo ripartito è adatto solo a una registrazione con importo. Inserisci l’importo o deseleziona il giustificativo."
       }
     },
     "rotation": {

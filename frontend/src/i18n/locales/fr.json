@@ -6735,6 +6735,10 @@
         "deleted": "Justificatif supprimé",
         "unnamed": "Justificatif sans nom"
       },
+      "split": {
+        "remaining": "Reste à répartir : {{amount}}",
+        "restFailed": "Impossible de vérifier si le justificatif est entièrement comptabilisé."
+      },
       "decisions": {
         "loading": "Chargement des écritures liées…"
       },
@@ -6743,7 +6747,9 @@
         "currency": "Choisis une devise.",
         "payer": "Choisis à quoi imputer les coûts.",
         "receipt": "Choisis le justificatif.",
-        "receiptUsed": "Ce justificatif appartient déjà à une autre écriture. Répartis-le ou choisis-en un autre."
+        "receiptUsed": "Ce justificatif appartient déjà à une autre écriture. Répartis-le ou choisis-en un autre.",
+        "splitRest": "Il reste {{amount}} à répartir sur ce justificatif. Le montant ne peut pas être plus élevé et doit être dans la même devise.",
+        "splitUnpriced": "Un justificatif réparti ne convient qu’à une écriture avec montant. Indique le montant ou désélectionne le justificatif."
       }
     },
     "rotation": {

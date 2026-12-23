@@ -6735,6 +6735,10 @@
         "deleted": "Receipt deleted",
         "unnamed": "Receipt without a name"
       },
+      "split": {
+        "remaining": "Left to split: {{amount}}",
+        "restFailed": "Could not check whether the receipt is fully booked."
+      },
       "decisions": {
         "loading": "Loading linked bookings…"
       },
@@ -6743,7 +6747,9 @@
         "currency": "Choose a currency.",
         "payer": "Choose what the costs count towards.",
         "receipt": "Choose the receipt.",
-        "receiptUsed": "This receipt already belongs to another booking. Split it or choose a different receipt."
+        "receiptUsed": "This receipt already belongs to another booking. Split it or choose a different receipt.",
+        "splitRest": "The split receipt has {{amount}} left. The amount cannot be higher and needs the same currency.",
+        "splitUnpriced": "A split receipt only fits a booking with an amount. Enter the amount or deselect the receipt."
       }
     },
     "rotation": {
