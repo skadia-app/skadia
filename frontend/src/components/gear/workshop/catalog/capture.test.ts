@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { WorkshopRow } from '@/api/workshop'
 import { gearSchema } from '@/lib/generatedGearSchema'
-import { capturedLayout, sources, fromInventory } from './capture'
+import { capturedLayout, sources, fromInventory, promote } from './capture'
 import type { Template } from './model'
 import { validate } from './validate'
 
@@ -96,5 +96,23 @@ describe('Saving inventory definitions', () => {
     ])
     expect(layout.some(({ slot }) => slot.key === 'saddle')).toBe(true)
     expect(layout.some(({ slot }) => slot.key === 'tire_front')).toBe(false)
+  })
+  it('promotes a numeric field with its unit under a new stable key without replacing other type defaults', () => {
+    const spoke = item('spokes', 'bike.spoke', 'bike')
+    const own = { componentOverrides: { 'bike.spoke': { attributeDefaults: { quantity: 32 } } } }
+    const { draft, key } = promote(own, spoke, {
+      key: 'width',
+      label: 'Width',
+      unitGroup: 'length',
+      unit: 'mm',
+      value: 1.75,
+    })
+    expect(draft.attributes?.[0]).toMatchObject({ key, valueType: 'unit_number' })
+    expect(draft.componentOverrides?.['bike.spoke'].attributeDefaults).toEqual({
+      quantity: 32,
+      [key]: { unit: 'mm', value: 1.75 },
+    })
+    expect(validate(gearSchema, draft)).toEqual([])
+    expect(own.componentOverrides['bike.spoke'].attributeDefaults).toEqual({ quantity: 32 })
   })
 })

@@ -11,6 +11,7 @@ export interface EditSession {
   snapshot: EffectiveGearSchema
   draft: PersonalCatalog
   selected: Selection
+  promoted?: { type: string; name: string }
   imported?: string[]
   /** Something would be lost if the draft were dropped. */
   touched?: boolean

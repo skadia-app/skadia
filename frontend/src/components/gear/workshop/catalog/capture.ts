@@ -1,9 +1,9 @@
 import type { PartDefaults } from '@/lib/generatedGearSchema'
-import type { WorkshopRow } from '@/api/workshop'
-import type { EffectiveGearSchema } from '@/lib/gearSchema'
+import type { WorkshopIdentity, WorkshopRow } from '@/api/workshop'
+import type { EffectiveGearSchema, PersonalCatalog } from '@/lib/gearSchema'
 import { componentTypeAttributes, typeForNew } from '@/lib/gearSchemaHelpers'
 import { defaultsFor, fittingSlots, isType, layoutOf, parentKey } from '../editor/catalog'
-import { key, type Slot, type Template } from './model'
+import { key, overridesOf, patchOverride, type Slot, type Template } from './model'
 import { targetKey } from '../rows'
 
 export type Definitions = (row: WorkshopRow) => Pick<PartDefaults, 'tasks' | 'measurements'> | undefined
@@ -240,4 +240,27 @@ export function fromInventory(
     }
   }
   return [...templates.values()]
+}
+
+export type FreeField = NonNullable<WorkshopIdentity['freeFields']>[number]
+export function promote(own: PersonalCatalog, row: WorkshopRow, field: FreeField) {
+  const id = key()
+  const valueType = field.unitGroup ? 'unit_number' : typeof field.value
+  const value = field.unitGroup ? { value: field.value, unit: field.unit } : field.value
+  const fieldDefinition = {
+    key: id,
+    valueType,
+    labelDe: field.label,
+    labels: { de: field.label },
+    unitGroup: field.unitGroup,
+  }
+  const kind = row.target.kind === 'gear' ? 'gearTypes' : 'componentTypes'
+  const prior = overridesOf(own, kind)[row.typeKey]
+  return {
+    draft: patchOverride({ ...own, attributes: [...(own.attributes ?? []), fieldDefinition] }, kind, row.typeKey, {
+      attributeKeys: [...(prior?.attributeKeys ?? []), id],
+      attributeDefaults: { ...prior?.attributeDefaults, [id]: value },
+    }),
+    key: id,
+  }
 }

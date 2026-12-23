@@ -15,7 +15,7 @@ import { fieldValueText } from '../partFields'
 import { danger, useLabels } from './controls'
 import { AttributeEditor, EquipmentType, PartType } from './Types'
 import { TemplateEditor } from './TemplateEditor'
-import type { Definitions } from './capture'
+import { promote, type Definitions } from './capture'
 import { Capture } from './Capture'
 import {
   mergeDraft,
@@ -218,7 +218,7 @@ function Edit({
           {kind === 'templates' && template && <TemplateEditor key={key} {...fields} template={template} />}
           {kind === 'componentTypes' && <PartType {...fields} />}
           {kind === 'gearTypes' && <EquipmentType {...fields} />}
-          {kind === 'attributes' && <AttributeEditor {...fields} />}
+          {kind === 'attributes' && <AttributeEditor promoted={session.promoted} {...fields} />}
         </fieldset>
       )}
       {!!lost?.length && (
@@ -478,6 +478,13 @@ function Catalog({
                   onDraft={setCapture}
                   onCancel={() => setCapture(undefined)}
                   definitions={definitions}
+                  onPromote={(row, field) => {
+                    const { draft, key } = promote(own, row, field)
+                    begin({ kind: 'attributes', key }, draft, {
+                      promoted: { type: row.typeKey, name: row.name },
+                      touched: true,
+                    })
+                  }}
                   equipment={equipment}
                   inventory={inventory}
                   onCreate={templates => add(templates, true)}

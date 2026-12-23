@@ -1,18 +1,19 @@
 import { ChevronLeft } from 'lucide-react'
 import type { Attribute } from '@/lib/generatedGearSchema'
 import type { EffectiveGearSchema } from '@/lib/gearSchema'
-import { optionSetOptions } from '@/lib/gearSchemaHelpers'
+import { isRemovedType, optionSetOptions } from '@/lib/gearSchemaHelpers'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { defaultsFor } from '../editor/catalog'
 import type { WorkshopRow } from '@/api/workshop'
 import { SelectField, Section, rowTitle, useRowTitles } from '../editor/fields'
-import { linkButtonClass, mutedClass, PrimaryAction } from '../controls'
-import { fieldValueText } from '../partFields'
+import { linkButtonClass, mutedClass, secondaryClass, PrimaryAction } from '../controls'
+import { fieldValueText, withUnit } from '../partFields'
 import {
   capturedLayout,
   type Choices,
   chosenRules,
   type Definitions,
+  type FreeField,
   fromInventory,
   type ImportOptions,
   type Source,
@@ -33,6 +34,7 @@ export interface CaptureProps {
   inventory: readonly WorkshopRow[]
   onCancel: () => void
   onCreate: (templates: Template[]) => void
+  onPromote: (row: WorkshopRow, field: FreeField) => void
 }
 export function Capture({
   schema,
@@ -42,14 +44,21 @@ export function Capture({
   inventory,
   onCancel,
   onCreate,
+  onPromote,
   definitions,
 }: CaptureProps) {
-  const { t, language, local } = useLabels()
+  const { t, language, label, local } = useLabels()
+  const display = (value: unknown, field?: Attribute) =>
+    fieldValueText(value, field, key => optionSetOptions(schema, key), t, language)
   const { selected, choices } = draft
   const setChoices = (choices: Choices) => onDraft({ ...draft, choices })
   const pool = [...equipment, ...inventory]
   const title = useRowTitles(pool)
   const root = pool.find(r => targetKey(r.target) === selected)
+  const type =
+    root?.target.kind === 'part'
+      ? schema.componentTypes?.find(t => t.key === root?.typeKey)
+      : schema.gearTypes.find(t => t.key === root?.typeKey)
   const entries = root ? sources(schema, root, inventory, definitions) : []
   const layout = root ? capturedLayout(schema, root, entries) : []
   const units = useUnitFormatters()
@@ -74,6 +83,18 @@ export function Capture({
       </SelectField>
       {root && (
         <>
+          {type && !isRemovedType(type) && !!root.identity?.freeFields?.length && (
+            <Section title={t('workshop.catalog.promote', { type: label(type) })}>
+              {root.identity.freeFields.map(f => (
+                <div key={f.key} className="flex flex-wrap items-center justify-between gap-2">
+                  <span>{[f.label, withUnit(display(f.value), f.unit, t)].filter(Boolean).join(' · ')}</span>
+                  <button type="button" className={secondaryClass} onClick={() => onPromote(root, f)}>
+                    {t('workshop.catalog.promoteField', { name: f.label })}
+                  </button>
+                </div>
+              ))}
+            </Section>
+          )}
           <p className={mutedClass}>{t('workshop.catalog.copyHelp')}</p>
           {!!rules?.length && (
             <Section title={t('workshop.catalog.tasks')}>

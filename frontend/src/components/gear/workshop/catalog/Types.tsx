@@ -337,11 +337,20 @@ function depth(field: Attribute): number {
   return !field.subfields?.length ? 0 : 1 + Math.max(...field.subfields.map(depth))
 }
 
-export function AttributeEditor({ schema, draft, change, typeKey }: TypeProps) {
+export function AttributeEditor({
+  schema,
+  draft,
+  change,
+  typeKey,
+  promoted,
+}: TypeProps & { promoted?: { type: string; name: string } }) {
   const { t, label, language } = useLabels()
   const own = draft.attributes?.find(a => a.key === typeKey)
   const field = schema.attributes.find(a => a.key === typeKey)
   if (!field) return null
+  const parent =
+    promoted &&
+    (schema.componentTypes?.find(c => c.key === promoted.type) ?? schema.gearTypes.find(g => g.key === promoted.type))
   const setKey = field.optionSetKey
   const set = setKey && draft.optionSets?.find(s => s.key === setKey)
   const options = set ? set.options : setKey ? draft.optionValues?.[setKey] : undefined
@@ -372,92 +381,98 @@ export function AttributeEditor({ schema, draft, change, typeKey }: TypeProps) {
             value={own.labels ?? { de: own.labelDe }}
             onChange={labels => patch(updateName(own, labels))}
           />
-          <SelectField
-            label={t('workshop.catalog.fieldType')}
-            value={field.valueType}
-            onChange={valueType => {
-              const next = {
-                ...field,
-                valueType,
-                unitGroup: undefined,
-                allowedUnits: undefined,
-                optionSetKey: undefined,
-                subfields: undefined,
-              }
-              if (!valueType.includes('enum')) {
-                const attributes = put(draft.attributes, next)
-                if (set && setKey && !attributes.some(a => usesOptions(a, setKey))) {
-                  change({
-                    ...draft,
-                    attributes,
-                    optionSets: draft.optionSets?.filter(o => o.key !== setKey),
-                    optionValues: omit(draft.optionValues, setKey),
-                  })
-                } else patch(next)
-                return
-              }
-              const id = setKey ?? key()
-              change({
-                ...draft,
-                attributes: put(draft.attributes, { ...next, optionSetKey: id }),
-                optionSets: setKey ? draft.optionSets : put(draft.optionSets, { key: id, options: [] }),
-              })
-            }}
-          >
-            {kinds.includes(field.valueType) ? (
-              kinds.map(k => (
-                <option key={k} value={k}>
-                  {fieldKind(k, t)}
-                </option>
-              ))
-            ) : (
-              <option value={field.valueType}>{fieldKind(field.valueType, t)}</option>
-            )}
-          </SelectField>
-          {(field.valueType === 'object' || field.valueType === 'geometry') && (
-            <>
-              <p className={mutedClass}>{t('workshop.catalog.subfields')}</p>
-              <FieldList
-                schema={schema}
-                selected={field.subfields?.map(f => f.key)}
-                exclude={schema.attributes.filter(f => f.key === field.key || depth(f) >= 5).map(f => f.key)}
-                onChange={keys =>
-                  patch({
-                    subfields: keys.map(
-                      k =>
-                        field.subfields?.find(f => f.key === k) ??
-                        structuredClone(schema.attributes.find(f => f.key === k)!),
-                    ),
-                  })
-                }
-              />
-            </>
-          )}
-          {field.valueType === 'unit_number' && (
+          {promoted && parent ? (
+            <p className={mutedClass}>{t('workshop.catalog.promoted', { type: label(parent), name: promoted.name })}</p>
+          ) : (
             <>
               <SelectField
-                label={t('workshop.catalog.unitGroup')}
-                value={field.unitGroup ?? ''}
-                onChange={unitGroup => patch({ unitGroup, allowedUnits: undefined })}
+                label={t('workshop.catalog.fieldType')}
+                value={field.valueType}
+                onChange={valueType => {
+                  const next = {
+                    ...field,
+                    valueType,
+                    unitGroup: undefined,
+                    allowedUnits: undefined,
+                    optionSetKey: undefined,
+                    subfields: undefined,
+                  }
+                  if (!valueType.includes('enum')) {
+                    const attributes = put(draft.attributes, next)
+                    if (set && setKey && !attributes.some(a => usesOptions(a, setKey))) {
+                      change({
+                        ...draft,
+                        attributes,
+                        optionSets: draft.optionSets?.filter(o => o.key !== setKey),
+                        optionValues: omit(draft.optionValues, setKey),
+                      })
+                    } else patch(next)
+                    return
+                  }
+                  const id = setKey ?? key()
+                  change({
+                    ...draft,
+                    attributes: put(draft.attributes, { ...next, optionSetKey: id }),
+                    optionSets: setKey ? draft.optionSets : put(draft.optionSets, { key: id, options: [] }),
+                  })
+                }}
               >
-                <option value="" disabled>
-                  {t('workshop.editor.choose')}
-                </option>
-                {schema.unitGroups?.map(u => (
-                  <option key={u.key} value={u.key}>
-                    {label(u)}
-                  </option>
-                ))}
+                {kinds.includes(field.valueType) ? (
+                  kinds.map(k => (
+                    <option key={k} value={k}>
+                      {fieldKind(k, t)}
+                    </option>
+                  ))
+                ) : (
+                  <option value={field.valueType}>{fieldKind(field.valueType, t)}</option>
+                )}
               </SelectField>
-              <Values
-                options={
-                  schema.unitGroups
-                    ?.find(u => u.key === field.unitGroup)
-                    ?.allowedUnits.map(k => ({ key: k, name: unitLabel(k, t) })) ?? []
-                }
-                value={field.allowedUnits}
-                onChange={allowedUnits => patch({ allowedUnits })}
-              />
+              {(field.valueType === 'object' || field.valueType === 'geometry') && (
+                <>
+                  <p className={mutedClass}>{t('workshop.catalog.subfields')}</p>
+                  <FieldList
+                    schema={schema}
+                    selected={field.subfields?.map(f => f.key)}
+                    exclude={schema.attributes.filter(f => f.key === field.key || depth(f) >= 5).map(f => f.key)}
+                    onChange={keys =>
+                      patch({
+                        subfields: keys.map(
+                          k =>
+                            field.subfields?.find(f => f.key === k) ??
+                            structuredClone(schema.attributes.find(f => f.key === k)!),
+                        ),
+                      })
+                    }
+                  />
+                </>
+              )}
+              {field.valueType === 'unit_number' && (
+                <>
+                  <SelectField
+                    label={t('workshop.catalog.unitGroup')}
+                    value={field.unitGroup ?? ''}
+                    onChange={unitGroup => patch({ unitGroup, allowedUnits: undefined })}
+                  >
+                    <option value="" disabled>
+                      {t('workshop.editor.choose')}
+                    </option>
+                    {schema.unitGroups?.map(u => (
+                      <option key={u.key} value={u.key}>
+                        {label(u)}
+                      </option>
+                    ))}
+                  </SelectField>
+                  <Values
+                    options={
+                      schema.unitGroups
+                        ?.find(u => u.key === field.unitGroup)
+                        ?.allowedUnits.map(k => ({ key: k, name: unitLabel(k, t) })) ?? []
+                    }
+                    value={field.allowedUnits}
+                    onChange={allowedUnits => patch({ allowedUnits })}
+                  />
+                </>
+              )}
             </>
           )}
         </>
