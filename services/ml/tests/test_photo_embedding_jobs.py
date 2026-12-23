@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 import json
+import os
 import sys
 import types
 import uuid
@@ -117,15 +118,18 @@ async def process(pool: asyncpg.Pool, photo: dict, download, *, delivery: int = 
     return msg
 
 
-async def scan(pool: asyncpg.Pool, monkeypatch) -> list[dict]:
-    publisher = Publisher()
-
+def end_catch_up_after_one_pass(patch) -> None:
     async def stop(seconds: int) -> None:
         assert seconds == 60
         raise asyncio.CancelledError()
 
+    patch.setattr(nats_photo.asyncio, "sleep", stop)
+
+
+async def scan(pool: asyncpg.Pool, monkeypatch) -> list[dict]:
+    publisher = Publisher()
     with monkeypatch.context() as patch:
-        patch.setattr(nats_photo.asyncio, "sleep", stop)
+        end_catch_up_after_one_pass(patch)
         with pytest.raises(asyncio.CancelledError):
             await nats_photo._catchup_missing_embeddings(
                 pool,
@@ -134,6 +138,43 @@ async def scan(pool: asyncpg.Pool, monkeypatch) -> list[dict]:
                 _storage_read_ready_for_full_processing=ready,
             )
     return publisher.photos
+
+
+async def start_workers(pools: list[asyncpg.Pool], monkeypatch) -> None:
+    """Start one worker per pool at the same time, up to the end of its first catch-up pass."""
+    # A minimal local runtime may lack its clients; CI rejects a skipped case.
+    nats_consumer = pytest.importorskip("nats_consumer")
+
+    class Stream(Publisher):
+        async def find_stream_name_by_subject(self, subject: str) -> str:
+            return "synthetic"
+
+        async def pull_subscribe(self, *args, **kwargs) -> object:
+            return object()
+
+    async def no_messages(*args, **kwargs) -> None:
+        pass
+
+    unused = iter(pools)
+
+    async def next_pool() -> asyncpg.Pool:
+        return next(unused)
+
+    async def start() -> None:
+        for task in await nats_consumer.start_consumers(types.SimpleNamespace(jetstream=Stream)):
+            await asyncio.gather(task, return_exceptions=True)
+
+    # A pass logs its errors and carries on, so a failed one would look finished.
+    failures: list[tuple] = []
+    with monkeypatch.context() as patch:
+        end_catch_up_after_one_pass(patch)
+        patch.setattr(nats_photo.logger, "warning", lambda *args: failures.append(args))
+        patch.setattr(nats_consumer, "get_pool", next_pool)
+        patch.setattr(nats_consumer, "_pull_loop", no_messages)
+        patch.setattr(nats_consumer, "_full_only_processing_disabled", lambda: False)
+        patch.setattr(nats_consumer, "_storage_read_ready_for_full_processing", ready)
+        await asyncio.gather(*(start() for _ in pools))
+    assert failures == []
 
 
 async def failing_download(*args, **kwargs) -> bytes:
@@ -319,6 +360,104 @@ async def test_cancelled_original_leaves_duplicate_acknowledged_photo_recoverabl
         assert await conn.fetchval(
             "SELECT clip_embedding IS NOT NULL FROM activity_photos WHERE id=$1", photo["photo_id"]
         )
+
+
+async def photo_jobs(pool: asyncpg.Pool, user: str) -> list[tuple]:
+    """Return ID, status, finished and total photos of every photo job of the account."""
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT id, status, progress_current, progress_total FROM background_jobs "
+            "WHERE user_id=$1 AND job_type='photo_clip_embed'",
+            user,
+        )
+    return [tuple(row) for row in rows]
+
+
+@pytest.mark.asyncio
+async def test_workers_starting_together_share_one_job(photo_users, monkeypatch):
+    pool, users = photo_users
+    await add_photo(pool, users[0])
+    starting = [await asyncpg.create_pool(os.environ["TEST_DATABASE_URL"], min_size=1, max_size=1) for _ in range(2)]
+    try:
+        await start_workers(starting, monkeypatch)
+        [(job, *state)] = await photo_jobs(pool, users[0])
+        assert state == ["running", 0, 1]
+        # The next start finds the photo still pending and the job already there.
+        await start_workers(starting, monkeypatch)
+        assert await photo_jobs(pool, users[0]) == [(job, "running", 0, 1)]
+    finally:
+        await asyncio.gather(*(other.close() for other in starting))
+
+
+@pytest.mark.asyncio
+async def test_starting_workers_keep_the_running_job_of_another_worker(photo_users, monkeypatch):
+    pool, users = photo_users
+    done, photo = await add_photo(pool, users[0]), await add_photo(pool, users[0])
+    await process(pool, done, successful_download)
+    await scan(pool, monkeypatch)
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def slow_download(*args, **kwargs) -> bytes:
+        started.set()
+        await release.wait()
+        return b"synthetic-image"
+
+    worker = asyncio.create_task(process(pool, photo, slow_download))
+    starting = [await asyncpg.create_pool(os.environ["TEST_DATABASE_URL"], min_size=1, max_size=1) for _ in range(2)]
+    try:
+        await asyncio.wait_for(started.wait(), 5)
+        [(job, *state)] = await photo_jobs(pool, users[0])
+        assert state == ["running", 1, 2]
+        for _ in range(2):
+            await start_workers(starting, monkeypatch)
+            assert await photo_jobs(pool, users[0]) == [(job, "running", 1, 2)]
+        release.set()
+        assert (await asyncio.wait_for(worker, 5)).acked == 1
+    finally:
+        worker.cancel()
+        await asyncio.gather(worker, return_exceptions=True)
+        await asyncio.gather(*(other.close() for other in starting))
+    await scan(pool, monkeypatch)
+    assert await photo_jobs(pool, users[0]) == [(job, "completed", 2, 2)]
+
+
+@pytest.mark.asyncio
+async def test_next_catch_up_continues_the_job_of_a_lost_worker(photo_users, monkeypatch):
+    pool, users = photo_users
+    photo = await add_photo(pool, users[0])
+    started = asyncio.Event()
+
+    async def endless_download(*args, **kwargs) -> bytes:
+        started.set()
+        await asyncio.Event().wait()
+        return b"unreachable"
+
+    lost = await asyncpg.create_pool(
+        os.environ["TEST_DATABASE_URL"],
+        min_size=1,
+        max_size=1,
+        server_settings={"application_name": "lost-photo-worker"},
+    )
+    worker = asyncio.create_task(process(lost, photo, endless_download))
+    try:
+        await asyncio.wait_for(started.wait(), 5)
+        [(job, *_)] = await photo_jobs(pool, users[0])
+        # A killed process never runs its cleanup: only its connection ends.
+        async with pool.acquire() as conn:
+            assert await conn.fetchval(
+                "SELECT bool_and(pg_terminate_backend(pid, 5000)) FROM pg_stat_activity "
+                "WHERE application_name='lost-photo-worker' AND datname=current_database()"
+            )
+        selected = await scan(pool, monkeypatch)
+        assert photo["photo_id"] in [row["photo_id"] for row in selected]
+        assert await photo_jobs(pool, users[0]) == [(job, "running", 0, 1)]
+        assert (await process(pool, photo, successful_download, delivery=2)).acked == 1
+    finally:
+        worker.cancel()
+        await asyncio.gather(worker, return_exceptions=True)
+        lost.terminate()
+    await scan(pool, monkeypatch)
+    assert await photo_jobs(pool, users[0]) == [(job, "completed", 1, 1)]
 
 
 @pytest.mark.asyncio

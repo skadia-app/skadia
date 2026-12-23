@@ -247,7 +247,14 @@ async def _catchup_missing_embeddings(
     _full_only_processing_disabled: Callable[[], bool],
     _storage_read_ready_for_full_processing: Callable[[], Awaitable[tuple[bool, dict]]],
 ) -> None:
-    """Reconcile account jobs and publish up to 50 runnable photos per pass."""
+    """Reconcile account jobs and publish up to 50 runnable photos per pass.
+
+    A pass starts 60 seconds after the previous one, in every worker. It skips
+    accounts with a photo in progress. The next pass continues the job of a
+    worker whose connection ended. If the connection is lost without being
+    closed, PostgreSQL first ends its transaction, at most 345 seconds after
+    the last statement (see _embed_current_photo).
+    """
     last_published = ""
     while True:
         try:
