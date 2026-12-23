@@ -53,11 +53,26 @@ func (db *DB) ListSegments(ctx context.Context, p model.ListSegmentsParams) (*mo
 }
 
 func scanListedSegment(row pgx.Row) (model.Segment, error) {
-	var s model.Segment
-	var allowedPredicatesJSON []byte
-	var controlSummaryJSON []byte
 	var controlMapFeaturesJSON []byte
-	err := row.Scan(
+	s, err := scanReadSegment(row, &controlMapFeaturesJSON)
+	if err != nil {
+		return model.Segment{}, err
+	}
+	if len(controlMapFeaturesJSON) > 0 && string(controlMapFeaturesJSON) != "null" {
+		if err := json.Unmarshal(controlMapFeaturesJSON, &s.ControlMapFeatures); err != nil {
+			return model.Segment{}, fmt.Errorf("decode checkpoint control map features: %w", err)
+		}
+	}
+	return s, nil
+}
+
+// scanReadSegment reads the columns that the segment list and the segment
+// detail share, in the order of their SELECT, followed by the columns that only
+// one of them has.
+func scanReadSegment(row pgx.Row, extra ...any) (model.Segment, error) {
+	var s model.Segment
+	var allowedPredicatesJSON, controlSummaryJSON []byte
+	err := row.Scan(append([]any{
 		&s.ID, &s.CreatedBy, &s.Name, &s.Description, &s.SportGroup,
 		&allowedPredicatesJSON,
 		&s.SegmentType, &s.SegmentTypeMeta,
@@ -68,8 +83,8 @@ func scanListedSegment(row pgx.Row) (model.Segment, error) {
 		&s.Visibility, &s.AccessScopeID, &s.EffectivePermissions, &s.RouteHash, &s.CreatedAt,
 		&s.TrackGeoJSON,
 		&s.TerrainType, &s.ClimbType, &s.ElevationKind,
-		&s.Bidirectional, &s.CourseKind, &controlSummaryJSON, &controlMapFeaturesJSON,
-	)
+		&s.Bidirectional, &s.CourseKind, &controlSummaryJSON,
+	}, extra...)...)
 	if err != nil {
 		return model.Segment{}, fmt.Errorf("scan segment: %w", err)
 	}
@@ -83,11 +98,6 @@ func scanListedSegment(row pgx.Row) (model.Segment, error) {
 			return model.Segment{}, fmt.Errorf("decode checkpoint control summary: %w", err)
 		}
 		s.ControlSummary = &summary
-	}
-	if len(controlMapFeaturesJSON) > 0 && string(controlMapFeaturesJSON) != "null" {
-		if err := json.Unmarshal(controlMapFeaturesJSON, &s.ControlMapFeatures); err != nil {
-			return model.Segment{}, fmt.Errorf("decode checkpoint control map features: %w", err)
-		}
 	}
 	return s, nil
 }

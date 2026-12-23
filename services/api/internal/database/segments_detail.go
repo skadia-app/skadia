@@ -2,7 +2,6 @@ package database
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -25,8 +24,6 @@ func (db *DB) GetSegment(ctx context.Context, segmentID, userID string, isAdmin 
 }
 
 func (db *DB) GetSegmentWithOptions(ctx context.Context, segmentID, userID string, isAdmin bool, opts GetSegmentOptions) (*model.Segment, error) {
-	var s model.Segment
-
 	trackSelect := "NULL::text"
 	if opts.IncludeGeoJSON {
 		trackSelect = "ST_AsGeoJSON(sv.track)"
@@ -101,8 +98,8 @@ func (db *DB) GetSegmentWithOptions(ctx context.Context, segmentID, userID strin
                        s.route_hash, s.created_at,
                        %s AS track_geojson,
                        s.terrain_type, s.climb_type, s.elevation_kind, s.bidirectional,
-                       s.course_kind, sv.id::text AS active_segment_version_id,
-	                       cp.control_summary
+                       s.course_kind, cp.control_summary,
+                       sv.id::text AS active_segment_version_id
 	                FROM segments s
 	                %s
 	                LEFT JOIN checkpoint_course_projection cp
@@ -114,39 +111,13 @@ func (db *DB) GetSegmentWithOptions(ctx context.Context, segmentID, userID strin
 		activeSegmentCourseVersionLateral("LEFT JOIN", "s.id", "s.course_kind", "NOW()", "id, track"),
 	)
 
-	var allowedPredicatesJSON []byte
 	var activeSegmentVersionID *string
-	var controlSummaryJSON []byte
-	err := db.Pool.QueryRow(ctx, query, args...).Scan(
-		&s.ID, &s.CreatedBy, &s.Name, &s.Description, &s.SportGroup,
-		&allowedPredicatesJSON,
-		&s.SegmentType, &s.SegmentTypeMeta,
-		&s.SourceActivityID, &s.OsmLiftID,
-		&s.DistanceM, &s.ElevationGainM,
-		&s.EffortCount, &s.AthleteCount,
-		&s.RiddenCount, &s.IsFavorite,
-		&s.Visibility, &s.AccessScopeID, &s.EffectivePermissions, &s.RouteHash, &s.CreatedAt,
-		&s.TrackGeoJSON,
-		&s.TerrainType, &s.ClimbType, &s.ElevationKind, &s.Bidirectional,
-		&s.CourseKind, &activeSegmentVersionID, &controlSummaryJSON,
-	)
-
+	s, err := scanReadSegment(db.Pool.QueryRow(ctx, query, args...), &activeSegmentVersionID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get segment: %w", err)
-	}
-	s.AllowedPredicates, err = decodeSegmentPredicates(allowedPredicatesJSON)
-	if err != nil {
-		return nil, fmt.Errorf("decode segment predicates: %w", err)
-	}
-	if len(controlSummaryJSON) > 0 && string(controlSummaryJSON) != "null" {
-		var summary model.CheckpointControlSummary
-		if err := json.Unmarshal(controlSummaryJSON, &summary); err != nil {
-			return nil, fmt.Errorf("decode checkpoint control summary: %w", err)
-		}
-		s.ControlSummary = &summary
 	}
 	if opts.IncludeControls {
 		if s.CourseKind != string(model.CourseKindCheckpointSequence) {
