@@ -43,20 +43,24 @@ func (c PersonalCatalog) VisitTasks(visit func([]catalog.TaskDefault)) {
 }
 
 type GearOverride struct {
-	AttributeKeys []string       `json:"attributeKeys,omitempty"`
-	Slots         []GearTypeSlot `json:"slots,omitempty"`
+	AttributeKeys     []string       `json:"attributeKeys,omitempty"`
+	AttributeDefaults map[string]any `json:"attributeDefaults,omitempty"`
+	Slots             []GearTypeSlot `json:"slots,omitempty"`
 }
 
 type ComponentOverride struct {
-	AttributeKeys []string      `json:"attributeKeys,omitempty"`
-	Workshop      *PartDefaults `json:"workshop,omitempty"`
+	AttributeKeys     []string       `json:"attributeKeys,omitempty"`
+	AttributeDefaults map[string]any `json:"attributeDefaults,omitempty"`
+	Workshop          *PartDefaults  `json:"workshop,omitempty"`
 }
 
-// AccountCatalog is the effective schema of one account.
+// AccountCatalog is the effective schema plus personal attribute defaults.
 // Treat it and the source schema as immutable.
 type AccountCatalog struct {
 	GearSchema
-	registry catalog.Registry
+	GearAttributeDefaults      map[string]map[string]any `json:"gearAttributeDefaults,omitempty"`
+	ComponentAttributeDefaults map[string]map[string]any `json:"componentAttributeDefaults,omitempty"`
+	registry                   catalog.Registry
 }
 
 // NewAccountCatalog returns the view of an account without a personal catalog.
@@ -113,7 +117,9 @@ func MergePersonalCatalog(base GearSchema, personal PersonalCatalog) (AccountCat
 		return AccountCatalog{}, err
 	}
 	s := AccountCatalog{
-		GearSchema: base,
+		GearSchema:                 base,
+		GearAttributeDefaults:      make(map[string]map[string]any),
+		ComponentAttributeDefaults: make(map[string]map[string]any),
 	}
 	if err := s.mergePersonal(own); err != nil {
 		return AccountCatalog{}, fmt.Errorf("personal catalog: %w", err)
@@ -145,8 +151,25 @@ func (s *AccountCatalog) mergePersonal(p PersonalCatalog) error {
 	if err := s.validatePersonalVisibility(r, p.Attributes); err != nil {
 		return err
 	}
+	for _, key := range slices.Sorted(maps.Keys(r.GearTypes)) {
+		if err := s.validateDefaults(r.GearTypes, key, s.GearAttributeDefaults[key]); err != nil {
+			return err
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(r.ComponentTypes)) {
+		if err := s.validateDefaults(r.ComponentTypes, key, s.ComponentAttributeDefaults[key]); err != nil {
+			return err
+		}
+	}
 	if err := r.Validate(); err != nil {
 		return err
+	}
+	for _, t := range p.Templates {
+		for _, slot := range t.Slots {
+			if err := s.validateDefaults(r.ComponentTypes, slot.ComponentType, slot.AttributeDefaults); err != nil {
+				return fmt.Errorf("template %q slot %q: %w", t.Key, slot.Key, err)
+			}
+		}
 	}
 	s.registry = r
 	return nil

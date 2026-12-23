@@ -61,6 +61,7 @@ func (s *AccountCatalog) mergeTypes(p PersonalCatalog) error {
 		}
 		gt.HiddenAttributeKeys = offerAgain(gt.HiddenAttributeKeys, o.AttributeKeys)
 		gt.Slots = slices.Concat(gt.Slots, o.Slots)
+		s.GearAttributeDefaults[key] = o.AttributeDefaults
 	}
 	for _, key := range slices.Sorted(maps.Keys(p.ComponentOverrides)) {
 		o := p.ComponentOverrides[key]
@@ -75,6 +76,7 @@ func (s *AccountCatalog) mergeTypes(p PersonalCatalog) error {
 			return err
 		}
 		ct.HiddenAttributeKeys = offerAgain(ct.HiddenAttributeKeys, o.AttributeKeys)
+		s.ComponentAttributeDefaults[key] = o.AttributeDefaults
 		if o.Workshop != nil {
 			if i < len(s.ComponentTypes)-len(p.ComponentTypes) &&
 				(o.Workshop.Behavior != "" || o.Workshop.QuantityAttribute != "" || o.Workshop.SourceGearType != "" ||

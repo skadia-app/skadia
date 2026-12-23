@@ -17,7 +17,7 @@ func TestPersonalCatalogIsAccountLocal(t *testing.T) {
 			Attributes:     []gear.Attribute{{Key: "personal.finish", ValueType: "enum", OptionSetKey: "personal.finishes", Labels: gear.LocalizedString{"en": "Finish"}}},
 			OptionSets:     []gear.OptionSet{{Key: "personal.finishes", Options: []gear.OptionValue{{Key: "personal.matte", Labels: gear.LocalizedString{"en": "Matte"}}}}},
 			ComponentOverrides: map[string]gear.ComponentOverride{
-				"watercraft.seat": {AttributeKeys: []string{"personal.finish"}},
+				"watercraft.seat": {AttributeKeys: []string{"personal.finish"}, AttributeDefaults: map[string]any{"personal.finish": "personal.matte"}},
 			},
 		}
 		c, err := gear.MergePersonalCatalog(gear.Schema, value)
@@ -34,8 +34,9 @@ func TestPersonalCatalogIsAccountLocal(t *testing.T) {
 		if !registry.Accepts(seat, "personal.seat") || registry.GearTypes["personal.kayak"].Scope != "water" {
 			t.Fatal("inherited seat compatibility or equipment scope is missing")
 		}
-		if err := c.ValidateComponentAttributes("personal.seat", map[string]any{"personal.finish": "personal.matte"}); err != nil {
-			t.Fatalf("refused an own value: %v", err)
+		vals := c.ComponentAttributes("personal.seat", nil)
+		if vals["personal.finish"] != "personal.matte" || c.ValidateComponentAttributes("personal.seat", vals) != nil {
+			t.Fatalf("invalid inherited defaults: %#v", vals)
 		}
 		if c.ValidateComponentAttributes("personal.seat", map[string]any{"personal.finish": "foreign"}) == nil {
 			t.Fatal("accepted a value outside the account's option set")
@@ -57,7 +58,8 @@ func TestPersonalCatalogPrecedence(t *testing.T) {
 	system.ComponentTypes[i].Workshop = &gear.PartDefaults{Icon: "system_subtype_icon"}
 	value := gear.PersonalCatalog{
 		ComponentOverrides: map[string]gear.ComponentOverride{
-			"bike.shock": {Workshop: &gear.PartDefaults{Icon: "personal_icon"}},
+			"bike.shock":     {Workshop: &gear.PartDefaults{Icon: "personal_icon"}, AttributeDefaults: map[string]any{"bike.shock_stroke_mm": "35"}},
+			"bike.air_shock": {AttributeDefaults: map[string]any{"bike.shock_stroke_mm": "40"}},
 		},
 	}
 	c, err := gear.MergePersonalCatalog(system, value)
@@ -67,6 +69,12 @@ func TestPersonalCatalogPrecedence(t *testing.T) {
 	part, _ := c.WorkshopCatalog().Part("bike.air_shock")
 	if part.Icon != "personal_icon" || part.Behavior != "reusable" {
 		t.Fatalf("incorrect workshop defaults: %+v", part)
+	}
+	if got := c.ComponentAttributes("bike.air_shock", nil)["bike.shock_stroke_mm"]; got != "40" {
+		t.Fatalf("missing specific default: %v", got)
+	}
+	if got := c.ComponentAttributes("bike.air_shock", map[string]any{"bike.shock_stroke_mm": "45"})["bike.shock_stroke_mm"]; got != "45" {
+		t.Fatalf("missing instance override: %v", got)
 	}
 }
 
@@ -123,6 +131,21 @@ func TestPersonalConsumableKind(t *testing.T) {
 	value.GearTypes = nil
 	if _, err := gear.MergePersonalCatalog(gear.Schema, value); err == nil {
 		t.Fatal("accepted a definition that references a removed consumable")
+	}
+}
+
+func TestWorkshopGearAttributeDefaults(t *testing.T) {
+	c, err := gear.MergePersonalCatalog(gear.Schema, gear.PersonalCatalog{
+		GearOverrides: map[string]gear.GearOverride{
+			"bike": {AttributeDefaults: map[string]any{"bike.frame_material": "steel"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := c.GearAttributes("bike.road", nil)
+	if values["bike.frame_material"] != "steel" || c.ValidateGearAttributes("bike.road", values) != nil {
+		t.Fatalf("inherited gear defaults: %+v", values)
 	}
 }
 

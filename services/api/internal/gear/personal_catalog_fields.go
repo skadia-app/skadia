@@ -113,6 +113,56 @@ func (s AccountCatalog) validatePersonalVisibility(r catalog.Registry, personal 
 	return nil
 }
 
+// ComponentAttributes resolves defaults onto an instance without changing
+// either the catalog or the supplied values.
+func (s AccountCatalog) ComponentAttributes(key string, instance map[string]any) map[string]any {
+	return resolveValues(s.WorkshopCatalog().ComponentTypes, key, s.ComponentAttributeDefaults, instance)
+}
+
+func (s AccountCatalog) GearAttributes(key string, instance map[string]any) map[string]any {
+	return resolveValues(s.WorkshopCatalog().GearTypes, key, s.GearAttributeDefaults, instance)
+}
+
+func resolveValues(types map[string]catalog.Type, key string, defaults map[string]map[string]any, instance map[string]any) map[string]any {
+	values := make(map[string]any, len(instance))
+	for field, value := range instance {
+		values[field] = copyDefault(value)
+	}
+	for range len(types) {
+		t, ok := types[key]
+		if !ok {
+			break
+		}
+		for field, value := range defaults[key] {
+			if _, found := values[field]; !found {
+				values[field] = copyDefault(value)
+			}
+		}
+		key = t.ParentKey
+	}
+	return values
+}
+
+// Personal values have the JSON data model after decoding a revision.
+func copyDefault(value any) any {
+	switch v := value.(type) {
+	case map[string]any:
+		result := make(map[string]any, len(v))
+		for k, item := range v {
+			result[k] = copyDefault(item)
+		}
+		return result
+	case []any:
+		result := make([]any, len(v))
+		for i, item := range v {
+			result[i] = copyDefault(item)
+		}
+		return result
+	default:
+		return value
+	}
+}
+
 func (s AccountCatalog) ValidateComponentAttributes(key string, values map[string]any) *ValidationError {
 	return s.validateTypeAttributeValues(s.WorkshopCatalog().ComponentTypes, key, values, CatalogAttributeKeys(false))
 }
@@ -147,6 +197,26 @@ func (s AccountCatalog) validateTypeAttributeValues(types map[string]catalog.Typ
 		}
 	}
 	return s.validateWithShowWhen(attrs, values)
+}
+
+func (s AccountCatalog) validateDefaults(types map[string]catalog.Type, key string, values map[string]any) error {
+	if len(values) == 0 {
+		return nil
+	}
+	allowed := catalog.AttributeKeys(types, key)
+	for _, field := range slices.Sorted(maps.Keys(values)) {
+		a, ok := s.attribute(field)
+		if !allowed[field] || !ok {
+			return fmt.Errorf("type %q has a default for unknown attribute %q", key, field)
+		}
+		if field == "serial_number" {
+			return fmt.Errorf("serial numbers belong to individual instances")
+		}
+		if err := s.validateAttributeValue(s.effectiveUnits(a), values[field]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s GearSchema) effectiveUnits(a Attribute) Attribute {
