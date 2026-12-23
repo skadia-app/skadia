@@ -163,6 +163,14 @@ func (e *rvtEnv) stsAfterOneStep(id, newID string, recorded []vsbRow, splitAt ti
 	if n := e.stsSplitRows(id); n != 1 {
 		e.t.Fatalf("part 1 has %d split audit rows, want 1", n)
 	}
+	var hasGPS, heatmap bool
+	if err := e.pool.QueryRow(e.ctx, `
+		SELECT has_gps, EXISTS (SELECT 1 FROM heatmap_lines WHERE activity_id = a.id) FROM activities a WHERE id = $1`, newID).Scan(&hasGPS, &heatmap); err != nil {
+		e.t.Fatal(err)
+	}
+	if !hasGPS || !heatmap {
+		e.t.Fatalf("part 2: has_gps=%t, heatmap=%t, want both", hasGPS, heatmap)
+	}
 }
 
 // While the stored altitude is elevation model altitude the plain split is
@@ -260,6 +268,8 @@ func TestSplitUnderDEM_ResumeAfterEachStep(t *testing.T) {
 				if e.stsActivityCount(acc.NewActivityID) != 1 {
 					t.Fatal("split step: part 2 not created")
 				}
+				// Stopped before the follow-up steps.
+				e.exec(`DELETE FROM heatmap_lines WHERE activity_id = $1`, acc.NewActivityID)
 			}
 
 			counts := e.vsbRun()
