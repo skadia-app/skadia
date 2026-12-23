@@ -144,3 +144,33 @@ func TestAggregateParentMetricsKeepsHeatmapExclusion(t *testing.T) {
 		t.Fatalf("virtual/excluded = %v/%v, want false/true", parent.IsVirtual, parent.ExcludeFromHeatmap)
 	}
 }
+
+// A virtual leg must not take the legs recorded outdoors off the heatmap.
+func TestAggregateParentMetricsVirtualOnlyIfAllLegsAre(t *testing.T) {
+	db, userID := activitiesParentTestDB(t)
+	ctx := t.Context()
+	parentID := uuid.NewString()
+	if err := db.InsertMultisportParent(ctx, &model.Activity{
+		ID: parentID, UserID: userID, SportType: "multisport", StartedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, virtual := range []bool{true, false} {
+		if _, err := db.InsertActivityWithParent(ctx, userID, &model.ActivityData{
+			SportType: "cycling", StartedAt: time.Now().UTC(), IsVirtual: virtual,
+		}, parentID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.AggregateParentMetrics(ctx, parentID); err != nil {
+			t.Fatal(err)
+		}
+		parent, err := db.GetActivity(ctx, parentID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The first leg is virtual, the second is not.
+		if parent.IsVirtual != virtual || parent.ExcludeFromHeatmap != virtual {
+			t.Fatalf("after adding a leg with virtual=%v: parent virtual/excluded = %v/%v", virtual, parent.IsVirtual, parent.ExcludeFromHeatmap)
+		}
+	}
+}

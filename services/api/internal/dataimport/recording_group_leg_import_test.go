@@ -131,6 +131,51 @@ func TestImportReleasesMultisportLegsFromGroups(t *testing.T) {
 	}
 }
 
+// An export from before one virtual leg was no longer enough carries multisport
+// activities that are virtual although a leg was outdoors. The import corrects
+// them; a whole of only virtual legs and a single activity stay as they are.
+func TestImportCorrectsMixedVirtualMultisport(t *testing.T) {
+	pool := testDB(t)
+	userID := createTestUser(t, pool)
+	srcUser, mixed, virtual := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	start := time.Date(2026, 5, 9, 6, 0, 0, 0, time.UTC).Format(time.RFC3339)
+	activity := func(id, title string, parentID any, isVirtual bool) map[string]any {
+		return map[string]any{
+			"id": id, "user_id": srcUser, "title": title, "sport_type": "cycling", "started_at": start,
+			"parent_id": parentID, "is_virtual": isVirtual, "exclude_from_heatmap": isVirtual,
+		}
+	}
+	src := openZipSource(t, buildExportZip(t, zipBuildOpts{
+		columns: map[string][]string{
+			"activities": {"id", "user_id", "title", "sport_type", "started_at", "parent_id", "is_virtual", "exclude_from_heatmap"},
+		},
+		activities: []map[string]any{
+			activity(mixed, "mixed", nil, true),
+			activity(uuid.NewString(), "mixed outdoor leg", mixed, false),
+			activity(uuid.NewString(), "mixed virtual leg", mixed, true),
+			activity(virtual, "all virtual", nil, true),
+			activity(uuid.NewString(), "all virtual leg", virtual, true),
+			activity(uuid.NewString(), "single virtual", nil, true),
+		},
+	}))
+	if _, err := newEngine(pool).RunImport(t.Context(), ImportInput{Source: src, TargetUserID: userID}); err != nil {
+		t.Fatalf("RunImport: %v", err)
+	}
+	for title, want := range map[string]bool{
+		"mixed": false, "mixed outdoor leg": false, "mixed virtual leg": true,
+		"all virtual": true, "all virtual leg": true, "single virtual": true,
+	} {
+		var isVirtual, excluded bool
+		if err := pool.QueryRow(t.Context(), `SELECT is_virtual, exclude_from_heatmap FROM activities
+			WHERE user_id = $1 AND title = $2`, userID, title).Scan(&isVirtual, &excluded); err != nil {
+			t.Fatalf("load %q: %v", title, err)
+		}
+		if isVirtual != want || excluded != want {
+			t.Errorf("%s: virtual %v, left out of the heatmap %v; want %v for both", title, isVirtual, excluded, want)
+		}
+	}
+}
+
 // A fusion source points at its result through parent_id like a leg does, but
 // a merge inside a group keeps it as a member. The automatic rule, which runs
 // again for the imported group, does not choose it.

@@ -91,11 +91,11 @@ func testActivityDeletesCompressed(t *testing.T, planCacheMode string) {
 	f.AssertNoPartialChunks(t, ctx, "DeleteActivities", "activity_streams")
 	f.AssertForeignCompressed(t, ctx, "DeleteActivities", withIDs(f.Foreign, f.Owner[9:]))
 
-	if err := db.DeleteMultisportParent(ctx, f.OwnerID, parentID); err != nil {
-		t.Fatalf("DeleteMultisportParent: %v", err)
+	if err := db.DeleteActivitySelection(ctx, f.OwnerID, parentID, []string{parentID}, false); err != nil {
+		t.Fatalf("delete multisport activity: %v", err)
 	}
-	f.AssertNoPartialChunks(t, ctx, "DeleteMultisportParent", "activity_streams")
-	f.AssertForeignCompressed(t, ctx, "DeleteMultisportParent", withIDs(f.Foreign, f.Owner[9:]))
+	f.AssertNoPartialChunks(t, ctx, "delete multisport activity", "activity_streams")
+	f.AssertForeignCompressed(t, ctx, "delete multisport activity", withIDs(f.Foreign, f.Owner[9:]))
 
 	if got := testdb.BackendPID(t, ctx, db.Pool); got != pid {
 		t.Fatalf("deletes ran on backends %d and %d, want one connection", pid, got)

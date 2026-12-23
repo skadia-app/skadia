@@ -88,7 +88,7 @@ func TestAggregateParentMetricsRollsUpModifiers(t *testing.T) {
 
 	for _, data := range []*model.ActivityData{
 		{SportType: "cycling", StartedAt: time.Now().UTC(), IsIndoor: true, IsElectric: true, IsVirtual: true, HasGPS: false},
-		{SportType: "running", StartedAt: time.Now().UTC(), IsIndoor: true, IsElectric: false, IsVirtual: false, HasGPS: true},
+		{SportType: "running", StartedAt: time.Now().UTC(), IsIndoor: true, IsElectric: false, IsVirtual: true, HasGPS: true},
 	} {
 		if _, err := db.InsertActivityWithParent(ctx, userID, data, parentID); err != nil {
 			t.Fatalf("InsertActivityWithParent: %v", err)

@@ -670,6 +670,17 @@ func (db *DB) CreateMultisportGroup(ctx context.Context, parent *model.Activity,
 	if err := insertMultisportParent(ctx, tx, parent); err != nil {
 		return err
 	}
+	// The sums count the parent. It takes an exclusion that all legs have:
+	// what did not count before must not count as part of a whole.
+	if err := tx.QueryRow(ctx, `UPDATE activities parent
+		SET exclude_from_stats = legs.stats, exclude_from_heatmap = parent.exclude_from_heatmap OR legs.heatmap
+		FROM (SELECT bool_and(exclude_from_stats) AS stats, bool_and(exclude_from_heatmap) AS heatmap
+		      FROM activities WHERE id = ANY($2::uuid[]) AND user_id = $3) legs
+		WHERE parent.id = $1 AND parent.user_id = $3
+		RETURNING parent.exclude_from_stats, parent.exclude_from_heatmap`, parent.ID, activityIDs, parent.UserID,
+	).Scan(&parent.ExcludeFromStats, &parent.ExcludeFromHeatmap); err != nil {
+		return err
+	}
 	tag, err := tx.Exec(ctx, `UPDATE activities SET parent_id = $1
 		WHERE id = ANY($2::uuid[]) AND user_id = $3`, parent.ID, activityIDs, parent.UserID)
 	if err != nil {
@@ -688,6 +699,33 @@ func (db *DB) CreateMultisportGroup(ctx context.Context, parent *model.Activity,
 	return nil
 }
 
+// detachMultisportLegs clears the link of all legs of the given activities. The
+// legs keep the exclusions they had through their parent: what did not count
+// before must not count afterwards. The heatmap exclusion of a virtual parent is
+// not handed over, as in skadia_activity_recordings: it comes with the flag, and
+// each virtual leg has its own. Sources of a fusion are no legs; their link goes
+// with the deleted result. The caller has locked the parents.
+func detachMultisportLegs(ctx context.Context, q Querier, userID string, parentIDs []string) ([]string, error) {
+	rows, err := q.Query(ctx, `
+		UPDATE activities a
+		SET parent_id = NULL,
+		    exclude_from_stats = a.exclude_from_stats OR parent.exclude_from_stats,
+		    exclude_from_heatmap = a.exclude_from_heatmap OR (parent.exclude_from_heatmap AND NOT parent.is_virtual)
+		FROM activities parent
+		WHERE parent.id = a.parent_id AND parent.user_id = a.user_id
+		  AND a.user_id = $1 AND a.parent_id = ANY($2::uuid[])
+		  AND `+multisportParentIDSQL+` IS NOT NULL
+		RETURNING a.id::text`, userID, parentIDs)
+	if err != nil {
+		return nil, fmt.Errorf("detach multisport legs: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("detach multisport legs: %w", err)
+	}
+	return ids, nil
+}
+
 // AggregateParentMetrics serializes parent refreshes. The child totals,
 // windows and timer transitions below all come from one statement snapshot.
 // It reports false and changes nothing for an activity without legs, such as
@@ -702,8 +740,24 @@ func (db *DB) AggregateParentMetrics(ctx context.Context, parentID string) (aggr
 	return true, db.refreshGearUsageForActivity(ctx, parentID)
 }
 
+// CorrectMixedMultisportFlagsTx applies the rule of aggregateParentMetrics to
+// the multisport activities of the given legs: with a leg that is not virtual,
+// neither is the whole, and the heatmap exclusion that came with the flag goes.
+// It serves data from before one virtual leg was no longer enough.
+func CorrectMixedMultisportFlagsTx(ctx context.Context, tx pgx.Tx, legIDs []string) error {
+	if _, err := tx.Exec(ctx, `
+		UPDATE activities parent SET is_virtual = false, exclude_from_heatmap = false
+		WHERE parent.is_virtual AND parent.id IN (
+			SELECT `+multisportParentIDSQL+`::uuid FROM activities a
+			WHERE a.id = ANY($1::uuid[]) AND a.user_id = parent.user_id AND NOT a.is_virtual)`, legIDs); err != nil {
+		return fmt.Errorf("correct virtual multisport activities: %w", err)
+	}
+	return nil
+}
+
 // aggregateParentMetrics writes the parent's totals from its legs and reports
-// whether it has any.
+// whether it has any. The parent is virtual only if all legs are. Once a leg is
+// real, the parent's heatmap exclusion is lifted, as it came with the flag.
 func aggregateParentMetrics(ctx context.Context, tx pgx.Tx, parentID string) (bool, error) {
 	var userID string
 	if err := tx.QueryRow(ctx, `SELECT user_id FROM activities WHERE id=$1 FOR NO KEY UPDATE`, parentID).Scan(&userID); err != nil {
@@ -716,7 +770,7 @@ func aggregateParentMetrics(ctx context.Context, tx pgx.Tx, parentID string) (bo
          SUM(a.elevation_loss_m) OVER (), SUM(a.total_calories) OVER (),
          COALESCE(BOOL_AND(a.is_indoor) OVER (),false),
          COALESCE(BOOL_OR(a.is_electric) OVER (),false),
-         COALESCE(BOOL_OR(a.is_virtual) OVER (),false),
+         COALESCE(BOOL_AND(a.is_virtual) OVER (),false),
          COALESCE(BOOL_OR(a.has_gps) OVER (),false)
   FROM activities a
   LEFT JOIN LATERAL (
@@ -767,7 +821,8 @@ func aggregateParentMetrics(ctx context.Context, tx pgx.Tx, parentID string) (bo
   UPDATE activities SET started_at=COALESCE($2,started_at),ended_at=$3,
    elapsed_time_s=$4,timer_time_s=$5,moving_time_s=$6,
    distance_m=$7,elevation_gain_m=$8,elevation_loss_m=$9,total_calories=$10,
-   is_indoor=$11,is_electric=$12,is_virtual=$13,has_gps=$14
+   is_indoor=$11,is_electric=$12,is_virtual=$13,has_gps=$14,
+   exclude_from_heatmap=`+HeatmapExclusionSQL("", "$13::boolean")+`
   WHERE id=$1 AND user_id=$15`, parentID, nilIfZeroTime(window.Start), nilIfZeroTime(window.End),
 		window.Elapsed(), window.Timer, moving, distance, gain, loss, calories, indoor, electric, virtual, gps, userID)
 	return err == nil, err

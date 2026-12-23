@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -531,7 +532,8 @@ func TestCountingRefresh_ToggleDuringParentDelete(t *testing.T) {
 		}
 		go func() {
 			<-start
-			errs <- e.db.DeleteMultisportParent(context.Background(), e.user, parent)
+			ids := slices.Sorted(slices.Values([]string{parent, first, second}))
+			errs <- e.db.DeleteActivitySelection(context.Background(), e.user, parent, ids, false)
 		}()
 		close(start)
 		for range cap(errs) {
