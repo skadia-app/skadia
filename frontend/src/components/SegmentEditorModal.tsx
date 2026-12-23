@@ -100,6 +100,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   const { modalRootRef, handleClose, discardDialogOpen, cancelDiscard, confirmDiscard } = useSegmentDismissal(
     isDirty,
     onClose,
+    { cancelDialog: privacyConfirmOpen ? cancelPublication : null },
   )
 
   // ── Render ────────────────────────────────────────────────────────────────
