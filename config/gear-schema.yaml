@@ -533,6 +533,7 @@ option_sets:
     options:
       - {key: luft, label_de: Luft, labels: {de: "Luft", en: "Air", fr: "Air", it: "Aria", es: "Aire"}}
       - {key: stahlfeder, label_de: Stahlfeder, labels: {de: "Stahlfeder", en: "Coil spring", fr: "Ressort hélicoïdal", it: "Molla elicoidale", es: "Muelle helicoidal"}}
+      - {key: elastomer, label_de: Elastomer, labels: {de: Elastomer, en: Elastomer, fr: Élastomère, it: Elastomero, es: Elastómero}}
   - key: bike.shock.stahlfeder_material
     options:
       - {key: stahl, label_de: Stahl, labels: {de: "Stahl", en: "Steel", fr: "Acier", it: "Acciaio", es: "Acero"}}
@@ -994,6 +995,12 @@ option_sets:
     options:
       - {key: axle, label_de: Achse, labels: {de: "Achse", en: "Axle", fr: "Axe", it: "Asse", es: "Eje"}}
       - {key: frame, label_de: Rahmen, labels: {de: "Rahmen", en: "Frame", fr: "Cadre", it: "Telaio", es: "Cuadro"}}
+  - key: bike.pedal_type
+    options:
+      - {key: flat, label_de: Plattformpedal, labels: {de: Plattformpedal, en: Flat pedal, fr: Pédale plate, it: Pedale flat, es: Pedal de plataforma}}
+      - {key: clipless, label_de: Klickpedal, labels: {de: Klickpedal, en: Clip-in pedal, fr: Pédale automatique, it: Pedale a sgancio rapido, es: Pedal automático}}
+      - {key: combination, label_de: Kombipedal, labels: {de: Kombipedal, en: Combination pedal, fr: Pédale mixte, it: Pedale combinato, es: Pedal mixto}}
+      - {key: toe_clip, label_de: Pedal mit Haken und Riemen, labels: {de: Pedal mit Haken und Riemen, en: Toe-clip pedal, fr: Pédale à cale-pied, it: Pedale con puntapiede, es: Pedal con rastral}}
   - key: shoes.width
     options:
       - {key: narrow, label_de: Schmal, labels: {de: Schmal, en: Narrow, fr: Étroite, it: Stretta, es: Estrecho}}
@@ -2180,6 +2187,17 @@ attributes:
     label_de: Ausgleichsbehälter
     labels: {de: Ausgleichsbehälter, en: Piggyback reservoir, fr: Réservoir séparé, it: Serbatoio separato, es: Depósito separado}
     value_type: boolean
+  - key: bike.cable_length_mm
+    label_de: Länge
+    labels: {de: Länge, en: Length, fr: Longueur, it: Lunghezza, es: Longitud}
+    value_type: unit_number
+    unit_group: length
+    allowed_units: [mm]
+  - key: bike.pedal_type
+    label_de: Pedaltyp
+    labels: {de: Pedaltyp, en: Pedal type, fr: Type de pédale, it: Tipo di pedale, es: Tipo de pedal}
+    value_type: search_enum
+    option_set_key: bike.pedal_type
   - key: size
     label_de: Größe
     labels: {de: Größe, en: Size, fr: Taille, it: Taglia, es: Talla}
@@ -2448,6 +2466,7 @@ component_types:
   - key: bike.pedals
     label_de: Pedale
     labels: {de: Pedale, en: Pedals, fr: Pédales, it: Pedali, es: Pedales}
+    attribute_keys: [bike.pedal_type]
   - key: bike.rear_derailleur
     label_de: Schaltwerk
     labels: {de: Schaltwerk, en: Rear derailleur, fr: Dérailleur arrière, it: Cambio posteriore, es: Cambio trasero}
@@ -2478,11 +2497,11 @@ component_types:
   - key: bike.bowden_cable
     label_de: Bowdenzug
     labels: {de: "Bowdenzug", en: "Bowden cable", fr: "Câble Bowden", it: "Cavo Bowden", es: "Cable Bowden"}
-    attribute_keys: [bike.cable_function, bike.axle_length_mm, dimensions]
+    attribute_keys: [bike.cable_function, bike.axle_length_mm, dimensions, bike.cable_length_mm]
   - key: bike.cable_housing
     label_de: Zughülle
     labels: {de: "Zughülle", en: "Cable housing", fr: "Gaine de câble", it: "Guaina cavo", es: "Funda de cable"}
-    attribute_keys: [bike.cable_function, bike.cable_housing_diameter_mm, bike.axle_length_mm, dimensions]
+    attribute_keys: [bike.cable_function, bike.cable_housing_diameter_mm, bike.axle_length_mm, dimensions, bike.cable_length_mm]
   # ---- Bike: wheels & tires ----
   - key: bike.rim
     label_de: Felge
@@ -2530,7 +2549,7 @@ component_types:
   - key: bike.tube
     label_de: Schlauch
     labels: {de: Schlauch, en: Tube, fr: Chambre à air, it: Camera d'aria, es: Cámara}
-    attribute_keys: [position.front_rear, bike.wheel_size]
+    attribute_keys: [position.front_rear, bike.wheel_size, valve_type, dimensions]
   - key: bike.valve
     label_de: Ventil
     labels: {de: Ventil, en: Valve, fr: Valve, it: Valvola, es: Válvula}
@@ -2566,11 +2585,11 @@ component_types:
   - key: bike.brake_rotor
     label_de: Bremsscheibe
     labels: {de: Bremsscheibe, en: Brake rotor, fr: Disque de frein, it: Disco freno, es: Disco de freno}
-    attribute_keys: [position.front_rear, dimensions]
+    attribute_keys: [position.front_rear, dimensions, bike.brake_disc_diameter_mm]
   - key: bike.brake_hose
     label_de: Bremsleitung
     labels: {de: Bremsleitung, en: Brake hose, fr: Durite de frein, it: Tubo freno, es: Latiguillo de freno}
-    attribute_keys: [position.front_rear, bike.brake_line_type, bike.axle_length_mm, dimensions]
+    attribute_keys: [position.front_rear, bike.brake_line_type, bike.axle_length_mm, dimensions, bike.cable_length_mm]
   # ---- Bike: cockpit ----
   - key: bike.handlebar
     label_de: Lenker
@@ -2624,15 +2643,19 @@ component_types:
   - key: bike.display
     label_de: Display
     labels: {de: "Display", en: "Display", fr: "Display", it: "Display", es: "Display"}
+    attribute_keys: [ebike.display_mount, ebike.display_connection]
   - key: bike.remote
     label_de: Bedieneinheit
     labels: {de: Bedieneinheit, en: Control unit, fr: Commande au guidon, it: Comando al manubrio, es: Mando de control}
+    attribute_keys: [ebike.remote_position]
   - key: bike.speed_sensor
     label_de: Geschwindigkeitssensor
     labels: {de: "Geschwindigkeitssensor", en: "Speed sensor", fr: "Capteur de vitesse", it: "Sensore velocità", es: "Sensor de velocidad"}
+    attribute_keys: [ebike.sensor_position]
   - key: bike.spoke_magnet
     label_de: Speichenmagnet
     labels: {de: "Speichenmagnet", en: "Spoke magnet", fr: "Aimant de rayon", it: "Magnete raggio", es: "Imán de radio"}
+    attribute_keys: [ebike.spoke_magnet_position]
   - key: bike.charge_port
     label_de: Ladebuchse
     labels: {de: Ladebuchse, en: Charging port, fr: Prise de charge, it: Presa di ricarica, es: Toma de carga}
@@ -2642,11 +2665,11 @@ component_types:
   - key: bike.shifting_battery
     label_de: Schaltungsakku
     labels: {de: "Schaltungsakku", en: "Shifting battery", fr: "Batterie de transmission", it: "Batteria cambio", es: "Batería de cambio"}
-    attribute_keys: [voltage_v, energy_wh]
+    attribute_keys: [voltage_v, energy_wh, ebike.shifting_battery_mount]
   - key: bike.lighting_battery
     label_de: Beleuchtungsakku
     labels: {de: "Beleuchtungsakku", en: "Lighting battery", fr: "Batterie d’éclairage", it: "Batteria luci", es: "Batería de luces"}
-    attribute_keys: [voltage_v, energy_wh]
+    attribute_keys: [voltage_v, energy_wh, ebike.shifting_battery_mount]
   # ---- E-bike specific component types (Step 2Z-A) ----
   - key: ebike.display
     label_de: E-Bike-Display

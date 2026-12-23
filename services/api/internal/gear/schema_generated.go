@@ -641,6 +641,7 @@ var Schema = GearSchema{
 		{Key: "bike.shock.federung_typ", Options: []OptionValue{
 			{Key: "luft", LabelDE: "Luft", Labels: localizedLabels("Luft", map[string]string{"de": "Luft", "en": "Air", "es": "Aire", "fr": "Air", "it": "Aria"})},
 			{Key: "stahlfeder", LabelDE: "Stahlfeder", Labels: localizedLabels("Stahlfeder", map[string]string{"de": "Stahlfeder", "en": "Coil spring", "es": "Muelle helicoidal", "fr": "Ressort hélicoïdal", "it": "Molla elicoidale"})},
+			{Key: "elastomer", LabelDE: "Elastomer", Labels: localizedLabels("Elastomer", map[string]string{"de": "Elastomer", "en": "Elastomer", "es": "Elastómero", "fr": "Élastomère", "it": "Elastomero"})},
 		}},
 		{Key: "bike.shock.stahlfeder_material", Options: []OptionValue{
 			{Key: "stahl", LabelDE: "Stahl", Labels: localizedLabels("Stahl", map[string]string{"de": "Stahl", "en": "Steel", "es": "Acero", "fr": "Acier", "it": "Acciaio"})},
@@ -1099,6 +1100,12 @@ var Schema = GearSchema{
 		{Key: "bike.training_wheel_attachment", Options: []OptionValue{
 			{Key: "axle", LabelDE: "Achse", Labels: localizedLabels("Achse", map[string]string{"de": "Achse", "en": "Axle", "es": "Eje", "fr": "Axe", "it": "Asse"})},
 			{Key: "frame", LabelDE: "Rahmen", Labels: localizedLabels("Rahmen", map[string]string{"de": "Rahmen", "en": "Frame", "es": "Cuadro", "fr": "Cadre", "it": "Telaio"})},
+		}},
+		{Key: "bike.pedal_type", Options: []OptionValue{
+			{Key: "flat", LabelDE: "Plattformpedal", Labels: localizedLabels("Plattformpedal", map[string]string{"de": "Plattformpedal", "en": "Flat pedal", "es": "Pedal de plataforma", "fr": "Pédale plate", "it": "Pedale flat"})},
+			{Key: "clipless", LabelDE: "Klickpedal", Labels: localizedLabels("Klickpedal", map[string]string{"de": "Klickpedal", "en": "Clip-in pedal", "es": "Pedal automático", "fr": "Pédale automatique", "it": "Pedale a sgancio rapido"})},
+			{Key: "combination", LabelDE: "Kombipedal", Labels: localizedLabels("Kombipedal", map[string]string{"de": "Kombipedal", "en": "Combination pedal", "es": "Pedal mixto", "fr": "Pédale mixte", "it": "Pedale combinato"})},
+			{Key: "toe_clip", LabelDE: "Pedal mit Haken und Riemen", Labels: localizedLabels("Pedal mit Haken und Riemen", map[string]string{"de": "Pedal mit Haken und Riemen", "en": "Toe-clip pedal", "es": "Pedal con rastral", "fr": "Pédale à cale-pied", "it": "Pedale con puntapiede"})},
 		}},
 		{Key: "shoes.width", Options: []OptionValue{
 			{Key: "narrow", LabelDE: "Schmal", Labels: localizedLabels("Schmal", map[string]string{"de": "Schmal", "en": "Narrow", "es": "Estrecho", "fr": "Étroite", "it": "Stretta"})},
@@ -2218,6 +2225,17 @@ var Schema = GearSchema{
 		{
 			Key: "bike.shock.daempfung.piggyback", LabelDE: "Ausgleichsbehälter", ValueType: "boolean",
 			Labels: localizedLabels("Ausgleichsbehälter", map[string]string{"de": "Ausgleichsbehälter", "en": "Piggyback reservoir", "es": "Depósito separado", "fr": "Réservoir séparé", "it": "Serbatoio separato"}),
+		},
+		{
+			Key: "bike.cable_length_mm", LabelDE: "Länge", ValueType: "unit_number",
+			Labels:       localizedLabels("Länge", map[string]string{"de": "Länge", "en": "Length", "es": "Longitud", "fr": "Longueur", "it": "Lunghezza"}),
+			UnitGroup:    "length",
+			AllowedUnits: []string{"mm"},
+		},
+		{
+			Key: "bike.pedal_type", LabelDE: "Pedaltyp", ValueType: "search_enum",
+			Labels:       localizedLabels("Pedaltyp", map[string]string{"de": "Pedaltyp", "en": "Pedal type", "es": "Tipo de pedal", "fr": "Type de pédale", "it": "Tipo di pedale"}),
+			OptionSetKey: "bike.pedal_type",
 		},
 		{
 			Key: "size", LabelDE: "Größe", ValueType: "string",
@@ -4002,9 +4020,10 @@ var Schema = GearSchema{
 			AttributeKeys: []string{"bike.belt_profile", "teeth_count", "dimensions"},
 		},
 		{
-			Key:     "bike.pedals",
-			LabelDE: "Pedale",
-			Labels:  localizedLabels("Pedale", map[string]string{"de": "Pedale", "en": "Pedals", "es": "Pedales", "fr": "Pédales", "it": "Pedali"}),
+			Key:           "bike.pedals",
+			LabelDE:       "Pedale",
+			Labels:        localizedLabels("Pedale", map[string]string{"de": "Pedale", "en": "Pedals", "es": "Pedales", "fr": "Pédales", "it": "Pedali"}),
+			AttributeKeys: []string{"bike.pedal_type"},
 		},
 		{
 			Key:     "bike.rear_derailleur",
@@ -4051,13 +4070,13 @@ var Schema = GearSchema{
 			Key:           "bike.bowden_cable",
 			LabelDE:       "Bowdenzug",
 			Labels:        localizedLabels("Bowdenzug", map[string]string{"de": "Bowdenzug", "en": "Bowden cable", "es": "Cable Bowden", "fr": "Câble Bowden", "it": "Cavo Bowden"}),
-			AttributeKeys: []string{"bike.cable_function", "bike.axle_length_mm", "dimensions"},
+			AttributeKeys: []string{"bike.cable_function", "bike.axle_length_mm", "dimensions", "bike.cable_length_mm"},
 		},
 		{
 			Key:           "bike.cable_housing",
 			LabelDE:       "Zughülle",
 			Labels:        localizedLabels("Zughülle", map[string]string{"de": "Zughülle", "en": "Cable housing", "es": "Funda de cable", "fr": "Gaine de câble", "it": "Guaina cavo"}),
-			AttributeKeys: []string{"bike.cable_function", "bike.cable_housing_diameter_mm", "bike.axle_length_mm", "dimensions"},
+			AttributeKeys: []string{"bike.cable_function", "bike.cable_housing_diameter_mm", "bike.axle_length_mm", "dimensions", "bike.cable_length_mm"},
 		},
 		{
 			Key:           "bike.rim",
@@ -4126,7 +4145,7 @@ var Schema = GearSchema{
 			Key:           "bike.tube",
 			LabelDE:       "Schlauch",
 			Labels:        localizedLabels("Schlauch", map[string]string{"de": "Schlauch", "en": "Tube", "es": "Cámara", "fr": "Chambre à air", "it": "Camera d'aria"}),
-			AttributeKeys: []string{"position.front_rear", "bike.wheel_size"},
+			AttributeKeys: []string{"position.front_rear", "bike.wheel_size", "valve_type", "dimensions"},
 		},
 		{
 			Key:           "bike.valve",
@@ -4177,13 +4196,13 @@ var Schema = GearSchema{
 			Key:           "bike.brake_rotor",
 			LabelDE:       "Bremsscheibe",
 			Labels:        localizedLabels("Bremsscheibe", map[string]string{"de": "Bremsscheibe", "en": "Brake rotor", "es": "Disco de freno", "fr": "Disque de frein", "it": "Disco freno"}),
-			AttributeKeys: []string{"position.front_rear", "dimensions"},
+			AttributeKeys: []string{"position.front_rear", "dimensions", "bike.brake_disc_diameter_mm"},
 		},
 		{
 			Key:           "bike.brake_hose",
 			LabelDE:       "Bremsleitung",
 			Labels:        localizedLabels("Bremsleitung", map[string]string{"de": "Bremsleitung", "en": "Brake hose", "es": "Latiguillo de freno", "fr": "Durite de frein", "it": "Tubo freno"}),
-			AttributeKeys: []string{"position.front_rear", "bike.brake_line_type", "bike.axle_length_mm", "dimensions"},
+			AttributeKeys: []string{"position.front_rear", "bike.brake_line_type", "bike.axle_length_mm", "dimensions", "bike.cable_length_mm"},
 		},
 		{
 			Key:           "bike.handlebar",
@@ -4256,24 +4275,28 @@ var Schema = GearSchema{
 			AttributeKeys: []string{"ebike.battery_role", "voltage_v", "energy_wh"},
 		},
 		{
-			Key:     "bike.display",
-			LabelDE: "Display",
-			Labels:  localizedLabels("Display", map[string]string{"de": "Display", "en": "Display", "es": "Display", "fr": "Display", "it": "Display"}),
+			Key:           "bike.display",
+			LabelDE:       "Display",
+			Labels:        localizedLabels("Display", map[string]string{"de": "Display", "en": "Display", "es": "Display", "fr": "Display", "it": "Display"}),
+			AttributeKeys: []string{"ebike.display_mount", "ebike.display_connection"},
 		},
 		{
-			Key:     "bike.remote",
-			LabelDE: "Bedieneinheit",
-			Labels:  localizedLabels("Bedieneinheit", map[string]string{"de": "Bedieneinheit", "en": "Control unit", "es": "Mando de control", "fr": "Commande au guidon", "it": "Comando al manubrio"}),
+			Key:           "bike.remote",
+			LabelDE:       "Bedieneinheit",
+			Labels:        localizedLabels("Bedieneinheit", map[string]string{"de": "Bedieneinheit", "en": "Control unit", "es": "Mando de control", "fr": "Commande au guidon", "it": "Comando al manubrio"}),
+			AttributeKeys: []string{"ebike.remote_position"},
 		},
 		{
-			Key:     "bike.speed_sensor",
-			LabelDE: "Geschwindigkeitssensor",
-			Labels:  localizedLabels("Geschwindigkeitssensor", map[string]string{"de": "Geschwindigkeitssensor", "en": "Speed sensor", "es": "Sensor de velocidad", "fr": "Capteur de vitesse", "it": "Sensore velocità"}),
+			Key:           "bike.speed_sensor",
+			LabelDE:       "Geschwindigkeitssensor",
+			Labels:        localizedLabels("Geschwindigkeitssensor", map[string]string{"de": "Geschwindigkeitssensor", "en": "Speed sensor", "es": "Sensor de velocidad", "fr": "Capteur de vitesse", "it": "Sensore velocità"}),
+			AttributeKeys: []string{"ebike.sensor_position"},
 		},
 		{
-			Key:     "bike.spoke_magnet",
-			LabelDE: "Speichenmagnet",
-			Labels:  localizedLabels("Speichenmagnet", map[string]string{"de": "Speichenmagnet", "en": "Spoke magnet", "es": "Imán de radio", "fr": "Aimant de rayon", "it": "Magnete raggio"}),
+			Key:           "bike.spoke_magnet",
+			LabelDE:       "Speichenmagnet",
+			Labels:        localizedLabels("Speichenmagnet", map[string]string{"de": "Speichenmagnet", "en": "Spoke magnet", "es": "Imán de radio", "fr": "Aimant de rayon", "it": "Magnete raggio"}),
+			AttributeKeys: []string{"ebike.spoke_magnet_position"},
 		},
 		{
 			Key:     "bike.charge_port",
@@ -4289,13 +4312,13 @@ var Schema = GearSchema{
 			Key:           "bike.shifting_battery",
 			LabelDE:       "Schaltungsakku",
 			Labels:        localizedLabels("Schaltungsakku", map[string]string{"de": "Schaltungsakku", "en": "Shifting battery", "es": "Batería de cambio", "fr": "Batterie de transmission", "it": "Batteria cambio"}),
-			AttributeKeys: []string{"voltage_v", "energy_wh"},
+			AttributeKeys: []string{"voltage_v", "energy_wh", "ebike.shifting_battery_mount"},
 		},
 		{
 			Key:           "bike.lighting_battery",
 			LabelDE:       "Beleuchtungsakku",
 			Labels:        localizedLabels("Beleuchtungsakku", map[string]string{"de": "Beleuchtungsakku", "en": "Lighting battery", "es": "Batería de luces", "fr": "Batterie d’éclairage", "it": "Batteria luci"}),
-			AttributeKeys: []string{"voltage_v", "energy_wh"},
+			AttributeKeys: []string{"voltage_v", "energy_wh", "ebike.shifting_battery_mount"},
 		},
 		{
 			Key:           "ebike.display",

@@ -4728,6 +4728,17 @@ export const gearSchema: GearSchema = {
             "fr": "Ressort hélicoïdal",
             "it": "Molla elicoidale"
           }
+        },
+        {
+          "key": "elastomer",
+          "labelDe": "Elastomer",
+          "labels": {
+            "de": "Elastomer",
+            "en": "Elastomer",
+            "es": "Elastómero",
+            "fr": "Élastomère",
+            "it": "Elastomero"
+          }
         }
       ]
     },
@@ -8733,6 +8744,55 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "key": "bike.pedal_type",
+      "options": [
+        {
+          "key": "flat",
+          "labelDe": "Plattformpedal",
+          "labels": {
+            "de": "Plattformpedal",
+            "en": "Flat pedal",
+            "es": "Pedal de plataforma",
+            "fr": "Pédale plate",
+            "it": "Pedale flat"
+          }
+        },
+        {
+          "key": "clipless",
+          "labelDe": "Klickpedal",
+          "labels": {
+            "de": "Klickpedal",
+            "en": "Clip-in pedal",
+            "es": "Pedal automático",
+            "fr": "Pédale automatique",
+            "it": "Pedale a sgancio rapido"
+          }
+        },
+        {
+          "key": "combination",
+          "labelDe": "Kombipedal",
+          "labels": {
+            "de": "Kombipedal",
+            "en": "Combination pedal",
+            "es": "Pedal mixto",
+            "fr": "Pédale mixte",
+            "it": "Pedale combinato"
+          }
+        },
+        {
+          "key": "toe_clip",
+          "labelDe": "Pedal mit Haken und Riemen",
+          "labels": {
+            "de": "Pedal mit Haken und Riemen",
+            "en": "Toe-clip pedal",
+            "es": "Pedal con rastral",
+            "fr": "Pédale à cale-pied",
+            "it": "Pedale con puntapiede"
+          }
+        }
+      ]
+    },
+    {
       "key": "shoes.width",
       "options": [
         {
@@ -12290,6 +12350,35 @@ export const gearSchema: GearSchema = {
         "it": "Serbatoio separato"
       },
       "valueType": "boolean"
+    },
+    {
+      "key": "bike.cable_length_mm",
+      "labelDe": "Länge",
+      "labels": {
+        "de": "Länge",
+        "en": "Length",
+        "es": "Longitud",
+        "fr": "Longueur",
+        "it": "Lunghezza"
+      },
+      "valueType": "unit_number",
+      "unitGroup": "length",
+      "allowedUnits": [
+        "mm"
+      ]
+    },
+    {
+      "key": "bike.pedal_type",
+      "labelDe": "Pedaltyp",
+      "labels": {
+        "de": "Pedaltyp",
+        "en": "Pedal type",
+        "es": "Tipo de pedal",
+        "fr": "Type de pédale",
+        "it": "Tipo di pedale"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "bike.pedal_type"
     },
     {
       "key": "size",
@@ -16661,7 +16750,10 @@ export const gearSchema: GearSchema = {
         "es": "Pedales",
         "fr": "Pédales",
         "it": "Pedali"
-      }
+      },
+      "attributeKeys": [
+        "bike.pedal_type"
+      ]
     },
     {
       "key": "bike.rear_derailleur",
@@ -16776,7 +16868,8 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "bike.cable_function",
         "bike.axle_length_mm",
-        "dimensions"
+        "dimensions",
+        "bike.cable_length_mm"
       ]
     },
     {
@@ -16793,7 +16886,8 @@ export const gearSchema: GearSchema = {
         "bike.cable_function",
         "bike.cable_housing_diameter_mm",
         "bike.axle_length_mm",
-        "dimensions"
+        "dimensions",
+        "bike.cable_length_mm"
       ]
     },
     {
@@ -16972,7 +17066,9 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "position.front_rear",
-        "bike.wheel_size"
+        "bike.wheel_size",
+        "valve_type",
+        "dimensions"
       ]
     },
     {
@@ -17101,7 +17197,8 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "position.front_rear",
-        "dimensions"
+        "dimensions",
+        "bike.brake_disc_diameter_mm"
       ]
     },
     {
@@ -17118,7 +17215,8 @@ export const gearSchema: GearSchema = {
         "position.front_rear",
         "bike.brake_line_type",
         "bike.axle_length_mm",
-        "dimensions"
+        "dimensions",
+        "bike.cable_length_mm"
       ]
     },
     {
@@ -17314,7 +17412,11 @@ export const gearSchema: GearSchema = {
         "es": "Display",
         "fr": "Display",
         "it": "Display"
-      }
+      },
+      "attributeKeys": [
+        "ebike.display_mount",
+        "ebike.display_connection"
+      ]
     },
     {
       "key": "bike.remote",
@@ -17325,7 +17427,10 @@ export const gearSchema: GearSchema = {
         "es": "Mando de control",
         "fr": "Commande au guidon",
         "it": "Comando al manubrio"
-      }
+      },
+      "attributeKeys": [
+        "ebike.remote_position"
+      ]
     },
     {
       "key": "bike.speed_sensor",
@@ -17336,7 +17441,10 @@ export const gearSchema: GearSchema = {
         "es": "Sensor de velocidad",
         "fr": "Capteur de vitesse",
         "it": "Sensore velocità"
-      }
+      },
+      "attributeKeys": [
+        "ebike.sensor_position"
+      ]
     },
     {
       "key": "bike.spoke_magnet",
@@ -17347,7 +17455,10 @@ export const gearSchema: GearSchema = {
         "es": "Imán de radio",
         "fr": "Aimant de rayon",
         "it": "Magnete raggio"
-      }
+      },
+      "attributeKeys": [
+        "ebike.spoke_magnet_position"
+      ]
     },
     {
       "key": "bike.charge_port",
@@ -17383,7 +17494,8 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "voltage_v",
-        "energy_wh"
+        "energy_wh",
+        "ebike.shifting_battery_mount"
       ]
     },
     {
@@ -17398,7 +17510,8 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "voltage_v",
-        "energy_wh"
+        "energy_wh",
+        "ebike.shifting_battery_mount"
       ]
     },
     {
