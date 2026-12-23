@@ -3996,7 +3996,6 @@
     "errors": {
       "conflict": "Les valeurs de {{field}} diffèrent pour {{name}}{{values}}. Les affectations restent inchangées.",
       "updateFailed": "Impossible de modifier l’affectation du matériel.",
-      "endpointUnavailable": "L'endpoint API n'est pas encore disponible dans le backend en cours d'exécution.",
       "retry": "Réessaie.",
       "notFound": "Cet équipement ou cette attribution n'existe plus. Recharge la page."
     },
@@ -9109,7 +9108,6 @@
       "noMatches": "Aucun résultat",
       "notes": "Notes",
       "purchaseDate": "Date d’achat",
-      "purchasePriceEur": "Prix d’achat (EUR)",
       "purchasePrice": "Prix d’achat",
       "recommendedOption": "{{label}} (recommandé)",
       "removeDefaultAria": "Retirer le sport par défaut {{index}}",
@@ -9120,7 +9118,6 @@
       "typeSuggestions": "Suggestions de type",
       "useCustomType": "Utiliser « {{value}} »",
       "weight": "Poids",
-      "weightG": "Poids (g)",
       "yes": "Oui",
       "placeholders": {
         "name": {
@@ -9237,10 +9234,6 @@
       "saveFailed": "Échec de l’enregistrement."
     },
     "merge": {
-      "failed": "La fusion a échoué.",
-      "found": "{{count}} doublons possibles trouvés.",
-      "ignore": "Ignorer",
-      "keepName": "Garder {{name}}",
       "confirm": "Fusionner",
       "conflict": {
         "type": "Les deux équipements ont des types différents. Harmonise le type avant de les fusionner.",
@@ -9446,7 +9439,6 @@
       "lsrClicks": "Clics LSR",
       "minimumOne": "Au moins un réglage doit rester.",
       "new": "Créer un réglage",
-      "newShort": "+ Nouveau",
       "pressurePsi": "Pression (psi)",
       "rearModel": "Modèle arrière",
       "rearPadType": "Type de plaquette arrière",
@@ -9459,7 +9451,6 @@
       "saddleHeightMm": "Hauteur de selle (mm)",
       "saddleModel": "Modèle de selle",
       "setActive": "Marquer comme actif",
-      "snapshotComponents": "Instantané de {{count}} composants",
       "snapshotNote": "Cette liste indique seulement ce qui était monté lors de l’enregistrement. Elle ne change rien sur le vélo.",
       "stemLengthMm": "Longueur de potence (mm)",
       "tires": "Pneus",

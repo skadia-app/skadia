@@ -3996,7 +3996,6 @@
     "errors": {
       "conflict": "I valori di {{field}} per {{name}} sono diversi{{values}}. Le assegnazioni restano invariate.",
       "updateFailed": "Impossibile modificare l’assegnazione dell’attrezzatura.",
-      "endpointUnavailable": "L'endpoint API non è ancora disponibile nel backend in esecuzione.",
       "retry": "Riprova.",
       "notFound": "Questa attrezzatura o assegnazione non esiste più. Ricarica la pagina."
     },
@@ -9109,7 +9108,6 @@
       "noMatches": "Nessun risultato",
       "notes": "Note",
       "purchaseDate": "Data di acquisto",
-      "purchasePriceEur": "Prezzo di acquisto (EUR)",
       "purchasePrice": "Prezzo di acquisto",
       "recommendedOption": "{{label}} (consigliato)",
       "removeDefaultAria": "Rimuovi sport predefinito {{index}}",
@@ -9120,7 +9118,6 @@
       "typeSuggestions": "Suggerimenti tipo",
       "useCustomType": "Usa «{{value}}»",
       "weight": "Peso",
-      "weightG": "Peso (g)",
       "yes": "Sì",
       "placeholders": {
         "name": {
@@ -9237,10 +9234,6 @@
       "saveFailed": "Salvataggio non riuscito."
     },
     "merge": {
-      "failed": "L'unione non è riuscita.",
-      "found": "{{count}} possibili duplicati trovati.",
-      "ignore": "Ignora",
-      "keepName": "Mantieni {{name}}",
       "confirm": "Unisci",
       "conflict": {
         "type": "I due elementi dell’attrezzatura hanno tipi diversi. Uniforma il tipo prima di unirli.",
@@ -9446,7 +9439,6 @@
       "lsrClicks": "Click LSR",
       "minimumOne": "Deve restare almeno un setup.",
       "new": "Crea setup",
-      "newShort": "+ Nuovo",
       "pressurePsi": "Pressione (psi)",
       "rearModel": "Modello posteriore",
       "rearPadType": "Tipo pastiglia posteriore",
@@ -9459,7 +9451,6 @@
       "saddleHeightMm": "Altezza sella (mm)",
       "saddleModel": "Modello sella",
       "setActive": "Imposta come attivo",
-      "snapshotComponents": "Snapshot di {{count}} componenti",
       "snapshotNote": "Questo elenco registra solo ciò che era montato al salvataggio. Non cambia nulla sulla bici.",
       "stemLengthMm": "Lunghezza attacco (mm)",
       "tires": "Pneumatici",

@@ -3996,7 +3996,6 @@
     "errors": {
       "conflict": "{{name}} has conflicting entries for {{field}}{{values}}. Assignments are unchanged.",
       "updateFailed": "Gear assignment could not be updated.",
-      "endpointUnavailable": "The API endpoint is not available in the running backend yet.",
       "retry": "Please try again.",
       "notFound": "This gear or assignment no longer exists. Reload the page."
     },
@@ -9109,7 +9108,6 @@
       "noMatches": "No matches",
       "notes": "Notes",
       "purchaseDate": "Purchase date",
-      "purchasePriceEur": "Purchase price (EUR)",
       "purchasePrice": "Purchase price",
       "recommendedOption": "{{label}} (recommended)",
       "removeDefaultAria": "Remove default sport {{index}}",
@@ -9120,7 +9118,6 @@
       "typeSuggestions": "Type suggestions",
       "useCustomType": "Use “{{value}}”",
       "weight": "Weight",
-      "weightG": "Weight (g)",
       "yes": "Yes",
       "placeholders": {
         "name": {
@@ -9237,10 +9234,6 @@
       "saveFailed": "Save failed."
     },
     "merge": {
-      "failed": "The merge failed.",
-      "found": "{{count}} possible duplicates found.",
-      "ignore": "Ignore",
-      "keepName": "Keep {{name}}",
       "confirm": "Merge",
       "conflict": {
         "type": "The two items have different types. Make the types match before merging them.",
@@ -9446,7 +9439,6 @@
       "lsrClicks": "LSR clicks",
       "minimumOne": "At least one setup must remain.",
       "new": "Create setup",
-      "newShort": "+ New",
       "pressurePsi": "Pressure (psi)",
       "rearModel": "Rear model",
       "rearPadType": "Rear pad type",
@@ -9459,7 +9451,6 @@
       "saddleHeightMm": "Saddle height (mm)",
       "saddleModel": "Saddle model",
       "setActive": "Mark as active",
-      "snapshotComponents": "{{count}} component snapshot",
       "snapshotNote": "This list only records what was mounted when the setup was saved. It does not change the bike.",
       "stemLengthMm": "Stem length (mm)",
       "tires": "Tires",

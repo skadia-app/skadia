@@ -3996,7 +3996,6 @@
     "errors": {
       "conflict": "Für {{name}} gibt es unterschiedliche Angaben zu {{field}}{{values}}. Die Zuordnungen bleiben unverändert.",
       "updateFailed": "Ausrüstungszuordnung konnte nicht geändert werden.",
-      "endpointUnavailable": "Der API-Endpunkt ist im laufenden Backend noch nicht verfügbar.",
       "retry": "Bitte erneut versuchen.",
       "notFound": "Diese Ausrüstung oder Zuordnung gibt es nicht mehr. Lade die Seite neu."
     },
@@ -9109,7 +9108,6 @@
       "noMatches": "Keine Treffer",
       "notes": "Notizen",
       "purchaseDate": "Kaufdatum",
-      "purchasePriceEur": "Kaufpreis (EUR)",
       "purchasePrice": "Kaufpreis",
       "recommendedOption": "{{label}} (empfohlen)",
       "removeDefaultAria": "Standard-Sportart {{index}} entfernen",
@@ -9120,7 +9118,6 @@
       "typeSuggestions": "Typvorschläge",
       "useCustomType": "„{{value}}“ verwenden",
       "weight": "Gewicht",
-      "weightG": "Gewicht (g)",
       "yes": "Ja",
       "placeholders": {
         "name": {
@@ -9237,10 +9234,6 @@
       "saveFailed": "Speichern fehlgeschlagen."
     },
     "merge": {
-      "failed": "Das Zusammenführen ist fehlgeschlagen.",
-      "found": "{{count}} mögliche Duplikate gefunden.",
-      "ignore": "Ignorieren",
-      "keepName": "{{name}} behalten",
       "confirm": "Zusammenführen",
       "conflict": {
         "type": "Die beiden Ausrüstungsgegenstände haben unterschiedliche Typen. Gleiche den Typ an, bevor du sie zusammenführst.",
@@ -9446,7 +9439,6 @@
       "lsrClicks": "LSR-Klicks",
       "minimumOne": "Mindestens ein Setup bleibt erhalten.",
       "new": "Setup anlegen",
-      "newShort": "+ Neu",
       "pressurePsi": "Druck (psi)",
       "rearModel": "Hinten: Modell",
       "rearPadType": "Hinten: Belagtyp",
@@ -9459,7 +9451,6 @@
       "saddleHeightMm": "Sattelhöhe (mm)",
       "saddleModel": "Sattelmodell",
       "setActive": "Als aktiv markieren",
-      "snapshotComponents": "{{count}} Komponenten-Snapshot",
       "snapshotNote": "Diese Liste hält nur fest, was beim Speichern montiert war. Sie ändert nichts am Rad.",
       "stemLengthMm": "Vorbaulänge (mm)",
       "tires": "Reifen",

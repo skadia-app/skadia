@@ -3996,7 +3996,6 @@
     "errors": {
       "conflict": "Hay valores distintos de {{field}} para {{name}}{{values}}. Las asignaciones no han cambiado.",
       "updateFailed": "No se pudo actualizar la asignación del equipamiento.",
-      "endpointUnavailable": "El endpoint API todavía no está disponible en el backend en ejecución.",
       "retry": "Inténtalo de nuevo.",
       "notFound": "Este equipamiento o esta asignación ya no existe. Recarga la página."
     },
@@ -9109,7 +9108,6 @@
       "noMatches": "Sin resultados",
       "notes": "Notas",
       "purchaseDate": "Fecha de compra",
-      "purchasePriceEur": "Precio de compra (EUR)",
       "purchasePrice": "Precio de compra",
       "recommendedOption": "{{label}} (recomendado)",
       "removeDefaultAria": "Quitar deporte predeterminado {{index}}",
@@ -9120,7 +9118,6 @@
       "typeSuggestions": "Sugerencias de tipo",
       "useCustomType": "Usar «{{value}}»",
       "weight": "Peso",
-      "weightG": "Peso (g)",
       "yes": "Sí",
       "placeholders": {
         "name": {
@@ -9237,10 +9234,6 @@
       "saveFailed": "Error al guardar."
     },
     "merge": {
-      "failed": "No se pudo combinar.",
-      "found": "{{count}} posibles duplicados encontrados.",
-      "ignore": "Ignorar",
-      "keepName": "Mantener {{name}}",
       "confirm": "Unir",
       "conflict": {
         "type": "Los dos artículos del equipamiento tienen tipos distintos. Iguala el tipo antes de unirlos.",
@@ -9446,7 +9439,6 @@
       "lsrClicks": "Clics LSR",
       "minimumOne": "Debe quedar al menos un ajuste.",
       "new": "Crear ajuste",
-      "newShort": "+ Nuevo",
       "pressurePsi": "Presión (psi)",
       "rearModel": "Modelo trasero",
       "rearPadType": "Tipo de pastilla trasera",
@@ -9459,7 +9451,6 @@
       "saddleHeightMm": "Altura del sillín (mm)",
       "saddleModel": "Modelo de sillín",
       "setActive": "Marcar como activo",
-      "snapshotComponents": "Instantánea de {{count}} componentes",
       "snapshotNote": "Esta lista solo registra lo que estaba montado al guardar. No cambia nada en la bicicleta.",
       "stemLengthMm": "Longitud de potencia (mm)",
       "tires": "Neumáticos",
