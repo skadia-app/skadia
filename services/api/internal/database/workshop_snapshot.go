@@ -44,9 +44,13 @@ type workshopSnapshot struct {
 	items         []WorkshopItem
 	byTarget      map[workshop.Target]WorkshopItem
 	photos        map[workshop.Target]string
-	assignments   []workshop.Assignment
-	history       []workshop.Operation
-	projection    workshop.Projection
+	// Receipts the bookings refer to that no longer exist; loaded for the
+	// cost views only.
+	deletedReceipts map[string]bool
+	receiptTitles   map[string]string
+	assignments     []workshop.Assignment
+	history         []workshop.Operation
+	projection      workshop.Projection
 }
 
 func (s *workshopSnapshot) resolve(kind, id string) (string, error) {

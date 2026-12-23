@@ -35,6 +35,7 @@ type WorkshopQuery struct {
 // Section names the one collection requested by the caller.
 type WorkshopView struct {
 	Audit          []workshop.Operation `json:"audit"`
+	Costs          *WorkshopCostView    `json:"costs,omitempty"`
 	RedirectedFrom string               `json:"redirectedFrom,omitempty"`
 	Proposals      []WorkshopProposal   `json:"proposals"`
 	AnchorIssues   []WorkshopIssue      `json:"anchorIssues,omitempty"`
@@ -68,6 +69,9 @@ type WorkshopView struct {
 	// Cancelled holds, by the ID of a cancellation in Audit, the entry it
 	// took back.
 	Cancelled map[string]workshop.Operation `json:"cancelled,omitempty"`
+	// Receipts lists the receipts the cost entries among Operations and
+	// Audit refer to, with Deleted set like in the cost view.
+	Receipts []WorkshopCostReceipt `json:"receipts,omitempty"`
 	// MeasurementSeries describes the series that readings among Operations
 	// and Audit belong to, by series ID.
 	MeasurementSeries map[string]workshop.SeriesDefinition `json:"measurementSeries,omitempty"`
@@ -201,6 +205,25 @@ func (db *DB) WorkshopView(ctx context.Context, userID string, q WorkshopQuery) 
 	if s.photos, err = loadWorkshopPhotos(ctx, tx, userID); err != nil {
 		return WorkshopView{}, err
 	}
+	// Receipts named by the cost view, and those the takeover put under
+	// review: a deleted one ends its review point.
+	var receipts []string
+	if q.View == "costs" || q.View == "compare" {
+		for _, r := range s.projection.Costs.Receipts() {
+			receipts = append(receipts, r.ID)
+		}
+	} else if s.projection.Legacy != nil {
+		for _, c := range s.projection.Legacy.Conflicts {
+			if c.Code == "cost_review" {
+				receipts = append(receipts, c.Record.ID)
+			}
+		}
+	}
+	if len(receipts) > 0 {
+		if s.deletedReceipts, s.receiptTitles, err = loadReceiptDocuments(ctx, tx, userID, receipts); err != nil {
+			return WorkshopView{}, err
+		}
+	}
 	v, err := s.view(q, time.Now().UTC())
 	if err != nil {
 		return WorkshopView{}, err
@@ -224,6 +247,9 @@ func (db *DB) WorkshopView(ctx context.Context, userID string, q WorkshopQuery) 
 			}
 			v.ActivityTitles[id] = title
 		}
+	}
+	if v.Receipts, err = loadOperationReceipts(ctx, tx, userID, v.entries()); err != nil {
+		return WorkshopView{}, err
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return WorkshopView{}, err
@@ -361,7 +387,7 @@ func (q *WorkshopQuery) normalize() error {
 			q.Mount = "period"
 		}
 	}
-	if !slices.Contains([]string{"inventory", "equipment", "part", "compare", "history"}, q.View) ||
+	if !slices.Contains([]string{"inventory", "equipment", "part", "compare", "history", "costs"}, q.View) ||
 		!slices.Contains([]string{"items", "intervals", "operations", "audit", "evidence", "conflicts", "legacyConflicts", "proposals"}, q.Section) ||
 		!slices.Contains([]string{"all", "current", "period", "former", "asOf", "presumed"}, q.Mount) ||
 		q.Mount == "presumed" && q.View != "equipment" ||

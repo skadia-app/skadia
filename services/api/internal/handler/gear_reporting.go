@@ -1,11 +1,13 @@
 package handler
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
 
 	"github.com/go-chi/chi/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 )
@@ -22,7 +24,11 @@ func (h *Handler) GetGearCosts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	summary, err := h.DB.GetGearCostSummary(r.Context(), id)
+	summary, err := h.DB.WorkshopGearCostSummary(r.Context(), userID, id)
+	if errors.Is(err, database.ErrWorkshopMixedCurrencies) {
+		httputil.WriteMachineError(w, http.StatusConflict, "workshop_mixed_currencies", "amounts in several currencies have no common total", nil)
+		return
+	}
 	if err != nil {
 		slog.Error("get gear costs failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get gear costs", r.URL.Path)

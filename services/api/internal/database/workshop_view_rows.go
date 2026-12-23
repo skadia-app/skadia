@@ -38,6 +38,8 @@ type workshopSelection struct {
 	mountList    []WorkshopMount
 	activityGear map[string]bool
 	selected     map[workshop.Target]bool
+	// posted lists the parts named by the cost view's postings.
+	posted       map[string]bool
 	zoneLocation *time.Location
 	offset       int
 	more         bool
@@ -134,6 +136,20 @@ func (s *workshopSnapshot) view(q WorkshopQuery, now time.Time) (WorkshopView, e
 		// selected gear (if any) determines the scope of its totals.
 		if q.Part != "" {
 			x.activityGear = nil
+		}
+	}
+	if q.View == "costs" || q.View == "compare" {
+		v.Costs, err = s.costView(q, v, usage, s.projection.Costs)
+		if err != nil {
+			return empty, err
+		}
+		// A posting may name a part that is stored or mounted elsewhere;
+		// list it so every posting can show what it was for.
+		x.posted = map[string]bool{}
+		for _, p := range slices.Concat(v.Costs.Postings, v.Costs.RelatedPurchases) {
+			if q.View == "costs" && p.Target.Kind == workshop.PartTarget {
+				x.posted[p.Target.ID] = true
+			}
 		}
 	}
 	if err = x.rows(); err != nil {
@@ -334,10 +350,12 @@ func (x *workshopSelection) matches(row *WorkshopRow, search string) bool {
 		if q.Mount == "presumed" && row.Today.PresumedGearID != q.Gear {
 			return false
 		}
-		if q.Mount == "former" && x.matchGear(row.Today.GearID) {
+		// A part named by a listed posting appears regardless of the mount filter.
+		posted := x.posted[row.Target.ID]
+		if !posted && q.Mount == "former" && x.matchGear(row.Today.GearID) {
 			return false
 		}
-		if q.Mount != "all" && q.Mount != "presumed" && row.Group == nil && (q.View != "part" || q.Gear != "" || q.Position != "" || q.Mount != "period") {
+		if !posted && q.Mount != "all" && q.Mount != "presumed" && row.Group == nil && (q.View != "part" || q.Gear != "" || q.Position != "" || q.Mount != "period") {
 			return false
 		}
 	}

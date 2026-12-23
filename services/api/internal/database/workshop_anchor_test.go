@@ -3,6 +3,7 @@ package database
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -79,6 +80,50 @@ func TestWorkshopActivityAnchor(t *testing.T) {
 	if len(issues) != 2 || !issues["anchor:"+result.OperationIDs[1]] || !issues["anchor:"+result.OperationIDs[2]] ||
 		!snapshot.projection.Operations[0].At.Equal(start) || snapshot.projection.Lifecycle.At(workshop.Target{Kind: "gear", ID: gear}, start.Add(-time.Minute)).Active {
 		t.Fatalf("moving activity changed history or lost discrepancy: %+v", snapshot.anchorIssues)
+	}
+}
+
+// The bookings say at which activity they were recorded, and whether it has been moved since.
+func TestWorkshopCostAnchors(t *testing.T) {
+	db := mapLayerTestDB(t)
+	owner := insertTestUser(t, db)
+	gear := insertGearForUsageTest(t, db, owner, "Tour")
+	activity := insertActivityForUsageTest(t, db, owner, gear, 1000, 120, 125, 5, 7)
+	ctx := t.Context()
+	var start time.Time
+	if err := db.Pool.QueryRow(ctx, `SELECT started_at FROM activities WHERE id=$1`, activity).Scan(&start); err != nil {
+		t.Fatal(err)
+	}
+	cost := func(anchor string) json.RawMessage {
+		return json.RawMessage(`{` + anchor + `"cost":{"posting":{"kind":"purchase","state":"booked","amount":"30","currency":"EUR","payerGearId":"` + gear + `"}}}`)
+	}
+	target := WorkshopRef{Kind: "gear", ID: gear}
+	req := WorkshopRequest{RequestID: uuid.NewString(), Revision: "0", Changes: []WorkshopChange{
+		{Kind: "takeover", At: time.Now().UTC(), Target: WorkshopRef{Kind: "account"}, Data: json.RawMessage(`{"zone":"UTC"}`)},
+		{Kind: "cost", Order: 1, At: start, Target: target, Data: cost(`"anchor":{"activityId":"` + activity + `","boundary":"start"},`)},
+		{Kind: "cost", Order: 2, At: start, Target: target, Data: cost("")},
+	}}
+	preview, err := db.PreviewWorkshop(ctx, owner, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Digest = preview.Digest
+	result, err := db.CommitWorkshop(ctx, owner, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, drifted := range []bool{false, true} {
+		v, err := db.WorkshopView(ctx, owner, WorkshopQuery{View: "costs"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]WorkshopCostAnchor{result.OperationIDs[1]: {ActivityAnchor: workshop.ActivityAnchor{ActivityID: activity, Boundary: "start"}, Drifted: drifted}}
+		if !maps.Equal(v.Costs.Anchors, want) {
+			t.Fatalf("anchors %+v, want %+v", v.Costs.Anchors, want)
+		}
+		if _, err := db.Pool.Exec(ctx, `UPDATE activities SET started_at=started_at-interval '2 min' WHERE id=$1`, activity); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

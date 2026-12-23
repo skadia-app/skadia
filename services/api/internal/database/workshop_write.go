@@ -126,6 +126,9 @@ type WorkshopPreview struct {
 	Legacy        *workshop.LegacyReport     `json:"legacy,omitempty"`
 	Impact        []WorkshopImpact           `json:"impact"`
 	Issues        []WorkshopIssue            `json:"issues"`
+	// ReceiptTitles names the receipts the operations and cost impact refer
+	// to, by ID; receipts without a name or file are left out.
+	ReceiptTitles map[string]string `json:"receiptTitles,omitempty"`
 	// Names names everything the preview mentions by ID, whatever part of
 	// the account the page shows: equipment and parts, including those the
 	// request creates, and recorded tasks and measurement series.
@@ -251,7 +254,10 @@ func (preview *WorkshopPreview) addTitles(ctx context.Context, tx pgx.Tx, s *wor
 			preview.Names[id] = name
 		}
 	}
-	preview.ActivityTitles, err = loadWorkshopActivityTitles(ctx, tx, userID, ids)
+	if preview.ActivityTitles, err = loadWorkshopActivityTitles(ctx, tx, userID, ids); err != nil {
+		return err
+	}
+	preview.ReceiptTitles, err = previewReceiptTitles(ctx, tx, userID, *preview)
 	return err
 }
 
@@ -708,6 +714,9 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 		preview.Operations = append(preview.Operations, op)
 		history = append(history, op)
 	}
+	if err := validateWorkshopCostDocuments(ctx, tx, s.owner, s.history, preview.Operations); err != nil {
+		return preview, p, err
+	}
 	p, err = workshop.Replay(history)
 	if err == nil {
 		err = p.CheckShares(preview.Operations)
@@ -721,6 +730,9 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 	old, err := s.usage(s.projection)
 	if err != nil {
 		return preview, p, err
+	}
+	if err := p.CheckSplits(s.projection, preview.Operations); err != nil {
+		return preview, p, s.contradictsHistory(err)
 	}
 	s.addAssemblyIssues(&preview, p)
 	applyEffectiveOrder(preview.Operations, p)

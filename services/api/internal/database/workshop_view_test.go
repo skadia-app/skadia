@@ -570,6 +570,103 @@ func TestWorkshopViewExchanges(t *testing.T) {
 	}
 }
 
+// A counter reading entered later holds usage of an unknown time. Every total
+// of a time before it is a minimum, on each page that shows one.
+func TestWorkshopViewPeriodsBeforeACounterReading(t *testing.T) {
+	read := workshopViewDay(3, 25)
+	s := workshopViewFixture(t, []workshop.Change{
+		{At: workshopViewDay(1, 1), Moves: []workshop.Move{{PartID: "p", GearID: "a", Slot: "front"}}},
+		{At: workshopViewDay(4, 1), Moves: []workshop.Move{{PartID: "p"}, {PartID: "r", GearID: "a", Slot: "front"}}},
+		{At: workshopViewDay(5, 1), Moves: []workshop.Move{{PartID: "r"}, {PartID: "p", GearID: "a", Slot: "front"}}},
+	}, []workshop.Assignment{
+		workshopViewUse("a", "1", workshopViewDay(3, 20), 100000, 600), workshopViewUse("a", "2", workshopViewDay(5, 2), 40000, 900),
+	})
+	for i, target := range []workshop.Target{workshopGear("a"), workshopPart("p")} {
+		s.history = append(s.history, workshop.Operation{ID: fmt.Sprint("reading", i), RequestID: "reading", Version: 1, Sequence: int64(10 + i), Kind: "opening",
+			Source: "manual", At: read, Target: target, Data: json.RawMessage(`{"balances":{"distance_m":5000000}}`)})
+	}
+	var err error
+	if s.projection, err = workshop.Replay(s.history); err != nil {
+		t.Fatal(err)
+	}
+	want := func(name string, totals map[workshop.Metric]workshop.Counter, value float64, gap bool) {
+		t.Helper()
+		c := totals[workshop.DistanceM]
+		if c.Value != value || c.HistoryGap != gap || (c.Certainty == workshop.CertaintyMinimum) != gap || totals[workshop.UseDays].HistoryGap != gap {
+			t.Errorf("%s: %+v, want %v with gap %v", name, c, value, gap)
+		}
+	}
+	v := workshopViewRead(t, s, WorkshopQuery{Part: "p", Gear: "a", From: "2025-03-01", Through: "2025-03-30", SecondFrom: "2025-05-01", SecondThrough: "2025-05-30"})
+	want("equipment", v.Gear.Totals, 100000, true)
+	want("equipment later", v.Gear.SecondTotals, 40000, false)
+	want("part", v.Part.Totals, 100000, true)
+	want("part later", v.Part.SecondTotals, 40000, false)
+	v = workshopViewRead(t, s, WorkshopQuery{View: "history", Section: "intervals", Part: "p"})
+	if len(v.Intervals) != 2 {
+		t.Fatalf("intervals %+v", v.Intervals)
+	}
+	want("first mounting", v.Intervals[0].Totals, 100000, true)
+	want("second mounting", v.Intervals[1].Totals, 40000, false)
+	v = workshopViewRead(t, s, WorkshopQuery{Part: "p", Section: "evidence", Interval: workshopViewDay(1, 1).Format(time.RFC3339Nano)})
+	want("chosen mounting", v.IntervalTotals, 100000, true)
+	v = workshopViewRead(t, s, WorkshopQuery{View: "history", Section: "operations"})
+	want("removed part", v.Exchanges["1"][0].RemovedTotals, 100000, true)
+	ledger, err := workshop.BuildLedger(workshop.LedgerInput{Postings: []workshop.CostPosting{
+		{ID: "purchase", Kind: workshop.CostPurchase, State: workshop.CostBooked, Target: workshopGear("a"), PayerGearID: "a", At: workshopViewDay(3, 1), Amount: "500", Currency: "EUR"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	usage, err := s.usage(s.projection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := WorkshopQuery{Gear: "a", View: "costs", From: "2025-03-01", Through: "2025-03-30", SecondFrom: "2025-05-01", SecondThrough: "2025-05-30"}
+	v = WorkshopView{Zone: "UTC", Now: workshopViewDay(12, 31)}
+	if err := v.dates(q); err != nil {
+		t.Fatal(err)
+	}
+	costs, err := s.costView(q, v, usage, workshop.CostLedger{Ledger: ledger})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(costs.Totals) != 1 || costs.Totals[0].PerKm != nil {
+		t.Errorf("costs %+v, want no rate", costs.Totals)
+	}
+	if first, second := costs.Periods[0], costs.Periods[1]; !first.Usage[workshop.DistanceM].HistoryGap || first.Costs.Totals[0].PerKm != nil || second.Usage[workshop.DistanceM].HistoryGap {
+		t.Errorf("periods %+v", costs.Periods)
+	}
+}
+
+// The local calendar of Apia has no 30 December 2011. Asking for that day
+// finds nothing, like any other day without entries.
+func TestWorkshopViewOfASkippedDay(t *testing.T) {
+	at := time.Date(2011, 12, 1, 12, 0, 0, 0, time.UTC)
+	s := workshopViewFixture(t, []workshop.Change{{At: at, Moves: []workshop.Move{{PartID: "p", GearID: "a", Slot: "front"}}}},
+		[]workshop.Assignment{workshopViewUse("a", "1", time.Date(2011, 12, 30, 10, 0, 0, 0, time.UTC), 1000, 1)})
+	s.zone, s.projection.Zone = "Pacific/Apia", "Pacific/Apia"
+	for _, q := range []WorkshopQuery{
+		{Part: "p"}, {Gear: "a", View: "equipment"}, {Part: "p", View: "history", Section: "intervals"}, {Part: "p", Section: "evidence"},
+		{Gear: "a", View: "costs"}, {View: "history", Section: "operations"},
+	} {
+		q.From, q.Through = "2011-12-30", "2011-12-30"
+		v := workshopViewRead(t, s, q)
+		if !v.Range.Start.Equal(v.Range.End) || len(v.Intervals)+len(v.Evidence)+len(v.Operations) != 0 {
+			t.Errorf("%+v: %+v", q, v)
+		}
+		if v.Part != nil && v.Part.Totals[workshop.DistanceM].Value != 0 {
+			t.Errorf("%+v: totals %+v", q, v.Part.Totals)
+		}
+		q.From, q.Through, q.SecondFrom, q.SecondThrough = "2011-12-31", "2011-12-31", "2011-12-30", "2011-12-30"
+		if v = workshopViewRead(t, s, q); v.Part != nil && (v.Part.Totals[workshop.DistanceM].Value != 1000 || v.Part.SecondTotals[workshop.DistanceM].Value != 0) {
+			t.Errorf("%+v: totals %+v %+v", q, v.Part.Totals, v.Part.SecondTotals)
+		}
+	}
+	if v := workshopViewRead(t, s, WorkshopQuery{Part: "p", AsOf: "2011-12-30"}); !v.AsOf.Before(time.Date(2011, 12, 30, 10, 0, 0, 0, time.UTC)) {
+		t.Errorf("as of %s", v.AsOf)
+	}
+}
+
 // Without positions a pair is formed only where it is unambiguous.
 func TestWorkshopViewExchangesWithoutPosition(t *testing.T) {
 	for _, test := range []struct {

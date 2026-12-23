@@ -151,6 +151,8 @@ func (x *workshopSelection) conflicts() {
 // confirmation or removal. The history answers the others.
 func (x *workshopSelection) legacyOpen(review *workshop.LegacyReview, c workshop.LegacyConflict) bool {
 	switch c.Code {
+	case "cost_review":
+		return !x.deletedReceipts[c.Record.ID] && review.Open(c)
 	case "unconfirmed_item":
 		return x.byTarget[c.Target].Review == workshop.ReviewPending
 	}
