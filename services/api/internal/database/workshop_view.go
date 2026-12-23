@@ -37,6 +37,7 @@ type WorkshopView struct {
 	Audit          []workshop.Operation `json:"audit"`
 	RedirectedFrom string               `json:"redirectedFrom,omitempty"`
 	Proposals      []WorkshopProposal   `json:"proposals"`
+	AnchorIssues   []WorkshopIssue      `json:"anchorIssues,omitempty"`
 	Revision       string               `json:"revision"`
 	Zone           string               `json:"zone"`
 	Activated      bool                 `json:"activated"`

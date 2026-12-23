@@ -672,6 +672,7 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 					return id, nil
 				}
 				if kind == "activity" {
+					// Verify all new anchors against their owner in a single query after replay.
 					if _, err := uuid.Parse(id); err != nil {
 						return "", ErrWorkshopTarget
 					}
@@ -737,6 +738,11 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 		return preview, p, err
 	}
 	preview.Issues = append(preview.Issues, notMounted...)
+	issues, err := s.checkAnchors(ctx, tx, p, preview.Operations)
+	if err != nil {
+		return preview, p, err
+	}
+	preview.Issues = append(preview.Issues, issues...)
 	if _, err := s.evaluateImpact(&preview, p, old); err != nil {
 		return preview, p, err
 	}

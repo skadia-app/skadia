@@ -145,6 +145,15 @@ func (s *workshopSnapshot) view(q WorkshopQuery, now time.Time) (WorkshopView, e
 	if err = x.evidence(); err != nil {
 		return empty, err
 	}
+	for _, issue := range s.anchorIssues {
+		if q.Part != "" && issue.Target != workshopPart(q.Part) {
+			continue
+		}
+		if q.Gear != "" && issue.Target != workshopGear(q.Gear) && !x.selected[issue.Target] {
+			continue
+		}
+		v.AnchorIssues = append(v.AnchorIssues, issue)
+	}
 	x.operations()
 	if err := x.audit(); err != nil {
 		return empty, err

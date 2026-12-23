@@ -36,6 +36,7 @@ type workshopSnapshot struct {
 	proposals     []WorkshopProposal
 	base          gear.GearSchema
 	catalog       gear.AccountCatalog
+	anchorIssues  []WorkshopIssue
 	owner         string
 	revision      string
 	zone          string
@@ -63,7 +64,10 @@ func loadWorkshopSnapshot(ctx context.Context, q Querier, userID string) (*works
 	if err != nil {
 		return nil, err
 	}
-	s.proposals, err = loadAssignmentProposals(ctx, q, userID, s.projection)
+	if s.proposals, err = loadAssignmentProposals(ctx, q, userID, s.projection); err != nil {
+		return nil, err
+	}
+	s.anchorIssues, err = s.checkAnchors(ctx, q, s.projection, nil)
 	return s, err
 }
 
