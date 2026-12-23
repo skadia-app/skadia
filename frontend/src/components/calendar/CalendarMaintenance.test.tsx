@@ -142,6 +142,21 @@ describe('CalendarPage maintenance', () => {
     expect(within(cell).getByText('11')).toBeInTheDocument()
   })
 
+  it('marks days with maintenance in the year view and lists the work when they are opened', () => {
+    const { container } = setup()
+    fireEvent.click(screen.getByRole('button', { name: 'Jahr' }))
+    const day = (key: string) => container.querySelector<HTMLElement>(`[data-calendar-day="${key}"]`)!
+    const deadline = within(day('2027-03-12'))
+    expect(deadline.getByTitle('Trail bike · Model A')).toBeInTheDocument()
+    fireEvent.click(deadline.getByText('12'))
+    expect(deadline.getByRole('button', { name: '×' })).toBeInTheDocument()
+    expect(deadline.getByRole('link', { name: /Check sealant/ })).toHaveAttribute(
+      'href',
+      '/gear/bike?tab=wear&care=tasks&focus=sealant&careFilter=all',
+    )
+    expect(within(day('2027-03-11')).queryByTitle(/Trail bike/)).not.toBeInTheDocument()
+  })
+
   it('shows nothing for accounts without an active workshop', () => {
     setup({ activated: false })
     expect(screen.queryByRole('switch', { name: 'Wartung' })).not.toBeInTheDocument()
