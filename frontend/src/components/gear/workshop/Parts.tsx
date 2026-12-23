@@ -1,6 +1,6 @@
 import { useDeferredValue, useEffect, useId, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Columns2, ListTree, Plus, Search, SlidersHorizontal, Table2 } from 'lucide-react'
+import { Columns2, ListTree, Plus, Search, SlidersHorizontal, Table2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import {
   useWorkshopPages,
@@ -30,6 +30,7 @@ import {
 } from './partPresentation'
 import { secondaryClass, inlineLinkClass, partSegment, partSegmentItem, primaryClass } from './controls'
 import { readingMetrics, usageMetricLabels } from '@/lib/gearUsageMetrics'
+import { useCompactScreen } from './compactScreen'
 import { title } from './catalog/model'
 import { comparePartGroups, type PartUsage, partGroup, partGroupNamer, partUsage, partUsages } from './partGroups'
 import { includePartRows, mostUrgentPart, partSearchTypes, type PartMaintenanceFilter } from './partTree'
@@ -105,6 +106,9 @@ function readPartPreferences(key: string): PartPreferences {
 
 const asideGap = 12
 
+/** From this many parts on, the groups of the account's list start closed on a phone. */
+const foldFrom = 20
+
 function useStickyHeaderOffset(enabled: boolean) {
   const [offset, setOffset] = useState(0)
   useEffect(() => {
@@ -164,13 +168,16 @@ function ScopedParts({
   const [condition, setCondition] = useState<PurchaseCondition | ''>('')
   const setPlace = (next: PartPlace) => next !== place && onPlaceChange?.(next)
   const [detailClosed, setDetailClosed] = useState(false)
+  const [filtersOpen, setFiltersOpen] = useState(false)
   // Equipment opened on its parts without a position shows the filter that is set.
   const [panelOpen, setPanelOpen] = useState(!!query.gear && initialUnplaced)
   const filtersId = useId()
   const [sort, setSort] = useState<PartSort>()
   const deferredSearch = useDeferredValue(search.trim())
   const wide = useMediaQuery(splitScreen)
-  const layout = prefs.layout ?? (wide ? 'split' : 'groups')
+  const compact = useCompactScreen()
+  const storedLayout = compact && prefs.layout === 'split' ? undefined : prefs.layout
+  const layout = storedLayout ?? (wide ? 'split' : 'groups')
   // The choice of the place already says where parts are, so it has no mounting filter beside it.
   const mount =
     (place ? undefined : prefs.mount) ??
@@ -205,6 +212,7 @@ function ScopedParts({
   )
   const currentView = first ?? (enabled && !serverFilters ? view : undefined)
   // Keep the last choices while another selection loads, so the controls do not jump.
+  const [openedGroups, setOpenedGroups] = useState<readonly string[]>([])
   const [lastPage, setLastPage] = useState(first)
   if (first && first !== lastPage) setLastPage(first)
   const { typeGroups, statusCounts } = first ?? lastPage ?? {}
@@ -223,7 +231,9 @@ function ScopedParts({
       (!usage || partUsage(types, row.typeKey) === usage) &&
       (!condition || row.condition === condition),
   )
-  const metrics = prefs.metrics ?? preferredPartMetrics(template?.metrics)
+  const suggestedMetrics = preferredPartMetrics(template?.metrics)
+  // A phone's list shows one key figure per part until others are chosen; the part itself has them all.
+  const metrics = prefs.metrics ?? (compact && layout === 'groups' ? suggestedMetrics.slice(0, 1) : suggestedMetrics)
   const positions = first?.positions ?? view?.positions ?? []
   const groupOptions = [...new Set([...(typeGroups ?? []), ...(typeGroup ? [typeGroup] : [])])]
     .map(key => {
@@ -279,8 +289,15 @@ function ScopedParts({
   useAllPages(page, completeList)
   useAllPages(aliasPages, matchingTypes.size > 0)
 
-  const isCollapsed = (key: string) => prefs.collapsed.includes(key)
+  // A phone starts with the group names of a long account list; ten screens of parts hide what is where.
+  const folded = compact && !query.gear && (count ?? rows.length) > foldFrom
+  const startsClosed = (key: string) => folded && key.startsWith('group:')
+  const isCollapsed = (key: string) => (startsClosed(key) ? !openedGroups.includes(key) : prefs.collapsed.includes(key))
   function toggleGroup(key: string) {
+    if (startsClosed(key)) {
+      setOpenedGroups(open => (open.includes(key) ? open.filter(item => item !== key) : [...open, key]))
+      return
+    }
     setPrefs(previous => ({
       ...previous,
       collapsed: previous.collapsed.includes(key)
@@ -345,6 +362,7 @@ function ScopedParts({
     template,
     mount: effectiveMount,
     onChange: selection.historical ? undefined : onChange,
+    compact,
   }
 
   // Typing in the search field does not wait until a long list is drawn again.
@@ -445,9 +463,11 @@ function ScopedParts({
           </div>
         ),
     )
+  // Phones only switch between the list and the table; a part opens full screen there anyway.
+  const layoutChoices = (Object.keys(layouts) as Layout[]).filter(id => !compact || id !== 'split')
   const layoutSwitch = (
     <div className={cn(partSegment, 'ms-auto')} role="group" aria-label={t('workshop.parts.layoutTitle')}>
-      {(Object.keys(layouts) as Layout[]).map(id => {
+      {layoutChoices.map(id => {
         const Icon = layouts[id]
         return (
           <button
@@ -455,10 +475,11 @@ function ScopedParts({
             key={id}
             className={partSegmentItem(layout === id)}
             aria-pressed={layout === id}
+            aria-label={compact ? t(`workshop.parts.layout.${id}`) : undefined}
             onClick={() => setPrefs(previous => ({ ...previous, layout: id }))}
           >
             <Icon className="size-4" aria-hidden="true" />
-            {t(`workshop.parts.layout.${id}`)}
+            {!compact && t(`workshop.parts.layout.${id}`)}
           </button>
         )
       })}
@@ -491,7 +512,7 @@ function ScopedParts({
     </button>
   )
   const searchField = (
-    <label className="relative w-full min-w-0 sm:w-56">
+    <label className={cn('relative min-w-0', compact ? 'flex-1' : 'w-full sm:w-56')}>
       <Search
         className="pointer-events-none absolute start-2 top-1/2 size-4 -translate-y-1/2 text-neutral-500"
         aria-hidden="true"
@@ -546,7 +567,71 @@ function ScopedParts({
 
   return (
     <section className="min-w-0 space-y-3" aria-label={t('workshop.parts.title')}>
-      {!bare && (
+      {bare ? null : compact ? (
+        <>
+          <div className="flex min-w-0 items-center gap-2">
+            {searchField}
+            <button
+              type="button"
+              className={`${secondaryClass} shrink-0`}
+              aria-haspopup="dialog"
+              onClick={() => setFiltersOpen(true)}
+            >
+              <SlidersHorizontal className="size-4" aria-hidden="true" />
+              {activeFilters
+                ? t('workshop.parts.filtersActive', { count: activeFilters })
+                : t('workshop.parts.filters')}
+            </button>
+            {addButton && (
+              <button
+                type="button"
+                className="inline-flex shrink-0 cursor-pointer items-center justify-center rounded-lg bg-accent-DEFAULT p-2 text-white transition-colors hover:bg-accent-600 focus-visible:outline-2 focus-visible:outline-accent-DEFAULT"
+                aria-label={t('workshop.parts.actions.create')}
+                onClick={() => onChange?.('create')}
+              >
+                <Plus className="size-4" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+          {placeChoice}
+          {filtersOpen &&
+            createPortal(
+              <ModalShell
+                onClose={() => setFiltersOpen(false)}
+                ariaLabel={t('workshop.parts.filters')}
+                maxWidth="max-w-none"
+                className="mt-auto max-h-[85dvh] w-full self-end overflow-y-auto rounded-b-none p-4"
+              >
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-base font-semibold">{t('workshop.parts.filters')}</h2>
+                    <button
+                      type="button"
+                      aria-label={t('common.close')}
+                      className="inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:ring-2 focus-visible:ring-accent-DEFAULT dark:text-neutral-300 dark:hover:bg-neutral-800"
+                      onClick={() => setFiltersOpen(false)}
+                    >
+                      <X aria-hidden className="size-5" />
+                    </button>
+                  </div>
+                  <div className="grid gap-3 [&_select]:w-full">{filterFields([mountFilter, ...filters])}</div>
+                  {metricChoices}
+                  <div className="flex flex-wrap justify-end gap-2">
+                    {activeFilters > 0 && (
+                      <button type="button" className={`${secondaryClass} me-auto`} onClick={clearFilters}>
+                        {t('workshop.parts.clearFilters')}
+                      </button>
+                    )}
+                    <button type="button" className={primaryClass} onClick={() => setFiltersOpen(false)}>
+                      {t('workshop.parts.showResults')}
+                    </button>
+                  </div>
+                </div>
+              </ModalShell>,
+              document.body,
+            )}
+        </>
+      ) : (
         <>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             {searchField}
@@ -590,13 +675,14 @@ function ScopedParts({
           )}
         </>
       )}
-      <div className="flex min-w-0 items-center gap-2 empty:hidden">
+      <div className={cn('flex min-w-0 items-center gap-2', !compact && 'empty:hidden')}>
         {(!!count || inAssemblies > 0) && (
           <div className="flex min-w-0 flex-wrap gap-x-2 text-xs text-neutral-500 dark:text-neutral-400">
             {!!count && <p role="status">{t('workshop.parts.matches', { count })}</p>}
             {inAssemblies > 0 && <p>{t('workshop.parts.inStoredAssemblies', { count: inAssemblies })}</p>}
           </div>
         )}
+        {compact && !bare && layoutSwitch}
       </div>
       <div className={showSplit ? 'grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]' : 'min-w-0'}>
         <div className="min-w-0 space-y-2">

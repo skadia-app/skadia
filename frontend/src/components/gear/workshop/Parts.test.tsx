@@ -1,6 +1,6 @@
 import { useCareSummary } from './careSummary'
 import { PartMaintenance } from './PartMaintenance'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { useState } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -367,6 +367,29 @@ it('shows details next to the list on wide screens unless a layout was chosen', 
   expect(screen.getByRole('button', { name: /table|tabelle/i })).toHaveAttribute('aria-pressed', 'true')
 })
 
+it('opens part details full screen on narrow screens', () => {
+  hooks.pages.mockReturnValue(success(view()))
+  screenWidth(false)
+  render(
+    <MemoryRouter>
+      <SelectableParts />
+    </MemoryRouter>,
+  )
+  // The switch between list and table stays in sight. A part opens full screen on phones anyway, so the
+  // side-by-side layout is not offered.
+  const layout = screen.getByRole('group', { name: /parts layout|teileansicht/i })
+  expect(within(layout).getByRole('button', { name: /groups|gruppen/i })).toHaveAttribute('aria-pressed', 'true')
+  expect(within(layout).queryByRole('button', { name: /with details|mit details/i })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /^(filters|filter)$/i }))
+  const sheet = screen.getByRole('dialog', { name: /^(filters|filter)$/i })
+  fireEvent.click(within(sheet).getByRole('button', { name: /show results|ergebnisse zeigen/i }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Front tire' }))
+  const dialog = screen.getByRole('dialog')
+  expect(within(dialog).getByText('Detail tire')).toBeTruthy()
+  expect(dialog.querySelector('.h-dvh')).toBeTruthy()
+})
+
 it('keeps the detail beside the list in view below the sticky headers, scrolling on its own', () => {
   hooks.pages.mockReturnValue(success(view()))
   screenWidth(true)
@@ -422,6 +445,47 @@ it('opens the parts of the account on all of them and offers the places and addi
   const search = screen.getByRole('searchbox')
   expect(search).toHaveAccessibleName(/part, model or number|teil, modell oder nummer/i)
   expect(search.getAttribute('placeholder')).toMatch(/^(search parts|teile suchen)$/i)
+})
+
+it('collapses the filters on phones into one sheet next to the search and the add button', () => {
+  hooks.pages.mockReturnValue(success(view()))
+  screenWidth(false)
+  const onChange = vi.fn()
+  function Phone() {
+    return (
+      <Parts
+        query={{ gear: 'original-gear' }}
+        view={view()}
+        selection={useWorkshopSelection('UTC', new Date(now))}
+        onSelect={vi.fn()}
+        onChange={onChange}
+        maintenance={new Map()}
+      />
+    )
+  }
+  render(
+    <MemoryRouter>
+      <Phone />
+    </MemoryRouter>,
+  )
+  expect(screen.getByRole('searchbox')).toBeTruthy()
+  expect(screen.queryByRole('combobox')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /^(add part|teil hinzufügen)$/i }))
+  expect(onChange).toHaveBeenCalledWith('create')
+
+  fireEvent.click(screen.getByRole('button', { name: /^(filters|filter)$/i }))
+  const sheet = screen.getByRole('dialog', { name: /^(filters|filter)$/i })
+  fireEvent.change(within(sheet).getByRole('combobox', { name: /position/i }), { target: { value: 'front' } })
+  fireEvent.change(within(sheet).getByRole('combobox', { name: /maintenance status|wartungsstand/i }), {
+    target: { value: 'due' },
+  })
+  fireEvent.click(within(sheet).getByRole('button', { name: /show results|ergebnisse zeigen/i }))
+  // The button counts the filters that narrow the list.
+  expect(screen.getByRole('button', { name: /^(filters|filter) · 2$/i })).toBeTruthy()
+  // The sheet closes without showing results, too.
+  fireEvent.click(screen.getByRole('button', { name: /^(filters|filter) · 2$/i }))
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^(close|schließen)$/i }))
+  expect(screen.queryByRole('dialog')).toBeNull()
 })
 
 it('names a position of an assembly that shares its name with one of the equipment by its layout', async () => {
@@ -572,6 +636,29 @@ function PartsWithSelection(props: Omit<Parameters<typeof Parts>[0], 'selection'
     />
   )
 }
+
+it('starts a long account list on a phone with its closed groups', () => {
+  const items = Array.from({ length: 30 }, (_, index) => ({
+    ...view().items[0],
+    target: { kind: 'part' as const, id: `part-${index}` },
+    name: `Part ${index}`,
+  }))
+  hooks.pages.mockReturnValue(success(view({ items })))
+  function Page() {
+    return <Parts query={{ mount: 'all' }} selection={useWorkshopSelection('UTC', new Date(now))} onSelect={vi.fn()} />
+  }
+  screenWidth(false)
+  render(<Page />, { wrapper: MemoryRouter })
+  const group = screen.getByRole('button', { name: /\(30\)/ })
+  expect(group).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.queryByText('Part 7')).toBeNull()
+  fireEvent.click(group)
+  expect(screen.getByText('Part 7')).toBeInTheDocument()
+  cleanup()
+  screenWidth(true)
+  render(<Page />, { wrapper: MemoryRouter })
+  expect(screen.getByText('Part 7')).toBeInTheDocument()
+})
 
 it('shows the part clicked at once while the address still names the one before', () => {
   hooks.pages.mockReturnValue(success(view()))

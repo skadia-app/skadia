@@ -8397,6 +8397,7 @@
       "searchPlaceholder": "Cerca componenti",
       "filters": "Filtri",
       "filtersActive": "Filtri · {{count}}",
+      "showResults": "Mostra risultati",
       "age": {
         "label": "Età: {{age}}",
         "years_one": "{{count}} anno",

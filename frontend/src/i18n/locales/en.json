@@ -8397,6 +8397,7 @@
       "searchPlaceholder": "Search parts",
       "filters": "Filters",
       "filtersActive": "Filters · {{count}}",
+      "showResults": "Show results",
       "age": {
         "label": "Age: {{age}}",
         "years_one": "{{count}} year",

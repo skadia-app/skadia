@@ -8397,6 +8397,7 @@
       "searchPlaceholder": "Rechercher des pièces",
       "filters": "Filtres",
       "filtersActive": "Filtres · {{count}}",
+      "showResults": "Afficher les résultats",
       "age": {
         "label": "Âge : {{age}}",
         "years_one": "{{count}} an",
