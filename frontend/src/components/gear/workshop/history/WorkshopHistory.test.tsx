@@ -6,6 +6,7 @@ import type {
   WorkshopInterval,
   WorkshopOperation,
   WorkshopTotals,
+  WorkshopCostView,
 } from '@/api/workshop'
 import { intervalEvidence } from './historyModel'
 import type { WorkshopHistoryProps } from './types'
@@ -269,6 +270,41 @@ describe('Workshop history', () => {
     expect(document.querySelector('[data-operation]')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Korrigieren' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Stornieren' })).toBeNull()
+  })
+
+  it('leaves the later service decision to the shared preview while showing the follower', () => {
+    const swap = operation({
+      kind: 'move',
+      data: { moves: [{ partId: target.id }, { partId: parent.id, gearId: gear.id, slot: 'front' }] },
+    })
+    const follower = operation({
+      id: 'later-service',
+      kind: 'service',
+      target: parent,
+      at: later,
+      sequence: 12,
+      requestId: 'followup',
+      data: { service: { event: { description: 'Spätere Wartung' } } },
+    })
+    const costs: WorkshopCostView = {
+      totals: [],
+      relatedPurchases: [],
+      issues: [],
+      receipts: [],
+      operations: {},
+      receiptOperations: {},
+      postings: [],
+    }
+    const { onReview } = show({ operations: [swap, follower], costs })
+    fireEvent.click(
+      within(screen.getByText('Montagewechsel').closest('[data-operation]') as HTMLElement).getByRole('button', {
+        name: 'Stornieren',
+      }),
+    )
+    expect(dialog().getByText(/entscheidest du in der Vorschau/)).toBeTruthy()
+    expect(confirm()).toBeEnabled()
+    fireEvent.click(confirm())
+    expect(onReview.mock.calls[0][0]).toMatchObject([{ kind: 'cancel', supersedes: swap.id }])
   })
 
   it('shows superseded and cancellation records as audit entries without mutation controls', () => {

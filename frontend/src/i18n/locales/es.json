@@ -8316,8 +8316,18 @@
         "editTitle": "Corregir operación",
         "cancelTitle": "Anular operación",
         "cancelHelp": "La vista previa comprueba toda la operación y sus efectos posteriores.",
+        "related": "Operaciones relacionadas",
+        "relatedHelp": "Elige explícitamente los cambios relacionados. La vista previa comprueba el historial resultante.",
+        "disposition": "Decisión para esta operación",
+        "keep": "Conservar operación",
         "readOnly": "Registrado como referencia",
         "specialized": "Abre la función original para editar esta operación.",
+        "intervening": "Registrado entre ambos momentos",
+        "relationships": {
+          "reference": "Referencia directa",
+          "batch": "Registrado en conjunto",
+          "later": "Operación relacionada posterior"
+        },
         "orderPreserved": "En el mismo instante se conserva el orden original salvo que elijas una operación que deba ir después.",
         "keepAnchor": "Conservar el vínculo con la actividad en ese momento",
         "detachDriftedAnchor": "La corrección fija una fecha y retira el vínculo desactualizado con la actividad.",
@@ -8329,6 +8339,7 @@
         "description": "Trabajo realizado",
         "measurement": "Valor medido",
         "loading": "Los datos de esta operación aún no se han cargado.",
+        "replacementFollower": "Esta operación posterior afecta al repuesto o al líquido. Decide en la vista previa cómo tratar las dependencias pendientes.",
         "remains": "«{{name}}» permanece en tu inventario. Solo se anula el montaje.",
         "remainAll": "Las {{count}} piezas permanecen en tu inventario. Solo se anula el montaje."
       },

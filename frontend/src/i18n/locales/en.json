@@ -8316,8 +8316,18 @@
         "editTitle": "Correct operation",
         "cancelTitle": "Cancel operation",
         "cancelHelp": "The preview checks the entire operation and its later effects.",
+        "related": "Related operations",
+        "relatedHelp": "Choose any related changes explicitly. The preview checks the resulting history.",
+        "disposition": "Action for this operation",
+        "keep": "Keep operation",
         "readOnly": "Recorded for reference",
         "specialized": "Open the original feature to edit this operation.",
+        "intervening": "Recorded between the two times",
+        "relationships": {
+          "reference": "Direct reference",
+          "batch": "Recorded together",
+          "later": "Later related operation"
+        },
         "orderPreserved": "The original order applies at the same instant unless you choose an operation to precede.",
         "keepAnchor": "Keep the activity link for this time",
         "detachDriftedAnchor": "The correction records a fixed time and removes the outdated activity link.",
@@ -8329,6 +8339,7 @@
         "description": "Work performed",
         "measurement": "Reading",
         "loading": "The details of this operation have not loaded yet.",
+        "replacementFollower": "This later operation affects the replacement or fill. Decide in the preview how to handle it if it remains dependent.",
         "remains": "“{{name}}” stays in your inventory. Only the mounting is undone.",
         "remainAll": "All {{count}} parts stay in your inventory. Only the mounting is undone."
       },
