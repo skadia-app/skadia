@@ -1,6 +1,7 @@
 package workshop
 
 import (
+	"math"
 	"slices"
 
 	"github.com/skadia-app/skadia/services/api/internal/gear/catalog"
@@ -21,6 +22,15 @@ type AssemblyDefinition struct {
 	Template          *catalog.WorkshopTemplate `json:"template,omitempty"`
 	Options           map[string]string         `json:"options,omitempty"`
 	Numbers           map[string]float64        `json:"numbers,omitempty"`
+}
+
+type AssemblyIssue struct {
+	ChangeID string `json:"changeId,omitempty"`
+	PartID   string `json:"partId"`
+	Parent   Target `json:"parent,omitzero"`
+	Slot     string `json:"slot,omitempty"`
+	Code     string `json:"code"`
+	Blocking bool   `json:"blocking"`
 }
 
 // FrozenDefaults is the part of a type's defaults an identity records in the
@@ -62,6 +72,253 @@ func (d AssemblyDefinition) LiveDefaults(r catalog.Registry) AssemblyDefinition 
 	return d
 }
 
+func (d AssemblyDefinition) resolve(r catalog.Registry) AssemblyDefinition {
+	if d.Target.Kind == PartTarget && d.Defaults == nil {
+		if p, ok := r.Part(d.TypeKey); ok {
+			d.Defaults = &p
+		}
+	}
+	if d.Target.Kind == GearTarget && d.Role == "" {
+		d.Role = r.GearTypes[d.TypeKey].Role
+	}
+	if d.Target.Kind == GearTarget && d.Scope == "" {
+		d.Scope = r.GearTypes[d.TypeKey].Scope
+	}
+	return d
+}
+
+func (d AssemblyDefinition) matches(r catalog.Registry, key string) bool {
+	if key == "" {
+		return false
+	}
+	if d.TypeKey == key {
+		return true
+	}
+	if d.TypePath != nil {
+		return slices.Contains(d.TypePath, key)
+	}
+	types := r.GearTypes
+	if d.Target.Kind == PartTarget {
+		types = r.ComponentTypes
+	}
+	return catalog.IsA(types, d.TypeKey, key)
+}
+
+func (d AssemblyDefinition) isFill() bool {
+	return d.Defaults != nil && d.Defaults.Behavior == catalog.BehaviorFill
+}
+
+func (d AssemblyDefinition) slot(key string) (catalog.WorkshopSlot, bool) {
+	if d.Template == nil {
+		return catalog.WorkshopSlot{}, false
+	}
+	return d.Template.Slot(key)
+}
+
+// holdsOne reports whether a slot takes a single part at a time. Only a layout
+// can declare one as multiple; any other named position holds one part, as the
+// takeover baseline already assumes.
+func (d AssemblyDefinition) holdsOne(slot string) bool {
+	if s, ok := d.slot(slot); ok {
+		return !s.Multiple
+	}
+	return slot != ""
+}
+
 func (d AssemblyDefinition) allowsScope(scope string) bool {
 	return d.Defaults == nil || len(d.Defaults.Scopes) == 0 || scope == "" || slices.Contains(d.Defaults.Scopes, scope)
+}
+
+// fitsByCatalog reports whether a part may sit in a parent part outside a
+// slot. A part type that no catalog template places anywhere fits; one that
+// has a place fits only where a template for the parent's type offers it,
+// or where the catalog names that type as one it sits on. So a tyre fits a
+// wheel and a chainring fits crank arms, but a tyre does not fit a pedal.
+func fitsByCatalog(r catalog.Registry, parent, part AssemblyDefinition) bool {
+	// Read live, like the layouts: neither is recorded with the part.
+	if d, ok := r.Part(part.TypeKey); ok && slices.ContainsFunc(d.MountsOn, func(key string) bool { return parent.matches(r, key) }) {
+		return true
+	}
+	placed := false
+	for _, t := range r.Templates {
+		for _, s := range t.Slots {
+			if !part.matches(r, s.ComponentType) {
+				continue
+			}
+			if t.ComponentType != "" && parent.matches(r, t.ComponentType) {
+				return true
+			}
+			placed = true
+		}
+	}
+	return !placed
+}
+
+// fittingSlots lists the positions of the layout that take the part's type,
+// and those among them that the configuration does not exclude.
+func (d AssemblyDefinition) fittingSlots(r catalog.Registry, part AssemblyDefinition) (fitting, open []catalog.WorkshopSlot) {
+	if d.Template == nil {
+		return nil, nil
+	}
+	for _, s := range d.Template.Slots {
+		if !part.matches(r, s.ComponentType) {
+			continue
+		}
+		fitting = append(fitting, s)
+		if s.Availability(d.Options) != "excluded" {
+			open = append(open, s)
+		}
+	}
+	return fitting, open
+}
+
+// OffersPosition reports whether the parent's layout has a position the
+// part's type fits and the parent's configuration does not exclude. Only
+// then can a part mounted there without a position still receive one.
+func OffersPosition(r catalog.Registry, parent, part AssemblyDefinition) bool {
+	_, open := parent.fittingSlots(r, part)
+	return len(open) > 0
+}
+
+// SettlePosition returns the position of a part on a parent for a request that
+// names one freely or none. Only a layout recorded for the parent decides:
+// its one open position that takes the part. Everywhere else the stated name
+// stands and the plan checks it.
+func SettlePosition(r catalog.Registry, parent, part AssemblyDefinition, stated string) string {
+	parent, part = parent.resolve(r), part.resolve(r)
+	if _, known := parent.slot(stated); known {
+		return stated
+	}
+	if _, open := parent.fittingSlots(r, part); len(open) == 1 {
+		return open[0].Key
+	}
+	return stated
+}
+
+// TakesSeveral reports whether the parent's layout declares the position as
+// multiple. Any other named position holds one part at a time.
+func TakesSeveral(parent AssemblyDefinition, slot string) bool {
+	_, known := parent.slot(slot)
+	return known && !parent.holdsOne(slot)
+}
+
+func positiveInteger(v float64) bool {
+	return v > 0 && v <= 1<<53-1 && math.Trunc(v) == v
+}
+
+// CheckCompatibility checks a candidate before occupancy and availability.
+// Unknown measurements and optional choices are visible to the caller, so
+// automatic suggestions can be stricter than manual installation.
+func CheckCompatibility(r catalog.Registry, parent, part AssemblyDefinition, slot string) []AssemblyIssue {
+	parent, part = parent.resolve(r), part.resolve(r)
+	var issues []AssemblyIssue
+	add := func(code string, blocking bool) {
+		issues = append(issues, AssemblyIssue{PartID: part.Target.ID, Parent: parent.Target, Slot: slot, Code: code, Blocking: blocking})
+	}
+	if part.Target.Kind != PartTarget || part.Defaults == nil {
+		add("unknownPartType", true)
+		return issues
+	}
+	if code := parentIssue(r, parent, part); code != "" {
+		add(code, true)
+	}
+	s, known := parent.slot(slot)
+	if !known {
+		if part.isFill() {
+			add("fillRequiresAssembly", true)
+		} else if parent.Template != nil {
+			if slot != "" {
+				add("unknownSlot", true)
+			} else if fitting, open := parent.fittingSlots(r, part); len(open) > 0 {
+				add("chooseSlot", true)
+			} else if len(fitting) > 0 {
+				add("excludedSlot", true)
+			} else if parent.Target.Kind == PartTarget && !fitsByCatalog(r, parent, part) {
+				add("incompatibleType", true)
+			}
+		} else if parent.Target.Kind == PartTarget && parent.Defaults != nil && !fitsByCatalog(r, parent, part) {
+			// Without an applied layout the slot cannot be checked, so this
+			// stays a warning: the catalog places the part elsewhere.
+			add("incompatibleType", false)
+		}
+		return issues
+	}
+	if !part.matches(r, s.ComponentType) {
+		add("incompatibleType", true)
+		return issues
+	}
+	if part.isFill() != (len(s.RequiresClosed) > 0) {
+		add("incompatibleBehavior", true)
+	}
+	if s.Template != "" && part.Template != nil && part.Template.Key != s.Template {
+		add("incompatibleTemplate", true)
+	}
+	switch s.Availability(parent.Options) {
+	case "excluded":
+		add("excludedSlot", true)
+	case "optional":
+		add("optionalSlot", false)
+	}
+	switch code := checkSpeed(s, parent, part); code {
+	case "":
+	case "unknownSpeed":
+		add(code, false)
+	default:
+		add(code, true)
+	}
+	return issues
+}
+
+// parentIssue names why a part cannot sit directly on a parent at all, whatever
+// the position, or returns an empty code.
+func parentIssue(r catalog.Registry, parent, part AssemblyDefinition) string {
+	switch parent.Target.Kind {
+	case GearTarget:
+		switch {
+		case parent.holdsNoParts():
+			return "invalidParent"
+		case part.PresetGearTypeKey != "" && !parent.matches(r, part.PresetGearTypeKey):
+			return "incompatiblePreset"
+		case parent.Scope == "":
+			return "unknownGearType"
+		case !part.allowsScope(parent.Scope):
+			return "incompatibleScope"
+		}
+		return ""
+	case PartTarget:
+		switch {
+		case parent.Defaults == nil:
+			return "unknownParentType"
+		case parent.isFill():
+			return "invalidParent"
+		case len(parent.Defaults.Scopes) != 0 && !slices.ContainsFunc(parent.Defaults.Scopes, part.allowsScope):
+			return "incompatibleScope"
+		}
+		return ""
+	}
+	return "invalidParent"
+}
+
+// holdsNoParts reports gear that is itself a single item.
+func (d AssemblyDefinition) holdsNoParts() bool {
+	return d.Role == "sensor" || d.Role == "consumable"
+}
+
+// checkSpeed compares the speeds a drive position needs with those of the
+// part, or returns an empty code when they agree or do not matter there.
+func checkSpeed(s catalog.WorkshopSlot, parent, part AssemblyDefinition) string {
+	if s.SpeedAttribute == "" {
+		return ""
+	}
+	expected, configured := parent.Numbers[s.SpeedAttribute]
+	actual, measured := part.Numbers[part.Defaults.SpeedAttribute]
+	switch {
+	case configured && !positiveInteger(expected) || measured && !positiveInteger(actual):
+		return "invalidSpeed"
+	case !configured || !measured:
+		return "unknownSpeed"
+	case expected != actual:
+		return "incompatibleSpeed"
+	}
+	return ""
 }
