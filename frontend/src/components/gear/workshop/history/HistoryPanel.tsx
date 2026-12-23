@@ -14,7 +14,7 @@ import { useRecords } from '../useRecords'
 import { lookup, nameOf } from '../rows'
 import type { useWorkshopLinks } from '../workshopLinks'
 import type { StartReview } from '../WorkshopConfirmation'
-import type { HistorySection, RetroactiveContext, HistoryEdit } from './types'
+import type { HistoryIntervalContext, HistorySection, RetroactiveContext, HistoryEdit } from './types'
 import { intervalGroups } from './historyGroups'
 import { positionLabels } from '../positionLabels'
 import { legacyPointLink } from '../review/legacyPoints'
@@ -47,6 +47,7 @@ export function HistoryPanel(props: HistoryPanelProps) {
 function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, onRetroactive }: HistoryPanelProps) {
   const { t, i18n } = useTranslation()
   const schema = useGearSchema()
+  const [detail, setDetail] = useState<HistoryIntervalContext>()
   const [editor, setEditor] = useState<HistoryEdit | null>(null)
   const [lastValid, setLastValid] = useState<Range>()
   const { from, through, asOf, activity } = selection.range
@@ -99,6 +100,16 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
   )
   const active = { intervals, operations, evidence, audit }[section]
 
+  const availableInterval =
+    detail &&
+    intervals.view?.intervals.some(
+      item =>
+        item.partId === detail.interval.partId &&
+        item.gearId === detail.interval.gearId &&
+        item.position === detail.interval.position &&
+        compareChangeInstants(item.start, detail.interval.start) === 0,
+    )
+  const detailRecords = useRecords(intervalQuery(detail, range), section === 'intervals' && !!availableInterval)
   const correction = useCorrectionRecords(scope, scoped ? { ...range, position } : undefined, !!editor)
 
   const operationsShown = pin(operations.view?.operations, section === 'operations' ? focusedEffective : undefined)
@@ -127,6 +138,7 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
     !selectedHistory?.some(record => record.id === relevantOperation.id)
 
   function setSection(next: HistorySection) {
+    setDetail(undefined)
     links.edit({ history: next, focus: null })
   }
 
@@ -179,6 +191,7 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
         zone={canonical?.zone ?? zone}
         view={{
           ...canonical,
+          intervalTotals: detailRecords.view?.intervalTotals,
           exchanges,
           batches: { ...effectiveLookup.view?.batches, ...operations.view?.batches },
           cancelled,
@@ -196,7 +209,7 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
         {...correction.dialog}
         audit={auditShown}
         intervals={intervals.view?.intervals}
-        evidence={evidence.view?.evidence}
+        evidence={section === 'intervals' ? (detailRecords.view?.evidence ?? []) : evidence.view?.evidence}
         legacyConflicts={legacy.view?.legacyConflicts}
         legacyServices={carried.view?.events?.filter(event => event.legacy && !event.operationId)}
         focusId={focusedId}
@@ -222,6 +235,8 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
         onActivitySelect={links.reviewLinks.onActivity}
         onSnapshot={selection.setAsOf}
         onRetroactive={onRetroactive}
+        onIntervalSelect={setDetail}
+        onIntervalClose={() => setDetail(undefined)}
         onServiceCosts={operation => {
           const { kind, id } = operation.target
           if (kind === 'account') links.edit({ tab: 'costs', focus: null })
@@ -240,16 +255,22 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
         hasMore={{
           intervals: !!intervals.more && !intervals.failed,
           operations: !!operations.more && !operations.failed,
-          evidence: !!evidence.more && !evidence.failed,
+          evidence:
+            section === 'intervals'
+              ? !!detailRecords.more && !detailRecords.failed
+              : !!evidence.more && !evidence.failed,
           audit: !!audit.more && !audit.failed,
         }}
         loadingMore={{
           intervals: pageLoading(intervals),
           operations: pageLoading(operations),
-          evidence: pageLoading(evidence),
+          evidence: section === 'intervals' ? pageLoading(detailRecords) : pageLoading(evidence),
           audit: pageLoading(audit),
         }}
-        onLoadMore={collection => ({ intervals, operations, evidence, audit })[collection].load()}
+        onLoadMore={collection => {
+          if (collection === 'evidence' && section === 'intervals') detailRecords.load()
+          else ({ intervals, operations, evidence, audit })[collection].load()
+        }}
         sectionPlaceholder={
           !range ? (
             <></>
@@ -270,6 +291,13 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
             />
           )
         }
+        detailState={
+          !detailRecords.view &&
+          (detailRecords.pending || detailRecords.failed) && (
+            <ReadState pending={detailRecords.pending} failed={detailRecords.failed} onRetry={detailRecords.retry} />
+          )
+        }
+        detailAfter={detailRecords.view && detailRecords.failed && <LoadFailed onRetry={detailRecords.retry} />}
         renderTimeline={
           intervals.view
             ? ({ intervals: shown, selected, onSelect, renderList }) => (
@@ -311,6 +339,22 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
       />
     </div>
   )
+}
+
+export function intervalQuery(detail?: HistoryIntervalContext, range?: Range): WorkshopQuery {
+  const interval = detail?.interval
+  return {
+    view: 'part',
+    part: interval?.partId,
+    gear: interval?.gearId,
+    mount: 'period',
+    section: 'evidence',
+    order: 'desc',
+    position: interval?.position,
+    interval: interval?.start,
+    from: detail?.whole ? undefined : range?.from,
+    through: detail?.whole ? undefined : range?.through,
+  }
 }
 
 function operationId(value: string | null) {

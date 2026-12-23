@@ -6,7 +6,7 @@ import type { WorkshopEvidence, WorkshopInterval, WorkshopOperation, WorkshopQue
 import { useWorkshopSelection } from '../selection'
 import type { StartReview } from '../WorkshopConfirmation'
 import { useWorkshopLinks } from '../workshopLinks'
-import { HistoryPanel } from './HistoryPanel'
+import { HistoryPanel, intervalQuery } from './HistoryPanel'
 
 const { records, load, retry } = vi.hoisted(() => ({ records: vi.fn(), load: vi.fn(), retry: vi.fn() }))
 vi.mock('../useRecords', () => ({
@@ -166,6 +166,33 @@ describe('History route', () => {
     expect(screen.getByRole('button', { name: 'Korrekturverlauf' })).toHaveAttribute('aria-current', 'page')
     expect(screen.getByText('Statuswechsel').closest('[data-operation]')).toHaveFocus()
     expect(screen.queryByRole('button', { name: 'Korrigieren' })).toBeNull()
+  })
+
+  it('loads exact interval evidence with independently widened bounds while leaving the route selection intact', () => {
+    records.mockImplementation((query: WorkshopQuery, enabled) =>
+      !enabled
+        ? result()
+        : result(
+            response(query, {
+              intervals: query.section === 'intervals' ? [interval] : [],
+            }),
+          ),
+    )
+    show(filters)
+    fireEvent.click(screen.getByRole('button', { name: 'Abschnitt öffnen' }))
+    const scoped = intervalQuery({ interval, whole: false }, { from: first, through: last, activity: 'ride' })
+    expect(records).toHaveBeenCalledWith(scoped, true)
+    expect(scoped).toMatchObject({
+      interval: interval.start,
+      part: target.id,
+      gear: 'bike',
+      from: first,
+      through: last,
+    })
+    expect(scoped.activity).toBeUndefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Ganzen Abschnitt zeigen' }))
+    expect(records).toHaveBeenCalledWith(intervalQuery({ interval, whole: true }, { from: first, through: last }), true)
+    expect(screen.getByTestId('route-query').textContent).toContain(filters)
   })
 
   it('chooses the reference date in the history without touching the period', () => {
