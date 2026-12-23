@@ -1,5 +1,13 @@
-import type { WorkshopQuery, WorkshopView } from './workshopTypes'
-import { type InfiniteData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
+import { deleteComponent } from './gear'
+import type {
+  WorkshopCommitRequest,
+  WorkshopPreview,
+  WorkshopQuery,
+  WorkshopRequest,
+  WorkshopResult,
+  WorkshopView,
+} from './workshopTypes'
+import { type InfiniteData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, apiClient } from '@/api/client'
 import { useCallback, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -7,6 +15,7 @@ import { authSession, useAuthSessionRevision } from '@/lib/authSession'
 import { localizeCareNames } from '@/lib/careNames'
 import { WORKSHOP_PAGE_LIMIT } from './workshopGuard'
 import { useCurrentUserId } from '@/providers/UserProvider'
+import { GEAR_READ_KEYS } from '@/lib/queryKeys'
 
 export type * from './workshopTypes'
 
@@ -19,6 +28,18 @@ export function fetchWorkshop(query: WorkshopQuery & { cursor?: string }, signal
   }
   const search = params.toString()
   return apiClient(workshopPath + (search ? `?${search}` : ''), { signal })
+}
+
+function previewWorkshop(request: WorkshopRequest): Promise<WorkshopPreview> {
+  return apiClient(`${workshopPath}/preview`, { method: 'POST', body: request, retryAfterRefresh: true })
+}
+
+function commitWorkshop(request: WorkshopCommitRequest): Promise<WorkshopResult> {
+  return apiClient(`${workshopPath}/commit`, { method: 'POST', body: request, retryAfterRefresh: true })
+}
+
+function dismissWorkshopRestoreNotice(id: string): Promise<{ id: string }> {
+  return apiClient(`${workshopPath}/restore-notices/${encodeURIComponent(id)}/dismiss`, { method: 'POST' })
 }
 
 const workshopQueryKey = (userId: string, session: number) => ['workshop', userId, session] as const
@@ -133,4 +154,62 @@ export function useCurrentInventory() {
       }),
     [scope, localize],
   )
+}
+
+export function usePreviewWorkshop() {
+  const scope = useWorkshopScope()
+  return useMutation({
+    mutationKey: [...scope.key, 'preview'],
+    networkMode: 'always',
+    mutationFn: (request: WorkshopRequest) => scope.run(() => previewWorkshop(request)),
+    retry: false,
+  })
+}
+
+/** Reads outside the workshop view that a workshop commit can change. */
+export const workshopCommitReads = [
+  ...GEAR_READ_KEYS,
+  'gear-schema',
+  'gear-documents',
+  'gear-for-transfer',
+  'gear-duplicate-candidates',
+  'gear-distinct-pairs',
+  'pending-review-gear',
+  'activity',
+  'activities',
+] as const
+
+export function useCommitWorkshop() {
+  const scope = useWorkshopScope()
+  return useMutation({
+    mutationKey: [...scope.key, 'commit'],
+    networkMode: 'always',
+    mutationFn: (request: WorkshopCommitRequest) => scope.run(() => commitWorkshop(request)),
+    retry: false,
+    // A commit can create, rename, retire or merge equipment, change its
+    // documents and settle gear assignments of activities.
+    onSuccess: () => scope.invalidate(workshopCommitReads),
+  })
+}
+
+/** Deletes a part an import proposes; it never entered the journal, so no preview is needed. */
+export function useDiscardProposal() {
+  const scope = useWorkshopScope()
+  return useMutation({
+    mutationKey: [...scope.key, 'discardProposal'],
+    mutationFn: (id: string) => scope.run(() => deleteComponent(id)),
+    retry: false,
+    onSuccess: () => scope.invalidate(),
+  })
+}
+
+/** Closes a restore notice of the review; the workshop reads again afterwards. */
+export function useDismissRestoreNotice() {
+  const scope = useWorkshopScope()
+  return useMutation({
+    mutationKey: [...scope.key, 'dismissRestoreNotice'],
+    mutationFn: (id: string) => scope.run(() => dismissWorkshopRestoreNotice(id)),
+    retry: false,
+    onSuccess: () => scope.invalidate(),
+  })
 }
