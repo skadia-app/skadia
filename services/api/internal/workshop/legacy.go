@@ -1,6 +1,7 @@
 package workshop
 
 import (
+	"math"
 	"slices"
 	"time"
 )
@@ -166,3 +167,10 @@ type LegacyConflict struct {
 // valid count, e.g. a negative distance. The takeover treats it as unknown
 // and asks for the current counter reading instead (see LegacyReview).
 const LegacyInvalidTotal = "invalid_total"
+
+// sameLegacyTotal compares a stored legacy total with one recomputed from
+// activities. Both are sums of the same floating-point values in different
+// orders, so they may differ in the last bits without any missing ride.
+func sameLegacyTotal(stored, recomputed float64) bool {
+	return math.Abs(stored-recomputed) <= 1e-6*max(1, math.Abs(stored))
+}

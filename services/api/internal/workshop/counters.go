@@ -148,10 +148,89 @@ func usageGaps() map[Metric]bool {
 	return gaps
 }
 
+// Counters reports every additive metric and the days of use, including
+// measured zeroes for targets with no eligible activity and no unresolved
+// history. A balance for usage without activities leaves every metric without
+// a balance of its own a minimum.
+func (x UsageIndex) Counters(q CounterQuery) (map[Metric]Counter, error) {
+	if err := q.validate(); err != nil {
+		return nil, err
+	}
+	totals := make([]Counter, len(usageMetrics))
+	for i, metric := range usageMetrics {
+		if q.Mode != Period && q.opened(metric) {
+			opening := q.Openings[metric]
+			totals[i].Opening = &opening
+			if share, ok := q.Confirmed[metric]; ok && q.Mode == Running {
+				totals[i].Confirmed = &share
+			}
+		}
+	}
+	for u := range x.Uses(q) {
+		for i, metric := range usageMetrics {
+			c := &totals[i]
+			e := &c.After
+			if c.Opening != nil && u.StartedAt.Before(c.Opening.At) {
+				e = &c.Before
+			}
+			e.add(u.Reading(metric), u.Provisional)
+		}
+	}
+	untimed := x.untimed(q)
+	unproven := false
+	out := make(map[Metric]Counter, len(usageMetrics)+1)
+	for i, metric := range usageMetrics {
+		c := totals[i]
+		c.resolve(q.Mode, q.End, q.Gaps[metric] || q.Mode == Period && untimed[metric])
+		if !validAmount(c.Value) || !validAmount(c.Minimum) {
+			return nil, fmt.Errorf("overflow in %s counter", metric)
+		}
+		// A confirmed share says how much of the balance the interval holds.
+		unproven = unproven || untimed[metric] && (c.Source != FromConfirmation || c.Unattributed > 0)
+		out[metric] = c
+	}
+	if unproven {
+		// Usage before the records began counts for every metric, not only for
+		// those whose balance someone noted.
+		for metric, c := range out {
+			if !q.opened(metric) {
+				c.qualify(true)
+				out[metric] = c
+			}
+		}
+	}
+	out[UseDays] = x.useDays(q, q.Gaps[Uses] || unproven)
+	return out, nil
+}
+
 // opened reports whether the interval begins before the metric's balance.
 func (q CounterQuery) opened(metric Metric) bool {
 	opening, ok := q.Openings[metric]
 	return ok && q.Start.Before(opening.At)
+}
+
+// untimed marks the metrics of an interval that begins before an opening whose
+// balance exceeds the uses known until then. Any part of the excess can lie
+// in the interval, wherever the target was at that time.
+func (x UsageIndex) untimed(q CounterQuery) map[Metric]bool {
+	var out map[Metric]bool
+	for _, metric := range usageMetrics {
+		if !q.opened(metric) {
+			continue
+		}
+		opening := q.Openings[metric]
+		var known Evidence
+		for u := range x.Uses(CounterQuery{Target: q.Target, End: opening.At}) {
+			known.add(u.Reading(metric), u.Provisional)
+		}
+		if opening.Value > known.Value && !sameLegacyTotal(opening.Value, known.Value) {
+			if out == nil {
+				out = map[Metric]bool{}
+			}
+			out[metric] = true
+		}
+	}
+	return out
 }
 
 // useDays counts the local dates with at least one use. A balance carries
