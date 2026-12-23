@@ -7,10 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
@@ -55,15 +52,6 @@ type FusionSportSelection struct {
 	IsVirtual  *bool  `json:"is_virtual,omitempty"`
 }
 
-// Merge and revert share a non-blocking, transaction-scoped lock. The
-// caller reports contention as a conflict and holds the lock through commit.
-func tryFusionLockTx(ctx context.Context, tx pgx.Tx, userID string) (bool, error) {
-	key := dbutil.AdvisoryLockKey("fusion:" + userID)
-	var acquired bool
-	err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock($1)`, key).Scan(&acquired)
-	return acquired, err
-}
-
 // FusionMerge implements the unified-timeline merge without a target activity.
 // POST /api/v1/fusion-merge
 // 409 split_in_progress while a split in one step of a source is pending or
@@ -103,7 +91,7 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
-	lockAcquired, err := tryFusionLockTx(ctx, tx, userID)
+	lockAcquired, err := database.TryFusionLockTx(ctx, tx, userID)
 	if err != nil {
 		slog.Error("fusion-merge: advisory lock query failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "fusion advisory lock: "+err.Error(), r.URL.Path)

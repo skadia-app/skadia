@@ -278,3 +278,33 @@ func TestFusionMerge_AdHoc_PrimaryLeavesGroupRechoosesAsAuto(t *testing.T) {
 		})
 	}
 }
+
+func TestSetRecordingGroupPrimary_Automatic(t *testing.T) {
+	pool := fusionTestPool(t)
+	t.Cleanup(shutdown.Reset)
+	db := &database.DB{Pool: pool}
+	h := &Handler{DB: db}
+	userID := insertTestUser(t, pool)
+	partial := insertPrimaryChoiceActivity(t, db, userID, 200, 20000, 6)
+	full := insertPrimaryChoiceActivity(t, db, userID, 900, 150000, 3)
+	group, err := db.CreateRecordingGroup(t.Context(), userID, []string{partial, full}, partial, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, body := range []map[string]any{{}, {"automatic": false}, {"automatic": true, "activity_id": full}} {
+		if rr := requestRecordingGroup(t, h.SetRecordingGroupPrimary, userID, group.ID, body); rr.Code != http.StatusBadRequest {
+			t.Errorf("%v: status = %d, want 400", body, rr.Code)
+		}
+	}
+	if primary, choice := primaryChoiceState(t, pool, group.ID); primary != partial || choice != database.PrimaryChoiceUser {
+		t.Fatalf("primary = %s (%s), want %s (user)", primary, choice, partial)
+	}
+
+	if rr := requestRecordingGroup(t, h.SetRecordingGroupPrimary, userID, group.ID, map[string]any{"automatic": true}); rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body)
+	}
+	if primary, choice := primaryChoiceState(t, pool, group.ID); primary != full || choice != database.PrimaryChoiceAuto {
+		t.Errorf("primary = %s (%s), want %s (auto)", primary, choice, full)
+	}
+}

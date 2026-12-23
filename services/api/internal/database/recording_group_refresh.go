@@ -157,6 +157,16 @@ type RecordingGroupFlagSnapshot struct {
 	flags  map[string]bool
 }
 
+// extend adds the flags of a later change of the same user to the
+// snapshot. An activity that both contain keeps the flag it had first.
+func (s *RecordingGroupFlagSnapshot) extend(later RecordingGroupFlagSnapshot) {
+	for id, secondary := range later.flags {
+		if _, ok := s.flags[id]; !ok {
+			s.flags[id] = secondary
+		}
+	}
+}
+
 // SnapshotRecordingGroupFlags captures is_group_secondary for the owner's
 // activityIDs plus every current member of the groups those activities belong
 // to, plus every member of groupIDs. Pass the mutation's transaction as q so

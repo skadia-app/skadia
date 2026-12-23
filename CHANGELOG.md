@@ -50,6 +50,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Imports no longer ask again about a photo you discarded in the import queue. If you upload it to an activity, or an import finds its activity, it is added as usual. Photos you assigned are not asked about again either if Skadia already keeps a nearly identical one. In the API, `GET` and `DELETE /api/v1/import-queue/ignored-photos` count and clear these photos.
 - The import queue shows how many photos imports no longer ask about. “Ask again” lets the next import ask about them, after a confirmation.
 - A button on the page of the fusion candidates compares all recordings again, as does `POST /api/v1/fusion-queue/rescan`. Dismissed candidates stay dismissed.
+- The page of a recording group shows whether its primary recording was chosen automatically or by you, or is the result of a fusion. "Choose automatically" hands your choice back, and the primary recording then follows the members of the group again. In the API, send `{"automatic": true}` to `PATCH /api/v1/recording-groups/{id}/primary`.
+- Fusion candidates can be grouped without merging them. If one of the two already belongs to a group of recordings, the other joins it. Statistics then count only the primary recording, and both stay as they are. The new endpoint is `POST /api/v1/recording-groups` with `activity_ids`.
 
 ### Changed
 
@@ -113,6 +115,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The dialog for a sport type conflict shows each source once, as a card you select. The third card keeps the current sport and names it. Before you apply a sport, you can switch electric assist, indoor and virtual on or off if they fit the sport. The import queue calls the matching button “Keep current” instead of “Discard”.
 - The search for possible duplicates (fusion candidates) compares only new and changed recordings with those of the same time instead of all of them after every import, deletion or change. Changes during a run no longer repeat the whole search, and an interrupted run continues where it stopped. The first search after the update compares all recordings once. Saving the import settings compares only the pairs that a changed overlap threshold or time window concerns.
 - The jobs menu shows whether the search for fusion candidates compares all recordings or only new and changed ones, and counts the compared pairs.
+- Requests that add a member to a group of recordings, change its primary recording, dissolve it or undo a merge answer with `409` and the code `fusion_busy` while another fusion runs, as a merge does. An activity that was merged into another one and therefore cannot join is answered with `400` as before, now with the code `fusion_source`.
 
 ### Removed
 
@@ -309,6 +312,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - After you answer a sport type conflict, the activity, the activity lists and the import queue show the result at once.
 - The time window of the search for fusion candidates stays between 1 and 120 minutes. `PUT /api/v1/settings/import` stores 30 minutes instead of a value outside of this range, and a value outside of it that was stored before counts as 30 minutes.
 - Notifications about fusion candidates count only those that are left for you to decide. Before, they also counted recordings that were grouped automatically, and the page of the candidates could be empty.
+- A group of recordings no longer disappears from the activity list when a merged activity in it is merged again with a recording outside the group. Before, an original hidden behind the merged activity could become the primary recording. Existing groups keep their primary recording until their members change.
+- The training load is updated after every change of a group of recordings: when recordings are grouped, one joins, another becomes the primary recording or the group is dissolved. Before, the curve kept the old values until the next import.
 
 ### Security
 

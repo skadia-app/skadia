@@ -331,8 +331,8 @@ func TestAddRecordingGroupMember_RechoosesOnlyAutoPrimary(t *testing.T) {
 			}
 
 			newest := insertPrimaryRuleActivity(t, db, userID, longest)
-			if err := db.AddRecordingGroupMember(ctx, g.ID, newest); err != nil {
-				t.Fatalf("AddRecordingGroupMember: %v", err)
+			if _, err := db.JoinRecordingGroup(ctx, userID, g.ID, newest); err != nil {
+				t.Fatalf("JoinRecordingGroup: %v", err)
 			}
 
 			want := groupPrimaryState{before, tc.choice}
@@ -344,6 +344,67 @@ func TestAddRecordingGroupMember_RechoosesOnlyAutoPrimary(t *testing.T) {
 			}
 			assertGroupFlags(t, db, want.primary, short, long, newest)
 		})
+	}
+}
+
+// Handing the choice back applies the rule to the current members at once, and
+// the primary follows it from then on.
+func TestSetRecordingGroupPrimaryAuto(t *testing.T) {
+	db := primaryChoiceTestDB(t)
+	ctx := context.Background()
+
+	for _, choice := range []string{PrimaryChoiceAuto, PrimaryChoiceUser, PrimaryChoiceLegacy} {
+		t.Run(choice, func(t *testing.T) {
+			userID := insertGroupRefreshTestUser(t, db)
+			short := insertPrimaryRuleActivity(t, db, userID, shortRich)
+			long := insertPrimaryRuleActivity(t, db, userID, longPoor)
+			g, err := db.CreateRecordingGroup(ctx, userID, []string{short, long}, "", "")
+			if err != nil {
+				t.Fatalf("CreateRecordingGroup: %v", err)
+			}
+			if choice != PrimaryChoiceAuto {
+				if _, err := db.Pool.Exec(ctx,
+					`UPDATE recording_groups SET primary_activity_id = $2, primary_choice = $3 WHERE id = $1`,
+					g.ID, short, choice,
+				); err != nil {
+					t.Fatalf("seed %s primary: %v", choice, err)
+				}
+			}
+
+			if err := db.SetRecordingGroupPrimaryAuto(ctx, userID, g.ID); err != nil {
+				t.Fatalf("SetRecordingGroupPrimaryAuto: %v", err)
+			}
+			if s := loadGroupPrimaryState(t, db, g.ID); s != (groupPrimaryState{long, PrimaryChoiceAuto}) {
+				t.Fatalf("state = %+v, want %s (auto)", s, long)
+			}
+			assertGroupFlags(t, db, long, short, long)
+
+			newest := insertPrimaryRuleActivity(t, db, userID, longest)
+			if _, err := db.JoinRecordingGroup(ctx, userID, g.ID, newest); err != nil {
+				t.Fatalf("JoinRecordingGroup: %v", err)
+			}
+			if s := loadGroupPrimaryState(t, db, g.ID); s != (groupPrimaryState{newest, PrimaryChoiceAuto}) {
+				t.Fatalf("state after join = %+v, want %s (auto)", s, newest)
+			}
+		})
+	}
+}
+
+func TestSetRecordingGroupPrimaryAuto_OtherUser(t *testing.T) {
+	db := primaryChoiceTestDB(t)
+	ctx := context.Background()
+	userID := insertGroupRefreshTestUser(t, db)
+	short := insertPrimaryRuleActivity(t, db, userID, shortRich)
+	long := insertPrimaryRuleActivity(t, db, userID, longPoor)
+	g, err := db.CreateRecordingGroup(ctx, userID, []string{short, long}, short, "")
+	if err != nil {
+		t.Fatalf("CreateRecordingGroup: %v", err)
+	}
+	if err := db.SetRecordingGroupPrimaryAuto(ctx, insertGroupRefreshTestUser(t, db), g.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+	if s := loadGroupPrimaryState(t, db, g.ID); s != (groupPrimaryState{short, PrimaryChoiceUser}) {
+		t.Fatalf("state = %+v, want %s (user)", s, short)
 	}
 }
 

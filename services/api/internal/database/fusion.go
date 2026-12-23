@@ -289,10 +289,15 @@ func (db *DB) GetAllFusionCandidatePairs(ctx context.Context, userID string) ([]
 // Multisport-Teilaktivitäten (parent_id IS NOT NULL) oder
 // Fusion-Quell-Aktivitäten (Spec §3.4, geprüft via activity_fusion_memberships).
 func (db *DB) GetMultisportChildIDs(ctx context.Context, activityIDs []string) (map[string]bool, error) {
+	return ungroupableActivityIDs(ctx, db.Pool, activityIDs)
+}
+
+// ungroupableActivityIDs implements GetMultisportChildIDs on q.
+func ungroupableActivityIDs(ctx context.Context, q Querier, activityIDs []string) (map[string]bool, error) {
 	if len(activityIDs) == 0 {
 		return map[string]bool{}, nil
 	}
-	rows, err := db.Pool.Query(ctx,
+	rows, err := q.Query(ctx,
 		`SELECT a.id FROM activities a WHERE a.id = ANY($1) AND (
 		    a.parent_id IS NOT NULL
 		    OR EXISTS (SELECT 1 FROM activity_fusion_memberships m WHERE m.source_id = a.id)

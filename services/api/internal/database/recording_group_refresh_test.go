@@ -316,6 +316,28 @@ func TestSetRecordingGroupPrimary_RefreshesGearTotalsAndHeatmap(t *testing.T) {
 	}
 }
 
+func TestSetRecordingGroupPrimaryAuto_RefreshesGearTotals(t *testing.T) {
+	db := groupRefreshTestDB(t)
+	ctx := context.Background()
+	f := setupGroupRefreshFixture(t, db)
+
+	// Make the secondary the rule's choice: it covers the most time.
+	if _, err := db.Pool.Exec(ctx,
+		`UPDATE activities SET ended_at = started_at + INTERVAL '20 hours' WHERE id = $1`, f.secondaryID,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetRecordingGroupPrimaryAuto(ctx, f.userID, f.groupID); err != nil {
+		t.Fatalf("SetRecordingGroupPrimaryAuto: %v", err)
+	}
+	if dist, count := gearTotals(t, db, f.gearB); dist != 19000 || count != 1 {
+		t.Fatalf("new primary gear totals = %v m / %d, want 19000 / 1", dist, count)
+	}
+	if dist, count := gearTotals(t, db, f.gearA); dist != 0 || count != 0 {
+		t.Fatalf("old primary gear totals = %v m / %d, want 0 / 0", dist, count)
+	}
+}
+
 func TestSetRecordingGroupPrimaryRefreshesChildOnlyGear(t *testing.T) {
 	db := groupRefreshTestDB(t)
 	for _, tc := range []struct {

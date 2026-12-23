@@ -108,7 +108,7 @@ func (h *Handler) revertFusionRows(ctx context.Context, w http.ResponseWriter, r
 	}
 	defer tx.Rollback(ctx)
 
-	revertLockAcquired, err := tryFusionLockTx(ctx, tx, userID)
+	revertLockAcquired, err := database.TryFusionLockTx(ctx, tx, userID)
 	if err != nil {
 		slog.Error("revert-fusion: advisory lock query failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "lock failed", r.URL.Path)
@@ -116,7 +116,7 @@ func (h *Handler) revertFusionRows(ctx context.Context, w http.ResponseWriter, r
 	}
 	if !revertLockAcquired {
 		slog.Warn("revert-fusion: advisory lock contention — another fusion operation in progress for this user", "user_id", userID)
-		httputil.WriteError(w, http.StatusConflict, "Conflict", "another fusion operation is already in progress for this user", r.URL.Path)
+		writeFusionConflict(w, r, fusionCodeBusy, "another fusion operation is already in progress for this user")
 		return reverted, false
 	}
 

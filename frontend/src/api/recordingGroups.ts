@@ -36,6 +36,11 @@ export async function setGroupPrimary(groupId: string, activityId: string): Prom
   })
 }
 
+/** Lets the automatic rule choose the primary recording, now and after every change of the members. */
+export async function setGroupPrimaryAuto(groupId: string): Promise<void> {
+  return apiClient<void>(`/recording-groups/${groupId}/primary`, { method: 'PATCH', body: { automatic: true } })
+}
+
 export async function setGroupSportType(groupId: string, sport: string | RecordingGroupSportPayload): Promise<void> {
   const body = typeof sport === 'string' ? { sport_type: sport } : sport
   return apiClient<void>(`/recording-groups/${groupId}/sport-type`, {
@@ -45,10 +50,25 @@ export async function setGroupSportType(groupId: string, sport: string | Recordi
 }
 
 /**
+ * Group recordings of the same trip without merging them.
+ * Throws ApiError with status 409 if an activity belongs to a group already,
+ * and otherwise with the codes of addGroupMember.
+ */
+export async function createRecordingGroup(activityIds: string[]): Promise<Pick<RecordingGroup, 'id'>> {
+  return apiClient<Pick<RecordingGroup, 'id'>>('/recording-groups', {
+    method: 'POST',
+    body: { activity_ids: activityIds },
+  })
+}
+
+/**
  * Add an activity to an existing recording group.
  * Idempotent: 200 if already a member.
  * Throws ApiError with status 409 if the activity belongs to a different group,
- * and with the code multisport_leg if it is a leg of a multisport activity.
+ * with the code multisport_leg if it is a leg of a multisport activity, and with
+ * fusion_busy while another fusion operation of the user runs.
+ * Status 400 with the code fusion_source means that it was merged into another
+ * activity.
  */
 export async function addGroupMember(groupId: string, activityId: string): Promise<void> {
   return apiClient<void>(`/recording-groups/${groupId}/members`, {
