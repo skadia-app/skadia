@@ -1,0 +1,208 @@
+package workshop
+
+import (
+	"encoding/json"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/gear"
+	"github.com/skadia-app/skadia/services/api/internal/gear/catalog"
+)
+
+func TestIdentityFreezesTechnicalData(t *testing.T) {
+	c, err := gear.MergePersonalCatalog(gear.Schema, gear.PersonalCatalog{
+		ComponentTypes:     []gear.ComponentType{{Key: "personal.chain", ParentKey: "bike.chain", Labels: gear.LocalizedString{"en": "Own chain"}}},
+		ComponentOverrides: map[string]gear.ComponentOverride{"bike.chain": {AttributeDefaults: map[string]any{"bike.speeds": 11, "dimensions": "default"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := IdentityInput{
+		Name: " Chain ", TypeKey: "personal.chain", Condition: "used", PresetGearTypeKey: "bike.road",
+		Attributes: map[string]any{"bike.speeds": 12},
+	}
+	item, err := ResolveIdentity(c, Target{PartTarget, "chain"}, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := item.Definition
+	if item.Name != "Chain" || item.Condition != "used" ||
+		item.PresetGearTypeKey != "bike.road" || item.Attributes["dimensions"] != "default" ||
+		d.Defaults.RotationMeasurement != "chain_elongation" || d.Numbers["bike.speeds"] != 12 ||
+		!slices.Equal(d.TypePath, []string{"personal.chain", "bike.chain"}) {
+		t.Fatalf("bad resolved data %+v", item)
+	}
+	c.ComponentTypes[len(c.ComponentTypes)-1].Labels["en"] = "renamed"
+	encoded, err := json.Marshal(item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved Identity
+	if err = json.Unmarshal(encoded, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.Labels["en"] != "Own chain" || saved.Fields["dimensions"].ValueType != "string" ||
+		saved.UnitGroups["percent"].CanonicalUnit != "%" {
+		t.Fatalf("snapshot changed %+v", saved)
+	}
+	legacy := LegacyDefinition(c, Target{PartTarget, "old"}, "personal.chain", "", map[string]any{"dimensions": "12"})
+	if _, has := legacy.Numbers["bike.speeds"]; has || legacy.Template != nil || legacy.Defaults == nil {
+		t.Fatalf("invented legacy values: %+v", legacy)
+	}
+}
+
+func TestIdentityTemplateInputsAndSportDefaults(t *testing.T) {
+	c := gear.AccountCatalog{GearSchema: gear.Schema}
+	input := IdentityInput{TypeKey: "bike.road", Name: "Bike", TemplateKey: "bike",
+		Attributes: map[string]any{"bike.drivetrain_type": "chain_derailleur", "bike.speeds": 12},
+		Modifiers:  map[string]any{"is_electric": true},
+	}
+	bike, err := ResolveIdentity(c, Target{GearTarget, "bike"}, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bike.Condition != "new" || bike.Scope != "bike" || bike.Definition.Scope != "bike" ||
+		bike.Definition.Options["bike.drivetrain_type"] != "chain_derailleur" || bike.Definition.Numbers["bike.speeds"] != 12 ||
+		bike.Definition.Template.Key != "bike" || len(bike.ApplicableSportPredicates) == 0 ||
+		len(bike.OptionSets["bike.drivetrain_type"].Options) == 0 {
+		t.Fatalf("bad bike %+v", bike)
+	}
+	input.ApplicableSportPredicates = []gear.GearDefaultPredicate{}
+	bike, err = ResolveIdentity(c, Target{GearTarget, "bike"}, input)
+	if err != nil || bike.ApplicableSportPredicates == nil || len(bike.ApplicableSportPredicates) != 0 {
+		t.Fatalf("explicit empty sport selection: %v, %v", bike.ApplicableSportPredicates, err)
+	}
+	input.Attributes["bike.drivetrain_type"] = "custom transmission"
+	bike, err = ResolveIdentity(c, Target{GearTarget, "bike"}, input)
+	if err != nil || bike.Attributes["bike.drivetrain_type"] != "custom transmission" || bike.Definition.Options["bike.drivetrain_type"] != "" {
+		t.Fatalf("free text affected compatibility: %v, %v", bike.Definition.Options, err)
+	}
+	input.TemplateKey = ""
+	if _, err := ResolveIdentity(c, Target{GearTarget, "bike"}, input); err == nil {
+		t.Fatal("template fields leaked into the system type")
+	}
+}
+
+func TestIdentityCustomEquipmentCategory(t *testing.T) {
+	c := gear.AccountCatalog{GearSchema: gear.Schema}
+	item, err := ResolveIdentity(c, Target{GearTarget, "tank"}, IdentityInput{TypeKey: "other", Scope: "diving", Name: "Tank", SubType: "Cylinder"})
+	if err != nil || item.Scope != "diving" || item.Definition.Scope != "diving" || item.SubType != "Cylinder" {
+		t.Fatalf("custom gear: %+v, %v", item, err)
+	}
+}
+
+func TestIdentityRejectsInvalidInput(t *testing.T) {
+	c := gear.AccountCatalog{GearSchema: gear.Schema}
+	for _, tc := range []struct {
+		kind  string
+		input IdentityInput
+	}{
+		{PartTarget, IdentityInput{TypeKey: "bike.chain", Name: "  "}},
+		{PartTarget, IdentityInput{TypeKey: "personal.foreign", Name: "A"}},
+		{PartTarget, IdentityInput{TypeKey: "bike.chain", Name: "A", TemplateKey: "bike.wheel"}},
+		{PartTarget, IdentityInput{TypeKey: "bike.chain", Name: "A", Condition: "retired"}},
+		{PartTarget, IdentityInput{TypeKey: "bike.chain", Name: "A", PurchasedAt: "2026-02-29"}},
+		{PartTarget, IdentityInput{TypeKey: "bike.chain", Name: "A", PresetGearTypeKey: "shoes"}},
+		{PartTarget, IdentityInput{TypeKey: "bike.chain", Name: "A", Attributes: map[string]any{"bike.speeds": "12"}}},
+		{GearTarget, IdentityInput{TypeKey: "bike.consumable.tire_sealant", Name: "A", TemplateKey: "bike"}},
+		{GearTarget, IdentityInput{TypeKey: "bike", Name: "A", Scope: "shoes"}},
+		{GearTarget, IdentityInput{TypeKey: "other", Name: "A", Scope: "missing"}},
+		{GearTarget, IdentityInput{TypeKey: "bike", Name: "A", TemplateKey: "bike.wheel"}},
+		{GearTarget, IdentityInput{TypeKey: "bike", Name: "A", TemplateKey: "bike", Attributes: map[string]any{"bike.drivetrain_type": true}}},
+		{GearTarget, IdentityInput{TypeKey: "bike", Name: "A", Modifiers: map[string]any{"is_indoor": "true"}}},
+		{PartTarget, IdentityInput{TypeKey: "bike.chain", Name: "A", Attributes: map[string]any{"gtin": "4006381333932"}}},
+		{PartTarget, IdentityInput{TypeKey: "bike.chain", Name: "A", Attributes: map[string]any{"gtin": 4006381333931.0}}},
+		{PartTarget, IdentityInput{TypeKey: "bike.chain", Name: "A", Attributes: map[string]any{"manufacturer_part_number": " CN-116"}}},
+		{PartTarget, IdentityInput{TypeKey: "bike.chain", Name: "A", Attributes: map[string]any{"model_year": 2020}}},
+		{GearTarget, IdentityInput{TypeKey: "bike", Name: "A", Attributes: map[string]any{"model_year": 1899}}},
+		{GearTarget, IdentityInput{TypeKey: "bike", Name: "A", Attributes: map[string]any{"model_year": 2020.5}}},
+	} {
+		if _, err := ResolveIdentity(c, Target{tc.kind, "id"}, tc.input); err == nil {
+			t.Errorf("accepted %+v", tc.input)
+		}
+	}
+}
+
+// Every part and equipment type takes a trade item number and a
+// manufacturer part number; equipment also takes a model year.
+func TestIdentityCatalogAttributes(t *testing.T) {
+	c := gear.AccountCatalog{GearSchema: gear.Schema}
+	part, err := ResolveIdentity(c, Target{PartTarget, "chain"}, IdentityInput{TypeKey: "bike.chain", Name: "Chain",
+		Attributes: map[string]any{"gtin": "4006381333931", "manufacturer_part_number": "CN-116"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if part.Attributes["gtin"] != "4006381333931" || part.Fields["manufacturer_part_number"].ValueType != "string" {
+		t.Fatalf("part attributes %+v", part)
+	}
+	bike, err := ResolveIdentity(c, Target{GearTarget, "bike"}, IdentityInput{TypeKey: "bike.road", Name: "Road",
+		Attributes: map[string]any{"model_year": time.Now().Year() + 1, "gtin": "96385074"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bike.Attributes["model_year"] != float64(time.Now().Year()+1) {
+		t.Fatalf("bike %+v", bike)
+	}
+	// A type default cannot carry an item's own numbers.
+	if _, err := gear.MergePersonalCatalog(gear.Schema, gear.PersonalCatalog{
+		ComponentOverrides: map[string]gear.ComponentOverride{"bike.chain": {AttributeDefaults: map[string]any{"gtin": "96385074"}}},
+	}); err == nil {
+		t.Fatal("accepted a trade item number as a type default")
+	}
+}
+
+// An identity records only the replay defaults of a catalog type; display
+// defaults come from today's catalog. Identities written with a complete
+// block keep their recorded replay fields, and a type the catalog no longer
+// knows keeps its recorded block.
+func TestIdentityRecordsReplayDefaultsOnly(t *testing.T) {
+	c := gear.AccountCatalog{GearSchema: gear.Schema}
+	r := c.WorkshopCatalog()
+	tire, err := ResolveIdentity(c, Target{PartTarget, "tire"}, IdentityInput{TypeKey: "bike.tire", Name: "Tire"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := tire.Definition.Defaults
+	if d == nil || d.Behavior != "reusable" || !slices.Equal(d.Scopes, []string{"bike"}) || d.Icon != "" || len(d.Measurements) != 0 || d.Ages {
+		t.Fatalf("recorded defaults %+v", d)
+	}
+	live := tire.Definition.LiveDefaults(r).Defaults
+	if live.Icon != "tire" || len(live.Measurements) != 1 || !live.Ages {
+		t.Fatalf("live defaults %+v", live)
+	}
+
+	old := tire.Definition
+	old.Defaults = &catalog.PartDefaults{Behavior: "set", Scopes: []string{"other"}, Icon: "old_icon", Metrics: []string{"duration"}}
+	shown := old.LiveDefaults(r).Defaults
+	if shown.Behavior != "set" || !slices.Equal(shown.Scopes, []string{"other"}) || shown.Icon != "tire" || !slices.Equal(shown.Metrics, live.Metrics) {
+		t.Fatalf("old block shown as %+v", shown)
+	}
+	gone := old
+	gone.TypeKey = "bike.retired_type"
+	if kept := gone.LiveDefaults(r).Defaults; kept.Icon != "old_icon" || kept.Behavior != "set" {
+		t.Fatalf("unknown type shown as %+v", kept)
+	}
+
+	personal, err := gear.MergePersonalCatalog(gear.Schema, gear.PersonalCatalog{
+		ComponentTypes: []gear.ComponentType{{Key: "personal.tire", ParentKey: "bike.tire", Labels: gear.LocalizedString{"en": "Own tire"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := ResolveIdentity(personal, Target{PartTarget, "own"}, IdentityInput{TypeKey: "personal.tire", Name: "Own"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if own.Definition.Defaults.Icon != "tire" || len(own.Definition.Defaults.Measurements) != 1 {
+		t.Fatalf("personal type lost its defaults %+v", own.Definition.Defaults)
+	}
+}
+
+func TestConfirmedReviewStates(t *testing.T) {
+	for review, want := range map[string]bool{ReviewNone: true, ReviewConfirmed: true, ReviewPending: false, ReviewRejected: false, ReviewConverted: false, "": false} {
+		if Confirmed(review) != want {
+			t.Errorf("%q: %v", review, !want)
+		}
+	}
+}
