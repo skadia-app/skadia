@@ -144,7 +144,6 @@ export function useLayerOrder() {
       const [item] = next.splice(fromIdx, 1)
       if (toKey === null) {
         const zone = fallbackZone ?? item.zone
-        item.zone = zone
         let insertIdx = next.length
         for (let i = next.length - 1; i >= 0; i--) {
           if (next[i].zone === zone) {
@@ -153,15 +152,11 @@ export function useLayerOrder() {
           }
           if (i === 0) insertIdx = 0
         }
-        next.splice(insertIdx, 0, item)
+        next.splice(insertIdx, 0, { ...item, zone })
       } else {
         const toIdx = next.findIndex(e => e.key === toKey)
-        if (toIdx < 0) {
-          next.splice(fromIdx, 0, item)
-          return prev
-        }
-        item.zone = next[toIdx].zone
-        next.splice(toIdx, 0, item)
+        if (toIdx < 0) return prev
+        next.splice(toIdx, 0, { ...item, zone: next[toIdx].zone })
       }
       persist(next)
       return next

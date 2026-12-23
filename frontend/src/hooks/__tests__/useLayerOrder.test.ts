@@ -30,6 +30,25 @@ describe('useLayerOrder applyOrder', () => {
   })
 })
 
+describe('useLayerOrder moveTo', () => {
+  beforeEach(() => localStorage.clear())
+  afterEach(() => localStorage.clear())
+
+  it.each([
+    ['the end of a zone', 'summits', null],
+    ['another entry', 'waters', 'coverage-noise'],
+  ])('moves to %s without changing the previous order or the default one', (_, key, target) => {
+    const { result } = renderHook(() => useLayerOrder())
+    const before = result.current.layerEntries
+    const copy = structuredClone(before)
+    act(() => result.current.moveTo(key, target, 'below'))
+    expect(result.current.layerEntries.find(e => e.key === key)?.zone).toBe('below')
+    expect(before).toEqual(copy)
+    localStorage.clear()
+    expect(renderHook(() => useLayerOrder()).result.current.layerEntries).toEqual(copy)
+  })
+})
+
 describe('useLayerOrder summit ids', () => {
   beforeEach(() => {
     localStorage.clear()
