@@ -20,7 +20,8 @@ import { PartMaintenance } from './PartMaintenance'
 import { usePartActionLabel } from './usePartActionLabel'
 import { PartUsage } from './PartUsage'
 import { formatAgeSince, formatPartAge, partAgeBasis } from './partAge'
-import { formatLocalDay, partDate } from './dates'
+import { formatLocalDay, partDate, partInstant } from './dates'
+import { Timeline } from './Timeline'
 import {
   partPositionLabel,
   partStateLabel,
@@ -33,7 +34,7 @@ import {
 } from './partPresentation'
 import { secondaryClass, inlineLinkClass, primaryClass } from './controls'
 import { usageMetricLabels } from '@/lib/gearUsageMetrics'
-import type { WorkshopSelection } from './selection'
+import { usePartSelection, type WorkshopSelection } from './selection'
 import { brandModelName } from './identityCodes'
 import { confirmed } from './rows'
 import { PartNumber } from './PartNumber'
@@ -59,13 +60,13 @@ export interface PartDetailProps {
   beside?: boolean
 }
 
-type DetailTab = 'maintenance' | 'usage' | 'measurements'
+type DetailTab = 'maintenance' | 'usage' | 'history' | 'measurements'
 
 const mainAction = 'grow basis-24 whitespace-nowrap'
 export function PartDetail({
   partId,
   query,
-  selection,
+  selection: page,
   onClose,
   onChange,
   maintenance: listed,
@@ -84,6 +85,7 @@ export function PartDetail({
   const selectTab = (next: string) => setTabState({ partId, tab: next as DetailTab })
   const schema = useGearSchema()
   const language = supportedLanguageFrom(i18n.language)
+  const { selection, day } = usePartSelection(page, partId)
   const partFilters: WorkshopFilters = {
     ...query,
     ...selection.range,
@@ -138,6 +140,9 @@ export function PartDetail({
     location.slot &&
     ((!location.parentId && positionLabel?.(location.slot)) ||
       partPositionLabel(location.slot, holderTemplate, language, schema))
+  // The history names positions on the equipment, e.g. the rear tyre.
+  const timelinePosition = (key: string) =>
+    positionLabel?.(key) || partPositionLabel(key, holderGear ? holderTemplate : undefined, language, schema)
   // A proposal takes no changes before it is confirmed.
   const actions = !!onChange && !selection.historical && confirmed(row)
   const typeLabel = partTypeLabel(schema, row, language)
@@ -200,6 +205,17 @@ export function PartDetail({
           </button>
         )}
       </div>
+      {day && (
+        <p
+          role="status"
+          className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-neutral-200 px-3 py-2 text-sm dark:border-neutral-800"
+        >
+          <span>{t('workshop.range.partOn', { date: partInstant(day, zone, i18n.language) })}</span>
+          <button type="button" className={inlineLinkClass} onClick={() => selection.setAsOf()}>
+            {t('workshop.range.leavePartDay')}
+          </button>
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
         <span className="rounded-full bg-neutral-100 px-2 py-0.5 font-medium text-neutral-800 dark:bg-neutral-800 dark:text-neutral-200">
           {[t(partStateLabel(location)), location.parentId ? parentName : gearName, position]
@@ -278,12 +294,21 @@ export function PartDetail({
           </DropdownMenu>
         </div>
       )}
+      {selection.historical && onChange && (
+        <button
+          type="button"
+          className={secondaryClass}
+          onClick={() => (day ? onChange('backdate', row, undefined, { at: day }) : onChange('backdate', row))}
+        >
+          {t('workshop.parts.actions.backdate')}
+        </button>
+      )}
       <Tabs value={tab} onValueChange={selectTab}>
         <TabsList
           aria-label={t('workshop.parts.detailTabs')}
           className="h-auto w-full flex-wrap justify-start gap-x-1 rounded-none border-b border-neutral-200 bg-transparent p-0 dark:border-neutral-800 dark:bg-transparent"
         >
-          {['maintenance', 'usage', ...(renderMeasurements ? ['measurements'] : [])].map(tab => (
+          {['maintenance', 'usage', 'history', ...(renderMeasurements ? ['measurements'] : [])].map(tab => (
             <TabsTrigger
               key={tab}
               value={tab}
@@ -321,6 +346,15 @@ export function PartDetail({
             place={
               selection.historical ? undefined : { parent: parentName || undefined, position: position || undefined }
             }
+          />
+        </TabsContent>
+        <TabsContent value="history" className="pt-1">
+          <Timeline
+            query={partFilters}
+            view={detail.data}
+            equipmentNames={equipmentNames}
+            positionLabel={timelinePosition}
+            onSnapshot={selection.setAsOf}
           />
         </TabsContent>
         {renderMeasurements && (

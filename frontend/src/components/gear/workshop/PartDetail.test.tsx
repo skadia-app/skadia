@@ -1,7 +1,7 @@
 import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type {
   WorkshopCounter,
@@ -203,15 +203,19 @@ function respond(row: WorkshopRow = tire, intervals = sections) {
 
 function Harness({ props = {} }: { props?: Partial<PartDetailProps> }) {
   const selection = useWorkshopSelection('UTC', new Date(now))
+  const where = useLocation()
   return (
-    <PartDetail
-      partId="tire"
-      query={{ gear: 'first-bike' }}
-      selection={selection}
-      equipmentNames={equipmentNames}
-      positionLabel={position => (position === 'front' ? 'Front' : 'Rear')}
-      {...props}
-    />
+    <>
+      <PartDetail
+        partId="tire"
+        query={{ gear: 'first-bike' }}
+        selection={selection}
+        equipmentNames={equipmentNames}
+        positionLabel={position => (position === 'front' ? 'Front' : 'Rear')}
+        {...props}
+      />
+      <div data-testid="search">{where.search}</div>
+    </>
   )
 }
 
@@ -449,6 +453,56 @@ it('offers a position to a mounted part that can still take one', async () => {
   }))
   show('', { onChange })
   expect(screen.queryByRole('button', { name: 'Assign position' })).toBeNull()
+})
+
+it('reads an earlier date as read-only, offers a past entry and keeps today’s tasks reachable at their own place', async () => {
+  respond()
+  const onChange = vi.fn()
+  const openTask = vi.fn()
+  const user = userEvent.setup()
+  const maintenance: WorkshopPartMaintenance = {
+    tasks: [{ id: 'check', label: 'Inspect tread', state: 'overdue', onOpen: openTask }],
+  }
+  show('?asOf=2026-02-10', { onChange, maintenance })
+  expect(status()).toBe('Mounted · First bicycle · Front')
+  expect(screen.queryByRole('button', { name: /^swap$/i })).toBeNull()
+  expect(screen.queryByRole('button', { name: /log maintenance/i })).toBeNull()
+  expect(screen.queryByRole('button', { name: /more actions/i })).toBeNull()
+  expect(screen.getByText(/^status today$/i)).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: 'Inspect tread' }))
+  expect(openTask).toHaveBeenCalledOnce()
+  await user.click(screen.getByRole('button', { name: /add a past entry/i }))
+  expect(onChange).toHaveBeenCalledExactlyOnceWith('backdate', expect.objectContaining({ name: 'Front tire' }))
+})
+
+it('shows the part at an earlier day chosen in its history and leaves the page as it is', async () => {
+  respond()
+  const user = userEvent.setup()
+  const onChange = vi.fn()
+  show('?from=2026-01-01&through=2026-06-30', { onChange })
+  await user.click(tab(/^history$/i))
+  await user.click(screen.getByRole('button', { name: /^list$/i }))
+  await user.click(screen.getByRole('button', { name: /Front tire #42 · Feb 1, 2026 to Mar 1, 2026/ }))
+  expect(screen.getByRole('heading', { name: 'Front tire #42', level: 4 })).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: /view at mounting time/i }))
+  const search = () => screen.getByTestId('search').textContent
+  expect(search()).toBe('?from=2026-01-01&through=2026-06-30')
+  expect(status()).toBe('Mounted · First bicycle · Front')
+  expect(screen.getByRole('status')).toHaveTextContent('State of this part on Feb 1, 2026')
+  // Nothing is changed at a past day; a past entry starts with it.
+  expect(screen.queryByRole('button', { name: /^swap$/i })).toBeNull()
+  await user.click(screen.getByRole('button', { name: /add a past entry/i }))
+  expect(onChange).toHaveBeenCalledExactlyOnceWith(
+    'backdate',
+    expect.objectContaining({ name: 'Front tire' }),
+    undefined,
+    {
+      at: mountedFirst,
+    },
+  )
+  await user.click(screen.getByRole('button', { name: 'Leave this date' }))
+  expect(status()).toBe('Mounted · First bicycle · Rear')
+  expect(search()).toBe('?from=2026-01-01&through=2026-06-30')
 })
 
 it('adds the measurements tab only when measurements are provided', () => {
