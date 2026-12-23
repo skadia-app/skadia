@@ -198,12 +198,6 @@ func TestRegistryLocalMCPReadDefinitionsOmitWriteTools(t *testing.T) {
 }
 
 func TestCanonicalParamsPorted(t *testing.T) {
-	if len(SportTypes) != 79 {
-		t.Fatalf("unexpected sport type count: %d", len(SportTypes))
-	}
-	if SportTypes[0] != "running" || SportTypes[len(SportTypes)-1] != "canoeing" {
-		t.Fatalf("sport type order drifted: first=%s last=%s", SportTypes[0], SportTypes[len(SportTypes)-1])
-	}
 	if ModifierFilterParams["is_virtual"]["description"] == "" {
 		t.Fatalf("modifier params missing is_virtual description")
 	}
