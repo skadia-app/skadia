@@ -1,6 +1,14 @@
 import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { WorkshopAssemblyAction, WorkshopEffects, WorkshopOperation } from '@/api/workshop'
+import {
+  counterMetrics,
+  type CounterMetric,
+  isWholeMetric,
+  metricInput,
+  usageMetricLabels,
+} from '@/lib/gearUsageMetrics'
+import { useUser } from '@/providers/UserProvider'
 import { NumberField } from '../NumberField'
 import { ChangeTime, type ChangeTimeValue } from '../ChangeTime'
 import {
@@ -11,7 +19,10 @@ import {
 } from '../changeTimeValue'
 import { fieldClass, inputClass, mutedClass } from '../controls'
 import { historyTargetName, type FactProps } from './HistoryFacts'
+import { Choice } from '../editor/fields'
 import { workProblem } from '../editor/workRules'
+import { UnitField } from '../equipment/EquipmentOpeningFields'
+import { validBalance } from '../openingShare'
 import type { AnchorDrift } from '../activityAnchors'
 import { servicePayload } from './historyModel'
 import { statusLabel } from '../partPresentation'
@@ -20,6 +31,8 @@ export interface CorrectionDraft {
   time: ChangeTimeValue
   data: WorkshopEffects
   quantities: Record<number, string>
+  /** What is typed for the recorded usage; a metric nobody touched is missing. */
+  balances: Partial<Record<CounterMetric, string>>
   pointValue?: string
   keepAnchor: boolean
 }
@@ -54,6 +67,7 @@ export function startCorrection(
       servicePayload(operation)?.point?.value === undefined
         ? undefined
         : String(servicePayload(operation)?.point?.value),
+    balances: {},
     keepAnchor: !drift && !!data.anchor,
   }
 }
@@ -120,6 +134,8 @@ export function resolvedCorrection(
     const problem = amountProblem(action, draft.quantities[index], setSizes(action.partId))
     if (problem) return { problem }
   }
+  if (Object.entries(draft.data.balances ?? {}).some(([metric, value]) => !validBalance(metric, value)))
+    return { problem: 'workshop.equipment.errors.openingValues' }
   if (draft.pointValue !== undefined && (!draft.pointValue.trim() || !Number.isFinite(Number(draft.pointValue))))
     return { problem: 'workshop.care.problems.reading' }
   const actions = draft.data.actions?.map((action, index) => withAmount(action, draft.quantities[index]))
@@ -206,6 +222,7 @@ export function CorrectionFields({
           />
         </label>
       )}
+      <BalanceCorrections operation={operation} draft={draft} update={update} />
       {draft.data.actions?.map((action, index) => (
         <ActionCorrection
           key={`${action.partId}:${action.kind}:${index}`}
@@ -266,6 +283,63 @@ export function CorrectionFields({
         </>
       )}
     </div>
+  )
+}
+
+/** The usage an opening balance, or the share of one, states. */
+function BalanceCorrections({
+  operation,
+  draft,
+  update,
+}: {
+  operation: WorkshopOperation
+  draft: CorrectionDraft
+  update: (value: CorrectionDraft) => void
+}) {
+  const { t } = useTranslation()
+  const { units } = useUser()
+  const recorded = operation.data?.balances
+  const metrics = counterMetrics.filter(metric => recorded?.[metric] !== undefined)
+  if (!recorded || !metrics.length) return null
+  return (
+    <>
+      <div className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
+        {metrics.map(metric => {
+          const original = recorded[metric]
+          const input = metricInput(metric, units)
+          return (
+            <UnitField
+              key={metric}
+              label={t(usageMetricLabels[metric])}
+              unit={input.unit}
+              whole={isWholeMetric(metric)}
+              value={draft.balances[metric] ?? input.text(original ?? 0)}
+              onChange={text =>
+                update({
+                  ...draft,
+                  balances: { ...draft.balances, [metric]: text },
+                  data: {
+                    ...draft.data,
+                    balances: {
+                      ...draft.data.balances,
+                      [metric]: text.trim() ? input.value(text, original) : Number.NaN,
+                    },
+                  },
+                })
+              }
+            />
+          )
+        })}
+      </div>
+      {operation.kind === 'opening' && (
+        <Choice
+          checked={!!draft.data.estimated}
+          onChange={estimated => update({ ...draft, data: { ...draft.data, estimated } })}
+        >
+          {t('workshop.editor.estimated')}
+        </Choice>
+      )}
+    </>
   )
 }
 

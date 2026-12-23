@@ -181,4 +181,33 @@ describe('Corrections in the history', () => {
     expect(dialog().getAllByText(/in deinem Bestand/)).toHaveLength(1)
     expect(dialog().getByText(/^Alle 3 Teile bleiben in deinem Bestand/)).toBeInTheDocument()
   })
+
+  it('corrects a recorded opening balance in the units of the account', async () => {
+    const opening = careOperation('opened', {
+      kind: 'opening',
+      data: { balances: { distance_m: 500_000, activity_count: 12 }, estimated: true },
+    })
+    show({ ...seed, records: { operations: [opening] } })
+    const listed = await entry('opened')
+    expect(listed.getByText('500,0 km')).toBeVisible()
+    expect(listed.getByText('Die Werte sind geschätzt')).toBeVisible()
+    fireEvent.click(listed.getByRole('button', { name: 'Korrigieren' }))
+    const distance = dialog().getByRole('textbox', { name: 'Distanz (km)' })
+    expect(distance).toHaveValue('500')
+    const button = dialog().getByRole('button', { name: 'Änderungen prüfen' })
+    await vi.waitFor(() => expect(button).toBeEnabled())
+    fireEvent.change(distance, { target: { value: '' } })
+    expect(button).toBeDisabled()
+    expect(button).toHaveAccessibleDescription(/^Anfangsstände müssen mindestens null betragen/)
+    fireEvent.change(distance, { target: { value: '620,5' } })
+    fireEvent.click(dialog().getByRole('checkbox', { name: 'Die Werte sind geschätzt' }))
+    review()
+    expect(start.mock.lastCall?.[0]).toMatchObject([
+      {
+        kind: 'opening',
+        supersedes: 'opened',
+        data: { balances: { distance_m: 620_500, activity_count: 12 }, estimated: false },
+      },
+    ])
+  })
 })

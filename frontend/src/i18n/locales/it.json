@@ -8205,6 +8205,9 @@
       },
       "zone": {
         "effect": "I momenti registrati restano gli stessi, ma il loro giorno di calendario può spostarsi. I piani di manutenzione esistenti mantengono il loro fuso orario."
+      },
+      "errors": {
+        "openingValues": "I valori iniziali devono essere maggiori o uguali a zero. Inserisci il numero di attività come numero intero."
       }
     },
     "history": {

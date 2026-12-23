@@ -8205,6 +8205,9 @@
       },
       "zone": {
         "effect": "Recorded times stay the same, but the calendar day they fall on can shift. Existing maintenance plans keep their previous time zone."
+      },
+      "errors": {
+        "openingValues": "Opening balances must be zero or greater. Enter the activity count as a whole number."
       }
     },
     "history": {

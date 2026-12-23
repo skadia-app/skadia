@@ -8205,6 +8205,9 @@
       },
       "zone": {
         "effect": "Gespeicherte Zeitpunkte bleiben gleich, ihr Kalendertag kann sich dadurch verschieben. Bestehende Wartungspläne behalten ihre bisherige Zeitzone."
+      },
+      "errors": {
+        "openingValues": "Anfangsstände müssen mindestens null betragen. Gib die Anzahl der Aktivitäten als ganze Zahl an."
       }
     },
     "history": {

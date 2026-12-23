@@ -8205,6 +8205,9 @@
       },
       "zone": {
         "effect": "Los momentos registrados no cambian, pero su día del calendario puede desplazarse. Los planes de mantenimiento existentes conservan su zona horaria."
+      },
+      "errors": {
+        "openingValues": "Los valores iniciales deben ser mayores o iguales a cero. Introduce el número de actividades como un entero."
       }
     },
     "history": {

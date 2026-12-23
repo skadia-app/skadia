@@ -8205,6 +8205,9 @@
       },
       "zone": {
         "effect": "Les moments enregistrés restent les mêmes, mais leur jour de calendrier peut se décaler. Les plans d’entretien existants gardent leur fuseau horaire."
+      },
+      "errors": {
+        "openingValues": "Les valeurs initiales doivent être positives ou nulles. Saisis un nombre entier d’activités."
       }
     },
     "history": {
