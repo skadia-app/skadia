@@ -24,6 +24,7 @@ import { useWorkshopSelection } from '@/components/gear/workshop/selection'
 import { useRecords } from '@/components/gear/workshop/useRecords'
 import { useWorkshopNotice } from '@/components/gear/workshop/useWorkshopNotice'
 import { useWorkshopEditors } from '@/components/gear/workshop/WorkshopEditors'
+import { WorkshopTakeoverNotice } from '@/components/gear/workshop/WorkshopTakeoverNotice'
 import { ScrollFade } from '@/components/gear/workshop/ScrollFade'
 import { WorkshopHeader } from '@/components/gear/workshop/WorkshopHeader'
 import { normalizeDetailSearch, useWorkshopLinks } from '@/components/gear/workshop/workshopLinks'
@@ -44,7 +45,7 @@ function useWorkshopMode(gearId?: string) {
   const view = base.data?.activated ? base.data : undefined
   const mode = view ? 'workshop' : base.data || base.isError || !enabled ? 'legacy' : 'pending'
   const unavailable = base.isError && !(base.error instanceof ApiError && base.error.status === 404)
-  return { mode, view, unavailable } as const
+  return { mode, view, takeover: base.data?.takeover, unavailable } as const
 }
 
 /**
@@ -156,6 +157,8 @@ function GearDetail({ id }: { id?: string }) {
       >
         <span>&#8592;</span> {t('gearPages.detail.allGear')}
       </Link>
+
+      <WorkshopTakeoverNotice takeover={workshop.takeover} />
 
       {editing ? (
         <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-6">

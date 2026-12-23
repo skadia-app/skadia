@@ -8864,6 +8864,50 @@
         "undated": "Senza data"
       }
     },
+    "takeoverNotice": {
+      "title": "Il passaggio alla cronologia del Workshop è in attesa",
+      "metric": "Valore interessato: {{metric}}.",
+      "items": "Voci interessate",
+      "unnamedGear": "Attrezzatura senza nome",
+      "unnamedPart": "Componente senza nome",
+      "atGear": "su {{gear}}",
+      "openGear": "Apri {{gear}}",
+      "openStock": "Vai all’attrezzatura",
+      "cause": {
+        "balance_loss": "Il totale salvato per {{metric}} non si può ricavare dalle tue attività. Controlla il valore e la data di montaggio.",
+        "invalid_identity": "La voce è registrata due volte.",
+        "unresolved_assignment": "Alcune attività sono assegnate a questa attrezzatura, che non esiste più. Assegnale a un’altra attrezzatura.",
+        "invalidParent": "Il componente è montato su una voce a cui non si adatta. Montalo sull’attrezzatura o su un gruppo adatto.",
+        "fillRequiresAssembly": "Il riempimento non è assegnato a nessuna ruota. Assegnalo alla ruota in cui si trova.",
+        "initialFillRequired": "Per il rabbocco manca il primo riempimento. Registra prima il riempimento.",
+        "other": "Questa voce non si può trasferire così nella cronologia. Controlla i suoi dati."
+      },
+      "unbalanced": {
+        "balance_loss": "I totali salvati non si possono ricavare completamente dalle tue attività e dai valori iniziali.",
+        "invalid_identity": "Un’attrezzatura o un componente è registrato due volte o senza un identificativo valido.",
+        "unresolved_assignment": "Un’attività è assegnata a un’attrezzatura che non esiste più.",
+        "cost_overflow": "La somma dei costi registrati è troppo alta per essere trasferita.",
+        "source_totals": "I tuoi dati sono cambiati durante la verifica e non tornano.",
+        "other": "I tuoi dati precedenti sull’attrezzatura non tornano.",
+        "action": "Nel frattempo tutto funziona come sempre. Appena i dati dell’attrezzatura cambiano, la verifica riparte automaticamente. Se l’avviso resta, contatta l’amministrazione."
+      },
+      "blocked": {
+        "message": "Alcuni dei tuoi dati precedenti non si possono trasferire nella cronologia.",
+        "action": "Nel frattempo tutto funziona come sempre. Appena modifichi i dati interessati, la verifica riparte automaticamente. Se l’avviso resta, contatta l’amministrazione."
+      },
+      "retrying": {
+        "message": "L’ultimo tentativo ha incontrato un problema temporaneo.",
+        "at": "Un nuovo tentativo parte automaticamente il {{time}}. Non devi fare nulla.",
+        "later": "Un nuovo tentativo parte automaticamente. Non devi fare nulla."
+      },
+      "fixItems": "Nel frattempo tutto funziona come sempre. Dopo la tua modifica, la verifica riparte automaticamente.",
+      "failed": {
+        "title": "Il passaggio alla cronologia del Workshop non è riuscito",
+        "permanent": "Durante il trasferimento dei dati della tua attrezzatura si è verificato un errore che un nuovo tentativo non risolverebbe.",
+        "exhausted": "Diversi tentativi non sono riusciti per un problema del server.",
+        "action": "I tuoi dati attuali sono invariati e tutto funziona come sempre. L’amministrazione è stata informata. Un nuovo tentativo parte automaticamente dopo un aggiornamento del server o una modifica alla tua attrezzatura."
+      }
+    },
     "names": {
       "purchased": "acquistato il {{date}}",
       "created": "aggiunto il {{date}}",

@@ -8864,6 +8864,50 @@
         "undated": "Sans date"
       }
     },
+    "takeoverNotice": {
+      "title": "Le passage à l’historique de l’atelier est en attente",
+      "metric": "Valeur concernée : {{metric}}.",
+      "items": "Entrées concernées",
+      "unnamedGear": "Équipement sans nom",
+      "unnamedPart": "Pièce sans nom",
+      "atGear": "sur {{gear}}",
+      "openGear": "Ouvrir {{gear}}",
+      "openStock": "Aller à l’équipement",
+      "cause": {
+        "balance_loss": "Le total enregistré pour {{metric}} ne peut pas être déduit de tes activités. Vérifie la valeur et la date de montage.",
+        "invalid_identity": "L’entrée est enregistrée en double.",
+        "unresolved_assignment": "Des activités sont associées à cet équipement, qui n’existe plus. Associe-les à un autre équipement.",
+        "invalidParent": "La pièce est montée sur une entrée qui ne lui correspond pas. Monte-la sur l’équipement ou sur un ensemble adapté.",
+        "fillRequiresAssembly": "Le remplissage n’est associé à aucune roue. Associe-le à la roue dans laquelle il se trouve.",
+        "initialFillRequired": "Le premier remplissage manque pour l’appoint. Enregistre d’abord le remplissage.",
+        "other": "Cette entrée ne peut pas être reprise telle quelle dans l’historique. Vérifie ses données."
+      },
+      "unbalanced": {
+        "balance_loss": "Les totaux enregistrés ne peuvent pas être entièrement déduits de tes activités et de tes valeurs initiales.",
+        "invalid_identity": "Un équipement ou une pièce est enregistré en double ou sans identifiant valide.",
+        "unresolved_assignment": "Une activité est associée à un équipement qui n’existe plus.",
+        "cost_overflow": "La somme des coûts enregistrés est trop élevée pour être reprise.",
+        "source_totals": "Tes données ont changé pendant la vérification et ne concordent pas.",
+        "other": "Tes données d’équipement précédentes ne concordent pas.",
+        "action": "En attendant, tout fonctionne comme d’habitude. Dès que tes données d’équipement changent, une nouvelle vérification a lieu automatiquement. Si ce message persiste, contacte l’administration."
+      },
+      "blocked": {
+        "message": "Certaines de tes données précédentes ne peuvent pas être reprises dans l’historique.",
+        "action": "En attendant, tout fonctionne comme d’habitude. Dès que tu modifies les données concernées, une nouvelle vérification a lieu automatiquement. Si ce message persiste, contacte l’administration."
+      },
+      "retrying": {
+        "message": "La dernière tentative a rencontré un problème passager.",
+        "at": "Une nouvelle tentative démarre automatiquement le {{time}}. Tu n’as rien à faire.",
+        "later": "Une nouvelle tentative démarre automatiquement. Tu n’as rien à faire."
+      },
+      "fixItems": "En attendant, tout fonctionne comme d’habitude. Après ta modification, une nouvelle vérification a lieu automatiquement.",
+      "failed": {
+        "title": "Le passage à l’historique de l’atelier a échoué",
+        "permanent": "Une erreur est survenue lors de la reprise de tes données d’équipement, et une nouvelle tentative ne la corrigerait pas.",
+        "exhausted": "Plusieurs tentatives ont échoué à cause d’un problème du serveur.",
+        "action": "Tes données actuelles sont inchangées et tout fonctionne comme d’habitude. L’administration est informée. Une nouvelle tentative démarre automatiquement après une mise à jour du serveur ou une modification de ton équipement."
+      }
+    },
     "names": {
       "purchased": "acheté le {{date}}",
       "created": "ajouté le {{date}}",

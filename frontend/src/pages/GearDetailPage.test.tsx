@@ -130,6 +130,7 @@ const mockWorkshop = vi.hoisted(() => ({
   user: 'owner-a',
   activated: {} as Record<string, boolean>,
   notices: {} as Record<string, unknown>,
+  takeover: {} as Record<string, unknown>,
   // Merged or converted equipment: the workshop names its successor.
   redirects: {} as Record<string, { kind: 'gear' | 'part'; id: string }>,
   requests: [] as { user: string; path: string }[],
@@ -145,7 +146,10 @@ vi.mock('@/api/client', async importOriginal => ({
     const requested = query.get('gear') ?? ''
     const successor = mockWorkshop.redirects[requested]
     if (successor?.kind === 'gear') query.set('gear', successor.id)
-    const view = workshopView(query, !!mockWorkshop.activated[user], mockWorkshop.notices[user])
+    const view = {
+      ...workshopView(query, !!mockWorkshop.activated[user], mockWorkshop.notices[user]),
+      takeover: mockWorkshop.takeover[user],
+    }
     if (!successor) return Promise.resolve(view)
     if (successor.kind === 'gear') return Promise.resolve({ ...view, redirectedFrom: requested })
     const { gear, ...rest } = view
@@ -258,6 +262,7 @@ beforeEach(() => {
   mockWorkshop.user = 'owner-a'
   mockWorkshop.activated = {}
   mockWorkshop.notices = {}
+  mockWorkshop.takeover = {}
   mockWorkshop.redirects = {}
   mockWorkshop.requests = []
   mockUserPrefs.locale = 'de'
@@ -1236,6 +1241,14 @@ describe('GearDetailPage before and after the workshop takeover', () => {
     expect(screen.getByRole('button', { name: 'Status ändern' })).toBeInTheDocument()
     expect(screen.queryByText('workshop parts body')).not.toBeInTheDocument()
     expect(screen.queryByText('Heute')).not.toBeInTheDocument()
+  })
+
+  it('explains on the original page that the switch to the workshop history waits for a retry', async () => {
+    mockWorkshop.takeover['owner-a'] = { state: 'retrying', nextAttemptAt: '2030-01-02T10:00:00Z' }
+    renderPage('/gear/g1')
+    const notice = await screen.findByText('Die Umstellung auf die Werkstatthistorie wartet')
+    expect(notice.closest('[role="status"]')).toHaveTextContent('Du musst nichts tun.')
+    expect(screen.getByRole('button', { name: 'Status ändern' })).toBeInTheDocument()
   })
 
   it('shows the workshop header and tabs for accounts kept in the workshop', async () => {

@@ -8864,6 +8864,50 @@
         "undated": "Sin fecha"
       }
     },
+    "takeoverNotice": {
+      "title": "El cambio al historial del taller está pendiente",
+      "metric": "Valor afectado: {{metric}}.",
+      "items": "Entradas afectadas",
+      "unnamedGear": "Equipamiento sin nombre",
+      "unnamedPart": "Pieza sin nombre",
+      "atGear": "en {{gear}}",
+      "openGear": "Abrir {{gear}}",
+      "openStock": "Ir al equipamiento",
+      "cause": {
+        "balance_loss": "El total guardado de {{metric}} no se puede derivar de tus actividades. Revisa el valor y la fecha de montaje.",
+        "invalid_identity": "La entrada está registrada dos veces.",
+        "unresolved_assignment": "Hay actividades asignadas a este equipamiento, que ya no existe. Asígnalas a otro equipamiento.",
+        "invalidParent": "La pieza está montada en una entrada a la que no corresponde. Móntala en el equipamiento o en un conjunto adecuado.",
+        "fillRequiresAssembly": "El relleno no está asignado a ninguna rueda. Asígnalo a la rueda en la que está.",
+        "initialFillRequired": "Falta el primer relleno para la recarga. Registra primero el relleno.",
+        "other": "Esta entrada no se puede incorporar así al historial. Revisa sus datos."
+      },
+      "unbalanced": {
+        "balance_loss": "Los totales guardados no se pueden derivar por completo de tus actividades y valores iniciales.",
+        "invalid_identity": "Un equipamiento o una pieza está registrado dos veces o sin un identificador válido.",
+        "unresolved_assignment": "Una actividad está asignada a un equipamiento que ya no existe.",
+        "cost_overflow": "La suma de los costes registrados es demasiado alta para incorporarla.",
+        "source_totals": "Tus datos cambiaron durante la comprobación y no cuadran.",
+        "other": "Tus datos anteriores de equipamiento no cuadran.",
+        "action": "Mientras tanto, todo funciona como siempre. En cuanto cambien tus datos de equipamiento, se comprobará de nuevo automáticamente. Si el aviso sigue apareciendo, contacta con la administración."
+      },
+      "blocked": {
+        "message": "Algunos de tus datos anteriores no se pueden incorporar al historial.",
+        "action": "Mientras tanto, todo funciona como siempre. En cuanto cambies los datos afectados, se comprobará de nuevo automáticamente. Si el aviso sigue apareciendo, contacta con la administración."
+      },
+      "retrying": {
+        "message": "El último intento encontró un problema temporal.",
+        "at": "Un nuevo intento empieza automáticamente el {{time}}. No tienes que hacer nada.",
+        "later": "Un nuevo intento empieza automáticamente. No tienes que hacer nada."
+      },
+      "fixItems": "Mientras tanto, todo funciona como siempre. Tras tu cambio, se comprobará de nuevo automáticamente.",
+      "failed": {
+        "title": "El cambio al historial del taller ha fallado",
+        "permanent": "Al trasladar los datos de tu equipamiento se produjo un error que un nuevo intento no resolvería.",
+        "exhausted": "Varios intentos fallaron por un problema del servidor.",
+        "action": "Tus datos actuales no han cambiado y todo funciona como siempre. La administración está informada. Un nuevo intento empieza automáticamente tras una actualización del servidor o un cambio en tu equipamiento."
+      }
+    },
     "names": {
       "purchased": "comprado el {{date}}",
       "created": "añadido el {{date}}",

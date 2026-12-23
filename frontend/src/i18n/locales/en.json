@@ -8864,6 +8864,50 @@
         "undated": "No date"
       }
     },
+    "takeoverNotice": {
+      "title": "The switch to the workshop history is waiting",
+      "metric": "Affected value: {{metric}}.",
+      "items": "Affected entries",
+      "unnamedGear": "Unnamed equipment",
+      "unnamedPart": "Unnamed part",
+      "atGear": "on {{gear}}",
+      "openGear": "Open {{gear}}",
+      "openStock": "Go to equipment",
+      "cause": {
+        "balance_loss": "The stored {{metric}} total cannot be derived from your activities. Check the value and the installation date.",
+        "invalid_identity": "The entry is recorded twice.",
+        "unresolved_assignment": "Activities are assigned to this equipment, which no longer exists. Assign them to other equipment.",
+        "invalidParent": "The part is mounted on an entry it does not fit. Mount it on the equipment or a matching assembly.",
+        "fillRequiresAssembly": "The fill is not assigned to a wheel. Assign it to the wheel it is in.",
+        "initialFillRequired": "The first fill is missing for the top-up. Record the fill first.",
+        "other": "This entry cannot be transferred to the history as it is. Check its details."
+      },
+      "unbalanced": {
+        "balance_loss": "The stored totals cannot be fully derived from your activities and opening balances.",
+        "invalid_identity": "A piece of equipment or a part is recorded twice or without a valid ID.",
+        "unresolved_assignment": "An activity is assigned to equipment that no longer exists.",
+        "cost_overflow": "The recorded costs add up to more than can be transferred.",
+        "source_totals": "Your data changed during the check and does not add up.",
+        "other": "Your earlier equipment data does not add up.",
+        "action": "Until then, everything works as before. As soon as your equipment data changes, it is checked again automatically. If this notice stays, contact your administrator."
+      },
+      "blocked": {
+        "message": "Some of your earlier entries cannot be transferred to the history.",
+        "action": "Until then, everything works as before. As soon as you change the affected entries, it is checked again automatically. If this notice stays, contact your administrator."
+      },
+      "retrying": {
+        "message": "The last attempt ran into a temporary problem.",
+        "at": "A new attempt starts automatically on {{time}}. You don’t need to do anything.",
+        "later": "A new attempt starts automatically. You don’t need to do anything."
+      },
+      "fixItems": "Until then, everything works as before. After your change, it is checked again automatically.",
+      "failed": {
+        "title": "The switch to the workshop history has failed",
+        "permanent": "An error occurred while moving your equipment data, and trying again would not fix it.",
+        "exhausted": "Several attempts failed because of a server problem.",
+        "action": "Your existing data is unchanged and everything works as before. The administrators have been informed. A new attempt starts automatically after a server update or a change to your equipment."
+      }
+    },
     "names": {
       "purchased": "bought {{date}}",
       "created": "added {{date}}",

@@ -8864,6 +8864,50 @@
         "undated": "Ohne Datum"
       }
     },
+    "takeoverNotice": {
+      "title": "Die Umstellung auf die Werkstatthistorie wartet",
+      "metric": "Betroffener Wert: {{metric}}.",
+      "items": "Betroffene Einträge",
+      "unnamedGear": "Ausrüstung ohne Namen",
+      "unnamedPart": "Teil ohne Namen",
+      "atGear": "an {{gear}}",
+      "openGear": "{{gear}} öffnen",
+      "openStock": "Zur Ausrüstung",
+      "cause": {
+        "balance_loss": "Der gespeicherte Gesamtwert für {{metric}} lässt sich nicht aus deinen Aktivitäten herleiten. Prüfe den Wert und das Einbaudatum.",
+        "invalid_identity": "Der Eintrag ist doppelt erfasst.",
+        "unresolved_assignment": "Aktivitäten sind dieser Ausrüstung zugeordnet, die es nicht mehr gibt. Ordne sie einer anderen Ausrüstung zu.",
+        "invalidParent": "Das Teil ist an einem Eintrag montiert, an den es nicht passt. Montiere es an der Ausrüstung oder einer passenden Baugruppe.",
+        "fillRequiresAssembly": "Die Füllung ist keinem Laufrad zugeordnet. Ordne sie dem Laufrad zu, in dem sie sich befindet.",
+        "initialFillRequired": "Für das Nachfüllen fehlt die erste Füllung. Erfasse zuerst die Füllung.",
+        "other": "Dieser Eintrag lässt sich so nicht in die Historie übernehmen. Prüfe seine Angaben."
+      },
+      "unbalanced": {
+        "balance_loss": "Die gespeicherten Gesamtwerte lassen sich nicht vollständig aus deinen Aktivitäten und Anfangsständen herleiten.",
+        "invalid_identity": "Eine Ausrüstung oder ein Teil ist doppelt oder ohne gültige Kennung erfasst.",
+        "unresolved_assignment": "Eine Aktivität ist einer Ausrüstung zugeordnet, die es nicht mehr gibt.",
+        "cost_overflow": "Die erfassten Kosten sind in Summe zu groß, um sie zu übernehmen.",
+        "source_totals": "Deine Daten haben sich während der Prüfung geändert und ergeben keine stimmige Summe.",
+        "other": "Deine bisherigen Ausrüstungsdaten ergeben keine stimmige Summe.",
+        "action": "Bis dahin kannst du alles wie gewohnt nutzen. Sobald sich deine Ausrüstungsdaten ändern, wird automatisch erneut geprüft. Bleibt der Hinweis, wende dich an die Administration."
+      },
+      "blocked": {
+        "message": "Einige deiner bisherigen Angaben lassen sich nicht in die Historie übernehmen.",
+        "action": "Bis dahin kannst du alles wie gewohnt nutzen. Sobald du die betroffenen Angaben änderst, wird automatisch erneut geprüft. Bleibt der Hinweis, wende dich an die Administration."
+      },
+      "retrying": {
+        "message": "Beim letzten Versuch gab es eine vorübergehende Störung.",
+        "at": "Ein neuer Versuch startet automatisch am {{time}}. Du musst nichts tun.",
+        "later": "Ein neuer Versuch startet automatisch. Du musst nichts tun."
+      },
+      "fixItems": "Bis dahin funktioniert alles wie gewohnt. Nach deiner Änderung wird automatisch erneut geprüft.",
+      "failed": {
+        "title": "Die Umstellung auf die Werkstatthistorie ist fehlgeschlagen",
+        "permanent": "Beim Übernehmen deiner Ausrüstungsdaten ist ein Fehler aufgetreten, den ein neuer Versuch nicht behebt.",
+        "exhausted": "Mehrere Versuche sind an einer Störung des Servers gescheitert.",
+        "action": "Deine bisherigen Daten sind unverändert und du kannst alles wie gewohnt nutzen. Die Administration ist informiert. Nach einem Update des Servers oder einer Änderung an deiner Ausrüstung startet automatisch ein neuer Versuch."
+      }
+    },
     "names": {
       "purchased": "gekauft {{date}}",
       "created": "angelegt {{date}}",

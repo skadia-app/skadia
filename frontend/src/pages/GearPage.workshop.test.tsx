@@ -165,6 +165,24 @@ describe('GearPage in the workshop', () => {
     expect(screen.queryByRole('tablist', { name: 'Equipment sections' })).not.toBeInTheDocument()
   })
 
+  it('explains on the original page why the switch to the workshop history waits', async () => {
+    server.user = 'legacy'
+    server.accounts.legacy.takeover = { state: 'unbalanced', reason: 'balance_loss' }
+    renderPage()
+    const title = await screen.findByText('The switch to the workshop history is waiting')
+    const notice = title.closest('div[role="status"]') as HTMLElement
+    expect(notice).toHaveTextContent('cannot be fully derived from your activities')
+    expect(screen.getByText('legacy alerts')).toBeInTheDocument()
+  })
+
+  it('shows no notice while the switch is only being checked', async () => {
+    server.user = 'legacy'
+    server.accounts.legacy.takeover = { state: 'checking' }
+    renderPage()
+    expect(await screen.findByText('legacy alerts')).toBeInTheDocument()
+    expect(screen.queryByText('The switch to the workshop history is waiting')).not.toBeInTheDocument()
+  })
+
   it('never shows the previous account after an account switch', async () => {
     const page = renderPage('/gear?status=all')
     await screen.findByText('Alpha bike')
