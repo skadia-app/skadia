@@ -2,6 +2,7 @@ package workshop
 
 import (
 	"maps"
+	"reflect"
 	"slices"
 
 	"github.com/skadia-app/skadia/services/api/internal/gear"
@@ -29,6 +30,49 @@ func (p Projection) WithRecorded(c gear.AccountCatalog, t Target, input Identity
 	c = withFields(c, t.Kind, sameType, input)
 	c = withOptions(c, recorded, input.Attributes)
 	return withPresetType(c, recorded, input)
+}
+
+// CodeFieldInUse marks a changed field whose recorded values no longer fit.
+const CodeFieldInUse = "fieldInUse"
+
+// FieldUse names an item with a recorded value that a changed field refuses.
+type FieldUse struct {
+	Field  string
+	Target Target
+}
+
+// FieldsInUse returns the fields of the new catalog that refuse a value
+// recorded under the old one, each with the first item concerned. Such a
+// change would lock the item, since its details are checked as a whole.
+func (p Projection) FieldsInUse(before, after gear.AccountCatalog) []FieldUse {
+	old, changed := map[string]gear.Attribute{}, map[string]bool{}
+	for _, a := range before.Attributes {
+		old[a.Key] = a
+	}
+	for _, a := range after.Attributes {
+		if b, ok := old[a.Key]; ok && !reflect.DeepEqual(a, b) {
+			changed[a.Key] = true
+		}
+	}
+	if len(changed) == 0 {
+		return nil
+	}
+	var out []FieldUse
+	for _, t := range slices.SortedFunc(maps.Keys(p.versions), compareTargets) {
+		for _, i := range p.recorded(t) {
+			for _, key := range slices.Sorted(maps.Keys(i.Attributes)) {
+				if !changed[key] || i.Attributes[key] == nil {
+					continue
+				}
+				// Deleted options stay accepted, only the kind of value counts.
+				if !withOptions(after, []*Identity{i}, i.Attributes).AcceptsValue(key, i.Attributes[key]) {
+					out = append(out, FieldUse{Field: key, Target: t})
+					delete(changed, key)
+				}
+			}
+		}
+	}
+	return out
 }
 
 // WithRecordedTypes returns the catalog for reading an inventory. It also

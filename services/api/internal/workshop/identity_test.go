@@ -333,3 +333,60 @@ func TestRecordedDefinitionsStayWithTheirItem(t *testing.T) {
 		t.Fatal("changed the catalog of the account")
 	}
 }
+
+func TestFieldsInUse(t *testing.T) {
+	account := func(kind, unit string, options ...string) gear.AccountCatalog {
+		set := gear.OptionSet{Key: "personal.colors"}
+		for _, key := range options {
+			set.Options = append(set.Options, gear.OptionValue{Key: "personal." + key, Labels: gear.LocalizedString{"en": key}})
+		}
+		note := gear.Attribute{Key: "personal.note", Labels: gear.LocalizedString{"en": kind + unit}, ValueType: kind}
+		if kind == "enum" {
+			note.OptionSetKey = set.Key
+		}
+		if unit != "" {
+			note.UnitGroup, note.AllowedUnits = "length", []string{unit}
+		}
+		c, err := gear.MergePersonalCatalog(gear.Schema, gear.PersonalCatalog{
+			OptionSets:     []gear.OptionSet{set},
+			Attributes:     []gear.Attribute{note},
+			ComponentTypes: []gear.ComponentType{{Key: "personal.wheel", Labels: gear.LocalizedString{"en": "Own"}, ParentKey: "bike.wheel", AttributeKeys: []string{note.Key}}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	millimetres := map[string]any{"value": 4.0, "unit": "mm"}
+	for name, tc := range map[string]struct {
+		before, after gear.AccountCatalog
+		value         any
+		refused       bool
+	}{
+		"another kind":     {account("string", ""), account("number", ""), "blue", true},
+		"a wider kind":     {account("enum", "", "red", "blue"), account("string", ""), "personal.blue", false},
+		"never filled in":  {account("string", ""), account("number", ""), nil, false},
+		"a removed option": {account("enum", "", "red", "blue"), account("enum", "", "red"), "personal.blue", false},
+		"a removed unit":   {account("unit_number", "mm"), account("unit_number", "cm"), millimetres, true},
+		"unchanged":        {account("string", ""), account("string", ""), "blue", false},
+	} {
+		wheel := Target{PartTarget, "wheel"}
+		input := IdentityInput{TypeKey: "personal.wheel", Name: "Wheel"}
+		if tc.value != nil {
+			input.Attributes = map[string]any{"personal.note": tc.value}
+		}
+		item, err := ResolveIdentity(tc.before, wheel, input)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		p := Projection{versions: map[Target][]identityVersion{wheel: {{identity: &item}}}}
+		got := p.FieldsInUse(tc.before, tc.after)
+		if refused := len(got) == 1 && got[0] == (FieldUse{"personal.note", wheel}); refused != tc.refused || len(got) > 1 {
+			t.Errorf("%s: %+v", name, got)
+		}
+		// Exactly the changes that would lock the item are refused.
+		if _, err := ResolveIdentity(p.WithRecorded(tc.after, wheel, input), wheel, input); (err != nil) != tc.refused {
+			t.Errorf("%s: editing the item: %v", name, err)
+		}
+	}
+}
