@@ -1,6 +1,5 @@
 import { useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import type * as maplibregl from '@/lib/maplibre'
 import { buildMapLineColor } from '@/lib/mapSportColors'
 import { getHeatmapSettings } from '@/api/settings'
 import { fetchTerraIncognita } from '@/api/terraIncognita'
@@ -8,7 +7,7 @@ import { removeTerraIncognitaLayers, addTerraIncognitaLayers } from '@/lib/mapTe
 import type { MapFilterState, ViewMode } from '@/lib/mapFilterState'
 import type { MapRef } from './mapRef'
 import { reconcileMapLayerOrder, type LayerOrderRef } from './mapLayerOrder'
-import { removeOverlayLayers, addActivityLayers, computeTracksOpacity } from './activityLayers'
+import { removeOverlayLayers, addActivityLayers, computeTracksOpacity, trackHighlightFilter } from './activityLayers'
 
 interface ActivityLayerOptions {
   mapRef: MapRef
@@ -17,7 +16,7 @@ interface ActivityLayerOptions {
   currentUserId: string
   filters: MapFilterState
   viewMode: ViewMode
-  highlightedActivityId: string | null
+  highlightedTrackIds: readonly string[]
   globalSportColors: Record<string, string>
 }
 
@@ -28,7 +27,7 @@ export function useActivityLayers({
   currentUserId,
   filters,
   viewMode,
-  highlightedActivityId,
+  highlightedTrackIds,
   globalSportColors,
 }: ActivityLayerOptions) {
   // Load heatmap settings (teleport filter)
@@ -64,7 +63,7 @@ export function useActivityLayers({
         samplingIntervalM,
         userId: currentUserId,
         globalSportColors,
-        highlightedActivityId,
+        highlightedTrackIds,
       })
     }
 
@@ -97,8 +96,8 @@ export function useActivityLayers({
     const map = mapRef.current
     if (!map || styleVersion === 0 || viewMode !== 'tracks') return
 
-    const { lineOpacity, glowOpacity } = computeTracksOpacity(filters.opacity, Boolean(highlightedActivityId))
-    const filterExpr: maplibregl.FilterSpecification = ['==', ['get', 'activity_id'], highlightedActivityId ?? '']
+    const { lineOpacity, glowOpacity } = computeTracksOpacity(filters.opacity, highlightedTrackIds.length > 0)
+    const filterExpr = trackHighlightFilter(highlightedTrackIds)
     const lineColor = buildMapLineColor(filters.colorConfig, globalSportColors)
 
     if (map.getLayer('heatmap-lines')) {
@@ -115,7 +114,7 @@ export function useActivityLayers({
       map.setPaintProperty('heatmap-track-highlight-line', 'line-color', lineColor)
     }
   }, [
-    highlightedActivityId,
+    highlightedTrackIds,
     viewMode,
     filters.opacity,
     filters.colorConfig,

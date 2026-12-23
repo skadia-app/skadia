@@ -93,7 +93,7 @@ describe('map page layers', () => {
       styleVersion: 0,
       currentUserId: '',
       viewMode: 'tracks' as ViewMode,
-      highlightedActivityId: null as string | null,
+      highlightedTrackIds: [] as string[],
       selection: selected,
     }
     const { rerender } = renderHook(
@@ -110,8 +110,16 @@ describe('map page layers', () => {
     const active = { ...initialProps, styleVersion: 1, currentUserId: 'first' }
     rerender(active)
     expect(layers.has('heatmap-lines')).toBe(true)
-    rerender({ ...active, highlightedActivityId: 'track', selection: { ...selected, showLocationTags: false } })
-    expect(map.setFilter).toHaveBeenCalledWith('heatmap-track-highlight-line', ['==', ['get', 'activity_id'], 'track'])
+    rerender({
+      ...active,
+      highlightedTrackIds: ['track', 'other'],
+      selection: { ...selected, showLocationTags: false },
+    })
+    expect(map.setFilter).toHaveBeenCalledWith('heatmap-track-highlight-line', [
+      'in',
+      ['get', 'activity_id'],
+      ['literal', ['track', 'other']],
+    ])
     expect(map.addSource).toHaveBeenCalledTimes(1)
 
     rerender({ ...active, viewMode: 'heatmap', currentUserId: 'second' })

@@ -8,8 +8,31 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
+// trackPreviewItemsSQL lists the items for the user's tracks named by the
+// parameters $1 (user) and $2 (activity ids): activity_id represents the
+// activities in track_ids. A recording of a group, or a leg of one, is
+// represented by the primary recording, so recordings of the same trip are one
+// item.
+const trackPreviewItemsSQL = `
+	SELECT selected.activity_id, array_agg(selected.track_id::text ORDER BY selected.track_id) AS track_ids
+	FROM (
+		SELECT track.id AS track_id,
+		       COALESCE((
+		           SELECT rg.primary_activity_id
+		           FROM recording_group_members m
+		           JOIN recording_groups rg ON rg.id = m.group_id AND rg.user_id = track.user_id
+		           WHERE m.activity_id IN (track.id, track.parent_id)
+		           ORDER BY m.activity_id = track.id DESC
+		           LIMIT 1
+		       ), track.id) AS activity_id
+		FROM activities track
+		WHERE track.user_id = $1 AND track.id = ANY($2::uuid[])
+	) selected
+	GROUP BY selected.activity_id`
+
 // GetTrackPreviews returns paginated, user-scoped activity metadata, tags, lead photo,
-// and privacy-safe bounding boxes for a batch of activity IDs in up to 4 indexed queries.
+// and privacy-safe bounding boxes for the tracks of a batch of activity IDs in up to 4
+// indexed queries. A recording group is one item, whichever of its members are named.
 func (db *DB) GetTrackPreviews(ctx context.Context, userID string, activityIDs []string, limit, offset int) (*model.TrackPreviewsResponse, error) {
 	items := make([]model.TrackPreviewItem, 0)
 	if len(activityIDs) == 0 {
@@ -35,9 +58,10 @@ func (db *DB) GetTrackPreviews(ctx context.Context, userID string, activityIDs [
 			a.start_city, a.end_city, a.start_state, a.start_country,
 			a.distance_m, a.elevation_gain_m, a.moving_time_s, a.timer_time_s, a.elapsed_time_s,
 			a.avg_speed_ms, a.avg_heart_rate, a.avg_power_w,
+			item.track_ids,
 			COUNT(*) OVER() AS total_count
-		FROM activities a
-		WHERE a.user_id = $1 AND a.id = ANY($2::uuid[])
+		FROM (`+trackPreviewItemsSQL+`) item
+		JOIN activities a ON a.id = item.activity_id AND a.user_id = $1
 		ORDER BY a.started_at DESC, a.id DESC
 		LIMIT $3 OFFSET $4
 	`, userID, activityIDs, limit, offset)
@@ -60,6 +84,7 @@ func (db *DB) GetTrackPreviews(ctx context.Context, userID string, activityIDs [
 			&item.StartCity, &item.EndCity, &item.StartState, &item.StartCountry,
 			&item.DistanceM, &item.ElevationGainM, &item.MovingTimeS, &item.TimerTimeS, &item.ElapsedTimeS,
 			&item.AvgSpeedMS, &item.AvgHeartRate, &item.AvgPowerW,
+			&item.TrackIDs,
 			&rowTotal,
 		); err != nil {
 			return nil, fmt.Errorf("scan track preview: %w", err)
@@ -76,7 +101,7 @@ func (db *DB) GetTrackPreviews(ctx context.Context, userID string, activityIDs [
 
 	if len(items) == 0 && offset > 0 {
 		if err := db.Pool.QueryRow(ctx,
-			`SELECT COUNT(*) FROM activities WHERE user_id = $1 AND id = ANY($2::uuid[])`,
+			`SELECT COUNT(*) FROM (`+trackPreviewItemsSQL+`) item`,
 			userID, activityIDs,
 		).Scan(&total); err != nil {
 			return nil, fmt.Errorf("count track previews: %w", err)
@@ -96,7 +121,7 @@ func (db *DB) GetTrackPreviews(ctx context.Context, userID string, activityIDs [
 	if err := db.loadTrackPreviewPhotos(ctx, userID, pageIDs, items, indexByID); err != nil {
 		return nil, err
 	}
-	if err := db.loadTrackPreviewBBoxes(ctx, userID, pageIDs, items, indexByID); err != nil {
+	if err := db.loadTrackPreviewBBoxes(ctx, userID, items); err != nil {
 		return nil, err
 	}
 
@@ -182,35 +207,42 @@ func (db *DB) loadTrackPreviewPhotos(ctx context.Context, userID string, pageIDs
 	return nil
 }
 
-func (db *DB) loadTrackPreviewBBoxes(ctx context.Context, userID string, pageIDs []string, items []model.TrackPreviewItem, indexByID map[string]int) error {
+// loadTrackPreviewBBoxes sets the extent of the tracks each item represents.
+func (db *DB) loadTrackPreviewBBoxes(ctx context.Context, userID string, items []model.TrackPreviewItem) error {
+	var trackIDs []string
+	var itemIndexes []int
+	for i, item := range items {
+		for _, id := range item.TrackIDs {
+			trackIDs = append(trackIDs, id)
+			itemIndexes = append(itemIndexes, i)
+		}
+	}
 	rows, err := db.Pool.Query(ctx, `
-		SELECT activity_id::text,
+		SELECT item_index,
 		       ST_XMin(ext), ST_YMin(ext), ST_XMax(ext), ST_YMax(ext)
 		FROM (
-			SELECT activity_id, ST_Extent(geom) AS ext
-			FROM heatmap_lines
-			WHERE activity_id = ANY($1::uuid[]) AND user_id = $2
-			GROUP BY activity_id
+			SELECT track.item_index, ST_Extent(lines.geom) AS ext
+			FROM unnest($1::uuid[], $2::int[]) AS track(id, item_index)
+			JOIN heatmap_lines lines ON lines.activity_id = track.id AND lines.user_id = $3
+			GROUP BY track.item_index
 		) s
 		WHERE ext IS NOT NULL
-	`, pageIDs, userID)
+	`, trackIDs, itemIndexes, userID)
 	if err != nil {
 		return fmt.Errorf("query track preview bboxes: %w", err)
 	}
 	defer rows.Close()
 
 	for rows.Next() {
-		var activityID string
+		var index int
 		var minLng, minLat, maxLng, maxLat float64
-		if err := rows.Scan(&activityID, &minLng, &minLat, &maxLng, &maxLat); err != nil {
+		if err := rows.Scan(&index, &minLng, &minLat, &maxLng, &maxLat); err != nil {
 			return fmt.Errorf("scan track preview bbox: %w", err)
 		}
 		if !isValidWGS84BBox(minLng, minLat, maxLng, maxLat) {
 			continue
 		}
-		if idx, ok := indexByID[activityID]; ok {
-			items[idx].BBox = &[4]float64{minLng, minLat, maxLng, maxLat}
-		}
+		items[index].BBox = &[4]float64{minLng, minLat, maxLng, maxLat}
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("iterate track preview bboxes: %w", err)

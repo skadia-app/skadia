@@ -56,6 +56,10 @@ const TRACKS_LAYER_IDS = [
   'heatmap-track-highlight-line',
 ] as const
 
+export function trackHighlightFilter(trackIds: readonly string[]): maplibregl.FilterSpecification {
+  return ['in', ['get', 'activity_id'], ['literal', [...trackIds]]]
+}
+
 export function computeTracksOpacity(
   opacityPercent: number,
   dimmed: boolean,
@@ -89,7 +93,7 @@ export function addActivityLayers(
     samplingIntervalM,
     userId,
     globalSportColors,
-    highlightedActivityId,
+    highlightedTrackIds,
   }: {
     filters: MapFilterState
     viewMode: 'tracks' | 'heatmap'
@@ -97,7 +101,7 @@ export function addActivityLayers(
     samplingIntervalM: number
     userId: string
     globalSportColors: Record<string, string>
-    highlightedActivityId: string | null
+    highlightedTrackIds: readonly string[]
   },
 ) {
   if (!userId || filters.sportTypes?.size === 0) return
@@ -112,8 +116,8 @@ export function addActivityLayers(
     })
 
     const lineColor = buildMapLineColor(filters.colorConfig, globalSportColors)
-    const { lineOpacity, glowOpacity } = computeTracksOpacity(filters.opacity, Boolean(highlightedActivityId))
-    const highlightFilter: maplibregl.FilterSpecification = ['==', ['get', 'activity_id'], highlightedActivityId ?? '']
+    const { lineOpacity, glowOpacity } = computeTracksOpacity(filters.opacity, highlightedTrackIds.length > 0)
+    const highlightFilter = trackHighlightFilter(highlightedTrackIds)
 
     // Subtle glow layer below the actual tracks
     map.addLayer({

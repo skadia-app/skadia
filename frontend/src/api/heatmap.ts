@@ -35,6 +35,8 @@ export interface TrackPreviewPhoto {
 
 export interface TrackPreviewItem {
   id: string
+  /** The requested activities this item stands for: the hit recordings of a group. */
+  track_ids: string[]
   title: string | null
   display_title?: string | null
   title_auto?: string | null

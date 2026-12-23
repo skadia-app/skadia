@@ -25,6 +25,9 @@ const TRACK_INSPECTOR_PRIORITY_LAYERS = [
   'suggestion-layer-2',
 ] as const
 
+// One stable value, so clearing an empty highlight does not render again.
+const NO_TRACKS: readonly string[] = []
+
 interface TrackInspectorState {
   inspectionKey: number
   anchorPoint: { x: number; y: number }
@@ -46,7 +49,7 @@ interface TrackInspectorOptions {
   enabled: boolean
   filters: MapFilterState
   teleportThresholdM: number
-  setHighlightedActivityId: (id: string | null) => void
+  setHighlightedTrackIds: (ids: readonly string[]) => void
 }
 
 export function useTrackInspector({
@@ -55,7 +58,7 @@ export function useTrackInspector({
   enabled,
   filters,
   teleportThresholdM,
-  setHighlightedActivityId,
+  setHighlightedTrackIds,
 }: TrackInspectorOptions) {
   const [trackInspector, setTrackInspector] = useState<TrackInspectorState | null>(null)
   const trackInspectorRef = useRef<TrackInspectorState | null>(null)
@@ -67,8 +70,8 @@ export function useTrackInspector({
   const closeTrackInspector = useCallback(() => {
     trackInspectorReqIdRef.current += 1
     setTrackInspector(null)
-    setHighlightedActivityId(null)
-  }, [setHighlightedActivityId])
+    setHighlightedTrackIds(NO_TRACKS)
+  }, [setHighlightedTrackIds])
 
   const loadTrackPreviewsPage = useCallback(
     async (ids: string[], offset: number, reqId: number) => {
@@ -82,7 +85,7 @@ export function useTrackInspector({
             return
           }
           if (resp.total === 1 && resp.items.length === 1) {
-            setHighlightedActivityId(resp.items[0].id)
+            setHighlightedTrackIds(resp.items[0].track_ids)
           }
           const nextOffset = resp.items.length
           setTrackInspector(prev =>
@@ -120,7 +123,7 @@ export function useTrackInspector({
       } catch (err) {
         if (trackInspectorReqIdRef.current !== reqId) return
         if (offset === 0) {
-          setHighlightedActivityId(null)
+          setHighlightedTrackIds(NO_TRACKS)
         }
         const message = err instanceof Error ? err.message : 'Failed to load activities'
         setTrackInspector(prev =>
@@ -135,7 +138,7 @@ export function useTrackInspector({
         )
       }
     },
-    [closeTrackInspector, setHighlightedActivityId],
+    [closeTrackInspector, setHighlightedTrackIds],
   )
 
   const handleTrackInspectorLoadMore = useCallback(() => {
@@ -301,7 +304,7 @@ export function useTrackInspector({
       }
 
       const reqId = ++trackInspectorReqIdRef.current
-      setHighlightedActivityId(ids.length === 1 ? ids[0] : null)
+      setHighlightedTrackIds(ids.length === 1 ? ids : NO_TRACKS)
       setTrackInspector({
         inspectionKey: reqId,
         anchorPoint: { x: e.point.x, y: e.point.y },
@@ -342,7 +345,7 @@ export function useTrackInspector({
       pointerDownPointRef.current = null
       clearOwnedCursor()
     }
-  }, [mapRef, styleVersion, enabled, closeTrackInspector, loadTrackPreviewsPage, setHighlightedActivityId])
+  }, [mapRef, styleVersion, enabled, closeTrackInspector, loadTrackPreviewsPage, setHighlightedTrackIds])
 
   useEffect(() => {
     if (!enabled) closeTrackInspector()
@@ -376,7 +379,8 @@ export function useTrackInspector({
     loading,
     loadingMore,
     error,
-    onActiveActivityChange: setHighlightedActivityId,
+    onActiveActivityChange: (id: string | null) =>
+      setHighlightedTrackIds(items.find(item => item.id === id)?.track_ids ?? NO_TRACKS),
     onZoomToTrack: handleZoomToTrack,
     onLoadMore: handleTrackInspectorLoadMore,
     onRetry: handleTrackInspectorRetry,

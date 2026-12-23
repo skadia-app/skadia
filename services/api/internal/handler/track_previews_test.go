@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -482,5 +483,107 @@ func TestGetTrackPreviews_UserIsolationTagsPhotosAndBBox(t *testing.T) {
 	}
 	if item2.PhotoCount != 0 || item2.FirstPhoto != nil || len(item2.Tags) != 0 || item2.BBox != nil {
 		t.Fatalf("expected empty media/tags/bbox for actNoMedia, got %+v", item2)
+	}
+}
+
+// A recording group is one entry of the selection, represented by its primary
+// recording, whichever of its tracks were hit. The entry names the hit tracks
+// and covers their extent, because the primary may have no line on the map.
+func TestGetTrackPreviews_RecordingGroupIsOneItem(t *testing.T) {
+	h, userID, pool := trackPreviewsTestHandler(t)
+	ctx := context.Background()
+	stranger := uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO users (id, username) VALUES ($1, $2)`, stranger, "tp-"+stranger[:8]); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, stranger) })
+
+	started := time.Date(2026, 5, 3, 7, 0, 0, 0, time.UTC)
+	insert := func(owner string, parent any, offset time.Duration) string {
+		t.Helper()
+		id := uuid.NewString()
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO activities (id, user_id, sport_type, started_at, parent_id)
+			 VALUES ($1, $2, 'cycling', $3, $4)`,
+			id, owner, started.Add(offset), parent,
+		); err != nil {
+			t.Fatalf("insert activity: %v", err)
+		}
+		return id
+	}
+	primary := insert(userID, nil, 0)
+	primaryLeg := insert(userID, primary, 0)
+	secondary := insert(userID, nil, time.Minute)
+	secondaryLeg := insert(userID, secondary, 2*time.Minute)
+	other := insert(userID, nil, time.Hour)
+	otherLeg := insert(userID, other, 2*time.Hour)
+	foreign := insert(stranger, nil, 0)
+	if _, err := h.DB.CreateRecordingGroup(ctx, userID, []string{primary, secondary}, primary, ""); err != nil {
+		t.Fatalf("create recording group: %v", err)
+	}
+	for id, line := range map[string]string{
+		secondary:    "LINESTRING(10 50, 10.1 50.1)",
+		secondaryLeg: "LINESTRING(10.1 50.1, 10.3 50.2)",
+	} {
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO heatmap_lines (user_id, activity_id, sport_type, geom, geom_3857, activity_date)
+			 SELECT $1, $2, 'cycling', g, ST_Transform(g, 3857), '2026-05-03' FROM (SELECT ST_GeomFromText($3, 4326) AS g) s`,
+			userID, id, line,
+		); err != nil {
+			t.Fatalf("insert line: %v", err)
+		}
+	}
+
+	type item struct {
+		id     string
+		tracks []string
+	}
+	sorted := func(ids ...string) []string { return slices.Sorted(slices.Values(ids)) }
+	both := []float64{10, 50, 10.3, 50.2}
+	for name, tc := range map[string]struct {
+		hit  []string
+		want []item
+		bbox []float64
+	}{
+		"both recordings":          {[]string{primary, secondary, other}, []item{{other, sorted(other)}, {primary, sorted(primary, secondary)}}, []float64{10, 50, 10.1, 50.1}},
+		"legs without a group":     {[]string{otherLeg, other}, []item{{otherLeg, sorted(otherLeg)}, {other, sorted(other)}}, nil},
+		"only the secondary":       {[]string{secondary}, []item{{primary, sorted(secondary)}}, []float64{10, 50, 10.1, 50.1}},
+		"secondary and its leg":    {[]string{secondaryLeg, secondary}, []item{{primary, sorted(secondaryLeg, secondary)}}, both},
+		"legs of both recordings":  {[]string{primaryLeg, secondaryLeg, secondary}, []item{{primary, sorted(primaryLeg, secondaryLeg, secondary)}}, both},
+		"only the primary":         {[]string{primary}, []item{{primary, sorted(primary)}}, nil},
+		"activity of another user": {[]string{secondary, foreign}, []item{{primary, sorted(secondary)}}, []float64{10, 50, 10.1, 50.1}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// One entry per page, then an offset past the end.
+			for offset := range len(tc.want) + 1 {
+				rr := doTrackPreviewsJSON(t, h, userID, model.TrackPreviewsRequest{ActivityIDs: tc.hit, Limit: 1, Offset: offset})
+				if rr.Code != http.StatusOK {
+					t.Fatalf("expected 200, got %d: %s", rr.Code, rr.Body.String())
+				}
+				var resp model.TrackPreviewsResponse
+				if err := json.NewDecoder(rr.Body).Decode(&resp); err != nil {
+					t.Fatalf("decode response: %v", err)
+				}
+				if resp.Total != len(tc.want) {
+					t.Fatalf("offset %d: total = %d, want %d", offset, resp.Total, len(tc.want))
+				}
+				if offset == len(tc.want) {
+					if len(resp.Items) != 0 {
+						t.Fatalf("items past the end = %+v", resp.Items)
+					}
+					continue
+				}
+				if len(resp.Items) != 1 || resp.Items[0].ID != tc.want[offset].id || !slices.Equal(resp.Items[0].TrackIDs, tc.want[offset].tracks) {
+					t.Fatalf("offset %d: items = %+v, want %+v", offset, resp.Items, tc.want[offset])
+				}
+				var bbox []float64
+				if got := resp.Items[0].BBox; got != nil {
+					bbox = got[:]
+				}
+				if tc.want[offset].id == primary && !slices.Equal(bbox, tc.bbox) {
+					t.Fatalf("bbox = %v, want %v", bbox, tc.bbox)
+				}
+			}
+		})
 	}
 }
