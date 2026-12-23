@@ -1,20 +1,24 @@
-import { useState, useRef, useCallback, useEffect, useMemo } from 'react'
+import { useState, useRef, useCallback, useEffect, useId, useMemo } from 'react'
 import 'react-pdf/dist/Page/TextLayer.css'
 import 'react-pdf/dist/Page/AnnotationLayer.css'
 import { useEscapeKey } from '@/hooks/useEscapeKey'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { fetchGearDocuments, uploadGearDocument, deleteGearDocument, downloadGearDocument } from '@/api/gear'
+import { uploadGearDocument, deleteGearDocument, downloadGearDocument } from '@/api/gear'
 import { useToast } from '@/lib/toast'
 import type { GearDocument } from '@/api/types'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import ConfirmModal from '@/components/ConfirmModal'
+import { CurrencyInput } from '@/components/ui/CurrencyInput'
 import { ModalShell } from '@/components/ui/ModalShell'
+import { useAccountCurrency } from '@/providers/UserProvider'
 import { triggerUrlDownload } from '@/lib/utils'
 import { pdfjsDocumentOptions, pdfjsWorkerSrc } from '@/lib/pdfjsAssets'
+import { formatMoney, parseCurrency } from '@/lib/currency'
 import { LARGE_PRINT_PAGES, preparePrint, type PreparedPrint } from '@/lib/printPdfDocument'
 import { Spinner } from '@/components/ui/Spinner'
 import { Printer } from 'lucide-react'
+import { useDocumentRefresh, useGearDocuments } from '@/components/gear/useDocuments'
 const COMPACT_INPUT_CLASS =
   'w-full px-4 py-2 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 text-sm focus:outline-none focus:ring-1 focus:ring-accent-400'
 
@@ -122,13 +126,18 @@ function formatDate(dateStr: string, locale: string): string {
   return d.toLocaleDateString(locale || undefined, { day: '2-digit', month: '2-digit', year: 'numeric' })
 }
 
-function formatCurrency(amount: number, currency: string, locale: string): string {
-  return new Intl.NumberFormat(locale || undefined, { style: 'currency', currency: currency || 'EUR' }).format(amount)
+/** Documented amounts per currency; one sum over several currencies would be wrong. */
+function documentTotals(documents: readonly GearDocument[]) {
+  const totals = new Map<string, number>()
+  for (const { document_amount: amount, document_currency: currency = '' } of documents) {
+    if (amount) totals.set(currency, (totals.get(currency) ?? 0) + amount)
+  }
+  return [...totals].map(([currency, amount]) => ({ currency, amount }))
 }
 
 export default function GearDocumentSection({ gearId }: Props) {
   const { t, i18n } = useTranslation()
-  const queryClient = useQueryClient()
+  const refresh = useDocumentRefresh()
   const { addToast } = useToast()
   const [collapsed, setCollapsed] = useState<boolean | null>(null)
   const [uploadOpen, setUploadOpen] = useState(false)
@@ -136,10 +145,7 @@ export default function GearDocumentSection({ gearId }: Props) {
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
   const [pendingDocIds, setPendingDocIds] = useState<Set<string>>(new Set())
 
-  const { data: documents = [], isLoading } = useQuery({
-    queryKey: ['gear-documents', gearId],
-    queryFn: () => fetchGearDocuments(gearId),
-    enabled: !!gearId,
+  const { data: documents = [], isLoading } = useGearDocuments(gearId, {
     // Poll faster while we have pending documents awaiting processing
     refetchInterval: pendingDocIds.size > 0 ? 3000 : false,
   })
@@ -183,16 +189,14 @@ export default function GearDocumentSection({ gearId }: Props) {
   const deleteMutation = useMutation({
     mutationFn: (docId: string) => deleteGearDocument(docId),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['gear-documents', gearId] })
-      queryClient.invalidateQueries({ queryKey: ['gear-costs', gearId] })
+      void refresh()
       setDeleteConfirmId(null)
       if (previewDoc && deleteConfirmId === previewDoc.id) setPreviewDoc(null)
     },
   })
 
   // Cost summary
-  const totalCost = docs.reduce((sum, d) => sum + (d.document_amount ?? 0), 0)
-  const costCurrency = docs.find(d => d.document_currency)?.document_currency ?? 'EUR'
+  const totals = documentTotals(docs)
 
   const isCollapsed = collapsed ?? docs.length === 0
 
@@ -202,6 +206,8 @@ export default function GearDocumentSection({ gearId }: Props) {
     <>
       <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden">
         <button
+          type="button"
+          aria-expanded={!isCollapsed}
           onClick={() => setCollapsed(!isCollapsed)}
           className="w-full flex items-center justify-between px-4 py-3 text-sm font-medium text-neutral-900 dark:text-neutral-100 hover:bg-neutral-50 dark:hover:bg-neutral-800/50 transition-colors cursor-pointer"
         >
@@ -213,6 +219,7 @@ export default function GearDocumentSection({ gearId }: Props) {
             className={`w-4 h-4 text-neutral-400 transition-transform ${isCollapsed ? '-rotate-90' : ''}`}
             viewBox="0 0 20 20"
             fill="currentColor"
+            aria-hidden="true"
           >
             <path
               fillRule="evenodd"
@@ -225,14 +232,14 @@ export default function GearDocumentSection({ gearId }: Props) {
         {!isCollapsed && (
           <div className="border-t border-neutral-100 dark:border-neutral-800">
             {/* Cost summary */}
-            {totalCost > 0 && (
+            {totals.length > 0 && (
               <div className="mx-4 mt-3 px-3 py-2 rounded-lg bg-neutral-50 dark:bg-neutral-800/50 flex items-center gap-2">
                 <svg className="w-4 h-4 text-neutral-400" viewBox="0 0 20 20" fill="currentColor">
                   <path d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.736 6.979C9.208 6.193 9.696 6 10 6c.304 0 .792.193 1.264.979a1 1 0 001.715-1.029C12.279 4.784 11.232 4 10 4s-2.279.784-2.979 1.95c-.285.475-.507 1-.67 1.55H6a1 1 0 000 2h.013a9.358 9.358 0 000 1H6a1 1 0 100 2h.351c.163.55.385 1.075.67 1.55C7.721 15.216 8.768 16 10 16s2.279-.784 2.979-1.95a1 1 0 10-1.715-1.029c-.472.786-.96.979-1.264.979-.304 0-.792-.193-1.264-.979a5.389 5.389 0 01-.421-.821H10a1 1 0 100-2H8.014a7.36 7.36 0 010-1H10a1 1 0 100-2H8.315c.134-.292.29-.566.421-.821z" />
                 </svg>
                 <span className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
                   {t('gearPages.documents.documentedCosts', {
-                    amount: formatCurrency(totalCost, costCurrency, i18n.language),
+                    amount: totals.map(total => formatMoney(total.amount, total.currency, i18n.language)).join(' · '),
                   })}
                 </span>
               </div>
@@ -268,7 +275,7 @@ export default function GearDocumentSection({ gearId }: Props) {
                           <>
                             <span>·</span>
                             <span className="font-medium text-neutral-700 dark:text-neutral-300">
-                              {formatCurrency(doc.document_amount, doc.document_currency ?? 'EUR', i18n.language)}
+                              {formatMoney(doc.document_amount, doc.document_currency, i18n.language)}
                             </span>
                           </>
                         )}
@@ -307,8 +314,7 @@ export default function GearDocumentSection({ gearId }: Props) {
           gearId={gearId}
           onClose={() => setUploadOpen(false)}
           onSuccess={newDoc => {
-            queryClient.invalidateQueries({ queryKey: ['gear-documents', gearId] })
-            queryClient.invalidateQueries({ queryKey: ['gear-costs', gearId] })
+            void refresh()
             if (newDoc?.id && newDoc.processing_status === 'pending') {
               setPendingDocIds(prev => new Set(prev).add(newDoc.id))
             }
@@ -360,7 +366,8 @@ function UploadDialog({
   const [title, setTitle] = useState('')
   const [docDate, setDocDate] = useState('')
   const [amount, setAmount] = useState('')
-  const [currency, setCurrency] = useState('EUR')
+  const [currency, setCurrency] = useState(useAccountCurrency() ?? '')
+  const currencyId = useId()
   const [dragOver, setDragOver] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
@@ -371,7 +378,7 @@ function UploadDialog({
         title: title || undefined,
         document_date: docDate || undefined,
         document_amount: amount ? parseFloat(amount) : undefined,
-        document_currency: currency,
+        document_currency: amount ? currency : undefined,
       }),
     onSuccess: data => onSuccess(data),
   })
@@ -503,32 +510,29 @@ function UploadDialog({
             />
           </div>
 
-          <div className="flex gap-2">
-            <div className="flex-1">
-              <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1 block">
-                {t('gearPages.documents.amount')}
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                value={amount}
-                onChange={e => setAmount(e.target.value)}
-                placeholder={t('gearPages.documents.placeholders.amount')}
-                className={COMPACT_INPUT_CLASS}
-              />
-            </div>
-            <div className="w-20">
-              <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1 block">
-                {t('gearPages.documents.currency')}
-              </label>
-              <select value={currency} onChange={e => setCurrency(e.target.value)} className={COMPACT_INPUT_CLASS}>
-                <option value="EUR">EUR</option>
-                <option value="USD">USD</option>
-                <option value="GBP">GBP</option>
-                <option value="CHF">CHF</option>
-              </select>
-            </div>
+          <div>
+            <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1 block">
+              {t('gearPages.documents.amount')}
+            </label>
+            <input
+              type="number"
+              step="0.01"
+              min="0"
+              value={amount}
+              onChange={e => setAmount(e.target.value)}
+              placeholder={t('gearPages.documents.placeholders.amount')}
+              className={COMPACT_INPUT_CLASS}
+            />
+          </div>
+
+          <div className="col-span-2">
+            <label
+              htmlFor={currencyId}
+              className="text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1 block"
+            >
+              {t('gearPages.documents.currency')}
+            </label>
+            <CurrencyInput id={currencyId} value={currency} onChange={setCurrency} required={!!amount} />
           </div>
         </div>
 
@@ -552,7 +556,7 @@ function UploadDialog({
           </button>
           <button
             onClick={() => uploadMutation.mutate()}
-            disabled={!file || uploadMutation.isPending}
+            disabled={!file || (!!amount && !parseCurrency(currency)) || uploadMutation.isPending}
             className="px-4 py-2 rounded-lg text-sm font-medium text-white bg-[var(--color-accent-DEFAULT,#F97316)] hover:bg-[var(--color-accent-600,#EA580C)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
           >
             {uploadMutation.isPending ? (

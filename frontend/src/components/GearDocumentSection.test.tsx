@@ -7,10 +7,11 @@ import { resolve } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GearDocumentSection from './GearDocumentSection'
-import { downloadGearDocument, fetchGearDocuments } from '@/api/gear'
+import { downloadGearDocument, fetchGearDocuments, uploadGearDocument } from '@/api/gear'
 import type { GearDocument } from '@/api/types'
 import { i18n } from '@/i18n/i18n'
 
+vi.mock('@/providers/UserProvider', () => ({ useAccountCurrency: () => undefined, useCurrentUserId: () => 'owner' }))
 vi.mock('@/api/gear', () => ({
   fetchGearDocuments: vi.fn(() => Promise.resolve([])),
   uploadGearDocument: vi.fn(),
@@ -143,13 +144,54 @@ describe('GearDocumentSection', () => {
     await i18n.changeLanguage('de')
   })
 
+  it('sums documented amounts per currency and asks for the currency of a new one', async () => {
+    const doc = (id: string, amount: number, currency?: string) =>
+      ({
+        id,
+        title: id,
+        content_type: 'application/pdf',
+        doc_type: 'receipt',
+        file_size_bytes: 1,
+        document_amount: amount,
+        document_currency: currency,
+      }) as GearDocument
+    vi.mocked(fetchGearDocuments).mockResolvedValue([
+      doc('a', 10, 'EUR'),
+      doc('b', 5, 'CHF'),
+      doc('c', 2.5, 'EUR'),
+      doc('d', 3),
+    ])
+    renderSection()
+    expect(await screen.findByText('Dokumentierte Kosten: 12,50 € · 5,00 CHF · 3,00')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: /Dokument hinzufügen/ }))
+    await userEvent.upload(
+      document.querySelector('input[type="file"]')!,
+      new File(['%PDF'], 'bill.pdf', { type: 'application/pdf' }),
+    )
+    const upload = screen.getByRole('button', { name: 'Hochladen' })
+    expect(upload).toBeEnabled()
+    await userEvent.type(screen.getByPlaceholderText('0.00'), '20')
+    expect(upload).toBeDisabled()
+    await userEvent.type(screen.getByRole('combobox', { name: 'Währung' }), 'sek{Enter}')
+    expect(upload).toBeEnabled()
+    await userEvent.click(upload)
+    expect(vi.mocked(uploadGearDocument).mock.calls[0][2]).toMatchObject({
+      document_amount: 20,
+      document_currency: 'SEK',
+    })
+  })
+
   it('uses catalog-only generic placeholders for document upload fields', async () => {
     const user = userEvent.setup()
     vi.mocked(fetchGearDocuments).mockResolvedValue([])
 
     const { container } = renderSection()
 
-    await user.click(await screen.findByRole('button', { name: 'Dokumente' }))
+    const toggle = await screen.findByRole('button', { name: 'Dokumente' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
     await user.click(await screen.findByRole('button', { name: '+ Dokument hinzufügen' }))
 
     expect(container.querySelector('input[type="text"]')).toHaveAttribute('placeholder', 'z. B. Kaufbeleg')
