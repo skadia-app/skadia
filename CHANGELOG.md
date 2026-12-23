@@ -379,6 +379,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - After you change your training zones, open pages show the recalculated training load without reloading, and the readiness follows it. Before, the readiness could still use the previous load.
 - When your stored settings for the heatmap and for GPS jumps cannot be loaded, the settings page says so and lets you try again. Before, it showed default values, and saving one change replaced the other settings with them. Heatmap points are no longer stored with the default spacing in this case.
 - The summit layer of the map no longer shows old colors for up to a day after an activity was excluded from statistics, deleted or grouped.
+- The import of map data for a region gives its database lock back even when the statement that releases it fails. Before, a later import of the same region could report a running import until the database connection that held the lock was closed. The same applies to the update of system tags and rules at the start and to the one-off reimport of developer fields.
 
 ### Security
 

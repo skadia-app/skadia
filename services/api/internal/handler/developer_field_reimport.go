@@ -16,6 +16,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 	"github.com/skadia-app/skadia/services/api/internal/fitimport"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -143,23 +144,15 @@ func (h *Handler) runDeveloperFieldReimport(ctx context.Context, filter database
 	}
 	passStart := time.Now()
 
-	conn, err := h.DB.Pool.Acquire(ctx)
+	lock, err := dbutil.TrySessionLock(ctx, h.DB.Pool, database.LockDeveloperFieldReimport, "developer field reimport")
 	if err != nil {
-		return fmt.Errorf("acquire connection for reimport lock: %w", err)
+		return err
 	}
-	defer conn.Release()
-	var locked bool
-	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`,
-		database.LockDeveloperFieldReimport).Scan(&locked); err != nil {
-		return fmt.Errorf("acquire reimport lock: %w", err)
-	}
-	if !locked {
+	if lock == nil {
 		slog.Info("developer field reimport skipped: another instance holds the lock")
 		return nil
 	}
-	defer func() {
-		_, _ = conn.Exec(context.Background(), `SELECT pg_advisory_unlock($1)`, database.LockDeveloperFieldReimport)
-	}()
+	defer lock.Unlock()
 
 	completedAt, err := h.DB.DeveloperFieldReimportCompletedAt(ctx)
 	if err != nil {
@@ -253,7 +246,7 @@ func (h *Handler) runDeveloperFieldReimport(ctx context.Context, filter database
 	// The session lock lives on an otherwise idle connection; confirm it is
 	// still held before recording the pass.
 	var held bool
-	if err := conn.QueryRow(ctx, `
+	if err := lock.Conn().QueryRow(ctx, `
 		SELECT EXISTS (
 			SELECT 1 FROM pg_locks
 			WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted

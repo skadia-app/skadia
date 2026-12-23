@@ -8,8 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
-	"sync"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/activitysync"
@@ -147,41 +145,19 @@ func (h *Handler) CreateOrExtendCommuteRule(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	// Advisory lock per user — session-level with pinned connection.
-	lockKey := dbutil.AdvisoryLockKey(userID + "_commute_rule")
-
-	conn, err := h.DB.Pool.Acquire(ctx)
-	if err != nil {
+	// One session lock per user keeps two updates of the commute rule apart.
+	lock, err := dbutil.AcquireSessionLock(ctx, h.DB.Pool, dbutil.AdvisoryLockKey(userID+"_commute_rule"), "commute rule")
+	if errors.Is(err, dbutil.ErrSessionLockNoConnection) {
 		slog.Error("commute rule: pool acquire failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "pool acquire failed", r.URL.Path)
 		return
 	}
-	discard := func() {
-		closeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		_ = conn.Conn().Close(closeCtx)
-		conn.Release()
-	}
-	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", lockKey); err != nil {
-		discard()
+	if err != nil {
 		slog.Error("commute rule: advisory lock failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "lock failed", r.URL.Path)
 		return
 	}
-	unlock := sync.OnceValue(func() bool {
-		unlockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		var released bool
-		err := conn.QueryRow(unlockCtx, "SELECT pg_advisory_unlock($1)", lockKey).Scan(&released)
-		if err != nil || !released {
-			slog.Warn("commute rule: release session lock failed", "error", err)
-			discard()
-			return false
-		}
-		conn.Release()
-		return true
-	})
-	defer unlock()
+	defer lock.Unlock()
 
 	tagID, err := h.DB.GetSystemTagIDByCode(ctx, userID, commuteTagSystemCode)
 	if err != nil {
@@ -227,7 +203,10 @@ func (h *Handler) CreateOrExtendCommuteRule(w http.ResponseWriter, r *http.Reque
 	resp := commuteRuleResponse{RuleID: saved.ID, Created: existingRule == nil, Saved: true, Message: message}
 	// Release the session and its pinned connection before waiting for an
 	// activity lock. Only evaluate the revision returned by the save.
-	released := unlock()
+	released := lock.Unlock()
+	if !released {
+		slog.Warn("commute rule: release session lock failed", "rule_id", saved.ID)
+	}
 	switch {
 	case req.ActivityID == "":
 		resp.Reason = "no_activity"
