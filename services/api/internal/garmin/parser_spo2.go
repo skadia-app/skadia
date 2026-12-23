@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/muktihari/fit/decoder"
-	"github.com/muktihari/fit/profile/basetype"
 	"github.com/muktihari/fit/profile/mesgdef"
 	"github.com/muktihari/fit/profile/typedef"
 
@@ -44,21 +43,15 @@ func decodeSpO2(raw []byte, userID string) (parsedSpo2Data, error) {
 			if s.Timestamp.IsZero() || s.Timestamp.Before(minSaneTimestamp) {
 				continue
 			}
-			// Skip invalid / blank readings (0 or basetype.Uint8Invalid = 0xFF).
-			if s.ReadingSpo2 == 0 || s.ReadingSpo2 == basetype.Uint8Invalid {
+			pct, conf := oxygenReading(s.ReadingSpo2, s.ReadingConfidence)
+			if pct == nil {
 				continue
-			}
-			spo2Val := float64(s.ReadingSpo2)
-			var conf *int16
-			if s.ReadingConfidence != basetype.Uint8Invalid {
-				c := int16(s.ReadingConfidence)
-				conf = &c
 			}
 			snapshots = append(snapshots, model.HealthSpO2Snapshot{
 				Origin:        model.HealthOrigin{FITOffsetSeconds: offsets.seconds(s.Timestamp)},
 				UserID:        userID,
 				MeasuredAtUTC: s.Timestamp,
-				SpO2Pct:       &spo2Val,
+				SpO2Pct:       new(float64(*pct)),
 				Confidence:    conf,
 				SourceType:    "garmin_fit",
 			})
@@ -68,27 +61,18 @@ func decodeSpO2(raw []byte, userID string) (parsedSpo2Data, error) {
 			if h.Timestamp.IsZero() || h.Timestamp.Before(minSaneTimestamp) || len(h.ReadingSpo2) == 0 {
 				continue
 			}
-			interval := time.Duration(0)
-			if h.ProcessingInterval != basetype.Uint16Invalid && h.ProcessingInterval > 0 {
-				interval = time.Duration(h.ProcessingInterval) * time.Second
-			}
+			interval := hsaInterval(h.ProcessingInterval)
 			for j, raw := range h.ReadingSpo2 {
-				// Blank value 240 means "no reading at this slot" — skip.
-				if raw == 240 || raw == basetype.Uint8Invalid {
+				pct, conf := oxygenReading(raw, confidenceAt(h.Confidence, j))
+				if pct == nil {
 					continue
 				}
 				slotTS := h.Timestamp.Add(time.Duration(j) * interval)
-				spo2Val := float64(raw)
-				var conf *int16
-				if j < len(h.Confidence) && h.Confidence[j] != basetype.Uint8Invalid {
-					c := int16(h.Confidence[j])
-					conf = &c
-				}
 				snapshots = append(snapshots, model.HealthSpO2Snapshot{
 					Origin:        model.HealthOrigin{FITOffsetSeconds: offsets.seconds(slotTS)},
 					UserID:        userID,
 					MeasuredAtUTC: slotTS,
-					SpO2Pct:       &spo2Val,
+					SpO2Pct:       new(float64(*pct)),
 					Confidence:    conf,
 					SourceType:    "garmin_fit",
 				})

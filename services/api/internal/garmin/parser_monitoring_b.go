@@ -310,18 +310,15 @@ func decodeMonitoringB(raw []byte, userID string, account *time.Location) (parse
 			if spo2.Timestamp.IsZero() || spo2.Timestamp.Before(minSaneTimestamp) {
 				continue
 			}
-			if spo2.ReadingSpo2 == 0 || spo2.ReadingSpo2 == basetype.Uint8Invalid {
+			pct, confidence := oxygenReading(spo2.ReadingSpo2, spo2.ReadingConfidence)
+			if pct == nil {
 				continue
 			}
-			spo2Val := int16(spo2.ReadingSpo2)
 			sample := model.MonitoringSample{
-				UserID:  userID,
-				TS:      spo2.Timestamp,
-				SpO2Pct: &spo2Val,
-			}
-			if spo2.ReadingConfidence != basetype.Uint8Invalid {
-				conf := int16(spo2.ReadingConfidence)
-				sample.SpO2Confidence = &conf
+				UserID:         userID,
+				TS:             spo2.Timestamp,
+				SpO2Pct:        pct,
+				SpO2Confidence: confidence,
 			}
 			legacySpo2 = append(legacySpo2, sample)
 
@@ -333,23 +330,19 @@ func decodeMonitoringB(raw []byte, userID string, account *time.Location) (parse
 			hasHsaSpo2 = true
 			interval := hsaInterval(hsa.ProcessingInterval)
 			for i, reading := range hsa.ReadingSpo2 {
-				// Blank: 240 → NULL, also skip 0 and invalid
-				if reading == 240 || reading == 0 || reading == basetype.Uint8Invalid {
+				pct, confidence := oxygenReading(reading, confidenceAt(hsa.Confidence, i))
+				if pct == nil {
 					continue
 				}
 				ts := hsa.Timestamp.Add(time.Duration(i) * interval)
 				if ts.Before(minSaneTimestamp) {
 					continue
 				}
-				spo2Val := int16(reading)
 				sample := model.MonitoringSample{
-					UserID:  userID,
-					TS:      ts,
-					SpO2Pct: &spo2Val,
-				}
-				if i < len(hsa.Confidence) && hsa.Confidence[i] != basetype.Uint8Invalid {
-					conf := int16(hsa.Confidence[i])
-					sample.SpO2Confidence = &conf
+					UserID:         userID,
+					TS:             ts,
+					SpO2Pct:        pct,
+					SpO2Confidence: confidence,
 				}
 				hsaSpo2 = append(hsaSpo2, sample)
 			}
@@ -450,6 +443,26 @@ func hsaInterval(processingInterval uint16) time.Duration {
 		return 60 * time.Second
 	}
 	return time.Duration(processingInterval) * time.Second
+}
+
+// oxygenReading returns an oxygen saturation and its confidence, or nil where
+// the device has none. 0 and 240 stand for a missing reading.
+func oxygenReading(reading, confidence uint8) (pct, conf *int16) {
+	if reading == 0 || reading == 240 || reading == basetype.Uint8Invalid {
+		return nil, nil
+	}
+	if confidence != basetype.Uint8Invalid {
+		conf = new(int16(confidence))
+	}
+	return new(int16(reading)), conf
+}
+
+// confidenceAt reads a list that can be shorter than that of the readings.
+func confidenceAt(list []uint8, i int) uint8 {
+	if i < len(list) {
+		return list[i]
+	}
+	return basetype.Uint8Invalid
 }
 
 // samplesByTime holds one sample for each time of a file. The database rejects

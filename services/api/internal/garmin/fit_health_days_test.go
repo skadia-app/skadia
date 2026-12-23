@@ -26,7 +26,9 @@ func TestWeightAndSpO2KeepDeviceOffset(t *testing.T) {
 	weight.Timestamp, weight.Weight = at, 7200
 	oxygen := mesgdef.NewSpo2Data(nil)
 	oxygen.Timestamp, oxygen.ReadingSpo2, oxygen.ReadingConfidence = at, 96, 80
-	messages := []proto.Message{syntheticFileID(typedef.File(30), at), weight.ToMesg(nil), oxygen.ToMesg(nil)}
+	array := mesgdef.NewHsaSpo2Data(nil)
+	array.Timestamp, array.ReadingSpo2 = at.Add(time.Hour), []uint8{95, 0, 240, 94}
+	messages := []proto.Message{syntheticFileID(typedef.File(30), at), weight.ToMesg(nil), oxygen.ToMesg(nil), array.ToMesg(nil)}
 	for name, tc := range map[string]struct {
 		extra []proto.Message
 		want  *int
@@ -43,12 +45,17 @@ func TestWeightAndSpO2KeepDeviceOffset(t *testing.T) {
 			t.Fatalf("%s: weight %+v %v", name, weights, err)
 		}
 		spo2, err := decodeSpO2(raw, "user-1")
-		if err != nil || len(spo2.Snapshots) != 1 {
+		// Slots of an array without an interval are a minute apart.
+		if err != nil || len(spo2.Snapshots) != 3 || !spo2.Snapshots[2].MeasuredAtUTC.Equal(at.Add(63*time.Minute)) {
 			t.Fatalf("%s: oxygen %+v %v", name, spo2, err)
 		}
-		for kind, got := range map[string]*int{"weight": weights.Entries[0].Origin.FITOffsetSeconds, "oxygen": spo2.Snapshots[0].Origin.FITOffsetSeconds} {
-			if (got == nil) != (tc.want == nil) || got != nil && *got != *tc.want {
-				t.Errorf("%s: %s offset %v, want %v", name, kind, got, tc.want)
+		got := []*int{weights.Entries[0].Origin.FITOffsetSeconds}
+		for _, s := range spo2.Snapshots {
+			got = append(got, s.Origin.FITOffsetSeconds)
+		}
+		for i, offset := range got {
+			if (offset == nil) != (tc.want == nil) || offset != nil && *offset != *tc.want {
+				t.Errorf("%s: offset of value %d is %v, want %v", name, i, offset, tc.want)
 			}
 		}
 	}
