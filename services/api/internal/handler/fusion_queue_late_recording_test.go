@@ -105,3 +105,52 @@ func TestFusionQueue_LateRecordingJoinsFusedTrip(t *testing.T) {
 		}
 	}
 }
+
+// A dismissal concerns the trip, not only the two files: a recording that was
+// dismissed for a source does not get into a group with the result.
+func TestFusionQueue_DismissalOutlivesMerge(t *testing.T) {
+	start := time.Date(2026, 5, 4, 9, 0, 0, 0, time.UTC)
+	h, db, userID := fusionIncrementalSetup(t)
+	ctx := context.Background()
+	track := func() string {
+		return insertGPSActivityWithTrack(t, db, userID, start, start.Add(time.Hour), 47, 11)
+	}
+	a, b, other := track(), track(), track()
+	runFusionJob(t, h, userID)
+	group, err := db.GetRecordingGroupForActivity(ctx, other)
+	if err != nil || group == nil {
+		t.Fatalf("group = %v, %v", group, err)
+	}
+	if err := db.DissolveRecordingGroup(ctx, userID, group.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	merged := track()
+	for source, field := range map[string]string{a: "gps", b: "heart_rate"} {
+		execFusionTestSQL(t, db, `INSERT INTO activity_fusion_memberships (merged_id, source_id, field_key, user_id)
+			VALUES ($1, $2, $3, $4)`, merged, source, field, userID)
+		if err := db.DeleteFusionCandidatesForActivity(ctx, source); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runFusionJob(t, h, userID)
+	if group, err := db.GetRecordingGroupForActivity(ctx, other); err != nil || group != nil {
+		t.Errorf("the dismissed recording was grouped with the result: %+v, %v", group, err)
+	}
+	queue, err := db.GetCachedFusionCandidates(ctx, userID, 10)
+	if err != nil || len(queue) != 1 || fusionPairKey(queue[0].ActivityIDA, queue[0].ActivityIDB) != fusionPairKey(merged, other) {
+		t.Errorf("queue = %+v, %v, want the pair for the user to decide", queue, err)
+	}
+
+	// The dismissal concerns this pair only: a further recording of the trip is
+	// grouped, with one of the two.
+	further := track()
+	runFusionJob(t, h, userID)
+	groups, err := db.GetRecordingGroupsForActivities(ctx, []string{merged, other, further})
+	if err != nil || groups[further] == nil {
+		t.Fatalf("the further recording is in no group: %v, %v", groups, err)
+	}
+	if groups[merged] != nil && groups[other] != nil {
+		t.Errorf("groups = %+v, want only one of the dismissed pair with the further recording", groups)
+	}
+}

@@ -244,9 +244,10 @@ type FusionCandidateInsert struct {
 	TimeDiffSec    float64
 }
 
-// GetAllFusionCandidatePairs returns all non-dismissed pair rows from
-// fusion_candidates for a user, ordered by overlap_percent DESC. Used for
-// automatic clique integration into recording groups.
+// GetAllFusionCandidatePairs returns the pairs of fusion_candidates for a user
+// that can be grouped automatically, ordered by overlap_percent DESC. Pairs the
+// user dismissed are left out, also those with the result of a merge for one of
+// its sources (dismissedPairs).
 func (db *DB) GetAllFusionCandidatePairs(ctx context.Context, userID string) ([]model.PairData, error) {
 	rows, err := db.Pool.Query(ctx, `
 		SELECT activity_id_a, activity_id_b, overlap_percent, field_richness_a, field_richness_b, time_diff_sec
@@ -272,10 +273,17 @@ func (db *DB) GetAllFusionCandidatePairs(ctx context.Context, userID string) ([]
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate fusion candidate pairs: %w", err)
 	}
-	if pairs == nil {
-		pairs = []model.PairData{}
+	ids := make([]string, 0, 2*len(pairs))
+	for _, p := range pairs {
+		ids = append(ids, p.ActivityIDA, p.ActivityIDB)
 	}
-	return pairs, nil
+	dismissed, err := dismissedPairs(ctx, db.Pool, userID, ids)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(pairs, func(p model.PairData) bool {
+		return dismissed[fusionPairKey{p.ActivityIDA, p.ActivityIDB}]
+	}), nil
 }
 
 // GetMultisportChildIDs gibt die Teilmenge der übergebenen IDs zurück,
@@ -503,12 +511,13 @@ func (db *DB) RequestFusionRescan(ctx context.Context, userID string) error {
 	})
 }
 
-// DeleteFusionCandidatesForActivity löscht alle gecachten Kandidatenpaare
-// in denen die gegebene Aktivität auf einer der beiden Seiten vorkommt.
-// Wird nach einer erfolgreichen Fusion-Merge aufgerufen um veraltete Paare sofort zu entfernen.
+// DeleteFusionCandidatesForActivity removes the candidates of an activity that
+// was merged, or whose merge is undone. Dismissed ones stay: they also count
+// for the result of the merge (see dismissedPairs), and again for the
+// activity once the merge is undone.
 func (db *DB) DeleteFusionCandidatesForActivity(ctx context.Context, activityID string) error {
 	_, err := db.Pool.Exec(ctx,
-		`DELETE FROM fusion_candidates WHERE activity_id_a = $1 OR activity_id_b = $1`,
+		`DELETE FROM fusion_candidates WHERE $1 IN (activity_id_a, activity_id_b) AND dismissed_at IS NULL`,
 		activityID,
 	)
 	if err != nil {

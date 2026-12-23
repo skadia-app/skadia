@@ -315,6 +315,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - A group of recordings no longer disappears from the activity list when a merged activity in it is merged again with a recording outside the group. Before, an original hidden behind the merged activity could become the primary recording. Existing groups keep their primary recording until their members change.
 - The training load is updated after every change of a group of recordings: when recordings are grouped, one joins, another becomes the primary recording or the group is dissolved. Before, the curve kept the old values until the next import.
 - A recording that is imported after the other recordings of a trip were merged joins the group of the merged activity if both cover the whole route. Before, it was not compared if it was the only recording without a merge. The merged activity stays the primary recording and does not change.
+- A dismissed recording is no longer grouped automatically with the result of a merge when it was dismissed for one of the merged recordings. The page of the fusion candidates offers the two for you to decide. After undoing the merge, the candidate stays dismissed; before, it appeared again.
 
 ### Security
 
