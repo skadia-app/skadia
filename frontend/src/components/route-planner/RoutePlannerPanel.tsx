@@ -452,6 +452,11 @@ export default function RoutePlannerPanel({
     }
   }
 
+  // The buttons of the notice disappear with it. Without a new place for the
+  // focus, the keyboard would start over at the top of the page.
+  const failureAreaRef = useRef<HTMLDivElement>(null)
+  const keepFocusInPanel = () => failureAreaRef.current?.focus({ preventScroll: true })
+
   const hasRoute = waypoints.length >= 2
   const saveHint =
     hasRoute && !canSave && !isSaving
@@ -872,17 +877,28 @@ export default function RoutePlannerPanel({
           </div>
 
           {/* Why the last route calculation failed */}
-          {calculationError && (
-            <RouteFailureNotice
-              error={calculationError}
-              waypoints={waypoints}
-              segments={segments}
-              onMakeSegmentOffroad={onMakeSegmentOffroad}
-              onRetry={onRetryFailedLegs}
-              onDismiss={onClearError}
-              badRouterAvailable={badRouterAvailable}
-            />
-          )}
+          <div ref={failureAreaRef} tabIndex={-1} className="outline-none">
+            {calculationError && (
+              <RouteFailureNotice
+                error={calculationError}
+                waypoints={waypoints}
+                segments={segments}
+                onMakeSegmentOffroad={key => {
+                  keepFocusInPanel()
+                  onMakeSegmentOffroad(key)
+                }}
+                onRetry={() => {
+                  keepFocusInPanel()
+                  onRetryFailedLegs()
+                }}
+                onDismiss={() => {
+                  keepFocusInPanel()
+                  onClearError?.()
+                }}
+                badRouterAvailable={badRouterAvailable}
+              />
+            )}
+          </div>
         </div>
 
         {/* ── Fixed lower area (stats + buttons) ────────────────────────── */}
