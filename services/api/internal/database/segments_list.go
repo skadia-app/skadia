@@ -142,12 +142,12 @@ func (q *segmentListQuery) build(p model.ListSegmentsParams) string {
 	query += q.courseFilters(p)
 	query += q.boundsFilter()
 	if p.CompletedOnly {
-		query += " AND COALESCE(ue.ridden_count, 0) > 0"
+		query += " AND own.ridden_count > 0"
 	} else if p.RiddenOrOwn {
-		query += " AND (COALESCE(ue.ridden_count, 0) > 0 OR (s.created_by = $1 AND NOT " + importedLiftSQL("s") + "))"
+		query += " AND (own.ridden_count > 0 OR (s.created_by = $1 AND NOT " + importedLiftSQL("s") + "))"
 	}
 	if p.LiftsOnlyRidden {
-		query += " AND (s.segment_type != 'lift' OR COALESCE(ue.ridden_count, 0) > 0)"
+		query += " AND (s.segment_type != 'lift' OR own.ridden_count > 0)"
 	}
 	query += q.terrainFilters(p)
 	if p.Cursor != "" {
@@ -177,8 +177,8 @@ SELECT s.id, s.created_by, s.name, s.description, s.sport_group,
        s.distance_m, s.elevation_gain_m,
        `
 	if q.inlineCounts {
-		selectCols += `s.effort_count + COALESCE(ue.private_ridden_count, 0) AS effort_count, s.athlete_count,
-       COALESCE(ue.ridden_count, 0) AS ridden_count,`
+		selectCols += `s.effort_count + own.private_ridden_count AS effort_count, s.athlete_count,
+       own.ridden_count,`
 	} else {
 		selectCols += `s.effort_count AS effort_count, s.athlete_count,
        0 AS ridden_count,`
@@ -212,31 +212,7 @@ SELECT s.id, s.created_by, s.name, s.description, s.sport_group,
 FROM segments s`
 	if q.inlineCounts {
 		from += `
-LEFT JOIN LATERAL (
-    SELECT COUNT(*) FILTER (WHERE rn = 1)::int AS ridden_count,
-           COUNT(*) FILTER (WHERE rn = 1 AND visibility != 'public')::int AS private_ridden_count
-    FROM (
-        SELECT a.visibility,
-               ROW_NUMBER() OVER (
-                   PARTITION BY COALESCE(rg.id::text, a.id::text), se.started_at, se.elapsed_time_s, se.is_reverse
-                   ORDER BY
-                       CASE
-                           WHEN rg.primary_activity_id IS NOT NULL AND a.id = rg.primary_activity_id THEN 0
-                           WHEN COALESCE(a.is_group_secondary, false) = false THEN 1
-                           ELSE 2
-                       END,
-                       se.created_at ASC,
-                       se.id ASC
-               ) AS rn
-        FROM segment_efforts se
-        JOIN activities a ON se.activity_id = a.id
-        LEFT JOIN recording_group_members rgm ON rgm.activity_id = a.id
-        LEFT JOIN recording_groups rg ON rg.id = rgm.group_id
-        WHERE se.segment_id = s.id
-          AND a.user_id = $1
-          AND se.superseded_at IS NULL
-    ) ranked_efforts
-) ue ON true`
+CROSS JOIN ` + ownEffortCountsSQL("s.id", "$1") + ` own`
 	}
 	from += `
 LEFT JOIN user_favs uf ON uf.segment_id = s.id`
@@ -433,33 +409,9 @@ func (db *DB) attachListSegmentRiddenCounts(ctx context.Context, userID string, 
 		segmentIDs = append(segmentIDs, segment.ID)
 	}
 	rows, err := db.Pool.Query(ctx, `
-		WITH ranked_efforts AS (
-			SELECT se.segment_id,
-			       a.visibility,
-			       ROW_NUMBER() OVER (
-			           PARTITION BY se.segment_id, COALESCE(rg.id::text, a.id::text), se.started_at, se.elapsed_time_s, se.is_reverse
-			           ORDER BY
-			               CASE
-			                   WHEN rg.primary_activity_id IS NOT NULL AND a.id = rg.primary_activity_id THEN 0
-			                   WHEN COALESCE(a.is_group_secondary, false) = false THEN 1
-			                   ELSE 2
-			               END,
-			               se.created_at ASC,
-			               se.id ASC
-			       ) AS rn
-			FROM segment_efforts se
-			JOIN activities a ON se.activity_id = a.id
-			LEFT JOIN recording_group_members rgm ON rgm.activity_id = a.id
-			LEFT JOIN recording_groups rg ON rg.id = rgm.group_id
-			WHERE se.segment_id = ANY($1::uuid[])
-			  AND a.user_id = $2
-			  AND se.superseded_at IS NULL
-		)
-		SELECT segment_id::text,
-		       COUNT(*) FILTER (WHERE rn = 1)::int AS ridden_count,
-		       COUNT(*) FILTER (WHERE rn = 1 AND visibility != 'public')::int AS private_ridden_count
-		FROM ranked_efforts
-		GROUP BY segment_id
+		SELECT s.id::text, own.ridden_count, own.private_ridden_count
+		FROM unnest($1::uuid[]) s(id)
+		CROSS JOIN `+ownEffortCountsSQL("s.id", "$2::uuid")+` own
 	`, segmentIDs, userID)
 	if err != nil {
 		return fmt.Errorf("list segment ridden counts: %w", err)

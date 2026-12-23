@@ -42,53 +42,8 @@ func (db *DB) GetSegmentWithOptions(ctx context.Context, segmentID, userID strin
                        s.segment_type, s.segment_type_meta,
                        s.source_activity_id, s.osm_lift_id,
                        s.distance_m, s.elevation_gain_m,
-                       s.effort_count + COALESCE((
-                           SELECT COUNT(*)::int
-                           FROM (
-                               SELECT a.visibility,
-                                      ROW_NUMBER() OVER (
-                                          PARTITION BY COALESCE(rg.id::text, a.id::text), se.started_at, se.elapsed_time_s, se.leaderboard_direction
-                                          ORDER BY
-                                              CASE
-                                                  WHEN rg.primary_activity_id IS NOT NULL AND a.id = rg.primary_activity_id THEN 0
-                                                  WHEN COALESCE(a.is_group_secondary, false) = false THEN 1
-                                                  ELSE 2
-                                              END,
-                                              se.created_at ASC,
-                                              se.id ASC
-                                      ) AS rn
-                               FROM segment_efforts se
-                               JOIN activities a ON se.activity_id = a.id
-                               LEFT JOIN recording_group_members rgm ON rgm.activity_id = a.id
-                               LEFT JOIN recording_groups rg ON rg.id = rgm.group_id
-                               WHERE se.segment_id = s.id AND a.user_id = NULLIF($2::text, '')::uuid
-                                 AND se.superseded_at IS NULL
-                           ) user_efforts
-                           WHERE rn = 1 AND visibility != 'public'
-                       ), 0) AS effort_count, s.athlete_count,
-                       COALESCE((
-                           SELECT COUNT(*)::int
-                           FROM (
-                               SELECT ROW_NUMBER() OVER (
-                                          PARTITION BY COALESCE(rg.id::text, a.id::text), se.started_at, se.elapsed_time_s, se.leaderboard_direction
-                                          ORDER BY
-                                              CASE
-                                                  WHEN rg.primary_activity_id IS NOT NULL AND a.id = rg.primary_activity_id THEN 0
-                                                  WHEN COALESCE(a.is_group_secondary, false) = false THEN 1
-                                                  ELSE 2
-                                              END,
-                                              se.created_at ASC,
-                                              se.id ASC
-                                      ) AS rn
-                               FROM segment_efforts se
-                               JOIN activities a ON se.activity_id = a.id
-                               LEFT JOIN recording_group_members rgm ON rgm.activity_id = a.id
-                               LEFT JOIN recording_groups rg ON rg.id = rgm.group_id
-                               WHERE se.segment_id = s.id AND a.user_id = NULLIF($2::text, '')::uuid
-                                 AND se.superseded_at IS NULL
-                           ) user_efforts
-                           WHERE rn = 1
-                       ), 0) AS ridden_count,
+                       s.effort_count + own.private_ridden_count AS effort_count, s.athlete_count,
+                       own.ridden_count,
                        EXISTS(
                            SELECT 1 FROM segment_favorites sf
                            WHERE sf.segment_id = s.id AND sf.user_id = NULLIF($2::text, '')::uuid
@@ -101,6 +56,7 @@ func (db *DB) GetSegmentWithOptions(ctx context.Context, segmentID, userID strin
                        s.course_kind, cp.control_summary,
                        sv.id::text AS active_segment_version_id
 	                FROM segments s
+	                CROSS JOIN `+ownEffortCountsSQL("s.id", "NULLIF($2::text, '')::uuid")+` own
 	                %s
 	                LEFT JOIN checkpoint_course_projection cp
 	                       ON cp.segment_id = s.id

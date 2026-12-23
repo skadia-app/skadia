@@ -145,17 +145,7 @@ func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQu
 		       u.display_name,
 		       g.name AS gear_name,
 		       act.visibility,
-		       ROW_NUMBER() OVER (
-		           PARTITION BY COALESCE(rg.id::text, act.id::text), se.started_at, se.elapsed_time_s, se.is_reverse
-		           ORDER BY
-		               CASE
-		                   WHEN rg.primary_activity_id IS NOT NULL AND act.id = rg.primary_activity_id THEN 0
-		                   WHEN COALESCE(act.is_group_secondary, false) = false THEN 1
-		                   ELSE 2
-		               END,
-		               se.created_at ASC,
-		               se.id ASC
-		       ) AS canonical_rank
+		       ` + canonicalEffortRankSQL("act", "") + ` AS canonical_rank
 		FROM segment_efforts se
 		JOIN segments s ON s.id = se.segment_id
 		JOIN segment_versions sv ON sv.id = se.segment_version_id
@@ -360,17 +350,7 @@ func UpdateSegmentEffortRanksTx(ctx context.Context, tx pgx.Tx, segmentID string
 				       COALESCE(current_gv.group_id, se.leaderboard_equivalence_group_id) AS current_leaderboard_equivalence_group_id,
 				       se.leaderboard_sport_type, se.leaderboard_direction, se.elapsed_time_s,
 				       a.visibility,
-				       ROW_NUMBER() OVER (
-				           PARTITION BY COALESCE(current_gv.group_id, se.leaderboard_equivalence_group_id), COALESCE(rg.id::text, a.id::text), se.started_at, se.elapsed_time_s, se.leaderboard_direction
-			           ORDER BY
-			               CASE
-			                   WHEN rg.primary_activity_id IS NOT NULL AND a.id = rg.primary_activity_id THEN 0
-			                   WHEN COALESCE(a.is_group_secondary, false) = false THEN 1
-			                   ELSE 2
-			               END,
-			               se.created_at ASC,
-			               se.id ASC
-			       ) AS canonical_rank
+				       `+canonicalEffortRankSQL("a", "COALESCE(current_gv.group_id, se.leaderboard_equivalence_group_id)")+` AS canonical_rank
 				FROM segment_efforts se
 				JOIN activities a ON a.id = se.activity_id
 				LEFT JOIN segment_leaderboard_equivalence_group_versions current_gv
@@ -432,17 +412,7 @@ func UpdateSegmentEffortRanksTx(ctx context.Context, tx pgx.Tx, segmentID string
 	_, err = tx.Exec(ctx, `
 		WITH canonical AS (
 			SELECT se.user_id,
-			       ROW_NUMBER() OVER (
-			           PARTITION BY COALESCE(rg.id::text, a.id::text), se.started_at, se.elapsed_time_s, se.leaderboard_direction
-			           ORDER BY
-			               CASE
-			                   WHEN rg.primary_activity_id IS NOT NULL AND a.id = rg.primary_activity_id THEN 0
-			                   WHEN COALESCE(a.is_group_secondary, false) = false THEN 1
-			                   ELSE 2
-			               END,
-			               se.created_at ASC,
-			               se.id ASC
-			       ) AS canonical_rank
+			       `+canonicalEffortRankSQL("a", "")+` AS canonical_rank
 			FROM segment_efforts se
 			JOIN activities a ON a.id = se.activity_id AND a.visibility = 'public'
 			LEFT JOIN recording_group_members rgm ON rgm.activity_id = a.id

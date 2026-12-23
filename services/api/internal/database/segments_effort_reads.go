@@ -190,21 +190,7 @@ func (db *DB) GetSegmentPerformances(ctx context.Context, segmentID, userID stri
 		g.name AS gear_name,
 		g.type AS gear_type,
 		a.timezone,
-		ROW_NUMBER() OVER (
-			PARTITION BY
-				COALESCE(rg.id::text, a.id::text),
-				se.started_at,
-				se.elapsed_time_s,
-				se.is_reverse
-			ORDER BY
-				CASE
-					WHEN rg.primary_activity_id IS NOT NULL AND a.id = rg.primary_activity_id THEN 0
-					WHEN COALESCE(a.is_group_secondary, false) = false THEN 1
-					ELSE 2
-				END,
-				se.created_at ASC,
-				se.id ASC
-		) AS rn
+		` + canonicalEffortRankSQL("a", "") + ` AS rn
 	FROM segment_efforts se
 	JOIN activities a ON se.activity_id = a.id
 	LEFT JOIN recording_group_members rgm ON rgm.activity_id = a.id

@@ -1,0 +1,46 @@
+package database
+
+// Several devices can record the same ride. Their recordings form a group, and
+// each traversal of a segment counts once per group.
+
+// canonicalEffortRankSQL numbers the efforts of one traversal; the effort with
+// number 1 counts. It expects segment_efforts as se, recording_groups as rg
+// and the activity under the given alias. partition names further columns that
+// keep efforts apart, or is empty.
+func canonicalEffortRankSQL(activity, partition string) string {
+	if partition != "" {
+		partition += ", "
+	}
+	return `ROW_NUMBER() OVER (
+		PARTITION BY ` + partition + `COALESCE(rg.id::text, ` + activity + `.id::text), se.started_at, se.elapsed_time_s, se.is_reverse
+		ORDER BY
+			CASE
+				WHEN rg.primary_activity_id IS NOT NULL AND ` + activity + `.id = rg.primary_activity_id THEN 0
+				WHEN COALESCE(` + activity + `.is_group_secondary, false) = false THEN 1
+				ELSE 2
+			END,
+			se.created_at ASC,
+			se.id ASC
+	)`
+}
+
+// ownEffortCountsSQL is a lateral subquery with the efforts of one user on one
+// segment: ridden_count counts all of them, private_ridden_count those that
+// segments.effort_count leaves out. Only the user themselves may see it.
+func ownEffortCountsSQL(segmentID, userID string) string {
+	return `LATERAL (
+		SELECT COUNT(*) FILTER (WHERE rn = 1)::int AS ridden_count,
+		       COUNT(*) FILTER (WHERE rn = 1 AND visibility != 'public')::int AS private_ridden_count
+		FROM (
+			SELECT a.visibility,
+			       ` + canonicalEffortRankSQL("a", "") + ` AS rn
+			FROM segment_efforts se
+			JOIN activities a ON se.activity_id = a.id
+			LEFT JOIN recording_group_members rgm ON rgm.activity_id = a.id
+			LEFT JOIN recording_groups rg ON rg.id = rgm.group_id
+			WHERE se.segment_id = ` + segmentID + `
+			  AND a.user_id = ` + userID + `
+			  AND se.superseded_at IS NULL
+		) own_efforts
+	)`
+}
