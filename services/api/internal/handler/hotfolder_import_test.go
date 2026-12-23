@@ -170,8 +170,8 @@ func TestHotfolderHealthStorageFailureKeepsSource(t *testing.T) {
 	if got, err := os.ReadFile(path); err != nil || string(got) != string(data) {
 		t.Fatalf("source lost or changed: %v", err)
 	}
-	var status, reason string
-	if err := f.pool.QueryRow(t.Context(), "SELECT status, error_msg FROM import_log WHERE user_id=$1 AND source_platform='hotfolder'", f.userID).Scan(&status, &reason); err != nil || status != "error" || reason != "storage quota exceeded" {
-		t.Fatalf("import status %q, reason %q: %v", status, reason, err)
+	var status, reason, importType string
+	if err := f.pool.QueryRow(t.Context(), "SELECT status, error_msg, import_type FROM import_log WHERE user_id=$1 AND source_platform='hotfolder'", f.userID).Scan(&status, &reason, &importType); err != nil || status != "error" || reason != "storage quota exceeded" || importType != "monitoring" {
+		t.Fatalf("import status %q, reason %q, type %q: %v", status, reason, importType, err)
 	}
 }

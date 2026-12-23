@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -14,7 +13,6 @@ import (
 	"strconv"
 
 	"github.com/skadia-app/skadia/services/api/internal/fitimport"
-	"github.com/skadia-app/skadia/services/api/internal/garmin"
 	"github.com/skadia-app/skadia/services/api/internal/gpximport"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
@@ -107,26 +105,21 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 
 	// 6. FIT file type routing — non-activity FITs go to health tables, not activity import
 	if format == "fit" {
-		ftype, handled, routeErr := h.routeFIT(ctx, userID, decompressed)
+		result, routeErr := h.routeFIT(ctx, userID, decompressed)
+		if result.Handled {
+			result.Record(ctx, tracker, routeErr)
+		}
 		if routeErr != nil {
-			tracker.Error(ctx, routeErr)
 			return routeErr
 		}
-		if handled {
-			tracker.SetImportType(ctx, garmin.ImportTypeForFITType(ftype))
-			tracker.Completed(ctx, "")
-			meta, _ := json.Marshal(map[string]any{
-				"fit_file_type": ftype,
-				"data_type":     "non_activity",
-			})
-			tracker.SetMetadata(ctx, meta)
+		if result.Handled {
 			if removeErr := removeImportedInput(filePath, info, fileBytes); removeErr != nil {
 				slog.Warn("hotfolder: failed to delete FIT after import", "reason", importdiag.LogReason(removeErr))
 			}
 			slog.Info("hotfolder: non-activity FIT processed")
 			return nil
 		}
-		// handled==false → continue to activity import
+		// Not handled → continue to activity import
 	}
 
 	// 7. Prepare activity file metadata. Single-session files are stored only

@@ -42,7 +42,7 @@ func TestMonitoringFileStoresTheRestAfterAFailure(t *testing.T) {
 		}
 	})
 	var window monitoringWindow
-	err = processMonitoringBFIT(t.Context(), p.DB, &archiveOnly{}, raw, p.UserID, &window)
+	_, err = processMonitoringBFIT(t.Context(), p.DB, &archiveOnly{}, raw, p.UserID, &window)
 	if !errors.Is(err, importdiag.ErrSomeRecordsFailed) || importdiag.LogReason(err) != "some records failed: database error (SQLSTATE 23514)" {
 		t.Errorf("error %v, reason %q", err, importdiag.LogReason(err))
 	}
@@ -62,7 +62,6 @@ func TestFITWrites(t *testing.T) {
 		results []error
 		want    string
 	}{
-		{"nothing to store", nil, ""},
 		{"all stored", []error{nil, nil}, ""},
 		{"all failed", []error{failure, failure}, "database error"},
 		{"first stored", []error{nil, failure}, "some records failed"},
@@ -75,8 +74,13 @@ func TestFITWrites(t *testing.T) {
 		for _, err := range tc.results {
 			writes.record(err)
 		}
-		if got := importdiag.SafeErrorReason(writes.err()); got != tc.want {
-			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		skipped, err := writes.result()
+		if got := importdiag.SafeErrorReason(err); got != tc.want || skipped != "" {
+			t.Errorf("%s: %q, skipped %q, want %q", tc.name, got, skipped, tc.want)
 		}
+	}
+	var none fitWrites
+	if skipped, err := none.result(); skipped != skippedNoData || err != nil {
+		t.Errorf("nothing to store: skipped %q, %v", skipped, err)
 	}
 }

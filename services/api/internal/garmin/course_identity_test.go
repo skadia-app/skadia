@@ -30,22 +30,16 @@ func TestCourseFITIdentityAndCreatedResult(t *testing.T) {
 	}
 	for _, offset := range []int32{0, 10_000_000} {
 		raw := makeFIT(offset, 3)
-		created, err := processCourseFITWithResult(t.Context(), db, &archiveOnly{}, raw, user)
-		if err != nil || !created {
-			t.Fatalf("first FIT: created=%t err=%v", created, err)
-		}
-		created, err = processCourseFITWithResult(t.Context(), db, &archiveOnly{}, raw, user)
-		if err != nil || created {
-			t.Fatalf("repeated FIT: created=%t err=%v", created, err)
-		}
-		if err := processCourseFIT(t.Context(), db, &archiveOnly{}, raw, user); err != nil {
-			t.Fatalf("legacy caller repeat: %v", err)
+		for _, want := range []string{"", skippedDuplicate} {
+			if skipped, err := processCourseFIT(t.Context(), db, &archiveOnly{}, raw, user); err != nil || skipped != want {
+				t.Fatalf("skipped = %q, want %q: %v", skipped, want, err)
+			}
 		}
 	}
 	for _, points := range []int{0, 1} {
-		created, err := processCourseFITWithResult(t.Context(), db, &archiveOnly{}, makeFIT(0, points), user)
-		if err != nil || created {
-			t.Fatalf("%d-point FIT: created=%t err=%v", points, created, err)
+		skipped, err := processCourseFIT(t.Context(), db, &archiveOnly{}, makeFIT(0, points), user)
+		if err != nil || skipped != skippedNoGeometry {
+			t.Fatalf("%d-point FIT: skipped = %q, %v", points, skipped, err)
 		}
 	}
 	routes, err := db.ListRoutes(t.Context(), user, 10, 0)

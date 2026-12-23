@@ -41,12 +41,18 @@ func firstFITTimestamp(messages []proto.Message) time.Time {
 
 var errNoArchive = errors.New("file access failed")
 
+// notArchivedError marks a file whose original could not be stored.
+type notArchivedError struct{ cause error }
+
+func (e notArchivedError) Error() string { return "archive original: " + e.cause.Error() }
+func (e notArchivedError) Unwrap() error { return e.cause }
+
 // storeHealthFIT archives a FIT file that is not an activity, once per user and
 // content. After an error the file must not be reported as imported: a caller
 // may delete its source once it is.
 func storeHealthFIT(ctx context.Context, fs shadowfs.ShadowFS, data []byte, userID, fileType, filename string, ts time.Time) error {
 	if fs == nil {
-		return errNoArchive
+		return notArchivedError{errNoArchive}
 	}
 	_, err := fs.Put(ctx, shadowfs.FileEntry{
 		UserID:      userID,
@@ -65,8 +71,9 @@ func storeHealthFIT(ctx context.Context, fs shadowfs.ShadowFS, data []byte, user
 	}, bytes.NewReader(data))
 	if err != nil {
 		slog.Warn("storeHealthFIT: ShadowFS.Put failed", "type", fileType, "reason", importutil.LogReason(err))
+		return notArchivedError{err}
 	}
-	return err
+	return nil
 }
 
 func sha256hex(data []byte) string {

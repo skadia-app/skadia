@@ -593,7 +593,7 @@ func (s *StepsImporter) importUDS(ctx context.Context, params ImportParams, stat
 		total += fileImported
 		switch {
 		case failure == nil && fileImported == 0:
-			tracker.Skipped(ctx, "no wellness data", nil)
+			tracker.Skipped(ctx, skippedNoData, nil)
 		case failure == nil:
 			tracker.Completed(ctx, "")
 		case fileImported == 0:

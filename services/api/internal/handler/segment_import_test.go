@@ -35,8 +35,8 @@ func TestImportedSegmentMatchesStoredActivities(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	for name, importFile := range map[string]func(t *testing.T, h *Handler, userID string, file []byte){
 		"single file": func(t *testing.T, h *Handler, userID string, file []byte) {
-			if _, handled, err := h.routeFIT(context.Background(), userID, file); !handled || err != nil {
-				t.Fatalf("route = %v, %v", handled, err)
+			if result, err := h.routeFIT(context.Background(), userID, file); !result.Handled || err != nil {
+				t.Fatalf("route = %+v, %v", result, err)
 			}
 		},
 		"export": func(t *testing.T, h *Handler, userID string, file []byte) {

@@ -135,16 +135,16 @@ func (p parsedSleepData) calendarDate(account *time.Location) string {
 //   - Sleep levels (msg 275) as MonitoringSamples
 //   - Sleep assessment scores (msg 346) as HealthSleep
 //   - Sleep window timestamps derived from Event msg 21 (event=74) or fallback to first/last SleepLevel
-func processSleepFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string, window *monitoringWindow) error {
+func processSleepFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string, window *monitoringWindow) (skipped string, err error) {
 	var writes fitWrites
 	parsed, err := decodeSleep(data, userID)
 	if err != nil {
-		return fmt.Errorf("processSleepFIT: %w", err)
+		return "", fmt.Errorf("processSleepFIT: %w", err)
 	}
 
 	filename := fmt.Sprintf("sleep_%s.fit", parsed.FirstTS.UTC().Format("20060102T150405Z"))
 	if err := storeHealthFIT(ctx, fs, data, userID, "sleep", filename, parsed.FirstTS); err != nil {
-		return err
+		return "", err
 	}
 
 	if len(parsed.SleepLevels) > 0 {
@@ -157,18 +157,18 @@ func processSleepFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS,
 	}
 
 	if parsed.Assessment == nil {
-		return writes.err()
+		return writes.result()
 	}
 	if parsed.SleepEndUTC.IsZero() {
 		// Without the end the day of the night is unknown.
 		writes.record(fmt.Errorf("processSleepFIT: %w", database.ErrIncompleteSleep))
-		return writes.err()
+		return writes.result()
 	}
 
 	account, err := loadUserLocation(ctx, db, userID)
 	if err != nil {
 		writes.record(err)
-		return writes.err()
+		return writes.result()
 	}
 	sleep := &model.HealthSleep{
 		UserID:       userID,
@@ -204,7 +204,7 @@ func processSleepFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS,
 	}
 
 	writes.record(db.UpsertHealthSleep(ctx, sleep))
-	return writes.err()
+	return writes.result()
 }
 
 // uint8PtrToIntPtr converts a uint8 value to *int, returning nil if invalid (255).

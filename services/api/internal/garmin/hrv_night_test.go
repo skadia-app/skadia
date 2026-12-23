@@ -150,7 +150,7 @@ func TestMonitorMain_StoresStatusWithoutWeeklyMean(t *testing.T) {
 		t.Fatal(err)
 	}
 	archive := &archiveOnly{}
-	if err := processMonitorMainFIT(t.Context(), p.DB, archive, raw, p.UserID); err != nil {
+	if _, err := processMonitorMainFIT(t.Context(), p.DB, archive, raw, p.UserID); err != nil {
 		t.Fatal(err)
 	}
 	if len(archive.files) != 1 {

@@ -141,25 +141,24 @@ func decodeSegment(raw []byte) (parsedSegmentData, error) {
 // processSegmentFIT stores the segment of a Garmin segment FIT file (FileType
 // 34) as a private one-way segment, unless the user already has or sees the
 // same one.
-// If the SegmentId message has Enabled=false the file is silently skipped.
-func processSegmentFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) error {
+// If the SegmentId message has Enabled=false the file is only archived.
+func processSegmentFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) (skipped string, err error) {
 	parsed, err := decodeSegment(data)
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	if err := storeHealthFIT(ctx, fs, data, userID, "segment",
 		fmt.Sprintf("segment_%s.fit", parsed.FileTS.Format("20060102_150405")), parsed.FileTS); err != nil {
-		return err
+		return "", err
 	}
 
 	if parsed.Disabled {
-		return nil
+		return skippedDisabled, nil
 	}
 
 	if parsed.RouteHash == "" {
-		slog.Debug("processSegmentFIT: not enough points, skipping")
-		return nil
+		return skippedNoGeometry, nil
 	}
 
 	oneWay := false
@@ -175,14 +174,10 @@ func processSegmentFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowF
 		RouteHash:     &parsed.RouteHash,
 	})
 	if err != nil {
-		return fmt.Errorf("processSegmentFIT: import segment: %w", err)
+		return "", fmt.Errorf("processSegmentFIT: import segment: %w", err)
 	}
 	if segmentID == "" {
-		slog.Debug("processSegmentFIT: similar segment exists, skipping")
-		return nil
-	}
-	if created {
-		slog.Info("processSegmentFIT: segment imported", "id", segmentID, "sport_group", parsed.SportGroup)
+		return skippedDuplicate, nil
 	}
 
 	// Later activities are matched when they arrive. This run covers the stored
@@ -194,9 +189,13 @@ func processSegmentFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowF
 		OperationID:    "segment-import",
 		IdempotencyKey: "segment-import:" + segmentID,
 	}, "segment import", map[string]any{"source": database.SegmentImportRunSource}); err != nil {
-		return fmt.Errorf("processSegmentFIT: queue activity matching: %w", err)
+		return "", fmt.Errorf("processSegmentFIT: queue activity matching: %w", err)
 	}
-	return nil
+	if !created {
+		return skippedDuplicate, nil
+	}
+	slog.Info("processSegmentFIT: segment imported", "id", segmentID, "sport_group", parsed.SportGroup)
+	return "", nil
 }
 
 // fitSportToSegmentGroup maps a FIT typedef.Sport to the Skadia segment sport_group.

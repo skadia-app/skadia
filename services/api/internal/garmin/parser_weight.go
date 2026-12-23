@@ -125,15 +125,15 @@ func decodeWeight(raw []byte, userID string) (parsedWeightData, error) {
 // Message 30 (WeightScale) carries up to 12 body-composition fields.
 // All numeric fields use Garmin fixed-point encoding; scale factors are applied
 // here to convert to SI units stored in the database.
-func processWeightFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) error {
+func processWeightFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) (skipped string, err error) {
 	parsed, err := decodeWeight(data, userID)
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	if err := storeHealthFIT(ctx, fs, data, userID, "weight",
 		fmt.Sprintf("weight_%s.fit", parsed.FileTS.Format("20060102_150405")), parsed.FileTS); err != nil {
-		return err
+		return "", err
 	}
 
 	var writes fitWrites
@@ -151,5 +151,5 @@ func processWeightFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS
 	if count > 0 {
 		slog.Info("processWeightFIT: upserted entries", "user_id", userID, "count", count)
 	}
-	return writes.err()
+	return writes.result()
 }
