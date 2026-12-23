@@ -121,7 +121,7 @@ export function MapLayerPicker({
               </svg>
             </button>
             {layerMenuOpen && (
-              <div className="absolute bottom-full mb-1 left-0 flex flex-col rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white/95 dark:bg-neutral-800/95 backdrop-blur-sm shadow-lg min-w-[6rem] max-h-[min(70vh,calc(100dvh-9rem-var(--map-controls-bottom,1rem)))] overflow-y-auto z-10">
+              <div className="absolute bottom-full mb-1 left-0 flex flex-col rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white/95 dark:bg-neutral-800/95 backdrop-blur-sm shadow-lg w-max min-w-full max-w-64 max-h-[min(70vh,calc(100dvh-9rem-var(--map-controls-bottom,1rem)))] overflow-y-auto z-10">
                 <MapLayerSections layers={choices} headingClassName="px-3 pt-1.5 pb-0.5">
                   {layer => renderOption(layer, true)}
                 </MapLayerSections>
