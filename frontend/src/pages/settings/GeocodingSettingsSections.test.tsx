@@ -1,0 +1,66 @@
+import '@testing-library/jest-dom/vitest'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fetchActiveJobs } from '@/api/jobs'
+import { i18n } from '@/i18n/i18n'
+import { GeocodingFallbackSection } from './GeocodingSettingsSections'
+
+vi.mock('@/lib/useEnrichmentSettings', () => ({
+  useEnrichmentSettings: () => ({
+    settings: { geocode_fallback_provider: 'photon', geocode_fallback_url: null, geocode_fallback_timeout_s: 5 },
+    isLoading: false,
+    isError: false,
+    mutation: { mutate: vi.fn(), isPending: false },
+  }),
+}))
+
+vi.mock('@/api/enrichment', () => ({
+  fetchGeocodingGap: vi.fn(async () => ({ count: 3 })),
+  startGeocodingBackfill: vi.fn(async () => ({ job_id: 'job-1', total: 3 })),
+}))
+
+// Never answers, so the list holds only what the page and the test put there.
+vi.mock('@/api/jobs', () => ({ fetchActiveJobs: vi.fn(() => new Promise(() => {})) }))
+
+vi.mock('@/lib/toast', () => ({ useToast: () => ({ addToast: vi.fn() }) }))
+
+interface JobList {
+  jobs: { id: string; progress_current?: number }[]
+  pending_enrichments: number
+}
+
+async function startBackfill(known: JobList) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client.setQueryData(['active-jobs'], known)
+  render(
+    <QueryClientProvider client={client}>
+      <GeocodingFallbackSection />
+    </QueryClientProvider>,
+  )
+  const button = await screen.findByRole('button', {
+    name: i18n.t('settingsPage.geocoding.backfill.button'),
+  })
+  await waitFor(() => expect(button).toBeEnabled())
+  fireEvent.click(button)
+  // The page follows the job as soon as it is started.
+  await waitFor(() => expect(fetchActiveJobs).toHaveBeenCalled())
+  return client.getQueryData<JobList>(['active-jobs'])
+}
+
+describe('starting a geocoding run', () => {
+  beforeEach(() => {
+    vi.mocked(fetchActiveJobs).mockClear()
+  })
+
+  it('adds the job to the list at once', async () => {
+    const list = await startBackfill({ jobs: [{ id: 'other' }], pending_enrichments: 2 })
+    expect(list?.jobs.map(job => job.id)).toEqual(['other', 'job-1'])
+    expect(list?.pending_enrichments).toBe(2)
+  })
+
+  it('keeps the entry of a list that already contains the job', async () => {
+    const known = { jobs: [{ id: 'job-1', progress_current: 2 }], pending_enrichments: 0 }
+    expect(await startBackfill(known)).toEqual(known)
+  })
+})

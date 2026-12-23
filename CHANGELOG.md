@@ -81,6 +81,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Visibility and sharing of a segment can be changed without a new version, so it keeps its leaderboard. This also works for checkpoint courses. `PUT /api/v1/segments/{id}` accepts `visibility` and `access_scope_id` without `new_version`, and values that equal the stored ones no longer count as a change.
 - Looking up the paths and roads of an area, for example for the surface of an activity, needs less disk access. This applies to regions you import from now on, because the import stores neighbouring ways together.
 - Best efforts in activity details load much faster in accounts with many activities, most of all for activities without best efforts (#361).
+- An open Skadia page causes much less database work while no jobs run. The server checks every 5 seconds with one query for all open pages whether jobs changed, and reads and sends only what did. Every open page still receives the complete state once a minute.
 
 ### Removed
 

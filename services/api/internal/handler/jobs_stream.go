@@ -5,18 +5,21 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
+	"reflect"
 	"sync"
 	"time"
 
 	natsgo "github.com/nats-io/nats.go"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
 
 // sseConnections tracks active SSE connections per user to prevent resource
-// exhaustion (each connection holds a goroutine + NATS subscription + DB polling).
+// exhaustion (each connection holds a goroutine + NATS subscription + DB snapshots).
 var sseConnections struct {
 	sync.Mutex
 	count map[string]int
@@ -49,30 +52,78 @@ func sseRelease(userID string) {
 
 const maxSSEErrorLen = 200
 
-// collectJobsPayload builds one jobs event; includeSystem adds the
-// installation's system jobs (admins only).
-func (h *Handler) collectJobsPayload(ctx context.Context, userID string, includeSystem, includeCounts bool) ([]byte, error) {
-	jobs, err := h.DB.ListActiveBackgroundJobs(ctx, userID, includeSystem, hiddenTaskKeys())
-	if err != nil {
-		return nil, err
-	}
-	if garminJobs, err := h.DB.ListActiveGarminImportJobs(ctx, userID); err == nil {
-		jobs = append(jobs, garminJobs...)
-	} else {
-		slog.Warn("SSE: list garmin import jobs failed", "error", err)
-	}
-	if stravaJobs, err := h.DB.ListActiveStravaImportJobs(ctx, userID); err == nil {
-		jobs = append(jobs, stravaJobs...)
-	} else {
-		slog.Warn("SSE: list strava import jobs failed", "error", err)
-	}
-	if segmentJobs, err := h.DB.ListActiveSegmentRecalculationJobs(ctx, userID); err == nil {
-		jobs = append(jobs, segmentJobs...)
-	} else {
-		slog.Warn("SSE: list segment recalculation jobs failed", "error", err)
-	}
-	sortActiveJobs(jobs)
+// jobStream is one open job stream and what its client has been sent.
+type jobStream struct {
+	h       *Handler
+	w       http.ResponseWriter
+	flusher http.Flusher
+	userID  string
+	isAdmin bool
 
+	lists  activeJobLists
+	marks  database.JobMarks // of the lists; older than them or equally old
+	counts jobStreamCounts
+}
+
+// write sends one frame of the event stream.
+func (s *jobStream) write(format string, args ...any) error {
+	if _, err := fmt.Fprintf(s.w, format, args...); err != nil {
+		return err
+	}
+	s.flusher.Flush()
+	return nil
+}
+
+// load rereads the lists of the given sources and reports whether it could
+// read any. marks has to be older than the call: a change in between then
+// shows as a new mark at the next probe. A change that is undone before that
+// probe, such as a job that appears and ends, leaves the mark as it was; what
+// was read of it stays until the next complete list (jobStreamTiming.snapshot).
+// With nil, a list that is not the one known so far loses its mark, which the
+// next probe replaces. Keeping the mark would hide that the list changes back.
+func (s *jobStream) load(ctx context.Context, sources []database.JobSource, marks database.JobMarks) bool {
+	before := maps.Clone(s.lists)
+	read := s.h.loadActiveJobs(ctx, s.userID, s.isAdmin, s.lists, sources)
+	for _, source := range read {
+		if marks != nil {
+			s.marks[source] = marks[source]
+		} else if !reflect.DeepEqual(before[source], s.lists[source]) {
+			delete(s.marks, source)
+		}
+	}
+	return len(read) > 0
+}
+
+// sendSnapshot reloads everything and sends it.
+func (s *jobStream) sendSnapshot(ctx context.Context, marks database.JobMarks) error {
+	if !s.load(ctx, database.JobSources, marks) {
+		return nil
+	}
+	return s.sendJobs(readJobStreamCounts(ctx, s.h.DB, []string{s.userID})(s.userID))
+}
+
+// sendChanges reloads and sends what a probe found changed, or sends nothing.
+func (s *jobStream) sendChanges(ctx context.Context, probe jobStreamProbe) error {
+	var changed []database.JobSource
+	for _, source := range database.JobSources {
+		if known, ok := s.marks[source]; !ok || known != probe.marks[source] {
+			changed = append(changed, source)
+		}
+	}
+	reloaded := len(changed) > 0 && s.load(ctx, changed, probe.marks)
+	if !reloaded && !probe.counts.differs(s.counts) {
+		return nil
+	}
+	return s.sendJobs(probe.counts)
+}
+
+// sendJobs sends the loaded jobs together with the counters just read. A
+// counter that was not read is left out; the client then keeps its value.
+func (s *jobStream) sendJobs(counts jobStreamCounts) error {
+	if !s.lists.complete() {
+		return nil
+	}
+	jobs := s.lists.sorted()
 	for i := range jobs {
 		if jobs[i].Error != nil && len(*jobs[i].Error) > maxSSEErrorLen {
 			runes := []rune(*jobs[i].Error)
@@ -82,28 +133,26 @@ func (h *Handler) collectJobsPayload(ctx context.Context, userID string, include
 			}
 		}
 	}
-
-	payload := map[string]any{
-		"jobs": jobs,
+	payload := map[string]any{"jobs": jobs}
+	if counts.pendingEnrichments != nil {
+		payload["pending_enrichments"] = *counts.pendingEnrichments
 	}
-
-	if includeCounts {
-		if pending, err := h.DB.CountPendingEnrichments(ctx, userID); err == nil {
-			payload["pending_enrichments"] = pending
-		} else {
-			slog.Warn("SSE: count pending enrichments failed", "error", err)
-		}
-		if unread, err := h.DB.GetUnreadCount(ctx, userID); err == nil {
-			payload["unread_notifications"] = unread
-		} else {
-			slog.Warn("SSE: get unread notification count failed", "error", err)
-		}
+	if counts.unreadNotifications != nil {
+		payload["unread_notifications"] = *counts.unreadNotifications
 	}
-
-	return json.Marshal(payload)
+	data, err := json.Marshal(payload)
+	if err != nil {
+		slog.Error("SSE: encode jobs failed", "error", err)
+		return nil
+	}
+	s.counts = counts.or(s.counts)
+	return s.write("event: init\ndata: %s\n\n", data)
 }
 
-// StreamJobProgress streams enrichment progress via Server-Sent Events.
+// StreamJobProgress streams the user's jobs, counters and enrichment progress
+// via Server-Sent Events. After the first snapshot it sends the jobs again
+// when a probe of jobStreamWatch finds them changed, and at a slower pace
+// regardless of it.
 //
 // GET /api/v1/jobs/stream
 func (h *Handler) StreamJobProgress(w http.ResponseWriter, r *http.Request) {
@@ -133,81 +182,55 @@ func (h *Handler) StreamJobProgress(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
 
-	// Initial send — always include counts so the client has full data immediately.
-	if data, err := h.collectJobsPayload(r.Context(), userID, isAdmin, true); err == nil {
-		fmt.Fprintf(w, "event: init\ndata: %s\n\n", data)
-		flusher.Flush()
-	}
-
-	if h.EventConn == nil {
-		jobTicker := time.NewTicker(5 * time.Second)
-		defer jobTicker.Stop()
-		keepaliveTicker := time.NewTicker(30 * time.Second)
-		defer keepaliveTicker.Stop()
-		revalidateTicker := time.NewTicker(5 * time.Minute)
-		defer revalidateTicker.Stop()
-		var tickCount int
-		for {
+	// Enrichment progress arrives as events; without an event connection the
+	// channel stays nil and the stream carries the job snapshots only.
+	var progress chan *natsgo.Msg
+	if h.EventConn != nil {
+		progress = make(chan *natsgo.Msg, 32)
+		sub, err := h.EventConn.Subscribe("skadia.enrichment.progress."+userID, func(msg *natsgo.Msg) {
 			select {
-			case <-r.Context().Done():
-				return
-			case <-revalidateTicker.C:
-				var isActive bool
-				if err := h.DB.Pool.QueryRow(r.Context(),
-					"SELECT is_active FROM users WHERE id = $1", userID,
-				).Scan(&isActive); err != nil {
-					// Transient DB error — log and continue, don't kill the stream
-					slog.Warn("SSE: user revalidation query failed", "user_id", userID, "error", err)
-				} else if !isActive {
-					slog.Info("SSE: closing stream for deactivated user", "user_id", userID)
-					return
-				}
-			case <-jobTicker.C:
-				tickCount++
-				includeCounts := tickCount%6 == 0
-				if data, err := h.collectJobsPayload(r.Context(), userID, isAdmin, includeCounts); err == nil {
-					if _, err := fmt.Fprintf(w, "event: init\ndata: %s\n\n", data); err != nil {
-						return
-					}
-					flusher.Flush()
-				}
-			case <-keepaliveTicker.C:
-				if _, err := fmt.Fprintf(w, ": keepalive\n\n"); err != nil {
-					return
-				}
-				flusher.Flush()
+			case progress <- msg:
+			default:
+				// Drop the message instead of blocking the subscription.
 			}
+		})
+		if err != nil {
+			// The jobs do not depend on the event connection.
+			slog.Error("SSE NATS subscribe failed", "err", err)
+		} else {
+			defer func() {
+				if err := sub.Unsubscribe(); err != nil {
+					slog.Debug("SSE NATS unsubscribe failed", "error", err)
+				}
+			}()
 		}
 	}
 
-	// Kanal für eingehende NATS-Nachrichten (gepuffert damit der Handler nicht blockiert).
-	msgCh := make(chan *natsgo.Msg, 32)
+	stream := &jobStream{
+		h: h, w: w, flusher: flusher, userID: userID, isAdmin: isAdmin,
+		lists: activeJobLists{}, marks: database.JobMarks{},
+	}
+	changes := h.jobStreams.subscribe(h.DB, userID, isAdmin)
+	defer h.jobStreams.unsubscribe(changes)
 
-	sub, err := h.EventConn.Subscribe("skadia.enrichment.progress."+userID, func(msg *natsgo.Msg) {
-		select {
-		case msgCh <- msg:
-		default:
-			// Kanal voll — Nachricht verwerfen statt blockieren.
-		}
-	})
-	if err != nil {
-		slog.Error("SSE NATS subscribe failed", "err", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Error", "subscription failed", r.URL.Path)
+	// Without these marks the first probe reloads every list once more.
+	var marks database.JobMarks
+	if listed, err := h.DB.ListedJobMarks(r.Context(), []string{userID}, isAdmin, hiddenTaskKeys()); err != nil {
+		warnUnlessCanceled(r.Context(), "SSE: job list probe failed", err)
+	} else {
+		marks = listed.For(userID, isAdmin)
+	}
+	if err := stream.sendSnapshot(r.Context(), marks); err != nil {
 		return
 	}
-	defer func() {
-		if err := sub.Unsubscribe(); err != nil {
-			slog.Debug("SSE NATS unsubscribe failed", "error", err)
-		}
-	}()
 
-	jobTicker := time.NewTicker(5 * time.Second)
-	defer jobTicker.Stop()
-	keepaliveTicker := time.NewTicker(30 * time.Second)
+	timing := h.jobStreams.intervals()
+	snapshotTicker := time.NewTicker(timing.snapshot)
+	defer snapshotTicker.Stop()
+	keepaliveTicker := time.NewTicker(timing.keepalive)
 	defer keepaliveTicker.Stop()
-	revalidateTicker := time.NewTicker(5 * time.Minute)
+	revalidateTicker := time.NewTicker(timing.revalidate)
 	defer revalidateTicker.Stop()
-	var tickCount int
 
 	for {
 		select {
@@ -226,7 +249,7 @@ func (h *Handler) StreamJobProgress(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 
-		case msg := <-msgCh:
+		case msg := <-progress:
 			var payload struct {
 				ActivityID string `json:"activity_id"`
 				Stage      string `json:"stage"`
@@ -242,26 +265,26 @@ func (h *Handler) StreamJobProgress(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			data, _ := json.Marshal(payload)
-			if _, err := fmt.Fprintf(w, "event: progress\ndata: %s\n\n", data); err != nil {
+			if err := stream.write("event: progress\ndata: %s\n\n", data); err != nil {
 				return
 			}
-			flusher.Flush()
 
-		case <-jobTicker.C:
-			tickCount++
-			includeCounts := tickCount%6 == 0
-			if data, err := h.collectJobsPayload(r.Context(), userID, isAdmin, includeCounts); err == nil {
-				if _, err := fmt.Fprintf(w, "event: init\ndata: %s\n\n", data); err != nil {
-					return
-				}
-				flusher.Flush()
+		case <-changes.ready:
+			if err := stream.sendChanges(r.Context(), changes.take()); err != nil {
+				return
+			}
+
+		case <-snapshotTicker.C:
+			// The snapshot reads the counts itself; those waiting are older.
+			changes.take()
+			if err := stream.sendSnapshot(r.Context(), nil); err != nil {
+				return
 			}
 
 		case <-keepaliveTicker.C:
-			if _, err := fmt.Fprintf(w, ": keepalive\n\n"); err != nil {
+			if err := stream.write(": keepalive\n\n"); err != nil {
 				return
 			}
-			flusher.Flush()
 		}
 	}
 }
