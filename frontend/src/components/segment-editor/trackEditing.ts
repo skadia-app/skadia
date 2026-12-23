@@ -8,14 +8,15 @@ import type { TrackPoint } from './TrackModeBottomBar'
 import type { useSegmentEditorMap } from './useSegmentEditorMap'
 
 type TrackRange = [number, number]
-type TrackMap = Pick<ReturnType<typeof useSegmentEditorMap>, 'mapRef' | 'trackPointsRef' | 'hasStyle' | 'styleVersion'>
+type TrackMap = Pick<ReturnType<typeof useSegmentEditorMap>, 'mapRef' | 'hasStyle' | 'styleVersion'>
 
 export function useSegmentTrackState(trackPoints: TrackPoint[]) {
   // ── Track-mode state ──────────────────────────────────────────────────────
-  const [editedTrackPoints, setEditedTrackPoints] = useState(trackPoints)
-  useEffect(() => {
-    setEditedTrackPoints(trackPoints)
-  }, [trackPoints])
+  const [reversed, setReversed] = useState(false)
+  const editedTrackPoints = useMemo(
+    () => (reversed ? [...trackPoints].reverse() : trackPoints),
+    [trackPoints, reversed],
+  )
 
   // ── Hover-index: driven by TrackModeBottomBar chart hover ────────────────
   // Null = no hover; a number = index into editedTrackPoints.
@@ -38,18 +39,33 @@ export function useSegmentTrackState(trackPoints: TrackPoint[]) {
     setHasUserSelection(false)
   }, [initialRange])
 
+  /** Turns the track around and keeps the selected section. */
+  const handleTrackReverse = useCallback(() => {
+    setReversed(value => !value)
+    setRange(([start, end]) => [initialRange[1] - end, initialRange[1] - start])
+  }, [initialRange])
+
+  /** Back to the whole track in its original direction. */
+  const handleTrackReset = useCallback(() => {
+    setReversed(false)
+    handleRangeReset()
+  }, [handleRangeReset])
+
+  const changed = reversed || range[0] !== initialRange[0] || range[1] !== initialRange[1]
+
   return {
     editedTrackPoints,
-    setEditedTrackPoints,
+    changed,
     range,
     setRange,
-    initialRange,
     hasUserSelection,
     setHasUserSelection,
     hoverIndex,
     setHoverIndex,
     selectRange,
     handleRangeReset,
+    handleTrackReverse,
+    handleTrackReset,
   }
 }
 
@@ -58,16 +74,8 @@ export function useSegmentTrackMap(
   map: TrackMap,
   track: ReturnType<typeof useSegmentTrackState>,
 ) {
-  const { mapRef, trackPointsRef, hasStyle, styleVersion } = map
-  const {
-    editedTrackPoints,
-    setEditedTrackPoints,
-    range,
-    setRange,
-    hasUserSelection,
-    setHasUserSelection,
-    hoverIndex,
-  } = track
+  const { mapRef, hasStyle, styleVersion } = map
+  const { editedTrackPoints, range, setRange, hasUserSelection, setHasUserSelection, hoverIndex } = track
 
   // ── Track-mode: segment preview layer ────────────────────────────────────
   useEffect(() => {
@@ -204,33 +212,5 @@ export function useSegmentTrackMap(
     [mapRef, mode, editedTrackPoints],
   )
 
-  const handleTrackReverse = useCallback(() => {
-    setEditedTrackPoints(prev => {
-      const N = prev.length
-      if (N === 0) return prev
-      const reversed = [...prev].reverse()
-      // Sync ref immediately so detectLapCrossings (and any other consumer of
-      // trackPointsRef.current) sees the updated order before the next render.
-      trackPointsRef.current = reversed
-      setRange(r => [N - 1 - r[1], N - 1 - r[0]])
-      // Push reversed coords to the activity-track MapLibre source so the
-      // direction chevrons (symbol-placement: line, icon-rotation-alignment:
-      // auto) re-orient. Without this the line-geometry stays in original
-      // order and arrows keep pointing the wrong way.
-      const map = mapRef.current
-      if (map) {
-        const src = map.getSource('activity-track') as maplibregl.GeoJSONSource | undefined
-        if (src) {
-          src.setData({
-            type: 'Feature',
-            geometry: { type: 'LineString', coordinates: reversed.map(p => [p.lng, p.lat]) },
-            properties: {},
-          })
-        }
-      }
-      return reversed
-    })
-  }, [mapRef, trackPointsRef, setEditedTrackPoints, setRange])
-
-  return { commitRangeToMap, handleTrackReverse }
+  return { commitRangeToMap }
 }

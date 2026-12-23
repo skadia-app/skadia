@@ -52,7 +52,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   const drawnCoords = drawing.smooth.coords
 
   const track = useSegmentTrackState(trackPoints)
-  const { editedTrackPoints, range, initialRange, handleRangeReset } = track
+  const { editedTrackPoints, range, handleRangeReset, handleTrackReset } = track
 
   const discardDialogId = useId()
   const privacyConfirmDialogId = useId()
@@ -71,10 +71,10 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
       geometry: { trackPoints, editedTrackPoints, range, drawnCoords, lapCrossings, checkpointControls },
     })
 
-  const editorMap = useSegmentEditorMap({ mode, trackPoints })
+  const editorMap = useSegmentEditorMap({ mode, trackPoints: editedTrackPoints })
   const { mapContainerRef, mapRef, selectedKey, setMapStyle, supportedBase, heatmapOn, setHeatmapOn } = editorMap
 
-  const { commitRangeToMap, handleTrackReverse } = useSegmentTrackMap(mode, editorMap, track)
+  const { commitRangeToMap } = useSegmentTrackMap(mode, editorMap, track)
 
   const { cancelDrag, nudgeSelected } = useSegmentDrawingMap(mode === 'draw', editorMap, drawing)
 
@@ -83,11 +83,11 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   // handleFullReset: resets both geometry selection and all form fields.
   // The initial meta shape mirrors the useState initializer at mount.
   const handleFullReset = useCallback(() => {
-    handleRangeReset()
+    handleTrackReset()
     clearCheckpoints()
     resetPublicationConsent()
     resetMetadata()
-  }, [handleRangeReset, clearCheckpoints, resetPublicationConsent, resetMetadata])
+  }, [handleTrackReset, clearCheckpoints, resetPublicationConsent, resetMetadata])
 
   const info = useSegmentEditorInfo(mode, editedTrackPoints, range, drawnCoords)
 
@@ -97,7 +97,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   // mode-specific coordinate/range changes.
   const isDirty =
     metadataDirty ||
-    (mode === 'track' && (range[0] !== initialRange[0] || range[1] !== initialRange[1])) ||
+    (mode === 'track' && track.changed) ||
     (mode === 'draw' && drawing.changed) ||
     (mode === 'checkpoint' && checkpointControls.length > 0)
 
@@ -179,7 +179,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
               range={range}
               onRangeChange={track.selectRange}
               onCommitRange={commitRangeToMap}
-              onReverse={handleTrackReverse}
+              onReverse={track.handleTrackReverse}
               onReset={handleRangeReset}
               onResetAll={handleFullReset}
               onPreviewOrSave={handleSave}

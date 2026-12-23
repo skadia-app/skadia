@@ -93,6 +93,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The base map menu of the main map is wide enough for the names of your own maps, and its button shortens a long name with an ellipsis.
 - The settings show the names of your own map layers on narrow screens. Before, the labels beside a name left no room for it.
 - Editing a segment from the segment list shows whether it counts in both directions as it is stored. Before, the switch was always off there. `GET /api/v1/segments` returned `bidirectional: false` for every segment.
+- Reversing a track while you select a section of it counts as an unsaved change, so the editor asks before it closes. Resetting everything also restores the original direction.
 - You can edit and delete lifts you have drawn yourself, in the segment list and on the segment page. Before, both were missing for every lift. Lifts imported from map data still have neither.
 - The segment list no longer shows a segment you have just deleted on its page. The sport filter, with unused sports hidden, follows as soon as you create, change or delete a segment. Before, both could stay out of date for minutes.
 - Segments can be edited from the list on phones and small windows: the buttons for leaderboard, editing and deleting are visible on touch screens and with the keyboard, and the edit dialog scrolls when it is taller than the window. Before, “Save” could be out of reach.
