@@ -16,7 +16,8 @@ import (
 type CountingBatch struct {
 	changeIDs []int64
 	// ActivityIDs are the changed activities that still exist, the sources
-	// of changed fusion results, and the multisport legs of either.
+	// of changed fusion results, the results of changed sources, and the
+	// multisport legs of all of them.
 	ActivityIDs []string
 	// SegmentIDs have efforts of these activities, lost those of a deleted
 	// one, or were ridden by an account that was deleted, restored or removed.
@@ -38,7 +39,8 @@ func (db *DB) LoadCountingBatch(ctx context.Context, userID string, limit int) (
 		return b, err
 	}
 	// Whether a fusion result is a group secondary also decides whether its
-	// sources count.
+	// sources count. When sources stop counting, their result takes their
+	// place.
 	err := db.Pool.QueryRow(ctx, `
 		WITH changes AS (
 			SELECT id, activity_id, segment_ids, gear_ids FROM counting_changes
@@ -48,6 +50,9 @@ func (db *DB) LoadCountingBatch(ctx context.Context, userID string, limit int) (
 			UNION
 			SELECT source_id FROM activity_fusion_memberships
 			WHERE user_id = $1 AND merged_id IN (SELECT activity_id FROM changes)
+			UNION
+			SELECT merged_id FROM activity_fusion_memberships
+			WHERE user_id = $1 AND source_id IN (SELECT activity_id FROM changes)
 		), affected AS (
 			SELECT id FROM activities
 			WHERE user_id = $1 AND (id IN (SELECT id FROM roots) OR parent_id IN (SELECT id FROM roots))

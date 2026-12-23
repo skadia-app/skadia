@@ -62,6 +62,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
+- `POST /api/v1/admin/backfill-heatmap` returns the number of activities in `processed`. Before, it was the number of points. It now also removes activities that do not belong on the heatmap.
 - The map overlays for nature, noise, traffic and urban areas are only served to signed-in users, like the other tiles of Skadia. `GET /api/v1/coverage/info` and `GET /api/v1/coverage/tiles/{layer}/{z}/{x}/{y}.png` answer `401` without a session and `403` to API keys.
 - Notification lists and unread counts now use account-bound database permissions. Job streams keep their personal unread count separate for each account, share the count across its open tabs, and keep other accounts' updates when one count fails.
 - Running-form baselines and trends now use an account-bound database snapshot. Standard recording visibility, metric calculations, date filters and API-key scopes are unchanged.
@@ -376,6 +377,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Impossible values that earlier versions stored, such as an infinite distance from a faulty file or a service date without a calendar day, no longer keep the totals of an item from being updated. The value counts as unknown, the activity or part still counts, and a service is dated to the day it was entered.
 - A multisport activity can no longer become part of another multisport activity. The dialog asks you to dissolve it first. Before, its parts had two activities above them, and exclusions and totals did not reach them.
 - After you dissolve or delete a multisport activity, its parts stay out of the statistics and the heatmap if you had excluded the whole activity there. Before, this choice was lost. When you combine activities that are all excluded, the new multisport activity is excluded as well.
+- If you leave a multisport activity out of the heatmap, its parts no longer appear there either. A merged recording appears once instead of together with the recordings it was made from. The heatmap updates itself after the upgrade.
 - A multisport activity is virtual only if all of its parts are. Before, one virtual part was enough. Existing activities are corrected with the update.
 - Activities excluded from statistics are now also left out of the yearly overview, active days and streaks, running form, the comparison of heart rate variability with training load, the number of activities of a workout, activity clusters, the weekly totals of the dashboard and the calendar and the sums of the assistant. If you exclude a multisport activity, its parts do not count there either. The calendar and the dashboard still show excluded activities, and the assistant still finds them and can change them.
 - The sport selection of the enlarged year comparison offers only the sports of the shown years again if unused sports are hidden. Loading them failed before, and it showed all sports.

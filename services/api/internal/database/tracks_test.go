@@ -99,7 +99,8 @@ func TestRebuildActivityHeatmap_ExcludedAndConcurrentNoDuplicates(t *testing.T) 
 }
 
 // The backfill adds missing rows, removes those of excluded activities and
-// leaves the rest alone, also a track that a privacy zone masks completely.
+// leaves the rest alone, also a track that a privacy zone masks completely or
+// that has no line besides a jump of the GPS position.
 func TestBackfillHeatmapAll(t *testing.T) {
 	ctx := t.Context()
 	pool := testdb.Open(t)
@@ -114,13 +115,13 @@ func TestBackfillHeatmapAll(t *testing.T) {
 		}
 		if _, err := pool.Exec(ctx, `INSERT INTO activity_tracks (activity_id, track_full, track_simplified, bbox, point_count, track_public)
 			SELECT $1, l, l, ST_Envelope(l), 2, CASE WHEN $2 = 'masked' THEN ST_GeomFromText('MULTILINESTRING EMPTY', 4326) END
-			FROM (SELECT ST_GeomFromText('LINESTRING(11 47, 11.01 47.01)', 4326) AS l) line`, id, flags); err != nil {
+			FROM (SELECT ST_GeomFromText(CASE WHEN $2 = 'jump' THEN 'LINESTRING(11 47, 12 48)' ELSE 'LINESTRING(11 47, 11.01 47.01)' END, 4326) AS l) line`, id, flags); err != nil {
 			t.Fatal(err)
 		}
 		return id
 	}
 	missing, kept, excluded := insert(userID, ""), insert(userID, ""), insert(userID, "")
-	masked, foreign := insert(userID, "masked"), insert(otherID, "")
+	masked, jump, foreign := insert(userID, "masked"), insert(userID, "jump"), insert(otherID, "")
 	for _, id := range []string{kept, excluded} {
 		if err := db.RebuildActivityHeatmapAtomic(ctx, userID, id); err != nil {
 			t.Fatal(err)
@@ -136,7 +137,7 @@ func TestBackfillHeatmapAll(t *testing.T) {
 	if n, err := db.BackfillHeatmapAll(ctx, userID); err != nil || n != 2 {
 		t.Fatalf("backfill = %d, %v; want the activity without rows and the excluded one", n, err)
 	}
-	for id, want := range map[string]int{missing: 1, kept: 1, excluded: 0, masked: 0, foreign: 0} {
+	for id, want := range map[string]int{missing: 1, kept: 1, excluded: 0, masked: 0, jump: 0, foreign: 0} {
 		if got := heatmapLineCount(t, db, id); got != want {
 			t.Errorf("activity %s: %d lines, want %d", id, got, want)
 		}
@@ -220,4 +221,110 @@ func TestRebuildActivityHeatmap_UnreadableSettingsKeepPoints(t *testing.T) {
 	if s, err := db.GetHeatmapSettings(ctx, uuid.NewString()); err != nil || s.SamplingIntervalM != 20 || s.TeleportThresholdM != 2000 || !s.TeleportFilterMap || !s.TeleportFilterActivity {
 		t.Errorf("settings of an unknown user = %+v, %v; want the defaults", s, err)
 	}
+}
+
+// A multisport activity can be excluded while the rows of a part are rebuilt.
+// The counting_refresh job may then run before those rows are visible, so the
+// rebuild has to notice the change itself.
+func TestRebuildActivityHeatmap_ParentExcludedMeanwhile(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	db := &DB{Pool: testdb.Open(t)}
+	userID := insertGroupRefreshTestUser(t, db)
+	parent, leg := uuid.NewString(), uuid.NewString()
+	for _, id := range []string{parent, leg} {
+		if _, err := db.Pool.Exec(ctx, `INSERT INTO activities (id, user_id, sport_type, started_at, has_gps, parent_id)
+			VALUES ($1, $2, 'running', NOW(), true, NULLIF($3::uuid, $1::uuid))`, id, userID, parent); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO activity_tracks (activity_id, track_full, track_simplified, bbox, point_count)
+		SELECT $1, l, l, ST_Envelope(l), 2 FROM (SELECT ST_GeomFromText('LINESTRING(11 47, 11.01 47.01)', 4326) AS l) line`, leg); err != nil {
+		t.Fatal(err)
+	}
+
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.WithoutCancel(ctx)) //nolint:errcheck
+	// The rebuild waits here when it stores rows, after it has decided to.
+	var pid int
+	if err := tx.QueryRow(ctx, `SELECT pg_backend_pid() FROM users WHERE id = $1 FOR UPDATE`, userID).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- db.RebuildActivityHeatmapAtomic(ctx, userID, leg) }()
+	for blocked := false; !blocked; time.Sleep(10 * time.Millisecond) {
+		if err := db.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_stat_activity
+			WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid)))`, pid).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE activities SET exclude_from_heatmap = true WHERE id = $1`, parent); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if n := heatmapLineCount(t, db, leg); n != 0 {
+		t.Errorf("%d lines of a part of an excluded multisport activity", n)
+	}
+}
+
+// The heatmap draws what counts there: not the parts of an excluded multisport
+// activity, and a fused recording instead of its sources.
+func TestHeatmapFollowsCounting(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	userID := insertGroupRefreshTestUser(t, db)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := db.Pool.Exec(t.Context(), sql, args...); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	insert := func(parent *string) string {
+		t.Helper()
+		id := uuid.NewString()
+		exec(`INSERT INTO activities (id, user_id, sport_type, started_at, has_gps, parent_id) VALUES ($1, $2, 'running', NOW(), true, $3)`, id, userID, parent)
+		exec(`INSERT INTO activity_tracks (activity_id, track_full, track_simplified, bbox, point_count)
+			SELECT $1, l, l, ST_Envelope(l), 2 FROM (SELECT ST_GeomFromText('LINESTRING(11 47, 11.01 47.01)', 4326) AS l) line`, id)
+		return id
+	}
+	// The rows after the job has handled the changes.
+	drawn := func(step string, want map[string]bool) {
+		t.Helper()
+		applyCountingChanges(t, db, userID)
+		for id, w := range want {
+			if got := heatmapLineCount(t, db, id) > 0; got != w {
+				t.Errorf("%s: activity %s drawn = %v, want %v", step, id, got, w)
+			}
+		}
+	}
+
+	parent := insert(nil)
+	leg, otherLeg := insert(&parent), insert(&parent)
+	if _, err := db.BackfillHeatmapAll(t.Context(), userID); err != nil {
+		t.Fatal(err)
+	}
+	drawn("nothing excluded", map[string]bool{leg: true, otherLeg: true})
+	exec(`UPDATE activities SET exclude_from_heatmap = true WHERE id = $1`, parent)
+	drawn("multisport activity excluded", map[string]bool{parent: false, leg: false, otherLeg: false})
+	exec(`UPDATE activities SET exclude_from_heatmap = true WHERE id = $1`, leg)
+	exec(`UPDATE activities SET exclude_from_heatmap = false WHERE id = $1`, parent)
+	drawn("one part excluded", map[string]bool{parent: true, leg: false, otherLeg: true})
+
+	source, merged := insert(nil), insert(nil)
+	if err := db.RebuildActivityHeatmapAtomic(t.Context(), userID, source); err != nil {
+		t.Fatal(err)
+	}
+	exec(`INSERT INTO activity_fusion_memberships (merged_id, source_id, field_key, user_id) VALUES ($1, $2, 'gps', $3)`, merged, source, userID)
+	drawn("fused", map[string]bool{source: false, merged: true})
+	exec(`UPDATE activities SET exclude_from_heatmap = true WHERE id = $1`, merged)
+	drawn("fused recording excluded", map[string]bool{source: false, merged: false})
+	exec(`DELETE FROM activity_fusion_memberships WHERE merged_id = $1`, merged)
+	drawn("fusion undone", map[string]bool{source: true, merged: false})
 }
