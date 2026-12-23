@@ -34,6 +34,16 @@ export function gearSchemaLabelCandidates(item: GearSchemaLabelSource): string[]
   return [...labels]
 }
 
+/** Localized label of a part type, or undefined for an unknown key, e.g. a type entered as text. */
+export function componentTypeLabel(
+  schema: Pick<GearSchema, 'componentTypes'>,
+  typeKey: string,
+  language?: SupportedLanguage,
+): string | undefined {
+  const type = componentTypeMap(schema).get(typeKey)
+  return type && gearSchemaLabel(type, language)
+}
+
 /** Localized label of an activity gear assignment role, or undefined for an unknown key. */
 export function assignmentRoleLabel(
   schema: GearSchema,
@@ -157,6 +167,31 @@ export function gearTypeOptionsForScope(
     .filter(gt => !hasManualChild(schema, gt.key))
     .map(gt => ({ value: gt.key, label: gearTypePathLabel(schema, gt.key, language) }))
     .sort((a, b) => a.label.localeCompare(b.label, language ?? FALLBACK_LANGUAGE))
+}
+
+/**
+ * The equipment type with exactly this name, also one the list only offers through its subtypes, e.g. "Running shoes".
+ * An offered type wins over a wider one of the same name; a name several types share stays open.
+ */
+export function gearTypeNamed(
+  schema: GearSchema,
+  text: string,
+  scope?: GearCategoryScope,
+  language?: SupportedLanguage,
+): string | undefined {
+  const name = text.trim().toLowerCase()
+  if (!name) return undefined
+  const matches = offered(schema.gearTypes).filter(
+    type =>
+      type.defaultAssignmentRoleKey !== 'consumable' &&
+      (!scope || gearTypeMatchesScope(type.key, scope, schema)) &&
+      [gearSchemaLabel(type, language), gearTypePathLabel(schema, type.key, language)].some(
+        label => label.toLowerCase() === name,
+      ),
+  )
+  const listed = matches.filter(type => !hasManualChild(schema, type.key))
+  const [match, other] = listed.length ? listed : matches
+  return other ? undefined : match?.key
 }
 
 // ── Attribute helpers ─────────────────────────────────────────────────────────
