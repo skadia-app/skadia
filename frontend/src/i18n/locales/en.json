@@ -6669,6 +6669,21 @@
     "costs": {
       "fields": {
         "unknownGear": "Unknown equipment"
+      },
+      "receipts": {
+        "title": "Receipts",
+        "choose": "Receipt",
+        "noneSelected": "Choose a receipt",
+        "empty": "No receipts available.",
+        "upload": "Upload receipt",
+        "savedSeparately": "The upload saves the file. The booking links it after confirmation.",
+        "uploading": "Uploading receipt…",
+        "uploadFailed": "Could not upload the receipt.",
+        "loadFailed": "Could not load available documents.",
+        "downloading": "Downloading…",
+        "downloadFailed": "Could not download the receipt.",
+        "deleted": "Receipt deleted",
+        "unnamed": "Receipt without a name"
       }
     },
     "rotation": {

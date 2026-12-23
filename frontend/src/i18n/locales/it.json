@@ -6669,6 +6669,21 @@
     "costs": {
       "fields": {
         "unknownGear": "Attrezzatura sconosciuta"
+      },
+      "receipts": {
+        "title": "Giustificativi",
+        "choose": "Giustificativo",
+        "noneSelected": "Scegli un giustificativo",
+        "empty": "Nessun giustificativo disponibile.",
+        "upload": "Carica un giustificativo",
+        "savedSeparately": "Il caricamento salva il file. La registrazione lo collega dopo la conferma.",
+        "uploading": "Caricamento del giustificativo…",
+        "uploadFailed": "Impossibile caricare il giustificativo.",
+        "loadFailed": "Impossibile caricare i documenti disponibili.",
+        "downloading": "Download in corso…",
+        "downloadFailed": "Impossibile scaricare il giustificativo.",
+        "deleted": "Giustificativo eliminato",
+        "unnamed": "Giustificativo senza nome"
       }
     },
     "rotation": {

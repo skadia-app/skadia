@@ -6669,6 +6669,21 @@
     "costs": {
       "fields": {
         "unknownGear": "Unbekannte Ausrüstung"
+      },
+      "receipts": {
+        "title": "Belege",
+        "choose": "Beleg",
+        "noneSelected": "Beleg auswählen",
+        "empty": "Keine Belege verfügbar.",
+        "upload": "Beleg hochladen",
+        "savedSeparately": "Der Upload speichert die Datei. Die Buchung verknüpft sie nach Bestätigung.",
+        "uploading": "Beleg wird hochgeladen…",
+        "uploadFailed": "Der Beleg konnte nicht hochgeladen werden.",
+        "loadFailed": "Die verfügbaren Dokumente konnten nicht geladen werden.",
+        "downloading": "Download läuft…",
+        "downloadFailed": "Der Beleg konnte nicht heruntergeladen werden.",
+        "deleted": "Beleg gelöscht",
+        "unnamed": "Beleg ohne Namen"
       }
     },
     "rotation": {

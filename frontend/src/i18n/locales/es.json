@@ -6669,6 +6669,21 @@
     "costs": {
       "fields": {
         "unknownGear": "Equipamiento desconocido"
+      },
+      "receipts": {
+        "title": "Justificantes",
+        "choose": "Justificante",
+        "noneSelected": "Elige un justificante",
+        "empty": "No hay justificantes disponibles.",
+        "upload": "Subir justificante",
+        "savedSeparately": "La subida guarda el archivo. El apunte lo vincula tras la confirmación.",
+        "uploading": "Subiendo justificante…",
+        "uploadFailed": "No se ha podido subir el justificante.",
+        "loadFailed": "No se han podido cargar los documentos disponibles.",
+        "downloading": "Descargando…",
+        "downloadFailed": "No se ha podido descargar el justificante.",
+        "deleted": "Justificante eliminado",
+        "unnamed": "Justificante sin nombre"
       }
     },
     "rotation": {

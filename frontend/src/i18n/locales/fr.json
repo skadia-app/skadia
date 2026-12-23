@@ -6669,6 +6669,21 @@
     "costs": {
       "fields": {
         "unknownGear": "Équipement inconnu"
+      },
+      "receipts": {
+        "title": "Justificatifs",
+        "choose": "Justificatif",
+        "noneSelected": "Choisis un justificatif",
+        "empty": "Aucun justificatif disponible.",
+        "upload": "Importer un justificatif",
+        "savedSeparately": "L’importation enregistre le fichier. L’écriture le lie après confirmation.",
+        "uploading": "Importation du justificatif…",
+        "uploadFailed": "Le justificatif n’a pas pu être importé.",
+        "loadFailed": "Les documents disponibles n’ont pas pu être chargés.",
+        "downloading": "Téléchargement…",
+        "downloadFailed": "Le justificatif n’a pas pu être téléchargé.",
+        "deleted": "Justificatif supprimé",
+        "unnamed": "Justificatif sans nom"
       }
     },
     "rotation": {
