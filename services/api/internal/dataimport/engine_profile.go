@@ -165,7 +165,7 @@ func restoreZoneProfileValue(column string, value any) (any, error) {
 		}
 		year, month, day := date.Date()
 		return pgtype.Date{Time: time.Date(year, month, day, 0, 0, 0, 0, time.UTC), Valid: true}, nil
-	case "max_hr_bpm", "max_hr_detected_bpm":
+	case "max_hr_bpm", "max_hr_detected_bpm", "resting_hr_bpm", "lthr_bpm", "ftp_w":
 		number, ok := value.(float64) // decodeProfile uses encoding/json.
 		if !ok || math.Trunc(number) != number || number < math.MinInt32 || number > math.MaxInt32 {
 			return nil, fmt.Errorf("expected an integer")
