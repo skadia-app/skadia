@@ -192,6 +192,17 @@ export function typesByKey<T extends { key: string }>(types: readonly T[] = []):
   return map
 }
 
+/** Remembers what is derived from a schema for a key, as long as the schema exists. */
+export function perSchema<S extends object, K, T, R extends unknown[]>(derive: (schema: S, key: K, ...rest: R) => T) {
+  const results = new WeakMap<S, Map<K, T>>()
+  return (schema: S, key: K, ...rest: R): T => {
+    const known = results.get(schema) ?? new Map<K, T>()
+    results.set(schema, known)
+    if (!known.has(key)) known.set(key, derive(schema, key, ...rest))
+    return known.get(key) as T
+  }
+}
+
 export function componentTypeMap(schema: Pick<GearSchema, 'componentTypes'>) {
   return typesByKey(schema.componentTypes)
 }

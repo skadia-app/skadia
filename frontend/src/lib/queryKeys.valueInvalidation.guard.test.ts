@@ -214,6 +214,7 @@ const UNAFFECTED: Record<string, string[]> = {
     'service-events',
     'service-intervals',
   ],
+  'gear catalog definitions and defaults': ['gear-schema'],
   'devices, which show the activity count and not the totals': [
     'device',
     'devices',
