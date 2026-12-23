@@ -6818,6 +6818,20 @@
         "install": "Monta: {{type}}",
         "pour": "Riempi con: {{type}}"
       },
+      "noEvidence": "Nessuna attività corrispondente",
+      "evidenceCount_one": "{{count}} attività trovata",
+      "evidenceCount_other": "{{count}} attività trovate",
+      "source": {
+        "recorded": "Registrato",
+        "liftAdjusted": "Corretto per gli impianti di risalita",
+        "override": "Corretto manualmente",
+        "conflicting": "Correzioni in conflitto",
+        "assignedLegs": "Conteggiato nei segmenti assegnati",
+        "missing": "Valore mancante"
+      },
+      "coveredByOpening": "Incluso nel valore iniziale",
+      "countedAtFirstActivity": "Apri il primo segmento conteggiato",
+      "overrides": "Correzioni di assegnazione",
       "age": {
         "label": "Età: {{age}}",
         "years_one": "{{count}} anno",
@@ -6958,6 +6972,14 @@
         "missing": "Inserisci un indirizzo o rimuovi il link.",
         "newTab": "(si apre in una nuova scheda)"
       }
+    },
+    "certainty": {
+      "minimum": "Almeno {{value}} sono documentati",
+      "historyGap": "Utilizzo non noto per tutto il periodo",
+      "missingReadings_one": "Questo valore manca in {{count}} attività",
+      "missingReadings_other": "Questo valore manca in {{count}} attività",
+      "conflict": "Dati in conflitto, da verificare",
+      "provisional": "Provvisorio"
     },
     "partGroups": {
       "chassis": "Telaio e sospensioni",

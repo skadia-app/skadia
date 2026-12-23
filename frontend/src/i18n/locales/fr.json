@@ -6818,6 +6818,20 @@
         "install": "Monter : {{type}}",
         "pour": "Remplir avec : {{type}}"
       },
+      "noEvidence": "Aucune activité correspondante",
+      "evidenceCount_one": "{{count}} activité trouvée",
+      "evidenceCount_other": "{{count}} activités trouvées",
+      "source": {
+        "recorded": "Enregistré",
+        "liftAdjusted": "Corrigé des remontées",
+        "override": "Corrigé manuellement",
+        "conflicting": "Corrections contradictoires",
+        "assignedLegs": "Comptabilisé dans les tronçons attribués",
+        "missing": "Valeur manquante"
+      },
+      "coveredByOpening": "Inclus dans la valeur initiale",
+      "countedAtFirstActivity": "Ouvrir le premier tronçon comptabilisé",
+      "overrides": "Corrections d’attribution",
       "age": {
         "label": "Âge : {{age}}",
         "years_one": "{{count}} an",
@@ -6958,6 +6972,14 @@
         "missing": "Saisis une adresse ou retire le lien.",
         "newTab": "(s’ouvre dans un nouvel onglet)"
       }
+    },
+    "certainty": {
+      "minimum": "Au moins {{value}} sont attestés",
+      "historyGap": "Utilisation inconnue pour une partie de la période",
+      "missingReadings_one": "Cette valeur manque pour {{count}} activité",
+      "missingReadings_other": "Cette valeur manque pour {{count}} activités",
+      "conflict": "Données contradictoires, à vérifier",
+      "provisional": "Provisoire"
     },
     "partGroups": {
       "chassis": "Châssis",

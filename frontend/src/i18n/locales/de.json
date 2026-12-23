@@ -6818,6 +6818,20 @@
         "install": "{{type}} einbauen",
         "pour": "{{type}} einfüllen"
       },
+      "noEvidence": "Keine passenden Aktivitäten",
+      "evidenceCount_one": "{{count}} passende Aktivität",
+      "evidenceCount_other": "{{count}} passende Aktivitäten",
+      "source": {
+        "recorded": "Aufgezeichnet",
+        "liftAdjusted": "Um Liftfahrt bereinigt",
+        "override": "Manuell korrigiert",
+        "conflicting": "Widersprüchliche Korrekturen",
+        "assignedLegs": "In zugeordneten Abschnitten erfasst",
+        "missing": "Wert fehlt"
+      },
+      "coveredByOpening": "Im Anfangsstand enthalten",
+      "countedAtFirstActivity": "Ersten gezählten Abschnitt öffnen",
+      "overrides": "Korrekturen der Zuordnung",
       "age": {
         "label": "Alter: {{age}}",
         "years_one": "{{count}} Jahr",
@@ -6958,6 +6972,14 @@
         "missing": "Gib eine Adresse ein oder entferne den Link.",
         "newTab": "(öffnet in neuem Tab)"
       }
+    },
+    "certainty": {
+      "minimum": "Belegt sind mindestens {{value}}",
+      "historyGap": "Nutzung nicht für die ganze Zeit bekannt",
+      "missingReadings_one": "Bei {{count}} Aktivität fehlt dieser Wert",
+      "missingReadings_other": "Bei {{count}} Aktivitäten fehlt dieser Wert",
+      "conflict": "Widersprüchliche Angaben, bitte prüfen",
+      "provisional": "Vorläufig"
     },
     "partGroups": {
       "chassis": "Fahrwerk",

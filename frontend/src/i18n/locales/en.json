@@ -6818,6 +6818,20 @@
         "install": "Fit {{type}}",
         "pour": "Fill with {{type}}"
       },
+      "noEvidence": "No matching activities",
+      "evidenceCount_one": "{{count}} activity found",
+      "evidenceCount_other": "{{count}} activities found",
+      "source": {
+        "recorded": "Recorded",
+        "liftAdjusted": "Lift-adjusted",
+        "override": "Manually corrected",
+        "conflicting": "Conflicting corrections",
+        "assignedLegs": "Counted in assigned legs",
+        "missing": "Missing reading"
+      },
+      "coveredByOpening": "Covered by opening balance",
+      "countedAtFirstActivity": "Open first counted leg",
+      "overrides": "Assignment corrections",
       "age": {
         "label": "Age: {{age}}",
         "years_one": "{{count}} year",
@@ -6958,6 +6972,14 @@
         "missing": "Enter an address or remove the link.",
         "newTab": "(opens in a new tab)"
       }
+    },
+    "certainty": {
+      "minimum": "At least {{value}} is proven",
+      "historyGap": "Usage is not known for the whole time",
+      "missingReadings_one": "{{count}} activity lacks this value",
+      "missingReadings_other": "{{count}} activities lack this value",
+      "conflict": "Conflicting information, please check",
+      "provisional": "Provisional"
     },
     "partGroups": {
       "chassis": "Chassis",
