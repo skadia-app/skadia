@@ -102,6 +102,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Imports recognise more part types and accept exports with missing columns. Shoes, helmets and other gear recorded next to a bike are offered for the activity, and an activity whose recording already has a bike does not get a second one.
 - The import history shows why a file was skipped, for example because it is already present, disabled on the device or outside the selected period. Before, every skipped file was called a duplicate.
 - FIT files that add nothing count as skipped in the import history: a course or segment that is already present, a segment that is disabled on the device, and a sensor file or workout without usable data. The response to such an upload contains `skip_reason`.
+- The dialog for a sport type conflict shows each source once, as a card you select. The third card keeps the current sport and names it. Before you apply a sport, you can switch electric assist, indoor and virtual on or off if they fit the sport. The import queue calls the matching button “Keep current” instead of “Discard”.
 
 ### Removed
 
@@ -280,6 +281,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - A rename of your library files that could not run is now shown as failed instead of completed, and it no longer stays marked as running when its final status could not be saved at the first attempt.
 - The search for duplicate recordings, the enrichment of map data, the maintenance after an elevation data import, the enrichment backfill, the recalculation of your best efforts and most recalculations that were resumed after a restart now try again when saving their final status fails. Before, such a job could stay marked as running, be shown as interrupted or run a second time.
 - Selecting tracks on the map lists a group of recordings once, with its primary recording. Before, a trip recorded by two devices appeared as two activities. `POST /api/v1/activities/track-previews` answers the same way, and the new field `track_ids` names the requested activities an entry stands for.
+- A sport picked from the list of the dialog for a sport type conflict no longer keeps electric assist or indoor from the sport it replaces. A virtual activity stays virtual unless you switch that off in the dialog.
 - The import queue names GPX and TCX files as the source of a sport instead of “Unknown source”.
 - The preview of a track on the map leaves out the distance and the duration if the activity has none, instead of showing them empty.
 

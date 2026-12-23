@@ -676,7 +676,7 @@ function SportConflictItem({ item, onRefresh }: ItemProps) {
             disabled={isPending}
             className="cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium text-neutral-500 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
-            {t('importQueue.actions.discard')}
+            {activityId ? t('activityOperations.sportConflict.keepCurrent') : t('importQueue.actions.discard')}
           </button>
         </div>
       )}

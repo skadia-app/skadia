@@ -10833,12 +10833,10 @@
       "title": "Sport-Typ-Konflikt",
       "noSportDetected": "Keine Sportart erkannt. Bitte wähle die passende Sportart.",
       "description": "Es wurden unterschiedliche Sportarten erkannt. Bitte wähle, welche Sportart übernommen werden soll.",
-      "currentPrefix": "Aktuell gesetzt:",
       "searchPlaceholder": "Sportart suchen...",
       "chooseSpecificSport": "Genaue Sportart wählen",
       "nonSelectableHint": "{{sport}} kann so nicht übernommen werden. Wähle eine genaue Sportart aus der Liste.",
       "showAllSports": "Alle Sportarten anzeigen",
-      "keepImported": "Importierte Sportart behalten",
       "apply": "Übernehmen",
       "toasts": {
         "updated": "Sport-Typ aktualisiert",
@@ -10853,7 +10851,9 @@
         "gpx": "GPX-Datei",
         "tcx": "TCX-Datei",
         "unknown": "Unbekannte Quelle"
-      }
+      },
+      "keepCurrent": "Aktuelle behalten",
+      "modifiers": "Merkmale"
     }
   },
   "segmentsList": {

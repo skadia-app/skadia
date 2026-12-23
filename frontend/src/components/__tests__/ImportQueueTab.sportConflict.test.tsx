@@ -175,6 +175,15 @@ describe('ImportQueueTab sport conflict tuples', () => {
     })
   })
 
+  it('keeps the current sport instead of offering to discard the conflict', async () => {
+    await renderQueue(conflictItem({ sportType: 'cycling' }, { sportType: 'running' }))
+
+    expect(screen.queryByRole('button', { name: 'Discard' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Keep current' }))
+
+    await waitFor(() => expect(mocks.resolveSportConflict).toHaveBeenCalledWith('activity-1', undefined))
+  })
+
   it('keeps the dismiss-only view when both complete tuples match', async () => {
     const tuple = { sportType: 'cycling', subType: 'road' }
     await renderQueue(conflictItem(tuple, tuple))

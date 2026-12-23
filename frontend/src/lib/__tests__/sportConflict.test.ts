@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
+  completeSportTuple,
   isSelectableSportConflictSource,
+  sportConflictModifiers,
   sportConflictSourcePayload,
   sportConflictSourceTuple,
   sportConflictSources,
@@ -19,6 +21,20 @@ const tuple = (overrides: Partial<SportConflictSourceTuple>): SportConflictSourc
 })
 
 describe('sport conflict tuples', () => {
+  it('completes a sport with its default modifiers and false for the rest', () => {
+    expect(completeSportTuple('cycling', 'mountain')).toEqual(tuple({ subType: 'mountain' }))
+    expect(completeSportTuple('running', 'treadmill')).toEqual(
+      tuple({ sportType: 'running', subType: 'treadmill', isIndoor: true }),
+    )
+  })
+
+  it('offers the modifiers that apply to the sport and those that are on', () => {
+    const fields = (value: SportConflictSourceTuple) => sportConflictModifiers(value, 'en').map(m => m.field)
+    expect(fields(tuple({ subType: 'mountain' }))).toContain('isElectric')
+    expect(fields(tuple({ sportType: 'running' }))).not.toContain('isElectric')
+    expect(fields(tuple({ sportType: 'running', isElectric: true }))).toContain('isElectric')
+  })
+
   it('reads both source tuples from conflict metadata, treating absent modifiers as false', () => {
     expect(
       sportConflictSources({

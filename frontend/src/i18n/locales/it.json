@@ -10833,12 +10833,10 @@
       "title": "Conflitto tipo sport",
       "noSportDetected": "Nessuno sport rilevato. Scegli lo sport corretto.",
       "description": "Sono stati rilevati sport diversi. Scegli quale sport applicare.",
-      "currentPrefix": "Attualmente impostato:",
       "searchPlaceholder": "Cerca sport...",
       "chooseSpecificSport": "Scegli uno sport specifico",
       "nonSelectableHint": "{{sport}} non può essere applicato così com'è. Scegli uno sport specifico dall'elenco.",
       "showAllSports": "Mostra tutti gli sport",
-      "keepImported": "Mantieni sport importato",
       "apply": "Applica",
       "toasts": {
         "updated": "Tipo sport aggiornato",
@@ -10853,7 +10851,9 @@
         "gpx": "File GPX",
         "tcx": "File TCX",
         "unknown": "Fonte sconosciuta"
-      }
+      },
+      "keepCurrent": "Mantieni attuale",
+      "modifiers": "Caratteristiche"
     }
   },
   "segmentsList": {
