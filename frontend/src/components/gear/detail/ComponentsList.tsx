@@ -3,6 +3,9 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { createComponent, updateComponent, deleteComponent } from '@/api/gear'
 import type { GearComponent, GearStatus } from '@/api/types'
+import { supportedLanguageFrom } from '@/i18n/localizedString'
+import { useGearSchema } from '@/lib/gearSchema'
+import { componentTypeLabel } from '@/lib/gearSchemaHelpers'
 import { weightText } from '@/lib/technicalUnits'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import ComponentForm, { type ComponentFormData } from './ComponentForm'
@@ -25,6 +28,11 @@ export default function ComponentsList({
   focusComponentId?: string | null
 }) {
   const { t, i18n } = useTranslation()
+  const schema = useGearSchema()
+  const language = supportedLanguageFrom(i18n.language)
+  // Component types from the catalog carry a key; free-text types are shown as entered.
+  const typeLabel = (comp: GearComponent) =>
+    componentTypeLabel(schema, comp.type_key || comp.type, language) ?? comp.type
   const { options, formatDistanceCompact, formatElevationGain, formatElevationLoss } = useUnitFormatters()
   const queryClient = useQueryClient()
   const [adding, setAdding] = useState(false)
@@ -138,7 +146,7 @@ export default function ComponentsList({
                       </div>
                       <div className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5 ml-5 flex flex-wrap gap-x-2 gap-y-0.5">
                         {[
-                          comp.type,
+                          typeLabel(comp),
                           [comp.brand, comp.model].filter(Boolean).join(' '),
                           formatDistanceCompact(comp.total_distance_m),
                           formatComponentDuration(comp.total_time_s),

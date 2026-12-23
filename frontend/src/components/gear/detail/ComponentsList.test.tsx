@@ -12,6 +12,23 @@ vi.mock('@/lib/gearSchema', async importOriginal => {
   return { ...(await importOriginal<typeof import('@/lib/gearSchema')>()), useGearSchema: () => gearSchema }
 })
 
+const component = (overrides: Partial<GearComponent>): GearComponent =>
+  ({
+    id: 'chain',
+    gear_id: 'bike',
+    name: 'Spare chain',
+    type: 'bike.chain',
+    total_distance_m: 1200,
+    total_elevation_gain_m: 0,
+    total_elevation_loss_m: 0,
+    total_moving_time_s: 0,
+    total_time_s: 0,
+    total_activities: 0,
+    is_retired: false,
+    status: 'active',
+    ...overrides,
+  }) as GearComponent
+
 function show(components: GearComponent[], currency?: string) {
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -25,6 +42,13 @@ beforeEach(async () => {
 })
 
 describe('ComponentsList', () => {
+  it('names catalog types by their label and keeps a free-text type as entered', () => {
+    show([component({}), component({ id: 'bell', name: 'Bell', type: 'Klingel' })])
+    expect(screen.getByText('Kette')).toBeTruthy()
+    expect(screen.queryByText('bike.chain')).toBeNull()
+    expect(screen.getByText('Klingel')).toBeTruthy()
+  })
+
   it('asks for the price in the currency of the equipment and names none while it is unknown', async () => {
     show([], 'CHF')
     await userEvent.click(screen.getByRole('button', { name: /Hinzufügen/ }))

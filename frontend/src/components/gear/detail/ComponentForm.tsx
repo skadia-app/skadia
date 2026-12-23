@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { amountLabel } from '@/lib/currency'
-import { getActiveSchema } from '@/lib/gearSchema'
+import { useGearSchema, type GearSchema } from '@/lib/gearSchema'
 import { gearSchemaLabelCandidates, gearTypeScope } from '@/lib/gearSchemaHelpers'
 import { weightLabel } from '@/lib/technicalUnits'
 import WeightInput from '@/components/gear/inputs/WeightInput'
@@ -12,11 +12,7 @@ import type { GearComponent, ComponentTypePreset } from '@/api/types'
 
 export type ComponentFormData = UpdateComponentPayload & { name: string; type: string }
 
-function isUsefulComponentPreset(
-  schema: ReturnType<typeof getActiveSchema>,
-  gearType: string,
-  presetName: string,
-): boolean {
+function isUsefulComponentPreset(schema: GearSchema, gearType: string, presetName: string): boolean {
   const name = presetName.trim().toLocaleLowerCase()
   if (!name) return false
 
@@ -61,7 +57,7 @@ export default function ComponentForm({
   const [purchasePrice, setPurchasePrice] = useState(component?.purchase_price?.toString() ?? '')
   const [purchaseDate, setPurchaseDate] = useState(component?.purchase_date?.split('T')[0] ?? '')
   const [serialNumber, setSerialNumber] = useState(component?.serial_number ?? '')
-  const schema = getActiveSchema()
+  const schema = useGearSchema()
 
   const { data: presets } = useQuery({
     queryKey: ['component-presets', gearType],
