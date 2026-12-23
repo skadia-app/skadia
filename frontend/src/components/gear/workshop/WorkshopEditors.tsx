@@ -1,10 +1,14 @@
 import { useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
+import type { Gear, GearStatus } from '@/api/types'
 import { type WorkshopResult, type WorkshopRow, type WorkshopView } from '@/api/workshop'
+import type { GearCategoryScope } from '@/lib/gearSchemaTypes'
 import { useCatalogAddition } from './catalog/useCatalogAddition'
 import { ChangeTime, type ChangeTimeValue } from './ChangeTime'
 import { resolveChangeTime } from './changeTimeValue'
+import { EquipmentEditor } from './equipment/EquipmentEditor'
+import type { EquipmentEditorProps, EquipmentIntent } from './equipment/equipmentTypes'
 import { EditorDialog } from './maintenance/Maintenance'
 import { CareCost } from './maintenance/CareCost'
 import type { CareCostContext, CareEditor, MaintenanceProps } from './maintenance/types'
@@ -18,7 +22,7 @@ import { usePartActionLabel } from './usePartActionLabel'
 import { useRecords } from './useRecords'
 import { InventoryAt, inventoryQuery, type DatedInventory } from './InventoryAt'
 import { oldestRevision, type DraftBase } from './rebase'
-import { lookup, targetKey, uniqueRows } from './rows'
+import { lookup, mountedOn, targetKey, uniqueRows } from './rows'
 import { useConfirmation } from './WorkshopConfirmation'
 import type { useWorkshopLinks } from './workshopLinks'
 import { LoadFailed, ReadState } from './readState'
@@ -39,16 +43,27 @@ type Editor =
       mode?: 'swap' | 'work'
     }
   | { kind: 'attach'; assembly: WorkshopRow }
+  | {
+      kind: 'equipment'
+      intent: EquipmentIntent
+      status?: GearStatus
+      time: ChangeTimeValue
+    }
   | { kind: 'care'; editor: CareEditor; row?: WorkshopRow }
 
 export interface WorkshopEditorsInput {
   /** The view whose revision and zone the confirmation starts from. */
   view: WorkshopView
+  /** The legacy gear record, used by the equipment editor's metadata form. */
+  gear?: Gear
   /** The equipment row of the page, with its identity. */
   gearRow?: WorkshopRow
   /** Parts of the page, used for names in previews and as care targets. */
   rows: readonly WorkshopRow[]
   links: ReturnType<typeof useWorkshopLinks>
+  categoryScope?: GearCategoryScope
+  /** The instant a historical selection shows. */
+  asOf?: string
   /** Load the complete account inventory, e.g. while a rotation needs spare parts. */
   inventoryNeeded?: boolean
   renderCostFields?: (context: CareCostContext) => ReactNode
@@ -56,6 +71,8 @@ export interface WorkshopEditorsInput {
 
 /** What an open editor works on: the entries as they were when it opened. */
 interface EditorBase extends DraftBase {
+  gear?: Gear
+  gearRow?: WorkshopRow
   inventory: readonly WorkshopRow[]
 }
 
@@ -67,13 +84,16 @@ function builtFrom(base: EditorBase, { past, rows }: DatedInventory, now?: strin
 
 /**
  * One editor host per page: it owns which editor is open, the change time of
- * part editors and the confirmation of every workshop change.
+ * part and equipment editors and the confirmation of every workshop change.
  */
 export function useWorkshopEditors({
   view,
+  gear,
   gearRow,
   rows,
   links,
+  categoryScope,
+  asOf,
   inventoryNeeded = false,
   renderCostFields,
 }: WorkshopEditorsInput) {
@@ -99,7 +119,16 @@ export function useWorkshopEditors({
   // newer state; the confirmation applies the entries to that one.
   const [base, setBase] = useState<EditorBase>()
   const complete = !!inventory.view && !inventory.pending && !inventory.failed
-  if (!base && editor?.kind === 'part' && complete)
+  if (!base && editor?.kind === 'equipment')
+    setBase({
+      revision: view.revision,
+      rows: gearRow ? [gearRow] : [],
+      rotations: view.rotations,
+      gear,
+      gearRow,
+      inventory: [],
+    })
+  else if (!base && editor?.kind === 'part' && complete)
     setBase({
       revision: oldestRevision(view.revision, inventory.view?.revision),
       rows: uniqueRows(editor.row && [editor.row], all),
@@ -145,6 +174,10 @@ export function useWorkshopEditors({
     }
   }
 
+  function openEquipment(intent: EquipmentIntent, status?: GearStatus) {
+    show({ kind: 'equipment', intent, status, time: now() })
+  }
+
   function openNewPart(typeKey: string, slot?: string) {
     show({ kind: 'part', intent: 'create', time: now(), initialTypeKey: typeKey, initialSlot: slot })
   }
@@ -183,7 +216,9 @@ export function useWorkshopEditors({
   }
 
   function updateTime(value: ChangeTimeValue) {
-    setEditor(current => (current?.kind === 'part' ? { ...current, time: value } : current))
+    setEditor(current =>
+      current && (current.kind === 'part' || current.kind === 'equipment') ? { ...current, time: value } : current,
+    )
   }
 
   const careProps: MaintenanceProps = {
@@ -292,10 +327,61 @@ export function useWorkshopEditors({
         </EditorInventory>
       </WorkshopDialog>
     )
+  } else if (editor?.kind === 'equipment') {
+    const { resolved, now, recordsAt, render } = time(editor.time, updateTime)
+    // Only retiring asks for the parts, those mounted at the time of the change.
+    const status = editor.intent === 'status'
+    const equipmentEditor = (mounted?: EquipmentEditorProps['mounted'], dated?: DatedInventory) =>
+      base && (
+        <EquipmentEditor
+          intent={editor.intent}
+          gear={base.gear}
+          row={base.gearRow}
+          categoryScope={categoryScope}
+          status={editor.status}
+          at={resolved.ok ? resolved.at : undefined}
+          anchor={resolved.ok ? resolved.anchor : undefined}
+          beforeId={resolved.ok ? resolved.beforeId : undefined}
+          zone={zone}
+          equipment={equipment}
+          mounted={mounted}
+          renderTime={() => render(dated)}
+          onReview={(changes, context) =>
+            start(
+              changes,
+              result => {
+                const created = context?.gearRef ? result.references?.[context.gearRef] : undefined
+                close()
+                if (created?.kind === 'gear') links.openTarget(created)
+              },
+              // The form shows the details of the page's time; only what was changed goes into those of the change's time.
+              { ...base, now, asOf: recordsAt, rowsOfOtherTime: !!asOf || !!recordsAt },
+            )
+          }
+          onClose={close}
+        />
+      )
+    dialog =
+      status && base ? (
+        <InventoryAt today={inventoryRows} at={recordsAt}>
+          {dated =>
+            equipmentEditor(
+              {
+                parts: mountedOn(dated.parts, base.gear?.id ?? base.gearRow?.target.id ?? ''),
+                pending: dated.pending || !complete,
+              },
+              dated,
+            )
+          }
+        </InventoryAt>
+      ) : (
+        equipmentEditor()
+      )
   }
 
   return {
     open,
+    openEquipment,
     openNewPart,
     openCare,
     start,

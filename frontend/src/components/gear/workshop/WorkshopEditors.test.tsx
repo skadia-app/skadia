@@ -8,7 +8,7 @@ import { i18n } from '@/i18n/i18n'
 import { useWorkshopEditors, type WorkshopEditorsInput } from './WorkshopEditors'
 import { useWorkshopLinks } from './workshopLinks'
 
-const { records, start, partEditor, careDialog, review } = vi.hoisted(() => ({
+const { records, start, partEditor, equipmentEditor, careDialog, review } = vi.hoisted(() => ({
   // The part the part editor's change keeps working on, e.g. the replacement of a swap.
   review: {
     target: { kind: 'part', localRef: 'newPart' } as { kind: string; id?: string; localRef?: string },
@@ -16,6 +16,7 @@ const { records, start, partEditor, careDialog, review } = vi.hoisted(() => ({
   records: vi.fn(),
   start: vi.fn(),
   partEditor: vi.fn(),
+  equipmentEditor: vi.fn(),
   careDialog: vi.fn(),
 }))
 
@@ -43,6 +44,17 @@ vi.mock('./editor/PartEditorHost', () => ({
     return (
       <button type="button" onClick={() => props.onReview([{ kind: 'part' }], context)}>
         part editor {props.intent}
+      </button>
+    )
+  },
+}))
+vi.mock('./equipment/EquipmentEditor', () => ({
+  EquipmentEditor: (props: { intent: string; onReview: (changes: unknown[], context?: object) => void }) => {
+    equipmentEditor(props)
+    const context = props.intent === 'create' ? { gearRef: 'equipment' } : undefined
+    return (
+      <button type="button" onClick={() => props.onReview([{ kind: 'gear' }], context)}>
+        equipment editor {props.intent}
       </button>
     )
   },
@@ -106,6 +118,12 @@ function Host(props: Partial<WorkshopEditorsInput>) {
       </button>
       <button type="button" onClick={() => editors.open('interval', chain)}>
         interval
+      </button>
+      <button type="button" onClick={() => editors.openEquipment('create')}>
+        create
+      </button>
+      <button type="button" onClick={() => editors.openEquipment('status', 'stored')}>
+        status
       </button>
       <button type="button" onClick={() => editors.open('attach', chain)}>
         attach
@@ -353,5 +371,30 @@ describe('useWorkshopEditors', () => {
     expect(screen.getByRole('heading', { name: 'Fit Tube' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'reading' }))
     expect(careDialog.mock.lastCall?.[0].editor).toEqual({ kind: 'point', target: chain.target, seriesId: 's1' })
+  })
+
+  it('opens the equipment editor with the requested status', () => {
+    show()
+    fireEvent.click(screen.getByRole('button', { name: 'status' }))
+    expect(equipmentEditor.mock.lastCall?.[0]).toMatchObject({ intent: 'status', status: 'stored', zone: 'UTC' })
+    fireEvent.click(screen.getByRole('button', { name: 'equipment editor status' }))
+    expect(start).toHaveBeenCalledWith([{ kind: 'gear' }], expect.any(Function), opened)
+  })
+
+  describe('after new equipment was saved', () => {
+    const created = { kind: 'gear', id: 'new-bike' }
+    function create() {
+      show()
+      fireEvent.click(screen.getByRole('button', { name: 'create' }))
+      fireEvent.click(screen.getByRole('button', { name: 'equipment editor create' }))
+      expect(screen.getByTestId('path')).toHaveTextContent('/gear/bike')
+      act(() => start.mock.lastCall?.[1]({ references: { equipment: created } }))
+      expect(screen.queryByRole('button', { name: 'equipment editor create' })).not.toBeInTheDocument()
+    }
+
+    it('opens its page', () => {
+      create()
+      expect(screen.getByTestId('path')).toHaveTextContent('/gear/new-bike')
+    })
   })
 })
