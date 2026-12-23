@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight } from 'lucide-react'
-import type { ReactNode } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { WorkshopMetric, WorkshopMount, WorkshopRow } from '@/api/workshop'
 import type { SupportedLanguage } from '@/i18n/languages'
@@ -8,14 +8,22 @@ import type { ComponentType, WorkshopTemplate } from '@/lib/generatedGearSchema'
 import { type EffectiveGearSchema, useGearSchema } from '@/lib/gearSchema'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { PartFacts } from './PartFacts'
+import { countTexts } from './maintenance/noticeState'
 import { PartIcon, resolvePartIcon } from './PartIcon'
-import { partPositionLabel, partStateLabel, partTypeLabel } from './partPresentation'
+import { PartMaintenance } from './PartMaintenance'
+import {
+  partPositionLabel,
+  partStateLabel,
+  partTypeLabel,
+  type WorkshopPartMaintenance,
+  type WorkshopPartTaskState,
+} from './partPresentation'
 import { usageText } from './activityLabel'
 import { inlineLinkClass } from './controls'
 import { partDate } from './dates'
 import { usageMetricLabels } from '@/lib/gearUsageMetrics'
 import { partGroup, partGroupNamer } from './partGroups'
-import { groupPartRows, partTreeNodes, type PartTreeNode } from './partTree'
+import { groupPartRows, partTreeNodes, urgentFirst, type PartTreeNode } from './partTree'
 import { brandModelName } from './identityCodes'
 import { PartNumber } from './PartNumber'
 
@@ -24,6 +32,7 @@ interface RowProps {
   selectedPartId?: string | null
   onSelect: (id: string) => void
   metrics: readonly WorkshopMetric[]
+  maintenance?: ReadonlyMap<string, WorkshopPartMaintenance>
   equipmentNames?: ReadonlyMap<string, string>
   types: ReadonlyMap<string, ComponentType>
   gearId?: string
@@ -31,6 +40,8 @@ interface RowProps {
   zone: string
   template: WorkshopTemplate | undefined
   mount: WorkshopMount
+  /** Phones: parts that need attention come first. */
+  compact?: boolean
 }
 
 /** What the rows ask about the whole list, answered without searching it again for each of them. */
@@ -69,8 +80,9 @@ export function PartGroups({
   const schema = useGearSchema()
   const language = supportedLanguageFrom(i18n.language)
   const list = { ...props, names: listNames(props, schema, language) }
-  const groups = groupPartRows(props.rows, props.types, props.template, props.mount)
-  const nameGroup = partGroupNamer(groups, { t, language, fallback: t('workshop.parts.otherGroup') })
+  const ordered = groupPartRows(props.rows, props.types, props.template, props.mount)
+  const nameGroup = partGroupNamer(ordered, { t, language, fallback: t('workshop.parts.otherGroup') })
+  const groups = props.compact ? urgentFirst(ordered, props.maintenance) : ordered
   return (
     <div className="overflow-hidden rounded-xl border border-neutral-200 dark:border-neutral-800">
       {groups.map(group => {
@@ -79,6 +91,46 @@ export function PartGroups({
         const open =
           !isCollapsed(key) || expandResults || nodes.some(node => node.row.target.id === props.selectedPartId)
         const groupName = nameGroup(group)
+        const notices = new Map(
+          nodes.flatMap(({ row }) => {
+            if (props.gearId && row.today.gearId !== props.gearId) return []
+            return (
+              props.maintenance
+                ?.get(row.target.id)
+                ?.tasks.filter(task => task.state !== 'upcoming')
+                .map(task => [task.id, task] as const) ?? []
+            )
+          }),
+        )
+        const statuses = [...notices.values()]
+        const inState = (...states: WorkshopPartTaskState[]) =>
+          statuses.filter(task => states.includes(task.state)).length
+        const counts = {
+          due: inState('overdue', 'due', 'measurement'),
+          dueSoon: inState('warning'),
+          unclear: inState('unknown'),
+        }
+        const noticeLabels = [
+          [
+            'maintenanceCount',
+            statuses.filter(
+              task =>
+                task.state !== 'unknown' && task.state !== 'measurement' && (!task.kind || task.kind === 'maintenance'),
+            ).length,
+          ],
+          [
+            'measurementCount',
+            statuses.filter(
+              task => task.state === 'measurement' || (task.kind === 'measurement' && task.state !== 'unknown'),
+            ).length,
+          ],
+          ['rotationCount', statuses.filter(task => task.kind === 'rotation' && task.state !== 'unknown').length],
+          ['unknownCount', statuses.filter(task => task.state === 'unknown').length],
+        ] as const
+        const noticeDescription = noticeLabels
+          .filter(([, count]) => count > 0)
+          .map(([label, count]) => t(`workshop.parts.${label}`, { count }))
+          .join(' · ')
         return (
           <section key={group.key} className="border-b border-neutral-200 last:border-b-0 dark:border-neutral-800">
             <h3 className="bg-neutral-50 dark:bg-neutral-900/60">
@@ -97,6 +149,16 @@ export function PartGroups({
                 <span className="text-xs font-normal text-neutral-500 tabular-nums dark:text-neutral-400">
                   ({nodes.length})
                 </span>
+                {/* An open group shows the parts themselves, each with its own state. */}
+                {!open && notices.size > 0 && (
+                  <span
+                    title={noticeDescription}
+                    aria-label={noticeDescription}
+                    className={`ms-auto rounded-md px-1.5 py-0.5 text-xs ${counts.due ? 'bg-rose-50 text-rose-800 dark:bg-rose-950/50 dark:text-rose-300' : 'bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300'}`}
+                  >
+                    {countTexts(counts, t)[0]}
+                  </span>
+                )}
               </button>
             </h3>
             {open &&
@@ -148,14 +210,20 @@ function PartTreeRow({
     expandResults ||
     partTreeNodes(node.children).some(child => child.row.target.id === props.selectedPartId)
   const selected = row.target.id === props.selectedPartId
+  const former = !!(props.gearId && row.today.gearId !== props.gearId)
+  // Only a part with something to say about today takes the second column.
+  const showsToday = former || !!props.maintenance?.get(row.target.id)?.tasks.length
   return (
     <div>
-      {/* The part name stretches over the whole row, so a click anywhere selects it;
-          other controls stay on top. */}
+      {/* Three columns: part, intervals, chevron. The part name stretches over the
+          whole row, so a click anywhere selects it; other controls stay on top. */}
       <div
-        className={`relative flex min-w-0 items-center gap-2 border-t border-neutral-200 px-3 py-2.5 sm:px-4 dark:border-neutral-800 ${selected ? 'bg-accent-DEFAULT/10 dark:bg-accent-DEFAULT/15' : 'hover:bg-neutral-50 dark:hover:bg-neutral-900/40'}`}
+        className={`relative grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5 border-t border-neutral-200 px-3 py-2.5 sm:px-4 md:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)_auto] md:gap-x-3 dark:border-neutral-800 ${selected ? 'bg-accent-DEFAULT/10 dark:bg-accent-DEFAULT/15' : 'hover:bg-neutral-50 dark:hover:bg-neutral-900/40'}`}
       >
-        <div className="flex min-w-0 grow items-center gap-1" style={{ paddingInlineStart: Math.min(depth, 3) * 28 }}>
+        <div
+          className="col-start-1 row-start-1 flex min-w-0 items-center gap-1"
+          style={{ paddingInlineStart: Math.min(depth, 3) * 28 }}
+        >
           {node.children.length > 0 && (
             <button
               type="button"
@@ -201,7 +269,18 @@ function PartTreeRow({
             </PartName>
           </div>
         </div>
-        <ChevronRight className="size-4 shrink-0 text-neutral-400 rtl:rotate-180" aria-hidden="true" />
+        {showsToday && (
+          <div
+            className="col-span-2 col-start-1 min-w-0 ps-(--indent) md:col-span-1 md:col-start-2 md:row-start-1 md:ps-0 [&_button]:relative [&_button]:z-10"
+            style={{ '--indent': `${Math.min(depth, 3) * 28}px` } as CSSProperties}
+          >
+            <PartToday row={row} props={props} />
+          </div>
+        )}
+        <ChevronRight
+          className="col-start-2 row-start-1 size-4 shrink-0 text-neutral-400 md:col-start-3 rtl:rotate-180"
+          aria-hidden="true"
+        />
       </div>
       {open &&
         node.children.map((child, index) => (
@@ -289,6 +368,23 @@ function PartName({
         </p>
         {children}
       </div>
+    </div>
+  )
+}
+
+function PartToday({ row, props }: { row: WorkshopRow; props: RowProps }) {
+  const { t } = useTranslation()
+  const former = !!(props.gearId && row.today.gearId !== props.gearId)
+  const currentGear = row.today.gearId && props.equipmentNames?.get(row.today.gearId)
+  const maintenance = props.maintenance?.get(row.target.id)
+  return (
+    <div className="space-y-1">
+      {former && (
+        <p className="text-xs text-neutral-600 dark:text-neutral-400">
+          {currentGear ? t('workshop.parts.todayAt', { name: currentGear }) : t(partStateLabel(row.today))}
+        </p>
+      )}
+      <PartMaintenance value={maintenance} />
     </div>
   )
 }

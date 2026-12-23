@@ -8176,12 +8176,21 @@
       }
     },
     "parts": {
+      "unknownCount_other": "{{count}} unklare Stände",
+      "unknownCount_one": "{{count}} unklarer Stand",
+      "rotationCount_other": "{{count}} Rotationen fällig",
+      "rotationCount_one": "{{count}} Rotation fällig",
+      "measurementCount_other": "{{count}} Messhinweise",
+      "measurementCount_one": "{{count}} Messhinweis",
+      "maintenanceCount_other": "{{count}} offene Wartungen",
+      "maintenanceCount_one": "{{count}} offene Wartung",
       "title": "Teile",
       "loading": "Teile werden geladen …",
       "loadMore": "Mehr laden",
       "otherGroup": "Weitere Teile",
       "unnamedPart": "Teil",
       "toggleChildren": "Unterteile von {{name}}",
+      "todayAt": "Heute an {{name}}",
       "status": {
         "new": "Noch nie montiert",
         "mounted": "Montiert",

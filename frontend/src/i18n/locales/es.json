@@ -8176,12 +8176,21 @@
       }
     },
     "parts": {
+      "unknownCount_other": "{{count}} estados inciertos",
+      "unknownCount_one": "{{count}} estado incierto",
+      "rotationCount_other": "{{count}} rotaciones pendientes",
+      "rotationCount_one": "{{count}} rotación pendiente",
+      "measurementCount_other": "{{count}} avisos de medición",
+      "measurementCount_one": "{{count}} aviso de medición",
+      "maintenanceCount_other": "{{count}} mantenimientos pendientes",
+      "maintenanceCount_one": "{{count}} mantenimiento pendiente",
       "title": "Piezas",
       "loading": "Cargando piezas…",
       "loadMore": "Cargar más",
       "otherGroup": "Otras piezas",
       "unnamedPart": "Pieza",
       "toggleChildren": "Subpiezas de {{name}}",
+      "todayAt": "Hoy en {{name}}",
       "status": {
         "new": "Nunca montada",
         "mounted": "Montada",

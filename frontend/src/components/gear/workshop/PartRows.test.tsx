@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { WorkshopCounter, WorkshopLocation, WorkshopMetric, WorkshopRow } from '@/api/workshop'
 import { i18n } from '@/i18n/i18n'
@@ -175,4 +175,32 @@ it('shows the latest chain elongation, also in stock', () => {
 it('names type and position once when both read the same', () => {
   show([part('spare', 'Winter tread', 'bike.tire', { gearId: 'trail', position: 'Tire', slot: 'Tire' })])
   expect(screen.getByText('Trail bike · Tire')).toBeInTheDocument()
+})
+
+it('counts what is due on a group only while its parts are hidden', () => {
+  const chain = part('chain', 'Chain 12', 'bike.chain', { gearId: 'trail' })
+  const maintenance = new Map([['chain', { tasks: [{ id: 'clean', label: 'Clean', state: 'due' as const }] }]])
+  const onToggle = vi.fn<(key: string) => void>()
+  const groups = (collapsed: string[]) => (
+    <PartGroups
+      rows={[chain]}
+      onSelect={vi.fn()}
+      metrics={[]}
+      types={types}
+      zone="UTC"
+      mount="current"
+      equipmentNames={new Map()}
+      isCollapsed={key => collapsed.includes(key)}
+      onToggle={onToggle}
+      expandResults={false}
+      maintenance={maintenance}
+      template={undefined}
+    />
+  )
+  const { rerender } = render(groups([]))
+  expect(screen.getByText('Clean')).toBeInTheDocument()
+  expect(screen.queryByText('1 due now')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { expanded: true }))
+  rerender(groups([onToggle.mock.lastCall![0]]))
+  expect(screen.getByText('1 due now')).toBeInTheDocument()
 })

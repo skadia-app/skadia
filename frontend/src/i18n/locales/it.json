@@ -8176,12 +8176,21 @@
       }
     },
     "parts": {
+      "unknownCount_other": "{{count}} stati incerti",
+      "unknownCount_one": "{{count}} stato incerto",
+      "rotationCount_other": "{{count}} rotazioni da fare",
+      "rotationCount_one": "{{count}} rotazione da fare",
+      "measurementCount_other": "{{count}} avvisi di misurazione",
+      "measurementCount_one": "{{count}} avviso di misurazione",
+      "maintenanceCount_other": "{{count}} manutenzioni da fare",
+      "maintenanceCount_one": "{{count}} manutenzione da fare",
       "title": "Componenti",
       "loading": "Caricamento dei componenti…",
       "loadMore": "Carica altro",
       "otherGroup": "Altri componenti",
       "unnamedPart": "Componente",
       "toggleChildren": "Sottocomponenti di {{name}}",
+      "todayAt": "Oggi su {{name}}",
       "status": {
         "new": "Mai montato",
         "mounted": "Montato",
