@@ -6561,6 +6561,10 @@
     }
   },
   "workshop": {
+    "shell": {
+      "mounts": "Geänderte Montagezeiträume",
+      "cancelLater": "Du kannst die Änderung später in der Historie stornieren."
+    },
     "review": {
       "title": "Zuordnungen prüfen",
       "select": "Auswählen …",
@@ -7652,6 +7656,10 @@
       "noActivitiesYet": "Noch keine Aktivitäten zugeordnet."
     },
     "equipment": {
+      "status": {
+        "stays_one": "{{count}} Teil bleibt montiert.",
+        "stays_other": "{{count}} Teile bleiben montiert."
+      },
       "zone": {
         "effect": "Gespeicherte Zeitpunkte bleiben gleich, ihr Kalendertag kann sich dadurch verschieben. Bestehende Wartungspläne behalten ihre bisherige Zeitzone."
       }

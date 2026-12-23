@@ -6561,6 +6561,10 @@
     }
   },
   "workshop": {
+    "shell": {
+      "mounts": "Périodes de montage modifiées",
+      "cancelLater": "Tu pourras annuler la modification plus tard dans l’historique."
+    },
     "review": {
       "title": "Vérifier les affectations",
       "select": "Choisir…",
@@ -7652,6 +7656,10 @@
       "noActivitiesYet": "Aucune activité attribuée pour l’instant."
     },
     "equipment": {
+      "status": {
+        "stays_one": "{{count}} pièce reste montée.",
+        "stays_other": "{{count}} pièces restent montées."
+      },
       "zone": {
         "effect": "Les moments enregistrés restent les mêmes, mais leur jour de calendrier peut se décaler. Les plans d’entretien existants gardent leur fuseau horaire."
       }

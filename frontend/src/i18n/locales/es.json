@@ -6561,6 +6561,10 @@
     }
   },
   "workshop": {
+    "shell": {
+      "mounts": "Periodos de montaje modificados",
+      "cancelLater": "Puedes anular el cambio más tarde en el historial."
+    },
     "review": {
       "title": "Revisar asignaciones",
       "select": "Seleccionar…",
@@ -7652,6 +7656,10 @@
       "noActivitiesYet": "Aún no hay actividades asignadas."
     },
     "equipment": {
+      "status": {
+        "stays_one": "{{count}} pieza sigue montada.",
+        "stays_other": "{{count}} piezas siguen montadas."
+      },
       "zone": {
         "effect": "Los momentos registrados no cambian, pero su día del calendario puede desplazarse. Los planes de mantenimiento existentes conservan su zona horaria."
       }

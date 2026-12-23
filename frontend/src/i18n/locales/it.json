@@ -6561,6 +6561,10 @@
     }
   },
   "workshop": {
+    "shell": {
+      "mounts": "Periodi di montaggio modificati",
+      "cancelLater": "Puoi annullare la modifica più tardi nella cronologia."
+    },
     "review": {
       "title": "Verifica assegnazioni",
       "select": "Seleziona…",
@@ -7652,6 +7656,10 @@
       "noActivitiesYet": "Nessuna attività ancora assegnata."
     },
     "equipment": {
+      "status": {
+        "stays_one": "{{count}} componente resta montato.",
+        "stays_other": "{{count}} componenti restano montati."
+      },
       "zone": {
         "effect": "I momenti registrati restano gli stessi, ma il loro giorno di calendario può spostarsi. I piani di manutenzione esistenti mantengono il loro fuso orario."
       }

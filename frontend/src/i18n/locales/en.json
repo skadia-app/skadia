@@ -6561,6 +6561,10 @@
     }
   },
   "workshop": {
+    "shell": {
+      "mounts": "Changed installation periods",
+      "cancelLater": "You can cancel the change later in the history."
+    },
     "review": {
       "title": "Check assignments",
       "select": "Select…",
@@ -7652,6 +7656,10 @@
       "noActivitiesYet": "No activities assigned yet."
     },
     "equipment": {
+      "status": {
+        "stays_one": "{{count}} part stays mounted.",
+        "stays_other": "{{count}} parts stay mounted."
+      },
       "zone": {
         "effect": "Recorded times stay the same, but the calendar day they fall on can shift. Existing maintenance plans keep their previous time zone."
       }
