@@ -257,6 +257,10 @@
     },
     "key": {"type": "string", "pattern": "^[a-z][a-z0-9_.]*$"},
     "keys": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/key"}},
+    "workshop_labels": {
+      "$ref": "#/$defs/locale_map",
+      "required": ["de", "en", "fr", "it", "es"]
+    },
     "part_defaults": {
       "type": "object",
       "additionalProperties": false,
@@ -265,6 +269,7 @@
         "icon": {"$ref": "#/$defs/key"},
         "scopes": {"$ref": "#/$defs/keys"},
         "mounts_on": {"$ref": "#/$defs/keys"},
+        "synonyms": {"type": "array", "items": {"$ref": "#/$defs/workshop_labels"}},
         "quantity_attribute": {"$ref": "#/$defs/key"},
         "source_gear_type": {"$ref": "#/$defs/key"}
       }

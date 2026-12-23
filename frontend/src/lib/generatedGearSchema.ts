@@ -101,6 +101,7 @@ export interface PartDefaults {
   icon?: string;
   scopes?: string[];
   mountsOn?: string[];
+  synonyms?: LocalizedString[];
   quantityAttribute?: string;
   sourceGearType?: string;
 }
@@ -16701,6 +16702,36 @@ export const gearSchema: GearSchema = {
         "icon": "fork",
         "scopes": [
           "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Federgabel",
+            "en": "Suspension fork",
+            "es": "Horquilla de suspensión",
+            "fr": "Fourche suspendue",
+            "it": "Forcella ammortizzata"
+          },
+          {
+            "de": "Vordere Stoßdämpfer",
+            "en": "Front suspension",
+            "es": "Suspensión delantera",
+            "fr": "Suspension avant",
+            "it": "Sospensione anteriore"
+          },
+          {
+            "de": "Vorderer Stoßdämpfer",
+            "en": "Front shock",
+            "es": "Amortiguador delantero",
+            "fr": "Amortisseur avant",
+            "it": "Ammortizzatore anteriore"
+          },
+          {
+            "de": "Gabeln",
+            "en": "Forks",
+            "es": "Horquillas",
+            "fr": "Fourches",
+            "it": "Forcelle"
+          }
         ]
       },
       "key": "bike.fork",
@@ -16744,6 +16775,22 @@ export const gearSchema: GearSchema = {
         "icon": "shock",
         "scopes": [
           "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Hintere Stoßdämpfer",
+            "en": "Rear shock",
+            "es": "Amortiguador trasero",
+            "fr": "Amortisseur arrière",
+            "it": "Ammortizzatore posteriore"
+          },
+          {
+            "de": "Hinterer Stoßdämpfer",
+            "en": "Rear suspension",
+            "es": "Suspensión trasera",
+            "fr": "Suspension arrière",
+            "it": "Sospensione posteriore"
+          }
         ]
       },
       "key": "bike.shock",
@@ -16903,6 +16950,15 @@ export const gearSchema: GearSchema = {
         "behavior": "reusable",
         "scopes": [
           "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Spacer",
+            "en": "Spacer",
+            "es": "Spacer",
+            "fr": "Spacer",
+            "it": "Spacer"
+          }
         ]
       },
       "key": "bike.spacer",
@@ -16971,6 +17027,36 @@ export const gearSchema: GearSchema = {
         "behavior": "reusable",
         "scopes": [
           "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Kurbel",
+            "en": "Crank",
+            "es": "Biela",
+            "fr": "Manivelle",
+            "it": "Pedivella"
+          },
+          {
+            "de": "Kurbelgarnitur",
+            "en": "Crankset",
+            "es": "Juego de bielas",
+            "fr": "Pédalier complet",
+            "it": "Guarnitura"
+          },
+          {
+            "de": "Kettenradgarnitur",
+            "en": "Chainset",
+            "es": "Conjunto de bielas",
+            "fr": "Ensemble pédalier",
+            "it": "Guarnitura completa"
+          },
+          {
+            "de": "Kurbeln",
+            "en": "Cranks",
+            "es": "Brazos de biela",
+            "fr": "Bras de manivelle",
+            "it": "Bracci pedivella"
+          }
         ]
       },
       "key": "bike.crank_arms",
@@ -16995,6 +17081,29 @@ export const gearSchema: GearSchema = {
         ],
         "mountsOn": [
           "bike.crank_arms"
+        ],
+        "synonyms": [
+          {
+            "de": "Kettenblätter",
+            "en": "Chainrings",
+            "es": "Platos",
+            "fr": "Plateaux",
+            "it": "Corone"
+          },
+          {
+            "de": "Kettenringe",
+            "en": "Chain ring",
+            "es": "Plato delantero",
+            "fr": "Plateau de pédalier",
+            "it": "Corona anteriore"
+          },
+          {
+            "de": "Kettenring",
+            "en": "Chain rings",
+            "es": "Platos delanteros",
+            "fr": "Plateaux de pédalier",
+            "it": "Corone anteriori"
+          }
         ]
       },
       "key": "bike.chainring",
@@ -17015,6 +17124,15 @@ export const gearSchema: GearSchema = {
         "behavior": "reusable",
         "scopes": [
           "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Innenlager",
+            "en": "Bottom brackets",
+            "es": "Eje de pedalier",
+            "fr": "Axe de pédalier",
+            "it": "Movimento centrale della bici"
+          }
         ]
       },
       "key": "bike.bottom_bracket",
@@ -17045,6 +17163,29 @@ export const gearSchema: GearSchema = {
         "mountsOn": [
           "bike.hub",
           "bike.freehub_body"
+        ],
+        "synonyms": [
+          {
+            "de": "Zahnkranzpaket",
+            "en": "Cassette sprockets",
+            "es": "Piñones",
+            "fr": "Cassette de pignons",
+            "it": "Pacco pignoni"
+          },
+          {
+            "de": "Zahnkranz",
+            "en": "Rear sprockets",
+            "es": "Piñón",
+            "fr": "Pignons",
+            "it": "Pignoni"
+          },
+          {
+            "de": "Ritzelpaket",
+            "en": "Sprocket cassette",
+            "es": "Cassette",
+            "fr": "Cassette arrière",
+            "it": "Cassetta posteriore"
+          }
         ]
       },
       "key": "bike.cassette",
@@ -17066,6 +17207,22 @@ export const gearSchema: GearSchema = {
         "icon": "chain",
         "scopes": [
           "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Fahrradkette",
+            "en": "Drive chain",
+            "es": "Cadena de bicicleta",
+            "fr": "Chaîne de vélo",
+            "it": "Catena della bici"
+          },
+          {
+            "de": "Ketten",
+            "en": "Chains",
+            "es": "Cadenas",
+            "fr": "Chaînes",
+            "it": "Catene"
+          }
         ]
       },
       "key": "bike.chain",
@@ -17087,6 +17244,15 @@ export const gearSchema: GearSchema = {
         "icon": "belt",
         "scopes": [
           "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Zahnriemen",
+            "en": "Drive belt",
+            "es": "Correa de transmisión",
+            "fr": "Courroie de transmission",
+            "it": "Cinghia di trasmissione"
+          }
         ]
       },
       "key": "bike.belt",
@@ -17113,6 +17279,15 @@ export const gearSchema: GearSchema = {
         ],
         "mountsOn": [
           "bike.crank_arms"
+        ],
+        "synonyms": [
+          {
+            "de": "Pedal",
+            "en": "Pedal",
+            "es": "Pedal",
+            "fr": "Pédale",
+            "it": "Pedale"
+          }
         ]
       },
       "key": "bike.pedals",
@@ -17137,6 +17312,22 @@ export const gearSchema: GearSchema = {
         ],
         "mountsOn": [
           "bike.crank_arms"
+        ],
+        "synonyms": [
+          {
+            "de": "Wattmesser",
+            "en": "Wattmeter",
+            "es": "Vatímetro",
+            "fr": "Wattmètre",
+            "it": "Wattmetro"
+          },
+          {
+            "de": "Powermeter",
+            "en": "Powermeter",
+            "es": "Medidor de vatios",
+            "fr": "Capteur de watts",
+            "it": "Sensore di potenza"
+          }
         ]
       },
       "key": "bike.power_meter",
@@ -17159,6 +17350,15 @@ export const gearSchema: GearSchema = {
         "behavior": "reusable",
         "scopes": [
           "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Hintere Kettenschaltung",
+            "en": "Rear mech",
+            "es": "Desviador trasero",
+            "fr": "Dérailleur AR",
+            "it": "Deragliatore posteriore"
+          }
         ]
       },
       "key": "bike.rear_derailleur",
@@ -17176,6 +17376,15 @@ export const gearSchema: GearSchema = {
         "behavior": "reusable",
         "scopes": [
           "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Vordere Kettenschaltung",
+            "en": "Front mech",
+            "es": "Cambio delantero",
+            "fr": "Dérailleur AV",
+            "it": "Cambio anteriore"
+          }
         ]
       },
       "key": "bike.front_derailleur",
@@ -17196,6 +17405,22 @@ export const gearSchema: GearSchema = {
         "behavior": "reusable",
         "scopes": [
           "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Schaltgriff",
+            "en": "Shifter",
+            "es": "Mando de cambio",
+            "fr": "Manette de vitesses",
+            "it": "Comando cambio"
+          },
+          {
+            "de": "Schaltgriffe",
+            "en": "Shifters",
+            "es": "Mandos de cambio",
+            "fr": "Manettes de vitesses",
+            "it": "Comandi cambio"
+          }
         ]
       },
       "key": "bike.shift_lever",
@@ -17218,6 +17443,15 @@ export const gearSchema: GearSchema = {
         "behavior": "reusable",
         "scopes": [
           "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Trigger",
+            "en": "Trigger",
+            "es": "Trigger",
+            "fr": "Trigger",
+            "it": "Trigger"
+          }
         ]
       },
       "key": "bike.trigger",
@@ -17301,6 +17535,50 @@ export const gearSchema: GearSchema = {
         "behavior": "reusable",
         "scopes": [
           "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Bowdenzüge",
+            "en": "Bowden cables",
+            "es": "Cables Bowden",
+            "fr": "Câbles Bowden",
+            "it": "Cavi Bowden"
+          },
+          {
+            "de": "Schaltzug",
+            "en": "Shift cable",
+            "es": "Cable de cambio",
+            "fr": "Câble de dérailleur",
+            "it": "Cavo cambio"
+          },
+          {
+            "de": "Schaltzüge",
+            "en": "Shift cables",
+            "es": "Cables de cambio",
+            "fr": "Câbles de dérailleur",
+            "it": "Cavi cambio"
+          },
+          {
+            "de": "Bremszug",
+            "en": "Brake cable",
+            "es": "Cable de freno",
+            "fr": "Câble de frein",
+            "it": "Cavo freno"
+          },
+          {
+            "de": "Bremszüge",
+            "en": "Brake cables",
+            "es": "Cables de freno",
+            "fr": "Câbles de frein",
+            "it": "Cavi freno"
+          },
+          {
+            "de": "Züge",
+            "en": "Cables",
+            "es": "Cables",
+            "fr": "Câbles",
+            "it": "Cavi"
+          }
         ]
       },
       "key": "bike.bowden_cable",
@@ -17356,6 +17634,15 @@ export const gearSchema: GearSchema = {
         "icon": "rim",
         "scopes": [
           "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Felgen",
+            "en": "Rims",
+            "es": "Llantas",
+            "fr": "Jantes",
+            "it": "Cerchi"
+          }
         ]
       },
       "key": "bike.rim",
@@ -17380,6 +17667,36 @@ export const gearSchema: GearSchema = {
         "icon": "wheel",
         "scopes": [
           "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Vorderrad",
+            "en": "Front wheel",
+            "es": "Rueda delantera",
+            "fr": "Roue avant",
+            "it": "Ruota anteriore"
+          },
+          {
+            "de": "Hinterrad",
+            "en": "Rear wheel",
+            "es": "Rueda trasera",
+            "fr": "Roue arrière",
+            "it": "Ruota posteriore"
+          },
+          {
+            "de": "Laufräder",
+            "en": "Wheels",
+            "es": "Ruedas",
+            "fr": "Roues",
+            "it": "Ruote"
+          },
+          {
+            "de": "Laufradsatz",
+            "en": "Wheelset",
+            "es": "Juego de ruedas",
+            "fr": "Paire de roues",
+            "it": "Coppia di ruote"
+          }
         ]
       },
       "key": "bike.wheel",
@@ -17402,6 +17719,43 @@ export const gearSchema: GearSchema = {
         "icon": "hub",
         "scopes": [
           "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Naben",
+            "en": "Hubs",
+            "es": "Bujes",
+            "fr": "Moyeux",
+            "it": "Mozzi"
+          },
+          {
+            "de": "Vordernabe",
+            "en": "Front hub",
+            "es": "Buje delantero",
+            "fr": "Moyeu avant",
+            "it": "Mozzo anteriore"
+          },
+          {
+            "de": "Vorderradnabe",
+            "en": "Front wheel hub",
+            "es": "Buje de rueda delantera",
+            "fr": "Moyeu de roue avant",
+            "it": "Mozzo ruota anteriore"
+          },
+          {
+            "de": "Hinterradnabe",
+            "en": "Rear wheel hub",
+            "es": "Buje de rueda trasera",
+            "fr": "Moyeu de roue arrière",
+            "it": "Mozzo ruota posteriore"
+          },
+          {
+            "de": "Hinternabe",
+            "en": "Rear hub",
+            "es": "Buje trasero",
+            "fr": "Moyeu arrière",
+            "it": "Mozzo posteriore"
+          }
         ]
       },
       "key": "bike.hub",
@@ -17496,6 +17850,15 @@ export const gearSchema: GearSchema = {
         ],
         "mountsOn": [
           "bike.rim"
+        ],
+        "synonyms": [
+          {
+            "de": "Dichtband",
+            "en": "Tubeless tape",
+            "es": "Cinta tubeless",
+            "fr": "Ruban tubeless",
+            "it": "Nastro tubeless"
+          }
         ]
       },
       "key": "bike.rim_tape",
@@ -17515,6 +17878,24 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "synonyms": [
+          {
+            "de": "Vorderer Reifen",
+            "en": "Front tyre",
+            "es": "Cubierta delantera",
+            "fr": "Pneumatique avant",
+            "it": "Copertone anteriore"
+          },
+          {
+            "de": "Vordere Reifen",
+            "en": "Front tires",
+            "es": "Neumáticos delanteros",
+            "fr": "Pneus avant",
+            "it": "Pneumatici anteriori"
+          }
+        ]
+      },
       "key": "bike.front_tire",
       "labelDe": "Vorderreifen",
       "labels": {
@@ -17535,6 +17916,24 @@ export const gearSchema: GearSchema = {
       "hidden": true
     },
     {
+      "workshop": {
+        "synonyms": [
+          {
+            "de": "Hinterer Reifen",
+            "en": "Rear tyre",
+            "es": "Cubierta trasera",
+            "fr": "Pneumatique arrière",
+            "it": "Copertone posteriore"
+          },
+          {
+            "de": "Hintere Reifen",
+            "en": "Rear tires",
+            "es": "Neumáticos traseros",
+            "fr": "Pneus arrière",
+            "it": "Pneumatici posteriori"
+          }
+        ]
+      },
       "key": "bike.rear_tire",
       "labelDe": "Hinterreifen",
       "labels": {
@@ -17563,6 +17962,29 @@ export const gearSchema: GearSchema = {
         ],
         "mountsOn": [
           "bike.rim"
+        ],
+        "synonyms": [
+          {
+            "de": "Mantel",
+            "en": "Tyre",
+            "es": "Cubierta",
+            "fr": "Pneumatique",
+            "it": "Copertone"
+          },
+          {
+            "de": "Fahrradreifen",
+            "en": "Tires",
+            "es": "Neumáticos",
+            "fr": "Pneus",
+            "it": "Pneumatici"
+          },
+          {
+            "de": "Mäntel",
+            "en": "Tyres",
+            "es": "Cubiertas",
+            "fr": "Pneumatiques",
+            "it": "Copertoni"
+          }
         ]
       },
       "key": "bike.tire",
@@ -17589,6 +18011,29 @@ export const gearSchema: GearSchema = {
         "icon": "tube",
         "scopes": [
           "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Fahrradschlauch",
+            "en": "Inner tube",
+            "es": "Cámara de aire",
+            "fr": "Chambre à air de vélo",
+            "it": "Camera d'aria bici"
+          },
+          {
+            "de": "Schläuche",
+            "en": "Tubes",
+            "es": "Cámaras",
+            "fr": "Chambres à air",
+            "it": "Camere d'aria"
+          },
+          {
+            "de": "Fahrradschläuche",
+            "en": "Inner tubes",
+            "es": "Cámaras de aire",
+            "fr": "Chambres à air de vélo",
+            "it": "Camere d'aria bici"
+          }
         ]
       },
       "key": "bike.tube",
@@ -17638,6 +18083,22 @@ export const gearSchema: GearSchema = {
         "behavior": "reusable",
         "scopes": [
           "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Bremsgriff",
+            "en": "Brake levers",
+            "es": "Manetas de freno",
+            "fr": "Leviers de frein",
+            "it": "Leve freno"
+          },
+          {
+            "de": "Bremsgriffe",
+            "en": "Brake grips",
+            "es": "Palancas de freno",
+            "fr": "Poignées de frein",
+            "it": "Leve dei freni"
+          }
         ]
       },
       "key": "bike.brake_lever",
@@ -17683,6 +18144,43 @@ export const gearSchema: GearSchema = {
         "icon": "brake",
         "scopes": [
           "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Vorderradbremse",
+            "en": "Front brake",
+            "es": "Freno delantero",
+            "fr": "Frein avant",
+            "it": "Freno anteriore"
+          },
+          {
+            "de": "Hinterradbremse",
+            "en": "Rear brake",
+            "es": "Freno trasero",
+            "fr": "Frein arrière",
+            "it": "Freno posteriore"
+          },
+          {
+            "de": "Vordere Bremse",
+            "en": "Front brakes",
+            "es": "Frenos delanteros",
+            "fr": "Freins avant",
+            "it": "Freni anteriori"
+          },
+          {
+            "de": "Hintere Bremse",
+            "en": "Rear brakes",
+            "es": "Frenos traseros",
+            "fr": "Freins arrière",
+            "it": "Freni posteriori"
+          },
+          {
+            "de": "Bremsen",
+            "en": "Brakes",
+            "es": "Frenos",
+            "fr": "Freins",
+            "it": "Freni"
+          }
         ]
       },
       "key": "bike.brake",
@@ -17701,6 +18199,17 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "synonyms": [
+          {
+            "de": "Vordere Bremsbeläge",
+            "en": "Front pads",
+            "es": "Pastillas delanteras",
+            "fr": "Plaquettes de frein avant",
+            "it": "Pastiglie anteriori"
+          }
+        ]
+      },
       "key": "bike.front_brake_pads",
       "labelDe": "Bremsbeläge vorne",
       "labels": {
@@ -17720,6 +18229,17 @@ export const gearSchema: GearSchema = {
       "hidden": true
     },
     {
+      "workshop": {
+        "synonyms": [
+          {
+            "de": "Hintere Bremsbeläge",
+            "en": "Rear pads",
+            "es": "Pastillas traseras",
+            "fr": "Plaquettes de frein arrière",
+            "it": "Pastiglie posteriori"
+          }
+        ]
+      },
       "key": "bike.rear_brake_pads",
       "labelDe": "Bremsbeläge hinten",
       "labels": {
@@ -17747,6 +18267,15 @@ export const gearSchema: GearSchema = {
         ],
         "mountsOn": [
           "bike.brake"
+        ],
+        "synonyms": [
+          {
+            "de": "Bremsbelag",
+            "en": "Brake pad",
+            "es": "Pastilla de freno",
+            "fr": "Plaquette de frein",
+            "it": "Pastiglia freno"
+          }
         ]
       },
       "key": "bike.brake_pads",
@@ -17777,6 +18306,43 @@ export const gearSchema: GearSchema = {
         ],
         "mountsOn": [
           "bike.hub"
+        ],
+        "synonyms": [
+          {
+            "de": "Vordere Bremsscheibe",
+            "en": "Front rotor",
+            "es": "Disco delantero",
+            "fr": "Disque avant",
+            "it": "Disco anteriore"
+          },
+          {
+            "de": "Hintere Bremsscheibe",
+            "en": "Rear rotor",
+            "es": "Disco trasero",
+            "fr": "Disque arrière",
+            "it": "Disco posteriore"
+          },
+          {
+            "de": "Bremsscheiben",
+            "en": "Brake rotors",
+            "es": "Discos de freno",
+            "fr": "Disques de frein",
+            "it": "Dischi freno"
+          },
+          {
+            "de": "Vordere Bremsscheiben",
+            "en": "Front rotors",
+            "es": "Discos delanteros",
+            "fr": "Disques avant",
+            "it": "Dischi anteriori"
+          },
+          {
+            "de": "Hintere Bremsscheiben",
+            "en": "Rear rotors",
+            "es": "Discos traseros",
+            "fr": "Disques arrière",
+            "it": "Dischi posteriori"
+          }
         ]
       },
       "key": "bike.brake_rotor",
@@ -17802,6 +18368,22 @@ export const gearSchema: GearSchema = {
         "behavior": "reusable",
         "scopes": [
           "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Bremsleitungen",
+            "en": "Brake hoses",
+            "es": "Latiguillos de freno",
+            "fr": "Durites de frein",
+            "it": "Tubi freno"
+          },
+          {
+            "de": "Bremsschlauch",
+            "en": "Brake line",
+            "es": "Tubo hidráulico de freno",
+            "fr": "Durite hydraulique",
+            "it": "Tubo idraulico del freno"
+          }
         ]
       },
       "key": "bike.brake_hose",
@@ -17833,6 +18415,15 @@ export const gearSchema: GearSchema = {
         ],
         "mountsOn": [
           "bike.stem"
+        ],
+        "synonyms": [
+          {
+            "de": "Fahrradlenker",
+            "en": "Handlebars",
+            "es": "Manillares",
+            "fr": "Guidon",
+            "it": "Manubri"
+          }
         ]
       },
       "key": "bike.handlebar",
@@ -17878,6 +18469,22 @@ export const gearSchema: GearSchema = {
         "behavior": "reusable",
         "scopes": [
           "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Griff",
+            "en": "Grip",
+            "es": "Puño",
+            "fr": "Poignée",
+            "it": "Manopola"
+          },
+          {
+            "de": "Lenkergriffe",
+            "en": "Handlebar grips",
+            "es": "Puños de manillar",
+            "fr": "Poignées de guidon",
+            "it": "Manopole del manubrio"
+          }
         ]
       },
       "key": "bike.grips",
@@ -17899,6 +18506,15 @@ export const gearSchema: GearSchema = {
         "behavior": "reusable",
         "scopes": [
           "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Lenkerbänder",
+            "en": "Handlebar tape",
+            "es": "Cintas de manillar",
+            "fr": "Guidoline",
+            "it": "Nastri manubrio"
+          }
         ]
       },
       "key": "bike.handlebar_tape",
@@ -17960,6 +18576,15 @@ export const gearSchema: GearSchema = {
         "behavior": "reusable",
         "scopes": [
           "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Sattelstützen",
+            "en": "Seat post",
+            "es": "Tija de sillín",
+            "fr": "Tiges de selle",
+            "it": "Reggisella bici"
+          }
         ]
       },
       "key": "bike.seatpost",
@@ -18006,6 +18631,15 @@ export const gearSchema: GearSchema = {
         "behavior": "reusable",
         "scopes": [
           "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Dropperpost",
+            "en": "Dropperpost",
+            "es": "Dropperpost",
+            "fr": "Dropperpost",
+            "it": "Dropperpost"
+          }
         ]
       },
       "key": "bike.dropper_post",
@@ -18030,6 +18664,15 @@ export const gearSchema: GearSchema = {
         "behavior": "reusable",
         "scopes": [
           "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Sattelstützenklemme",
+            "en": "Seatpost clamp",
+            "es": "Abrazadera de tija",
+            "fr": "Collier de tige de selle",
+            "it": "Morsetto reggisella"
+          }
         ]
       },
       "key": "bike.seat_clamp",
@@ -18116,6 +18759,15 @@ export const gearSchema: GearSchema = {
         "behavior": "reusable",
         "scopes": [
           "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Remote-Einheit",
+            "en": "Remote unit",
+            "es": "Unidad remota",
+            "fr": "Commande déportée",
+            "it": "Unità remota"
+          }
         ]
       },
       "key": "bike.remote",
@@ -18176,6 +18828,15 @@ export const gearSchema: GearSchema = {
         "behavior": "reusable",
         "scopes": [
           "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Ladeanschluss",
+            "en": "Charge port",
+            "es": "Puerto de carga",
+            "fr": "Port de charge",
+            "it": "Porta di ricarica"
+          }
         ]
       },
       "key": "bike.charge_port",
@@ -18516,6 +19177,15 @@ export const gearSchema: GearSchema = {
         "behavior": "reusable",
         "scopes": [
           "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Dynamo",
+            "en": "Dynamo",
+            "es": "Dynamo",
+            "fr": "Dynamo",
+            "it": "Dynamo"
+          }
         ]
       },
       "key": "bike.dynamo",
@@ -18600,6 +19270,15 @@ export const gearSchema: GearSchema = {
         "icon": "tubeless_sealant",
         "scopes": [
           "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Tubeless Milch",
+            "en": "Sealant fluid",
+            "es": "Líquido sellante",
+            "fr": "Liquide préventif",
+            "it": "Liquido sigillante"
+          }
         ],
         "quantityAttribute": "volume",
         "sourceGearType": "bike.consumable.tire_sealant"

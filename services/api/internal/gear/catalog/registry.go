@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"fmt"
+	"strings"
 )
 
 // Registry indexes only the schema fields needed for workshop resolution.
@@ -42,6 +43,13 @@ func add[V any](r *Registry, items map[string]V, key string, v V) {
 	}
 	items[key] = v
 }
+
+// PersonalPrefix starts the key of every entry the account added itself.
+const PersonalPrefix = "personal."
+
+// IsPersonal reports whether a key belongs to an entry the account added
+// itself rather than to the shared catalog.
+func IsPersonal(key string) bool { return strings.HasPrefix(key, PersonalPrefix) }
 
 func (r *Registry) AddGearType(key string, t Type)          { add(r, r.GearTypes, key, t) }
 func (r *Registry) AddComponentType(key string, t Type)     { add(r, r.ComponentTypes, key, t) }

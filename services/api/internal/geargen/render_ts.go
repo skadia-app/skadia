@@ -118,6 +118,7 @@ export interface PartDefaults {
   icon?: string;
   scopes?: string[];
   mountsOn?: string[];
+  synonyms?: LocalizedString[];
   quantityAttribute?: string;
   sourceGearType?: string;
 }

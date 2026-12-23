@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"fmt"
+	"strings"
 )
 
 func (r Registry) Validate() error {
@@ -86,7 +87,24 @@ func (r Registry) validatePart(key string, p PartDefaults) error {
 	default:
 		return fmt.Errorf("unknown behavior %q", p.Behavior)
 	}
+	for _, synonym := range p.Synonyms {
+		if !validLabels(synonym) {
+			return fmt.Errorf("invalid synonym")
+		}
+	}
 	return nil
+}
+
+func validLabels(labels Labels) bool {
+	if len(labels) == 0 {
+		return false
+	}
+	for _, v := range labels {
+		if strings.TrimSpace(v) == "" {
+			return false
+		}
+	}
+	return true
 }
 
 // Unique reports whether a list names every key once and none is empty.

@@ -50,6 +50,7 @@ describe('workshop catalog', () => {
     )
     expect(icons.every(Boolean)).toBe(true)
     expect(new Set(icons).size).toBe(icons.length)
+    expect(defaults('bike.rim_tape')?.synonyms?.[0]?.de).toBe('Dichtband')
     expect(defaults('bike.spoke')).toMatchObject({ behavior: 'set', quantityAttribute: 'quantity' })
     expect(defaults('bike.tubeless_sealant')).toMatchObject({
       behavior: 'fill',

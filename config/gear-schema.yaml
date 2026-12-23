@@ -2411,6 +2411,11 @@ component_types:
       behavior: reusable
       scopes: [bike]
       icon: fork
+      synonyms:
+        - {de: Federgabel, en: Suspension fork, fr: Fourche suspendue, it: Forcella ammortizzata, es: Horquilla de suspensión}
+        - {de: Vordere Stoßdämpfer, en: Front suspension, fr: Suspension avant, it: Sospensione anteriore, es: Suspensión delantera}
+        - {de: Vorderer Stoßdämpfer, en: Front shock, fr: Amortisseur avant, it: Ammortizzatore anteriore, es: Amortiguador delantero}
+        - {de: Gabeln, en: Forks, fr: Fourches, it: Forcelle, es: Horquillas}
     label_de: Gabel
     labels: {de: Gabel, en: Fork, fr: Fourche, it: Forcella, es: Horquilla}
     attribute_keys:
@@ -2439,6 +2444,9 @@ component_types:
       behavior: reusable
       scopes: [bike]
       icon: shock
+      synonyms:
+        - {de: Hintere Stoßdämpfer, en: Rear shock, fr: Amortisseur arrière, it: Ammortizzatore posteriore, es: Amortiguador trasero}
+        - {de: Hinterer Stoßdämpfer, en: Rear suspension, fr: Suspension arrière, it: Sospensione posteriore, es: Suspensión trasera}
     label_de: Dämpfer
     labels: {de: Dämpfer, en: Shock, fr: Amortisseur, it: Ammortizzatore, es: Amortiguador}
     attribute_keys:
@@ -2491,6 +2499,8 @@ component_types:
     workshop:
       behavior: reusable
       scopes: [bike]
+      synonyms:
+        - {de: Spacer, en: Spacer, fr: Spacer, it: Spacer, es: Spacer}
     label_de: Spacer
     labels: {de: Spacer, en: Spacer, fr: Entretoise, it: Distanziale, es: Espaciador}
     attribute_keys: [bike.spacer_diameter, dimensions, quantity]
@@ -2509,6 +2519,11 @@ component_types:
     workshop:
       behavior: reusable
       scopes: [bike]
+      synonyms:
+        - {de: Kurbel, en: Crank, fr: Manivelle, it: Pedivella, es: Biela}
+        - {de: Kurbelgarnitur, en: Crankset, fr: Pédalier complet, it: Guarnitura, es: Juego de bielas}
+        - {de: Kettenradgarnitur, en: Chainset, fr: Ensemble pédalier, it: Guarnitura completa, es: Conjunto de bielas}
+        - {de: Kurbeln, en: Cranks, fr: Bras de manivelle, it: Bracci pedivella, es: Brazos de biela}
     label_de: Kurbelarme
     labels: {de: Kurbelarme, en: Crank arms, fr: Manivelles, it: Pedivelle, es: Bielas}
     attribute_keys: [material, dimensions]
@@ -2517,6 +2532,10 @@ component_types:
       behavior: reusable
       scopes: [bike]
       mounts_on: [bike.crank_arms]
+      synonyms:
+        - {de: Kettenblätter, en: Chainrings, fr: Plateaux, it: Corone, es: Platos}
+        - {de: Kettenringe, en: Chain ring, fr: Plateau de pédalier, it: Corona anteriore, es: Plato delantero}
+        - {de: Kettenring, en: Chain rings, fr: Plateaux de pédalier, it: Corone anteriori, es: Platos delanteros}
     label_de: Kettenblatt
     labels: {de: Kettenblatt, en: Chainring, fr: Plateau, it: Corona, es: Plato}
     attribute_keys: [teeth_count]
@@ -2524,6 +2543,8 @@ component_types:
     workshop:
       behavior: reusable
       scopes: [bike]
+      synonyms:
+        - {de: Innenlager, en: Bottom brackets, fr: Axe de pédalier, it: Movimento centrale della bici, es: Eje de pedalier}
     label_de: Tretlager
     labels: {de: Tretlager, en: Bottom bracket, fr: Boîtier de pédalier, it: Movimento centrale, es: Pedalier}
     attribute_keys: [bike.bottom_bracket_standard, bike.bottom_bracket, dimensions]
@@ -2534,6 +2555,10 @@ component_types:
       scopes: [bike]
       mounts_on: [bike.hub, bike.freehub_body]
       icon: cassette
+      synonyms:
+        - {de: Zahnkranzpaket, en: Cassette sprockets, fr: Cassette de pignons, it: Pacco pignoni, es: Piñones}
+        - {de: Zahnkranz, en: Rear sprockets, fr: Pignons, it: Pignoni, es: Piñón}
+        - {de: Ritzelpaket, en: Sprocket cassette, fr: Cassette arrière, it: Cassetta posteriore, es: Cassette}
     label_de: Kassette
     labels: {de: Kassette, en: Cassette, fr: Cassette, it: Cassetta, es: Casete}
     attribute_keys: [teeth_count]
@@ -2542,6 +2567,9 @@ component_types:
       behavior: reusable
       scopes: [bike]
       icon: chain
+      synonyms:
+        - {de: Fahrradkette, en: Drive chain, fr: Chaîne de vélo, it: Catena della bici, es: Cadena de bicicleta}
+        - {de: Ketten, en: Chains, fr: Chaînes, it: Catene, es: Cadenas}
     label_de: Kette
     labels: {de: Kette, en: Chain, fr: Chaîne, it: Catena, es: Cadena}
     attribute_keys: [dimensions]
@@ -2550,6 +2578,8 @@ component_types:
       behavior: reusable
       scopes: [bike]
       icon: belt
+      synonyms:
+        - {de: Zahnriemen, en: Drive belt, fr: Courroie de transmission, it: Cinghia di trasmissione, es: Correa de transmisión}
     label_de: Riemen
     labels: {de: "Riemen", en: "Belt", fr: "Courroie", it: "Cinghia", es: "Correa"}
     # Use bike.belt_profile for the interface specification; free-text system_name
@@ -2561,6 +2591,8 @@ component_types:
       scopes: [bike]
       mounts_on: [bike.crank_arms]
       icon: pedals
+      synonyms:
+        - {de: Pedal, en: Pedal, fr: Pédale, it: Pedale, es: Pedal}
     label_de: Pedale
     labels: {de: Pedale, en: Pedals, fr: Pédales, it: Pedali, es: Pedales}
     attribute_keys: [bike.pedal_type]
@@ -2570,6 +2602,9 @@ component_types:
       scopes: [bike]
       mounts_on: [bike.crank_arms]
       icon: power_meter
+      synonyms:
+        - {de: Wattmesser, en: Wattmeter, fr: Wattmètre, it: Wattmetro, es: Vatímetro}
+        - {de: Powermeter, en: Powermeter, fr: Capteur de watts, it: Sensore di potenza, es: Medidor de vatios}
     label_de: Leistungsmesser
     labels: {de: Leistungsmesser, en: Power meter, fr: Capteur de puissance, it: Misuratore di potenza, es: Medidor de potencia}
     attribute_keys: [bike.power_meter_position, bike.power_meter_sides, bike.power_meter_supply]
@@ -2577,12 +2612,16 @@ component_types:
     workshop:
       behavior: reusable
       scopes: [bike]
+      synonyms:
+        - {de: Hintere Kettenschaltung, en: Rear mech, fr: Dérailleur AR, it: Deragliatore posteriore, es: Desviador trasero}
     label_de: Schaltwerk
     labels: {de: Schaltwerk, en: Rear derailleur, fr: Dérailleur arrière, it: Cambio posteriore, es: Cambio trasero}
   - key: bike.front_derailleur
     workshop:
       behavior: reusable
       scopes: [bike]
+      synonyms:
+        - {de: Vordere Kettenschaltung, en: Front mech, fr: Dérailleur AV, it: Cambio anteriore, es: Cambio delantero}
     label_de: Umwerfer
     labels: {de: Umwerfer, en: Front derailleur, fr: Dérailleur avant, it: Deragliatore anteriore, es: Desviador delantero}
     attribute_keys: [bike.front_derailleur_mount]
@@ -2590,6 +2629,9 @@ component_types:
     workshop:
       behavior: reusable
       scopes: [bike]
+      synonyms:
+        - {de: Schaltgriff, en: Shifter, fr: Manette de vitesses, it: Comando cambio, es: Mando de cambio}
+        - {de: Schaltgriffe, en: Shifters, fr: Manettes de vitesses, it: Comandi cambio, es: Mandos de cambio}
     label_de: Schalthebel
     labels: {de: "Schalthebel", en: "Shift lever", fr: "Levier de vitesses", it: "Leva cambio", es: "Palanca de cambio"}
     attribute_keys: [position.left_right, bike.shifting_type, quantity]
@@ -2597,6 +2639,8 @@ component_types:
     workshop:
       behavior: reusable
       scopes: [bike]
+      synonyms:
+        - {de: Trigger, en: Trigger, fr: Trigger, it: Trigger, es: Trigger}
     label_de: Trigger
     labels: {de: Trigger, en: Trigger shifter, fr: Manette à gâchette, it: Comando trigger, es: Mando de gatillo}
     attribute_keys: [position.left_right, bike.shifting_type]
@@ -2619,6 +2663,13 @@ component_types:
     workshop:
       behavior: reusable
       scopes: [bike]
+      synonyms:
+        - {de: Bowdenzüge, en: Bowden cables, fr: Câbles Bowden, it: Cavi Bowden, es: Cables Bowden}
+        - {de: Schaltzug, en: Shift cable, fr: Câble de dérailleur, it: Cavo cambio, es: Cable de cambio}
+        - {de: Schaltzüge, en: Shift cables, fr: Câbles de dérailleur, it: Cavi cambio, es: Cables de cambio}
+        - {de: Bremszug, en: Brake cable, fr: Câble de frein, it: Cavo freno, es: Cable de freno}
+        - {de: Bremszüge, en: Brake cables, fr: Câbles de frein, it: Cavi freno, es: Cables de freno}
+        - {de: Züge, en: Cables, fr: Câbles, it: Cavi, es: Cables}
     label_de: Bowdenzug
     labels: {de: "Bowdenzug", en: "Bowden cable", fr: "Câble Bowden", it: "Cavo Bowden", es: "Cable Bowden"}
     attribute_keys: [bike.cable_function, bike.axle_length_mm, dimensions, bike.cable_length_mm]
@@ -2635,6 +2686,8 @@ component_types:
       behavior: reusable
       scopes: [bike]
       icon: rim
+      synonyms:
+        - {de: Felgen, en: Rims, fr: Jantes, it: Cerchi, es: Llantas}
     label_de: Felge
     labels: {de: Felge, en: Rim, fr: Jante, it: Cerchio, es: Llanta}
     attribute_keys: [position.front_rear, bike.wheel_size, dimensions, material]
@@ -2643,6 +2696,11 @@ component_types:
       behavior: reusable
       scopes: [bike]
       icon: wheel
+      synonyms:
+        - {de: Vorderrad, en: Front wheel, fr: Roue avant, it: Ruota anteriore, es: Rueda delantera}
+        - {de: Hinterrad, en: Rear wheel, fr: Roue arrière, it: Ruota posteriore, es: Rueda trasera}
+        - {de: Laufräder, en: Wheels, fr: Roues, it: Ruote, es: Ruedas}
+        - {de: Laufradsatz, en: Wheelset, fr: Paire de roues, it: Coppia di ruote, es: Juego de ruedas}
     label_de: Laufrad
     labels: {de: Laufrad, en: Wheel, fr: Roue, it: Ruota, es: Rueda}
     attribute_keys: [position.front_rear, bike.wheel_size]
@@ -2651,6 +2709,12 @@ component_types:
       behavior: reusable
       scopes: [bike]
       icon: hub
+      synonyms:
+        - {de: Naben, en: Hubs, fr: Moyeux, it: Mozzi, es: Bujes}
+        - {de: Vordernabe, en: Front hub, fr: Moyeu avant, it: Mozzo anteriore, es: Buje delantero}
+        - {de: Vorderradnabe, en: Front wheel hub, fr: Moyeu de roue avant, it: Mozzo ruota anteriore, es: Buje de rueda delantera}
+        - {de: Hinterradnabe, en: Rear wheel hub, fr: Moyeu de roue arrière, it: Mozzo ruota posteriore, es: Buje de rueda trasera}
+        - {de: Hinternabe, en: Rear hub, fr: Moyeu arrière, it: Mozzo posteriore, es: Buje trasero}
     label_de: Nabe
     labels: {de: Nabe, en: Hub, fr: Moyeu, it: Mozzo, es: Buje}
     attribute_keys: [position.front_rear, axle_standard]
@@ -2679,11 +2743,17 @@ component_types:
       scopes: [bike]
       mounts_on: [bike.rim]
       icon: rim_tape
+      synonyms:
+        - {de: Dichtband, en: Tubeless tape, fr: Ruban tubeless, it: Nastro tubeless, es: Cinta tubeless}
     label_de: Felgenband
     labels: {de: "Felgenband", en: "Rim tape", fr: "Fond de jante", it: "Nastro cerchio", es: "Fondo de llanta"}
     attribute_keys: [position.front_rear, bike.rim_tape_type, bike.rim_tape_width_mm, bike.wheel_size]
   - key: bike.front_tire
     hidden: true
+    workshop:
+      synonyms:
+        - {de: Vorderer Reifen, en: Front tyre, fr: Pneumatique avant, it: Copertone anteriore, es: Cubierta delantera}
+        - {de: Vordere Reifen, en: Front tires, fr: Pneus avant, it: Pneumatici anteriori, es: Neumáticos delanteros}
     label_de: Vorderreifen
     labels: {de: Vorderreifen, en: Front tire, fr: Pneu avant, it: Pneumatico anteriore, es: Neumático delantero}
     parent_key: bike.tire
@@ -2691,6 +2761,10 @@ component_types:
     hidden_attribute_keys: [position]
   - key: bike.rear_tire
     hidden: true
+    workshop:
+      synonyms:
+        - {de: Hinterer Reifen, en: Rear tyre, fr: Pneumatique arrière, it: Copertone posteriore, es: Cubierta trasera}
+        - {de: Hintere Reifen, en: Rear tires, fr: Pneus arrière, it: Pneumatici posteriori, es: Neumáticos traseros}
     label_de: Hinterreifen
     labels: {de: Hinterreifen, en: Rear tire, fr: Pneu arrière, it: Pneumatico posteriore, es: Neumático trasero}
     parent_key: bike.tire
@@ -2702,6 +2776,10 @@ component_types:
       scopes: [bike]
       mounts_on: [bike.rim]
       icon: tire
+      synonyms:
+        - {de: Mantel, en: Tyre, fr: Pneumatique, it: Copertone, es: Cubierta}
+        - {de: Fahrradreifen, en: Tires, fr: Pneus, it: Pneumatici, es: Neumáticos}
+        - {de: Mäntel, en: Tyres, fr: Pneumatiques, it: Copertoni, es: Cubiertas}
     label_de: Reifen
     labels: {de: Reifen, en: Tire, fr: Pneu, it: Pneumatico, es: Neumático}
     subtype_keys: [bike.front_tire, bike.rear_tire]
@@ -2711,6 +2789,10 @@ component_types:
       behavior: reusable
       scopes: [bike]
       icon: tube
+      synonyms:
+        - {de: Fahrradschlauch, en: Inner tube, fr: Chambre à air de vélo, it: "Camera d'aria bici", es: Cámara de aire}
+        - {de: Schläuche, en: Tubes, fr: Chambres à air, it: "Camere d'aria", es: Cámaras}
+        - {de: Fahrradschläuche, en: Inner tubes, fr: Chambres à air de vélo, it: "Camere d'aria bici", es: Cámaras de aire}
     label_de: Schlauch
     labels: {de: Schlauch, en: Tube, fr: Chambre à air, it: Camera d'aria, es: Cámara}
     attribute_keys: [position.front_rear, bike.wheel_size, valve_type, dimensions]
@@ -2724,6 +2806,9 @@ component_types:
     workshop:
       behavior: reusable
       scopes: [bike]
+      synonyms:
+        - {de: Bremsgriff, en: Brake levers, fr: Leviers de frein, it: Leve freno, es: Manetas de freno}
+        - {de: Bremsgriffe, en: Brake grips, fr: Poignées de frein, it: Leve dei freni, es: Palancas de freno}
     label_de: Bremshebel
     labels: {de: Bremshebel, en: Brake lever, fr: Levier de frein, it: Leva freno, es: Maneta de freno}
     attribute_keys: [position.left_right, brake_actuation]
@@ -2737,11 +2822,20 @@ component_types:
       behavior: reusable
       scopes: [bike]
       icon: brake
+      synonyms:
+        - {de: Vorderradbremse, en: Front brake, fr: Frein avant, it: Freno anteriore, es: Freno delantero}
+        - {de: Hinterradbremse, en: Rear brake, fr: Frein arrière, it: Freno posteriore, es: Freno trasero}
+        - {de: Vordere Bremse, en: Front brakes, fr: Freins avant, it: Freni anteriori, es: Frenos delanteros}
+        - {de: Hintere Bremse, en: Rear brakes, fr: Freins arrière, it: Freni posteriori, es: Frenos traseros}
+        - {de: Bremsen, en: Brakes, fr: Freins, it: Freni, es: Frenos}
     label_de: Bremse
     labels: {de: Bremse, en: Brake, fr: Frein, it: Freno, es: Freno}
     attribute_keys: [position.front_rear, brake_type, brake_actuation]
   - key: bike.front_brake_pads
     hidden: true
+    workshop:
+      synonyms:
+        - {de: Vordere Bremsbeläge, en: Front pads, fr: Plaquettes de frein avant, it: Pastiglie anteriori, es: Pastillas delanteras}
     label_de: Bremsbeläge vorne
     labels: {de: Bremsbeläge vorne, en: Front brake pads, fr: Plaquettes avant, it: Pastiglie freno anteriori, es: Pastillas de freno delanteras}
     parent_key: bike.brake_pads
@@ -2749,6 +2843,9 @@ component_types:
     hidden_attribute_keys: [position]
   - key: bike.rear_brake_pads
     hidden: true
+    workshop:
+      synonyms:
+        - {de: Hintere Bremsbeläge, en: Rear pads, fr: Plaquettes de frein arrière, it: Pastiglie posteriori, es: Pastillas traseras}
     label_de: Bremsbeläge hinten
     labels: {de: Bremsbeläge hinten, en: Rear brake pads, fr: Plaquettes arrière, it: Pastiglie freno posteriori, es: Pastillas de freno traseras}
     parent_key: bike.brake_pads
@@ -2760,6 +2857,8 @@ component_types:
       scopes: [bike]
       mounts_on: [bike.brake]
       icon: brake_pads
+      synonyms:
+        - {de: Bremsbelag, en: Brake pad, fr: Plaquette de frein, it: Pastiglia freno, es: Pastilla de freno}
     label_de: Bremsbeläge
     labels: {de: Bremsbeläge, en: Brake pads, fr: Plaquettes de frein, it: Pastiglie freno, es: Pastillas de freno}
     subtype_keys: [bike.front_brake_pads, bike.rear_brake_pads]
@@ -2770,6 +2869,12 @@ component_types:
       scopes: [bike]
       mounts_on: [bike.hub]
       icon: brake_rotor
+      synonyms:
+        - {de: Vordere Bremsscheibe, en: Front rotor, fr: Disque avant, it: Disco anteriore, es: Disco delantero}
+        - {de: Hintere Bremsscheibe, en: Rear rotor, fr: Disque arrière, it: Disco posteriore, es: Disco trasero}
+        - {de: Bremsscheiben, en: Brake rotors, fr: Disques de frein, it: Dischi freno, es: Discos de freno}
+        - {de: Vordere Bremsscheiben, en: Front rotors, fr: Disques avant, it: Dischi anteriori, es: Discos delanteros}
+        - {de: Hintere Bremsscheiben, en: Rear rotors, fr: Disques arrière, it: Dischi posteriori, es: Discos traseros}
     label_de: Bremsscheibe
     labels: {de: Bremsscheibe, en: Brake rotor, fr: Disque de frein, it: Disco freno, es: Disco de freno}
     attribute_keys: [position.front_rear, dimensions, bike.brake_disc_diameter_mm]
@@ -2778,6 +2883,9 @@ component_types:
     workshop:
       behavior: reusable
       scopes: [bike]
+      synonyms:
+        - {de: Bremsleitungen, en: Brake hoses, fr: Durites de frein, it: Tubi freno, es: Latiguillos de freno}
+        - {de: Bremsschlauch, en: Brake line, fr: Durite hydraulique, it: Tubo idraulico del freno, es: Tubo hidráulico de freno}
     label_de: Bremsleitung
     labels: {de: Bremsleitung, en: Brake hose, fr: Durite de frein, it: Tubo freno, es: Latiguillo de freno}
     attribute_keys: [position.front_rear, bike.brake_line_type, bike.axle_length_mm, dimensions, bike.cable_length_mm]
@@ -2789,6 +2897,8 @@ component_types:
       scopes: [bike]
       mounts_on: [bike.stem]
       icon: handlebar
+      synonyms:
+        - {de: Fahrradlenker, en: Handlebars, fr: Guidon, it: Manubri, es: Manillares}
     label_de: Lenker
     labels: {de: Lenker, en: Handlebar, fr: Cintre, it: Manubrio, es: Manillar}
     attribute_keys: [handlebar_type, material, handlebar_width_mm, handlebar_rise_mm, handlebar_backsweep_deg]
@@ -2801,6 +2911,9 @@ component_types:
     workshop:
       behavior: reusable
       scopes: [bike]
+      synonyms:
+        - {de: Griff, en: Grip, fr: Poignée, it: Manopola, es: Puño}
+        - {de: Lenkergriffe, en: Handlebar grips, fr: Poignées de guidon, it: Manopole del manubrio, es: Puños de manillar}
     label_de: Griffe
     labels: {de: Griffe, en: Grips, fr: Poignées, it: Manopole, es: Puños}
     attribute_keys: [bike.grips_type, bike.grips_length_mm]
@@ -2808,6 +2921,8 @@ component_types:
     workshop:
       behavior: reusable
       scopes: [bike]
+      synonyms:
+        - {de: Lenkerbänder, en: Handlebar tape, fr: Guidoline, it: Nastri manubrio, es: Cintas de manillar}
     label_de: Lenkerband
     labels: {de: Lenkerband, en: Bar tape, fr: Ruban de cintre, it: Nastro manubrio, es: Cinta de manillar}
     attribute_keys: [bike.bar_tape_material, bike.bar_tape_thickness_mm]
@@ -2824,6 +2939,8 @@ component_types:
     workshop:
       behavior: reusable
       scopes: [bike]
+      synonyms:
+        - {de: Sattelstützen, en: Seat post, fr: Tiges de selle, it: Reggisella bici, es: Tija de sillín}
     label_de: Sattelstütze
     labels: {de: Sattelstütze, en: Seatpost, fr: Tige de selle, it: Reggisella, es: Tija}
     attribute_keys: [bike.seatpost_diameter_mm, dimensions, material]
@@ -2836,6 +2953,8 @@ component_types:
     workshop:
       behavior: reusable
       scopes: [bike]
+      synonyms:
+        - {de: Dropperpost, en: Dropperpost, fr: Dropperpost, it: Dropperpost, es: Dropperpost}
     label_de: Absenkbare Sattelstütze
     labels: {de: Absenkbare Sattelstütze, en: Dropper post, fr: Tige de selle télescopique, it: Reggisella telescopico, es: Tija telescópica}
     # suspension_travel removed: a dropper post has no suspension, only a mechanical drop hub.
@@ -2844,6 +2963,8 @@ component_types:
     workshop:
       behavior: reusable
       scopes: [bike]
+      synonyms:
+        - {de: Sattelstützenklemme, en: Seatpost clamp, fr: Collier de tige de selle, it: Morsetto reggisella, es: Abrazadera de tija}
     label_de: Sattelklemme
     labels: {de: Sattelklemme, en: Seat clamp, fr: Collier de selle, it: Collarino reggisella, es: Abrazadera de sillín}
     attribute_keys: [bike.seat_clamp_diameter_mm, bike.seat_clamp_type]
@@ -2867,6 +2988,8 @@ component_types:
     workshop:
       behavior: reusable
       scopes: [bike]
+      synonyms:
+        - {de: Remote-Einheit, en: Remote unit, fr: Commande déportée, it: Unità remota, es: Unidad remota}
     label_de: Bedieneinheit
     labels: {de: Bedieneinheit, en: Control unit, fr: Commande au guidon, it: Comando al manubrio, es: Mando de control}
     attribute_keys: [ebike.remote_position]
@@ -2884,6 +3007,8 @@ component_types:
     workshop:
       behavior: reusable
       scopes: [bike]
+      synonyms:
+        - {de: Ladeanschluss, en: Charge port, fr: Port de charge, it: Porta di ricarica, es: Puerto de carga}
     label_de: Ladebuchse
     labels: {de: Ladebuchse, en: Charging port, fr: Prise de charge, it: Presa di ricarica, es: Toma de carga}
   - key: bike.wiring_harness
@@ -2974,6 +3099,8 @@ component_types:
     workshop:
       behavior: reusable
       scopes: [bike]
+      synonyms:
+        - {de: Dynamo, en: Dynamo, fr: Dynamo, it: Dynamo, es: Dynamo}
     label_de: Dynamo
     labels: {de: Dynamo, en: Dynamo, fr: Dynamo, it: Dinamo, es: Dinamo}
     attribute_keys: [bike.dynamo_type, voltage_v, power_w]
@@ -2999,6 +3126,8 @@ component_types:
       icon: tubeless_sealant
       quantity_attribute: volume
       source_gear_type: bike.consumable.tire_sealant
+      synonyms:
+        - {de: Tubeless Milch, en: Sealant fluid, fr: Liquide préventif, it: Liquido sigillante, es: Líquido sellante}
     label_de: Dichtmilch
     labels: {de: Dichtmilch, en: Tubeless sealant, fr: Préventif tubeless, it: Sigillante tubeless, es: Sellante tubeless}
     attribute_keys: [quantity, volume]

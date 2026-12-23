@@ -3989,6 +3989,12 @@ var Schema = GearSchema{
 				Behavior: "reusable",
 				Icon:     "fork",
 				Scopes:   []string{"bike"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Federgabel", "en": "Suspension fork", "es": "Horquilla de suspensión", "fr": "Fourche suspendue", "it": "Forcella ammortizzata"},
+					catalog.Labels{"de": "Vordere Stoßdämpfer", "en": "Front suspension", "es": "Suspensión delantera", "fr": "Suspension avant", "it": "Sospensione anteriore"},
+					catalog.Labels{"de": "Vorderer Stoßdämpfer", "en": "Front shock", "es": "Amortiguador delantero", "fr": "Amortisseur avant", "it": "Ammortizzatore anteriore"},
+					catalog.Labels{"de": "Gabeln", "en": "Forks", "es": "Horquillas", "fr": "Fourches", "it": "Forcelle"},
+				},
 			},
 		},
 		{
@@ -4001,6 +4007,10 @@ var Schema = GearSchema{
 				Behavior: "reusable",
 				Icon:     "shock",
 				Scopes:   []string{"bike"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Hintere Stoßdämpfer", "en": "Rear shock", "es": "Amortiguador trasero", "fr": "Amortisseur arrière", "it": "Ammortizzatore posteriore"},
+					catalog.Labels{"de": "Hinterer Stoßdämpfer", "en": "Rear suspension", "es": "Suspensión trasera", "fr": "Suspension arrière", "it": "Sospensione posteriore"},
+				},
 			},
 		},
 		{
@@ -4066,6 +4076,9 @@ var Schema = GearSchema{
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Spacer", "en": "Spacer", "es": "Spacer", "fr": "Spacer", "it": "Spacer"},
+				},
 			},
 		},
 		{
@@ -4096,6 +4109,12 @@ var Schema = GearSchema{
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Kurbel", "en": "Crank", "es": "Biela", "fr": "Manivelle", "it": "Pedivella"},
+					catalog.Labels{"de": "Kurbelgarnitur", "en": "Crankset", "es": "Juego de bielas", "fr": "Pédalier complet", "it": "Guarnitura"},
+					catalog.Labels{"de": "Kettenradgarnitur", "en": "Chainset", "es": "Conjunto de bielas", "fr": "Ensemble pédalier", "it": "Guarnitura completa"},
+					catalog.Labels{"de": "Kurbeln", "en": "Cranks", "es": "Brazos de biela", "fr": "Bras de manivelle", "it": "Bracci pedivella"},
+				},
 			},
 		},
 		{
@@ -4107,6 +4126,11 @@ var Schema = GearSchema{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
 				MountsOn: []string{"bike.crank_arms"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Kettenblätter", "en": "Chainrings", "es": "Platos", "fr": "Plateaux", "it": "Corone"},
+					catalog.Labels{"de": "Kettenringe", "en": "Chain ring", "es": "Plato delantero", "fr": "Plateau de pédalier", "it": "Corona anteriore"},
+					catalog.Labels{"de": "Kettenring", "en": "Chain rings", "es": "Platos delanteros", "fr": "Plateaux de pédalier", "it": "Corone anteriori"},
+				},
 			},
 		},
 		{
@@ -4118,6 +4142,9 @@ var Schema = GearSchema{
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Innenlager", "en": "Bottom brackets", "es": "Eje de pedalier", "fr": "Axe de pédalier", "it": "Movimento centrale della bici"},
+				},
 			},
 		},
 		{
@@ -4130,6 +4157,11 @@ var Schema = GearSchema{
 				Icon:     "cassette",
 				Scopes:   []string{"bike"},
 				MountsOn: []string{"bike.hub", "bike.freehub_body"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Zahnkranzpaket", "en": "Cassette sprockets", "es": "Piñones", "fr": "Cassette de pignons", "it": "Pacco pignoni"},
+					catalog.Labels{"de": "Zahnkranz", "en": "Rear sprockets", "es": "Piñón", "fr": "Pignons", "it": "Pignoni"},
+					catalog.Labels{"de": "Ritzelpaket", "en": "Sprocket cassette", "es": "Cassette", "fr": "Cassette arrière", "it": "Cassetta posteriore"},
+				},
 			},
 		},
 		{
@@ -4141,6 +4173,10 @@ var Schema = GearSchema{
 				Behavior: "reusable",
 				Icon:     "chain",
 				Scopes:   []string{"bike"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Fahrradkette", "en": "Drive chain", "es": "Cadena de bicicleta", "fr": "Chaîne de vélo", "it": "Catena della bici"},
+					catalog.Labels{"de": "Ketten", "en": "Chains", "es": "Cadenas", "fr": "Chaînes", "it": "Catene"},
+				},
 			},
 		},
 		{
@@ -4152,6 +4188,9 @@ var Schema = GearSchema{
 				Behavior: "reusable",
 				Icon:     "belt",
 				Scopes:   []string{"bike"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Zahnriemen", "en": "Drive belt", "es": "Correa de transmisión", "fr": "Courroie de transmission", "it": "Cinghia di trasmissione"},
+				},
 			},
 		},
 		{
@@ -4164,6 +4203,9 @@ var Schema = GearSchema{
 				Icon:     "pedals",
 				Scopes:   []string{"bike"},
 				MountsOn: []string{"bike.crank_arms"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Pedal", "en": "Pedal", "es": "Pedal", "fr": "Pédale", "it": "Pedale"},
+				},
 			},
 		},
 		{
@@ -4176,6 +4218,10 @@ var Schema = GearSchema{
 				Icon:     "power_meter",
 				Scopes:   []string{"bike"},
 				MountsOn: []string{"bike.crank_arms"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Wattmesser", "en": "Wattmeter", "es": "Vatímetro", "fr": "Wattmètre", "it": "Wattmetro"},
+					catalog.Labels{"de": "Powermeter", "en": "Powermeter", "es": "Medidor de vatios", "fr": "Capteur de watts", "it": "Sensore di potenza"},
+				},
 			},
 		},
 		{
@@ -4185,6 +4231,9 @@ var Schema = GearSchema{
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Hintere Kettenschaltung", "en": "Rear mech", "es": "Desviador trasero", "fr": "Dérailleur AR", "it": "Deragliatore posteriore"},
+				},
 			},
 		},
 		{
@@ -4195,6 +4244,9 @@ var Schema = GearSchema{
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Vordere Kettenschaltung", "en": "Front mech", "es": "Cambio delantero", "fr": "Dérailleur AV", "it": "Cambio anteriore"},
+				},
 			},
 		},
 		{
@@ -4205,6 +4257,10 @@ var Schema = GearSchema{
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Schaltgriff", "en": "Shifter", "es": "Mando de cambio", "fr": "Manette de vitesses", "it": "Comando cambio"},
+					catalog.Labels{"de": "Schaltgriffe", "en": "Shifters", "es": "Mandos de cambio", "fr": "Manettes de vitesses", "it": "Comandi cambio"},
+				},
 			},
 		},
 		{
@@ -4215,6 +4271,9 @@ var Schema = GearSchema{
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Trigger", "en": "Trigger", "es": "Trigger", "fr": "Trigger", "it": "Trigger"},
+				},
 			},
 		},
 		{
@@ -4256,6 +4315,14 @@ var Schema = GearSchema{
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Bowdenzüge", "en": "Bowden cables", "es": "Cables Bowden", "fr": "Câbles Bowden", "it": "Cavi Bowden"},
+					catalog.Labels{"de": "Schaltzug", "en": "Shift cable", "es": "Cable de cambio", "fr": "Câble de dérailleur", "it": "Cavo cambio"},
+					catalog.Labels{"de": "Schaltzüge", "en": "Shift cables", "es": "Cables de cambio", "fr": "Câbles de dérailleur", "it": "Cavi cambio"},
+					catalog.Labels{"de": "Bremszug", "en": "Brake cable", "es": "Cable de freno", "fr": "Câble de frein", "it": "Cavo freno"},
+					catalog.Labels{"de": "Bremszüge", "en": "Brake cables", "es": "Cables de freno", "fr": "Câbles de frein", "it": "Cavi freno"},
+					catalog.Labels{"de": "Züge", "en": "Cables", "es": "Cables", "fr": "Câbles", "it": "Cavi"},
+				},
 			},
 		},
 		{
@@ -4278,6 +4345,9 @@ var Schema = GearSchema{
 				Behavior: "reusable",
 				Icon:     "rim",
 				Scopes:   []string{"bike"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Felgen", "en": "Rims", "es": "Llantas", "fr": "Jantes", "it": "Cerchi"},
+				},
 			},
 		},
 		{
@@ -4289,6 +4359,12 @@ var Schema = GearSchema{
 				Behavior: "reusable",
 				Icon:     "wheel",
 				Scopes:   []string{"bike"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Vorderrad", "en": "Front wheel", "es": "Rueda delantera", "fr": "Roue avant", "it": "Ruota anteriore"},
+					catalog.Labels{"de": "Hinterrad", "en": "Rear wheel", "es": "Rueda trasera", "fr": "Roue arrière", "it": "Ruota posteriore"},
+					catalog.Labels{"de": "Laufräder", "en": "Wheels", "es": "Ruedas", "fr": "Roues", "it": "Ruote"},
+					catalog.Labels{"de": "Laufradsatz", "en": "Wheelset", "es": "Juego de ruedas", "fr": "Paire de roues", "it": "Coppia di ruote"},
+				},
 			},
 		},
 		{
@@ -4300,6 +4376,13 @@ var Schema = GearSchema{
 				Behavior: "reusable",
 				Icon:     "hub",
 				Scopes:   []string{"bike"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Naben", "en": "Hubs", "es": "Bujes", "fr": "Moyeux", "it": "Mozzi"},
+					catalog.Labels{"de": "Vordernabe", "en": "Front hub", "es": "Buje delantero", "fr": "Moyeu avant", "it": "Mozzo anteriore"},
+					catalog.Labels{"de": "Vorderradnabe", "en": "Front wheel hub", "es": "Buje de rueda delantera", "fr": "Moyeu de roue avant", "it": "Mozzo ruota anteriore"},
+					catalog.Labels{"de": "Hinterradnabe", "en": "Rear wheel hub", "es": "Buje de rueda trasera", "fr": "Moyeu de roue arrière", "it": "Mozzo ruota posteriore"},
+					catalog.Labels{"de": "Hinternabe", "en": "Rear hub", "es": "Buje trasero", "fr": "Moyeu arrière", "it": "Mozzo posteriore"},
+				},
 			},
 		},
 		{
@@ -4344,6 +4427,9 @@ var Schema = GearSchema{
 				Icon:     "rim_tape",
 				Scopes:   []string{"bike"},
 				MountsOn: []string{"bike.rim"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Dichtband", "en": "Tubeless tape", "es": "Cinta tubeless", "fr": "Ruban tubeless", "it": "Nastro tubeless"},
+				},
 			},
 		},
 		{
@@ -4354,6 +4440,12 @@ var Schema = GearSchema{
 			AttributeKeys:       []string{"position", "dimensions"},
 			HiddenAttributeKeys: []string{"position"},
 			Hidden:              true,
+			Workshop: &catalog.PartDefaults{
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Vorderer Reifen", "en": "Front tyre", "es": "Cubierta delantera", "fr": "Pneumatique avant", "it": "Copertone anteriore"},
+					catalog.Labels{"de": "Vordere Reifen", "en": "Front tires", "es": "Neumáticos delanteros", "fr": "Pneus avant", "it": "Pneumatici anteriori"},
+				},
+			},
 		},
 		{
 			Key:                 "bike.rear_tire",
@@ -4363,6 +4455,12 @@ var Schema = GearSchema{
 			AttributeKeys:       []string{"position", "dimensions"},
 			HiddenAttributeKeys: []string{"position"},
 			Hidden:              true,
+			Workshop: &catalog.PartDefaults{
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Hinterer Reifen", "en": "Rear tyre", "es": "Cubierta trasera", "fr": "Pneumatique arrière", "it": "Copertone posteriore"},
+					catalog.Labels{"de": "Hintere Reifen", "en": "Rear tires", "es": "Neumáticos traseros", "fr": "Pneus arrière", "it": "Pneumatici posteriori"},
+				},
+			},
 		},
 		{
 			Key:           "bike.tire",
@@ -4375,6 +4473,11 @@ var Schema = GearSchema{
 				Icon:     "tire",
 				Scopes:   []string{"bike"},
 				MountsOn: []string{"bike.rim"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Mantel", "en": "Tyre", "es": "Cubierta", "fr": "Pneumatique", "it": "Copertone"},
+					catalog.Labels{"de": "Fahrradreifen", "en": "Tires", "es": "Neumáticos", "fr": "Pneus", "it": "Pneumatici"},
+					catalog.Labels{"de": "Mäntel", "en": "Tyres", "es": "Cubiertas", "fr": "Pneumatiques", "it": "Copertoni"},
+				},
 			},
 		},
 		{
@@ -4386,6 +4489,11 @@ var Schema = GearSchema{
 				Behavior: "reusable",
 				Icon:     "tube",
 				Scopes:   []string{"bike"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Fahrradschlauch", "en": "Inner tube", "es": "Cámara de aire", "fr": "Chambre à air de vélo", "it": "Camera d'aria bici"},
+					catalog.Labels{"de": "Schläuche", "en": "Tubes", "es": "Cámaras", "fr": "Chambres à air", "it": "Camere d'aria"},
+					catalog.Labels{"de": "Fahrradschläuche", "en": "Inner tubes", "es": "Cámaras de aire", "fr": "Chambres à air de vélo", "it": "Camere d'aria bici"},
+				},
 			},
 		},
 		{
@@ -4407,6 +4515,10 @@ var Schema = GearSchema{
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Bremsgriff", "en": "Brake levers", "es": "Manetas de freno", "fr": "Leviers de frein", "it": "Leve freno"},
+					catalog.Labels{"de": "Bremsgriffe", "en": "Brake grips", "es": "Palancas de freno", "fr": "Poignées de frein", "it": "Leve dei freni"},
+				},
 			},
 		},
 		{
@@ -4428,6 +4540,13 @@ var Schema = GearSchema{
 				Behavior: "reusable",
 				Icon:     "brake",
 				Scopes:   []string{"bike"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Vorderradbremse", "en": "Front brake", "es": "Freno delantero", "fr": "Frein avant", "it": "Freno anteriore"},
+					catalog.Labels{"de": "Hinterradbremse", "en": "Rear brake", "es": "Freno trasero", "fr": "Frein arrière", "it": "Freno posteriore"},
+					catalog.Labels{"de": "Vordere Bremse", "en": "Front brakes", "es": "Frenos delanteros", "fr": "Freins avant", "it": "Freni anteriori"},
+					catalog.Labels{"de": "Hintere Bremse", "en": "Rear brakes", "es": "Frenos traseros", "fr": "Freins arrière", "it": "Freni posteriori"},
+					catalog.Labels{"de": "Bremsen", "en": "Brakes", "es": "Frenos", "fr": "Freins", "it": "Freni"},
+				},
 			},
 		},
 		{
@@ -4438,6 +4557,11 @@ var Schema = GearSchema{
 			AttributeKeys:       []string{"position"},
 			HiddenAttributeKeys: []string{"position"},
 			Hidden:              true,
+			Workshop: &catalog.PartDefaults{
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Vordere Bremsbeläge", "en": "Front pads", "es": "Pastillas delanteras", "fr": "Plaquettes de frein avant", "it": "Pastiglie anteriori"},
+				},
+			},
 		},
 		{
 			Key:                 "bike.rear_brake_pads",
@@ -4447,6 +4571,11 @@ var Schema = GearSchema{
 			AttributeKeys:       []string{"position"},
 			HiddenAttributeKeys: []string{"position"},
 			Hidden:              true,
+			Workshop: &catalog.PartDefaults{
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Hintere Bremsbeläge", "en": "Rear pads", "es": "Pastillas traseras", "fr": "Plaquettes de frein arrière", "it": "Pastiglie posteriori"},
+				},
+			},
 		},
 		{
 			Key:           "bike.brake_pads",
@@ -4459,6 +4588,9 @@ var Schema = GearSchema{
 				Icon:     "brake_pads",
 				Scopes:   []string{"bike"},
 				MountsOn: []string{"bike.brake"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Bremsbelag", "en": "Brake pad", "es": "Pastilla de freno", "fr": "Plaquette de frein", "it": "Pastiglia freno"},
+				},
 			},
 		},
 		{
@@ -4472,6 +4604,13 @@ var Schema = GearSchema{
 				Icon:     "brake_rotor",
 				Scopes:   []string{"bike"},
 				MountsOn: []string{"bike.hub"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Vordere Bremsscheibe", "en": "Front rotor", "es": "Disco delantero", "fr": "Disque avant", "it": "Disco anteriore"},
+					catalog.Labels{"de": "Hintere Bremsscheibe", "en": "Rear rotor", "es": "Disco trasero", "fr": "Disque arrière", "it": "Disco posteriore"},
+					catalog.Labels{"de": "Bremsscheiben", "en": "Brake rotors", "es": "Discos de freno", "fr": "Disques de frein", "it": "Dischi freno"},
+					catalog.Labels{"de": "Vordere Bremsscheiben", "en": "Front rotors", "es": "Discos delanteros", "fr": "Disques avant", "it": "Dischi anteriori"},
+					catalog.Labels{"de": "Hintere Bremsscheiben", "en": "Rear rotors", "es": "Discos traseros", "fr": "Disques arrière", "it": "Dischi posteriori"},
+				},
 			},
 		},
 		{
@@ -4483,6 +4622,10 @@ var Schema = GearSchema{
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Bremsleitungen", "en": "Brake hoses", "es": "Latiguillos de freno", "fr": "Durites de frein", "it": "Tubi freno"},
+					catalog.Labels{"de": "Bremsschlauch", "en": "Brake line", "es": "Tubo hidráulico de freno", "fr": "Durite hydraulique", "it": "Tubo idraulico del freno"},
+				},
 			},
 		},
 		{
@@ -4495,6 +4638,9 @@ var Schema = GearSchema{
 				Icon:     "handlebar",
 				Scopes:   []string{"bike"},
 				MountsOn: []string{"bike.stem"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Fahrradlenker", "en": "Handlebars", "es": "Manillares", "fr": "Guidon", "it": "Manubri"},
+				},
 			},
 		},
 		{
@@ -4515,6 +4661,10 @@ var Schema = GearSchema{
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Griff", "en": "Grip", "es": "Puño", "fr": "Poignée", "it": "Manopola"},
+					catalog.Labels{"de": "Lenkergriffe", "en": "Handlebar grips", "es": "Puños de manillar", "fr": "Poignées de guidon", "it": "Manopole del manubrio"},
+				},
 			},
 		},
 		{
@@ -4525,6 +4675,9 @@ var Schema = GearSchema{
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Lenkerbänder", "en": "Handlebar tape", "es": "Cintas de manillar", "fr": "Guidoline", "it": "Nastri manubrio"},
+				},
 			},
 		},
 		{
@@ -4555,6 +4708,9 @@ var Schema = GearSchema{
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Sattelstützen", "en": "Seat post", "es": "Tija de sillín", "fr": "Tiges de selle", "it": "Reggisella bici"},
+				},
 			},
 		},
 		{
@@ -4575,6 +4731,9 @@ var Schema = GearSchema{
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Dropperpost", "en": "Dropperpost", "es": "Dropperpost", "fr": "Dropperpost", "it": "Dropperpost"},
+				},
 			},
 		},
 		{
@@ -4585,6 +4744,9 @@ var Schema = GearSchema{
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Sattelstützenklemme", "en": "Seatpost clamp", "es": "Abrazadera de tija", "fr": "Collier de tige de selle", "it": "Morsetto reggisella"},
+				},
 			},
 		},
 		{
@@ -4625,6 +4787,9 @@ var Schema = GearSchema{
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Remote-Einheit", "en": "Remote unit", "es": "Unidad remota", "fr": "Commande déportée", "it": "Unità remota"},
+				},
 			},
 		},
 		{
@@ -4654,6 +4819,9 @@ var Schema = GearSchema{
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Ladeanschluss", "en": "Charge port", "es": "Puerto de carga", "fr": "Port de charge", "it": "Porta di ricarica"},
+				},
 			},
 		},
 		{
@@ -4821,6 +4989,9 @@ var Schema = GearSchema{
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Dynamo", "en": "Dynamo", "es": "Dynamo", "fr": "Dynamo", "it": "Dynamo"},
+				},
 			},
 		},
 		{
@@ -4859,9 +5030,12 @@ var Schema = GearSchema{
 			Labels:        localizedLabels("Dichtmilch", map[string]string{"de": "Dichtmilch", "en": "Tubeless sealant", "es": "Sellante tubeless", "fr": "Préventif tubeless", "it": "Sigillante tubeless"}),
 			AttributeKeys: []string{"quantity", "volume"},
 			Workshop: &catalog.PartDefaults{
-				Behavior:          "fill",
-				Icon:              "tubeless_sealant",
-				Scopes:            []string{"bike"},
+				Behavior: "fill",
+				Icon:     "tubeless_sealant",
+				Scopes:   []string{"bike"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Tubeless Milch", "en": "Sealant fluid", "es": "Líquido sellante", "fr": "Liquide préventif", "it": "Liquido sigillante"},
+				},
 				QuantityAttribute: "volume",
 				SourceGearType:    "bike.consumable.tire_sealant",
 			},

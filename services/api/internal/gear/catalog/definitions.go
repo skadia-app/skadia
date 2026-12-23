@@ -4,7 +4,11 @@ package catalog
 
 import (
 	"cmp"
+	"maps"
+	"slices"
 )
+
+type Labels map[string]string
 
 // PartDefaults are suggestions for a new instance.
 type PartDefaults struct {
@@ -14,6 +18,7 @@ type PartDefaults struct {
 	// MountsOn names part types it also sits on directly, without a layout
 	// that offers a position there, e.g. a chainring on crank arms.
 	MountsOn          []string `yaml:"mounts_on" json:"mountsOn,omitempty"`
+	Synonyms          []Labels `yaml:"synonyms" json:"synonyms,omitempty"`
 	QuantityAttribute string   `yaml:"quantity_attribute" json:"quantityAttribute,omitempty"`
 	SourceGearType    string   `yaml:"source_gear_type" json:"sourceGearType,omitempty"`
 }
@@ -40,6 +45,14 @@ func (p PartDefaults) Inherit(parent PartDefaults) PartDefaults {
 	}
 	if p.MountsOn == nil {
 		p.MountsOn = parent.MountsOn
+	}
+	if len(parent.Synonyms) > 0 {
+		p.Synonyms = slices.Clone(p.Synonyms)
+		for _, label := range parent.Synonyms {
+			if !slices.ContainsFunc(p.Synonyms, func(existing Labels) bool { return maps.Equal(label, existing) }) {
+				p.Synonyms = append(p.Synonyms, label)
+			}
+		}
 	}
 	return p
 }
