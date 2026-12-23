@@ -3,6 +3,9 @@
 # for it and prints its log. The contract is described in action.yml.
 set -euo pipefail
 
+# shellcheck source=disposable-server-flags.sh
+source "$(dirname "${BASH_SOURCE[0]}")/disposable-server-flags.sh"
+
 mode="${INPUT_MODE:-}"
 image="${INPUT_IMAGE:-}"
 name=skadia-test-postgres
@@ -38,16 +41,13 @@ pull_and_run() {
     attempt=$((attempt + 1))
     sleep "$pull_pause_seconds"
   done
-  # The image enables the TimescaleDB usage report; a test database sends
-  # none. The server ends with the job and never has to recover its data, so
-  # it does not wait for the disk. As server settings they hold from the
-  # first start.
+  # The server ends with the job. Its settings are in
+  # disposable-server-flags.sh.
   docker run --detach --name "$name" --publish 5432:5432 \
     --env POSTGRES_USER=skadia \
     --env POSTGRES_PASSWORD=skadia_dev_password \
     --env POSTGRES_DB=skadia \
-    "$image" postgres -c timescaledb.telemetry_level=off \
-    -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+    "$image" postgres "${TEST_POSTGRES_DISPOSABLE_FLAGS[@]}"
 }
 
 start() {
