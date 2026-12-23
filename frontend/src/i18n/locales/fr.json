@@ -7036,6 +7036,8 @@
         "reviewPosting": "Vérifier l’écriture",
         "changeSplit": "Modifier la répartition",
         "merge": "Fusionner les doublons",
+        "addShare": "Ajouter une part",
+        "removeShare": "Retirer la part",
         "completePosting": "Ajouter la devise et l’imputation"
       },
       "postings": {
@@ -7152,8 +7154,20 @@
         "unnamed": "Justificatif sans nom"
       },
       "split": {
+        "help": "Répartis le total du justificatif entre au moins deux écritures ou entrées d’entretien. Toutes les parts utilisent la même devise.",
         "remaining": "Reste à répartir : {{amount}}",
-        "restFailed": "Impossible de vérifier si le justificatif est entièrement comptabilisé."
+        "exceeded": "{{amount}} répartis en trop",
+        "done": "Entièrement réparti",
+        "missingShare": "Tout est réparti, mais une part n’a pas encore de montant.",
+        "restFailed": "Impossible de vérifier si le justificatif est entièrement comptabilisé.",
+        "share": "Part {{number}}",
+        "allocation": "Affecter à",
+        "chooseAllocation": "Choisis une écriture ou une entrée d’entretien",
+        "existingPostings": "Écritures existantes",
+        "serviceEntries": "Entrées d’entretien pour de nouvelles écritures",
+        "shareAmount": "Part ({{currency}})",
+        "alreadyCharged": "Cette intervention a déjà une écriture. Choisis cette écriture si la part doit remplacer son montant.",
+        "fixed": "Cette écriture est déjà liée au justificatif. Son affectation ne change pas."
       },
       "decisions": {
         "title": "Décider du sort de chaque écriture",
@@ -7188,7 +7202,12 @@
         "splitUnpriced": "Un justificatif réparti ne convient qu’à une écriture avec montant. Indique le montant ou désélectionne le justificatif.",
         "receiptCurrency": "Le montant du justificatif n’a pas de devise.",
         "posting": "Choisis l’écriture.",
-        "linked": "Le justificatif appartient déjà à cette écriture."
+        "linked": "Le justificatif appartient déjà à cette écriture.",
+        "share": "Part {{number}} : {{problem}}",
+        "shareCurrency": "La devise de l’écriture ne correspond pas à celle du justificatif.",
+        "shareUndated": "L’écriture n’a pas de date. Ajoute-la d’abord dans l’écriture.",
+        "shareTwice": "Deux parts ont la même affectation.",
+        "shareMissing": "Une écriture de ce justificatif n’a pas encore de part. Ajoute-la."
       }
     },
     "rotation": {

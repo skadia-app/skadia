@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CostPosting, WorkshopCostView } from '@/api/workshop'
 import { AttachEvidence } from './CostDecisions'
 import { PostingEditor } from './PostingEditor'
+import { SplitEditor } from './SplitEditor'
 
 vi.mock('@/providers/UserProvider', () => ({
   useUser: () => ({ locale: 'de', units: 'metric' }),
@@ -80,6 +81,25 @@ describe('postings recorded at an activity', () => {
     const change = submit().at(-1)
     expect(change).toMatchObject({ at, supersedes: 'chain-op', data: { cost: { posting: { amount: '32' } } } })
     expect(change.data.anchor).toEqual(kept)
+  })
+
+  it('keeps the activity when a receipt is split', () => {
+    const costs = ledger()
+    show(
+      <SplitEditor
+        costs={costs}
+        rows={rows}
+        zone="Europe/Berlin"
+        query={{}}
+        receiptId="bill"
+        onReview={review}
+        onClose={vi.fn()}
+      />,
+    )
+    const [, chain, labour] = submit()
+    expect(chain).toMatchObject({ at, supersedes: 'chain-op' })
+    expect(chain.data.anchor).toEqual(anchor)
+    expect(labour.data.anchor).toBeUndefined()
   })
 
   it('keeps the activity when a receipt is linked', () => {

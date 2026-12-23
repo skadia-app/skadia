@@ -7036,6 +7036,8 @@
         "reviewPosting": "Revisar apunte",
         "changeSplit": "Cambiar la división",
         "merge": "Fusionar duplicados",
+        "addShare": "Añadir parte",
+        "removeShare": "Quitar parte",
         "completePosting": "Añadir moneda y asignación"
       },
       "postings": {
@@ -7152,8 +7154,20 @@
         "unnamed": "Justificante sin nombre"
       },
       "split": {
+        "help": "Distribuye el total del justificante entre al menos dos apuntes o entradas de mantenimiento. Todas las partes usan la misma moneda.",
         "remaining": "Queda por repartir: {{amount}}",
-        "restFailed": "No se pudo comprobar si el justificante está registrado por completo."
+        "exceeded": "{{amount}} repartidos de más",
+        "done": "Repartido por completo",
+        "missingShare": "Todo está repartido, pero una parte aún no tiene importe.",
+        "restFailed": "No se pudo comprobar si el justificante está registrado por completo.",
+        "share": "Parte {{number}}",
+        "allocation": "Asignar a",
+        "chooseAllocation": "Elige un apunte o una entrada de mantenimiento",
+        "existingPostings": "Apuntes existentes",
+        "serviceEntries": "Entradas de mantenimiento para apuntes nuevos",
+        "shareAmount": "Parte ({{currency}})",
+        "alreadyCharged": "Este mantenimiento ya tiene un apunte. Elígelo si la parte debe sustituir su importe.",
+        "fixed": "Este apunte ya pertenece al justificante. Su asignación no cambia."
       },
       "decisions": {
         "title": "Decidir qué hacer con cada apunte",
@@ -7188,7 +7202,12 @@
         "splitUnpriced": "Un justificante dividido solo sirve para un apunte con importe. Indica el importe o quita la selección del justificante.",
         "receiptCurrency": "El importe del justificante no tiene moneda.",
         "posting": "Elige el apunte.",
-        "linked": "El justificante ya pertenece a este apunte."
+        "linked": "El justificante ya pertenece a este apunte.",
+        "share": "Parte {{number}}: {{problem}}",
+        "shareCurrency": "La moneda del apunte no coincide con la del justificante.",
+        "shareUndated": "El apunte no tiene fecha. Añádela primero en el apunte.",
+        "shareTwice": "Dos partes tienen la misma asignación.",
+        "shareMissing": "Un apunte de este justificante aún no tiene una parte. Añádelo."
       }
     },
     "rotation": {

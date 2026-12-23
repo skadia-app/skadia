@@ -7036,6 +7036,8 @@
         "reviewPosting": "Controlla la registrazione",
         "changeSplit": "Modifica la ripartizione",
         "merge": "Unisci i duplicati",
+        "addShare": "Aggiungi quota",
+        "removeShare": "Rimuovi quota",
         "completePosting": "Aggiungi valuta e attribuzione"
       },
       "postings": {
@@ -7152,8 +7154,20 @@
         "unnamed": "Giustificativo senza nome"
       },
       "split": {
+        "help": "Ripartisci il totale del giustificativo tra almeno due registrazioni o voci di manutenzione. Tutte le quote usano la stessa valuta.",
         "remaining": "Ancora da ripartire: {{amount}}",
-        "restFailed": "Impossibile verificare se il giustificativo è registrato per intero."
+        "exceeded": "{{amount}} ripartiti in eccesso",
+        "done": "Ripartito completamente",
+        "missingShare": "Tutto è ripartito, ma una quota non ha ancora un importo.",
+        "restFailed": "Impossibile verificare se il giustificativo è registrato per intero.",
+        "share": "Quota {{number}}",
+        "allocation": "Assegna a",
+        "chooseAllocation": "Scegli una registrazione o una voce di manutenzione",
+        "existingPostings": "Registrazioni esistenti",
+        "serviceEntries": "Voci di manutenzione per nuove registrazioni",
+        "shareAmount": "Quota ({{currency}})",
+        "alreadyCharged": "Questa manutenzione ha già una registrazione. Scegli quella registrazione se la quota deve sostituirne l’importo.",
+        "fixed": "Questa registrazione appartiene già al giustificativo. La sua attribuzione non cambia."
       },
       "decisions": {
         "title": "Scegli cosa fare di ogni registrazione",
@@ -7188,7 +7202,12 @@
         "splitUnpriced": "Un giustificativo ripartito è adatto solo a una registrazione con importo. Inserisci l’importo o deseleziona il giustificativo.",
         "receiptCurrency": "L’importo sul giustificativo non ha una valuta.",
         "posting": "Scegli la registrazione.",
-        "linked": "Il giustificativo appartiene già a questa registrazione."
+        "linked": "Il giustificativo appartiene già a questa registrazione.",
+        "share": "Quota {{number}}: {{problem}}",
+        "shareCurrency": "La valuta della registrazione non corrisponde a quella del giustificativo.",
+        "shareUndated": "La registrazione non ha una data. Aggiungila prima nella registrazione.",
+        "shareTwice": "Due quote hanno la stessa assegnazione.",
+        "shareMissing": "Una registrazione di questo giustificativo non ha ancora una quota. Aggiungila."
       }
     },
     "rotation": {

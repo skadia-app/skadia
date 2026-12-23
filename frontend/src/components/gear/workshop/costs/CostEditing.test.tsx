@@ -7,6 +7,7 @@ import type { CostPosting, WorkshopCostView } from '@/api/workshop'
 import { i18n } from '@/i18n/i18n'
 import { AttachEvidence } from './CostDecisions'
 import { PostingEditor } from './PostingEditor'
+import { SplitEditor } from './SplitEditor'
 import type { CostRow } from './types'
 
 vi.mock('@/providers/UserProvider', () => ({
@@ -124,6 +125,34 @@ it('shows amounts in the notation of the language', () => {
   assign('Betrag', '2.000,50')
   fireEvent.click(confirm())
   expect(review.mock.calls[0][0].at(-1).data.cost.posting.amount).toBe('2000.5')
+})
+
+it('keeps showing the bookings of a split receipt when its currency changes and names the share', () => {
+  const costs = {
+    ...base,
+    receipts: [{ id: 'invoice', amount: '20', currency: 'USD' }],
+    postings: [
+      { ...booking, receiptIds: ['invoice'] },
+      { ...booking, id: 'charge', kind: 'document' as const, amount: '7.5', chargeReceiptId: 'invoice' },
+    ],
+  }
+  show(
+    <SplitEditor
+      costs={costs}
+      rows={rows}
+      zone={zone}
+      query={{}}
+      receiptId="invoice"
+      events={[]}
+      onReview={review}
+      onClose={vi.fn()}
+    />,
+  )
+  const [first, second] = screen.getAllByLabelText<HTMLSelectElement>('Zuordnen zu')
+  expect(first.value).toBe('posting:booking')
+  expect(second.value).toBe('posting:charge')
+  expect(screen.getAllByLabelText(/^Anteil \(USD\)$/)[0]).toHaveValue('12,50')
+  expect(confirm()).toHaveAccessibleDescription('Anteil 1: Die Währung der Buchung passt nicht zur Währung des Belegs.')
 })
 
 it('says why a receipt cannot be attached to a booking', () => {

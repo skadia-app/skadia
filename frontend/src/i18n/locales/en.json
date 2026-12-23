@@ -7036,6 +7036,8 @@
         "reviewPosting": "Review booking",
         "changeSplit": "Change the split",
         "merge": "Merge duplicates",
+        "addShare": "Add allocation",
+        "removeShare": "Remove allocation",
         "completePosting": "Add currency and what it counts towards"
       },
       "postings": {
@@ -7152,8 +7154,20 @@
         "unnamed": "Receipt without a name"
       },
       "split": {
+        "help": "Allocate the receipt total to at least two bookings or service entries. Each share uses the same currency.",
         "remaining": "Left to split: {{amount}}",
-        "restFailed": "Could not check whether the receipt is fully booked."
+        "exceeded": "{{amount}} too much allocated",
+        "done": "Fully split",
+        "missingShare": "Everything is allocated, but one share has no amount yet.",
+        "restFailed": "Could not check whether the receipt is fully booked.",
+        "share": "Allocation {{number}}",
+        "allocation": "Allocate to",
+        "chooseAllocation": "Choose a booking or a service entry",
+        "existingPostings": "Existing bookings",
+        "serviceEntries": "Service entries for new bookings",
+        "shareAmount": "Share ({{currency}})",
+        "alreadyCharged": "This service already has a booking. Choose that booking if the allocation should replace its amount.",
+        "fixed": "This booking already belongs to the receipt. What it counts towards stays the same."
       },
       "decisions": {
         "title": "Decide what happens to each booking",
@@ -7188,7 +7202,12 @@
         "splitUnpriced": "A split receipt only fits a booking with an amount. Enter the amount or deselect the receipt.",
         "receiptCurrency": "The amount on the receipt has no currency.",
         "posting": "Choose the booking.",
-        "linked": "The receipt already belongs to this booking."
+        "linked": "The receipt already belongs to this booking.",
+        "share": "Allocation {{number}}: {{problem}}",
+        "shareCurrency": "The booking’s currency does not match the receipt’s.",
+        "shareUndated": "The booking has no date. Add it to the booking first.",
+        "shareTwice": "Two allocations go to the same entry.",
+        "shareMissing": "A booking of this receipt has no allocation yet. Add it."
       }
     },
     "rotation": {

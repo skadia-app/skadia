@@ -7036,6 +7036,8 @@
         "reviewPosting": "Buchung prüfen",
         "changeSplit": "Aufteilung ändern",
         "merge": "Dubletten zusammenführen",
+        "addShare": "Anteil hinzufügen",
+        "removeShare": "Anteil entfernen",
         "completePosting": "Währung und Zuordnung ergänzen"
       },
       "postings": {
@@ -7152,8 +7154,20 @@
         "unnamed": "Beleg ohne Namen"
       },
       "split": {
+        "help": "Teile den Belegbetrag auf mindestens zwei Buchungen oder Wartungseinträge auf. Alle Anteile verwenden dieselbe Währung.",
         "remaining": "Noch aufzuteilen: {{amount}}",
-        "restFailed": "Es ließ sich nicht prüfen, ob der Beleg vollständig verbucht ist."
+        "exceeded": "{{amount}} zu viel verteilt",
+        "done": "Vollständig aufgeteilt",
+        "missingShare": "Alles verteilt, aber ein Anteil hat noch keinen Betrag.",
+        "restFailed": "Es ließ sich nicht prüfen, ob der Beleg vollständig verbucht ist.",
+        "share": "Anteil {{number}}",
+        "allocation": "Zuordnen zu",
+        "chooseAllocation": "Buchung oder Wartungseintrag auswählen",
+        "existingPostings": "Vorhandene Buchungen",
+        "serviceEntries": "Wartungseinträge für neue Buchungen",
+        "shareAmount": "Anteil ({{currency}})",
+        "alreadyCharged": "Für diese Wartung gibt es bereits eine Buchung. Wähle die Buchung, wenn der Anteil ihren Betrag ersetzen soll.",
+        "fixed": "Diese Buchung gehört schon zu dem Beleg. Ihre Zuordnung bleibt."
       },
       "decisions": {
         "title": "Folgen für jede Buchung festlegen",
@@ -7188,7 +7202,12 @@
         "splitUnpriced": "Ein aufgeteilter Beleg passt nur zu einer Buchung mit Betrag. Gib den Betrag an oder wähle den Beleg ab.",
         "receiptCurrency": "Der Betrag auf dem Beleg hat keine Währung.",
         "posting": "Wähle eine Buchung aus.",
-        "linked": "Der Beleg gehört schon zu dieser Buchung."
+        "linked": "Der Beleg gehört schon zu dieser Buchung.",
+        "share": "Anteil {{number}}: {{problem}}",
+        "shareCurrency": "Die Währung der Buchung passt nicht zur Währung des Belegs.",
+        "shareUndated": "Die Buchung hat kein Datum. Ergänze es zuerst in der Buchung.",
+        "shareTwice": "Zwei Anteile haben dieselbe Zuordnung.",
+        "shareMissing": "Eine Buchung dieses Belegs hat noch keinen Anteil. Füge sie hinzu."
       }
     },
     "rotation": {

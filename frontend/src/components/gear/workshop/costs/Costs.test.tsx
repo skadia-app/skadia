@@ -3,8 +3,17 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GearDocument } from '@/api/types'
 import { PartCostFields, ServiceCostFields } from './CostAttachments'
-import { formatRatio, offeredMoney, receiptMoney, stockPayer } from './ledgerCommands'
+import {
+  exactSplit,
+  formatCostAmount,
+  formatRatio,
+  offeredMoney,
+  receiptMoney,
+  remainingUnits,
+  stockPayer,
+} from './ledgerCommands'
 import { PostingEditor } from './PostingEditor'
+import { SplitEditor } from './SplitEditor'
 import { CostImpactView } from './CostImpactView'
 import { WorkshopCosts } from './WorkshopCosts'
 import type { CostRow } from './types'
@@ -81,6 +90,62 @@ function choose(price: string | RegExp) {
 const confirm = () => screen.getByRole('button', { name: 'Änderungen prüfen' })
 
 describe('Workshop cost allocations and reports', () => {
+  it('conserves a receipt total exactly and avoids display rounding of stored money', () => {
+    expect(exactSplit('60', ['20', '40,000'])).toBe(true)
+    expect(exactSplit('10.3', ['10.1', '0.2'])).toBe(true)
+    expect(exactSplit('10.3', ['10.1', '0.200000000000000001'])).toBe(false)
+    expect(exactSplit('60', ['20', '40e0'])).toBe(false)
+    expect(remainingUnits('10.3', ['10.1', '0.200000000000000001'])).toBe(-1n)
+    expect(remainingUnits('', ['1'])).toBeUndefined()
+    expect(formatCostAmount('123456789012345678901.1234', 'EUR', 'de')).toBe('123.456.789.012.345.678.901,1234 €')
+  })
+
+  it('allocates one 60 EUR receipt as 20 and 40 between two recorded services in a single review', () => {
+    show(
+      <SplitEditor
+        costs={base}
+        rows={rows}
+        zone="Europe/Berlin"
+        query={{}}
+        receiptId={receipt.id}
+        events={events}
+        onReview={review}
+        onClose={vi.fn()}
+      />,
+    )
+    assign(/^Zuordnen zu$/, 'event:cleaned')
+    assign(/^Zuordnen zu$/, 'event:waxed', 1)
+    assign(/^Kosten zählen zu$/, 'bike', 1)
+    const rest = screen.getByText(/^Noch aufzuteilen: 60,00\s€$/)
+    expect(rest.compareDocumentPosition(screen.getAllByLabelText(/^Zuordnen zu$/)[0])).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    )
+    assign(/^Anteil \(EUR\)$/, '60')
+    expect(rest).toHaveTextContent('Alles verteilt, aber ein Anteil hat noch keinen Betrag.')
+    assign(/^Anteil \(EUR\)$/, '20')
+    assign(/^Anteil \(EUR\)$/, '41', 1)
+    expect(rest).toHaveTextContent(/^1,00\s€ zu viel verteilt$/)
+    expect(confirm()).toBeDisabled()
+    assign(/^Anteil \(EUR\)$/, '40', 1)
+    expect(rest).toHaveTextContent('Vollständig aufgeteilt')
+    fireEvent.click(confirm())
+    expect(review).toHaveBeenCalledOnce()
+    expect(review.mock.calls[0][0]).toMatchObject([
+      { kind: 'cost', data: { cost: { receipt: { ...receipt, split: true } } } },
+      {
+        kind: 'cost',
+        data: { cost: { posting: { serviceId: 'cleaned', amount: '20', currency: 'EUR', receiptIds: [receipt.id] } } },
+      },
+      {
+        kind: 'cost',
+        data: {
+          cost: { posting: { legacyServiceId: 'waxed', amount: '40', currency: 'EUR', receiptIds: [receipt.id] } },
+        },
+      },
+    ])
+    expect(new Set(review.mock.calls[0][0].map((change: { at: string }) => change.at)).size).toBe(1)
+  })
+
   it('requires an explicit keep or reversal for every posting tied to a deleted service', async () => {
     const setChanges = vi.fn()
     const sample: CostPosting = {
