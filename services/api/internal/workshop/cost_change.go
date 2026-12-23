@@ -2,6 +2,7 @@ package workshop
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/skadia-app/skadia/services/api/internal/currencies"
 )
@@ -127,4 +128,31 @@ func (c *CostChange) Remap(resolve ReferenceMapper) error {
 		r.postings(&d.CanonicalID, &d.DuplicateID)
 	}
 	return r.err
+}
+
+// CostDocuments includes superseded evidence, since corrections retain
+// previous proofs and archive imports must preserve their ownership.
+func CostDocuments(history []Operation) ([]string, error) {
+	ids := []string{}
+	for _, op := range history {
+		if op.Kind != "cost" {
+			continue
+		}
+		e, err := DecodeEffects(op)
+		if err != nil {
+			return nil, err
+		}
+		c := e.Cost
+		if c.Receipt != nil {
+			ids = append(ids, c.Receipt.ID)
+		}
+		if p := c.Posting; p != nil {
+			ids = append(ids, p.ReceiptIDs...)
+			if p.ChargeReceiptID != "" {
+				ids = append(ids, p.ChargeReceiptID)
+			}
+		}
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids), nil
 }

@@ -3,6 +3,7 @@ package workshop
 import (
 	"slices"
 
+	"github.com/skadia-app/skadia/services/api/internal/gear/catalog"
 	"github.com/skadia-app/skadia/services/api/internal/gearmetrics"
 )
 
@@ -16,6 +17,13 @@ import (
 // limits moving time, the lower limit is the one that is due first.
 func movingConditions(in []MaintenanceCondition) []MaintenanceCondition {
 	return mergeElapsed(in, func(c *MaintenanceCondition) (*Metric, *float64) { return &c.Metric, &c.Limit })
+}
+
+func movingInterval(i *RotationInterval) *RotationInterval {
+	if i == nil {
+		return nil
+	}
+	return &RotationInterval{gearmetrics.LimitMetric(i.Metric), i.Limit}
 }
 
 func mergeElapsed[C any](in []C, fields func(*C) (*Metric, *float64)) []C {
@@ -35,4 +43,60 @@ func mergeElapsed[C any](in []C, fields func(*C) (*Metric, *float64)) []C {
 		}
 	}
 	return out
+}
+
+func (e *Effects) taskDefaults(visit func([]catalog.TaskDefault)) {
+	definition := func(d *AssemblyDefinition) {
+		if d.Defaults != nil {
+			visit(d.Defaults.Tasks)
+		}
+		if d.Template != nil {
+			d.Template.VisitTasks(visit)
+		}
+	}
+	if e.Catalog != nil {
+		e.Catalog.VisitTasks(visit)
+	}
+	if e.Identity != nil {
+		definition(&e.Identity.Definition)
+	}
+	if e.Legacy != nil {
+		for i := range e.Legacy.Inventory {
+			definition(&e.Legacy.Inventory[i].Definition)
+		}
+	}
+}
+
+// measureByMovingTime applies the rule to the suggestions the effects carry.
+func (e *Effects) measureByMovingTime() {
+	e.taskDefaults(func(tasks []catalog.TaskDefault) {
+		for i := range tasks {
+			tasks[i].Conditions = mergeElapsed(tasks[i].Conditions, func(c *catalog.TaskCondition) (*Metric, *float64) {
+				return (*Metric)(&c.Metric), &c.Limit
+			})
+		}
+	})
+}
+
+// LimitsElapsedTime reports a limit on elapsed time. A new change must name
+// moving time instead of having its limit reinterpreted.
+func (e *Effects) LimitsElapsedTime() bool {
+	found := false
+	check := func(m Metric) { found = found || gearmetrics.LimitMetric(m) != m }
+	if e.Service != nil && e.Service.Task != nil {
+		for _, c := range e.Service.Task.Conditions {
+			check(c.Metric)
+		}
+	}
+	if e.Rotation != nil && e.Rotation.Group.Interval != nil {
+		check(e.Rotation.Group.Interval.Metric)
+	}
+	e.taskDefaults(func(tasks []catalog.TaskDefault) {
+		for _, t := range tasks {
+			for _, c := range t.Conditions {
+				check(Metric(c.Metric))
+			}
+		}
+	})
+	return found
 }

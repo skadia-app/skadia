@@ -153,8 +153,58 @@ func ActiveOperations(history []Operation) ([]Operation, error) {
 	return out, nil
 }
 
+// decodedJournal is a history whose payloads are decoded once for the whole
+// replay. Services, costs and rotations also need their replaced versions,
+// since a correction keeps the identity its chain began with.
+type decodedJournal struct {
+	recorded []Operation // Every version in recording order.
+	active   []Operation // Live versions in order of effect.
+	effects  map[string]Effects
+	index    map[string]int // place of each version in recorded
+}
+
+func openJournal(history []Operation) (decodedJournal, error) {
+	j := decodedJournal{recorded: slices.Clone(history), effects: make(map[string]Effects, len(history)), index: make(map[string]int, len(history))}
+	var err error
+	if j.active, err = ActiveOperations(history); err != nil {
+		return j, err
+	}
+	slices.SortFunc(j.recorded, func(a, b Operation) int { return cmp.Compare(a.Sequence, b.Sequence) })
+	live := make(map[string]bool, len(j.active))
+	for _, op := range j.active {
+		live[op.ID] = true
+	}
+	for i, op := range j.recorded {
+		j.index[op.ID] = i
+		if !live[op.ID] && op.Kind != "service" && op.Kind != "cost" && op.Kind != "rotation" {
+			continue
+		}
+		e, err := DecodeEffects(op)
+		if err != nil {
+			return j, err
+		}
+		e.measureByMovingTime()
+		j.effects[op.ID] = e
+	}
+	return j, nil
+}
+
 // corrects reports whether an entry concerns the same item as the one it
 // supersedes. A mounting of several parts may go on under another of them.
 func (op Operation) corrects(prior Operation) bool {
 	return op.Target == prior.Target || op.Kind == "move" && prior.Kind == "move" && op.Target.Kind == PartTarget && prior.Target.Kind == PartTarget
+}
+
+// LeadPart puts a corrected mounting under the first part it still moves when
+// the correction takes out the part that led it so far.
+func LeadPart(op Operation) Operation {
+	var body struct {
+		Moves []Move `json:"moves"`
+	}
+	if op.Kind != "move" || op.Supersedes == "" || json.Unmarshal(op.Data, &body) != nil || len(body.Moves) == 0 ||
+		slices.ContainsFunc(body.Moves, func(m Move) bool { return m.PartID == op.Target.ID }) {
+		return op
+	}
+	op.Target = Target{PartTarget, body.Moves[0].PartID}
+	return op
 }
