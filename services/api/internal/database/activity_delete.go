@@ -6,75 +6,29 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 )
 
+// DeleteActivity deletes one owned activity, or returns ErrActivityNotFound.
 func (db *DB) DeleteActivity(ctx context.Context, userID, id string) error {
-	return db.deleteActivity(ctx, userID, id, nil)
+	deleted, err := db.DeleteActivities(ctx, userID, []string{id})
+	if err == nil && deleted == 0 {
+		return ErrActivityNotFound
+	}
+	return err
 }
 
 // DeleteRevertedFusionResult deletes a result after its source links were
 // restored. Snapshot its current gear too: it may have been reassigned since
 // fusion, and deleting its assignment must reset that gear's usage.
 func (db *DB) DeleteRevertedFusionResult(ctx context.Context, userID, id string, sourceIDs []string) error {
-	return db.deleteActivity(ctx, userID, id, sourceIDs)
-}
-
-func (db *DB) deleteActivity(ctx context.Context, userID, id string, restoredSourceIDs []string) error {
-	// Clean up any pending sport conflict queue entries for this activity
-	_ = db.ResolveImportQueueByActivity(ctx, userID, id)
-
-	// Snapshot group flags and delete in one transaction so the refresh sees
-	// exactly the group state the delete started from.
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("delete activity: begin tx: %w", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-	// Custom plans keep the cascade to activity_streams a direct delete of the
-	// activity's compressed batches (see forceCustomPlanTx).
-	if err := forceCustomPlanTx(ctx, tx); err != nil {
-		return fmt.Errorf("delete activity: %w", err)
-	}
-	lockedDeleteIDs, err := lockOwnedActivityDeleteTargets(ctx, tx, userID, []string{id})
-	if err != nil {
-		return fmt.Errorf("delete activity: lock gear deletion target: %w", err)
-	}
-	usage, err := snapshotActivityGearForDeleteTx(ctx, tx, userID, lockedDeleteIDs, restoredSourceIDs)
-	if err != nil {
-		return fmt.Errorf("delete activity: snapshot gear: %w", err)
-	}
-
-	groupFlags, err := snapshotRecordingGroupFlagsBestEffort(ctx, tx, userID, []string{id})
-	if err != nil {
-		return fmt.Errorf("delete activity: %w", err)
-	}
-	// Activities whose value decisions use the deleted one as group source
-	// are re-checked; queued before the delete clears the reference.
-	recheckUsers, err := enqueueValueDecisionDependentsTx(ctx, tx, userID, []string{id})
-	if err != nil {
-		return fmt.Errorf("delete activity: %w", err)
-	}
-	result, err := tx.Exec(ctx, `DELETE FROM activities WHERE id = $1 AND user_id = $2`, id, userID)
-	if err != nil {
-		return fmt.Errorf("delete activity: %w", err)
-	}
-	if result.RowsAffected() == 0 {
+	deleted, err := db.deleteActivities(ctx, userID, []string{id}, activityDeleteOptions{restoredSourceIDs: sourceIDs})
+	if err == nil && deleted == 0 {
 		return ErrActivityNotFound
 	}
-	if err := updateParentsAfterDeleteTx(ctx, tx, usage.retainedParentIDs); err != nil {
-		return fmt.Errorf("delete activity: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("delete activity: commit: %w", err)
-	}
-	db.refreshGearAfterActivityDelete(ctx, userID, usage)
-	db.refreshGroupsAfterActivityDelete(userID, []string{id}, groupFlags)
-	db.StartQueuedRecompute(ctx, recheckUsers...)
-	return nil
+	return err
 }
 
 // DeleteMultisportParent deletes the multisport group parent parentID of
@@ -135,67 +89,90 @@ func (db *DB) refreshGroupsAfterActivityDelete(userID string, deletedIDs []strin
 // DeleteActivities deletes multiple activities by ID that belong to the given user.
 // Returns the number of rows deleted. Activities not owned by userID are silently ignored.
 func (db *DB) DeleteActivities(ctx context.Context, userID string, ids []string) (int64, error) {
-	return db.deleteActivities(ctx, userID, ids, nil, nil)
+	return db.deleteActivities(ctx, userID, ids, activityDeleteOptions{})
 }
 
-func (db *DB) deleteActivities(ctx context.Context, userID string, ids, selectedIDs, expectedIDs []string) (int64, error) {
+type activityDeleteOptions struct {
+	// selectedIDs, if set, must still resolve to expectedIDs.
+	selectedIDs, expectedIDs []string
+	// restoredSourceIDs became visible because of the deletion, but no longer
+	// have a link to the deleted activities.
+	restoredSourceIDs []string
+}
+
+func (db *DB) deleteActivities(ctx context.Context, userID string, ids []string, opt activityDeleteOptions) (int64, error) {
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	// userID is $1; activity IDs start at $2
-	args := make([]any, 0, len(ids)+1)
-	args = append(args, userID)
-	placeholders := make([]string, len(ids))
-	for i, id := range ids {
-		args = append(args, id)
-		placeholders[i] = fmt.Sprintf("$%d", i+2)
-	}
-	// Clean up sport conflict queue entries for the deleted activities
-	const cleanQuery = `UPDATE import_queue SET status = 'resolved', resolved_at = NOW()
-		WHERE user_id = $1 AND ` + openSportQuestionSQL + ` AND metadata->>'activity_id' = ANY($2::text[])`
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("delete activities: begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
-	if selectedIDs != nil {
-		if err := lockActivityDeleteSelection(ctx, tx, userID, selectedIDs, expectedIDs); err != nil {
+	if opt.selectedIDs != nil {
+		if err := lockActivityDeleteSelection(ctx, tx, userID, opt.selectedIDs, opt.expectedIDs); err != nil {
 			return 0, err
 		}
 	}
+	deletion, err := deleteActivitiesTx(ctx, tx, userID, ids, opt.restoredSourceIDs)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("delete activities: commit: %w", err)
+	}
+	db.finishActivityDeletion(ctx, deletion)
+	return int64(len(deletion.deletedIDs)), nil
+}
+
+// activityDeletion holds what finishActivityDeletion needs once the
+// transaction of deleteActivitiesTx has committed.
+type activityDeletion struct {
+	userID       string
+	deletedIDs   []string
+	usage        activityDeleteGearSnapshot
+	groupFlags   RecordingGroupFlagSnapshot
+	recheckUsers []string
+}
+
+// deleteActivitiesTx deletes single recordings, selections and reverted fusion
+// results. DeleteMultisportParent has its own path. Files are not touched: the
+// caller lists them before and removes them after the commit, when it also calls
+// finishActivityDeletion.
+func deleteActivitiesTx(ctx context.Context, tx pgx.Tx, userID string, ids, restoredSourceIDs []string) (activityDeletion, error) {
+	deletion := activityDeletion{userID: userID}
+	// Custom plans keep the cascade to activity_streams a direct delete of the
+	// activity's compressed batches (see forceCustomPlanTx).
+	if err := forceCustomPlanTx(ctx, tx); err != nil {
+		return deletion, fmt.Errorf("delete activities: %w", err)
+	}
+	// Lock before reading memberships: a fusion may commit new links while the
+	// lock waits. Targets the caller has locked already are locked again.
+	lockedIDs, err := lockOwnedActivityDeleteTargets(ctx, tx, userID, ids)
+	if err != nil {
+		return deletion, fmt.Errorf("delete activities: lock targets: %w", err)
+	}
 	// Resolving the conflict queue belongs to the same transaction as the
 	// deletion. A failed delete must leave the pending work intact.
-	if _, err := tx.Exec(ctx, cleanQuery, userID, ids); err != nil {
-		return 0, fmt.Errorf("delete activities: resolve conflict queue: %w", err)
+	if _, err := tx.Exec(ctx, `UPDATE import_queue SET status = 'resolved', resolved_at = NOW()
+		WHERE user_id = $1 AND `+openSportQuestionSQL+` AND metadata->>'activity_id' = ANY($2::text[])`, userID, ids); err != nil {
+		return deletion, fmt.Errorf("delete activities: resolve conflict queue: %w", err)
 	}
-
-	if err := forceCustomPlanTx(ctx, tx); err != nil {
-		return 0, fmt.Errorf("delete activities: %w", err)
-	}
-	// Checked selections already locked and revalidated every delete target.
-	// The direct path must acquire the same sorted target locks before reading
-	// memberships: a fusion may commit new links while that lock waits.
-	lockedDeleteIDs := ids
-	if selectedIDs == nil {
-		lockedDeleteIDs, err = lockOwnedActivityDeleteTargets(ctx, tx, userID, ids)
-		if err != nil {
-			return 0, fmt.Errorf("delete activities: lock gear deletion targets: %w", err)
-		}
-	}
-	usage, err := snapshotActivityGearForDeleteTx(ctx, tx, userID, lockedDeleteIDs, nil)
+	deletion.usage, err = snapshotActivityGearForDeleteTx(ctx, tx, userID, lockedIDs, restoredSourceIDs)
 	if err != nil {
-		return 0, fmt.Errorf("delete activities: snapshot gear: %w", err)
+		return deletion, fmt.Errorf("delete activities: snapshot gear: %w", err)
 	}
-
-	groupFlags, err := snapshotRecordingGroupFlagsBestEffort(ctx, tx, userID, ids)
+	// Snapshot group flags and delete in one transaction so the refresh sees
+	// exactly the group state the delete started from.
+	deletion.groupFlags, err = snapshotRecordingGroupFlagsBestEffort(ctx, tx, userID, ids)
 	if err != nil {
-		return 0, fmt.Errorf("delete activities: %w", err)
+		return deletion, fmt.Errorf("delete activities: %w", err)
 	}
 	// Activities whose value decisions use a deleted one as group source
 	// are re-checked; queued before the delete clears the reference.
-	recheckUsers, err := enqueueValueDecisionDependentsTx(ctx, tx, userID, ids)
+	deletion.recheckUsers, err = enqueueValueDecisionDependentsTx(ctx, tx, userID, ids)
 	if err != nil {
-		return 0, fmt.Errorf("delete activities: %w", err)
+		return deletion, fmt.Errorf("delete activities: %w", err)
 	}
 
 	// Photo rows cascade with their activity. Snapshot only this selection's
@@ -204,22 +181,20 @@ func (db *DB) deleteActivities(ctx context.Context, userID string, ids, selected
 		JOIN activities a ON a.id = p.activity_id
 		WHERE p.user_id = $1 AND a.user_id = $1 AND a.id = ANY($2::uuid[])`, userID, ids)
 	if err != nil {
-		return 0, fmt.Errorf("delete activities: collect photo attachments: %w", err)
+		return deletion, fmt.Errorf("delete activities: collect photo attachments: %w", err)
 	}
 	photoIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		return 0, fmt.Errorf("delete activities: collect photo attachments: %w", err)
+		return deletion, fmt.Errorf("delete activities: collect photo attachments: %w", err)
 	}
 
-	query := fmt.Sprintf(`DELETE FROM activities WHERE user_id = $1 AND id IN (%s) RETURNING id::text`,
-		strings.Join(placeholders, ", "))
-	rows, err = tx.Query(ctx, query, args...)
+	rows, err = tx.Query(ctx, `DELETE FROM activities WHERE user_id = $1 AND id = ANY($2::uuid[]) RETURNING id::text`, userID, ids)
 	if err != nil {
-		return 0, fmt.Errorf("delete activities: %w", err)
+		return deletion, fmt.Errorf("delete activities: %w", err)
 	}
-	deletedIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	deletion.deletedIDs, err = pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		return 0, fmt.Errorf("delete activities: %w", err)
+		return deletion, fmt.Errorf("delete activities: %w", err)
 	}
 	// Attachments are polymorphic bookmarks without entity FKs. Remove only
 	// links to deleted entities, before storage checks for surviving links.
@@ -227,19 +202,20 @@ func (db *DB) deleteActivities(ctx context.Context, userID string, ids, selected
 	if _, err := tx.Exec(ctx, `DELETE FROM file_attachments a WHERE a.user_id = $1 AND (
 		(a.entity_type = 'activities' AND a.entity_id = ANY($2::uuid[])) OR
 		(a.entity_type = 'activity_photos' AND a.entity_id = ANY($3::uuid[]) AND
-			NOT EXISTS (SELECT 1 FROM activity_photos p WHERE p.id = a.entity_id)))`, userID, deletedIDs, photoIDs); err != nil {
-		return 0, fmt.Errorf("delete activities: remove attachments: %w", err)
+			NOT EXISTS (SELECT 1 FROM activity_photos p WHERE p.id = a.entity_id)))`, userID, deletion.deletedIDs, photoIDs); err != nil {
+		return deletion, fmt.Errorf("delete activities: remove attachments: %w", err)
 	}
-	if err := updateParentsAfterDeleteTx(ctx, tx, usage.retainedParentIDs); err != nil {
-		return 0, fmt.Errorf("delete activities: %w", err)
+	if err := updateParentsAfterDeleteTx(ctx, tx, deletion.usage.retainedParentIDs); err != nil {
+		return deletion, fmt.Errorf("delete activities: %w", err)
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return 0, fmt.Errorf("delete activities: commit: %w", err)
-	}
-	db.refreshGearAfterActivityDelete(ctx, userID, usage)
-	db.refreshGroupsAfterActivityDelete(userID, ids, groupFlags)
-	db.StartQueuedRecompute(ctx, recheckUsers...)
-	return int64(len(deletedIDs)), nil
+	return deletion, nil
+}
+
+// finishActivityDeletion refreshes what the committed deletion affects.
+func (db *DB) finishActivityDeletion(ctx context.Context, d activityDeletion) {
+	db.refreshGearAfterActivityDelete(ctx, d.userID, d.usage)
+	db.refreshGroupsAfterActivityDelete(d.userID, d.deletedIDs, d.groupFlags)
+	db.StartQueuedRecompute(ctx, d.recheckUsers...)
 }
 
 // Lock the owned activities selected for deletion and the multisport parents

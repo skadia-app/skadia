@@ -31,7 +31,7 @@ func activityDeleteIDs(ctx context.Context, q Querier, userID string, selectedID
 // still matches under row locks. Callers hold postprocess locks and snapshot
 // files first; no storage cleanup is safe until this transaction commits.
 func (db *DB) DeleteSelectedActivities(ctx context.Context, userID string, selectedIDs, expectedIDs []string) (int64, error) {
-	return db.deleteActivities(ctx, userID, expectedIDs, selectedIDs, expectedIDs)
+	return db.deleteActivities(ctx, userID, expectedIDs, activityDeleteOptions{selectedIDs: selectedIDs, expectedIDs: expectedIDs})
 }
 
 // DeleteActivitySelection deletes the parent and optionally its sources after
@@ -42,7 +42,7 @@ func (db *DB) DeleteActivitySelection(ctx context.Context, userID, id string, ex
 	if deleteSources {
 		ids = expectedIDs
 	}
-	_, err := db.deleteActivities(ctx, userID, ids, []string{id}, expectedIDs)
+	_, err := db.deleteActivities(ctx, userID, ids, activityDeleteOptions{selectedIDs: []string{id}, expectedIDs: expectedIDs})
 	return err
 }
 
