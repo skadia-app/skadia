@@ -1,8 +1,12 @@
 package database
 
 import (
+	"context"
 	"errors"
 	"fmt"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
@@ -31,4 +35,11 @@ type WorkshopIssue struct {
 	Scope      string         `json:"scope,omitempty"`
 	Parameters map[string]any `json:"parameters,omitempty"`
 	Choices    []string       `json:"choices,omitempty"`
+}
+
+func (db *DB) workshopTx(ctx context.Context, userID string, opts pgx.TxOptions) (pgx.Tx, error) {
+	if _, err := uuid.Parse(userID); err != nil {
+		return nil, ErrWorkshopTarget
+	}
+	return beginUserTx(ctx, db.Pool, userID, opts)
 }
