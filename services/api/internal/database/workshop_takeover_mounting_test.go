@@ -232,3 +232,49 @@ func TestWorkshopTakeoverDatesMountingAtAnImpliedPosition(t *testing.T) {
 		t.Fatalf("position warnings %+v", preview.Issues)
 	}
 }
+
+// The older records allow a tyre on the bike beside another one in its front
+// wheel. Such an account converts: the tyre on the bike stays there without a
+// position, and the review asks for it.
+func TestWorkshopTakeoverOfTyresAtOnePosition(t *testing.T) {
+	db := mapLayerTestDB(t)
+	ctx := t.Context()
+	f := newTakeoverFixture(t, db)
+	part := func(name, typ string, parent any, attributes string) string {
+		t.Helper()
+		var id string
+		if err := db.Pool.QueryRow(ctx, `INSERT INTO gear_components(user_id,gear_id,parent_component_id,name,type,type_key,status,installed_at,attributes)
+ VALUES($1,$2,$3,$4,$5,$5,'active',now()-interval '60 days',$6::jsonb) RETURNING id`, f.owner, f.gear, parent, name, typ, attributes).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	// The rotation gives the bike a layout with positions.
+	first, second := part("Chain 1", "bike.chain", nil, `{}`), part("Chain 2", "bike.chain", nil, `{}`)
+	var group string
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO chain_rotation_groups(user_id,gear_id,name) VALUES($1,$2,'Chains') RETURNING id`, f.owner, f.gear).Scan(&group); err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, `INSERT INTO chain_rotation_members(group_id,component_id,position,is_active,last_swapped_at)
+ VALUES($1,$2,1,false,now()-interval '30 days'),($1,$3,2,true,NULL)`, group, first, second)
+	wheel := part("Front wheel", "bike.wheel", nil, `{"position.front_rear":"front"}`)
+	inside := part("Tyre in the wheel", "bike.tire", wheel, `{}`)
+	direct := part("Tyre on the bike", "bike.tire", nil, `{"position.front_rear":"front"}`)
+	if err := db.RefreshGearAndDependentUsageStatsOwnerVerified(ctx, f.gear); err != nil {
+		t.Fatal(err)
+	}
+	if result := f.run(t, WorkshopTakeoverOptions{}); result.Outcome != WorkshopTakeoverActivated || !f.takenOver(t) {
+		c, _ := f.check(t)
+		t.Fatalf("result %+v, check %+v", result, c)
+	}
+	if s := f.place(t, direct); s.GearID != f.gear || s.Slot != "" || !s.End.IsZero() {
+		t.Errorf("the tyre on the bike is at %+v", s)
+	}
+	if s := f.place(t, inside); s.ParentID != wheel || !s.End.IsZero() {
+		t.Errorf("the tyre in the wheel is at %+v", s)
+	}
+	conflicts := f.snapshot(t).projection.Legacy.Conflicts
+	if !slices.ContainsFunc(conflicts, func(c workshop.LegacyConflict) bool { return c.Target.ID == direct && c.Code == "slot_conflict" }) {
+		t.Errorf("conflicts %+v", conflicts)
+	}
+}

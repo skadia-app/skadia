@@ -370,3 +370,11 @@ func workshopInstantIn(zone, value string) (time.Time, error) {
 	}
 	return at.UTC(), nil
 }
+
+// componentStatusDerived takes a part off its gear into storage or
+// retirement. Putting a part back into use needs a chosen place.
+func (db *DB) componentStatusDerived(ctx context.Context, userID, componentID, status string) error {
+	return db.componentDerived(ctx, userID, func(d *workshopDraft) error {
+		return d.status(workshopPart(componentID), status, d.at)
+	})
+}

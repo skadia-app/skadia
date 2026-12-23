@@ -150,6 +150,35 @@ type componentFields struct {
 	isRetired     *bool
 }
 
+// updateComponentDerived records the changed details of a part. It returns
+// nil for a part the workshop does not keep.
+func (db *DB) updateComponentDerived(ctx context.Context, userID, id string, f componentFields) (*model.GearComponent, error) {
+	part := workshopPart(id)
+	_, err := db.commitWorkshopDraft(ctx, userID, func(ctx context.Context, tx pgx.Tx, d *workshopDraft) error {
+		if err := checkRecordedPrice(ctx, tx, part, f.purchasePrice); err != nil {
+			return err
+		}
+		if err := d.edit(part, d.partType(f.typeKey), f.apply); err != nil {
+			return err
+		}
+		retired := d.state(part) == workshop.StatusRetired
+		switch {
+		case f.isRetired == nil || *f.isRetired == retired:
+			return nil
+		case retired:
+			return d.status(part, workshop.StatusStored, d.at)
+		}
+		return d.status(part, workshop.StatusRetired, d.at)
+	})
+	if errors.Is(err, ErrWorkshopTarget) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return db.ownedComponent(ctx, userID, id)
+}
+
 func (f componentFields) apply(i *workshop.IdentityInput) {
 	setTrimmed(&i.Name, f.name)
 	setTrimmed(&i.Brand, f.brand)

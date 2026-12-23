@@ -115,6 +115,51 @@ func TestWorkshopCompatGearRetirement(t *testing.T) {
 	}
 }
 
+func TestWorkshopCompatPartDetails(t *testing.T) {
+	db := mapLayerTestDB(t)
+	f := newTakeoverFixture(t, db)
+	ctx := t.Context()
+	price := 30.0
+	c, err := db.CreateComponent(ctx, f.gear, &model.GearComponentCreate{Name: "Chain", Type: "chain", PurchasePrice: &price})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := f.run(t, WorkshopTakeoverOptions{}); r.Outcome != WorkshopTakeoverActivated {
+		t.Fatalf("takeover: %+v", r)
+	}
+	target := workshopPart(c.ID)
+	type fields = componentUpdateArgs
+	update := func(u fields) (*model.GearComponent, error) {
+		return db.UpdateComponent(ctx, c.ID, u.name, u.typ, u.brand, nil, u.notes, u.retired, u.price, u.purchased, u.serial, u.weight, nil)
+	}
+	got, err := update(fields{name: new("Race chain"), brand: new("Acme"), purchased: new("2024-01-02"), serial: new("C-7"), weight: new(250), price: &price})
+	if err != nil || got.Name != "Race chain" || got.PurchaseDate == nil || *got.PurchaseDate != "2024-01-02" {
+		t.Fatalf("update part: %+v %v", got, err)
+	}
+	i := f.identity(t, target)
+	if i.Name != "Race chain" || i.Brand != "Acme" || i.PurchasedAt != "2024-01-02" || i.SerialNumber != "C-7" || i.WeightG == nil || *i.WeightG != 250 {
+		t.Fatalf("journal identity: %+v", i)
+	}
+	n := f.operations(t)
+	if _, err := update(fields{name: new("Race chain"), typ: new("chain"), retired: new(false), price: &price}); err != nil || f.operations(t) != n {
+		t.Fatalf("unchanged part: %d entries more, %v", f.operations(t)-n, err)
+	}
+	_, err = update(fields{price: new(35.0)})
+	wantConflict(t, WorkshopConflictCost, err)
+	if got, err = update(fields{typ: new("bike.cassette")}); err != nil || got.TypeKey == nil || *got.TypeKey != "bike.cassette" {
+		t.Fatalf("part type: %+v %v", got, err)
+	}
+	if got, err = update(fields{retired: new(true)}); err != nil || got.Status != "retired" || got.GearID != "" {
+		t.Fatalf("retired part: %+v %v", got, err)
+	}
+	if got, err = update(fields{retired: new(false)}); err != nil || got.Status != "stored" {
+		t.Fatalf("part back in storage: %+v %v", got, err)
+	}
+	if got, err := db.UpdateComponent(ctx, uuid.NewString(), new("x"), nil, nil, nil, nil, nil, nil, nil, nil, nil, nil); got != nil || err != nil {
+		t.Fatalf("unknown part: %+v %v", got, err)
+	}
+}
+
 type componentUpdateArgs struct {
 	name, typ, brand, notes, purchased, serial *string
 

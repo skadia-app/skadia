@@ -96,6 +96,9 @@ func (h *Handler) UpdateComponent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
 		slog.Error("update component failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to update component", r.URL.Path)
 		return
@@ -116,6 +119,9 @@ func (h *Handler) DeleteComponent(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	files, err := h.DB.DeleteComponent(r.Context(), userID, id)
 	if err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
 		if errors.Is(err, database.ErrComponentNotFound) {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "component not found", r.URL.Path)
 			return
@@ -140,6 +146,9 @@ func (h *Handler) RemoveComponent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.DB.RemoveComponent(r.Context(), id); err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
 		if errors.Is(err, database.ErrComponentNotFound) {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "component not found", r.URL.Path)
 			return
@@ -168,6 +177,9 @@ func (h *Handler) UpdateComponentStatus(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if err := h.DB.UpdateComponentStatus(r.Context(), id, userID, req.Status); err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
 		if errors.Is(err, database.ErrComponentNotFound) {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "component not found", r.URL.Path)
 			return
@@ -206,6 +218,9 @@ func (h *Handler) TransferComponent(w http.ResponseWriter, r *http.Request) {
 
 	eligibility, err := h.DB.GetComponentTransferEligibilityOwnerVerified(r.Context(), componentID, req.ToGearID)
 	if err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "component or target gear not found", r.URL.Path)
 		return
 	}
@@ -227,6 +242,9 @@ func (h *Handler) TransferComponent(w http.ResponseWriter, r *http.Request) {
 	fromGearID := eligibility.FromGearID
 
 	if err := h.DB.TransferComponent(r.Context(), componentID, fromGearID, req.ToGearID); err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
 		slog.Error("transfer component failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to transfer component", r.URL.Path)
 		return
@@ -404,6 +422,9 @@ func (h *Handler) SwapComponent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
 		if errors.Is(err, database.ErrParentComponentNotFound) {
 			writeErrorIdempotent(w, r, h, userID, swapRoute, http.StatusBadRequest, "Bad Request", "parent component not found")
 			return

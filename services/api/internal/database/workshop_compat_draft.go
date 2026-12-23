@@ -60,6 +60,15 @@ func (d *workshopDraft) addData(kind string, target workshop.Target, at time.Tim
 	return d.add(WorkshopChange{Kind: kind, Target: WorkshopRef{Kind: target.Kind, ID: target.ID}, At: at, Supersedes: supersedes, Data: raw}, err)
 }
 
+// addNoted records data with the reason the request gives, if any.
+func (d *workshopDraft) addNoted(kind string, target WorkshopRef, at time.Time, data map[string]any, reason string) error {
+	if reason = strings.TrimSpace(reason); reason != "" {
+		data["reason"] = reason
+	}
+	raw, err := json.Marshal(data)
+	return d.add(WorkshopChange{Kind: kind, Target: target, At: at, Data: raw}, err)
+}
+
 func (d *workshopDraft) state(t workshop.Target) string {
 	return d.s.projection.Lifecycle.At(t, d.at).State
 }

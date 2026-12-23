@@ -3,7 +3,11 @@ package database
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/gearcompat"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -11,8 +15,23 @@ import (
 
 // RemoveComponent soft-removes a component: sets status to 'stored', stamps
 // removed_at, and closes any open component_assignment row. The component row
-// is kept for history.
+// is kept for history. A switched account records the removal in the workshop
+// journal.
 func (db *DB) RemoveComponent(ctx context.Context, id string) error {
+	owner, proposed, err := db.componentOwner(ctx, id)
+	if err != nil {
+		return err
+	}
+	legacy := func() error { return db.removeLegacyComponent(ctx, id) }
+	if proposed {
+		return legacy()
+	}
+	return translateWorkshopWrite(ctx, db, owner, legacy, func() error {
+		return db.removeComponentDerived(ctx, owner, id)
+	})
+}
+
+func (db *DB) removeLegacyComponent(ctx context.Context, id string) error {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin remove component: %w", err)
@@ -53,14 +72,32 @@ func (db *DB) UpdateComponentStatus(ctx context.Context, id, userID, status stri
 	if status != "active" && status != "stored" && status != "retired" {
 		return fmt.Errorf("invalid component status %q", status)
 	}
-	isRetired := status == "retired"
+	return translateWorkshopWrite(ctx, db, userID, func() error {
+		return db.updateLegacyComponentStatus(ctx, id, userID, status)
+	}, func() error {
+		return db.componentStatusDerived(ctx, userID, id, status)
+	})
+}
 
+func (db *DB) updateLegacyComponentStatus(ctx context.Context, id, userID, status string) error {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin update component status: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+	if err := RequireLegacyWorkshopTx(ctx, tx, userID); err != nil {
+		return err
+	}
 
+	if err := UpdateComponentStatusTx(ctx, tx, id, userID, status); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// UpdateComponentStatusTx is UpdateComponentStatus in the caller's
+// transaction, for accounts without a workshop journal.
+func UpdateComponentStatusTx(ctx context.Context, tx pgx.Tx, id, userID, status string) error {
 	// Scope the UPDATE by the owning user via the gear table.
 	tag, err := tx.Exec(ctx, `
 		UPDATE gear_components gc
@@ -73,7 +110,7 @@ func (db *DB) UpdateComponentStatus(ctx context.Context, id, userID, status stri
 		    END
 		FROM gear g
 		WHERE gc.id = $1 AND gc.gear_id = g.id AND g.user_id = $4`,
-		id, status, isRetired, userID)
+		id, status, status == "retired", userID)
 	if err != nil {
 		return fmt.Errorf("update component status: %w", err)
 	}
@@ -105,13 +142,28 @@ func (db *DB) UpdateComponentStatus(ctx context.Context, id, userID, status stri
 			return fmt.Errorf("open component assignment: %w", err)
 		}
 	}
-
-	return tx.Commit(ctx)
+	return nil
 }
 
 // TransferComponent moves a component from one gear to another, closing the
-// current assignment and creating a new one.
+// current assignment and creating a new one. A switched account records the
+// new mount in the workshop journal.
 func (db *DB) TransferComponent(ctx context.Context, componentID, fromGearID, toGearID string) error {
+	owner, proposed, err := db.componentOwner(ctx, componentID)
+	if err != nil {
+		return err
+	}
+	return translateWorkshopWrite(ctx, db, owner, func() error {
+		return db.transferLegacyComponent(ctx, componentID, fromGearID, toGearID)
+	}, func() error {
+		if proposed {
+			return db.moveComponentProposal(ctx, owner, componentID, toGearID)
+		}
+		return db.transferComponentDerived(ctx, owner, componentID, toGearID)
+	})
+}
+
+func (db *DB) transferLegacyComponent(ctx context.Context, componentID, fromGearID, toGearID string) error {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
@@ -165,7 +217,8 @@ type ComponentTransferEligibility struct {
 	Component  gearcompat.Component
 	TargetGear gearcompat.Gear
 	// FromGearID is the current (source) gear the component is attached to.
-	// Used by the handler to record the transfer correctly.
+	// Used by the handler to record the transfer correctly. It is empty for a
+	// part in stock.
 	FromGearID string
 }
 
@@ -182,15 +235,20 @@ func (db *DB) GetComponentTransferEligibilityOwnerVerified(ctx context.Context, 
 	var compTypeKey, presetGearTypeKey *string
 	var sourceGearTypeKey string
 	var fromGearID string
+	var stock bool
 	err := db.Pool.QueryRow(ctx,
-		`SELECT gc.type_key, gc.preset_gear_type_key, g.type, g.id
+		`SELECT gc.type_key, gc.preset_gear_type_key, coalesce(g.type,''), coalesce(g.id::text,''), `+workshopActiveSQL("gc.user_id")+`
 		 FROM gear_components gc
-		 JOIN gear g ON g.id = gc.gear_id
+		 LEFT JOIN gear g ON g.id = gc.gear_id AND g.user_id = gc.user_id
 		 WHERE gc.id = $1`,
 		componentID,
-	).Scan(&compTypeKey, &presetGearTypeKey, &sourceGearTypeKey, &fromGearID)
+	).Scan(&compTypeKey, &presetGearTypeKey, &sourceGearTypeKey, &fromGearID, &stock)
 	if err != nil {
 		return ComponentTransferEligibility{}, fmt.Errorf("get component eligibility: %w", err)
+	}
+	// Only the workshop keeps parts that are on no gear.
+	if fromGearID == "" && !stock {
+		return ComponentTransferEligibility{}, ErrComponentNotFound
 	}
 
 	// Fetch target gear type.
@@ -277,32 +335,50 @@ type SwapComponentResult struct {
 }
 
 // SwapGearComponent atomically retires oldComponentID (if provided), inserts
-// newComponent, and records a swap event. Runs inside a transaction.
+// newComponent at the position slotKey, and records a swap event. A part in
+// place of another one goes where that one was. Runs inside a transaction. A
+// switched account records all of it in the workshop journal; the swap event
+// is then the entry that mounts the new part.
 func (db *DB) SwapGearComponent(ctx context.Context, userID, gearID, slotKey string, oldComponentID *string, newCreate *model.GearComponentCreate, swapDate, swapReason *string) (*SwapComponentResult, error) {
 	if err := ValidatePurchaseDate(newCreate.PurchaseDate); err != nil {
 		return nil, err
 	}
+	return translateWorkshop(ctx, db, userID, func() (*SwapComponentResult, error) {
+		return db.swapLegacyComponent(ctx, userID, gearID, slotKey, oldComponentID, newCreate, swapDate, swapReason)
+	}, func() (*SwapComponentResult, error) {
+		return db.swapComponentDerived(ctx, userID, gearID, strings.TrimSpace(slotKey), trimmedValue(oldComponentID), newCreate, trimmedValue(swapDate), trimmedValue(swapReason))
+	})
+}
+
+func (db *DB) swapLegacyComponent(ctx context.Context, userID, gearID, slotKey string, oldComponentID *string, newCreate *model.GearComponentCreate, swapDate, swapReason *string) (*SwapComponentResult, error) {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("swap component: begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
-	var retiredID *string
+	var retiredID, parentID *string
 	if oldComponentID != nil && *oldComponentID != "" {
-		tag, err := tx.Exec(ctx,
-			`UPDATE gear_components
-			 SET is_retired = true, status = 'retired', removed_at = $1
-			 WHERE id = $2 AND gear_id = $3`,
+		// The old part gives up its position. The swap event keeps it.
+		err := tx.QueryRow(ctx,
+			`UPDATE gear_components c
+			 SET is_retired = true, status = 'retired', removed_at = $1, slot_key = NULL
+			 WHERE id = $2 AND gear_id = $3
+			 RETURNING (SELECT p.id FROM gear_components p WHERE p.id = c.parent_component_id AND p.gear_id = $3)`,
 			swapDate, *oldComponentID, gearID,
-		)
+		).Scan(&parentID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("swap component: old component %s not found on gear %s", *oldComponentID, gearID)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("swap component: retire old: %w", err)
 		}
-		if tag.RowsAffected() == 0 {
-			return nil, fmt.Errorf("swap component: old component %s not found on gear %s", *oldComponentID, gearID)
-		}
 		retiredID = oldComponentID
+	}
+	if parentID != nil && trimmedValue(newCreate.ParentComponentID) == "" {
+		onParent := *newCreate
+		onParent.ParentComponentID = parentID
+		newCreate = &onParent
 	}
 
 	// Insert new component.
@@ -311,6 +387,14 @@ func (db *DB) SwapGearComponent(ctx context.Context, userID, gearID, slotKey str
 		return nil, fmt.Errorf("swap component: insert new: %w", err)
 	}
 	newComponentID := created.ID
+
+	// A position another active part still holds stays with that part.
+	if _, err := tx.Exec(ctx, `UPDATE gear_components c SET slot_key = $2
+		 WHERE c.id = $1 AND NOT EXISTS (SELECT FROM gear_components o
+		       WHERE o.gear_id = c.gear_id AND o.id <> c.id AND o.status = 'active' AND o.slot_key = $2
+		         AND o.parent_component_id IS NOT DISTINCT FROM c.parent_component_id)`, newComponentID, strings.TrimSpace(slotKey)); err != nil {
+		return nil, fmt.Errorf("swap component: set position: %w", err)
+	}
 
 	// Record swap event.
 	var swapEventID string

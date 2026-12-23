@@ -122,6 +122,22 @@ func TestWorkshopGuardRejectsProposedGearWithParts(t *testing.T) {
 	}
 }
 
+// A suggestion is no part of the inventory yet; its details can change.
+func TestWorkshopGuardChangesProposals(t *testing.T) {
+	db := mapLayerTestDB(t)
+	f := switchedCompatFixture(t, db)
+	gear, part := f.suggestGearWithPart(t)
+	if g, err := db.UpdateGear(t.Context(), gear, &model.GearUpdate{Type: new("bike.mtb")}); err != nil || g.Type != "bike.mtb" {
+		t.Fatalf("change a suggestion: %+v %v", g, err)
+	}
+	if c, err := db.UpdateComponent(t.Context(), part, new("Race chain"), new("bike.cassette"), nil, nil, nil, nil, nil, nil, nil, nil, nil); err != nil || c.Name != "Race chain" {
+		t.Fatalf("change a suggested part: %+v %v", c, err)
+	}
+	if n := f.operations(t); n != 1 {
+		t.Fatalf("suggestions made %d journal entries", n-1)
+	}
+}
+
 func TestWorkshopGuardConcurrentTakeover(t *testing.T) {
 	db := mapLayerTestDB(t)
 	ctx := t.Context()

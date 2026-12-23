@@ -342,51 +342,72 @@ func (db *DB) ApplyGearComponents(ctx context.Context, tx pgx.Tx, gearID, userID
 	return nil
 }
 
-// UpdateComponent applies a single-field PATCH to gear_components. nil
-// pointers leave the column unchanged. presetGearTypeKey supports clearing the
+// UpdateComponent changes the stated details of a part. It returns nil for an
+// unknown one. A switched account records the change in the workshop journal;
+// a proposal awaiting review has no entries there yet. nil pointers leave the
+// detail unchanged. presetGearTypeKey supports clearing the
 // preset back to NULL by passing a pointer to the empty string.
 func (db *DB) UpdateComponent(ctx context.Context, id string, name, typ *string, brand, modelStr, notes *string, isRetired *bool, purchasePrice *float64, purchaseDate, serialNumber *string, weightG *int, presetGearTypeKey *string) (*model.GearComponent, error) {
 	if err := ValidatePurchaseDate(purchaseDate); err != nil {
 		return nil, err
 	}
+	fields := componentFields{name: name, typeKey: typ, brand: brand, model: modelStr, notes: notes, isRetired: isRetired,
+		purchasePrice: purchasePrice, purchaseDate: purchaseDate, serialNumber: serialNumber, weightG: weightG, presetGearTypeKey: presetGearTypeKey}
+	owner, proposed, err := db.componentOwner(ctx, id)
+	if errors.Is(err, ErrComponentNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	legacy := func() (*model.GearComponent, error) { return db.updateLegacyComponent(ctx, id, fields) }
+	if proposed {
+		return legacy()
+	}
+	return translateWorkshop(ctx, db, owner, legacy, func() (*model.GearComponent, error) {
+		return db.updateComponentDerived(ctx, owner, id, fields)
+	})
+}
+
+func (db *DB) updateLegacyComponent(ctx context.Context, id string, f componentFields) (*model.GearComponent, error) {
 	b := newSetBuilder(1)
 
-	if name != nil {
-		b.Set("name", *name)
+	if f.name != nil {
+		b.Set("name", *f.name)
 	}
-	if typ != nil {
-		b.Set("type", *typ)
+	if f.typeKey != nil {
+		b.Set("type", *f.typeKey)
 	}
-	if brand != nil {
-		b.Set("brand", *brand)
+	if f.brand != nil {
+		b.Set("brand", *f.brand)
 	}
-	if modelStr != nil {
-		b.Set("model", *modelStr)
+	if f.model != nil {
+		b.Set("model", *f.model)
 	}
-	if notes != nil {
-		b.Set("notes", *notes)
+	if f.notes != nil {
+		b.Set("notes", *f.notes)
 	}
-	if isRetired != nil {
-		b.Set("is_retired", *isRetired)
+	if f.isRetired != nil {
+		b.Set("is_retired", *f.isRetired)
 	}
-	if purchasePrice != nil {
-		b.Set("purchase_price", *purchasePrice)
+	if f.purchasePrice != nil {
+		b.Set("purchase_price", *f.purchasePrice)
 	}
-	if purchaseDate != nil {
-		b.Set("purchase_date", *purchaseDate)
+	if f.purchaseDate != nil {
+		b.Set("purchase_date", *f.purchaseDate)
 	}
-	if serialNumber != nil {
-		b.Set("serial_number", *serialNumber)
+	if f.serialNumber != nil {
+		b.Set("serial_number", *f.serialNumber)
 	}
-	if weightG != nil {
-		b.Set("weight_g", *weightG)
+	if f.weightG != nil {
+		b.Set("weight_g", *f.weightG)
 	}
-	if presetGearTypeKey != nil {
+	if f.presetGearTypeKey != nil {
 		// Empty string clears the preset (column allows NULL).
-		if *presetGearTypeKey == "" {
+		if *f.presetGearTypeKey == "" {
 			b.Set("preset_gear_type_key", nil)
 		} else {
-			b.Set("preset_gear_type_key", *presetGearTypeKey)
+			b.Set("preset_gear_type_key", *f.presetGearTypeKey)
 		}
 	}
 
@@ -416,8 +437,27 @@ func (db *DB) UpdateComponent(ctx context.Context, id string, name, typ *string,
 
 // DeleteComponent returns the files of the deleted photos as cleanup
 // candidates. Photos of the part and of its services go with it; every other
-// document belongs to the account and only loses its link.
+// document belongs to the account and only loses its link. A switched account
+// keeps the history of a part in use: the part is retired with its photos.
+// Rejecting a proposal still deletes it.
 func (db *DB) DeleteComponent(ctx context.Context, userID, id string) ([]string, error) {
+	owner, proposed, err := db.componentOwner(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if owner != userID {
+		return nil, ErrComponentNotFound
+	}
+	legacy := func() ([]string, error) { return db.deleteLegacyComponent(ctx, userID, id) }
+	if proposed {
+		return legacy()
+	}
+	return translateWorkshop(ctx, db, userID, legacy, func() ([]string, error) {
+		return nil, db.deleteComponentDerived(ctx, userID, id)
+	})
+}
+
+func (db *DB) deleteLegacyComponent(ctx context.Context, userID, id string) ([]string, error) {
 	var files []string
 	err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
 		var locked bool
