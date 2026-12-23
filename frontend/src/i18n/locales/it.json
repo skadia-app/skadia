@@ -256,7 +256,8 @@
       "pdfUntyped": "Scegli il tipo di documento e l'attrezzatura in cui salvare il PDF.",
       "noRealConflict": "Nessun vero conflitto - entrambe le fonti indicano",
       "unsupportedItem": "Questo elemento non può essere elaborato automaticamente.",
-      "whichSport": "Qual è lo sport giusto?"
+      "whichSport": "Qual è lo sport giusto?",
+      "importErrorHint": "Il file originale non è salvato qui. Importalo di nuovo e poi scarta questo elemento."
     },
     "pdfTypes": {
       "receipt": "Ricevuta",
@@ -273,7 +274,6 @@
       "keep": "Mantieni",
       "delete": "Elimina",
       "deleting": "Eliminazione...",
-      "starting": "Avvio...",
       "resolve": "Risolvi",
       "resolving": "Risoluzione...",
       "openActivity": "Apri attività →",

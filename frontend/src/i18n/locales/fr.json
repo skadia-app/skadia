@@ -256,7 +256,8 @@
       "pdfUntyped": "Choisis le type de document et l'équipement où le PDF doit être stocké.",
       "noRealConflict": "Aucun vrai conflit - les deux sources indiquent",
       "unsupportedItem": "Cet élément ne peut pas être traité automatiquement.",
-      "whichSport": "Quel sport est le bon ?"
+      "whichSport": "Quel sport est le bon ?",
+      "importErrorHint": "Le fichier d'origine n'est pas conservé ici. Importe-le à nouveau, puis ignore cet élément."
     },
     "pdfTypes": {
       "receipt": "Reçu",
@@ -273,7 +274,6 @@
       "keep": "Conserver",
       "delete": "Supprimer",
       "deleting": "Suppression...",
-      "starting": "Démarrage...",
       "resolve": "Résoudre",
       "resolving": "Résolution...",
       "openActivity": "Ouvrir l'activité →",

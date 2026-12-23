@@ -256,7 +256,8 @@
       "pdfUntyped": "Wähle die Dokumentart und die Ausrüstung, an der das PDF abgelegt werden soll.",
       "noRealConflict": "Kein echter Konflikt - beide Quellen melden",
       "unsupportedItem": "Dieser Eintrag kann nicht automatisch verarbeitet werden.",
-      "whichSport": "Welche Sportart stimmt?"
+      "whichSport": "Welche Sportart stimmt?",
+      "importErrorHint": "Die Originaldatei ist hier nicht gespeichert. Importiere sie noch einmal und verwirf danach diesen Eintrag."
     },
     "pdfTypes": {
       "receipt": "Beleg",
@@ -273,7 +274,6 @@
       "keep": "Behalten",
       "delete": "Löschen",
       "deleting": "Wird gelöscht...",
-      "starting": "Wird gestartet...",
       "resolve": "Auflösen",
       "resolving": "Wird aufgelöst...",
       "openActivity": "Zur Aktivität →",

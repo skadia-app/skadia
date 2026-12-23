@@ -501,11 +501,6 @@ function DuplicateItem({ item, onRefresh }: ItemProps) {
 
 function ImportErrorItem({ item, onRefresh }: ItemProps) {
   const { t } = useTranslation()
-  const retryMutation = useMutation({
-    mutationFn: () => patchQueueItem(item.id, { status: 'pending', retry: true }),
-    onSuccess: onRefresh,
-  })
-
   const dismissMutation = useMutation({
     mutationFn: () => deleteQueueItem(item.id),
     onSuccess: onRefresh,
@@ -520,15 +515,11 @@ function ImportErrorItem({ item, onRefresh }: ItemProps) {
             {importReasonLabel(item.metadata.error, t)}
           </p>
         )}
+        <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+          {t('importQueue.messages.importErrorHint')}
+        </p>
       </div>
       <div className="flex gap-2">
-        <button
-          onClick={() => retryMutation.mutate()}
-          disabled={retryMutation.isPending}
-          className="cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-        >
-          {retryMutation.isPending ? t('importQueue.actions.starting') : t('common.retry')}
-        </button>
         <button
           onClick={() => dismissMutation.mutate()}
           disabled={dismissMutation.isPending}
@@ -537,7 +528,7 @@ function ImportErrorItem({ item, onRefresh }: ItemProps) {
           {t('importQueue.actions.discard')}
         </button>
       </div>
-      <QueueActionError error={retryMutation.error ?? dismissMutation.error} />
+      <QueueActionError error={dismissMutation.error} />
     </div>
   )
 }

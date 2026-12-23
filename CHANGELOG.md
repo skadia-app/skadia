@@ -285,6 +285,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - A sport picked from the list of the dialog for a sport type conflict no longer keeps electric assist or indoor from the sport it replaces. A virtual activity stays virtual unless you switch that off in the dialog.
 - The import queue names GPX and TCX files as the source of a sport instead of “Unknown source”.
 - The preview of a track on the map leaves out the distance and the duration if the activity has none, instead of showing them empty.
+- Import errors in the import queue no longer offer to try again. The button did nothing, because the original file is not stored there. The entry now says to import the file again.
 
 ### Security
 
