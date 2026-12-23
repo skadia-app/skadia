@@ -148,7 +148,7 @@ export default function ComponentsList({
                         {[
                           typeLabel(comp),
                           [comp.brand, comp.model].filter(Boolean).join(' '),
-                          formatDistanceCompact(comp.total_distance_m),
+                          comp.total_distance_m < 0 ? '' : formatDistanceCompact(comp.total_distance_m),
                           formatComponentDuration(comp.total_time_s),
                           comp.total_elevation_gain_m > 0 ? formatElevationGain(comp.total_elevation_gain_m) : '',
                           comp.total_elevation_loss_m > 0 ? formatElevationLoss(comp.total_elevation_loss_m) : '',
@@ -158,6 +158,14 @@ export default function ComponentsList({
                           .map((part, index) => (
                             <span key={`${part}-${index}`}>{part}</span>
                           ))}
+                        {/* A negative stored total is not taken over into the history: name it on the row. */}
+                        {comp.total_distance_m < 0 && (
+                          <span className="font-medium text-amber-800 dark:text-amber-200">
+                            {t('gearPages.components.invalidTotal', {
+                              value: formatDistanceCompact(comp.total_distance_m),
+                            })}
+                          </span>
+                        )}
                       </div>
                     </button>
                     <div className="flex items-center gap-2 flex-shrink-0">

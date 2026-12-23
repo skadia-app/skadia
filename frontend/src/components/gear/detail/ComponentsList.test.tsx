@@ -49,6 +49,13 @@ describe('ComponentsList', () => {
     expect(screen.getByText('Klingel')).toBeTruthy()
   })
 
+  it('marks a negative stored distance as an invalid total on its row', () => {
+    show([component({ total_distance_m: -1500 })])
+    const marked = screen.getByText(/ungültiger Gesamtwert/)
+    expect(marked.textContent).toMatch(/^\u22121,5\skm · ungültiger Gesamtwert$/)
+    expect(marked.className).toContain('text-amber-800')
+  })
+
   it('asks for the price in the currency of the equipment and names none while it is unknown', async () => {
     show([], 'CHF')
     await userEvent.click(screen.getByRole('button', { name: /Hinzufügen/ }))

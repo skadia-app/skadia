@@ -6816,7 +6816,8 @@
       "transferComponent": "Komponente übertragen",
       "transferFailed": "Übertragung fehlgeschlagen.",
       "transferHistory": "Transfer-Historie",
-      "typeRequired": "Typ *"
+      "typeRequired": "Typ *",
+      "invalidTotal": "{{value}} · ungültiger Gesamtwert"
     },
     "componentCategories": {
       "accessories": "Zubehör",
