@@ -1,6 +1,9 @@
+import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Toast, ToastType } from '@/lib/toast'
 import { useToast } from '@/lib/toast'
+
+const DEFAULT_DURATION_MS = 4000
 
 interface ToastItemProps {
   toast: Toast
@@ -48,6 +51,14 @@ export function ToastItem({ toast }: ToastItemProps) {
   const { t } = useTranslation()
   const { removeToast } = useToast()
   const styles = getToastStyles(toast.type)
+  const { id, duration = DEFAULT_DURATION_MS } = toast
+
+  // The timer belongs to the shown toast: it ends when the toast is closed or unmounted.
+  useEffect(() => {
+    if (duration === 0) return
+    const timer = setTimeout(() => removeToast(id), duration)
+    return () => clearTimeout(timer)
+  }, [id, duration, removeToast])
 
   return (
     <div
