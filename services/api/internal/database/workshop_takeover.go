@@ -63,14 +63,66 @@ const (
 )
 
 // Jobs that write legacy gear data in bulk or remove the account. A restore
-// fails when the account switches while it runs.
+// fails when the account switches while it runs; a restore without a job
+// row holds the restore mark instead (HoldWorkshopRestore).
 var workshopTakeoverDeferringJobs = []string{"data_import", JobTypeApplyRules, JobTypeApplyRule, "gdpr_purge"}
 
+// A restore without a job row (the command line import) marks itself with
+// a session-level advisory lock on this key for the account, held for the
+// whole restore. The lock ends with its connection, also when the process
+// dies, and pg_locks shows it to every process of the installation.
+const workshopRestoreMarkKey = `hashtextextended('workshop_restore:' || %s, 0)`
+
+// workshopRestoreMarksSQL lists the keys of all advisory locks held in the
+// current database.
+const workshopRestoreMarksSQL = `SELECT (l.classid::bigint << 32) | l.objid::bigint FROM pg_locks l
+ WHERE l.locktype='advisory' AND l.granted AND l.objsubid=1
+   AND l.database=(SELECT oid FROM pg_database WHERE datname=current_database())`
+
 // workshopTakeoverDeferredSQL is the condition that a job of the types in
-// jobTypes keeps the account from switching. owner is
+// jobTypes or a marked restore keeps the account from switching. owner is
 // the SQL expression of its ID as text.
 func workshopTakeoverDeferredSQL(owner, jobTypes string) string {
-	return `EXISTS(SELECT FROM background_jobs j WHERE j.user_id=` + owner + ` AND j.status='running' AND j.job_type=ANY(` + jobTypes + `))`
+	return `(EXISTS(SELECT FROM background_jobs j WHERE j.user_id=` + owner + ` AND j.status='running' AND j.job_type=ANY(` + jobTypes + `))
+   OR ` + fmt.Sprintf(workshopRestoreMarkKey, owner) + ` IN (` + workshopRestoreMarksSQL + `))`
+}
+
+// ErrWorkshopRestoreRunning reports that another restore of the account
+// holds the restore mark.
+var ErrWorkshopRestoreRunning = errors.New("another restore of this account is running")
+
+// HoldWorkshopRestore marks a restore of userID that runs without a
+// data_import job row, so that no automatic takeover switches the account
+// while the restore writes it. The mark lives on a dedicated connection
+// until release is called. A second mark for the same account fails with
+// ErrWorkshopRestoreRunning.
+func (db *DB) HoldWorkshopRestore(ctx context.Context, userID string) (release func(), err error) {
+	if _, err := uuid.Parse(userID); err != nil {
+		return nil, ErrWorkshopTarget
+	}
+	conn, err := db.Pool.Acquire(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("mark workshop restore: %w", err)
+	}
+	key := fmt.Sprintf(workshopRestoreMarkKey, "$1::uuid::text")
+	var held bool
+	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(`+key+`)`, userID).Scan(&held); err != nil || !held {
+		conn.Release()
+		if err == nil {
+			err = ErrWorkshopRestoreRunning
+		}
+		return nil, fmt.Errorf("mark workshop restore: %w", err)
+	}
+	return func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if _, err := conn.Exec(ctx, `SELECT pg_advisory_unlock(`+key+`)`, userID); err != nil {
+			// Never return a connection that may still hold the mark.
+			_ = conn.Hijack().Close(ctx)
+			return
+		}
+		conn.Release()
+	}, nil
 }
 
 // workshopTakeoverRecentZones is the number of latest activities whose
@@ -526,7 +578,8 @@ func (db *DB) InsertWorkshopTakeoverJob(ctx context.Context, userID string) (boo
 // accounts that still use the legacy data and are due: never evaluated,
 // evaluated at an older revision, with an error whose retry time has
 // passed, or failed under another build of the server. An attempt that stopped without an outcome waits for its
-// skipped_until. Accounts with a deferring job are left out. Every account that has not switched keeps a check row, so the
+// skipped_until. Accounts with a deferring job or a held restore mark are
+// left out. Every account that has not switched keeps a check row, so the
 // sweep reads only those rows, not every account. It returns the number of
 // started jobs; concurrent sweeps of several processes are safe.
 func (db *DB) EnsureWorkshopTakeoverJobs(ctx context.Context, limit int) (int, error) {

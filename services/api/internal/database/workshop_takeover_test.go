@@ -459,6 +459,61 @@ func TestWorkshopTakeoverDefers(t *testing.T) {
 	}
 }
 
+// A restore without a job row holds the restore mark: no process switches
+// the account while it is held, also not one that evaluated before the
+// mark was taken, and the mark is scoped to its account.
+func TestWorkshopTakeoverDefersForRestoreMark(t *testing.T) {
+	db := mapLayerTestDB(t)
+	f := newTakeoverFixture(t, db)
+	other := newTakeoverFixture(t, db)
+	release, err := db.HoldWorkshopRestore(t.Context(), f.owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := false
+	t.Cleanup(func() {
+		if !released {
+			release()
+		}
+	})
+	if _, err := db.HoldWorkshopRestore(t.Context(), f.owner); !errors.Is(err, ErrWorkshopRestoreRunning) {
+		t.Fatalf("second mark: %v", err)
+	}
+	if result := f.run(t, WorkshopTakeoverOptions{}); result.Skipped != WorkshopTakeoverDeferred || f.takenOver(t) {
+		t.Fatalf("result %+v", result)
+	}
+	sweepWorkshopTakeovers(t, db)
+	if f.pendingTakeoverJob(t) {
+		t.Fatal("sweep started a job during a marked restore")
+	}
+	if !other.pendingTakeoverJob(t) {
+		t.Fatal("the mark held back another account")
+	}
+	if result := other.run(t, WorkshopTakeoverOptions{}); result.Outcome != WorkshopTakeoverActivated {
+		t.Fatalf("other account %+v", result)
+	}
+	release()
+	released = true
+	// A mark taken between evaluation and commit.
+	var again func()
+	result := f.run(t, WorkshopTakeoverOptions{beforeCommit: func() {
+		if again, err = db.HoldWorkshopRestore(t.Context(), f.owner); err != nil {
+			t.Error(err)
+		}
+	}})
+	if again == nil {
+		t.FailNow()
+	}
+	if result.Skipped != WorkshopTakeoverDeferred || f.takenOver(t) {
+		again()
+		t.Fatalf("mark before commit %+v", result)
+	}
+	again()
+	if result := f.run(t, WorkshopTakeoverOptions{}); result.Outcome != WorkshopTakeoverActivated {
+		t.Fatalf("after the restore %+v", result)
+	}
+}
+
 // Accounts without activities or files switch as well: a later restore
 // resets an empty switch, and other data needs no archive.
 func TestWorkshopTakeoverSwitchesAccountsWithoutActivities(t *testing.T) {
