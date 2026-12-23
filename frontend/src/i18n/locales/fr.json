@@ -8347,6 +8347,11 @@
         "next": "Suivant",
         "fromStock": "Monter une pièce du stock"
       },
+      "work": {
+        "title": "Travaux sur l’ensemble",
+        "lastRefill": "Dernière recharge · {{date}}",
+        "lastRefillVolume": "Dernière recharge · {{volume}} · {{date}}"
+      },
       "since": "Depuis le {{date}}",
       "age": {
         "label": "Âge : {{age}}",

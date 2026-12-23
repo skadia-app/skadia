@@ -14,12 +14,13 @@ import { PartIcon } from './PartIcon'
 import { measurementText, measurementNumber } from './maintenance/conditionText'
 import { careActions } from './careActions'
 import type { CareEditor } from './maintenance/types'
-import { assemblyTemplate, layoutOf } from './editor/catalog'
+import { assemblyTemplate, defaultsFor, layoutOf } from './editor/catalog'
 import { allowsIntent, offersSwap, type PartEditorIntent } from './editor/plan'
 import { PartAssembly } from './PartAssembly'
 import { useCareSummary } from './careSummary'
 import { PartMaintenance } from './PartMaintenance'
 import { PartOperations } from './PartOperations'
+import { alternativeTypes, PartWork } from './PartWork'
 import { usePartActionLabel } from './usePartActionLabel'
 import { PartUsage } from './PartUsage'
 import { formatAgeSince, formatPartAge, partAgeBasis } from './partAge'
@@ -161,6 +162,7 @@ export function PartDetail({
   const actions = !!onChange && !selection.historical && confirmed(row)
   const typeLabel = partTypeLabel(schema, row, language)
   const types = componentTypeMap(schema)
+  const behavior = defaultsFor(schema, row).behavior
   const mounted = parts.filter(
     item => (selection.historical ? item.at : item.today).parentId === row.target.id && item.target.kind === 'part',
   )
@@ -183,6 +185,9 @@ export function PartDetail({
         (intent !== 'create' || isAssembly),
     ),
   ]
+  // Work on the assembly the part sits in; for a fill it already names the last refill.
+  const showsWork = actions && allows('work')
+  // The work card of a fill tops it up or replaces it, so there is no second way to swap it.
   const swaps = offersSwap(schema, row, location)
   const documents = <PartDocuments partId={partId} readOnly={selection.historical} />
 
@@ -278,6 +283,28 @@ export function PartDetail({
           onCreate={actions && !ended ? () => onChange?.('create', row) : undefined}
         />
       )}
+      {showsWork && (
+        <PartWork
+          row={row}
+          behavior={behavior}
+          place={[parent?.name, position].filter(Boolean).join(' · ')}
+          summary={
+            row.fill?.lastRefill &&
+            (row.fill.lastRefill.volumeMl === undefined
+              ? t('workshop.parts.work.lastRefill', {
+                  date: partDate(row.fill.lastRefill.at, zone, i18n.language),
+                })
+              : t('workshop.parts.work.lastRefillVolume', {
+                  date: partDate(row.fill.lastRefill.at, zone, i18n.language),
+                  volume: formatVolume(row.fill.lastRefill.volumeMl, i18n.language),
+                }))
+          }
+          alternatives={alternativeTypes(schema, row, parent, location.slot)}
+          onWork={() => onChange?.('work', row)}
+          onRenew={showsWork && behavior === 'fill' ? () => onChange?.('swap', row) : undefined}
+          onSwitch={typeKey => onChange?.('swap', row, undefined, { typeKey })}
+        />
+      )}
       {actions && (
         <div className={ended ? 'flex justify-end' : 'flex items-start gap-2'}>
           {/* The main actions keep their labels on one line; a narrow panel stacks them beside the menu. */}
@@ -364,7 +391,7 @@ export function PartDetail({
             onEdit={actions && onCare ? edit : undefined}
           />
           <p className="text-xs text-neutral-600 dark:text-neutral-400">{t('workshop.parts.todayState')}</p>
-          {row.fill && <PartFill fill={row.fill} zone={zone} />}
+          {row.fill && <PartFill fill={row.fill} zone={zone} lastRefill={!showsWork} />}
           <LastMeasurement
             row={row}
             zone={zone}
@@ -523,7 +550,16 @@ function PartLifetime({ row }: { row: WorkshopRow }) {
   )
 }
 
-function PartFill({ fill, zone }: { fill: NonNullable<WorkshopRow['fill']>; zone: string }) {
+function PartFill({
+  fill,
+  zone,
+  lastRefill = true,
+}: {
+  fill: NonNullable<WorkshopRow['fill']>
+  zone: string
+  /** False when the work card above already names the last refill. */
+  lastRefill?: boolean
+}) {
   const { t } = useTranslation()
   const units = useUnitFormatters()
   const number = (ml: number) => formatVolume(ml, units.options.locale)
@@ -554,7 +590,7 @@ function PartFill({ fill, zone }: { fill: NonNullable<WorkshopRow['fill']>; zone
           <dt>{t('workshop.parts.fill.refilled')}</dt>
           <dd className="font-semibold">{number(fill.refilledMl)}</dd>
         </div>
-        {fill.lastRefill && (
+        {lastRefill && fill.lastRefill && (
           <div className="col-span-2">
             <dt>{t('workshop.parts.fill.lastRefill')}</dt>
             <dd>

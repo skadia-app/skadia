@@ -8347,6 +8347,11 @@
         "next": "Avanti",
         "fromStock": "Monta un componente dal magazzino"
       },
+      "work": {
+        "title": "Interventi sul gruppo",
+        "lastRefill": "Ultimo rabbocco · {{date}}",
+        "lastRefillVolume": "Ultimo rabbocco · {{volume}} · {{date}}"
+      },
       "since": "Dal {{date}}",
       "age": {
         "label": "Età: {{age}}",

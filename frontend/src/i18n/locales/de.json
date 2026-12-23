@@ -8347,6 +8347,11 @@
         "next": "Weiter",
         "fromStock": "Teil aus dem Lager montieren"
       },
+      "work": {
+        "title": "Arbeiten an der Baugruppe",
+        "lastRefill": "Zuletzt nachgefüllt · {{date}}",
+        "lastRefillVolume": "Zuletzt nachgefüllt · {{volume}} · {{date}}"
+      },
       "since": "Seit {{date}}",
       "age": {
         "label": "Alter: {{age}}",

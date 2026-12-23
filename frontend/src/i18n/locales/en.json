@@ -8347,6 +8347,11 @@
         "next": "Next",
         "fromStock": "Fit a part from storage"
       },
+      "work": {
+        "title": "Work on the assembly",
+        "lastRefill": "Last refilled · {{date}}",
+        "lastRefillVolume": "Last refilled · {{volume}} · {{date}}"
+      },
       "since": "Since {{date}}",
       "age": {
         "label": "Age: {{age}}",

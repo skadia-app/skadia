@@ -187,6 +187,16 @@ const success = (page: WorkshopView) => ({
   hasNextPage: false,
 })
 
+/** A layout with a named sealant position, as a personal layout may have. */
+function labelled<T extends { slots?: { key: string }[] }>(template: T | undefined) {
+  return (
+    template && {
+      ...template,
+      slots: template.slots?.map(slot => (slot.key === 'sealant' ? { ...slot, labels: { en: 'Sealant' } } : slot)),
+    }
+  )
+}
+
 const equipmentNames = new Map([
   ['first-bike', 'First bicycle'],
   ['second-bike', 'Second bicycle'],
@@ -1291,6 +1301,71 @@ it('mounts a free part as its main action and offers no storage for it', async (
     await user.keyboard('{Escape}')
     unmount()
   }
+})
+
+it('offers topping up, replacing and switching the setup of a fill once each', async () => {
+  const { alternativeTypes } = await import('./PartWork')
+  const { gearSchema } = await import('@/lib/generatedGearSchema')
+  const wheel: WorkshopRow = {
+    ...tire,
+    target: { kind: 'part', id: 'wheel' },
+    name: 'Front wheel',
+    identity: {
+      name: 'Front wheel',
+      typeKey: 'bike.wheel',
+      definition: {
+        target: { kind: 'part', id: 'wheel' },
+        typeKey: 'bike.wheel',
+        template: labelled(gearSchema.templates?.find(template => template.key === 'bike.wheel')),
+      },
+    } as unknown as WorkshopRow['identity'],
+  }
+  // The sealant sits on the wheel's own position, named by the wheel's layout and not by the equipment's.
+  const where = { ...tire.today, parentId: 'wheel', slot: 'sealant', position: 'sealant_rear' }
+  const sealant: WorkshopRow = {
+    ...tire,
+    target: { kind: 'part', id: 'sealant' },
+    name: 'Sealant',
+    typeKey: 'bike.tubeless_sealant',
+    today: where,
+    at: where,
+    identity: {
+      name: 'Sealant',
+      typeKey: 'bike.tubeless_sealant',
+      labels: { en: 'Tubeless sealant' },
+      definition: {
+        target: { kind: 'part', id: 'sealant' },
+        typeKey: 'bike.tubeless_sealant',
+        defaults: { behavior: 'fill' },
+      },
+    } as unknown as WorkshopRow['identity'],
+    fill: { initialMl: 90, refilledMl: 30, lastRefill: { at: day('2026-04-01'), volumeMl: 30 } as never },
+  }
+  expect(alternativeTypes(gearSchema, sealant, wheel, 'sealant').map(type => type.key)).toEqual(['bike.tube'])
+  expect(alternativeTypes(gearSchema, sealant, wheel, 'tire')).toEqual([])
+
+  respond(sealant)
+  hooks.workshop.mockImplementation((request: WorkshopQuery) => ({
+    data: view({ part: request.part === 'wheel' ? wheel : sealant }),
+    isError: false,
+  }))
+  const onChange = vi.fn()
+  const user = userEvent.setup()
+  show('', { onChange })
+  const work = screen.getByRole('region', { name: 'Work on the assembly' })
+  expect(within(work).getByText('Front wheel · Sealant')).toBeTruthy()
+  expect(status()).toBe('Mounted · Front wheel · Sealant')
+  expect(within(work).getByText(/Last refilled · 30 mL/)).toBeTruthy()
+  // The work card names the last refill; the fill figures below do not repeat it.
+  expect(screen.queryByText('Last refill')).toBeNull()
+  await user.click(within(work).getByRole('button', { name: 'Top up Tubeless sealant' }))
+  expect(onChange).toHaveBeenLastCalledWith('work', expect.objectContaining({ name: 'Sealant' }))
+  // Renewing replaces the fill: the old one is used up, its history stays.
+  await user.click(within(work).getByRole('button', { name: 'Replace fill' }))
+  expect(onChange).toHaveBeenLastCalledWith('swap', expect.objectContaining({ name: 'Sealant' }))
+  expect(screen.queryByRole('button', { name: 'Swap' })).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'More actions for Sealant' }))
+  expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual(['Plan maintenance', 'Edit'])
 })
 
 it('shows the reminders of a part that left the list it was opened from', () => {

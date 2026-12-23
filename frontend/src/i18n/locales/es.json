@@ -8347,6 +8347,11 @@
         "next": "Siguiente",
         "fromStock": "Montar una pieza del almacén"
       },
+      "work": {
+        "title": "Trabajos en el conjunto",
+        "lastRefill": "Último relleno · {{date}}",
+        "lastRefillVolume": "Último relleno · {{volume}} · {{date}}"
+      },
       "since": "Desde el {{date}}",
       "age": {
         "label": "Antigüedad: {{age}}",
