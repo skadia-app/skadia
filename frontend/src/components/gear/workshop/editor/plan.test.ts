@@ -85,8 +85,98 @@ describe('Part editor batches', () => {
     )
     expect(plan.actions).toEqual([])
   })
+  it('cannot leave the fill unresolved when replacing tape', () => {
+    const input = { ...base, row: tape }
+    const identity = { name: 'Spare', typeKey: tape.typeKey }
+    expect(make(input, { identity }).problem).toBe('fillChoice')
+    const plan = make(input, {
+      identity,
+      fills: { fill: { choice: 'renew', volume: '0.09', unit: 'l', closed: true } },
+    })
+    expect(plan.problem).toBeUndefined()
+    // Removed rim tape defaults to being discarded, so the old tape is retired.
+    expect(plan.changes.map(c => c.kind)).toEqual(['create', 'create', 'move', 'status'])
+    expect(plan.changes[3]).toEqual(
+      expect.objectContaining({
+        target: { kind: 'part', id: 'tape' },
+        data: expect.objectContaining({ state: 'retired' }),
+      }),
+    )
+    expect(plan.actions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: 'renewFill', partId: 'fill', replacementPartId: 'newFill0' }),
+        expect.objectContaining({ kind: 'initialFill', partId: 'newFill0', volume: 0.09, unit: 'l' }),
+      ]),
+    )
+  })
+  it('starts a fill renewed with its assembly as the same product as one renewed directly', () => {
+    const sealant = { ...fill, identity: { ...fill.identity!, name: 'Rear sealant', brand: 'Acme', model: 'Seal 100' } }
+    const input = { ...base, row: tape, inventory: [wheel, tire, tape, sealant] }
+    const plan = make(input, {
+      identity: { name: 'Spare', typeKey: tape.typeKey },
+      fills: { fill: { choice: 'renew', volume: '90', closed: true } },
+    })
+    const renewed = plan.changes.find(c => c.target.localRef === 'newFill0')?.data.identity
+    expect(renewed).toMatchObject({ name: 'Rear sealant', brand: 'Acme', model: 'Seal 100', condition: 'new' })
+    const direct = make({ ...input, row: sealant }, {})
+    expect(renewed).toEqual(direct.changes.find(c => c.kind === 'create')?.data.identity)
+  })
+  it('keeps previous counters on a partial repair and never treats a complete set as partial', () => {
+    const input: EditorInput = { ...base, row: spokes, intent: 'work' }
+    for (const count of ['0', '2.5', '33', '32']) expect(make(input, { count }).problem).toBeTruthy()
+    const plan = make(input, { count: '2' })
+    expect(plan.problem).toBeUndefined()
+    expect(plan.changes.map(c => c.kind)).toEqual(['work'])
+    expect(plan.actions).toEqual([
+      expect.objectContaining({ partId: 'set', parentId: 'wheel', count: 2, kind: 'partialReplacement' }),
+    ])
+  })
+  it('detaches a fill only as consumed while switching to a tube', () => {
+    const plan = make({ ...base, row: fill }, { identity: { typeKey: 'bike.tube', name: 'Tube' } })
+    expect(plan.problem).toBeUndefined()
+    expect(plan.actions).toEqual([expect.objectContaining({ kind: 'discardFill', partId: 'fill' })])
+    expect(plan.changes.at(-1)?.data.moves).toEqual(
+      expect.arrayContaining([{ partId: 'fill' }, { partId: 'newPart', parentId: 'wheel', slot: 'tube' }]),
+    )
+    expect(make({ ...base, row: fill, intent: 'store' }, {}).problem).toBeTruthy()
+  })
 })
 describe('Inventory and technical snapshots', () => {
+  it('starts a new fill only on the matching closed assembly and links the purchase without a second posting', () => {
+    const input: EditorInput = {
+      ...base,
+      intent: 'create',
+      row: wheel,
+      inventory: [wheel],
+      equipment: [bike, row('bottle', 'bike.consumable.tire_sealant')],
+    }
+    const identity = { name: 'Sealant', typeKey: fill.typeKey }
+    const main = { unit: 'l', volume: '0.09', purchaseGearId: 'bottle' }
+    expect(make(input, { identity, fills: { main } }).problem).toBe('closure')
+    const initial = make(input, { identity, fills: { main: { ...main, closed: true } } })
+    expect(initial.problem).toBeUndefined()
+    expect(initial.changes.map(c => c.kind)).toEqual(['create', 'move'])
+    expect(initial.changes[1].data).toMatchObject({
+      moves: [{ parentId: 'wheel', slot: 'sealant', partId: 'newPart' }],
+      actions: [{ kind: 'initialFill', confirmedClosed: true, volume: 0.09, unit: 'l', purchaseGearId: 'bottle' }],
+    })
+    const comma = make(input, { identity, fills: { main: { ...main, volume: '0,09', closed: true } } })
+    expect(comma.changes[1].data).toMatchObject({ actions: [{ kind: 'initialFill', volume: 0.09 }] })
+    expect(make(input, { identity, fills: { main: { ...main, volume: '1.234,5', closed: true } } }).problem).toBe(
+      'volume',
+    )
+    for (const volume of ['35', '46']) {
+      const refill = make(
+        { ...input, row: fill, inventory, intent: 'work' },
+        { fills: { main: { ...main, unit: 'ml', volume } } },
+      )
+      expect(refill.problem).toBeUndefined()
+      expect(refill.actions).toMatchObject([
+        { kind: 'refill', partId: 'fill', parentId: 'wheel', volume: Number(volume), unit: 'ml' },
+      ])
+      expect(refill.changes.map(c => c.kind)).toEqual(['work'])
+    }
+  })
   it('takes a tire recorded on the bike along with its wheel unless told otherwise', () => {
     const outer = row('outer', 'bike.tire', { gearId: 'bike', slot: 'tire_rear' })
     const other = { ...row('other', 'bike', { state: 'active' }) }
@@ -144,6 +234,22 @@ describe('Inventory and technical snapshots', () => {
     expect(occupied.problem).toBe('occupied')
     expect(make(base, { replacement: 'fill' }).problem).toBeTruthy()
     expect(make(base, { identity: { typeKey: 'bike.spoke', name: 'Spoke' } }).problem).toBe('misfit')
+  })
+  it('allows the explicitly approved configuration change required to switch from tube to sealant', () => {
+    const wheel = row(
+      'wheel',
+      'bike.wheel',
+      { gearId: 'bike', slot: 'wheel_rear' },
+      { 'bike.tire_setup': 'clincher_tube' },
+    )
+    const tube = child('tube', 'bike.tube', 'tube')
+    const input: EditorInput = { ...base, row: tube, inventory: [wheel, tube, tire, tape] }
+    const options = { identity: { name: 'Filling', typeKey: fill.typeKey }, fills: { main: { volume: '90' } } }
+    expect(make(input, options).problem).toBe('setup')
+    const plan = make(input, { ...options, setupConfirmed: true })
+    expect(plan.problem).toBeUndefined()
+    expect(plan.changes.map(c => c.kind)).toEqual(['create', 'edit', 'move', 'edit'])
+    expect(plan.changes.at(-1)?.data.identity).toMatchObject({ attributes: { 'bike.tire_setup': 'tubeless' } })
   })
 })
 describe('Catalog-driven placements', () => {
@@ -223,11 +329,41 @@ describe('Catalog-driven placements', () => {
   })
 })
 
+it('discards the contents of an open wheel without declaring a replacement or reusable reserve', () => {
+  const plan = make({ ...base, row: fill }, { replacement: 'discard' })
+  expect(plan.problem).toBeUndefined()
+  expect(plan.changes).toMatchObject([
+    {
+      kind: 'move',
+      target: fill.target,
+      data: { moves: [{ partId: 'fill' }], actions: [{ kind: 'discardFill', partId: 'fill', parentId: 'wheel' }] },
+    },
+  ])
+})
+
 describe('Stored assemblies', () => {
   it('starts a swap with another type when the switch was chosen directly', () => {
     const input: EditorInput = { ...base, row: fill, initialTypeKey: 'bike.tube' }
     expect(initialDraft(gearSchema, input).identity.typeKey).toBe('bike.tube')
     expect(initialDraft(gearSchema, { ...input, initialTypeKey: undefined }).identity.typeKey).toBe(fill.typeKey)
+  })
+
+  it('starts a renewed fill with the name, brand and model of the old one, but not a switch to another type', () => {
+    const sealant = { ...fill, name: 'Rear sealant', brand: 'Acme', model: 'Seal 100' }
+    sealant.identity = { ...sealant.identity!, name: sealant.name, brand: sealant.brand, model: sealant.model }
+    const input: EditorInput = { ...base, row: sealant }
+    expect(initialDraft(gearSchema, input).identity).toMatchObject({
+      typeKey: fill.typeKey,
+      name: 'Rear sealant',
+      brand: 'Acme',
+      model: 'Seal 100',
+      condition: 'new',
+    })
+    const tube = initialDraft(gearSchema, { ...input, initialTypeKey: 'bike.tube' }).identity
+    expect(tube).toMatchObject({ typeKey: 'bike.tube', name: '' })
+    expect(tube.brand).toBeUndefined()
+    // A part that is no fill starts empty when it is swapped.
+    expect(initialDraft(gearSchema, { ...base, row: { ...tire, brand: 'Acme' } }).identity.brand).toBeUndefined()
   })
 })
 
@@ -505,5 +641,44 @@ describe('Removal default', () => {
     }
     expect(statuses()).toEqual([[{ kind: 'part', id: 'tape' }, expect.objectContaining({ state: 'retired' })]])
     expect(statuses('store')).toEqual([])
+  })
+})
+
+describe('Fill amounts', () => {
+  const lastRefill = { kind: 'refill' as const, partId: 'fill', parentId: 'wheel', at: '2026-02-01T10:00:00Z' }
+  const filled: WorkshopRow = {
+    ...fill,
+    fill: { initialMl: 90, refilledMl: 60, lastRefill: { ...lastRefill, volume: 30, unit: 'ml', volumeMl: 30 } },
+  }
+
+  it('prefills a refill with the last refill and a renewal with the previous initial amount', () => {
+    const inventory = [wheel, tire, tape, filled]
+    expect(initialDraft(gearSchema, { ...base, inventory, row: filled, intent: 'work' }).fills).toEqual({
+      main: { volume: '30', unit: 'ml' },
+    })
+    const renew = { ...base, inventory, row: filled, intent: 'swap' as const }
+    expect(initialDraft(gearSchema, renew).fills).toEqual({ main: { volume: '90', unit: 'ml' } })
+    const draft = initialDraft(gearSchema, renew)
+    const plan = planPart(gearSchema, renew, { ...draft, identity: { ...draft.identity, name: 'Fresh sealant' } })
+    expect(plan.problem).toBeUndefined()
+    expect(plan.actions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: 'renewFill', partId: 'fill' }),
+        expect.objectContaining({ kind: 'initialFill', volume: 90, unit: 'ml' }),
+      ]),
+    )
+  })
+
+  it('keeps the unit the last refill was entered in and leaves unknown amounts empty', () => {
+    const litres: WorkshopRow = {
+      ...fill,
+      fill: { refilledMl: 40, lastRefill: { ...lastRefill, volume: 0.04, unit: 'l', volumeMl: 40 } },
+    }
+    expect(initialDraft(gearSchema, { ...base, row: litres, intent: 'work' }).fills).toEqual({
+      main: { volume: '0.04', unit: 'l' },
+    })
+    expect(initialDraft(gearSchema, { ...base, row: litres, intent: 'swap' }).fills).toEqual({})
+    expect(initialDraft(gearSchema, { ...base, row: fill, intent: 'work' }).fills).toEqual({})
+    expect(initialDraft(gearSchema, { ...base, row: tire, intent: 'swap' }).fills).toEqual({})
   })
 })
