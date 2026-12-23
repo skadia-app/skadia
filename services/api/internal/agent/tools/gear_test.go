@@ -740,3 +740,16 @@ func TestGearMaintenanceOrderingAndFreshPages(t *testing.T) {
 		t.Fatalf("stale page after retirement: %v", result)
 	}
 }
+
+func TestDocumentCostsPerCurrency(t *testing.T) {
+	got := documentCosts([]map[string]any{
+		{"document_amount": 10.1, "document_currency": "EUR"},
+		{"document_amount": 0.2, "document_currency": "eur"},
+		{"document_amount": 5.0},
+		{"document_currency": "EUR", "extracted_data": map[string]any{"total_amount": 7.0, "currency": "CHF"}},
+		{"document_currency": "USD"},
+	})
+	if want := map[string]float64{"EUR": 10.3, "CHF": 7, unknownCurrency: 5}; !maps.Equal(got, want) {
+		t.Fatalf("documentCosts = %v, want %v", got, want)
+	}
+}

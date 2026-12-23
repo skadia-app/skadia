@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -429,15 +430,20 @@ func executeGetGearDocuments(ctx context.Context, deps *Deps, userID string, arg
 			docs[i]["extracted_data"] = nil
 		}
 	}
-	totalCost, currency := totalDocumentCost(docs)
+	totals := documentCosts(docs)
 	result := map[string]any{
 		"documents": docs,
 		"count":     len(docs),
 	}
-	if totalCost != 0 {
-		result["total_cost"] = math.Round(totalCost*100) / 100
-		if currency != "" {
-			result["total_cost_currency"] = currency
+	if len(totals) > 1 {
+		result["total_cost_by_currency"] = totals
+	}
+	if len(totals) == 1 {
+		for currency, total := range totals {
+			result["total_cost"] = total
+			if currency != unknownCurrency {
+				result["total_cost_currency"] = currency
+			}
 		}
 	}
 	return result, nil
@@ -908,31 +914,27 @@ func listGearDocumentsForTool(ctx context.Context, pool *pgxpool.Pool, userID, g
 	return docs, nil
 }
 
-func totalDocumentCost(docs []map[string]any) (float64, string) {
-	var total float64
-	var currency string
+const unknownCurrency = "unknown"
+
+// documentCosts sums the amounts per currency; different currencies have no
+// common total.
+func documentCosts(docs []map[string]any) map[string]float64 {
+	totals := map[string]float64{}
 	for _, doc := range docs {
 		amount := numberValue(doc["document_amount"])
-		docCurrency := stringValue(doc["document_currency"])
-		if extracted, ok := doc["extracted_data"].(map[string]any); ok {
-			if amount == 0 {
-				amount = numberValue(extracted["total_amount"])
-			}
-			if amount == 0 {
-				amount = numberValue(extracted["amount"])
-			}
-			if docCurrency == "" {
-				docCurrency = stringValue(extracted["currency"])
-			}
+		currency := stringValue(doc["document_currency"])
+		if extracted, ok := doc["extracted_data"].(map[string]any); ok && amount == 0 {
+			amount = cmp.Or(numberValue(extracted["total_amount"]), numberValue(extracted["amount"]))
+			currency = cmp.Or(stringValue(extracted["currency"]), currency)
 		}
 		if amount != 0 {
-			total += amount
-			if currency == "" {
-				currency = docCurrency
-			}
+			totals[cmp.Or(strings.ToUpper(strings.TrimSpace(currency)), unknownCurrency)] += amount
 		}
 	}
-	return total, currency
+	for currency, total := range totals {
+		totals[currency] = math.Round(total*100) / 100
+	}
+	return totals
 }
 
 func scanGearComponentRows(rows pgx.Rows) ([]map[string]any, error) {
