@@ -8808,7 +8808,8 @@
     "home": {
       "inStock": "En el almacén",
       "openNotice": "Ver",
-      "noWork": "Todavía no hay trabajos registrados."
+      "noWork": "Todavía no hay trabajos registrados.",
+      "emptyAnalysis": "Las comparaciones aparecen en cuanto hayas añadido equipamiento o piezas."
     },
     "stock": {
       "purchases": {

@@ -8808,7 +8808,8 @@
     "home": {
       "inStock": "In magazzino",
       "openNotice": "Apri",
-      "noWork": "Nessun intervento registrato finora."
+      "noWork": "Nessun intervento registrato finora.",
+      "emptyAnalysis": "I confronti compaiono appena hai aggiunto attrezzatura o componenti."
     },
     "stock": {
       "purchases": {

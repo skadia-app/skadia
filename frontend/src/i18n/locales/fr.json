@@ -8808,7 +8808,8 @@
     "home": {
       "inStock": "En stock",
       "openNotice": "Voir",
-      "noWork": "Aucun travail enregistré pour l’instant."
+      "noWork": "Aucun travail enregistré pour l’instant.",
+      "emptyAnalysis": "Les comparaisons apparaissent dès que tu as ajouté un équipement ou des pièces."
     },
     "stock": {
       "purchases": {

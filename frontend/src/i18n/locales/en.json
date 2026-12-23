@@ -8808,7 +8808,8 @@
     "home": {
       "inStock": "In storage",
       "openNotice": "View",
-      "noWork": "No work recorded yet."
+      "noWork": "No work recorded yet.",
+      "emptyAnalysis": "Comparisons appear once you have added gear or parts."
     },
     "stock": {
       "purchases": {
