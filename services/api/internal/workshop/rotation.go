@@ -107,6 +107,41 @@ func ValidateRotationGroup(registry catalog.Registry, definitions map[Target]Ass
 	return nil
 }
 
+// speeds is the number of speeds a part records, or 0 without one.
+func (d AssemblyDefinition) speeds() float64 {
+	if d.Defaults == nil {
+		return 0
+	}
+	return d.Numbers[d.Defaults.SpeedAttribute]
+}
+
+// rotationSpeed is the number of speeds a rotation's drive runs: the one of
+// the gear, else that of the mounted member, else the one that all members
+// with a number share. It is 0 while none of them decides it.
+func rotationSpeed(slot catalog.WorkshopSlot, parent AssemblyDefinition, mounted, members []AssemblyDefinition) float64 {
+	if slot.SpeedAttribute == "" {
+		return 0
+	}
+	if v, configured := parent.Numbers[slot.SpeedAttribute]; configured {
+		return v
+	}
+	for _, group := range [][]AssemblyDefinition{mounted, members} {
+		shared, agreed := 0., true
+		for _, d := range group {
+			v := d.speeds()
+			if !positiveInteger(v) {
+				continue
+			}
+			agreed = agreed && (shared == 0 || shared == v)
+			shared = v
+		}
+		if agreed && shared != 0 {
+			return shared
+		}
+	}
+	return 0
+}
+
 func rotationSlot(registry catalog.Registry, parent AssemblyDefinition, position string) (catalog.WorkshopSlot, bool) {
 	slot, ok := parent.slot(position)
 	return slot, ok && !slot.Multiple && rotationType(registry, AssemblyDefinition{
