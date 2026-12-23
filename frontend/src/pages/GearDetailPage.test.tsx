@@ -1224,6 +1224,11 @@ const overdueInspection = {
 }
 
 describe('GearDetailPage before and after the workshop takeover', () => {
+  beforeEach(() => {
+    // The original parts list scrolls a linked part into view; jsdom has no layout.
+    Element.prototype.scrollIntoView = vi.fn()
+  })
+
   it('keeps the original header, tabs and editors for accounts not yet in the workshop', async () => {
     renderPage('/gear/g1')
     const tabs = await screen.findAllByRole('tab')
@@ -1304,6 +1309,43 @@ describe('GearDetailPage before and after the workshop takeover', () => {
     renderPage('/gear/g1?tab=setups')
     expect(await screen.findByText('workshop parts body')).toBeInTheDocument()
     expect(screen.queryByRole('tab', { name: 'Setups' })).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['', ''],
+    ['?tab=stammdaten', '?tab=data'],
+    ['?tab=overview', '?tab=data'],
+    ['?tab=overview&section=sports', '?tab=data&section=sports'],
+    ['?section=geometry', '?section=geometry&tab=data'],
+    ['?tab=geometry', '?tab=data&section=geometry'],
+    ['?tab=sports&period=thisYear', '?tab=data&period=thisYear&section=sports'],
+    ['?tab=data', '?tab=data'],
+    ['?tab=components&component=c1', '?tab=components&component=c1'],
+    ['?part=c1', '?component=c1&tab=components'],
+    ['?tab=components&part=c1', '?tab=components&component=c1'],
+    ['?tab=setups', '?tab=setups'],
+    ['?tab=wear', '?tab=wear'],
+  ])('rewrites the older workshop link %s to %s', async (from, to) => {
+    mockWorkshop.activated['owner-a'] = true
+    renderPage(`/gear/g1${from}`)
+    await screen.findAllByRole('tab')
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe(to))
+  })
+
+  it.each([
+    ['?tab=overview', '', 'Stammdaten'],
+    ['?tab=overview&section=sports', '?tab=sports', 'Sportarten'],
+    ['?section=geometry', '?tab=geometry', 'Stammdaten'],
+    ['?tab=data', '', 'Stammdaten'],
+    ['?tab=history', '', 'Stammdaten'],
+    ['?tab=costs&period=thisYear', '?period=thisYear', 'Stammdaten'],
+    ['?part=c1', '?component=c1&tab=components', 'Teile'],
+    ['?tab=sports', '?tab=sports', 'Sportarten'],
+    ['?tab=wear', '?tab=wear', 'Verschleiß'],
+  ])('opens %s on the original tabs before the takeover as %s', async (from, to, active) => {
+    renderPage(`/gear/g1${from}`)
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe(to))
+    expect(await screen.findByRole('tab', { name: active })).toHaveAttribute('data-state', 'active')
   })
 
   it("shows today's most urgent notice in every tab and keeps the range when opening it", async () => {

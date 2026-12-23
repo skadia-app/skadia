@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useParams, Link, Navigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { getActiveSchema } from '@/lib/gearSchema'
 import { gearTypeScope } from '@/lib/gearSchemaHelpers'
 import { fetchActivity } from '@/api/activities'
+import { ApiError } from '@/api/client'
 import { fetchGear, fetchGearDetail, updateGear, updateGearStatus, getGearCosts } from '@/api/gear'
 import type { Gear, GearStatus } from '@/api/types'
 import { useWorkshop, type WorkshopView } from '@/api/workshop'
@@ -25,7 +26,7 @@ import { useWorkshopNotice } from '@/components/gear/workshop/useWorkshopNotice'
 import { useWorkshopEditors } from '@/components/gear/workshop/WorkshopEditors'
 import { ScrollFade } from '@/components/gear/workshop/ScrollFade'
 import { WorkshopHeader } from '@/components/gear/workshop/WorkshopHeader'
-import { useWorkshopLinks } from '@/components/gear/workshop/workshopLinks'
+import { normalizeDetailSearch, useWorkshopLinks } from '@/components/gear/workshop/workshopLinks'
 import { useCurrentUserId } from '@/providers/UserProvider'
 
 const workshopTabs = ['components', 'wear', 'history', 'costs', 'setups', 'data'] as const
@@ -33,7 +34,8 @@ const workshopTabs = ['components', 'wear', 'history', 'costs', 'setups', 'data'
 /**
  * Whether the account keeps its equipment history in the workshop. Until it
  * does, or when the workshop cannot be read, the page keeps its original tabs.
- * So does equipment the workshop does not know, e.g. one still awaiting review.
+ * Equipment the workshop does not know, e.g. one still awaiting review, stays
+ * on the original page; any other failure is reported as `unavailable`.
  */
 function useWorkshopMode(gearId?: string) {
   const user = useCurrentUserId()
@@ -41,7 +43,8 @@ function useWorkshopMode(gearId?: string) {
   const enabled = !!gearId && user !== 'anon'
   const view = base.data?.activated ? base.data : undefined
   const mode = view ? 'workshop' : base.data || base.isError || !enabled ? 'legacy' : 'pending'
-  return { mode, view } as const
+  const unavailable = base.isError && !(base.error instanceof ApiError && base.error.status === 404)
+  return { mode, view, unavailable } as const
 }
 
 /**
@@ -77,7 +80,7 @@ function GearDetail({ id }: { id?: string }) {
   const queryClient = useQueryClient()
   const { t } = useTranslation()
   const [editing, setEditing] = useState(false)
-  const [search] = useSearchParams()
+  const [search, setSearch] = useSearchParams()
   const workshop = useWorkshopMode(id)
 
   const { data: gear, isLoading } = useQuery({
@@ -96,7 +99,14 @@ function GearDetail({ id }: { id?: string }) {
   // A total that could not be refreshed may be wrong by now.
   const costSummary = costs.isError ? undefined : costs.data
 
+  // Older links keep opening their target; the address is rewritten without a new history entry.
   const redirect = redirectLocation(workshop.view, id, search)
+  // A workshop that failed to load must not strip its deep links, e.g. a history or costs tab.
+  useEffect(() => {
+    if (workshop.mode === 'pending' || redirect || workshop.unavailable) return
+    const next = normalizeDetailSearch(search, workshop.mode === 'workshop')
+    if (next) setSearch(next, { replace: true, preventScrollReset: true })
+  }, [search, setSearch, workshop.mode, redirect, workshop.unavailable])
 
   function cacheGear(updated: Gear) {
     queryClient.setQueryData(['gear-detail', id], updated)
