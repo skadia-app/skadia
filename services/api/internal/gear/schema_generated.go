@@ -5284,6 +5284,18 @@ var Schema = GearSchema{
 				Scopes:   []string{"bike"},
 			},
 		},
+		{
+			Key:           "bike.individual_spoke",
+			LabelDE:       "Einzelspeiche",
+			Labels:        localizedLabels("Einzelspeiche", map[string]string{"de": "Einzelspeiche", "en": "Individual spoke", "es": "Radio individual", "fr": "Rayon individuel", "it": "Raggio singolo"}),
+			AttributeKeys: []string{"bike.spoke_type", "bike.spoke_length_mm"},
+			Group:         "wheels",
+			Workshop: &catalog.PartDefaults{
+				Behavior: "reusable",
+				Icon:     "spoke",
+				Scopes:   []string{"bike"},
+			},
+		},
 	},
 	Templates: []catalog.WorkshopTemplate{
 		catalog.WorkshopTemplate{
@@ -5320,12 +5332,17 @@ var Schema = GearSchema{
 					Labels:        catalog.Labels{"de": "Vorderrad", "en": "Front wheel", "es": "Rueda delantera", "fr": "Roue avant", "it": "Ruota anteriore"},
 					ComponentType: "bike.wheel",
 					Group:         "wheels",
+					Template:      "bike.wheel",
+					Projects:      map[string]string{"cassette": "cassette_front", "hub": "hub_front", "individual_spoke": "individual_spoke_front", "rim": "rim_front", "rim_tape": "rim_tape_front", "rotor": "rotor_front", "sealant": "sealant_front", "spoke": "spoke_front", "spoke_nipple": "spoke_nipple_front", "tire": "tire_front", "tube": "tube_front", "valve": "valve_front"},
+					Omits:         []string{"cassette"},
 				},
 				catalog.WorkshopSlot{
 					Key:           "wheel_rear",
 					Labels:        catalog.Labels{"de": "Hinterrad", "en": "Rear wheel", "es": "Rueda trasera", "fr": "Roue arrière", "it": "Ruota posteriore"},
 					ComponentType: "bike.wheel",
 					Group:         "wheels",
+					Template:      "bike.wheel",
+					Projects:      map[string]string{"cassette": "drivetrain", "hub": "hub_rear", "individual_spoke": "individual_spoke_rear", "rim": "rim_rear", "rim_tape": "rim_tape_rear", "rotor": "rotor_rear", "sealant": "sealant_rear", "spoke": "spoke_rear", "spoke_nipple": "spoke_nipple_rear", "tire": "tire_rear", "tube": "tube_rear", "valve": "valve_rear"},
 				},
 				catalog.WorkshopSlot{
 					Key:           "tire_front",
@@ -5448,6 +5465,102 @@ var Schema = GearSchema{
 					Key:           "pedals",
 					ComponentType: "bike.pedals",
 					Group:         "drive",
+				},
+			},
+		},
+		catalog.WorkshopTemplate{
+			Key:           "bike.wheel",
+			Labels:        catalog.Labels{"de": "Laufrad", "en": "Wheel", "es": "Rueda", "fr": "Roue", "it": "Ruota"},
+			ComponentType: "bike.wheel",
+			AttributeKeys: []string{"bike.tire_setup", "brake_type", "bike.drivetrain_type"},
+			Metrics:       []string{"distance_m", "moving_time_s"},
+			Slots: []catalog.WorkshopSlot{
+				catalog.WorkshopSlot{
+					Key:           "tire",
+					ComponentType: "bike.tire",
+				},
+				catalog.WorkshopSlot{
+					Key:           "hub",
+					ComponentType: "bike.hub",
+				},
+				catalog.WorkshopSlot{
+					Key:           "rim",
+					ComponentType: "bike.rim",
+				},
+				catalog.WorkshopSlot{
+					Key:           "spoke",
+					ComponentType: "bike.spoke",
+					Alternative:   "spokes",
+				},
+				catalog.WorkshopSlot{
+					Key:           "individual_spoke",
+					ComponentType: "bike.individual_spoke",
+					Multiple:      true,
+					Alternative:   "spokes",
+				},
+				catalog.WorkshopSlot{
+					Key:           "spoke_nipple",
+					ComponentType: "bike.spoke_nipple",
+				},
+				catalog.WorkshopSlot{
+					Key:           "rim_tape",
+					ComponentType: "bike.rim_tape",
+				},
+				catalog.WorkshopSlot{
+					Key:           "valve",
+					ComponentType: "bike.valve",
+					When: []catalog.SlotCondition{
+						catalog.SlotCondition{
+							Ref:            "bike.tire_setup",
+							Values:         []string{"tubeless"},
+							OptionalValues: []string{"tubeless_ready", "insert"},
+						},
+					},
+				},
+				catalog.WorkshopSlot{
+					Key:           "tube",
+					ComponentType: "bike.tube",
+					Alternative:   "inflation",
+					When: []catalog.SlotCondition{
+						catalog.SlotCondition{
+							Ref:            "bike.tire_setup",
+							Values:         []string{"clincher_tube"},
+							OptionalValues: []string{"tubeless_ready", "insert"},
+						},
+					},
+				},
+				catalog.WorkshopSlot{
+					Key:           "sealant",
+					ComponentType: "bike.tubeless_sealant",
+					Alternative:   "inflation",
+					When: []catalog.SlotCondition{
+						catalog.SlotCondition{
+							Ref:            "bike.tire_setup",
+							Values:         []string{"tubeless"},
+							OptionalValues: []string{"tubeless_ready", "insert"},
+						},
+					},
+					RequiresClosed: []string{"tire", "rim_tape"},
+				},
+				catalog.WorkshopSlot{
+					Key:           "rotor",
+					ComponentType: "bike.brake_rotor",
+					When: []catalog.SlotCondition{
+						catalog.SlotCondition{
+							Ref:    "brake_type",
+							Values: []string{"disc"},
+						},
+					},
+				},
+				catalog.WorkshopSlot{
+					Key:           "cassette",
+					ComponentType: "bike.cassette",
+					When: []catalog.SlotCondition{
+						catalog.SlotCondition{
+							Ref:    "bike.drivetrain_type",
+							Values: []string{"chain_derailleur"},
+						},
+					},
 				},
 			},
 		},

@@ -89,16 +89,24 @@ type WorkshopTemplate struct {
 	Slots         []WorkshopSlot    `yaml:"slots" json:"slots"`
 }
 
-// WorkshopSlot is one position. Alternative identifies mutually exclusive
-// choices at this parent.
+// WorkshopSlot is exclusive unless Multiple is set. Alternative identifies
+// mutually exclusive choices at this parent. Projects maps local child keys
+// in Template to effective positions, including direct positions on the gear.
+// Omits lists local child keys of Template that this position does not offer.
+// RequiresClosed lists sibling slots involved in confirming a closed assembly.
 type WorkshopSlot struct {
-	Key            string          `yaml:"key" json:"key"`
-	Labels         Labels          `yaml:"labels" json:"labels,omitempty"`
-	ComponentType  string          `yaml:"component_type" json:"componentType"`
-	Group          string          `yaml:"group" json:"group,omitempty"`
-	Alternative    string          `yaml:"alternative" json:"alternative,omitempty"`
-	When           []SlotCondition `yaml:"when" json:"when,omitempty"`
-	SpeedAttribute string          `yaml:"speed_attribute" json:"speedAttribute,omitempty"`
+	Key            string            `yaml:"key" json:"key"`
+	Labels         Labels            `yaml:"labels" json:"labels,omitempty"`
+	ComponentType  string            `yaml:"component_type" json:"componentType"`
+	Group          string            `yaml:"group" json:"group,omitempty"`
+	Multiple       bool              `yaml:"multiple" json:"multiple,omitempty"`
+	Alternative    string            `yaml:"alternative" json:"alternative,omitempty"`
+	When           []SlotCondition   `yaml:"when" json:"when,omitempty"`
+	SpeedAttribute string            `yaml:"speed_attribute" json:"speedAttribute,omitempty"`
+	Template       string            `yaml:"template" json:"template,omitempty"`
+	Projects       map[string]string `yaml:"projects" json:"projects,omitempty"`
+	Omits          []string          `yaml:"omits" json:"omits,omitempty"`
+	RequiresClosed []string          `yaml:"requires_closed" json:"requiresClosed,omitempty"`
 }
 
 type SlotCondition struct {
@@ -128,6 +136,18 @@ func (t WorkshopTemplate) Slot(key string) (WorkshopSlot, bool) {
 		}
 	}
 	return WorkshopSlot{}, false
+}
+
+// Positions supplies the projection for a child attached to a movable
+// assembly. Its direct slot does not change when the assembly moves.
+func (t WorkshopTemplate) Positions(template, child string) map[string]string {
+	result := map[string]string{}
+	for _, s := range t.Slots {
+		if s.Template == template && s.Projects[child] != "" {
+			result[s.Key] = s.Projects[child]
+		}
+	}
+	return result
 }
 
 // Inherit fills missing defaults without changing either source. Named

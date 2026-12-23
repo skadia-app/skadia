@@ -3319,6 +3319,12 @@ component_types:
     labels: {de: "Trike-Achse", en: "Trike axle", fr: "Axe de trike", it: "Asse trike", es: "Eje de triciclo"}
     attribute_keys: [axle_standard, dimensions]
 
+  - key: bike.individual_spoke
+    group: wheels
+    label_de: Einzelspeiche
+    labels: {de: Einzelspeiche, en: Individual spoke, fr: Rayon individuel, it: Raggio singolo, es: Radio individual}
+    workshop: {behavior: reusable, scopes: [bike], icon: spoke}
+    attribute_keys: [bike.spoke_type, bike.spoke_length_mm]
 gear_types:
   # ---- Bike hierarchy ----
   - key: bike
@@ -4542,10 +4548,40 @@ templates:
         labels: {de: Vorderrad, en: Front wheel, fr: Roue avant, it: Ruota anteriore, es: Rueda delantera}
         component_type: bike.wheel
         group: wheels
+        template: bike.wheel
+        projects:
+          tire: tire_front
+          hub: hub_front
+          rim: rim_front
+          spoke: spoke_front
+          individual_spoke: individual_spoke_front
+          rim_tape: rim_tape_front
+          tube: tube_front
+          sealant: sealant_front
+          rotor: rotor_front
+          cassette: cassette_front
+          valve: valve_front
+          spoke_nipple: spoke_nipple_front
+        # A front wheel carries no cassette; the projection keeps older entries readable.
+        omits: [cassette]
       - key: wheel_rear
         labels: {de: Hinterrad, en: Rear wheel, fr: Roue arrière, it: Ruota posteriore, es: Rueda trasera}
         component_type: bike.wheel
         group: wheels
+        template: bike.wheel
+        projects:
+          tire: tire_rear
+          hub: hub_rear
+          rim: rim_rear
+          spoke: spoke_rear
+          individual_spoke: individual_spoke_rear
+          rim_tape: rim_tape_rear
+          tube: tube_rear
+          sealant: sealant_rear
+          rotor: rotor_rear
+          cassette: drivetrain
+          valve: valve_rear
+          spoke_nipple: spoke_nipple_rear
       - key: tire_front
         component_type: bike.tire
         group: wheels
@@ -4607,3 +4643,34 @@ templates:
       - {key: saddle, component_type: bike.saddle}
       - {key: handlebar, component_type: bike.handlebar}
       - {key: pedals, component_type: bike.pedals, group: drive}
+  - key: bike.wheel
+    component_type: bike.wheel
+    labels: {de: Laufrad, en: Wheel, fr: Roue, it: Ruota, es: Rueda}
+    attribute_keys: [bike.tire_setup, brake_type, bike.drivetrain_type]
+    metrics: [distance_m, moving_time_s]
+    slots:
+      - {key: tire, component_type: bike.tire}
+      - {key: hub, component_type: bike.hub}
+      - {key: rim, component_type: bike.rim}
+      - {key: spoke, component_type: bike.spoke, alternative: spokes}
+      - {key: individual_spoke, component_type: bike.individual_spoke, multiple: true, alternative: spokes}
+      - {key: spoke_nipple, component_type: bike.spoke_nipple}
+      - {key: rim_tape, component_type: bike.rim_tape}
+      - key: valve
+        component_type: bike.valve
+        when: [{ref: bike.tire_setup, values: [tubeless], optional_values: [tubeless_ready, insert]}]
+      - key: tube
+        component_type: bike.tube
+        alternative: inflation
+        when: [{ref: bike.tire_setup, values: [clincher_tube], optional_values: [tubeless_ready, insert]}]
+      - key: sealant
+        component_type: bike.tubeless_sealant
+        alternative: inflation
+        requires_closed: [tire, rim_tape]
+        when: [{ref: bike.tire_setup, values: [tubeless], optional_values: [tubeless_ready, insert]}]
+      - key: rotor
+        component_type: bike.brake_rotor
+        when: [{ref: brake_type, values: [disc]}]
+      - key: cassette
+        component_type: bike.cassette
+        when: [{ref: bike.drivetrain_type, values: [chain_derailleur]}]

@@ -355,8 +355,17 @@
         "labels": {"$ref": "#/$defs/workshop_labels"},
         "component_type": {"$ref": "#/$defs/key"},
         "group": {"$ref": "#/$defs/key"},
+        "multiple": {"type": "boolean"},
         "alternative": {"$ref": "#/$defs/key"},
         "speed_attribute": {"$ref": "#/$defs/key"},
+        "template": {"$ref": "#/$defs/key"},
+        "projects": {
+          "type": "object",
+          "propertyNames": {"$ref": "#/$defs/key"},
+          "additionalProperties": {"$ref": "#/$defs/key"}
+        },
+        "omits": {"$ref": "#/$defs/keys"},
+        "requires_closed": {"$ref": "#/$defs/keys"},
         "when": {
           "type": "array",
           "items": {

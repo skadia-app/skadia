@@ -739,6 +739,34 @@ func TestWorkshopCatalogRejectsInvalidDefinitions(t *testing.T) {
 			s, _ := r.Templates["bike"].Slot("chain")
 			s.When[0].OptionalValues = s.When[0].Values
 		}, "condition"},
+		{"unknown child", func(r *catalog.Registry) {
+			s, _ := r.Templates["bike"].Slot("wheel_front")
+			s.Projects["unknown"] = "front"
+		}, "projection"},
+		{"unknown omission", func(r *catalog.Registry) {
+			s, _ := r.Templates["bike"].Slot("wheel_front")
+			s.Omits[0] = "unknown"
+		}, "omission"},
+		{"mismatched type", func(r *catalog.Registry) {
+			s, _ := r.Templates["bike"].Slot("wheel_front")
+			s.Projects["hub"] = "chain"
+		}, "incompatible projected slot"},
+		{"duplicate projection", func(r *catalog.Registry) {
+			s, _ := r.Templates["bike"].Slot("wheel_front")
+			s.Projects["tire"] = "tire_rear"
+		}, "duplicate projected"},
+		{"single alternative", func(r *catalog.Registry) {
+			tpl := r.Templates["bike.wheel"]
+			for i, s := range tpl.Slots {
+				if s.Key == "tube" {
+					tpl.Slots[i].Alternative = ""
+				}
+			}
+		}, "missing alternative"},
+		{"impossible closure", func(r *catalog.Registry) {
+			s, _ := r.Templates["bike.wheel"].Slot("sealant")
+			s.RequiresClosed[0] = "tube"
+		}, "closure"},
 		{"duplicate key", func(r *catalog.Registry) { r.AddComponentType("bike.chain", catalog.Type{}) }, "duplicate"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

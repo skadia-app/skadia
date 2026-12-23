@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	gearpkg "github.com/skadia-app/skadia/services/api/internal/gear"
+	"github.com/skadia-app/skadia/services/api/internal/gear/catalog"
 	"github.com/skadia-app/skadia/services/api/internal/geargen"
 )
 
@@ -999,11 +1000,40 @@ func TestWorkshopTemplateCoverageAndInheritance(t *testing.T) {
 	for _, tc := range []struct{ template, slot, ref, offered, excluded string }{
 		{"bike", "shock", "bike.frame_design", "full_suspension", "hardtail"},
 		{"bike", "chain", "bike.drivetrain_type", "chain_derailleur", "belt_drive"},
+		{"bike.wheel", "rotor", "brake_type", "disc", "road_caliper"},
 	} {
 		tpl := r.Templates[tc.template]
 		slot, ok := tpl.Slot(tc.slot)
 		if !ok || slot.Availability(nil) != "optional" || slot.Availability(map[string]string{tc.ref: tc.offered}) != "offered" || slot.Availability(map[string]string{tc.ref: tc.excluded}) != "excluded" {
 			t.Errorf("unexpected conditions on %s.%s: %+v", tc.template, tc.slot, slot)
+		}
+	}
+}
+
+func TestWorkshopTemplatePositionsAndKeyMatching(t *testing.T) {
+	r := gearpkg.Schema.WorkshopCatalog()
+	if !reflect.DeepEqual(r, loadTestSchema(t).WorkshopCatalog()) {
+		t.Fatal("generated defaults or template references differ from the workshop source")
+	}
+	bike := r.Templates["bike"]
+	positions := bike.Positions("bike.wheel", "tire")
+	if len(positions) != 2 || positions["wheel_front"] != "tire_front" || positions["wheel_rear"] != "tire_rear" {
+		t.Fatalf("unexpected tire positions %v", positions)
+	}
+	rear, _ := bike.Slot("tire_rear")
+	if !r.Accepts(rear, "bike.front_tire") || r.Accepts(rear, "bike.wheel") || r.Accepts(rear, "bike.tire.unregistered") {
+		t.Fatal("position must match by type ancestry, independently of names")
+	}
+	chain, _ := bike.Slot("chain")
+	r.AddComponentType("custom.drive", catalog.Type{ParentKey: "bike.chain", Workshop: &catalog.PartDefaults{Icon: "other"}})
+	part, ok := r.Part("custom.drive")
+	if !ok || !r.Accepts(chain, "custom.drive") || part.Icon != "other" || part.RotationMeasurement != "chain_elongation" || part.SpeedAttribute != "bike.speeds" || chain.SpeedAttribute != "bike.speeds" {
+		t.Fatalf("rotation and speed must survive subtype inheritance: %+v", part)
+	}
+	for _, key := range []string{"tube", "sealant"} {
+		slot, _ := r.Templates["bike.wheel"].Slot(key)
+		if slot.Availability(map[string]string{"bike.tire_setup": "tubeless_ready"}) != "optional" {
+			t.Fatal("tubeless-ready alone does not determine the assembly")
 		}
 	}
 }

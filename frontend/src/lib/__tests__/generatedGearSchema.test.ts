@@ -43,6 +43,21 @@ describe('generatedGearSchema drift guard', () => {
 })
 
 describe('workshop catalog', () => {
+  it('distinguishes wheel internals and projects tires onto the existing direct positions', () => {
+    const bike = gearSchema.templates?.find(template => template.gearType === 'bike')
+    const wheel = gearSchema.templates?.find(template => template.componentType === 'bike.wheel')
+    expect(wheel).toBeDefined()
+    for (const side of ['front', 'rear']) {
+      const mount = bike?.slots.find(slot => slot.key === `wheel_${side}`)
+      expect(mount?.template).toBe(wheel?.key)
+      expect(mount?.projects?.tire).toBe(`tire_${side}`)
+    }
+    const sealant = wheel?.slots.find(slot => slot.key === 'sealant')
+    expect(sealant?.alternative).toBeTruthy()
+    expect(wheel?.slots.find(slot => slot.key === 'tube')?.alternative).toBe(sealant?.alternative)
+    expect(sealant?.requiresClosed).toEqual(['tire', 'rim_tape'])
+  })
+
   it('keeps search and display independent of behavior and rotation eligibility', () => {
     const defaults = (key: string) => gearSchema.componentTypes?.find(type => type.key === key)?.workshop
     const icons = ['wheel', 'tire', 'tube', 'rim_tape', 'spoke', 'tubeless_sealant'].map(

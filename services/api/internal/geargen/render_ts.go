@@ -164,9 +164,14 @@ export interface WorkshopSlot {
   labels?: LocalizedString;
   componentType: string;
   group?: string;
+  multiple?: boolean;
   alternative?: string;
   when?: SlotCondition[];
   speedAttribute?: string;
+  template?: string;
+  projects?: Record<string, string>;
+  omits?: string[];
+  requiresClosed?: string[];
 }
 
 export interface WorkshopTemplate {

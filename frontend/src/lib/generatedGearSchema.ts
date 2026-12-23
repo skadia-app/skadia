@@ -147,9 +147,14 @@ export interface WorkshopSlot {
   labels?: LocalizedString;
   componentType: string;
   group?: string;
+  multiple?: boolean;
   alternative?: string;
   when?: SlotCondition[];
   speedAttribute?: string;
+  template?: string;
+  projects?: Record<string, string>;
+  omits?: string[];
+  requiresClosed?: string[];
 }
 
 export interface WorkshopTemplate {
@@ -344,7 +349,25 @@ export const gearSchema: GearSchema = {
             "it": "Ruota anteriore"
           },
           "componentType": "bike.wheel",
-          "group": "wheels"
+          "group": "wheels",
+          "template": "bike.wheel",
+          "projects": {
+            "cassette": "cassette_front",
+            "hub": "hub_front",
+            "individual_spoke": "individual_spoke_front",
+            "rim": "rim_front",
+            "rim_tape": "rim_tape_front",
+            "rotor": "rotor_front",
+            "sealant": "sealant_front",
+            "spoke": "spoke_front",
+            "spoke_nipple": "spoke_nipple_front",
+            "tire": "tire_front",
+            "tube": "tube_front",
+            "valve": "valve_front"
+          },
+          "omits": [
+            "cassette"
+          ]
         },
         {
           "key": "wheel_rear",
@@ -356,7 +379,22 @@ export const gearSchema: GearSchema = {
             "it": "Ruota posteriore"
           },
           "componentType": "bike.wheel",
-          "group": "wheels"
+          "group": "wheels",
+          "template": "bike.wheel",
+          "projects": {
+            "cassette": "drivetrain",
+            "hub": "hub_rear",
+            "individual_spoke": "individual_spoke_rear",
+            "rim": "rim_rear",
+            "rim_tape": "rim_tape_rear",
+            "rotor": "rotor_rear",
+            "sealant": "sealant_rear",
+            "spoke": "spoke_rear",
+            "spoke_nipple": "spoke_nipple_rear",
+            "tire": "tire_rear",
+            "tube": "tube_rear",
+            "valve": "valve_rear"
+          }
         },
         {
           "key": "tire_front",
@@ -552,6 +590,137 @@ export const gearSchema: GearSchema = {
           "key": "pedals",
           "componentType": "bike.pedals",
           "group": "drive"
+        }
+      ]
+    },
+    {
+      "key": "bike.wheel",
+      "labels": {
+        "de": "Laufrad",
+        "en": "Wheel",
+        "es": "Rueda",
+        "fr": "Roue",
+        "it": "Ruota"
+      },
+      "componentType": "bike.wheel",
+      "attributeKeys": [
+        "bike.tire_setup",
+        "brake_type",
+        "bike.drivetrain_type"
+      ],
+      "metrics": [
+        "distance_m",
+        "moving_time_s"
+      ],
+      "slots": [
+        {
+          "key": "tire",
+          "componentType": "bike.tire"
+        },
+        {
+          "key": "hub",
+          "componentType": "bike.hub"
+        },
+        {
+          "key": "rim",
+          "componentType": "bike.rim"
+        },
+        {
+          "key": "spoke",
+          "componentType": "bike.spoke",
+          "alternative": "spokes"
+        },
+        {
+          "key": "individual_spoke",
+          "componentType": "bike.individual_spoke",
+          "multiple": true,
+          "alternative": "spokes"
+        },
+        {
+          "key": "spoke_nipple",
+          "componentType": "bike.spoke_nipple"
+        },
+        {
+          "key": "rim_tape",
+          "componentType": "bike.rim_tape"
+        },
+        {
+          "key": "valve",
+          "componentType": "bike.valve",
+          "when": [
+            {
+              "ref": "bike.tire_setup",
+              "values": [
+                "tubeless"
+              ],
+              "optionalValues": [
+                "tubeless_ready",
+                "insert"
+              ]
+            }
+          ]
+        },
+        {
+          "key": "tube",
+          "componentType": "bike.tube",
+          "alternative": "inflation",
+          "when": [
+            {
+              "ref": "bike.tire_setup",
+              "values": [
+                "clincher_tube"
+              ],
+              "optionalValues": [
+                "tubeless_ready",
+                "insert"
+              ]
+            }
+          ]
+        },
+        {
+          "key": "sealant",
+          "componentType": "bike.tubeless_sealant",
+          "alternative": "inflation",
+          "when": [
+            {
+              "ref": "bike.tire_setup",
+              "values": [
+                "tubeless"
+              ],
+              "optionalValues": [
+                "tubeless_ready",
+                "insert"
+              ]
+            }
+          ],
+          "requiresClosed": [
+            "tire",
+            "rim_tape"
+          ]
+        },
+        {
+          "key": "rotor",
+          "componentType": "bike.brake_rotor",
+          "when": [
+            {
+              "ref": "brake_type",
+              "values": [
+                "disc"
+              ]
+            }
+          ]
+        },
+        {
+          "key": "cassette",
+          "componentType": "bike.cassette",
+          "when": [
+            {
+              "ref": "bike.drivetrain_type",
+              "values": [
+                "chain_derailleur"
+              ]
+            }
+          ]
         }
       ]
     }
@@ -20029,6 +20198,29 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "axle_standard",
         "dimensions"
+      ],
+      "group": "wheels"
+    },
+    {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "spoke",
+        "scopes": [
+          "bike"
+        ]
+      },
+      "key": "bike.individual_spoke",
+      "labelDe": "Einzelspeiche",
+      "labels": {
+        "de": "Einzelspeiche",
+        "en": "Individual spoke",
+        "es": "Radio individual",
+        "fr": "Rayon individuel",
+        "it": "Raggio singolo"
+      },
+      "attributeKeys": [
+        "bike.spoke_type",
+        "bike.spoke_length_mm"
       ],
       "group": "wheels"
     }

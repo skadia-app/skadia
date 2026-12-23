@@ -27,9 +27,13 @@ func (r Registry) Validate() error {
 			return fmt.Errorf("component %q: %w", key, err)
 		}
 	}
+	checked := map[string]bool{}
 	for key, t := range r.Templates {
 		if err := r.validateTemplate(t); err != nil {
 			return fmt.Errorf("template %q: %w", key, err)
+		}
+		if err := r.checkNesting(key, checked); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -47,6 +51,25 @@ func validateParents(types map[string]Type, key string) error {
 		key = t.ParentKey
 	}
 	return fmt.Errorf("unknown or cyclic parent %q", key)
+}
+
+func (r Registry) checkNesting(key string, checked map[string]bool) error {
+	if done, seen := checked[key]; seen {
+		if !done {
+			return fmt.Errorf("cyclic template %q", key)
+		}
+		return nil
+	}
+	checked[key] = false
+	for _, slot := range r.Templates[key].Slots {
+		if slot.Template != "" {
+			if err := r.checkNesting(slot.Template, checked); err != nil {
+				return err
+			}
+		}
+	}
+	checked[key] = true
+	return nil
 }
 
 func (r Registry) knowsScope(scope string) bool {
@@ -230,6 +253,7 @@ func (r Registry) validateTemplate(t WorkshopTemplate) error {
 	}
 	seen := map[string]bool{}
 	alternatives := map[string]int{}
+	projected := map[string]bool{}
 	for _, s := range t.Slots {
 		if seen[s.Key] || s.Key == "" {
 			return fmt.Errorf("invalid or duplicate slot %q", s.Key)
@@ -240,6 +264,12 @@ func (r Registry) validateTemplate(t WorkshopTemplate) error {
 		}
 		if err := r.validateSlot(t, s); err != nil {
 			return fmt.Errorf("slot %q: %w", s.Key, err)
+		}
+		for _, pos := range s.Projects {
+			if projected[pos] {
+				return fmt.Errorf("duplicate projected position %q", pos)
+			}
+			projected[pos] = true
 		}
 	}
 	for k, n := range alternatives {
@@ -275,6 +305,44 @@ func (r Registry) validateSlot(t WorkshopTemplate, s WorkshopSlot) error {
 			if !slices.Contains(options, v) {
 				return fmt.Errorf("invalid condition value %q for %q", v, c.Ref)
 			}
+		}
+	}
+	if part.Behavior == BehaviorFill {
+		if t.ComponentType == "" || s.Multiple || len(s.RequiresClosed) == 0 || !Unique(s.RequiresClosed) {
+			return fmt.Errorf("fill requires an exclusive closed assembly")
+		}
+		for _, k := range s.RequiresClosed {
+			sibling, ok := t.Slot(k)
+			p, _ := r.Part(sibling.ComponentType)
+			if !ok || k == s.Key || p.Behavior == BehaviorFill || (s.Alternative != "" && sibling.Alternative == s.Alternative) {
+				return fmt.Errorf("invalid closure slot %q", k)
+			}
+		}
+	} else if len(s.RequiresClosed) > 0 {
+		return fmt.Errorf("only fills require closure")
+	}
+	if s.Template == "" {
+		if len(s.Projects)+len(s.Omits) > 0 {
+			return fmt.Errorf("projection or omission requires a nested template")
+		}
+		return nil
+	}
+	child, ok := r.Templates[s.Template]
+	if !ok || child.ComponentType != s.ComponentType {
+		return fmt.Errorf("missing or incompatible nested template %q", s.Template)
+	}
+	for _, k := range s.Omits {
+		if _, ok := child.Slot(k); !ok {
+			return fmt.Errorf("invalid omission %q", k)
+		}
+	}
+	for k, pos := range s.Projects {
+		local, ok := child.Slot(k)
+		if !ok || pos == "" {
+			return fmt.Errorf("invalid projection %q to %q", k, pos)
+		}
+		if direct, ok := t.Slot(pos); ok && (direct.ComponentType != local.ComponentType || direct.Multiple != local.Multiple) {
+			return fmt.Errorf("incompatible projected slot %q", pos)
 		}
 	}
 	return nil
