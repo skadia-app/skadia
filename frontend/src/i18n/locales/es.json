@@ -7033,8 +7033,11 @@
       "postings": {
         "title": "Apuntes",
         "empty": "No hay apuntes en esta selección.",
+        "partialTotal": "Solo importes conocidos",
         "dateRule": "La fecha del apunte determina el periodo. Si transfieres una pieza, se conserva la asignación original de los costes.",
         "paidBy": "Costes asignados a {{payer}}",
+        "sum": "Total",
+        "sumIn": "Total {{currency}}",
         "bareAmount": "{{amount}} · importe sin moneda"
       },
       "fields": {

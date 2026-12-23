@@ -7033,8 +7033,11 @@
       "postings": {
         "title": "Registrazioni",
         "empty": "Nessuna registrazione in questa selezione.",
+        "partialTotal": "Solo importi noti",
         "dateRule": "La data di registrazione determina il periodo. Se trasferisci un componente, l’attribuzione originale dei costi resta invariata.",
         "paidBy": "Costi attribuiti a {{payer}}",
+        "sum": "Totale",
+        "sumIn": "Totale {{currency}}",
         "bareAmount": "{{amount}} · importo senza valuta"
       },
       "fields": {

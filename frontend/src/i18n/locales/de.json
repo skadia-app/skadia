@@ -7033,8 +7033,11 @@
       "postings": {
         "title": "Buchungen",
         "empty": "Keine Buchungen in dieser Auswahl.",
+        "partialTotal": "Nur bekannte Beträge",
         "dateRule": "Für Buchungen zählt das Buchungsdatum. Überträgst du ein Teil, bleibt die ursprüngliche Zuordnung der Kosten erhalten.",
         "paidBy": "Kosten zählen zu {{payer}}",
+        "sum": "Summe",
+        "sumIn": "Summe {{currency}}",
         "bareAmount": "{{amount}} · Betrag ohne Währung"
       },
       "fields": {

@@ -304,6 +304,32 @@ describe('Workshop cost allocations and reports', () => {
     expect(screen.getByRole('option', { name: /^Kette · 19\.03\.2025 · 60,00/ })).toHaveValue('paid')
   })
 
+  it('marks the sum of the listed postings when one of them lacks a price or currency', () => {
+    const posting: CostPosting = { id: 'known', kind: 'purchase', state: 'booked', target, at, amount: '900' }
+    const sumOf = (other: Partial<CostPosting>, query = {}) => {
+      const postings = [
+        { ...posting, currency: 'EUR' },
+        { ...posting, id: 'other', ...other },
+      ]
+      const { unmount } = show(
+        <WorkshopCosts
+          costs={{ ...base, postings }}
+          rows={rows}
+          zone="Europe/Berlin"
+          query={{ gear: 'bike', ...query }}
+          onReview={review}
+        />,
+      )
+      const text = screen.getByText('Summe').textContent
+      unmount()
+      return text
+    }
+    expect(sumOf({ currency: undefined })).toBe('SummeNur bekannte Beträge')
+    expect(sumOf({ state: 'unknownPrice', amount: undefined })).toBe('SummeNur bekannte Beträge')
+    expect(sumOf({ state: 'included', amount: undefined })).toBe('Summe')
+    expect(sumOf({ currency: 'EUR', at: undefined }, { from: '2025-01-01' })).toBe('Summe')
+  })
+
   it('names only costs that count towards other equipment', () => {
     const posting = (id: string, extra: Partial<CostPosting>): CostPosting => ({
       id,

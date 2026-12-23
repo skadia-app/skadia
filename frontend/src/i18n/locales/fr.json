@@ -7033,8 +7033,11 @@
       "postings": {
         "title": "Écritures",
         "empty": "Aucune écriture dans cette sélection.",
+        "partialTotal": "Uniquement les montants connus",
         "dateRule": "La date d’écriture détermine la période. Si tu transfères une pièce, l’imputation d’origine des coûts est conservée.",
         "paidBy": "Coûts imputés à {{payer}}",
+        "sum": "Total",
+        "sumIn": "Total {{currency}}",
         "bareAmount": "{{amount}} · montant sans devise"
       },
       "fields": {

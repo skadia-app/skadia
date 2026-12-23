@@ -7033,8 +7033,11 @@
       "postings": {
         "title": "Bookings",
         "empty": "No bookings in this selection.",
+        "partialTotal": "Known amounts only",
         "dateRule": "Bookings follow their booking date. If you transfer a part, its costs still count towards the original equipment or stock.",
         "paidBy": "Costs count towards {{payer}}",
+        "sum": "Total",
+        "sumIn": "Total {{currency}}",
         "bareAmount": "{{amount}} · amount without currency"
       },
       "fields": {

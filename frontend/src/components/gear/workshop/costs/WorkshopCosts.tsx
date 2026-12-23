@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { type WorkshopTarget, type CostKind, type CostPosting } from '@/api/workshop'
 import { useAuthSessionRevision } from '@/lib/authSession'
@@ -6,6 +6,9 @@ import { useCurrentUserId } from '@/providers/UserProvider'
 import { compareChangeInstants } from '../changeTimeValue'
 import { CostNames } from './costNames'
 import { inputClass, linkClass, mutedClass } from '../controls'
+import { categoryTotal, isPartialSum, sumPostings, unitsToAmount } from './costBreakdown'
+import { useCurrencyOrder } from './currencyOrder'
+import { formatCostAmount } from './ledgerCommands'
 import { type PostingFacts, usePostingFacts } from './PostingFacts'
 import { ReceiptLinks } from './ReceiptControls'
 import type { WorkshopCostsProps } from './types'
@@ -73,7 +76,9 @@ function CostsPanel(props: WorkshopCostsProps) {
             </label>
           </div>
           {visible.length ? (
-            <PostingTable postings={visible} focused={focused} {...tableProps} />
+            <PostingTable postings={visible} focused={focused} {...tableProps}>
+              <PostingSum postings={visible} bounded={!!(query.from || query.through)} />
+            </PostingTable>
           ) : (
             <p className={mutedClass}>{t('workshop.costs.postings.empty')}</p>
           )}
@@ -93,19 +98,21 @@ interface PostingListProps extends Omit<Parameters<typeof PostingFacts>[0], 'pos
 
 /**
  * Postings with one line each: date, item, kind and amount in aligned columns where there is room; in a
- * narrow box date and kind share the second line.
+ * narrow box date and kind share the second line. Children follow the last line, e.g. the sum.
  */
 function PostingTable({
   postings,
   focused,
   ownerId,
   listProps,
+  children,
 }: {
   postings: readonly CostPosting[]
   focused?: string
   /** The equipment of the page; only postings that count towards something else name it. */
   ownerId?: string
   listProps: PostingListProps
+  children?: ReactNode
 }) {
   const { t } = useTranslation()
   return (
@@ -131,6 +138,7 @@ function PostingTable({
             />
           ))}
         </ul>
+        {children}
       </div>
     </div>
   )
@@ -201,4 +209,32 @@ function PostingRow({
 function byBookingDate(a: CostPosting, b: CostPosting) {
   if (a.at && b.at) return compareChangeInstants(b.at, a.at) || a.id.localeCompare(b.id)
   return Number(!!b.at) - Number(!!a.at)
+}
+
+/** Sum of the listed postings per currency, so a filtered list can be checked against the receipts. */
+function PostingSum({ postings, bounded }: { postings: readonly CostPosting[]; bounded: boolean }) {
+  const { t, i18n } = useTranslation()
+  const order = useCurrencyOrder()
+  const sums = [...sumPostings(postings, bounded)].sort(([a], [b]) => order(a, b))
+  if (!sums.length) return null
+  const partial = isPartialSum(postings, bounded)
+  return (
+    <dl className="space-y-1 rounded-b-xl border-t border-neutral-200 bg-neutral-50 px-4 py-2.5 text-sm font-semibold dark:border-neutral-800 dark:bg-neutral-800/40">
+      {sums.map(([currency, entry]) => (
+        <div key={currency} className="flex justify-between gap-3">
+          <dt>
+            {sums.length > 1 ? t('workshop.costs.postings.sumIn', { currency }) : t('workshop.costs.postings.sum')}
+            {partial && (
+              <span className="ms-2 text-xs font-normal text-neutral-600 dark:text-neutral-400">
+                {t('workshop.costs.postings.partialTotal')}
+              </span>
+            )}
+          </dt>
+          <dd className="tabular-nums">
+            {formatCostAmount(unitsToAmount(categoryTotal(entry)), currency, i18n.language)}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  )
 }
