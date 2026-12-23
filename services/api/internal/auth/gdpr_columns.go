@@ -18,6 +18,10 @@ package auth
 // NOTE: TOTP/2FA is not yet implemented. When totp_secret and recovery_codes
 // are introduced, add them back here.
 var ExportDenyColumns = map[string][]string{
+	// Old request receipts are meaningful only on their original installation.
+	"workshop_requests": {"body_hash", "digest", "result"},
+	// Scheduling state of the background job on this installation.
+	"workshop_takeover_checks": {"details", "checked_revision", "attempts", "next_attempt_at", "last_error", "skips", "skipped_until", "admin_notified_at"},
 	// system_artifacts_version and fusion_* cache columns are internal pipeline
 	// metadata (not PII) — exposing them in GDPR exports would leak internal
 	// server state with no value to the user.

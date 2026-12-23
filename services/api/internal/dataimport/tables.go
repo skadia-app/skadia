@@ -321,6 +321,14 @@ func allTables() []tableSpec {
 			FKFields: []string{"gear_id"},
 		},
 		{
+			// Composite PK; the database puts the remapped ids in order.
+			Name:            "gear_distinct_pairs",
+			Phase:           4,
+			FKFields:        []string{"gear_a", "gear_b"},
+			Conflict:        cmInsert,
+			IgnoreConflicts: true,
+		},
+		{
 			Name:     "route_photos",
 			Phase:    4,
 			PKField:  "id",
@@ -390,6 +398,13 @@ func allTables() []tableSpec {
 			Phase:    6,
 			PKField:  "id",
 			FKFields: []string{"gear_id", "activity_id"},
+		},
+		{
+			Name:            "workshop_assignment_reviews",
+			Phase:           6,
+			FKFields:        []string{"activity_id", "gear_id"},
+			Conflict:        cmInsert,
+			IgnoreConflicts: true,
 		},
 		{
 			Name:     "activity_lift_candidates",
@@ -689,6 +704,7 @@ func isFileRefColumn(table, col string) bool {
 // warning (as file_attachments rows without their file are).
 var requiredRefColumns = map[string][]string{
 	"device_value_rules":     {"device_id"},
+	"gear_distinct_pairs":    {"gear_a", "gear_b"},
 	"activity_tag_removals":  {"activity_id", "tag_id"},
 	"activity_gear_removals": {"activity_id", "gear_id"},
 }

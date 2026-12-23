@@ -415,6 +415,31 @@ func TestWorkshopRestoreStoredAssembly(t *testing.T) {
 	}
 }
 
+func TestWorkshopRestoreAssignmentReview(t *testing.T) {
+	pool := testDB(t)
+	owner, source, gear, activity := createTestUser(t, pool), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	started := time.Now().UTC().Truncate(time.Microsecond)
+	archive := buildExportZip(t, zipBuildOpts{
+		sourceUserID: source,
+		gear:         []map[string]any{{"id": gear, "user_id": source, "name": "Tour", "type": "bike", "scope": "bike"}},
+		activities:   []map[string]any{{"id": activity, "user_id": source, "sport_type": "cycling", "started_at": started}},
+		extraFiles: map[string][]byte{"data/workshop_assignment_reviews.json": mustMarshalJSON(t, []map[string]any{
+			{"user_id": source, "activity_id": activity, "gear_id": gear, "started_at": started, "source": "rule"},
+		})},
+	})
+	if _, err := newEngine(pool).RunImport(t.Context(), ImportInput{Source: openZipSource(t, archive), TargetUserID: owner}); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM workshop_assignment_reviews r
+ JOIN activities a ON a.id=r.activity_id AND a.user_id=r.user_id
+ JOIN gear g ON g.id=r.gear_id AND g.user_id=r.user_id
+ WHERE r.user_id=$1 AND r.started_at=$2 AND r.source='rule'`, owner, started).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("restored proposals %d: %v", count, err)
+	}
+	assertRowCount(t, pool, "activity_gear_assignments", owner, 0)
+}
+
 func TestWorkshopRestoreRespectsExistingHistory(t *testing.T) {
 	pool := testDB(t)
 	owner, source, gear, activity := createTestUser(t, pool), uuid.NewString(), uuid.NewString(), uuid.NewString()
