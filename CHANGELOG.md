@@ -80,6 +80,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Daily health summaries have the new fields `resting_heart_rate_7d_avg` and `resting_heart_rate_origin`. On days without a measured resting heart rate, the training load uses the seven-day average before the value of the profile.
 - Visibility and sharing of a segment can be changed without a new version, so it keeps its leaderboard. This also works for checkpoint courses. `PUT /api/v1/segments/{id}` accepts `visibility` and `access_scope_id` without `new_version`, and values that equal the stored ones no longer count as a change.
 - Looking up the paths and roads of an area, for example for the surface of an activity, needs less disk access. This applies to regions you import from now on, because the import stores neighbouring ways together.
+- Best efforts in activity details load much faster in accounts with many activities, most of all for activities without best efforts (#361).
 
 ### Removed
 
@@ -214,6 +215,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Publishing a route as a course answers with `400` instead of a server error if no course accepts its sport.
 - Processing a manually entered activity again keeps a description you changed or removed. Descriptions removed before this update cannot be told apart from missing ones, so they come back once.
 - Building routing tiles stops with an error when the surroundings data of an area is damaged. Before, the tiles lost the weights for forest, water, noise and traffic without a message. The existing tiles stay in use.
+- Equal best efforts keep their rank: the earlier one ranks first in personal records and in activity details. Before, their order could change from one request to the next.
 
 ### Security
 
