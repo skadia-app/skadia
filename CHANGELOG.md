@@ -62,6 +62,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
+- Notification lists and unread counts now use account-bound database permissions. Job streams keep their personal unread count separate for each account, share the count across its open tabs, and keep other accounts' updates when one count fails.
 - Running-form baselines and trends now use an account-bound database snapshot. Standard recording visibility, metric calculations, date filters and API-key scopes are unchanged.
 - Workout lists and details read templates, steps and linked activities from one consistent account-bound snapshot. Their response fields and API-key restrictions are unchanged.
 - Lift candidates and effective lift settings are read in one account-bound snapshot. Reading default settings no longer creates a settings row. Optional lift labels require a matching own effort and a visible segment.

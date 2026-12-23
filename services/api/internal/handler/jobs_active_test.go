@@ -130,3 +130,108 @@ func TestListActiveJobsSystemRowsHiddenTasksAndCancellable(t *testing.T) {
 		t.Error("non-admin does not see the own job")
 	}
 }
+
+func TestNotificationReadsAndJobCountsFollowAccount(t *testing.T) {
+	pool := testdb.Open(t)
+	h := newTestHandler(t, pool)
+	a, b := insertTestUser(t, pool), insertTestUser(t, pool)
+	day := time.Date(2026, 3, 4, 12, 0, 0, 0, time.UTC)
+	insert := func(userID string, read bool, offset int) string {
+		t.Helper()
+		var id string
+		if err := pool.QueryRow(t.Context(), `INSERT INTO notifications
+			(user_id, category, title, read, created_at)
+			VALUES ($1, 'import', 'Synthetic import completed', $2, $3) RETURNING id`,
+			userID, read, day.Add(time.Duration(offset)*time.Minute)).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	insert(a, false, 0)
+	insert(a, false, 1)
+	newestA := insert(a, true, 2)
+	newestB := insert(b, true, 3)
+
+	for _, tc := range []struct {
+		name, userID, newestID string
+		unread                 int
+	}{
+		{name: "account A", userID: a, newestID: newestA, unread: 2},
+		{name: "account B resets count to zero", userID: b, newestID: newestB, unread: 0},
+		{name: "account A again", userID: a, newestID: newestA, unread: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := func(path string, handler http.HandlerFunc) *httptest.ResponseRecorder {
+				t.Helper()
+				req := httptest.NewRequest(http.MethodGet, path, nil)
+				req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, tc.userID))
+				rec := httptest.NewRecorder()
+				handler(rec, req)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("%s: status = %d, body = %s", path, rec.Code, rec.Body.String())
+				}
+				return rec
+			}
+			var list struct {
+				Items []struct {
+					ID     string `json:"id"`
+					UserID string `json:"user_id"`
+					Read   bool   `json:"read"`
+				} `json:"items"`
+				Unread *int `json:"unread_count"`
+			}
+			rec := request("/api/v1/notifications?limit=1", h.ListNotifications)
+			if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+				t.Fatal(err)
+			}
+			if len(list.Items) != 1 {
+				t.Fatalf("items = %+v; want one newest notification", list.Items)
+			}
+			if got := list.Items[0]; got.ID != tc.newestID || got.UserID != tc.userID || !got.Read {
+				t.Errorf("newest notification = %+v; want own read notification %s", got, tc.newestID)
+			}
+			if list.Unread == nil || *list.Unread != tc.unread {
+				t.Errorf("list unread count = %v; want %d regardless of page size", list.Unread, tc.unread)
+			}
+			var count struct {
+				Unread *int `json:"unread_count"`
+			}
+			rec = request("/api/v1/notifications/unread-count", h.GetUnreadCount)
+			if err := json.Unmarshal(rec.Body.Bytes(), &count); err != nil {
+				t.Fatal(err)
+			}
+			if count.Unread == nil || *count.Unread != tc.unread {
+				t.Errorf("unread count = %v; want %d", count.Unread, tc.unread)
+			}
+
+			for _, includeCounts := range []bool{true, false} {
+				counts := jobStreamCounts{}
+				if includeCounts {
+					counts = readJobStreamCounts(t.Context(), h.DB, []string{tc.userID})(tc.userID)
+				}
+				rec := httptest.NewRecorder()
+				stream := &jobStream{h: h, w: rec, flusher: rec, userID: tc.userID,
+					lists: activeJobLists{database.JobSourceBackground: nil}}
+				if err := stream.sendJobs(counts); err != nil {
+					t.Fatal(err)
+				}
+				data := strings.TrimSuffix(strings.TrimPrefix(rec.Body.String(), "event: init\ndata: "), "\n\n")
+				var payload map[string]json.RawMessage
+				if err := json.Unmarshal([]byte(data), &payload); err != nil {
+					t.Fatal(err)
+				}
+				raw, present := payload["unread_notifications"]
+				if !includeCounts {
+					if present {
+						t.Errorf("jobs event without counts includes unread_notifications = %s", raw)
+					}
+					continue
+				}
+				var unread *int
+				if !present || json.Unmarshal(raw, &unread) != nil || unread == nil || *unread != tc.unread {
+					t.Errorf("jobs unread count = %s; want explicit integer %d", raw, tc.unread)
+				}
+			}
+		})
+	}
+}
