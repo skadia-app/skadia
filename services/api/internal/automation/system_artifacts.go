@@ -419,6 +419,9 @@ func EnsureSystemArtifactsForAllUsers(ctx context.Context, db *database.DB) erro
 			batch = append(batch, uid)
 		}
 		rows.Close()
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("read stale users: %w", err)
+		}
 		if len(batch) == 0 {
 			break
 		}

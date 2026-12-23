@@ -380,6 +380,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - When your stored settings for the heatmap and for GPS jumps cannot be loaded, the settings page says so and lets you try again. Before, it showed default values, and saving one change replaced the other settings with them. Heatmap points are no longer stored with the default spacing in this case.
 - The summit layer of the map no longer shows old colors for up to a day after an activity was excluded from statistics, deleted or grouped.
 - The import of map data for a region gives its database lock back even when the statement that releases it fails. Before, a later import of the same region could report a running import until the database connection that held the lock was closed. The same applies to the update of system tags and rules at the start and to the one-off reimport of developer fields.
+- The update of system tags and rules at the start stops with an error when it cannot read the list of accounts to the end. Before, it could end early and report that it was done.
 
 ### Security
 
