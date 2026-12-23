@@ -273,3 +273,23 @@ func TestMaintenanceValidation(t *testing.T) {
 		}
 	}
 }
+
+// Rotations follow the same rule as tasks, whatever flags they expose.
+func TestRotationProgressSharesDueRule(t *testing.T) {
+	interval := RotationInterval{Metric: DistanceM, Limit: 100}
+	for _, tc := range []struct {
+		minimum  float64
+		complete bool
+		want     DueState
+	}{{99, true, Current}, {99, false, Unclear}, {100, true, Due}, {100, false, Due}, {101, false, Overdue}} {
+		usage := RotationUsage{Minimum: tc.minimum, Complete: tc.complete}
+		p := rotationProgress(interval, usage, true, false)
+		task := MaintenanceCondition{Metric: DistanceM, Limit: 100}.due(tc.minimum, tc.complete, 0)
+		if p.State != tc.want || task != tc.want || p.Due != (tc.want == Due || tc.want == Overdue) || p.Unclear != (tc.want == Unclear) {
+			t.Fatalf("%v complete=%v: rotation %+v, task %s, want %s", tc.minimum, tc.complete, p, task, tc.want)
+		}
+		if paused := rotationProgress(interval, usage, true, true); paused.Due || paused.Unclear {
+			t.Fatalf("paused rotation raises a reminder: %+v", paused)
+		}
+	}
+}

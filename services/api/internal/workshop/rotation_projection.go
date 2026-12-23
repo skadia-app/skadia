@@ -489,6 +489,26 @@ func (r RotationView) MountChoice(id string) (RotationMountChoice, error) {
 	return RotationMountChoice{}, fmt.Errorf("no eligible member selected for rotation %q", r.ID)
 }
 
+// activeProgress returns the progress of the mounted member. A paused group
+// and a member without an interval have none.
+func (r RotationView) activeProgress() *RotationInstallProgress {
+	i := slices.IndexFunc(r.Rows, func(row RotationMemberView) bool { return row.PartID == r.ActivePartID })
+	if r.Paused || i < 0 {
+		return nil
+	}
+	return r.Rows[i].Progress
+}
+
+func RotationNotices(views []RotationView) []RotationProgress {
+	var progress []RotationProgress
+	for _, view := range views {
+		if p := view.activeProgress(); p != nil {
+			progress = append(progress, RotationProgress{view.ID, Target{PartTarget, view.ActivePartID}, p.Metric, p.Limit, p.Minimum, p.Complete})
+		}
+	}
+	return progress
+}
+
 func compareRotationNumber(a, b RotationMemberView) int {
 	switch {
 	case a.Number <= 0 && b.Number > 0:

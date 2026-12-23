@@ -272,3 +272,60 @@ func TestForecastWindowFollowsUsageRegularity(t *testing.T) {
 		t.Fatalf("notice: %+v", n)
 	}
 }
+
+// The mounted member of a running rotation gets a forecast of its swap like
+// a task on that part: with too little recent use, it names what is
+// missing; with enough, it estimates the window. The stored member and a
+// paused group get none.
+func TestForecastRotationSwap(t *testing.T) {
+	zone := time.UTC
+	at := func(day int) time.Time { return time.Date(2026, 3, day, 12, 0, 0, 0, zone) }
+	now := at(31)
+	mounts := []Span{{PartID: "chain-b", GearID: "bike", Start: at(1)}}
+	active := []ActiveSpan{{GearID: "bike", Start: at(1)}}
+	view := func(remaining float64, paused bool) []RotationView {
+		progress := func(minimum float64) *RotationInstallProgress {
+			return &RotationInstallProgress{Metric: DistanceM, Limit: 400000, Minimum: minimum, Complete: true, Remaining: new(remaining)}
+		}
+		return []RotationView{{
+			ID: "chains", ActivePartID: "chain-b", Paused: paused,
+			Rows: []RotationMemberView{{PartID: "chain-a", Progress: progress(0)}, {PartID: "chain-b", Progress: progress(400000 - remaining)}},
+		}}
+	}
+	index := func(days []int) UsageIndex {
+		var rows []Assignment
+		for i, day := range days {
+			rows = append(rows, Assignment{ActivityID: fmt.Sprint(i), GearID: "bike", StartedAt: at(day), DistanceM: new(20000.)})
+		}
+		uses, err := ResolveUsage(rows, mounts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return NewUsageIndex(uses, time.UTC)
+	}
+
+	few := view(380000, false)
+	if err := index([]int{29, 30}).ForecastRotations(now, zone, few, active, mounts); err != nil {
+		t.Fatal(err)
+	}
+	f := few[0].Rows[1].Progress.Forecast
+	if f == nil || f.Estimated || f.MissingUses != 3 || f.MissingDays != 0 || few[0].Rows[0].Progress.Forecast != nil {
+		t.Fatalf("few uses: %+v / %+v", f, few[0].Rows[0].Progress.Forecast)
+	}
+
+	enough := view(380000, false)
+	if err := index([]int{3, 8, 13, 18, 23, 28}).ForecastRotations(now, zone, enough, active, mounts); err != nil {
+		t.Fatal(err)
+	}
+	if f := enough[0].Rows[1].Progress.Forecast; f == nil || !f.Estimated || f.DueWindow == nil || f.MissingUses != 0 || f.MissingDays != 0 {
+		t.Fatalf("enough uses: %+v", f)
+	}
+
+	paused := view(380000, true)
+	if err := index([]int{29, 30}).ForecastRotations(now, zone, paused, active, mounts); err != nil {
+		t.Fatal(err)
+	}
+	if paused[0].Rows[1].Progress.Forecast != nil {
+		t.Fatal("a paused rotation got a forecast")
+	}
+}

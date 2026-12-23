@@ -115,6 +115,39 @@ func (x UsageIndex) Forecast(asOf time.Time, zone *time.Location, tasks []TaskSt
 	return out, nil
 }
 
+// ForecastRotations forecasts the swap of each running rotation as a task
+// on its mounted member: the interval is the task's single usage condition.
+// Paused groups and members without progress get none.
+func (x UsageIndex) ForecastRotations(asOf time.Time, zone *time.Location, views []RotationView, active []ActiveSpan, mounts []Span) error {
+	var tasks []TaskStatus
+	progress := map[string]*RotationInstallProgress{}
+	for _, v := range views {
+		pr := v.activeProgress()
+		if pr == nil {
+			continue
+		}
+		c := ConditionStatus{Metric: pr.Metric, Limit: pr.Limit,
+			State: pr.State, Minimum: pr.Minimum, Complete: pr.Complete}
+		if pr.Remaining != nil {
+			c.Remaining = *pr.Remaining
+		}
+		id := "rotation:" + v.ID
+		tasks = append(tasks, TaskStatus{ID: id, Target: Target{PartTarget, v.ActivePartID}, State: pr.State, Conditions: []ConditionStatus{c}})
+		progress[id] = pr
+	}
+	if len(tasks) == 0 {
+		return nil
+	}
+	forecasts, err := x.Forecast(asOf, zone, tasks, active, mounts)
+	if err != nil {
+		return err
+	}
+	for i := range forecasts {
+		progress[forecasts[i].TaskID].Forecast = &forecasts[i]
+	}
+	return nil
+}
+
 // ActiveSpans lists the proven active periods of each gear. The takeover
 // knows only that legacy gear was active at that instant, yet the
 // activities recorded with it before prove it in use since the first of
