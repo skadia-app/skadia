@@ -7033,7 +7033,8 @@
         "create": "Registrar apunte",
         "reviewPosting": "Revisar apunte",
         "changeSplit": "Cambiar la división",
-        "merge": "Fusionar duplicados"
+        "merge": "Fusionar duplicados",
+        "completePosting": "Añadir moneda y asignación"
       },
       "postings": {
         "title": "Apuntes",
@@ -7041,10 +7042,13 @@
         "noTotals": "No hay un total para esta selección.",
         "partialTotal": "Solo importes conocidos",
         "dateRule": "La fecha del apunte determina el periodo. Si transfieres una pieza, se conserva la asignación original de los costes.",
+        "related": "Compras de piezas montadas",
+        "relatedHelp": "Estos apuntes corresponden al almacén o a otro equipamiento. El total del equipamiento los excluye.",
         "paidBy": "Costes asignados a {{payer}}",
         "sum": "Total",
         "sumIn": "Total {{currency}}",
         "bareAmount": "{{amount}} · importe sin moneda",
+        "legacyAmount": "Precio de compra anterior sin moneda ni asignación: no se incluye en ningún total hasta que añadas ambas.",
         "undated": {
           "title": "Sin fecha",
           "help": "Estos apuntes no tienen fecha, así que no cuentan en ningún periodo. Indica una fecha del apunte para situarlos en uno."

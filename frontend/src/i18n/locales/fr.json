@@ -7033,7 +7033,8 @@
         "create": "Enregistrer une écriture",
         "reviewPosting": "Vérifier l’écriture",
         "changeSplit": "Modifier la répartition",
-        "merge": "Fusionner les doublons"
+        "merge": "Fusionner les doublons",
+        "completePosting": "Ajouter la devise et l’imputation"
       },
       "postings": {
         "title": "Écritures",
@@ -7041,10 +7042,13 @@
         "noTotals": "Aucun total pour cette sélection.",
         "partialTotal": "Uniquement les montants connus",
         "dateRule": "La date d’écriture détermine la période. Si tu transfères une pièce, l’imputation d’origine des coûts est conservée.",
+        "related": "Achats des pièces montées",
+        "relatedHelp": "Ces écritures concernent le stock ou un autre équipement. Le total de l’équipement les exclut.",
         "paidBy": "Coûts imputés à {{payer}}",
         "sum": "Total",
         "sumIn": "Total {{currency}}",
         "bareAmount": "{{amount}} · montant sans devise",
+        "legacyAmount": "Ancien prix d’achat sans devise ni imputation – exclu de tous les totaux tant que tu n’ajoutes pas les deux.",
         "undated": {
           "title": "Sans date",
           "help": "Ces écritures n’ont pas de date et ne comptent donc dans aucune période. Indique une date d’écriture pour les placer dans une période."

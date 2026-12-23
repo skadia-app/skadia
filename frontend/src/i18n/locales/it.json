@@ -7033,7 +7033,8 @@
         "create": "Aggiungi registrazione",
         "reviewPosting": "Controlla la registrazione",
         "changeSplit": "Modifica la ripartizione",
-        "merge": "Unisci i duplicati"
+        "merge": "Unisci i duplicati",
+        "completePosting": "Aggiungi valuta e attribuzione"
       },
       "postings": {
         "title": "Registrazioni",
@@ -7041,10 +7042,13 @@
         "noTotals": "Nessun totale disponibile per questa selezione.",
         "partialTotal": "Solo importi noti",
         "dateRule": "La data di registrazione determina il periodo. Se trasferisci un componente, l’attribuzione originale dei costi resta invariata.",
+        "related": "Acquisti dei componenti montati",
+        "relatedHelp": "Queste registrazioni appartengono al magazzino o ad altra attrezzatura. Il totale dell’attrezzatura le esclude.",
         "paidBy": "Costi attribuiti a {{payer}}",
         "sum": "Totale",
         "sumIn": "Totale {{currency}}",
         "bareAmount": "{{amount}} · importo senza valuta",
+        "legacyAmount": "Prezzo d’acquisto precedente senza valuta né attribuzione – escluso da ogni totale finché non aggiungi entrambe.",
         "undated": {
           "title": "Senza data",
           "help": "Queste registrazioni non hanno una data e quindi non contano in nessun periodo. Indica una data di registrazione per collocarle in un periodo."

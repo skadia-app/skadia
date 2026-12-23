@@ -28,7 +28,7 @@ import {
 import { useCurrencyOrder } from './currencyOrder'
 import { formatCostAmount } from './ledgerCommands'
 import { PostingEditor } from './PostingEditor'
-import { type PostingFacts, usePostingFacts } from './PostingFacts'
+import { type PostingFacts, usePostingFacts, withoutCurrency } from './PostingFacts'
 import { ReceiptLinks } from './ReceiptControls'
 import { useUsageRatio } from './usageRatio'
 import type { CostChange, WorkshopCostsProps } from './types'
@@ -66,6 +66,7 @@ function CostsPanel(props: WorkshopCostsProps) {
   const undated = costs?.undated ?? []
   const listed = [...postings, ...undated]
   const ledger = allCosts ?? costs
+  const related = (costs?.relatedPurchases ?? []).filter(posting => !listed.some(item => item.id === posting.id))
   const visible = postings.filter(item => filter === 'all' || item.kind === filter).sort(byBookingDate)
   const visibleUndated = undated.filter(item => filter === 'all' || item.kind === filter).sort(byBookingDate)
   const listProps = { rows, documents, zone, onTargetSelect, receipts: ledger?.receipts }
@@ -163,6 +164,14 @@ function CostsPanel(props: WorkshopCostsProps) {
           )}
         </section>
       )}
+      {!!related.length && (
+        <section className="space-y-2">
+          <h4 className="text-sm font-semibold">{t('workshop.costs.postings.related')}</h4>
+          <p className={mutedClass}>{t('workshop.costs.postings.relatedHelp')}</p>
+          {related.some(withoutCurrency) && <p className={mutedClass}>{t('workshop.costs.postings.legacyAmount')}</p>}
+          <PostingTable postings={[...related].sort(byBookingDate)} related {...tableProps} />
+        </section>
+      )}
       {editor &&
         createPortal(<CostDialog editor={editor} props={props} onClose={() => setEditor(null)} />, document.body)}
     </section>
@@ -185,6 +194,7 @@ interface PostingListProps extends Omit<Parameters<typeof PostingFacts>[0], 'pos
 function PostingTable({
   postings,
   focused,
+  related = false,
   ownerId,
   listProps,
   ledger,
@@ -193,6 +203,8 @@ function PostingTable({
 }: {
   postings: readonly CostPosting[]
   focused?: string
+  /** Purchases booked elsewhere: they are only shown, unless their currency is missing. */
+  related?: boolean
   /** The equipment of the page; only postings that count towards something else name it. */
   ownerId?: string
   listProps: PostingListProps
@@ -220,9 +232,10 @@ function PostingTable({
               key={posting.id}
               posting={posting}
               focused={posting.id === focused}
+              related={related}
               ownerId={ownerId}
               listProps={listProps}
-              duplicate={ledger.some(item => exactDuplicate(posting, item))}
+              duplicate={!related && ledger.some(item => exactDuplicate(posting, item))}
               onEdit={onEdit}
             />
           ))}
@@ -236,6 +249,7 @@ function PostingTable({
 function PostingRow({
   posting,
   focused,
+  related,
   ownerId,
   listProps,
   duplicate,
@@ -243,6 +257,7 @@ function PostingRow({
 }: {
   posting: CostPosting
   focused: boolean
+  related: boolean
   ownerId?: string
   listProps: PostingListProps
   duplicate: boolean
@@ -292,39 +307,52 @@ function PostingRow({
           <p className="text-xs text-neutral-600 dark:text-neutral-400">{t('workshop.costs.fields.fundingHelp')}</p>
         )}
         <ReceiptLinks ids={posting.receiptIds} documents={documents} receipts={receipts} />
+        {related && withoutCurrency(posting) && (
+          <button type="button" className={linkClass} onClick={() => onEdit({ kind: 'posting', posting })}>
+            {t('workshop.costs.actions.completePosting')}
+          </button>
+        )}
       </div>
       <span className="hidden text-neutral-600 @2xl:block dark:text-neutral-400">{kind}</span>
       <p className="max-w-40 text-end font-semibold tabular-nums">{facts.amount}</p>
       <div className="-my-1.5 flex justify-end">
-        <button
-          type="button"
-          className={`${iconClass} @max-2xl:hidden`}
-          aria-label={t('workshop.costs.actions.editNamed', { name })}
-          title={t('gearPages.actions.edit')}
-          onClick={() => onEdit({ kind: 'posting', posting })}
-        >
-          <Pencil className="size-4" aria-hidden="true" />
-        </button>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button type="button" className={iconClass} aria-label={t('workshop.costs.actions.moreNamed', { name })}>
-              <Ellipsis className="size-4" aria-hidden="true" />
+        {!related && (
+          <>
+            <button
+              type="button"
+              className={`${iconClass} @max-2xl:hidden`}
+              aria-label={t('workshop.costs.actions.editNamed', { name })}
+              title={t('gearPages.actions.edit')}
+              onClick={() => onEdit({ kind: 'posting', posting })}
+            >
+              <Pencil className="size-4" aria-hidden="true" />
             </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem onSelect={() => onEdit({ kind: 'posting', posting })}>
-              {t('gearPages.actions.edit')}
-            </DropdownMenuItem>
-            {duplicate && (
-              <DropdownMenuItem onSelect={() => onEdit({ kind: 'duplicate', posting })}>
-                {t('workshop.costs.actions.merge')}
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuItem onSelect={() => onEdit({ kind: 'reverse', posting })}>
-              {t('workshop.costs.decisions.reverse')}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  className={iconClass}
+                  aria-label={t('workshop.costs.actions.moreNamed', { name })}
+                >
+                  <Ellipsis className="size-4" aria-hidden="true" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => onEdit({ kind: 'posting', posting })}>
+                  {t('gearPages.actions.edit')}
+                </DropdownMenuItem>
+                {duplicate && (
+                  <DropdownMenuItem onSelect={() => onEdit({ kind: 'duplicate', posting })}>
+                    {t('workshop.costs.actions.merge')}
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem onSelect={() => onEdit({ kind: 'reverse', posting })}>
+                  {t('workshop.costs.decisions.reverse')}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </>
+        )}
       </div>
     </li>
   )

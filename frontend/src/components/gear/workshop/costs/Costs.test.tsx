@@ -484,6 +484,33 @@ describe('Workshop cost allocations and reports', () => {
     expect(within(usage).getByText('Pro Bewegungsstunde').nextElementSibling?.textContent).toMatch(/^0,17\s€$/)
   })
 
+  it('labels purchases of parts outside the view and marks older prices without currency', () => {
+    const legacy: CostPosting = {
+      id: 'legacy:gear_components:spare',
+      kind: 'purchase',
+      state: 'booked',
+      target: { kind: 'part', id: 'spare-tyre-1234' },
+      amount: '64.9',
+    }
+    const unnamed = { ...legacy, id: 'p3', target: { kind: 'part' as const, id: 'gone-tyre-1234' } }
+    const costs = {
+      ...base,
+      receipts: [],
+      relatedPurchases: [legacy, { ...legacy, id: 'p2', target: part }, unnamed],
+      names: { 'spare-tyre-1234': 'Ersatzreifen' },
+    }
+    show(<WorkshopCosts costs={costs} rows={rows} zone="Europe/Berlin" query={{ gear: 'bike' }} onReview={review} />)
+    expect(screen.getByText('Ersatzreifen')).toBeTruthy()
+    expect(screen.getByText('Unbekanntes Teil')).toBeTruthy()
+    expect(document.body).not.toHaveTextContent(/spare-ty|gone-ty/)
+    expect(screen.getByText('Kette')).toBeTruthy()
+    expect(screen.getAllByText('64,90 · Betrag ohne Währung')).toHaveLength(3)
+    expect(screen.queryByText(/Zuordnung der Kosten unbekannt/)).toBeNull()
+    expect(screen.getAllByText(/Älterer Kaufpreis ohne Währung/)).toHaveLength(1)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Währung und Zuordnung ergänzen' })[0])
+    expect(screen.getByRole('dialog')).toBeTruthy()
+  })
+
   it('names the receipts of a preview by the titles the preview sends', () => {
     const linked: CostPosting = {
       id: 'p-linked',

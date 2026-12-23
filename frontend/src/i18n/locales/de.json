@@ -7033,7 +7033,8 @@
         "create": "Buchung erfassen",
         "reviewPosting": "Buchung prüfen",
         "changeSplit": "Aufteilung ändern",
-        "merge": "Dubletten zusammenführen"
+        "merge": "Dubletten zusammenführen",
+        "completePosting": "Währung und Zuordnung ergänzen"
       },
       "postings": {
         "title": "Buchungen",
@@ -7041,10 +7042,13 @@
         "noTotals": "Für diese Auswahl liegt keine Summe vor.",
         "partialTotal": "Nur bekannte Beträge",
         "dateRule": "Für Buchungen zählt das Buchungsdatum. Überträgst du ein Teil, bleibt die ursprüngliche Zuordnung der Kosten erhalten.",
+        "related": "Käufe verbauter Teile",
+        "relatedHelp": "Diese Buchungen gehören zum Lager oder zu anderer Ausrüstung. Die Ausrüstungssumme enthält sie nicht.",
         "paidBy": "Kosten zählen zu {{payer}}",
         "sum": "Summe",
         "sumIn": "Summe {{currency}}",
         "bareAmount": "{{amount}} · Betrag ohne Währung",
+        "legacyAmount": "Älterer Kaufpreis ohne Währung und Zuordnung – in keiner Summe enthalten, bis du beides ergänzt.",
         "undated": {
           "title": "Ohne Datum",
           "help": "Diese Buchungen haben kein Datum und zählen deshalb in keinem Zeitraum mit. Gib ein Buchungsdatum an, um sie einem Zeitraum zuzuordnen."

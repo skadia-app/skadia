@@ -7033,7 +7033,8 @@
         "create": "Add booking",
         "reviewPosting": "Review booking",
         "changeSplit": "Change the split",
-        "merge": "Merge duplicates"
+        "merge": "Merge duplicates",
+        "completePosting": "Add currency and what it counts towards"
       },
       "postings": {
         "title": "Bookings",
@@ -7041,10 +7042,13 @@
         "noTotals": "No total is available for this selection.",
         "partialTotal": "Known amounts only",
         "dateRule": "Bookings follow their booking date. If you transfer a part, its costs still count towards the original equipment or stock.",
+        "related": "Purchases of related parts",
+        "relatedHelp": "These bookings belong to stock or other equipment. The equipment total excludes them.",
         "paidBy": "Costs count towards {{payer}}",
         "sum": "Total",
         "sumIn": "Total {{currency}}",
         "bareAmount": "{{amount}} · amount without currency",
+        "legacyAmount": "Earlier purchase price without a currency or what it counts towards – not included in any total until you add both.",
         "undated": {
           "title": "No date",
           "help": "These bookings have no date, so they count towards no period. Add a booking date to place them in one."
