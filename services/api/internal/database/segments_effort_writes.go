@@ -161,6 +161,21 @@ func LockSegmentEffortReplacementTx(ctx context.Context, tx pgx.Tx, activityID, 
 	return nil
 }
 
+// lockCurrentEffortsTx locks the current efforts matching filter, a condition on
+// se, in the order of their ids. The updates of ranks and zone marks and the
+// replacement of efforts run often and at the same time; without a common order
+// they could block each other.
+func lockCurrentEffortsTx(ctx context.Context, tx pgx.Tx, filter string, args ...any) error {
+	if _, err := tx.Exec(ctx, `
+		SELECT 1 FROM segment_efforts se
+		WHERE se.superseded_at IS NULL AND `+filter+`
+		ORDER BY se.id
+		FOR NO KEY UPDATE`, args...); err != nil {
+		return fmt.Errorf("lock segment efforts: %w", err)
+	}
+	return nil
+}
+
 // ReplaceSegmentEffortsForActivitySegments atomically replaces the matched efforts
 // for one activity across the provided segment IDs. It keeps repeated matcher runs
 // idempotent even though segment_efforts uses UUID primary keys.

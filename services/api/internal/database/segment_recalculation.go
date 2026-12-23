@@ -878,6 +878,10 @@ func markActiveSegmentEffortsSupersededTx(ctx context.Context, tx pgx.Tx, activi
 	if runID != nil {
 		reason = "recalculated_removed"
 	}
+	if err := lockCurrentEffortsTx(ctx, tx, `
+		se.activity_id = $1 AND se.user_id = $2 AND se.segment_id = ANY($3::uuid[])`, activityID, userID, segmentIDs); err != nil {
+		return nil, err
+	}
 	rows, err := tx.Query(ctx, `
 		UPDATE segment_efforts
 		SET superseded_at = NOW(),

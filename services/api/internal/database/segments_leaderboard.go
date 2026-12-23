@@ -340,8 +340,9 @@ func UpdateSegmentEffortRanksTx(ctx context.Context, tx pgx.Tx, segmentID string
 	// TimescaleDB note: both CTEs include started_at so the UPDATE WHERE clause can use the
 	// composite PK (id, started_at) — required for efficient chunk pruning on the hypertable.
 	//
-	// The UPDATE leaves unchanged efforts alone: a row it does not write is not locked, so it
-	// rarely meets a delete that removes the efforts of several activities at the same time.
+	// Unchanged efforts are neither locked nor written, so the update rarely meets a delete that
+	// removes the efforts of several activities at the same time. The others are locked in the
+	// order of their ids (lockCurrentEffortsTx).
 	_, err := tx.Exec(ctx, `
 		WITH
 			canonical AS (
@@ -394,16 +395,23 @@ func UpdateSegmentEffortRanksTx(ctx context.Context, tx pgx.Tx, segmentID string
 			FROM canonical c
 			LEFT JOIN personal_ranked pr ON pr.id = c.id AND pr.started_at = c.started_at
 			LEFT JOIN global_ranked gr ON gr.id = c.id AND gr.started_at = c.started_at
+		),
+		changed AS MATERIALIZED (
+			SELECT ru.*
+			FROM rank_updates ru
+			JOIN segment_efforts se ON se.id = ru.id AND se.started_at = ru.started_at
+			WHERE (se.rank_overall, se.is_personal_best, se.personal_rank, se.is_segment_record)
+			      IS DISTINCT FROM (ru.rank_overall, ru.is_personal_best, ru.personal_rank, ru.is_segment_record)
+			ORDER BY ru.id
+			FOR NO KEY UPDATE OF se
 		)
 		UPDATE segment_efforts se
-		SET rank_overall      = ru.rank_overall,
-		    is_personal_best  = ru.is_personal_best,
-		    personal_rank     = ru.personal_rank,
-		    is_segment_record = ru.is_segment_record
-		FROM rank_updates ru
-		WHERE se.id = ru.id AND se.started_at = ru.started_at
-		  AND (se.rank_overall, se.is_personal_best, se.personal_rank, se.is_segment_record)
-		      IS DISTINCT FROM (ru.rank_overall, ru.is_personal_best, ru.personal_rank, ru.is_segment_record)`, segmentID)
+		SET rank_overall      = c.rank_overall,
+		    is_personal_best  = c.is_personal_best,
+		    personal_rank     = c.personal_rank,
+		    is_segment_record = c.is_segment_record
+		FROM changed c
+		WHERE se.id = c.id AND se.started_at = c.started_at`, segmentID)
 	if err != nil {
 		return fmt.Errorf("update effort ranks: %w", err)
 	}
