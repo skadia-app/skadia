@@ -16,9 +16,11 @@ export function keepControlsAboveAttribution(map: HTMLElement): () => void {
   const update = () => {
     const { classList } = attribution
     const folded = classList.contains('maplibregl-compact') && !classList.contains('maplibregl-compact-show')
-    const top = map.getBoundingClientRect().bottom - attribution.getBoundingClientRect().top
-    if (folded || top <= PLAIN_LINE) holder.style.removeProperty('--map-controls-bottom')
-    else holder.style.setProperty('--map-controls-bottom', `${Math.ceil(top) + GAP}px`)
+    // Without sources to show, the map library hides the element. It then has no place to measure.
+    const { top, height } = attribution.getBoundingClientRect()
+    const needed = height === 0 ? 0 : map.getBoundingClientRect().bottom - top
+    if (folded || needed <= PLAIN_LINE) holder.style.removeProperty('--map-controls-bottom')
+    else holder.style.setProperty('--map-controls-bottom', `${Math.ceil(needed) + GAP}px`)
   }
   const observer = new ResizeObserver(update)
   observer.observe(attribution)
