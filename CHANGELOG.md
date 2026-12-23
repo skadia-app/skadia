@@ -143,6 +143,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- The gear overview and the page of a piece of equipment name its type in words. A part recorded as equipment shows the name of the part and an unknown type shows “Unknown type”; before, a technical key such as `bike.chain` appeared. The link “Check type” leads to the page where you correct it.
 - The workshop form of a part shows the type of equipment it is limited to and lets you change it. The message that such a part does not fit names this setting.
 - Lists of types name the type above also when both have the same name, as with gravel bikes.
 - When the status changes of an item prevent merging it, the preview names each of them and says what to do. Before, it asked for the same status even if both items had it.

@@ -8910,6 +8910,7 @@
       }
     },
     "home": {
+      "checkType": "Vérifier le type",
       "filterCategory": "Filtrer par catégorie",
       "allCategories": "Toutes les catégories",
       "filterStatus": "Filtrer par statut",

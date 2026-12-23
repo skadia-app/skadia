@@ -14,6 +14,7 @@ import GearDetailHeader from '@/components/gear/detail/GearDetailHeader'
 import GearDetailTabs from '@/components/gear/detail/GearDetailTabs'
 import BikeSetupsSection from '@/components/gear/detail/BikeSetupsSection'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { EquipmentTypeCheck } from '@/components/gear/workshop/account/equipment'
 import { EquipmentCare } from '@/components/gear/workshop/detail/EquipmentCare'
 import { EquipmentComponents } from '@/components/gear/workshop/detail/EquipmentComponents'
 import { EquipmentCosts } from '@/components/gear/workshop/detail/EquipmentCosts'
@@ -260,6 +261,8 @@ function WorkshopDetail({
       <WorkshopHeader
         gear={gear}
         equipment={equipment}
+        row={view.gear}
+        typeCheck={view.gear && !selection.historical && <EquipmentTypeCheck row={view.gear} links={links} />}
         totals={view.gear?.totals}
         selection={selection}
         zone={view.zone}

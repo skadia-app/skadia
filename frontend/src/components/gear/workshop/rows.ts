@@ -41,6 +41,11 @@ export function confirmed(row: Pick<WorkshopRow, 'review'>) {
   return row.review === 'confirmed' || row.review === 'none'
 }
 
+/** Whether equipment has a type that has to be checked: a part type, an ambiguous or an unknown one. */
+export function needsTypeCheck(row: Pick<WorkshopRow, 'classification' | 'review' | 'target'>) {
+  return !!row.classification && row.target.kind === 'gear' && confirmed(row)
+}
+
 /** Whether an entry can take or become part of a mounting: confirmed and neither retired nor used up. */
 export function usable(row: Pick<WorkshopRow, 'review' | 'at'>) {
   return confirmed(row) && row.at.state !== 'retired' && row.at.state !== 'consumed'

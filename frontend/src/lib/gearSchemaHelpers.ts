@@ -3,6 +3,7 @@
 
 import type { GearSchema, GearType, Attribute, OptionValue } from './generatedGearSchema'
 import type { GearDefaultSportPredicate } from '@/api/types'
+import { i18n } from '@/i18n/i18n'
 import { localizeString } from '@/i18n/localizedString'
 import { SUPPORTED_LANGUAGES, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import type { GearCategoryScope, GearTypeOption } from './gearSchemaTypes'
@@ -92,9 +93,22 @@ const LEGACY_GEAR_TYPE_SCOPES: Partial<Record<string, GearCategoryScope>> = {
   climbing_harness: 'climb',
 }
 
-export function gearTypeLabel(schema: GearSchema, typeKey: string, language?: SupportedLanguage): string {
+/** The name of an equipment type; equipment stored with a part type gets the name of that part. Undefined if unknown. */
+export function knownGearTypeLabel(
+  schema: GearSchema,
+  typeKey: string,
+  language?: SupportedLanguage,
+): string | undefined {
   const path = gearTypePathLabel(schema, typeKey, language)
-  return path !== typeKey ? path : (LEGACY_GEAR_TYPE_LABELS[typeKey] ?? typeKey)
+  if (path !== typeKey) return path
+  return LEGACY_GEAR_TYPE_LABELS[typeKey] ?? componentTypeLabel(schema, typeKey, language)
+}
+
+/** The name of an equipment type for display, which never shows the key of an unknown type. */
+export function gearTypeLabel(schema: GearSchema, typeKey: string, language?: SupportedLanguage): string {
+  return (
+    knownGearTypeLabel(schema, typeKey, language) ?? i18n.t('workshop.review.classification.unknown', { lng: language })
+  )
 }
 
 export function gearTypeScope(schema: GearSchema, typeKey: string, fallbackScope?: string | null): GearCategoryScope {

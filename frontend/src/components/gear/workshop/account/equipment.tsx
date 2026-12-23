@@ -11,6 +11,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router-dom'
 import type { WorkshopQuery, WorkshopRow, WorkshopStatus } from '@/api/workshop'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { useGearSchema } from '@/lib/gearSchema'
@@ -23,8 +24,9 @@ import { careTone } from '../maintenance/careTone'
 import { type Attention, countTexts } from '../maintenance/noticeState'
 import { purchaseAge } from '../partAge'
 import { equipmentMetrics, equipmentTypeLabel, statusLabel } from '../partPresentation'
+import { needsTypeCheck } from '../rows'
 import { useWorkshopNotice } from '../useWorkshopNotice'
-import type { useWorkshopLinks } from '../workshopLinks'
+import { typeCheckLocation, type useWorkshopLinks } from '../workshopLinks'
 
 export const equipmentStatuses = ['active', 'stored', 'retired', 'all'] as const
 type EquipmentStatusFilter = (typeof equipmentStatuses)[number]
@@ -161,6 +163,26 @@ export function EquipmentPicture({
     >
       {renderImage?.(row, size) ?? <Icon className={large ? 'size-6' : 'size-4'} aria-hidden="true" />}
     </span>
+  )
+}
+
+/** Leads from equipment with a wrong or unknown type to its correction. */
+export function EquipmentTypeCheck({
+  row,
+  links,
+  className = '',
+}: {
+  row: WorkshopRow
+  links: Pick<EquipmentViewProps['links'], 'url'>
+  className?: string
+}) {
+  const { t } = useTranslation()
+  if (!needsTypeCheck(row)) return null
+  return (
+    <Link to={links.url(undefined, typeCheckLocation)} className={`${linkClass} ${className}`}>
+      {t('workshop.home.checkType')}
+      <span className="sr-only">: {row.name}</span>
+    </Link>
   )
 }
 

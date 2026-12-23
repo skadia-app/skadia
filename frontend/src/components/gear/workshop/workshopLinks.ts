@@ -15,6 +15,9 @@ function noticeLocation(n: Pick<Notice, 'kind' | 'id'>): Record<string, string |
   }
 }
 
+/** Location edits that open the page where the type of equipment is corrected. */
+export const typeCheckLocation = { tab: 'review', activity: null, asOf: null }
+
 function gearHref(id?: string, search = new URLSearchParams()) {
   const params = search.toString()
   return '/gear' + (id ? '/' + encodeURIComponent(id) : '') + (params ? '?' + params : '')

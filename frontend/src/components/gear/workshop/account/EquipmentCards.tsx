@@ -1,7 +1,13 @@
 import { Link } from 'react-router-dom'
 import type { WorkshopRow } from '@/api/workshop'
 import { OpeningNote } from '../OpeningNote'
-import { EquipmentCareChips, EquipmentPicture, useEquipmentFacts, type EquipmentViewProps } from './equipment'
+import {
+  EquipmentCareChips,
+  EquipmentPicture,
+  EquipmentTypeCheck,
+  useEquipmentFacts,
+  type EquipmentViewProps,
+} from './equipment'
 
 /** Equipment as cards; shows exactly the rows and order of the list layout. */
 export function EquipmentCards({ rows, links, renderImage, nameDetails, zone }: EquipmentViewProps) {
@@ -30,11 +36,11 @@ function EquipmentCard({
 }: { row: WorkshopRow; detail?: string } & Omit<EquipmentViewProps, 'rows' | 'nameDetails'>) {
   const facts = useEquipmentFacts(row, zone)
   return (
-    <li className="min-w-0 rounded-xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-950">
+    <li className="flex min-w-0 flex-col rounded-xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-950">
       {/* The chips sum up the maintenance; the notices themselves are listed once, beside the cards. */}
       <Link
         to={links.url(row.target.id)}
-        className="group flex h-full min-w-0 gap-3 rounded-xl p-3 focus-visible:outline-2 focus-visible:outline-accent-DEFAULT"
+        className="group flex min-w-0 grow gap-3 rounded-xl p-3 focus-visible:outline-2 focus-visible:outline-accent-DEFAULT"
       >
         <EquipmentPicture row={row} Icon={facts.Icon} renderImage={renderImage} size="large" />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -53,6 +59,8 @@ function EquipmentCard({
           <EquipmentCareChips row={row} className="pt-1.5" />
         </div>
       </Link>
+      {/* Lines up with the texts beside the picture. */}
+      <EquipmentTypeCheck row={row} links={links} className="mb-3 ml-20 self-start" />
     </li>
   )
 }

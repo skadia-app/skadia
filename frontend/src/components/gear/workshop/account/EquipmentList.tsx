@@ -6,6 +6,7 @@ import {
   EquipmentCareChips,
   EquipmentNotice,
   EquipmentPicture,
+  EquipmentTypeCheck,
   useEquipmentFacts,
   type EquipmentViewProps,
 } from './equipment'
@@ -63,6 +64,7 @@ function EquipmentLine({
         <ChevronRight className="size-4 shrink-0 text-neutral-400 @xl:col-start-6 @xl:row-start-1" aria-hidden="true" />
       </Link>
       <div className="ps-11">
+        <EquipmentTypeCheck row={row} links={links} />
         <EquipmentNotice row={row} links={links} />
       </div>
     </li>

@@ -4,7 +4,13 @@ import { i18n } from '@/i18n/i18n'
 import type { SupportedLanguage } from '@/i18n/languages'
 import { localizeString } from '@/i18n/localizedString'
 import type { EffectiveGearSchema } from '@/lib/gearSchema'
-import { componentTypeLabel, gearSchemaLabel, gearTypeLabel, gearTypeScope } from '@/lib/gearSchemaHelpers'
+import {
+  componentTypeLabel,
+  gearSchemaLabel,
+  gearTypeLabel,
+  gearTypeScope,
+  knownGearTypeLabel,
+} from '@/lib/gearSchemaHelpers'
 import type { GearCategoryScope } from '@/lib/gearSchemaTypes'
 import type { LocalizedString, WorkshopSlot, WorkshopTemplate } from '@/lib/generatedGearSchema'
 import { position as catalogPosition } from './catalog/model'
@@ -121,8 +127,11 @@ export function equipmentTypeLabel(
   row: Pick<WorkshopRow, 'typeKey' | 'identity'>,
   language: SupportedLanguage,
 ) {
-  const label = gearTypeLabel(schema, row.typeKey, language)
-  return label === row.typeKey ? recordedLabel(row, language) || label : label
+  return (
+    knownGearTypeLabel(schema, row.typeKey, language) ||
+    recordedLabel(row, language) ||
+    gearTypeLabel(schema, row.typeKey, language)
+  )
 }
 
 /**
@@ -130,10 +139,8 @@ export function equipmentTypeLabel(
  * the catalog does not know stays as it was written.
  */
 export function recordedTypeLabel(schema: EffectiveGearSchema, row: WorkshopRow, language: SupportedLanguage) {
-  const part = componentTypeLabel(schema, row.typeKey, language)
-  if (row.target.kind === 'part') return part ?? row.typeKey
-  const gear = gearTypeLabel(schema, row.typeKey, language)
-  return gear === row.typeKey ? (part ?? gear) : gear
+  const label = row.target.kind === 'part' ? componentTypeLabel : knownGearTypeLabel
+  return label(schema, row.typeKey, language) ?? row.typeKey
 }
 
 /** The position on the equipment that a position of an assembly takes where the assembly sits, e.g. its rotor. */

@@ -22,7 +22,7 @@ import {
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import type { Gear, GearStatus } from '@/api/types'
-import type { WorkshopMetric, WorkshopTotals } from '@/api/workshop'
+import type { WorkshopMetric, WorkshopRow, WorkshopTotals } from '@/api/workshop'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { useGearSchema } from '@/lib/gearSchema'
 import { gearTypeLabel, gearTypeScope } from '@/lib/gearSchemaHelpers'
@@ -32,7 +32,7 @@ import { careTone } from './maintenance/careTone'
 import { activityLabel } from './activityLabel'
 import { formatWorkshopTotal } from './format'
 import { useDuplicateNameDetails } from './equipmentNames'
-import { equipmentMetrics } from './partPresentation'
+import { equipmentMetrics, equipmentTypeLabel } from './partPresentation'
 import type { useWorkshopSelection } from './selection'
 import { gearArt } from './gearArt'
 import { stickyHeaderOffset } from './stickyOffset'
@@ -60,6 +60,10 @@ export interface WorkshopHeaderProps {
   /** Equipment to switch to; brand, model and dates set apart equipment that shares a name. */
   equipment?: readonly (Pick<Gear, 'id' | 'name'> &
     Partial<Pick<Gear, 'brand' | 'model' | 'purchased_at' | 'created_at'>>)[]
+  /** The workshop entry of the equipment; it keeps the recorded name of a type the catalog no longer has. */
+  row?: WorkshopRow
+  /** Where the type is corrected, for equipment with a wrong or unknown one. */
+  typeCheck?: ReactNode
   totals?: WorkshopTotals
   selection: ReturnType<typeof useWorkshopSelection>
   zone?: string
@@ -100,6 +104,8 @@ const metrics: { metric: WorkshopMetric; label?: string; icon: LucideIcon }[] = 
 export function WorkshopHeader({
   gear,
   equipment,
+  row,
+  typeCheck,
   totals,
   selection,
   zone,
@@ -123,7 +129,8 @@ export function WorkshopHeader({
   const language = supportedLanguageFrom(i18n.language)
   const scope = gear && gearTypeScope(schema, gear.type, gear.scope)
   const statusLabel = gear && t(`gearPages.status.${gear.status}`)
-  const typeLabel = gear && gearTypeLabel(schema, gear.type, language)
+  const typeLabel =
+    gear && (row ? equipmentTypeLabel(schema, row, language) : gearTypeLabel(schema, gear.type, language))
   const details = gear && [typeLabel, brandModelName(gear)].filter(Boolean).join(' · ')
   const choices = equipment ?? []
   const nameDetails = useDuplicateNameDetails(choices, choices)
@@ -278,6 +285,7 @@ export function WorkshopHeader({
               {details && (
                 <p className="mt-1 hidden text-sm text-neutral-600 sm:block dark:text-neutral-400">{details}</p>
               )}
+              {typeCheck}
             </div>
           </div>
           {!rangeShown && (
