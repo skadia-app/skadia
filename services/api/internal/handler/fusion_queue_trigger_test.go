@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
@@ -18,6 +19,19 @@ import (
 
 func insertGPSActivityWithTrack(t *testing.T, db *database.DB, userID string, startedAt, endedAt time.Time, latBase, lngBase float64) string {
 	t.Helper()
+	return insertGPSActivityWithPoints(t, db, userID, startedAt, endedAt, fusionTestTrack(startedAt, latBase, lngBase))
+}
+
+// insertPartialRecording covers only the first half of the route of
+// insertGPSActivityWithTrack: a candidate that is not grouped on its own.
+func insertPartialRecording(t *testing.T, db *database.DB, userID string, startedAt, endedAt time.Time, latBase, lngBase float64) string {
+	t.Helper()
+	track := fusionTestTrack(startedAt, latBase, lngBase)
+	return insertGPSActivityWithPoints(t, db, userID, startedAt, endedAt, track[:len(track)/2])
+}
+
+func insertGPSActivityWithPoints(t *testing.T, db *database.DB, userID string, startedAt, endedAt time.Time, points []model.StreamPoint) string {
+	t.Helper()
 	ctx := context.Background()
 	actID := uuid.NewString()
 	if _, err := db.Pool.Exec(ctx,
@@ -26,17 +40,6 @@ func insertGPSActivityWithTrack(t *testing.T, db *database.DB, userID string, st
 		actID, userID, startedAt, endedAt,
 	); err != nil {
 		t.Fatalf("insert GPS activity: %v", err)
-	}
-
-	points := make([]model.StreamPoint, 20)
-	for i := range points {
-		lat := latBase + float64(i)*0.0005
-		lng := lngBase + float64(i)*0.0005
-		points[i] = model.StreamPoint{
-			Time: startedAt.Add(time.Duration(i*10) * time.Second),
-			Lat:  &lat,
-			Lng:  &lng,
-		}
 	}
 	if err := db.InsertStreams(ctx, actID, points); err != nil {
 		t.Fatalf("insert GPS streams: %v", err)
@@ -246,32 +249,16 @@ func TestRunFusionQueueCompute_NotifiesOnlyOnNewCandidates(t *testing.T) {
 	insertGPSActivityWithTrack(t, db, userID, base, base.Add(16*time.Minute), 47.0, 11.0)
 	insertGPSActivityWithTrack(t, db, userID, base.Add(3*time.Hour), base.Add(4*time.Hour), 47.0, 11.0)
 
-	state, err := db.GetFusionCacheState(ctx, userID)
-	if err != nil {
-		t.Fatalf("GetFusionCacheState: %v", err)
-	}
-	jobID, created, err := db.InsertBackgroundJobGuarded(ctx, userID, "fusion_queue_compute", nil, nil, 0)
-	if err != nil || !created {
-		t.Fatalf("InsertBackgroundJobGuarded: created=%v err=%v", created, err)
-	}
-	h.runFusionQueueCompute(ctx, jobID, userID, state.InvalidationSeq)
+	runFusionJob(t, h, userID)
 
 	if notifs := countUserRows(t, db, "notifications", userID); notifs != 0 {
 		t.Fatalf("notifications after 0-candidate run = %d, want 0", notifs)
 	}
 
-	// 2. Add an overlapping duplicate recording of the first ride → 1 candidate, 1 fusion notification.
-	insertGPSActivityWithTrack(t, db, userID, base.Add(time.Minute), base.Add(16*time.Minute), 47.0, 11.0)
+	// 2. Add a partial recording of the first ride → 1 candidate, 1 fusion notification.
+	insertPartialRecording(t, db, userID, base.Add(time.Minute), base.Add(16*time.Minute), 47.0, 11.0)
 
-	state, err = db.GetFusionCacheState(ctx, userID)
-	if err != nil {
-		t.Fatalf("GetFusionCacheState (dup): %v", err)
-	}
-	jobID2, created, err := db.InsertBackgroundJobGuarded(ctx, userID, "fusion_queue_compute", nil, nil, 0)
-	if err != nil || !created {
-		t.Fatalf("InsertBackgroundJobGuarded #2: created=%v err=%v", created, err)
-	}
-	h.runFusionQueueCompute(ctx, jobID2, userID, state.InvalidationSeq)
+	runFusionJob(t, h, userID)
 
 	notifs, err := db.ListNotifications(ctx, userID, 10)
 	if err != nil {
@@ -291,18 +278,18 @@ func TestRunFusionQueueCompute_NotifiesOnlyOnNewCandidates(t *testing.T) {
 	if err := db.InvalidateFusionCache(ctx, userID); err != nil {
 		t.Fatalf("InvalidateFusionCache: %v", err)
 	}
-	state, err = db.GetFusionCacheState(ctx, userID)
-	if err != nil {
-		t.Fatalf("GetFusionCacheState #3: %v", err)
-	}
-	jobID3, created, err := db.InsertBackgroundJobGuarded(ctx, userID, "fusion_queue_compute", nil, nil, 0)
-	if err != nil || !created {
-		t.Fatalf("InsertBackgroundJobGuarded #3: created=%v err=%v", created, err)
-	}
-	h.runFusionQueueCompute(ctx, jobID3, userID, state.InvalidationSeq)
+	runFusionJob(t, h, userID)
 
 	if total := countUserRows(t, db, "notifications", userID); total != 1 {
 		t.Fatalf("notifications after repeat recompute = %d, want still 1", total)
+	}
+
+	// 4. A second full recording is grouped with the first one. Only its pair
+	// with the partial recording is left to decide.
+	insertGPSActivityWithTrack(t, db, userID, base, base.Add(16*time.Minute), 47.0, 11.0)
+	runFusionJob(t, h, userID)
+	if got := fusionAnnouncements(t, db, userID); !slices.Equal(got, []string{"1", "1"}) {
+		t.Fatalf("announced candidates = %v, want [1 1]", got)
 	}
 }
 
@@ -317,10 +304,6 @@ func TestRunFusionQueueCompute_CancelledUsesDetachedCompletion(t *testing.T) {
 	insertGPSActivityWithTrack(t, db, userID, base, base.Add(30*time.Minute), 47.0, 11.0)
 	insertGPSActivityWithTrack(t, db, userID, base.Add(time.Minute), base.Add(30*time.Minute), 47.0, 11.0)
 
-	state, err := db.GetFusionCacheState(ctx, userID)
-	if err != nil {
-		t.Fatalf("GetFusionCacheState: %v", err)
-	}
 	jobID, created, err := db.InsertBackgroundJobGuarded(ctx, userID, "fusion_queue_compute", nil, nil, 0)
 	if err != nil || !created {
 		t.Fatalf("InsertBackgroundJobGuarded: created=%v err=%v", created, err)
@@ -330,7 +313,7 @@ func TestRunFusionQueueCompute_CancelledUsesDetachedCompletion(t *testing.T) {
 	cancel()
 
 	h := &Handler{DB: db, FusionQueueDebounce: -1}
-	h.runFusionQueueCompute(cancelledCtx, jobID, userID, state.InvalidationSeq)
+	h.runFusionQueueCompute(cancelledCtx, jobID, userID)
 
 	var status string
 	var errText *string
@@ -377,17 +360,8 @@ func TestRunFusionQueueCompute_DismissedPairExcludedFromCliqueIntegration(t *tes
 		t.Fatalf("seed dismissed candidate: %v", err)
 	}
 
-	state, err := db.GetFusionCacheState(ctx, userID)
-	if err != nil {
-		t.Fatalf("GetFusionCacheState: %v", err)
-	}
-	jobID, created, err := db.InsertBackgroundJobGuarded(ctx, userID, "fusion_queue_compute", nil, nil, 0)
-	if err != nil || !created {
-		t.Fatalf("InsertBackgroundJobGuarded: created=%v err=%v", created, err)
-	}
-
 	h := &Handler{DB: db, FusionQueueDebounce: -1}
-	h.runFusionQueueCompute(ctx, jobID, userID, state.InvalidationSeq)
+	runFusionJob(t, h, userID)
 
 	groups, err := db.GetRecordingGroupsForUser(ctx, userID, 10, 0)
 	if err != nil {

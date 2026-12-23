@@ -37,7 +37,7 @@ func TestRunCliqueIntegration_GroupsOnlyMutuallyCoveringPairs(t *testing.T) {
 	insertPair(full2, partial, 12)
 
 	h := &Handler{DB: db}
-	if err := h.runCliqueIntegration(ctx, userID, 75); err != nil {
+	if err := h.runCliqueIntegration(ctx, userID, 75, nil); err != nil {
 		t.Fatalf("runCliqueIntegration: %v", err)
 	}
 

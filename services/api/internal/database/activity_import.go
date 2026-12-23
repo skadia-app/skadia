@@ -203,11 +203,31 @@ func importSettingsOn(ctx context.Context, q Querier, userID string) (*model.Imp
 	return &s, nil
 }
 
-// UpdateImportSettings saves the user's import preferences.
+// UpdateImportSettings saves the user's import preferences. A changed overlap
+// threshold or time window makes the fusion candidates stale; the next pass
+// finds out which pairs it affects.
 func (db *DB) UpdateImportSettings(ctx context.Context, userID string, s *model.ImportSettings) error {
-	_, err := db.Pool.Exec(ctx,
-		`UPDATE users SET import_conflict_strategy = $2, gps_duplicate_threshold = $3, fusion_time_window_min = $4 WHERE id = $1`,
-		userID, s.ConflictStrategy, s.GPSDuplicateThreshold, s.FusionTimeWindowMin,
-	)
-	return err
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		var changed bool
+		err := tx.QueryRow(ctx,
+			`WITH old AS (
+			     SELECT id, gps_duplicate_threshold, fusion_time_window_min FROM users WHERE id = $1 FOR NO KEY UPDATE
+			 )
+			 UPDATE users u
+			 SET import_conflict_strategy = $2, gps_duplicate_threshold = $3, fusion_time_window_min = $4
+			 FROM old WHERE u.id = old.id
+			 RETURNING old.gps_duplicate_threshold <> $3 OR old.fusion_time_window_min <> $4`,
+			userID, s.ConflictStrategy, s.GPSDuplicateThreshold, s.FusionTimeWindowMin,
+		).Scan(&changed)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("update import settings: %w", err)
+		}
+		if !changed {
+			return nil
+		}
+		return invalidateFusionCacheOn(ctx, tx, userID)
+	})
 }

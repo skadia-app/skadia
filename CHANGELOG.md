@@ -110,6 +110,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The import history shows why a file was skipped, for example because it is already present, disabled on the device or outside the selected period. Before, every skipped file was called a duplicate.
 - FIT files that add nothing count as skipped in the import history: a course or segment that is already present, a segment that is disabled on the device, and a sensor file or workout without usable data. The response to such an upload contains `skip_reason`.
 - The dialog for a sport type conflict shows each source once, as a card you select. The third card keeps the current sport and names it. Before you apply a sport, you can switch electric assist, indoor and virtual on or off if they fit the sport. The import queue calls the matching button “Keep current” instead of “Discard”.
+- The search for possible duplicates (fusion candidates) compares only new and changed recordings with those of the same time instead of all of them after every import, deletion or change. Changes during a run no longer repeat the whole search, and an interrupted run continues where it stopped. The first search after the update compares all recordings once. Saving the import settings compares only the pairs that a changed overlap threshold or time window concerns.
 
 ### Removed
 
@@ -305,6 +306,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Photos you uploaded without a capture time or without exactly one matching activity can be assigned in the import queue. Before, this ended with an error.
 - After you answer a sport type conflict, the activity, the activity lists and the import queue show the result at once.
 - The time window of the search for fusion candidates stays between 1 and 120 minutes. `PUT /api/v1/settings/import` stores 30 minutes instead of a value outside of this range, and a value outside of it that was stored before counts as 30 minutes.
+- Notifications about fusion candidates count only those that are left for you to decide. Before, they also counted recordings that were grouped automatically, and the page of the candidates could be empty.
 
 ### Security
 

@@ -94,7 +94,7 @@ func TestRunCliqueIntegration_NewGroupPrimaryByCoveredTime(t *testing.T) {
 	insertPrimaryChoiceCandidate(t, pool, userID, partial, full, 99, 8, 3)
 
 	h := &Handler{DB: db}
-	if err := h.runCliqueIntegration(ctx, userID, 75); err != nil {
+	if err := h.runCliqueIntegration(ctx, userID, 75, nil); err != nil {
 		t.Fatalf("runCliqueIntegration: %v", err)
 	}
 	g, err := db.GetRecordingGroupForActivity(ctx, full)
@@ -159,7 +159,7 @@ func TestRunCliqueIntegration_JoinKeepsUserAndLegacyPrimary(t *testing.T) {
 			insertPrimaryChoiceCandidate(t, pool, userID, b, joiner, 97, 5, 2)
 
 			h := &Handler{DB: db}
-			if err := h.runCliqueIntegration(ctx, userID, 75); err != nil {
+			if err := h.runCliqueIntegration(ctx, userID, 75, nil); err != nil {
 				t.Fatalf("runCliqueIntegration: %v", err)
 			}
 			if jg, err := db.GetRecordingGroupForActivity(ctx, joiner); err != nil || jg == nil || jg.ID != g.ID {

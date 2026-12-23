@@ -41,8 +41,5 @@ func (h *Handler) UpdateImportSettings(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed", r.URL.Path)
 		return
 	}
-	if err := h.DB.InvalidateFusionCache(r.Context(), userID); err != nil {
-		slog.Warn("invalidate fusion cache after import settings update", "error", err)
-	}
 	httputil.WriteJSON(w, http.StatusOK, s)
 }

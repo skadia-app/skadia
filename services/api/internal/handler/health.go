@@ -135,6 +135,10 @@ type Handler struct {
 	fusionQueueMu       sync.Mutex
 	fusionQueueTimers   map[string]*time.Timer
 	fusionQueueClosed   bool
+	// fusionCompare and fusionRetryDelay replace the route comparison and the
+	// waits (fusionRetryDelay) of fusion_queue_compute in tests.
+	fusionCompare    fusionPairCompare
+	fusionRetryDelay func(failed int) time.Duration
 
 	// jobStreams watches the job lists for this process's open job streams.
 	jobStreams jobStreamWatch

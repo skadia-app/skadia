@@ -174,7 +174,8 @@ var fusionPartnersSQL = `
         LIMIT 10`
 
 // FindFusionCandidates lists the partners of one activity by the rule of
-// fusionPartnersSQL.
+// fusionPartnersSQL. The candidate job lists all pairs at once
+// (LoadFusionPass); this is the reference its tests compare with.
 func (db *DB) FindFusionCandidates(ctx context.Context, userID string, activityID string, timeWindowMin int) ([]string, error) {
 	if timeWindowMin <= 0 {
 		timeWindowMin = model.DefaultFusionTimeWindowMin
@@ -418,14 +419,11 @@ func (db *DB) ReplaceFusionCandidates(ctx context.Context, userID string, candid
 	return err
 }
 
-// SyncEmptyFusionCandidatesIfUnchanged atomically clears non-dismissed fusion
-// candidates and advances fusion_computed_seq when a user has fewer than two
-// eligible GPS activities, no running fusion_queue_compute job, and no newer
-// invalidation has occurred since expectedInvalidationSeq.
-// Locks users FOR NO KEY UPDATE first and prunes unlocked rows via FOR UPDATE
-// SKIP LOCKED to avoid deadlocking with concurrent DELETE FROM activities.
-// Returns true if the fast-path sync was applied, or false if skipped because
-// state changed concurrently or locked rows prevented a full sync.
+// SyncEmptyFusionCandidatesIfUnchanged applies an empty pass when a user has
+// fewer than two eligible GPS activities, no running fusion_queue_compute job,
+// and no newer invalidation has occurred since expectedInvalidationSeq.
+// Returns true if the cache is computed now, or false if skipped because state
+// changed concurrently or locked rows prevented a full sync.
 func (db *DB) SyncEmptyFusionCandidatesIfUnchanged(ctx context.Context, userID string, expectedInvalidationSeq int64) (bool, error) {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
@@ -433,25 +431,21 @@ func (db *DB) SyncEmptyFusionCandidatesIfUnchanged(ctx context.Context, userID s
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
-	if _, err := tx.Exec(ctx,
-		`SELECT pg_advisory_xact_lock(hashtextextended('fusion_candidates:' || $1, 0))`,
-		userID,
-	); err != nil {
-		return false, fmt.Errorf("acquire fusion_candidates advisory lock: %w", err)
+	if err := lockFusionPassesTx(ctx, tx, userID); err != nil {
+		return false, err
 	}
 
-	var currentInvalidationSeq, currentComputedSeq int64
+	var currentInvalidationSeq int64
 	if err := tx.QueryRow(ctx,
-		`SELECT fusion_invalidation_seq, fusion_computed_seq
-		 FROM users WHERE id = $1 FOR NO KEY UPDATE`,
+		`SELECT fusion_invalidation_seq FROM users WHERE id = $1 FOR NO KEY UPDATE`,
 		userID,
-	).Scan(&currentInvalidationSeq, &currentComputedSeq); err != nil {
+	).Scan(&currentInvalidationSeq); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return false, nil
 		}
 		return false, fmt.Errorf("load user fusion sequence: %w", err)
 	}
-	if currentInvalidationSeq != expectedInvalidationSeq || currentComputedSeq >= expectedInvalidationSeq {
+	if currentInvalidationSeq != expectedInvalidationSeq {
 		return false, nil
 	}
 
@@ -486,47 +480,14 @@ func (db *DB) SyncEmptyFusionCandidatesIfUnchanged(ctx context.Context, userID s
 		return false, nil
 	}
 
-	if _, err := tx.Exec(ctx,
-		`DELETE FROM fusion_candidates fc
-		 WHERE (fc.user_id, fc.activity_id_a, fc.activity_id_b) IN (
-			SELECT fc2.user_id, fc2.activity_id_a, fc2.activity_id_b
-			FROM fusion_candidates fc2
-			WHERE fc2.user_id = $1 AND fc2.dismissed_at IS NULL
-			FOR UPDATE SKIP LOCKED
-		 )`,
-		userID,
-	); err != nil {
-		return false, fmt.Errorf("clear stale fusion candidates: %w", err)
+	outcome, err := applyFusionPassTx(ctx, tx, userID, FusionPass{InvalidationSeq: expectedInvalidationSeq}, nil)
+	if err != nil {
+		return false, err
 	}
-
-	var remainingNonDismissed bool
-	if err := tx.QueryRow(ctx,
-		`SELECT EXISTS(
-			SELECT 1 FROM fusion_candidates
-			WHERE user_id = $1 AND dismissed_at IS NULL
-		)`,
-		userID,
-	).Scan(&remainingNonDismissed); err != nil {
-		return false, fmt.Errorf("check remaining fusion candidates: %w", err)
-	}
-	if remainingNonDismissed {
-		if err := tx.Commit(ctx); err != nil {
-			return false, err
-		}
-		return false, nil
-	}
-
-	if _, err := tx.Exec(ctx,
-		`UPDATE users SET fusion_computed_seq = GREATEST(fusion_computed_seq, $2) WHERE id = $1`,
-		userID, expectedInvalidationSeq,
-	); err != nil {
-		return false, fmt.Errorf("update fusion_computed_seq: %w", err)
-	}
-
 	if err := tx.Commit(ctx); err != nil {
 		return false, err
 	}
-	return true, nil
+	return outcome.Complete, nil
 }
 
 // ReplaceFusionCandidatesReturningNewCount replaces all non-dismissed cached

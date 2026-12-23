@@ -182,7 +182,7 @@ func TestRunCliqueIntegration_RefreshesGearAndHeatmapOfSecondaries(t *testing.T)
 	}
 
 	h := &Handler{DB: db}
-	if err := h.runCliqueIntegration(ctx, userID, 75); err != nil {
+	if err := h.runCliqueIntegration(ctx, userID, 75, nil); err != nil {
 		t.Fatalf("runCliqueIntegration: %v", err)
 	}
 
@@ -308,7 +308,7 @@ func TestDissolveRecordingGroup_NotRecreatedByCliqueIntegration(t *testing.T) {
 	actB := insertGroupRefreshGPSActivity(t, db, userID, gearB, 19000)
 	insertGroupRefreshCandidate(t, pool, userID, actA, actB)
 
-	if err := h.runCliqueIntegration(ctx, userID, 75); err != nil {
+	if err := h.runCliqueIntegration(ctx, userID, 75, nil); err != nil {
 		t.Fatalf("first runCliqueIntegration: %v", err)
 	}
 	groups, err := db.GetRecordingGroupsForActivities(ctx, []string{actA})
@@ -320,7 +320,7 @@ func TestDissolveRecordingGroup_NotRecreatedByCliqueIntegration(t *testing.T) {
 	if err := db.DissolveRecordingGroup(ctx, userID, groupID); err != nil {
 		t.Fatalf("DissolveRecordingGroup: %v", err)
 	}
-	if err := h.runCliqueIntegration(ctx, userID, 75); err != nil {
+	if err := h.runCliqueIntegration(ctx, userID, 75, nil); err != nil {
 		t.Fatalf("second runCliqueIntegration: %v", err)
 	}
 	groups, err = db.GetRecordingGroupsForActivities(ctx, []string{actA, actB})
