@@ -1,0 +1,535 @@
+{
+ "operations": [
+  {
+   "id": "bbc53542-ab28-59aa-ac55-95b4ab89f62a",
+   "requestId": "dbf1550f-a653-41d5-ae9a-ee9d6e9290c4",
+   "sequence": 1,
+   "at": "2026-12-19T12:35:24Z",
+   "order": 0,
+   "kind": "takeover",
+   "version": 1,
+   "source": "legacy",
+   "target": {
+    "kind": "account",
+    "id": "1b41fd79-fbc1-4612-aa16-0f01eff3fa3e"
+   },
+   "data": {
+    "zone": "UTC",
+    "legacy": {
+     "at": "2026-12-19T12:35:24Z",
+     "baseline": [],
+     "evidence": {
+      "costs": [],
+      "items": [],
+      "swaps": [],
+      "members": [],
+      "services": {
+       "zone": "UTC",
+       "events": [],
+       "intervals": []
+      },
+      "locations": [],
+      "rotations": []
+     },
+     "openings": [],
+     "statuses": [],
+     "conflicts": [],
+     "rotations": {
+      "at": "2026-12-19T12:35:24Z",
+      "groups": []
+     }
+    }
+   }
+  },
+  {
+   "id": "79c5c9ad-621a-5445-8fb1-c3651fe823e2",
+   "requestId": "dbf1550f-a653-41d5-ae9a-ee9d6e9290c4",
+   "sequence": 2,
+   "at": "2026-12-19T12:35:24Z",
+   "order": 0,
+   "kind": "create",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "gear",
+    "id": "a5391df1-a8bd-5df4-8105-cd271b1d522c"
+   },
+   "data": {
+    "identity": {
+     "name": "Road",
+     "scope": "bike",
+     "labels": {
+      "de": "Rennrad",
+      "en": "Road bike",
+      "es": "Bicicleta de carretera",
+      "fr": "V\u00e9lo de route",
+      "it": "Bici da strada"
+     },
+     "labelDe": "Rennrad",
+     "typeKey": "bike.road",
+     "condition": "new",
+     "definition": {
+      "role": "primary",
+      "scope": "bike",
+      "target": {
+       "id": "a5391df1-a8bd-5df4-8105-cd271b1d522c",
+       "kind": "gear"
+      },
+      "typeKey": "bike.road",
+      "typePath": [
+       "bike.road",
+       "bike"
+      ]
+     },
+     "applicableSportPredicates": [
+      {
+       "sub_type": "road",
+       "sport_type": "cycling"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "c53d2f06-6fcc-5705-9694-109d62293d3a",
+   "requestId": "dbf1550f-a653-41d5-ae9a-ee9d6e9290c4",
+   "sequence": 3,
+   "at": "2026-12-19T12:35:24Z",
+   "order": 0,
+   "kind": "create",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "part",
+    "id": "7c6196c2-916f-5017-82a5-a3f91de9ffc1"
+   },
+   "data": {
+    "identity": {
+     "name": "Chain",
+     "labels": {
+      "de": "Kette",
+      "en": "Chain",
+      "es": "Cadena",
+      "fr": "Cha\u00eene",
+      "it": "Catena"
+     },
+     "labelDe": "Kette",
+     "typeKey": "bike.chain",
+     "condition": "new",
+     "definition": {
+      "target": {
+       "id": "7c6196c2-916f-5017-82a5-a3f91de9ffc1",
+       "kind": "part"
+      },
+      "typeKey": "bike.chain",
+      "defaults": {
+       "icon": "chain",
+       "scopes": [
+        "bike"
+       ],
+       "behavior": "reusable",
+       "synonyms": [
+        {
+         "de": "Fahrradkette",
+         "en": "Drive chain",
+         "es": "Cadena de bicicleta",
+         "fr": "Cha\u00eene de v\u00e9lo",
+         "it": "Catena della bici"
+        }
+       ],
+       "measurements": [
+        {
+         "key": "chain_elongation",
+         "unit": "%",
+         "labels": {
+          "de": "L\u00e4ngung",
+          "en": "Elongation",
+          "es": "Elongaci\u00f3n",
+          "fr": "Allongement",
+          "it": "Allungamento"
+         },
+         "direction": "increasing",
+         "unitGroup": "percent"
+        }
+       ],
+       "speedAttribute": "bike.speeds",
+       "rotationMeasurement": "chain_elongation"
+      },
+      "typePath": [
+       "bike.chain"
+      ]
+     },
+     "unitGroups": {
+      "percent": {
+       "key": "percent",
+       "labels": {
+        "de": "Prozent",
+        "en": "Percent",
+        "es": "Porcentaje",
+        "fr": "Pourcentage",
+        "it": "Percentuale"
+       },
+       "labelDe": "Prozent",
+       "allowedUnits": [
+        "%"
+       ],
+       "canonicalUnit": "%"
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": "64790175-b248-5d5a-a5e6-6439a74694ac",
+   "requestId": "dbf1550f-a653-41d5-ae9a-ee9d6e9290c4",
+   "sequence": 4,
+   "at": "2026-12-19T12:35:24Z",
+   "order": 0,
+   "kind": "create",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "part",
+    "id": "59930cc3-4cc9-5227-bf3e-908ff6b73fa4"
+   },
+   "data": {
+    "identity": {
+     "name": "Chain",
+     "labels": {
+      "de": "Kette",
+      "en": "Chain",
+      "es": "Cadena",
+      "fr": "Cha\u00eene",
+      "it": "Catena"
+     },
+     "labelDe": "Kette",
+     "typeKey": "bike.chain",
+     "condition": "new",
+     "definition": {
+      "target": {
+       "id": "59930cc3-4cc9-5227-bf3e-908ff6b73fa4",
+       "kind": "part"
+      },
+      "typeKey": "bike.chain",
+      "defaults": {
+       "icon": "chain",
+       "scopes": [
+        "bike"
+       ],
+       "behavior": "reusable",
+       "synonyms": [
+        {
+         "de": "Fahrradkette",
+         "en": "Drive chain",
+         "es": "Cadena de bicicleta",
+         "fr": "Cha\u00eene de v\u00e9lo",
+         "it": "Catena della bici"
+        }
+       ],
+       "measurements": [
+        {
+         "key": "chain_elongation",
+         "unit": "%",
+         "labels": {
+          "de": "L\u00e4ngung",
+          "en": "Elongation",
+          "es": "Elongaci\u00f3n",
+          "fr": "Allongement",
+          "it": "Allungamento"
+         },
+         "direction": "increasing",
+         "unitGroup": "percent"
+        }
+       ],
+       "speedAttribute": "bike.speeds",
+       "rotationMeasurement": "chain_elongation"
+      },
+      "typePath": [
+       "bike.chain"
+      ]
+     },
+     "unitGroups": {
+      "percent": {
+       "key": "percent",
+       "labels": {
+        "de": "Prozent",
+        "en": "Percent",
+        "es": "Porcentaje",
+        "fr": "Pourcentage",
+        "it": "Percentuale"
+       },
+       "labelDe": "Prozent",
+       "allowedUnits": [
+        "%"
+       ],
+       "canonicalUnit": "%"
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": "ae969619-bb54-51ed-b763-5e21c6b333e7",
+   "requestId": "dbf1550f-a653-41d5-ae9a-ee9d6e9290c4",
+   "sequence": 5,
+   "at": "2026-12-19T12:35:24Z",
+   "order": 0,
+   "kind": "move",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "part",
+    "id": "59930cc3-4cc9-5227-bf3e-908ff6b73fa4"
+   },
+   "data": {
+    "moves": [
+     {
+      "slot": "chain",
+      "gearId": "a5391df1-a8bd-5df4-8105-cd271b1d522c",
+      "partId": "59930cc3-4cc9-5227-bf3e-908ff6b73fa4"
+     }
+    ]
+   }
+  },
+  {
+   "id": "4ec98395-fab0-5563-9640-280f11b6eab7",
+   "requestId": "dbf1550f-a653-41d5-ae9a-ee9d6e9290c4",
+   "sequence": 6,
+   "at": "2026-12-19T12:35:24Z",
+   "order": 0,
+   "kind": "opening",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "part",
+    "id": "7c6196c2-916f-5017-82a5-a3f91de9ffc1"
+   },
+   "data": {
+    "balances": {
+     "distance_m": 300000
+    }
+   }
+  },
+  {
+   "id": "af5e6ac7-29d9-598d-8d2c-819dcb7bfbda",
+   "requestId": "dbf1550f-a653-41d5-ae9a-ee9d6e9290c4",
+   "sequence": 7,
+   "at": "2026-12-19T12:35:24Z",
+   "order": 0,
+   "kind": "opening",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "part",
+    "id": "59930cc3-4cc9-5227-bf3e-908ff6b73fa4"
+   },
+   "data": {
+    "balances": {
+     "distance_m": 320000
+    }
+   }
+  },
+  {
+   "id": "d93466d9-814b-5cf6-9a42-0facbd2a1452",
+   "requestId": "b3b713e6-a5c0-44d2-bd3b-4b6e10c0d29d",
+   "sequence": 8,
+   "at": "2026-12-19T13:35:24Z",
+   "order": 0,
+   "kind": "service",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "part",
+    "id": "7c6196c2-916f-5017-82a5-a3f91de9ffc1"
+   },
+   "data": {
+    "service": {
+     "event": {
+      "description": "Clean"
+     }
+    }
+   }
+  },
+  {
+   "id": "b4301178-845f-5f7e-90d0-e6534481a64a",
+   "requestId": "b3b713e6-a5c0-44d2-bd3b-4b6e10c0d29d",
+   "sequence": 9,
+   "at": "2026-12-19T13:35:24Z",
+   "order": 0,
+   "kind": "cost",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "part",
+    "id": "7c6196c2-916f-5017-82a5-a3f91de9ffc1"
+   },
+   "data": {
+    "cost": {
+     "receipt": {
+      "id": "e3c41b4a-b813-48d5-8b0e-868f69932935"
+     }
+    }
+   }
+  },
+  {
+   "id": "fff0788b-0dab-55c7-801e-d6d31dc26970",
+   "requestId": "b3b713e6-a5c0-44d2-bd3b-4b6e10c0d29d",
+   "sequence": 10,
+   "at": "2026-12-19T13:35:24Z",
+   "order": 0,
+   "kind": "cost",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "part",
+    "id": "7c6196c2-916f-5017-82a5-a3f91de9ffc1"
+   },
+   "data": {
+    "cost": {
+     "posting": {
+      "kind": "service",
+      "state": "booked",
+      "amount": "40",
+      "storage": true,
+      "currency": "EUR",
+      "serviceId": "d93466d9-814b-5cf6-9a42-0facbd2a1452",
+      "receiptIds": [
+       "e3c41b4a-b813-48d5-8b0e-868f69932935"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "id": "7a59000f-2b16-5b1e-9824-dd916faa3fdb",
+   "requestId": "97cff5c7-1667-4a9f-8e69-d74c230268b3",
+   "sequence": 11,
+   "at": "2026-12-19T13:35:24Z",
+   "order": 0,
+   "kind": "service",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "part",
+    "id": "59930cc3-4cc9-5227-bf3e-908ff6b73fa4"
+   },
+   "data": {
+    "service": {
+     "event": {
+      "description": "Clean"
+     }
+    }
+   }
+  },
+  {
+   "id": "56a06f93-7a70-550a-87fd-6fa280bb8d4a",
+   "requestId": "97cff5c7-1667-4a9f-8e69-d74c230268b3",
+   "sequence": 12,
+   "at": "2026-12-19T13:35:24Z",
+   "order": 0,
+   "kind": "cost",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "part",
+    "id": "59930cc3-4cc9-5227-bf3e-908ff6b73fa4"
+   },
+   "data": {
+    "cost": {
+     "receipt": {
+      "id": "a19e001b-2c2e-48ef-878b-b68c7893e2c7"
+     }
+    }
+   }
+  },
+  {
+   "id": "7fdeb801-fd9e-5b89-a0d7-1d103194c4d3",
+   "requestId": "97cff5c7-1667-4a9f-8e69-d74c230268b3",
+   "sequence": 13,
+   "at": "2026-12-19T13:35:24Z",
+   "order": 0,
+   "kind": "cost",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "part",
+    "id": "59930cc3-4cc9-5227-bf3e-908ff6b73fa4"
+   },
+   "data": {
+    "cost": {
+     "posting": {
+      "kind": "service",
+      "state": "booked",
+      "amount": "40",
+      "storage": true,
+      "currency": "EUR",
+      "serviceId": "7a59000f-2b16-5b1e-9824-dd916faa3fdb",
+      "receiptIds": [
+       "a19e001b-2c2e-48ef-878b-b68c7893e2c7"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "id": "31891668-75af-5c44-b05d-fcfb0c0d2643",
+   "requestId": "b69f26d1-000b-4dc7-9c0c-91d2b693029e",
+   "sequence": 14,
+   "at": "2026-12-19T15:35:24.899866693Z",
+   "order": 0,
+   "kind": "merge",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "part",
+    "id": "7c6196c2-916f-5017-82a5-a3f91de9ffc1"
+   },
+   "data": {
+    "merge": {
+     "primaryId": "59930cc3-4cc9-5227-bf3e-908ff6b73fa4",
+     "activityIds": [],
+     "documentIds": [
+      "e3c41b4a-b813-48d5-8b0e-868f69932935"
+     ],
+     "eventChoices": [
+      {
+       "source": {
+        "id": "d93466d9-814b-5cf6-9a42-0facbd2a1452",
+        "kind": "operation"
+       },
+       "target": {
+        "id": "7a59000f-2b16-5b1e-9824-dd916faa3fdb",
+        "kind": "operation"
+       },
+       "decision": "same"
+      }
+     ],
+     "openingChoices": {
+      "distance_m": "primary"
+     }
+    }
+   }
+  },
+  {
+   "id": "844e7644-6502-5a1e-8807-a9921cc20b6d",
+   "requestId": "eb1ebb10-b58d-457c-9bda-3f40ad9678b8",
+   "sequence": 15,
+   "at": "2026-12-19T15:35:24.916032179Z",
+   "order": 0,
+   "kind": "service",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "part",
+    "id": "59930cc3-4cc9-5227-bf3e-908ff6b73fa4"
+   },
+   "data": {
+    "service": {
+     "event": {
+      "description": "Wax"
+     }
+    }
+   }
+  }
+ ]
+}

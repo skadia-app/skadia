@@ -1,0 +1,2059 @@
+{
+ "operations": [
+  {
+   "id": "d9c021bd-014b-5c7d-ba02-54a9e6873b3f",
+   "requestId": "b00f085b-1a13-584b-bc36-e4a330aa596f",
+   "sequence": 1,
+   "at": "2026-12-22T11:10:37.762113Z",
+   "order": 0,
+   "kind": "takeover",
+   "version": 1,
+   "source": "legacy",
+   "target": {
+    "kind": "account",
+    "id": "bebb8911-3b35-4643-b68c-f3b64d3784e1"
+   },
+   "data": {
+    "zone": "UTC",
+    "legacy": {
+     "at": "2026-12-22T11:10:37.762113Z",
+     "baseline": [
+      {
+       "at": "2026-02-01T00:00:00Z",
+       "id": "legacy:2026-02-01T00:00:00Z",
+       "moves": [
+        {
+         "gearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+         "partId": "159276fc-730a-42ad-b2be-2d62bbaa28cb"
+        },
+        {
+         "gearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+         "partId": "1787810b-e2c7-4139-b19d-d6c5e2cd69ff"
+        },
+        {
+         "slot": "wheel_rear",
+         "gearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+         "partId": "3cf602b7-af1b-494e-b6fe-8b3fb7cf878a",
+         "exclusive": true
+        },
+        {
+         "slot": "sealant",
+         "partId": "732ba5bb-05ce-476d-b3dd-a7456b6757c1",
+         "parentId": "c03f242d-8eb6-47cb-b049-9aa0a60fadd8",
+         "exclusive": true
+        },
+        {
+         "gearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+         "partId": "c03f242d-8eb6-47cb-b049-9aa0a60fadd8"
+        },
+        {
+         "slot": "chain",
+         "gearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+         "partId": "cab34d4f-197e-4d7f-ad0f-2c4c9e44b94b",
+         "exclusive": true
+        }
+       ],
+       "order": 0
+      },
+      {
+       "at": "2026-04-01T00:00:00Z",
+       "id": "legacy:2026-04-01T00:00:00Z",
+       "moves": [
+        {
+         "partId": "cab34d4f-197e-4d7f-ad0f-2c4c9e44b94b"
+        },
+        {
+         "slot": "chain",
+         "gearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+         "partId": "e014898b-9e8b-49dc-8445-cdf0e1c66844",
+         "exclusive": true
+        }
+       ],
+       "order": 0
+      },
+      {
+       "at": "2026-07-01T00:00:00Z",
+       "id": "legacy:2026-07-01T00:00:00Z",
+       "moves": [
+        {
+         "partId": "3cf602b7-af1b-494e-b6fe-8b3fb7cf878a"
+        },
+        {
+         "slot": "wheel_rear",
+         "gearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+         "partId": "58fc29d7-f37b-4afd-9b15-082da7c8d8a3",
+         "exclusive": true
+        }
+       ],
+       "order": 0
+      },
+      {
+       "at": "2026-12-22T11:10:37.762113Z",
+       "id": "legacy:2026-12-22T11:10:37.762113Z",
+       "moves": [
+        {
+         "partId": "159276fc-730a-42ad-b2be-2d62bbaa28cb"
+        },
+        {
+         "slot": "tire",
+         "partId": "1787810b-e2c7-4139-b19d-d6c5e2cd69ff",
+         "parentId": "c03f242d-8eb6-47cb-b049-9aa0a60fadd8",
+         "exclusive": true
+        },
+        {
+         "slot": "wheel_front",
+         "gearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+         "partId": "c03f242d-8eb6-47cb-b049-9aa0a60fadd8",
+         "exclusive": true
+        }
+       ],
+       "order": 0
+      }
+     ],
+     "evidence": {
+      "costs": [
+       {
+        "date": "2026-01-10",
+        "gearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+        "record": {
+         "id": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+         "kind": "gear"
+        },
+        "currency": "EUR",
+        "hundredths": 150000
+       },
+       {
+        "partId": "1787810b-e2c7-4139-b19d-d6c5e2cd69ff",
+        "record": {
+         "id": "1787810b-e2c7-4139-b19d-d6c5e2cd69ff",
+         "kind": "gear_components"
+        },
+        "hundredths": 4500
+       },
+       {
+        "partId": "c03f242d-8eb6-47cb-b049-9aa0a60fadd8",
+        "record": {
+         "id": "c03f242d-8eb6-47cb-b049-9aa0a60fadd8",
+         "kind": "gear_components"
+        },
+        "hundredths": 20000
+       },
+       {
+        "partId": "cab34d4f-197e-4d7f-ad0f-2c4c9e44b94b",
+        "record": {
+         "id": "cab34d4f-197e-4d7f-ad0f-2c4c9e44b94b",
+         "kind": "gear_components"
+        },
+        "hundredths": 3000
+       },
+       {
+        "partId": "e014898b-9e8b-49dc-8445-cdf0e1c66844",
+        "record": {
+         "id": "e014898b-9e8b-49dc-8445-cdf0e1c66844",
+         "kind": "gear_components"
+        },
+        "hundredths": 3000
+       },
+       {
+        "date": "2026-05-05",
+        "partId": "c03f242d-8eb6-47cb-b049-9aa0a60fadd8",
+        "record": {
+         "id": "438af078-c535-4497-92de-5b73430bc795",
+         "kind": "gear_service_events"
+        },
+        "serviceId": "438af078-c535-4497-92de-5b73430bc795",
+        "hundredths": 2500
+       }
+      ],
+      "fills": [
+       "732ba5bb-05ce-476d-b3dd-a7456b6757c1"
+      ],
+      "items": [
+       {
+        "state": "retired",
+        "review": "none",
+        "target": {
+         "id": "9a7ebed4-f1e6-45d6-a42e-60012837efc3",
+         "kind": "gear"
+        },
+        "values": {
+         "distance_m": 0,
+         "moving_time_s": 0,
+         "activity_count": 0,
+         "elapsed_time_s": 0,
+         "elevation_gain_m": 0,
+         "elevation_loss_m": 0
+        },
+        "retired": true,
+        "retiredAt": "2026-06-01T00:00:00Z"
+       },
+       {
+        "state": "active",
+        "review": "none",
+        "target": {
+         "id": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+         "kind": "gear"
+        },
+        "values": {
+         "distance_m": 5000000,
+         "moving_time_s": 60,
+         "activity_count": 1,
+         "elapsed_time_s": 90,
+         "elevation_gain_m": 25,
+         "elevation_loss_m": 20
+        },
+        "retired": false
+       },
+       {
+        "state": "active",
+        "gearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+        "number": 5,
+        "review": "none",
+        "target": {
+         "id": "159276fc-730a-42ad-b2be-2d62bbaa28cb",
+         "kind": "part"
+        },
+        "values": {
+         "distance_m": 12000,
+         "moving_time_s": 60,
+         "activity_count": 1,
+         "elapsed_time_s": 90,
+         "elevation_gain_m": 25,
+         "elevation_loss_m": 20
+        },
+        "retired": false,
+        "parentId": "3cf602b7-af1b-494e-b6fe-8b3fb7cf878a",
+        "installedAt": "2026-02-01T00:00:00Z"
+       },
+       {
+        "state": "active",
+        "gearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+        "number": 2,
+        "review": "none",
+        "target": {
+         "id": "1787810b-e2c7-4139-b19d-d6c5e2cd69ff",
+         "kind": "part"
+        },
+        "values": {
+         "distance_m": 12000,
+         "moving_time_s": 60,
+         "activity_count": 1,
+         "elapsed_time_s": 90,
+         "elevation_gain_m": 25,
+         "elevation_loss_m": 20
+        },
+        "retired": false,
+        "parentId": "c03f242d-8eb6-47cb-b049-9aa0a60fadd8",
+        "installedAt": "2026-02-01T00:00:00Z"
+       },
+       {
+        "slot": "wheel_rear",
+        "state": "retired",
+        "gearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+        "number": 4,
+        "review": "none",
+        "target": {
+         "id": "3cf602b7-af1b-494e-b6fe-8b3fb7cf878a",
+         "kind": "part"
+        },
+        "values": {
+         "distance_m": 0,
+         "moving_time_s": 0,
+         "activity_count": 0,
+         "elapsed_time_s": 0,
+         "elevation_gain_m": 0,
+         "elevation_loss_m": 0
+        },
+        "retired": true,
+        "removedAt": "2026-07-01T00:00:00Z",
+        "installedAt": "2026-02-01T00:00:00Z"
+       },
+       {
+        "state": "active",
+        "gearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+        "number": 8,
+        "review": "none",
+        "target": {
+         "id": "58fc29d7-f37b-4afd-9b15-082da7c8d8a3",
+         "kind": "part"
+        },
+        "values": {
+         "distance_m": 12000,
+         "moving_time_s": 60,
+         "activity_count": 1,
+         "elapsed_time_s": 90,
+         "elevation_gain_m": 25,
+         "elevation_loss_m": 20
+        },
+        "retired": false
+       },
+       {
+        "state": "active",
+        "gearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+        "number": 3,
+        "review": "none",
+        "target": {
+         "id": "732ba5bb-05ce-476d-b3dd-a7456b6757c1",
+         "kind": "part"
+        },
+        "values": {
+         "distance_m": 12000,
+         "moving_time_s": 60,
+         "activity_count": 1,
+         "elapsed_time_s": 90,
+         "elevation_gain_m": 25,
+         "elevation_loss_m": 20
+        },
+        "retired": false,
+        "parentId": "c03f242d-8eb6-47cb-b049-9aa0a60fadd8",
+        "installedAt": "2026-02-01T00:00:00Z"
+       },
+       {
+        "slot": "wheel_front",
+        "state": "active",
+        "gearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+        "number": 1,
+        "review": "none",
+        "target": {
+         "id": "c03f242d-8eb6-47cb-b049-9aa0a60fadd8",
+         "kind": "part"
+        },
+        "values": {
+         "distance_m": 12000,
+         "moving_time_s": 60,
+         "activity_count": 1,
+         "elapsed_time_s": 90,
+         "elevation_gain_m": 25,
+         "elevation_loss_m": 20
+        },
+        "retired": false,
+        "installedAt": "2026-02-01T00:00:00Z"
+       },
+       {
+        "state": "active",
+        "gearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+        "number": 6,
+        "review": "none",
+        "target": {
+         "id": "cab34d4f-197e-4d7f-ad0f-2c4c9e44b94b",
+         "kind": "part"
+        },
+        "values": {
+         "distance_m": 12000,
+         "moving_time_s": 60,
+         "activity_count": 1,
+         "elapsed_time_s": 90,
+         "elevation_gain_m": 25,
+         "elevation_loss_m": 20
+        },
+        "retired": false,
+        "installedAt": "2026-02-01T00:00:00Z"
+       },
+       {
+        "state": "active",
+        "gearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+        "number": 7,
+        "review": "none",
+        "target": {
+         "id": "e014898b-9e8b-49dc-8445-cdf0e1c66844",
+         "kind": "part"
+        },
+        "values": {
+         "distance_m": 12000,
+         "moving_time_s": 60,
+         "activity_count": 1,
+         "elapsed_time_s": 90,
+         "elevation_gain_m": 25,
+         "elevation_loss_m": 20
+        },
+        "retired": false,
+        "installedAt": "2026-02-01T00:00:00Z"
+       }
+      ],
+      "swaps": [
+       {
+        "at": "2026-07-01T00:00:00Z",
+        "id": "4b483d7e-02a3-4973-a954-930c008c571c",
+        "slot": "wheel_rear",
+        "gearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+        "newPartId": "58fc29d7-f37b-4afd-9b15-082da7c8d8a3",
+        "oldPartId": "3cf602b7-af1b-494e-b6fe-8b3fb7cf878a"
+       }
+      ],
+      "members": [
+       {
+        "id": "f982a42e-021e-476e-a487-86ac4b8cbff5",
+        "active": false,
+        "partId": "cab34d4f-197e-4d7f-ad0f-2c4c9e44b94b",
+        "values": {
+         "distance_m": 12000,
+         "moving_time_s": 60,
+         "activity_count": 1,
+         "elapsed_time_s": 90,
+         "elevation_gain_m": 25,
+         "elevation_loss_m": 20
+        },
+        "groupId": "74900371-d043-498a-b899-af88270914bb",
+        "position": 1,
+        "lastSwappedAt": "2026-04-01T00:00:00Z"
+       },
+       {
+        "id": "951aa186-3b1e-43c5-aa3e-2baf446e8ec8",
+        "active": true,
+        "partId": "e014898b-9e8b-49dc-8445-cdf0e1c66844",
+        "values": {
+         "distance_m": 0,
+         "moving_time_s": 0,
+         "activity_count": 0,
+         "elapsed_time_s": 0,
+         "elevation_gain_m": 0,
+         "elevation_loss_m": 0
+        },
+        "groupId": "74900371-d043-498a-b899-af88270914bb",
+        "position": 2
+       }
+      ],
+      "services": {
+       "zone": "UTC",
+       "events": [
+        {
+         "at": "2026-05-05T10:00:00Z",
+         "id": "438af078-c535-4497-92de-5b73430bc795",
+         "notes": null,
+         "partId": "c03f242d-8eb6-47cb-b049-9aa0a60fadd8",
+         "createdAt": "2026-12-22T11:10:37.655005Z",
+         "distanceM": null,
+         "description": "Trued",
+         "metricSnapshot": {}
+        }
+       ],
+       "intervals": [
+        {
+         "id": "46b7e4b6-22a4-4171-9550-6501e54ce939",
+         "name": "Check pressure",
+         "limit": 100000,
+         "metric": "distance_m",
+         "partId": "159276fc-730a-42ad-b2be-2d62bbaa28cb",
+         "lastValue": null,
+         "recurring": true,
+         "intervalType": "distance_m",
+         "lastDistanceM": null
+        }
+       ]
+      },
+      "locations": [
+       {
+        "id": "05545d3c-e5b7-4c50-9624-a6c0fcec976e",
+        "start": "2026-02-01T00:00:00Z",
+        "gearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+        "partId": "1787810b-e2c7-4139-b19d-d6c5e2cd69ff",
+        "values": {
+         "distance_m": 12000,
+         "moving_time_s": 60,
+         "activity_count": 1,
+         "elapsed_time_s": 90,
+         "elevation_gain_m": 25,
+         "elevation_loss_m": 20
+        }
+       },
+       {
+        "id": "06d27caf-5071-438c-9892-fe4b979c6149",
+        "start": "2026-02-01T00:00:00Z",
+        "gearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+        "partId": "e014898b-9e8b-49dc-8445-cdf0e1c66844",
+        "values": {
+         "distance_m": 12000,
+         "moving_time_s": 60,
+         "activity_count": 1,
+         "elapsed_time_s": 90,
+         "elevation_gain_m": 25,
+         "elevation_loss_m": 20
+        }
+       },
+       {
+        "id": "5f0835a3-806a-40bf-bb2b-278a3f1d0fc0",
+        "start": "2026-02-01T00:00:00Z",
+        "gearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+        "partId": "159276fc-730a-42ad-b2be-2d62bbaa28cb",
+        "values": {
+         "distance_m": 12000,
+         "moving_time_s": 60,
+         "activity_count": 1,
+         "elapsed_time_s": 90,
+         "elevation_gain_m": 25,
+         "elevation_loss_m": 20
+        }
+       },
+       {
+        "id": "85936449-cb31-4ecf-b5c1-7a67377fdf52",
+        "start": "2026-02-01T00:00:00Z",
+        "gearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+        "partId": "3cf602b7-af1b-494e-b6fe-8b3fb7cf878a",
+        "values": {
+         "distance_m": 0,
+         "moving_time_s": 0,
+         "activity_count": 0,
+         "elapsed_time_s": 0,
+         "elevation_gain_m": 0,
+         "elevation_loss_m": 0
+        }
+       },
+       {
+        "id": "88a2c79b-9a07-40b2-a4f3-cb92d49436e3",
+        "start": "2026-02-01T00:00:00Z",
+        "gearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+        "partId": "cab34d4f-197e-4d7f-ad0f-2c4c9e44b94b",
+        "values": {
+         "distance_m": 12000,
+         "moving_time_s": 60,
+         "activity_count": 1,
+         "elapsed_time_s": 90,
+         "elevation_gain_m": 25,
+         "elevation_loss_m": 20
+        }
+       },
+       {
+        "id": "e81049ed-1933-4286-8e17-4727a4a5aa67",
+        "start": "2026-02-01T00:00:00Z",
+        "gearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+        "partId": "732ba5bb-05ce-476d-b3dd-a7456b6757c1",
+        "values": {
+         "distance_m": 12000,
+         "moving_time_s": 60,
+         "activity_count": 1,
+         "elapsed_time_s": 90,
+         "elevation_gain_m": 25,
+         "elevation_loss_m": 20
+        }
+       },
+       {
+        "id": "f1fe03ef-5f38-48e6-95c8-9c75ee6b4f7e",
+        "start": "2026-02-01T00:00:00Z",
+        "gearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+        "partId": "c03f242d-8eb6-47cb-b049-9aa0a60fadd8",
+        "values": {
+         "distance_m": 12000,
+         "moving_time_s": 60,
+         "activity_count": 1,
+         "elapsed_time_s": 90,
+         "elevation_gain_m": 25,
+         "elevation_loss_m": 20
+        }
+       }
+      ],
+      "rotations": [
+       {
+        "id": "74900371-d043-498a-b899-af88270914bb",
+        "name": "Chains",
+        "gearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+        "interval": null,
+        "intervalHm": null,
+        "intervalKm": 500
+       }
+      ],
+      "currencies": [
+       "EUR"
+      ]
+     },
+     "openings": [
+      {
+       "at": "2026-12-22T11:10:37.762113Z",
+       "value": 5000000,
+       "metric": "distance_m",
+       "source": "gear",
+       "target": {
+        "id": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+        "kind": "gear"
+       },
+       "estimated": true
+      },
+      {
+       "at": "2026-12-22T11:10:37.762113Z",
+       "value": 0,
+       "metric": "distance_m",
+       "source": "gear_components",
+       "target": {
+        "id": "3cf602b7-af1b-494e-b6fe-8b3fb7cf878a",
+        "kind": "part"
+       },
+       "estimated": true
+      },
+      {
+       "at": "2026-12-22T11:10:37.762113Z",
+       "value": 0,
+       "metric": "elevation_gain_m",
+       "source": "gear_components",
+       "target": {
+        "id": "3cf602b7-af1b-494e-b6fe-8b3fb7cf878a",
+        "kind": "part"
+       },
+       "estimated": true
+      },
+      {
+       "at": "2026-12-22T11:10:37.762113Z",
+       "value": 0,
+       "metric": "elevation_loss_m",
+       "source": "gear_components",
+       "target": {
+        "id": "3cf602b7-af1b-494e-b6fe-8b3fb7cf878a",
+        "kind": "part"
+       },
+       "estimated": true
+      },
+      {
+       "at": "2026-12-22T11:10:37.762113Z",
+       "value": 0,
+       "metric": "moving_time_s",
+       "source": "gear_components",
+       "target": {
+        "id": "3cf602b7-af1b-494e-b6fe-8b3fb7cf878a",
+        "kind": "part"
+       },
+       "estimated": true
+      },
+      {
+       "at": "2026-12-22T11:10:37.762113Z",
+       "value": 0,
+       "metric": "elapsed_time_s",
+       "source": "gear_components",
+       "target": {
+        "id": "3cf602b7-af1b-494e-b6fe-8b3fb7cf878a",
+        "kind": "part"
+       },
+       "estimated": true
+      },
+      {
+       "at": "2026-12-22T11:10:37.762113Z",
+       "value": 0,
+       "metric": "activity_count",
+       "source": "gear_components",
+       "target": {
+        "id": "3cf602b7-af1b-494e-b6fe-8b3fb7cf878a",
+        "kind": "part"
+       },
+       "estimated": true
+      },
+      {
+       "at": "2026-12-22T11:10:37.762113Z",
+       "value": 12000,
+       "metric": "distance_m",
+       "source": "gear_components",
+       "target": {
+        "id": "58fc29d7-f37b-4afd-9b15-082da7c8d8a3",
+        "kind": "part"
+       },
+       "estimated": true
+      },
+      {
+       "at": "2026-12-22T11:10:37.762113Z",
+       "value": 25,
+       "metric": "elevation_gain_m",
+       "source": "gear_components",
+       "target": {
+        "id": "58fc29d7-f37b-4afd-9b15-082da7c8d8a3",
+        "kind": "part"
+       },
+       "estimated": true
+      },
+      {
+       "at": "2026-12-22T11:10:37.762113Z",
+       "value": 20,
+       "metric": "elevation_loss_m",
+       "source": "gear_components",
+       "target": {
+        "id": "58fc29d7-f37b-4afd-9b15-082da7c8d8a3",
+        "kind": "part"
+       },
+       "estimated": true
+      },
+      {
+       "at": "2026-12-22T11:10:37.762113Z",
+       "value": 60,
+       "metric": "moving_time_s",
+       "source": "gear_components",
+       "target": {
+        "id": "58fc29d7-f37b-4afd-9b15-082da7c8d8a3",
+        "kind": "part"
+       },
+       "estimated": true
+      },
+      {
+       "at": "2026-12-22T11:10:37.762113Z",
+       "value": 90,
+       "metric": "elapsed_time_s",
+       "source": "gear_components",
+       "target": {
+        "id": "58fc29d7-f37b-4afd-9b15-082da7c8d8a3",
+        "kind": "part"
+       },
+       "estimated": true
+      },
+      {
+       "at": "2026-12-22T11:10:37.762113Z",
+       "value": 1,
+       "metric": "activity_count",
+       "source": "gear_components",
+       "target": {
+        "id": "58fc29d7-f37b-4afd-9b15-082da7c8d8a3",
+        "kind": "part"
+       },
+       "estimated": true
+      }
+     ],
+     "statuses": [
+      {
+       "at": "2026-06-01T00:00:00Z",
+       "order": 0,
+       "state": "retired",
+       "source": "retired_at",
+       "target": {
+        "id": "9a7ebed4-f1e6-45d6-a42e-60012837efc3",
+        "kind": "gear"
+       }
+      },
+      {
+       "at": "2026-12-22T11:10:37.762113Z",
+       "order": 0,
+       "state": "active",
+       "source": "takeover",
+       "target": {
+        "id": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+        "kind": "gear"
+       }
+      },
+      {
+       "at": "2026-12-22T11:10:37.762113Z",
+       "order": 0,
+       "state": "active",
+       "source": "takeover",
+       "target": {
+        "id": "159276fc-730a-42ad-b2be-2d62bbaa28cb",
+        "kind": "part"
+       }
+      },
+      {
+       "at": "2026-12-22T11:10:37.762113Z",
+       "order": 0,
+       "state": "active",
+       "source": "takeover",
+       "target": {
+        "id": "1787810b-e2c7-4139-b19d-d6c5e2cd69ff",
+        "kind": "part"
+       }
+      },
+      {
+       "at": "2026-07-01T00:00:00Z",
+       "order": 0,
+       "state": "retired",
+       "source": "gear_component_swap_events",
+       "target": {
+        "id": "3cf602b7-af1b-494e-b6fe-8b3fb7cf878a",
+        "kind": "part"
+       }
+      },
+      {
+       "at": "2026-12-22T11:10:37.762113Z",
+       "order": 0,
+       "state": "active",
+       "source": "takeover",
+       "target": {
+        "id": "58fc29d7-f37b-4afd-9b15-082da7c8d8a3",
+        "kind": "part"
+       }
+      },
+      {
+       "at": "2026-12-22T11:10:37.762113Z",
+       "order": 0,
+       "state": "active",
+       "source": "takeover",
+       "target": {
+        "id": "732ba5bb-05ce-476d-b3dd-a7456b6757c1",
+        "kind": "part"
+       }
+      },
+      {
+       "at": "2026-12-22T11:10:37.762113Z",
+       "order": 0,
+       "state": "active",
+       "source": "takeover",
+       "target": {
+        "id": "c03f242d-8eb6-47cb-b049-9aa0a60fadd8",
+        "kind": "part"
+       }
+      },
+      {
+       "at": "2026-12-22T11:10:37.762113Z",
+       "order": 0,
+       "state": "active",
+       "source": "takeover",
+       "target": {
+        "id": "cab34d4f-197e-4d7f-ad0f-2c4c9e44b94b",
+        "kind": "part"
+       },
+       "reserve": true
+      },
+      {
+       "at": "2026-12-22T11:10:37.762113Z",
+       "order": 0,
+       "state": "active",
+       "source": "takeover",
+       "target": {
+        "id": "e014898b-9e8b-49dc-8445-cdf0e1c66844",
+        "kind": "part"
+       }
+      }
+     ],
+     "conflicts": [
+      {
+       "code": "parent_conflict",
+       "record": {
+        "id": "159276fc-730a-42ad-b2be-2d62bbaa28cb",
+        "kind": "gear_components"
+       },
+       "source": "gear_components",
+       "target": {
+        "id": "159276fc-730a-42ad-b2be-2d62bbaa28cb",
+        "kind": "part"
+       }
+      },
+      {
+       "code": "cost_date",
+       "record": {
+        "id": "1787810b-e2c7-4139-b19d-d6c5e2cd69ff",
+        "kind": "gear_components"
+       },
+       "source": "gear_components",
+       "target": {
+        "id": "1787810b-e2c7-4139-b19d-d6c5e2cd69ff",
+        "kind": "part"
+       }
+      },
+      {
+       "code": "cost_date",
+       "record": {
+        "id": "c03f242d-8eb6-47cb-b049-9aa0a60fadd8",
+        "kind": "gear_components"
+       },
+       "source": "gear_components",
+       "target": {
+        "id": "c03f242d-8eb6-47cb-b049-9aa0a60fadd8",
+        "kind": "part"
+       }
+      },
+      {
+       "code": "cost_date",
+       "record": {
+        "id": "cab34d4f-197e-4d7f-ad0f-2c4c9e44b94b",
+        "kind": "gear_components"
+       },
+       "source": "gear_components",
+       "target": {
+        "id": "cab34d4f-197e-4d7f-ad0f-2c4c9e44b94b",
+        "kind": "part"
+       }
+      },
+      {
+       "code": "cost_date",
+       "record": {
+        "id": "e014898b-9e8b-49dc-8445-cdf0e1c66844",
+        "kind": "gear_components"
+       },
+       "source": "gear_components",
+       "target": {
+        "id": "e014898b-9e8b-49dc-8445-cdf0e1c66844",
+        "kind": "part"
+       }
+      },
+      {
+       "code": "balance_conflict",
+       "metric": "distance_m",
+       "record": {
+        "id": "3cf602b7-af1b-494e-b6fe-8b3fb7cf878a",
+        "kind": "gear_components"
+       },
+       "source": "gear_components",
+       "target": {
+        "id": "3cf602b7-af1b-494e-b6fe-8b3fb7cf878a",
+        "kind": "part"
+       }
+      },
+      {
+       "code": "balance_conflict",
+       "metric": "elevation_gain_m",
+       "record": {
+        "id": "3cf602b7-af1b-494e-b6fe-8b3fb7cf878a",
+        "kind": "gear_components"
+       },
+       "source": "gear_components",
+       "target": {
+        "id": "3cf602b7-af1b-494e-b6fe-8b3fb7cf878a",
+        "kind": "part"
+       }
+      },
+      {
+       "code": "balance_conflict",
+       "metric": "elevation_loss_m",
+       "record": {
+        "id": "3cf602b7-af1b-494e-b6fe-8b3fb7cf878a",
+        "kind": "gear_components"
+       },
+       "source": "gear_components",
+       "target": {
+        "id": "3cf602b7-af1b-494e-b6fe-8b3fb7cf878a",
+        "kind": "part"
+       }
+      },
+      {
+       "code": "balance_conflict",
+       "metric": "moving_time_s",
+       "record": {
+        "id": "3cf602b7-af1b-494e-b6fe-8b3fb7cf878a",
+        "kind": "gear_components"
+       },
+       "source": "gear_components",
+       "target": {
+        "id": "3cf602b7-af1b-494e-b6fe-8b3fb7cf878a",
+        "kind": "part"
+       }
+      },
+      {
+       "code": "balance_conflict",
+       "metric": "elapsed_time_s",
+       "record": {
+        "id": "3cf602b7-af1b-494e-b6fe-8b3fb7cf878a",
+        "kind": "gear_components"
+       },
+       "source": "gear_components",
+       "target": {
+        "id": "3cf602b7-af1b-494e-b6fe-8b3fb7cf878a",
+        "kind": "part"
+       }
+      },
+      {
+       "code": "balance_conflict",
+       "metric": "activity_count",
+       "record": {
+        "id": "3cf602b7-af1b-494e-b6fe-8b3fb7cf878a",
+        "kind": "gear_components"
+       },
+       "source": "gear_components",
+       "target": {
+        "id": "3cf602b7-af1b-494e-b6fe-8b3fb7cf878a",
+        "kind": "part"
+       }
+      }
+     ],
+     "inventory": [
+      {
+       "name": "Bike 1",
+       "scope": "bike",
+       "typeKey": "bike",
+       "condition": "used",
+       "definition": {
+        "role": "primary",
+        "scope": "bike",
+        "target": {
+         "id": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+         "kind": "gear"
+        },
+        "typeKey": "bike",
+        "template": {
+         "key": "bike",
+         "slots": [
+          {
+           "key": "frame",
+           "group": "chassis",
+           "componentType": "bike.frame"
+          },
+          {
+           "key": "fork",
+           "group": "chassis",
+           "componentType": "bike.fork"
+          },
+          {
+           "key": "shock",
+           "when": [
+            {
+             "ref": "bike.frame_design",
+             "values": [
+              "full_suspension"
+             ]
+            }
+           ],
+           "group": "chassis",
+           "componentType": "bike.shock"
+          },
+          {
+           "key": "wheel_front",
+           "group": "wheels",
+           "omits": [
+            "cassette"
+           ],
+           "labels": {
+            "de": "Vorderrad",
+            "en": "Front wheel",
+            "es": "Rueda delantera",
+            "fr": "Roue avant",
+            "it": "Ruota anteriore"
+           },
+           "projects": {
+            "hub": "hub_front",
+            "rim": "rim_front",
+            "tire": "tire_front",
+            "tube": "tube_front",
+            "rotor": "rotor_front",
+            "spoke": "spoke_front",
+            "valve": "valve_front",
+            "sealant": "sealant_front",
+            "cassette": "cassette_front",
+            "rim_tape": "rim_tape_front",
+            "spoke_nipple": "spoke_nipple_front",
+            "individual_spoke": "individual_spoke_front"
+           },
+           "template": "bike.wheel",
+           "componentType": "bike.wheel"
+          },
+          {
+           "key": "wheel_rear",
+           "group": "wheels",
+           "labels": {
+            "de": "Hinterrad",
+            "en": "Rear wheel",
+            "es": "Rueda trasera",
+            "fr": "Roue arrière",
+            "it": "Ruota posteriore"
+           },
+           "projects": {
+            "hub": "hub_rear",
+            "rim": "rim_rear",
+            "tire": "tire_rear",
+            "tube": "tube_rear",
+            "rotor": "rotor_rear",
+            "spoke": "spoke_rear",
+            "valve": "valve_rear",
+            "sealant": "sealant_rear",
+            "cassette": "drivetrain",
+            "rim_tape": "rim_tape_rear",
+            "spoke_nipple": "spoke_nipple_rear",
+            "individual_spoke": "individual_spoke_rear"
+           },
+           "template": "bike.wheel",
+           "componentType": "bike.wheel"
+          },
+          {
+           "key": "tire_front",
+           "group": "wheels",
+           "labels": {
+            "de": "Vorderreifen",
+            "en": "Front tire",
+            "es": "Neumático delantero",
+            "fr": "Pneu avant",
+            "it": "Pneumatico anteriore"
+           },
+           "componentType": "bike.tire"
+          },
+          {
+           "key": "tire_rear",
+           "group": "wheels",
+           "labels": {
+            "de": "Hinterreifen",
+            "en": "Rear tire",
+            "es": "Neumático trasero",
+            "fr": "Pneu arrière",
+            "it": "Pneumatico posteriore"
+           },
+           "componentType": "bike.tire"
+          },
+          {
+           "key": "drivetrain",
+           "when": [
+            {
+             "ref": "bike.drivetrain_type",
+             "values": [
+              "chain_derailleur"
+             ]
+            }
+           ],
+           "group": "drive",
+           "componentType": "bike.cassette"
+          },
+          {
+           "key": "chainring",
+           "when": [
+            {
+             "ref": "bike.drivetrain_type",
+             "values": [
+              "chain_derailleur"
+             ],
+             "optionalValues": [
+              "hub_gear",
+              "gearbox_hub",
+              "singlespeed",
+              "fixed_gear"
+             ]
+            }
+           ],
+           "group": "drive",
+           "componentType": "bike.chainring"
+          },
+          {
+           "key": "rear_derailleur",
+           "when": [
+            {
+             "ref": "bike.drivetrain_type",
+             "values": [
+              "chain_derailleur"
+             ]
+            }
+           ],
+           "group": "drive",
+           "componentType": "bike.rear_derailleur"
+          },
+          {
+           "key": "chain",
+           "when": [
+            {
+             "ref": "bike.drivetrain_type",
+             "values": [
+              "chain_derailleur"
+             ],
+             "optionalValues": [
+              "hub_gear",
+              "gearbox_hub",
+              "singlespeed",
+              "fixed_gear"
+             ]
+            }
+           ],
+           "group": "drive",
+           "alternative": "drive_medium",
+           "componentType": "bike.chain",
+           "speedAttribute": "bike.speeds"
+          },
+          {
+           "key": "belt",
+           "when": [
+            {
+             "ref": "bike.drivetrain_type",
+             "values": [
+              "belt_drive"
+             ],
+             "optionalValues": [
+              "hub_gear",
+              "gearbox_hub",
+              "singlespeed",
+              "fixed_gear"
+             ]
+            }
+           ],
+           "group": "drive",
+           "alternative": "drive_medium",
+           "componentType": "bike.belt"
+          },
+          {
+           "key": "brake_front",
+           "group": "brakes",
+           "labels": {
+            "de": "Vorderradbremse",
+            "en": "Front brake",
+            "es": "Freno delantero",
+            "fr": "Frein avant",
+            "it": "Freno anteriore"
+           },
+           "componentType": "bike.brake"
+          },
+          {
+           "key": "brake_rear",
+           "group": "brakes",
+           "labels": {
+            "de": "Hinterradbremse",
+            "en": "Rear brake",
+            "es": "Freno trasero",
+            "fr": "Frein arrière",
+            "it": "Freno posteriore"
+           },
+           "componentType": "bike.brake"
+          },
+          {
+           "key": "pads_front",
+           "when": [
+            {
+             "ref": "brake_type",
+             "values": [
+              "disc",
+              "v_brake",
+              "cantilever",
+              "road_caliper",
+              "u_brake"
+             ]
+            }
+           ],
+           "group": "brakes",
+           "labels": {
+            "de": "Bremsbeläge vorne",
+            "en": "Front brake pads",
+            "es": "Pastillas delanteras",
+            "fr": "Plaquettes avant",
+            "it": "Pastiglie anteriori"
+           },
+           "componentType": "bike.brake_pads"
+          },
+          {
+           "key": "pads_rear",
+           "when": [
+            {
+             "ref": "brake_type",
+             "values": [
+              "disc",
+              "v_brake",
+              "cantilever",
+              "road_caliper",
+              "u_brake"
+             ]
+            }
+           ],
+           "group": "brakes",
+           "labels": {
+            "de": "Bremsbeläge hinten",
+            "en": "Rear brake pads",
+            "es": "Pastillas traseras",
+            "fr": "Plaquettes arrière",
+            "it": "Pastiglie posteriori"
+           },
+           "componentType": "bike.brake_pads"
+          },
+          {
+           "key": "saddle",
+           "componentType": "bike.saddle"
+          },
+          {
+           "key": "handlebar",
+           "componentType": "bike.handlebar"
+          },
+          {
+           "key": "pedals",
+           "group": "drive",
+           "componentType": "bike.pedals"
+          }
+         ],
+         "groups": {
+          "drive": {
+           "de": "Antrieb",
+           "en": "Drivetrain",
+           "es": "Transmisión",
+           "fr": "Transmission",
+           "it": "Trasmissione"
+          },
+          "brakes": {
+           "de": "Bremsen",
+           "en": "Brakes",
+           "es": "Frenos",
+           "fr": "Freins",
+           "it": "Freni"
+          },
+          "wheels": {
+           "de": "Laufräder",
+           "en": "Wheels",
+           "es": "Ruedas",
+           "fr": "Roues",
+           "it": "Ruote"
+          },
+          "chassis": {
+           "de": "Fahrwerk",
+           "en": "Chassis",
+           "es": "Chasis",
+           "fr": "Châssis",
+           "it": "Telaio e sospensioni"
+          }
+         },
+         "labels": {
+          "de": "Fahrrad",
+          "en": "Bike",
+          "es": "Bicicleta",
+          "fr": "Vélo",
+          "it": "Bici"
+         },
+         "metrics": [
+          "distance_m",
+          "elevation_gain_m",
+          "moving_time_s"
+         ],
+         "gearType": "bike",
+         "attributeKeys": [
+          "bike.frame_design",
+          "bike.drivetrain_type",
+          "bike.speeds",
+          "brake_type"
+         ]
+        },
+        "typePath": [
+         "bike"
+        ]
+       },
+       "purchasedAt": "2026-01-10",
+       "applicableSportPredicates": []
+      },
+      {
+       "name": "Bike 2",
+       "scope": "bike",
+       "typeKey": "bike",
+       "condition": "used",
+       "definition": {
+        "role": "primary",
+        "scope": "bike",
+        "target": {
+         "id": "9a7ebed4-f1e6-45d6-a42e-60012837efc3",
+         "kind": "gear"
+        },
+        "typeKey": "bike",
+        "typePath": [
+         "bike"
+        ]
+       },
+       "applicableSportPredicates": []
+      },
+      {
+       "name": "Chain 1",
+       "typeKey": "bike.chain",
+       "condition": "used",
+       "definition": {
+        "target": {
+         "id": "cab34d4f-197e-4d7f-ad0f-2c4c9e44b94b",
+         "kind": "part"
+        },
+        "typeKey": "bike.chain",
+        "defaults": {
+         "scopes": [
+          "bike"
+         ],
+         "behavior": "reusable",
+         "speedAttribute": "bike.speeds",
+         "rotationMeasurement": "chain_elongation"
+        },
+        "typePath": [
+         "bike.chain"
+        ]
+       }
+      },
+      {
+       "name": "Chain 2",
+       "typeKey": "bike.chain",
+       "condition": "used",
+       "definition": {
+        "target": {
+         "id": "e014898b-9e8b-49dc-8445-cdf0e1c66844",
+         "kind": "part"
+        },
+        "typeKey": "bike.chain",
+        "defaults": {
+         "scopes": [
+          "bike"
+         ],
+         "behavior": "reusable",
+         "speedAttribute": "bike.speeds",
+         "rotationMeasurement": "chain_elongation"
+        },
+        "typePath": [
+         "bike.chain"
+        ]
+       }
+      },
+      {
+       "name": "Sealant 1",
+       "typeKey": "bike.tubeless_sealant",
+       "condition": "used",
+       "definition": {
+        "target": {
+         "id": "732ba5bb-05ce-476d-b3dd-a7456b6757c1",
+         "kind": "part"
+        },
+        "typeKey": "bike.tubeless_sealant",
+        "defaults": {
+         "scopes": [
+          "bike"
+         ],
+         "behavior": "fill",
+         "sourceGearType": "bike.consumable.tire_sealant",
+         "quantityAttribute": "volume"
+        },
+        "typePath": [
+         "bike.tubeless_sealant"
+        ]
+       }
+      },
+      {
+       "name": "Tyre 1",
+       "typeKey": "bike.tire",
+       "condition": "used",
+       "definition": {
+        "target": {
+         "id": "1787810b-e2c7-4139-b19d-d6c5e2cd69ff",
+         "kind": "part"
+        },
+        "typeKey": "bike.tire",
+        "defaults": {
+         "scopes": [
+          "bike"
+         ],
+         "behavior": "reusable"
+        },
+        "typePath": [
+         "bike.tire"
+        ]
+       }
+      },
+      {
+       "name": "Tyre 2",
+       "typeKey": "bike.tire",
+       "condition": "used",
+       "definition": {
+        "target": {
+         "id": "159276fc-730a-42ad-b2be-2d62bbaa28cb",
+         "kind": "part"
+        },
+        "typeKey": "bike.tire",
+        "defaults": {
+         "scopes": [
+          "bike"
+         ],
+         "behavior": "reusable"
+        },
+        "typePath": [
+         "bike.tire"
+        ]
+       }
+      },
+      {
+       "name": "Wheel 1",
+       "typeKey": "bike.wheel",
+       "condition": "used",
+       "definition": {
+        "target": {
+         "id": "c03f242d-8eb6-47cb-b049-9aa0a60fadd8",
+         "kind": "part"
+        },
+        "typeKey": "bike.wheel",
+        "defaults": {
+         "scopes": [
+          "bike"
+         ],
+         "behavior": "reusable"
+        },
+        "template": {
+         "key": "bike.wheel",
+         "slots": [
+          {
+           "key": "tire",
+           "componentType": "bike.tire"
+          },
+          {
+           "key": "hub",
+           "componentType": "bike.hub"
+          },
+          {
+           "key": "rim",
+           "componentType": "bike.rim"
+          },
+          {
+           "key": "spoke",
+           "alternative": "spokes",
+           "componentType": "bike.spoke"
+          },
+          {
+           "key": "individual_spoke",
+           "multiple": true,
+           "alternative": "spokes",
+           "componentType": "bike.individual_spoke"
+          },
+          {
+           "key": "spoke_nipple",
+           "componentType": "bike.spoke_nipple"
+          },
+          {
+           "key": "rim_tape",
+           "componentType": "bike.rim_tape"
+          },
+          {
+           "key": "valve",
+           "when": [
+            {
+             "ref": "bike.tire_setup",
+             "values": [
+              "tubeless"
+             ],
+             "optionalValues": [
+              "tubeless_ready",
+              "insert"
+             ]
+            }
+           ],
+           "componentType": "bike.valve"
+          },
+          {
+           "key": "tube",
+           "when": [
+            {
+             "ref": "bike.tire_setup",
+             "values": [
+              "clincher_tube"
+             ],
+             "optionalValues": [
+              "tubeless_ready",
+              "insert"
+             ]
+            }
+           ],
+           "alternative": "inflation",
+           "componentType": "bike.tube"
+          },
+          {
+           "key": "sealant",
+           "when": [
+            {
+             "ref": "bike.tire_setup",
+             "values": [
+              "tubeless"
+             ],
+             "optionalValues": [
+              "tubeless_ready",
+              "insert"
+             ]
+            }
+           ],
+           "alternative": "inflation",
+           "componentType": "bike.tubeless_sealant",
+           "requiresClosed": [
+            "tire",
+            "rim_tape"
+           ]
+          },
+          {
+           "key": "rotor",
+           "when": [
+            {
+             "ref": "brake_type",
+             "values": [
+              "disc"
+             ]
+            }
+           ],
+           "componentType": "bike.brake_rotor"
+          },
+          {
+           "key": "cassette",
+           "when": [
+            {
+             "ref": "bike.drivetrain_type",
+             "values": [
+              "chain_derailleur"
+             ]
+            }
+           ],
+           "componentType": "bike.cassette"
+          }
+         ],
+         "labels": {
+          "de": "Laufrad",
+          "en": "Wheel",
+          "es": "Rueda",
+          "fr": "Roue",
+          "it": "Ruota"
+         },
+         "metrics": [
+          "distance_m",
+          "moving_time_s"
+         ],
+         "attributeKeys": [
+          "bike.tire_setup",
+          "brake_type",
+          "bike.drivetrain_type"
+         ],
+         "componentType": "bike.wheel"
+        },
+        "typePath": [
+         "bike.wheel"
+        ]
+       }
+      },
+      {
+       "name": "Wheel 2",
+       "typeKey": "bike.wheel",
+       "condition": "used",
+       "definition": {
+        "target": {
+         "id": "3cf602b7-af1b-494e-b6fe-8b3fb7cf878a",
+         "kind": "part"
+        },
+        "typeKey": "bike.wheel",
+        "defaults": {
+         "scopes": [
+          "bike"
+         ],
+         "behavior": "reusable"
+        },
+        "template": {
+         "key": "bike.wheel",
+         "slots": [
+          {
+           "key": "tire",
+           "componentType": "bike.tire"
+          },
+          {
+           "key": "hub",
+           "componentType": "bike.hub"
+          },
+          {
+           "key": "rim",
+           "componentType": "bike.rim"
+          },
+          {
+           "key": "spoke",
+           "alternative": "spokes",
+           "componentType": "bike.spoke"
+          },
+          {
+           "key": "individual_spoke",
+           "multiple": true,
+           "alternative": "spokes",
+           "componentType": "bike.individual_spoke"
+          },
+          {
+           "key": "spoke_nipple",
+           "componentType": "bike.spoke_nipple"
+          },
+          {
+           "key": "rim_tape",
+           "componentType": "bike.rim_tape"
+          },
+          {
+           "key": "valve",
+           "when": [
+            {
+             "ref": "bike.tire_setup",
+             "values": [
+              "tubeless"
+             ],
+             "optionalValues": [
+              "tubeless_ready",
+              "insert"
+             ]
+            }
+           ],
+           "componentType": "bike.valve"
+          },
+          {
+           "key": "tube",
+           "when": [
+            {
+             "ref": "bike.tire_setup",
+             "values": [
+              "clincher_tube"
+             ],
+             "optionalValues": [
+              "tubeless_ready",
+              "insert"
+             ]
+            }
+           ],
+           "alternative": "inflation",
+           "componentType": "bike.tube"
+          },
+          {
+           "key": "sealant",
+           "when": [
+            {
+             "ref": "bike.tire_setup",
+             "values": [
+              "tubeless"
+             ],
+             "optionalValues": [
+              "tubeless_ready",
+              "insert"
+             ]
+            }
+           ],
+           "alternative": "inflation",
+           "componentType": "bike.tubeless_sealant",
+           "requiresClosed": [
+            "tire",
+            "rim_tape"
+           ]
+          },
+          {
+           "key": "rotor",
+           "when": [
+            {
+             "ref": "brake_type",
+             "values": [
+              "disc"
+             ]
+            }
+           ],
+           "componentType": "bike.brake_rotor"
+          },
+          {
+           "key": "cassette",
+           "when": [
+            {
+             "ref": "bike.drivetrain_type",
+             "values": [
+              "chain_derailleur"
+             ]
+            }
+           ],
+           "componentType": "bike.cassette"
+          }
+         ],
+         "labels": {
+          "de": "Laufrad",
+          "en": "Wheel",
+          "es": "Rueda",
+          "fr": "Roue",
+          "it": "Ruota"
+         },
+         "metrics": [
+          "distance_m",
+          "moving_time_s"
+         ],
+         "attributeKeys": [
+          "bike.tire_setup",
+          "brake_type",
+          "bike.drivetrain_type"
+         ],
+         "componentType": "bike.wheel"
+        },
+        "typePath": [
+         "bike.wheel"
+        ]
+       }
+      },
+      {
+       "name": "Wheel 3",
+       "typeKey": "bike.wheel",
+       "condition": "used",
+       "definition": {
+        "target": {
+         "id": "58fc29d7-f37b-4afd-9b15-082da7c8d8a3",
+         "kind": "part"
+        },
+        "typeKey": "bike.wheel",
+        "defaults": {
+         "scopes": [
+          "bike"
+         ],
+         "behavior": "reusable"
+        },
+        "template": {
+         "key": "bike.wheel",
+         "slots": [
+          {
+           "key": "tire",
+           "componentType": "bike.tire"
+          },
+          {
+           "key": "hub",
+           "componentType": "bike.hub"
+          },
+          {
+           "key": "rim",
+           "componentType": "bike.rim"
+          },
+          {
+           "key": "spoke",
+           "alternative": "spokes",
+           "componentType": "bike.spoke"
+          },
+          {
+           "key": "individual_spoke",
+           "multiple": true,
+           "alternative": "spokes",
+           "componentType": "bike.individual_spoke"
+          },
+          {
+           "key": "spoke_nipple",
+           "componentType": "bike.spoke_nipple"
+          },
+          {
+           "key": "rim_tape",
+           "componentType": "bike.rim_tape"
+          },
+          {
+           "key": "valve",
+           "when": [
+            {
+             "ref": "bike.tire_setup",
+             "values": [
+              "tubeless"
+             ],
+             "optionalValues": [
+              "tubeless_ready",
+              "insert"
+             ]
+            }
+           ],
+           "componentType": "bike.valve"
+          },
+          {
+           "key": "tube",
+           "when": [
+            {
+             "ref": "bike.tire_setup",
+             "values": [
+              "clincher_tube"
+             ],
+             "optionalValues": [
+              "tubeless_ready",
+              "insert"
+             ]
+            }
+           ],
+           "alternative": "inflation",
+           "componentType": "bike.tube"
+          },
+          {
+           "key": "sealant",
+           "when": [
+            {
+             "ref": "bike.tire_setup",
+             "values": [
+              "tubeless"
+             ],
+             "optionalValues": [
+              "tubeless_ready",
+              "insert"
+             ]
+            }
+           ],
+           "alternative": "inflation",
+           "componentType": "bike.tubeless_sealant",
+           "requiresClosed": [
+            "tire",
+            "rim_tape"
+           ]
+          },
+          {
+           "key": "rotor",
+           "when": [
+            {
+             "ref": "brake_type",
+             "values": [
+              "disc"
+             ]
+            }
+           ],
+           "componentType": "bike.brake_rotor"
+          },
+          {
+           "key": "cassette",
+           "when": [
+            {
+             "ref": "bike.drivetrain_type",
+             "values": [
+              "chain_derailleur"
+             ]
+            }
+           ],
+           "componentType": "bike.cassette"
+          }
+         ],
+         "labels": {
+          "de": "Laufrad",
+          "en": "Wheel",
+          "es": "Rueda",
+          "fr": "Roue",
+          "it": "Ruota"
+         },
+         "metrics": [
+          "distance_m",
+          "moving_time_s"
+         ],
+         "attributeKeys": [
+          "bike.tire_setup",
+          "brake_type",
+          "bike.drivetrain_type"
+         ],
+         "componentType": "bike.wheel"
+        },
+        "typePath": [
+         "bike.wheel"
+        ]
+       }
+      }
+     ],
+     "rotations": {
+      "at": "2026-12-22T11:10:37.762113Z",
+      "groups": [
+       {
+        "id": "74900371-d043-498a-b899-af88270914bb",
+        "name": "Chains",
+        "order": [
+         "cab34d4f-197e-4d7f-ad0f-2c4c9e44b94b",
+         "e014898b-9e8b-49dc-8445-cdf0e1c66844"
+        ],
+        "gearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+        "legacy": true,
+        "interval": {
+         "limit": 500000,
+         "metric": "distance_m"
+        },
+        "position": "chain",
+        "memberIds": [
+         "cab34d4f-197e-4d7f-ad0f-2c4c9e44b94b",
+         "e014898b-9e8b-49dc-8445-cdf0e1c66844"
+        ]
+       }
+      ]
+     },
+     "costDefaults": [
+      {
+       "record": {
+        "id": "1787810b-e2c7-4139-b19d-d6c5e2cd69ff",
+        "kind": "gear_components"
+       },
+       "currency": "EUR",
+       "payerBasis": "gear",
+       "payerGearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+       "currencyBasis": "account"
+      },
+      {
+       "record": {
+        "id": "c03f242d-8eb6-47cb-b049-9aa0a60fadd8",
+        "kind": "gear_components"
+       },
+       "currency": "EUR",
+       "payerBasis": "gear",
+       "payerGearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+       "currencyBasis": "account"
+      },
+      {
+       "record": {
+        "id": "cab34d4f-197e-4d7f-ad0f-2c4c9e44b94b",
+        "kind": "gear_components"
+       },
+       "currency": "EUR",
+       "payerBasis": "gear",
+       "payerGearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+       "currencyBasis": "account"
+      },
+      {
+       "record": {
+        "id": "e014898b-9e8b-49dc-8445-cdf0e1c66844",
+        "kind": "gear_components"
+       },
+       "currency": "EUR",
+       "payerBasis": "gear",
+       "payerGearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+       "currencyBasis": "account"
+      },
+      {
+       "record": {
+        "id": "438af078-c535-4497-92de-5b73430bc795",
+        "kind": "gear_service_events"
+       },
+       "currency": "EUR",
+       "payerBasis": "gear",
+       "payerGearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+       "currencyBasis": "account"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "1d3d625a-2018-5e7f-93ed-35dcc92dabff",
+   "requestId": "0ce0e138-7940-44a5-a6b9-76d07a3aa2a5",
+   "sequence": 2,
+   "at": "2026-02-01T00:00:00Z",
+   "order": 0,
+   "kind": "move",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "part",
+    "id": "159276fc-730a-42ad-b2be-2d62bbaa28cb"
+   },
+   "data": {
+    "moves": [
+     {
+      "slot": "tire_rear",
+      "gearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+      "partId": "159276fc-730a-42ad-b2be-2d62bbaa28cb",
+      "stated": true
+     }
+    ]
+   }
+  },
+  {
+   "id": "1db58503-8eac-5479-a49d-7f856baea806",
+   "requestId": "0ce0e138-7940-44a5-a6b9-76d07a3aa2a5",
+   "sequence": 3,
+   "at": "2026-12-22T11:10:37.762113Z",
+   "order": 0,
+   "kind": "move",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "part",
+    "id": "159276fc-730a-42ad-b2be-2d62bbaa28cb"
+   },
+   "data": {
+    "moves": [
+     {
+      "slot": "tire_rear",
+      "gearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+      "partId": "159276fc-730a-42ad-b2be-2d62bbaa28cb",
+      "stated": true
+     }
+    ]
+   }
+  },
+  {
+   "id": "678200b0-430c-555a-b287-397d836e9bae",
+   "requestId": "0ce0e138-7940-44a5-a6b9-76d07a3aa2a5",
+   "sequence": 4,
+   "at": "2026-04-01T00:00:00Z",
+   "order": 0,
+   "kind": "move",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "part",
+    "id": "159276fc-730a-42ad-b2be-2d62bbaa28cb"
+   },
+   "data": {
+    "moves": [
+     {
+      "slot": "tire_rear",
+      "gearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+      "partId": "159276fc-730a-42ad-b2be-2d62bbaa28cb",
+      "stated": true
+     }
+    ]
+   }
+  },
+  {
+   "id": "e35a1c19-6f39-5329-b4f7-2aafcdd7ca1f",
+   "requestId": "0ce0e138-7940-44a5-a6b9-76d07a3aa2a5",
+   "sequence": 5,
+   "at": "2026-07-01T00:00:00Z",
+   "order": 0,
+   "kind": "move",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "part",
+    "id": "159276fc-730a-42ad-b2be-2d62bbaa28cb"
+   },
+   "data": {
+    "moves": [
+     {
+      "slot": "tire_rear",
+      "gearId": "c8849ff3-c1a8-40d7-9f1e-fb026c1e553b",
+      "partId": "159276fc-730a-42ad-b2be-2d62bbaa28cb",
+      "stated": true
+     }
+    ]
+   }
+  }
+ ]
+}

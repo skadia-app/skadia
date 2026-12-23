@@ -1,0 +1,81 @@
+{
+ "Anchors": null,
+ "Assembly": {
+  "Changes": null,
+  "Events": null,
+  "Fills": {},
+  "Issues": null,
+  "Lifecycle": {},
+  "Statuses": null,
+  "Timeline": {
+   "Direct": null,
+   "Effective": null
+  }
+ },
+ "Catalog": null,
+ "Changes": null,
+ "Conversions": null,
+ "Costs": {
+  "Ledger": {},
+  "Operations": {},
+  "ReceiptOperations": {}
+ },
+ "Definitions": {},
+ "Identities": {},
+ "Legacy": null,
+ "Lifecycle": {},
+ "Merges": null,
+ "Openings": {},
+ "Operations": [
+  {
+   "At": "2026-01-01T12:15:00.123456789Z",
+   "BeforeID": "0835036b-ddc2-4d3a-8989-c79efc504523",
+   "Data": "{\n    \"zone\": \"UTC\"\n   }",
+   "ID": "878b5888-6c0d-4ccb-8f0d-05e442fc0216",
+   "Kind": "zone",
+   "Order": 1,
+   "RequestID": "4d5c4af8-5766-4b3f-a564-2263c4c378ef",
+   "Sequence": 2,
+   "Source": "manual",
+   "Supersedes": "",
+   "Target": {
+    "ID": "385a7548-e9f7-4363-90ff-f1ebe826d1e1",
+    "Kind": "account"
+   },
+   "Version": 1
+  },
+  {
+   "At": "2026-01-01T12:15:00.123456789Z",
+   "BeforeID": "",
+   "Data": "{\n    \"zone\": \"UTC\"\n   }",
+   "ID": "0835036b-ddc2-4d3a-8989-c79efc504523",
+   "Kind": "zone",
+   "Order": 2,
+   "RequestID": "4d5c4af8-5766-4b3f-a564-2263c4c378ef",
+   "Sequence": 1,
+   "Source": "manual",
+   "Supersedes": "",
+   "Target": {
+    "ID": "385a7548-e9f7-4363-90ff-f1ebe826d1e1",
+    "Kind": "account"
+   },
+   "Version": 1
+  }
+ ],
+ "Redirects": {},
+ "Rotations": null,
+ "Services": {
+  "Aliases": null,
+  "Conflicts": null,
+  "Events": null,
+  "Points": null,
+  "Series": null,
+  "Tasks": null
+ },
+ "Statuses": null,
+ "Timeline": {
+  "Direct": null,
+  "Effective": null
+ },
+ "Zone": "UTC"
+}

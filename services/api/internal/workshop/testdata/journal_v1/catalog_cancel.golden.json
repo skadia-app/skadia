@@ -1,0 +1,91 @@
+{
+ "Anchors": null,
+ "Assembly": {
+  "Changes": null,
+  "Events": null,
+  "Fills": {},
+  "Issues": null,
+  "Lifecycle": {},
+  "Statuses": null,
+  "Timeline": {
+   "Direct": null,
+   "Effective": null
+  }
+ },
+ "Catalog": null,
+ "Changes": null,
+ "Conversions": null,
+ "Costs": {
+  "Ledger": {},
+  "Operations": {},
+  "ReceiptOperations": {}
+ },
+ "Definitions": {},
+ "Identities": {},
+ "Legacy": {
+  "At": "2026-12-19T15:35:21.390689707Z",
+  "Baseline": [],
+  "Conflicts": [],
+  "CostDefaults": null,
+  "Evidence": {
+   "Costs": [],
+   "Currencies": null,
+   "Fills": null,
+   "Items": [],
+   "Locations": [],
+   "Members": [],
+   "Rotations": [],
+   "Services": {
+    "Events": [],
+    "Intervals": [],
+    "Zone": "UTC"
+   },
+   "Swaps": []
+  },
+  "Inventory": null,
+  "Openings": [],
+  "Rotations": {
+   "At": "2026-12-19T15:35:21.390689707Z",
+   "Groups": []
+  },
+  "Statuses": []
+ },
+ "Lifecycle": {},
+ "Merges": null,
+ "Openings": {},
+ "Operations": [
+  {
+   "At": "2026-12-19T15:35:21.390689707Z",
+   "BeforeID": "",
+   "Data": "{\n    \"zone\": \"UTC\",\n    \"legacy\": {\n     \"at\": \"2026-12-19T15:35:21.390689707Z\",\n     \"baseline\": [],\n     \"evidence\": {\n      \"costs\": [],\n      \"items\": [],\n      \"swaps\": [],\n      \"members\": [],\n      \"services\": {\n       \"zone\": \"UTC\",\n       \"events\": [],\n       \"intervals\": []\n      },\n      \"locations\": [],\n      \"rotations\": []\n     },\n     \"openings\": [],\n     \"statuses\": [],\n     \"conflicts\": [],\n     \"rotations\": {\n      \"at\": \"2026-12-19T15:35:21.390689707Z\",\n      \"groups\": []\n     }\n    }\n   }",
+   "ID": "536306ad-64fb-568f-a8a2-0dbea14a500c",
+   "Kind": "takeover",
+   "Order": 1,
+   "RequestID": "be38fbdc-4bdb-4045-9681-f4d69ed65935",
+   "Sequence": 1,
+   "Source": "legacy",
+   "Supersedes": "",
+   "Target": {
+    "ID": "4c279c5d-3d80-425d-993d-bb8c2ae6bf14",
+    "Kind": "account"
+   },
+   "Version": 1
+  }
+ ],
+ "Redirects": {},
+ "Rotations": null,
+ "Services": {
+  "Aliases": null,
+  "Conflicts": null,
+  "Events": null,
+  "Points": null,
+  "Series": null,
+  "Tasks": null
+ },
+ "Statuses": null,
+ "Timeline": {
+  "Direct": null,
+  "Effective": null
+ },
+ "Zone": "UTC"
+}

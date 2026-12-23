@@ -1,0 +1,155 @@
+{
+ "operations": [
+  {
+   "id": "2de0f7ef-da43-5224-a415-f5ca9c00576c",
+   "requestId": "a30811b1-4128-493c-ba3a-291e6c409fe8",
+   "sequence": 1,
+   "at": "2026-12-19T14:35:23.416378Z",
+   "order": 0,
+   "kind": "takeover",
+   "version": 1,
+   "source": "legacy",
+   "target": {
+    "kind": "account",
+    "id": "e6c534f6-605f-43db-8ad1-7bb53b2ab398"
+   },
+   "data": {
+    "zone": "UTC",
+    "legacy": {
+     "at": "2026-12-19T14:35:23.416378Z",
+     "baseline": [],
+     "evidence": {
+      "costs": [],
+      "items": [
+       {
+        "state": "active",
+        "review": "none",
+        "target": {
+         "id": "f954bf19-e232-4715-99ba-6c508df3c6e2",
+         "kind": "gear"
+        },
+        "values": {
+         "distance_m": 0,
+         "moving_time_s": 0,
+         "activity_count": 0,
+         "elapsed_time_s": 0,
+         "elevation_gain_m": 0,
+         "elevation_loss_m": 0
+        },
+        "retired": false
+       }
+      ],
+      "swaps": [],
+      "members": [],
+      "services": {
+       "zone": "UTC",
+       "events": [],
+       "intervals": []
+      },
+      "locations": [],
+      "rotations": [],
+      "currencies": [
+       "EUR"
+      ]
+     },
+     "openings": [],
+     "statuses": [
+      {
+       "at": "2026-12-19T14:35:23.416378Z",
+       "order": 0,
+       "state": "active",
+       "source": "takeover",
+       "target": {
+        "id": "f954bf19-e232-4715-99ba-6c508df3c6e2",
+        "kind": "gear"
+       }
+      }
+     ],
+     "conflicts": [],
+     "inventory": [
+      {
+       "name": "Tour",
+       "scope": "bike",
+       "typeKey": "bike",
+       "condition": "used",
+       "definition": {
+        "role": "primary",
+        "scope": "bike",
+        "target": {
+         "id": "f954bf19-e232-4715-99ba-6c508df3c6e2",
+         "kind": "gear"
+        },
+        "typeKey": "bike",
+        "typePath": [
+         "bike"
+        ]
+       },
+       "applicableSportPredicates": []
+      }
+     ],
+     "rotations": {
+      "at": "2026-12-19T14:35:23.416378Z",
+      "groups": []
+     }
+    }
+   }
+  },
+  {
+   "id": "210bee81-b145-5853-bf43-8aaee3b1a904",
+   "requestId": "fa6e7ab5-47ec-4590-8407-73bab4b06c73",
+   "sequence": 2,
+   "at": "2026-12-19T12:35:23.416378Z",
+   "order": 0,
+   "kind": "status",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "gear",
+    "id": "f954bf19-e232-4715-99ba-6c508df3c6e2"
+   },
+   "data": {
+    "state": "active"
+   }
+  },
+  {
+   "id": "1ef962ff-4f17-5028-8f7b-ae8398024481",
+   "requestId": "fa6e7ab5-47ec-4590-8407-73bab4b06c73",
+   "sequence": 3,
+   "at": "2026-12-19T14:35:23.416378Z",
+   "order": 0,
+   "kind": "assignmentReview",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "gear",
+    "id": "f954bf19-e232-4715-99ba-6c508df3c6e2"
+   },
+   "data": {
+    "review": {
+     "decision": "approve",
+     "activityId": "a99dc4b1-6c78-444b-8bd9-327e57ae7380"
+    }
+   }
+  },
+  {
+   "id": "8b65475e-f249-5104-8a50-6e9b3bd1719a",
+   "requestId": "fa6e7ab5-47ec-4590-8407-73bab4b06c73",
+   "sequence": 4,
+   "at": "2026-12-19T14:35:23.416378Z",
+   "order": 0,
+   "kind": "assignmentReview",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "gear",
+    "id": "f954bf19-e232-4715-99ba-6c508df3c6e2"
+   },
+   "data": {
+    "review": {
+     "decision": "reject",
+     "activityId": "5bf260c0-be12-4831-86be-6470615a58c5"
+    }
+   }
+  }
+ ]
+}
