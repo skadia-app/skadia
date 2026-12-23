@@ -18,11 +18,18 @@ type LegacyReport struct {
 	Before         LegacyTotals    `json:"before"`
 	After          LegacyTotals    `json:"after"`
 	Reconciliation []LegacyReading `json:"reconciliation"`
-	// rotationParts holds the proven windows of legacy rotation members and
-	// rotated the members per reconstructed group; they serve the takeover
-	// that builds the report and are not stored.
+	// Templates lists the layouts the takeover inferred for legacy entries.
+	Templates []LegacyTemplate `json:"templates,omitempty"`
+	// Positions counts the parts at takeover in an inferred layout that
+	// received their position, and those left for review.
+	Positions LegacyPositions `json:"positions,omitzero"`
+	// rotationParts holds the proven windows of legacy rotation members,
+	// rotated the members per reconstructed group and placed the parts that
+	// Positions counts as placed; they serve the takeover that builds the
+	// report and are not stored.
 	rotationParts map[string]*legacyRotationWindow
 	rotated       map[string][]string
+	placed        map[string]bool
 }
 
 type LegacyEvidence struct {

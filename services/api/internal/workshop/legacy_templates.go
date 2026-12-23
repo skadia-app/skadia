@@ -3,6 +3,7 @@ package workshop
 import (
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/gear/catalog"
 )
@@ -123,4 +124,155 @@ func (d AssemblyDefinition) withCatalogLayout(registry catalog.Registry) Assembl
 		}
 	}
 	return d
+}
+
+// legacySides maps the legacy part types that name their side to it. The
+// legacy catalog offered a front and a rear tyre type before parts had
+// positions; such a type is recorded evidence, unlike the part's name.
+var legacySides = map[string]string{"bike.front_tire": "front", "bike.rear_tire": "rear"}
+
+// legacySide is the side a legacy part records for itself: its position
+// attribute, or else a type that names the side.
+func legacySide(d AssemblyDefinition) string {
+	for _, key := range []string{"position.front_rear", "position"} {
+		if v := d.Options[key]; v == "front" || v == "rear" {
+			return v
+		}
+	}
+	for _, key := range d.TypePath {
+		if side := legacySides[key]; side != "" {
+			return side
+		}
+	}
+	return ""
+}
+
+// PlaceLegacyChildren gives each child of an entry with an inferred layout
+// the position the evidence decides: the only position of the layout for
+// its type, or, of a front and a rear position, the side the part records.
+// A position the takeover or a rotation already set stays. Positions that
+// two parts would hold at the same time stay open, as do children the
+// evidence cannot place; the gear then lists them for review. Names never
+// decide a position. Call after PlaceRotations.
+func (r *LegacyReport) PlaceLegacyChildren(registry catalog.Registry, definitions map[Target]AssemblyDefinition) error {
+	inferred := map[Target]bool{}
+	for _, t := range r.Templates {
+		inferred[t.Target] = true
+	}
+	if len(inferred) == 0 {
+		return nil
+	}
+	timeline, err := BuildTimeline(r.Baseline)
+	if err != nil {
+		return err
+	}
+	type edge struct {
+		parent Target
+		part   string
+	}
+	chosen := map[edge]catalog.WorkshopSlot{}
+	for _, s := range timeline.Direct {
+		e := edge{directParent(s.ParentID, s.GearID), s.PartID}
+		if s.Slot != "" || !inferred[e.parent] {
+			continue
+		}
+		if _, seen := chosen[e]; seen {
+			continue
+		}
+		parent, child := definitions[e.parent], definitions[Target{PartTarget, s.PartID}]
+		_, candidates := parent.fittingSlots(registry, child)
+		if len(candidates) > 1 {
+			side := legacySide(child)
+			candidates = slices.DeleteFunc(candidates, func(slot catalog.WorkshopSlot) bool {
+				return side == "" || !strings.HasSuffix(slot.Key, "_"+side)
+			})
+		}
+		if len(candidates) == 1 {
+			chosen[e] = candidates[0]
+		} else {
+			chosen[e] = catalog.WorkshopSlot{}
+		}
+	}
+	// A position, or a group of alternatives, holds one part at a time.
+	// Leave every placement open that would share one with another part.
+	exclusive := func(slot catalog.WorkshopSlot) string {
+		switch {
+		case slot.Alternative != "":
+			return "alternative:" + slot.Alternative
+		case !slot.Multiple && slot.Key != "":
+			return "slot:" + slot.Key
+		}
+		return ""
+	}
+	type held struct {
+		span DirectSpan
+		edge edge
+		new  bool
+	}
+	groups := map[string][]held{}
+	for _, s := range timeline.Direct {
+		e := edge{directParent(s.ParentID, s.GearID), s.PartID}
+		if !inferred[e.parent] {
+			continue
+		}
+		slot, isNew := chosen[e]
+		if s.Slot != "" {
+			slot, _ = definitions[e.parent].Template.Slot(s.Slot)
+			slot.Key, isNew = s.Slot, false
+		}
+		if key := exclusive(slot); key != "" {
+			k := e.parent.Kind + "/" + e.parent.ID + "/" + key
+			groups[k] = append(groups[k], held{s, e, isNew})
+		}
+	}
+	rejected := map[edge]bool{}
+	for _, list := range groups {
+		for i, a := range list {
+			for _, b := range list[i+1:] {
+				if a.edge.part == b.edge.part || !a.span.Window().Overlaps(b.span.Window()) {
+					continue
+				}
+				for _, h := range []held{a, b} {
+					if h.new {
+						rejected[h.edge] = true
+					}
+				}
+			}
+		}
+	}
+	for i := range r.Baseline {
+		for j, m := range r.Baseline[i].Moves {
+			if m.Slot != "" || m.PartID == "" || m.GearID == "" && m.ParentID == "" {
+				continue
+			}
+			e := edge{directParent(m.ParentID, m.GearID), m.PartID}
+			if slot := chosen[e]; slot.Key != "" && !rejected[e] {
+				r.Baseline[i].Moves[j].Slot, r.Baseline[i].Moves[j].Exclusive = slot.Key, !slot.Multiple
+			}
+		}
+	}
+	r.Positions, r.placed = LegacyPositions{}, map[string]bool{}
+	for _, s := range timeline.Direct {
+		e := edge{directParent(s.ParentID, s.GearID), s.PartID}
+		if s.Slot != "" || !s.End.IsZero() || !inferred[e.parent] {
+			continue
+		}
+		if chosen[e].Key != "" && !rejected[e] {
+			r.Positions.Placed++
+			r.placed[s.PartID] = true
+		} else if OffersPosition(registry, definitions[e.parent], definitions[Target{PartTarget, s.PartID}]) {
+			// A part the layout has no position for stays where it is; it
+			// is not open for review.
+			r.Positions.Open++
+		}
+	}
+	return nil
+}
+
+// LegacyPositions counts the parts mounted at takeover in an inferred
+// layout: Placed received the only fitting position, Open is left for
+// review.
+type LegacyPositions struct {
+	Placed int `json:"placed"`
+	Open   int `json:"open"`
 }
