@@ -1,8 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { GearDocument } from '@/api/types'
 import { PartCostFields, ServiceCostFields } from './CostAttachments'
-import { stockPayer } from './ledgerCommands'
+import { offeredMoney, receiptMoney, stockPayer } from './ledgerCommands'
+import { PostingEditor } from './PostingEditor'
+import { CostImpactView } from './CostImpactView'
 import type { CostRow } from './types'
 import type { CostPosting, WorkshopCostView } from '@/api/workshop'
 
@@ -183,6 +186,77 @@ describe('Workshop cost allocations and reports', () => {
     expect(screen.getByLabelText(/^Kosten zählen zu$/)).toHaveValue('bike')
   })
 
+  it('offers the account currency only for amounts still to be entered', () => {
+    expect(offeredMoney({}, 'CHF')).toEqual({ amount: '', currency: 'CHF' })
+    expect(offeredMoney({}, undefined)).toEqual({ amount: '', currency: '' })
+    expect(offeredMoney({ amount: '20', currency: 'EUR' }, 'CHF')).toEqual({ amount: '20', currency: 'EUR' })
+    expect(offeredMoney({ amount: '20' }, 'CHF')).toEqual({ amount: '20', currency: '' })
+    const file = { id: 'file', document_currency: 'EUR' } as GearDocument
+    expect(receiptMoney(undefined, file).currency).toBeUndefined()
+    expect(receiptMoney(undefined, { ...file, document_amount: 12.5 })).toEqual({ amount: '12.5', currency: 'EUR' })
+  })
+
+  it('lets the currency of a receipt win over the account currency but not over a chosen one', () => {
+    account.currency = 'CHF'
+    const open = () =>
+      show(
+        <PostingEditor
+          costs={base}
+          rows={rows}
+          zone="Europe/Berlin"
+          query={{ gear: 'bike' }}
+          onReview={review}
+          onClose={vi.fn()}
+        />,
+      )
+    const currency = () => screen.getByLabelText<HTMLInputElement>(/^Währung/)
+    open()
+    expect(currency().value).toBe('Schweizer Franken (CHF)')
+    assign(/^Buchungsart$/, 'document')
+    assign(/^Beleg$/, receipt.id)
+    expect(currency().value).toBe('Euro (EUR)')
+    cleanup()
+
+    open()
+    fireEvent.focus(currency())
+    fireEvent.click(screen.getByRole('option', { name: 'US-Dollar (USD)' }))
+    assign(/^Buchungsart$/, 'document')
+    assign(/^Beleg$/, receipt.id)
+    expect(currency().value).toBe('US-Dollar (USD)')
+  })
+
+  it('says why fields of a recorded booking are locked', () => {
+    const booked: CostPosting = {
+      id: 'share',
+      kind: 'service',
+      state: 'booked',
+      target,
+      payerGearId: 'bike',
+      at,
+      amount: '20',
+      currency: 'EUR',
+      receiptIds: [receipt.id],
+    }
+    const costs = { ...base, postings: [booked], receipts: [{ ...receipt, split: true }] }
+    show(
+      <PostingEditor
+        costs={costs}
+        posting={booked}
+        rows={rows}
+        zone="Europe/Berlin"
+        query={{}}
+        onReview={review}
+        onClose={vi.fn()}
+      />,
+    )
+    expect(screen.getByLabelText(/^Buchungsart$/)).toBeDisabled()
+    expect(screen.getByText(/^Die übrigen ausgegrauten Angaben stehen nach dem Erfassen fest/)).toBeVisible()
+    expect(screen.queryByText(/^Ausgegraute Angaben/)).toBeNull()
+    const amount = screen.getByRole('textbox', { name: /^Betrag/ })
+    expect(amount).toBeDisabled()
+    expect(amount).toHaveAccessibleDescription(/aufgeteilten Beleg.*über „Aufteilung ändern“/)
+  })
+
   it('keeps included material without an amount while referencing a newly created part', async () => {
     const setChanges = vi.fn()
     const part = { kind: 'part', localRef: 'newPart' }
@@ -214,5 +288,66 @@ describe('Workshop cost allocations and reports', () => {
     )
     choose(/^Schon mitbezahlt/)
     expect(screen.getByRole('option', { name: /^Kette · 19\.03\.2025 · 60,00/ })).toHaveValue('paid')
+  })
+
+  it('names the receipts of a preview by the titles the preview sends', () => {
+    const linked: CostPosting = {
+      id: 'p-linked',
+      kind: 'service',
+      state: 'booked',
+      target,
+      payerGearId: 'bike',
+      at,
+      amount: '60',
+      currency: 'EUR',
+      receiptIds: ['invoice-60'],
+    }
+    show(
+      <CostImpactView
+        impact={[{ postingId: linked.id, before: { ...linked, receiptIds: [] }, after: linked }]}
+        operations={[
+          {
+            id: 'op-receipt',
+            requestId: 'r',
+            sequence: 1,
+            version: 1,
+            source: 'manual',
+            kind: 'cost',
+            at,
+            order: 1,
+            target: { kind: 'account', id: '' },
+            data: { cost: { receipt: { id: 'invoice-60' } } },
+          },
+        ]}
+        rows={rows}
+        zone="Europe/Berlin"
+        receiptTitles={{ 'invoice-60': 'Fork service invoice' }}
+      />,
+    )
+    expect(screen.getAllByRole('button', { name: 'Fork service invoice' })).toHaveLength(2)
+    expect(screen.queryByText(/Beleg invoice-/)).toBeNull()
+  })
+
+  it('names a part the previewed change creates in its costs', () => {
+    const bought: CostPosting = {
+      id: 'new-purchase',
+      kind: 'purchase',
+      state: 'booked',
+      target: { kind: 'part', id: 'new-cassette' },
+      payerGearId: 'other-bike',
+      at,
+      amount: '60',
+      currency: 'EUR',
+    }
+    show(
+      <CostImpactView
+        impact={[{ postingId: bought.id, after: bought }]}
+        rows={rows}
+        zone="Europe/Berlin"
+        names={{ 'new-cassette': { name: 'Kassette 11-34' }, 'other-bike': { name: 'Stadtrad' } }}
+      />,
+    )
+    expect(screen.getByText('Kassette 11-34')).toBeTruthy()
+    expect(screen.getByText('Kosten zählen zu Stadtrad')).toBeTruthy()
   })
 })
