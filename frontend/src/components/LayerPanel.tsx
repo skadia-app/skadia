@@ -225,7 +225,6 @@ function useLayerDrag(onMoveTo: LayerPanelProps['onMoveTo']) {
 
 interface RowDragProps {
   entryKey: string
-  draggable: boolean
   isDragging: boolean
   isOver: boolean
   onDragStart: (e: React.DragEvent, key: string) => void
@@ -236,7 +235,7 @@ interface RowDragProps {
 
 function rowDragHandlers(p: RowDragProps) {
   return {
-    draggable: p.draggable,
+    draggable: true,
     onDragStart: (e: React.DragEvent) => p.onDragStart(e, p.entryKey),
     onDragOver: (e: React.DragEvent) => p.onDragOver(e, p.entryKey),
     onDragEnd: p.onDragEnd,
@@ -244,41 +243,77 @@ function rowDragHandlers(p: RowDragProps) {
   }
 }
 
-function rowClasses(p: RowDragProps): string {
+function LayerCheckbox({
+  checked,
+  onChange,
+  disabled,
+}: {
+  checked: boolean
+  onChange: (checked: boolean) => void
+  disabled?: boolean
+}) {
+  return (
+    <input
+      type="checkbox"
+      checked={checked}
+      onChange={e => onChange(e.target.checked)}
+      className="w-3.5 h-3.5 rounded border-neutral-300 dark:border-neutral-600 accent-accent-DEFAULT cursor-pointer"
+      disabled={disabled}
+    />
+  )
+}
+
+function rowClasses(drag: RowDragProps | undefined): string {
   return [
-    'group relative flex items-center gap-2 pl-2 pr-2 py-1.5 rounded transition-colors',
-    p.isDragging ? 'opacity-40' : '',
-    p.isOver && !p.isDragging
+    'group flex items-center gap-2 pl-2 pr-2 py-1.5 rounded hover:bg-neutral-100 dark:hover:bg-neutral-700/40',
+    drag ? 'relative transition-colors' : '',
+    drag?.isDragging ? 'opacity-40' : '',
+    drag?.isOver && !drag.isDragging
       ? 'before:absolute before:inset-x-1 before:top-0 before:h-px before:bg-accent-DEFAULT'
       : '',
-    'hover:bg-neutral-100 dark:hover:bg-neutral-700/40',
   ].join(' ')
 }
 
-function SimpleVectorRow({
+/** The line every layer has in the list. */
+function LayerRow({
   drag,
+  dot,
   checked,
   onChange,
   label,
+  mark,
+  opacity,
+  expanded = false,
+  onToggleOptions,
 }: {
-  drag: RowDragProps
+  /** Missing for layers that cannot be dragged. */
+  drag?: RowDragProps
+  /** Class with the colour of the dot. */
+  dot?: string
   checked: boolean
-  onChange: (v: boolean) => void
-  label: string
+  onChange: (checked: boolean) => void
+  label: ReactNode
+  /** Stands behind the label. */
+  mark?: ReactNode
+  /** In percent. */
+  opacity?: number
+  expanded?: boolean
+  /** Missing for layers without options. */
+  onToggleOptions?: () => void
 }) {
   return (
-    <div className={rowClasses(drag)} {...rowDragHandlers(drag)}>
-      <DragHandle dragging={drag.isDragging} />
-      <ColorDot />
+    <div className={rowClasses(drag)} {...(drag && rowDragHandlers(drag))}>
+      {drag ? <DragHandle dragging={drag.isDragging} /> : <span className="w-3 flex-shrink-0" aria-hidden="true" />}
+      <ColorDot className={dot} />
       <label className="flex items-center gap-2 text-xs cursor-pointer flex-1 min-w-0">
-        <input
-          type="checkbox"
-          checked={checked}
-          onChange={e => onChange(e.target.checked)}
-          className="w-3.5 h-3.5 rounded border-neutral-300 dark:border-neutral-600 accent-accent-DEFAULT cursor-pointer"
-        />
+        <LayerCheckbox checked={checked} onChange={onChange} />
         <span className="truncate text-neutral-700 dark:text-neutral-200">{label}</span>
       </label>
+      {mark}
+      {opacity !== undefined && (
+        <span className="text-[10px] text-neutral-400 tabular-nums w-7 text-right">{opacity}%</span>
+      )}
+      {onToggleOptions && <OptionsButton expanded={expanded} onToggle={onToggleOptions} />}
     </div>
   )
 }
@@ -300,29 +335,21 @@ function SummitsRow({
 
   return (
     <div>
-      <div className={rowClasses(drag)} {...rowDragHandlers(drag)}>
-        <DragHandle dragging={drag.isDragging} />
-        <ColorDot />
-        <label className="flex items-center gap-2 text-xs cursor-pointer flex-1 min-w-0">
-          <input
-            type="checkbox"
-            checked={overlayState.showSummits}
-            onChange={e => onOverlayChange('showSummits', e.target.checked)}
-            className="w-3.5 h-3.5 rounded border-neutral-300 dark:border-neutral-600 accent-accent-DEFAULT cursor-pointer"
-          />
-          <span className="truncate text-neutral-700 dark:text-neutral-200">{label}</span>
-        </label>
-        <OptionsButton expanded={expanded} onToggle={() => setExpanded(e => !e)} />
-      </div>
+      <LayerRow
+        drag={drag}
+        checked={overlayState.showSummits}
+        onChange={v => onOverlayChange('showSummits', v)}
+        label={label}
+        expanded={expanded}
+        onToggleOptions={() => setExpanded(e => !e)}
+      />
       {expanded && (
         <div className="ml-9 mr-2 mb-1 border-l border-neutral-200 dark:border-neutral-700 pl-3 py-1 space-y-1">
           {overlayState.showSummits && (
             <label className="flex items-center gap-2 text-[11px] cursor-pointer text-neutral-600 dark:text-neutral-300">
-              <input
-                type="checkbox"
+              <LayerCheckbox
                 checked={overlayState.summitsOnlyVisited}
-                onChange={e => onOverlayChange('summitsOnlyVisited', e.target.checked)}
-                className="w-3.5 h-3.5 rounded border-neutral-300 dark:border-neutral-600 accent-accent-DEFAULT cursor-pointer"
+                onChange={v => onOverlayChange('summitsOnlyVisited', v)}
               />
               <span>{t('map.layers.summits.onlyVisited')}</span>
             </label>
@@ -360,28 +387,25 @@ function CoverageRow({
 
   return (
     <div>
-      <div className={rowClasses(drag)} {...rowDragHandlers(drag)}>
-        <DragHandle dragging={drag.isDragging} />
-        <ColorDot className={group.dot} />
-        <label className="flex items-center gap-2 text-xs cursor-pointer flex-1 min-w-0">
-          <input
-            type="checkbox"
-            checked={state.enabled}
-            onChange={e => onUpdate(group.key, { enabled: e.target.checked })}
-            className="w-3.5 h-3.5 rounded border-neutral-300 dark:border-neutral-600 accent-accent-DEFAULT cursor-pointer"
-          />
-          <span className="truncate text-neutral-700 dark:text-neutral-200">
+      <LayerRow
+        drag={drag}
+        dot={group.dot}
+        checked={state.enabled}
+        onChange={v => onUpdate(group.key, { enabled: v })}
+        label={
+          <>
             {t(group.labelKey)}
             {toggles.length > 0 && (
               <span className="ml-1.5 text-neutral-400 dark:text-neutral-500 tabular-nums">
                 ({enabledSublayerCount}/{toggles.length})
               </span>
             )}
-          </span>
-        </label>
-        <span className="text-[10px] text-neutral-400 tabular-nums w-7 text-right">{state.opacity}%</span>
-        <OptionsButton expanded={expanded} onToggle={() => setExpanded(e => !e)} />
-      </div>
+          </>
+        }
+        opacity={state.opacity}
+        expanded={expanded}
+        onToggleOptions={() => setExpanded(e => !e)}
+      />
       {expanded && (
         <div className="mb-1">
           <OpacityRow
@@ -397,11 +421,9 @@ function CoverageRow({
                   key={key}
                   className="flex items-center gap-2 text-[11px] cursor-pointer text-neutral-600 dark:text-neutral-300"
                 >
-                  <input
-                    type="checkbox"
+                  <LayerCheckbox
                     checked={state.layers[key] ?? true}
-                    onChange={e => onToggleLayer(group.key, key, e.target.checked)}
-                    className="w-3.5 h-3.5 rounded border-neutral-300 dark:border-neutral-600 accent-accent-DEFAULT cursor-pointer"
+                    onChange={v => onToggleLayer(group.key, key, v)}
                     disabled={!state.enabled}
                   />
                   <span>{t(labelKey)}</span>
@@ -415,13 +437,27 @@ function CoverageRow({
   )
 }
 
-/** For maps whose service can be asked. */
-function LegendRow({ layer }: { layer: MapLayer | UserMapLayer }) {
-  if (!hasOverlayService(layer)) return null
+/** Below an overlay: its legend, for maps whose service can be asked, and why it is not shown. */
+function OverlayNotes({
+  layer,
+  status,
+  enabled,
+  expanded,
+}: {
+  layer: MapLayer | UserMapLayer
+  status: OverlayStatus | undefined
+  enabled: boolean
+  expanded: boolean
+}) {
   return (
-    <div className="pl-7 pr-2 pb-1">
-      <OverlayLegend layer={layer} />
-    </div>
+    <>
+      {expanded && hasOverlayService(layer) && (
+        <div className="pl-7 pr-2 pb-1">
+          <OverlayLegend layer={layer} />
+        </div>
+      )}
+      {enabled && <OverlayStatusNote status={status} details={expanded} />}
+    </>
   )
 }
 
@@ -480,33 +516,29 @@ function UserLayerRow({
 
   return (
     <div>
-      <div className={rowClasses(drag)} {...rowDragHandlers(drag)}>
-        <DragHandle dragging={drag.isDragging} />
-        <ColorDot />
-        <label className="flex items-center gap-2 text-xs cursor-pointer flex-1 min-w-0">
-          <input
-            type="checkbox"
-            checked={layer.enabled}
-            onChange={e => onPatch(layer.id, { enabled: e.target.checked })}
-            className="w-3.5 h-3.5 rounded border-neutral-300 dark:border-neutral-600 accent-accent-DEFAULT cursor-pointer"
-          />
-          <span className="truncate text-neutral-700 dark:text-neutral-200">{layer.name}</span>
-        </label>
-        {layerNeedsHttpsAddress(layer) && (
-          <span
-            className="flex-shrink-0 text-amber-600 dark:text-amber-400"
-            title={t('components.userCustomLayers.badges.httpsRequiredTitle')}
-          >
-            <TriangleAlert className="w-3 h-3" aria-hidden="true" />
-            <span className="sr-only">
-              {t('components.userCustomLayers.badges.httpsRequired')}:{' '}
-              {t('components.userCustomLayers.badges.httpsRequiredTitle')}
+      <LayerRow
+        drag={drag}
+        checked={layer.enabled}
+        onChange={v => onPatch(layer.id, { enabled: v })}
+        label={layer.name}
+        mark={
+          layerNeedsHttpsAddress(layer) && (
+            <span
+              className="flex-shrink-0 text-amber-600 dark:text-amber-400"
+              title={t('components.userCustomLayers.badges.httpsRequiredTitle')}
+            >
+              <TriangleAlert className="w-3 h-3" aria-hidden="true" />
+              <span className="sr-only">
+                {t('components.userCustomLayers.badges.httpsRequired')}:{' '}
+                {t('components.userCustomLayers.badges.httpsRequiredTitle')}
+              </span>
             </span>
-          </span>
-        )}
-        <span className="text-[10px] text-neutral-400 tabular-nums w-7 text-right">{opacityLocal}%</span>
-        <OptionsButton expanded={expanded} onToggle={() => setExpanded(e => !e)} />
-      </div>
+          )
+        }
+        opacity={opacityLocal}
+        expanded={expanded}
+        onToggleOptions={() => setExpanded(e => !e)}
+      />
       {expanded && (
         <OpacityRow
           value={opacityLocal}
@@ -516,8 +548,7 @@ function UserLayerRow({
           disabled={!layer.enabled}
         />
       )}
-      {expanded && <LegendRow layer={layer} />}
-      {layer.enabled && <OverlayStatusNote status={status} details={expanded} />}
+      <OverlayNotes layer={layer} status={status} enabled={layer.enabled} expanded={expanded} />
     </div>
   )
 }
@@ -543,21 +574,14 @@ function InstanceOverlayRow({
   // Not part of layerEntries, so it cannot be dragged.
   return (
     <div>
-      <div className="group flex items-center gap-2 pl-2 pr-2 py-1.5 rounded hover:bg-neutral-100 dark:hover:bg-neutral-700/40">
-        <span className="w-3 flex-shrink-0" aria-hidden="true" />
-        <ColorDot />
-        <label className="flex items-center gap-2 text-xs cursor-pointer flex-1 min-w-0">
-          <input
-            type="checkbox"
-            checked={enabled}
-            onChange={e => onToggle(layer.key, e.target.checked)}
-            className="w-3.5 h-3.5 rounded border-neutral-300 dark:border-neutral-600 accent-accent-DEFAULT cursor-pointer"
-          />
-          <span className="truncate text-neutral-700 dark:text-neutral-200">{layer.name}</span>
-        </label>
-        <span className="text-[10px] text-neutral-400 tabular-nums w-7 text-right">{opacity}%</span>
-        <OptionsButton expanded={expanded} onToggle={() => setExpanded(e => !e)} />
-      </div>
+      <LayerRow
+        checked={enabled}
+        onChange={v => onToggle(layer.key, v)}
+        label={layer.name}
+        opacity={opacity}
+        expanded={expanded}
+        onToggleOptions={() => setExpanded(e => !e)}
+      />
       {expanded && (
         <OpacityRow
           value={opacity}
@@ -566,8 +590,7 @@ function InstanceOverlayRow({
           disabled={!enabled}
         />
       )}
-      {expanded && <LegendRow layer={layer} />}
-      {enabled && <OverlayStatusNote status={status} details={expanded} />}
+      <OverlayNotes layer={layer} status={status} enabled={enabled} expanded={expanded} />
     </div>
   )
 }
@@ -634,7 +657,7 @@ function renderLayerRow(
       )
     }
     return (
-      <SimpleVectorRow
+      <LayerRow
         key={entry.key}
         drag={drag}
         checked={Boolean(panel.overlayState[meta.flag])}
@@ -679,7 +702,6 @@ function renderLayerRow(
 function buildRowDrag(entryKey: string, dnd: LayerDragApi): RowDragProps {
   return {
     entryKey,
-    draggable: true,
     isDragging: dnd.state.draggingKey === entryKey,
     isOver: dnd.state.overKey === entryKey && dnd.state.draggingKey !== null && dnd.state.draggingKey !== entryKey,
     onDragStart: dnd.onDragStart,
