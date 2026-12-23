@@ -243,6 +243,9 @@ func importRegionFromStaging(ctx context.Context, q querier, stagingSchema, regi
 	// DISTINCT ON (osm_id) ... ORDER BY osm_id, ctid DESC collapses any
 	// intra-staging Lua duplicates (e.g. highway+ferry on the same osm_id)
 	// before ON CONFLICT DO UPDATE so PostgreSQL never raises SQLSTATE 21000.
+	// The outer ORDER BY geom restores the spatial order that the deduplication
+	// destroys: neighbouring ways share heap pages, so bounding-box and
+	// nearest-way reads touch fewer of them.
 	wayCols, err := getStagingColumns("osm_ways", "way_id")
 	if err != nil {
 		return fmt.Errorf("get way columns: %w", err)
@@ -262,11 +265,15 @@ func importRegionFromStaging(ctx context.Context, q querier, stagingSchema, regi
 
 		_, err = q.Exec(ctx, fmt.Sprintf(`
 			INSERT INTO public.osm_ways (%s, length_m)
-			SELECT DISTINCT ON (osm_id) %s, ST_Length(geom::geography)
-			FROM %s.osm_ways
-			ORDER BY osm_id, ctid DESC
+			SELECT %s, ST_Length(geom::geography)
+			FROM (
+				SELECT DISTINCT ON (osm_id) %s
+				FROM %s.osm_ways
+				ORDER BY osm_id, ctid DESC
+			) latest
+			ORDER BY geom
 			ON CONFLICT (osm_id) DO UPDATE SET %s
-		`, colList, colList, stagingSchema, onConflict))
+		`, colList, colList, colList, stagingSchema, onConflict))
 		if err != nil {
 			return fmt.Errorf("import osm_ways: %w", err)
 		}
