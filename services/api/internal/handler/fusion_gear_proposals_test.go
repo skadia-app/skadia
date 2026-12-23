@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
@@ -353,4 +354,51 @@ func TestFusionMergeRepeatedKeepsProposalsOnce(t *testing.T) {
 		}
 		e.expect("a recording leads the group", "second Bike primary")
 	})
+}
+
+// The second part of a split activity asks about the same gear as the first.
+func TestSplitCarriesGear(t *testing.T) {
+	for name, assigned := range map[string]bool{"proposed bike": false, "assigned bike": true} {
+		t.Run(name, func(t *testing.T) {
+			e := newGearProposals(t, "first")
+			e.gear("bike", "Bike", "Other")
+			e.gear("helmet", "Helmet")
+			e.gear("shoes", "Shoes")
+			for _, gear := range []string{"Bike", "Helmet"} {
+				e.status(gear, "active")
+			}
+			e.offer("first", "Other", "Shoes")
+			e.assign("first", "Helmet", "worn")
+			want := []string{"first Shoes worn", "second Shoes worn"}
+			gear := []string{"Helmet worn"}
+			if assigned {
+				e.assign("first", "Bike", "primary")
+				gear = []string{"Bike primary", "Helmet worn"}
+			} else {
+				want = append(want, "first Other primary", "second Other primary")
+			}
+			points := make([]model.StreamPoint, 1801)
+			for i := range points {
+				points[i] = model.StreamPoint{Time: e.at.Add(time.Duration(i) * time.Second), DistanceM: new(float64(i) * 10)}
+			}
+			if err := e.h.DB.InsertStreams(t.Context(), e.ids["first"], points); err != nil {
+				t.Fatal(err)
+			}
+			rr := e.post(e.h.SplitActivity, "first", `{"split_at":"`+e.at.Add(15*time.Minute).Format(time.RFC3339)+`"}`)
+			if rr.Code != http.StatusCreated {
+				t.Fatalf("split: %d %s", rr.Code, rr.Body)
+			}
+			var id string
+			var got []string
+			if err := e.h.DB.Pool.QueryRow(t.Context(), `SELECT a.id, ARRAY(SELECT g.name||' '||s.role_key FROM activity_gear_assignments s JOIN gear g ON g.id=s.gear_id WHERE s.activity_id=a.id ORDER BY 1)
+ FROM activities a WHERE a.user_id=$1 AND a.id<>$2`, e.user, e.ids["first"]).Scan(&id, &got); err != nil {
+				t.Fatal(err)
+			}
+			e.ids["second"] = id
+			if !slices.Equal(got, gear) {
+				t.Errorf("gear of the second part %q, want %q", got, gear)
+			}
+			e.expect("split", want...)
+		})
+	}
 }

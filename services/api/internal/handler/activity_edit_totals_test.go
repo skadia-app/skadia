@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -414,5 +415,39 @@ func TestRecalcActivityMetricsFromStreams_KeepsTrimmedWindow(t *testing.T) {
 	var dist *float64
 	if err := e.pool.QueryRow(e.ctx, `SELECT distance_m FROM activities WHERE id = $1`, id).Scan(&dist); err != nil || !wtNear(dist, want) {
 		t.Fatalf("distance column = %v (%v), want %.3f", dist, err, want)
+	}
+}
+
+func TestSplitActivityWorkshopConflict(t *testing.T) {
+	e := newWTEnv(t)
+	id := e.activity()
+	var gear string
+	if err := e.pool.QueryRow(e.ctx, `INSERT INTO gear(user_id,name,type,scope) VALUES($1,'Tour','bike','bike') RETURNING id`, e.user).Scan(&gear); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.AssignManualActivityGear(e.ctx, e.user, id, gear); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	req := database.WorkshopRequest{RequestID: uuid.NewString(), Revision: "0", Changes: []database.WorkshopChange{
+		{Kind: "takeover", At: now.Add(-time.Hour), Target: database.WorkshopRef{Kind: "account"}, Data: json.RawMessage(`{"zone":"UTC"}`)},
+		{Kind: "status", At: now, Order: 1, Target: database.WorkshopRef{Kind: "gear", ID: gear}, Data: json.RawMessage(`{"state":"stored"}`)},
+	}}
+	preview, err := e.db.PreviewWorkshop(e.ctx, e.user, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Digest = preview.Digest
+	if _, err := e.db.CommitWorkshop(e.ctx, e.user, req); err != nil {
+		t.Fatal(err)
+	}
+	rec := e.post("/api/v1/activities/"+id+"/split", map[string]string{"split_at": wtStart.Add(1800 * time.Second).Format(time.RFC3339)})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("split status %d: %s", rec.Code, rec.Body)
+	}
+	var original, other int
+	if err := e.pool.QueryRow(e.ctx, `SELECT count(*) FILTER(WHERE activity_id=$2),count(*) FILTER(WHERE activity_id<>$2)
+ FROM activity_gear_assignments WHERE user_id=$1 AND gear_id=$3`, e.user, id, gear).Scan(&original, &other); err != nil || original != 1 || other != 0 {
+		t.Fatalf("original assignments %d, copied %d: %v", original, other, err)
 	}
 }
