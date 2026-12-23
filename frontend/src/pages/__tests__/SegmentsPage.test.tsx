@@ -207,7 +207,7 @@ describe('SegmentsPage filters', () => {
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Nur wegen privater Zone verborgene' }))
     await waitFor(() => expect(screen.getByTestId('location-search')).toBeEmptyDOMElement())
     expect(mocks.fetchSegments).toHaveBeenLastCalledWith(
-      expect.objectContaining({ zone_hidden: undefined, segment_types: 'standard,trail,wintersport,wassersport' }),
+      expect.objectContaining({ zone_hidden: undefined, segment_types: 'standard,trail,lap,wintersport,wassersport' }),
     )
   })
 
@@ -300,7 +300,7 @@ describe('SegmentsPage filters', () => {
       name: 'a new lift adds its type to the default types',
       url: '/segments?search=Berg',
       created: { segment_type: 'lift' },
-      want: { search: 'Berg', segment_types: 'standard,trail,wintersport,wassersport,lift' },
+      want: { search: 'Berg', segment_types: 'standard,trail,lap,wintersport,wassersport,lift' },
     },
     {
       name: 'a new trail adds its type to the chosen types',

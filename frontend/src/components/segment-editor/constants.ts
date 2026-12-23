@@ -1,6 +1,11 @@
 // frontend/src/components/segment-editor/constants.ts
 
-export type SegType = 'standard' | 'trail' | 'lap' | 'wintersport' | 'wassersport' | 'lift'
+export const SEGMENT_TYPES = ['standard', 'trail', 'lap', 'lift', 'wintersport', 'wassersport'] as const
+
+export type SegType = (typeof SEGMENT_TYPES)[number]
+
+/** The types to choose from. A lap course is timed in its own way, so it stays one, and nothing else becomes one. */
+export const selectableSegmentTypes = (isLap: boolean) => SEGMENT_TYPES.filter(type => (type === 'lap') === isLap)
 
 /**
  * ClimbType maps to the segments.climb_type DB enum.
@@ -22,7 +27,7 @@ export const SURFACE_SEGMENT_TYPES: readonly SegType[] = ['standard', 'trail', '
 export const BIDIRECTIONAL_DEFAULT: Record<SegType, boolean> = {
   standard: true,
   trail: false,
-  lap: true,
+  lap: false,
   wintersport: false,
   wassersport: false,
   lift: true,

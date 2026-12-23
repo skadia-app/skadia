@@ -148,6 +148,16 @@ describe('SegmentEditModal', () => {
     })
   })
 
+  it('offers no change between lap courses and other types', async () => {
+    const offered = () => screen.getAllByRole('radio').map(pill => pill.textContent)
+    const close = renderModal(segmentFixture({ segment_type: 'lap' }))
+    expect(offered()).toEqual(['Rundkurs'])
+    close()
+    renderModal()
+    expect(offered()).toContain('Standard')
+    expect(offered()).not.toContain('Rundkurs')
+  })
+
   it('sends only changed fields', async () => {
     mocks.updateSegment.mockResolvedValue(segmentFixture())
     renderModal(
