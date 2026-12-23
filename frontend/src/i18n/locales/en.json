@@ -6759,6 +6759,28 @@
         "mounted": "Mounted",
         "consumed": "Consumed"
       },
+      "actions": {
+        "create": "Add part",
+        "swap": "Swap",
+        "transfer": "Transfer",
+        "store": "Put in storage",
+        "retire": "Retire",
+        "edit": "Edit",
+        "backdate": "Add a past entry",
+        "reactivate": "Back to storage",
+        "detach": "Detach from stored part",
+        "attach": "Attach part",
+        "createChild": "Add sub-part",
+        "work": "Log work",
+        "mount": "Mount",
+        "refill": "Top up {{type}}",
+        "partial": "Replace single pieces",
+        "position": "Assign position",
+        "renew": "Replace fill",
+        "interval": "Plan maintenance",
+        "install": "Fit {{type}}",
+        "pour": "Fill with {{type}}"
+      },
       "age": {
         "label": "Age: {{age}}",
         "years_one": "{{count}} year",

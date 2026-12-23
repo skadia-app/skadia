@@ -6759,6 +6759,28 @@
         "mounted": "Montato",
         "consumed": "Consumata"
       },
+      "actions": {
+        "create": "Aggiungi componente",
+        "swap": "Sostituisci",
+        "transfer": "Trasferisci",
+        "store": "Metti in magazzino",
+        "retire": "Dismetti",
+        "edit": "Modifica",
+        "backdate": "Aggiungi una voce passata",
+        "reactivate": "Rimetti in magazzino",
+        "detach": "Stacca dal componente in magazzino",
+        "attach": "Monta un componente",
+        "createChild": "Aggiungi sottocomponente",
+        "work": "Registra intervento",
+        "mount": "Monta",
+        "refill": "Rabbocca: {{type}}",
+        "partial": "Sostituisci singoli pezzi",
+        "position": "Assegna posizione",
+        "renew": "Sostituisci il liquido",
+        "interval": "Pianifica manutenzione",
+        "install": "Monta: {{type}}",
+        "pour": "Riempi con: {{type}}"
+      },
       "age": {
         "label": "Età: {{age}}",
         "years_one": "{{count}} anno",

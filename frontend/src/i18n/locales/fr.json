@@ -6759,6 +6759,28 @@
         "mounted": "Montée",
         "consumed": "Consommée"
       },
+      "actions": {
+        "create": "Ajouter une pièce",
+        "swap": "Remplacer",
+        "transfer": "Transférer",
+        "store": "Mettre en stock",
+        "retire": "Mettre hors service",
+        "edit": "Modifier",
+        "backdate": "Ajouter une entrée passée",
+        "reactivate": "Remettre en stock",
+        "detach": "Détacher de la pièce stockée",
+        "attach": "Fixer une pièce",
+        "createChild": "Ajouter une sous-pièce",
+        "work": "Enregistrer une intervention",
+        "mount": "Monter",
+        "refill": "Faire l’appoint : {{type}}",
+        "partial": "Remplacer des pièces isolées",
+        "position": "Attribuer une position",
+        "renew": "Remplacer le liquide",
+        "interval": "Planifier un entretien",
+        "install": "Monter : {{type}}",
+        "pour": "Remplir avec : {{type}}"
+      },
       "age": {
         "label": "Âge : {{age}}",
         "years_one": "{{count}} an",

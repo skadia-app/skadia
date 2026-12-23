@@ -6759,6 +6759,28 @@
         "mounted": "Montada",
         "consumed": "Consumida"
       },
+      "actions": {
+        "create": "Añadir pieza",
+        "swap": "Cambiar",
+        "transfer": "Transferir",
+        "store": "Guardar en el almacén",
+        "retire": "Retirar",
+        "edit": "Editar",
+        "backdate": "Añadir un registro pasado",
+        "reactivate": "Devolver al almacén",
+        "detach": "Separar de la pieza almacenada",
+        "attach": "Montar pieza",
+        "createChild": "Añadir subpieza",
+        "work": "Registrar trabajo",
+        "mount": "Montar",
+        "refill": "Rellenar: {{type}}",
+        "partial": "Sustituir piezas sueltas",
+        "position": "Asignar posición",
+        "renew": "Sustituir el líquido",
+        "interval": "Planificar mantenimiento",
+        "install": "Montar: {{type}}",
+        "pour": "Llenar con: {{type}}"
+      },
       "age": {
         "label": "Antigüedad: {{age}}",
         "years_one": "{{count}} año",

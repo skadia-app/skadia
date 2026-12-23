@@ -6759,6 +6759,28 @@
         "mounted": "Montiert",
         "consumed": "Verbraucht"
       },
+      "actions": {
+        "create": "Teil hinzufügen",
+        "swap": "Wechseln",
+        "transfer": "Übertragen",
+        "store": "Einlagern",
+        "retire": "Ausmustern",
+        "edit": "Bearbeiten",
+        "backdate": "Nachtrag beginnen",
+        "reactivate": "Zurück ins Lager",
+        "detach": "Vom Lagerteil lösen",
+        "attach": "Teil anbringen",
+        "createChild": "Unterteil hinzufügen",
+        "work": "Arbeit erfassen",
+        "mount": "Montieren",
+        "refill": "{{type}} ergänzen",
+        "partial": "Einzelne ersetzen",
+        "position": "Position zuordnen",
+        "renew": "Füllung ersetzen",
+        "interval": "Wartung planen",
+        "install": "{{type}} einbauen",
+        "pour": "{{type}} einfüllen"
+      },
       "age": {
         "label": "Alter: {{age}}",
         "years_one": "{{count}} Jahr",
