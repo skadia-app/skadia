@@ -3,7 +3,6 @@ package database
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -83,15 +82,7 @@ WITH matched_gear AS (
 )`
 
 func withMaintenanceReader(ctx context.Context, pool *pgxpool.Pool, userID string, read func(pgx.Tx) error) error {
-	if strings.TrimSpace(userID) == "" {
-		return fmt.Errorf("RLS context not initialized: userID is required")
-	}
-	return pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "SELECT set_config('app.current_user_id', $1, true)", userID); err != nil {
-			return fmt.Errorf("set local rls context: %w", err)
-		}
-		return read(tx)
-	})
+	return withUserTx(ctx, pool, userID, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, read)
 }
 
 func (db *DB) GetMaintenanceAlerts(ctx context.Context, userID, scope string) ([]model.MaintenanceAlert, error) {
@@ -101,6 +92,14 @@ func (db *DB) GetMaintenanceAlerts(ctx context.Context, userID, scope string) ([
 	}
 	var alerts []model.MaintenanceAlert
 	err := withMaintenanceReader(ctx, pool, userID, func(tx pgx.Tx) error {
+		current, err := currentWorkshop(ctx, tx, userID)
+		if err != nil {
+			return err
+		}
+		if current != nil {
+			alerts, err = current.legacyAlerts(scope)
+			return err
+		}
 		rows, err := tx.Query(ctx, maintenanceEvaluationSQL+`
 			SELECT interval_id, gear_id, gear_name, component_id, component_name, interval_name,
 			       metric_key, due_status = 'overdue' AS is_overdue, current_value, threshold_value
@@ -206,6 +205,14 @@ func GetGearMaintenance(ctx context.Context, pool *pgxpool.Pool, userID string, 
 		args["interval_limit"] = 20
 	}
 	err := withMaintenanceReader(ctx, pool, userID, func(tx pgx.Tx) error {
+		current, err := currentWorkshop(ctx, tx, userID)
+		if err != nil {
+			return err
+		}
+		if current != nil {
+			p, err = current.legacyMaintenance(ctx, tx, filter, limit, offset, intervalOffset)
+			return err
+		}
 		return tx.QueryRow(ctx, maintenancePageSQL, args).Scan(
 			&p.AsOf, &p.GearMatches, &p.ComponentsTotal, &p.IntervalsTotal, &p.Overdue, &p.DueSoon, &p.OK, &p.Unknown, &p.Components)
 	})

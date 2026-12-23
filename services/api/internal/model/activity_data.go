@@ -56,6 +56,22 @@ func (o TotalsOrigins) OrDefault(format string, platformLinked bool) TotalsOrigi
 	return o
 }
 
+// GearOutcome tells what became of the gear a source names for an activity.
+type GearOutcome struct {
+	Linked   bool // an assignment changed
+	Proposed bool // gear newly waits for a decision of the account
+	Inactive bool // gear was stored or retired at the start of the activity
+	Missing  bool // gear is no longer, or not yet, gear of the account
+}
+
+// Add unites the outcomes of several steps or parts of a recording.
+func (o *GearOutcome) Add(other GearOutcome) {
+	o.Linked = o.Linked || other.Linked
+	o.Proposed = o.Proposed || other.Proposed
+	o.Inactive = o.Inactive || other.Inactive
+	o.Missing = o.Missing || other.Missing
+}
+
 // ActivityData is the parsed result of any activity file (FIT, GPX, TCX).
 // All parsers produce this common struct.
 type ActivityData struct {
@@ -65,9 +81,14 @@ type ActivityData struct {
 	// ImportGearIDs lists the gear resolved for this owner in source order. It
 	// is linked under the activity lock, which also picks the primary item.
 	ImportGearIDs []string `json:"-"`
+	// ImportGearCandidates is gear the source leaves open for this activity.
+	// None of it is assigned; the account chooses.
+	ImportGearCandidates []string `json:"-"`
 	// ImportGearUnavailable distinguishes an unreadable assignment source
 	// from an export with no gear assigned to this activity.
 	ImportGearUnavailable bool `json:"-"`
+	// ImportGearOutcome is set by the import that settled the gear.
+	ImportGearOutcome GearOutcome `json:"-"`
 
 	FileHash      string
 	FileFormat    string // "fit", "gpx", "tcx"

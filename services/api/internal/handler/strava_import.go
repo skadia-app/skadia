@@ -16,6 +16,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
@@ -38,10 +39,12 @@ func (h *Handler) buildStravaRegistry() *strava.ImportRegistry {
 // stravaJobCallbacks returns the importJobCallbacks wired to the Strava DB methods.
 func (h *Handler) stravaJobCallbacks() importJobCallbacks {
 	return importJobCallbacks{
-		label:                "strava",
-		createJob:            h.DB.CreateStravaImportJob,
-		failJob:              h.DB.FailStravaImportJob,
-		completeJob:          h.DB.CompleteStravaImportJob,
+		label:     "strava",
+		createJob: h.DB.CreateStravaImportJob,
+		failJob:   h.DB.FailStravaImportJob,
+		completeJob: func(ctx context.Context, jobID string, errs []string) error {
+			return h.DB.CompleteStravaImportJob(ctx, jobID, database.ImportJobOutcome{Errors: errs})
+		},
 		updateCurrentModule:  h.DB.UpdateStravaImportCurrentModule,
 		updateModuleProgress: h.DB.UpdateStravaImportModuleProgress,
 	}

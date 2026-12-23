@@ -27,6 +27,11 @@ func (db *DB) UpdateActivityWithSnapshot(ctx context.Context, id, userID string,
 		return nil, nil, fmt.Errorf("update activity: begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+	if update.GearID != nil {
+		if err := lockWorkshop(ctx, tx, userID); err != nil {
+			return nil, nil, err
+		}
+	}
 	if err := LockUserTagAutomationLifecycleTx(ctx, tx, userID); err != nil {
 		return nil, nil, fmt.Errorf("update activity: %w", err)
 	}

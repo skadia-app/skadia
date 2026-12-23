@@ -1,0 +1,39 @@
+[
+ {
+  "id": "a5391df1-a8bd-5df4-8105-cd271b1d522c",
+  "name": "Road",
+  "type": "bike.road",
+  "brand": null,
+  "model": null,
+  "notes": null,
+  "scope": "bike",
+  "status": "active",
+  "user_id": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+  "currency": "EUR",
+  "sub_type": null,
+  "weight_g": null,
+  "modifiers": {},
+  "attributes": {},
+  "created_at": "2026-12-19T15:35:24.829898+00:00",
+  "is_retired": false,
+  "retired_at": null,
+  "purchased_at": null,
+  "total_time_s": 0,
+  "purchase_date": null,
+  "review_status": "none",
+  "garmin_gear_id": null,
+  "purchase_price": null,
+  "total_activities": 1,
+  "total_distance_m": 30000,
+  "source_document_id": null,
+  "total_moving_time_s": 0,
+  "total_elevation_gain_m": 0,
+  "total_elevation_loss_m": 0,
+  "applicable_sport_predicates": [
+   {
+    "sub_type": "road",
+    "sport_type": "cycling"
+   }
+  ]
+ }
+]

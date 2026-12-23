@@ -260,6 +260,9 @@ func (e *Engine) finishRestoredGear(ctx context.Context, userID string, restored
 		return fmt.Errorf("backfill legacy aga: set RLS context: %w", err)
 	}
 
+	if err := database.LockWorkshopAssignmentsTx(ctx, tx, userID); err != nil {
+		return err
+	}
 	for activityID, gearID := range restored.legacy {
 		// Bind aga.user_id and assert via the activities/gear FK that they
 		// actually belong to userID — the user_match trigger does the deep

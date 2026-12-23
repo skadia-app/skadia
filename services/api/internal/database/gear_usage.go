@@ -4,17 +4,21 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
-// gearOperatingSecondsSQL is what activity a adds to gear hours. The duration
+// gearOperatingTimeSQL is what activity a adds to gear hours. The duration
 // of an activity includes its pauses, up to a night between two stages; gear
 // does not wear then. The device timer excludes them. Recordings without a
 // timer count their moving time, and their duration only if that is unknown.
-const gearOperatingSecondsSQL = `COALESCE(a.timer_time_s, a.moving_time_s, a.elapsed_time_s, 0)`
+const (
+	gearOperatingTimeSQL    = `COALESCE(a.timer_time_s, a.moving_time_s, a.elapsed_time_s)`
+	gearOperatingSecondsSQL = `COALESCE(` + gearOperatingTimeSQL + `, 0)`
+)
 
 // UpdateGearStatsOwnerVerified refreshes the aggregate counters on the gear row
 // for gearID (total_distance_m, total_time_s, total_moving_time_s,
@@ -27,59 +31,17 @@ func (db *DB) UpdateGearStatsOwnerVerified(ctx context.Context, gearID string) e
 	return db.RefreshGearAndDependentUsageStatsOwnerVerified(ctx, gearID)
 }
 
-func (db *DB) updateGearStatsOwnerVerifiedOn(ctx context.Context, q Querier, gearID string) error {
-	_, err := q.Exec(ctx,
-		`UPDATE gear SET
-		   total_distance_m = COALESCE((
-		      SELECT SUM(COALESCE(
-		        aga.distance_m_override,
-		        GREATEST(0,
-		          COALESCE(a.distance_m, 0) -
-		          CASE WHEN a.exclude_lift_subtraction THEN 0
-		               ELSE COALESCE(a.lift_distance_m, 0) END),
-		        0))
-		      FROM activity_gear_assignments aga
-		      JOIN activities a ON a.id = aga.activity_id
-		      WHERE aga.gear_id = $1 AND `+visibleActivityFilter+`
-		   ), 0),
-		   total_moving_time_s = COALESCE((
-		      SELECT SUM(COALESCE(aga.moving_time_s_override, a.moving_time_s, 0))
-		      FROM activity_gear_assignments aga
-		      JOIN activities a ON a.id = aga.activity_id
-		      WHERE aga.gear_id = $1 AND `+visibleActivityFilter+`
-		   ), 0),
-		   total_time_s = COALESCE((
-		      SELECT SUM(`+gearOperatingSecondsSQL+`)
-		      FROM activity_gear_assignments aga
-		      JOIN activities a ON a.id = aga.activity_id
-		      WHERE aga.gear_id = $1 AND `+visibleActivityFilter+`
-		   ), 0),
-		   total_elevation_gain_m = COALESCE((
-		      SELECT SUM(GREATEST(0,
-		        COALESCE(a.elevation_gain_m, 0) -
-		        CASE WHEN a.exclude_lift_subtraction THEN 0
-		             ELSE COALESCE(a.lift_ascent_m, 0) END))
-		      FROM activity_gear_assignments aga
-		      JOIN activities a ON a.id = aga.activity_id
-		      WHERE aga.gear_id = $1 AND `+visibleActivityFilter+`
-		   ), 0),
-		   total_elevation_loss_m = COALESCE((
-		      SELECT SUM(GREATEST(0,
-		        COALESCE(a.elevation_loss_m, 0) -
-		        CASE WHEN a.exclude_lift_subtraction THEN 0
-		             ELSE COALESCE(a.lift_descent_m, 0) END))
-		      FROM activity_gear_assignments aga
-		      JOIN activities a ON a.id = aga.activity_id
-		      WHERE aga.gear_id = $1 AND `+visibleActivityFilter+`
-		   ), 0),
-		   total_activities = COALESCE((
-		      SELECT COUNT(*)
-		      FROM activity_gear_assignments aga
-		      JOIN activities a ON a.id = aga.activity_id
-		      WHERE aga.gear_id = $1 AND `+visibleActivityFilter+`
-		   ), 0)
-		 WHERE id = $1`, gearID,
-	)
+func (db *DB) updateGearStatsOwnerVerifiedOn(ctx context.Context, q Querier, userID, gearID string) error {
+	usage, err := gearUsage(ctx, q, userID, gearID)
+	if err != nil {
+		return err
+	}
+	totals := counterTotals(usage.Totals)
+	_, err = q.Exec(ctx, `
+		UPDATE gear SET total_distance_m=$3, total_moving_time_s=$4, total_time_s=$5,
+		                total_elevation_gain_m=$6, total_elevation_loss_m=$7, total_activities=$8
+		 WHERE user_id=$1 AND id=$2 AND `+workshop.NotConvertedSQL,
+		userID, gearID, totals.Distance, totals.Moving, totals.Elapsed, totals.Gain, totals.Loss, totals.Uses)
 	if err != nil {
 		return fmt.Errorf("update gear stats: %w", err)
 	}
@@ -132,6 +94,7 @@ func (db *DB) updateComponentUsageStatsOwnerVerifiedOn(ctx context.Context, q Qu
 				AND a.started_at >= COALESCE(ca.installed_at, gc.installed_at, '-infinity'::timestamptz)
 				AND a.started_at < COALESCE(ca.removed_at, gc.removed_at, 'infinity'::timestamptz)
 			WHERE gc.id = $1
+                AND NOT `+workshopActiveSQL("gc.user_id")+`
 			GROUP BY gc.id, ca.id
 		),
 		update_component AS (
@@ -310,7 +273,7 @@ func (db *DB) listImpactedChainRotationMemberIDsForGearOwnerVerifiedOn(ctx conte
 // RefreshGearAndDependentUsageStatsOwnerVerified maintains totals without delivery.
 func (db *DB) RefreshGearAndDependentUsageStatsOwnerVerified(ctx context.Context, gearID string) error {
 	var owner string
-	if err := db.Pool.QueryRow(ctx, "SELECT user_id::text FROM gear WHERE id=$1", gearID).Scan(&owner); err != nil {
+	if err := db.Pool.QueryRow(ctx, "SELECT user_id::text FROM gear WHERE id=$1 AND "+workshop.NotConvertedSQL, gearID).Scan(&owner); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -319,20 +282,59 @@ func (db *DB) RefreshGearAndDependentUsageStatsOwnerVerified(ctx context.Context
 	return db.refreshUsage(ctx, owner, "", []string{gearID}, false)
 }
 
-func (db *DB) refreshGearAndDependentUsageStatsOwnerVerifiedOn(ctx context.Context, q Querier, gearID string) error {
-	// Re-read pending registrations after acquiring the gear lock.
-	var locked string
-	if err := q.QueryRow(ctx, "SELECT id FROM gear WHERE id=$1 FOR UPDATE", gearID).Scan(&locked); err != nil {
-		return err
-	}
-	var pending bool
-	if err := q.QueryRow(ctx, `SELECT EXISTS(SELECT FROM activities a JOIN gear g ON a.user_id=g.user_id WHERE g.id=$1 AND cardinality(a.rule_pending_gear_ids)>0 AND g.id=ANY(a.rule_pending_gear_ids))`, gearID).Scan(&pending); err != nil {
-		return err
-	}
-	if pending {
+// refreshGearAndDependentUsageStatsOwnerVerifiedOn refreshes gear of one
+// owner. The workshop history covers the whole account, so a taken-over
+// account is read once for all of them.
+func (db *DB) refreshGearAndDependentUsageStatsOwnerVerifiedOn(ctx context.Context, q Querier, gearIDs ...string) error {
+	if len(gearIDs) == 0 {
 		return nil
 	}
-	if err := db.updateGearStatsOwnerVerifiedOn(ctx, q, gearID); err != nil {
+	rows, err := q.Query(ctx, `SELECT id::text FROM gear WHERE id=ANY($1::uuid[]) AND `+workshop.NotConvertedSQL+` ORDER BY id FOR UPDATE`, gearIDs)
+	if err != nil {
+		return err
+	}
+	locked, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	if len(locked) != len(gearIDs) {
+		return pgx.ErrNoRows
+	}
+	// Read pending registrations only after acquiring the gear locks. The
+	// import that registered a gear refreshes it when it finishes.
+	var owner string
+	var activated bool
+	var ready []string
+	if err := q.QueryRow(ctx, `SELECT g.user_id::text, `+workshopActiveSQL("g.user_id")+`, coalesce(array_agg(g.id::text ORDER BY g.id) FILTER (WHERE NOT EXISTS(
+ SELECT FROM activities a WHERE a.user_id=g.user_id AND cardinality(a.rule_pending_gear_ids)>0 AND g.id=ANY(a.rule_pending_gear_ids))),'{}')
+ FROM gear g WHERE g.id=ANY($1::uuid[]) GROUP BY g.user_id`, locked).Scan(&owner, &activated, &ready); err != nil {
+		return err
+	}
+	if len(ready) == 0 {
+		return nil
+	}
+	if activated {
+		// A corrected activity can belong to a part that has since moved to
+		// another gear item. Serialize across those roots before reading uses.
+		if _, err := q.Exec(ctx, `SELECT id FROM gear_components WHERE user_id=$1 ORDER BY id FOR UPDATE`, owner); err != nil {
+			return err
+		}
+		s, err := loadWorkshopEvidence(ctx, q, owner)
+		if err != nil {
+			return err
+		}
+		return s.projectCurrent(ctx, q, s.projection, ready)
+	}
+	for _, gearID := range ready {
+		if err := db.refreshLegacyGearUsageOn(ctx, q, owner, gearID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (db *DB) refreshLegacyGearUsageOn(ctx context.Context, q Querier, owner, gearID string) error {
+	if err := db.updateGearStatsOwnerVerifiedOn(ctx, q, owner, gearID); err != nil {
 		return err
 	}
 	componentIDs, err := db.listActiveComponentIDsForGearOwnerVerifiedOn(ctx, q, gearID)
@@ -394,7 +396,7 @@ func loadGearIDsForUsageActivities(ctx context.Context, q Querier, activityIDs [
 		SELECT DISTINCT aga.gear_id::text
 		FROM activity_gear_assignments aga
 		JOIN activities a ON a.id = aga.activity_id AND a.user_id = aga.user_id
-        JOIN gear g ON g.id = aga.gear_id AND g.user_id = aga.user_id
+        JOIN gear g ON g.id = aga.gear_id AND g.user_id = aga.user_id AND g.`+workshop.NotConvertedSQL+`
 		WHERE (a.id = ANY($1::uuid[]) OR ($3 AND a.parent_id IN (
             SELECT id FROM activities WHERE user_id = $2 AND id = ANY($1::uuid[]))))
 		  AND aga.user_id = $2
@@ -426,9 +428,25 @@ type GearSummary struct {
 }
 
 // GetGearSummary returns aggregated usage statistics for a user's gear items.
-func (db *DB) GetGearSummary(ctx context.Context, userID string, filter GearSummaryFilter) (*GearSummary, error) {
+func (db *DB) GetGearSummary(ctx context.Context, userID string, filter GearSummaryFilter) (summary *GearSummary, err error) {
+	err = withMaintenanceReader(ctx, db.Pool, userID, func(tx pgx.Tx) error {
+		s, err := takenOverEvidence(ctx, tx, userID)
+		if err != nil {
+			return err
+		}
+		if s != nil {
+			summary, err = s.gearSummary(filter, time.Now())
+		} else {
+			summary, err = readGearSummary(ctx, tx, userID, filter)
+		}
+		return err
+	})
+	return summary, err
+}
+
+func readGearSummary(ctx context.Context, q Querier, userID string, filter GearSummaryFilter) (*GearSummary, error) {
 	var summary GearSummary
-	err := db.Pool.QueryRow(ctx, `
+	err := q.QueryRow(ctx, `
 		SELECT
 		  COALESCE(SUM(COALESCE(
 		    aga.distance_m_override,
@@ -477,21 +495,4 @@ func (db *DB) GetGearSummary(ctx context.Context, userID string, filter GearSumm
 		return nil, fmt.Errorf("get gear summary: %w", err)
 	}
 	return &summary, nil
-}
-
-// GetGearCostSummary returns the cost overview for a gear item.
-func (db *DB) GetGearCostSummary(ctx context.Context, gearID string) (*model.GearCostSummary, error) {
-	var s model.GearCostSummary
-	err := db.Pool.QueryRow(ctx,
-		`SELECT gear_id, user_id, name, total_cost, currency, cost_per_km, cost_per_hour
-		 FROM gear_cost_summary WHERE gear_id = $1`,
-		gearID,
-	).Scan(&s.GearID, &s.UserID, &s.Name, &s.TotalCost, &s.Currency, &s.CostPerKm, &s.CostPerHour)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("get gear cost summary: %w", err)
-	}
-	return &s, nil
 }

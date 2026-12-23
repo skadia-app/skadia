@@ -56,6 +56,16 @@ func TestBootstrapRollbackRestoresOriginalConnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The older grant mover only transfers table privileges. Undo the
+	// newer account column grants before simulating that downgrade.
+	paths, err := filepath.Glob("migrations/*_workshop_maintenance_reader.down.sql")
+	if err != nil || len(paths) != 1 {
+		t.Fatalf("maintenance downgrade: %v %v", paths, err)
+	}
+	readerDown, err := os.ReadFile(paths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
 	zoneDownPaths, err := filepath.Glob("migrations/*_activity_zone_profile.down.sql")
 	if err != nil || len(zoneDownPaths) != 1 {
 		t.Fatalf("find activity zone profile down migration: %v, %v", zoneDownPaths, err)
@@ -89,7 +99,7 @@ func TestBootstrapRollbackRestoresOriginalConnect(t *testing.T) {
 		if want {
 			set = "GRANT CONNECT ON DATABASE %I TO PUBLIC"
 		}
-		for _, sql := range []string{string(down), "DO $$ BEGIN EXECUTE format('" + set + "', current_database()); END $$;", bootstrap, bootstrap, string(up), string(down)} {
+		for _, sql := range []string{string(readerDown), string(down), "DO $$ BEGIN EXECUTE format('" + set + "', current_database()); END $$;", bootstrap, bootstrap, string(up), string(down)} {
 			if _, err := tx.Exec(ctx, sql); err != nil {
 				t.Fatal(err)
 			}

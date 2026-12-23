@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	gearpkg "github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
 func gearTestDB(t *testing.T) (*DB, string) {
@@ -253,6 +255,190 @@ func TestInsertGearDocumentPersistsDocumentMetadata(t *testing.T) {
 	}
 }
 
+// A document belongs to a part or service entry the account uses, and never to
+// a part that was merged away while the file was still uploading.
+func TestInsertGearDocumentChecksPartAndServiceEntry(t *testing.T) {
+	db, owner := gearTestDB(t)
+	_, other := gearTestDB(t)
+	ctx := t.Context()
+	bike, err := db.CreateGear(ctx, owner, &model.GearCreate{Name: "Bike", Type: "bike"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	part, err := db.CreateComponent(ctx, bike.ID, &model.GearComponentCreate{Name: "Chain", Type: "chain"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	event, err := db.CreateServiceEvent(ctx, part.ID, &ServiceEventCreate{PerformedAt: "2026-05-11T10:00:00Z", Description: new("Waxed")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	insert := func(userID string, link model.GearDocument) error {
+		link.UserID, link.DocType, link.OriginalFilename = userID, "invoice", "bill.pdf"
+		link.ContentType, link.FileSizeBytes = "application/pdf", 42
+		_, err := db.InsertGearDocument(ctx, &link)
+		return err
+	}
+	onPart, onEvent := model.GearDocument{ComponentID: &part.ID}, model.GearDocument{ServiceEventID: &event.ID}
+	if err := insert(other, onPart); !errors.Is(err, ErrComponentNotFound) {
+		t.Fatalf("part of another account: %v", err)
+	}
+	if err := insert(other, onEvent); !errors.Is(err, ErrServiceEventNotFound) {
+		t.Fatalf("service entry of another account: %v", err)
+	}
+	if err := errors.Join(insert(owner, onPart), insert(owner, onEvent)); err != nil {
+		t.Fatal(err)
+	}
+
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.WithoutCancel(ctx)) //nolint:errcheck
+	if _, err := tx.Exec(ctx, `UPDATE gear_components SET review_status='converted' WHERE id=$1`, part.ID); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- insert(owner, onPart) }()
+	select {
+	case err := <-done:
+		t.Fatalf("document did not wait for the merge: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, ErrComponentNotFound) {
+		t.Fatalf("document on a merged part: %v", err)
+	}
+	if err := insert(owner, onEvent); !errors.Is(err, ErrServiceEventNotFound) {
+		t.Fatalf("document on a service entry of a merged part: %v", err)
+	}
+}
+
+func TestInsertGearDocumentTakesTheAccountCurrency(t *testing.T) {
+	db, userID := gearTestDB(t)
+	ctx := context.Background()
+	amount := 42.5
+	insert := func(amount *float64) *string {
+		t.Helper()
+		doc, err := db.InsertGearDocument(ctx, &model.GearDocument{
+			UserID: userID, DocType: "receipt", OriginalFilename: "receipt.pdf",
+			ContentType: "application/pdf", FileSizeBytes: 1, DocumentAmount: amount,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return doc.DocumentCurrency
+	}
+	if got := insert(&amount); got != nil {
+		t.Fatalf("currency without an account default = %q, want none", *got)
+	}
+	chf := "CHF"
+	if err := db.UpdateAccount(ctx, userID, AccountUpdate{Currency: &chf}); err != nil {
+		t.Fatal(err)
+	}
+	if got := insert(&amount); got == nil || *got != chf {
+		t.Fatalf("currency = %v, want CHF", got)
+	}
+	if got := insert(nil); got != nil {
+		t.Fatalf("currency without an amount = %q, want none", *got)
+	}
+}
+
+// Settings are saved together. While a workshop change runs, they wait for it
+// instead of failing on the equipment currency after the name was saved.
+func TestAccountSettingsWaitForWorkshopChange(t *testing.T) {
+	db, userID := gearTestDB(t)
+	ctx := t.Context()
+	gear := insertGearForUsageTest(t, db, userID, "Tour")
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if err := lockWorkshop(ctx, tx, userID); err != nil {
+		t.Fatal(err)
+	}
+	name, locale, currency := "Rider", "fr", "CHF"
+	done := make(chan error, 1)
+	go func() {
+		done <- db.UpdateAccount(ctx, userID, AccountUpdate{DisplayName: &name, Locale: &locale, Currency: &currency})
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("settings did not wait for the workshop: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	var saved bool
+	if err := db.Pool.QueryRow(ctx, `SELECT (u.display_name,u.locale,u.currency,g.currency) IS NOT DISTINCT FROM ($3::text,$4::text,$5::text,$5::text)
+ FROM users u JOIN gear g ON g.user_id=u.id WHERE u.id=$1 AND g.id=$2`, userID, gear, name, locale, currency).Scan(&saved); err != nil || !saved {
+		t.Fatalf("settings incomplete: %v", err)
+	}
+	// A setting the database refuses leaves the others unsaved as well.
+	other, wrong := "Someone", "far too long for a currency"
+	if err := db.UpdateAccount(ctx, userID, AccountUpdate{DisplayName: &other, Currency: &wrong}); err == nil {
+		t.Fatal("invalid currency saved")
+	}
+	if err := db.Pool.QueryRow(ctx, `SELECT display_name=$2 FROM users WHERE id=$1`, userID, name).Scan(&saved); err != nil || !saved {
+		t.Fatalf("name saved without the currency: %v", err)
+	}
+}
+
+// Prices of equipment are in the currency the account sets. Choosing one later
+// also covers equipment without any amount and keeps recorded amounts as they are.
+func TestGearTakesTheAccountCurrency(t *testing.T) {
+	db, userID := gearTestDB(t)
+	ctx := t.Context()
+	create := func(name string) *model.Gear {
+		t.Helper()
+		g, err := db.CreateGear(ctx, userID, &model.GearCreate{Name: name, Type: "bike"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+	choose := func(currency string) {
+		t.Helper()
+		if err := db.UpdateAccount(ctx, userID, AccountUpdate{Currency: &currency}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	price, cost := 40.0, 15.0
+	unpriced, priced, serviced := create("Unpriced"), create("Priced"), create("Serviced")
+	if unpriced.Currency != "" {
+		t.Fatalf("currency without an account default = %q", unpriced.Currency)
+	}
+	choose("CHF")
+	if _, err := db.CreateComponent(ctx, priced.ID, &model.GearComponentCreate{Name: "Chain", Type: "bike.chain", PurchasePrice: &price}); err != nil {
+		t.Fatal(err)
+	}
+	part, err := db.CreateComponent(ctx, serviced.ID, &model.GearComponentCreate{Name: "Chain", Type: "bike.chain"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateServiceEvent(ctx, part.ID, &ServiceEventCreate{PerformedAt: "2026-05-01", Cost: &cost}); err != nil {
+		t.Fatal(err)
+	}
+	later := create("Later")
+	choose("SEK")
+	choose("")
+	for id, want := range map[string]string{unpriced.ID: "SEK", priced.ID: "CHF", serviced.ID: "CHF", later.ID: "SEK"} {
+		if g, err := db.GetGear(ctx, id); err != nil || g.Currency != want {
+			t.Errorf("%s in %q, want %q (%v)", g.Name, g.Currency, want, err)
+		}
+	}
+	if costs, err := db.WorkshopGearCostSummary(ctx, userID, priced.ID); err != nil || costs.Currency != "CHF" || costs.TotalCost != price {
+		t.Fatalf("costs %+v, %v", costs, err)
+	}
+}
+
 func TestInsertGearDocumentHonorsProcessingStatus(t *testing.T) {
 	db, userID := gearTestDB(t)
 	ctx := context.Background()
@@ -349,10 +535,19 @@ func TestDeleteServiceEventRestoresPreviousIntervalReset(t *testing.T) {
 		t.Fatalf("CreateServiceEvent second: %v", err)
 	}
 
-	if err := db.DeleteServiceEvent(ctx, second.ID); err != nil {
+	var proof string
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO gear_documents(user_id,service_event_id,doc_type,original_filename,content_type,file_size_bytes,file_hash,processing_status)
+ VALUES($1,$2,'invoice','Service','application/pdf',10,'test','processed') RETURNING id`, userID, second.ID).Scan(&proof); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DeleteServiceEvent(ctx, userID, second.ID); err != nil {
 		t.Fatalf("DeleteServiceEvent: %v", err)
 	}
-	intervals, err := db.ListServiceIntervals(ctx, component.ID)
+	var retained bool
+	if err := db.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM gear_documents WHERE id=$1 AND user_id=$2 AND service_event_id IS NULL AND component_id=$3)`, proof, userID, component.ID).Scan(&retained); err != nil || !retained {
+		t.Fatalf("lost service invoice: %v", err)
+	}
+	intervals, err := db.ListServiceIntervals(ctx, userID, component.ID)
 	if err != nil {
 		t.Fatalf("ListServiceIntervals: %v", err)
 	}
@@ -387,14 +582,14 @@ func TestFindDefaultGearMatchesByPredicate(t *testing.T) {
 		t.Fatalf("CreateGear road: %v", err)
 	}
 
-	got, err := db.findDefaultGearForActivity(context.Background(), userID, sport.Tuple{SportType: "cycling"}, sport.ModifierValues{})
+	got, err := db.findDefaultGearForActivity(context.Background(), userID, "", sport.Tuple{SportType: "cycling"}, sport.ModifierValues{})
 	if err != nil {
 		t.Fatalf("findDefaultGearForActivity road: %v", err)
 	}
 	if got != road.ID {
 		t.Fatalf("road match = %q, want road gear %q", got, road.ID)
 	}
-	got, err = db.findDefaultGearForActivity(context.Background(), userID, sport.Tuple{SportType: "cycling", SubType: "mountain"}, sport.ModifierValues{IsElectric: true})
+	got, err = db.findDefaultGearForActivity(context.Background(), userID, "", sport.Tuple{SportType: "cycling", SubType: "mountain"}, sport.ModifierValues{IsElectric: true})
 	if err != nil {
 		t.Fatalf("findDefaultGearForActivity e-mtb: %v", err)
 	}
@@ -467,7 +662,7 @@ func TestMergeGearReassignsAGARows(t *testing.T) {
 	}
 
 	// Run the merge.
-	if err := db.MergeGear(ctx, userID, primary.ID, secondary.ID); err != nil {
+	if err := mergeGearNow(ctx, db, userID, primary.ID, secondary.ID); err != nil {
 		t.Fatalf("MergeGear: %v", err)
 	}
 
@@ -625,6 +820,229 @@ func TestPendingReviewGearHasEffectiveSportPredicates(t *testing.T) {
 	}
 	if len(reviewed.EffectiveSportPredicates) != 1 || reviewed.EffectiveSportPredicates[0].SportType != "running" {
 		t.Fatalf("reviewed shoes effective predicates = %#v, want running", reviewed.EffectiveSportPredicates)
+	}
+}
+
+// The review page shows what the document stated, so the list carries the
+// price with its currency beside the other details.
+func TestPendingReviewGearCarriesStatedDetails(t *testing.T) {
+	db, userID := gearTestDB(t)
+	ctx := t.Context()
+	proposal, err := db.CreateGear(ctx, userID, &model.GearCreate{Name: "Review Bike", Type: "bike", Brand: new("Maker"), Model: new("Trail")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, `UPDATE gear SET review_status='pending_review',purchase_price=1299.5,currency='CHF',weight_g=9100 WHERE id=$1`, proposal.ID); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := db.ListPendingReviewGear(ctx, userID)
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("pending = %+v, %v", pending, err)
+	}
+	if single, err := db.GetGear(ctx, proposal.ID); err != nil || single.WeightG == nil || *single.WeightG != 9100 {
+		t.Fatalf("gear = %+v, %v", single, err)
+	}
+	g := pending[0]
+	if g.PurchasePrice == nil || *g.PurchasePrice != 1299.5 || g.Currency != "CHF" || g.WeightG == nil || *g.WeightG != 9100 ||
+		g.Brand == nil || *g.Brand != "Maker" || g.Model == nil || *g.Model != "Trail" || g.ReviewStatus != "pending_review" {
+		t.Fatalf("pending gear = %+v", g)
+	}
+}
+
+func TestMergeGearRetainsDependentHistory(t *testing.T) {
+	db, owner := gearTestDB(t)
+	ctx := t.Context()
+	primary, source, part, doc := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	run := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.Pool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(`INSERT INTO gear(id,user_id,name,type,scope,purchase_price,currency,garmin_gear_id)
+ VALUES ($1,$2,'Road','bike','bike',NULL,'EUR',NULL),($3,$2,'Road 2','bike','bike',45,'USD','external')`, primary, owner, source)
+	run(`INSERT INTO gear_components(id,user_id,gear_id,name,type) VALUES($1,$2,$3,'Chain','chain')`, part, owner, source)
+	run(`INSERT INTO component_assignments(component_id,gear_id,installed_at) VALUES($1,$2,'2025-01-01')`, part, source)
+	run(`INSERT INTO gear_component_swap_events(user_id,gear_id,new_component_id,slot_key,swap_date)
+ VALUES($1,$2,$3,'chain','2025-01-01')`, owner, source, part)
+	run(`INSERT INTO gear_documents(id,user_id,gear_id,original_filename,content_type,file_size_bytes,processing_status)
+ VALUES($1,$2,$3,'Receipt','application/pdf',10,'processed')`, doc, owner, source)
+	run(`UPDATE gear SET source_document_id=$1 WHERE id=$2`, doc, source)
+	if err := mergeGearNow(ctx, db, owner, primary, source); err != nil {
+		t.Fatal(err)
+	}
+	var docs, assignments, swaps, purchase bool
+	if err := db.Pool.QueryRow(ctx, `SELECT
+ EXISTS(SELECT FROM gear_documents WHERE gear_id=$1 AND id=$2),
+ EXISTS(SELECT FROM component_assignments WHERE gear_id=$1 AND component_id=$3),
+ EXISTS(SELECT FROM gear_component_swap_events WHERE gear_id=$1 AND new_component_id=$3),
+ EXISTS(SELECT FROM gear WHERE id=$1 AND source_document_id=$2 AND purchase_price=45 AND currency='USD' AND garmin_gear_id='external')`,
+		primary, doc, part).Scan(&docs, &assignments, &swaps, &purchase); err != nil {
+		t.Fatal(err)
+	}
+	if !docs || !assignments || !swaps || !purchase {
+		t.Fatalf("surviving evidence: documents=%v mounts=%v swaps=%v purchase and origin=%v", docs, assignments, swaps, purchase)
+	}
+}
+
+func TestMergeGearDoesNotDiscardSecondPurchase(t *testing.T) {
+	db, owner := gearTestDB(t)
+	ctx := t.Context()
+	primary, source := uuid.NewString(), uuid.NewString()
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO gear(id,user_id,name,type,scope,purchase_price)
+ VALUES ($1,$2,'Road','bike','bike',45),($3,$2,'Road 2','bike','bike',45)`, primary, owner, source); err != nil {
+		t.Fatal(err)
+	}
+	if err := mergeGearNow(ctx, db, owner, primary, source); !errors.Is(err, ErrGearMergeConflict) {
+		t.Fatalf("expected a purchase conflict, got %v", err)
+	}
+	var count int
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM gear WHERE user_id=$1 AND purchase_price=45`, owner).Scan(&count); err != nil || count != 2 {
+		t.Fatalf("purchase count=%d, %v", count, err)
+	}
+}
+
+func TestWorkshopGearMerge(t *testing.T) {
+	db, owner := gearTestDB(t)
+	_, other := gearTestDB(t)
+	ctx := t.Context()
+	run := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.Pool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	source, primary, paid, foreign, doc, activity := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	run(`INSERT INTO gear(id,user_id,name,type,scope,purchase_price,garmin_gear_id) VALUES
+ ($1,$2,'Road 2','bike','bike',NULL,'source-key'),($3,$2,'Road','bike','bike',90,NULL),
+ ($4,$2,'Road 3','bike','bike',30,NULL),($5,$6,'Road','bike','bike',NULL,NULL)`, source, owner, primary, paid, foreign, other)
+	carry, retired := uuid.NewString(), uuid.NewString()
+	run(`INSERT INTO gear(id,user_id,name,type,scope,total_distance_m,status,is_retired)
+ VALUES($1,$2,'Road 4','bike','bike',5800,'active',false),($3,$2,'Road 5','bike','bike',0,'retired',true)`, carry, owner, retired)
+	run(`INSERT INTO gear_documents(id,user_id,gear_id,original_filename,content_type,file_size_bytes,processing_status)
+ VALUES($1,$2,$3,'Receipt','application/pdf',10,'processed')`, doc, owner, source)
+	run(`UPDATE gear SET source_document_id=$1 WHERE id=$2`, doc, source)
+	revision := func() string {
+		t.Helper()
+		var rev string
+		if err := db.Pool.QueryRow(ctx, `SELECT revision::text FROM workshop_accounts WHERE user_id=$1`, owner).Scan(&rev); err != nil {
+			t.Fatal(err)
+		}
+		return rev
+	}
+	at := time.Now().UTC().Add(-time.Hour)
+	request := WorkshopRequest{RequestID: uuid.NewString(), Revision: "0", Changes: []WorkshopChange{
+		{Kind: "takeover", At: at, Target: WorkshopRef{Kind: "account"}, Data: json.RawMessage(`{"zone":"UTC"}`)},
+	}}
+	preview, err := db.PreviewWorkshop(ctx, owner, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Digest = preview.Digest
+	if _, err := db.CommitWorkshop(ctx, owner, request); err != nil {
+		t.Fatal(err)
+	}
+	run(`INSERT INTO activities(id,user_id,sport_type,started_at,distance_m,is_group_secondary) VALUES($1,$2,'cycling',now(),30000,false)`, activity, owner)
+	run(`INSERT INTO activity_gear_assignments(user_id,activity_id,gear_id,role_key,source,distance_m_override) VALUES($1,$2,$3,'primary','user',28000)`, owner, activity, source)
+	merge := func(from, to string) WorkshopRequest {
+		data, _ := json.Marshal(map[string]string{"primaryId": to})
+		return WorkshopRequest{RequestID: uuid.NewString(), Revision: revision(), Changes: []WorkshopChange{
+			{Kind: "merge", At: time.Now().UTC(), Order: 1, Target: WorkshopRef{Kind: "gear", ID: from}, Data: data},
+		}}
+	}
+	if _, err = db.PreviewWorkshop(ctx, owner, merge(source, foreign)); !errors.Is(err, ErrWorkshopTarget) {
+		t.Fatalf("foreign destination: %v", err)
+	}
+	if _, err = db.PreviewWorkshop(ctx, owner, merge(source, source)); !errors.Is(err, ErrWorkshopInvalid) {
+		t.Fatalf("self merge: %v", err)
+	}
+	blocked := func(from, code string) {
+		t.Helper()
+		r := merge(from, primary)
+		p, err := db.PreviewWorkshop(ctx, owner, r)
+		if err != nil || len(p.Issues) != 1 || p.Issues[0].Code != code {
+			t.Fatalf("expected %s, got %+v: %v", code, p.Issues, err)
+		}
+		r.Digest = p.Digest
+		if _, err := db.CommitWorkshop(ctx, owner, r); !errors.Is(err, ErrWorkshopInvalid) {
+			t.Fatalf("blocked merge: %v", err)
+		}
+	}
+	blocked(paid, "mergeDuplicateEvent")
+	blocked(retired, "mergeStatus")
+	run(`UPDATE gear_documents SET processing_status='pending' WHERE id=$1`, doc)
+	blocked(source, "conversionDocumentProcessing")
+	run(`UPDATE gear_documents SET processing_status='processed' WHERE id=$1`, doc)
+	run(`INSERT INTO activity_gear_assignments(user_id,activity_id,gear_id,role_key,source) VALUES($1,$2,$3,'secondary','user')`, owner, activity, primary)
+	run(`UPDATE activity_gear_assignments SET distance_m_override=20000 WHERE gear_id=$1`, primary)
+	blocked(source, "mergeSharedActivities")
+	run(`UPDATE activity_gear_assignments SET distance_m_override=NULL WHERE gear_id=$1`, primary)
+	confirm := func() WorkshopRequest {
+		t.Helper()
+		r := merge(source, primary)
+		p, err := db.PreviewWorkshop(ctx, owner, r)
+		if err != nil || len(p.Issues) != 0 || len(p.Impact) != 2 {
+			t.Fatalf("preview %+v %+v: %v", p.Issues, p.Impact, err)
+		}
+		e, err := workshop.DecodeEffects(p.Operations[0])
+		if err != nil || e.Merge == nil || e.Merge.PrimaryID != primary || !reflect.DeepEqual(e.Merge.ActivityIDs, []string{activity}) || !reflect.DeepEqual(e.Merge.DocumentIDs, []string{doc}) {
+			t.Fatalf("evidence: %+v %v", e, err)
+		}
+		// The activity recorded with both counts once.
+		m := p.Merge
+		if m == nil || m.Result == nil || !m.KeepsAlias || m.SharedActivities != 1 || m.Moved["activities"] != 1 || m.Moved["documents"] != 1 ||
+			m.Source.Target.ID != source || m.Source.Totals[workshop.DistanceM].Value != 28000 || m.Primary.Totals[workshop.DistanceM].Value != 30000 ||
+			m.Result.Totals[workshop.DistanceM].Value != 28000 || m.Result.Totals[workshop.Uses].Value != 1 || m.Result.LastUsedAt == nil {
+			t.Fatalf("consequences: %+v", m)
+		}
+		r.Digest = p.Digest
+		return r
+	}
+	request = confirm()
+	run(`UPDATE gear_documents SET title='Original' WHERE id=$1`, doc)
+	if _, err := db.CommitWorkshop(ctx, owner, request); !errors.Is(err, ErrWorkshopStale) {
+		t.Fatalf("stale confirmation: %v", err)
+	}
+	request = confirm()
+	altered := request
+	altered.Changes = []WorkshopChange{request.Changes[0]}
+	altered.Changes[0].Data = merge(source, paid).Changes[0].Data
+	if _, err := db.CommitWorkshop(ctx, owner, altered); !errors.Is(err, ErrWorkshopStale) {
+		t.Fatalf("reused confirmation on another target: %v", err)
+	}
+	var wg sync.WaitGroup
+	var results [2]WorkshopResult
+	var failures [2]error
+	for i := range 2 {
+		wg.Go(func() { results[i], failures[i] = db.CommitWorkshop(ctx, owner, request) })
+	}
+	wg.Wait()
+	if failures[0] != nil || failures[1] != nil || !reflect.DeepEqual(results[0], results[1]) {
+		t.Fatalf("concurrent merge: %+v %v", results, failures)
+	}
+	var intact bool
+	err = db.Pool.QueryRow(ctx, `SELECT
+ EXISTS(SELECT FROM gear WHERE id=$1 AND source_document_id=$2 AND review_status='converted' AND garmin_gear_id='source-key') AND
+ EXISTS(SELECT FROM gear WHERE id=$3 AND total_distance_m=28000 AND total_activities=1 AND purchase_price=90) AND
+ EXISTS(SELECT FROM gear_documents WHERE id=$2 AND gear_id=$3) AND
+ (SELECT count(*)=1 AND bool_and(gear_id=$3 AND role_key='primary' AND distance_m_override=28000 AND source='user')
+   FROM activity_gear_assignments WHERE activity_id=$4) AND
+ (SELECT count(*) FROM workshop_operations WHERE user_id=$5 AND kind='merge')=1`, source, doc, primary, activity, owner).Scan(&intact)
+	if err != nil || !intact {
+		t.Fatalf("missing evidence: %v", err)
+	}
+	if dest, _, err := db.GarminGear(ctx, owner, "source-key"); err != nil || dest != primary {
+		t.Fatalf("import target: %q %v", dest, err)
+	}
+	if dest, err := db.MergedGearID(ctx, other, source); err != nil || dest != "" {
+		t.Fatalf("foreign redirect: %q %v", dest, err)
+	}
+	view, err := db.WorkshopView(ctx, owner, WorkshopQuery{Gear: source, Section: "operations"})
+	if err != nil || view.Gear == nil || view.Gear.Target.ID != primary || view.RedirectedFrom != source || len(view.Operations) != 1 || view.Operations[0].Kind != "merge" || !view.Operations[0].Final {
+		t.Fatalf("redirect: %+v %v", view.Operations, err)
+	}
+	if _, err := db.PreviewWorkshop(ctx, owner, merge(source, primary)); !errors.Is(err, ErrWorkshopTarget) {
+		t.Fatalf("merged twice: %v", err)
 	}
 }
 

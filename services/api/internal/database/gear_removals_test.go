@@ -40,7 +40,7 @@ func TestMergeGearKeepsRemovals(t *testing.T) {
 		t.Fatal(err)
 	}
 	other := addRuleAssignedRemoval(t, db, user)
-	if err := db.MergeGear(ctx, user, gearIDs[0], gearIDs[1]); err != nil {
+	if err := mergeGearNow(ctx, db, user, gearIDs[0], gearIDs[1]); err != nil {
 		t.Fatal(err)
 	}
 	var kept bool

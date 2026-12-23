@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/garmin"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
@@ -29,10 +30,12 @@ func (h *Handler) buildGarminRegistry() *garmin.ImportRegistry {
 // garminJobCallbacks returns the importJobCallbacks wired to the Garmin DB methods.
 func (h *Handler) garminJobCallbacks() importJobCallbacks {
 	return importJobCallbacks{
-		label:                "garmin",
-		createJob:            h.DB.CreateGarminImportJob,
-		failJob:              h.DB.FailGarminImportJob,
-		completeJob:          h.DB.CompleteGarminImportJob,
+		label:     "garmin",
+		createJob: h.DB.CreateGarminImportJob,
+		failJob:   h.DB.FailGarminImportJob,
+		completeJob: func(ctx context.Context, jobID string, errs []string) error {
+			return h.DB.CompleteGarminImportJob(ctx, jobID, database.ImportJobOutcome{Errors: errs})
+		},
 		updateCurrentModule:  h.DB.UpdateGarminImportCurrentModule,
 		updateModuleProgress: h.DB.UpdateGarminImportModuleProgress,
 	}

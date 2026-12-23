@@ -1,11 +1,14 @@
 package dataimport
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/gear"
 )
 
@@ -14,6 +17,7 @@ import (
 type restoredGear struct {
 	manifest                           *Manifest
 	legacy                             map[string]string
+	hasNumbers                         bool
 	empty                              map[string]bool
 	present, complete, unknownActivity bool
 }
@@ -95,4 +99,55 @@ func (r *restoredGear) knownEmpty() []string {
 		empty = append(empty, id)
 	}
 	return empty
+}
+
+// Resolve the component tree in the same transaction as the inserts. Only
+// components actually inserted from this archive can be parents. The shared
+// ID map also contains UUIDs from unrelated tables.
+func restoreComponentParents(ctx context.Context, tx pgx.Tx, userID string, ids map[string]string, refs []deferredFK, result *ImportResult) error {
+	parents := make(map[string]string, len(refs))
+	var children, targets []string
+	for _, ref := range refs {
+		parent := ids[normalizeIDKey(ref.oldValue)]
+		if parent == "" || parent == ref.rowID {
+			result.recordClearedRefs(ref.table, []string{ref.column})
+			continue
+		}
+		parents[ref.rowID] = parent
+		children = append(children, ref.rowID)
+		targets = append(targets, parent)
+	}
+	if len(children) == 0 {
+		return nil
+	}
+
+	// Each walk stops at a root or a previously checked branch. Revisiting
+	// a component during the same walk means it is its own ancestor.
+	seen := make(map[string]string, len(parents))
+	for start := range parents {
+		for id := start; id != ""; id = parents[id] {
+			if walk, ok := seen[id]; ok {
+				if walk == start {
+					return errors.New("component parent cycle in backup")
+				}
+				break
+			}
+			seen[id] = start
+		}
+	}
+
+	tag, err := tx.Exec(ctx, `
+		UPDATE gear_components AS child
+		   SET parent_component_id = parent.id
+		  FROM unnest($1::uuid[], $2::uuid[]) AS link(child_id, parent_id)
+		  JOIN gear_components parent ON parent.id = link.parent_id
+		  WHERE child.id = link.child_id AND child.user_id = $3 AND parent.user_id = $3
+	`, children, targets, userID)
+	if err != nil {
+		return fmt.Errorf("restore component parents: %w", err)
+	}
+	if tag.RowsAffected() != int64(len(children)) {
+		return errors.New("could not restore all component parents for this account")
+	}
+	return nil
 }

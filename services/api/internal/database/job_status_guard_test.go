@@ -65,7 +65,7 @@ func TestJobStatusGuards_TerminalRowsStayUnchanged(t *testing.T) {
 	type importFns struct {
 		table          string
 		create         func(context.Context, string, string) (string, error)
-		complete       func(context.Context, string, []string) error
+		complete       func(context.Context, string, ImportJobOutcome) error
 		fail           func(context.Context, string, []string) error
 		item           func(context.Context, string, string) error
 		completeModule func(context.Context, string, int, int) error
@@ -114,7 +114,7 @@ func TestJobStatusGuards_TerminalRowsStayUnchanged(t *testing.T) {
 			t.Fatalf("fail %s: %v", f.table, err)
 		}
 		assertModule("")
-		if err := f.complete(ctx, id, nil); err != nil {
+		if err := f.complete(ctx, id, ImportJobOutcome{}); err != nil {
 			t.Fatalf("complete %s: %v", f.table, err)
 		}
 		if st, errs := readStatus(id); st != "failed" || errs != `["activities/activity 1 (fit): file too large", "interrupted"]` {
@@ -126,7 +126,7 @@ func TestJobStatusGuards_TerminalRowsStayUnchanged(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create %s: %v", f.table, err)
 		}
-		if err := f.complete(ctx, id2, []string{"warn"}); err != nil {
+		if err := f.complete(ctx, id2, ImportJobOutcome{Errors: []string{"warn"}}); err != nil {
 			t.Fatalf("complete %s: %v", f.table, err)
 		}
 		if err := f.fail(ctx, id2, []string{"late"}); err != nil {

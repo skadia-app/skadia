@@ -297,7 +297,7 @@ func (h *Handler) copyGearIfPresent(ctx context.Context, tx database.Querier, me
 			"error", err)
 		return warning
 	}
-	if err := database.SetPrimaryGearForActivityTx(ctx, tx, mergedID, *gearID, "fusion"); err != nil {
+	if _, err := database.SetPrimaryGearForActivityTx(ctx, tx, mergedID, *gearID, "fusion"); err != nil {
 		if _, rbErr := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT fusion_gear_copy"); rbErr != nil {
 			slog.Warn("fusion-merge: ROLLBACK TO SAVEPOINT fusion_gear_copy failed",
 				"action", "fusion_merge_gear_copy_rollback_failed",

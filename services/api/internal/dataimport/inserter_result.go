@@ -19,7 +19,10 @@ type ImportResult struct {
 	Errors           []ImportError
 	Warnings         []string
 	Duration         time.Duration
-	importedFileIDs  []string
+	// WorkshopNotice names the reason of the workshop review notice when
+	// the archive's workshop records were not restored; "" otherwise.
+	WorkshopNotice  string
+	importedFileIDs []string
 	// Only committed activity IDs from archives predating UUID tag conditions.
 	legacyTagActivityIDs []string
 	legacyIntervalTagID  string
@@ -29,6 +32,7 @@ type ImportResult struct {
 	gear                *restoredGear
 	restoredTags        *restoredTagIndex
 	restoredMapViewport *restoredMapViewport
+	workshop            *workshopRestore
 }
 
 // clearedRefKey identifies one optional reference column (see

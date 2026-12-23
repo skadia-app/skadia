@@ -9,14 +9,16 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
 // componentSelectCols are the columns returned by component queries.
 // Includes the 000355 columns: type_key, slot_key, preset_gear_type_key,
 // attributes, plus descent / moving-time / activities totals.
-const componentSelectCols = `id, gear_id, parent_component_id, name, type, type_key, slot_key,
+const componentSelectCols = `id, part_number, COALESCE(gear_id::text, ''), parent_component_id, name, type, type_key, slot_key,
 	preset_gear_type_key,
 	brand, model,
 	total_distance_m, total_elevation_gain_m, total_elevation_loss_m,
@@ -25,14 +27,33 @@ const componentSelectCols = `id, gear_id, parent_component_id, name, type, type_
 	purchase_price, purchase_date, weight_g, serial_number,
 	installed_at, removed_at, is_retired, status, notes`
 
+// ErrInvalidPurchaseDate reports a component purchase date that is not a finite
+// calendar date in YYYY-MM-DD form.
+var ErrInvalidPurchaseDate = errors.New("purchase date must be a calendar date (YYYY-MM-DD)")
+
+// ValidatePurchaseDate accepts nil and finite calendar dates. Values such as
+// "infinity" or "-infinity" are accepted by the database date type but cannot
+// be represented as a calendar date.
+func ValidatePurchaseDate(v *string) error {
+	if v == nil {
+		return nil
+	}
+	d, err := time.Parse(time.DateOnly, *v)
+	if err != nil || d.Year() < 1 {
+		return ErrInvalidPurchaseDate
+	}
+	return nil
+}
+
 // scanComponentRow scans the columns listed in componentSelectCols (in order)
 // into c. attributesJSON is unmarshaled into c.Attributes. ErrNoRows is
 // surfaced to the caller so it can decide whether absent rows are an error.
 func scanComponentRow(c *model.GearComponent, row pgx.Row) error {
 	var attributesJSON []byte
-	var purchased, installed, removed *time.Time
+	var purchased pgtype.Date
+	var installed, removed pgtype.Timestamptz
 	err := row.Scan(
-		&c.ID, &c.GearID, &c.ParentComponentID, &c.Name, &c.Type,
+		&c.ID, &c.PartNumber, &c.GearID, &c.ParentComponentID, &c.Name, &c.Type,
 		&c.TypeKey, &c.SlotKey, &c.PresetGearTypeKey, &c.Brand, &c.Model,
 		&c.TotalDistanceM, &c.TotalElevationGainM, &c.TotalElevationLossM,
 		&c.TotalTimeS, &c.TotalMovingTimeS, &c.TotalActivities,
@@ -43,15 +64,15 @@ func scanComponentRow(c *model.GearComponent, row pgx.Row) error {
 	if err != nil {
 		return err
 	}
-	c.PurchaseDate, c.InstalledAt, c.RemovedAt = nil, nil, nil
-	if purchased != nil {
-		c.PurchaseDate = new(purchased.Format(time.DateOnly))
+	// Stored infinite values have no calendar representation and read as unknown.
+	if purchased.Valid && purchased.InfinityModifier == pgtype.Finite {
+		c.PurchaseDate = new(purchased.Time.Format(time.DateOnly))
 	}
-	if installed != nil {
-		c.InstalledAt = new(installed.UTC().Format(time.RFC3339Nano))
+	if installed.Valid && installed.InfinityModifier == pgtype.Finite {
+		c.InstalledAt = new(installed.Time.UTC().Format(time.RFC3339Nano))
 	}
-	if removed != nil {
-		c.RemovedAt = new(removed.UTC().Format(time.RFC3339Nano))
+	if removed.Valid && removed.InfinityModifier == pgtype.Finite {
+		c.RemovedAt = new(removed.Time.UTC().Format(time.RFC3339Nano))
 	}
 	if len(attributesJSON) > 0 && string(attributesJSON) != "{}" {
 		if err := json.Unmarshal(attributesJSON, &c.Attributes); err != nil {
@@ -91,7 +112,22 @@ func listComponentsOn(ctx context.Context, q Querier, gearID string) ([]model.Ge
 }
 
 func (db *DB) CreateComponent(ctx context.Context, gearID string, create *model.GearComponentCreate) (*model.GearComponent, error) {
-	return CreateComponentTx(ctx, db.Pool, gearID, create)
+	if err := ValidatePurchaseDate(create.PurchaseDate); err != nil {
+		return nil, err
+	}
+	var owner string
+	err := db.Pool.QueryRow(ctx, `SELECT user_id::text FROM gear WHERE id=$1 AND `+workshop.NotConvertedSQL, gearID).Scan(&owner)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrGearNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("create component: %w", err)
+	}
+	return translateWorkshop(ctx, db, owner, func() (*model.GearComponent, error) {
+		return CreateComponentTx(ctx, db.Pool, gearID, create)
+	}, func() (*model.GearComponent, error) {
+		return db.createComponentDerived(ctx, owner, gearID, create)
+	})
 }
 
 // requireParentComponent checks that a component's parent belongs to the owner
@@ -109,8 +145,7 @@ func requireParentComponent(ctx context.Context, q Querier, gearID, componentID 
 	if err := q.QueryRow(ctx, `
 		SELECT EXISTS (
 			SELECT FROM gear_components p
-			  JOIN gear pg ON pg.id = p.gear_id
-			  JOIN gear g ON g.user_id = pg.user_id
+			  JOIN gear g ON g.user_id = p.user_id
 			 WHERE p.id = $1 AND g.id = $2)`, *parentID, gearID).Scan(&owned); err != nil {
 		return fmt.Errorf("check parent component: %w", err)
 	}
@@ -129,20 +164,20 @@ func componentWriteError(err error) error {
 	return err
 }
 
-// CreateComponentTx adds a component to gearID. Callers verify that the gear
-// belongs to the user.
+// CreateComponentTx adds a component to gearID on an account without a workshop
+// journal. Callers verify that the gear belongs to the user.
 func CreateComponentTx(ctx context.Context, q Querier, gearID string, create *model.GearComponentCreate) (*model.GearComponent, error) {
 	if err := requireParentComponent(ctx, q, gearID, "", create.ParentComponentID); err != nil {
 		return nil, err
 	}
 	c, err := scanComponent(q.QueryRow(ctx,
 		`INSERT INTO gear_components (gear_id, parent_component_id, name, type, brand, model,
-		  purchase_price, purchase_date, weight_g, serial_number, notes, preset_gear_type_key)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12, ''))
+		  purchase_price, purchase_date, weight_g, serial_number, notes, preset_gear_type_key, id)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12, ''), COALESCE(NULLIF($13, '')::uuid, gen_random_uuid()))
 		 RETURNING `+componentSelectCols,
 		gearID, create.ParentComponentID, create.Name, create.Type, create.Brand, create.Model,
 		create.PurchasePrice, create.PurchaseDate, create.WeightG, create.SerialNumber, create.Notes,
-		create.PresetGearTypeKey,
+		create.PresetGearTypeKey, create.ID,
 	))
 	if err != nil {
 		return nil, fmt.Errorf("create component: %w", componentWriteError(err))
@@ -163,6 +198,11 @@ func CreateComponentTx(ctx context.Context, q Querier, gearID string, create *mo
 // Server-only analytics columns (totals, activity counts) and timestamps are
 // never written from the client.
 func (db *DB) ApplyGearComponents(ctx context.Context, tx pgx.Tx, gearID, userID string, desired []model.GearComponentInput) error {
+	for i := range desired {
+		if err := ValidatePurchaseDate(desired[i].PurchaseDate); err != nil {
+			return err
+		}
+	}
 	// Defense-in-depth: confirm the gear belongs to userID before any write.
 	var ownerID string
 	if err := tx.QueryRow(ctx,
@@ -175,6 +215,9 @@ func (db *DB) ApplyGearComponents(ctx context.Context, tx pgx.Tx, gearID, userID
 	}
 	if ownerID != userID {
 		return ErrGearNotFound
+	}
+	if err := RequireLegacyWorkshopTx(ctx, tx, userID); err != nil {
+		return err
 	}
 
 	existingRows, err := tx.Query(ctx,
@@ -299,48 +342,72 @@ func (db *DB) ApplyGearComponents(ctx context.Context, tx pgx.Tx, gearID, userID
 	return nil
 }
 
-// UpdateComponent applies a single-field PATCH to gear_components. nil
-// pointers leave the column unchanged. presetGearTypeKey supports clearing the
+// UpdateComponent changes the stated details of a part. It returns nil for an
+// unknown one. A switched account records the change in the workshop journal;
+// a proposal awaiting review has no entries there yet. nil pointers leave the
+// detail unchanged. presetGearTypeKey supports clearing the
 // preset back to NULL by passing a pointer to the empty string.
 func (db *DB) UpdateComponent(ctx context.Context, id string, name, typ *string, brand, modelStr, notes *string, isRetired *bool, purchasePrice *float64, purchaseDate, serialNumber *string, weightG *int, presetGearTypeKey *string) (*model.GearComponent, error) {
+	if err := ValidatePurchaseDate(purchaseDate); err != nil {
+		return nil, err
+	}
+	fields := componentFields{name: name, typeKey: typ, brand: brand, model: modelStr, notes: notes, isRetired: isRetired,
+		purchasePrice: purchasePrice, purchaseDate: purchaseDate, serialNumber: serialNumber, weightG: weightG, presetGearTypeKey: presetGearTypeKey}
+	owner, proposed, err := db.componentOwner(ctx, id)
+	if errors.Is(err, ErrComponentNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	legacy := func() (*model.GearComponent, error) { return db.updateLegacyComponent(ctx, id, fields) }
+	if proposed {
+		return legacy()
+	}
+	return translateWorkshop(ctx, db, owner, legacy, func() (*model.GearComponent, error) {
+		return db.updateComponentDerived(ctx, owner, id, fields)
+	})
+}
+
+func (db *DB) updateLegacyComponent(ctx context.Context, id string, f componentFields) (*model.GearComponent, error) {
 	b := newSetBuilder(1)
 
-	if name != nil {
-		b.Set("name", *name)
+	if f.name != nil {
+		b.Set("name", *f.name)
 	}
-	if typ != nil {
-		b.Set("type", *typ)
+	if f.typeKey != nil {
+		b.Set("type", *f.typeKey)
 	}
-	if brand != nil {
-		b.Set("brand", *brand)
+	if f.brand != nil {
+		b.Set("brand", *f.brand)
 	}
-	if modelStr != nil {
-		b.Set("model", *modelStr)
+	if f.model != nil {
+		b.Set("model", *f.model)
 	}
-	if notes != nil {
-		b.Set("notes", *notes)
+	if f.notes != nil {
+		b.Set("notes", *f.notes)
 	}
-	if isRetired != nil {
-		b.Set("is_retired", *isRetired)
+	if f.isRetired != nil {
+		b.Set("is_retired", *f.isRetired)
 	}
-	if purchasePrice != nil {
-		b.Set("purchase_price", *purchasePrice)
+	if f.purchasePrice != nil {
+		b.Set("purchase_price", *f.purchasePrice)
 	}
-	if purchaseDate != nil {
-		b.Set("purchase_date", *purchaseDate)
+	if f.purchaseDate != nil {
+		b.Set("purchase_date", *f.purchaseDate)
 	}
-	if serialNumber != nil {
-		b.Set("serial_number", *serialNumber)
+	if f.serialNumber != nil {
+		b.Set("serial_number", *f.serialNumber)
 	}
-	if weightG != nil {
-		b.Set("weight_g", *weightG)
+	if f.weightG != nil {
+		b.Set("weight_g", *f.weightG)
 	}
-	if presetGearTypeKey != nil {
+	if f.presetGearTypeKey != nil {
 		// Empty string clears the preset (column allows NULL).
-		if *presetGearTypeKey == "" {
+		if *f.presetGearTypeKey == "" {
 			b.Set("preset_gear_type_key", nil)
 		} else {
-			b.Set("preset_gear_type_key", *presetGearTypeKey)
+			b.Set("preset_gear_type_key", *f.presetGearTypeKey)
 		}
 	}
 
@@ -368,15 +435,71 @@ func (db *DB) UpdateComponent(ctx context.Context, id string, name, typ *string,
 	return c, nil
 }
 
-func (db *DB) DeleteComponent(ctx context.Context, id string) error {
-	tag, err := db.Pool.Exec(ctx, `DELETE FROM gear_components WHERE id = $1`, id)
+// DeleteComponent returns the files of the deleted photos as cleanup
+// candidates. Photos of the part and of its services go with it; every other
+// document belongs to the account and only loses its link. A switched account
+// keeps the history of a part in use: the part is retired with its photos.
+// Rejecting a proposal still deletes it.
+func (db *DB) DeleteComponent(ctx context.Context, userID, id string) ([]string, error) {
+	owner, proposed, err := db.componentOwner(ctx, id)
 	if err != nil {
-		return fmt.Errorf("delete component: %w", err)
+		return nil, err
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrComponentNotFound
+	if owner != userID {
+		return nil, ErrComponentNotFound
 	}
-	return nil
+	legacy := func() ([]string, error) { return db.deleteLegacyComponent(ctx, userID, id) }
+	if proposed {
+		return legacy()
+	}
+	return translateWorkshop(ctx, db, userID, legacy, func() ([]string, error) {
+		return nil, db.deleteComponentDerived(ctx, userID, id)
+	})
+}
+
+func (db *DB) deleteLegacyComponent(ctx context.Context, userID, id string) ([]string, error) {
+	var files []string
+	err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		var locked bool
+		err := tx.QueryRow(ctx, `SELECT true FROM gear_components WHERE id=$1 AND user_id=$2 FOR UPDATE`, id, userID).Scan(&locked)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrComponentNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("lock component: %w", err)
+		}
+		if files, err = deleteSubjectPhotos(ctx, tx, userID,
+			`(component_id=$2 OR service_event_id IN (SELECT id FROM gear_service_events WHERE component_id=$2))`, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM gear_components WHERE id=$1 AND user_id=$2`, id, userID); err != nil {
+			return fmt.Errorf("delete component: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return files, nil
+}
+
+// deleteLegacyGearPartsTx deletes the parts of gear that is being deleted and
+// returns the files of their photos. Without the workshop a part exists only
+// on its gear: nothing would show it afterwards.
+func deleteLegacyGearPartsTx(ctx context.Context, tx pgx.Tx, userID, gearID string) ([]string, error) {
+	if active, err := workshopActive(ctx, tx, userID); err != nil || active {
+		return nil, err
+	}
+	const parts = `(SELECT id FROM gear_components WHERE user_id=$1 AND gear_id=$2)`
+	files, err := deleteSubjectPhotos(ctx, tx, userID,
+		`(component_id IN `+parts+` OR service_event_id IN (SELECT id FROM gear_service_events WHERE component_id IN `+parts+`))`, gearID)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM gear_components WHERE user_id=$1 AND gear_id=$2`, userID, gearID); err != nil {
+		return nil, fmt.Errorf("delete parts of gear: %w", err)
+	}
+	return files, nil
 }
 
 func (db *DB) ListComponentPresets(ctx context.Context, gearType string) ([]model.ComponentTypePreset, error) {
@@ -416,12 +539,12 @@ func (db *DB) ListComponentPresets(ctx context.Context, gearType string) ([]mode
 	return items, nil
 }
 
-// VerifyComponentOwnership returns nil if the component's gear belongs to the user.
+// VerifyComponentOwnership returns nil if the component belongs to the user.
 func (db *DB) VerifyComponentOwnership(ctx context.Context, componentID, userID string) error {
 	var id string
 	return db.Pool.QueryRow(ctx,
-		`SELECT gc.id FROM gear_components gc JOIN gear g ON gc.gear_id = g.id
-		 WHERE gc.id = $1 AND g.user_id = $2`, componentID, userID,
+		`SELECT gc.id FROM gear_components gc
+		 WHERE gc.id = $1 AND gc.user_id = $2`, componentID, userID,
 	).Scan(&id)
 }
 

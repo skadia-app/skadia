@@ -3,6 +3,7 @@ package dataimport
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/timezone"
 )
 
 // ---------------------------------------------------------------------------
@@ -59,6 +61,9 @@ func (e *Engine) importTable(
 		return nil
 	}
 	defer rc.Close()
+	// An archived assignment is evidence of a use, also when the history has
+	// the gear stored or retired by then. The workshop review shows such a
+	// contradiction; the restore never drops it.
 	if spec.Name == "activity_gear_assignments" {
 		result.gear.present = true
 	}
@@ -127,6 +132,15 @@ func (e *Engine) importTable(
 	rowIndex := 0
 	totalRows := 0
 	var recorderRefs map[string]bool
+	origins, err := loadWorkshopOrigins(ctx, tx, spec.Name, userID)
+	if err != nil {
+		return fmt.Errorf("load %s origins: %w", spec.Name, err)
+	}
+	var componentIDs map[string]string
+	var componentParents []deferredFK
+	if spec.Name == "gear_components" {
+		componentIDs = make(map[string]string)
+	}
 	// Map layer addresses are checked with one checker per import, so all
 	// lookups together are limited and a missing DNS does not delay every row.
 	var layerAddresses *model.LayerAddressChecker
@@ -160,6 +174,12 @@ func (e *Engine) importTable(
 		systemRule := spec.Name == "automation_rules" && boolValue(rawRow["is_system"])
 		var normalizeErr error
 		rawRow, normalizeErr = normalizeSportTaxonomyImportRow(spec.Name, rawRow, targetCols)
+		if spec.Name == "workshop_accounts" {
+			zone, _ := stringVal(rawRow["zone"])
+			if _, err := timezone.Load(zone); err != nil {
+				normalizeErr = errors.New("invalid workshop time zone")
+			}
+		}
 		if spec.Name == "activity_gear_assignments" {
 			normalizeErr = result.gear.recordAssignment(rawRow, idMap)
 		}
@@ -233,6 +253,46 @@ func (e *Engine) importTable(
 		insertCols, geometryCols = augmentInsertColumnsForRow(insertCols, geometryCols, targetCols, rawRow)
 
 		rowIDMap := idMap.Clone()
+		if origins != nil {
+			var garminID *string
+			if id, ok := stringVal(rawRow["garmin_gear_id"]); ok && spec.Name == "gear" && result.workshop != nil && result.workshop.keep {
+				garminID = &id
+			}
+			restored, exists, err := origins.resolveHeld(idMap, oldID, garminID)
+			if err != nil {
+				return err
+			}
+			if exists {
+				// Keep subsequent local edits. Only new rows may restore deferred links.
+				idMap.Set(oldID, restored)
+				if result.workshop != nil {
+					result.workshop.know(spec.Name, oldID)
+				}
+				if spec.Name == "gear_documents" {
+					if err := relinkDocumentFile(ctx, tx, idMap, userID, restored, rawRow); err != nil {
+						return err
+					}
+				}
+				if componentIDs != nil {
+					componentIDs[normalizeIDKey(oldID)] = restored
+				}
+				result.EntitiesSkipped++
+				rowIndex++
+				continue
+			}
+			rowIDMap.Set(oldID, restored)
+		}
+		if plan := result.workshop; plan != nil && plan.omitsRow(spec.Name, rawRow) {
+			plan.leaveOut(spec.Name, result)
+			rowIndex++
+			continue
+		}
+		if origins != nil {
+			if componentIDs != nil && rawRow["part_number"] != nil && result.gear != nil && result.gear.hasNumbers {
+				delete(rawRow, "part_number")
+				rowWarnings = append(rowWarnings, "assigned a local component number to preserve existing inventory")
+			}
+		}
 		var localDeferred []deferredFK
 		var localCleared []string
 		prepared := e.prepareRow(spec, rawRow, rowIDMap, userID, insertCols, &localDeferred, &localCleared)
@@ -278,8 +338,19 @@ func (e *Engine) importTable(
 
 		if shouldCommitRowState(spec, res) {
 			idMap.MergeFrom(rowIDMap)
-			if len(localDeferred) > 0 {
-				*deferredFKs = append(*deferredFKs, localDeferred...)
+			if origins != nil && result.workshop != nil {
+				result.workshop.know(spec.Name, oldID)
+			}
+			if componentIDs != nil {
+				newID, _ := stringVal(prepared[spec.PKField])
+				componentIDs[normalizeIDKey(oldID)] = newID
+			}
+			for _, ref := range localDeferred {
+				if componentIDs != nil && ref.column == "parent_component_id" {
+					componentParents = append(componentParents, ref)
+				} else {
+					*deferredFKs = append(*deferredFKs, ref)
+				}
 			}
 		}
 
@@ -320,6 +391,11 @@ func (e *Engine) importTable(
 		rowIndex++
 	}
 
+	if len(componentParents) > 0 {
+		if err := restoreComponentParents(ctx, tx, userID, componentIDs, componentParents, result); err != nil {
+			return err
+		}
+	}
 	if spec.Name == "activity_gear_assignments" {
 		result.gear.finishTable(dec, totalRows)
 	}
@@ -588,6 +664,14 @@ func (e *Engine) doInsert(
 			ignoreConflicts = true
 			query += fmt.Sprintf(" ON CONFLICT (%s) DO NOTHING", strings.Join(conflictTargets, ", "))
 		}
+	} else if spec.adoptAccount {
+		// An account without workshop records (fresh, or reset from an
+		// empty switch) takes the archive's time zone; its allocator never
+		// moves back, so no part number is used twice.
+		query += ` ON CONFLICT (user_id) DO UPDATE SET zone = EXCLUDED.zone,
+			last_part_number = greatest(workshop_accounts.last_part_number, EXCLUDED.last_part_number)
+			WHERE workshop_accounts.taken_over_at IS NULL
+			  AND NOT EXISTS (SELECT FROM workshop_operations o WHERE o.user_id = workshop_accounts.user_id)`
 	} else if spec.Name == "user_map_layers" {
 		// Its allocator retries only occupied sequence IDs left by old restores.
 		// Other uniqueness/constraint errors must still fail the row.

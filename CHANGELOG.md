@@ -84,6 +84,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Looking up the paths and roads of an area, for example for the surface of an activity, needs less disk access. This applies to regions you import from now on, because the import stores neighbouring ways together.
 - Best efforts in activity details load much faster in accounts with many activities, most of all for activities without best efforts (#361).
 - An open Skadia page causes much less database work while no jobs run. The server checks every 5 seconds with one query for all open pages whether jobs changed, and reads and sends only what did. Every open page still receives the complete state once a minute.
+- Malformed equipment and component IDs in API paths return `404 Not Found`, like unknown ones. Rate-limited endpoints consistently report the error code `too_many_requests`.
 
 ### Removed
 
@@ -228,6 +229,11 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Building routing tiles stops with an error when the surroundings data of an area is damaged. Before, the tiles lost the weights for forest, water, noise and traffic without a message. The existing tiles stay in use.
 - Equal best efforts keep their rank: the earlier one ranks first in personal records and in activity details. Before, their order could change from one request to the next.
 - The bulk rename for all accounts releases its lock when the client disconnects while the rename starts. Before, later bulk renames could report a rename in progress until the database connection that held the lock was closed.
+- Merging duplicate equipment keeps the duplicate's receipts and documents, chain rotations, setups, component installation history, swap events, segment efforts and automation state, and takes over its purchase price, purchase date and provider link when the kept item has none. An activity that uses both items keeps one entry and counts once. Merges that would need a decision, such as two different purchases or two active components in the same slot, are rejected instead of discarding data.
+- Automation rules and running imports that referred to a merged duplicate now refer to the kept item. A merge is rejected and names the rules to edit first when a rule would change its meaning, for example because it names both items or excludes the duplicate. Equipment usage rules with confirmed notification or webhook delivery have to be confirmed again after the merge; the merge lists them.
+- Equipment with components that have a purchase date or a mounting time loads again on the equipment detail pages and when a setup is captured, instead of failing.
+- Replacing a component through `POST /api/v1/gear/{id}/components/swap` mounts the new component in the named position.
+- Repeating a request with an `Idempotency-Key` no longer creates a second item when the earlier request cannot be checked; the request is rejected instead.
 
 ### Security
 

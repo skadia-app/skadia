@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	gearpkg "github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
@@ -70,10 +71,8 @@ func (h *Handler) CreateGear(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Idempotency-Key replay check.
-	if replayed, done := checkIdempotencyKey(w, r, h, userID, "POST /gear"); done {
-		if replayed {
-			return
-		}
+	if checkIdempotencyKey(w, r, h, userID, "POST /gear") {
+		return
 	}
 
 	create, ok := decodeJSONIdempotent[model.GearCreate](w, r, h, userID, "POST /gear")
@@ -89,10 +88,12 @@ func (h *Handler) CreateGear(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Validate type against the compiled schema, allowing a small legacy allow-list
-	// for types that existed in production before the schema was formalized.
-	// Legacy allow-list per Plan 2026-05-08 §10 (gear-rebuild on taxonomy) — backfill migration removes it.
-	if !isKnownGearType(create.Type) {
+	schema, ok := h.gearRequestSchema(w, r, userID)
+	if !ok {
+		return
+	}
+	gt, known := schema.GearTypeByKey(create.Type)
+	if !known && !gearTypeLegacyAllowList[create.Type] {
 		// Deterministic 4xx: store so replays return 400 without re-validating.
 		errBody := httputil.MachineError{Error: "gear.unknown_gear_type", Message: "unknown gear type",
 			Details: map[string]any{"type": create.Type}}
@@ -105,7 +106,7 @@ func (h *Handler) CreateGear(w http.ResponseWriter, r *http.Request) {
 	// The DB column is free TEXT; API-layer defaulting ensures new rows are
 	// pre-populated with a sensible scope without requiring the caller to know it.
 	if create.Scope == "" {
-		if gt, ok := gearpkg.LookupGearType(create.Type); ok {
+		if known {
 			create.Scope = gt.Scope
 		}
 	}
@@ -123,7 +124,7 @@ func (h *Handler) CreateGear(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Attributes validation against schema.
-	if verr := gearpkg.ValidateAttributes(create.Type, create.Attributes); verr != nil {
+	if verr := validateGearFields(schema, create.Type, create.Attributes); verr != nil {
 		// Deterministic 4xx: store so replays return 400 without re-validating.
 		errBody := httputil.MachineError{Error: verr.Code, Message: verr.Message,
 			Details: map[string]any{"attribute": verr.Field, "reason": verr.Message}}
@@ -170,7 +171,16 @@ func (h *Handler) CreateGear(w http.ResponseWriter, r *http.Request) {
 	create.DefaultSportPredicates = &predicates
 
 	gear, err := h.DB.CreateGear(r.Context(), userID, &create)
+	if errors.Is(err, database.ErrInvalidPurchaseDate) {
+		errBody := invalidPurchaseDateBody()
+		storeIdempotencyResponse(r, h, userID, "POST /gear", http.StatusUnprocessableEntity, errBody)
+		httputil.WriteMachineError(w, http.StatusUnprocessableEntity, errBody.Error, errBody.Message, errBody.Details)
+		return
+	}
 	if err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
 		if errors.Is(err, database.ErrParentComponentNotFound) {
 			writeErrorIdempotent(w, r, h, userID, "POST /gear", http.StatusBadRequest, "Bad Request", "parent component not found")
 			return
@@ -198,6 +208,16 @@ func (h *Handler) GetGear(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if gear == nil {
+		primary, err := h.DB.MergedGearID(r.Context(), userID, id)
+		if err != nil {
+			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to resolve equipment", r.URL.Path)
+			return
+		}
+		if primary != "" {
+			w.Header().Set("Cache-Control", "private, no-store")
+			http.Redirect(w, r, primary, http.StatusTemporaryRedirect)
+			return
+		}
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "gear not found", r.URL.Path)
 		return
 	}
@@ -234,11 +254,17 @@ func (h *Handler) UpdateGear(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Validate the new type when the caller is changing it.
-	if update.Type != nil && !isKnownGearType(*update.Type) {
-		httputil.WriteMachineError(w, http.StatusBadRequest, "gear.unknown_gear_type",
-			"unknown gear type",
-			map[string]any{"type": *update.Type})
+	schema, ok := h.gearRequestSchema(w, r, userID)
+	if !ok {
 		return
+	}
+	if update.Type != nil {
+		if _, known := schema.GearTypeByKey(*update.Type); !known && !gearTypeLegacyAllowList[*update.Type] {
+			httputil.WriteMachineError(w, http.StatusBadRequest, "gear.unknown_gear_type",
+				"unknown gear type",
+				map[string]any{"type": *update.Type})
+			return
+		}
 	}
 
 	// Scope validation.
@@ -256,7 +282,7 @@ func (h *Handler) UpdateGear(w http.ResponseWriter, r *http.Request) {
 		typeKey = *update.Type
 	}
 	if update.Attributes != nil {
-		if verr := gearpkg.ValidateAttributes(typeKey, update.Attributes); verr != nil {
+		if verr := validateGearFields(schema, typeKey, update.Attributes); verr != nil {
 			httputil.WriteMachineError(w, http.StatusBadRequest, verr.Code, verr.Message,
 				map[string]any{"attribute": verr.Field, "reason": verr.Message})
 			return
@@ -264,7 +290,7 @@ func (h *Handler) UpdateGear(w http.ResponseWriter, r *http.Request) {
 	} else if update.Type != nil && *update.Type != existing.Type {
 		// Type is changing but no new attributes were provided: re-validate the
 		// existing attributes against the new type so stale keys are rejected.
-		if verr := gearpkg.ValidateAttributes(typeKey, existing.Attributes); verr != nil {
+		if verr := validateGearFields(schema, typeKey, existing.Attributes); verr != nil {
 			httputil.WriteMachineError(w, http.StatusUnprocessableEntity, verr.Code, verr.Message,
 				map[string]any{"attribute": verr.Field, "reason": verr.Message})
 			return
@@ -304,7 +330,14 @@ func (h *Handler) UpdateGear(w http.ResponseWriter, r *http.Request) {
 	}
 
 	gear, err := h.DB.UpdateGear(r.Context(), id, &update)
+	if errors.Is(err, database.ErrInvalidPurchaseDate) {
+		writeInvalidPurchaseDate(w)
+		return
+	}
 	if err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
 		if errors.Is(err, database.ErrParentComponentNotFound) {
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "parent component not found", r.URL.Path)
 			return
@@ -336,30 +369,16 @@ func (h *Handler) DeleteGear(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	id := chi.URLParam(r, "id")
+	h.deleteOwnedGear(w, r, userID, chi.URLParam(r, "id"))
+}
 
-	// Ownership check BEFORE any file cleanup to prevent IDOR.
-	if err := h.DB.VerifyGearOwnership(r.Context(), id, userID); err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "gear not found", r.URL.Path)
-		return
-	}
-
-	// Clean up associated document files before deleting the gear row
-	// (ON DELETE CASCADE removes gear_documents rows; we must remove files first).
-	docEntries, listErr := h.DB.ListGearDocumentFileIDsByGearID(r.Context(), id)
-	if listErr != nil {
-		slog.Warn("delete gear: list document file ids failed", "gear_id", id, "error", listErr)
-	}
-	for _, e := range docEntries {
-		if h.ShadowFS != nil && e.FileID != "" {
-			if delErr := h.ShadowFS.Delete(r.Context(), userID, e.FileID); delErr != nil {
-				slog.Warn("delete gear: shadowfs delete document failed",
-					"gear_id", id, "file_id", e.FileID, "error", delErr)
-			}
+// deleteOwnedGear also answers the rejection of proposed gear.
+func (h *Handler) deleteOwnedGear(w http.ResponseWriter, r *http.Request, userID, id string) {
+	files, err := h.DB.DeleteGear(r.Context(), userID, id)
+	if err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
 		}
-	}
-
-	if err := h.DB.DeleteGear(r.Context(), userID, id); err != nil {
 		if errors.Is(err, database.ErrGearNotFound) {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "gear not found", r.URL.Path)
 			return
@@ -369,7 +388,23 @@ func (h *Handler) DeleteGear(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.cleanupUnreferencedFiles(r.Context(), userID, files)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// requireOwnedGear answers the request and returns false unless the gear
+// exists and belongs to the user.
+func (h *Handler) requireOwnedGear(w http.ResponseWriter, r *http.Request, userID, gearID string) bool {
+	owned, err := h.DB.GearOwnedBy(r.Context(), gearID, userID)
+	if err != nil {
+		slog.Error("check gear owner failed", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get gear", r.URL.Path)
+		return false
+	}
+	if !owned {
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "gear not found", r.URL.Path)
+	}
+	return owned
 }
 
 func (h *Handler) UpdateGearStatus(w http.ResponseWriter, r *http.Request) {
@@ -380,14 +415,7 @@ func (h *Handler) UpdateGearStatus(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 
 	// Verify ownership before updating status.
-	existing, err := h.DB.GetGear(r.Context(), id)
-	if err != nil {
-		slog.Error("update gear status: get gear failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get gear", r.URL.Path)
-		return
-	}
-	if existing == nil || existing.UserID != userID {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "gear not found", r.URL.Path)
+	if !h.requireOwnedGear(w, r, userID, id) {
 		return
 	}
 
@@ -403,6 +431,9 @@ func (h *Handler) UpdateGearStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.DB.UpdateGearStatus(r.Context(), id, userID, req.Status); err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
 		if errors.Is(err, database.ErrGearNotFound) {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "gear not found", r.URL.Path)
 			return
@@ -429,11 +460,29 @@ var gearTypeLegacyAllowList = map[string]bool{
 	"e_bike": true, // legacy electric bike type; maps to scope='bike' via migration backfill
 }
 
-// isKnownGearType returns true when the type key is present in the compiled
-// schema OR in the legacy allow-list.
-func isKnownGearType(typeKey string) bool {
-	if _, ok := gearpkg.LookupGearType(typeKey); ok {
-		return true
+func (h *Handler) gearRequestSchema(w http.ResponseWriter, r *http.Request, userID string) (gearpkg.GearSchema, bool) {
+	schema, err := h.DB.GetEffectiveGearSchema(r.Context(), userID)
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load gear schema", r.URL.Path)
+		return gearpkg.GearSchema{}, false
 	}
-	return gearTypeLegacyAllowList[typeKey]
+	return schema, true
+}
+
+func validateGearFields(schema gearpkg.GearSchema, key string, fields map[string]any) *gearpkg.ValidationError {
+	if gearTypeLegacyAllowList[key] {
+		return gearpkg.ValidateAttributes(key, fields)
+	}
+	return (gearpkg.AccountCatalog{GearSchema: schema}).ValidateGearAttributes(key, fields)
+}
+
+func invalidPurchaseDateBody() httputil.MachineError {
+	return httputil.MachineError{Error: "gear.invalid_purchase_date",
+		Message: database.ErrInvalidPurchaseDate.Error(),
+		Details: map[string]any{"field": "purchase_date"}}
+}
+
+func writeInvalidPurchaseDate(w http.ResponseWriter) {
+	b := invalidPurchaseDateBody()
+	httputil.WriteMachineError(w, http.StatusUnprocessableEntity, b.Error, b.Message, b.Details)
 }

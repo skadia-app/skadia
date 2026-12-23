@@ -100,6 +100,14 @@ func isolatedDevUserReconcileDB(t *testing.T) *DB {
 			id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
 			user_id uuid NOT NULL REFERENCES ` + schema + `.users(id) ON DELETE CASCADE
 		)`,
+		`CREATE TABLE ` + schema + `.workshop_takeover_checks (
+			user_id uuid PRIMARY KEY REFERENCES ` + schema + `.users(id) ON DELETE CASCADE,
+			outcome text NOT NULL
+		)`,
+		`CREATE TABLE ` + schema + `.workshop_accounts (
+			user_id uuid PRIMARY KEY REFERENCES ` + schema + `.users(id) ON DELETE CASCADE,
+			taken_over_at timestamptz
+		)`,
 	}
 	for _, ddl := range ddls {
 		if _, err := mainPool.Exec(ctx, ddl); err != nil {
@@ -190,6 +198,58 @@ func TestReconcileDevAuthUser_DeletesUntouchedPlaceholderWithSystemArtifacts(t *
 	if res2 != DevUserReconcileAbsent {
 		t.Fatalf("got result %q, want %q", res2, DevUserReconcileAbsent)
 	}
+}
+
+// The workshop takeover checks migration and its trigger on users give
+// every account a pending takeover check. The outcome of that background evaluation is not data of the
+// account, so it must not keep the placeholder; the row goes with it.
+func TestReconcileDevAuthUser_IgnoresWorkshopTakeoverChecks(t *testing.T) {
+	ctx := context.Background()
+
+	for _, outcome := range []string{"pending", "error"} {
+		t.Run(outcome, func(t *testing.T) {
+			db := isolatedDevUserReconcileDB(t)
+			seedPlaceholderDevUser(t, db)
+			if _, err := db.Pool.Exec(ctx, `INSERT INTO workshop_takeover_checks (user_id, outcome) VALUES ($1, $2)`, DevAuthUserID, outcome); err != nil {
+				t.Fatalf("seed takeover check: %v", err)
+			}
+			res, err := db.ReconcileDevAuthUser(ctx, false)
+			if err != nil {
+				t.Fatalf("ReconcileDevAuthUser(false): %v", err)
+			}
+			if res != DevUserReconcileDeleted {
+				t.Fatalf("got result %q, want %q", res, DevUserReconcileDeleted)
+			}
+			var users, checks int
+			if err := db.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM users), (SELECT count(*) FROM workshop_takeover_checks)`).Scan(&users, &checks); err != nil {
+				t.Fatalf("count rows: %v", err)
+			}
+			if users != 0 || checks != 0 {
+				t.Fatalf("got %d users and %d takeover checks, want none", users, checks)
+			}
+		})
+	}
+
+	// A workshop account still counts: the user worked with the workshop.
+	t.Run("workshop account", func(t *testing.T) {
+		db := isolatedDevUserReconcileDB(t)
+		seedPlaceholderDevUser(t, db)
+		for _, stmt := range []string{
+			`INSERT INTO workshop_accounts (user_id, taken_over_at) VALUES ($1, now())`,
+			`INSERT INTO workshop_takeover_checks (user_id, outcome) VALUES ($1, 'activated')`,
+		} {
+			if _, err := db.Pool.Exec(ctx, stmt, DevAuthUserID); err != nil {
+				t.Fatalf("seed workshop account: %v", err)
+			}
+		}
+		res, err := db.ReconcileDevAuthUser(ctx, false)
+		if err != nil {
+			t.Fatalf("ReconcileDevAuthUser(false): %v", err)
+		}
+		if res != DevUserReconcileDeactivated {
+			t.Fatalf("got result %q, want %q", res, DevUserReconcileDeactivated)
+		}
+	})
 }
 
 func TestReconcileDevAuthUser_PreservesDataAndDeactivatesUsedDevUser(t *testing.T) {

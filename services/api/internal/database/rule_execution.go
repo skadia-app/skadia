@@ -8,12 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/rules"
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
 var ErrGearDefinitionChanged = errors.New("gear rule changed or no longer eligible")
@@ -55,7 +57,7 @@ func ValidateRuleTargets(ctx context.Context, q Querier, userID string, r model.
 			}
 			continue
 		case "gear":
-			query = "SELECT EXISTS(SELECT FROM gear WHERE id=$1 AND user_id=$2"
+			query = "SELECT EXISTS(SELECT FROM gear WHERE id=$1 AND user_id=$2 AND " + workshop.NotConvertedSQL
 			if r.TriggerEvent == "on_gear_usage_update" {
 				query += " AND NOT is_retired AND status<>'retired'"
 			}
@@ -172,16 +174,28 @@ func (t usageTotals) input(id string) map[string]any {
 
 const usageColumns = `total_distance_m,total_elevation_gain_m,total_elevation_loss_m,total_moving_time_s,total_time_s,total_activities,NOT is_retired AND status<>'retired'`
 
-func readUsage(ctx context.Context, tx pgx.Tx, userID, id string) (usageTotals, error) {
-	var t usageTotals
-	err := tx.QueryRow(ctx, `SELECT `+usageColumns+` FROM gear WHERE user_id=$1 AND id=$2 FOR UPDATE`, userID, id).Scan(&t.distance, &t.gain, &t.loss, &t.moving, &t.elapsed, &t.count, &t.active)
-	return t, err
+func readUsage(ctx context.Context, tx pgx.Tx, userID string, ids []string) (map[string]usageTotals, error) {
+	rows, err := tx.Query(ctx, `SELECT id::text,`+usageColumns+` FROM gear WHERE user_id=$1 AND id=ANY($2::uuid[]) ORDER BY id FOR UPDATE`, userID, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	totals := map[string]usageTotals{}
+	for rows.Next() {
+		var id string
+		var t usageTotals
+		if err := rows.Scan(&id, &t.distance, &t.gain, &t.loss, &t.moving, &t.elapsed, &t.count, &t.active); err != nil {
+			return nil, err
+		}
+		totals[id] = t
+	}
+	return totals, rows.Err()
 }
 
 // lockGear locks the union in one order and returns only owned requested IDs,
 // not lock-only rows that a later assignment trigger can need.
 func lockGear(ctx context.Context, tx pgx.Tx, userID string, ids []string, lockOnly ...string) ([]string, error) {
-	rows, err := tx.Query(ctx, `SELECT id::text, COALESCE(id=ANY($2::uuid[]), false)
+	rows, err := tx.Query(ctx, `SELECT id::text, COALESCE(id=ANY($2::uuid[]), false) AND `+workshop.NotConvertedSQL+`
 		FROM gear WHERE user_id=$1 AND id=ANY($2::uuid[] || $3::uuid[]) ORDER BY id FOR UPDATE`, userID, ids, lockOnly)
 	if err != nil {
 		return nil, err
@@ -218,19 +232,25 @@ func (db *DB) RenewRuleGearHandoff(ctx context.Context, userID, activityID, hash
 
 // BeginRuleGearImport transfers protection to the caller's postprocess lock.
 // If a late caller lost its handoff, registerGear collects current gear again.
-// Empty gear IDs are ignored.
-func (db *DB) BeginRuleGearImport(ctx context.Context, userID, activityID string, importedGearIDs ...string) error {
-	importedGearIDs = slices.DeleteFunc(slices.Clone(importedGearIDs), func(id string) bool { return id == "" })
-	return db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
-		if err := registerGear(ctx, tx, userID, activityID, importedGearIDs); err != nil {
+// The recorded gear is settled in the same transaction. Empty gear IDs are
+// ignored, and candidates are left to OfferOpenGear.
+func (db *DB) BeginRuleGearImport(ctx context.Context, userID, activityID string, gear RecordedGear) (outcome model.GearOutcome, err error) {
+	gear.Items = slices.DeleteFunc(slices.Clone(gear.Items), func(id string) bool { return id == "" })
+	gear.Candidates = nil
+	err = db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
+		if err := registerGear(ctx, tx, userID, activityID, gear.Items); err != nil {
 			return err
 		}
-		_, err := linkImportedGearTx(ctx, tx, userID, activityID, importedGearIDs)
+		outcome, err = settleRecordedGearTx(ctx, tx, userID, activityID, gear, linkRecordedGear)
 		return err
 	})
+	return outcome, err
 }
 
 func registerGear(ctx context.Context, tx pgx.Tx, userID, activityID string, extra []string) error {
+	if err := lockWorkshop(ctx, tx, userID); err != nil {
+		return err
+	}
 	var ids []string
 	err := tx.QueryRow(ctx, `SELECT (a.rule_pending_gear_ids || ARRAY(
  SELECT gear_id FROM activity_gear_assignments WHERE user_id=$1 AND activity_id=$2))::text[]
@@ -374,6 +394,9 @@ func (db *DB) changeAndRefreshUsage(ctx context.Context, userID, activityID stri
 		ids := slices.DeleteFunc(slices.Clone(requested), func(id string) bool { return id == "" })
 		var pendingIDs []string
 		if assign != nil {
+			if err := lockWorkshop(ctx, tx, userID); err != nil {
+				return err
+			}
 			var err error
 			ids, pendingIDs, err = lockActivityForGearChange(ctx, tx, userID, activityID, ids, resolve)
 			if err != nil {
@@ -409,33 +432,22 @@ func (db *DB) changeAndRefreshUsage(ctx context.Context, userID, activityID stri
 				return err
 			}
 		}
-		changed := map[string]usageTotals{}
-		for _, id := range ids {
-			var pending bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM activities WHERE user_id=$1 AND cardinality(rule_pending_gear_ids)>0 AND $2=ANY(rule_pending_gear_ids))`, userID, id).Scan(&pending); err != nil {
+		var before map[string]usageTotals
+		if deliver {
+			if before, err = readUsage(ctx, tx, userID, ids); err != nil {
 				return err
-			}
-			if pending {
-				continue
-			}
-			before, err := readUsage(ctx, tx, userID, id)
-			if err != nil {
-				return err
-			}
-			if err := db.refreshGearAndDependentUsageStatsOwnerVerifiedOn(ctx, tx, id); err != nil {
-				return err
-			}
-			if !deliver || !before.active || slices.Contains(abandoned, id) {
-				continue
-			}
-			after, err := readUsage(ctx, tx, userID, id)
-			if err != nil {
-				return err
-			}
-			if before != after {
-				changed[id] = after
 			}
 		}
+		if err := db.refreshGearAndDependentUsageStatsOwnerVerifiedOn(ctx, tx, ids...); err != nil || !deliver {
+			return err
+		}
+		changed, err := readUsage(ctx, tx, userID, ids)
+		if err != nil {
+			return err
+		}
+		maps.DeleteFunc(changed, func(id string, after usageTotals) bool {
+			return !before[id].active || before[id] == after || slices.Contains(abandoned, id)
+		})
 		if len(changed) == 0 {
 			return nil
 		}

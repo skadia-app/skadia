@@ -22,19 +22,23 @@ type ServiceEventCreate struct {
 	Notes       *string  `json:"notes,omitempty"`
 }
 
-func scanServiceEventRow(e *model.GearServiceEvent, row pgx.Row) error {
-	return row.Scan(
-		&e.ID, &e.ComponentID, &e.IntervalID, &e.PerformedAt, &e.DistanceAtM,
-		&e.Description, &e.Cost, &e.Notes, &e.MetricSnapshot, &e.CreatedAt,
-	)
+const serviceEventSelectCols = `e.id, e.component_id, e.interval_id, e.performed_at::text, e.distance_at_m,
+	e.description, e.cost, e.notes, e.metric_snapshot, e.created_at::text`
+
+func serviceEventFields(e *model.GearServiceEvent) []any {
+	return []any{&e.ID, &e.ComponentID, &e.IntervalID, &e.PerformedAt, &e.DistanceAtM,
+		&e.Description, &e.Cost, &e.Notes, &e.MetricSnapshot, &e.CreatedAt}
 }
 
-func (db *DB) ListServiceEvents(ctx context.Context, componentID string) ([]model.GearServiceEvent, error) {
-	rows, err := db.Pool.Query(ctx,
-		`SELECT id, component_id, interval_id, performed_at::text, distance_at_m,
-		 description, cost, notes, metric_snapshot, created_at::text
-		 FROM gear_service_events WHERE component_id = $1
-		 ORDER BY performed_at DESC`, componentID,
+func scanServiceEventRow(e *model.GearServiceEvent, row pgx.Row) error {
+	return row.Scan(serviceEventFields(e)...)
+}
+
+func readServiceEvents(ctx context.Context, tx pgx.Tx, componentID string) ([]model.GearServiceEvent, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT `+serviceEventSelectCols+`
+		 FROM gear_service_events e WHERE e.component_id = $1
+		 ORDER BY e.performed_at DESC`, componentID,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list service events: %w", err)
@@ -42,18 +46,44 @@ func (db *DB) ListServiceEvents(ctx context.Context, componentID string) ([]mode
 	return scanList(rows, scanServiceEventRow, "service event", "service events")
 }
 
+// A switched account records the work in the workshop journal.
 func (db *DB) CreateServiceEvent(ctx context.Context, componentID string, create *ServiceEventCreate) (*model.GearServiceEvent, error) {
-	var e model.GearServiceEvent
+	owner, _, err := db.componentOwner(ctx, componentID)
+	if err != nil {
+		return nil, err
+	}
+	return translateWorkshop(ctx, db, owner, func() (*model.GearServiceEvent, error) {
+		return db.createLegacyServiceEvent(ctx, componentID, create)
+	}, func() (*model.GearServiceEvent, error) {
+		return db.serviceEventDerived(ctx, owner, componentID, create)
+	})
+}
+
+func (db *DB) createLegacyServiceEvent(ctx context.Context, componentID string, create *ServiceEventCreate) (*model.GearServiceEvent, error) {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("begin service event: %w", err)
 	}
 	defer tx.Rollback(ctx)
+	e, err := InsertServiceEventOwnerVerified(ctx, tx, componentID, create)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit service event: %w", err)
+	}
+	return e, nil
+}
 
+// InsertServiceEventOwnerVerified records a service with the part's readings
+// and restarts its interval, for accounts without a workshop journal. The
+// caller supplies the transaction and has verified the component's owner.
+func InsertServiceEventOwnerVerified(ctx context.Context, q Querier, componentID string, create *ServiceEventCreate) (*model.GearServiceEvent, error) {
+	var e model.GearServiceEvent
 	var metricKey *string
 	if create.IntervalID != nil {
 		var key string
-		if err := tx.QueryRow(ctx, `
+		if err := q.QueryRow(ctx, `
 			SELECT gsi.metric_key
 			FROM gear_service_intervals gsi
 			WHERE gsi.id = $1 AND gsi.component_id = $2`,
@@ -64,23 +94,15 @@ func (db *DB) CreateServiceEvent(ctx context.Context, componentID string, create
 		metricKey = &key
 	}
 
-	err = scanServiceEventRow(&e, tx.QueryRow(ctx,
+	err := scanServiceEventRow(&e, q.QueryRow(ctx,
 		`WITH snapshot AS (
-		     SELECT jsonb_build_object(
-		         'distance_m', COALESCE(total_distance_m, 0),
-		         'moving_time_s', COALESCE(total_moving_time_s, 0),
-		         'elapsed_time_s', COALESCE(total_time_s, 0),
-		         'activity_count', COALESCE(total_activities, 0),
-		         'elevation_gain_m', COALESCE(total_elevation_gain_m, 0),
-		         'elevation_loss_m', COALESCE(total_elevation_loss_m, 0)
-		     ) AS value
+		     SELECT `+metricObjectSQL(gearTotalColumns, "", true)+` AS value
 		     FROM gear_components
 		     WHERE id = $1
 		 )
-		 INSERT INTO gear_service_events (component_id, interval_id, performed_at, distance_at_m, description, cost, notes, metric_snapshot)
+		 INSERT INTO gear_service_events AS e (component_id, interval_id, performed_at, distance_at_m, description, cost, notes, metric_snapshot)
 		 SELECT $1, $2, $3, $4, $5, $6, $7, value FROM snapshot
-		 RETURNING id, component_id, interval_id, performed_at::text, distance_at_m,
-		   description, cost, notes, metric_snapshot, created_at::text`,
+		 RETURNING `+serviceEventSelectCols,
 		componentID, create.IntervalID, create.PerformedAt, create.DistanceAtM,
 		create.Description, create.Cost, create.Notes,
 	))
@@ -91,7 +113,7 @@ func (db *DB) CreateServiceEvent(ctx context.Context, componentID string, create
 	// Reset the interval's last_service_metric_value to the snapshot value for that metric.
 	if metricKey != nil {
 		value := e.MetricSnapshot[*metricKey]
-		_, err = tx.Exec(ctx, `
+		_, err = q.Exec(ctx, `
 			UPDATE gear_service_intervals
 			SET last_service_at = $1,
 			    last_service_metric_value = $2,
@@ -103,49 +125,61 @@ func (db *DB) CreateServiceEvent(ctx context.Context, componentID string, create
 			return nil, fmt.Errorf("reset service interval: %w", err)
 		}
 	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("commit service event: %w", err)
-	}
 	return &e, nil
 }
 
-func (db *DB) DeleteServiceEvent(ctx context.Context, eventID string) error {
+// DeleteServiceEvent returns the files of the deleted photos as cleanup
+// candidates. A switched account cancels the entry in the workshop journal,
+// which keeps its photos.
+func (db *DB) DeleteServiceEvent(ctx context.Context, userID, eventID string) ([]string, error) {
+	return translateWorkshop(ctx, db, userID, func() ([]string, error) {
+		return db.deleteLegacyServiceEvent(ctx, userID, eventID)
+	}, func() ([]string, error) {
+		return nil, db.deleteServiceEventDerived(ctx, userID, eventID)
+	})
+}
+
+func (db *DB) deleteLegacyServiceEvent(ctx context.Context, userID, eventID string) ([]string, error) {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("begin delete service event: %w", err)
+		return nil, fmt.Errorf("begin delete service event: %w", err)
 	}
 	defer tx.Rollback(ctx)
-
 	var componentID string
 	var intervalID *string
-	err = tx.QueryRow(ctx,
-		`SELECT component_id::text, interval_id::text FROM gear_service_events WHERE id = $1`,
-		eventID,
-	).Scan(&componentID, &intervalID)
+	// Lock the event first so a new receipt cannot be attached between
+	// preserving the evidence and deleting the service with its cascade.
+	err = tx.QueryRow(ctx, `SELECT s.component_id::text,s.interval_id::text FROM gear_service_events s
+ JOIN gear_components c ON c.id=s.component_id
+ WHERE s.id=$1 AND c.user_id=$2 FOR UPDATE OF s`, eventID, userID).Scan(&componentID, &intervalID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrServiceEventNotFound
+		return nil, ErrServiceEventNotFound
 	}
 	if err != nil {
-		return fmt.Errorf("load service event: %w", err)
+		return nil, fmt.Errorf("lock service event: %w", err)
 	}
-
-	tag, err := tx.Exec(ctx, `DELETE FROM gear_service_events WHERE id = $1`, eventID)
+	// Photos of the service go with it. Every other document belongs to the
+	// account and stays with the part the service was done on.
+	if _, err = tx.Exec(ctx, `UPDATE gear_documents SET service_event_id=NULL,component_id=COALESCE(component_id,$3)
+ WHERE user_id=$2 AND service_event_id=$1 AND doc_type <> 'photo'`, eventID, userID, componentID); err != nil {
+		return nil, fmt.Errorf("retain service documents: %w", err)
+	}
+	files, err := deleteSubjectPhotos(ctx, tx, userID, `service_event_id=$2`, eventID)
 	if err != nil {
-		return fmt.Errorf("delete service event: %w", err)
+		return nil, err
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrServiceEventNotFound
+	if _, err := tx.Exec(ctx, `DELETE FROM gear_service_events WHERE id=$1`, eventID); err != nil {
+		return nil, fmt.Errorf("delete service event: %w", err)
 	}
 	if intervalID != nil {
 		if err := recomputeServiceIntervalAfterEventDelete(ctx, tx, componentID, *intervalID); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit delete service event: %w", err)
+		return nil, fmt.Errorf("commit delete service event: %w", err)
 	}
-	return nil
+	return files, nil
 }
 
 func recomputeServiceIntervalAfterEventDelete(ctx context.Context, tx pgx.Tx, componentID, intervalID string) error {
@@ -211,32 +245,62 @@ func scanServiceInterval(row pgx.Row) (*model.GearServiceInterval, error) {
 }
 
 func scanServiceIntervalRow(interval *model.GearServiceInterval, row pgx.Row) error {
-	return row.Scan(
+	return row.Scan(serviceIntervalFields(interval)...)
+}
+
+func serviceIntervalFields(interval *model.GearServiceInterval) []any {
+	return []any{
 		&interval.ID, &interval.ComponentID, &interval.Name, &interval.IntervalType, &interval.MetricKey,
 		&interval.IntervalValue, &interval.IsRecurring, &interval.LastServiceAt,
 		&interval.LastServiceDistanceM, &interval.LastServiceMetricValue, &interval.NextDueAt,
-	)
+	}
 }
 
-func (db *DB) ListServiceIntervals(ctx context.Context, componentID string) ([]model.GearServiceInterval, error) {
-	rows, err := db.Pool.Query(ctx,
-		`SELECT `+serviceIntervalSelectCols+`
-		 FROM gear_service_intervals
-		 WHERE component_id = $1
-		 ORDER BY name`, componentID)
+// readServiceIntervals lists the intervals of a part with the use since the
+// last service, evaluated like the maintenance reminders.
+func readServiceIntervals(ctx context.Context, tx pgx.Tx, owner, componentID string) ([]model.GearServiceInterval, error) {
+	rows, err := tx.Query(ctx, maintenanceEvaluationSQL+`
+		 SELECT `+serviceIntervalSelectCols+`,
+		        (SELECT e.current_value FROM evaluated e WHERE e.interval_id = i.id)
+		 FROM gear_service_intervals i
+		 WHERE component_id = @component_id
+		 ORDER BY name`, GearMaintenanceFilter{ComponentID: componentID, IncludeRetired: true}.args(owner))
 	if err != nil {
 		return nil, fmt.Errorf("list service intervals: %w", err)
 	}
-	return scanList(rows, scanServiceIntervalRow, "service interval", "service intervals")
+	return scanList(rows, func(interval *model.GearServiceInterval, row pgx.Row) error {
+		return row.Scan(append(serviceIntervalFields(interval), &interval.CurrentValue)...)
+	}, "service interval", "service intervals")
 }
 
+func checkServiceInterval(metric *string, value *float64) error {
+	if metric != nil && !gearmetrics.Metric(*metric).Is(gearmetrics.Interval) {
+		return fmt.Errorf("unsupported service metric %q", *metric)
+	}
+	if value != nil && *value <= 0 {
+		return fmt.Errorf("interval value must be positive")
+	}
+	return nil
+}
+
+// CreateServiceInterval plans recurring or single work on a part. A switched
+// account plans it as a task in the workshop journal.
 func (db *DB) CreateServiceInterval(ctx context.Context, componentID string, create *model.GearServiceIntervalCreate) (*model.GearServiceInterval, error) {
-	if !gearmetrics.Metric(create.MetricKey).Is(gearmetrics.Interval) {
-		return nil, fmt.Errorf("unsupported service metric %q", create.MetricKey)
+	if err := checkServiceInterval(&create.MetricKey, &create.IntervalValue); err != nil {
+		return nil, err
 	}
-	if create.IntervalValue <= 0 {
-		return nil, fmt.Errorf("interval value must be positive")
+	owner, _, err := db.componentOwner(ctx, componentID)
+	if err != nil {
+		return nil, err
 	}
+	return translateWorkshop(ctx, db, owner, func() (*model.GearServiceInterval, error) {
+		return db.createLegacyServiceInterval(ctx, componentID, create)
+	}, func() (*model.GearServiceInterval, error) {
+		return db.createServiceIntervalDerived(ctx, owner, componentID, create)
+	})
+}
+
+func (db *DB) createLegacyServiceInterval(ctx context.Context, componentID string, create *model.GearServiceIntervalCreate) (*model.GearServiceInterval, error) {
 	isRecurring := true
 	if create.IsRecurring != nil {
 		isRecurring = *create.IsRecurring
@@ -253,22 +317,30 @@ func (db *DB) CreateServiceInterval(ctx context.Context, componentID string, cre
 	return interval, nil
 }
 
-func (db *DB) UpdateServiceInterval(ctx context.Context, intervalID string, update *model.GearServiceIntervalUpdate) (*model.GearServiceInterval, error) {
+// UpdateServiceInterval changes the stated settings of the user's interval.
+// It returns nil for an unknown one. A switched account corrects the task in
+// the workshop journal.
+func (db *DB) UpdateServiceInterval(ctx context.Context, userID, intervalID string, update *model.GearServiceIntervalUpdate) (*model.GearServiceInterval, error) {
+	if err := checkServiceInterval(update.MetricKey, update.IntervalValue); err != nil {
+		return nil, err
+	}
+	return translateWorkshop(ctx, db, userID, func() (*model.GearServiceInterval, error) {
+		return db.updateLegacyServiceInterval(ctx, userID, intervalID, update)
+	}, func() (*model.GearServiceInterval, error) {
+		return db.updateServiceIntervalDerived(ctx, userID, intervalID, update)
+	})
+}
+
+func (db *DB) updateLegacyServiceInterval(ctx context.Context, userID, intervalID string, update *model.GearServiceIntervalUpdate) (*model.GearServiceInterval, error) {
 	b := newSetBuilder(1)
 	if update.Name != nil {
 		b.Set("name", *update.Name)
 	}
 	if update.MetricKey != nil {
-		if !gearmetrics.Metric(*update.MetricKey).Is(gearmetrics.Interval) {
-			return nil, fmt.Errorf("unsupported service metric %q", *update.MetricKey)
-		}
 		b.Set("metric_key", *update.MetricKey)
 		b.Set("interval_type", *update.MetricKey)
 	}
 	if update.IntervalValue != nil {
-		if *update.IntervalValue <= 0 {
-			return nil, fmt.Errorf("interval value must be positive")
-		}
 		b.Set("interval_value", *update.IntervalValue)
 	}
 	if update.IsRecurring != nil {
@@ -277,11 +349,12 @@ func (db *DB) UpdateServiceInterval(ctx context.Context, intervalID string, upda
 	if update.LastServiceAt != nil {
 		b.Set("last_service_at", *update.LastServiceAt)
 	}
+	const owned = `component_id IN (SELECT id FROM gear_components WHERE user_id = $%d)`
 	if !b.HasSets() {
-		return scanServiceInterval(db.Pool.QueryRow(ctx, `SELECT `+serviceIntervalSelectCols+` FROM gear_service_intervals WHERE id = $1`, intervalID))
+		return scanServiceInterval(db.Pool.QueryRow(ctx, `SELECT `+serviceIntervalSelectCols+` FROM gear_service_intervals WHERE id = $1 AND `+fmt.Sprintf(owned, 2), intervalID, userID))
 	}
-	args := append(b.Args(), intervalID)
-	query := fmt.Sprintf(`UPDATE gear_service_intervals SET %s WHERE id = $%d RETURNING `+serviceIntervalSelectCols, b.Clause(), b.NextIdx())
+	args := append(b.Args(), intervalID, userID)
+	query := fmt.Sprintf(`UPDATE gear_service_intervals SET %s WHERE id = $%d AND `+owned+` RETURNING `+serviceIntervalSelectCols, b.Clause(), b.NextIdx(), b.NextIdx()+1)
 	interval, err := scanServiceInterval(db.Pool.QueryRow(ctx, query, args...))
 	if err != nil {
 		return nil, fmt.Errorf("update service interval: %w", err)
@@ -289,8 +362,19 @@ func (db *DB) UpdateServiceInterval(ctx context.Context, intervalID string, upda
 	return interval, nil
 }
 
-func (db *DB) DeleteServiceInterval(ctx context.Context, intervalID string) error {
-	tag, err := db.Pool.Exec(ctx, `DELETE FROM gear_service_intervals WHERE id = $1`, intervalID)
+// DeleteServiceInterval deletes the user's interval and keeps the work done
+// for it. A switched account removes the task in the workshop journal.
+func (db *DB) DeleteServiceInterval(ctx context.Context, userID, intervalID string) error {
+	return translateWorkshopWrite(ctx, db, userID, func() error {
+		return db.deleteLegacyServiceInterval(ctx, userID, intervalID)
+	}, func() error {
+		return db.deleteServiceIntervalDerived(ctx, userID, intervalID)
+	})
+}
+
+func (db *DB) deleteLegacyServiceInterval(ctx context.Context, userID, intervalID string) error {
+	tag, err := db.Pool.Exec(ctx, `DELETE FROM gear_service_intervals i USING gear_components c
+ WHERE i.id = $1 AND c.id = i.component_id AND c.user_id = $2`, intervalID, userID)
 	if err != nil {
 		return fmt.Errorf("delete service interval: %w", err)
 	}
@@ -300,24 +384,12 @@ func (db *DB) DeleteServiceInterval(ctx context.Context, intervalID string) erro
 	return nil
 }
 
-// VerifyServiceEventOwnership returns nil if the service event's component's gear belongs to the user.
+// VerifyServiceEventOwnership returns nil if the service event's component belongs to the user.
 func (db *DB) VerifyServiceEventOwnership(ctx context.Context, eventID, userID string) error {
 	var id string
 	return db.Pool.QueryRow(ctx,
 		`SELECT gse.id FROM gear_service_events gse
 		 JOIN gear_components gc ON gse.component_id = gc.id
-		 JOIN gear g ON gc.gear_id = g.id
-		 WHERE gse.id = $1 AND g.user_id = $2`, eventID, userID,
-	).Scan(&id)
-}
-
-// VerifyServiceIntervalOwnership returns nil if the service interval's component's gear belongs to the user.
-func (db *DB) VerifyServiceIntervalOwnership(ctx context.Context, intervalID, userID string) error {
-	var id string
-	return db.Pool.QueryRow(ctx,
-		`SELECT gsi.id FROM gear_service_intervals gsi
-		 JOIN gear_components gc ON gsi.component_id = gc.id
-		 JOIN gear g ON gc.gear_id = g.id
-		 WHERE gsi.id = $1 AND g.user_id = $2`, intervalID, userID,
+		 WHERE gse.id = $1 AND gc.user_id = $2`, eventID, userID,
 	).Scan(&id)
 }

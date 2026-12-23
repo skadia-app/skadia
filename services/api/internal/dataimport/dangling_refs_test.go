@@ -205,6 +205,19 @@ func TestImportDanglingOptionalReferencesKeepsRows(t *testing.T) {
 	deviceID := uuid.New().String()
 	gearID := uuid.New().String()
 	componentID := uuid.New().String()
+	// This UUID exists in the destination, but belongs to another account
+	// and has no corresponding component in the archive.
+	otherUser := createTestUser(t, pool)
+	var missingParent string
+	if err := pool.QueryRow(ctx, `
+		WITH other_gear AS (
+			INSERT INTO gear (user_id, name, type, scope) VALUES ($1, 'Other Bike', 'bike', 'bike') RETURNING id
+		)
+		INSERT INTO gear_components (gear_id, name, type)
+		SELECT id, 'Other Drive', 'assembly' FROM other_gear RETURNING id
+	`, otherUser).Scan(&missingParent); err != nil {
+		t.Fatal(err)
+	}
 	now := time.Now().UTC().Format(time.RFC3339)
 
 	zipPath := buildExportZip(t, zipBuildOpts{
@@ -243,6 +256,7 @@ func TestImportDanglingOptionalReferencesKeepsRows(t *testing.T) {
 			}}),
 			"data/gear_components.json": mustMarshalJSON(t, []map[string]any{{
 				"id": componentID, "gear_id": gearID, "name": "Chain", "type": "chain",
+				"parent_component_id": missingParent,
 			}}),
 			"data/gear_service_events.json": mustMarshalJSON(t, []map[string]any{{
 				"id":           uuid.New().String(),
@@ -326,7 +340,7 @@ func TestImportDanglingOptionalReferencesKeepsRows(t *testing.T) {
 
 	var eventRows, eventNull int
 	if err := pool.QueryRow(ctx,
-		`SELECT count(*), count(*) FILTER (WHERE e.interval_id IS NULL)
+		`SELECT count(*), count(*) FILTER (WHERE e.interval_id IS NULL AND c.parent_component_id IS NULL)
 		   FROM gear_service_events e
 		   JOIN gear_components c ON c.id = e.component_id
 		   JOIN gear g ON g.id = c.gear_id
@@ -335,7 +349,7 @@ func TestImportDanglingOptionalReferencesKeepsRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	if eventRows != 1 || eventNull != 1 {
-		t.Errorf("service event rows=%d with NULL interval=%d, want 1/1", eventRows, eventNull)
+		t.Errorf("service event rows=%d with NULL interval and parent=%d, want 1/1", eventRows, eventNull)
 	}
 
 	for _, want := range []string{
@@ -344,6 +358,7 @@ func TestImportDanglingOptionalReferencesKeepsRows(t *testing.T) {
 		"table activity_photos column source_activity_id: 1 rows",
 		"table activity_developer_apps column device_id: 1 rows",
 		"table gear_service_events column interval_id: 1 rows",
+		"table gear_components column parent_component_id: 1 rows",
 	} {
 		if !slices.ContainsFunc(result.Warnings, func(w string) bool { return strings.HasPrefix(w, want) }) {
 			t.Errorf("missing warning %q in %q", want, result.Warnings)

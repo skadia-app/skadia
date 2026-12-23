@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	gearpkg "github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/gearcompat"
@@ -22,14 +23,7 @@ func (h *Handler) CreateComponent(w http.ResponseWriter, r *http.Request) {
 	gearID := chi.URLParam(r, "id")
 
 	// Verify gear exists and belongs to the user
-	gear, err := h.DB.GetGear(r.Context(), gearID)
-	if err != nil {
-		slog.Error("get gear for component failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get gear", r.URL.Path)
-		return
-	}
-	if gear == nil || gear.UserID != userID {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "gear not found", r.URL.Path)
+	if !h.requireOwnedGear(w, r, userID, gearID) {
 		return
 	}
 
@@ -47,7 +41,14 @@ func (h *Handler) CreateComponent(w http.ResponseWriter, r *http.Request) {
 	}
 
 	component, err := h.DB.CreateComponent(r.Context(), gearID, &create)
+	if errors.Is(err, database.ErrInvalidPurchaseDate) {
+		writeInvalidPurchaseDate(w)
+		return
+	}
 	if err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
 		if errors.Is(err, database.ErrParentComponentNotFound) {
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "parent component not found", r.URL.Path)
 			return
@@ -90,7 +91,14 @@ func (h *Handler) UpdateComponent(w http.ResponseWriter, r *http.Request) {
 	}
 
 	component, err := h.DB.UpdateComponent(r.Context(), id, req.Name, req.Type, req.Brand, req.Model, req.Notes, req.IsRetired, req.PurchasePrice, req.PurchaseDate, req.SerialNumber, req.WeightG, req.PresetGearTypeKey)
+	if errors.Is(err, database.ErrInvalidPurchaseDate) {
+		writeInvalidPurchaseDate(w)
+		return
+	}
 	if err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
 		slog.Error("update component failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to update component", r.URL.Path)
 		return
@@ -109,25 +117,11 @@ func (h *Handler) DeleteComponent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := chi.URLParam(r, "id")
-	if err := h.DB.VerifyComponentOwnership(r.Context(), id, userID); err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "component not found", r.URL.Path)
-		return
-	}
-
-	// Clean up ShadowFS files for component documents before DB delete.
-	docs, docsErr := h.DB.ListComponentDocuments(r.Context(), id)
-	if docsErr == nil {
-		for _, doc := range docs {
-			if doc.FileID != nil && *doc.FileID != "" && h.ShadowFS != nil {
-				if delErr := h.ShadowFS.Delete(r.Context(), userID, *doc.FileID); delErr != nil {
-					slog.Warn("delete component: shadowfs delete document failed",
-						"component_id", id, "doc_id", doc.ID, "file_id", *doc.FileID, "error", delErr)
-				}
-			}
+	files, err := h.DB.DeleteComponent(r.Context(), userID, id)
+	if err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
 		}
-	}
-
-	if err := h.DB.DeleteComponent(r.Context(), id); err != nil {
 		if errors.Is(err, database.ErrComponentNotFound) {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "component not found", r.URL.Path)
 			return
@@ -137,6 +131,7 @@ func (h *Handler) DeleteComponent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.cleanupUnreferencedFiles(r.Context(), userID, files)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -151,6 +146,9 @@ func (h *Handler) RemoveComponent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.DB.RemoveComponent(r.Context(), id); err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
 		if errors.Is(err, database.ErrComponentNotFound) {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "component not found", r.URL.Path)
 			return
@@ -179,6 +177,9 @@ func (h *Handler) UpdateComponentStatus(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if err := h.DB.UpdateComponentStatus(r.Context(), id, userID, req.Status); err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
 		if errors.Is(err, database.ErrComponentNotFound) {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "component not found", r.URL.Path)
 			return
@@ -217,6 +218,9 @@ func (h *Handler) TransferComponent(w http.ResponseWriter, r *http.Request) {
 
 	eligibility, err := h.DB.GetComponentTransferEligibilityOwnerVerified(r.Context(), componentID, req.ToGearID)
 	if err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "component or target gear not found", r.URL.Path)
 		return
 	}
@@ -238,6 +242,9 @@ func (h *Handler) TransferComponent(w http.ResponseWriter, r *http.Request) {
 	fromGearID := eligibility.FromGearID
 
 	if err := h.DB.TransferComponent(r.Context(), componentID, fromGearID, req.ToGearID); err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
 		slog.Error("transfer component failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to transfer component", r.URL.Path)
 		return
@@ -257,7 +264,7 @@ func (h *Handler) GetComponentHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	history, err := h.DB.GetComponentHistoryOwnerVerified(r.Context(), componentID)
+	history, err := h.DB.GetComponentHistory(r.Context(), userID, componentID)
 	if err != nil {
 		slog.Error("get component history failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get component history", r.URL.Path)
@@ -268,7 +275,7 @@ func (h *Handler) GetComponentHistory(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) ListComponentPresets(w http.ResponseWriter, r *http.Request) {
-	_, ok := httputil.RequireUserID(w, r)
+	owner, ok := httputil.RequireUserID(w, r)
 	if !ok {
 		return
 	}
@@ -282,19 +289,23 @@ func (h *Handler) ListComponentPresets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	presets = filterComponentPresetsForGearType(presets, gearType)
+	schema, ok := h.gearRequestSchema(w, r, owner)
+	if !ok {
+		return
+	}
+	presets = filterComponentPresetsForGearType(presets, gearType, schema)
 	httputil.WriteJSON(w, http.StatusOK, presets)
 }
 
-func filterComponentPresetsForGearType(presets []model.ComponentTypePreset, gearType string) []model.ComponentTypePreset {
-	componentLabels := make(map[string]struct{}, len(gearpkg.Schema.ComponentTypes))
-	for _, ct := range gearpkg.Schema.ComponentTypes {
+func filterComponentPresetsForGearType(presets []model.ComponentTypePreset, gearType string, schema gearpkg.GearSchema) []model.ComponentTypePreset {
+	componentLabels := make(map[string]struct{}, len(schema.ComponentTypes))
+	for _, ct := range schema.ComponentTypes {
 		componentLabels[strings.ToLower(ct.LabelDE)] = struct{}{}
 	}
 
 	targetScope := ""
 	if gearType != "" {
-		for _, gt := range gearpkg.Schema.GearTypes {
+		for _, gt := range schema.GearTypes {
 			if gt.Key == gearType {
 				targetScope = gt.Scope
 				break
@@ -303,7 +314,7 @@ func filterComponentPresetsForGearType(presets []model.ComponentTypePreset, gear
 	}
 
 	gearLabels := make(map[string]struct{})
-	for _, gt := range gearpkg.Schema.GearTypes {
+	for _, gt := range schema.GearTypes {
 		if targetScope != "" && gt.Scope != targetScope {
 			continue
 		}
@@ -313,7 +324,7 @@ func filterComponentPresetsForGearType(presets []model.ComponentTypePreset, gear
 	out := make([]model.ComponentTypePreset, 0, len(presets))
 	for _, preset := range presets {
 		if gearType != "" && preset.GearType != nil && *preset.GearType != "" &&
-			!gearpkg.Schema.GearTypeAppliesToTarget(*preset.GearType, gearType) {
+			!schema.GearTypeAppliesToTarget(*preset.GearType, gearType) {
 			continue
 		}
 
@@ -351,23 +362,14 @@ func (h *Handler) SwapComponent(w http.ResponseWriter, r *http.Request) {
 
 	// Ownership check BEFORE idempotency write to prevent leaking idempotency
 	// state when the caller doesn't own the gear.
-	existing, err := h.DB.GetGear(r.Context(), gearID)
-	if err != nil {
-		slog.Error("swap component: get gear failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get gear", r.URL.Path)
-		return
-	}
-	if existing == nil || existing.UserID != userID {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "gear not found", r.URL.Path)
+	if !h.requireOwnedGear(w, r, userID, gearID) {
 		return
 	}
 
 	// Idempotency-Key check (ownership verified above).
 	swapRoute := "POST /gear/" + gearID + "/components/swap"
-	if replayed, done := checkIdempotencyKey(w, r, h, userID, swapRoute); done {
-		if replayed {
-			return
-		}
+	if checkIdempotencyKey(w, r, h, userID, swapRoute) {
+		return
 	}
 
 	req, ok := decodeJSONIdempotent[swapComponentRequest](w, r, h, userID, swapRoute)
@@ -413,7 +415,16 @@ func (h *Handler) SwapComponent(w http.ResponseWriter, r *http.Request) {
 
 	result, err := h.DB.SwapGearComponent(r.Context(), userID, gearID, req.SlotKey,
 		oldComponentID, req.NewComponentPayload, req.SwapDate, req.SwapReason)
+	if errors.Is(err, database.ErrInvalidPurchaseDate) {
+		errBody := invalidPurchaseDateBody()
+		storeIdempotencyResponse(r, h, userID, swapRoute, http.StatusUnprocessableEntity, errBody)
+		httputil.WriteMachineError(w, http.StatusUnprocessableEntity, errBody.Error, errBody.Message, errBody.Details)
+		return
+	}
 	if err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
 		if errors.Is(err, database.ErrParentComponentNotFound) {
 			writeErrorIdempotent(w, r, h, userID, swapRoute, http.StatusBadRequest, "Bad Request", "parent component not found")
 			return

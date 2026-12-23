@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/dataimport"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
@@ -72,12 +73,14 @@ func runImportCLI(args []string) int {
 		return 1
 	}
 
-	result, err := engine.RunImport(ctx, dataimport.ImportInput{
-		Source:       source,
-		TargetUserID: *targetUser,
-		OnProgress: func(ev dataimport.ProgressEvent) {
-			fmt.Fprintf(os.Stderr, "\r[Phase %d/%d] %s", ev.Phase, ev.PhasesTotal, ev.Message)
-		},
+	result, err := runMarkedImport(ctx, db, *targetUser, func() (*dataimport.ImportResult, error) {
+		return engine.RunImport(ctx, dataimport.ImportInput{
+			Source:       source,
+			TargetUserID: *targetUser,
+			OnProgress: func(ev dataimport.ProgressEvent) {
+				fmt.Fprintf(os.Stderr, "\r[Phase %d/%d] %s", ev.Phase, ev.PhasesTotal, ev.Message)
+			},
+		})
 	})
 	fmt.Fprintln(os.Stderr) // newline after progress
 
@@ -98,4 +101,17 @@ func runImportCLI(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// runMarkedImport runs an import that has no data_import job row while it
+// holds the workshop restore mark of the target account: the automatic
+// workshop takeover of any process waits for the import instead of
+// switching the account between the restore's preparation and its writes.
+func runMarkedImport(ctx context.Context, db *database.DB, targetUser string, run func() (*dataimport.ImportResult, error)) (*dataimport.ImportResult, error) {
+	release, err := db.HoldWorkshopRestore(ctx, targetUser)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return run()
 }
