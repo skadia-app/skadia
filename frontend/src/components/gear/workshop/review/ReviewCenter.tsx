@@ -20,6 +20,7 @@ import { MountingEditor } from './MountingEditor'
 import { ReviewFactEditor, type ReviewFact } from './ReviewFactEditor'
 import { legacyActionLabel, legacyGroups, legacyPointLink } from './legacyPoints'
 import { RestoreNotices } from './RestoreNotices'
+import { RotationPoint } from './RotationPoint'
 import { TakeoverReport } from './TakeoverReport'
 import type { ReviewCenterProps, ReviewLinks } from './reviewTypes'
 import { LoadFailed, Loading, LoadMore } from '../readState'
@@ -170,24 +171,39 @@ export function ReviewCenter({ view, inventory, onReview, moreCases, onChangeZon
                     key={`${issue.target.id}:${issue.record.id}:${issue.metric ?? ''}:${index}`}
                     className="flex flex-wrap items-center justify-between gap-2 py-1.5"
                   >
-                    <p className="min-w-0 wrap-anywhere text-sm">
-                      {placeLabel(issue.target) ?? name(issue.target.id, issue.target.kind)}
-                      {issue.metric && usageMetricLabels[issue.metric] && (
-                        <span className="text-neutral-500 dark:text-neutral-400">{` · ${t(usageMetricLabels[issue.metric])}`}</span>
-                      )}
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                      <SettlePoint settle={settle(issue)} label={legacyActionLabel(issue, t)} disabled={guarded} />
-                      {issue.action !== 'positions' && (
-                        <button
-                          type="button"
-                          className={secondaryClass}
-                          onClick={() => openTarget(issue.target, links)}
-                        >
-                          {t('workshop.review.openDetails')}
-                        </button>
-                      )}
-                    </div>
+                    {issue.subject === 'rotation' && issue.target.kind === 'gear' ? (
+                      <RotationPoint
+                        point={issue}
+                        rows={rows}
+                        rotations={live?.rotations ?? view?.rotations ?? []}
+                        loading={paging && items.hasNextPage}
+                        disabled={guarded}
+                        onMount={setMounting}
+                        onDetails={() => openTarget(issue.target, links)}
+                        onReview={onReview}
+                      />
+                    ) : (
+                      <>
+                        <p className="min-w-0 wrap-anywhere text-sm">
+                          {placeLabel(issue.target) ?? name(issue.target.id, issue.target.kind)}
+                          {issue.metric && usageMetricLabels[issue.metric] && (
+                            <span className="text-neutral-500 dark:text-neutral-400">{` · ${t(usageMetricLabels[issue.metric])}`}</span>
+                          )}
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          <SettlePoint settle={settle(issue)} label={legacyActionLabel(issue, t)} disabled={guarded} />
+                          {issue.action !== 'positions' && (
+                            <button
+                              type="button"
+                              className={secondaryClass}
+                              onClick={() => openTarget(issue.target, links)}
+                            >
+                              {t('workshop.review.openDetails')}
+                            </button>
+                          )}
+                        </div>
+                      </>
+                    )}
                   </li>
                 ))}
               </ul>

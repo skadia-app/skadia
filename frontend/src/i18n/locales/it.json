@@ -6940,6 +6940,9 @@
         "changeType": "Cambia tipo di componente"
       },
       "rotation": {
+        "concerns": "Riguarda {{name}}",
+        "addMounting": "Aggiungi un montaggio passato per {{name}}",
+        "dismiss": "Ignora",
         "dismissed": "Ignora il caso: {{point}}",
         "dismissEffect": "Il caso è considerato risolto. Rotazione, montaggi e misurazioni restano invariati. Puoi annullare questa scelta nella cronologia."
       },

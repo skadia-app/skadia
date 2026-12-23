@@ -6940,6 +6940,9 @@
         "changeType": "Teileart ändern"
       },
       "rotation": {
+        "concerns": "Betrifft {{name}}",
+        "addMounting": "Montage für {{name}} nachtragen",
+        "dismiss": "Verwerfen",
         "dismissed": "Prüffall verwerfen: {{point}}",
         "dismissEffect": "Der Fall gilt als erledigt. Rotation, Montagen und Messungen bleiben, wie sie sind. In der Historie kannst du das stornieren."
       },

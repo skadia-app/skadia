@@ -6940,6 +6940,9 @@
         "changeType": "Change part type"
       },
       "rotation": {
+        "concerns": "Concerns {{name}}",
+        "addMounting": "Add past mounting for {{name}}",
+        "dismiss": "Dismiss",
         "dismissed": "Dismiss case: {{point}}",
         "dismissEffect": "The case counts as settled. The rotation, mountings and measurements stay as they are. You can cancel this in the history."
       },

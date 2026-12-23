@@ -6940,6 +6940,9 @@
         "changeType": "Cambiar tipo de pieza"
       },
       "rotation": {
+        "concerns": "Afecta a {{name}}",
+        "addMounting": "Añadir un montaje pasado de {{name}}",
+        "dismiss": "Descartar",
         "dismissed": "Descartar el caso: {{point}}",
         "dismissEffect": "El caso se considera resuelto. La rotación, los montajes y las mediciones no cambian. Puedes anularlo en el historial."
       },

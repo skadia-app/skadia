@@ -745,6 +745,128 @@ it('offers to add the missing mounting of a review point under one name', () => 
   expect(dialog.getByLabelText('Position')).toHaveValue('left-drive')
 })
 
+/** A bike with a chain in stock, and a rotation the takeover could not settle. */
+function rotationPoint(code: string, point: Partial<WorkshopLegacyConflict> = {}, page: Partial<WorkshopView> = {}) {
+  const bike = {
+    ...fixture,
+    target: { kind: 'gear', id: 'trail' },
+    name: 'Trail bike',
+    typeKey: 'bike',
+    today: { ...state, state: 'active', active: true, free: false },
+  } as const satisfies WorkshopRow
+  const conflict: WorkshopLegacyConflict = {
+    target: bike.target,
+    record: { kind: 'chain_rotation_groups', id: 'old-group' },
+    code,
+    subject: 'rotation',
+    action: 'rotation',
+    source: 'chain_rotation_groups',
+    rotation: {
+      id: 'old-group',
+      name: 'Summer chains',
+      memberIds: [part.id],
+      interval: { metric: 'distance_m', limit: 400_000 },
+    },
+    ...point,
+  }
+  hooks.pages.mockReturnValue(
+    success(
+      view({
+        items: [bike, existing],
+        legacyConflicts: [conflict],
+        counts: { ...view().counts, legacyConflicts: 1 },
+        ...page,
+      }),
+    ),
+  )
+  const onReview = vi.fn()
+  render(<ReviewCenter onReview={onReview} />)
+  return onReview
+}
+
+it('sets a rotation up again right at its open point', () => {
+  const onReview = rotationPoint('rotation_position_unresolved')
+  expect(screen.getByText('Summer chains · Trail bike')).toBeInTheDocument()
+  expect(screen.getByText(/^Ketten im Wechsel/)).toHaveTextContent('Ketten im Wechsel: Test chain #42')
+  fireEvent.click(screen.getByRole('button', { name: 'Rotationsgruppe anlegen' }))
+  const dialog = within(screen.getByRole('dialog'))
+  expect(dialog.getByLabelText('Gruppenname')).toHaveValue('Summer chains')
+  expect(dialog.getByRole('checkbox', { name: /Test chain/ })).toBeChecked()
+  expect(dialog.getByRole('checkbox', { name: 'Wechselgrenze festlegen' })).toBeChecked()
+  const speeds = dialog.queryByRole('textbox', { name: /Gangzahl/ })
+  if (speeds) fireEvent.change(speeds, { target: { value: '12' } })
+  fireEvent.click(dialog.getByRole('button', { name: 'Änderungen prüfen' }))
+  const [changes, committed] = onReview.mock.lastCall!
+  expect(changes.at(-1)).toMatchObject({
+    kind: 'rotation',
+    target: { kind: 'gear', id: 'trail' },
+    data: {
+      rotation: {
+        kind: 'create',
+        group: {
+          id: '',
+          name: 'Summer chains',
+          memberIds: [part.id],
+          interval: { metric: 'distance_m', limit: 400_000 },
+        },
+      },
+    },
+  })
+  expect(screen.getByRole('dialog')).toBeInTheDocument()
+  act(() => committed())
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('opens the rotation that was taken over with the chain it is missing', () => {
+  rotationPoint(
+    'rotation_membership_unresolved',
+    {
+      record: { kind: 'chain_rotation_members', id: 'member' },
+      rotation: { id: 'old-group', name: 'Summer chains', memberIds: [part.id], partId: part.id },
+    },
+    {
+      rotations: [
+        {
+          id: 'old-group',
+          legacy: true,
+          gearId: 'trail',
+          position: 'chain',
+          partType: 'bike.chain',
+          name: 'Summer chains',
+          memberIds: [],
+          rows: [],
+          canEnrollOccupant: false,
+          paused: true,
+        } as unknown as NonNullable<WorkshopView['rotations']>[number],
+      ],
+    },
+  )
+  expect(screen.getByText('Betrifft Test chain #42')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Gruppe bearbeiten' }))
+  expect(within(screen.getByRole('dialog')).getByRole('checkbox', { name: /Test chain/ })).toBeChecked()
+})
+
+it('dismisses a rotation point and records missing mountings of its chains', () => {
+  const onReview = rotationPoint('rotation_history_incomplete', { action: 'open' })
+  expect(screen.queryByRole('button', { name: /Gruppe bearbeiten|Rotationsgruppe anlegen/ })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Verwerfen' }))
+  const [changes] = onReview.mock.lastCall!
+  expect(changes).toEqual([
+    expect.objectContaining({
+      kind: 'rotation',
+      target: { kind: 'gear', id: 'trail' },
+      data: {
+        rotation: {
+          kind: 'dismiss',
+          point: { kind: 'chain_rotation_groups', id: 'old-group', code: 'rotation_history_incomplete' },
+        },
+      },
+    }),
+  ])
+  fireEvent.click(screen.getByRole('button', { name: 'Montage für Test chain #42 nachtragen' }))
+  expect(screen.getByRole('dialog', { name: /Test chain/ })).toBeInTheDocument()
+})
+
 it('does not say that nothing is open while the page lists further cases', () => {
   hooks.pages.mockReturnValue(success(view()))
   const { rerender } = render(<ReviewCenter onReview={vi.fn()} />)
