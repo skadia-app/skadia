@@ -19,7 +19,7 @@ const (
 	startDEMCellBytes          = 26 * mb // HGT cell kept
 	startDEMCellTransientBytes = 35 * mb // source file while it is converted
 	startRoutingTileBytes      = 38 * mb
-	startCoverageCellBytes     = 24 * mb // all layers of a cell
+	startCoverageCellBytes     = 2 * mb // all layers of a cell
 	startSegmentBytes          = 41 * mb
 	// startDBPerSourceByte is the growth of the OSM tables per source byte
 	// of a first import (measured 3.5 to 3.7; 4.6 to 4.9 with the

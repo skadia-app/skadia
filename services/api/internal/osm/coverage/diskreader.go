@@ -18,7 +18,7 @@ import (
 // MappedGrid holds an mmap'd FCOV grid with exported accessors for the tile server.
 type MappedGrid struct {
 	header  FCOVHeader
-	data    []byte
+	cells   *gridCells
 	cleanup func()
 	rows    int
 	cols    int
@@ -32,7 +32,6 @@ func (m *MappedGrid) Bound() orb.Bound { return m.bound }
 func (m *MappedGrid) Rows() int        { return m.rows }
 func (m *MappedGrid) Cols() int        { return m.cols }
 func (m *MappedGrid) ResM() float64    { return m.resM }
-func (m *MappedGrid) Data() []byte     { return m.data }
 
 type layerTileKey struct {
 	layer  string
@@ -166,14 +165,14 @@ func (r *DiskCoverageReader) loadGrid(layer string, tileID uint32) (*MappedGrid,
 	}
 	defer root.Close()
 
-	header, data, cleanup, err := MmapFCOVFromRoot(root, relPath)
+	header, cells, cleanup, err := mmapFCOVFromRoot(root, relPath)
 	if err != nil {
 		return nil, err
 	}
 
 	m := &MappedGrid{
 		header:  header,
-		data:    data,
+		cells:   cells,
 		cleanup: cleanup,
 		rows:    int(header.Rows),
 		cols:    int(header.Cols),
@@ -230,7 +229,7 @@ func (m *MappedGrid) samplePoint(lat, lon float64) uint8 {
 	if row < 0 || row >= m.rows || col < 0 || col >= m.cols {
 		return OutOfBounds
 	}
-	return m.data[row*m.cols+col]
+	return m.cells.at(row, col)
 }
 
 var apiLayerToInternal = map[string]string{
@@ -291,23 +290,22 @@ func (r *DiskCoverageReader) PreloadTile(ctx context.Context, tileID uint32) err
 }
 
 func (m *MappedGrid) sampleLine(geom orb.LineString, intervalM float64) []uint8 {
-	// Wrap mmap'd data in a temporary CoverageGrid to reuse SampleLine algorithm.
-	// SAFETY: This temporary CoverageGrid wraps mmap'd data owned by the
-	// DiskCoverageReader LRU cache. Never call Release() on it.
-	g := &CoverageGrid{
+	// The geometry of the grid without its cells, which stay in the mapping.
+	g := CoverageGrid{
 		Bound:   m.bound,
 		Rows:    m.rows,
 		Cols:    m.cols,
 		ResM:    m.resM,
 		LatStep: m.latStep,
 		LonStep: m.lonStep,
-		Data:    m.data,
 	}
-	result := g.SampleLine(geom, intervalM)
-	// Nil out Data to prevent accidental Release() from returning mmap'd
-	// memory to the pool.
-	g.Data = nil
-	return result
+	return sampleLine(geom, intervalM, func(p orb.Point) uint8 {
+		row, col := g.PointToCell(p)
+		if row < 0 {
+			return OutOfBounds
+		}
+		return m.cells.at(row, col)
+	})
 }
 
 func (r *DiskCoverageReader) SampleWay(geom orb.LineString) CoverageResult {
