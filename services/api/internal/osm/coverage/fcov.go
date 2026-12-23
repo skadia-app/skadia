@@ -3,7 +3,6 @@ package coverage
 import (
 	"encoding/binary"
 	"fmt"
-	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -12,7 +11,10 @@ import (
 
 const (
 	fcovHeaderSize = 32
-	fcovVersion    = 1
+	// fcovVersionRaw files hold one byte per cell. They are still read.
+	fcovVersionRaw = 1
+	// fcovVersion is the version WriteFCOV writes (see fcovcells.go).
+	fcovVersion = 2
 )
 
 var fcovMagic = [4]byte{'F', 'C', 'O', 'V'}
@@ -30,12 +32,22 @@ type FCOVHeader struct {
 	MaxLon  float32
 }
 
-// WriteFCOV writes header + data to path. Creates parent directories.
+// WriteFCOV writes a grid, given row by row, to path in the current version of
+// the format, whatever version h names. Creates parent directories.
 //
 // The file is written to a temporary file in the target directory and renamed
 // over path: readers that mapped the old file keep a valid mapping of the old
 // contents, and a stopped write never leaves a truncated file at path.
 func WriteFCOV(path string, h FCOVHeader, data []uint8) error {
+	if err := checkGridSize(h); err != nil {
+		return err
+	}
+	if len(data) != int(h.Rows)*int(h.Cols) {
+		return fmt.Errorf("fcov: %d cells for a grid of %d × %d", len(data), h.Rows, h.Cols)
+	}
+	h.Version = fcovVersion
+	payload := encodeGridCells(int(h.Rows), int(h.Cols), data)
+
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
@@ -56,7 +68,7 @@ func WriteFCOV(path string, h FCOVHeader, data []uint8) error {
 	if err := binary.Write(f, binary.LittleEndian, &h); err != nil {
 		return fmt.Errorf("fcov: write header: %w", err)
 	}
-	if _, err := f.Write(data); err != nil {
+	if _, err := f.Write(payload); err != nil {
 		return fmt.Errorf("fcov: write data: %w", err)
 	}
 	if err := f.Sync(); err != nil {
@@ -75,54 +87,51 @@ func WriteFCOV(path string, h FCOVHeader, data []uint8) error {
 	return nil
 }
 
-// ReadFCOV reads header + data from path (regular file I/O, no mmap).
+// ReadFCOV reads the header and all cells, row by row, from path (regular
+// file I/O, no mmap).
 func ReadFCOV(path string) (FCOVHeader, []uint8, error) {
-	f, err := os.Open(path)
+	contents, err := os.ReadFile(path)
 	if err != nil {
 		return FCOVHeader{}, nil, err
 	}
-	defer f.Close()
-
-	var h FCOVHeader
-	if err := binary.Read(f, binary.LittleEndian, &h); err != nil {
-		return FCOVHeader{}, nil, fmt.Errorf("fcov: read header: %w", err)
+	h, cells, err := parseFCOV(contents)
+	if err != nil {
+		return FCOVHeader{}, nil, err
 	}
+	return h, cells.decode(), nil
+}
+
+// parseFCOV checks the contents of an FCOV file. The cells refer to them.
+func parseFCOV(contents []byte) (FCOVHeader, *gridCells, error) {
+	if len(contents) < fcovHeaderSize {
+		return FCOVHeader{}, nil, fmt.Errorf("fcov: file too small: %d bytes", len(contents))
+	}
+	var h FCOVHeader
+	h.Magic = [4]byte(contents[0:4])
+	h.Version = binary.LittleEndian.Uint16(contents[4:6])
+	h.ResM = binary.LittleEndian.Uint16(contents[6:8])
+	h.Rows = binary.LittleEndian.Uint32(contents[8:12])
+	h.Cols = binary.LittleEndian.Uint32(contents[12:16])
+	h.MinLat = math.Float32frombits(binary.LittleEndian.Uint32(contents[16:20]))
+	h.MinLon = math.Float32frombits(binary.LittleEndian.Uint32(contents[20:24]))
+	h.MaxLat = math.Float32frombits(binary.LittleEndian.Uint32(contents[24:28]))
+	h.MaxLon = math.Float32frombits(binary.LittleEndian.Uint32(contents[28:32]))
 	if h.Magic != fcovMagic {
 		return FCOVHeader{}, nil, fmt.Errorf("fcov: invalid magic %q", h.Magic)
 	}
-	if h.Version != fcovVersion {
+	if h.Version != fcovVersion && h.Version != fcovVersionRaw {
 		return FCOVHeader{}, nil, fmt.Errorf("fcov: unsupported version %d", h.Version)
 	}
-
-	size := int(h.Rows) * int(h.Cols)
-	info, statErr := f.Stat()
-	if statErr != nil {
-		return FCOVHeader{}, nil, fmt.Errorf("fcov: stat: %w", statErr)
-	}
-	fileDataSize := info.Size() - fcovHeaderSize
-	if int64(size) > fileDataSize {
-		return FCOVHeader{}, nil, fmt.Errorf("fcov: header claims %d bytes but file has %d data bytes", size, fileDataSize)
-	}
-	data := make([]uint8, size)
-	if _, err := io.ReadFull(f, data); err != nil {
-		return FCOVHeader{}, nil, fmt.Errorf("fcov: read data: %w", err)
-	}
-	return h, data, nil
-}
-
-// MmapFCOV opens a FCOV file and returns the header, grid data slice, and a
-// cleanup function. Call cleanup() when done (munmap + close).
-func MmapFCOV(path string) (FCOVHeader, []byte, func(), error) {
-	f, err := os.Open(path)
+	cells, err := newGridCells(h, contents[fcovHeaderSize:])
 	if err != nil {
-		return FCOVHeader{}, nil, nil, err
+		return FCOVHeader{}, nil, err
 	}
-	return mmapFCOVFile(f, path)
+	return h, cells, nil
 }
 
-// MmapFCOVFromRoot opens relPath inside root (kernel-confined via os.Root) and
-// mmaps the FCOV file.
-func MmapFCOVFromRoot(root *os.Root, relPath string) (FCOVHeader, []byte, func(), error) {
+// mmapFCOVFromRoot opens relPath inside root (kernel-confined via os.Root) and
+// maps the FCOV file. The cells are readable until cleanup is called.
+func mmapFCOVFromRoot(root *os.Root, relPath string) (h FCOVHeader, cells *gridCells, cleanup func(), err error) {
 	f, err := root.Open(relPath)
 	if err != nil {
 		return FCOVHeader{}, nil, nil, err
@@ -130,7 +139,7 @@ func MmapFCOVFromRoot(root *os.Root, relPath string) (FCOVHeader, []byte, func()
 	return mmapFCOVFile(f, relPath)
 }
 
-func mmapFCOVFile(f *os.File, label string) (FCOVHeader, []byte, func(), error) {
+func mmapFCOVFile(f *os.File, label string) (FCOVHeader, *gridCells, func(), error) {
 	info, err := f.Stat()
 	if err != nil {
 		f.Close()
@@ -152,36 +161,10 @@ func mmapFCOVFile(f *os.File, label string) (FCOVHeader, []byte, func(), error) 
 		_ = syscall.Munmap(fullData)
 	}
 
-	if len(fullData) < fcovHeaderSize {
+	h, cells, err := parseFCOV(fullData)
+	if err != nil {
 		cleanup()
-		return FCOVHeader{}, nil, nil, fmt.Errorf("fcov: file too small: %d bytes", len(fullData))
+		return FCOVHeader{}, nil, nil, err
 	}
-
-	var h FCOVHeader
-	h.Magic = [4]byte(fullData[0:4])
-	h.Version = binary.LittleEndian.Uint16(fullData[4:6])
-	h.ResM = binary.LittleEndian.Uint16(fullData[6:8])
-	h.Rows = binary.LittleEndian.Uint32(fullData[8:12])
-	h.Cols = binary.LittleEndian.Uint32(fullData[12:16])
-	h.MinLat = math.Float32frombits(binary.LittleEndian.Uint32(fullData[16:20]))
-	h.MinLon = math.Float32frombits(binary.LittleEndian.Uint32(fullData[20:24]))
-	h.MaxLat = math.Float32frombits(binary.LittleEndian.Uint32(fullData[24:28]))
-	h.MaxLon = math.Float32frombits(binary.LittleEndian.Uint32(fullData[28:32]))
-
-	if h.Magic != fcovMagic {
-		cleanup()
-		return FCOVHeader{}, nil, nil, fmt.Errorf("fcov: invalid magic %q", h.Magic)
-	}
-	if h.Version != fcovVersion {
-		cleanup()
-		return FCOVHeader{}, nil, nil, fmt.Errorf("fcov: unsupported version %d", h.Version)
-	}
-
-	expectedSize := fcovHeaderSize + int(h.Rows)*int(h.Cols)
-	if len(fullData) < expectedSize {
-		cleanup()
-		return FCOVHeader{}, nil, nil, fmt.Errorf("fcov: truncated file: have %d bytes, need %d", len(fullData), expectedSize)
-	}
-
-	return h, fullData[fcovHeaderSize:], cleanup, nil
+	return h, cells, cleanup, nil
 }

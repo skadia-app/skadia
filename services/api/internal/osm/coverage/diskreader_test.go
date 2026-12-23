@@ -147,7 +147,4 @@ func TestMappedGridExportedAccessors(t *testing.T) {
 	if mg.ResM() != 50 {
 		t.Errorf("expected ResM=50, got %f", mg.ResM())
 	}
-	if len(mg.Data()) != mg.Rows()*mg.Cols() {
-		t.Error("data length mismatch")
-	}
 }

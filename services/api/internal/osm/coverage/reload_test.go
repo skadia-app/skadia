@@ -56,8 +56,8 @@ func TestWriteFCOVReplacesAtomically(t *testing.T) {
 	if inode(t, path) == before {
 		t.Fatal("file rewritten in place, want a new inode")
 	}
-	if old.Data()[0] != 1 {
-		t.Fatalf("old mapping changed to %d", old.Data()[0])
+	if old.cells.at(0, 0) != 1 {
+		t.Fatalf("old mapping changed to %d", old.cells.at(0, 0))
 	}
 	entries, _ := os.ReadDir(filepath.Join(dir, LayerForest))
 	if len(entries) != 1 {
@@ -112,7 +112,7 @@ func TestDiskCoverageReaderResetMapsNewFile(t *testing.T) {
 		t.Fatalf("after Reset: %d, want 7", v)
 	}
 	// A grid a caller still holds stays readable until the retire delay.
-	if held.Data()[0] != 1 {
+	if held.cells.at(0, 0) != 1 {
 		t.Fatal("held grid changed")
 	}
 }
