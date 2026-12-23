@@ -7168,8 +7168,8 @@
     "setups": {
       "activeDeleteDisabled": "Les réglages actifs ne peuvent pas être supprimés.",
       "brakes": "Freins",
-      "captureComponents": "Capturer les composants actuels",
-      "captureComponentsHelp": "Enregistre un instantané des composants montés dans ce réglage.",
+      "captureComponents": "Consigner les pièces montées",
+      "captureComponentsHelp": "Enregistre avec le réglage la liste des pièces montées actuellement.",
       "cassette": "Cassette",
       "chainLengthLinks": "Longueur de chaîne (maillons)",
       "chainring": "Plateau",
@@ -7207,7 +7207,7 @@
       "saddleModel": "Modèle de selle",
       "setActive": "Marquer comme actif",
       "snapshotComponents": "Instantané de {{count}} composants",
-      "snapshotNote": "Cet instantané montre les composants montés lors de l’enregistrement du réglage.",
+      "snapshotNote": "Cette liste indique seulement ce qui était monté lors de l’enregistrement. Elle ne change rien sur le vélo.",
       "stemLengthMm": "Longueur de potence (mm)",
       "tires": "Pneus",
       "title": "Réglages",
@@ -7222,7 +7222,10 @@
       "flipchip": {
         "high": "Haute",
         "low": "Basse"
-      }
+      },
+      "snapshotComponents_one": "Monté lors de l’enregistrement · {{count}} pièce",
+      "snapshotComponents_other": "Monté lors de l’enregistrement · {{count}} pièces",
+      "activateHelp": "« Activer » fait de ce réglage le réglage actuel du vélo. Les pièces montées restent telles quelles."
     },
     "subtypes": {
       "mountain": "MTB",

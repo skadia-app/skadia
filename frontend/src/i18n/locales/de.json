@@ -7168,8 +7168,8 @@
     "setups": {
       "activeDeleteDisabled": "Aktive Setups können nicht gelöscht werden.",
       "brakes": "Bremsen",
-      "captureComponents": "Aktuelle Komponenten mitschreiben",
-      "captureComponentsHelp": "Speichert eine Momentaufnahme der montierten Komponenten in diesem Setup.",
+      "captureComponents": "Montierte Teile festhalten",
+      "captureComponentsHelp": "Speichert im Setup eine Liste der Teile, die jetzt montiert sind.",
       "cassette": "Kassette",
       "chainLengthLinks": "Kettenlänge (Glieder)",
       "chainring": "Kettenblatt",
@@ -7207,7 +7207,7 @@
       "saddleModel": "Sattelmodell",
       "setActive": "Als aktiv markieren",
       "snapshotComponents": "{{count}} Komponenten-Snapshot",
-      "snapshotNote": "Dieser Snapshot zeigt die beim Speichern montierten Komponenten.",
+      "snapshotNote": "Diese Liste hält nur fest, was beim Speichern montiert war. Sie ändert nichts am Rad.",
       "stemLengthMm": "Vorbaulänge (mm)",
       "tires": "Reifen",
       "title": "Setups",
@@ -7222,7 +7222,10 @@
       "flipchip": {
         "high": "High",
         "low": "Low"
-      }
+      },
+      "snapshotComponents_one": "Beim Speichern montiert · {{count}} Teil",
+      "snapshotComponents_other": "Beim Speichern montiert · {{count}} Teile",
+      "activateHelp": "„Aktivieren“ macht dieses Setup zum aktuellen Setup des Rades. Die montierten Teile bleiben, wie sie sind."
     },
     "subtypes": {
       "mountain": "MTB",

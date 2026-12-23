@@ -7168,8 +7168,8 @@
     "setups": {
       "activeDeleteDisabled": "I setup attivi non possono essere eliminati.",
       "brakes": "Freni",
-      "captureComponents": "Acquisisci componenti attuali",
-      "captureComponentsHelp": "Salva uno snapshot dei componenti montati in questo setup.",
+      "captureComponents": "Registra i componenti montati",
+      "captureComponentsHelp": "Salva nel setup un elenco dei componenti montati in questo momento.",
       "cassette": "Cassetta",
       "chainLengthLinks": "Lunghezza catena (maglie)",
       "chainring": "Corona",
@@ -7207,7 +7207,7 @@
       "saddleModel": "Modello sella",
       "setActive": "Imposta come attivo",
       "snapshotComponents": "Snapshot di {{count}} componenti",
-      "snapshotNote": "Questo snapshot mostra i componenti montati al salvataggio del setup.",
+      "snapshotNote": "Questo elenco registra solo ciò che era montato al salvataggio. Non cambia nulla sulla bici.",
       "stemLengthMm": "Lunghezza attacco (mm)",
       "tires": "Pneumatici",
       "title": "Setup",
@@ -7222,7 +7222,10 @@
       "flipchip": {
         "high": "Alta",
         "low": "Bassa"
-      }
+      },
+      "snapshotComponents_one": "Montato al salvataggio · {{count}} componente",
+      "snapshotComponents_other": "Montati al salvataggio · {{count}} componenti",
+      "activateHelp": "“Attiva” rende questo il setup attuale della bici. I componenti montati restano come sono."
     },
     "subtypes": {
       "mountain": "MTB",

@@ -7168,8 +7168,8 @@
     "setups": {
       "activeDeleteDisabled": "Active setups cannot be deleted.",
       "brakes": "Brakes",
-      "captureComponents": "Capture current components",
-      "captureComponentsHelp": "Stores a snapshot of the components mounted in this setup.",
+      "captureComponents": "Record the mounted parts",
+      "captureComponentsHelp": "Saves a list of the parts mounted right now with the setup.",
       "cassette": "Cassette",
       "chainLengthLinks": "Chain length (links)",
       "chainring": "Chainring",
@@ -7207,7 +7207,7 @@
       "saddleModel": "Saddle model",
       "setActive": "Mark as active",
       "snapshotComponents": "{{count}} component snapshot",
-      "snapshotNote": "This snapshot shows the components mounted when the setup was saved.",
+      "snapshotNote": "This list only records what was mounted when the setup was saved. It does not change the bike.",
       "stemLengthMm": "Stem length (mm)",
       "tires": "Tires",
       "title": "Setups",
@@ -7222,7 +7222,10 @@
       "flipchip": {
         "high": "High",
         "low": "Low"
-      }
+      },
+      "snapshotComponents_one": "Mounted when saved · {{count}} part",
+      "snapshotComponents_other": "Mounted when saved · {{count}} parts",
+      "activateHelp": "“Activate” makes this the bike’s current setup. The mounted parts stay as they are."
     },
     "subtypes": {
       "mountain": "MTB",

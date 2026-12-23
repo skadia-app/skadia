@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CircleHelp } from 'lucide-react'
 import type { BikeSetupCreatePayload, BikeSetupUpdatePayload } from '@/api/gear'
 import type { BikeSetup } from '@/api/types'
 import { bikeSetupFields, serializeSetupSection, serializeTires } from './bikeSetupFields'
@@ -270,13 +269,9 @@ export default function BikeSetupForm({
           className="mt-0.5 w-3.5 h-3.5 rounded border-neutral-300 dark:border-neutral-600 text-accent-DEFAULT focus:ring-accent-DEFAULT"
         />
         <span className="text-sm text-neutral-700 dark:text-neutral-300">
-          {t('gearPages.setups.captureComponents')}{' '}
-          <span
-            className="inline-block align-[-2px] text-neutral-400 cursor-help"
-            title={t('gearPages.setups.captureComponentsHelp')}
-            aria-label={t('gearPages.setups.captureComponentsHelp')}
-          >
-            <CircleHelp aria-hidden="true" size={14} />
+          {t('gearPages.setups.captureComponents')}
+          <span className="block text-xs text-neutral-500 dark:text-neutral-400">
+            {t('gearPages.setups.captureComponentsHelp')}
           </span>
         </span>
       </label>

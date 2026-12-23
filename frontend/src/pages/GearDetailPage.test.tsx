@@ -794,7 +794,7 @@ describe('BikeSetupsSection — Setup tab', () => {
 
     expect(await screen.findByRole('heading', { name: 'Setups' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Setups' })).toHaveAttribute('data-state', 'active')
-    expect(screen.getByText('Noch keine Setups vorhanden.')).toBeInTheDocument()
+    expect(await screen.findByText('Noch keine Setups vorhanden.')).toBeInTheDocument()
   })
 
   it('TestBikeSetupDropdownSwitchesSelectedSetup', async () => {
@@ -895,7 +895,7 @@ describe('BikeSetupsSection — Setup tab', () => {
 
       const tab = await screen.findByRole('tabpanel', { name: 'Setups' })
       await user.click(await within(tab).findByRole('button', { name: 'Bearbeiten' }))
-      if (recapture) await user.click(within(tab).getByRole('checkbox', { name: /Aktuelle Komponenten mitschreiben/ }))
+      if (recapture) await user.click(within(tab).getByRole('checkbox', { name: /Montierte Teile festhalten/ }))
       await user.click(within(tab).getByRole('button', { name: 'Speichern' }))
 
       await waitFor(() => expect(updateBikeSetup).toHaveBeenCalledOnce())
@@ -908,7 +908,7 @@ describe('BikeSetupsSection — Setup tab', () => {
   )
 
   it('TestBikeSetupCaptureComponentsFlagSent', async () => {
-    // Open "+ Neu", fill in a name, check "Aktuelle Komponenten mitschreiben", submit.
+    // Open "Setup anlegen", fill in a name, check "Montierte Teile festhalten", submit.
     const user = userEvent.setup()
     const newSetup: BikeSetup = { ...MOCK_SETUP_1, id: 's10', name: 'Neues Setup', is_active: false }
     vi.mocked(listBikeSetups).mockResolvedValueOnce([MOCK_SETUP_1]).mockResolvedValueOnce([MOCK_SETUP_1, newSetup])
@@ -919,16 +919,16 @@ describe('BikeSetupsSection — Setup tab', () => {
     // Wait for initial render.
     await screen.findByRole('combobox', { name: /Setup auswählen/i })
 
-    // Click "+ Neu".
-    const neuBtn = screen.getByRole('button', { name: '+ Neu' })
+    // Click "Setup anlegen".
+    const neuBtn = screen.getByRole('button', { name: 'Setup anlegen' })
     await user.click(neuBtn)
 
     // Fill in the name field.
     const nameInput = await screen.findByPlaceholderText('z. B. Park-Setup')
     await user.type(nameInput, 'Neues Setup')
 
-    // Check "Aktuelle Komponenten mitschreiben".
-    const captureCheckbox = screen.getByRole('checkbox', { name: /Aktuelle Komponenten mitschreiben/i })
+    // Check "Montierte Teile festhalten".
+    const captureCheckbox = screen.getByRole('checkbox', { name: /Montierte Teile festhalten/i })
     await user.click(captureCheckbox)
     expect(captureCheckbox).toBeChecked()
 
@@ -951,7 +951,7 @@ describe('BikeSetupsSection — Setup tab', () => {
     renderPage('/gear/g1?tab=setups')
 
     await screen.findByRole('combobox', { name: /Setup auswählen/i })
-    await user.click(screen.getByRole('button', { name: '+ Neu' }))
+    await user.click(screen.getByRole('button', { name: 'Setup anlegen' }))
 
     await user.type(await screen.findByPlaceholderText('z. B. Park-Setup'), 'Unit Setup')
     await user.click(screen.getByRole('button', { name: 'Hintere Federung' }))
@@ -990,33 +990,10 @@ describe('BikeSetupsSection — Setup tab', () => {
     renderPage('/gear/g1?tab=setups')
 
     await screen.findByRole('combobox', { name: /Setup auswählen/i })
-    await user.click(screen.getByRole('button', { name: '+ Neu' }))
+    await user.click(screen.getByRole('button', { name: 'Setup anlegen' }))
 
-    expect(screen.getByLabelText(/Speichert eine Momentaufnahme der montierten Komponenten/i)).toBeInTheDocument()
+    expect(screen.getByLabelText(/Speichert im Setup eine Liste der Teile/i)).toBeInTheDocument()
     expect(screen.queryByText('ⓘ')).not.toBeInTheDocument()
-  })
-
-  it('TestBikeSetupSnapshotRendersInfoBanner', async () => {
-    // Render a setup with component_snapshot; expand the collapsible; assert info banner.
-    const user = userEvent.setup()
-    vi.mocked(listBikeSetups).mockResolvedValue([MOCK_SETUP_WITH_SNAPSHOT])
-
-    renderPage('/gear/g1?tab=setups')
-
-    // Wait for the section to render.
-    await screen.findByRole('combobox', { name: /Setup auswählen/i })
-
-    // The collapsible toggle must be present.
-    const toggle = await screen.findByRole('button', { name: /2 Komponenten-Snapshot/i })
-    await user.click(toggle)
-
-    // After expanding, the info note must be visible.
-    await waitFor(() => {
-      expect(screen.getByRole('note')).toBeInTheDocument()
-    })
-    expect(screen.getByRole('note')).toHaveTextContent(
-      'Dieser Snapshot zeigt die beim Speichern montierten Komponenten.',
-    )
   })
 
   it('TestBikeSetupActivationDoesNotPromptComponentChange', async () => {

@@ -7168,8 +7168,8 @@
     "setups": {
       "activeDeleteDisabled": "Los ajustes activos no se pueden eliminar.",
       "brakes": "Frenos",
-      "captureComponents": "Capturar componentes actuales",
-      "captureComponentsHelp": "Guarda una instantánea de los componentes montados en este ajuste.",
+      "captureComponents": "Registrar las piezas montadas",
+      "captureComponentsHelp": "Guarda en el ajuste una lista de las piezas montadas ahora.",
       "cassette": "Cassette",
       "chainLengthLinks": "Longitud de cadena (eslabones)",
       "chainring": "Plato",
@@ -7207,7 +7207,7 @@
       "saddleModel": "Modelo de sillín",
       "setActive": "Marcar como activo",
       "snapshotComponents": "Instantánea de {{count}} componentes",
-      "snapshotNote": "Esta instantánea muestra los componentes montados al guardar el ajuste.",
+      "snapshotNote": "Esta lista solo registra lo que estaba montado al guardar. No cambia nada en la bicicleta.",
       "stemLengthMm": "Longitud de potencia (mm)",
       "tires": "Neumáticos",
       "title": "Ajustes",
@@ -7222,7 +7222,10 @@
       "flipchip": {
         "high": "Alta",
         "low": "Baja"
-      }
+      },
+      "snapshotComponents_one": "Montado al guardar · {{count}} pieza",
+      "snapshotComponents_other": "Montado al guardar · {{count}} piezas",
+      "activateHelp": "«Activar» convierte este ajuste en el actual de la bicicleta. Las piezas montadas se quedan como están."
     },
     "subtypes": {
       "mountain": "MTB",

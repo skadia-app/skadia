@@ -10,9 +10,16 @@ import {
   type BikeSetupCreatePayload,
   type BikeSetupUpdatePayload,
 } from '@/api/gear'
+import type { BikeSetupComponentSnapshot } from '@/api/types'
+import { linkClass, mutedClass, secondaryClass, inputClass } from '../workshop/controls'
+import { partPositionLabel } from '@/components/gear/workshop/partPresentation'
+import { supportedLanguageFrom } from '@/i18n/localizedString'
+import { useGearSchema } from '@/lib/gearSchema'
+import { componentTypeLabel } from '@/lib/gearSchemaHelpers'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { formatWeight } from '@/lib/units'
 import BikeSetupForm from './BikeSetupForm'
+import { gearCard, gearCardHeader, gearCardTitle } from './gearCard'
 
 export default function BikeSetupsSection({ gearId }: { gearId: string }) {
   const { t } = useTranslation()
@@ -21,7 +28,6 @@ export default function BikeSetupsSection({ gearId }: { gearId: string }) {
   const [creating, setCreating] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [snapshotOpen, setSnapshotOpen] = useState(false)
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
 
   const { data: setups } = useQuery({
@@ -31,7 +37,6 @@ export default function BikeSetupsSection({ gearId }: { gearId: string }) {
 
   const selectedSetup =
     setups?.find(setup => setup.id === selectedId) ?? setups?.find(setup => setup.is_active) ?? setups?.[0]
-  const resolvedSelectedId = selectedSetup?.id ?? null
 
   const createMut = useMutation({
     mutationFn: (data: BikeSetupCreatePayload) => createBikeSetup(gearId, data),
@@ -66,142 +71,109 @@ export default function BikeSetupsSection({ gearId }: { gearId: string }) {
 
   const canDelete = selectedSetup != null && (setups?.length ?? 0) > 1 && !selectedSetup.is_active
 
-  if (!setups || setups.length === 0) {
-    return (
-      <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-4">
-        <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-3">
-          {t('gearPages.setups.title')}
-        </h2>
-        {creating ? (
-          <BikeSetupForm
-            onSave={data => createMut.mutate(data)}
-            onCancel={() => setCreating(false)}
-            isSaving={createMut.isPending}
-          />
-        ) : (
-          <div className="text-center py-4">
-            <p className="text-sm text-neutral-400 mb-3">{t('gearPages.setups.empty')}</p>
-            <button
-              onClick={() => setCreating(true)}
-              className="px-3 py-1.5 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 cursor-pointer"
-            >
-              {t('gearPages.setups.new')}
-            </button>
-          </div>
-        )}
-      </div>
-    )
-  }
+  const deleteBlocked = canDelete
+    ? undefined
+    : t(selectedSetup?.is_active ? 'gearPages.setups.activeDeleteDisabled' : 'gearPages.setups.minimumOne')
+  const createForm = (
+    <BikeSetupForm
+      onSave={data => createMut.mutate(data)}
+      onCancel={() => setCreating(false)}
+      isSaving={createMut.isPending}
+    />
+  )
 
   return (
-    <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-4">
-      {/* Header row: dropdown + action buttons */}
-      <div className="flex flex-wrap items-center gap-2 mb-4">
-        <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mr-1">
+    <section className={gearCard} aria-labelledby="bike-setups-title">
+      <div className={gearCardHeader}>
+        <h2 id="bike-setups-title" className={gearCardTitle}>
           {t('gearPages.setups.title')}
         </h2>
-
-        {/* Setup selector dropdown */}
-        <select
-          value={resolvedSelectedId ?? ''}
-          onChange={e => {
-            setSelectedId(e.target.value)
-            setEditingId(null)
-            setSnapshotOpen(false)
-          }}
-          className="flex-1 min-w-0 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm px-2.5 py-1.5 text-neutral-900 dark:text-neutral-100 cursor-pointer"
-          aria-label={t('gearPages.setups.choose')}
-        >
-          {setups.map(s => (
-            <option key={s.id} value={s.id}>
-              {s.is_active ? `✓ ${s.name} (${t('gearPages.status.active').toLocaleLowerCase()})` : s.name}
-            </option>
-          ))}
-        </select>
-
-        {/* Edit */}
-        {editingId !== resolvedSelectedId && (
-          <button
-            onClick={() => setEditingId(resolvedSelectedId)}
-            className="text-xs text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-300 cursor-pointer"
-          >
-            {t('gearPages.actions.edit')}
-          </button>
-        )}
-
         {!creating && (
           <button
+            type="button"
+            className={secondaryClass}
             onClick={() => {
               setCreating(true)
               setEditingId(null)
             }}
-            className="text-xs text-accent-DEFAULT hover:text-accent-600 cursor-pointer"
           >
-            {t('gearPages.setups.newShort')}
-          </button>
-        )}
-
-        {/* Activate: only when not already active */}
-        {selectedSetup && !selectedSetup.is_active && (
-          <button
-            onClick={() => activateMut.mutate(selectedSetup.id)}
-            disabled={activateMut.isPending}
-            className="text-xs text-emerald-500 hover:text-emerald-700 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {t('gearPages.statusActions.activate')}
-          </button>
-        )}
-
-        {/* Delete: disabled when only setup or active */}
-        {deleteConfirmId === resolvedSelectedId ? (
-          <span className="flex items-center gap-1 text-xs">
-            <span className="text-neutral-500">{t('gearPages.common.areYouSure')}</span>
-            <button
-              onClick={() => selectedSetup && deleteMut.mutate(selectedSetup.id)}
-              disabled={deleteMut.isPending}
-              className="text-rose-600 hover:text-rose-800 cursor-pointer disabled:opacity-50"
-            >
-              {t('gearPages.common.yes')}
-            </button>
-            <button
-              onClick={() => setDeleteConfirmId(null)}
-              className="text-neutral-500 hover:text-neutral-700 cursor-pointer"
-            >
-              {t('gearPages.common.no')}
-            </button>
-          </span>
-        ) : (
-          <button
-            onClick={() => canDelete && setDeleteConfirmId(resolvedSelectedId)}
-            disabled={!canDelete}
-            title={
-              !canDelete
-                ? selectedSetup?.is_active
-                  ? t('gearPages.setups.activeDeleteDisabled')
-                  : t('gearPages.setups.minimumOne')
-                : undefined
-            }
-            className="text-xs text-rose-500 hover:text-rose-700 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            {t('gearPages.actions.delete')}
+            {t('gearPages.setups.new')}
           </button>
         )}
       </div>
 
-      {/* Create form */}
       {creating && (
-        <div className="mb-4 rounded-lg border border-neutral-200 dark:border-neutral-800 p-3">
-          <BikeSetupForm
-            onSave={data => createMut.mutate(data)}
-            onCancel={() => setCreating(false)}
-            isSaving={createMut.isPending}
-          />
-        </div>
+        <div className="border-b border-neutral-200 p-4 last:border-b-0 dark:border-neutral-800">{createForm}</div>
       )}
+      {setups && !selectedSetup && !creating && <p className={`${mutedClass} p-4`}>{t('gearPages.setups.empty')}</p>}
 
-      {/* Detail panel for selected setup */}
       {selectedSetup && (
-        <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3">
+        <div className="space-y-4 p-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={selectedSetup.id}
+              onChange={e => {
+                setSelectedId(e.target.value)
+                setEditingId(null)
+                setDeleteConfirmId(null)
+              }}
+              className={`${inputClass} cursor-pointer sm:w-80`}
+              aria-label={t('gearPages.setups.choose')}
+            >
+              {setups?.map(s => (
+                <option key={s.id} value={s.id}>
+                  {s.is_active ? `✓ ${s.name} (${t('gearPages.status.active').toLocaleLowerCase()})` : s.name}
+                </option>
+              ))}
+            </select>
+            {!selectedSetup.is_active && (
+              <button
+                type="button"
+                className={secondaryClass}
+                aria-describedby="bike-setup-activate-help"
+                onClick={() => activateMut.mutate(selectedSetup.id)}
+                disabled={activateMut.isPending}
+              >
+                {t('gearPages.statusActions.activate')}
+              </button>
+            )}
+            {editingId !== selectedSetup.id && (
+              <button type="button" className={secondaryClass} onClick={() => setEditingId(selectedSetup.id)}>
+                {t('gearPages.actions.edit')}
+              </button>
+            )}
+            {deleteConfirmId === selectedSetup.id ? (
+              <span className="flex items-center gap-2 text-sm">
+                <span>{t('gearPages.common.areYouSure')}</span>
+                <button
+                  type="button"
+                  className={secondaryClass}
+                  onClick={() => deleteMut.mutate(selectedSetup.id)}
+                  disabled={deleteMut.isPending}
+                >
+                  {t('gearPages.common.yes')}
+                </button>
+                <button type="button" className={secondaryClass} onClick={() => setDeleteConfirmId(null)}>
+                  {t('gearPages.common.no')}
+                </button>
+              </span>
+            ) : (
+              <button
+                type="button"
+                className={secondaryClass}
+                aria-describedby={deleteBlocked ? 'bike-setup-delete-help' : undefined}
+                onClick={() => setDeleteConfirmId(selectedSetup.id)}
+                disabled={!canDelete}
+              >
+                {t('gearPages.actions.delete')}
+              </button>
+            )}
+          </div>
+          <div className={`${mutedClass} space-y-1`}>
+            {!selectedSetup.is_active && <p id="bike-setup-activate-help">{t('gearPages.setups.activateHelp')}</p>}
+            {deleteBlocked && <p id="bike-setup-delete-help">{deleteBlocked}</p>}
+          </div>
+
           {editingId === selectedSetup.id ? (
             <BikeSetupForm
               setup={selectedSetup}
@@ -210,18 +182,18 @@ export default function BikeSetupsSection({ gearId }: { gearId: string }) {
               isSaving={updateMut.isPending}
             />
           ) : (
-            <div className="space-y-2 text-sm">
+            <div className="space-y-3 border-t border-neutral-200 pt-4 text-sm dark:border-neutral-800">
               <div className="flex items-center gap-2">
-                <span className="font-medium text-neutral-900 dark:text-neutral-100">{selectedSetup.name}</span>
+                <h3 className="font-medium text-neutral-900 dark:text-neutral-100">{selectedSetup.name}</h3>
                 {selectedSetup.is_active && (
-                  <span className="px-1.5 py-0.5 rounded text-xs font-medium bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400">
+                  <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-xs font-medium text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400">
                     {t('gearPages.status.active')}
                   </span>
                 )}
               </div>
 
               {(selectedSetup.intended_use || selectedSetup.rider_weight_kg) && (
-                <div className="text-xs text-neutral-500 dark:text-neutral-400 flex gap-3">
+                <div className={`${mutedClass} flex flex-wrap gap-x-4`}>
                   {selectedSetup.intended_use && (
                     <span>{t('gearPages.setups.intendedUseValue', { value: selectedSetup.intended_use })}</span>
                   )}
@@ -235,8 +207,8 @@ export default function BikeSetupsSection({ gearId }: { gearId: string }) {
                 </div>
               )}
 
-              {/* JSONB section tags */}
-              <div className="flex flex-wrap gap-1.5">
+              {/* The areas for which the setup holds values. */}
+              <div className="flex flex-wrap gap-1.5 empty:hidden">
                 {selectedSetup.suspension_front && <SetupTag label={t('gearPages.setups.frontSuspension')} />}
                 {selectedSetup.suspension_rear && <SetupTag label={t('gearPages.setups.rearSuspension')} />}
                 {selectedSetup.tires && <SetupTag label={t('gearPages.setups.tires')} />}
@@ -245,59 +217,51 @@ export default function BikeSetupsSection({ gearId }: { gearId: string }) {
                 {selectedSetup.drivetrain && <SetupTag label={t('gearPages.setups.drivetrain')} />}
               </div>
 
-              {/* Component snapshot section */}
               {selectedSetup.component_snapshot && (
-                <div className="mt-2">
-                  <button
-                    type="button"
-                    onClick={() => setSnapshotOpen(o => !o)}
-                    className="flex items-center gap-1 text-xs text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 cursor-pointer"
-                    aria-expanded={snapshotOpen}
-                  >
-                    <span>{snapshotOpen ? '▼' : '▶'}</span>
-                    <span>
-                      {t('gearPages.setups.snapshotComponents', {
-                        count: selectedSetup.component_snapshot.components.length,
-                      })}
-                    </span>
-                  </button>
-                  {snapshotOpen && (
-                    <div className="mt-1.5 rounded-lg border border-neutral-100 dark:border-neutral-800 p-2 space-y-1">
-                      <p
-                        className="text-xs text-neutral-500 dark:text-neutral-400 flex items-start gap-1"
-                        role="note"
-                        aria-label={t('gearPages.setups.snapshotNote')}
-                      >
-                        <span>ℹ</span>
-                        <span>{t('gearPages.setups.snapshotNote')}</span>
-                      </p>
-                      <ul className="space-y-0.5">
-                        {selectedSetup.component_snapshot.components.map(c => (
-                          <li key={c.id} className="text-xs text-neutral-700 dark:text-neutral-300">
-                            <span className="font-medium">{c.name}</span>
-                            <span className="text-neutral-500 dark:text-neutral-500"> · {c.type}</span>
-                            {(c.brand || c.model) && (
-                              <span className="text-neutral-500 dark:text-neutral-500">
-                                {' · '}
-                                {[c.brand, c.model].filter(Boolean).join(' ')}
-                              </span>
-                            )}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                </div>
+                <SetupParts key={selectedSetup.id} snapshot={selectedSetup.component_snapshot} />
               )}
 
               {selectedSetup.notes && (
-                <p className="text-xs text-neutral-500 dark:text-neutral-400 italic">{selectedSetup.notes}</p>
+                <p className={`${mutedClass} max-w-prose whitespace-pre-wrap`}>{selectedSetup.notes}</p>
               )}
             </div>
           )}
         </div>
       )}
-    </div>
+    </section>
+  )
+}
+
+/** The parts mounted when the setup was saved: a record only, so using the setup does not mount them again. */
+function SetupParts({ snapshot }: { snapshot: BikeSetupComponentSnapshot }) {
+  const { t, i18n } = useTranslation()
+  const schema = useGearSchema()
+  const language = supportedLanguageFrom(i18n.language)
+  // The record also lists parts that had already left the bike or were stored.
+  const mounted = snapshot.components.filter(part => part.status === 'active' && !part.removed_at)
+  return (
+    <details>
+      <summary className={`${linkClass} w-fit`}>
+        {t('gearPages.setups.snapshotComponents', { count: mounted.length })}
+      </summary>
+      <p className={`${mutedClass} mt-2`}>{t('gearPages.setups.snapshotNote')}</p>
+      <ul className="mt-2 divide-y divide-neutral-200 border-y border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
+        {mounted.map(part => {
+          const facts = [
+            part.slot_key
+              ? partPositionLabel(part.slot_key, undefined, language, schema)
+              : (componentTypeLabel(schema, part.type_key || part.type, language) ?? part.type),
+            [part.brand, part.model].filter(Boolean).join(' '),
+          ].filter(fact => fact && fact !== part.name)
+          return (
+            <li key={part.id} className="grid gap-x-4 py-1.5 sm:grid-cols-2">
+              <span className="font-medium wrap-anywhere">{part.name}</span>
+              <span className="text-neutral-600 wrap-anywhere dark:text-neutral-400">{facts.join(' · ')}</span>
+            </li>
+          )
+        })}
+      </ul>
+    </details>
   )
 }
 
