@@ -124,16 +124,12 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
     (mode === 'draw' && drawing.changed) ||
     (mode === 'checkpoint' && checkpointControls.length > 0)
 
-  const { modalRootRef, handleClose, discardDialogOpen, cancelDiscard, confirmDiscard } = useSegmentDismissal(
-    isDirty,
-    onClose,
-    {
-      cancelDialog: privacyConfirmOpen ? cancelPublication : null,
-      closeSheet: sheetOpen ? closeDetails : null,
-      stepBack,
-    },
-  )
-  const drawingKeysOn = mode === 'draw' && !discardDialogOpen && !privacyConfirmOpen && !sheetOpen
+  const { modalRootRef, isAsking, requestClose, keep, discard } = useSegmentDismissal(isDirty, onClose, {
+    cancelDialog: privacyConfirmOpen ? cancelPublication : null,
+    closeSheet: sheetOpen ? closeDetails : null,
+    stepBack,
+  })
+  const drawingKeysOn = mode === 'draw' && !isAsking && !privacyConfirmOpen && !sheetOpen
   const workAreaRef = useRef<HTMLDivElement | null>(null)
   useSegmentDrawingKeys(drawingKeysOn, drawing, nudgeSelected, workAreaRef)
   useUndoShortcuts({ undo: drawing.undo, redo: drawing.redo, enabled: drawingKeysOn })
@@ -165,7 +161,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
         onSelectStyle={setMapStyle}
         heatmapOn={heatmapOn}
         onToggleHeatmap={() => setHeatmapOn(value => !value)}
-        onClose={handleClose}
+        onClose={requestClose}
       />
 
       {/* The details beside map and bar. On a phone they lie above the map, and the bar stays visible:
@@ -242,14 +238,14 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
         </div>
       </div>
 
-      {discardDialogOpen && (
+      {isAsking && (
         <SegmentEditorConfirmationDialog
           id={discardDialogId}
           title={t('segmentEditor.discard.title')}
           message={t('segmentEditor.discard.message')}
           confirmLabel={t('segmentEditor.discard.confirm')}
-          onCancel={cancelDiscard}
-          onConfirm={confirmDiscard}
+          onCancel={keep}
+          onConfirm={discard}
         />
       )}
       {privacyConfirmOpen && (

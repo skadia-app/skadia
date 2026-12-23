@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
+import { useDiscardQuestion } from '@/hooks/useDiscardQuestion'
 import { hasOwnUndo } from '@/hooks/useUndoShortcuts'
-import { useWarnBeforeUnload } from '@/hooks/useWarnBeforeUnload'
 
 /** In a text field Escape belongs to the field. */
 function isTextField(target: EventTarget | null): boolean {
@@ -53,33 +53,19 @@ export function useSegmentDismissal(
   onClose: () => void,
   { cancelDialog, closeSheet, stepBack }: EscapeSteps = {},
 ) {
-  // ── Discard-confirmation dialog ──────────────────────────────────────────
-  const [discardDialogOpen, setDiscardDialogOpen] = useState(false)
-
-  const cancelDiscard = useCallback(() => setDiscardDialogOpen(false), [])
-
-  const handleClose = useCallback(() => {
-    if (isDirty) {
-      // Show the custom discard dialog instead of native window.confirm.
-      setDiscardDialogOpen(true)
-      return
-    }
-    onClose()
-  }, [isDirty, onClose])
+  const { isAsking, requestClose, keep, discard } = useDiscardQuestion(isDirty, onClose)
 
   useEffect(() => {
     // Each press does one thing, the first that applies.
     const h = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return
-      const closeTopmost = discardDialogOpen ? cancelDiscard : (cancelDialog ?? closeSheet)
+      const closeTopmost = isAsking ? keep : (cancelDialog ?? closeSheet)
       if (closeTopmost) closeTopmost()
-      else if (!isTextField(e.target) && !stepBack?.()) handleClose()
+      else if (!isTextField(e.target) && !stepBack?.()) requestClose()
     }
     window.addEventListener('keydown', h)
     return () => window.removeEventListener('keydown', h)
-  }, [handleClose, discardDialogOpen, cancelDiscard, cancelDialog, closeSheet, stepBack])
-
-  useWarnBeforeUnload(isDirty)
+  }, [requestClose, isAsking, keep, cancelDialog, closeSheet, stepBack])
 
   // ── Body-scroll-lock (B2) ────────────────────────────────────────────────
   useEffect(() => {
@@ -92,10 +78,5 @@ export function useSegmentDismissal(
 
   const modalRootRef = useFocusTrap()
 
-  const confirmDiscard = useCallback(() => {
-    setDiscardDialogOpen(false)
-    onClose()
-  }, [onClose])
-
-  return { modalRootRef, handleClose, discardDialogOpen, cancelDiscard, confirmDiscard }
+  return { modalRootRef, isAsking, requestClose, keep, discard }
 }
