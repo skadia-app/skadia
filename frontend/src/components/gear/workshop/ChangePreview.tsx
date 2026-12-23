@@ -14,7 +14,9 @@ import {
 import { ModalShell } from '@/components/ui/ModalShell'
 import { Spinner } from '@/components/ui/Spinner'
 import { ChangePreviewContent } from './ChangePreviewContent'
+import { choiceIssues, IssueChoice } from './IssueChoice'
 import { previewIssues } from './previewIssues'
+import { previewLabel } from './previewNames'
 import { OutdatedDraft } from './rebase'
 import { previewRefusal, problemRefusal, type Refusal } from './refusal'
 import { previewFailure, workshopProblemMessage, workshopRecovery } from './workshopProblem'
@@ -37,7 +39,9 @@ interface ChangePreviewProps {
   targetLabel?: (target: WorkshopTarget) => string | undefined
   /** The changes come straight from a button, so leaving gives them up instead of returning to a form. */
   direct?: boolean
-  children?: (preview: WorkshopPreview) => ReactNode
+  /** Answers given to earlier previews of the same work, e.g. before the batch was amended. */
+  answers?: Readonly<Record<string, string>>
+  children?: (preview: WorkshopPreview, answers: Readonly<Record<string, string>>) => ReactNode
 }
 
 type Failure = ReturnType<typeof previewFailure>
@@ -70,6 +74,7 @@ function PreviewDialog({
   outdated: opensOutdated,
   targetLabel,
   direct,
+  answers: earlierAnswers,
   children,
   scope,
 }: ChangePreviewProps & { scope: ReturnType<typeof useWorkshopScope> }) {
@@ -81,6 +86,9 @@ function PreviewDialog({
   const [initial] = useState(() => structuredClone(request))
   const batch = useRef(initial)
   const [firstRefresh] = useState(() => (opensOutdated ? refreshRequest : undefined))
+  // Every answer given in this dialog. A refreshed or amended batch starts
+  // without decisions; questions its preview asks again keep their answers.
+  const answers = useRef<Record<string, string>>({ ...earlierAnswers, ...initial.decisions })
   const mounted = useRef(false)
   const busy = useRef(false)
   useLayoutEffect(() => {
@@ -100,7 +108,20 @@ function PreviewDialog({
       try {
         if (refresh) batch.current = structuredClone(await refresh(structuredClone(batch.current)))
         if (!active()) return
-        const result = await previewBatch(batch.current)
+        let result = await previewBatch(batch.current)
+        // The server accepts only decisions its preview asks for, so earlier
+        // answers are added as their questions reappear. Each round answers at
+        // least one more question; the bound only guards against a server loop.
+        for (let round = 0; round < 10 && active(); round++) {
+          const decisions = batch.current.decisions ?? {}
+          const carried = (result.issues ?? []).flatMap(issue => {
+            const choice = answers.current[issue.key]
+            return choice && !(issue.key in decisions) && issue.choices?.includes(choice) ? [[issue.key, choice]] : []
+          })
+          if (!carried.length) break
+          batch.current = { ...batch.current, decisions: { ...decisions, ...Object.fromEntries(carried) } }
+          result = await previewBatch(batch.current)
+        }
         if (!active()) return
         if (result.revision !== batch.current.revision || !result.digest) {
           setStage({ kind: 'failed', error: { kind: 'changed' } })
@@ -124,6 +145,11 @@ function PreviewDialog({
   useEffect(() => {
     void load(firstRefresh)
   }, [load, firstRefresh])
+
+  function answer(key: string, choice: string) {
+    answers.current[key] = choice
+    void load(async prior => ({ ...prior, decisions: { ...prior.decisions, [key]: choice } }))
+  }
 
   async function commit(body: WorkshopCommitRequest) {
     if (busy.current || !active()) return
@@ -164,6 +190,7 @@ function PreviewDialog({
     else onBack()
   }
   const preview = stage.kind === 'review' ? stage.preview : undefined
+  const label = preview ? previewLabel(preview, targetLabel) : targetLabel
   const blocked = !!preview && previewIssues(preview).blocked
 
   return createPortal(
@@ -209,7 +236,33 @@ function PreviewDialog({
         {preview && (
           <div className="space-y-4">
             <ChangePreviewContent preview={preview} zone={zone} targetLabel={targetLabel} />
-            {children?.(preview)}
+            {preview.issues?.map(issue =>
+              choiceIssues.has(issue.code) && issue.choices?.length ? (
+                <IssueChoice
+                  key={issue.key}
+                  issue={issue}
+                  zone={zone}
+                  targetLabel={label}
+                  onChoose={choice => answer(issue.key, choice)}
+                />
+              ) : null,
+            )}
+            {preview.issues?.map(issue => {
+              if (issue.code !== 'rotation_transfer' || !issue.choices?.includes('transfer')) return null
+              return (
+                <button
+                  key={issue.key}
+                  type="button"
+                  className={secondaryClass}
+                  onClick={() => answer(issue.key, 'transfer')}
+                >
+                  {t('workshop.changes.preview.transferGroup', {
+                    part: label?.(issue.target) ?? t('workshop.changes.targets.part'),
+                  })}
+                </button>
+              )
+            })}
+            {children?.(preview, { ...answers.current })}
           </div>
         )}
       </div>

@@ -237,12 +237,254 @@ it('keeps the way back in place while the preview loads', async () => {
   expect(back).toHaveFocus()
 })
 
+it('reviews the exact approved membership transfer before confirming', async () => {
+  apiClient
+    .mockResolvedValueOnce({
+      ...preview,
+      issues: [{ key: 'transfer1', code: 'rotation_transfer', severity: 'blocking', target, choices: ['transfer'] }],
+    })
+    .mockResolvedValueOnce({ ...preview, digest: 'accepted' })
+    .mockResolvedValueOnce({ revision: '2', operationIds: ['new-id'] })
+  const { request, onCommitted } = await setup()
+  fireEvent.click(screen.getByRole('button', { name: 'Gruppenwechsel für Kette Nr. 12 bestätigen' }))
+  await screen.findByRole('button', { name: 'Änderung übernehmen' })
+  expect(onCommitted).not.toHaveBeenCalled()
+  confirm()
+  await waitFor(() => expect(onCommitted).toHaveBeenCalledOnce())
+  expect(apiClient).toHaveBeenNthCalledWith(
+    3,
+    '/gear/workshop/commit',
+    expect.objectContaining({ body: { ...request, decisions: { transfer1: 'transfer' }, digest: 'accepted' } }),
+  )
+})
+
+it('asks each merge question and sends the answers as decisions', async () => {
+  const bike = { kind: 'gear', id: 'duplicate' }
+  const opening = {
+    key: 'merge:duplicate:opening:distance_m',
+    code: 'mergeOpening',
+    severity: 'blocking',
+    target: bike,
+    parameters: {
+      metric: 'distance_m',
+      source: { target: bike, at: '2026-01-01T00:00:00Z', value: 120000, source: 'manual', estimated: false },
+      primary: { target: bike, at: '2026-01-01T00:00:00Z', value: 80000, source: 'manual', estimated: false },
+    },
+    choices: ['source', 'primary'],
+  }
+  const event = {
+    key: 'merge:duplicate:event:operation:a:operation:b',
+    code: 'mergeDuplicateEvent',
+    severity: 'blocking',
+    target: bike,
+    parameters: {
+      source: { kind: 'service', at: '2026-02-03T09:00:00Z' },
+      primary: { kind: 'service', at: '2026-02-03T09:00:00Z' },
+    },
+    choices: ['same', 'separate'],
+  }
+  apiClient
+    .mockResolvedValueOnce({ ...preview, issues: [opening, event] })
+    .mockResolvedValueOnce({ ...preview, issues: [event] })
+    .mockResolvedValueOnce({ ...preview, digest: 'answered' })
+    .mockResolvedValueOnce({ revision: '2', operationIds: ['merge-id'] })
+  const { request, onCommitted } = await setup()
+  expect(screen.getByRole('button', { name: 'Änderung übernehmen' })).toBeDisabled()
+  expect(
+    screen.getByRole('group', { name: 'Distanz: Welcher Anfangsstand gilt für Kette Nr. 12?' }),
+  ).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Behalten (80,0 km)' }))
+  await screen.findByRole('group', { name: /^Ist das derselbe Eintrag\? Wartung · .+ und Wartung · .+/ })
+  fireEvent.click(await screen.findByRole('button', { name: 'Derselbe Eintrag' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Änderung übernehmen' })).toBeEnabled())
+  confirm()
+  await waitFor(() => expect(onCommitted).toHaveBeenCalledOnce())
+  expect(apiClient).toHaveBeenNthCalledWith(
+    4,
+    '/gear/workshop/commit',
+    expect.objectContaining({
+      body: { ...request, decisions: { [opening.key]: 'primary', [event.key]: 'same' }, digest: 'answered' },
+    }),
+  )
+})
+
+it('asks before a recorded mounting yields to the stated one', async () => {
+  const overlap = {
+    key: 'mountOverlap:part:other:2026-03-10T08:00:00Z:later',
+    code: 'mountOverlap',
+    severity: 'blocking',
+    target,
+    parameters: { partId: 'other', start: '2026-03-10T08:00:00Z', later: true },
+    choices: ['confirm'],
+  }
+  apiClient
+    .mockResolvedValueOnce({ ...preview, issues: [overlap] })
+    .mockResolvedValueOnce({ ...preview, digest: 'confirmed' })
+  await setup()
+  expect(screen.getByRole('button', { name: 'Änderung übernehmen' })).toBeDisabled()
+  expect(screen.getByRole('group', { name: /^Ab 10\. März 2026, 09:00 ist .+ eingetragen\. Soll/ })).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Ja, so übernehmen' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Änderung übernehmen' })).toBeEnabled())
+  expect(apiClient).toHaveBeenLastCalledWith(
+    '/gear/workshop/preview',
+    expect.objectContaining({ body: expect.objectContaining({ decisions: { [overlap.key]: 'confirm' } }) }),
+  )
+})
+
+it('lets the owner keep later work on a part that a swap no longer installs', async () => {
+  const follower = {
+    key: 'replacement:swap-op:service-op',
+    code: 'replacement_follower',
+    severity: 'blocking',
+    target,
+    parameters: { changeId: 'swap-op', operationId: 'service-op', at: '2026-03-10T08:00:00Z', kind: 'service' },
+    choices: ['retain'],
+  }
+  apiClient
+    .mockResolvedValueOnce({ ...preview, issues: [follower] })
+    .mockResolvedValueOnce({ ...preview, digest: 'retained' })
+    .mockResolvedValueOnce({ revision: '2', operationIds: ['new-id'] })
+  const { request, onCommitted } = await setup()
+  expect(screen.getByRole('button', { name: 'Änderung übernehmen' })).toBeDisabled()
+  expect(
+    screen.getByText(
+      'Ein späterer Vorgang betrifft ein Teil, dessen Einbau jetzt wegfällt. Behalte ihn unverändert oder korrigiere bzw. storniere ihn mit.',
+    ),
+  ).toBeInTheDocument()
+  expect(
+    screen.getByRole('group', {
+      name: 'Wartung am 10. März 2026, 09:00 an Kette Nr. 12 baut auf einem Einbau auf, der jetzt wegfällt. Soll dieser Eintrag unverändert bleiben?',
+    }),
+  ).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Unverändert behalten' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Änderung übernehmen' })).toBeEnabled())
+  confirm()
+  await waitFor(() => expect(onCommitted).toHaveBeenCalledOnce())
+  expect(apiClient).toHaveBeenNthCalledWith(
+    2,
+    '/gear/workshop/preview',
+    expect.objectContaining({ body: { ...request, decisions: { [follower.key]: 'retain' } } }),
+  )
+  expect(apiClient).toHaveBeenNthCalledWith(
+    3,
+    '/gear/workshop/commit',
+    expect.objectContaining({ body: { ...request, decisions: { [follower.key]: 'retain' }, digest: 'retained' } }),
+  )
+})
+
 it('warns of a part of another kind without keeping the change off', async () => {
   const issue = { key: 'type:part', code: 'incompatibleType', severity: 'warning', target }
   apiClient.mockResolvedValueOnce({ ...preview, issues: [issue] })
   await setup()
   expect(screen.getByText('Der Teiletyp passt nicht an diesen Platz.')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Änderung übernehmen' })).toBeEnabled()
+})
+
+it('formats the amounts of a possibly duplicate booking in the user language', async () => {
+  const bike = { kind: 'gear', id: 'duplicate' }
+  apiClient.mockResolvedValueOnce({
+    ...preview,
+    issues: [
+      {
+        key: 'merge:duplicate:event:posting:a:posting:b',
+        code: 'mergeDuplicateEvent',
+        severity: 'blocking',
+        target: bike,
+        parameters: {
+          source: { kind: 'cost', amount: '1234.5', currency: 'EUR' },
+          primary: { kind: 'cost', amount: '12', currency: 'EUR' },
+        },
+        choices: ['same', 'separate'],
+      },
+    ],
+  })
+  await setup()
+  expect(
+    screen.getByRole('group', {
+      name: /^Ist das derselbe Eintrag\? Buchung · 1\.234,50\s€ und Buchung · 12,00\s€$/,
+    }),
+  ).toBeInTheDocument()
+})
+
+describe('Answers to preview questions', () => {
+  const bike = { kind: 'gear', id: 'duplicate' }
+  const opening = {
+    key: 'merge:duplicate:opening:distance_m',
+    code: 'mergeOpening',
+    severity: 'blocking',
+    target: bike,
+    parameters: {
+      metric: 'distance_m',
+      source: { target: bike, at: '2026-01-01T00:00:00Z', value: 120000, source: 'manual', estimated: false },
+      primary: { target: bike, at: '2026-01-01T00:00:00Z', value: 80000, source: 'manual', estimated: false },
+    },
+    choices: ['source', 'primary'],
+  }
+
+  it('keeps an answer when the preview is refreshed after a stale commit', async () => {
+    apiClient
+      .mockResolvedValueOnce({ ...preview, issues: [opening] })
+      .mockResolvedValueOnce({ ...preview, digest: 'answered' })
+      .mockRejectedValueOnce(new ApiError(409, 'changed'))
+      .mockResolvedValueOnce({ ...preview, revision: '2', issues: [opening] })
+      .mockResolvedValueOnce({ ...preview, revision: '2', digest: 'answered-again' })
+      .mockResolvedValueOnce({ revision: '3', operationIds: ['new-id'] })
+    const { request, onCommitted } = await setup()
+    fireEvent.click(screen.getByRole('button', { name: 'Behalten (80,0 km)' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Änderung übernehmen' })).toBeEnabled())
+    confirm()
+    fireEvent.click(await screen.findByRole('button', { name: 'Erneut prüfen' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Änderung übernehmen' })).toBeEnabled())
+    expect(screen.queryByRole('group')).toBeNull()
+    expect(apiClient).toHaveBeenNthCalledWith(
+      5,
+      '/gear/workshop/preview',
+      expect.objectContaining({ body: { ...request, revision: '2', decisions: { [opening.key]: 'primary' } } }),
+    )
+    confirm()
+    await waitFor(() => expect(onCommitted).toHaveBeenCalledOnce())
+    expect(apiClient).toHaveBeenNthCalledWith(
+      6,
+      '/gear/workshop/commit',
+      expect.objectContaining({
+        body: { ...request, revision: '2', decisions: { [opening.key]: 'primary' }, digest: 'answered-again' },
+      }),
+    )
+  })
+
+  it('applies answers of an amended batch only to the questions its preview asks', async () => {
+    const seen: Record<string, string>[] = []
+    apiClient
+      .mockResolvedValueOnce({ ...preview, issues: [opening] })
+      .mockResolvedValueOnce({ ...preview, digest: 'answered' })
+    const request = createWorkshopRequest('1', changes)
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ChangePreview
+          request={request}
+          zone="Europe/Berlin"
+          onBack={vi.fn()}
+          onCommitted={vi.fn()}
+          refreshRequest={() => Promise.resolve(request)}
+          answers={{ [opening.key]: 'primary', 'transfer:gone': 'transfer' }}
+        >
+          {(_, answers) => {
+            seen.push(answers)
+            return null
+          }}
+        </ChangePreview>
+      </QueryClientProvider>,
+    )
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Änderung übernehmen' })).toBeEnabled())
+    expect(apiClient).toHaveBeenNthCalledWith(1, '/gear/workshop/preview', expect.objectContaining({ body: request }))
+    expect(apiClient).toHaveBeenNthCalledWith(
+      2,
+      '/gear/workshop/preview',
+      expect.objectContaining({ body: { ...request, decisions: { [opening.key]: 'primary' } } }),
+    )
+    // Answers travel on to a further amendment of the batch.
+    expect(seen.at(-1)).toEqual({ [opening.key]: 'primary', 'transfer:gone': 'transfer' })
+  })
 })
 
 describe('a refused change', () => {
