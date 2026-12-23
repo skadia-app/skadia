@@ -270,4 +270,19 @@ describe('Explanations before editing', () => {
     click('Fields')
     expect(screen.getByText('Finish').closest('li')).toHaveTextContent('Text · for example nickel')
   })
+  it('keeps the choice of the equipment a template is built from across views', async () => {
+    const { unmount } = await show(rows)
+    click('Create a template from existing equipment')
+    set('Equipment or assembly', 'gear:g')
+    expect(
+      screen.getByText(/Free positions the template keeps: .*Front wheel.*Chain · instead of Belt/),
+    ).toBeInTheDocument()
+    unmount()
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CatalogManager revision="r1" onReview={vi.fn()} {...rows} />
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByLabelText('Equipment or assembly')).toHaveValue('gear:g')
+  })
 })

@@ -15,6 +15,8 @@ import { fieldValueText } from '../partFields'
 import { danger, useLabels } from './controls'
 import { AttributeEditor, EquipmentType, PartType } from './Types'
 import { TemplateEditor } from './TemplateEditor'
+import type { Definitions } from './capture'
+import { Capture } from './Capture'
 import {
   mergeDraft,
   catalogChange,
@@ -38,13 +40,14 @@ import { partSearchTypes } from '../partTree'
 import { partTypeGroups } from './typeGroups'
 import { TypeFacts } from './TypeFacts'
 import { positionFacts } from './facts'
-import { type EditSession, setEdit, useCatalogDrafts } from './drafts'
+import { type EditSession, setCapture, setEdit, startCapture, useCatalogDrafts } from './drafts'
 import { dropLostDefaults } from './prune'
 import { usageIndex, usageText } from './usage'
 import { validate, type Problem } from './validate'
 import { LoadFailed, Loading } from '../readState'
 
 export interface CatalogManagerProps {
+  definitions?: Definitions
   PartIcon?: Icon
   revision: string
   /** Shows the change for confirmation; `saved` tells the editor that it was confirmed. */
@@ -122,7 +125,7 @@ function Edit({
   blocked?: 'stale' | 'failed'
 }) {
   const { t, language, label } = useLabels()
-  const { snapshot, draft, selected } = session
+  const { snapshot, draft, selected, imported } = session
   const { kind, key } = selected
   const [attempted, setAttempted] = useState(false)
   const [discarding, setDiscarding] = useState(false)
@@ -191,6 +194,27 @@ function Edit({
         <p>{t('workshop.catalog.removalHelp')}</p>
       ) : (
         <fieldset disabled={pending || !!blocked} className="min-w-0 space-y-3">
+          {imported && imported.length > 1 && (
+            <div className="flex flex-wrap gap-2">
+              {draft.templates
+                ?.filter(t => imported.includes(t.key))
+                .map(v => (
+                  <button
+                    type="button"
+                    className={v.key === key ? primaryClass : secondaryClass}
+                    aria-pressed={v.key === key}
+                    key={v.key}
+                    onClick={() =>
+                      // Text that is no number would be gone with the form it was typed in.
+                      !reportInvalidField(form.current) &&
+                      setSession({ ...session, selected: { kind: 'templates', key: v.key } })
+                    }
+                  >
+                    {title(v, language) || t('common.untitled')}
+                  </button>
+                ))}
+            </div>
+          )}
           {kind === 'templates' && template && <TemplateEditor key={key} {...fields} template={template} />}
           {kind === 'componentTypes' && <PartType {...fields} />}
           {kind === 'gearTypes' && <EquipmentType {...fields} />}
@@ -284,6 +308,7 @@ export function CatalogManager(props: CatalogManagerProps) {
 }
 function Catalog({
   PartIcon,
+  definitions,
   revision,
   onReview,
   onApply,
@@ -295,7 +320,7 @@ function Catalog({
   const listId = useId()
   const { data, refetch, isFetching, isError } = useGearSchemaQuery()
   const [verified, setVerified] = useState('')
-  const { edit } = useCatalogDrafts()
+  const { edit, capture } = useCatalogDrafts()
   const [removal, setRemoval] = useState<{ session: EditSession; entry: Named }>()
   const session = removal?.session ?? edit
   const [kind, setKind] = useState<Kind>('templates')
@@ -324,6 +349,7 @@ function Catalog({
     const item = removal?.entry ?? mergeDraft(session.snapshot, draft)[kind]?.find(v => v.key === key)
     onReview([catalogChange(draft)], revision, () => {
       setEdit(undefined)
+      setCapture(undefined)
       setRemoval(undefined)
       // An earlier search or filter would hide what was just saved.
       setSearch('')
@@ -369,13 +395,18 @@ function Catalog({
   const list = available.filter(
     row => matches(row) && (kind !== 'componentTypes' || !usage || partUsage(icons, row.key) === usage),
   )
-  function begin(selected: Selection, draft: PersonalCatalog) {
+  function begin(selected: Selection, draft: PersonalCatalog, other: Partial<EditSession> = {}) {
     if (!ready || !data) return
     setSaved(undefined)
-    setEdit({ revision, etag: data.etag, snapshot: data.schema, draft, selected })
+    setEdit({ revision, etag: data.etag, snapshot: data.schema, draft, selected, ...other })
   }
-  function add(entry: Named) {
-    begin({ kind, key: entry.key }, { ...own, [kind]: [...(own[kind] ?? []), entry] })
+  function add(entries: Named[], touched = false) {
+    const selected = { kind, key: entries[0].key }
+    begin(
+      selected,
+      { ...own, [kind]: [...(own[kind] ?? []), ...entries] },
+      { imported: entries.map(e => e.key), touched },
+    )
   }
   function remove(row: Named) {
     const draft = isOwn(row) ? removeEntry(own, kind, row.key) : dropOverride(own, kind, row.key)
@@ -418,6 +449,7 @@ function Catalog({
                 onClick={() => {
                   setSearch('')
                   setSaved(undefined)
+                  setCapture(undefined)
                   setKind(k)
                 }}
               >
@@ -440,158 +472,181 @@ function Catalog({
             <Loading text={t('common.loading')} rows={6} />
           ) : (
             <fieldset disabled={pending} className="min-w-0 space-y-4">
-              <p className={'max-w-prose ' + mutedClass}>{t('workshop.catalog.effect.' + kind)}</p>
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="min-w-0 grow">
-                  <input
-                    type="search"
-                    className={inputClass}
-                    placeholder={t('workshop.catalog.search')}
-                    aria-label={t('workshop.catalog.search')}
-                    value={search}
-                    onChange={e => setSearch(e.target.value)}
-                  />
-                </div>
-                {kind === 'componentTypes' && (
-                  <div className="min-w-0">
-                    <select
-                      className={inputClass}
-                      aria-label={t('workshop.partUsage.label')}
-                      value={usage}
-                      onChange={event => setUsage(event.target.value as PartUsage | '')}
-                    >
-                      <option value="">{t('workshop.partUsage.all')}</option>
-                      {partUsages.map(value => (
-                        <option key={value} value={value}>
-                          {t(`workshop.partUsage.${value}`)}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-                <button type="button" className={primaryClass} onClick={() => add(createEntry(kind))}>
-                  <Plus className="size-4" aria-hidden />
-                  {t('workshop.catalog.new.' + kind)}
-                </button>
-              </div>
-              {!list.length && <p>{t('gearPages.form.noMatches')}</p>}
-              {[true, false].map(personal => {
-                const rows = list.filter(item => !!isOwn(item) === personal)
-                const renderItem = (item: Named, depth: number) => {
-                  const description = listId + item.key
-                  const template = kind === 'templates' ? (item as Template) : undefined
-                  const extended = hasOverride(item)
-                  const editable =
-                    personal ||
-                    (kind !== 'templates' && (kind !== 'attributes' || ('optionSetKey' in item && item.optionSetKey)))
-                  return (
-                    <li
-                      key={item.key}
-                      ref={saved?.key === item.key ? latest : undefined}
-                      tabIndex={saved?.key === item.key ? -1 : undefined}
-                      className="min-w-0 space-y-2 rounded py-3 focus-visible:outline-2 focus-visible:outline-accent-DEFAULT"
-                      style={depth ? { paddingInlineStart: `${depth * 1.5}rem` } : undefined}
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <span id={description} className="inline-flex items-center gap-1.5 font-medium">
-                            {PartIcon && kind === 'componentTypes' && <PartIcon typeKey={item.key} types={icons} />}
-                            {title(item, language)}
-                          </span>
-                          {extended && <span className={'ml-2 ' + mutedClass}>{t('workshop.catalog.extended')}</span>}
-                          {'valueType' in item && (
-                            <p className={mutedClass}>
-                              {fieldFormat(schema, item, language, t)}
-                              {!!example(item) && ` · ${t('workshop.catalog.example', { value: example(item) })}`}
-                            </p>
-                          )}
-                          {usageOf && (
-                            <p className={mutedClass}>
-                              {t('workshop.catalog.usage.label')}: {usageText(usageOf(item.key), t)}
-                            </p>
-                          )}
-                        </div>
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                          {template && (
-                            <button
-                              type="button"
-                              className={linkButtonClass}
-                              aria-describedby={description}
-                              onClick={() => add(copyTemplate(template))}
-                            >
-                              <Copy className="size-4" aria-hidden />
-                              {t(personal ? 'workshop.catalog.duplicate' : 'workshop.catalog.copy')}
-                            </button>
-                          )}
-                          {editable && (
-                            <button
-                              type="button"
-                              className={linkButtonClass}
-                              aria-describedby={description}
-                              onClick={() => begin({ kind, key: item.key }, own)}
-                            >
-                              {t(personal ? 'gearPages.actions.edit' : 'workshop.catalog.extend')}
-                            </button>
-                          )}
-                          {template && onApply && (
-                            <button
-                              type="button"
-                              className={secondaryClass}
-                              aria-describedby={description}
-                              onClick={() => onApply(template)}
-                            >
-                              {t('workshop.catalog.apply')}
-                            </button>
-                          )}
-                          {(personal || extended) && (
-                            <button
-                              type="button"
-                              className={danger}
-                              aria-describedby={description}
-                              onClick={() => remove(item)}
-                            >
-                              {t(personal ? 'gearPages.actions.remove' : 'workshop.catalog.reset')}
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                      {template && (
-                        <Section
-                          title={t('workshop.catalog.positions')}
-                          summary={String(template.slots?.length ?? 0)}
-                          lazy
+              {capture ? (
+                <Capture
+                  draft={capture}
+                  onDraft={setCapture}
+                  onCancel={() => setCapture(undefined)}
+                  definitions={definitions}
+                  equipment={equipment}
+                  inventory={inventory}
+                  onCreate={templates => add(templates, true)}
+                  schema={schema}
+                />
+              ) : (
+                <>
+                  <p className={'max-w-prose ' + mutedClass}>{t('workshop.catalog.effect.' + kind)}</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="min-w-0 grow">
+                      <input
+                        type="search"
+                        className={inputClass}
+                        placeholder={t('workshop.catalog.search')}
+                        aria-label={t('workshop.catalog.search')}
+                        value={search}
+                        onChange={e => setSearch(e.target.value)}
+                      />
+                    </div>
+                    {kind === 'componentTypes' && (
+                      <div className="min-w-0">
+                        <select
+                          className={inputClass}
+                          aria-label={t('workshop.partUsage.label')}
+                          value={usage}
+                          onChange={event => setUsage(event.target.value as PartUsage | '')}
                         >
-                          <Positions template={template} schema={schema} icons={icons} PartIcon={PartIcon} />
-                        </Section>
-                      )}
-                      {kind === 'componentTypes' && <TypeFacts schema={schema} typeKey={item.key} />}
-                    </li>
-                  )
-                }
-                return rows.length ? (
-                  <div key={String(personal)}>
-                    <h3 className="mb-1 text-base font-semibold">
-                      {t(personal ? 'workshop.catalog.personal' : 'workshop.catalog.system')}
-                    </h3>
-                    {kind === 'componentTypes' ? (
-                      partTypeGroups(schema, rows as ComponentType[], language).map(group => (
-                        <section key={group.key} className="mt-3 first:mt-0">
-                          <h4 className={'mb-1 text-xs font-semibold uppercase tracking-wide ' + mutedClass}>
-                            {partGroupLabel(group.group, names)}
-                          </h4>
-                          <ul className="divide-y divide-neutral-200 dark:divide-neutral-700">
-                            {group.entries.map(entry => renderItem(entry.type, entry.depth))}
-                          </ul>
-                        </section>
-                      ))
-                    ) : (
-                      <ul className="divide-y divide-neutral-200 dark:divide-neutral-700">
-                        {rows.map(item => renderItem(item, 0))}
-                      </ul>
+                          <option value="">{t('workshop.partUsage.all')}</option>
+                          {partUsages.map(value => (
+                            <option key={value} value={value}>
+                              {t(`workshop.partUsage.${value}`)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
                     )}
+                    {kind === 'templates' && rows.length > 0 && (
+                      <button type="button" className={secondaryClass} onClick={startCapture}>
+                        {t('workshop.catalog.fromInventory')}
+                      </button>
+                    )}
+                    <button type="button" className={primaryClass} onClick={() => add([createEntry(kind)])}>
+                      <Plus className="size-4" aria-hidden />
+                      {t('workshop.catalog.new.' + kind)}
+                    </button>
                   </div>
-                ) : null
-              })}
+                  {!list.length && <p>{t('gearPages.form.noMatches')}</p>}
+                  {[true, false].map(personal => {
+                    const rows = list.filter(item => !!isOwn(item) === personal)
+                    const renderItem = (item: Named, depth: number) => {
+                      const description = listId + item.key
+                      const template = kind === 'templates' ? (item as Template) : undefined
+                      const extended = hasOverride(item)
+                      const editable =
+                        personal ||
+                        (kind !== 'templates' &&
+                          (kind !== 'attributes' || ('optionSetKey' in item && item.optionSetKey)))
+                      return (
+                        <li
+                          key={item.key}
+                          ref={saved?.key === item.key ? latest : undefined}
+                          tabIndex={saved?.key === item.key ? -1 : undefined}
+                          className="min-w-0 space-y-2 rounded py-3 focus-visible:outline-2 focus-visible:outline-accent-DEFAULT"
+                          style={depth ? { paddingInlineStart: `${depth * 1.5}rem` } : undefined}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <span id={description} className="inline-flex items-center gap-1.5 font-medium">
+                                {PartIcon && kind === 'componentTypes' && <PartIcon typeKey={item.key} types={icons} />}
+                                {title(item, language)}
+                              </span>
+                              {extended && (
+                                <span className={'ml-2 ' + mutedClass}>{t('workshop.catalog.extended')}</span>
+                              )}
+                              {'valueType' in item && (
+                                <p className={mutedClass}>
+                                  {fieldFormat(schema, item, language, t)}
+                                  {!!example(item) && ` · ${t('workshop.catalog.example', { value: example(item) })}`}
+                                </p>
+                              )}
+                              {usageOf && (
+                                <p className={mutedClass}>
+                                  {t('workshop.catalog.usage.label')}: {usageText(usageOf(item.key), t)}
+                                </p>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                              {template && (
+                                <button
+                                  type="button"
+                                  className={linkButtonClass}
+                                  aria-describedby={description}
+                                  onClick={() => add([copyTemplate(template)])}
+                                >
+                                  <Copy className="size-4" aria-hidden />
+                                  {t(personal ? 'workshop.catalog.duplicate' : 'workshop.catalog.copy')}
+                                </button>
+                              )}
+                              {editable && (
+                                <button
+                                  type="button"
+                                  className={linkButtonClass}
+                                  aria-describedby={description}
+                                  onClick={() => begin({ kind, key: item.key }, own)}
+                                >
+                                  {t(personal ? 'gearPages.actions.edit' : 'workshop.catalog.extend')}
+                                </button>
+                              )}
+                              {template && onApply && (
+                                <button
+                                  type="button"
+                                  className={secondaryClass}
+                                  aria-describedby={description}
+                                  onClick={() => onApply(template)}
+                                >
+                                  {t('workshop.catalog.apply')}
+                                </button>
+                              )}
+                              {(personal || extended) && (
+                                <button
+                                  type="button"
+                                  className={danger}
+                                  aria-describedby={description}
+                                  onClick={() => remove(item)}
+                                >
+                                  {t(personal ? 'gearPages.actions.remove' : 'workshop.catalog.reset')}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          {template && (
+                            <Section
+                              title={t('workshop.catalog.positions')}
+                              summary={String(template.slots?.length ?? 0)}
+                              lazy
+                            >
+                              <Positions template={template} schema={schema} icons={icons} PartIcon={PartIcon} />
+                            </Section>
+                          )}
+                          {kind === 'componentTypes' && <TypeFacts schema={schema} typeKey={item.key} />}
+                        </li>
+                      )
+                    }
+                    return rows.length ? (
+                      <div key={String(personal)}>
+                        <h3 className="mb-1 text-base font-semibold">
+                          {t(personal ? 'workshop.catalog.personal' : 'workshop.catalog.system')}
+                        </h3>
+                        {kind === 'componentTypes' ? (
+                          partTypeGroups(schema, rows as ComponentType[], language).map(group => (
+                            <section key={group.key} className="mt-3 first:mt-0">
+                              <h4 className={'mb-1 text-xs font-semibold uppercase tracking-wide ' + mutedClass}>
+                                {partGroupLabel(group.group, names)}
+                              </h4>
+                              <ul className="divide-y divide-neutral-200 dark:divide-neutral-700">
+                                {group.entries.map(entry => renderItem(entry.type, entry.depth))}
+                              </ul>
+                            </section>
+                          ))
+                        ) : (
+                          <ul className="divide-y divide-neutral-200 dark:divide-neutral-700">
+                            {rows.map(item => renderItem(item, 0))}
+                          </ul>
+                        )}
+                      </div>
+                    ) : null
+                  })}
+                </>
+              )}
             </fieldset>
           )}
         </>

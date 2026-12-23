@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { authSession } from '@/lib/authSession'
 import type { EffectiveGearSchema, PersonalCatalog } from '@/lib/gearSchema'
+import type { Choices } from './capture'
 import type { Selection } from './model'
 
 /** One open change of the personal catalog. */
@@ -10,14 +11,22 @@ export interface EditSession {
   snapshot: EffectiveGearSchema
   draft: PersonalCatalog
   selected: Selection
+  imported?: string[]
   /** Something would be lost if the draft were dropped. */
   touched?: boolean
   /** Fields whose defaults the draft gave up together with the field. */
   dropped?: string[]
 }
 
+/** The equipment or part a template is being built from, with the details chosen so far. */
+export interface CaptureDraft {
+  selected: string
+  choices: Choices
+}
+
 interface Drafts {
   edit?: EditSession
+  capture?: CaptureDraft
 }
 
 // Tabs of the equipment page unmount their content, so an unsaved draft lives here until it is saved, discarded or the
@@ -46,6 +55,8 @@ const none: Drafts = {}
 const current = () => (kept.session === authSession.revision ? kept.drafts : none)
 
 export const setEdit = (edit?: EditSession) => keep({ edit })
+export const setCapture = (capture?: CaptureDraft) => keep({ capture })
+export const startCapture = () => setCapture({ selected: '', choices: {} })
 
 /** State of the catalog page that survives leaving and returning to it. */
 export function useCatalogDrafts(): Drafts {
