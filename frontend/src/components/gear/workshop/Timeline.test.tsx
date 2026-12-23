@@ -191,6 +191,8 @@ function show(props: Partial<Parameters<typeof Timeline>[0]> = {}) {
 
 const allBars = () => screen.getAllByRole('button', { name: /^Tire [AB] #\d+ · / })
 const markers = () => Array.from(document.querySelectorAll<HTMLElement>('span[aria-hidden="true"].border-dashed'))
+const activityLinks = () =>
+  screen.queryAllByRole('link').filter(link => link.getAttribute('href')?.startsWith('/activities/'))
 
 beforeEach(async () => {
   await i18n.changeLanguage('en')
@@ -269,6 +271,136 @@ it('reaches every section bar with the tab key in reading order', async () => {
   }
 })
 
+it('selects a bar by keyboard and widens only the detail when the entire section is requested', async () => {
+  respond()
+  const onSnapshot = vi.fn()
+  const user = userEvent.setup()
+  show({ onSnapshot })
+  const aprilBar = screen.getByRole('button', { name: /Tire A #12 · Apr 1, 2026 to May 1, 2026/ })
+  aprilBar.focus()
+  await user.keyboard('{Enter}')
+  expect(aprilBar.getAttribute('aria-pressed')).toBe('true')
+  expect(hooks.pages).toHaveBeenCalledWith(
+    expect.objectContaining({
+      section: 'evidence',
+      part: 'tire-a',
+      interval: day('2026-04-01'),
+      from: '2026-01-15',
+      through: '2026-04-15',
+    }),
+  )
+  expect(activityLinks()).toHaveLength(2)
+  const intervalCalls = () =>
+    hooks.pages.mock.calls
+      .map(([request]) => request as WorkshopQuery)
+      .filter(request => request.section === 'intervals')
+  const whole = screen.getByRole('button', { name: /show entire interval/i })
+  whole.focus()
+  await user.keyboard(' ')
+  expect(hooks.pages).toHaveBeenLastCalledWith(
+    expect.objectContaining({ section: 'evidence', interval: day('2026-04-01'), from: undefined, through: undefined }),
+  )
+  expect(activityLinks()).toHaveLength(5)
+  // The chart, the as-of line and every range-bound query stay as they were.
+  expect(markers()).toHaveLength(2)
+  expect(allBars()).toHaveLength(3)
+  expect(onSnapshot).not.toHaveBeenCalled()
+  expect(intervalCalls().length).toBeGreaterThan(0)
+  for (const request of intervalCalls()) {
+    expect(request).toEqual(expect.objectContaining({ from: '2026-01-15', through: '2026-04-15', asOf: '2026-03-01' }))
+  }
+  expect(screen.getByRole('button', { name: /show selected period/i })).toBeTruthy()
+
+  await user.click(screen.getByRole('button', { name: /show selected period/i }))
+  expect(activityLinks()).toHaveLength(2)
+})
+
+it('offers the entire section only where it goes beyond the range', async () => {
+  respond()
+  const user = userEvent.setup()
+  show()
+  await user.click(allBars()[2])
+  expect(activityLinks()).toHaveLength(2)
+  expect(screen.queryByRole('button', { name: /show entire interval/i })).toBeNull()
+})
+
+it('leaves the detail and the list to the page that shows the chosen section itself', async () => {
+  respond()
+  const onSelect = vi.fn()
+  const user = userEvent.setup()
+  show({ selection: { selected: january, onSelect }, renderList: shown => <p>{shown.length} own rows</p> })
+  expect(allBars()[0].getAttribute('aria-pressed')).toBe('true')
+  expect(activityLinks()).toHaveLength(0)
+  await user.click(allBars()[2])
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith(middle)
+  await user.click(screen.getByRole('button', { name: /^list$/i }))
+  expect(screen.getByText('3 own rows')).toBeTruthy()
+})
+
+it('offers the snapshot at the section start without changing the as-of date by itself', async () => {
+  respond()
+  const onSnapshot = vi.fn()
+  const user = userEvent.setup()
+  show({ onSnapshot })
+  await user.click(allBars()[2])
+  expect(onSnapshot).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('button', { name: /view at mounting time/i }))
+  expect(onSnapshot).toHaveBeenCalledExactlyOnceWith(day('2026-02-01'))
+})
+
+it('keeps a one-hour section visible in chart and list and reports unresolved mounting entries', async () => {
+  const brief = interval({
+    partId: 'tire-b',
+    start: '2026-02-10T08:00:00Z',
+    end: '2026-02-10T09:00:00Z',
+  })
+  respond(
+    view({
+      intervals: [january, brief],
+      counts: { ...counts, legacyConflicts: 2 },
+      legacyConflicts: [
+        {
+          target: { kind: 'part', id: 'tire-b' },
+          record: { kind: 'component', id: 'x' },
+          code: 'overlap',
+          subject: 'mount',
+          action: 'mount',
+          source: 'legacy',
+        },
+        {
+          target: { kind: 'part', id: 'tire-a' },
+          record: { kind: 'component', id: 'y' },
+          code: 'missing_removal',
+          subject: 'mount',
+          action: 'mount',
+          source: 'legacy',
+        },
+        {
+          target: { kind: 'part', id: 'tire-a' },
+          record: { kind: 'component', id: 'z' },
+          code: 'other_problem',
+          subject: 'other',
+          action: 'open',
+          source: 'legacy',
+        },
+      ],
+    }),
+  )
+  const user = userEvent.setup()
+  show()
+  expect(screen.getByText(/2 mounting records need review/i)).toBeTruthy()
+  const entries = within(screen.getByText(/2 mounting records need review/i).parentElement as HTMLElement).getAllByRole(
+    'listitem',
+  )
+  expect(entries).toHaveLength(2)
+  const bar = screen.getByRole('button', { name: /Tire B #27 · Feb 10, 2026, 8:00\sAM to Feb 10, 2026, 9:00\sAM/ })
+  expect(parseFloat(bar.style.width)).toBeGreaterThanOrEqual(0.25)
+  await user.click(screen.getByRole('button', { name: /^list$/i }))
+  expect(
+    screen.getByRole('button', { name: /Tire B #27 · Feb 10, 2026, 8:00\sAM to Feb 10, 2026, 9:00\sAM/ }),
+  ).toBeTruthy()
+})
+
 it('spans from the first section to today when no range is selected and lets an open section run to the right edge', () => {
   const open = interval({
     partId: 'tire-a',
@@ -313,4 +445,93 @@ it('shows an empty state instead of a chart when the range has no mounted sectio
   show()
   expect(screen.getByText(/no confirmed mounting intervals/i)).toBeTruthy()
   expect(screen.queryByRole('button', { name: /^list$/i })).toBeNull()
+})
+
+it('lists a mounting without any period as its own hatched entry and draws no bar for it', () => {
+  respond(
+    view({
+      intervals: [january],
+      counts: { ...counts, legacyConflicts: 1 },
+      legacyConflicts: [
+        {
+          target: { kind: 'part', id: 'tire-b' },
+          record: { kind: 'component', id: 'x' },
+          code: 'unconfirmed_mount',
+          subject: 'mount',
+          action: 'mount',
+          source: 'legacy',
+        },
+      ],
+    }),
+  )
+  show({ onSelect: vi.fn() })
+  // Only the confirmed section of tire A is a bar.
+  expect(allBars()).toHaveLength(1)
+  const entry = screen.getByText('Mounting unclear').closest('li') as HTMLElement
+  expect(entry.textContent).toContain('Tire B #27')
+  expect(entry.textContent).toContain('Mounting is not confirmed')
+  expect(entry.textContent).toContain('No period is known')
+  const hatched = entry.querySelector<HTMLElement>('[aria-hidden="true"]')
+  expect(hatched?.style.backgroundImage).toContain('repeating-linear-gradient')
+  expect(within(entry).getByRole('button', { name: 'Tire B #27' })).toBeTruthy()
+})
+
+it('ignores conflicts unrelated to mounting and conflicts of other targets', () => {
+  respond(
+    view({
+      counts: { ...counts, legacyConflicts: 2 },
+      legacyConflicts: [
+        {
+          target: { kind: 'part', id: 'tire-b' },
+          record: { kind: 'component', id: 'x' },
+          code: 'cost_review',
+          subject: 'cost',
+          action: 'booking',
+          source: 'legacy',
+        },
+        {
+          target: { kind: 'gear', id: 'bike' },
+          record: { kind: 'gear', id: 'bike' },
+          code: 'mount_conflict',
+          subject: 'mount',
+          action: 'open',
+          source: 'legacy',
+        },
+      ],
+    }),
+  )
+  show()
+  expect(screen.queryByText(/mounting records? needs? review/i)).toBeNull()
+})
+
+it('marks the as-of section and the selection without relying on colour', async () => {
+  respond()
+  const user = userEvent.setup()
+  show()
+  const [, , current] = allBars()
+  const [first] = allBars()
+  // The as-of section carries text, a current-date state and a heavier outline.
+  expect(current.getAttribute('aria-label')).toMatch(/Mounted at snapshot$/)
+  expect(current.getAttribute('aria-current')).toBe('date')
+  expect(current.className).toContain('border-2')
+  expect(first.getAttribute('aria-current')).toBeNull()
+  expect(first.getAttribute('aria-label')).not.toMatch(/snapshot/i)
+  expect(first.className).not.toContain('border-2')
+  // The selected section gains a check mark and a ring, announced as pressed.
+  expect(first.querySelector('.lucide-check')).toBeNull()
+  await user.click(first)
+  expect(first.getAttribute('aria-pressed')).toBe('true')
+  expect(first.querySelector('.lucide-check')).not.toBeNull()
+  expect(first.className).toContain('ring-2')
+  expect(current.querySelector('.lucide-check')).toBeNull()
+  expect(current.getAttribute('aria-pressed')).toBe('false')
+})
+
+it('exposes the same current-date state on the as-of entry in the list', async () => {
+  respond()
+  const user = userEvent.setup()
+  show()
+  await user.click(screen.getByRole('button', { name: /^list$/i }))
+  const buttons = within(screen.getByRole('list')).getAllByRole('button')
+  expect(buttons.map(button => button.getAttribute('aria-current'))).toEqual([null, null, 'date'])
 })
