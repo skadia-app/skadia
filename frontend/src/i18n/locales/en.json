@@ -8300,6 +8300,14 @@
         "suppressed": "Excluded because a more specific recording is assigned.",
         "provisional": "Provisional assignment",
         "countedAt": "The use is counted with its first eligible recording.",
+        "driftTitle": "Activity time changed",
+        "driftHelp": "The recorded workshop time stays fixed until you confirm a correction.",
+        "lostTitle": "Linked activity missing",
+        "lostHelp": "These operations are tied to an activity that no longer exists or has no time. Their recorded time still applies. Keep it without the activity or correct it.",
+        "recorded": "Recorded · {{at}}",
+        "current": "Current activity boundary · {{at}}",
+        "chooseDrifts": "Select the operations to align with their current activity boundaries.",
+        "chooseOne": "Choose at least one operation.",
         "untitled": "Activity"
       },
       "audit": {

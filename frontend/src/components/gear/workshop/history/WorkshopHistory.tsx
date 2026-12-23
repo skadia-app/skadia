@@ -8,6 +8,7 @@ import { compareChangeInstants } from '../changeTimeValue'
 import { formatChangeInstant } from '../dates'
 import { useCurrentUserId } from '@/providers/UserProvider'
 import { fieldClass, inputClass, linkClass, mutedClass, secondaryClass } from '../controls'
+import { AnchorCorrections } from './AnchorCorrections'
 import { CorrectionDialog } from './CorrectionDialog'
 import { ExchangeList } from './ExchangeList'
 import { HistoryOperationFacts, OperationTitle, TargetLink, type FactProps } from './HistoryFacts'
@@ -21,6 +22,7 @@ import {
   type HistoryEvent,
   type HistoryFilter,
 } from './historyEvents'
+import { anchorDrifts } from '../activityAnchors'
 import { sameInterval } from './historyModel'
 import { EvidenceList, IntervalDetail, IntervalList } from './IntervalHistory'
 import { legacyActionLabel, legacyPointHelp, legacyPointLabel } from '../review/legacyPoints'
@@ -52,12 +54,14 @@ function HistoryPanel(props: WorkshopHistoryProps) {
     onIntervalSelect,
     hasMore,
     onLoadMore,
+    onReview,
   } = props
   const operations = props.operations ?? view.operations ?? []
   const audit = props.audit ?? view.audit ?? []
   const intervals = props.intervals ?? view.intervals ?? []
   const evidence = props.evidence ?? view.evidence ?? []
   const legacyConflicts = props.legacyConflicts ?? view.legacyConflicts ?? []
+  const drifts = anchorDrifts(props.anchorIssues ?? view.anchorIssues ?? [])
   const [tab, changeTab] = useState<HistorySection>(
     props.section ?? (intervals.length || renderTimeline ? 'intervals' : 'operations'),
   )
@@ -305,6 +309,16 @@ function HistoryPanel(props: WorkshopHistoryProps) {
             </button>
           ))}
       </nav>
+      {!!drifts.length && (
+        <AnchorCorrections
+          {...props}
+          drifts={drifts}
+          operations={operations}
+          onEdit={operation => changeEditor({ operation, mode: 'correct', useCurrentAnchor: true })}
+          onGroup={onReview}
+          onOpen={props.onOperationFocus}
+        />
+      )}
       {activeSection === 'operations' && (
         <label className={`${fieldClass} max-w-xs`}>
           {t('workshop.history.event.filter')}
@@ -370,7 +384,13 @@ function HistoryPanel(props: WorkshopHistoryProps) {
       )}
       {editor &&
         createPortal(
-          <CorrectionDialog {...props} editor={editor} operations={operations} onClose={() => changeEditor(null)} />,
+          <CorrectionDialog
+            {...props}
+            editor={editor}
+            operations={operations}
+            drifts={drifts}
+            onClose={() => changeEditor(null)}
+          />,
           document.body,
         )}
     </section>

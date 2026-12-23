@@ -12,6 +12,7 @@ import {
 import { fieldClass, inputClass, mutedClass } from '../controls'
 import { historyTargetName, type FactProps } from './HistoryFacts'
 import { workProblem } from '../editor/workRules'
+import type { AnchorDrift } from '../activityAnchors'
 import { servicePayload } from './historyModel'
 import { statusLabel } from '../partPresentation'
 
@@ -23,10 +24,20 @@ export interface CorrectionDraft {
   keepAnchor: boolean
 }
 
-export function startCorrection(operation: WorkshopOperation): CorrectionDraft {
+export function startCorrection(
+  operation: WorkshopOperation,
+  drift?: AnchorDrift,
+  useCurrent?: boolean,
+): CorrectionDraft {
   const data = operation.data ?? {}
   return {
-    time: { mode: 'original' },
+    time:
+      useCurrent && drift?.current
+        ? {
+            mode: drift.boundary === 'start' ? 'before' : 'after',
+            activityId: drift.activityId,
+          }
+        : { mode: 'original' },
     data,
     quantities: Object.fromEntries(
       (data.actions ?? []).flatMap((action, index) => {
@@ -43,7 +54,7 @@ export function startCorrection(operation: WorkshopOperation): CorrectionDraft {
       servicePayload(operation)?.point?.value === undefined
         ? undefined
         : String(servicePayload(operation)?.point?.value),
-    keepAnchor: !!data.anchor,
+    keepAnchor: !drift && !!data.anchor,
   }
 }
 
@@ -51,12 +62,26 @@ function correctionTimeContext(
   operation: WorkshopOperation,
   { keepAnchor }: CorrectionDraft,
   base: ChangeTimeContext,
+  drift?: AnchorDrift,
+  /** Names the moved activity when it is not among the ones to choose from. */
+  title = '',
 ): ChangeTimeContext {
+  let activities = base.activities
+  if (drift?.current) {
+    const known = base.activities?.find(item => item.id === drift.activityId)
+    const activity = {
+      id: drift.activityId,
+      title: known?.title ?? title,
+      startedAt: drift.boundary === 'start' ? drift.current : (known?.startedAt ?? ''),
+      endedAt: drift.boundary === 'end' ? drift.current : known?.endedAt,
+    }
+    activities = [...(base.activities?.filter(item => item.id !== activity.id) ?? []), activity]
+  }
   return {
     zone: base.zone,
-    activities: base.activities,
+    activities,
     operations: base.operations?.filter(item => item.id !== operation.id),
-    original: { at: operation.at, anchor: keepAnchor ? operation.data?.anchor : undefined },
+    original: { at: operation.at, anchor: keepAnchor ? operation.data?.anchor : undefined, drifted: !!drift },
   }
 }
 
@@ -87,8 +112,9 @@ export function resolvedCorrection(
   base: ChangeTimeContext,
   setSizes: SetSizes,
   now?: Date,
+  drift?: AnchorDrift,
 ): Correction {
-  const resolved = resolveChangeTime(draft.time, correctionTimeContext(operation, draft, base), now)
+  const resolved = resolveChangeTime(draft.time, correctionTimeContext(operation, draft, base, drift), now)
   if (!resolved.ok) return { problem: 'workshop.editor.errors.time' }
   for (const [index, action] of (draft.data.actions ?? []).entries()) {
     const problem = amountProblem(action, draft.quantities[index], setSizes(action.partId))
@@ -117,6 +143,7 @@ export function CorrectionFields({
   draft,
   update,
   context,
+  drift,
   setSizes,
   ...props
 }: FactProps & {
@@ -124,10 +151,12 @@ export function CorrectionFields({
   draft: CorrectionDraft
   update: (value: CorrectionDraft) => void
   context: ChangeTimeContext
+  drift?: AnchorDrift
   setSizes: SetSizes
 }) {
   const { t } = useTranslation()
-  const timeContext = correctionTimeContext(operation, draft, context)
+  const moved = drift && (props.activityLabel?.(drift.activityId) || t('workshop.history.activity.untitled'))
+  const timeContext = correctionTimeContext(operation, draft, context, drift, moved)
   const resolved = resolveChangeTime(draft.time, timeContext)
   const service = servicePayload({ ...operation, data: draft.data })
   const statusOptions =
@@ -140,7 +169,7 @@ export function CorrectionFields({
     <div className="space-y-3">
       <ChangeTime value={draft.time} onChange={time => update({ ...draft, time })} allowDateOnly {...timeContext} />
       {exact && !draft.time.beforeId && <p className={mutedClass}>{t('workshop.history.correction.orderPreserved')}</p>}
-      {operation.data?.anchor && exact && !choosesActivity && (
+      {operation.data?.anchor && exact && !drift && !choosesActivity && (
         <label className="flex items-start gap-2 text-sm">
           <input
             type="checkbox"

@@ -8300,6 +8300,14 @@
         "suppressed": "Écartée car un enregistrement plus détaillé est affecté.",
         "provisional": "Affectation provisoire",
         "countedAt": "L’utilisation compte avec le premier enregistrement admissible.",
+        "driftTitle": "Horaire de l’activité modifié",
+        "driftHelp": "La date enregistrée dans l’Atelier reste fixe jusqu’à ta confirmation d’une correction.",
+        "lostTitle": "Activité associée introuvable",
+        "lostHelp": "Ces opérations dépendent d’une activité qui n’existe plus ou dont l’heure manque. Leur date enregistrée reste valable. Conserve-la sans l’activité ou corrige-la.",
+        "recorded": "Enregistré · {{at}}",
+        "current": "Limite actuelle de l’activité · {{at}}",
+        "chooseDrifts": "Sélectionne les opérations à réaligner sur les limites actuelles de leurs activités.",
+        "chooseOne": "Choisis au moins une opération.",
         "untitled": "Activité"
       },
       "audit": {

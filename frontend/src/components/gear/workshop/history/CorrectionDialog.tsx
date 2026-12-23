@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { CostPosting, WorkshopOperation } from '@/api/workshop'
 import { useGearSchema } from '@/lib/gearSchema'
+import type { AnchorDrift } from '../activityAnchors'
 import { compareChangeInstants, type ChangeTimeContext } from '../changeTimeValue'
 import { formatChangeInstant } from '../dates'
 import { CostDecisionFields, type CostChoices } from '../costs/CostDecisions'
@@ -58,14 +59,17 @@ interface Props
   > {
   editor: HistoryEdit
   operations: readonly WorkshopOperation[]
+  drifts: readonly AnchorDrift[]
   onClose: () => void
 }
 
-export function CorrectionDialog({ editor, operations, onClose, ...props }: Props) {
+export function CorrectionDialog({ editor, operations, drifts, onClose, ...props }: Props) {
   const { t, i18n } = useTranslation()
   const schema = useGearSchema()
   const { operation, mode } = editor
-  const [draft, setDraft] = useState(() => startCorrection(operation))
+  const driftOf = (item: WorkshopOperation) => drifts.find(drift => drift.operationId === item.id)
+  const drift = driftOf(operation)
+  const [draft, setDraft] = useState(() => startCorrection(operation, drift, editor.useCurrentAnchor))
   const [selected, setSelected] = useState<Record<string, RelatedEdit | undefined>>({})
   const [choices, setChoices] = useState<CostChoices>({})
   const changed = new Set([operation.id, ...Object.keys(selected).filter(key => selected[key])])
@@ -79,7 +83,7 @@ export function CorrectionDialog({ editor, operations, onClose, ...props }: Prop
     return row?.typeKey ? setSizeOf(schema, { ...row, typeKey: row.typeKey }) : undefined
   }
   const resolve = (item: WorkshopOperation, draft: CorrectionDraft, now?: Date) =>
-    resolvedCorrection(item, draft, context, setSizes, now)
+    resolvedCorrection(item, draft, context, setSizes, now, driftOf(item))
   const correction = mode === 'correct' ? resolve(operation, draft) : undefined
   const time = correction?.problem === undefined ? correction?.time : undefined
   const [openedAt] = useState(() => new Date().toISOString())
@@ -249,6 +253,7 @@ export function CorrectionDialog({ editor, operations, onClose, ...props }: Prop
             draft={draft}
             update={setDraft}
             context={context}
+            drift={drift}
             setSizes={setSizes}
             {...props}
           />
@@ -276,6 +281,7 @@ export function CorrectionDialog({ editor, operations, onClose, ...props }: Prop
                     : selected[item.operation.id]
                 const editability = historyEditability(item.operation)
                 const locked = editability === 'recorded' || accountedFor.has(item.operation.id)
+                const itemDrift = driftOf(item.operation)
                 return (
                   <li key={item.operation.id} className="space-y-2 py-2">
                     <p className="flex flex-wrap gap-x-2 text-sm">
@@ -309,7 +315,7 @@ export function CorrectionDialog({ editor, operations, onClose, ...props }: Prop
                               ...previous,
                               [item.operation.id]:
                                 choice === 'correct'
-                                  ? { mode: 'correct', draft: startCorrection(item.operation) }
+                                  ? { mode: 'correct', draft: startCorrection(item.operation, itemDrift) }
                                   : choice === 'cancel'
                                     ? { mode: 'cancel' }
                                     : undefined,
@@ -335,6 +341,7 @@ export function CorrectionDialog({ editor, operations, onClose, ...props }: Prop
                           }))
                         }
                         context={context}
+                        drift={itemDrift}
                         setSizes={setSizes}
                         {...props}
                       />

@@ -8300,6 +8300,14 @@
         "suppressed": "Excluida porque hay un registro más específico asignado.",
         "provisional": "Asignación provisional",
         "countedAt": "El uso se cuenta con el primer registro válido.",
+        "driftTitle": "Hora de la actividad modificada",
+        "driftHelp": "La hora registrada en el Taller se conserva hasta que confirmes una corrección.",
+        "lostTitle": "Falta la actividad vinculada",
+        "lostHelp": "Estas operaciones dependen de una actividad que ya no existe o que no tiene hora. La hora registrada sigue siendo válida. Consérvala sin la actividad o corrígela.",
+        "recorded": "Registrado · {{at}}",
+        "current": "Límite actual de la actividad · {{at}}",
+        "chooseDrifts": "Selecciona las operaciones que quieres alinear con los límites actuales de sus actividades.",
+        "chooseOne": "Elige al menos una operación.",
         "untitled": "Actividad"
       },
       "audit": {

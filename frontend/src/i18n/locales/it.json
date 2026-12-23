@@ -8300,6 +8300,14 @@
         "suppressed": "Esclusa perché è assegnata una registrazione più specifica.",
         "provisional": "Assegnazione provvisoria",
         "countedAt": "L’utilizzo è conteggiato con la prima registrazione valida.",
+        "driftTitle": "Orario dell’attività cambiato",
+        "driftHelp": "Il momento registrato nel Workshop rimane invariato finché confermi una correzione.",
+        "lostTitle": "Attività collegata mancante",
+        "lostHelp": "Queste operazioni dipendono da un’attività che non esiste più o di cui manca l’orario. Il momento registrato resta valido. Mantienilo senza l’attività oppure correggilo.",
+        "recorded": "Registrato · {{at}}",
+        "current": "Limite attuale dell’attività · {{at}}",
+        "chooseDrifts": "Seleziona le operazioni da allineare ai limiti attuali delle attività.",
+        "chooseOne": "Scegli almeno un’operazione.",
         "untitled": "Attività"
       },
       "audit": {

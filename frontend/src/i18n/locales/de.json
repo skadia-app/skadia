@@ -8300,6 +8300,14 @@
         "suppressed": "Wegen einer genauer zugeordneten Aufzeichnung nicht mitgezählt.",
         "provisional": "Vorläufige Zuordnung",
         "countedAt": "Der Einsatz zählt bei der ersten passenden Aufzeichnung.",
+        "driftTitle": "Zeit der Aktivität geändert",
+        "driftHelp": "Der erfasste Werkstattzeitpunkt bleibt bestehen, bis du eine Korrektur bestätigst.",
+        "lostTitle": "Verknüpfte Aktivität fehlt",
+        "lostHelp": "Diese Vorgänge hängen an einer Aktivität, die es nicht mehr gibt oder der die Zeit fehlt. Ihr erfasster Zeitpunkt gilt weiter. Behalte ihn ohne die Aktivität bei oder korrigiere ihn.",
+        "recorded": "Erfasst · {{at}}",
+        "current": "Aktuelle Aktivitätsgrenze · {{at}}",
+        "chooseDrifts": "Wähle die Vorgänge, die wieder an ihrer aktuellen Aktivitätsgrenze liegen sollen.",
+        "chooseOne": "Wähle mindestens einen Vorgang.",
         "untitled": "Aktivität"
       },
       "audit": {

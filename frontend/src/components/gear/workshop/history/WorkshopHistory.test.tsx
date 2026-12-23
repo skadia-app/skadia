@@ -4,6 +4,7 @@ import type {
   WorkshopEvidence,
   WorkshopIdentity,
   WorkshopInterval,
+  WorkshopIssue,
   WorkshopOperation,
   WorkshopTotals,
   WorkshopCostView,
@@ -399,6 +400,74 @@ describe('Workshop history', () => {
     expect(screen.queryByText('Korrigiert')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Korrigieren' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Stornieren' })).toBeNull()
+  })
+
+  it('groups only explicitly chosen drifted activity boundaries in a new review', () => {
+    const second = operation({ id: 'second', sequence: 11, at: later, target: parent, order: 1 })
+    const operations = [operation(), second]
+    const issues: WorkshopIssue[] = operations.map((op, index) => ({
+      key: op.id,
+      code: 'activity_time_changed',
+      target: op.target,
+      severity: 'warning',
+      parameters: {
+        operationId: op.id,
+        activityId: `ride-${index}`,
+        boundary: index ? 'end' : 'start',
+        at: op.at,
+        current: '2025-05-03T08:30:12Z',
+      },
+    }))
+    const { onReview } = show({ operations, anchorIssues: issues })
+    fireEvent.click(button('Geänderte Aktivitätszeiten prüfen'))
+    expect(confirm()).toBeDisabled()
+    fireEvent.click(dialog().getAllByRole('checkbox')[1])
+    fireEvent.click(confirm())
+    expect(onReview.mock.calls[0][0]).toMatchObject([
+      {
+        supersedes: 'second',
+        target: parent,
+        at: '2025-05-03T08:30:12Z',
+        data: { anchor: { activityId: 'ride-1', boundary: 'end' } },
+      },
+    ])
+  })
+
+  it('names a deleted activity as missing and lets its entry keep the recorded time', () => {
+    const anchored = operation({
+      data: { ...operation().data, anchor: { activityId: 'gone', boundary: 'end' } } as WorkshopOperation['data'],
+    })
+    const issue: WorkshopIssue = {
+      key: 'gone',
+      code: 'activity_time_changed',
+      target,
+      severity: 'warning',
+      parameters: { operationId: anchored.id, activityId: 'gone', boundary: 'end', at: anchored.at, current: null },
+    }
+    const { onReview } = show({ operations: [anchored], anchorIssues: [issue] })
+    const group = within(screen.getByRole('region', { name: 'Verknüpfte Aktivität fehlt' }))
+    expect(screen.queryByText('Zeit der Aktivität geändert')).toBeNull()
+    expect(group.queryByRole('link')).toBeNull()
+    fireEvent.click(group.getByRole('button', { name: 'Zeitpunkt beibehalten' }))
+    const [change] = onReview.mock.calls[0][0]
+    expect(change).toMatchObject({ supersedes: anchored.id, at: anchored.at })
+    expect(change.data).not.toHaveProperty('anchor.activityId')
+    fireEvent.click(group.getByRole('button', { name: 'Korrigieren' }))
+    expect(dialog().getByRole('button', { name: 'Änderungen prüfen' })).toBeTruthy()
+  })
+
+  it('opens an entry with a missing activity that is not loaded in this section', () => {
+    const onOperationFocus = vi.fn()
+    const issue: WorkshopIssue = {
+      key: 'gone',
+      code: 'activity_time_changed',
+      target,
+      severity: 'warning',
+      parameters: { operationId: 'elsewhere', activityId: 'gone', boundary: 'start', at: instant },
+    }
+    show({ section: 'intervals', operations: [], intervals: [], anchorIssues: [issue], onOperationFocus })
+    fireEvent.click(button('Eintrag ansehen'))
+    expect(onOperationFocus).toHaveBeenCalledWith('elsewhere')
   })
 
   it('uses half-open mounting intervals and preserves the snapshot when widening only the detail', () => {
