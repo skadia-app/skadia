@@ -7552,6 +7552,11 @@
         "install": "{{type}} einbauen",
         "pour": "{{type}} einfüllen"
       },
+      "noDocuments": "Keine Dokumente",
+      "downloadDocument": "{{name}} herunterladen",
+      "downloadFailed": "Das Dokument konnte nicht heruntergeladen werden.",
+      "attachDocument": "Dokument hinzufügen",
+      "uploadFailed": "Das Dokument konnte nicht hochgeladen werden.",
       "noEvidence": "Keine passenden Aktivitäten",
       "evidenceCount_one": "{{count}} passende Aktivität",
       "evidenceCount_other": "{{count}} passende Aktivitäten",
@@ -7635,7 +7640,9 @@
         "rear": "{{part}} hinten",
         "unknown": "Unbekannte Position"
       },
-      "unknownType": "Unbekannter Teiletyp"
+      "unknownType": "Unbekannter Teiletyp",
+      "deleteDocument": "{{name}} löschen",
+      "deleteDocumentFailed": "Der Beleg konnte nicht gelöscht werden."
     },
     "header": {
       "today": "Heute",

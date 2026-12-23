@@ -7552,6 +7552,11 @@
         "install": "Monter : {{type}}",
         "pour": "Remplir avec : {{type}}"
       },
+      "noDocuments": "Aucun document",
+      "downloadDocument": "Télécharger {{name}}",
+      "downloadFailed": "Le document n’a pas pu être téléchargé.",
+      "attachDocument": "Ajouter un document",
+      "uploadFailed": "Le document n’a pas pu être envoyé.",
       "noEvidence": "Aucune activité correspondante",
       "evidenceCount_one": "{{count}} activité trouvée",
       "evidenceCount_other": "{{count}} activités trouvées",
@@ -7635,7 +7640,9 @@
         "rear": "{{part}} arrière",
         "unknown": "Position inconnue"
       },
-      "unknownType": "Type de pièce inconnu"
+      "unknownType": "Type de pièce inconnu",
+      "deleteDocument": "Supprimer {{name}}",
+      "deleteDocumentFailed": "Le document n’a pas pu être supprimé."
     },
     "header": {
       "today": "Aujourd’hui",

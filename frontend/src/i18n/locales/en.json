@@ -7552,6 +7552,11 @@
         "install": "Fit {{type}}",
         "pour": "Fill with {{type}}"
       },
+      "noDocuments": "No documents",
+      "downloadDocument": "Download {{name}}",
+      "downloadFailed": "The document could not be downloaded.",
+      "attachDocument": "Add document",
+      "uploadFailed": "The document could not be uploaded.",
       "noEvidence": "No matching activities",
       "evidenceCount_one": "{{count}} activity found",
       "evidenceCount_other": "{{count}} activities found",
@@ -7635,7 +7640,9 @@
         "rear": "{{part}}, rear",
         "unknown": "Unknown position"
       },
-      "unknownType": "Unknown part type"
+      "unknownType": "Unknown part type",
+      "deleteDocument": "Delete {{name}}",
+      "deleteDocumentFailed": "Could not delete the document."
     },
     "header": {
       "today": "Today",

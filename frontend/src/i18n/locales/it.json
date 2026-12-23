@@ -7552,6 +7552,11 @@
         "install": "Monta: {{type}}",
         "pour": "Riempi con: {{type}}"
       },
+      "noDocuments": "Nessun documento",
+      "downloadDocument": "Scarica {{name}}",
+      "downloadFailed": "Non è stato possibile scaricare il documento.",
+      "attachDocument": "Aggiungi documento",
+      "uploadFailed": "Non è stato possibile caricare il documento.",
       "noEvidence": "Nessuna attività corrispondente",
       "evidenceCount_one": "{{count}} attività trovata",
       "evidenceCount_other": "{{count}} attività trovate",
@@ -7635,7 +7640,9 @@
         "rear": "{{part}} posteriore",
         "unknown": "Posizione sconosciuta"
       },
-      "unknownType": "Tipo di componente sconosciuto"
+      "unknownType": "Tipo di componente sconosciuto",
+      "deleteDocument": "Elimina {{name}}",
+      "deleteDocumentFailed": "Impossibile eliminare il documento."
     },
     "header": {
       "today": "Oggi",
