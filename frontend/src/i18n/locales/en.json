@@ -7347,6 +7347,11 @@
         "next": "Up next",
         "stored": "In stock"
       },
+      "loading": {
+        "tasks": "Loading maintenance plan…",
+        "log": "Loading maintenance log…",
+        "measurements": "Loading readings…"
+      },
       "targetMissing": "This part is not available here. Open it in the stock or on its equipment and try again there.",
       "origin": {
         "default": "From the defaults",

@@ -7347,6 +7347,11 @@
         "next": "Als Nächstes",
         "stored": "Im Lager"
       },
+      "loading": {
+        "tasks": "Wartungsplan wird geladen …",
+        "log": "Wartungen werden geladen …",
+        "measurements": "Messwerte werden geladen …"
+      },
       "targetMissing": "Dieses Teil ist hier nicht verfügbar. Öffne es im Lager oder an seiner Ausrüstung und versuche es dort erneut.",
       "origin": {
         "default": "Aus den Vorgaben",

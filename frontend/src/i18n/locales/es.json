@@ -7347,6 +7347,11 @@
         "next": "A continuación",
         "stored": "En almacén"
       },
+      "loading": {
+        "tasks": "Cargando el plan de mantenimiento…",
+        "log": "Cargando los mantenimientos…",
+        "measurements": "Cargando las mediciones…"
+      },
       "targetMissing": "Esta pieza no está disponible aquí. Ábrela en el almacén o en su equipamiento e inténtalo de nuevo.",
       "origin": {
         "default": "De los valores predeterminados",

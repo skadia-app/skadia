@@ -7347,6 +7347,11 @@
         "next": "À venir",
         "stored": "En stock"
       },
+      "loading": {
+        "tasks": "Chargement du plan d’entretien…",
+        "log": "Chargement des entretiens…",
+        "measurements": "Chargement des mesures…"
+      },
       "targetMissing": "Cette pièce n’est pas disponible ici. Ouvre-la dans le stock ou sur son équipement, puis réessaie.",
       "origin": {
         "default": "Issue des réglages par défaut",

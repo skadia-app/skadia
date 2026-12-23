@@ -7347,6 +7347,11 @@
         "next": "Prossimamente",
         "stored": "In magazzino"
       },
+      "loading": {
+        "tasks": "Caricamento del piano di manutenzione…",
+        "log": "Caricamento delle manutenzioni…",
+        "measurements": "Caricamento delle misurazioni…"
+      },
       "targetMissing": "Questo componente non è disponibile qui. Aprilo dal magazzino o dalla sua attrezzatura e riprova.",
       "origin": {
         "default": "Dalle impostazioni predefinite",
