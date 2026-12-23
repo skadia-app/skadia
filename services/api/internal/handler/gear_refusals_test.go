@@ -70,3 +70,55 @@ func TestUpdateGearRefusesPartOfOtherEquipment(t *testing.T) {
 		}
 	})
 }
+
+// Creating and renaming a rotation follow the same rule for its name.
+func TestChainRotationName(t *testing.T) {
+	gearAccounts(t, func(t *testing.T, h *Handler, userID, gearID string, _ *pgxpool.Pool) {
+		var ids []string
+		for _, name := range []string{"Chain A", "Chain B"} {
+			c, err := h.DB.CreateComponent(t.Context(), gearID, &model.GearComponentCreate{Name: name, Type: "bike.chain"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids = append(ids, c.ID)
+		}
+		create := func(name string) *httptest.ResponseRecorder {
+			return gearCall(t, h.CreateChainRotation, userID, gearID, `{"name":"`+name+`","component_ids":["`+strings.Join(ids, `","`)+`"]}`)
+		}
+		rename := func(name string) *httptest.ResponseRecorder {
+			return gearCall(t, h.UpdateChainRotation, userID, uuid.NewString(), `{"name":"`+name+`"}`)
+		}
+		for label, name := range map[string]string{"empty": "", "blank": "  ", "too long": strings.Repeat("a", 101)} {
+			for action, w := range map[string]*httptest.ResponseRecorder{"create": create(name), "rename": rename(name)} {
+				if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "name") {
+					t.Errorf("%s with %s name: status %d, want 400: %s", action, label, w.Code, w.Body)
+				}
+			}
+		}
+		// The limit counts characters. The rotation to rename does not exist.
+		longest := strings.Repeat("ü", 100)
+		if w := rename(longest); w.Code != http.StatusNotFound {
+			t.Errorf("rename to 100 characters: status %d, want 404: %s", w.Code, w.Body)
+		}
+	})
+}
+
+// A stored rotation carries the trimmed name.
+func TestCreateChainRotationTrimsName(t *testing.T) {
+	h, userID, pool := gearCRUDTestHandler(t)
+	gearID := insertTestGear(t, pool, userID, "Example bike", "bike", "bike")
+	var ids []string
+	for _, name := range []string{"Chain A", "Chain B"} {
+		c, err := h.DB.CreateComponent(t.Context(), gearID, &model.GearComponentCreate{Name: name, Type: "bike.chain"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, c.ID)
+	}
+	name := strings.Repeat("ü", 100)
+	w := gearCall(t, h.CreateChainRotation, userID, gearID, `{"name":" `+name+` ","component_ids":["`+strings.Join(ids, `","`)+`"]}`)
+	group, err := h.DB.GetChainRotation(t.Context(), gearID)
+	if w.Code != http.StatusCreated || err != nil || group == nil || group.Name != name {
+		t.Fatalf("status %d, group %+v, %v: %s", w.Code, group, err, w.Body)
+	}
+}

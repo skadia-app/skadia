@@ -18,6 +18,9 @@ import type { UnitSystem } from '@/lib/units'
 /** Suggested in the form of a new rotation only. */
 const SUGGESTED_INTERVAL_M = 500_000
 
+/** The longest name the server takes. */
+const MAX_NAME = 100
+
 interface RotationDraft {
   name: string
   metric: RotationMetric
@@ -61,7 +64,7 @@ export default function ChainRotationSection({ gearId, components }: { gearId: s
   const createMut = useMutation({
     mutationFn: () =>
       createChainRotation(gearId, {
-        ...rotationPayload(draft, units),
+        ...rotationPayload({ ...draft, name: draft.name.trim() }, units),
         component_ids: Array.from(selectedComps),
       }),
     onSuccess: () => {
@@ -108,6 +111,7 @@ export default function ChainRotationSection({ gearId, components }: { gearId: s
   function openEdit() {
     if (!rotation) return
 
+    updateMut.reset()
     setEdit({
       name: rotation.name,
       metric,
@@ -147,7 +151,10 @@ export default function ChainRotationSection({ gearId, components }: { gearId: s
         </h2>
         {!rotation && !creating && (
           <button
-            onClick={() => setCreating(true)}
+            onClick={() => {
+              createMut.reset()
+              setCreating(true)
+            }}
             className="text-sm text-accent-DEFAULT hover:text-accent-600 cursor-pointer"
           >
             {t('gearPages.chainRotation.create')}
@@ -200,7 +207,9 @@ export default function ChainRotationSection({ gearId, components }: { gearId: s
             </button>
             <button
               onClick={() => createMut.mutate()}
-              disabled={selectedComps.size < 2 || invalidInterval(draft, units) || createMut.isPending}
+              disabled={
+                selectedComps.size < 2 || invalidInterval(draft, units) || !draft.name.trim() || createMut.isPending
+              }
               className="px-3 py-1.5 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               {selectedComps.size < 2
@@ -208,6 +217,7 @@ export default function ChainRotationSection({ gearId, components }: { gearId: s
                 : t('gearPages.chainRotation.createPlain')}
             </button>
           </div>
+          <RotationProblem name={draft.name} failed={createMut.isError} />
         </div>
       )}
 
@@ -275,10 +285,7 @@ export default function ChainRotationSection({ gearId, components }: { gearId: s
                   {updateMut.isPending ? '...' : t('gearPages.actions.save')}
                 </button>
               </div>
-              {edit.name.trim() === '' && (
-                <p className="text-xs text-rose-500">{t('gearPages.form.nameRequiredError')}</p>
-              )}
-              {updateMut.isError && <p className="text-xs text-rose-500">{t('gearPages.errors.saveFailed')}</p>}
+              <RotationProblem name={edit.name} failed={updateMut.isError} />
             </div>
           )}
 
@@ -314,6 +321,16 @@ export default function ChainRotationSection({ gearId, components }: { gearId: s
   )
 }
 
+function RotationProblem({ name, failed }: { name: string; failed: boolean }) {
+  const { t } = useTranslation()
+  if (name.trim() && !failed) return null
+  return (
+    <p role="alert" className="text-xs text-rose-700 dark:text-rose-300">
+      {name.trim() ? t('gearPages.errors.saveFailed') : t('gearPages.form.nameRequiredError')}
+    </p>
+  )
+}
+
 function RotationFields({
   value,
   onChange,
@@ -335,6 +352,7 @@ function RotationFields({
         </label>
         <input
           type="text"
+          maxLength={MAX_NAME}
           value={value.name}
           onChange={e => onChange({ ...value, name: e.target.value })}
           className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm px-2.5 py-1.5 text-neutral-900 dark:text-neutral-100"

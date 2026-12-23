@@ -2,6 +2,7 @@ package database
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -16,7 +17,9 @@ var (
 	ErrComponentNotFound     = errors.New("component not found")
 	ErrChainRotationNotFound = errors.New("chain rotation not found")
 	// ErrRotationMetric names a swap interval in a metric rotations do not offer.
-	ErrRotationMetric         = errors.New("unsupported swap interval metric")
+	ErrRotationMetric = errors.New("unsupported swap interval metric")
+	// ErrRotationName reports a missing or too long name of a rotation.
+	ErrRotationName           = fmt.Errorf("a rotation name needs 1 to %d characters", MaxRotationName)
 	ErrServiceEventNotFound   = errors.New("service event not found")
 	ErrBikeSetupNotFound      = errors.New("bike setup not found")
 	ErrReadOnly               = errors.New("read-only")

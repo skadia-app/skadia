@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -103,10 +105,25 @@ func checkRotationMetric(key *string) error {
 	return nil
 }
 
+// MaxRotationName is the longest name of a rotation in characters.
+const MaxRotationName = 100
+
+// RotationName returns the trimmed name of a rotation, or ErrRotationName.
+func RotationName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || utf8.RuneCountInString(name) > MaxRotationName {
+		return "", ErrRotationName
+	}
+	return name, nil
+}
+
 // CreateChainRotation creates a rotation group of parts on the user's gear. A
 // switched account records it in the workshop journal.
 func (db *DB) CreateChainRotation(ctx context.Context, userID, gearID string, create *ChainRotationGroupCreate) (*model.ChainRotationGroup, error) {
 	if err := checkRotationMetric(create.SwapIntervalMetricKey); err != nil {
+		return nil, err
+	}
+	if _, err := RotationName(create.Name); err != nil {
 		return nil, err
 	}
 	return translateWorkshop(ctx, db, userID, func() (*model.ChainRotationGroup, error) {
@@ -140,14 +157,18 @@ func CreateChainRotationTx(ctx context.Context, tx pgx.Tx, userID, gearID string
 	if err := checkRotationMetric(create.SwapIntervalMetricKey); err != nil {
 		return "", err
 	}
+	name, err := RotationName(create.Name)
+	if err != nil {
+		return "", err
+	}
 	var groupID string
-	err := tx.QueryRow(ctx,
+	err = tx.QueryRow(ctx,
 		`INSERT INTO chain_rotation_groups (user_id, gear_id, name, swap_interval_km, swap_interval_hm, swap_interval_metric_key, swap_interval_value)
 		 SELECT $1, g.id, $3, $4, $5, $6, $7
 		 FROM gear g
 		 WHERE g.id = $2 AND g.user_id = $1
 		 RETURNING id::text`,
-		userID, gearID, create.Name, create.SwapIntervalKM, create.SwapIntervalHM,
+		userID, gearID, name, create.SwapIntervalKM, create.SwapIntervalHM,
 		create.SwapIntervalMetricKey, create.SwapIntervalValue,
 	).Scan(&groupID)
 	if err != nil {
@@ -191,6 +212,13 @@ func CreateChainRotationTx(ctx context.Context, tx pgx.Tx, userID, gearID string
 func (db *DB) UpdateChainRotation(ctx context.Context, userID, groupID string, name *string, intervalKM, intervalHM *float64, intervalMetricKey *string, intervalValue *float64) error {
 	if err := checkRotationMetric(intervalMetricKey); err != nil {
 		return err
+	}
+	if name != nil {
+		trimmed, err := RotationName(*name)
+		if err != nil {
+			return err
+		}
+		name = &trimmed
 	}
 	return translateWorkshopWrite(ctx, db, userID, func() error {
 		return db.updateLegacyChainRotation(ctx, userID, groupID, name, intervalKM, intervalHM, intervalMetricKey, intervalValue)

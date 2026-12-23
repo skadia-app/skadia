@@ -143,6 +143,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Creating a chain rotation follows the same rule for the name as renaming it: 1 to 100 characters without surrounding spaces. The limit counts characters, so a name with umlauts is no longer refused too early. The form for a new rotation says when saving it fails.
 - Changing equipment through the API with a part that belongs to other equipment answers `400` instead of `500`.
 - Restored workout templates without a source hash can be listed and opened again.
 - An import no longer changes training zones you entered yourself. Before, a device file replaced the values, and the zones were still marked as manual. Values replaced this way cannot be recovered, so check your own zones once. Saving zones also keeps the thresholds a device stored with them.

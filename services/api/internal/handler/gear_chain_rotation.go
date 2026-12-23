@@ -4,7 +4,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -65,10 +64,6 @@ func (h *Handler) CreateChainRotation(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if create.Name == "" {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "name is required", r.URL.Path)
-		return
-	}
 	if len(create.ComponentIDs) < 2 {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "at least 2 components required", r.URL.Path)
 		return
@@ -83,7 +78,7 @@ func (h *Handler) CreateChainRotation(w http.ResponseWriter, r *http.Request) {
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "chain rotation members must belong to this gear", r.URL.Path)
 			return
 		}
-		if errors.Is(err, database.ErrRotationMetric) {
+		if errors.Is(err, database.ErrRotationMetric) || errors.Is(err, database.ErrRotationName) {
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
 			return
 		}
@@ -140,27 +135,11 @@ func (h *Handler) UpdateChainRotation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Trim + length-validate name when present. An empty trimmed name is
-	// rejected because the column is NOT NULL and an empty UI value is almost
-	// certainly a mistake on the client side.
-	if req.Name != nil {
-		trimmed := strings.TrimSpace(*req.Name)
-		if trimmed == "" {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "name must not be empty", r.URL.Path)
-			return
-		}
-		if len(trimmed) > 100 {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "name too long (max 100 characters)", r.URL.Path)
-			return
-		}
-		req.Name = &trimmed
-	}
-
 	if err := h.DB.UpdateChainRotation(r.Context(), userID, groupID, req.Name, req.SwapIntervalKM, req.SwapIntervalHM, req.SwapIntervalMetricKey, req.SwapIntervalValue); err != nil {
 		if writeWorkshopConflict(w, r, err) {
 			return
 		}
-		if errors.Is(err, database.ErrRotationMetric) {
+		if errors.Is(err, database.ErrRotationMetric) || errors.Is(err, database.ErrRotationName) {
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
 			return
 		}

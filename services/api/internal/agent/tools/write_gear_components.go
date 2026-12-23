@@ -106,7 +106,7 @@ var createChainRotationInputSchema = withRotationMetrics(`{
   "type": "object",
   "properties": {
     "gear_id": {"type": "string", "format": "uuid"},
-    "name": {"type": "string", "minLength": 1},
+    "name": {"type": "string", "minLength": 1, "maxLength": 100, "description": "Must not be blank."},
     "component_ids": {
       "type": "array",
       "items": {"type": "string", "format": "uuid"},
@@ -738,11 +738,15 @@ func parseCreateChainRotationArgs(args json.RawMessage) (createChainRotationArgs
 		return createChainRotationArgs{}, err
 	}
 	in.GearID = strings.TrimSpace(in.GearID)
-	in.Name = strings.TrimSpace(in.Name)
+	name, err := database.RotationName(in.Name)
+	if err != nil {
+		return createChainRotationArgs{}, fmt.Errorf("INVALID_ARGUMENT: %w", err)
+	}
+	in.Name = name
 	for i := range in.ComponentIDs {
 		in.ComponentIDs[i] = strings.TrimSpace(in.ComponentIDs[i])
 	}
-	if in.GearID == "" || in.Name == "" || len(in.ComponentIDs) < 2 {
+	if in.GearID == "" || len(in.ComponentIDs) < 2 {
 		return createChainRotationArgs{}, fmt.Errorf("INVALID_ARGUMENT")
 	}
 	return in, nil
