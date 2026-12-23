@@ -47,6 +47,13 @@ vi.mock('./editor/PartEditorHost', () => ({
     )
   },
 }))
+vi.mock('./editor/AttachPart', () => ({
+  AttachPart: (props: { assembly: WorkshopRow; onChoose: (part: WorkshopRow) => void }) => (
+    <button type="button" onClick={() => props.onChoose(spare)}>
+      choose for {props.assembly.name}
+    </button>
+  ),
+}))
 vi.mock('./maintenance/Maintenance', () => ({
   EditorDialog: (props: { editor: { kind: string } }) => {
     careDialog(props)
@@ -72,6 +79,7 @@ const row = (kind: string, id: string, name: string): WorkshopRow => ({
 const bike = row('gear', 'bike', 'Trail bike')
 const chain = row('part', 'chain', 'Chain #3')
 const spare = row('part', 'spare', 'Spare chain')
+const sealant = { ...row('part', 'sealant', 'Sealant'), typeKey: 'bike.tubeless_sealant' }
 const view = {
   revision: 'r1',
   zone: 'UTC',
@@ -98,6 +106,33 @@ function Host(props: Partial<WorkshopEditorsInput>) {
       </button>
       <button type="button" onClick={() => editors.open('interval', chain)}>
         interval
+      </button>
+      <button type="button" onClick={() => editors.open('attach', chain)}>
+        attach
+      </button>
+      <button type="button" onClick={() => editors.open('detach', chain)}>
+        detach
+      </button>
+      <button type="button" onClick={() => editors.open('reactivate', spare)}>
+        reactivate
+      </button>
+      <button type="button" onClick={() => editors.open('mount', spare)}>
+        mount
+      </button>
+      <button type="button" onClick={() => editors.open('position', { ...chain, today: { ...where, gearId: 'bike' } })}>
+        position
+      </button>
+      <button type="button" onClick={() => editors.open('work', sealant)}>
+        refill
+      </button>
+      <button type="button" onClick={() => editors.open('swap', sealant)}>
+        renew
+      </button>
+      <button type="button" onClick={() => editors.open('swap', sealant, undefined, { typeKey: 'bike.tube' })}>
+        tube
+      </button>
+      <button type="button" onClick={() => editors.openCare({ kind: 'point', target: chain.target, seriesId: 's1' })}>
+        reading
       </button>
       {editors.element}
     </>
@@ -275,5 +310,48 @@ describe('useWorkshopEditors', () => {
       fireEvent.click(screen.getByRole('button', { name: intent }))
       expect(careDialog.mock.lastCall?.[0].props.rows).toEqual([chain])
     }
+  })
+
+  it('mounts a chosen stored part in an assembly through the transfer editor', () => {
+    show()
+    fireEvent.click(screen.getByRole('button', { name: 'attach' }))
+    expect(screen.getByRole('heading', { name: 'Attach part' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'choose for Chain #3' }))
+    const props = partEditor.mock.lastCall?.[0]
+    expect(props.intent).toBe('transfer')
+    expect(props.row.target).toEqual(spare.target)
+    expect(props.initialParent).toBe('part:chain')
+  })
+
+  it('detaches with a storage move, reactivates and opens single care editors', () => {
+    show()
+    fireEvent.click(screen.getByRole('button', { name: 'detach' }))
+    expect(screen.getByRole('heading', { name: 'Detach from stored part' })).toBeInTheDocument()
+    expect(partEditor.mock.lastCall?.[0].intent).toBe('store')
+    fireEvent.click(screen.getByRole('button', { name: 'reactivate' }))
+    expect(screen.getByRole('heading', { name: 'Back to storage' })).toBeInTheDocument()
+    expect(partEditor.mock.lastCall?.[0].intent).toBe('reactivate')
+    fireEvent.click(screen.getByRole('button', { name: 'mount' }))
+    expect(screen.getByRole('heading', { name: 'Mount' })).toBeInTheDocument()
+    expect(partEditor.mock.lastCall?.[0]).toMatchObject({ intent: 'transfer', row: { target: spare.target } })
+    // A part without a position takes one where it is mounted.
+    fireEvent.click(screen.getByRole('button', { name: 'position' }))
+    expect(screen.getByRole('heading', { name: 'Assign position' })).toBeInTheDocument()
+    expect(partEditor.mock.lastCall?.[0]).toMatchObject({ intent: 'transfer', initialParent: 'gear:bike' })
+    // Work on a sealant is named as the refill it is.
+    fireEvent.click(screen.getByRole('button', { name: 'refill' }))
+    expect(screen.getByRole('heading', { name: 'Top up Tubeless sealant' })).toBeInTheDocument()
+    expect(partEditor.mock.lastCall?.[0].intent).toBe('work')
+    // Swapping a fill is named as the renewal it is.
+    fireEvent.click(screen.getByRole('button', { name: 'renew' }))
+    expect(screen.getByRole('heading', { name: 'Replace fill' })).toBeInTheDocument()
+    expect(partEditor.mock.lastCall?.[0].intent).toBe('swap')
+    // The heading follows when the form goes on to topping up instead.
+    act(() => partEditor.mock.lastCall?.[0].onMode('work'))
+    expect(screen.getByRole('heading', { name: 'Top up Tubeless sealant' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'tube' }))
+    expect(screen.getByRole('heading', { name: 'Fit Tube' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'reading' }))
+    expect(careDialog.mock.lastCall?.[0].editor).toEqual({ kind: 'point', target: chain.target, seriesId: 's1' })
   })
 })

@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { useTranslation } from 'react-i18next'
 import { type WorkshopResult, type WorkshopRow, type WorkshopView } from '@/api/workshop'
 import { useCatalogAddition } from './catalog/useCatalogAddition'
 import { ChangeTime, type ChangeTimeValue } from './ChangeTime'
@@ -7,15 +8,17 @@ import { resolveChangeTime } from './changeTimeValue'
 import { EditorDialog } from './maintenance/Maintenance'
 import { CareCost } from './maintenance/CareCost'
 import type { CareCostContext, CareEditor, MaintenanceProps } from './maintenance/types'
+import { AttachPart } from './editor/AttachPart'
+import { parentKey } from './editor/catalog'
 import { PartEditorHost } from './editor/PartEditorHost'
 import { WorkshopDialog } from './WorkshopDialog'
 import { isPartIntent, type PartEditorContext, type PartEditorIntent } from './editor/plan'
-import { type WorkshopPartChange } from './partPresentation'
+import { type WorkshopPartChange, type WorkshopPartIntent } from './partPresentation'
 import { usePartActionLabel } from './usePartActionLabel'
 import { useRecords } from './useRecords'
 import { InventoryAt, inventoryQuery, type DatedInventory } from './InventoryAt'
 import { oldestRevision, type DraftBase } from './rebase'
-import { lookup, uniqueRows } from './rows'
+import { lookup, targetKey, uniqueRows } from './rows'
 import { useConfirmation } from './WorkshopConfirmation'
 import type { useWorkshopLinks } from './workshopLinks'
 import { LoadFailed, ReadState } from './readState'
@@ -28,10 +31,14 @@ type Editor =
       time: ChangeTimeValue
       initialTypeKey?: string
       initialSlot?: string
+      initialParent?: string
       initialReplacement?: string
+      /** What it was opened as when that differs from the intent, e.g. detaching a part is a move to storage. */
+      title?: WorkshopPartIntent
       /** The editor went on to the other way of dealing with a fill or set. */
       mode?: 'swap' | 'work'
     }
+  | { kind: 'attach'; assembly: WorkshopRow }
   | { kind: 'care'; editor: CareEditor; row?: WorkshopRow }
 
 export interface WorkshopEditorsInput {
@@ -70,12 +77,15 @@ export function useWorkshopEditors({
   inventoryNeeded = false,
   renderCostFields,
 }: WorkshopEditorsInput) {
+  const { t } = useTranslation()
   const actionLabel = usePartActionLabel()
   const [editor, setEditor] = useState<Editor>()
   // Editors need the frozen definitions (templates, slots, fields) of every
   // possible parent and replacement; the server sends them only on request.
   const inventory = useRecords(inventoryQuery, inventoryNeeded || !!editor, true)
   const inventoryRows = inventory.view?.items ?? []
+  const equipment = inventoryRows.filter(row => row.target.kind === 'gear')
+  const parts = inventoryRows.filter(row => row.target.kind === 'part')
   const all = uniqueRows(gearRow && [gearRow], rows, inventoryRows)
   // The entry's own target is always among the rows, even where the page lists
   // none of its own, as in the parts stock.
@@ -111,6 +121,25 @@ export function useWorkshopEditors({
         editor: intent === 'service' ? { kind: 'event', target, taskId } : { kind: 'task', target },
         row,
       })
+    } else if (intent === 'detach') {
+      // A part on a stored assembly leaves it for storage on its own.
+      show({ kind: 'part', intent: 'store', row, time: now(), title: 'detach' })
+    } else if (intent === 'mount') {
+      // A free part goes to equipment or an assembly with the transfer editor.
+      show({ kind: 'part', intent: 'transfer', row, time: now(), title: 'mount' })
+    } else if (intent === 'position') {
+      // A part without a position takes one where it is: a move to the same holder, other places stay open.
+      if (row)
+        show({
+          kind: 'part',
+          intent: 'transfer',
+          row,
+          time: now(),
+          initialParent: parentKey({ ...row, at: row.today }),
+          title: 'position',
+        })
+    } else if (intent === 'attach') {
+      if (row) show({ kind: 'attach', assembly: row })
     } else if (isPartIntent(intent)) {
       show({ kind: 'part', intent, row, time: now(), initialTypeKey: options?.typeKey })
     }
@@ -182,7 +211,11 @@ export function useWorkshopEditors({
     const row = editor.row && (lookup(base?.inventory ?? inventoryRows, editor.row.target) ?? editor.row)
     dialog = (
       <WorkshopDialog
-        title={actionLabel(editor.mode ?? editor.intent, row, editor.mode ? undefined : editor.initialTypeKey)}
+        title={actionLabel(
+          editor.mode ?? editor.title ?? editor.intent,
+          row,
+          editor.mode ? undefined : editor.initialTypeKey,
+        )}
         maxWidth="max-w-3xl"
         onClose={close}
       >
@@ -196,6 +229,7 @@ export function useWorkshopEditors({
                 gearId={gearRow?.target.id}
                 initialTypeKey={editor.initialTypeKey}
                 initialSlot={editor.initialSlot}
+                initialParent={editor.initialParent}
                 initialReplacement={editor.initialReplacement}
                 inventory={dated.parts}
                 equipment={dated.equipment}
@@ -231,8 +265,31 @@ export function useWorkshopEditors({
             )}
           </InventoryAt>
         ) : (
-          <ReadState pending failed={inventory.failed} onRetry={inventory.retry} />
+          <EditorInventory inventory={inventory} waiting />
         )}
+      </WorkshopDialog>
+    )
+  } else if (editor?.kind === 'attach') {
+    const assembly = lookup(inventoryRows, editor.assembly.target) ?? editor.assembly
+    dialog = (
+      <WorkshopDialog key="attach" title={t('workshop.parts.actions.attach')} onClose={close}>
+        <EditorInventory inventory={inventory}>
+          <AttachPart
+            assembly={assembly}
+            equipment={equipment}
+            inventory={parts}
+            onCancel={close}
+            onChoose={part =>
+              show({
+                kind: 'part',
+                intent: 'transfer',
+                row: part,
+                time: now(),
+                initialParent: targetKey(assembly.target),
+              })
+            }
+          />
+        </EditorInventory>
       </WorkshopDialog>
     )
   }
@@ -256,4 +313,20 @@ export function useWorkshopEditors({
       </>
     ),
   }
+}
+
+/** Shows an editor once the complete inventory it chooses from is loaded, and how to load it again when that failed. */
+function EditorInventory({
+  inventory,
+  waiting,
+  children,
+}: {
+  inventory: ReturnType<typeof useRecords>
+  /** The state the editor works on is not taken yet. */
+  waiting?: boolean
+  children?: ReactNode
+}) {
+  if (inventory.failed || inventory.pending || !inventory.view || waiting)
+    return <ReadState pending failed={inventory.failed} onRetry={inventory.retry} />
+  return children
 }
