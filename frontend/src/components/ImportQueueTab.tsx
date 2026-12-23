@@ -40,6 +40,13 @@ import { ActivityPreviewSummary } from '@/components/ActivityPreviewSummary'
 import DocumentPreviewPanel from '@/components/DocumentPreviewPanel'
 import { SportChoiceCard } from '@/components/SportChoiceCard'
 import SportConflictModal from '@/components/SportConflictModal'
+import { Pill } from '@/components/ui/Pill'
+import {
+  importQueueFilters,
+  importQueueView,
+  type ImportQueueFilter,
+  type ImportQueueSort,
+} from '@/lib/importQueueView'
 
 const KNOWN_ITEM_TYPES: readonly ImportQueueItem['item_type'][] = [
   'image_no_exif',
@@ -550,7 +557,7 @@ function ImportErrorItem({ item, onRefresh }: ItemProps) {
         <button
           onClick={() => dismissMutation.mutate()}
           disabled={dismissMutation.isPending}
-          className="cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+          className="cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium border border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
         >
           {t('importQueue.actions.discard')}
         </button>
@@ -794,6 +801,8 @@ function QueueItemCard({ item, onRefresh }: ItemProps) {
 export default function ImportQueueTab() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
+  const [filter, setFilter] = useState<ImportQueueFilter>('all')
+  const [sort, setSort] = useState<ImportQueueSort>('importDate')
 
   const {
     data: items = [],
@@ -840,12 +849,48 @@ export default function ImportQueueTab() {
     )
   }
 
+  const filters = importQueueFilters(items)
+  // The last entry of the chosen type may be done by now.
+  const activeFilter = filters.some(entry => entry.filter === filter) ? filter : 'all'
+  const shown = importQueueView(items, activeFilter, sort)
+
   return (
     <div className="space-y-3">
-      <p className="text-sm text-neutral-500 dark:text-neutral-400">
-        {t('importQueue.pendingCount', { count: items.length })}
-      </p>
-      {items.map(item => (
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <p className="text-sm text-neutral-500 dark:text-neutral-400">
+          {t('importQueue.pendingCount', { count: items.length })}
+        </p>
+        {items.length > 1 && (
+          <select
+            value={sort}
+            onChange={e => setSort(e.target.value as ImportQueueSort)}
+            aria-label={t('importQueue.sort.label')}
+            className="cursor-pointer rounded-lg border border-neutral-300 bg-white px-2 py-1.5 text-sm text-neutral-700 focus:ring-2 focus:ring-accent-DEFAULT focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300"
+          >
+            <option value="importDate">{t('importQueue.sort.importDate')}</option>
+            <option value="activityDate">{t('importQueue.sort.activityDate')}</option>
+          </select>
+        )}
+      </div>
+
+      {/* "All" and a single type would show the same entries. */}
+      {filters.length > 2 && (
+        <div role="group" aria-label={t('importQueue.filters.label')} className="flex flex-wrap gap-2">
+          {filters.map(entry => (
+            <Pill
+              key={entry.filter}
+              active={entry.filter === activeFilter}
+              ariaPressed={entry.filter === activeFilter}
+              onClick={() => setFilter(entry.filter)}
+            >
+              {t(`importQueue.filters.${entry.filter}`)}
+              <span className="font-normal tabular-nums opacity-70">{entry.count}</span>
+            </Pill>
+          ))}
+        </div>
+      )}
+
+      {shown.map(item => (
         <QueueItemCard key={item.id} item={item} onRefresh={onRefresh} />
       ))}
     </div>

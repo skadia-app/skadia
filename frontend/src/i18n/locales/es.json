@@ -290,7 +290,21 @@
       "title": "Importaciones sin resolver",
       "description": "Revisa, asigna o descarta archivos importados que requieren intervención manual."
     },
-    "importedOn": "Importado el {{date}}"
+    "importedOn": "Importado el {{date}}",
+    "filters": {
+      "label": "Filtrar por tipo",
+      "all": "Todos",
+      "sportConflicts": "Conflictos de deporte",
+      "images": "Imágenes",
+      "pdfs": "PDF",
+      "duplicates": "Duplicados",
+      "errors": "Errores"
+    },
+    "sort": {
+      "label": "Ordenar",
+      "importDate": "Importación más reciente",
+      "activityDate": "Actividad más reciente"
+    }
   },
   "mapLayers": {
     "category": {

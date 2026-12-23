@@ -290,7 +290,21 @@
       "title": "Importazioni irrisolte",
       "description": "Controlla, assegna o scarta i file importati che richiedono intervento manuale."
     },
-    "importedOn": "Importato il {{date}}"
+    "importedOn": "Importato il {{date}}",
+    "filters": {
+      "label": "Filtra per tipo",
+      "all": "Tutti",
+      "sportConflicts": "Conflitti di sport",
+      "images": "Immagini",
+      "pdfs": "PDF",
+      "duplicates": "Duplicati",
+      "errors": "Errori"
+    },
+    "sort": {
+      "label": "Ordina",
+      "importDate": "Importazione più recente",
+      "activityDate": "Attività più recente"
+    }
   },
   "mapLayers": {
     "category": {

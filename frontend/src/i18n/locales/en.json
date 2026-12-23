@@ -290,7 +290,21 @@
       "title": "Unresolved imports",
       "description": "Review, assign, or discard imported files that need manual follow-up."
     },
-    "importedOn": "Imported on {{date}}"
+    "importedOn": "Imported on {{date}}",
+    "filters": {
+      "label": "Filter by type",
+      "all": "All",
+      "sportConflicts": "Sport conflicts",
+      "images": "Images",
+      "pdfs": "PDFs",
+      "duplicates": "Duplicates",
+      "errors": "Errors"
+    },
+    "sort": {
+      "label": "Sort",
+      "importDate": "Latest import",
+      "activityDate": "Latest activity"
+    }
   },
   "mapLayers": {
     "category": {

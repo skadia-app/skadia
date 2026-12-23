@@ -290,7 +290,21 @@
       "title": "Ungeklärte Importe",
       "description": "Importierte Dateien mit manueller Nacharbeit prüfen, zuordnen oder verwerfen."
     },
-    "importedOn": "Importiert am {{date}}"
+    "importedOn": "Importiert am {{date}}",
+    "filters": {
+      "label": "Nach Typ filtern",
+      "all": "Alle",
+      "sportConflicts": "Sport-Konflikte",
+      "images": "Bilder",
+      "pdfs": "PDFs",
+      "duplicates": "Duplikate",
+      "errors": "Fehler"
+    },
+    "sort": {
+      "label": "Sortieren",
+      "importDate": "Zuletzt importiert",
+      "activityDate": "Neueste Aktivität"
+    }
   },
   "mapLayers": {
     "category": {

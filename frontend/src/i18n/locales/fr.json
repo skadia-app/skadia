@@ -290,7 +290,21 @@
       "title": "Imports non résolus",
       "description": "Vérifier, associer ou rejeter les fichiers importés nécessitant une intervention manuelle."
     },
-    "importedOn": "Importé le {{date}}"
+    "importedOn": "Importé le {{date}}",
+    "filters": {
+      "label": "Filtrer par type",
+      "all": "Tous",
+      "sportConflicts": "Conflits de sport",
+      "images": "Images",
+      "pdfs": "PDF",
+      "duplicates": "Doublons",
+      "errors": "Erreurs"
+    },
+    "sort": {
+      "label": "Trier",
+      "importDate": "Import le plus récent",
+      "activityDate": "Activité la plus récente"
+    }
   },
   "mapLayers": {
     "category": {

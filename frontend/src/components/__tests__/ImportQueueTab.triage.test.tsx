@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ImportQueueItem } from '@/api/importQueue'
@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   patchQueueItem: vi.fn(),
   deleteQueueItem: vi.fn(),
   downloadQueueFile: vi.fn(),
+  addToast: vi.fn(),
 }))
 
 vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'en', units: 'metric' }) }))
@@ -38,7 +39,7 @@ vi.mock('react-pdf', () => ({
   Page: () => <div>page</div>,
 }))
 
-vi.mock('@/lib/toast', () => ({ useToast: () => ({ addToast: vi.fn() }) }))
+vi.mock('@/lib/toast', () => ({ useToast: () => ({ addToast: mocks.addToast }) }))
 
 const queueItem = (id: string, item_type: ImportQueueItem['item_type'], fields: Partial<ImportQueueItem> = {}) => ({
   id,
@@ -100,5 +101,32 @@ describe('ImportQueueTab triage', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'View PDF' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('The document could not be loaded.')
+  })
+
+  it('filters by type and returns to all entries when the last one of a type is done', async () => {
+    const image = queueItem('photo', 'image_no_match')
+    const error = queueItem('broken', 'import_error')
+    const pdf = queueItem('receipt', 'pdf_untyped')
+    renderQueue([image, error, pdf])
+
+    const filters = within(await screen.findByRole('group', { name: 'Filter by type' }))
+    expect(filters.getAllByRole('button').map(pill => pill.textContent)).toEqual([
+      'All3',
+      'Images1',
+      'PDFs1',
+      'Errors1',
+    ])
+    expect(filters.getByRole('button', { name: /^All/ })).toHaveAttribute('aria-pressed', 'true')
+    const errors = filters.getByRole('button', { name: /^Errors/ })
+    expect(errors).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(errors)
+    expect(errors).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText('broken.fit')).toBeInTheDocument()
+    expect(screen.queryByText('photo.fit')).not.toBeInTheDocument()
+
+    mocks.fetchImportQueue.mockResolvedValue([image, pdf])
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    expect(await screen.findByText('photo.fit')).toBeInTheDocument()
+    expect(screen.getByText('receipt.fit')).toBeInTheDocument()
   })
 })
