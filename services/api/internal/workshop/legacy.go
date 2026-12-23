@@ -131,3 +131,8 @@ type LegacyConflict struct {
 	Action   string               `json:"action,omitempty"`
 	Rotation *LegacyPointRotation `json:"rotation,omitempty"`
 }
+
+// LegacyInvalidTotal is the review point of a stored total that is no
+// valid count, e.g. a negative distance. The takeover treats it as unknown
+// and asks for the current counter reading instead (see LegacyReview).
+const LegacyInvalidTotal = "invalid_total"
