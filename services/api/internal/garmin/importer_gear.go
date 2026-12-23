@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -162,7 +163,7 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 			create.Modifiers = garminGearModifiers("E_BIKE")
 		}
 		retired := strings.EqualFold(dto.GearStatusName, "RETIRED") || strings.EqualFold(dto.GearStatusName, "NOT_ACTIVE")
-		existingID, created, err := params.DB.ImportGarminGear(ctx, params.UserID, item.keys, create, retired, classification.specific)
+		existingID, state, err := params.DB.ImportGarminGear(ctx, params.UserID, item.keys, create, retired, classification.specific)
 		if err != nil {
 			reason := importutil.SafeErrorReason(err)
 			slog.Warn("garmin gear: item import failed", "row", i+1, "reason", importutil.LogReason(err))
@@ -170,7 +171,7 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 			tracker.Error(ctx, err)
 			continue
 		}
-		if !created {
+		if state != database.GarminGearNew {
 			updated, corrErr := correctExistingGarminGear(ctx, params, existingID, classification)
 			if corrErr != nil {
 				reason := importutil.SafeErrorReason(corrErr)
