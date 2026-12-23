@@ -6577,6 +6577,9 @@
       "decimalReading": "Lu comme {{value}}"
     },
     "identity": {
+      "gtin": "EAN/GTIN",
+      "partNumber": "Référence fabricant",
+      "modelYear": "Année du modèle",
       "links": {
         "newTab": "(s’ouvre dans un nouvel onglet)"
       }
