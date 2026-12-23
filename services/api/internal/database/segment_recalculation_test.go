@@ -104,6 +104,58 @@ func TestSeedSegmentRecalculationRunObsoletesAllOlderQueuedRuns(t *testing.T) {
 	}
 }
 
+// A request on its own and a step that changes the segment first and asks for
+// the recalculation at its end wait for each other, one after the other.
+func TestSeedSegmentRecalculationRunWaitsForSegmentChange(t *testing.T) {
+	db, userID := segmentPRTestDB(t)
+	clearPendingSegmentRecalculationRuns(t, db)
+	segmentID, _ := insertVersioningTestSegment(t, db, userID, "Seed Lock Order")
+	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	scope := SegmentRecalculationScope{SegmentID: segmentID, OwnerUserID: userID, OperationID: uuid.NewString(), FromAt: &from}
+	tx, err := db.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background()) //nolint:errcheck
+	if _, err := tx.Exec(t.Context(), `SELECT 1 FROM segments WHERE id = $1 FOR UPDATE`, segmentID); err != nil {
+		t.Fatalf("lock the segment: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := db.SeedSegmentRecalculationRun(t.Context(), userID, scope, "on its own", nil)
+		done <- err
+	}()
+	waitForBlockedBackend(t, db, tx.Conn().PgConn().PID())
+	if _, _, err := seedSegmentRecalculationRunTx(t.Context(), tx, userID, scope, "after a change", uuid.NewString(), []byte("{}")); err != nil {
+		t.Fatalf("seed at the end of a change: %v", err)
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("SeedSegmentRecalculationRun: %v", err)
+	}
+}
+
+// waitForBlockedBackend returns once a transaction waits for the one of the
+// connection blocker, and names the connection that waits.
+func waitForBlockedBackend(t *testing.T, db *DB, blocker uint32) uint32 {
+	t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		var blocked uint32
+		if err := db.Pool.QueryRow(t.Context(), `
+			SELECT COALESCE((SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)) LIMIT 1), 0)
+		`, int32(blocker)).Scan(&blocked); err != nil { //nolint:gosec // a process ID
+			t.Fatalf("look for a waiting transaction: %v", err)
+		}
+		if blocked != 0 {
+			return blocked
+		}
+	}
+	t.Fatal("nothing waits for the first transaction")
+	return 0
+}
+
 func TestSeedSegmentRecalculationRunCoalescesEquivalentReasonAcrossOperations(t *testing.T) {
 	db, userID := segmentPRTestDB(t)
 	ctx := context.Background()
@@ -478,6 +530,53 @@ func TestValidateSegmentRecalculationClaimRejectsObsoleteGeneration(t *testing.T
 	err = ValidateSegmentRecalculationActivityClaimTx(ctx, tx, *claim)
 	if !errors.Is(err, ErrSegmentRecalculationObsolete) {
 		t.Fatalf("ValidateSegmentRecalculationActivityClaimTx error = %v, want ErrSegmentRecalculationObsolete", err)
+	}
+}
+
+// A step that changes the segment replaces the run while the run stores the
+// efforts of an activity: one waits for the other.
+func TestSegmentChangeWaitsForRecalculatedActivity(t *testing.T) {
+	db, userID := segmentPRTestDB(t)
+	clearPendingSegmentRecalculationRuns(t, db)
+	segmentID, versionID := insertVersioningTestSegment(t, db, userID, "Claim Lock Order")
+	runID := insertSegmentRecalculationRun(t, db, segmentID, userID)
+	startedAt := time.Date(2025, 5, 7, 9, 0, 0, 0, time.UTC)
+	activityID := insertVersioningTestActivity(t, db, userID, startedAt)
+	insertSegmentRecalculationRunActivity(t, db, runID, activityID, userID, "queued", nil)
+	claim, err := db.ClaimNextSegmentRecalculationActivity(t.Context(), "test-worker", time.Minute)
+	if err != nil || claim == nil {
+		t.Fatalf("ClaimNextSegmentRecalculationActivity = %v, %v", claim, err)
+	}
+	tx, err := db.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background()) //nolint:errcheck
+	if err := ValidateSegmentRecalculationActivityClaimTx(t.Context(), tx, *claim); err != nil {
+		t.Fatalf("ValidateSegmentRecalculationActivityClaimTx: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := db.SeedSegmentRecalculationRun(t.Context(), userID, SegmentRecalculationScope{
+			SegmentID: segmentID, OwnerUserID: userID, OperationID: uuid.NewString(),
+		}, "after a change", nil)
+		done <- err
+	}()
+	waitForBlockedBackend(t, db, tx.Conn().PgConn().PID())
+	effort := testSegmentRecalculationEffort(segmentID, versionID, activityID, userID, startedAt, "lock-order", 60)
+	result, err := SupersedeSegmentEffortsForActivitySegmentsWithCheckpointTx(t.Context(), tx, activityID, userID, []string{segmentID},
+		[]*model.SegmentEffort{effort}, nil, &claim.RunID, nil, nil)
+	if err != nil {
+		t.Fatalf("store the effort: %v", err)
+	}
+	if err := CompleteSegmentRecalculationActivityTx(t.Context(), tx, *claim, result); err != nil {
+		t.Fatalf("CompleteSegmentRecalculationActivityTx: %v", err)
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("SeedSegmentRecalculationRun: %v", err)
 	}
 }
 

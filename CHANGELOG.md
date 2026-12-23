@@ -102,6 +102,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 - The place search lists a street with a very common name once. Before, a long street could appear as several results when the map data splits it into many parts.
 - Segments you publish again, and segments whose earlier version you restore, get their efforts calculated again. The same goes for a second manual recalculation. Before, Skadia returned the finished run of the first request and calculated nothing.
+- Publishing or changing a segment while its efforts are being calculated no longer fails now and then. One step waits for the other.
 - The arrows in the settings change the order of map layers that you or an administrator added one after another. Before, these layers shared a position and the arrows did nothing. New layers from the forms are listed after the others, and a failed change is reported for your own layers too.
 - The full-screen map of an activity shows the legend for the colour of the track. Before, it was outside of the map.
 - On narrow maps of activities in full screen, comparisons, lifts, photos and segments, the choice of the base map takes several lines. Before, other buttons covered some of the maps or the edge cut them off.

@@ -93,9 +93,12 @@ func (db *DB) SeedSegmentRecalculationRun(ctx context.Context, actorUserID strin
 	return runID, total, nil
 }
 
+// lockSegmentRecalculationSeedTx lets one request at a time look for or create
+// a run of the segment. It locks the segment itself, like every step that
+// changes the segment and asks for a recalculation at its end.
 func lockSegmentRecalculationSeedTx(ctx context.Context, tx pgx.Tx, segmentID string) error {
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('segment_recalc:' || $1, 0))`, segmentID); err != nil {
-		return fmt.Errorf("lock segment recalculation seed: %w", err)
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM segments WHERE id = $1 FOR UPDATE`, segmentID); err != nil {
+		return fmt.Errorf("lock segment for its recalculation: %w", err)
 	}
 	return nil
 }
@@ -150,8 +153,7 @@ func seedSegmentRecalculationRunTx(ctx context.Context, tx pgx.Tx, actorUserID s
 	if err := tx.QueryRow(ctx, `
 		SELECT created_by, visibility
 		FROM segments
-		WHERE id = $1
-		FOR UPDATE`, scope.SegmentID).Scan(&segmentOwner, &visibility); err != nil {
+		WHERE id = $1`, scope.SegmentID).Scan(&segmentOwner, &visibility); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", 0, ErrSegmentNotFound
 		}
@@ -482,7 +484,14 @@ func (db *DB) ClaimNextSegmentRecalculationActivity(ctx context.Context, workerI
 	return &claim, nil
 }
 
+// ValidateSegmentRecalculationActivityClaimTx locks a claimed activity and its
+// run until the efforts are stored. The segment comes first, as in
+// lockSegmentRecalculationSeedTx: storing an effort needs it, and a step that
+// changes the segment replaces its runs afterwards.
 func ValidateSegmentRecalculationActivityClaimTx(ctx context.Context, tx pgx.Tx, claim SegmentRecalculationActivityClaim) error {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM segments WHERE id = $1 FOR KEY SHARE`, claim.SegmentID); err != nil {
+		return fmt.Errorf("lock segment of a recalculated activity: %w", err)
+	}
 	var runStatus, activityStatus string
 	var runGeneration, currentGeneration int64
 	err := tx.QueryRow(ctx, `
