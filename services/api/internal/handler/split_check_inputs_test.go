@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -137,5 +138,48 @@ func TestSplitActivity_Part2KeepsMapAndPrivacySettings(t *testing.T) {
 		if want := `["public", true, {"heart_rate": false}, true, true]`; got != want {
 			t.Errorf("activity %s settings = %s, want %s", act, got, want)
 		}
+	}
+}
+
+// Part 2 is a GPS activity of its own: its stored track leaves out privacy
+// zones and it has its own share of the heatmap, unless it is excluded.
+func TestSplitActivity_Part2TrackAndHeatmap(t *testing.T) {
+	for _, excluded := range []bool{false, true} {
+		t.Run(fmt.Sprintf("excluded %t", excluded), func(t *testing.T) {
+			e := newWTEnv(t)
+			id := e.activity()
+			if _, err := e.pool.Exec(e.ctx, `UPDATE activities SET has_gps = true, exclude_from_heatmap = $2 WHERE id = $1`, id, excluded); err != nil {
+				t.Fatal(err)
+			}
+			last := wtPoints()[wtDurS]
+			if _, err := e.pool.Exec(e.ctx, `
+				INSERT INTO user_privacy_zones (user_id, name, zone_type, center, radius_m, is_active)
+				VALUES ($1, 'Zone', 'circle', ST_SetSRID(ST_MakePoint($2, $3), 4326), 300, true)`,
+				e.user, *last.Lng, *last.Lat); err != nil {
+				t.Fatal(err)
+			}
+
+			part2 := e.splitPart2(id)
+
+			const inZone = `ST_DWithin(%s::geography, ST_SetSRID(ST_MakePoint($2, $3), 4326)::geography, 290)`
+			var hasGPS, masked, trackInZone, heatmapInZone bool
+			var lines int
+			if err := e.pool.QueryRow(e.ctx, `
+				SELECT a.has_gps, t.track_public IS NOT NULL,
+				       COALESCE(`+fmt.Sprintf(inZone, "t.track_public")+`, true),
+				       (SELECT count(*) FROM heatmap_lines h WHERE h.activity_id = a.id),
+				       EXISTS (SELECT 1 FROM heatmap_lines h WHERE h.activity_id = a.id AND `+fmt.Sprintf(inZone, "h.geom")+`)
+				FROM activities a JOIN activity_tracks t ON t.activity_id = a.id
+				WHERE a.id = $1`, part2, *last.Lng, *last.Lat).Scan(&hasGPS, &masked, &trackInZone, &lines, &heatmapInZone); err != nil {
+				t.Fatal(err)
+			}
+			if !hasGPS || !masked || trackInZone || heatmapInZone {
+				t.Errorf("part 2: has_gps=%t masked=%t track in zone=%t heatmap in zone=%t, want true, true, false, false",
+					hasGPS, masked, trackInZone, heatmapInZone)
+			}
+			if (lines > 0) == excluded {
+				t.Errorf("part 2 has %d heatmap lines with excluded=%t", lines, excluded)
+			}
+		})
 	}
 }

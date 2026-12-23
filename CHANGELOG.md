@@ -198,6 +198,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The number of public entries in a collection is always current, also after a segment, a course from a route or a collection in it changes its visibility or is deleted.
 - A new version of a course published from a route is matched by the type and sports of that route instead of those of the version before it.
 - `POST /api/v1/segments` returns the stored `bidirectional` and `course_kind` of the new segment.
+- The second part of a split activity is recognised as a GPS activity and appears in the heatmap, unless it is virtual or excluded. Parts split earlier do not change.
 
 ### Security
 
