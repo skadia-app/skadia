@@ -172,19 +172,25 @@ describe('RecordingGroupPage primary choice', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })
 
+  const busy = new ApiError(409, '', { status: 409, code: 'fusion_busy' })
+
   it.each([
-    ['primary', () => fireEvent.click(screen.getByRole('button', automaticButton()))],
+    [
+      'primary',
+      () => {
+        vi.mocked(setGroupPrimaryAuto).mockRejectedValueOnce(busy)
+        fireEvent.click(screen.getByRole('button', automaticButton()))
+      },
+    ],
     [
       'dissolve',
       () => {
+        vi.mocked(dissolveRecordingGroup).mockRejectedValueOnce(busy)
         fireEvent.click(screen.getByRole('button', { name: text('dissolveGroup') }))
         fireEvent.click(screen.getByRole('button', { name: text('confirmDissolveYes') }))
       },
     ],
   ])('explains that another fusion is running: %s', async (_name, act) => {
-    const busy = new ApiError(409, '', { status: 409, code: 'fusion_busy' })
-    vi.mocked(setGroupPrimaryAuto).mockRejectedValueOnce(busy)
-    vi.mocked(dissolveRecordingGroup).mockRejectedValueOnce(busy)
     vi.mocked(fetchRecordingGroup).mockResolvedValue(group('a', 'user'))
     renderPage()
     await screen.findByText(label('user'))
@@ -200,7 +206,7 @@ describe('RecordingGroupPage primary choice', () => {
   })
 
   it('leaves for the activities once the group is dissolved', async () => {
-    vi.mocked(dissolveRecordingGroup).mockReset().mockResolvedValue(undefined)
+    vi.mocked(dissolveRecordingGroup).mockResolvedValueOnce(undefined)
     vi.mocked(fetchRecordingGroup).mockResolvedValue(group('a', 'auto'))
     const queryClient = renderPage()
     fireEvent.click(await screen.findByRole('button', { name: text('dissolveGroup') }))
