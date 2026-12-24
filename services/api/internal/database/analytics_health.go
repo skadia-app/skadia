@@ -438,6 +438,7 @@ func (db *DB) GetActivityGlucose(ctx context.Context, userID string, from, to ti
 			  AND d.day BETWEEN $2::date AND $3::date
 			  AND a.started_at BETWEEN $2::date - interval '2 days' AND $3::date + interval '2 days'
 			  AND s.glucose_mg_dl IS NOT NULL
+			  AND `+ShownPointSQL("a", "s.time")+`
 			  AND s.time BETWEEN $2::date - interval '2 days' AND $3::date + interval '60 days'
 			GROUP BY a.id, d.day, a.started_at
 			ORDER BY a.started_at

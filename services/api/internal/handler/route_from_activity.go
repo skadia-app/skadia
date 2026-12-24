@@ -40,7 +40,7 @@ func (h *Handler) RouteDraftFromActivity(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	gpsPoints, err := h.DB.GetActivityGPSStream(r.Context(), activityID)
+	gpsPoints, _, err := h.DB.GetEffectiveGPSStream(r.Context(), activityID)
 	if err != nil {
 		slog.Error("route draft from activity: load GPS stream failed", "id", activityID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load GPS track", r.URL.Path)
@@ -86,7 +86,7 @@ func (h *Handler) RouteFromActivityWaypoints(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	gpsPoints, err := h.DB.GetActivityGPSStream(r.Context(), activityID)
+	gpsPoints, _, err := h.DB.GetEffectiveGPSStream(r.Context(), activityID)
 	if err != nil {
 		slog.Error("route waypoints from activity: load GPS stream failed", "id", activityID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load GPS track", r.URL.Path)
@@ -142,7 +142,7 @@ func (h *Handler) RouteFromActivity(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Load GPS stream points.
-	gpsPoints, err := h.DB.GetActivityGPSStream(r.Context(), activityID)
+	gpsPoints, _, err := h.DB.GetEffectiveGPSStream(r.Context(), activityID)
 	if err != nil {
 		slog.Error("route from activity: load GPS stream failed", "id", activityID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load GPS track", r.URL.Path)

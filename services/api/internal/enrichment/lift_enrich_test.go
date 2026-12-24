@@ -1455,3 +1455,22 @@ func TestDetectStreamLiftsKeepsConfirmed(t *testing.T) {
 	}
 	detect(3, 0)
 }
+
+func TestWeatherPointsOfTrimmedActivity(t *testing.T) {
+	pool := liftTestPool(t)
+	user, activity, _, base := liftBatchFixture(t, pool)
+	check := func(wantSummit, wantMid time.Time) {
+		t.Helper()
+		_, _, _, at, ok, err := summitPointForWeather(t.Context(), pool, activity)
+		if err != nil || !ok || !at.Equal(wantSummit) {
+			t.Errorf("highest point at %s (%t, %v), want %s", at, ok, err, wantSummit)
+		}
+		_, _, _, at, ok, err = midpointGPSForWeather(t.Context(), pool, activity)
+		if err != nil || !ok || !at.Equal(wantMid) {
+			t.Errorf("midpoint at %s (%t, %v), want %s", at, ok, err, wantMid)
+		}
+	}
+	check(base.Add(20*time.Minute+2*time.Minute), base.Add(10*time.Minute+45*time.Second))
+	trimLiftBatch(t, pool, user, activity, base)
+	check(base.Add(10*time.Minute+90*time.Second), base.Add(10*time.Minute))
+}

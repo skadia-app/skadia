@@ -567,6 +567,9 @@ FROM selected s`, limit)
 	return sql, plan.Params, plan.CriteriaForResponse, nil
 }
 
+// The points nearest to the time come from the part of the recording that a
+// trimmed or split activity shows; others only serve if the times of the
+// activity do not match its recording at all.
 func buildWeatherAtPointTimeSQL(userID string, args queryWeatherAtPointTimeArgs) (string, []any, error) {
 	activityID, err := uuid.Parse(args.ActivityID)
 	if err != nil {
@@ -615,8 +618,9 @@ JOIN activities a ON a.id = aw.activity_id
 LEFT JOIN LATERAL (
   SELECT s.time, s.lat, s.lng
   FROM activity_streams s
-  WHERE s.activity_id = a.id AND s.lat IS NOT NULL AND s.lng IS NOT NULL
-  ORDER BY CASE WHEN %s IS NULL THEN 1 ELSE 0 END,
+  WHERE s.activity_id = a.id AND a.has_gps AND s.lat IS NOT NULL AND s.lng IS NOT NULL
+  ORDER BY (`+database.ActivityTimesSQL("a", "s.time")+`) DESC,
+           CASE WHEN %s IS NULL THEN 1 ELSE 0 END,
            ABS(EXTRACT(EPOCH FROM (s.time - %s))) ASC NULLS LAST,
            s.time ASC
   LIMIT 1
@@ -904,8 +908,8 @@ FROM activities a
 LEFT JOIN LATERAL (
   SELECT s.time, s.lat, s.lng, s.altitude_m
   FROM activity_streams s
-  WHERE s.activity_id = a.id AND s.lat IS NOT NULL AND s.lng IS NOT NULL
-  ORDER BY ABS(EXTRACT(EPOCH FROM (s.time - %s))) ASC NULLS LAST, s.time ASC
+  WHERE s.activity_id = a.id AND a.has_gps AND s.lat IS NOT NULL AND s.lng IS NOT NULL
+  ORDER BY (`+database.ActivityTimesSQL("a", "s.time")+`) DESC, ABS(EXTRACT(EPOCH FROM (s.time - %s))) ASC NULLS LAST, s.time ASC
   LIMIT 1
 ) sp ON true
 WHERE a.user_id = $1 AND a.id::text = $2`, targetExpr)

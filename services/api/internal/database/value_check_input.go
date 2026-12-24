@@ -478,8 +478,7 @@ func loadValueCheckWindowContext(ctx context.Context, q Querier, activityID stri
 
 	// A trim or split sets the window and keeps the stored rows.
 	if err := q.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM activity_edits
-		               WHERE activity_id = $1 AND edit_type IN ('trim', 'split'))`,
+		SELECT `+WindowEditedSQL("$1::uuid"),
 		activityID).Scan(&edited); err != nil {
 		return nil, nil, false, fmt.Errorf("value check edits query: %w", err)
 	}
@@ -526,8 +525,7 @@ func loadValueCheckSiblingKeys(ctx context.Context, q Querier, activityID string
 		       CASE WHEN d.activity_id IS NULL THEN a.elevation_gain_m ELSE d.file_value END,
 		       CASE WHEN d.activity_id IS NULL THEN a.elevation_loss_m ELSE d.file_loss_value END,
 		       ev.at, ev.types, lf.starts, lf.ends,
-		       EXISTS (SELECT 1 FROM activity_edits ed
-		               WHERE ed.activity_id = a.id AND ed.edit_type IN ('trim', 'split'))
+		       `+WindowEditedSQL("a.id")+`
 		FROM (
 			SELECT m2.activity_id
 			FROM recording_group_members m1

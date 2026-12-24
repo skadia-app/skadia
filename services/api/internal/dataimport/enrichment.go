@@ -47,7 +47,7 @@ func triggerEnrichment(ctx context.Context, pool *pgxpool.Pool, userID string, a
 	rows, err := pool.Query(ctx, `SELECT id::text FROM activities
 		WHERE user_id = $1 AND id = ANY($2::uuid[])
 		  AND (COALESCE(original_file_format, 'fit') = 'fit'
-		       OR EXISTS (SELECT 1 FROM activity_edits e WHERE e.activity_id = activities.id AND e.edit_type IN ('trim', 'split')))`,
+		       OR `+database.WindowEditedSQL("activities.id")+`)`,
 		userID, slices.Collect(maps.Keys(idMap.NewIDSet())))
 	if err != nil {
 		return fmt.Errorf("triggerEnrichment: list imported recordings: %w", err)

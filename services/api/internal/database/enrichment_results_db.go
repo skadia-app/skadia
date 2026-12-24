@@ -66,7 +66,7 @@ func getGeoTags(ctx context.Context, q Querier, activityID string) ([]model.GeoT
 	return tags, nil
 }
 
-// GetStreamPointNearTime returns the stream point with GPS data closest to the
+// GetStreamPointNearTime returns the shown stream point with GPS data closest to the
 // given time for the specified activity. Returns nil if no GPS points exist.
 func (db *DB) GetStreamPointNearTime(ctx context.Context, activityID string, t time.Time) (*model.StreamPoint, error) {
 	return getStreamPointNearTime(ctx, db.Pool, activityID, t)
@@ -77,8 +77,9 @@ func (db *DB) GetStreamPointNearTime(ctx context.Context, activityID string, t t
 func getStreamPointNearTime(ctx context.Context, q Querier, activityID string, t time.Time) (*model.StreamPoint, error) {
 	var sp *model.StreamPoint
 	err := loadActivityStreamRows(ctx, q, activityID, `
-		SELECT time, lat, lng FROM activity_streams
-		WHERE activity_id = $1 AND lat IS NOT NULL`, `
+		SELECT time, lat, lng FROM activity_streams s
+		WHERE activity_id = $1 AND lat IS NOT NULL
+		  AND EXISTS (SELECT 1 FROM activities a WHERE a.id = s.activity_id AND `+ShownPointSQL("a", "s.time")+`)`, `
 		ORDER BY ABS(EXTRACT(EPOCH FROM (time - $2::timestamptz)))
 		LIMIT 1`,
 		[]any{t}, nil, func() { sp = nil },
@@ -215,7 +216,7 @@ func clearHiddenLiftsTx(ctx context.Context, tx pgx.Tx, userID, activityID strin
 		 WHERE l.activity_id = $1 AND a.id = l.activity_id AND a.user_id = $2 AND NOT l.rejected_by_user
 		   AND (NOT a.has_gps OR l.started_at < $3::timestamptz OR l.ended_at > $4::timestamptz)`,
 		`DELETE FROM segment_efforts l USING activities a, segments s
-		 WHERE l.activity_id = $1 AND a.id = l.activity_id AND a.user_id = $2 AND s.id = l.segment_id AND `+ImportedLiftSQL("s")+`
+		 WHERE l.activity_id = $1 AND a.id = l.activity_id AND a.user_id = $2 AND s.id = l.segment_id AND ` + ImportedLiftSQL("s") + `
 		   AND (NOT a.has_gps OR l.started_at < $3::timestamptz OR l.started_at + make_interval(secs => l.elapsed_time_s) > $4::timestamptz)`,
 	} {
 		if _, err := tx.Exec(ctx, sql, activityID, userID, window.From, window.To); err != nil {

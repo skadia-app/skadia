@@ -515,3 +515,46 @@ func TestQueryActivityTerrainSummaryOverlaysEffectiveGradeStats(t *testing.T) {
 		}
 	}
 }
+
+// The nearest point is one the activity shows, not one of a part cut off.
+func TestBuildWeatherSQLUsesShownPart(t *testing.T) {
+	pool := testdb.Open(t)
+	userID := uuid.NewString()
+	activityID := insertWeatherToolActivity(t, pool, userID, true)
+	insertWeatherToolReading(t, pool, activityID, time.Date(2026, 5, 12, 8, 30, 0, 0, time.UTC))
+	for _, sql := range []string{
+		`INSERT INTO activity_streams (activity_id, time, lat, lng, altitude_m) SELECT id, started_at + interval '50 minutes', 47.2, 11.3, 700 FROM activities WHERE id = $1`,
+		`UPDATE activities SET started_at = started_at + interval '40 minutes' WHERE id = $1`,
+		`INSERT INTO activity_edits (activity_id, user_id, edit_type, edit_data)
+			SELECT id, user_id, 'trim', jsonb_build_object('trim_start', started_at, 'trim_end', ended_at) FROM activities WHERE id = $1`,
+	} {
+		if _, err := pool.Exec(t.Context(), sql, activityID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	args := queryWeatherAtPointTimeArgs{ActivityID: activityID, AtTime: "2026-05-12T08:30:00Z"}
+	deps := &Deps{DB: &database.DB{Pool: pool, ReadonlyPool: testdb.OpenReadonly(t)}}
+	for column, build := range map[string]func(string, queryWeatherAtPointTimeArgs) (string, []any, error){
+		"nearest_stream_lat": buildWeatherAtPointTimeSQL, "lat": buildWeatherActivityPointSQL,
+	} {
+		sql, params, err := build(userID, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, err := queryActivityContextRows(t.Context(), deps, userID, sql, params...)
+		if err != nil || len(rows) != 1 || rows[0][column] != 47.2 {
+			t.Errorf("%s: %v, %v; want the point of the shown part", column, rows, err)
+		}
+	}
+	// Without a shown position there is none, also if the recording has some.
+	if _, err := pool.Exec(t.Context(), `UPDATE activities SET has_gps = false WHERE id = $1`, activityID); err != nil {
+		t.Fatal(err)
+	}
+	sql, params, err := buildWeatherActivityPointSQL(userID, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := queryActivityContextRows(t.Context(), deps, userID, sql, params...); err != nil || len(rows) != 1 || rows[0]["lat"] != nil {
+		t.Errorf("without a shown position: %v, %v", rows, err)
+	}
+}

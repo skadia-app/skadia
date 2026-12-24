@@ -58,3 +58,25 @@ func ListActivityWindowEditsTx(ctx context.Context, q Querier, activityID, userI
 	}
 	return edits, nil
 }
+
+// WindowEditedSQL returns the condition that the activity with this id, an SQL
+// expression, was trimmed or split.
+func WindowEditedSQL(activityID string) string {
+	return `EXISTS (SELECT 1 FROM activity_edits we WHERE we.activity_id = ` + activityID +
+		` AND we.edit_type IN ('` + editor.AuditEditTrim + `', '` + editor.AuditEditSplit + `'))`
+}
+
+// ShownPointSQL returns the condition that a point recorded at the time at is
+// in the part of the recording that an activity shows. activity is the alias of
+// its row in activities: a trim or split sets start and end of the row to those
+// of its part, while the stored points stay complete. The read-only role cannot
+// read the edits; its queries use ActivityTimesSQL.
+func ShownPointSQL(activity, at string) string {
+	return `(NOT ` + WindowEditedSQL(activity+`.id`) + ` OR ` + ActivityTimesSQL(activity, at) + `)`
+}
+
+// ActivityTimesSQL returns the condition that at is between the start and the
+// end of an activity. Points of an activity that was not edited can be outside.
+func ActivityTimesSQL(activity, at string) string {
+	return at + ` BETWEEN ` + activity + `.started_at AND COALESCE(` + activity + `.ended_at, 'infinity')`
+}

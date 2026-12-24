@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -524,5 +525,29 @@ func TestGPSEditKeepsEffortAtTheEnd(t *testing.T) {
 	e.srDrain()
 	if got := end(); got != last {
 		t.Errorf("effort ends at %d after the GPS edit, want %d", got, last)
+	}
+}
+
+// A route made from a trimmed activity follows the part it shows.
+func TestRouteFromTrimmedActivity(t *testing.T) {
+	e, id := newEWTEnv(t)
+	e.ewtTrim(id, 600, 1200)
+	pts, _ := rvtTrack()
+	r := chi.NewRouter()
+	r.Get("/{activityId}", e.h.RouteFromActivityWaypoints)
+	req := httptest.NewRequest(http.MethodGet, "/"+id, nil)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req.WithContext(withUserAndAdmin(req.Context(), e.userID, false)))
+	var resp struct {
+		Waypoints []model.RouteWaypoint `json:"waypoints"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || rec.Code != http.StatusOK || len(resp.Waypoints) < 2 {
+		t.Fatalf("waypoints: %d %s", rec.Code, rec.Body)
+	}
+	for i, second := range map[int]int{0: 600, len(resp.Waypoints) - 1: 1200} {
+		got := resp.Waypoints[i].LatLng
+		if math.Abs(got[0]-pts[second].lat) > 1e-6 || math.Abs(got[1]-pts[second].lng) > 1e-6 {
+			t.Errorf("waypoint %d is not the position of second %d", i, second)
+		}
 	}
 }
