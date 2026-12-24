@@ -46,8 +46,8 @@ func TestFusionMergeTagChoices(t *testing.T) {
 			for id, name := range map[string]string{meta: "alpha", other: "beta"} {
 				if _, err := tx.Exec(ctx, `
 					WITH tag AS (
-						INSERT INTO tags (user_id, name, color, activity_count)
-						VALUES ($1, $2, '#ffffff', 1) RETURNING id
+						INSERT INTO tags (user_id, name, color)
+						VALUES ($1, $2, '#ffffff') RETURNING id
 					)
 					INSERT INTO activity_tags (activity_id, tag_id, assigned_by)
 					SELECT $3, id, 'test' FROM tag`, user, name, id); err != nil {
@@ -69,17 +69,17 @@ func TestFusionMergeTagChoices(t *testing.T) {
 				t.Fatalf("applying tags returned %v, %v", warnings, err)
 			}
 			var cached, linked []string
-			var countsOK bool
+			var allOnBoth bool
 			if err := tx.QueryRow(ctx, `
-				SELECT a.tags, array_agg(t.name ORDER BY t.name), bool_and(t.activity_count = 2)
+				SELECT a.tags, array_agg(t.name ORDER BY t.name), bool_and((SELECT count(*) FROM activity_tags l WHERE l.tag_id = t.id) = 2)
 				FROM activities a JOIN activity_tags atg ON atg.activity_id = a.id
 				JOIN tags t ON t.id = atg.tag_id WHERE a.id = $1 GROUP BY a.id`,
-				merged.ID).Scan(&cached, &linked, &countsOK); err != nil {
+				merged.ID).Scan(&cached, &linked, &allOnBoth); err != nil {
 				t.Fatal(err)
 			}
 			slices.Sort(cached)
-			if !countsOK || !slices.Equal(cached, tc.want) || !slices.Equal(linked, tc.want) {
-				t.Fatalf("cached %v, linked %v, counts correct %t, want %v", cached, linked, countsOK, tc.want)
+			if !allOnBoth || !slices.Equal(cached, tc.want) || !slices.Equal(linked, tc.want) {
+				t.Fatalf("cached %v, linked %v, each on two activities %t, want %v", cached, linked, allOnBoth, tc.want)
 			}
 		})
 	}

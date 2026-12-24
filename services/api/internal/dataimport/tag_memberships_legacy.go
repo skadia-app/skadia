@@ -11,7 +11,7 @@ import (
 const legacyTagMembershipsMaxMigration = 441
 
 // Run after importing both explicit assignments and removals, before the
-// recount and conversion of legacy rule conditions. The caller holds the
+// conversion of legacy rule conditions. The caller holds the
 // lifecycle lock and passes only the activities committed by this import.
 func restoreLegacyTagMembershipsTx(ctx context.Context, tx pgx.Tx, userID string, activityIDs []string) error {
 	// Older enrichment wrote these names directly to activities.tags, so
@@ -25,7 +25,6 @@ func restoreLegacyTagMembershipsTx(ctx context.Context, tx pgx.Tx, userID string
 		ON CONFLICT (user_id, name) DO NOTHING`, userID, activityIDs); err != nil {
 		return fmt.Errorf("create legacy enrichment tags: %w", err)
 	}
-	// The phase-wide recount also covers explicitly imported assignments.
 	_, err := tx.Exec(ctx, `SELECT skadia_materialize_legacy_tag_memberships($1, $2::uuid[])`, userID, activityIDs)
 	return err
 }

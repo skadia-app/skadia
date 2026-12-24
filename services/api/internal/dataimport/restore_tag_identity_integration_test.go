@@ -391,11 +391,11 @@ func TestImportTagIdentitySystemCodeAndExplicitNull(t *testing.T) {
 		defer src.Close()
 		runTagRestoreImport(t, pool, targetUserID, src, nil)
 
-		// 1. Local coded frost tag kept local name and adopted presentation + recomputed activity_count=1.
+		// 1. Local coded frost tag kept local name and adopted presentation + one activity.
 		var frostName, frostColor, frostText, frostDesc string
 		var frostCount int
 		if err := pool.QueryRow(ctx,
-			`SELECT name, color, text_color, COALESCE(description, ''), activity_count FROM tags WHERE id = $1`,
+			`SELECT name, color, text_color, COALESCE(description, ''), (SELECT count(*) FROM activity_tags WHERE tag_id = tags.id) FROM tags WHERE id = $1`,
 			localFrostID,
 		).Scan(&frostName, &frostColor, &frostText, &frostDesc, &frostCount); err != nil {
 			t.Fatalf("query frost tag: %v", err)
@@ -405,12 +405,12 @@ func TestImportTagIdentitySystemCodeAndExplicitNull(t *testing.T) {
 				frostName, frostColor, frostText, frostDesc, frostCount)
 		}
 
-		// 2. Uncoded system row with explicit system_code: null survived independently (disambiguated, system_code IS NULL, activity_count=0).
+		// 2. Uncoded system row with explicit system_code: null survived independently (disambiguated, system_code IS NULL, no activity).
 		var uncodedID, uncodedColor string
 		var uncodedCode *string
 		var uncodedCount int
 		if err := pool.QueryRow(ctx,
-			`SELECT id::text, color, system_code, activity_count FROM tags WHERE user_id = $1 AND name = 'Frost (Import)' AND is_system = true`,
+			`SELECT id::text, color, system_code, (SELECT count(*) FROM activity_tags WHERE tag_id = tags.id) FROM tags WHERE user_id = $1 AND name = 'Frost (Import)' AND is_system = true`,
 			targetUserID,
 		).Scan(&uncodedID, &uncodedColor, &uncodedCode, &uncodedCount); err != nil {
 			t.Fatalf("query uncoded system tag Frost (Import): %v", err)
@@ -419,7 +419,7 @@ func TestImportTagIdentitySystemCodeAndExplicitNull(t *testing.T) {
 			t.Fatalf("uncoded system tag = (id=%s color=%q code=%v count=%d)", uncodedID, uncodedColor, uncodedCode, uncodedCount)
 		}
 
-		// 3. Local system Lift untouched; custom Lift disambiguated to "Lift (Import)" with activity_count=1.
+		// 3. Local system Lift untouched; custom Lift disambiguated to "Lift (Import)" with one activity.
 		var liftColorAfter string
 		if err := pool.QueryRow(ctx, `SELECT color FROM tags WHERE id = $1`, localLiftID).Scan(&liftColorAfter); err != nil {
 			t.Fatalf("query local lift tag: %v", err)
@@ -428,11 +428,11 @@ func TestImportTagIdentitySystemCodeAndExplicitNull(t *testing.T) {
 			t.Fatalf("local system Lift color changed: got %q, want %q", liftColorAfter, origLiftColor)
 		}
 		var customLiftCount int
-		if err := pool.QueryRow(ctx, `SELECT activity_count FROM tags WHERE user_id = $1 AND name = 'Lift (Import)' AND is_system = false`, targetUserID).Scan(&customLiftCount); err != nil {
+		if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM activity_tags WHERE tag_id = tags.id) FROM tags WHERE user_id = $1 AND name = 'Lift (Import)' AND is_system = false`, targetUserID).Scan(&customLiftCount); err != nil {
 			t.Fatalf("query custom Lift (Import): %v", err)
 		}
 		if customLiftCount != 1 {
-			t.Fatalf("custom Lift (Import) activity_count = %d, want 1", customLiftCount)
+			t.Fatalf("activities of custom Lift (Import) = %d, want 1", customLiftCount)
 		}
 
 		// 4. Activity tags rewritten and indoor junction provenance preserved as 'manual'.
@@ -660,7 +660,7 @@ func TestImportLegacyAutoWettkampfConsolidatesIntoRaceSystemTag(t *testing.T) {
 
 		var raceColor, raceDesc string
 		var raceCount int
-		if err := pool.QueryRow(ctx, `SELECT color, COALESCE(description, ''), activity_count FROM tags WHERE id = $1`, localRaceID).Scan(&raceColor, &raceDesc, &raceCount); err != nil {
+		if err := pool.QueryRow(ctx, `SELECT color, COALESCE(description, ''), (SELECT count(*) FROM activity_tags WHERE tag_id = tags.id) FROM tags WHERE id = $1`, localRaceID).Scan(&raceColor, &raceDesc, &raceCount); err != nil {
 			t.Fatalf("query consolidated race tag: %v", err)
 		}
 		if raceColor != "#DC2626" || raceDesc != "Legacy auto race tag" || raceCount != 1 {
@@ -736,7 +736,7 @@ func TestImportLegacyAutoWettkampfConsolidatesIntoRaceSystemTag(t *testing.T) {
 		// Seeded race tag must remain untouched.
 		var raceColorAfter string
 		var raceCountAfter int
-		if err := pool.QueryRow(ctx, `SELECT color, activity_count FROM tags WHERE id = $1`, localRaceID).Scan(&raceColorAfter, &raceCountAfter); err != nil {
+		if err := pool.QueryRow(ctx, `SELECT color, (SELECT count(*) FROM activity_tags WHERE tag_id = tags.id) FROM tags WHERE id = $1`, localRaceID).Scan(&raceColorAfter, &raceCountAfter); err != nil {
 			t.Fatalf("query seeded race tag after import: %v", err)
 		}
 		if raceColorAfter != origRaceColor || raceCountAfter != 0 {
@@ -748,7 +748,7 @@ func TestImportLegacyAutoWettkampfConsolidatesIntoRaceSystemTag(t *testing.T) {
 		var customCode *string
 		var customCount int
 		if err := pool.QueryRow(ctx, `
-			SELECT id::text, system_code, activity_count
+			SELECT id::text, system_code, (SELECT count(*) FROM activity_tags WHERE tag_id = tags.id)
 			FROM tags WHERE user_id = $1 AND name = 'Wettkampf (Import)' AND is_system = false
 		`, targetUserID).Scan(&customID, &customCode, &customCount); err != nil {
 			t.Fatalf("query disambiguated custom Wettkampf (Import): %v", err)
@@ -977,13 +977,13 @@ func TestImportCustomTagDisambiguationOrderIndependent(t *testing.T) {
 			var liftImportColor, liftImport2Color string
 			var liftImportCount, liftImport2Count int
 			if err := pool.QueryRow(ctx,
-				`SELECT id::text, color, activity_count FROM tags WHERE user_id = $1 AND name = 'Lift (Import)' AND is_system = false`,
+				`SELECT id::text, color, (SELECT count(*) FROM activity_tags WHERE tag_id = tags.id) FROM tags WHERE user_id = $1 AND name = 'Lift (Import)' AND is_system = false`,
 				targetUserID,
 			).Scan(&liftImportID, &liftImportColor, &liftImportCount); err != nil {
 				t.Fatalf("query Lift (Import): %v", err)
 			}
 			if err := pool.QueryRow(ctx,
-				`SELECT id::text, color, activity_count FROM tags WHERE user_id = $1 AND name = 'Lift (Import 2)' AND is_system = false`,
+				`SELECT id::text, color, (SELECT count(*) FROM activity_tags WHERE tag_id = tags.id) FROM tags WHERE user_id = $1 AND name = 'Lift (Import 2)' AND is_system = false`,
 				targetUserID,
 			).Scan(&liftImport2ID, &liftImport2Color, &liftImport2Count); err != nil {
 				t.Fatalf("query Lift (Import 2): %v", err)
@@ -1104,7 +1104,7 @@ func TestImportCaseVariantTagsPreservedAcrossActivitiesAndRules(t *testing.T) {
 		t.Fatalf("actB.tags = %v, want [frost, lift]", tagsB)
 	}
 
-	// Verify case-variant tags have distinct IDs and accurate activity_count + has_automation.
+	// Verify case-variant tags have distinct IDs and the right has_automation.
 	var lowerFrostID, liftImportID, liftLowerID string
 	var lowerFrostAuto, liftImportAuto bool
 	if err := pool.QueryRow(ctx, `SELECT id::text, has_automation FROM tags WHERE user_id = $1 AND name = 'frost' AND is_system = false`, targetUserID).Scan(&lowerFrostID, &lowerFrostAuto); err != nil {
@@ -1220,7 +1220,7 @@ func TestImportModifierTriggerJunctionsPreserveProvenanceAndCounts(t *testing.T)
 		var gotAssignedBy string
 		var gotCount int
 		if err := pool.QueryRow(ctx, `
-			SELECT atg.assigned_by, t.activity_count
+			SELECT atg.assigned_by, (SELECT count(*) FROM activity_tags l WHERE l.tag_id = t.id)
 			FROM activity_tags atg
 			JOIN activities a ON a.id = atg.activity_id
 			JOIN tags t ON t.id = atg.tag_id
@@ -1232,7 +1232,7 @@ func TestImportModifierTriggerJunctionsPreserveProvenanceAndCounts(t *testing.T)
 			t.Fatalf("(%s, %s) assigned_by = %q, want %q", tc.title, tc.systemCode, gotAssignedBy, tc.assignedBy)
 		}
 		if gotCount != 1 {
-			t.Fatalf("(%s, %s) activity_count = %d, want 1", tc.title, tc.systemCode, gotCount)
+			t.Fatalf("(%s, %s) activities of the tag = %d, want 1", tc.title, tc.systemCode, gotCount)
 		}
 	}
 
@@ -1242,6 +1242,13 @@ func TestImportModifierTriggerJunctionsPreserveProvenanceAndCounts(t *testing.T)
 	}
 	if unusedCount != 0 {
 		t.Fatalf("UnusedStaleCount activity_count = %d, want 0 (must not trust stale backup count 77)", unusedCount)
+	}
+	var counted int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM tags WHERE user_id = $1 AND activity_count <> 0`, targetUserID).Scan(&counted); err != nil {
+		t.Fatalf("query stored counters: %v", err)
+	}
+	if counted != 0 {
+		t.Fatalf("%d imported tags with a stored counter, want none", counted)
 	}
 }
 
@@ -1858,7 +1865,7 @@ func TestGDPRExportToFreshAccountRestoreRoundtripSingleAndMultipart(t *testing.T
 			var tgtFrostCount int
 			var tgtFrostAuto bool
 			if err := pool.QueryRow(ctx, `
-				SELECT id::text, color, text_color, COALESCE(description, ''), activity_count, has_automation
+				SELECT id::text, color, text_color, COALESCE(description, ''), (SELECT count(*) FROM activity_tags WHERE tag_id = tags.id), has_automation
 				FROM tags WHERE user_id = $1 AND system_code = 'frost'
 			`, targetUserID).Scan(&tgtFrostID, &tgtFrostColor, &tgtFrostText, &tgtFrostDesc, &tgtFrostCount, &tgtFrostAuto); err != nil {
 				t.Fatalf("query target frost tag: %v", err)
@@ -1904,7 +1911,7 @@ func TestGDPRExportToFreshAccountRestoreRoundtripSingleAndMultipart(t *testing.T
 				var cnt int
 				var auto bool
 				if err := pool.QueryRow(ctx, `
-					SELECT id::text, activity_count, has_automation
+					SELECT id::text, (SELECT count(*) FROM activity_tags WHERE tag_id = tags.id), has_automation
 					FROM tags WHERE user_id = $1 AND name = $2 AND is_system = $3
 				`, targetUserID, check.name, check.isSystem).Scan(&id, &cnt, &auto); err != nil {
 					t.Fatalf("query target tag %q (is_system=%v): %v", check.name, check.isSystem, err)
@@ -2247,7 +2254,7 @@ func TestImportLegacyTagMembershipsDriveRestoredRules(t *testing.T) {
 		var names, memberships []string
 		if err := pool.QueryRow(ctx, `
 			SELECT a.id::text, a.tags, ARRAY(
-				SELECT t.name || ':' || atg.assigned_by || ':' || t.activity_count
+				SELECT t.name || ':' || atg.assigned_by || ':' || (SELECT count(*) FROM activity_tags l WHERE l.tag_id = t.id)
 				FROM activity_tags atg JOIN tags t ON t.id = atg.tag_id
 				WHERE atg.activity_id = a.id ORDER BY t.name COLLATE "C"
 			)

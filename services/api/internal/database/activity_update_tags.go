@@ -163,7 +163,7 @@ func (edit *activityTagEdit) syncLinks(ctx context.Context, tx pgx.Tx, id, userI
 		if _, had := existingIDs[tagID]; had {
 			continue
 		}
-		if err := linkActivityTagNoCountExec(ctx, tx, id, tagID, "manual"); err != nil {
+		if err := linkActivityTagExec(ctx, tx, id, tagID, "manual"); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx,

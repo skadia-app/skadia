@@ -267,9 +267,8 @@ func assertSystemModifierTagSyncSkipFlagSet(ctx context.Context, tx pgx.Tx, call
 
 // LinkActivityTagTx is the tx-aware variant of LinkActivityTag. It must only
 // be called from inside WithSystemModifierTagSyncSuspended (or from a test
-// transaction that simulates the same skip-flag context). Production code
-// outside the helper continues to call LinkActivityTag, which runs on the
-// pool and lets the per-row trigger sync denormalized state immediately.
+// transaction that simulates the same skip-flag context). Code
+// outside the helper calls linkActivityTagExec in its own transaction.
 func (db *DB) LinkActivityTagTx(ctx context.Context, tx pgx.Tx, activityID, tagID, assignedBy string) error {
 	if err := assertSystemModifierTagSyncSkipFlagSet(ctx, tx, "LinkActivityTagTx"); err != nil {
 		return err

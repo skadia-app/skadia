@@ -129,17 +129,13 @@ var countingRuleReaders = map[string]string{
 	"internal/handler/fusion_streams.go:updateFusionWindowTx":                 "tells legs from the sources of an old merge",
 }
 
-// TestCountingRuleHasOneHome keeps the rule which activities count in the views.
-// A new query with its own condition must use the shared helpers instead, or be
-// listed with a reason. Entries without a match are stale and fail too.
-func TestCountingRuleHasOneHome(t *testing.T) {
+// forEachQuery calls visit with every string literal outside of tests and
+// migrations, see joinedStrings, and with the query files of the ML service and
+// the scripts for administrators. key is the file with the function or the
+// declaration.
+func forEachQuery(t *testing.T, visit func(key, sql string)) {
+	t.Helper()
 	const api = "../.."
-	got := map[string][]string{}
-	add := func(key, sql string) {
-		for _, m := range countingRuleRe.FindAllString(sql, -1) {
-			got[key] = append(got[key], strings.Join(strings.Fields(m), " "))
-		}
-	}
 	err := filepath.WalkDir(api, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -164,7 +160,7 @@ func TestCountingRuleHasOneHome(t *testing.T) {
 		for name, nodes := range namedNodes(file) {
 			for _, node := range nodes {
 				for _, sql := range joinedStrings(node) {
-					add(filepath.ToSlash(rel)+":"+name, sql)
+					visit(filepath.ToSlash(rel)+":"+name, sql)
 				}
 			}
 		}
@@ -183,13 +179,25 @@ func TestCountingRuleHasOneHome(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			add(filepath.ToSlash(path), sqlCommentRe.ReplaceAllString(string(content), ""))
+			visit(filepath.ToSlash(path), sqlCommentRe.ReplaceAllString(string(content), ""))
 			return nil
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
+}
+
+// TestCountingRuleHasOneHome keeps the rule which activities count in the views.
+// A new query with its own condition must use the shared helpers instead, or be
+// listed with a reason. Entries without a match are stale and fail too.
+func TestCountingRuleHasOneHome(t *testing.T) {
+	got := map[string][]string{}
+	forEachQuery(t, func(key, sql string) {
+		for _, m := range countingRuleRe.FindAllString(sql, -1) {
+			got[key] = append(got[key], strings.Join(strings.Fields(m), " "))
+		}
+	})
 	for key, matches := range got {
 		if countingRuleReaders[key] == "" {
 			t.Errorf("%s checks itself whether an activity counts (%s): use the helpers in activity_counting.go, or add it to countingRuleReaders with a reason", key, strings.Join(matches, "; "))

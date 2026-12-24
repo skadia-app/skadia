@@ -64,7 +64,7 @@ func (db *DB) refreshGearUsageForActivity(ctx context.Context, activityID string
 // AND the sport/modifier columns (sport_type, sub_type, is_indoor, is_electric,
 // is_virtual, is_commute, …). The single UPDATE statement runs inside the
 // WithSystemModifierTagSyncSuspended helper so the per-row trigger does NOT
-// rewrite tags / activity_tags / activity_count for the row; instead the bounded
+// rewrite tags / activity_tags for the row; instead the bounded
 // resync at commit repairs denormalized state set-based for exactly this id.
 //
 // Use this on batch reprocess paths that already know the affected activity id

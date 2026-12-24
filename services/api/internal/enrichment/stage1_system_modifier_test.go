@@ -9,13 +9,12 @@ package enrichment
 //     A cycling activity with the FIT 'commuting' sub_type plus IsIndoor=true
 //     plus IsElectric=true must end up with is_commute, is_indoor, is_electric
 //     all true; activities.tags must contain Pendeln, Indoor, E-Bike;
-//     activity_tags must have one junction per system tag; tags.activity_count
-//     must equal 1 for each of those three system tags.
+//     activity_tags must have one junction per system tag.
 //
 //   - SystemModifierTagBlockRollsBackOnInjectedFault: pins the atomicity
 //     contract. With stage1ModifierTagFaultHook returning a non-nil error,
-//     none of the modifier flags / tags array / junction rows / activity_count
-//     fields may be observable as "applied" after Stage1 returns — the entire
+//     none of the modifier flags / tags array / junction rows
+//     may be observable as "applied" after Stage1 returns — the entire
 //     helper transaction rolls back, leaving the pre-Stage1 state intact.
 //
 // The helpers in this file are self-contained — they do NOT reuse the
@@ -105,8 +104,8 @@ func stmtbActivity(t *testing.T, pool *pgxpool.Pool, userID string) string {
 
 // TestStage1SystemModifierTagBlockSyncsCommuteIndoorAndEBike verifies the
 // happy-path atomic block: cycling + commuting + IsIndoor + IsElectric must
-// produce a fully consistent (modifier flag, tag array, junction row,
-// activity_count) tuple after Stage1 returns.
+// produce a fully consistent (modifier flag, tag array, junction row)
+// tuple after Stage1 returns.
 func TestStage1SystemModifierTagBlockSyncsCommuteIndoorAndEBike(t *testing.T) {
 	pool := stmtbPool(t)
 	db := &database.DB{Pool: pool}
@@ -171,24 +170,13 @@ func TestStage1SystemModifierTagBlockSyncsCommuteIndoorAndEBike(t *testing.T) {
 		if junctionRows != 1 {
 			t.Errorf("activity_tags rows for %s = %d, want 1", tagName, junctionRows)
 		}
-
-		var activityCount int
-		if err := pool.QueryRow(ctx, `
-			SELECT activity_count FROM tags WHERE user_id = $1 AND name = $2
-		`, userID, tagName).Scan(&activityCount); err != nil {
-			t.Fatalf("query activity_count for %s: %v", tagName, err)
-		}
-		if activityCount != 1 {
-			t.Errorf("tags.activity_count for %s = %d, want 1", tagName, activityCount)
-		}
 	}
 }
 
 // TestStage1SystemModifierTagBlockRollsBackOnInjectedFault uses the
 // stage1ModifierTagFaultHook seam to inject an error mid-block and asserts
 // that none of the writes survive: modifier flags stay false, tags array
-// stays empty, no junction rows are created, and the per-tag
-// activity_count stays at 0.
+// stays empty and no junction rows are created.
 func TestStage1SystemModifierTagBlockRollsBackOnInjectedFault(t *testing.T) {
 	pool := stmtbPool(t)
 	db := &database.DB{Pool: pool}
@@ -253,16 +241,6 @@ func TestStage1SystemModifierTagBlockRollsBackOnInjectedFault(t *testing.T) {
 		}
 		if junctionRows != 0 {
 			t.Errorf("activity_tags rows for %s = %d after rollback, want 0", tagName, junctionRows)
-		}
-
-		var activityCount int
-		if err := pool.QueryRow(ctx, `
-			SELECT activity_count FROM tags WHERE user_id = $1 AND name = $2
-		`, userID, tagName).Scan(&activityCount); err != nil {
-			t.Fatalf("query activity_count for %s: %v", tagName, err)
-		}
-		if activityCount != 0 {
-			t.Errorf("tags.activity_count for %s = %d after rollback, want 0", tagName, activityCount)
 		}
 	}
 
@@ -373,17 +351,17 @@ func TestStage1ResolvesRenamedSystemTagsBySystemCode(t *testing.T) {
 		t.Fatalf("actRace tags = %v, want [Wettkampf (System), manuell] without hijacking custom Wettkampf", raceActTags)
 	}
 	var sysRaceCount, sysManualCount, customRaceCount int
-	if err := pool.QueryRow(ctx, `SELECT activity_count FROM tags WHERE id = $1`, sysRaceID).Scan(&sysRaceCount); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM activity_tags WHERE tag_id = $1`, sysRaceID).Scan(&sysRaceCount); err != nil {
 		t.Fatal(err)
 	}
-	if err := pool.QueryRow(ctx, `SELECT activity_count FROM tags WHERE id = $1`, sysManualID).Scan(&sysManualCount); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM activity_tags WHERE tag_id = $1`, sysManualID).Scan(&sysManualCount); err != nil {
 		t.Fatal(err)
 	}
-	if err := pool.QueryRow(ctx, `SELECT activity_count FROM tags WHERE id = $1`, customRaceID).Scan(&customRaceCount); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM activity_tags WHERE tag_id = $1`, customRaceID).Scan(&customRaceCount); err != nil {
 		t.Fatal(err)
 	}
 	if sysRaceCount != 1 || sysManualCount != 1 || customRaceCount != 0 {
-		t.Fatalf("activity_count = (sysRace=%d sysManual=%d customRace=%d), want (1, 1, 0)", sysRaceCount, sysManualCount, customRaceCount)
+		t.Fatalf("activities of the tags = (sysRace=%d sysManual=%d customRace=%d), want (1, 1, 0)", sysRaceCount, sysManualCount, customRaceCount)
 	}
 
 	// Activity 2: cycling + commuting resolves disambiguated is_commute system tag.
@@ -405,15 +383,15 @@ func TestStage1ResolvesRenamedSystemTagsBySystemCode(t *testing.T) {
 		t.Fatalf("commute activity = (is_commute=%v tags=%v), want true + Pendeln (System)", isCommute, commuteTags)
 	}
 	var sysCommuteCount int
-	if err := pool.QueryRow(ctx, `SELECT activity_count FROM tags WHERE id = $1`, sysCommuteID).Scan(&sysCommuteCount); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM activity_tags WHERE tag_id = $1`, sysCommuteID).Scan(&sysCommuteCount); err != nil {
 		t.Fatal(err)
 	}
 	if sysCommuteCount != 1 {
-		t.Fatalf("sysCommute activity_count = %d, want 1", sysCommuteCount)
+		t.Fatalf("activities of sysCommute = %d, want 1", sysCommuteCount)
 	}
 
 	// AMRAP + EMOM workout tags materialize as custom tags (is_system=false, is_auto=false)
-	// with accurate activity_count during suspended modifier synchronization.
+	// with one activity each during suspended modifier synchronization.
 	actAMRAP := stmtbActivity(t, pool, userID)
 	actEMOM := stmtbActivity(t, pool, userID)
 	RunStage1(ctx, db, userID, actAMRAP, &model.ActivityData{
@@ -442,7 +420,7 @@ func TestStage1ResolvesRenamedSystemTagsBySystemCode(t *testing.T) {
 		var count int
 		var assignedBy string
 		if err := pool.QueryRow(ctx, `
-			SELECT t.is_system, t.is_auto, t.activity_count, atg.assigned_by
+			SELECT t.is_system, t.is_auto, (SELECT count(*) FROM activity_tags l WHERE l.tag_id = t.id), atg.assigned_by
 			FROM tags t
 			JOIN activity_tags atg ON atg.tag_id = t.id
 			WHERE t.user_id = $1 AND t.name = $2 AND atg.activity_id = $3
@@ -512,7 +490,7 @@ func TestStage1RespectsTagRemovalsIncludingMigrationProvenance(t *testing.T) {
 	if err := pool.QueryRow(ctx, `
 		SELECT EXISTS(SELECT 1 FROM activity_tags WHERE activity_id = $1 AND tag_id = $2),
 		       COALESCE(tags, '{}'),
-		       (SELECT activity_count FROM tags WHERE id = $2)
+		       (SELECT count(*) FROM activity_tags WHERE tag_id = $2)
 		FROM activities WHERE id = $1
 	`, actAMRAP, amrapTagID).Scan(&amrapLinked, &amrapActTags, &amrapCount); err != nil {
 		t.Fatal(err)

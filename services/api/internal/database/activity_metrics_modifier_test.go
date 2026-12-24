@@ -164,10 +164,10 @@ func TestActivityMetricsParserOnlyLeavesModifierStateIntact(t *testing.T) {
 
 // TestUpdateActivityMetricsWithSportAndModifiersSyncsTagState pins the
 // sport-and-modifier contract: flipping is_indoor in the parser data must
-// end up reflected in activities.tags, activity_tags, and tags.activity_count
+// end up reflected in activities.tags and activity_tags
 // after the helper-driven resync at commit.
 func TestActivityMetricsWithSportAndModifiersSyncsTagState(t *testing.T) {
-	db, userID, activityID := activityMetricsTestSetup(t)
+	db, _, activityID := activityMetricsTestSetup(t)
 	ctx := context.Background()
 
 	data := &model.ActivityData{
@@ -205,8 +205,7 @@ func TestActivityMetricsWithSportAndModifiersSyncsTagState(t *testing.T) {
 		t.Errorf("activities.tags does not contain 'Indoor' after resync")
 	}
 
-	// Junction row must exist for the Indoor system tag, and the per-tag
-	// activity_count must include this activity exactly once.
+	// Junction row must exist for the Indoor system tag.
 	var junctionRows int
 	if err := db.Pool.QueryRow(ctx, `
 		SELECT COUNT(*)
@@ -217,15 +216,6 @@ func TestActivityMetricsWithSportAndModifiersSyncsTagState(t *testing.T) {
 	}
 	if junctionRows != 1 {
 		t.Errorf("activity_tags rows for Indoor = %d, want 1", junctionRows)
-	}
-	var indoorCount int
-	if err := db.Pool.QueryRow(ctx, `
-		SELECT activity_count FROM tags WHERE user_id = $1 AND name = 'Indoor'
-	`, userID).Scan(&indoorCount); err != nil {
-		t.Fatalf("query indoor count: %v", err)
-	}
-	if indoorCount != 1 {
-		t.Errorf("tags.activity_count for Indoor = %d, want 1", indoorCount)
 	}
 }
 

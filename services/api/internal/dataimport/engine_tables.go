@@ -16,28 +16,6 @@ type deferredFK struct {
 	oldValue string
 }
 
-// recomputeTagActivityCountsTx recomputes tags.activity_count for userID from
-// the authoritative activity_tags junctions inside tx. It locks the user's tag
-// rows in deterministic PK order before recounting so READ COMMITTED sees a
-// fresh post-lock snapshot.
-func recomputeTagActivityCountsTx(ctx context.Context, tx pgx.Tx, userID string) error {
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM tags WHERE user_id = $1 ORDER BY id FOR NO KEY UPDATE`, userID); err != nil {
-		return fmt.Errorf("recompute tag activity counts: lock tags: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `
-		UPDATE tags t
-		SET activity_count = (
-			SELECT COUNT(*)
-			FROM activity_tags atg
-			WHERE atg.tag_id = t.id
-		)
-		WHERE t.user_id = $1
-	`, userID); err != nil {
-		return fmt.Errorf("recompute tag activity counts: %w", err)
-	}
-	return nil
-}
-
 // runSingleTXPhase imports all tables for phase within a single DB transaction.
 func (e *Engine) runSingleTXPhase(
 	ctx context.Context,
@@ -85,7 +63,7 @@ func (e *Engine) runSingleTXPhase(
 
 	if phase == 6 && len(result.legacyTagActivityIDs) > 0 {
 		// Canonicalization writes activities.tags. Lock those rows before
-		// the junction triggers can acquire tag locks during table import.
+		// the table import takes locks on the tags.
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM activities
 			WHERE user_id = $1 AND id = ANY($2::uuid[]) ORDER BY id FOR NO KEY UPDATE`,
 			input.TargetUserID, result.legacyTagActivityIDs); err != nil {
@@ -136,16 +114,11 @@ func (e *Engine) runSingleTXPhase(
 		}
 	}
 
-	if phase == 6 {
-		if len(result.legacyTagActivityIDs) > 0 {
-			if err := restoreLegacyTagMembershipsTx(ctx, tx, input.TargetUserID, result.legacyTagActivityIDs); err != nil {
-				return fmt.Errorf("restore legacy tag memberships: %w", err)
-			}
-			result.legacyTagActivityIDs = nil
+	if phase == 6 && len(result.legacyTagActivityIDs) > 0 {
+		if err := restoreLegacyTagMembershipsTx(ctx, tx, input.TargetUserID, result.legacyTagActivityIDs); err != nil {
+			return fmt.Errorf("restore legacy tag memberships: %w", err)
 		}
-		if err := recomputeTagActivityCountsTx(ctx, tx, input.TargetUserID); err != nil {
-			return fmt.Errorf("phase %d recompute tag activity counts: %w", phase, err)
-		}
+		result.legacyTagActivityIDs = nil
 	}
 	if phase == 9 {
 		if err := database.RefreshTagAutomationTx(ctx, tx, input.TargetUserID); err != nil {

@@ -339,7 +339,7 @@ func TestCreateManualActivitySyncsTagJunction(t *testing.T) {
 	var count int
 	if err := db.Pool.QueryRow(ctx,
 		`SELECT EXISTS(SELECT 1 FROM activity_tags WHERE activity_id = $1 AND tag_id = $2),
-		        (SELECT activity_count FROM tags WHERE id = $2)`,
+		        (SELECT count(*) FROM activity_tags WHERE tag_id = $2)`,
 		resp.ID, tag.ID).Scan(&linked, &count); err != nil {
 		t.Fatalf("query junction & count: %v", err)
 	}

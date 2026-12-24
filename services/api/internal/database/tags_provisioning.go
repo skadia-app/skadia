@@ -256,11 +256,7 @@ func migrateExistingTagsToTableTx(ctx context.Context, tx pgx.Tx, userID string)
 	if err != nil {
 		return fmt.Errorf("link legacy tags: %w", err)
 	}
-	_, err = tx.Exec(ctx, `
-		UPDATE tags t SET activity_count = (
-			SELECT COUNT(*) FROM activity_tags atg WHERE atg.tag_id = t.id
-		) WHERE t.user_id = $1`, userID)
-	return err
+	return nil
 }
 
 // contrastTextColor returns a readable text color (#1a1a1a or #ffffff) for a given

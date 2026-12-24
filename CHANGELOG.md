@@ -149,6 +149,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Deleting an item in a converted account keeps its parts in stock instead of deleting them.
 - Administrators can stop further accounts from being converted with `WORKSHOP_AUTO_TAKEOVER=false`. Accounts already converted stay converted.
 - One key, `ENCRYPTION_KEY`, is now enough for all passwords and API keys that Skadia stores: SMTP password, client secrets, keys of map layers, Komoot passwords, API keys of AI model roles and queued mails. Nothing has to be changed or entered again: `SETTINGS_ENCRYPTION_KEY`, `OAUTH_ENCRYPTION_KEY`, `LLM_ENCRYPTION_KEY` and `KOMOOT_ENCRYPTION_KEY` still work, and if one of them is missing, Skadia uses the key it has. Earlier keys go to `ENCRYPTION_KEY_PREVIOUS`, separated by commas; Skadia then still reads what was stored with them. Keep them there, because stored values are not converted to the new key. Where one of the four older variables is set, Skadia still encrypts with it. The two new variables can also be read from a file (`ENCRYPTION_KEY_FILE`, `ENCRYPTION_KEY_PREVIOUS_FILE`).
+- The database column `tags.activity_count` is no longer maintained and no longer part of the data export. Skadia calculates the number from the assignments. If you read the column in your own queries, count the rows in `activity_tags` instead.
 
 ### Removed
 
