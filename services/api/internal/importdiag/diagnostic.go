@@ -269,7 +269,7 @@ func HistoryReason(reason *string) *string {
 
 func SkipReason(reason string) string {
 	switch reason {
-	case "", "duplicate", "duplicate_corrected", "edits_kept", "date_filtered", "date_parse_error", "format_unsupported", "not_activity_type", "sport_type_error", "limit_reached", "no_geometry", "no_data", "disabled", "workshop_preview_required":
+	case "", "duplicate", "duplicate_corrected", "edits_kept", "shared_recording", "date_filtered", "date_parse_error", "format_unsupported", "not_activity_type", "sport_type_error", "limit_reached", "no_geometry", "no_data", "disabled", "workshop_preview_required":
 		return reason
 	}
 	return "unknown"

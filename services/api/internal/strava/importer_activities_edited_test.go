@@ -1,10 +1,8 @@
 package strava
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -33,15 +31,7 @@ func TestImportNamesEditedActivityThatKeepsItsRecording(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	gpx := func(creator string) string {
-		var sb strings.Builder
-		fmt.Fprintf(&sb, `<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="%s" xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>`, creator)
-		for i := range 121 {
-			fmt.Fprintf(&sb, `<trkpt lat="%.6f" lon="-30.5"><time>%s</time></trkpt>`, -40+float64(i)*0.0003, start.Add(time.Duration(i)*10*time.Second).Format(time.RFC3339))
-		}
-		sb.WriteString(`</trkseg></trk></gpx>`)
-		return sb.String()
-	}
+	gpx := func(creator string) string { return trackGPX(creator, start, 121) }
 	run := func() *ImportResult {
 		t.Helper()
 		result, err := (&ActivitiesImporter{}).Import(t.Context(), ImportParams{Source: NewDirSource(dir), DB: db, UserID: userID, ImportService: svc,

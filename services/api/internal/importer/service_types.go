@@ -60,6 +60,12 @@ func (r *ActivityResult) ShouldPostProcess() bool {
 	return r != nil && r.PostProcessRequired
 }
 
+// StartedOrResumed reports whether the activity is new or was not completely
+// imported yet.
+func (r *ActivityResult) StartedOrResumed() bool {
+	return r.Status == "created" || r.Status != "skipped" && r.Stored != nil && r.Stored.ImportPendingHash != nil
+}
+
 // Origin grants delivery only to a newly inserted, non-resumed recording.
 // Missing provenance and legacy callers default to data changes only.
 func (r *ActivityResult) Origin() PostProcessOption {

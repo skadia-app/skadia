@@ -4309,6 +4309,7 @@
         "alreadyPresent": "Ya existe",
         "alreadyPresentCorrected": "Ya existe, datos corregidos",
         "editsKept": "La actividad está recortada o dividida, grabación no sustituida",
+        "sharedRecording": "La grabación ya pertenece a otra actividad de la exportación",
         "dateFiltered": "Fuera del período elegido",
         "dateUnreadable": "Fecha ilegible",
         "formatUnsupported": "Formato de archivo no compatible",
