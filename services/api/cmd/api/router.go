@@ -202,25 +202,7 @@ func mountAPIRoutes(
 			// Segments
 			mountSegmentRoutes(r, authRL, h)
 
-			// Health data
-			r.Route("/health", func(r chi.Router) {
-				r.Get("/daily-summary", h.GetHealthDailySummaries)
-				r.Get("/sleep", h.GetHealthSleep)
-				r.Get("/hrv", h.GetHealthHRV)
-				r.Get("/weight", h.GetHealthWeight)
-				r.Post("/weight", h.CreateHealthWeightEntry)
-				r.Get("/readiness", h.GetHealthReadiness)
-				r.Get("/training-load", h.GetHealthTrainingLoad)
-				r.Get("/stress", h.GetHealthStress)
-				r.Get("/spo2", h.GetHealthSpO2)
-				r.Get("/blood-pressure", h.GetHealthBloodPressure)
-				r.Post("/blood-pressure", h.CreateHealthBloodPressure)
-				r.Post("/resting-heart-rate", h.CreateHealthRestingHeartRate)
-				r.Get("/fitness-age", h.GetHealthFitnessAge)
-				r.Get("/overview", h.GetHealthOverview)
-				r.Get("/monitoring", h.GetHealthMonitoring)
-				r.Get("/monitoring/daily", h.GetHealthMonitoringDaily)
-			})
+			mountHealthRoutes(r, h)
 
 			mountImportRoutes(r, h)
 
@@ -259,9 +241,6 @@ func mountAPIRoutes(
 				Post("/hardware/{id}/value-rules/apply", h.ApplyDeviceValueRules)
 			r.Put("/hardware/{id}/value-rules/{metric}", h.PutDeviceValueRule)
 			r.Delete("/hardware/{id}/value-rules/{metric}", h.DeleteDeviceValueRule)
-
-			// Mobile: Health Data Ingest
-			r.Post("/import/health-data", h.IngestHealthData)
 
 			// Notifications
 			r.Get("/notifications", h.ListNotifications)
