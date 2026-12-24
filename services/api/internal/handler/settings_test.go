@@ -387,13 +387,13 @@ func TestUpdateMeReplacesUnknownStoredTimezone(t *testing.T) {
 	}
 }
 
-// Without a recorded zone, the load of a multisport parent counts for its day in
-// the zone of the account, although a recompute has nothing else to do.
-func TestTimezoneChangeMovesMultisportParent(t *testing.T) {
+// Without recorded zones, the load of a multisport activity counts for its day in
+// the zone of the account, and once although the whole has a load as well.
+func TestTimezoneChangeMovesMultisportActivity(t *testing.T) {
 	e := newTrainingDayEnv(t)
 	if _, err := e.h.DB.Pool.Exec(t.Context(), `
-		INSERT INTO activities (user_id, sport_type, started_at, parent_id)
-		VALUES ($1, 'cycling', $2, $3)`, e.uid, e.start, e.moving); err != nil {
+		INSERT INTO activities (user_id, sport_type, started_at, parent_id, moving_time_s, avg_power_w, computed_tss)
+		VALUES ($1, 'cycling', $2, $3, 3600, 200, 100)`, e.uid, e.start, e.moving); err != nil {
 		t.Fatal(err)
 	}
 	if rr := patchMe(t, e.h, e.uid, `{"timezone":"Europe/Berlin"}`); rr.Code != http.StatusOK {

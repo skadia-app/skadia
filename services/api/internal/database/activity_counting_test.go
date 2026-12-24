@@ -43,6 +43,8 @@ func TestCountingConditionsWithoutStatistics(t *testing.T) {
 	check("visible", VisibleActivitySQL())
 	check("counted", CountedActivitySQL(CountingLoad))
 	check("counted, whole pool", countedActivitiesOfUserSQL(CountingLoad, "$1"))
+	check("units", CountedUnitSQL(CountingLoad))
+	check("units, whole pool", countedUnitsOfUserSQL(CountingLoad, "$1"))
 	check("contributes to places", contributesToPlacesSQL("$1"))
 	outings := func(name string) {
 		t.Helper()

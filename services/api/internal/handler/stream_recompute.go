@@ -481,7 +481,7 @@ func (h *Handler) recomputeStreamDerived(ctx context.Context, activityID, userID
 		return res, err
 	}
 	if parent {
-		return h.recomputeParent(ctx, activityID, userID)
+		return res, h.recomputeParent(ctx, activityID, userID)
 	}
 
 	info, err := h.DB.GetActivityReprocessInfo(ctx, activityID)
@@ -551,20 +551,20 @@ func (h *Handler) recomputeStreamDerived(ctx context.Context, activityID, userID
 }
 
 // recomputeParent gives a multisport parent the values and the time zone it
-// lacks from its legs, and renews its training load, which still counts for its
-// day. An import computes no load, so only a parent that has one gets a new one.
+// lacks from its legs, and renews its training load. An import computes no load,
+// so only a parent that has one gets a new one. The training load curve is not
+// due: it counts the load of the legs, on their own days.
 // The caller holds the activity's post-process lock.
-func (h *Handler) recomputeParent(ctx context.Context, activityID, userID string) (streamDerivedResult, error) {
-	res := streamDerivedResult{Curve: true}
+func (h *Handler) recomputeParent(ctx context.Context, activityID, userID string) error {
 	if err := h.DB.CompleteParentMetrics(ctx, activityID); err != nil {
-		return res, fmt.Errorf("complete parent metrics: %w", err)
+		return fmt.Errorf("complete parent metrics: %w", err)
 	}
 	loaded, err := h.DB.HasTrainingLoad(ctx, userID, activityID)
 	if err != nil || !loaded || h.PMC == nil {
-		return res, err
+		return err
 	}
 	if err := h.PMC.ComputeStoredTSS(ctx, userID, activityID); err != nil {
-		return res, fmt.Errorf("training load: %w", err)
+		return fmt.Errorf("training load: %w", err)
 	}
-	return res, nil
+	return nil
 }

@@ -54,7 +54,7 @@ func hrvCorrelationQuery() string {
 		LEFT JOIN activities a
 			ON  a.user_id = $1::uuid
 			AND ` + activityLocalDateSQL("a") + ` = h.calendar_date - INTERVAL '1 day'
-			AND ` + CountedActivitySQL(CountingLoad) + `
+			AND ` + CountedUnitSQL(CountingLoad) + `
 		WHERE h.weekly_avg_ms IS NOT NULL
 		GROUP BY h.calendar_date, h.weekly_avg_ms
 		ORDER BY date
