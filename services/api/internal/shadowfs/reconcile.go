@@ -2,12 +2,14 @@ package shadowfs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -41,6 +43,7 @@ type ReconcileResult struct {
 	PurgingCleaned  int      `json:"purging_cleaned"`
 	RenameFixed     int      `json:"rename_fixed"`
 	OrphanWarnings  int      `json:"orphan_warnings"`            // S3 objects with no registry entry
+	UnknownAccounts int      `json:"unknown_account_objects"`    // those of OrphanWarnings whose account does not exist
 	ArchiveWarnings []string `json:"archive_warnings,omitempty"` // users with >1GB archives
 }
 
@@ -61,9 +64,14 @@ func NewReconcileJob(pool *pgxpool.Pool, local, s3 StorageBackend, basePath stri
 	}
 }
 
-// Run executes all 11 reconciliation checks and returns the combined result.
+// ReconcileChecks is the number of checks Run executes.
+const ReconcileChecks = 11
+
+// Run executes all reconciliation checks and returns the combined result.
+// A failed check does not stop the others; its error is part of the returned
+// one, next to the result of the checks that worked.
 // The provided progressFn is called after each check with the current check
-// index (1–11); passing nil is valid if progress tracking is not needed.
+// index (1–ReconcileChecks); passing nil is valid if progress tracking is not needed.
 func (j *ReconcileJob) Run(ctx context.Context, progressFn func(current int)) (ReconcileResult, error) {
 	var result ReconcileResult
 
@@ -72,7 +80,7 @@ func (j *ReconcileJob) Run(ctx context.Context, progressFn func(current int)) (R
 		fn   func(ctx context.Context, r *ReconcileResult) error
 	}
 
-	checks := []check{
+	checks := [ReconcileChecks]check{
 		{"orphaned_files", j.checkOrphanedFiles},
 		{"dangling_records", j.checkDanglingRecords},
 		{"size_mismatches", j.checkSizeMismatches},
@@ -86,14 +94,15 @@ func (j *ReconcileJob) Run(ctx context.Context, progressFn func(current int)) (R
 		{"s3_orphans", j.checkS3Orphans},
 	}
 
+	var errs []error
 	for i, c := range checks {
 		if ctx.Err() != nil {
-			return result, ctx.Err()
+			return result, errors.Join(append(errs, ctx.Err())...)
 		}
 		slog.Info("shadowfs reconcile: running check", "check", c.name, "index", i+1)
 		if err := c.fn(ctx, &result); err != nil {
 			slog.Error("shadowfs reconcile: check failed", "check", c.name, "error", err)
-			// Continue with remaining checks — partial results are better than none.
+			errs = append(errs, fmt.Errorf("%s: %w", c.name, err))
 		}
 		if progressFn != nil {
 			progressFn(i + 1)
@@ -111,9 +120,10 @@ func (j *ReconcileJob) Run(ctx context.Context, progressFn func(current int)) (R
 		"purging_cleaned", result.PurgingCleaned,
 		"rename_fixed", result.RenameFixed,
 		"orphan_warnings", result.OrphanWarnings,
+		"unknown_account_objects", result.UnknownAccounts,
 		"archive_warnings", len(result.ArchiveWarnings),
 	)
-	return result, nil
+	return result, errors.Join(errs...)
 }
 
 // ---------- Check 1: Orphaned files ----------
@@ -784,7 +794,7 @@ func (j *ReconcileJob) checkArchiveWarnings(ctx context.Context, r *ReconcileRes
 
 // ---------- Check 10: S3 dangling records ----------
 // Registry entries with storage_backend='s3' where the S3 object no longer exists.
-// DELETE the record.
+// DELETE the record, unless the bucket itself cannot be read.
 func (j *ReconcileJob) checkS3Dangling(ctx context.Context, r *ReconcileResult) error {
 	if j.s3 == nil {
 		return nil
@@ -797,13 +807,17 @@ func (j *ReconcileJob) checkS3Dangling(ctx context.Context, r *ReconcileResult) 
 	defer rows.Close()
 
 	type entry struct {
-		id, path, fileType string
+		id, path, bucket string
 	}
 	var entries []entry
 	for rows.Next() {
 		var e entry
-		if err := rows.Scan(&e.id, &e.path, &e.fileType); err != nil {
+		var fileType string
+		if err := rows.Scan(&e.id, &e.path, &fileType); err != nil {
 			continue
+		}
+		if j.bucketFn != nil {
+			e.bucket = j.bucketFn(fileType)
 		}
 		entries = append(entries, e)
 	}
@@ -813,40 +827,44 @@ func (j *ReconcileJob) checkS3Dangling(ctx context.Context, r *ReconcileResult) 
 
 	// Fan out S3 HeadObject checks with a bounded worker pool (16 goroutines).
 	// Sequential checks would take ~13 min for 10k files at 80ms/request.
-	type danglingResult struct {
-		id, path string
-	}
-	dangling := make(chan danglingResult, len(entries))
-
-	eg, egCtx := errgroup.WithContext(ctx)
-	sem := make(chan struct{}, 16)
+	dangling := make(chan entry, len(entries))
+	var failed atomic.Int64
+	var eg errgroup.Group
+	eg.SetLimit(16)
 	for _, e := range entries {
 		eg.Go(func() error {
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			bucket := ""
-			if j.bucketFn != nil {
-				bucket = j.bucketFn(e.fileType)
-			}
-			exists, err := j.s3.Exists(egCtx, e.path, &BackendOpts{Bucket: bucket})
-			if err != nil {
+			exists, err := j.s3.Exists(ctx, e.path, &BackendOpts{Bucket: e.bucket})
+			switch {
+			case err != nil:
+				failed.Add(1)
 				slog.Warn("reconcile: s3 exists check failed", "path", e.path, "err", err)
-				return nil
-			}
-			if !exists {
-				dangling <- danglingResult{id: e.id, path: e.path}
+			case !exists:
+				dangling <- e
 			}
 			return nil
 		})
 	}
-	if err := eg.Wait(); err != nil {
-		return err
-	}
+	_ = eg.Wait() // The checks return no error.
 	close(dangling)
 
+	var errs []error
+	if n := failed.Load(); n > 0 {
+		errs = append(errs, fmt.Errorf("%d of %d files not checked", n, len(entries)))
+	}
+	buckets := map[string]error{}
 	for d := range dangling {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return errors.Join(append(errs, ctx.Err())...)
+		}
+		bucketErr, checked := buckets[d.bucket]
+		if !checked {
+			if bucketErr = j.checkS3BucketReadable(ctx, d.bucket); bucketErr != nil {
+				errs = append(errs, fmt.Errorf("bucket %s, records kept: %w", d.bucket, bucketErr))
+			}
+			buckets[d.bucket] = bucketErr
+		}
+		if bucketErr != nil {
+			continue
 		}
 		if _, err := j.pool.Exec(ctx, `DELETE FROM user_files WHERE id = $1`, d.id); err != nil {
 			slog.Error("reconcile: failed to delete dangling S3 record", "id", d.id, "err", err)
@@ -855,145 +873,19 @@ func (j *ReconcileJob) checkS3Dangling(ctx context.Context, r *ReconcileResult) 
 		r.DanglingCleaned++
 		slog.Info("reconcile: removed dangling S3 record", "id", d.id, "path", d.path)
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
-// ---------- Check 11: S3 orphan warnings ----------
-// S3 objects with no corresponding registry entry. Log only — does NOT delete.
-func (j *ReconcileJob) checkS3Orphans(ctx context.Context, r *ReconcileResult) error {
-	if j.s3 == nil {
+// checkS3BucketReadable fails unless the bucket exists and can be listed. A
+// request for an object gets the same answer 404 from a missing bucket as for
+// a missing object.
+func (j *ReconcileJob) checkS3BucketReadable(ctx context.Context, bucket string) error {
+	errFound := errors.New("found")
+	err := j.s3.ListFunc(ctx, "", &BackendOpts{Bucket: bucket}, func(string) error { return errFound })
+	if errors.Is(err, errFound) {
 		return nil
 	}
-	buckets := j.allBuckets()
-	for _, bkt := range buckets {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		// Get all user IDs that have S3-backed files to scope the listing.
-		rows, err := j.pool.Query(ctx, `SELECT DISTINCT user_id FROM user_files WHERE storage_backend = 's3'`)
-		if err != nil {
-			return fmt.Errorf("query s3 user_ids: %w", err)
-		}
-		var userIDs []string
-		for rows.Next() {
-			var uid string
-			if err := rows.Scan(&uid); err != nil {
-				continue
-			}
-			userIDs = append(userIDs, uid)
-		}
-		rows.Close()
-
-		for _, uid := range userIDs {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			// Collect S3 keys in pages of 1000, then batch-check against the registry.
-			const pageSize = 1000
-			var page []string
-			flushPage := func() {
-				if len(page) == 0 {
-					return
-				}
-				// Query which of the collected keys (and the main files of
-				// companion sidecars) exist in user_files.
-				checkRows, err := j.pool.Query(ctx,
-					`SELECT storage_path FROM user_files WHERE storage_backend = 's3' AND storage_path = ANY($1)`,
-					registryLookupKeys(page))
-				if err != nil {
-					slog.Error("reconcile: batch orphan check query failed", "bucket", bkt, "err", err)
-					page = page[:0]
-					return
-				}
-				known := make(map[string]struct{}, len(page))
-				for checkRows.Next() {
-					var sp string
-					if checkRows.Scan(&sp) == nil {
-						known[sp] = struct{}{}
-					}
-				}
-				checkRows.Close()
-				for _, key := range s3OrphanKeys(page, known) {
-					r.OrphanWarnings++
-					slog.Warn("reconcile: orphan S3 object", "bucket", bkt, "key", key)
-				}
-				page = page[:0]
-			}
-
-			_ = j.s3.ListFunc(ctx, uid+"/", &BackendOpts{Bucket: bkt}, func(path string) error {
-				page = append(page, path)
-				if len(page) >= pageSize {
-					flushPage()
-				}
-				return nil
-			})
-			flushPage()
-		}
-	}
-	return nil
-}
-
-// companionSuffixes are the sidecar suffixes written next to a registered
-// main file (PutCompanion). Sidecars have no user_files row of their own.
-var companionSuffixes = []string{".meta.json", ".meta"}
-
-// companionBase returns the main-file key a sidecar key belongs to.
-func companionBase(key string) (string, bool) {
-	for _, suffix := range companionSuffixes {
-		if base, ok := strings.CutSuffix(key, suffix); ok && base != "" && !strings.HasSuffix(base, "/") {
-			return base, true
-		}
-	}
-	return "", false
-}
-
-// registryLookupKeys returns the keys to look up in user_files for a page of
-// listed S3 keys: every key plus the main-file key of each sidecar.
-func registryLookupKeys(page []string) []string {
-	lookup := make([]string, 0, len(page))
-	for _, key := range page {
-		lookup = append(lookup, key)
-		if base, ok := companionBase(key); ok {
-			lookup = append(lookup, base)
-		}
-	}
-	return lookup
-}
-
-// s3OrphanKeys returns the listed keys that have no registry entry. A sidecar
-// counts as registered when its main file is registered; a sidecar whose main
-// file is unknown is still reported.
-func s3OrphanKeys(page []string, known map[string]struct{}) []string {
-	var orphans []string
-	for _, key := range page {
-		if _, ok := known[key]; ok {
-			continue
-		}
-		if base, ok := companionBase(key); ok {
-			if _, ok := known[base]; ok {
-				continue
-			}
-		}
-		orphans = append(orphans, key)
-	}
-	return orphans
-}
-
-// allBuckets returns the distinct S3 buckets used by the configured bucketFn.
-func (j *ReconcileJob) allBuckets() []string {
-	if j.bucketFn == nil {
-		return nil
-	}
-	seen := map[string]bool{}
-	var buckets []string
-	for _, ft := range UserFacingFileTypes {
-		b := j.bucketFn(ft)
-		if b != "" && !seen[b] {
-			seen[b] = true
-			buckets = append(buckets, b)
-		}
-	}
-	return buckets
+	return err
 }
 
 // extractTagsFromPath extracts best-effort schema variables from an existing storage path.

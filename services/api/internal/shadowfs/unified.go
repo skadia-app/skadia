@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -267,18 +268,25 @@ func (u *UnifiedShadowFS) getUserDirOrFallback(ctx context.Context, userID strin
 	return userID // User row gone (CASCADE) — fall back to UUID
 }
 
-// allBuckets returns all distinct configured S3 buckets.
-func (u *UnifiedShadowFS) allBuckets() []string {
-	seen := map[string]bool{}
+// DistinctBuckets returns the S3 buckets bucketFn names for the library files.
+func DistinctBuckets(bucketFn func(string) string) []string {
+	if bucketFn == nil {
+		return nil
+	}
 	var buckets []string
 	for _, ft := range UserFacingFileTypes {
-		b := u.bucketFor(ft)
-		if b != "" && !seen[b] {
-			seen[b] = true
+		if b := bucketFn(ft); b != "" && !slices.Contains(buckets, b) {
 			buckets = append(buckets, b)
 		}
 	}
 	return buckets
+}
+
+// legacyUserRoots are the directories in which earlier versions kept the
+// objects of an account, as "{root}/{user_id}/". Newer ones are in
+// "{user_id}/".
+var legacyUserRoots = []string{
+	"_cache", "_temp", "activity-photos", "gear", "route-photos", "marker-images", "tag-covers", "edits",
 }
 
 func readerWithContentPeek(data io.Reader) (io.Reader, []byte, error) {
@@ -1027,19 +1035,12 @@ func (u *UnifiedShadowFS) DeleteAllForUser(ctx context.Context, userID string) e
 	// Safety-Net S3: legacy prefixes on all configured buckets.
 	if u.s3 != nil {
 		if s3be, ok := u.s3.(*S3Backend); ok {
-			legacyPrefixes := []string{
-				userID + "/",
-				"_cache/" + userID + "/",
-				"_temp/" + userID + "/",
-				"activity-photos/" + userID + "/",
-				"gear/" + userID + "/",
-				"route-photos/" + userID + "/",
-				"marker-images/" + userID + "/",
-				"tag-covers/" + userID + "/",
-				"edits/" + userID + "/",
+			prefixes := []string{userID + "/"}
+			for _, root := range legacyUserRoots {
+				prefixes = append(prefixes, root+"/"+userID+"/")
 			}
-			for _, bkt := range u.allBuckets() {
-				for _, prefix := range legacyPrefixes {
+			for _, bkt := range DistinctBuckets(u.bucketFor) {
+				for _, prefix := range prefixes {
 					if delErr := s3be.DeletePrefix(ctx, prefix, &BackendOpts{Bucket: bkt}); delErr != nil {
 						slog.Error("shadowfs: deletePrefix failed", "bucket", bkt, "prefix", prefix, "err", delErr)
 					}

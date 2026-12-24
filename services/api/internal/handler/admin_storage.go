@@ -208,7 +208,7 @@ func (h *Handler) StartReconciliation(w http.ResponseWriter, r *http.Request) {
 		userID,
 		"shadowfs_reconcile",
 		nil, nil,
-		9, // 9 checks
+		shadowfs.ReconcileChecks,
 	)
 	if err != nil {
 		slog.Error("admin: failed to insert shadowfs_reconcile job", "error", err)

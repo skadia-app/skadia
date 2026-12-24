@@ -113,23 +113,10 @@ func deleteExpiredOnceSchedules(ctx context.Context, pool *pgxpool.Pool, days in
 
 func runShadowfsReconcile(job *shadowfs.ReconcileJob) func(context.Context) error {
 	return func(ctx context.Context) error {
-		result, err := job.Run(ctx, nil)
-		if err != nil {
+		// Run logs the totals.
+		if _, err := job.Run(ctx, nil); err != nil {
 			return fmt.Errorf("shadowfs reconcile: %w", err)
 		}
-		slog.Info("shadowfs reconcile: run complete",
-			"orphaned", result.OrphanedFiles,
-			"dangling", result.DanglingRecords,
-			"dangling_cleaned", result.DanglingCleaned,
-			"size_fixes", result.SizeMismatches,
-			"archived_cleaned", result.ArchivedCleaned,
-			"temp_cleaned", result.TempCleaned,
-			"duplicates", result.DuplicatePaths,
-			"purging_cleaned", result.PurgingCleaned,
-			"rename_fixed", result.RenameFixed,
-			"orphan_warnings", result.OrphanWarnings,
-			"archive_warnings", len(result.ArchiveWarnings),
-		)
 		return nil
 	}
 }
