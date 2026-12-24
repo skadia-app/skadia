@@ -40,7 +40,7 @@ var compressedDMLGuardAllowlist = map[string]string{
 		"often enough on one connection to move to a generic plan",
 	"internal/database/testdb/compressed.go:insertUser": "test fixture cleanup; sets plan_cache_mode and the " +
 		"decompression limit with SET LOCAL itself because testdb cannot import package database",
-	"internal/database/testdb/outings.go:SeedOutings": "test fixture cleanup of two accounts whose activities have no " +
+	"internal/database/testdb/outings.go:seedAccount": "test fixture cleanup of accounts whose activities have no " +
 		"stream rows; testdb cannot import package database",
 }
 

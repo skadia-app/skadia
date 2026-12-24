@@ -10,8 +10,10 @@ import (
 func TestMigration_SummitsOfCountingActivities_RoundTrip(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, "summits_of_counting_activities")
 	tx := recordingsViewTx(t)
-	_, later := migrationSQLFilesByTopic(t, "segments_of_counting_activities")
-	recordingsViewExec(t, tx, later)
+	for _, topic := range []string{"contribution_outings", "segments_of_counting_activities"} {
+		_, later := migrationSQLFilesByTopic(t, topic)
+		recordingsViewExec(t, tx, later)
+	}
 	check := func(step string, wantView bool) {
 		t.Helper()
 		assertSummitsMvtSecurity(t, tx, step)

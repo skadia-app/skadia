@@ -65,6 +65,8 @@ var totalsWriterExceptions = []totalsWriterException{
 		"test data only: synthetic activities whose totals belong to the equipment totals inserted with them"},
 	{"internal/database/testdb/outings.go", "SeedOutings",
 		"test data only: synthetic activities without recordings, whose totals the expected statistics are based on"},
+	{"internal/database/testdb/recording_groups.go", "SeedRecordingGroups",
+		"test data only: synthetic activities without recordings, whose tags, summits and workouts are counted"},
 
 	// Dynamic SET lists: the scanner cannot see the column names, another
 	// guard keeps the governed columns out.
