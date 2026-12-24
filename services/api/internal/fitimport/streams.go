@@ -78,7 +78,6 @@ func ExtractStreams(records []*mesgdef.Record, fieldDescs []*mesgdef.FieldDescri
 		}
 
 		applyRecordExtendedRunningDynamics(&sp, rec)
-
 		applyRecordPedalAnalytics(&sp, rec)
 
 		// --- FIT SDK — Power Phase (fixed 2-element arrays → start/end columns) ---
@@ -462,58 +461,38 @@ func applyRecordMotion(sp *model.StreamPoint, rec *mesgdef.Record, first bool) {
 // applyRecordSensors sets heart rate, power, cadence, temperature and
 // left/right balance of a record.
 func applyRecordSensors(sp *model.StreamPoint, rec *mesgdef.Record) {
-	// Heart rate
-	if rec.HeartRate != 0xFF && rec.HeartRate != 0 {
-		hr := int16(rec.HeartRate)
-		sp.HeartRate = &hr
+	if rec.HeartRate != 0 {
+		sp.HeartRate = intPtr[int16](rec.HeartRate, basetype.Uint8Invalid)
 	}
 
-	// Power. Zero is a measurement: freewheeling counts in averages.
+	// Zero is a measurement: freewheeling counts in averages.
 	// The upper half of the range is no plausible power; its top is the
 	// marker for an invalid value.
 	if rec.Power <= math.MaxInt16 {
-		pw := int16(rec.Power)
-		sp.PowerW = &pw
+		sp.PowerW = new(int16(rec.Power))
 	}
 
-	// Cadence. Zero is a measurement: coasting or standing still.
-	if rec.Cadence != basetype.Uint8Invalid {
-		cad := int16(rec.Cadence)
-		sp.Cadence = &cad
-	}
-
-	// Temperature
-	if rec.Temperature != 0x7F {
-		temp := int16(rec.Temperature)
-		sp.TemperatureC = &temp
-	}
+	// Zero is a measurement: coasting or standing still.
+	sp.Cadence = intPtr[int16](rec.Cadence, basetype.Uint8Invalid)
+	sp.TemperatureC = intPtr[int16](rec.Temperature, basetype.Sint8Invalid)
 
 	// Left/Right Balance — mask out the "left" bit (bit 7); value 0–100 = left%
-	if uint8(rec.LeftRightBalance) != 0xFF {
-		lrb := int16(uint8(rec.LeftRightBalance) & 0x7F)
-		sp.LeftRightBalance = &lrb
+	if rec.LeftRightBalance != typedef.LeftRightBalanceInvalid {
+		sp.LeftRightBalance = new(int16(rec.LeftRightBalance & typedef.LeftRightBalanceMask))
 	}
 }
 
 // applyRecordRunningDynamics sets ground contact time, vertical oscillation
-// and stance time percent of a record.
+// and stance time percent of a record. Zero means no measurement.
 func applyRecordRunningDynamics(sp *model.StreamPoint, rec *mesgdef.Record) {
-	// Running Dynamics — Ground Contact Time (StanceTime: uint16, Scale: 10, Units: ms)
-	if rec.StanceTime != 0xFFFF && rec.StanceTime != 0 {
-		gct := int16(rec.StanceTimeScaled()) // ms
-		sp.GroundContactTimeMs = &gct
+	if rec.StanceTime != basetype.Uint16Invalid && rec.StanceTime != 0 {
+		sp.GroundContactTimeMs = new(int16(rec.StanceTimeScaled()))
 	}
-
-	// Running Dynamics — Vertical Oscillation (uint16, Scale: 10, Units: mm)
-	if rec.VerticalOscillation != 0xFFFF && rec.VerticalOscillation != 0 {
-		vo := int16(rec.VerticalOscillationScaled()) // mm
-		sp.VerticalOscillationMm = &vo
+	if rec.VerticalOscillation != basetype.Uint16Invalid && rec.VerticalOscillation != 0 {
+		sp.VerticalOscillationMm = new(int16(rec.VerticalOscillationScaled()))
 	}
-
-	// Running Dynamics — Stance Time Percent (uint16, Scale: 100, Units: %)
-	if rec.StanceTimePercent != 0xFFFF && rec.StanceTimePercent != 0 {
-		stp := float32(rec.StanceTimePercentScaled()) // %
-		sp.StanceTimePercent = &stp
+	if rec.StanceTimePercent != basetype.Uint16Invalid && rec.StanceTimePercent != 0 {
+		sp.StanceTimePercent = new(float32(rec.StanceTimePercentScaled()))
 	}
 }
 
@@ -521,144 +500,43 @@ func applyRecordRunningDynamics(sp *model.StreamPoint, rec *mesgdef.Record) {
 // calories, resistance, total cycles, accumulated power, absolute pressure
 // and ascent rate of a record.
 func applyRecordTerrainAndMovement(sp *model.StreamPoint, rec *mesgdef.Record) {
-	// Grade (int16, Scale: 100 → %)
 	// Note: Some newer devices (e.g. Fenix 8) omit grade from Record messages entirely.
 	// They compute GAP internally (field 140) but don't expose the raw grade.
-	if rec.Grade != basetype.Sint16Invalid {
-		v := rec.GradeScaled()
-		sp.GradePct = &v
-	}
-
-	// Vertical Speed (int16, Scale: 1000 → m/s)
-	if rec.VerticalSpeed != basetype.Sint16Invalid {
-		v := rec.VerticalSpeedScaled()
-		sp.VerticalSpeedMs = &v
-	}
-
-	// GPS Accuracy (uint8, raw m)
-	if rec.GpsAccuracy != basetype.Uint8Invalid {
-		v := int16(rec.GpsAccuracy)
-		sp.GpsAccuracyM = &v
-	}
-
-	// Calories (uint16, raw kcal)
-	if rec.Calories != basetype.Uint16Invalid {
-		v := int32(rec.Calories)
-		sp.Calories = &v
-	}
-
-	// Resistance (uint8, raw 0-254)
-	if rec.Resistance != basetype.Uint8Invalid {
-		v := int16(rec.Resistance)
-		sp.Resistance = &v
-	}
-
-	// Total Cycles (uint32, raw)
-	if rec.TotalCycles != basetype.Uint32Invalid {
-		v := int32(rec.TotalCycles)
-		sp.TotalCycles = &v
-	}
-
-	// Accumulated Power (uint32, raw watts)
-	if rec.AccumulatedPower != basetype.Uint32Invalid {
-		v := int32(rec.AccumulatedPower)
-		sp.AccumulatedPowerW = &v
-	}
-
-	// Absolute Pressure (uint32, raw Pa)
-	if rec.AbsolutePressure != basetype.Uint32Invalid {
-		v := int32(rec.AbsolutePressure)
-		sp.AbsolutePressurePa = &v
-	}
-
-	// Ascent Rate (int32, Scale: 1000 → m/s)
-	if rec.AscentRate != basetype.Sint32Invalid {
-		v := rec.AscentRateScaled()
-		sp.AscentRateMs = &v
-	}
+	sp.GradePct = scaledPtr(rec.GradeScaled())
+	sp.VerticalSpeedMs = scaledPtr(rec.VerticalSpeedScaled())
+	sp.GpsAccuracyM = intPtr[int16](rec.GpsAccuracy, basetype.Uint8Invalid)
+	sp.Calories = intPtr[int32](rec.Calories, basetype.Uint16Invalid)
+	sp.Resistance = intPtr[int16](rec.Resistance, basetype.Uint8Invalid)
+	sp.TotalCycles = intPtr[int32](rec.TotalCycles, basetype.Uint32Invalid)
+	sp.AccumulatedPowerW = intPtr[int32](rec.AccumulatedPower, basetype.Uint32Invalid)
+	sp.AbsolutePressurePa = intPtr[int32](rec.AbsolutePressure, basetype.Uint32Invalid)
+	sp.AscentRateMs = scaledPtr(rec.AscentRateScaled())
 }
 
 // applyRecordExtendedRunningDynamics sets step length, vertical ratio, stance
 // time balance, cycle length and fractional cadence of a record.
 func applyRecordExtendedRunningDynamics(sp *model.StreamPoint, rec *mesgdef.Record) {
-	// Step Length (uint16, Scale: 10 → mm, REAL because fractional)
-	if rec.StepLength != basetype.Uint16Invalid {
-		v := rec.StepLengthScaled()
-		sp.StepLengthMm = &v
+	sp.StepLengthMm = scaledPtr(rec.StepLengthScaled())
+	sp.VerticalRatioPct = scaledPtr(rec.VerticalRatioScaled())
+	sp.StanceTimeBalancePct = scaledPtr(rec.StanceTimeBalanceScaled())
+	// Prefer the 16-bit cycle length: the 8-bit field ends at 2.54 m.
+	sp.CycleLengthM = scaledPtr(rec.CycleLength16Scaled())
+	if sp.CycleLengthM == nil {
+		sp.CycleLengthM = scaledPtr(rec.CycleLengthScaled())
 	}
-
-	// Vertical Ratio (uint16, Scale: 100 → %)
-	if rec.VerticalRatio != basetype.Uint16Invalid {
-		v := rec.VerticalRatioScaled()
-		sp.VerticalRatioPct = &v
-	}
-
-	// Stance Time Balance (uint16, Scale: 100 → %)
-	if rec.StanceTimeBalance != basetype.Uint16Invalid {
-		v := rec.StanceTimeBalanceScaled()
-		sp.StanceTimeBalancePct = &v
-	}
-
-	// Cycle Length — prefer CycleLength16 (uint16, Scale: 100 → m) over CycleLength (uint8, Scale: 100 → m)
-	if rec.CycleLength16 != basetype.Uint16Invalid {
-		v := rec.CycleLength16Scaled()
-		sp.CycleLengthM = &v
-	} else if rec.CycleLength != basetype.Uint8Invalid {
-		v := rec.CycleLengthScaled()
-		sp.CycleLengthM = &v
-	}
-
-	// Fractional Cadence (uint8, Scale: 128 → rpm)
-	if rec.FractionalCadence != basetype.Uint8Invalid {
-		v := rec.FractionalCadenceScaled()
-		sp.FractionalCadence = &v
-	}
+	sp.FractionalCadence = scaledPtr(rec.FractionalCadenceScaled())
 }
 
 // applyRecordPedalAnalytics sets torque effectiveness, pedal smoothness and
 // platform center offset of a record.
 func applyRecordPedalAnalytics(sp *model.StreamPoint, rec *mesgdef.Record) {
-	// Left Torque Effectiveness (uint8, Scale: 2 → %)
-	if rec.LeftTorqueEffectiveness != basetype.Uint8Invalid {
-		v := rec.LeftTorqueEffectivenessScaled()
-		sp.LeftTorqueEffectivenessPct = &v
-	}
-
-	// Right Torque Effectiveness (uint8, Scale: 2 → %)
-	if rec.RightTorqueEffectiveness != basetype.Uint8Invalid {
-		v := rec.RightTorqueEffectivenessScaled()
-		sp.RightTorqueEffectivenessPct = &v
-	}
-
-	// Left Pedal Smoothness (uint8, Scale: 2 → %)
-	if rec.LeftPedalSmoothness != basetype.Uint8Invalid {
-		v := rec.LeftPedalSmoothnessScaled()
-		sp.LeftPedalSmoothnessPct = &v
-	}
-
-	// Right Pedal Smoothness (uint8, Scale: 2 → %)
-	if rec.RightPedalSmoothness != basetype.Uint8Invalid {
-		v := rec.RightPedalSmoothnessScaled()
-		sp.RightPedalSmoothnessPct = &v
-	}
-
-	// Combined Pedal Smoothness (uint8, Scale: 2 → %)
-	if rec.CombinedPedalSmoothness != basetype.Uint8Invalid {
-		v := rec.CombinedPedalSmoothnessScaled()
-		sp.CombinedPedalSmoothnessPct = &v
-	}
-
-	// Left PCO (int8, raw mm)
-	if rec.LeftPco != basetype.Sint8Invalid {
-		v := int16(rec.LeftPco)
-		sp.LeftPcoMm = &v
-	}
-
-	// Right PCO (int8, raw mm)
-	if rec.RightPco != basetype.Sint8Invalid {
-		v := int16(rec.RightPco)
-		sp.RightPcoMm = &v
-	}
+	sp.LeftTorqueEffectivenessPct = scaledPtr(rec.LeftTorqueEffectivenessScaled())
+	sp.RightTorqueEffectivenessPct = scaledPtr(rec.RightTorqueEffectivenessScaled())
+	sp.LeftPedalSmoothnessPct = scaledPtr(rec.LeftPedalSmoothnessScaled())
+	sp.RightPedalSmoothnessPct = scaledPtr(rec.RightPedalSmoothnessScaled())
+	sp.CombinedPedalSmoothnessPct = scaledPtr(rec.CombinedPedalSmoothnessScaled())
+	sp.LeftPcoMm = intPtr[int16](rec.LeftPco, basetype.Sint8Invalid)
+	sp.RightPcoMm = intPtr[int16](rec.RightPco, basetype.Sint8Invalid)
 }
 
 // DevFieldNumber returns a scalar numeric developer field value as it is
