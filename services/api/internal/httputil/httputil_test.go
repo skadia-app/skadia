@@ -1,9 +1,11 @@
 package httputil
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -151,6 +153,18 @@ func TestHandleDBErr_NoRows(t *testing.T) {
 	}
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("got %d, want 404", w.Code)
+	}
+}
+
+func TestHandleDBErrLogsNoTilePosition(t *testing.T) {
+	var logged bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	r := httptest.NewRequest("GET", "/api/v1/map-layers/7/tiles/14/8647/5761", nil)
+	HandleDBErr(httptest.NewRecorder(), r, errors.New("connection refused"), "map layer not found")
+	if text := logged.String(); !strings.Contains(text, "path=/api/v1/map-layers/7/tiles/{z}/{x}/{y}") {
+		t.Errorf("logged %s", text)
 	}
 }
 

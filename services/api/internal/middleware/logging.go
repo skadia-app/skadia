@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"time"
 )
 
@@ -55,6 +56,17 @@ func (w *wrappedWriter) FlushError() error {
 }
 func (w *wrappedWriter) Flush() { _ = w.FlushError() }
 
+// tilePath splits the path of a map tile into the source or layer and what
+// follows, whatever form the client gives the position.
+var tilePath = regexp.MustCompile(`(?s)^(/api/v1/(?:(?:coverage/)?tiles/[^/]*|map-layers/(?:user/)?[^/]*/tiles))/.*$`)
+
+// LoggedPath returns the path of a request for the log, without the position of
+// a map tile: next to the address of the client it would show which area
+// somebody looks at.
+func LoggedPath(r *http.Request) string {
+	return tilePath.ReplaceAllString(r.URL.Path, "$1/{z}/{x}/{y}")
+}
+
 func Logger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -66,7 +78,7 @@ func Logger(next http.Handler) http.Handler {
 		status := wrapped.status(r)
 		attrs := []slog.Attr{
 			slog.String("method", r.Method),
-			slog.String("path", r.URL.Path),
+			slog.String("path", LoggedPath(r)),
 			slog.Int("status", status),
 			slog.Duration("duration", duration),
 			slog.String("remote", r.RemoteAddr),

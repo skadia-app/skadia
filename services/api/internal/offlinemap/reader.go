@@ -270,10 +270,10 @@ func (a *Archive) Locate(ctx context.Context, id uint64, dirs *DirCache) (TileRe
 		}
 		if e.RunLength > 0 {
 			if e.Length > MaxTileBytes {
-				return TileRef{}, false, fmt.Errorf("%w: tile %d of %d bytes", ErrInvalidArchive, id, e.Length)
+				return TileRef{}, false, fmt.Errorf("%w: tile of %d bytes", ErrInvalidArchive, e.Length)
 			}
 			if end := e.Offset + uint64(e.Length); end < e.Offset || end > a.header.TileDataLength {
-				return TileRef{}, false, fmt.Errorf("%w: tile %d outside the tile data", ErrInvalidArchive, id)
+				return TileRef{}, false, fmt.Errorf("%w: tile outside the tile data", ErrInvalidArchive)
 			}
 			z, x, y := pmtiles.IDToZxy(id)
 			return TileRef{Z: z, X: x, Y: y, ID: id, offset: e.Offset, length: e.Length}, true, nil

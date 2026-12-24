@@ -290,12 +290,12 @@ func (s *Server) logUnavailable(key string, err error) {
 	}
 }
 
-// logUndecodable logs a stored tile that cannot be decoded at most once per
-// archive, tile and minute.
-func (s *Server) logUndecodable(archiveID string, tile pmtiles.Zxy, err error) {
-	name := strconv.Itoa(int(tile.Z)) + "/" + strconv.FormatUint(uint64(tile.X), 10) + "/" + strconv.FormatUint(uint64(tile.Y), 10)
-	if s.shouldLog("tile:" + archiveID + ":" + name) {
-		slog.Warn("offline map: stored tile cannot be decoded, answering it as empty", "key", archiveID, "tile", name, "error", err)
+// logUndecodable logs that an archive holds a tile that cannot be decoded at
+// most once per archive and minute. As everywhere here the log does not name the
+// tile: it would show which area somebody looks at.
+func (s *Server) logUndecodable(archiveID string, err error) {
+	if s.shouldLog("tile:" + archiveID) {
+		slog.Warn("offline map: stored tile cannot be decoded, answering it as empty", "key", archiveID, "error", err)
 	}
 }
 
@@ -436,17 +436,17 @@ func (s *Server) tileFrom(ctx context.Context, src archiveSource, target pmtiles
 		}
 		data, gz, err := storedRepresentation(raw, a.Header().TileCompression, acceptGzip)
 		if errors.Is(err, ErrUndecodableTile) {
-			s.logUndecodable(src.id, ref.Zxy(), err)
+			s.logUndecodable(src.id, err)
 			return empty(), true, nil
 		}
 		if err != nil {
-			return Tile{}, false, fmt.Errorf("tile %d/%d/%d of %s: %w", target.Z, target.X, target.Y, src.id, err)
+			return Tile{}, false, fmt.Errorf("tile of %s: %w", src.id, err)
 		}
 		return Tile{Data: data, Gzip: gz, ETag: tileETag(src.id, ref.ID, targetID, gz)}, true, nil
 	}
 	res, err := s.overzoom.Overzoom(ctx, a, ref, target, acceptGzip)
 	if errors.Is(err, ErrUndecodableTile) {
-		s.logUndecodable(src.id, ref.Zxy(), err)
+		s.logUndecodable(src.id, err)
 		return empty(), true, nil
 	}
 	if err != nil {

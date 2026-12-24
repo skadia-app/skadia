@@ -441,6 +441,27 @@ func TestProxyMartinTile_CatalogUnreachableReturns502(t *testing.T) {
 	}
 }
 
+func TestProxyMartinTile_LogsFailureWithoutPositionAndAccount(t *testing.T) {
+	const authUser = "00000000-0000-0000-0000-0000000000a1"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/catalog" {
+			panic(http.ErrAbortHandler)
+		}
+		_, _ = w.Write([]byte(`{"tiles":{"summits":{}}}`))
+	}))
+	defer upstream.Close()
+	logged := captureLogs(t)
+
+	rec := httptest.NewRecorder()
+	newTileProxyRouter(upstream.URL, authUser).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/tiles/summits/14/8647/5761", nil))
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502", rec.Code)
+	}
+	if text := logged.String(); !strings.Contains(text, "source=summits") || strings.Contains(text, "8647") || strings.Contains(text, authUser) {
+		t.Errorf("logged %s", text)
+	}
+}
+
 func TestProxyMartinTile_CoalescesCatalogRefreshAndFallsBackToStaleOnError(t *testing.T) {
 	const authUser = "00000000-0000-0000-0000-0000000000a1"
 
