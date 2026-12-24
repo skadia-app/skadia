@@ -268,6 +268,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Suggested loops between two crossings that one way joins directly can return over another way. Before, they could come back over the way there even when another way was better.
 - BadRouter finds routes over steep hills between two crossings. Before, it could report that there was no route when the profile avoids climbs strongly.
 - Suggested loops recognise a way back over the same way more reliably. Before, one that led there and back over a single way could be called a loop, and whether a short tour there and back was offered depended on the direction. Such short tours can now appear more often.
+- The elevation profile of a BadRouter route with several legs no longer runs back or leaves a gap where two legs meet. The end of the profile and the distances of the ways fit together.
+- The assistant gets the length of a suggested loop with the way from your start to the first path. Before, it could say that a loop reaches your target distance and name a length that does not. In the API, suggestions have this length as `total_distance_m`.
 - The values at the crosshair of the elevation chart in the route planner use the number format of your language and your units, like the axes.
 - On the map in Tracks mode, the highlighted track follows the pointer at once when you move quickly through the list of activities at a spot. Before, the map highlighted every track you passed one after the other, also after the pointer had stopped.
 - On phones, the buttons at the top of the main map, the place search, the undo buttons and the zoom buttons no longer cover each other. Next to an open side panel, buttons and search are hidden when there is no room for them.

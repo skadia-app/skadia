@@ -301,6 +301,7 @@ func mergeLegs(legs []*RouteResult) *RouteResult {
 	for i, leg := range legs {
 		isLastLeg := i == len(legs)-1
 		approachFromM := haversineSum(leg.ApproachFrom)
+		legM := approachFromM + leg.DistanceM + haversineSum(leg.ApproachTo)
 
 		line, coordsBeforeLine := lineWithInnerApproaches(leg, i == 0, isLastLeg)
 		lineStart := result.appendLine(line)
@@ -319,6 +320,9 @@ func mergeLegs(legs []*RouteResult) *RouteResult {
 		// points. Earlier legs without profiles must not hide this first point.
 		if leg.ElevationProfile != nil && len(*leg.ElevationProfile) > 0 {
 			legProfile := *leg.ElevationProfile
+			// The stored lengths of ways differ a little from those of the line. The
+			// next leg must not begin before the end of this profile or leave a gap.
+			legM = legProfile[len(legProfile)-1].DistM
 			startIdx := 0
 			if len(mergedProfile) > 0 {
 				startIdx = 1
@@ -360,7 +364,7 @@ func mergeLegs(legs []*RouteResult) *RouteResult {
 
 		// Advance distance accumulator at the END of leg processing so that the
 		// current leg's profile/segment shifts use the pre-leg cumulative offset.
-		mergedDistM += approachFromM + leg.DistanceM + haversineSum(leg.ApproachTo)
+		mergedDistM += legM
 	}
 
 	if len(mergedProfile) > 0 {

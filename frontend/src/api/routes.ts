@@ -727,7 +727,9 @@ export interface RouteSuggestion {
   variant_id: string
   variant_label_key: string
 
+  /** On ways; the total also counts the approach. */
   distance_m: number
+  total_distance_m: number
   ascent_m: number
   descent_m: number
   avg_flat: number

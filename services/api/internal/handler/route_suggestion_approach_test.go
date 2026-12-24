@@ -100,6 +100,9 @@ func TestSuggestRoutes_StartBesideWay_ApproachAtBothEnds(t *testing.T) {
 		if math.Abs(line.TotalDistanceM-wholeM) > wholeM*0.01 {
 			t.Errorf("%s: total %.0f m, line with approaches %.0f m", s.VariantID, line.TotalDistanceM, wholeM)
 		}
+		if math.Abs(s.TotalDistanceM-line.TotalDistanceM) > 1 {
+			t.Errorf("%s: total %.0f m, in the line %.0f m", s.VariantID, s.TotalDistanceM, line.TotalDistanceM)
+		}
 		if math.Abs(s.DistanceM-lineMeters(line.Coordinates)) > wholeM*0.01 {
 			t.Errorf("%s: distance %.0f m, line %.0f m", s.VariantID, s.DistanceM, lineMeters(line.Coordinates))
 		}

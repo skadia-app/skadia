@@ -66,6 +66,7 @@ export function makeFakeSuggestion(overrides: Partial<RouteSuggestion> = {}): Ro
     variant_id: 'shortest',
     variant_label_key: 'shortest',
     distance_m: 11700,
+    total_distance_m: 11700,
     ascent_m: 208,
     descent_m: 208,
     avg_flat: 0.5,
