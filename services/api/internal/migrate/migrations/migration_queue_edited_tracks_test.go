@@ -39,10 +39,11 @@ func TestMigration_QueueEditedTracks(t *testing.T) {
 				exec(sql)
 			}
 			var rows, asked int
-			if err := sp.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE activity_id = $1 AND user_id = $2
+			// Other tests can have left edited activities, which are queued too.
+			if err := sp.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE user_id = $2
 					AND recompute_derived AND attempts = 0 AND rebuild_track_at IS NOT NULL AND requested_at > now() - interval '1 hour'
 					AND bulk = NOT $3 AND recheck_totals = $3)
-				FROM activity_derived_recompute_queue`, f.activityA, f.userA, c.waiting).Scan(&rows, &asked); err != nil {
+				FROM activity_derived_recompute_queue WHERE activity_id IN ($1, $4)`, f.activityA, f.userA, c.waiting, f.activityB).Scan(&rows, &asked); err != nil {
 				t.Fatal(err)
 			}
 			want := 0
