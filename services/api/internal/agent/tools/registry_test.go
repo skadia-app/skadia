@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
 )
 
 func TestRegistryExecuteRead(t *testing.T) {
@@ -166,7 +167,56 @@ func TestAgentToolRuntimePublicToolCallArgsFailsClosedForUnknownTools(t *testing
 	}
 }
 
-func TestRegistryLocalMCPReadDefinitionsOmitWriteTools(t *testing.T) {
+func TestCanonicalParamsPorted(t *testing.T) {
+	if ModifierFilterParams["is_virtual"]["description"] == "" {
+		t.Fatalf("modifier params missing is_virtual description")
+	}
+}
+
+func TestRegistryDefinitionsRespectGlobalWriteDisableAndAllowList(t *testing.T) {
+	reg := writeRightsTestRegistry()
+	disabled := &agent.ChatPreferences{ChatWriteToolsEnabled: false, ChatAllowedWriteTools: []string{"update_activity"}}
+
+	if hasLLMTool(reg.Definitions(nil, disabled), "update_activity") {
+		t.Fatal("disabled write tool reached model definitions")
+	}
+	gotFilter := reg.AddEnabledWriteTools([]string{"read_activity"}, disabled)
+	if len(gotFilter) != 1 || gotFilter[0] != "read_activity" {
+		t.Fatalf("disabled AddEnabledWriteTools = %#v, want original filter only", gotFilter)
+	}
+
+	enabled := &agent.ChatPreferences{ChatWriteToolsEnabled: true, ChatAllowedWriteTools: []string{"update_activity"}}
+	gotFilter = reg.AddEnabledWriteTools([]string{"read_activity"}, enabled)
+	if len(gotFilter) != 1 || gotFilter[0] != "read_activity" {
+		t.Fatalf("enabled AddEnabledWriteTools = %#v, want original filter only", gotFilter)
+	}
+	defs := reg.Definitions([]string{"read_activity", "update_activity"}, enabled)
+	if len(defs) < 2 || defs[0].Name != "read_activity" || defs[1].Name != "update_activity" {
+		t.Fatalf("definitions order = %#v, want filter order", defs)
+	}
+	if !hasLLMTool(defs, "update_activity") {
+		t.Fatalf("allowed write tool missing from model definitions: %#v", defs)
+	}
+	if hasLLMTool(defs, "delete_activity") {
+		t.Fatalf("disallowed write tool reached model definitions: %#v", defs)
+	}
+}
+
+func TestRegistryDefinitionsDoNotLeakMetadata(t *testing.T) {
+	reg := writeRightsTestRegistry()
+	prefs := &agent.ChatPreferences{ChatWriteToolsEnabled: true, ChatAllowedWriteTools: []string{"update_activity"}}
+	raw, err := json.Marshal(reg.Definitions(nil, prefs))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{"permission", "audit_mode", "mutation_mode", "requires_confirmation"} {
+		if jsonContains(raw, forbidden) {
+			t.Fatalf("LLM tool definitions leaked %q in %s", forbidden, raw)
+		}
+	}
+}
+
+func writeRightsTestRegistry() *Registry {
 	reg := NewRegistry()
 	reg.Register(&Tool{
 		Name:        "read_activity",
@@ -176,29 +226,62 @@ func TestRegistryLocalMCPReadDefinitionsOmitWriteTools(t *testing.T) {
 	})
 	reg.Register(&Tool{
 		Name:                 "update_activity",
-		Description:          "Update an activity",
+		Description:          "Update activity",
 		InputSchema:          json.RawMessage(`{"type":"object"}`),
 		Permission:           PermissionWriteSafe,
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
-		RateLimitPerHour:     10,
-		IsUserOwned:          true,
+		ExecuteWrite: func(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
+			return map[string]any{"updated": true}, nil
+		},
 	})
-
-	raw, err := json.Marshal(reg.ExportDefinitions(ToolExportLocalMCPRead, nil, &agent.ChatPreferences{
-		ChatWriteToolsEnabled: true,
-		ChatAllowedWriteTools: []string{"update_activity"},
-	}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(raw), "update_activity") {
-		t.Fatalf("read MCP projection exported write tool: %s", raw)
-	}
+	reg.Register(&Tool{
+		Name:                 "delete_activity",
+		Description:          "Delete activity",
+		InputSchema:          json.RawMessage(`{"type":"object"}`),
+		Permission:           PermissionWriteDestructive,
+		RequiresConfirmation: true,
+		AuditMode:            AuditWrite,
+		ExecuteWrite: func(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
+			return map[string]any{"deleted": true}, nil
+		},
+	})
+	return reg
 }
 
-func TestCanonicalParamsPorted(t *testing.T) {
-	if ModifierFilterParams["is_virtual"]["description"] == "" {
-		t.Fatalf("modifier params missing is_virtual description")
+func hasLLMTool(defs []llmwire.ToolDefinition, name string) bool {
+	for _, def := range defs {
+		if def.Name == name {
+			return true
+		}
 	}
+	return false
+}
+
+func jsonContains(raw []byte, value string) bool {
+	var decoded any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return false
+	}
+	return containsStringValue(decoded, value)
+}
+
+func containsStringValue(v any, value string) bool {
+	switch x := v.(type) {
+	case string:
+		return x == value
+	case []any:
+		for _, item := range x {
+			if containsStringValue(item, value) {
+				return true
+			}
+		}
+	case map[string]any:
+		for key, item := range x {
+			if key == value || containsStringValue(item, value) {
+				return true
+			}
+		}
+	}
+	return false
 }

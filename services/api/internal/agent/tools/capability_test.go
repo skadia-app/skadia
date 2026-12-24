@@ -127,20 +127,6 @@ func TestRoutingProfileVariantWriteToolRequiresRoutingCapability(t *testing.T) {
 	}
 }
 
-func TestToolExportIncludesRequiredCapabilitiesMetadata(t *testing.T) {
-	reg := exportTestRegistry()
-	tool, _ := reg.Get("read_activity")
-	tool.RequiredCapabilities = []string{capabilities.KeyGeoPOIEnrichment}
-
-	def := exportedTool(reg.ExportDefinitions(ToolExportRemoteMCPRead, []string{"read_activity"}, nil), "read_activity")
-	if def == nil {
-		t.Fatal("read_activity export missing")
-	}
-	if len(def.RequiredCapabilities) != 1 || def.RequiredCapabilities[0] != capabilities.KeyGeoPOIEnrichment {
-		t.Fatalf("required capabilities = %#v", def.RequiredCapabilities)
-	}
-}
-
 func coreCapabilitiesForTest(context.Context) capabilities.Capabilities {
 	return capabilities.BuildFromRuntime(capabilities.DetectInput{
 		DeploymentProfile: "core",

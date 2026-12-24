@@ -107,7 +107,7 @@ func TestPrepareActionReportsAffectedObjects(t *testing.T) {
 
 func TestPrepareActionPreviewRedactsSecrets(t *testing.T) {
 	db, userID := executionEnvelopeTestDB(t)
-	envelope := NewExecutionEnvelope(exportTestRegistry(), actionDeps(db, userID))
+	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDeps(db, userID))
 	prepared, err := envelope.PrepareAction(context.Background(), ConfirmableActionRequest{
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
@@ -134,7 +134,7 @@ func TestPrepareActionPreviewRedactsSecrets(t *testing.T) {
 
 func TestPrepareActionAuditArgsRedactSecrets(t *testing.T) {
 	db, userID := executionEnvelopeTestDB(t)
-	envelope := NewExecutionEnvelope(exportTestRegistry(), actionDeps(db, userID))
+	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDeps(db, userID))
 	prepared, err := envelope.PrepareAction(context.Background(), ConfirmableActionRequest{
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
@@ -223,7 +223,7 @@ func TestExecutePreviewAuditRedactsArgsAndDetail(t *testing.T) {
 func TestPrepareActionDuplicatePendingIsIdempotent(t *testing.T) {
 	db, userID := executionEnvelopeTestDB(t)
 	confirm := agent.NewConfirmationManager(time.Minute)
-	envelope := NewExecutionEnvelope(exportTestRegistry(), actionDepsWithConfirm(db, userID, confirm))
+	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDepsWithConfirm(db, userID, confirm))
 	req := ConfirmableActionRequest{
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
@@ -254,7 +254,7 @@ func TestPrepareActionDuplicatePendingIsIdempotent(t *testing.T) {
 
 func TestPrepareActionDuplicatePendingRejectsDifferentArgs(t *testing.T) {
 	db, userID := executionEnvelopeTestDB(t)
-	envelope := NewExecutionEnvelope(exportTestRegistry(), actionDeps(db, userID))
+	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDeps(db, userID))
 	req := ConfirmableActionRequest{
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
@@ -275,7 +275,7 @@ func TestPrepareActionDuplicatePendingRejectsDifferentArgs(t *testing.T) {
 func TestPrepareActionCompletedAuditRejectsDifferentArgs(t *testing.T) {
 	db, userID := executionEnvelopeTestDB(t)
 	confirm := agent.NewConfirmationManager(time.Minute)
-	envelope := NewExecutionEnvelope(exportTestRegistry(), actionDepsWithConfirm(db, userID, confirm))
+	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDepsWithConfirm(db, userID, confirm))
 	sessionID := uuid.NewString()
 	req := ConfirmableActionRequest{
 		UserID:     userID,
@@ -353,7 +353,7 @@ func TestExecuteConfirmedActionRequiresSkadiaConfirmation(t *testing.T) {
 func TestExecuteConfirmedActionPreflightFailureCompletesAuditAndCancelsConfirmation(t *testing.T) {
 	db, userID := executionEnvelopeTestDB(t)
 	confirm := agent.NewConfirmationManager(time.Minute)
-	envelope := NewExecutionEnvelope(exportTestRegistry(), actionDepsWithConfirm(db, userID, confirm))
+	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDepsWithConfirm(db, userID, confirm))
 	sessionID := uuid.NewString()
 	toolCallID := "call-confirm-preflight-error"
 	prepared, err := envelope.PrepareAction(context.Background(), ConfirmableActionRequest{
@@ -392,7 +392,7 @@ func TestExecuteConfirmedActionPreflightFailureCompletesAuditAndCancelsConfirmat
 func TestRecordDeclinedActionDoesNotOverwriteExecutedAction(t *testing.T) {
 	db, userID := executionEnvelopeTestDB(t)
 	confirm := agent.NewConfirmationManager(time.Minute)
-	envelope := NewExecutionEnvelope(exportTestRegistry(), actionDepsWithConfirm(db, userID, confirm))
+	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDepsWithConfirm(db, userID, confirm))
 	sessionID := uuid.NewString()
 	toolCallID := "call-decline-after-execute"
 	prepared, err := envelope.PrepareAction(context.Background(), ConfirmableActionRequest{
@@ -427,7 +427,7 @@ func TestRecordDeclinedActionDoesNotOverwriteExecutedAction(t *testing.T) {
 func TestRecordDeclinedActionCancelsPendingConfirmation(t *testing.T) {
 	db, userID := executionEnvelopeTestDB(t)
 	confirm := agent.NewConfirmationManager(time.Minute)
-	envelope := NewExecutionEnvelope(exportTestRegistry(), actionDepsWithConfirm(db, userID, confirm))
+	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDepsWithConfirm(db, userID, confirm))
 	sessionID := uuid.NewString()
 	toolCallID := "call-decline-cancel"
 	prepared, err := envelope.PrepareAction(context.Background(), ConfirmableActionRequest{
@@ -451,7 +451,7 @@ func TestRecordDeclinedActionCancelsPendingConfirmation(t *testing.T) {
 
 func TestGetActionStatusExpiresAbandonedPendingAuditRow(t *testing.T) {
 	db, userID := executionEnvelopeTestDB(t)
-	envelope := NewExecutionEnvelope(exportTestRegistry(), actionDeps(db, userID))
+	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDeps(db, userID))
 	prepared, err := envelope.PrepareAction(context.Background(), ConfirmableActionRequest{
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
@@ -482,7 +482,7 @@ func TestGetActionStatusExpiresAbandonedPendingAuditRow(t *testing.T) {
 
 func TestCallerContextCannotBypassWriteAllowList(t *testing.T) {
 	db, userID := executionEnvelopeTestDB(t)
-	envelope := NewExecutionEnvelope(exportTestRegistry(), &Deps{
+	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), &Deps{
 		DB:      db,
 		Audit:   agent.NewAuditWriter(db),
 		Confirm: agent.NewConfirmationManager(time.Minute),
@@ -507,7 +507,7 @@ func TestCallerContextCannotBypassWriteAllowList(t *testing.T) {
 
 func TestExecuteConfirmedActionRejectsForgedAndForeignActionIDs(t *testing.T) {
 	db, userID := executionEnvelopeTestDB(t)
-	envelope := NewExecutionEnvelope(exportTestRegistry(), actionDeps(db, userID))
+	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDeps(db, userID))
 
 	if _, err := envelope.ExecuteConfirmedAction(context.Background(), "audit:999999999", userID); err == nil {
 		t.Fatal("forged action id succeeded")
@@ -539,7 +539,7 @@ func TestExecuteConfirmedActionRejectsForgedAndForeignActionIDs(t *testing.T) {
 
 func TestRecordDeclinedActionStoresCallerMetadata(t *testing.T) {
 	db, userID := executionEnvelopeTestDB(t)
-	envelope := NewExecutionEnvelope(exportTestRegistry(), actionDeps(db, userID))
+	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDeps(db, userID))
 	prepared, err := envelope.PrepareAction(context.Background(), ConfirmableActionRequest{
 		UserID:     userID,
 		SessionID:  uuid.NewString(),

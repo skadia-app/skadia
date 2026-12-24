@@ -479,7 +479,7 @@ func TestRequiresAdminFailClosedAcrossVisibilityAndExecution(t *testing.T) {
 		},
 	})
 
-	// Visibility: hidden from default Definitions, DefinitionsForUser(false), ExportDefinitions, CapabilityManifest.
+	// Visibility: hidden from default Definitions, DefinitionsForUser(false), CapabilityManifest.
 	if defs := reg.Definitions(nil, nil); len(defs) != 0 {
 		t.Fatalf("Definitions leaked admin tools: %#v", defs)
 	}
@@ -488,9 +488,6 @@ func TestRequiresAdminFailClosedAcrossVisibilityAndExecution(t *testing.T) {
 	}
 	if defs := reg.DefinitionsForUser(nil, nil, true); len(defs) != 2 {
 		t.Fatalf("DefinitionsForUser(true) len = %d, want 2", len(defs))
-	}
-	if exported := reg.ExportDefinitions(ToolExportInternalChat, nil, nil); len(exported) != 0 {
-		t.Fatalf("ExportDefinitions leaked admin tools: %#v", exported)
 	}
 	if manifest := reg.CapabilityManifest(); len(manifest) != 0 {
 		t.Fatalf("CapabilityManifest leaked admin tools: %#v", manifest)
