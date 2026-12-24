@@ -438,16 +438,12 @@ func (h *Handler) recomputePointTotals(ctx context.Context, act *model.Activity)
 // cannot be read does not keep the other values from being recalculated; a
 // recompute from the file reports it (keepStoredEditWindow).
 func (h *Handler) hasEditWindow(ctx context.Context, act *model.Activity) (bool, error) {
-	edits, err := h.DB.ListActivityWindowEdits(ctx, act.ID, act.UserID)
-	if err != nil {
-		return false, err
-	}
-	_, edited, err := editor.ResolveWindow(edits)
-	if err != nil {
+	_, edited, err := database.ActivityEditWindow(ctx, h.DB.Pool, act.ID, act.UserID)
+	if errors.Is(err, editor.ErrInvalidEditWindow) {
 		slog.Warn("stream recompute: trim or split not readable", "activity_id", act.ID, "error", err)
 		return false, nil
 	}
-	return edited, nil
+	return edited, err
 }
 
 // storeLapPower derives the power of the laps from recording, the whole stored

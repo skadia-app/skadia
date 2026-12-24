@@ -256,11 +256,7 @@ func (h *Handler) restoreWindowTx(ctx context.Context, tx pgx.Tx, activityID str
 // window from its own retained points without restoring part one's stream.
 func (r *activityRecompute) restoreSplitWindow(ctx context.Context, info *database.ReprocessInfo, source *database.RecordingTiming) (bool, error) {
 	db := r.h.DB
-	edits, err := db.ListActivityWindowEdits(ctx, r.activityID, r.userID)
-	if err != nil {
-		return false, err
-	}
-	window, _, err := editor.ResolveWindow(edits)
+	window, _, err := database.ActivityEditWindow(ctx, db.Pool, r.activityID, r.userID)
 	if err != nil || window.From == nil || window.To == nil {
 		return false, err
 	}

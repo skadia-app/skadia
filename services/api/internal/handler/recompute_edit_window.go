@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -13,16 +14,9 @@ import (
 // or split the activity to, so a reprocess does not restore the whole file.
 // Activities without trims or splits keep the parse unchanged.
 func (h *Handler) keepStoredEditWindow(ctx context.Context, activityID, userID string, data *model.ActivityData, sportType, subType string, merged bool) error {
-	edits, err := h.DB.ListActivityWindowEdits(ctx, activityID, userID)
-	if err != nil {
+	window, edited, err := database.ActivityEditWindow(ctx, h.DB.Pool, activityID, userID)
+	if err != nil || !edited {
 		return err
-	}
-	window, ok, err := editor.ResolveWindow(edits)
-	if err != nil {
-		return fmt.Errorf("activity %s: %w", activityID, err)
-	}
-	if !ok {
-		return nil
 	}
 	if err := applyEditWindow(data, window, sportType, subType, merged); err != nil {
 		return fmt.Errorf("activity %s: %w", activityID, err)

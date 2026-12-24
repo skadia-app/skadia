@@ -717,18 +717,6 @@ func (h *Handler) applyWindowEditTx(ctx context.Context, tx pgx.Tx, activityID, 
 	return h.applyWindowTotals(ctx, tx, activityID, elevationPoints, m)
 }
 
-// currentEditWindow returns the window the activity covers after its stored
-// trims and splits (open bounds for an unedited side), the same resolution a
-// reprocess replays.
-func (h *Handler) currentEditWindow(ctx context.Context, activityID, userID string) (editor.Window, error) {
-	edits, err := h.DB.ListActivityWindowEdits(ctx, activityID, userID)
-	if err != nil {
-		return editor.Window{}, err
-	}
-	window, _, err := editor.ResolveWindow(edits)
-	return window, err
-}
-
 // ── Split ─────────────────────────────────────────────────────────────────────
 
 // Problem code of a split refused while the stored altitude is elevation
@@ -826,11 +814,7 @@ func (h *Handler) prepareSplitTx(ctx context.Context, tx pgx.Tx, s activitySplit
 	if err != nil {
 		return p, fmt.Errorf("load streams: %w", err)
 	}
-	edits, err := database.ListActivityWindowEditsTx(ctx, tx, s.activityID, s.userID)
-	if err != nil {
-		return p, err
-	}
-	current, _, err := editor.ResolveWindow(edits)
+	current, _, err := database.ActivityEditWindow(ctx, tx, s.activityID, s.userID)
 	if err != nil {
 		return p, fmt.Errorf("resolve current window: %w", err)
 	}

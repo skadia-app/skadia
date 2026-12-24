@@ -8,6 +8,22 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 )
 
+// ActivityEditWindow returns the part of the recording an activity of userID
+// covers after its stored trims and splits; edited is false without any
+// (editor.ResolveWindow). A stored edit that cannot be read is an error
+// (editor.ErrInvalidEditWindow).
+func ActivityEditWindow(ctx context.Context, q Querier, activityID, userID string) (w editor.Window, edited bool, err error) {
+	edits, err := ListActivityWindowEditsTx(ctx, q, activityID, userID)
+	if err != nil {
+		return editor.Window{}, false, err
+	}
+	w, edited, err = editor.ResolveWindow(edits)
+	if err != nil {
+		return editor.Window{}, false, fmt.Errorf("activity %s: %w", activityID, err)
+	}
+	return w, edited, nil
+}
+
 // ListActivityWindowEdits returns the trims and splits recorded for an
 // activity of userID, oldest first, for editor.ResolveWindow.
 func (db *DB) ListActivityWindowEdits(ctx context.Context, activityID, userID string) ([]editor.AuditEdit, error) {
