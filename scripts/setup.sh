@@ -92,6 +92,7 @@ skipped() { echo -e "${GREEN}[OK]${NC}    $* — already configured, skipping.";
 # written to. The private draft directory is removed however the run ends.
 SETUP_ENV=".env"
 SETUP_DRAFT_DIR=""
+SUMMARY_PENDING=false
 
 # When Git Bash was launched from Explorer or PowerShell, its window closes as
 # soon as the script ends, including after an error, and the output would never
@@ -101,6 +102,10 @@ finish_setup() {
     [ -z "$SETUP_DRAFT_DIR" ] || rm -rf "$SETUP_DRAFT_DIR" || true
     if [ "$SETUP_ENV" != ".env" ]; then
         warn "Setup did not finish. .env, garage/garage.toml and the HTTPS redirect were not changed." || true
+    elif $SUMMARY_PENDING; then
+        echo ""
+        warn "Setup stopped before Garage was initialized. The configuration is saved." || true
+        print_summary "Skadia Configuration Saved" || true
     fi
     if ! $QUIET && secure_env_is_windows_bash && [ -t 0 ]; then
         echo ""
@@ -1233,19 +1238,23 @@ for key in JWT_SECRET OAUTH_ENCRYPTION_KEY LLM_ENCRYPTION_KEY KOMOOT_ENCRYPTION_
 done
 
 ensure_local_garage_s3_credentials() {
+    GARAGE_KEYS_NEW=false
     storage_apply_garage_credential ACCESS_KEY gen_garage_access_key
     require_secret "$STORAGE_CREDENTIAL" "S3_ACCESS_KEY"
     case "$STORAGE_CREDENTIAL_SOURCE" in
         generated|GARAGE_*) ok "S3_ACCESS_KEY set for local Garage." ;;
     esac
+    [ "$STORAGE_CREDENTIAL_SOURCE" != "generated" ] || GARAGE_KEYS_NEW=true
 
     storage_apply_garage_credential SECRET_KEY gen_secret
     require_secret "$STORAGE_CREDENTIAL" "S3_SECRET_KEY"
     case "$STORAGE_CREDENTIAL_SOURCE" in
-        generated|GARAGE_SECRET_KEY) GENERATED_SECRETS["S3_SECRET_KEY"]="$STORAGE_CREDENTIAL" ;;
-    esac
-    case "$STORAGE_CREDENTIAL_SOURCE" in
-        generated|GARAGE_*) ok "S3_SECRET_KEY generated for local Garage." ;;
+        generated)
+            GARAGE_KEYS_NEW=true
+            GENERATED_SECRETS["S3_SECRET_KEY"]="$STORAGE_CREDENTIAL"
+            ok "S3_SECRET_KEY generated for local Garage."
+            ;;
+        GARAGE_*) ok "S3_SECRET_KEY set for local Garage." ;;
     esac
 }
 
@@ -2511,12 +2520,110 @@ else
 fi
 install_setup_files
 
+# print_summary [TITLE] — also called by finish_setup if a run ends during Step 17, when
+# .env is already replaced: generated secrets are shown only here.
+print_summary() {
+    local DOMAIN_DISPLAY DOMAIN_URL key i
+    local _next_steps=() _garage_is_source=false _width=0
+    DOMAIN_DISPLAY=$(env_get "DOMAIN")
+    DOMAIN_URL=$(env_get "APP_URL")
+    if [ -z "$DOMAIN_URL" ]; then
+        [[ "$DOMAIN_DISPLAY" == "localhost" ]] && DOMAIN_URL="http://localhost:${_app_port:-8080}" || DOMAIN_URL="https://$DOMAIN_DISPLAY"
+    fi
+
+    echo ""
+    echo -e "${BOLD}${CYAN}===============================================================${NC}"
+    echo -e "${BOLD}  ${1:-Skadia Setup Complete}${NC}"
+    echo -e "${BOLD}${CYAN}===============================================================${NC}"
+    echo ""
+    printf "  %-25s %s\n" "Domain:"           "$DOMAIN_URL"
+    printf "  %-25s %s\n" "Deployment profile:" "${DEPLOYMENT_PROFILE_LABEL:-Full}"
+    printf "  %-25s %s\n" "Storage:"          "${STORAGE_LABEL:-local filesystem}"
+    printf "  %-25s %s\n" "Database:"         "${DB_TUNING_LABEL:-configured}"
+    printf "  %-25s %s\n" "SMTP:"             "${SMTP_LABEL:-not configured — use Admin UI}"
+    printf "  %-25s %s\n" "Registration:"     "${REG_LABEL:-invite}"
+    printf "  %-25s %s\n" "Profiles:"         "${PROFILES_LABEL:-none (core only)}"
+    printf "  %-25s %s\n" "Compression:"      "${TS_LABEL:-true}"
+    printf "  %-25s %s\n" "Admin account:"    "${ADMIN_LABEL:-create in browser}"
+
+    if [ ${#GENERATED_SECRETS[@]} -gt 0 ]; then
+        echo ""
+        if $QUIET; then
+            echo -e "  ${YELLOW}Generated secrets saved in .env; values suppressed in quiet mode.${NC}"
+            for key in "${!GENERATED_SECRETS[@]}"; do
+                printf "    %-30s = %s\n" "$key" "<saved in .env>"
+            done
+        else
+            echo -e "  ${YELLOW}Generated secrets (shown only once — saved in .env):${NC}"
+            for key in "${!GENERATED_SECRETS[@]}"; do
+                printf "    %-30s = %s\n" "$key" "${GENERATED_SECRETS[$key]}"
+            done
+        fi
+    fi
+
+    echo ""
+    echo "  Next steps:"
+    echo "    1. Review .env for additional settings"
+    add_next_step() { _next_steps+=("$1:" "$2"); } # LABEL COMMAND
+    if $GARAGE_INIT_REQUIRED && ! $GARAGE_INIT_DONE; then
+        add_next_step "Initialize Garage" "./scripts/init-garage.sh --start"
+        _garage_started=true
+    fi
+    if $STORAGE_MIGRATION_REQUIRED; then
+        if [ "$STORAGE_MIGRATION_TARGET" = "local" ] && storage_is_garage_endpoint "$(storage_effective S3_ENDPOINT)"; then
+            _garage_is_source=true
+        fi
+        add_next_step "Keep API stopped" "./scripts/compose.sh stop api ml"
+        # Running the API does not start Garage. As the source, Garage is no longer in
+        # COMPOSE_PROFILES either.
+        if $_garage_is_source || { $GARAGE_INIT_REQUIRED && ! $_garage_started; }; then
+            add_next_step "Start Garage" "./scripts/compose.sh --profile s3 up -d garage"
+        fi
+        add_next_step "Run storage dry-run" "./scripts/compose.sh run --rm api /api migrate-storage -target=$STORAGE_MIGRATION_TARGET --dry-run"
+        add_next_step "Run storage migration" "./scripts/compose.sh run --rm api /api migrate-storage -target=$STORAGE_MIGRATION_TARGET"
+        if $_garage_is_source; then
+            add_next_step "Disconnect Garage" "After a complete migration, empty S3_ENDPOINT and GARAGE_ENDPOINT in .env"
+            add_next_step "Stop Garage" "./scripts/compose.sh --profile s3 stop garage"
+        fi
+    fi
+    add_next_step "Start services" "./scripts/compose.sh up -d --build --remove-orphans"
+    add_next_step "Open in browser" "$DOMAIN_URL"
+    add_next_step "Verify SMTP" "Admin UI > System > Email > Send Test Email"
+    for ((i = 0; i < ${#_next_steps[@]}; i += 2)); do
+        [ "${#_next_steps[i]}" -le "$_width" ] || _width="${#_next_steps[i]}"
+    done
+    for ((i = 0; i < ${#_next_steps[@]}; i += 2)); do
+        printf '    %d. %-*s %s\n' "$((i / 2 + 2))" "$_width" "${_next_steps[i]}" "${_next_steps[i + 1]}"
+    done
+    if $LLM_ENABLED; then
+        echo ""
+        echo "  Local LLM: no model is included. After the first start, download one with"
+        echo "    ./scripts/compose.sh exec ollama ollama pull <model>"
+        echo "  and select it in the Admin UI."
+    fi
+    if ! $_new_install && [ "$STORAGE" = "s3-external" ] && [ "$_storage_backend_before" = "s3" ] \
+        && [ "$(storage_location)" != "$_storage_location_before" ]; then
+        echo ""
+        echo "  The S3 address or a bucket changed. Files stored so far stay at the old location;"
+        echo "  setup and migrate-storage do not copy them."
+    fi
+    if profile_list_contains "$_existing_profiles" "proxy" && ! profile_list_contains "$(env_get "COMPOSE_PROFILES")" "proxy"; then
+        echo ""
+        echo "  The bundled proxy is no longer used. Stop a running proxy container so it frees ports 80/443:"
+        echo "    ./scripts/compose.sh stop proxy"
+    fi
+    echo ""
+    echo -e "${BOLD}${CYAN}===============================================================${NC}"
+    echo ""
+}
+GARAGE_INIT_DONE=false
+_garage_started=false
+$QUIET || SUMMARY_PENDING=true
+
 # ─── Step 17: Local Garage initialization ─────────────────────────────────────
 
 step "Step 17: Local Garage initialization"
 
-GARAGE_INIT_DONE=false
-_garage_started=false
 if ! $GARAGE_INIT_REQUIRED; then
     skipped "Garage initialization (local Garage S3 not selected)"
 else
@@ -2529,7 +2636,9 @@ else
         fi
     else
         echo ""
-        if [ -f "$DATA_ROOT/garage/meta/cluster_layout" ]; then
+        # Garage does not know a key generated in this run. Bucket names only
+        # change together with the keys.
+        if [ -f "$DATA_ROOT/garage/meta/cluster_layout" ] && ! $GARAGE_KEYS_NEW; then
             echo "Local Garage already has data. Initialization is safe to repeat (completed steps are skipped);"
             echo "run it again only if buckets or the access key changed."
             _garage_default="n"
@@ -2565,97 +2674,5 @@ fi
 # ─── Step 18: Summary ─────────────────────────────────────────────────────────
 
 step "Step 18: Summary"
-
-DOMAIN_DISPLAY=$(env_get "DOMAIN")
-DOMAIN_URL=$(env_get "APP_URL")
-if [ -z "$DOMAIN_URL" ]; then
-    [[ "$DOMAIN_DISPLAY" == "localhost" ]] && DOMAIN_URL="http://localhost:${_app_port:-8080}" || DOMAIN_URL="https://$DOMAIN_DISPLAY"
-fi
-
-echo ""
-echo -e "${BOLD}${CYAN}===============================================================${NC}"
-echo -e "${BOLD}  Skadia Setup Complete${NC}"
-echo -e "${BOLD}${CYAN}===============================================================${NC}"
-echo ""
-printf "  %-25s %s\n" "Domain:"           "$DOMAIN_URL"
-printf "  %-25s %s\n" "Deployment profile:" "${DEPLOYMENT_PROFILE_LABEL:-Full}"
-printf "  %-25s %s\n" "Storage:"          "${STORAGE_LABEL:-local filesystem}"
-printf "  %-25s %s\n" "Database:"         "${DB_TUNING_LABEL:-configured}"
-printf "  %-25s %s\n" "SMTP:"             "${SMTP_LABEL:-not configured — use Admin UI}"
-printf "  %-25s %s\n" "Registration:"     "${REG_LABEL:-invite}"
-printf "  %-25s %s\n" "Profiles:"         "${PROFILES_LABEL:-none (core only)}"
-printf "  %-25s %s\n" "Compression:"      "${TS_LABEL:-true}"
-printf "  %-25s %s\n" "Admin account:"    "${ADMIN_LABEL:-create in browser}"
-
-if [ ${#GENERATED_SECRETS[@]} -gt 0 ]; then
-    echo ""
-    if $QUIET; then
-        echo -e "  ${YELLOW}Generated secrets saved in .env; values suppressed in quiet mode.${NC}"
-        for key in "${!GENERATED_SECRETS[@]}"; do
-            printf "    %-30s = %s\n" "$key" "<saved in .env>"
-        done
-    else
-        echo -e "  ${YELLOW}Generated secrets (shown only once — saved in .env):${NC}"
-        for key in "${!GENERATED_SECRETS[@]}"; do
-            printf "    %-30s = %s\n" "$key" "${GENERATED_SECRETS[$key]}"
-        done
-    fi
-fi
-
-echo ""
-echo "  Next steps:"
-echo "    1. Review .env for additional settings"
-_next_steps=()
-add_next_step() { _next_steps+=("$1:" "$2"); } # LABEL COMMAND
-if $GARAGE_INIT_REQUIRED && ! $GARAGE_INIT_DONE; then
-    add_next_step "Initialize Garage" "./scripts/init-garage.sh --start"
-    _garage_started=true
-fi
-if $STORAGE_MIGRATION_REQUIRED; then
-    _garage_is_source=false
-    if [ "$STORAGE_MIGRATION_TARGET" = "local" ] && storage_is_garage_endpoint "$(storage_effective S3_ENDPOINT)"; then
-        _garage_is_source=true
-    fi
-    add_next_step "Keep API stopped" "./scripts/compose.sh stop api ml"
-    # Running the API does not start Garage. As the source, Garage is no longer in
-    # COMPOSE_PROFILES either.
-    if $_garage_is_source || { $GARAGE_INIT_REQUIRED && ! $_garage_started; }; then
-        add_next_step "Start Garage" "./scripts/compose.sh --profile s3 up -d garage"
-    fi
-    add_next_step "Run storage dry-run" "./scripts/compose.sh run --rm api /api migrate-storage -target=$STORAGE_MIGRATION_TARGET --dry-run"
-    add_next_step "Run storage migration" "./scripts/compose.sh run --rm api /api migrate-storage -target=$STORAGE_MIGRATION_TARGET"
-    if $_garage_is_source; then
-        add_next_step "Disconnect Garage" "After a complete migration, empty S3_ENDPOINT and GARAGE_ENDPOINT in .env"
-        add_next_step "Stop Garage" "./scripts/compose.sh --profile s3 stop garage"
-    fi
-fi
-add_next_step "Start services" "./scripts/compose.sh up -d --build --remove-orphans"
-add_next_step "Open in browser" "$DOMAIN_URL"
-add_next_step "Verify SMTP" "Admin UI > System > Email > Send Test Email"
-_width=0
-for ((i = 0; i < ${#_next_steps[@]}; i += 2)); do
-    [ "${#_next_steps[i]}" -le "$_width" ] || _width="${#_next_steps[i]}"
-done
-for ((i = 0; i < ${#_next_steps[@]}; i += 2)); do
-    printf '    %d. %-*s %s\n' "$((i / 2 + 2))" "$_width" "${_next_steps[i]}" "${_next_steps[i + 1]}"
-done
-if $LLM_ENABLED; then
-    echo ""
-    echo "  Local LLM: no model is included. After the first start, download one with"
-    echo "    ./scripts/compose.sh exec ollama ollama pull <model>"
-    echo "  and select it in the Admin UI."
-fi
-if ! $_new_install && [ "$STORAGE" = "s3-external" ] && [ "$_storage_backend_before" = "s3" ] \
-    && [ "$(storage_location)" != "$_storage_location_before" ]; then
-    echo ""
-    echo "  The S3 address or a bucket changed. Files stored so far stay at the old location;"
-    echo "  setup and migrate-storage do not copy them."
-fi
-if profile_list_contains "$_existing_profiles" "proxy" && ! profile_list_contains "$(env_get "COMPOSE_PROFILES")" "proxy"; then
-    echo ""
-    echo "  The bundled proxy is no longer used. Stop a running proxy container so it frees ports 80/443:"
-    echo "    ./scripts/compose.sh stop proxy"
-fi
-echo ""
-echo -e "${BOLD}${CYAN}===============================================================${NC}"
-echo ""
+SUMMARY_PENDING=false
+print_summary

@@ -3611,6 +3611,47 @@ test_interactive_local_garage_offers_init() {
     assert_env "$tmp/.env" "COMPOSE_PROFILES" "full-local-data,s3"
 }
 
+test_new_garage_keys_need_the_initialization() {
+    local tmp status key
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    install_fake_init_garage "$tmp"
+    write_completed_local_env "$tmp/.env"
+    sed -i 's/^SKADIA_STORAGE_MODE=.*/SKADIA_STORAGE_MODE=s3-local-garage/; s/^STORAGE_BACKEND=.*/STORAGE_BACKEND=s3/' "$tmp/.env"
+    printf '%s\n' REGISTRATION_MODE=invite GARAGE_ACCESS_KEY=own-key GARAGE_SECRET_KEY=own-secret >> "$tmp/.env"
+    mkdir -p "$tmp/data/garage/meta"
+    : > "$tmp/data/garage/meta/cluster_layout"
+    cp "$tmp/.env" "$tmp/own-keys"
+
+    # SMTP skip, admin skip, Garage init Enter: no for keys Garage knows. They are
+    # not shown as generated.
+    run_setup_interactive_input "$tmp" $'2\n2\n\n'
+    assert_env "$tmp/.env" "S3_SECRET_KEY" "own-secret"
+    assert_contains "Skipped — Garage was initialized before." "$tmp/out"
+    assert_not_contains "S3_SECRET_KEY  " "$tmp/out"
+    assert_not_contains "own-secret" "$tmp/out"
+
+    # New keys; n at the initialization.
+    grep -v '^GARAGE_.*_KEY=' "$tmp/own-keys" > "$tmp/.env"
+    run_setup_interactive_input "$tmp" $'2\n2\nn\n'
+    assert_contains "2. Initialize Garage: ./scripts/init-garage.sh --start" "$tmp/out"
+
+    # The answers end at the initialization, and then Ctrl+C there: .env is
+    # already replaced, so the summary still appears.
+    grep -v '^GARAGE_.*_KEY=' "$tmp/own-keys" > "$tmp/.env"
+    if run_setup_interactive_input "$tmp" $'2\n2\n'; then fail "setup succeeded without the last answer"; fi
+    assert_contains "Skadia Configuration Saved" "$tmp/out"
+    assert_not_contains "Skadia Setup Complete" "$tmp/out"
+    assert_contains "2. Initialize Garage: ./scripts/init-garage.sh --start" "$tmp/out"
+    key="$(grep '^S3_SECRET_KEY=' "$tmp/.env" | cut -d= -f2-)"
+    assert_contains "= $key" "$tmp/out"
+
+    grep -v '^GARAGE_.*_KEY=' "$tmp/own-keys" > "$tmp/.env"
+    status="$(signal_setup "$tmp" INT "the API will fail to start until this is done" $'2\n2\n')"
+    [ "$status" = 130 ] || fail "SIGINT at the initialization: exit $status"
+    assert_contains "2. Initialize Garage: ./scripts/init-garage.sh --start" "$tmp/out"
+}
+
 test_external_s3_interactive_prompts_for_settings() {
     local tmp
     tmp="$(new_fixture)"
