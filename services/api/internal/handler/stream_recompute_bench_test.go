@@ -172,7 +172,7 @@ func BenchmarkRecomputeStreamDerived50k(b *testing.B) {
 		id := e.activity(srbStart, 50_000, c.under)
 		b.Run(c.name, func(b *testing.B) {
 			for b.Loop() {
-				if _, err := e.h.recomputeStreamDerived(e.ctx, id, e.user); err != nil {
+				if _, err := e.h.recomputeStreamDerived(e.ctx, database.DerivedRecomputeItem{ActivityID: id}, e.user); err != nil {
 					b.Fatalf("recomputeStreamDerived: %v", err)
 				}
 			}

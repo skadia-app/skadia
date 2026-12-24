@@ -12,8 +12,15 @@ import (
 )
 
 // derivedRecomputeMaxAttempts is the number of failed runs after which a
-// queue row is dropped (and the last error logged).
-const derivedRecomputeMaxAttempts = 3
+// queue row is dropped (and the last error logged). A row that asks for a
+// rebuild of the track stays and is tried again after trackRebuildRetryDelay,
+// because nothing else would repeat it. If it brought the process down, other
+// users were affected too; it then waits for trackRebuildCrashDelay.
+const (
+	derivedRecomputeMaxAttempts = 3
+	trackRebuildRetryDelay      = 6 * time.Hour
+	trackRebuildCrashDelay      = 7 * 24 * time.Hour
+)
 
 // DerivedRecomputeItem is a claimed queue row. RequestedAt identifies the
 // request: FinishDerivedRecompute and RecheckQueuedTotals act only on a row
@@ -29,6 +36,10 @@ type DerivedRecomputeItem struct {
 	// RecomputeDerived: recompute the results derived from the effective
 	// stream.
 	RecomputeDerived bool
+	// RebuildTrackAt: first rebuild the track and the results derived from it
+	// and from the recorded points; nil when not asked for
+	// (FinishTrackRebuild).
+	RebuildTrackAt *time.Time
 }
 
 // derivedRecomputeReadySQL selects the queue rows q that can run. A recompute
@@ -36,12 +47,15 @@ type DerivedRecomputeItem struct {
 // import may take longer than all of them. After an hour the import has most
 // likely stopped; the attempts then end the wait and log the reason. The import
 // of another part of a multisport activity does not matter, and a re-check of
-// the totals never waits.
+// the totals does not wait. A row that asks for a rebuild of the track waits
+// without a limit, also with a re-check: nothing else would repeat it. After its
+// last attempt it waits until retry_at.
 //
 // The rows of a deleted account wait until it is restored, because the account
 // cannot be used and may be purged. The sweep then continues with them.
 const derivedRecomputeReadySQL = `EXISTS (SELECT 1 FROM users u WHERE u.id = q.user_id AND u.deleted_at IS NULL)
-	AND (q.recheck_totals OR q.requested_at < now() - interval '1 hour' OR NOT EXISTS (
+	AND (q.retry_at IS NULL OR q.retry_at <= now())
+	AND (q.rebuild_track_at IS NULL AND (q.recheck_totals OR q.requested_at < now() - interval '1 hour') OR NOT EXISTS (
 	SELECT 1 FROM activities a WHERE a.id = q.activity_id AND a.import_pending_hash IS NOT NULL))`
 
 // enqueueDerivedRecomputeTx marks the activity for the stream-only
@@ -59,6 +73,32 @@ func enqueueDerivedRecomputeTx(ctx context.Context, tx pgx.Tx, activityID, userI
 		return fmt.Errorf("enqueue derived recompute: %w", ErrNotFound)
 	}
 	return err
+}
+
+// queueTrackRebuildTx is enqueueDerivedRecomputeTx for a change of the part of
+// the recording the activity shows: the job also rebuilds the track, the
+// heatmap, the places, the surfaces and the lifts.
+func queueTrackRebuildTx(ctx context.Context, tx pgx.Tx, activityID, userID string) error {
+	if err := enqueueDerivedRecomputeTx(ctx, tx, activityID, userID, false); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE activity_derived_recompute_queue SET rebuild_track_at = requested_at
+		WHERE activity_id = $1`, activityID); err != nil {
+		return fmt.Errorf("queue track rebuild: %w", err)
+	}
+	return nil
+}
+
+// FinishTrackRebuild records that the rebuild a claimed item asked for is
+// done. A request made since the claim stays.
+func (db *DB) FinishTrackRebuild(ctx context.Context, item DerivedRecomputeItem) error {
+	if _, err := db.Pool.Exec(ctx, `
+		UPDATE activity_derived_recompute_queue SET rebuild_track_at = NULL
+		WHERE activity_id = $1 AND rebuild_track_at = $2`, item.ActivityID, item.RebuildTrackAt); err != nil {
+		return fmt.Errorf("finish track rebuild: %w", err)
+	}
+	return nil
 }
 
 // QueueDerivedRecompute marks the activities ids of the user for the
@@ -97,6 +137,7 @@ func enqueueDerivedRecomputeOfTx(ctx context.Context, tx pgx.Tx, bulk bool, sel 
 		    bulk = q.bulk AND EXCLUDED.bulk,
 		    attempts = 0,
 		    last_error = NULL,
+		    retry_at = NULL,
 		    recompute_derived = true
 	`, args...)
 	if err != nil {
@@ -125,7 +166,7 @@ func claimDerivedRecompute(ctx context.Context, q Querier, userID string, limit 
 		skip = []string{}
 	}
 	rows, err := q.Query(ctx, `
-		SELECT activity_id::text, requested_at, bulk, attempts, recheck_totals, recompute_derived
+		SELECT activity_id::text, requested_at, bulk, attempts, recheck_totals, recompute_derived, rebuild_track_at
 		FROM activity_derived_recompute_queue q
 		WHERE user_id = $1
 		  AND `+derivedRecomputeReadySQL+`
@@ -139,7 +180,7 @@ func claimDerivedRecompute(ctx context.Context, q Querier, userID string, limit 
 	}
 	items, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (DerivedRecomputeItem, error) {
 		var it DerivedRecomputeItem
-		err := r.Scan(&it.ActivityID, &it.RequestedAt, &it.Bulk, &it.Attempts, &it.RecheckTotals, &it.RecomputeDerived)
+		err := r.Scan(&it.ActivityID, &it.RequestedAt, &it.Bulk, &it.Attempts, &it.RecheckTotals, &it.RecomputeDerived, &it.RebuildTrackAt)
 		return it, err
 	})
 	if err != nil {
@@ -151,7 +192,8 @@ func claimDerivedRecompute(ctx context.Context, q Querier, userID string, limit 
 // FinishDerivedRecompute records the outcome of one claimed item. errText
 // "" (success) deletes the row; otherwise the attempts are counted and
 // errText stored, and the row is deleted after
-// derivedRecomputeMaxAttempts failures (dropped = true). Both act only
+// derivedRecomputeMaxAttempts failures (dropped = true). A row that asks for a
+// rebuild of the track waits instead (trackRebuildRetryDelay). Both act only
 // while requested_at still equals the claimed value: a re-enqueue during
 // the run keeps the row (with fresh attempts) for the next run.
 func (db *DB) FinishDerivedRecompute(ctx context.Context, item DerivedRecomputeItem, errText string) (dropped bool, err error) {
@@ -165,18 +207,25 @@ func (db *DB) FinishDerivedRecompute(ctx context.Context, item DerivedRecomputeI
 		return false, nil
 	}
 	var attempts int
+	var delayed bool
 	err = db.Pool.QueryRow(ctx, `
 		UPDATE activity_derived_recompute_queue
-		SET attempts = attempts + 1, last_error = $3
+		SET attempts = attempts + 1, last_error = $3,
+		    retry_at = CASE WHEN rebuild_track_at IS NOT NULL AND attempts + 1 >= $4 THEN now() + $5::interval END
 		WHERE activity_id = $1 AND requested_at = $2
-		RETURNING attempts
-	`, item.ActivityID, item.RequestedAt, errText).Scan(&attempts)
+		RETURNING attempts, retry_at IS NOT NULL
+	`, item.ActivityID, item.RequestedAt, errText, derivedRecomputeMaxAttempts, trackRebuildRetryDelay).Scan(&attempts, &delayed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Re-enqueued (or the activity deleted) meanwhile.
 		return false, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("finish derived recompute: record failure: %w", err)
+	}
+	if delayed {
+		slog.Error("rebuild of a trimmed or split activity failed; it is tried again later",
+			"activity_id", item.ActivityID, "attempts", attempts, "retry_in", trackRebuildRetryDelay, "error", errText)
+		return false, nil
 	}
 	if attempts < derivedRecomputeMaxAttempts {
 		return false, nil
@@ -201,22 +250,38 @@ func (db *DB) FinishDerivedRecompute(ctx context.Context, item DerivedRecomputeI
 // DropDerivedRecompute deletes the user's queue row of the activity after
 // the workers processing it died repeatedly (LeaseJob.Crashed), whatever
 // its attempts and request time, and logs errText. found is false when
-// there is no such row; bulk is the row's bulk flag.
-func (db *DB) DropDerivedRecompute(ctx context.Context, userID, activityID, errText string) (found, bulk bool, err error) {
+// there is no such row; bulk is the row's bulk flag. A row that asks for a
+// rebuild of the track stays for a later attempt (trackRebuildCrashDelay);
+// dropped is false then.
+func (db *DB) DropDerivedRecompute(ctx context.Context, userID, activityID, errText string) (found, dropped, bulk bool, err error) {
+	err = db.Pool.QueryRow(ctx, `
+		UPDATE activity_derived_recompute_queue
+		SET attempts = GREATEST(attempts, $3), last_error = $4, retry_at = now() + $5::interval
+		WHERE activity_id = $1::uuid AND user_id = $2 AND rebuild_track_at IS NOT NULL
+		RETURNING bulk
+	`, activityID, userID, derivedRecomputeMaxAttempts, errText, trackRebuildCrashDelay).Scan(&bulk)
+	if err == nil {
+		slog.Error("rebuild of a trimmed or split activity failed; it is tried again later",
+			"activity_id", activityID, "retry_in", trackRebuildCrashDelay, "error", errText)
+		return true, false, bulk, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return false, false, false, fmt.Errorf("delay derived recompute: %w", err)
+	}
 	err = db.Pool.QueryRow(ctx, `
 		DELETE FROM activity_derived_recompute_queue
-		WHERE activity_id = $1::uuid AND user_id = $2
+		WHERE activity_id = $1::uuid AND user_id = $2 AND rebuild_track_at IS NULL
 		RETURNING bulk
 	`, activityID, userID).Scan(&bulk)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, false, nil
+		return false, false, false, nil
 	}
 	if err != nil {
-		return false, false, fmt.Errorf("drop derived recompute: %w", err)
+		return false, false, false, fmt.Errorf("drop derived recompute: %w", err)
 	}
 	slog.Error("derived recompute failed permanently; dropped from the queue",
 		"activity_id", activityID, "error", errText)
-	return true, bulk, nil
+	return true, true, bulk, nil
 }
 
 // CountDerivedRecompute returns the number of queued activities of the

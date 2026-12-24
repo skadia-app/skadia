@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -55,7 +57,7 @@ func TestStreamRecompute_AerobicDecoupling(t *testing.T) {
 			if !f.h.recomputeFusionEfforts(t.Context(), f.userID, id) {
 				t.Fatalf("%s: not recomputed", name)
 			}
-		} else if _, err := f.h.recomputeStreamDerived(t.Context(), id, f.userID); err != nil {
+		} else if _, err := f.h.recomputeStreamDerived(t.Context(), database.DerivedRecomputeItem{ActivityID: id}, f.userID); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		var got *float64

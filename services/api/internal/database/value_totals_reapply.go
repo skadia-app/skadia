@@ -78,6 +78,7 @@ func enqueueValueRecheckTx(ctx context.Context, tx pgx.Tx, bulk bool, sel string
 			    bulk = q.bulk AND EXCLUDED.bulk,
 			    attempts = 0,
 			    last_error = NULL,
+			    retry_at = NULL,
 			    recheck_totals = true
 			RETURNING q.user_id
 		)

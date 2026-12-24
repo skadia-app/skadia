@@ -5,6 +5,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 // Average, maximum and normalized power, variability index and efficiency
@@ -40,7 +42,7 @@ func TestEditedActivityPower(t *testing.T) {
 	}
 	recompute := func(t *testing.T, id string) {
 		t.Helper()
-		if _, err := f.h.recomputeStreamDerived(t.Context(), id, f.userID); err != nil {
+		if _, err := f.h.recomputeStreamDerived(t.Context(), database.DerivedRecomputeItem{ActivityID: id}, f.userID); err != nil {
 			t.Fatal(err)
 		}
 	}

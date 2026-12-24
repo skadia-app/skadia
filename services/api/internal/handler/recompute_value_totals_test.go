@@ -20,6 +20,7 @@ import (
 	"github.com/muktihari/fit/proto"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/geo"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -214,6 +215,7 @@ func newRVTEnv(t *testing.T) *rvtEnv {
 	fs := rvtShadowFS{mu: &sync.Mutex{}, blobs: map[string][]byte{}}
 	h := newTestHandler(t, pool)
 	h.ShadowFS = fs
+	h.Stage1Deps = &enrichment.Stage1Deps{Weather: offlineImport{}, Geocoder: offlineImport{}}
 	return &rvtEnv{t: t, ctx: context.Background(), pool: pool, h: h, fs: fs, userID: insertTestUser(t, pool)}
 }
 

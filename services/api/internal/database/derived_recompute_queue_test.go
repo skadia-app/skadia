@@ -386,6 +386,7 @@ func TestDerivedRecompute_WaitsForImportAndDeletedAccount(t *testing.T) {
 		"another part is imported":  {change: importing, parent: true, ready: true},
 		"import stopped":            {change: `WITH i AS (` + importing + `) UPDATE activity_derived_recompute_queue SET requested_at = now() - interval '2 hours' WHERE activity_id = $1`, ready: true},
 		"re-check during an import": {change: `WITH i AS (` + importing + `) UPDATE activity_derived_recompute_queue SET recheck_totals = true WHERE activity_id = $1`, ready: true},
+		"rebuild, import stopped":   {change: `WITH i AS (` + importing + `) UPDATE activity_derived_recompute_queue SET requested_at = now() - interval '2 hours', recheck_totals = true, rebuild_track_at = now() WHERE activity_id = $1`},
 		"account deleted":           {change: deleted, restored: true},
 		"re-check, account deleted": {change: `WITH u AS (` + deleted + `) UPDATE activity_derived_recompute_queue SET recheck_totals = true WHERE activity_id = $1`, restored: true},
 	} {
@@ -427,5 +428,134 @@ func TestDerivedRecompute_WaitsForImportAndDeletedAccount(t *testing.T) {
 			}
 			check("account restored", c.ready || c.restored)
 		})
+	}
+}
+
+// A rebuild request ends with the run that served it. A later request stays,
+// and other requests for the activity neither end nor renew it.
+func TestDerivedRecompute_TrackRebuildRequest(t *testing.T) {
+	e := newVTEnv(t)
+	id := e.activity(vtAct{noStream: true})
+	inTx := func(fn func(tx pgx.Tx) error) {
+		t.Helper()
+		if err := pgx.BeginFunc(e.ctx, e.pool, fn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rebuild := func(tx pgx.Tx) error { return queueTrackRebuildTx(e.ctx, tx, id, e.user) }
+	recheck := func(tx pgx.Tx) error {
+		_, err := enqueueValueRecheckIDsTx(e.ctx, tx, []string{id}, false)
+		return err
+	}
+	claim := func() DerivedRecomputeItem {
+		t.Helper()
+		items, err := e.db.ClaimDerivedRecompute(e.ctx, e.user, 10, nil)
+		if err != nil || len(items) != 1 {
+			t.Fatalf("claimed %d items: %v", len(items), err)
+		}
+		return items[0]
+	}
+	finish := func(it DerivedRecomputeItem) {
+		t.Helper()
+		if err := e.db.FinishTrackRebuild(e.ctx, it); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.db.FinishDerivedRecompute(e.ctx, it, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	inTx(rebuild)
+	first := claim()
+	if first.RebuildTrackAt == nil || !first.RecomputeDerived {
+		t.Fatalf("claimed %+v, want a rebuild", first)
+	}
+	inTx(recheck)
+	if it := claim(); it.RebuildTrackAt == nil || !it.RebuildTrackAt.Equal(*first.RebuildTrackAt) {
+		t.Fatalf("a re-check changed the rebuild request: %+v", it)
+	}
+	finish(first)
+	if it := claim(); it.RebuildTrackAt != nil || !it.RecheckTotals {
+		t.Fatalf("after the rebuild: %+v, want only the re-check", it)
+	}
+
+	inTx(rebuild)
+	second := claim()
+	inTx(rebuild)
+	finish(second)
+	third := claim()
+	if third.RebuildTrackAt == nil || !third.RebuildTrackAt.After(*second.RebuildTrackAt) {
+		t.Fatalf("a request during the run was lost: %+v", third)
+	}
+	finish(third)
+	if _, found := drqLoad(e, id); found {
+		t.Fatal("the queue row survived its last request")
+	}
+}
+
+// Nothing else would repeat a rebuild of the track, so its row outlives the
+// attempts and waits for a later one or a new request.
+func TestDerivedRecompute_FailedTrackRebuildWaits(t *testing.T) {
+	e := newVTEnv(t)
+	id := e.activity(vtAct{noStream: true})
+	request := func() {
+		t.Helper()
+		if err := pgx.BeginFunc(e.ctx, e.pool, func(tx pgx.Tx) error { return queueTrackRebuildTx(e.ctx, tx, id, e.user) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claim := func() []DerivedRecomputeItem {
+		t.Helper()
+		items, err := e.db.ClaimDerivedRecompute(e.ctx, e.user, 10, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return items
+	}
+	failAll := func() {
+		t.Helper()
+		for i := 1; i <= derivedRecomputeMaxAttempts; i++ {
+			items := claim()
+			if len(items) != 1 {
+				t.Fatalf("attempt %d: claimed %+v", i, items)
+			}
+			if dropped, err := e.db.FinishDerivedRecompute(e.ctx, items[0], "fails"); err != nil || dropped {
+				t.Fatalf("attempt %d: dropped %v, %v", i, dropped, err)
+			}
+		}
+		if items := claim(); len(items) != 0 {
+			t.Fatalf("claimed again at once: %+v", items)
+		}
+		users, err := e.db.UsersWithPendingDerivedRecompute(e.ctx, JobTypeStreamRecompute)
+		if err != nil || slices.Contains(users, e.user) {
+			t.Fatalf("a waiting row starts jobs: %v, %v", users, err)
+		}
+	}
+
+	request()
+	failAll()
+	if _, err := e.pool.Exec(e.ctx, `UPDATE activity_derived_recompute_queue SET retry_at = now() - interval '1 second' WHERE activity_id = $1 AND retry_at > now() + interval '1 hour'`, id); err != nil {
+		t.Fatal(err)
+	}
+	later := claim()
+	if len(later) != 1 || later[0].RebuildTrackAt == nil {
+		t.Fatalf("after the pause: %+v", later)
+	}
+	if dropped, err := e.db.FinishDerivedRecompute(e.ctx, later[0], "fails"); err != nil || dropped || len(claim()) != 0 {
+		t.Fatalf("a late failure ended the request (%v, %v)", dropped, err)
+	}
+
+	request()
+	failAll()
+	if pending, err := derivedRecomputePendingTx(e.ctx, e.pool, id); err != nil || pending {
+		t.Fatalf("a waiting row shows as running (%v)", err)
+	}
+
+	request()
+	if found, dropped, _, err := e.db.DropDerivedRecompute(e.ctx, e.user, id, "crashed"); err != nil || !found || dropped || len(claim()) != 0 {
+		t.Fatalf("after the workers died: found %v, %v", found, err)
+	}
+	if r, ok := drqLoad(e, id); !ok || r.Attempts != derivedRecomputeMaxAttempts {
+		t.Fatalf("the request is lost with the workers: %+v", r)
 	}
 }

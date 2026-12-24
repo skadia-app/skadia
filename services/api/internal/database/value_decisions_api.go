@@ -500,11 +500,13 @@ func activityValueTransitionTx(ctx context.Context, q Querier, activityID string
 
 // derivedRecomputePendingTx reports whether the activity has a row in the
 // derived recompute queue, for a derived recompute or a re-check (a failed
-// attempt keeps the row until FinishDerivedRecompute drops it).
+// attempt keeps the row until FinishDerivedRecompute drops it). A row that waits
+// for retry_at after its last attempt does not count.
 func derivedRecomputePendingTx(ctx context.Context, q Querier, activityID string) (bool, error) {
 	var pending bool
 	if err := q.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM activity_derived_recompute_queue WHERE activity_id = $1)`,
+		SELECT EXISTS (SELECT 1 FROM activity_derived_recompute_queue
+			WHERE activity_id = $1 AND (retry_at IS NULL OR retry_at <= now()))`,
 		activityID).Scan(&pending); err != nil {
 		return false, fmt.Errorf("read derived recompute queue: %w", err)
 	}

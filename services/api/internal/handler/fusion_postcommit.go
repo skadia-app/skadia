@@ -170,14 +170,15 @@ func (h *Handler) enrichFusion(ctx context.Context, userID, mergedID string) {
 	if h.GraphManager != nil {
 		gr = h.GraphManager.Reader()
 	}
-	if err := h.runFusionEnrichment(ctx, userID, mergedID, fusionEnrichmentData(act), gr); err != nil {
+	if err := h.runFusionEnrichment(ctx, userID, mergedID, storedEnrichmentData(act), gr); err != nil {
 		slog.Warn("fusion-merge: enrichment and rules", "id", mergedID, "error", err)
 	}
 }
 
-// Use the manual location only for coordinates missing from the GPS start.
-// A recorded zero is valid on either axis.
-func fusionEnrichmentData(act *model.Activity) *model.ActivityData {
+// storedEnrichmentData returns the stored values of an activity as input of the
+// enrichment. It uses the manual location only for coordinates missing from
+// the GPS start. A recorded zero is valid on either axis.
+func storedEnrichmentData(act *model.Activity) *model.ActivityData {
 	data := &model.ActivityData{
 		SportType:        act.SportType,
 		SubType:          derefStr(act.SubType),

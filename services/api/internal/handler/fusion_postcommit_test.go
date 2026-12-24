@@ -15,12 +15,12 @@ func TestFusionEnrichmentDataUsesLocationOnlyForMissingAxes(t *testing.T) {
 		LocationLat: new(10.0), LocationLng: new(20.0),
 		StartLat: new(0.0), EndLat: new(2.0), EndLon: new(3.0),
 	}
-	data := fusionEnrichmentData(act)
+	data := storedEnrichmentData(act)
 	if data.StartLat != 0 || data.StartLng != 20 || data.EndLat != 2 || data.EndLng != 3 {
 		t.Fatalf("start (%v, %v), end (%v, %v)", data.StartLat, data.StartLng, data.EndLat, data.EndLng)
 	}
 	act.StartLat, act.StartLon = nil, new(0.0)
-	data = fusionEnrichmentData(act)
+	data = storedEnrichmentData(act)
 	if data.StartLat != 10 || data.StartLng != 0 {
 		t.Fatalf("start (%v, %v)", data.StartLat, data.StartLng)
 	}

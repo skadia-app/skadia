@@ -171,6 +171,28 @@ func (db *DB) DeleteActivityStops(ctx context.Context, activityID string) error 
 	return err
 }
 
+// ClearTrackResults removes the results derived from the track or the shown
+// points of an activity of the user, whether or not their detection is enabled:
+// climbs, stops, intervals, detected laps, place tags and surfaces. Lifts and
+// segment efforts have their own ways out.
+func (db *DB) ClearTrackResults(ctx context.Context, userID, activityID string) error {
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		var one int
+		if err := tx.QueryRow(ctx, `SELECT 1 FROM activities WHERE id = $1 AND user_id = $2 FOR NO KEY UPDATE`, activityID, userID).Scan(&one); err != nil {
+			return fmt.Errorf("clear track results: %w", err)
+		}
+		for _, table := range []string{
+			"activity_climbs", "activity_stops", "activity_intervals", "activity_detected_laps",
+			"activity_geo_tags", "activity_enrichments", "activity_enrichment_meta",
+		} {
+			if _, err := tx.Exec(ctx, `DELETE FROM `+table+` WHERE activity_id = $1`, activityID); err != nil {
+				return fmt.Errorf("clear %s: %w", table, err)
+			}
+		}
+		return nil
+	})
+}
+
 // VisitedPOI represents a unique visited restaurant/hut.
 type VisitedPOI struct {
 	Name    string  `json:"name"`
