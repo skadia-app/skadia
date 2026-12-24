@@ -2940,6 +2940,54 @@ test_proxy_static_config_takes_acme_email_from_env() {
     assert_not_contains ':/etc/traefik/traefik.yml' "$ROOT/docker-compose.yml"
 }
 
+test_public_domain_choice_advises_against_internet_access() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+
+    # mode 2, access mode 1 (public domain), domain, ACME email, then Enter
+    # for DB type and profile, ML n, LLM n, Enter for storage, SMTP,
+    # registration and admin.
+    run_setup_interactive_input "$tmp" $'2\n1\nskadia.example.invalid\nacme@example.invalid\n\n\nn\nn\n\n\n\n\n'
+
+    assert_env "$tmp/.env" "SKADIA_SERVER_TLS_MODE" "letsencrypt"
+    assert_contains "Making Skadia reachable from the internet is not recommended at this stage, see SECURITY.md." "$tmp/out"
+}
+
+test_quiet_public_domain_from_env_advises_against_internet_access() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    cat > "$tmp/.env" <<'ENV'
+SKADIA_DEPLOYMENT_MODE=compose-server
+SKADIA_SERVER_TLS_MODE=letsencrypt
+DOMAIN=skadia.example.invalid
+ACME_EMAIL=acme@example.invalid
+ENV
+
+    run_setup "$tmp"
+
+    assert_env "$tmp/.env" "APP_URL" "https://skadia.example.invalid"
+    assert_contains "Making Skadia reachable from the internet is not recommended at this stage, see SECURITY.md." "$tmp/out"
+}
+
+test_local_and_development_modes_do_not_mention_internet_access() {
+    local tmp
+    local mode
+    for mode in compose-local development; do
+        tmp="$(new_fixture)"
+        write_completed_local_env "$tmp/.env"
+        sed -i "s/^SKADIA_DEPLOYMENT_MODE=compose-local$/SKADIA_DEPLOYMENT_MODE=$mode/" "$tmp/.env"
+        printf 'REGISTRATION_MODE=invite\n' >> "$tmp/.env"
+
+        run_setup "$tmp"
+
+        assert_env "$tmp/.env" "SKADIA_DEPLOYMENT_MODE" "$mode"
+        assert_not_contains "reachable from the internet is not recommended" "$tmp/out"
+        rm -rf "$tmp"
+    done
+}
+
 test_compose_server_lan_http_mode_uses_plain_http_proxy() {
     local tmp
     tmp="$(new_fixture)"
@@ -2964,6 +3012,7 @@ ENV
     [ ! -f "$tmp/traefik/dynamic/redirect.yml" ] || fail "lan-http kept the HTTPS redirect"
     assert_contains "Ports 80, 8080 are free." "$tmp/out"
     assert_contains "Plain HTTP" "$tmp/out"
+    assert_not_contains "reachable from the internet is not recommended" "$tmp/out"
 }
 
 test_compose_server_external_proxy_mode_disables_bundled_proxy() {
@@ -2987,6 +3036,7 @@ ENV
     assert_env "$tmp/.env" "TRAEFIK_TLS_ENABLED" "false"
     assert_env "$tmp/.env" "COMPOSE_PROFILES" "full-local-data"
     assert_contains "Ports 8080 are free." "$tmp/out"
+    assert_not_contains "reachable from the internet is not recommended" "$tmp/out"
 }
 
 test_compose_server_rejects_unknown_tls_mode() {

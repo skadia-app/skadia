@@ -1484,6 +1484,7 @@ if [ "$DEPLOYMENT_MODE" = "compose-server" ]; then
             env_set "FRONTEND_URL" "https://$DOMAIN"
             render_https_redirect_config
             ok "Server Compose mode: domain=$DOMAIN, HTTPS via Let's Encrypt, DEV_AUTH disabled."
+            warn "Making Skadia reachable from the internet is not recommended at this stage, see SECURITY.md."
             ;;
         lan-http)
             env_set "TRAEFIK_ENTRYPOINT" "web"
