@@ -136,6 +136,14 @@ func (ve *VirtualEndpoint) isAtOtherEnd(end uint64) bool {
 	return ve.distanceToEndM(ve.otherEnd(end)) < atNodeM
 }
 
+// isWholeWayFrom reports whether the place and another one on its way are at both
+// ends of the way. Then they are two crossings, and the way is only one of those
+// that can join them.
+func (ve *VirtualEndpoint) isWholeWayFrom(other graph.EdgeProjection) bool {
+	usedM := math.Abs(ve.Proj.FractionAB-other.FractionAB) * ve.Proj.EdgeDistM
+	return usedM > atNodeM && ve.Proj.EdgeDistM-usedM < atNodeM
+}
+
 // tagsBetween returns the tags of the way in the direction of travel between the
 // place and one of its ends.
 func (ve *VirtualEndpoint) tagsBetween(end uint64, towardsEnd bool) uint64 {
@@ -225,8 +233,8 @@ func normalizeDir(dx, dy float32) (float32, float32) {
 }
 
 // routeSameEdge handles the special case where source and destination project
-// to the same way. It follows that way, even where the network would be cheaper
-// for two places near its ends.
+// to the same way, unless they are at both of its ends. It follows that way, even
+// where the network would be cheaper for two places near its ends.
 //
 // Coordinates and the elevation profile are sliced together
 // from the full-resolution edge data via sliceEdgeCoordsAndProfile. The unified
@@ -372,9 +380,8 @@ func (r *UnifiedRouter) Route(ctx context.Context, req RouteRequest,
 		return nil, fmt.Errorf("snap destination: %w", err)
 	}
 
-	// Same-edge shortcut: if both endpoints project onto the same edge,
-	// the direct on-edge path is always optimal (triangle inequality).
-	if onSrcWay, ok := dstVE.onWayOf(r.reader, srcVE); ok {
+	// Same-edge shortcut: both places are on the same way.
+	if onSrcWay, ok := dstVE.onWayOf(r.reader, srcVE); ok && !srcVE.isWholeWayFrom(onSrcWay) {
 		result := r.routeSameEdge(srcVE, onSrcWay, cfg)
 		r.addApproach(result, srcVE, dstVE, cfg, true, true)
 		result.PassStats.TotalDurationMs = time.Since(totalStart).Milliseconds()
@@ -544,7 +551,7 @@ func (r *UnifiedRouter) RouteVia(ctx context.Context, waypoints []LatLon,
 		dstVE := ves[i+1]
 
 		// Same-edge shortcut.
-		if onSrcWay, ok := dstVE.onWayOf(r.reader, srcVE); ok {
+		if onSrcWay, ok := dstVE.onWayOf(r.reader, srcVE); ok && !srcVE.isWholeWayFrom(onSrcWay) {
 			leg := r.routeSameEdge(srcVE, onSrcWay, cfg)
 			legs = append(legs, leg)
 			continue

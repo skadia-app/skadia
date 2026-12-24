@@ -291,6 +291,55 @@ func TestRoutes_WaysForTheComparisonOfLoops(t *testing.T) {
 	}
 }
 
+// Two ways join two crossings, one of them a bit longer. The way back of a loop
+// avoids the one of the way there, whichever of them the lookup finds first.
+func TestRouteVia_PenaltyAppliesBetweenTwoCrossings(t *testing.T) {
+	nodes := [][3]float64{{47, 11, 5000}, {47, 11.02, 5000}, {47.003, 11.01, 5000}}
+	lineM := func(from, to int) int {
+		return int(100 * haversineSum([]LatLonEle{{Lat: nodes[from][0], Lon: nodes[from][1]}, {Lat: nodes[to][0], Lon: nodes[to][1]}}))
+	}
+	direct := [][2]int{{0, 1}, {1, 0}}
+	around := [][2]int{{0, 2}, {2, 0}, {2, 1}, {1, 2}}
+	for name, order := range map[string][][2]int{"direct way first": slices.Concat(direct, around), "direct way last": slices.Concat(around, direct)} {
+		t.Run(name, func(t *testing.T) {
+			var edges [][4]int
+			for _, e := range order {
+				edges = append(edges, [4]int{e[0], e[1], lineM(e[0], e[1]), int(graph.HighwayTrack)})
+			}
+			g := makeTestGraph(nodes, edges)
+			g.OSMIDPool = []int64{100, 200}
+			for node := range uint32(len(nodes)) {
+				for edge := g.Offsets[node]; edge < g.Offsets[node+1]; edge++ {
+					if node == 2 || g.Targets[edge] == 2 {
+						g.EdgeOSMIdx[edge] = 1
+					}
+				}
+			}
+			for _, tc := range []struct {
+				penalties map[int64]float32
+				want      int64
+			}{{nil, 100}, {map[int64]float32{100: 1.3}, 200}, {map[int64]float32{100: 1.3, 200: 1.3}, 100}} {
+				for _, lons := range [][2]float64{{11, 11.02}, {11.02, 11}, {11.000005, 11.019995}} {
+					cfg := simpleCostConfig()
+					cfg.WayPenalties = tc.penalties
+					r := newTestRouter(g)
+					from, to := LatLon{Lat: 47, Lon: lons[0]}, LatLon{Lat: 47, Lon: lons[1]}
+					via, errVia := r.RouteVia(t.Context(), []LatLon{from, to}, cfg)
+					route, err := r.Route(t.Context(), RouteRequest{FromLat: from.Lat, FromLon: from.Lon, ToLat: to.Lat, ToLon: to.Lon}, cfg)
+					if err != nil || errVia != nil {
+						t.Fatal(err, errVia)
+					}
+					for _, got := range []*RouteResult{via, route} {
+						if ways := ExtractWayIDsFromHandles(got.EdgeHandles, r.reader); len(ways) != 1 || !ways[tc.want] {
+							t.Errorf("%v with penalties %v: ways %v, want %d", lons, tc.penalties, ways, tc.want)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
 // The graph stores each way in both directions. A route that begins in the middle
 // of a way and goes on along ways of the same kind is one section either way.
 func TestRoutes_SameWayInBothDirectionsIsOneSection(t *testing.T) {

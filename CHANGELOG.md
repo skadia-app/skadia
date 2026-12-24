@@ -265,6 +265,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - BadRouter calculates direct routes where its map tiles meet. Before, a route between points on both sides of such a border could lead past the target and back, sometimes with a detour of more than 100 m, or was not found.
 - The line of a BadRouter route begins with the way the router chose. Before, when the start lay on a long way and another way led to its far end sooner, the line followed the long way.
 - On the way at your destination, BadRouter counts the climb up to your point. Before, it counted the climb in the opposite direction. Suggested loops also avoid the way there on the parts of ways at both ends.
+- Suggested loops between two crossings that one way joins directly can return over another way. Before, they could come back over the way there even when another way was better.
 - Suggested loops recognise a way back over the same way more reliably. Before, one that led there and back over a single way could be called a loop, and whether a short tour there and back was offered depended on the direction. Such short tours can now appear more often.
 - The values at the crosshair of the elevation chart in the route planner use the number format of your language and your units, like the axes.
 - On the map in Tracks mode, the highlighted track follows the pointer at once when you move quickly through the list of activities at a spot. Before, the map highlighted every track you passed one after the other, also after the pointer had stopped.
