@@ -968,8 +968,7 @@ func insertHeuristicCandidateTx(
 			SELECT 1 FROM activity_lift_candidates rej
 			WHERE rej.activity_id = $1
 			  AND rej.rejected_by_user = true
-			  AND ABS(EXTRACT(EPOCH FROM (rej.started_at - $2::timestamptz))) <= 5
-			  AND ABS(EXTRACT(EPOCH FROM (rej.ended_at   - $3::timestamptz))) <= 5
+			  AND `+database.SameLiftSQL("rej", "$2::timestamptz", "$3::timestamptz")+`
 		  )
 		ON CONFLICT (activity_id, started_at) DO NOTHING
 	`, activityID, ride.StartedAt, ride.EndedAt, ride.DurationS,
