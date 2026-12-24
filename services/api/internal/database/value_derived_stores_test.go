@@ -36,7 +36,8 @@ const (
 	notDerived derivedStoreKind = "not derived"
 )
 
-// activityStores classifies every table with a foreign key to activities.
+// activityStores classifies every table that names activities (see
+// TestEveryActivityStoreIsClassified).
 // A new table fails TestEveryActivityStoreIsClassified until it is listed:
 // a store derived from the effective stream must be rebuilt by the
 // stream-only recompute, or say why not.
@@ -87,6 +88,7 @@ var activityStores = map[string]struct {
 	"activity_weather":                     {derivedFromGeometry, "weather at the start time and position"},
 	"best_effort_exclusions":               {notDerived, "user exclusions of best efforts"},
 	"best_efforts":                         {derivedByQueue, "best efforts (recomputeBestEffortsAndRunningForm)"},
+	"counting_changes":                     {notDerived, "pending refreshes of stored results, written by triggers"},
 	"enrichment_errors":                    {notDerived, "enrichment error log"},
 	"fusion_candidates":                    {derivedFromGeometry, "time overlap and field richness of two recordings"},
 	"fusion_pair_checks":                   {derivedFromGeometry, "pairs compared for fusion_candidates, keyed by a fingerprint of their inputs"},
@@ -101,20 +103,24 @@ var activityStores = map[string]struct {
 	"target_activity_observations":         {derivedByQueue, "rebuilt from the segment efforts"},
 	"target_reports":                       {notDerived, "user reports naming the activity"},
 	"target_user_content":                  {notDerived, "user content attached to the activity"},
+	"user_daily_features":                  {notDerived, "values per day; no service writes the table"},
 }
 
 // TestEveryActivityStoreIsClassified fails when a table with a foreign key
-// to activities is missing from activityStores, or an entry names no such
-// table.
+// to activities or a column activity_id is missing from activityStores, or an
+// entry names no such table. The hypertables have the column only: triggers
+// replace their foreign key.
 func TestEveryActivityStoreIsClassified(t *testing.T) {
 	pool := testdb.Open(t)
 	rows, err := pool.Query(context.Background(), `
-		SELECT DISTINCT c.relname
-		  FROM pg_constraint k
-		  JOIN pg_class c ON c.oid = k.conrelid
+		SELECT c.relname
+		  FROM pg_class c
 		  JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
-		 WHERE k.contype = 'f' AND k.confrelid = 'public.activities'::regclass
-		   AND NOT c.relispartition
+		 WHERE c.relkind IN ('r', 'p') AND NOT c.relispartition
+		   AND (EXISTS (SELECT FROM pg_constraint k WHERE k.conrelid = c.oid
+		                AND k.contype = 'f' AND k.confrelid = 'public.activities'::regclass)
+		        OR EXISTS (SELECT FROM pg_attribute a WHERE a.attrelid = c.oid
+		                   AND a.attname = 'activity_id' AND NOT a.attisdropped))
 		 ORDER BY 1`)
 	if err != nil {
 		t.Fatalf("query: %v", err)
@@ -141,7 +147,7 @@ func TestEveryActivityStoreIsClassified(t *testing.T) {
 	}
 	for name := range activityStores {
 		if !seen[name] {
-			problems = append(problems, name+": stale activityStores entry (no foreign key to activities)")
+			problems = append(problems, name+": stale activityStores entry (no reference to activities)")
 		}
 	}
 	if len(problems) > 0 {

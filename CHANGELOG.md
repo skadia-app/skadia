@@ -64,6 +64,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 ### Changed
 
 - Statistics load faster for accounts with many merged recordings and soon after a large import.
+- Permanently removing a deleted account takes far less time if it has many activities, and deleting a single activity is faster too.
 - `POST /api/v1/admin/backfill-heatmap` returns the number of activities in `processed`. Before, it was the number of points. It now also removes activities that do not belong on the heatmap.
 - The map overlays for nature, noise, traffic and urban areas are only served to signed-in users, like the other tiles of Skadia. `GET /api/v1/coverage/info` and `GET /api/v1/coverage/tiles/{layer}/{z}/{x}/{y}.png` answer `401` without a session and `403` to API keys.
 - Notification lists and unread counts now use account-bound database permissions. Job streams keep their personal unread count separate for each account, share the count across its open tabs, and keep other accounts' updates when one count fails.

@@ -63,7 +63,9 @@ func (db *DB) deleteActivities(ctx context.Context, userID string, ids []string,
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	tx, err := db.Pool.Begin(ctx)
+	// Activities cannot be deleted under a stricter level, which the database
+	// may have as its default.
+	tx, err := db.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return 0, fmt.Errorf("delete activities: begin tx: %w", err)
 	}
@@ -100,11 +102,6 @@ type ActivityDeletion struct {
 // to the deleted activities.
 func deleteActivitiesTx(ctx context.Context, tx pgx.Tx, userID string, ids, restoredSourceIDs []string) (ActivityDeletion, error) {
 	deletion := ActivityDeletion{userID: userID}
-	// Custom plans keep the cascade to activity_streams a direct delete of the
-	// activity's compressed batches (see forceCustomPlanTx).
-	if err := forceCustomPlanTx(ctx, tx); err != nil {
-		return deletion, fmt.Errorf("delete activities: %w", err)
-	}
 	// Lock before reading memberships: a fusion may commit new links while the
 	// lock waits. Targets the caller has locked already are locked again.
 	lockedIDs, err := lockOwnedActivityDeleteTargets(ctx, tx, userID, ids)

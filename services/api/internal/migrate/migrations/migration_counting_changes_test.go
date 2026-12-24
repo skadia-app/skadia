@@ -35,7 +35,12 @@ type countingChangesFixture struct {
 
 func newCountingChangesFixture(t *testing.T) *countingChangesFixture {
 	t.Helper()
-	tx, err := migrationTestPool(t).Begin(t.Context())
+	return newCountingChangesFixtureTx(t, pgx.TxOptions{})
+}
+
+func newCountingChangesFixtureTx(t *testing.T, options pgx.TxOptions) *countingChangesFixture {
+	t.Helper()
+	tx, err := migrationTestPool(t).BeginTx(t.Context(), options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,14 +120,16 @@ func TestMigration_CountingChanges_KeepsSegmentsAndGearOfDeletedActivity(t *test
 	f.changed()
 
 	f.exec(`DELETE FROM activities WHERE user_id = $1`, f.user)
-	rows, err := f.tx.Query(t.Context(), `SELECT activity_id::text, (segment_ids || gear_ids)::text[] FROM counting_changes WHERE user_id = $1`, f.user)
+	// A later migration records the segments in a row of their own, after the gear.
+	rows, err := f.tx.Query(t.Context(), `SELECT activity_id::text, (segment_ids || gear_ids)::text[] FROM counting_changes
+		WHERE user_id = $1 ORDER BY id DESC`, f.user)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := map[string][]string{}
 	var id string
 	var kept []string
-	if _, err := pgx.ForEachRow(rows, []any{&id, &kept}, func() error { got[id] = kept; return nil }); err != nil {
+	if _, err := pgx.ForEachRow(rows, []any{&id, &kept}, func() error { got[id] = append(got[id], kept...); return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 2 || !slices.Equal(got[f.first], []string{segment, gear}) || len(got[f.second]) != 0 {
@@ -130,8 +137,8 @@ func TestMigration_CountingChanges_KeepsSegmentsAndGearOfDeletedActivity(t *test
 	}
 }
 
-// Deletes run with custom plans. The trigger must not plan its read of the
-// efforts again for every activity.
+// Deletes run with custom plans. The trigger must not plan its read again for
+// every activity.
 func TestMigration_CountingChanges_KeepsGenericPlan(t *testing.T) {
 	f := newCountingChangesFixture(t)
 	var config []string

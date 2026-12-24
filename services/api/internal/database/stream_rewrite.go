@@ -80,16 +80,17 @@ func destroyPooledConn(conn *pgxpool.Conn) {
 
 // forceCustomPlanTx makes every statement of tx plan with its actual parameter
 // values, including the internal statements PostgreSQL runs for ON DELETE
-// CASCADE foreign keys. Every transaction that deletes activities or users
-// (both cascade into activity_streams, users also into
-// health_monitoring_samples) or runs DML on those tables must call it, or
-// ConfigureStreamUpdateTx / configureAccountPurgeTx which include it;
-// TestCompressedTableDMLGuard enforces this.
+// CASCADE foreign keys. Every transaction that deletes users (which cascades
+// into health_monitoring_samples) or runs DML on that table or on
+// activity_streams must call it, or ConfigureStreamUpdateTx /
+// configureAccountPurgeTx which include it; TestCompressedTableDMLGuard
+// enforces this. Deletes of activities need no call: the trigger function that
+// deletes their stream rows, delete_rows_of_activities, sets the mode itself.
 //
 // PostgreSQL may move a prepared statement to a generic plan after five
 // executions on one connection. Application statements are prepared per
-// pooled connection, and the cascade from activities to activity_streams is
-// a cached internal statement per chunk. With a generic plan the segmentby
+// pooled connection, and the cascade from users to health_monitoring_samples
+// is a cached internal statement per chunk. With a generic plan the segmentby
 // value (activity_id, user_id) is unknown at planning time, so TimescaleDB
 // cannot restrict DML on compressed chunks to that segment: it decompresses
 // the compressed chunks the statement reaches, nearly all of them, instead

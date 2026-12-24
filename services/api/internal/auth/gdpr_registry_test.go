@@ -31,7 +31,8 @@ func testPool(t *testing.T) *pgxpool.Pool {
 //
 // Two heuristics are combined:
 //
-//	A) Column-name: tables with a user_id or created_by column.
+//	A) Column-name: tables with a user_id, created_by or activity_id column.
+//	   Triggers instead of foreign keys tie the hypertables to activities.
 //	B) FK-chain: tables reachable from users(id) via foreign keys (up to 4 levels).
 //
 // LIMITATION: Tables that reference users through non-standard column names
@@ -42,7 +43,7 @@ func TestAllUserTablesInGDPRRegistry(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
 
-	// Heuristic A: tables with user_id or created_by column.
+	// Heuristic A: tables with user_id, created_by or activity_id column.
 	// JOIN with pg_class to restrict to base tables only (relkind='r'),
 	// excluding views ('v'), materialized views ('m'), sequences etc.
 	// This prevents false positives from views like gear_cost_summary that
@@ -54,7 +55,7 @@ func TestAllUserTablesInGDPRRegistry(t *testing.T) {
 		  ON c.relname = col.table_name
 		 AND c.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = 'public')
 		WHERE col.table_schema = 'public'
-		  AND col.column_name IN ('user_id', 'created_by')
+		  AND col.column_name IN ('user_id', 'created_by', 'activity_id')
 		  AND col.table_name NOT LIKE 'pg_%'
 		  AND c.relkind = 'r'
 	`)
@@ -346,7 +347,7 @@ func TestCourseEligibilityProjectionGDPRClassification(t *testing.T) {
 //     Global silently turns it into user-owned data without GDPR coverage.
 //
 //  2. Export / External / Derived tables MUST have a user linkage — either a
-//     user_id / created_by column, or a transitive FK chain to users(id) (up
+//     user_id / created_by / activity_id column, or a transitive FK chain to users(id) (up
 //     to 4 levels deep, matching TestAllUserTablesInGDPRRegistry's heuristic).
 //     A category-flagged table without any user link cannot be exported or
 //     purged correctly.
@@ -358,7 +359,7 @@ func TestRegistryCategoryMatchesSchema(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
 
-	// Tables with a user_id or created_by column (base relations only).
+	// Tables with a user_id, created_by or activity_id column (base relations only).
 	colRows, err := pool.Query(ctx, `
 		SELECT DISTINCT c.relname
 		FROM information_schema.columns col
@@ -366,7 +367,7 @@ func TestRegistryCategoryMatchesSchema(t *testing.T) {
 		  ON c.relname = col.table_name
 		 AND c.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = 'public')
 		WHERE col.table_schema = 'public'
-		  AND col.column_name IN ('user_id', 'created_by')
+		  AND col.column_name IN ('user_id', 'created_by', 'activity_id')
 		  AND c.relkind = 'r'
 	`)
 	if err != nil {
@@ -603,6 +604,7 @@ func TestDeleteCoversAllUserTables(t *testing.T) {
 		"user_daily_features":                            true,
 		"llm_user_config":                                true, // no FK at all
 		"segment_efforts":                                true, // user_id NO ACTION
+		"activity_streams":                               true, // phase 1; a trigger on activities deletes later rows
 		"segment_versions":                               true, // created_by NO ACTION
 		"segments":                                       true, // created_by NO ACTION
 		"course_version_controls":                        true, // segment-owned rows cascade through explicit segment purge

@@ -221,7 +221,9 @@ func (db *DB) deleteUserData(ctx context.Context, userID string, storageCleanup 
 
 	// ---- Phase 2: Transaction for everything else (on the locked connection) ----
 
-	tx, err := conn.BeginTx(ctx, pgx.TxOptions{})
+	// Activities cannot be deleted under a stricter level, which the database
+	// may have as its default.
+	tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		recordPurgeFailure("phase2_begin_tx", err.Error())
 		return fmt.Errorf("GDPR begin tx: %w", err)
@@ -229,11 +231,10 @@ func (db *DB) deleteUserData(ctx context.Context, userID string, storageCleanup 
 	defer tx.Rollback(ctx) //nolint:errcheck
 	phase2Tx = tx
 
-	// DELETE FROM users cascades to activities and from there, per chunk, to
-	// activity_streams (and to health_monitoring_samples). Those cascade
-	// statements run once per activity and may move to a generic plan after
-	// five runs, which would decompress nearly every compressed chunk (see
-	// forceCustomPlanTx).
+	// DELETE FROM users cascades, per chunk, to health_monitoring_samples. That
+	// statement stays prepared on the connection and may move to a generic plan
+	// after five purges, which would decompress nearly every compressed chunk
+	// (see forceCustomPlanTx).
 	if err := configureAccountPurgeTx(ctx, tx); err != nil {
 		recordPurgeFailure("phase2_tx_settings", err.Error())
 		return fmt.Errorf("GDPR: %w", err)
