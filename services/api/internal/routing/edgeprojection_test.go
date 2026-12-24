@@ -236,7 +236,7 @@ func TestRetrackUnified_VirtualEndpoints(t *testing.T) {
 	}
 
 	// Pass1
-	trackIndex := buildTrackIndexUnified(res0.state, res0.bestDstNode, 0)
+	trackIndex := buildTrackIndexUnified(res0.state, res0.bestDstNode, noParent)
 	pass1MaxCost := res0.totalCost * cfg.Pass0Coefficient * cfg.Pass0Coefficient
 	res1, err := findRouteUnified(context.Background(), reader, srcVE, dstVE, 0, 0,
 		cfg, 0, pass1MaxCost, trackIndex, nil, nil)

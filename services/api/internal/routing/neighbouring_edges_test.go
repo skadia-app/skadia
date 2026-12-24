@@ -182,6 +182,24 @@ func TestRouteVia_BetweenTheHalvesOfALoop(t *testing.T) {
 	}
 }
 
+func TestRouteVia_ToTheFarEndOverAnotherWay(t *testing.T) {
+	// The place is near B on a long bend from A to B. The short way from B leads
+	// to A sooner than the bend does, and the destination lies behind A.
+	a, b, behind := [2]float64{47.0, 11.0}, [2]float64{47.0, 11.001}, [2]float64{47.0, 10.998}
+	place, dest := [2]float64{47.0003, 11.001}, [2]float64{47.0, 10.999}
+	r := newTestRouter(makeWays([][2]float64{a, b, behind}, []testWay{
+		{from: 0, to: 1, between: [][2]float64{{47.003, 11.0}, {47.003, 11.001}}}, {from: 0, to: 1}, {from: 0, to: 2},
+	}))
+	for _, line := range [][][2]float64{{place, b, a, dest}, {dest, a, b, place}} {
+		from, to := line[0], line[len(line)-1]
+		route, err := r.RouteVia(context.Background(), []LatLon{{Lat: from[0], Lon: from[1]}, {Lat: to[0], Lon: to[1]}}, simpleCostConfig())
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertLine(t, route, line...)
+	}
+}
+
 func TestFindRoute_BothPlacesAtOneCrossing(t *testing.T) {
 	// The crossing belongs to a long chain of ways that a search without a limit
 	// would follow to its end.

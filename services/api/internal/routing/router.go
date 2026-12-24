@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"math"
 	"os"
-	"slices"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/dem"
@@ -426,7 +425,7 @@ func (r *UnifiedRouter) Route(ctx context.Context, req RouteRequest,
 	var pass1Ms int64
 
 	if routingValleSeg {
-		pass0Path := extractPath(res0.state, res0.bestDstNode)
+		pass0Path := res0.state.pathTo(res0.bestDstNode, noParent)
 		segments := FindValleySegments(pass0Path, r.reader, 1000.0)
 
 		if len(segments) >= 2 {
@@ -805,7 +804,7 @@ func (r *UnifiedRouter) routeLegPass1(ctx context.Context,
 	srcVE, dstVE *VirtualEndpoint, cfg *CostConfig,
 	res0 *routeResult,
 ) (*RouteResult, error) {
-	trackIndex := buildTrackIndexUnified(res0.state, res0.bestDstNode, 0)
+	trackIndex := buildTrackIndexUnified(res0.state, res0.bestDstNode, noParent)
 	pass1MaxCost := res0.totalCost * cfg.Pass0Coefficient * cfg.Pass0Coefficient
 	res1, err := findRouteUnified(ctx, r.reader, srcVE, dstVE, 0, res0.bestDstNode, cfg,
 		0, pass1MaxCost, trackIndex, nil, nil)
@@ -1079,27 +1078,6 @@ func approachDerefOrZero(p *float64) float64 {
 		return 0
 	}
 	return *p
-}
-
-// extractPath reconstructs the node path from state by following parent pointers.
-// Terminates at the source seed node(s) stored in state.
-func extractPath(state *SparseRouterState, dst uint64) []uint64 {
-	var path []uint64
-	node := dst
-	for node != state.srcSeedA && node != state.srcSeedB {
-		path = append(path, node)
-		ns, ok := state.nodes[node]
-		if !ok {
-			return nil
-		}
-		node = ns.Parent
-		if len(path) > 10_000_000 {
-			return nil
-		}
-	}
-	path = append(path, node)
-	slices.Reverse(path)
-	return path
 }
 
 // segmentMaxCost computes the pass1 max cost for a segment.

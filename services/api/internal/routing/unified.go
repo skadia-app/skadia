@@ -40,9 +40,7 @@ type nodeState struct {
 // map[uint64]nodeState (value-type, not pointer) — eliminates per-entry
 // heap allocation and GC pressure.
 type SparseRouterState struct {
-	nodes    map[uint64]nodeState
-	srcSeedA uint64 // source seed node A (for retrack termination)
-	srcSeedB uint64 // source seed node B (same as A for legacy)
+	nodes map[uint64]nodeState
 }
 
 func newSparseRouterState(hint int) *SparseRouterState {
@@ -52,7 +50,28 @@ func newSparseRouterState(hint int) *SparseRouterState {
 // seed lets routes begin at both ends of the way at a place.
 func (s *SparseRouterState) seed(ve *VirtualEndpoint) {
 	s.nodes[ve.GlobalA], s.nodes[ve.GlobalB] = ve.StateA, ve.StateB
-	s.srcSeedA, s.srcSeedB = ve.GlobalA, ve.GlobalB
+}
+
+// pathTo returns the nodes of the path that the search found to dst, in the
+// order of travel. It begins at the given node or, with noParent, where the
+// search started. Being an end of the way at the place does not make a node the
+// start: the search can have found a better path to it over the other end. The
+// path is nil when it is broken or leads in a circle, as in pass 0, where nodes
+// can be reached again.
+func (s *SparseRouterState) pathTo(dst, from uint64) []uint64 {
+	var path []uint64
+	for node := dst; ; {
+		ns, ok := s.nodes[node]
+		if !ok || len(path) == len(s.nodes) {
+			return nil
+		}
+		path = append(path, node)
+		if node == from || (from == noParent && ns.Parent == noParent) {
+			slices.Reverse(path)
+			return path
+		}
+		node = ns.Parent
+	}
 }
 
 // routeResult is the internal result of a single findRouteUnified call.
@@ -132,8 +151,6 @@ func findRouteUnified(ctx context.Context, reader GraphReader,
 	} else {
 		state.nodes[srcNode] = nodeState{BestCost: 0, EffectiveCost: 0, FrontierCost: 0, Parent: noParent}
 		frontier.Push(FrontierEntry{NodeID: srcNode, Cost: 0})
-		state.srcSeedA = srcNode
-		state.srcSeedB = srcNode
 	}
 
 	// h_elev pre-computation: min(UphillCost, DownhillCost) for elevation heuristic.
@@ -384,25 +401,9 @@ func findRouteUnified(ctx context.Context, reader GraphReader,
 // remainingCost = totalCost - costAtNode (clamped to >= 0).
 // Used by pass1 for dynamic bound-tightening.
 func buildTrackIndexUnified(state *SparseRouterState, dst uint64, stopAt uint64) map[uint64]float32 {
-	// Walk parent chain from dst -> source seed (or stopAt)
-	path := []uint64{dst}
-
-	isTerminal := func(nodeID uint64) bool {
-		if stopAt != 0 {
-			return nodeID == stopAt
-		}
-		return nodeID == state.srcSeedA || nodeID == state.srcSeedB
-	}
-
-	for !isTerminal(path[len(path)-1]) {
-		ns, ok := state.nodes[path[len(path)-1]]
-		if !ok {
-			return nil // broken chain
-		}
-		path = append(path, ns.Parent)
-		if len(path) > 1_000_000 {
-			return nil // safety limit
-		}
+	path := state.pathTo(dst, stopAt)
+	if path == nil {
+		return nil
 	}
 
 	// NOTE: Uses BestCost (raw g-cost) for remaining calculation, NOT EffectiveCost.
@@ -436,37 +437,16 @@ func retrackUnified(reader GraphReader, state *SparseRouterState,
 	bestDstNode uint64, srcVE *VirtualEndpoint, dstVE *VirtualEndpoint,
 	cfg *CostConfig) *RouteResult {
 
-	// Walk parent chain from bestDstNode -> src seed
-	type pathEdge struct {
-		nodeID     uint64
-		edgeHandle uint64
+	chain := state.pathTo(bestDstNode, noParent)
+	if chain == nil {
+		return nil
 	}
-
-	var chain []pathEdge
-	node := bestDstNode
-	maxIter := 1_000_000
-	for node != state.srcSeedA && node != state.srcSeedB && maxIter > 0 {
-		ns, ok := state.nodes[node]
-		if !ok {
-			return nil // broken chain
-		}
-		chain = append(chain, pathEdge{nodeID: node, edgeHandle: ns.EdgeHandle})
-		node = ns.Parent
-		maxIter--
-	}
-	if maxIter == 0 {
-		return nil // safety: infinite loop guard
-	}
-	// node is now the actual seed (srcSeedA or srcSeedB)
-	chain = append(chain, pathEdge{nodeID: node})
-	slices.Reverse(chain)
-	// Now chain[0] = seed, chain[len-1] = bestDstNode
-	// chain[i+1].edgeHandle = edge from chain[i] to chain[i+1]
+	// The state of chain[i+1] has the edge from chain[i].
 
 	nEdges := len(chain) - 1
 	if nEdges <= 0 && srcVE == nil && dstVE == nil {
 		// single-point route
-		lat, lon, ele := reader.NodeCoord(chain[0].nodeID)
+		lat, lon, ele := reader.NodeCoord(chain[0])
 		return &RouteResult{
 			Coordinates: []LatLonEle{{
 				Lat: float64(lat) / 1e7,
@@ -493,11 +473,11 @@ func retrackUnified(reader GraphReader, state *SparseRouterState,
 
 	for i := range nEdges {
 		// Record the edge handle and tags from the next node's state
-		edgeHandle := chain[i+1].edgeHandle
+		edgeHandle := state.nodes[chain[i+1]].EdgeHandle
 		edgeHandles = append(edgeHandles, edgeHandle)
 
 		// Add the network node itself (start of this edge)
-		nodeLat, nodeLon, nodeEle := reader.NodeCoord(chain[i].nodeID)
+		nodeLat, nodeLon, nodeEle := reader.NodeCoord(chain[i])
 		edgeCoordStart[i] = len(coords)
 		coords = append(coords, LatLonEle{
 			Lat: float64(nodeLat) / 1e7,
@@ -519,14 +499,14 @@ func retrackUnified(reader GraphReader, state *SparseRouterState,
 		}
 
 		// Tags1 for segment metadata — stored in nodeState during A*, O(1) lookup.
-		edgeTags1[i] = state.nodes[chain[i+1].nodeID].EdgeTags1
+		edgeTags1[i] = state.nodes[chain[i+1]].EdgeTags1
 		edgeTags2[i] = reader.EdgeTags2(edgeHandle) // NEW — local var, not slice lookup
 
 		// Populate distance, quality, ascent, and descent accumulators.
 		// Use EdgeCostRaw (unpenalized) so QualitySum reflects true path quality.
 		// Tags2 is not stored in nodeState, so we look it up via ForEachEdge by handle.
 		if cfg != nil && cfg.EdgeCostRaw != nil {
-			srcNode := chain[i].nodeID
+			srcNode := chain[i]
 			reader.ForEachEdge(srcNode, func(ev EdgeView) {
 				if ev.ElevHandle != edgeHandle {
 					return
@@ -574,8 +554,8 @@ func retrackUnified(reader GraphReader, state *SparseRouterState,
 	// at a node uses nothing of its way and would only repeat the node.
 	var srcTailProfile, dstTailProfile []ElevationPoint
 	if srcVE != nil {
-		partialCoords := extractPartialEdgeGeometry(reader, srcVE, chain[0].nodeID, true)
-		partialProfile := buildVeTailProfile(reader, srcVE, chain[0].nodeID, true)
+		partialCoords := extractPartialEdgeGeometry(reader, srcVE, chain[0], true)
+		partialProfile := buildVeTailProfile(reader, srcVE, chain[0], true)
 		withPart := slices.Concat(partialCoords, coords)
 		if lengthM := partLengthM(partialProfile, withPart[:len(partialCoords)+1]); lengthM >= minPartM {
 			coords, srcTailProfile, srcPartM = withPart, partialProfile, lengthM
