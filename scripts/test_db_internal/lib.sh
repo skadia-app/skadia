@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # scripts/test_db_internal/lib.sh - shared functions for test_db.sh
 
+# shellcheck source=server.sh
+source "$(dirname "${BASH_SOURCE[0]}")/server.sh"
+# Before the defaults: a recorded test server replaces them, an explicit
+# host or port replaces the test server.
+test_server_select
+
 : "${SKADIA_TEST_PG_HOST:=localhost}"
 : "${SKADIA_TEST_PG_PORT:=5432}"
 : "${SKADIA_TEST_PG_USER:=skadia}"
@@ -253,6 +259,7 @@ SQL
 }
 
 cmd_ensure() {
+  test_server_ensure_running
   auto_gc_maybe
   cmd_with_worktree_db_lock cmd_ensure_locked
 }
@@ -271,6 +278,7 @@ cmd_run() {
     echo "test_db.sh run: no command given after '--'" >&2
     return 2
   fi
+  test_server_ensure_running
   auto_gc_maybe
   cmd_with_worktree_db_lock cmd_ensure_locked
   local dsn
@@ -295,21 +303,11 @@ TEST_DB_GC_MIN_IDLE_SECONDS=3600
 
 TEST_DB_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# gc_state_dir holds the gc lock and the rate-limit stamp. Default: the
-# repository's common Git directory, which is owned by the user and shared by
-# all worktrees of the repository.
-gc_state_dir() {
-  if [ -n "${SKADIA_TEST_DB_STATE_DIR:-}" ]; then
-    printf '%s' "$SKADIA_TEST_DB_STATE_DIR"
-    return 0
-  fi
-  git rev-parse --path-format=absolute --git-common-dir 2>/dev/null \
-    || printf '%s' "${TMPDIR:-/tmp}"
-}
-
+# gc_state_file names the gc lock and the rate-limit stamp in the directory
+# that all worktrees of the repository share (see test_db_state_dir).
 gc_state_file() {
   local dir
-  dir="$(gc_state_dir)" || return 1
+  dir="$(test_db_state_dir)" || return 1
   printf '%s/skadia-test-db-gc-%s.%s' "$dir" "$(id -u)" "$1"
 }
 
