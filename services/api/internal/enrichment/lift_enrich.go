@@ -613,7 +613,7 @@ func cleanupLiftDetectionTx(ctx context.Context, tx pgx.Tx, userID, activityID s
 
 // loadOSMLiftCandidates fetches every OSM lift in PostGIS proximity of the
 // activity track, resolves the latest segment_version per lift (by version
-// number), and returns a slice in candidate order.
+// number, without withdrawn ones), and returns a slice in candidate order.
 // Lifts without a corresponding `segments` row (no segment_versions match) are
 // dropped — they cannot be snapped onto.
 func loadOSMLiftCandidates(ctx context.Context, db *database.DB, activityID, userID string) ([]lifts.OSMLiftCandidate, error) {
@@ -630,6 +630,7 @@ func loadOSMLiftCandidates(ctx context.Context, db *database.DB, activityID, use
 		JOIN LATERAL (
 			SELECT id FROM segment_versions sv
 			WHERE sv.segment_id = s.id
+			  AND sv.validity_basis <> 'rollback_retired'
 			ORDER BY sv.version_number DESC
 			LIMIT 1
 		) sv ON true,

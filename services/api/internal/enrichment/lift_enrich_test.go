@@ -1218,6 +1218,32 @@ func TestReplacedRecordingWithoutLiftSport(t *testing.T) {
 	}
 }
 
+// A withdrawn version of an imported lift is not used, also when it has the
+// highest number.
+func TestLiftCandidatesSkipWithdrawnVersion(t *testing.T) {
+	pool := liftTestPool(t)
+	user, activity, candidates, _ := liftBatchFixture(t, pool)
+	if _, err := pool.Exec(t.Context(), `
+		INSERT INTO segment_versions (segment_id, version_number, track, valid_from, created_by, validity_basis)
+		SELECT segment_id, 2, track, valid_from, created_by, 'rollback_retired' FROM segment_versions WHERE id=$1`,
+		candidates[0].SegmentVersionID); err != nil {
+		t.Fatal(err)
+	}
+	found, err := loadOSMLiftCandidates(t.Context(), &database.DB{Pool: pool}, activity, user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range found {
+		if c.SegmentID == candidates[0].SegmentID {
+			if c.SegmentVersionID != candidates[0].SegmentVersionID {
+				t.Fatalf("version = %s, want the first one", c.SegmentVersionID)
+			}
+			return
+		}
+	}
+	t.Fatalf("lift is missing in %d candidates", len(found))
+}
+
 func TestStage3BatchPersistsMatchingEffortAuditValues(t *testing.T) {
 	pool := liftTestPool(t)
 	user, activity, candidates, base := liftBatchFixture(t, pool)
