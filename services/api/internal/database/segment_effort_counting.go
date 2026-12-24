@@ -1,26 +1,56 @@
 package database
 
-// Several devices can record the same ride. Their recordings form a group, and
-// each traversal of a segment counts once per group.
+// Which activities count is decided by the views in activity_counting.go. Several
+// devices can record the same ride, and each traversal of a segment counts once
+// for all of them.
 
-// canonicalEffortRankSQL numbers the efforts of one traversal; the effort with
-// number 1 counts. It expects segment_efforts as se, recording_groups as rg
-// and the activity under the given alias. partition names further columns that
-// keep efforts apart, or is empty.
-func canonicalEffortRankSQL(activity, partition string) string {
+// effortCountingJoin adds to each effort se, as counting, what
+// skadia_activity_contributions says about its recording. The columns are NULL
+// for the source of a fused activity, whose result counts instead. OFFSET 0 keeps
+// the planner from joining the whole view, whose size it underestimates: the
+// recording of each effort is looked up by its id.
+const effortCountingJoin = `
+	LEFT JOIN LATERAL (
+		SELECT c.in_segments, c.main_activity_id, c.top_id
+		FROM skadia_activity_contributions c
+		WHERE c.activity_id = se.activity_id AND c.user_id IS NOT DISTINCT FROM se.user_id
+		OFFSET 0
+	) counting ON true`
+
+// effortCountsSQL holds for the one effort of each traversal that counts: that
+// of the primary recording or its legs, or else the oldest of the other
+// recordings that count. It expects segment_efforts as se and effortCountingJoin. The choice is
+// made among the rows of the query, so conditions on one recording belong
+// outside. partition names further columns that keep efforts apart, or is empty.
+func effortCountsSQL(partition string) string {
 	if partition != "" {
 		partition += ", "
 	}
-	return `ROW_NUMBER() OVER (
-		PARTITION BY ` + partition + `COALESCE(rg.id::text, ` + activity + `.id::text), se.started_at, se.elapsed_time_s, se.is_reverse
-		ORDER BY
-			CASE
-				WHEN rg.primary_activity_id IS NOT NULL AND ` + activity + `.id = rg.primary_activity_id THEN 0
-				WHEN COALESCE(` + activity + `.is_group_secondary, false) = false THEN 1
-				ELSE 2
-			END,
-			se.created_at ASC,
-			se.id ASC
+	return `(counting.in_segments IS TRUE AND ROW_NUMBER() OVER (
+		PARTITION BY counting.in_segments, se.segment_id, ` + partition + `counting.main_activity_id, se.started_at, se.elapsed_time_s, se.is_reverse
+		ORDER BY (counting.main_activity_id IN (se.activity_id, counting.top_id)) DESC, se.created_at, se.id
+	) = 1)`
+}
+
+// distinctEffortSQL holds for one effort of each traversal within an activity: a
+// repeated match can store the same traversal twice. It expects segment_efforts
+// as se.
+const distinctEffortSQL = `(ROW_NUMBER() OVER (
+		PARTITION BY se.activity_id, se.segment_id, se.started_at, se.elapsed_time_s, se.is_reverse
+		ORDER BY se.created_at, se.id
+	) = 1)`
+
+// CountedEffortsOfUserSQL is a subquery for FROM with the efforts of one user that
+// count, with all columns of segment_efforts. user is the parameter of the query
+// with the id of the user.
+func CountedEffortsOfUserSQL(user string) string {
+	return `(
+		SELECT * FROM (
+			SELECT se.*, ` + effortCountsSQL("") + ` AS counts
+			FROM segment_efforts se` + effortCountingJoin + `
+			WHERE se.user_id = ` + user + ` AND se.superseded_at IS NULL
+		) own_efforts
+		WHERE counts
 	)`
 }
 
@@ -68,21 +98,20 @@ const effortRanksSQL = `
 	) END AS own_rank`
 
 // ownEffortCountsSQL is a lateral subquery with the efforts of one user on one
-// segment: ridden_count counts all of them, private_ridden_count those that
-// segments.effort_count leaves out. Only the user themselves may see it.
+// segment that count: ridden_count is their number, private_ridden_count the
+// number of those that segments.effort_count leaves out. Only the user
+// themselves may see it.
 func ownEffortCountsSQL(segmentID, userID string) string {
 	return `LATERAL (
-		SELECT COUNT(*) FILTER (WHERE rn = 1)::int AS ridden_count,
-		       COUNT(*) FILTER (WHERE rn = 1 AND NOT counts_publicly)::int AS private_ridden_count
+		SELECT COUNT(*) FILTER (WHERE counts)::int AS ridden_count,
+		       COUNT(*) FILTER (WHERE counts AND NOT counts_publicly)::int AS private_ridden_count
 		FROM (
 			SELECT ` + effortCountsPubliclySQL("se", "a") + ` AS counts_publicly,
-			       ` + canonicalEffortRankSQL("a", "") + ` AS rn
+			       ` + effortCountsSQL("") + ` AS counts
 			FROM segment_efforts se
-			JOIN activities a ON se.activity_id = a.id
-			LEFT JOIN recording_group_members rgm ON rgm.activity_id = a.id
-			LEFT JOIN recording_groups rg ON rg.id = rgm.group_id
+			JOIN activities a ON se.activity_id = a.id` + effortCountingJoin + `
 			WHERE se.segment_id = ` + segmentID + `
-			  AND a.user_id = ` + userID + `
+			  AND se.user_id = ` + userID + `
 			  AND se.superseded_at IS NULL
 		) own_efforts
 	)`

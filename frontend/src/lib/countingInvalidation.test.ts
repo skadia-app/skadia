@@ -1,6 +1,6 @@
 import { QueryClient } from '@tanstack/react-query'
 import { describe, expect, it } from 'vitest'
-import { invalidateAfterCountingChange, invalidateAfterExclusionEdit } from './countingInvalidation'
+import { invalidateAfterCountingChange, invalidateAfterCountingEdit } from './countingInvalidation'
 
 describe('invalidateAfterCountingChange', () => {
   it('reaches everything that counts activities and nothing else', () => {
@@ -30,17 +30,18 @@ describe('invalidateAfterCountingChange', () => {
   })
 })
 
-describe('invalidateAfterExclusionEdit', () => {
-  const counted = { exclude_from_stats: false, exclude_from_heatmap: false }
+describe('invalidateAfterCountingEdit', () => {
+  const counted = { exclude_from_stats: false, exclude_from_heatmap: false, visibility: 'public' as const }
 
   it.each([
     [{}, false],
     [{ exclude_from_stats: true }, true],
     [{ exclude_from_heatmap: true }, true],
+    [{ visibility: 'private' as const }, true],
   ])('after %o', (change, refreshes) => {
     const qc = new QueryClient()
     qc.setQueryData(['pmc'], {})
-    invalidateAfterExclusionEdit(qc, counted, { ...counted, ...change })
+    invalidateAfterCountingEdit(qc, counted, { ...counted, ...change })
     expect(qc.getQueryState(['pmc'])?.isInvalidated).toBe(refreshes)
   })
 })

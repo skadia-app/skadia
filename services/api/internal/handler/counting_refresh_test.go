@@ -681,3 +681,50 @@ func TestCountingRefresh_PurgeBeforeRefresh(t *testing.T) {
 		t.Fatalf("%d efforts and athletes left", n)
 	}
 }
+
+// Ranks and counts of segments follow the exclusions and the visibility of the
+// activities, also for the other recordings of a group.
+func TestCountingRefresh_SegmentRanks(t *testing.T) {
+	e := newCountingEnv(t)
+	best, next, last := e.activity(1, 60, 90), e.activity(2, 40, 100), e.activity(3, 40, 110)
+	e.settle()
+	efforts := func() int { return e.count(`SELECT effort_count FROM segments WHERE id = $1`, e.segment) }
+	want := func(step string, ranks map[string]int, count int) {
+		t.Helper()
+		drainCountingRefresh(t, e.h, e.user)
+		e.wantRanks(ranks)
+		if n := efforts(); n != count || e.pending() != 0 {
+			t.Fatalf("%s: %d efforts, want %d; %d changes left", step, n, count, e.pending())
+		}
+	}
+	update := func(id string, u *model.ActivityUpdate) {
+		t.Helper()
+		if _, err := e.db.UpdateActivity(t.Context(), id, e.user, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all := map[string]int{best: 1, next: 2, last: 3}
+	want("fixture", all, 3)
+	update(best, &model.ActivityUpdate{ExcludeFromStats: new(true)})
+	want("excluded", map[string]int{best: 0, next: 1, last: 2}, 2)
+	update(best, &model.ActivityUpdate{ExcludeFromStats: new(false)})
+	want("counted again", all, 3)
+	update(best, &model.ActivityUpdate{Visibility: new("private")})
+	want("private", map[string]int{best: 0, next: 1, last: 2}, 2)
+	update(best, &model.ActivityUpdate{Visibility: new("public")})
+	want("public again", all, 3)
+
+	// The primary has no time on the segment. Whether it counts still decides
+	// for the group.
+	primary := insertGroupRefreshGPSActivity(t, e.db, e.user, e.gear, 1000)
+	group, err := e.db.GroupRecordings(t.Context(), e.user, []string{primary, best})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.SetRecordingGroupPrimary(t.Context(), e.user, group.ID, primary); err != nil {
+		t.Fatal(err)
+	}
+	want("grouped", all, 3)
+	update(primary, &model.ActivityUpdate{ExcludeFromStats: new(true)})
+	want("primary excluded", map[string]int{best: 0, next: 1, last: 2}, 2)
+}

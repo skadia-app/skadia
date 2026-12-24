@@ -47,10 +47,7 @@ func (db *DB) GetActivitySegmentEfforts(ctx context.Context, activityID string) 
 		       s.segment_type_meta,
 		       s.course_kind,
 		       cp.control_summary,
-		       ROW_NUMBER() OVER (
-		           PARTITION BY se.segment_id, se.started_at, se.elapsed_time_s, se.is_reverse
-		           ORDER BY se.created_at ASC, se.id ASC
-		       ) AS canonical_rank
+		       `+distinctEffortSQL+` AS is_distinct
 		FROM segment_efforts se
 		JOIN segments s ON s.id = se.segment_id
 		LEFT JOIN checkpoint_course_projection cp
@@ -76,7 +73,7 @@ func (db *DB) GetActivitySegmentEfforts(ctx context.Context, activityID string) 
 		       course_kind,
 		       control_summary
 		FROM ranked
-		WHERE canonical_rank = 1
+		WHERE is_distinct
 		ORDER BY started_at ASC`, activityID)
 	if err != nil {
 		return nil, fmt.Errorf("get activity segment efforts: %w", err)
@@ -170,7 +167,7 @@ func (db *DB) GetActivitySegmentEffortHistory(ctx context.Context, activityID, s
 	return efforts, nil
 }
 
-// GetSegmentPerformances retrieves all segment efforts for a specific segment from a given user.
+// GetSegmentPerformances retrieves the efforts of a user on a segment that count.
 // isReverse: nil = all directions, false = forward only, true = reverse only.
 func (db *DB) GetSegmentPerformances(ctx context.Context, segmentID, userID string, isReverse *bool) ([]model.SegmentPerformance, error) {
 	activityTitleSQL := ActivityDisplayTitleSQL("a")
@@ -190,11 +187,9 @@ func (db *DB) GetSegmentPerformances(ctx context.Context, segmentID, userID stri
 		g.name AS gear_name,
 		g.type AS gear_type,
 		a.timezone,
-		` + canonicalEffortRankSQL("a", "") + ` AS rn
+		` + effortCountsSQL("") + ` AS counts
 	FROM segment_efforts se
-	JOIN activities a ON se.activity_id = a.id
-	LEFT JOIN recording_group_members rgm ON rgm.activity_id = a.id
-	LEFT JOIN recording_groups rg ON rg.id = rgm.group_id
+	JOIN activities a ON se.activity_id = a.id` + effortCountingJoin + `
 	LEFT JOIN activity_gear_assignments aga ON aga.activity_id = a.id AND aga.role_key = 'primary' AND aga.user_id = a.user_id
 	LEFT JOIN gear g ON g.id = aga.gear_id AND g.user_id = a.user_id
 	WHERE se.segment_id = $1
@@ -212,7 +207,7 @@ func (db *DB) GetSegmentPerformances(ctx context.Context, segmentID, userID stri
 	       sport_type, sub_type, title, is_reverse, gear_id, gear_name,
 	       gear_type, timezone
 	FROM ranked
-	WHERE rn = 1
+	WHERE counts
 	ORDER BY started_at DESC`
 
 	rows, err := db.Pool.Query(ctx, query, args...)

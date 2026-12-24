@@ -111,20 +111,38 @@ func loadRuleInputMetadata(ctx context.Context, q dbQueryer, userID string, ids 
 	})
 }
 
-// Rank before filtering to the chunk. Ties share the same position, with
-// gaps matching the number of strictly faster efforts.
+// getRuleSegmentEfforts ranks each effort among those of the user that count.
+// Equal times share a position, with gaps matching the number of strictly
+// faster efforts.
+//
+// The efforts of the activity itself always take part, and those of the other
+// recordings of its group never do. Otherwise a rule that leaves out the best
+// time would change its own input, and the activity would count again the next
+// time. Legs of the same multisport activity compare with each other, whatever
+// the other recordings of the group have. The hidden source of a fused activity
+// belongs to no group here: it compares with the result as well.
 func getRuleSegmentEfforts(ctx context.Context, q dbQueryer, userID string, ids []string) (map[string][]map[string]any, error) {
 	rows, err := q.Query(ctx, `
 		WITH chunk_segments AS (
 			SELECT DISTINCT segment_id
 			FROM segment_efforts
 			WHERE user_id = $1 AND activity_id = ANY($2::uuid[]) AND superseded_at IS NULL
-		), ranked AS (
+		), efforts AS (
 			SELECT se.activity_id, se.segment_id, se.elapsed_time_s, se.started_at, se.id,
-			       rank() OVER (PARTITION BY se.segment_id ORDER BY se.elapsed_time_s) AS position
+			       counting.main_activity_id, counting.top_id,
+			       `+effortCountsSQL("")+` AS counts,
+			       `+effortCountsSQL("counting.top_id")+` AS counts_in_top,
+			       `+distinctEffortSQL+` AS is_distinct
 			FROM segment_efforts se
-			JOIN chunk_segments cs ON cs.segment_id = se.segment_id
+			JOIN chunk_segments cs ON cs.segment_id = se.segment_id`+effortCountingJoin+`
 			WHERE se.user_id = $1 AND se.superseded_at IS NULL
+		), ranked AS (
+			SELECT activity_id, segment_id, elapsed_time_s, started_at, id,
+			       1 + COUNT(*) FILTER (WHERE counts) OVER (PARTITION BY segment_id `+fasterEffortsFrame+`)
+			         - COUNT(*) FILTER (WHERE counts) OVER (PARTITION BY segment_id, main_activity_id `+fasterEffortsFrame+`)
+			         + COUNT(*) FILTER (WHERE counts_in_top) OVER (PARTITION BY segment_id, main_activity_id, top_id `+fasterEffortsFrame+`)
+			         + COALESCE(SUM(is_distinct::int - counts_in_top::int) OVER (PARTITION BY segment_id, activity_id `+fasterEffortsFrame+`), 0) AS position
+			FROM efforts
 		)
 		SELECT activity_id, segment_id, elapsed_time_s, position
 		FROM ranked
@@ -147,3 +165,6 @@ func getRuleSegmentEfforts(ctx context.Context, q dbQueryer, userID string, ids 
 	}
 	return efforts, rows.Err()
 }
+
+// fasterEffortsFrame limits a window to the strictly faster efforts.
+const fasterEffortsFrame = `ORDER BY elapsed_time_s RANGE BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING`

@@ -145,7 +145,7 @@ func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQu
 		       u.display_name,
 		       g.name AS gear_name,
 		       ` + effortCountsPubliclySQL("se", "act") + ` AND ` + effortNotHeldSQL("se") + ` AS counts_publicly,
-		       ` + canonicalEffortRankSQL("act", "") + ` = 1 AS counts
+		       ` + effortCountsSQL("") + ` AS counts
 		FROM segment_efforts se
 		JOIN segments s ON s.id = se.segment_id
 		JOIN segment_versions sv ON sv.id = se.segment_version_id
@@ -155,9 +155,7 @@ func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQu
 			LEFT JOIN segment_leaderboard_equivalence_group_versions current_gv
 			       ON current_gv.segment_version_id = se.segment_version_id
 			      AND current_gv.leaderboard_surface = 'default'
-			      AND current_gv.retired_at IS NULL
-			LEFT JOIN recording_group_members rgm ON rgm.activity_id = act.id
-		LEFT JOIN recording_groups rg ON rg.id = rgm.group_id
+			      AND current_gv.retired_at IS NULL` + effortCountingJoin + `
 		WHERE se.segment_id = $1 AND se.in_leaderboard = true
 		  AND se.superseded_at IS NULL`
 	args := segmentQueryArgs{q.SegmentID}
@@ -322,15 +320,13 @@ func UpdateSegmentEffortRanksTx(ctx context.Context, tx pgx.Tx, segmentID string
 			       COALESCE(current_gv.group_id, se.leaderboard_equivalence_group_id) AS equivalence_group_id,
 			       se.leaderboard_sport_type, se.leaderboard_direction,
 			       `+effortCountsPubliclySQL("se", "a")+` AS counts_publicly,
-			       `+canonicalEffortRankSQL("a", "COALESCE(current_gv.group_id, se.leaderboard_equivalence_group_id)")+` = 1 AS counts
+			       `+effortCountsSQL("COALESCE(current_gv.group_id, se.leaderboard_equivalence_group_id)")+` AS counts
 			FROM segment_efforts se
 			JOIN activities a ON a.id = se.activity_id
 			LEFT JOIN segment_leaderboard_equivalence_group_versions current_gv
 			       ON current_gv.segment_version_id = se.segment_version_id
 			      AND current_gv.leaderboard_surface = 'default'
-			      AND current_gv.retired_at IS NULL
-			LEFT JOIN recording_group_members rgm ON rgm.activity_id = a.id
-			LEFT JOIN recording_groups rg ON rg.id = rgm.group_id
+			      AND current_gv.retired_at IS NULL`+effortCountingJoin+`
 			WHERE se.segment_id = $1
 			  AND se.in_leaderboard = true
 			  AND se.superseded_at IS NULL
@@ -369,20 +365,18 @@ func UpdateSegmentEffortRanksTx(ctx context.Context, tx pgx.Tx, segmentID string
 		WITH canonical AS (
 			SELECT se.user_id,
 			       `+effortCountsPubliclySQL("se", "a")+` AS counts_publicly,
-			       `+canonicalEffortRankSQL("a", "")+` AS canonical_rank
+			       `+effortCountsSQL("")+` AS counts
 			FROM segment_efforts se
-			JOIN activities a ON a.id = se.activity_id
-			LEFT JOIN recording_group_members rgm ON rgm.activity_id = a.id
-			LEFT JOIN recording_groups rg ON rg.id = rgm.group_id
+			JOIN activities a ON a.id = se.activity_id`+effortCountingJoin+`
 			WHERE se.segment_id = $1
 			  AND se.superseded_at IS NULL
 		)
 		UPDATE segments SET
 			effort_count = (
-				SELECT COUNT(*) FROM canonical WHERE canonical_rank = 1 AND counts_publicly
+				SELECT COUNT(*) FROM canonical WHERE counts AND counts_publicly
 			),
 			athlete_count = (
-				SELECT COUNT(DISTINCT user_id) FROM canonical WHERE canonical_rank = 1 AND counts_publicly
+				SELECT COUNT(DISTINCT user_id) FROM canonical WHERE counts AND counts_publicly
 			)
 		WHERE id = $1`, segmentID)
 	if err != nil {
