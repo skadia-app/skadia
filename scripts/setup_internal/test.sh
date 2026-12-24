@@ -2409,6 +2409,132 @@ test_secure_env_set_collapses_duplicates_and_keeps_crlf() {
     grep -q $'^KEY=new\r$' "$tmp/crlf.env" || fail "KEY was not replaced"
 }
 
+test_secure_env_get_reads_quotes_and_comments() {
+    local tmp
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' RETURN
+    # Text after "=", expected value.
+    local cases=(
+        'plain' 'plain'            'a#b' 'a#b'                '#x' '#x'
+        'a #b' 'a'                 '  a b  # c # d' 'a b'     $'a\t#b' 'a'
+        'abc  ' 'abc'              '' ''                      '   ' ''
+        ' # note' ''               '""' ''                    "'' # note" ''
+        '"a # b"  # c' 'a # b'     '" a "' ' a '              "'a\$b\\'" 'a$b\'
+        '"a\"b"' 'a"b'             '"a\\"' 'a\'               '"\\\$b\"" # "x"' '\$b"'
+        '$HOME/x' '$HOME/x'        'a\b' 'a\b'                'a"b"' 'a"b"'
+        'abc' 'abc'                $'crlf\r' 'crlf'           $'"cr lf" # c\r' 'cr lf'
+        # Not fully understood: unchanged.
+        '"open' '"open'            "'open # x" "'open # x"    '"a\nb"' '"a\nb"'
+        '"a" b' '"a" b'            "'it\\'s'" "'it\\'s'"      '"a\"' '"a\"'
+    )
+    (
+        # shellcheck source=scripts/lib/secure_env.sh
+        source "$ROOT/scripts/lib/secure_env.sh"
+        local i got
+        for ((i = 0; i < ${#cases[@]}; i += 2)); do
+            printf 'OTHER_KEY=x\nKEY=%s\nLAST=y\n' "${cases[i]}" > "$tmp/.env"
+            got="$(secure_env_get "$tmp/.env" KEY)"
+            [ "$got" = "${cases[i + 1]}" ] || fail "KEY=${cases[i]} reads as '$got', want '${cases[i + 1]}'"
+            # The CR belongs to the line ending, not to the text.
+            [ "$(secure_env_get_raw "$tmp/.env" KEY)" = "${cases[i]%$'\r'}" ] || fail "KEY=${cases[i]}: raw text differs"
+            if secure_env_is_set "$tmp/.env" KEY; then got="set"; else got=""; fi
+            [ "$got" = "${cases[i + 1]:+set}" ] || fail "KEY=${cases[i]} is_set: '$got'"
+        done
+        [ -z "$(secure_env_get "$tmp/.env" MISSING)" ] || fail "a missing key has a value"
+        if secure_env_is_set "$tmp/missing" KEY; then fail "a key in a missing file is set"; fi
+    )
+}
+
+test_secure_env_set_keeps_the_line_of_an_unchanged_value() {
+    local tmp
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' RETURN
+    (
+        # shellcheck source=scripts/lib/secure_env.sh
+        source "$ROOT/scripts/lib/secure_env.sh"
+        local text
+        install -m 0600 /dev/null "$tmp/.env"
+        for text in 'KEY="a b"  # note' "KEY='a b'" 'KEY=a b   # note'; do
+            printf '%s\n' "$text" > "$tmp/.env"
+            secure_env_set "$tmp/.env" KEY 'a b' true
+            [ "$(< "$tmp/.env")" = "$text" ] || fail "'$text' became '$(< "$tmp/.env")'"
+            secure_env_set "$tmp/.env" KEY 'c&\d' true
+            [ "$(< "$tmp/.env")" = 'KEY=c&\d' ] || fail "wrong new value: $(< "$tmp/.env")"
+        done
+        # Repeated lines become one, written as the first.
+        printf 'KEY="a # b"\r\nKEY="a # b"\r\n' > "$tmp/.env"
+        secure_env_set "$tmp/.env" KEY 'a # b' true
+        [ "$(< "$tmp/.env")" = $'KEY="a # b"\r' ] || fail "repeated lines became $(< "$tmp/.env")"
+        # Compose could take the comment for the value.
+        printf 'KEY=  # note\n' > "$tmp/.env"
+        secure_env_set "$tmp/.env" KEY '' true
+        [ "$(< "$tmp/.env")" = 'KEY=' ] || fail "comment kept behind an empty value: $(< "$tmp/.env")"
+        secure_env_set "$tmp/.env" NEW '' true
+        [ "$(< "$tmp/.env")" = $'KEY=\nNEW=' ] || fail "an empty new key was not written: $(< "$tmp/.env")"
+    )
+}
+
+test_setup_understands_quoted_and_commented_values() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    install_fake_init_garage "$tmp"
+    cat > "$tmp/lines" <<'ENV'
+SKADIA_DEPLOYMENT_PROFILE='full'
+SKADIA_DATA_ROOT="./my data"  # moved
+STORAGE_BACKEND="s3"
+SKADIA_S3_PROVIDER=local-garage  # compatibility hint: local-garage | external
+S3_ENDPOINT='http://garage:3900'
+S3_BUCKET="own-originals" # photos
+COMPOSE_FILE="docker-compose.yml"
+S3_ACCESS_KEY="abc\n"
+GARAGE_RPC_SECRET="quoted-rpc"
+GARAGE_ADMIN_TOKEN='quoted-token'
+GARAGE_SECRET_KEY='abc$HOME'
+OAUTH_ENCRYPTION_KEY="original" # keep
+REGISTRATION_MODE=approval # ask me first
+ENV
+    cp "$tmp/lines" "$tmp/.env"
+    cat >> "$tmp/.env" <<'ENV'
+DATABASE_URL="postgres://skadia:skadia_dev_password@${DB_HOST}/skadia"  # local
+JWT_SECRET=  # not chosen yet
+SETTINGS_ENCRYPTION_KEY=""
+ENV
+
+    run_setup "$tmp"
+
+    if grep -vxFf "$tmp/.env" "$tmp/lines"; then
+        fail "setup rewrote lines whose value did not change"
+    fi
+    assert_env "$tmp/.env" "SKADIA_STORAGE_MODE" "s3-local-garage"
+    assert_env "$tmp/.env" "COMPOSE_PROFILES" "full-local-data,s3"
+    assert_env_matches "$tmp/.env" "JWT_SECRET" '^[0-9a-f]{64}$'
+    assert_env_matches "$tmp/.env" "SETTINGS_ENCRYPTION_KEY" '^[0-9a-f]{64}$'
+    assert_env_matches "$tmp/.env" "DATABASE_URL" '^"postgres://skadia:[0-9a-f]{32}@\$\{DB_HOST\}/skadia"  # local$'
+    # Copied as written, so Compose reads the same value from both keys.
+    assert_env "$tmp/.env" "S3_SECRET_KEY" "'abc\$HOME'"
+    assert_env "$tmp/.env" "GARAGE_ACCESS_KEY" '"abc\n"'
+    assert_contains 'rpc_secret = "quoted-rpc"' "$tmp/garage/garage.toml"
+    assert_contains 'admin_token = "quoted-token"' "$tmp/garage/garage.toml"
+    [ -d "$tmp/my data/garage/meta" ] || fail "the quoted data root was not used"
+    assert_contains "Registration mode (approval)" "$tmp/out"
+}
+
+test_setup_refuses_different_definitions_of_a_key() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    printf 'OAUTH_ENCRYPTION_KEY=""\nDOMAIN=same\nOAUTH_ENCRYPTION_KEY=  "original"\nDOMAIN=same\r\nS3_REGION=a\n  S3_REGION=b\n# DOMAIN=example\n' > "$tmp/.env"
+    cp "$tmp/.env" "$tmp/before"
+
+    if run_setup "$tmp"; then fail "setup accepted two values for one key"; fi
+
+    assert_contains "more than once with different values: OAUTH_ENCRYPTION_KEY S3_REGION" "$tmp/out"
+    assert_not_contains "original" "$tmp/out"
+    cmp "$tmp/before" "$tmp/.env" || fail "setup changed .env"
+    [ ! -e "$tmp/data" ] || fail "setup created data directories"
+}
+
 new_compose_fixture() {
     local tmp
     tmp="$(mktemp -d)"
@@ -2431,7 +2557,7 @@ test_compose_wrapper_uses_configured_runtime_and_path_guard() {
     local tmp
     tmp="$(new_compose_fixture)"
     trap 'rm -rf "$tmp"' RETURN
-    printf 'SKADIA_CONTAINER_RUNTIME=podman\n' > "$tmp/.env"
+    printf 'SKADIA_CONTAINER_RUNTIME="podman"  # installed\n' > "$tmp/.env"
     chmod 0600 "$tmp/.env"
 
     SKADIA_TEST_COMMAND_LOG="$tmp/commands.log" PATH="$tmp/bin:$PATH" "$tmp/scripts/compose.sh" exec -T postgres true

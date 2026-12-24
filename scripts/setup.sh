@@ -139,6 +139,24 @@ env_get() {
     secure_env_get ".env" "$key"
 }
 
+# env_get_raw KEY — prints the text as written, to copy it to another key or edit it
+env_get_raw() {
+    local key="$1"
+    secure_env_get_raw ".env" "$key"
+}
+
+# env_replace_password URL_KEY OLD NEW — replaces a password inside a database URL
+env_replace_password() {
+    local url
+    url="$(env_get_raw "$1")"
+    url="${url//"$2"/$3}"
+    if [[ "$url" != *"$3"* ]]; then
+        error "Could not replace the placeholder password in $1. Set your own password there, then re-run setup."
+        exit 1
+    fi
+    env_set "$1" "$url"
+}
+
 # env_is_set KEY — returns 0 if key exists with a non-empty value
 env_is_set() {
     local key="$1"
@@ -150,8 +168,10 @@ env_is_set_or_file() {
     env_is_set "$key" || env_is_set "${key}_FILE"
 }
 
+# env_get_secret_or_file KEY [READER] — READER is env_get (default) or env_get_raw
 env_get_secret_or_file() {
     local key="$1"
+    local reader="${2:-env_get}"
     local file
     file="$(env_get "${key}_FILE")"
     if [ -n "$file" ]; then
@@ -162,7 +182,7 @@ env_get_secret_or_file() {
         sed -n '1p' "$file"
         return 0
     fi
-    env_get "$key"
+    "$reader" "$key"
 }
 
 env_key_exists() {
@@ -207,6 +227,8 @@ canonicalize_path() {
     fi
     printf '%s%s\n' "$base" "$suffix"
 }
+
+secure_env_require_unique_keys .env
 
 DEPLOYMENT_TARGET="${CLI_TARGET:-${SKADIA_DEPLOYMENT_TARGET:-}}"
 if [ -z "$DEPLOYMENT_TARGET" ]; then
@@ -1089,11 +1111,11 @@ if [[ "$_pg_val" == "skadia_dev_password" || -z "$_pg_val" ]]; then
     else
         _pg_new="$(gen_hex_bytes 16)"
         require_secret "$_pg_new" "POSTGRES_PASSWORD"
-        env_set "POSTGRES_PASSWORD" "$_pg_new"
         _db_url=$(env_get "DATABASE_URL")
         if [[ "$_db_url" == *"skadia_dev_password"* ]]; then
-            env_set "DATABASE_URL" "${_db_url//skadia_dev_password/$_pg_new}"
+            env_replace_password "DATABASE_URL" "skadia_dev_password" "$_pg_new"
         fi
+        env_set "POSTGRES_PASSWORD" "$_pg_new"
         GENERATED_SECRETS["POSTGRES_PASSWORD"]="$_pg_new"
         ok "POSTGRES_PASSWORD generated."
     fi
@@ -1109,11 +1131,11 @@ _readonly_val=$(env_get "READONLY_PASSWORD")
 if [[ "$_readonly_val" == "skadia_readonly_password" || -z "$_readonly_val" || "$_readonly_val" == "$(env_get "POSTGRES_PASSWORD")" ]]; then
     _readonly_new="$(gen_hex_bytes 16)"
     require_secret "$_readonly_new" "READONLY_PASSWORD"
-    env_set "READONLY_PASSWORD" "$_readonly_new"
     _readonly_url=$(env_get "READONLY_DATABASE_URL")
     if [[ "$_readonly_url" == *"skadia_readonly_password"* ]]; then
-        env_set "READONLY_DATABASE_URL" "${_readonly_url//skadia_readonly_password/$_readonly_new}"
+        env_replace_password "READONLY_DATABASE_URL" "skadia_readonly_password" "$_readonly_new"
     fi
+    env_set "READONLY_PASSWORD" "$_readonly_new"
     GENERATED_SECRETS["READONLY_PASSWORD"]="$_readonly_new"
     if [[ -n "$_readonly_url" && "$_readonly_url" != *"skadia_readonly_password"* ]]; then
         warn "Update READONLY_DATABASE_URL for direct runs with the new READONLY_PASSWORD before starting the API."
@@ -1173,7 +1195,7 @@ ensure_local_garage_s3_credentials() {
     _access=$(env_get_secret_or_file "S3_ACCESS_KEY")
     if [ -z "$_access" ] || [ "$_access" = "skadia-dev-key" ]; then
         if [ -n "$_garage_access" ] && [ "$_garage_access" != "skadia-dev-key" ]; then
-            _access="$_garage_access"
+            _access=$(env_get_secret_or_file "GARAGE_ACCESS_KEY" env_get_raw)
             if env_is_set "GARAGE_ACCESS_KEY"; then
                 _access_source="garage-inline"
             else
@@ -1190,6 +1212,7 @@ ensure_local_garage_s3_credentials() {
         ok "S3_ACCESS_KEY set for local Garage."
     elif env_is_set "S3_ACCESS_KEY"; then
         _access_source="s3-inline"
+        _access=$(env_get_secret_or_file "S3_ACCESS_KEY" env_get_raw)
     else
         _access_source="s3-file"
     fi
@@ -1201,7 +1224,7 @@ ensure_local_garage_s3_credentials() {
     _secret=$(env_get_secret_or_file "S3_SECRET_KEY")
     if [ -z "$_secret" ] || [ "$_secret" = "skadia-dev-secret" ]; then
         if [ -n "$_garage_secret" ] && [ "$_garage_secret" != "skadia-dev-secret" ]; then
-            _secret="$_garage_secret"
+            _secret=$(env_get_secret_or_file "GARAGE_SECRET_KEY" env_get_raw)
             if env_is_set "GARAGE_SECRET_KEY"; then
                 _secret_source="garage-inline"
             else
@@ -1215,7 +1238,7 @@ ensure_local_garage_s3_credentials() {
         if [ -n "$_secret" ]; then
             if [ "$_secret_source" != "garage-file" ]; then
                 env_set "S3_SECRET_KEY" "$_secret"
-                GENERATED_SECRETS["S3_SECRET_KEY"]="$_secret"
+                GENERATED_SECRETS["S3_SECRET_KEY"]="$(env_get "S3_SECRET_KEY")"
             fi
             ok "S3_SECRET_KEY generated for local Garage."
         else
@@ -1228,7 +1251,7 @@ ensure_local_garage_s3_credentials() {
     fi
     if { [ -z "$_garage_secret" ] || [ "$_garage_secret" = "skadia-dev-secret" ]; } \
         && { [ "$_secret_source" = "generated" ] || [ "$_secret_source" = "s3-inline" ]; }; then
-        env_set "GARAGE_SECRET_KEY" "$(env_get "S3_SECRET_KEY")"
+        env_set "GARAGE_SECRET_KEY" "$(env_get_raw "S3_SECRET_KEY")"
     fi
 }
 

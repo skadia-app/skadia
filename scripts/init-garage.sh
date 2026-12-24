@@ -34,18 +34,22 @@ source "$PROJECT_ROOT/scripts/lib/runtime.sh"
 # shellcheck source=scripts/lib/secret_gen.sh
 source "$PROJECT_ROOT/scripts/lib/secret_gen.sh"
 
+secure_env_require_unique_keys .env
+
 env_file_get() {
     local key="$1"
     secure_env_get ".env" "$key"
 }
 
+# env_get KEY [READER] — READER is secure_env_get_raw to copy a value to another key
 env_get() {
     local key="$1"
+    local reader="${2:-secure_env_get}"
     if [ -n "${!key-}" ]; then
         printf '%s\n' "${!key}"
         return 0
     fi
-    env_file_get "$key"
+    "$reader" ".env" "$key"
 }
 
 env_is_set() {
@@ -241,6 +245,8 @@ else
 fi
 
 _s3_access_inline="$(env_get S3_ACCESS_KEY)"
+_s3_access_raw="$(env_get S3_ACCESS_KEY secure_env_get_raw)"
+[ "$_s3_access_inline" != "skadia-dev-key" ] || _s3_access_inline=""
 _s3_access_file="$(env_get S3_ACCESS_KEY_FILE)"
 _garage_access_inline="$(env_get GARAGE_ACCESS_KEY)"
 _garage_access_file="$(env_get GARAGE_ACCESS_KEY_FILE)"
@@ -270,10 +276,10 @@ if [ -z "$S3_ACCESS_KEY" ] || [ "$S3_ACCESS_KEY" = "skadia-dev-key" ]; then
     fi
 fi
 if [ "$access_source" = "garage-inline" ] && { [ -z "$(env_file_get S3_ACCESS_KEY)" ] || [ "$(env_file_get S3_ACCESS_KEY)" = "skadia-dev-key" ]; }; then
-    env_set S3_ACCESS_KEY "$S3_ACCESS_KEY"
+    env_set S3_ACCESS_KEY "$(env_get GARAGE_ACCESS_KEY secure_env_get_raw)"
 fi
 if [ "$access_source" = "s3-inline" ] && { [ -z "$(env_file_get GARAGE_ACCESS_KEY)" ] || [ "$(env_file_get GARAGE_ACCESS_KEY)" = "skadia-dev-key" ]; }; then
-    env_set GARAGE_ACCESS_KEY "$S3_ACCESS_KEY"
+    env_set GARAGE_ACCESS_KEY "$_s3_access_raw"
 fi
 
 _s3_secret_inline="$(env_get S3_SECRET_KEY)"
@@ -306,7 +312,9 @@ if [ -z "$S3_SECRET_KEY" ] || [ "$S3_SECRET_KEY" = "skadia-dev-secret" ]; then
         secret_source="generated"
     fi
     if [ -n "$S3_SECRET_KEY" ]; then
-        if [ "$secret_source" = "generated" ] || [ "$secret_source" = "garage-inline" ]; then
+        if [ "$secret_source" = "garage-inline" ]; then
+            env_set S3_SECRET_KEY "$(env_get GARAGE_SECRET_KEY secure_env_get_raw)"
+        elif [ "$secret_source" = "generated" ]; then
             env_set S3_SECRET_KEY "$S3_SECRET_KEY"
         fi
         if [ "$secret_source" = "generated" ] || [ "$secret_source" = "s3-inline" ]; then
