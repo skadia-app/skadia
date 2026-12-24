@@ -182,22 +182,7 @@ func mountAPIRoutes(
 			r.Get("/coverage/info", h.CoverageBuildInfo)
 			r.Get("/coverage/tiles/*", h.CoverageTile)
 
-			// Training Zones
-			r.Get("/training-zones", h.GetTrainingZonesAll)
-			r.Put("/training-zones", h.UpdateTrainingZones)
-
-			// Best Efforts
-			r.Get("/personal-records", h.GetBestEffortRecords)
-			r.Get("/personal-records/history", h.GetPRHistory)
-			r.Get("/best-effort-exclusions", h.GetBestEffortExclusions)
-			r.Post("/best-effort-exclusions", h.AddBestEffortExclusion)
-			r.Delete("/best-effort-exclusions/{activityID}/{category}", h.RemoveBestEffortExclusion)
-			r.Post("/best-efforts/recalc", h.RecalcBestEfforts)
-
-			r.Get("/workouts", h.HandleListWorkouts)
-			r.Get("/workouts/{id}", h.HandleGetWorkout)
-			r.Get("/stats/pmc", h.GetPMC)
-			r.Get("/stats/power-curve", h.GetPowerCurve)
+			mountTrainingRoutes(r, h, analyticsHandler)
 
 			r.Get("/privacy-zones", h.ListPrivacyZones)
 			r.Post("/privacy-zones", h.CreatePrivacyZone)
@@ -500,16 +485,6 @@ func mountAPIRoutes(
 
 			// Chat
 			r.Mount("/chat", h.ChatRoutes())
-
-			// Analytics
-			r.Mount("/analytics", analyticsHandler.Routes())
-
-			// ML Status
-			r.Get("/ml/status", analyticsHandler.GetMLStatus)
-
-			// Running Form
-			r.Get("/running-form/baseline", h.GetRunningFormBaseline)
-			r.Get("/running-form/trend", h.GetRunningFormTrend)
 
 			// Mobile: Device Registration (FCM/APNs)
 			r.Post("/devices/register", h.RegisterDevice)
