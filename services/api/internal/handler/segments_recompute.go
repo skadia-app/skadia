@@ -184,10 +184,9 @@ func (h *Handler) RecomputeSegment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	runID, total, err := h.DB.SeedSegmentRecalculationRun(r.Context(), userID, database.SegmentRecalculationScope{
-		SegmentID:       id,
-		OwnerUserID:     userID,
-		IncludeAllUsers: false,
-		OperationID:     operationID,
+		SegmentID:   id,
+		Audience:    database.SegmentUser(userID),
+		OperationID: operationID,
 	}, "manual segment recompute", map[string]any{
 		"source":      "manual_recompute",
 		"visibility":  "user_visible",

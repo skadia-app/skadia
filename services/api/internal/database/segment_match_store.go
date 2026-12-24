@@ -181,7 +181,7 @@ func (db *DB) StoreSegmentMatch(ctx context.Context, scope SegmentMatchScope, ma
 		return nil, err
 	}
 	if claim != nil {
-		if err := CompleteSegmentRecalculationActivityTx(ctx, tx, *claim, result); err != nil {
+		if err := endSegmentRecalculationActivityTx(ctx, tx, *claim, segmentRecalculationOutcome{status: "completed", efforts: result}); err != nil {
 			return nil, err
 		}
 	}
@@ -210,20 +210,26 @@ func lockSegmentMatchTx(ctx context.Context, tx pgx.Tx, scope SegmentMatchScope,
 	return segmentIDs, lockSegmentsOfEffortsTx(ctx, tx, segmentIDs)
 }
 
-// checkSegmentMatchClaimTx locks the claimed activity of a run. If the user may
-// not see the segment, it ends the activity as skipped and returns true.
+// checkSegmentMatchClaimTx locks the claimed activity of a run. If the run has
+// ended or the user may not see the segment, it ends the activity as skipped and
+// returns true.
 func checkSegmentMatchClaimTx(ctx context.Context, tx pgx.Tx, claim SegmentRecalculationActivityClaim) (skipped bool, err error) {
-	if err := ValidateSegmentRecalculationActivityClaimTx(ctx, tx, claim); err != nil {
+	unfinished, err := lockSegmentRecalculationActivityTx(ctx, tx, claim)
+	if err != nil {
 		return false, err
 	}
-	visible, err := StoredRuleSegment(tx)(ctx, claim.UserID, claim.SegmentID)
-	if err != nil {
-		return false, fmt.Errorf("check access to a recalculated segment: %w", err)
+	reason := segmentRecalculationSkipRunEnded
+	if unfinished {
+		visible, err := StoredRuleSegment(tx)(ctx, claim.UserID, claim.SegmentID)
+		if err != nil {
+			return false, fmt.Errorf("check access to a recalculated segment: %w", err)
+		}
+		if visible {
+			return false, nil
+		}
+		reason = segmentRecalculationSkipNotVisible
 	}
-	if visible {
-		return false, nil
-	}
-	return true, skipSegmentRecalculationActivityTx(ctx, tx, claim, segmentRecalculationSkipNotVisible)
+	return true, endSegmentRecalculationActivityTx(ctx, tx, claim, segmentRecalculationOutcome{status: "skipped", errorCode: reason})
 }
 
 // lockSegmentsOfEffortsTx keeps the segments from being deleted and their

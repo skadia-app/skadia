@@ -111,16 +111,17 @@ func TestSegmentEffortsMatchTheStoredState(t *testing.T) {
 	matched := []storedEffort{{15, "cycling"}}
 	for name, tc := range map[string]struct {
 		startsFar bool
+		newRun    bool
 		change    func(t *testing.T, e *importedLiftEnv, segmentID string)
 		want      []storedEffort
 	}{
 		"segment moves away": {change: func(t *testing.T, e *importedLiftEnv, segmentID string) {
 			e.moveCourse(t, segmentID, testCourseFar)
 		}},
-		"segment moves away and is recalculated": {change: func(t *testing.T, e *importedLiftEnv, segmentID string) {
+		"segment moves away and is recalculated": {newRun: true, change: func(t *testing.T, e *importedLiftEnv, segmentID string) {
 			e.moveCourse(t, segmentID, testCourseFar)
 			if _, _, err := e.h.DB.SeedSegmentRecalculationRun(t.Context(), e.userID, database.SegmentRecalculationScope{
-				SegmentID: segmentID, OwnerUserID: e.userID, OperationID: uuid.NewString(),
+				SegmentID: segmentID, Audience: database.SegmentUser(e.userID), OperationID: uuid.NewString(),
 			}, "test", nil); err != nil {
 				t.Fatalf("seed run: %v", err)
 			}
@@ -158,8 +159,12 @@ func TestSegmentEffortsMatchTheStoredState(t *testing.T) {
 				if err := write(t, h, e, segmentID); err != nil {
 					t.Fatal(err)
 				}
-				if *attempts != 2 {
-					t.Errorf("matched %d times, want 2", *attempts)
+				wantAttempts := 2
+				if tc.newRun && writer == "run" {
+					wantAttempts++ // the worker goes on to the new run
+				}
+				if *attempts != wantAttempts {
+					t.Errorf("matched %d times, want %d", *attempts, wantAttempts)
 				}
 				e.h.processSegmentRecalculationRuns(t.Context())
 				if got := e.efforts(t, segmentID); fmt.Sprint(got) != fmt.Sprint(tc.want) {
@@ -298,8 +303,12 @@ func TestSegmentMatchGivesUpAfterRepeatedChanges(t *testing.T) {
 			if err := write(t, h, e, e.drawn); err == nil {
 				t.Error("no error")
 			}
-			if id, _ := e.current(t, e.drawn); id != e.drawnEffort || *attempts != 3 {
-				t.Errorf("effort %s after %d matches, want the old one after 3", id, *attempts)
+			want := 3
+			if writer == "run" {
+				want++ // ending the failed activity takes the same lock
+			}
+			if id, _ := e.current(t, e.drawn); id != e.drawnEffort || *attempts != want {
+				t.Errorf("effort %s after %d locks of the activity, want the old one after %d", id, *attempts, want)
 			}
 		})
 	}
@@ -373,4 +382,32 @@ func (e *importedLiftEnv) points(every time.Duration) []model.StreamPoint {
 		})
 	}
 	return points
+}
+
+// A run whose activities are locked by another process for a moment is not left
+// behind: that process may be stopped before it gets to them.
+func TestWorkerWaitsForLockedRun(t *testing.T) {
+	e := newImportedLiftEnv(t)
+	runID := e.queueRun(t, e.drawn)
+	tx, err := e.h.DB.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background()) //nolint:errcheck
+	if _, err := tx.Exec(t.Context(), `SELECT 1 FROM segment_recalculation_runs WHERE id = $1 FOR UPDATE`, runID); err != nil {
+		t.Fatal(err)
+	}
+	unlocked := make(chan error, 1)
+	time.AfterFunc(500*time.Millisecond, func() { unlocked <- tx.Rollback(context.Background()) })
+	e.h.processSegmentRecalculationRuns(t.Context())
+	if err := <-unlocked; err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	if err := e.h.DB.Pool.QueryRow(t.Context(), `SELECT status FROM segment_recalculation_runs WHERE id = $1`, runID).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "completed" {
+		t.Errorf("run is %s after its lock was released, want completed", status)
+	}
 }

@@ -224,6 +224,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - A change of an activity or a segment during an import or a recalculation no longer leaves segment times of the former state.
 - After a change of the period in which a version of a segment applies, all times of the activities in that period are recalculated. Before, a time after the end of the period could remain next to the new one.
 - You keep your times on a shared segment if you cannot see it while it is recalculated. Before, they were removed and did not come back when the segment was shared with you again.
+- After you change the course of a shared segment or the period of one of its versions, reverse it or restore an earlier version, the times of everyone it is shared with are recalculated. Before, only those of its owner were. When two people recalculate the same segment, each of them gets their own times recalculated; before, the second request had no effect while the first one was running.
+- Several recalculations of a segment run side by side. Before, a new one ended those that were still running, and times they had not reached yet stayed out of date. Recalculating only your own times goes before the recalculations for everyone.
 - The segment list no longer shows a segment you have just deleted on its page. The sport filter, with unused sports hidden, follows as soon as you create, change or delete a segment. Before, both could stay out of date for minutes.
 - Segments can be edited from the list on phones and small windows: the buttons for leaderboard, editing and deleting are visible on touch screens and with the keyboard, and the edit dialog scrolls when it is taller than the window. Before, “Save” could be out of reach.
 - The editor of a custom map marker offers "Use map color", which removes the own color of the marker. Saving a marker without changing its color no longer stores the current map color on it, so it keeps following the map. A marker that already got a color this way follows the map again after you choose "Use map color".
@@ -342,6 +344,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Garmin and Strava export jobs show localized errors with the affected item number where available. Export, hot folder, upload and URL history entries omit source names. Strava imports also report gear files they cannot read.
 - Garmin course imports find courses in the current and older export layouts, keep distinct courses that share a name when course IDs are missing, recognize road cycling courses and store named course waypoints, also from FIT files. GPX exports contain them, but the route planner does not show them yet. Courses you imported earlier do not receive waypoints afterwards.
 - Segment files from Garmin exports, uploads, URL imports and the hot folder are stored as private one-way segments and matched with your existing activities. A file is skipped if one of your segments, or a public or shared one, already covers the same course in the same direction for the same sport group in its currently active version. Rolled-back and future versions do not prevent importing a new course.
+- Creating a segment, changing its course or sport, and publishing it is faster, most of all if the database runs on another machine.
 - Recalculating a segment is much faster when many other segments are nearby. Ranks are refreshed for all efforts after each batch and at completion; target observations are rebuilt for at most the 1,000 newest active efforts, so older efforts may still lack observations.
 - Choosing the sport of a recording group or a merged activity also answers open questions about it in the import queue.
 - Reprocessing an activity keeps a sport that you choose while it is running.
@@ -500,6 +503,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Security
 
+- The progress of a segment recalculation shows numbers only when it covers just your own activities. Publishing a segment no longer returns `total_activities`.
 - Similar routes now use the shared ownership rules for the signed-in account.
 - Merging gear now uses the shared ownership rules for the signed-in account. Unknown items return `404 Not Found`.
 - Importing an activity file from a web address checks more reserved address ranges before connecting. Standard NAT64 addresses follow the embedded IPv4 address; local-use NAT64 is refused because its translation prefix is unknown. Documentation and benchmark ranges keep their existing treatment. A redirect to a refused address is answered with `400` instead of `502`.

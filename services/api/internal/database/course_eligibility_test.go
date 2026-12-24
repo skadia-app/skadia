@@ -3,9 +3,12 @@ package database
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
@@ -255,15 +258,78 @@ func TestRebuildSegmentCourseEligibilityProjectionSeedsActivityTraitsBeforeRows(
 	if err := db.RebuildSegmentCourseEligibilityProjection(ctx, segmentID); err != nil {
 		t.Fatalf("RebuildSegmentCourseEligibilityProjection: %v", err)
 	}
-	var traits int
-	if err := db.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM activity_trait_projection`).Scan(&traits); err != nil {
-		t.Fatalf("count activity traits: %v", err)
+	rows, err := db.Pool.Query(ctx, `
+		SELECT activity_trait_bucket_key AS key, trait_policy_key, trait_policy_version, source_hash,
+		       sport_type, sub_type, is_indoor, is_virtual, is_electric,
+		       movement_families, propulsion_modes, equipment_families, activity_form, environment_state
+		FROM activity_trait_projection`)
+	if err != nil {
+		t.Fatalf("load activity traits: %v", err)
 	}
-	if traits == 0 {
-		t.Fatalf("activity traits were not seeded")
+	stored, err := pgx.CollectRows(rows, pgx.RowToStructByPos[sport.ActivityTraitBucket])
+	if err != nil {
+		t.Fatalf("load activity traits: %v", err)
+	}
+	traits := map[string]string{}
+	for _, trait := range stored {
+		traits[trait.Key] = fmt.Sprintf("%+v", trait)
+	}
+	for _, want := range sport.ActivityTraitBuckets() {
+		if got := traits[want.Key]; got != fmt.Sprintf("%+v", want) {
+			t.Fatalf("stored activity trait = %s, want %+v", got, want)
+		}
+		delete(traits, want.Key)
+	}
+	if len(traits) > 0 {
+		t.Fatalf("unexpected activity traits: %v", traits)
 	}
 	if got := countCourseEligibilityRows(t, db, segmentID); got == 0 {
 		t.Fatalf("course eligibility rows were not inserted")
+	}
+}
+
+// A single segment gets the same rows as from the rebuild of all segments, which
+// copies them into the table.
+func TestCourseEligibilityProjectionRowsMatchFullRebuild(t *testing.T) {
+	db, userID := segmentPRTestDB(t)
+	stored := func(segmentID string) (count int, rows string) {
+		t.Helper()
+		if err := db.Pool.QueryRow(t.Context(), `
+			SELECT count(*), COALESCE(string_agg(row, E'\n' ORDER BY row), '')
+			FROM (SELECT (to_jsonb(p) - 'generated_at')::text AS row
+			      FROM target_course_eligibility_projection p WHERE target_id = $1) r`, segmentID).Scan(&count, &rows); err != nil {
+			t.Fatal(err)
+		}
+		return count, rows
+	}
+	predicates := `[{"sport":"cycling","sub_type":"mountain"}]`
+	segments := map[string]string{}
+	for name, fixture := range map[string]struct {
+		segmentType, sportGroup string
+		predicates              *string
+	}{
+		"lift": {"lift", "ski", nil}, "standard": {"standard", "bike", nil}, "predicates": {"standard", "bike", &predicates},
+	} {
+		segments[name], _ = insertCourseEligibilitySegmentFixture(t, db, userID, fixture.segmentType, fixture.sportGroup, fixture.predicates)
+	}
+	single := map[string]string{}
+	for name, id := range segments {
+		if err := db.RebuildSegmentCourseEligibilityProjection(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+		count, rows := stored(id)
+		if count == 0 {
+			t.Fatalf("%s: no rows", name)
+		}
+		single[name] = rows
+	}
+	if err := db.RebuildAllCourseEligibilityProjections(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for name, id := range segments {
+		if _, rows := stored(id); rows != single[name] {
+			t.Errorf("%s: the rows of the segment differ from those of the full rebuild", name)
+		}
 	}
 }
 

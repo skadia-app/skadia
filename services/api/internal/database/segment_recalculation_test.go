@@ -3,6 +3,9 @@ package database
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -46,10 +49,9 @@ func TestSeedSegmentRecalculationRunUsesActivityTimeVersion(t *testing.T) {
 	insertSegmentRecalculationActivityTrack(t, db, userID, activityAt)
 
 	runID, total, err := db.SeedSegmentRecalculationRun(ctx, userID, SegmentRecalculationScope{
-		SegmentID:       segmentID,
-		OwnerUserID:     userID,
-		OperationID:     "activity-time-version-" + uuid.NewString(),
-		IncludeAllUsers: false,
+		SegmentID:   segmentID,
+		Audience:    SegmentUser(userID),
+		OperationID: "activity-time-version-" + uuid.NewString(),
 	}, "test activity-time active version", nil)
 	if err != nil {
 		t.Fatalf("SeedSegmentRecalculationRun: %v", err)
@@ -59,50 +61,218 @@ func TestSeedSegmentRecalculationRunUsesActivityTimeVersion(t *testing.T) {
 	}
 }
 
-func TestSeedSegmentRecalculationRunRejectsPrivateAllUserScope(t *testing.T) {
-	db, userID := segmentPRTestDB(t)
-	ctx := context.Background()
-	segmentID, _ := insertVersioningTestSegment(t, db, userID, "Seed Private Scope")
-	if _, err := db.Pool.Exec(ctx, `UPDATE segments SET visibility = 'private' WHERE id = $1`, segmentID); err != nil {
-		t.Fatalf("make segment private: %v", err)
+// After a change of the segment, a run covers exactly those whose activities are
+// matched against it. A single user gets a run with only the own activities.
+func TestSegmentRecalculationAudience(t *testing.T) {
+	db, ownerID := segmentPRTestDB(t)
+	guestID, strangerID := insertObjectAccessTestUser(t, db), insertObjectAccessTestUser(t, db)
+	segmentID, versionID := insertVersioningTestSegment(t, db, ownerID, "Audience")
+	if err := db.RebuildSegmentCourseEligibilityProjection(t.Context(), segmentID); err != nil {
+		t.Fatalf("rebuild eligibility projection: %v", err)
 	}
-
-	_, _, err := db.SeedSegmentRecalculationRun(ctx, userID, SegmentRecalculationScope{
-		SegmentID:       segmentID,
-		OwnerUserID:     userID,
-		OperationID:     "private-all-user-" + uuid.NewString(),
-		IncludeAllUsers: true,
-	}, "test private all-user rejection", nil)
-	if !errors.Is(err, ErrSegmentNotAuthorized) {
-		t.Fatalf("SeedSegmentRecalculationRun error = %v, want ErrSegmentNotAuthorized", err)
+	startedAt := time.Date(2025, 4, 1, 8, 0, 0, 0, time.UTC)
+	names := map[string]string{ownerID: "owner", guestID: "guest", strangerID: "stranger"}
+	for userID := range names {
+		activityID := insertVersioningTestActivity(t, db, userID, startedAt)
+		insertSegmentRecalculationEffort(t, db, segmentID, versionID, activityID, userID, startedAt, "audience-"+userID, 60)
+	}
+	scope, err := db.CreateObjectAccessScope(t.Context(), model.ObjectAccessScopeInput{
+		OwnerUserID: ownerID,
+		Grants:      []model.ObjectAccessGrantInput{{PrincipalKind: "user", PrincipalUserID: &guestID, Permission: "view"}},
+	})
+	if err != nil {
+		t.Fatalf("share: %v", err)
+	}
+	withdrawn, err := db.CreateObjectAccessScope(t.Context(), model.ObjectAccessScopeInput{
+		OwnerUserID: ownerID,
+		Grants:      []model.ObjectAccessGrantInput{{PrincipalKind: "user", PrincipalUserID: &guestID, Permission: "view"}},
+	})
+	if err != nil {
+		t.Fatalf("share: %v", err)
+	}
+	if _, err := db.Pool.Exec(t.Context(), `UPDATE object_access_grants SET revoked_at = NOW() WHERE access_scope_id = $1`, withdrawn.ID); err != nil {
+		t.Fatalf("withdraw: %v", err)
+	}
+	for name, tc := range map[string]struct {
+		visibility string
+		scopeID    *string
+		audience   SegmentRecalculationAudience
+		want       string
+	}{
+		"private":              {visibility: "private", audience: SegmentViewers, want: "[owner]"},
+		"shared":               {visibility: "shared", scopeID: &scope.ID, audience: SegmentViewers, want: "[guest owner]"},
+		"no longer shared":     {visibility: "shared", scopeID: &withdrawn.ID, audience: SegmentViewers, want: "[owner]"},
+		"public":               {visibility: "public", audience: SegmentViewers, want: "[guest owner stranger]"},
+		"one user of a public": {visibility: "public", audience: SegmentUser(guestID), want: "[guest]"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := db.Pool.Exec(t.Context(), `UPDATE segments SET visibility = $2, access_scope_id = $3 WHERE id = $1`, segmentID, tc.visibility, tc.scopeID); err != nil {
+				t.Fatal(err)
+			}
+			runID, total, err := db.SeedSegmentRecalculationRun(t.Context(), ownerID, SegmentRecalculationScope{
+				SegmentID: segmentID, Audience: tc.audience, OperationID: uuid.NewString(),
+			}, name, nil)
+			if err != nil {
+				t.Fatalf("SeedSegmentRecalculationRun: %v", err)
+			}
+			rows, err := db.Pool.Query(t.Context(), `SELECT user_id::text FROM segment_recalculation_run_activities WHERE run_id = $1`, runID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (string, error) {
+				var userID string
+				err := row.Scan(&userID)
+				return names[userID], err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if total != len(got) {
+				t.Errorf("total of %d for %d activities", total, len(got))
+			}
+			// Rides that other tests left near the course belong to a public run.
+			got = slices.DeleteFunc(got, func(name string) bool { return name == "" })
+			slices.Sort(got)
+			if fmt.Sprint(got) != tc.want {
+				t.Errorf("run of %v, want %s", got, tc.want)
+			}
+		})
+	}
+	if _, _, err := db.SeedSegmentRecalculationRun(t.Context(), ownerID, SegmentRecalculationScope{
+		SegmentID: segmentID, OperationID: uuid.NewString(),
+	}, "no audience", nil); !errors.Is(err, ErrSegmentValidation) {
+		t.Errorf("run without an audience: %v, want ErrSegmentValidation", err)
 	}
 }
 
-func TestSeedSegmentRecalculationRunObsoletesAllOlderQueuedRuns(t *testing.T) {
+// Server processes of an earlier version give up a run whose generation is not
+// the one of its segment.
+func TestSegmentRecalculationRunCarriesGeneration(t *testing.T) {
 	db, userID := segmentPRTestDB(t)
-	ctx := context.Background()
-	clearPendingSegmentRecalculationRuns(t, db)
-	segmentID, _ := insertVersioningTestSegment(t, db, userID, "Seed Obsolete All")
-	oldRunID := insertSegmentRecalculationRun(t, db, segmentID, userID)
-	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	until := from.Add(time.Hour)
+	for name, want := range map[string]int64{"without state": 0, "with state": 7} {
+		t.Run(name, func(t *testing.T) {
+			segmentID, _ := insertVersioningTestSegment(t, db, userID, "Generation "+name)
+			if want > 0 {
+				if _, err := db.Pool.Exec(t.Context(), `INSERT INTO segment_recalculation_segment_state (segment_id, generation) VALUES ($1, $2)`, segmentID, want); err != nil {
+					t.Fatal(err)
+				}
+			}
+			runID, _, err := db.SeedSegmentRecalculationRun(t.Context(), userID, SegmentRecalculationScope{
+				SegmentID: segmentID, Audience: SegmentUser(userID), OperationID: uuid.NewString(),
+			}, name, nil)
+			if err != nil {
+				t.Fatalf("SeedSegmentRecalculationRun: %v", err)
+			}
+			var got int64
+			if err := db.Pool.QueryRow(t.Context(), `SELECT generation FROM segment_recalculation_runs WHERE id = $1`, runID).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got != want {
+				t.Errorf("generation %d, want %d", got, want)
+			}
+		})
+	}
+}
 
-	if _, _, err := db.SeedSegmentRecalculationRun(ctx, userID, SegmentRecalculationScope{
-		SegmentID:       segmentID,
-		OwnerUserID:     userID,
-		OperationID:     "obsolete-all-" + uuid.NewString(),
-		IncludeAllUsers: false,
-		FromAt:          &from,
-		UntilAt:         &until,
-	}, "test obsolete all older runs", nil); err != nil {
+// Runs over own activities only show numbers and are processed first. All others
+// show none.
+func TestRunOverActivitiesOfOthersShowsNoNumbers(t *testing.T) {
+	db, ownerID := segmentPRTestDB(t)
+	clearPendingSegmentRecalculationRuns(t, db)
+	guestID := insertObjectAccessTestUser(t, db)
+	segmentID, _ := insertVersioningTestSegment(t, db, ownerID, "Numbers")
+	if err := db.RebuildSegmentCourseEligibilityProjection(t.Context(), segmentID); err != nil {
+		t.Fatalf("rebuild eligibility projection: %v", err)
+	}
+	insertVersioningTestActivity(t, db, guestID, time.Date(2025, 4, 1, 8, 0, 0, 0, time.UTC))
+	scope, err := db.CreateObjectAccessScope(t.Context(), model.ObjectAccessScopeInput{
+		OwnerUserID: ownerID,
+		Grants:      []model.ObjectAccessGrantInput{{PrincipalKind: "user", PrincipalUserID: &guestID, Permission: "view"}},
+	})
+	if err != nil {
+		t.Fatalf("share: %v", err)
+	}
+	for _, tc := range []struct {
+		name, visibility string
+		scopeID          *string
+		actorID          string
+		audience         SegmentRecalculationAudience
+		ownRide          bool
+		shown            int64
+	}{
+		{name: "shared, only a ride of the guest", visibility: "shared", scopeID: &scope.ID, actorID: ownerID, audience: SegmentViewers},
+		{name: "public, only a ride of the guest", visibility: "public", actorID: ownerID, audience: SegmentViewers},
+		{name: "request of the guest", visibility: "public", actorID: guestID, audience: SegmentUser(guestID), shown: 1},
+		{name: "private, changed by an admin", visibility: "private", actorID: guestID, audience: SegmentViewers, ownRide: true},
+		{name: "private", visibility: "private", actorID: ownerID, audience: SegmentViewers, ownRide: true, shown: 1},
+		{name: "public, also an own ride", visibility: "public", actorID: ownerID, audience: SegmentViewers, ownRide: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.ownRide {
+				activityID := insertVersioningTestActivity(t, db, ownerID, time.Date(2025, 4, 2, 8, 0, 0, 0, time.UTC))
+				t.Cleanup(func() {
+					if err := db.DeleteActivity(context.Background(), ownerID, activityID); err != nil {
+						t.Errorf("DeleteActivity: %v", err)
+					}
+				})
+			}
+			if _, err := db.Pool.Exec(t.Context(), `UPDATE segments SET visibility = $2, access_scope_id = $3 WHERE id = $1`, segmentID, tc.visibility, tc.scopeID); err != nil {
+				t.Fatal(err)
+			}
+			runID, total, err := db.SeedSegmentRecalculationRun(t.Context(), tc.actorID, SegmentRecalculationScope{
+				SegmentID: segmentID, Audience: tc.audience, OperationID: uuid.NewString(),
+			}, tc.name, map[string]any{"visibility": "user_visible"})
+			if err != nil || total == 0 {
+				t.Fatalf("run with %d activities, %v", total, err)
+			}
+			jobs, err := db.ListActiveSegmentRecalculationJobs(t.Context(), tc.actorID)
+			if err != nil {
+				t.Fatalf("ListActiveSegmentRecalculationJobs: %v", err)
+			}
+			i := slices.IndexFunc(jobs, func(job BackgroundJob) bool { return job.ID == runID })
+			if i < 0 {
+				t.Fatal("the run is not listed")
+			}
+			if jobs[i].ProgressTotal != tc.shown || jobs[i].ProgressCurrent != 0 {
+				t.Errorf("progress %d of %d, want 0 of %d", jobs[i].ProgressCurrent, jobs[i].ProgressTotal, tc.shown)
+			}
+		})
+	}
+	// The first run is over the activities of all viewers, the third is not.
+	claim, err := db.ClaimNextSegmentRecalculationActivity(t.Context(), "test-worker", time.Minute)
+	if err != nil || claim == nil {
+		t.Fatalf("claim = %v, %v", claim, err)
+	}
+	var reason string
+	if err := db.Pool.QueryRow(t.Context(), `SELECT reason FROM segment_recalculation_runs WHERE id = $1`, claim.RunID).Scan(&reason); err != nil {
+		t.Fatal(err)
+	}
+	if reason != "request of the guest" {
+		t.Errorf("claimed an activity of %q first, want the run of a single user", reason)
+	}
+}
+
+// Runs on segments of others stay when an account is deleted. Nothing in them
+// names the account.
+func TestRecalculationRunDoesNotNameDeletedUser(t *testing.T) {
+	db, ownerID := segmentPRTestDB(t)
+	guestID := insertObjectAccessTestUser(t, db)
+	segmentID, _ := insertVersioningTestSegment(t, db, ownerID, "Deleted Account")
+	runID, _, err := db.SeedSegmentRecalculationRun(t.Context(), guestID, SegmentRecalculationScope{
+		SegmentID: segmentID, Audience: SegmentUser(guestID), OperationID: uuid.NewString(),
+	}, "manual segment recompute", nil)
+	if err != nil {
 		t.Fatalf("SeedSegmentRecalculationRun: %v", err)
 	}
-	var oldStatus string
-	if err := db.Pool.QueryRow(ctx, `SELECT status FROM segment_recalculation_runs WHERE id = $1`, oldRunID).Scan(&oldStatus); err != nil {
-		t.Fatalf("query old run status: %v", err)
+	if _, err := db.Pool.Exec(t.Context(), `DELETE FROM users WHERE id = $1`, guestID); err != nil {
+		t.Fatalf("delete the account: %v", err)
 	}
-	if oldStatus != "obsolete" {
-		t.Fatalf("old run status = %q, want obsolete", oldStatus)
+	var run string
+	if err := db.Pool.QueryRow(t.Context(), `SELECT row_to_json(r)::text FROM segment_recalculation_runs r WHERE id = $1`, runID).Scan(&run); err != nil {
+		t.Fatalf("load the run: %v", err)
+	}
+	if strings.Contains(run, guestID) {
+		t.Errorf("the run still names the account: %s", run)
 	}
 }
 
@@ -113,7 +283,7 @@ func TestSeedSegmentRecalculationRunWaitsForSegmentChange(t *testing.T) {
 	clearPendingSegmentRecalculationRuns(t, db)
 	segmentID, _ := insertVersioningTestSegment(t, db, userID, "Seed Lock Order")
 	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	scope := SegmentRecalculationScope{SegmentID: segmentID, OwnerUserID: userID, OperationID: uuid.NewString(), FromAt: &from}
+	scope := SegmentRecalculationScope{SegmentID: segmentID, Audience: SegmentUser(userID), OperationID: uuid.NewString(), FromAt: &from}
 	tx, err := db.Pool.Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -172,23 +342,21 @@ func TestSeedSegmentRecalculationRunCoalescesEquivalentReasonAcrossOperations(t 
 	}
 
 	firstID, firstTotal, err := db.SeedSegmentRecalculationRun(ctx, userID, SegmentRecalculationScope{
-		SegmentID:       segmentID,
-		OwnerUserID:     userID,
-		OperationID:     "coalesce-first-" + uuid.NewString(),
-		IncludeAllUsers: false,
-		FromAt:          &from,
-		UntilAt:         &until,
+		SegmentID:   segmentID,
+		Audience:    SegmentUser(userID),
+		OperationID: "coalesce-first-" + uuid.NewString(),
+		FromAt:      &from,
+		UntilAt:     &until,
 	}, "geometry_update", nil)
 	if err != nil {
 		t.Fatalf("SeedSegmentRecalculationRun first: %v", err)
 	}
 	secondID, secondTotal, err := db.SeedSegmentRecalculationRun(ctx, userID, SegmentRecalculationScope{
-		SegmentID:       segmentID,
-		OwnerUserID:     userID,
-		OperationID:     "coalesce-second-" + uuid.NewString(),
-		IncludeAllUsers: false,
-		FromAt:          &from,
-		UntilAt:         &until,
+		SegmentID:   segmentID,
+		Audience:    SegmentUser(userID),
+		OperationID: "coalesce-second-" + uuid.NewString(),
+		FromAt:      &from,
+		UntilAt:     &until,
 	}, "geometry_update", nil)
 	if err != nil {
 		t.Fatalf("SeedSegmentRecalculationRun second: %v", err)
@@ -410,8 +578,8 @@ func TestSegmentRecalculationRunsOfImportsWaitForOthers(t *testing.T) {
 	insertSegmentRecalculationRunActivity(t, db, importRunID, activityID, userID, "queued", nil)
 	if _, err := db.Pool.Exec(ctx, `
 		UPDATE segment_recalculation_runs
-		SET metadata = jsonb_build_object('source', $2::text), created_at = NOW() - INTERVAL '1 hour'
-		WHERE id = $1`, importRunID, SegmentImportRunSource); err != nil {
+		SET metadata = jsonb_build_object('source', $2::text, $3::text, true), created_at = NOW() - INTERVAL '1 hour'
+		WHERE id = $1`, importRunID, SegmentImportRunSource, segmentRunOwnActivitiesKey); err != nil {
 		t.Fatalf("mark import run: %v", err)
 	}
 	editedID, _ := insertVersioningTestSegment(t, db, userID, "Edited Later")
@@ -464,7 +632,7 @@ func TestSegmentRecalculationRefreshDue(t *testing.T) {
 	}
 }
 
-func TestFailSegmentRecalculationActivityFinalizesRunAndRedactsError(t *testing.T) {
+func TestFailSegmentRecalculationActivityFinalizesRun(t *testing.T) {
 	db, userID := segmentPRTestDB(t)
 	ctx := context.Background()
 	clearPendingSegmentRecalculationRuns(t, db)
@@ -480,7 +648,7 @@ func TestFailSegmentRecalculationActivityFinalizesRunAndRedactsError(t *testing.
 	if claim == nil {
 		t.Fatal("claim = nil, want queued activity")
 	}
-	if err := db.FailSegmentRecalculationActivity(ctx, *claim, "raw sql /tmp/private/path failed"); err != nil {
+	if err := db.FailSegmentRecalculationActivity(ctx, *claim); err != nil {
 		t.Fatalf("FailSegmentRecalculationActivity: %v", err)
 	}
 
@@ -502,40 +670,7 @@ func TestFailSegmentRecalculationActivityFinalizesRunAndRedactsError(t *testing.
 	}
 }
 
-func TestValidateSegmentRecalculationClaimRejectsObsoleteGeneration(t *testing.T) {
-	db, userID := segmentPRTestDB(t)
-	ctx := context.Background()
-	clearPendingSegmentRecalculationRuns(t, db)
-	segmentID, _ := insertVersioningTestSegment(t, db, userID, "Claim Obsolete Generation")
-	runID := insertSegmentRecalculationRun(t, db, segmentID, userID)
-	activityID := insertVersioningTestActivity(t, db, userID, time.Date(2025, 5, 7, 9, 0, 0, 0, time.UTC))
-	insertSegmentRecalculationRunActivity(t, db, runID, activityID, userID, "queued", nil)
-	claim, err := db.ClaimNextSegmentRecalculationActivity(ctx, "test-worker", time.Minute)
-	if err != nil {
-		t.Fatalf("ClaimNextSegmentRecalculationActivity: %v", err)
-	}
-	if claim == nil {
-		t.Fatal("claim = nil, want queued activity")
-	}
-	if _, err := db.Pool.Exec(ctx, `
-		UPDATE segment_recalculation_segment_state
-		SET generation = generation + 1
-		WHERE segment_id = $1
-	`, segmentID); err != nil {
-		t.Fatalf("advance generation: %v", err)
-	}
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatalf("begin validation tx: %v", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-	err = ValidateSegmentRecalculationActivityClaimTx(ctx, tx, *claim)
-	if !errors.Is(err, ErrSegmentRecalculationObsolete) {
-		t.Fatalf("ValidateSegmentRecalculationActivityClaimTx error = %v, want ErrSegmentRecalculationObsolete", err)
-	}
-}
-
-// A step that changes the segment replaces the run while the run stores the
+// A step that changes the segment adds a run while an earlier one stores the
 // efforts of an activity: one waits for the other.
 func TestSegmentChangeWaitsForRecalculatedActivity(t *testing.T) {
 	db, userID := segmentPRTestDB(t)
@@ -557,13 +692,13 @@ func TestSegmentChangeWaitsForRecalculatedActivity(t *testing.T) {
 	if err := LockSegmentEffortReplacementTx(t.Context(), tx, activityID, userID); err != nil {
 		t.Fatalf("LockSegmentEffortReplacementTx: %v", err)
 	}
-	if err := ValidateSegmentRecalculationActivityClaimTx(t.Context(), tx, *claim); err != nil {
-		t.Fatalf("ValidateSegmentRecalculationActivityClaimTx: %v", err)
+	if _, err := lockSegmentRecalculationActivityTx(t.Context(), tx, *claim); err != nil {
+		t.Fatalf("lockSegmentRecalculationActivityTx: %v", err)
 	}
 	done := make(chan error, 1)
 	go func() {
 		_, _, err := db.SeedSegmentRecalculationRun(t.Context(), userID, SegmentRecalculationScope{
-			SegmentID: segmentID, OwnerUserID: userID, OperationID: uuid.NewString(),
+			SegmentID: segmentID, Audience: SegmentUser(userID), OperationID: uuid.NewString(),
 		}, "after a change", nil)
 		done <- err
 	}()
@@ -574,8 +709,8 @@ func TestSegmentChangeWaitsForRecalculatedActivity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store the effort: %v", err)
 	}
-	if err := CompleteSegmentRecalculationActivityTx(t.Context(), tx, *claim, result); err != nil {
-		t.Fatalf("CompleteSegmentRecalculationActivityTx: %v", err)
+	if err := endSegmentRecalculationActivityTx(t.Context(), tx, *claim, segmentRecalculationOutcome{status: "completed", efforts: result}); err != nil {
+		t.Fatalf("endSegmentRecalculationActivityTx: %v", err)
 	}
 	if err := tx.Commit(t.Context()); err != nil {
 		t.Fatal(err)
@@ -585,106 +720,23 @@ func TestSegmentChangeWaitsForRecalculatedActivity(t *testing.T) {
 	}
 }
 
-func TestSkipObsoleteSegmentRecalculationActivityDoesNotFailRun(t *testing.T) {
-	db, userID := segmentPRTestDB(t)
-	ctx := context.Background()
-	clearPendingSegmentRecalculationRuns(t, db)
-	segmentID, _ := insertVersioningTestSegment(t, db, userID, "Claim Obsolete Skip")
-	runID := insertSegmentRecalculationRun(t, db, segmentID, userID)
-	activityID := insertVersioningTestActivity(t, db, userID, time.Date(2025, 5, 8, 9, 0, 0, 0, time.UTC))
-	insertSegmentRecalculationRunActivity(t, db, runID, activityID, userID, "queued", nil)
-	claim, err := db.ClaimNextSegmentRecalculationActivity(ctx, "test-worker", time.Minute)
-	if err != nil {
-		t.Fatalf("ClaimNextSegmentRecalculationActivity: %v", err)
-	}
-	if claim == nil {
-		t.Fatal("claim = nil, want queued activity")
-	}
-	if _, err := db.Pool.Exec(ctx, `
-		UPDATE segment_recalculation_segment_state
-		SET generation = generation + 1
-		WHERE segment_id = $1
-	`, segmentID); err != nil {
-		t.Fatalf("advance generation: %v", err)
-	}
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatalf("begin validation tx: %v", err)
-	}
-	err = ValidateSegmentRecalculationActivityClaimTx(ctx, tx, *claim)
-	if rollbackErr := tx.Rollback(ctx); rollbackErr != nil {
-		t.Fatalf("rollback validation tx: %v", rollbackErr)
-	}
-	if !errors.Is(err, ErrSegmentRecalculationObsolete) {
-		t.Fatalf("ValidateSegmentRecalculationActivityClaimTx error = %v, want ErrSegmentRecalculationObsolete", err)
-	}
-	if err := db.SkipObsoleteSegmentRecalculationActivity(ctx, *claim); err != nil {
-		t.Fatalf("SkipObsoleteSegmentRecalculationActivity: %v", err)
-	}
-	var runStatus, activityStatus string
-	var failedActivities int
-	if err := db.Pool.QueryRow(ctx, `
-		SELECT r.status, r.failed_activities, ra.status
-		FROM segment_recalculation_runs r
-		JOIN segment_recalculation_run_activities ra ON ra.run_id = r.id
-		WHERE r.id = $1 AND ra.activity_id = $2
-	`, runID, activityID).Scan(&runStatus, &failedActivities, &activityStatus); err != nil {
-		t.Fatalf("query skipped run: %v", err)
-	}
-	if runStatus == "failed" || failedActivities != 0 || activityStatus != "skipped" {
-		t.Fatalf("run/activity state = %q/%d/%q, want non-failed/0/skipped", runStatus, failedActivities, activityStatus)
-	}
-}
-
-func TestSkipObsoleteSegmentRecalculationActivityPreservesObsoleteRunStatus(t *testing.T) {
-	db, userID := segmentPRTestDB(t)
-	ctx := context.Background()
-	clearPendingSegmentRecalculationRuns(t, db)
-	segmentID, _ := insertVersioningTestSegment(t, db, userID, "Claim Obsolete Run Preserve")
-	runID := insertSegmentRecalculationRun(t, db, segmentID, userID)
-	activityID := insertVersioningTestActivity(t, db, userID, time.Date(2025, 5, 9, 9, 0, 0, 0, time.UTC))
-	insertSegmentRecalculationRunActivity(t, db, runID, activityID, userID, "queued", nil)
-	claim, err := db.ClaimNextSegmentRecalculationActivity(ctx, "test-worker", time.Minute)
-	if err != nil {
-		t.Fatalf("ClaimNextSegmentRecalculationActivity: %v", err)
-	}
-	if claim == nil {
-		t.Fatal("claim = nil, want queued activity")
-	}
-	if _, err := db.Pool.Exec(ctx, `UPDATE segment_recalculation_runs SET status = 'obsolete', completed_at = NOW() WHERE id = $1`, runID); err != nil {
-		t.Fatalf("mark run obsolete: %v", err)
-	}
-	if err := db.SkipObsoleteSegmentRecalculationActivity(ctx, *claim); err != nil {
-		t.Fatalf("SkipObsoleteSegmentRecalculationActivity: %v", err)
-	}
-	var runStatus string
-	if err := db.Pool.QueryRow(ctx, `SELECT status FROM segment_recalculation_runs WHERE id = $1`, runID).Scan(&runStatus); err != nil {
-		t.Fatalf("query run status: %v", err)
-	}
-	if runStatus != "obsolete" {
-		t.Fatalf("run status = %q, want obsolete", runStatus)
-	}
-}
-
 func TestListActiveSegmentRecalculationJobsOnlyShowsUserVisibleRuns(t *testing.T) {
 	db, userID := segmentPRTestDB(t)
 	ctx := context.Background()
 	clearPendingSegmentRecalculationRuns(t, db)
 	segmentID, _ := insertVersioningTestSegment(t, db, userID, "Visible Recalc Job")
 	visibleID, _, err := db.SeedSegmentRecalculationRun(ctx, userID, SegmentRecalculationScope{
-		SegmentID:       segmentID,
-		OwnerUserID:     userID,
-		OperationID:     "visible-job-" + uuid.NewString(),
-		IncludeAllUsers: false,
+		SegmentID:   segmentID,
+		Audience:    SegmentUser(userID),
+		OperationID: "visible-job-" + uuid.NewString(),
 	}, "visible job", map[string]any{"visibility": "user_visible", "entity_name": "Visible Recalc Job"})
 	if err != nil {
 		t.Fatalf("SeedSegmentRecalculationRun visible: %v", err)
 	}
 	if _, _, err := db.SeedSegmentRecalculationRun(ctx, userID, SegmentRecalculationScope{
-		SegmentID:       segmentID,
-		OwnerUserID:     userID,
-		OperationID:     "hidden-job-" + uuid.NewString(),
-		IncludeAllUsers: false,
+		SegmentID:   segmentID,
+		Audience:    SegmentUser(userID),
+		OperationID: "hidden-job-" + uuid.NewString(),
 	}, "hidden job", nil); err != nil {
 		t.Fatalf("SeedSegmentRecalculationRun hidden: %v", err)
 	}
@@ -696,6 +748,143 @@ func TestListActiveSegmentRecalculationJobsOnlyShowsUserVisibleRuns(t *testing.T
 	if len(jobs) != 1 || jobs[0].ID != visibleID || jobs[0].JobType != "segment_recalculation" {
 		t.Fatalf("jobs = %#v, want exactly visible segment recalculation job %s", jobs, visibleID)
 	}
+}
+
+// A run ends with its last activity, whatever happened to the others, and its
+// progress reaches the total.
+func TestSegmentRecalculationRunEndsWithItsLastActivity(t *testing.T) {
+	db, userID := segmentPRTestDB(t)
+	clearPendingSegmentRecalculationRuns(t, db)
+	completed := segmentRecalculationOutcome{status: "completed", efforts: SegmentEffortSupersedeResult{Superseded: 1, Inserted: 2}}
+	skipped := segmentRecalculationOutcome{status: "skipped", errorCode: segmentRecalculationSkipNotVisible}
+	failed := segmentRecalculationOutcome{status: "failed", errorCode: "activity_failed"}
+	for _, tc := range []struct {
+		name                 string
+		endedByOther         bool
+		outcomes             []segmentRecalculationOutcome
+		status               string
+		processed, failedNum int
+	}{
+		{"skipped first", false, []segmentRecalculationOutcome{skipped, completed}, "completed", 2, 0},
+		{"skipped last", false, []segmentRecalculationOutcome{completed, skipped}, "completed", 2, 0},
+		{"failed first", false, []segmentRecalculationOutcome{failed, completed}, "failed", 1, 1},
+		{"failed first, then skipped", false, []segmentRecalculationOutcome{failed, skipped}, "failed", 1, 1},
+		{"replaced meanwhile", true, []segmentRecalculationOutcome{failed}, "obsolete", 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			segmentID, _ := insertVersioningTestSegment(t, db, userID, "Run "+tc.name)
+			runID := insertSegmentRecalculationRun(t, db, segmentID, userID)
+			for i := range tc.outcomes {
+				activityID := insertVersioningTestActivity(t, db, userID, time.Date(2025, 5, 6, 9+i, 0, 0, 0, time.UTC))
+				insertSegmentRecalculationRunActivity(t, db, runID, activityID, userID, "queued", nil)
+			}
+			for i, outcome := range tc.outcomes {
+				claim, err := db.ClaimNextSegmentRecalculationActivity(t.Context(), "test-worker", time.Minute)
+				if err != nil || claim == nil || claim.RunID != runID {
+					t.Fatalf("claim %d = %#v, %v", i, claim, err)
+				}
+				if tc.endedByOther {
+					if _, err := db.Pool.Exec(t.Context(), `UPDATE segment_recalculation_runs SET status = 'obsolete', completed_at = NOW() WHERE id = $1`, runID); err != nil {
+						t.Fatal(err)
+					}
+				}
+				end := func() error {
+					return pgx.BeginFunc(t.Context(), db.Pool, func(tx pgx.Tx) error {
+						if _, err := lockSegmentRecalculationActivityTx(t.Context(), tx, *claim); err != nil {
+							return err
+						}
+						return endSegmentRecalculationActivityTx(t.Context(), tx, *claim, outcome)
+					})
+				}
+				if err := end(); err != nil {
+					t.Fatalf("end activity %d: %v", i, err)
+				}
+				// A second end of the same activity must not count again.
+				if err := end(); !errors.Is(err, ErrSegmentValidation) {
+					t.Fatalf("end activity %d again: %v, want ErrSegmentValidation", i, err)
+				}
+			}
+			var status string
+			var processed, failedNum, open int
+			if err := db.Pool.QueryRow(t.Context(), `
+				SELECT status, processed_activities, failed_activities,
+				       (SELECT count(*) FROM segment_recalculation_run_activities WHERE run_id = r.id AND status IN ('queued', 'running'))
+				FROM segment_recalculation_runs r WHERE id = $1`, runID).Scan(&status, &processed, &failedNum, &open); err != nil {
+				t.Fatal(err)
+			}
+			if status != tc.status || processed != tc.processed || failedNum != tc.failedNum || open != 0 {
+				t.Errorf("run = %s, %d processed, %d failed, %d open; want %s, %d, %d, 0", status, processed, failedNum, open, tc.status, tc.processed, tc.failedNum)
+			}
+		})
+	}
+}
+
+// While one worker stores the efforts of an activity, another one claims the
+// next activity of the same run.
+func TestClaimDoesNotWaitForStoredActivityOfTheSameRun(t *testing.T) {
+	db, userID := segmentPRTestDB(t)
+	clearPendingSegmentRecalculationRuns(t, db)
+	segmentID, _ := insertVersioningTestSegment(t, db, userID, "Claim Beside Writer")
+	runID := insertSegmentRecalculationRun(t, db, segmentID, userID)
+	for hour := 9; hour < 11; hour++ {
+		activityID := insertVersioningTestActivity(t, db, userID, time.Date(2025, 5, 6, hour, 0, 0, 0, time.UTC))
+		insertSegmentRecalculationRunActivity(t, db, runID, activityID, userID, "queued", nil)
+	}
+	first, err := db.ClaimNextSegmentRecalculationActivity(t.Context(), "first", time.Minute)
+	if err != nil || first == nil {
+		t.Fatalf("first claim = %v, %v", first, err)
+	}
+	tx, err := db.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background()) //nolint:errcheck
+	if _, err := lockSegmentRecalculationActivityTx(t.Context(), tx, *first); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	second, err := db.ClaimNextSegmentRecalculationActivity(ctx, "second", time.Minute)
+	if err != nil || second == nil || second.RunID != runID || second.ActivityID == first.ActivityID {
+		t.Fatalf("claim beside the first = %#v, %v; want the other activity of the run", second, err)
+	}
+}
+
+// Processes of an earlier version lock the whole run while they store efforts.
+// What is left of it then counts as waiting and not as done.
+func TestLockedRunIsWaiting(t *testing.T) {
+	db, userID := segmentPRTestDB(t)
+	clearPendingSegmentRecalculationRuns(t, db)
+	waits := func(want bool) {
+		t.Helper()
+		if waiting, err := db.SegmentRecalculationActivityWaiting(t.Context()); err != nil || waiting != want {
+			t.Fatalf("waiting = %t, %v; want %t", waiting, err, want)
+		}
+	}
+	waits(false)
+	segmentID, _ := insertVersioningTestSegment(t, db, userID, "Locked Run")
+	runID := insertSegmentRecalculationRun(t, db, segmentID, userID)
+	activityID := insertVersioningTestActivity(t, db, userID, time.Date(2025, 5, 6, 9, 0, 0, 0, time.UTC))
+	insertSegmentRecalculationRunActivity(t, db, runID, activityID, userID, "queued", nil)
+	tx, err := db.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background()) //nolint:errcheck
+	if _, err := tx.Exec(t.Context(), `SELECT 1 FROM segment_recalculation_runs WHERE id = $1 FOR UPDATE`, runID); err != nil {
+		t.Fatal(err)
+	}
+	if claim, err := db.ClaimNextSegmentRecalculationActivity(t.Context(), "test-worker", time.Minute); err != nil || claim != nil {
+		t.Fatalf("claim in a locked run = %#v, %v", claim, err)
+	}
+	waits(true)
+	if err := tx.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if claim, err := db.ClaimNextSegmentRecalculationActivity(t.Context(), "test-worker", time.Minute); err != nil || claim == nil {
+		t.Fatalf("claim after the lock = %#v, %v", claim, err)
+	}
+	waits(false)
 }
 
 func insertSegmentRecalculationRun(t *testing.T, db *DB, segmentID, userID string) string {

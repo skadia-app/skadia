@@ -178,7 +178,7 @@ func TestSegmentExposureAsksInPrivacyZone(t *testing.T) {
 	}
 	publish := func(segmentID string) func(bool) (string, error) {
 		return existing(segmentID, func(confirmed bool) error {
-			ok, _, _, err := db.PublishSegmentAndSeedRecalculationRun(t.Context(), segmentID, ownerID, false, uuid.NewString(), confirmed, nil)
+			ok, _, err := db.PublishSegmentAndSeedRecalculationRun(t.Context(), segmentID, ownerID, false, uuid.NewString(), confirmed, nil)
 			if err == nil && !ok {
 				err = errors.New("not published")
 			}
@@ -400,7 +400,7 @@ func TestAdminMayNotExposeSegmentsOfOthers(t *testing.T) {
 			}
 			steps := map[string]func() error{
 				"publish": func() error {
-					_, _, _, err := db.PublishSegmentAndSeedRecalculationRun(t.Context(), private, adminID, true, uuid.NewString(), true, nil)
+					_, _, err := db.PublishSegmentAndSeedRecalculationRun(t.Context(), private, adminID, true, uuid.NewString(), true, nil)
 					return err
 				},
 				"share": func() error {
@@ -448,7 +448,7 @@ func TestMapLiftsIgnorePrivacyZones(t *testing.T) {
 		segmentID, time.Now().UnixNano()); err != nil {
 		t.Fatalf("make a lift: %v", err)
 	}
-	ok, _, _, err := f.db.PublishSegmentAndSeedRecalculationRun(t.Context(), segmentID, adminID, true, uuid.NewString(), false, nil)
+	ok, _, err := f.db.PublishSegmentAndSeedRecalculationRun(t.Context(), segmentID, adminID, true, uuid.NewString(), false, nil)
 	if err != nil || !ok {
 		t.Fatalf("publish a map lift = %t, %v", ok, err)
 	}
@@ -694,7 +694,7 @@ func TestZoneHiddenRouteCourse(t *testing.T) {
 			if _, err := f.db.UpdateSegment(t.Context(), publication.CourseSegmentID, f.ownerID, false, &model.SegmentUpdate{Visibility: new("private")}); err != nil {
 				t.Fatalf("keep private: %v", err)
 			}
-			_, _, _, err := f.db.PublishSegmentAndSeedRecalculationRun(t.Context(), publication.CourseSegmentID, f.ownerID, false, uuid.NewString(), confirmed, nil)
+			_, _, err := f.db.PublishSegmentAndSeedRecalculationRun(t.Context(), publication.CourseSegmentID, f.ownerID, false, uuid.NewString(), confirmed, nil)
 			return err
 		}},
 	} {
@@ -897,7 +897,7 @@ func TestZoneChangeAndSegmentStepAtTheSameTime(t *testing.T) {
 	route := f.routeCourse(t, "public")
 	steps := map[string]func(ctx context.Context, tx pgx.Tx) (string, error){
 		"publish": func(ctx context.Context, tx pgx.Tx) (string, error) {
-			_, _, _, err := db.publishSegmentTx(ctx, tx, private, f.ownerID, false, false)
+			_, _, err := db.publishSegmentTx(ctx, tx, private, f.ownerID, false, false)
 			return private, err
 		},
 		"create": func(ctx context.Context, tx pgx.Tx) (string, error) {

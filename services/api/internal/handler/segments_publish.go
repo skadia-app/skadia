@@ -77,7 +77,7 @@ func (h *Handler) PublishSegment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	published, runID, total, err := h.DB.PublishSegmentAndSeedRecalculationRun(r.Context(), id, userID, isAdmin, publishReq.OperationID, publishReq.PrivacyZoneConfirmed, map[string]any{
+	published, runID, err := h.DB.PublishSegmentAndSeedRecalculationRun(r.Context(), id, userID, isAdmin, publishReq.OperationID, publishReq.PrivacyZoneConfirmed, map[string]any{
 		"source":      "segment_publish",
 		"visibility":  "user_visible",
 		"entity_name": seg.Name,
@@ -111,9 +111,8 @@ func (h *Handler) PublishSegment(w http.ResponseWriter, r *http.Request) {
 	h.startSegmentRecalculationRuns("segment-publish")
 
 	httputil.WriteJSON(w, http.StatusAccepted, map[string]any{
-		"status":           "publish queued",
-		"run_id":           runID,
-		"total_activities": total,
+		"status": "publish queued",
+		"run_id": runID,
 	})
 }
 

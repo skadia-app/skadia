@@ -180,7 +180,7 @@ func processSegmentFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowF
 	// import stopped before it was queued.
 	if _, _, err := db.SeedSegmentRecalculationRun(ctx, userID, database.SegmentRecalculationScope{
 		SegmentID:      segmentID,
-		OwnerUserID:    userID,
+		Audience:       database.SegmentUser(userID),
 		OperationID:    "segment-import",
 		IdempotencyKey: "segment-import:" + segmentID,
 	}, "segment import", map[string]any{"source": database.SegmentImportRunSource}); err != nil {

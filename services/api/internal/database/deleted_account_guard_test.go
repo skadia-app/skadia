@@ -81,7 +81,7 @@ var contentReadersWithoutRule = map[string]contentReaderClass{
 	"internal/database/segment_recalculation.go:lockSegmentRecalculationSeedTx":                contentUpkeep,
 	"internal/database/segment_recalculation.go:seedSegmentRecalculationRunTx":                 contentUpkeep,
 	"internal/database/segment_recalculation.go:seedSegmentRecalculationActivitiesSQL":         contentUpkeep,
-	"internal/database/segment_recalculation.go:ValidateSegmentRecalculationActivityClaimTx":   contentUpkeep,
+	"internal/database/segment_recalculation.go:lockSegmentRecalculationActivityTx":            contentUpkeep,
 	"internal/database/segment_recalculation.go:listedSegmentJobsSQL":                          contentUpkeep,
 	"internal/database/segment_versioning.go:LoadSegmentVersionSnapshotTx":                     contentUpkeep,
 	"internal/database/segment_versioning.go:createSegmentRecalculationRunTx":                  contentUpkeep,

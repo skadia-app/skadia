@@ -3,7 +3,6 @@ package handler
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"sync/atomic"
 	"time"
@@ -176,51 +175,64 @@ func (h *Handler) startSegmentRecalculationRuns(reason string) {
 	slog.Debug("segment recalculation worker started", "job_id", jobID, "reason", reason)
 }
 
+// segmentRecalculationRetryPause is the pause of a worker while the activities
+// left are locked by others.
+const segmentRecalculationRetryPause = time.Second
+
 func (h *Handler) processSegmentRecalculationRuns(ctx context.Context) {
-	workerID := "api-segment-recalculation"
 	for {
-		claim, err := h.DB.ClaimNextSegmentRecalculationActivity(ctx, workerID, 5*time.Minute)
+		claim, err := h.DB.ClaimNextSegmentRecalculationActivity(ctx, h.DB.WorkerID(), 5*time.Minute)
 		if err != nil {
 			slog.Warn("resume: claim segment recalculation activity failed", "error", err)
 			return
 		}
 		if claim == nil {
-			return
+			waiting, err := h.DB.SegmentRecalculationActivityWaiting(ctx)
+			if err != nil {
+				slog.Warn("resume: look for waiting segment recalculation activities failed", "error", err)
+			}
+			if !waiting {
+				return
+			}
+			// Another process has locked what is left. It may be stopped before
+			// it gets to it.
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(segmentRecalculationRetryPause):
+			}
+			continue
 		}
 		err = h.recomputeSegmentEffortsForActivityInRun(ctx, *claim)
 		if err != nil {
 			h.endFailedSegmentRecalculation(ctx, *claim, err)
 		}
-		switch {
-		case errors.Is(err, database.ErrSegmentRecalculationObsolete):
-			continue
-		case err != nil && ctx.Err() != nil:
+		if err != nil && ctx.Err() != nil {
 			return
 		}
 		h.refreshRecalculatedSegment(ctx, *claim)
 	}
 }
 
-// endFailedSegmentRecalculation records why a claimed activity was not
-// recalculated: a newer run replaced this one, the process is stopping and the
-// next worker takes over, or the recalculation failed.
+// endFailedSegmentRecalculation ends a claimed activity that was not
+// recalculated. When the process is stopping, the next worker takes it over.
 func (h *Handler) endFailedSegmentRecalculation(ctx context.Context, claim database.SegmentRecalculationActivityClaim, cause error) {
 	var action string
 	var err error
-	switch {
-	case errors.Is(cause, database.ErrSegmentRecalculationObsolete):
-		action, err = "skip obsolete", h.DB.SkipObsoleteSegmentRecalculationActivity(ctx, claim)
-	case ctx.Err() != nil:
+	if ctx.Err() != nil {
 		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		action, err = "release", h.DB.ReleaseSegmentRecalculationActivity(releaseCtx, claim)
-	default:
+	} else {
 		slog.Warn("resume: segment recalculation activity failed",
 			"run_id", claim.RunID,
 			"segment_id", claim.SegmentID,
 			"activity_id", claim.ActivityID,
-			"error_code", "activity_failed")
-		action, err = "mark failed", h.DB.FailSegmentRecalculationActivity(ctx, claim, cause.Error())
+			"error", cause)
+		// What held up the recalculation may still hold the activity.
+		failCtx, cancel := context.WithTimeout(ctx, segmentEffortTimeout)
+		defer cancel()
+		action, err = "mark failed", h.DB.FailSegmentRecalculationActivity(failCtx, claim)
 	}
 	if err != nil {
 		slog.Warn("resume: end segment recalculation activity failed", "action", action, "run_id", claim.RunID, "error", err)

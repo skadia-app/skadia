@@ -13,17 +13,38 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-var ErrSegmentRecalculationObsolete = errors.New("segment recalculation obsolete")
-
 type SegmentRecalculationScope struct {
-	SegmentID       string
-	OwnerUserID     string
-	IncludeAllUsers bool
-	AdminOverride   bool
-	OperationID     string
-	FromAt          *time.Time
-	UntilAt         *time.Time
-	IdempotencyKey  string
+	SegmentID      string
+	Audience       SegmentRecalculationAudience
+	OperationID    string
+	FromAt         *time.Time
+	UntilAt        *time.Time
+	IdempotencyKey string
+}
+
+// SegmentRecalculationAudience says whose activities a run recalculates: those
+// of SegmentViewers or of SegmentUser. A scope without it is refused.
+type SegmentRecalculationAudience struct {
+	key    string
+	userID *string
+}
+
+// SegmentViewers are all users whose activities are matched against the segment
+// when the run is created.
+var SegmentViewers = SegmentRecalculationAudience{key: "viewers"}
+
+// SegmentUser is a single user, who has to be allowed to see the segment.
+func SegmentUser(userID string) SegmentRecalculationAudience {
+	return SegmentRecalculationAudience{key: "user", userID: &userID}
+}
+
+// scopeKey is the part of the audience in the key of a run. It names a user by
+// a hash that differs between segments, because the run outlives the account.
+func (a SegmentRecalculationAudience) scopeKey(segmentID string) string {
+	if a.userID == nil {
+		return a.key
+	}
+	return a.key + ":" + stableOperationHash("segment-recalculation-audience", segmentID, *a.userID)
 }
 
 type SegmentEffortSupersedeResult struct {
@@ -37,7 +58,6 @@ type SegmentRecalculationActivityClaim struct {
 	ActivityID string
 	UserID     string
 	ClaimToken string
-	Generation int64
 }
 
 type supersededEffortRef struct {
@@ -110,18 +130,31 @@ func lockSegmentRecalculationSeedTx(ctx context.Context, tx pgx.Tx, segmentID st
 	return nil
 }
 
-// pendingSegmentRecalculationRunTx returns the unfinished run that already
-// does what is requested, or an empty ID.
+// openSegmentRecalculationSQL tells whether the run has activities left. An
+// unfinished run without any lost the last ones with their activities, and
+// nothing ends it.
+func openSegmentRecalculationSQL(runExpr string) string {
+	return `EXISTS (
+		SELECT 1
+		FROM segment_recalculation_run_activities
+		WHERE run_id = ` + runExpr + `
+		  AND status IN ('queued', 'running')
+	)`
+}
+
+// pendingSegmentRecalculationRunTx returns the run that is still going to do
+// what is requested, or an empty ID.
 func pendingSegmentRecalculationRunTx(ctx context.Context, tx pgx.Tx, scope SegmentRecalculationScope, reason string) (string, int, error) {
 	if err := lockSegmentRecalculationSeedTx(ctx, tx, scope.SegmentID); err != nil {
 		return "", 0, err
 	}
 	return scanSegmentRecalculationRun(tx.QueryRow(ctx, `
 		SELECT id, total_activities
-		FROM segment_recalculation_runs
+		FROM segment_recalculation_runs r
 		WHERE segment_id = $1
 		  AND status IN ('queued', 'running')
 		  AND starts_with(idempotency_key, $2)
+		  AND `+openSegmentRecalculationSQL("r.id")+`
 		LIMIT 1`, scope.SegmentID, segmentRecalculationScopeKey(scope, reason)))
 }
 
@@ -146,61 +179,19 @@ func scanSegmentRecalculationRun(row pgx.Row) (string, int, error) {
 	return runID, total, nil
 }
 
-// seedSegmentRecalculationRunTx creates a run and replaces unfinished ones of
-// the segment. A request repeated with the same key gets its first run back.
+// seedSegmentRecalculationRunTx creates a run beside unfinished ones of the
+// segment. All of them end with the stored state, because efforts are stored
+// only for the state they were measured on. A request repeated with the same key
+// gets its first run back.
 func seedSegmentRecalculationRunTx(ctx context.Context, tx pgx.Tx, actorUserID string, scope SegmentRecalculationScope, reason, idempotencyKey string, metadataJSON []byte) (string, int, error) {
+	if scope.Audience.key == "" {
+		return "", 0, fmt.Errorf("%w: the audience of a recalculation is required", ErrSegmentValidation)
+	}
 	if err := lockSegmentRecalculationSeedTx(ctx, tx, scope.SegmentID); err != nil {
 		return "", 0, err
 	}
 	if runID, total, err := segmentRecalculationRunByKeyTx(ctx, tx, idempotencyKey); err != nil || runID != "" {
 		return runID, total, err
-	}
-
-	var segmentOwner, visibility string
-	if err := tx.QueryRow(ctx, `
-		SELECT created_by, visibility
-		FROM segments
-		WHERE id = $1`, scope.SegmentID).Scan(&segmentOwner, &visibility); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return "", 0, ErrSegmentNotFound
-		}
-		return "", 0, fmt.Errorf("load segment recalculation scope: %w", err)
-	}
-	ownerUserID := strings.TrimSpace(scope.OwnerUserID)
-	if ownerUserID == "" {
-		ownerUserID = segmentOwner
-	}
-	if scope.IncludeAllUsers && visibility != "public" {
-		var actorIsAdmin bool
-		if err := tx.QueryRow(ctx, `SELECT COALESCE(is_admin, false) FROM users WHERE id = $1`, actorUserID).Scan(&actorIsAdmin); err != nil {
-			return "", 0, fmt.Errorf("load recalculation actor admin state: %w", err)
-		}
-		if !scope.AdminOverride || !actorIsAdmin {
-			return "", 0, fmt.Errorf("%w: private segments cannot schedule all-user recalculation without admin override", ErrSegmentNotAuthorized)
-		}
-	}
-
-	var total int
-	var generation int64
-	if err := tx.QueryRow(ctx, `
-		INSERT INTO segment_recalculation_segment_state (segment_id, generation)
-		VALUES ($1, 1)
-		ON CONFLICT (segment_id) DO UPDATE
-			SET generation = segment_recalculation_segment_state.generation + 1,
-			    updated_at = NOW()
-		RETURNING generation
-	`, scope.SegmentID).Scan(&generation); err != nil {
-		return "", 0, fmt.Errorf("advance segment recalculation generation: %w", err)
-	}
-
-	if _, err := tx.Exec(ctx, `
-		UPDATE segment_recalculation_runs
-		SET status = 'obsolete',
-		    completed_at = NOW()
-		WHERE segment_id = $1
-		  AND status IN ('queued', 'running')
-	`, scope.SegmentID); err != nil {
-		return "", 0, fmt.Errorf("obsolete previous segment recalculation runs: %w", err)
 	}
 
 	runID := stableUUID("segment-recalculation-run", scope.SegmentID, idempotencyKey).String()
@@ -209,14 +200,23 @@ func seedSegmentRecalculationRunTx(ctx context.Context, tx pgx.Tx, actorUserID s
 			id, segment_id, actor_user_id, operation_key_hash, idempotency_key,
 			generation, reason, requested_from_at, requested_until_at, metadata
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10::jsonb, '{}'::jsonb))
-	`, runID, scope.SegmentID, actorUserID, stableOperationHash(scope.OperationID, "operation"), idempotencyKey, generation, reason, scope.FromAt, scope.UntilAt, metadataJSON); err != nil {
+		VALUES ($1, $2, $3, $4, $5,
+		        -- Server processes of an earlier version give up runs whose
+		        -- generation is not the one of the segment.
+		        COALESCE((SELECT generation FROM segment_recalculation_segment_state WHERE segment_id = $2), 0),
+		        $6, $7, $8,
+		        COALESCE($9::jsonb, '{}'::jsonb) || jsonb_build_object('`+segmentRunOwnActivitiesKey+`', COALESCE(
+		            $10::uuid = $3::uuid,
+		            (SELECT visibility = 'private' AND created_by = $3::uuid FROM segments WHERE id = $2),
+		            false)))
+	`, runID, scope.SegmentID, actorUserID, stableOperationHash(scope.OperationID, "operation"), idempotencyKey, reason, scope.FromAt, scope.UntilAt, metadataJSON, scope.Audience.userID); err != nil {
 		return "", 0, fmt.Errorf("insert segment recalculation run: %w", err)
 	}
 
-	if _, err := tx.Exec(ctx, seedSegmentRecalculationActivitiesSQL, runID, scope.SegmentID, scope.FromAt, scope.UntilAt, scope.IncludeAllUsers, ownerUserID); err != nil {
+	if _, err := tx.Exec(ctx, seedSegmentRecalculationActivitiesSQL, runID, scope.SegmentID, scope.FromAt, scope.UntilAt, scope.Audience.userID); err != nil {
 		return "", 0, fmt.Errorf("seed segment recalculation activities: %w", err)
 	}
+	var total int
 	if err := tx.QueryRow(ctx, `
 		UPDATE segment_recalculation_runs
 		SET total_activities = (
@@ -259,13 +259,9 @@ func segmentRecalculationScopeKey(scope SegmentRecalculationScope, reason string
 	if scope.UntilAt != nil {
 		until = scope.UntilAt.UTC().Format(time.RFC3339Nano)
 	}
-	audience := "segment_owner"
-	if scope.IncludeAllUsers {
-		audience = "all_users"
-	}
 	return "segment:" + scope.SegmentID +
 		":reason:" + segmentRecalculationReasonClass(reason) +
-		":audience:" + audience +
+		":audience:" + scope.Audience.scopeKey(scope.SegmentID) +
 		":from:" + from +
 		":until:" + until +
 		":policy:segment_recalculation_v1" +
@@ -298,13 +294,27 @@ func segmentRecalculationReasonClass(reason string) string {
 	return normalized
 }
 
+// seedSegmentRecalculationActivitiesSQL adds the activities to a run that can
+// have efforts on the segment or have some already. The access of a single user
+// ($5) is checked when the efforts are stored. The efforts of those who may not
+// see the segment stay as they are.
 var seedSegmentRecalculationActivitiesSQL = `
-WITH eligible_activity AS (
+WITH audience AS MATERIALIZED (
+    SELECT $5::uuid AS user_id
+    WHERE $5::uuid IS NOT NULL
+    UNION ALL
+    SELECT u.id
+    FROM users u
+    JOIN segments s ON s.id = $2 AND ` + matchableSegmentSQL("s", "u.id") + `
+    WHERE $5::uuid IS NULL
+),
+eligible_activity AS (
     SELECT a.id,
            a.user_id,
            a.started_at,
            atp.activity_trait_bucket_key
-    FROM activities a
+    FROM audience
+    JOIN activities a ON a.user_id = audience.user_id
     JOIN activity_trait_projection atp
       ON atp.sport_type = a.sport_type
      AND atp.sub_type = COALESCE(NULLIF(a.sub_type, ''), '_')
@@ -313,7 +323,6 @@ WITH eligible_activity AS (
      AND atp.is_electric = COALESCE(a.is_electric, false)
     WHERE ($3::timestamptz IS NULL OR a.started_at >= $3 OR a.ended_at > $3)
       AND ($4::timestamptz IS NULL OR a.started_at < $4)
-      AND ($5::boolean OR a.user_id = $6::uuid)
 ),
 candidate_activity AS (
     SELECT DISTINCT ea.id, ea.user_id
@@ -395,21 +404,32 @@ candidate_activity AS (
     SELECT se.activity_id, se.user_id
     FROM segment_efforts se
     JOIN activities a ON a.id = se.activity_id
+    JOIN audience ON audience.user_id = se.user_id
     WHERE se.segment_id = $2
       AND se.superseded_at IS NULL
       AND ($3::timestamptz IS NULL OR a.started_at >= $3 OR a.ended_at > $3)
       AND ($4::timestamptz IS NULL OR a.started_at < $4)
-      AND ($5::boolean OR se.user_id = $6::uuid)
 )
 INSERT INTO segment_recalculation_run_activities (run_id, activity_id, user_id)
 SELECT $1, id, user_id
 FROM candidate_activity
 ON CONFLICT (run_id, activity_id) DO NOTHING`
 
+// segmentRunOwnActivitiesKey marks in the metadata a run that can only contain
+// activities of the user who asked for it.
+const segmentRunOwnActivitiesKey = "own_activities_only"
+
 // SegmentImportRunSource is the metadata source of runs queued by an import. An
 // export can contain hundreds of segments, so these runs wait for all others.
 const SegmentImportRunSource = "segment_import"
 
+// freeSegmentRecalculationActivitySQL selects the activities of a run that a
+// worker may claim.
+const freeSegmentRecalculationActivitySQL = `(status = 'queued' OR (status = 'running' AND claimed_until < NOW()))`
+
+// ClaimNextSegmentRecalculationActivity claims a free activity of the pending
+// runs. It passes over locked ones: without a claim, there can still be work,
+// see SegmentRecalculationActivityWaiting.
 func (db *DB) ClaimNextSegmentRecalculationActivity(ctx context.Context, workerID string, ttl time.Duration) (*SegmentRecalculationActivityClaim, error) {
 	if ttl <= 0 {
 		ttl = 5 * time.Minute
@@ -421,31 +441,36 @@ func (db *DB) ClaimNextSegmentRecalculationActivity(ctx context.Context, workerI
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
+	// Deleting a segment locks its runs before their activities. A claim takes
+	// both without waiting, so that the two never block each other. Runs over own
+	// activities only go before those over the activities of everyone. The runs
+	// are put in order before their activities are read. That way, only those up
+	// to the first one with a free activity are locked.
 	var claim SegmentRecalculationActivityClaim
 	err = tx.QueryRow(ctx, `
 		WITH picked AS (
-			-- The first run with a free activity, so that a claim does not read
-			-- the activities of all pending runs.
 			SELECT r.id AS run_id,
 			       r.segment_id,
 			       ra.activity_id,
-			       ra.user_id,
-			       r.generation
-			FROM segment_recalculation_runs r
+			       ra.user_id
+			FROM (
+			    SELECT id, segment_id
+			    FROM segment_recalculation_runs
+			    WHERE status IN ('queued', 'running')
+			    ORDER BY (metadata->>'source' = $3) IS TRUE,
+			             (metadata->>'`+segmentRunOwnActivitiesKey+`' = 'true') IS NOT TRUE,
+			             created_at
+			    FOR KEY SHARE SKIP LOCKED
+			) r
 			CROSS JOIN LATERAL (
 			    SELECT activity_id, user_id
 			    FROM segment_recalculation_run_activities
 			    WHERE run_id = r.id
-			      AND (
-			        status = 'queued'
-			        OR (status = 'running' AND claimed_until < NOW())
-			      )
+			      AND `+freeSegmentRecalculationActivitySQL+`
 			    ORDER BY activity_id
 			    FOR UPDATE SKIP LOCKED
 			    LIMIT 1
 			) ra
-			WHERE r.status IN ('queued', 'running')
-			ORDER BY (r.metadata->>'source' = $3) IS TRUE, r.created_at
 			LIMIT 1
 		),
 		updated AS (
@@ -460,26 +485,33 @@ func (db *DB) ClaimNextSegmentRecalculationActivity(ctx context.Context, workerI
 			WHERE ra.run_id = picked.run_id
 			  AND ra.activity_id = picked.activity_id
 			RETURNING ra.run_id, picked.segment_id, ra.activity_id, ra.user_id,
-			          ra.claim_token, picked.generation
+			          ra.claim_token
 		)
-		SELECT run_id, segment_id, activity_id, user_id, claim_token::text,
-		       generation
+		SELECT run_id, segment_id, activity_id, user_id, claim_token::text
 		FROM updated
-	`, claimTTL, workerID, SegmentImportRunSource).Scan(&claim.RunID, &claim.SegmentID, &claim.ActivityID, &claim.UserID, &claim.ClaimToken, &claim.Generation)
+	`, claimTTL, workerID, SegmentImportRunSource).Scan(&claim.RunID, &claim.SegmentID, &claim.ActivityID, &claim.UserID, &claim.ClaimToken)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, tx.Commit(ctx)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("claim segment recalculation activity: %w", err)
 	}
+	// This does not wait either: deleting the account of the actor locks the run
+	// and then wants the claimed activity. The next claim marks the run instead,
+	// and a run that is still queued can end as well.
 	if _, err := tx.Exec(ctx, `
 		UPDATE segment_recalculation_runs
 		SET status = 'running',
 		    started_at = COALESCE(started_at, NOW()),
 		    claimed_at = NOW(),
 		    claimed_by = $2
-		WHERE id = $1
-		  AND status = 'queued'
+		WHERE id = (
+			SELECT id
+			FROM segment_recalculation_runs
+			WHERE id = $1
+			  AND status = 'queued'
+			FOR NO KEY UPDATE SKIP LOCKED
+		)
 	`, claim.RunID, workerID); err != nil {
 		return nil, fmt.Errorf("mark segment recalculation run running: %w", err)
 	}
@@ -489,92 +521,127 @@ func (db *DB) ClaimNextSegmentRecalculationActivity(ctx context.Context, workerI
 	return &claim, nil
 }
 
-// ValidateSegmentRecalculationActivityClaimTx locks a claimed activity and its
-// run until the efforts are stored. The segment comes first, as in
-// lockSegmentRecalculationSeedTx: storing an effort needs it, and a step that
-// changes the segment replaces its runs afterwards. The run is locked no
-// stronger than its counters need.
-func ValidateSegmentRecalculationActivityClaimTx(ctx context.Context, tx pgx.Tx, claim SegmentRecalculationActivityClaim) error {
+// SegmentRecalculationActivityWaiting reports whether a pending run has a free
+// activity, also while another transaction has locked it.
+func (db *DB) SegmentRecalculationActivityWaiting(ctx context.Context) (bool, error) {
+	var waiting bool
+	err := db.Pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM segment_recalculation_runs r
+			WHERE r.status IN ('queued', 'running')
+			  AND EXISTS (
+				SELECT 1
+				FROM segment_recalculation_run_activities
+				WHERE run_id = r.id
+				  AND `+freeSegmentRecalculationActivitySQL+`
+			  )
+		)`).Scan(&waiting)
+	return waiting, err
+}
+
+// lockSegmentRecalculationActivityTx locks a claimed activity and its run, and
+// reports whether the run is still unfinished. The segment comes first, as in
+// lockSegmentRecalculationSeedTx: storing an effort needs it, and deleting the
+// segment goes on to its runs and their activities. The run is locked no
+// stronger than its counters need, so that others can claim its activities.
+func lockSegmentRecalculationActivityTx(ctx context.Context, tx pgx.Tx, claim SegmentRecalculationActivityClaim) (unfinished bool, err error) {
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM segments WHERE id = $1 FOR KEY SHARE`, claim.SegmentID); err != nil {
-		return fmt.Errorf("lock segment of a recalculated activity: %w", err)
+		return false, fmt.Errorf("lock segment of a recalculated activity: %w", err)
 	}
-	var runStatus, activityStatus string
-	var runGeneration, currentGeneration int64
-	err := tx.QueryRow(ctx, `
-		SELECT r.status, ra.status, r.generation, COALESCE(s.generation, 0)
+	err = tx.QueryRow(ctx, `
+		SELECT r.status IN ('queued', 'running')
 		FROM segment_recalculation_run_activities ra
 		JOIN segment_recalculation_runs r ON r.id = ra.run_id
-		LEFT JOIN segment_recalculation_segment_state s ON s.segment_id = r.segment_id
 		WHERE ra.run_id = $1
 		  AND ra.activity_id = $2
 		  AND ra.claim_token = $3::uuid
+		  AND ra.status = 'running'
 		FOR NO KEY UPDATE OF r, ra
-	`, claim.RunID, claim.ActivityID, claim.ClaimToken).Scan(&runStatus, &activityStatus, &runGeneration, &currentGeneration)
+	`, claim.RunID, claim.ActivityID, claim.ClaimToken).Scan(&unfinished)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return fmt.Errorf("%w: stale segment recalculation activity claim", ErrSegmentValidation)
+		return false, fmt.Errorf("%w: stale segment recalculation activity claim", ErrSegmentValidation)
 	}
 	if err != nil {
-		return fmt.Errorf("validate segment recalculation activity claim: %w", err)
+		return false, fmt.Errorf("lock segment recalculation activity: %w", err)
 	}
-	if runStatus == "obsolete" {
-		return fmt.Errorf("%w: replaced by a later run", ErrSegmentRecalculationObsolete)
-	}
-	if runStatus != "running" || activityStatus != "running" {
-		return fmt.Errorf("%w: stale segment recalculation activity claim", ErrSegmentValidation)
-	}
-	if claim.Generation != 0 && claim.Generation != runGeneration {
-		return fmt.Errorf("%w: stale segment recalculation generation", ErrSegmentRecalculationObsolete)
-	}
-	if runGeneration != currentGeneration {
-		return fmt.Errorf("%w: obsolete segment recalculation generation", ErrSegmentRecalculationObsolete)
-	}
-	return nil
+	return unfinished, nil
 }
 
-func CompleteSegmentRecalculationActivityTx(ctx context.Context, tx pgx.Tx, claim SegmentRecalculationActivityClaim, result SegmentEffortSupersedeResult) error {
-	tag, err := tx.Exec(ctx, `
+// segmentRecalculationOutcome is how a claimed activity of a run ended.
+type segmentRecalculationOutcome struct {
+	status       string // completed, skipped or failed
+	errorCode    string
+	errorMessage string
+	efforts      SegmentEffortSupersedeResult
+}
+
+// Reasons why a recalculation run left out an activity.
+const (
+	// The run was given up by a server process of an earlier version.
+	segmentRecalculationSkipRunEnded   = "run_ended"
+	segmentRecalculationSkipNotVisible = "segment_not_visible"
+)
+
+// endSegmentRecalculationActivityTx ends a claimed activity, and its run if it
+// was the last one. A skipped activity counts as processed, so that the
+// progress of the run reaches the total. A run that has ended already stays as
+// it is. The caller holds lockSegmentRecalculationActivityTx, so no other
+// activity of the run ends at the same time.
+func endSegmentRecalculationActivityTx(ctx context.Context, tx pgx.Tx, claim SegmentRecalculationActivityClaim, outcome segmentRecalculationOutcome) error {
+	if _, err := tx.Exec(ctx, `
 		UPDATE segment_recalculation_run_activities
-		SET status = 'completed',
+		SET status = $3,
+		    error_code = NULLIF($4, ''),
+		    error_message = NULLIF($5, ''),
 		    processed_at = NOW(),
 		    claimed_until = NULL
 		WHERE run_id = $1
 		  AND activity_id = $2
-		  AND claim_token = $3::uuid
-		  AND status = 'running'
-	`, claim.RunID, claim.ActivityID, claim.ClaimToken)
-	if err != nil {
-		return fmt.Errorf("complete segment recalculation activity: %w", err)
+	`, claim.RunID, claim.ActivityID, outcome.status, outcome.errorCode, outcome.errorMessage); err != nil {
+		return fmt.Errorf("end segment recalculation activity: %w", err)
 	}
-	if tag.RowsAffected() != 1 {
-		return fmt.Errorf("%w: stale segment recalculation activity claim", ErrSegmentValidation)
-	}
-	if _, err := tx.Exec(ctx, `
-		UPDATE segment_recalculation_runs
-		SET processed_activities = processed_activities + 1,
-		    superseded_efforts = superseded_efforts + $2,
-		    inserted_efforts = inserted_efforts + $3
-		WHERE id = $1
-	`, claim.RunID, result.Superseded, result.Inserted); err != nil {
-		return fmt.Errorf("update segment recalculation counters: %w", err)
+	failed := 0
+	if outcome.status == "failed" {
+		failed = 1
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE segment_recalculation_runs r
-		SET status = CASE
-		        WHEN failed_activities > 0 THEN 'failed'
+		SET processed_activities = r.processed_activities + 1 - $2,
+		    failed_activities = r.failed_activities + $2,
+		    superseded_efforts = r.superseded_efforts + $3,
+		    inserted_efforts = r.inserted_efforts + $4,
+		    status = CASE
+		        WHEN pending.has_pending THEN r.status
+		        WHEN r.failed_activities + $2 > 0 THEN 'failed'
 		        ELSE 'completed'
 		    END,
-		    completed_at = NOW()
+		    completed_at = CASE WHEN pending.has_pending THEN r.completed_at ELSE NOW() END
+		FROM (SELECT `+openSegmentRecalculationSQL("$1")+` AS has_pending) pending
 		WHERE r.id = $1
-		  AND NOT EXISTS (
-		    SELECT 1
-		    FROM segment_recalculation_run_activities ra
-		    WHERE ra.run_id = r.id
-		      AND ra.status IN ('queued', 'running')
-		  )
-	`, claim.RunID); err != nil {
-		return fmt.Errorf("complete segment recalculation run if done: %w", err)
+		  AND r.status IN ('queued', 'running')
+	`, claim.RunID, failed, outcome.efforts.Superseded, outcome.efforts.Inserted); err != nil {
+		return fmt.Errorf("count ended segment recalculation activity: %w", err)
 	}
 	return nil
+}
+
+// FailSegmentRecalculationActivity ends a claimed activity that could not be
+// recalculated. The caller logs the cause: it may name internals. The lock of
+// the activity comes first, as when efforts are stored, so that deleting the
+// account waits for it before it goes on to the run.
+func (db *DB) FailSegmentRecalculationActivity(ctx context.Context, claim SegmentRecalculationActivityClaim) error {
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM activities WHERE id = $1 FOR NO KEY UPDATE`, claim.ActivityID); err != nil {
+			return fmt.Errorf("lock activity that was not recalculated: %w", err)
+		}
+		if _, err := lockSegmentRecalculationActivityTx(ctx, tx, claim); err != nil {
+			return err
+		}
+		return endSegmentRecalculationActivityTx(ctx, tx, claim, segmentRecalculationOutcome{
+			status: "failed", errorCode: "activity_failed", errorMessage: "activity recalculation failed",
+		})
+	})
 }
 
 // segmentRecalculationRefreshEvery is the number of processed activities after
@@ -605,130 +672,10 @@ func (db *DB) ReleaseSegmentRecalculationActivity(ctx context.Context, claim Seg
 	return nil
 }
 
-// Reasons why a recalculation run left out an activity.
-const (
-	segmentRecalculationSkipObsolete   = "obsolete_generation"
-	segmentRecalculationSkipNotVisible = "segment_not_visible"
-)
-
-func (db *DB) SkipObsoleteSegmentRecalculationActivity(ctx context.Context, claim SegmentRecalculationActivityClaim) error {
-	if err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
-		return skipSegmentRecalculationActivityTx(ctx, tx, claim, segmentRecalculationSkipObsolete)
-	}); err != nil {
-		return fmt.Errorf("skip obsolete segment recalculation activity: %w", err)
-	}
-	return nil
-}
-
-// skipSegmentRecalculationActivityTx ends a claimed activity without a change
-// of its efforts, and its run if it was the last one. The run counts it as
-// processed, so that its progress reaches the total.
-func skipSegmentRecalculationActivityTx(ctx context.Context, tx pgx.Tx, claim SegmentRecalculationActivityClaim, reason string) error {
-	tag, err := tx.Exec(ctx, `
-		UPDATE segment_recalculation_run_activities
-		SET status = 'skipped',
-		    error_code = $4,
-		    error_message = NULL,
-		    processed_at = NOW(),
-		    claimed_until = NULL
-		WHERE run_id = $1
-		  AND activity_id = $2
-		  AND claim_token = $3::uuid
-		  AND status = 'running'
-	`, claim.RunID, claim.ActivityID, claim.ClaimToken, reason)
-	if err != nil {
-		return fmt.Errorf("skip segment recalculation activity: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("%w: stale segment recalculation activity claim", ErrSegmentValidation)
-	}
-	if _, err := tx.Exec(ctx, `
-		WITH pending AS (
-			SELECT EXISTS (
-				SELECT 1
-				FROM segment_recalculation_run_activities
-				WHERE run_id = $1
-				  AND status IN ('queued', 'running')
-			) AS has_pending
-		)
-		UPDATE segment_recalculation_runs r
-		SET processed_activities = processed_activities + 1,
-		    status = CASE
-				WHEN pending.has_pending THEN r.status
-				WHEN failed_activities > 0 THEN 'failed'
-				ELSE 'completed'
-			END,
-		    completed_at = CASE WHEN pending.has_pending THEN r.completed_at ELSE NOW() END
-		FROM pending
-		WHERE r.id = $1
-		  AND r.status IN ('queued', 'running')
-	`, claim.RunID); err != nil {
-		return fmt.Errorf("update segment recalculation run after a skip: %w", err)
-	}
-	return nil
-}
-
-func (db *DB) FailSegmentRecalculationActivity(ctx context.Context, claim SegmentRecalculationActivityClaim, errText string) error {
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin fail segment recalculation activity: %w", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-
-	var updated int
-	err = tx.QueryRow(ctx, `
-		UPDATE segment_recalculation_run_activities
-		SET status = 'failed',
-		    error_code = 'activity_failed',
-		    error_message = NULLIF($4, ''),
-		    processed_at = NOW(),
-		    claimed_until = NULL
-		WHERE run_id = $1
-		  AND activity_id = $2
-		  AND claim_token = $3::uuid
-		  AND status = 'running'
-		RETURNING 1
-	`, claim.RunID, claim.ActivityID, claim.ClaimToken, sanitizedSegmentRecalculationErrorMessage(errText)).Scan(&updated)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return fmt.Errorf("%w: stale segment recalculation activity claim", ErrSegmentValidation)
-	}
-	if err != nil {
-		return fmt.Errorf("fail segment recalculation activity: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `
-		WITH pending AS (
-			SELECT EXISTS (
-				SELECT 1
-				FROM segment_recalculation_run_activities
-				WHERE run_id = $1
-				  AND status IN ('queued', 'running')
-			) AS has_pending
-		)
-		UPDATE segment_recalculation_runs r
-		SET failed_activities = failed_activities + 1,
-		    status = CASE WHEN pending.has_pending THEN r.status ELSE 'failed' END,
-		    completed_at = CASE WHEN pending.has_pending THEN r.completed_at ELSE NOW() END
-		FROM pending
-		WHERE r.id = $1
-	`, claim.RunID); err != nil {
-		return fmt.Errorf("update failed segment recalculation run: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit failed segment recalculation activity: %w", err)
-	}
-	return nil
-}
-
-func sanitizedSegmentRecalculationErrorMessage(errText string) string {
-	if strings.TrimSpace(errText) == "" {
-		return "activity recalculation failed"
-	}
-	return "activity recalculation failed"
-}
-
 // listedSegmentJobsSQL selects the segment recalculations of the @users that
-// a job list may show.
-const listedSegmentJobsSQL = `
+// a job list may show. The numbers of a run that covers the activities of
+// others are left out.
+var listedSegmentJobsSQL = `
 	SELECT r.id,
 	       r.actor_user_id AS user_id,
 	       'segment_recalculation' AS job_type,
@@ -736,8 +683,10 @@ const listedSegmentJobsSQL = `
 	       COALESCE(NULLIF(r.metadata->>'entity_name', ''), s.name) AS entity_name,
 	       CASE WHEN r.status = 'queued' THEN 'running' ELSE r.status END AS status,
 	       'recalculation' AS phase,
-	       LEAST(r.total_activities, r.processed_activities + r.failed_activities)::bigint AS progress_current,
-	       r.total_activities::bigint AS progress_total,
+	       CASE WHEN r.metadata->>'` + segmentRunOwnActivitiesKey + `' = 'true'
+	            THEN LEAST(r.total_activities, r.processed_activities + r.failed_activities) ELSE 0 END::bigint AS progress_current,
+	       CASE WHEN r.metadata->>'` + segmentRunOwnActivitiesKey + `' = 'true'
+	            THEN r.total_activities ELSE 0 END::bigint AS progress_total,
 	       COALESCE(r.started_at, r.created_at) AS started_at,
 	       r.completed_at AS finished_at,
 	       NULL::text AS error
@@ -746,7 +695,7 @@ const listedSegmentJobsSQL = `
 	WHERE r.actor_user_id = ANY(@users::uuid[])
 	  AND r.metadata->>'visibility' = 'user_visible'
 	  AND (
-	        r.status IN ('queued', 'running')
+	        (r.status IN ('queued', 'running') AND ` + openSegmentRecalculationSQL("r.id") + `)
 	        OR (r.status IN ('completed', 'failed')
 	            AND r.completed_at > NOW() - INTERVAL '5 minutes')
 	      )`

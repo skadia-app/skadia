@@ -5,6 +5,7 @@ import (
 	"maps"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -38,6 +39,7 @@ func TestListedJobMarksChangeExactlyWithTheLists(t *testing.T) {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM background_jobs WHERE id = $1`, systemID)
 	})
 	segmentID, _ := insertVersioningTestSegment(t, db, userID, "Example climb")
+	activityID := insertVersioningTestActivity(t, db, userID, time.Date(2025, 5, 6, 9, 0, 0, 0, time.UTC))
 	hidden := []string{"example.hidden"}
 
 	type view struct {
@@ -88,8 +90,10 @@ func TestListedJobMarksChangeExactlyWithTheLists(t *testing.T) {
 		{"import window ends", `UPDATE garmin_import_jobs SET completed_at = NOW() - INTERVAL '301 seconds' WHERE user_id = $1`, []any{userID}, garmin},
 		{"second import starts", `INSERT INTO strava_import_jobs (user_id, source_path, status, started_at) VALUES ($1, 'example', 'running', NOW())`, []any{userID}, strava},
 		{"second import fails", `UPDATE strava_import_jobs SET status = 'failed', completed_at = NOW() WHERE user_id = $1`, []any{userID}, strava},
-		{"recalculation is queued", `INSERT INTO segment_recalculation_runs (segment_id, actor_user_id, operation_key_hash, idempotency_key, generation, reason, total_activities, metadata)
-			VALUES ($1::uuid, $2, $1::text, $1::text, 1, 'example', 5, '{"visibility": "user_visible"}')`, []any{segmentID, userID}, segments},
+		{"recalculation is queued", `WITH run AS (
+				INSERT INTO segment_recalculation_runs (segment_id, actor_user_id, operation_key_hash, idempotency_key, generation, reason, total_activities, metadata)
+				VALUES ($1::uuid, $2, $1::text, $1::text, 1, 'example', 5, '{"visibility": "user_visible", "own_activities_only": true}') RETURNING id)
+			INSERT INTO segment_recalculation_run_activities (run_id, activity_id, user_id) SELECT id, $3, $2 FROM run`, []any{segmentID, userID, activityID}, segments},
 		{"recalculation progress", `UPDATE segment_recalculation_runs SET processed_activities = 2 WHERE segment_id = $1`, []any{segmentID}, segments},
 		{"recalculation completes", `UPDATE segment_recalculation_runs SET status = 'completed', completed_at = NOW() WHERE segment_id = $1`, []any{segmentID}, segments},
 		{"recalculation window ends", `UPDATE segment_recalculation_runs SET completed_at = NOW() - INTERVAL '301 seconds' WHERE segment_id = $1`, []any{segmentID}, segments},

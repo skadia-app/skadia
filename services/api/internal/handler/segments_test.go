@@ -336,14 +336,14 @@ func TestPublishSegmentFromPrivacyZoneSourceRequiresCurrentVersionConfirmation_D
 		t.Fatalf("unmarshal create response: %v", err)
 	}
 
-	published, _, _, err := db.PublishSegmentAndSeedRecalculationRun(context.Background(), seg.ID, userID, false, "publish-privacy-red", false, nil)
+	published, _, err := db.PublishSegmentAndSeedRecalculationRun(context.Background(), seg.ID, userID, false, "publish-privacy-red", false, nil)
 	if !errors.Is(err, database.ErrSegmentPublishPrivacyConfirmationRequired) {
 		t.Fatalf("publish without confirmation error = %v, want ErrSegmentPublishPrivacyConfirmationRequired", err)
 	}
 	if published {
 		t.Fatal("publish without confirmation returned published=true")
 	}
-	published, _, _, err = db.PublishSegmentAndSeedRecalculationRun(context.Background(), seg.ID, userID, false, "publish-privacy-confirmed", true, nil)
+	published, _, err = db.PublishSegmentAndSeedRecalculationRun(context.Background(), seg.ID, userID, false, "publish-privacy-confirmed", true, nil)
 	if err != nil {
 		t.Fatalf("publish with confirmation: %v", err)
 	}
@@ -412,7 +412,7 @@ func TestSharingSegmentAsksForZoneConfirmationEachTime_DB(t *testing.T) {
 			withdraw := `{"visibility":"private"}`
 			publish := func(step string, confirmed bool, wantErr error) {
 				t.Helper()
-				_, _, _, err := h.DB.PublishSegmentAndSeedRecalculationRun(t.Context(), seg.ID, userID, false, "zone-"+name+"-"+step, confirmed, nil)
+				_, _, err := h.DB.PublishSegmentAndSeedRecalculationRun(t.Context(), seg.ID, userID, false, "zone-"+name+"-"+step, confirmed, nil)
 				if !errors.Is(err, wantErr) {
 					t.Fatalf("%s: publish error = %v, want %v", step, err, wantErr)
 				}

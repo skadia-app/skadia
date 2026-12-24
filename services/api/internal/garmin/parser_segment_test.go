@@ -240,10 +240,24 @@ func TestSegmentImport(t *testing.T) {
 }
 
 // Two imports at the same time, such as an upload during an export import, add
-// a segment once.
+// a segment once. Only the activities of the importing user are matched.
 func TestSegmentImportAtTheSameTime(t *testing.T) {
 	db, userID := garminCoursesTestDB(t)
+	_, otherID := garminCoursesTestDB(t)
 	ctx := context.Background()
+	for _, rider := range []string{userID, otherID} {
+		if _, err := db.Pool.Exec(ctx, `
+			WITH ride AS (
+				INSERT INTO activities (user_id, sport_type, sub_type, title, started_at, file_hash, visibility, enrichment_status)
+				VALUES ($1::uuid, 'cycling', 'road', 'Ride', '2025-04-01 08:00:00+00', 'segment-import-' || $1, 'private', 'complete')
+				RETURNING id
+			)
+			INSERT INTO activity_tracks (activity_id, track_full, track_simplified, bbox, point_count)
+			SELECT id, line, line, ST_Envelope(ST_Buffer(line, 0.001)), 2
+			FROM ride, ST_GeomFromText('LINESTRING(20 10, 20 10.01)', 4326) line`, rider); err != nil {
+			t.Fatalf("insert ride: %v", err)
+		}
+	}
 	file := syntheticSegmentFIT(t, typedef.SportCycling, [2]float64{10, 20}, [2]float64{10.01, 20})
 	var group errgroup.Group
 	for range 6 {
@@ -256,13 +270,15 @@ func TestSegmentImportAtTheSameTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	var segments, runs int
+	var riders []string
 	if err := db.Pool.QueryRow(ctx, `
-		SELECT count(DISTINCT s.id), count(r.id) FROM segments s
+		SELECT count(DISTINCT s.id), count(DISTINCT r.id), array_agg(ra.user_id::text) FROM segments s
 		LEFT JOIN segment_recalculation_runs r ON r.segment_id = s.id
-		WHERE s.created_by = $1`, userID).Scan(&segments, &runs); err != nil {
+		LEFT JOIN segment_recalculation_run_activities ra ON ra.run_id = r.id
+		WHERE s.created_by = $1`, userID).Scan(&segments, &runs, &riders); err != nil {
 		t.Fatal(err)
 	}
-	if segments != 1 || runs != 1 {
-		t.Errorf("%d segments with %d runs, want one each", segments, runs)
+	if segments != 1 || runs != 1 || !slices.Equal(riders, []string{userID}) {
+		t.Errorf("%d segments with %d runs for the rides of %v, want one each for the ride of %s", segments, runs, riders, userID)
 	}
 }
