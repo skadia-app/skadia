@@ -33,6 +33,8 @@ source "$PROJECT_ROOT/scripts/lib/secure_env.sh"
 source "$PROJECT_ROOT/scripts/lib/runtime.sh"
 # shellcheck source=scripts/lib/secret_gen.sh
 source "$PROJECT_ROOT/scripts/lib/secret_gen.sh"
+# shellcheck source=scripts/lib/storage_config.sh
+source "$PROJECT_ROOT/scripts/lib/storage_config.sh"
 
 secure_env_require_unique_keys .env
 
@@ -71,18 +73,6 @@ env_set() {
     local key="$1"
     local value="$2"
     secure_env_set ".env" "$key" "$value" "true"
-}
-
-env_default() {
-    local key="$1"
-    local fallback="$2"
-    local value
-    value="$(env_get "$key")"
-    if [ -n "$value" ]; then
-        printf '%s\n' "$value"
-    else
-        printf '%s\n' "$fallback"
-    fi
 }
 
 detect_compose() {
@@ -180,20 +170,14 @@ if [ -n "$s3_provider" ] && [ "$s3_provider" != "local-garage" ]; then
     echo "ERROR: Garage initialization requires SKADIA_S3_PROVIDER=local-garage, got ${s3_provider}." >&2
     exit 1
 fi
-case "${s3_endpoint%/}" in
-    ""|"http://garage:3900"|"https://garage:3900"|"http://localhost:3900"|"http://127.0.0.1:3900") ;;
-    *)
-        echo "ERROR: Garage initialization cannot run with external S3_ENDPOINT=${s3_endpoint}." >&2
-        exit 1
-        ;;
-esac
-case "${garage_endpoint%/}" in
-    ""|"http://garage:3900"|"https://garage:3900"|"http://localhost:3900"|"http://127.0.0.1:3900") ;;
-    *)
-        echo "ERROR: Garage initialization cannot run with external GARAGE_ENDPOINT=${garage_endpoint}." >&2
-        exit 1
-        ;;
-esac
+if [ -n "$s3_endpoint" ] && ! storage_is_garage_endpoint "$s3_endpoint"; then
+    echo "ERROR: Garage initialization cannot run with external S3_ENDPOINT=${s3_endpoint}." >&2
+    exit 1
+fi
+if [ -n "$garage_endpoint" ] && ! storage_is_garage_endpoint "$garage_endpoint"; then
+    echo "ERROR: Garage initialization cannot run with external GARAGE_ENDPOINT=${garage_endpoint}." >&2
+    exit 1
+fi
 
 if $START_GARAGE; then
     echo "Starting Garage service..."
@@ -329,10 +313,10 @@ if [ -z "$S3_ACCESS_KEY" ] || [ -z "$S3_SECRET_KEY" ]; then
 fi
 
 BUCKETS=()
-append_bucket "$(env_default S3_BUCKET skadia-originals)"
-append_bucket "$(env_default S3_BUCKET_EXPORTS skadia-exports)"
-append_bucket "$(env_default S3_BUCKET_IMPORTS skadia-imports)"
-append_bucket "$(env_default S3_BUCKET_OFFLINE_MAP skadia-offline-map)"
+append_bucket "$(storage_effective S3_BUCKET)"
+append_bucket "$(storage_effective S3_BUCKET_EXPORTS)"
+append_bucket "$(storage_effective S3_BUCKET_IMPORTS)"
+append_bucket "$(storage_effective S3_BUCKET_OFFLINE_MAP)"
 append_bucket "$(env_get S3_BUCKET_ACTIVITY)"
 append_bucket "$(env_get S3_BUCKET_MEDIA)"
 

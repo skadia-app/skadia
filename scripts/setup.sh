@@ -57,6 +57,8 @@ source "$PROJECT_ROOT/scripts/lib/secure_env.sh"
 source "$PROJECT_ROOT/scripts/lib/runtime.sh"
 # shellcheck source=scripts/lib/secret_gen.sh
 source "$PROJECT_ROOT/scripts/lib/secret_gen.sh"
+# shellcheck source=scripts/lib/storage_config.sh
+source "$PROJECT_ROOT/scripts/lib/storage_config.sh"
 
 # ─── Colors ───────────────────────────────────────────────────────────────────
 
@@ -365,38 +367,6 @@ profile_list_append_missing() {
     else
         printf '%s\n' "$add"
     fi
-}
-
-is_local_garage_endpoint() {
-    local endpoint="${1%/}"
-    case "$endpoint" in
-        "http://garage:3900"|"https://garage:3900"|"http://localhost:3900"|"http://127.0.0.1:3900") return 0 ;;
-        *) return 1 ;;
-    esac
-}
-
-storage_effective_backend_from_values() {
-    local mode="$1"
-    local backend="$2"
-    local provider="$3"
-    case "$mode" in
-        local) printf 'local\n'; return 0 ;;
-        s3|s3-*) printf 's3\n'; return 0 ;;
-    esac
-    case "$backend" in
-        local|s3) printf '%s\n' "$backend"; return 0 ;;
-    esac
-    case "$provider" in
-        local-garage|external) printf 's3\n'; return 0 ;;
-    esac
-    printf '\n'
-}
-
-storage_effective_backend() {
-    storage_effective_backend_from_values \
-        "$(env_get "SKADIA_STORAGE_MODE")" \
-        "$(env_get "STORAGE_BACKEND")" \
-        "$(env_get "SKADIA_S3_PROVIDER")"
 }
 
 render_garage_config() {
@@ -1106,10 +1076,7 @@ if $SETUP_RESUMED_INCOMPLETE; then
     RECONFIG=true
 fi
 
-STORAGE_BACKEND_BEFORE="$(storage_effective_backend)"
-if [ -z "$STORAGE_BACKEND_BEFORE" ] && ! $_new_install; then
-    STORAGE_BACKEND_BEFORE="local"
-fi
+storage_resolve
 STORAGE_MIGRATION_REQUIRED=false
 STORAGE_MIGRATION_TARGET=""
 
@@ -2042,7 +2009,7 @@ prompt_external_s3_endpoint() {
         fi
         if ! ascii_matches "$input" '^https?://[^[:space:]/]+'; then
             warn "Enter a URL starting with https:// or http://."
-        elif is_local_garage_endpoint "$input"; then
+        elif storage_is_garage_endpoint "$input"; then
             warn "The bundled Garage endpoint is not an external S3 endpoint. Enter your provider's endpoint, or re-run setup and choose 'Local S3 via Garage'."
         else
             env_set "S3_ENDPOINT" "$input"
@@ -2056,7 +2023,7 @@ prompt_external_s3_path_style() {
     local current
     local input
     current="$(env_get "S3_FORCE_PATH_STYLE")"
-    current="${current:-true}"
+    current="${current:-$(storage_default S3_FORCE_PATH_STYLE)}"
     while true; do
         read -rp "  Use path-style URLs? true for most self-hosted S3 servers (true/false) [$current]: " input
         input="$(printf '%s' "${input:-$current}" | tr '[:upper:]' '[:lower:]')"
@@ -2074,11 +2041,11 @@ prompt_external_s3_settings() {
     echo ""
     echo "External S3 settings (buckets must already exist on the endpoint):"
     prompt_external_s3_endpoint
-    prompt_value "S3_REGION" "Region" "us-east-1" required
-    prompt_value "S3_BUCKET" "Bucket for originals and media" "skadia-originals" required
-    prompt_value "S3_BUCKET_EXPORTS" "Bucket for account exports" "skadia-exports" required
-    prompt_value "S3_BUCKET_IMPORTS" "Bucket for account imports" "skadia-imports" required
-    prompt_value "S3_BUCKET_OFFLINE_MAP" "Bucket for the offline map (used only with OFFLINE_MAP_STORE=s3)" "skadia-offline-map"
+    prompt_value "S3_REGION" "Region" "$(storage_default S3_REGION)" required
+    prompt_value "S3_BUCKET" "Bucket for originals and media" "$(storage_default S3_BUCKET)" required
+    prompt_value "S3_BUCKET_EXPORTS" "Bucket for account exports" "$(storage_default S3_BUCKET_EXPORTS)" required
+    prompt_value "S3_BUCKET_IMPORTS" "Bucket for account imports" "$(storage_default S3_BUCKET_IMPORTS)" required
+    prompt_value "S3_BUCKET_OFFLINE_MAP" "Bucket for the offline map (used only with OFFLINE_MAP_STORE=s3)" "$(storage_default S3_BUCKET_OFFLINE_MAP)"
     prompt_external_s3_path_style
     prompt_secret_value "S3_ACCESS_KEY" "Access key"
     prompt_secret_value "S3_SECRET_KEY" "Secret key"
@@ -2089,154 +2056,14 @@ prompt_external_s3_settings() {
 
 step "Step 10: Storage backend"
 
-GARAGE_INIT_REQUIRED=false
-_storage_already_set=false
-if [ "$DEPLOYMENT_PROFILE" = "core" ]; then
-    _existing_storage_mode="$(env_get "SKADIA_STORAGE_MODE")"
-    _existing_storage_backend="$(env_get "STORAGE_BACKEND")"
-    _existing_s3_provider="$(env_get "SKADIA_S3_PROVIDER")"
-    if ! $RECONFIG && { [ "$_existing_storage_backend" = "s3" ] || [[ "$_existing_storage_mode" == s3-* ]] || [ "$_existing_s3_provider" = "local-garage" ]; }; then
-        error "Core profile cannot silently switch an existing S3/Garage storage configuration to local."
-        error "Choose Full, or run --reconfigure and deliberately migrate storage before selecting Core."
-        exit 1
-    fi
-    _storage_already_set=true
-    STORAGE="local"
-    env_set "SKADIA_STORAGE_MODE" "local"
-    env_set "STORAGE_BACKEND" "local"
-    env_set "SKADIA_S3_PROVIDER" ""
-    env_set "GDPR_ARTIFACT_BACKEND" "auto"
-    ok "Core profile uses local filesystem storage."
-fi
-if ! $_storage_already_set && ! $RECONFIG && { env_is_set "SKADIA_STORAGE_MODE" || env_is_set "STORAGE_BACKEND"; } \
-    && ! should_prompt_fresh_example_decision "SKADIA_STORAGE_MODE"; then
-    skipped "Storage ($(env_get SKADIA_STORAGE_MODE) / backend $(env_get STORAGE_BACKEND))"
-    _storage_already_set=true
-    STORAGE=$(env_get "SKADIA_STORAGE_MODE")
-    if [ -z "$STORAGE" ]; then
-        STORAGE=$(env_get "STORAGE_BACKEND")
-    fi
-fi
-
-if ! $_storage_already_set; then
-    STORAGE="local"
-    if ! $QUIET; then
-        echo ""
-        echo "What storage backend do you want to use for uploaded files, photos, and exports?"
-        echo "  1) Local filesystem (simplest, recommended for a single server; all features incl. ML work)"
-        echo "  2) Local S3 via Garage (S3 API on this machine, included in Skadia; initialized at the end of setup)"
-        echo "  3) External S3-compatible endpoint (you provide endpoint, buckets, and credentials)"
-        echo ""
-        case "$(storage_effective_backend):$(env_get "SKADIA_S3_PROVIDER"):$(env_get "SKADIA_STORAGE_MODE")" in
-            *:*:s3-local-garage|s3:local-garage:*) _storage_default="2" ;;
-            *:*:s3-external|s3:external:*) _storage_default="3" ;;
-            *) _storage_default="1" ;;
-        esac
-        $_new_install && _storage_default="1"
-        read -rp "Storage backend [$_storage_default]: " _storage_choice
-        case "${_storage_choice:-$_storage_default}" in
-            2) STORAGE="s3-garage" ;;
-            3) STORAGE="s3-external" ;;
-            *) STORAGE="local" ;;
-        esac
-    fi
-
-    case "$STORAGE" in
-        s3-garage)
-            env_set "SKADIA_STORAGE_MODE" "s3-local-garage"
-            env_set "STORAGE_BACKEND" "s3"
-            env_set "SKADIA_S3_PROVIDER" "local-garage"
-            env_set "GDPR_ARTIFACT_BACKEND" "auto"
-            if ! env_is_set "S3_ENDPOINT"; then env_set "S3_ENDPOINT" "http://garage:3900"; fi
-            if ! env_is_set "S3_BUCKET"; then env_set "S3_BUCKET" "skadia-originals"; fi
-            if ! env_is_set "S3_BUCKET_EXPORTS"; then env_set "S3_BUCKET_EXPORTS" "skadia-exports"; fi
-            if ! env_is_set "S3_BUCKET_IMPORTS"; then env_set "S3_BUCKET_IMPORTS" "skadia-imports"; fi
-            if ! env_is_set "S3_BUCKET_OFFLINE_MAP"; then env_set "S3_BUCKET_OFFLINE_MAP" "skadia-offline-map"; fi
-            if ! env_is_set "S3_EXPORTS_PREFIX"; then env_set "S3_EXPORTS_PREFIX" "gdpr/exports"; fi
-            if ! env_is_set "S3_IMPORTS_PREFIX"; then env_set "S3_IMPORTS_PREFIX" "gdpr/imports"; fi
-            if ! env_is_set "S3_REGION"; then env_set "S3_REGION" "us-east-1"; fi
-            if ! env_is_set "S3_FORCE_PATH_STYLE"; then env_set "S3_FORCE_PATH_STYLE" "true"; fi
-            ensure_local_garage_s3_credentials
-            ok "Storage: Local Garage S3 selected."
-            STORAGE_LABEL="Garage (local S3)"
-            GARAGE_INIT_REQUIRED=true
-            ;;
-        s3-external)
-            env_set "SKADIA_STORAGE_MODE" "s3-external"
-            env_set "STORAGE_BACKEND" "s3"
-            env_set "SKADIA_S3_PROVIDER" "external"
-            env_set "GDPR_ARTIFACT_BACKEND" "auto"
-            if is_local_garage_endpoint "$(env_get "S3_ENDPOINT")"; then
-                env_set "S3_ENDPOINT" ""
-            fi
-            if ! env_is_set "S3_BUCKET_EXPORTS"; then env_set "S3_BUCKET_EXPORTS" "skadia-exports"; fi
-            if ! env_is_set "S3_BUCKET_IMPORTS"; then env_set "S3_BUCKET_IMPORTS" "skadia-imports"; fi
-            if ! env_is_set "S3_BUCKET_OFFLINE_MAP"; then env_set "S3_BUCKET_OFFLINE_MAP" "skadia-offline-map"; fi
-            if ! env_is_set "S3_EXPORTS_PREFIX"; then env_set "S3_EXPORTS_PREFIX" "gdpr/exports"; fi
-            if ! env_is_set "S3_IMPORTS_PREFIX"; then env_set "S3_IMPORTS_PREFIX" "gdpr/imports"; fi
-            if ! $QUIET; then
-                prompt_external_s3_settings
-            fi
-            STORAGE_LABEL="External S3"
-            ;;
-        *)
-            env_set "SKADIA_STORAGE_MODE" "local"
-            env_set "STORAGE_BACKEND" "local"
-            env_set "SKADIA_S3_PROVIDER" ""
-            env_set "GDPR_ARTIFACT_BACKEND" "auto"
-            ok "Storage: local filesystem selected."
-            STORAGE_LABEL="Local filesystem"
-            ;;
-    esac
-else
-    case "$STORAGE" in
-        s3-local-garage)
-            env_set "STORAGE_BACKEND" "s3"
-            env_set "SKADIA_S3_PROVIDER" "local-garage"
-            GARAGE_INIT_REQUIRED=true
-            if ! env_is_set "S3_ENDPOINT"; then env_set "S3_ENDPOINT" "http://garage:3900"; fi
-            if ! env_is_set "S3_REGION"; then env_set "S3_REGION" "us-east-1"; fi
-            if ! env_is_set "S3_FORCE_PATH_STYLE"; then env_set "S3_FORCE_PATH_STYLE" "true"; fi
-            ensure_local_garage_s3_credentials
-            STORAGE_LABEL="Garage (local S3)"
-            ;;
-        s3-external)
-            env_set "STORAGE_BACKEND" "s3"
-            env_set "SKADIA_S3_PROVIDER" "external"
-            if is_local_garage_endpoint "$(env_get "S3_ENDPOINT")"; then
-                env_set "S3_ENDPOINT" ""
-            fi
-            STORAGE_LABEL="External S3"
-            ;;
-        s3)
-            STORAGE_LABEL="S3"
-            _endpoint=$(env_get "S3_ENDPOINT")
-            _provider=$(env_get "SKADIA_S3_PROVIDER")
-            if [ "$_provider" = "local-garage" ] || { [ -z "$_provider" ] && is_local_garage_endpoint "$_endpoint"; }; then
-                GARAGE_INIT_REQUIRED=true
-                env_set "SKADIA_STORAGE_MODE" "s3-local-garage"
-                if [ -z "$_provider" ]; then env_set "SKADIA_S3_PROVIDER" "local-garage"; fi
-                if ! env_is_set "S3_REGION"; then env_set "S3_REGION" "us-east-1"; fi
-                if ! env_is_set "S3_FORCE_PATH_STYLE"; then env_set "S3_FORCE_PATH_STYLE" "true"; fi
-                ensure_local_garage_s3_credentials
-                STORAGE_LABEL="Garage (local S3)"
-            else
-                env_set "SKADIA_STORAGE_MODE" "s3-external"
-                if [ -z "$_provider" ]; then env_set "SKADIA_S3_PROVIDER" "external"; fi
-                if is_local_garage_endpoint "$(env_get "S3_ENDPOINT")"; then
-                    env_set "S3_ENDPOINT" ""
-                fi
-                STORAGE_LABEL="External S3"
-            fi
-            ;;
-        *)
-            env_set "SKADIA_STORAGE_MODE" "local"
-            env_set "STORAGE_BACKEND" "local"
-            env_set "SKADIA_S3_PROVIDER" ""
-            STORAGE_LABEL="Local filesystem"
-            ;;
-    esac
-fi
+# A contradiction in .env is never resolved by guessing, only by a storage choice
+# made in this run.
+stop_on_storage_conflict() {
+    [ "$STORAGE_STATE" = "invalid" ] || return 0
+    error "The storage settings in .env contradict each other: $STORAGE_PROBLEM."
+    error "Run ./scripts/setup.sh --reconfigure and choose the storage, or correct these keys in .env."
+    exit 1
+}
 
 external_s3_missing_settings() {
     local key
@@ -2251,26 +2078,88 @@ external_s3_missing_settings() {
     [ "${#missing_s3[@]}" -gt 0 ]
 }
 
-if [ "$(env_get "STORAGE_BACKEND")" = "s3" ] && ! $GARAGE_INIT_REQUIRED; then
-    if external_s3_missing_settings && ! $QUIET; then
-        warn "External S3 is missing: ${missing_s3[*]}"
-        prompt_external_s3_settings
-    fi
-    if external_s3_missing_settings; then
-        error "External S3 requires ${missing_s3[*]}"
-        error "Set these values in .env (or re-run setup interactively) before starting Skadia."
+GARAGE_INIT_REQUIRED=false
+STORAGE="local"
+_storage_kept=false
+if [ "$DEPLOYMENT_PROFILE" = "core" ]; then
+    if $QUIET || ! $RECONFIG; then stop_on_storage_conflict; fi
+    if ! $RECONFIG && [ "$STORAGE_STATE" != "local" ]; then
+        error "Core profile cannot silently switch an existing S3/Garage storage configuration to local."
+        error "Choose Full, or run --reconfigure and deliberately migrate storage before selecting Core."
         exit 1
     fi
+elif ! $RECONFIG && { env_is_set "SKADIA_STORAGE_MODE" || env_is_set "STORAGE_BACKEND"; } \
+    && ! should_prompt_fresh_example_decision "SKADIA_STORAGE_MODE"; then
+    stop_on_storage_conflict
+    skipped "Storage ($(env_get SKADIA_STORAGE_MODE) / backend $(env_get STORAGE_BACKEND))"
+    _storage_kept=true
+    STORAGE="$STORAGE_STATE"
+elif $QUIET; then
+    stop_on_storage_conflict
+else
+    echo ""
+    echo "What storage backend do you want to use for uploaded files, photos, and exports?"
+    echo "  1) Local filesystem (simplest, recommended for a single server; all features incl. ML work)"
+    echo "  2) Local S3 via Garage (S3 API on this machine, included in Skadia; initialized at the end of setup)"
+    echo "  3) External S3-compatible endpoint (you provide endpoint, buckets, and credentials)"
+    echo ""
+    case "$STORAGE_IN_USE:$(env_get "SKADIA_S3_PROVIDER"):$(env_get "SKADIA_STORAGE_MODE")" in
+        *:*:s3-local-garage|s3:local-garage:*) _storage_default="2" ;;
+        *:*:s3-external|s3:external:*) _storage_default="3" ;;
+        *) _storage_default="1" ;;
+    esac
+    $_new_install && _storage_default="1"
+    read -rp "Storage backend [$_storage_default]: " _storage_choice
+    case "${_storage_choice:-$_storage_default}" in
+        2) STORAGE="s3-local-garage" ;;
+        3) STORAGE="s3-external" ;;
+    esac
 fi
 
-STORAGE_BACKEND_AFTER="$(storage_effective_backend)"
-if ! $_new_install \
-    && [ -n "$STORAGE_BACKEND_BEFORE" ] \
-    && [ -n "$STORAGE_BACKEND_AFTER" ] \
-    && [ "$STORAGE_BACKEND_BEFORE" != "$STORAGE_BACKEND_AFTER" ]; then
+if ! $_storage_kept; then
+    env_set "GDPR_ARTIFACT_BACKEND" "auto"
+    [ "$STORAGE" = "local" ] || storage_set_missing_buckets
+fi
+case "$STORAGE" in
+    s3-local-garage)
+        storage_apply_garage
+        ensure_local_garage_s3_credentials
+        $_storage_kept || ok "Storage: Local Garage S3 selected."
+        STORAGE_LABEL="Garage (local S3)"
+        GARAGE_INIT_REQUIRED=true
+        ;;
+    s3-external)
+        storage_apply_external
+        if ! $_storage_kept && ! $QUIET; then
+            prompt_external_s3_settings
+        fi
+        if external_s3_missing_settings && ! $QUIET; then
+            warn "External S3 is missing: ${missing_s3[*]}"
+            prompt_external_s3_settings
+        fi
+        if external_s3_missing_settings; then
+            error "External S3 requires ${missing_s3[*]}"
+            error "Set these values in .env (or re-run setup interactively) before starting Skadia."
+            exit 1
+        fi
+        STORAGE_LABEL="External S3"
+        ;;
+    *)
+        storage_apply_local
+        if [ "$DEPLOYMENT_PROFILE" = "core" ]; then
+            ok "Core profile uses local filesystem storage."
+        elif ! $_storage_kept; then
+            ok "Storage: local filesystem selected."
+        fi
+        STORAGE_LABEL="Local filesystem"
+        ;;
+esac
+
+STORAGE_BACKEND_AFTER="$(env_get "STORAGE_BACKEND")"
+if ! $_new_install && [ "$STORAGE_IN_USE" != "$STORAGE_BACKEND_AFTER" ]; then
     STORAGE_MIGRATION_REQUIRED=true
     STORAGE_MIGRATION_TARGET="$STORAGE_BACKEND_AFTER"
-    warn "Storage backend changed from $STORAGE_BACKEND_BEFORE to $STORAGE_BACKEND_AFTER."
+    warn "Storage backend changed from $STORAGE_IN_USE to $STORAGE_BACKEND_AFTER."
     warn "setup.sh updated .env only; it did not migrate existing files."
     warn "Keep the API stopped, back up the database and storage, then run migrate-storage before the next start."
 fi

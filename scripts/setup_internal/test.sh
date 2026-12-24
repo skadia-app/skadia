@@ -79,6 +79,7 @@ new_fixture() {
     cp "$ROOT/scripts/lib/secure_env.sh" "$tmp/scripts/lib/secure_env.sh"
     cp "$ROOT/scripts/lib/runtime.sh" "$tmp/scripts/lib/runtime.sh"
     cp "$ROOT/scripts/lib/secret_gen.sh" "$tmp/scripts/lib/secret_gen.sh"
+    cp "$ROOT/scripts/lib/storage_config.sh" "$tmp/scripts/lib/storage_config.sh"
     cp "$ROOT/.env.example" "$tmp/.env.example"
     chmod +x "$tmp/scripts/setup.sh" "$tmp/scripts/lib/"*.sh
 
@@ -974,25 +975,122 @@ ENV
         fail "external S3 quiet setup accepted local Garage endpoint"
     fi
     assert_env "$tmp/.env" "S3_ENDPOINT" "http://garage:3900"
-    assert_contains "External S3 requires S3_ENDPOINT" "$tmp/out"
+    assert_contains "external S3 cannot use the bundled Garage endpoint" "$tmp/out"
 }
 
-test_local_storage_clears_stale_s3_provider_and_profile() {
+# storage_values — what the storage rules make of the settings in STORAGE_ENV, in
+# the order of the case table: mode to prefixes.
+storage_values() {
+    local path_style=false
+    [ "$(storage_effective S3_FORCE_PATH_STYLE)" != "true" ] || path_style=true
+    echo "$STORAGE_STATE|$(storage_effective S3_ENDPOINT)|$(storage_effective S3_REGION)|$path_style|$(storage_effective S3_BUCKET),$(storage_effective S3_BUCKET_EXPORTS),$(storage_effective S3_BUCKET_IMPORTS),$(storage_effective S3_BUCKET_OFFLINE_MAP)|$(storage_effective S3_EXPORTS_PREFIX),$(storage_effective S3_IMPORTS_PREFIX)"
+}
+
+test_storage_rules_match_the_api_case_table() {
+    local tmp
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' RETURN
+    (
+        # shellcheck source=scripts/lib/storage_config.sh
+        source "$ROOT/scripts/lib/storage_config.sh"
+        declare -A STORAGE_ENV
+        env_get() { printf '%s\n' "${STORAGE_ENV[$1]-}"; }
+        env_get_raw() { env_get "$1"; }
+        env_is_set() { [ -n "${STORAGE_ENV[$1]-}" ]; }
+        env_set() { STORAGE_ENV[$1]="$2"; }
+
+        # Compose fills in the same names as the API.
+        for key in S3_BUCKET S3_BUCKET_EXPORTS S3_BUCKET_IMPORTS S3_BUCKET_OFFLINE_MAP S3_EXPORTS_PREFIX S3_IMPORTS_PREFIX; do
+            assert_contains "$key: \${$key:-$(storage_default "$key")}" "$ROOT/docker-compose.yml"
+        done
+
+        cases=0
+        while IFS=$'\t' read -r name settings result mode endpoint region path_style buckets prefixes _ secret extra; do
+            [[ "$name" != "#"* ]] || continue
+            [ -n "$secret" ] && [ -z "$extra" ] || fail "malformed storage case: $name"
+            cases=$((cases + 1))
+            STORAGE_ENV=()
+            [ "$settings" != "-" ] || settings=""
+            IFS=';' read -ra settings <<< "$settings"
+            for setting in "${settings[@]}"; do
+                [[ "$setting" == *=* ]] || fail "$name: setting without =: $setting"
+                value="${setting#*=}"
+                if [[ "$value" == @* ]]; then
+                    printf '\n%s \n' "${value#@}" > "$tmp/${setting%%=*}"
+                    value="$tmp/${setting%%=*}"
+                fi
+                STORAGE_ENV[${setting%%=*}]="$value"
+            done
+            want="$mode|$endpoint|$region|$path_style|$buckets|$prefixes"
+            want="$(sed 's/|-/|/g' <<< "$want")"
+
+            storage_resolve
+            if [ "$result" = "reject" ]; then
+                [ "$STORAGE_STATE" = "invalid" ] || fail "$name: accepted as $STORAGE_STATE"
+                for setting in "${settings[@]}"; do
+                    [[ "$setting" != SKADIA_* ]] || [[ "$STORAGE_PROBLEM" == *"${setting%%=*}"* ]] || fail "$name: ${setting%%=*} is not named: $STORAGE_PROBLEM"
+                done
+                continue
+            fi
+            [ "$(storage_values)" = "$want" ] || fail "$name: $(storage_values), want $want"
+            [[ "$result" == accept || "$result" == incomplete ]] || fail "$name: unknown result $result"
+
+            # Storing the same state again changes neither its meaning nor, the
+            # second time, any key.
+            for _ in first second; do
+                before="$(declare -p STORAGE_ENV)"
+                case "$mode" in
+                    local) storage_apply_local ;;
+                    s3-local-garage) storage_apply_garage ;;
+                    s3-external) storage_apply_external ;;
+                esac
+                storage_resolve
+            done
+            [ "$(declare -p STORAGE_ENV)" = "$before" ] || fail "$name: the second run changed the settings"
+            [ "$(storage_values)" = "$want" ] || fail "$name: stored as $(storage_values), want $want"
+        done < "$ROOT/services/api/internal/config/testdata/storage_cases.tsv"
+        [ "$cases" -gt 0 ] || fail "no storage cases"
+    )
+}
+
+test_contradictory_storage_settings_need_a_decision() {
     local tmp
     tmp="$(new_fixture)"
     trap 'rm -rf "$tmp"' RETURN
-    cat > "$tmp/.env" <<'ENV'
-SKADIA_STORAGE_MODE=local
-STORAGE_BACKEND=s3
-SKADIA_S3_PROVIDER=local-garage
-COMPOSE_PROFILES=s3,ml
-ENV
+    install_fake_init_garage "$tmp"
+    write_completed_local_env "$tmp/.env"
+    sed -i 's/^STORAGE_BACKEND=.*/STORAGE_BACKEND=s3/; s/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=s3,ml/' "$tmp/.env"
+    printf 'SKADIA_S3_PROVIDER=local-garage\n' >> "$tmp/.env"
+    printf 'edited = true\n' > "$tmp/garage/garage.toml"
+    chmod 0600 "$tmp/garage/garage.toml"
+    setup_files_snapshot "$tmp" > "$tmp/before"
 
-    run_setup "$tmp"
+    if run_setup "$tmp"; then fail "quiet setup resolved contradictory storage settings"; fi
+    assert_contains "SKADIA_STORAGE_MODE=local, STORAGE_BACKEND=s3 and SKADIA_S3_PROVIDER=local-garage do not fit together" "$tmp/out"
+    assert_contains "--reconfigure" "$tmp/out"
+    assert_setup_changed_nothing "$tmp"
 
+    # Reconfigure: mode, DB type, profile, ML y, LLM n, storage 1 (local), SMTP
+    # skip, registration, admin skip.
+    run_setup_interactive_input "$tmp" $'\n\n\ny\nn\n1\n2\n\n2\n' --reconfigure
     assert_env "$tmp/.env" "STORAGE_BACKEND" "local"
     assert_env "$tmp/.env" "SKADIA_S3_PROVIDER" ""
     assert_env "$tmp/.env" "COMPOSE_PROFILES" "full-local-data,ml"
+}
+
+test_garage_endpoint_alias_is_stored_once() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    install_fake_init_garage "$tmp"
+    printf '%s\n' STORAGE_BACKEND=s3 GARAGE_ENDPOINT=HTTPS://garage:3900// > "$tmp/.env"
+
+    run_setup "$tmp"
+    assert_env "$tmp/.env" "SKADIA_STORAGE_MODE" "s3-local-garage"
+    assert_env "$tmp/.env" "S3_ENDPOINT" "HTTPS://garage:3900//"
+    grep -v '^SKADIA_BUILD_TIME=' "$tmp/.env" > "$tmp/first"
+    run_setup "$tmp"
+    grep -v '^SKADIA_BUILD_TIME=' "$tmp/.env" | diff "$tmp/first" - || fail "the second run changed .env"
 }
 
 test_reconfigure_storage_backend_change_prints_offline_migration_steps() {

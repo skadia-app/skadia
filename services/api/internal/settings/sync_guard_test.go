@@ -115,10 +115,10 @@ func TestEnvVarSync_S3DefaultsStayAligned(t *testing.T) {
 			"# S3_REGION=us-east-1",
 			"# S3_FORCE_PATH_STYLE=",
 		},
-		"scripts/setup.sh": {
-			`env_set "S3_BUCKET" "skadia-originals"`,
-			`env_set "S3_REGION" "us-east-1"`,
-			`env_set "S3_FORCE_PATH_STYLE" "true"`,
+		"scripts/lib/storage_config.sh": {
+			`S3_BUCKET)             printf 'skadia-originals\n'`,
+			`S3_REGION)             printf 'us-east-1\n'`,
+			`S3_FORCE_PATH_STYLE)   printf 'true\n'`,
 		},
 	}
 
