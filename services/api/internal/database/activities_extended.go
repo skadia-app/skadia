@@ -182,26 +182,32 @@ type SportTypeStatRow struct {
 	Count     int     `json:"count"`
 }
 
-// GetSportTypeStats returns the activity count per sport tuple for a user,
-// ordered by count descending. The filters offer the sports it returns, also
-// the filter of the activity list, so activities left out of the statistics are
-// included. When from/to are non-nil, restricts to activities whose start falls
-// in [from, to] (inclusive lower, inclusive upper).
+// GetSportTypeStats returns the number of activities per sport tuple for a user,
+// ordered by count descending. A multisport activity counts once for each sport
+// of its legs and once as multisport, but not for the changes between them. A
+// change that no longer belongs to one counts like any other activity. The
+// filters offer the sports it returns, also the filter of the activity list, so
+// activities left out of the statistics are included. When from/to are non-nil,
+// restricts to activities whose start falls in [from, to] (inclusive lower,
+// inclusive upper); a leg follows its multisport activity.
 func (db *DB) GetSportTypeStats(ctx context.Context, userID string, from, to *time.Time) ([]SportTypeStatRow, error) {
 	args := []any{userID}
-	where := "a.user_id = $1 AND " + visibleActivityFilter
+	period := ""
 	if from != nil {
 		args = append(args, *from)
-		where += fmt.Sprintf(" AND a.started_at >= $%d", len(args))
+		period += fmt.Sprintf(" AND whole.started_at >= $%d", len(args))
 	}
 	if to != nil {
 		args = append(args, *to)
-		where += fmt.Sprintf(" AND a.started_at <= $%d", len(args))
+		period += fmt.Sprintf(" AND whole.started_at <= $%d", len(args))
 	}
-	q := `SELECT sport_type, sub_type, COUNT(*)::int AS count
-		FROM activities a
-		WHERE ` + where + `
-		GROUP BY sport_type, sub_type
+	q := `SELECT a.sport_type, a.sub_type, COUNT(DISTINCT counted.outing_id)::int AS count
+		FROM skadia_counted_activities counted
+		JOIN activities a ON a.id = counted.activity_id
+		JOIN activities whole ON whole.id = counted.outing_id
+		WHERE counted.user_id = $1
+		  AND (counted.is_whole OR a` + hasSportSQL + `)` + period + `
+		GROUP BY a.sport_type, a.sub_type
 		ORDER BY count DESC`
 	rows, err := db.Pool.Query(ctx, q, args...)
 	if err != nil {

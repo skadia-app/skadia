@@ -143,3 +143,45 @@ func TestRecordsOfLegs(t *testing.T) {
 		}
 	}
 }
+
+// A multisport activity counts once for each of its sports and once as
+// multisport. Its parts belong to the period in which it began, and a part left
+// out of the statistics keeps its sport in the filters.
+func TestSportTypeStatsCountOutings(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	seed := testdb.SeedOutings(t, db.Pool)
+	date := func(month time.Month, day int) *time.Time {
+		return new(time.Date(2026, month, day, 0, 0, 0, 0, time.UTC))
+	}
+	for _, tt := range []struct {
+		name, account string
+		from, to      *time.Time
+		want          map[string]int
+	}{
+		{"all", seed.UserID, nil, nil, map[string]int{"multisport": 4, "cycling": 5, "running": 3, "swimming": 2, "alpine_skiing": 1}},
+		{"other account", seed.OtherID, nil, nil, map[string]int{"multisport": 1, "cycling": 2, "running": 1, "swimming": 1}},
+		{"January", seed.UserID, date(1, 1), date(2, 1), map[string]int{"multisport": 1, "cycling": 1, "running": 1, "swimming": 1}},
+		{"February", seed.UserID, date(2, 1), date(3, 1), map[string]int{"alpine_skiing": 1}},
+	} {
+		rows, err := db.GetSportTypeStats(t.Context(), tt.account, tt.from, tt.to)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]int{}
+		for _, row := range rows {
+			got[row.SportType] += row.Count
+		}
+		if !maps.Equal(got, tt.want) {
+			t.Errorf("%s: %v, want %v", tt.name, got, tt.want)
+		}
+	}
+
+	// A dissolved multisport activity leaves its changes as activities of the list.
+	if _, err := db.Pool.Exec(t.Context(), `UPDATE activities SET parent_id = NULL WHERE id = $1`, seed.Activities["triathlon change 1"]); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.GetSportTypeStats(t.Context(), seed.UserID, nil, nil)
+	if err != nil || !slices.ContainsFunc(rows, func(row SportTypeStatRow) bool { return row.SportType == "transition" && row.Count == 1 }) {
+		t.Errorf("sports with a separate change = %v, %v; want one transition", rows, err)
+	}
+}
