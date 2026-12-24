@@ -3351,6 +3351,38 @@ ENV
     assert_not_contains "file-secret" "$tmp/out"
 }
 
+test_quiet_reconfigure_keeps_the_decisions() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    install_fake_init_garage "$tmp"
+    cat > "$tmp/before" <<'ENV'
+SKADIA_DEPLOYMENT_MODE=compose-server
+SKADIA_SERVER_TLS_MODE=external-proxy
+SKADIA_DEPLOYMENT_PROFILE=full
+DOMAIN=skadia.example.invalid
+COMPOSE_PROFILES=full-local-data,s3
+STORAGE_BACKEND=s3
+S3_ENDPOINT=http://garage:3900
+S3_ACCESS_KEY=own-key
+S3_SECRET_KEY=own-secret
+REGISTRATION_MODE=approval
+ENV
+    cp "$tmp/before" "$tmp/.env"
+    run_setup_args "$tmp" --quiet --reconfigure
+    ! grep -vxFf "$tmp/.env" "$tmp/before" || fail "these values were changed"
+    assert_env "$tmp/.env" "SKADIA_STORAGE_MODE" "s3-local-garage"
+    assert_not_contains "migrate-storage" "$tmp/out"
+
+    # Without a registration mode the default applies.
+    printf '%s\n' SKADIA_DEPLOYMENT_MODE=development SKADIA_DEPLOYMENT_PROFILE=full SKADIA_STORAGE_MODE=s3-external \
+        S3_ENDPOINT=https://s3.example.invalid S3_REGION=eu-test-1 S3_ACCESS_KEY=own-key S3_SECRET_KEY=own-secret > "$tmp/before"
+    cp "$tmp/before" "$tmp/.env"
+    run_setup_args "$tmp" --quiet --reconfigure
+    ! grep -vxFf "$tmp/.env" "$tmp/before" || fail "these values were changed"
+    assert_env "$tmp/.env" "REGISTRATION_MODE" "invite"
+}
+
 test_reconfigure_suggests_open_registration_and_smtp_fields() {
     local tmp
     tmp="$(new_fixture)"

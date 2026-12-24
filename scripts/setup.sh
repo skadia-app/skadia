@@ -7,7 +7,7 @@
 # Usage:
 #   ./scripts/setup.sh              # interactive
 #   ./scripts/setup.sh --quiet      # non-interactive (CI/automation)
-#   ./scripts/setup.sh --reconfigure  # re-ask all questions (secrets are never overwritten)
+#   ./scripts/setup.sh --reconfigure  # re-ask all questions (generated secrets are kept; no effect with --quiet)
 #   ./scripts/setup.sh --quiet --init-garage  # also initialize local Garage S3 without prompting
 
 set -euo pipefail
@@ -44,6 +44,14 @@ while [ "$#" -gt 0 ]; do
     esac
     shift
 done
+
+# A quiet run asks nothing, so there is nothing to decide again. It keeps every
+# decision in .env and only fills in what is missing.
+RECONFIG_IGNORED=false
+if $QUIET && $RECONFIG; then
+    RECONFIG=false
+    RECONFIG_IGNORED=true
+fi
 
 # Optional environment override for quiet server installs.
 SKADIA_SERVER_TLS_MODE_FROM_ENV="${SKADIA_SERVER_TLS_MODE:-}"
@@ -111,7 +119,9 @@ echo "Experienced users: You can skip this wizard and configure .env directly."
 echo "See .env.example for all available options."
 echo "This script is safe to re-run — it skips already-configured steps."
 if $RECONFIG; then
-    echo -e "${YELLOW}--reconfigure: all prompts will be re-asked (secrets are never overwritten).${NC}"
+    echo -e "${YELLOW}--reconfigure: all prompts will be re-asked (generated secrets are kept).${NC}"
+elif $RECONFIG_IGNORED; then
+    echo "--reconfigure has no effect with --quiet: no questions are asked, your previous choices stay."
 fi
 echo "───────────────────────────────────────────────────────────────────────────"
 echo ""
