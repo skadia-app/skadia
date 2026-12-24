@@ -322,6 +322,9 @@ func (u *UnifiedShadowFS) PutStream(ctx context.Context, entry FileEntry, data i
 	if hash, ok := canonicalSHA256(entry.FileHash); ok && entry.OncePerContent {
 		rec, err := findContent(ctx, u.pool, entry, hash)
 		if err == nil {
+			if err := u.requireStored(ctx, rec); err != nil {
+				return FileRecord{}, fmt.Errorf("shadowfs: registered file: %w", err)
+			}
 			return rec, nil
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -483,6 +486,23 @@ func (u *UnifiedShadowFS) PutStream(ctx context.Context, entry FileEntry, data i
 		discard()
 	}
 	return rec, nil
+}
+
+// requireStored returns an error unless the file of a record is in its storage.
+// A caller that takes a file for stored may delete the last copy.
+func (u *UnifiedShadowFS) requireStored(ctx context.Context, rec FileRecord) error {
+	be, err := u.backendFor(rec.StorageBackend)
+	if err != nil {
+		return err
+	}
+	exists, err := be.Exists(ctx, rec.StoragePath, u.bucketOpts(rec.FileType))
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return fmt.Errorf("not found in %s storage", rec.StorageBackend)
+	}
+	return nil
 }
 
 // register adds a written file to user_files. With OncePerContent it returns
