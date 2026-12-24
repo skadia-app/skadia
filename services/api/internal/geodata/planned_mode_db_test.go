@@ -140,7 +140,7 @@ func TestBuildMode_PlannedChangeAndSwitchDoNotRace(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE geo_areas SET requested_ops = '{}' WHERE id = $1`, id); err != nil {
 		t.Fatal(err)
 	}
-	store := settings.NewSettingsStore(&database.DB{Pool: pool}, "", "local")
+	store := settings.NewSettingsStore(&database.DB{Pool: pool}, nil, "local")
 
 	tx, err := pool.Begin(ctx)
 	if err != nil {

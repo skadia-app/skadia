@@ -534,7 +534,7 @@ func TestNewSettingsStoreFallsBackToEnvWhenLoadFails(t *testing.T) {
 	}
 	t.Cleanup(pool.Close)
 
-	store := NewSettingsStore(&database.DB{Pool: pool}, "", "local")
+	store := NewSettingsStore(&database.DB{Pool: pool}, nil, "local")
 	store.mu.RLock()
 	appURL, smtpPort, lastLoad := store.cache["app.url"], store.cache["smtp.port"], store.lastLoad
 	store.mu.RUnlock()
@@ -638,7 +638,7 @@ func TestSettingsStoreWaitsAfterFailedLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	store := NewSettingsStore(&database.DB{Pool: pool}, "", "local")
+	store := NewSettingsStore(&database.DB{Pool: pool}, nil, "local")
 
 	readFor := func(d time.Duration) {
 		for end := time.Now().Add(d); time.Now().Before(end); {

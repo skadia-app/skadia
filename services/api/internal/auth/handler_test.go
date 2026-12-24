@@ -332,7 +332,7 @@ func TestResendVerificationByEmailQueuesTokenWithoutSession(t *testing.T) {
 		SMTPFrom: "noreply@example.test",
 	})
 	h.DB = db
-	h.Mailer = NewMailerWithDB(db, h.Settings, testOutboxEncryptionKey)
+	h.Mailer = NewMailerWithDB(db, h.Settings, testOutboxSecrets)
 
 	req := httptest.NewRequest(http.MethodPost, "/auth/resend-verification-email", strings.NewReader(`{"email":"`+email+`"}`))
 	req.Header.Set("Content-Type", "application/json")
@@ -374,7 +374,7 @@ func TestRegisterOpenModeWithoutSMTPDoesNotCreateUnverifiableUser(t *testing.T) 
 
 	h := testHandler(t, &config.Config{RegistrationMode: "open"})
 	h.DB = db
-	h.Mailer = NewMailerWithDB(db, h.Settings, testOutboxEncryptionKey)
+	h.Mailer = NewMailerWithDB(db, h.Settings, testOutboxSecrets)
 
 	body := `{"email":"` + email + `","username":"open_no_smtp_` + strings.ReplaceAll(suffix[:8], "-", "_") + `","password":"correct horse battery staple"}`
 	req := httptest.NewRequest(http.MethodPost, "/auth/register", strings.NewReader(body))
@@ -611,7 +611,7 @@ func TestMobileExchangeWrongVerifierDoesNotConsumeCode(t *testing.T) {
 		AppURL:         "http://localhost:5173",
 	}
 	st := settings.NewStoreForTest(map[string]string{"registration.mode": "open"})
-	h := NewHandler(db, cfg, st, NewMailerWithDB(db, st, testOutboxEncryptionKey), middleware.NewRateLimiter(context.Background()), context.Background())
+	h := NewHandler(db, cfg, st, NewMailerWithDB(db, st, testOutboxSecrets), middleware.NewRateLimiter(context.Background()), context.Background())
 
 	code := "mobile-pkce-code-" + uuid.NewString()
 	verifier := "correct-verifier"

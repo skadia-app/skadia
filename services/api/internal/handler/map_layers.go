@@ -68,7 +68,7 @@ func (h *Handler) getMapLayersInternal(w http.ResponseWriter, r *http.Request, i
 // Sets the layer from the request body, checks it and inserts it. The server
 // controls all fields the body does not set here.
 func (h *Handler) CreateMapLayer(w http.ResponseWriter, r *http.Request) {
-	body, ok := h.decodeMapLayerBody(w, r)
+	body, ok := h.decodeMapLayerBody(w, r, model.InstanceMapLayer, "")
 	if !ok {
 		return
 	}
@@ -126,7 +126,7 @@ func (h *Handler) PatchMapLayer(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid id", r.URL.Path)
 		return
 	}
-	body, ok := h.decodeMapLayerBody(w, r)
+	body, ok := h.decodeMapLayerBody(w, r, model.InstanceMapLayer, "")
 	if !ok {
 		return
 	}
@@ -288,9 +288,10 @@ func mapLayerErrBody(code, msg string) map[string]any {
 const mapLayerBodyLimit = 1 << 20
 
 // decodeMapLayerBody decodes the JSON object of a create or PATCH request and
-// encrypts the key of the layer in it. The values are set and checked by
-// model.MapLayerFields. Writes the error response and returns false on failure.
-func (h *Handler) decodeMapLayerBody(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
+// prepares the key in it for a layer in the scope, for OwnMapLayer of the user.
+// The values are set and checked by model.MapLayerFields. Writes the error
+// response and returns false on failure.
+func (h *Handler) decodeMapLayerBody(w http.ResponseWriter, r *http.Request, scope model.MapLayerScope, userID string) (map[string]any, bool) {
 	var body map[string]any
 	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, mapLayerBodyLimit)).Decode(&body)
 	if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
@@ -301,11 +302,7 @@ func (h *Handler) decodeMapLayerBody(w http.ResponseWriter, r *http.Request) (ma
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
 		return nil, false
 	}
-	encryptionKey := ""
-	if h.Config != nil {
-		encryptionKey = h.Config.SettingsEncryptionKey
-	}
-	if err := model.SealMapLayerSecret(body, encryptionKey); err != nil {
+	if err := model.SealMapLayerSecret(body, h.secrets(), scope, userID); err != nil {
 		writeMapLayerSaveError(w, r, err)
 		return nil, false
 	}

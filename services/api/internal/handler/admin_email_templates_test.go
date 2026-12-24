@@ -57,7 +57,7 @@ func TestAdminEmailTemplateOverridePreviewReset(t *testing.T) {
 		"smtp.username": "",
 		"smtp.password": "",
 	})
-	h := &Handler{DB: db, Settings: st, Mailer: auth.NewMailerWithDB(db, st)}
+	h := &Handler{DB: db, Settings: st, Mailer: auth.NewMailerWithDB(db, st, nil)}
 
 	req, rr := emailTemplateTestRequest(http.MethodPut, "/api/v1/admin/email/templates/reset_password", "reset_password",
 		`{"subject":"Reset {{.Username}}","html":"<p>{{.ActionURL}}</p>","text":"{{.ActionURL}}","enabled":true}`,
@@ -136,7 +136,7 @@ func TestAdminEmailTemplateRejectsOversizedDraft(t *testing.T) {
 		t.Fatalf("insert admin: %v", err)
 	}
 	st := settings.NewStoreForTest(map[string]string{"app.name": "Skadia", "app.url": "https://fit.example.test"})
-	h := &Handler{DB: db, Settings: st, Mailer: auth.NewMailerWithDB(db, st)}
+	h := &Handler{DB: db, Settings: st, Mailer: auth.NewMailerWithDB(db, st, nil)}
 
 	oversized := strings.Repeat("x", maxEmailTemplateBodyBytes+1)
 	req, rr := emailTemplateTestRequest(http.MethodPut, "/api/v1/admin/email/templates/reset_password", "reset_password",
@@ -170,7 +170,7 @@ func TestAdminTemplateTestEmailUsesSharedCooldown(t *testing.T) {
 		"smtp.from": "noreply@example.test",
 		"smtp.tls":  "starttls",
 	})
-	mailer := auth.NewMailerWithDB(db, st)
+	mailer := auth.NewMailerWithDB(db, st, nil)
 	mailer.SetDeliverRawForTest(func(to, subject, templateName, htmlBody, textBody string) error { return nil })
 	h := &Handler{DB: db, Settings: st, Mailer: mailer}
 
@@ -242,7 +242,7 @@ func TestAdminEmailTemplatesPerLocale(t *testing.T) {
 	cleanup()
 	t.Cleanup(cleanup)
 	st := localizedEmailTemplateSettings()
-	h := &Handler{DB: db, Settings: st, Mailer: auth.NewMailerWithDB(db, st)}
+	h := &Handler{DB: db, Settings: st, Mailer: auth.NewMailerWithDB(db, st, nil)}
 	base := "/api/v1/admin/email/templates/" + key
 
 	req, rr := emailTemplateTestRequest(http.MethodPut, base+"?locale=fr", key,
@@ -365,7 +365,7 @@ func TestAdminTemplateTestEmailLocale(t *testing.T) {
 	defer pool.Close()
 	db := &database.DB{Pool: pool}
 	st := localizedEmailTemplateSettings()
-	mailer := auth.NewMailerWithDB(db, st)
+	mailer := auth.NewMailerWithDB(db, st, nil)
 	var subject string
 	mailer.SetDeliverRawForTest(func(to, s, templateName, htmlBody, textBody string) error {
 		subject = s
@@ -411,7 +411,7 @@ func TestAdminSMTPTestEmailUsesAdminLocale(t *testing.T) {
 	defer pool.Close()
 	db := &database.DB{Pool: pool}
 	st := localizedEmailTemplateSettings()
-	mailer := auth.NewMailerWithDB(db, st)
+	mailer := auth.NewMailerWithDB(db, st, nil)
 	var subject string
 	mailer.SetDeliverRawForTest(func(to, s, templateName, htmlBody, textBody string) error {
 		subject = s

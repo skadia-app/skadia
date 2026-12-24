@@ -77,7 +77,7 @@ func runMigrateStorageCLI(args []string) int {
 	}
 
 	store := backends.store(db.Pool, cfg, *target, nil)
-	migrSettingsStore := settings.NewSettingsStore(db, cfg.SettingsEncryptionKey, cfg.StorageBackend)
+	migrSettingsStore := settings.NewSettingsStore(db, cfg.Secrets, cfg.StorageBackend)
 
 	if err := shadowfs.RunMigrateStorage(
 		ctx, db.Pool,

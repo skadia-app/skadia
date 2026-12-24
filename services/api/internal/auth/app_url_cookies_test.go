@@ -38,7 +38,7 @@ func storeAppURLRow(t *testing.T, pool *pgxpool.Pool, value string) {
 func appURLTestHandler(t *testing.T, pool *pgxpool.Pool) (*Handler, *settings.SettingsStore) {
 	t.Helper()
 	db := &database.DB{Pool: pool}
-	st := settings.NewSettingsStore(db, "", "local")
+	st := settings.NewSettingsStore(db, nil, "local")
 	cfg := &config.Config{AppURL: "http://localhost:5173"}
 	return NewHandler(db, cfg, st, &Mailer{}, middleware.NewRateLimiter(context.Background()), context.Background()), st
 }

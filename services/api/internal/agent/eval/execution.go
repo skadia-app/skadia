@@ -45,7 +45,7 @@ func (r *Runner) execute(ctx context.Context, candidate Candidate, cases []Case,
 	var guard func(context.Context, pgx.Tx) error
 	var lease *llmstate.Lease
 	if r.pool != nil {
-		backend, err := llmstate.New(r.pool, candidate.BackendType, candidate.APIBase, candidate.ModelName, candidate.APIKey, r.key)
+		backend, err := llmstate.New(r.pool, candidate.BackendType, candidate.APIBase, candidate.ModelName, candidate.APIKey, r.secrets)
 		if err != nil {
 			return Report{}, llmstate.ErrUnavailable
 		}

@@ -51,7 +51,7 @@ func resolverTestUser(t *testing.T, pool *pgxpool.Pool) string {
 // store.Reload (no ENV-override handling needed in tests).
 func resolverTestSettings(t *testing.T, pool *pgxpool.Pool) *settings.SettingsStore {
 	t.Helper()
-	return settings.NewSettingsStore(&database.DB{Pool: pool}, "", "local")
+	return settings.NewSettingsStore(&database.DB{Pool: pool}, nil, "local")
 }
 
 func resolverSetSetting(t *testing.T, pool *pgxpool.Pool, key, value string) {

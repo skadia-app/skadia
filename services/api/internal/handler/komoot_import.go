@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -9,11 +10,11 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/skadia-app/skadia/services/api/internal/crypto"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/komoot"
+	"github.com/skadia-app/skadia/services/api/internal/secretstore"
 )
 
 // --- Request/Response types ---
@@ -43,6 +44,26 @@ type KomootStartRequest struct {
 
 // --- Handlers ---
 
+func (h *Handler) sealKomootPassword(userID, password string) (string, error) {
+	return h.secrets().Seal(secretstore.KomootPassword(userID), password)
+}
+
+// openKomootPassword decrypts the stored password of the user. It writes the
+// error response and returns false on failure.
+func (h *Handler) openKomootPassword(w http.ResponseWriter, r *http.Request, userID, stored string) (string, bool) {
+	password, err := h.secrets().Open(secretstore.KomootPassword(userID), stored)
+	if errors.Is(err, secretstore.ErrNoKey) {
+		writeMissingEncryptionKey(w, r)
+		return "", false
+	}
+	if err != nil {
+		slog.Error("komoot: decrypt password failed", "user_id", userID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to decrypt credentials", r.URL.Path)
+		return "", false
+	}
+	return password, true
+}
+
 // KomootLogin validates Komoot credentials against the API and saves them encrypted.
 //
 // POST /api/v1/import/komoot/login
@@ -61,6 +82,10 @@ func (h *Handler) KomootLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !h.requireEncryptionKey(w, r) {
+		return
+	}
+
 	// Validate credentials against Komoot API
 	client, err := komoot.Login(r.Context(), req.Email, req.Password)
 	if err != nil {
@@ -69,14 +94,8 @@ func (h *Handler) KomootLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Validate encryption key is configured
-	if h.Config.KomootEncryptionKey == "" {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "Komoot encryption key not configured", r.URL.Path)
-		return
-	}
-
 	// Encrypt password for storage
-	encPassword, err := crypto.Encrypt(req.Password, h.Config.KomootEncryptionKey)
+	encPassword, err := h.sealKomootPassword(userID, req.Password)
 	if err != nil {
 		slog.Error("komoot: encrypt password failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to encrypt password", r.URL.Path)
@@ -150,15 +169,8 @@ func (h *Handler) KomootScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if h.Config.KomootEncryptionKey == "" {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "Komoot encryption key not configured", r.URL.Path)
-		return
-	}
-
-	password, err := crypto.Decrypt(creds.EncryptedPassword, h.Config.KomootEncryptionKey)
-	if err != nil {
-		slog.Error("komoot: decrypt password failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to decrypt credentials", r.URL.Path)
+	password, ok := h.openKomootPassword(w, r, userID, creds.EncryptedPassword)
+	if !ok {
 		return
 	}
 
@@ -230,14 +242,8 @@ func (h *Handler) KomootStartImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if h.Config.KomootEncryptionKey == "" {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "Komoot encryption key not configured", r.URL.Path)
-		return
-	}
-
-	password, err := crypto.Decrypt(creds.EncryptedPassword, h.Config.KomootEncryptionKey)
-	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to decrypt credentials", r.URL.Path)
+	password, ok := h.openKomootPassword(w, r, userID, creds.EncryptedPassword)
+	if !ok {
 		return
 	}
 

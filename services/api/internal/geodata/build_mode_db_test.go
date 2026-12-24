@@ -127,7 +127,7 @@ func TestBuildMode_AreaAndSwitchDoNotRace(t *testing.T) {
 	if err := RecordSegmentBuild(ctx, pool, "test-geodata-worker", "", true); err != nil {
 		t.Fatal(err)
 	}
-	store := settings.NewSettingsStore(&database.DB{Pool: pool}, "", "local")
+	store := settings.NewSettingsStore(&database.DB{Pool: pool}, nil, "local")
 
 	tx, err := pool.Begin(ctx)
 	if err != nil {

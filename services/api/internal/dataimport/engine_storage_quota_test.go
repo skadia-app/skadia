@@ -19,7 +19,7 @@ import (
 
 func newImportSettingsStore(t *testing.T, pool *pgxpool.Pool) *settings.SettingsStore {
 	t.Helper()
-	return settings.NewSettingsStore(&database.DB{Pool: pool}, "", "local")
+	return settings.NewSettingsStore(&database.DB{Pool: pool}, nil, "local")
 }
 
 func setImportSetting(t *testing.T, store *settings.SettingsStore, key, value string) {

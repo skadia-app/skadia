@@ -28,7 +28,7 @@ func TestAdminSettingsAuditCommittedBeforeReturn(t *testing.T) {
 	t.Setenv("MAX_UPLOAD_SIZE", "")
 	t.Setenv("HOTFOLDER_PATH", t.TempDir())
 	t.Setenv("HOTFOLDER_MODE", "admin-only")
-	h.Settings = settings.NewSettingsStore(h.DB, "", "local")
+	h.Settings = settings.NewSettingsStore(h.DB, nil, "local")
 	previous := h.Settings.Get("limits.max_upload_bytes")
 	t.Cleanup(func() {
 		var value *string
@@ -109,7 +109,7 @@ func TestCompressionJobFailureAuditsOnlyCommittedSettings(t *testing.T) {
 	}}))
 	t.Setenv("HOTFOLDER_MODE", "disabled")
 	t.Setenv("MAX_UPLOAD_SIZE", "")
-	h.Settings = settings.NewSettingsStore(h.DB, "", "local")
+	h.Settings = settings.NewSettingsStore(h.DB, nil, "local")
 	previous := h.Settings.Get("limits.max_upload_bytes")
 	t.Cleanup(func() {
 		var value *string
@@ -183,7 +183,7 @@ func TestCompressionJobStartsForAClosedRequest(t *testing.T) {
 	pool := fusionTestPool(t)
 	adminID := insertTestUser(t, pool, WithIsAdmin(true))
 	h := newTestHandler(t, hookedTestPool(t, queryHook{fail: changesCompression}))
-	h.Settings = settings.NewSettingsStore(h.DB, "", "local")
+	h.Settings = settings.NewSettingsStore(h.DB, nil, "local")
 	before := h.Settings.Get("timescale.compression").Value
 	t.Cleanup(func() {
 		if _, err := pool.Exec(context.Background(), "DELETE FROM background_jobs WHERE user_id=$1", adminID); err != nil {

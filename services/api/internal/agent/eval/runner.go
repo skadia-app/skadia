@@ -20,8 +20,8 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmstate"
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
-	"github.com/skadia-app/skadia/services/api/internal/crypto"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/secretstore"
 )
 
 const (
@@ -51,7 +51,7 @@ type RunnerOptions struct {
 	RPM                   *int
 	Cases                 []Case
 	Now                   func() time.Time
-	EncryptionKey         string
+	Secrets               *secretstore.Ring
 	ModelNameOverride     string
 	ContextWindowFallback int
 	EndpointPolicy        *model.LLMEndpointPolicy
@@ -66,7 +66,7 @@ type Runner struct {
 	client                Client
 	cases                 []Case
 	now                   func() time.Time
-	key                   string
+	secrets               *secretstore.Ring
 	suiteID               string
 	suiteHash             string
 	modelNameOverride     string
@@ -168,7 +168,7 @@ func NewRunner(store Store, client Client, opts RunnerOptions) *Runner {
 	}
 	return &Runner{
 		pool: opts.Pool, progress: opts.Progress, revision: opts.Revision, rpm: opts.RPM,
-		store: store, client: client, cases: cases, now: now, key: opts.EncryptionKey,
+		store: store, client: client, cases: cases, now: now, secrets: opts.Secrets,
 		suiteID: model.LLMEvalSuiteID, suiteHash: suiteHash, modelNameOverride: strings.TrimSpace(opts.ModelNameOverride),
 		contextWindowFallback: opts.ContextWindowFallback, endpointPolicy: opts.EndpointPolicy,
 	}
@@ -240,7 +240,7 @@ func (r *Runner) loadCandidate(ctx context.Context, role string) (Candidate, err
 		if strings.TrimSpace(key) == "" {
 			return Candidate{}, fmt.Errorf("LLM role %q is marked with an API key but no key is available", role)
 		}
-		dec, err := crypto.Decrypt(key, r.key)
+		dec, err := model.OpenLLMKey(r.secrets, cfg, key)
 		if err != nil {
 			return Candidate{}, fmt.Errorf("decrypt eval LLM api key: %w", err)
 		}

@@ -13,7 +13,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/skadia-app/skadia/services/api/internal/crypto"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/outbound"
 )
@@ -45,8 +44,8 @@ const (
 	// CodeSecretMissing is for a layer without the key its server asks for, or
 	// with one for another server.
 	CodeSecretMissing = model.MapLayerSecretMissing
-	// CodeSecretUnreadable is for a key that was encrypted with another
-	// SETTINGS_ENCRYPTION_KEY.
+	// CodeSecretUnreadable is for a key that no configured encryption key can
+	// decrypt.
 	CodeSecretUnreadable = "secret_unreadable"
 )
 
@@ -92,10 +91,10 @@ func (p *Proxy) Admit(ctx context.Context, userID string) (done func(), err erro
 	return done, err
 }
 
-// Fetch loads one tile of a layer. It returns an *Error, or the error of ctx
-// when the client has given up.
-func (p *Proxy) Fetch(ctx context.Context, scope model.MapLayerScope, layer *model.MapLayerFields, tile model.TileCoordinate) (*Tile, error) {
-	loaded, err := p.fetch(ctx, scope, layer, tile)
+// Fetch loads one tile of a layer, for OwnMapLayer of the user. It returns an
+// *Error, or the error of ctx when the client has given up.
+func (p *Proxy) Fetch(ctx context.Context, scope model.MapLayerScope, userID string, layer *model.MapLayerFields, tile model.TileCoordinate) (*Tile, error) {
+	loaded, err := p.fetch(ctx, scope, userID, layer, tile)
 	if failure, ok := errors.AsType[*Error](err); ok && failure.Code != CodeNotFound {
 		return nil, p.noted(failure)
 	}
@@ -107,14 +106,14 @@ func (p *Proxy) noted(failure *Error) error {
 	return failure
 }
 
-func (p *Proxy) fetch(ctx context.Context, scope model.MapLayerScope, layer *model.MapLayerFields, tile model.TileCoordinate) (*Tile, error) {
+func (p *Proxy) fetch(ctx context.Context, scope model.MapLayerScope, userID string, layer *model.MapLayerFields, tile model.TileCoordinate) (*Tile, error) {
 	if !layer.HasTile(tile) {
 		return nil, &Error{Code: CodeNotFound}
 	}
 	if layer.URLTemplate == nil {
 		return nil, &Error{Code: CodeAddress}
 	}
-	secret, failure := p.secretOf(layer)
+	secret, failure := p.secretOf(scope, userID, layer)
 	address, server, err := model.TileURL(*layer.URLTemplate, tile, int(layer.TileSize), secret)
 	if err != nil {
 		return nil, &Error{Code: CodeAddress, Err: err}
@@ -159,14 +158,14 @@ func tilesOf(layer *model.MapLayerFields) string {
 }
 
 // secretOf returns the key to send for the layer, empty if it needs none.
-func (p *Proxy) secretOf(layer *model.MapLayerFields) (string, *Error) {
+func (p *Proxy) secretOf(scope model.MapLayerScope, userID string, layer *model.MapLayerFields) (string, *Error) {
 	if !layer.UsesSecret() {
 		return "", nil
 	}
 	if !layer.Secret.IsSet() {
 		return "", &Error{Code: CodeSecretMissing}
 	}
-	secret, err := crypto.Decrypt(*layer.Secret.Encrypted, p.encryption)
+	secret, err := layer.Secret.Open(p.secrets, scope, userID)
 	if err != nil {
 		return "", &Error{Code: CodeSecretUnreadable, Err: err}
 	}

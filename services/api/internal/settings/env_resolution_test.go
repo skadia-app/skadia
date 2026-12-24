@@ -53,7 +53,7 @@ func TestInvalidAppURLEnvStaysLocked(t *testing.T) {
 				t.Fatalf("metadata=%+v", got)
 			}
 			v := "http://localhost:8080"
-			if err := validateKeys(map[string]*string{"app.url": &v}, store.cache, ""); !errors.Is(err, ErrValidation) || !strings.Contains(err.Error(), name) {
+			if err := validateKeys(map[string]*string{"app.url": &v}, store.cache, false); !errors.Is(err, ErrValidation) || !strings.Contains(err.Error(), name) {
 				t.Fatalf("error=%v", err)
 			}
 		})

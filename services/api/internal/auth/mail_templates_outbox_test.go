@@ -9,10 +9,11 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/secretstore/secretstoretest"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
 
-const testOutboxEncryptionKey = "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"
+var testOutboxSecrets = secretstoretest.Ring(1)
 
 func testMailDB(t *testing.T) *database.DB {
 	t.Helper()
@@ -99,7 +100,7 @@ func TestEmailTemplateStoreRejectsDisablingMandatoryTemplates(t *testing.T) {
 func TestEmailOutboxClaimPreventsDoubleDelivery(t *testing.T) {
 	db := testMailDB(t)
 	cleanupMailTables(t, db)
-	store := NewEmailOutboxStore(db, testOutboxEncryptionKey)
+	store := NewEmailOutboxStore(db, testOutboxSecrets)
 	ctx := context.Background()
 
 	jobID, err := store.Enqueue(ctx, EmailJob{
@@ -140,7 +141,7 @@ func TestEmailOutboxClaimPreventsDoubleDelivery(t *testing.T) {
 func TestEmailOutboxEncryptsQueuedRecipientAndPayload(t *testing.T) {
 	db := testMailDB(t)
 	cleanupMailTables(t, db)
-	store := NewEmailOutboxStore(db, testOutboxEncryptionKey)
+	store := NewEmailOutboxStore(db, testOutboxSecrets)
 	ctx := context.Background()
 
 	jobID, err := store.Enqueue(ctx, EmailJob{
@@ -202,7 +203,7 @@ func TestAdminApprovalNotificationStoresPendingUserID(t *testing.T) {
 		"smtp.from": "noreply@example.test",
 		"smtp.tls":  "starttls",
 	})
-	mailer := NewMailerWithDB(db, st, testOutboxEncryptionKey)
+	mailer := NewMailerWithDB(db, st, testOutboxSecrets)
 
 	mailer.SendAdminApprovalNeeded(pendingUserID, "admin@example.test", DefaultEmailLocale, "pending-user", "pending-user@example.test")
 
@@ -221,7 +222,7 @@ func TestAdminApprovalNotificationStoresPendingUserID(t *testing.T) {
 func TestEmailOutboxRedactsTerminalJobs(t *testing.T) {
 	db := testMailDB(t)
 	cleanupMailTables(t, db)
-	store := NewEmailOutboxStore(db, testOutboxEncryptionKey)
+	store := NewEmailOutboxStore(db, testOutboxSecrets)
 	ctx := context.Background()
 	userID := "00000000-0000-0000-0000-000000000001"
 	if _, err := db.Pool.Exec(ctx,
@@ -264,7 +265,7 @@ func TestEmailOutboxRedactsTerminalJobs(t *testing.T) {
 func TestEmailWorkerExpiresStalePendingJob(t *testing.T) {
 	db := testMailDB(t)
 	cleanupMailTables(t, db)
-	store := NewEmailOutboxStore(db, testOutboxEncryptionKey)
+	store := NewEmailOutboxStore(db, testOutboxSecrets)
 	ctx := context.Background()
 
 	jobID, err := store.Enqueue(ctx, EmailJob{
@@ -292,7 +293,7 @@ func TestEmailWorkerExpiresStalePendingJob(t *testing.T) {
 		"smtp.from": "noreply@example.test",
 		"smtp.tls":  "starttls",
 	})
-	mailer := NewMailerWithDB(db, st, testOutboxEncryptionKey)
+	mailer := NewMailerWithDB(db, st, testOutboxSecrets)
 	mailer.deliverRaw = func(to, subject, templateName, htmlBody, textBody string) error {
 		t.Fatalf("expired job must not be delivered")
 		return nil
@@ -316,7 +317,7 @@ func TestEmailWorkerExpiresStalePendingJob(t *testing.T) {
 func TestEmailWorkerExpiresStaleRunningJob(t *testing.T) {
 	db := testMailDB(t)
 	cleanupMailTables(t, db)
-	store := NewEmailOutboxStore(db, testOutboxEncryptionKey)
+	store := NewEmailOutboxStore(db, testOutboxSecrets)
 	ctx := context.Background()
 
 	jobID, err := store.Enqueue(ctx, EmailJob{
@@ -353,7 +354,7 @@ func TestEmailWorkerExpiresStaleRunningJob(t *testing.T) {
 		"smtp.from": "noreply@example.test",
 		"smtp.tls":  "starttls",
 	})
-	mailer := NewMailerWithDB(db, st, testOutboxEncryptionKey)
+	mailer := NewMailerWithDB(db, st, testOutboxSecrets)
 	mailer.deliverRaw = func(to, subject, templateName, htmlBody, textBody string) error {
 		t.Fatalf("expired running job must not be delivered")
 		return nil
@@ -378,7 +379,7 @@ func TestEmailWorkerRequeuesStaleRunningJob(t *testing.T) {
 	db := testMailDB(t)
 	cleanupMailTables(t, db)
 	ctx := context.Background()
-	store := NewEmailOutboxStore(db, testOutboxEncryptionKey)
+	store := NewEmailOutboxStore(db, testOutboxSecrets)
 
 	jobID, err := store.Enqueue(ctx, EmailJob{
 		TemplateKey: EmailTemplatePasswordReset,
@@ -415,7 +416,7 @@ func TestEmailWorkerRequeuesStaleRunningJob(t *testing.T) {
 		"smtp.from": "noreply@example.test",
 		"smtp.tls":  "starttls",
 	})
-	mailer := NewMailerWithDB(db, st, testOutboxEncryptionKey)
+	mailer := NewMailerWithDB(db, st, testOutboxSecrets)
 	var deliveredTo string
 	mailer.deliverRaw = func(to, subject, templateName, htmlBody, textBody string) error {
 		deliveredTo = to
@@ -454,7 +455,7 @@ func TestEmailWorkerSendsClaimedJobAndMarksSent(t *testing.T) {
 		"smtp.password": "",
 		"smtp.tls":      "starttls",
 	})
-	mailer := NewMailerWithDB(db, st, testOutboxEncryptionKey)
+	mailer := NewMailerWithDB(db, st, testOutboxSecrets)
 
 	var deliveredTo, deliveredSubject, deliveredHTML string
 	mailer.deliverRaw = func(to, subject, templateName, htmlBody, textBody string) error {
@@ -464,7 +465,7 @@ func TestEmailWorkerSendsClaimedJobAndMarksSent(t *testing.T) {
 		return nil
 	}
 
-	jobID, err := NewEmailOutboxStore(db, testOutboxEncryptionKey).Enqueue(ctx, EmailJob{
+	jobID, err := NewEmailOutboxStore(db, testOutboxSecrets).Enqueue(ctx, EmailJob{
 		TemplateKey: EmailTemplatePasswordReset,
 		Recipient:   "worker-send@example.test",
 		Payload: map[string]string{
@@ -506,7 +507,7 @@ func TestEmailWorkerRetriesUntilExpiryInsteadOfMaxAttempts(t *testing.T) {
 	db := testMailDB(t)
 	cleanupMailTables(t, db)
 	ctx := context.Background()
-	store := NewEmailOutboxStore(db, testOutboxEncryptionKey)
+	store := NewEmailOutboxStore(db, testOutboxSecrets)
 
 	jobID, err := store.Enqueue(ctx, EmailJob{
 		TemplateKey: EmailTemplatePasswordReset,

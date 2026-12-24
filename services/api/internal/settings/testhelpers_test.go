@@ -21,7 +21,7 @@ func settingsTestPool(t *testing.T) *pgxpool.Pool {
 // non-encrypted keys).
 func newTestSettingsStore(t *testing.T, pool *pgxpool.Pool) *SettingsStore {
 	t.Helper()
-	return NewSettingsStore(&database.DB{Pool: pool}, "", "local")
+	return NewSettingsStore(&database.DB{Pool: pool}, nil, "local")
 }
 
 // setSetting writes a single key directly to server_settings, bypassing

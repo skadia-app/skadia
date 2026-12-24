@@ -48,6 +48,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/secretstore"
 )
 
 type liveReport struct {
@@ -200,9 +201,12 @@ func liveConnectionFromDB(ctx context.Context, envPath, role string) (harnessCon
 	if err != nil {
 		return harnessConnection{}, err
 	}
-	encKey := vars["LLM_ENCRYPTION_KEY"]
-	if encKey == "" {
-		return harnessConnection{}, errors.New("LLM_ENCRYPTION_KEY missing in env file")
+	secrets, err := secretstore.NewRing(secretstore.KeysFrom(func(variable string) string { return vars[variable] }))
+	if err != nil {
+		return harnessConnection{}, err
+	}
+	if !secrets.CanOpen() {
+		return harnessConnection{}, errors.New("ENCRYPTION_KEY missing in env file")
 	}
 	dsn := expandEnvRefs(vars["DATABASE_URL"], vars)
 	if dsn == "" {
@@ -231,12 +235,15 @@ func liveConnectionFromDB(ctx context.Context, envPath, role string) (harnessCon
 	if err != nil {
 		return harnessConnection{}, fmt.Errorf("role %q not readable", role)
 	}
-	out := harnessConnection{BackendType: backend, BaseURL: apiBase, ModelName: modelName, EncryptionKey: encKey}
+	out := harnessConnection{BackendType: backend, BaseURL: apiBase, ModelName: modelName}
 	if window != nil {
 		out.ContextWindow = *window
 	}
 	if keyEnc != nil {
-		out.APIKeyEnc = *keyEnc
+		out.APIKey, err = model.OpenLLMKey(secrets, model.LLMSystemConfig{Role: role, BackendType: backend, APIBase: &apiBase}, *keyEnc)
+		if err != nil {
+			return harnessConnection{}, fmt.Errorf("API key of role %q: %w", role, err)
+		}
 	}
 	return out, nil
 }

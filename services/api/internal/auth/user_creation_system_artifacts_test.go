@@ -20,10 +20,10 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/config"
-	"github.com/skadia-app/skadia/services/api/internal/crypto"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
+	"github.com/skadia-app/skadia/services/api/internal/secretstore"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
 
@@ -122,7 +122,7 @@ func newDBBackedAuthHandler(t *testing.T, db *database.DB, overrides map[string]
 		JWTSecretBytes: []byte(strings.Repeat("a", 32)),
 		AppURL:         values["app.url"],
 	}
-	return NewHandler(db, cfg, st, NewMailerWithDB(db, st, testOutboxEncryptionKey), middleware.NewRateLimiter(context.Background()), context.Background())
+	return NewHandler(db, cfg, st, NewMailerWithDB(db, st, testOutboxSecrets), middleware.NewRateLimiter(context.Background()), context.Background())
 }
 
 func assertUserSystemArtifacts(t *testing.T, db *database.DB, userID string) {
@@ -170,7 +170,7 @@ func assertEmailToken(t *testing.T, db *database.DB, userID, tokenType string) {
 func assertEmailOutboxJob(t *testing.T, db *database.DB, templateKey EmailTemplateKey, recipient string) {
 	t.Helper()
 	rows, err := db.Pool.Query(context.Background(),
-		`SELECT recipient_ciphertext FROM email_outbox WHERE template_key = $1`,
+		`SELECT id, recipient_ciphertext FROM email_outbox WHERE template_key = $1`,
 		string(templateKey),
 	)
 	if err != nil {
@@ -179,11 +179,11 @@ func assertEmailOutboxJob(t *testing.T, db *database.DB, templateKey EmailTempla
 	defer rows.Close()
 	var count int
 	for rows.Next() {
-		var ciphertext string
-		if err := rows.Scan(&ciphertext); err != nil {
+		var id, ciphertext string
+		if err := rows.Scan(&id, &ciphertext); err != nil {
 			t.Fatalf("scan email_outbox: %v", err)
 		}
-		plain, err := crypto.Decrypt(ciphertext, testOutboxEncryptionKey)
+		plain, err := testOutboxSecrets.Open(secretstore.MailRecipient(id), ciphertext)
 		if err != nil {
 			t.Fatalf("decrypt email_outbox recipient: %v", err)
 		}

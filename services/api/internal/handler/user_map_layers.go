@@ -41,7 +41,7 @@ func (h *Handler) CreateUserMapLayer(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	body, ok := h.decodeMapLayerBody(w, r)
+	body, ok := h.decodeMapLayerBody(w, r, model.OwnMapLayer, uid)
 	if !ok {
 		return
 	}
@@ -86,7 +86,7 @@ func (h *Handler) PatchUserMapLayer(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid id", r.URL.Path)
 		return
 	}
-	body, ok := h.decodeMapLayerBody(w, r)
+	body, ok := h.decodeMapLayerBody(w, r, model.OwnMapLayer, uid)
 	if !ok || !requireKnownMapLayerFields(w, body, model.IsMapLayerField) {
 		return
 	}

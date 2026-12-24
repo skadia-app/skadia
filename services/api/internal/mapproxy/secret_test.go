@@ -7,9 +7,24 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/skadia-app/skadia/services/api/internal/crypto"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/secretstore"
+	"github.com/skadia-app/skadia/services/api/internal/secretstore/secretstoretest"
 )
+
+// storedSecret is a key that was entered for the servers.
+func storedSecret(t *testing.T, secrets *secretstore.Ring, scope model.MapLayerScope, secret string, origins ...string) model.MapLayerSecret {
+	t.Helper()
+	place := secretstore.InstanceMapLayer(origins)
+	if scope == model.OwnMapLayer {
+		place = secretstore.UserMapLayer(testUser, origins)
+	}
+	sealed, err := secrets.Seal(place, secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return model.MapLayerSecret{Encrypted: &sealed, Origins: origins}
+}
 
 func TestFetch_Secret(t *testing.T) {
 	const secret = "unique key/1"
@@ -20,20 +35,17 @@ func TestFetch_Secret(t *testing.T) {
 		_, _ = w.Write(tile)
 	}))
 	defer srv.Close()
-	sealed, err := crypto.Encrypt(secret, testEncryptionKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	foreign, err := crypto.Encrypt(secret, strings.Repeat("0b", 32))
-	if err != nil {
-		t.Fatal(err)
-	}
 	const (
 		inAddress = "http://nas.example.org/{z}/{x}/{y}.png?key={secret}"
 		inPath    = "http://nas.example.org/{secret}/{z}/{x}/{y}.png"
 		plain     = "http://nas.example.org/{z}/{x}/{y}.png"
 		origin    = "http://nas.example.org:80"
 	)
+	entered := func(origins ...string) model.MapLayerSecret {
+		return storedSecret(t, testSecrets, model.InstanceMapLayer, secret, origins...)
+	}
+	moved := entered("http://other.example.org:80")
+	moved.Origins = []string{origin}
 	for name, tc := range map[string]struct {
 		address, header string
 		secret          model.MapLayerSecret
@@ -41,15 +53,16 @@ func TestFetch_Secret(t *testing.T) {
 		wantURI         string
 		wantHeader      string
 	}{
-		"in a parameter":    {inAddress, "", model.MapLayerSecret{Encrypted: &sealed, Origins: []string{origin}}, "", "/3/4/2.png?key=unique%20key%2F1", ""},
-		"in the path":       {inPath, "", model.MapLayerSecret{Encrypted: &sealed, Origins: []string{origin}}, "", "/unique%20key%2F1/3/4/2.png", ""},
-		"in a header":       {plain, "x-api-KEY", model.MapLayerSecret{Encrypted: &sealed, Origins: []string{origin}}, "", "/3/4/2.png", secret},
+		"in a parameter":    {inAddress, "", entered(origin), "", "/3/4/2.png?key=unique%20key%2F1", ""},
+		"in the path":       {inPath, "", entered(origin), "", "/unique%20key%2F1/3/4/2.png", ""},
+		"in a header":       {plain, "x-api-KEY", entered(origin), "", "/3/4/2.png", secret},
 		"no key":            {inAddress, "", model.MapLayerSecret{}, CodeSecretMissing, "", ""},
 		"no key for header": {plain, "X-Api-Key", model.MapLayerSecret{}, CodeSecretMissing, "", ""},
-		"unreadable":        {inAddress, "", model.MapLayerSecret{Encrypted: &foreign, Origins: []string{origin}}, CodeSecretUnreadable, "", ""},
-		"other server":      {plain, "X-Api-Key", model.MapLayerSecret{Encrypted: &sealed, Origins: []string{"http://other.example.org:80", "https://nas.example.org:443"}}, CodeSecretMissing, "", ""},
-		"one of two":        {"http://{switch:nas,other}.example.org/{z}/{x}/{y}.png", "X-Api-Key", model.MapLayerSecret{Encrypted: &sealed, Origins: []string{"http://other.example.org:80"}}, CodeSecretMissing, "", ""},
-		"not needed":        {plain, "", model.MapLayerSecret{Encrypted: &sealed, Origins: []string{origin}}, "", "/3/4/2.png", ""},
+		"unreadable":        {inAddress, "", storedSecret(t, secretstoretest.Ring(2), model.InstanceMapLayer, secret, origin), CodeSecretUnreadable, "", ""},
+		"servers changed":   {inAddress, "", moved, CodeSecretUnreadable, "", ""},
+		"other server":      {plain, "X-Api-Key", entered("http://other.example.org:80", "https://nas.example.org:443"), CodeSecretMissing, "", ""},
+		"one of two":        {"http://{switch:nas,other}.example.org/{z}/{x}/{y}.png", "X-Api-Key", entered("http://other.example.org:80"), CodeSecretMissing, "", ""},
+		"not needed":        {plain, "", entered(origin), "", "/3/4/2.png", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got = nil
@@ -67,7 +80,7 @@ func TestFetch_Secret(t *testing.T) {
 				if failure.Server != origin {
 					t.Errorf("server %q", failure.Server)
 				}
-				if text := failure.Error(); strings.Contains(text, "unique") || strings.Contains(text, sealed) {
+				if text := failure.Error(); strings.Contains(text, "unique") || tc.secret.IsSet() && strings.Contains(text, *tc.secret.Encrypted) {
 					t.Errorf("the error contains the key: %s", text)
 				}
 				return
@@ -86,10 +99,6 @@ func TestFetch_Secret(t *testing.T) {
 // bring the key into the log.
 func TestFetch_SecretInUnreadableAnswer(t *testing.T) {
 	const secret = "unique-key"
-	sealed, err := crypto.Encrypt(secret, testEncryptionKey)
-	if err != nil {
-		t.Fatal(err)
-	}
 	for name, answer := range map[string]string{
 		"status":  "HTTP/1.1 %s\r\n\r\n",
 		"header":  "HTTP/1.1 200 OK\r\n%s\r\n\r\n",
@@ -112,7 +121,7 @@ func TestFetch_SecretInUnreadableAnswer(t *testing.T) {
 					layer = layerAt("http://nas.example.org/{z}/{x}/{y}.png")
 					layer.AuthHeader = new("X-Api-Key")
 				}
-				layer.Secret = model.MapLayerSecret{Encrypted: &sealed, Origins: []string{"http://nas.example.org:80"}}
+				layer.Secret = storedSecret(t, testSecrets, model.InstanceMapLayer, secret, "http://nas.example.org:80")
 				_, failure := fetchLayer(t, testProxy(t, srv, "nas.example.org:80", nil), model.InstanceMapLayer, layer)
 				if failure == nil || failure.Code != CodeTimeout || strings.Contains(failure.Error(), secret) {
 					t.Errorf("header %t: got %v", header, failure)
@@ -135,13 +144,9 @@ func TestFetch_PauseIsPerSecret(t *testing.T) {
 	defer srv.Close()
 	p := testProxy(t, srv, "nas.example.org:80", nil)
 	keyed := func(secret string) *model.MapLayerFields {
-		sealed, err := crypto.Encrypt(secret, testEncryptionKey)
-		if err != nil {
-			t.Fatal(err)
-		}
 		layer := layerAt("http://nas.example.org/{z}/{x}/{y}.png")
 		layer.AuthHeader = new("X-Api-Key")
-		layer.Secret = model.MapLayerSecret{Encrypted: &sealed, Origins: []string{"http://nas.example.org:80"}}
+		layer.Secret = storedSecret(t, testSecrets, model.OwnMapLayer, secret, "http://nas.example.org:80")
 		return layer
 	}
 	wrong, right := keyed("wrong"), keyed("right")
@@ -175,10 +180,6 @@ func TestFetch_SecretFailuresOfTwoLayers(t *testing.T) {
 }
 
 func TestFetch_SecretAndRedirect(t *testing.T) {
-	sealed, err := crypto.Encrypt("unique-key", testEncryptionKey)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var paths []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		paths = append(paths, r.Host+r.URL.Path)
@@ -187,7 +188,7 @@ func TestFetch_SecretAndRedirect(t *testing.T) {
 	defer srv.Close()
 	layer := layerAt("http://nas.example.org/{z}/{x}/{y}.png")
 	layer.AuthHeader = new("Authorization")
-	layer.Secret = model.MapLayerSecret{Encrypted: &sealed, Origins: []string{"http://nas.example.org:80"}}
+	layer.Secret = storedSecret(t, testSecrets, model.InstanceMapLayer, "unique-key", "http://nas.example.org:80")
 	_, failure := fetchLayer(t, testProxy(t, srv, "nas.example.org:80,other.example.org:80", nil), model.InstanceMapLayer, layer)
 	if failure == nil || failure.Code != CodeRedirect || len(paths) != 1 {
 		t.Errorf("got %v, asked %v", failure, paths)

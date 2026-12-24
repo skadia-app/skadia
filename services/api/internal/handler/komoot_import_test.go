@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -166,5 +167,40 @@ func TestUpdateKomootImportProgressUsesImporterTotal(t *testing.T) {
 	wantCalls := []string{"total:129", "current:33"}
 	if fmt.Sprint(progress.calls) != fmt.Sprint(wantCalls) {
 		t.Fatalf("calls = %v, want %v", progress.calls, wantCalls)
+	}
+}
+
+// The stored password can be read for its user, but not from the row of another.
+func TestKomootPassword(t *testing.T) {
+	h, owner := komootImportTestHandler(t)
+	other, userID := komootImportTestHandler(t)
+	h.Config, other.Config = &HandlerConfig{Secrets: testSecrets}, &HandlerConfig{Secrets: testSecrets}
+	sealed, err := h.sealKomootPassword(owner, "unique-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/import/komoot/scan", nil)
+	if got, ok := h.openKomootPassword(httptest.NewRecorder(), req, owner, sealed); !ok || got != "unique-password" {
+		t.Errorf("own password: got %q, %t", got, ok)
+	}
+	if err := other.DB.SaveKomootCredentials(t.Context(), userID, database.KomootCredentials{Email: "someone@example.com", EncryptedPassword: sealed}); err != nil {
+		t.Fatal(err)
+	}
+	serve := func(serve http.HandlerFunc, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/import/komoot", strings.NewReader(body))
+		rr := httptest.NewRecorder()
+		serve(rr, req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID)))
+		return rr
+	}
+	for name, handle := range map[string]http.HandlerFunc{"scan": other.KomootScan, "start": other.KomootStartImport} {
+		if rr := serve(handle, "{}"); rr.Code != http.StatusInternalServerError || !strings.Contains(rr.Body.String(), "failed to decrypt credentials") {
+			t.Errorf("%s: got %d %s", name, rr.Code, rr.Body.String())
+		}
+	}
+	other.Config = nil
+	for name, handle := range map[string]http.HandlerFunc{"login": other.KomootLogin, "scan": other.KomootScan, "start": other.KomootStartImport} {
+		if rr := serve(handle, `{"email":"someone@example.com","password":"unique-password"}`); rr.Code != http.StatusInternalServerError || !strings.Contains(rr.Body.String(), "ENCRYPTION_KEY") {
+			t.Errorf("%s without a key: got %d %s", name, rr.Code, rr.Body.String())
+		}
 	}
 }

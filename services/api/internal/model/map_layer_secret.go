@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/skadia-app/skadia/services/api/internal/crypto"
+	"github.com/skadia-app/skadia/services/api/internal/secretstore"
 )
 
 const (
@@ -41,6 +41,23 @@ func (s MapLayerSecret) MarshalJSON() ([]byte, error) { return json.Marshal(s.Is
 // UnmarshalJSON sets nothing: a key is entered with SealMapLayerSecret only.
 func (s *MapLayerSecret) UnmarshalJSON([]byte) error { return nil }
 
+// Open decrypts the key of a layer in the scope, for OwnMapLayer of the user.
+func (s MapLayerSecret) Open(secrets *secretstore.Ring, scope MapLayerScope, userID string) (string, error) {
+	if s.Encrypted == nil {
+		return "", errors.New("the layer has no key")
+	}
+	return secrets.Open(mapLayerSecretPlace(scope, userID, s.Origins), *s.Encrypted)
+}
+
+// A key is bound to the servers it was entered for and to its user, but not to
+// the layer: another layer of the same user would send it to the same servers.
+func mapLayerSecretPlace(scope MapLayerScope, userID string, origins []string) secretstore.Binding {
+	if scope == OwnMapLayer {
+		return secretstore.UserMapLayer(userID, origins)
+	}
+	return secretstore.InstanceMapLayer(origins)
+}
+
 // IsSet reports whether there is a key.
 func (s MapLayerSecret) IsSet() bool { return s.Encrypted != nil }
 
@@ -61,8 +78,9 @@ func (f *MapLayerFields) secretInAddress() bool {
 	return strings.Contains(sent, secretPlaceholder)
 }
 
-// sealedMapLayerSecret is an encrypted key among the values of a layer.
-type sealedMapLayerSecret string
+// enteredMapLayerSecret stands for a new key among the values of a layer. It
+// encrypts the key once the servers are known that it is bound to.
+type enteredMapLayerSecret func(origins []string) (string, error)
 
 // validMapLayerSecret refuses spaces around the key too: they come from copying,
 // and a header would lose them.
@@ -71,10 +89,11 @@ func validMapLayerSecret(secret string) bool {
 		!strings.ContainsFunc(secret, func(r rune) bool { return r < ' ' || r > '~' })
 }
 
-// SealMapLayerSecret encrypts the key in values, a decoded JSON object, in
-// place. NewMapLayerFields and PrepareMapLayerPatch take no other, so the code
+// SealMapLayerSecret replaces the key in values, a decoded JSON object, by a
+// function that encrypts it for a layer in the scope, for OwnMapLayer of the
+// user. NewMapLayerFields and PrepareMapLayerPatch take no other, so the code
 // that checks, compares and stores layers never has the key itself.
-func SealMapLayerSecret(values map[string]any, encryptionKey string) error {
+func SealMapLayerSecret(values map[string]any, secrets *secretstore.Ring, scope MapLayerScope, userID string) error {
 	value := values[mapLayerSecretField]
 	if value == nil {
 		return nil
@@ -83,12 +102,13 @@ func SealMapLayerSecret(values map[string]any, encryptionKey string) error {
 	if !ok || !validMapLayerSecret(secret) {
 		return errInvalidMapLayerSecret()
 	}
-	encrypted, err := crypto.Encrypt(secret, encryptionKey)
-	if err != nil {
+	if !secrets.CanSeal() {
 		return &MapLayerFieldError{mapLayerSecretField, "encryption_not_configured",
 			errors.New("this installation has no key to encrypt secrets with")}
 	}
-	values[mapLayerSecretField] = sealedMapLayerSecret(encrypted)
+	values[mapLayerSecretField] = enteredMapLayerSecret(func(origins []string) (string, error) {
+		return secrets.Seal(mapLayerSecretPlace(scope, userID, origins), secret)
+	})
 	return nil
 }
 
@@ -113,11 +133,15 @@ func errInvalidMapLayerSecret() error {
 // refuse.
 func (f *MapLayerFields) applySecret(values map[string]any) error {
 	value, present := values[mapLayerSecretField]
-	sealed, entered := value.(sealedMapLayerSecret)
+	seal, entered := value.(enteredMapLayerSecret)
 	switch {
 	case entered:
-		encrypted := string(sealed)
-		f.Secret = MapLayerSecret{Encrypted: &encrypted, Origins: f.origins()}
+		origins := f.origins()
+		encrypted, err := seal(origins)
+		if err != nil {
+			return fmt.Errorf("encrypt the key of the layer: %w", err)
+		}
+		f.Secret = MapLayerSecret{Encrypted: &encrypted, Origins: origins}
 	case value != nil:
 		return errInvalidMapLayerSecret()
 	case present:

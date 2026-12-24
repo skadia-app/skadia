@@ -24,7 +24,7 @@ func TestHotfolderCompatRejectsSelfEnableBeforePersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("HOTFOLDER_MODE", "admin-only")
-	h.Settings = settings.NewSettingsStore(h.DB, "", "local")
+	h.Settings = settings.NewSettingsStore(h.DB, nil, "local")
 	h.WatcherManager = shadowfs.NewWatcherManager(t.TempDir(), func(string, string) error { return nil }, h.Settings)
 	defer h.WatcherManager.StopAll()
 	ctx := context.WithValue(t.Context(), middleware.UserIDKey, userID)
@@ -51,7 +51,7 @@ func TestHotfolderSettingsIsolatePreferencesAndSchema(t *testing.T) {
 	}
 	t.Setenv("HOTFOLDER_MODE", "self-service")
 	t.Setenv("LIBRARY_USER_CAN_EDIT_SCHEMAS", "false")
-	h.Settings = settings.NewSettingsStore(h.DB, "", "local")
+	h.Settings = settings.NewSettingsStore(h.DB, nil, "local")
 	h.WatcherManager = shadowfs.NewWatcherManager(t.TempDir(), func(string, string) error { return nil }, h.Settings)
 	defer h.WatcherManager.StopAll()
 	ctx := context.WithValue(t.Context(), middleware.UserIDKey, userID)
@@ -111,7 +111,7 @@ func TestHotfolderSettingsIsolatePreferencesAndSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("HOTFOLDER_MODE", "admin-only")
-	h.Settings = settings.NewSettingsStore(h.DB, "", "local")
+	h.Settings = settings.NewSettingsStore(h.DB, nil, "local")
 	imported := make(chan string, 1)
 	h.WatcherManager = shadowfs.NewWatcherManager(filepath.Dir(wantPath), func(id, path string) error {
 		if err := os.Remove(path); err != nil {
@@ -145,7 +145,7 @@ func TestHotfolderDisableAcrossInstances(t *testing.T) {
 	t.Setenv("HOTFOLDER_MODE_FILE", "")
 	t.Setenv("HOTFOLDER_PATH", t.TempDir())
 	t.Setenv("LIBRARY_SETTINGS_TTL_SECONDS", "3600")
-	writer := settings.NewSettingsStore(h.DB, "", "local")
+	writer := settings.NewSettingsStore(h.DB, nil, "local")
 	previous := writer.Get("hotfolder.mode")
 	t.Cleanup(func() {
 		var value *string
@@ -163,7 +163,7 @@ func TestHotfolderDisableAcrossInstances(t *testing.T) {
 		}
 	}
 	setMode("self-service")
-	h.Settings = settings.NewSettingsStore(h.DB, "", "local")
+	h.Settings = settings.NewSettingsStore(h.DB, nil, "local")
 	if err := h.DB.UpdateUserHotfolderEnabled(t.Context(), userID, true); err != nil {
 		t.Fatal(err)
 	}

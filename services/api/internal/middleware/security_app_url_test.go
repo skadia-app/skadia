@@ -73,7 +73,7 @@ func TestSecurityHeadersHSTSFollowsEffectiveAppURL(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			setAppURLEnv(t, tc.appURL, tc.frontendURL)
 			storeAppURLRow(t, pool, tc.stored)
-			st := settings.NewSettingsStore(&database.DB{Pool: pool}, "", "local")
+			st := settings.NewSettingsStore(&database.DB{Pool: pool}, nil, "local")
 			if got := hstsSent(st); got != tc.want {
 				t.Errorf("HSTS sent = %v, want %v", got, tc.want)
 			}
@@ -87,7 +87,7 @@ func TestSecurityHeadersHSTSFollowsRuntimeChange(t *testing.T) {
 	pool := testdb.Open(t)
 	setAppURLEnv(t, "", "")
 	storeAppURLRow(t, pool, "http://app.example.test")
-	st := settings.NewSettingsStore(&database.DB{Pool: pool}, "", "local")
+	st := settings.NewSettingsStore(&database.DB{Pool: pool}, nil, "local")
 
 	if hstsSent(st) {
 		t.Fatal("HSTS sent for an http app URL")

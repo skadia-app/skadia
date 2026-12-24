@@ -74,7 +74,7 @@ func (h *Handler) runEvaluation(w http.ResponseWriter, r *http.Request, client e
 	policy := h.llmEndpointPolicy()
 
 	runner := eval.NewRunner(h.DB, client, eval.RunnerOptions{
-		Pool: h.DB.Pool, Revision: req.Revision, RPM: req.RPM, EncryptionKey: h.llmEncryptionKey(),
+		Pool: h.DB.Pool, Revision: req.Revision, RPM: req.RPM, Secrets: h.secrets(),
 		ModelNameOverride: name, ContextWindowFallback: h.llmContextWindowFallback(), EndpointPolicy: policy,
 		Progress: out.progress,
 	})

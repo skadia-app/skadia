@@ -29,7 +29,7 @@ func newPolicySettingsStore(t *testing.T) (*settings.SettingsStore, *database.DB
 	clear()
 	t.Cleanup(clear)
 	db := &database.DB{Pool: pool}
-	return settings.NewSettingsStore(db, "", "local"), db
+	return settings.NewSettingsStore(db, nil, "local"), db
 }
 
 // putAdminSettings sends a body to PUT /admin/settings.

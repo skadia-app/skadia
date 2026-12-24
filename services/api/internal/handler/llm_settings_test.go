@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/skadia-app/skadia/services/api/internal/crypto"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -134,8 +133,7 @@ func TestPutLLMConfigRoleRejectsUnsupportedBackendType(t *testing.T) {
 func TestPutLLMConfigRoleAcceptsAnthropicAndGeminiPaths(t *testing.T) {
 	pool := fusionTestPool(t)
 	h := newTestHandler(t, pool)
-	encKey := strings.Repeat("0123456789abcdef", 4)
-	h.Config = &HandlerConfig{LLMEncryptionKey: encKey, LLMEndpointPolicy: testPublicLLMEndpointPolicy()}
+	h.Config = &HandlerConfig{Secrets: testSecrets, LLMEndpointPolicy: testPublicLLMEndpointPolicy()}
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), `UPDATE llm_system_config SET api_key_enc = NULL WHERE role IN ('tool_agent', 'vision')`)
 	})
@@ -164,6 +162,22 @@ func TestPutLLMConfigRoleAcceptsAnthropicAndGeminiPaths(t *testing.T) {
 	}
 	if storedBase != "https://generativelanguage.googleapis.com/v1beta/openai" {
 		t.Fatalf("vision api_base = %q, want normalized /v1beta/openai", storedBase)
+	}
+	for role, want := range map[string]string{"tool_agent": "sk-ant-1", "vision": "AIza-test"} {
+		cfg, enc, err := h.DB.GetLLMRole(t.Context(), role)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := model.OpenLLMKey(testSecrets, cfg, enc); err != nil || got != want {
+			t.Errorf("stored key of %s: %q, %v", role, got, err)
+		}
+	}
+
+	h.Config.Secrets = nil
+	rec = httptest.NewRecorder()
+	h.PutLLMConfigRole(rec, llmRoleRequest(t, http.MethodPut, "/admin/llm-config/vision", "vision", geminiBody))
+	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "ENCRYPTION_KEY") {
+		t.Errorf("saving without a key: got %d %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -509,15 +523,18 @@ func TestPatchLLMConfigEvalWaiverRejectsNonFailedRole(t *testing.T) {
 func TestResolveAdminLLMKeyEnforcesSameOriginGuard(t *testing.T) {
 	pool := fusionTestPool(t)
 	h := newTestHandler(t, pool)
-	encKey := strings.Repeat("0123456789abcdef", 4)
-	h.Config = &HandlerConfig{LLMEncryptionKey: encKey}
+	h.Config = &HandlerConfig{Secrets: testSecrets}
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), `UPDATE llm_system_config SET api_key_enc = NULL WHERE role = 'tool_agent'`)
 	})
 
-	enc, err := crypto.Encrypt("stored-secret-key", encKey)
+	place, err := model.LLMKeyBinding("tool_agent", model.LLMBackendOpenAI, new("https://api.openai.com/v1"))
 	if err != nil {
-		t.Fatalf("Encrypt: %v", err)
+		t.Fatal(err)
+	}
+	enc, err := testSecrets.Seal(place, "stored-secret-key")
+	if err != nil {
+		t.Fatalf("Seal: %v", err)
 	}
 	if _, err := pool.Exec(context.Background(), `
 		INSERT INTO llm_system_config (role, backend_type, api_base, model_name, api_key_enc, enabled)
@@ -662,8 +679,7 @@ func TestPutLLMConfigRoleRejectsUnresolvableHost(t *testing.T) {
 func TestPostLLMModelsRejectsBlockedEndpointAndGetNeverReusesStoredKey(t *testing.T) {
 	pool := fusionTestPool(t)
 	h := newTestHandler(t, pool)
-	encKey := strings.Repeat("0123456789abcdef", 4)
-	h.Config = &HandlerConfig{LLMEncryptionKey: encKey}
+	h.Config = &HandlerConfig{Secrets: testSecrets}
 
 	// POST rejects blocked internal endpoint before making outbound calls.
 	body := []byte(`{"role":"tool_agent","backend_type":"openai","api_base":"http://169.254.169.254/v1"}`)

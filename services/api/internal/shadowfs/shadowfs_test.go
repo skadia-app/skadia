@@ -121,7 +121,7 @@ func TestUnifiedShadowFSLiveQuotaUsesSettingsStore(t *testing.T) {
 	userID := createShadowFSTestUser(t, pool)
 	dir := t.TempDir()
 	localBE := NewLocalBackend(dir)
-	store := settings.NewSettingsStore(&database.DB{Pool: pool}, "", "local")
+	store := settings.NewSettingsStore(&database.DB{Pool: pool}, nil, "local")
 	t.Cleanup(func() {
 		_, _ = store.Put(context.Background(), map[string]*string{"limits.max_user_storage_bytes": nil}, "")
 	})
