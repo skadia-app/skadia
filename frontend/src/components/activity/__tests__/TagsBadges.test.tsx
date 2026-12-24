@@ -86,7 +86,10 @@ describe('TagsBadges', () => {
     expect(screen.getByText('Race')).toBeInTheDocument()
     expect(screen.getByText('Lift')).toBeInTheDocument()
     expect(screen.queryByTitle('Remove Virtual')).toBeNull()
-    expect(screen.getByTitle('Remove Race')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Remove Race' })).toHaveClass(
+      'focus-visible:opacity-100',
+      'pointer-coarse:opacity-100',
+    )
 
     fireEvent.click(screen.getByTitle('Add tag'))
     fireEvent.change(screen.getByPlaceholderText('Search or create tag...'), { target: { value: 'Commute' } })

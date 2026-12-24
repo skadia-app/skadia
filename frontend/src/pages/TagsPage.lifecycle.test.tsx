@@ -497,7 +497,7 @@ describe('TagsPage tag lifecycle flows', () => {
     expect(within(regularTable).queryByText('Orphan label')).toBeNull()
     expect(within(orphanTable).queryByTitle('Edit')).toBeNull()
     expect(within(orphanTable).queryByTitle('Delete')).toBeNull()
-    const remove = within(orphanTable).getByRole('button', { name: 'Remove' })
+    const remove = within(orphanTable).getByRole('button', { name: 'Remove Orphan label' })
     await waitFor(() => expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['tags'] }))
     invalidateSpy.mockClear()
     fireEvent.click(remove)

@@ -57,6 +57,7 @@ export function TagActivitiesPanel({ tag, onClose }: { tag: Tag; onClose: () => 
               >
                 <div className="flex items-center gap-2 min-w-0">
                   <Link
+                    id={`tagged-${tag.id}-${act.id}`}
                     to={`/activities/${act.id}`}
                     className="text-xs font-medium text-neutral-800 dark:text-neutral-200 hover:text-accent-DEFAULT truncate"
                   >
@@ -71,7 +72,10 @@ export function TagActivitiesPanel({ tag, onClose }: { tag: Tag; onClose: () => 
                 <button
                   onClick={() => unassignMut.mutate(act.id)}
                   disabled={unassignMut.isPending}
-                  className="opacity-0 group-hover:opacity-100 p-1 rounded text-neutral-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-all cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 flex-shrink-0"
+                  id={`remove-tag-${tag.id}-${act.id}`}
+                  aria-label={t('tagsPage.activities.removeFromTag')}
+                  aria-labelledby={`remove-tag-${tag.id}-${act.id} tagged-${tag.id}-${act.id}`}
+                  className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:enabled:opacity-100 p-1 pointer-coarse:-my-1.5 pointer-coarse:p-3 rounded text-neutral-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-all cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 flex-shrink-0"
                   title={t('tagsPage.activities.removeFromTag')}
                 >
                   <svg className="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor">
