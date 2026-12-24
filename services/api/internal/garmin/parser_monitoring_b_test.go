@@ -78,7 +78,6 @@ func TestMergeMonitoringSample_AllFields(t *testing.T) {
 	tempMax := 37.0
 	stress := int16(45)
 	bb := int16(80)
-	bbDelta := int16(-2)
 	resp := 15.5
 	spo2 := int16(98)
 	spo2conf := int16(90)
@@ -93,7 +92,6 @@ func TestMergeMonitoringSample_AllFields(t *testing.T) {
 		TemperatureMaxC:   &tempMax,
 		Stress:            &stress,
 		BodyBattery:       &bb,
-		BodyBatteryDelta:  &bbDelta,
 		RespirationRate:   &resp,
 		SpO2Pct:           &spo2,
 		SpO2Confidence:    &spo2conf,
@@ -125,9 +123,6 @@ func TestMergeMonitoringSample_AllFields(t *testing.T) {
 	}
 	if dst.BodyBattery == nil || *dst.BodyBattery != 80 {
 		t.Errorf("BodyBattery: got %v, want 80", dst.BodyBattery)
-	}
-	if dst.BodyBatteryDelta == nil || *dst.BodyBatteryDelta != -2 {
-		t.Errorf("BodyBatteryDelta: got %v, want -2", dst.BodyBatteryDelta)
 	}
 	if dst.RespirationRate == nil || *dst.RespirationRate != 15.5 {
 		t.Errorf("RespirationRate: got %v, want 15.5", dst.RespirationRate)

@@ -23,7 +23,7 @@ type parsedSleepData struct {
 	Assessment    *mesgdef.SleepAssessment // nil when absent
 	SleepStartUTC time.Time
 	SleepEndUTC   time.Time
-	FirstTS       time.Time      // earliest valid SleepLevel timestamp, used for ShadowFS naming
+	FirstTS       time.Time      // time of the first sleep level, names the archived copy
 	Local         *time.Location // offset of the file at waking, nil when absent
 }
 
@@ -46,9 +46,6 @@ func decodeSleep(raw []byte, userID string) (parsedSleepData, error) {
 				break
 			}
 		}
-	}
-	if firstTS.IsZero() {
-		firstTS = time.Now().UTC()
 	}
 
 	// Pass 2: collect sleep levels, assessment, and window timestamps.
@@ -142,8 +139,7 @@ func processSleepFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS,
 		return "", fmt.Errorf("processSleepFIT: %w", err)
 	}
 
-	filename := fmt.Sprintf("sleep_%s.fit", parsed.FirstTS.UTC().Format("20060102T150405Z"))
-	if err := storeHealthFIT(ctx, fs, data, userID, "sleep", filename, parsed.FirstTS); err != nil {
+	if err := storeHealthFIT(ctx, fs, data, userID, "sleep", parsed.FirstTS); err != nil {
 		return "", err
 	}
 

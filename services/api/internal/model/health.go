@@ -220,6 +220,13 @@ type HealthReadinessScore struct {
 	CreatedAt              time.Time    `json:"created_at"`
 }
 
+// Empty reports whether the record holds no measurement.
+func (s *HealthReadinessScore) Empty() bool {
+	return s.Score == nil && s.Level == nil && s.SleepScore == nil && s.HRVWeeklyAvgMS == nil && s.RecoveryTimeMin == nil &&
+		s.AcwrPct == nil && s.HRVFactorPct == nil && s.SleepHistoryFactorPct == nil && s.StressHistoryFactorPct == nil &&
+		s.RecoveryTimeFactorPct == nil
+}
+
 // HealthTrainingLoad holds daily training load (ATL/CTL/ACWR).
 type HealthTrainingLoad struct {
 	Origin       HealthOrigin `json:"-"`
@@ -306,7 +313,6 @@ type MonitoringSample struct {
 	TemperatureMaxC   *float64  `json:"temperature_max_c,omitempty"`
 	Stress            *int16    `json:"stress,omitempty"`
 	BodyBattery       *int16    `json:"body_battery,omitempty"`
-	BodyBatteryDelta  *int16    `json:"body_battery_delta,omitempty"`
 	RespirationRate   *float64  `json:"respiration_rate,omitempty"`
 	SleepLevel        *int16    `json:"sleep_level,omitempty"`
 	SpO2Pct           *int16    `json:"spo2_pct,omitempty"`

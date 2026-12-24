@@ -21,7 +21,7 @@ import (
 // parsedWeightData holds the pure decode output of a weight FIT file.
 type parsedWeightData struct {
 	Entries []*model.HealthWeightEntry
-	FileTS  time.Time // earliest valid message timestamp, used for ShadowFS naming
+	FileTS  time.Time // first timestamp of the file, names its archived copy
 }
 
 // decodeWeight decodes a raw weight FIT payload into typed entries without any I/O.
@@ -43,8 +43,8 @@ func decodeWeight(raw []byte, userID string) (parsedWeightData, error) {
 			if ws.Timestamp.IsZero() || ws.Timestamp.Before(minSaneTimestamp) {
 				continue
 			}
-			if ws.Weight == typedef.WeightInvalid {
-				continue
+			if ws.Weight == typedef.WeightInvalid || ws.Weight == typedef.WeightCalculating {
+				continue // The scale has no result, or not yet.
 			}
 
 			// Weight: uint16 /100 → kg, *1000 → grams
@@ -131,8 +131,7 @@ func processWeightFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS
 		return "", err
 	}
 
-	if err := storeHealthFIT(ctx, fs, data, userID, "weight",
-		fmt.Sprintf("weight_%s.fit", parsed.FileTS.Format("20060102_150405")), parsed.FileTS); err != nil {
+	if err := storeHealthFIT(ctx, fs, data, userID, "weight", parsed.FileTS); err != nil {
 		return "", err
 	}
 

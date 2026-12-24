@@ -20,7 +20,7 @@ import (
 // parsedSpo2Data holds the pure decode output of a SpO2 FIT file.
 type parsedSpo2Data struct {
 	Snapshots []model.HealthSpO2Snapshot
-	FileTS    time.Time // earliest valid message timestamp, used for ShadowFS naming
+	FileTS    time.Time // first timestamp of the file, names its archived copy
 }
 
 // decodeSpO2 decodes a raw SpO2 FIT payload into typed snapshots without any I/O.
@@ -96,7 +96,7 @@ func processSpO2FIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, 
 		return "", err
 	}
 
-	if err := storeHealthFIT(ctx, fs, data, userID, "spo2", fmt.Sprintf("spo2_%s.fit", parsed.FileTS.Format("20060102_150405")), parsed.FileTS); err != nil {
+	if err := storeHealthFIT(ctx, fs, data, userID, "spo2", parsed.FileTS); err != nil {
 		return "", err
 	}
 

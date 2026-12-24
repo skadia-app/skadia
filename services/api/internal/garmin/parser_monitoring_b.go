@@ -4,13 +4,17 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
+	"math"
 	"slices"
 	"time"
 
 	"github.com/muktihari/fit/decoder"
+	"github.com/muktihari/fit/kit/datetime"
 	"github.com/muktihari/fit/profile/basetype"
 	"github.com/muktihari/fit/profile/mesgdef"
 	"github.com/muktihari/fit/profile/typedef"
+	"github.com/muktihari/fit/proto"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -24,7 +28,7 @@ var minSaneTimestamp = time.Date(2010, 1, 1, 0, 0, 0, 0, time.UTC)
 type parsedMonitoringBData struct {
 	Samples   []model.MonitoringSample
 	RestingHR restingHR
-	FileTS    time.Time // earliest valid message timestamp, used for ShadowFS naming
+	FileTS    time.Time // first timestamp of the file, names its archived copy
 }
 
 // decodeMonitoringB decodes a raw monitoring_b FIT payload into typed samples without any I/O.
@@ -61,19 +65,27 @@ func decodeMonitoringB(raw []byte, userID string, account *time.Location) (parse
 		resting restingHR
 	)
 	offsets := collectFITOffsets(fit.Messages)
+	var clock monitoringClock
+	var unknownTime int // monitoring messages left out
 
 	for i := range fit.Messages {
 		msg := &fit.Messages[i]
+		clock.observe(fitTimestamp(msg))
 
 		switch msg.Num {
+		case typedef.MesgNumMonitoringInfo, typedef.MesgNumTimestampCorrelation: // 103, 162
+			clock.set(msg)
+
 		case typedef.MesgNumMonitoring: // 55 — non-cumulative fields only
 			mon := mesgdef.NewMonitoring(msg)
-			if mon.Timestamp.IsZero() || mon.Timestamp.Before(minSaneTimestamp) {
+			ts := clock.time(msg, mon.Timestamp16)
+			if ts.IsZero() {
+				unknownTime++
 				continue
 			}
 			s := model.MonitoringSample{
 				UserID: userID,
-				TS:     mon.Timestamp,
+				TS:     ts,
 			}
 			hasField := false
 
@@ -126,6 +138,7 @@ func decodeMonitoringB(raw []byte, userID string, account *time.Location) (parse
 		case typedef.MesgNumStressLevel: // 227 — stress + body battery (undocumented)
 			sl := mesgdef.NewStressLevel(msg)
 			ts := sl.StressLevelTime // NOTE: use StressLevelTime, NOT Timestamp
+			clock.observe(ts)
 			if ts.IsZero() || ts.Before(minSaneTimestamp) {
 				continue
 			}
@@ -140,24 +153,18 @@ func decodeMonitoringB(raw []byte, userID string, account *time.Location) (parse
 				})
 			}
 
-			// Body Battery: undocumented field 3 (int8, 0-100)
+			// Body Battery: undocumented field 3 (int8, 0-100). Field 2 is not
+			// its change; it follows the stress.
 			bbVal := msg.FieldValueByNum(3)
 			if bbVal.Valid(basetype.Sint8) {
 				bb := bbVal.Int8()
 				if bb >= 0 && bb <= 100 {
 					bbInt16 := int16(bb)
-					sample := model.MonitoringSample{
+					legacyBB = append(legacyBB, model.MonitoringSample{
 						UserID:      userID,
 						TS:          ts,
 						BodyBattery: &bbInt16,
-					}
-					// Body Battery Delta: undocumented field 2 (int8)
-					bbDeltaVal := msg.FieldValueByNum(2)
-					if bbDeltaVal.Valid(basetype.Sint8) {
-						delta := int16(bbDeltaVal.Int8())
-						sample.BodyBatteryDelta = &delta
-					}
-					legacyBB = append(legacyBB, sample)
+					})
 				}
 			}
 
@@ -243,7 +250,7 @@ func decodeMonitoringB(raw []byte, userID string, account *time.Location) (parse
 			}
 			interval := hsaInterval(hsa.ProcessingInterval)
 			for i, hr := range hsa.HeartRate {
-				if hr == 0 { // HR=0 → NULL
+				if hr == 0 || hr == basetype.Uint8Invalid { // no reading
 					continue
 				}
 				ts := hsa.Timestamp.Add(time.Duration(i) * interval)
@@ -351,13 +358,17 @@ func decodeMonitoringB(raw []byte, userID string, account *time.Location) (parse
 		}
 	}
 
+	if unknownTime > 0 {
+		slog.Info("garmin monitoring: messages without a known time left out", "count", unknownTime)
+	}
+
 	// --- Pass 2: Merge with source priority ---
 	merged := samplesByTime{}
 	mergeSamples := merged.add
 
-	// Always include: monitoring (msg 55), HSA HR, HSA respiration, HSA wrist temp
-	mergeSamples(legacyMonitoring)
+	// The first value of a field wins: HSA HR before that of monitoring (msg 55).
 	mergeSamples(hsaHR)
+	mergeSamples(legacyMonitoring)
 	mergeSamples(hsaWristT)
 
 	// Stress: prefer HSA if present, else legacy
@@ -418,8 +429,7 @@ func processMonitoringBFIT(ctx context.Context, db *database.DB, fs shadowfs.Sha
 		return "", err
 	}
 
-	if err := storeHealthFIT(ctx, fs, data, userID, "monitoring_b",
-		fmt.Sprintf("monitoring_b_%s.fit", parsed.FileTS.Format("20060102_150405")), parsed.FileTS); err != nil {
+	if err := storeHealthFIT(ctx, fs, data, userID, "monitoring_b", parsed.FileTS); err != nil {
 		return "", err
 	}
 
@@ -434,6 +444,62 @@ func processMonitoringBFIT(ctx context.Context, db *database.DB, fs shadowfs.Sha
 
 	parsed.RestingHR.store(ctx, db, userID, &writes)
 	return writes.result()
+}
+
+// monitoringClock completes the short timestamps of monitoring messages. Most of
+// them, among them all with a heart rate, only carry the lower 16 bits
+// (timestamp_16) and refer to the last full timestamp before them.
+type monitoringClock struct {
+	ref uint32 // FIT time, 0 while unknown
+}
+
+// maxMonitoringDisorder is how far, in seconds, a message can lie before the
+// reference. The records of several sensors are not strictly in order.
+const maxMonitoringDisorder = 3600
+
+// set takes the full timestamp of a message, if it has one, as reference. An
+// implausible one leaves none. It returns the zero time without a usable one.
+func (c *monitoringClock) set(msg *proto.Message) time.Time {
+	full := msg.FieldValueByNum(253)
+	if !full.Valid(basetype.Uint32) {
+		return time.Time{}
+	}
+	ts := fitTimestamp(msg)
+	c.ref = 0
+	if !ts.IsZero() {
+		c.ref = full.Uint32()
+	}
+	return ts
+}
+
+// observe takes the full timestamp of any message. Only monitoring messages
+// provide the reference, but another one shows a gap after which the 16 bits
+// have wrapped. A gap without any message inside stays unnoticed.
+func (c *monitoringClock) observe(at time.Time) {
+	if c.ref != 0 && !at.IsZero() && int64(datetime.ToUint32(at))-int64(c.ref) > math.MaxInt16 {
+		c.ref = 0
+	}
+}
+
+// time returns the time of a monitoring message, the zero time if it is unknown.
+func (c *monitoringClock) time(msg *proto.Message, short uint16) time.Time {
+	if msg.FieldValueByNum(253).Valid(basetype.Uint32) {
+		return c.set(msg)
+	}
+	if short == basetype.Uint16Invalid || c.ref == 0 {
+		return time.Time{}
+	}
+	// The signed difference also places messages shortly before the reference.
+	delta := int16(short - uint16(c.ref))
+	if delta < -maxMonitoringDisorder {
+		// More likely a gap of more than nine hours. It cannot be told from an
+		// earlier time, nor can the messages after it.
+		c.ref = 0
+		return time.Time{}
+	}
+	at := c.ref + uint32(int32(delta))
+	c.ref = max(c.ref, at)
+	return datetime.ToTime(at)
 }
 
 // hsaInterval returns the processing interval as a time.Duration.
@@ -518,9 +584,6 @@ func mergeMonitoringSample(dst, src *model.MonitoringSample) {
 	}
 	if dst.BodyBattery == nil && src.BodyBattery != nil {
 		dst.BodyBattery = src.BodyBattery
-	}
-	if dst.BodyBatteryDelta == nil && src.BodyBatteryDelta != nil {
-		dst.BodyBatteryDelta = src.BodyBatteryDelta
 	}
 	if dst.RespirationRate == nil && src.RespirationRate != nil {
 		dst.RespirationRate = src.RespirationRate

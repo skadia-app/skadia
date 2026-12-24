@@ -35,7 +35,6 @@ type parsedSegmentData struct {
 	SportGroup   string
 	TrackGeoJSON string
 	RouteHash    string
-	FileTS       time.Time
 	// Disabled is true when the SegmentId message carries Enabled=false.
 	Disabled bool
 }
@@ -45,7 +44,6 @@ type parsedSegmentData struct {
 // Returns an error only on FIT decode failure; all other skip conditions
 // set Disabled or leave RouteHash empty.
 func decodeSegment(raw []byte) (parsedSegmentData, error) {
-	fileTS := time.Now().UTC()
 
 	dec := decoder.New(bytes.NewReader(raw), decoder.WithIgnoreChecksum())
 	fit, err := dec.Decode()
@@ -89,13 +87,12 @@ func decodeSegment(raw []byte) (parsedSegmentData, error) {
 	}
 
 	if disabled {
-		return parsedSegmentData{Disabled: true, FileTS: fileTS}, nil
+		return parsedSegmentData{Disabled: true}, nil
 	}
 
 	if len(points) < 2 {
 		return parsedSegmentData{
-			UUID:   segUUID,
-			FileTS: fileTS,
+			UUID: segUUID,
 		}, nil
 	}
 
@@ -134,7 +131,6 @@ func decodeSegment(raw []byte) (parsedSegmentData, error) {
 		SportGroup:   sportGroup,
 		TrackGeoJSON: trackGeoJSON,
 		RouteHash:    routeHash,
-		FileTS:       fileTS,
 	}, nil
 }
 
@@ -148,8 +144,7 @@ func processSegmentFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowF
 		return "", err
 	}
 
-	if err := storeHealthFIT(ctx, fs, data, userID, "segment",
-		fmt.Sprintf("segment_%s.fit", parsed.FileTS.Format("20060102_150405")), parsed.FileTS); err != nil {
+	if err := storeHealthFIT(ctx, fs, data, userID, "segment", time.Time{}); err != nil {
 		return "", err
 	}
 

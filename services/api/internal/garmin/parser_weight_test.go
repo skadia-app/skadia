@@ -3,6 +3,11 @@ package garmin
 import (
 	"math"
 	"testing"
+	"time"
+
+	"github.com/muktihari/fit/profile/mesgdef"
+	"github.com/muktihari/fit/profile/typedef"
+	"github.com/muktihari/fit/proto"
 )
 
 // TestWeightScaleFactors prüft die Skalierungsfaktoren für WeightScale-Messungen.
@@ -81,5 +86,27 @@ func TestWeightScaleFactors(t *testing.T) {
 	activeMet := float64(activeMetRaw) / 4.0
 	if math.Abs(activeMet-2300.0) > epsilon {
 		t.Errorf("ActiveMet: raw=%d → %.2f, want 2300.0", activeMetRaw, activeMet)
+	}
+}
+
+// A scale that is still measuring reports a marker instead of a weight.
+func TestDecodeWeightWithoutResult(t *testing.T) {
+	at := time.Date(2026, 6, 15, 6, 0, 0, 0, time.UTC)
+	messages := []proto.Message{syntheticFileID(typedef.FileWeight, at)}
+	for i, weight := range []typedef.Weight{typedef.WeightCalculating, typedef.WeightInvalid, 7510} {
+		scale := mesgdef.NewWeightScale(nil)
+		scale.Timestamp, scale.Weight = at.Add(time.Duration(i)*time.Second), weight
+		messages = append(messages, scale.ToMesg(nil))
+	}
+	raw, err := encodeSyntheticFIT(messages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := decodeWeight(raw, "user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Entries) != 1 || got.Entries[0].WeightG != 75100 {
+		t.Errorf("entries = %s, want one of 75100 g", asJSON(t, got.Entries))
 	}
 }

@@ -862,12 +862,6 @@ func (s *StepsImporter) importTrainingReadiness(ctx context.Context, params Impo
 	days := make(map[string]bool)
 	for pos, rec := range records {
 		calDate := exportCalendarDay(rec.CalendarDate)
-		if calDate == "" || (rec.Score == nil && rec.Level == nil && rec.SleepScore == nil &&
-			rec.RecoveryTime == nil && rec.AcwrFactorPercent == nil && rec.HRVFactorPercent == nil &&
-			rec.SleepHistoryFactorPercent == nil && rec.StressHistoryFactorPercent == nil &&
-			rec.RecoveryTimeFactorPercent == nil && rec.HRVWeeklyAverage == nil) {
-			continue
-		}
 		r := &model.HealthReadinessScore{
 			UserID:                 params.UserID,
 			CalendarDate:           calDate,
@@ -883,6 +877,9 @@ func (s *StepsImporter) importTrainingReadiness(ctx context.Context, params Impo
 			RecoveryTimeFactorPct:  rec.RecoveryTimeFactorPercent,
 			HRVWeeklyAvgMS:         rec.HRVWeeklyAverage,
 			SourceType:             "garmin",
+		}
+		if calDate == "" || r.Empty() {
+			continue
 		}
 
 		if err := params.DB.UpsertHealthReadinessScore(ctx, r); err != nil {

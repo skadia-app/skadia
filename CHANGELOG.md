@@ -150,6 +150,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 - The ML service settings no longer show switches for nightly jobs. The switches had no effect because Skadia has no scheduler for these jobs. `GET /api/v1/admin/settings/ml` and `PUT /api/v1/admin/settings/ml/{key}` are gone with them.
 - The ML service no longer includes the time series models and their internal endpoints under `/ml/forecast`, which no part of Skadia used. `GET /ml/models` no longer returns `tsfm`. Readiness, change points, clustering and photo search are unchanged.
+- `GET /api/v1/health/monitoring` no longer returns `body_battery_delta`. Garmin sensor files do not contain the change of the Body Battery; the import had stored a different value under this name.
 
 ### Fixed
 
@@ -178,6 +179,10 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The physiological profile shows the gender from a Garmin or Strava export. Before, the field stayed empty.
 - Restoring your own data archive restores FTP, threshold heart rate and resting heart rate of the profile. Before, they were missing, and the training load used estimates.
 - When the same sensor file, course, workout or segment is imported twice at the same time, its original file is stored once. An import no longer fails because another one takes the same file name at that moment.
+- Importing Garmin sensor files also reads heart rates and activity levels with a shortened timestamp. Before, they were left out, and many devices write every heart rate this way. Only values whose time stays unclear are still left out, for example after a gap of many hours. Import the export again to add the others to days you already have.
+- Importing Garmin sensor files reads the training readiness of the device, such as the score, the sleep score, the recovery time and the weekly HRV average. Before, these values stayed empty unless the export also listed them separately.
+- Importing Garmin weight files leaves out entries of a scale that was still measuring. Before, each of them became a weight of 655.34 kg. Entries you already have with this weight stay until you delete them.
+- Sensor files, workouts, segments and other Garmin files without a timestamp of their own are archived under the day they were created. Before, they were filed under the day of the import. Files you already have stay where they are.
 - If the measurements of a Garmin sensor file cannot be stored completely, the import keeps the rest, such as the resting heart rate of the day, and the import history says that some records failed.
 - Restoring an account export keeps the saved edits of an activity available in the editor, and they can be applied right away. Before, the editor showed none. Accounts restored earlier stay as they are.
 - If the storage cannot be read for a moment, the editor reports an error instead of showing no edits, and a new trim or split no longer replaces the edits saved before.

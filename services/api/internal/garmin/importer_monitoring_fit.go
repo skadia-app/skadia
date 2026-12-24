@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -409,10 +410,13 @@ func readZipEntryContext(ctx context.Context, f *zip.File) ([]byte, error) {
 
 // The decoder handles short reads, developer fields and file IDs after other
 // messages. Bound malformed streams and discard messages while probing them.
+func peekFITFileID(r io.Reader) (*mesgdef.FileId, error) {
+	return decoder.New(io.LimitReader(r, maxMonitoringFileBytes),
+		decoder.WithIgnoreChecksum(), decoder.WithBroadcastOnly(), decoder.WithNoComponentExpansion()).PeekFileId()
+}
+
 func peekFITFileType(r io.Reader) (uint8, error) {
-	dec := decoder.New(io.LimitReader(r, maxMonitoringFileBytes),
-		decoder.WithIgnoreChecksum(), decoder.WithBroadcastOnly(), decoder.WithNoComponentExpansion())
-	id, err := dec.PeekFileId()
+	id, err := peekFITFileID(r)
 	if err != nil {
 		return 0, err
 	}
@@ -460,17 +464,18 @@ func processMonitorMainFIT(ctx context.Context, db *database.DB, fs shadowfs.Sha
 
 	// Store original FIT file in ShadowFS for GDPR export.
 	// Derive timestamp from parsed data (HRVSnapshots preferred, else the resting heart rate).
-	fileTS := time.Now().UTC()
+	var fileTS time.Time
 	if len(result.HRVSnapshots) > 0 {
 		fileTS = result.HRVSnapshots[0].MeasuredAtUTC
 	} else {
 		for _, reading := range result.RestingHR.Daily {
-			fileTS = reading.TS
-			break
+			if fileTS.IsZero() || reading.TS.Before(fileTS) {
+				fileTS = reading.TS
+			}
 		}
 	}
 	var writes fitWrites
-	if err := storeHealthFIT(ctx, fs, data, userID, "monitor_main", fmt.Sprintf("monitor_main_%s.fit", fileTS.Format("20060102_150405")), fileTS); err != nil {
+	if err := storeHealthFIT(ctx, fs, data, userID, "monitor_main", fileTS); err != nil {
 		return "", err
 	}
 
@@ -496,14 +501,14 @@ func processMetricsFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowF
 	}
 
 	// Store original FIT file in ShadowFS for GDPR export.
-	fileTS := time.Now().UTC()
+	var fileTS time.Time
 	if len(result.TrainingReadiness) > 0 {
 		if cd, err := time.Parse("2006-01-02", result.TrainingReadiness[0].CalendarDate); err == nil {
 			fileTS = cd
 		}
 	}
 	var writes fitWrites
-	if err := storeHealthFIT(ctx, fs, data, userID, "hrv_night", fmt.Sprintf("hrv_night_%s.fit", fileTS.Format("20060102_150405")), fileTS); err != nil {
+	if err := storeHealthFIT(ctx, fs, data, userID, "hrv_night", fileTS); err != nil {
 		return "", err
 	}
 	for _, readiness := range result.TrainingReadiness {
@@ -640,31 +645,57 @@ func parseMetricsFIT(data []byte, userID string, account *time.Location) *monito
 		if msg.Num != mesgNumReadiness || ts.IsZero() {
 			continue
 		}
-		result.TrainingReadiness = append(result.TrainingReadiness, &model.HealthReadinessScore{
-			Origin:                 model.HealthOrigin{ObservedAt: ts},
-			UserID:                 userID,
-			CalendarDate:           localDay(ts, offsets.at(ts), account),
-			SourceType:             "garmin_fit",
-			Score:                  sint16Field[int](msg, 0),
-			SleepScore:             sint16Field[int](msg, 5),
-			RecoveryTimeFactorPct:  sint16Field[float64](msg, 8),
-			AcwrPct:                sint16Field[float64](msg, 10),
-			StressHistoryFactorPct: sint16Field[float64](msg, 12),
-			HRVFactorPct:           sint16Field[float64](msg, 14),
-			SleepHistoryFactorPct:  sint16Field[float64](msg, 16),
-		})
+		reading := &model.HealthReadinessScore{
+			Score: fitNumber[int](msg, 0, 100),
+			// Field 5 is the share of the sleep in the score, not the sleep score.
+			SleepScore:             fitNumber[int](msg, 4, 100),
+			RecoveryTimeMin:        fitNumber[int](msg, 7, maxRecoveryMinutes),
+			RecoveryTimeFactorPct:  fitNumber[float64](msg, 8, 100),
+			AcwrPct:                fitNumber[float64](msg, 10, 100),
+			StressHistoryFactorPct: fitNumber[float64](msg, 12, 100),
+			HRVFactorPct:           fitNumber[float64](msg, 14, 100),
+			SleepHistoryFactorPct:  fitNumber[float64](msg, 16, 100),
+		}
+		if weekly := fitNumber[int](msg, 21, math.MaxUint16); weekly != nil {
+			reading.HRVWeeklyAvgMS = hrvMillis(uint16(*weekly))
+		}
+		if reading.Empty() {
+			continue
+		}
+		reading.Origin = model.HealthOrigin{ObservedAt: ts}
+		reading.UserID = userID
+		reading.CalendarDate = localDay(ts, offsets.at(ts), account)
+		reading.SourceType = "garmin_fit"
+		result.TrainingReadiness = append(result.TrainingReadiness, reading)
 	}
 
 	return result
 }
 
-// sint16Field reads a signed 16-bit field, nil if the device left it empty.
-func sint16Field[T int | float64](msg *proto.Message, num byte) *T {
+// maxRecoveryMinutes limits the recovery time to a week.
+const maxRecoveryMinutes = 7 * 24 * 60
+
+// fitNumber reads an integer field of a message without a public definition,
+// in the type the file gives it. It returns nil if the device left the field
+// empty or the value is not between 0 and limit.
+func fitNumber[T int | float64](msg *proto.Message, num byte, limit int) *T {
 	v := msg.FieldValueByNum(num)
-	if !v.Valid(basetype.Sint16) {
+	var n int
+	var valid bool
+	switch v.Type() {
+	case proto.TypeUint8:
+		n, valid = int(v.Uint8()), v.Valid(basetype.Uint8)
+	case proto.TypeInt8:
+		n, valid = int(v.Int8()), v.Valid(basetype.Sint8)
+	case proto.TypeUint16:
+		n, valid = int(v.Uint16()), v.Valid(basetype.Uint16)
+	case proto.TypeInt16:
+		n, valid = int(v.Int16()), v.Valid(basetype.Sint16)
+	}
+	if !valid || n < 0 || n > limit {
 		return nil
 	}
-	return new(T(v.Int16()))
+	return new(T(n))
 }
 
 // hrvStatusString converts typedef.HrvStatus to a human-readable string.

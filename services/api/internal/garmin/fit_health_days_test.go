@@ -80,7 +80,7 @@ func TestMetricsFIT_ReadinessDay(t *testing.T) {
 			syntheticFileID(typedef.File(44), at),
 			syntheticMessage(369,
 				syntheticField(253, basetype.Uint32, proto.Uint32(datetime.ToUint32(at))),
-				syntheticField(0, basetype.Sint16, proto.Int16(72))),
+				syntheticField(0, basetype.Uint8, proto.Uint8(72))),
 		}, tc.extra...))
 		if err != nil {
 			t.Fatal(err)
