@@ -78,8 +78,8 @@ func (f *effortCountingFixture) activity(userID, visibility string, startedAt ti
 func (f *effortCountingFixture) group(userID string, activityIDs ...string) {
 	f.t.Helper()
 	id := uuid.NewString()
-	f.exec(`INSERT INTO recording_groups (id, user_id, primary_activity_id, sport_type, sub_type)
-		VALUES ($1, $2, $3, 'cycling', 'mountain')`, id, userID, activityIDs[0])
+	f.exec(`INSERT INTO recording_groups (id, user_id, primary_activity_id, primary_choice, sport_type, sub_type)
+		VALUES ($1, $2, $3, 'user', 'cycling', 'mountain')`, id, userID, activityIDs[0])
 	f.exec(`UPDATE activities SET is_group_secondary = id <> $1 WHERE id = ANY($2::uuid[])`, activityIDs[0], activityIDs)
 	f.exec(`INSERT INTO recording_group_members (group_id, activity_id) SELECT $1, unnest($2::uuid[])`, id, activityIDs)
 }

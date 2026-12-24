@@ -118,7 +118,6 @@ var countingRuleReaders = map[string]string{
 	"internal/database/recording_groups.go:ReleaseMultisportLegsFromGroupsTx": "writes the group role",
 	"internal/database/recording_groups.go:RemoveRecordingGroupMember":        "writes the group role",
 	"internal/database/rule_changes.go:applyRuleActivityChangeTx":             "writes the exclusion for a rule",
-	"internal/database/segment_effort_counting.go:canonicalEffortRankSQL":     "segment efforts still count by the group role",
 	"internal/database/value_review_scope.go:valueReviewOpenSQL":              "names the reason why a value is not reviewed",
 	"internal/database/value_review_scope.go:valueReviewPartsSQL":             "names the reason why a value is not reviewed",
 	"internal/database/value_totals.go:multisportParentSQL":                   "tells legs from the sources of an old merge",

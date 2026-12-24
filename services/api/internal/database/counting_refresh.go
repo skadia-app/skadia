@@ -19,8 +19,9 @@ type CountingBatch struct {
 	// of changed fusion results, the results of changed sources, and the
 	// multisport legs of all of them.
 	ActivityIDs []string
-	// SegmentIDs have efforts of these activities, lost those of a deleted
-	// one, or were ridden by an account that was deleted, restored or removed.
+	// SegmentIDs have efforts of these activities or of other recordings in
+	// their groups, lost those of a deleted one, or were ridden by an account
+	// that was deleted, restored or removed.
 	SegmentIDs []string
 	// CurveDue is false if no activity changed, only an account.
 	CurveDue bool
@@ -40,7 +41,7 @@ func (db *DB) LoadCountingBatch(ctx context.Context, userID string, limit int) (
 	}
 	// Whether a fusion result is a group secondary also decides whether its
 	// sources count. When sources stop counting, their result takes their
-	// place.
+	// place. Whether the primary of a group counts decides for the whole group.
 	err := db.Pool.QueryRow(ctx, `
 		WITH changes AS (
 			SELECT id, activity_id, segment_ids, gear_ids FROM counting_changes
@@ -56,11 +57,20 @@ func (db *DB) LoadCountingBatch(ctx context.Context, userID string, limit int) (
 		), affected AS (
 			SELECT id FROM activities
 			WHERE user_id = $1 AND (id IN (SELECT id FROM roots) OR parent_id IN (SELECT id FROM roots))
+		), grouped AS (
+			SELECT other.activity_id AS id FROM recording_group_members changed
+			JOIN recording_group_members other ON other.group_id = changed.group_id
+			WHERE changed.activity_id IN (SELECT id FROM affected)
 		), segments AS (
 			SELECT unnest(segment_ids) AS id FROM changes
 			UNION
 			SELECT segment_id FROM segment_efforts
-			WHERE activity_id IN (SELECT id FROM affected) AND superseded_at IS NULL
+			WHERE superseded_at IS NULL AND activity_id IN (
+				SELECT id FROM affected
+				UNION
+				SELECT id FROM activities
+				WHERE user_id = $1 AND (id IN (SELECT id FROM grouped) OR parent_id IN (SELECT id FROM grouped))
+			)
 		)
 		SELECT EXISTS (SELECT FROM changes WHERE activity_id IS NOT NULL),
 		       COALESCE((SELECT array_agg(id ORDER BY id) FROM changes), '{}'),

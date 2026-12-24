@@ -350,7 +350,10 @@ func restoreHistoricalRoleGrants(ctx context.Context, t *testing.T, tx pgx.Tx) {
 		t.Fatalf("apply activity measurement reads down: %v", err)
 	}
 	// The original role migration transfers table grants only and cannot drop a
-	// role that still holds newer column grants.
+	// role that still holds newer column grants or policies.
+	if _, err := tx.Exec(ctx, readMigrationFileBySuffix(t, "_segments_of_counting_activities.down.sql")); err != nil {
+		t.Fatalf("apply segments of counting activities down: %v", err)
+	}
 	if _, err := tx.Exec(ctx, readMigrationFileBySuffix(t, "_workshop_maintenance_reader.down.sql")); err != nil {
 		t.Fatalf("apply workshop maintenance reader down: %v", err)
 	}
