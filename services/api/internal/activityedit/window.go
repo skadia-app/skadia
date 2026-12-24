@@ -46,9 +46,10 @@ func windowEdges(w editor.Window, streams []model.StreamPoint) (from, to time.Ti
 }
 
 // windowTotals returns the values of an edit window. points are the points
-// inside it with filled power (activityutil.FillPower).
-func windowTotals(points []model.StreamPoint, sportType, subType string) (editor.WindowTotals, error) {
-	totals, err := editor.WindowMetrics(points, sportType, subType)
+// inside it with filled power (activityutil.FillPower), recording those of the
+// whole recording.
+func windowTotals(recording, points []model.StreamPoint, sportType, subType string) (editor.WindowTotals, error) {
+	totals, err := editor.WindowMetrics(recording, points, sportType, subType)
 	if err != nil {
 		return totals, err
 	}
@@ -123,30 +124,23 @@ func insertWindowEdit(ctx context.Context, q database.Querier, activityID, userI
 // the window's recorded altitude in elevationPoints (the stored window
 // points, or the parsed original's while the stored altitude is elevation
 // model altitude; see trimElevationPoints). Distance and speeds apply only
-// for a positive window distance, elevation only when elevationPoints have
-// altitude; the other metrics keep their stored file values. A window's moving time,
-// gain and loss are values even when zero; a reprocess that replays the
-// window (Narrow, database.FileTotalsFromData) stores the same file
-// values.
+// when the window's distance is known, elevation only when elevationPoints have
+// altitude; the other metrics keep their stored file values. A window's
+// distance, moving time, gain and loss are values even when zero; a reprocess
+// that replays the window (Narrow, database.FileTotalsFromData) stores the
+// same file values.
 func windowFileTotals(elevationPoints []model.StreamPoint, m editor.WindowTotals) database.FileTotals {
 	ft := database.FileTotals{
 		MovingTimeS: new(float64(m.MovingS)),
 		Origins: model.TotalsOrigins{
-			Distance:   model.OriginEdited,
 			Elevation:  model.OriginEdited,
 			MovingTime: model.OriginEdited,
 		},
 		Only: []valuecheck.Metric{valuecheck.MetricMovingTime},
 	}
-	if m.DistanceM > 0 {
+	if m.DistanceM != nil {
 		ft.Only = append(ft.Only, valuecheck.MetricDistance)
-		ft.DistanceM = new(m.DistanceM)
-		if m.AvgSpeedMS > 0 {
-			ft.AvgSpeedMS = new(m.AvgSpeedMS)
-		}
-		if m.MaxSpeedMS > 0 {
-			ft.MaxSpeedMS = new(m.MaxSpeedMS)
-		}
+		ft.SetWindowDistance(*m.DistanceM, m.AvgSpeedMS, m.MaxSpeedMS)
 	}
 	if gain, loss, ok := ElevationTotals(elevationPoints); ok {
 		ft.Only = append(ft.Only, valuecheck.MetricElevation)

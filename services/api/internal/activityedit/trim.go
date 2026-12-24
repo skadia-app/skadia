@@ -214,7 +214,7 @@ func RecordTrimTx(ctx context.Context, db *database.DB, tx pgx.Tx, t Trim) (bool
 	}
 	trimWindow.FillPower(streams, activity.kind)
 	points := trimWindow.Filter(streams)
-	totals, err := windowTotals(points, activity.sportType, activity.subType)
+	totals, err := windowTotals(streams, points, activity.sportType, activity.subType)
 	if err != nil {
 		return false, none, err
 	}
@@ -363,7 +363,7 @@ func restoreWindowTx(ctx context.Context, db *database.DB, tx pgx.Tx, activityID
 	window = window.Within(timing.Window)
 	window.FillPower(streams, info.RecordingKind)
 	points := window.Filter(streams)
-	totals, err := windowTotals(points, info.SportType, info.SubType)
+	totals, err := windowTotals(streams, points, info.SportType, info.SubType)
 	if err != nil {
 		return none, err
 	}

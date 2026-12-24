@@ -3,6 +3,7 @@ package editor
 import (
 	"errors"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -28,39 +29,56 @@ func TestWindowMetricsDistance(t *testing.T) {
 	cases := []struct {
 		name string
 		dist []float64
-		want float64
+		rest []float64 // of the recording after the window
+		want *float64
 	}{
-		{"every point", []float64{100, 150, 220, 300}, 200},
-		{"no distance at the first point", []float64{-1, 150, 220, 300}, 150},
-		{"no distance at the last point", []float64{100, 150, 220, -1}, 120},
-		{"no distance at both edges", []float64{-1, -1, 150, 220, -1}, 70},
-		{"a single point with distance", []float64{-1, 150, -1}, 0},
-		{"no point with distance", []float64{-1, -1, -1}, 0},
+		{"every point", []float64{100, 150, 220, 300}, nil, new(200.0)},
+		{"no distance at the first point", []float64{-1, 150, 220, 300}, nil, new(150.0)},
+		{"no distance at the last point", []float64{100, 150, 220, -1}, nil, new(120.0)},
+		{"no distance at both edges", []float64{-1, -1, 150, 220, -1}, nil, new(70.0)},
+		{"without movement", []float64{100, 100, 100}, nil, new(0.0)},
+		{"without movement before the start", []float64{0, 0, 0}, []float64{50, 90}, new(0.0)},
+		{"recording that counts no distance", []float64{0, 0, 0}, []float64{0, 0}, nil},
+		{"decreasing distance", []float64{100, 50, 20}, nil, nil},
+		{"a single point with distance", []float64{-1, 150, -1}, []float64{200}, nil},
+		{"no point with distance", []float64{-1, -1, -1}, []float64{200}, nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			pts := windowPoints(c.dist...)
-			m, err := WindowMetrics(pts, "hiking", "")
+			recording := windowPoints(slices.Concat(c.dist, c.rest)...)
+			pts := recording[:len(c.dist)]
+			m, err := WindowMetrics(recording, pts, "hiking", "")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if math.Abs(m.DistanceM-c.want) > 1e-9 {
-				t.Fatalf("distance %v, want %v", m.DistanceM, c.want)
+			if (m.DistanceM == nil) != (c.want == nil) || c.want != nil && math.Abs(*m.DistanceM-*c.want) > 1e-9 {
+				t.Fatalf("distance %v, want %v", optional(m.DistanceM), optional(c.want))
 			}
-			wantAvg := c.want / float64(m.ElapsedS)
+			var wantAvg float64
+			if c.want != nil {
+				wantAvg = *c.want / float64(m.ElapsedS)
+			}
 			if math.Abs(m.AvgSpeedMS-wantAvg) > 1e-9 {
 				t.Fatalf("avg speed %v, want %v over %d s", m.AvgSpeedMS, wantAvg, m.ElapsedS)
 			}
 			// The recalculation after stream edits uses the same rule.
-			if s := WindowStreamMetrics(pts); s.DistanceM != m.DistanceM || s.AvgSpeedMS != m.AvgSpeedMS {
-				t.Fatalf("WindowStreamMetrics %v/%v, WindowMetrics %v/%v", s.DistanceM, s.AvgSpeedMS, m.DistanceM, m.AvgSpeedMS)
+			if s := WindowStreamMetrics(recording, pts); optional(s.DistanceM) != optional(m.DistanceM) || s.AvgSpeedMS != m.AvgSpeedMS {
+				t.Fatalf("WindowStreamMetrics %v/%v, WindowMetrics %v/%v", optional(s.DistanceM), s.AvgSpeedMS, optional(m.DistanceM), m.AvgSpeedMS)
 			}
 		})
 	}
 }
 
+// optional returns the value v points to, nil without one.
+func optional(v *float64) any {
+	if v == nil {
+		return nil
+	}
+	return *v
+}
+
 func TestWindowMetricsTooFewPoints(t *testing.T) {
-	if _, err := WindowMetrics(windowPoints(100), "hiking", ""); !errors.Is(err, ErrWindowTooFewPoints) {
+	if _, err := WindowMetrics(nil, windowPoints(100), "hiking", ""); !errors.Is(err, ErrWindowTooFewPoints) {
 		t.Fatalf("err %v, want ErrWindowTooFewPoints", err)
 	}
 }
@@ -76,7 +94,7 @@ func TestWindowMovingTimeWithoutMovementData(t *testing.T) {
 		timer *int
 		want  int
 	}{{nil, 180}, {new(0), 0}, {new(300), 300}} {
-		m, err := WindowMetrics(points, "strength_training", "")
+		m, err := WindowMetrics(points, points, "strength_training", "")
 		if err != nil {
 			t.Fatal(err)
 		}

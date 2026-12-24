@@ -9,8 +9,8 @@ import (
 )
 
 // MetricsFromStreams recalculates summary metrics from a slice of stream points.
-// WindowStreamMetrics builds the values of an edit window on it. The points
-// carry filled power (activityutil.FillPower).
+// WindowStreamMetrics adds the distance and builds the values of an edit window
+// on it. The points carry filled power (activityutil.FillPower).
 func MetricsFromStreams(points []model.StreamPoint) StreamMetrics {
 	if len(points) == 0 {
 		return StreamMetrics{}
@@ -66,15 +66,6 @@ func MetricsFromStreams(points []model.StreamPoint) StreamMetrics {
 		MovingS:    movingS,
 		MaxSpeedMS: maxSpd,
 	}
-	if elapsed > 0 {
-		// avg speed = (elapsed distance implied by last DistanceM - first DistanceM) / elapsed
-		if first.DistanceM != nil && last.DistanceM != nil {
-			m.DistanceM = *last.DistanceM - *first.DistanceM
-			if elapsed > 0 {
-				m.AvgSpeedMS = m.DistanceM / float64(elapsed)
-			}
-		}
-	}
 	if hrCount > 0 {
 		avg := hrSum / float64(hrCount)
 		m.AvgHR = &avg
@@ -100,7 +91,7 @@ type StreamMetrics struct {
 	EndedAt    time.Time
 	ElapsedS   int
 	MovingS    int
-	DistanceM  float64
+	DistanceM  *float64 // nil: not measured; 0 is a measured distance
 	AvgSpeedMS float64
 	MaxSpeedMS float64
 	AvgHR      *float64

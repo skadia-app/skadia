@@ -19,7 +19,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
-	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
@@ -762,32 +761,23 @@ func (h *Handler) recalcActivityMetricsFromStreams(ctx context.Context, activity
 		return fmt.Errorf("load recording kind: %w", err)
 	}
 	window.FillPower(points, kind)
-	points = window.Filter(points)
-	if len(points) == 0 {
+	shown := window.Filter(points)
+	if len(shown) == 0 {
 		return nil
 	}
-	metrics := editor.WindowStreamMetrics(points)
+	metrics := editor.WindowStreamMetrics(points, shown)
 
 	// Distance and speeds are governed totals; elevation and moving time keep
 	// their stored file values.
-	if metrics.DistanceM > 0 {
-		ft := database.FileTotals{
-			DistanceM: new(metrics.DistanceM),
-			Origins:   model.TotalsOrigins{Distance: model.OriginEdited},
-			Only:      []valuecheck.Metric{valuecheck.MetricDistance},
-		}
-		if metrics.AvgSpeedMS > 0 {
-			ft.AvgSpeedMS = new(metrics.AvgSpeedMS)
-		}
-		if metrics.MaxSpeedMS > 0 {
-			ft.MaxSpeedMS = new(metrics.MaxSpeedMS)
-		}
+	if metrics.DistanceM != nil {
+		ft := database.FileTotals{Only: []valuecheck.Metric{valuecheck.MetricDistance}}
+		ft.SetWindowDistance(*metrics.DistanceM, metrics.AvgSpeedMS, metrics.MaxSpeedMS)
 		if _, err := h.DB.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{File: &ft}); err != nil {
 			return fmt.Errorf("apply totals: %w", err)
 		}
 	}
 
-	fields := map[string]any{"aerobic_decoupling": enrichment.AerobicDecoupling(points)}
+	fields := map[string]any{"aerobic_decoupling": enrichment.AerobicDecoupling(shown)}
 	if metrics.AvgHR != nil {
 		fields["avg_heart_rate"] = int(*metrics.AvgHR)
 	}

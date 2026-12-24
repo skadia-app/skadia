@@ -124,6 +124,20 @@ type FileTotals struct {
 	Only []valuecheck.Metric
 }
 
+// SetWindowDistance sets the distance and speeds of an edit window with origin
+// edited. All of them are values, also 0 m for a window without movement. Only
+// a speed of 0 next to a covered distance says that the points carry none.
+func (f *FileTotals) SetWindowDistance(distanceM, avgSpeedMS, maxSpeedMS float64) {
+	speed := func(v float64) *float64 {
+		if v == 0 && distanceM > 0 {
+			return nil
+		}
+		return &v
+	}
+	f.DistanceM, f.AvgSpeedMS, f.MaxSpeedMS = &distanceM, speed(avgSpeedMS), speed(maxSpeedMS)
+	f.Origins.Distance = model.OriginEdited
+}
+
 // finite returns a copy of f whose NaN and ±Inf values are absent, so a
 // non-finite parsed total never becomes a stored file value.
 func (f *FileTotals) finite() *FileTotals {

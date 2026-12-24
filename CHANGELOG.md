@@ -474,6 +474,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - When a map layer cannot be deleted or changed or the order of the layers cannot be saved, the settings say so in words and load the list again. Before, they showed the raw answer of the server. They also explain when Skadia cannot form a unique identifier from the name of a new layer.
 - After an account import, the result lists what was left out or changed, for example a map layer whose address could not be checked. Before, only the number of skipped entries was shown.
 - An account import keeps to the limit of own map layers. The first layers of the export are kept until the limit is reached, and the result names those left out.
+- A trimmed or split activity that covers only a stop shows 0 m. Before, it kept the distance and speed of the whole recording, or had none after a split.
 
 ### Security
 

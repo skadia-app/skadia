@@ -100,10 +100,10 @@ func prepareSplitTx(ctx context.Context, db *database.DB, tx pgx.Tx, s Split) (s
 		window.FillPower(points, act.kind)
 		return window.Filter(points)
 	}
-	if p.metrics1, err = windowTotals(filled(window1), act.sportType, act.subType); err != nil {
+	if p.metrics1, err = windowTotals(streams, filled(window1), act.sportType, act.subType); err != nil {
 		return p, &SplitRejection{TooFewPoints: true, msg: "split point too close to activity start (fewer than 2 stream points in part 1)"}
 	}
-	if p.metrics2, err = windowTotals(filled(window2), act.sportType, act.subType); err != nil {
+	if p.metrics2, err = windowTotals(streams, filled(window2), act.sportType, act.subType); err != nil {
 		return p, &SplitRejection{TooFewPoints: true, msg: "split point too close to activity end (fewer than 2 stream points in part 2)"}
 	}
 	p.events = basis.Events
@@ -220,9 +220,10 @@ func SplitTx(ctx context.Context, db *database.DB, tx pgx.Tx, s Split) (ch1, ch2
 			'pending',
 			source, source_device,
 			original_filename, original_file_format,
-			$4, $5, $6, $21, NULLIF($7::int, 0),
-			NULLIF($8::float8, 0),
-			NULLIF($9::float8, 0), NULLIF($10::float8, 0),
+			$4, $5, $6, $21, $7,
+			$8::float8,
+			CASE WHEN $8::float8 IS NOT NULL THEN $9::float8 END,
+			CASE WHEN $8::float8 IS NOT NULL OR $10::float8 > 0 THEN $10::float8 END,
 			$11, $12,
 			$13, $14,
 			$15, $16,

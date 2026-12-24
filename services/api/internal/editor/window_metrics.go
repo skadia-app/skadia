@@ -40,13 +40,14 @@ type WindowTotals struct {
 // tell movement from rest: the recorded time without long gaps stands in, or
 // the device timer of the window when ApplyTiming knows it. A device timer
 // otherwise covers the whole recording and does not bound a window.
-// Distance and average speed follow WindowStreamMetrics. The points carry
+// Distance and average speed follow WindowStreamMetrics, which also reads
+// recording, the stored points of the whole recording. The points carry
 // filled power (activityutil.FillPower).
-func WindowMetrics(points []model.StreamPoint, sportType, subType string) (WindowTotals, error) {
+func WindowMetrics(recording, points []model.StreamPoint, sportType, subType string) (WindowTotals, error) {
 	if len(points) < 2 {
 		return WindowTotals{}, ErrWindowTooFewPoints
 	}
-	t := WindowTotals{StreamMetrics: WindowStreamMetrics(points)}
+	t := WindowTotals{StreamMetrics: WindowStreamMetrics(recording, points)}
 	t.movingFromTime = !activityutil.HasGPSData(points) && !activityutil.HasSpeedData(points)
 	t.MovingS = min(activityutil.StreamMovingTime(points, sportType, subType, activityutil.CalcRecordingTime(points)), t.ElapsedS)
 	for i := range points {
@@ -70,21 +71,34 @@ func WindowMetrics(points []model.StreamPoint, sportType, subType string) (Windo
 // window point that carry one, so a window whose edge points have none (a
 // recording that starts or ends without a position fix) still gets the
 // distance covered inside it; the average speed is that distance over the
-// window's elapsed time. Only a window without any cumulative distance has
-// none. Every path that derives values from an edit window (trim, split, the
+// window's elapsed time.
+//
+// A window without movement covers 0 m, which is a value like any other. Its
+// distance is unknown (nil) when fewer than two of its points carry one, when
+// the values run backwards, and when recording, the stored points of the whole
+// recording, never counts any distance: a recording of strength training that
+// carries 0 throughout measures none.
+//
+// Every path that derives values from an edit window (trim, split, the
 // reprocess of an edited activity, the recalculation after stream edits)
 // uses it, so they agree.
-func WindowStreamMetrics(points []model.StreamPoint) StreamMetrics {
+func WindowStreamMetrics(recording, points []model.StreamPoint) StreamMetrics {
 	m := MetricsFromStreams(points)
-	if d, ok := windowDistance(points); ok && m.ElapsedS > 0 {
-		m.DistanceM = d
+	if d, ok := windowDistance(points); ok && m.ElapsedS > 0 && (d > 0 || measuresDistance(recording)) {
+		m.DistanceM = &d
 		m.AvgSpeedMS = d / float64(m.ElapsedS)
 	}
 	return m
 }
 
+// measuresDistance reports whether the points count any distance.
+func measuresDistance(points []model.StreamPoint) bool {
+	return slices.ContainsFunc(points, func(p model.StreamPoint) bool { return p.DistanceM != nil && *p.DistanceM > 0 })
+}
+
 // windowDistance returns the cumulative distance between the first and the
-// last point that carry one; ok is false when no point carries one.
+// last point that carry one; ok is false when fewer than two points carry one
+// or the distance decreases.
 func windowDistance(points []model.StreamPoint) (float64, bool) {
 	first := -1
 	for i := range points {
@@ -103,7 +117,8 @@ func windowDistance(points []model.StreamPoint) (float64, bool) {
 			break
 		}
 	}
-	return *points[last].DistanceM - *points[first].DistanceM, true
+	d := *points[last].DistanceM - *points[first].DistanceM
+	return d, last > first && d >= 0
 }
 
 // ApplyTiming keeps the selected wall-clock edges, even between samples
@@ -136,7 +151,7 @@ func (m *WindowTotals) ApplyTiming(window Window, timing Timing) {
 		m.MovingS = *m.TimerS
 	}
 	m.MovingS = min(m.MovingS, m.ElapsedS)
-	if m.ElapsedS > 0 {
-		m.AvgSpeedMS = m.DistanceM / float64(m.ElapsedS)
+	if m.ElapsedS > 0 && m.DistanceM != nil {
+		m.AvgSpeedMS = *m.DistanceM / float64(m.ElapsedS)
 	}
 }

@@ -17,7 +17,7 @@ import (
 // rate, power, cadence, temperature) keeps the parsed value, as in the edit.
 //
 // The governed totals the window provides (windowFileTotals: moving time,
-// distance and speeds for a positive window distance, elevation for a window
+// distance and speeds when the window's distance is known, elevation for a window
 // with altitude) get origin edited in TotalsOrigins, so the metrics write
 // stores them through the value decision write path
 // (database.FileTotalsFromData) with the file values and origins the edit
@@ -49,7 +49,7 @@ func Narrow(recording *model.ActivityData, window editor.Window, sportType, subT
 	if len(points) == len(data.Streams) && len(points) >= 2 && window.Contains(data.StartedAt) && window.Contains(data.EndedAt) {
 		return data, nil
 	}
-	w, err := windowTotals(points, sportType, subType)
+	w, err := windowTotals(filled, points, sportType, subType)
 	if err != nil {
 		return nil, err
 	}
@@ -64,8 +64,8 @@ func Narrow(recording *model.ActivityData, window editor.Window, sportType, subT
 	data.MovingTimeS = w.MovingS
 	data.TotalsOrigins.MovingTime = model.OriginEdited
 	data.TotalsOrigins.MovingTimeIsElapsedFallback = false
-	if w.DistanceM > 0 {
-		data.DistanceM, data.AvgSpeedMS, data.MaxSpeedMS = w.DistanceM, w.AvgSpeedMS, w.MaxSpeedMS
+	if w.DistanceM != nil {
+		data.DistanceM, data.AvgSpeedMS, data.MaxSpeedMS = *w.DistanceM, w.AvgSpeedMS, w.MaxSpeedMS
 		data.TotalsOrigins.Distance = model.OriginEdited
 	}
 	if gain, loss, ok := ElevationTotals(points); ok {
