@@ -29,6 +29,7 @@ package handler
 //	shadowfs/unified.go                         | derived: advisoryLockKey("shadowfs:"+userID)             | per-user ShadowFS reconciliation
 //	shadowfs/relocate.go                        | derived: advisoryLockKey("shadowfs:register:"+userID)    | per-user registration of files with a quota or stored once per content, moves of local files and clean-up after failed ones (tx-scoped)
 //	database/best_efforts.go                    | derived: dbutil.AdvisoryLockKey("best_effort:"+userID)   | per-user best-effort computation
+//	database/lift_detection_db.go (TryLiftLock) | derived: 0x4C494654<<32 | fnv32a(activityID)             | per-activity lift enrichment run and insert of a single lift candidate
 //	database/stream_rewrite.go                  | derived: hashtextextended('activity_postprocess:'||id, 0) | per-activity postprocess / fusion cleanup / delete serialization (outer)
 //	database/stream_rewrite.go                  | derived: hashtextextended('activity_streams:'||id, 0)     | per-activity stream rewrite / delete serialization (inner, tx-scoped)
 //	database/gdpr.go                            | derived: hashtextextended('gdpr_purge:'+userID, 0)       | per-user GDPR purge serialization (PostgreSQL builtin hash)

@@ -346,15 +346,16 @@ func run(ctx context.Context, cfg runConfig) int {
 // liftBackfillUserLockNs is the high-half namespace for the per-user
 // advisory lock that prevents two concurrent CLI runs from processing
 // the same user simultaneously. Uses the two-argument pg_advisory_lock
-// form so it is disjoint from the per-activity LiftEnrichAdvisoryLockNs
-// key space (which uses the single-argument, 64-bit form).
+// form so it is disjoint from the key space of the per-activity lift lock
+// (database.TryLiftLock, which uses the single-argument, 64-bit form).
 //
 // Mnemonic 0x4C425546 spells "LBUF" (Lift Backfill User) in ASCII.
 const liftBackfillUserLockNs = int32(0x4C425546)
 
 // hashUserIDToInt32 hashes a user UUID string to an int32 for the second
 // argument of pg_advisory_lock_shared (two-argument form). The same fnv32a
-// pattern as LiftEnrichLockKey keeps implementation consistent.
+// pattern as the key of the per-activity lift lock keeps implementation
+// consistent.
 func hashUserIDToInt32(userID string) int32 {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(userID))

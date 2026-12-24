@@ -7,7 +7,6 @@ package enrichment
 import (
 	"context"
 	"fmt"
-	"hash/fnv"
 	"log/slog"
 	"math"
 	"strings"
@@ -20,32 +19,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/enrichment/lifts"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
-
-// LiftEnrichAdvisoryLockNs scopes the per-activity advisory-lock key so it
-// cannot collide with other features that hash activity_id into an int64
-// lock space. The 32-bit FNV-1a hash of the activity UUID occupies the low
-// half; this namespace tag occupies the high half.
-//
-//	key = (LiftEnrichAdvisoryLockNs << 32) | fnv32a(activityID)
-//
-// Mnemonic value 0x4C494654 spells "LIFT" in ASCII.
-//
-// Exported so the backfill CLI (cmd/lift_recompute_all) can acquire the same
-// per-activity advisory lock before its pre-delete step, preventing races
-// between CLI and in-progress enrichStreamLifts runs.
-const LiftEnrichAdvisoryLockNs int64 = 0x4C494654
-
-// LiftEnrichLockKey derives the advisory-lock key for one activity_id. It
-// combines the namespace tag with a 32-bit FNV-1a hash of the activity UUID
-// to yield a stable int64 that pg_advisory_lock accepts directly.
-//
-// Exported so the backfill CLI can acquire the identical lock to prevent races
-// with enrichStreamLifts on the same activity.
-func LiftEnrichLockKey(activityID string) int64 {
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(activityID))
-	return (LiftEnrichAdvisoryLockNs << 32) | int64(h.Sum32())
-}
 
 // enrichStreamLifts is the lift-detection adapter (OSM-snap — three-stage
 // snap pipeline). It is registered as a stream-enrichment module in
@@ -131,46 +104,26 @@ func detectStreamLifts(
 	// path (lookupCanonicalSegmentEffortIDTx's `ORDER BY created_at DESC LIMIT
 	// 1` becomes non-deterministic) and orphaned segment_efforts.
 	//
-	// The lock is session-scoped (pg_try_advisory_lock) on a dedicated
-	// connection that is held until the function returns, mirroring the
-	// established sidecar pattern in handler/activity_edit_ops.go.
-	// pg_advisory_xact_lock is unsuitable here: this function does not run
+	// The lock is session-scoped on a dedicated connection that is held
+	// until the function returns (database.TryLiftLock). A lock that ends
+	// with its transaction is unsuitable here: this function does not run
 	// inside a single transaction (RecomputeLiftStats and the gear-refresh
 	// helper open their own internal transactions and would deadlock or
 	// require signature changes in helpers outside this file's scope).
 	//
-	// pg_try_advisory_lock + early return is preferred over the blocking
-	// pg_advisory_lock variant: another worker is already producing the
-	// same result, so doubling up wastes CPU without changing the outcome.
-	lockConn, err := db.Pool.Acquire(ctx)
+	// One attempt and an early return are preferred over waiting for the
+	// lock: another worker is already producing the same result, so
+	// doubling up wastes CPU without changing the outcome.
+	lock, err := db.TryLiftLock(ctx, activityID, 0)
 	if err != nil {
-		return false, fmt.Errorf("enrichStreamLifts: acquire conn for advisory lock: %w", err)
+		return false, fmt.Errorf("enrichStreamLifts: %w", err)
 	}
-	defer lockConn.Release()
-	lockKey := LiftEnrichLockKey(activityID)
-	var locked bool
-	if err := lockConn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", lockKey).Scan(&locked); err != nil {
-		return false, fmt.Errorf("enrichStreamLifts: try advisory lock: %w", err)
-	}
-	if !locked {
+	if lock == nil {
 		slog.Info("enrichStreamLifts: another worker is enriching this activity, skipping",
 			"activity_id", activityID)
 		return false, nil
 	}
-	defer func() {
-		// Use a fresh context bounded by ctx — even on cancellation we
-		// want to release the lock. pgx returns the connection on Release;
-		// the lock itself is bound to the underlying server-side session,
-		// so explicit unlock is required (Release alone does not free
-		// session-scoped advisory locks until the connection truly closes).
-		releaseCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if _, unlockErr := lockConn.Exec(releaseCtx, "SELECT pg_advisory_unlock($1)", lockKey); unlockErr != nil {
-			slog.Warn("enrichStreamLifts: advisory unlock failed",
-				"activity_id", activityID,
-				"error", unlockErr)
-		}
-	}()
+	defer lock.Unlock()
 
 	act, err := db.GetActivity(ctx, activityID)
 	if err != nil {

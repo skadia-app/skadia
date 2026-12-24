@@ -244,3 +244,67 @@ func TestInsertHeuristicCandidateIfNotRejected_ConcurrentInsertsSerializedByLock
 		}
 	}
 }
+
+// The lift lock keeps enrichment runs and single inserts of an activity
+// apart: while a session holds it, a second attempt gets nothing and an
+// insert is skipped. Other activities stay free.
+func TestLiftLockKeepsOtherWritersOut(t *testing.T) {
+	fx := newLiftDedupFixture(t)
+	ctx := t.Context()
+	db := &database.DB{Pool: fx.pool}
+	start := time.Now().UTC().Truncate(time.Second)
+	insert := func() bool {
+		t.Helper()
+		inserted, err := db.InsertHeuristicCandidateIfNotRejected(ctx, fx.userID, fx.activityID,
+			database.HeuristicCandidateInput{
+				StartedAt:  start,
+				EndedAt:    start.Add(time.Minute),
+				DurationS:  60,
+				AscentM:    50,
+				DescentM:   2.0,
+				DistanceM:  200.0,
+				Confidence: "high",
+			})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return inserted
+	}
+
+	holder, err := db.TryLiftLock(ctx, fx.activityID, 0)
+	if err != nil || holder == nil {
+		t.Fatalf("free lift lock: %v, %v", holder, err)
+	}
+	defer holder.Unlock()
+	second, err := db.TryLiftLock(ctx, fx.activityID, 0)
+	if second != nil {
+		second.Unlock()
+	}
+	if err != nil || second != nil {
+		t.Fatalf("second lift lock of the activity = %v, %v; want nil without an error", second, err)
+	}
+	other, err := db.TryLiftLock(ctx, uuid.NewString(), 0)
+	if err != nil || other == nil {
+		t.Fatalf("lift lock of another activity: %v, %v", other, err)
+	}
+	other.Unlock()
+
+	if insert() {
+		t.Fatal("candidate inserted while another session held the lift lock")
+	}
+	var rows int
+	if err := fx.pool.QueryRow(ctx, `SELECT count(*) FROM activity_lift_candidates WHERE activity_id = $1`,
+		fx.activityID).Scan(&rows); err != nil || rows != 0 {
+		t.Fatalf("candidates after the skipped insert = %d, %v; want 0", rows, err)
+	}
+	if !holder.Unlock() {
+		t.Fatal("release not confirmed")
+	}
+	// An insert may skip once more when its own cut-off attempt still held
+	// the lock for a moment, so it gets more than one try.
+	for deadline := time.Now().Add(5 * time.Second); !insert(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("candidate not inserted after the release")
+		}
+	}
+}
