@@ -3,13 +3,13 @@ import { Link, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { fetchDevices } from '@/api/hardware'
 import type { Device } from '@/api/hardware'
-import { connectionTypeLabel, deviceTypeBadgeLabel, cleanDisplayName } from '@/lib/deviceUtils'
+import { connectionTypeLabel, deviceTypeBadgeLabel, cleanDisplayName, hardwareDeviceName } from '@/lib/deviceUtils'
 
 function DeviceCard({ device }: { device: Device }) {
   const { t, i18n } = useTranslation()
   const manufacturer = cleanDisplayName(device.manufacturer)
   const productName = cleanDisplayName(device.product_name)
-  const name = device.custom_name || productName || manufacturer || t('devicePages.unknownDevice')
+  const name = hardwareDeviceName(device, t('devicePages.unknownDevice'))
   const connType = connectionTypeLabel(device.source_type)
   const connBadgeStyle =
     device.source_type === 'antplus'

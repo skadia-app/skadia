@@ -1,8 +1,9 @@
 import { useState, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { fetchTags } from '@/api/tags'
+import { fetchTags, type Tag } from '@/api/tags'
 import { displayTagName } from '@/lib/i18nDisplay'
+import { selectableTags } from '@/lib/tagUtils'
 
 export type TagFilterState = 'include' | 'exclude'
 
@@ -35,14 +36,14 @@ export default function TagFilterInput({ value, onChange, placeholder, compact }
   const filterMap = new Map(value.map(f => [f.id, f.state]))
 
   const q = search.toLowerCase().trim()
-  const filtered = allTags.filter(
+  const filtered = selectableTags(allTags).filter(
     tag => !q || tag.name.toLowerCase().includes(q) || displayTagName(tag, t).toLowerCase().includes(q),
   )
 
-  function cycleTag(tag: { id: string; name: string; color: string }) {
+  function cycleTag(tag: Tag) {
     const current = filterMap.get(tag.id)
     if (!current) {
-      onChange([...value, { id: tag.id, name: tag.name, color: tag.color, state: 'include' }])
+      onChange([...value, { id: tag.id, name: displayTagName(tag, t), color: tag.color, state: 'include' }])
     } else if (current === 'include') {
       onChange(value.map(f => (f.id === tag.id ? { ...f, state: 'exclude' as TagFilterState } : f)))
     } else {

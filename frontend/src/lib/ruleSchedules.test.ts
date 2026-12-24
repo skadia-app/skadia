@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isRuleTargetSchedule, sameId } from './ruleSchedules'
+import { isRuleTargetSchedule } from './ruleSchedules'
 import type { ScheduleTiming } from '@/api/tasks'
 
 function target(timing: ScheduleTiming, overrides: { interactive?: boolean; retired?: boolean } = {}) {
@@ -23,12 +23,5 @@ describe('isRuleTargetSchedule', () => {
   it('accepts a disabled schedule', () => {
     const disabled = { ...target({ kind: 'manual' }), enabled: false }
     expect(isRuleTargetSchedule(disabled)).toBe(true)
-  })
-})
-
-describe('sameId', () => {
-  it('ignores the case of the id', () => {
-    expect(sameId('AAAAAAAA-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')).toBe(true)
-    expect(sameId('a', 'b')).toBe(false)
   })
 })

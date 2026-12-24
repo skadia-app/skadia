@@ -19,11 +19,6 @@ export function isRuleTargetSchedule(schedule: Pick<UserTaskSchedule, 'timing' |
   return !schedule.interactive && !schedule.retired && RULE_TARGET_KINDS.includes(schedule.timing.kind)
 }
 
-/** Whether two ids name the same record; the server accepts canonical UUIDs in either case. */
-export function sameId(a: string, b: string): boolean {
-  return a.toLowerCase() === b.toLowerCase()
-}
-
 /** Name of a schedule: its own label, else the label of its task. */
 export function scheduleName(schedule: Pick<UserTaskSchedule, 'label' | 'task_key'>): string {
   return schedule.label || getTaskLabel(schedule.task_key)

@@ -1,7 +1,8 @@
 import { TemplateEditor } from './TemplateEditor'
 import type { TFunction } from 'i18next'
 import type { UserTaskSchedule } from '@/api/tasks'
-import { sameId, scheduleName, scheduleSummary } from '@/lib/ruleSchedules'
+import { scheduleName, scheduleSummary } from '@/lib/ruleSchedules'
+import { canonicalUuid, sameId } from '@/lib/uuid'
 import { displayTagName } from '@/lib/i18nDisplay'
 import type { AutomationRule, Gear } from '@/api/types'
 import type { SupportedLanguage } from '@/i18n/languages'
@@ -10,7 +11,7 @@ import { ruleModifierControlsForTuple } from '@/lib/ruleSportProjection'
 import { modifierActionParam, modifierLabel } from '@/lib/sportModifiers'
 import { RULE_SET_FIELD_COLUMNS } from '@/lib/ruleCatalog.generated'
 import { inputClass, optionLabel, findFieldDef, TRIGGER_LABEL_KEYS, actionAllowed } from './catalog'
-import { canonicalUuid, modifierValue, resolveTagSelection, type RuleTag } from './normalize'
+import { modifierValue, resolveTagSelection, type RuleTag } from './normalize'
 import {
   type RuleTupleModifierKey,
   type ModifierChoice,

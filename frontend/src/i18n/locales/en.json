@@ -10796,7 +10796,9 @@
       "countries": "Countries",
       "reset": "Reset filters",
       "removeFilter": "Remove filter: {{label}}",
-      "valueReviewOpen": "Value check open"
+      "valueReviewOpen": "Value check open",
+      "unknownTag": "Unknown tag",
+      "unknownGear": "Unknown gear"
     },
     "intervals": {
       "title": "Intervals",

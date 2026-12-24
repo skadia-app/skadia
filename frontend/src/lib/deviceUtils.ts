@@ -1,4 +1,12 @@
 import type { TFunction } from 'i18next'
+import type { Device } from '@/api/hardware'
+
+/** Name of a recorder or sensor: the user's own, else what is known about the product, else its id or the given text. */
+export function hardwareDeviceName(device: Device, fallback: string = device.id): string {
+  return (
+    device.custom_name || cleanDisplayName(device.product_name) || cleanDisplayName(device.manufacturer) || fallback
+  )
+}
 
 /** Compose a short device label from source_device / source / original_file_format fields. */
 export function deviceLabel(device?: string | null, source?: string | null, format?: string | null): string | null {
