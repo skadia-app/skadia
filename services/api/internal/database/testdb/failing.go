@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -40,4 +41,35 @@ func OpenFailing(t testing.TB, text string) *pgxpool.Pool {
 	}
 	t.Cleanup(pool.Close)
 	return pool
+}
+
+// WaitAdvisoryLockFree fails the test unless the session-level advisory lock
+// key is free within a few seconds. The server ends a closed session, and
+// with it the locks of that session, a moment after the client closed it.
+func WaitAdvisoryLockFree(t testing.TB, pool *pgxpool.Pool, key int64) {
+	t.Helper()
+	ctx := context.Background()
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatalf("testdb.WaitAdvisoryLockFree: %v", err)
+	}
+	defer conn.Release()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var free bool
+		if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, key).Scan(&free); err != nil {
+			t.Fatalf("testdb.WaitAdvisoryLockFree: %v", err)
+		}
+		if free {
+			var released bool
+			if err := conn.QueryRow(ctx, `SELECT pg_advisory_unlock($1)`, key).Scan(&released); err != nil || !released {
+				t.Fatalf("testdb.WaitAdvisoryLockFree: release = %t, %v", released, err)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("advisory lock %d is still held by another session", key)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }

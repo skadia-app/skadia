@@ -22,6 +22,7 @@ import (
 	"github.com/muktihari/fit/proto"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -651,6 +652,23 @@ func TestRunDeveloperFieldReimport_Pass(t *testing.T) {
 	if second := f.completedAt(t); second == nil || !second.After(*first) {
 		t.Errorf("second pass not recorded: %v (first %v)", second, first)
 	}
+}
+
+// A pass whose release statement fails must not leave its lock on a
+// connection that went back to the pool.
+func TestRunDeveloperFieldReimport_FreesItsLockAfterAFailedRelease(t *testing.T) {
+	f := newReimportFixture(t)
+	_, filter := f.runFixture(t)
+	f.h.DB = &database.DB{Pool: testdb.OpenFailing(t, "pg_advisory_unlock")}
+
+	if err := f.h.runDeveloperFieldReimport(context.Background(), filter); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	// The pass held the lock: it was recorded.
+	if f.completedAt(t) == nil {
+		t.Fatal("pass not recorded")
+	}
+	testdb.WaitAdvisoryLockFree(t, f.pool, database.LockDeveloperFieldReimport)
 }
 
 // TestRunDeveloperFieldReimport_NotRecorded covers runs that must not record

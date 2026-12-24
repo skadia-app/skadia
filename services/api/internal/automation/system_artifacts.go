@@ -23,6 +23,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 )
 
 // SystemTagSpec describes a system tag that should exist for every user.
@@ -385,27 +386,15 @@ func EnsureSystemArtifactsTx(ctx context.Context, tx pgx.Tx, userID string) erro
 // failed user's version stays below SystemArtifactsVersion so the next sweep
 // retries them.
 func EnsureSystemArtifactsForAllUsers(ctx context.Context, db *database.DB) error {
-	conn, err := db.Pool.Acquire(ctx)
+	lock, err := dbutil.TrySessionLock(ctx, db.Pool, sweepAdvisoryLockKey, "system artifacts sweep")
 	if err != nil {
-		return fmt.Errorf("acquire connection for sweep advisory lock: %w", err)
+		return err
 	}
-	defer conn.Release()
-
-	var locked bool
-	if err := conn.QueryRow(ctx,
-		`SELECT pg_try_advisory_lock($1)`, sweepAdvisoryLockKey,
-	).Scan(&locked); err != nil {
-		return fmt.Errorf("acquire sweep advisory lock: %w", err)
-	}
-	if !locked {
+	if lock == nil {
 		slog.Info("system artifacts sweep skipped — another pod holds the advisory lock")
 		return nil
 	}
-	defer func() {
-		// Best-effort unlock on the same connection (advisory locks are session-scoped).
-		_, _ = conn.Exec(context.Background(),
-			`SELECT pg_advisory_unlock($1)`, sweepAdvisoryLockKey)
-	}()
+	defer lock.Unlock()
 
 	const batchSize = 1000
 	var failed, processed int
@@ -430,6 +419,9 @@ func EnsureSystemArtifactsForAllUsers(ctx context.Context, db *database.DB) erro
 			batch = append(batch, uid)
 		}
 		rows.Close()
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("read stale users: %w", err)
+		}
 		if len(batch) == 0 {
 			break
 		}

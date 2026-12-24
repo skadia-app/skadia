@@ -520,6 +520,28 @@ func TestEnsureSystemArtifacts_VersionGate_Marks_User_After_Run(t *testing.T) {
 	}
 }
 
+// A sweep whose release statement fails must not leave its lock on a
+// connection that went back to the pool.
+func TestEnsureSystemArtifactsForAllUsers_FreesItsLockAfterAFailedRelease(t *testing.T) {
+	pool := systemArtifactsTestPool(t)
+	failing := testdb.OpenFailing(t, "pg_advisory_unlock")
+	userID := createTestUser(t, pool)
+
+	if err := EnsureSystemArtifactsForAllUsers(context.Background(), &database.DB{Pool: failing}); err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	// The sweep held the lock: it brought the new account up to date.
+	var got int
+	if err := pool.QueryRow(context.Background(),
+		`SELECT system_artifacts_version FROM users WHERE id = $1`, userID).Scan(&got); err != nil {
+		t.Fatalf("read version: %v", err)
+	}
+	if got != SystemArtifactsVersion {
+		t.Fatalf("system_artifacts_version = %d, want %d: the sweep did not run", got, SystemArtifactsVersion)
+	}
+	testdb.WaitAdvisoryLockFree(t, pool, sweepAdvisoryLockKey)
+}
+
 func TestEnsureSystemArtifactsForAllUsers_AdvisoryLock(t *testing.T) {
 	pool := systemArtifactsTestPool(t)
 	ctx := context.Background()

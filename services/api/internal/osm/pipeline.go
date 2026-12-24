@@ -2,6 +2,7 @@ package osm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -9,6 +10,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 )
 
 // Pipeline orchestrates OSM data import.
@@ -152,44 +155,31 @@ func (p *Pipeline) RunPerRegion(ctx context.Context, reg Region, config Pipeline
 
 	regionID := reg.ID
 
-	// Acquire advisory lock to prevent concurrent imports of the same region.
-	// Uses FNV-1a hash of regionID for a stable int64 lock key.
-	// IMPORTANT: The lock connection must be pinned (Acquire) because advisory locks
-	// are session-level — if we used Pool.QueryRow, pgx would return the connection
-	// to the pool immediately and the lock would be held on an arbitrary connection.
-	lockKey := regionImportLockKey(regionID)
-
-	lockConn, err := p.Pool.Acquire(ctx)
-	if err != nil {
+	// A session lock keeps two imports of the same region apart. Its key is
+	// an FNV-1a hash of the region ID.
+	lock, err := dbutil.TrySessionLock(ctx, p.Pool, regionImportLockKey(regionID), "osm region import "+regionID)
+	switch {
+	case errors.Is(err, dbutil.ErrSessionLockNoConnection):
 		reportPipelineFailure(reporter, "osm.import.lock_connection_unavailable", map[string]any{
 			"region_id": regionID,
 			"error":     err.Error(),
 		}, "Lock-Connection nicht verfügbar: "+err.Error())
 		return false
-	}
-	defer lockConn.Release()
-
-	var acquired bool
-	if err := lockConn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", lockKey).Scan(&acquired); err != nil {
+	case err != nil:
 		slog.Error("osm import: advisory lock query failed", "region", regionID, "error", err)
 		reportPipelineFailure(reporter, "osm.import.advisory_lock_failed", map[string]any{
 			"region_id": regionID,
 			"error":     err.Error(),
 		}, "Advisory Lock fehlgeschlagen: "+err.Error())
 		return false
-	}
-	if !acquired {
+	case lock == nil:
 		slog.Warn("osm import: region already being imported", "region", regionID)
 		reportPipelineFailure(reporter, "osm.import.region_already_running", map[string]any{
 			"region_id": regionID,
 		}, "Region wird bereits importiert")
 		return false
 	}
-	defer func() {
-		if _, err := lockConn.Exec(context.Background(), "SELECT pg_advisory_unlock($1)", lockKey); err != nil {
-			slog.Warn("osm import: advisory unlock failed", "region", regionID, "error", err)
-		}
-	}()
+	defer lock.Unlock()
 
 	if err := os.MkdirAll(p.DataDir, 0755); err != nil {
 		slog.Error("osm import: failed to create data dir", "error", err)

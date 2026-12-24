@@ -170,7 +170,7 @@ func (db *DB) TryAcquireSessionAdvisoryLock(ctx context.Context, key int64, name
 	if err != nil || lock == nil {
 		return nil, false, err
 	}
-	return lock.Unlock, true, nil
+	return func() { lock.Unlock() }, true, nil
 }
 
 // AcquireSessionAdvisoryLock is TryAcquireSessionAdvisoryLock for a caller
@@ -184,5 +184,5 @@ func (db *DB) AcquireSessionAdvisoryLock(ctx context.Context, key int64, name st
 	if err != nil {
 		return nil, err
 	}
-	return lock.Unlock, nil
+	return func() { lock.Unlock() }, nil
 }

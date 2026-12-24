@@ -2,6 +2,7 @@ package dbutil
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -10,6 +11,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// ErrSessionLockNoConnection marks an error of TrySessionLock or
+// AcquireSessionLock whose attempt got no connection from the pool, so no
+// lock statement ran. A caller that reports this case apart from a failed
+// lock statement tests for it with errors.Is. WaitSessionLock passes the
+// marker on only while its limit has not passed.
+var ErrSessionLockNoConnection = errors.New("no connection for the session lock")
+
 // SessionLock is a session-level advisory lock together with the pooled
 // connection whose backend session holds it.
 type SessionLock struct {
@@ -17,6 +25,8 @@ type SessionLock struct {
 	key  int64
 	name string
 	once sync.Once
+	// released is written inside once and read after it.
+	released bool
 }
 
 // Conn returns the connection that holds the lock. The lock lives exactly as
@@ -29,7 +39,12 @@ func (l *SessionLock) Conn() *pgxpool.Conn {
 // Unlock releases the lock and returns the connection to the pool. When the
 // release fails it closes the backend session, so the lock cannot leak into a
 // reused connection. Only the first call has an effect.
-func (l *SessionLock) Unlock() {
+//
+// It reports whether the server confirmed the release. After false the lock
+// ends with its session, which the server may notice a moment later; a caller
+// that takes the same lock right away must be ready to wait for that. Every
+// call returns the result of the first.
+func (l *SessionLock) Unlock() bool {
 	l.once.Do(func() {
 		if l.conn.Conn().IsClosed() {
 			// The lock ends with its session, which is closed or closing.
@@ -45,7 +60,9 @@ func (l *SessionLock) Unlock() {
 			return
 		}
 		l.conn.Release()
+		l.released = true
 	})
+	return l.released
 }
 
 // TrySessionLock pins a pooled connection and tries the session-level
@@ -54,7 +71,7 @@ func (l *SessionLock) Unlock() {
 func TrySessionLock(ctx context.Context, pool *pgxpool.Pool, key int64, name string) (*SessionLock, error) {
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("acquire connection for %s lock: %w", name, err)
+		return nil, fmt.Errorf("%s lock: %w: %w", name, ErrSessionLockNoConnection, err)
 	}
 	var acquired bool
 	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, key).Scan(&acquired); err != nil {
@@ -80,7 +97,7 @@ func TrySessionLock(ctx context.Context, pool *pgxpool.Pool, key int64, name str
 func AcquireSessionLock(ctx context.Context, pool *pgxpool.Pool, key int64, name string) (*SessionLock, error) {
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("acquire connection for %s lock: %w", name, err)
+		return nil, fmt.Errorf("%s lock: %w: %w", name, ErrSessionLockNoConnection, err)
 	}
 	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, key); err != nil {
 		// The session may still be waiting for the lock or hold it.

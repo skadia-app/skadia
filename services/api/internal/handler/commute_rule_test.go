@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -269,4 +271,31 @@ func TestCommuteRuleAppliesOnlySavedRouteAfterUnlock(t *testing.T) {
 			t.Fatalf("route %d: unexpected commute or unrelated mutation: %v", i, err)
 		}
 	}
+}
+
+// The rule is saved under a session lock. When the release of that lock is
+// not confirmed, the handler must not go on to apply the rule.
+func TestCommuteRuleDoesNotApplyAfterAnUnconfirmedRelease(t *testing.T) {
+	h, db, user, _ := systemSyncHandlerEnv(t)
+	ctx := t.Context()
+	var id string
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO activities(user_id, sport_type, started_at, start_location, end_location, has_gps, distance_m)
+		VALUES ($1,'cycling',now(),ST_SetSRID(ST_Point(12,11),4326),ST_SetSRID(ST_Point(13,14),4326),true,5500)
+		RETURNING id`, user).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	h.DB = &database.DB{Pool: testdb.OpenFailing(t, "pg_advisory_unlock")}
+
+	rr := httptest.NewRecorder()
+	h.CreateOrExtendCommuteRule(rr, ruleSafetyRequest(http.MethodPost, "/api/v1/automation-rules/commute", user, "", `{"activity_id":"`+id+`"}`))
+	var result commuteRuleResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &result); err != nil || rr.Code != http.StatusCreated ||
+		!result.Saved || result.Applied || result.Reason != "apply_failed" {
+		t.Fatalf("HTTP %d: %s (%v)", rr.Code, rr.Body, err)
+	}
+	var commute bool
+	if err := db.Pool.QueryRow(ctx, `SELECT is_commute FROM activities WHERE id=$1`, id).Scan(&commute); err != nil || commute {
+		t.Fatalf("activity marked as commute = %t, %v", commute, err)
+	}
+	testdb.WaitAdvisoryLockFree(t, db.Pool, dbutil.AdvisoryLockKey(user+"_commute_rule"))
 }
