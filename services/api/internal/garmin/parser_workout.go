@@ -52,8 +52,7 @@ func decodeWorkout(raw []byte) (parsedWorkoutData, error) {
 }
 
 func processWorkoutFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) (skipped string, err error) {
-	wTS := time.Now().UTC()
-	if err := storeHealthFIT(ctx, fs, data, userID, "workout", fmt.Sprintf("workout_%s.fit", wTS.Format("20060102_150405")), wTS); err != nil {
+	if err := storeHealthFIT(ctx, fs, data, userID, "workout", time.Time{}); err != nil {
 		return "", err
 	}
 

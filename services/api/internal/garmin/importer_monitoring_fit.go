@@ -410,10 +410,13 @@ func readZipEntryContext(ctx context.Context, f *zip.File) ([]byte, error) {
 
 // The decoder handles short reads, developer fields and file IDs after other
 // messages. Bound malformed streams and discard messages while probing them.
+func peekFITFileID(r io.Reader) (*mesgdef.FileId, error) {
+	return decoder.New(io.LimitReader(r, maxMonitoringFileBytes),
+		decoder.WithIgnoreChecksum(), decoder.WithBroadcastOnly(), decoder.WithNoComponentExpansion()).PeekFileId()
+}
+
 func peekFITFileType(r io.Reader) (uint8, error) {
-	dec := decoder.New(io.LimitReader(r, maxMonitoringFileBytes),
-		decoder.WithIgnoreChecksum(), decoder.WithBroadcastOnly(), decoder.WithNoComponentExpansion())
-	id, err := dec.PeekFileId()
+	id, err := peekFITFileID(r)
 	if err != nil {
 		return 0, err
 	}
@@ -461,17 +464,18 @@ func processMonitorMainFIT(ctx context.Context, db *database.DB, fs shadowfs.Sha
 
 	// Store original FIT file in ShadowFS for GDPR export.
 	// Derive timestamp from parsed data (HRVSnapshots preferred, else the resting heart rate).
-	fileTS := time.Now().UTC()
+	var fileTS time.Time
 	if len(result.HRVSnapshots) > 0 {
 		fileTS = result.HRVSnapshots[0].MeasuredAtUTC
 	} else {
 		for _, reading := range result.RestingHR.Daily {
-			fileTS = reading.TS
-			break
+			if fileTS.IsZero() || reading.TS.Before(fileTS) {
+				fileTS = reading.TS
+			}
 		}
 	}
 	var writes fitWrites
-	if err := storeHealthFIT(ctx, fs, data, userID, "monitor_main", fmt.Sprintf("monitor_main_%s.fit", fileTS.Format("20060102_150405")), fileTS); err != nil {
+	if err := storeHealthFIT(ctx, fs, data, userID, "monitor_main", fileTS); err != nil {
 		return "", err
 	}
 
@@ -497,14 +501,14 @@ func processMetricsFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowF
 	}
 
 	// Store original FIT file in ShadowFS for GDPR export.
-	fileTS := time.Now().UTC()
+	var fileTS time.Time
 	if len(result.TrainingReadiness) > 0 {
 		if cd, err := time.Parse("2006-01-02", result.TrainingReadiness[0].CalendarDate); err == nil {
 			fileTS = cd
 		}
 	}
 	var writes fitWrites
-	if err := storeHealthFIT(ctx, fs, data, userID, "hrv_night", fmt.Sprintf("hrv_night_%s.fit", fileTS.Format("20060102_150405")), fileTS); err != nil {
+	if err := storeHealthFIT(ctx, fs, data, userID, "hrv_night", fileTS); err != nil {
 		return "", err
 	}
 	for _, readiness := range result.TrainingReadiness {

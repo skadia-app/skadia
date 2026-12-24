@@ -71,14 +71,19 @@ func offsetFromTimestampPair(utcTS, localTS time.Time) (*time.Location, bool) {
 func fitFileCreatedTime(messages []proto.Message) time.Time {
 	for i := range messages {
 		if messages[i].Num == typedef.MesgNumFileId {
-			fid := mesgdef.NewFileId(&messages[i])
-			if !fid.TimeCreated.IsZero() && !fid.TimeCreated.Before(minSaneTimestamp) {
-				return fid.TimeCreated
-			}
-			break
+			return plausibleCreation(mesgdef.NewFileId(&messages[i]))
 		}
 	}
 	return time.Time{}
+}
+
+// plausibleCreation returns the creation time of a file, the zero time if it
+// is missing or implausible.
+func plausibleCreation(id *mesgdef.FileId) time.Time {
+	if id.TimeCreated.Before(minSaneTimestamp) {
+		return time.Time{}
+	}
+	return id.TimeCreated
 }
 
 // fitMessageLocalLocation extracts a fixed UTC-to-local offset from a single

@@ -28,15 +28,15 @@ func fitTimestamp(msg *proto.Message) time.Time {
 	return time.Time{}
 }
 
-// firstFITTimestamp returns the first timestamp of a file, which names its
-// archived copy, or the present time.
+// firstFITTimestamp returns the first timestamp of a file, the zero time if it
+// has none.
 func firstFITTimestamp(messages []proto.Message) time.Time {
 	for i := range messages {
 		if ts := fitTimestamp(&messages[i]); !ts.IsZero() {
 			return ts
 		}
 	}
-	return time.Now().UTC()
+	return time.Time{}
 }
 
 var errNoArchive = errors.New("file access failed")
@@ -48,17 +48,27 @@ func (e notArchivedError) Error() string { return "archive original: " + e.cause
 func (e notArchivedError) Unwrap() error { return e.cause }
 
 // storeHealthFIT archives a FIT file that is not an activity, once per user and
-// content. After an error the file must not be reported as imported: a caller
-// may delete its source once it is.
-func storeHealthFIT(ctx context.Context, fs shadowfs.ShadowFS, data []byte, userID, fileType, filename string, ts time.Time) error {
+// content. Its name and folder follow ts, the time of its data. If that is the
+// zero time, the creation time in the file counts. After an error the file must
+// not be reported as imported: a caller may delete its source once it is.
+func storeHealthFIT(ctx context.Context, fs shadowfs.ShadowFS, data []byte, userID, fileType string, ts time.Time) error {
 	if fs == nil {
 		return notArchivedError{errNoArchive}
 	}
+	if ts.IsZero() {
+		if id, err := peekFITFileID(bytes.NewReader(data)); err == nil {
+			ts = plausibleCreation(id)
+		}
+	}
+	if ts.IsZero() {
+		ts = time.Now()
+	}
+	ts = ts.UTC()
 	_, err := fs.Put(ctx, shadowfs.FileEntry{
 		UserID:      userID,
 		FileType:    "health",
 		ContentType: "application/vnd.ant.fit",
-		FileName:    filename,
+		FileName:    fileType + "_" + ts.Format("20060102_150405") + ".fit",
 		SizeBytes:   int64(len(data)),
 		FileHash:    sha256hex(data),
 		Tags: map[string]string{

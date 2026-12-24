@@ -28,7 +28,7 @@ var minSaneTimestamp = time.Date(2010, 1, 1, 0, 0, 0, 0, time.UTC)
 type parsedMonitoringBData struct {
 	Samples   []model.MonitoringSample
 	RestingHR restingHR
-	FileTS    time.Time // earliest valid message timestamp, used for ShadowFS naming
+	FileTS    time.Time // first timestamp of the file, names its archived copy
 }
 
 // decodeMonitoringB decodes a raw monitoring_b FIT payload into typed samples without any I/O.
@@ -429,8 +429,7 @@ func processMonitoringBFIT(ctx context.Context, db *database.DB, fs shadowfs.Sha
 		return "", err
 	}
 
-	if err := storeHealthFIT(ctx, fs, data, userID, "monitoring_b",
-		fmt.Sprintf("monitoring_b_%s.fit", parsed.FileTS.Format("20060102_150405")), parsed.FileTS); err != nil {
+	if err := storeHealthFIT(ctx, fs, data, userID, "monitoring_b", parsed.FileTS); err != nil {
 		return "", err
 	}
 

@@ -7,10 +7,8 @@ import (
 	"log/slog"
 	"math"
 	"strings"
-	"time"
 
 	"github.com/muktihari/fit/decoder"
-	"github.com/muktihari/fit/kit/datetime"
 	"github.com/muktihari/fit/profile/basetype"
 	"github.com/muktihari/fit/profile/mesgdef"
 	"github.com/muktihari/fit/profile/typedef"
@@ -33,20 +31,8 @@ func processCourseFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS
 	}
 
 	// Store original FIT file in ShadowFS with file_type "route".
-	// Derive file timestamp from first valid message timestamp for ShadowFS tags.
 	if len(data) > 14 {
-		fileTS := time.Now().UTC()
-		for i := range fit.Messages {
-			rawTS := fit.Messages[i].FieldValueByNum(253) // field 253 = timestamp
-			if rawTS.Valid(basetype.Uint32) {
-				ts := datetime.ToTime(rawTS.Uint32())
-				if !ts.IsZero() && !ts.Before(minSaneTimestamp) {
-					fileTS = ts
-					break
-				}
-			}
-		}
-		if err := storeHealthFIT(ctx, fs, data, userID, "route", fmt.Sprintf("%s_course.fit", fileTS.Format("2006-01-02")), fileTS); err != nil {
+		if err := storeHealthFIT(ctx, fs, data, userID, "route", firstFITTimestamp(fit.Messages)); err != nil {
 			return "", err
 		}
 	}
