@@ -67,6 +67,8 @@ type activityOpts struct {
 	// excludeHeatmap, excludeStats: the owner excluded the activity from
 	// the heatmap or the stats.
 	excludeHeatmap, excludeStats bool
+	// minute delays the start.
+	minute int
 }
 
 // activity inserts an activity of user starting at lon, lat and returns
@@ -81,8 +83,8 @@ func (f *suggestionFixture) activity(user string, lon, lat float64, o activityOp
 	if err := f.tx.QueryRow(context.Background(), `
 		INSERT INTO activities (user_id, sport_type, started_at, start_location, is_virtual, is_indoor, parent_id,
 		                        exclude_from_heatmap, exclude_from_stats)
-		VALUES ($1, 'cycling', now(), CASE WHEN $6 THEN NULL ELSE ST_SetSRID(ST_MakePoint($2, $3), 4326) END, $4, $5, $7, $8, $9)
-		RETURNING id`, user, lon, lat, o.virtual, o.indoor, o.noLocation, parent, o.excludeHeatmap, o.excludeStats).Scan(&id); err != nil {
+		VALUES ($1, 'cycling', now() + make_interval(mins => $10), CASE WHEN $6 THEN NULL ELSE ST_SetSRID(ST_MakePoint($2, $3), 4326) END, $4, $5, $7, $8, $9)
+		RETURNING id`, user, lon, lat, o.virtual, o.indoor, o.noLocation, parent, o.excludeHeatmap, o.excludeStats, o.minute).Scan(&id); err != nil {
 		f.t.Fatalf("insert activity: %v", err)
 	}
 	return id
@@ -251,8 +253,9 @@ func TestSuggestions_CountsThresholdAndPrivacy(t *testing.T) {
 	f.activity(c, -146, -39, activityOpts{})
 	f.activity(d, -145.5, -38.5, activityOpts{virtual: true})
 	f.activity(e, -145.5, -39.5, activityOpts{indoor: true})
-	parent := f.activity(g, -100, -50, activityOpts{}) // open sea: in no region
-	f.activity(g, -146.2, -38.8, activityOpts{parent: parent})
+	whole := f.activity(g, 0, 0, activityOpts{noLocation: true})
+	f.activity(g, -100, -50, activityOpts{parent: whole}) // open sea: in no region
+	f.activity(g, -146.2, -38.8, activityOpts{parent: whole, minute: 40})
 	f.activity(h, -146.4, -38.4, activityOpts{})
 	f.activity(e, 0, 0, activityOpts{noLocation: true})
 
@@ -322,6 +325,55 @@ func TestSuggestions_CountsThresholdAndPrivacy(t *testing.T) {
 		if s.OwnBBox == nil {
 			t.Errorf("admin B: %s without own box", s.RegionID)
 		}
+	}
+}
+
+// A multisport activity counts once, where its first part starts that counts
+// itself. A first part that starts in a privacy zone leaves out the whole
+// activity.
+func TestSuggestions_MultisportCountsAtFirstPart(t *testing.T) {
+	f := newSuggestionFixture(t)
+	const lat = -39
+	polys := map[string]json.RawMessage{
+		"first": squarePolygon(-170, -40, -168, -38), "later": squarePolygon(-167, -40, -165, -38),
+	}
+	const first, later = -169.0, -166.0
+	admin := f.user(false)
+	multisport := func(legs ...activityOpts) {
+		whole := f.activity(admin, 0, 0, activityOpts{noLocation: true})
+		// Inserted in reverse, so that the order of the rows says nothing.
+		for i, lon := range []float64{later, first} {
+			leg := legs[len(legs)-1-i]
+			leg.parent, leg.minute = whole, 40*(1-i)
+			f.activity(admin, lon, lat, leg)
+		}
+	}
+	own := func() map[string]int {
+		t.Helper()
+		got, err := suggestionsFrom(t.Context(), f.tx, admin, nil, suggestionTestCatalogue([]string{"first", "later"}, polys))
+		if err != nil {
+			t.Fatal(err)
+		}
+		counts := map[string]int{}
+		for _, s := range got {
+			counts[s.RegionID] = s.OwnActivities
+		}
+		return counts
+	}
+	multisport(activityOpts{}, activityOpts{})
+	if got, want := own(), map[string]int{"first": 1}; !reflect.DeepEqual(got, want) {
+		t.Errorf("own activities = %v, want %v", got, want)
+	}
+	for _, skipped := range []activityOpts{{noLocation: true}, {indoor: true}, {virtual: true}, {excludeStats: true}, {excludeHeatmap: true}} {
+		multisport(skipped, activityOpts{})
+	}
+	multisport(activityOpts{excludeStats: true}, activityOpts{excludeStats: true})
+	if got, want := own(), map[string]int{"first": 1, "later": 5}; !reflect.DeepEqual(got, want) {
+		t.Errorf("own activities with parts that do not count = %v, want %v", got, want)
+	}
+	f.circleZone(admin, first, lat, 500, true)
+	if got, want := own(), map[string]int{"later": 5}; !reflect.DeepEqual(got, want) {
+		t.Errorf("own activities with a hidden start = %v, want %v", got, want)
 	}
 }
 
