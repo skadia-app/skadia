@@ -23,26 +23,12 @@ func (db *DB) InsertSegmentEffort(ctx context.Context, effort *model.SegmentEffo
 
 // InsertSegmentEffortsBatch inserts multiple segment efforts in a single multi-row INSERT.
 func (db *DB) InsertSegmentEffortsBatch(ctx context.Context, efforts []*model.SegmentEffort) error {
-	return insertSegmentEffortsBatch(ctx, db.Pool, efforts)
-}
-
-// InsertSegmentEffortsBatchTx inserts segment efforts inside an existing transaction.
-// The caller is responsible for committing or rolling back the transaction.
-// This is the transactional counterpart of InsertSegmentEffortsBatch, used by
-// recomputeSegmentEffortsForActivity to atomically DELETE + re-INSERT efforts.
-func InsertSegmentEffortsBatchTx(ctx context.Context, tx pgx.Tx, efforts []*model.SegmentEffort) error {
-	return insertSegmentEffortsBatch(ctx, tx, efforts)
-}
-
-// insertSegmentEffortsBatch is the shared implementation for InsertSegmentEffortsBatch
-// and InsertSegmentEffortsBatchTx. It accepts any Querier (pool or transaction).
-func insertSegmentEffortsBatch(ctx context.Context, conn Querier, efforts []*model.SegmentEffort) error {
 	if len(efforts) == 0 {
 		return nil
 	}
 
 	query, args := segmentEffortInsert(efforts)
-	if _, err := conn.Exec(ctx, query, args...); err != nil {
+	if _, err := db.Pool.Exec(ctx, query, args...); err != nil {
 		return fmt.Errorf("batch insert segment efforts: %w", err)
 	}
 	return nil
@@ -175,55 +161,6 @@ func lockCurrentEffortsTx(ctx context.Context, tx pgx.Tx, filter string, args ..
 	return nil
 }
 
-// ReplaceSegmentEffortsForActivitySegments atomically replaces the matched efforts
-// for one activity across the provided segment IDs. It keeps repeated matcher runs
-// idempotent even though segment_efforts uses UUID primary keys.
-func (db *DB) ReplaceSegmentEffortsForActivitySegments(ctx context.Context, activityID, userID string, segmentIDs []string, efforts []*model.SegmentEffort) error {
-	if _, err := db.SupersedeSegmentEffortsForActivitySegments(ctx, activityID, userID, segmentIDs, efforts, nil, nil, nil); err != nil {
-		return err
-	}
-	return nil
-}
-
-// DeleteSegmentEffortsByActivity removes all segment efforts for a given activity.
-func (db *DB) DeleteSegmentEffortsByActivity(ctx context.Context, activityID string) error {
-	_, err := db.Pool.Exec(ctx,
-		`DELETE FROM segment_efforts WHERE activity_id = $1`, activityID)
-	if err != nil {
-		return fmt.Errorf("delete segment efforts by activity: %w", err)
-	}
-	return nil
-}
-
-// DeleteSegmentEffortsBySegment removes all efforts for a segment by a specific user.
-func (db *DB) DeleteSegmentEffortsBySegment(ctx context.Context, segmentID, userID string) error {
-	_, err := db.Pool.Exec(ctx,
-		`DELETE FROM segment_efforts WHERE segment_id = $1 AND user_id = $2`, segmentID, userID)
-	if err != nil {
-		return fmt.Errorf("delete segment efforts by segment: %w", err)
-	}
-	return nil
-}
-
-// DeleteSegmentEffortsBySegmentForActivities removes efforts only for the
-// activity set that will be recomputed. Historical efforts outside the current
-// backfill candidate set remain attached to their original segment version.
-func (db *DB) DeleteSegmentEffortsBySegmentForActivities(ctx context.Context, segmentID, userID string, activityIDs []string) error {
-	if len(activityIDs) == 0 {
-		return nil
-	}
-	_, err := db.Pool.Exec(ctx,
-		`DELETE FROM segment_efforts
-		 WHERE segment_id = $1
-		   AND user_id = $2
-		   AND activity_id = ANY($3::uuid[])`,
-		segmentID, userID, activityIDs)
-	if err != nil {
-		return fmt.Errorf("delete segment efforts by segment activities: %w", err)
-	}
-	return nil
-}
-
 // ImportedLiftSegmentIDs returns the lifts imported from map data on which the
 // activity has current efforts.
 func ImportedLiftSegmentIDs(ctx context.Context, q Querier, activityID string) ([]string, error) {
@@ -272,34 +209,6 @@ func (db *DB) GetAffectedSegmentIDs(ctx context.Context, activityID string, with
 		return nil, fmt.Errorf("list segment IDs: %w", err)
 	}
 	return ids, nil
-}
-
-// DeleteAllSegmentEffortsBySegment removes ALL efforts for a segment across all users.
-// Used when publishing a previously private segment (full recompute).
-func (db *DB) DeleteAllSegmentEffortsBySegment(ctx context.Context, segmentID string) error {
-	_, err := db.Pool.Exec(ctx,
-		`DELETE FROM segment_efforts WHERE segment_id = $1`, segmentID)
-	if err != nil {
-		return fmt.Errorf("delete all segment efforts by segment: %w", err)
-	}
-	return nil
-}
-
-// DeleteAllSegmentEffortsBySegmentForActivities removes efforts for a segment
-// only inside the activity set scheduled for publish recompute.
-func (db *DB) DeleteAllSegmentEffortsBySegmentForActivities(ctx context.Context, segmentID string, activityIDs []string) error {
-	if len(activityIDs) == 0 {
-		return nil
-	}
-	_, err := db.Pool.Exec(ctx,
-		`DELETE FROM segment_efforts
-		 WHERE segment_id = $1
-		   AND activity_id = ANY($2::uuid[])`,
-		segmentID, activityIDs)
-	if err != nil {
-		return fmt.Errorf("delete all segment efforts by segment activities: %w", err)
-	}
-	return nil
 }
 
 // RetireActivitySegments replaces all active efforts for an activity whose

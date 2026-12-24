@@ -39,13 +39,12 @@ func TestIsResumableJob(t *testing.T) {
 		want bool
 	}{
 		{"segment recompute", full, tasks.LegacyJob{JobType: "segment_recompute", StartedAt: now}, true},
-		{"segment publish", full, tasks.LegacyJob{JobType: "segment_publish", StartedAt: now}, true},
+		{"segment publish", full, tasks.LegacyJob{JobType: "segment_publish", StartedAt: now}, false},
 		{"best efforts", full, tasks.LegacyJob{JobType: "recalc_best_efforts", StartedAt: now}, true},
 		{"best efforts all", full, tasks.LegacyJob{JobType: "recalc_best_efforts_all", StartedAt: now}, true},
 		{"not resumable type", full, tasks.LegacyJob{JobType: "osm_import", StartedAt: now}, false},
 		{"too old", full, tasks.LegacyJob{JobType: "segment_recompute", StartedAt: now.Add(-maxResumableJobAge - time.Minute)}, false},
 		{"segment recompute in core", core, tasks.LegacyJob{JobType: "segment_recompute", StartedAt: now}, true},
-		{"segment publish in core", core, tasks.LegacyJob{JobType: "segment_publish", StartedAt: now}, true},
 		{"best efforts in core", core, tasks.LegacyJob{JobType: "recalc_best_efforts", StartedAt: now}, true},
 		{"best efforts without service", noBE, tasks.LegacyJob{JobType: "recalc_best_efforts", StartedAt: now}, false},
 	} {
@@ -140,6 +139,17 @@ func (env *resumeTestEnv) insertRunningJob(t *testing.T, jobType string) (jobID,
 	return jobID, segmentID
 }
 
+// insertRankRefreshJob inserts the running row of a rank refresh.
+func (env *resumeTestEnv) insertRankRefreshJob(t *testing.T) (jobID, segmentID string) {
+	t.Helper()
+	segmentID = uuid.NewString()
+	jobID, err := env.h.insertSegmentRanksJob(context.Background(), env.userID, segmentID, "test segment")
+	if err != nil {
+		t.Fatalf("insert job: %v", err)
+	}
+	return jobID, segmentID
+}
+
 func (env *resumeTestEnv) jobState(t *testing.T, jobID string) (status, errText string, worker *string, cancellable bool) {
 	t.Helper()
 	var e *string
@@ -197,12 +207,12 @@ func startTestEngine(t *testing.T, pool *pgxpool.Pool, cat *tasks.Catalog, hooks
 	return e
 }
 
-// Regression: a segment_recompute job interrupted by a restart (row left
-// running, its worker gone) is resumed by the scheduler instead of failed.
-func TestInterruptedSegmentRecomputeIsResumed(t *testing.T) {
+// Regression: a rank refresh interrupted by a restart (row left running, its
+// worker gone) is resumed by the scheduler instead of failed.
+func TestInterruptedSegmentRankRefreshIsResumed(t *testing.T) {
 	env := newResumeTestEnv(t)
 	e := startResumeEngine(t, env)
-	jobID, _ := env.insertRunningJob(t, "segment_recompute")
+	jobID, _ := env.insertRankRefreshJob(t)
 	// The process that ran it is gone without a worker row.
 	if _, err := env.pool.Exec(context.Background(),
 		`UPDATE background_jobs SET worker_id = $2 WHERE id = $1`, jobID, "test-dead-"+uuid.NewString()[:8]); err != nil {
@@ -233,12 +243,39 @@ func TestInterruptedSegmentRecomputeIsResumed(t *testing.T) {
 	}
 }
 
+// Nothing creates jobs that publish a segment or match all activities on it
+// again any more. A row left by an older version ends as interrupted and
+// changes no efforts.
+func TestInterruptedOldSegmentJobsEndAsInterrupted(t *testing.T) {
+	lifts := newImportedLiftEnv(t)
+	env := &resumeTestEnv{pool: lifts.h.DB.Pool, db: lifts.h.DB, h: lifts.h, userID: lifts.userID}
+	e := startResumeEngine(t, env)
+	name := "test segment"
+	for _, jobType := range []string{"segment_publish", "segment_recompute"} {
+		jobID, err := env.db.InsertBackgroundJob(t.Context(), env.userID, jobType, &lifts.drawn, &name, 1)
+		if err != nil {
+			t.Fatalf("insert job: %v", err)
+		}
+		if _, err := env.pool.Exec(t.Context(),
+			`UPDATE background_jobs SET worker_id = $2 WHERE id = $1`, jobID, "test-dead-"+uuid.NewString()[:8]); err != nil {
+			t.Fatalf("mark orphan: %v", err)
+		}
+		e.ReapOnce(t.Context())
+		if status, errText, _, _ := env.jobState(t, jobID); status != "failed" || errText != tasks.CodeInterrupted {
+			t.Errorf("%s: status %s error %q, want failed as interrupted", jobType, status, errText)
+		}
+	}
+	if id, _ := lifts.current(t, lifts.drawn); id != lifts.drawnEffort {
+		t.Errorf("effort %s, want the untouched %s", id, lifts.drawnEffort)
+	}
+}
+
 // A resume function stopped by an orderly shutdown leaves its row running
 // for the next worker.
 func TestResumedJobStoppedByShutdownStaysRunning(t *testing.T) {
 	env := newResumeTestEnv(t)
 	e := startResumeEngine(t, env)
-	jobID, _ := env.insertRunningJob(t, "segment_recompute")
+	jobID, _ := env.insertRankRefreshJob(t)
 	// Once closing, GoJob starts the function with the shutdown cause.
 	e.BeginShutdown(context.Background())
 
@@ -278,7 +315,7 @@ func TestFinishResumedJobByCause(t *testing.T) {
 
 func TestSegmentToPrivateRecomputeKeepsRowOnShutdown(t *testing.T) {
 	env := newResumeTestEnv(t)
-	jobID, segmentID := env.insertRunningJob(t, "segment_recompute")
+	jobID, segmentID := env.insertRankRefreshJob(t)
 	env.h.runSegmentToPrivateRecompute(cancelledWith(tasks.ErrCauseShutdown), jobID, segmentID)
 	if status, errText, _, _ := env.jobState(t, jobID); status != "running" {
 		t.Fatalf("status = %s (error %q), want running", status, errText)
@@ -295,11 +332,7 @@ func TestSegmentToPrivateRecomputeKeepsRowOnShutdown(t *testing.T) {
 func TestTakenOverSegmentRankRefreshResumesAsRankRefresh(t *testing.T) {
 	env := newResumeTestEnv(t)
 	e := startResumeEngine(t, env)
-	segmentID := uuid.NewString()
-	jobID, err := env.h.insertSegmentRanksJob(context.Background(), env.userID, segmentID, "test segment")
-	if err != nil {
-		t.Fatalf("insert: %v", err)
-	}
+	jobID, _ := env.insertRankRefreshJob(t)
 	if _, err := env.pool.Exec(context.Background(),
 		`UPDATE background_jobs SET worker_id = $2 WHERE id = $1`, jobID, "test-dead-"+uuid.NewString()[:8]); err != nil {
 		t.Fatalf("mark orphan: %v", err)
@@ -349,7 +382,7 @@ func TestSegmentRecomputeKind(t *testing.T) {
 func TestTakenOverJobSurvivesLoadError(t *testing.T) {
 	env := newResumeTestEnv(t)
 	e := startResumeEngine(t, env)
-	jobID, _ := env.insertRunningJob(t, "segment_recompute")
+	jobID, _ := env.insertRankRefreshJob(t)
 	if _, err := env.pool.Exec(context.Background(),
 		`UPDATE background_jobs SET worker_id = $2 WHERE id = $1`, jobID, "test-dead-"+uuid.NewString()[:8]); err != nil {
 		t.Fatalf("mark orphan: %v", err)

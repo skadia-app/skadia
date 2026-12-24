@@ -101,11 +101,11 @@ func TestPrepareCourseGPSV1EffortMetadataFreezesPartition(t *testing.T) {
 	}
 }
 
-func TestSegmentActivitySelectionByScope(t *testing.T) {
+func TestSegmentBackfillSelection(t *testing.T) {
 	db, owner := segmentPRTestDB(t)
 	_, other := segmentPRTestDB(t)
 	ctx := t.Context()
-	stale, segment, version, start := insertMatchContractFixture(t, db, owner)
+	_, segment, version, start := insertMatchContractFixture(t, db, owner)
 	t.Cleanup(func() {
 		if _, err := db.Pool.Exec(context.Background(), "DELETE FROM segments WHERE id = $1", segment); err != nil {
 			t.Error(err)
@@ -126,48 +126,15 @@ func TestSegmentActivitySelectionByScope(t *testing.T) {
 	}
 	later := withTrack(owner, start.Add(time.Hour))
 	earlier := withTrack(owner, start.Add(-time.Hour))
-	foreign := withTrack(other, start)
-	foreignStale, _ := insertLeaderboardTestActivity(t, db, other, "cycling", "mountain", false, start.Add(time.Hour))
-	retired, _ := insertLeaderboardTestActivity(t, db, owner, "cycling", "mountain", false, start.Add(2*time.Hour))
-	for _, id := range []string{later, stale, foreignStale, retired} {
-		if _, err := db.Pool.Exec(ctx, `
-			INSERT INTO segment_efforts (segment_id, segment_version_id, activity_id, user_id,
-				started_at, elapsed_time_s, sport_type, sub_type, superseded_at, in_leaderboard)
-			SELECT $1, $2, id, user_id, started_at, 60, sport_type, sub_type,
-			       CASE WHEN id = $4 THEN NOW() END, false
-			FROM activities WHERE id = $3`, segment, version, id, retired); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	// Other tests can have nearby tracks. Check the all-user results for
-	// this fixture, preserving order and any duplicates.
-	fixtureIDs := []string{later, earlier, foreign, stale, foreignStale, retired}
-	ours := func(ids []string) []string {
-		return slices.DeleteFunc(ids, func(id string) bool { return !slices.Contains(fixtureIDs, id) })
-	}
-	check := func(label string, got []string, err error, ordered bool, want ...string) {
-		t.Helper()
-		if err != nil {
-			t.Fatalf("%s: %v", label, err)
-		}
-		if !ordered {
-			slices.Sort(got)
-			slices.Sort(want)
-		}
-		if !slices.Equal(got, want) {
-			t.Errorf("%s = %v, want %v", label, got, want)
-		}
-	}
+	withTrack(other, start)
 
 	ids, err := db.ListActivityIDsForSegmentBackfill(ctx, owner, segment)
-	check("backfill", ids, err, true, earlier, later)
-	ids, err = db.ListAllActivityIDsForSegmentBackfill(ctx, segment)
-	check("all backfill", ours(ids), err, true, earlier, foreign, later)
-	ids, err = db.ListActivityIDsForSegmentRecompute(ctx, owner, segment)
-	check("recompute", ids, err, false, earlier, later, stale)
-	ids, err = db.ListAllActivityIDsForSegmentRecompute(ctx, segment)
-	check("all recompute", ours(ids), err, false, earlier, foreign, later, stale, foreignStale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{earlier, later}; !slices.Equal(ids, want) {
+		t.Errorf("backfill = %v, want the owner's nearby activities in order %v", ids, want)
+	}
 }
 
 func TestInsertSegmentEffortsBatchIsIdempotentByMatchIdentity(t *testing.T) {

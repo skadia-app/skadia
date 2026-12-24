@@ -40,8 +40,8 @@ func decodeSegmentOperationID(r *http.Request, fallbackPrefix string) (string, e
 }
 
 // segmentRecomputeKindKey marks a segment_recompute row in its metadata
-// with what it recomputes; without it the row re-matches all of the user's
-// activities on the segment.
+// with what it recomputes. Rows without it are older and stood for matching
+// all of the user's activities on the segment again.
 const segmentRecomputeKindKey = "segment_recompute_kind"
 
 // segmentRecomputeEffortRanks is the kind of a row that only refreshes the
@@ -49,9 +49,9 @@ const segmentRecomputeKindKey = "segment_recompute_kind"
 const segmentRecomputeEffortRanks = "effort_ranks"
 
 // insertSegmentRanksJob inserts the running segment_recompute row of a
-// rank refresh, marked so that a takeover resumes it as a rank refresh and
-// not as the full re-match the job type otherwise stands for. The insert
-// does not end with the context of the caller, see jobInsertContext.
+// rank refresh, marked so that a takeover can tell it from the older rows of
+// this type. The insert does not end with the context of the caller, see
+// jobInsertContext.
 func (h *Handler) insertSegmentRanksJob(parent context.Context, userID, segmentID, name string) (string, error) {
 	ctx, cancel := jobInsertContext(parent)
 	defer cancel()

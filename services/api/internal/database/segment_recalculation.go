@@ -802,10 +802,6 @@ func (db *DB) SupersedeSegmentEffortsForActivitySegmentsWithCheckpoint(ctx conte
 	return result, nil
 }
 
-func SupersedeSegmentEffortsForActivitySegmentsTx(ctx context.Context, tx pgx.Tx, activityID, userID string, segmentIDs []string, efforts []*model.SegmentEffort, runID *string, fromAt, untilAt *time.Time) (SegmentEffortSupersedeResult, error) {
-	return SupersedeSegmentEffortsForActivitySegmentsWithCheckpointTx(ctx, tx, activityID, userID, segmentIDs, efforts, nil, runID, fromAt, untilAt)
-}
-
 func SupersedeSegmentEffortsForActivitySegmentsWithCheckpointTx(ctx context.Context, tx pgx.Tx, activityID, userID string, segmentIDs []string, efforts []*model.SegmentEffort, checkpointMatches []model.CheckpointMatchedEffort, runID *string, fromAt, untilAt *time.Time) (SegmentEffortSupersedeResult, error) {
 	if len(segmentIDs) == 0 {
 		return SegmentEffortSupersedeResult{}, nil

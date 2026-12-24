@@ -442,7 +442,8 @@ func TestEffortZonesUnderLoad(t *testing.T) {
 				StartedAt: start, ElapsedTimeS: 60 + i, SportType: "cycling", SubType: "mountain",
 			}
 			PrepareCourseGPSV1EffortMetadata(e, SegmentMatchActivityContext{})
-			return f.db.ReplaceSegmentEffortsForActivitySegments(ctx, ride, riderID, []string{otherSegment}, []*model.SegmentEffort{e})
+			_, err := f.db.SupersedeSegmentEffortsForActivitySegments(ctx, ride, riderID, []string{otherSegment}, []*model.SegmentEffort{e}, nil, nil, nil)
+			return err
 		},
 		"ranks": func(i int) error { return f.db.UpdateSegmentEffortRanks(ctx, segments[i%2][0]) },
 		"ranks of the other rider": func(i int) error {

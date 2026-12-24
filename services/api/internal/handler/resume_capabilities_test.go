@@ -10,32 +10,6 @@ import (
 	"testing"
 )
 
-func TestSegmentJobResumeUsesSegmentScopedRematch(t *testing.T) {
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "resume.go", nil, 0)
-	if err != nil {
-		t.Fatalf("parse resume.go: %v", err)
-	}
-
-	for _, name := range []string{"resumeSegmentPublish", "resumeSegmentRecompute"} {
-		fn := findFunction(file, name)
-		if fn == nil {
-			t.Fatalf("%s not found", name)
-		}
-
-		var buf bytes.Buffer
-		if err := printer.Fprint(&buf, fset, fn.Body); err != nil {
-			t.Fatalf("print %s body: %v", name, err)
-		}
-		if strings.Contains(buf.String(), "MatchActivitySegments(") {
-			t.Fatalf("%s calls global MatchActivitySegments; resume must only recompute the resumed segment", name)
-		}
-		if !strings.Contains(buf.String(), "UpdateSegmentEffortRanks(ctx, segmentID)") {
-			t.Fatalf("%s does not refresh ranks/counts for the resumed segment", name)
-		}
-	}
-}
-
 func TestSegmentRecomputePathsAvoidPreDelete(t *testing.T) {
 	for _, tc := range []struct {
 		file string
@@ -47,21 +21,10 @@ func TestSegmentRecomputePathsAvoidPreDelete(t *testing.T) {
 		{"recompute_activity.go", "reprocessActivity"},
 		{"recompute_enrichment.go", "clearGeoData"},
 		{"recompute_reconcile.go", "reconcileActivity"},
-		{"resume.go", "resumeSegmentPublish"},
-		{"resume.go", "resumeSegmentRecompute"},
 	} {
 		body := functionBodyString(t, tc.file, tc.fn)
-		for _, forbidden := range []string{
-			"DeleteSegmentEffortsByActivity(",
-			"DeleteSegmentEffortsBySegment(",
-			"DeleteSegmentEffortsBySegmentForActivities(",
-			"DeleteAllSegmentEffortsBySegment(",
-			"DeleteAllSegmentEffortsBySegmentForActivities(",
-			"DELETE FROM segment_efforts",
-		} {
-			if strings.Contains(body, forbidden) {
-				t.Fatalf("%s.%s pre-deletes segment efforts via %q; recompute must supersede active rows atomically", tc.file, tc.fn, forbidden)
-			}
+		if strings.Contains(body, "DELETE FROM segment_efforts") {
+			t.Fatalf("%s.%s deletes segment efforts beforehand; recompute must supersede active rows atomically", tc.file, tc.fn)
 		}
 	}
 }

@@ -175,54 +175,6 @@ func TestListActivityIDsForSegmentBackfillUsesActivityTimeVersion(t *testing.T) 
 	}
 }
 
-func TestDeleteSegmentEffortsBySegmentForActivitiesPreservesOutsideActivities(t *testing.T) {
-	db, userID := segmentPRTestDB(t)
-	ctx := context.Background()
-	segmentID := uuid.NewString()
-	insertCandidateSegment(t, db, userID, segmentID, "Scoped Delete Segment", "bike", "standard", "")
-	var versionID string
-	if err := db.Pool.QueryRow(ctx, `
-		SELECT id FROM segment_versions
-		WHERE segment_id = $1 AND version_number = 1`, segmentID).Scan(&versionID); err != nil {
-		t.Fatalf("lookup version: %v", err)
-	}
-
-	activityIDs := []string{uuid.NewString(), uuid.NewString()}
-	for _, activityID := range activityIDs {
-		if _, err := db.Pool.Exec(ctx, `
-			INSERT INTO activities (id, user_id, sport_type, started_at)
-			VALUES ($1, $2, 'cycling', '2024-01-02T08:00:00Z')`, activityID, userID); err != nil {
-			t.Fatalf("insert activity %s: %v", activityID, err)
-		}
-		if _, err := db.Pool.Exec(ctx, `
-			INSERT INTO segment_efforts (
-				segment_id, segment_version_id, activity_id, user_id,
-				started_at, elapsed_time_s, sport_type, sub_type
-			)
-			VALUES ($1, $2, $3, $4, '2024-01-02T08:00:00Z', 120, 'cycling', 'generic')`,
-			segmentID, versionID, activityID, userID); err != nil {
-			t.Fatalf("insert effort %s: %v", activityID, err)
-		}
-	}
-	t.Cleanup(func() {
-		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM activities WHERE id = ANY($1::uuid[])`, activityIDs)
-	})
-
-	if err := db.DeleteSegmentEffortsBySegmentForActivities(ctx, segmentID, userID, []string{activityIDs[0]}); err != nil {
-		t.Fatalf("DeleteSegmentEffortsBySegmentForActivities: %v", err)
-	}
-
-	var remaining int
-	if err := db.Pool.QueryRow(ctx, `
-		SELECT COUNT(*) FROM segment_efforts
-		WHERE segment_id = $1 AND activity_id = $2`, segmentID, activityIDs[1]).Scan(&remaining); err != nil {
-		t.Fatalf("count remaining: %v", err)
-	}
-	if remaining != 1 {
-		t.Fatalf("outside activity effort count = %d, want preserved", remaining)
-	}
-}
-
 func TestUpdateSegmentPreservesPredicateStatesAcrossVersions(t *testing.T) {
 	db, owner := segmentPRTestDB(t)
 	ctx := t.Context()
