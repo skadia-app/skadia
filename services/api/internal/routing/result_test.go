@@ -81,7 +81,7 @@ func TestRetrackUnified_PopulatesEdgeSlices(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pass0 failed: %v", err)
 	}
-	trackIndex := buildTrackIndexUnified(pass0.state, dst, 0)
+	trackIndex := buildTrackIndexUnified(pass0.state, dst, noParent)
 
 	pass1, err := findRouteUnified(context.Background(), reader, nil, nil, src, dst, cfg, 0, pass0.totalCost*cfg.Pass0Coefficient*cfg.Pass0Coefficient, trackIndex, nil, nil)
 	if err != nil {

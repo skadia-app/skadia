@@ -29,10 +29,9 @@ type RouteResult struct {
 	TotalDistanceM float64     `json:"total_distance_m"` // approach-inclusive (= ElevationProfile[last].DistM after addApproach)
 	AscentM        float64     `json:"ascent_m"`
 	DescentM       float64     `json:"descent_m"`
-	// WholeWaysAscentM is the value for the selection of suggested loops. It
-	// leaves out the partial ways at both ends. On a path of the reachability
-	// search it only counts the elevations at the nodes, as the search does.
-	// Within a single way it equals AscentM.
+	// WholeWaysAscentM is the value for the selection of suggested loops: the
+	// climb on the ways in EdgeHandles. On a path of the reachability search it
+	// only counts the elevations at the nodes, as the search does.
 	WholeWaysAscentM float64        `json:"-"`
 	Cost             float64        `json:"cost"`
 	Segments         []RouteSegment `json:"segments"`
@@ -47,14 +46,10 @@ type RouteResult struct {
 	AscentSum  float32 `json:"-"`
 	DescentSum float32 `json:"-"`
 
-	// EdgeHandles are the whole ways of the route, for comparing loops. The parts
-	// of ways at the ends of a leg are missing here, so the indices do not match
-	// those of EdgeCoordStart.
+	// EdgeHandles are the ways that count when loops are compared: for each leg
+	// those that it uses from end to end, or the parts when there are none. They
+	// are in no particular order and do not match the indices of EdgeCoordStart.
 	EdgeHandles []uint64 `json:"-"`
-
-	// WithinOneWay is true when both places lie on the same way and the route
-	// follows it from one to the other.
-	WithinOneWay bool `json:"-"`
 
 	// EdgeCoordStart[i] is the index in Coordinates[] where way i begins, also for
 	// ways of which the route only uses a part. The last one ends with the line.

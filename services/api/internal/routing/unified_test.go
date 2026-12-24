@@ -134,7 +134,7 @@ func TestFindRouteUnified_MultiEdgePath(t *testing.T) {
 		t.Errorf("pass0 totalCost should be > 0, got %f", pass0.totalCost)
 	}
 
-	trackIndex := buildTrackIndexUnified(pass0.state, dst, 0)
+	trackIndex := buildTrackIndexUnified(pass0.state, dst, noParent)
 	if trackIndex == nil {
 		t.Fatal("trackIndex should not be nil")
 	}
@@ -239,7 +239,7 @@ func TestRetrackUnified_CoordinateCount(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pass0 failed: %v", err)
 	}
-	trackIndex := buildTrackIndexUnified(pass0.state, dst, 0)
+	trackIndex := buildTrackIndexUnified(pass0.state, dst, noParent)
 
 	pass1, err := findRouteUnified(context.Background(), reader, nil, nil, src, dst, cfg, 0, pass0.totalCost*cfg.Pass0Coefficient*cfg.Pass0Coefficient, trackIndex, nil, nil)
 	if err != nil {
@@ -321,7 +321,7 @@ func TestRetrackUnified_AscentDescent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pass0 failed: %v", err)
 	}
-	trackIndex := buildTrackIndexUnified(pass0.state, dst, 0)
+	trackIndex := buildTrackIndexUnified(pass0.state, dst, noParent)
 
 	pass1, err := findRouteUnified(context.Background(), reader, nil, nil, src, dst, cfg, 0, pass0.totalCost*cfg.Pass0Coefficient*cfg.Pass0Coefficient, trackIndex, nil, nil)
 	if err != nil {
@@ -358,7 +358,7 @@ func TestBuildTrackIndex_RemainingCosts(t *testing.T) {
 		t.Fatalf("pass0 failed: %v", err)
 	}
 
-	trackIndex := buildTrackIndexUnified(pass0.state, dst, 0)
+	trackIndex := buildTrackIndexUnified(pass0.state, dst, noParent)
 	if trackIndex == nil {
 		t.Fatal("trackIndex must not be nil")
 	}
@@ -439,7 +439,7 @@ func TestFindRouteUnified_BasicRoute(t *testing.T) {
 		t.Error("pass0 cost should be > 0")
 	}
 
-	trackIndex := buildTrackIndexUnified(pass0.state, dst, 0)
+	trackIndex := buildTrackIndexUnified(pass0.state, dst, noParent)
 	if trackIndex == nil {
 		t.Fatal("trackIndex should not be nil")
 	}
@@ -581,7 +581,7 @@ func retrackViaFullRoute(t *testing.T, g *graph.Graph) *RouteResult {
 	if err != nil {
 		t.Fatalf("pass0 failed: %v", err)
 	}
-	trackIndex := buildTrackIndexUnified(pass0.state, dst, 0)
+	trackIndex := buildTrackIndexUnified(pass0.state, dst, noParent)
 
 	pass1, err := findRouteUnified(context.Background(), reader, nil, nil, src, dst, cfg, 0, pass0.totalCost*cfg.Pass0Coefficient*cfg.Pass0Coefficient, trackIndex, nil, nil)
 	if err != nil {

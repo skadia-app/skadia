@@ -26,11 +26,33 @@ func TestSnapToEdge_Basic(t *testing.T) {
 	if ve.CostA < 0 || ve.CostB < 0 {
 		t.Errorf("costs should be >= 0: CostA=%.4f, CostB=%.4f", ve.CostA, ve.CostB)
 	}
-	if ve.StateA.BestCost != ve.CostA {
-		t.Errorf("StateA.BestCost (%.4f) != CostA (%.4f)", ve.StateA.BestCost, ve.CostA)
-	}
-	if ve.StateB.BestCost != ve.CostB {
-		t.Errorf("StateB.BestCost (%.4f) != CostB (%.4f)", ve.StateB.BestCost, ve.CostB)
+}
+
+// The climb counts in the direction of travel: up to the place when it is a
+// destination, down from it when it is a start. A penalty applies to both.
+func TestSnapToEdge_CostOfTheParts(t *testing.T) {
+	r, cfg := newTestRouter(threeWays()), simpleCostConfig()
+	const halfM, climbCost = 759.2, 500
+	cfg.UphillCost = 100
+	for _, penalty := range []float32{1, 1.5} {
+		cfg.WayPenalties = map[int64]float32{12345: penalty}
+		ve, err := r.snapToEdge(47, 11.01, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		low, high := ve.StateA, ve.StateB
+		toPlaceUp, toPlaceDown := ve.CostA, ve.CostB
+		if ve.Proj.EleA_dm > ve.Proj.EleB_dm {
+			low, high, toPlaceUp, toPlaceDown = high, low, toPlaceDown, toPlaceUp
+		}
+		for name, c := range map[string][2]float64{
+			"up to the place":     {float64(toPlaceUp), halfM + climbCost},
+			"down to the place":   {float64(toPlaceDown), halfM},
+			"up from the place":   {float64(high.BestCost), halfM + climbCost},
+			"down from the place": {float64(low.BestCost), halfM},
+		} {
+			assertInDelta(t, c[1]*float64(penalty), c[0], 1, name)
+		}
 	}
 }
 
@@ -88,10 +110,10 @@ func TestSameEdgeRoute(t *testing.T) {
 	}
 
 	if srcVE.Proj.EdgeIdx != dstVE.Proj.EdgeIdx || srcVE.Proj.TileID != dstVE.Proj.TileID {
-		t.Skip("projections landed on different edges — not a same-edge test")
+		t.Fatal("two places on one way are on different edges")
 	}
 
-	result := r.routeSameEdge(srcVE, dstVE, cfg)
+	result := r.routeSameEdge(srcVE, dstVE.Proj, cfg)
 	if result == nil {
 		t.Fatal("routeSameEdge returned nil")
 	}
@@ -150,16 +172,16 @@ func TestSameEdgeRoute_Reversed(t *testing.T) {
 	}
 
 	if srcVE.Proj.EdgeIdx != dstVE.Proj.EdgeIdx || srcVE.Proj.TileID != dstVE.Proj.TileID {
-		t.Skip("projections landed on different edges — not a same-edge test")
+		t.Fatal("two places on one way are on different edges")
 	}
 
 	// Verify src is at higher fraction (closer to Node 1) than dst (closer to Node 0)
 	if srcVE.Proj.FractionAB <= dstVE.Proj.FractionAB {
-		t.Skipf("src fraction (%.3f) not > dst fraction (%.3f) — not the reversed case",
+		t.Fatalf("src fraction (%.3f) not > dst fraction (%.3f) — not the reversed case",
 			srcVE.Proj.FractionAB, dstVE.Proj.FractionAB)
 	}
 
-	result := r.routeSameEdge(srcVE, dstVE, cfg)
+	result := r.routeSameEdge(srcVE, dstVE.Proj, cfg)
 	if result == nil {
 		t.Fatal("routeSameEdge returned nil")
 	}
@@ -236,7 +258,7 @@ func TestRetrackUnified_VirtualEndpoints(t *testing.T) {
 	}
 
 	// Pass1
-	trackIndex := buildTrackIndexUnified(res0.state, res0.bestDstNode, 0)
+	trackIndex := buildTrackIndexUnified(res0.state, res0.bestDstNode, noParent)
 	pass1MaxCost := res0.totalCost * cfg.Pass0Coefficient * cfg.Pass0Coefficient
 	res1, err := findRouteUnified(context.Background(), reader, srcVE, dstVE, 0, 0,
 		cfg, 0, pass1MaxCost, trackIndex, nil, nil)

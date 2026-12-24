@@ -242,23 +242,29 @@ func makeWays(nodes [][2]float64, ways []testWay) *graph.Graph {
 	for _, n := range nodes {
 		all = append(all, [3]float64{n[0], n[1], 5000})
 	}
-	edges, lines := [][4]int{{0, 1, 7650, 16}, {1, 0, 7650, 16}}, map[[3]int][][2]float64{}
+	edges, lines := [][4]int{{0, 1, 7650, 16}, {1, 0, 7650, 16}}, map[[3]int][][][2]float64{}
 	for _, w := range ways {
 		line := slices.Concat([][2]float64{nodes[w.from]}, w.between, [][2]float64{nodes[w.to]})
 		cm, from, to := lengthCm(line), w.from+2, w.to+2
 		edges = append(edges, [4]int{from, to, cm, 16})
-		lines[[3]int{from, to, cm}] = line
+		lines[[3]int{from, to, cm}] = append(lines[[3]int{from, to, cm}], line)
 		if !w.oneway {
 			edges = append(edges, [4]int{to, from, cm, 16})
 			back := slices.Clone(line)
 			slices.Reverse(back)
-			lines[[3]int{to, from, cm}] = back
+			lines[[3]int{to, from, cm}] = append(lines[[3]int{to, from, cm}], back)
 		}
 	}
 	g := makeTestGraph(all, edges)
 	for node := range g.NodeCount {
 		for edge := g.Offsets[node]; edge < g.Offsets[node+1]; edge++ {
-			for _, p := range lines[[3]int{int(node), int(g.Targets[edge]), int(g.EdgeDist[edge])}] {
+			// Ways of equal length between two nodes keep their order.
+			key := [3]int{int(node), int(g.Targets[edge]), int(g.EdgeDist[edge])}
+			var line [][2]float64
+			if len(lines[key]) > 0 {
+				line, lines[key] = lines[key][0], lines[key][1:]
+			}
+			for _, p := range line {
 				g.EdgeGeomLat = append(g.EdgeGeomLat, int32(math.Round(p[0]*1e7)))
 				g.EdgeGeomLon = append(g.EdgeGeomLon, int32(math.Round(p[1]*1e7)))
 			}
@@ -617,6 +623,9 @@ func newTestRouterWithTileGraphs(t *testing.T, graphs map[uint32]*graph.Graph) *
 			}
 		}
 		tile := makeTestGraph(nodes, edges)
+		if slices.Min(tile.NodeEle) < slices.Max(tile.NodeEle) {
+			addSlopes(tile, 0)
+		}
 		tile.TileID, tile.Version = tileID, graph.FormatVersion
 		border := graph.IdentifyBorderNodes(tileID, tile.NodeLat, tile.NodeLon, graph.BorderBuffer)
 		tile.BorderIndex = graph.BuildBorderNodeIndex(border, tile.NodeLat, tile.NodeLon)

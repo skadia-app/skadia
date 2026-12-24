@@ -423,6 +423,9 @@ func DecodeIsReverse(v uint64) bool { return (v>>61)&1 == 1 }
 // the way itself.
 func WithoutDirection(v uint64) uint64 { return v &^ (1 << 61) }
 
+// OppositeDirection returns the tags of the same way in its other direction.
+func OppositeDirection(v uint64) uint64 { return v ^ (1 << 61) }
+
 func clamp(v, lo, hi int) int {
 	if v < lo {
 		return lo

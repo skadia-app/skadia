@@ -229,10 +229,13 @@ func TestRoute_ContextCancelled_ReturnsEarly(t *testing.T) {
 	nodes := [][3]float64{
 		{47.0, 11.0, 5000},
 		{47.1, 11.1, 5000},
+		{47.2, 11.2, 5000},
 	}
 	edges := [][4]int{
-		{0, 1, 100000, 16},
-		{1, 0, 100000, 16},
+		{0, 1, 1350000, 16},
+		{1, 0, 1350000, 16},
+		{1, 2, 1350000, 16},
+		{2, 1, 1350000, 16},
 	}
 
 	g := makeTestGraph(nodes, edges)
@@ -244,7 +247,7 @@ func TestRoute_ContextCancelled_ReturnsEarly(t *testing.T) {
 
 	_, err := r.Route(ctx, RouteRequest{
 		FromLat: 47.0, FromLon: 11.0,
-		ToLat: 47.1, ToLon: 11.1,
+		ToLat: 47.2, ToLon: 11.2,
 	}, cfg)
 
 	if err == nil {
@@ -966,7 +969,7 @@ func TestAddApproach_NilDemSvc_FallsBackToProjectionEle(t *testing.T) {
 // The profile distance axis must span [0, result.DistanceM] and the elevation
 // values must match the src/dst projection elevation from the route coordinates.
 func TestRouteSameEdge_ProfileTwoPoints(t *testing.T) {
-	// Two nodes on an edge; route from very close src to very close dst so
+	// Two nodes on an edge; route between two places on it so
 	// same-edge shortcut triggers. Use identical lat/lon nodes on the same edge
 	// with a meaningful elevation difference.
 	nodes := [][3]float64{
@@ -982,11 +985,11 @@ func TestRouteSameEdge_ProfileTwoPoints(t *testing.T) {
 	cfg := simpleCostConfig()
 
 	ctx := context.Background()
-	// Route from src (very close to node 0) to dst (very close to node 1).
+	// Route between two places in the middle of the way.
 	// Both project onto the same edge → routeSameEdge triggered.
 	result, err := r.Route(ctx, RouteRequest{
-		FromLat: 47.0, FromLon: 11.0,
-		ToLat: 47.01, ToLon: 11.0,
+		FromLat: 47.001, FromLon: 11.0,
+		ToLat: 47.009, ToLon: 11.0,
 	}, cfg)
 	if err != nil {
 		t.Fatalf("Route failed: %v", err)
@@ -1101,7 +1104,7 @@ func TestRouteSameEdge_FullResolutionCoordsAndProfile(t *testing.T) {
 			srcVE.Proj.EdgeHandle, dstVE.Proj.EdgeHandle)
 	}
 
-	result := r.routeSameEdge(srcVE, dstVE, cfg)
+	result := r.routeSameEdge(srcVE, dstVE.Proj, cfg)
 	if result == nil {
 		t.Fatal("routeSameEdge returned nil")
 	}
@@ -1162,7 +1165,7 @@ func TestRouteSameEdge_ReversedDirection_ProfileAscends(t *testing.T) {
 			srcVE.Proj.FractionAB, dstVE.Proj.FractionAB)
 	}
 
-	result := r.routeSameEdge(srcVE, dstVE, cfg)
+	result := r.routeSameEdge(srcVE, dstVE.Proj, cfg)
 	if result == nil {
 		t.Fatal("routeSameEdge returned nil")
 	}

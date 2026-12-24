@@ -2,6 +2,7 @@ package handler
 
 import (
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/geo"
@@ -30,27 +31,35 @@ func metersBetween(a, b []float64) float64 {
 	return geo.DistanceHaversine(a[1], a[0], b[1], b[0])
 }
 
-// The junction at 12.10, 48.99 lies on the way next to the start's own way. A
-// loop only to there and back is too short to be suggested.
-func TestSuggestRoutes_NoLoopToTheNextJunction(t *testing.T) {
-	const body = `{"start":[12.10,48.9723],"target_distance_m":7000,"profile":"hiking","target_ascent_m":20,"max_variants":5}`
-	for _, s := range suggestFrom(t, body) {
-		if metersBetween(s.ViaPoint[:], []float64{12.10, 48.99}) < 1 {
-			t.Errorf("%s turns at the next junction: %s, %.0f m", s.VariantID, s.LoopQuality, s.DistanceM)
-		}
-	}
-}
-
-// The start lies in the middle of the way between 12.118 and 12.136. A loop can
-// come back over that way alone, but not over parts of it and of the next one.
-func TestRouteBack_OverTheWayOfTheStart(t *testing.T) {
+// The start lies in the middle of a way, and the way out begins at its nearer
+// end. The way back to the start only uses a part of that way. The turns are its
+// other end, the junction after that one and the one on the opposite side.
+func TestSuggestRoundTripVariant_ThereAndBackIsNoLoop(t *testing.T) {
 	router := newTestRoutingHandler(t).Router
-	cfg := &routing.CostConfig{EdgeCost: func(_, _ uint64) routing.EdgeCostFactors { return routing.EdgeCostFactors{Flat: 1} }}
-	start := routing.LatLon{Lat: 48.972, Lon: 12.127}
-	if route, err := routeBack(t.Context(), router, routing.LatLon{Lat: 48.972, Lon: 12.134}, start, cfg); err != nil || route.DistanceM < 400 {
-		t.Errorf("way back within one way: %v", err)
+	cfg, err := routing.BuildCostConfig(routing.ProfileConfig{Profile: "hiking"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := routeBack(t.Context(), router, routing.LatLon{Lat: 48.972, Lon: 12.112}, start, cfg); err == nil {
-		t.Error("way back over parts of two ways must be rejected")
+	start := routing.LatLon{Lat: 48.975, Lon: 12.10}
+	nodes, rs, _, err := router.FindReachableWithCoords(t.Context(), start.Lat, start.Lon, cfg, 1e6, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, turnLat := range []float64{48.981, 48.99, 48.954} {
+		i := slices.IndexFunc(nodes, func(n routing.ReachableNode) bool {
+			return metersBetween([]float64{n.Lon, n.Lat}, []float64{start.Lon, turnLat}) < 1
+		})
+		if i < 0 {
+			t.Fatalf("turn at %v not reachable", turnLat)
+		}
+		loop, err := suggestRoundTripVariant(t.Context(), router, rs, start.Lat, start.Lon, &nodes[i], 0, cfg,
+			DefaultRoundTripOptions(), routing.ProfileBaselineAvgFlat("hiking"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if loop.OverlapPct != 1 || loop.LoopQuality == LoopQualityLoop || loop.AvgFlatLeg2 == 0 {
+			t.Errorf("turn at %v: %s, overlap %.2f, quality of the way back %.2f",
+				turnLat, loop.LoopQuality, loop.OverlapPct, loop.AvgFlatLeg2)
+		}
 	}
 }
