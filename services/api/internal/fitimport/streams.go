@@ -77,40 +77,7 @@ func ExtractStreams(records []*mesgdef.Record, fieldDescs []*mesgdef.FieldDescri
 			sp.DeviceIndex = &v
 		}
 
-		// --- FIT SDK — Running Dynamics (extended) ---
-
-		// Step Length (uint16, Scale: 10 → mm, REAL because fractional)
-		if rec.StepLength != basetype.Uint16Invalid {
-			v := rec.StepLengthScaled()
-			sp.StepLengthMm = &v
-		}
-
-		// Vertical Ratio (uint16, Scale: 100 → %)
-		if rec.VerticalRatio != basetype.Uint16Invalid {
-			v := rec.VerticalRatioScaled()
-			sp.VerticalRatioPct = &v
-		}
-
-		// Stance Time Balance (uint16, Scale: 100 → %)
-		if rec.StanceTimeBalance != basetype.Uint16Invalid {
-			v := rec.StanceTimeBalanceScaled()
-			sp.StanceTimeBalancePct = &v
-		}
-
-		// Cycle Length — prefer CycleLength16 (uint16, Scale: 100 → m) over CycleLength (uint8, Scale: 100 → m)
-		if rec.CycleLength16 != basetype.Uint16Invalid {
-			v := rec.CycleLength16Scaled()
-			sp.CycleLengthM = &v
-		} else if rec.CycleLength != basetype.Uint8Invalid {
-			v := rec.CycleLengthScaled()
-			sp.CycleLengthM = &v
-		}
-
-		// Fractional Cadence (uint8, Scale: 128 → rpm)
-		if rec.FractionalCadence != basetype.Uint8Invalid {
-			v := rec.FractionalCadenceScaled()
-			sp.FractionalCadence = &v
-		}
+		applyRecordExtendedRunningDynamics(&sp, rec)
 
 		// --- FIT SDK — Pedal Analytics ---
 
@@ -650,6 +617,43 @@ func applyRecordTerrainAndMovement(sp *model.StreamPoint, rec *mesgdef.Record) {
 	if rec.AscentRate != basetype.Sint32Invalid {
 		v := rec.AscentRateScaled()
 		sp.AscentRateMs = &v
+	}
+}
+
+// applyRecordExtendedRunningDynamics sets step length, vertical ratio, stance
+// time balance, cycle length and fractional cadence of a record.
+func applyRecordExtendedRunningDynamics(sp *model.StreamPoint, rec *mesgdef.Record) {
+	// Step Length (uint16, Scale: 10 → mm, REAL because fractional)
+	if rec.StepLength != basetype.Uint16Invalid {
+		v := rec.StepLengthScaled()
+		sp.StepLengthMm = &v
+	}
+
+	// Vertical Ratio (uint16, Scale: 100 → %)
+	if rec.VerticalRatio != basetype.Uint16Invalid {
+		v := rec.VerticalRatioScaled()
+		sp.VerticalRatioPct = &v
+	}
+
+	// Stance Time Balance (uint16, Scale: 100 → %)
+	if rec.StanceTimeBalance != basetype.Uint16Invalid {
+		v := rec.StanceTimeBalanceScaled()
+		sp.StanceTimeBalancePct = &v
+	}
+
+	// Cycle Length — prefer CycleLength16 (uint16, Scale: 100 → m) over CycleLength (uint8, Scale: 100 → m)
+	if rec.CycleLength16 != basetype.Uint16Invalid {
+		v := rec.CycleLength16Scaled()
+		sp.CycleLengthM = &v
+	} else if rec.CycleLength != basetype.Uint8Invalid {
+		v := rec.CycleLengthScaled()
+		sp.CycleLengthM = &v
+	}
+
+	// Fractional Cadence (uint8, Scale: 128 → rpm)
+	if rec.FractionalCadence != basetype.Uint8Invalid {
+		v := rec.FractionalCadenceScaled()
+		sp.FractionalCadence = &v
 	}
 }
 
