@@ -522,6 +522,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Accounts marked for deletion no longer appear in segment leaderboards and in the rides recorded on a segment, not even for administrators. Ranks, records and counts of the other riders follow in the background; if the account is restored, its rides return. Installations with several API processes should stop the old ones before the update, or the stored ranks may keep counting these accounts.
 - Daily averages of Garmin sensor values are removed from the database when an account is deleted. Before, days older than 30 days stayed in a derived table that only database administrators could read. The upgrade deletes them.
 - Skadia no longer stores the access tokens it receives when you sign in with Strava or Google, and the update removes the ones stored before. Signing in this way no longer needs `OAUTH_ENCRYPTION_KEY`: a provider that has a client ID and a client secret is offered after the update even if it was off because that key was missing. Keep the key if `SETTINGS_ENCRYPTION_KEY` is not set, because it then still protects the stored settings. `GET /api/v1/admin/settings` no longer returns `oauth_encryption_configured`.
+- The update removes stored API keys of AI model roles that no longer exist. No page showed them.
 
 ---
 
