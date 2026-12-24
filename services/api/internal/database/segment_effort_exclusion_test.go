@@ -324,7 +324,7 @@ func TestCountedEffortsWithoutStatistics(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(t.Context()) //nolint:errcheck
-	// Not committed, so no automatic ANALYZE sees them.
+	analyzeOtherAccount(t, tx)
 	for _, sql := range []string{
 		`INSERT INTO activities (user_id, sport_type, started_at) SELECT $1, 'cycling', $4::timestamptz + n * interval '1 hour' FROM generate_series(1, $5::int) n WHERE $2::uuid IS DISTINCT FROM $3::uuid`,
 		`INSERT INTO segment_efforts (segment_id, segment_version_id, activity_id, user_id, started_at, elapsed_time_s, sport_type)
