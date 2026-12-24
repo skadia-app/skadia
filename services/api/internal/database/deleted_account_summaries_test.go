@@ -327,3 +327,76 @@ func TestCollectionSummaryRebuildTakesTheRowFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The purge of an account rebuilds the numbers of every collection that loses
+// something with it, and neither changes nor waits for any other.
+func TestPurgeRebuildsOnlyTheCollectionsItChanges(t *testing.T) {
+	f := newSharedContentFixture(t)
+	ctx := t.Context()
+	publication := publishSearchTestCourse(t, f.db, f.goneID, "Test route", "purge")
+	f.exec(`UPDATE segments SET visibility = 'public' WHERE id = $1`, publication.CourseSegmentID)
+	ownPlace := createTargetPlaceFixture(t, f.db, f.strangerID, "Own place", "public", nil, `[10,1]`).ID
+	collections := map[string]string{}
+	collection := func(name string) string {
+		id := createTargetCollectionFixture(t, f.db, f.strangerID, "Tour with "+name, "public", nil).ID
+		addTargetCollectionMemberFixture(t, f.db, f.strangerID, id, "place", ownPlace, "member")
+		collections[name] = id
+		return id
+	}
+	for kind, id := range map[string]string{
+		"course":            f.drawnCourse("public", nil),
+		"place":             createTargetPlaceFixture(t, f.db, f.goneID, "Test place", "public", nil, `[20,1]`).ID,
+		"region":            createTargetRegionFixture(t, f.db, f.goneID, "Test region", "public", nil, `[[[30,1],[30.1,1],[30.1,1.1],[30,1]]]`).ID,
+		"collection":        createTargetCollectionFixture(t, f.db, f.goneID, "Test tour", "public", nil).ID,
+		"route_publication": publication.ID,
+	} {
+		addTargetCollectionMemberFixture(t, f.db, f.strangerID, collection(kind), kind, id, "member")
+	}
+	f.exec(`INSERT INTO target_collection_members (collection_id, member_kind, member_ref, binding_mode, membership_visibility, origin_key, role, added_by)
+		VALUES ($1, 'external_ref', 'test:entry', 'external_ref', 'inherit_collection', 'manual', 'member', $2)`, collection("an entry added by the account"), f.goneID)
+	f.exec(`UPDATE target_collections SET visibility = 'shared', access_scope_id = $2 WHERE id = $1`, collection("access through the account"), f.scopeID)
+	for _, id := range collections {
+		if err := pgx.BeginFunc(ctx, f.db.Pool, func(tx pgx.Tx) error { return rebuildTargetCollectionSummaryTx(ctx, tx, id) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	untouched := collection("nothing of the account")
+	delete(collections, "nothing of the account")
+	f.exec(`UPDATE target_collection_summary_projection SET owner_member_count = 77 WHERE collection_id = $1`, untouched)
+
+	f.exec(`UPDATE users SET deleted_at = now() - interval '31 days', is_active = false WHERE id = $1`, f.goneID)
+	editing, err := f.db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer editing.Rollback(context.Background()) //nolint:errcheck
+	if _, err := editing.Exec(ctx, `SELECT FROM target_collections WHERE id = $1 FOR UPDATE`, untouched); err != nil {
+		t.Fatal(err)
+	}
+	limited, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err := f.db.DeleteUserData(limited, f.goneID, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	stored := func(id string) (members int, visibility string, east float64) {
+		t.Helper()
+		if err := f.db.Pool.QueryRow(ctx, `SELECT owner_member_count, visibility, ST_XMax(bounds) FROM target_collection_summary_projection WHERE collection_id = $1`, id).
+			Scan(&members, &visibility, &east); err != nil {
+			t.Fatal(err)
+		}
+		return members, visibility, east
+	}
+	for name, id := range collections {
+		wantVisibility := "public"
+		if name == "access through the account" {
+			wantVisibility = "private"
+		}
+		if members, visibility, east := stored(id); members != 1 || visibility != wantVisibility || east != 10 {
+			t.Errorf("collection with %s: %d members, %s, up to longitude %v; want its own place only, %s", name, members, visibility, east, wantVisibility)
+		}
+	}
+	if members, _, _ := stored(untouched); members != 77 {
+		t.Errorf("collection with nothing of the account was rebuilt: %d members", members)
+	}
+}

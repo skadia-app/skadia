@@ -364,13 +364,6 @@ func TestPurgeLeavesNothingOfTheAccount(t *testing.T) {
 	}
 
 	other := seedPurgeAccount(t, pool, tables)
-	// The purge rebuilds the summaries of all collections, so the invented one
-	// of the other account has to be a real one.
-	if err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
-		return rebuildTargetCollectionSummariesTx(t.Context(), tx, `archived_at IS NULL`)
-	}); err != nil {
-		t.Fatal(err)
-	}
 	before := storedRows(t, pool, tables)
 	gone := seedPurgeAccount(t, pool, tables)
 	seeded := map[string]bool{}
