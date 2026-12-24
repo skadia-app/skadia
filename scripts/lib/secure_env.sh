@@ -17,6 +17,8 @@ _secure_env_warn_windows_mode_once() {
     local mode="$2"
     if [ "${_SECURE_ENV_WINDOWS_MODE_WARNED:-false}" != "true" ]; then
         _SECURE_ENV_WINDOWS_MODE_WARNED=true
+        # A caller that edits a copy names the file the user knows.
+        file="${SECURE_ENV_LABEL:-$file}"
         echo "WARN: $file permissions are ${mode:-non-POSIX} on Windows; POSIX 0600 is not enforced by Windows filesystems. Ensure $file is on an ACL-protected drive (NTFS/ReFS) restricted to your user." >&2
     fi
 }
@@ -101,7 +103,7 @@ secure_env_require_unique_keys() {
             else if (line[key] != $0 && !reported[key]++) printf " %s", key
         }' "$1")"
     [ -n "$keys" ] || return 0
-    echo "ERROR: $1 defines these keys more than once with different values:$keys" >&2
+    echo "ERROR: ${SECURE_ENV_LABEL:-$1} defines these keys more than once in different ways:$keys" >&2
     echo "Keep one line for each of them, then run this script again." >&2
     return 1
 }

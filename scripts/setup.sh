@@ -71,18 +71,28 @@ error()   { echo -e "${RED}[ERROR]${NC} $*"; }
 step()    { echo -e "\n${BOLD}${CYAN}══ $* ${NC}"; }
 skipped() { echo -e "${GREEN}[OK]${NC}    $* — already configured, skipping."; }
 
+# Setup collects all values in a draft and replaces .env once, after the last
+# check (install_setup_files). SETUP_ENV is the file values are read from and
+# written to. The private draft directory is removed however the run ends.
+SETUP_ENV=".env"
+SETUP_DRAFT_DIR=""
+
 # When Git Bash was launched from Explorer or PowerShell, its window closes as
 # soon as the script ends, including after an error, and the output would never
 # be seen. Pause on exit in interactive Windows sessions.
-pause_windows_window_on_exit() {
+finish_setup() {
     local status=$?
+    [ -z "$SETUP_DRAFT_DIR" ] || rm -rf "$SETUP_DRAFT_DIR" || true
+    if [ "$SETUP_ENV" != ".env" ]; then
+        warn "Setup did not finish. .env, garage/garage.toml and the HTTPS redirect were not changed." || true
+    fi
     if ! $QUIET && secure_env_is_windows_bash && [ -t 0 ]; then
         echo ""
         read -rp "Press Enter to close this window..." _close_window || true
     fi
     return "$status"
 }
-trap pause_windows_window_on_exit EXIT
+trap finish_setup EXIT
 
 # ─── Intro ────────────────────────────────────────────────────────────────────
 
@@ -130,19 +140,19 @@ ENV_VALUE_SAFE_HINT='Do not use $ # quotes backticks or backslashes, or leading/
 env_set() {
     local key="$1"
     local value="$2"
-    secure_env_set ".env" "$key" "$value" "$QUIET"
+    SECURE_ENV_LABEL=".env" secure_env_set "$SETUP_ENV" "$key" "$value" "$QUIET"
 }
 
 # env_get KEY — prints current value (empty string if not set or commented out)
 env_get() {
     local key="$1"
-    secure_env_get ".env" "$key"
+    secure_env_get "$SETUP_ENV" "$key"
 }
 
 # env_get_raw KEY — prints the text as written, to copy it to another key or edit it
 env_get_raw() {
     local key="$1"
-    secure_env_get_raw ".env" "$key"
+    secure_env_get_raw "$SETUP_ENV" "$key"
 }
 
 # env_replace_password URL_KEY OLD NEW — replaces a password inside a database URL
@@ -160,7 +170,7 @@ env_replace_password() {
 # env_is_set KEY — returns 0 if key exists with a non-empty value
 env_is_set() {
     local key="$1"
-    secure_env_is_set ".env" "$key"
+    secure_env_is_set "$SETUP_ENV" "$key"
 }
 
 env_is_set_or_file() {
@@ -187,7 +197,7 @@ env_get_secret_or_file() {
 
 env_key_exists() {
     local key="$1"
-    grep -q "^${key}=" .env 2>/dev/null
+    grep -q "^${key}=" "$SETUP_ENV" 2>/dev/null
 }
 
 path_contains_parent_traversal() {
@@ -228,7 +238,14 @@ canonicalize_path() {
     printf '%s%s\n' "$base" "$suffix"
 }
 
-secure_env_require_unique_keys .env
+# The state all decisions are based on, to notice a change by someone else.
+SETUP_DRAFT_DIR="$(umask 077 && mktemp -d .env.setup.XXXXXXXXXX)"
+if [ -f .env ]; then
+    secure_env_install_from_example .env "$SETUP_DRAFT_DIR/before"
+    SETUP_ENV="$SETUP_DRAFT_DIR/before"
+fi
+
+SECURE_ENV_LABEL=".env" secure_env_require_unique_keys "$SETUP_ENV"
 
 DEPLOYMENT_TARGET="${CLI_TARGET:-${SKADIA_DEPLOYMENT_TARGET:-}}"
 if [ -z "$DEPLOYMENT_TARGET" ]; then
@@ -415,11 +432,20 @@ render_garage_template() {
     printf '%s\n' "$content"
 }
 
+# check_private_file FILE — stops a quiet run when others can read FILE, but does
+# not change the mode yet. A link would be replaced by a file, so it is refused.
+check_private_file() {
+    if $QUIET || [ -L "$1" ]; then
+        secure_env_ensure_private "$1" true
+    fi
+}
+
+# ensure_garage_config — renders a missing or outdated garage.toml into the draft
 ensure_garage_config() {
     local file_rpc
     local file_token
     if [ -f garage/garage.toml ]; then
-        secure_env_ensure_private garage/garage.toml "$QUIET" || exit 1
+        check_private_file garage/garage.toml
         file_rpc="$(garage_toml_value garage/garage.toml rpc_secret)"
         file_token="$(garage_toml_value garage/garage.toml admin_token)"
         if [ -f garage/garage.toml.template ] \
@@ -427,7 +453,7 @@ ensure_garage_config() {
             # Only an unmodified copy of the template is rewritten; hand-edited
             # configs are left alone.
             if [ "$(render_garage_template garage/garage.toml.template "$file_rpc" "$file_token")" = "$(< garage/garage.toml)" ]; then
-                render_garage_config garage/garage.toml.template garage/garage.toml
+                render_garage_config garage/garage.toml.template "$SETUP_DRAFT_DIR/garage.toml"
                 ok "Regenerated garage/garage.toml with GARAGE_RPC_SECRET / GARAGE_ADMIN_TOKEN from .env."
                 info "Restart Garage if it is running: ./scripts/compose.sh restart garage"
             else
@@ -440,16 +466,15 @@ ensure_garage_config() {
     fi
 
     if [ -f garage/garage.toml.template ]; then
-        render_garage_config garage/garage.toml.template garage/garage.toml
+        render_garage_config garage/garage.toml.template "$SETUP_DRAFT_DIR/garage.toml"
         ok "Generated garage/garage.toml from template."
     else
         warn "garage/garage.toml.template not found — configure Garage manually."
     fi
 }
 
-write_https_redirect_config() {
-    mkdir -p traefik/dynamic
-    cat > traefik/dynamic/redirect.yml <<'TRAEFIK_EOF'
+render_https_redirect_config() {
+    cat > "$SETUP_DRAFT_DIR/redirect.yml" <<'TRAEFIK_EOF'
 # Generated by scripts/setup.sh. The setup script may replace or remove this file.
 http:
   middlewares:
@@ -482,6 +507,50 @@ remove_generated_redirect_config() {
         rm -f traefik/dynamic/redirect.yml
     else
         warn "traefik/dynamic/redirect.yml exists and was not generated by setup.sh; leaving it unchanged."
+    fi
+}
+
+stop_after_env_update() {
+    error ".env is already updated, but $1 could not be brought up to date. Fix the cause, then re-run setup."
+    exit 1
+}
+
+# install_setup_files — replaces .env with the draft, then puts the files that
+# depend on it in place. Nothing before this call changes any of them.
+install_setup_files() {
+    local toml="garage/garage.toml"
+    local redirect="traefik/dynamic/redirect.yml"
+    local blocked=""
+
+    if $GARAGE_INIT_REQUIRED; then
+        ensure_garage_config
+    fi
+    mkdir -p traefik/dynamic
+    [ ! -f "$SETUP_DRAFT_DIR/garage.toml" ] || [ -w garage ] || blocked="$toml"
+    [ ! -f "$SETUP_DRAFT_DIR/redirect.yml" ] || [ -w "$redirect" ] || { [ ! -e "$redirect" ] && [ -w traefik/dynamic ]; } || blocked="$redirect"
+    [ -f "$SETUP_DRAFT_DIR/redirect.yml" ] || [ -w traefik/dynamic ] \
+        || ! grep -q "Generated by scripts/setup.sh" "$redirect" 2>/dev/null || blocked="$redirect"
+    if [ -n "$blocked" ]; then
+        error "Cannot write $blocked. .env was not changed; fix the permissions, then re-run setup."
+        exit 1
+    fi
+    if [ -d .env ] || [ "$(cat .env 2>/dev/null; echo "$?")" != "$(cat "$SETUP_DRAFT_DIR/before" 2>/dev/null; echo "$?")" ]; then
+        error ".env was changed while setup was running and was not overwritten. Re-run setup."
+        exit 1
+    fi
+
+    mv -f "$SETUP_ENV" .env
+    SETUP_ENV=".env"
+    if [ -f "$SETUP_DRAFT_DIR/garage.toml" ]; then
+        mv -f "$SETUP_DRAFT_DIR/garage.toml" "$toml" || stop_after_env_update "$toml"
+    fi
+    if $GARAGE_INIT_REQUIRED && [ -f "$toml" ]; then
+        secure_env_ensure_private "$toml" "$QUIET" || stop_after_env_update "$toml"
+    fi
+    if [ -f "$SETUP_DRAFT_DIR/redirect.yml" ]; then
+        cat "$SETUP_DRAFT_DIR/redirect.yml" > "$redirect" || stop_after_env_update "$redirect"
+    else
+        remove_generated_redirect_config || stop_after_env_update "$redirect"
     fi
 }
 
@@ -969,25 +1038,24 @@ postgres_cluster_initialized() {
 }
 
 _env_created_now=false
-if [ ! -f .env ]; then
+SETUP_ENV="$SETUP_DRAFT_DIR/env"
+if [ ! -f "$SETUP_DRAFT_DIR/before" ]; then
     _env_created_now=true
     if [ -f .env.example ]; then
-        secure_env_install_from_example .env.example .env
+        secure_env_install_from_example .env.example "$SETUP_ENV"
         info "Created .env from .env.example."
     else
         warn ".env.example not found — create .env manually."
-        secure_env_install_from_example /dev/null .env
+        secure_env_install_from_example /dev/null "$SETUP_ENV"
     fi
-    # Marks a setup run that has not reached the summary yet. An aborted first
-    # run (Ctrl+C) leaves this marker behind, so the next run asks every install
-    # decision again instead of treating .env.example defaults as answers.
-    env_set "SKADIA_SETUP_STATE" "incomplete"
 else
-    secure_env_ensure_private .env "$QUIET"
+    check_private_file .env
+    secure_env_install_from_example "$SETUP_DRAFT_DIR/before" "$SETUP_ENV"
     ok ".env already exists."
 fi
 
-# Empty for installs set up before SKADIA_SETUP_STATE existed.
+# Empty for installs set up before SKADIA_SETUP_STATE existed, "incomplete" when
+# a run of an earlier version, which wrote .env step by step, was aborted.
 _setup_state_before="$(env_get "SKADIA_SETUP_STATE")"
 $_env_created_now && _setup_state_before="new"
 SETUP_RESUMED_INCOMPLETE=false
@@ -996,11 +1064,6 @@ if { [ "$_setup_state_before" = "incomplete" ] || [ "$_setup_state_before" = "ne
     if ! $_env_created_now; then
         warn "The previous setup run did not finish — all install decisions will be asked again (existing secrets are kept)."
     fi
-fi
-# Every interactive run marks .env as in progress until Step 17, so a run
-# aborted halfway (also with --reconfigure) is detected by the next run.
-if ! $QUIET; then
-    env_set "SKADIA_SETUP_STATE" "incomplete"
 fi
 
 env_matches_example_value() {
@@ -1439,8 +1502,6 @@ if [ "$DEPLOYMENT_MODE" = "development" ]; then
         env_set "DEV_AUTH" "false"
     fi
     ok "Development mode: Vite frontend URL configured, DEV_AUTH unchanged unless absent."
-    mkdir -p traefik/dynamic
-    remove_generated_redirect_config
 elif [ "$DEPLOYMENT_MODE" = "compose-local" ]; then
     DOMAIN="localhost"
     env_set "DOMAIN" "$DOMAIN"
@@ -1452,8 +1513,6 @@ elif [ "$DEPLOYMENT_MODE" = "compose-local" ]; then
     env_set "FRONTEND_URL" "http://localhost:${_configured_app_port}"
     env_set "DEV_AUTH" "false"
     ok "Local Compose mode: HTTP only, built app container, DEV_AUTH disabled."
-    mkdir -p traefik/dynamic
-    remove_generated_redirect_config
 elif ! $_domain_already_set; then
     CURRENT_DOMAIN=$(env_get "DOMAIN")
     DEFAULT_DOMAIN=${CURRENT_DOMAIN:-}
@@ -1513,7 +1572,7 @@ if [ "$DEPLOYMENT_MODE" = "compose-server" ]; then
             env_set "SKADIA_APP_BIND" "127.0.0.1"
             env_set "APP_URL" "https://$DOMAIN"
             env_set "FRONTEND_URL" "https://$DOMAIN"
-            write_https_redirect_config
+            render_https_redirect_config
             ok "Server Compose mode: domain=$DOMAIN, HTTPS via Let's Encrypt, DEV_AUTH disabled."
             ;;
         lan-http)
@@ -1523,8 +1582,6 @@ if [ "$DEPLOYMENT_MODE" = "compose-server" ]; then
             env_set "SKADIA_APP_BIND" "127.0.0.1"
             env_set "APP_URL" "http://$DOMAIN"
             env_set "FRONTEND_URL" "http://$DOMAIN"
-            mkdir -p traefik/dynamic
-            remove_generated_redirect_config
             ok "Server Compose mode: http://$DOMAIN on port 80 via the bundled proxy, no TLS, DEV_AUTH disabled."
             warn "Plain HTTP: logins and sessions are not encrypted. Do not expose port 80 to the internet."
             ;;
@@ -1532,8 +1589,6 @@ if [ "$DEPLOYMENT_MODE" = "compose-server" ]; then
             env_set "TRAEFIK_ENTRYPOINT" "web"
             env_set "TRAEFIK_TLS_ENABLED" "false"
             env_set "TRAEFIK_CERTRESOLVER" ""
-            mkdir -p traefik/dynamic
-            remove_generated_redirect_config
 
             _existing_app_url="$(env_get "APP_URL")"
             _proxy_scheme="https"
@@ -2099,7 +2154,6 @@ if ! $_storage_already_set; then
             if ! env_is_set "S3_FORCE_PATH_STYLE"; then env_set "S3_FORCE_PATH_STYLE" "true"; fi
             ensure_local_garage_s3_credentials
             ok "Storage: Local Garage S3 selected."
-            ensure_garage_config
             STORAGE_LABEL="Garage (local S3)"
             GARAGE_INIT_REQUIRED=true
             ;;
@@ -2140,7 +2194,6 @@ else
             if ! env_is_set "S3_REGION"; then env_set "S3_REGION" "us-east-1"; fi
             if ! env_is_set "S3_FORCE_PATH_STYLE"; then env_set "S3_FORCE_PATH_STYLE" "true"; fi
             ensure_local_garage_s3_credentials
-            ensure_garage_config
             STORAGE_LABEL="Garage (local S3)"
             ;;
         s3-external)
@@ -2162,7 +2215,6 @@ else
                 if ! env_is_set "S3_REGION"; then env_set "S3_REGION" "us-east-1"; fi
                 if ! env_is_set "S3_FORCE_PATH_STYLE"; then env_set "S3_FORCE_PATH_STYLE" "true"; fi
                 ensure_local_garage_s3_credentials
-                ensure_garage_config
                 STORAGE_LABEL="Garage (local S3)"
             else
                 env_set "SKADIA_STORAGE_MODE" "s3-external"
@@ -2494,11 +2546,11 @@ if ! $_admin_already_set; then
             done
 
             # Ensure the block is present in .env
-            if ! grep -q "^# Bootstrap admin" .env 2>/dev/null && \
-               ! grep -q "BOOTSTRAP_ADMIN_USER" .env 2>/dev/null; then
-                echo "" >> .env
-                echo "# Bootstrap admin (optional, consumed on first start when no users exist)" >> .env
-                echo "# SECURITY: Remove BOOTSTRAP_ADMIN_PASSWORD after first start" >> .env
+            if ! grep -q "^# Bootstrap admin" "$SETUP_ENV" 2>/dev/null && \
+               ! grep -q "BOOTSTRAP_ADMIN_USER" "$SETUP_ENV" 2>/dev/null; then
+                echo "" >> "$SETUP_ENV"
+                echo "# Bootstrap admin (optional, consumed on first start when no users exist)" >> "$SETUP_ENV"
+                echo "# SECURITY: Remove BOOTSTRAP_ADMIN_PASSWORD after first start" >> "$SETUP_ENV"
             fi
             env_set "BOOTSTRAP_ADMIN_USER"     "$_admin_user"
             env_set "BOOTSTRAP_ADMIN_EMAIL"    "$_admin_email"
@@ -2660,25 +2712,25 @@ fi
 
 step "Step 16: Compose render check"
 
+# Compose checks exactly the file that is installed afterwards.
+env_set "SKADIA_SETUP_STATE" "complete"
 _compose_file_for_check="$(env_get "COMPOSE_FILE")"
 _compose_profiles_for_check="$(env_get "COMPOSE_PROFILES")"
 _compose_separator_for_check="$(env_get "COMPOSE_PATH_SEPARATOR")"
 if COMPOSE_FILE="${_compose_file_for_check:-docker-compose.yml}" \
    COMPOSE_PROFILES="${_compose_profiles_for_check:-}" \
    COMPOSE_PATH_SEPARATOR="${_compose_separator_for_check:-:}" \
-   "$RUNTIME" compose config >/dev/null; then
+   "$RUNTIME" compose --env-file "$SETUP_ENV" config >/dev/null; then
     ok "Compose configuration renders successfully."
 else
     error "Compose configuration did not render. Review .env and docker-compose.yml."
     exit 1
 fi
+install_setup_files
 
 # ─── Step 17: Local Garage initialization ─────────────────────────────────────
 
 step "Step 17: Local Garage initialization"
-
-# .env is final at this point; later steps only start containers.
-env_set "SKADIA_SETUP_STATE" "complete"
 
 GARAGE_INIT_DONE=false
 if ! $GARAGE_INIT_REQUIRED; then

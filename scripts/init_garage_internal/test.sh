@@ -397,7 +397,7 @@ cp "$garage_endpoint_external/.env" "$garage_endpoint_external/before"
 if (cd "$garage_endpoint_external" && ./scripts/init-garage.sh --start >"$garage_endpoint_external/out" 2>&1); then
     fail "init-garage accepted two values for one key"
 fi
-assert_contains "more than once with different values: S3_SECRET_KEY" "$garage_endpoint_external/out"
+assert_contains "more than once in different ways: S3_SECRET_KEY" "$garage_endpoint_external/out"
 cmp "$garage_endpoint_external/before" "$garage_endpoint_external/.env" || fail "init-garage changed an ambiguous .env"
 rm -rf "$garage_endpoint_external"
 

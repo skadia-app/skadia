@@ -28,6 +28,7 @@ t3.json
 .superpowers/
 
 .env
+.env.setup.*
 .envrc
 docker-compose.override.yml
 

@@ -973,7 +973,7 @@ ENV
     if run_setup "$tmp"; then
         fail "external S3 quiet setup accepted local Garage endpoint"
     fi
-    assert_env "$tmp/.env" "S3_ENDPOINT" ""
+    assert_env "$tmp/.env" "S3_ENDPOINT" "http://garage:3900"
     assert_contains "External S3 requires S3_ENDPOINT" "$tmp/out"
 }
 
@@ -1390,6 +1390,8 @@ test_static_install_defaults_are_compose_safe() {
     assert_contains 'SKADIA_APP_BIND=127.0.0.1' "$ROOT/.env.example"
     assert_contains 'profiles: ["proxy"]' "$ROOT/docker-compose.yml"
     assert_contains 'data/' "$ROOT/.dockerignore"
+    assert_contains '.env.setup.*' "$ROOT/.dockerignore"
+    assert_contains '.env.setup.*' "$ROOT/.gitignore"
     assert_contains 'frontend/node_modules/' "$ROOT/.dockerignore"
     assert_contains 'services/api/vendor/' "$ROOT/.dockerignore"
     assert_contains '  proxy:' "$ROOT/docker-compose.yml"
@@ -1439,7 +1441,7 @@ test_template_readonly_url_does_not_contain_placeholder_password() {
 
 test_setup_does_not_source_dotenv_when_rendering_garage_config() {
     assert_not_contains "source .env" "$ROOT/scripts/setup.sh"
-    assert_contains "render_garage_config garage/garage.toml.template garage/garage.toml" "$ROOT/scripts/setup.sh"
+    assert_contains 'render_garage_config garage/garage.toml.template "$SETUP_DRAFT_DIR/garage.toml"' "$ROOT/scripts/setup.sh"
 }
 
 test_hook_activation_supports_git_worktrees() {
@@ -2041,21 +2043,324 @@ ENV
     chmod 0600 "$file"
 }
 
-test_aborted_first_run_reasks_install_decisions() {
+# Runs $3 before the command $2 of the fixture $1.
+stub_command() {
+    local dir="$1/bin" name="$2" real
+    if [ -e "$dir/$name" ] && ! grep -q '^# stub_command$' "$dir/$name"; then mv "$dir/$name" "$dir/real-$name"; fi
+    real="$dir/real-$name"
+    [ -e "$real" ] || real="$(command -v "$name")"
+    printf '#!/usr/bin/env bash\n# stub_command\n%s\nexec "%s" "$@"\n' "$3" "$real" > "$dir/$name"
+    chmod +x "$dir/$name"
+}
+
+# Prints mode and content of the files setup installs, to compare two states.
+setup_files_snapshot() {
+    local file
+    for file in .env garage/garage.toml traefik/dynamic/redirect.yml; do
+        if [ -e "$1/$file" ]; then
+            echo "== $file $(stat -c '%a' "$1/$file")"
+            cat "$1/$file"
+        else
+            echo "== $file absent"
+        fi
+    done
+}
+
+assert_no_setup_leftovers() {
+    [ -z "$(find "$1" -name '.env.setup.*' -o -name '.*.tmp.*')" ] || fail "leftovers: $(find "$1" -name '.*')"
+}
+
+assert_setup_changed_nothing() {
+    setup_files_snapshot "$1" > "$1/after"
+    diff "$1/before" "$1/after" || fail "an unfinished setup run changed its files"
+    assert_no_setup_leftovers "$1"
+}
+
+# Runs setup with the answers $2 and further arguments, ends stdin at the next
+# question and checks that no question up to there found a changed file.
+abort_setup_at_last_question() {
+    local tmp="$1"
+    local input="$2"
+    shift 2
+    setup_files_snapshot "$tmp" > "$tmp/before"
+    {
+        declare -f setup_files_snapshot
+        cat <<'SH'
+if [[ "$0" == */scripts/setup.sh ]]; then
+    read() {
+        if [[ "$1" == -*p ]]; then
+            printf '%s\n' "$2" >> "$SETUP_TEST_DIR/asked"
+            setup_files_snapshot "$SETUP_TEST_DIR" | diff "$SETUP_TEST_DIR/before" - > /dev/null \
+                || printf '%s\n' "$2" >> "$SETUP_TEST_DIR/changed"
+        fi
+        builtin read "$@"
+    }
+fi
+SH
+    } > "$tmp/hook.sh"
+    if SETUP_TEST_DIR="$tmp" BASH_ENV="$tmp/hook.sh" run_setup_interactive_input "$tmp" "$input" "$@"; then
+        fail "setup finished although an answer was missing"
+    fi
+    [ ! -e "$tmp/changed" ] || fail "files changed before: $(cat "$tmp/changed")"
+    [ "$(wc -l < "$tmp/asked")" -eq "$(($(wc -l <<<"$input")))" ] || fail "unexpected questions: $(cat "$tmp/asked")"
+    assert_setup_changed_nothing "$tmp"
+}
+
+test_aborted_first_install_leaves_no_files() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    install_fake_init_garage "$tmp"
+
+    # HTTPS server with Garage, SMTP and admin account; stops when the admin
+    # password has to be repeated.
+    abort_setup_at_last_question "$tmp" $'2\n1\nskadia.example.invalid\nops@example.invalid\n1\n1\nn\nn\n2\n1\nmail.example.invalid\n\nuser\nmailpass1\nfrom@example.invalid\n1\n1\n1\nadmin_1\nadmin@example.invalid\nlong-password-1\n'
+
+    assert_contains "Confirm password" "$tmp/asked"
+    [ ! -e "$tmp/.env" ] || fail "an aborted first install left .env"
+}
+
+test_aborted_reconfigure_keeps_the_finished_install() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    install_fake_init_garage "$tmp"
+    printf '#!/usr/bin/env bash\necho "LISTEN 0 128 127.0.0.1:8080 0.0.0.0:*"\n' > "$tmp/bin/ss"
+    write_completed_local_env "$tmp/.env"
+    sed 's/^SKADIA_DEPLOYMENT_MODE=.*/SKADIA_DEPLOYMENT_MODE=compose-server/; s/^SKADIA_STORAGE_MODE=.*/SKADIA_STORAGE_MODE=s3-local-garage/; s/^STORAGE_BACKEND=.*/STORAGE_BACKEND=s3/' \
+        "$tmp/.env" > "$tmp/new" && mv "$tmp/new" "$tmp/.env"
+    cat >> "$tmp/.env" <<'ENV'
+SKADIA_SERVER_TLS_MODE=letsencrypt
+DOMAIN=skadia.example.invalid
+ACME_EMAIL=ops@example.invalid
+REGISTRATION_MODE=invite
+S3_ENDPOINT=http://garage:3900
+S3_ACCESS_KEY=old-access
+S3_SECRET_KEY=old-secret
+SKADIA_SETUP_STATE=complete
+ENV
+    printf 'edited = true\n' > "$tmp/garage/garage.toml"
+    mkdir -p "$tmp/traefik/dynamic"
+    printf '# Generated by scripts/setup.sh.\n' > "$tmp/traefik/dynamic/redirect.yml"
+    # Not even a mode changes before the run is complete.
+    chmod 0644 "$tmp/.env" "$tmp/garage/garage.toml"
+
+    # Own proxy, external S3, open registration changed to approval; stops at
+    # the question for another port.
+    SKADIA_TEST_KEEP_ENV_MODE=true abort_setup_at_last_question "$tmp" $'2\n3\n\ny\n\n10.0.0.6\n\n\nn\nn\n3\nhttps://s3.example.invalid\neu-test-1\n\n\n\n\n\nnew-access\nnew-secret\n2\n2\ny\n2\n' --reconfigure
+    assert_contains "Use alternative host port" "$tmp/asked"
+
+    # The next run takes .env as the finished install it still is.
+    SKADIA_TEST_KEEP_ENV_MODE=true run_setup_interactive_input "$tmp" $'2\n2\nkeep\nn\n'
+    assert_not_contains "did not finish" "$tmp/out"
+    assert_contains "Storage (s3-local-garage / backend s3) — already configured" "$tmp/out"
+    assert_env "$tmp/.env" "S3_SECRET_KEY" "old-secret"
+    assert_file_mode "$tmp/.env" 600
+    [ "$(< "$tmp/garage/garage.toml")" = "edited = true" ] || fail "an edited garage.toml was changed"
+    assert_file_mode "$tmp/garage/garage.toml" 600
+}
+
+test_storage_switch_replaces_all_files_at_the_end() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    install_fake_init_garage "$tmp"
+    printf 'printf "state=%%s toml=%%s\\n" "$(grep ^SKADIA_SETUP_STATE .env)" "$(cat garage/garage.toml)" >> "$SKADIA_TEST_COMMAND_LOG"\n' >> "$tmp/scripts/init-garage.sh"
+    write_completed_local_env "$tmp/.env"
+    printf 'GARAGE_RPC_SECRET=current-rpc\nGARAGE_ADMIN_TOKEN=current-token\n' >> "$tmp/.env"
+    printf 'rpc_secret = "old-rpc"\nadmin_token = "old-token"\n' > "$tmp/garage/garage.toml"
+    mkdir -p "$tmp/traefik/dynamic"
+    printf '# Generated by scripts/setup.sh.\n' > "$tmp/traefik/dynamic/redirect.yml"
+    stub_command "$tmp" podman 'case "$*" in *" config") cp "$3" checked.env ;; esac'
+    local answers=$'\n\n\nn\nn\n2\n2\n\n'
+
+    abort_setup_at_last_question "$tmp" "$answers" --reconfigure
+
+    run_setup_interactive_input "$tmp" "$answers"$'2\ny\n' --reconfigure
+    assert_env "$tmp/.env" "STORAGE_BACKEND" "s3"
+    assert_file_mode "$tmp/.env" 600
+    assert_file_mode "$tmp/garage/garage.toml" 600
+    [ ! -e "$tmp/traefik/dynamic/redirect.yml" ] || fail "the redirect of the HTTPS proxy was kept"
+    assert_no_setup_leftovers "$tmp"
+    # Compose checked exactly the new .env; Garage starts with the finished files.
+    cmp "$tmp/checked.env" "$tmp/.env" || fail ".env is not the file Compose checked"
+    assert_command_log_contains 'state=SKADIA_SETUP_STATE=complete toml=rpc_secret = "current-rpc"' "$tmp/commands.log"
+}
+
+# Runs setup in $1 in its own process group and sends it the signal $2 when its
+# output contains $3. Setup gets the answers $4. Prints the exit status.
+signal_setup() {
+    local tmp="$1" signal="$2" text="$3" answers="${4:-}"
+    local pid i status=0
+    [ -p "$tmp/stdin" ] || mkfifo "$tmp/stdin"
+    : > "$tmp/out"
+    set -m
+    SKADIA_TEST_COMMAND_LOG="$tmp/commands.log" PATH="$tmp/bin:$PATH" "$tmp/scripts/setup.sh" < "$tmp/stdin" > "$tmp/out" 2>&1 &
+    pid=$!
+    set +m
+    exec 7> "$tmp/stdin"
+    printf '%s' "$answers" >&7
+    for ((i = 0; i < 300; i++)); do
+        ! grep -Fq "$text" "$tmp/out" || break
+        sleep 0.1
+    done
+    if [ "$i" -eq 300 ]; then
+        signal=KILL
+        echo -n "setup never printed '$text', "
+    fi
+    sleep 0.2
+    kill -s "$signal" -- "-$pid" 2>/dev/null || true
+    wait "$pid" || status=$?
+    exec 7>&-
+    echo "$status"
+}
+
+test_signals_end_setup_without_changes() {
+    local tmp status
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    write_completed_local_env "$tmp/.env"
+    printf 'REGISTRATION_MODE=invite\n' >> "$tmp/.env"
+    setup_files_snapshot "$tmp" > "$tmp/before"
+
+    status="$(signal_setup "$tmp" INT "2) Skip (configure later)")"
+    [ "$status" = 130 ] || fail "SIGINT at a question: exit $status"
+    assert_setup_changed_nothing "$tmp"
+
+    status="$(signal_setup "$tmp" TERM "2) Skip (configure later)")"
+    [ "$status" = 143 ] || fail "SIGTERM at a question: exit $status"
+    assert_setup_changed_nothing "$tmp"
+
+    # The render check discards stdout only.
+    stub_command "$tmp" podman 'case "$*" in *" config") echo checking >&2; exec sleep 60 ;; esac'
+    status="$(signal_setup "$tmp" INT "checking" $'2\n2\n')"
+    [ "$status" = 130 ] || fail "SIGINT while a command runs: exit $status"
+    assert_contains "Setup did not finish. .env, garage/garage.toml and the HTTPS redirect were not changed." "$tmp/out"
+    assert_setup_changed_nothing "$tmp"
+}
+
+test_failure_before_the_replacement_changes_nothing() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    install_fake_init_garage "$tmp"
+    printf '%s\n' SKADIA_STORAGE_MODE=s3-local-garage SKADIA_DEPLOYMENT_MODE=compose-server DOMAIN=skadia.example.invalid \
+        'DATABASE_URL="postgres://skadia:skadia_dev_password@db/skadia"' > "$tmp/.env"
+    chmod 0600 "$tmp/.env"
+    printf 'edited = true\n' > "$tmp/garage/garage.toml"
+    chmod 0644 "$tmp/garage/garage.toml"
+    setup_files_snapshot "$tmp" > "$tmp/before"
+    if run_setup "$tmp"; then fail "quiet setup accepted a public garage.toml"; fi
+    assert_contains "garage/garage.toml permissions are 644; expected 600." "$tmp/out"
+    assert_setup_changed_nothing "$tmp"
+
+    chmod 0600 "$tmp/garage/garage.toml"
+    setup_files_snapshot "$tmp" > "$tmp/before"
+    stub_command "$tmp" mv 'if grep -q "^DATABASE_URL=" "${@: -2:1}" && ! grep -q skadia_dev_password "${@: -2:1}"; then exit 1; fi'
+    if run_setup "$tmp"; then fail "setup went on although DATABASE_URL was not written"; fi
+    assert_not_contains "POSTGRES_PASSWORD generated" "$tmp/out"
+    assert_setup_changed_nothing "$tmp"
+    stub_command "$tmp" mv ''
+
+    stub_command "$tmp" podman 'case "$*" in *" config") exit 1 ;; esac'
+    if run_setup "$tmp"; then fail "setup finished without a valid Compose configuration"; fi
+    assert_contains "Compose configuration did not render" "$tmp/out"
+    assert_setup_changed_nothing "$tmp"
+
+    # Someone else edits .env while setup runs: an edit they undo has no
+    # effect, any other one stays, also a blank line at the end.
+    stub_command "$tmp" podman 'case "$*" in
+        "compose version") cp .env undo; echo "TEMPORARY=1" >> .env ;;
+        *" config") cat undo > .env; echo >> .env ;;
+    esac'
+    if run_setup "$tmp"; then fail "setup overwrote a blank line added while it ran"; fi
+    assert_contains ".env was changed while setup was running" "$tmp/out"
+    assert_not_contains "TEMPORARY" "$tmp/.env"
+    sed '$d' "$tmp/.env" > "$tmp/new" && cat "$tmp/new" > "$tmp/.env"
+    assert_setup_changed_nothing "$tmp"
+    stub_command "$tmp" podman 'case "$*" in "compose version") grep -q OTHER .env || echo "OTHER=1" >> .env ;; esac'
+    if run_setup "$tmp"; then fail "setup overwrote a change made while it ran"; fi
+    assert_contains ".env was changed while setup was running" "$tmp/out"
+    sed '/^DATABASE_URL/a OTHER=1' "$tmp/before" > "$tmp/new" && mv "$tmp/new" "$tmp/before"
+    assert_setup_changed_nothing "$tmp"
+}
+
+test_files_that_cannot_be_put_in_place_stop_setup() {
+    local tmp file
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    install_fake_init_garage "$tmp"
+    printf '%s\n' SKADIA_STORAGE_MODE=s3-local-garage SKADIA_DEPLOYMENT_MODE=compose-server DOMAIN=skadia.example.invalid \
+        ACME_EMAIL=ops@example.invalid > "$tmp/.env"
+    if [ "$(id -u)" != 0 ]; then
+        mkdir -p "$tmp/traefik/dynamic"
+        printf 'own: true\n' > "$tmp/traefik/dynamic/redirect.yml"
+        chmod 0444 "$tmp/traefik/dynamic/redirect.yml"
+        chmod 0600 "$tmp/.env"
+        setup_files_snapshot "$tmp" > "$tmp/before"
+        if run_setup "$tmp"; then fail "setup replaced a read-only redirect.yml"; fi
+        assert_contains "Cannot write traefik/dynamic/redirect.yml. .env was not changed" "$tmp/out"
+        assert_setup_changed_nothing "$tmp"
+        chmod 0644 "$tmp/traefik/dynamic/redirect.yml"
+    fi
+
+    # A garage.toml someone writes while setup runs is theirs.
+    stub_command "$tmp" podman 'case "$*" in *" config") (umask 077; echo "own = true" > garage/garage.toml) ;; esac'
+    run_setup "$tmp"
+    assert_contains "own = true" "$tmp/garage/garage.toml"
+    stub_command "$tmp" podman ''
+    rm "$tmp/garage/garage.toml"
+
+    if [ "$(id -u)" != 0 ]; then
+        cp "$tmp/.env" "$tmp/https"
+        sed 's/^SKADIA_DEPLOYMENT_MODE=.*/SKADIA_DEPLOYMENT_MODE=compose-local/' "$tmp/https" > "$tmp/.env"
+        chmod 0555 "$tmp/traefik/dynamic"
+        setup_files_snapshot "$tmp" > "$tmp/before"
+        if run_setup "$tmp"; then chmod 0755 "$tmp/traefik/dynamic"; fail "setup left a redirect it had to remove"; fi
+        chmod 0755 "$tmp/traefik/dynamic"
+        assert_contains "Cannot write traefik/dynamic/redirect.yml. .env was not changed" "$tmp/out"
+        assert_setup_changed_nothing "$tmp"
+        cat "$tmp/https" > "$tmp/.env"
+    fi
+
+    stub_command "$tmp" mv 'if [ "${!#}" = garage/garage.toml ]; then exit 1; fi'
+    if run_setup_args "$tmp" --quiet --init-garage; then fail "setup ignored a failed rename"; fi
+    assert_contains ".env is already updated, but garage/garage.toml" "$tmp/out"
+    assert_command_log_not_contains "init-garage" "$tmp/commands.log"
+    assert_no_setup_leftovers "$tmp"
+
+    # The next run brings the missing files up to date.
+    stub_command "$tmp" mv ''
+    run_setup "$tmp"
+    assert_contains "rpc_secret = \"$(sed -n 's/^GARAGE_RPC_SECRET=//p' "$tmp/.env")\"" "$tmp/garage/garage.toml"
+    assert_contains "https-redirect" "$tmp/traefik/dynamic/redirect.yml"
+
+    # Links are refused as before, and their target keeps its mode.
+    for file in garage/garage.toml .env; do
+        mv "$tmp/$file" "$tmp/own"
+        ln -s "$tmp/own" "$tmp/$file"
+        chmod 0600 "$tmp/own"
+        if run_setup "$tmp"; then
+            fail "setup accepted a link as $file"
+        fi
+        assert_contains "$file permissions are" "$tmp/out"
+        assert_file_mode "$tmp/own" 600
+        [ -L "$tmp/$file" ] || fail "the link $file was replaced"
+        mv "$tmp/own" "$tmp/$file"
+    done
+}
+
+test_unfinished_env_of_an_earlier_version_reasks_install_decisions() {
     local tmp
     tmp="$(new_fixture)"
     trap 'rm -rf "$tmp"' RETURN
 
-    # First run is aborted after the deployment-mode answer (stdin ends).
-    if run_setup_interactive_input "$tmp" $'2\n'; then
-        fail "aborted setup run unexpectedly succeeded"
-    fi
+    # An aborted run used to leave .env like this.
+    sed 's/^SKADIA_DEPLOYMENT_MODE=.*/SKADIA_DEPLOYMENT_MODE=compose-server/; s/^JWT_SECRET=.*/JWT_SECRET=existing-jwt/; s/^# SKADIA_SETUP_STATE=.*/SKADIA_SETUP_STATE=incomplete/' \
+        "$tmp/.env.example" > "$tmp/.env"
     assert_env "$tmp/.env" "SKADIA_SETUP_STATE" "incomplete"
-    assert_env_matches "$tmp/.env" "JWT_SECRET" '^[0-9a-f]{64}$'
-    local jwt_before
-    jwt_before="$(grep '^JWT_SECRET=' "$tmp/.env" | cut -d= -f2-)"
 
-    # Answers: mode 1 (the default is now the aborted run's choice), DB storage
+    # Answers: mode 1 (the default is the aborted run's choice), DB storage
     # type, profile, ML (default), local LLM (default), storage, SMTP,
     # registration, admin.
     run_setup_interactive_input "$tmp" $'1\n\n\n\n\n\n\n\n\n'
@@ -2073,7 +2378,7 @@ test_aborted_first_run_reasks_install_decisions() {
     assert_env "$tmp/.env" "SKADIA_DEPLOYMENT_MODE" "compose-local"
     assert_env "$tmp/.env" "COMPOSE_PROFILES" "full-local-data,ml,llm"
     assert_env "$tmp/.env" "SKADIA_SETUP_STATE" "complete"
-    assert_env "$tmp/.env" "JWT_SECRET" "$jwt_before"
+    assert_env "$tmp/.env" "JWT_SECRET" "existing-jwt"
 }
 
 test_quiet_fresh_setup_marks_complete_without_optional_services() {
@@ -2529,7 +2834,7 @@ test_setup_refuses_different_definitions_of_a_key() {
 
     if run_setup "$tmp"; then fail "setup accepted two values for one key"; fi
 
-    assert_contains "more than once with different values: OAUTH_ENCRYPTION_KEY S3_REGION" "$tmp/out"
+    assert_contains "more than once in different ways: OAUTH_ENCRYPTION_KEY S3_REGION" "$tmp/out"
     assert_not_contains "original" "$tmp/out"
     cmp "$tmp/before" "$tmp/.env" || fail "setup changed .env"
     [ ! -e "$tmp/data" ] || fail "setup created data directories"

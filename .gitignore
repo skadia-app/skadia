@@ -1,5 +1,7 @@
 # Environment
 .env
+# Draft of a running scripts/setup.sh (contains secrets)
+.env.setup.*
 .envrc
 .superpowers/
 

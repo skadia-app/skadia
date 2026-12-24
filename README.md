@@ -132,7 +132,7 @@ cd skadia
 
 Open the URL shown at the end of `./scripts/setup.sh` (by default `http://localhost:8080`).
 
-- **Setup wizard:** `./scripts/setup.sh` creates `.env` (do not copy `.env.example` directly), detects Docker or Podman, generates secrets, and asks for the deployment mode, the `core`/`full` profile, optional ML and local LLM services, storage, email, registration, and an optional admin account. If you stop the wizard early, the next run asks all questions again and keeps already generated secrets.
+- **Setup wizard:** `./scripts/setup.sh` creates `.env` (do not copy `.env.example` directly), detects Docker or Podman, generates secrets, and asks for the deployment mode, the `core`/`full` profile, optional ML and local LLM services, storage, email, registration, and an optional admin account. If you stop the wizard before it finishes, the configuration stays as it was, and the next run starts from the beginning.
 - **Local language model:** The `llm` profile includes no model. After the first start, download one with `./scripts/compose.sh exec ollama ollama pull <model>` and select it in the Admin UI.
 - **Local S3 via Garage:** If you choose *Local S3 via Garage* as storage, the wizard offers to initialize Garage at the end. If you skip that, run `./scripts/init-garage.sh --start` before `./scripts/compose.sh up`, otherwise the API cannot start.
 - **Admin account:** When the wizard creates the admin account, sign in with the **email address** you entered, not the username. Without an admin account from the wizard, the first account registered in the browser becomes the administrator. If the admin settings in `.env` are invalid, the API does not start and logs the reason.
