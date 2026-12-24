@@ -2,7 +2,7 @@
 // Shows member cards, multi-track map, stream chart comparison, and summary table.
 
 import { useState, useMemo, useEffect, useCallback } from 'react'
-import { createPortal } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
@@ -205,10 +205,11 @@ export default function RecordingGroupPage() {
 
   // ── Data loading ──────────────────────────────────────────────────────────
 
+  const [dissolved, setDissolved] = useState(false)
   const { data: group, isLoading: groupLoading } = useQuery({
     queryKey: ['recording-group', groupId],
     queryFn: () => fetchRecordingGroup(groupId!),
-    enabled: !!groupId,
+    enabled: !!groupId && !dissolved,
   })
 
   const streamQueries = useQueries({
@@ -310,8 +311,9 @@ export default function RecordingGroupPage() {
   })
 
   function handleDissolved() {
-    // The group is gone: this page must not ask for it again.
-    void queryClient.invalidateQueries({ queryKey: ['recording-group', groupId], refetchType: 'none' })
+    // The group is gone. The refresh that follows this call reloads what is on
+    // the page, so the query has to be off before it, not with the next render.
+    flushSync(() => setDissolved(true))
     addToast({ type: 'success', title: t('workshopOperations.recordingGroup.toasts.groupDissolved') })
     navigate('/activities')
   }
@@ -537,7 +539,8 @@ export default function RecordingGroupPage() {
           </button>
         </div>
 
-        {showDissolveDialog && (
+        {/* The page stays until the next one is loaded; the question must not. */}
+        {showDissolveDialog && !dissolved && (
           <DissolveGroupDialog
             group={group}
             onDissolved={handleDissolved}
