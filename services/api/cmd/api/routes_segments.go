@@ -10,7 +10,7 @@ import (
 // mountSegmentRoutes registers the signed-in segment routes and the activity
 // segment, lap, stop and lift candidate routes grouped with them. It expects
 // the authenticated /api/v1 router. The segment reads that also work without
-// a sign-in are registered in mountAPIRoutes.
+// a sign-in are registered in mountPublicRoutes.
 func mountSegmentRoutes(r chi.Router, authRL *middleware.RateLimiter, h *handler.Handler) {
 	r.Get("/segment-prs", h.GetSegmentPRs)
 	r.Get("/segment-prs/global-top", h.GetGlobalTopSegmentEfforts)

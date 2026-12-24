@@ -8,7 +8,7 @@ import (
 
 // mountTargetRoutes registers the signed-in target object, access scope and
 // governance routes. It expects the authenticated /api/v1 router. The target
-// reads that also work without a sign-in are registered in mountAPIRoutes.
+// reads that also work without a sign-in are registered in mountPublicRoutes.
 func mountTargetRoutes(r chi.Router, h *handler.Handler) {
 	// Object access scopes
 	r.Post("/access-scopes", h.CreateObjectAccessScope)

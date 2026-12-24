@@ -107,51 +107,13 @@ func mountAPIRoutes(
 	}
 
 	// Public routes (no authentication required)
-	// Probe endpoints — outside /api/ prefix, accessed directly by container healthchecks
-	r.Get("/livez", h.Livez)
-	r.Get("/readyz", h.Readyz)
-	r.Get("/healthz", h.Healthz)
-	r.Get("/health", h.Healthz) // backwards compat alias
-	r.Get("/api/v1/sports/taxonomy", h.GetSportsTaxonomy)
-	r.With(optionalJWTAuth).Get("/api/v1/route-publications", h.ListRoutePublications)
-	r.With(optionalJWTAuth).Get("/api/v1/segments", h.ListSegments)
-	r.With(optionalJWTAuth).Post("/api/v1/segments/export", h.ExportSegments)
-	r.With(optionalJWTAuth).Get("/api/v1/segments/{id}", h.GetSegment)
-	r.With(optionalJWTAuth).Get("/api/v1/segments/{id}/leaderboard", h.GetSegmentLeaderboard)
-	r.With(optionalJWTAuth).Get("/api/v1/segments/{id}/export", h.ExportSegment)
-	r.With(optionalJWTAuth).Get("/api/v1/target-places", h.ListTargetPlaces)
-	r.With(optionalJWTAuth).Get("/api/v1/target-places/{id}", h.GetTargetPlace)
-	r.With(optionalJWTAuth).Get("/api/v1/target-regions", h.ListTargetRegions)
-	r.With(optionalJWTAuth).Get("/api/v1/target-regions/{id}", h.GetTargetRegion)
-	r.With(optionalJWTAuth).Get("/api/v1/target-collections", h.ListTargetCollections)
-	r.With(optionalJWTAuth).Get("/api/v1/target-collections/{id}", h.GetTargetCollection)
-	r.With(optionalJWTAuth).Get("/api/v1/target-overlays/summary", h.GetTargetOverlaySummary)
-	r.With(optionalJWTAuth).Get("/api/v1/target-overlays/observations", h.ListTargetObservations)
-	r.With(optionalJWTAuth).Get("/api/v1/target-overlays/reports", h.ListTargetReports)
-	r.With(optionalJWTAuth).Get("/api/v1/target-overlays/reports/{id}", h.GetTargetReport)
-	r.With(optionalJWTAuth).Get("/api/v1/target-overlays/content", h.ListTargetUserContent)
-	// Public — no jwtAuth (sister of /sports/taxonomy; frontend fetches before login).
-	r.Get("/api/v1/system-layers/keys", h.GetSystemLayerKeys)
-	r.Get("/api/v1/downloads/gdpr/data-export/{jobID}/manifest", authHandler.DataExportDownloadManifest)
-	r.Get("/api/v1/downloads/gdpr/data-export/{jobID}/parts/{partName}", authHandler.DataExportDownloadPart)
+	mountPublicRoutes(r, optionalJWTAuth, authHandler, h)
+
+	// Sign-in routes, and the account routes that need a session
 	mountAuthRoutes(r, cfg, authRL, authHandler, authMW)
 
 	// Internal routes (no JWT auth — service-to-service only, network-level access control)
-	r.Get("/internal/coverage/query", h.QueryCoverage)
-	// ML service callback: authenticated via X-ML-Callback-Secret header, not JWT.
-	r.Post("/api/v1/internal/ml-callback", h.HandleMLCallback)
-	aiBrokerRateLimit := func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ip := middleware.ClientIP(r)
-			if !authRL.Allow("ai-broker:"+ip, 60.0/60, 30) {
-				http.Error(w, `{"error":"too_many_requests"}`, http.StatusTooManyRequests)
-				return
-			}
-			next.ServeHTTP(w, r)
-		})
-	}
-	r.With(aiBrokerRateLimit).Get("/internal/ai-broker/roles", h.HandleAIBrokerRoleStatus)
-	r.With(aiBrokerRateLimit).Post("/internal/ai-broker/chat", h.HandleAIBrokerChat)
+	mountInternalRoutes(r, authRL, h)
 
 	// Protected routes
 	r.Group(func(r chi.Router) {
@@ -174,47 +136,28 @@ func mountAPIRoutes(
 
 			// ── Regular authenticated routes ──
 			mountActivityRoutes(r, authRL, h)
-
 			mountMapRoutes(r, authRL, h, shutdownCtx)
-
 			mountTrainingRoutes(r, h, analyticsHandler)
-
 			mountTagRoutes(r, h)
-
 			mountSettingsRoutes(r, h)
+			mountGearRoutes(r, h)
+			mountPhotoRoutes(r, h)
+			mountGeoRoutes(r, h)
+			mountTargetRoutes(r, h)
+			mountSegmentRoutes(r, authRL, h)
+			mountHealthRoutes(r, h)
+			mountImportRoutes(r, h)
+			mountRecordingGroupRoutes(r, h)
+			mountDeviceRoutes(r, authRL, h)
+			mountRoutePlanningRoutes(r, h)
+			r.Mount("/chat", h.ChatRoutes())
 			// The areas this server provides and the caller's area requests,
 			// for every signed-in user; not in the API key policy (session
 			// only, like /capabilities).
 			geodataH.UserRoutes(r)
-
-			mountGearRoutes(r, h)
-
 			// The caller's schedules and runs of background jobs (session
 			// only: not in the API-key scope policy).
 			tasksUser.Routes(r)
-
-			mountPhotoRoutes(r, h)
-
-			mountGeoRoutes(r, h)
-
-			mountTargetRoutes(r, h)
-
-			// Segments
-			mountSegmentRoutes(r, authRL, h)
-
-			mountHealthRoutes(r, h)
-
-			mountImportRoutes(r, h)
-
-			mountRecordingGroupRoutes(r, h)
-
-			// Chat
-			r.Mount("/chat", h.ChatRoutes())
-
-			mountDeviceRoutes(r, authRL, h)
-
-			mountRoutePlanningRoutes(r, h)
-
 		})
 	})
 
