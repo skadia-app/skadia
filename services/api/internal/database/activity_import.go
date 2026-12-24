@@ -52,22 +52,40 @@ func (db *DB) CheckTimeOverlap(ctx context.Context, userID string, startedAt, en
 // Include grouped and multisport legs so standalone exports can match
 // their own source, but never a derived fusion result. Exclude results before
 // limiting candidates, then prefer the closest start among simultaneous rides.
-func (db *DB) FindActivitiesByTimeRange(ctx context.Context, userID string, from, to time.Time, sportType string) ([]model.Activity, error) {
+//
+// A trimmed activity can begin later than its recording did, so it is also a
+// candidate if its first stored point is as close to the midpoint or to
+// firstPoint, that of the file. They differ if the file or the recording leaves
+// out the time before the first position.
+func (db *DB) FindActivitiesByTimeRange(ctx context.Context, userID string, from, to, firstPoint time.Time, sportType string) ([]model.Activity, error) {
 	knownSport := sportType != "" && sportType != "unknown" && sportType != "generic"
+	midpoint := from.Add(to.Sub(from) / 2)
+	delay := firstPoint.Sub(midpoint)
+	trimmed, recordedFrom, err := db.trimmedRecordingsBeginningIn(ctx, userID, from.Add(min(delay, 0)), to.Add(max(delay, 0)))
+	if err != nil {
+		return nil, err
+	}
+	for i, start := range recordedFrom {
+		if start.Sub(firstPoint).Abs() < start.Sub(midpoint).Abs() {
+			recordedFrom[i] = start.Add(-delay)
+		}
+	}
 
 	query := `SELECT id, parent_id, sport_type, started_at, ended_at, elapsed_time_s, distance_m,
 	                 avg_heart_rate, max_heart_rate, avg_power_w, max_power_w,
 	                 avg_cadence, avg_temperature_c, elevation_gain_m
 	          FROM activities a
-	          WHERE a.user_id = $1 AND a.started_at BETWEEN $2 AND $3
+	          WHERE a.user_id = $1 AND (a.started_at BETWEEN $2 AND $3 OR a.id = ANY($5::uuid[]))
 	            AND NOT EXISTS (SELECT 1 FROM activity_fusion_memberships m
 	                            WHERE m.merged_id = a.id AND m.user_id = a.user_id)`
-	args := []any{userID, from, to, from.Add(to.Sub(from) / 2)}
+	args := []any{userID, from, to, midpoint, trimmed, recordedFrom}
 	if knownSport {
-		query += " AND sport_type = $5"
+		query += " AND sport_type = $7"
 		args = append(args, sportType)
 	}
-	query += " ORDER BY abs(extract(epoch FROM started_at - $4::timestamptz)), id LIMIT 6"
+	query += ` ORDER BY abs(extract(epoch FROM COALESCE(
+	             (SELECT r.start FROM unnest($5::uuid[], $6::timestamptz[]) AS r(id, start) WHERE r.id = a.id),
+	             started_at) - $4::timestamptz)), id LIMIT 6`
 
 	rows, err := db.Pool.Query(ctx, query, args...)
 	if err != nil {

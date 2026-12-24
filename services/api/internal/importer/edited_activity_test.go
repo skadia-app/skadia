@@ -265,9 +265,6 @@ func TestOtherRecordingKeepsEditedMultisportLeg(t *testing.T) {
 		t.Fatalf("legs = %d, %v", len(legs), err)
 	}
 	slices.SortFunc(legs, func(a, b model.Activity) int { return a.StartedAt.Compare(b.StartedAt) })
-	from, to := editedFrom, editedTo
-	defer func() { editedFrom, editedTo = from, to }()
-	editedFrom = ivStart // Only the end is cut: the start still identifies the leg.
 	e.trim(legs[0].ID)
 	e.exec(`UPDATE activities SET avg_heart_rate = NULL, max_heart_rate = NULL, tss = NULL, max_elevation_m = NULL WHERE id = $1`, legs[0].ID)
 	before := []string{e.editedState(legs[0].ID), e.editedState(legs[1].ID)}

@@ -102,6 +102,8 @@ var streamConsumers = map[string]streamConsumer{
 	"internal/database/developer_fields.go:GetOwnedActivityDeveloperFields:sql":                       {consumerNA, "developer fields only"},
 	"internal/database/dive_db.go:getDivePo2Stats:sql":                                                {consumerNA, "dive pO2 and depth only"},
 	"internal/database/dive_db.go:GetOwnedActivityDiveInfo:sql":                                       {consumerNA, "account-bound dive pO2 and depth only"},
+	"internal/database/edited_recording.go:EditedRecordingTimes:sql":                                  {consumerNA, "row times only: when the recording began and ended"},
+	"internal/database/edited_recording.go:trimmedRecordingsBeginningIn:sql":                          {consumerNA, "row times only: which recordings have points in a time window"},
 	"internal/database/effective_details.go:effectiveDetailWindowSQL:sql":                             {consumerEffective, "device laps, splits and segment laps adjusted to the effective values on read"},
 	"internal/database/effective_laps_probe.go:loadProbeWindowTimes:sql":                              {consumerNA, "calibration probe: row times only, to count the rows device laps leave out"},
 	"internal/database/effective_session.go:EffectiveSessionGradeStats:GetEffectiveStreamPointsPMC":   {consumerEffective, "session grade statistics from the effective per-point grade"},

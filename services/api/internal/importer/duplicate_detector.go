@@ -89,7 +89,8 @@ func checkTier1(ctx context.Context, db *database.DB, userID string, fileBytes [
 			from := data.StartedAt.Add(-60 * time.Second)
 			to := data.StartedAt.Add(60 * time.Second)
 			// Keine Sport-Filterung: verschiedene Exportformate können verschiedene Sport-Typen melden
-			candidates, err := db.FindActivitiesByTimeRange(ctx, userID, from, to, "")
+			firstPoint, _ := recordedTimes(data.Streams)
+			candidates, err := db.FindActivitiesByTimeRange(ctx, userID, from, to, firstPoint, "")
 			if err != nil {
 				return nil, err
 			}
@@ -97,7 +98,9 @@ func checkTier1(ctx context.Context, db *database.DB, userID string, fileBytes [
 				// Repeated laps and a GPS-free second discipline can make a
 				// complete ride cover a leg in both directions. Compare the
 				// recording window too, allowing source timestamp rounding.
-				if c.ParentID != nil && !sameLegDuration(c, data) {
+				if same, err := sameLegDuration(ctx, db, &c, data); err != nil {
+					return nil, err
+				} else if !same {
 					continue
 				}
 				existingStreams, err := db.GetActivityGPSStream(ctx, c.ID)
@@ -145,9 +148,11 @@ func MatchesActivityRecording(ctx context.Context, db *database.DB, userID, acti
 	if err != nil || fusionResult {
 		return false, err
 	}
-	if data == nil || data.SportType == "multisport" || holder.SportType == "multisport" ||
-		(holder.ParentID != nil && !sameLegDuration(*holder, data)) {
+	if data == nil || data.SportType == "multisport" || holder.SportType == "multisport" {
 		return false, nil
+	}
+	if same, err := sameLegDuration(ctx, db, holder, data); err != nil || !same {
+		return false, err
 	}
 	track := extractLatLngFromData(data.Streams)
 	if len(track) < 10 {
@@ -192,10 +197,24 @@ func sameRecordingGPS(incoming []LatLng, stored []database.GPSStreamPoint) bool 
 	return overlapDirection(a, b, 10) >= 98 && overlapDirection(b, a, 10) >= 98
 }
 
+// sameLegDuration reports whether a file is as long as a stored multisport leg;
+// it is true for an activity that is no leg.
+//
 // A legacy leg can report a duration that excludes long record gaps.
 // Compare the actual windows when available, retaining the elapsed
-// fallback for imports without an end timestamp.
-func sameLegDuration(leg model.Activity, incoming *model.ActivityData) bool {
+// fallback for imports without an end timestamp. A trimmed or split leg
+// shows only its part, so the recorded points are compared instead.
+func sameLegDuration(ctx context.Context, db *database.DB, leg *model.Activity, incoming *model.ActivityData) (bool, error) {
+	if leg.ParentID == nil {
+		return true, nil
+	}
+	storedFrom, storedTo, edited, err := db.EditedRecordingTimes(ctx, leg.ID)
+	if err != nil {
+		return false, err
+	}
+	if from, to := recordedTimes(incoming.Streams); edited && !from.IsZero() {
+		return similarDuration(storedTo.Sub(storedFrom).Seconds(), to.Sub(from).Seconds()), nil
+	}
 	var stored float64
 	if leg.EndedAt != nil && leg.EndedAt.After(leg.StartedAt) {
 		stored = leg.EndedAt.Sub(leg.StartedAt).Seconds()
@@ -206,7 +225,37 @@ func sameLegDuration(leg model.Activity, incoming *model.ActivityData) bool {
 	if incoming.EndedAt.After(incoming.StartedAt) {
 		duration = incoming.EndedAt.Sub(incoming.StartedAt).Seconds()
 	}
-	return stored <= 0 || duration <= 0 || math.Abs(stored-duration) <= math.Max(5, 0.02*stored)
+	return similarDuration(stored, duration), nil
+}
+
+// sameLegStart reports whether a leg and a session of a changed file began at
+// the same time. A trimmed leg starts later than its recording did, so the first
+// recorded points are compared instead. leg is nil if there is none.
+func sameLegStart(ctx context.Context, db *database.DB, leg *model.Activity, incoming *model.ActivityData) (bool, error) {
+	if leg == nil || leg.StartedAt.Equal(incoming.StartedAt) {
+		return leg != nil, nil
+	}
+	stored, _, edited, err := db.EditedRecordingTimes(ctx, leg.ID)
+	from, _ := recordedTimes(incoming.Streams)
+	return edited && !from.IsZero() && stored.Equal(from), err
+}
+
+func similarDuration(stored, incoming float64) bool {
+	return stored <= 0 || incoming <= 0 || math.Abs(stored-incoming) <= math.Max(5, 0.02*stored)
+}
+
+// recordedTimes returns the times of the first and the last point; both are
+// zero without points.
+func recordedTimes(points []model.StreamPoint) (from, to time.Time) {
+	for _, p := range points {
+		if from.IsZero() || p.Time.Before(from) {
+			from = p.Time
+		}
+		if p.Time.After(to) {
+			to = p.Time
+		}
+	}
+	return from, to
 }
 
 // CheckTier2 compares one activity with all partners of FindFusionCandidates and

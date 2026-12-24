@@ -468,7 +468,7 @@ func TestGarminImportPreservesFusionResults(t *testing.T) {
 				t.Fatal(err)
 			}
 			// The merged result is closer, but discovery must return its original.
-			candidates, err := db.FindActivitiesByTimeRange(ctx, user, start.Add(-time.Minute), start.Add(time.Minute), "")
+			candidates, err := db.FindActivitiesByTimeRange(ctx, user, start.Add(-time.Minute), start.Add(time.Minute), start, "")
 			if err != nil {
 				t.Fatal(err)
 			}

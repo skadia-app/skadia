@@ -357,7 +357,9 @@ func (s *Service) ProcessMultisport(
 			}
 			continue
 		}
-		if stored == nil || !stored.StartedAt.Equal(data.StartedAt) {
+		if same, err := sameLegStart(ctx, s.DB, stored, data); err != nil {
+			return nil, err
+		} else if !same {
 			return nil, fmt.Errorf("changed multisport recording does not match leg %d", i+1)
 		}
 	}

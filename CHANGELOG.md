@@ -477,6 +477,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - A trimmed or split activity that covers only a stop shows 0 m. Before, it kept the distance and speed of the whole recording, or had none after a split.
 - Importing the recording of a trimmed or split activity again keeps the part, also with “Replace everything”. Before, the activity got the times and totals of the whole recording back. Calories, training load and other values of the whole recording are no longer added to the part. Values listed in the export of a service, such as heart rate, count if they cover the same time as the part.
 - Another recording of a trimmed or split activity, such as one from the export of a second service, no longer replaces the stored one. Its description, IDs and missing details are still added. If the file would have replaced the recording, the import history names the reason, uploads and the results of Strava and Garmin imports show a notice, and `POST /api/v1/activities/upload` marks these activities with `edits_kept`. A file in the watched folder then stays there.
+- Importing another file of a recording whose start you trimmed, for example its GPX export, finds the trimmed activity. Before, the import created the activity a second time. This also applies to the parts of a multisport recording.
 - The moving time of a trimmed or split activity follows a corrected sport, also for the second part of a split.
 
 ### Security
