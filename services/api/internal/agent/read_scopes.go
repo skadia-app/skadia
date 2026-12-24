@@ -41,6 +41,8 @@ const (
 type ReadScopeInfo struct {
 	ID   ReadScope
 	Kind ReadScopeKind
+	// Summary tells the model what an area holds.
+	Summary string
 	// Parent is the area an option refines.
 	Parent ReadScope
 	// Default says whether the scope is granted without stored settings.
@@ -52,15 +54,15 @@ type ReadScopeInfo struct {
 
 // readScopes lists the scopes in the order the settings show them.
 var readScopes = []ReadScopeInfo{
-	{ID: ScopeActivities, Kind: ScopeKindArea, Default: true},
-	{ID: ScopeHealth, Kind: ScopeKindArea, Default: true},
-	{ID: ScopeGear, Kind: ScopeKindArea, Default: true},
-	{ID: ScopeDocuments, Kind: ScopeKindArea, Default: true},
+	{ID: ScopeActivities, Kind: ScopeKindArea, Summary: "activities, segments, records and workouts", Default: true},
+	{ID: ScopeHealth, Kind: ScopeKindArea, Summary: "health values, sleep, weight and training load", Default: true},
+	{ID: ScopeGear, Kind: ScopeKindArea, Summary: "gear, components and services", Default: true},
+	{ID: ScopeDocuments, Kind: ScopeKindArea, Summary: "documents of gear, such as receipts and manuals", Default: true},
 	{ID: ScopeDocumentsText, Kind: ScopeKindOption, Parent: ScopeDocuments, RequiredCapability: capabilities.KeyDocumentML},
-	{ID: ScopePhotos, Kind: ScopeKindArea, Default: true},
-	{ID: ScopePlanning, Kind: ScopeKindArea, Default: true},
-	{ID: ScopeRoutes, Kind: ScopeKindArea, Default: true},
-	{ID: ScopeTags, Kind: ScopeKindArea, Default: true},
+	{ID: ScopePhotos, Kind: ScopeKindArea, Summary: "photos of activities", Default: true},
+	{ID: ScopePlanning, Kind: ScopeKindArea, Summary: "route planning and routing profiles", Default: true},
+	{ID: ScopeRoutes, Kind: ScopeKindArea, Summary: "saved routes and places", Default: true},
+	{ID: ScopeTags, Kind: ScopeKindArea, Summary: "tags and automation rules", Default: true},
 	{ID: ScopeSQL, Kind: ScopeKindRight, Default: true},
 }
 

@@ -104,7 +104,10 @@ func (a *Agent) executeToolCall(ctx context.Context, req ChatRequest, call pendi
 			result.Outcome = OutcomeFailed
 			result.ReasonCode = "execution_failed"
 		}
+		_, denied := errors.AsType[*AccessDeniedError](err)
 		switch {
+		case denied:
+			result.Outcome, result.ReasonCode = OutcomeBlocked, "unavailable"
 		case errors.Is(err, ErrReadAuditConflict):
 			result.Outcome, result.ReasonCode = OutcomeBlocked, "call_conflict"
 		case errors.Is(err, context.DeadlineExceeded):

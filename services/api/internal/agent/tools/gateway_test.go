@@ -113,6 +113,14 @@ func TestRevokedScopeClosesItsToolsInCatalogAndCall(t *testing.T) {
 			access.revoke(scope.ID)
 			gateway := NewGateway(reg, &Deps{Access: access.load})
 			catalog := gateway.Catalog(t.Context(), agent.ToolCatalogRequest{UserID: "user", SQLEnabled: true})
+			var closedAreas []agent.ReadScope
+			if scope.Kind == agent.ScopeKindArea {
+				closedAreas = []agent.ReadScope{scope.ID}
+			}
+			// Writes that only lack the area belong to the hint about areas.
+			if !slices.Equal(catalog.DisabledAreas, closedAreas) || catalog.DisabledWrites != 0 || catalog.RightsUnavailable {
+				t.Errorf("catalog reports areas %v and %d writes as switched off", catalog.DisabledAreas, catalog.DisabledWrites)
+			}
 			clear(calls)
 			for _, name := range reg.Names() {
 				tool, _ := reg.Get(name)
@@ -356,6 +364,9 @@ func TestUnreadableRightsLeaveOnlyPublicTools(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			gateway := NewGateway(reg, &Deps{Access: loader})
 			catalog := gateway.Catalog(t.Context(), agent.ToolCatalogRequest{UserID: "user", IsAdmin: true, SQLEnabled: true})
+			if !catalog.RightsUnavailable || catalog.DisabledWrites != 0 || len(catalog.DisabledAreas) != 0 {
+				t.Errorf("catalog blames the user: %d writes, areas %v", catalog.DisabledWrites, catalog.DisabledAreas)
+			}
 			clear(calls)
 			for _, name := range reg.Names() {
 				tool, _ := reg.Get(name)

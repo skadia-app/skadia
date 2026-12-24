@@ -54,9 +54,14 @@ type ToolCatalog struct {
 	ReadTools map[string]bool
 	// PreviewTools keeps skipped previews out of the evidence for reads.
 	PreviewTools map[string]bool
-	// DisabledWrites counts write tools the user has not enabled.
+	// DisabledWrites counts write tools the user has not enabled. A tool
+	// that only lacks a data area is not among them.
 	DisabledWrites int
-	Areas          []ToolArea
+	// DisabledAreas are the data areas the user switched off.
+	DisabledAreas []ReadScope
+	// RightsUnavailable says that the user's rights could not be loaded.
+	RightsUnavailable bool
+	Areas             []ToolArea
 }
 
 // ToolCatalogRequest selects the caller-specific view of the registry.

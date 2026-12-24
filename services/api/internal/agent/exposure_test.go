@@ -358,6 +358,46 @@ func TestDisabledWritesHintInEveryMode(t *testing.T) {
 	}
 }
 
+func TestClosedAreasHint(t *testing.T) {
+	const (
+		closed      = "## Switched-off data areas"
+		unavailable = "## User settings unavailable"
+	)
+	for _, window := range []int{64000, 12000} {
+		prompt := func(change func(*ToolCatalog)) string {
+			t.Helper()
+			catalog := testCatalog(1200)
+			change(&catalog)
+			state, err := selectExposure(catalog, nil, testProfile(10), window, "rules", TurnContext{}, FirstStepTool)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return state.systemPrompt()
+		}
+		if got := prompt(func(*ToolCatalog) {}); strings.Contains(got, closed) || strings.Contains(got, unavailable) {
+			t.Errorf("hint although nothing is switched off:\n%s", got)
+		}
+		got := prompt(func(c *ToolCatalog) { c.DisabledAreas = []ReadScope{ScopeHealth, ScopeTags} })
+		for _, want := range []string{closed, "\n- health: ", "\n- tags: ", "chat settings", "do not claim that the data does not exist"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("prompt lacks %q:\n%s", want, got)
+			}
+		}
+		if strings.Contains(got, "\n- gear: ") || strings.Contains(got, unavailable) {
+			t.Errorf("prompt names more than what is switched off:\n%s", got)
+		}
+		got = prompt(func(c *ToolCatalog) { c.RightsUnavailable = true })
+		if !strings.Contains(got, unavailable) || !strings.Contains(got, "temporary problem") || strings.Contains(got, closed) {
+			t.Errorf("prompt for unreadable settings:\n%s", got)
+		}
+	}
+	for _, scope := range ReadScopes() {
+		if (scope.Kind == ScopeKindArea) != (scope.Summary != "") {
+			t.Errorf("%s: only areas need a summary for the hint, got %q", scope.ID, scope.Summary)
+		}
+	}
+}
+
 func TestEverySkillFileBelongsToExactlyOneArea(t *testing.T) {
 	skills, err := LoadSkills("")
 	if err != nil {

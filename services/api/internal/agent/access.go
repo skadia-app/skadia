@@ -170,6 +170,19 @@ func (e *AccessDeniedError) Error() string {
 	}
 }
 
+// modelMessage tells the model why the call was refused, in fixed words.
+func (e *AccessDeniedError) modelMessage() string {
+	switch {
+	case e.Reason == ToolUnavailableRights:
+		return "Error: the call was not run because the user's settings could not be loaded. This is a temporary problem; suggest to try again later."
+	case len(e.Areas) > 0:
+		return "Error: the call was not run because the user switched off what it needs: " + joinScopes(e.Areas) +
+			". It can be switched on in the chat settings; do not claim that the data does not exist."
+	default:
+		return "Error: the call was not run because this change is disabled in the user's settings. It can be enabled in the chat settings."
+	}
+}
+
 func joinScopes(scopes []ReadScope) string {
 	names := make([]string, len(scopes))
 	for i, scope := range scopes {

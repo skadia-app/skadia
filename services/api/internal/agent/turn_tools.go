@@ -164,6 +164,9 @@ func safeToolErrorSummary(err error) string {
 	if errors.Is(err, context.Canceled) {
 		return "Error: tool execution cancelled"
 	}
+	if denied, ok := errors.AsType[*AccessDeniedError](err); ok {
+		return denied.modelMessage()
+	}
 	lower := strings.ToLower(err.Error())
 	switch {
 	case strings.Contains(lower, "not available for this turn"):

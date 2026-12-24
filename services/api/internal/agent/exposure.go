@@ -738,8 +738,8 @@ func (s *exposureState) systemPrompt() string {
 }
 
 // fixedPrompt is the part of the system prompt that depends only on the mode,
-// the visible tools and the profile: rules, directory, the disabled-writes
-// hint, and in full mode all skills with their examples.
+// the visible tools and the profile: rules, directory, the hints about
+// what the user's settings close, and in full mode all skills with their examples.
 func (s *exposureState) fixedPrompt() string {
 	sections := []string{s.basePrompt}
 	switch s.mode {
@@ -748,8 +748,10 @@ func (s *exposureState) fixedPrompt() string {
 	case ExposureDomains:
 		sections = append(sections, s.areaDirectory())
 	}
-	if hint := s.disabledWritesHint(); hint != "" {
-		sections = append(sections, hint)
+	for _, hint := range []string{s.disabledWritesHint(), s.closedAreasHint()} {
+		if hint != "" {
+			sections = append(sections, hint)
+		}
 	}
 	if s.mode == ExposureFull {
 		sections = append(sections, s.skillSections(s.allSkills())...)
@@ -825,6 +827,24 @@ func (s *exposureState) disabledWritesHint() string {
 	}
 	return "## Disabled write tools\n" + strconv.Itoa(s.catalog.DisabledWrites) +
 		" write tools are disabled in the user's settings. If the user asks for a change that needs one of them, say that it can be enabled in the chat settings; do not claim that changes are impossible."
+}
+
+// closedAreasHint names the data areas that are closed to the model. Without
+// it the model would take missing tools for missing data.
+func (s *exposureState) closedAreasHint() string {
+	if s.catalog.RightsUnavailable {
+		return "## User settings unavailable\nThe user's settings could not be loaded, so the tools for the user's data are missing in this answer. If the request needs them, say that this is a temporary problem and suggest to try again later; do not claim that the data does not exist."
+	}
+	if len(s.catalog.DisabledAreas) == 0 {
+		return ""
+	}
+	lines := []string{"## Switched-off data areas", "The user switched off these data areas in the settings:"}
+	for _, scope := range readScopes {
+		if slices.Contains(s.catalog.DisabledAreas, scope.ID) {
+			lines = append(lines, "- "+string(scope.ID)+": "+scope.Summary)
+		}
+	}
+	return strings.Join(append(lines, "If the request needs one of them, say that the area is switched off and can be switched on in the chat settings; do not claim that the data does not exist."), "\n")
 }
 
 func (s *exposureState) toolDirectory() string {

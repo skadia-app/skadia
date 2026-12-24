@@ -105,6 +105,7 @@ func (r *Registry) Catalog(req agent.ToolCatalogRequest, rights agent.AccessRigh
 	catalog := agent.ToolCatalog{
 		ReadTools: map[string]bool{}, PreviewTools: map[string]bool{},
 		Unavailable: map[string]string{}, Areas: CapabilityAreas(),
+		DisabledAreas: rights.DisabledAreas(), RightsUnavailable: rights.Unavailable(),
 	}
 	question := decision{
 		listing: true,
@@ -127,7 +128,8 @@ func (r *Registry) Catalog(req agent.ToolCatalogRequest, rights agent.AccessRigh
 		catalog.ReadTools[name] = !write && !preview
 		if no := r.decide(name, question); no != nil {
 			catalog.Unavailable[name] = no.reason
-			if _, denied := errors.AsType[*agent.AccessDeniedError](no.err); denied && write {
+			denied, _ := errors.AsType[*agent.AccessDeniedError](no.err)
+			if write && denied != nil && denied.WriteDisabled && !catalog.RightsUnavailable {
 				catalog.DisabledWrites++
 			}
 			continue
