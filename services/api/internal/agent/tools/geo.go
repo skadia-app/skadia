@@ -241,7 +241,7 @@ func buildQueryGeoFeaturesSQL(userID string, args queryGeoFeaturesArgs, now time
 	}
 
 	if featureType == "gastronomy" {
-		conditions := []string{"a.user_id = $1", "a.started_at >= $2", "s.poi_type IN ('restaurant','alpine_hut','cafe','biergarten','fast_food','pub','bar')"}
+		conditions := []string{"a.user_id = $1", "a.started_at >= $2", database.FoodStopSQL}
 		params := []any{userID, since}
 		conditions, params, err = applyGeoDateToFilter(conditions, params, criteria.DateTo)
 		if err != nil {
@@ -352,7 +352,7 @@ func buildQueryGeoFeatureGroupsSQL(userID string, args queryGeoFeaturesArgs, now
 		latExpr = "ST_Y(s.location)"
 		lngExpr = "ST_X(s.location)"
 		join = "FROM activity_stops s JOIN activities a ON a.id = s.activity_id"
-		conditions = append(conditions, "s.poi_type IN ('restaurant','alpine_hut','cafe','biergarten','fast_food','pub','bar')")
+		conditions = append(conditions, database.FoodStopSQL)
 	} else if featureType != "" {
 		params = append(params, featureType)
 		conditions = append(conditions, fmt.Sprintf("gt.category = $%d", len(params)))

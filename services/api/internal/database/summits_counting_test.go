@@ -7,9 +7,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// The collection, the list of a summit, the summit tiles and the visited stops
-// must show the same
-// visits: those of every recording that is not left out of the places. The
+// The collection, the list of a summit, the summit tiles and the food stops
+// must show the same visits: those of every recording that is not left out of the places. The
 // secondary of a group contributes, as its device may be the only one that
 // recorded the summit.
 func TestSummitsFollowCounting(t *testing.T) {
@@ -56,8 +55,10 @@ func TestSummitsFollowCounting(t *testing.T) {
 			visited, other := f.activity(t, 10000), f.activity(t, 9000)
 			f.exec(t, `INSERT INTO activity_geo_tags (activity_id, category, name, osm_type, osm_id, ele_m)
 				VALUES ($1, 'summit', 'Synthetic Counting Peak', 'N', $2, 2100)`, visited, osmID)
-			f.exec(t, `INSERT INTO activity_stops (activity_id, name, duration_s, location, started_at, ended_at)
-				VALUES ($1, 'Synthetic Counting Hut', 1800, ST_SetSRID(ST_MakePoint(-140.5, -45.5), 4326), now(), now())`, visited)
+			f.exec(t, `INSERT INTO activity_stops (activity_id, poi_name, poi_category, poi_type, duration_s, location, started_at, ended_at)
+				VALUES ($1, 'Synthetic Counting Hut', 'accommodation', 'alpine_hut', 1800, ST_SetSRID(ST_MakePoint(-140.5, -45.5), 4326), now(), now()),
+				       ($1, 'Synthetic Counting Hotel', 'accommodation', 'hotel', 1800, ST_SetSRID(ST_MakePoint(-140.5, -45.5), 4326), now(), now()),
+				       ($1, 'Synthetic Counting Cafe', 'gastronomy', 'cafe', 600, ST_SetSRID(ST_MakePoint(-140.5, -45.5), 4326), now(), now())`, visited)
 			tc.change(f, visited, other)
 
 			collection, err := f.db.GetSummitCollection(t.Context(), f.userID, SummitCollectionFilter{})
@@ -84,7 +85,7 @@ func TestSummitsFollowCounting(t *testing.T) {
 				t.Fatal(err)
 			}
 			if len(stops) != tc.visits {
-				t.Errorf("%d visited stops, want %d", len(stops), tc.visits)
+				t.Errorf("food stops %+v, want %d: only the hut, as a hotel serves no food and the stop at the cafe was short", stops, tc.visits)
 			}
 			// Below zoom 10 a tile holds only visited summits.
 			var tile []byte

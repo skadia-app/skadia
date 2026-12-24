@@ -180,12 +180,17 @@ type VisitedPOI struct {
 	PoiType string  `json:"poi_type,omitempty"`
 }
 
-// GetVisitedPOIs returns all named stops the user has spent >= 900s at, on
+// FoodStopSQL is the condition that a stop, aliased as s, was at a place that
+// serves food or drinks. It reads the type, which older stops have as well.
+const FoodStopSQL = `s.poi_type IN ('restaurant', 'cafe', 'pub', 'biergarten', 'fast_food', 'ice_cream', 'bar', 'food_court', 'alpine_hut')`
+
+// GetVisitedPOIs returns the food stops (FoodStopSQL) of at least 15 minutes, on
 // activities that count for the places (contributesToPlacesSQL).
 func (db *DB) GetVisitedPOIs(ctx context.Context, userID string) ([]VisitedPOI, error) {
 	rows, err := db.Pool.Query(ctx, `
 		SELECT
-			s.name,
+			s.poi_name,
+			COALESCE(MIN(s.poi_type), ''),
 			AVG(ST_Y(s.location::geometry)) AS lat,
 			AVG(ST_X(s.location::geometry)) AS lng,
 			COUNT(*) AS count
@@ -193,10 +198,11 @@ func (db *DB) GetVisitedPOIs(ctx context.Context, userID string) ([]VisitedPOI, 
 		JOIN activities a ON a.id = s.activity_id
 		WHERE a.user_id = $1
 		  AND `+contributesToPlacesSQL("$1")+`
-		  AND s.name IS NOT NULL
+		  AND s.poi_name IS NOT NULL
+		  AND `+FoodStopSQL+`
 		  AND s.duration_s >= 900
-		GROUP BY s.name
-		ORDER BY count DESC
+		GROUP BY s.poi_osm_id, s.poi_name
+		ORDER BY count DESC, s.poi_name
 	`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("get visited pois: %w", err)
@@ -205,7 +211,7 @@ func (db *DB) GetVisitedPOIs(ctx context.Context, userID string) ([]VisitedPOI, 
 	var result []VisitedPOI
 	for rows.Next() {
 		var p VisitedPOI
-		if err := rows.Scan(&p.Name, &p.Lat, &p.Lng, &p.Count); err != nil {
+		if err := rows.Scan(&p.Name, &p.PoiType, &p.Lat, &p.Lng, &p.Count); err != nil {
 			return nil, err
 		}
 		result = append(result, p)
