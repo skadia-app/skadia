@@ -127,7 +127,7 @@ type DistributionRow struct {
 //
 // Distance buckets sort outings. The others group their units, so an outing
 // counts once in every sport, country and gear it has. Transitions are left out
-// by sport and by gear (UnitWithSportSQL).
+// by sport and by gear (OutingFilter.UnitWithSportSQL).
 func (db *DB) GetDistribution(ctx context.Context, userID string, distType string, metric string, filter OutingFilter) ([]DistributionRow, error) {
 	countExpr, from := "COUNT(DISTINCT u.outing_id)", "units u"
 	var labelExpr string
@@ -140,7 +140,7 @@ func (db *DB) GetDistribution(ctx context.Context, userID string, distType strin
 		labelExpr = "COALESCE(g.name, 'No Gear')"
 		from += `
 		LEFT JOIN gear g ON g.id = ` + UnitGearSQL("u.id", "u.outing_id") + ` AND g.user_id = $1
-		WHERE ` + UnitWithSportSQL
+		WHERE ` + filter.UnitWithSportSQL()
 	case "distance_bucket":
 		countExpr, from = "COUNT(*)", "outings u"
 		labelExpr = `CASE
@@ -155,7 +155,7 @@ func (db *DB) GetDistribution(ctx context.Context, userID string, distType strin
 	default:
 		// "sport"
 		labelExpr = "u.sport_type"
-		from += " WHERE " + UnitWithSportSQL
+		from += " WHERE " + filter.UnitWithSportSQL()
 	}
 
 	// Whitelist metric to avoid injection.

@@ -16,7 +16,7 @@ import (
 // activityMetric is the SQL of a metric over rows o of outings, and over rows u
 // of units for a value per sport. An average of values that belong to a single
 // sport has no form over outings. It leaves out the changes between the
-// disciplines, with and without a grouping (database.UnitWithSportSQL).
+// disciplines, with and without a grouping (database.OutingFilter.UnitWithSportSQL).
 type activityMetric struct {
 	outings, units string
 }
@@ -38,11 +38,11 @@ var activityMetrics = map[string]activityMetric{
 // overTime returns the parts of a query for the metric that is not grouped by
 // sport: the source of the rows with its condition, their start, the value and
 // the number of activities.
-func (m activityMetric) overTime() (from, start, value, count string) {
+func (m activityMetric) overTime(filter database.OutingFilter) (from, start, value, count string) {
 	if m.outings != "" {
 		return "outings o", "o.started_at", m.outings, "COUNT(*)"
 	}
-	return "units u WHERE " + database.UnitWithSportSQL, "u.outing_started_at", m.units, "COUNT(DISTINCT u.outing_id)"
+	return "units u WHERE " + filter.UnitWithSportSQL(), "u.outing_started_at", m.units, "COUNT(DISTINCT u.outing_id)"
 }
 
 // activityOutingFilter translates the criteria for the statistics. They mean the
@@ -123,15 +123,15 @@ func buildAggregateStatsSQL(userID string, args aggregateStatsArgs, now time.Tim
 		return "", nil, err
 	}
 	metric := activityMetrics[args.metric()]
-	from, start, value, count := metric.overTime()
+	from, start, value, count := metric.overTime(filter)
 	sql := "WITH " + database.CountedOutingsSQL(database.CountingTotals, filter) + " "
 	switch groupBy := args.groupBy(); groupBy {
 	case "week", "month":
 		sql += fmt.Sprintf("SELECT date_trunc('%s', %s)::date AS period, %s AS value FROM %s GROUP BY period ORDER BY period", groupBy, start, value, from)
 	case "sport":
-		sql += fmt.Sprintf("SELECT u.sport_type AS period, %s AS value FROM units u WHERE %s GROUP BY u.sport_type ORDER BY value DESC", metric.units, database.UnitWithSportSQL)
+		sql += fmt.Sprintf("SELECT u.sport_type AS period, %s AS value FROM units u WHERE %s GROUP BY u.sport_type ORDER BY value DESC", metric.units, filter.UnitWithSportSQL())
 	case "sport_tuple":
-		sql += fmt.Sprintf("SELECT CASE WHEN u.sub_type IS NULL OR u.sub_type = '' THEN u.sport_type ELSE u.sport_type || '/' || u.sub_type END AS period, u.sport_type, u.sub_type, %s AS value FROM units u WHERE %s GROUP BY u.sport_type, u.sub_type ORDER BY value DESC", metric.units, database.UnitWithSportSQL)
+		sql += fmt.Sprintf("SELECT CASE WHEN u.sub_type IS NULL OR u.sub_type = '' THEN u.sport_type ELSE u.sport_type || '/' || u.sub_type END AS period, u.sport_type, u.sub_type, %s AS value FROM units u WHERE %s GROUP BY u.sport_type, u.sub_type ORDER BY value DESC", metric.units, filter.UnitWithSportSQL())
 	default:
 		sql += fmt.Sprintf("SELECT %s AS value, %s AS activity_count FROM %s", value, count, from)
 	}
@@ -160,7 +160,7 @@ func buildAggregateTimeSeriesSQL(userID string, args aggregateTimeSeriesArgs, no
 	if err != nil {
 		return "", nil, nil, err
 	}
-	from, start, value, count := activityMetrics[args.metric()].overTime()
+	from, start, value, count := activityMetrics[args.metric()].overTime(filter)
 	sql := "WITH " + database.CountedOutingsSQL(database.CountingTotals, filter) +
 		fmt.Sprintf(" SELECT date_trunc('%s', %s)::date AS period, %s AS value, %s AS activity_count FROM %s GROUP BY period ORDER BY period", args.bucket(), start, value, count, from)
 	return sql, filter.QueryArgs(userID), criteria, nil
@@ -198,7 +198,7 @@ func buildQueryRecordsSQL(userID string, args queryRecordsArgs, now time.Time) (
 	order := recordOrderSQL[recordType] + ", started_at DESC NULLS LAST, id"
 	// Ranked before the activities are read, so only the listed ones are.
 	sql := "WITH " + database.CountedOutingsSQL(database.CountingRecords, filter) + ", ranked AS (" +
-		fmt.Sprintf("SELECT id, row_number() OVER (ORDER BY %s) AS position FROM units u WHERE %s ORDER BY %s LIMIT %d", order, database.UnitWithSportSQL, order, args.limit()) + ") " +
+		fmt.Sprintf("SELECT id, row_number() OVER (ORDER BY %s) AS position FROM units u WHERE %s ORDER BY %s LIMIT %d", order, filter.UnitWithSportSQL(), order, args.limit()) + ") " +
 		"SELECT a.id, a.title, a.sport_type, a.sub_type, a.started_at, " +
 		"a.distance_m, a.elapsed_time_s, a.avg_heart_rate, a.max_heart_rate, a.elevation_gain_m, " +
 		"a.avg_speed_ms, a.avg_power_w, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute, " + excludedFromStatsSQL + ", a.start_city, " +
@@ -234,7 +234,7 @@ func buildComparePeriodSQL(userID, start, end string, args comparePeriodsArgs) (
 	sql := "WITH " + database.CountedOutingsSQL(database.CountingTotals, filter) + " SELECT COUNT(*) AS count, " +
 		"ROUND((COALESCE(SUM(o.distance_m), 0) / 1000.0)::numeric, 1)::float8 AS total_distance_km, " +
 		"COALESCE(SUM(o.elapsed_time_s), 0)::bigint AS total_duration_s, " +
-		"(SELECT ROUND(COALESCE(AVG(u.avg_heart_rate), 0)::numeric, 1)::float8 FROM units u WHERE " + database.UnitWithSportSQL + ") AS avg_heart_rate, " +
+		"(SELECT ROUND(COALESCE(AVG(u.avg_heart_rate), 0)::numeric, 1)::float8 FROM units u WHERE " + filter.UnitWithSportSQL() + ") AS avg_heart_rate, " +
 		"ROUND(COALESCE(SUM(o.elevation_gain_m), 0)::numeric, 0)::float8 AS total_elevation_m " +
 		"FROM outings o"
 	return sql, filter.QueryArgs(userID), nil

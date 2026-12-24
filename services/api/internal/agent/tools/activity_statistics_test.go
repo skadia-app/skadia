@@ -161,6 +161,7 @@ func TestAssistantCountsOutings(t *testing.T) {
 		{`{"date_from":"2026-01-01","record_type":"highest_avg_speed","limit":1}`, seed.UserID, []string{"triathlon bike"}},
 		{`{"date_from":"2026-01-01","record_type":"highest_avg_power","limit":1}`, seed.UserID, []string{"triathlon bike"}},
 		{`{"date_from":"2026-01-01","record_type":"highest_hr","sport_type":"transition","limit":1}`, seed.UserID, []string{"triathlon change 1"}},
+		{`{"date_from":"2026-01-01","max_distance_km":0.5,"record_type":"highest_hr"}`, seed.UserID, nil}, // only the changes are that short
 		{`{"date_from":"2026-01-01","limit":2}`, seed.OtherID, []string{"other triathlon bike", "other triathlon run"}},
 	} {
 		var got []string

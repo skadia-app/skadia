@@ -19,7 +19,7 @@ type YearProgressionRow struct {
 type TrainingVolumeRow struct {
 	Period time.Time
 	// Total is the sum over the outings. BySport adds up their units by sport,
-	// without the transitions of a multisport activity (UnitWithSportSQL), so it
+	// without the transitions of a multisport activity (OutingFilter.UnitWithSportSQL), so it
 	// can be less for times. For the number of outings it can be more: one counts for each of
 	// its sports.
 	Total   float64
@@ -146,7 +146,7 @@ func (db *DB) GetTrainingVolume(ctx context.Context, userID string, granularity 
 		SELECT DATE_TRUNC('` + gran + `', u.outing_started_at) AS period, u.sport_type,
 		       ` + metricSumSQL(col, "COUNT(DISTINCT u.outing_id)") + ` AS value
 		FROM units u
-		WHERE ` + UnitWithSportSQL + `
+		WHERE ` + filter.UnitWithSportSQL() + `
 		GROUP BY period, sport_type
 		ORDER BY period, sport_type NULLS FIRST`
 

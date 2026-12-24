@@ -1,6 +1,7 @@
 package database
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -29,6 +30,7 @@ func (f *OutingFilter) Sports(sports []sport.Predicate) {
 		}
 	}
 	if len(conditions) > 0 {
+		f.transitions = !slices.ContainsFunc(sports, func(wanted sport.Predicate) bool { return wanted.Sport != transitionSport })
 		f.Units(strings.Join(conditions, " OR "))
 	}
 }

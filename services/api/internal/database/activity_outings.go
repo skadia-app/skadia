@@ -21,6 +21,8 @@ type OutingFilter struct {
 	members []memberCondition
 	totals  []string
 	args    []any
+	// transitions is set if the sports select nothing but transitions.
+	transitions bool
 	// only is the placeholder of the outings to read.
 	only string
 	// unknownZones is the placeholder of zones to treat as not recorded.
@@ -108,13 +110,20 @@ func UnitGearSQL(unit, whole string) string {
 // time and the load of such a transition belong to the outing, but to no sport:
 // it holds no records and has no part in averages. The query of the activity
 // clusters in the ML service has the same condition.
-const hasSportSQL = `.sport_type <> 'transition'`
+const hasSportSQL = `.sport_type <> '` + transitionSport + `'`
+
+// transitionSport is the sport of the changes between the disciplines.
+const transitionSport = "transition"
 
 // UnitWithSportSQL is the condition on a row u of units that it counts for a
-// sport, for gear and in averages (hasSportSQL). Transitions do if only they are
-// selected.
-const UnitWithSportSQL = `(u` + hasSportSQL + `
-	OR NOT EXISTS (SELECT 1 FROM units other WHERE other` + hasSportSQL + `))`
+// sport, for gear, in averages and among records (hasSportSQL). Transitions do if
+// the filter asks for this sport alone, not if only they are left of an outing.
+func (f OutingFilter) UnitWithSportSQL() string {
+	if f.transitions {
+		return "TRUE"
+	}
+	return "u" + hasSportSQL
+}
 
 // CountedOutingsSQL returns the common table expressions, without WITH, on which
 // all statistics are based. $1 is the id of the user, the arguments of the
