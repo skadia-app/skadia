@@ -51,7 +51,16 @@ export function fmtDuration(s: number | null | undefined, style: DurationStyle =
       if (m > 0) return sec > 0 ? `${m}m ${sec}s` : `${m}m`
       return `${sec}s`
     case 'lifetime':
-      if (h >= 240) return `${(h / 24).toFixed(1)} Tage`
+      // From ten days on the total is shown in days, with the unit word of the active language.
+      if (h >= 240) {
+        return new Intl.NumberFormat(activeLocale(), {
+          style: 'unit',
+          unit: 'day',
+          unitDisplay: 'long',
+          minimumFractionDigits: 1,
+          maximumFractionDigits: 1,
+        }).format(h / 24)
+      }
       return `${h} h`
     case 'decimal': {
       const hours = s / 3600
