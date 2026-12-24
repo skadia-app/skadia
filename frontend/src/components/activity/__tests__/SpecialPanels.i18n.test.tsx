@@ -112,6 +112,22 @@ describe('special activity panels i18n and units', () => {
     expect(screen.getByText('1.30 bar @ 66 ft')).toBeInTheDocument()
   })
 
+  it('shows dive entry and exit times in the time zone of the activity', async () => {
+    await i18n.changeLanguage('en')
+    mockUserPrefs.locale = 'en'
+
+    const activity = {
+      started_at: '2026-01-10T01:05:00Z',
+      ended_at: '2026-01-10T01:50:00Z',
+      timezone: 'Asia/Tokyo',
+    } as Activity
+
+    render(<DiveStats activity={activity} />)
+
+    expect(screen.getByText('10:05 AM')).toBeInTheDocument()
+    expect(screen.getByText('10:50 AM')).toBeInTheDocument()
+  })
+
   it('formats dive deco density and setpoint depths with selected user units', async () => {
     await i18n.changeLanguage('en')
     mockUserPrefs.locale = 'en'

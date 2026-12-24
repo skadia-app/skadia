@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import type { Activity, DiveInfo } from '@/api/types'
-import { fmtDuration } from '@/lib/format'
+import { fmtDuration, fmtTime } from '@/lib/format'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { ActivityStatCard } from './ActivityStatCard'
 import { isSupportedLanguage, localeForLanguage, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
@@ -15,11 +15,6 @@ function currentLanguage(language: string): SupportedLanguage {
   return isSupportedLanguage(normalized) ? normalized : FALLBACK_LANGUAGE
 }
 
-function fmtTime(isoString: string | undefined, locale: string): string | null {
-  if (!isoString) return null
-  return new Date(isoString).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
-}
-
 function fmtWaterType(waterType: string, t: (key: string) => string): string {
   if (waterType === 'fresh') return t('activityDetail.dive.waterTypes.fresh')
   if (waterType === 'salt') return t('activityDetail.dive.waterTypes.salt')
@@ -31,8 +26,9 @@ export function DiveStats({ activity, diveInfo }: Props) {
   const { t, i18n } = useTranslation()
   const { options, formatElevation } = useUnitFormatters()
   const locale = localeForLanguage(currentLanguage(i18n.language))
-  const entryTime = fmtTime(activity.started_at, locale)
-  const exitTime = fmtTime(activity.ended_at, locale)
+  // Entry and exit are shown in the activity's time zone, like the other activity views.
+  const entryTime = activity.started_at ? fmtTime(activity.started_at, activity.timezone, locale) : null
+  const exitTime = activity.ended_at ? fmtTime(activity.ended_at, activity.timezone, locale) : null
   const formatDepth = (meters: number) => {
     if (options.units === 'imperial') return formatElevation(meters)
     return `${new Intl.NumberFormat(options.locale, {
