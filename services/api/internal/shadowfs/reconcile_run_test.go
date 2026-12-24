@@ -47,18 +47,23 @@ func TestS3DanglingKeepsRecordsOfUnreadableBucket(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodHead {
-					w.WriteHeader(tc.headStatus)
+					if !strings.HasSuffix(r.URL.Path, "/present.fit") {
+						w.WriteHeader(tc.headStatus)
+					}
 					return
 				}
 				w.WriteHeader(tc.status)
 				_, _ = w.Write([]byte("<ListBucketResult/>"))
 			}))
 			defer srv.Close()
-			path := user + "/activities/a.fit"
-			id := insertMigrateUserFile(t, pool, user, migrateRecord{
-				FileType: "activity", FileName: "a.fit", ContentType: "application/octet-stream",
-				StorageBackend: "s3", StoragePath: path, SizeBytes: 1, FileHash: sha256Hex([]byte(path)),
-			})
+			var ids []string
+			for _, name := range []string{"a.fit", "present.fit"} {
+				path := user + "/activities/" + name
+				ids = append(ids, insertMigrateUserFile(t, pool, user, migrateRecord{
+					FileType: "activity", FileName: name, ContentType: "application/octet-stream",
+					StorageBackend: "s3", StoragePath: path, SizeBytes: 1, FileHash: sha256Hex([]byte(path)),
+				}))
+			}
 			job := NewReconcileJob(pool, nil, NewS3Backend(srv.URL, "key", "secret", "files", "auto", true), "",
 				func(string) string { return "files" }, nil, nil, 1)
 			var r ReconcileResult
@@ -67,7 +72,9 @@ func TestS3DanglingKeepsRecordsOfUnreadableBucket(t *testing.T) {
 				t.Errorf("error %v, want one: %v", err, tc.kept)
 			}
 			var rows int
-			if err := pool.QueryRow(t.Context(), `WITH gone AS (DELETE FROM user_files WHERE id = $1 RETURNING 1) SELECT count(*) FROM gone`, id).Scan(&rows); err != nil {
+			if err := pool.QueryRow(t.Context(), `
+				WITH gone AS (DELETE FROM user_files WHERE id = ANY($1) RETURNING id)
+				SELECT count(*) FROM gone WHERE id = $2`, ids, ids[0]).Scan(&rows); err != nil {
 				t.Fatal(err)
 			}
 			if (rows == 1) != tc.kept {
@@ -81,6 +88,9 @@ func TestS3DanglingChecksEveryBucket(t *testing.T) {
 	pool := testdb.Open(t)
 	user := createPutStreamTestUser(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead && strings.HasSuffix(r.URL.Path, "-present") {
+			return
+		}
 		if r.Method == http.MethodHead || strings.HasPrefix(r.URL.Path, "/gone") {
 			w.WriteHeader(http.StatusNotFound)
 			return
@@ -88,8 +98,11 @@ func TestS3DanglingChecksEveryBucket(t *testing.T) {
 		_, _ = w.Write([]byte("<ListBucketResult/>"))
 	}))
 	defer srv.Close()
-	for _, fileType := range []string{"activity", "media", "activity", "media"} {
+	for i, fileType := range []string{"activity", "media", "activity", "media", "activity", "media", "activity", "media"} {
 		path := user + "/" + uuid.NewString()
+		if i >= 4 {
+			path += "-present"
+		}
 		insertMigrateUserFile(t, pool, user, migrateRecord{
 			FileType: fileType, FileName: "a", ContentType: "application/octet-stream",
 			StorageBackend: "s3", StoragePath: path, SizeBytes: 1, FileHash: sha256Hex([]byte(path)),
@@ -112,7 +125,7 @@ func TestS3DanglingChecksEveryBucket(t *testing.T) {
 		FROM user_files WHERE user_id = $1`, user).Scan(&activities, &media); err != nil {
 		t.Fatal(err)
 	}
-	if activities != 2 || media != 0 || r.DanglingCleaned != 2 {
-		t.Errorf("%d and %d records left, %d removed, want 2, 0 and 2", activities, media, r.DanglingCleaned)
+	if activities != 4 || media != 2 || r.DanglingCleaned != 2 {
+		t.Errorf("%d and %d records left, %d removed, want 4, 2 and 2", activities, media, r.DanglingCleaned)
 	}
 }

@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -221,6 +220,17 @@ func (j *ReconcileJob) checkOrphanedFiles(ctx context.Context, r *ReconcileResul
 	return err
 }
 
+// keepIfMostMissing returns an error when more than half of the registered files
+// of a storage location are missing. Then the location itself is the likely
+// cause (mount missing, other or empty bucket configured), and no record may be
+// deleted: the files may still exist elsewhere.
+func keepIfMostMissing(missing, total int, what string) error {
+	if 2*missing <= total {
+		return nil
+	}
+	return fmt.Errorf("%d of %d %s not found, records kept: check the storage settings", missing, total, what)
+}
+
 // ---------- Check 2: Dangling records ----------
 // Registry entries with no physical file. DELETE the record.
 func (j *ReconcileJob) checkDanglingRecords(ctx context.Context, r *ReconcileResult) error {
@@ -263,19 +273,14 @@ func (j *ReconcileJob) checkDanglingRecords(ctx context.Context, r *ReconcileRes
 			"scanned", scanned, "dangling", len(toDelete))
 	}
 
-	// Sanity check — if >50% of records appear dangling, something is wrong
-	// (e.g. basePath mount missing). Skip deletion to prevent mass data loss.
-	var totalLocal int64
+	var totalLocal int
 	if countErr := j.pool.QueryRow(ctx,
 		`SELECT COUNT(*) FROM user_files WHERE storage_backend = 'local' AND status != 'purging'`,
 	).Scan(&totalLocal); countErr != nil {
 		return fmt.Errorf("count local records for safety check: %w", countErr)
-	} else if totalLocal > 0 {
-		if float64(len(toDelete))/float64(totalLocal) > 0.5 {
-			slog.Error("shadowfs reconcile: >50% of local records appear dangling — skipping deletion (possible mount issue)",
-				"dangling", len(toDelete), "total", totalLocal)
-			return nil
-		}
+	}
+	if err := keepIfMostMissing(len(toDelete), totalLocal, "local files"); err != nil {
+		return err
 	}
 
 	for _, d := range toDelete {
@@ -794,7 +799,8 @@ func (j *ReconcileJob) checkArchiveWarnings(ctx context.Context, r *ReconcileRes
 
 // ---------- Check 10: S3 dangling records ----------
 // Registry entries with storage_backend='s3' where the S3 object no longer exists.
-// DELETE the record, unless the bucket itself cannot be read.
+// DELETE the record, unless the bucket itself cannot be read or most files of
+// the type are missing.
 func (j *ReconcileJob) checkS3Dangling(ctx context.Context, r *ReconcileResult) error {
 	if j.s3 == nil {
 		return nil
@@ -807,19 +813,19 @@ func (j *ReconcileJob) checkS3Dangling(ctx context.Context, r *ReconcileResult) 
 	defer rows.Close()
 
 	type entry struct {
-		id, path, bucket string
+		id, path, fileType, bucket string
+		missing, failed            bool
 	}
-	var entries []entry
+	var entries []*entry
 	for rows.Next() {
 		var e entry
-		var fileType string
-		if err := rows.Scan(&e.id, &e.path, &fileType); err != nil {
+		if err := rows.Scan(&e.id, &e.path, &e.fileType); err != nil {
 			continue
 		}
 		if j.bucketFn != nil {
-			e.bucket = j.bucketFn(fileType)
+			e.bucket = j.bucketFn(e.fileType)
 		}
-		entries = append(entries, e)
+		entries = append(entries, &e)
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("iterate s3 records: %w", err)
@@ -827,37 +833,56 @@ func (j *ReconcileJob) checkS3Dangling(ctx context.Context, r *ReconcileResult) 
 
 	// Fan out S3 HeadObject checks with a bounded worker pool (16 goroutines).
 	// Sequential checks would take ~13 min for 10k files at 80ms/request.
-	dangling := make(chan entry, len(entries))
-	var failed atomic.Int64
 	var eg errgroup.Group
 	eg.SetLimit(16)
 	for _, e := range entries {
 		eg.Go(func() error {
 			exists, err := j.s3.Exists(ctx, e.path, &BackendOpts{Bucket: e.bucket})
-			switch {
-			case err != nil:
-				failed.Add(1)
+			if err != nil {
 				slog.Warn("reconcile: s3 exists check failed", "path", e.path, "err", err)
-			case !exists:
-				dangling <- e
 			}
+			e.failed, e.missing = err != nil, err == nil && !exists
 			return nil
 		})
 	}
 	_ = eg.Wait() // The checks return no error.
-	close(dangling)
 
+	// The file type decides about the bucket, so each type is judged on its own:
+	// other types in the same bucket must not hide that one is looked for in the
+	// wrong place. Only files the store gave an answer for count.
+	failed := 0
+	missing, checked := map[string]int{}, map[string]int{}
+	for _, e := range entries {
+		switch {
+		case e.failed:
+			failed++
+			continue
+		case e.missing:
+			missing[e.fileType]++
+		}
+		checked[e.fileType]++
+	}
 	var errs []error
-	if n := failed.Load(); n > 0 {
-		errs = append(errs, fmt.Errorf("%d of %d files not checked", n, len(entries)))
+	if failed > 0 {
+		errs = append(errs, fmt.Errorf("%d of %d files not checked", failed, len(entries)))
+	}
+	keep := map[string]bool{}
+	for fileType, n := range missing {
+		if err := keepIfMostMissing(n, checked[fileType], fileType+" files"); err != nil {
+			errs = append(errs, err)
+			keep[fileType] = true
+		}
 	}
 	buckets := map[string]error{}
-	for d := range dangling {
+	for _, d := range entries {
 		if ctx.Err() != nil {
 			return errors.Join(append(errs, ctx.Err())...)
 		}
-		bucketErr, checked := buckets[d.bucket]
-		if !checked {
+		if !d.missing || keep[d.fileType] {
+			continue
+		}
+		bucketErr, seen := buckets[d.bucket]
+		if !seen {
 			if bucketErr = j.checkS3BucketReadable(ctx, d.bucket); bucketErr != nil {
 				errs = append(errs, fmt.Errorf("bucket %s, records kept: %w", d.bucket, bucketErr))
 			}
