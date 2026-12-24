@@ -9,15 +9,16 @@ import { useToast } from '@/lib/toast'
 
 interface DissolveGroupDialogProps {
   group: Pick<RecordingGroup, 'id' | 'members'>
-  /** The group is gone and the affected lists are refreshing. */
+  /** The group is gone. The affected lists refresh right after this call. */
   onDissolved: () => void
   onClose: () => void
 }
 
 /**
  * Asks before a recording group is dissolved, and dissolves it. A failure is
- * reported as a toast and leaves the dialog open. What follows a success is up
- * to the page.
+ * reported as a toast, and the dialog stays open unless the refresh that
+ * follows removes the group from the page. What follows a success is up to the
+ * page.
  */
 export default function DissolveGroupDialog({ group, onDissolved, onClose }: DissolveGroupDialogProps) {
   const { t } = useTranslation()
@@ -27,16 +28,15 @@ export default function DissolveGroupDialog({ group, onDissolved, onClose }: Dis
 
   const dissolve = useMutation({
     mutationFn: () => dissolveRecordingGroup(group.id),
-    onSuccess: () => {
-      invalidateAfterFusion(queryClient, { regroupedIds: members.map(m => m.activity_id) })
-      onDissolved()
-    },
+    onSuccess: () => onDissolved(),
     onError: err => {
       const text = recordingGroupErrorText(err, t, {
         title: t('workshopOperations.recordingGroup.toasts.groupDissolveFailed'),
       })
       addToast({ type: 'error', ...text, duration: 0 })
     },
+    // Also after a failure: the group was probably out of date, or is gone already.
+    onSettled: () => invalidateAfterFusion(queryClient, { regroupedIds: members.map(m => m.activity_id) }),
   })
 
   return (

@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { ReactNode } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
@@ -45,14 +46,15 @@ const group = (id: string, ...members: RecordingGroupMember[]) => ({ id, members
 const text = (key: string) => i18n.t(`workshopOperations.${key}`)
 const button = (key: string) => screen.getByRole('button', { name: text(key) })
 
-function renderPanel(...groups: RecordingGroup[]) {
+const renderPanel = (...groups: RecordingGroup[]) =>
+  renderWithClient(<DuplicateReviewPanel groups={groups} onDone={() => {}} />)
+
+function renderWithClient(ui: ReactNode) {
   const queryClient = new QueryClient()
   const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
   render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter>
-        <DuplicateReviewPanel groups={groups} onDone={() => {}} />
-      </MemoryRouter>
+      <MemoryRouter>{ui}</MemoryRouter>
     </QueryClientProvider>,
   )
   return invalidate
@@ -161,5 +163,27 @@ describe('dissolving a group in the overview', () => {
     )
     expect(button('recordingGroup.confirmDissolveYes')).toBeEnabled()
     expect(screen.getByText('Recording a')).toBeInTheDocument()
+  })
+
+  it('drops the card when the refresh shows that the group is gone already', async () => {
+    vi.mocked(dissolveRecordingGroup).mockRejectedValue(new ApiError(404, '', { status: 404 }))
+    const load = vi
+      .fn()
+      .mockResolvedValueOnce([group('g1', member('a'), member('b'))])
+      .mockResolvedValue([])
+    const Overview = () => {
+      const { data } = useQuery<RecordingGroup[]>({ queryKey: ['recording-groups'], queryFn: load })
+      return data && <DuplicateReviewPanel groups={data} onDone={() => {}} />
+    }
+    const invalidate = renderWithClient(<Overview />)
+    await screen.findByText('Recording a')
+    fireEvent.click(button('recordingGroup.dissolveGroup'))
+    fireEvent.click(button('recordingGroup.confirmDissolveYes'))
+    await waitFor(() => expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'error' })))
+    for (const queryKey of [['recording-groups'], ['recording-group'], ['activity', 'a']]) {
+      await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey }))
+    }
+    await waitFor(() => expect(screen.queryByText('Recording a')).not.toBeInTheDocument())
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })

@@ -78,8 +78,9 @@ const text = (key: string) => i18n.t(`workshopOperations.recordingGroup.${key}`)
 const automaticButton = () => ({ name: i18n.t('workshopOperations.recordingGroup.chooseAutomatically') })
 
 function renderPage() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={['/groups/g']}>
         <Routes>
           <Route path="/groups/:groupId" element={<RecordingGroupPage />} />
@@ -88,6 +89,7 @@ function renderPage() {
       </MemoryRouter>
     </QueryClientProvider>,
   )
+  return queryClient
 }
 
 describe('RecordingGroupPage primary choice', () => {
@@ -143,6 +145,30 @@ describe('RecordingGroupPage primary choice', () => {
     expect(await screen.findByText(text('primaryChoice.fused'))).toBeInTheDocument()
     expect(screen.queryByText(label('user'))).not.toBeInTheDocument()
     expect(screen.getByRole('button', automaticButton())).toBeInTheDocument()
+  })
+
+  it('stays when the group can be neither dissolved nor reloaded', async () => {
+    vi.mocked(fetchRecordingGroup).mockResolvedValueOnce(group('a', 'user')).mockRejectedValue(new Error('offline'))
+    vi.mocked(dissolveRecordingGroup).mockRejectedValueOnce(new Error('offline'))
+    const queryClient = renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: text('dissolveGroup') }))
+    fireEvent.click(screen.getByRole('button', { name: text('confirmDissolveYes') }))
+    await waitFor(() => expect(queryClient.getQueryState(['recording-group', 'g'])?.status).toBe('error'))
+    await waitFor(() => expect(screen.getByRole('button', { name: text('confirmDissolveYes') })).toBeEnabled())
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(screen.getByText(label('user'))).toBeInTheDocument()
+    expect(screen.queryByText(text('loadFailed'))).not.toBeInTheDocument()
+    expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'error' }))
+  })
+
+  it.each([
+    ['the first request fails', new Error('offline')],
+    ['the group does not exist', new ApiError(404, '', { status: 404 })],
+  ])('shows only the load error when %s', async (_name, error) => {
+    vi.mocked(fetchRecordingGroup).mockRejectedValue(error)
+    renderPage()
+    expect(await screen.findByText(text('loadFailed'))).toBeInTheDocument()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })
 
   it.each([

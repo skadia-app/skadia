@@ -205,11 +205,7 @@ export default function RecordingGroupPage() {
 
   // ── Data loading ──────────────────────────────────────────────────────────
 
-  const {
-    data: group,
-    isLoading: groupLoading,
-    error: groupError,
-  } = useQuery({
+  const { data: group, isLoading: groupLoading } = useQuery({
     queryKey: ['recording-group', groupId],
     queryFn: () => fetchRecordingGroup(groupId!),
     enabled: !!groupId,
@@ -368,7 +364,8 @@ export default function RecordingGroupPage() {
     )
   }
 
-  if (groupError || !group) {
+  // A failed reload keeps the group that is on the page.
+  if (!group) {
     return (
       <div className="max-w-4xl mx-auto px-6 py-8">
         <p className="text-red-600 dark:text-red-400">{t('workshopOperations.recordingGroup.loadFailed')}</p>
