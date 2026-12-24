@@ -184,23 +184,8 @@ func mountAPIRoutes(
 
 			mountTrainingRoutes(r, h, analyticsHandler)
 
-			r.Get("/privacy-zones", h.ListPrivacyZones)
-			r.Post("/privacy-zones", h.CreatePrivacyZone)
-			r.Put("/privacy-zones/{id}", h.UpdatePrivacyZone)
-			r.Delete("/privacy-zones/{id}", h.DeletePrivacyZone)
-
 			r.Post("/automation-rules/commute", h.CreateOrExtendCommuteRule)
 
-			r.Get("/settings/hotfolder", h.GetHotfolderSettings)
-			r.Put("/settings/hotfolder", h.UpdateHotfolderSettings)
-
-			// Compat shims: read/write user_file_schemas (legacy column dropped).
-			// Kept registered for existing API clients; the deprecation notice
-			// on the handlers points new callers at the replacement routes.
-			r.Get("/settings/shadow-fs", h.GetShadowFSSettingsCompat)
-			r.Put("/settings/shadow-fs", h.UpdateShadowFSSettingsCompat)
-			r.Post("/shadow-fs/preview-rename", h.PreviewRename)
-			r.Post("/shadow-fs/execute-rename", h.ExecuteRename)
 			r.Get("/imports", h.GetImports)
 
 			// User-triggered enrichment backfills (non-admin, user-scoped).
@@ -224,35 +209,7 @@ func mountAPIRoutes(
 			r.Post("/tags/{id}/cover-image", h.UploadTagCoverImage)
 			r.Delete("/tags/{id}/cover-image", h.ClearTagCoverImage)
 
-			r.Get("/me", h.GetMe)
-			r.Patch("/me", h.UpdateMe)
-
-			r.Get("/settings/limits", h.GetSettingsLimits)
-
-			r.With(middleware.RequireSessionJWT()).Get("/settings/map-viewport", h.GetMapViewport)
-			r.With(middleware.RequireSessionJWT()).Put("/settings/map-viewport", h.PutMapViewport)
-
-			r.Get("/settings/profile", h.GetProfile)
-			r.Patch("/settings/profile", h.PatchProfile)
-
-			r.Get("/settings/heatmap", h.GetHeatmapSettings)
-			r.Put("/settings/heatmap", h.UpdateHeatmapSettings)
-			r.Get("/settings/enrichment", h.GetEnrichmentSettings)
-			r.Put("/settings/enrichment", h.UpdateEnrichmentSettings)
-			r.Get("/settings/import", h.GetImportSettings)
-			r.Put("/settings/import", h.UpdateImportSettings)
-			r.Get("/settings/weather", h.GetWeatherSettings)
-			r.Patch("/settings/weather", h.UpdateWeatherSettings)
-
-			r.Get("/settings/file-schemas", h.GetFileSchemas)
-			r.Get("/settings/file-schemas-context", h.GetFileSchemasContext)
-			r.Put("/settings/file-schemas/{type}", h.UpdateFileSchema)
-			r.Post("/settings/file-schemas/{type}/rename-preview", h.PreviewFileRename)
-			r.Post("/settings/file-schemas/{type}/rename-execute", h.ExecuteFileRename)
-			r.Get("/settings/library-dir", h.GetLibraryDir)
-			r.Put("/settings/library-dir", h.UpdateLibraryDir)
-
-			r.Get("/capabilities", h.GetCapabilities)
+			mountSettingsRoutes(r, h)
 			// The areas this server provides and the caller's area requests,
 			// for every signed-in user; not in the API key policy (session
 			// only, like /capabilities).
@@ -406,20 +363,6 @@ func mountAPIRoutes(
 			r.Get("/tag-zones/{tagId}", h.GetTagZone)
 			r.Put("/tag-zones/{tagId}", h.UpsertTagZone)
 			r.Delete("/tag-zones/{tagId}", h.DeleteTagZone)
-
-			// ML User Settings (per-user preferences)
-			r.Get("/settings/ml/chat-profile-defaults", h.GetChatProfileDefaults)
-			r.Get("/settings/ml/user", h.GetMLUserSettings)
-			r.Put("/settings/ml/user/{key}", h.PutMLUserSetting)
-
-			// LLM User Settings
-			r.Get("/user/llm-config", h.GetLLMUserConfig)
-			r.Get("/user/llm-config/options", h.GetLLMUserOptions)
-			r.Patch("/user/llm-config", h.PatchLLMUserConfig)
-
-			// Readiness preferences (per-user manual source override)
-			r.Get("/user/readiness-preferences", h.GetUserReadinessPreferences)
-			r.Put("/user/readiness-preferences", h.PutUserReadinessPreferences)
 
 			// Health data
 			r.Route("/health", func(r chi.Router) {
