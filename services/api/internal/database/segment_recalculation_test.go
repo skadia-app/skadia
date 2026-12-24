@@ -174,7 +174,8 @@ func TestSegmentRecalculationRunCarriesGeneration(t *testing.T) {
 	}
 }
 
-// Runs over own activities only show numbers. All others show none.
+// Runs over own activities only show numbers and are processed first. All others
+// show none.
 func TestRunOverActivitiesOfOthersShowsNoNumbers(t *testing.T) {
 	db, ownerID := segmentPRTestDB(t)
 	clearPendingSegmentRecalculationRuns(t, db)
@@ -236,6 +237,18 @@ func TestRunOverActivitiesOfOthersShowsNoNumbers(t *testing.T) {
 				t.Errorf("progress %d of %d, want 0 of %d", jobs[i].ProgressCurrent, jobs[i].ProgressTotal, tc.shown)
 			}
 		})
+	}
+	// The first run is over the activities of all viewers, the third is not.
+	claim, err := db.ClaimNextSegmentRecalculationActivity(t.Context(), "test-worker", time.Minute)
+	if err != nil || claim == nil {
+		t.Fatalf("claim = %v, %v", claim, err)
+	}
+	var reason string
+	if err := db.Pool.QueryRow(t.Context(), `SELECT reason FROM segment_recalculation_runs WHERE id = $1`, claim.RunID).Scan(&reason); err != nil {
+		t.Fatal(err)
+	}
+	if reason != "request of the guest" {
+		t.Errorf("claimed an activity of %q first, want the run of a single user", reason)
 	}
 }
 
@@ -565,8 +578,8 @@ func TestSegmentRecalculationRunsOfImportsWaitForOthers(t *testing.T) {
 	insertSegmentRecalculationRunActivity(t, db, importRunID, activityID, userID, "queued", nil)
 	if _, err := db.Pool.Exec(ctx, `
 		UPDATE segment_recalculation_runs
-		SET metadata = jsonb_build_object('source', $2::text), created_at = NOW() - INTERVAL '1 hour'
-		WHERE id = $1`, importRunID, SegmentImportRunSource); err != nil {
+		SET metadata = jsonb_build_object('source', $2::text, $3::text, true), created_at = NOW() - INTERVAL '1 hour'
+		WHERE id = $1`, importRunID, SegmentImportRunSource, segmentRunOwnActivitiesKey); err != nil {
 		t.Fatalf("mark import run: %v", err)
 	}
 	editedID, _ := insertVersioningTestSegment(t, db, userID, "Edited Later")

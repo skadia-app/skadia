@@ -442,9 +442,10 @@ func (db *DB) ClaimNextSegmentRecalculationActivity(ctx context.Context, workerI
 	defer tx.Rollback(ctx) //nolint:errcheck
 
 	// Deleting a segment locks its runs before their activities. A claim takes
-	// both without waiting, so that the two never block each other. The runs are
-	// put in order before their activities are read. That way, only those up to
-	// the first one with a free activity are locked.
+	// both without waiting, so that the two never block each other. Runs over own
+	// activities only go before those over the activities of everyone. The runs
+	// are put in order before their activities are read. That way, only those up
+	// to the first one with a free activity are locked.
 	var claim SegmentRecalculationActivityClaim
 	err = tx.QueryRow(ctx, `
 		WITH picked AS (
@@ -457,6 +458,7 @@ func (db *DB) ClaimNextSegmentRecalculationActivity(ctx context.Context, workerI
 			    FROM segment_recalculation_runs
 			    WHERE status IN ('queued', 'running')
 			    ORDER BY (metadata->>'source' = $3) IS TRUE,
+			             (metadata->>'`+segmentRunOwnActivitiesKey+`' = 'true') IS NOT TRUE,
 			             created_at
 			    FOR KEY SHARE SKIP LOCKED
 			) r
