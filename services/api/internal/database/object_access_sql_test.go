@@ -8,7 +8,7 @@ import (
 // The account's own grants always count. Scopes opened by a link are added to
 // them, never put in their place.
 func TestVisibleSegmentAccessSQLKeepsAccountGrants(t *testing.T) {
-	accountGrant := viewGrantSQL("seg.access_scope_id", "$1::uuid")
+	accountGrant := viewGrantSQL("seg.access_scope_id", "$1::uuid", "$2::boolean")
 	const linkGrant = "seg.access_scope_id = ANY("
 	for _, tc := range []struct {
 		name, scopes string
@@ -20,8 +20,8 @@ func TestVisibleSegmentAccessSQLKeepsAccountGrants(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for rule, got := range map[string]string{
-				"visible":  visibleSegmentAccessWithScopesSQL("seg", "$1::uuid", "$2::boolean", tc.scopes),
-				"readable": readableSegmentSQL("seg", "$1::uuid", "$2::boolean", tc.scopes),
+				"visible":  visibleSegmentAccessWithScopesSQL("seg", "$1::uuid", "$2::boolean", "$2::boolean", tc.scopes),
+				"readable": readableSegmentSQL("seg", "$1::uuid", "$2::boolean", "$2::boolean", tc.scopes),
 			} {
 				if !strings.Contains(got, accountGrant) {
 					t.Errorf("%s: the account's grants are missing: %s", rule, got)
@@ -33,7 +33,7 @@ func TestVisibleSegmentAccessSQLKeepsAccountGrants(t *testing.T) {
 		})
 	}
 	if got, want := visibleSegmentAccessSQL("seg", "$1::uuid", "$2::boolean"),
-		visibleSegmentAccessWithScopesSQL("seg", "$1::uuid", "$2::boolean", ""); got != want {
+		visibleSegmentAccessWithScopesSQL("seg", "$1::uuid", "$2::boolean", "$2::boolean", ""); got != want {
 		t.Fatalf("account visibility SQL = %s\nwant %s", got, want)
 	}
 }

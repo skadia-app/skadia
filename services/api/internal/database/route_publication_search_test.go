@@ -228,7 +228,7 @@ func TestPublishedCourseSharedSearchAcceptsResolvedAccessScopes(t *testing.T) {
 	`, publication.ID, sportType); err != nil {
 		t.Fatalf("tag shared projection: %v", err)
 	}
-	resolved, err := db.ResolveVisibleAccessScopes(ctx, "", &linkHash, nil)
+	resolved, err := db.ResolveVisibleAccessScopes(ctx, "", false, &linkHash, nil)
 	if err != nil {
 		t.Fatalf("ResolveVisibleAccessScopes: %v", err)
 	}

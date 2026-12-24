@@ -33,7 +33,7 @@ func TestCreateListTargetPlaceWithVisibility(t *testing.T) {
 	assertTargetPlaceIDs(t, publicPlaces, publicPlace.ID)
 	assertTargetPlaceIDsAbsent(t, publicPlaces, privatePlace.ID, sharedPlace.ID)
 
-	resolvedScopes, err := db.ResolveVisibleAccessScopes(ctx, viewerID, nil, nil)
+	resolvedScopes, err := db.ResolveVisibleAccessScopes(ctx, viewerID, false, nil, nil)
 	if err != nil {
 		t.Fatalf("ResolveVisibleAccessScopes: %v", err)
 	}

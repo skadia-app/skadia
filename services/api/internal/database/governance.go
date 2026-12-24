@@ -186,6 +186,8 @@ func governanceOwnerPermissions() []string {
 	}
 }
 
+// ListGovernanceScopes returns the scopes in which the user has a role. Those of
+// a deleted account are left to administrators.
 func (db *DB) ListGovernanceScopes(ctx context.Context, userID string, isAdmin bool, filter model.GovernanceScopeFilter) ([]model.GovernanceScope, error) {
 	userID = strings.TrimSpace(userID)
 	if userID == "" && !isAdmin {
@@ -198,7 +200,7 @@ func (db *DB) ListGovernanceScopes(ctx context.Context, userID string, isAdmin b
 		WHERE s.archived_at IS NULL
 		  AND (
 			$2::boolean
-			OR EXISTS (
+			OR ` + noDeletedAccountSQL("s.owner_user_id") + ` AND EXISTS (
 				SELECT 1
 				FROM governance_actor_roles r
 				WHERE r.scope_id = s.id
@@ -261,7 +263,7 @@ func (db *DB) GetGovernanceScope(ctx context.Context, userID string, isAdmin boo
 		  AND s.archived_at IS NULL
 		  AND (
 			$3::boolean
-			OR EXISTS (
+			OR `+noDeletedAccountSQL("s.owner_user_id")+` AND EXISTS (
 				SELECT 1
 				FROM governance_actor_roles r
 				WHERE r.scope_id = s.id
@@ -558,19 +560,22 @@ func rebuildGovernanceActorTargetProjectionTx(ctx context.Context, tx pgx.Tx, sc
 	return nil
 }
 
+// ListGovernanceEffectiveTargets returns the objects on which the actor has
+// permissions through a governance role, without those of deleted accounts.
 func (db *DB) ListGovernanceEffectiveTargets(ctx context.Context, actor model.GovernanceActor, filter model.GovernanceEffectiveTargetFilter) ([]model.GovernanceActorTarget, error) {
 	args := []any{strings.TrimSpace(actor.ActorType), actor.ActorUserID, actor.ActorRef}
 	query := `
 		SELECT actor_type, actor_user_id, actor_ref, scope_id, target_kind, target_id,
 		       permissions, permissions_scope, valid_from, valid_until
-		FROM governance_actor_target_projection
+		FROM governance_actor_target_projection gatp
 		WHERE actor_type = $1
 		  AND (
 			($2::uuid IS NOT NULL AND actor_user_id = $2::uuid)
 			OR ($2::uuid IS NULL AND actor_ref = $3)
 		  )
 		  AND (valid_from IS NULL OR valid_from <= NOW())
-		  AND (valid_until IS NULL OR valid_until > NOW())`
+		  AND (valid_until IS NULL OR valid_until > NOW())
+		  AND ` + targetKeptSQL("gatp.target_kind", "gatp.target_id")
 	if strings.TrimSpace(filter.TargetKind) != "" {
 		args = append(args, strings.TrimSpace(filter.TargetKind))
 		query += fmt.Sprintf(" AND target_kind = $%d", len(args))
@@ -812,6 +817,7 @@ func (db *DB) requireGovernanceScopeManager(ctx context.Context, userID, scopeID
 			  AND 'manage_roles' = ANY(r.permissions)
 			  AND r.revoked_at IS NULL
 			  AND s.archived_at IS NULL
+			  AND `+noDeletedAccountSQL("s.owner_user_id")+`
 			  AND (r.valid_from IS NULL OR r.valid_from <= NOW())
 			  AND (r.valid_until IS NULL OR r.valid_until > NOW())
 		)

@@ -105,7 +105,7 @@ func TestTargetReportStatusDoesNotRewriteReport(t *testing.T) {
 		t.Fatalf("AddTargetReportStatus: %v", err)
 	}
 
-	got, err := db.GetTargetReport(ctx, userID, report.ID, nil)
+	got, err := db.GetTargetReport(ctx, userID, false, report.ID, nil)
 	if err != nil {
 		t.Fatalf("GetTargetReport: %v", err)
 	}
@@ -142,7 +142,7 @@ func TestTargetReportRedactedStatusRemovesPublicRead(t *testing.T) {
 		t.Fatalf("AddTargetReportStatus redacted: %v", err)
 	}
 
-	if _, err := db.GetTargetReport(ctx, viewerID, report.ID, nil); err != ErrTargetNotFound {
+	if _, err := db.GetTargetReport(ctx, viewerID, false, report.ID, nil); err != ErrTargetNotFound {
 		t.Fatalf("GetTargetReport viewer err = %v, want ErrTargetNotFound", err)
 	}
 	reports, err := db.ListTargetReports(ctx, model.ListTargetReportsParams{
@@ -350,7 +350,7 @@ func TestTargetOverlaySummaryForViewerRequiresTargetVisibility(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("CreateTargetReport: %v", err)
 	}
-	if _, err := db.GetTargetOverlaySummaryForViewer(ctx, viewerID, "place", place.ID, nil, nil); err != ErrTargetNotFound {
+	if _, err := db.GetTargetOverlaySummaryForViewer(ctx, viewerID, false, "place", place.ID, nil, nil); err != ErrTargetNotFound {
 		t.Fatalf("GetTargetOverlaySummaryForViewer err = %v, want ErrTargetNotFound", err)
 	}
 }
@@ -389,14 +389,14 @@ func TestTargetReportSourceActivityIsOwnerBoundAndRedacted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateTargetReport private source: %v", err)
 	}
-	viewerReport, err := db.GetTargetReport(ctx, viewerID, report.ID, nil)
+	viewerReport, err := db.GetTargetReport(ctx, viewerID, false, report.ID, nil)
 	if err != nil {
 		t.Fatalf("GetTargetReport viewer: %v", err)
 	}
 	if viewerReport.SourceActivityID != nil {
 		t.Fatalf("source activity leaked to viewer: %v", *viewerReport.SourceActivityID)
 	}
-	ownerReport, err := db.GetTargetReport(ctx, ownerID, report.ID, nil)
+	ownerReport, err := db.GetTargetReport(ctx, ownerID, false, report.ID, nil)
 	if err != nil {
 		t.Fatalf("GetTargetReport owner: %v", err)
 	}

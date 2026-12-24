@@ -603,33 +603,37 @@ func targetObjectVisibilityWhere(alias string, params model.ListTargetObjectsPar
 		userArg = strings.TrimSpace(params.UserID)
 	}
 	args := []any{userArg, params.IsAdmin, params.VisibleAccessScopeIDs}
-	visible := visibleTargetObjectSQL(alias, "$1::uuid", "$2::boolean", "$3::uuid[]")
+	visible := visibleTargetObjectSQL(alias, "$1::uuid", "$2::boolean", "$2::boolean", "$3::uuid[]")
 	return args, targetVisibilityModeSQL(alias, params.VisibilityMode, visible)
 }
 
 // visibleTargetObjectSQL decides who sees a place or region. alias names a row
 // of target_object_search_projection.
-func visibleTargetObjectSQL(alias, userExpr, adminExpr, scopesExpr string) string {
-	return targetAccessSQL(alias, alias+".object_kind", alias+".object_id", userExpr, adminExpr, scopesExpr)
+func visibleTargetObjectSQL(alias, userExpr, adminExpr, seesDeletedExpr, scopesExpr string) string {
+	return targetAccessSQL(alias, alias+".object_kind", alias+".object_id", userExpr, adminExpr, seesDeletedExpr, scopesExpr)
 }
 
 // visibleTargetCollectionSQL decides who sees a collection. alias names a row
 // of target_collection_summary_projection.
-func visibleTargetCollectionSQL(alias, userExpr, adminExpr, scopesExpr string) string {
-	return targetAccessSQL(alias, "'collection'", alias+".collection_id", userExpr, adminExpr, scopesExpr)
+func visibleTargetCollectionSQL(alias, userExpr, adminExpr, seesDeletedExpr, scopesExpr string) string {
+	return targetAccessSQL(alias, "'collection'", alias+".collection_id", userExpr, adminExpr, seesDeletedExpr, scopesExpr)
 }
 
 // targetAccessSQL is the one rule for who sees a place, region or collection:
 // its owner, an administrator, everyone if it is public, and those with a
-// share or a governance permission.
-func targetAccessSQL(alias, kindExpr, idExpr, userExpr, adminExpr, scopesExpr string) string {
+// share or a governance permission. What belongs to a deleted account is left
+// to the first two and to those for whom seesDeletedExpr holds.
+func targetAccessSQL(alias, kindExpr, idExpr, userExpr, adminExpr, seesDeletedExpr, scopesExpr string) string {
 	return fmt.Sprintf(`(
 		%[1]s.owner_user_id = %[2]s
 		OR %[3]s = true
-		OR %[1]s.visibility = 'public'
-		OR (%[1]s.visibility = 'shared' AND %[1]s.access_scope_id = ANY(%[4]s))
-		OR %[5]s
-	)`, alias, userExpr, adminExpr, scopesExpr, governanceTargetVisibleSQL(kindExpr, idExpr, userExpr))
+		OR ((
+			%[1]s.visibility = 'public'
+			OR (%[1]s.visibility = 'shared' AND %[1]s.access_scope_id = ANY(%[4]s))
+			OR %[5]s
+		) AND %[6]s)
+	)`, alias, userExpr, adminExpr, scopesExpr, governanceTargetVisibleSQL(kindExpr, idExpr, userExpr),
+		keptForViewerSQL(seesDeletedExpr, noDeletedAccountSQL(alias+".owner_user_id")))
 }
 
 // targetVisibilityModeSQL narrows what the viewer sees to one visibility.

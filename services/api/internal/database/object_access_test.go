@@ -43,7 +43,7 @@ func TestObjectAccessScopeCreateValidateAndResolve(t *testing.T) {
 		t.Fatal("ValidateObjectAccessScopeForShare accepted non-owner")
 	}
 
-	resolved, err := db.ResolveVisibleAccessScopes(ctx, viewerID, nil, nil)
+	resolved, err := db.ResolveVisibleAccessScopes(ctx, viewerID, false, nil, nil)
 	if err != nil {
 		t.Fatalf("ResolveVisibleAccessScopes viewer: %v", err)
 	}
@@ -52,7 +52,7 @@ func TestObjectAccessScopeCreateValidateAndResolve(t *testing.T) {
 	}
 
 	linkHash := "sha256:token-hash"
-	resolvedByLink, err := db.ResolveVisibleAccessScopes(ctx, "", &linkHash, nil)
+	resolvedByLink, err := db.ResolveVisibleAccessScopes(ctx, "", false, &linkHash, nil)
 	if err != nil {
 		t.Fatalf("ResolveVisibleAccessScopes link: %v", err)
 	}
@@ -214,7 +214,7 @@ func TestSegmentSharedVisibilityAcceptsResolvedAccessScopes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSegment shared: %v", err)
 	}
-	resolved, err := db.ResolveVisibleAccessScopes(ctx, "", &linkHash, nil)
+	resolved, err := db.ResolveVisibleAccessScopes(ctx, "", false, &linkHash, nil)
 	if err != nil {
 		t.Fatalf("ResolveVisibleAccessScopes: %v", err)
 	}

@@ -121,7 +121,7 @@ func (db *DB) createRuleOn(ctx context.Context, tx pgx.Tx, userID string, create
 		return nil, fmt.Errorf("validate rule: %w", err)
 	}
 	candidate := model.AutomationRule{UserID: userID, Conditions: create.Conditions, ConditionsLogic: condLogic, ConditionGroups: create.ConditionGroups, Actions: create.Actions, Branches: create.Branches, TriggerEvent: triggerEvent}
-	if err := normalizeForWrite(ctx, q, userID, &candidate); err != nil {
+	if err := normalizeForWrite(ctx, q, userID, &candidate, nil); err != nil {
 		return nil, fmt.Errorf("validate rule: %w", err)
 	}
 	normalized := *create
@@ -250,7 +250,7 @@ func (db *DB) updateRuleOn(ctx context.Context, tx pgx.Tx, id string, userID str
 		if update.ConditionsLogic != nil {
 			candidate.ConditionsLogic = *update.ConditionsLogic
 		}
-		if err := normalizeForWrite(ctx, q, userID, &candidate); err != nil {
+		if err := normalizeForWrite(ctx, q, userID, &candidate, current); err != nil {
 			return nil, fmt.Errorf("validate rule: %w", err)
 		}
 		if patch.Conditions != nil {

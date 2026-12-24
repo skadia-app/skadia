@@ -20,7 +20,7 @@ func (h *Handler) GetTargetOverlaySummary(w http.ResponseWriter, r *http.Request
 		return
 	}
 	subjectKind, subjectID, targetVersionID := targetOverlayQuery(r)
-	summary, err := h.DB.GetTargetOverlaySummaryForViewer(r.Context(), userID, subjectKind, subjectID, targetVersionID, scopes)
+	summary, err := h.DB.GetTargetOverlaySummaryForViewer(r.Context(), userID, middleware.GetIsAdmin(r.Context()), subjectKind, subjectID, targetVersionID, scopes)
 	if handleTargetOverlayErr(w, r, err) {
 		return
 	}
@@ -96,7 +96,7 @@ func (h *Handler) GetTargetReport(w http.ResponseWriter, r *http.Request) {
 	if scopes == nil && userID != "" {
 		return
 	}
-	report, err := h.DB.GetTargetReport(r.Context(), userID, chi.URLParam(r, "id"), scopes)
+	report, err := h.DB.GetTargetReport(r.Context(), userID, middleware.GetIsAdmin(r.Context()), chi.URLParam(r, "id"), scopes)
 	if handleTargetOverlayErr(w, r, err) {
 		return
 	}
@@ -113,7 +113,7 @@ func (h *Handler) AddTargetReportStatus(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	report, err := h.DB.GetTargetReportForManagement(r.Context(), reportID)
+	report, err := h.DB.GetTargetReportForManagement(r.Context(), userID, middleware.GetIsAdmin(r.Context()), reportID)
 	if handleTargetOverlayErr(w, r, err) {
 		return
 	}

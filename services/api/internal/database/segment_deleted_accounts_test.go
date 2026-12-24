@@ -436,14 +436,19 @@ var effortReaders = map[string]effortReaderClass{
 }
 
 var (
-	effortReadRe   = regexp.MustCompile(`(?i)(\bdelete\s+)?\b(?:from|join|using)\s+(?:public\.)?"?segment_efforts\b`)
+	effortReadRe   = tableReadRe("segment_efforts")
 	effortRuleFunc = map[string]bool{"effortCountsPubliclySQL": true, "accountNotDeletedSQL": true}
 )
 
-// effortReadersIn returns the functions of a source file that read efforts, and
-// whether each applies the rule for deleted accounts. SQL in a constant or
-// variable counts under its name.
-func effortReadersIn(t *testing.T, name string, src any) map[string]bool {
+// tableReadRe finds reads of the tables. The first group is set for a DELETE.
+func tableReadRe(tables ...string) *regexp.Regexp {
+	return regexp.MustCompile(`(?i)(\bdelete\s+)?\b(?:from|join|using)\s+(?:public\.)?"?(?:` + strings.Join(tables, "|") + `)\b`)
+}
+
+// tableReadersIn returns the functions of a source file whose SQL matches
+// readRe, and whether each calls one of the functions that contain the rule
+// for deleted accounts. SQL in a constant or variable counts under its name.
+func tableReadersIn(t *testing.T, name string, src any, readRe *regexp.Regexp, ruleFunc map[string]bool) map[string]bool {
 	t.Helper()
 	file, err := parser.ParseFile(token.NewFileSet(), name, src, 0)
 	if err != nil {
@@ -455,8 +460,11 @@ func effortReadersIn(t *testing.T, name string, src any) map[string]bool {
 		ast.Inspect(node, func(n ast.Node) bool {
 			switch x := n.(type) {
 			case *ast.CallExpr:
-				if f, ok := x.Fun.(*ast.Ident); ok && effortRuleFunc[f.Name] {
-					rule = true
+				switch f := x.Fun.(type) {
+				case *ast.Ident:
+					rule = rule || ruleFunc[f.Name]
+				case *ast.SelectorExpr:
+					rule = rule || ruleFunc[f.Sel.Name]
 				}
 			case *ast.BasicLit:
 				if x.Kind != token.STRING {
@@ -466,7 +474,7 @@ func effortReadersIn(t *testing.T, name string, src any) map[string]bool {
 				if err != nil {
 					t.Fatal(err)
 				}
-				for _, m := range effortReadRe.FindAllStringSubmatch(sql, -1) {
+				for _, m := range readRe.FindAllStringSubmatch(sql, -1) {
 					reads = reads || m[1] == ""
 				}
 			}
@@ -497,8 +505,28 @@ func effortReadersIn(t *testing.T, name string, src any) map[string]bool {
 // functions: in one with several queries it does not see that one lacks the
 // rule.
 func TestEveryReaderOfSegmentEffortsIsClassified(t *testing.T) {
-	root := filepath.Join("..", "..")
 	found := map[string]bool{}
+	forEachTableReader(t, effortReadRe, effortRuleFunc, func(key string, rule bool) {
+		found[key] = true
+		switch class, ok := effortReaders[key]; {
+		case !ok:
+			t.Errorf("%s reads segment_efforts; add it to effortReaders", key)
+		case class == effortsOfOthers && !rule:
+			t.Errorf("%s shows efforts of others without effortCountsPubliclySQL or accountNotDeletedSQL", key)
+		}
+	})
+	for key := range effortReaders {
+		if !found[key] {
+			t.Errorf("%s no longer reads segment_efforts; remove it from effortReaders", key)
+		}
+	}
+}
+
+// forEachTableReader calls fn for every function outside internal/migrate that
+// tableReadersIn finds. Keys are "<path relative to services/api>:<function>".
+func forEachTableReader(t *testing.T, readRe *regexp.Regexp, ruleFunc map[string]bool, fn func(key string, rule bool)) {
+	t.Helper()
+	root := filepath.Join("..", "..")
 	if err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -516,35 +544,25 @@ func TestEveryReaderOfSegmentEffortsIsClassified(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		for fn, rule := range effortReadersIn(t, path, nil) {
-			key := filepath.ToSlash(rel) + ":" + fn
-			found[key] = true
-			switch class, ok := effortReaders[key]; {
-			case !ok:
-				t.Errorf("%s reads segment_efforts; add it to effortReaders", key)
-			case class == effortsOfOthers && !rule:
-				t.Errorf("%s shows efforts of others without effortCountsPubliclySQL or accountNotDeletedSQL", key)
-			}
+		for reader, rule := range tableReadersIn(t, path, nil, readRe, ruleFunc) {
+			fn(filepath.ToSlash(rel)+":"+reader, rule)
 		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for key := range effortReaders {
-		if !found[key] {
-			t.Errorf("%s no longer reads segment_efforts; remove it from effortReaders", key)
-		}
-	}
 }
 
 func TestEffortReaderScanner(t *testing.T) {
-	got := effortReadersIn(t, "x.go", "package x\n"+
+	got := tableReadersIn(t, "x.go", "package x\n"+
 		"const list = `SELECT 1 FROM segment_efforts se`\n"+
 		"func ruled() string { return `SELECT 1 FROM a JOIN public.segment_efforts se ON ` + effortCountsPubliclySQL(`se`, `a`) }\n"+
 		"func plain() string { return \"SELECT 1 FROM segment_efforts\" }\n"+
 		"func removes() string { return `DELETE FROM segment_efforts` }\n"+
-		"func other() string { return `SELECT 1 FROM segments` }\n")
-	if len(got) != 3 || !got["ruled"] || got["plain"] || got["list"] {
+		"func other() string { return `SELECT 1 FROM segments` }\n"+
+		"func elsewhere() string { return `SELECT 1 FROM segment_efforts` + database.effortCountsPubliclySQL(`se`, `a`) }\n",
+		effortReadRe, effortRuleFunc)
+	if len(got) != 4 || !got["ruled"] || !got["elsewhere"] || got["plain"] || got["list"] {
 		t.Errorf("readers = %v", got)
 	}
 }

@@ -234,7 +234,7 @@ func (q *segmentListQuery) visibility(p model.ListSegmentsParams) string {
 	if len(p.VisibleAccessScopeIDs) > 0 {
 		scopes = q.args.bind(p.VisibleAccessScopeIDs) + "::uuid[]"
 	}
-	readable := readableSegmentSQL("s", "$1::uuid", admin, scopes)
+	readable := readableSegmentSQL("s", "$1::uuid", admin, admin, scopes)
 	if p.VisibilityFilter == "" {
 		return readable
 	}
