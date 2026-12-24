@@ -92,6 +92,7 @@ var contentReadersWithoutRule = map[string]contentReaderClass{
 	"internal/database/segments_effort_writes.go:affectedSegmentIDs":                           contentUpkeep,
 	"internal/database/segment_match_store.go:lockSegmentsOfEffortsTx":                         contentUpkeep,
 	"internal/database/segments_lifts.go:findOrCreateImportedLiftSegment":                      contentUpkeep,
+	"internal/database/target_overlays.go:addSegmentEffortObservations":                        contentUpkeep,
 	"internal/database/target_collections.go:rebuildTargetCollectionSummariesTx":               contentUpkeep,
 	"internal/database/target_places_regions.go:rebuildTargetPlaceProjectionTx":                contentUpkeep,
 	"internal/database/target_places_regions.go:rebuildTargetRegionProjectionTx":               contentUpkeep,

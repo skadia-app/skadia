@@ -252,7 +252,7 @@ func TestRebuildTargetObservationsFromSegmentEffortsUsesActiveSupersededAt(t *te
 		t.Fatalf("seed stale observation: %v", err)
 	}
 
-	count, err := db.RebuildTargetObservationsFromSegmentEfforts(ctx, segmentID, 100)
+	count, err := db.RebuildTargetObservationsFromSegmentEfforts(ctx, segmentID, false)
 	if err != nil {
 		t.Fatalf("RebuildTargetObservationsFromSegmentEfforts: %v", err)
 	}
@@ -280,6 +280,150 @@ func TestRebuildTargetObservationsFromSegmentEffortsUsesActiveSupersededAt(t *te
 	}
 	if activeObservations != 1 || staleActiveObservations != 0 {
 		t.Fatalf("active observations=%d stale active observations=%d, want 1/0", activeObservations, staleActiveObservations)
+	}
+}
+
+// A refresh does not wait for a locked activity, however many efforts it has, and
+// adds the observations of the others. It adds those of the locked one as well
+// if that is released soon, and reports the gap otherwise.
+func TestSegmentEffortObservationsPassOverLockedActivities(t *testing.T) {
+	db, userID := segmentPRTestDB(t)
+	segmentID, versionID := insertVersioningTestSegment(t, db, userID, "Locked activity")
+	startedAt := time.Date(2025, 6, 1, 8, 0, 0, 0, time.UTC)
+	locked, free := insertVersioningTestActivity(t, db, userID, startedAt), insertVersioningTestActivity(t, db, userID, startedAt.AddDate(0, 0, 1))
+	insert := func(activityID string, first time.Time, count int, storedAt time.Time) {
+		t.Helper()
+		if _, err := db.Pool.Exec(t.Context(), `
+			INSERT INTO segment_efforts (segment_id, segment_version_id, activity_id, user_id, started_at,
+			                             elapsed_time_s, sport_type, sub_type, in_leaderboard, created_at)
+			SELECT $1, $2, $3, $4, $5::timestamptz + n * INTERVAL '1 second', 60, 'cycling', 'mountain', true, $7
+			FROM generate_series(0, $6::int - 1) n`, segmentID, versionID, activityID, userID, first, count, storedAt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now()
+	insert(locked, startedAt, segmentObservationBatch, now)
+	insert(free, startedAt.AddDate(0, 0, 1), 3, now.Add(-time.Hour))
+	lock := func() (unlock func()) {
+		t.Helper()
+		tx, err := db.Pool.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(t.Context(), `SELECT 1 FROM activities WHERE id = $1 FOR UPDATE`, locked); err != nil {
+			t.Fatal(err)
+		}
+		return func() { _ = tx.Rollback(context.Background()) }
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+
+	unlock := lock()
+	added, err := db.RebuildTargetObservationsFromSegmentEfforts(ctx, segmentID, true)
+	unlock()
+	if err == nil || ctx.Err() != nil || added != 3 {
+		t.Errorf("added %d, %v; want the 3 of the free activity and an error for the others", added, err)
+	}
+
+	unlock = lock()
+	defer unlock()
+	time.AfterFunc(segmentObservationRetryPause/2, unlock)
+	if added, err := db.RebuildTargetObservationsFromSegmentEfforts(ctx, segmentID, true); err != nil || added != segmentObservationBatch {
+		t.Errorf("added %d, %v; want the remaining %d after the lock", added, err, segmentObservationBatch)
+	}
+}
+
+// Every current effort gets an observation, however many there are. One refresh
+// adds a batch that begins with the efforts stored last, and one after a run over
+// many activities adds all of them.
+func TestSegmentEffortObservationsAreComplete(t *testing.T) {
+	db, userID := segmentPRTestDB(t)
+	segmentID, versionID := insertVersioningTestSegment(t, db, userID, "Many efforts")
+	startedAt := time.Date(2025, 6, 1, 8, 0, 0, 0, time.UTC)
+	activityID := insertVersioningTestActivity(t, db, userID, startedAt)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := db.Pool.Exec(t.Context(), sql, args...); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	insert := func(first time.Time, count int, storedAt time.Time) {
+		t.Helper()
+		// Whole and broken seconds.
+		exec(`INSERT INTO segment_efforts (segment_id, segment_version_id, activity_id, user_id, started_at,
+		                                   elapsed_time_s, sport_type, sub_type, in_leaderboard, created_at)
+			SELECT $1, $2, $3, $4, $5::timestamptz + n * INTERVAL '250.5 milliseconds', 60, 'cycling', 'mountain', true, $7
+			FROM generate_series(0, $6::int - 1) n`, segmentID, versionID, activityID, userID, first, count, storedAt)
+	}
+	// observed counts the current efforts from a time on and those of them that
+	// have exactly one current observation with the expected key.
+	observed := func(from, until time.Time) (efforts, ok int) {
+		t.Helper()
+		rows, err := db.Pool.Query(t.Context(), `
+			SELECT se.started_at, array_remove(array_agg(o.source_occurrence_key), NULL)
+			FROM segment_efforts se
+			LEFT JOIN target_activity_observations o ON o.source_effort_id = se.id AND o.superseded_at IS NULL
+			WHERE se.segment_id = $1 AND se.superseded_at IS NULL AND se.started_at >= $2 AND se.started_at < $3
+			GROUP BY se.id, se.started_at`, segmentID, from, until)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var at time.Time
+			var keys []string
+			if err := rows.Scan(&at, &keys); err != nil {
+				t.Fatal(err)
+			}
+			efforts++
+			if len(keys) == 1 && keys[0] == at.UTC().Format(time.RFC3339Nano) {
+				ok++
+			} else if len(keys) > 0 {
+				t.Errorf("effort at %s has the observations %v", at, keys)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return efforts, ok
+	}
+	always := startedAt.AddDate(1, 0, 0)
+
+	now := time.Now()
+	insert(startedAt, 2*segmentObservationBatch+100, now.Add(-24*time.Hour))
+	older := startedAt.AddDate(0, 0, -20)
+	insert(older, 2, now) // an old ride imported now
+	if err := db.RefreshSegmentResults(t.Context(), segmentID); err != nil {
+		t.Fatal(err)
+	}
+	if efforts, ok := observed(older, startedAt); efforts != 2 || ok != 2 {
+		t.Errorf("%d of %d new efforts have an observation, want 2 of 2", ok, efforts)
+	}
+	if efforts, ok := observed(older, always); ok != segmentObservationBatch {
+		t.Errorf("%d of %d efforts have an observation after one refresh, want %d", ok, efforts, segmentObservationBatch)
+	}
+
+	var run SegmentCollector
+	run.Add(segmentID)
+	if err := run.Refresh(t.Context(), db); err != nil {
+		t.Fatal(err)
+	}
+	if efforts, ok := observed(older, always); ok != efforts || efforts != 2*segmentObservationBatch+102 {
+		t.Errorf("%d of %d efforts have an observation after a run over many activities", ok, efforts)
+	}
+
+	exec(`UPDATE segment_efforts SET superseded_at = NOW(), superseded_reason = 'recalculated_removed'
+		WHERE segment_id = $1 AND started_at < $2`, segmentID, startedAt)
+	if added, err := db.RebuildTargetObservationsFromSegmentEfforts(t.Context(), segmentID, true); err != nil || added != 0 {
+		t.Errorf("added %d, %v, want nothing", added, err)
+	}
+	var current int
+	if err := db.Pool.QueryRow(t.Context(), `
+		SELECT count(*) FROM target_activity_observations WHERE subject_id = $1 AND superseded_at IS NULL`, segmentID).Scan(&current); err != nil {
+		t.Fatal(err)
+	}
+	if current != 2*segmentObservationBatch+100 {
+		t.Errorf("%d current observations, want those of the current efforts only", current)
 	}
 }
 

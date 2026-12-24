@@ -232,8 +232,8 @@ func (h *Handler) backfillSegmentEfforts(ctx context.Context, userID, segmentID 
 				"error", err)
 		}
 	}
-	if err := h.DB.UpdateSegmentEffortRanks(ctx, segmentID); err != nil {
-		slog.Warn("segment backfill: final rank update failed", "segment_id", segmentID, "error", err)
+	if err := h.DB.RefreshSegmentResultsFully(ctx, segmentID); err != nil {
+		slog.Warn("segment backfill: refresh of the segment failed", "segment_id", segmentID, "error", err)
 	}
 	slog.Info("segment backfill: done", "segment_id", segmentID)
 }

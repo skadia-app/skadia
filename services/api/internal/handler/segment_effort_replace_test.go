@@ -411,3 +411,22 @@ func TestWorkerWaitsForLockedRun(t *testing.T) {
 		t.Errorf("run is %s after its lock was released, want completed", status)
 	}
 }
+
+// The efforts of a new segment are ranked, counted and observed.
+func TestSegmentBackfillRefreshesTheSegment(t *testing.T) {
+	e := newImportedLiftEnv(t)
+	e.exec(t, `UPDATE segments SET effort_count = $2 WHERE id = $1`, e.drawn, 99)
+	e.h.backfillSegmentEfforts(t.Context(), e.userID, e.drawn, nil)
+	var efforts, observations int
+	var counted bool
+	if err := e.h.DB.Pool.QueryRow(t.Context(), `
+		SELECT count(DISTINCT se.id), count(o.id), (SELECT effort_count <> $2 FROM segments WHERE id = $1)
+		FROM segment_efforts se
+		LEFT JOIN target_activity_observations o ON o.source_effort_id = se.id AND o.superseded_at IS NULL
+		WHERE se.segment_id = $1 AND se.superseded_at IS NULL`, e.drawn, 99).Scan(&efforts, &observations, &counted); err != nil {
+		t.Fatal(err)
+	}
+	if efforts == 0 || observations != efforts || !counted {
+		t.Errorf("%d observations of %d efforts, counted: %t", observations, efforts, counted)
+	}
+}

@@ -16,19 +16,36 @@ const segmentRefreshGrace = 5 * time.Second
 // RefreshSegmentResults updates what is stored per segment about its efforts:
 // ranks, counts and target observations. It belongs after every change of the
 // efforts of a segment. A failed segment does not hold back the others. The
-// efforts are already stored, and nothing would repeat a refresh that was cut
-// off, so it goes on for a moment after ctx ended.
+// efforts are already stored, and apart from recalculation runs nothing repeats
+// a refresh that was cut off, so it goes on for a moment after ctx ended.
+//
+// Of the target observations it adds one batch at most. That covers the efforts
+// of a single activity; RefreshSegmentResultsFully belongs after changes of many.
 func (db *DB) RefreshSegmentResults(ctx context.Context, segmentIDs ...string) error {
+	return db.refreshSegmentResults(ctx, false, segmentIDs...)
+}
+
+// RefreshSegmentResultsFully does the same after the efforts of many activities
+// have changed, and adds all missing target observations.
+func (db *DB) RefreshSegmentResultsFully(ctx context.Context, segmentIDs ...string) error {
+	return db.refreshSegmentResults(ctx, true, segmentIDs...)
+}
+
+func (db *DB) refreshSegmentResults(ctx context.Context, allObservations bool, segmentIDs ...string) error {
 	work, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
 	defer context.AfterFunc(ctx, func() { time.AfterFunc(segmentRefreshGrace, cancel) })()
 
+	// The observations of one segment can take longer, so the ranks of all of
+	// them come first.
 	var result error
 	for _, id := range segmentIDs {
 		if err := db.UpdateSegmentEffortRanks(work, id); err != nil {
 			result = errors.Join(result, fmt.Errorf("ranks of segment %s: %w", id, err))
 		}
-		if _, err := db.RebuildTargetObservationsFromSegmentEfforts(work, id, 1000); err != nil {
+	}
+	for _, id := range segmentIDs {
+		if _, err := db.RebuildTargetObservationsFromSegmentEfforts(work, id, allObservations); err != nil {
 			result = errors.Join(result, fmt.Errorf("target observations of segment %s: %w", id, err))
 		}
 	}
@@ -58,7 +75,7 @@ func (c *SegmentCollector) Refresh(ctx context.Context, db *DB) error {
 		return true
 	})
 	slices.Sort(ids)
-	return db.RefreshSegmentResults(ctx, ids...)
+	return db.RefreshSegmentResultsFully(ctx, ids...)
 }
 
 // SegmentEffortsChanged refreshes the stored results of the segments, or leaves

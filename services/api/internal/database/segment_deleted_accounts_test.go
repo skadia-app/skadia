@@ -432,6 +432,7 @@ var effortReaders = map[string]effortReaderClass{
 	"internal/database/segments_effort_writes.go:ImportedLiftSegmentIDs":               effortsUpkeep,
 	"internal/database/segments_effort_writes.go:lockCurrentEffortsTx":                 effortsUpkeep,
 	"internal/database/target_overlays.go:RebuildTargetObservationsFromSegmentEfforts": effortsUpkeep,
+	"internal/database/target_overlays.go:addSegmentEffortObservations":                effortsUpkeep,
 	"internal/enrichment/lift_enrich.go:clearStreamLifts":                              effortsUpkeep,
 	"internal/enrichment/lift_enrich.go:lookupCanonicalSegmentEffortIDTx":              effortsUpkeep,
 }
