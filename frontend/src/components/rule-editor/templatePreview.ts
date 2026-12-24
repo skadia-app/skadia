@@ -8,6 +8,7 @@ import {
   temperatureToDisplayValue,
 } from '@/lib/units'
 import templateScalars from './templateScalars.json'
+import { fmtDate } from '@/lib/format'
 
 export interface TemplatePreviewOptions {
   locale?: string
@@ -53,7 +54,7 @@ function weekday(start: unknown, zone: unknown, locale: SupportedLanguage): stri
   const instant = start instanceof Date ? start : new Date(typeof start === 'string' ? start : '')
   if (!Number.isFinite(instant.getTime()) || instant.getTime() === Date.parse('0001-01-01T00:00:00Z')) return ''
   const timeZone = typeof zone === 'string' ? zone.trim() : ''
-  const utc = (date: Date) => new Intl.DateTimeFormat(locale, { weekday: 'long', timeZone: 'UTC' }).format(date)
+  const utc = (date: Date) => fmtDate(date, { weekday: 'long', timeZone: 'UTC' }, undefined, locale)
   const offset = /^(?:UTC)?([+-])(\d{2}):(\d{2})$/.exec(timeZone)
   if (offset) {
     const [, sign, hours, minutes] = offset
@@ -63,7 +64,7 @@ function weekday(start: unknown, zone: unknown, locale: SupportedLanguage): stri
   }
   if (!timeZone || /^[+-]/.test(timeZone)) return utc(instant)
   try {
-    return new Intl.DateTimeFormat(locale, { weekday: 'long', timeZone }).format(instant)
+    return fmtDate(instant, { weekday: 'long', timeZone }, undefined, locale)
   } catch {
     return utc(instant)
   }

@@ -16,6 +16,7 @@ import { useSummitCollection } from '@/hooks/useSummitCollection'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { fmtDateCompact } from '@/lib/format'
 
 type SortField = 'name' | 'elevation_m' | 'first_visit' | 'last_visit' | 'visit_count'
 type SortDir = 'asc' | 'desc'
@@ -31,7 +32,7 @@ const PASSES_HIDDEN = 'hidden'
 
 function formatDate(iso: string, locale: string): string {
   if (!iso) return '-'
-  return new Date(iso).toLocaleDateString(locale, { day: '2-digit', month: '2-digit', year: 'numeric' })
+  return fmtDateCompact(iso, undefined, locale)
 }
 
 export default function SummitCollectionPage({ defaultView = 'list' }: SummitCollectionPageProps) {

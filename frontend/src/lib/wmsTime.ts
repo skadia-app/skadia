@@ -1,3 +1,5 @@
+import { dateFormat } from '@/lib/format'
+
 // Reads the times a map service (WMS) can draw a map for: a list of values, of
 // intervals `start/end/period` or of both, as in annex D of its standard.
 
@@ -216,10 +218,8 @@ export function timeFormatter(language: string): (step: TimeStep) => string {
     day: { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'UTC' },
     time: { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' },
   }
-  const formats = new Map(
-    PRECISIONS.map(precision => [precision, new Intl.DateTimeFormat(language, options[precision])]),
-  )
-  const withSeconds = new Intl.DateTimeFormat(language, { ...options.time, second: '2-digit' })
+  const formats = new Map(PRECISIONS.map(precision => [precision, dateFormat(options[precision], undefined, language)]))
+  const withSeconds = dateFormat({ ...options.time, second: '2-digit' }, undefined, language)
   return ({ at, precision }) =>
     (precision === 'time' && at % 60_000 !== 0 ? withSeconds : formats.get(precision)!).format(at)
 }
@@ -233,11 +233,15 @@ export function endFormatter(language: string, first: TimeStep, last: TimeStep):
   if (first.precision !== 'time' || last.precision !== 'time') return timeFormatter(language)
   const [from, to] = [new Date(first.at), new Date(last.at)]
   const sameDay = from.toDateString() === to.toDateString()
-  const format = new Intl.DateTimeFormat(language, {
-    ...(from.getFullYear() !== to.getFullYear() && { year: 'numeric' }),
-    ...(!sameDay && { month: '2-digit', day: '2-digit' }),
-    hour: '2-digit',
-    minute: '2-digit',
-  })
+  const format = dateFormat(
+    {
+      ...(from.getFullYear() !== to.getFullYear() && { year: 'numeric' }),
+      ...(!sameDay && { month: '2-digit', day: '2-digit' }),
+      hour: '2-digit',
+      minute: '2-digit',
+    },
+    undefined,
+    language,
+  )
   return ({ at }) => format.format(at)
 }

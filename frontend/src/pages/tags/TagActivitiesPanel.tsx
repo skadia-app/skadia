@@ -2,7 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { fetchTagActivities, unassignActivitiesFromTag, type Tag, type TagActivity } from '@/api/tags'
-import { fmtDateCompact } from '@/lib/format'
+import { fmtDateCompact, fmtNumber } from '@/lib/format'
 import { displayActivityTitle } from '@/lib/activityTitle'
 import { invalidateAfterTagAssignment } from '@/lib/tagInvalidation'
 import { activitiesWithTagPath } from '@/lib/tagUtils'
@@ -45,8 +45,8 @@ export function TagActivitiesPanel({ tag, onClose }: { tag: Tag; onClose: () => 
             {limited && (
               <span className="text-xs text-neutral-500 dark:text-neutral-400 tabular-nums">
                 {t('tagsPage.activities.limited', {
-                  shown: activities.length.toLocaleString(i18n.language),
-                  total: tag.activity_count.toLocaleString(i18n.language),
+                  shown: fmtNumber(activities.length, {}, i18n.language),
+                  total: fmtNumber(tag.activity_count, {}, i18n.language),
                 })}
               </span>
             )}

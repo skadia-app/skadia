@@ -489,7 +489,7 @@ describe('automation rule confirmation', () => {
   it('shows a radius-only change with legacy circle defaults and precise coordinates', () => {
     const center = { lat: '1.00000001', lon: -2 }
     const card = renderGeofenceChange({ ...center, radius_m: '50' }, { ...center, radius_m: 51 })
-    expect(card).toHaveTextContent(/WENN.*Startpunkt.*innerhalb.*Kreis.*Breite: 1,00000001.*Länge: -2.*Radius: 51 m/)
+    expect(card).toHaveTextContent(/WENN.*Startpunkt.*innerhalb.*Kreis.*Breite: 1,00000001.*Länge: −2.*Radius: 51 m/)
     expect(card).toHaveTextContent(/Vorher.*Radius: 50 m.*Nachher.*Radius: 51 m/)
   })
   it('distinguishes a moved hole in an otherwise identical polygon', () => {

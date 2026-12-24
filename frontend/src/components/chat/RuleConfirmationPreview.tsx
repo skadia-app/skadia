@@ -15,6 +15,7 @@ import {
 import { effectiveBranches, validGeofence } from '../rule-editor/normalize'
 import { isRecord } from '@/lib/isRecord'
 import { textValue } from './confirmFormat'
+import { fmtNumber } from '@/lib/format'
 
 const labels: Record<string, string> = {
   name: 'chatPage.confirm.preview.name',
@@ -75,17 +76,17 @@ export default function RuleConfirmationPreview({ preview }: { preview: Record<s
       polygon: textValue(raw.polygon),
     }
     if (!validGeofence(value)) return t('ruleEditor.unreadable')
-    const fmt = new Intl.NumberFormat(language, { maximumSignificantDigits: 17, useGrouping: false })
+    const fmt = (value: number) => fmtNumber(value, { maximumSignificantDigits: 17, useGrouping: false }, language)
     const parts = [value.check, value.mode, value.shape].map(key => t(`ruleEditor.geofence.${key}`))
-    if (value.check === 'dwell') parts.push(t('ruleEditor.geofence.duration') + ' ' + fmt.format(value.min_dwell_s))
+    if (value.check === 'dwell') parts.push(t('ruleEditor.geofence.duration') + ' ' + fmt(value.min_dwell_s))
     const lat = t('ruleEditor.geofence.latitude')
     const lon = t('ruleEditor.geofence.longitude')
     if (value.shape === 'circle') {
       return [
         ...parts,
-        lat + ' ' + fmt.format(value.lat),
-        lon + ' ' + fmt.format(value.lon),
-        t('ruleEditor.geofence.radius') + ' ' + fmt.format(value.radius_m) + ' m',
+        lat + ' ' + fmt(value.lat),
+        lon + ' ' + fmt(value.lon),
+        t('ruleEditor.geofence.radius') + ' ' + fmt(value.radius_m) + ' m',
       ].join(' · ')
     }
     const rings: [number, number][][] = JSON.parse(value.polygon).coordinates
@@ -96,7 +97,7 @@ export default function RuleConfirmationPreview({ preview }: { preview: Record<s
           {rings.map((ring, index) => (
             <span className="block" key={index}>
               <strong>{index ? t('zoneEditor.holeItem', { index, count: ring.length - 1 }) : lat + ' ' + lon}</strong>{' '}
-              {ring.map(([x, y]) => '(' + fmt.format(y) + '; ' + fmt.format(x) + ')').join(' → ')}
+              {ring.map(([x, y]) => '(' + fmt(y) + '; ' + fmt(x) + ')').join(' → ')}
             </span>
           ))}
         </span>
@@ -207,7 +208,7 @@ export default function RuleConfirmationPreview({ preview }: { preview: Record<s
       if (field === 'actions') return items[0].actions.map(action).join(', ')
       return groups(items[0].condition_groups)
     }
-    return typeof value === 'number' ? value.toLocaleString(i18n.language) : textValue(value) || unknown
+    return typeof value === 'number' ? fmtNumber(value, {}, i18n.language) : textValue(value) || unknown
   }
 
   return (
@@ -272,7 +273,7 @@ export default function RuleConfirmationPreview({ preview }: { preview: Record<s
         <div>
           <p>
             <strong>{t('chatPage.confirm.preview.affectedActivities')}</strong>{' '}
-            {preview.activity_count.toLocaleString(i18n.language)}
+            {fmtNumber(preview.activity_count, {}, i18n.language)}
           </p>
           {textValue(filter.from) && (
             <p>

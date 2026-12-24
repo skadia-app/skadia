@@ -13,6 +13,7 @@ import { attachSummitClusterLayers, type SummitClusterLayers } from './summitClu
 import { useSummitCollection } from '@/hooks/useSummitCollection'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { elevationInputUnit, elevationToDisplayValue, type UnitFormatOptions } from '@/lib/units'
+import { fmtNumber } from '@/lib/format'
 
 interface SummitMapFullscreenProps {
   initialSelected?: SummitVisit | null
@@ -26,11 +27,11 @@ interface SummitMapFullscreenProps {
 
 function formatElevationClassLabel(cls: ElevClass, defaultLabel: string, options: UnitFormatOptions): string {
   if (cls.min == null) return defaultLabel
-  const formatter = new Intl.NumberFormat(options.locale, { maximumFractionDigits: 0 })
+  const formatter = (value: number) => fmtNumber(value, 0, options.locale)
   const unit = elevationInputUnit(options.units)
-  const minDisplay = formatter.format(Math.round(elevationToDisplayValue(cls.min, options.units)))
+  const minDisplay = formatter(Math.round(elevationToDisplayValue(cls.min, options.units)))
   if (cls.max == null) return `${minDisplay}+ ${unit}`
-  const maxDisplay = formatter.format(Math.round(elevationToDisplayValue(cls.max, options.units)))
+  const maxDisplay = formatter(Math.round(elevationToDisplayValue(cls.max, options.units)))
   return `${minDisplay}-${maxDisplay} ${unit}`
 }
 

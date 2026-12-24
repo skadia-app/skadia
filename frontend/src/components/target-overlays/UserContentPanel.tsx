@@ -8,6 +8,7 @@ import {
   type TargetUserContent,
 } from '@/api/targetOverlays'
 import VisibilityAccessField from '@/components/target-objects/VisibilityAccessField'
+import { fmtDateTimeMedium } from '@/lib/format'
 
 type Props = {
   subjectKind: OverlaySubjectKind
@@ -150,7 +151,7 @@ export default function UserContentPanel({
                   {String(item.payload?.text ?? '')}
                 </p>
                 <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-                  {formatDateTime(item.created_at, i18n.language)}
+                  {fmtDateTimeMedium(item.created_at, undefined, i18n.language)}
                 </p>
               </div>
             </div>
@@ -168,10 +169,4 @@ function ReadOnlyContentBadge({ icon, count, label }: { icon: ReactNode; count: 
       {count} {label}
     </span>
   )
-}
-
-function formatDateTime(value: string, locale: string): string {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' })
 }

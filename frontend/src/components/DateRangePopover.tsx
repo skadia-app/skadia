@@ -4,6 +4,7 @@ import { useClickOutside } from '@/hooks/useClickOutside'
 import { startOfWeek, endOfWeek, addWeeks, subWeeks } from 'date-fns'
 import { localeForLanguage } from '@/i18n/languages'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
+import { dateFormat } from '@/lib/format'
 
 interface DateRangePopoverProps {
   /** The anchor date (typically Monday of the week to display) */
@@ -30,7 +31,7 @@ export default function DateRangePopover({ anchorDate, onSelect, tab }: DateRang
   const weekStart = startOfWeek(anchorDate, { weekStartsOn: 1 })
   const weekEnd = endOfWeek(anchorDate, { weekStartsOn: 1 })
 
-  const dateFormatter = new Intl.DateTimeFormat(locale, { dateStyle: 'medium' })
+  const dateFormatter = dateFormat({ dateStyle: 'medium' }, undefined, locale)
   const dateLabel = `${dateFormatter.format(weekStart)} – ${dateFormatter.format(weekEnd)}`
 
   function handleToday() {

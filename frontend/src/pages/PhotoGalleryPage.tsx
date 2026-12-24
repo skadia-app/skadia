@@ -18,6 +18,7 @@ import { featureAvailable } from '@/lib/deploymentCapabilities'
 import { cn } from '@/lib/utils'
 import { useDebounce } from '@/lib/useDebounce'
 import { localeForLanguage, isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
+import { fmtDate } from '@/lib/format'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -474,7 +475,7 @@ function formatDayLabel(dateStr: string, locale: string, todayLabel: string, yes
   yesterday.setDate(today.getDate() - 1)
   if (d.toDateString() === today.toDateString()) return todayLabel
   if (d.toDateString() === yesterday.toDateString()) return yesterdayLabel
-  return d.toLocaleDateString(locale, { day: 'numeric', month: 'long', year: 'numeric' })
+  return fmtDate(d, { day: 'numeric', month: 'long', year: 'numeric' }, undefined, locale)
 }
 
 function formatVideoDuration(s: number): string {

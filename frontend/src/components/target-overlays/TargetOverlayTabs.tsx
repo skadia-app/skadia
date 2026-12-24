@@ -18,6 +18,7 @@ import {
 import ObservationList from './ObservationList'
 import ReportComposer from './ReportComposer'
 import UserContentPanel from './UserContentPanel'
+import { fmtDateTimeMedium, fmtNumber } from '@/lib/format'
 
 type TargetOverlayTabsProps = {
   subjectKind: OverlaySubjectKind
@@ -104,7 +105,11 @@ export default function TargetOverlayTabs({
               {overlaySummary.public_rating_count > 0 && (
                 <SummaryChip
                   label={t('targetOverlays.summary.rating')}
-                  value={overlaySummary.public_rating_mean?.toFixed(1) ?? String(overlaySummary.public_rating_count)}
+                  value={
+                    overlaySummary.public_rating_mean == null
+                      ? String(overlaySummary.public_rating_count)
+                      : fmtNumber(overlaySummary.public_rating_mean, 1)
+                  }
                 />
               )}
             </div>
@@ -170,7 +175,7 @@ export default function TargetOverlayTabs({
                       {report.description}
                     </p>
                     <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-                      {formatDateTime(report.observed_at, i18n.language)}
+                      {fmtDateTimeMedium(report.observed_at, undefined, i18n.language)}
                     </p>
                   </div>
                   {canManageReports && report.latest_status === 'open' && (
@@ -215,9 +220,3 @@ function SummaryChip({ label, value }: { label: string; value: string | number }
 }
 
 export { reportStatusLabel, reportTypeLabel } from '@/components/target-objects/targetLabels'
-
-function formatDateTime(value: string, locale: string): string {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' })
-}
