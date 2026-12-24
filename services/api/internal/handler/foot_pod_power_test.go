@@ -94,7 +94,7 @@ func TestStreamRecompute_FootPodPower(t *testing.T) {
 				}
 			}
 
-			if _, err := f.h.recomputeStreamDerived(t.Context(), id, f.userID); err != nil {
+			if _, err := f.h.recomputeStreamDerived(t.Context(), database.DerivedRecomputeItem{ActivityID: id}, f.userID); err != nil {
 				t.Fatal(err)
 			}
 			act, err := f.h.DB.GetActivity(t.Context(), id)
@@ -281,7 +281,7 @@ func TestFootPodPower_AllPathsAgree(t *testing.T) {
 				t.Helper()
 				f.reprocess(t, id, "streams", "metrics")
 				check(label+" reprocess", want)
-				if _, err := f.h.recomputeStreamDerived(t.Context(), id, f.userID); err != nil {
+				if _, err := f.h.recomputeStreamDerived(t.Context(), database.DerivedRecomputeItem{ActivityID: id}, f.userID); err != nil {
 					t.Fatal(err)
 				}
 				check(label+" background job", want)

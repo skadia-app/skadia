@@ -7,13 +7,15 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 func summitPointForWeather(ctx context.Context, pool *pgxpool.Pool, activityID string) (lat, lng, altM float64, at time.Time, ok bool, readErr error) {
 	err := pool.QueryRow(ctx, `
 		SELECT lat, lng, altitude_m, time
-		FROM activity_streams
-		WHERE activity_id = $1
+		FROM activity_streams s JOIN activities a ON a.id = s.activity_id
+		WHERE s.activity_id = $1 AND `+database.ShownPointSQL("a", "s.time")+`
 		  AND lat BETWEEN -90 AND 90 AND lng BETWEEN -180 AND 180 AND (lat<>0 OR lng<>0) AND altitude_m IS NOT NULL
 		ORDER BY altitude_m DESC
 		LIMIT 1`, activityID,
@@ -40,8 +42,8 @@ func midpointGPSForWeather(ctx context.Context, pool *pgxpool.Pool, activityID s
 			SELECT lat, lng, time, altitude_m,
 			       ROW_NUMBER() OVER (ORDER BY time) - 1 AS rn,
 			       COUNT(*)    OVER ()                   AS cnt
-			FROM activity_streams
-			WHERE activity_id = $1
+			FROM activity_streams s JOIN activities a ON a.id = s.activity_id
+			WHERE s.activity_id = $1 AND `+database.ShownPointSQL("a", "s.time")+`
 			  AND lat BETWEEN -90 AND 90 AND lng BETWEEN -180 AND 180 AND (lat<>0 OR lng<>0)
 		)
 		SELECT

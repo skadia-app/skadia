@@ -270,7 +270,7 @@ func TestTrimKeepsImportedLiftEfforts(t *testing.T) {
 	}
 	check := func(step string) {
 		t.Helper()
-		if _, err := f.h.recomputeStreamDerived(t.Context(), id, f.userID); err != nil {
+		if _, err := f.h.recomputeStreamDerived(t.Context(), database.DerivedRecomputeItem{ActivityID: id}, f.userID); err != nil {
 			t.Fatalf("%s: recompute: %v", step, err)
 		}
 		if err := f.h.DB.RecomputeLiftStats(t.Context(), f.userID, id); err != nil {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -13,16 +14,9 @@ import (
 // or split the activity to, so a reprocess does not restore the whole file.
 // Activities without trims or splits keep the parse unchanged.
 func (h *Handler) keepStoredEditWindow(ctx context.Context, activityID, userID string, data *model.ActivityData, sportType, subType string, merged bool) error {
-	edits, err := h.DB.ListActivityWindowEdits(ctx, activityID, userID)
-	if err != nil {
+	window, edited, err := database.ActivityEditWindow(ctx, h.DB.Pool, activityID, userID)
+	if err != nil || !edited {
 		return err
-	}
-	window, ok, err := editor.ResolveWindow(edits)
-	if err != nil {
-		return fmt.Errorf("activity %s: %w", activityID, err)
-	}
-	if !ok {
-		return nil
 	}
 	if err := applyEditWindow(data, window, sportType, subType, merged); err != nil {
 		return fmt.Errorf("activity %s: %w", activityID, err)
@@ -56,7 +50,8 @@ func (h *Handler) keepStoredEditWindow(ctx context.Context, activityID, userID s
 // points of all of them (activityutil.FillPower).
 //
 // Streams, track points and laps stay whole: edits are non-destructive and
-// the stored streams keep the full recording. Session totals the edits do not
+// the stored streams keep the full recording; the stored track is cut when it
+// is written (database.ReplaceTrackTx). Session totals the edits do not
 // window (calories, training load and other device totals) keep the parsed
 // whole-file values.
 func applyEditWindow(data *model.ActivityData, window editor.Window, sportType, subType string, merged bool) error {
@@ -109,6 +104,14 @@ func applyEditWindow(data *model.ActivityData, window editor.Window, sportType, 
 	if w.AvgTemp != nil {
 		data.AvgTemperatureC = *w.AvgTemp
 	}
+	// A track needs two positions (database.beginTrackWriteTx).
+	positions := 0
+	for _, p := range points {
+		if p.Lat != nil && p.Lng != nil {
+			positions++
+		}
+	}
+	data.HasGPS = data.HasGPS && positions >= 2
 	// A zero position is written as no position (buildActivityMetricsUpdateSQL).
 	data.StartLat, data.StartLng, data.EndLat, data.EndLng = 0, 0, 0, 0
 	if w.StartLat != nil {

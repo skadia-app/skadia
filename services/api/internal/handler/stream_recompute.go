@@ -35,6 +35,10 @@ import (
 // re-check changed the totals. The re-check records that in its own
 // transaction and the recompute never writes the governed totals or runs
 // lift detection, so the job never queues itself again.
+//
+// A trim or split also asks for a rebuild of the track and of what follows from
+// it (rebuildTrackResults), including the lifts. That request ends only when
+// the whole recompute succeeded, and what the lifts queue does not renew it.
 
 // streamRecomputeBatch is the number of queue rows a job claims at once;
 // segment ranks, the PMC and the analytics cache are refreshed once per
@@ -47,7 +51,8 @@ const streamRecomputeBusyDelay = time.Minute
 
 // streamRecomputeFaultHook injects errors into the job in tests; nil in
 // production. Stage "recheck" runs before a queued re-check of the totals,
-// stage "step" before each activity's recompute.
+// stage "step" before each activity's recompute, stage "rebuilt" after the
+// rebuild of its track results.
 var streamRecomputeFaultHook func(stage, activityID string) error
 
 func streamRecomputeFault(stage, activityID string) error {
@@ -151,11 +156,11 @@ func (h *Handler) runStreamRecomputeJob(ctx context.Context, job *database.Lease
 			// the sweep starts the next job.
 			return fail(database.LeaseItemCrashedError())
 		}
-		found, bulk, err := db.DropDerivedRecompute(runCtx, job.UserID, job.Item, database.LeaseItemCrashedError())
+		found, dropped, bulk, err := db.DropDerivedRecompute(runCtx, job.UserID, job.Item, database.LeaseItemCrashedError())
 		if err != nil {
 			return onErr(err)
 		}
-		record(job.Item, found, found, bulk)
+		record(job.Item, found, dropped, bulk)
 		if err := run.Advance(); err != nil {
 			return onErr(err)
 		}
@@ -311,7 +316,11 @@ func (h *Handler) streamRecomputeItem(ctx context.Context, userID string, it dat
 	if !derive {
 		return streamDerivedResult{}, nil
 	}
-	return h.recomputeStreamDerived(ctx, it.ActivityID, userID)
+	res, err := h.recomputeStreamDerived(ctx, it, userID)
+	if err == nil && it.RebuildTrackAt != nil {
+		err = h.DB.FinishTrackRebuild(ctx, it)
+	}
+	return res, err
 }
 
 // wakeLeaseJobs wakes this process's lease runner when it runs.
@@ -429,16 +438,12 @@ func (h *Handler) recomputePointTotals(ctx context.Context, act *model.Activity)
 // cannot be read does not keep the other values from being recalculated; a
 // recompute from the file reports it (keepStoredEditWindow).
 func (h *Handler) hasEditWindow(ctx context.Context, act *model.Activity) (bool, error) {
-	edits, err := h.DB.ListActivityWindowEdits(ctx, act.ID, act.UserID)
-	if err != nil {
-		return false, err
-	}
-	_, edited, err := editor.ResolveWindow(edits)
-	if err != nil {
+	_, edited, err := database.ActivityEditWindow(ctx, h.DB.Pool, act.ID, act.UserID)
+	if errors.Is(err, editor.ErrInvalidEditWindow) {
 		slog.Warn("stream recompute: trim or split not readable", "activity_id", act.ID, "error", err)
 		return false, nil
 	}
-	return edited, nil
+	return edited, err
 }
 
 // storeLapPower derives the power of the laps from recording, the whole stored
@@ -455,9 +460,12 @@ func (h *Handler) storeLapPower(ctx context.Context, activityID string, recordin
 // post-process lock. It loads no file, so it works without a stored
 // original. A deleted activity and one of another user need nothing, a
 // multisport parent only what it lacks from its legs and its own training load.
-// It never writes the governed totals and never runs lift detection.
-func (h *Handler) recomputeStreamDerived(ctx context.Context, activityID, userID string) (streamDerivedResult, error) {
+// Only an item with RebuildTrackAt first rebuilds the track and what follows
+// from it, including the lifts (rebuildTrackResults); any other never writes
+// the governed totals and never runs lift detection.
+func (h *Handler) recomputeStreamDerived(ctx context.Context, it database.DerivedRecomputeItem, userID string) (streamDerivedResult, error) {
 	var res streamDerivedResult
+	activityID := it.ActivityID
 	if err := streamRecomputeFault("step", activityID); err != nil {
 		return res, err
 	}
@@ -491,48 +499,27 @@ func (h *Handler) recomputeStreamDerived(ctx context.Context, activityID, userID
 	if act.ImportPendingHash != nil || info.TotalsUnavailable {
 		return res, fmt.Errorf("stream recompute inputs pending")
 	}
-	if act.HasGPS {
-		// The load is not marked: the stored one goes on counting until the new
-		// one replaces it, also if no attempt succeeds. After a change of the
-		// values it is closer to the truth than a day without load.
-		if err := h.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, true,
-			"ascents", "intervals", "stops", "segments", "laps"); err != nil {
+	var errs []error
+	if it.RebuildTrackAt != nil {
+		var err error
+		act, res.SegmentIDs, err = h.rebuildTrackResults(ctx, it, userID)
+		if act == nil {
+			return res, err
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("rebuild after a change of the shown part: %w", err))
+		}
+		if err := streamRecomputeFault("rebuilt", activityID); err != nil {
 			return res, err
 		}
 	}
-	var errs []error
 	if act.HasGPS {
-		userSettings, err := h.DB.GetEnrichmentSettings(ctx, userID)
+		segments, moduleErrs, err := h.recomputeFromPoints(ctx, act)
 		if err != nil {
-			return res, fmt.Errorf("load enrichment settings: %w", err)
+			return res, err
 		}
-		streamSettings := enrichment.AllStreamEnabled()
-		if userSettings != nil {
-			streamSettings = enrichment.StreamSettingsFromModel(userSettings)
-		}
-		// Lifts are a check input, not a derived result: running them
-		// would re-evaluate the totals and could queue this recompute again.
-		streamSettings.EnableLiftDetection = false
-		streamSettings.PublishRuleSources = true
-		streamSettings.FailOnModuleError = true
-		streamSettings.SkipGearRefresh = true
-		streamSettings.ForceDisableOSMSnap = h.featureNotAvailableReasonWithContext(ctx, capabilities.KeyOSMLiftSnap) != ""
-		if err := enrichment.RunStreamEnrichment(ctx, h.DB, userID, activityID, streamSettings); err != nil {
-			errs = append(errs, fmt.Errorf("stream enrichment: %w", err))
-		}
-
-		affected, err := h.DB.GetAffectedSegmentIDs(ctx, activityID, false)
-		if err != nil {
-			errs = append(errs, err)
-		}
-		res.SegmentIDs = affected
-		sportType, subType := segmentMatchSportTupleForReprocess(nil, act)
-		if err := MatchActivitySegments(ctx, h.DB, activityID, userID, sportType, subType, act.GearID, act.StartedAt); err != nil {
-			errs = append(errs, err)
-		}
-		if err := DetectAndStoreLaps(ctx, h.DB, activityID, userID); err != nil {
-			errs = append(errs, err)
-		}
+		res.SegmentIDs = append(res.SegmentIDs, segments...)
+		errs = append(errs, moduleErrs...)
 	}
 
 	if err := h.recomputePointTotals(ctx, act); err != nil {
@@ -548,6 +535,52 @@ func (h *Handler) recomputeStreamDerived(ctx context.Context, activityID, userID
 	}
 	res.Curve = true
 	return res, errors.Join(errs...)
+}
+
+// recomputeFromPoints detects climbs, stops, intervals, segment efforts and laps
+// again. It returns the segments the activity had efforts on and the errors of
+// single results; err means that nothing was recomputed.
+func (h *Handler) recomputeFromPoints(ctx context.Context, act *model.Activity) (segmentIDs []string, moduleErrs []error, err error) {
+	activityID, userID := act.ID, act.UserID
+	// The load is not marked: the stored one goes on counting until the new
+	// one replaces it, also if no attempt succeeds. After a change of the
+	// values it is closer to the truth than a day without load.
+	if err := h.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, true,
+		"ascents", "intervals", "stops", "segments", "laps"); err != nil {
+		return nil, nil, err
+	}
+	userSettings, err := h.DB.GetEnrichmentSettings(ctx, userID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("load enrichment settings: %w", err)
+	}
+	streamSettings := enrichment.AllStreamEnabled()
+	if userSettings != nil {
+		streamSettings = enrichment.StreamSettingsFromModel(userSettings)
+	}
+	// Lifts are a check input, not a derived result: running them
+	// would re-evaluate the totals and could queue this recompute again.
+	// Only a rebuild of the track runs them, once.
+	streamSettings.EnableLiftDetection = false
+	streamSettings.PublishRuleSources = true
+	streamSettings.FailOnModuleError = true
+	streamSettings.SkipGearRefresh = true
+	streamSettings.ForceDisableOSMSnap = h.featureNotAvailableReasonWithContext(ctx, capabilities.KeyOSMLiftSnap) != ""
+	if err := enrichment.RunStreamEnrichment(ctx, h.DB, userID, activityID, streamSettings); err != nil {
+		moduleErrs = append(moduleErrs, fmt.Errorf("stream enrichment: %w", err))
+	}
+
+	segmentIDs, err = h.DB.GetAffectedSegmentIDs(ctx, activityID, false)
+	if err != nil {
+		moduleErrs = append(moduleErrs, err)
+	}
+	sportType, subType := segmentMatchSportTupleForReprocess(nil, act)
+	if err := MatchActivitySegments(ctx, h.DB, activityID, userID, sportType, subType, act.GearID, act.StartedAt); err != nil {
+		moduleErrs = append(moduleErrs, err)
+	}
+	if err := DetectAndStoreLaps(ctx, h.DB, activityID, userID); err != nil {
+		moduleErrs = append(moduleErrs, err)
+	}
+	return segmentIDs, moduleErrs, nil
 }
 
 // recomputeParent gives a multisport parent the values and the time zone it

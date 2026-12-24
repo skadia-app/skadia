@@ -585,7 +585,7 @@ func TestTrackPublic_WriteWaitingForZoneChangeUsesNewZones(t *testing.T) {
 				return err
 			}
 			pids <- pid
-			return f.db.InsertTrackTx(ctx, tx, f.activityID, points)
+			return insertTrack(ctx, tx, f.activityID, points, false)
 		})
 	}()
 	var pid int32
@@ -654,11 +654,11 @@ func TestTrackPublic_ZoneChangeWaitingForWriteMasksNewTrack(t *testing.T) {
 			}
 			defer writeTx.Rollback(ctx) //nolint:errcheck
 			if replace {
-				if err := f.db.DeleteTrackTx(ctx, writeTx, f.activityID); err != nil {
+				if err := deleteTrack(ctx, writeTx, f.activityID); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if err := f.db.InsertTrackTx(ctx, writeTx, f.activityID, points); err != nil {
+			if err := insertTrack(ctx, writeTx, f.activityID, points, false); err != nil {
 				t.Fatal(err)
 			}
 			f.addCircleZone(t, ptZoneLon, ptZoneRadiusM)

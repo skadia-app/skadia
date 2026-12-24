@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/skadia-app/skadia/services/api/internal/editor"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // Synthetic 30-minute cycling recording at 10 s intervals, away from the
@@ -212,5 +213,30 @@ func TestApplyEditWindowWholeRecordingKeepsParse(t *testing.T) {
 	if data.StartedAt != want.StartedAt || data.EndedAt != want.EndedAt || data.MovingTimeS != want.MovingTimeS ||
 		data.DistanceM != want.DistanceM || data.StartLat != want.StartLat || data.EndLat != want.EndLat {
 		t.Errorf("whole-recording window changed the parse")
+	}
+}
+
+// A window with fewer than two positions has no track, so the activity has no
+// GPS. A wider one keeps what the file says.
+func TestApplyEditWindowTooFewPositions(t *testing.T) {
+	at := func(second int) time.Time { return editWindowBase.Add(time.Duration(second) * time.Second) }
+	for _, tc := range []struct {
+		from int
+		want bool
+	}{{10, true}, {19, true}, {20, false}, {30, false}} {
+		data := &model.ActivityData{HasGPS: true, StartedAt: at(0), EndedAt: at(60)}
+		for s := range 61 {
+			p := model.StreamPoint{Time: at(s), HeartRate: new(int16(120))}
+			if s <= 20 {
+				p.Lat, p.Lng = new(40+float64(s)*1e-5), new(10.0)
+			}
+			data.Streams = append(data.Streams, p)
+		}
+		if err := applyEditWindow(data, editor.Window{From: new(at(tc.from))}, "cycling", "", false); err != nil {
+			t.Fatal(err)
+		}
+		if data.HasGPS != tc.want {
+			t.Errorf("window from second %d: has GPS %v, want %v", tc.from, data.HasGPS, tc.want)
+		}
 	}
 }

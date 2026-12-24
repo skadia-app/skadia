@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
@@ -69,6 +70,26 @@ func TestGetAutoTitleActivityInputScopesByUser(t *testing.T) {
 		t.Fatalf("endpoint elevations = %v/%v, want 600/1570", got.StartElevationM, got.EndElevationM)
 	}
 
+	// A trimmed activity starts and ends with the part it shows.
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO activity_streams (activity_id, time, lat, lng, altitude_m)
+		SELECT id, started_at + make_interval(mins => m), 47.75, 12.42, 1000 + m FROM activities, unnest(ARRAY[20, 40]) m WHERE id = $1`, activityID); err != nil {
+		t.Fatalf("insert streams: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		UPDATE activities SET started_at = started_at + interval '20 minutes', ended_at = started_at + interval '40 minutes' WHERE id = $1`, activityID); err != nil {
+		t.Fatalf("trim: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO activity_edits (activity_id, user_id, edit_type, edit_data)
+		SELECT id, user_id, 'trim', jsonb_build_object('trim_start', started_at, 'trim_end', ended_at) FROM activities WHERE id = $1`, activityID); err != nil {
+		t.Fatalf("trim: %v", err)
+	}
+	got, err = db.GetAutoTitleActivityInput(ctx, ownerID, activityID)
+	if err != nil || got.StartElevationM == nil || *got.StartElevationM != 1020 || got.EndElevationM == nil || *got.EndElevationM != 1040 {
+		t.Fatalf("endpoint elevations of the trimmed activity: %+v, %v; want 1020/1040", got, err)
+	}
+
 	if _, err := db.GetAutoTitleActivityInput(ctx, otherID, activityID); err == nil {
 		t.Fatal("GetAutoTitleActivityInput with other user succeeded, want ownership error")
 	}
@@ -121,4 +142,39 @@ func TestUpdateActivityAutoTitleScopesByUser(t *testing.T) {
 	if titleAuto != "Hochplatte ab Marquartstein" {
 		t.Fatalf("title_auto = %q, want generated title", titleAuto)
 	}
+}
+
+// Values read at a time or averaged over an activity come from the part of the
+// recording it shows.
+func TestReadersUseShownPart(t *testing.T) {
+	e := newVTEnv(t)
+	id := e.activity(vtAct{noStream: true})
+	start := time.Date(2041, 3, 1, 10, 0, 0, 0, time.UTC)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := e.pool.Exec(e.ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`UPDATE activities SET started_at = $2, ended_at = $2::timestamptz + interval '30 minutes' WHERE id = $1`, id, start)
+	exec(`INSERT INTO activity_streams (activity_id, time, lat, lng, glucose_mg_dl)
+		SELECT $1, $2::timestamptz + make_interval(mins => m), 1, 1, 100 + m FROM unnest(ARRAY[0, 10, 20, 30]) m`, id, start)
+	check := func(wantNear time.Time, wantGlucose float64) {
+		t.Helper()
+		p, err := e.db.GetStreamPointNearTime(e.ctx, id, start)
+		if err != nil || p == nil || !p.Time.Equal(wantNear) {
+			t.Errorf("nearest point %+v, %v; want %s", p, err, wantNear)
+		}
+		points, err := e.db.GetActivityGlucose(e.ctx, e.user, start, start)
+		if err != nil || len(points) != 1 || points[0].AvgGlucose != wantGlucose {
+			t.Errorf("glucose %+v, %v; want %v", points, err, wantGlucose)
+		}
+	}
+	check(start, 115)
+	exec(`UPDATE activities SET started_at = started_at + interval '10 minutes', ended_at = started_at + interval '20 minutes' WHERE id = $1`, id)
+	exec(`INSERT INTO activity_edits (activity_id, user_id, edit_type, edit_data)
+		SELECT id, user_id, 'trim', jsonb_build_object('trim_start', started_at, 'trim_end', ended_at) FROM activities WHERE id = $1`, id)
+	check(start.Add(10*time.Minute), 115)
+	exec(`UPDATE activity_streams SET glucose_mg_dl = 300 WHERE activity_id = $1 AND time = $2`, id, start)
+	check(start.Add(10*time.Minute), 115)
 }

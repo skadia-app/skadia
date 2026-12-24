@@ -22,18 +22,9 @@ func (db *DB) InsertTrackWithRate(ctx context.Context, activityID string, trackP
 	})
 }
 
-// InsertTrackTx is InsertTrack within a caller-managed transaction.
-func (db *DB) InsertTrackTx(ctx context.Context, tx pgx.Tx, activityID string, trackPoints []model.TrackPoint) error {
-	return insertTrack(ctx, tx, activityID, trackPoints, false)
-}
-
-// InsertTrackWithRateTx is InsertTrackWithRate within a caller-managed transaction.
-func (db *DB) InsertTrackWithRateTx(ctx context.Context, tx pgx.Tx, activityID string, trackPoints []model.TrackPoint, isHighRate bool) error {
-	return insertTrack(ctx, tx, activityID, trackPoints, isHighRate)
-}
-
 // ReplaceTrackTx updates the geometry and its privacy mask in the same
-// transaction as the stream rewrite, including removal for non-GPS files.
+// transaction as the stream rewrite, including removal for non-GPS files. data
+// is a whole recording; a trimmed or split activity gets its part of it.
 func (db *DB) ReplaceTrackTx(ctx context.Context, tx pgx.Tx, activityID, userID string, data *model.ActivityData) error {
 	// Point geofences and sun elevation use the stored endpoints, not
 	// track_full. Retire the previous file's points in this transaction too.
@@ -51,58 +42,56 @@ func (db *DB) ReplaceTrackTx(ctx context.Context, tx pgx.Tx, activityID, userID 
 	if tag.RowsAffected() != 1 {
 		return pgx.ErrNoRows
 	}
-	if err := db.DeleteTrackTx(ctx, tx, activityID); err != nil {
+	w, err := beginTrackWriteTx(ctx, tx, activityID)
+	if err != nil {
 		return err
 	}
-	return db.InsertTrackWithRateTx(ctx, tx, activityID, data.TrackPoints, data.HasHighRateTrack)
+	if err := deleteTrack(ctx, tx, activityID); err != nil {
+		return err
+	}
+	if err := w.insertTx(ctx, tx, data.TrackPoints, data.HasHighRateTrack); err != nil || !w.edited {
+		return err
+	}
+	return syncTrackColumns(ctx, tx, activityID, userID)
 }
 
-// insertTrack stores the track together with its privacy mask. The points are
-// stored already.
+// insertTrack stores the track of a whole recording whose points are stored
+// already, together with its privacy mask. The points of a track have no time:
+// for a trimmed or split activity the shown part comes from the stored points.
 func insertTrack(ctx context.Context, tx pgx.Tx, activityID string, trackPoints []model.TrackPoint, isHighRate bool) error {
-	if len(trackPoints) < 2 {
-		return refreshEffortZonesOfActivityTx(ctx, tx, activityID)
-	}
-
-	ls := geo.LineStringFromLatLng(trackPoints, func(p model.TrackPoint) (float64, float64) {
-		return p.Lat, p.Lng
-	})
-	ewkb, err := geo.MarshalEWKB(ls, 4326)
+	w, err := beginTrackWriteTx(ctx, tx, activityID)
 	if err != nil {
-		return fmt.Errorf("marshal track ewkb: %w", err)
-	}
-
-	if err := lockTrackRow(ctx, tx, activityID); err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `
-		WITH g AS (SELECT ST_GeomFromEWKB($2) AS geom)
-		INSERT INTO activity_tracks (activity_id, track_full, track_simplified, bbox, point_count, is_high_rate, track_public)
-			SELECT $1, g.geom, ST_Simplify(g.geom, 0.0001), ST_Envelope(ST_Expand(g.geom, 0.0000001)), $3, $4, `+maskedTrackSQL("g.geom")+`
-		FROM g
-		ON CONFLICT (activity_id) DO UPDATE SET
-			track_full       = EXCLUDED.track_full,
-			track_simplified = EXCLUDED.track_simplified,
-			bbox             = EXCLUDED.bbox,
-			point_count      = EXCLUDED.point_count,
-			is_high_rate     = EXCLUDED.is_high_rate,
-			track_public     = EXCLUDED.track_public`,
-		activityID, ewkb, len(trackPoints), isHighRate,
-	)
-	if err != nil {
-		return fmt.Errorf("insert track: %w", err)
+	return w.insertTx(ctx, tx, trackPoints, isHighRate)
+}
+
+func (w trackWrite) insertTx(ctx context.Context, tx pgx.Tx, trackPoints []model.TrackPoint, isHighRate bool) error {
+	if !w.edited {
+		if len(trackPoints) < 2 {
+			return refreshEffortZonesOfActivityTx(ctx, tx, w.activityID)
+		}
+		return w.storePointsTx(ctx, tx, trackPoints, isHighRate)
 	}
-	return refreshEffortZonesOfActivityTx(ctx, tx, activityID)
+	if isHighRate {
+		recording, err := recordingPositionsTx(ctx, tx, w.activityID)
+		if err != nil {
+			return err
+		}
+		line := geo.LineStringFromLatLng(trackPoints, func(p model.TrackPoint) (float64, float64) {
+			return p.Lat, p.Lng
+		})
+		if stored, err := w.storeHighRateTx(ctx, tx, line, recording, recording); err != nil || stored {
+			return err
+		}
+	}
+	_, err := w.rebuildTx(ctx, tx)
+	return err
 }
 
 // DeleteTrack removes the track geometry for an activity.
 func (db *DB) DeleteTrack(ctx context.Context, activityID string) error {
 	return deleteTrack(ctx, db.Pool, activityID)
-}
-
-// DeleteTrackTx is DeleteTrack within a caller-managed transaction.
-func (db *DB) DeleteTrackTx(ctx context.Context, tx pgx.Tx, activityID string) error {
-	return deleteTrack(ctx, tx, activityID)
 }
 
 func deleteTrack(ctx context.Context, q Querier, activityID string) error {

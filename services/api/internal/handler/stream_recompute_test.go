@@ -688,7 +688,7 @@ func TestStreamRecompute_MultisportParentValues(t *testing.T) {
 	e.exec(`UPDATE activities SET sport_type = 'multisport' WHERE id = $1`, parent)
 	e.exec(`UPDATE activities SET parent_id = $2, timezone = 'Asia/Tokyo', distance_m = 5000, moving_time_s = 1500,
 		elapsed_time_s = 1800, ended_at = started_at + interval '30 minutes' WHERE id = ANY($1)`, legs, parent)
-	if _, err := e.h.recomputeStreamDerived(e.ctx, parent, e.userID); err != nil {
+	if _, err := e.h.recomputeStreamDerived(e.ctx, database.DerivedRecomputeItem{ActivityID: parent}, e.userID); err != nil {
 		t.Fatal(err)
 	}
 	if n := e.srCount(`SELECT count(*) FROM activities WHERE id = $1 AND timezone = 'Asia/Tokyo'
@@ -713,7 +713,7 @@ func TestStreamRecompute_MultisportParentLoad(t *testing.T) {
 	e.exec(`UPDATE activities SET computed_tss = 1 WHERE id = $1`, loaded)
 	// The curve counts the legs, so only they make it due.
 	for id, curve := range map[string]bool{loaded: false, bare: false, ids[1]: true} {
-		if res, err := e.h.recomputeStreamDerived(e.ctx, id, e.userID); err != nil || res.Curve != curve {
+		if res, err := e.h.recomputeStreamDerived(e.ctx, database.DerivedRecomputeItem{ActivityID: id}, e.userID); err != nil || res.Curve != curve {
 			t.Fatalf("curve due = %v, %v; want %v", res.Curve, err, curve)
 		}
 	}

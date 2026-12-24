@@ -23,8 +23,12 @@ package handler
 //	activity_postprocess:<id>  AcquireActivityPostProcessLock (session lock;
 //	                           serializes against a reprocess, which replays
 //	                           the recorded windows, and against other edits)
-//	  activity_streams:<id>    WithActivityStreamsLock (the one transaction
-//	                           that writes window, audit rows and totals)
+//	  fusion:<user>            split only, never waits (the second part may
+//	                           join a recording group)
+//	  activity_streams:<id>    WithActivityStreamsLock, for a split
+//	                           WithFusionAndActivityStreamsLock (the one
+//	                           transaction that writes window, audit rows and
+//	                           totals)
 //	    value transition row   LockValueTransitionTx (split in one step only)
 //	      activities row, activity_value_decisions rows
 //	                           ApplyActivityTotalsTx in the same transaction
@@ -503,7 +507,7 @@ func (h *Handler) recordTrimTx(ctx context.Context, tx pgx.Tx, activityID, userI
 	if err != nil {
 		return false, none, err
 	}
-	return true, ch, nil
+	return true, ch, h.DB.FollowEditWindowTx(ctx, tx, activityID, userID, database.TrackSource{ActivityID: activityID, Window: current})
 }
 
 // editActivity is what trim and split read of the edited activity inside
@@ -717,18 +721,6 @@ func (h *Handler) applyWindowEditTx(ctx context.Context, tx pgx.Tx, activityID, 
 	return h.applyWindowTotals(ctx, tx, activityID, elevationPoints, m)
 }
 
-// currentEditWindow returns the window the activity covers after its stored
-// trims and splits (open bounds for an unedited side), the same resolution a
-// reprocess replays.
-func (h *Handler) currentEditWindow(ctx context.Context, activityID, userID string) (editor.Window, error) {
-	edits, err := h.DB.ListActivityWindowEdits(ctx, activityID, userID)
-	if err != nil {
-		return editor.Window{}, err
-	}
-	window, _, err := editor.ResolveWindow(edits)
-	return window, err
-}
-
 // ── Split ─────────────────────────────────────────────────────────────────────
 
 // Problem code of a split refused while the stored altitude is elevation
@@ -794,6 +786,7 @@ type activitySplit struct {
 type splitParts struct {
 	part1, part2       []model.StreamPoint
 	metrics1, metrics2 editor.WindowTotals
+	window             editor.Window // of the activity before the split
 	title              *string
 	events             []model.EventRecord
 }
@@ -826,14 +819,11 @@ func (h *Handler) prepareSplitTx(ctx context.Context, tx pgx.Tx, s activitySplit
 	if err != nil {
 		return p, fmt.Errorf("load streams: %w", err)
 	}
-	edits, err := database.ListActivityWindowEditsTx(ctx, tx, s.activityID, s.userID)
-	if err != nil {
-		return p, err
-	}
-	current, _, err := editor.ResolveWindow(edits)
+	current, _, err := database.ActivityEditWindow(ctx, tx, s.activityID, s.userID)
 	if err != nil {
 		return p, fmt.Errorf("resolve current window: %w", err)
 	}
+	p.window = current
 	basis, _, err := editBasisTx(ctx, tx, s.userID, s.activityID, s.timing)
 	if err != nil {
 		return p, err
@@ -881,7 +871,8 @@ func splitAlreadyAppliedTx(ctx context.Context, tx pgx.Tx, s activitySplit) (boo
 // order: see the top of this file): part 1 keeps the activity (window and
 // totals up to the split point), part 2 is created as s.newID with a copy
 // of the stored rows of its window, its track, the gear and no value
-// decisions. Both parts get their audit row and their totals
+// decisions. If the activity does not count because another recording of its
+// group does, part 2 joins that group. Both parts get their audit row and their totals
 // (applyWindowTotals). The caller makes sure the stored altitude is not
 // elevation model altitude.
 func (h *Handler) splitActivityTx(ctx context.Context, tx pgx.Tx, s activitySplit) (ch1, ch2 database.TotalsChange, err error) {
@@ -931,13 +922,6 @@ func (h *Handler) splitActivityTx(ctx context.Context, tx pgx.Tx, s activitySpli
 		return ch1, ch2, fmt.Errorf("update part 1 window: %w", err)
 	}
 
-	var trackPts []model.TrackPoint
-	for _, pt := range p.part2 {
-		if pt.Lat != nil && pt.Lng != nil {
-			trackPts = append(trackPts, model.TrackPoint{Lat: *pt.Lat, Lng: *pt.Lng})
-		}
-	}
-
 	// Create the new activity for part 2 by copying the original's
 	// properties, including the check inputs that come from the recording
 	// (flags, recording device and, below, its sensors), so both parts are
@@ -982,7 +966,7 @@ func (h *Handler) splitActivityTx(ctx context.Context, tx pgx.Tx, s activitySpli
 			$11, $12,
 			$13, $14,
 			$15, $16,
-			$24,
+			false,
 			CASE WHEN $17::float8 IS NULL THEN NULL
 			     ELSE ST_SetSRID(ST_MakePoint($18::float8, $17::float8), 4326) END,
 			CASE WHEN $19::float8 IS NULL THEN NULL
@@ -1002,7 +986,6 @@ func (h *Handler) splitActivityTx(ctx context.Context, tx pgx.Tx, s activitySpli
 		p.metrics2.AvgCad, p.metrics2.AvgTemp,
 		p.metrics2.StartLat, p.metrics2.StartLng,
 		p.metrics2.EndLat, p.metrics2.EndLng, p.metrics2.TimerS, p.metrics2.AerobicDecoupling, p.metrics2.NormalizedPW,
-		len(trackPts) >= 2,
 	)
 	if err != nil {
 		return ch1, ch2, fmt.Errorf("create split activity: %w", err)
@@ -1059,9 +1042,6 @@ func (h *Handler) splitActivityTx(ctx context.Context, tx pgx.Tx, s activitySpli
 	if err := h.DB.InsertStreamsTx(ctx, tx, s.newID, p.part2); err != nil {
 		return ch1, ch2, fmt.Errorf("insert part 2 streams: %w", err)
 	}
-	if err := h.DB.InsertTrackTx(ctx, tx, s.newID, trackPts); err != nil {
-		return ch1, ch2, fmt.Errorf("insert part 2 track: %w", err)
-	}
 
 	// Audit rows precede the totals: the check reads them as "window
 	// edited", and a reprocess replays each part's window from its row.
@@ -1075,14 +1055,28 @@ func (h *Handler) splitActivityTx(ctx context.Context, tx pgx.Tx, s activitySpli
 	if ch1, err = h.applyWindowTotals(ctx, tx, s.activityID, p.part1, p.metrics1); err != nil {
 		return ch1, ch2, fmt.Errorf("apply part 1 totals: %w", err)
 	}
+	// The check of the totals reads the lifts.
+	if err := database.CopyLiftDecisionsTx(ctx, tx, s.activityID, s.newID, editor.Window{From: &s.splitAt, To: p.window.To}); err != nil {
+		return ch1, ch2, err
+	}
 	if ch2, err = h.applyWindowTotals(ctx, tx, s.newID, p.part2, p.metrics2); err != nil {
 		return ch1, ch2, fmt.Errorf("apply part 2 totals: %w", err)
+	}
+	if err := h.DB.JoinGroupOfSecondaryTx(ctx, tx, s.activityID, s.newID); err != nil {
+		return ch1, ch2, err
+	}
+	// Part 2 first: both are cut from the track the activity still has.
+	before := database.TrackSource{ActivityID: s.activityID, Window: p.window}
+	for _, id := range []string{s.newID, s.activityID} {
+		if err := h.DB.FollowEditWindowTx(ctx, tx, id, s.userID, before); err != nil {
+			return ch1, ch2, fmt.Errorf("cut track of split: %w", err)
+		}
 	}
 	return ch1, ch2, nil
 }
 
 // afterSplit runs the follow-up steps of a committed split (best effort):
-// the derived recompute of both parts, the heatmap of part 2, the library
+// the background recompute of both parts (also of the heatmap), the library
 // path and the edit sidecar of part 1.
 func (h *Handler) afterSplit(ctx context.Context, s activitySplit, ch1, ch2 database.TotalsChange) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
@@ -1092,18 +1086,12 @@ func (h *Handler) afterSplit(ctx context.Context, s activitySplit, ch1, ch2 data
 			slog.Warn("split: after totals change failed", "id", ch.ActivityID, "error", err)
 		}
 	}
-	h.rebuildPart2Heatmap(ctx, s.userID, s.newID)
+	h.DB.StartQueuedRecompute(ctx, s.userID)
 	h.refreshActivityFilePathBestEffort(ctx, s.userID, s.activityID, "")
 	splitAtStr := s.splitAtText
 	h.appendSidecarEdits(ctx, s.userID, s.activityID, []editor.Edit{
 		{Type: "trim_end", Timestamp: &splitAtStr},
 	})
-}
-
-func (h *Handler) rebuildPart2Heatmap(ctx context.Context, userID, newID string) {
-	if err := h.DB.RebuildActivityHeatmapAtomic(ctx, userID, newID); err != nil {
-		slog.Warn("split: rebuild part 2 heatmap failed", "id", newID, "error", err)
-	}
 }
 
 // errSplitWaitsForElevationChange refuses a split while a switch-back from
@@ -1136,7 +1124,8 @@ var errSplitWaitsForElevationChange = errors.New("split waits for a pending elev
 // Body: { "split_at": "RFC3339", "reapply_elevation_model": false }
 // Response: 201 {activity_id, new_activity_id}; 200 {status: already_split};
 // 202 {job_id, status: "started", activity_id, new_activity_id, split_at};
-// 409 split_in_progress; 409 value_transition_pending while the stored
+// 409 split_in_progress; 409 fusion_busy while activities of the user are
+// being merged or grouped; 409 value_transition_pending while the stored
 // altitude is elevation model altitude and a switch-back from the model is
 // pending.
 func (h *Handler) SplitActivity(w http.ResponseWriter, r *http.Request) {
@@ -1186,7 +1175,7 @@ func (h *Handler) SplitActivity(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusConflict, "Conflict", "recording changed during split", r.URL.Path)
 		return
 	}
-	err = h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
+	err = h.DB.WithFusionAndActivityStreamsLock(ctx, userID, activityID, func(tx pgx.Tx) error {
 		ch1, ch2, queued = database.TotalsChange{}, database.TotalsChange{}, false
 		if err := database.LockWorkshopAssignmentsTx(ctx, tx, userID); err != nil {
 			return err
@@ -1255,6 +1244,9 @@ func (h *Handler) SplitActivity(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.As(err, &inProgress):
 		writeSplitInProgress(w, r, inProgress.Split)
+		return
+	case errors.Is(err, database.ErrFusionOperationInProgress):
+		httputil.WriteProblem(w, http.StatusConflict, "Conflict", err.Error(), fusionCodeBusy, r.URL.Path)
 		return
 	case errors.Is(err, errSplitWaitsForElevationChange):
 		httputil.WriteProblem(w, http.StatusConflict, "Conflict",

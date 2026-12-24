@@ -49,14 +49,14 @@ func (db *DB) GetAutoTitleActivityInput(ctx context.Context, userID, activityID 
 		LEFT JOIN LATERAL (
 			SELECT s.altitude_m
 			FROM activity_streams s
-			WHERE s.activity_id = a.id AND s.altitude_m IS NOT NULL
+			WHERE s.activity_id = a.id AND s.altitude_m IS NOT NULL AND `+ShownPointSQL("a", "s.time")+`
 			ORDER BY s.time ASC
 			LIMIT 1
 		) start_stream ON true
 		LEFT JOIN LATERAL (
 			SELECT s.altitude_m
 			FROM activity_streams s
-			WHERE s.activity_id = a.id AND s.altitude_m IS NOT NULL
+			WHERE s.activity_id = a.id AND s.altitude_m IS NOT NULL AND `+ShownPointSQL("a", "s.time")+`
 			ORDER BY s.time DESC
 			LIMIT 1
 		) end_stream ON true

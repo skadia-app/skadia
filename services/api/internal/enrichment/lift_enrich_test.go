@@ -15,6 +15,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment/lifts"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -451,7 +452,7 @@ func TestReadStage3WindowRow_SplitsRepeatedVisitsToSameOSMLift(t *testing.T) {
 		SegmentVersionID: segmentVersionID,
 		LengthM:          liftLengthM,
 		BearingDeg:       90,
-	})
+	}, editor.Window{})
 	if err != nil {
 		t.Fatalf("readStage3WindowRow: %v", err)
 	}
@@ -520,7 +521,7 @@ func TestReadStage3WindowRow_RejectsParallelOffsetTrack(t *testing.T) {
 		OSMID:      syntheticOSMID,
 		LengthM:    liftLengthM,
 		BearingDeg: 90,
-	})
+	}, editor.Window{})
 	if err != nil {
 		t.Fatalf("readStage3WindowRow: %v", err)
 	}
@@ -599,7 +600,7 @@ func TestReadStage3WindowRow_RejectsPartialLineTraversal(t *testing.T) {
 		OSMID:      syntheticOSMID,
 		LengthM:    liftLengthM,
 		BearingDeg: 90,
-	})
+	}, editor.Window{})
 	if err != nil {
 		t.Fatalf("readStage3WindowRow: %v", err)
 	}
@@ -678,7 +679,7 @@ func TestReadStage3WindowRow_RejectsShortOSMOnlyLift(t *testing.T) {
 		OSMID:      syntheticOSMID,
 		LengthM:    liftLengthM,
 		BearingDeg: 90,
-	})
+	}, editor.Window{})
 	if err != nil {
 		t.Fatalf("readStage3WindowRow: %v", err)
 	}
@@ -1338,4 +1339,138 @@ func assertLiftBatchPairs(t *testing.T, pool *pgxpool.Pool, activity string, can
 	if count != i {
 		t.Fatalf("efforts=%d pairs=%d", count, i)
 	}
+}
+
+// trimLiftBatch cuts the last of the three lifts of liftBatchFixture off.
+func trimLiftBatch(t *testing.T, pool *pgxpool.Pool, user, activity string, base time.Time) {
+	t.Helper()
+	end := base.Add(15 * time.Minute)
+	if _, err := pool.Exec(t.Context(), `UPDATE activities SET started_at=$2, ended_at=$3 WHERE id=$1`, activity, base, end); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO activity_edits (activity_id,user_id,edit_type,edit_data)
+		VALUES ($1,$2,'trim',jsonb_build_object('trim_start',$3::timestamptz,'trim_end',$4::timestamptz))`, activity, user, base, end); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Every stage reads only the shown part of a trimmed recording.
+func TestLiftsOfTrimmedActivity(t *testing.T) {
+	pool := liftTestPool(t)
+	user, activity, candidates, base := liftBatchFixture(t, pool)
+	trimLiftBatch(t, pool, user, activity, base)
+	db := &database.DB{Pool: pool}
+	stream, err := GetEnrichmentStream(t.Context(), db, user, activity)
+	if err != nil || len(stream) != 6 {
+		t.Fatalf("stream of %d points, %v", len(stream), err)
+	}
+	settings := &model.EnrichmentSettings{EnableLiftDetection: true, EnableLiftDetectionOSM: true}
+	if result, err := detectStreamLifts(t.Context(), db, user, activity, stream, liftRun{skipGearRefresh: true}, settings); err != nil || !result.detected {
+		t.Fatalf("detect = %+v, %v", result, err)
+	}
+	assertLiftBatchPairs(t, pool, activity, candidates[:2], base)
+}
+
+// A new detection keeps the user's confirmations and asks for a review only of
+// lifts it did not know. Recalculating the lifts forgets them.
+func TestDetectStreamLiftsKeepsConfirmed(t *testing.T) {
+	pool := liftTestPool(t)
+	user, activity, _, base := liftBatchFixture(t, pool)
+	ctx := t.Context()
+	db := &database.DB{Pool: pool}
+	stream, err := GetEnrichmentStream(ctx, db, user, activity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := &model.EnrichmentSettings{EnableLiftDetection: true, EnableLiftDetectionOSM: true}
+	detect := func(wantLifts, wantConfirmed int) {
+		t.Helper()
+		if result, err := detectStreamLifts(ctx, db, user, activity, stream, liftRun{skipGearRefresh: true}, settings); err != nil || !result.detected {
+			t.Fatalf("detect = %+v, %v", result, err)
+		}
+		var lifts, confirmed, counted int
+		if err := pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE confirmed AND started_at = $2), (SELECT lift_count FROM activities WHERE id = $1)
+			FROM activity_lift_candidates WHERE activity_id = $1`, activity, base).Scan(&lifts, &confirmed, &counted); err != nil {
+			t.Fatal(err)
+		}
+		if lifts != wantLifts || confirmed != wantConfirmed || counted != wantConfirmed {
+			t.Fatalf("%d lifts, %d confirmed, %d counted; want %d, %d, %d", lifts, confirmed, counted, wantLifts, wantConfirmed, wantConfirmed)
+		}
+	}
+	asked := func() (open bool) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT lifts_acknowledged_at IS NULL FROM activities WHERE id = $1`, activity).Scan(&open); err != nil {
+			t.Fatal(err)
+		}
+		return open
+	}
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reviewed := `UPDATE activities SET lifts_acknowledged_at = now() WHERE id = $1`
+	detect(3, 0)
+	exec(`UPDATE activity_lift_candidates SET confirmed = true WHERE activity_id = $1 AND started_at IN ($2, $3)`, activity, base, base.Add(20*time.Minute))
+	exec(reviewed, activity)
+	trimLiftBatch(t, pool, user, activity, base)
+	if stream, err = GetEnrichmentStream(ctx, db, user, activity); err != nil {
+		t.Fatal(err)
+	}
+
+	// Without a detection the hidden lift goes and the others stay.
+	exec(`UPDATE activities SET has_gps = true WHERE id = $1`, activity)
+	if err := db.ClearTrackResults(ctx, user, activity); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecomputeLiftStats(ctx, user, activity); err != nil {
+		t.Fatal(err)
+	}
+	var lifts, efforts, counted int
+	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM activity_lift_candidates WHERE activity_id = $1),
+		(SELECT count(*) FROM segment_efforts WHERE activity_id = $1), lift_count FROM activities WHERE id = $1`, activity).Scan(&lifts, &efforts, &counted); err != nil {
+		t.Fatal(err)
+	}
+	if lifts != 2 || efforts != 2 || counted != 1 {
+		t.Fatalf("after the clearing: %d lifts, %d efforts, %d counted; want 2, 2, 1", lifts, efforts, counted)
+	}
+
+	detect(2, 1)
+	if asked() {
+		t.Error("a review of known lifts was asked for again")
+	}
+
+	// The part cut off comes back: its lift is new and asks for a review.
+	exec(`DELETE FROM activity_edits WHERE activity_id = $1`, activity)
+	if stream, err = GetEnrichmentStream(ctx, db, user, activity); err != nil {
+		t.Fatal(err)
+	}
+	detect(3, 1)
+	if !asked() {
+		t.Error("a new lift does not ask for a review")
+	}
+	if err := db.RecalculateActivityLifts(ctx, user, activity, nil); err != nil {
+		t.Fatal(err)
+	}
+	detect(3, 0)
+}
+
+func TestWeatherPointsOfTrimmedActivity(t *testing.T) {
+	pool := liftTestPool(t)
+	user, activity, _, base := liftBatchFixture(t, pool)
+	check := func(wantSummit, wantMid time.Time) {
+		t.Helper()
+		_, _, _, at, ok, err := summitPointForWeather(t.Context(), pool, activity)
+		if err != nil || !ok || !at.Equal(wantSummit) {
+			t.Errorf("highest point at %s (%t, %v), want %s", at, ok, err, wantSummit)
+		}
+		_, _, _, at, ok, err = midpointGPSForWeather(t.Context(), pool, activity)
+		if err != nil || !ok || !at.Equal(wantMid) {
+			t.Errorf("midpoint at %s (%t, %v), want %s", at, ok, err, wantMid)
+		}
+	}
+	check(base.Add(20*time.Minute+2*time.Minute), base.Add(10*time.Minute+45*time.Second))
+	trimLiftBatch(t, pool, user, activity, base)
+	check(base.Add(10*time.Minute+90*time.Second), base.Add(10*time.Minute))
 }

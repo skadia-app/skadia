@@ -234,8 +234,7 @@ func (db *DB) InsertHeuristicCandidateIfNotRejected(
 			SELECT 1 FROM activity_lift_candidates rej
 			WHERE rej.activity_id = $1
 			  AND rej.rejected_by_user = true
-			  AND ABS(EXTRACT(EPOCH FROM (rej.started_at - $2::timestamptz))) <= 5
-			  AND ABS(EXTRACT(EPOCH FROM (rej.ended_at   - $3::timestamptz))) <= 5
+			  AND `+SameLiftSQL("rej", "$2::timestamptz", "$3::timestamptz")+`
 		  )
 		ON CONFLICT (activity_id, started_at) DO NOTHING
 	`, activityID, in.StartedAt, in.EndedAt, in.DurationS,
@@ -270,8 +269,7 @@ func (db *DB) IsOSMRejectedInWindow(ctx context.Context, activityID string, star
 			WHERE activity_id = $1
 			  AND source = 'osm'
 			  AND rejected_by_user = true
-			  AND ABS(EXTRACT(EPOCH FROM (started_at - $2::timestamptz))) <= 5
-			  AND ABS(EXTRACT(EPOCH FROM (ended_at   - $3::timestamptz))) <= 5
+			  AND `+SameLiftSQL("activity_lift_candidates", "$2::timestamptz", "$3::timestamptz")+`
 		)`, activityID, startedAt, endedAt).Scan(&exists)
 	if err != nil {
 		return false, fmt.Errorf("check rejected OSM window: %w", err)
@@ -299,11 +297,18 @@ func (db *DB) IsRejectedAnySourceInWindow(ctx context.Context, activityID string
 			SELECT 1 FROM activity_lift_candidates
 			WHERE activity_id = $1
 			  AND rejected_by_user = true
-			  AND ABS(EXTRACT(EPOCH FROM (started_at - $2::timestamptz))) <= 5
-			  AND ABS(EXTRACT(EPOCH FROM (ended_at   - $3::timestamptz))) <= 5
+			  AND `+SameLiftSQL("activity_lift_candidates", "$2::timestamptz", "$3::timestamptz")+`
 		)`, activityID, startedAt, endedAt).Scan(&exists)
 	if err != nil {
 		return false, fmt.Errorf("check rejected window (any source): %w", err)
 	}
 	return exists, nil
+}
+
+// SameLiftSQL returns the condition that lift, an alias with started_at and
+// ended_at, is the lift from startedAt to endedAt, both SQL expressions. The
+// detection does not find the same second again after every change.
+func SameLiftSQL(lift, startedAt, endedAt string) string {
+	return `ABS(EXTRACT(EPOCH FROM ` + lift + `.started_at - ` + startedAt + `)) <= 5
+			  AND ABS(EXTRACT(EPOCH FROM ` + lift + `.ended_at - ` + endedAt + `)) <= 5`
 }

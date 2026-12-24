@@ -194,7 +194,7 @@ func (r *activityRecompute) enrichGeo(ctx context.Context, finalData *model.Acti
 	}
 	var surfStream []enrichment.EnrichmentStreamPoint
 	if gr != nil {
-		surfStream, err = enrichment.GetEnrichmentStream(ctx, r.h.DB, r.activityID)
+		surfStream, err = enrichment.GetEnrichmentStream(ctx, r.h.DB, r.userID, r.activityID)
 		if err != nil {
 			return err
 		}

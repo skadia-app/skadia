@@ -243,7 +243,7 @@ func enrichOneCandidate(
 		return nil
 	}
 
-	stream, err := enrichment.GetEnrichmentStream(actCtx, db, candidate.ActivityID)
+	stream, err := enrichment.GetEnrichmentStream(actCtx, db, candidate.UserID, candidate.ActivityID)
 	if err != nil {
 		return fmt.Errorf("load stream: %w", err)
 	}

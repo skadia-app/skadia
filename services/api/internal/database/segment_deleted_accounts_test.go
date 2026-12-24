@@ -424,6 +424,7 @@ var effortReaders = map[string]effortReaderClass{
 	"internal/database/segments_effort_reads.go:GetUserSegmentPRs":                     effortsOwn,
 	"internal/database/counting_refresh.go:LoadCountingBatch":                          effortsUpkeep,
 	"internal/database/counting_refresh.go:expandAccountChanges":                       effortsUpkeep,
+	"internal/database/enrichment_results_db.go:clearHiddenLiftsTx":                    effortsUpkeep,
 	"internal/database/segment_effort_zones.go:enqueueEffortZoneChecksTx":              effortsUpkeep,
 	"internal/database/segment_effort_zones.go:markEffortsInZonesTx":                   effortsUpkeep,
 	"internal/database/segment_recalculation.go:seedSegmentRecalculationActivitiesSQL": effortsUpkeep,

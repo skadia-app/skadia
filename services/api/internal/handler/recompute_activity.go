@@ -175,8 +175,8 @@ func (r *activityRecompute) rewriteFromOriginal(ctx context.Context, original *r
 
 	rewriteSport := r.scope.doSportType && !info.SportTypeIsManual
 	sportType, subType := prepareReprocessSport(data, info, rewriteSport, r.scope.writesMetrics())
-	// Trims and splits affect metrics and metadata. The stream and track
-	// still cover the whole recording.
+	// Trims and splits affect metrics and metadata. The stream still covers
+	// the whole recording; the track is cut when it is written.
 	if original.sidecar == nil {
 		if err := r.h.keepStoredEditWindow(ctx, r.activityID, info.UserID, data, sportType, subType, info.Merged); err != nil {
 			return nil, fmt.Errorf("keep edit window: %w", err)

@@ -8,6 +8,22 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 )
 
+// ActivityEditWindow returns the part of the recording an activity of userID
+// covers after its stored trims and splits; edited is false without any
+// (editor.ResolveWindow). A stored edit that cannot be read is an error
+// (editor.ErrInvalidEditWindow).
+func ActivityEditWindow(ctx context.Context, q Querier, activityID, userID string) (w editor.Window, edited bool, err error) {
+	edits, err := ListActivityWindowEditsTx(ctx, q, activityID, userID)
+	if err != nil {
+		return editor.Window{}, false, err
+	}
+	w, edited, err = editor.ResolveWindow(edits)
+	if err != nil {
+		return editor.Window{}, false, fmt.Errorf("activity %s: %w", activityID, err)
+	}
+	return w, edited, nil
+}
+
 // ListActivityWindowEdits returns the trims and splits recorded for an
 // activity of userID, oldest first, for editor.ResolveWindow.
 func (db *DB) ListActivityWindowEdits(ctx context.Context, activityID, userID string) ([]editor.AuditEdit, error) {
@@ -41,4 +57,26 @@ func ListActivityWindowEditsTx(ctx context.Context, q Querier, activityID, userI
 		return nil, fmt.Errorf("list activity window edits: %w", err)
 	}
 	return edits, nil
+}
+
+// WindowEditedSQL returns the condition that the activity with this id, an SQL
+// expression, was trimmed or split.
+func WindowEditedSQL(activityID string) string {
+	return `EXISTS (SELECT 1 FROM activity_edits we WHERE we.activity_id = ` + activityID +
+		` AND we.edit_type IN ('` + editor.AuditEditTrim + `', '` + editor.AuditEditSplit + `'))`
+}
+
+// ShownPointSQL returns the condition that a point recorded at the time at is
+// in the part of the recording that an activity shows. activity is the alias of
+// its row in activities: a trim or split sets start and end of the row to those
+// of its part, while the stored points stay complete. The read-only role cannot
+// read the edits; its queries use ActivityTimesSQL.
+func ShownPointSQL(activity, at string) string {
+	return `(NOT ` + WindowEditedSQL(activity+`.id`) + ` OR ` + ActivityTimesSQL(activity, at) + `)`
+}
+
+// ActivityTimesSQL returns the condition that at is between the start and the
+// end of an activity. Points of an activity that was not edited can be outside.
+func ActivityTimesSQL(activity, at string) string {
+	return at + ` BETWEEN ` + activity + `.started_at AND COALESCE(` + activity + `.ended_at, 'infinity')`
 }

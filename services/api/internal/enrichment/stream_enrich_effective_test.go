@@ -238,7 +238,7 @@ func TestRunStreamEnrichment_EffectiveStream(t *testing.T) {
 		t.Fatalf("RunStreamEnrichment: %v", err)
 	}
 
-	raw, err := getEnrichmentStream(e.ctx, e.db, id)
+	raw, err := getEnrichmentStream(e.ctx, e.db, e.user, id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +293,7 @@ func TestRunStreamEnrichment_FileActivityUnchanged(t *testing.T) {
 	if d := e.distanceDecision(id); d != "none" {
 		t.Fatalf("distance decision %s, want none", d)
 	}
-	raw, err := getEnrichmentStream(e.ctx, e.db, id)
+	raw, err := getEnrichmentStream(e.ctx, e.db, e.user, id)
 	if err != nil {
 		t.Fatal(err)
 	}

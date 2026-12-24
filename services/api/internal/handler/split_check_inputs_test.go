@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
 
@@ -160,6 +161,10 @@ func TestSplitActivity_Part2TrackAndHeatmap(t *testing.T) {
 			}
 
 			part2 := e.splitPart2(id)
+			e.h.Stage1Deps = &enrichment.Stage1Deps{Weather: offlineImport{}, Geocoder: offlineImport{}}
+			jobs := &rvtEnv{t: t, ctx: e.ctx, pool: e.pool, h: e.h, userID: e.user}
+			jobs.srCleanupJobs()
+			jobs.srDrain()
 
 			const inZone = `ST_DWithin(%s::geography, ST_SetSRID(ST_MakePoint($2, $3), 4326)::geography, 290)`
 			var hasGPS, masked, trackInZone, heatmapInZone bool

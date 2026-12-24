@@ -417,6 +417,20 @@ describe('TrimSplitControls split', () => {
     expect(mocks.navigate).not.toHaveBeenCalled()
   })
 
+  it('409 fusion_busy says the split can be repeated after the running fusion', async () => {
+    mocks.apiClient.mockRejectedValueOnce(problem(409, 'fusion_busy'))
+    renderControls(check())
+    await confirmSplit()
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith({
+        type: 'info',
+        title: 'Another fusion is still running',
+        message: 'Try again once it has finished.',
+      }),
+    )
+    expect(mocks.navigate).not.toHaveBeenCalled()
+  })
+
   it('a split started elsewhere shows its own split point and ends with a link to part 2', async () => {
     // Point 150 (25 min), not the editor's split point 100.
     const at = '2026-01-02T08:25:00Z'

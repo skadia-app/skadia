@@ -57,9 +57,6 @@ func runSplitTransition(ctx context.Context, h *Handler, item database.ValueTran
 			res.AltitudeRestore = restore
 			return *res
 		}
-	} else {
-		// The earlier run may have stopped before the follow-up steps.
-		h.rebuildPart2Heatmap(ctx, item.UserID, item.Split.NewActivityID)
 	}
 	res := runDEMApplyTransition(ctx, h, item)
 	res.AltitudeRestore = restore
@@ -121,7 +118,7 @@ func (h *Handler) splitForTransition(ctx context.Context, item database.ValueTra
 		unlock()
 		return &database.TransitionResult{Err: err}
 	}
-	err = h.DB.WithActivityStreamsLock(ctx, item.ActivityID, func(tx pgx.Tx) error {
+	err = h.DB.WithFusionAndActivityStreamsLock(ctx, item.UserID, item.ActivityID, func(tx pgx.Tx) error {
 		ch1, ch2, split = database.TotalsChange{}, database.TotalsChange{}, false
 		if err := database.LockWorkshopAssignmentsTx(ctx, tx, item.UserID); err != nil {
 			return err

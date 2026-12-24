@@ -59,11 +59,7 @@ func (db *DB) ReprocessStoredTimes(ctx context.Context, userID, id string, expec
 			return errors.New("multisport totals come from the legs")
 		}
 		if end == nil || end.Before(start) || end.Equal(start) && elapsed != nil && *elapsed > 0 {
-			edits, err := ListActivityWindowEditsTx(ctx, tx, id, userID)
-			if err != nil {
-				return err
-			}
-			limits, _, err := editor.ResolveWindow(edits)
+			limits, _, err := ActivityEditWindow(ctx, tx, id, userID)
 			if err != nil {
 				return err
 			}

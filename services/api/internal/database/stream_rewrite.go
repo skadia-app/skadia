@@ -304,12 +304,32 @@ func LockActivityStreamsTx(ctx context.Context, tx pgx.Tx, activityID string) er
 // re-acquire activity_streams:<id> (e.g. ReplaceStreams, RewriteStreams,
 // UpdateStreamSpeeds, DeleteStreamsLocked) on the same activityID.
 func (db *DB) WithActivityStreamsLock(ctx context.Context, activityID string, fn func(tx pgx.Tx) error) error {
+	return db.withActivityStreamsLock(ctx, activityID, nil, fn)
+}
+
+// WithFusionAndActivityStreamsLock is WithActivityStreamsLock for changes that
+// may also change a recording group: the transaction takes the per-user fusion
+// lock first. Returns ErrFusionOperationInProgress when it is taken.
+func (db *DB) WithFusionAndActivityStreamsLock(ctx context.Context, userID, activityID string, fn func(tx pgx.Tx) error) error {
+	return db.withActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
+		return requireFusionLockTx(ctx, tx, userID)
+	}, fn)
+}
+
+// withActivityStreamsLock is WithActivityStreamsLock; lockFirst, if set, takes
+// the locks that come before the stream lock.
+func (db *DB) withActivityStreamsLock(ctx context.Context, activityID string, lockFirst, fn func(tx pgx.Tx) error) error {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin stream transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	if lockFirst != nil {
+		if err := lockFirst(tx); err != nil {
+			return err
+		}
+	}
 	if err := LockActivityStreamsTx(ctx, tx, activityID); err != nil {
 		return err
 	}

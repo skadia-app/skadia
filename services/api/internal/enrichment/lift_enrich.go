@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment/lifts"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -342,6 +343,10 @@ func replaceStreamLifts(
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // Rollback after Commit is a no-op
 
+	known, err := knownLiftsTx(ctx, tx, userID, activityID)
+	if err != nil {
+		return liftResult{}, err
+	}
 	liftsBefore, err := cleanupLiftDetectionTx(ctx, tx, userID, activityID, false)
 	if err != nil {
 		return liftResult{}, err
@@ -438,6 +443,9 @@ func replaceStreamLifts(
 		osmMatches += n
 	}
 
+	if err := keepLiftReviewTx(ctx, tx, activityID, known); err != nil {
+		return liftResult{}, err
+	}
 	liftsAfter, err := database.ImportedLiftSegmentIDs(ctx, tx, activityID)
 	if err != nil {
 		return liftResult{}, fmt.Errorf("enrichStreamLifts: %w", err)
@@ -533,6 +541,59 @@ func ClearLifts(ctx context.Context, db *database.DB, userID, activityID string,
 		err = errors.Join(err, db.SetRuleSourcesUnavailable(ctx, userID, activityID, false, "totals"))
 	}
 	return err
+}
+
+// knownLift is the time range of a stored lift and whether the user confirmed it.
+type knownLift struct {
+	StartedAt, EndedAt time.Time
+	Confirmed          bool
+}
+
+// knownLiftsTx locks the activity first, so that no lift is confirmed or rejected
+// until the detection has stored its result.
+func knownLiftsTx(ctx context.Context, tx pgx.Tx, userID, activityID string) ([]knownLift, error) {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM activities WHERE id = $1 AND user_id = $2 FOR NO KEY UPDATE`, activityID, userID); err != nil {
+		return nil, fmt.Errorf("lock activity of the lifts: %w", err)
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT started_at, ended_at, confirmed FROM activity_lift_candidates
+		WHERE activity_id = $1 AND NOT rejected_by_user`, activityID)
+	if err != nil {
+		return nil, fmt.Errorf("load known lifts: %w", err)
+	}
+	known, err := pgx.CollectRows(rows, pgx.RowToStructByPos[knownLift])
+	if err != nil {
+		return nil, fmt.Errorf("load known lifts: %w", err)
+	}
+	return known, nil
+}
+
+// keepLiftReviewTx confirms the detected lifts that the user had confirmed. If
+// others were not known before, the activity asks for a review again.
+func keepLiftReviewTx(ctx context.Context, tx pgx.Tx, activityID string, known []knownLift) error {
+	starts, ends, confirmed := make([]time.Time, len(known)), make([]time.Time, len(known)), make([]bool, len(known))
+	for i, k := range known {
+		starts[i], ends[i], confirmed[i] = k.StartedAt, k.EndedAt, k.Confirmed
+	}
+	isKnown := `EXISTS (
+		SELECT 1 FROM unnest($2::timestamptz[], $3::timestamptz[], $4::boolean[]) AS k(started_at, ended_at, confirmed)
+		WHERE ` + database.SameLiftSQL("c", "k.started_at", "k.ended_at")
+	if _, err := tx.Exec(ctx, `
+		UPDATE activity_lift_candidates c SET confirmed = true
+		WHERE c.activity_id = $1 AND NOT c.rejected_by_user AND `+isKnown+` AND k.confirmed)`,
+		activityID, starts, ends, confirmed); err != nil {
+		return fmt.Errorf("keep confirmed lifts: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE activities a SET lifts_acknowledged_at = NULL
+		WHERE a.id = $1 AND a.lifts_acknowledged_at IS NOT NULL AND EXISTS (
+			SELECT 1 FROM activity_lift_candidates c
+			WHERE c.activity_id = a.id AND NOT c.rejected_by_user AND NOT c.confirmed
+			  AND NOT `+isKnown+` AND k.confirmed IS NOT NULL))`,
+		activityID, starts, ends, confirmed); err != nil {
+		return fmt.Errorf("ask for a review of new lifts: %w", err)
+	}
+	return nil
 }
 
 // cleanupLiftDetectionTx removes derived lift rows while preserving rejected
@@ -968,8 +1029,7 @@ func insertHeuristicCandidateTx(
 			SELECT 1 FROM activity_lift_candidates rej
 			WHERE rej.activity_id = $1
 			  AND rej.rejected_by_user = true
-			  AND ABS(EXTRACT(EPOCH FROM (rej.started_at - $2::timestamptz))) <= 5
-			  AND ABS(EXTRACT(EPOCH FROM (rej.ended_at   - $3::timestamptz))) <= 5
+			  AND `+database.SameLiftSQL("rej", "$2::timestamptz", "$3::timestamptz")+`
 		  )
 		ON CONFLICT (activity_id, started_at) DO NOTHING
 	`, activityID, ride.StartedAt, ride.EndedAt, ride.DurationS,
@@ -1055,12 +1115,16 @@ func insertStage3SegmentEffortsBatched(
 	if len(plans) == 0 {
 		return 0, nil
 	}
+	shown, _, err := database.ActivityEditWindow(ctx, tx, activityID, userID)
+	if err != nil {
+		return 0, fmt.Errorf("stage3 shown part: %w", err)
+	}
 	// Step 1: per-lift time-window reads and reject-filter pre-checks.
 	// Collect the rows that will be batch-inserted.
 	rows := make([]stage3Row, 0, len(plans))
 	for _, plan := range plans {
 		osm := osmCandidates[plan.OSMCandidateIdx]
-		row, ok, err := readStage3WindowRow(ctx, db, userID, activityID, osm)
+		row, ok, err := readStage3WindowRow(ctx, db, userID, activityID, osm, shown)
 		if err != nil {
 			return 0, fmt.Errorf("stage3 window read: %w", err)
 		}
@@ -1127,7 +1191,7 @@ func insertStage3SegmentEffortsBatched(
 		isReverses[i] = r.isReverse
 		isMethodAOnlys[i] = true
 	}
-	_, err := tx.Exec(ctx, `
+	_, err = tx.Exec(ctx, `
 		INSERT INTO segment_efforts
 			(id, activity_id, segment_id, segment_version_id, user_id,
 			 started_at, elapsed_time_s, distance_m, elevation_gain_m,
@@ -1213,7 +1277,7 @@ func insertStage3SegmentEffortsBatched(
 }
 
 // readStage3WindowRow runs the per-lift time-window read for one OSM lift:
-// extracts samples within the OSM shape corridor, derives
+// extracts samples of the shown part within the OSM shape corridor, derives
 // duration/ascent/bearing/isReverse, and rejects runs whose line shape
 // diverges from the OSM lift beyond the snap shape cap.
 // Returns (row, true, nil) on success, (zero, false, nil) when the lift
@@ -1223,7 +1287,9 @@ func readStage3WindowRow(
 	db *database.DB,
 	userID, activityID string,
 	osm lifts.OSMLiftCandidate,
+	shown editor.Window,
 ) (stage3Row, bool, error) {
+	bounds, args := database.EditWindowSQL(shown, []any{activityID, osm.OSMID, userID, stage3ProximityM})
 	dbRows, err := db.Pool.Query(ctx, `
 		SELECT ast.time, ast.altitude_m, ast.lat, ast.lng
 		FROM activity_streams ast
@@ -1235,9 +1301,9 @@ func readStage3WindowRow(
 				ST_SetSRID(ST_MakePoint(ast.lng, ast.lat), 4326)::geography,
 				(SELECT geom::geography FROM osm_lifts WHERE osm_id = $2 ORDER BY (name IS NULL), (aerialway IS NULL), ST_Length(geom) DESC, COALESCE(source_region, '') LIMIT 1),
 				$4
-			  )
+			  )`+bounds+`
 			ORDER BY ast.time
-	`, activityID, osm.OSMID, userID, stage3ProximityM)
+	`, args...)
 	if err != nil {
 		return stage3Row{}, false, fmt.Errorf("time-window query: %w", err)
 	}

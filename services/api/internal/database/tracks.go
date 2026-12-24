@@ -84,8 +84,8 @@ func scanActivityTrack(row pgx.Row) (*ActivityTrack, error) {
 }
 
 // RebuildActivityTrack atomically rebuilds track_full, track_simplified, bbox,
-// point_count and the privacy mask from activity_streams under the activity's
-// stream lock, resetting is_high_rate = false. When fewer than 2 valid GPS
+// point_count and the privacy mask from the shown part of activity_streams under
+// the activity's stream lock, resetting is_high_rate = false. When fewer than 2 valid GPS
 // points remain, any stale activity_tracks row is deleted and
 // activities.has_gps is cleared. Returns whether the activity still has at
 // least 2 valid GPS points.
@@ -100,39 +100,16 @@ func (db *DB) RebuildActivityTrack(ctx context.Context, activityID string) (bool
 }
 
 func rebuildActivityTrackTx(ctx context.Context, tx pgx.Tx, activityID string) (bool, error) {
-	// Bounded by the stored stream time range when that is valid
-	// (loadActivityStreamRows); without rows the count is 0.
-	var gpsCount int
-	if err := loadActivityStreamRows(ctx, tx, activityID, `
-		SELECT COUNT(*)
-		FROM activity_streams
-		WHERE activity_id = $1 AND lat IS NOT NULL AND lng IS NOT NULL`, ``,
-		nil, nil, func() { gpsCount = 0 },
-		func(rows pgx.Rows) error { return rows.Scan(&gpsCount) }); err != nil {
-		return false, fmt.Errorf("rebuild activity track count: %w", err)
-	}
-	if gpsCount < 2 {
-		if _, err := tx.Exec(ctx, `DELETE FROM activity_tracks WHERE activity_id = $1`, activityID); err != nil {
-			return false, fmt.Errorf("rebuild activity track delete: %w", err)
-		}
-		if _, err := tx.Exec(ctx, `
-			UPDATE activities
-			SET has_gps = false, start_location = NULL, end_location = NULL
-			WHERE id = $1
-		`, activityID); err != nil {
-			return false, fmt.Errorf("rebuild activity track clear has_gps: %w", err)
-		}
-		return false, refreshEffortZonesOfActivityTx(ctx, tx, activityID)
-	}
-	if err := ensureActivityTrackOn(ctx, tx, activityID); err != nil {
+	w, err := beginTrackWriteTx(ctx, tx, activityID)
+	if err != nil {
 		return false, err
 	}
-	return true, nil
+	return w.rebuildTx(ctx, tx)
 }
 
 // EnsureActivityTrack creates or updates the activity track from GPS streams,
-// resetting is_high_rate = false and masking active privacy zones. The HAVING
-// COUNT(*) >= 2 ensures degenerate single-point tracks are skipped.
+// resetting is_high_rate = false and masking active privacy zones. Degenerate
+// single-point tracks are skipped.
 func (db *DB) EnsureActivityTrack(ctx context.Context, activityID string) error {
 	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
 		return ensureActivityTrackOn(ctx, tx, activityID)
@@ -140,42 +117,9 @@ func (db *DB) EnsureActivityTrack(ctx context.Context, activityID string) error 
 }
 
 func ensureActivityTrackOn(ctx context.Context, tx pgx.Tx, activityID string) error {
-	if err := lockTrackRow(ctx, tx, activityID); err != nil {
-		return err
-	}
-	_, err := tx.Exec(ctx, `
-		WITH pts AS (
-			SELECT ST_SetSRID(ST_MakePoint(lng, lat), 4326) AS geom,
-			       time AS ts
-			FROM activity_streams
-			WHERE activity_id = $1
-			  AND lat IS NOT NULL AND lng IS NOT NULL
-			ORDER BY time
-		),
-		track AS (
-			SELECT ST_MakeLine(geom ORDER BY ts) AS full_track,
-			       COUNT(*) AS cnt
-			FROM pts
-			HAVING COUNT(*) >= 2
-		)
-		INSERT INTO activity_tracks (activity_id, track_full, track_simplified, bbox, point_count, is_high_rate, track_public)
-		SELECT $1, full_track,
-		       ST_Simplify(full_track, 0.0001),
-		       ST_Envelope(ST_Expand(full_track, 0.0000001)),
-		       cnt,
-		       false,
-		       `+maskedTrackSQL("full_track")+`
-		FROM track
-		ON CONFLICT (activity_id) DO UPDATE SET
-		    track_full = EXCLUDED.track_full,
-		    track_simplified = EXCLUDED.track_simplified,
-		    bbox = EXCLUDED.bbox,
-		    point_count = EXCLUDED.point_count,
-		    is_high_rate = false,
-		    track_public = EXCLUDED.track_public`,
-		activityID)
+	w, err := beginTrackWriteTx(ctx, tx, activityID)
 	if err != nil {
 		return err
 	}
-	return refreshEffortZonesOfActivityTx(ctx, tx, activityID)
+	return w.storeFromStreamsTx(ctx, tx)
 }

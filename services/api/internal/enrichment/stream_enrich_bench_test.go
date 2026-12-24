@@ -150,12 +150,12 @@ func BenchmarkRunStreamEnrichment50k(b *testing.B) {
 		})
 		b.Run(c.name+"/raw_load", func(b *testing.B) {
 			for b.Loop() {
-				if s, err := getEnrichmentStream(ctx, db, id); err != nil || len(s) != n+1 {
+				if s, err := getEnrichmentStream(ctx, db, user, id); err != nil || len(s) != n+1 {
 					b.Fatalf("getEnrichmentStream: %v %d", err, len(s))
 				}
 			}
 		})
-		raw, err := getEnrichmentStream(ctx, db, id)
+		raw, err := getEnrichmentStream(ctx, db, user, id)
 		if err != nil {
 			b.Fatal(err)
 		}

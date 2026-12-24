@@ -656,6 +656,7 @@ func (h *Handler) applySidecarEdits(ctx context.Context, activityID, userID stri
 		return err
 	}
 	if gpsChanged {
+		h.DB.StartQueuedRecompute(ctx, userID)
 		if err := h.DB.RebuildActivityHeatmapAtomic(ctx, userID, activityID); err != nil {
 			slog.Error("editor: rebuild heatmap failed", "id", activityID, "error", err)
 		}
@@ -751,7 +752,7 @@ func (h *Handler) recalcActivityMetricsFromStreams(ctx context.Context, activity
 	if err != nil {
 		return fmt.Errorf("get stream points: %w", err)
 	}
-	window, err := h.currentEditWindow(ctx, activityID, userID)
+	window, _, err := database.ActivityEditWindow(ctx, h.DB.Pool, activityID, userID)
 	if err != nil {
 		return fmt.Errorf("resolve edit window: %w", err)
 	}

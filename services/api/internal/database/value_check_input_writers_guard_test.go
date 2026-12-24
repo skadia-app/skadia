@@ -910,7 +910,7 @@ func TestEveryValueCheckInputWriterRechecks(t *testing.T) {
 	for want, self := range map[string]bool{
 		"internal/database/sport_conflict.go:resolveSportConflictTx":    true,
 		"internal/database/lift_candidates_db.go:ConfirmLiftCandidate":  true,
-		"internal/database/recording_groups.go:addMemberTx":             true,
+		"internal/database/recording_groups.go:insertMemberTx":          false,
 		"internal/database/device_value_rules.go:DeleteDeviceValueRule": true,
 		"internal/handler/activity_edit_ops.go:applyWindowColumns":      false,
 		"internal/database/hardware_devices.go:DeleteHWDevice":          true,

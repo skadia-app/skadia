@@ -143,14 +143,28 @@ func editBasisTx(ctx context.Context, tx pgx.Tx, userID, id string, t *database.
 	return t.Timing, current.ReprocessOriginal, nil
 }
 
-// discardTrimsTx removes the recorded trims of an activity and gives it back
+// discardTrimsTx is untrimTx followed by the track, which shows the regained
+// range again.
+func (h *Handler) discardTrimsTx(ctx context.Context, tx pgx.Tx, activityID, userID string) (bool, database.TotalsChange, error) {
+	trimmed, _, err := database.ActivityEditWindow(ctx, tx, activityID, userID)
+	if err != nil {
+		return false, database.TotalsChange{}, err
+	}
+	discarded, ch, err := h.untrimTx(ctx, tx, activityID, userID)
+	if err != nil || !discarded {
+		return false, database.TotalsChange{}, err
+	}
+	return true, ch, h.DB.FollowEditWindowTx(ctx, tx, activityID, userID, database.TrackSource{ActivityID: activityID, Window: trimmed})
+}
+
+// untrimTx removes the recorded trims of an activity and gives it back
 // the range its splits leave. The values stored before the first trim apply as
 // they are unless a later split cut into them; otherwise the retained points
 // of that range provide them. A following replay of the original file, when
 // there is one, refines the result, but the discard does not depend on it.
 // The caller holds the post-process lock and the stream lock and passes the
 // change to AfterTotalsChange.
-func (h *Handler) discardTrimsTx(ctx context.Context, tx pgx.Tx, activityID, userID string) (bool, database.TotalsChange, error) {
+func (h *Handler) untrimTx(ctx context.Context, tx pgx.Tx, activityID, userID string) (bool, database.TotalsChange, error) {
 	var none database.TotalsChange
 	edits, err := database.ListActivityWindowEditsTx(ctx, tx, activityID, userID)
 	if err != nil {
@@ -183,7 +197,10 @@ func (h *Handler) discardTrimsTx(ctx context.Context, tx pgx.Tx, activityID, use
 			if err != nil {
 				return false, none, err
 			}
-			return true, ch, h.storeUntrimmedTx(ctx, tx, activityID, info.RecordingKind, window.Within(w), original.NormalizedPW == nil)
+			if err := h.storeUntrimmedTx(ctx, tx, activityID, info.RecordingKind, window.Within(w), original.NormalizedPW == nil); err != nil {
+				return false, none, err
+			}
+			return true, ch, nil
 		}
 	}
 	// The current row only knows the trimmed range, but keeps all events.
@@ -196,7 +213,10 @@ func (h *Handler) discardTrimsTx(ctx context.Context, tx pgx.Tx, activityID, use
 		timing.Window = original.Window()
 	}
 	ch, err := h.restoreWindowTx(ctx, tx, activityID, info, window, timing)
-	return true, ch, err
+	if err != nil {
+		return false, none, err
+	}
+	return true, ch, nil
 }
 
 // storeUntrimmedTx derives the values of a window that its trim record does not
@@ -256,11 +276,7 @@ func (h *Handler) restoreWindowTx(ctx context.Context, tx pgx.Tx, activityID str
 // window from its own retained points without restoring part one's stream.
 func (r *activityRecompute) restoreSplitWindow(ctx context.Context, info *database.ReprocessInfo, source *database.RecordingTiming) (bool, error) {
 	db := r.h.DB
-	edits, err := db.ListActivityWindowEdits(ctx, r.activityID, r.userID)
-	if err != nil {
-		return false, err
-	}
-	window, _, err := editor.ResolveWindow(edits)
+	window, _, err := database.ActivityEditWindow(ctx, db.Pool, r.activityID, r.userID)
 	if err != nil || window.From == nil || window.To == nil {
 		return false, err
 	}

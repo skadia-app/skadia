@@ -32,16 +32,22 @@ type EnrichmentStreamPoint struct {
 	DeveloperPowerW *float64
 }
 
-// getEnrichmentStream loads all stream fields in a single query with no NULL
-// filter — each module filters the in-memory slice itself.
-func getEnrichmentStream(ctx context.Context, db *database.DB, activityID string) ([]EnrichmentStreamPoint, error) {
+// getEnrichmentStream loads the stored rows of the part of the recording the
+// activity shows after its trims and splits, all fields in a single query with
+// no NULL filter — each module filters the in-memory slice itself.
+func getEnrichmentStream(ctx context.Context, db *database.DB, userID, activityID string) ([]EnrichmentStreamPoint, error) {
+	window, _, err := database.ActivityEditWindow(ctx, db.Pool, activityID, userID)
+	if err != nil {
+		return nil, fmt.Errorf("getEnrichmentStream: %w", err)
+	}
+	bounds, args := database.EditWindowSQL(window, []any{activityID})
 	rows, err := db.Pool.Query(ctx, `
 		SELECT time, lat, lng, altitude_m, speed_ms, distance_m,
 		       heart_rate, power_w, cadence, `+database.DeveloperPowerSQL+`
 		FROM activity_streams
-		WHERE activity_id = $1
+		WHERE activity_id = $1`+bounds+`
 		ORDER BY time ASC
-	`, activityID)
+	`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("getEnrichmentStream: query: %w", err)
 	}
@@ -64,10 +70,10 @@ func getEnrichmentStream(ctx context.Context, db *database.DB, activityID string
 	return pts, nil
 }
 
-// GetEnrichmentStream loads the stored stream rows for callers outside this
+// GetEnrichmentStream loads the shown stored rows for callers outside this
 // package (surfaces / track analysis read only the geometry).
-func GetEnrichmentStream(ctx context.Context, db *database.DB, activityID string) ([]EnrichmentStreamPoint, error) {
-	return getEnrichmentStream(ctx, db, activityID)
+func GetEnrichmentStream(ctx context.Context, db *database.DB, userID, activityID string) ([]EnrichmentStreamPoint, error) {
+	return getEnrichmentStream(ctx, db, userID, activityID)
 }
 
 // effectiveEnrichmentStream returns the stream the stops, ascents and
@@ -313,7 +319,7 @@ func RunStreamEnrichment(ctx context.Context, db *database.DB, userID, activityI
 	slog.Info("running stream enrichment (Go SQL)", "activity_id", activityID)
 
 	// Load activity_streams ONCE — decompression happens here, not per module.
-	stream, err := getEnrichmentStream(ctx, db, activityID)
+	stream, err := getEnrichmentStream(ctx, db, userID, activityID)
 	if err != nil {
 		slog.Warn("stream enrichment: failed to load stream, skipping all modules",
 			"activity_id", activityID,
