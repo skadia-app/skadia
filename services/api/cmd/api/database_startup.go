@@ -13,7 +13,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/config"
 	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/skadia-app/skadia/services/api/internal/garmin"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
@@ -97,13 +96,6 @@ func prepareDatabase(ctx context.Context, db *database.DB, cfg *config.Config) b
 	// Per-user failures log but do not abort startup.
 	if err := automation.EnsureSystemArtifactsForAllUsers(ctx, db); err != nil {
 		slog.Warn("system-artifacts backfill at startup failed (non-fatal)", "error", err)
-	}
-
-	// Ensure TimescaleDB Continuous Aggregates exist (cannot be created inside
-	// golang-migrate transactions — see migration 000242 placeholder).
-	if err := garmin.EnsureMonitoringDailyCA(ctx, db.Pool); err != nil {
-		slog.Error("failed to ensure health_monitoring_daily CA", "error", err)
-		return false
 	}
 
 	// Clean up expired system_flags

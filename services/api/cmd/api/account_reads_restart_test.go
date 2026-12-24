@@ -418,7 +418,7 @@ func (o *accountRestartOutput) failureStage() string {
 			"failed to register the task worker", "failed to start the task engine":
 			stage = "task-engine"
 		case "failed to reconcile dev auth user", "failed to synchronize readonly database role",
-			"failed to canonicalize parent_type values", "failed to ensure health_monitoring_daily CA":
+			"failed to canonicalize parent_type values":
 			stage = "database-prepare"
 		case "gdpr artifact store configuration failed", "gdpr artifact store validation failed":
 			stage = "storage"

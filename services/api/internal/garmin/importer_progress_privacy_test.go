@@ -589,26 +589,3 @@ func TestGarminFailedWeightWritesReported(t *testing.T) {
 		t.Fatalf("result %+v, %v", result, err)
 	}
 }
-
-func TestGarminRefreshesHistoricalMonitoringSamples(t *testing.T) {
-	db := &database.DB{Pool: testdb.Open(t)}
-	ctx := t.Context()
-	if err := EnsureMonitoringDailyCA(ctx, db.Pool); err != nil {
-		t.Fatal(err)
-	}
-	user := insertGarminProgressTestUser(t, db)
-	data, err := os.ReadFile("testdata/sample_type32_monitoring_b.fit")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	writeGarminActivitiesZip(t, dir, map[string][]byte{"monitoring.fit": data})
-	result, err := (&MonitoringFITImporter{}).Import(ctx, ImportParams{Source: NewDirSource(dir), UserID: user, DB: db, ShadowFS: &archiveOnly{}})
-	if err != nil || result.Imported != 1 || len(result.Errors) > 0 {
-		t.Fatalf("monitoring import: %+v %v", result, err)
-	}
-	var count int
-	if err := db.Pool.QueryRow(ctx, "SELECT count(*) FROM health_monitoring_daily WHERE user_id=$1", user).Scan(&count); err != nil || count == 0 {
-		t.Fatalf("daily rows: %d %v", count, err)
-	}
-}

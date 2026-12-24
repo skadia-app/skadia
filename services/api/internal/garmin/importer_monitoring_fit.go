@@ -66,7 +66,6 @@ type monitoringImport struct {
 	ImportResult
 	params   ImportParams
 	batchID  *string
-	window   monitoringWindow
 	total    int
 	current  int
 	reported time.Time // last progress report
@@ -93,13 +92,6 @@ func runMonitoringFITs(ctx context.Context, params ImportParams, total int) *mon
 			break
 		}
 		run.importArchive(ctx, zipIdx+1, z)
-	}
-	// Retain the compression policy and refresh successfully written historical days.
-	if ctx.Err() == nil {
-		if err := run.window.refresh(ctx, params.DB); err != nil {
-			slog.Warn("garmin monitoring fit: daily refresh failed", "module", "monitoring", "reason", importutil.LogReason(err))
-			run.Fail(importutil.FailedProcessing, "", importutil.SafeErrorReason(err))
-		}
 	}
 	slog.Info("garmin monitoring fit: import done", "imported", run.Imported, "fit_errors", run.failed)
 	return run
@@ -223,7 +215,7 @@ func (r *monitoringImport) importArchive(ctx context.Context, archive int, name 
 			hash := sha256.Sum256(data)
 			tracker.SetFileHash(ctx, hex.EncodeToString(hash[:]))
 		}
-		outcome, err := routeFITByType(ctx, r.params.DB, r.params.ShadowFS, data, r.params.UserID, ftype, &r.window)
+		outcome, err := RouteFITByType(ctx, r.params.DB, r.params.ShadowFS, data, r.params.UserID, ftype)
 		if err != nil {
 			reason := importutil.FailedEntryNotSaved
 			if _, ok := errors.AsType[notArchivedError](err); ok {
@@ -815,48 +807,4 @@ func (w *fitWrites) result() (skipped string, err error) {
 		return skippedNoData, nil
 	}
 	return "", w.failed
-}
-
-// monitoringWindow covers only successfully committed sample batches.
-type monitoringWindow struct{ first, last time.Time }
-
-func (w *monitoringWindow) include(samples []model.MonitoringSample) {
-	if w == nil {
-		return
-	}
-	for _, sample := range samples {
-		if w.first.IsZero() || sample.TS.Before(w.first) {
-			w.first = sample.TS
-		}
-		if sample.TS.After(w.last) {
-			w.last = sample.TS
-		}
-	}
-}
-
-func (w monitoringWindow) refresh(ctx context.Context, db *database.DB) error {
-	if w.first.IsZero() {
-		return nil
-	}
-	// Serialize overlapping refreshes across processes. The procedure runs
-	// outside a transaction, so hold the lock on the calling connection.
-	conn, err := db.Pool.Acquire(ctx)
-	if err != nil {
-		return err
-	}
-	defer conn.Release()
-	defer func() {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		var unlocked bool
-		if err := conn.QueryRow(cleanup, "SELECT pg_advisory_unlock(hashtextextended('health_monitoring_daily', 0))").Scan(&unlocked); err != nil || !unlocked {
-			_ = conn.Conn().Close(cleanup)
-		}
-	}()
-	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock(hashtextextended('health_monitoring_daily', 0))"); err != nil {
-		return err
-	}
-	_, err = conn.Exec(ctx, "CALL refresh_continuous_aggregate('health_monitoring_daily', $1::timestamptz, $2::timestamptz)",
-		w.first.UTC().Truncate(24*time.Hour), w.last.UTC().Truncate(24*time.Hour).Add(24*time.Hour))
-	return err
 }

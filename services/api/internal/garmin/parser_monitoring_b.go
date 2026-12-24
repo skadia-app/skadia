@@ -418,7 +418,7 @@ func decodeMonitoringB(raw []byte, userID string, account *time.Location) (parse
 // Two-pass approach:
 //  1. Collect all messages into typed slices, track HSA presence flags.
 //  2. Merge into final []model.MonitoringSample with source priority (HSA > legacy).
-func processMonitoringBFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string, window *monitoringWindow) (skipped string, err error) {
+func processMonitoringBFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) (skipped string, err error) {
 	var writes fitWrites
 	account, err := loadUserLocation(ctx, db, userID)
 	if err != nil {
@@ -438,7 +438,6 @@ func processMonitoringBFIT(ctx context.Context, db *database.DB, fs shadowfs.Sha
 			writes.record(fmt.Errorf("insert monitoring samples: %w", err))
 		} else {
 			writes.record(nil)
-			window.include(parsed.Samples)
 		}
 	}
 

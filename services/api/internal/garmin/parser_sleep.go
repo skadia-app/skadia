@@ -132,7 +132,7 @@ func (p parsedSleepData) calendarDate(account *time.Location) string {
 //   - Sleep levels (msg 275) as MonitoringSamples
 //   - Sleep assessment scores (msg 346) as HealthSleep
 //   - Sleep window timestamps derived from Event msg 21 (event=74) or fallback to first/last SleepLevel
-func processSleepFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string, window *monitoringWindow) (skipped string, err error) {
+func processSleepFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) (skipped string, err error) {
 	var writes fitWrites
 	parsed, err := decodeSleep(data, userID)
 	if err != nil {
@@ -148,7 +148,6 @@ func processSleepFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS,
 			writes.record(err)
 		} else {
 			writes.record(nil)
-			window.include(parsed.SleepLevels)
 		}
 	}
 

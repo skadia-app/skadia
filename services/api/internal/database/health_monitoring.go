@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -113,11 +114,32 @@ func (db *DB) GetMonitoringSamples(ctx context.Context, userID string, from, to 
 	return scanMonitoringSamples(rows)
 }
 
+// GetMonitoringSamplesBucketed combines the samples between two instants per
+// period: 15m, 1h or 1d, the calendar day of the account. A day is named by its
+// midnight in UTC and has no result if all its values are missing.
 func (db *DB) GetMonitoringSamplesBucketed(ctx context.Context, userID string, from, to time.Time, bucket string) ([]model.MonitoringSample, error) {
-	interval := bucketToInterval(bucket)
+	var period, having string
+	args := []any{userID, from, to}
+	switch bucket {
+	case "15m":
+		period = `time_bucket('15 minutes', ts)`
+	case "1h":
+		period = `time_bucket('1 hour', ts)`
+	case "1d":
+		zone, err := db.AccountTimeZone(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, zone)
+		period = `date_trunc('day', ts AT TIME ZONE $4::text) AT TIME ZONE 'UTC'`
+		having = `HAVING num_nonnulls(min(heart_rate), min(temperature_c), min(temperature_min_c), min(temperature_max_c),
+		       min(stress), min(body_battery), min(respiration_rate), min(spo2_pct), min(wrist_temperature_c)) > 0`
+	default:
+		return nil, fmt.Errorf("unknown monitoring bucket %q", bucket)
+	}
 	rows, err := db.Pool.Query(ctx, `
 		SELECT $1::UUID AS user_id,
-		       time_bucket($4::INTERVAL, ts) AS ts,
+		       `+period+` AS period,
 		       avg(heart_rate)::SMALLINT, NULL::SMALLINT, NULL::SMALLINT,
 		       avg(temperature_c)::REAL, min(temperature_min_c)::REAL, max(temperature_max_c)::REAL,
 		       avg(stress)::SMALLINT, min(body_battery)::SMALLINT,
@@ -125,31 +147,34 @@ func (db *DB) GetMonitoringSamplesBucketed(ctx context.Context, userID string, f
 		       avg(spo2_pct)::SMALLINT, NULL::SMALLINT, avg(wrist_temperature_c)::REAL
 		FROM health_monitoring_samples
 		WHERE user_id = $1 AND ts BETWEEN $2 AND $3
-		GROUP BY time_bucket($4::INTERVAL, ts)
-		ORDER BY ts
-	`, userID, from, to, interval)
+		GROUP BY period
+		`+having+`
+		ORDER BY period
+	`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query bucketed monitoring: %w", err)
 	}
 	return scanMonitoringSamples(rows)
 }
 
-func (db *DB) GetMonitoringDaily(ctx context.Context, userID string, from, to time.Time) ([]model.MonitoringSample, error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT user_id, day,
-		       heart_rate_avg::SMALLINT, NULL::SMALLINT, NULL::SMALLINT,
-		       NULL::REAL, NULL::REAL, NULL::REAL,
-		       stress_avg::SMALLINT, body_battery_min,
-		       respiration_rate_avg, NULL::SMALLINT,
-		       spo2_avg::SMALLINT, NULL::SMALLINT, NULL::REAL
-		FROM health_monitoring_daily
-		WHERE user_id = $1 AND day BETWEEN $2 AND $3
-		ORDER BY day
-	`, userID, from, to)
+// GetMonitoringDaily combines the samples of each calendar day of the account
+// from first to last, which are dates at midnight in UTC.
+func (db *DB) GetMonitoringDaily(ctx context.Context, userID string, first, last time.Time) ([]model.MonitoringSample, error) {
+	// Midnight in the account zone can occur twice or not at all. A window that
+	// covers the days in every zone contains them completely, and the cut days at
+	// its ends are left out.
+	const maxZoneOffset = 14 * time.Hour
+	days, err := db.GetMonitoringSamplesBucketed(ctx, userID, first.Add(-maxZoneOffset), last.Add(24*time.Hour+maxZoneOffset), "1d")
 	if err != nil {
-		return nil, fmt.Errorf("query monitoring daily: %w", err)
+		return nil, err
 	}
-	return scanMonitoringSamples(rows)
+	days = slices.DeleteFunc(days, func(day model.MonitoringSample) bool {
+		return day.TS.Before(first) || day.TS.After(last)
+	})
+	if len(days) == 0 {
+		return nil, nil // as without any sample in the window
+	}
+	return days, nil
 }
 
 // scanMonitoringSamples reads the rows of a query that selects all columns of
@@ -172,19 +197,4 @@ func scanMonitoringSamples(rows pgx.Rows) ([]model.MonitoringSample, error) {
 		results = append(results, s)
 	}
 	return results, rows.Err()
-}
-
-func bucketToInterval(bucket string) string {
-	switch bucket {
-	case "1m":
-		return "1 minute"
-	case "15m":
-		return "15 minutes"
-	case "1h":
-		return "1 hour"
-	case "1d":
-		return "1 day"
-	default:
-		return "15 minutes"
-	}
 }
