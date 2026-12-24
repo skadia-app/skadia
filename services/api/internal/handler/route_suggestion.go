@@ -146,12 +146,13 @@ type RouteSuggestion struct {
 	VariantID       string `json:"variant_id"`
 	VariantLabelKey string `json:"variant_label_key"`
 
-	// DistanceM is the length on ways. DistanceTargetAchieved also counts the
-	// approach, see total_distance_m in GeoJSON.
-	DistanceM float64 `json:"distance_m"`
-	AscentM   float64 `json:"ascent_m"`
-	DescentM  float64 `json:"descent_m"`
-	AvgFlat   float64 `json:"avg_flat"`
+	// DistanceM is the length of the line on ways. TotalDistanceM is the length of
+	// the elevation profile with the approach, which DistanceTargetAchieved uses.
+	DistanceM      float64 `json:"distance_m"`
+	TotalDistanceM float64 `json:"total_distance_m"`
+	AscentM        float64 `json:"ascent_m"`
+	DescentM       float64 `json:"descent_m"`
+	AvgFlat        float64 `json:"avg_flat"`
 
 	LoopQuality string  `json:"loop_quality"`
 	OverlapPct  float64 `json:"overlap_pct"`
@@ -617,6 +618,7 @@ func (h *Handler) SuggestRoutesForUser(ctx context.Context, userID string, req R
 			VariantID:              lr.VariantID,
 			VariantLabelKey:        lr.VariantLabelKey,
 			DistanceM:              c.WaysDistanceM,
+			TotalDistanceM:         c.DistanceM,
 			AscentM:                c.AscentM,
 			DescentM:               c.DescentM,
 			AvgFlat:                float64(c.AvgFlat),

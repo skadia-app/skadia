@@ -126,34 +126,40 @@ func routeGoalSuggester(h *handler.Handler) agenttools.RouteGoalSuggester {
 		}
 		variants := make([]map[string]any, 0, len(resp.Suggestions))
 		for _, suggestion := range resp.Suggestions {
-			variants = append(variants, map[string]any{
-				"variant":                  suggestion.Variant,
-				"profile":                  suggestion.Profile,
-				"via_point":                suggestion.ViaPoint,
-				"variant_id":               suggestion.VariantID,
-				"variant_label_key":        suggestion.VariantLabelKey,
-				"distance_m":               suggestion.DistanceM,
-				"ascent_m":                 suggestion.AscentM,
-				"descent_m":                suggestion.DescentM,
-				"loop_quality":             suggestion.LoopQuality,
-				"overlap_pct":              suggestion.OverlapPct,
-				"distance_target_achieved": suggestion.DistanceTargetAchieved,
-				"ascent_target_achieved":   suggestion.AscentTargetAchieved,
-				"forest_pct":               suggestion.ForestPct,
-				"protected_pct":            suggestion.ProtectedPct,
-				"variant_descriptors":      suggestion.Descriptors,
-				"summits_passed":           suggestion.SummitsPassed,
-				"geojson":                  suggestion.GeoJSON,
-				"elevation_profile":        suggestion.ElevationProfile,
-				"is_fallback":              suggestion.IsFallback,
-				"saveable":                 false,
-				"preview_token":            nil,
-			})
+			variants = append(variants, routeGoalVariant(suggestion))
 		}
 		return agenttools.RouteGoalSuggestionResponse{
 			Variants:          variants,
 			CoverageAvailable: resp.CoverageAvailable,
 			PartialSearch:     resp.PartialSearch,
 		}, nil
+	}
+}
+
+// routeGoalVariant returns a suggested loop as the assistant gets it. Its length is
+// the one that counts for the target distance.
+func routeGoalVariant(suggestion handler.RouteSuggestion) map[string]any {
+	return map[string]any{
+		"variant":                  suggestion.Variant,
+		"profile":                  suggestion.Profile,
+		"via_point":                suggestion.ViaPoint,
+		"variant_id":               suggestion.VariantID,
+		"variant_label_key":        suggestion.VariantLabelKey,
+		"distance_m":               suggestion.TotalDistanceM,
+		"ascent_m":                 suggestion.AscentM,
+		"descent_m":                suggestion.DescentM,
+		"loop_quality":             suggestion.LoopQuality,
+		"overlap_pct":              suggestion.OverlapPct,
+		"distance_target_achieved": suggestion.DistanceTargetAchieved,
+		"ascent_target_achieved":   suggestion.AscentTargetAchieved,
+		"forest_pct":               suggestion.ForestPct,
+		"protected_pct":            suggestion.ProtectedPct,
+		"variant_descriptors":      suggestion.Descriptors,
+		"summits_passed":           suggestion.SummitsPassed,
+		"geojson":                  suggestion.GeoJSON,
+		"elevation_profile":        suggestion.ElevationProfile,
+		"is_fallback":              suggestion.IsFallback,
+		"saveable":                 false,
+		"preview_token":            nil,
 	}
 }

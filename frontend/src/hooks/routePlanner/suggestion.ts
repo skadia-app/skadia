@@ -38,7 +38,7 @@ export function suggestedLeg(
 /** Length of a suggested route as the planner shows it once it is accepted. */
 export function suggestedLengthM(s: RouteSuggestion): number {
   const leg = suggestedLeg(s)
-  return leg ? segmentLengthM(leg.segment) : s.distance_m
+  return leg ? segmentLengthM(leg.segment) : s.total_distance_m
 }
 
 /** The line of a suggested route with its approaches. */
