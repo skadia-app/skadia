@@ -192,30 +192,3 @@ func TestSuggestRoutes_Integration_VfRanges_Populated(t *testing.T) {
 		t.Skip("no suggestion traversed the VF-tagged edge — cannot verify VfRanges population")
 	}
 }
-
-// insertTestSummitForHandler is a test helper analogous to insertTestSummit in
-// summit_proximity_integration_test.go, localised to the handler package to
-// avoid cross-package test helper dependencies.
-//
-// Uses a timestamp-derived negative osm_id to avoid collisions with real OSM
-// data. Registers a t.Cleanup that deletes the row after the test.
-func insertTestSummitForHandler(t *testing.T, pool *pgxpool.Pool, name string, lat, lng float64) int64 {
-	t.Helper()
-	ctx := context.Background()
-
-	var osmID int64
-	err := pool.QueryRow(ctx, `
-		INSERT INTO osm_pois (osm_id, osm_type, name, category, type, geom)
-		VALUES (-(EXTRACT(EPOCH FROM now()) * 1000)::bigint, 'R', $1, 'summit', 'natural',
-		        ST_SetSRID(ST_MakePoint($3, $2), 4326))
-		RETURNING osm_id
-	`, name, lat, lng).Scan(&osmID)
-	if err != nil {
-		t.Fatalf("insertTestSummitForHandler: %v", err)
-	}
-	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(),
-			`DELETE FROM osm_pois WHERE osm_id = $1`, osmID)
-	})
-	return osmID
-}

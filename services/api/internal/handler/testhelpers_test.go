@@ -5,7 +5,9 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -73,17 +75,55 @@ func (h queryHook) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQu
 // hookedTestPool opens a pool of its own whose statements pass through hook.
 func hookedTestPool(t *testing.T, hook queryHook) *pgxpool.Pool {
 	t.Helper()
+	return tracedTestPool(t, hook)
+}
+
+// tracedTestPool opens a pool of its own whose statements pass through tracer.
+func tracedTestPool(t *testing.T, tracer pgx.QueryTracer) *pgxpool.Pool {
+	t.Helper()
 	cfg, err := pgxpool.ParseConfig(testdb.RequireSafeDSN(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.ConnConfig.Tracer = hook
+	cfg.ConnConfig.Tracer = tracer
 	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
 	return pool
+}
+
+type loggedStatement struct {
+	sql  string
+	args []any
+}
+
+// statementLog is a pgx tracer for tests that records the statements of a pool
+// in their order. Batches and COPY do not pass through it.
+type statementLog struct {
+	mu   sync.Mutex
+	list []loggedStatement
+}
+
+func (l *statementLog) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.list = append(l.list, loggedStatement{data.SQL, data.Args})
+	return ctx
+}
+
+func (*statementLog) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func (l *statementLog) statements() []loggedStatement {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.list)
+}
+
+// containing returns the statements with text in their SQL.
+func (l *statementLog) containing(text string) []loggedStatement {
+	return slices.DeleteFunc(l.statements(), func(s loggedStatement) bool { return !strings.Contains(s.sql, text) })
 }
 
 // counterValue reads a metric, so that a test can compare it before and after.
