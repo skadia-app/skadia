@@ -80,6 +80,7 @@ new_fixture() {
     cp "$ROOT/scripts/lib/runtime.sh" "$tmp/scripts/lib/runtime.sh"
     cp "$ROOT/scripts/lib/secret_gen.sh" "$tmp/scripts/lib/secret_gen.sh"
     cp "$ROOT/scripts/lib/storage_config.sh" "$tmp/scripts/lib/storage_config.sh"
+    cp "$ROOT/scripts/lib/prompts.sh" "$tmp/scripts/lib/prompts.sh"
     cp "$ROOT/.env.example" "$tmp/.env.example"
     chmod +x "$tmp/scripts/setup.sh" "$tmp/scripts/lib/"*.sh
 
@@ -2117,8 +2118,8 @@ SKADIA_APP_PORT=8080
 ENV
     chmod 0600 "$tmp/.env"
 
-    # Interactive answers: SMTP (n), Admin (n), Port fallback (Enter -> accept 8088)
-    run_setup_interactive_input "$tmp" $'n\nn\n\n'
+    # Interactive answers: SMTP (2), Admin (2), Port fallback (Enter -> accept 8088)
+    run_setup_interactive_input "$tmp" $'2\n2\n\n'
 
     assert_env "$tmp/.env" "SKADIA_APP_PORT" "8088"
     assert_env "$tmp/.env" "APP_URL" "http://localhost:8088"
@@ -2331,6 +2332,7 @@ ENV
     # the question for another port.
     SKADIA_TEST_KEEP_ENV_MODE=true abort_setup_at_last_question "$tmp" $'2\n3\n\ny\n\n10.0.0.6\n\n\nn\nn\n3\nhttps://s3.example.invalid\neu-test-1\n\n\n\n\n\nnew-access\nnew-secret\n2\n2\ny\n2\n' --reconfigure
     assert_contains "Use alternative host port" "$tmp/asked"
+    assert_contains "The input ended before all questions were answered." "$tmp/out"
 
     # The next run takes .env as the finished install it still is.
     SKADIA_TEST_KEEP_ENV_MODE=true run_setup_interactive_input "$tmp" $'2\n2\nkeep\nn\n'
@@ -3199,6 +3201,65 @@ ENV
     assert_command_log_contains "init-garage runtime=podman args=--start" "$tmp/commands.log"
     assert_contains "Garage initialized." "$tmp/out"
     assert_not_contains "Initialize Garage:" "$tmp/out"
+}
+
+# Asks one question with the functions of setup.sh. $1 is the input, the rest is
+# the call. Prints the hints and then the answer.
+ask_with_input() (
+    warn() { echo "hint"; }
+    error() { echo "error: $*"; }
+    # shellcheck source=scripts/lib/prompts.sh
+    source "$ROOT/scripts/lib/prompts.sh"
+    "${@:2}" < <(printf '%s' "$1") || exit
+    echo "$ANSWER"
+)
+
+test_questions_accept_only_valid_answers() {
+    local ended=$'\nerror: The input ended before all questions were answered.'
+    expect() { # INPUT WANT CALL...
+        local got status=0
+        got="$(ask_with_input "$1" "${@:3}")" || status=$?
+        [ "$got" = "$2" ] || fail "$(printf '%q ' "${@:3}") with $(printf '%q' "$1"): $got"
+        [[ "$2" != *"$ended" && "$status" = 0 || "$2" = *"$ended" && "$status" = 1 ]] || fail "exit $status after $(printf '%q' "$1")"
+    }
+    expect $'\n' b ask_choice Q b a b c
+    expect $'\n' a ask_choice Q other a b c
+    expect $'q\n0\n4\n22\n1 2\n3\n' $'hint\nhint\nhint\nhint\nhint\nc' ask_choice Q b a b c
+    expect $'2\r\n' b ask_choice Q "" a b
+    expect "2" b ask_choice Q "" a b
+    expect "" "$ended" ask_choice Q "" a b
+    expect $'9\n' $'hint\n'"$ended" ask_choice Q "" a b
+
+    expect $'\n' n ask_yes_no Q n
+    expect $'\n' y ask_yes_no Q y
+    expect $'1\nja\nYES\n' $'hint\nhint\ny' ask_yes_no Q n
+    expect $'No\n' n ask_yes_no Q y
+
+    expect $'\n' "old value" ask_value Q "old value"
+    expect $'\nnew value\n' $'hint\nnew value' ask_value Q "" not_empty H
+    expect $'a\\b $c\n' 'a\b $c' ask_value Q old
+    not_old() { [ "$1" != "old" ]; }
+    expect $'\n\nnew\n' hint ask_value Q old not_old H
+}
+
+test_invalid_answers_are_asked_again() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    install_fake_init_garage "$tmp"
+
+    # One or more invalid answers before the valid one: mode, access mode,
+    # domain, DB type, profile, ML, LLM, storage, SMTP, registration, admin; the
+    # last answer has no line break.
+    run_setup_interactive_input "$tmp" $'4\n2\nlan\n2\n\nlocalhost\n192.168.1.20\nssd\n2\nfull\n1\n1\ny\nmaybe\nn\nq\n4\n2\nno\n2\n0\n3\nno\n2\nwhat\nn'
+
+    assert_env "$tmp/.env" "SKADIA_SERVER_TLS_MODE" "lan-http"
+    assert_env "$tmp/.env" "DOMAIN" "192.168.1.20"
+    assert_env "$tmp/.env" "POSTGRES_RANDOM_PAGE_COST" "4.0"
+    assert_env "$tmp/.env" "COMPOSE_PROFILES" "full-local-data,s3,ml,proxy"
+    assert_env "$tmp/.env" "SKADIA_STORAGE_MODE" "s3-local-garage"
+    assert_env "$tmp/.env" "REGISTRATION_MODE" "approval"
+    assert_contains "Enter a number from 1 to 3, or press Enter for 1." "$tmp/out"
 }
 
 test_interactive_local_garage_offers_init() {
