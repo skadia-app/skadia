@@ -25,23 +25,7 @@ type devFieldKey struct {
 }
 
 func ExtractStreams(records []*mesgdef.Record, fieldDescs []*mesgdef.FieldDescription) []model.StreamPoint {
-	// Build lookup: (devDataIndex, fieldNum) → clear-text name and field description metadata.
-	devFieldNames := make(map[devFieldKey]string, len(fieldDescs))
-	devFieldDescs := make(map[devFieldKey]*mesgdef.FieldDescription, len(fieldDescs))
-	for _, fd := range fieldDescs {
-		if fd.DeveloperDataIndex == basetype.Uint8Invalid || fd.FieldDefinitionNumber == basetype.Uint8Invalid {
-			continue
-		}
-		k := devFieldKey{fd.DeveloperDataIndex, fd.FieldDefinitionNumber}
-		devFieldDescs[k] = fd
-		if len(fd.FieldName) > 0 {
-			name := strings.Join(fd.FieldName, "")
-			if name != "" {
-				devFieldNames[k] = name
-			}
-		}
-	}
-
+	devFields := indexDevFields(fieldDescs)
 	streams := make([]model.StreamPoint, 0, len(records))
 
 	for _, rec := range records {
@@ -58,360 +42,48 @@ func ExtractStreams(records []*mesgdef.Record, fieldDescs []*mesgdef.FieldDescri
 		applyRecordSensors(&sp, rec)
 		applyRecordRunningDynamics(&sp, rec)
 		applyRecordTerrainAndMovement(&sp, rec)
-
-		// Time From Course (int32, Scale: 1000 → s)
-		if rec.TimeFromCourse != basetype.Sint32Invalid {
-			v := rec.TimeFromCourseScaled()
-			sp.TimeFromCourseS = &v
-		}
-
-		// Activity Type (enum uint8)
-		if rec.ActivityType != typedef.ActivityTypeInvalid {
-			v := int16(rec.ActivityType)
-			sp.ActivityType = &v
-		}
-
-		// Device Index (enum uint8)
-		if rec.DeviceIndex != typedef.DeviceIndexInvalid {
-			v := int16(rec.DeviceIndex)
-			sp.DeviceIndex = &v
-		}
-
+		applyRecordCourseAndDevice(&sp, rec)
 		applyRecordExtendedRunningDynamics(&sp, rec)
 		applyRecordPedalAnalytics(&sp, rec)
-
-		// --- FIT SDK — Power Phase (fixed 2-element arrays → start/end columns) ---
-
-		if phases := rec.LeftPowerPhaseScaled(); len(phases) >= 2 {
-			if !math.IsNaN(phases[0]) {
-				sp.LeftPowerPhaseStartDeg = &phases[0]
-			}
-			if !math.IsNaN(phases[1]) {
-				sp.LeftPowerPhaseEndDeg = &phases[1]
-			}
-		}
-
-		if phases := rec.LeftPowerPhasePeakScaled(); len(phases) >= 2 {
-			if !math.IsNaN(phases[0]) {
-				sp.LeftPowerPhasePeakStartDeg = &phases[0]
-			}
-			if !math.IsNaN(phases[1]) {
-				sp.LeftPowerPhasePeakEndDeg = &phases[1]
-			}
-		}
-
-		if phases := rec.RightPowerPhaseScaled(); len(phases) >= 2 {
-			if !math.IsNaN(phases[0]) {
-				sp.RightPowerPhaseStartDeg = &phases[0]
-			}
-			if !math.IsNaN(phases[1]) {
-				sp.RightPowerPhaseEndDeg = &phases[1]
-			}
-		}
-
-		if phases := rec.RightPowerPhasePeakScaled(); len(phases) >= 2 {
-			if !math.IsNaN(phases[0]) {
-				sp.RightPowerPhasePeakStartDeg = &phases[0]
-			}
-			if !math.IsNaN(phases[1]) {
-				sp.RightPowerPhasePeakEndDeg = &phases[1]
-			}
-		}
-
-		// --- FIT SDK — Hemoglobin / Muscle Oxygen ---
-
-		// Total Hemoglobin Conc (uint16, Scale: 100 → g/dL)
-		if rec.TotalHemoglobinConc != basetype.Uint16Invalid {
-			v := rec.TotalHemoglobinConcScaled()
-			sp.TotalHemoglobinConc = &v
-		}
-		if rec.TotalHemoglobinConcMin != basetype.Uint16Invalid {
-			v := rec.TotalHemoglobinConcMinScaled()
-			sp.TotalHemoglobinConcMin = &v
-		}
-		if rec.TotalHemoglobinConcMax != basetype.Uint16Invalid {
-			v := rec.TotalHemoglobinConcMaxScaled()
-			sp.TotalHemoglobinConcMax = &v
-		}
-
-		// Saturated Hemoglobin Percent (uint16, Scale: 10 → %)
-		if rec.SaturatedHemoglobinPercent != basetype.Uint16Invalid {
-			v := rec.SaturatedHemoglobinPercentScaled()
-			sp.SaturatedHemoglobinPct = &v
-		}
-		if rec.SaturatedHemoglobinPercentMin != basetype.Uint16Invalid {
-			v := rec.SaturatedHemoglobinPercentMinScaled()
-			sp.SaturatedHemoglobinPctMin = &v
-		}
-		if rec.SaturatedHemoglobinPercentMax != basetype.Uint16Invalid {
-			v := rec.SaturatedHemoglobinPercentMaxScaled()
-			sp.SaturatedHemoglobinPctMax = &v
-		}
-
-		// --- FIT SDK — E-Bike ---
-
-		// Motor Power (uint16, raw watts)
-		if rec.MotorPower != basetype.Uint16Invalid {
-			v := int32(rec.MotorPower)
-			sp.MotorPowerW = &v
-		}
-
-		// E-Bike Travel Range (uint16, raw km)
-		if rec.EbikeTravelRange != basetype.Uint16Invalid {
-			v := int32(rec.EbikeTravelRange)
-			sp.EbikeTravelRangeKm = &v
-		}
-
-		// E-Bike Battery Level (uint8, raw %)
-		if rec.EbikeBatteryLevel != basetype.Uint8Invalid {
-			v := int16(rec.EbikeBatteryLevel)
-			sp.EbikeBatteryLevelPct = &v
-		}
-
-		// E-Bike Assist Mode (uint8, raw)
-		if rec.EbikeAssistMode != basetype.Uint8Invalid {
-			v := int16(rec.EbikeAssistMode)
-			sp.EbikeAssistMode = &v
-		}
-
-		// E-Bike Assist Level Percent (uint8, raw %)
-		if rec.EbikeAssistLevelPercent != basetype.Uint8Invalid {
-			v := int16(rec.EbikeAssistLevelPercent)
-			sp.EbikeAssistLevelPct = &v
-		}
-
-		// --- FIT SDK — Health / Stress ---
-
-		// rec.RespirationRate is seconds per breath in FIT record messages;
-		// keep the breaths/min stream fields sourced from enhanced/current
-		// record values instead of silently changing units.
-
-		// Core Temperature (uint16, Scale: 100 → °C)
-		if rec.CoreTemperature != basetype.Uint16Invalid {
-			v := rec.CoreTemperatureScaled()
-			sp.CoreTemperatureC = &v
-		}
-
-		// Enhanced Respiration Rate (uint16, Scale: 100 → breaths/min)
-		if rec.EnhancedRespirationRate != basetype.Uint16Invalid {
-			v := rec.EnhancedRespirationRateScaled()
-			sp.EnhancedRespirationRate = &v
-		}
-
-		// Current Stress (uint16, Scale: 100)
-		if rec.CurrentStress != basetype.Uint16Invalid {
-			v := rec.CurrentStressScaled()
-			sp.CurrentStress = &v
-		}
-
-		// Battery SOC (uint8, Scale: 2 → %)
-		if rec.BatterySoc != basetype.Uint8Invalid {
-			v := rec.BatterySocScaled()
-			sp.BatterySocPct = &v
-		}
-
-		// --- FIT SDK — MTB Metrics ---
-
-		// Grit (float32)
-		if math.Float32bits(rec.Grit) != basetype.Float32Invalid {
-			v := float64(rec.Grit)
-			sp.Grit = &v
-		}
-
-		// Flow (float32)
-		if math.Float32bits(rec.Flow) != basetype.Float32Invalid {
-			v := float64(rec.Flow)
-			sp.Flow = &v
-		}
-
-		// --- FIT SDK — Racket / Ball Sports ---
-
-		// Stroke Type (enum uint8)
-		if rec.StrokeType != typedef.StrokeTypeInvalid {
-			v := int16(rec.StrokeType)
-			sp.StrokeType = &v
-		}
-
-		// Zone (uint8, raw)
-		if rec.Zone != basetype.Uint8Invalid {
-			v := int16(rec.Zone)
-			sp.Zone = &v
-		}
-
-		// Ball Speed (uint16, Scale: 100 → m/s)
-		if rec.BallSpeed != basetype.Uint16Invalid {
-			v := rec.BallSpeedScaled()
-			sp.BallSpeedMs = &v
-		}
-
-		// --- FIT SDK — Diving ---
-
-		// Depth (uint32, Scale: 1000 → m)
-		if rec.Depth != basetype.Uint32Invalid {
-			v := rec.DepthScaled()
-			sp.DepthM = &v
-		}
-
-		// Next Stop Depth (uint32, Scale: 1000 → m)
-		if rec.NextStopDepth != basetype.Uint32Invalid {
-			v := rec.NextStopDepthScaled()
-			sp.NextStopDepthM = &v
-		}
-
-		// Next Stop Time (uint32, raw s)
-		if rec.NextStopTime != basetype.Uint32Invalid {
-			v := int32(rec.NextStopTime)
-			sp.NextStopTimeS = &v
-		}
-
-		// Time To Surface (uint32, raw s)
-		if rec.TimeToSurface != basetype.Uint32Invalid {
-			v := int32(rec.TimeToSurface)
-			sp.TimeToSurfaceS = &v
-		}
-
-		// NDL Time (uint32, raw s)
-		if rec.NdlTime != basetype.Uint32Invalid {
-			v := int32(rec.NdlTime)
-			sp.NdlTimeS = &v
-		}
-
-		// CNS Load (uint8, raw %)
-		if rec.CnsLoad != basetype.Uint8Invalid {
-			v := int16(rec.CnsLoad)
-			sp.CnsLoadPct = &v
-		}
-
-		// N2 Load (uint16, raw %)
-		if rec.N2Load != basetype.Uint16Invalid {
-			v := int32(rec.N2Load)
-			sp.N2LoadPct = &v
-		}
-
-		// Air Time Remaining (uint32, raw s)
-		if rec.AirTimeRemaining != basetype.Uint32Invalid {
-			v := int32(rec.AirTimeRemaining)
-			sp.AirTimeRemainingS = &v
-		}
-
-		// Pressure SAC (uint16, Scale: 100 → bar/min)
-		if rec.PressureSac != basetype.Uint16Invalid {
-			v := rec.PressureSacScaled()
-			sp.PressureSac = &v
-		}
-
-		// Volume SAC (uint16, Scale: 100 → L/min)
-		if rec.VolumeSac != basetype.Uint16Invalid {
-			v := rec.VolumeSacScaled()
-			sp.VolumeSac = &v
-		}
-
-		// RMV (uint16, Scale: 100 → L/min)
-		if rec.Rmv != basetype.Uint16Invalid {
-			v := rec.RmvScaled()
-			sp.Rmv = &v
-		}
-
-		// PO2 (uint8, Scale: 100 → %)
-		if rec.Po2 != basetype.Uint8Invalid {
-			v := rec.Po2Scaled()
-			sp.Po2 = &v
-		}
-
-		// --- FIT SDK — Developer Fields ---
-		// Use FieldDescription lookup for clear-text keys; fall back to numeric string.
-		if len(rec.DeveloperFields) > 0 {
-			devFields := make(map[string]any, len(rec.DeveloperFields))
-			for _, df := range rec.DeveloperFields {
-				k := devFieldKey{df.DeveloperDataIndex, df.Num}
-				key := strconv.Itoa(int(df.Num))
-				if name, ok := devFieldNames[k]; ok {
-					key = name
-				}
-				if key == model.DeveloperFieldsFormatKey {
-					continue // reserved for the stored value format
-				}
-				// Promote known developer fields to dedicated columns. They are
-				// derived from the raw value so sentinels stay recognizable
-				// after Scale and Offset are applied.
-				switch key {
-				case "running_smoothness":
-					sp.RunningSmoothnessPct = devFieldFloat64(df.Value, devFieldDescs[k])
-				case "glucose":
-					sp.GlucoseMgDl = devFieldFloat64(df.Value, devFieldDescs[k])
-				case "radar_current":
-					sp.RadarVehicleCount = devFieldInt16(df.Value, devFieldDescs[k])
-				case "radar_total":
-					sp.RadarTotalCount = devFieldInt16(df.Value, devFieldDescs[k])
-				case "radar_ranges":
-					sp.RadarNearestRangeM = radarNearestRangeM(df.Value, devFieldDescs[k])
-				}
-				val, ok := extractDevFieldValue(df.Value, devFieldDescs[k])
-				if !ok {
-					continue
-				}
-				// Sanitize NaN/Inf — JSONB cannot encode IEEE 754 special values
-				switch v := val.(type) {
-				case float64:
-					if math.IsNaN(v) || math.IsInf(v, 0) {
-						continue // skip this field
-					}
-				case float32:
-					if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
-						continue
-					}
-				}
-				devFields[key] = val
-			}
-			if len(devFields) > 0 {
-				sp.DeveloperFields = devFields
-				sp.DeveloperFieldsFormat = model.DeveloperFieldsFormatScaled
-			}
-		}
-
-		// Helper: extract uint8 percentage (0-100) from UnknownField
-		extractStaminaPct := func(uf proto.Field) *int16 {
-			raw := uf.Value.Any()
-			if raw == nil {
-				return nil
-			}
-			switch v := raw.(type) {
-			case uint8:
-				if v != 0xFF && v <= 100 {
-					val := int16(v)
-					return &val
-				}
-			case int8:
-				if v >= 0 && v <= 100 {
-					val := int16(v)
-					return &val
-				}
-			}
-			return nil
-		}
-
-		// Garmin undokumentierte Record-Felder (nicht im FIT-Profil)
-		for _, uf := range rec.UnknownFields {
-			switch uf.Num {
-			case 137: // PotentialStamina (0-100%)
-				sp.PotentialStamina = extractStaminaPct(uf)
-			case 138: // Stamina (0-100%)
-				sp.Stamina = extractStaminaPct(uf)
-			case 140: // Grade-Adjusted Speed (uint32, scale 1000 → m/s)
-				if raw := uf.Value.Any(); raw != nil {
-					if v, ok := raw.(uint32); ok && v != 0xFFFFFFFF && v > 0 {
-						gap := float64(v) / 1000.0
-						sp.GapSpeedMS = &gap
-					}
-				}
-			}
-		}
+		applyRecordPowerPhases(&sp, rec)
+		applyRecordHemoglobin(&sp, rec)
+		applyRecordEbike(&sp, rec)
+		applyRecordHealth(&sp, rec)
+		applyRecordTrailAndBallSports(&sp, rec)
+		applyRecordDiving(&sp, rec)
+		applyRecordDeveloperFields(&sp, rec, devFields)
+		applyRecordUndocumentedFields(&sp, rec)
 
 		streams = append(streams, sp)
 	}
 
 	consolidated := activityutil.ConsolidateParsedStreams(streams, activityutil.ConflictLastNonNil)
 	return activityutil.FillMissingDistanceAndSpeed(activityutil.FixDistanceResets(consolidated.Points))
+}
+
+// devFieldInfo is what the field descriptions of a file say about one
+// developer field.
+type devFieldInfo struct {
+	name string // empty if the file does not name the field
+	desc *mesgdef.FieldDescription
+}
+
+// indexDevFields looks up developer fields by their data index and number.
+func indexDevFields(fieldDescs []*mesgdef.FieldDescription) map[devFieldKey]devFieldInfo {
+	index := make(map[devFieldKey]devFieldInfo, len(fieldDescs))
+	for _, fd := range fieldDescs {
+		if fd.DeveloperDataIndex == basetype.Uint8Invalid || fd.FieldDefinitionNumber == basetype.Uint8Invalid {
+			continue
+		}
+		k := devFieldKey{fd.DeveloperDataIndex, fd.FieldDefinitionNumber}
+		info := index[k]
+		info.desc = fd
+		if name := strings.Join(fd.FieldName, ""); name != "" {
+			info.name = name
+		}
+		index[k] = info
+	}
+	return index
 }
 
 // applyRecordPosition sets the GPS position of a record.
@@ -537,6 +209,191 @@ func applyRecordPedalAnalytics(sp *model.StreamPoint, rec *mesgdef.Record) {
 	sp.CombinedPedalSmoothnessPct = scaledPtr(rec.CombinedPedalSmoothnessScaled())
 	sp.LeftPcoMm = intPtr[int16](rec.LeftPco, basetype.Sint8Invalid)
 	sp.RightPcoMm = intPtr[int16](rec.RightPco, basetype.Sint8Invalid)
+}
+
+// applyRecordCourseAndDevice sets time from course, activity type and device
+// index of a record.
+func applyRecordCourseAndDevice(sp *model.StreamPoint, rec *mesgdef.Record) {
+	sp.TimeFromCourseS = scaledPtr(rec.TimeFromCourseScaled())
+	sp.ActivityType = intPtr[int16](rec.ActivityType, typedef.ActivityTypeInvalid)
+	sp.DeviceIndex = intPtr[int16](rec.DeviceIndex, typedef.DeviceIndexInvalid)
+}
+
+// applyRecordPowerPhases sets start and end of the power phases of a record.
+func applyRecordPowerPhases(sp *model.StreamPoint, rec *mesgdef.Record) {
+	sp.LeftPowerPhaseStartDeg, sp.LeftPowerPhaseEndDeg = phaseBounds(rec.LeftPowerPhaseScaled())
+	sp.LeftPowerPhasePeakStartDeg, sp.LeftPowerPhasePeakEndDeg = phaseBounds(rec.LeftPowerPhasePeakScaled())
+	sp.RightPowerPhaseStartDeg, sp.RightPowerPhaseEndDeg = phaseBounds(rec.RightPowerPhaseScaled())
+	sp.RightPowerPhasePeakStartDeg, sp.RightPowerPhasePeakEndDeg = phaseBounds(rec.RightPowerPhasePeakScaled())
+}
+
+// phaseBounds returns the first two angles of a scaled power phase array, nil
+// for an invalid angle and for an array that is too short. The results point
+// into the array, which saves an allocation per angle.
+func phaseBounds(degrees []float64) (start, end *float64) {
+	if len(degrees) < 2 {
+		return nil, nil
+	}
+	if !math.IsNaN(degrees[0]) {
+		start = &degrees[0]
+	}
+	if !math.IsNaN(degrees[1]) {
+		end = &degrees[1]
+	}
+	return start, end
+}
+
+// applyRecordHemoglobin sets hemoglobin concentration and saturation of a
+// record.
+func applyRecordHemoglobin(sp *model.StreamPoint, rec *mesgdef.Record) {
+	sp.TotalHemoglobinConc = scaledPtr(rec.TotalHemoglobinConcScaled())
+	sp.TotalHemoglobinConcMin = scaledPtr(rec.TotalHemoglobinConcMinScaled())
+	sp.TotalHemoglobinConcMax = scaledPtr(rec.TotalHemoglobinConcMaxScaled())
+	sp.SaturatedHemoglobinPct = scaledPtr(rec.SaturatedHemoglobinPercentScaled())
+	sp.SaturatedHemoglobinPctMin = scaledPtr(rec.SaturatedHemoglobinPercentMinScaled())
+	sp.SaturatedHemoglobinPctMax = scaledPtr(rec.SaturatedHemoglobinPercentMaxScaled())
+}
+
+// applyRecordEbike sets motor power, range, battery level and assistance of a
+// record.
+func applyRecordEbike(sp *model.StreamPoint, rec *mesgdef.Record) {
+	sp.MotorPowerW = intPtr[int32](rec.MotorPower, basetype.Uint16Invalid)
+	sp.EbikeTravelRangeKm = intPtr[int32](rec.EbikeTravelRange, basetype.Uint16Invalid)
+	sp.EbikeBatteryLevelPct = intPtr[int16](rec.EbikeBatteryLevel, basetype.Uint8Invalid)
+	sp.EbikeAssistMode = intPtr[int16](rec.EbikeAssistMode, basetype.Uint8Invalid)
+	sp.EbikeAssistLevelPct = intPtr[int16](rec.EbikeAssistLevelPercent, basetype.Uint8Invalid)
+}
+
+// applyRecordHealth sets core temperature, respiration rate, stress and
+// battery charge of a record.
+func applyRecordHealth(sp *model.StreamPoint, rec *mesgdef.Record) {
+	sp.CoreTemperatureC = scaledPtr(rec.CoreTemperatureScaled())
+	// rec.RespirationRate is seconds per breath in FIT record messages;
+	// keep the breaths/min stream fields sourced from enhanced/current
+	// record values instead of silently changing units.
+	sp.EnhancedRespirationRate = scaledPtr(rec.EnhancedRespirationRateScaled())
+	sp.CurrentStress = scaledPtr(rec.CurrentStressScaled())
+	sp.BatterySocPct = scaledPtr(rec.BatterySocScaled())
+}
+
+// applyRecordTrailAndBallSports sets grit and flow, and stroke type, zone and
+// ball speed of a record.
+func applyRecordTrailAndBallSports(sp *model.StreamPoint, rec *mesgdef.Record) {
+	sp.Grit = float32Ptr(rec.Grit)
+	sp.Flow = float32Ptr(rec.Flow)
+	sp.StrokeType = intPtr[int16](rec.StrokeType, typedef.StrokeTypeInvalid)
+	sp.Zone = intPtr[int16](rec.Zone, basetype.Uint8Invalid)
+	sp.BallSpeedMs = scaledPtr(rec.BallSpeedScaled())
+}
+
+// applyRecordDiving sets depth, decompression, gas and oxygen values of a
+// record.
+func applyRecordDiving(sp *model.StreamPoint, rec *mesgdef.Record) {
+	sp.DepthM = scaledPtr(rec.DepthScaled())
+	sp.NextStopDepthM = scaledPtr(rec.NextStopDepthScaled())
+	sp.NextStopTimeS = intPtr[int32](rec.NextStopTime, basetype.Uint32Invalid)
+	sp.TimeToSurfaceS = intPtr[int32](rec.TimeToSurface, basetype.Uint32Invalid)
+	sp.NdlTimeS = intPtr[int32](rec.NdlTime, basetype.Uint32Invalid)
+	sp.CnsLoadPct = intPtr[int16](rec.CnsLoad, basetype.Uint8Invalid)
+	sp.N2LoadPct = intPtr[int32](rec.N2Load, basetype.Uint16Invalid)
+	sp.AirTimeRemainingS = intPtr[int32](rec.AirTimeRemaining, basetype.Uint32Invalid)
+	sp.PressureSac = scaledPtr(rec.PressureSacScaled())
+	sp.VolumeSac = scaledPtr(rec.VolumeSacScaled())
+	sp.Rmv = scaledPtr(rec.RmvScaled())
+	sp.Po2 = scaledPtr(rec.Po2Scaled())
+}
+
+// applyRecordDeveloperFields sets the developer fields of a record. They are
+// keyed by the name from the file, or by their number if the file has none.
+func applyRecordDeveloperFields(sp *model.StreamPoint, rec *mesgdef.Record, index map[devFieldKey]devFieldInfo) {
+	if len(rec.DeveloperFields) == 0 {
+		return
+	}
+	devFields := make(map[string]any, len(rec.DeveloperFields))
+	for _, df := range rec.DeveloperFields {
+		info := index[devFieldKey{df.DeveloperDataIndex, df.Num}]
+		key := info.name
+		if key == "" {
+			key = strconv.Itoa(int(df.Num))
+		}
+		if key == model.DeveloperFieldsFormatKey {
+			continue // reserved for the stored value format
+		}
+		promoteDevField(sp, key, df.Value, info.desc)
+		if val, ok := storableDevFieldValue(df.Value, info.desc); ok {
+			devFields[key] = val
+		}
+	}
+	if len(devFields) > 0 {
+		sp.DeveloperFields = devFields
+		sp.DeveloperFieldsFormat = model.DeveloperFieldsFormatScaled
+	}
+}
+
+// promoteDevField sets the dedicated column of a known developer field. It
+// works on the raw value so sentinels stay recognizable after Scale and Offset
+// are applied.
+func promoteDevField(sp *model.StreamPoint, key string, val proto.Value, fd *mesgdef.FieldDescription) {
+	switch key {
+	case "running_smoothness":
+		sp.RunningSmoothnessPct = devFieldFloat64(val, fd)
+	case "glucose":
+		sp.GlucoseMgDl = devFieldFloat64(val, fd)
+	case "radar_current":
+		sp.RadarVehicleCount = devFieldInt16(val, fd)
+	case "radar_total":
+		sp.RadarTotalCount = devFieldInt16(val, fd)
+	case "radar_ranges":
+		sp.RadarNearestRangeM = radarNearestRangeM(val, fd)
+	}
+}
+
+// storableDevFieldValue returns the value of a developer field as it is
+// stored. JSONB cannot encode NaN and Inf, so such values yield ok=false.
+func storableDevFieldValue(val proto.Value, fd *mesgdef.FieldDescription) (stored any, ok bool) {
+	stored, ok = extractDevFieldValue(val, fd)
+	if !ok {
+		return nil, false
+	}
+	switch v := stored.(type) {
+	case float64:
+		return stored, activityutil.IsFinite(v)
+	case float32:
+		return stored, activityutil.IsFinite(float64(v))
+	}
+	return stored, true
+}
+
+// applyRecordUndocumentedFields sets the values of Garmin record fields that
+// are not in the FIT profile.
+func applyRecordUndocumentedFields(sp *model.StreamPoint, rec *mesgdef.Record) {
+	for _, uf := range rec.UnknownFields {
+		switch uf.Num {
+		case 137:
+			sp.PotentialStamina = staminaPct(uf.Value)
+		case 138:
+			sp.Stamina = staminaPct(uf.Value)
+		case 140: // Grade-Adjusted Speed (uint32, Scale: 1000 → m/s)
+			if v, ok := uf.Value.Any().(uint32); ok && v != basetype.Uint32Invalid && v > 0 {
+				sp.GapSpeedMS = new(float64(v) / 1000.0)
+			}
+		}
+	}
+}
+
+// staminaPct returns a percentage from 0 to 100, or nil for anything else.
+func staminaPct(val proto.Value) *int16 {
+	switch v := val.Any().(type) {
+	case uint8:
+		if v <= 100 {
+			return new(int16(v))
+		}
+	case int8:
+		if v >= 0 && v <= 100 {
+			return new(int16(v))
+		}
+	}
+	return nil
 }
 
 // DevFieldNumber returns a scalar numeric developer field value as it is
