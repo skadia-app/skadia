@@ -126,15 +126,19 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 	}
 
 	// Resolve identities and their classifications before creating any rows.
-	// Keep the first entry's metadata; only the type and electric flag can be
-	// refined by another entry for the same item.
+	// Keep the first entry's metadata; another entry for the same item can only
+	// refine the type and electric flag and supply missing default sports.
 	classifications := make(map[string]garminGearReimportCorrection)
+	sports := make(map[string][]gear.GearDefaultPredicate)
 	for i := range items {
 		item := &items[i]
 		item.keys = garminGearImportKeys(item.dto, identities)
 		if len(item.keys) != 0 {
 			key := item.keys[0]
 			classifications[key] = classifications[key].refine(garminGearReimportPlan(item.dto.GearTypeName))
+			if len(sports[key]) == 0 {
+				sports[key] = garminDefaultPredicatesForDTO(item.dto, item.defaultSports)
+			}
 		}
 	}
 	total := len(items)
@@ -163,6 +167,7 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 		}
 		classification := classifications[item.keys[0]]
 		create.Type = classification.newType
+		create.ApplicableSportPredicates = new(sports[item.keys[0]])
 		if classification.addElectric {
 			create.Modifiers = garminGearModifiers("E_BIKE")
 		}
@@ -250,20 +255,12 @@ func gearCreateFromGarminDTO(dto garminGearDTO, defaultSports map[string]garminG
 		purchasedAt = &day
 	}
 	gearType, _ := mapGearType(dto.GearTypeName)
-	// garminDefaultPredicatesForDTO returns nil when the export lists no
-	// default sports for this item. The gear is then stored without sports,
-	// which keeps the export's "no default" signal, so automatic assignment
-	// skips it.
 	preds := garminDefaultPredicatesForDTO(dto, defaultSports)
-	var applicablePredicates *[]gear.GearDefaultPredicate
-	if preds != nil {
-		applicablePredicates = &preds
-	}
 	return &model.GearCreate{
 		Name:                      gearName,
 		Type:                      gearType,
 		PurchasedAt:               purchasedAt,
-		ApplicableSportPredicates: applicablePredicates,
+		ApplicableSportPredicates: &preds,
 		Modifiers:                 garminGearModifiers(dto.GearTypeName),
 	}
 }
@@ -302,13 +299,17 @@ func normalizeGarminGearType(garminType string) string {
 	return b.String()
 }
 
+// garminDefaultPredicatesForDTO returns the default sports the export lists
+// for the item. The list is empty, not nil, when there are none: an account
+// kept in the workshop reads nil as the sports of the gear type, and automatic
+// assignment would then pick gear that has no default sports at the source.
 func garminDefaultPredicatesForDTO(dto garminGearDTO, defaults map[string]garminGearDefaults) []gear.GearDefaultPredicate {
 	for _, key := range garminGearDefaultKeys(dto.GearPk, dto.UUID) {
 		if defaultSet, ok := defaults[key]; ok {
-			return append([]gear.GearDefaultPredicate(nil), defaultSet.Predicates...)
+			return append([]gear.GearDefaultPredicate{}, defaultSet.Predicates...)
 		}
 	}
-	return nil
+	return []gear.GearDefaultPredicate{}
 }
 
 func garminDefaultSportsByGear(file garminGearFile) map[string]garminGearDefaults {

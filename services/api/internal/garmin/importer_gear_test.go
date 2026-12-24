@@ -180,8 +180,8 @@ func TestGarminGearWithoutExportDefaultsStoresNoSports(t *testing.T) {
 	// assignment does not pick it; its gear type still carries the right
 	// default sports.
 	create := gearCreateFromGarminDTO(garminGearDTO{GearPk: 7, UUID: "gear-7", CustomMakeModel: "Test Item", GearTypeName: "RUNNING_SHOES"}, nil)
-	if create.ApplicableSportPredicates != nil {
-		t.Fatalf("ApplicableSportPredicates = %#v, want none without export defaults", *create.ApplicableSportPredicates)
+	if create.ApplicableSportPredicates == nil || *create.ApplicableSportPredicates == nil || len(*create.ApplicableSportPredicates) != 0 {
+		t.Fatalf("ApplicableSportPredicates = %#v, want an explicit empty list without export defaults", create.ApplicableSportPredicates)
 	}
 	typeDefaults, err := gear.ComputeApplicableSportPredicates(create.Type, create.Modifiers)
 	if err != nil {
