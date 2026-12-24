@@ -27,7 +27,7 @@ func (p Projection) PlanType(c gear.AccountCatalog, t Target, key string, at tim
 	if was == key {
 		return nil, nil
 	}
-	first, err := p.retyped(c, t, from.IdentityInput, key)
+	first, err := p.retyped(c, t, from, key)
 	if err != nil {
 		return nil, err
 	}
@@ -45,7 +45,7 @@ func (p Projection) PlanType(c gear.AccountCatalog, t Target, key string, at tim
 		if op.Kind != "edit" || e.Identity.TypeKey != was {
 			break
 		}
-		data, err := p.retyped(c, t, e.Identity.IdentityInput, key)
+		data, err := p.retyped(c, t, e.Identity, key)
 		if err != nil {
 			return nil, err
 		}
@@ -54,9 +54,11 @@ func (p Projection) PlanType(c gear.AccountCatalog, t Target, key string, at tim
 	return out, nil
 }
 
-// retyped keeps the details that also apply to the new type.
-func (p Projection) retyped(c gear.AccountCatalog, t Target, input IdentityInput, key string) (json.RawMessage, error) {
-	was := input.TypeKey
+// retyped keeps the details that also apply to the new type. The usual sports
+// of the old type give way to those of the new one. Other sports stay, and an
+// item without sports stays without.
+func (p Projection) retyped(c gear.AccountCatalog, t Target, was *Identity, key string) (json.RawMessage, error) {
+	input := was.IdentityInput
 	input.TypeKey, input.ApproveProposal = key, false
 	c = p.WithRecorded(c, t, input)
 	r := c.WorkshopCatalog()
@@ -79,8 +81,11 @@ func (p Projection) retyped(c gear.AccountCatalog, t Target, input IdentityInput
 	input.TemplateKey = p.retypedLayout(r, d, input.TemplateKey)
 	if t.Kind == GearTarget {
 		input.Scope, input.SubType = "", ""
-		if usual, err := gear.ComputeApplicableSportPredicates(was, input.Modifiers); err != nil || len(input.ApplicableSportPredicates) == 0 ||
-			reflect.DeepEqual(input.ApplicableSportPredicates, usual) {
+		usual, err := was.usualSports()
+		if err != nil {
+			return nil, err
+		}
+		if len(usual) > 0 && reflect.DeepEqual(input.ApplicableSportPredicates, usual) {
 			input.ApplicableSportPredicates = nil
 		}
 	} else {

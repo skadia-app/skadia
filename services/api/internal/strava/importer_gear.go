@@ -140,11 +140,9 @@ func (g *GearImporter) importGear(ctx context.Context, params ImportParams, f ge
 			continue
 		}
 
-		create := &model.GearCreate{ID: row.match.SourceID, Name: row.displayName, Type: "bike", Brand: optional(row.brand), Model: optional(row.model)}
-		if row.sports != "" {
-			_, preds := mapStravaDefaultSportDefaults(row.sports)
-			create.ApplicableSportPredicates = &preds
-		}
+		preds := mapStravaDefaultSportPredicates(row.sports)
+		create := &model.GearCreate{ID: row.match.SourceID, Name: row.displayName, Type: "bike", Brand: optional(row.brand), Model: optional(row.model),
+			ApplicableSportPredicates: &preds}
 		if f.scope == "shoes" {
 			create.Type = mapStravaShoeType(row.sports)
 		} else if isElectricBikeGear(row.sports, row.displayName) {
@@ -334,6 +332,10 @@ func mapStravaShoeType(sports string) string {
 	return "shoes"
 }
 
+// mapStravaDefaultSportPredicates returns the default sports the export lists
+// for an item. The list is empty, not nil, when there are none: an account
+// kept in the workshop reads nil as the sports of the gear type, and automatic
+// assignment would then pick gear that has no default sports at the source.
 func mapStravaDefaultSportPredicates(sports string) []gear.GearDefaultPredicate {
 	_, predicates := mapStravaDefaultSportDefaults(sports)
 	return predicates
@@ -346,7 +348,7 @@ func mapStravaDefaultSportDefaults(sports string) ([]string, []gear.GearDefaultP
 		sep = "|"
 	}
 	var defaultSports []string
-	var predicates []gear.GearDefaultPredicate
+	predicates := []gear.GearDefaultPredicate{}
 	seenSports := make(map[string]bool)
 	seenPredicates := make(map[string]bool)
 	for s := range strings.SplitSeq(sports, sep) {

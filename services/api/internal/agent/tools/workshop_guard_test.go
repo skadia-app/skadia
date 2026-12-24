@@ -215,3 +215,27 @@ func TestWorkshopAssistantActionsShareThePool(t *testing.T) {
 		t.Fatalf("journal has %d parts, want %d", n, actions)
 	}
 }
+
+// Gear added without sports gets none, as the confirmation assumes. The type
+// must not make it the default for future activities.
+func TestAssistantGearWithoutSportsHasNone(t *testing.T) {
+	for name, fixture := range map[string]func(*testing.T) gearToolFixture{"workshop": switchedGearToolFixture, "without workshop": newGearToolFixture} {
+		t.Run(name, func(t *testing.T) {
+			fx := fixture(t)
+			for item, sports := range map[string]string{"None": "", "Empty": `,"applicable_sport_predicates":[]`, "Stated": `,"applicable_sport_predicates":[{"sport_type":"cycling"}]`} {
+				envelope, req := confirmedGearWrite(t, fx, "create_gear", "create-"+item, `{"name":"`+item+`","gear_type":"bike"`+sports+`}`)
+				if _, err := envelope.ExecuteConfirmed(t.Context(), req); err != nil {
+					t.Fatalf("%s: %v", item, err)
+				}
+			}
+			var got string
+			if err := fx.pool.QueryRow(t.Context(), `SELECT string_agg(name || ' ' || jsonb_path_query_array(applicable_sport_predicates, '$[*].sport_type'), ', ' ORDER BY name)
+ FROM gear WHERE user_id=$1 AND name IN ('None','Empty','Stated')`, fx.userID).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if want := `Empty [], None [], Stated ["cycling"]`; got != want {
+				t.Fatalf("sports: %s, want %s", got, want)
+			}
+		})
+	}
+}

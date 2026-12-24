@@ -290,9 +290,9 @@ func (db *DB) correctGarminGearDerived(ctx context.Context, c garminGearCorrecti
 		}
 		return d.edit(target, c.newType, func(i *workshop.IdentityInput) {
 			i.Scope = c.newScope
-			// A new type normally brings its own sports. The import corrects
-			// the type only: the sports of the export or the user stay, and an
-			// empty list stays empty.
+			// A new type normally brings its own sports in place of those of
+			// the old type. The import corrects the type only, and the export
+			// or the user may have named exactly those of the old type.
 			i.ApplicableSportPredicates = recorded.ApplicableSportPredicates
 			if c.addElectric {
 				modifiers := map[string]any{"is_electric": true}
