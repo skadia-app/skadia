@@ -343,6 +343,10 @@ func replaceStreamLifts(
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // Rollback after Commit is a no-op
 
+	known, err := knownLiftsTx(ctx, tx, userID, activityID)
+	if err != nil {
+		return liftResult{}, err
+	}
 	liftsBefore, err := cleanupLiftDetectionTx(ctx, tx, userID, activityID, false)
 	if err != nil {
 		return liftResult{}, err
@@ -439,6 +443,9 @@ func replaceStreamLifts(
 		osmMatches += n
 	}
 
+	if err := keepLiftReviewTx(ctx, tx, activityID, known); err != nil {
+		return liftResult{}, err
+	}
 	liftsAfter, err := database.ImportedLiftSegmentIDs(ctx, tx, activityID)
 	if err != nil {
 		return liftResult{}, fmt.Errorf("enrichStreamLifts: %w", err)
@@ -534,6 +541,59 @@ func ClearLifts(ctx context.Context, db *database.DB, userID, activityID string,
 		err = errors.Join(err, db.SetRuleSourcesUnavailable(ctx, userID, activityID, false, "totals"))
 	}
 	return err
+}
+
+// knownLift is the time range of a stored lift and whether the user confirmed it.
+type knownLift struct {
+	StartedAt, EndedAt time.Time
+	Confirmed          bool
+}
+
+// knownLiftsTx locks the activity first, so that no lift is confirmed or rejected
+// until the detection has stored its result.
+func knownLiftsTx(ctx context.Context, tx pgx.Tx, userID, activityID string) ([]knownLift, error) {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM activities WHERE id = $1 AND user_id = $2 FOR NO KEY UPDATE`, activityID, userID); err != nil {
+		return nil, fmt.Errorf("lock activity of the lifts: %w", err)
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT started_at, ended_at, confirmed FROM activity_lift_candidates
+		WHERE activity_id = $1 AND NOT rejected_by_user`, activityID)
+	if err != nil {
+		return nil, fmt.Errorf("load known lifts: %w", err)
+	}
+	known, err := pgx.CollectRows(rows, pgx.RowToStructByPos[knownLift])
+	if err != nil {
+		return nil, fmt.Errorf("load known lifts: %w", err)
+	}
+	return known, nil
+}
+
+// keepLiftReviewTx confirms the detected lifts that the user had confirmed. If
+// others were not known before, the activity asks for a review again.
+func keepLiftReviewTx(ctx context.Context, tx pgx.Tx, activityID string, known []knownLift) error {
+	starts, ends, confirmed := make([]time.Time, len(known)), make([]time.Time, len(known)), make([]bool, len(known))
+	for i, k := range known {
+		starts[i], ends[i], confirmed[i] = k.StartedAt, k.EndedAt, k.Confirmed
+	}
+	isKnown := `EXISTS (
+		SELECT 1 FROM unnest($2::timestamptz[], $3::timestamptz[], $4::boolean[]) AS k(started_at, ended_at, confirmed)
+		WHERE ` + database.SameLiftSQL("c", "k.started_at", "k.ended_at")
+	if _, err := tx.Exec(ctx, `
+		UPDATE activity_lift_candidates c SET confirmed = true
+		WHERE c.activity_id = $1 AND NOT c.rejected_by_user AND `+isKnown+` AND k.confirmed)`,
+		activityID, starts, ends, confirmed); err != nil {
+		return fmt.Errorf("keep confirmed lifts: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE activities a SET lifts_acknowledged_at = NULL
+		WHERE a.id = $1 AND a.lifts_acknowledged_at IS NOT NULL AND EXISTS (
+			SELECT 1 FROM activity_lift_candidates c
+			WHERE c.activity_id = a.id AND NOT c.rejected_by_user AND NOT c.confirmed
+			  AND NOT `+isKnown+` AND k.confirmed IS NOT NULL))`,
+		activityID, starts, ends, confirmed); err != nil {
+		return fmt.Errorf("ask for a review of new lifts: %w", err)
+	}
+	return nil
 }
 
 // cleanupLiftDetectionTx removes derived lift rows while preserving rejected
