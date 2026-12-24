@@ -232,12 +232,15 @@ function operationKind(op: WorkshopOperation) {
   return (service && serviceKinds[service]) ?? op.kind
 }
 
+/** Issues about one recorded entry. */
+const entryIssues = new Set(['dependentOperation', 'mergeStatusHistory', 'mergeAssembly'])
+
 /**
- * The recorded entry a dependentOperation issue names, e.g. "Mounting change · 3 May 2026, 10:00", when the
- * server tells its kind and time.
+ * The recorded entry an issue names, e.g. "Mounting change · 3 May 2026, 10:00", when the server tells its kind and
+ * time.
  */
 function dependentEntry(issue: WorkshopIssue, zone: string, language: string, t: TFunction) {
-  if (issue.code !== 'dependentOperation') return undefined
+  if (!entryIssues.has(issue.code)) return undefined
   const { kind, at } = issue.parameters ?? {}
   const label = typeof kind === 'string' ? t(operationKindLabel(kind)) : ''
   const time = typeof at === 'string' && Number.isFinite(Date.parse(at)) ? formatChangeInstant(at, language, zone) : ''

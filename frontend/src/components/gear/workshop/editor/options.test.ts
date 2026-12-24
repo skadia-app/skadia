@@ -29,6 +29,14 @@ describe('catalog choices', () => {
     ])
   })
 
+  it('names the type above also when both have the same name', () => {
+    const [above, below] = ['bike.gravel', 'bike.gravel.gravelbike'].map(key =>
+      gearTypeOptions(schema, 'en').find(type => type.key === key),
+    )
+    expect(below?.displayLabel).toBe(above?.displayLabel)
+    expect([above?.detail, below?.detail]).toEqual(['Bike', 'Bike / Gravel bike'])
+  })
+
   it('shows the types above a part or equipment type and keeps the synonyms', () => {
     const parts = partTypeOptions(schema, 'en', t)
     expect(parts.find(type => type.key === 'bike.air_shock')).toMatchObject({ detail: 'Shock' })

@@ -106,7 +106,7 @@ var createChainRotationInputSchema = withRotationMetrics(`{
   "type": "object",
   "properties": {
     "gear_id": {"type": "string", "format": "uuid"},
-    "name": {"type": "string", "minLength": 1},
+    "name": {"type": "string", "minLength": 1, "maxLength": 100, "description": "Must not be blank."},
     "component_ids": {
       "type": "array",
       "items": {"type": "string", "format": "uuid"},
@@ -705,28 +705,13 @@ func summarizeBatchSetActivityGear(ctx context.Context, deps *Deps, userID strin
 }
 
 func requireOwnedComponent(ctx context.Context, deps *WriteExecutionDeps, componentID, userID string) (string, string, error) {
-	var gearID, name string
-	err := deps.Tx.QueryRow(ctx, `
-		SELECT coalesce(gc.gear_id::text,''), gc.name
-		FROM gear_components gc
-		WHERE gc.id = $1 AND gc.user_id = $2`,
-		componentID, userID,
-	).Scan(&gearID, &name)
-	if err != nil {
-		return "", "", fmt.Errorf("FORBIDDEN")
-	}
-	return gearID, name, nil
+	gearID, name, err := database.OwnedComponent(ctx, deps.Tx, componentID, userID)
+	return gearID, name, ownedComponentError(err)
 }
 
 func ownedComponentName(ctx context.Context, deps *Deps, componentID, userID string) (string, error) {
-	if err := deps.DB.VerifyComponentOwnership(ctx, componentID, userID); err != nil {
-		return "", fmt.Errorf("FORBIDDEN")
-	}
-	var name string
-	if err := deps.DB.Pool.QueryRow(ctx, `SELECT name FROM gear_components WHERE id = $1`, componentID).Scan(&name); err != nil {
-		return "", err
-	}
-	return name, nil
+	_, name, err := database.OwnedComponent(ctx, deps.DB.Pool, componentID, userID)
+	return name, ownedComponentError(err)
 }
 
 func parseCreateChainRotationArgs(args json.RawMessage) (createChainRotationArgs, error) {
@@ -738,11 +723,15 @@ func parseCreateChainRotationArgs(args json.RawMessage) (createChainRotationArgs
 		return createChainRotationArgs{}, err
 	}
 	in.GearID = strings.TrimSpace(in.GearID)
-	in.Name = strings.TrimSpace(in.Name)
+	name, err := database.RotationName(in.Name)
+	if err != nil {
+		return createChainRotationArgs{}, fmt.Errorf("INVALID_ARGUMENT: %w", err)
+	}
+	in.Name = name
 	for i := range in.ComponentIDs {
 		in.ComponentIDs[i] = strings.TrimSpace(in.ComponentIDs[i])
 	}
-	if in.GearID == "" || in.Name == "" || len(in.ComponentIDs) < 2 {
+	if in.GearID == "" || len(in.ComponentIDs) < 2 {
 		return createChainRotationArgs{}, fmt.Errorf("INVALID_ARGUMENT")
 	}
 	return in, nil

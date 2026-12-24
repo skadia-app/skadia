@@ -5,8 +5,20 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
+
+// A part deleted between the check of its owner and the insert is missing,
+// not a failure.
+func TestCreateServiceIntervalOnDeletedPart(t *testing.T) {
+	db := mapLayerTestDB(t)
+	_, err := db.createLegacyServiceInterval(t.Context(), uuid.NewString(), &model.GearServiceIntervalCreate{Name: "Clean", MetricKey: "distance_m", IntervalValue: 1})
+	if !errors.Is(err, ErrComponentNotFound) {
+		t.Fatalf("error %v, want %v", err, ErrComponentNotFound)
+	}
+}
 
 // TestServiceIntervalCRUD exercises create/list/update/delete for service intervals
 // and verifies ownership enforcement.

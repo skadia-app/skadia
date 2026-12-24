@@ -13,6 +13,7 @@ import (
 	"net/textproto"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -110,6 +111,72 @@ func TestUploadGearDocumentAgainNamesTheExistingOne(t *testing.T) {
 	}
 	if ids[0] == "" || ids[0] != ids[1] {
 		t.Fatalf("ids = %q", ids)
+	}
+}
+
+// The size limit applies to the file, not to the form that carries it.
+func TestUploadGearDocumentSizeLimit(t *testing.T) {
+	pool := fusionTestPool(t)
+	userID := insertTestUser(t, pool)
+	gearID := insertTestGear(t, pool, userID, "Test Bike", "bike", "bike")
+	h := &Handler{DB: &database.DB{Pool: pool}, ShadowFS: newActivityPhotoStorageTestFS(t, pool)}
+	for size, want := range map[int]int{maxDocumentBytes: http.StatusCreated, maxDocumentBytes + 1: http.StatusBadRequest} {
+		data := make([]byte, size)
+		copy(data, "%PDF-1.4\n")
+		w := httptest.NewRecorder()
+		h.UploadGearDocument(w, newGearDocumentUploadRequest(t, userID, gearID, "manual.pdf", "application/pdf", data, "manual"))
+		if w.Code != want {
+			t.Errorf("%d bytes: status %d, want %d: %s", size, w.Code, want, w.Body)
+		}
+	}
+}
+
+// A broken upload is not reported as a large file, and a slow one may take
+// longer than the server allows other requests.
+func TestUploadGearDocumentBrokenAndSlow(t *testing.T) {
+	pool := fusionTestPool(t)
+	userID := insertTestUser(t, pool)
+	gearID := insertTestGear(t, pool, userID, "Test Bike", "bike", "bike")
+	h := &Handler{DB: &database.DB{Pool: pool}, ShadowFS: newActivityPhotoStorageTestFS(t, pool)}
+	upload := newGearDocumentUploadRequest(t, userID, gearID, "manual.pdf", "application/pdf", []byte("%PDF-1.4\n"), "manual")
+	body, err := io.ReadAll(upload.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken := upload.Clone(upload.Context())
+	broken.Body = io.NopCloser(bytes.NewReader(body[:len(body)-20]))
+	w := httptest.NewRecorder()
+	h.UploadGearDocument(w, broken)
+	if w.Code != http.StatusBadRequest || strings.Contains(w.Body.String(), "large") {
+		t.Errorf("broken upload: status %d: %s", w.Code, w.Body)
+	}
+
+	const limit = time.Second
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.UploadGearDocument(w, injectChiURLParam(r.WithContext(withUserAndAdmin(r.Context(), userID, false)), "id", gearID))
+	}))
+	server.Config.ReadTimeout = limit
+	server.Start()
+	defer server.Close()
+	reader, writer := io.Pipe()
+	go func() {
+		_, _ = writer.Write(body[:10])
+		time.Sleep(limit + limit/2)
+		_, _ = writer.Write(body[10:])
+		_ = writer.Close()
+	}()
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL, reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header = upload.Header
+	response, err := server.Client().Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusCreated {
+		t.Errorf("slow upload: status %d", response.StatusCode)
 	}
 }
 

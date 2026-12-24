@@ -20,8 +20,7 @@ func (h *Handler) ListServiceEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	componentID := chi.URLParam(r, "id")
-	if err := h.DB.VerifyComponentOwnership(r.Context(), componentID, userID); err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "component not found", r.URL.Path)
+	if !h.requireOwnComponent(w, r, componentID, userID) {
 		return
 	}
 
@@ -41,8 +40,7 @@ func (h *Handler) CreateServiceEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	componentID := chi.URLParam(r, "id")
-	if err := h.DB.VerifyComponentOwnership(r.Context(), componentID, userID); err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "component not found", r.URL.Path)
+	if !h.requireOwnComponent(w, r, componentID, userID) {
 		return
 	}
 
@@ -98,8 +96,7 @@ func (h *Handler) ListServiceIntervals(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	componentID := chi.URLParam(r, "id")
-	if err := h.DB.VerifyComponentOwnership(r.Context(), componentID, userID); err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "component not found", r.URL.Path)
+	if !h.requireOwnComponent(w, r, componentID, userID) {
 		return
 	}
 	intervals, err := h.DB.ListServiceIntervals(r.Context(), userID, componentID)
@@ -117,8 +114,7 @@ func (h *Handler) CreateServiceInterval(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	componentID := chi.URLParam(r, "id")
-	if err := h.DB.VerifyComponentOwnership(r.Context(), componentID, userID); err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "component not found", r.URL.Path)
+	if !h.requireOwnComponent(w, r, componentID, userID) {
 		return
 	}
 	create, ok := httputil.DecodeJSON[model.GearServiceIntervalCreate](w, r)
@@ -131,14 +127,25 @@ func (h *Handler) CreateServiceInterval(w http.ResponseWriter, r *http.Request) 
 	}
 	interval, err := h.DB.CreateServiceInterval(r.Context(), componentID, &create)
 	if err != nil {
-		if writeWorkshopConflict(w, r, err) {
-			return
-		}
-		slog.Error("create service interval failed", "error", err)
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "failed to create service interval", r.URL.Path)
+		writeServiceIntervalError(w, r, "create", err)
 		return
 	}
 	httputil.WriteJSON(w, http.StatusCreated, interval)
+}
+
+// writeServiceIntervalError answers a failed write of a service interval.
+// Only values the caller can correct are a bad request.
+func writeServiceIntervalError(w http.ResponseWriter, r *http.Request, action string, err error) {
+	switch {
+	case writeWorkshopConflict(w, r, err):
+	case errors.Is(err, database.ErrServiceInterval):
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+	case errors.Is(err, database.ErrComponentNotFound):
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "component not found", r.URL.Path)
+	default:
+		slog.Error(action+" service interval failed", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to "+action+" service interval", r.URL.Path)
+	}
 }
 
 func (h *Handler) UpdateServiceInterval(w http.ResponseWriter, r *http.Request) {
@@ -153,11 +160,7 @@ func (h *Handler) UpdateServiceInterval(w http.ResponseWriter, r *http.Request) 
 	}
 	interval, err := h.DB.UpdateServiceInterval(r.Context(), userID, intervalID, &update)
 	if err != nil {
-		if writeWorkshopConflict(w, r, err) {
-			return
-		}
-		slog.Error("update service interval failed", "error", err)
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "failed to update service interval", r.URL.Path)
+		writeServiceIntervalError(w, r, "update", err)
 		return
 	}
 	if interval == nil {

@@ -5,6 +5,7 @@ import { deleteGearDocument, uploadComponentDocument } from '@/api/gear'
 import type { GearDocument } from '@/api/types'
 import { ComponentImagesSection } from '@/components/gear/detail/GearImages'
 import { Spinner } from '@/components/ui/Spinner'
+import { checkedDocument, uploadFailure } from '@/lib/documentUpload'
 import { useModal } from '@/lib/modal'
 import { secondaryClass } from './controls'
 import { ReadState } from './readState'
@@ -16,7 +17,7 @@ export function PartDocuments({ partId, readOnly }: { partId: string; readOnly: 
   const query = useComponentDocuments(partId)
   const downloads = useDocumentDownload()
   const upload = useMutation({
-    mutationFn: (file: File) => uploadComponentDocument(partId, file),
+    mutationFn: async (file: File) => uploadComponentDocument(partId, checkedDocument(file)),
     onSuccess: refresh,
   })
   const { openModal } = useModal()
@@ -111,7 +112,7 @@ export function PartDocuments({ partId, readOnly }: { partId: string; readOnly: 
       )}
       {upload.isError && (
         <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">
-          {t('workshop.parts.uploadFailed')}
+          {uploadFailure(upload.error, t, t('workshop.parts.uploadFailed'))}
         </p>
       )}
     </div>

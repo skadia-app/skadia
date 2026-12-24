@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -72,16 +73,34 @@ func gearDocumentTargetGone(err error) bool {
 		errors.Is(err, database.ErrServiceEventNotFound) || ok && pgErr.Code == "23503"
 }
 
+// maxDocumentBytes is the largest file of a gear document. The upload dialog
+// states the same limit (MAX_DOCUMENT_BYTES).
+const maxDocumentBytes = 30 << 20
+
+// documentUploadTime is how long a document may take to arrive. The general
+// limit of the server is too short for a large one on a slow line.
+const documentUploadTime = 5 * time.Minute
+
 // processDocumentUpload implements the shared multipart upload pipeline used by
 // UploadGearDocument and UploadComponentDocument. It writes the HTTP response
 // directly and returns false on any error so callers can return immediately.
 func (h *Handler) processDocumentUpload(w http.ResponseWriter, r *http.Request, userID string, cfg docUploadConfig) {
-	// Limit to 30MB
-	r.Body = http.MaxBytesReader(w, r.Body, 30<<20)
-	if err := r.ParseMultipartForm(30 << 20); err != nil {
+	// The form around the file must not take from the size allowed for the file.
+	r.Body = http.MaxBytesReader(w, r.Body, maxDocumentBytes+1<<20)
+	if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(documentUploadTime)); err != nil {
+		slog.Warn("extend document upload time failed", "error", err)
+	}
+	if err := r.ParseMultipartForm(maxDocumentBytes); err != nil {
+		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); !tooLarge {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "The upload is incomplete or unreadable", r.URL.Path)
+			return
+		}
 		httputil.WriteError(w, http.StatusBadRequest, "File too large", "Maximum file size is 30MB", r.URL.Path)
 		return
 	}
+
+	// The file is here; its processing must not be cut off by the same limit.
+	_ = http.NewResponseController(w).SetReadDeadline(time.Time{})
 
 	file, header, err := r.FormFile("file")
 	if err != nil {
@@ -89,6 +108,10 @@ func (h *Handler) processDocumentUpload(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	defer file.Close()
+	if header.Size > maxDocumentBytes {
+		httputil.WriteError(w, http.StatusBadRequest, "File too large", "Maximum file size is 30MB", r.URL.Path)
+		return
+	}
 
 	data, err := io.ReadAll(file)
 	if err != nil {
@@ -374,8 +397,7 @@ func (h *Handler) UploadComponentDocument(w http.ResponseWriter, r *http.Request
 		return
 	}
 	componentID := chi.URLParam(r, "id")
-	if err := h.DB.VerifyComponentOwnership(r.Context(), componentID, userID); err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "component not found", r.URL.Path)
+	if !h.requireOwnComponent(w, r, componentID, userID) {
 		return
 	}
 

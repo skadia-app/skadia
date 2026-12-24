@@ -170,6 +170,7 @@ func TestCreateChainRotationTakesRotationMetrics(t *testing.T) {
 	var schema struct {
 		Properties struct {
 			Metric struct{ Enum []gearmetrics.Metric } `json:"swap_interval_metric_key"`
+			Name   struct{ MaxLength int }             `json:"name"`
 		}
 	}
 	if err := json.Unmarshal(createChainRotationInputSchema, &schema); err != nil {
@@ -177,6 +178,9 @@ func TestCreateChainRotationTakesRotationMetrics(t *testing.T) {
 	}
 	if got, want := schema.Properties.Metric.Enum, gearmetrics.For(gearmetrics.Rotation); !slices.Equal(got, want) {
 		t.Errorf("schema offers %v, want %v", got, want)
+	}
+	if got := schema.Properties.Name.MaxLength; got != database.MaxRotationName {
+		t.Errorf("schema allows names of %d characters, want %d", got, database.MaxRotationName)
 	}
 	for _, d := range gearmetrics.Definitions() {
 		args := fmt.Sprintf(`{"gear_id":"%s","name":"Rotation","component_ids":["%s","%s"],"swap_interval_metric_key":"%s","swap_interval_value":1}`,

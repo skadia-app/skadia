@@ -6,6 +6,7 @@ import { fetchGearDocuments, listComponentDocuments, uploadComponentDocument, up
 import type { GearDocument } from '@/api/types'
 import { useWorkshopScope, type WorkshopRef, type CostReceipt } from '@/api/workshop'
 import { useDocumentDownload, useDocumentRefresh } from '@/components/gear/useDocuments'
+import { checkedDocument, uploadFailure } from '@/lib/documentUpload'
 import { fieldClass, inputClass, linkClass, mutedClass, secondaryClass } from '../controls'
 import { LoadFailed } from '../readState'
 
@@ -114,7 +115,7 @@ export function ReceiptPicker({
   })
   const [added, setAdded] = useState<GearDocument[]>([])
   const [pending, setPending] = useState(false)
-  const [error, setError] = useState(false)
+  const [error, setError] = useState<unknown>()
   const uploading = useRef(false)
   const mounted = useRef(false)
   useLayoutEffect(() => {
@@ -139,19 +140,19 @@ export function ReceiptPicker({
     uploading.current = true
     setPending(true)
     onPending?.(true)
-    setError(false)
+    setError(undefined)
     try {
       const result =
         kind === 'gear'
-          ? await uploadGearDocument(parentId, file, { doc_type: 'receipt' })
-          : await uploadComponentDocument(parentId, file)
+          ? await uploadGearDocument(parentId, checkedDocument(file), { doc_type: 'receipt' })
+          : await uploadComponentDocument(parentId, checkedDocument(file))
       await refresh()
       if (mounted.current && scope.active()) {
         setAdded(current => [...current, result])
         onChange(single ? [result.id] : [...new Set([...selected, result.id])])
       }
-    } catch {
-      if (mounted.current && scope.active()) setError(true)
+    } catch (failure) {
+      if (mounted.current && scope.active()) setError(failure)
     } finally {
       uploading.current = false
       if (mounted.current && scope.active()) {
@@ -235,9 +236,9 @@ export function ReceiptPicker({
           {t('workshop.costs.receipts.uploading')}
         </p>
       )}
-      {error && (
+      {error !== undefined && (
         <p className="text-sm text-rose-700 dark:text-rose-300" role="alert">
-          {t('workshop.costs.receipts.uploadFailed')}
+          {uploadFailure(error, t, t('workshop.costs.receipts.uploadFailed'))}
         </p>
       )}
       {scoped.isError && <LoadFailed text={t('workshop.costs.receipts.loadFailed')} onRetry={scoped.refetch} />}

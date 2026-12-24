@@ -73,6 +73,44 @@ describe('EquipmentCards', () => {
   it.each([
     ['cards', EquipmentCards],
     ['list', EquipmentList],
+  ])('names a wrong or unknown type and leads to its correction in the %s', (_, View) => {
+    const url = vi.fn((id?: string, changes?: Record<string, string | null>) =>
+      id ? `/gear/${id}` : `/gear?tab=${changes?.tab}`,
+    )
+    render(
+      <MemoryRouter>
+        <View
+          rows={[
+            row('gear', 'chain', 'Spare chain', { typeKey: 'bike.chain', classification: 'componentOnly' }),
+            row('gear', 'old', 'Old bike', { typeKey: 'bike.imaginary', classification: 'unknown' }),
+            row('gear', 'trail', 'Trail bike'),
+            row('gear', 'open', 'Open import', {
+              typeKey: 'bike.imaginary',
+              classification: 'unknown',
+              review: 'pending_review',
+            }),
+          ]}
+          links={{ ...links(), url }}
+        />
+      </MemoryRouter>,
+    )
+    const [chain, old, trail, open] = screen.getAllByRole('listitem')
+    expect(within(chain).getByText(/^Chain/)).toBeInTheDocument()
+    expect(within(old).getByText(/^Unknown type/)).toBeInTheDocument()
+    expect(screen.queryByText(/bike\./)).toBeNull()
+    expect(within(chain).getByRole('link', { name: 'Check type: Spare chain' })).toHaveAttribute(
+      'href',
+      '/gear?tab=review',
+    )
+    expect(within(old).getByRole('link', { name: 'Check type: Old bike' })).toBeInTheDocument()
+    expect(within(trail).queryByText('Check type')).toBeNull()
+    // The page for corrections lists only confirmed equipment.
+    expect(within(open).queryByText('Check type')).toBeNull()
+  })
+
+  it.each([
+    ['cards', EquipmentCards],
+    ['list', EquipmentList],
   ])('claims no schedule for equipment without any task in the %s', (_, View) => {
     const untouched = { counts: noticeCounts(), matches: 0, rows: null }
     render(

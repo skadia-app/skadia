@@ -143,6 +143,15 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- The gear overview and the page of a piece of equipment name its type in words. A part recorded as equipment shows the name of the part and an unknown type shows “Unknown type”; before, a technical key such as `bike.chain` appeared. The link “Check type” leads to the page where you correct it.
+- The workshop form of a part shows the type of equipment it is limited to and lets you change it. The message that such a part does not fit names this setting.
+- Lists of types name the type above also when both have the same name, as with gravel bikes.
+- When the status changes of an item prevent merging it, the preview names each of them and says what to do. Before, it asked for the same status even if both items had it.
+- Documents and photos of equipment and parts can be up to 30 MB, as the server already allowed. All upload forms say when a file is too large; before, the document dialog ignored files over 10 MB without a message.
+- Creating or changing a service interval through the API answers `500` when the database fails. Before, it answered `400` as if the request were wrong.
+- Requests about a part of equipment answer `500` when the database fails. Before, they answered `404` as if the part did not exist.
+- Creating a chain rotation follows the same rule for the name as renaming it: 1 to 100 characters without surrounding spaces. The limit counts characters, so a name with umlauts is no longer refused too early. The form for a new rotation says when saving it fails.
+- Changing equipment through the API with a part that belongs to other equipment answers `400` instead of `500`.
 - Restored workout templates without a source hash can be listed and opened again.
 - An import no longer changes training zones you entered yourself. Before, a device file replaced the values, and the zones were still marked as manual. Values replaced this way cannot be recovered, so check your own zones once. Saving zones also keeps the thresholds a device stored with them.
 - Training zones of a sub-sport, such as mountain biking, have their own tab in the physiological profile and are saved for this sub-sport. Before, only one of several zone sets of a sport was visible, and saving it changed the zones of the sport as a whole. The colors of a track on the map use the zones of the sub-sport too. Zones from a device file without a sub-sport now count for the whole sport. `GET /api/v1/training-zones` lists each sub-sport on its own with `sub_sport`, `sport_type` and `sub_type`, and `zone_names` and `zone_highs` are always lists.

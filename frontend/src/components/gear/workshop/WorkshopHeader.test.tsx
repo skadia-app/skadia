@@ -270,3 +270,10 @@ it('shows the photo the equipment row names, or a drawing without one', async ()
   renderHeader({ gear })
   expect(document.querySelector('img')).toBeNull()
 })
+
+it('names an unknown type in words and offers its correction', () => {
+  renderHeader({ gear: { ...gear, type: 'bike.imaginary' }, typeCheck: <a href="/gear?tab=review">Check type</a> })
+  expect(screen.getByText(/^Unknown type/)).toBeInTheDocument()
+  expect(screen.queryByText(/bike\.imaginary/)).toBeNull()
+  expect(screen.getByRole('link', { name: 'Check type' })).toBeInTheDocument()
+})

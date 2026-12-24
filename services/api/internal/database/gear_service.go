@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -277,20 +278,36 @@ func readServiceIntervals(ctx context.Context, tx pgx.Tx, owner, componentID str
 	}, "service interval", "service intervals")
 }
 
-func checkServiceInterval(metric *string, value *float64) error {
+func checkServiceInterval(name, metric *string, value *float64) error {
+	// The database stores no NUL character.
+	if name != nil && strings.ContainsRune(*name, 0) {
+		return fmt.Errorf("%w: unreadable name", ErrServiceInterval)
+	}
 	if metric != nil && !gearmetrics.Metric(*metric).Is(gearmetrics.Interval) {
-		return fmt.Errorf("unsupported service metric %q", *metric)
+		return fmt.Errorf("%w: unsupported metric %q", ErrServiceInterval, *metric)
 	}
 	if value != nil && *value <= 0 {
-		return fmt.Errorf("interval value must be positive")
+		return fmt.Errorf("%w: the value must be positive", ErrServiceInterval)
 	}
 	return nil
+}
+
+// serviceIntervalError tells values the caller has to correct from a failing
+// database.
+func serviceIntervalError(err error) error {
+	switch {
+	case isUnreadableValue(err):
+		return fmt.Errorf("%w: unreadable value or date", ErrServiceInterval)
+	case isForeignKeyViolation(err, "gear_service_intervals_component_id_fkey"):
+		return ErrComponentNotFound // deleted meanwhile
+	}
+	return err
 }
 
 // CreateServiceInterval plans recurring or single work on a part. A switched
 // account plans it as a task in the workshop journal.
 func (db *DB) CreateServiceInterval(ctx context.Context, componentID string, create *model.GearServiceIntervalCreate) (*model.GearServiceInterval, error) {
-	if err := checkServiceInterval(&create.MetricKey, &create.IntervalValue); err != nil {
+	if err := checkServiceInterval(&create.Name, &create.MetricKey, &create.IntervalValue); err != nil {
 		return nil, err
 	}
 	owner, _, err := db.componentOwner(ctx, componentID)
@@ -316,7 +333,7 @@ func (db *DB) createLegacyServiceInterval(ctx context.Context, componentID strin
 		componentID, create.Name, create.MetricKey, create.IntervalValue, isRecurring, create.LastServiceAt,
 	))
 	if err != nil {
-		return nil, fmt.Errorf("create service interval: %w", err)
+		return nil, fmt.Errorf("create service interval: %w", serviceIntervalError(err))
 	}
 	return interval, nil
 }
@@ -325,7 +342,7 @@ func (db *DB) createLegacyServiceInterval(ctx context.Context, componentID strin
 // It returns nil for an unknown one. A switched account corrects the task in
 // the workshop journal.
 func (db *DB) UpdateServiceInterval(ctx context.Context, userID, intervalID string, update *model.GearServiceIntervalUpdate) (*model.GearServiceInterval, error) {
-	if err := checkServiceInterval(update.MetricKey, update.IntervalValue); err != nil {
+	if err := checkServiceInterval(update.Name, update.MetricKey, update.IntervalValue); err != nil {
 		return nil, err
 	}
 	return translateWorkshop(ctx, db, userID, func() (*model.GearServiceInterval, error) {
@@ -354,14 +371,14 @@ func (db *DB) updateLegacyServiceInterval(ctx context.Context, userID, intervalI
 		b.Set("last_service_at", *update.LastServiceAt)
 	}
 	const owned = `component_id IN (SELECT id FROM gear_components WHERE user_id = $%d)`
-	if !b.HasSets() {
-		return scanServiceInterval(db.Pool.QueryRow(ctx, `SELECT `+serviceIntervalSelectCols+` FROM gear_service_intervals WHERE id = $1 AND `+fmt.Sprintf(owned, 2), intervalID, userID))
-	}
 	args := append(b.Args(), intervalID, userID)
-	query := fmt.Sprintf(`UPDATE gear_service_intervals SET %s WHERE id = $%d AND `+owned+` RETURNING `+serviceIntervalSelectCols, b.Clause(), b.NextIdx(), b.NextIdx()+1)
+	query := `SELECT ` + serviceIntervalSelectCols + ` FROM gear_service_intervals WHERE id = $1 AND ` + fmt.Sprintf(owned, 2)
+	if b.HasSets() {
+		query = fmt.Sprintf(`UPDATE gear_service_intervals SET %s WHERE id = $%d AND `+owned+` RETURNING `+serviceIntervalSelectCols, b.Clause(), b.NextIdx(), b.NextIdx()+1)
+	}
 	interval, err := scanServiceInterval(db.Pool.QueryRow(ctx, query, args...))
 	if err != nil {
-		return nil, fmt.Errorf("update service interval: %w", err)
+		return nil, fmt.Errorf("update service interval: %w", serviceIntervalError(err))
 	}
 	return interval, nil
 }

@@ -22,8 +22,10 @@ import {
   withType,
 } from './catalog'
 import { grid, Section, SelectField, type FieldsProps } from './fields'
-import { fieldClass, inputClass, linkButtonClass } from '../controls'
+import { fieldClass, inputClass, linkButtonClass, mutedClass } from '../controls'
 import { type CatalogChange, OwnTypeForm, ownType, rememberFields } from './OwnType'
+import { Picker } from './Picker'
+import { presetOptions } from './options'
 import { formatLocalDay } from '../dates'
 import { IdentityCodeFields, LinksEditor } from '../IdentityExtras'
 import { NumberField } from '../NumberField'
@@ -177,7 +179,7 @@ export function IdentityFields({
         kept.push(label)
       } else lost.push(label)
     }
-    if (identity.presetGearTypeKey && !next.presetGearTypeKey) lost.push(t('gearPages.components.preset'))
+    if (identity.presetGearTypeKey && !next.presetGearTypeKey) lost.push(t('gearZones.componentDetail.presetGearType'))
     const candidate = { ...next, attributes: values }
     if (lost.length || kept.length) setConfirm({ next: candidate, lost, kept })
     else apply(candidate)
@@ -217,6 +219,7 @@ export function IdentityFields({
     ...codes.filter(key => !isEmptyValue(attributes[key])).map(key => t(identityCodeLabels[key])),
     ...fields.filter(a => !isEmptyValue(attributes[a.key])).map(a => gearSchemaLabel(a, language)),
     ...extras.map(f => f.label),
+    identity.presetGearTypeKey && t('gearZones.componentDetail.presetGearType'),
   ]
     .filter(Boolean)
     .join(' · ')
@@ -358,6 +361,18 @@ export function IdentityFields({
               )}
             </div>
           </div>
+          {(!filled || identity.presetGearTypeKey) && (
+            <div>
+              <Picker
+                label={t('gearZones.componentDetail.presetGearType')}
+                value={identity.presetGearTypeKey ?? ''}
+                empty={t('gearZones.componentDetail.presetGearTypeNone')}
+                options={presetOptions(catalog, identity, language)}
+                onChange={v => patch({ presetGearTypeKey: v || undefined })}
+              />
+              <p className={`mt-1 ${mutedClass}`}>{t('gearZones.componentDetail.presetGearTypeHelp')}</p>
+            </div>
+          )}
           <label className={fieldClass}>
             {t('gearPages.form.notes')}
             <textarea

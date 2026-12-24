@@ -342,6 +342,10 @@ func (h *Handler) UpdateGear(w http.ResponseWriter, r *http.Request) {
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "parent component not found", r.URL.Path)
 			return
 		}
+		if errors.Is(err, database.ErrComponentNotFound) {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "components must belong to this gear", r.URL.Path)
+			return
+		}
 		slog.Error("update gear failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to update gear", r.URL.Path)
 		return

@@ -17,7 +17,7 @@ import { recordedTypeLabel, statusLabel } from '../partPresentation'
 import { linkClass, secondaryClass } from '../controls'
 import { partDate } from '../dates'
 import { usageMetricLabels } from '@/lib/gearUsageMetrics'
-import { confirmed } from '../rows'
+import { needsTypeCheck } from '../rows'
 import { ActivityName } from './ActivityName'
 import { ConversionEditor } from './ConversionEditor'
 import { MountingEditor } from './MountingEditor'
@@ -69,9 +69,7 @@ export function ReviewCenter({ view, inventory, onReview, moreCases, onChangeZon
       ...(inventory ?? emptyInventory),
     ].map((row: WorkshopRow) => [row.target.id, row]),
   )
-  const gearReview = [...rows.values()].filter(
-    row => !!row.classification && row.target.kind === 'gear' && confirmed(row),
-  )
+  const gearReview = [...rows.values()].filter(needsTypeCheck)
   const documents = [...rows.values()].filter(row => row.review === 'pending_review' && !awaitsType(row))
   const imports = [...rows.values()].filter(awaitsType)
   const proposalsList = hasProposals ? (proposals.data?.pages.flatMap(page => page.proposals ?? []) ?? []) : []
