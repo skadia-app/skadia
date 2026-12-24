@@ -1,9 +1,11 @@
 package offlinemap
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -697,6 +699,10 @@ func (o failingReadObject) ReadAtContext(ctx context.Context, p []byte, off int6
 }
 
 func TestServer_UndecodableTileIsEmpty(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
 	f := newServerFixture(t)
 	ctx := context.Background()
 	// Cell archive with an undecodable z7 tile; its z8 tile is fine.
@@ -734,17 +740,9 @@ func TestServer_UndecodableTileIsEmpty(t *testing.T) {
 	if tile, err := f.s.Tile(ctx, 8, 132, 88, true); err != nil || tileSrc(t, tile) != "cell-z8" {
 		t.Fatalf("intact tile: %v", err)
 	}
-	// One log line per defective tile and minute.
-	f.s.logMu.Lock()
-	logged := 0
-	for k := range f.s.logged {
-		if strings.HasPrefix(k, "tile:") {
-			logged++
-		}
-	}
-	f.s.logMu.Unlock()
-	if logged != 1 {
-		t.Fatalf("%d undecodable tiles logged, want 1", logged)
+	// One log line per archive and minute, without the tile.
+	if text := logs.String(); strings.Count(text, "cannot be decoded") != 1 || !strings.Contains(text, key) || strings.Contains(text, "tile=") {
+		t.Fatalf("logged %s", text)
 	}
 }
 

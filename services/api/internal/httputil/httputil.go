@@ -123,7 +123,7 @@ func HandleDBErr(w http.ResponseWriter, r *http.Request, err error, notFoundMsg 
 		WriteError(w, http.StatusNotFound, "Not Found", notFoundMsg, r.URL.Path)
 		return true
 	}
-	slog.Error("database error", append([]any{"error", err, "path", r.URL.Path}, logAttrs...)...)
+	slog.Error("database error", append([]any{"error", err, "path", middleware.LoggedPath(r)}, logAttrs...)...)
 	WriteError(w, http.StatusInternalServerError, "Internal Error", "database error", r.URL.Path)
 	return true
 }

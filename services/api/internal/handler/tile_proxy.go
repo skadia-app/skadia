@@ -19,6 +19,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/offlinemap"
+	"github.com/skadia-app/skadia/services/api/internal/outbound"
 )
 
 // hopByHopHeaders lists headers that must not be forwarded to clients per HTTP/1.1 spec.
@@ -321,7 +322,7 @@ func (h *Handler) ProxyMartinTile(w http.ResponseWriter, r *http.Request) {
 			if errors.Is(err, context.Canceled) || r.Context().Err() != nil {
 				return
 			}
-			slog.Error("tile proxy: martin catalog lookup failed", "err", err)
+			slog.Error("tile proxy: martin catalog lookup failed", "err", err, "source", parsed.source)
 			http.Error(w, "Bad Gateway", http.StatusBadGateway)
 			return
 		}
@@ -343,7 +344,7 @@ func (h *Handler) ProxyMartinTile(w http.ResponseWriter, r *http.Request) {
 
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, targetURL, nil)
 	if err != nil {
-		slog.Error("tile proxy: failed to create request", "err", err)
+		slog.Error("tile proxy: failed to create request", "err", outbound.WithoutURL(err))
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
 	}
@@ -353,7 +354,8 @@ func (h *Handler) ProxyMartinTile(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, context.Canceled) || r.Context().Err() != nil {
 			return
 		}
-		slog.Error("tile proxy: martin request failed", "err", err, "url", targetURL)
+		// The address names the account and the position of the tile.
+		slog.Error("tile proxy: martin request failed", "err", outbound.WithoutURL(err), "source", parsed.source)
 		http.Error(w, "Bad Gateway", http.StatusBadGateway)
 		return
 	}

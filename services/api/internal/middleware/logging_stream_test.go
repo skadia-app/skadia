@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -96,6 +97,35 @@ func TestLoggerSeparatesClosedRequestsFromFailures(t *testing.T) {
 		}
 		if err := json.Unmarshal(logged.Bytes(), &entry); err != nil || entry.Status != tc.status || entry.Level != tc.level {
 			t.Errorf("%s: %s %v", name, &logged, err)
+		}
+	}
+}
+
+func TestLoggerLeavesOutThePositionOfTiles(t *testing.T) {
+	var logged bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	for path, want := range map[string]string{
+		"/api/v1/tiles/heatmap_lines/14/8647/5761":        "/api/v1/tiles/heatmap_lines/{z}/{x}/{y}",
+		"/api/v1/tiles/basemap/14/8647/5761@2x":           "/api/v1/tiles/basemap/{z}/{x}/{y}",
+		"/api/v1/tiles/basemap/14/8647/5761%0A":           "/api/v1/tiles/basemap/{z}/{x}/{y}",
+		"/api/v1/tiles/basemap/14%2F8647%2F5761":          "/api/v1/tiles/basemap/{z}/{x}/{y}",
+		"/api/v1/coverage/tiles/hiking/14/8647/5761.png":  "/api/v1/coverage/tiles/hiking/{z}/{x}/{y}",
+		"/api/v1/coverage/tiles/hiking/+14/8647/5.png/x":  "/api/v1/coverage/tiles/hiking/{z}/{x}/{y}",
+		"/api/v1/map-layers/7/tiles/14/8647/5761":         "/api/v1/map-layers/7/tiles/{z}/{x}/{y}",
+		"/api/v1/map-layers/user/7/tiles/14/-1/123456789": "/api/v1/map-layers/user/7/tiles/{z}/{x}/{y}",
+		"/api/v1/tiles/heatmap_lines":                     "/api/v1/tiles/heatmap_lines",
+		"/api/v1/map-layers/user/7":                       "/api/v1/map-layers/user/7",
+		"/reports/2026/12/24":                             "/reports/2026/12/24",
+	} {
+		logged.Reset()
+		var served string
+		Logger(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { served = r.URL.Path })).
+			ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, nil))
+		var entry struct{ Path string }
+		if err := json.Unmarshal(logged.Bytes(), &entry); err != nil || entry.Path != want || served != strings.NewReplacer("%2F", "/", "%0A", "\n").Replace(path) {
+			t.Errorf("%s: logged %q, served %q, %v", path, entry.Path, served, err)
 		}
 	}
 }

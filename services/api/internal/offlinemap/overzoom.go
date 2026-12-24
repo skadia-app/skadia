@@ -40,6 +40,8 @@ const (
 // above MaxTileZoom, or x or y not below 2^z.
 var ErrOutOfRange = errors.New("offlinemap: tile out of range")
 
+var errNotAncestor = errors.New("offlinemap: the stored tile does not contain the requested one")
+
 // ErrUndecodableTile is returned when one stored tile cannot be
 // decompressed, decoded, cut or encoded again. It concerns that tile only:
 // the archive stays readable.
@@ -226,11 +228,11 @@ func checkDescendant(ancestor, target pmtiles.Zxy) error {
 		return err
 	}
 	if ancestor.Z > target.Z {
-		return fmt.Errorf("offlinemap: %d/%d/%d is not an ancestor of %d/%d/%d", ancestor.Z, ancestor.X, ancestor.Y, target.Z, target.X, target.Y)
+		return errNotAncestor
 	}
 	d := target.Z - ancestor.Z
 	if target.X>>d != ancestor.X || target.Y>>d != ancestor.Y {
-		return fmt.Errorf("offlinemap: %d/%d/%d is not an ancestor of %d/%d/%d", ancestor.Z, ancestor.X, ancestor.Y, target.Z, target.X, target.Y)
+		return errNotAncestor
 	}
 	return nil
 }
