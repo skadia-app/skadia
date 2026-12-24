@@ -261,3 +261,34 @@ func TestGearImporterProposesUnknownPartType(t *testing.T) {
 		t.Fatalf("mounted at %q, still unproven: %+v", mountedAt, rows)
 	}
 }
+
+// Gear the export lists without default sports, or only with unknown ones, is
+// stored without sports whether or not the account is kept in the workshop.
+func TestGearImporterKeepsMissingSportsEmpty(t *testing.T) {
+	ctx := t.Context()
+	db := &database.DB{Pool: testdb.Open(t)}
+	source := memorySource{files: map[string][][]string{
+		"bikes.csv": {{"Bike Name", "Bike Brand", "Bike Model", "Bike Default Sport Types"}, {"None", "", "", ""}, {"Unknown", "", "", "Definitely Unknown"}, {"Known", "", "", "Ride"}},
+		"shoes.csv": {{"Shoe Name", "Shoe Brand", "Shoe Model", "Shoe Default Sport Types"}, {"Plain", "", "", ""}},
+	}}
+	for name, takeover := range map[string]bool{"workshop": true, "without workshop": false} {
+		t.Run(name, func(t *testing.T) {
+			owner := insertStravaTestUser(t, db)
+			if takeover {
+				if res, err := db.RunWorkshopTakeover(ctx, owner, database.WorkshopTakeoverOptions{}); err != nil || res.Outcome != database.WorkshopTakeoverActivated {
+					t.Fatalf("takeover: %+v %v", res, err)
+				}
+			}
+			if result, err := (&GearImporter{}).Import(ctx, ImportParams{Source: source, UserID: owner, DB: db}); err != nil || len(result.Errors) > 0 || result.Imported != 4 {
+				t.Fatalf("import: %+v %v", result, err)
+			}
+			var got string
+			if err := db.Pool.QueryRow(ctx, `SELECT string_agg(name || ' ' || jsonb_path_query_array(applicable_sport_predicates, '$[*].sport_type'), ', ' ORDER BY name) FROM gear WHERE user_id=$1`, owner).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if want := `Known ["cycling"], None [], Plain [], Unknown []`; got != want {
+				t.Fatalf("sports: %s, want %s", got, want)
+			}
+		})
+	}
+}
