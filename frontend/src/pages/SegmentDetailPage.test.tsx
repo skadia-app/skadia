@@ -14,6 +14,10 @@ const mocks = vi.hoisted(() => ({
   openModal: vi.fn(),
   addToast: vi.fn(),
 }))
+const mockFeatures = vi.hoisted(() => ({
+  segment_publish: { configured: true, available: true },
+  segment_recompute: { configured: false, available: false },
+}))
 const mockUserPrefs = vi.hoisted((): { locale: string; units: 'metric' | 'imperial' } => ({
   locale: 'de',
   units: 'metric',
@@ -53,14 +57,7 @@ vi.mock('@/lib/useActiveJobs', () => ({
 }))
 
 vi.mock('@/hooks/useCapabilities', () => ({
-  useCapabilities: () => ({
-    data: {
-      features: {
-        segment_publish: { configured: true, available: true },
-        segment_recompute: { configured: false, available: false },
-      },
-    },
-  }),
+  useCapabilities: () => ({ data: { features: mockFeatures } }),
 }))
 
 vi.mock('@/components/SegmentDetail/SegmentMinimap', () => ({
@@ -135,6 +132,7 @@ describe('SegmentDetailPage publish privacy gate', () => {
     mocks.addToast.mockReset()
     mockUserPrefs.locale = 'de'
     mockUserPrefs.units = 'metric'
+    mockFeatures.segment_recompute = { configured: false, available: false }
     mocks.fetchSegment.mockResolvedValue(segmentFixture())
     mocks.getMe.mockResolvedValue({ user_id: 'user-1', is_admin: false })
   })
@@ -238,7 +236,8 @@ describe('SegmentDetailPage publish privacy gate', () => {
   it.each([
     { lift: 'a drawn', osm_lift_id: undefined, actions: 1 },
     { lift: 'an imported', osm_lift_id: -1, actions: 0 },
-  ])('shows edit and delete $actions times for $lift lift', async ({ osm_lift_id, actions }) => {
+  ])('shows edit, recompute and delete $actions times for $lift lift', async ({ osm_lift_id, actions }) => {
+    mockFeatures.segment_recompute = { configured: true, available: true }
     mocks.fetchSegment.mockResolvedValue(segmentFixture({ segment_type: 'lift', osm_lift_id }))
 
     renderPage()
@@ -247,6 +246,35 @@ describe('SegmentDetailPage publish privacy gate', () => {
     expect(await screen.findByRole('button', { name: 'Veröffentlichen' })).toBeInTheDocument()
     expect(screen.queryAllByRole('button', { name: 'Bearbeiten' })).toHaveLength(actions)
     expect(screen.queryAllByRole('button', { name: 'Löschen' })).toHaveLength(actions)
+    expect(screen.queryAllByTitle('Matching neu berechnen')).toHaveLength(actions)
+  })
+
+  it.each([
+    { lift: 'a drawn', osm_lift_id: undefined, message: 'Ein Recompute-Job wird gestartet.' },
+    { lift: 'an imported', osm_lift_id: -1, message: 'Die Zeiten der erkannten Liftfahrten bleiben, wie sie sind.' },
+  ])('asks before publishing $lift lift: $message', async ({ osm_lift_id, message }) => {
+    mocks.fetchSegment.mockResolvedValue(segmentFixture({ segment_type: 'lift', osm_lift_id }))
+    mocks.getMe.mockResolvedValue({ user_id: 'user-1', is_admin: true })
+    renderPage()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Veröffentlichen' }))
+    expect(mocks.openModal.mock.calls.at(-1)?.[0].message).toContain(message)
+  })
+
+  it.each([
+    { answer: { status: 'publish queued', run_id: 'run-1' }, message: 'Recompute gestartet.' },
+    { answer: { status: 'published' }, message: undefined },
+  ])('after publishing with $answer.status says $message', async ({ answer, message }) => {
+    mocks.publishSegment.mockResolvedValueOnce(answer)
+    renderPage()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Veröffentlichen' }))
+    const question = mocks.openModal.mock.calls.at(-1)?.[0]
+    question.buttons.find((button: { label: string }) => button.label === 'Veröffentlichen')?.onClick()
+
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'success', message })),
+    )
   })
 
   it('uses generic labels for unknown segment taxonomy and climb values', async () => {

@@ -6,9 +6,11 @@ package enrichment
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,65 +39,89 @@ func enrichStreamLifts(
 	userID, activityID string,
 	stream []EnrichmentStreamPoint,
 ) error {
-	_, err := enrichStreamLiftsOpts(ctx, db, userID, activityID, stream, false, false)
+	_, err := enrichStreamLiftsOpts(ctx, db, userID, activityID, stream, liftRun{})
 	return err
 }
+
+// liftRun holds what a caller of the lift detection decides per run.
+type liftRun struct {
+	// skipGearRefresh forwards to RecomputeLiftStats; bulk paths refresh the
+	// gear once at their end.
+	skipGearRefresh bool
+	// forceDisableOSMSnap turns off the snapping to lifts from map data.
+	forceDisableOSMSnap bool
+	// replace says that the stored lifts can belong to an earlier recording:
+	// the run removes them also if the sport has no lifts, and it waits for
+	// another run instead of relying on its result.
+	replace bool
+	// segments receives the lifts from map data whose efforts were replaced.
+	// Without it the detection refreshes their stored results itself.
+	segments *database.SegmentCollector
+}
+
+// liftResult says what a run changed. It is valid next to an error, too.
+type liftResult struct {
+	// detected is true after a completed detection, not after a skip or a
+	// cleanup. Only a completed detection can establish that the activity
+	// really has zero lifts.
+	detected bool
+	// cleared is true if stored lifts were removed without a detection.
+	cleared bool
+	// segmentIDs are the lifts from map data whose efforts were replaced.
+	segmentIDs []string
+}
+
+// liftLockWait is how long a run that has to replace the lifts waits for another.
+const liftLockWait = time.Minute
 
 // enrichStreamLiftsOpts loads the user enrichment settings, then calls
 // detectStreamLifts with those settings so the core can resolve the final
 // LiftDetectionOpts after it fetches the Activity (for activity-level override
-// pointers). The skipGearRefresh flag forwards to RecomputeLiftStats (bulk
-// re-enrichment paths set it to avoid N redundant gear-stat refreshes).
+// pointers).
 func enrichStreamLiftsOpts(
 	ctx context.Context,
 	db *database.DB,
 	userID, activityID string,
 	stream []EnrichmentStreamPoint,
-	skipGearRefresh bool,
-	forceDisableOSMSnap bool,
-) (bool, error) {
+	run liftRun,
+) (liftResult, error) {
 	settings, err := db.GetEnrichmentSettings(ctx, userID)
 	if err != nil {
-		return false, fmt.Errorf("enrichStreamLiftsOpts: get enrichment settings: %w", err)
+		return liftResult{}, fmt.Errorf("enrichStreamLiftsOpts: get enrichment settings: %w", err)
 	}
-	return detectStreamLifts(ctx, db, userID, activityID, stream, skipGearRefresh, forceDisableOSMSnap, settings)
+	return detectStreamLifts(ctx, db, userID, activityID, stream, run, settings)
 }
 
-// enrichStreamLiftsCore is the internal variant that accepts pre-loaded
-// EnrichmentSettings. It resolves LiftDetectionOpts after fetching the Activity
-// (which it must do anyway for sport-type gating) so that per-activity override
-// pointers are applied before any mode-dispatch. All callers that have already
-// loaded settings (e.g. bulk re-enrichment loops) call this directly to avoid
-// a per-activity settings round-trip.
+// detectStreamLifts replaces the lifts of an activity with those of its stream.
+// It takes loaded settings, so that runs over many activities load them once,
+// and applies the overrides of the activity after reading it.
 //
-// Mode dispatch (from resolved opts):
+// Mode dispatch (from the resolved options):
 //   - Both false → clean up derived rows while preserving rejected audit rows.
 //   - Heuristic=false, OSMSnap=true → pure-OSM: MethodACoverageGapForAllOSM
 //     emits one Stage3PlanEntry per OSM candidate; inserted via
 //     insertStage3SegmentEffortsBatched.
 //   - Heuristic=true, OSMSnap=false → heuristic-only: rides stay as
 //     heuristic candidates, no snap stages.
-//   - Both true → current full pipeline behavior.
-func enrichStreamLiftsCore(
-	ctx context.Context,
-	db *database.DB,
-	userID, activityID string,
-	stream []EnrichmentStreamPoint,
-	skipGearRefresh bool,
-	forceDisableOSMSnap bool,
-	settings *model.EnrichmentSettings,
-) error {
-	_, err := detectStreamLifts(ctx, db, userID, activityID, stream, skipGearRefresh, forceDisableOSMSnap, settings)
-	return err
-}
-
-// detectStreamLifts reports a completed detection separately from a
-// successful skip or cleanup. Only a completed detection can establish
-// that the activity really has zero lifts.
+//   - Both true → the full pipeline.
 func detectStreamLifts(
 	ctx context.Context, db *database.DB, userID, activityID string, stream []EnrichmentStreamPoint,
-	skipGearRefresh, forceDisableOSMSnap bool, settings *model.EnrichmentSettings,
-) (bool, error) {
+	run liftRun, settings *model.EnrichmentSettings,
+) (liftResult, error) {
+	result, err := replaceStreamLifts(ctx, db, userID, activityID, stream, run, settings)
+	// After the lift lock is free: refreshing whole segments takes longer than
+	// the detection. The lifts themselves are stored, so a failure is no
+	// failure of the detection.
+	if err := db.SegmentEffortsChanged(ctx, run.segments, result.segmentIDs...); err != nil {
+		slog.Warn("enrichStreamLifts: refresh of the segments failed", "activity_id", activityID, "error", err)
+	}
+	return result, err
+}
+
+func replaceStreamLifts(
+	ctx context.Context, db *database.DB, userID, activityID string, stream []EnrichmentStreamPoint,
+	run liftRun, settings *model.EnrichmentSettings,
+) (liftResult, error) {
 	// Serialize concurrent re-enrichments of the same activity.
 	//
 	// Without this lock, two callers (e.g. cron retry + manual retry, or two
@@ -113,31 +139,43 @@ func detectStreamLifts(
 	//
 	// One attempt and an early return are preferred over waiting for the
 	// lock: another worker is already producing the same result, so
-	// doubling up wastes CPU without changing the outcome.
-	lock, err := db.TryLiftLock(ctx, activityID, 0)
+	// doubling up wastes CPU without changing the outcome. That does not hold
+	// if the stored lifts have to be replaced: the other worker can have read
+	// the earlier recording.
+	var wait time.Duration
+	if run.replace {
+		wait = liftLockWait
+	}
+	lock, err := db.TryLiftLock(ctx, activityID, wait)
 	if err != nil {
-		return false, fmt.Errorf("enrichStreamLifts: %w", err)
+		return liftResult{}, fmt.Errorf("enrichStreamLifts: %w", err)
+	}
+	if lock == nil && run.replace {
+		return liftResult{}, errors.New("enrichStreamLifts: another run still holds the lifts of the activity")
 	}
 	if lock == nil {
 		slog.Info("enrichStreamLifts: another worker is enriching this activity, skipping",
 			"activity_id", activityID)
-		return false, nil
+		return liftResult{}, nil
 	}
 	defer lock.Unlock()
 
 	act, err := db.GetActivity(ctx, activityID)
 	if err != nil {
-		return false, fmt.Errorf("enrichStreamLifts: get activity: %w", err)
+		return liftResult{}, fmt.Errorf("enrichStreamLifts: get activity: %w", err)
 	}
 	if act == nil {
-		return false, nil
+		return liftResult{}, nil
 	}
 	subType := ""
 	if act.SubType != nil {
 		subType = *act.SubType
 	}
 	if !lifts.IsLiftRelevant(act.SportType, subType, act.IsIndoor, act.IsElectric, act.IsVirtual) {
-		return false, nil
+		if !run.replace {
+			return liftResult{}, nil
+		}
+		return clearStreamLifts(ctx, db, userID, activityID)
 	}
 
 	// Resolve the effective detection opts for this activity, incorporating
@@ -151,7 +189,7 @@ func detectStreamLifts(
 		act.LiftDetectionOSMOverride,
 		act.LiftDetectionHeuristicOverride,
 	)
-	if forceDisableOSMSnap {
+	if run.forceDisableOSMSnap {
 		opts.OSMSnap = false
 	}
 
@@ -166,21 +204,7 @@ func detectStreamLifts(
 	if !opts.Heuristic && !opts.OSMSnap {
 		slog.Debug("enrichStreamLifts: both heuristic and OSM-snap disabled, cleaning up stale candidates",
 			"activity_id", activityID)
-		cleanTx, err := db.Pool.Begin(ctx)
-		if err != nil {
-			return false, fmt.Errorf("enrichStreamLifts: both-off begin tx: %w", err)
-		}
-		defer cleanTx.Rollback(ctx) //nolint:errcheck
-		if err := cleanupLiftDetectionTx(ctx, cleanTx, userID, activityID, true); err != nil {
-			return false, err
-		}
-		if err := cleanTx.Commit(ctx); err != nil {
-			return false, fmt.Errorf("enrichStreamLifts: both-off commit: %w", err)
-		}
-		if err := db.RecomputeLiftStats(ctx, userID, activityID); err != nil {
-			return false, fmt.Errorf("enrichStreamLifts: both-off recompute lift stats: %w", err)
-		}
-		return false, nil
+		return clearStreamLifts(ctx, db, userID, activityID)
 	}
 
 	// empty-OSM fallback: when osm_lifts is empty the snap stages cannot run, but
@@ -188,7 +212,7 @@ func detectStreamLifts(
 	// heuristic candidates (the user-confirm flow takes over from there).
 	var hasOSM bool
 	if err := db.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM osm_lifts LIMIT 1)").Scan(&hasOSM); err != nil {
-		return false, fmt.Errorf("enrichStreamLifts: check osm_lifts: %w", err)
+		return liftResult{}, fmt.Errorf("enrichStreamLifts: check osm_lifts: %w", err)
 	}
 	if !hasOSM {
 		slog.Info("enrichStreamLifts: osm_lifts is empty — running heuristic detector without snap pipeline",
@@ -203,10 +227,10 @@ func detectStreamLifts(
 			JOIN activities a ON a.id = at.activity_id
 			WHERE at.activity_id = $1 AND a.user_id = $2
 		)`, activityID, userID).Scan(&trackExists); err != nil {
-		return false, fmt.Errorf("enrichStreamLifts: check track: %w", err)
+		return liftResult{}, fmt.Errorf("enrichStreamLifts: check track: %w", err)
 	}
 	if !trackExists {
-		return false, nil
+		return liftResult{}, nil
 	}
 
 	// 1. Heuristic detection (in-process) — index-bearing variant so Stage 2
@@ -248,11 +272,11 @@ func detectStreamLifts(
 	if hasOSM && opts.OSMSnap {
 		osmCandidates, err = loadOSMLiftCandidates(ctx, db, activityID, userID)
 		if err != nil {
-			return false, fmt.Errorf("enrichStreamLifts: load osm candidates: %w", err)
+			return liftResult{}, fmt.Errorf("enrichStreamLifts: load osm candidates: %w", err)
 		}
 		overlaps, err = computeRideOSMOverlaps(ctx, db, streamPts, rides, osmCandidates)
 		if err != nil {
-			return false, fmt.Errorf("enrichStreamLifts: compute overlaps: %w", err)
+			return liftResult{}, fmt.Errorf("enrichStreamLifts: compute overlaps: %w", err)
 		}
 	}
 
@@ -314,12 +338,13 @@ func detectStreamLifts(
 	// READ COMMITTED visibility.
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
-		return false, fmt.Errorf("enrichStreamLifts: begin tx: %w", err)
+		return liftResult{}, fmt.Errorf("enrichStreamLifts: begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // Rollback after Commit is a no-op
 
-	if err := cleanupLiftDetectionTx(ctx, tx, userID, activityID, false); err != nil {
-		return false, err
+	liftsBefore, err := cleanupLiftDetectionTx(ctx, tx, userID, activityID, false)
+	if err != nil {
+		return liftResult{}, err
 	}
 
 	// 5. Persist Stage-1 + Stage-2 results inside the Tx.
@@ -352,7 +377,7 @@ func detectStreamLifts(
 			// rejected-window predicate is evaluated against.
 			suppressed, err := db.IsRejectedAnySourceInWindow(ctx, activityID, ride.Ride.StartedAt, ride.Ride.EndedAt)
 			if err != nil {
-				return false, fmt.Errorf("enrichStreamLifts: check rejected window: %w", err)
+				return liftResult{}, fmt.Errorf("enrichStreamLifts: check rejected window: %w", err)
 			}
 			if suppressed {
 				continue
@@ -365,10 +390,10 @@ func detectStreamLifts(
 				// Tx so the just-inserted canonical row is visible.
 				canonicalEffortID, err := lookupCanonicalSegmentEffortIDTx(ctx, tx, activityID, rides[res.MergedRideIndices[0]].Ride.StartedAt)
 				if err != nil {
-					return false, fmt.Errorf("enrichStreamLifts: lookup canonical merge id: %w", err)
+					return liftResult{}, fmt.Errorf("enrichStreamLifts: lookup canonical merge id: %w", err)
 				}
 				if err := insertAuditCandidateTx(ctx, db, tx, userID, activityID, ride.Ride, canonicalEffortID); err != nil {
-					return false, fmt.Errorf("enrichStreamLifts: insert suppressed audit candidate: %w", err)
+					return liftResult{}, fmt.Errorf("enrichStreamLifts: insert suppressed audit candidate: %w", err)
 				}
 				continue
 			}
@@ -378,23 +403,23 @@ func detectStreamLifts(
 				startedAt, durationS, distanceM, ascentM, res.IsReverse,
 				true /*isLiftSegmentMatch*/, false /*isMethodAOnly*/, res.IsCableHoldMerge)
 			if err != nil {
-				return false, fmt.Errorf("enrichStreamLifts: insert segment_effort: %w", err)
+				return liftResult{}, fmt.Errorf("enrichStreamLifts: insert segment_effort: %w", err)
 			}
 			if err := insertAuditCandidateTx(ctx, db, tx, userID, activityID, ride.Ride, effortID); err != nil {
-				return false, fmt.Errorf("enrichStreamLifts: insert audit candidate: %w", err)
+				return liftResult{}, fmt.Errorf("enrichStreamLifts: insert audit candidate: %w", err)
 			}
 			osmMatches++
 
 		case lifts.SnapActionPassthrough:
 			if err := insertHeuristicCandidateTx(ctx, tx, userID, activityID, ride.Ride); err != nil {
-				return false, fmt.Errorf("enrichStreamLifts: insert heuristic candidate: %w", err)
+				return liftResult{}, fmt.Errorf("enrichStreamLifts: insert heuristic candidate: %w", err)
 			}
 
 		case lifts.SnapActionMultiRideGroup:
 			// Stage 2 should have rewritten this; if anything slips through
 			// treat as heuristic-only (defensive).
 			if err := insertHeuristicCandidateTx(ctx, tx, userID, activityID, ride.Ride); err != nil {
-				return false, fmt.Errorf("enrichStreamLifts: insert heuristic candidate (defensive): %w", err)
+				return liftResult{}, fmt.Errorf("enrichStreamLifts: insert heuristic candidate (defensive): %w", err)
 			}
 		}
 	}
@@ -408,9 +433,14 @@ func detectStreamLifts(
 	if len(stage3) > 0 {
 		n, err := insertStage3SegmentEffortsBatched(ctx, db, tx, userID, activityID, osmCandidates, stage3)
 		if err != nil {
-			return false, fmt.Errorf("enrichStreamLifts: stage 3 batch insert: %w", err)
+			return liftResult{}, fmt.Errorf("enrichStreamLifts: stage 3 batch insert: %w", err)
 		}
 		osmMatches += n
+	}
+
+	liftsAfter, err := database.ImportedLiftSegmentIDs(ctx, tx, activityID)
+	if err != nil {
+		return liftResult{}, fmt.Errorf("enrichStreamLifts: %w", err)
 	}
 
 	// Commit the cleanup + rebuild atomically. RecomputeLiftStats runs on
@@ -419,15 +449,18 @@ func detectStreamLifts(
 	// state and only activities.lift_* are stale, recoverable by re-running
 	// enrichment.
 	if err := tx.Commit(ctx); err != nil {
-		return false, fmt.Errorf("enrichStreamLifts: commit tx: %w", err)
+		return liftResult{}, fmt.Errorf("enrichStreamLifts: commit tx: %w", err)
 	}
 
+	segmentIDs := slices.Concat(liftsBefore, liftsAfter)
+	slices.Sort(segmentIDs)
+	result := liftResult{segmentIDs: slices.Compact(segmentIDs)}
 	var recomputeOpts []database.RecomputeOpt
-	if skipGearRefresh {
+	if run.skipGearRefresh {
 		recomputeOpts = append(recomputeOpts, database.WithSkipGearRefresh())
 	}
 	if err := db.RecomputeLiftStats(ctx, userID, activityID, recomputeOpts...); err != nil {
-		return false, fmt.Errorf("enrichStreamLifts: recompute lift stats: %w", err)
+		return result, fmt.Errorf("enrichStreamLifts: recompute lift stats: %w", err)
 	}
 
 	slog.Debug("enrichStreamLifts: done",
@@ -435,12 +468,77 @@ func detectStreamLifts(
 		"osm_matches", osmMatches,
 		"heuristic_rides", len(rides),
 	)
-	return opts.Heuristic || (opts.OSMSnap && hasOSM), nil
+	result.detected = opts.Heuristic || (opts.OSMSnap && hasOSM)
+	return result, nil
+}
+
+// clearStreamLifts removes the detected lifts of an activity for which the
+// detection does not run. The caller holds the lift lock.
+func clearStreamLifts(ctx context.Context, db *database.DB, userID, activityID string) (liftResult, error) {
+	var stored bool
+	if err := db.Pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM activities WHERE id = $1 AND user_id = $2 AND lift_count > 0
+		) OR EXISTS (
+			SELECT 1 FROM activity_lift_candidates WHERE activity_id = $1 AND NOT rejected_by_user
+		) OR EXISTS (
+			SELECT 1 FROM segment_efforts se JOIN segments s ON s.id = se.segment_id
+			WHERE se.activity_id = $1 AND `+database.ImportedLiftSQL("s")+`
+		)`, activityID, userID).Scan(&stored); err != nil {
+		return liftResult{}, fmt.Errorf("enrichStreamLifts: check stored lifts: %w", err)
+	}
+	if !stored {
+		return liftResult{}, nil
+	}
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return liftResult{}, fmt.Errorf("enrichStreamLifts: both-off begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	segmentIDs, err := cleanupLiftDetectionTx(ctx, tx, userID, activityID, true)
+	if err != nil {
+		return liftResult{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return liftResult{}, fmt.Errorf("enrichStreamLifts: both-off commit: %w", err)
+	}
+	result := liftResult{cleared: true, segmentIDs: segmentIDs}
+	// This happens rarely, so the gear follows right away, also in bulk runs.
+	if err := db.RecomputeLiftStats(ctx, userID, activityID); err != nil {
+		return result, fmt.Errorf("enrichStreamLifts: both-off recompute lift stats: %w", err)
+	}
+	return result, nil
+}
+
+// ClearLifts removes the detected lifts of an activity in which none are
+// detected, for example because its recording has no GPS, and checks its totals
+// again if there were any. Rejected lifts stay as decisions of the user.
+func ClearLifts(ctx context.Context, db *database.DB, userID, activityID string, settings StreamEnrichmentSettings) error {
+	run := settings.liftRun()
+	run.replace = true
+	result, err := detectStreamLifts(ctx, db, userID, activityID, nil, run, &model.EnrichmentSettings{})
+	if !result.cleared {
+		return err
+	}
+	// The lifts are gone, also if a later step failed.
+	if settings.PublishRuleSources {
+		if markErr := db.SetRuleSourcesUnavailable(ctx, userID, activityID, true, "totals"); markErr != nil {
+			return errors.Join(err, markErr)
+		}
+	}
+	if recheckErr := recheckTotalsAfterLifts(ctx, db, userID, activityID, settings); recheckErr != nil {
+		return errors.Join(err, recheckErr)
+	}
+	if settings.PublishRuleSources {
+		err = errors.Join(err, db.SetRuleSourcesUnavailable(ctx, userID, activityID, false, "totals"))
+	}
+	return err
 }
 
 // cleanupLiftDetectionTx removes derived lift rows while preserving rejected
-// audit decisions. The caller owns the transaction and activity advisory lock.
-func cleanupLiftDetectionTx(ctx context.Context, tx pgx.Tx, userID, activityID string, bothOff bool) error {
+// audit decisions and returns the lifts from map data that lost efforts. The
+// caller owns the transaction and activity advisory lock.
+func cleanupLiftDetectionTx(ctx context.Context, tx pgx.Tx, userID, activityID string, bothOff bool) ([]string, error) {
 	prefix := "enrichStreamLifts: "
 	rejectedLabel := "rejected audit"
 	if bothOff {
@@ -448,7 +546,11 @@ func cleanupLiftDetectionTx(ctx context.Context, tx pgx.Tx, userID, activityID s
 		rejectedLabel = "rejected"
 	}
 	if err := database.LockSegmentEffortReplacementTx(ctx, tx, activityID, userID); err != nil {
-		return fmt.Errorf("%s%w", prefix, err)
+		return nil, fmt.Errorf("%s%w", prefix, err)
+	}
+	segmentIDs, err := database.ImportedLiftSegmentIDs(ctx, tx, activityID)
+	if err != nil {
+		return nil, fmt.Errorf("%s%w", prefix, err)
 	}
 	// Idempotent delete — guard user_id so only the activity's owner is
 	// affected. Rows with rejected_by_user=true are intentionally preserved:
@@ -462,7 +564,7 @@ func cleanupLiftDetectionTx(ctx context.Context, tx pgx.Tx, userID, activityID s
 		WHERE alc.activity_id = $1 AND a.id = alc.activity_id AND a.user_id = $2
 		  AND NOT alc.rejected_by_user
 	`, activityID, userID); err != nil {
-		return fmt.Errorf("%sdelete candidates: %w", prefix, err)
+		return nil, fmt.Errorf("%sdelete candidates: %w", prefix, err)
 	}
 	// Break the orphan FK on soft-rejected audit rows. Those
 	// rows are intentionally preserved across re-enrichment so the user's
@@ -492,7 +594,7 @@ func cleanupLiftDetectionTx(ctx context.Context, tx pgx.Tx, userID, activityID s
 		  AND alc.rejected_by_user = true
 		  AND alc.segment_effort_id IS NOT NULL
 	`, activityID, userID); err != nil {
-		return fmt.Errorf("%snull-out %s segment_effort_id: %w", prefix, rejectedLabel, err)
+		return nil, fmt.Errorf("%snull-out %s segment_effort_id: %w", prefix, rejectedLabel, err)
 	}
 	if _, err := tx.Exec(ctx, `
 		DELETE FROM segment_efforts se
@@ -501,21 +603,21 @@ func cleanupLiftDetectionTx(ctx context.Context, tx pgx.Tx, userID, activityID s
 		  AND a.id = se.activity_id
 		  AND a.user_id = $2
 		  AND s.id = se.segment_id
-		  AND s.segment_type = 'lift'
+		  AND `+database.ImportedLiftSQL("s")+`
 	`, activityID, userID); err != nil {
-		return fmt.Errorf("%sdelete lift segment_efforts: %w", prefix, err)
+		return nil, fmt.Errorf("%sdelete lift segment_efforts: %w", prefix, err)
 	}
 
-	return nil
+	return segmentIDs, nil
 }
 
 // loadOSMLiftCandidates fetches every OSM lift in PostGIS proximity of the
 // activity track, resolves the latest segment_version per lift (by version
-// number), and returns a slice in candidate order. Lifts without a
-// corresponding `segments` row (no segment_versions match) are dropped —
-// they cannot be snapped onto.
+// number, without withdrawn ones), and returns a slice in candidate order.
+// Lifts without a corresponding `segments` row (no segment_versions match) are
+// dropped — they cannot be snapped onto.
 func loadOSMLiftCandidates(ctx context.Context, db *database.DB, activityID, userID string) ([]lifts.OSMLiftCandidate, error) {
-	const query = `
+	query := `
 		SELECT DISTINCT ON (l.osm_id)
 			l.osm_id,
 			COALESCE(l.name, '') AS name,
@@ -524,10 +626,11 @@ func loadOSMLiftCandidates(ctx context.Context, db *database.DB, activityID, use
 			s.id AS segment_id,
 			sv.id AS segment_version_id
 		FROM osm_lifts l
-		JOIN segments s ON s.osm_lift_id = l.osm_id
+		JOIN segments s ON s.osm_lift_id = l.osm_id AND ` + database.ImportedLiftSQL("s") + `
 		JOIN LATERAL (
 			SELECT id FROM segment_versions sv
 			WHERE sv.segment_id = s.id
+			  AND sv.validity_basis <> 'rollback_retired'
 			ORDER BY sv.version_number DESC
 			LIMIT 1
 		) sv ON true,

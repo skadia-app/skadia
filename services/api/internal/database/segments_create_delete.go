@@ -245,17 +245,32 @@ func similarSegmentExistsTx(ctx context.Context, tx pgx.Tx, userID, sportGroup, 
 	return exists, err
 }
 
-// importedLiftSQL matches lifts imported from map data. Lifts a user drew have
-// no osm_lift_id.
-func importedLiftSQL(segments string) string {
+// ImportedLiftSQL matches lifts imported from map data; segments is the name or
+// alias of the table. Only the lift detection stores and replaces their
+// efforts. Lifts a user drew have no osm_lift_id and are matched like every
+// other segment.
+func ImportedLiftSQL(segments string) string {
 	return "(" + segments + ".segment_type = 'lift' AND " + segments + ".osm_lift_id IS NOT NULL)"
+}
+
+// IsImportedLift reports whether the segment is a lift imported from map data.
+func IsImportedLift(ctx context.Context, q Querier, segmentID string) (bool, error) {
+	var imported bool
+	err := q.QueryRow(ctx, `SELECT `+ImportedLiftSQL("segments")+` FROM segments WHERE id = $1`, segmentID).Scan(&imported)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("check for imported lift: %w", err)
+	}
+	return imported, nil
 }
 
 func (db *DB) DeleteSegment(ctx context.Context, userID, segmentID string, isAdmin bool) error {
 	var importedLift bool
 	var createdBy string
 	err := db.Pool.QueryRow(ctx,
-		`SELECT `+importedLiftSQL("segments")+`, created_by FROM segments WHERE id = $1`,
+		`SELECT `+ImportedLiftSQL("segments")+`, created_by FROM segments WHERE id = $1`,
 		segmentID).Scan(&importedLift, &createdBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrSegmentNotFound
@@ -297,7 +312,7 @@ func (db *DB) DeleteSegments(ctx context.Context, ids []string, userID string) (
 		`DELETE FROM segments
 		 WHERE id = ANY($1::uuid[])
 		   AND created_by = $2
-		   AND NOT `+importedLiftSQL("segments"),
+		   AND NOT `+ImportedLiftSQL("segments"),
 		ids, userID)
 	if err != nil {
 		return 0, fmt.Errorf("delete segments: %w", err)

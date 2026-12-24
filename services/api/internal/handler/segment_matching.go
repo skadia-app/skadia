@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -32,7 +31,7 @@ func MatchActivitySegments(ctx context.Context, db *database.DB, activityID, use
 	return matchActivitySegments(ctx, db, activityID, userID, sportType, subType, gearID, activityDate, nil)
 }
 
-func matchActivitySegments(ctx context.Context, db *database.DB, activityID, userID, sportType, subType string, gearID *string, activityDate time.Time, collector *segCollector) error {
+func matchActivitySegments(ctx context.Context, db *database.DB, activityID, userID, sportType, subType string, gearID *string, activityDate time.Time, segments *database.SegmentCollector) error {
 	if err := db.SetRuleSourcesUnavailable(ctx, userID, activityID, true, "segments"); err != nil {
 		return err
 	}
@@ -41,7 +40,7 @@ func matchActivitySegments(ctx context.Context, db *database.DB, activityID, use
 	matchCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
 
-	affectedSegmentIDs, affectedErr := db.GetAffectedSegmentIDs(matchCtx, activityID)
+	affectedSegmentIDs, affectedErr := db.GetAffectedSegmentIDs(matchCtx, activityID, false)
 	if affectedErr != nil {
 		return fmt.Errorf("read affected segments: %w", affectedErr)
 	}
@@ -72,21 +71,8 @@ func matchActivitySegments(ctx context.Context, db *database.DB, activityID, use
 		}
 	}
 
-	var result error
-	for _, segID := range segmentIDs {
-		if collector != nil {
-			collector.add(segID)
-			continue
-		}
-		if err := db.UpdateSegmentEffortRanks(matchCtx, segID); err != nil {
-			result = errors.Join(result, err)
-		}
-		if _, err := db.RebuildTargetObservationsFromSegmentEfforts(matchCtx, segID, 1000); err != nil {
-			result = errors.Join(result, err)
-		}
-	}
-	if result != nil {
-		return result
+	if err := db.SegmentEffortsChanged(matchCtx, segments, segmentIDs...); err != nil {
+		return err
 	}
 	slog.Info("segment matching complete", "activity_id", activityID, "matched", matchCount)
 	return db.SetRuleSourcesUnavailable(matchCtx, userID, activityID, false, "segments")

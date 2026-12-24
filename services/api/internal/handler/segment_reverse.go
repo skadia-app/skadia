@@ -42,6 +42,9 @@ func (h *Handler) ReverseSegment(w http.ResponseWriter, r *http.Request) {
 	isAdmin := middleware.GetIsAdmin(ctx)
 
 	effortsUpdated, err := reverseSegmentTx(ctx, h.DB, segID, userID, isAdmin)
+	if writeImportedLiftError(w, r, err) {
+		return
+	}
 	if err != nil {
 		switch {
 		case errors.Is(err, database.ErrSegmentNotFound):

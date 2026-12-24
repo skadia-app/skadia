@@ -631,7 +631,7 @@ describe('SegmentsPage filters', () => {
     expect(screen.getByRole('button', { name: 'Löschen' })).toBeInTheDocument()
   })
 
-  it('offers edit and delete for a drawn lift but not for an imported one', async () => {
+  it('offers edit, recompute and delete for a drawn lift but not for an imported one', async () => {
     const lift = {
       sport_group: 'generic',
       segment_type: 'lift',
@@ -660,6 +660,8 @@ describe('SegmentsPage filters', () => {
     expect((await card('Drawn lift')).getByRole('button', { name: 'Löschen' })).toBeInTheDocument()
     expect((await card('Imported lift')).queryByRole('button', { name: 'Bearbeiten' })).not.toBeInTheDocument()
     expect((await card('Imported lift')).queryByRole('button', { name: 'Löschen' })).not.toBeInTheDocument()
+    expect((await card('Drawn lift')).getByTitle('Matching neu berechnen')).toBeInTheDocument()
+    expect((await card('Imported lift')).queryByTitle('Matching neu berechnen')).not.toBeInTheDocument()
   })
 
   it('does not offer reverse leaderboard direction for checkpoint courses', async () => {

@@ -114,7 +114,7 @@ func TestLiftRecomputeAll_QueuesBulkDerivedRecompute(t *testing.T) {
 	exec(`UPDATE activities SET distance_m = 1 WHERE id = $1`, id)
 	exec(`DELETE FROM activity_derived_recompute_queue WHERE activity_id = $1`, id)
 
-	if _, _, err := processActivity(ctx, db, liftEligibleActivity{ID: id}, userID, func(s string) string { return s }); err != nil {
+	if _, _, err := processActivity(ctx, db, liftEligibleActivity{ID: id}, userID, func(s string) string { return s }, nil); err != nil {
 		t.Fatalf("processActivity: %v", err)
 	}
 	var distance float64

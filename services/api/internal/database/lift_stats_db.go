@@ -126,6 +126,7 @@ func (db *DB) recomputeLiftStatsTx(
 		confirmedFilter = ""
 	}
 	segmentEffortReviewFilter := `
+				  AND se.superseded_at IS NULL
 				  AND NOT EXISTS (
 					SELECT 1 FROM activity_lift_candidates alc
 					WHERE alc.segment_effort_id = se.id AND alc.rejected_by_user = true
@@ -148,7 +149,7 @@ func (db *DB) recomputeLiftStatsTx(
 			lift_count = (
 				SELECT COUNT(*) FROM segment_efforts se
 				JOIN segments s ON s.id = se.segment_id
-				WHERE se.activity_id = $1 AND s.segment_type = 'lift'
+				WHERE se.activity_id = $1 AND `+ImportedLiftSQL("s")+`
 				  %s
 			) + (
 				SELECT COUNT(*) FROM activity_lift_candidates
@@ -159,7 +160,7 @@ func (db *DB) recomputeLiftStatsTx(
 			lift_duration_s = (
 				SELECT COALESCE(SUM(se.elapsed_time_s), 0) FROM segment_efforts se
 				JOIN segments s ON s.id = se.segment_id
-				WHERE se.activity_id = $1 AND s.segment_type = 'lift'
+				WHERE se.activity_id = $1 AND `+ImportedLiftSQL("s")+`
 				  %s
 			) + (
 				SELECT COALESCE(SUM(duration_s), 0) FROM activity_lift_candidates
@@ -171,7 +172,7 @@ func (db *DB) recomputeLiftStatsTx(
 				SELECT COALESCE(SUM(CASE WHEN NOT se.is_reverse THEN se.elevation_gain_m ELSE 0 END), 0)
 				FROM segment_efforts se
 				JOIN segments s ON s.id = se.segment_id
-				WHERE se.activity_id = $1 AND s.segment_type = 'lift'
+				WHERE se.activity_id = $1 AND `+ImportedLiftSQL("s")+`
 				  %s
 			) + (
 				SELECT COALESCE(SUM(ascent_m), 0) FROM activity_lift_candidates
@@ -183,7 +184,7 @@ func (db *DB) recomputeLiftStatsTx(
 				SELECT COALESCE(SUM(CASE WHEN se.is_reverse THEN se.elevation_gain_m ELSE 0 END), 0)
 				FROM segment_efforts se
 				JOIN segments s ON s.id = se.segment_id
-				WHERE se.activity_id = $1 AND s.segment_type = 'lift'
+				WHERE se.activity_id = $1 AND `+ImportedLiftSQL("s")+`
 				  %s
 			) + (
 				SELECT COALESCE(SUM(descent_m), 0) FROM activity_lift_candidates
@@ -194,7 +195,7 @@ func (db *DB) recomputeLiftStatsTx(
 			lift_distance_m = (
 				SELECT COALESCE(SUM(se.distance_m), 0) FROM segment_efforts se
 				JOIN segments s ON s.id = se.segment_id
-				WHERE se.activity_id = $1 AND s.segment_type = 'lift'
+				WHERE se.activity_id = $1 AND `+ImportedLiftSQL("s")+`
 				  %s
 			) + (
 				SELECT COALESCE(SUM(distance_m), 0) FROM activity_lift_candidates

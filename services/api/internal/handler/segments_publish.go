@@ -85,6 +85,11 @@ func (h *Handler) PublishSegment(w http.ResponseWriter, r *http.Request) {
 	if writeSegmentExposureError(w, r, err) {
 		return
 	}
+	if errors.Is(err, database.ErrSegmentNotFound) {
+		// Deleted between the check above and this call.
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "segment not found or not owned", r.URL.Path)
+		return
+	}
 	if err != nil {
 		if errors.Is(err, database.ErrRoutePublicationValidation) {
 			httputil.WriteError(w, http.StatusUnprocessableEntity, "Validation Error", err.Error(), r.URL.Path)
@@ -99,6 +104,10 @@ func (h *Handler) PublishSegment(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "already_public"})
 		return
 	}
+	if runID == "" {
+		httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "published"})
+		return
+	}
 	h.startSegmentRecalculationRuns("segment-publish")
 
 	httputil.WriteJSON(w, http.StatusAccepted, map[string]any{
@@ -106,6 +115,18 @@ func (h *Handler) PublishSegment(w http.ResponseWriter, r *http.Request) {
 		"run_id":           runID,
 		"total_activities": total,
 	})
+}
+
+// writeImportedLiftError answers a request that would recalculate a lift
+// imported from map data. It reports whether it did.
+func writeImportedLiftError(w http.ResponseWriter, r *http.Request, err error) bool {
+	if !errors.Is(err, database.ErrSegmentOSMLift) {
+		return false
+	}
+	httputil.WriteProblem(w, http.StatusUnprocessableEntity, "Lift Managed By Detection",
+		"the efforts of lifts imported from map data come from the lift detection; the segment cannot be recalculated",
+		"segment_lift_managed", r.URL.Path)
+	return true
 }
 
 // writeSegmentExposureError answers a request that would show more people a

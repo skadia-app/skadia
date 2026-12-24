@@ -25,7 +25,7 @@ func TestStreamDedup_LiftReevaluationQueuesBulkRecompute(t *testing.T) {
 	e.exec(`UPDATE user_enrichment_settings SET enable_lift_detection = true WHERE user_id = $1`, e.userID)
 	e.exec(`DELETE FROM activity_derived_recompute_queue WHERE user_id = $1`, e.userID)
 
-	if err := e.h.recomputeDerivedFromStoredStreams(e.ctx, id, e.userID, "hiking", true); err != nil {
+	if err := e.h.recomputeDerivedFromStoredStreams(e.ctx, id, e.userID, "hiking", true, nil); err != nil {
 		t.Fatalf("recomputeDerivedFromStoredStreams: %v", err)
 	}
 	e.assertReevaluated(id, applied, "stream dedup")

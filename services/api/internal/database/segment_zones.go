@@ -231,7 +231,7 @@ func visibleSegmentsInAreaTx(ctx context.Context, tx pgx.Tx, userID string, area
 		FROM area
 		JOIN segments s ON s.created_by = $1
 		WHERE COALESCE(s.visibility, 'public') <> 'private'
-		  AND NOT `+importedLiftSQL("s")+`
+		  AND NOT `+ImportedLiftSQL("s")+`
 		  AND ($4::uuid IS NULL OR s.id = $4::uuid)
 		  AND NOT ($3 AND EXISTS (SELECT 1 FROM segment_zone_confirmations c WHERE c.segment_id = s.id))
 		  AND (area.geom IS NULL OR skadia_segment_touches(s.id, area.geom))
@@ -259,7 +259,7 @@ func authorizeSegmentExposureTx(ctx context.Context, tx pgx.Tx, segmentID, actor
 	var ownerID string
 	var mapLift bool
 	if err := tx.QueryRow(ctx, `
-		SELECT s.created_by::text, `+importedLiftSQL("s")+`
+		SELECT s.created_by::text, `+ImportedLiftSQL("s")+`
 		FROM segments s
 		WHERE s.id = $1
 		FOR UPDATE
@@ -285,7 +285,7 @@ func confirmSegmentZoneOverlapTx(ctx context.Context, tx pgx.Tx, segmentID, acto
 	var overlap bool
 	if err := tx.QueryRow(ctx, `
 		SELECT COALESCE(s.visibility, 'public') <> 'private'
-		   AND NOT `+importedLiftSQL("s")+`
+		   AND NOT `+ImportedLiftSQL("s")+`
 		   AND skadia_segment_touches(s.id, skadia_privacy_zones_geom(s.created_by))
 		FROM segments s
 		WHERE s.id = $1

@@ -151,6 +151,7 @@ func (s *Service) deriveImported(ctx context.Context, a *model.Activity, data *m
 		if err == nil {
 			stream := enrichment.StreamSettingsFromModel(settings)
 			stream.DerivedFollows = true
+			stream.ReplaceLifts = true
 			stream.FailOnModuleError = true
 			stream.SkipGearRefresh = true
 			stream.PublishRuleSources = true
@@ -164,8 +165,14 @@ func (s *Service) deriveImported(ctx context.Context, a *model.Activity, data *m
 		if err := errors.Join(geoErr, countriesErr); err != nil {
 			slog.Warn("import geo failed", "activity_id", id, "reason", importdiag.LogReason(err))
 		}
-	} else if err := s.DB.RefreshActivityVisitedCountries(ctx, id); err != nil {
-		slog.Warn("refresh visited countries", "activity_id", id, "reason", importdiag.LogReason(err))
+	} else {
+		// The recording can replace one with GPS.
+		if err := enrichment.ClearLifts(ctx, s.DB, user, id, enrichment.StreamEnrichmentSettings{DerivedFollows: true, PublishRuleSources: true}); err != nil {
+			slog.Warn("clear lifts of import", "activity_id", id, "reason", importdiag.LogReason(err))
+		}
+		if err := s.DB.RefreshActivityVisitedCountries(ctx, id); err != nil {
+			slog.Warn("refresh visited countries", "activity_id", id, "reason", importdiag.LogReason(err))
+		}
 	}
 	if initial {
 		if err := enrichment.RunAutoTitle(ctx, s.DB, user, id); err != nil {

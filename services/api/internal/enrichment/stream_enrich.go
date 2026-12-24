@@ -181,6 +181,17 @@ func reevaluateTotalsAfterLifts(ctx context.Context, db *database.DB, activityID
 	return change.EffectiveChanged, nil
 }
 
+// recheckTotalsAfterLifts re-evaluates the totals after a change of the lifts.
+func recheckTotalsAfterLifts(ctx context.Context, db *database.DB, userID, activityID string, settings StreamEnrichmentSettings) error {
+	changed, err := reevaluateTotalsAfterLifts(ctx, db, activityID, settings.Bulk, settings.DerivedFollows)
+	if err != nil || !changed || !settings.PublishRuleSources {
+		return err
+	}
+	// The queued refresh cannot run until the activity lock is released.
+	// Suppress stale load in the meantime.
+	return db.SetRuleSourcesUnavailable(ctx, userID, activityID, true, "load")
+}
+
 // StreamEnrichmentSettings contains the per-user flags that gate individual
 // stream-enrichment modules. Pass allStreamEnabled() to run every module
 // regardless of user preferences.
@@ -195,6 +206,17 @@ type StreamEnrichmentSettings struct {
 	// paths (e.g. the backfill CLI) where a single UpdateGearStats call per
 	// affected gear replaces N redundant per-activity refreshes.
 	SkipGearRefresh bool
+
+	// ReplaceLifts says that the stored lifts can belong to an earlier
+	// recording. They are removed also if the detection is switched off or the
+	// sport has no lifts, and the run waits for another detection of the
+	// activity instead of leaving the result to it.
+	ReplaceLifts bool
+
+	// Segments gathers the lifts from map data whose efforts were replaced. Set
+	// it in runs over many activities and refresh it at their end. Without it
+	// the detection refreshes the segments itself.
+	Segments *database.SegmentCollector
 
 	// ForceDisableOSMSnap preserves heuristic lift detection while disabling
 	// OSM-backed snap stages for deployment profiles without local OSM data.
@@ -219,6 +241,15 @@ type StreamEnrichmentSettings struct {
 	// (database.TotalsOptions.Bulk), whose follow-up steps send no push or
 	// e-mail notifications.
 	Bulk bool
+}
+
+func (s StreamEnrichmentSettings) liftRun() liftRun {
+	return liftRun{
+		skipGearRefresh:     s.SkipGearRefresh,
+		forceDisableOSMSnap: s.ForceDisableOSMSnap,
+		replace:             s.ReplaceLifts,
+		segments:            s.Segments,
+	}
 }
 
 // StreamSettingsFromModel converts a model.EnrichmentSettings into the smaller
@@ -315,6 +346,9 @@ func RunStreamEnrichment(ctx context.Context, db *database.DB, userID, activityI
 			"activity_id", activityID,
 			"sport_type", act.SportType,
 		)
+		if settings.ReplaceLifts {
+			return ClearLifts(ctx, db, userID, activityID, settings)
+		}
 		return nil
 	}
 	var moduleErr error
@@ -336,27 +370,26 @@ func RunStreamEnrichment(ctx context.Context, db *database.DB, userID, activityI
 				return err
 			}
 		}
-		detected, liftErr := enrichStreamLiftsOpts(ctx, db, userID, activityID, stream, settings.SkipGearRefresh, settings.ForceDisableOSMSnap)
+		lifts, liftErr := enrichStreamLiftsOpts(ctx, db, userID, activityID, stream, settings.liftRun())
 		if liftErr != nil {
 			slog.Warn("stream enrichment module failed", "module", "lifts", "activity_id", activityID, "error", liftErr)
 			if settings.FailOnModuleError {
 				moduleErr = fmt.Errorf("stream enrichment module lifts: %w", liftErr)
 			}
 		}
-		changed, err := reevaluateTotalsAfterLifts(ctx, db, activityID, settings.Bulk, settings.DerivedFollows)
-		if err != nil {
+		if err := recheckTotalsAfterLifts(ctx, db, userID, activityID, settings); err != nil {
 			return errors.Join(moduleErr, err)
 		}
-		if settings.PublishRuleSources && changed {
-			// The queued refresh cannot run until the activity lock is
-			// released. Suppress stale load in the meantime.
-			if err := db.SetRuleSourcesUnavailable(ctx, userID, activityID, true, "load"); err != nil {
-				return errors.Join(moduleErr, err)
-			}
-		}
 		completed = append(completed, "totals")
-		if detected && liftErr == nil {
+		if lifts.detected && liftErr == nil {
 			completed = append(completed, "lift")
+		}
+	} else if settings.ReplaceLifts {
+		if err := ClearLifts(ctx, db, userID, activityID, settings); err != nil {
+			slog.Warn("stream enrichment module failed", "module", "lifts", "activity_id", activityID, "error", err)
+			if settings.FailOnModuleError {
+				moduleErr = fmt.Errorf("stream enrichment module lifts: %w", err)
+			}
 		}
 	} else {
 		slog.Debug("stream enrichment module disabled, skipping",

@@ -27,11 +27,11 @@ export function usePublishSegment() {
   const publishMut = useMutation({
     mutationFn: ({ segmentId, confirmed }: PublishRequest) =>
       confirmed ? publishSegment(segmentId, { privacyZoneConfirmed: true }) : publishSegment(segmentId),
-    onSuccess: (_data, { segmentId }) => {
+    onSuccess: (data, { segmentId }) => {
       addToast({
         type: 'success',
         title: t('segmentDetail.toasts.publishSuccessTitle'),
-        message: t('segmentDetail.toasts.publishSuccessMessage'),
+        message: data.run_id ? t('segmentDetail.toasts.publishSuccessMessage') : undefined,
       })
       qc.invalidateQueries({ queryKey: ['segment', segmentId] })
       qc.invalidateQueries({ queryKey: ['segments'] })
@@ -47,13 +47,15 @@ export function usePublishSegment() {
     },
   })
 
-  function askToPublish(segment: Pick<Segment, 'id' | 'created_by'>) {
+  function askToPublish(segment: Pick<Segment, 'id' | 'created_by' | 'segment_type' | 'osm_lift_id'>) {
     const isForeignAdmin = me?.is_admin && segment.created_by !== me.user_id
     openModal({
       title: t('segmentDetail.modals.publishTitle'),
-      message: isForeignAdmin
-        ? t('segmentDetail.modals.publishAdminMessage')
-        : t('segmentDetail.modals.publishMessage'),
+      message: isImportedLift(segment)
+        ? t('segmentDetail.modals.publishLiftMessage')
+        : isForeignAdmin
+          ? t('segmentDetail.modals.publishAdminMessage')
+          : t('segmentDetail.modals.publishMessage'),
       buttons: [
         { label: t('common.cancel'), variant: 'default', onClick: () => {} },
         {

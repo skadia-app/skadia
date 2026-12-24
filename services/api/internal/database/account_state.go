@@ -19,7 +19,7 @@ func noDeletedAccountSQL(userID string) string {
 // Imported lifts stay: they belong to whoever imported them first only
 // technically.
 func segmentKeptSQL(segments string) string {
-	return "(" + importedLiftSQL(segments) + " OR " + accountNotDeletedSQL(segments+".created_by") + ")"
+	return "(" + ImportedLiftSQL(segments) + " OR " + accountNotDeletedSQL(segments+".created_by") + ")"
 }
 
 // keptForViewerSQL applies one of the conditions above unless the viewer also

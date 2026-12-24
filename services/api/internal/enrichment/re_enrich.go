@@ -38,11 +38,18 @@ func ReEnrichBatch(ctx context.Context, db *database.DB, events event.AnalyticsI
 
 	sem := make(chan struct{}, reEnrichWorkers)
 	var wg sync.WaitGroup
+	var segments database.SegmentCollector
+	refreshSegments := func() {
+		if err := segments.Refresh(ctx, db); err != nil {
+			slog.Warn("re-enrich: refresh of the segments failed", "user_id", userID, "error", err)
+		}
+	}
 
 	for _, actID := range activityIDs {
 		select {
 		case <-ctx.Done():
 			wg.Wait()
+			refreshSegments()
 			_ = db.CompleteBackgroundJob(ctx, jobID, true, "aborted: shutdown")
 			return
 		case sem <- struct{}{}:
@@ -51,7 +58,7 @@ func ReEnrichBatch(ctx context.Context, db *database.DB, events event.AnalyticsI
 		wg.Go(func() {
 			defer func() { <-sem }()
 
-			if err := reEnrichActivity(ctx, db, userID, actID, modules, enrichSettings, graphReader); err != nil {
+			if err := reEnrichActivity(ctx, db, userID, actID, modules, enrichSettings, graphReader, &segments); err != nil {
 				slog.Error("re-enrich: activity failed",
 					"activity_id", actID, "error", err)
 				errors.Add(1)
@@ -68,6 +75,7 @@ func ReEnrichBatch(ctx context.Context, db *database.DB, events event.AnalyticsI
 	}
 
 	wg.Wait()
+	refreshSegments()
 
 	// Finalize
 	hasErrors := errors.Load() > 0
@@ -97,7 +105,7 @@ func ReEnrichBatch(ctx context.Context, db *database.DB, events event.AnalyticsI
 // Each module is self-contained — it deletes its own old data before inserting
 // new data. No pre-delete step is needed here.
 func reEnrichActivity(ctx context.Context, db *database.DB, userID, activityID string,
-	modules []string, settings *model.EnrichmentSettings, graphReader routing.GraphReader) error {
+	modules []string, settings *model.EnrichmentSettings, graphReader routing.GraphReader, segments *database.SegmentCollector) error {
 
 	// Determine which module types are requested
 	hasStream := containsAny(modules, "ascents", "stops", "intervals")
@@ -146,7 +154,7 @@ func reEnrichActivity(ctx context.Context, db *database.DB, userID, activityID s
 		// intervals then read the effective stream.
 		if slices.Contains(modules, "lifts") && streamSettings.EnableLiftDetection {
 			// Use pre-loaded settings (avoids one SELECT per activity).
-			// Activity override pointers are resolved inside enrichStreamLiftsCore
+			// Activity override pointers are resolved inside detectStreamLifts
 			// after GetActivity (which the core runs for sport-type gating).
 			liftSettings := settings
 			if liftSettings == nil {
@@ -156,7 +164,7 @@ func reEnrichActivity(ctx context.Context, db *database.DB, userID, activityID s
 				}
 			}
 			if liftSettings != nil {
-				if err := enrichStreamLiftsCore(ctx, db, userID, activityID, stream, false, false, liftSettings); err != nil {
+				if _, err := detectStreamLifts(ctx, db, userID, activityID, stream, liftRun{segments: segments}, liftSettings); err != nil {
 					slog.Warn("re-enrich: lifts failed", "activity_id", activityID, "error", err)
 				}
 				// Failure is already logged inside reevaluateTotalsAfterLifts.

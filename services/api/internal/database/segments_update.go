@@ -102,7 +102,7 @@ func lockSegmentForUpdateTx(ctx context.Context, tx pgx.Tx, segmentID, userID st
 	var state segmentUpdateState
 	var predicates []byte
 	err := tx.QueryRow(ctx, `
-		SELECT s.created_by, `+importedLiftSQL("s")+`, s.zone_hidden_at IS NOT NULL, COALESCE(s.visibility, 'public'), s.access_scope_id,
+		SELECT s.created_by, `+ImportedLiftSQL("s")+`, s.zone_hidden_at IS NOT NULL, COALESCE(s.visibility, 'public'), s.access_scope_id,
 		       s.segment_type, s.segment_type_meta, s.allowed_predicates, s.bidirectional
 		FROM segments s
 		WHERE s.id = $1 AND ($3 OR s.created_by = $2)

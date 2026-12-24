@@ -162,7 +162,7 @@ export default function SegmentDetailPage() {
               <Pencil size={14} /> {t('segmentDetail.actions.edit')}
             </button>
           )}
-          {segmentRecomputeAvailable && (
+          {segmentRecomputeAvailable && !isImportedLift(segment) && (
             <button
               onClick={() => {
                 if (!isRecomputing) recomputeMut.mutate()

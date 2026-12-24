@@ -24,6 +24,12 @@ func (r *activityRecompute) enrichActivity(ctx context.Context, finalData *model
 			return err
 		}
 	}
+	// With GPS the detection replaces the lifts in one step.
+	if r.scope.doLifts && !finalData.HasGPS {
+		if err := enrichment.ClearLifts(ctx, r.h.DB, r.userID, r.activityID, enrichment.StreamEnrichmentSettings{Bulk: r.bulk, Segments: r.segments, PublishRuleSources: true}); err != nil {
+			return err
+		}
+	}
 	if r.scope.doSpeedSmooth {
 		if err := r.smoothSpeed(ctx, smoothWindow); err != nil {
 			return err
@@ -139,6 +145,8 @@ func (r *activityRecompute) enrichStreams(ctx context.Context) error {
 	stream.FailOnModuleError = true
 	stream.PublishRuleSources = true
 	stream.Bulk = r.bulk
+	stream.ReplaceLifts = r.scope.doLifts
+	stream.Segments = r.segments
 	if err := enrichment.RunStreamEnrichment(ctx, r.h.DB, r.userID, r.activityID, stream); err != nil {
 		slog.Warn("reprocess stream enrichment failed", "activity_id", r.activityID, "error", err)
 	}
@@ -220,28 +228,6 @@ func (r *activityRecompute) clearGeoData(ctx context.Context) error {
 	}
 	if r.scope.doSettlements {
 		geoBatch.Queue("DELETE FROM activity_geo_tags WHERE activity_id = $1 AND category = 'settlement'", r.activityID)
-	}
-	if r.scope.doLifts {
-		// Keep rejected candidates as audit records for the owner.
-		geoBatch.Queue(`DELETE FROM activity_lift_candidates
-				WHERE activity_id = $1 AND NOT rejected_by_user
-				AND EXISTS (SELECT 1 FROM activities a WHERE a.id = $1 AND a.user_id = $2)`,
-			r.activityID, r.userID)
-		// Detach rejected candidates before retiring the old efforts.
-		geoBatch.Queue(`UPDATE activity_lift_candidates
-				SET segment_effort_id = NULL
-				WHERE activity_id = $1 AND rejected_by_user = true
-				AND EXISTS (SELECT 1 FROM activities a WHERE a.id = $1 AND a.user_id = $2)`,
-			r.activityID, r.userID)
-		geoBatch.Queue(`UPDATE segment_efforts
-				SET superseded_at = NOW(),
-				    superseded_reason = 'admin_correction',
-				    superseded_by_effort_id = NULL
-				WHERE activity_id = $1
-				AND superseded_at IS NULL
-				AND segment_id IN (SELECT id FROM segments WHERE segment_type = 'lift')
-				AND EXISTS (SELECT 1 FROM activities a WHERE a.id = $1 AND a.user_id = $2)`,
-			r.activityID, r.userID)
 	}
 	if geoBatch.Len() > 0 {
 		if err := r.h.DB.Pool.SendBatch(ctx, geoBatch).Close(); err != nil {

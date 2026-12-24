@@ -6259,6 +6259,7 @@
       "showAnyway": "Mostra comunque",
       "publishTitle": "Pubblicare il segmento?",
       "publishAdminMessage": "Azione admin: stai pubblicando un segmento di un altro utente. Dopo la pubblicazione tutti gli utenti potranno vederlo e tutte le attività saranno matchate retroattivamente. Il creatore non verrà notificato.",
+      "publishLiftMessage": "Dopo la pubblicazione tutti gli utenti potranno vedere questo impianto di risalita. I tempi delle risalite rilevate restano invariati.",
       "publishMessage": "Dopo la pubblicazione tutti gli utenti potranno vedere il segmento. Verrà avviato un job Recompute.",
       "deleteTitle": "Eliminare il segmento?",
       "deleteMessage": "L'eliminazione non può essere annullata."

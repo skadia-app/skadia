@@ -2,8 +2,10 @@ package enrichment
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1102,27 +1104,46 @@ func TestDetectStreamLiftsSkipsWhileTheLiftLockIsHeld(t *testing.T) {
 		t.Fatalf("lift lock: %v, %v", holder, err)
 	}
 	defer holder.Unlock()
-	detected, err := detectStreamLifts(ctx, db, user, activity, nil, true, false, settings)
-	if err != nil || detected {
-		t.Fatalf("detect while the lock is held = %t, %v; want false without an error", detected, err)
+	result, err := detectStreamLifts(ctx, db, user, activity, nil, liftRun{skipGearRefresh: true}, settings)
+	if err != nil || result.detected {
+		t.Fatalf("detect while the lock is held = %+v, %v; want no detection and no error", result, err)
 	}
 	if n := stored(); n != 3 {
 		t.Fatalf("candidates after the skipped run = %d, want 3", n)
 	}
 
+	// The holder can have read an earlier recording. A run that has to replace
+	// its lifts waits, and reports a lock that stays held.
+	limited, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	if result, err := detectStreamLifts(limited, db, user, activity, nil, liftRun{replace: true}, settings); err == nil {
+		t.Fatalf("replace while the lock is held = %+v without an error", result)
+	}
+	done := make(chan error, 1)
+	go func() {
+		result, err := detectStreamLifts(ctx, db, user, activity, nil, liftRun{skipGearRefresh: true, replace: true}, settings)
+		if err == nil && !result.detected {
+			err = errors.New("no detection")
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("replacing run ended while the lock was held: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
 	if !holder.Unlock() {
 		t.Fatal("release not confirmed")
 	}
-	detected, err = detectStreamLifts(ctx, db, user, activity, nil, true, false, settings)
-	if err != nil || !detected {
-		t.Fatalf("detect after the release = %t, %v; want true", detected, err)
+	if err := <-done; err != nil {
+		t.Fatalf("replace after the release: %v", err)
 	}
 	if n := stored(); n != 0 {
 		t.Fatalf("candidates after the run = %d, want 0", n)
 	}
 }
 
-func TestLiftCleanupPreservesRejectedAuditAndNonLiftEfforts(t *testing.T) {
+func TestLiftCleanupPreservesRejectedAuditAndOtherEfforts(t *testing.T) {
 	for _, heuristic := range []bool{false, true} {
 		t.Run(fmt.Sprintf("heuristic=%t", heuristic), func(t *testing.T) {
 			pool := liftTestPool(t)
@@ -1137,10 +1158,17 @@ func TestLiftCleanupPreservesRejectedAuditAndNonLiftEfforts(t *testing.T) {
 			if _, err := pool.Exec(ctx, `UPDATE segments SET segment_type='standard' WHERE id=$1`, candidates[2].SegmentID); err != nil {
 				t.Fatal(err)
 			}
+			// Neither is an effort on a lift the user drew.
+			if _, err := pool.Exec(ctx, `UPDATE segments SET osm_lift_id=NULL WHERE id=$1`, candidates[1].SegmentID); err != nil {
+				t.Fatal(err)
+			}
 			settings := &model.EnrichmentSettings{EnableLiftDetection: true, EnableLiftDetectionHeuristic: heuristic}
-			detected, err := detectStreamLifts(ctx, db, user, activity, nil, true, false, settings)
-			if err != nil || detected != heuristic {
-				t.Fatalf("detect = %t, %v", detected, err)
+			result, err := detectStreamLifts(ctx, db, user, activity, nil, liftRun{skipGearRefresh: true}, settings)
+			if err != nil || result.detected != heuristic || result.cleared == heuristic {
+				t.Fatalf("detect = %+v, %v", result, err)
+			}
+			if !slices.Equal(result.segmentIDs, []string{candidates[0].SegmentID}) {
+				t.Errorf("changed segments = %v, want the imported lift %s", result.segmentIDs, candidates[0].SegmentID)
 			}
 			var count int
 			var unlinked bool
@@ -1150,15 +1178,70 @@ func TestLiftCleanupPreservesRejectedAuditAndNonLiftEfforts(t *testing.T) {
 			if count != 1 || !unlinked {
 				t.Fatalf("audit count=%d unlinked=%t", count, unlinked)
 			}
-			var segment string
-			if err := pool.QueryRow(ctx, `SELECT count(*),min(segment_id::text) FROM segment_efforts WHERE activity_id=$1`, activity).Scan(&count, &segment); err != nil {
+			var onImported bool
+			if err := pool.QueryRow(ctx, `SELECT count(*),bool_or(segment_id=$2) FROM segment_efforts WHERE activity_id=$1`, activity, candidates[0].SegmentID).Scan(&count, &onImported); err != nil {
 				t.Fatal(err)
 			}
-			if count != 1 || segment != candidates[2].SegmentID {
-				t.Fatalf("remaining efforts=%d segment=%s", count, segment)
+			if count != 2 || onImported {
+				t.Fatalf("remaining efforts=%d on the imported lift=%t", count, onImported)
 			}
 		})
 	}
+}
+
+// The stored count of a lift follows its efforts. The sport of a new recording
+// can have no lifts; only a run that replaces the old ones removes them then.
+func TestReplacedRecordingWithoutLiftSport(t *testing.T) {
+	pool := liftTestPool(t)
+	user, activity, candidates, _ := liftBatchFixture(t, pool)
+	db := &database.DB{Pool: pool}
+	seedLiftBatch(t, db, user, activity, candidates)
+	lift := candidates[0].SegmentID
+	if _, err := pool.Exec(t.Context(), `UPDATE activities SET sport_type='running', visibility='public' WHERE id=$1`, activity); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RefreshSegmentResults(t.Context(), lift); err != nil {
+		t.Fatal(err)
+	}
+	for _, replace := range []bool{false, true} {
+		settings := &model.EnrichmentSettings{EnableLiftDetection: true, EnableLiftDetectionHeuristic: true}
+		if _, err := detectStreamLifts(t.Context(), db, user, activity, nil, liftRun{replace: replace}, settings); err != nil {
+			t.Fatal(err)
+		}
+		var count int
+		if err := pool.QueryRow(t.Context(), `SELECT effort_count FROM segments WHERE id=$1`, lift).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		if want := map[bool]int{false: 1, true: 0}[replace]; count != want {
+			t.Errorf("effort count of the lift = %d (replaced: %t), want %d", count, replace, want)
+		}
+	}
+}
+
+// A withdrawn version of an imported lift is not used, also when it has the
+// highest number.
+func TestLiftCandidatesSkipWithdrawnVersion(t *testing.T) {
+	pool := liftTestPool(t)
+	user, activity, candidates, _ := liftBatchFixture(t, pool)
+	if _, err := pool.Exec(t.Context(), `
+		INSERT INTO segment_versions (segment_id, version_number, track, valid_from, created_by, validity_basis)
+		SELECT segment_id, 2, track, valid_from, created_by, 'rollback_retired' FROM segment_versions WHERE id=$1`,
+		candidates[0].SegmentVersionID); err != nil {
+		t.Fatal(err)
+	}
+	found, err := loadOSMLiftCandidates(t.Context(), &database.DB{Pool: pool}, activity, user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range found {
+		if c.SegmentID == candidates[0].SegmentID {
+			if c.SegmentVersionID != candidates[0].SegmentVersionID {
+				t.Fatalf("version = %s, want the first one", c.SegmentVersionID)
+			}
+			return
+		}
+	}
+	t.Fatalf("lift is missing in %d candidates", len(found))
 }
 
 func TestStage3BatchPersistsMatchingEffortAuditValues(t *testing.T) {
@@ -1202,9 +1285,9 @@ func TestPureOSMLiftsUsePersistedStreamWithNonemptyInput(t *testing.T) {
 	// Deliberately unrelated in-memory samples must not replace the raw DB
 	// windows used by Stage 3 while heuristic detection is off.
 	stream := []EnrichmentStreamPoint{{Time: base, Lat: new(10.0), Lng: new(20.0), AltitudeM: new(9000.0)}, {Time: base.Add(time.Minute), Lat: new(10.001), Lng: new(20.001), AltitudeM: new(10000.0)}}
-	detected, err := detectStreamLifts(t.Context(), db, user, activity, stream, true, false, settings)
-	if err != nil || !detected {
-		t.Fatalf("detect = %t, %v", detected, err)
+	result, err := detectStreamLifts(t.Context(), db, user, activity, stream, liftRun{skipGearRefresh: true}, settings)
+	if err != nil || !result.detected {
+		t.Fatalf("detect = %+v, %v", result, err)
 	}
 	assertLiftBatchPairs(t, pool, activity, candidates, base)
 }

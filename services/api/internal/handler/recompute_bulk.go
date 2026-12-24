@@ -15,31 +15,13 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
-// segCollector accumulates segment IDs that need rank updates across concurrent
-// reprocessActivity calls. When non-nil it is passed to reprocessActivity to
-// defer ranking until after all workers complete.
-type segCollector struct {
-	m sync.Map // key: segmentID (string) → struct{}
-}
-
-// add records a segment ID for deferred ranking.
-func (c *segCollector) add(segID string) { c.m.Store(segID, struct{}{}) }
-
-// forEach iterates over all collected segment IDs.
-func (c *segCollector) forEach(fn func(segID string)) {
-	c.m.Range(func(k, _ any) bool {
-		fn(k.(string))
-		return true
-	})
-}
-
 // runBulkRecompute recomputes the activities of userID that filter selects,
 // with scope (nil = all), on RECOMPUTE_WORKERS workers. It reports the total
 // and the progress (processed + failed) to r and keeps the message
 // workshopOperations.reprocess.run.done {processed, failed, total} current,
 // so that the status of a running recompute can be read on every instance.
-// Segment ranks are updated once per affected segment after the workers
-// finished, and one analytics invalidation is published.
+// The stored results of each affected segment are refreshed once after the
+// workers finished, also after a stop, and one analytics invalidation is published.
 //
 // err is the cause of a cancelled ctx (the run stops dispatching and waits
 // for the activities in work), an error listing the activities, or, when
@@ -84,7 +66,7 @@ func (h *Handler) runBulkRecompute(ctx context.Context, userID string, filter da
 
 	sem := make(chan struct{}, workers)
 	var wg sync.WaitGroup
-	var coll segCollector
+	var segments database.SegmentCollector
 dispatch:
 	for _, id := range ids {
 		if ctx.Err() != nil {
@@ -97,8 +79,8 @@ dispatch:
 		}
 		wg.Go(func() {
 			defer func() { <-sem }()
-			run := activityRecompute{h: h, activityID: id, userID: userID, bulk: true}
-			rerr := run.execute(ctx, scope, 0, &coll)
+			run := activityRecompute{h: h, activityID: id, userID: userID, bulk: true, segments: &segments}
+			rerr := run.execute(ctx, scope, 0)
 			if rerr != nil {
 				slog.Error("reprocess-all: activity failed", "id", id, "error", rerr)
 			}
@@ -138,6 +120,11 @@ dispatch:
 	wg.Wait()
 	r.SetProgress(int64(processed + failed))
 
+	// Each affected segment once, however many activities matched it.
+	if err := segments.Refresh(ctx, h.DB); err != nil {
+		slog.Warn("reprocess-all: refresh of the segments failed", "user_id", userID, "error", err)
+	}
+
 	// One analytics invalidation for the whole run (per activity it was
 	// suppressed with skipAnalyticsEvent).
 	if h.AnalyticsInvalidator != nil {
@@ -150,17 +137,6 @@ dispatch:
 			"failed", failed, "cause", context.Cause(ctx))
 		return processed, failed, context.Cause(ctx)
 	}
-
-	// Deferred segment ranking: rank each affected segment exactly once,
-	// regardless of how many activities matched it.
-	coll.forEach(func(segID string) {
-		if rerr := h.DB.UpdateSegmentEffortRanks(ctx, segID); rerr != nil {
-			slog.Warn("reprocess-all: deferred segment ranking failed", "segment_id", segID, "error", rerr)
-		}
-		if _, err := h.DB.RebuildTargetObservationsFromSegmentEfforts(ctx, segID, 1000); err != nil {
-			slog.Warn("reprocess-all: rebuild target observations failed", "segment_id", segID, "error", err)
-		}
-	})
 
 	slog.Info("reprocess-all: finished", "user_id", userID, "total", total, "processed", processed,
 		"failed", failed, "workers", workers, "duration", time.Since(started).Round(time.Second))

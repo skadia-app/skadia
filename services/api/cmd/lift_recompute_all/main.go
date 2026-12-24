@@ -174,6 +174,8 @@ func run(ctx context.Context, cfg runConfig) int {
 		// when --max-parallel > 1; the single-threaded path uses it directly.
 		mu            sync.Mutex
 		affectedGears = make(map[string]struct{})
+		// The lifts whose efforts changed.
+		segments database.SegmentCollector
 	)
 
 	for _, userID := range userIDs {
@@ -236,7 +238,7 @@ func run(ctx context.Context, cfg runConfig) int {
 
 			if cfg.maxParallel <= 1 {
 				for i, act := range page {
-					deleted, gearIDs, err := processActivity(ctx, db, act, userID, logID)
+					deleted, gearIDs, err := processActivity(ctx, db, act, userID, logID, &segments)
 					results[i] = result{deleted: deleted, gearIDs: gearIDs, err: err, actID: act.ID}
 				}
 			} else {
@@ -244,7 +246,7 @@ func run(ctx context.Context, cfg runConfig) int {
 				g.SetLimit(cfg.maxParallel)
 				for i, act := range page {
 					g.Go(func() error {
-						deleted, gearIDs, err := processActivity(gctx, db, act, userID, logID)
+						deleted, gearIDs, err := processActivity(gctx, db, act, userID, logID, &segments)
 						results[i] = result{deleted: deleted, gearIDs: gearIDs, err: err, actID: act.ID}
 						return nil // collect errors in result, not via errgroup
 					})
@@ -316,6 +318,12 @@ func run(ctx context.Context, cfg runConfig) int {
 		}
 	}
 
+	// The same applies to the ranks and counts of the lifts.
+	segmentErr := segments.Refresh(ctx, db)
+	if segmentErr != nil {
+		slog.Warn("lift segment refresh failed", "error", segmentErr)
+	}
+
 	// Run the acknowledged-at backfill after re-enrichment for both
 	// --all-users and --user-id paths.
 	var ackUserID *string
@@ -335,9 +343,10 @@ func run(ctx context.Context, cfg runConfig) int {
 		"errors", totalErrors,
 		"gear_updates", len(affectedGears),
 		"gear_errors", gearErrors,
+		"segments_refreshed", segmentErr == nil,
 	)
 
-	if totalErrors > 0 || gearErrors > 0 {
+	if totalErrors > 0 || gearErrors > 0 || segmentErr != nil {
 		return 1
 	}
 	return 0
@@ -394,6 +403,7 @@ func processActivity(
 	act liftEligibleActivity,
 	userID string,
 	logID func(string) string,
+	segments *database.SegmentCollector,
 ) (int, []string, error) {
 	// SkipGearRefresh=true: gear stats are refreshed once per affected gear
 	// in the post-loop gear usage refresh rather than per activity. This
@@ -401,6 +411,7 @@ func processActivity(
 	settings := enrichment.StreamEnrichmentSettings{
 		EnableLiftDetection: true,
 		SkipGearRefresh:     true,
+		Segments:            segments,
 		Bulk:                true,
 	}
 	if err := enrichment.RunStreamEnrichment(ctx, db, userID, act.ID, settings); err != nil {

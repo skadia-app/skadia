@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"fmt"
+	"log/slog"
 )
 
 // ResetSoftRejectedLiftCandidates clears the rejected_by_user flag on every
@@ -192,11 +193,11 @@ func (db *DB) AcknowledgeLifts(ctx context.Context, userID, activityID string) e
 //
 //   - DELETE all activity_lift_candidates rows of the activity (including
 //     soft-rejected ones — the user is opting back in to a clean slate).
-//   - DELETE all coupled lift segment_efforts rows (segment_type='lift')
-//     for the activity. There is no DB-level FK from
-//     activity_lift_candidates.segment_effort_id to segment_efforts (the
-//     hypertable's composite PK is not referenceable; see migration 000357
-//     comment), so the DELETE is explicit.
+//   - DELETE all segment_efforts rows of the activity on lifts imported from
+//     map data; efforts on lifts a user drew belong to ordinary matching.
+//     There is no DB-level FK from activity_lift_candidates.segment_effort_id
+//     to segment_efforts (the hypertable's composite PK is not referenceable;
+//     see migration 000357 comment), so the DELETE is explicit.
 //   - SET activities.lifts_acknowledged_at = NULL.
 //
 // The transaction commits these mutations atomically. Re-enrichment is
@@ -208,7 +209,7 @@ func (db *DB) AcknowledgeLifts(ctx context.Context, userID, activityID string) e
 // 0-row UPDATE → pgx.ErrNoRows → handler maps to 404.
 //
 // lift review workflow
-func (db *DB) RecalculateActivityLifts(ctx context.Context, userID, activityID string) error {
+func (db *DB) RecalculateActivityLifts(ctx context.Context, userID, activityID string, segments *SegmentCollector) error {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("recalculate activity lifts: begin tx: %w", err)
@@ -228,6 +229,12 @@ func (db *DB) RecalculateActivityLifts(ctx context.Context, userID, activityID s
 		return err
 	}
 
+	// After the activity row, like the writers of tracks, and before the
+	// candidates and efforts, like the lift detection.
+	if err := LockSegmentEffortReplacementTx(ctx, tx, activityID, userID); err != nil {
+		return fmt.Errorf("recalculate activity lifts: %w", err)
+	}
+
 	// Hard-DELETE all candidates (including rejected ones — explicit reset).
 	if _, err := tx.Exec(ctx, `
 		DELETE FROM activity_lift_candidates
@@ -239,12 +246,16 @@ func (db *DB) RecalculateActivityLifts(ctx context.Context, userID, activityID s
 	// Hard-DELETE coupled lift segment_efforts. Mirrors the join shape used
 	// in enrichStreamLifts (lift_enrich.go) so re-enrichment runs against
 	// an empty slate.
+	liftIDs, err := ImportedLiftSegmentIDs(ctx, tx, activityID)
+	if err != nil {
+		return fmt.Errorf("recalculate activity lifts: %w", err)
+	}
 	if _, err := tx.Exec(ctx, `
 		DELETE FROM segment_efforts se
 		USING segments s
 		WHERE se.activity_id = $1
 		  AND s.id = se.segment_id
-		  AND s.segment_type = 'lift'
+		  AND `+ImportedLiftSQL("s")+`
 	`, activityID); err != nil {
 		return fmt.Errorf("recalculate activity lifts: delete lift segment_efforts: %w", err)
 	}
@@ -257,5 +268,9 @@ func (db *DB) RecalculateActivityLifts(ctx context.Context, userID, activityID s
 		return fmt.Errorf("recalculate activity lifts: commit: %w", err)
 	}
 	db.afterLiftStatsCommit(ctx, userID, activityID, gearIDs)
+	// The next detection only sees the lifts it finds, not the ones removed here.
+	if err := db.SegmentEffortsChanged(ctx, segments, liftIDs...); err != nil {
+		slog.Warn("recalculate activity lifts: refresh of the segments failed", "activity_id", activityID, "error", err)
+	}
 	return nil
 }

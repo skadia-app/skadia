@@ -6259,6 +6259,7 @@
       "showAnyway": "Mostrar de todos modos",
       "publishTitle": "¿Publicar segmento?",
       "publishAdminMessage": "Como administrador, vas a publicar un segmento de otro usuario. Todos los usuarios podrán verlo y se buscarán coincidencias en todas las actividades anteriores. El creador no recibirá ninguna notificación.",
+      "publishLiftMessage": "Todos los usuarios podrán ver este remonte. Los tiempos de los trayectos detectados no cambian.",
       "publishMessage": "Todos los usuarios podrán ver el segmento. Se iniciará un job de recálculo.",
       "deleteTitle": "¿Eliminar segmento?",
       "deleteMessage": "La eliminación no se puede deshacer."

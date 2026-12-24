@@ -19,7 +19,7 @@ import (
 
 // Match against the stored activity first. Rules may change its sport or
 // totals, so all dependent outputs use the refreshed row after those rules.
-func (r *activityRecompute) reconcileActivity(ctx context.Context, finalData *model.ActivityData, segColl *segCollector) error {
+func (r *activityRecompute) reconcileActivity(ctx context.Context, finalData *model.ActivityData) error {
 	activity, err := r.reload(ctx)
 	if err != nil {
 		return err
@@ -27,7 +27,7 @@ func (r *activityRecompute) reconcileActivity(ctx context.Context, finalData *mo
 	if r.scope.doSegments {
 		matchCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
 		sportType, subType := segmentMatchSportTupleForReprocess(nil, activity)
-		segmentErr := matchActivitySegments(matchCtx, r.h.DB, r.activityID, r.userID, sportType, subType, activity.GearID, activity.StartedAt, segColl)
+		segmentErr := matchActivitySegments(matchCtx, r.h.DB, r.activityID, r.userID, sportType, subType, activity.GearID, activity.StartedAt, r.segments)
 		lapErr := DetectAndStoreLaps(matchCtx, r.h.DB, r.activityID, r.userID)
 		cancel()
 		if err := errors.Join(segmentErr, lapErr); err != nil {
@@ -188,7 +188,7 @@ func (h *Handler) recomputeBestEffortsAndRunningForm(
 //
 // Callers MUST invoke this outside WithActivityStreamsLock so no nested
 // transaction or lock re-entry occurs.
-func (h *Handler) recomputeDerivedFromStoredStreams(ctx context.Context, activityID, userID, sportType string, hasGPS bool) error {
+func (h *Handler) recomputeDerivedFromStoredStreams(ctx context.Context, activityID, userID, sportType string, hasGPS bool, segments *database.SegmentCollector) error {
 	var errs []error
 	// Stream enrichment first: its lift detection re-evaluates the totals,
 	// which the best efforts below read through the effective stream.
@@ -200,6 +200,7 @@ func (h *Handler) recomputeDerivedFromStoredStreams(ctx context.Context, activit
 		streamSettings.SkipGearRefresh = true
 		// The stream dedup job runs over many activities.
 		streamSettings.Bulk = true
+		streamSettings.Segments = segments
 		streamSettings.ForceDisableOSMSnap = h.featureNotAvailableReasonWithContext(ctx, capabilities.KeyOSMLiftSnap) != ""
 		if err := enrichment.RunStreamEnrichment(ctx, h.DB, userID, activityID, streamSettings); err != nil {
 			slog.Warn("stream dedup: stream enrichment failed (non-fatal)", "activity_id", activityID, "error", err)

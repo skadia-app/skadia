@@ -6259,6 +6259,7 @@
       "showAnyway": "Show it anyway",
       "publishTitle": "Publish segment?",
       "publishAdminMessage": "Admin action: you are publishing a segment owned by another user. All users can see it afterwards, and all activities will be matched retroactively. The creator will not be notified.",
+      "publishLiftMessage": "All users can see this lift afterwards. The times of the detected lift rides stay as they are.",
       "publishMessage": "All users can see the segment afterwards. A Recompute job will be started.",
       "deleteTitle": "Delete segment?",
       "deleteMessage": "Deleting cannot be undone."
