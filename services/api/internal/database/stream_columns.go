@@ -98,10 +98,7 @@ func streamPointScanDest(s *model.StreamPoint) []any {
 }
 
 // streamResponseScanDest returns the scan destinations of
-// streamPointColumnsSQL for one API stream row. model.StreamResponse has the
-// fields of model.StreamPoint in the same order and differs only in its
-// struct tags, so the conversion compiles exactly as long as both structs
-// stay in step, and the field list of streamPointScanDest serves both.
+// streamPointColumnsSQL for one API stream row.
 func streamResponseScanDest(s *model.StreamResponse) []any {
 	return streamPointScanDest((*model.StreamPoint)(s))
 }
