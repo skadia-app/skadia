@@ -387,6 +387,7 @@
       "secret_required_for_new_host": "Der gespeicherte Schlüssel gilt nur für den bisherigen Server. Trage den Schlüssel für die neue Adresse ein",
       "encryption_not_configured": "Skadia kann den Schlüssel nicht sicher speichern. Ein Administrator muss die Umgebungsvariable SETTINGS_ENCRYPTION_KEY setzen und Skadia neu starten",
       "duplicate_name": "Name bereits vergeben",
+      "key_collision": "Skadia kann aus diesem Namen keine eindeutige Kennung bilden. Wähle einen Namen, der anders beginnt und lateinische Buchstaben oder Ziffern enthält.",
       "rate_limited": "Zu viele Anfragen in kurzer Zeit. Warte kurz und versuche es noch einmal.",
       "unknown": "Der Layer konnte nicht gespeichert werden. Versuche es später noch einmal."
     },
@@ -407,6 +408,9 @@
     },
     "changedMeanwhile": "Der Layer wurde inzwischen geändert. Öffne ihn erneut und wiederhole deine Änderung.",
     "deletedMeanwhile": "Der Layer wurde inzwischen gelöscht.",
+    "deleteFailed": "Der Layer konnte nicht gelöscht werden. Versuche es später noch einmal.",
+    "sortFailed": "Die Reihenfolge konnte nicht gespeichert werden. Versuche es später noch einmal.",
+    "sortOutdated": "Die Reihenfolge wurde nicht gespeichert, weil inzwischen ein Layer gelöscht wurde. Versuche es noch einmal.",
     "labelsPeaks": {
       "label": "Basiskarte zeigt Gipfelnamen",
       "hint": "Kreuze das an, wenn diese Basiskarte die Namen von Gipfeln selbst anzeigt. Skadia schreibt Gipfelnamen dann nur dort, wo sie gebraucht werden."

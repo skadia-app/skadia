@@ -6,6 +6,7 @@ import {
   formArea,
   layerFormProblems,
   layerFormValues,
+  layerListError,
   layerToForm,
   layerSaveErrorText,
   newLayerFormValues,
@@ -13,7 +14,8 @@ import {
   usesSecret,
   zoomLimitsInvalid,
 } from './mapLayerForm'
-import { createInstance } from 'i18next'
+import { createInstance, type TFunction } from 'i18next'
+import { ApiError } from '@/api/client'
 import deLocale from '@/i18n/locales/de.json'
 import enLocale from '@/i18n/locales/en.json'
 import frLocale from '@/i18n/locales/fr.json'
@@ -241,6 +243,18 @@ describe('mapLayerForm', () => {
     const style = { source_kind: 'vector_style', style_url: 'https://maps.example.org/style.json' }
     expect(problems({ ...style, url_template: 'x', min_zoom: '9', max_zoom: '3', bounds_west: '10' })).toEqual(none)
     expect(problems({ ...style, style_url: '' })).toEqual({ ...none, any: true })
+  })
+
+  it('explains why deleting or sorting layers failed', () => {
+    const t = ((key: string) => key) as TFunction
+    const text = (status: number, json: Record<string, unknown> | undefined, action: 'delete' | 'sort') =>
+      layerListError(new ApiError(status, 'raw answer', json), action, t)
+    expect(text(404, { error: 'not_found' }, 'delete')).toBe('mapLayers.deletedMeanwhile')
+    expect(text(422, { error: 'item_not_found' }, 'sort')).toBe('mapLayers.sortOutdated')
+    expect(text(429, undefined, 'sort')).toBe('mapLayers.saveErrors.rate_limited')
+    expect(text(409, { error: 'serialization_retry_exhausted' }, 'sort')).toBe('mapLayers.sortFailed')
+    expect(layerListError(new Error('no connection'), 'delete', t)).toBe('mapLayers.deleteFailed')
+    expect(layerSaveErrorText('key_collision', t)).toBe('mapLayers.saveErrors.key_collision')
   })
 
   it.each(Object.entries({ de: deLocale, en: enLocale, fr: frLocale, it: itLocale, es: esLocale }))(

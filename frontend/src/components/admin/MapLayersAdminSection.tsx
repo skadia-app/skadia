@@ -43,6 +43,7 @@ import {
   layerFormProblems,
   layerFormValues,
   newLayerFormValues,
+  layerListError,
   layerSaveError,
   layerToForm,
   type MapLayerForm,
@@ -74,7 +75,6 @@ function mapLayerLabels(t: TFunction) {
     toastUpdated: t('mapLayersAdmin.toasts.updated'),
     toastDeleted: t('mapLayersAdmin.toasts.deleted'),
     toastSortSaved: t('mapLayersAdmin.toasts.sortSaved'),
-    toastError: t('common.viewLoadError'),
     fieldRole: t('mapLayersAdmin.fields.role'),
     fieldRoleBase: t('mapLayersAdmin.fields.roleBase'),
     fieldRoleOverlay: t('mapLayersAdmin.fields.roleOverlay'),
@@ -382,8 +382,8 @@ export function MapLayersAdminSection() {
       setDeleteTarget(null)
     },
     onError: (err: unknown) => {
-      const msg = err instanceof Error ? err.message : String(err)
-      addToast({ type: 'error', title: labels.toastError, message: msg, duration: 0 })
+      addToast({ type: 'error', title: layerListError(err, 'delete', t), duration: 0 })
+      void invalidateMapLayers(qc)
       setDeleteTarget(null)
     },
   })
@@ -396,8 +396,8 @@ export function MapLayersAdminSection() {
       return invalidateMapLayers(qc)
     },
     onError: (err: unknown) => {
-      const msg = err instanceof Error ? err.message : String(err)
-      addToast({ type: 'error', title: labels.toastError, message: msg, duration: 0 })
+      addToast({ type: 'error', title: layerListError(err, 'sort', t), duration: 0 })
+      void invalidateMapLayers(qc)
     },
   })
 

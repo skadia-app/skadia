@@ -143,6 +143,17 @@ describe('SystemLayerVisibilityAdminSection', () => {
     )
   })
 
+  it('shows the stored value again when a change could not be saved', async () => {
+    mockPatchSystemLayerVisibility.mockRejectedValueOnce(new Error('raw answer'))
+    render(<SystemLayerVisibilityAdminSection />, { wrapper: makeWrapper() })
+    const enabled = () => screen.getByRole('checkbox', { name: /Wanderwege.*Enabled/i })
+    await waitFor(() => expect(enabled()).toBeChecked())
+    fireEvent.click(enabled())
+    expect(enabled()).not.toBeChecked()
+    await waitFor(() => expect(enabled()).toBeChecked(), { timeout: 2000 })
+    expect(screen.queryByText(/raw answer/)).not.toBeInTheDocument()
+  })
+
   it('coverage row shows opacity slider', async () => {
     render(<SystemLayerVisibilityAdminSection />, { wrapper: makeWrapper() })
     await waitFor(() => expect(screen.getByText('Abdeckungs-Heatmap')).toBeInTheDocument())

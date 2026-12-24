@@ -133,7 +133,20 @@ describe('UserCustomLayersSection', () => {
     mockBulkSortUserMapLayers.mockRejectedValue(new Error('no connection'))
     render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
     fireEvent.click(await screen.findByRole('button', { name: 'Layer A nach unten' }))
-    expect(await screen.findByText('no connection')).toBeInTheDocument()
+    expect(await screen.findByText(/^Die Reihenfolge konnte nicht gespeichert werden/)).toBeInTheDocument()
+    expect(screen.queryByText('no connection')).not.toBeInTheDocument()
+  })
+
+  it('says when a layer is already deleted and loads the list again', async () => {
+    mockDeleteUserMapLayer.mockRejectedValue(new ApiError(404, 'raw answer', { error: 'not_found' }))
+    render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Löschen' }))[0])
+    await screen.findByText(/dauerhaft gelöscht/)
+    mockFetchUserMapLayers.mockResolvedValue([makeLayer(2, 'Layer B')])
+    fireEvent.click(screen.getAllByRole('button', { name: 'Löschen' }).at(-1)!)
+    expect(await screen.findByText('Der Layer wurde inzwischen gelöscht.')).toBeInTheDocument()
+    expect(screen.queryByText(/raw answer/)).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText('Layer A')).not.toBeInTheDocument())
   })
 
   describe('with several categories', () => {

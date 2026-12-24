@@ -525,6 +525,29 @@ describe('MapLayersAdminSection', () => {
     await waitFor(() => expect(mockDeleteMapLayer).toHaveBeenCalledWith(USER_LAYER.id))
   })
 
+  it('says when the order is outdated and loads the list again', async () => {
+    const layers = [1, 2].map(id => ({ ...USER_LAYER, id, name: `Map ${id}`, sort_order: id }))
+    mockFetchAdminMapLayers.mockResolvedValue({ layers, system_visibility: {} })
+    mockBulkSortMapLayers.mockRejectedValue(new ApiError(422, 'raw answer', { error: 'item_not_found' }))
+    render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: 'Map 1 nach unten' }))
+    expect(await screen.findByText(/^Die Reihenfolge wurde nicht gespeichert/)).toBeInTheDocument()
+    expect(screen.queryByText(/raw answer/)).not.toBeInTheDocument()
+    await waitFor(() => expect(mockFetchAdminMapLayers).toHaveBeenCalledTimes(2))
+  })
+
+  it('explains why a layer could not be deleted', async () => {
+    mockFetchAdminMapLayers.mockResolvedValue({ layers: [USER_LAYER], system_visibility: {} })
+    mockDeleteMapLayer.mockRejectedValue(new ApiError(500, 'raw answer', { detail: 'raw answer' }))
+    render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: 'Löschen' }))
+    await screen.findByText(/dauerhaft gelöscht/)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Löschen' }).at(-1)!)
+    expect(await screen.findByText(/^Der Layer konnte nicht gelöscht werden/)).toBeInTheDocument()
+    expect(screen.queryByText(/raw answer/)).not.toBeInTheDocument()
+    await waitFor(() => expect(mockFetchAdminMapLayers).toHaveBeenCalledTimes(2))
+  })
+
   it('closes the form of a layer that somebody else has deleted', async () => {
     mockPatchMapLayer.mockRejectedValue(new ApiError(404, '', { error: 'not_found' }))
     render(<MapLayersAdminSection />, { wrapper: makeWrapper() })

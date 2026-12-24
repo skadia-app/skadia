@@ -33,6 +33,7 @@ import {
   layerFormProblems,
   layerFormValues,
   newLayerFormValues,
+  layerListError,
   layerSaveError,
   layerToForm,
   type MapLayerForm,
@@ -75,7 +76,6 @@ function useCustomLayerLabels() {
     toastCreated: t('components.userCustomLayers.toasts.created'),
     toastUpdated: t('components.userCustomLayers.toasts.updated'),
     toastDeleted: t('components.userCustomLayers.toasts.deleted'),
-    toastError: t('common.error'),
     limitReachedHint: t('components.userCustomLayers.limitReachedHint'),
     toggleActiveLabel: (name: string) => t('components.userCustomLayers.toggleActive', { name }),
     badgeBase: t('components.userCustomLayers.badges.base'),
@@ -311,8 +311,7 @@ export function UserCustomLayersSection() {
         setDeleteTarget(null)
       },
       onError: (err: unknown) => {
-        const msg = err instanceof Error ? err.message : String(err)
-        addToast({ type: 'error', title: LABELS.toastError, message: msg, duration: 0 })
+        addToast({ type: 'error', title: layerListError(err, 'delete', t), duration: 0 })
         setDeleteTarget(null)
       },
     })
@@ -372,7 +371,7 @@ export function UserCustomLayersSection() {
           isSorting={mutations.sort.isPending}
           onSort={positions =>
             mutations.sort.mutate(positions, {
-              onError: err => addToast({ type: 'error', title: LABELS.toastError, message: err.message, duration: 0 }),
+              onError: err => addToast({ type: 'error', title: layerListError(err, 'sort', t), duration: 0 }),
             })
           }
         >

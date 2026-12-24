@@ -150,6 +150,7 @@ const SAVE_ERROR_CODES = [
   'secret_required_for_new_host',
   'encryption_not_configured',
   'duplicate_name',
+  'key_collision',
 ] as const
 
 /** True while the address that belongs to the kind of source is missing. */
@@ -226,6 +227,16 @@ export function layerSaveError(
   if (code === 'limit_reached') return { text: t('components.userCustomLayers.limitReachedHint'), closesForm: true }
   if (status === 429) return { text: t('mapLayers.saveErrors.rate_limited'), closesForm: false }
   return { text: layerSaveErrorText(code, t) ?? t('mapLayers.saveErrors.unknown'), closesForm: false }
+}
+
+/** Explains why deleting a layer or saving the order of the list failed. */
+export function layerListError(err: unknown, action: 'delete' | 'sort', t: TFunction): string {
+  // Somebody else has deleted the layer or, when sorting, any layer of the list.
+  if (action === 'delete' && err instanceof ApiError && err.status === 404) return t('mapLayers.deletedMeanwhile')
+  if (action === 'sort' && err instanceof ApiError && err.json?.error === 'item_not_found')
+    return t('mapLayers.sortOutdated')
+  if (err instanceof ApiError && err.status === 429) return t('mapLayers.saveErrors.rate_limited')
+  return t(action === 'delete' ? 'mapLayers.deleteFailed' : 'mapLayers.sortFailed')
 }
 
 /** The area entered in a form. Only raster tiles have one. */
