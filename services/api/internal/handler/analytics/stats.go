@@ -3,7 +3,6 @@ package analytics
 import (
 	"math"
 	"net/http"
-	"sort"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
@@ -40,139 +39,58 @@ type streakPeriod struct {
 	Count int    `json:"count"`
 }
 
-// calculateDayStreaks computes current and max day streaks from a sorted
-// (ascending) slice of distinct active dates.
-// "current" streak counts backwards from today (or yesterday if today has no
-// activity yet). Weeks are counted separately.
-func calculateDayStreaks(days []time.Time) (currentStreak, maxStreak int, history []streakPeriod) {
-	if len(days) == 0 {
-		return 0, 0, []streakPeriod{}
-	}
-
-	today := time.Now().Truncate(24 * time.Hour)
-
-	// Build contiguous-day streak segments.
-	var segments []streakPeriod
-	segStart := days[0]
-	segEnd := days[0]
-	segLen := 1
-
+// calculateStreaks finds the periods without a gap in the active days, which are
+// distinct, ascending and midnight in UTC. start is the first day of the period
+// a day belongs to, and length is the number of days in a period. A streak ends
+// at the earliest one full period after its last active day, so the current one
+// may reach only to the period before today. It includes an activity of tomorrow,
+// where a part of the world already is, but none with a later date.
+func calculateStreaks(days []time.Time, today time.Time, start func(time.Time) time.Time, length int) (current, longest int, history []streakPeriod) {
+	history = []streakPeriod{}
+	var from, last, reached time.Time
+	count := 0
 	flush := func() {
-		if segLen > 0 {
-			segments = append(segments, streakPeriod{
-				From:  segStart.Format("2006-01-02"),
-				To:    segEnd.Format("2006-01-02"),
-				Count: segLen,
-			})
+		if count > 0 {
+			history = append(history, streakPeriod{From: from.Format(time.DateOnly), To: last.Format(time.DateOnly), Count: count})
+			longest = max(longest, count)
 		}
 	}
-
-	for i := 1; i < len(days); i++ {
-		prev := days[i-1].Truncate(24 * time.Hour)
-		curr := days[i].Truncate(24 * time.Hour)
-		if curr.Sub(prev) == 24*time.Hour {
-			segEnd = curr
-			segLen++
-		} else {
+	for _, day := range days {
+		period := start(day)
+		switch {
+		case count > 0 && period.Equal(last):
+			continue
+		case count > 0 && period.Equal(last.AddDate(0, 0, length)):
+			count++
+		default:
 			flush()
-			segStart = curr
-			segEnd = curr
-			segLen = 1
+			from, count = period, 1
+		}
+		last = period
+		if !day.After(today.AddDate(0, 0, 1)) {
+			current, reached = count, period
 		}
 	}
 	flush()
-
-	// Max streak is the longest segment.
-	for _, seg := range segments {
-		if seg.Count > maxStreak {
-			maxStreak = seg.Count
-		}
+	if reached.Before(start(today).AddDate(0, 0, -length)) {
+		current = 0
 	}
-
-	// Current streak: the last segment must end on today or yesterday.
-	if len(segments) > 0 {
-		last := segments[len(segments)-1]
-		lastDate, _ := time.Parse("2006-01-02", last.To)
-		lastDate = lastDate.Truncate(24 * time.Hour)
-		yesterday := today.AddDate(0, 0, -1)
-		if lastDate.Equal(today) || lastDate.Equal(yesterday) {
-			currentStreak = last.Count
-		}
-	}
-
-	// Return last 20 streak segments for chart display.
-	history = segments
-	if len(history) > 20 {
-		history = history[len(history)-20:]
-	}
-
-	return currentStreak, maxStreak, history
+	return current, longest, history
 }
 
-// calculateWeekStreaks computes current and max consecutive-week streaks from
-// the same sorted active-day slice.
-// A week is considered "active" if it contains at least one active day.
-// Weeks are ISO weeks (Monday–Sunday).
-func calculateWeekStreaks(days []time.Time) (currentWeekStreak, maxWeekStreak int) {
-	if len(days) == 0 {
-		return 0, 0
-	}
+// calculateDayStreaks returns the current and the longest streak of days with an
+// activity, and the last 20 streaks for the chart.
+func calculateDayStreaks(days []time.Time, today time.Time) (current, longest int, history []streakPeriod) {
+	current, longest, history = calculateStreaks(days, today, func(day time.Time) time.Time { return day }, 1)
+	return current, longest, history[max(0, len(history)-20):]
+}
 
-	// Collect distinct ISO year+week numbers.
-	type yearWeek struct{ year, week int }
-	seen := map[yearWeek]bool{}
-	for _, d := range days {
-		year, week := d.ISOWeek()
-		seen[yearWeek{year, week}] = true
-	}
-
-	// Sort the unique weeks.
-	var weeks []yearWeek
-	for yw := range seen {
-		weeks = append(weeks, yw)
-	}
-	sort.Slice(weeks, func(i, j int) bool {
-		if weeks[i].year != weeks[j].year {
-			return weeks[i].year < weeks[j].year
-		}
-		return weeks[i].week < weeks[j].week
-	})
-
-	// Count streaks of consecutive weeks.
-	cur := 1
-	max := 1
-	for i := 1; i < len(weeks); i++ {
-		prev := weeks[i-1]
-		curr := weeks[i]
-		// Consecutive: same year, next week — or wrap from week 52/53 to 1.
-		consecutive := false
-		if curr.year == prev.year && curr.week == prev.week+1 {
-			consecutive = true
-		} else if curr.year == prev.year+1 && prev.week >= 52 && curr.week == 1 {
-			consecutive = true
-		}
-		if consecutive {
-			cur++
-			if cur > max {
-				max = cur
-			}
-		} else {
-			cur = 1
-		}
-	}
-
-	maxWeekStreak = max
-
-	// Current week streak: check if last week in list is this week or last week.
-	thisYear, thisWeek := time.Now().ISOWeek()
-	lastYear, lastWeekNum2 := time.Now().AddDate(0, 0, -7).ISOWeek()
-	lastWeekNum := weeks[len(weeks)-1]
-	if (lastWeekNum.year == thisYear && lastWeekNum.week == thisWeek) ||
-		(lastWeekNum.year == lastYear && lastWeekNum.week == lastWeekNum2) {
-		currentWeekStreak = cur
-	}
-
-	return currentWeekStreak, maxWeekStreak
+// calculateWeekStreaks returns the current and the longest streak of weeks, from
+// Monday to Sunday, with an activity.
+func calculateWeekStreaks(days []time.Time, today time.Time) (current, longest int) {
+	monday := func(day time.Time) time.Time { return day.AddDate(0, 0, -(int(day.Weekday())+6)%7) }
+	current, longest, _ = calculateStreaks(days, today, monday, 7)
+	return current, longest
 }
 
 // ---------------------------------------------------------------------------
@@ -219,12 +137,11 @@ func (h *Handler) GetLifetimeStats(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Streak data (no filters — always lifetime).
-	activeDays, err := h.DB.GetActiveDays(ctx, userID)
-	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), r.URL.Path)
+	activeDays, today, ok := h.streakDays(w, r, userID)
+	if !ok {
 		return
 	}
-	currentStreak, maxStreak, _ := calculateDayStreaks(activeDays)
+	currentStreak, maxStreak, _ := calculateDayStreaks(activeDays, today)
 
 	resp := lifetimeResponse{
 		TotalActivities:     stats.TotalActivities,
@@ -393,21 +310,30 @@ type streakResponse struct {
 	StreakHistory     []streakPeriod `json:"streak_history"`
 }
 
+// streakDays returns the active days of the user and the current day of the
+// account, by which the current streak ends. It writes the error itself.
+func (h *Handler) streakDays(w http.ResponseWriter, r *http.Request, userID string) (days []time.Time, today time.Time, ok bool) {
+	days, err := h.DB.GetActiveDays(r.Context(), userID)
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), r.URL.Path)
+		return nil, time.Time{}, false
+	}
+	today, ok = h.accountToday(w, r, userID)
+	return days, today, ok
+}
+
 func (h *Handler) GetStreaks(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
 		return
 	}
 
-	days, err := h.DB.GetActiveDays(ctx, userID)
-	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), r.URL.Path)
+	days, today, ok := h.streakDays(w, r, userID)
+	if !ok {
 		return
 	}
-
-	currentStreak, maxStreak, history := calculateDayStreaks(days)
-	currentWeekStreak, maxWeekStreak := calculateWeekStreaks(days)
+	currentStreak, maxStreak, history := calculateDayStreaks(days, today)
+	currentWeekStreak, maxWeekStreak := calculateWeekStreaks(days, today)
 
 	httputil.WriteJSON(w, http.StatusOK, streakResponse{
 		CurrentStreak:     currentStreak,

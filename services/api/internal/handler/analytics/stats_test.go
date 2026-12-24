@@ -1,8 +1,19 @@
 package analytics
 
 import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
 
 // ---------------------------------------------------------------------------
@@ -157,7 +168,7 @@ func TestCalculateDayStreaks(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			_, got, history := calculateDayStreaks(tc.days)
+			_, got, history := calculateDayStreaks(tc.days, time.Time{})
 			if got != tc.wantMax {
 				t.Errorf("maxStreak = %d, want %d", got, tc.wantMax)
 			}
@@ -204,14 +215,93 @@ func TestCalculateWeekStreaks(t *testing.T) {
 			days:    daySeq("2025-01-06", "2025-01-13", "2025-01-27"),
 			wantMax: 2,
 		},
+		{
+			name:    "turn of a year with 52 weeks",
+			days:    daySeq("2025-12-28", "2025-12-29"),
+			wantMax: 2,
+		},
+		{
+			name:    "week 53 without an activity",
+			days:    daySeq("2026-12-27", "2027-01-04"),
+			wantMax: 1,
+		},
+		{
+			name:    "week 53 with an activity",
+			days:    daySeq("2026-12-27", "2027-01-03", "2027-01-04"),
+			wantMax: 3,
+		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			_, got := calculateWeekStreaks(tc.days)
+			_, got := calculateWeekStreaks(tc.days, time.Time{})
 			if got != tc.wantMax {
 				t.Errorf("maxWeekStreak = %d, want %d", got, tc.wantMax)
 			}
 		})
+	}
+}
+
+func TestCurrentStreaks(t *testing.T) {
+	days := daySeq("2026-06-05", "2026-06-06", "2026-06-07") // Friday to Sunday
+	for _, tt := range []struct {
+		today      string
+		day, weeks int
+	}{
+		{"2026-06-03", 0, 0}, // all days are later than tomorrow
+		{"2026-06-05", 2, 1}, // Sunday is later than tomorrow
+		{"2026-06-06", 3, 1}, // Sunday has begun where the last activity was
+		{"2026-06-07", 3, 1},
+		{"2026-06-08", 3, 1},
+		{"2026-06-09", 0, 1},
+		{"2026-06-14", 0, 1},
+		{"2026-06-15", 0, 0},
+	} {
+		today := daySeq(tt.today)[0]
+		day, longest, _ := calculateDayStreaks(days, today)
+		weeks, _ := calculateWeekStreaks(days, today)
+		if day != tt.day || weeks != tt.weeks || longest != 3 {
+			t.Errorf("on %s: %d days of at most %d, %d weeks; want %d of 3, %d", tt.today, day, longest, weeks, tt.day, tt.weeks)
+		}
+	}
+	// The activity on Monday is in the next week, which has begun there.
+	if weeks, _ := calculateWeekStreaks(daySeq("2026-06-07", "2026-06-08"), daySeq("2026-06-07")[0]); weeks != 2 {
+		t.Errorf("current week streak on Sunday = %d, want 2", weeks)
+	}
+}
+
+// The current streak goes by the day of the account, wherever the server is.
+func TestCurrentStreakOnAccountDay(t *testing.T) {
+	db := &database.DB{Pool: testdb.Open(t)}
+	h := &Handler{DB: db}
+	for zone, offset := range map[string]int{"Pacific/Kiritimati": 14, "Etc/GMT+12": -12} {
+		for daysAgo, want := range map[int]int{0: 1, 1: 1, 2: 0} {
+			id := uuid.NewString()
+			if _, err := db.Pool.Exec(t.Context(), `INSERT INTO users (id, username, email, registration_source, timezone)
+				VALUES ($1, $2, $3, 'test', $4)`, id, "streak-"+id, "streak-"+id+"@example.test", zone); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				for _, query := range []string{"DELETE FROM activities WHERE user_id = $1", "DELETE FROM users WHERE id = $1"} {
+					if _, err := db.Pool.Exec(context.Background(), query, id); err != nil {
+						t.Error(err)
+					}
+				}
+			})
+			now := time.Now().In(time.FixedZone("", offset*3600))
+			noon := time.Date(now.Year(), now.Month(), now.Day()-daysAgo, 12, 0, 0, 0, now.Location())
+			if _, err := db.Pool.Exec(t.Context(), `INSERT INTO activities (user_id, sport_type, started_at, timezone, file_hash)
+				VALUES ($1, 'running', $2, $3, $4)`, id, noon, zone, uuid.NewString()); err != nil {
+				t.Fatal(err)
+			}
+			for field, get := range map[string]http.HandlerFunc{"current_streak": h.GetStreaks, "current_day_streak": h.GetLifetimeStats} {
+				req := httptest.NewRequest(http.MethodGet, "/", nil)
+				rec := httptest.NewRecorder()
+				get(rec, req.WithContext(context.WithValue(t.Context(), middleware.UserIDKey, id)))
+				if wantField := fmt.Sprintf(`"%s":%d,`, field, want); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), wantField) {
+					t.Errorf("%s, last activity %d days ago: %d %s, want %s", zone, daysAgo, rec.Code, rec.Body.String(), wantField)
+				}
+			}
+		}
 	}
 }
