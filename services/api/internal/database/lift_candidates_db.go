@@ -111,6 +111,18 @@ func getLiftCandidates(ctx context.Context, tx pgx.Tx, activityID string, filter
 	return result, rows.Err()
 }
 
+// lockActivityOfLiftTx locks the activity of a lift candidate of the user, or
+// returns pgx.ErrNoRows. Every change of lifts locks in the same order, so that
+// two of them cannot block each other: the activity, the efforts
+// (LockSegmentEffortReplacementTx) where it replaces them, then the candidates.
+func lockActivityOfLiftTx(ctx context.Context, tx pgx.Tx, userID, candidateID string) error {
+	var one int
+	return tx.QueryRow(ctx, `
+		SELECT 1 FROM activities a
+		WHERE a.id = (SELECT activity_id FROM activity_lift_candidates WHERE id = $1) AND a.user_id = $2
+		FOR NO KEY UPDATE`, candidateID, userID).Scan(&one)
+}
+
 // ConfirmLiftCandidate flips a candidate's confirmed flag and recomputes the
 // owning activity's lift_* aggregates atomically.
 //
@@ -127,6 +139,9 @@ func (db *DB) ConfirmLiftCandidate(ctx context.Context, userID, candidateID, act
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // Rollback after Commit is a no-op
 
+	if err := lockActivityOfLiftTx(ctx, tx, userID, candidateID); err != nil {
+		return err
+	}
 	var returnedActivityID string
 	if err := tx.QueryRow(ctx,
 		`UPDATE activity_lift_candidates alc
@@ -171,6 +186,9 @@ func (db *DB) RejectLiftCandidate(ctx context.Context, userID, candidateID, acti
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // Rollback after Commit is a no-op
 
+	if err := lockActivityOfLiftTx(ctx, tx, userID, candidateID); err != nil {
+		return err
+	}
 	var returnedActivityID string
 	if err := tx.QueryRow(ctx,
 		`UPDATE activity_lift_candidates alc
@@ -217,6 +235,9 @@ func (db *DB) UnconfirmLiftCandidate(ctx context.Context, userID, candidateID, a
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // Rollback after Commit is a no-op
 
+	if err := lockActivityOfLiftTx(ctx, tx, userID, candidateID); err != nil {
+		return err
+	}
 	var returnedActivityID string
 	if err := tx.QueryRow(ctx,
 		`UPDATE activity_lift_candidates alc
@@ -267,6 +288,9 @@ func (db *DB) RestoreLiftCandidate(ctx context.Context, userID, candidateID stri
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
+	if err := lockActivityOfLiftTx(ctx, tx, userID, candidateID); err != nil {
+		return "", err
+	}
 	// The WHERE clause enforces owner + must-be-rejected; either failure
 	// surfaces as ErrNoRows.
 	var activityID string

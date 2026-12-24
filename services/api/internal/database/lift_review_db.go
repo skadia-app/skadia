@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // ResetSoftRejectedLiftCandidates clears the rejected_by_user flag on every
@@ -17,6 +19,21 @@ func (db *DB) ResetSoftRejectedLiftCandidates(ctx context.Context, userID string
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
+	// The activities first, as in lockActivityOfLiftTx.
+	rows, err := tx.Query(ctx, `
+		SELECT a.id::text FROM activities a
+		WHERE a.user_id = $1 AND EXISTS (
+			SELECT 1 FROM activity_lift_candidates alc WHERE alc.activity_id = a.id AND alc.rejected_by_user)
+		ORDER BY a.id
+		FOR NO KEY UPDATE`, userID)
+	if err != nil {
+		return 0, 0, fmt.Errorf("reset soft-rejected lift candidates: lock activities: %w", err)
+	}
+	locked, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return 0, 0, fmt.Errorf("reset soft-rejected lift candidates: lock activities: %w", err)
+	}
+
 	var affectedActivityIDs []string
 	row := tx.QueryRow(ctx, `
 		WITH updated AS (
@@ -25,6 +42,7 @@ func (db *DB) ResetSoftRejectedLiftCandidates(ctx context.Context, userID string
 			FROM   activities a
 			WHERE  alc.activity_id = a.id
 			  AND  a.user_id       = $1
+			  AND  alc.activity_id = ANY($2::uuid[])
 			  AND  alc.rejected_by_user = true
 			RETURNING alc.activity_id
 		)
@@ -32,7 +50,7 @@ func (db *DB) ResetSoftRejectedLiftCandidates(ctx context.Context, userID string
 		       COUNT(DISTINCT activity_id) AS activities,
 		       COALESCE(array_agg(DISTINCT activity_id::text), ARRAY[]::text[]) AS activity_ids
 		FROM   updated
-	`, userID)
+	`, userID, locked)
 	if err := row.Scan(&cleared, &activities, &affectedActivityIDs); err != nil {
 		return 0, 0, fmt.Errorf("reset soft-rejected lift candidates: %w", err)
 	}
