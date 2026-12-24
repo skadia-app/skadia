@@ -1,15 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import { i18n } from '@/i18n/i18n'
 import {
+  dateFormat,
   dateFnsLocaleForLanguage,
   fmtBytes,
+  fmtDate,
   fmtDateCompact,
+  fmtDateTimeMedium,
+  fmtDateTimeSeconds,
   fmtDay,
   fmtDuration,
   fmtDurationMin,
   fmtKnownBytes,
   fmtNumber,
   fmtPower,
+  fmtTime,
+  fmtTimeSeconds,
   formatList,
 } from './format'
 
@@ -86,5 +92,37 @@ describe('format helpers locale defaults', () => {
     await i18n.changeLanguage('en')
     expect(fmtNumber(1234.5, 2)).toBe('1,234.50')
     expect(fmtNumber(1234.5)).toBe('1,234.5')
+  })
+
+  it('shows a point in time in the given time zone and the active language', async () => {
+    const at = '2026-01-10T23:05:09Z'
+    await i18n.changeLanguage('de')
+    expect(fmtTime(at, 'Asia/Tokyo')).toBe('08:05')
+    expect(fmtTime(new Date(at), 'UTC+02:00')).toBe('01:05')
+    expect(fmtTimeSeconds(at, 'UTC')).toBe('23:05:09')
+    expect(fmtDateTimeSeconds(at, 'Asia/Tokyo')).toBe('11.1.2026, 08:05:09')
+    expect(fmtDate(at, { month: 'long' }, 'UTC')).toBe('Januar')
+
+    await i18n.changeLanguage('en')
+    expect(fmtDateTimeMedium(at, 'Asia/Tokyo').replace(/\s/g, ' ')).toBe('Jan 11, 2026, 8:05 AM')
+    expect(fmtDate('no date', { month: 'long' })).toBe('—')
+  })
+})
+
+describe('unknown time zones', () => {
+  const at = '2026-05-31T12:30:15Z'
+
+  it.each(['Foo/Bar', 'UTC+2', '+5:30'])('shows the time of the browser for the zone %s', zone => {
+    expect(fmtTimeSeconds(at, zone, 'de')).toBe(fmtTimeSeconds(at, undefined, 'de'))
+    expect(fmtDate(at, { dateStyle: 'medium' }, zone, 'de')).toBe(fmtDate(at, { dateStyle: 'medium' }, null, 'de'))
+  })
+
+  it('still reads named zones and full offsets', () => {
+    expect(fmtTime(at, 'Asia/Tokyo', 'de')).toBe('21:30')
+    expect(fmtTime(at, 'UTC+05:30', 'de')).toBe('18:00')
+  })
+
+  it('leaves an unknown zone in the options to the caller', () => {
+    expect(() => dateFormat({ timeZone: 'Foo/Bar' })).toThrow(RangeError)
   })
 })

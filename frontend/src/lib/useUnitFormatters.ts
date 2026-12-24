@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import { useUser } from '@/providers/UserProvider'
 import { localeForLanguage } from '@/i18n/languages'
 import {
+  formatDepth as formatUnitDepth,
   formatDistance as formatUnitDistance,
   formatDistanceCompact as formatUnitDistanceCompact,
   formatElevation as formatUnitElevation,
@@ -16,6 +17,7 @@ export interface UnitFormatters {
   options: UnitFormatOptions
   formatDistance: (meters: number | null | undefined) => string
   formatDistanceCompact: (meters: number | null | undefined, digits?: number) => string
+  formatDepth: (meters: number | null | undefined) => string
   formatElevation: (meters: number | null | undefined) => string
   formatElevationGain: (meters: number | null | undefined) => string | null
   formatElevationLoss: (meters: number | null | undefined) => string | null
@@ -40,6 +42,10 @@ export function useUnitFormatters(): UnitFormatters {
       formatDistanceCompact: (meters: number | null | undefined, digits?: number) => {
         if (meters == null || Number.isNaN(meters)) return '\u2014'
         return formatUnitDistanceCompact(meters, options, digits)
+      },
+      formatDepth: (meters: number | null | undefined) => {
+        if (meters == null || Number.isNaN(meters)) return '\u2014'
+        return formatUnitDepth(meters, options)
       },
       formatElevation: (meters: number | null | undefined) => {
         if (meters == null || Number.isNaN(meters)) return '\u2014'
