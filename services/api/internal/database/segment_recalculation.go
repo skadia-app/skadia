@@ -801,7 +801,7 @@ func SupersedeSegmentEffortsForActivitySegmentsWithCheckpointTx(ctx context.Cont
 	if len(segmentIDs) == 0 {
 		return SegmentEffortSupersedeResult{}, nil
 	}
-	if err := LockSegmentEffortReplacementTx(ctx, tx, activityID); err != nil {
+	if err := LockSegmentEffortReplacementTx(ctx, tx, activityID, userID); err != nil {
 		return SegmentEffortSupersedeResult{}, err
 	}
 
@@ -877,6 +877,10 @@ func markActiveSegmentEffortsSupersededTx(ctx context.Context, tx pgx.Tx, activi
 	reason := "admin_correction"
 	if runID != nil {
 		reason = "recalculated_removed"
+	}
+	if err := lockCurrentEffortsTx(ctx, tx, `
+		se.activity_id = $1 AND se.user_id = $2 AND se.segment_id = ANY($3::uuid[])`, activityID, userID, segmentIDs); err != nil {
+		return nil, err
 	}
 	rows, err := tx.Query(ctx, `
 		UPDATE segment_efforts

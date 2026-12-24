@@ -11,6 +11,7 @@ import {
   ACTIVITY_LIST_QUERY_KEYS,
   invalidateForFinishedValueJob,
   invalidateValueCheck,
+  SEGMENT_RESULT_QUERY_KEYS,
 } from '@/lib/valueCheckInvalidation'
 import { VALUE_CHECK_ROOT, VALUE_CHECK_STATUS_ROOT } from '@/lib/valueCheckQueryKeys'
 import { authSession } from './authSession'
@@ -128,6 +129,13 @@ export function invalidateQueriesForCompletedJob(
     queryClient.invalidateQueries({ queryKey: ['segment', job.entity_id] })
     queryClient.invalidateQueries({ queryKey: ['segment-performances', job.entity_id] })
     queryClient.invalidateQueries({ queryKey: ['segments'] })
+    return
+  }
+
+  if (job.job_type === 'segment_effort_zones') {
+    for (const key of SEGMENT_RESULT_QUERY_KEYS) {
+      queryClient.invalidateQueries({ queryKey: [key] })
+    }
     return
   }
 
@@ -255,21 +263,28 @@ const SILENT_REFRESH_JOB_TYPES: ReadonlySet<string> = new Set([
   'activity_recompute_all',
   'recompute_all_tss',
   'recompute_multisport',
+  'segment_effort_zones',
 ])
 
 /** Jobs that save step by step: a failed one may have changed activities or results before. */
 const PARTIAL_RESULT_JOB_TYPES: ReadonlySet<string> = new Set([
   'counting_refresh',
   'recompute_all_tss',
+  'segment_effort_zones',
   'stream_recompute',
 ])
 
+/** Follow-up work of the server that it starts again after a failure. */
+const RESTARTED_JOB_TYPES: ReadonlySet<string> = new Set(['counting_refresh', 'segment_effort_zones'])
+
 /**
- * Follow-up work of the server is no news for the user when it is done. A
- * counting refresh is not when it fails either: the server starts the next one.
+ * Follow-up work of the server is no news for the user when it is done, and no
+ * failure either if the server starts the next job itself.
  */
 function endsSilently(job: ActiveJob): boolean {
-  return job.job_type === 'counting_refresh' || (job.job_type === 'fusion_queue_compute' && job.status === 'completed')
+  return (
+    RESTARTED_JOB_TYPES.has(job.job_type) || (job.job_type === 'fusion_queue_compute' && job.status === 'completed')
+  )
 }
 
 /** Own completion effects once in the signed-in app shell, not in each jobs reader. */

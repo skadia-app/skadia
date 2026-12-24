@@ -70,6 +70,7 @@ var knownJobTypes = []string{
 	"value_check",
 	"stream_recompute",
 	"value_transition",
+	"segment_effort_zones",
 }
 
 func TestJobCompletionNotificationDataPreservesKnownJobTypes(t *testing.T) {

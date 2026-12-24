@@ -73,6 +73,7 @@ export const JOB_TYPE_LABEL_KEYS: Record<string, string> = {
   stream_recompute: 'streamRecompute',
   value_transition: 'valueTransition',
   value_bulk: 'valueBulk',
+  segment_effort_zones: 'segmentEffortZones',
 }
 
 const JOB_STATUS_LABEL_KEYS = new Set(['running', 'completed', 'failed', 'cancelled'])

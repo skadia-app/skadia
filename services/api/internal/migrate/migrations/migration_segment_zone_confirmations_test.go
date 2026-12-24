@@ -103,16 +103,20 @@ func TestMigration_SegmentZoneConfirmations_RoundTrip(t *testing.T) {
 }
 
 func TestMigration_SegmentZoneConfirmations_OnlyTheTableOwnerReads(t *testing.T) {
+	checkOnlyTheTableOwnerReads(t, "segment_zone_confirmations")
+}
+
+func checkOnlyTheTableOwnerReads(t *testing.T, table string) {
+	t.Helper()
 	pool := migrationTestPool(t)
-	ctx := context.Background()
 	for _, role := range []string{"skadia_readonly", "skadia_sql_agent", "skadia_request"} {
 		var allowed bool
-		if err := pool.QueryRow(ctx, `
-			SELECT has_table_privilege(public.skadia_db_role($1), 'public.segment_zone_confirmations', 'SELECT, INSERT, UPDATE, DELETE')`, role).Scan(&allowed); err != nil {
+		if err := pool.QueryRow(t.Context(), `
+			SELECT has_table_privilege(public.skadia_db_role($1), 'public.' || $2, 'SELECT, INSERT, UPDATE, DELETE')`, role, table).Scan(&allowed); err != nil {
 			t.Fatal(err)
 		}
 		if allowed {
-			t.Errorf("%s may access segment_zone_confirmations", role)
+			t.Errorf("%s may access %s", role, table)
 		}
 	}
 }

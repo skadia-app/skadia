@@ -1537,7 +1537,8 @@
       "valueCheck": "Wertprüfung",
       "streamRecompute": "Verlaufsdaten neu berechnen",
       "valueTransition": "Wert umstellen",
-      "valueBulk": "Werte gesammelt bearbeiten"
+      "valueBulk": "Werte gesammelt bearbeiten",
+      "segmentEffortZones": "Segmentzeiten mit privaten Zonen abgleichen"
     },
     "status": {
       "running": "Läuft",

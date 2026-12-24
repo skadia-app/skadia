@@ -2,7 +2,11 @@ import type { QueryClient } from '@tanstack/react-query'
 import type { Activity } from '@/api/types'
 import { createInvalidationThrottle } from '@/lib/invalidationThrottle'
 import { invalidateGearReads } from '@/lib/queryKeys'
-import { ACTIVITY_LIST_QUERY_KEYS, CROSS_ACTIVITY_QUERY_KEYS } from '@/lib/valueCheckInvalidation'
+import {
+  ACTIVITY_LIST_QUERY_KEYS,
+  CROSS_ACTIVITY_QUERY_KEYS,
+  SEGMENT_RESULT_QUERY_KEYS,
+} from '@/lib/valueCheckInvalidation'
 
 /**
  * Everything that counts activities: lists, statistics, records, segment
@@ -12,7 +16,8 @@ import { ACTIVITY_LIST_QUERY_KEYS, CROSS_ACTIVITY_QUERY_KEYS } from '@/lib/value
  */
 const COUNTED_ACTIVITY_KEYS: readonly string[] = [
   ...ACTIVITY_LIST_QUERY_KEYS,
-  ...CROSS_ACTIVITY_QUERY_KEYS,
+  ...CROSS_ACTIVITY_QUERY_KEYS.filter(key => !SEGMENT_RESULT_QUERY_KEYS.includes(key)),
+  ...SEGMENT_RESULT_QUERY_KEYS,
   'recording-group',
   'recording-groups',
   'recording-groups-badge',
@@ -20,12 +25,7 @@ const COUNTED_ACTIVITY_KEYS: readonly string[] = [
   'running-form',
   'running-form-baseline',
   'activity-best-efforts',
-  'activity-segments',
   'best-effort-exclusions',
-  'segment',
-  'segments',
-  'segments-overlay-list',
-  'map-segments',
   'terra-incognita',
   'visited-pois',
   'summit-collection',

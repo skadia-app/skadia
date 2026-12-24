@@ -612,6 +612,7 @@ func TestIsTransientDBError(t *testing.T) {
 	}{
 		"serialization": {&pgconn.PgError{Code: "40001"}, true},
 		"deadlock":      {&pgconn.PgError{Code: "40P01"}, true},
+		"lock timeout":  {&pgconn.PgError{Code: "55P03"}, true},
 		"stmt timeout":  {&pgconn.PgError{Code: "57014"}, true},
 		"admin stop":    {&pgconn.PgError{Code: "57P01"}, true},
 		"too many conn": {&pgconn.PgError{Code: "53300"}, true},

@@ -136,7 +136,7 @@ func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQu
 		       se.gear_id,
 			       se.avg_power_w, se.avg_heart_rate, se.avg_speed_ms,
 			       COALESCE(se.leaderboard_equivalence_group_id::text, '') AS leaderboard_equivalence_group_id,
-			       COALESCE(current_gv.group_id::text, se.leaderboard_equivalence_group_id::text, '') AS current_leaderboard_equivalence_group_id,
+			       COALESCE(current_gv.group_id::text, se.leaderboard_equivalence_group_id::text, '') AS equivalence_group_id,
 			       se.leaderboard_sport_type,
 		       se.leaderboard_direction,
 		       sv.version_number,
@@ -144,18 +144,8 @@ func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQu
 		       s.name AS segment_name,
 		       u.display_name,
 		       g.name AS gear_name,
-		       act.visibility,
-		       ROW_NUMBER() OVER (
-		           PARTITION BY COALESCE(rg.id::text, act.id::text), se.started_at, se.elapsed_time_s, se.is_reverse
-		           ORDER BY
-		               CASE
-		                   WHEN rg.primary_activity_id IS NOT NULL AND act.id = rg.primary_activity_id THEN 0
-		                   WHEN COALESCE(act.is_group_secondary, false) = false THEN 1
-		                   ELSE 2
-		               END,
-		               se.created_at ASC,
-		               se.id ASC
-		       ) AS canonical_rank
+		       ` + effortCountsPubliclySQL("se", "act") + ` AND ` + effortNotHeldSQL("se") + ` AS counts_publicly,
+		       ` + canonicalEffortRankSQL("act", "") + ` = 1 AS counts
 		FROM segment_efforts se
 		JOIN segments s ON s.id = se.segment_id
 		JOIN segment_versions sv ON sv.id = se.segment_version_id
@@ -203,27 +193,9 @@ func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQu
 
 	query += `
 		),
-		global_ranked AS (
-			SELECT id, started_at,
-			       ROW_NUMBER() OVER (
-				           PARTITION BY current_leaderboard_equivalence_group_id, segment_id, leaderboard_sport_type, leaderboard_direction
-			           ORDER BY elapsed_time_s ASC
-			       ) AS rank_overall,
-			       (ROW_NUMBER() OVER (
-				           PARTITION BY current_leaderboard_equivalence_group_id, segment_id, leaderboard_sport_type, leaderboard_direction
-			           ORDER BY elapsed_time_s ASC
-			       ) = 1) AS is_segment_record
+		ranked AS (
+			SELECT *,` + effortRanksSQL + `
 			FROM matching
-			WHERE canonical_rank = 1 AND visibility = 'public'
-		),
-		personal_ranked AS (
-			SELECT id, started_at,
-			       ROW_NUMBER() OVER (
-				           PARTITION BY current_leaderboard_equivalence_group_id, segment_id, leaderboard_sport_type, leaderboard_direction, user_id
-			           ORDER BY elapsed_time_s ASC
-			       ) AS personal_rank
-			FROM matching
-			WHERE canonical_rank = 1
 		)
 		SELECT id, segment_id, segment_version_id, activity_id,
 		       user_id, started_at, elapsed_time_s,
@@ -231,27 +203,25 @@ func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQu
 		       is_indoor, is_virtual, is_electric,
 		       gear_id,
 		       avg_power_w, avg_heart_rate, avg_speed_ms,
-		       gr.rank_overall, COALESCE(pr.personal_rank = 1, false),
-		       CASE WHEN pr.personal_rank <= 3 THEN pr.personal_rank::smallint ELSE NULL END,
-		       COALESCE(gr.is_segment_record, false),
+		       public_rank, own_rank = 1,
+		       CASE WHEN own_rank <= 3 THEN own_rank::smallint END,
+		       COALESCE(public_rank = 1, false),
 		       in_leaderboard, created_at,
 		       segment_name,
 		       display_name,
 		       gear_name,
 		       version_number,
 		       leaderboard_equivalence_group_id
-		FROM matching
-		LEFT JOIN global_ranked gr USING (id, started_at)
-		LEFT JOIN personal_ranked pr USING (id, started_at)
-		WHERE canonical_rank = 1`
+		FROM ranked
+		WHERE counts`
 
 	// Apply the viewer filter after ranking so personal results keep their global ranks.
 	if q.OnlyUserID != "" {
 		query += " AND user_id = " + args.bind(q.OnlyUserID)
 	} else {
-		query += " AND visibility = 'public'"
+		query += " AND counts_publicly"
 	}
-	return query + " ORDER BY elapsed_time_s ASC LIMIT 100", args
+	return query + " ORDER BY " + effortOrderSQL + " LIMIT 100", args
 }
 
 func (db *DB) resolveSegmentLeaderboardGroup(ctx context.Context, segmentID, scope, versionID, groupID string) (string, error) {
@@ -341,110 +311,67 @@ func UpdateSegmentEffortRanksTx(ctx context.Context, tx pgx.Tx, segmentID string
 	if _, err := tx.Exec(ctx, `SELECT FROM segments WHERE id = $1 FOR NO KEY UPDATE`, segmentID); err != nil {
 		return fmt.Errorf("lock segment for ranks: %w", err)
 	}
-	// Two CTEs:
-	// global_ranked: ranks efforts from non-private activities only (for public leaderboard).
-	// personal_ranked: ranks ALL of a user's efforts, including private activities.
-	//   Intentional: a user should see their own personal best even if the activity is private.
-	//   The global rank (rank_overall) will be NULL for private-activity efforts — that's correct.
-	//
-	// TimescaleDB note: both CTEs include started_at so the UPDATE WHERE clause can use the
-	// composite PK (id, started_at) — required for efficient chunk pruning on the hypertable.
-	//
-	// The UPDATE leaves unchanged efforts alone: a row it does not write is not locked, so it
-	// rarely meets a delete that removes the efforts of several activities at the same time.
+	// Unchanged efforts are neither locked nor written, so the update rarely
+	// meets a delete that removes the efforts of several activities at the same
+	// time. The others are locked in the order of their ids
+	// (lockCurrentEffortsTx). started_at belongs to the key of the hypertable.
 	_, err := tx.Exec(ctx, `
-		WITH
-			canonical AS (
-				SELECT se.id, se.started_at, se.user_id,
-				       se.leaderboard_equivalence_group_id,
-				       COALESCE(current_gv.group_id, se.leaderboard_equivalence_group_id) AS current_leaderboard_equivalence_group_id,
-				       se.leaderboard_sport_type, se.leaderboard_direction, se.elapsed_time_s,
-				       a.visibility,
-				       ROW_NUMBER() OVER (
-				           PARTITION BY COALESCE(current_gv.group_id, se.leaderboard_equivalence_group_id), COALESCE(rg.id::text, a.id::text), se.started_at, se.elapsed_time_s, se.leaderboard_direction
-			           ORDER BY
-			               CASE
-			                   WHEN rg.primary_activity_id IS NOT NULL AND a.id = rg.primary_activity_id THEN 0
-			                   WHEN COALESCE(a.is_group_secondary, false) = false THEN 1
-			                   ELSE 2
-			               END,
-			               se.created_at ASC,
-			               se.id ASC
-			       ) AS canonical_rank
-				FROM segment_efforts se
-				JOIN activities a ON a.id = se.activity_id
-				LEFT JOIN segment_leaderboard_equivalence_group_versions current_gv
-				       ON current_gv.segment_version_id = se.segment_version_id
-				      AND current_gv.leaderboard_surface = 'default'
-				      AND current_gv.retired_at IS NULL
-				LEFT JOIN recording_group_members rgm ON rgm.activity_id = a.id
+		WITH canonical AS (
+			SELECT se.id, se.started_at, se.user_id, se.elapsed_time_s,
+			       se.rank_overall, se.is_personal_best, se.personal_rank, se.is_segment_record,
+			       COALESCE(current_gv.group_id, se.leaderboard_equivalence_group_id) AS equivalence_group_id,
+			       se.leaderboard_sport_type, se.leaderboard_direction,
+			       `+effortCountsPubliclySQL("se", "a")+` AS counts_publicly,
+			       `+canonicalEffortRankSQL("a", "COALESCE(current_gv.group_id, se.leaderboard_equivalence_group_id)")+` = 1 AS counts
+			FROM segment_efforts se
+			JOIN activities a ON a.id = se.activity_id
+			LEFT JOIN segment_leaderboard_equivalence_group_versions current_gv
+			       ON current_gv.segment_version_id = se.segment_version_id
+			      AND current_gv.leaderboard_surface = 'default'
+			      AND current_gv.retired_at IS NULL
+			LEFT JOIN recording_group_members rgm ON rgm.activity_id = a.id
 			LEFT JOIN recording_groups rg ON rg.id = rgm.group_id
 			WHERE se.segment_id = $1
 			  AND se.in_leaderboard = true
 			  AND se.superseded_at IS NULL
-		),
-		global_ranked AS (
-			SELECT c.id, c.started_at,
-				       ROW_NUMBER() OVER (
-				           PARTITION BY c.current_leaderboard_equivalence_group_id, c.leaderboard_sport_type, c.leaderboard_direction
-			           ORDER BY c.elapsed_time_s ASC
-			       ) AS rk,
-				       (ROW_NUMBER() OVER (
-				           PARTITION BY c.current_leaderboard_equivalence_group_id, c.leaderboard_sport_type, c.leaderboard_direction
-			           ORDER BY c.elapsed_time_s ASC
-			       ) = 1) AS is_record
-			FROM canonical c
-			WHERE c.canonical_rank = 1 AND c.visibility = 'public'
-		),
-		personal_ranked AS (
-			SELECT id, started_at,
-				       ROW_NUMBER() OVER (
-				           PARTITION BY current_leaderboard_equivalence_group_id, leaderboard_sport_type, leaderboard_direction, user_id
-			           ORDER BY elapsed_time_s ASC
-			       ) AS user_rk
+		), ranked AS (
+			SELECT *,`+effortRanksSQL+`
 			FROM canonical
-			WHERE canonical_rank = 1
-		),
-		rank_updates AS (
-			SELECT c.id, c.started_at,
-			       gr.rk AS rank_overall,
-			       COALESCE(pr.user_rk = 1, false) AS is_personal_best,
-			       CASE WHEN pr.user_rk <= 3 THEN pr.user_rk::smallint END AS personal_rank,
-			       COALESCE(gr.is_record, false) AS is_segment_record
-			FROM canonical c
-			LEFT JOIN personal_ranked pr ON pr.id = c.id AND pr.started_at = c.started_at
-			LEFT JOIN global_ranked gr ON gr.id = c.id AND gr.started_at = c.started_at
+		), changed AS MATERIALIZED (
+			SELECT id, started_at, public_rank, own_rank
+			FROM ranked
+			WHERE rank_overall IS DISTINCT FROM public_rank
+			   OR is_personal_best IS DISTINCT FROM COALESCE(own_rank = 1, false)
+			   OR personal_rank IS DISTINCT FROM CASE WHEN own_rank <= 3 THEN own_rank END
+			   OR is_segment_record IS DISTINCT FROM COALESCE(public_rank = 1, false)
+		), locked AS MATERIALIZED (
+			SELECT se.id
+			FROM segment_efforts se
+			WHERE se.segment_id = $1 AND se.id IN (SELECT id FROM changed)
+			ORDER BY se.id
+			FOR NO KEY UPDATE OF se
 		)
 		UPDATE segment_efforts se
-		SET rank_overall      = ru.rank_overall,
-		    is_personal_best  = ru.is_personal_best,
-		    personal_rank     = ru.personal_rank,
-		    is_segment_record = ru.is_segment_record
-		FROM rank_updates ru
-		WHERE se.id = ru.id AND se.started_at = ru.started_at
-		  AND (se.rank_overall, se.is_personal_best, se.personal_rank, se.is_segment_record)
-		      IS DISTINCT FROM (ru.rank_overall, ru.is_personal_best, ru.personal_rank, ru.is_segment_record)`, segmentID)
+		SET rank_overall      = c.public_rank,
+		    is_personal_best  = COALESCE(c.own_rank = 1, false),
+		    personal_rank     = CASE WHEN c.own_rank <= 3 THEN c.own_rank::smallint END,
+		    is_segment_record = COALESCE(c.public_rank = 1, false)
+		FROM changed c
+		WHERE se.segment_id = $1 AND se.id = c.id AND se.started_at = c.started_at
+		  AND (SELECT count(*) FROM locked) > 0`, segmentID)
 	if err != nil {
 		return fmt.Errorf("update effort ranks: %w", err)
 	}
 
-	// Update effort_count and athlete_count: public canonical efforts only.
+	// Like the leaderboard, the counts leave out a traversal whose counting
+	// recording is not public, even if another recording of it is.
 	_, err = tx.Exec(ctx, `
 		WITH canonical AS (
 			SELECT se.user_id,
-			       ROW_NUMBER() OVER (
-			           PARTITION BY COALESCE(rg.id::text, a.id::text), se.started_at, se.elapsed_time_s, se.leaderboard_direction
-			           ORDER BY
-			               CASE
-			                   WHEN rg.primary_activity_id IS NOT NULL AND a.id = rg.primary_activity_id THEN 0
-			                   WHEN COALESCE(a.is_group_secondary, false) = false THEN 1
-			                   ELSE 2
-			               END,
-			               se.created_at ASC,
-			               se.id ASC
-			       ) AS canonical_rank
+			       `+effortCountsPubliclySQL("se", "a")+` AS counts_publicly,
+			       `+canonicalEffortRankSQL("a", "")+` AS canonical_rank
 			FROM segment_efforts se
-			JOIN activities a ON a.id = se.activity_id AND a.visibility = 'public'
+			JOIN activities a ON a.id = se.activity_id
 			LEFT JOIN recording_group_members rgm ON rgm.activity_id = a.id
 			LEFT JOIN recording_groups rg ON rg.id = rgm.group_id
 			WHERE se.segment_id = $1
@@ -452,10 +379,10 @@ func UpdateSegmentEffortRanksTx(ctx context.Context, tx pgx.Tx, segmentID string
 		)
 		UPDATE segments SET
 			effort_count = (
-				SELECT COUNT(*) FROM canonical WHERE canonical_rank = 1
+				SELECT COUNT(*) FROM canonical WHERE canonical_rank = 1 AND counts_publicly
 			),
 			athlete_count = (
-				SELECT COUNT(DISTINCT user_id) FROM canonical WHERE canonical_rank = 1
+				SELECT COUNT(DISTINCT user_id) FROM canonical WHERE canonical_rank = 1 AND counts_publicly
 			)
 		WHERE id = $1`, segmentID)
 	if err != nil {

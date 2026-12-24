@@ -1537,7 +1537,8 @@
       "valueCheck": "Value check",
       "streamRecompute": "Recompute stream data",
       "valueTransition": "Change value",
-      "valueBulk": "Bulk value changes"
+      "valueBulk": "Bulk value changes",
+      "segmentEffortZones": "Check segment times against private zones"
     },
     "status": {
       "running": "Running",

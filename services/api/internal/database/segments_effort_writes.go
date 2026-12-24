@@ -151,9 +151,27 @@ func segmentEffortEligibilityPolicyVersion(e *model.SegmentEffort) int {
 // activity's segment efforts. segment_efforts has UUID primary keys, so without
 // this lock concurrent matcher runs for the same activity can interleave and
 // recreate logical duplicates.
-func LockSegmentEffortReplacementTx(ctx context.Context, tx pgx.Tx, activityID string) error {
+func LockSegmentEffortReplacementTx(ctx context.Context, tx pgx.Tx, activityID, userID string) error {
+	if err := LockZonesForEffortsTx(ctx, tx, userID); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('segment_efforts:' || $1, 0))`, activityID); err != nil {
 		return fmt.Errorf("lock segment effort replacement: %w", err)
+	}
+	return nil
+}
+
+// lockCurrentEffortsTx locks the current efforts matching filter, a condition on
+// se, in the order of their ids. The updates of ranks and zone marks and the
+// replacement of efforts run often and at the same time; without a common order
+// they could block each other.
+func lockCurrentEffortsTx(ctx context.Context, tx pgx.Tx, filter string, args ...any) error {
+	if _, err := tx.Exec(ctx, `
+		SELECT 1 FROM segment_efforts se
+		WHERE se.superseded_at IS NULL AND `+filter+`
+		ORDER BY se.id
+		FOR NO KEY UPDATE`, args...); err != nil {
+		return fmt.Errorf("lock segment efforts: %w", err)
 	}
 	return nil
 }

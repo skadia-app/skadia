@@ -122,7 +122,7 @@ func rebuildActivityTrackTx(ctx context.Context, tx pgx.Tx, activityID string) (
 		`, activityID); err != nil {
 			return false, fmt.Errorf("rebuild activity track clear has_gps: %w", err)
 		}
-		return false, nil
+		return false, refreshEffortZonesOfActivityTx(ctx, tx, activityID)
 	}
 	if err := ensureActivityTrackOn(ctx, tx, activityID); err != nil {
 		return false, err
@@ -174,7 +174,10 @@ func ensureActivityTrackOn(ctx context.Context, tx pgx.Tx, activityID string) er
 		    is_high_rate = false,
 		    track_public = EXCLUDED.track_public`,
 		activityID)
-	return err
+	if err != nil {
+		return err
+	}
+	return refreshEffortZonesOfActivityTx(ctx, tx, activityID)
 }
 
 // RebuildHeatmapData deletes and re-inserts both heatmap_lines and heatmap_points

@@ -10,28 +10,30 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// segmentZoneTouchTx runs the migration in both directions and up again
-// against a minimal, synthetic schema.
-func segmentZoneTouchTx(t *testing.T) pgx.Tx {
+func zoneMigrationSQL(t *testing.T, name string) string {
+	t.Helper()
+	files, err := filepath.Glob("*_" + name + ".sql")
+	if err != nil || len(files) != 1 {
+		t.Fatalf("migration files: %v, %v", files, err)
+	}
+	data, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// segmentZoneTouchTx runs the migration in both directions and up again, and
+// then the later ones, against a minimal, synthetic schema.
+func segmentZoneTouchTx(t *testing.T, later ...string) pgx.Tx {
 	t.Helper()
 	tx, err := migrationTestPool(t).Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
-	read := func(direction string) string {
-		files, err := filepath.Glob("*_segment_zone_touch." + direction + ".sql")
-		if err != nil || len(files) != 1 {
-			t.Fatalf("migration files: %v, %v", files, err)
-		}
-		data, err := os.ReadFile(files[0])
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(data)
-	}
 	schema := "zone_touch_" + uuid.NewString()[:8]
-	for _, sql := range []string{
+	steps := []string{
 		`CREATE SCHEMA ` + schema,
 		`SET LOCAL search_path = ` + schema + `, public`,
 		`CREATE TABLE segment_versions (id uuid PRIMARY KEY, segment_id uuid, track geometry(LineString, 4326),
@@ -40,8 +42,13 @@ func segmentZoneTouchTx(t *testing.T) pgx.Tx {
 			hit_radius_m float8, area_radius_m float8)`,
 		`CREATE TABLE segment_zone_confirmations (segment_id uuid PRIMARY KEY)`,
 		`INSERT INTO segment_zone_confirmations VALUES (gen_random_uuid())`,
-		read("up"), read("down"), read("up"),
-	} {
+		`CREATE TABLE segment_efforts (activity_id uuid, user_id uuid, segment_version_id uuid, started_at timestamptz, elapsed_time_s int)`,
+		zoneMigrationSQL(t, "segment_zone_touch.up"), zoneMigrationSQL(t, "segment_zone_touch.down"), zoneMigrationSQL(t, "segment_zone_touch.up"),
+	}
+	for _, name := range later {
+		steps = append(steps, zoneMigrationSQL(t, name))
+	}
+	for _, sql := range steps {
 		if _, err := tx.Exec(t.Context(), sql); err != nil {
 			t.Fatalf("%s: %v", sql, err)
 		}
@@ -61,7 +68,11 @@ func TestMigration_SegmentZoneTouch_RoundTrip(t *testing.T) {
 }
 
 func TestMigration_SegmentZoneTouch_PublishedShape(t *testing.T) {
-	tx := segmentZoneTouchTx(t)
+	checkPublishedShape(t, segmentZoneTouchTx(t))
+}
+
+func checkPublishedShape(t *testing.T, tx pgx.Tx) {
+	t.Helper()
 	// 0.01° of longitude are about 757 m here, 0.00001° about 0.8 m.
 	const area = `ST_MakeEnvelope(8.00, 47.00, 8.01, 47.01, 4326)`
 	const outside = `LINESTRING(8.02 47.005, 8.03 47.005)`

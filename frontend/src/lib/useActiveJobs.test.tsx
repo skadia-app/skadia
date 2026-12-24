@@ -681,6 +681,20 @@ describe('useActiveJobs job transitions', () => {
     }
   })
 
+  it.each(['completed', 'failed'] as const)(
+    'refreshes the segments after a check against the privacy zones that %s',
+    async status => {
+      const job = makeJob({ id: 'zones', job_type: 'segment_effort_zones', status: 'running' })
+      const { invalidateSpy, push } = await setupHook([job])
+      invalidateSpy.mockClear()
+      await push([{ ...job, status }])
+      for (const key of ['segment', 'segment-leaderboard', 'segment-prs', 'activity-segments', 'map-segments']) {
+        expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: [key] })
+      }
+      expect(notification).not.toHaveBeenCalled()
+    },
+  )
+
   it('jobs already completed at the first snapshot refresh nothing', async () => {
     const { invalidateSpy, push } = await setupHook([
       makeJob({ id: 'recompute', job_type: 'stream_recompute', status: 'completed' }),

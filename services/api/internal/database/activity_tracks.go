@@ -57,10 +57,11 @@ func (db *DB) ReplaceTrackTx(ctx context.Context, tx pgx.Tx, activityID, userID 
 	return db.InsertTrackWithRateTx(ctx, tx, activityID, data.TrackPoints, data.HasHighRateTrack)
 }
 
-// insertTrack stores the track together with its privacy mask.
+// insertTrack stores the track together with its privacy mask. The points are
+// stored already.
 func insertTrack(ctx context.Context, tx pgx.Tx, activityID string, trackPoints []model.TrackPoint, isHighRate bool) error {
 	if len(trackPoints) < 2 {
-		return nil
+		return refreshEffortZonesOfActivityTx(ctx, tx, activityID)
 	}
 
 	ls := geo.LineStringFromLatLng(trackPoints, func(p model.TrackPoint) (float64, float64) {
@@ -91,7 +92,7 @@ func insertTrack(ctx context.Context, tx pgx.Tx, activityID string, trackPoints 
 	if err != nil {
 		return fmt.Errorf("insert track: %w", err)
 	}
-	return nil
+	return refreshEffortZonesOfActivityTx(ctx, tx, activityID)
 }
 
 // DeleteTrack removes the track geometry for an activity.

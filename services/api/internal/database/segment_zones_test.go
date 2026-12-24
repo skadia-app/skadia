@@ -1132,3 +1132,137 @@ func (f *segmentZoneFixture) clearZones(t *testing.T) {
 		t.Fatalf("clear zones: %v", err)
 	}
 }
+
+// Segments that were visible before zones hid them are checked once. Those the
+// owner showed despite a zone stay.
+func TestExistingSegmentsAreCheckedOnce(t *testing.T) {
+	f := newSegmentZoneFixture(t)
+	db, ctx := f.db, t.Context()
+	inside, outside := f.create(t, "public", segmentZoneInside), f.create(t, "public", segmentZoneOutside)
+	confirmed, shared := f.create(t, "public", segmentZoneInside), f.create(t, "shared", segmentZoneInside)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := db.Pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	exec(`INSERT INTO user_privacy_zones (user_id, name, zone_type, center, radius_m, is_active)
+		VALUES ($1, 'Zone', 'circle', ST_SetSRID(ST_MakePoint(7, 47), 4326), 50, true)`, f.ownerID)
+	if err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		return confirmSegmentZoneOverlapTx(ctx, tx, confirmed, f.ownerID, true)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	queue := func() {
+		t.Helper()
+		exec(`INSERT INTO segment_effort_zone_checks (user_id, segment_id, hold, check_segments)
+			SELECT $1, unnest($2::uuid[]), false, true`, f.ownerID, []string{inside, outside, confirmed, shared})
+	}
+	run := func() {
+		t.Helper()
+		checks, err := db.ClaimEffortZoneChecks(ctx, f.ownerID, 10, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, check := range checks {
+			if err := db.RunEffortZoneCheck(ctx, check); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	visibilities := func() (out []string) {
+		for _, id := range []string{inside, outside, confirmed, shared} {
+			visibility, _ := f.visibility(t, id)
+			out = append(out, visibility)
+		}
+		return out
+	}
+	// The segments are checked one by one; the owner gets one notification.
+	notified := func() []int {
+		t.Helper()
+		var counts []int
+		var consistent bool
+		if err := db.Pool.QueryRow(ctx, `
+			SELECT COALESCE(array_agg((data->'params'->>'count')::int ORDER BY created_at), '{}'),
+			       COALESCE(bool_and(data->'params' = data->'message_params'
+			           AND body = 'Segments in a private zone that are no longer shown to others: ' || (data->'params'->>'count')), true)
+			FROM notifications WHERE user_id = $1`, f.ownerID).Scan(&counts, &consistent); err != nil {
+			t.Fatal(err)
+		}
+		if !consistent {
+			t.Errorf("notifications %v do not say the same count everywhere", counts)
+		}
+		return counts
+	}
+
+	queue()
+	run()
+	want := []string{"private", "public", "public", "private"}
+	if got := visibilities(); !slices.Equal(got, want) {
+		t.Fatalf("visibilities %v, want %v", got, want)
+	}
+	if _, marked := f.visibility(t, inside); !marked {
+		t.Error("the owner is not told why the segment is private")
+	}
+	if got := notified(); !slices.Equal(got, []int{2}) {
+		t.Errorf("notifications with %v segments, want one with 2", got)
+	}
+
+	// Only once: what the owner shows from now on is their decision. Later
+	// checks of the efforts leave the segments alone.
+	exec(`DELETE FROM segment_zone_confirmations WHERE segment_id = $1`, confirmed)
+	exec(`INSERT INTO segment_effort_zone_checks (user_id, segment_id, hold) VALUES ($1, $2, false)`, f.ownerID, confirmed)
+	run()
+	if got := visibilities(); !slices.Equal(got, want) {
+		t.Errorf("second run: visibilities %v, want %v", got, want)
+	}
+
+	// A check that keeps failing must not hold back the others. As nobody knows
+	// whether its segment lies in a zone, it becomes private. The owner has
+	// read about the others already and gets a new notification.
+	exec(`UPDATE notifications SET read = true WHERE user_id = $1`, f.ownerID)
+	if err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		return confirmSegmentZoneOverlapTx(ctx, tx, confirmed, f.ownerID, true)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	exec(`INSERT INTO segment_effort_zone_checks (user_id, segment_id, hold, check_segments)
+		SELECT $1, unnest($2::uuid[]), false, true`, f.ownerID, []string{outside, confirmed})
+	check, err := db.GetEffortZoneCheck(ctx, f.ownerID, outside)
+	if err != nil || check == nil || !check.CheckSegments {
+		t.Fatalf("check %+v, error %v", check, err)
+	}
+	for range effortZoneCheckMaxAttempts {
+		if err := db.FailEffortZoneCheck(ctx, *check, errors.New("broken")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run()
+	want = []string{"private", "private", "public", "private"}
+	if got := visibilities(); !slices.Equal(got, want) {
+		t.Errorf("after giving up: visibilities %v, want %v", got, want)
+	}
+	if got := notified(); !slices.Equal(got, []int{2, 1}) {
+		t.Errorf("after giving up: notifications with %v segments, want 2 and 1", got)
+	}
+
+	// Without any zone left, there is nothing to keep the segment from.
+	exec(`UPDATE segments SET visibility = 'public', zone_hidden_at = NULL WHERE id = $1`, outside)
+	exec(`DELETE FROM user_privacy_zones WHERE user_id = $1`, f.ownerID)
+	exec(`INSERT INTO segment_effort_zone_checks (user_id, segment_id, hold, check_segments) VALUES ($1, $2, false, true)`, f.ownerID, outside)
+	if check, err = db.GetEffortZoneCheck(ctx, f.ownerID, outside); err != nil || check == nil {
+		t.Fatalf("check %+v, error %v", check, err)
+	}
+	for range effortZoneCheckMaxAttempts {
+		if err := db.FailEffortZoneCheck(ctx, *check, errors.New("broken")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var left int
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM segment_effort_zone_checks WHERE user_id = $1`, f.ownerID).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if visibility, _ := f.visibility(t, outside); visibility != "public" || left != 0 {
+		t.Errorf("without a zone: segment %s, %d checks left; want public and none", visibility, left)
+	}
+}
