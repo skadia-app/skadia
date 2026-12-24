@@ -1,0 +1,173 @@
+{
+  "capabilities": [
+    {
+      "area": "activities",
+      "description": "Owned activity search, details, records, statistics, time series, comparisons, and activity selections.",
+      "limits": [
+        "Write tools require user-enabled permissions and per-action confirmation."
+      ],
+      "read_tools": [
+        "aggregate_stats",
+        "aggregate_time_series",
+        "compare_periods",
+        "get_activity_detail",
+        "get_background_job_status",
+        "preview_activity_selection",
+        "query_activities",
+        "query_records"
+      ],
+      "write_tools": [
+        "rename_activity",
+        "start_recompute_activities",
+        "update_activity_metadata"
+      ]
+    },
+    {
+      "area": "routing",
+      "description": "Place resolution, air-line distance, route coverage diagnostics, route previews, goal route suggestions, terrain, and weather context.",
+      "limits": [
+        "Rate-limited to 120 calls per user and hour.",
+        "Write tools require user-enabled permissions and per-action confirmation.",
+        "Rate-limited to 60 calls per user and hour.",
+        "Rate-limited to 30 calls per user and hour."
+      ],
+      "read_tools": [
+        "analyze_route_points",
+        "geocode_place",
+        "get_agent_service_status",
+        "get_isochrone",
+        "get_routing_coverage",
+        "list_routing_profiles",
+        "plan_route",
+        "plan_route_between",
+        "query_coverage",
+        "query_weather_at_point_time",
+        "resolve_route_feature",
+        "resolve_route_place",
+        "resolve_user_location",
+        "search_pois_on_route",
+        "search_routes",
+        "suggest_route_goal"
+      ],
+      "write_tools": [
+        "create_routing_profile_variant",
+        "save_planned_route"
+      ]
+    },
+    {
+      "area": "segments",
+      "description": "Segment existence, efforts, records, and segment filters.",
+      "limits": null,
+      "read_tools": [
+        "query_segments"
+      ],
+      "write_tools": null
+    },
+    {
+      "area": "gear",
+      "description": "Gear lookup, stats, activity assignment, documents, components, service history, and maintenance status.",
+      "limits": [
+        "Write tools require user-enabled permissions and per-action confirmation."
+      ],
+      "read_tools": [
+        "find_gear",
+        "gear_component_detail",
+        "gear_list",
+        "gear_service_events",
+        "gear_summary",
+        "get_gear_documents",
+        "get_gear_for_activity",
+        "get_gear_stats",
+        "query_gear_maintenance"
+      ],
+      "write_tools": [
+        "add_gear_component",
+        "batch_set_activity_gear",
+        "create_chain_rotation",
+        "create_gear",
+        "record_gear_service_event",
+        "retire_gear",
+        "set_activity_gear",
+        "update_gear_component_status",
+        "update_gear_default_predicates",
+        "update_gear_metadata"
+      ]
+    },
+    {
+      "area": "documents_photos",
+      "description": "Search extracted document text and photo content when the user has enabled those data surfaces.",
+      "limits": null,
+      "read_tools": [
+        "search_documents",
+        "search_photos_by_content"
+      ],
+      "write_tools": null
+    },
+    {
+      "area": "health_training",
+      "description": "Health status, training load, analytics summaries, and trend-oriented aggregate reads.",
+      "limits": [
+        "Write tools require user-enabled permissions and per-action confirmation."
+      ],
+      "read_tools": [
+        "get_analytics",
+        "get_health_status",
+        "get_training_load"
+      ],
+      "write_tools": [
+        "record_health_metric"
+      ]
+    },
+    {
+      "area": "automation_tags",
+      "description": "Tag and automation-rule management with previewed writes.",
+      "limits": [
+        "Write tools require user-enabled permissions and per-action confirmation."
+      ],
+      "read_tools": [
+        "dry_run_rule"
+      ],
+      "write_tools": [
+        "apply_automation_rule_retroactively",
+        "bulk_tag_activities",
+        "create_automation_rule",
+        "create_tag",
+        "delete_automation_rule",
+        "delete_tag",
+        "disable_automation_rule",
+        "enable_automation_rule",
+        "merge_tags",
+        "tag_activity",
+        "update_automation_rule",
+        "update_tag"
+      ]
+    },
+    {
+      "area": "geo",
+      "description": "Stored geographic features and activity geographic context.",
+      "limits": null,
+      "read_tools": [
+        "query_activity_geo_context",
+        "query_activity_terrain_summary",
+        "query_geo_features",
+        "search_pois_nearby",
+        "search_trails_by_difficulty"
+      ],
+      "write_tools": null
+    },
+    {
+      "area": "capabilities",
+      "description": "Assistant tool and service capability discovery.",
+      "limits": null,
+      "read_tools": [
+        "get_agent_capability_manifest"
+      ],
+      "write_tools": null
+    }
+  ],
+  "status": "ok",
+  "tool_loading": {
+    "default": "Every tool the user may use is reachable in every turn. Depending on the context window the model sees all tool definitions, or a tool directory or area directory and loads definitions with load_tools.",
+    "writes": "Write tools are reachable when the user enabled them in the chat settings; every change is previewed and confirmed by the user."
+  }
+}
