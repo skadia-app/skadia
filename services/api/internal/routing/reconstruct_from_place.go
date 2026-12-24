@@ -118,7 +118,6 @@ func (p *pathFromPlace) mayJoinAt(node int, fromWaysM float64) bool {
 // path comes back to the way to that node. When it goes back over it at once,
 // join returns how far.
 func (p *pathFromPlace) join(start *RouteResult, node int) (route *RouteResult, backM float64) {
-	describeFirstPartialWay(start, p.ve, p.r.reader)
 	if node == len(p.edges) {
 		return start, 0
 	}
@@ -230,44 +229,6 @@ func pointBetween(from, to LatLonEle, distM, lengthM float64) LatLonEle {
 	}
 	t := distM / lengthM
 	return LatLonEle{Lat: from.Lat + (to.Lat-from.Lat)*t, Lon: from.Lon + (to.Lon-from.Lon)*t}
-}
-
-// describeFirstPartialWay adds the details of the way a route begins on. Without
-// this, a route describes its ways only from its first node on.
-func describeFirstPartialWay(route *RouteResult, from *VirtualEndpoint, reader GraphReader) {
-	firstNode := route.LastEdgeCoordEnd - 1
-	if len(route.EdgeCoordStart) > 0 {
-		firstNode = route.EdgeCoordStart[0]
-	}
-	if firstNode <= 0 {
-		return
-	}
-	lengthM := haversineSum(route.Coordinates[:firstNode+1])
-	if lengthM < 0.01 { // The route begins at the node itself.
-		route.Coordinates = route.Coordinates[firstNode:]
-		route.LastEdgeCoordEnd -= firstNode
-		for i := range route.Segments {
-			route.Segments[i].FromIdx -= firstNode
-			route.Segments[i].ToIdx -= firstNode
-		}
-		for i := range route.EdgeCoordStart {
-			route.EdgeCoordStart[i] -= firstNode
-		}
-		return
-	}
-	for i := range route.Segments {
-		route.Segments[i].FromDistM += lengthM
-		route.Segments[i].ToDistM += lengthM
-	}
-	handle := from.Proj.EdgeHandle
-	tags1, tags2 := from.Proj.EdgeTags1, reader.EdgeTags2(handle)
-	way := makeSegmentFromTags(0, firstNode, tags1, tags2)
-	way.ToDistM = lengthM
-	route.Segments = slices.Insert(route.Segments, 0, way)
-	route.EdgeCoordStart = slices.Insert(route.EdgeCoordStart, 0, 0)
-	route.EdgeTags1 = slices.Insert(route.EdgeTags1, 0, tags1)
-	route.EdgeTags2 = slices.Insert(route.EdgeTags2, 0, tags2)
-	route.EdgeHandles = slices.Insert(route.EdgeHandles, 0, handle)
 }
 
 // earlierState returns the state a number of edges before the given one.

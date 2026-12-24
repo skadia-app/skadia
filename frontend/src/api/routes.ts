@@ -695,9 +695,10 @@ export async function computeInternalRoute(
 
 // === Route Suggestion ===
 
+/** Part of a line, given by the indices of its first and last point. Neighbouring ranges share a point. */
 export interface CoordRange {
-  from: number // inclusive, index in GeoJSON.features[0].geometry.coordinates
-  to: number // exclusive
+  from: number
+  to: number
 }
 
 export interface PassedSummit {

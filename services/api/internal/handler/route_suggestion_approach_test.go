@@ -44,6 +44,23 @@ func lineMeters(line [][]float64) float64 {
 	return m
 }
 
+// assertWaysDescribeLine checks that the way details follow each other from the
+// start of the line to its end.
+func assertWaysDescribeLine(t *testing.T, variantID string, line suggestedLine) {
+	t.Helper()
+	var endIdx int
+	for _, way := range line.Segments {
+		startM := lineMeters(line.Coordinates[:way.FromIdx+1])
+		if way.FromIdx != endIdx || math.Abs(way.FromDistM-startM) > 1+startM*0.01 {
+			t.Fatalf("%s: way begins at point %d and %.0f m, want %d and %.0f m", variantID, way.FromIdx, way.FromDistM, endIdx, startM)
+		}
+		endIdx = way.ToIdx
+	}
+	if endIdx != len(line.Coordinates)-1 {
+		t.Fatalf("%s: ways end at point %d of %d", variantID, endIdx, len(line.Coordinates)-1)
+	}
+}
+
 func turnsBackAtFirstNode(line [][]float64) bool {
 	var steps [][2]float64
 	for i := 1; i < len(line) && len(steps) < 2; i++ {
@@ -86,9 +103,7 @@ func TestSuggestRoutes_StartBesideWay_ApproachAtBothEnds(t *testing.T) {
 		if math.Abs(s.DistanceM-lineMeters(line.Coordinates)) > wholeM*0.01 {
 			t.Errorf("%s: distance %.0f m, line %.0f m", s.VariantID, s.DistanceM, lineMeters(line.Coordinates))
 		}
-		if ways := line.Segments; len(ways) == 0 || ways[0].FromIdx != 0 || ways[0].FromDistM != 0 {
-			t.Errorf("%s: way details do not begin with the line: %+v", s.VariantID, ways)
-		}
+		assertWaysDescribeLine(t, s.VariantID, line)
 		if len(line.Profile) < 2 || math.Abs(line.Profile[len(line.Profile)-1].DistM-line.TotalDistanceM) > 1 {
 			t.Fatalf("%s: profile does not end with the approach", s.VariantID)
 		}
@@ -188,9 +203,7 @@ func TestSuggestRoutes_StartBetweenTwoNodes(t *testing.T) {
 				if math.Abs(line.TotalDistanceM-lengthM) > lengthM*0.01 || math.Abs(s.DistanceM-lengthM) > lengthM*0.01 {
 					t.Errorf("%s: total %.0f m, distance %.0f m, line %.0f m", s.VariantID, line.TotalDistanceM, s.DistanceM, lengthM)
 				}
-				if ways := line.Segments; len(ways) == 0 || ways[0].FromIdx != 0 || ways[0].FromDistM != 0 {
-					t.Errorf("%s: way details do not begin with the line: %+v", s.VariantID, ways)
-				}
+				assertWaysDescribeLine(t, s.VariantID, line)
 				if turnsBackAtFirstNode(line.Coordinates) {
 					t.Errorf("%s: route turns back at its first node", s.VariantID)
 				}

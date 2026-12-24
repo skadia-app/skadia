@@ -255,10 +255,10 @@ describe('useRoutePlanner keeps drawn legs', () => {
         enrichment_version: 1,
         forest_pct: 0.4,
         forest_ranges: [
-          { from: 0, to: 2 },
-          { from: last, to: last + 2 },
+          { from: 0, to: 1 },
+          { from: last, to: last + 1 },
         ],
-        sac_ranges: { T2: [{ from: last, to: last + 2 }] },
+        sac_ranges: { T2: [{ from: last, to: last + 1 }] },
       }
       const { result } = await renderReady()
       await act(async () => result.current.loadRoute(route))
@@ -269,7 +269,7 @@ describe('useRoutePlanner keeps drawn legs', () => {
     const rounded = (line: number[][]) => line.map(place => place.map(degrees => Number(degrees.toFixed(8))))
     const placesOf = (result: Awaited<ReturnType<typeof renderWithDetails>>) => {
       const { coordinates, forest_ranges, sac_ranges } = result.current.routeStats!
-      return [...forest_ranges!, ...sac_ranges!.T2].map(({ from, to }) => rounded(coordinates.slice(from, to)))
+      return [...forest_ranges!, ...sac_ranges!.T2].map(({ from, to }) => rounded(coordinates.slice(from, to + 1)))
     }
     const lines = [routed(0), routed(2), routed(2)].map(segment => segment.geometry!.coordinates)
 
@@ -303,28 +303,31 @@ describe('useRoutePlanner keeps drawn legs', () => {
       })
       await act(async () => result.current.moveWaypoint('a', [47.01, 11.01]))
       const { coordinates, forest_ranges } = result.current.routeStats!
-      expect(forest_ranges!.map(({ from, to }) => coordinates.slice(from, to))).toEqual([lines[1]])
+      expect(forest_ranges!.map(({ from, to }) => coordinates.slice(from, to + 1))).toEqual([lines[1]])
     })
 
     it('leave out a new way in the middle of a range', async () => {
       const route = routeOf(routed(0), drawn(1), routed(2))
       const vertices = route.segments.reduce((sum, { geometry }) => sum + geometry!.coordinates.length, 0)
-      route.enrichment = { enrichment_version: 1, forest_ranges: [{ from: 0, to: vertices - 2 }] }
+      route.enrichment = { enrichment_version: 1, forest_ranges: [{ from: 0, to: vertices - 3 }] }
       const { result } = await renderReady()
       await act(async () => result.current.loadRoute(route))
       await act(async () => result.current.putSegmentOnWays(key('b', 'c')))
       const { coordinates, forest_ranges } = result.current.routeStats!
-      expect(forest_ranges!.map(({ from, to }) => rounded(coordinates.slice(from, to)))).toEqual([lines[0], lines[1]])
+      expect(forest_ranges!.map(({ from, to }) => rounded(coordinates.slice(from, to + 1)))).toEqual([
+        lines[0],
+        lines[1],
+      ])
     })
 
     it('keep their place when two drawings are joined', async () => {
       const route = routeOf(drawn(0), drawn(1), routed(2))
-      route.enrichment = { enrichment_version: 1, forest_ranges: [{ from: 4, to: 6 }] }
+      route.enrichment = { enrichment_version: 1, forest_ranges: [{ from: 4, to: 5 }] }
       const { result } = await renderReady()
       await act(async () => result.current.loadRoute(route))
       await act(async () => result.current.removeWaypoint('b'))
       const { coordinates, forest_ranges } = result.current.routeStats!
-      expect(rounded(coordinates.slice(forest_ranges![0].from, forest_ranges![0].to))).toEqual(lines[1])
+      expect(rounded(coordinates.slice(forest_ranges![0].from, forest_ranges![0].to + 1))).toEqual(lines[1])
     })
   })
 

@@ -47,9 +47,12 @@ func ContiguousRangesFromMatch(matches []bool, edgeCoordStart []int, lastCoordId
 		}
 
 		edgeFrom := edgeCoordStart[i]
-		edgeTo := lastCoordIdx + 1
+		edgeTo := lastCoordIdx
 		if i+1 < nEdges {
 			edgeTo = edgeCoordStart[i+1]
+		}
+		if edgeTo <= edgeFrom {
+			continue // without length
 		}
 		if current != nil && current.To == edgeFrom {
 			current.To = edgeTo
@@ -65,13 +68,6 @@ func ContiguousRangesFromMatch(matches []bool, edgeCoordStart []int, lastCoordId
 		out = append(out, *current)
 	}
 	return out
-}
-
-func LastRealCoordIdx(coordsLen, lastEdgeCoordEnd int) int {
-	if lastEdgeCoordEnd > 0 {
-		return lastEdgeCoordEnd - 1
-	}
-	return coordsLen - 1
 }
 
 func ComputeAllRanges(edgeCoordStart []int, edgeTags1 []uint64, edgeTags2 []uint64, lastCoordIdx int) AllRanges {

@@ -13,6 +13,7 @@ import type { StreamPoint, GeoTag, ActivityStop } from '@/api/types'
 import type { CoordRange } from '@/api/routes'
 import type { ZoomRange } from '@/components/ActivityCharts'
 import { surfaceGroupKey } from '@/lib/surfaceConstants'
+import { rangeLine } from '@/lib/coordRanges'
 import { RESAMPLE_SPACING_M } from '@/lib/trackSummaryConstants'
 import { resampleStreamCoords } from '@/lib/resampleTrackCoords'
 import { SAC_COLORS, MTB_COLORS, VF_COLORS, VF_UNKNOWN_COLOR } from '@/lib/scaleColors'
@@ -206,7 +207,7 @@ export default function TrackMap({
   // Resampled coordinates at ~10 m spacing — mirrors the backend's
   // `resampleStreamPoints` (services/api/internal/enrichment/surfaces_graph.go).
   // CoordRange.from / .to from `surface_ranges` / `highway_ranges` index into
-  // this array, so we can slice it directly to build highlight LineStrings.
+  // this array.
   const resampledCoords = useMemo(
     () => resampleStreamCoords(coordinates, resampleSpacingM ?? RESAMPLE_SPACING_M),
     [coordinates, resampleSpacingM],
@@ -757,20 +758,13 @@ export default function TrackMap({
     }
 
     const features: GeoJSON.Feature<GeoJSON.LineString>[] = []
-    const last = resampledCoords.length - 1
     for (const r of ranges) {
-      const start = Math.max(0, Math.min(last, r.from))
-      const end = Math.max(0, Math.min(last, r.to))
-      if (end - start < 1) continue
-      // CoordRange.to is exclusive in spec, but slicing with end+1 over-shoots
-      // by one; coords are dense so the visual delta is sub-pixel either way.
-      // Matching route-planner: we use slice(start, end+1) to keep the line closed.
-      const slice = resampledCoords.slice(start, end + 1)
-      if (slice.length < 2) continue
+      const coordinates = rangeLine(resampledCoords, r)
+      if (!coordinates) continue
       features.push({
         type: 'Feature',
         properties: { kind: surfaceHighlight.kind, key: surfaceHighlight.key },
-        geometry: { type: 'LineString', coordinates: slice },
+        geometry: { type: 'LineString', coordinates },
       })
     }
     src.setData({ type: 'FeatureCollection', features })
@@ -794,20 +788,15 @@ export default function TrackMap({
 
     const colorMap = SCALE_LEVEL_COLORS[scaleHighlight]
     const features: GeoJSON.Feature<GeoJSON.LineString>[] = []
-    const last = resampledCoords.length - 1
-
     for (const [level, levelRanges] of Object.entries(scaleRanges)) {
       const color = colorMap[level] ?? (scaleHighlight === 'vf' ? VF_UNKNOWN_COLOR : '#FACC15')
       for (const r of levelRanges) {
-        const start = Math.max(0, Math.min(last, r.from))
-        const end = Math.max(0, Math.min(last, r.to))
-        if (end - start < 1) continue
-        const slice = resampledCoords.slice(start, end + 1)
-        if (slice.length < 2) continue
+        const coordinates = rangeLine(resampledCoords, r)
+        if (!coordinates) continue
         features.push({
           type: 'Feature',
           properties: { level, color },
-          geometry: { type: 'LineString', coordinates: slice },
+          geometry: { type: 'LineString', coordinates },
         })
       }
     }

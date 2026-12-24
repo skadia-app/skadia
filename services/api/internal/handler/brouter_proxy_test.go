@@ -329,12 +329,12 @@ func TestInjectBRouterWayTagEnrichmentBuildsSegmentsAndRanges(t *testing.T) {
 	}
 
 	sacRanges := props["sac_ranges"].(map[string][]CoordRange)
-	if got := sacRanges["T2"]; len(got) != 1 || got[0] != (CoordRange{From: 0, To: 2}) {
-		t.Fatalf("sac_ranges[T2] = %#v, want [{0 2}]", got)
+	if got := sacRanges["T2"]; len(got) != 1 || got[0] != (CoordRange{From: 0, To: 1}) {
+		t.Fatalf("sac_ranges[T2] = %#v, want [{0 1}]", got)
 	}
 	mtbRanges := props["mtb_ranges"].(map[string][]CoordRange)
-	if got := mtbRanges["S2"]; len(got) != 1 || got[0] != (CoordRange{From: 1, To: 3}) {
-		t.Fatalf("mtb_ranges[S2] = %#v, want [{1 3}]", got)
+	if got := mtbRanges["S2"]; len(got) != 1 || got[0] != (CoordRange{From: 1, To: 2}) {
+		t.Fatalf("mtb_ranges[S2] = %#v, want [{1 2}]", got)
 	}
 	if _, has := props["forest_pct"]; has {
 		t.Fatal("BRouter enrichment must not emit forest_pct")

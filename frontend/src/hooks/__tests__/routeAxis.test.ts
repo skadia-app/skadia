@@ -85,7 +85,7 @@ describe('distance axis of a route', () => {
 
   it('places way details where they lie on the line, after a partial first way', () => {
     const [routed] = approachWayDrawn()
-    // The router counts these distances from the first junction, at 500 m of the line.
+    // Routes saved earlier can count these distances from the first junction, here at 500 m of the line.
     routed.sub_segments = [
       { from_idx: 1, to_idx: 2, from_dist_m: 0, to_dist_m: 500, highway: 'path', surface: 'ground' },
     ] as RouteSegment['sub_segments']

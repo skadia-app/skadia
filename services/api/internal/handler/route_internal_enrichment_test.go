@@ -2,8 +2,10 @@ package handler
 
 import (
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -134,6 +136,32 @@ func TestRouteCalculateEnrichmentForestPct(t *testing.T) {
 	// produce a non-zero distance-weighted forest_pct.
 	if fp <= 0 {
 		t.Errorf("expected forest_pct > 0 for route through forest quadrant, got %v", fp)
+	}
+}
+
+// The route leads along a whole way without forest and ends in the middle of the
+// next one, which has 70 % forest.
+func TestRouteCalculate_CountsForestOfTheLastPartialWay(t *testing.T) {
+	w := postRouteCalculate(newTestRoutingHandlerWithCoverage(t).Handler, `{"from":[48.972,12.100],"to":[48.972,12.127]}`)
+	var resp struct {
+		Features []struct {
+			Geometry   struct{ Coordinates [][]float64 }
+			Properties struct {
+				ForestPct    float64      `json:"forest_pct"`
+				ForestRanges []CoordRange `json:"forest_ranges"`
+			}
+		}
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || len(resp.Features) != 1 {
+		t.Fatalf("status %d, %v: %s", w.Code, err, w.Body.String())
+	}
+	got := resp.Features[0].Properties
+	if math.Abs(got.ForestPct-0.7/3) > 0.01 {
+		t.Errorf("forest share %.3f, want %.3f", got.ForestPct, 0.7/3)
+	}
+	last := len(resp.Features[0].Geometry.Coordinates) - 1
+	if want := []CoordRange{{From: 1, To: last}}; !slices.Equal(got.ForestRanges, want) {
+		t.Errorf("forest ranges %v, want %v", got.ForestRanges, want)
 	}
 }
 

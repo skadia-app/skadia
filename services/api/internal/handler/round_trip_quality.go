@@ -74,9 +74,9 @@ func passesQualityGate(
 	return true
 }
 
-// routeBack routes from the turning point of a loop to its start. A way back
-// that only uses parts of two neighbouring ways is too short for a loop, and it
-// has no whole way to compare with the way there.
+// routeBack routes from the turning point of a loop to its start. Quality and
+// overlap compare whole ways, so a way back over parts of neighbouring ways
+// cannot be judged. A loop may still end on the way on which it began.
 func routeBack(ctx context.Context, router *routing.UnifiedRouter, turn, start routing.LatLon,
 	cfg *routing.CostConfig,
 ) (*routing.RouteResult, error) {
@@ -84,7 +84,7 @@ func routeBack(ctx context.Context, router *routing.UnifiedRouter, turn, start r
 	if err != nil {
 		return nil, err
 	}
-	if len(route.EdgeHandles) == 0 && route.LastEdgeCoordEnd > 0 {
+	if len(route.EdgeHandles) == 0 && !route.WithinOneWay {
 		return nil, errors.New("way back without a whole way")
 	}
 	return route, nil

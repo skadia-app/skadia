@@ -5,6 +5,8 @@
 package routing
 
 import (
+	"slices"
+
 	"github.com/skadia-app/skadia/services/api/internal/dem"
 )
 
@@ -126,43 +128,45 @@ func reverseElevSlice(prof []ElevationPoint) []ElevationPoint {
 	return out
 }
 
-// concatProfilesWithJunctionDedup concatenates per-segment elevation profiles
-// into a single route-wide profile, advancing the cumulative DistM axis and
-// dropping the duplicated junction point at each boundary (the previous
-// segment's last point and the next segment's first point coincide at the
-// shared network node).
-//
-// Empty parts are skipped without consuming a junction-dedup. The very first
-// non-empty part is emitted in full; every subsequent non-empty part has its
-// first sample dropped (the junction is owned by the previous part).
-func concatProfilesWithJunctionDedup(parts ...[]ElevationPoint) []ElevationPoint {
-	// Pre-size: sum of lengths is an upper bound; we trim by len(parts)-1
-	// junction drops at most.
-	var total int
-	for _, p := range parts {
-		total += len(p)
-	}
-	if total == 0 {
-		return nil
-	}
-	out := make([]ElevationPoint, 0, total)
+// profilePart is the profile of a part of a route together with the length of
+// that part, which the elevations need not cover.
+type profilePart struct {
+	points  []ElevationPoint
+	lengthM float64
+}
 
-	var distAccum float64
-	for _, p := range parts {
-		if len(p) == 0 {
-			continue
+// joinProfileParts returns the profile of a line from the profiles of its parts.
+// Neighbouring parts share the elevation at their junction. A part without
+// elevations leaves a gap as long as itself.
+func joinProfileParts(parts ...profilePart) []ElevationPoint {
+	var joined []ElevationPoint
+	var startM float64
+	for _, part := range parts {
+		for _, p := range part.points {
+			distM := startM + p.DistM
+			if n := len(joined); n > 0 && p.DistM == 0 && distM-joined[n-1].DistM < minPartM {
+				continue
+			}
+			joined = append(joined, ElevationPoint{DistM: distM, EleM: p.EleM})
 		}
-		startIdx := 0
-		if len(out) > 0 {
-			startIdx = 1 // junction-dedup
-		}
-		for j := startIdx; j < len(p); j++ {
-			out = append(out, ElevationPoint{
-				DistM: distAccum + p[j].DistM,
-				EleM:  p[j].EleM,
-			})
-		}
-		distAccum += p[len(p)-1].DistM
+		startM += part.lengthM
 	}
-	return out
+	return joined
+}
+
+// setProfile adds the profile of a finished line to a route and takes the
+// elevations of its points from it. Where the elevations do not reach an end of
+// the line, the profile gets a point without elevation there.
+func (r *RouteResult) setProfile(profile []ElevationPoint, lengthM float64) {
+	if len(profile) == 0 {
+		return // nil means that there are no elevations.
+	}
+	applyProfileToCoords(r.Coordinates, profile)
+	if profile[0].DistM >= minPartM {
+		profile = slices.Insert(profile, 0, ElevationPoint{})
+	}
+	if lengthM-profile[len(profile)-1].DistM >= minPartM {
+		profile = append(profile, ElevationPoint{DistM: lengthM})
+	}
+	r.ElevationProfile = &profile
 }

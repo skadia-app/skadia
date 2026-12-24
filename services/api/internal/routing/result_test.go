@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"testing"
 )
 
@@ -429,8 +430,12 @@ func TestMergeLegs_ApproachesBetweenLegsBecomePartOfTheLine(t *testing.T) {
 	assertInDelta(t, 0.012, merged.Coordinates[second.FromIdx].Lon, 1e-9, "first point of the second way")
 	assertInDelta(t, 0.022, merged.Coordinates[second.ToIdx].Lon, 1e-9, "last point of the second way")
 	assertInDelta(t, haversineSum(merged.Coordinates[:second.FromIdx+1]), second.FromDistM, 0.1, "start of the second way")
-	if merged.EdgeCoordStart[1] != second.FromIdx {
-		t.Errorf("second edge starts at %d, want %d", merged.EdgeCoordStart[1], second.FromIdx)
+	// Way, approach from it, approach to the next, way.
+	if want := []int{0, 2, 3, second.FromIdx}; !slices.Equal(merged.EdgeCoordStart, want) {
+		t.Errorf("ways start at %v, want %v", merged.EdgeCoordStart, want)
+	}
+	if want := []uint64{1, 0, 0, 1}; !slices.Equal(merged.EdgeTags1, want) || !slices.Equal(merged.EdgeTags2, want) {
+		t.Errorf("tags %v and %v, want %v", merged.EdgeTags1, merged.EdgeTags2, want)
 	}
 }
 

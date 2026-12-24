@@ -153,6 +153,20 @@ describe('splitAtWaypoints', () => {
     expect(joined.sub_segments!.at(-1)!.to_dist_m).toBeCloseTo(cumulative[10], 6)
   })
 
+  it('keeps the gaps at the ends of a route saved without the parts of its first and last way', () => {
+    const older = [
+      { from_idx: 2, to_idx: 8, from_dist_m: 0, to_dist_m: cumulative[6], highway: 'path', surface: 'ground' },
+    ]
+    const [first, second, third] = splitAtWaypoints({ ...segment, sub_segments: older }, waypoints, [3, 7])
+    const ranges = (leg: RouteSegment) => leg.sub_segments!.map(sub => [sub.from_idx, sub.to_idx])
+    expect([first, second, third].map(ranges)).toEqual([[[2, 3]], [[0, 4]], [[0, 1]]])
+    expect(ranges(joinLegs(joinLegs(first, second)!, third)!)).toEqual([
+      [2, 3],
+      [3, 7],
+      [7, 8],
+    ])
+  })
+
   it('ends the legs at their waypoints also where the profile has few samples or none', () => {
     const profile = [0, 2, 6, 10].map((vertex, i) => ({ dist_m: cumulative[vertex], ele_m: [500, 520, null, 580][i] }))
     const sparse = splitAtWaypoints({ ...segment, elevation_profile: profile }, waypoints, [1, 7])
