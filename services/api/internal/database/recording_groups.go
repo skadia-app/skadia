@@ -460,6 +460,14 @@ func (db *DB) AddRecordingGroupMemberTx(ctx context.Context, tx pgx.Tx, groupID,
 // re-check of the members (the new one included) in tx.
 // The caller owns the TX and is responsible for Commit/Rollback.
 func (db *DB) addMemberTx(ctx context.Context, tx pgx.Tx, groupID, activityID string, isFused bool) error {
+	if err := insertMemberTx(ctx, tx, groupID, activityID, isFused); err != nil {
+		return err
+	}
+	_, err := enqueueGroupValueRecheckTx(ctx, tx, groupID)
+	return err
+}
+
+func insertMemberTx(ctx context.Context, tx pgx.Tx, groupID, activityID string, isFused bool) error {
 	if err := rejectMultisportLegsTx(ctx, tx, []string{activityID}); err != nil {
 		return err
 	}
@@ -470,9 +478,6 @@ func (db *DB) addMemberTx(ctx context.Context, tx pgx.Tx, groupID, activityID st
 	}
 	if tag.RowsAffected() == 0 {
 		return fmt.Errorf("add recording group member (tx): no rows affected")
-	}
-	if _, err := enqueueGroupValueRecheckTx(ctx, tx, groupID); err != nil {
-		return err
 	}
 	return nil
 }

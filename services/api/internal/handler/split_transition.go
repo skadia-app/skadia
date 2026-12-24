@@ -118,7 +118,7 @@ func (h *Handler) splitForTransition(ctx context.Context, item database.ValueTra
 		unlock()
 		return &database.TransitionResult{Err: err}
 	}
-	err = h.DB.WithActivityStreamsLock(ctx, item.ActivityID, func(tx pgx.Tx) error {
+	err = h.DB.WithFusionAndActivityStreamsLock(ctx, item.UserID, item.ActivityID, func(tx pgx.Tx) error {
 		ch1, ch2, split = database.TotalsChange{}, database.TotalsChange{}, false
 		if err := database.LockWorkshopAssignmentsTx(ctx, tx, item.UserID); err != nil {
 			return err

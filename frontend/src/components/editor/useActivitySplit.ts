@@ -11,6 +11,7 @@ import { expectChange } from '@/hooks/useActivityValueCheck'
 import { useToast } from '@/lib/toast'
 import { invalidateAfterSplit, invalidateValueCheck } from '@/lib/valueCheckInvalidation'
 import { transitionFailureKey } from '@/lib/valueCheckLabels'
+import { recordingGroupErrorText } from '@/lib/recordingGroupError'
 
 /** Refusal of a plain split while the elevation comes from the elevation model. */
 export interface SplitRefusal {
@@ -182,6 +183,14 @@ export function useActivitySplit(activity: Activity, valueCheck: ValueCheck | nu
         // A pending switch-back from the elevation model: the split waits for it.
         addToast({ type: 'info', title: t('valueCheck.split.waitsForElevationChange') })
         invalidateValueCheck(qc, id)
+        reset()
+        return
+      }
+      if (err instanceof ApiError && err.json?.code === 'fusion_busy') {
+        addToast({
+          type: 'info',
+          ...recordingGroupErrorText(err, t, { title: t('mapEditor.trimSplit.toast.splitFailed') }),
+        })
         reset()
         return
       }

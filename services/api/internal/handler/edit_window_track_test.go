@@ -14,12 +14,14 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/fitimport"
 	"github.com/skadia-app/skadia/services/api/internal/geo"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
+	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
 
 func ewtAt(second int) *time.Time { return new(rvtStart.Add(time.Duration(second) * time.Second)) }
@@ -372,6 +374,127 @@ func TestSplitSeparatesTrackResults(t *testing.T) {
 			t.Errorf("heatmap of a part does not match its track")
 		}
 	}
+}
+
+// A recording that does not count because another one of its trip does stays
+// out of the totals with both parts of a split.
+func TestSplitOfSecondaryRecording(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		secondary, automatic bool
+	}{{"secondary", true, false}, {"primary", false, false}, {"secondary by the automatic rule", true, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			secondary := tc.secondary
+			e, id := newEWTEnv(t)
+			var other string
+			if err := e.pool.QueryRow(e.ctx, `
+				INSERT INTO activities (user_id, sport_type, started_at, ended_at, elapsed_time_s, distance_m, source)
+				SELECT user_id, sport_type, started_at, ended_at, elapsed_time_s, distance_m, 'gpx'
+				FROM activities WHERE id = $1 RETURNING id`, id).Scan(&other); err != nil {
+				t.Fatal(err)
+			}
+			primary := id
+			if secondary {
+				primary = other
+			}
+			if tc.automatic {
+				primary = ""
+				e.exec(`UPDATE activities SET avg_heart_rate = 120, avg_power_w = 150, has_gps = true, avg_temperature_c = 10, avg_cadence = 80, elevation_gain_m = 100 WHERE id = $1`, other)
+			}
+			group, err := e.h.DB.CreateRecordingGroup(e.ctx, e.userID, []string{id, other}, primary, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.automatic {
+				// Trimmed since: the rule would now choose one of the parts.
+				e.exec(`UPDATE activities SET ended_at = started_at + interval '15 minutes' WHERE id = $1`, other)
+			}
+
+			part2 := e.ewtSplit(id, 1800)
+			e.srDrain()
+
+			wantCounting, wantMembers := []string{id, part2}, []string{id, other}
+			if secondary {
+				wantCounting, wantMembers = []string{other}, []string{id, other, part2}
+			}
+			slices.Sort(wantCounting)
+			slices.Sort(wantMembers)
+			if got := e.srRows(`SELECT id::text FROM activities WHERE user_id = $1 AND NOT is_group_secondary ORDER BY id::text`, e.userID); !slices.Equal(got, wantCounting) {
+				t.Errorf("%v count, want %v", got, wantCounting)
+			}
+			if got := e.srRows(`SELECT activity_id::text FROM recording_group_members WHERE group_id = $1 ORDER BY activity_id::text`, group.ID); !slices.Equal(got, wantMembers) {
+				t.Errorf("members %v, want %v", got, wantMembers)
+			}
+			if after, err := e.h.DB.GetRecordingGroup(e.ctx, group.ID); err != nil || after == nil || after.PrimaryChoice != group.PrimaryChoice {
+				t.Errorf("group %+v, %v; want the primary still chosen by %q", after, err, group.PrimaryChoice)
+			}
+			if got := e.srRows(`SELECT enrichment_status FROM activities WHERE id = $1`, part2); !slices.Equal(got, []string{"complete"}) {
+				t.Errorf("part 2 has enrichment status %v", got)
+			}
+		})
+	}
+}
+
+func TestSplitRefusedDuringFusion(t *testing.T) {
+	e, id := newEWTEnv(t)
+	e.h.ShadowFS = ewtShadowFS{e.fs}
+	tx, err := e.pool.Begin(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(e.ctx) }()
+	if ok, err := database.TryFusionLockTx(e.ctx, tx, e.userID); err != nil || !ok {
+		t.Fatalf("fusion lock: %v, %v", ok, err)
+	}
+	rec := e.stsPostSplit(id, *ewtAt(1800), false)
+	var problem struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &problem); err != nil || rec.Code != http.StatusConflict || problem.Code != fusionCodeBusy {
+		t.Fatalf("split during a fusion: %d %s", rec.Code, rec.Body)
+	}
+	if n := e.srCount(`SELECT count(*) FROM activities WHERE user_id = $1`, e.userID); n != 1 {
+		t.Errorf("%d activities after a refused split", n)
+	}
+	if err := tx.Rollback(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.ewtSplit(id, 1800)
+}
+
+// A split in one step waits for a running merge without losing an attempt.
+func TestSplitUnderDEM_WaitsForFusion(t *testing.T) {
+	e := newSTSEnv(t)
+	id, recorded := e.stsDEMActivity()
+	at := rvtStart.Add(splitAtOffset)
+	e.exec(`DELETE FROM activity_derived_recompute_queue WHERE activity_id = $1`, id)
+	acc := e.stsAccepted(e.stsPostSplit(id, at, true))
+
+	tx, err := e.pool.Begin(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(e.ctx) }()
+	if ok, err := database.TryFusionLockTx(e.ctx, tx, e.userID); err != nil || !ok {
+		t.Fatalf("fusion lock: %v, %v", ok, err)
+	}
+	for range 4 {
+		if counts := e.vsbRun(); counts.Failed != 0 {
+			t.Fatalf("job counts %+v while a merge runs", counts)
+		}
+		if st, ok := e.vtrState(id, valuecheck.MetricElevation); !ok || st.State != database.ValueTransitionPending || st.Split == nil {
+			t.Fatalf("transition %+v (exists %t) while a merge runs, want the pending split", st, ok)
+		}
+		// Claimable again after the pause.
+		e.exec(`UPDATE background_jobs SET lease_until = now() - interval '1 second' WHERE user_id = $1 AND job_type = $2`, e.userID, database.JobTypeValueTransition)
+	}
+	if err := tx.Rollback(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if counts := e.vsbRun(); counts.Failed != 0 {
+		t.Fatalf("job counts %+v after the merge", counts)
+	}
+	e.stsAfterOneStep(id, acc.NewActivityID, recorded, at)
 }
 
 // A GPS edit retires an effort that ends in the last shown second, because its

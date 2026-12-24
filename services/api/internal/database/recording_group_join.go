@@ -158,3 +158,51 @@ func (db *DB) JoinRecordingGroup(ctx context.Context, userID, groupID, activityI
 	db.StartQueuedRecompute(ctx, userID)
 	return true, nil
 }
+
+// JoinGroupOfSecondaryTx adds newID, a part split off activityID, to the
+// recording group in which activityID does not count because another recording
+// of the same trip does. Otherwise the part would count next to that recording.
+// Without such a group it does nothing. The group keeps its primary: chosen by
+// the automatic rule, one part of the split could replace it, and the trip would
+// count without the other part. The caller holds the per-user fusion
+// lock (WithFusionAndActivityStreamsLock) and calls StartQueuedRecompute for
+// the user after the commit.
+func (db *DB) JoinGroupOfSecondaryTx(ctx context.Context, tx pgx.Tx, activityID, newID string) error {
+	var groupID, choice string
+	err := tx.QueryRow(ctx, `SELECT g.id::text, g.primary_choice
+		FROM recording_group_members m
+		JOIN activities a ON a.id = m.activity_id
+		JOIN recording_groups g ON g.id = m.group_id
+		WHERE a.id = $1 AND a.is_group_secondary
+		FOR NO KEY UPDATE OF g`, activityID).Scan(&groupID, &choice)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read recording group of split activity: %w", err)
+	}
+	setChoice := func(choice string) error {
+		_, err := tx.Exec(ctx, `UPDATE recording_groups SET primary_choice = $2 WHERE id = $1`, groupID, choice)
+		return err
+	}
+	if err := setChoice("legacy"); err != nil {
+		return fmt.Errorf("keep primary of recording group: %w", err)
+	}
+	if err := insertMemberTx(ctx, tx, groupID, newID, false); err != nil {
+		return err
+	}
+	// The trigger that updates the members runs now, while the choice is held,
+	// and before their queue rows are locked: a trim of another member locks
+	// its activity first, too.
+	if _, err := tx.Exec(ctx, `SET CONSTRAINTS trg_group_members_sync IMMEDIATE`); err != nil {
+		return fmt.Errorf("update recording group members: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `SET CONSTRAINTS trg_group_members_sync DEFERRED`); err != nil {
+		return fmt.Errorf("update recording group members: %w", err)
+	}
+	if err := setChoice(choice); err != nil {
+		return fmt.Errorf("keep primary of recording group: %w", err)
+	}
+	_, err = enqueueGroupValueRecheckTx(ctx, tx, groupID)
+	return err
+}

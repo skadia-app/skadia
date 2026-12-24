@@ -91,8 +91,17 @@ func queueTrackRebuildTx(ctx context.Context, tx pgx.Tx, activityID, userID stri
 }
 
 // FinishTrackRebuild records that the rebuild a claimed item asked for is
-// done. A request made since the claim stays.
+// done. A request made since the claim stays. The second part of a split never
+// goes through an import, so its enrichment is complete at this point too.
 func (db *DB) FinishTrackRebuild(ctx context.Context, item DerivedRecomputeItem) error {
+	// A statement of its own: a split locks the activity before its queue row.
+	if _, err := db.Pool.Exec(ctx, `
+		UPDATE activities a SET enrichment_status = 'complete'
+		WHERE a.id = $1 AND a.enrichment_status = 'pending' AND EXISTS (
+			SELECT 1 FROM activity_edits e
+			WHERE e.activity_id = a.id AND e.edit_type = 'split' AND e.edit_data->>'part' = '2')`, item.ActivityID); err != nil {
+		return fmt.Errorf("complete enrichment of split part: %w", err)
+	}
 	if _, err := db.Pool.Exec(ctx, `
 		UPDATE activity_derived_recompute_queue SET rebuild_track_at = NULL
 		WHERE activity_id = $1 AND rebuild_track_at = $2`, item.ActivityID, item.RebuildTrackAt); err != nil {

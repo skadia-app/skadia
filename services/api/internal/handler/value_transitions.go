@@ -648,6 +648,15 @@ func (h *Handler) runValueTransitionJob(ctx context.Context, job *database.Lease
 			if runCtx.Err() != nil {
 				return run.Stopped()
 			}
+			if errors.Is(res.Err, database.ErrFusionOperationInProgress) {
+				// No fault of the transition, so it keeps its attempts.
+				slog.Info("value_transition job: activities are being merged or grouped, retrying later",
+					"job_id", job.ID, "user_id", job.UserID, "activity_id", it.ActivityID, "retry_in", streamRecomputeBusyDelay)
+				if err := run.Advance(); err != nil {
+					return onErr(err)
+				}
+				return run.RetryLater(streamRecomputeBusyDelay)
+			}
 			if res.Err != nil && !res.Superseded {
 				slog.Warn("value_transition job: transition failed",
 					"job_id", job.ID, "user_id", job.UserID, "activity_id", it.ActivityID,
