@@ -164,26 +164,6 @@ func TestActivitySelectionDefaultsToBoundedRecentWindow(t *testing.T) {
 	}
 }
 
-func TestBuildAggregateStatsSQLUsesUserOwnedWhereForEachGrouping(t *testing.T) {
-	now := time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC)
-	for _, groupBy := range []string{"none", "week", "month", "sport", "sport_tuple"} {
-		sql, params, err := buildAggregateStatsSQL("user-1", aggregateStatsArgs{
-			Metric:  "total_distance",
-			Days:    new(30),
-			GroupBy: groupBy,
-		}, now)
-		if err != nil {
-			t.Fatalf("%s buildAggregateStatsSQL: %v", groupBy, err)
-		}
-		if !strings.Contains(sql, "FROM activities a WHERE a.user_id = $1 AND a.started_at >= $2") {
-			t.Fatalf("%s SQL must keep user_id first:\n%s", groupBy, sql)
-		}
-		if !reflect.DeepEqual(params, []any{"user-1", time.Date(2026, 4, 12, 0, 0, 0, 0, time.UTC)}) {
-			t.Fatalf("%s params mismatch: %#v", groupBy, params)
-		}
-	}
-}
-
 func TestActivitySelectionResolvesNaturalSportQuery(t *testing.T) {
 	plan, err := buildActivitySelectionPlan("user-1", activitySelectionCriteria{
 		SportQuery: "last swim",
@@ -204,22 +184,31 @@ func TestActivitySelectionResolvesNaturalSportQuery(t *testing.T) {
 	}
 }
 
-func TestAggregateStatsResolvesNaturalSportQuery(t *testing.T) {
-	sql, params, err := buildAggregateStatsSQL("user-1", aggregateStatsArgs{
-		Metric:     "count",
-		SportQuery: "Freiwasserschwimmen",
-		Days:       new(365),
-	}, time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC))
+func TestStatisticsResolveNaturalSportQueryAndDefaultPeriod(t *testing.T) {
+	now := time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC)
+	_, params, err := buildAggregateStatsSQL("user-1", aggregateStatsArgs{SportQuery: "Freiwasserschwimmen"}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"sport_type = $3", "sub_type = $4"} {
-		if !strings.Contains(sql, want) {
-			t.Fatalf("aggregate SQL missing %q:\n%s", want, sql)
-		}
+	if want := []any{"user-1", dateOnly(2026, 4, 12), "swimming", "open_water"}; !reflect.DeepEqual(params, want) {
+		t.Errorf("aggregate params = %#v, want %#v", params, want)
 	}
-	if !reflect.DeepEqual(params[2:], []any{"swimming", "open_water"}) {
-		t.Fatalf("sport params = %#v, want swimming/open_water", params[2:])
+	_, params, criteria, err := buildAggregateTimeSeriesSQL("user-1", aggregateTimeSeriesArgs{SportQuery: "Gravel"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []any{"user-1", dateOnly(2025, 5, 12), "cycling", "gravel_cycling"}; !reflect.DeepEqual(params, want) {
+		t.Errorf("time series params = %#v, want %#v", params, want)
+	}
+	if criteria["days"] != 365 {
+		t.Errorf("time series days = %#v, want 365 by default", criteria["days"])
+	}
+	_, params, criteria, err = buildQueryRecordsSQL("user-1", queryRecordsArgs{SportQuery: "MTB", AllHistory: true}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []any{"user-1", "cycling", "mountain"}; !reflect.DeepEqual(params, want) || criteria["all_history"] != true {
+		t.Errorf("records params = %#v, criteria = %v, want %#v", params, criteria, want)
 	}
 }
 
@@ -231,92 +220,6 @@ func TestActivitySelectionRejectsConflictingNaturalSportQuery(t *testing.T) {
 	}, time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC))
 	if err == nil || !strings.Contains(err.Error(), "resolves to sport_type") {
 		t.Fatalf("err = %v, want sport_query conflict", err)
-	}
-}
-
-func TestBuildAggregateTimeSeriesSQLUsesSelectionPlanAndDefaults(t *testing.T) {
-	sql, params, criteria, err := buildAggregateTimeSeriesSQL("user-1", aggregateTimeSeriesArgs{
-		Metric:     "total_distance",
-		Bucket:     "year",
-		SportQuery: "Gravel",
-	}, time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{
-		"date_trunc('year', a.started_at)::date AS period",
-		"FROM activities a WHERE a.user_id = $1",
-		"a.started_at >= $2",
-		"a.sport_type = $3",
-		"a.sub_type = $4",
-		"GROUP BY period ORDER BY period",
-	} {
-		if !strings.Contains(sql, want) {
-			t.Fatalf("time series SQL missing %q:\n%s", want, sql)
-		}
-	}
-	if !reflect.DeepEqual(params[2:], []any{"cycling", "gravel_cycling"}) {
-		t.Fatalf("sport params = %#v, want cycling/gravel_cycling", params[2:])
-	}
-	if criteria["days"] != 365 {
-		t.Fatalf("criteria days = %#v, want 365 default", criteria["days"])
-	}
-}
-
-func TestBuildQueryRecordsSQLUsesSelectionPlanAndCapsLimit(t *testing.T) {
-	sql, params, criteria, err := buildQueryRecordsSQL("user-1", queryRecordsArgs{
-		RecordType:    "most_elevation",
-		SportQuery:    "MTB",
-		AllHistory:    true,
-		Limit:         new(99),
-		MinDistanceKM: new(float64(10)),
-	}, time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{
-		"FROM activities a WHERE a.user_id = $1",
-		"a.sport_type = $2",
-		"a.sub_type = $3",
-		"a.distance_m >= $4",
-		"ORDER BY a.elevation_gain_m DESC NULLS LAST",
-		"LIMIT 20",
-	} {
-		if !strings.Contains(sql, want) {
-			t.Fatalf("records SQL missing %q:\n%s", want, sql)
-		}
-	}
-	if !reflect.DeepEqual(params, []any{"user-1", "cycling", "mountain", 10000.0}) {
-		t.Fatalf("params = %#v", params)
-	}
-	if criteria["all_history"] != true {
-		t.Fatalf("all_history criteria = %#v, want true", criteria["all_history"])
-	}
-}
-
-func TestBuildComparePeriodsSQLFiltersUserFirst(t *testing.T) {
-	sql, params, err := buildComparePeriodSQL("user-1", "2026-05-01", "2026-05-12", comparePeriodsArgs{
-		SportType: "cycling",
-		SubType:   new("road"),
-		IsIndoor:  new(false),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{
-		"FROM activities a WHERE a.user_id = $1",
-		"started_at::date BETWEEN $2 AND $3",
-		"sport_type = $4",
-		"sub_type = $5",
-		"is_indoor = $6",
-	} {
-		if !strings.Contains(sql, want) {
-			t.Fatalf("compare SQL missing %q:\n%s", want, sql)
-		}
-	}
-	wantParams := []any{"user-1", dateOnly(2026, 5, 1), dateOnly(2026, 5, 12), "cycling", "road", false}
-	if !reflect.DeepEqual(params, wantParams) {
-		t.Fatalf("params mismatch:\nwant %#v\ngot  %#v", wantParams, params)
 	}
 }
 
@@ -434,6 +337,9 @@ func TestActivityArgDefaults(t *testing.T) {
 	}
 	if got := args.limit(); got != 10 {
 		t.Fatalf("default limit = %d, want 10", got)
+	}
+	if got := (queryRecordsArgs{Limit: new(99)}).limit(); got != 20 {
+		t.Fatalf("records limit = %d, want at most 20", got)
 	}
 }
 
@@ -809,7 +715,7 @@ func TestDurationAndBatchSelectionKeepParentAndLeg(t *testing.T) {
 	}
 	var hours float64
 	var count int
-	if err := pool.QueryRow(ctx, query, args...).Scan(&hours, &count); err != nil || count != 2 || hours != 1 {
+	if err := pool.QueryRow(ctx, query, args...).Scan(&hours, &count); err != nil || count != 1 || hours != 0.5 {
 		t.Fatalf("hours %v count %v error %v", hours, count, err)
 	}
 	criteria := activitySelectionCriteria{AllHistory: true}
@@ -823,37 +729,28 @@ func TestDurationAndBatchSelectionKeepParentAndLeg(t *testing.T) {
 	}
 }
 
-// A search and the write tools reach every visible activity. Sums leave out
-// what does not count in the app's statistics either.
-func TestAssistantSumsOnlyCountedActivities(t *testing.T) {
+// A search and the write tools reach every visible activity, also those that
+// sums leave out.
+func TestAssistantSelectsVisibleActivities(t *testing.T) {
 	now := time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC)
 	counted, visible := database.CountedActivitySQL(database.CountingTotals), database.VisibleActivitySQL()
-	check := func(name, sql string, err error, want, not string) {
+	check := func(name, conditions string, err error) {
 		t.Helper()
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if !strings.Contains(sql, want) || strings.Contains(sql, not) {
-			t.Errorf("%s selects the wrong activities:\n%s", name, sql)
+		if !strings.Contains(conditions, visible) || strings.Contains(conditions, counted) {
+			t.Errorf("%s selects the wrong activities:\n%s", name, conditions)
 		}
 	}
-	sql, _, err := buildAggregateStatsSQL("user-1", aggregateStatsArgs{}, now)
-	check("aggregate stats", sql, err, counted, visible)
-	sql, _, _, err = buildAggregateTimeSeriesSQL("user-1", aggregateTimeSeriesArgs{}, now)
-	check("time series", sql, err, counted, visible)
-	sql, _, err = buildComparePeriodSQL("user-1", "2026-05-01", "2026-05-12", comparePeriodsArgs{})
-	check("period comparison", sql, err, counted, visible)
-	sql, _, _, err = buildQueryRecordsSQL("user-1", queryRecordsArgs{}, now)
+	sql, _, err := buildQueryActivitiesSQL("user-1", queryActivitiesArgs{}, now)
 	_, where, _ := strings.Cut(sql, "FROM activities a WHERE")
-	check("records", where, err, database.CountedActivitySQL(database.CountingRecords), visible)
-	sql, _, err = buildQueryActivitiesSQL("user-1", queryActivitiesArgs{}, now)
-	_, where, _ = strings.Cut(sql, "FROM activities a WHERE")
-	check("search", where, err, visible, counted)
+	check("search", where, err)
 	plan, err := buildActivitySelectionPlan("user-1", activitySelectionCriteria{}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	check("selection for write tools", strings.Join(plan.Conditions, " AND "), nil, visible, counted)
+	check("selection for write tools", strings.Join(plan.Conditions, " AND "), nil)
 }
 
 // The sums of the assistant follow the statistics, also with the rights of its

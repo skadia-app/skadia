@@ -66,9 +66,9 @@ func (f *OutingFilter) None(condition string) {
 // those of outings in CountedOutingsSQL, with the alias outing.
 func (f *OutingFilter) Totals(condition string) { f.totals = append(f.totals, condition) }
 
-// queryArgs returns the arguments of a query with this filter: the user, the
+// QueryArgs returns the arguments of a query with this filter: the user, the
 // values of the filter, then more. nextArg is the number of the first of more.
-func (f OutingFilter) queryArgs(userID string, more ...any) []any {
+func (f OutingFilter) QueryArgs(userID string, more ...any) []any {
 	return slices.Concat([]any{userID}, f.args, more)
 }
 
@@ -104,10 +104,10 @@ func UnitGearSQL(unit, whole string) string {
 // clusters in the ML service has the same condition.
 const hasSportSQL = `.sport_type <> 'transition'`
 
-// unitWithSportSQL is the condition on a row u of units that it counts for a
+// UnitWithSportSQL is the condition on a row u of units that it counts for a
 // sport, for gear and in averages (hasSportSQL). Transitions do if only they are
 // selected.
-const unitWithSportSQL = `(u` + hasSportSQL + `
+const UnitWithSportSQL = `(u` + hasSportSQL + `
 	OR NOT EXISTS (SELECT 1 FROM units other WHERE other` + hasSportSQL + `))`
 
 // CountedOutingsSQL returns the common table expressions, without WITH, on which
@@ -123,7 +123,9 @@ const unitWithSportSQL = `(u` + hasSportSQL + `
 //     value, since they include the time between the legs, and otherwise from
 //     the sum. Conditions on outings and on their values apply afterwards.
 //   - units has the selected units of these outings: activity id, outing_id,
-//     outing_started_at, sport_type, visited_country_codes and the same values.
+//     outing_started_at, sport_type, sub_type, visited_country_codes, the
+//     stored avg_speed_ms, avg_heart_rate, max_heart_rate and avg_power_w, and
+//     the same values.
 //
 // The net_ values are without the lifts, never below zero per unit. The switch
 // of a multisport activity to keep the lifts applies to its legs.
@@ -143,7 +145,8 @@ func CountedOutingsSQL(area CountingArea, f OutingFilter) string {
 	var sql strings.Builder
 	sql.WriteString(`recordings AS MATERIALIZED (
 		SELECT a.id, COALESCE(whole.id, a.id) AS outing_id, COALESCE(whole.started_at, a.started_at) AS outing_started_at,
-		       a.started_at, ` + zone + ` AS timezone, COALESCE(a.sport_type, 'unknown') AS sport_type, a.visited_country_codes,
+		       a.started_at, ` + zone + ` AS timezone, COALESCE(a.sport_type, 'unknown') AS sport_type, a.sub_type, a.visited_country_codes,
+		       a.avg_speed_ms, a.avg_heart_rate, a.max_heart_rate, a.avg_power_w,
 		       a.elapsed_time_s, a.timer_time_s, a.moving_time_s,
 		       a.distance_m, a.elevation_gain_m, a.elevation_loss_m, a.total_calories, a.tss,
 		       a.lift_count, a.lift_distance_m, a.lift_ascent_m, a.lift_descent_m,

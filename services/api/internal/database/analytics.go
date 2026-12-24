@@ -19,7 +19,7 @@ type YearProgressionRow struct {
 type TrainingVolumeRow struct {
 	Period time.Time
 	// Total is the sum over the outings. BySport adds up their units by sport,
-	// without the transitions of a multisport activity (unitWithSportSQL), so it
+	// without the transitions of a multisport activity (UnitWithSportSQL), so it
 	// can be less for times. For the number of outings it can be more: one counts for each of
 	// its sports.
 	Total   float64
@@ -105,7 +105,7 @@ func (db *DB) GetYearProgression(ctx context.Context, userID string, metric stri
 		GROUP BY year, month
 		ORDER BY year, month`
 
-	rows, err := db.Pool.Query(ctx, query, filter.queryArgs(userID)...)
+	rows, err := db.Pool.Query(ctx, query, filter.QueryArgs(userID)...)
 	if err != nil {
 		return nil, fmt.Errorf("get year progression: %w", err)
 	}
@@ -146,11 +146,11 @@ func (db *DB) GetTrainingVolume(ctx context.Context, userID string, granularity 
 		SELECT DATE_TRUNC('` + gran + `', u.outing_started_at) AS period, u.sport_type,
 		       ` + metricSumSQL(col, "COUNT(DISTINCT u.outing_id)") + ` AS value
 		FROM units u
-		WHERE ` + unitWithSportSQL + `
+		WHERE ` + UnitWithSportSQL + `
 		GROUP BY period, sport_type
 		ORDER BY period, sport_type NULLS FIRST`
 
-	rows, err := db.Pool.Query(ctx, query, filter.queryArgs(userID)...)
+	rows, err := db.Pool.Query(ctx, query, filter.QueryArgs(userID)...)
 	if err != nil {
 		return nil, fmt.Errorf("get training volume: %w", err)
 	}
@@ -196,7 +196,7 @@ func (db *DB) GetZoneDistribution(ctx context.Context, userID string, zoneType s
 		ORDER BY period, tz.zone_index`,
 		CountedOutingsSQL(CountingTotals, filter), gran, filter.nextArg())
 
-	rows, err := db.Pool.Query(ctx, query, filter.queryArgs(userID, safeZoneType)...)
+	rows, err := db.Pool.Query(ctx, query, filter.QueryArgs(userID, safeZoneType)...)
 	if err != nil {
 		return nil, fmt.Errorf("get zone distribution: %w", err)
 	}
@@ -330,7 +330,7 @@ func (db *DB) GetYearProgressionRolling(
 		col, CountedOutingsSQL(metricCountingArea(col), filter), fromIdx, fromIdx+1, periodDays, step,
 	)
 
-	rows, err := db.Pool.Query(ctx, query, filter.queryArgs(userID, fromDate, toDate)...)
+	rows, err := db.Pool.Query(ctx, query, filter.QueryArgs(userID, fromDate, toDate)...)
 	if err != nil {
 		return nil, fmt.Errorf("get year progression rolling: %w", err)
 	}

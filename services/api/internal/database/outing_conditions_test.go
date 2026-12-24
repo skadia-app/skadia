@@ -31,7 +31,7 @@ func TestCommuteFilterKnowsFlagAndTag(t *testing.T) {
 	} {
 		var filter OutingFilter
 		filter.Commute(&tt.commute)
-		rows, err := db.Pool.Query(ctx, `WITH `+CountedOutingsSQL(CountingTotals, filter)+` SELECT id::text FROM outings`, filter.queryArgs(tt.account)...)
+		rows, err := db.Pool.Query(ctx, `WITH `+CountedOutingsSQL(CountingTotals, filter)+` SELECT id::text FROM outings`, filter.QueryArgs(tt.account)...)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -209,7 +209,7 @@ func TestOutingFilterNumbersArguments(t *testing.T) {
 	var filter OutingFilter
 	filter.Units("a.sport_type = " + filter.Arg("running"))
 	filter.Totals("outing.distance_m >= " + filter.Arg(10000.0))
-	if got := filter.queryArgs("user", "more"); !reflect.DeepEqual(got, []any{"user", "running", 10000.0, "more"}) {
+	if got := filter.QueryArgs("user", "more"); !reflect.DeepEqual(got, []any{"user", "running", 10000.0, "more"}) {
 		t.Errorf("arguments = %v", got)
 	}
 	sql := CountedOutingsSQL(CountingTotals, filter)
