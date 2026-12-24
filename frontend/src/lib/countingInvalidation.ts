@@ -64,16 +64,14 @@ export function invalidateAfterCountingChange(qc: QueryClient): void {
   invalidateGearReads(qc)
 }
 
-type Exclusions = Pick<Activity, 'exclude_from_stats' | 'exclude_from_heatmap'>
+/** Fields that decide where an activity counts; the visibility does for the public ranks of segments. */
+const COUNTING_FIELDS = ['exclude_from_stats', 'exclude_from_heatmap', 'visibility'] as const
 
-/** After an edit of an activity: the same, if it changed one of the exclusions. */
-export function invalidateAfterExclusionEdit(qc: QueryClient, before: Exclusions, after: Exclusions): void {
-  if (
-    before.exclude_from_stats !== after.exclude_from_stats ||
-    before.exclude_from_heatmap !== after.exclude_from_heatmap
-  ) {
-    invalidateAfterCountingChange(qc)
-  }
+type CountingFields = Pick<Activity, (typeof COUNTING_FIELDS)[number]>
+
+/** After an edit of an activity: the same, if it changed one of these fields. */
+export function invalidateAfterCountingEdit(qc: QueryClient, before: CountingFields, after: CountingFields): void {
+  if (COUNTING_FIELDS.some(field => before[field] !== after[field])) invalidateAfterCountingChange(qc)
 }
 
 /** The end of `counting_refresh` jobs: an import or a new time zone can end many in a row. */

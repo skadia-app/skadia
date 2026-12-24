@@ -682,8 +682,8 @@ func TestCountingRefresh_PurgeBeforeRefresh(t *testing.T) {
 	}
 }
 
-// Ranks and counts of segments follow the exclusions of the activities,
-// also for the other recordings of a group.
+// Ranks and counts of segments follow the exclusions and the visibility of the
+// activities, also for the other recordings of a group.
 func TestCountingRefresh_SegmentRanks(t *testing.T) {
 	e := newCountingEnv(t)
 	best, next, last := e.activity(1, 60, 90), e.activity(2, 40, 100), e.activity(3, 40, 110)
@@ -709,6 +709,10 @@ func TestCountingRefresh_SegmentRanks(t *testing.T) {
 	want("excluded", map[string]int{best: 0, next: 1, last: 2}, 2)
 	update(best, &model.ActivityUpdate{ExcludeFromStats: new(false)})
 	want("counted again", all, 3)
+	update(best, &model.ActivityUpdate{Visibility: new("private")})
+	want("private", map[string]int{best: 0, next: 1, last: 2}, 2)
+	update(best, &model.ActivityUpdate{Visibility: new("public")})
+	want("public again", all, 3)
 
 	// The primary has no time on the segment. Whether it counts still decides
 	// for the group.
