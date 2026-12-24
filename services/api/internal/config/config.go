@@ -125,7 +125,6 @@ type Config struct {
 
 	// Auth (Go-native)
 	RegistrationMode   string // "invite" (default), "open", "approval"
-	OAuthEncryptionKey string // 32-byte hex for AES-256-GCM (social login tokens)
 	StravaClientID     string
 	StravaClientSecret string
 	GoogleClientID     string
@@ -312,7 +311,6 @@ func Load() (*Config, error) {
 		OfflineMapUpstreamURL: getEnvDefault("OFFLINE_MAP_UPSTREAM_URL", DefaultOfflineMapUpstreamURL),
 
 		RegistrationMode:   getEnvDefault("REGISTRATION_MODE", "invite"),
-		OAuthEncryptionKey: getSecret("OAUTH_ENCRYPTION_KEY", ""),
 		StravaClientID:     os.Getenv("STRAVA_CLIENT_ID"),
 		StravaClientSecret: getSecret("STRAVA_CLIENT_SECRET", ""),
 		GoogleClientID:     os.Getenv("GOOGLE_CLIENT_ID"),

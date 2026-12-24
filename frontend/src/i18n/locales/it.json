@@ -2172,8 +2172,7 @@
       },
       "social": {
         "title": "Social Login",
-        "description": "Provider OAuth per l’accesso con account esterni.",
-        "missingEncryptionKey": "OAUTH_ENCRYPTION_KEY mancante. Social Login resta disattivato finché non viene impostata la chiave server."
+        "description": "Provider OAuth per l’accesso con account esterni."
       },
       "filesystem": {
         "title": "File system & database",

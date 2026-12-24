@@ -51,7 +51,7 @@ func (h *Handler) googleOAuthConfig(frontendURL string) *oauth2.Config {
 }
 
 func (h *Handler) socialProviderConfigured(provider string) bool {
-	if h == nil || h.Settings == nil || h.Config == nil || h.Config.OAuthEncryptionKey == "" {
+	if h == nil || h.Settings == nil || h.Config == nil {
 		return false
 	}
 	switch provider {
@@ -211,8 +211,7 @@ func (h *Handler) SocialCallback(w http.ResponseWriter, r *http.Request) {
 	isActive, seeder := socialUserCreationPolicy(h.Settings.Get("registration.mode"), h.seedSystemArtifactsTx)
 	user, isNewUser, err := h.DB.GetOrCreateUserByOAuthSeeded(r.Context(),
 		provider, providerID, providerEmail, providerEmailVerified, username,
-		[]byte(token.AccessToken), []byte(token.RefreshToken),
-		&token.Expiry, h.Config.OAuthEncryptionKey, isActive, !isActive, seeder,
+		isActive, !isActive, seeder,
 		database.WithInitialLocale(initialLocale))
 	if err != nil {
 		if errors.Is(err, database.ErrEmailCollision) {

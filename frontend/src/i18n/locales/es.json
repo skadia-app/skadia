@@ -2172,8 +2172,7 @@
       },
       "social": {
         "title": "Social Login",
-        "description": "Proveedores OAuth para iniciar sesión con cuentas externas.",
-        "missingEncryptionKey": "Falta OAUTH_ENCRYPTION_KEY. Social Login permanece desactivado hasta que se defina la clave del servidor."
+        "description": "Proveedores OAuth para iniciar sesión con cuentas externas."
       },
       "filesystem": {
         "title": "Sistema de archivos & base de datos",

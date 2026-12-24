@@ -149,12 +149,10 @@ func TestOAuthUserStoresInitialLocaleOnlyOnCreate(t *testing.T) {
 	ctx := context.Background()
 	db := &database.DB{Pool: testdb.Open(t)}
 	suffix := uuid.NewString()
-	key := strings.Repeat("0123456789abcdef", 4)
 	create := func(opts ...database.UserCreateOption) string {
 		t.Helper()
 		user, _, err := db.GetOrCreateUserByOAuthSeeded(ctx,
 			"test_provider", "provider-"+suffix, "oauth-"+suffix+"@example.com", true, "oauth_"+suffix[:8],
-			[]byte("access"), []byte("refresh"), nil, key,
 			true, false, automation.EnsureSystemArtifactsTx, opts...)
 		if err != nil {
 			t.Fatalf("get or create oauth user: %v", err)
@@ -243,7 +241,6 @@ func socialCallbackResult(t *testing.T, localeCookie *http.Cookie) (string, *htt
 		"social.google_client_id":     "client-id",
 		"social.google_client_secret": "client-secret",
 	})
-	h.Config.OAuthEncryptionKey = strings.Repeat("0123456789abcdef", 4) // 32-byte hex key required by token storage
 	suffix := uuid.NewString()
 	email := "social-" + suffix + "@example.com"
 
@@ -251,7 +248,7 @@ func socialCallbackResult(t *testing.T, localeCookie *http.Cookie) (string, *htt
 		body := ""
 		switch r.URL.Path {
 		case "/token":
-			body = `{"access_token":"access","token_type":"Bearer","expires_in":3600}`
+			body = `{"access_token":"access","refresh_token":"refresh","token_type":"Bearer","expires_in":3600}`
 		case "/oauth2/v2/userinfo":
 			body = `{"id":"google-` + suffix + `","email":"` + email + `","verified_email":true,"name":"social_` + suffix[:8] + `"}`
 		default:
@@ -282,6 +279,15 @@ func socialCallbackResult(t *testing.T, localeCookie *http.Cookie) (string, *htt
 	user, err := db.GetUserByEmail(ctx, email)
 	if err != nil {
 		t.Fatalf("get social user: %v", err)
+	}
+	var storedTokens bool
+	if err := db.Pool.QueryRow(ctx, `
+		SELECT access_token IS NOT NULL OR refresh_token IS NOT NULL OR token_expiry IS NOT NULL
+		FROM oauth_connections WHERE user_id = $1`, user.ID).Scan(&storedTokens); err != nil {
+		t.Fatalf("read oauth connection: %v", err)
+	}
+	if storedTokens {
+		t.Error("the tokens of the login provider were stored")
 	}
 	return user.Locale, res
 }

@@ -48,7 +48,6 @@ func newHandlerConfig(cfg *config.Config, backends storageBackends, store *shado
 		BRouterURL:              cfg.BRouterURL,
 		BadRouterProfilesKnown:  true,
 		KomootEncryptionKey:     cfg.KomootEncryptionKey,
-		OAuthEncryptionKey:      cfg.OAuthEncryptionKey,
 		RoutingGraphPath:        cfg.RoutingGraphPath,
 		RoutingTimeout:          parseDuration(os.Getenv("ROUTING_TIMEOUT"), 30*time.Second),
 		MaxUploadSize:           cfg.MaxUploadSize,
