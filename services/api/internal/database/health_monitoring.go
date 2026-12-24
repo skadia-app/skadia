@@ -110,23 +110,7 @@ func (db *DB) GetMonitoringSamples(ctx context.Context, userID string, from, to 
 	if err != nil {
 		return nil, fmt.Errorf("query monitoring samples: %w", err)
 	}
-	defer rows.Close()
-
-	var results []model.MonitoringSample
-	for rows.Next() {
-		var s model.MonitoringSample
-		if err := rows.Scan(
-			&s.UserID, &s.TS, &s.HeartRate, &s.ActivityType, &s.Intensity,
-			&s.TemperatureC, &s.TemperatureMinC, &s.TemperatureMaxC,
-			&s.Stress, &s.BodyBattery,
-			&s.RespirationRate, &s.SleepLevel,
-			&s.SpO2Pct, &s.SpO2Confidence, &s.WristTemperatureC,
-		); err != nil {
-			return nil, fmt.Errorf("scan monitoring sample: %w", err)
-		}
-		results = append(results, s)
-	}
-	return results, rows.Err()
+	return scanMonitoringSamples(rows)
 }
 
 func (db *DB) GetMonitoringSamplesBucketed(ctx context.Context, userID string, from, to time.Time, bucket string) ([]model.MonitoringSample, error) {
@@ -147,23 +131,7 @@ func (db *DB) GetMonitoringSamplesBucketed(ctx context.Context, userID string, f
 	if err != nil {
 		return nil, fmt.Errorf("query bucketed monitoring: %w", err)
 	}
-	defer rows.Close()
-
-	var results []model.MonitoringSample
-	for rows.Next() {
-		var s model.MonitoringSample
-		if err := rows.Scan(
-			&s.UserID, &s.TS, &s.HeartRate, &s.ActivityType, &s.Intensity,
-			&s.TemperatureC, &s.TemperatureMinC, &s.TemperatureMaxC,
-			&s.Stress, &s.BodyBattery,
-			&s.RespirationRate, &s.SleepLevel,
-			&s.SpO2Pct, &s.SpO2Confidence, &s.WristTemperatureC,
-		); err != nil {
-			return nil, fmt.Errorf("scan bucketed sample: %w", err)
-		}
-		results = append(results, s)
-	}
-	return results, rows.Err()
+	return scanMonitoringSamples(rows)
 }
 
 func (db *DB) GetMonitoringDaily(ctx context.Context, userID string, from, to time.Time) ([]model.MonitoringSample, error) {
@@ -181,6 +149,12 @@ func (db *DB) GetMonitoringDaily(ctx context.Context, userID string, from, to ti
 	if err != nil {
 		return nil, fmt.Errorf("query monitoring daily: %w", err)
 	}
+	return scanMonitoringSamples(rows)
+}
+
+// scanMonitoringSamples reads the rows of a query that selects all columns of
+// a sample in the order of the table, and closes them.
+func scanMonitoringSamples(rows pgx.Rows) ([]model.MonitoringSample, error) {
 	defer rows.Close()
 
 	var results []model.MonitoringSample
@@ -193,7 +167,7 @@ func (db *DB) GetMonitoringDaily(ctx context.Context, userID string, from, to ti
 			&s.RespirationRate, &s.SleepLevel,
 			&s.SpO2Pct, &s.SpO2Confidence, &s.WristTemperatureC,
 		); err != nil {
-			return nil, fmt.Errorf("scan monitoring daily: %w", err)
+			return nil, fmt.Errorf("scan monitoring sample: %w", err)
 		}
 		results = append(results, s)
 	}
