@@ -15,7 +15,7 @@ import type { DeviceActivity } from '@/api/hardware'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { useModal } from '@/lib/modal'
 import { sportLabel } from '@/lib/sportTaxonomy'
-import { connectionTypeLabel, deviceTypeBadgeLabel } from '@/lib/deviceUtils'
+import { connectionTypeLabel, deviceTypeBadgeLabel, hardwareDeviceName } from '@/lib/deviceUtils'
 import { fmtDateMedium } from '@/lib/format'
 import { DeviceValueRulesSection } from '@/components/device/DeviceValueRulesSection'
 
@@ -132,7 +132,7 @@ export default function DeviceDetailPage() {
     return <div className="text-center py-16 text-neutral-400">{t('devicePages.deviceNotFound')}</div>
   }
 
-  const displayName = device.custom_name || device.product_name || device.manufacturer || t('devicePages.unknown')
+  const displayName = hardwareDeviceName(device, t('devicePages.unknown'))
   const backType = device.type ?? 'recorder'
   const backLabel = backType === 'recorder' ? t('devicePages.recorders') : t('devicePages.sensors')
 
@@ -345,7 +345,7 @@ export default function DeviceDetailPage() {
                 ?.filter(d => d.id !== id)
                 .map(d => (
                   <option key={d.id} value={d.id}>
-                    {d.custom_name || d.product_name || d.manufacturer || t('devicePages.unknown')}
+                    {hardwareDeviceName(d, t('devicePages.unknown'))}
                     {d.serial_number ? ` (S/N: ${d.serial_number})` : ''}
                   </option>
                 ))}

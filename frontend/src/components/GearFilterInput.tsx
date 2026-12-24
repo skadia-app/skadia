@@ -7,6 +7,7 @@ import { fetchDevices } from '@/api/hardware'
 import type { Gear } from '@/api/types'
 import type { Device } from '@/api/hardware'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
+import { hardwareDeviceName } from '@/lib/deviceUtils'
 import { getActiveSchema } from '@/lib/gearSchema'
 import { gearTypeLabel as schemaGearTypeLabel, gearTypeScope } from '@/lib/gearSchemaHelpers'
 import type { SupportedLanguage } from '@/i18n/languages'
@@ -55,10 +56,6 @@ function gearTypeLabel(type: string, language: SupportedLanguage): string {
   return schemaGearTypeLabel(getActiveSchema(), type, language)
 }
 
-function deviceLabel(d: Device): string {
-  return d.custom_name || d.product_name || d.manufacturer || d.id
-}
-
 export default function GearFilterInput({
   value,
   onChange,
@@ -93,7 +90,7 @@ export default function GearFilterInput({
   const searchLower = search.toLowerCase().trim()
   const filteredGear = activeGear.filter((g: Gear) => g.name.toLowerCase().includes(searchLower))
   const filteredDevices = onDeviceChange
-    ? allDevices.filter((d: Device) => deviceLabel(d).toLowerCase().includes(searchLower))
+    ? allDevices.filter((d: Device) => hardwareDeviceName(d).toLowerCase().includes(searchLower))
     : []
 
   function cycleGear(gear: Gear) {
@@ -115,7 +112,7 @@ export default function GearFilterInput({
         ...deviceValue,
         {
           id: device.id,
-          name: deviceLabel(device),
+          name: hardwareDeviceName(device),
           deviceType: device.type,
           state: 'include',
         },
@@ -279,7 +276,7 @@ export default function GearFilterInput({
                     <span
                       className={`text-neutral-800 dark:text-neutral-200 ${state === 'exclude' ? 'line-through' : ''}`}
                     >
-                      {deviceLabel(device)}
+                      {hardwareDeviceName(device)}
                     </span>
                     {!state && (
                       <span className="ml-auto text-xs text-neutral-400 dark:text-neutral-500">

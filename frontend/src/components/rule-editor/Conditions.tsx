@@ -3,7 +3,8 @@ import type { TFunction } from 'i18next'
 import type { Device } from '@/api/hardware'
 import { fetchSegments, type Segment } from '@/api/segments'
 import { displayTagName } from '@/lib/i18nDisplay'
-import { sameId } from '@/lib/ruleSchedules'
+import { hardwareDeviceName } from '@/lib/deviceUtils'
+import { canonicalUuid, sameId } from '@/lib/uuid'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { X } from 'lucide-react'
@@ -27,14 +28,7 @@ import {
   RULE_TRAIT_CONDITION_FIELD_KEYS,
   type ConditionField,
 } from './catalog'
-import {
-  canonicalUuid,
-  changeOperator,
-  defaultCondition,
-  resolveTagSelection,
-  unavailableTag,
-  type RuleTag,
-} from './normalize'
+import { changeOperator, defaultCondition, resolveTagSelection, unavailableTag, type RuleTag } from './normalize'
 import { sportTupleControlFields } from './sport'
 import { SportTupleListConditionControl } from './SportControl'
 import { UnifiedGeofenceEditor } from './Geofence'
@@ -106,7 +100,7 @@ function ConditionValueEditor({
   const selectedSegment = segmentOptions.find(segment => segment.id === segmentId)
   // Resolve dynamic options for device fields
   function deviceOption(d: Device) {
-    return { value: d.id, label: d.custom_name || d.product_name || d.manufacturer || d.id }
+    return { value: d.id, label: hardwareDeviceName(d) }
   }
   function gearOptions() {
     const options = gearList

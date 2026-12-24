@@ -2,7 +2,7 @@ import type { TFunction } from 'i18next'
 import type { Tag } from '@/api/tags'
 import type { AutomationRule, RuleConditionGroup, RuleCondition, RuleAction, RuleBranch } from '@/api/types'
 import type { SupportedLanguage } from '@/i18n/languages'
-import { sameId } from '@/lib/ruleSchedules'
+import { canonicalUuid, sameId } from '@/lib/uuid'
 import { displayTagName } from '@/lib/i18nDisplay'
 import { normalizeSportTuple } from '@/lib/sportTaxonomy'
 import { ruleModifierControlsForTuple } from '@/lib/ruleSportProjection'
@@ -119,15 +119,8 @@ export function unavailableTag(tag: RuleTag, trigger: Trigger) {
   return trigger === 'on_import' && tag.is_system && tag.category === 'weather'
 }
 
-export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-
 export function isValidTagRecord(tag: Pick<RuleTag, 'id'>): boolean {
   return typeof tag.id === 'string' && tag.id.trim() !== ''
-}
-
-export function canonicalUuid(value: string): string {
-  const trimmed = value.trim()
-  return UUID_PATTERN.test(trimmed) ? trimmed.toLowerCase() : value
 }
 
 export function resolveTagSelection(tags: RuleTag[], value: unknown, tagsLoaded?: boolean) {

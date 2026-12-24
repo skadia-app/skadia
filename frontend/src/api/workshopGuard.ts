@@ -1,4 +1,5 @@
 import { ApiError } from '@/api/client'
+import { UUID_SOURCE } from '@/lib/uuid'
 import type { WorkshopIssue, WorkshopTarget } from './workshopTypes'
 
 /** Problem code of a legacy write that the workshop now records with a preview. */
@@ -31,9 +32,8 @@ export type WorkshopWriteProblem =
   | { kind: 'invalid'; reason?: string; issues: WorkshopIssue[]; entry?: ContradictedEntry }
   | { kind: 'notFound' }
 
-const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
-const partPath = new RegExp(`/gear/components/(${uuid})(?:/|$)`, 'i')
-const gearPath = new RegExp(`/gear/(${uuid})(?:/|$)`, 'i')
+const partPath = new RegExp(`/gear/components/(${UUID_SOURCE})(?:/|$)`, 'i')
+const gearPath = new RegExp(`/gear/(${UUID_SOURCE})(?:/|$)`, 'i')
 
 /** The gear or part a refused legacy write addressed, read from the problem's request path. */
 function addressed(instance: unknown): WorkshopTarget | undefined {
