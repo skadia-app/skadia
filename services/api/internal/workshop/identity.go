@@ -203,25 +203,28 @@ func (i *Identity) resolveGear(c gear.AccountCatalog, r catalog.Registry) error 
 		}
 	}
 	predicates := i.ApplicableSportPredicates
+	var err error
 	if predicates == nil {
-		for _, key := range i.Definition.TypePath {
-			if !catalog.IsPersonal(key) {
-				var err error
-				predicates, err = gear.ComputeApplicableSportPredicates(key, i.Modifiers)
-				if err != nil {
-					return err
-				}
-				break
-			}
+		if predicates, err = i.usualSports(); err != nil {
+			return err
 		}
 	}
-	var err error
 	i.ApplicableSportPredicates, err = gear.NormalizeGearDefaultPredicates(predicates)
 	if err != nil {
 		return err
 	}
 	i.Attributes = c.GearAttributes(i.TypeKey, i.Attributes)
 	return nil
+}
+
+// usualSports returns the sports of the item's type. An own type has those of
+// the closest type Skadia ships.
+func (i *Identity) usualSports() ([]gear.GearDefaultPredicate, error) {
+	key := i.TypeKey
+	if at := slices.IndexFunc(i.Definition.TypePath, func(key string) bool { return !catalog.IsPersonal(key) }); at >= 0 {
+		key = i.Definition.TypePath[at]
+	}
+	return gear.ComputeApplicableSportPredicates(key, i.Modifiers)
 }
 
 func (i *Identity) resolvePart(c gear.AccountCatalog, r catalog.Registry) error {

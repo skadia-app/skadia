@@ -228,11 +228,16 @@ func TestWorkshopTypeChangeKeepsOwnSports(t *testing.T) {
 		list = append([]gearpkg.GearDefaultPredicate{}, list...)
 		return &list
 	}
+	if _, err := db.commitWorkshopCompat(ctx, f.owner, []WorkshopChange{{Kind: "catalog", At: time.Now().UTC(), Target: WorkshopRef{Kind: "account"},
+		Data: json.RawMessage(`{"catalog":{"gearTypes":[{"key":"personal.hike","labels":{"en":"Hike"},"parentKey":"shoes.hiking","scope":"shoes"}]}}`)}}); err != nil {
+		t.Fatal(err)
+	}
 	for name, c := range map[string]struct {
 		from         string
 		stored, want *[]gearpkg.GearDefaultPredicate
 	}{
 		"type defaults":    {"shoes", nil, sports(gearpkg.GearDefaultPredicate{SportType: "running"})},
+		"own type":         {"personal.hike", nil, sports(gearpkg.GearDefaultPredicate{SportType: "running"})},
 		"own sports":       {"shoes", sports(gearpkg.GearDefaultPredicate{SportType: "hiking"}), sports(gearpkg.GearDefaultPredicate{SportType: "hiking"})},
 		"no sports":        {"shoes", sports(), sports()},
 		"type without any": {"other", nil, sports()},
