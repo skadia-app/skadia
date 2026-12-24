@@ -12,6 +12,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 )
 
 // Required indexes of the OSM tables.
@@ -385,22 +387,18 @@ func EnsureRequiredIndexes(ctx context.Context, pool *pgxpool.Pool) (IndexEnsure
 
 func ensureRequiredIndexes(ctx context.Context, pool *pgxpool.Pool, cfg ensureConfig) (IndexEnsureResult, error) {
 	var res IndexEnsureResult
-	conn, err := pool.Acquire(ctx)
+	lock, err := dbutil.TrySessionLock(ctx, pool, cfg.lockKey, indexMaintenanceLockName)
 	if err != nil {
-		return res, fmt.Errorf("acquire connection: %w", err)
+		return res, err
 	}
-	defer conn.Release()
-
-	var acquired bool
-	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, cfg.lockKey).Scan(&acquired); err != nil {
-		closeConn(conn)
-		return res, fmt.Errorf("lock osm index maintenance: %w", err)
-	}
-	if !acquired {
+	if lock == nil {
 		res.Skipped = "locked"
 		return res, nil
 	}
-	defer unlockIndexMaintenance(conn, cfg.lockKey)
+	defer lock.Unlock()
+	// The builds run on the session that holds the lock: when it is lost,
+	// they fail instead of going on without it.
+	conn := lock.Conn()
 
 	resetSession, err := prepareIndexSession(ctx, conn)
 	if err != nil {
@@ -766,19 +764,13 @@ func dropIndex(ctx context.Context, db indexExecer, schema, name string, concurr
 	return err
 }
 
-// unlockIndexMaintenance releases the maintenance lock with a fresh context,
-// so it also runs after the caller's context ended. If the unlock fails the
-// connection is closed instead: the session ends and the server drops the
-// lock, so a pooled connection never keeps it.
-func unlockIndexMaintenance(conn *pgxpool.Conn, key int64) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if _, err := conn.Exec(ctx, `SELECT pg_advisory_unlock($1)`, key); err != nil {
-		slog.Warn("osm indexes: advisory unlock failed; closing the connection", "error", err)
-		closeConn(conn)
-	}
-}
+// indexMaintenanceLockName names the required-index maintenance lock in log
+// lines and error texts.
+const indexMaintenanceLockName = "osm index maintenance"
 
+// closeConn closes the backend session of conn and leaves its pool slot to
+// the owner of conn, who releases it. Session state such as changed settings
+// then cannot reach the next user of the connection.
 func closeConn(conn *pgxpool.Conn) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

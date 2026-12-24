@@ -12,6 +12,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 )
 
 // repairOptions configures repairCorruptedTableWith. Tests use their own
@@ -73,21 +75,26 @@ func repairCorruptedTableWith(ctx context.Context, pool *pgxpool.Pool, table str
 	repairName := table + "_repair"
 	repairTable := schema + "." + repairName
 
-	conn, err := pool.Acquire(ctx)
+	// The copy and the swap run on the session that holds the maintenance
+	// lock, or on a plain connection when a maintenance run kept the lock.
+	// The constraints and indexes of a replaced table are built afterwards
+	// on other connections, also when that session is lost: the table needs
+	// them back.
+	lock, err := maintenanceLockForRepair(ctx, pool, opts)
 	if err != nil {
-		return 0, 0, fmt.Errorf("acquire connection: %w", err)
-	}
-	defer conn.Release()
-
-	locked, err := waitMaintenanceLock(ctx, conn, opts.lockKey, opts.lockWait)
-	if err != nil {
-		closeConn(conn)
 		return 0, 0, err
 	}
-	if locked {
-		defer unlockIndexMaintenance(conn, opts.lockKey)
+	var conn *pgxpool.Conn
+	if lock != nil {
+		defer lock.Unlock()
+		conn = lock.Conn()
 	} else {
 		slog.Warn("repair: index maintenance lock still held, repairing without it", "table", qualified, "waited", opts.lockWait)
+		conn, err = pool.Acquire(ctx)
+		if err != nil {
+			return 0, 0, fmt.Errorf("acquire connection: %w", err)
+		}
+		defer conn.Release()
 	}
 
 	// Best-effort row count before repair (might fail on corruption)
@@ -517,23 +524,20 @@ func restoreReplacedTable(ctx context.Context, pool *pgxpool.Pool, schema, table
 	return nil
 }
 
-// waitMaintenanceLock tries the maintenance lock on conn until it gets it
-// or maxWait has passed. A false result without error means another holder
-// kept it.
-func waitMaintenanceLock(ctx context.Context, conn *pgxpool.Conn, key int64, maxWait time.Duration) (bool, error) {
-	deadline := time.Now().Add(maxWait)
-	for {
-		var locked bool
-		if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, key).Scan(&locked); err != nil {
-			return false, fmt.Errorf("lock osm index maintenance: %w", err)
-		}
-		if locked || !time.Now().Before(deadline) {
-			return locked, nil
-		}
-		select {
-		case <-ctx.Done():
-			return false, ctx.Err()
-		case <-time.After(min(time.Second, time.Until(deadline))):
-		}
+// maintenanceLockForRepair waits up to opts.lockWait for the maintenance
+// lock. It returns nil without an error when another session still holds
+// the lock after the wait.
+//
+// The wait ends at its limit also when no attempt came through, for example
+// while the pool had no free connection. One more attempt therefore follows
+// it, bounded by ctx only: the repair goes on without the lock only after
+// the server said that another session holds it. That session can be one
+// the wait gave up at its limit while its attempt was still running.
+func maintenanceLockForRepair(ctx context.Context, pool *pgxpool.Pool, opts repairOptions) (*dbutil.SessionLock, error) {
+	lock, err := dbutil.WaitSessionLock(ctx, pool, opts.lockKey, indexMaintenanceLockName,
+		dbutil.SessionLockWait{Poll: time.Second, LogEvery: 10 * time.Second, Limit: opts.lockWait})
+	if errors.Is(err, dbutil.ErrSessionLockTimeout) {
+		return dbutil.TrySessionLock(ctx, pool, opts.lockKey, indexMaintenanceLockName)
 	}
+	return lock, err
 }
