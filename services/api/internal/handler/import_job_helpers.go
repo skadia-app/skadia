@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -190,6 +191,33 @@ func (h *Handler) openImportSource(w http.ResponseWriter, r *http.Request, userI
 	}
 	writeImportSourceProblem(w, r.URL.Path, err)
 	return src, false
+}
+
+// openRequestedImportSource handles the common start of the detect and scan
+// requests of account imports: it reads the user, decodes the
+// {"source_path": "..."} body, resolves the path for that user and opens it.
+// When ok is false, the request has been answered. The caller closes the
+// source.
+func (h *Handler) openRequestedImportSource(w http.ResponseWriter, r *http.Request) (userID string, source importutil.DirSource, ok bool) {
+	userID, ok = httputil.RequireUserID(w, r)
+	if !ok {
+		return "", source, false
+	}
+
+	var req struct {
+		SourcePath string `json:"source_path"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
+		return "", source, false
+	}
+	cleaned, isTemp, ok := h.resolveImportSourcePath(w, r, userID, req.SourcePath)
+	if !ok {
+		return "", source, false
+	}
+
+	source, ok = h.openImportSource(w, r, userID, cleaned, isTemp)
+	return userID, source, ok
 }
 
 func writeImportSourceProblem(w http.ResponseWriter, path string, err error) {

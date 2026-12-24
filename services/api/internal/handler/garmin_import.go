@@ -43,25 +43,7 @@ func (h *Handler) garminJobCallbacks() importJobCallbacks {
 // POST /api/v1/import/garmin/detect
 // Body: {"source_path": "/path/to/garmin/export"}
 func (h *Handler) DetectGarminModules(w http.ResponseWriter, r *http.Request) {
-	userID, ok := httputil.RequireUserID(w, r)
-	if !ok {
-		return
-	}
-
-	var req struct {
-		SourcePath string `json:"source_path"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
-		return
-	}
-	cleaned, isTemp, ok := h.resolveImportSourcePath(w, r, userID, req.SourcePath)
-	if !ok {
-		return
-	}
-	req.SourcePath = cleaned
-
-	source, ok := h.openImportSource(w, r, userID, req.SourcePath, isTemp)
+	_, source, ok := h.openRequestedImportSource(w, r)
 	if !ok {
 		return
 	}
@@ -213,25 +195,7 @@ func (h *Handler) GetGarminImportJob(w http.ResponseWriter, r *http.Request) {
 // POST /api/v1/import/garmin/scan
 // Body: {"source_path": "/path/to/garmin/export"}
 func (h *Handler) ScanGarminExport(w http.ResponseWriter, r *http.Request) {
-	userID, ok := httputil.RequireUserID(w, r)
-	if !ok {
-		return
-	}
-
-	var req struct {
-		SourcePath string `json:"source_path"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
-		return
-	}
-	cleaned, isTemp, ok := h.resolveImportSourcePath(w, r, userID, req.SourcePath)
-	if !ok {
-		return
-	}
-	req.SourcePath = cleaned
-
-	source, ok := h.openImportSource(w, r, userID, req.SourcePath, isTemp)
+	userID, source, ok := h.openRequestedImportSource(w, r)
 	if !ok {
 		return
 	}
