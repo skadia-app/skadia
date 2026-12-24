@@ -338,7 +338,7 @@ func computeFractionAlongPolyline(pts []geoPoint, projLat, projLon, cosLat float
 
 	// Find which segment the projection falls on.
 	for i := range len(pts) - 1 {
-		_, _, d := perpendicularDist(projLat, projLon,
+		_, _, d := ClosestPointOnSegment(projLat, projLon,
 			pts[i].lat, pts[i].lng,
 			pts[i+1].lat, pts[i+1].lng,
 			cosLat)

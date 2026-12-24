@@ -19,7 +19,7 @@ func TestPerpendicularDist_PointOnSegment(t *testing.T) {
 	qLat := 47.0
 	qLng := 11.005
 
-	_, _, distM := perpendicularDist(qLat, qLng, lat1, lng1, lat2, lng2, testCosLat)
+	_, _, distM := ClosestPointOnSegment(qLat, qLng, lat1, lng1, lat2, lng2, testCosLat)
 	if distM > 0.5 {
 		t.Errorf("expected dist ~0 for point on segment, got %.4f m", distM)
 	}
@@ -37,7 +37,7 @@ func TestPerpendicularDist_PointOffSegment(t *testing.T) {
 	qLat := 47.000 + 0.0001 // ~11.1m north
 	qLng := 11.001          // midpoint longitude
 
-	_, _, distM := perpendicularDist(qLat, qLng, lat1, lng1, lat2, lng2, testCosLat)
+	_, _, distM := ClosestPointOnSegment(qLat, qLng, lat1, lng1, lat2, lng2, testCosLat)
 	if distM < 8 || distM > 15 {
 		t.Errorf("expected dist 8–15m for point ~11m off segment, got %.4f m", distM)
 	}
@@ -55,7 +55,7 @@ func TestPerpendicularDist_BeyondSegmentEnd(t *testing.T) {
 	qLat := 47.0001
 	qLng := 11.002
 
-	pLat, pLng, distM := perpendicularDist(qLat, qLng, lat1, lng1, lat2, lng2, testCosLat)
+	pLat, pLng, distM := ClosestPointOnSegment(qLat, qLng, lat1, lng1, lat2, lng2, testCosLat)
 
 	// The projected point must equal the segment endpoint (lat2, lng2).
 	if math.Abs(pLat-lat2) > 1e-7 || math.Abs(pLng-lng2) > 1e-7 {

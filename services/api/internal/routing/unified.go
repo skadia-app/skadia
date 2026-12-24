@@ -49,6 +49,12 @@ func newSparseRouterState(hint int) *SparseRouterState {
 	return &SparseRouterState{nodes: make(map[uint64]nodeState, hint)}
 }
 
+// seed lets routes begin at both ends of the way at a place.
+func (s *SparseRouterState) seed(ve *VirtualEndpoint) {
+	s.nodes[ve.GlobalA], s.nodes[ve.GlobalB] = ve.StateA, ve.StateB
+	s.srcSeedA, s.srcSeedB = ve.GlobalA, ve.GlobalB
+}
+
 // routeResult is the internal result of a single findRouteUnified call.
 type routeResult struct {
 	state       *SparseRouterState
@@ -104,6 +110,7 @@ func findRouteUnified(ctx context.Context, reader GraphReader,
 		effectiveDstB = dstNode
 		dstLat, dstLon, dstEle = reader.NodeCoord(dstNode)
 	}
+	dstKey := nodeKey(reader, effectiveDstA)
 
 	if srcVE != nil {
 		srcLat = int32(srcVE.OrigLat * 1e7)
@@ -121,12 +128,9 @@ func findRouteUnified(ctx context.Context, reader GraphReader,
 
 	// Seed source
 	if srcVE != nil {
-		state.nodes[srcVE.GlobalA] = srcVE.StateA
+		state.seed(srcVE)
 		frontier.Push(FrontierEntry{NodeID: srcVE.GlobalA, Cost: srcVE.StateA.EffectiveCost})
-		state.nodes[srcVE.GlobalB] = srcVE.StateB
 		frontier.Push(FrontierEntry{NodeID: srcVE.GlobalB, Cost: srcVE.StateB.EffectiveCost})
-		state.srcSeedA = srcVE.GlobalA
-		state.srcSeedB = srcVE.GlobalB
 	} else {
 		state.nodes[srcNode] = nodeState{BestCost: 0, EffectiveCost: 0, FrontierCost: 0, Parent: noParent}
 		frontier.Push(FrontierEntry{NodeID: srcNode, Cost: 0})
@@ -232,12 +236,12 @@ func findRouteUnified(ctx context.Context, reader GraphReader,
 				}, nil
 			}
 		} else {
-			// Legacy single destination
-			if entry.NodeID == effectiveDstA {
+			// Single destination, by any of its IDs
+			if entry.NodeID == effectiveDstA || nodeKey(reader, entry.NodeID) == dstKey {
 				return &routeResult{
 					state: state, totalCost: ns.EffectiveCost,
 					expansions: expansions, durationMs: time.Since(start).Milliseconds(),
-					bestDstNode: effectiveDstA,
+					bestDstNode: entry.NodeID,
 				}, nil
 			}
 		}

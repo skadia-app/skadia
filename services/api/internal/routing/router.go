@@ -138,6 +138,22 @@ func (r *UnifiedRouter) snapToEdge(lat, lon float64, cfg *CostConfig) (*VirtualE
 	return ve, nil
 }
 
+// distanceToEndM returns the length of the way from the place to one of its ends.
+func (ve *VirtualEndpoint) distanceToEndM(end uint64) float64 {
+	if end == ve.GlobalA {
+		return ve.Proj.FractionAB * ve.Proj.EdgeDistM
+	}
+	return (1 - ve.Proj.FractionAB) * ve.Proj.EdgeDistM
+}
+
+// otherEnd returns the end of the way that is not the given one.
+func (ve *VirtualEndpoint) otherEnd(end uint64) uint64 {
+	if end == ve.GlobalA {
+		return ve.GlobalB
+	}
+	return ve.GlobalA
+}
+
 // normalizeDir returns a unit-length direction vector. Returns (0,0) for zero-length input.
 func normalizeDir(dx, dy float32) (float32, float32) {
 	lenSq := dx*dx + dy*dy
@@ -731,7 +747,7 @@ func (r *UnifiedRouter) routeLegPass1(ctx context.Context,
 ) (*RouteResult, error) {
 	trackIndex := buildTrackIndexUnified(res0.state, res0.bestDstNode, 0)
 	pass1MaxCost := res0.totalCost * cfg.Pass0Coefficient * cfg.Pass0Coefficient
-	res1, err := findRouteUnified(ctx, r.reader, srcVE, dstVE, 0, 0, cfg,
+	res1, err := findRouteUnified(ctx, r.reader, srcVE, dstVE, 0, res0.bestDstNode, cfg,
 		0, pass1MaxCost, trackIndex, nil, nil)
 	if err != nil {
 		return nil, fmt.Errorf("pass1: %w", err)
@@ -742,6 +758,41 @@ func (r *UnifiedRouter) routeLegPass1(ctx context.Context,
 	}
 	result.PassStats.Pass1Expansions = res1.expansions
 	result.PassStats.Pass1DurationMs = res1.durationMs
+	return result, nil
+}
+
+// routeToEnd leads from a place to one of the ends of its way, with the approach
+// at the start.
+func (r *UnifiedRouter) routeToEnd(from *VirtualEndpoint, end uint64, cfg *CostConfig) *RouteResult {
+	state := newSparseRouterState(2)
+	state.seed(from)
+	result := retrackUnified(r.reader, state, end, from, nil, cfg)
+	r.addApproach(result, from, from, cfg, true, false)
+	return result
+}
+
+// routeToNode routes from a place to a node of the graph, with the approach at
+// the start. Looking the node up by its coordinate could find another way. It
+// gives up with ErrNoRoute where a route would cost clearly more than maxCost.
+func (r *UnifiedRouter) routeToNode(ctx context.Context, from *VirtualEndpoint, node uint64,
+	cfg *CostConfig, maxCost float32,
+) (*RouteResult, error) {
+	select {
+	case r.sem <- struct{}{}:
+		defer func() { <-r.sem }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	res0, err := findRouteUnified(ctx, r.reader, from, nil, 0, node, cfg,
+		cfg.Pass0Coefficient, maxCost*cfg.Pass0Coefficient, nil, nil, nil)
+	if err != nil {
+		return nil, fmt.Errorf("pass0: %w", err)
+	}
+	result, err := r.routeLegPass1(ctx, from, nil, cfg, res0)
+	if err != nil {
+		return nil, err
+	}
+	r.addApproach(result, from, from, cfg, true, false)
 	return result, nil
 }
 
@@ -818,6 +869,16 @@ func (r *UnifiedRouter) buildDenseApproach(
 	return coords, profile
 }
 
+// needsApproach reports whether a place lies too far from its way to be shown
+// as if it were on it.
+func needsApproach(ve *VirtualEndpoint, cfg *CostConfig) bool {
+	snapThreshold := float64(defaultSnapThresholdM)
+	if cfg.SnapThresholdM > 0 {
+		snapThreshold = float64(cfg.SnapThresholdM)
+	}
+	return ve.Proj.DistanceM > snapThreshold
+}
+
 // addApproach adds approach segments (straight lines) to a result when the
 // snap distance from the original coordinate to the edge projection exceeds
 // a threshold. This visualizes the gap between where the user clicked and
@@ -840,11 +901,6 @@ func (r *UnifiedRouter) buildDenseApproach(
 // (click_dst).
 func (r *UnifiedRouter) addApproach(result *RouteResult, srcVE, dstVE *VirtualEndpoint,
 	cfg *CostConfig, includeFrom, includeTo bool) {
-	snapThreshold := float64(defaultSnapThresholdM)
-	if cfg.SnapThresholdM > 0 {
-		snapThreshold = float64(cfg.SnapThresholdM)
-	}
-
 	// Resolve DEM elevations for all four approach points in a single batch.
 	// Order: [clickSrc, projSrc, projDst, clickDst].
 	// Falls back to projection elevation (ProjEleDm) when r.demSvc is nil
@@ -875,7 +931,7 @@ func (r *UnifiedRouter) addApproach(result *RouteResult, srcVE, dstVE *VirtualEn
 	}
 
 	var approachFromM, approachToM float64
-	if includeFrom && srcVE.Proj.DistanceM > snapThreshold {
+	if includeFrom && needsApproach(srcVE, cfg) {
 		approachFromM = geo.DistanceHaversine(
 			srcVE.OrigLat, srcVE.OrigLon,
 			srcVE.Proj.ProjLat, srcVE.Proj.ProjLon,
@@ -886,7 +942,7 @@ func (r *UnifiedRouter) addApproach(result *RouteResult, srcVE, dstVE *VirtualEn
 			approachFromM,
 		)
 	}
-	if includeTo && dstVE.Proj.DistanceM > snapThreshold {
+	if includeTo && needsApproach(dstVE, cfg) {
 		approachToM = geo.DistanceHaversine(
 			dstVE.Proj.ProjLat, dstVE.Proj.ProjLon,
 			dstVE.OrigLat, dstVE.OrigLon,
