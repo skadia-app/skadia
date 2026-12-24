@@ -296,36 +296,36 @@ func (db *DB) GetYearProgressionRolling(
 ) ([]YearProgressionRollingRow, error) {
 	col := safeMetricColumn(metric)
 
-	var step string
-	switch granularity {
-	case "week":
-		step = "1 week"
-	default:
-		step = "1 day"
+	step := 1
+	if granularity == "week" {
+		step = 7
 	}
 
-	// The outings are selected once instead of per date. With 8000 activities,
-	// six years of days and a 365-day window that took 21 s instead of 2 s.
+	// The window runs over one sum per day, also for days without an outing, and
+	// ends with the day before the date.
 	fromIdx := filter.nextArg()
 	query := fmt.Sprintf(`
 		WITH %[2]s,
-		counted AS MATERIALIZED (
-			SELECT started_at, %[1]s AS value
+		daily AS (
+			SELECT started_at::date AS day, SUM(%[1]s) AS value
 			FROM outings
-			WHERE started_at >= $%[3]d::date - INTERVAL '%[5]d days'
-			  AND started_at < $%[4]d::date
+			WHERE started_at >= $%[3]d::date - %[5]d AND started_at < $%[4]d::date
+			GROUP BY day
 		)
-		SELECT
-			EXTRACT(YEAR FROM d)::int AS year,
-			d::date                   AS date,
-			(
-				SELECT COALESCE(SUM(c.value), 0)::float8
-				FROM counted c
-				WHERE c.started_at >= d - INTERVAL '%[5]d days'
-				  AND c.started_at < d
-			) AS value
-		FROM generate_series($%[3]d::date, $%[4]d::date, '%[6]s'::interval) AS d
-		ORDER BY year, date`,
+		SELECT EXTRACT(YEAR FROM date)::int AS year, date, value
+		FROM (
+			SELECT series.date,
+			       COALESCE(SUM(daily.value) OVER (
+			           ORDER BY series.date ROWS BETWEEN %[5]d PRECEDING AND 1 PRECEDING
+			       ), 0)::float8 AS value
+			FROM (
+				SELECT $%[3]d::date + n AS date
+				FROM generate_series(-%[5]d, $%[4]d::date - $%[3]d::date) AS n
+			) series
+			LEFT JOIN daily ON daily.day = series.date
+		) windows
+		WHERE date >= $%[3]d::date AND (date - $%[3]d::date) %% %[6]d = 0
+		ORDER BY date`,
 		col, CountedOutingsSQL(metricCountingArea(col), filter), fromIdx, fromIdx+1, periodDays, step,
 	)
 

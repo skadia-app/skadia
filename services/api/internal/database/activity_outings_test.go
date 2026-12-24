@@ -76,6 +76,12 @@ func TestStatisticsCountOutings(t *testing.T) {
 	check("rolling progression", rolling, err, []YearProgressionRollingRow{
 		{Year: 2026, Date: date(2, 1), Value: 52000}, {Year: 2026, Date: date(2, 2), Value: 0},
 	})
+	rolling, err = db.GetYearProgressionRolling(ctx, seed.UserID, "distance_m", 30, "week", all, date(3, 1), date(3, 30))
+	check("rolling progression per week", rolling, err, []YearProgressionRollingRow{
+		{Year: 2026, Date: date(3, 1), Value: 72000}, {Year: 2026, Date: date(3, 8), Value: 20000},
+		{Year: 2026, Date: date(3, 15), Value: 50000}, {Year: 2026, Date: date(3, 22), Value: 60000},
+		{Year: 2026, Date: date(3, 29), Value: 60000},
+	})
 
 	volume, err := db.GetTrainingVolume(ctx, seed.UserID, "month", "moving_time_s", all)
 	for i := range volume {
