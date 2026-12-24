@@ -173,12 +173,13 @@ func (db *DB) SetActivityTimezone(ctx context.Context, userID, activityID, zone 
 }
 
 // SetActivityTimezones sets the IANA time zones of the user's activities
-// (zones maps activity ID to zone) in one transaction and returns how many
-// activities it updated. An activity whose training load now counts for another
+// (zones maps activity ID to zone) in one transaction and returns how many of
+// them it updated. An activity whose training load now counts for another
 // day is queued for the derived recompute in the same transaction, so the
 // training load curve follows even when the process ends after the commit.
 // Unknown zones are left out; the other activities are still updated and the
-// error wraps ErrUnknownTimeZone.
+// error wraps ErrUnknownTimeZone. Multisport activities
+// follow their legs (zonesOfLegs).
 func (db *DB) SetActivityTimezones(ctx context.Context, userID string, zones map[string]string) (int, error) {
 	if len(zones) == 0 {
 		return 0, nil
@@ -205,18 +206,24 @@ func (db *DB) SetActivityTimezones(ctx context.Context, userID string, zones map
 		for _, err := range rejected {
 			unknown = errors.Join(unknown, err)
 		}
+		requested := ids
+		if ids, names, err = withParentZones(ctx, tx, userID, ids, names); err != nil {
+			return err
+		}
 		movedIDs, err := lockMovedActivities(ctx, tx, userID, ids, names)
 		if err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, `
-			UPDATE activities a SET timezone = r.zone
-			FROM unnest($2::uuid[], $3::text[]) AS r(id, zone)
-			WHERE a.id = r.id AND a.user_id = $1`, userID, ids, names)
-		if err != nil {
+		if err := tx.QueryRow(ctx, `
+			WITH stored AS (
+				UPDATE activities a SET timezone = r.zone
+				FROM unnest($2::uuid[], $3::text[]) AS r(id, zone)
+				WHERE a.id = r.id AND a.user_id = $1
+				RETURNING a.id
+			)
+			SELECT count(*) FROM stored WHERE id = ANY($4::uuid[])`, userID, ids, names, requested).Scan(&updated); err != nil {
 			return err
 		}
-		updated = tag.RowsAffected()
 		if len(movedIDs) == 0 {
 			return nil
 		}
@@ -232,6 +239,83 @@ func (db *DB) SetActivityTimezones(ctx context.Context, userID string, zones map
 		db.StartCountingRefresh(ctx, userID)
 	}
 	return int(updated), unknown
+}
+
+// withParentZones adds the multisport activities of the user's legs ids to them.
+// These and the ones already in ids get the zone their legs give them once
+// zones are stored. All of them are locked in id order first, so that a zone
+// that a parallel call stores for another leg is seen.
+func withParentZones(ctx context.Context, tx pgx.Tx, userID string, ids, zones []string) (allIDs, allZones []string, err error) {
+	rows, err := tx.Query(ctx, `
+		SELECT DISTINCT parent.id::text
+		FROM activities a JOIN activities parent ON parent.id = a.parent_id AND parent.user_id = a.user_id
+		WHERE a.user_id = $1 AND a.id = ANY($2::uuid[]) AND `+multisportParentIDSQL+` IS NOT NULL`, userID, ids)
+	if err != nil {
+		return nil, nil, err
+	}
+	parents, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, nil, err
+	}
+	all := slices.Concat(ids, parents)
+	if _, err := tx.Exec(ctx, `
+		SELECT 1 FROM activities WHERE user_id = $1 AND id = ANY($2::uuid[])
+		ORDER BY id FOR NO KEY UPDATE`, userID, all); err != nil {
+		return nil, nil, err
+	}
+	parentZones, err := zonesOfLegs(ctx, tx, userID, all, ids, zones)
+	if err != nil {
+		return nil, nil, err
+	}
+	allIDs, allZones = slices.Clone(ids), slices.Clone(zones)
+	for id, zone := range parentZones {
+		if i := slices.Index(allIDs, id); i >= 0 {
+			allZones[i] = zone
+			continue
+		}
+		allIDs, allZones = append(allIDs, id), append(allZones, zone)
+	}
+	return allIDs, allZones, nil
+}
+
+// zonesOfLegs maps the user's multisport activities parents to their time zone:
+// that of the first leg whose zone is known. The day of the whole follows from
+// it. zones are zones of the activities ids that are about to be stored. A
+// multisport activity without such a leg is left out.
+func zonesOfLegs(ctx context.Context, tx pgx.Tx, userID string, parents, ids, zones []string) (map[string]string, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT a.parent_id::text, COALESCE(r.zone, a.timezone)
+		FROM activities a
+		LEFT JOIN unnest($3::uuid[], $4::text[]) AS r(id, zone) ON r.id = a.id
+		WHERE a.user_id = $1 AND a.parent_id = ANY($2::uuid[]) AND `+multisportParentIDSQL+` IS NOT NULL
+		  AND COALESCE(r.zone, a.timezone) <> ''
+		ORDER BY a.started_at, a.id`, userID, parents, ids, zones)
+	if err != nil {
+		return nil, err
+	}
+	type legZone struct{ parent, zone string }
+	legs, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (leg legZone, err error) {
+		err = row.Scan(&leg.parent, &leg.zone)
+		return leg, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	found, known := map[string]string{}, map[string]bool{}
+	for _, leg := range legs {
+		if found[leg.parent] != "" {
+			continue
+		}
+		if _, checked := known[leg.zone]; !checked {
+			if known[leg.zone], err = KnowsTimeZone(ctx, tx, leg.zone); err != nil {
+				return nil, err
+			}
+		}
+		if known[leg.zone] {
+			found[leg.parent] = leg.zone
+		}
+	}
+	return found, nil
 }
 
 // lockMovedActivities locks the user's activities ids in id order and returns
