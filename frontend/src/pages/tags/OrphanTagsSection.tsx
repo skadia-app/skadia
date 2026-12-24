@@ -15,7 +15,7 @@ export function OrphanTagsSection({ tags }: { tags: Tag[] }) {
   const orphans = tags.filter(tag => tag.category === 'orphan')
   if (orphans.length === 0) return null
   return (
-    <div className="border border-amber-200 dark:border-amber-800 rounded-xl p-6 space-y-4">
+    <div className="border border-amber-200 dark:border-amber-800 rounded-xl p-4 sm:p-6 space-y-4">
       <div>
         <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">{t('tagsPage.orphans.title')}</h2>
         <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">{t('tagsPage.orphans.description')}</p>
@@ -24,13 +24,13 @@ export function OrphanTagsSection({ tags }: { tags: Tag[] }) {
         <table className="w-full text-sm">
           <thead>
             <tr className="bg-neutral-50 dark:bg-neutral-900/50 border-b border-neutral-200 dark:border-neutral-800">
-              <th className="text-left px-4 py-3 text-neutral-500 dark:text-neutral-400 font-medium">
+              <th className="text-left px-2 sm:px-4 py-3 text-neutral-500 dark:text-neutral-400 font-medium">
                 {t('tagsPage.table.tag')}
               </th>
-              <th className="text-right px-4 py-3 text-neutral-500 dark:text-neutral-400 font-medium">
+              <th className="text-right px-2 sm:px-4 py-3 text-neutral-500 dark:text-neutral-400 font-medium">
                 {t('tagsPage.table.activities')}
               </th>
-              <th className="text-right px-4 py-3 text-neutral-500 dark:text-neutral-400 font-medium">
+              <th className="text-right px-2 sm:px-4 py-3 text-neutral-500 dark:text-neutral-400 font-medium">
                 {t('tagsPage.table.actions')}
               </th>
             </tr>
@@ -38,18 +38,18 @@ export function OrphanTagsSection({ tags }: { tags: Tag[] }) {
           <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800/50">
             {orphans.map(tag => (
               <tr key={`orphan-${tag.name}`} className="group even:bg-neutral-50/50 dark:even:bg-neutral-800/20">
-                <td className="px-4 py-3">
+                <td className="px-2 sm:px-4 py-3">
                   <span
-                    className="inline-block px-2.5 py-1 rounded-full text-xs font-medium"
+                    className="inline-block px-2.5 py-1 rounded-full text-xs font-medium [overflow-wrap:anywhere]"
                     style={{ backgroundColor: '#9CA3AF', color: '#FFFFFF' }}
                   >
                     {displayTagName(tag, t)}
                   </span>
                 </td>
-                <td className="px-4 py-3 text-right tabular-nums text-neutral-700 dark:text-neutral-300">
+                <td className="px-2 sm:px-4 py-3 text-right tabular-nums text-neutral-700 dark:text-neutral-300">
                   {tag.activity_count}
                 </td>
-                <td className="px-4 py-3 text-right">
+                <td className="px-2 sm:px-4 py-3 text-right">
                   <div className="flex items-center justify-end gap-1.5 pointer-coarse:-my-2 pointer-coarse:-mr-2 pointer-coarse:[&>*]:p-3 opacity-0 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 transition-opacity">
                     <button
                       onClick={() => deleteOrphanMut.mutate(tag.name)}

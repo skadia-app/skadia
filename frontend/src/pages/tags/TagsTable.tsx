@@ -67,16 +67,16 @@ export function TagsTable({
       <table className="w-full text-sm">
         <thead>
           <tr className="bg-neutral-50 dark:bg-neutral-900/50 border-b border-neutral-200 dark:border-neutral-800">
-            <th className="text-left px-4 py-3 text-neutral-500 dark:text-neutral-400 font-medium">
+            <th className="text-left px-2 sm:px-4 py-3 text-neutral-500 dark:text-neutral-400 font-medium">
               {t('tagsPage.table.tag')}
             </th>
-            <th className="text-left px-4 py-3 text-neutral-500 dark:text-neutral-400 font-medium">
+            <th className="hidden sm:table-cell text-left px-4 py-3 text-neutral-500 dark:text-neutral-400 font-medium">
               {t('tagsPage.table.category')}
             </th>
-            <th className="text-right px-4 py-3 text-neutral-500 dark:text-neutral-400 font-medium">
+            <th className="text-right px-2 sm:px-4 py-3 text-neutral-500 dark:text-neutral-400 font-medium">
               {t('tagsPage.table.activities')}
             </th>
-            <th className="text-right px-4 py-3 text-neutral-500 dark:text-neutral-400 font-medium">
+            <th className="text-right px-2 sm:px-4 py-3 text-neutral-500 dark:text-neutral-400 font-medium">
               {t('tagsPage.table.actions')}
             </th>
           </tr>
@@ -89,10 +89,10 @@ export function TagsTable({
                   editingId === tag.id ? 'bg-accent-DEFAULT/10 dark:bg-accent-DEFAULT/15' : ''
                 }`}
               >
-                <td className="px-4 py-3">
+                <td className="px-2 sm:px-4 py-3">
                   <div className="flex items-center gap-2">
                     <span
-                      className="inline-block px-2.5 py-1 rounded-full text-xs font-medium"
+                      className="inline-block px-2.5 py-1 rounded-full text-xs font-medium [overflow-wrap:anywhere]"
                       style={getTagBadgeStyle(tag.color || '#f3f4f6')}
                     >
                       {displayTagName(tag, t)}
@@ -118,11 +118,13 @@ export function TagsTable({
                     )}
                   </div>
                 </td>
-                <td className="px-4 py-3 text-neutral-500 dark:text-neutral-400">{categoryLabel(tag.category)}</td>
-                <td className="px-4 py-3 text-right tabular-nums">
+                <td className="hidden sm:table-cell px-4 py-3 text-neutral-500 dark:text-neutral-400">
+                  {categoryLabel(tag.category)}
+                </td>
+                <td className="px-2 sm:px-4 py-3 text-right tabular-nums">
                   <ActivityCount tag={tag} onToggle={() => onToggleActivities(tag.id)} />
                 </td>
-                <td className="px-4 py-3 text-right">
+                <td className="px-2 sm:px-4 py-3 text-right">
                   <div className="flex items-center justify-end gap-1.5 pointer-coarse:-my-2 pointer-coarse:-mr-2 pointer-coarse:gap-0 pointer-coarse:[&>*]:p-3 opacity-0 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 transition-opacity">
                     <button
                       type="button"

@@ -34,7 +34,7 @@ export function TagActivitiesPanel({ tag, onClose }: { tag: Tag; onClose: () => 
     <tr>
       <td
         colSpan={4}
-        className="px-4 py-3 bg-neutral-50 dark:bg-neutral-900/40 border-b border-neutral-100 dark:border-neutral-800"
+        className="px-2 sm:px-4 py-3 bg-neutral-50 dark:bg-neutral-900/40 border-b border-neutral-100 dark:border-neutral-800"
       >
         {/* Takes the width of the table instead of widening it, so that long titles are cut off. */}
         <div className="w-0 min-w-full">
