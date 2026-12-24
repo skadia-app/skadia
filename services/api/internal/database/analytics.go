@@ -15,11 +15,15 @@ type YearProgressionRow struct {
 	Value float64
 }
 
-// TrainingVolumeRow holds volume data aggregated by period and sport type.
+// TrainingVolumeRow holds the volume of one period.
 type TrainingVolumeRow struct {
-	Period    time.Time
-	SportType string
-	Value     float64
+	Period time.Time
+	// Total is the sum over the outings. BySport adds up their units by sport,
+	// without the transitions of a multisport activity (unitWithSportSQL), so it
+	// can be less for times. For the number of outings it can be more: one counts for each of
+	// its sports.
+	Total   float64
+	BySport map[string]float64
 }
 
 // ZoneDistributionRow holds time-in-zone data aggregated by period and zone index.
@@ -87,32 +91,21 @@ func safeGranularity(granularity string) string {
 	}
 }
 
-// GetYearProgression returns monthly aggregated metric values per year for year-on-year comparison.
-// startIdx is the starting placeholder index (e.g. 2 if $1 is already used for userID).
-// The WHERE clause is appended directly after the fixed user_id condition.
-func (db *DB) GetYearProgression(ctx context.Context, userID string, metric string, whereClause string, args []any) ([]YearProgressionRow, error) {
+// GetYearProgression returns the metric per month for year-on-year comparison.
+// An outing belongs to the month in which it began.
+func (db *DB) GetYearProgression(ctx context.Context, userID string, metric string, filter OutingFilter) ([]YearProgressionRow, error) {
 	col := safeMetricColumn(metric)
-
-	var aggExpr string
-	if col == "count" {
-		aggExpr = "COUNT(*)"
-	} else {
-		aggExpr = "COALESCE(SUM(" + col + "), 0)"
-	}
-
 	query := `
+		WITH ` + CountedOutingsSQL(metricCountingArea(col), filter) + `
 		SELECT
 			EXTRACT(YEAR FROM started_at)::int  AS year,
 			EXTRACT(MONTH FROM started_at)::int AS month,
-			` + aggExpr + `                     AS value
-		FROM activities a
-		WHERE a.user_id = $1
-		  AND ` + CountedActivitySQL(metricCountingArea(col)) + whereClause + `
+			` + metricSumSQL(col, "COUNT(*)") + ` AS value
+		FROM outings
 		GROUP BY year, month
 		ORDER BY year, month`
 
-	allArgs := append([]any{userID}, args...)
-	rows, err := db.Pool.Query(ctx, query, allArgs...)
+	rows, err := db.Pool.Query(ctx, query, filter.queryArgs(userID)...)
 	if err != nil {
 		return nil, fmt.Errorf("get year progression: %w", err)
 	}
@@ -135,52 +128,45 @@ func (db *DB) GetYearProgression(ctx context.Context, userID string, metric stri
 	return result, nil
 }
 
-// GetTrainingVolume returns aggregated metric per period and sport type.
+// GetTrainingVolume returns the metric per period, in total and by sport.
 // granularity: "week"|"month"|"year"|"day"
 // metric: "distance_m"|"elevation_gain_m"|"moving_time_s"|"tss"|"total_calories"|"count"
-// startIdx is the starting placeholder for args (after $1=userID).
-func (db *DB) GetTrainingVolume(ctx context.Context, userID string, granularity string, metric string, whereClause string, args []any) ([]TrainingVolumeRow, error) {
+func (db *DB) GetTrainingVolume(ctx context.Context, userID string, granularity string, metric string, filter OutingFilter) ([]TrainingVolumeRow, error) {
 	col := safeMetricColumn(metric)
 	gran := safeGranularity(granularity)
 
-	var aggExpr string
-	if col == "count" {
-		aggExpr = "COUNT(*)"
-	} else {
-		aggExpr = "COALESCE(SUM(" + col + "), 0)"
-	}
-
+	// The row of the total comes first in its period.
 	query := `
-		SELECT
-			DATE_TRUNC('` + gran + `', started_at) AS period,
-			COALESCE(sport_type, 'unknown')          AS sport_type,
-			` + aggExpr + `                           AS value
-		FROM activities a
-		WHERE a.user_id = $1
-		  AND ` + CountedActivitySQL(metricCountingArea(col)) + whereClause + `
+		WITH ` + CountedOutingsSQL(metricCountingArea(col), filter) + `
+		SELECT DATE_TRUNC('` + gran + `', started_at) AS period, NULL AS sport_type,
+		       ` + metricSumSQL(col, "COUNT(*)") + ` AS value
+		FROM outings
+		GROUP BY period
+		UNION ALL
+		SELECT DATE_TRUNC('` + gran + `', u.outing_started_at) AS period, u.sport_type,
+		       ` + metricSumSQL(col, "COUNT(DISTINCT u.outing_id)") + ` AS value
+		FROM units u
+		WHERE ` + unitWithSportSQL + `
 		GROUP BY period, sport_type
-		ORDER BY period, sport_type`
+		ORDER BY period, sport_type NULLS FIRST`
 
-	allArgs := append([]any{userID}, args...)
-	rows, err := db.Pool.Query(ctx, query, allArgs...)
+	rows, err := db.Pool.Query(ctx, query, filter.queryArgs(userID)...)
 	if err != nil {
 		return nil, fmt.Errorf("get training volume: %w", err)
 	}
-	defer rows.Close()
-
-	var result []TrainingVolumeRow
-	for rows.Next() {
-		var r TrainingVolumeRow
-		if err := rows.Scan(&r.Period, &r.SportType, &r.Value); err != nil {
-			return nil, fmt.Errorf("scan training volume: %w", err)
+	result := []TrainingVolumeRow{}
+	var period time.Time
+	var sportType *string
+	var value float64
+	if _, err := pgx.ForEachRow(rows, []any{&period, &sportType, &value}, func() error {
+		if sportType == nil {
+			result = append(result, TrainingVolumeRow{Period: period, Total: value, BySport: map[string]float64{}})
+			return nil
 		}
-		result = append(result, r)
-	}
-	if err := rows.Err(); err != nil {
+		result[len(result)-1].BySport[*sportType] = value
+		return nil
+	}); err != nil {
 		return nil, fmt.Errorf("get training volume: %w", err)
-	}
-	if result == nil {
-		result = []TrainingVolumeRow{}
 	}
 	return result, nil
 }
@@ -188,7 +174,7 @@ func (db *DB) GetTrainingVolume(ctx context.Context, userID string, granularity 
 // GetZoneDistribution returns time-in-zone totals aggregated by period and zone index.
 // zoneType: "hr"|"power"|"cadence"
 // granularity: "week"|"month"|"year"|"day"
-func (db *DB) GetZoneDistribution(ctx context.Context, userID string, zoneType string, granularity string, whereClause string, args []any) ([]ZoneDistributionRow, error) {
+func (db *DB) GetZoneDistribution(ctx context.Context, userID string, zoneType string, granularity string, filter OutingFilter) ([]ZoneDistributionRow, error) {
 	// Validate zoneType to prevent injection.
 	safeZoneType := "hr"
 	switch zoneType {
@@ -197,24 +183,20 @@ func (db *DB) GetZoneDistribution(ctx context.Context, userID string, zoneType s
 	}
 	gran := safeGranularity(granularity)
 
-	// $1=userID, $2=zoneType; filter args start at $3.
-	// But whereClause already uses the caller's startIdx offset.
-	// We prepend userID and zoneType, so filter args follow.
-	query := `
+	query := fmt.Sprintf(`
+		WITH %s
 		SELECT
-			DATE_TRUNC('` + gran + `', a.started_at) AS period,
+			DATE_TRUNC('%s', u.outing_started_at) AS period,
 			tz.zone_index,
-			SUM(tz.seconds)::bigint                  AS total_seconds
-		FROM activity_time_in_zone tz
-		JOIN activities a ON a.id = tz.activity_id
-		WHERE a.user_id = $1
-		  AND tz.zone_type = $2
-		  AND ` + CountedActivitySQL(CountingTotals) + whereClause + `
+			SUM(tz.seconds)::bigint               AS total_seconds
+		FROM units u
+		JOIN activity_time_in_zone tz ON tz.activity_id = u.id
+		WHERE tz.zone_type = $%d
 		GROUP BY period, tz.zone_index
-		ORDER BY period, tz.zone_index`
+		ORDER BY period, tz.zone_index`,
+		CountedOutingsSQL(CountingTotals, filter), gran, filter.nextArg())
 
-	allArgs := append([]any{userID, safeZoneType}, args...)
-	rows, err := db.Pool.Query(ctx, query, allArgs...)
+	rows, err := db.Pool.Query(ctx, query, filter.queryArgs(userID, safeZoneType)...)
 	if err != nil {
 		return nil, fmt.Errorf("get zone distribution: %w", err)
 	}
@@ -302,8 +284,6 @@ type YearProgressionRollingRow struct {
 //
 // periodDays is the width of the rolling window (1–365).
 // granularity must be "day" or "week" — any other value falls back to "day".
-// whereClause / filterArgs are produced by AnalyticsFilter.BuildWhereClause(2) and are
-// applied once to the recordings the span can reach. Only activities that count are summed.
 // fromDate / toDate define the outer generate_series span.
 func (db *DB) GetYearProgressionRolling(
 	ctx context.Context,
@@ -311,8 +291,7 @@ func (db *DB) GetYearProgressionRolling(
 	metric string,
 	periodDays int,
 	granularity string,
-	whereClause string,
-	filterArgs []any,
+	filter OutingFilter,
 	fromDate, toDate time.Time,
 ) ([]YearProgressionRollingRow, error) {
 	col := safeMetricColumn(metric)
@@ -325,45 +304,32 @@ func (db *DB) GetYearProgressionRolling(
 		step = "1 day"
 	}
 
-	// $1 is the user and $2..$N the filter args, already offset by
-	// BuildWhereClause(2). The generate_series bounds follow them.
-	fromIdx := len(filterArgs) + 2
-	toIdx := fromIdx + 1
-
-	// The recordings are selected once instead of per date: the visibility
-	// condition would otherwise run for every recording on every date. With
-	// 8000 activities, six years of days and a 365-day window that took 21 s
-	// instead of 2 s.
+	// The outings are selected once instead of per date. With 8000 activities,
+	// six years of days and a 365-day window that took 21 s instead of 2 s.
+	fromIdx := filter.nextArg()
 	query := fmt.Sprintf(`
-		WITH counted AS MATERIALIZED (
-			SELECT a.started_at, a.%[1]s AS value
-			FROM activities a
-			WHERE a.user_id = $1
-			  AND %[2]s
-			  %[3]s
-			  AND a.started_at >= $%[4]d::date - INTERVAL '%[6]d days'
-			  AND a.started_at < $%[5]d::date
+		WITH %[2]s,
+		counted AS MATERIALIZED (
+			SELECT started_at, %[1]s AS value
+			FROM outings
+			WHERE started_at >= $%[3]d::date - INTERVAL '%[5]d days'
+			  AND started_at < $%[4]d::date
 		)
 		SELECT
 			EXTRACT(YEAR FROM d)::int AS year,
 			d::date                   AS date,
 			(
-				SELECT COALESCE(SUM(c.value), 0)
+				SELECT COALESCE(SUM(c.value), 0)::float8
 				FROM counted c
-				WHERE c.started_at >= d - INTERVAL '%[6]d days'
+				WHERE c.started_at >= d - INTERVAL '%[5]d days'
 				  AND c.started_at < d
 			) AS value
-		FROM generate_series($%[4]d::date, $%[5]d::date, '%[7]s'::interval) AS d
+		FROM generate_series($%[3]d::date, $%[4]d::date, '%[6]s'::interval) AS d
 		ORDER BY year, date`,
-		col, CountedActivitySQL(metricCountingArea(col)), whereClause, fromIdx, toIdx, periodDays, step,
+		col, CountedOutingsSQL(metricCountingArea(col), filter), fromIdx, fromIdx+1, periodDays, step,
 	)
 
-	allArgs := make([]any, 0, 2+len(filterArgs))
-	allArgs = append(allArgs, userID)
-	allArgs = append(allArgs, filterArgs...)
-	allArgs = append(allArgs, fromDate, toDate)
-
-	rows, err := db.Pool.Query(ctx, query, allArgs...)
+	rows, err := db.Pool.Query(ctx, query, filter.queryArgs(userID, fromDate, toDate)...)
 	if err != nil {
 		return nil, fmt.Errorf("get year progression rolling: %w", err)
 	}

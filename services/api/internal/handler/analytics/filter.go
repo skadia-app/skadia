@@ -2,11 +2,13 @@ package analytics
 
 import (
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
@@ -43,11 +45,11 @@ type AnalyticsFilter struct {
 	IsIndoor         *bool // nil=neutral, true=only indoor, false=exclude indoor
 	IsVirtual        *bool // nil=neutral, true=only virtual, false=exclude virtual
 	// Tri-state tag filters
-	IncludeTags []uuid.UUID // activity must have ALL of these tags
-	ExcludeTags []uuid.UUID // activity must have NONE of these tags
+	IncludeTags []uuid.UUID // outing must have ALL of these tags
+	ExcludeTags []uuid.UUID // outing must have NONE of these tags
 	// Tri-state gear filters
-	IncludeGear []uuid.UUID // activity must use one of these gear items
-	ExcludeGear []uuid.UUID // activity must not use any of these gear items
+	IncludeGear []uuid.UUID // unit must use one of these gear items
+	ExcludeGear []uuid.UUID // unit must not use any of these gear items
 }
 
 // parseDateOnly reads only the "from" and "to" query params (YYYY-MM-DD).
@@ -253,233 +255,176 @@ func splitSportTypeFilter(raw string) ([]string, []string) {
 	return sports, subs
 }
 
-// BuildWhereClause erzeugt SQL WHERE-Bedingungen und zugehörige Parameter.
-// startIdx gibt den Startindex für $N Placeholder an (1-basiert).
-// Gibt clause string und args []any zurück.
-func (f *AnalyticsFilter) BuildWhereClause(startIdx int) (string, []any) {
-	var conditions []string
-	var args []any
-	idx := startIdx
+// systemTagSQL is the condition that an activity a has the system tag with the
+// code.
+func systemTagSQL(code string) string {
+	return "a.id IN (SELECT at.activity_id FROM activity_tags at JOIN tags t ON t.id = at.tag_id" +
+		" WHERE t.system_code = '" + code + "' AND t.user_id = $1 AND t.is_system)"
+}
 
-	if !f.From.IsZero() {
-		conditions = append(conditions, "a.started_at >= $"+strconv.Itoa(idx))
-		args = append(args, f.From)
-		idx++
-	}
-	if !f.To.IsZero() {
-		conditions = append(conditions, "a.started_at <= $"+strconv.Itoa(idx))
-		args = append(args, f.To)
-		idx++
-	}
-	if len(f.SportPredicates) > 0 {
-		var parts []string
-		for _, pred := range f.SportPredicates {
-			sportIdx := idx
-			args = append(args, pred.Sport)
-			idx++
-			if pred.SubType == nil {
-				parts = append(parts, "a.sport_type = $"+strconv.Itoa(sportIdx))
-				continue
-			}
-			subIdx := idx
-			args = append(args, *pred.SubType)
-			idx++
-			parts = append(parts, "(a.sport_type = $"+strconv.Itoa(sportIdx)+" AND COALESCE(a.sub_type, '') = $"+strconv.Itoa(subIdx)+")")
-		}
-		if len(parts) > 0 {
-			conditions = append(conditions, "("+strings.Join(parts, " OR ")+")")
-		}
-	} else if len(f.SportTypes) > 0 {
-		conditions = append(conditions, "a.sport_type = ANY($"+strconv.Itoa(idx)+")")
-		args = append(args, f.SportTypes)
-		idx++
-	}
-	if len(f.SubTypes) > 0 {
-		conditions = append(conditions, "a.sub_type = ANY($"+strconv.Itoa(idx)+")")
-		args = append(args, f.SubTypes)
-		idx++
-	}
-	if len(f.Tags) > 0 {
-		conditions = append(conditions, "a.tags && $"+strconv.Itoa(idx))
-		args = append(args, f.Tags)
-		idx++
-	}
-	if f.IsCommute != nil {
-		if *f.IsCommute {
-			conditions = append(conditions, "a.id IN (SELECT at_c.activity_id FROM activity_tags at_c JOIN tags t_c ON at_c.tag_id = t_c.id WHERE t_c.system_code = 'is_commute' AND t_c.user_id = a.user_id AND t_c.is_system = true)")
-		} else {
-			conditions = append(conditions, "a.id NOT IN (SELECT at_c.activity_id FROM activity_tags at_c JOIN tags t_c ON at_c.tag_id = t_c.id WHERE t_c.system_code = 'is_commute' AND t_c.user_id = a.user_id AND t_c.is_system = true)")
-		}
-	}
-	if f.IsRace != nil {
-		if *f.IsRace {
-			conditions = append(conditions, "a.id IN (SELECT at_r.activity_id FROM activity_tags at_r JOIN tags t_r ON at_r.tag_id = t_r.id WHERE t_r.system_code = 'race' AND t_r.user_id = a.user_id AND t_r.is_system = true)")
-		} else {
-			conditions = append(conditions, "a.id NOT IN (SELECT at_r.activity_id FROM activity_tags at_r JOIN tags t_r ON at_r.tag_id = t_r.id WHERE t_r.system_code = 'race' AND t_r.user_id = a.user_id AND t_r.is_system = true)")
-		}
-	}
-	if f.PaceMinSecKm != nil {
-		// Pace sec/km → avg_speed_ms: pace(sec/km) = 1000/speed(m/s)
-		// pace_min (schnellste) → höchste Geschwindigkeit
-		maxSpeed := 1000.0 / *f.PaceMinSecKm
-		conditions = append(conditions, "a.avg_speed_ms <= $"+strconv.Itoa(idx))
-		args = append(args, maxSpeed)
-		idx++
-	}
-	if f.PaceMaxSecKm != nil {
-		// pace_max (langsamste) → niedrigste Geschwindigkeit
-		minSpeed := 1000.0 / *f.PaceMaxSecKm
-		conditions = append(conditions, "a.avg_speed_ms >= $"+strconv.Itoa(idx))
-		args = append(args, minSpeed)
-		idx++
-	}
-	if f.GearID != nil {
-		conditions = append(conditions,
-			"EXISTS (SELECT 1 FROM activity_gear_assignments aga"+
-				" WHERE aga.activity_id = a.id AND aga.gear_id = $"+strconv.Itoa(idx)+" AND aga.role_key = 'primary')")
-		args = append(args, *f.GearID)
-		idx++
-	}
-	if len(f.Countries) > 0 {
-		conditions = append(conditions, "a.visited_country_codes && $"+strconv.Itoa(idx)+"::text[]")
-		args = append(args, f.Countries)
-		idx++
-	}
-	if len(f.Intensity) > 0 {
-		conditions = append(conditions, "a.intensity = ANY($"+strconv.Itoa(idx)+")")
-		args = append(args, f.Intensity)
-		idx++
-	}
+// unitGearSQL is the condition that a unit a was done with one of the gear items
+// in the placeholder gear.
+func unitGearSQL(gear string) string {
+	return database.UnitGearSQL("a.id", "whole.id") + " = ANY(" + gear + "::uuid[])"
+}
+
+// Outings translates the filter for the statistics. Conditions on what was done
+// apply to each unit, so that of a triathlon only the matching legs stay.
+// Conditions on the outing apply to all of it, and limits of distance and
+// elevation to what the units left add up to.
+func (f *AnalyticsFilter) Outings() database.OutingFilter {
+	var out database.OutingFilter
+	f.addUnitConditions(&out)
+	f.addOutingConditions(&out)
+
 	if f.DistMin != nil {
-		conditions = append(conditions, "a.distance_m >= $"+strconv.Itoa(idx))
-		args = append(args, *f.DistMin*1000)
-		idx++
+		out.Totals("outing.distance_m >= " + out.Arg(*f.DistMin*1000))
 	}
 	if f.DistMax != nil {
-		conditions = append(conditions, "a.distance_m <= $"+strconv.Itoa(idx))
-		args = append(args, *f.DistMax*1000)
-		idx++
+		out.Totals("outing.distance_m <= " + out.Arg(*f.DistMax*1000))
 	}
 	if f.ElevMin != nil {
-		conditions = append(conditions, "a.elevation_gain_m >= $"+strconv.Itoa(idx))
-		args = append(args, *f.ElevMin)
-		idx++
+		out.Totals("outing.elevation_gain_m >= " + out.Arg(*f.ElevMin))
 	}
 	if f.ElevMax != nil {
-		conditions = append(conditions, "a.elevation_gain_m <= $"+strconv.Itoa(idx))
-		args = append(args, *f.ElevMax)
-		idx++
+		out.Totals("outing.elevation_gain_m <= " + out.Arg(*f.ElevMax))
+	}
+	return out
+}
+
+// addSportCondition keeps the units of one of the sports. The sport multisport
+// stands for all units of multisport activities.
+func (f *AnalyticsFilter) addSportCondition(out *database.OutingFilter) {
+	var sports []string
+	for _, pred := range f.SportPredicates {
+		switch {
+		case pred.SubType != nil:
+			sports = append(sports, "(a.sport_type = "+out.Arg(pred.Sport)+" AND COALESCE(a.sub_type, '') = "+out.Arg(*pred.SubType)+")")
+		case pred.Sport == "multisport":
+			sports = append(sports, database.MultisportUnitSQL)
+		default:
+			sports = append(sports, "a.sport_type = "+out.Arg(pred.Sport))
+		}
+	}
+	if len(sports) == 0 && len(f.SportTypes) > 0 {
+		sports = append(sports, "a.sport_type = ANY("+out.Arg(f.SportTypes)+")")
+		if slices.Contains(f.SportTypes, "multisport") {
+			sports = append(sports, database.MultisportUnitSQL)
+		}
+	}
+	if len(sports) > 0 {
+		out.Units(strings.Join(sports, " OR "))
+	}
+}
+
+func (f *AnalyticsFilter) addUnitConditions(out *database.OutingFilter) {
+	f.addSportCondition(out)
+	if len(f.SubTypes) > 0 {
+		out.Units("a.sub_type = ANY(" + out.Arg(f.SubTypes) + ")")
+	}
+	if f.PaceMinSecKm != nil {
+		// Pace in s/km is 1000 / speed in m/s: the fastest pace is the highest speed.
+		out.Units("a.avg_speed_ms <= " + out.Arg(1000.0 / *f.PaceMinSecKm))
+	}
+	if f.PaceMaxSecKm != nil {
+		out.Units("a.avg_speed_ms >= " + out.Arg(1000.0 / *f.PaceMaxSecKm))
+	}
+	if f.GearID != nil {
+		out.Units(unitGearSQL(out.Arg([]uuid.UUID{*f.GearID})))
+	}
+	if len(f.IncludeGear) > 0 {
+		out.Units(unitGearSQL(out.Arg(f.IncludeGear)))
+	}
+	if len(f.ExcludeGear) > 0 {
+		out.Units("(" + unitGearSQL(out.Arg(f.ExcludeGear)) + ") IS NOT TRUE")
+	}
+	if len(f.Intensity) > 0 {
+		out.Units("a.intensity = ANY(" + out.Arg(f.Intensity) + ")")
 	}
 	if f.HRMin != nil {
-		conditions = append(conditions, "a.avg_heart_rate >= $"+strconv.Itoa(idx))
-		args = append(args, *f.HRMin)
-		idx++
+		out.Units("a.avg_heart_rate >= " + out.Arg(*f.HRMin))
 	}
 	if f.HRMax != nil {
-		conditions = append(conditions, "a.avg_heart_rate <= $"+strconv.Itoa(idx))
-		args = append(args, *f.HRMax)
-		idx++
+		out.Units("a.avg_heart_rate <= " + out.Arg(*f.HRMax))
 	}
 	if f.PowerMin != nil {
-		conditions = append(conditions, "a.avg_power_w >= $"+strconv.Itoa(idx))
-		args = append(args, *f.PowerMin)
-		idx++
+		out.Units("a.avg_power_w >= " + out.Arg(*f.PowerMin))
 	}
 	if f.PowerMax != nil {
-		conditions = append(conditions, "a.avg_power_w <= $"+strconv.Itoa(idx))
-		args = append(args, *f.PowerMax)
-		idx++
+		out.Units("a.avg_power_w <= " + out.Arg(*f.PowerMax))
+	}
+	if f.IsElectric != nil {
+		out.Units("a.is_electric = " + out.Arg(*f.IsElectric))
+	}
+	if f.IsIndoor != nil {
+		out.Units("a.is_indoor = " + out.Arg(*f.IsIndoor))
+	}
+	if f.IsVirtual != nil {
+		out.Units("a.is_virtual = " + out.Arg(*f.IsVirtual))
+	}
+}
+
+func (f *AnalyticsFilter) addOutingConditions(out *database.OutingFilter) {
+	// An outing is on the date on which it began, also for the legs after midnight.
+	if !f.From.IsZero() {
+		out.Whole("a.started_at >= " + out.Arg(f.From))
+	}
+	if !f.To.IsZero() {
+		out.Whole("a.started_at <= " + out.Arg(f.To))
 	}
 	if len(f.Weekdays) > 0 {
-		conditions = append(conditions, "EXTRACT(DOW FROM a.started_at) = ANY($"+strconv.Itoa(idx)+")")
-		args = append(args, f.Weekdays)
-		idx++
+		out.Whole("EXTRACT(DOW FROM a.started_at) = ANY(" + out.Arg(f.Weekdays) + ")")
 	}
-	if len(f.Seasons) > 0 {
-		// Frühling=3,4,5 Sommer=6,7,8 Herbst=9,10,11 Winter=12,1,2
-		var months []int
-		for _, s := range f.Seasons {
-			switch s {
-			case "fruehling":
-				months = append(months, 3, 4, 5)
-			case "sommer":
-				months = append(months, 6, 7, 8)
-			case "herbst":
-				months = append(months, 9, 10, 11)
-			case "winter":
-				months = append(months, 12, 1, 2)
-			}
+	var months []int
+	for _, season := range f.Seasons {
+		switch season {
+		case "fruehling":
+			months = append(months, 3, 4, 5)
+		case "sommer":
+			months = append(months, 6, 7, 8)
+		case "herbst":
+			months = append(months, 9, 10, 11)
+		case "winter":
+			months = append(months, 12, 1, 2)
 		}
-		if len(months) > 0 {
-			conditions = append(conditions, "EXTRACT(MONTH FROM a.started_at) = ANY($"+strconv.Itoa(idx)+")")
-			args = append(args, months)
-			idx++
-		}
+	}
+	if len(months) > 0 {
+		out.Whole("EXTRACT(MONTH FROM a.started_at) = ANY(" + out.Arg(months) + ")")
 	}
 	// Weather filters require an activity_weather join that preserves one row per activity.
 	// Keep the parsed parameters ignored until that query shape is implemented.
 	_ = f.TempMin
 	_ = f.TempMax
 	_ = f.WeatherCondition
-	if len(f.TimeOfDay) > 0 {
-		conditions = append(conditions, "a.time_of_day && $"+strconv.Itoa(idx))
-		args = append(args, f.TimeOfDay)
-		idx++
-	}
 
-	// Tri-state tag filters: activity must have ALL included tags
-	if len(f.IncludeTags) > 0 {
-		conditions = append(conditions, "a.id IN ("+
-			"SELECT at2.activity_id FROM activity_tags at2 "+
-			"JOIN tags t ON t.id = at2.tag_id "+
-			"WHERE t.id = ANY($"+strconv.Itoa(idx)+"::uuid[]) "+
-			"GROUP BY at2.activity_id "+
-			"HAVING COUNT(DISTINCT t.id) = "+strconv.Itoa(len(f.IncludeTags))+")")
-		args = append(args, f.IncludeTags)
-		idx++
+	if len(f.TimeOfDay) > 0 {
+		out.Any("a.time_of_day && " + out.Arg(f.TimeOfDay))
 	}
-	// Activity must have NONE of the excluded tags
+	if len(f.Countries) > 0 {
+		out.Any("a.visited_country_codes && " + out.Arg(f.Countries) + "::text[]")
+	}
+	if len(f.Tags) > 0 {
+		out.Any("a.tags && " + out.Arg(f.Tags))
+	}
+	for _, flag := range []struct {
+		want *bool
+		code string
+	}{{f.IsCommute, "is_commute"}, {f.IsRace, "race"}} {
+		switch {
+		case flag.want == nil:
+		case *flag.want:
+			out.Any(systemTagSQL(flag.code))
+		default:
+			out.None(systemTagSQL(flag.code))
+		}
+	}
+	// The outing must have all of these tags, each at any of its parts.
+	for _, tag := range f.IncludeTags {
+		out.Any("a.id IN (SELECT at.activity_id FROM activity_tags at WHERE at.tag_id = " + out.Arg(tag) + ")")
+	}
 	if len(f.ExcludeTags) > 0 {
-		conditions = append(conditions, "a.id NOT IN ("+
-			"SELECT at2.activity_id FROM activity_tags at2 "+
-			"WHERE at2.tag_id = ANY($"+strconv.Itoa(idx)+"::uuid[]))")
-		args = append(args, f.ExcludeTags)
-		idx++
+		out.None("a.id IN (SELECT at.activity_id FROM activity_tags at WHERE at.tag_id = ANY(" + out.Arg(f.ExcludeTags) + "::uuid[]))")
 	}
-	// Tri-state gear filters: activity must use one of the included gear items
-	if len(f.IncludeGear) > 0 {
-		conditions = append(conditions,
-			"EXISTS (SELECT 1 FROM activity_gear_assignments aga"+
-				" WHERE aga.activity_id = a.id AND aga.gear_id = ANY($"+strconv.Itoa(idx)+"::uuid[]) AND aga.role_key = 'primary')")
-		args = append(args, f.IncludeGear)
-		idx++
-	}
-	// Activity must not use any of the excluded gear items
-	if len(f.ExcludeGear) > 0 {
-		conditions = append(conditions,
-			"NOT EXISTS (SELECT 1 FROM activity_gear_assignments aga"+
-				" WHERE aga.activity_id = a.id AND aga.gear_id = ANY($"+strconv.Itoa(idx)+"::uuid[]) AND aga.role_key = 'primary')")
-		args = append(args, f.ExcludeGear)
-		idx++
-	}
-	if f.IsElectric != nil {
-		conditions = append(conditions, "a.is_electric = $"+strconv.Itoa(idx))
-		args = append(args, *f.IsElectric)
-		idx++
-	}
-	if f.IsIndoor != nil {
-		conditions = append(conditions, "a.is_indoor = $"+strconv.Itoa(idx))
-		args = append(args, *f.IsIndoor)
-		idx++
-	}
-	if f.IsVirtual != nil {
-		conditions = append(conditions, "a.is_virtual = $"+strconv.Itoa(idx))
-		args = append(args, *f.IsVirtual)
-	}
-	if len(conditions) == 0 {
-		return "", nil
-	}
-	return " AND " + strings.Join(conditions, " AND "), args
 }
 
 func normalizeCountryCodes(values []string) []string {

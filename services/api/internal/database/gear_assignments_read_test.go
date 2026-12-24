@@ -150,7 +150,7 @@ func TestGetDistribution_GearViaAssignment(t *testing.T) {
 	db, userID, _, _ := seedGearAndActivity(t)
 	ctx := context.Background()
 
-	rows, err := db.GetDistribution(ctx, userID, "gear", "count", "", nil)
+	rows, err := db.GetDistribution(ctx, userID, "gear", "count", OutingFilter{})
 	if err != nil {
 		t.Fatalf("GetDistribution: %v", err)
 	}

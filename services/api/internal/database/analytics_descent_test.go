@@ -42,7 +42,7 @@ func TestLifetimeStatsIncludesElevationLoss(t *testing.T) {
 	insertAnalyticsActivity(t, db, userID, time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC), 100, 700)
 	insertAnalyticsActivity(t, db, userID, time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC), 300, 900)
 
-	stats, err := db.GetLifetimeStats(context.Background(), userID, "", nil)
+	stats, err := db.GetLifetimeStats(context.Background(), userID, OutingFilter{})
 	if err != nil {
 		t.Fatalf("GetLifetimeStats: %v", err)
 	}
@@ -64,7 +64,7 @@ func TestAnalyticsMetricWhitelistIncludesElevationLoss(t *testing.T) {
 	userID := insertTestUser(t, db)
 	insertAnalyticsActivity(t, db, userID, time.Date(2026, 2, 1, 10, 0, 0, 0, time.UTC), 100, 700)
 
-	rows, err := db.GetYearProgression(context.Background(), userID, "elevation_loss_m", "", nil)
+	rows, err := db.GetYearProgression(context.Background(), userID, "elevation_loss_m", OutingFilter{})
 	if err != nil {
 		t.Fatalf("GetYearProgression: %v", err)
 	}
@@ -81,7 +81,7 @@ func TestDistributionCanAggregateElevationLoss(t *testing.T) {
 	insertAnalyticsActivity(t, db, userID, time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC), 100, 700)
 	insertAnalyticsActivity(t, db, userID, time.Date(2026, 3, 2, 10, 0, 0, 0, time.UTC), 100, 900)
 
-	rows, err := db.GetDistribution(context.Background(), userID, "sport", "elevation_loss_m", "", nil)
+	rows, err := db.GetDistribution(context.Background(), userID, "sport", "elevation_loss_m", OutingFilter{})
 	if err != nil {
 		t.Fatalf("GetDistribution: %v", err)
 	}

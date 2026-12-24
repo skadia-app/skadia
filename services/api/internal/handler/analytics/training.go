@@ -345,10 +345,7 @@ func (h *Handler) GetYearProgression(w http.ResponseWriter, r *http.Request) {
 	}
 
 	filter := ParseFilters(r)
-	// $1 = userID (consumed in DB method). Filter args start at index 2.
-	whereClause, filterArgs := filter.BuildWhereClause(2)
-
-	rows, err := h.DB.GetYearProgression(ctx, userID, metric, whereClause, filterArgs)
+	rows, err := h.DB.GetYearProgression(ctx, userID, metric, filter.Outings())
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), r.URL.Path)
 		return
@@ -412,6 +409,8 @@ func (h *Handler) GetYearProgression(w http.ResponseWriter, r *http.Request) {
 // Training Volume
 // ---------------------------------------------------------------------------
 
+// TrainingVolumePeriod is one period of the training volume. Total is not the
+// sum of BySport, see database.TrainingVolumeRow.
 type TrainingVolumePeriod struct {
 	Period  string             `json:"period"`
 	BySport map[string]float64 `json:"by_sport"`
@@ -441,39 +440,18 @@ func (h *Handler) GetTrainingVolume(w http.ResponseWriter, r *http.Request) {
 	}
 
 	filter := ParseFilters(r)
-	// $1=userID in DB method. Filter args start at $2.
-	whereClause, filterArgs := filter.BuildWhereClause(2)
-
-	rows, err := h.DB.GetTrainingVolume(ctx, userID, granularity, metric, whereClause, filterArgs)
+	rows, err := h.DB.GetTrainingVolume(ctx, userID, granularity, metric, filter.Outings())
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), r.URL.Path)
 		return
 	}
 
-	// Pivot into period-keyed map.
-	var periodOrder []string
-	periodMap := make(map[string]map[string]float64)
-
+	periods := make([]TrainingVolumePeriod, 0, len(rows))
 	for _, row := range rows {
-		key := row.Period.Format("2006-01-02")
-		if _, ok := periodMap[key]; !ok {
-			periodMap[key] = make(map[string]float64)
-			periodOrder = append(periodOrder, key)
-		}
-		periodMap[key][row.SportType] += row.Value
-	}
-
-	periods := make([]TrainingVolumePeriod, 0, len(periodOrder))
-	for _, key := range periodOrder {
-		bySport := periodMap[key]
-		var total float64
-		for _, v := range bySport {
-			total += v
-		}
 		periods = append(periods, TrainingVolumePeriod{
-			Period:  key,
-			BySport: bySport,
-			Total:   math.Round(total*100) / 100,
+			Period:  row.Period.Format(time.DateOnly),
+			BySport: row.BySport,
+			Total:   math.Round(row.Total*100) / 100,
 		})
 	}
 
@@ -516,10 +494,7 @@ func (h *Handler) GetZoneDistribution(w http.ResponseWriter, r *http.Request) {
 	}
 
 	filter := ParseFilters(r)
-	// $1=userID, $2=zoneType in DB method. Filter args start at $3.
-	whereClause, filterArgs := filter.BuildWhereClause(3)
-
-	rows, err := h.DB.GetZoneDistribution(ctx, userID, zoneType, granularity, whereClause, filterArgs)
+	rows, err := h.DB.GetZoneDistribution(ctx, userID, zoneType, granularity, filter.Outings())
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), r.URL.Path)
 		return
@@ -645,8 +620,6 @@ func (h *Handler) GetYearProgressionRolling(w http.ResponseWriter, r *http.Reque
 	}
 
 	filter := ParseFilters(r)
-	// $1 = userID is consumed by the DB method; filter args start at $2.
-	whereClause, filterArgs := filter.BuildWhereClause(2)
 
 	// Derive the series span from the filter's From/To dates.
 	fromDate := filter.From
@@ -658,7 +631,7 @@ func (h *Handler) GetYearProgressionRolling(w http.ResponseWriter, r *http.Reque
 		toDate = time.Now()
 	}
 
-	rows, err := h.DB.GetYearProgressionRolling(ctx, userID, metric, periodDays, granularity, whereClause, filterArgs, fromDate, toDate)
+	rows, err := h.DB.GetYearProgressionRolling(ctx, userID, metric, periodDays, granularity, filter.Outings(), fromDate, toDate)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), r.URL.Path)
 		return

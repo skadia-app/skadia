@@ -212,9 +212,7 @@ func (h *Handler) GetLifetimeStats(w http.ResponseWriter, r *http.Request) {
 	}
 
 	filter := ParseFilters(r)
-	whereClause, args := filter.BuildWhereClause(2)
-
-	stats, err := h.DB.GetLifetimeStats(ctx, userID, whereClause, args)
+	stats, err := h.DB.GetLifetimeStats(ctx, userID, filter.Outings())
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), r.URL.Path)
 		return
@@ -282,9 +280,7 @@ func (h *Handler) GetEddington(w http.ResponseWriter, r *http.Request) {
 	}
 
 	filter := ParseFilters(r)
-	whereClause, args := filter.BuildWhereClause(2)
-
-	values, err := h.DB.GetEddingtonData(ctx, userID, metric, whereClause, args)
+	values, err := h.DB.GetEddingtonData(ctx, userID, metric, filter.Outings())
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), r.URL.Path)
 		return
@@ -350,9 +346,7 @@ func (h *Handler) GetDistributions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	filter := ParseFilters(r)
-	whereClause, args := filter.BuildWhereClause(2)
-
-	rows, err := h.DB.GetDistribution(ctx, userID, distType, metric, whereClause, args)
+	rows, err := h.DB.GetDistribution(ctx, userID, distType, metric, filter.Outings())
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), r.URL.Path)
 		return

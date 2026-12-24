@@ -73,7 +73,7 @@ func TestActivityAnalyticsUseISOOffsets(t *testing.T) {
 	}
 
 	t.Run("lifetime active days", func(t *testing.T) {
-		got, err := db.GetLifetimeStats(ctx, riderID, "", nil)
+		got, err := db.GetLifetimeStats(ctx, riderID, OutingFilter{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -82,7 +82,7 @@ func TestActivityAnalyticsUseISOOffsets(t *testing.T) {
 		}
 	})
 	t.Run("Eddington distance grouped by local day", func(t *testing.T) {
-		got, err := db.GetEddingtonData(ctx, riderID, "km", "", nil)
+		got, err := db.GetEddingtonData(ctx, riderID, "km", OutingFilter{})
 		if err != nil {
 			t.Fatal(err)
 		}

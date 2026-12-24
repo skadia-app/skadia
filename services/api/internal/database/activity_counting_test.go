@@ -44,6 +44,18 @@ func TestCountingConditionsWithoutStatistics(t *testing.T) {
 	check("counted", CountedActivitySQL(CountingLoad))
 	check("counted, whole pool", countedActivitiesOfUserSQL(CountingLoad, "$1"))
 	check("contributes to places", contributesToPlacesSQL("$1"))
+	outings := func(name string) {
+		t.Helper()
+		start := time.Now()
+		var n, legs int
+		if err := tx.QueryRow(t.Context(), `WITH `+CountedOutingsSQL(CountingTotals, OutingFilter{})+`
+			SELECT (SELECT count(*) FROM outings), (SELECT count(*) FROM units WHERE id <> outing_id)`, f.userID).Scan(&n, &legs); err != nil {
+			t.Fatalf("%s: %v after %v", name, err, time.Since(start))
+		}
+		if n != activities || legs != activities {
+			t.Errorf("%s: %d outings with %d legs, want %d with one each", name, n, legs, activities)
+		}
+	}
 
 	// The row policies of a request compare the account as well.
 	if _, err := tx.Exec(t.Context(), `SELECT set_config('app.current_user_id', $1, true)`, f.userID); err != nil {
@@ -54,4 +66,18 @@ func TestCountingConditionsWithoutStatistics(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("counted, whole pool, in a request", countedActivitiesOfUserSQL(CountingLoad, "$1"))
+
+	if _, err := tx.Exec(t.Context(), `RESET ROLE`); err != nil {
+		t.Fatal(err)
+	}
+	// One leg each, the slowest case for the query of the statistics.
+	if _, err := tx.Exec(t.Context(), `INSERT INTO activities (user_id, sport_type, started_at, parent_id)
+		SELECT user_id, 'running', started_at, id FROM activities WHERE user_id = $1`, f.userID); err != nil {
+		t.Fatal(err)
+	}
+	outings("outings")
+	if _, err := tx.Exec(t.Context(), `SET LOCAL ROLE `+pgx.Identifier{role}.Sanitize()); err != nil {
+		t.Fatal(err)
+	}
+	outings("outings in a request")
 }

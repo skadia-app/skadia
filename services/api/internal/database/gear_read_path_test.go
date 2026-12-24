@@ -116,7 +116,7 @@ func TestGetDistribution_GearCrossUserIsolation(t *testing.T) {
 	db, _, _, _, userBID, _ := seedCrossUserGear(t)
 	ctx := context.Background()
 
-	rows, err := db.GetDistribution(ctx, userBID, "gear", "count", "", nil)
+	rows, err := db.GetDistribution(ctx, userBID, "gear", "count", OutingFilter{})
 	if err != nil {
 		t.Fatalf("GetDistribution as user B: %v", err)
 	}

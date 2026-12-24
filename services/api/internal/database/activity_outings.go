@@ -1,0 +1,232 @@
+package database
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// An outing is what the user did as one activity: a multisport activity with
+// its legs, or any other activity. Its units are the rows that are added up:
+// the legs, or the activity itself. The columns outing_id and is_unit of
+// skadia_counted_activities tell them apart.
+//
+// OutingFilter selects units and outings for CountedOutingsSQL. Conditions are
+// SQL, with values passed through Arg. The zero value selects everything that
+// counts.
+type OutingFilter struct {
+	units   []string
+	members []memberCondition
+	totals  []string
+	args    []any
+	// unknownZones is the placeholder of zones to treat as not recorded.
+	unknownZones string
+}
+
+// memberCondition is a condition on the rows of an outing: at least one of them
+// meets sql, or none does. With whole, only the row of the outing itself counts.
+type memberCondition struct {
+	sql         string
+	whole, none bool
+}
+
+// Arg adds a value and returns its placeholder. $1 is the id of the user.
+func (f *OutingFilter) Arg(value any) string {
+	f.args = append(f.args, value)
+	return "$" + strconv.Itoa(len(f.args)+1)
+}
+
+// Units keeps the units that meet the condition on their activity row a, such
+// as a sport. An outing without such a unit is left out, and one with some of
+// them has the values of these units only. The condition can also use whole.id,
+// the multisport activity of a leg, which is null for other units.
+func (f *OutingFilter) Units(condition string) { f.units = append(f.units, condition) }
+
+// Whole keeps the outings whose own activity row a meets the condition, such as
+// a date: a multisport activity past midnight belongs to the day it began.
+func (f *OutingFilter) Whole(condition string) {
+	f.members = append(f.members, memberCondition{sql: condition, whole: true})
+}
+
+// Any keeps the outings of which at least one activity row a meets the
+// condition: the activity itself or a leg, also one that is not selected or
+// left out of the area. A tag at one leg is a tag of the outing.
+func (f *OutingFilter) Any(condition string) {
+	f.members = append(f.members, memberCondition{sql: condition})
+}
+
+// None is the opposite of Any.
+func (f *OutingFilter) None(condition string) {
+	f.members = append(f.members, memberCondition{sql: condition, none: true})
+}
+
+// Totals keeps the outings whose result meets the condition. Its columns are
+// those of outings in CountedOutingsSQL, with the alias outing.
+func (f *OutingFilter) Totals(condition string) { f.totals = append(f.totals, condition) }
+
+// queryArgs returns the arguments of a query with this filter: the user, the
+// values of the filter, then more. nextArg is the number of the first of more.
+func (f OutingFilter) queryArgs(userID string, more ...any) []any {
+	return slices.Concat([]any{userID}, f.args, more)
+}
+
+func (f OutingFilter) nextArg() int { return len(f.args) + 2 }
+
+// withKnownZones runs query, which reads the local days of outings, with the
+// filter. If the database does not know a stored zone, query runs again with a
+// filter that ignores such zones (withUnknownZones).
+func (db *DB) withKnownZones(ctx context.Context, userID string, filter OutingFilter, query func(OutingFilter) error) error {
+	return db.withUnknownZones(ctx, userID, func(broken []string) error {
+		known := filter
+		if len(broken) > 0 {
+			known.args = slices.Clone(filter.args)
+			known.unknownZones = known.Arg(broken)
+		}
+		return query(known)
+	})
+}
+
+// MultisportUnitSQL is the condition on a unit that the sport multisport
+// selects: every leg, and a multisport activity entered without legs. It is for
+// OutingFilter.Units.
+const MultisportUnitSQL = `(a.sport_type = 'multisport' OR whole.id IS NOT NULL)`
+
+// UnitGearSQL returns the id of the primary gear a unit was done with: its own,
+// or else that of its multisport activity, such as the shoes entered for the
+// whole. The arguments are the ids of the unit and of the multisport activity,
+// which is null or the unit itself for any other activity.
+func UnitGearSQL(unit, whole string) string {
+	const gearOf = `(SELECT aga.gear_id FROM activity_gear_assignments aga WHERE aga.activity_id = %s AND aga.role_key = 'primary')`
+	return "COALESCE(" + fmt.Sprintf(gearOf, unit) + ", " + fmt.Sprintf(gearOf, whole) + ")"
+}
+
+// transitionSport is the sport of the changes between the disciplines of a
+// multisport activity. Their time belongs to the outing, but to no sport
+// (unitWithSportSQL).
+const transitionSport = "transition"
+
+// unitWithSportSQL is the condition on a row u of units that it counts for a
+// sport and for gear: it is no transition, unless only transitions are selected.
+const unitWithSportSQL = `(u.sport_type <> '` + transitionSport + `'
+	OR NOT EXISTS (SELECT 1 FROM units WHERE sport_type <> '` + transitionSport + `'))`
+
+// CountedOutingsSQL returns the common table expressions, without WITH, on which
+// all statistics are based. $1 is the id of the user, the arguments of the
+// filter follow.
+//
+//   - outings has one row per outing with a selected unit: id, started_at and
+//     timezone of the activity itself, or if it has none the zone of its first
+//     leg that has one, and its values. A unit is selected if it
+//     counts in the area and meets the conditions on units. Distance, elevation,
+//     calories, lifts and load are the sum of the selected units. The times come
+//     from the activity itself if all its units are selected and it has the
+//     value, since they include the time between the legs, and otherwise from
+//     the sum. Conditions on outings and on their values apply afterwards.
+//   - units has the selected units of these outings: activity id, outing_id,
+//     outing_started_at, sport_type, visited_country_codes and the same values.
+//
+// The net_ values are without the lifts, never below zero per unit. The switch
+// of a multisport activity to keep the lifts applies to its legs.
+//
+// The activities of the user are read once and combined without a join: right
+// after a large import the planner expects a single row and would compare every
+// activity with every other.
+func CountedOutingsSQL(area CountingArea, f OutingFilter) string {
+	const (
+		keepsLifts = `(COALESCE(a.exclude_lift_subtraction, false) OR COALESCE(whole.exclude_lift_subtraction, false))`
+		net        = `GREATEST(0, COALESCE(a.%s, 0) - CASE WHEN ` + keepsLifts + ` THEN 0 ELSE COALESCE(a.%s, 0) END) AS %s`
+	)
+	zone := "a.timezone"
+	if f.unknownZones != "" {
+		zone = "CASE WHEN a.timezone <> ALL(" + f.unknownZones + "::text[]) THEN a.timezone END"
+	}
+	var sql strings.Builder
+	sql.WriteString(`recordings AS MATERIALIZED (
+		SELECT a.id, COALESCE(whole.id, a.id) AS outing_id, COALESCE(whole.started_at, a.started_at) AS outing_started_at,
+		       a.started_at, ` + zone + ` AS timezone, COALESCE(a.sport_type, 'unknown') AS sport_type, a.visited_country_codes,
+		       a.elapsed_time_s, a.timer_time_s, a.moving_time_s,
+		       a.distance_m, a.elevation_gain_m, a.elevation_loss_m, a.total_calories, a.tss,
+		       a.lift_count, a.lift_distance_m, a.lift_ascent_m, a.lift_descent_m,
+		       ` + fmt.Sprintf(net, "distance_m", "lift_distance_m", "net_distance_m") + `,
+		       ` + fmt.Sprintf(net, "elevation_gain_m", "lift_ascent_m", "net_elevation_gain_m") + `,
+		       ` + fmt.Sprintf(net, "elevation_loss_m", "lift_descent_m", "net_elevation_loss_m") + `,
+		       (((a.id, COALESCE(whole.id, a.id)) IN (
+		           SELECT counted.activity_id, counted.outing_id FROM skadia_counted_activities counted
+		           WHERE counted.user_id = $1 AND counted.is_unit AND counted.` + countingAreaColumns[area] + `
+		       ))`)
+	for _, condition := range f.units {
+		sql.WriteString("\n\t\t       AND (" + condition + ")")
+	}
+	sql.WriteString(`) IS TRUE AS selected`)
+	for i, member := range f.members {
+		fmt.Fprintf(&sql, ",\n\t\t       (%s) IS TRUE AS member_%d", member.sql, i)
+	}
+	// The gate on parent_id keeps other activities from looking for a parent.
+	sql.WriteString(`
+		FROM activities a
+		LEFT JOIN LATERAL (
+			SELECT parent.id, parent.started_at, parent.exclude_lift_subtraction FROM activities parent
+			WHERE a.parent_id IS NOT NULL AND parent.id = a.parent_id AND parent.user_id IS NOT DISTINCT FROM a.user_id
+			  AND ` + multisportParentIDSQL + ` IS NOT NULL
+			OFFSET 0
+		) whole ON true
+		WHERE a.user_id = $1
+	), outings AS MATERIALIZED (
+		SELECT * FROM (
+			SELECT outing_id AS id, outing_started_at AS started_at,
+			       COALESCE(NULLIF(max(timezone) FILTER (WHERE id = outing_id), ''),
+			                (array_agg(timezone ORDER BY started_at, id) FILTER (WHERE id <> outing_id AND timezone <> ''))[1]) AS timezone`)
+	for _, column := range []string{"elapsed_time_s", "timer_time_s", "moving_time_s"} {
+		fmt.Fprintf(&sql, `,
+			       COALESCE(CASE WHEN bool_and(selected) FILTER (WHERE id <> outing_id) IS NOT FALSE
+			                     THEN max(%[1]s) FILTER (WHERE id = outing_id) END,
+			                sum(%[1]s) FILTER (WHERE selected)) AS %[1]s`, column)
+	}
+	for _, column := range []string{
+		"distance_m", "elevation_gain_m", "elevation_loss_m", "total_calories", "tss",
+		"lift_count", "lift_distance_m", "lift_ascent_m", "lift_descent_m",
+		"net_distance_m", "net_elevation_gain_m", "net_elevation_loss_m",
+	} {
+		fmt.Fprintf(&sql, ",\n\t\t\t       sum(%[1]s) FILTER (WHERE selected) AS %[1]s", column)
+	}
+	sql.WriteString(`
+			FROM recordings
+			GROUP BY outing_id, outing_started_at
+			HAVING bool_or(selected)`)
+	for i, member := range f.members {
+		switch {
+		case member.whole:
+			fmt.Fprintf(&sql, "\n\t\t\t   AND bool_or(member_%d AND id = outing_id)", i)
+		case member.none:
+			fmt.Fprintf(&sql, "\n\t\t\t   AND NOT bool_or(member_%d)", i)
+		default:
+			fmt.Fprintf(&sql, "\n\t\t\t   AND bool_or(member_%d)", i)
+		}
+	}
+	sql.WriteString(`
+		) outing`)
+	for i, condition := range f.totals {
+		keyword := " AND ("
+		if i == 0 {
+			keyword = "\n\t\tWHERE ("
+		}
+		sql.WriteString(keyword + condition + ")")
+	}
+	sql.WriteString(`
+	), units AS (
+		SELECT * FROM recordings
+		WHERE selected AND (outing_id IN (SELECT id FROM outings)) IS TRUE
+	)`)
+	return sql.String()
+}
+
+// metricSumSQL returns the sum of a whitelisted column (safeMetricColumn) over
+// rows of outings or units, or for the metric count the expression count.
+func metricSumSQL(column, count string) string {
+	if column == "count" {
+		return count + "::float8"
+	}
+	return "COALESCE(SUM(" + column + "), 0)::float8"
+}
