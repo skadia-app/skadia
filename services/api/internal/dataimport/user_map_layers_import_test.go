@@ -596,3 +596,46 @@ func TestImportUserMapLayerCategory(t *testing.T) {
 		t.Errorf("imported %q, want %q", got, want)
 	}
 }
+
+// The limit of the API also holds for an import. Layers the account already has
+// do not need room, and the first ones of the export are kept.
+func TestImportUserMapLayerLimit(t *testing.T) {
+	pool := testDB(t)
+	userID := createTestUser(t, pool)
+	store := newImportSettingsStore(t, pool)
+	setImportSetting(t, store, "library.user_map_layer_limit", "2")
+
+	sourceUserID := uuid.New().String()
+	var rows []map[string]any
+	for i, name := range []string{"Synthetic One", "Synthetic Two", "Synthetic Three"} {
+		rows = append(rows, map[string]any{
+			"id": i + 1, "user_id": sourceUserID, "role": "overlay", "name": name,
+			"source_kind": "raster_tiles", "url_template": "https://203.0.113.10/{z}/{x}/{y}.png",
+		})
+	}
+	zipPath := buildExportZip(t, zipBuildOpts{
+		sourceUserID: sourceUserID,
+		columns:      map[string][]string{"user_map_layers": {"id", "user_id", "role", "name", "source_kind", "url_template"}},
+		extraFiles:   map[string][]byte{"data/user_map_layers.json": mustMarshalJSON(t, rows)},
+	})
+	eng := newEngine(pool)
+	eng.SettingsStore = store
+	for _, run := range []string{"first import", "again"} {
+		res, err := eng.RunImport(t.Context(), ImportInput{Source: openZipSource(t, zipPath), TargetUserID: userID})
+		if err != nil {
+			t.Fatalf("%s: %v", run, err)
+		}
+		const want = "map layer \"Synthetic Three\": skipped (the account has reached the limit of own map layers)"
+		if len(res.Errors) != 0 || !slices.Equal(res.Warnings, []string{want}) {
+			t.Errorf("%s: errors %v, warnings %q, want %q", run, res.Errors, res.Warnings, want)
+		}
+		var names []string
+		if err := pool.QueryRow(t.Context(),
+			`SELECT array_agg(name ORDER BY id) FROM user_map_layers WHERE user_id = $1`, userID).Scan(&names); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(names, []string{"Synthetic One", "Synthetic Two"}) {
+			t.Errorf("%s: layers = %q", run, names)
+		}
+	}
+}
