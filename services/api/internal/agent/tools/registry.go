@@ -154,6 +154,9 @@ type WriteExecutionDeps struct {
 type PreviewExecutionDeps struct {
 	Readonly *pgxpool.Pool
 	SQLAgent *agent.SQLAgent
+	// The restricted role cannot find out whether a rule may name a segment.
+	// These answer it for a stored rule and for a draft.
+	StoredRuleSegment, NewRuleSegment database.SegmentCheck
 }
 
 type Deps struct {

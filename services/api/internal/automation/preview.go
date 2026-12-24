@@ -19,7 +19,9 @@ type RulePreviewMatch struct {
 	Actions     json.RawMessage `json:"actions"`
 }
 
-func PreviewRuleMatches(ctx context.Context, db *database.DB, userID string, rule model.AutomationRule, activityIDs []string) ([]RulePreviewMatch, error) {
+// PreviewRuleMatches returns which of the activities the rule matches. If db has
+// only the restricted role, segments answers for the segments the rule names.
+func PreviewRuleMatches(ctx context.Context, db *database.DB, segments database.SegmentCheck, userID string, rule model.AutomationRule, activityIDs []string) ([]RulePreviewMatch, error) {
 	if strings.TrimSpace(userID) == "" {
 		return nil, fmt.Errorf("RLS context not initialized: userID is required")
 	}
@@ -28,7 +30,7 @@ func PreviewRuleMatches(ctx context.Context, db *database.DB, userID string, rul
 	}
 	matches := []RulePreviewMatch{}
 	err := db.RulePreviewTx(ctx, userID, func(tx pgx.Tx) error {
-		if err := database.ValidateRuleTargets(ctx, tx, userID, rule); err != nil {
+		if err := database.ValidatePreviewRuleTargets(ctx, tx, segments, userID, rule); err != nil {
 			return err
 		}
 		if len(activityIDs) > PreviewLimit {

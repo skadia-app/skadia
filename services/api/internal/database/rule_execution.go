@@ -43,6 +43,44 @@ func (db *DB) SetRuleSourcesUnavailable(ctx context.Context, userID, activityID 
 // them, also while the account of the segment is marked as deleted: a rule
 // does not run later for what it skipped in the meantime.
 func ValidateRuleTargets(ctx context.Context, q Querier, userID string, r model.AutomationRule) error {
+	return validateRuleTargets(ctx, q, nil, userID, r)
+}
+
+// SegmentCheck reports whether a rule of the user may name the segment.
+type SegmentCheck func(ctx context.Context, userID, segmentID string) (bool, error)
+
+// StoredRuleSegment accepts the segments the activities of the user are matched
+// against. That includes hidden ones of deleted accounts, so it does not decide
+// what is shown or newly named. q must not have the restricted role.
+func StoredRuleSegment(q Querier) SegmentCheck {
+	return segmentCheck(q, "SELECT FROM segments s WHERE s.id=$1 AND "+matchableSegmentSQL("s", "$2::uuid"))
+}
+
+// NewRuleSegment accepts only the segments the user sees, all of which
+// StoredRuleSegment accepts too. q must not have the restricted role.
+func NewRuleSegment(q Querier) SegmentCheck {
+	return segmentCheck(q, "SELECT FROM segments s WHERE s.id=$1 AND "+visibleSegmentAccessSQL("s", "$2::uuid", "false"))
+}
+
+func segmentCheck(q Querier, sql string) SegmentCheck {
+	return func(ctx context.Context, userID, segmentID string) (ok bool, err error) {
+		err = q.QueryRow(ctx, "SELECT EXISTS("+sql+")", segmentID, userID).Scan(&ok)
+		return ok, err
+	}
+}
+
+// ValidatePreviewRuleTargets is ValidateRuleTargets within RulePreviewTx. The
+// restricted role of that transaction cannot read the accounts and grants that
+// decide about a segment, so segments answers for it. Without segments, tx must
+// have the rights of the application.
+func ValidatePreviewRuleTargets(ctx context.Context, tx pgx.Tx, segments SegmentCheck, userID string, r model.AutomationRule) error {
+	return validateRuleTargets(ctx, tx, segments, userID, r)
+}
+
+func validateRuleTargets(ctx context.Context, q Querier, segments SegmentCheck, userID string, r model.AutomationRule) error {
+	if segments == nil {
+		segments = StoredRuleSegment(q)
+	}
 	refs, err := rules.ConditionReferences(r)
 	if err != nil {
 		return err
@@ -82,7 +120,14 @@ func ValidateRuleTargets(ctx context.Context, q Querier, userID string, r model.
 		case "device":
 			query = "SELECT EXISTS(SELECT FROM devices WHERE id=$1 AND user_id=$2)"
 		case "segment":
-			query = "SELECT EXISTS(SELECT FROM segments s WHERE s.id=$1 AND " + matchableSegmentSQL("s", "$2::uuid") + ")"
+			ok, err := segments(ctx, userID, ref.ID)
+			if err != nil {
+				return fmt.Errorf("resolve rule reference: %w", err)
+			}
+			if !ok {
+				return fmt.Errorf("%w: %w", ErrRuleReference, &rules.ValidationError{Path: ref.Path, Code: "invalid_reference"})
+			}
+			continue
 		default:
 			return ErrRuleReference
 		}
@@ -114,12 +159,13 @@ func validateNewRuleSegments(ctx context.Context, q Querier, userID string, r mo
 			known[ref.Kind+":"+strings.ToLower(ref.ID)] = true
 		}
 	}
+	sees := NewRuleSegment(q)
 	for _, ref := range refs {
 		if ref.Kind != "segment" || known[ref.Kind+":"+strings.ToLower(ref.ID)] {
 			continue
 		}
-		var visible bool
-		if err := q.QueryRow(ctx, "SELECT EXISTS(SELECT FROM segments s WHERE s.id=$1 AND "+visibleSegmentAccessSQL("s", "$2::uuid", "false")+")", ref.ID, userID).Scan(&visible); err != nil {
+		visible, err := sees(ctx, userID, ref.ID)
+		if err != nil {
 			return fmt.Errorf("resolve rule reference: %w", err)
 		}
 		if !visible {

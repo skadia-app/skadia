@@ -77,7 +77,8 @@ func ListActivityIDsForRulePreview(ctx context.Context, readonly *pgxpool.Pool, 
 }
 
 // RulePreviewTx pins selection, reference checks and both simulations to one
-// user-scoped snapshot. Test and CLI instances may have only the primary pool.
+// user-scoped snapshot, except for what PreviewSegments answers. Test and CLI
+// instances may have only the primary pool.
 func (db *DB) RulePreviewTx(ctx context.Context, userID string, fn func(pgx.Tx) error) error {
 	if userID == "" {
 		return ErrNotFound
@@ -98,6 +99,21 @@ func (db *DB) RulePreviewTx(ctx context.Context, userID string, fn func(pgx.Tx) 
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// PreviewSegments answers for the segments of stored rules within RulePreviewTx.
+// It is nil if that transaction already has the rights of the application.
+func (db *DB) PreviewSegments() SegmentCheck {
+	if !db.previewsRestricted() {
+		return nil
+	}
+	return StoredRuleSegment(db.Pool)
+}
+
+// previewsRestricted reports whether RulePreviewTx uses a pool of its own, which
+// has the restricted role.
+func (db *DB) previewsRestricted() bool {
+	return db.ReadonlyPool != nil && db.ReadonlyPool != db.Pool
 }
 
 func (db *DB) PreviewRulesTx(ctx context.Context, tx pgx.Tx, userID, id string) ([]model.AutomationRule, error) {
@@ -144,7 +160,7 @@ func (db *DB) PreviewTagRemovals(ctx context.Context, tx pgx.Tx, userID string, 
 		return out, nil
 	}
 	q := tx
-	if db.ReadonlyPool != nil && db.ReadonlyPool != db.Pool {
+	if db.previewsRestricted() {
 		var snapshot string
 		if err := tx.QueryRow(ctx, "SELECT pg_export_snapshot()").Scan(&snapshot); err != nil {
 			return nil, err

@@ -142,7 +142,7 @@ func TestTrackQueryFailureStopsApplicationAndPreview(t *testing.T) {
 	}
 	check("batch", job.run(ctx))
 	check("stale reload", job.apply(ctx, id, nil, collectTrackGeofences(job.Rules), applyContext{trigger: string(Manual)}))
-	matches, err := PreviewRuleMatches(ctx, broken, owner, *rule, job.IDs)
+	matches, err := PreviewRuleMatches(ctx, broken, nil, owner, *rule, job.IDs)
 	check("preview", err)
 	if matches != nil {
 		t.Error("returned matches after failed preview")

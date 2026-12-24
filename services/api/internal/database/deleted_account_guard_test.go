@@ -112,7 +112,7 @@ var contentReadersWithoutRule = map[string]contentReaderClass{
 	"internal/database/course_eligibility.go:RebuildAllCourseEligibilityProjections":           contentUpkeep,
 	"internal/database/course_eligibility.go:VerifyCourseEligibilityProjectionCoverage":        contentUpkeep,
 	"internal/database/governance.go:rebuildGovernanceActorTargetProjectionTx":                 contentUpkeep,
-	"internal/database/rule_execution.go:ValidateRuleTargets":                                  contentUpkeep,
+	"internal/database/rule_execution.go:StoredRuleSegment":                                    contentUpkeep,
 	"internal/database/segments.go:GetSegmentEndpointsBatch":                                   contentUpkeep,
 	"internal/database/segments.go:segmentVersionsNearSQL":                                     contentUpkeep,
 	"internal/database/segments_lifts.go:ensureImportedLiftSegment":                            contentUpkeep,

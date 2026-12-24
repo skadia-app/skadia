@@ -87,10 +87,13 @@ func (e *ExecutionEnvelope) ExecutePreview(ctx context.Context, req ToolExecutio
 		ToolName:   tool.Name,
 		Args:       auditArgsJSON(req.Args),
 	}, func(ctx context.Context, tx pgx.Tx) (json.RawMessage, error) {
-		result, err := tool.ExecutePreview(ctx, &PreviewExecutionDeps{
-			Readonly: e.Deps.Readonly,
-			SQLAgent: e.Deps.SQLAgent,
-		}, req.UserID, req.Args)
+		deps := &PreviewExecutionDeps{
+			Readonly:          e.Deps.Readonly,
+			SQLAgent:          e.Deps.SQLAgent,
+			StoredRuleSegment: inSavepoint(tx, database.StoredRuleSegment),
+			NewRuleSegment:    inSavepoint(tx, database.NewRuleSegment),
+		}
+		result, err := tool.ExecutePreview(ctx, deps, req.UserID, req.Args)
 		if err != nil {
 			detail, _ := json.Marshal(map[string]string{"error": sanitizeAuditError(err.Error())})
 			return detail, err
@@ -112,6 +115,18 @@ func (e *ExecutionEnvelope) ExecutePreview(ctx context.Context, req ToolExecutio
 		}
 	}
 	return out, nil
+}
+
+// inSavepoint runs the check on the connection that already holds the audit
+// entry. If the check fails, the entry can still be written.
+func inSavepoint(tx pgx.Tx, check func(database.Querier) database.SegmentCheck) database.SegmentCheck {
+	return func(ctx context.Context, userID, segmentID string) (ok bool, err error) {
+		err = pgx.BeginFunc(ctx, tx, func(savepoint pgx.Tx) error {
+			ok, err = check(savepoint)(ctx, userID, segmentID)
+			return err
+		})
+		return ok, err
+	}
 }
 
 func (e *ExecutionEnvelope) ExecuteConfirmed(ctx context.Context, req ToolExecutionRequest) (any, error) {

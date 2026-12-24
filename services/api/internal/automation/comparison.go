@@ -390,7 +390,9 @@ func legacyProjection(input map[string]any, newOnly []string) map[string]any {
 }
 
 // SimulateSavedRules compares both matchers against the same bounded, owned
-// selection. Statements run on the same connection, never a nested pool lease.
+// selection. Statements run on the same connection, except for the few the
+// restricted role may not run. Those take one from the application pool, never a
+// second one from the pool of the preview.
 func SimulateSavedRules(ctx context.Context, db *database.DB, userID, ruleID string, compare bool, offset, limit int) (map[string]any, error) {
 	return SimulateSavedRulesWithOptions(ctx, db, userID, ruleID, compare, offset, limit, ApplyOptions{})
 }
@@ -428,7 +430,7 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 				continue
 			}
 			active = append(active, r)
-			if err := database.ValidateRuleTargets(ctx, tx, userID, r); err != nil {
+			if err := database.ValidatePreviewRuleTargets(ctx, tx, db.PreviewSegments(), userID, r); err != nil {
 				if errors.Is(err, database.ErrRuleReference) {
 					blocked[r.ID] = "invalid_reference"
 					if e, ok := errors.AsType[*rules.ValidationError](err); ok {
