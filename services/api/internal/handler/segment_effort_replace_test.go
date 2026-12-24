@@ -111,13 +111,14 @@ func TestSegmentEffortsMatchTheStoredState(t *testing.T) {
 	matched := []storedEffort{{15, "cycling"}}
 	for name, tc := range map[string]struct {
 		startsFar bool
+		newRun    bool
 		change    func(t *testing.T, e *importedLiftEnv, segmentID string)
 		want      []storedEffort
 	}{
 		"segment moves away": {change: func(t *testing.T, e *importedLiftEnv, segmentID string) {
 			e.moveCourse(t, segmentID, testCourseFar)
 		}},
-		"segment moves away and is recalculated": {change: func(t *testing.T, e *importedLiftEnv, segmentID string) {
+		"segment moves away and is recalculated": {newRun: true, change: func(t *testing.T, e *importedLiftEnv, segmentID string) {
 			e.moveCourse(t, segmentID, testCourseFar)
 			if _, _, err := e.h.DB.SeedSegmentRecalculationRun(t.Context(), e.userID, database.SegmentRecalculationScope{
 				SegmentID: segmentID, Audience: database.SegmentUser(e.userID), OperationID: uuid.NewString(),
@@ -158,8 +159,12 @@ func TestSegmentEffortsMatchTheStoredState(t *testing.T) {
 				if err := write(t, h, e, segmentID); err != nil {
 					t.Fatal(err)
 				}
-				if *attempts != 2 {
-					t.Errorf("matched %d times, want 2", *attempts)
+				wantAttempts := 2
+				if tc.newRun && writer == "run" {
+					wantAttempts++ // the worker goes on to the new run
+				}
+				if *attempts != wantAttempts {
+					t.Errorf("matched %d times, want %d", *attempts, wantAttempts)
 				}
 				e.h.processSegmentRecalculationRuns(t.Context())
 				if got := e.efforts(t, segmentID); fmt.Sprint(got) != fmt.Sprint(tc.want) {

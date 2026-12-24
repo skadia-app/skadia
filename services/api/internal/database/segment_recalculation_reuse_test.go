@@ -85,7 +85,7 @@ func TestFinishedRunIsNotReused(t *testing.T) {
 		t.Helper()
 		runID, _, err := db.SeedSegmentRecalculationRun(ctx, userID, SegmentRecalculationScope{
 			SegmentID: segmentID, Audience: SegmentUser(userID), OperationID: operationID,
-		}, "manual segment recompute", nil)
+		}, "manual segment recompute", map[string]any{"visibility": "user_visible"})
 		if err != nil {
 			t.Fatalf("SeedSegmentRecalculationRun: %v", err)
 		}
@@ -109,6 +109,33 @@ func TestFinishedRunIsNotReused(t *testing.T) {
 			t.Errorf("request beside an unfinished run got run %s, want %s", joined, pending)
 		}
 		finishSegmentRecalculationRun(t, db, pending)
+	})
+
+	t.Run("run whose activities are deleted", func(t *testing.T) {
+		rider := insertObjectAccessTestUser(t, db)
+		activityID := insertVersioningTestActivity(t, db, rider, time.Date(2025, 8, 2, 9, 0, 0, 0, time.UTC))
+		listed := func() int {
+			t.Helper()
+			jobs, err := db.ListActiveSegmentRecalculationJobs(ctx, rider)
+			if err != nil {
+				t.Fatalf("ListActiveSegmentRecalculationJobs: %v", err)
+			}
+			return len(jobs)
+		}
+		first := seed(rider, "deleted-1-"+segmentID)
+		if got := listed(); got != 1 {
+			t.Fatalf("%d jobs listed for a pending run, want 1", got)
+		}
+		if err := db.DeleteActivity(ctx, rider, activityID); err != nil {
+			t.Fatalf("DeleteActivity: %v", err)
+		}
+		if got := listed(); got != 0 {
+			t.Errorf("%d jobs listed for a run without activities, want none", got)
+		}
+		insertVersioningTestActivity(t, db, rider, time.Date(2025, 8, 3, 9, 0, 0, 0, time.UTC))
+		if second := seed(rider, "deleted-2-"+segmentID); second == first {
+			t.Error("the request returned the run that has nothing left to do")
+		}
 	})
 
 	t.Run("another rider", func(t *testing.T) {

@@ -3,7 +3,6 @@ package handler
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"sync/atomic"
 	"time"
@@ -208,30 +207,23 @@ func (h *Handler) processSegmentRecalculationRuns(ctx context.Context) {
 		if err != nil {
 			h.endFailedSegmentRecalculation(ctx, *claim, err)
 		}
-		switch {
-		case errors.Is(err, database.ErrSegmentRecalculationObsolete):
-			continue
-		case err != nil && ctx.Err() != nil:
+		if err != nil && ctx.Err() != nil {
 			return
 		}
 		h.refreshRecalculatedSegment(ctx, *claim)
 	}
 }
 
-// endFailedSegmentRecalculation records why a claimed activity was not
-// recalculated: a newer run replaced this one, the process is stopping and the
-// next worker takes over, or the recalculation failed.
+// endFailedSegmentRecalculation ends a claimed activity that was not
+// recalculated. When the process is stopping, the next worker takes it over.
 func (h *Handler) endFailedSegmentRecalculation(ctx context.Context, claim database.SegmentRecalculationActivityClaim, cause error) {
 	var action string
 	var err error
-	switch {
-	case errors.Is(cause, database.ErrSegmentRecalculationObsolete):
-		action, err = "skip obsolete", h.DB.SkipObsoleteSegmentRecalculationActivity(ctx, claim)
-	case ctx.Err() != nil:
+	if ctx.Err() != nil {
 		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		action, err = "release", h.DB.ReleaseSegmentRecalculationActivity(releaseCtx, claim)
-	default:
+	} else {
 		slog.Warn("resume: segment recalculation activity failed",
 			"run_id", claim.RunID,
 			"segment_id", claim.SegmentID,

@@ -145,30 +145,32 @@ func TestSegmentRecalculationAudience(t *testing.T) {
 	}
 }
 
-func TestSeedSegmentRecalculationRunObsoletesAllOlderQueuedRuns(t *testing.T) {
+// Server processes of an earlier version give up a run whose generation is not
+// the one of its segment.
+func TestSegmentRecalculationRunCarriesGeneration(t *testing.T) {
 	db, userID := segmentPRTestDB(t)
-	ctx := context.Background()
-	clearPendingSegmentRecalculationRuns(t, db)
-	segmentID, _ := insertVersioningTestSegment(t, db, userID, "Seed Obsolete All")
-	oldRunID := insertSegmentRecalculationRun(t, db, segmentID, userID)
-	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	until := from.Add(time.Hour)
-
-	if _, _, err := db.SeedSegmentRecalculationRun(ctx, userID, SegmentRecalculationScope{
-		SegmentID:   segmentID,
-		Audience:    SegmentUser(userID),
-		OperationID: "obsolete-all-" + uuid.NewString(),
-		FromAt:      &from,
-		UntilAt:     &until,
-	}, "test obsolete all older runs", nil); err != nil {
-		t.Fatalf("SeedSegmentRecalculationRun: %v", err)
-	}
-	var oldStatus string
-	if err := db.Pool.QueryRow(ctx, `SELECT status FROM segment_recalculation_runs WHERE id = $1`, oldRunID).Scan(&oldStatus); err != nil {
-		t.Fatalf("query old run status: %v", err)
-	}
-	if oldStatus != "obsolete" {
-		t.Fatalf("old run status = %q, want obsolete", oldStatus)
+	for name, want := range map[string]int64{"without state": 0, "with state": 7} {
+		t.Run(name, func(t *testing.T) {
+			segmentID, _ := insertVersioningTestSegment(t, db, userID, "Generation "+name)
+			if want > 0 {
+				if _, err := db.Pool.Exec(t.Context(), `INSERT INTO segment_recalculation_segment_state (segment_id, generation) VALUES ($1, $2)`, segmentID, want); err != nil {
+					t.Fatal(err)
+				}
+			}
+			runID, _, err := db.SeedSegmentRecalculationRun(t.Context(), userID, SegmentRecalculationScope{
+				SegmentID: segmentID, Audience: SegmentUser(userID), OperationID: uuid.NewString(),
+			}, name, nil)
+			if err != nil {
+				t.Fatalf("SeedSegmentRecalculationRun: %v", err)
+			}
+			var got int64
+			if err := db.Pool.QueryRow(t.Context(), `SELECT generation FROM segment_recalculation_runs WHERE id = $1`, runID).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got != want {
+				t.Errorf("generation %d, want %d", got, want)
+			}
+		})
 	}
 }
 
@@ -590,40 +592,7 @@ func TestFailSegmentRecalculationActivityFinalizesRun(t *testing.T) {
 	}
 }
 
-func TestValidateSegmentRecalculationClaimRejectsObsoleteGeneration(t *testing.T) {
-	db, userID := segmentPRTestDB(t)
-	ctx := context.Background()
-	clearPendingSegmentRecalculationRuns(t, db)
-	segmentID, _ := insertVersioningTestSegment(t, db, userID, "Claim Obsolete Generation")
-	runID := insertSegmentRecalculationRun(t, db, segmentID, userID)
-	activityID := insertVersioningTestActivity(t, db, userID, time.Date(2025, 5, 7, 9, 0, 0, 0, time.UTC))
-	insertSegmentRecalculationRunActivity(t, db, runID, activityID, userID, "queued", nil)
-	claim, err := db.ClaimNextSegmentRecalculationActivity(ctx, "test-worker", time.Minute)
-	if err != nil {
-		t.Fatalf("ClaimNextSegmentRecalculationActivity: %v", err)
-	}
-	if claim == nil {
-		t.Fatal("claim = nil, want queued activity")
-	}
-	if _, err := db.Pool.Exec(ctx, `
-		UPDATE segment_recalculation_segment_state
-		SET generation = generation + 1
-		WHERE segment_id = $1
-	`, segmentID); err != nil {
-		t.Fatalf("advance generation: %v", err)
-	}
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatalf("begin validation tx: %v", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-	err = ValidateSegmentRecalculationActivityClaimTx(ctx, tx, *claim)
-	if !errors.Is(err, ErrSegmentRecalculationObsolete) {
-		t.Fatalf("ValidateSegmentRecalculationActivityClaimTx error = %v, want ErrSegmentRecalculationObsolete", err)
-	}
-}
-
-// A step that changes the segment replaces the run while the run stores the
+// A step that changes the segment adds a run while an earlier one stores the
 // efforts of an activity: one waits for the other.
 func TestSegmentChangeWaitsForRecalculatedActivity(t *testing.T) {
 	db, userID := segmentPRTestDB(t)
@@ -645,8 +614,8 @@ func TestSegmentChangeWaitsForRecalculatedActivity(t *testing.T) {
 	if err := LockSegmentEffortReplacementTx(t.Context(), tx, activityID, userID); err != nil {
 		t.Fatalf("LockSegmentEffortReplacementTx: %v", err)
 	}
-	if err := ValidateSegmentRecalculationActivityClaimTx(t.Context(), tx, *claim); err != nil {
-		t.Fatalf("ValidateSegmentRecalculationActivityClaimTx: %v", err)
+	if _, err := lockSegmentRecalculationActivityTx(t.Context(), tx, *claim); err != nil {
+		t.Fatalf("lockSegmentRecalculationActivityTx: %v", err)
 	}
 	done := make(chan error, 1)
 	go func() {
@@ -670,87 +639,6 @@ func TestSegmentChangeWaitsForRecalculatedActivity(t *testing.T) {
 	}
 	if err := <-done; err != nil {
 		t.Fatalf("SeedSegmentRecalculationRun: %v", err)
-	}
-}
-
-func TestSkipObsoleteSegmentRecalculationActivityDoesNotFailRun(t *testing.T) {
-	db, userID := segmentPRTestDB(t)
-	ctx := context.Background()
-	clearPendingSegmentRecalculationRuns(t, db)
-	segmentID, _ := insertVersioningTestSegment(t, db, userID, "Claim Obsolete Skip")
-	runID := insertSegmentRecalculationRun(t, db, segmentID, userID)
-	activityID := insertVersioningTestActivity(t, db, userID, time.Date(2025, 5, 8, 9, 0, 0, 0, time.UTC))
-	insertSegmentRecalculationRunActivity(t, db, runID, activityID, userID, "queued", nil)
-	claim, err := db.ClaimNextSegmentRecalculationActivity(ctx, "test-worker", time.Minute)
-	if err != nil {
-		t.Fatalf("ClaimNextSegmentRecalculationActivity: %v", err)
-	}
-	if claim == nil {
-		t.Fatal("claim = nil, want queued activity")
-	}
-	if _, err := db.Pool.Exec(ctx, `
-		UPDATE segment_recalculation_segment_state
-		SET generation = generation + 1
-		WHERE segment_id = $1
-	`, segmentID); err != nil {
-		t.Fatalf("advance generation: %v", err)
-	}
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatalf("begin validation tx: %v", err)
-	}
-	err = ValidateSegmentRecalculationActivityClaimTx(ctx, tx, *claim)
-	if rollbackErr := tx.Rollback(ctx); rollbackErr != nil {
-		t.Fatalf("rollback validation tx: %v", rollbackErr)
-	}
-	if !errors.Is(err, ErrSegmentRecalculationObsolete) {
-		t.Fatalf("ValidateSegmentRecalculationActivityClaimTx error = %v, want ErrSegmentRecalculationObsolete", err)
-	}
-	if err := db.SkipObsoleteSegmentRecalculationActivity(ctx, *claim); err != nil {
-		t.Fatalf("SkipObsoleteSegmentRecalculationActivity: %v", err)
-	}
-	var runStatus, activityStatus string
-	var failedActivities int
-	if err := db.Pool.QueryRow(ctx, `
-		SELECT r.status, r.failed_activities, ra.status
-		FROM segment_recalculation_runs r
-		JOIN segment_recalculation_run_activities ra ON ra.run_id = r.id
-		WHERE r.id = $1 AND ra.activity_id = $2
-	`, runID, activityID).Scan(&runStatus, &failedActivities, &activityStatus); err != nil {
-		t.Fatalf("query skipped run: %v", err)
-	}
-	if runStatus == "failed" || failedActivities != 0 || activityStatus != "skipped" {
-		t.Fatalf("run/activity state = %q/%d/%q, want non-failed/0/skipped", runStatus, failedActivities, activityStatus)
-	}
-}
-
-func TestSkipObsoleteSegmentRecalculationActivityPreservesObsoleteRunStatus(t *testing.T) {
-	db, userID := segmentPRTestDB(t)
-	ctx := context.Background()
-	clearPendingSegmentRecalculationRuns(t, db)
-	segmentID, _ := insertVersioningTestSegment(t, db, userID, "Claim Obsolete Run Preserve")
-	runID := insertSegmentRecalculationRun(t, db, segmentID, userID)
-	activityID := insertVersioningTestActivity(t, db, userID, time.Date(2025, 5, 9, 9, 0, 0, 0, time.UTC))
-	insertSegmentRecalculationRunActivity(t, db, runID, activityID, userID, "queued", nil)
-	claim, err := db.ClaimNextSegmentRecalculationActivity(ctx, "test-worker", time.Minute)
-	if err != nil {
-		t.Fatalf("ClaimNextSegmentRecalculationActivity: %v", err)
-	}
-	if claim == nil {
-		t.Fatal("claim = nil, want queued activity")
-	}
-	if _, err := db.Pool.Exec(ctx, `UPDATE segment_recalculation_runs SET status = 'obsolete', completed_at = NOW() WHERE id = $1`, runID); err != nil {
-		t.Fatalf("mark run obsolete: %v", err)
-	}
-	if err := db.SkipObsoleteSegmentRecalculationActivity(ctx, *claim); err != nil {
-		t.Fatalf("SkipObsoleteSegmentRecalculationActivity: %v", err)
-	}
-	var runStatus string
-	if err := db.Pool.QueryRow(ctx, `SELECT status FROM segment_recalculation_runs WHERE id = $1`, runID).Scan(&runStatus); err != nil {
-		t.Fatalf("query run status: %v", err)
-	}
-	if runStatus != "obsolete" {
-		t.Fatalf("run status = %q, want obsolete", runStatus)
 	}
 }
 
@@ -822,11 +710,19 @@ func TestSegmentRecalculationRunEndsWithItsLastActivity(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				if err := db.endUnmatchedSegmentRecalculationActivity(t.Context(), *claim, outcome); err != nil {
+				end := func() error {
+					return pgx.BeginFunc(t.Context(), db.Pool, func(tx pgx.Tx) error {
+						if _, err := lockSegmentRecalculationActivityTx(t.Context(), tx, *claim); err != nil {
+							return err
+						}
+						return endSegmentRecalculationActivityTx(t.Context(), tx, *claim, outcome)
+					})
+				}
+				if err := end(); err != nil {
 					t.Fatalf("end activity %d: %v", i, err)
 				}
 				// A second end of the same activity must not count again.
-				if err := db.endUnmatchedSegmentRecalculationActivity(t.Context(), *claim, outcome); !errors.Is(err, ErrSegmentValidation) {
+				if err := end(); !errors.Is(err, ErrSegmentValidation) {
 					t.Fatalf("end activity %d again: %v, want ErrSegmentValidation", i, err)
 				}
 			}

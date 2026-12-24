@@ -89,7 +89,7 @@ func (p *pausingPool) runWhilePaused(t *testing.T, e *importedLiftEnv, first, se
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 
-	expected = append([]error{nil, database.ErrSegmentMatchOutdated, database.ErrSegmentRecalculationObsolete}, expected...)
+	expected = append([]error{nil, database.ErrSegmentMatchOutdated}, expected...)
 	check := func(which string, err error) {
 		t.Helper()
 		if !slices.ContainsFunc(expected, func(want error) bool { return errors.Is(err, want) }) {
@@ -155,8 +155,8 @@ func TestStoringEffortsDoesNotDeadlock(t *testing.T) {
 			    claimed_until = NOW() + INTERVAL '5 minutes', claimed_by = $2
 			FROM segment_recalculation_runs r
 			WHERE r.id = ra.run_id AND r.segment_id = $1
-			RETURNING ra.run_id, r.segment_id, ra.activity_id, ra.user_id, ra.claim_token::text, r.generation`, e.drawn, claimed).Scan(
-			&claim.RunID, &claim.SegmentID, &claim.ActivityID, &claim.UserID, &claim.ClaimToken, &claim.Generation)
+			RETURNING ra.run_id, r.segment_id, ra.activity_id, ra.user_id, ra.claim_token::text`, e.drawn, claimed).Scan(
+			&claim.RunID, &claim.SegmentID, &claim.ActivityID, &claim.UserID, &claim.ClaimToken)
 		return claim, err
 	}
 	writers := map[string]segmentLockStep{

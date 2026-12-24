@@ -238,10 +238,14 @@ func seedImportAndSegmentJobs(t *testing.T, pool *pgxpool.Pool, userID string) {
 		}
 	}
 	segmentID := insertTestSegment(t, pool, userID, TestSegmentOpts{})
+	activityID := insertObservationTestActivity(t, pool, userID, time.Date(2025, 5, 6, 9, 0, 0, 0, time.UTC))
 	if _, err := pool.Exec(ctx, `
-		INSERT INTO segment_recalculation_runs
-			(segment_id, actor_user_id, operation_key_hash, idempotency_key, generation, reason, metadata)
-		VALUES ($1::uuid, $2, $1::text, $1::text, 1, 'test', '{"visibility": "user_visible"}')`, segmentID, userID); err != nil {
+		WITH run AS (
+			INSERT INTO segment_recalculation_runs
+				(segment_id, actor_user_id, operation_key_hash, idempotency_key, generation, reason, total_activities, metadata)
+			VALUES ($1::uuid, $2, $1::text, $1::text, 1, 'test', 1, '{"visibility": "user_visible"}') RETURNING id)
+		INSERT INTO segment_recalculation_run_activities (run_id, activity_id, user_id) SELECT id, $3, $2 FROM run`,
+		segmentID, userID, activityID); err != nil {
 		t.Fatalf("seed segment recalculation: %v", err)
 	}
 }
