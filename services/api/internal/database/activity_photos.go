@@ -109,6 +109,28 @@ func (db *DB) UpdateActivityPhotoLocation(ctx context.Context, id, userID string
 	return p, err
 }
 
+// MoveImportedPhotoToLeg moves a photo that an earlier import attached to a
+// multisport recording or, by its time, to one of its legs, to the leg the
+// service lists it for. A photo that got there in another way stays: one
+// uploaded under another name, and one the user assigned in the import queue.
+func (db *DB) MoveImportedPhotoToLeg(ctx context.Context, userID, photoID, legID, filename string) (moved bool, err error) {
+	tag, err := db.Pool.Exec(ctx, `
+		UPDATE activity_photos p SET activity_id = leg.id
+		FROM activities leg JOIN activities recording ON recording.id = leg.parent_id AND recording.user_id = leg.user_id
+			JOIN activities holder ON holder.user_id = leg.user_id AND recording.id IN (holder.id, holder.parent_id) AND holder.id <> leg.id
+		WHERE p.user_id = $1 AND p.id = $2 AND leg.user_id = $1 AND leg.id = $3
+			AND recording.sport_type = 'multisport' AND recording.file_hash IS NOT NULL
+			AND p.activity_id = holder.id AND p.source_activity_id IS NULL AND p.original_filename = $4
+			AND NOT EXISTS (
+				SELECT 1 FROM import_queue q
+				WHERE q.user_id = $1 AND q.queue_type = ANY($5) AND q.status = 'resolved' AND q.original_filename = $4)`,
+		userID, photoID, legID, filename, PhotoQueueTypes)
+	if err != nil {
+		return false, fmt.Errorf("move photo to leg: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
 func (db *DB) DeleteActivityPhoto(ctx context.Context, id, userID string) (fileID string, err error) {
 	err = db.Pool.QueryRow(ctx,
 		`DELETE FROM activity_photos WHERE id = $1 AND user_id = $2

@@ -206,6 +206,33 @@ func (i *legsImport) history() string {
 	return i.text(`SELECT string_agg(concat_ws(' ', status, skip_reason, error_msg), ', ' ORDER BY created_at) FROM import_log WHERE user_id = $1 AND import_type = 'activity'`)
 }
 
+// Earlier versions linked the recording to its first row and gave it all photos.
+func TestLegsTakeIDAndPhotosFromAnEarlierImport(t *testing.T) {
+	i := newLegsImport(t)
+	rows := []string{
+		legRow(501, "First", "Swim", "false", "", 0, 600, "media/swim.jpg|media/own.jpg"),
+		legRow(502, "Second", "Ride", "true", "", 630, 1830, "media/ride.jpg|media/sorted.jpg"),
+		legRow(503, "Third", "Run", "false", "", 1840, 2400, "media/run.jpg"),
+	}
+	i.run(importer.StrategyEnrichMissing, rows...)
+	i.exec(`UPDATE activity_photos SET activity_id = (SELECT id FROM activities WHERE user_id = $1 AND parent_id IS NULL),
+		original_filename = CASE original_filename WHEN 'own.jpg' THEN 'beach.jpg' ELSE original_filename END WHERE user_id = $1`)
+	// Photos without a link came to a leg by their time.
+	i.exec(`UPDATE activity_photos SET activity_id = (SELECT id FROM activities WHERE user_id = $1 AND sport_type = 'running') WHERE user_id = $1 AND original_filename = 'ride.jpg'`)
+	i.exec(`UPDATE activities SET strava_activity_id = NULL, title = CASE WHEN parent_id IS NULL THEN title END, description = NULL, is_commute = false WHERE user_id = $1`)
+	i.exec(`UPDATE activities SET strava_activity_id = 501 WHERE user_id = $1 AND parent_id IS NULL`)
+	i.exec(`INSERT INTO import_queue (user_id, queue_type, status, original_filename, content_type) VALUES ($1, 'image_no_match', 'resolved', 'sorted.jpg', 'image/jpeg')`)
+
+	if result := i.run(importer.StrategyEnrichMissing, rows...); result.Imported != 0 || result.Skipped != 3 {
+		t.Errorf("import = %+v, want nothing new", result)
+	}
+	// The uploaded photo and the one assigned in the queue stay.
+	i.check("next import", `multisport - Multisport - 0+2400 beach,sorted
+swimming 501 First About First 0+600 swim
+cycling 502 Second About Second 630+1200 commute ride
+running 503 Third About Third 1840+560 run`)
+}
+
 func TestLegsWithoutARowOfTheirOwn(t *testing.T) {
 	for _, tc := range []struct {
 		name            string
