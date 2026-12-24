@@ -529,7 +529,7 @@ func VisibleSegmentAccessForCurrentUserSQL(alias string) string {
 		alias,
 		"NULLIF(current_setting('app.current_user_id', true), '')::uuid",
 		"false",
-		fmt.Sprintf("(%s OR %s.created_by IN (SELECT public.skadia_accounts_with_visible_segments()))", importedLiftSQL(alias), alias),
+		fmt.Sprintf("(%s OR %s.created_by IN (SELECT public.skadia_accounts_with_visible_segments()))", ImportedLiftSQL(alias), alias),
 		sharedSegmentSQL(alias, fmt.Sprintf("public.skadia_current_user_can_view_access_scope(%s.access_scope_id)", alias)),
 	)
 }

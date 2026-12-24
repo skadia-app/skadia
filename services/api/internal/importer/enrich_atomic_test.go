@@ -3,6 +3,7 @@ package importer
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -213,5 +214,48 @@ func TestMetadataSidecarFollowsFinalGear(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// The lifts of the former recording go with it, also if the new one gets no
+// detection: because it is switched off or because there is no GPS.
+func TestImportRemovesLiftsOfFormerRecording(t *testing.T) {
+	for _, hasGPS := range []bool{true, false} {
+		t.Run(fmt.Sprintf("gps=%t", hasGPS), func(t *testing.T) {
+			e := newIVEnv(t)
+			data := detailImportData(false)
+			first, err := e.svc.ProcessActivity(e.ctx, e.user, data, nil, ImportMetadata{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			settings, err := e.db.GetEnrichmentSettings(e.ctx, e.user)
+			if err != nil {
+				t.Fatal(err)
+			}
+			settings.EnableLiftDetection = false
+			if err := e.db.UpdateEnrichmentSettings(e.ctx, e.user, settings); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.db.Pool.Exec(e.ctx, `
+				INSERT INTO activity_lift_candidates (activity_id, started_at, ended_at, duration_s, distance_m, ascent_m, descent_m, confidence, source, confirmed)
+				SELECT id, started_at, started_at + interval '5 minutes', 300, 600, 100, 0, 'high', 'heuristic', true FROM activities WHERE id = $1`, first.ActivityID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.db.Pool.Exec(e.ctx, `UPDATE activities SET has_gps = $2, lift_count = 1, lift_distance_m = 600 WHERE id = $1`, first.ActivityID, hasGPS); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.svc.PostProcess(e.ctx, e.user, first.ActivityID, data, "", "gpx", "synthetic.gpx"); err != nil {
+				t.Fatal(err)
+			}
+			var candidates, lifts int
+			if err := e.db.Pool.QueryRow(e.ctx, `
+				SELECT (SELECT count(*) FROM activity_lift_candidates WHERE activity_id = a.id), lift_count FROM activities a WHERE id = $1`,
+				first.ActivityID).Scan(&candidates, &lifts); err != nil {
+				t.Fatal(err)
+			}
+			if candidates != 0 || lifts != 0 {
+				t.Errorf("after the import: %d candidates, %d lifts; want none", candidates, lifts)
+			}
+		})
 	}
 }

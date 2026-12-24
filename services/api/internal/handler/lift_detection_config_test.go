@@ -740,7 +740,7 @@ func TestDispatchLiftReEnrichmentBackground_SettingsErrorPropagates(t *testing.T
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	if err := h.dispatchLiftReEnrichmentBackground(ctx, userID, activityID); err == nil {
+	if err := h.dispatchLiftReEnrichmentBackground(ctx, userID, activityID, nil); err == nil {
 		t.Fatal("dispatchLiftReEnrichmentBackground returned nil for settings load failure")
 	}
 }

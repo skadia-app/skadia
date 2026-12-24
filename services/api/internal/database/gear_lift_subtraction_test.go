@@ -277,7 +277,7 @@ func TestRecalculateActivityLifts_RefreshesGearTotalsAfterReset(t *testing.T) {
 		t.Fatalf("initial UpdateGearStatsOwnerVerified: %v", err)
 	}
 
-	if err := fx.db.RecalculateActivityLifts(ctx, fx.userID, activityID); err != nil {
+	if err := fx.db.RecalculateActivityLifts(ctx, fx.userID, activityID, nil); err != nil {
 		t.Fatalf("RecalculateActivityLifts: %v", err)
 	}
 

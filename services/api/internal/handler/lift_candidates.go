@@ -463,7 +463,21 @@ func (h *Handler) RecalculateActivityLifts(w http.ResponseWriter, r *http.Reques
 	}
 
 	jobCtx := context.Background()
-	if err := h.DB.RecalculateActivityLifts(jobCtx, userID, activityID); err != nil {
+	// The detection usually finds the same lifts again, so their segments are
+	// refreshed after it, at every end of the job.
+	segments := &database.SegmentCollector{}
+	refreshSegments := func() {
+		if err := segments.Refresh(jobCtx, h.DB); err != nil {
+			slog.Warn("recalculate lifts: refresh of the segments failed", "activity_id", activityID, "error", err)
+		}
+	}
+	dispatched := false
+	defer func() {
+		if !dispatched {
+			refreshSegments()
+		}
+	}()
+	if err := h.DB.RecalculateActivityLifts(jobCtx, userID, activityID, segments); err != nil {
 		_ = h.DB.CompleteBackgroundJob(jobCtx, jobID, true, err.Error())
 		if errors.Is(err, pgx.ErrNoRows) {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
@@ -508,9 +522,12 @@ func (h *Handler) RecalculateActivityLifts(w http.ResponseWriter, r *http.Reques
 	capturedActivityID := activityID
 	capturedJobID := jobID
 
+	dispatched = true
 	go func() {
 		ctx := context.Background()
-		if err := h.dispatchLiftReEnrichmentBackground(ctx, capturedUserID, capturedActivityID); err != nil {
+		err := h.dispatchLiftReEnrichmentBackground(ctx, capturedUserID, capturedActivityID, segments)
+		refreshSegments()
+		if err != nil {
 			slog.Warn("recalculate lifts: background re-enrichment failed (non-fatal)",
 				"activity_id", capturedActivityID, "error", err)
 			_ = h.DB.CompleteBackgroundJob(ctx, capturedJobID, true, err.Error())
@@ -536,7 +553,16 @@ func isLiftRecomputeUniqueViolation(err error) bool {
 // dispatchLiftReEnrichmentBackground fires lift-only stream enrichment for the
 // activity. Errors are returned so the background goroutine can update job
 // status. No-op when EnableLiftDetection is false for the user.
-func (h *Handler) dispatchLiftReEnrichmentBackground(ctx context.Context, userID, activityID string) error {
+//
+// It holds the lock of imports and recalculations, so that it neither reads a
+// recording that is being replaced nor stores lifts of the earlier one. The
+// lifts were reset before, so it replaces them instead of relying on another run.
+func (h *Handler) dispatchLiftReEnrichmentBackground(ctx context.Context, userID, activityID string, segments *database.SegmentCollector) error {
+	release, err := h.DB.AcquireActivityPostProcessLock(ctx, activityID)
+	if err != nil {
+		return fmt.Errorf("recalculate lifts: %w", err)
+	}
+	defer release()
 	settings, err := h.DB.GetEnrichmentSettings(ctx, userID)
 	if err != nil || settings == nil {
 		if err == nil {
@@ -551,6 +577,8 @@ func (h *Handler) dispatchLiftReEnrichmentBackground(ctx context.Context, userID
 	}
 	streamSettings := enrichment.StreamEnrichmentSettings{
 		EnableLiftDetection: true,
+		ReplaceLifts:        true,
+		Segments:            segments,
 		FailOnModuleError:   true,
 		ForceDisableOSMSnap: h.featureNotAvailableReasonWithContext(ctx, capabilities.KeyOSMLiftSnap) != "",
 	}

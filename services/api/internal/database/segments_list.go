@@ -144,7 +144,7 @@ func (q *segmentListQuery) build(p model.ListSegmentsParams) string {
 	if p.CompletedOnly {
 		query += " AND own.ridden_count > 0"
 	} else if p.RiddenOrOwn {
-		query += " AND (own.ridden_count > 0 OR (s.created_by = $1 AND NOT " + importedLiftSQL("s") + "))"
+		query += " AND (own.ridden_count > 0 OR (s.created_by = $1 AND NOT " + ImportedLiftSQL("s") + "))"
 	}
 	if p.LiftsOnlyRidden {
 		query += " AND (s.segment_type != 'lift' OR own.ridden_count > 0)"

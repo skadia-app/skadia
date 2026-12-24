@@ -188,7 +188,7 @@ func (h *Handler) recomputeBestEffortsAndRunningForm(
 //
 // Callers MUST invoke this outside WithActivityStreamsLock so no nested
 // transaction or lock re-entry occurs.
-func (h *Handler) recomputeDerivedFromStoredStreams(ctx context.Context, activityID, userID, sportType string, hasGPS bool) error {
+func (h *Handler) recomputeDerivedFromStoredStreams(ctx context.Context, activityID, userID, sportType string, hasGPS bool, segments *database.SegmentCollector) error {
 	var errs []error
 	// Stream enrichment first: its lift detection re-evaluates the totals,
 	// which the best efforts below read through the effective stream.
@@ -200,6 +200,7 @@ func (h *Handler) recomputeDerivedFromStoredStreams(ctx context.Context, activit
 		streamSettings.SkipGearRefresh = true
 		// The stream dedup job runs over many activities.
 		streamSettings.Bulk = true
+		streamSettings.Segments = segments
 		streamSettings.ForceDisableOSMSnap = h.featureNotAvailableReasonWithContext(ctx, capabilities.KeyOSMLiftSnap) != ""
 		if err := enrichment.RunStreamEnrichment(ctx, h.DB, userID, activityID, streamSettings); err != nil {
 			slog.Warn("stream dedup: stream enrichment failed (non-fatal)", "activity_id", activityID, "error", err)

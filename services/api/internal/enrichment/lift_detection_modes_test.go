@@ -81,8 +81,8 @@ func TestEnrichStreamLifts_BothOff_CleansUpStaleCandidates(t *testing.T) {
 
 	db := &database.DB{Pool: pool}
 	stream := []EnrichmentStreamPoint{}
-	if err := enrichStreamLiftsCore(ctx, db, userID, activityID, stream, false, false, settings); err != nil {
-		t.Fatalf("enrichStreamLiftsCore: %v", err)
+	if _, err := detectStreamLifts(ctx, db, userID, activityID, stream, liftRun{}, settings); err != nil {
+		t.Fatalf("detectStreamLifts: %v", err)
 	}
 
 	// The non-rejected candidate must be gone.
@@ -173,12 +173,12 @@ func TestEnrichStreamLifts_HeuristicOff_OSMOn_NilRidesSafe(t *testing.T) {
 
 	defer func() {
 		if r := recover(); r != nil {
-			t.Fatalf("enrichStreamLiftsCore panicked with heuristic=false, OSM=true: %v", r)
+			t.Fatalf("detectStreamLifts panicked with heuristic=false, OSM=true: %v", r)
 		}
 	}()
 
-	if err := enrichStreamLiftsCore(ctx, db, userID, activityID, stream, false, false, settings); err != nil {
-		t.Fatalf("enrichStreamLiftsCore: %v (want nil)", err)
+	if _, err := detectStreamLifts(ctx, db, userID, activityID, stream, liftRun{}, settings); err != nil {
+		t.Fatalf("detectStreamLifts: %v (want nil)", err)
 	}
 
 	// With empty osm_lifts, no candidates should have been inserted.

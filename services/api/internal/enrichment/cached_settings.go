@@ -4,7 +4,7 @@ package enrichment
 //
 // ReEnrichBatch (re_enrich.go) loads EnrichmentSettings once per user before
 // the per-activity loop and passes the snapshot directly to
-// enrichStreamLiftsCore. This avoids one SELECT per activity while keeping
+// detectStreamLifts. This avoids one SELECT per activity while keeping
 // the per-activity override pointers (which reside on the Activity row, not
 // on EnrichmentSettings) resolved correctly inside the core.
 //

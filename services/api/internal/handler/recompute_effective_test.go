@@ -98,7 +98,7 @@ func TestStreamDedupApply_Reevaluates(t *testing.T) {
 
 	cand := database.StreamDedupCandidate{ActivityID: id, UserID: e.userID, SportType: "hiking", HasGPS: true}
 	var report StreamDedupReport
-	rewritten, ok := e.h.applyStreamDedupActivity(e.ctx, "synthetic-job", cand, activityutil.ConflictSkip, &report)
+	rewritten, ok := e.h.applyStreamDedupActivity(e.ctx, "synthetic-job", cand, activityutil.ConflictSkip, &report, nil)
 	if !rewritten || !ok {
 		t.Fatalf("dedup apply: rewritten %v ok %v report %+v", rewritten, ok, report)
 	}

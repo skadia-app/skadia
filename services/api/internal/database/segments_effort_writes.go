@@ -224,6 +224,26 @@ func (db *DB) DeleteSegmentEffortsBySegmentForActivities(ctx context.Context, se
 	return nil
 }
 
+// ImportedLiftSegmentIDs returns the lifts imported from map data on which the
+// activity has current efforts.
+func ImportedLiftSegmentIDs(ctx context.Context, q Querier, activityID string) ([]string, error) {
+	rows, err := q.Query(ctx, `
+		SELECT DISTINCT se.segment_id::text
+		FROM segment_efforts se
+		JOIN segments s ON s.id = se.segment_id
+		WHERE se.activity_id = $1
+		  AND se.superseded_at IS NULL
+		  AND `+ImportedLiftSQL("s"), activityID)
+	if err != nil {
+		return nil, fmt.Errorf("get lifts of activity: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("get lifts of activity: %w", err)
+	}
+	return ids, nil
+}
+
 // GetAffectedSegmentIDs returns all segment IDs that have efforts for a given activity.
 func (db *DB) GetAffectedSegmentIDs(ctx context.Context, activityID string) ([]string, error) {
 	rows, err := db.Pool.Query(ctx,

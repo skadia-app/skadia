@@ -174,12 +174,18 @@ func (h *Handler) backfillActivities(ctx context.Context, userID, jobID string, 
 	if err != nil {
 		return fmt.Errorf("load rules for enrichment backfill: %w", err)
 	}
+	var segments database.SegmentCollector
+	defer func() {
+		if err := segments.Refresh(ctx, h.DB); err != nil {
+			slog.Warn("enrichment backfill: refresh of the segments failed", "user_id", userID, "error", err)
+		}
+	}()
 	var failed int
 	for i, id := range activities {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := h.backfillActivity(ctx, userID, id, allRules); err != nil {
+		if err := h.backfillActivity(ctx, userID, id, allRules, &segments); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -198,7 +204,7 @@ func (h *Handler) backfillActivities(ctx context.Context, userID, jobID string, 
 
 // Reload the stored inputs under the same lock as replacements. There is
 // no original file in a backfill, so preserve parser metrics and intensity.
-func (h *Handler) backfillActivity(ctx context.Context, userID, id string, allRules []model.AutomationRule) error {
+func (h *Handler) backfillActivity(ctx context.Context, userID, id string, allRules []model.AutomationRule, segments *database.SegmentCollector) error {
 	release, err := h.DB.AcquireActivityPostProcessLock(ctx, id)
 	if err != nil {
 		return err
@@ -255,6 +261,7 @@ func (h *Handler) backfillActivity(ctx context.Context, userID, id string, allRu
 				stream.PublishRuleSources = true
 				stream.FailOnModuleError = true
 				stream.Bulk = true
+				stream.Segments = segments
 				stream.ForceDisableOSMSnap = h.featureNotAvailableReasonWithContext(ctx, capabilities.KeyOSMLiftSnap) != ""
 				err = enrichment.RunStreamEnrichment(ctx, h.DB, userID, id, stream)
 			}

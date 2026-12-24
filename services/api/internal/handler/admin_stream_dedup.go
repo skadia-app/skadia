@@ -407,6 +407,7 @@ func (h *Handler) runAdminStreamDedupJob(ctx context.Context, jobID string, para
 	defer unlockCluster()
 
 	affectedUsers := make(map[string]struct{})
+	var segments database.SegmentCollector
 	var fatalErr error
 	var jobSuperseded bool
 	var hitLimit bool
@@ -476,7 +477,7 @@ func (h *Handler) runAdminStreamDedupJob(ctx context.Context, jobID string, para
 			succeeded = h.dryRunStreamDedupActivity(ctx, jobID, cand, params.Policy, &report)
 		} else {
 			var rewritten bool
-			rewritten, succeeded = h.applyStreamDedupActivity(ctx, jobID, cand, params.Policy, &report)
+			rewritten, succeeded = h.applyStreamDedupActivity(ctx, jobID, cand, params.Policy, &report, &segments)
 			if rewritten {
 				affectedUsers[cand.UserID] = struct{}{}
 			}
@@ -579,6 +580,10 @@ func (h *Handler) runAdminStreamDedupJob(ctx context.Context, jobID string, para
 		fatalErr = ctx.Err()
 	}
 
+	if err := segments.Refresh(ctx, h.DB); err != nil {
+		slog.Warn("stream dedup: refresh of the segments failed", "job_id", jobID, "error", err)
+	}
+
 	// Emit at most one analytics invalidation event per affected user at job end.
 	if len(affectedUsers) > 0 && h.AnalyticsInvalidator != nil {
 		userIDs := make([]string, 0, len(affectedUsers))
@@ -679,6 +684,7 @@ func (h *Handler) applyStreamDedupActivity(
 	cand database.StreamDedupCandidate,
 	policy activityutil.ConflictPolicy,
 	report *StreamDedupReport,
+	segments *database.SegmentCollector,
 ) (rewritten bool, succeeded bool) {
 	var (
 		alreadyClean    bool
@@ -772,7 +778,7 @@ func (h *Handler) applyStreamDedupActivity(
 				"job_id", jobID, "activity_id", cand.ActivityID, "error", err)
 			recomputeErrs = append(recomputeErrs, fmt.Errorf("apply totals: %w", err))
 		}
-		if err := h.recomputeDerivedFromStoredStreams(recomputeCtx, cand.ActivityID, cand.UserID, cand.SportType, effectiveHasGPS); err != nil {
+		if err := h.recomputeDerivedFromStoredStreams(recomputeCtx, cand.ActivityID, cand.UserID, cand.SportType, effectiveHasGPS, segments); err != nil {
 			recomputeErrs = append(recomputeErrs, err)
 		}
 		if len(recomputeErrs) > 0 {

@@ -12,7 +12,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// Only Exec is implemented: cleanup must not own the transaction lifecycle.
+// Only Exec and Query are implemented: cleanup must not own the transaction
+// lifecycle.
 type liftCleanupTestTx struct {
 	pgx.Tx
 	calls   []string
@@ -30,6 +31,20 @@ func (tx *liftCleanupTestTx) Exec(_ context.Context, sql string, args ...any) (p
 	return pgconn.CommandTag{}, nil
 }
 
+// Query answers the lookup of the affected lifts, which has to follow the locks.
+func (tx *liftCleanupTestTx) Query(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
+	if len(tx.calls) != 2 {
+		return nil, fmt.Errorf("query after %d statements: %s", len(tx.calls), sql)
+	}
+	return noRows{}, nil
+}
+
+type noRows struct{ pgx.Rows }
+
+func (noRows) Next() bool { return false }
+func (noRows) Close()     {}
+func (noRows) Err() error { return nil }
+
 func TestCleanupLiftDetectionTxOrderAndErrors(t *testing.T) {
 	failure := errors.New("synthetic failure")
 	for _, bothOff := range []bool{false, true} {
@@ -42,7 +57,7 @@ func TestCleanupLiftDetectionTxOrderAndErrors(t *testing.T) {
 		for failAt := 0; failAt <= 5; failAt++ {
 			t.Run(fmt.Sprintf("bothOff=%t/failAt=%d", bothOff, failAt), func(t *testing.T) {
 				tx := &liftCleanupTestTx{failAt: failAt, failure: failure}
-				err := cleanupLiftDetectionTx(t.Context(), tx, "owner", "activity", bothOff)
+				_, err := cleanupLiftDetectionTx(t.Context(), tx, "owner", "activity", bothOff)
 				wantCalls := 5
 				if failAt == 0 {
 					if err != nil {

@@ -67,9 +67,9 @@ func newLiftDedupFixture(t *testing.T) liftDedupFixture {
 	segmentID := uuid.NewString()
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO segments
-			(id, name, segment_type, distance_m, elevation_gain_m, sport_group, created_by)
-		VALUES ($1, 'Lift Dedup Fixture', 'lift', 600, 100, 'skiing', $2)
-	`, segmentID, userID); err != nil {
+			(id, name, segment_type, osm_lift_id, distance_m, elevation_gain_m, sport_group, created_by)
+		VALUES ($1, 'Lift Dedup Fixture', 'lift', $3, 600, 100, 'skiing', $2)
+	`, segmentID, userID, time.Now().UnixNano()); err != nil {
 		t.Fatalf("segment: %v", err)
 	}
 

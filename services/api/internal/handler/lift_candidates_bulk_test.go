@@ -184,9 +184,9 @@ func insertLiftSegmentEffort(t *testing.T, db *database.DB, userID, activityID s
 	segID := uuid.NewString()
 	if _, err := db.Pool.Exec(ctx, `
 		INSERT INTO segments
-			(id, name, segment_type, distance_m, elevation_gain_m, sport_group, created_by)
-		VALUES ($1, 'Lift Bulk Fixture', 'lift', 600, 100, 'skiing', $2)
-	`, segID, userID); err != nil {
+			(id, name, segment_type, osm_lift_id, distance_m, elevation_gain_m, sport_group, created_by)
+		VALUES ($1, 'Lift Bulk Fixture', 'lift', $3, 600, 100, 'skiing', $2)
+	`, segID, userID, time.Now().UnixNano()); err != nil {
 		t.Fatalf("insert lift segment: %v", err)
 	}
 	versionID := uuid.NewString()
