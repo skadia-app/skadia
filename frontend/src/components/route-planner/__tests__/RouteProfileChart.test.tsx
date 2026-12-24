@@ -2,11 +2,12 @@ import { beforeEach, describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import '@/i18n/i18n'
+import { withCrosshairFormats } from '@/lib/chartCrosshair'
 import type { RouteElevationPoint } from '@/api/routes'
 
 const mockUserPrefs = vi.hoisted(() => ({ locale: 'de', units: 'metric' }))
 const chartMockState = vi.hoisted(() => ({
-  optionFactory: null as null | (() => unknown),
+  optionFactory: null as null | (() => Record<string, unknown>),
 }))
 
 vi.mock('@/providers/UserProvider', () => ({
@@ -50,7 +51,7 @@ vi.mock('echarts/renderers', () => ({ CanvasRenderer: {} }))
 // The real hook calls echarts.init(containerRef.current) — we skip that entirely.
 import { useRef } from 'react'
 vi.mock('@/hooks/useECharts', () => ({
-  useECharts: (optionFactory: () => unknown) => {
+  useECharts: (optionFactory: () => Record<string, unknown>) => {
     chartMockState.optionFactory = optionFactory
     // eslint-disable-next-line react-hooks/rules-of-hooks
     return useRef<HTMLDivElement>(null)
@@ -230,7 +231,7 @@ describe('RouteProfileChart — route unit display', () => {
       />,
     )
 
-    const option = chartMockState.optionFactory?.() as {
+    const option = withCrosshairFormats(chartMockState.optionFactory?.() ?? {}) as {
       xAxis: { axisLabel: { formatter: (value: number) => string }; axisPointer: CrosshairLabel }
       yAxis: { axisLabel: { formatter: (value: number) => string }; axisPointer: CrosshairLabel }
       tooltip: { formatter: (params: unknown) => string }

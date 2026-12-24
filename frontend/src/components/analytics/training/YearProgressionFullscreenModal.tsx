@@ -20,9 +20,9 @@ import YearComparisonTable from './YearComparisonTable'
 import SportHierarchyPicker from './SportHierarchyPicker'
 import { expandSportSelection } from '@/components/analytics/filters/SportOnlyFilterBar'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
-import { distanceInputUnit, distanceToDisplayValue, elevationInputUnit, elevationToDisplayValue } from '@/lib/units'
-import { bindLineXBrushZoom, lineXBrush, lineXBrushToolboxFeature } from './chartBrushZoom'
-import { escapeHtml } from '@/lib/html'
+import { getMetricDisplay } from './trainingMetricDisplay'
+import { yearProgressionOption } from './yearProgressionOption'
+import { bindLineXBrushZoom } from './chartBrushZoom'
 
 echarts.use([
   LineChart,
@@ -64,51 +64,6 @@ const METRIC_LABEL_KEYS: Record<MetricKey, string> = {
 
 // Metrics shown as active toggles in the modal header (TSS and Kalorien are disabled/hidden).
 const METRIC_TOGGLE_KEYS: MetricKey[] = ['distance_m', 'elevation_gain_m', 'elevation_loss_m', 'moving_time_s']
-
-type MetricDisplay = {
-  unit: string
-  displayValue: (raw: number) => number
-  formatLabel: (raw: number) => string
-}
-
-function formatDisplayNumber(value: number, locale: string, decimals: number): string {
-  return new Intl.NumberFormat(locale, {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  }).format(value)
-}
-
-function getMetricDisplay(metric: MetricKey, formatters: ReturnType<typeof useUnitFormatters>): MetricDisplay {
-  switch (metric) {
-    case 'distance_m':
-      return {
-        unit: distanceInputUnit(formatters.options.units),
-        displayValue: raw => distanceToDisplayValue(raw, formatters.options.units),
-        formatLabel: formatters.formatDistance,
-      }
-    case 'elevation_gain_m':
-    case 'elevation_loss_m':
-      return {
-        unit: elevationInputUnit(formatters.options.units),
-        displayValue: raw => elevationToDisplayValue(raw, formatters.options.units),
-        formatLabel: formatters.formatElevation,
-      }
-    case 'moving_time_s':
-      return fixedMetricDisplay('h', 1, 1 / 3600, formatters.options.locale)
-    case 'tss':
-      return fixedMetricDisplay('TSS', 0, 1, formatters.options.locale)
-    case 'total_calories':
-      return fixedMetricDisplay('kcal', 0, 1, formatters.options.locale)
-  }
-}
-
-function fixedMetricDisplay(unit: string, decimals: number, factor: number, locale: string): MetricDisplay {
-  return {
-    unit,
-    displayValue: raw => raw * factor,
-    formatLabel: raw => `${formatDisplayNumber(raw * factor, locale, decimals)} ${unit}`,
-  }
-}
 
 // Inline hint icon — CSS-only hover tooltip with 500ms delay.
 // Cleaner look than a JS popover, no click-pin (hover only).
@@ -294,21 +249,6 @@ function ModalStateContainer({
   // ── Progress-mode chart option ────────────────────────────────────────────────
   const progressChartOption = useMemo(() => {
     if (!displayProgressYears.length) return null
-    const tooltipFormatter = (params: unknown) => {
-      const items = params as Array<{ seriesName: string; value: number | null; axisValueLabel: string; color: string }>
-      if (!Array.isArray(items) || items.length === 0) return ''
-      let html = `<div style="font-size:11px;color:#9ca3af;margin-bottom:4px">${escapeHtml(items[0].axisValueLabel)}</div>`
-      for (const p of items) {
-        if (p.value == null) continue
-        html += `<div style="display:flex;align-items:center;gap:6px;margin-bottom:2px">
-          <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${p.color}"></span>
-          <span style="color:#d1d5db">${escapeHtml(p.seriesName)}:</span>
-          <strong style="color:#f9fafb">${escapeHtml(metricDisplay.formatLabel(p.value))}</strong>
-        </div>`
-      }
-      return html
-    }
-
     const series = displayProgressYears.map((yd, idx) => {
       const colorIdx = yearColorIndex.get(yd.year) ?? idx
       const color = YEAR_COLORS[colorIdx % YEAR_COLORS.length]
@@ -324,54 +264,12 @@ function ModalStateContainer({
     })
 
     return {
-      backgroundColor: 'transparent',
+      ...yearProgressionOption(t, {
+        years: displayProgressYears.map(y => y.year),
+        steps: monthLabels,
+        metric: metricDisplay,
+      }),
       grid: { left: 56, right: 24, top: 36, bottom: 48 },
-      brush: lineXBrush,
-      toolbox: {
-        right: 8,
-        top: 2,
-        feature: {
-          brush: lineXBrushToolboxFeature(t),
-          restore: { title: t('analyticsTrainingStats.chartBrushZoom.restoreTitle') },
-          saveAsImage: { title: t('analyticsTrainingStats.chartBrushZoom.savePngTitle'), pixelRatio: 2 },
-        },
-        iconStyle: { borderColor: '#6b7280' },
-        emphasis: { iconStyle: { borderColor: '#d1d5db' } },
-      },
-      legend: {
-        data: displayProgressYears.map(y => String(y.year)),
-        top: 4,
-        textStyle: { fontSize: 11, color: '#9ca3af' },
-      },
-      tooltip: {
-        confine: true,
-        trigger: 'axis',
-        axisPointer: { type: 'cross' },
-        backgroundColor: 'rgba(17,24,39,0.92)',
-        borderColor: '#374151',
-        textStyle: { color: '#f3f4f6', fontSize: 12 },
-        formatter: tooltipFormatter,
-      },
-      xAxis: {
-        type: 'category',
-        data: monthLabels,
-        axisLabel: { fontSize: 10, color: '#6b7280' },
-        axisLine: { lineStyle: { color: '#374151' } },
-        splitLine: { show: false },
-      },
-      yAxis: {
-        type: 'value',
-        axisLabel: {
-          fontSize: 10,
-          color: '#6b7280',
-          formatter: (v: number) => {
-            const converted = metricDisplay.displayValue(v)
-            return converted >= 1000 ? `${(converted / 1000).toFixed(0)}k` : converted.toFixed(0)
-          },
-        },
-        splitLine: { lineStyle: { color: '#1f2937', type: 'dashed' } },
-      },
-      dataZoom: [{ type: 'inside', xAxisIndex: 0, filterMode: 'none' }],
       series,
     }
   }, [displayProgressYears, yearColorIndex, metricDisplay, monthLabels, t])
@@ -384,21 +282,6 @@ function ModalStateContainer({
     const sel = new Set(selectedYears)
     const selected = rollingYears.filter(y => sel.has(y.year))
     if (!selected.length) return null
-
-    const tooltipFormatter = (params: unknown) => {
-      const items = params as Array<{ seriesName: string; value: number | null; axisValueLabel: string; color: string }>
-      if (!Array.isArray(items) || items.length === 0) return ''
-      let html = `<div style="font-size:11px;color:#9ca3af;margin-bottom:4px">${escapeHtml(t('analyticsTrainingStats.yearProgression.dayOfYearTooltip', { day: items[0].axisValueLabel }))}</div>`
-      for (const p of items) {
-        if (p.value == null) continue
-        html += `<div style="display:flex;align-items:center;gap:6px;margin-bottom:2px">
-          <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${p.color}"></span>
-          <span style="color:#d1d5db">${escapeHtml(p.seriesName)}:</span>
-          <strong style="color:#f9fafb">${escapeHtml(metricDisplay.formatLabel(p.value))}</strong>
-        </div>`
-      }
-      return html
-    }
 
     // X-axis: day-of-year 1–365. Series are aligned by index (day 1 = Jan 1 for each year).
     const maxLen = Math.max(...selected.map(y => y.points.length))
@@ -418,62 +301,22 @@ function ModalStateContainer({
       }
     })
 
+    const shared = yearProgressionOption(t, {
+      years: selected.map(y => y.year),
+      steps: xData,
+      metric: metricDisplay,
+      stepTitle: day => t('analyticsTrainingStats.yearProgression.dayOfYearTooltip', { day }),
+    })
     return {
-      backgroundColor: 'transparent',
+      ...shared,
       grid: { left: 56, right: 24, top: 36, bottom: 48 },
-      brush: lineXBrush,
-      toolbox: {
-        right: 8,
-        top: 2,
-        feature: {
-          brush: lineXBrushToolboxFeature(t),
-          restore: { title: t('analyticsTrainingStats.chartBrushZoom.restoreTitle') },
-          saveAsImage: { title: t('analyticsTrainingStats.chartBrushZoom.savePngTitle'), pixelRatio: 2 },
-        },
-        iconStyle: { borderColor: '#6b7280' },
-        emphasis: { iconStyle: { borderColor: '#d1d5db' } },
-      },
-      legend: {
-        data: selected.map(y => String(y.year)),
-        top: 4,
-        textStyle: { fontSize: 11, color: '#9ca3af' },
-      },
-      tooltip: {
-        confine: true,
-        trigger: 'axis',
-        axisPointer: { type: 'cross' },
-        backgroundColor: 'rgba(17,24,39,0.92)',
-        borderColor: '#374151',
-        textStyle: { color: '#f3f4f6', fontSize: 12 },
-        formatter: tooltipFormatter,
-      },
       xAxis: {
-        type: 'category',
-        data: xData,
-        axisLabel: {
-          fontSize: 10,
-          color: '#6b7280',
-          // Show labels only every 30 days to avoid crowding.
-          interval: 29,
-        },
-        axisLine: { lineStyle: { color: '#374151' } },
-        splitLine: { show: false },
+        ...shared.xAxis,
+        // Show labels only every 30 days to avoid crowding.
+        axisLabel: { ...shared.xAxis.axisLabel, interval: 29 },
         name: t('analyticsTrainingStats.yearProgression.dayOfYearAxis'),
         nameTextStyle: { fontSize: 9, color: '#6b7280' },
       },
-      yAxis: {
-        type: 'value',
-        axisLabel: {
-          fontSize: 10,
-          color: '#6b7280',
-          formatter: (v: number) => {
-            const converted = metricDisplay.displayValue(v)
-            return converted >= 1000 ? `${(converted / 1000).toFixed(0)}k` : converted.toFixed(0)
-          },
-        },
-        splitLine: { lineStyle: { color: '#1f2937', type: 'dashed' } },
-      },
-      dataZoom: [{ type: 'inside', xAxisIndex: 0, filterMode: 'none' }],
       series,
     }
   }, [rollingResult.data?.years, selectedYears, yearColorIndex, metricDisplay, t])

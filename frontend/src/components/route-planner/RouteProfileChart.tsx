@@ -417,9 +417,6 @@ function RouteProfileChart({
             color: '#6b7280',
             formatter: (v: number) => formatDistanceCompact(v * 1000),
           },
-          axisPointer: {
-            label: { formatter: ({ value }: { value: unknown }) => formatDistanceCompact(Number(value) * 1000) },
-          },
           axisLine: { lineStyle: { color: '#374151' } },
           splitLine: { show: false },
           axisTick: { show: false },
@@ -433,7 +430,6 @@ function RouteProfileChart({
             color: '#6b7280',
             formatter: (v: number) => formatElevation(v),
           },
-          axisPointer: { label: { formatter: ({ value }: { value: unknown }) => formatElevation(Number(value)) } },
           splitLine: { lineStyle: { color: '#1f2937', type: 'dashed' } },
         },
         visualMap: {

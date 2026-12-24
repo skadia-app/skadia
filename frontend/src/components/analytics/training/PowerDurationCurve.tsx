@@ -15,6 +15,8 @@ import { getPowerCurve } from '@/api/activities'
 import type { PDCParams } from '@/api/activities'
 import type { PowerCurvePoint } from '@/api/types'
 import { useECharts } from '@/hooks/useECharts'
+import { crosshairFormat } from '@/lib/chartCrosshair'
+import { fmtDuration, fmtPower } from '@/lib/format'
 import { presetToRange } from '@/lib/accountDay'
 import { useAccountToday } from '@/providers/UserProvider'
 import { bindLineXBrushZoom, lineXBrush, lineXBrushToolboxFeature } from './chartBrushZoom'
@@ -51,10 +53,7 @@ const DURATION_LABELS: Record<number, string> = {
   3600: '1h',
 }
 
-// Uses label-lookup for standard PDC breakpoints — not consolidatable with fmtDuration
-function formatDuration(s: number): string {
-  return DURATION_LABELS[s] ?? `${s}s`
-}
+const formatDuration = (seconds: number) => fmtDuration(seconds, 'abbr')
 
 export default function PowerDurationCurve() {
   const { t } = useTranslation()
@@ -144,6 +143,7 @@ export default function PowerDurationCurve() {
             color: '#6b7280',
             formatter: (value: number) => DURATION_LABELS[value] ?? '',
           },
+          axisPointer: crosshairFormat(formatDuration),
           axisLine: { lineStyle: { color: '#374151' } },
           splitLine: { lineStyle: { color: '#1f2937', type: 'dashed' } },
         },
@@ -152,6 +152,7 @@ export default function PowerDurationCurve() {
           name: 'Watt',
           nameTextStyle: { fontSize: 10, color: '#6b7280' },
           axisLabel: { fontSize: 10, color: '#6b7280', formatter: (v: number) => `${v}W` },
+          axisPointer: crosshairFormat(v => fmtPower(v)),
           splitLine: { lineStyle: { color: '#1f2937', type: 'dashed' } },
         },
         series,

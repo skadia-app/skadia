@@ -19,7 +19,8 @@ import { sportChartColor } from '@/lib/sportColors'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import { cn } from '@/lib/utils'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
-import { distanceInputUnit, distanceToDisplayValue } from '@/lib/units'
+import { distanceInputUnit } from '@/lib/units'
+import { getMetricDisplay, metricAxis } from './trainingMetricDisplay'
 import { bindLineXBrushZoom, lineXBrush, lineXBrushToolboxFeature } from './chartBrushZoom'
 import { escapeHtml } from '@/lib/html'
 
@@ -49,18 +50,6 @@ function getMetricField(metric: VolumeMetric): 'distance_m' | 'moving_time_s' | 
     case 'tss':
       return 'tss'
   }
-}
-
-type MetricDisplay = {
-  displayValue: (raw: number) => number
-  formatLabel: (raw: number) => string
-}
-
-function formatDisplayNumber(value: number, locale: string, decimals: number): string {
-  return new Intl.NumberFormat(locale, {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  }).format(value)
 }
 
 export default function TrainingVolumeChart() {
@@ -130,21 +119,7 @@ export default function TrainingVolumeChart() {
         }
       })
 
-      const metricDisplay: MetricDisplay =
-        volumeMetric === 'distance'
-          ? {
-              displayValue: raw => distanceToDisplayValue(raw, unitFormatters.options.units),
-              formatLabel: unitFormatters.formatDistance,
-            }
-          : volumeMetric === 'duration'
-            ? {
-                displayValue: raw => raw / 3600,
-                formatLabel: raw => `${formatDisplayNumber(raw / 3600, unitFormatters.options.locale, 1)} h`,
-              }
-            : {
-                displayValue: raw => raw,
-                formatLabel: raw => `${formatDisplayNumber(raw, unitFormatters.options.locale, 0)} TSS`,
-              }
+      const metricDisplay = getMetricDisplay(getMetricField(volumeMetric), unitFormatters)
 
       return {
         backgroundColor: 'transparent',
@@ -205,18 +180,7 @@ export default function TrainingVolumeChart() {
           axisLabel: { fontSize: 10, color: '#6b7280', rotate: periods.length > 12 ? 30 : 0 },
           axisLine: { lineStyle: { color: '#374151' } },
         },
-        yAxis: {
-          type: 'value',
-          axisLabel: {
-            fontSize: 10,
-            color: '#6b7280',
-            formatter: (v: number) => {
-              const converted = metricDisplay.displayValue(v)
-              return converted >= 1000 ? `${(converted / 1000).toFixed(0)}k` : converted.toFixed(0)
-            },
-          },
-          splitLine: { lineStyle: { color: '#1f2937', type: 'dashed' } },
-        },
+        yAxis: metricAxis(metricDisplay),
         dataZoom: [{ type: 'inside', xAxisIndex: 0, filterMode: 'none' }],
         series,
       }

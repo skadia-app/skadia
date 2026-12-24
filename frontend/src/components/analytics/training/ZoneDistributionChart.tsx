@@ -12,10 +12,12 @@ import {
   BrushComponent,
 } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
-import { fetchZoneDistributionSeries } from '@/api/analytics'
+import { fetchZoneDistributionSeries, type ZoneDistributionSeriesPoint } from '@/api/analytics'
 import { useAnalyticsFilters } from '@/lib/analyticsFilters'
 import { useECharts } from '@/hooks/useECharts'
 import { fmtDuration } from '@/lib/format'
+import { crosshairFormat } from '@/lib/chartCrosshair'
+import { durationTicks } from '@/lib/durationTicks'
 import { cn } from '@/lib/utils'
 import { bindLineXBrushZoom, lineXBrush, lineXBrushToolboxFeature } from './chartBrushZoom'
 import { escapeHtml } from '@/lib/html'
@@ -45,8 +47,16 @@ const ZONE_COLORS = [
   '#ef4444', // Zone 5
 ]
 
+/** Ticks up to the highest bar, which stacks the times of a period. */
+function periodTicks(points: ZoneDistributionSeriesPoint[]) {
+  const totals = new Map<string, number>()
+  for (const { period, total_seconds } of points) totals.set(period, (totals.get(period) ?? 0) + total_seconds)
+  return durationTicks(Math.max(0, ...totals.values()))
+}
+
 export default function ZoneDistributionChart() {
   const { t } = useTranslation()
+  const zoneLabel = (zoneIdx: number) => t('activityTables.zoneTable.defaultName', { number: zoneIdx })
   const { toQueryString } = useAnalyticsFilters()
   const [zoneType, setZoneType] = useState<ZoneType>('hr')
   const [granularity, setGranularity] = useState<Granularity>('month')
@@ -84,8 +94,6 @@ export default function ZoneDistributionChart() {
       for (const point of data) {
         zoneTotals.set(point.zone_index, (zoneTotals.get(point.zone_index) ?? 0) + point.total_seconds)
       }
-
-      const zoneLabel = (zoneIdx: number) => t('activityTables.zoneTable.defaultName', { number: zoneIdx })
 
       if (chartView === 'pie') {
         const pieData = zoneIndices
@@ -214,6 +222,7 @@ export default function ZoneDistributionChart() {
         },
         yAxis: {
           type: 'value',
+          ...periodTicks(data),
           axisLabel: {
             fontSize: 10,
             color: '#6b7280',
@@ -222,6 +231,7 @@ export default function ZoneDistributionChart() {
               return h >= 1 ? `${h.toFixed(0)}h` : `${(v / 60).toFixed(0)}m`
             },
           },
+          axisPointer: crosshairFormat(v => fmtDuration(v, 'abbr')),
           splitLine: { lineStyle: { color: '#1f2937', type: 'dashed' } },
         },
         series,
@@ -230,7 +240,14 @@ export default function ZoneDistributionChart() {
     [data, chartView, t],
     chart => {
       if (chartView !== 'bar') return
-      const periodCount = new Set((data ?? []).map(point => point.period)).size
+      const points = data ?? []
+      // The legend hides zones, and the axis fits the bars that are left.
+      chart.on('legendselectchanged', event => {
+        const { selected } = event as { selected: Record<string, boolean> }
+        const shown = points.filter(point => selected[zoneLabel(point.zone_index)] !== false)
+        chart.setOption({ yAxis: periodTicks(shown) })
+      })
+      const periodCount = new Set(points.map(point => point.period)).size
       return bindLineXBrushZoom(chart, { dataZoomIndexes: [0], maxValue: Math.max(0, periodCount - 1) })
     },
   )

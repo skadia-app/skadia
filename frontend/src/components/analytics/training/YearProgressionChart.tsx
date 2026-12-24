@@ -14,12 +14,13 @@ import {
 import { CanvasRenderer } from 'echarts/renderers'
 import { Maximize2 } from 'lucide-react'
 import { useAnalyticsFilters } from '@/lib/analyticsFilters'
-import { useYearProgression } from '@/hooks/useYearProgression'
+import { useYearProgression, type MetricKey } from '@/hooks/useYearProgression'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
-import { distanceInputUnit, distanceToDisplayValue, elevationInputUnit, elevationToDisplayValue } from '@/lib/units'
 import YearProgressionFullscreenModal from './YearProgressionFullscreenModal'
-import { bindLineXBrushZoom, lineXBrush, lineXBrushToolboxFeature } from './chartBrushZoom'
-import { escapeHtml } from '@/lib/html'
+import { getMetricDisplay } from './trainingMetricDisplay'
+import { yearProgressionOption } from './yearProgressionOption'
+import { bindLineXBrushZoom } from './chartBrushZoom'
+import { withCrosshairFormats } from '@/lib/chartCrosshair'
 
 echarts.use([
   LineChart,
@@ -33,8 +34,6 @@ echarts.use([
   CanvasRenderer,
 ])
 
-type MetricKey = 'distance_m' | 'elevation_gain_m' | 'elevation_loss_m' | 'moving_time_s' | 'tss' | 'total_calories'
-
 const METRIC_OPTIONS: { value: MetricKey; labelKey: string }[] = [
   { value: 'distance_m', labelKey: 'analyticsTrainingStats.metrics.distance' },
   { value: 'elevation_gain_m', labelKey: 'analyticsTrainingStats.metrics.elevationGain' },
@@ -43,61 +42,6 @@ const METRIC_OPTIONS: { value: MetricKey; labelKey: string }[] = [
   { value: 'tss', labelKey: 'analyticsTrainingStats.metrics.tss' },
   { value: 'total_calories', labelKey: 'analyticsTrainingStats.metrics.calories' },
 ]
-
-type MetricDisplay = {
-  unit: string
-  decimals: number
-  displayValue: (raw: number) => number
-  formatLabel: (raw: number) => string
-  formatValue: (raw: number) => string
-}
-
-function formatDisplayNumber(value: number, locale: string, decimals: number): string {
-  return new Intl.NumberFormat(locale, {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  }).format(value)
-}
-
-function getMetricDisplay(metric: MetricKey, formatters: ReturnType<typeof useUnitFormatters>): MetricDisplay {
-  switch (metric) {
-    case 'distance_m':
-      return {
-        unit: distanceInputUnit(formatters.options.units),
-        decimals: 1,
-        displayValue: raw => distanceToDisplayValue(raw, formatters.options.units),
-        formatLabel: formatters.formatDistance,
-        formatValue: raw =>
-          formatDisplayNumber(distanceToDisplayValue(raw, formatters.options.units), formatters.options.locale, 1),
-      }
-    case 'elevation_gain_m':
-    case 'elevation_loss_m':
-      return {
-        unit: elevationInputUnit(formatters.options.units),
-        decimals: 0,
-        displayValue: raw => elevationToDisplayValue(raw, formatters.options.units),
-        formatLabel: formatters.formatElevation,
-        formatValue: raw =>
-          formatDisplayNumber(elevationToDisplayValue(raw, formatters.options.units), formatters.options.locale, 0),
-      }
-    case 'moving_time_s':
-      return fixedMetricDisplay('h', 1, 1 / 3600, formatters.options.locale)
-    case 'tss':
-      return fixedMetricDisplay('TSS', 0, 1, formatters.options.locale)
-    case 'total_calories':
-      return fixedMetricDisplay('kcal', 0, 1, formatters.options.locale)
-  }
-}
-
-function fixedMetricDisplay(unit: string, decimals: number, factor: number, locale: string): MetricDisplay {
-  return {
-    unit,
-    decimals,
-    displayValue: raw => raw * factor,
-    formatValue: raw => formatDisplayNumber(raw * factor, locale, decimals),
-    formatLabel: raw => `${formatDisplayNumber(raw * factor, locale, decimals)} ${unit}`,
-  }
-}
 
 const YEAR_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#06b6d4', '#84cc16']
 
@@ -192,70 +136,13 @@ export default function YearProgressionChart() {
 
     const selectedYearData = data.years.filter(y => selectedYears.has(y.year))
 
-    const tooltipFormatter = (params: unknown) => {
-      const items = params as Array<{ seriesName: string; value: number | null; axisValueLabel: string; color: string }>
-      if (!Array.isArray(items) || items.length === 0) return ''
-      let html = `<div style="font-size:11px;color:#9ca3af;margin-bottom:4px">${escapeHtml(items[0].axisValueLabel)}</div>`
-      for (const p of items) {
-        if (p.value == null) continue
-        html += `<div style="display:flex;align-items:center;gap:6px;margin-bottom:2px">
-          <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${p.color}"></span>
-          <span style="color:#d1d5db">${escapeHtml(p.seriesName)}:</span>
-          <strong style="color:#f9fafb">${escapeHtml(metricDisplay.formatLabel(p.value))}</strong>
-        </div>`
-      }
-      return html
-    }
-
     const sharedConfig = {
-      backgroundColor: 'transparent',
+      ...yearProgressionOption(t, {
+        years: selectedYearData.map(y => y.year),
+        steps: monthLabels,
+        metric: metricDisplay,
+      }),
       grid: { left: 52, right: 20, top: 36, bottom: 40 },
-      brush: lineXBrush,
-      toolbox: {
-        right: 8,
-        top: 2,
-        feature: {
-          brush: lineXBrushToolboxFeature(t),
-          restore: { title: t('analyticsTrainingStats.chartBrushZoom.restoreTitle') },
-          saveAsImage: { title: t('analyticsTrainingStats.chartBrushZoom.savePngTitle'), pixelRatio: 2 },
-        },
-        iconStyle: { borderColor: '#6b7280' },
-        emphasis: { iconStyle: { borderColor: '#d1d5db' } },
-      },
-      dataZoom: [{ type: 'inside', xAxisIndex: 0, filterMode: 'none' }],
-      tooltip: {
-        confine: true,
-        trigger: 'axis',
-        axisPointer: { type: 'cross' },
-        backgroundColor: 'rgba(17,24,39,0.92)',
-        borderColor: '#374151',
-        textStyle: { color: '#f3f4f6', fontSize: 12 },
-        formatter: tooltipFormatter,
-      },
-      xAxis: {
-        type: 'category',
-        data: monthLabels,
-        axisLabel: { fontSize: 10, color: '#6b7280' },
-        axisLine: { lineStyle: { color: '#374151' } },
-        splitLine: { show: false },
-      },
-      yAxis: {
-        type: 'value',
-        axisLabel: {
-          fontSize: 10,
-          color: '#6b7280',
-          formatter: (v: number) => {
-            const converted = metricDisplay.displayValue(v)
-            return converted >= 1000 ? `${(converted / 1000).toFixed(0)}k` : converted.toFixed(0)
-          },
-        },
-        splitLine: { lineStyle: { color: '#1f2937', type: 'dashed' } },
-      },
-      legend: {
-        data: selectedYearData.map(y => String(y.year)),
-        top: 4,
-        textStyle: { fontSize: 11, color: '#9ca3af' },
-      },
     }
 
     // Monthly chart
@@ -306,8 +193,8 @@ export default function YearProgressionChart() {
       series: cumulSeries,
     }
 
-    monthlyChart.current.setOption(monthlyOption, { notMerge: true })
-    cumulChart.current.setOption(cumulOption, { notMerge: true })
+    monthlyChart.current.setOption(withCrosshairFormats(monthlyOption), { notMerge: true })
+    cumulChart.current.setOption(withCrosshairFormats(cumulOption), { notMerge: true })
 
     const brushOptions = { dataZoomIndexes: [0], maxValue: monthLabels.length - 1 }
     const cleanupMonthlyBrush = bindLineXBrushZoom(monthlyChart.current, brushOptions)

@@ -52,7 +52,10 @@ export default function SpO2Chart() {
         }),
         xAxis: dayAxis(theme, dates),
         yAxis: {
-          ...valueAxis(theme, { formatter: v => formatPercent(v, unitOptions, 0) }),
+          ...valueAxis(theme, {
+            formatter: v => formatPercent(v, unitOptions, 0),
+            crosshair: v => formatPercent(v, unitOptions),
+          }),
           min: 85,
           max: 100,
         },
