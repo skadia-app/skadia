@@ -35,7 +35,7 @@ func TestHotfolderLinkFailureKeepsSource(t *testing.T) {
 	pool, uid, h := f.pool, f.userID, f.h
 	store := h.ShadowFS
 	t.Setenv("HOTFOLDER_MODE", "self-service")
-	h.Settings = settings.NewSettingsStore(h.DB, "", "local")
+	h.Settings = settings.NewSettingsStore(h.DB, nil, "local")
 	h.ShadowFS = invalidOriginalFS{}
 	h.ImportService = importer.NewService(h.DB, h.ShadowFS, nil)
 	defer h.ImportService.Close()
@@ -86,7 +86,7 @@ func TestHotfolderLinkFailureKeepsSource(t *testing.T) {
 func TestHotfolderKeepsEditsAndOtherRecording(t *testing.T) {
 	f := newEditWindowFixture(t)
 	t.Setenv("HOTFOLDER_MODE", "self-service")
-	f.h.Settings = settings.NewSettingsStore(f.h.DB, "", "local")
+	f.h.Settings = settings.NewSettingsStore(f.h.DB, nil, "local")
 	f.h.ImportService = importer.NewService(f.h.DB, f.h.ShadowFS, nil)
 	defer f.h.ImportService.Close()
 	f.h.ImportService.Stage1Deps = &enrichment.Stage1Deps{Weather: offlineImport{}, Geocoder: offlineImport{}}
@@ -153,7 +153,7 @@ func TestHotfolderKeepsEditsAndOtherRecording(t *testing.T) {
 func TestHotfolderStoresMultisportFileOnlyWhenNeeded(t *testing.T) {
 	f := newEditWindowFixture(t)
 	t.Setenv("HOTFOLDER_MODE", "self-service")
-	f.h.Settings = settings.NewSettingsStore(f.h.DB, "", "local")
+	f.h.Settings = settings.NewSettingsStore(f.h.DB, nil, "local")
 	f.h.ImportService = importer.NewService(f.h.DB, f.h.ShadowFS, nil)
 	defer f.h.ImportService.Close()
 	f.h.ImportService.Stage1Deps = &enrichment.Stage1Deps{Weather: offlineImport{}, Geocoder: offlineImport{}}
@@ -215,7 +215,7 @@ func twoLegFIT(t *testing.T) []byte {
 func TestHotfolderRecordsRejectedSizes(t *testing.T) {
 	f := newEditWindowFixture(t)
 	t.Setenv("HOTFOLDER_MODE", "self-service")
-	f.h.Settings = settings.NewSettingsStore(f.h.DB, "", "local")
+	f.h.Settings = settings.NewSettingsStore(f.h.DB, nil, "local")
 	path := filepath.Join(t.TempDir(), "example.gpx")
 	for _, tc := range []struct {
 		size   int64
@@ -291,7 +291,7 @@ func (quotaExceededFS) Put(context.Context, shadowfs.FileEntry, io.Reader) (shad
 func TestHotfolderHealthStorageFailureKeepsSource(t *testing.T) {
 	f := newEditWindowFixture(t)
 	t.Setenv("HOTFOLDER_MODE", "self-service")
-	f.h.Settings = settings.NewSettingsStore(f.h.DB, "", "local")
+	f.h.Settings = settings.NewSettingsStore(f.h.DB, nil, "local")
 	f.h.ShadowFS = quotaExceededFS{}
 	data, err := os.ReadFile("../garmin/testdata/sample_type32_monitoring_b.fit")
 	if err != nil {

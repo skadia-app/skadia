@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -23,6 +22,8 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/secretstore"
+	"github.com/skadia-app/skadia/services/api/internal/secretstore/secretstoretest"
 )
 
 func writeBody(t *testing.T, w io.Writer, body string) {
@@ -37,10 +38,10 @@ func TestBackendScopes(t *testing.T) {
 		base    = "https://llm.example/v1"
 		backend = model.LLMBackendOpenAI
 	)
-	secret := strings.Repeat("ab", 32)
-	makeBackend := func(kind, url, name, key, secret string) *Backend {
+	secrets := secretstoretest.Ring(0xab)
+	makeBackend := func(kind, url, name, key string, secrets *secretstore.Ring) *Backend {
 		t.Helper()
-		b, err := New(nil, kind, url, name, key, secret)
+		b, err := New(nil, kind, url, name, key, secrets)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -49,28 +50,29 @@ func TestBackendScopes(t *testing.T) {
 		}
 		return b
 	}
-	ref := makeBackend(backend, base, "Sample", "key", secret)
+	ref := makeBackend(backend, base, "Sample", "key", secrets)
 	for _, tc := range []struct {
-		label, kind, url, name, key, secret string
-		quota, rules                        bool
+		label, kind, url, name, key string
+		secrets                     *secretstore.Ring
+		quota, rules                bool
 	}{
-		{"canonical", backend, "https://LLM.EXAMPLE:443/", "Sample", "key", strings.ToUpper(secret), true, true},
-		{"path", backend, base + "/other", "Sample", "key", secret, true, false},
-		{"model", backend, base, "sample", "key", secret, true, false},
-		{"backend", model.LLMBackendOllama, base, "Sample", "key", secret, true, false},
-		{"port", backend, "https://llm.example:8443/v1", "Sample", "key", secret, false, false},
-		{"host", backend, "https://other.example/v1", "Sample", "key", secret, false, false},
-		{"scheme", backend, "http://llm.example/v1", "Sample", "key", secret, false, false},
-		{"rotation", backend, base, "Sample", "other", secret, false, false},
-		{"keyless", backend, base, "Sample", "", "", false, false},
-		{"secret", backend, base, "Sample", "key", strings.Repeat("cd", 32), false, false},
+		{"canonical", backend, "https://LLM.EXAMPLE:443/", "Sample", "key", secretstoretest.Ring(0xab), true, true},
+		{"path", backend, base + "/other", "Sample", "key", secrets, true, false},
+		{"model", backend, base, "sample", "key", secrets, true, false},
+		{"backend", model.LLMBackendOllama, base, "Sample", "key", secrets, true, false},
+		{"port", backend, "https://llm.example:8443/v1", "Sample", "key", secrets, false, false},
+		{"host", backend, "https://other.example/v1", "Sample", "key", secrets, false, false},
+		{"scheme", backend, "http://llm.example/v1", "Sample", "key", secrets, false, false},
+		{"rotation", backend, base, "Sample", "other", secrets, false, false},
+		{"keyless", backend, base, "Sample", "", nil, false, false},
+		{"secret", backend, base, "Sample", "key", secretstoretest.Ring(0xcd), false, false},
 	} {
-		b := makeBackend(tc.kind, tc.url, tc.name, tc.key, tc.secret)
+		b := makeBackend(tc.kind, tc.url, tc.name, tc.key, tc.secrets)
 		if bytes.Equal(ref.quota, b.quota) != tc.quota || bytes.Equal(ref.rules, b.rules) != tc.rules {
 			t.Errorf("%s: incorrect quota or learning scope", tc.label)
 		}
 	}
-	if _, err := New(nil, backend, base, "Sample", "key", ""); err == nil {
+	if _, err := New(nil, backend, base, "Sample", "key", nil); err == nil {
 		t.Fatal("credential accepted without encryption key")
 	}
 }
@@ -81,7 +83,7 @@ func testBackends(t *testing.T, base string) (*Backend, *Backend) {
 		base = "https://" + uuid.NewString() + ".example/v1"
 	}
 	open := func() *Backend {
-		b, err := New(testdb.Open(t), model.LLMBackendOpenAI, base, "probe", "", "")
+		b, err := New(testdb.Open(t), model.LLMBackendOpenAI, base, "probe", "", nil)
 		if err != nil {
 			t.Fatal(err)
 		}

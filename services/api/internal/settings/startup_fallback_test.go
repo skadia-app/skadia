@@ -22,7 +22,7 @@ func TestStartupFallbackKeepsPermissionsClosed(t *testing.T) {
 			t.Setenv(kd.EnvVar+"_FILE", "")
 			for _, value := range []string{"", "invalid", "false", "true"} {
 				t.Setenv(kd.EnvVar, value)
-				store := NewSettingsStore(&database.DB{Pool: pool}, "", "local")
+				store := NewSettingsStore(&database.DB{Pool: pool}, nil, "local")
 				got := store.cache[key]
 				if !store.lastLoad.IsZero() || store.lastFailure.Load() == 0 {
 					t.Fatal("failed startup must remain stale with backoff")

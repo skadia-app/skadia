@@ -10,6 +10,7 @@ import (
 	gomail "github.com/wneessen/go-mail"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/secretstore"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
 
@@ -39,17 +40,15 @@ func NewMailer(s *settings.SettingsStore) *Mailer {
 }
 
 // NewMailerWithDB creates a mailer that persists outgoing email jobs to the DB.
-func NewMailerWithDB(db *database.DB, s *settings.SettingsStore, outboxEncryptionKey ...string) *Mailer {
-	key := ""
-	if len(outboxEncryptionKey) > 0 {
-		key = outboxEncryptionKey[0]
-	}
+// Without a key to encrypt them, mails are sent directly; with only previous keys
+// the mails already in the queue still go out.
+func NewMailerWithDB(db *database.DB, s *settings.SettingsStore, secrets *secretstore.Ring) *Mailer {
 	m := &Mailer{
 		settings:  s,
 		templates: NewEmailTemplateStore(db),
 	}
-	if key != "" {
-		m.outbox = NewEmailOutboxStore(db, key)
+	if secrets.CanOpen() {
+		m.outbox = NewEmailOutboxStore(db, secrets)
 	}
 	return m
 }
@@ -222,7 +221,7 @@ func (m *Mailer) sendOrEnqueue(userID, to string, locale EmailLocale, templateKe
 		return
 	}
 	locale = ResolveEmailLocale(string(locale))
-	if m.outbox != nil {
+	if m.outbox != nil && m.outbox.secrets.CanSeal() {
 		if _, err := m.outbox.Enqueue(context.Background(), EmailJob{
 			UserID:      userID,
 			TemplateKey: templateKey,

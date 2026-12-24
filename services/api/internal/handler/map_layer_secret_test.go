@@ -18,11 +18,12 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/skadia-app/skadia/services/api/internal/crypto"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/secretstore"
+	"github.com/skadia-app/skadia/services/api/internal/secretstore/secretstoretest"
 )
 
-var testSettingsKey = strings.Repeat("0a", 32)
+var testSecrets = secretstoretest.Ring(1)
 
 // secretCheck collects everything that leaves the API and fails if the key is
 // part of it.
@@ -89,7 +90,7 @@ func TestUserMapLayerSecret(t *testing.T) {
 	const address = "http://" + homeMapHost + "/{z}/{x}/{y}.png"
 	layer := map[string]any{"name": "Key", "url_template": address + "?key={secret}", "proxy_through_backend": true, "auth_secret": secret}
 	expect(send(h.CreateUserMapLayer, http.MethodPost, 0, layer), http.StatusUnprocessableEntity, "encryption_not_configured")
-	h.Config = &HandlerConfig{SettingsEncryptionKey: testSettingsKey}
+	h.Config = &HandlerConfig{Secrets: testSecrets}
 	rr := send(h.CreateUserMapLayer, http.MethodPost, 0, layer)
 	expect(rr, http.StatusCreated, "")
 	var created map[string]any
@@ -178,9 +179,21 @@ func TestUserMapLayerSecret(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	set("auth_secret_origins", []string{"https://other.example.org:443"})
+	entered, _ := stored()
+	other := []string{"https://other.example.org:443"}
+	set("auth_secret_origins", other)
+	loadTile(http.StatusBadGateway, "secret_unreadable")
+	forOther, err := testSecrets.Seal(secretstore.UserMapLayer(owner, other), "wrong")
+	if err != nil {
+		t.Fatal(err)
+	}
+	set("auth_secret_enc", forOther)
 	loadTile(http.StatusBadGateway, "secret_missing")
 	set("auth_secret_origins", origins)
+	loadTile(http.StatusBadGateway, "secret_unreadable")
+	set("auth_secret_enc", *entered)
+	loadTile(http.StatusBadGateway, "tile_upstream_status")
+	requests++
 	set("auth_secret_enc", "unreadable")
 	loadTile(http.StatusBadGateway, "secret_unreadable")
 	if len(asked) != requests {
@@ -206,7 +219,7 @@ func TestUserMapLayerSecret(t *testing.T) {
 // may the key of one server be stored for another.
 func TestUserMapLayerSecret_ConcurrentUpdates(t *testing.T) {
 	h := newUserMapLayerHandler(t)
-	h.Config = &HandlerConfig{SettingsEncryptionKey: testSettingsKey}
+	h.Config = &HandlerConfig{Secrets: testSecrets}
 	h.MapProxy = newTestMapProxy(t, http.NotFound)
 	owner := insertTestUser(t, h.DB.Pool)
 	template := func(host string) string { return "http://" + host + "/{z}/{x}/{y}.png?key={secret}" }
@@ -242,7 +255,7 @@ func TestUserMapLayerSecret_ConcurrentUpdates(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		key, err := crypto.Decrypt(*layer.Secret.Encrypted, testSettingsKey)
+		key, err := layer.Secret.Open(testSecrets, model.OwnMapLayer, owner)
 		if err != nil || *layer.URLTemplate != template(key) || fmt.Sprint(layer.Secret.Origins) != "[http://"+key+":80]" {
 			t.Fatalf("round %d: key %q for %v with address %s, %v", round, key, layer.Secret.Origins, *layer.URLTemplate, err)
 		}
@@ -258,7 +271,7 @@ func TestUserMapLayerSecret_ConcurrentUpdates(t *testing.T) {
 func TestMapLayerSecret_Admin(t *testing.T) {
 	const secret = "Unique key/8"
 	h := newMapLayerHandler(t)
-	h.Config = &HandlerConfig{SettingsEncryptionKey: testSettingsKey}
+	h.Config = &HandlerConfig{Secrets: testSecrets}
 	h.MapProxy = newTestMapProxy(t, http.NotFound)
 	check := secretCheck{t, secret}
 	key := "secret-" + strconv.FormatInt(time.Now().UnixNano(), 36)

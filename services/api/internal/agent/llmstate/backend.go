@@ -7,7 +7,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/binary"
-	"encoding/hex"
 	"errors"
 	"log/slog"
 	"net/url"
@@ -19,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/secretstore"
 )
 
 const queryTimeout = 3 * time.Second
@@ -38,16 +38,16 @@ func digest(fields ...string) []byte {
 }
 
 // New takes the normalized execution endpoint and the actual resolved model.
-func New(pool *pgxpool.Pool, backend, base, name, key, encryptionKey string) (*Backend, error) {
+func New(pool *pgxpool.Pool, backend, base, name, key string, secrets *secretstore.Ring) (*Backend, error) {
 	u, err := url.Parse(base)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return nil, errors.New("invalid inference endpoint")
 	}
 	credential := "keyless"
 	if key != "" {
-		secret, err := hex.DecodeString(encryptionKey)
-		if err != nil || len(secret) != 32 {
-			return nil, errors.New("invalid inference encryption key")
+		secret, err := secrets.Derive("llm.credential")
+		if err != nil {
+			return nil, err
 		}
 		h := hmac.New(sha256.New, secret)
 		h.Write([]byte("skadia.llm.credential.v1\x00"))

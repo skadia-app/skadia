@@ -197,7 +197,7 @@ func TestService_BuiltinRefusals(t *testing.T) {
 
 func TestService_SettingsRoundTrip(t *testing.T) {
 	env := newEngineTestEnv(t)
-	store := settings.NewSettingsStore(&database.DB{Pool: env.pool}, "", "local")
+	store := settings.NewSettingsStore(&database.DB{Pool: env.pool}, nil, "local")
 	t.Cleanup(func() {
 		_, _ = env.pool.Exec(context.Background(), `DELETE FROM server_settings WHERE key LIKE 'tasks.%'`)
 	})

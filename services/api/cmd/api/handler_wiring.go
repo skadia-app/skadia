@@ -27,10 +27,6 @@ func newHandlerConfig(cfg *config.Config, backends storageBackends, store *shado
 		// Log at Error level so it is clearly visible in logs; no os.Exit to allow dev startup.
 		slog.Error("SECURITY: ML_CALLBACK_SECRET is not set — the /internal/ml-callback endpoint is unavailable until configured")
 	}
-	if cfg.KomootEncryptionKey == "" {
-		slog.Warn("KOMOOT_ENCRYPTION_KEY is not set — Komoot import will be unavailable until configured")
-	}
-
 	return &handler.HandlerConfig{
 		DeploymentProfile:       cfg.DeploymentProfile,
 		DeploymentProfileSource: cfg.DeploymentProfileSource,
@@ -38,8 +34,7 @@ func newHandlerConfig(cfg *config.Config, backends storageBackends, store *shado
 		APIReplicaCount:         cfg.APIReplicaCount,
 		SharedStorage:           cfg.SharedStorage,
 		StorageMode:             cfg.StorageMode,
-		LLMEncryptionKey:        cfg.LLMEncryptionKey,
-		SettingsEncryptionKey:   cfg.SettingsEncryptionKey,
+		Secrets:                 cfg.Secrets,
 		LLMContextWindow:        cfg.LLMContextWindow,
 		LLMEndpointPolicy:       cfg.LLMEndpointPolicy,
 		MLServiceURL:            cfg.MLServiceURL,
@@ -47,7 +42,6 @@ func newHandlerConfig(cfg *config.Config, backends storageBackends, store *shado
 		MLLLMBrokerToken:        cfg.MLLLMBrokerToken,
 		BRouterURL:              cfg.BRouterURL,
 		BadRouterProfilesKnown:  true,
-		KomootEncryptionKey:     cfg.KomootEncryptionKey,
 		RoutingGraphPath:        cfg.RoutingGraphPath,
 		RoutingTimeout:          parseDuration(os.Getenv("ROUTING_TIMEOUT"), 30*time.Second),
 		MaxUploadSize:           cfg.MaxUploadSize,
@@ -101,7 +95,7 @@ func newMapProxy(cfg *config.Config) (*mapproxy.Proxy, error) {
 		return nil, err
 	}
 	return mapproxy.New(mapproxy.Config{
-		Allowlist: allowlist, Secret: cfg.JWTSecretBytes, EncryptionKey: cfg.SettingsEncryptionKey,
+		Allowlist: allowlist, Secret: cfg.JWTSecretBytes, Secrets: cfg.Secrets,
 	}), nil
 }
 
@@ -180,7 +174,7 @@ func subscribeDocuments(ctx context.Context, h *handler.Handler, pub *event.Publ
 
 func wireAuth(ctx context.Context, h *handler.Handler, cfg *config.Config, settingsStore *settings.SettingsStore, artifactStore gdprartifacts.Store) *auth.Handler {
 	db := h.DB
-	authMailer := auth.NewMailerWithDB(db, settingsStore, cfg.SettingsEncryptionKey)
+	authMailer := auth.NewMailerWithDB(db, settingsStore, cfg.Secrets)
 	authRL := middleware.NewRateLimiter(ctx)
 	authHandler := auth.NewHandler(db, cfg, settingsStore, authMailer, authRL, ctx)
 	authHandler.ShadowFS = h.ShadowFS

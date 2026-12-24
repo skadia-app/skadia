@@ -27,7 +27,7 @@ func TestGetLibraryDirResponseShape(t *testing.T) {
 
 	// Wire settings — inline SettingsStore with the test pool.
 	db := &database.DB{Pool: pool}
-	store := settings.NewSettingsStore(db, "", "local")
+	store := settings.NewSettingsStore(db, nil, "local")
 
 	// Upsert the setting so store.Get returns "true".
 	_, err := pool.Exec(context.Background(),
@@ -101,7 +101,7 @@ func TestGetLibraryDirLockdownReason(t *testing.T) {
 	userID := insertTestUser(t, pool)
 
 	db := &database.DB{Pool: pool}
-	store := settings.NewSettingsStore(db, "", "local")
+	store := settings.NewSettingsStore(db, nil, "local")
 
 	// Set user_can_edit_dir_name = "false".
 	_, err := pool.Exec(context.Background(),
@@ -147,7 +147,7 @@ func TestGetLibraryDirS3BackendReason(t *testing.T) {
 	userID := insertTestUser(t, pool)
 
 	db := &database.DB{Pool: pool}
-	store := settings.NewSettingsStore(db, "", "s3")
+	store := settings.NewSettingsStore(db, nil, "s3")
 
 	// Even with user_can_edit_dir_name = "true", s3 wins in priority.
 	_, err := pool.Exec(context.Background(),
@@ -200,7 +200,7 @@ func TestGetFileSchemasContextBasic(t *testing.T) {
 	userID := insertTestUser(t, pool)
 
 	db := &database.DB{Pool: pool}
-	store := settings.NewSettingsStore(db, "", "local")
+	store := settings.NewSettingsStore(db, nil, "local")
 
 	// Set user_can_edit_schemas = "true".
 	_, err := pool.Exec(context.Background(),
@@ -362,7 +362,7 @@ func TestUpdateLibraryDirLockdown403(t *testing.T) {
 	userID := insertTestUser(t, pool)
 
 	db := &database.DB{Pool: pool}
-	store := settings.NewSettingsStore(db, "", "local")
+	store := settings.NewSettingsStore(db, nil, "local")
 
 	// Set user_can_edit_dir_name = "false" → gate must block.
 	_, err := pool.Exec(context.Background(),
@@ -406,7 +406,7 @@ func TestGetFileSchemasResponseIsArrayWithNewFields(t *testing.T) {
 	userID := insertTestUser(t, pool)
 
 	db := &database.DB{Pool: pool}
-	store := settings.NewSettingsStore(db, "", "local")
+	store := settings.NewSettingsStore(db, nil, "local")
 	if err := store.Reload(context.Background()); err != nil {
 		t.Fatalf("reload settings: %v", err)
 	}
@@ -460,7 +460,7 @@ func TestUpdateFileSchemaPIIRejected(t *testing.T) {
 	userID := insertTestUser(t, pool)
 
 	db := &database.DB{Pool: pool}
-	store := settings.NewSettingsStore(db, "", "local")
+	store := settings.NewSettingsStore(db, nil, "local")
 
 	// Enable user_can_edit_schemas so the gate passes, then hit PII check.
 	_, err := pool.Exec(context.Background(),
@@ -514,7 +514,7 @@ func TestUpdateFileSchemaLockdown(t *testing.T) {
 	userID := insertTestUser(t, pool)
 
 	db := &database.DB{Pool: pool}
-	store := settings.NewSettingsStore(db, "", "local")
+	store := settings.NewSettingsStore(db, nil, "local")
 
 	// Set user_can_edit_schemas = "false" → gate must block.
 	_, err := pool.Exec(context.Background(),
@@ -566,7 +566,7 @@ func TestUpdateShadowFSSettingsCompatLockdown(t *testing.T) {
 	userID := insertTestUser(t, pool)
 
 	db := &database.DB{Pool: pool}
-	store := settings.NewSettingsStore(db, "", "local")
+	store := settings.NewSettingsStore(db, nil, "local")
 
 	_, err := pool.Exec(context.Background(),
 		`INSERT INTO server_settings (key, value, encrypted, updated_at) VALUES ($1, $2, false, NOW())
@@ -612,7 +612,7 @@ func TestUpdateShadowFSSettingsCompatPII(t *testing.T) {
 	userID := insertTestUser(t, pool)
 
 	db := &database.DB{Pool: pool}
-	store := settings.NewSettingsStore(db, "", "local")
+	store := settings.NewSettingsStore(db, nil, "local")
 
 	// Enable schema edits so the lockdown gate passes — PII gate must still fire.
 	_, err := pool.Exec(context.Background(),
@@ -658,7 +658,7 @@ func TestUpdateLibraryDirS3Backend403(t *testing.T) {
 	userID := insertTestUser(t, pool)
 
 	db := &database.DB{Pool: pool}
-	store := settings.NewSettingsStore(db, "", "s3")
+	store := settings.NewSettingsStore(db, nil, "s3")
 
 	// Even with user_can_edit_dir_name = "true", s3 backend wins.
 	_, err := pool.Exec(context.Background(),

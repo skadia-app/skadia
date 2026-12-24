@@ -19,7 +19,6 @@ import (
 
 	agenteval "github.com/skadia-app/skadia/services/api/internal/agent/eval"
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
-	"github.com/skadia-app/skadia/services/api/internal/crypto"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -64,7 +63,14 @@ func (h *Handler) PutLLMConfigRole(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if update.APIKeyState == model.LLMAPIKeyStateSet {
-		enc, err := crypto.Encrypt(strings.TrimSpace(*update.APIKey), h.llmEncryptionKey())
+		if !h.requireEncryptionKey(w, r) {
+			return
+		}
+		var enc string
+		place, err := model.LLMKeyBinding(role, update.BackendType, update.APIBase)
+		if err == nil {
+			enc, err = h.secrets().Seal(place, strings.TrimSpace(*update.APIKey))
+		}
 		if err != nil {
 			slog.Error("failed to encrypt API key", "error", err)
 			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to encrypt API key", r.URL.Path)
@@ -178,13 +184,6 @@ func (h *Handler) llmContextWindowFallback() int {
 	return h.Config.LLMContextWindow
 }
 
-func (h *Handler) llmEncryptionKey() string {
-	if h == nil || h.Config == nil {
-		return ""
-	}
-	return h.Config.LLMEncryptionKey
-}
-
 func (h *Handler) llmEndpointPolicy() *model.LLMEndpointPolicy {
 	if h == nil || h.Config == nil {
 		return nil
@@ -213,7 +212,7 @@ func (h *Handler) resolveAdminLLMKey(ctx context.Context, role, backendType, nor
 	if !cfg.HasAPIKey || cfg.BackendType != backendType || normalizedAPIBaseString(cfg.BackendType, cfg.APIBase, h.llmEndpointPolicy()) != normalizedAPIBase || strings.TrimSpace(enc) == "" {
 		return "", nil
 	}
-	return crypto.Decrypt(enc, h.llmEncryptionKey())
+	return model.OpenLLMKey(h.secrets(), cfg, enc)
 }
 
 // PatchLLMConfigEvalWaiver records an explicit admin acknowledgment for a role

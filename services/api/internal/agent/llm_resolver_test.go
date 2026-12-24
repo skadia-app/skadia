@@ -4,18 +4,32 @@ import (
 	"context"
 	"errors"
 	"maps"
-	"strings"
 	"testing"
 
-	"github.com/skadia-app/skadia/services/api/internal/crypto"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/secretstore"
+	"github.com/skadia-app/skadia/services/api/internal/secretstore/secretstoretest"
 )
 
-var testLLMKey = strings.Repeat("0123456789abcdef", 4)
+var testSecrets = secretstoretest.Ring(1)
+
+// sealedKeys returns the stored API key of the tool agent role.
+func sealedKeys(t *testing.T, backendType, apiBase, key string) map[string]string {
+	t.Helper()
+	place, err := model.LLMKeyBinding(model.LLMRoleToolAgent, backendType, &apiBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := testSecrets.Seal(place, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return map[string]string{model.LLMRoleToolAgent: sealed}
+}
 
 func TestLLMResolverErrorsWhenRoleHasNoUsableSystemConfig(t *testing.T) {
 	resolver := NewLLMResolver(fakeLLMStore{}, LLMResolverConfig{
-		EncryptionKey: testLLMKey,
+		Secrets: testSecrets,
 	})
 
 	if _, err := resolver.Resolve(context.Background(), "user-1", "tool_agent"); err == nil {
@@ -24,10 +38,6 @@ func TestLLMResolverErrorsWhenRoleHasNoUsableSystemConfig(t *testing.T) {
 }
 
 func TestLLMResolverUsesPassedSystemRoleConfig(t *testing.T) {
-	enc, err := crypto.Encrypt("system-key", testLLMKey)
-	if err != nil {
-		t.Fatalf("Encrypt: %v", err)
-	}
 	apiBase := "http://system.example/v1"
 	modelName := "system-model"
 	resolver := NewLLMResolver(fakeLLMStore{
@@ -41,9 +51,9 @@ func TestLLMResolverUsesPassedSystemRoleConfig(t *testing.T) {
 			EvalStatus:  model.LLMEvalStatusPassed,
 			EvalReport:  evalIdentityReport("tool_agent", "llama_server", "system.example", modelName),
 		}},
-		keys: map[string]string{"tool_agent": enc},
+		keys: sealedKeys(t, "llama_server", apiBase, "system-key"),
 	}, LLMResolverConfig{
-		EncryptionKey: testLLMKey,
+		Secrets: testSecrets,
 	})
 
 	got, err := resolver.Resolve(context.Background(), "user-1", "tool_agent")
@@ -66,7 +76,7 @@ func TestLLMResolverAllowsLocalBackendWithoutAPIKey(t *testing.T) {
 			EvalStatus:  model.LLMEvalStatusPassed,
 			EvalReport:  evalIdentityReport("tool_agent", "llama_server", "system.example", modelName),
 		}},
-	}, LLMResolverConfig{EncryptionKey: testLLMKey})
+	}, LLMResolverConfig{Secrets: testSecrets})
 
 	got, err := resolver.Resolve(context.Background(), "user-1", "tool_agent")
 	if err != nil {
@@ -89,7 +99,7 @@ func TestLLMResolverDoesNotInheritEnvAPIKeyForDBRole(t *testing.T) {
 			EvalReport:  evalIdentityReport("tool_agent", "llama_server", "system.example", modelName),
 		}},
 	}, LLMResolverConfig{
-		EncryptionKey: testLLMKey,
+		Secrets: testSecrets,
 	})
 
 	got, err := resolver.Resolve(context.Background(), "user-1", "tool_agent")
@@ -117,7 +127,7 @@ func TestLLMResolverUsesRoleContextWindowBeforeFallback(t *testing.T) {
 			EvalReport:    evalIdentityReportWithContext("tool_agent", "llama_server", "system.example", modelName, contextWindow),
 		}},
 	}, LLMResolverConfig{
-		EncryptionKey: testLLMKey,
+		Secrets:       testSecrets,
 		ContextWindow: 8000,
 	})
 
@@ -142,7 +152,7 @@ func TestLLMResolverUsesFallbackContextWindowWhenRoleUnset(t *testing.T) {
 			EvalReport:  evalIdentityReportWithContext("tool_agent", "llama_server", "system.example", modelName, 8000),
 		}},
 	}, LLMResolverConfig{
-		EncryptionKey: testLLMKey,
+		Secrets:       testSecrets,
 		ContextWindow: 8000,
 	})
 
@@ -168,7 +178,7 @@ func TestLLMResolverAllowsEnabledRoleRegardlessOfStaleEvalIdentity(t *testing.T)
 			EvalStatus:    model.LLMEvalStatusUntested,
 		}},
 	}, LLMResolverConfig{
-		EncryptionKey: testLLMKey,
+		Secrets:       testSecrets,
 		ContextWindow: 8000,
 	})
 
@@ -193,7 +203,7 @@ func TestLLMResolverAcceptsLegacyDefaultContextWindowIdentityWhenRoleContextUnse
 			EvalReport:  evalIdentityReport("tool_agent", "llama_server", "system.example", modelName),
 		}},
 	}, LLMResolverConfig{
-		EncryptionKey: testLLMKey,
+		Secrets:       testSecrets,
 		ContextWindow: 8000,
 	})
 
@@ -205,10 +215,6 @@ func TestLLMResolverAcceptsLegacyDefaultContextWindowIdentityWhenRoleContextUnse
 }
 
 func TestLLMResolverResolvesAnthropicBackend(t *testing.T) {
-	enc, err := crypto.Encrypt("sk-ant-secret", testLLMKey)
-	if err != nil {
-		t.Fatalf("Encrypt: %v", err)
-	}
 	apiBase := "https://api.anthropic.com/v1"
 	modelName := "claude-model"
 	resolver := NewLLMResolver(fakeLLMStore{
@@ -221,9 +227,9 @@ func TestLLMResolverResolvesAnthropicBackend(t *testing.T) {
 			Enabled:     true,
 			EvalStatus:  model.LLMEvalStatusUntested,
 		}},
-		keys: map[string]string{"tool_agent": enc},
+		keys: sealedKeys(t, model.LLMBackendAnthropic, apiBase, "sk-ant-secret"),
 	}, LLMResolverConfig{
-		EncryptionKey: testLLMKey,
+		Secrets:       testSecrets,
 		ContextWindow: 16000,
 	})
 
@@ -248,7 +254,7 @@ func TestLLMResolverFailsClosedWhenMarkedAPIKeyCannotBeLoaded(t *testing.T) {
 			EvalStatus:  model.LLMEvalStatusPassed,
 			EvalReport:  evalIdentityReport("tool_agent", "llama_server", "system.example", modelName),
 		}},
-	}, LLMResolverConfig{EncryptionKey: testLLMKey})
+	}, LLMResolverConfig{Secrets: testSecrets})
 
 	if _, err := resolver.Resolve(context.Background(), "user-1", "tool_agent"); err == nil {
 		t.Fatal("Resolve returned nil error, want fail-closed key retrieval error")
@@ -268,7 +274,7 @@ func TestLLMResolverNormalizesOllamaRuntimeBaseToOpenAICompatibleV1(t *testing.T
 			EvalStatus:  model.LLMEvalStatusPassed,
 			EvalReport:  evalIdentityReport("tool_agent", "ollama", "ollama:11434", modelName),
 		}},
-	}, LLMResolverConfig{EncryptionKey: testLLMKey})
+	}, LLMResolverConfig{Secrets: testSecrets})
 
 	got, err := resolver.Resolve(context.Background(), "user-1", "tool_agent")
 	if err != nil {
@@ -291,7 +297,7 @@ func TestLLMResolverAllowsEnabledRoleWithFailedEvalStatus(t *testing.T) {
 			Enabled:     true,
 			EvalStatus:  model.LLMEvalStatusFailed,
 		}},
-	}, LLMResolverConfig{EncryptionKey: testLLMKey})
+	}, LLMResolverConfig{Secrets: testSecrets})
 
 	got, err := resolver.Resolve(context.Background(), "user-1", "tool_agent")
 	if err != nil {
@@ -315,7 +321,7 @@ func TestLLMResolverAcceptsWaivedSystemRoleWithAdminReason(t *testing.T) {
 				"admin_reason": "temporary operator waiver",
 			}),
 		}},
-	}, LLMResolverConfig{EncryptionKey: testLLMKey})
+	}, LLMResolverConfig{Secrets: testSecrets})
 
 	got, err := resolver.Resolve(context.Background(), "user-1", "tool_agent")
 	if err != nil {
@@ -335,7 +341,7 @@ func TestLLMResolverRejectsIncompleteBackendType(t *testing.T) {
 			Enabled:    true,
 			EvalStatus: model.LLMEvalStatusUntested,
 		}},
-	}, LLMResolverConfig{EncryptionKey: testLLMKey})
+	}, LLMResolverConfig{Secrets: testSecrets})
 
 	if _, err := resolver.Resolve(context.Background(), "user-1", "tool_agent"); !errors.Is(err, ErrLLMRoleIncomplete) {
 		t.Fatalf("Resolve err = %v, want ErrLLMRoleIncomplete", err)
@@ -364,7 +370,7 @@ func TestLLMResolverUserModelOverrideRequiresEvaluatedTuple(t *testing.T) {
 			ModelName: &userModel,
 		}},
 	}, LLMResolverConfig{
-		EncryptionKey: testLLMKey,
+		Secrets: testSecrets,
 	})
 
 	got, err := resolver.Resolve(context.Background(), "user-1", "tool_agent")
@@ -393,7 +399,7 @@ func TestLLMResolverFallsBackOnUnevaluatedUserModelOverride(t *testing.T) {
 			Role:      "tool_agent",
 			ModelName: &userModel,
 		}},
-	}, LLMResolverConfig{EncryptionKey: testLLMKey})
+	}, LLMResolverConfig{Secrets: testSecrets})
 
 	got, err := resolver.Resolve(context.Background(), "user-1", "tool_agent")
 	if err != nil {
@@ -402,11 +408,24 @@ func TestLLMResolverFallsBackOnUnevaluatedUserModelOverride(t *testing.T) {
 	assertLLMConfig(t, got, LLMConfig{BaseURL: apiBase, Model: systemModel, BackendType: "llama_server"})
 }
 
-func TestLLMResolverErrorsWhenEncryptedSystemKeyNeedsMissingEncryptionKey(t *testing.T) {
-	enc, err := crypto.Encrypt("system-key", testLLMKey)
-	if err != nil {
-		t.Fatalf("Encrypt: %v", err)
+// A key is not sent to an address that was changed without entering it again.
+func TestLLMResolverErrorsWhenAPIKeyWasStoredForAnotherAddress(t *testing.T) {
+	apiBase := "http://system.example/v1"
+	modelName := "system-model"
+	resolver := NewLLMResolver(fakeLLMStore{
+		system: []model.LLMSystemConfig{{
+			Role: "tool_agent", BackendType: "llama_server", APIBase: &apiBase, ModelName: &modelName, HasAPIKey: true, Enabled: true,
+			EvalStatus: model.LLMEvalStatusPassed, EvalReport: evalIdentityReport("tool_agent", "llama_server", "system.example", modelName),
+		}},
+		keys: sealedKeys(t, "llama_server", "http://other.example/v1", "system-key"),
+	}, LLMResolverConfig{Secrets: testSecrets})
+
+	if _, err := resolver.Resolve(t.Context(), "user-1", "tool_agent"); !errors.Is(err, secretstore.ErrUnreadable) {
+		t.Fatalf("got %v", err)
 	}
+}
+
+func TestLLMResolverErrorsWhenEncryptedSystemKeyNeedsMissingEncryptionKey(t *testing.T) {
 	apiBase := "http://system.example/v1"
 	systemModel := "system-model"
 	resolver := NewLLMResolver(fakeLLMStore{
@@ -420,7 +439,7 @@ func TestLLMResolverErrorsWhenEncryptedSystemKeyNeedsMissingEncryptionKey(t *tes
 			EvalStatus:  model.LLMEvalStatusPassed,
 			EvalReport:  evalIdentityReport("tool_agent", "llama_server", "system.example", systemModel),
 		}},
-		keys: map[string]string{"tool_agent": enc},
+		keys: sealedKeys(t, "llama_server", apiBase, "system-key"),
 	}, LLMResolverConfig{})
 
 	if _, err := resolver.Resolve(context.Background(), "user-1", "tool_agent"); err == nil {
@@ -446,7 +465,7 @@ func TestLLMResolverFallsBackToSystemDefaultOnUnevaluatedUserOverride(t *testing
 			Role:      "tool_agent",
 			ModelName: &overrideModel,
 		}},
-	}, LLMResolverConfig{EncryptionKey: testLLMKey})
+	}, LLMResolverConfig{Secrets: testSecrets})
 
 	got, err := resolver.Resolve(context.Background(), "user-1", "tool_agent")
 	if err != nil {
@@ -458,7 +477,7 @@ func TestLLMResolverFallsBackToSystemDefaultOnUnevaluatedUserOverride(t *testing
 }
 
 func TestLLMResolverRejectsLiteralDefaultRole(t *testing.T) {
-	resolver := NewLLMResolver(fakeLLMStore{}, LLMResolverConfig{EncryptionKey: testLLMKey})
+	resolver := NewLLMResolver(fakeLLMStore{}, LLMResolverConfig{Secrets: testSecrets})
 
 	if _, err := resolver.Resolve(context.Background(), "user-1", "default"); err == nil {
 		t.Fatal("Resolve accepted legacy default role")

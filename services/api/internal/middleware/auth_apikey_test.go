@@ -344,7 +344,7 @@ func TestAPIKeyAuth_StatesSettingsRateLimitsAndTouch(t *testing.T) {
 
 	// 4. Settings gate: auth.api_keys_enabled=false returns 403 api_keys_disabled.
 	t.Setenv("AUTH_API_KEYS_ENABLED", "false")
-	st := settings.NewSettingsStore(db, "", "local")
+	st := settings.NewSettingsStore(db, nil, "local")
 	disabledMW := middleware.NewAuthMiddleware(secret, db, st, rl, context.Background())
 	reqDis := httptest.NewRequest(http.MethodGet, "/api/v1/activities", nil)
 	reqDis.Header.Set("X-API-Key", validKey)

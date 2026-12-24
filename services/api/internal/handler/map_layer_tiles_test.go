@@ -41,9 +41,9 @@ func newTestMapProxy(t *testing.T, upstream http.HandlerFunc) *mapproxy.Proxy {
 		t.Fatal(err)
 	}
 	return mapproxy.New(mapproxy.Config{
-		Allowlist:     allowlist,
-		Secret:        []byte("test"),
-		EncryptionKey: testSettingsKey,
+		Allowlist: allowlist,
+		Secret:    []byte("test"),
+		Secrets:   testSecrets,
 		Lookup: func(_ context.Context, host string) ([]string, error) {
 			switch host {
 			case homeMapHost, secretMapHost:

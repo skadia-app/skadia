@@ -15,8 +15,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
-	"github.com/skadia-app/skadia/services/api/internal/crypto"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/secretstore/secretstoretest"
 )
 
 func TestIdentityIncludesRoleProviderHostAndModel(t *testing.T) {
@@ -448,9 +448,14 @@ func TestWireClientExecutesAnthropicMessagesCase(t *testing.T) {
 func TestRunnerDecryptsConfiguredAPIKeyForEvalClient(t *testing.T) {
 	apiBase := "http://llm.example.test/v1"
 	modelName := "candidate-model"
-	enc, err := crypto.Encrypt("plain-api-key", testEvalEncryptionKey)
+	secrets := secretstoretest.Ring(1)
+	place, err := model.LLMKeyBinding(model.LLMRoleToolAgent, "openai", &apiBase)
 	if err != nil {
-		t.Fatalf("Encrypt: %v", err)
+		t.Fatal(err)
+	}
+	enc, err := secrets.Seal(place, "plain-api-key")
+	if err != nil {
+		t.Fatalf("Seal: %v", err)
 	}
 	store := &fakeStore{
 		system: []model.LLMSystemConfig{{
@@ -469,7 +474,7 @@ func TestRunnerDecryptsConfiguredAPIKeyForEvalClient(t *testing.T) {
 	}}
 
 	_, err = NewRunner(store, client, RunnerOptions{
-		EncryptionKey: testEvalEncryptionKey,
+		Secrets: secrets,
 		Cases: []Case{{
 			ID:           "de",
 			Category:     CategoryGermanFactual,
@@ -752,8 +757,6 @@ func TestWireClientNormalizesStopFinishReasonWithToolCallsWithoutPromotingLength
 		})
 	}
 }
-
-var testEvalEncryptionKey = strings.Repeat("0123456789abcdef", 4)
 
 type fakeStore struct {
 	system              []model.LLMSystemConfig

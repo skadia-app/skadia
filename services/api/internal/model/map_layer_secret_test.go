@@ -9,10 +9,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/skadia-app/skadia/services/api/internal/crypto"
+	"github.com/skadia-app/skadia/services/api/internal/secretstore/secretstoretest"
 )
 
-var testEncryptionKey = strings.Repeat("0a", 32)
+const testUser = "11111111-2222-4333-8444-555555555555"
+
+var testSecrets = secretstoretest.Ring(1)
 
 const (
 	homeTemplate   = "http://nas.example.org:8080/{z}/{x}/{y}.png"
@@ -24,7 +26,7 @@ const (
 func withKey(t *testing.T, values map[string]any, secret string) map[string]any {
 	t.Helper()
 	values["auth_secret"] = secret
-	if err := SealMapLayerSecret(values, testEncryptionKey); err != nil {
+	if err := SealMapLayerSecret(values, testSecrets, OwnMapLayer, testUser); err != nil {
 		t.Fatal(err)
 	}
 	return values
@@ -47,16 +49,16 @@ func TestSealMapLayerSecret(t *testing.T) {
 		"space before": " key", "space after": "key ", "only a space": " ",
 	} {
 		values := map[string]any{"auth_secret": value}
-		if got := fieldErrorCode(SealMapLayerSecret(values, testEncryptionKey)); got != "invalid_secret" {
+		if got := fieldErrorCode(SealMapLayerSecret(values, testSecrets, OwnMapLayer, testUser)); got != "invalid_secret" {
 			t.Errorf("%s: code %q", name, got)
 		}
 	}
 	for _, values := range []map[string]any{{}, {"auth_secret": nil}} {
-		if err := SealMapLayerSecret(values, ""); err != nil {
+		if err := SealMapLayerSecret(values, nil, OwnMapLayer, testUser); err != nil {
 			t.Errorf("%v: %v", values, err)
 		}
 	}
-	err := SealMapLayerSecret(map[string]any{"auth_secret": "unique-key"}, "")
+	err := SealMapLayerSecret(map[string]any{"auth_secret": "unique-key"}, nil, OwnMapLayer, testUser)
 	if got := fieldErrorCode(err); got != "encryption_not_configured" || strings.Contains(err.Error(), "unique-key") {
 		t.Errorf("without a server key: %v", err)
 	}
@@ -68,7 +70,7 @@ func TestSealMapLayerSecret(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plain, err := crypto.Decrypt(*layer.Secret.Encrypted, testEncryptionKey); err != nil || plain != secret {
+	if plain, err := layer.Secret.Open(testSecrets, OwnMapLayer, testUser); err != nil || plain != secret {
 		t.Errorf("decrypted %q, %v", plain, err)
 	}
 	if *layer.AuthHeader != "X-Api-Key" || !slices.Equal(layer.Secret.Origins, []string{homeOrigin}) {

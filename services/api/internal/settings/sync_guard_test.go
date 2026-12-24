@@ -42,6 +42,8 @@ func TestEnvVarSync_ComposeVarsInEnvExample(t *testing.T) {
 		"S3_ACCESS_KEY_FILE":            true,
 		"S3_SECRET_KEY_FILE":            true,
 		"JWT_SECRET_FILE":               true,
+		"ENCRYPTION_KEY_FILE":           true,
+		"ENCRYPTION_KEY_PREVIOUS_FILE":  true,
 		"OAUTH_ENCRYPTION_KEY_FILE":     true,
 		"STRAVA_CLIENT_SECRET_FILE":     true,
 		"GOOGLE_CLIENT_SECRET_FILE":     true,
@@ -149,6 +151,8 @@ func TestEnvVarSync_SecretsInSetupScript(t *testing.T) {
 		"GARAGE_ACCESS_KEY":    true,
 		"GARAGE_SECRET_KEY":    true,
 		"SMTP_PASSWORD":        true,
+		// Optional while setup.sh generates the older variables.
+		"ENCRYPTION_KEY": true,
 		// Falls back to OAUTH_ENCRYPTION_KEY at runtime — not auto-generated.
 		"SETTINGS_ENCRYPTION_KEY": true,
 		// Has a dev default in .env.example — user must change for production.

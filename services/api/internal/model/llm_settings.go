@@ -3,12 +3,15 @@ package model
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/secretstore"
 )
 
 const (
@@ -546,12 +549,44 @@ func SameLLMAPIBase(a, b *string) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
-	left, _, err := parseLLMAPIBase(strings.TrimSpace(*a))
+	left, err := canonicalLLMAPIBase(a)
 	if err != nil {
 		return false
 	}
-	right, _, err := parseLLMAPIBase(strings.TrimSpace(*b))
-	return err == nil && left.String() == right.String()
+	right, err := canonicalLLMAPIBase(b)
+	return err == nil && left == right
+}
+
+func canonicalLLMAPIBase(address *string) (string, error) {
+	if address == nil {
+		return "", errors.New("api_base is missing")
+	}
+	parsed, _, err := parseLLMAPIBase(strings.TrimSpace(*address))
+	if err != nil {
+		return "", err
+	}
+	return parsed.String(), nil
+}
+
+// LLMKeyBinding is the place of the API key of a model role. The key is bound to
+// the address it is sent to, in the form SameLLMAPIBase compares, so it stays
+// readable when only the spelling of the address changes. Without a usable
+// address a key has no place.
+func LLMKeyBinding(role, backendType string, address *string) (secretstore.Binding, error) {
+	canonical, err := canonicalLLMAPIBase(address)
+	if err != nil {
+		return secretstore.Binding{}, err
+	}
+	return secretstore.ModelRole(role, backendType, canonical), nil
+}
+
+// OpenLLMKey decrypts the API key stored with the configuration of a role.
+func OpenLLMKey(secrets *secretstore.Ring, cfg LLMSystemConfig, stored string) (string, error) {
+	place, err := LLMKeyBinding(cfg.Role, cfg.BackendType, cfg.APIBase)
+	if err != nil {
+		return "", err
+	}
+	return secrets.Open(place, stored)
 }
 
 func parseLLMAPIBase(raw string) (*url.URL, string, error) {

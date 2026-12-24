@@ -24,10 +24,12 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/outbound/outboundtest"
+	"github.com/skadia-app/skadia/services/api/internal/secretstore/secretstoretest"
 )
 
-// testEncryptionKey has the form of SETTINGS_ENCRYPTION_KEY.
-var testEncryptionKey = strings.Repeat("0a", 32)
+const testUser = "11111111-2222-4333-8444-555555555555"
+
+var testSecrets = secretstoretest.Ring(1)
 
 const (
 	publicIP = "8.8.4.4"
@@ -52,9 +54,9 @@ func testProxy(t *testing.T, srv *httptest.Server, allowed string, addresses map
 		t.Fatal(err)
 	}
 	p := New(Config{
-		Allowlist:     allowlist,
-		Secret:        []byte("test"),
-		EncryptionKey: testEncryptionKey,
+		Allowlist: allowlist,
+		Secret:    []byte("test"),
+		Secrets:   testSecrets,
 		Lookup: func(_ context.Context, host string) ([]string, error) {
 			if address, ok := addresses[host]; ok {
 				return strings.Split(address, ","), nil
@@ -86,7 +88,7 @@ func fetch(t *testing.T, p *Proxy, scope model.MapLayerScope, address string) (*
 
 func fetchLayer(t *testing.T, p *Proxy, scope model.MapLayerScope, layer *model.MapLayerFields) (*Tile, *Error) {
 	t.Helper()
-	tile, err := p.Fetch(t.Context(), scope, layer, model.TileCoordinate{Z: 3, X: 4, Y: 2})
+	tile, err := p.Fetch(t.Context(), scope, testUser, layer, model.TileCoordinate{Z: 3, X: 4, Y: 2})
 	if err == nil {
 		return tile, nil
 	}
@@ -465,7 +467,7 @@ func TestFetch_ClientGivesUp(t *testing.T) {
 	p := testProxy(t, srv, "nas.example.org:80", nil)
 	ctx, cancel := context.WithCancel(t.Context())
 	go func() { <-started; cancel() }()
-	_, err := p.Fetch(ctx, model.InstanceMapLayer, layerAt("http://nas.example.org/{z}/{x}/{y}.png"), model.TileCoordinate{})
+	_, err := p.Fetch(ctx, model.InstanceMapLayer, testUser, layerAt("http://nas.example.org/{z}/{x}/{y}.png"), model.TileCoordinate{})
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("got %v", err)
 	}
@@ -501,7 +503,7 @@ func TestFetch_LimitsConnectionsOfAbortedRequests(t *testing.T) {
 		var requests sync.WaitGroup
 		for range maxConnsPerServer {
 			requests.Go(func() {
-				_, _ = p.Fetch(ctx, model.InstanceMapLayer, layerAt("http://nas.example.org/{z}/{x}/{y}.png"), model.TileCoordinate{})
+				_, _ = p.Fetch(ctx, model.InstanceMapLayer, testUser, layerAt("http://nas.example.org/{z}/{x}/{y}.png"), model.TileCoordinate{})
 			})
 		}
 		select {
@@ -538,7 +540,7 @@ func TestFetch_QueueIsNoFailureOfTheServer(t *testing.T) {
 		var requests sync.WaitGroup
 		for range 5 * maxConnsPerServer {
 			requests.Go(func() {
-				_, err := p.Fetch(t.Context(), model.InstanceMapLayer, layerAt("https://maps.example.org/{z}/{x}/{y}.png"), model.TileCoordinate{})
+				_, err := p.Fetch(t.Context(), model.InstanceMapLayer, testUser, layerAt("https://maps.example.org/{z}/{x}/{y}.png"), model.TileCoordinate{})
 				failure, _ := errors.AsType[*Error](err)
 				switch {
 				case err == nil:

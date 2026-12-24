@@ -11,8 +11,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmstate"
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
-	"github.com/skadia-app/skadia/services/api/internal/crypto"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/secretstore"
 )
 
 var (
@@ -54,7 +54,7 @@ type LLMResolverConfig struct {
 	APIKey         string
 	Model          string
 	ContextWindow  int
-	EncryptionKey  string
+	Secrets        *secretstore.Ring
 	EndpointPolicy *model.LLMEndpointPolicy
 }
 
@@ -119,7 +119,7 @@ func (r *LLMResolver) Resolve(ctx context.Context, userID, role string) (LLMConf
 		if strings.TrimSpace(enc) == "" {
 			return LLMConfig{}, wrapLLMResolveError(ErrLLMRoleIncomplete, "LLM role %q is marked with an API key but no key is available", role)
 		}
-		dec, err := crypto.Decrypt(enc, r.cfg.EncryptionKey)
+		dec, err := model.OpenLLMKey(r.cfg.Secrets, system, enc)
 		if err != nil {
 			return LLMConfig{}, fmt.Errorf("decrypt system llm api key: %w", err)
 		}
@@ -147,7 +147,7 @@ func (r *LLMResolver) Resolve(ctx context.Context, userID, role string) (LLMConf
 	}
 
 	if r.cfg.Pool != nil {
-		resolved.backend, err = llmstate.New(r.cfg.Pool, resolved.BackendType, resolved.BaseURL, resolved.Model, resolved.APIKey, r.cfg.EncryptionKey)
+		resolved.backend, err = llmstate.New(r.cfg.Pool, resolved.BackendType, resolved.BaseURL, resolved.Model, resolved.APIKey, r.cfg.Secrets)
 		if err != nil {
 			return LLMConfig{}, err
 		}

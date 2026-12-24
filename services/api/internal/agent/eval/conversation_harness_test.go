@@ -22,6 +22,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
 	"github.com/skadia-app/skadia/services/api/internal/agent/tools"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/secretstore/secretstoretest"
 )
 
 const conversationFixturePath = "testdata/conversations.json"
@@ -466,8 +467,7 @@ type harnessConnection struct {
 	BaseURL       string
 	ModelName     string
 	ContextWindow int
-	APIKeyEnc     string
-	EncryptionKey string
+	APIKey        string
 	// EndpointAllowlist uses the LLM_ALLOWED_ENDPOINTS syntax; needed for
 	// local endpoints, which the SSRF policy blocks by default.
 	EndpointAllowlist string
@@ -602,13 +602,23 @@ func harnessResolver(conn harnessConnection) *agent.LLMResolver {
 		APIBase:     &base,
 		ModelName:   &modelName,
 		Enabled:     true,
-		HasAPIKey:   conn.APIKeyEnc != "",
+		HasAPIKey:   conn.APIKey != "",
 	}
 	if conn.ContextWindow > 0 {
 		window := conn.ContextWindow
 		system.ContextWindow = &window
 	}
-	resolverCfg := agent.LLMResolverConfig{EncryptionKey: conn.EncryptionKey}
+	secrets, keyEnc := secretstoretest.Ring(1), ""
+	if conn.APIKey != "" {
+		place, err := model.LLMKeyBinding(system.Role, backend, &base)
+		if err == nil {
+			keyEnc, err = secrets.Seal(place, conn.APIKey)
+		}
+		if err != nil {
+			panic(fmt.Sprintf("seal the API key: %v", err))
+		}
+	}
+	resolverCfg := agent.LLMResolverConfig{Secrets: secrets}
 	if conn.EndpointAllowlist != "" {
 		policy, err := model.ParseLLMEndpointAllowlist(conn.EndpointAllowlist)
 		if err != nil {
@@ -616,7 +626,7 @@ func harnessResolver(conn harnessConnection) *agent.LLMResolver {
 		}
 		resolverCfg.EndpointPolicy = policy
 	}
-	return agent.NewLLMResolver(fixtureLLMStore{system: system, keyEnc: conn.APIKeyEnc}, resolverCfg)
+	return agent.NewLLMResolver(fixtureLLMStore{system: system, keyEnc: keyEnc}, resolverCfg)
 }
 
 func newHarnessAgent(run harnessRun, stream agent.ChatStreamFunc) *agent.Agent {

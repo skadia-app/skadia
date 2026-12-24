@@ -14,8 +14,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/skadia-app/skadia/services/api/internal/crypto"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/secretstore"
 )
 
 // sentinelMasked is the API-visible placeholder that the frontend sends back
@@ -42,8 +42,8 @@ type CachedSetting struct {
 // All public methods are safe for concurrent use.
 type SettingsStore struct {
 	db             *database.DB
-	encryptionKey  string // hex-encoded 32-byte key; may be empty
-	storageBackend string // "local" or "s3"; set from config at startup
+	secrets        *secretstore.Ring // nil without a key
+	storageBackend string            // "local" or "s3"; set from config at startup
 	mu             sync.RWMutex
 	cache          map[string]CachedSetting
 	cacheRevision  uint64 // incremented by committed writes; protected by mu
@@ -85,7 +85,7 @@ const failedLoadBackoff = 5 * time.Second
 // NewSettingsStore creates a store and eagerly loads the cache from the DB.
 // If that load fails, the store starts from env values and conservative unavailable-state defaults.
 // storageBackend must be "local" or "s3" (mirrors config.StorageBackend).
-func NewSettingsStore(db *database.DB, encryptionKey, storageBackend string) *SettingsStore {
+func NewSettingsStore(db *database.DB, secrets *secretstore.Ring, storageBackend string) *SettingsStore {
 	// ttl is configurable via LIBRARY_SETTINGS_TTL_SECONDS env var (integer seconds).
 	// Default 30. Zero, negative and non-numeric values are ignored (keep
 	// default), so the refresh cannot be disabled this way.
@@ -102,7 +102,7 @@ func NewSettingsStore(db *database.DB, encryptionKey, storageBackend string) *Se
 
 	s := &SettingsStore{
 		db:             db,
-		encryptionKey:  encryptionKey,
+		secrets:        secrets,
 		storageBackend: storageBackend,
 		cache:          make(map[string]CachedSetting, len(AllKeys)),
 		ttl:            ttl,
@@ -350,10 +350,7 @@ func (s *SettingsStore) buildCachedSetting(kd KeyDef, dbRows map[string]struct {
 	if row, ok := dbRows[kd.Key]; ok {
 		value := row.raw
 		if row.encrypted || kd.Encrypted {
-			if s.encryptionKey == "" {
-				return CachedSetting{}, fmt.Errorf("key %q is encrypted but SETTINGS_ENCRYPTION_KEY is not configured", kd.Key)
-			}
-			plain, err := crypto.Decrypt(value, s.encryptionKey)
+			plain, err := s.secrets.Open(secretstore.Setting(kd.Key), value)
 			if err != nil {
 				return CachedSetting{}, fmt.Errorf("decrypt %q: %w", kd.Key, err)
 			}
@@ -473,7 +470,7 @@ func (s *SettingsStore) Put(ctx context.Context, updates map[string]*string, adm
 	// The per-key rules do not depend on stored values: an invalid input
 	// fails before the write takes the lock.
 	s.mu.RLock()
-	err = validateKeys(updates, s.cache, s.encryptionKey)
+	err = validateKeys(updates, s.cache, s.secrets.CanSeal())
 	s.mu.RUnlock()
 	if err != nil {
 		return nil, err
@@ -511,7 +508,7 @@ func (s *SettingsStore) Update(ctx context.Context, adminID string,
 	if len(updates) == 0 {
 		return nil, nil
 	}
-	if err := validateKeys(updates, stored, s.encryptionKey); err != nil {
+	if err := validateKeys(updates, stored, s.secrets.CanSeal()); err != nil {
 		return nil, err
 	}
 	w := Write{
@@ -572,7 +569,7 @@ func (s *SettingsStore) Update(ctx context.Context, adminID string,
 		// Encrypt if needed.
 		storeValue := v
 		if kd.Encrypted {
-			enc, encErr := crypto.Encrypt(v, s.encryptionKey)
+			enc, encErr := s.secrets.Seal(secretstore.Setting(key), v)
 			if encErr != nil {
 				return nil, fmt.Errorf("settings: encrypt %q: %w", key, encErr)
 			}
@@ -643,7 +640,7 @@ func (s *SettingsStore) invalidateCache(changed map[string]string) {
 // validateKeys checks each update on its own: a registered key, not locked
 // by an environment variable, a valid value, and an encryption key for an
 // encrypted value.
-func validateKeys(updates map[string]*string, current map[string]CachedSetting, encryptionKey string) error {
+func validateKeys(updates map[string]*string, current map[string]CachedSetting, canEncrypt bool) error {
 	for key, valPtr := range updates {
 		kd, ok := KeysByKey[key]
 		if !ok {
@@ -670,8 +667,8 @@ func validateKeys(updates map[string]*string, current map[string]CachedSetting, 
 				return fmt.Errorf("%w: %w", ErrValidation, err)
 			}
 		}
-		if kd.Encrypted && encryptionKey == "" {
-			return fmt.Errorf("cannot store encrypted setting %q: SETTINGS_ENCRYPTION_KEY is not configured: %w", key, ErrValidation)
+		if kd.Encrypted && !canEncrypt {
+			return fmt.Errorf("cannot store encrypted setting %q: ENCRYPTION_KEY is not configured: %w", key, ErrValidation)
 		}
 	}
 	return nil

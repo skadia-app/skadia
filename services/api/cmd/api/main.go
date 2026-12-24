@@ -102,7 +102,7 @@ func runServer() {
 	}
 
 	// Settings store — write-through cache over server_settings table.
-	settingsStore := settings.NewSettingsStore(db, cfg.SettingsEncryptionKey, cfg.StorageBackend)
+	settingsStore := settings.NewSettingsStore(db, cfg.Secrets, cfg.StorageBackend)
 
 	// Register the worker before any job can reference its ID. Claims
 	// start only after all task definitions and resume hooks are installed.

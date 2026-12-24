@@ -41,7 +41,7 @@ func runImportCLI(args []string) int {
 		fmt.Fprintf(os.Stderr, "import: %v\n", err)
 		return 1
 	}
-	settingsStore := settings.NewSettingsStore(db, cfg.SettingsEncryptionKey, cfg.StorageBackend)
+	settingsStore := settings.NewSettingsStore(db, cfg.Secrets, cfg.StorageBackend)
 	sfs := newStorageBackends(cfg).store(db.Pool, cfg, cfg.StorageBackend, settingsStore)
 
 	source, err := dataimport.OpenSource(*archivePath)

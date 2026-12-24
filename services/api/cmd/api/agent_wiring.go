@@ -20,7 +20,7 @@ func wireAgent(h *handler.Handler, cfg *config.Config) {
 	shutdown.Go("agent-confirmation-gc", confirmMgr.RunGC)
 	llmResolver := agent.NewLLMResolver(db, agent.LLMResolverConfig{
 		Pool:           db.Pool,
-		EncryptionKey:  cfg.LLMEncryptionKey,
+		Secrets:        cfg.Secrets,
 		ContextWindow:  cfg.LLMContextWindow,
 		EndpointPolicy: cfg.LLMEndpointPolicy,
 	})

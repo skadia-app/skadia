@@ -1,7 +1,6 @@
 package config
 
 import (
-	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"net/netip"
@@ -12,8 +11,8 @@ import (
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/enrichment/geocoding"
-
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/secretstore"
 )
 
 type Config struct {
@@ -85,14 +84,10 @@ type Config struct {
 	S3BucketMedia    string // Optional: separate bucket for media
 
 	// LLM
-	LLMEncryptionKey       string                   // 32-byte hex for AES-256-GCM API key encryption
 	LLMContextWindow       int                      // fallback context window for chat assembly
 	LLMAllowedEndpointsRaw string                   // comma-separated host:port, ip:port, or cidr:port allowlist
 	LLMEndpointPolicy      *model.LLMEndpointPolicy // parsed SSRF endpoint policy
 	LLMAllowedEndpointsErr error                    // non-nil when LLM_ALLOWED_ENDPOINTS failed to parse; enforced at HTTP server startup
-
-	// Komoot
-	KomootEncryptionKey string // 32-byte hex for AES-256-GCM password encryption
 
 	// ML Service
 	MLServiceURL     string // e.g. http://ml:8000
@@ -142,8 +137,8 @@ type Config struct {
 	SMTPFrom     string
 	SMTPTLSMode  string // starttls (default) | ssl | none
 
-	// Settings store encryption
-	SettingsEncryptionKey string // 32-byte hex for AES-256-GCM (server_settings, keys of map layers)
+	// Secrets encrypts the credentials in the database, nil without a key.
+	Secrets *secretstore.Ring
 
 	// Bootstrap admin (consumed once on first start when no users exist)
 	BootstrapAdminUser     string
@@ -282,11 +277,8 @@ func Load() (*Config, error) {
 		S3BucketActivity: os.Getenv("S3_BUCKET_ACTIVITY"),
 		S3BucketMedia:    os.Getenv("S3_BUCKET_MEDIA"),
 
-		LLMEncryptionKey:       getSecret("LLM_ENCRYPTION_KEY", ""),
 		LLMContextWindow:       parseIntDefault(os.Getenv("LLM_CONTEXT_WINDOW"), 8000),
 		LLMAllowedEndpointsRaw: strings.TrimSpace(os.Getenv("LLM_ALLOWED_ENDPOINTS")),
-
-		KomootEncryptionKey: getSecret("KOMOOT_ENCRYPTION_KEY", getSecret("LLM_ENCRYPTION_KEY", "")),
 
 		MLServiceURL:     getEnvDefault("ML_SERVICE_URL", "http://ml:8000"),
 		MLCallbackSecret: getSecret("ML_CALLBACK_SECRET", ""),
@@ -326,8 +318,6 @@ func Load() (*Config, error) {
 		SMTPPassword: getSecret("SMTP_PASSWORD", ""),
 		SMTPFrom:     os.Getenv("SMTP_FROM"),
 		SMTPTLSMode:  getEnvDefault("SMTP_TLS", "starttls"),
-
-		SettingsEncryptionKey: getSecret("SETTINGS_ENCRYPTION_KEY", getSecret("OAUTH_ENCRYPTION_KEY", "")),
 
 		BootstrapAdminUser:     os.Getenv("BOOTSTRAP_ADMIN_USER"),
 		BootstrapAdminEmail:    os.Getenv("BOOTSTRAP_ADMIN_EMAIL"),
@@ -375,31 +365,13 @@ func Load() (*Config, error) {
 		slog.Warn("SMTP_TLS=none: SMTP traffic is unencrypted — credentials and emails are transmitted in plaintext")
 	}
 
-	// M28: Validate encryption keys when set — must be 64 hex chars (32 bytes for AES-256-GCM).
-	if cfg.LLMEncryptionKey != "" {
-		if decoded, err := hex.DecodeString(cfg.LLMEncryptionKey); err != nil || len(decoded) != 32 {
-			return nil, fmt.Errorf("LLM_ENCRYPTION_KEY must be 64 hex chars (32 bytes). Generate: openssl rand -hex 32")
-		}
+	var err error
+	cfg.Secrets, err = secretstore.NewRing(secretstore.KeysFrom(func(variable string) string { return getSecret(variable, "") }))
+	if err != nil {
+		return nil, err
 	}
-	if cfg.KomootEncryptionKey != "" {
-		if decoded, err := hex.DecodeString(cfg.KomootEncryptionKey); err != nil || len(decoded) != 32 {
-			return nil, fmt.Errorf("KOMOOT_ENCRYPTION_KEY must be 64 hex chars (32 bytes). Generate: openssl rand -hex 32")
-		}
-	}
-
-	// M29: Warn when KomootEncryptionKey falls back to LLMEncryptionKey — key-separation best practice.
-	if os.Getenv("KOMOOT_ENCRYPTION_KEY") == "" && os.Getenv("KOMOOT_ENCRYPTION_KEY_FILE") == "" && cfg.LLMEncryptionKey != "" {
-		slog.Warn("KOMOOT_ENCRYPTION_KEY not set — falling back to LLM_ENCRYPTION_KEY; set KOMOOT_ENCRYPTION_KEY for key separation")
-	}
-
-	// Validate SETTINGS_ENCRYPTION_KEY when set.
-	if cfg.SettingsEncryptionKey != "" {
-		if decoded, err := hex.DecodeString(cfg.SettingsEncryptionKey); err != nil || len(decoded) != 32 {
-			return nil, fmt.Errorf("SETTINGS_ENCRYPTION_KEY must be 64 hex chars (32 bytes). Generate: openssl rand -hex 32")
-		}
-	}
-	if os.Getenv("SETTINGS_ENCRYPTION_KEY") == "" && os.Getenv("SETTINGS_ENCRYPTION_KEY_FILE") == "" && cfg.SettingsEncryptionKey != "" {
-		slog.Warn("SETTINGS_ENCRYPTION_KEY not set — falling back to OAUTH_ENCRYPTION_KEY; set SETTINGS_ENCRYPTION_KEY for key separation")
+	if !cfg.Secrets.CanSeal() {
+		slog.Warn("ENCRYPTION_KEY is not set, so passwords and keys cannot be stored. Generate: openssl rand -hex 32")
 	}
 
 	// L29: Validate STORAGE_BACKEND.

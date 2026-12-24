@@ -14,11 +14,11 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/skadia-app/skadia/services/api/internal/crypto"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/secretstore"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
 
@@ -282,7 +282,7 @@ func TestEmailWorkerRendersJobInQueuedLocale(t *testing.T) {
 	db := testMailDB(t)
 	cleanupMailTables(t, db)
 	ctx := context.Background()
-	mailer := NewMailerWithDB(db, localeMailSettings(), testOutboxEncryptionKey)
+	mailer := NewMailerWithDB(db, localeMailSettings(), testOutboxSecrets)
 
 	delivered := map[string]string{}
 	mailer.deliverRaw = func(to, subject, templateName, htmlBody, textBody string) error {
@@ -344,17 +344,17 @@ func outboxLocale(t *testing.T, db *database.DB, templateKey EmailTemplateKey, r
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		rows, err := db.Pool.Query(context.Background(),
-			`SELECT recipient_ciphertext, locale FROM email_outbox WHERE template_key = $1`, string(templateKey))
+			`SELECT id, recipient_ciphertext, locale FROM email_outbox WHERE template_key = $1`, string(templateKey))
 		if err != nil {
 			t.Fatalf("query email_outbox: %v", err)
 		}
 		var found []string
 		for rows.Next() {
-			var ciphertext, locale string
-			if err := rows.Scan(&ciphertext, &locale); err != nil {
+			var id, ciphertext, locale string
+			if err := rows.Scan(&id, &ciphertext, &locale); err != nil {
 				t.Fatalf("scan email_outbox: %v", err)
 			}
-			plain, err := crypto.Decrypt(ciphertext, testOutboxEncryptionKey)
+			plain, err := testOutboxSecrets.Open(secretstore.MailRecipient(id), ciphertext)
 			if err != nil {
 				t.Fatalf("decrypt recipient: %v", err)
 			}
@@ -470,7 +470,7 @@ func TestAdminInviteIsSentInEnglish(t *testing.T) {
 func TestEmailOutboxEnqueueWritesLocaleExplicitly(t *testing.T) {
 	db := testMailDB(t)
 	cleanupMailTables(t, db)
-	store := NewEmailOutboxStore(db, testOutboxEncryptionKey)
+	store := NewEmailOutboxStore(db, testOutboxSecrets)
 	ctx := context.Background()
 	payload := map[string]string{"AppName": "Skadia", "AppURL": "https://fit.example.test", "Username": "ada", "ActionURL": "https://fit.example.test/x"}
 	for raw, want := range map[EmailLocale]string{"": "en", "pt": "en", "fr": "fr"} {

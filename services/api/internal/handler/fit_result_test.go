@@ -63,7 +63,7 @@ func TestSkippedFITIsRecorded(t *testing.T) {
 		},
 		"hotfolder": func(t *testing.T, h *Handler, userID string) {
 			t.Setenv("HOTFOLDER_MODE", "self-service")
-			h.Settings = settings.NewSettingsStore(h.DB, "", "local")
+			h.Settings = settings.NewSettingsStore(h.DB, nil, "local")
 			path := filepath.Join(t.TempDir(), "segment.fit")
 			if err := os.WriteFile(path, file.Bytes(), 0600); err != nil {
 				t.Fatal(err)

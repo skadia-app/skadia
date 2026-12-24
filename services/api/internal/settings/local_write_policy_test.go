@@ -93,7 +93,7 @@ func TestLockedValidationUsesSnapshotProvenance(t *testing.T) {
 	setAppURLEnv(t, "https://app.example.test", "")
 	snapshot := map[string]CachedSetting{"app.url": {Locked: true, EnvVar: "APP_URL_FILE"}}
 	value := "http://localhost:8080"
-	err := validateKeys(map[string]*string{"app.url": &value}, snapshot, "")
+	err := validateKeys(map[string]*string{"app.url": &value}, snapshot, false)
 	if err == nil || !errors.Is(err, ErrValidation) {
 		t.Fatalf("error=%v", err)
 	}

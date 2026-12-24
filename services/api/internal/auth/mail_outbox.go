@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/skadia-app/skadia/services/api/internal/crypto"
+	"github.com/google/uuid"
+
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/secretstore"
 )
 
 type EmailJob struct {
@@ -21,23 +23,22 @@ type EmailJob struct {
 	Payload   map[string]string
 	ExpiresAt time.Time
 	Attempts  int
+	// Unreadable is why a claimed job cannot be sent.
+	Unreadable error
 }
 
 type EmailOutboxStore struct {
-	db            *database.DB
-	encryptionKey string
+	db      *database.DB
+	secrets *secretstore.Ring
 }
 
-func NewEmailOutboxStore(db *database.DB, encryptionKey string) *EmailOutboxStore {
-	return &EmailOutboxStore{db: db, encryptionKey: encryptionKey}
+func NewEmailOutboxStore(db *database.DB, secrets *secretstore.Ring) *EmailOutboxStore {
+	return &EmailOutboxStore{db: db, secrets: secrets}
 }
 
 func (s *EmailOutboxStore) Enqueue(ctx context.Context, job EmailJob) (string, error) {
 	if s == nil || s.db == nil {
 		return "", fmt.Errorf("email outbox has no db")
-	}
-	if s.encryptionKey == "" {
-		return "", fmt.Errorf("email outbox encryption key not configured")
 	}
 	if _, ok := emailTemplateRegistry[job.TemplateKey]; !ok {
 		return "", fmt.Errorf("%w: %s", ErrEmailTemplateUnknown, job.TemplateKey)
@@ -46,16 +47,17 @@ func (s *EmailOutboxStore) Enqueue(ctx context.Context, job EmailJob) (string, e
 	if err != nil {
 		return "", fmt.Errorf("marshal email payload: %w", err)
 	}
-	recipientCiphertext, err := crypto.Encrypt(job.Recipient, s.encryptionKey)
+	// The encrypted values are bound to the row, so its ID is needed first.
+	id := uuid.NewString()
+	recipientCiphertext, err := s.secrets.Seal(secretstore.MailRecipient(id), job.Recipient)
 	if err != nil {
 		return "", fmt.Errorf("encrypt email recipient: %w", err)
 	}
-	payloadCiphertext, err := crypto.Encrypt(string(payload), s.encryptionKey)
+	payloadCiphertext, err := s.secrets.Seal(secretstore.MailPayload(id), string(payload))
 	if err != nil {
 		return "", fmt.Errorf("encrypt email payload: %w", err)
 	}
 
-	var id string
 	var userID any
 	if job.UserID != "" {
 		userID = job.UserID
@@ -64,17 +66,18 @@ func (s *EmailOutboxStore) Enqueue(ctx context.Context, job EmailJob) (string, e
 	if !job.ExpiresAt.IsZero() {
 		expiresAt = job.ExpiresAt
 	}
-	if err := s.db.Pool.QueryRow(ctx,
-		`INSERT INTO email_outbox (user_id, template_key, locale, recipient, payload, recipient_ciphertext, payload_ciphertext, expires_at)
-		 VALUES ($1, $2, $6, '', '{}'::jsonb, $3, $4, COALESCE($5, now() + interval '24 hours'))
-		 RETURNING id`,
-		userID, string(job.TemplateKey), recipientCiphertext, payloadCiphertext, expiresAt, string(ResolveEmailLocale(string(job.Locale))),
-	).Scan(&id); err != nil {
+	if _, err := s.db.Pool.Exec(ctx,
+		`INSERT INTO email_outbox (id, user_id, template_key, locale, recipient, payload, recipient_ciphertext, payload_ciphertext, expires_at)
+		 VALUES ($7, $1, $2, $6, '', '{}'::jsonb, $3, $4, COALESCE($5, now() + interval '24 hours'))`,
+		userID, string(job.TemplateKey), recipientCiphertext, payloadCiphertext, expiresAt, string(ResolveEmailLocale(string(job.Locale))), id,
+	); err != nil {
 		return "", fmt.Errorf("enqueue email: %w", err)
 	}
 	return id, nil
 }
 
+// Claim takes jobs that are due. One that cannot be read is among them with the
+// reason in Unreadable, so that it does not hold up the others.
 func (s *EmailOutboxStore) Claim(ctx context.Context, workerID string, limit int, now time.Time) ([]EmailJob, error) {
 	if limit <= 0 {
 		return nil, nil
@@ -86,7 +89,7 @@ func (s *EmailOutboxStore) Claim(ctx context.Context, workerID string, limit int
 			     WHERE status = 'pending'
 			       AND next_attempt_at <= $3
 			       AND expires_at > $3
-			     ORDER BY created_at, id
+			     ORDER BY next_attempt_at, created_at, id
 		     LIMIT $2
 		     FOR UPDATE SKIP LOCKED
 		 )
@@ -114,24 +117,30 @@ func (s *EmailOutboxStore) Claim(ctx context.Context, workerID string, limit int
 		if err := rows.Scan(&job.ID, &job.UserID, &job.TemplateKey, &job.Locale, &recipientCiphertext, &payloadCiphertext, &job.Attempts); err != nil {
 			return nil, fmt.Errorf("scan claimed email job: %w", err)
 		}
-		recipient, err := crypto.Decrypt(recipientCiphertext, s.encryptionKey)
-		if err != nil {
-			return nil, fmt.Errorf("decrypt email recipient: %w", err)
-		}
-		rawPayload, err := crypto.Decrypt(payloadCiphertext, s.encryptionKey)
-		if err != nil {
-			return nil, fmt.Errorf("decrypt email payload: %w", err)
-		}
-		job.Recipient = recipient
-		if err := json.Unmarshal([]byte(rawPayload), &job.Payload); err != nil {
-			return nil, fmt.Errorf("decode email payload: %w", err)
-		}
+		job.Recipient, job.Payload, job.Unreadable = s.open(job.ID, recipientCiphertext, payloadCiphertext)
 		jobs = append(jobs, job)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate claimed email jobs: %w", err)
 	}
 	return jobs, nil
+}
+
+// open decrypts the recipient and the content of a job.
+func (s *EmailOutboxStore) open(id, recipientCiphertext, payloadCiphertext string) (string, map[string]string, error) {
+	recipient, err := s.secrets.Open(secretstore.MailRecipient(id), recipientCiphertext)
+	if err != nil {
+		return "", nil, fmt.Errorf("decrypt email recipient: %w", err)
+	}
+	raw, err := s.secrets.Open(secretstore.MailPayload(id), payloadCiphertext)
+	if err != nil {
+		return "", nil, fmt.Errorf("decrypt email payload: %w", err)
+	}
+	var payload map[string]string
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		return "", nil, fmt.Errorf("decode email payload: %w", err)
+	}
+	return recipient, payload, nil
 }
 
 func (s *EmailOutboxStore) ExpirePending(ctx context.Context, now time.Time) error {

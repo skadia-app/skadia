@@ -38,12 +38,18 @@ func (w *EmailWorker) ProcessOnce(ctx context.Context) error {
 		return err
 	}
 	for _, job := range jobs {
-		if err := w.mailer.sendTemplate(job.Recipient, job.TemplateKey, job.Locale, job.Payload); err != nil {
-			retryAt := time.Now().Add(emailRetryBackoff(job.Attempts))
+		// Another server may have the key of an unreadable job, so its wait
+		// does not grow.
+		err, attempts := job.Unreadable, 2
+		if err == nil {
+			err, attempts = w.mailer.sendTemplate(job.Recipient, job.TemplateKey, job.Locale, job.Payload), job.Attempts
+		}
+		if err != nil {
+			retryAt := time.Now().Add(emailRetryBackoff(attempts))
 			if markErr := w.mailer.outbox.MarkFailed(ctx, job.ID, err, retryAt); markErr != nil {
 				return markErr
 			}
-			slog.Warn("email worker: send failed", "job_id", job.ID, "template", job.TemplateKey, "error", err)
+			slog.Warn("email worker: mail not sent", "job_id", job.ID, "template", job.TemplateKey, "error", err)
 			continue
 		}
 		if err := w.mailer.outbox.MarkSent(ctx, job.ID); err != nil {

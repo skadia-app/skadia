@@ -88,7 +88,7 @@ func (h *Handler) serveMapLayerTile(w http.ResponseWriter, r *http.Request, user
 	done, err := h.MapProxy.Admit(r.Context(), userID)
 	if err == nil {
 		defer done()
-		loaded, err = h.MapProxy.Fetch(r.Context(), layer.scope, layer.MapLayerFields, tile)
+		loaded, err = h.MapProxy.Fetch(r.Context(), layer.scope, userID, layer.MapLayerFields, tile)
 	}
 	if err != nil {
 		if r.Context().Err() == nil {

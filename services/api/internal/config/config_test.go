@@ -2,8 +2,12 @@ package config
 
 import (
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/skadia-app/skadia/services/api/internal/secretstore"
 )
 
 func withBaseEnv(t *testing.T) {
@@ -645,5 +649,70 @@ func TestLoadOfflineMapRejectsInvalid(t *testing.T) {
 				t.Fatal("Load accepted the configuration")
 			}
 		})
+	}
+}
+
+func TestLoadEncryptionKeys(t *testing.T) {
+	withBaseEnv(t)
+	key := func(pair string) string { return strings.Repeat(pair, 32) }
+	place := secretstore.Setting("smtp.password")
+	sealed := func(pair string) string {
+		ring, err := secretstore.NewRing(secretstore.Keys{Current: key(pair)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		value, err := ring.Seal(place, "secret")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	file := func(content string) string {
+		path := filepath.Join(t.TempDir(), "key")
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	for name, tc := range map[string]struct {
+		env     map[string]string
+		reads   []string
+		canSeal bool
+	}{
+		"none":             {nil, nil, false},
+		"the key":          {map[string]string{"ENCRYPTION_KEY": key("01")}, []string{"01"}, true},
+		"from a file":      {map[string]string{"ENCRYPTION_KEY_FILE": file(key("01") + "\n")}, []string{"01"}, true},
+		"previous":         {map[string]string{"ENCRYPTION_KEY": key("01"), "ENCRYPTION_KEY_PREVIOUS": key("02") + ", " + key("03") + ","}, []string{"01", "02", "03"}, true},
+		"previous, file":   {map[string]string{"ENCRYPTION_KEY": key("01"), "ENCRYPTION_KEY_PREVIOUS_FILE": file(key("02") + "\n" + key("03") + "\n")}, []string{"01", "02", "03"}, true},
+		"only previous":    {map[string]string{"ENCRYPTION_KEY_PREVIOUS": key("02")}, []string{"02"}, false},
+		"older settings":   {map[string]string{"SETTINGS_ENCRYPTION_KEY": key("01")}, []string{"01"}, true},
+		"older sign-in":    {map[string]string{"OAUTH_ENCRYPTION_KEY": key("01")}, []string{"01"}, true},
+		"older models":     {map[string]string{"LLM_ENCRYPTION_KEY": key("01")}, []string{"01"}, true},
+		"older Komoot":     {map[string]string{"KOMOOT_ENCRYPTION_KEY": key("01")}, []string{"01"}, true},
+		"older, from file": {map[string]string{"SETTINGS_ENCRYPTION_KEY_FILE": file(key("01")), "ENCRYPTION_KEY": key("02")}, []string{"01", "02"}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, variable := range []string{"ENCRYPTION_KEY", "ENCRYPTION_KEY_PREVIOUS", "SETTINGS_ENCRYPTION_KEY", "OAUTH_ENCRYPTION_KEY", "LLM_ENCRYPTION_KEY", "KOMOOT_ENCRYPTION_KEY"} {
+				t.Setenv(variable, tc.env[variable])
+				t.Setenv(variable+"_FILE", tc.env[variable+"_FILE"])
+			}
+			cfg, err := Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.Secrets.CanSeal() != tc.canSeal {
+				t.Errorf("can store values: %t", cfg.Secrets.CanSeal())
+			}
+			for _, pair := range []string{"01", "02", "03"} {
+				got, err := cfg.Secrets.Open(place, sealed(pair))
+				if want := slices.Contains(tc.reads, pair); want != (err == nil && got == "secret") {
+					t.Errorf("key %s: got %q, %v", pair, got, err)
+				}
+			}
+		})
+	}
+	t.Setenv("ENCRYPTION_KEY", "not a key")
+	if _, err := Load(); err == nil || !strings.HasPrefix(err.Error(), "ENCRYPTION_KEY must be") {
+		t.Errorf("got %v", err)
 	}
 }
