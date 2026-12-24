@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -17,15 +19,19 @@ import (
 // every other user, so records of other tests are never judged.
 type bucketStore struct {
 	StorageBackend
-	userID  string
-	stored  []string
-	failing []string
+	userID   string
+	stored   []string
+	failing  []string
+	onExists func(path string)
 }
 
 func (b *bucketStore) Exists(_ context.Context, path string, opts *BackendOpts) (bool, error) {
 	key := opts.Bucket + "/" + path
 	if !strings.HasPrefix(path, b.userID+"/") || slices.Contains(b.failing, key) {
 		return false, errors.New("store unavailable")
+	}
+	if b.onExists != nil {
+		b.onExists(path)
 	}
 	return slices.Contains(b.stored, key), nil
 }
@@ -74,8 +80,12 @@ func TestCheckS3Dangling(t *testing.T) {
 		if err := pool.QueryRow(t.Context(), count).Scan(&after); err != nil {
 			t.Fatal(err)
 		}
-		if result.DanglingCleaned != before-after {
-			t.Errorf("reported %d deleted records, want %d", result.DanglingCleaned, before-after)
+		want := before - after
+		if store.onExists != nil {
+			want = 0 // The change moves a record, nothing is deleted.
+		}
+		if result.DanglingCleaned != want {
+			t.Errorf("reported %d deleted records, want %d", result.DanglingCleaned, want)
 		}
 		rows, err := pool.Query(t.Context(),
 			`SELECT storage_path FROM user_files WHERE user_id = $1 AND file_type = $2 ORDER BY storage_path`, store.userID, fileType)
@@ -124,4 +134,84 @@ func TestCheckS3Dangling(t *testing.T) {
 			t.Errorf("photo records left: %v, want %v; reported as kept: %v", left, photos, kept)
 		}
 	})
+
+	for name, change := range map[string]string{
+		"moved to local storage during the check": `UPDATE user_files SET storage_backend = 'local', updated_at = NOW() WHERE storage_path = $1`,
+		"moved to another key during the check":   `UPDATE user_files SET storage_path = storage_path || '-new', updated_at = NOW() WHERE storage_path = $1`,
+		"stored again during the check":           `UPDATE user_files SET updated_at = NOW() WHERE storage_path = $1`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			userID := createPutStreamTestUser(t)
+			paths := register(t, userID, "activity", 10)
+			store := &bucketStore{userID: userID, stored: in("files", paths[1:]), onExists: func(path string) {
+				if path != paths[0] {
+					return
+				}
+				if _, err := pool.Exec(t.Context(), change, path); err != nil {
+					t.Error(err)
+				}
+			}}
+			if left, _ := run(t, store, "activity"); len(left) != 10 {
+				t.Errorf("records left: %v, want all 10", left)
+			}
+		})
+	}
+}
+
+func TestDeleteMissingKeepsChangedRecords(t *testing.T) {
+	pool := testdb.Open(t)
+	userID := createPutStreamTestUser(t)
+	base := t.TempDir()
+	rec, err := onceTestStore(t, "local", base, NewLocalBackend(base), 0).
+		Put(t.Context(), putStreamActivityEntry(userID, []byte("x")), strings.NewReader("x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(base, rec.StoragePath)); err != nil {
+		t.Fatal(err)
+	}
+	job := NewReconcileJob(pool, NewLocalBackend(base), nil, base, nil, NewSchemaRenderer(), nil, 1)
+	seen := missingFile{id: rec.ID, path: rec.StoragePath, userID: userID}
+	if err := pool.QueryRow(t.Context(), `SELECT updated_at FROM user_files WHERE id = $1`, rec.ID).Scan(&seen.updatedAt); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []string{
+		`UPDATE user_files SET storage_backend = 's3' WHERE id = $1`,
+		`UPDATE user_files SET storage_backend = 'local', updated_at = updated_at + interval '1 second' WHERE id = $1`,
+	} {
+		if _, err := pool.Exec(t.Context(), change, rec.ID); err != nil {
+			t.Fatal(err)
+		}
+		if deleted, err := job.deleteMissing(t.Context(), "local", seen); err != nil || deleted {
+			t.Errorf("after %s: deleted %v, %v", change, deleted, err)
+		}
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE user_files SET updated_at = $2 WHERE id = $1`, rec.ID, seen.updatedAt); err != nil {
+		t.Fatal(err)
+	}
+	if deleted, err := job.deleteMissing(t.Context(), "local", seen); err != nil || !deleted {
+		t.Errorf("unchanged record: deleted %v, %v", deleted, err)
+	}
+}
+
+func TestReconcileFailsWhenMostLocalFilesAreMissing(t *testing.T) {
+	pool := testdb.Open(t)
+	userID := createPutStreamTestUser(t)
+	for i := range 3 {
+		if _, err := pool.Exec(t.Context(), `
+			INSERT INTO user_files (user_id, file_type, file_name, content_type, storage_backend, storage_path, size_bytes, updated_at)
+			VALUES ($1, 'activity', 'file', 'application/octet-stream', 'local', $2, 1, NOW() - interval '1 day')`,
+			userID, fmt.Sprintf("%s/%d", userID, i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base := t.TempDir()
+	job := NewReconcileJob(pool, NewLocalBackend(base), nil, base, nil, NewSchemaRenderer(), nil, 1)
+	result, err := job.Run(t.Context(), nil)
+	if err == nil || !strings.Contains(err.Error(), "local files not found, records kept") {
+		t.Errorf("error %v, want one for the missing files", err)
+	}
+	if result.DanglingRecords != 0 {
+		t.Errorf("%d records deleted", result.DanglingRecords)
+	}
 }

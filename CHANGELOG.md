@@ -167,6 +167,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The daily storage check is marked as failed when one of its steps fails. Before, only the log said so. The other steps still run.
 - The daily storage check keeps the entries of files in S3 when their bucket is missing or cannot be read, for example after a typo in its name, and fails. Before, a missing bucket removed them, and Skadia no longer knew the files.
 - It also keeps them, and fails, when more than half of the files of a type cannot be found in S3, for example in the empty bucket of a new storage. Before, it removed the entries although the files still existed in the old place. For local files the check already kept the entries in this case, but only the log said so; now it fails too.
+- The daily storage check keeps the entry of a file that is moved or stored again while the check runs. Before, it could remove the entry of such a file in S3.
 - The gear overview and the page of a piece of equipment name its type in words. A part recorded as equipment shows the name of the part and an unknown type shows “Unknown type”; before, a technical key such as `bike.chain` appeared. The link “Check type” leads to the page where you correct it.
 - The workshop form of a part shows the type of equipment it is limited to and lets you change it. The message that such a part does not fit names this setting.
 - Lists of types name the type above also when both have the same name, as with gravel bikes.

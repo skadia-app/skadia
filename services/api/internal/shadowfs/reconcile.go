@@ -231,6 +231,28 @@ func keepIfMostMissing(missing, total int, what string) error {
 	return fmt.Errorf("%d of %d %s not found, records kept: check the storage settings", missing, total, what)
 }
 
+// missingFile is a registry record whose file was not found.
+type missingFile struct {
+	id, path, userID string
+	updatedAt        time.Time
+}
+
+// deleteMissing deletes the record of a missing file and reports whether it
+// did. A record that changed since the check stays: the file may have been
+// moved or stored again.
+func (j *ReconcileJob) deleteMissing(ctx context.Context, backend string, f missingFile) (bool, error) {
+	// L60: Include user_id as defense-in-depth to prevent accidental cross-user
+	// deletion if the id column ever has an unexpected collision.
+	tag, err := j.pool.Exec(ctx,
+		`DELETE FROM user_files WHERE id = $1 AND user_id = $2 AND storage_backend = $3
+		    AND storage_path = $4 AND updated_at = $5 AND NOT is_renaming`,
+		f.id, f.userID, backend, f.path, f.updatedAt)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
 // ---------- Check 2: Dangling records ----------
 // Registry entries with no physical file. DELETE the record.
 func (j *ReconcileJob) checkDanglingRecords(ctx context.Context, r *ReconcileResult) error {
@@ -238,7 +260,7 @@ func (j *ReconcileJob) checkDanglingRecords(ctx context.Context, r *ReconcileRes
 		return nil
 	}
 	rows, err := j.pool.Query(ctx,
-		`SELECT id, storage_path, user_id FROM user_files
+		`SELECT id, storage_path, user_id, updated_at FROM user_files
 		 WHERE storage_backend = 'local' AND status != 'purging'
 		   AND is_renaming = false
 		   AND updated_at < NOW() - INTERVAL '1 hour'`)
@@ -247,15 +269,12 @@ func (j *ReconcileJob) checkDanglingRecords(ctx context.Context, r *ReconcileRes
 	}
 	defer rows.Close()
 
-	type dangling struct {
-		id, path, userID string
-	}
-	var toDelete []dangling
+	var toDelete []missingFile
 	var scanned int
 
 	for rows.Next() {
-		var d dangling
-		if err := rows.Scan(&d.id, &d.path, &d.userID); err != nil {
+		var d missingFile
+		if err := rows.Scan(&d.id, &d.path, &d.userID, &d.updatedAt); err != nil {
 			return fmt.Errorf("scan record: %w", err)
 		}
 		scanned++
@@ -287,19 +306,18 @@ func (j *ReconcileJob) checkDanglingRecords(ctx context.Context, r *ReconcileRes
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		slog.Warn("shadowfs reconcile: dangling record (no physical file), deleting",
-			"file_id", d.id, "path", d.path, "user_id", d.userID)
-		// L60: Include user_id as defense-in-depth to prevent accidental cross-user
-		// deletion if the id column ever has an unexpected collision. The file may have
-		// been moved since the check above; its record then has another path.
-		if _, err := j.pool.Exec(ctx,
-			`DELETE FROM user_files WHERE id = $1 AND user_id = $2 AND storage_path = $3 AND NOT is_renaming`,
-			d.id, d.userID, d.path); err != nil {
+		deleted, err := j.deleteMissing(ctx, "local", d)
+		if err != nil {
 			slog.Error("shadowfs reconcile: failed to delete dangling record",
 				"file_id", d.id, "error", err)
 			continue
 		}
+		if !deleted {
+			continue
+		}
 		r.DanglingRecords++
+		slog.Warn("shadowfs reconcile: removed dangling record (no physical file)",
+			"file_id", d.id, "path", d.path, "user_id", d.userID)
 	}
 	return nil
 }
@@ -806,20 +824,21 @@ func (j *ReconcileJob) checkS3Dangling(ctx context.Context, r *ReconcileResult) 
 		return nil
 	}
 	rows, err := j.pool.Query(ctx,
-		`SELECT id, storage_path, file_type FROM user_files WHERE storage_backend = 's3' AND status IN ('active', 'archived')`)
+		`SELECT id, storage_path, user_id, updated_at, file_type FROM user_files WHERE storage_backend = 's3' AND status IN ('active', 'archived')`)
 	if err != nil {
 		return fmt.Errorf("query s3 records: %w", err)
 	}
 	defer rows.Close()
 
 	type entry struct {
-		id, path, fileType, bucket string
-		missing, failed            bool
+		missingFile
+		fileType, bucket string
+		missing, failed  bool
 	}
 	var entries []*entry
 	for rows.Next() {
 		var e entry
-		if err := rows.Scan(&e.id, &e.path, &e.fileType); err != nil {
+		if err := rows.Scan(&e.id, &e.path, &e.userID, &e.updatedAt, &e.fileType); err != nil {
 			continue
 		}
 		if j.bucketFn != nil {
@@ -891,8 +910,12 @@ func (j *ReconcileJob) checkS3Dangling(ctx context.Context, r *ReconcileResult) 
 		if bucketErr != nil {
 			continue
 		}
-		if _, err := j.pool.Exec(ctx, `DELETE FROM user_files WHERE id = $1`, d.id); err != nil {
+		deleted, err := j.deleteMissing(ctx, "s3", d.missingFile)
+		if err != nil {
 			slog.Error("reconcile: failed to delete dangling S3 record", "id", d.id, "err", err)
+			continue
+		}
+		if !deleted {
 			continue
 		}
 		r.DanglingCleaned++
