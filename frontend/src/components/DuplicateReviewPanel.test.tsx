@@ -1,0 +1,146 @@
+import '@testing-library/jest-dom/vitest'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '@/api/client'
+import { dissolveRecordingGroup } from '@/api/recordingGroups'
+import type { RecordingGroup, RecordingGroupMember } from '@/api/types'
+import { i18n } from '@/i18n/i18n'
+import DuplicateReviewPanel from './DuplicateReviewPanel'
+
+const addToast = vi.fn()
+vi.mock('@/lib/toast', () => ({ useToast: () => ({ addToast }) }))
+vi.mock('@/api/recordingGroups', () => ({ dissolveRecordingGroup: vi.fn() }))
+vi.mock('@/api/activities', () => ({ fetchActivityStreams: vi.fn(async () => []) }))
+vi.mock('@/components/fusion/QueueMiniMap', () => ({ default: () => null }))
+
+function member(id: string, isFused = false): RecordingGroupMember {
+  return {
+    activity_id: id,
+    is_fused: isFused,
+    fusion_source_count: isFused ? 2 : 0,
+    is_primary: false,
+    title: `Recording ${id}`,
+    title_auto: null,
+    started_at: '2026-05-31T08:00:00Z',
+    sport_type: 'cycling',
+    is_electric: false,
+    is_indoor: false,
+    is_virtual: false,
+    distance_m: 1000,
+    elapsed_time_s: 600,
+    field_richness: 2,
+    source_device: 'Device A',
+    source: null,
+    original_file_format: 'fit',
+    has_gps: true,
+    elevation_gain_m: null,
+    elevation_loss_m: null,
+  }
+}
+
+const group = (id: string, ...members: RecordingGroupMember[]) => ({ id, members }) as RecordingGroup
+
+const text = (key: string) => i18n.t(`workshopOperations.${key}`)
+const button = (key: string) => screen.getByRole('button', { name: text(key) })
+
+function renderPanel(...groups: RecordingGroup[]) {
+  const queryClient = new QueryClient()
+  const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+  render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter>
+        <DuplicateReviewPanel groups={groups} onDone={() => {}} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  return invalidate
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  )
+})
+afterEach(() => vi.unstubAllGlobals())
+
+describe('dissolving a group in the overview', () => {
+  it('asks first, then removes the card without a success message', async () => {
+    vi.mocked(dissolveRecordingGroup).mockResolvedValue(undefined)
+    const invalidate = renderPanel(group('g1', member('a'), member('b')))
+    fireEvent.click(button('recordingGroup.dissolveGroup'))
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByText(text('recordingGroup.dissolveQuestion'))).toBeInTheDocument()
+    expect(within(dialog).getByText(text('recordingGroup.dissolveWithoutFusion'))).toBeInTheDocument()
+    expect(dissolveRecordingGroup).not.toHaveBeenCalled()
+
+    fireEvent.click(button('recordingGroup.confirmDissolveYes'))
+    await waitFor(() => expect(screen.queryByText('Recording a')).not.toBeInTheDocument())
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(dissolveRecordingGroup).toHaveBeenCalledExactlyOnceWith('g1')
+    expect(addToast).not.toHaveBeenCalled()
+    for (const queryKey of [['recording-groups'], ['recording-groups-badge'], ['activity', 'a'], ['activity', 'b']]) {
+      expect(invalidate).toHaveBeenCalledWith({ queryKey })
+    }
+  })
+
+  it('says what happens to the result of a fusion', () => {
+    renderPanel(group('g1', member('a', true), member('b')))
+    fireEvent.click(button('recordingGroup.dissolveGroup'))
+    expect(screen.getByText(text('recordingGroup.dissolveWithFusion'))).toBeInTheDocument()
+    expect(screen.queryByText(text('recordingGroup.dissolveWithoutFusion'))).not.toBeInTheDocument()
+  })
+
+  it('keeps the group when cancelled', () => {
+    renderPanel(group('g1', member('a'), member('b')))
+    fireEvent.click(button('recordingGroup.dissolveGroup'))
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('common.cancel') }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByText('Recording a')).toBeInTheDocument()
+    expect(dissolveRecordingGroup).not.toHaveBeenCalled()
+  })
+
+  it('stays open while the group is being dissolved', async () => {
+    let finish = () => {}
+    vi.mocked(dissolveRecordingGroup).mockReturnValue(new Promise(resolve => (finish = resolve)))
+    renderPanel(group('g1', member('a'), member('b')))
+    const pressEscape = () =>
+      fireEvent.keyDown(screen.getByText(text('recordingGroup.dissolveQuestion')), { key: 'Escape' })
+    fireEvent.click(button('recordingGroup.dissolveGroup'))
+    pressEscape()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    fireEvent.click(button('recordingGroup.dissolveGroup'))
+    fireEvent.click(button('recordingGroup.confirmDissolveYes'))
+    await waitFor(() => expect(button('recordingGroup.confirmDissolveYes')).toBeDisabled())
+    expect(screen.getByRole('button', { name: i18n.t('common.cancel') })).toBeDisabled()
+    pressEscape()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+    finish()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('explains a failure and leaves the question open', async () => {
+    vi.mocked(dissolveRecordingGroup).mockRejectedValue(new ApiError(409, '', { status: 409, code: 'fusion_busy' }))
+    renderPanel(group('g1', member('a'), member('b')))
+    fireEvent.click(button('recordingGroup.dissolveGroup'))
+    fireEvent.click(button('recordingGroup.confirmDissolveYes'))
+    await waitFor(() =>
+      expect(addToast).toHaveBeenCalledWith({
+        type: 'error',
+        title: i18n.t('fusionGroupContext.toasts.fusionInProgressTitle'),
+        message: i18n.t('fusionGroupContext.toasts.fusionInProgressMessage'),
+        duration: 0,
+      }),
+    )
+    expect(button('recordingGroup.confirmDissolveYes')).toBeEnabled()
+    expect(screen.getByText('Recording a')).toBeInTheDocument()
+  })
+})

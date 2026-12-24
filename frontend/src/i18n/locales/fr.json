@@ -11891,18 +11891,12 @@
       "moreData": "Plus de données",
       "chooseSportFirstTitle": "Choisir d'abord un sport",
       "openEditor": "Ouvrir l'éditeur",
-      "separating": "Séparation...",
-      "separateActivities": "Séparer les activités",
       "chooseSportHint": "Choisis un sport pour ouvrir l’éditeur ou prends ta décision dans la vue du groupe.",
       "empty": "Aucun candidat Fusion trouvé.",
       "groupCount_one": "1 groupe d'enregistrements détecté.",
       "groupCount_other": "{{count}} groupes d'enregistrements détectés.",
       "reviewInstruction": "Indique pour chaque groupe si les activités vont ensemble.",
       "refreshList": "Actualiser la liste",
-      "toasts": {
-        "dissolveFailedTitle": "Dissolution échouée",
-        "dissolveFailedMessage": "Le groupe n'a pas pu être dissous"
-      },
       "viewGroup": "Voir le groupe"
     },
     "fusionQueue": {
@@ -12039,8 +12033,9 @@
       "maximize": "Agrandir",
       "closeEsc": "Fermer (Esc)",
       "metric": "Métrique",
-      "confirmDissolve": "Vraiment dissoudre ?",
-      "dissolving": "Dissolution...",
+      "dissolveQuestion": "Dissoudre le groupe ?",
+      "dissolveWithoutFusion": "Les enregistrements sont conservés et comptent ensuite séparément.",
+      "dissolveWithFusion": "Le résultat de la fusion est conservé. Ses sources restent masquées et ne comptent pas. Les autres enregistrements du groupe comptent ensuite séparément.",
       "confirmDissolveYes": "Oui, dissoudre",
       "dissolveGroup": "Dissoudre le groupe",
       "toasts": {

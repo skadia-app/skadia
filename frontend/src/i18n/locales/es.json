@@ -11891,18 +11891,12 @@
       "moreData": "Más datos",
       "chooseSportFirstTitle": "Elige primero un deporte",
       "openEditor": "Abrir editor",
-      "separating": "Separando...",
-      "separateActivities": "Separar actividades",
       "chooseSportHint": "Elige un deporte para abrir el editor o decide en la vista de grupo.",
       "empty": "No se encontraron candidatos Fusion.",
       "groupCount_one": "1 grupo de grabaciones detectado.",
       "groupCount_other": "{{count}} grupos de grabaciones detectados.",
       "reviewInstruction": "Elige en cada grupo si las actividades pertenecen juntas.",
       "refreshList": "Actualizar lista",
-      "toasts": {
-        "dissolveFailedTitle": "No se pudo separar",
-        "dissolveFailedMessage": "No se pudo separar el grupo"
-      },
       "viewGroup": "Ver grupo"
     },
     "fusionQueue": {
@@ -12039,8 +12033,9 @@
       "maximize": "Maximizar",
       "closeEsc": "Cerrar (Esc)",
       "metric": "Métrica",
-      "confirmDissolve": "¿Separar realmente?",
-      "dissolving": "Separando...",
+      "dissolveQuestion": "¿Separar el grupo?",
+      "dissolveWithoutFusion": "Las grabaciones se conservan y después cuentan por separado.",
+      "dissolveWithFusion": "El resultado de la fusión se conserva. Sus fuentes siguen ocultas y no cuentan. Las demás grabaciones del grupo cuentan después por separado.",
       "confirmDissolveYes": "Sí, separar",
       "dissolveGroup": "Separar grupo",
       "toasts": {

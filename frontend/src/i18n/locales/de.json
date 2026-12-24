@@ -11891,18 +11891,12 @@
       "moreData": "Mehr Daten",
       "chooseSportFirstTitle": "Sportart muss zuerst gewählt werden",
       "openEditor": "Editor öffnen",
-      "separating": "Trenne...",
-      "separateActivities": "Separate Aktivitäten",
       "chooseSportHint": "Sportart wählen, um den Editor zu öffnen, oder in der Gruppenansicht entscheiden.",
       "empty": "Keine Fusionskandidaten gefunden.",
       "groupCount_one": "1 Aufnahmegruppe erkannt.",
       "groupCount_other": "{{count}} Aufnahmegruppen erkannt.",
       "reviewInstruction": "Wähle für jede Gruppe, ob die Aktivitäten zusammengehören.",
       "refreshList": "Liste aktualisieren",
-      "toasts": {
-        "dissolveFailedTitle": "Auflösung fehlgeschlagen",
-        "dissolveFailedMessage": "Gruppe konnte nicht aufgelöst werden"
-      },
       "viewGroup": "Gruppe ansehen"
     },
     "fusionQueue": {
@@ -12039,8 +12033,9 @@
       "maximize": "Maximieren",
       "closeEsc": "Schließen (Esc)",
       "metric": "Metrik",
-      "confirmDissolve": "Wirklich auflösen?",
-      "dissolving": "Wird aufgelöst...",
+      "dissolveQuestion": "Gruppe auflösen?",
+      "dissolveWithoutFusion": "Die Aufnahmen bleiben erhalten und zählen danach einzeln.",
+      "dissolveWithFusion": "Das Fusionsergebnis bleibt erhalten. Seine Quellen bleiben verborgen und zählen nicht. Weitere Aufnahmen der Gruppe zählen danach einzeln.",
       "confirmDissolveYes": "Ja, auflösen",
       "dissolveGroup": "Gruppe auflösen",
       "toasts": {

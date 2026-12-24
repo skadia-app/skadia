@@ -3,9 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useQueries } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
-import { useToast } from '@/lib/toast'
 import { type RecordingGroup, type RecordingGroupMember } from '@/api/types'
-import { dissolveRecordingGroup } from '@/api/recordingGroups'
 import { fetchActivityStreams } from '@/api/activities'
 import { sportDetailLabel, sportColor } from '@/lib/sportTaxonomy'
 import { sportModifierSuffix } from '@/lib/sportModifiers'
@@ -13,6 +11,7 @@ import { isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { fmtDist } from '@/lib/format'
 import { getSourceColor } from '@/lib/comparisonColors'
 import { deviceLabel } from '@/lib/deviceUtils'
+import DissolveGroupDialog from '@/components/DissolveGroupDialog'
 import QueueMiniMap, { type MiniMapTrack } from '@/components/fusion/QueueMiniMap'
 import SportConflictBanner, { type SportConflictChoice } from '@/components/fusion/SportConflictBanner'
 
@@ -153,9 +152,8 @@ interface GroupItemProps {
 
 function GroupItem({ group, onDissolved }: GroupItemProps) {
   const navigate = useNavigate()
-  const { addToast } = useToast()
   const { t } = useTranslation()
-  const [dissolving, setDissolving] = useState(false)
+  const [showDissolveDialog, setShowDissolveDialog] = useState(false)
   const [selectedSport, setSelectedSport] = useState<string | null>(null)
 
   // Lazy-load streams only once the card scrolls into view
@@ -216,22 +214,6 @@ function GroupItem({ group, onDissolved }: GroupItemProps) {
   // Editor disabled when sport conflict unresolved
   const editorDisabled = hasSportConflict && !selectedSport
   const selectedSportChoice = sportChoices.find(choice => choice.key === selectedSport)
-
-  async function handleDissolve() {
-    setDissolving(true)
-    try {
-      await dissolveRecordingGroup(group.id)
-      onDissolved()
-    } catch {
-      addToast({
-        type: 'error',
-        title: t('workshopOperations.duplicateReview.toasts.dissolveFailedTitle'),
-        message: t('workshopOperations.duplicateReview.toasts.dissolveFailedMessage'),
-      })
-    } finally {
-      setDissolving(false)
-    }
-  }
 
   // Cards: up to 3 per row, then grid-cols-3 for ≥4
   const useGrid = members.length > 3
@@ -302,13 +284,10 @@ function GroupItem({ group, onDissolved }: GroupItemProps) {
           {t('workshopOperations.duplicateReview.openEditor')}
         </button>
         <button
-          onClick={handleDissolve}
-          disabled={dissolving}
-          className="flex-1 border border-neutral-300 dark:border-neutral-600 hover:bg-neutral-50 dark:hover:bg-neutral-800 text-neutral-700 dark:text-neutral-300 py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer disabled:opacity-60"
+          onClick={() => setShowDissolveDialog(true)}
+          className="flex-1 border border-neutral-300 dark:border-neutral-600 hover:bg-neutral-50 dark:hover:bg-neutral-800 text-neutral-700 dark:text-neutral-300 py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer"
         >
-          {dissolving
-            ? t('workshopOperations.duplicateReview.separating')
-            : t('workshopOperations.duplicateReview.separateActivities')}
+          {t('workshopOperations.recordingGroup.dissolveGroup')}
         </button>
       </div>
 
@@ -316,6 +295,10 @@ function GroupItem({ group, onDissolved }: GroupItemProps) {
         <p className="text-xs text-amber-600 dark:text-amber-400 mt-2 ml-1">
           {t('workshopOperations.duplicateReview.chooseSportHint')}
         </p>
+      )}
+
+      {showDissolveDialog && (
+        <DissolveGroupDialog group={group} onDissolved={onDissolved} onClose={() => setShowDissolveDialog(false)} />
       )}
     </div>
   )

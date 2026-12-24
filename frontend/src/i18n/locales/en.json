@@ -11891,18 +11891,12 @@
       "moreData": "More data",
       "chooseSportFirstTitle": "Choose a sport type first",
       "openEditor": "Open editor",
-      "separating": "Separating...",
-      "separateActivities": "Separate activities",
       "chooseSportHint": "Choose a sport type to open the editor, or decide in the group view.",
       "empty": "No Fusion candidates found.",
       "groupCount_one": "1 recording group detected.",
       "groupCount_other": "{{count}} recording groups detected.",
       "reviewInstruction": "Choose for each group whether the activities belong together.",
       "refreshList": "Refresh list",
-      "toasts": {
-        "dissolveFailedTitle": "Dissolve failed",
-        "dissolveFailedMessage": "Group could not be dissolved"
-      },
       "viewGroup": "View group"
     },
     "fusionQueue": {
@@ -12039,8 +12033,9 @@
       "maximize": "Maximize",
       "closeEsc": "Close (Esc)",
       "metric": "Metric",
-      "confirmDissolve": "Really dissolve?",
-      "dissolving": "Dissolving...",
+      "dissolveQuestion": "Dissolve group?",
+      "dissolveWithoutFusion": "The recordings are kept and then count individually.",
+      "dissolveWithFusion": "The result of the fusion is kept. Its sources stay hidden and do not count. Other recordings of the group then count individually.",
       "confirmDissolveYes": "Yes, dissolve",
       "dissolveGroup": "Dissolve group",
       "toasts": {

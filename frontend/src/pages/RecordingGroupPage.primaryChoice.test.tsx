@@ -83,6 +83,7 @@ function renderPage() {
       <MemoryRouter initialEntries={['/groups/g']}>
         <Routes>
           <Route path="/groups/:groupId" element={<RecordingGroupPage />} />
+          <Route path="/activities" element={<div data-testid="activities-page" />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -169,5 +170,18 @@ describe('RecordingGroupPage primary choice', () => {
         duration: 0,
       }),
     )
+  })
+
+  it('leaves for the activities once the group is dissolved', async () => {
+    vi.mocked(dissolveRecordingGroup).mockReset().mockResolvedValue(undefined)
+    vi.mocked(fetchRecordingGroup).mockResolvedValue(group('a', 'auto'))
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: text('dissolveGroup') }))
+    expect(screen.getByText(text('dissolveWithoutFusion'))).toBeInTheDocument()
+    expect(dissolveRecordingGroup).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: text('confirmDissolveYes') }))
+    expect(await screen.findByTestId('activities-page')).toBeInTheDocument()
+    expect(dissolveRecordingGroup).toHaveBeenCalledWith('g')
+    expect(addToast).toHaveBeenCalledWith({ type: 'success', title: text('toasts.groupDissolved') })
   })
 })

@@ -11,7 +11,6 @@ import {
   setGroupPrimary,
   setGroupPrimaryAuto,
   setGroupSportType,
-  dissolveRecordingGroup,
   type RecordingGroupSportPayload,
 } from '@/api/recordingGroups'
 import { fetchActivity, fetchActivityStreams } from '@/api/activities'
@@ -22,6 +21,7 @@ import { SourcesProvider, type SourceInfo } from '@/components/comparison/Source
 import MultiTrackMap from '@/components/comparison/MultiTrackMap'
 import StreamChartContainer from '@/components/comparison/StreamChartContainer'
 import ComparisonSummaryTable from '@/components/comparison/ComparisonSummaryTable'
+import DissolveGroupDialog from '@/components/DissolveGroupDialog'
 import { useEscapeKey } from '@/hooks/useEscapeKey'
 import { getSourceColor } from '@/lib/comparisonColors'
 import { sportDetailLabel } from '@/lib/sportTaxonomy'
@@ -247,7 +247,7 @@ export default function RecordingGroupPage() {
   // ── Mutations ─────────────────────────────────────────────────────────────
 
   const [isFullscreen, setIsFullscreen] = useState(false)
-  const [dissolveConfirm, setDissolveConfirm] = useState(false)
+  const [showDissolveDialog, setShowDissolveDialog] = useState(false)
 
   const openFullscreen = useCallback(() => setIsFullscreen(true), [])
   const closeFullscreen = useCallback(() => setIsFullscreen(false), [])
@@ -313,22 +313,12 @@ export default function RecordingGroupPage() {
     },
   })
 
-  const dissolveMutation = useMutation({
-    mutationFn: () => dissolveRecordingGroup(groupId!),
-    onSuccess: () => {
-      invalidateAfterFusion(queryClient, { regroupedIds: group?.members.map(m => m.activity_id) })
-      // The group is gone: this page must not ask for it again.
-      void queryClient.invalidateQueries({ queryKey: ['recording-group', groupId], refetchType: 'none' })
-      addToast({ type: 'success', title: t('workshopOperations.recordingGroup.toasts.groupDissolved') })
-      navigate('/activities')
-    },
-    onError: err => {
-      const text = recordingGroupErrorText(err, t, {
-        title: t('workshopOperations.recordingGroup.toasts.groupDissolveFailed'),
-      })
-      addToast({ type: 'error', ...text, duration: 0 })
-    },
-  })
+  function handleDissolved() {
+    // The group is gone: this page must not ask for it again.
+    void queryClient.invalidateQueries({ queryKey: ['recording-group', groupId], refetchType: 'none' })
+    addToast({ type: 'success', title: t('workshopOperations.recordingGroup.toasts.groupDissolved') })
+    navigate('/activities')
+  }
 
   // ── Sport type conflict detection ─────────────────────────────────────────
 
@@ -541,40 +531,22 @@ export default function RecordingGroupPage() {
             {t('workshopOperations.fusion.title')}
           </button>
 
-          {/* Dissolve group button (right, red outline + inline confirm) */}
-          {dissolveConfirm ? (
-            <div className="flex items-center gap-2">
-              <span className="text-sm text-neutral-600 dark:text-neutral-400">
-                {t('workshopOperations.recordingGroup.confirmDissolve')}
-              </span>
-              <button
-                onClick={() => {
-                  dissolveMutation.mutate()
-                  setDissolveConfirm(false)
-                }}
-                disabled={dissolveMutation.isPending}
-                className="px-3 py-1.5 rounded-lg text-sm font-medium bg-red-600 hover:bg-red-700 text-white disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors"
-              >
-                {dissolveMutation.isPending
-                  ? t('workshopOperations.recordingGroup.dissolving')
-                  : t('workshopOperations.recordingGroup.confirmDissolveYes')}
-              </button>
-              <button
-                onClick={() => setDissolveConfirm(false)}
-                className="px-3 py-1.5 rounded-lg text-sm font-medium border border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
-              >
-                {t('common.cancel')}
-              </button>
-            </div>
-          ) : (
-            <button
-              className="border border-red-400 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/20 dark:text-red-400 dark:border-red-700 px-5 py-2.5 rounded-lg text-sm font-semibold transition-colors cursor-pointer"
-              onClick={() => setDissolveConfirm(true)}
-            >
-              {t('workshopOperations.recordingGroup.dissolveGroup')}
-            </button>
-          )}
+          {/* Dissolve group button (right, red outline) */}
+          <button
+            className="border border-red-400 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/20 dark:text-red-400 dark:border-red-700 px-5 py-2.5 rounded-lg text-sm font-semibold transition-colors cursor-pointer"
+            onClick={() => setShowDissolveDialog(true)}
+          >
+            {t('workshopOperations.recordingGroup.dissolveGroup')}
+          </button>
         </div>
+
+        {showDissolveDialog && (
+          <DissolveGroupDialog
+            group={group}
+            onDissolved={handleDissolved}
+            onClose={() => setShowDissolveDialog(false)}
+          />
+        )}
       </div>
     </SourcesProvider>
   )
