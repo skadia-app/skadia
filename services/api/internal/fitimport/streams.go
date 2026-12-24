@@ -79,49 +79,7 @@ func ExtractStreams(records []*mesgdef.Record, fieldDescs []*mesgdef.FieldDescri
 
 		applyRecordExtendedRunningDynamics(&sp, rec)
 
-		// --- FIT SDK — Pedal Analytics ---
-
-		// Left Torque Effectiveness (uint8, Scale: 2 → %)
-		if rec.LeftTorqueEffectiveness != basetype.Uint8Invalid {
-			v := rec.LeftTorqueEffectivenessScaled()
-			sp.LeftTorqueEffectivenessPct = &v
-		}
-
-		// Right Torque Effectiveness (uint8, Scale: 2 → %)
-		if rec.RightTorqueEffectiveness != basetype.Uint8Invalid {
-			v := rec.RightTorqueEffectivenessScaled()
-			sp.RightTorqueEffectivenessPct = &v
-		}
-
-		// Left Pedal Smoothness (uint8, Scale: 2 → %)
-		if rec.LeftPedalSmoothness != basetype.Uint8Invalid {
-			v := rec.LeftPedalSmoothnessScaled()
-			sp.LeftPedalSmoothnessPct = &v
-		}
-
-		// Right Pedal Smoothness (uint8, Scale: 2 → %)
-		if rec.RightPedalSmoothness != basetype.Uint8Invalid {
-			v := rec.RightPedalSmoothnessScaled()
-			sp.RightPedalSmoothnessPct = &v
-		}
-
-		// Combined Pedal Smoothness (uint8, Scale: 2 → %)
-		if rec.CombinedPedalSmoothness != basetype.Uint8Invalid {
-			v := rec.CombinedPedalSmoothnessScaled()
-			sp.CombinedPedalSmoothnessPct = &v
-		}
-
-		// Left PCO (int8, raw mm)
-		if rec.LeftPco != basetype.Sint8Invalid {
-			v := int16(rec.LeftPco)
-			sp.LeftPcoMm = &v
-		}
-
-		// Right PCO (int8, raw mm)
-		if rec.RightPco != basetype.Sint8Invalid {
-			v := int16(rec.RightPco)
-			sp.RightPcoMm = &v
-		}
+		applyRecordPedalAnalytics(&sp, rec)
 
 		// --- FIT SDK — Power Phase (fixed 2-element arrays → start/end columns) ---
 
@@ -654,6 +612,52 @@ func applyRecordExtendedRunningDynamics(sp *model.StreamPoint, rec *mesgdef.Reco
 	if rec.FractionalCadence != basetype.Uint8Invalid {
 		v := rec.FractionalCadenceScaled()
 		sp.FractionalCadence = &v
+	}
+}
+
+// applyRecordPedalAnalytics sets torque effectiveness, pedal smoothness and
+// platform center offset of a record.
+func applyRecordPedalAnalytics(sp *model.StreamPoint, rec *mesgdef.Record) {
+	// Left Torque Effectiveness (uint8, Scale: 2 → %)
+	if rec.LeftTorqueEffectiveness != basetype.Uint8Invalid {
+		v := rec.LeftTorqueEffectivenessScaled()
+		sp.LeftTorqueEffectivenessPct = &v
+	}
+
+	// Right Torque Effectiveness (uint8, Scale: 2 → %)
+	if rec.RightTorqueEffectiveness != basetype.Uint8Invalid {
+		v := rec.RightTorqueEffectivenessScaled()
+		sp.RightTorqueEffectivenessPct = &v
+	}
+
+	// Left Pedal Smoothness (uint8, Scale: 2 → %)
+	if rec.LeftPedalSmoothness != basetype.Uint8Invalid {
+		v := rec.LeftPedalSmoothnessScaled()
+		sp.LeftPedalSmoothnessPct = &v
+	}
+
+	// Right Pedal Smoothness (uint8, Scale: 2 → %)
+	if rec.RightPedalSmoothness != basetype.Uint8Invalid {
+		v := rec.RightPedalSmoothnessScaled()
+		sp.RightPedalSmoothnessPct = &v
+	}
+
+	// Combined Pedal Smoothness (uint8, Scale: 2 → %)
+	if rec.CombinedPedalSmoothness != basetype.Uint8Invalid {
+		v := rec.CombinedPedalSmoothnessScaled()
+		sp.CombinedPedalSmoothnessPct = &v
+	}
+
+	// Left PCO (int8, raw mm)
+	if rec.LeftPco != basetype.Sint8Invalid {
+		v := int16(rec.LeftPco)
+		sp.LeftPcoMm = &v
+	}
+
+	// Right PCO (int8, raw mm)
+	if rec.RightPco != basetype.Sint8Invalid {
+		v := int16(rec.RightPco)
+		sp.RightPcoMm = &v
 	}
 }
 
