@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -251,6 +252,20 @@ func TestAPIScopePolicy_ChiWalkParityAndSecurityInvariants(t *testing.T) {
 		}
 		if _, ok := policy[rk]; ok {
 			t.Errorf("workshop route %s %s must stay session only", rk.Method, rk.Pattern)
+		}
+	}
+}
+
+// Both answers to a fusion candidate change activity data.
+func TestAPIScopePolicy_FusionCandidateAnswers(t *testing.T) {
+	policy, validRoutes := middleware.DefaultAPIScopePolicy(), middleware.CollectValidChiRoutes(buildLiveTestRouter(t, nil))
+	for _, pattern := range []string{"/api/v1/fusion-candidates/dismiss", "/api/v1/fusion-candidates/restore"} {
+		rk := middleware.RouteKey{Method: http.MethodPost, Pattern: middleware.NormalizeChiPattern(pattern)}
+		if _, ok := validRoutes[rk]; !ok {
+			t.Errorf("route %s is not registered", rk.Pattern)
+		}
+		if rule := policy[rk]; rule.IsAdminRoute || !slices.Equal(rule.AnyOf, []string{middleware.ScopeActivitiesWrite}) {
+			t.Errorf("rule of %s = %+v, want exactly activities:write", rk.Pattern, rule)
 		}
 	}
 }

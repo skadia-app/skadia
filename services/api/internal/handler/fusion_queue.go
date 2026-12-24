@@ -913,3 +913,32 @@ func (h *Handler) DismissFusionCandidate(w http.ResponseWriter, r *http.Request)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
+
+// RestoreFusionCandidate takes back DismissFusionCandidate: the pair is open
+// again.
+//
+// POST /api/v1/fusion-candidates/restore
+//
+// Answers 204 also when the pair was open already, and 404 when the user has no
+// such pair.
+func (h *Handler) RestoreFusionCandidate(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	pair, ok := decodeFusionPair(w, r)
+	if !ok {
+		return
+	}
+	found, err := database.RestoreFusionCandidates(r.Context(), h.DB.Pool, userID, pair)
+	if err != nil {
+		slog.Error("restore fusion candidate: DB error", "user_id", userID, "pair", pair, "err", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "database error", r.URL.Path)
+		return
+	}
+	if !found {
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "fusion candidate not found", r.URL.Path)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

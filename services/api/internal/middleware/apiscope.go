@@ -317,6 +317,7 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	add(http.MethodPatch, "/api/v1/recording-groups/{id}/primary", userScope(ScopeActivitiesWrite))
 	add(http.MethodPatch, "/api/v1/recording-groups/{id}/sport-type", userScope(ScopeActivitiesWrite))
 	add(http.MethodPost, "/api/v1/fusion-candidates/dismiss", userScope(ScopeActivitiesWrite))
+	add(http.MethodPost, "/api/v1/fusion-candidates/restore", userScope(ScopeActivitiesWrite))
 	add(http.MethodPost, "/api/v1/fusion-queue/rescan", userScope(ScopeActivitiesWrite))
 	add(http.MethodPost, "/api/v1/analytics/insights/refresh", userScope(ScopeActivitiesWrite))
 

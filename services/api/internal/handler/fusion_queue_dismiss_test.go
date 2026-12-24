@@ -280,16 +280,18 @@ func TestFusionPairRequest_Invalid(t *testing.T) {
 		{"broken JSON", `{"activity_id_a":`, http.StatusBadRequest, "Bad Request", "invalid JSON body"},
 		{"too large", fusionPairBody(strings.Repeat("x", 1024), id), http.StatusRequestEntityTooLarge, "Too Large", "body exceeds 1 KiB limit"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			rr := postFusionPair(h.DismissFusionCandidate, uuid.NewString(), tc.body)
-			var problem model.ProblemDetail
-			if err := json.Unmarshal(rr.Body.Bytes(), &problem); err != nil {
-				t.Fatalf("decode answer %q: %v", rr.Body, err)
-			}
-			if rr.Code != tc.status || problem.Title != tc.title || problem.Detail != tc.detail {
-				t.Errorf("answer = %d %q %q, want %d %q %q", rr.Code, problem.Title, problem.Detail, tc.status, tc.title, tc.detail)
-			}
-		})
+		for route, serve := range map[string]http.HandlerFunc{"dismiss": h.DismissFusionCandidate, "restore": h.RestoreFusionCandidate} {
+			t.Run(route+"/"+tc.name, func(t *testing.T) {
+				rr := postFusionPair(serve, uuid.NewString(), tc.body)
+				var problem model.ProblemDetail
+				if err := json.Unmarshal(rr.Body.Bytes(), &problem); err != nil {
+					t.Fatalf("decode answer %q: %v", rr.Body, err)
+				}
+				if rr.Code != tc.status || problem.Title != tc.title || problem.Detail != tc.detail {
+					t.Errorf("answer = %d %q %q, want %d %q %q", rr.Code, problem.Title, problem.Detail, tc.status, tc.title, tc.detail)
+				}
+			})
+		}
 	}
 }
 

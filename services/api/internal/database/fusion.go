@@ -526,17 +526,32 @@ func (db *DB) DeleteFusionCandidatesForActivity(ctx context.Context, activityID 
 	return nil
 }
 
+// fusionPairsAmongSQL is the condition for the pairs of user $1 whose two
+// recordings are both in $2. The table has no row security: user_id is the
+// boundary between accounts.
+const fusionPairsAmongSQL = `user_id = $1 AND activity_id_a = ANY($2::uuid[]) AND activity_id_b = ANY($2::uuid[])`
+
 // DismissFusionCandidates keeps the given recordings of a user separate from
 // each other: the queue no longer offers a pair of two of them, and they are
 // not grouped automatically. A pair that is already dismissed keeps its time.
 func DismissFusionCandidates(ctx context.Context, q Querier, userID string, activityIDs []string) error {
 	if _, err := q.Exec(ctx, `
 		UPDATE fusion_candidates SET dismissed_at = NOW()
-		 WHERE user_id = $1 AND activity_id_a = ANY($2::uuid[]) AND activity_id_b = ANY($2::uuid[])
-		   AND dismissed_at IS NULL`, userID, activityIDs); err != nil {
+		 WHERE `+fusionPairsAmongSQL+` AND dismissed_at IS NULL`, userID, activityIDs); err != nil {
 		return fmt.Errorf("dismiss fusion candidates: %w", err)
 	}
 	return nil
+}
+
+// RestoreFusionCandidates takes back DismissFusionCandidates and reports
+// whether the user has such a pair at all; one that was open stays open.
+func RestoreFusionCandidates(ctx context.Context, q Querier, userID string, activityIDs []string) (bool, error) {
+	tag, err := q.Exec(ctx,
+		`UPDATE fusion_candidates SET dismissed_at = NULL WHERE `+fusionPairsAmongSQL, userID, activityIDs)
+	if err != nil {
+		return false, fmt.Errorf("restore fusion candidates: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
 }
 
 // FusionSourceIDs includes physical multisport streams, but never expands an
