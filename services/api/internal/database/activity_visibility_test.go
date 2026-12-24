@@ -80,15 +80,15 @@ func (f visibilityFixture) assertCounted(t *testing.T, wantID string, wantDistan
 		}
 	})
 
-	stats, err := f.db.GetLifetimeStats(ctx, f.userID, "", nil)
+	stats, err := f.db.GetLifetimeStats(ctx, f.userID, OutingFilter{})
 	if err != nil || stats.TotalActivities != 1 || stats.TotalDistanceM != wantDistance || stats.ActiveDays != 1 {
 		t.Errorf("lifetime stats = %+v, err = %v; want one activity of %.0f m", stats, err, wantDistance)
 	}
-	eddington, err := f.db.GetEddingtonData(ctx, f.userID, "km", "", nil)
+	eddington, err := f.db.GetEddingtonData(ctx, f.userID, "km", OutingFilter{})
 	if err != nil || len(eddington) != 1 || eddington[0] != wantDistance/1000 {
 		t.Errorf("eddington = %v, err = %v; want [%.0f]", eddington, err, wantDistance/1000)
 	}
-	distribution, err := f.db.GetDistribution(ctx, f.userID, "sport", "distance_m", "", nil)
+	distribution, err := f.db.GetDistribution(ctx, f.userID, "sport", "distance_m", OutingFilter{})
 	if err != nil || len(distribution) != 1 || distribution[0].Count != 1 || distribution[0].Value != wantDistance {
 		t.Errorf("distribution = %+v, err = %v", distribution, err)
 	}
@@ -113,19 +113,19 @@ func (f visibilityFixture) assertCounted(t *testing.T, wantID string, wantDistan
 			t.Errorf("record %s belongs to a hidden recording", record.Type)
 		}
 	}
-	progression, err := f.db.GetYearProgression(ctx, f.userID, "count", "", nil)
+	progression, err := f.db.GetYearProgression(ctx, f.userID, "count", OutingFilter{})
 	if err != nil || len(progression) != 1 || progression[0].Value != 1 {
 		t.Errorf("year progression = %+v, err = %v; want one activity", progression, err)
 	}
-	rolling, err := f.db.GetYearProgressionRolling(ctx, f.userID, "distance_m", 7, "day", "", nil, to, to)
+	rolling, err := f.db.GetYearProgressionRolling(ctx, f.userID, "distance_m", 7, "day", OutingFilter{}, to, to)
 	if err != nil || len(rolling) != 1 || rolling[0].Value != wantDistance {
 		t.Errorf("rolling progression = %+v, err = %v; want %.0f m", rolling, err, wantDistance)
 	}
-	volume, err := f.db.GetTrainingVolume(ctx, f.userID, "day", "distance_m", "", nil)
-	if err != nil || len(volume) != 1 || volume[0].Value != wantDistance {
+	volume, err := f.db.GetTrainingVolume(ctx, f.userID, "day", "distance_m", OutingFilter{})
+	if err != nil || len(volume) != 1 || volume[0].Total != wantDistance {
 		t.Errorf("training volume = %+v, err = %v; want %.0f m", volume, err, wantDistance)
 	}
-	zones, err := f.db.GetZoneDistribution(ctx, f.userID, "hr", "day", "", nil)
+	zones, err := f.db.GetZoneDistribution(ctx, f.userID, "hr", "day", OutingFilter{})
 	if err != nil || len(zones) != 1 || zones[0].TotalSeconds != 600 {
 		t.Errorf("zone distribution = %+v, err = %v; want 600 s", zones, err)
 	}
@@ -246,18 +246,26 @@ func TestAnalyticsLeaveOutExcludedActivities(t *testing.T) {
 
 	t.Run("leg alone", func(t *testing.T) {
 		f := newVisibilityFixture(t)
-		parent, leg := f.activity(t, 20000), f.activity(t, 9000)
-		f.exec(t, `UPDATE activities SET parent_id = $1 WHERE id = $2`, parent, leg)
+		parent, excluded, leg := f.activity(t, 20000), f.activity(t, 9000), f.activity(t, 8000)
+		f.exec(t, `UPDATE activities SET parent_id = $1 WHERE id = ANY($2)`, parent, []string{excluded, leg})
+		f.exec(t, exclude, excluded)
+		stats, err := f.db.GetLifetimeStats(t.Context(), f.userID, OutingFilter{})
+		if err != nil || stats.TotalActivities != 1 || stats.TotalDistanceM != 8000 {
+			t.Errorf("lifetime stats = %+v, err = %v; want one activity with the 8000 m of the other leg", stats, err)
+		}
 		f.exec(t, exclude, leg)
-		f.assertCounted(t, parent, 20000)
+		stats, err = f.db.GetLifetimeStats(t.Context(), f.userID, OutingFilter{})
+		if err != nil || stats.TotalActivities != 0 {
+			t.Errorf("lifetime stats = %+v, err = %v; want none without a leg that counts", stats, err)
+		}
 	})
 
 	t.Run("sum of the load", func(t *testing.T) {
 		f := newVisibilityFixture(t)
 		f.activity(t, 20000)
 		f.exec(t, exclude, f.activity(t, 19000))
-		volume, err := f.db.GetTrainingVolume(t.Context(), f.userID, "day", "tss", "", nil)
-		if err != nil || len(volume) != 1 || volume[0].Value != 50 {
+		volume, err := f.db.GetTrainingVolume(t.Context(), f.userID, "day", "tss", OutingFilter{})
+		if err != nil || len(volume) != 1 || volume[0].Total != 50 {
 			t.Errorf("training volume = %+v, err = %v; want a load of 50", volume, err)
 		}
 	})

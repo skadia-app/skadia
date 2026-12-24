@@ -99,6 +99,8 @@ func TestMigration_CountedActivitiesView_RoundTrip(t *testing.T) {
 		}
 		return out
 	}
+	_, outings := migrationSQLFilesByTopic(t, "counted_outings")
+	recordingsViewExec(t, tx, outings)
 	before := state()
 	_, later := migrationSQLFilesByTopic(t, "summits_of_counting_activities")
 	recordingsViewExec(t, tx, later)

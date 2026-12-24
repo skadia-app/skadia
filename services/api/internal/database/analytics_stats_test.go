@@ -180,7 +180,7 @@ func TestGetLifetimeStatsLiftNetAggregation(t *testing.T) {
 			userID := insertAnalyticsStatsUser(t, pool)
 			insertAnalyticsStatsActivity(t, pool, userID, time.Date(2026, 1, 2, 8, 0, 0, 0, time.UTC), tt.act)
 
-			got, err := (&database.DB{Pool: pool}).GetLifetimeStats(context.Background(), userID, "", nil)
+			got, err := (&database.DB{Pool: pool}).GetLifetimeStats(context.Background(), userID, database.OutingFilter{})
 			if err != nil {
 				t.Fatalf("GetLifetimeStats: %v", err)
 			}
@@ -219,15 +219,15 @@ func TestGetEddingtonDataLiftNetAggregation(t *testing.T) {
 	})
 
 	db := &database.DB{Pool: pool}
-	km, err := db.GetEddingtonData(context.Background(), userID, "km", "", nil)
+	km, err := db.GetEddingtonData(context.Background(), userID, "km", database.OutingFilter{})
 	if err != nil {
 		t.Fatalf("GetEddingtonData km: %v", err)
 	}
-	elevation, err := db.GetEddingtonData(context.Background(), userID, "elevation", "", nil)
+	elevation, err := db.GetEddingtonData(context.Background(), userID, "elevation", database.OutingFilter{})
 	if err != nil {
 		t.Fatalf("GetEddingtonData elevation: %v", err)
 	}
-	descent, err := db.GetEddingtonData(context.Background(), userID, "descent", "", nil)
+	descent, err := db.GetEddingtonData(context.Background(), userID, "descent", database.OutingFilter{})
 	if err != nil {
 		t.Fatalf("GetEddingtonData descent: %v", err)
 	}
@@ -265,7 +265,7 @@ func TestGetLifetimeStatsCountriesUseVisitedCountryCodesWithoutDuplicatingTotals
 		IsGroupSecondary:    true,
 	})
 
-	got, err := (&database.DB{Pool: pool}).GetLifetimeStats(context.Background(), userID, "", nil)
+	got, err := (&database.DB{Pool: pool}).GetLifetimeStats(context.Background(), userID, database.OutingFilter{})
 	if err != nil {
 		t.Fatalf("GetLifetimeStats: %v", err)
 	}
@@ -316,7 +316,7 @@ func TestGetDistributionLiftNetAggregationAndGroupSecondaryExcluded(t *testing.T
 	})
 
 	db := &database.DB{Pool: pool}
-	rows, err := db.GetDistribution(context.Background(), userID, "sport", "distance_m", "", nil)
+	rows, err := db.GetDistribution(context.Background(), userID, "sport", "distance_m", database.OutingFilter{})
 	if err != nil {
 		t.Fatalf("GetDistribution distance_m: %v", err)
 	}
@@ -328,7 +328,7 @@ func TestGetDistributionLiftNetAggregationAndGroupSecondaryExcluded(t *testing.T
 		t.Fatalf("distance count = %d, want 2 (secondary row leaked)", rows[0].Count)
 	}
 
-	rows, err = db.GetDistribution(context.Background(), userID, "sport", "elevation_gain_m", "", nil)
+	rows, err = db.GetDistribution(context.Background(), userID, "sport", "elevation_gain_m", database.OutingFilter{})
 	if err != nil {
 		t.Fatalf("GetDistribution elevation_gain_m: %v", err)
 	}
@@ -337,7 +337,7 @@ func TestGetDistributionLiftNetAggregationAndGroupSecondaryExcluded(t *testing.T
 	}
 	assertFloat64(t, "gain value", rows[0].Value, 1_100)
 
-	rows, err = db.GetDistribution(context.Background(), userID, "sport", "elevation_loss_m", "", nil)
+	rows, err = db.GetDistribution(context.Background(), userID, "sport", "elevation_loss_m", database.OutingFilter{})
 	if err != nil {
 		t.Fatalf("GetDistribution elevation_loss_m: %v", err)
 	}
@@ -362,7 +362,7 @@ func TestGetDistributionDistanceBucketUsesNetDistance(t *testing.T) {
 		ExcludeLiftSubtraction: true,
 	})
 
-	rows, err := (&database.DB{Pool: pool}).GetDistribution(context.Background(), userID, "distance_bucket", "count", "", nil)
+	rows, err := (&database.DB{Pool: pool}).GetDistribution(context.Background(), userID, "distance_bucket", "count", database.OutingFilter{})
 	if err != nil {
 		t.Fatalf("GetDistribution distance_bucket: %v", err)
 	}
@@ -413,7 +413,7 @@ func TestGetLifetimeStats_GroupSecondaryExcluded(t *testing.T) {
 		IsGroupSecondary: true,
 	})
 
-	got, err := (&database.DB{Pool: pool}).GetLifetimeStats(context.Background(), userID, "", nil)
+	got, err := (&database.DB{Pool: pool}).GetLifetimeStats(context.Background(), userID, database.OutingFilter{})
 	if err != nil {
 		t.Fatalf("GetLifetimeStats: %v", err)
 	}
@@ -463,7 +463,7 @@ func TestGetLifetimeStats_PerRowFloor(t *testing.T) {
 		LiftDescentM:   100,
 	})
 
-	got, err := (&database.DB{Pool: pool}).GetLifetimeStats(context.Background(), userID, "", nil)
+	got, err := (&database.DB{Pool: pool}).GetLifetimeStats(context.Background(), userID, database.OutingFilter{})
 	if err != nil {
 		t.Fatalf("GetLifetimeStats: %v", err)
 	}
@@ -507,7 +507,7 @@ func TestGetEddingtonData_GroupSecondaryExcluded(t *testing.T) {
 	})
 
 	db := &database.DB{Pool: pool}
-	km, err := db.GetEddingtonData(context.Background(), userID, "km", "", nil)
+	km, err := db.GetEddingtonData(context.Background(), userID, "km", database.OutingFilter{})
 	if err != nil {
 		t.Fatalf("GetEddingtonData km: %v", err)
 	}
@@ -517,7 +517,7 @@ func TestGetEddingtonData_GroupSecondaryExcluded(t *testing.T) {
 	}
 	assertFloat64(t, "km[0]", km[0], 8.0)
 
-	elevation, err := db.GetEddingtonData(context.Background(), userID, "elevation", "", nil)
+	elevation, err := db.GetEddingtonData(context.Background(), userID, "elevation", database.OutingFilter{})
 	if err != nil {
 		t.Fatalf("GetEddingtonData elevation: %v", err)
 	}
@@ -526,7 +526,7 @@ func TestGetEddingtonData_GroupSecondaryExcluded(t *testing.T) {
 	}
 	assertFloat64(t, "elevation[0]", elevation[0], 300)
 
-	descent, err := db.GetEddingtonData(context.Background(), userID, "descent", "", nil)
+	descent, err := db.GetEddingtonData(context.Background(), userID, "descent", database.OutingFilter{})
 	if err != nil {
 		t.Fatalf("GetEddingtonData descent: %v", err)
 	}
@@ -565,7 +565,7 @@ func TestGetEddingtonData_PerRowFloor(t *testing.T) {
 	})
 
 	db := &database.DB{Pool: pool}
-	km, err := db.GetEddingtonData(context.Background(), userID, "km", "", nil)
+	km, err := db.GetEddingtonData(context.Background(), userID, "km", database.OutingFilter{})
 	if err != nil {
 		t.Fatalf("GetEddingtonData km: %v", err)
 	}
@@ -576,7 +576,7 @@ func TestGetEddingtonData_PerRowFloor(t *testing.T) {
 	}
 	assertFloat64(t, "km[0]", km[0], 7.0)
 
-	elevation, err := db.GetEddingtonData(context.Background(), userID, "elevation", "", nil)
+	elevation, err := db.GetEddingtonData(context.Background(), userID, "elevation", database.OutingFilter{})
 	if err != nil {
 		t.Fatalf("GetEddingtonData elevation: %v", err)
 	}
@@ -586,7 +586,7 @@ func TestGetEddingtonData_PerRowFloor(t *testing.T) {
 	// Per-row: row1 → 0, row2 → 200. Sum → 200.
 	assertFloat64(t, "elevation[0]", elevation[0], 200)
 
-	descent, err := db.GetEddingtonData(context.Background(), userID, "descent", "", nil)
+	descent, err := db.GetEddingtonData(context.Background(), userID, "descent", database.OutingFilter{})
 	if err != nil {
 		t.Fatalf("GetEddingtonData descent: %v", err)
 	}

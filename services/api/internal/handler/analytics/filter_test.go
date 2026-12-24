@@ -5,11 +5,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
@@ -43,44 +44,6 @@ func TestParseFilters_SubTypes(t *testing.T) {
 	}
 }
 
-func TestBuildWhereClause_WithCompositeSportTuples(t *testing.T) {
-	r := httptest.NewRequest("GET", "/test?sport_type=cycling:mountain,running:trail", nil)
-	f := ParseFilters(r)
-	clause, args := f.BuildWhereClause(1)
-
-	if strings.Contains(clause, "a.sport_type = ANY") || strings.Contains(clause, "a.sub_type = ANY") {
-		t.Fatalf("expected tuple OR predicate, got cross-product clause %q", clause)
-	}
-	if !strings.Contains(clause, "a.sport_type = $2 AND COALESCE(a.sub_type, '') = $3") {
-		t.Fatalf("missing cycling mountain tuple in %q", clause)
-	}
-	if !strings.Contains(clause, "a.sport_type = $4 AND COALESCE(a.sub_type, '') = $5") {
-		t.Fatalf("missing running trail tuple in %q", clause)
-	}
-	if len(args) < 5 || args[1] != "cycling" || args[2] != "mountain" || args[3] != "running" || args[4] != "trail" {
-		t.Fatalf("args = %#v, want cycling/mountain and running/trail first", args)
-	}
-}
-
-func TestBuildWhereClause_WithMixedBareAndCompositeSports(t *testing.T) {
-	r := httptest.NewRequest("GET", "/test?sport_type=cycling,running:trail", nil)
-	f := ParseFilters(r)
-	clause, args := f.BuildWhereClause(1)
-
-	if strings.Contains(clause, "a.sub_type = ANY") {
-		t.Fatalf("expected tuple OR predicate without subtype cross-product, got %q", clause)
-	}
-	if !strings.Contains(clause, "a.sport_type = $2") {
-		t.Fatalf("missing bare cycling predicate in %q", clause)
-	}
-	if !strings.Contains(clause, "a.sport_type = $3 AND COALESCE(a.sub_type, '') = $4") {
-		t.Fatalf("missing running trail predicate in %q", clause)
-	}
-	if len(args) < 4 || args[1] != "cycling" || args[2] != "running" || args[3] != "trail" {
-		t.Fatalf("args = %#v, want cycling and running/trail first", args)
-	}
-}
-
 func TestParseFilters_IndoorModifier(t *testing.T) {
 	r := httptest.NewRequest("GET", "/test?is_indoor=true", nil)
 	f := ParseFilters(r)
@@ -90,68 +53,21 @@ func TestParseFilters_IndoorModifier(t *testing.T) {
 	}
 }
 
+func TestParseFilters_Countries(t *testing.T) {
+	r := httptest.NewRequest("GET", "/test?country=ch,IT,ch,bad", nil)
+	f := ParseFilters(r)
+
+	if want := []string{"CH", "IT"}; !slices.Equal(f.Countries, want) {
+		t.Errorf("Countries = %v, want %v", f.Countries, want)
+	}
+}
+
 func TestParseFilters_Seasons(t *testing.T) {
 	r := httptest.NewRequest("GET", "/test?season=sommer,winter", nil)
 	f := ParseFilters(r)
 
 	if len(f.Seasons) != 2 {
 		t.Errorf("expected 2 seasons, got %d", len(f.Seasons))
-	}
-}
-
-func TestBuildWhereClause_Empty(t *testing.T) {
-	f := AnalyticsFilter{}
-	clause, args := f.BuildWhereClause(1)
-	// Which activities count is up to the queries, not to the filter.
-	if clause != "" {
-		t.Errorf("clause = %q, want none", clause)
-	}
-	if len(args) != 0 {
-		t.Errorf("expected zero bind args for empty filter, got %d", len(args))
-	}
-}
-
-func TestBuildWhereClause_WithFilters(t *testing.T) {
-	r := httptest.NewRequest("GET", "/test?sport_type=cycling&is_commute=false", nil)
-	f := ParseFilters(r)
-	clause, args := f.BuildWhereClause(2)
-
-	if clause == "" {
-		t.Error("expected non-empty clause")
-	}
-	if len(args) < 2 {
-		t.Errorf("expected at least 2 args, got %d", len(args))
-	}
-}
-
-func TestBuildWhereClause_WithSubTypeFilter(t *testing.T) {
-	r := httptest.NewRequest("GET", "/test?sport_type=cycling&sub_type=mountain", nil)
-	f := ParseFilters(r)
-	clause, args := f.BuildWhereClause(1)
-
-	if !strings.Contains(clause, "a.sub_type = ANY") {
-		t.Fatalf("expected subtype predicate in %q", clause)
-	}
-	if len(args) < 2 {
-		t.Fatalf("expected sport and subtype args, got %d", len(args))
-	}
-}
-
-func TestBuildWhereClause_CountryUsesVisitedCountryCodes(t *testing.T) {
-	r := httptest.NewRequest("GET", "/test?country=ch,IT,ch,bad", nil)
-	f := ParseFilters(r)
-	clause, args := f.BuildWhereClause(1)
-
-	if !strings.Contains(clause, "a.visited_country_codes && $2::text[]") {
-		t.Fatalf("expected visited country predicate in %q", clause)
-	}
-	want := []string{"CH", "IT"}
-	got, ok := args[1].([]string)
-	if !ok {
-		t.Fatalf("country arg = %#v, want []string", args[1])
-	}
-	if !slices.Equal(got, want) {
-		t.Fatalf("country arg = %#v, want %#v", got, want)
 	}
 }
 
@@ -247,29 +163,6 @@ func TestPureAggregateHandlers_NoUserID(t *testing.T) {
 	}
 }
 
-func TestBuildWhereClause_CommuteAndRaceUseSystemCode(t *testing.T) {
-	for _, tc := range []struct {
-		query string
-		want  string
-		forb  string
-	}{
-		{"is_commute=true", "t_c.system_code = 'is_commute'", "Pendeln"},
-		{"is_commute=false", "a.id NOT IN (SELECT at_c.activity_id FROM activity_tags at_c JOIN tags t_c ON at_c.tag_id = t_c.id WHERE t_c.system_code = 'is_commute'", "Pendeln"},
-		{"is_race=true", "t_r.system_code = 'race'", "Wettkampf"},
-		{"is_race=false", "a.id NOT IN (SELECT at_r.activity_id FROM activity_tags at_r JOIN tags t_r ON at_r.tag_id = t_r.id WHERE t_r.system_code = 'race'", "Wettkampf"},
-	} {
-		r := httptest.NewRequest("GET", "/test?"+tc.query, nil)
-		f := ParseFilters(r)
-		clause, _ := f.BuildWhereClause(1)
-		if !strings.Contains(clause, tc.want) {
-			t.Errorf("%s: clause %q missing %q", tc.query, clause, tc.want)
-		}
-		if strings.Contains(clause, tc.forb) {
-			t.Errorf("%s: clause %q must not hardcode %q", tc.query, clause, tc.forb)
-		}
-	}
-}
-
 func TestAnalyticsFilter_IsCommuteAndIsRaceMatchBySystemCode(t *testing.T) {
 	pool := testdb.Open(t)
 	ctx := context.Background()
@@ -304,13 +197,16 @@ func TestAnalyticsFilter_IsCommuteAndIsRaceMatchBySystemCode(t *testing.T) {
 	customCommute := insertTag("Pendeln", false, nil)
 	customRace := insertTag("Wettkampf", false, nil)
 
-	insertAct := func(tagID string) string {
+	// Each distance is a power of two, so the sum tells which activities matched.
+	distance := 0.5
+	insertAct := func(tagID string) float64 {
 		id := uuid.NewString()
-		now := time.Now().UTC().Truncate(time.Second)
+		distance *= 2
+		now := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
 		if _, err := pool.Exec(ctx,
-			`INSERT INTO activities (id, user_id, sport_type, started_at, ended_at)
-			 VALUES ($1, $2, 'running', $3, $4)`,
-			id, userID, now, now.Add(20*time.Minute),
+			`INSERT INTO activities (id, user_id, sport_type, started_at, ended_at, distance_m)
+			 VALUES ($1, $2, 'running', $3, $4, $5)`,
+			id, userID, now, now.Add(20*time.Minute), distance,
 		); err != nil {
 			t.Fatalf("insert activity: %v", err)
 		}
@@ -322,7 +218,7 @@ func TestAnalyticsFilter_IsCommuteAndIsRaceMatchBySystemCode(t *testing.T) {
 				t.Fatalf("link tag: %v", err)
 			}
 		}
-		return id
+		return distance
 	}
 
 	actSysCommute := insertAct(sysCommute)
@@ -331,44 +227,20 @@ func TestAnalyticsFilter_IsCommuteAndIsRaceMatchBySystemCode(t *testing.T) {
 	actCustomRace := insertAct(customRace)
 	actPlain := insertAct("")
 
-	queryIDs := func(query string) []string {
-		req := httptest.NewRequest("GET", "/analytics?"+query, nil)
-		f := ParseFilters(req)
-		where, args := f.BuildWhereClause(2)
-		allArgs := append([]any{userID}, args...)
-		rows, err := pool.Query(ctx,
-			`SELECT a.id::text FROM activities a WHERE a.user_id = $1 `+where+` ORDER BY a.id`,
-			allArgs...,
-		)
+	db := &database.DB{Pool: pool}
+	for query, want := range map[string]float64{
+		"is_commute=true":  actSysCommute,
+		"is_race=true":     actSysRace,
+		"is_race=false":    actSysCommute + actCustomCommute + actCustomRace + actPlain,
+		"is_commute=false": actSysRace + actCustomCommute + actCustomRace + actPlain,
+	} {
+		filter := ParseFilters(httptest.NewRequest("GET", "/analytics?"+query, nil))
+		stats, err := db.GetLifetimeStats(ctx, userID, filter.Outings())
 		if err != nil {
-			t.Fatalf("query %s: %v", query, err)
+			t.Fatalf("%s: %v", query, err)
 		}
-		defer rows.Close()
-		var ids []string
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				t.Fatalf("scan: %v", err)
-			}
-			ids = append(ids, id)
+		if stats.TotalDistanceM != want {
+			t.Errorf("%s: activities %05b, want %05b", query, int(stats.TotalDistanceM), int(want))
 		}
-		return ids
-	}
-
-	if got := queryIDs("is_commute=true"); !slices.Equal(got, []string{actSysCommute}) {
-		t.Fatalf("is_commute=true = %v, want [%s]", got, actSysCommute)
-	}
-	if got := queryIDs("is_race=true"); !slices.Equal(got, []string{actSysRace}) {
-		t.Fatalf("is_race=true = %v, want [%s]", got, actSysRace)
-	}
-	nonRace := queryIDs("is_race=false")
-	if slices.Contains(nonRace, actSysRace) || !slices.Contains(nonRace, actCustomRace) || !slices.Contains(nonRace, actPlain) {
-		t.Fatalf("is_race=false = %v, expected customRace(%s) and plain(%s) included and sysRace(%s) excluded",
-			nonRace, actCustomRace, actPlain, actSysRace)
-	}
-	nonCommute := queryIDs("is_commute=false")
-	if slices.Contains(nonCommute, actSysCommute) || !slices.Contains(nonCommute, actCustomCommute) || !slices.Contains(nonCommute, actPlain) {
-		t.Fatalf("is_commute=false = %v, expected customCommute(%s) and plain(%s) included and sysCommute(%s) excluded",
-			nonCommute, actCustomCommute, actPlain, actSysCommute)
 	}
 }

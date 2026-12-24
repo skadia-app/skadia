@@ -184,7 +184,7 @@ export default function TrainingVolumeChart() {
             }>
             if (!Array.isArray(items) || items.length === 0) return ''
             let html = `<div style="font-size:11px;color:#9ca3af;margin-bottom:4px">${escapeHtml(items[0].axisValueLabel)}</div>`
-            let total = 0
+            const total = data.find(point => point.period === items[0].axisValueLabel)?.period_total ?? 0
             for (const p of items) {
               if (p.value == null || p.value <= 0) continue
               html += `<div style="display:flex;align-items:center;gap:6px;margin-bottom:2px">
@@ -192,7 +192,6 @@ export default function TrainingVolumeChart() {
                 <span style="color:#d1d5db">${escapeHtml(p.seriesName)}:</span>
                 <strong style="color:#f9fafb">${escapeHtml(metricDisplay.formatLabel(p.value))}</strong>
               </div>`
-              total += p.value
             }
             html += `<div style="margin-top:4px;padding-top:4px;border-top:1px solid #374151;color:#9ca3af;font-size:11px">
               ${t('analyticsTrainingStats.tooltip.total')}: <strong style="color:#f9fafb">${escapeHtml(metricDisplay.formatLabel(total))}</strong>

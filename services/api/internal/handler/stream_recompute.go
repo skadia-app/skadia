@@ -454,8 +454,8 @@ func (h *Handler) storeLapPower(ctx context.Context, activityID string, recordin
 // stored streams through the effective loaders, under the activity's
 // post-process lock. It loads no file, so it works without a stored
 // original. A deleted activity and one of another user need nothing, a
-// multisport parent only its own training load. It never writes the governed
-// totals and never runs lift detection.
+// multisport parent only what it lacks from its legs and its own training load.
+// It never writes the governed totals and never runs lift detection.
 func (h *Handler) recomputeStreamDerived(ctx context.Context, activityID, userID string) (streamDerivedResult, error) {
 	var res streamDerivedResult
 	if err := streamRecomputeFault("step", activityID); err != nil {
@@ -481,7 +481,7 @@ func (h *Handler) recomputeStreamDerived(ctx context.Context, activityID, userID
 		return res, err
 	}
 	if parent {
-		return h.recomputeParentLoad(ctx, activityID, userID)
+		return h.recomputeParent(ctx, activityID, userID)
 	}
 
 	info, err := h.DB.GetActivityReprocessInfo(ctx, activityID)
@@ -550,11 +550,15 @@ func (h *Handler) recomputeStreamDerived(ctx context.Context, activityID, userID
 	return res, errors.Join(errs...)
 }
 
-// recomputeParentLoad renews the training load of a multisport parent, which
-// still counts for its day. An import computes none, so only a parent that has
-// one gets a new one. The caller holds the activity's post-process lock.
-func (h *Handler) recomputeParentLoad(ctx context.Context, activityID, userID string) (streamDerivedResult, error) {
+// recomputeParent gives a multisport parent the values and the time zone it
+// lacks from its legs, and renews its training load, which still counts for its
+// day. An import computes no load, so only a parent that has one gets a new one.
+// The caller holds the activity's post-process lock.
+func (h *Handler) recomputeParent(ctx context.Context, activityID, userID string) (streamDerivedResult, error) {
 	res := streamDerivedResult{Curve: true}
+	if err := h.DB.CompleteParentMetrics(ctx, activityID); err != nil {
+		return res, fmt.Errorf("complete parent metrics: %w", err)
+	}
 	loaded, err := h.DB.HasTrainingLoad(ctx, userID, activityID)
 	if err != nil || !loaded || h.PMC == nil {
 		return res, err

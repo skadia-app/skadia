@@ -328,3 +328,131 @@ func TestDeletedLegLeavesParentTotals(t *testing.T) {
 		t.Fatalf("aggregated=%v err=%v without legs", aggregated, err)
 	}
 }
+
+// The day of a multisport activity is that of its first leg, also when legs
+// follow in another zone, and it stays when no leg has a zone.
+func TestMultisportActivityHasZoneOfFirstLeg(t *testing.T) {
+	db, uid := activitiesParentTestDB(t)
+	ctx := t.Context()
+	start := time.Date(2025, 3, 1, 23, 30, 0, 0, time.UTC)
+	parent := uuid.NewString()
+	if err := db.InsertMultisportParent(ctx, &model.Activity{ID: parent, UserID: uid, SportType: "multisport", StartedAt: start}); err != nil {
+		t.Fatal(err)
+	}
+	var legs []string
+	for i := range 3 {
+		at := start.Add(time.Duration(i) * time.Hour)
+		leg, err := db.InsertActivityWithParent(ctx, uid, &model.ActivityData{SportType: "running", StartedAt: at, EndedAt: at.Add(30 * time.Minute)}, parent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		legs = append(legs, leg.ID)
+	}
+	zones := func(first, second, third any) {
+		t.Helper()
+		for i, zone := range []any{first, second, third} {
+			if _, err := db.Pool.Exec(ctx, `UPDATE activities SET timezone = $2 WHERE id = $1`, legs[i], zone); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	check := func(label, want string) {
+		t.Helper()
+		var zone string
+		if err := db.Pool.QueryRow(ctx, `SELECT COALESCE(timezone, '') FROM activities WHERE id = $1`, parent).Scan(&zone); err != nil {
+			t.Fatal(err)
+		}
+		if zone != want {
+			t.Errorf("%s: zone %q, want %q", label, zone, want)
+		}
+	}
+	aggregate := func() {
+		t.Helper()
+		if _, err := db.AggregateParentMetrics(ctx, parent); err != nil {
+			t.Fatal(err)
+		}
+	}
+	aggregate()
+	check("legs without zones", "")
+	zones("", "Europe/Berlin", "Europe/London")
+	aggregate()
+	check("first leg without a zone", "Europe/Berlin")
+	days, err := db.GetActiveDays(ctx, uid)
+	if want := time.Date(2025, 3, 2, 0, 0, 0, 0, time.UTC); err != nil || len(days) != 1 || !days[0].Equal(want) {
+		t.Errorf("active days = %v, err = %v; want %v", days, err, want)
+	}
+	zones("Mars/Base", nil, nil)
+	aggregate()
+	check("unknown zone", "Europe/Berlin")
+	zones("Mars/Base", "Asia/Tokyo", nil)
+	aggregate()
+	check("next leg after an unknown zone", "Asia/Tokyo")
+
+	// A zone set later reaches the whole at once, but only from the first leg.
+	zones(nil, nil, "Europe/London")
+	for _, step := range []struct {
+		leg        int
+		zone, want string
+	}{{1, "Asia/Tokyo", "Asia/Tokyo"}, {2, "Europe/Rome", "Asia/Tokyo"}, {0, "Europe/Vienna", "Europe/Vienna"}} {
+		if err := db.SetActivityTimezone(ctx, uid, legs[step.leg], step.zone); err != nil {
+			t.Fatal(err)
+		}
+		check("leg "+step.zone, step.want)
+	}
+
+	// A zone for the whole itself does not replace that of its legs, and a parent
+	// in another account is no whole of the leg.
+	if n, err := db.SetActivityTimezones(ctx, uid, map[string]string{parent: "Asia/Tokyo"}); err != nil || n != 1 {
+		t.Errorf("updated %d activities, err = %v; want the whole", n, err)
+	}
+	check("zone for the whole", "Europe/Vienna")
+	other := insertGearVisibilityUser(t, db)
+	foreign, err := db.InsertActivityWithParent(ctx, other, &model.ActivityData{SportType: "running", StartedAt: start, EndedAt: start}, parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := db.SetActivityTimezones(ctx, other, map[string]string{foreign.ID: "Asia/Tokyo"}); err != nil || n != 1 {
+		t.Errorf("updated %d activities, err = %v; want the leg", n, err)
+	}
+	check("leg of another account", "Europe/Vienna")
+
+	// Of two calls at the same time, the later one sees the zone the other stored
+	// for the first leg.
+	zones(nil, nil, nil)
+	first, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Rollback(context.WithoutCancel(ctx)) //nolint:errcheck
+	var pid int
+	if err := first.QueryRow(ctx, `UPDATE activities SET timezone = 'Europe/Vienna' WHERE id = $1 RETURNING pg_backend_pid()`, parent).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.Exec(ctx, `UPDATE activities SET timezone = 'Europe/Vienna' WHERE id = $1`, legs[0]); err != nil {
+		t.Fatal(err)
+	}
+	type outcome struct {
+		updated int
+		err     error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		updated, err := db.SetActivityTimezones(ctx, uid, map[string]string{legs[2]: "Asia/Tokyo"})
+		done <- outcome{updated, err}
+	}()
+	waiting, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	for blocked := false; !blocked; time.Sleep(10 * time.Millisecond) {
+		if err := db.Pool.QueryRow(waiting, `SELECT EXISTS (SELECT FROM pg_stat_activity
+			WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid)))`, pid).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := first.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-done; got.err != nil || got.updated != 1 {
+		t.Errorf("updated %d activities, err = %v; want the leg only", got.updated, got.err)
+	}
+	check("parallel calls", "Europe/Vienna")
+}

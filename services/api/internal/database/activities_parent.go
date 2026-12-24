@@ -111,6 +111,19 @@ func (db *DB) FindMultisportRecording(ctx context.Context, key *model.Activity) 
 	return db.GetActivity(ctx, ids[0])
 }
 
+// lockRecordingTx locks a multisport activity and its legs in id order, as
+// deletion, reprocessing and new time zones do. Writers of the whole and then
+// of its legs take it first, or they could wait for each other.
+func lockRecordingTx(ctx context.Context, tx pgx.Tx, userID, id string) error {
+	_, err := tx.Exec(ctx, `
+		SELECT 1 FROM activities WHERE user_id = $1 AND (id = $2 OR parent_id = $2)
+		ORDER BY id FOR NO KEY UPDATE`, userID, id)
+	if err != nil {
+		return fmt.Errorf("lock multisport recording: %w", err)
+	}
+	return nil
+}
+
 // BackfillRecordingIDs keeps identifiers already attached to a legacy leg
 // and lets uniqueness violations from unrelated activities reach the caller.
 // commutes are the file hashes of the legs that Strava marks as commutes. As
@@ -127,6 +140,9 @@ func (db *DB) BackfillRecordingIDs(ctx context.Context, id string, key *model.Ac
 			if err := LockUserTagAutomationLifecycleTx(ctx, tx, key.UserID); err != nil {
 				return err
 			}
+		}
+		if err := lockRecordingTx(ctx, tx, key.UserID, id); err != nil {
+			return err
 		}
 		var linked bool
 		err := tx.QueryRow(ctx, `
@@ -159,6 +175,9 @@ func (db *DB) BackfillRecordingIDs(ctx context.Context, id string, key *model.Ac
 // keep their current hash so the shared file still resolves by session index.
 func (db *DB) BeginMultisportReplacement(ctx context.Context, parent *model.Activity, hash string, oldHashes []string) error {
 	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		if err := lockRecordingTx(ctx, tx, parent.UserID, parent.ID); err != nil {
+			return err
+		}
 		tag, err := tx.Exec(ctx, `
 			UPDATE activities SET import_pending_hash = $4, rule_unavailable_sources = $5
 			WHERE user_id = $1 AND id = $2 AND file_hash = $3 AND import_pending_hash IS NULL`,
@@ -187,6 +206,9 @@ func (db *DB) BeginMultisportReplacement(ctx context.Context, parent *model.Acti
 // session identities together. A concurrent change to any leg aborts the swap.
 func (db *DB) ReplaceMultisportOriginal(ctx context.Context, parent *model.Activity, fileHash, fileID, format, filename string, oldHashes, newHashes []string) error {
 	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		if err := lockRecordingTx(ctx, tx, parent.UserID, parent.ID); err != nil {
+			return err
+		}
 		tag, err := tx.Exec(ctx, `
 			UPDATE activities SET file_hash = $4, file_id = NULLIF($5, '')::uuid,
 			    original_file_format = $6, original_filename = $7
@@ -740,6 +762,29 @@ func (db *DB) AggregateParentMetrics(ctx context.Context, parentID string) (aggr
 	return true, db.refreshGearUsageForActivity(ctx, parentID)
 }
 
+// CompleteParentMetrics aggregates a multisport parent that lacks a value or
+// the time zone one of its legs has, as in rows of older versions. A complete
+// parent keeps what it has.
+func (db *DB) CompleteParentMetrics(ctx context.Context, parentID string) error {
+	var incomplete bool
+	if err := db.Pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM activities a JOIN activities parent ON parent.id = a.parent_id AND parent.user_id = a.user_id
+			WHERE a.parent_id = $1 AND `+multisportParentIDSQL+` IS NOT NULL
+			  AND ((COALESCE(parent.timezone, '') = '' AND a.timezone <> '')
+			       OR (parent.distance_m IS NULL AND a.distance_m IS NOT NULL)
+			       OR (parent.elapsed_time_s IS NULL AND a.elapsed_time_s IS NOT NULL)
+			       OR (parent.timer_time_s IS NULL AND a.timer_time_s IS NOT NULL)
+			       OR (parent.moving_time_s IS NULL AND a.moving_time_s IS NOT NULL)))`, parentID).Scan(&incomplete); err != nil {
+		return fmt.Errorf("check parent metrics: %w", err)
+	}
+	if !incomplete {
+		return nil
+	}
+	_, err := db.AggregateParentMetrics(ctx, parentID)
+	return err
+}
+
 // CorrectMixedMultisportFlagsTx applies the rule of aggregateParentMetrics to
 // the multisport activities of the given legs: with a leg that is not virtual,
 // neither is the whole, and the heatmap exclusion that came with the flag goes.
@@ -817,13 +862,17 @@ func aggregateParentMetrics(ctx context.Context, tx pgx.Tx, parentID string) (bo
 	if len(movement) > 0 {
 		moving = new(activitytime.Moving(movement))
 	}
+	zones, err := zonesOfLegs(ctx, tx, userID, []string{parentID}, nil, nil)
+	if err != nil {
+		return false, err
+	}
 	_, err = tx.Exec(ctx, `
   UPDATE activities SET started_at=COALESCE($2,started_at),ended_at=$3,
    elapsed_time_s=$4,timer_time_s=$5,moving_time_s=$6,
    distance_m=$7,elevation_gain_m=$8,elevation_loss_m=$9,total_calories=$10,
-   is_indoor=$11,is_electric=$12,is_virtual=$13,has_gps=$14,
+   is_indoor=$11,is_electric=$12,is_virtual=$13,has_gps=$14,timezone=COALESCE(NULLIF($16,''),timezone),
    exclude_from_heatmap=`+HeatmapExclusionSQL("", "$13::boolean")+`
   WHERE id=$1 AND user_id=$15`, parentID, nilIfZeroTime(window.Start), nilIfZeroTime(window.End),
-		window.Elapsed(), window.Timer, moving, distance, gain, loss, calories, indoor, electric, virtual, gps, userID)
+		window.Elapsed(), window.Timer, moving, distance, gain, loss, calories, indoor, electric, virtual, gps, userID, zones[parentID])
 	return err == nil, err
 }

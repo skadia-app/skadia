@@ -52,7 +52,7 @@ func TestDurationConsumers(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertRuleInputFields(t, input, map[string]any{"elapsed_time_s": 28800, "moving_time_s": 1800, "moving_ratio": 6.25})
-	stats, err := db.GetLifetimeStats(ctx, user, "", nil)
+	stats, err := db.GetLifetimeStats(ctx, user, OutingFilter{})
 	if err != nil || stats.TotalElapsedTimeS != 28800 || stats.TotalMovingTimeS != 1800 {
 		t.Fatalf("lifetime: %+v %v", stats, err)
 	}

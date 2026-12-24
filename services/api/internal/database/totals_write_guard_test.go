@@ -63,6 +63,8 @@ var totalsWriterExceptions = []totalsWriterException{
 		"data import: turns imported dem decisions into the dem_unavailable fallback and sets the elevation columns to the file values of the same rows, in the transaction that inserts them (the imported streams carry recorded altitude)"},
 	{"internal/database/testdb/equipment.go", "SeedLegacyEquipment",
 		"test data only: synthetic activities whose totals belong to the equipment totals inserted with them"},
+	{"internal/database/testdb/outings.go", "SeedOutings",
+		"test data only: synthetic activities without recordings, whose totals the expected statistics are based on"},
 
 	// Dynamic SET lists: the scanner cannot see the column names, another
 	// guard keeps the governed columns out.

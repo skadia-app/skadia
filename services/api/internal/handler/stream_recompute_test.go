@@ -678,6 +678,25 @@ func TestStreamRecompute_KeepsLoadWhenItFails(t *testing.T) {
 	}
 }
 
+// A multisport parent without values and time zone gets those of its legs.
+func TestStreamRecompute_MultisportParentValues(t *testing.T) {
+	e := newRVTEnv(t)
+	e.srCleanupJobs()
+	e.h.PMC = &pmc.Service{DB: e.h.DB}
+	ids := e.srBare(3, true)
+	parent, legs := ids[0], ids[1:]
+	e.exec(`UPDATE activities SET sport_type = 'multisport' WHERE id = $1`, parent)
+	e.exec(`UPDATE activities SET parent_id = $2, timezone = 'Asia/Tokyo', distance_m = 5000, moving_time_s = 1500,
+		elapsed_time_s = 1800, ended_at = started_at + interval '30 minutes' WHERE id = ANY($1)`, legs, parent)
+	if _, err := e.h.recomputeStreamDerived(e.ctx, parent, e.userID); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.srCount(`SELECT count(*) FROM activities WHERE id = $1 AND timezone = 'Asia/Tokyo'
+		AND distance_m = 10000 AND moving_time_s = 3000 AND elapsed_time_s = 5400`, parent); n != 1 {
+		t.Error("the parent did not get the values of its legs")
+	}
+}
+
 // A multisport parent has no streams. The queue renews the load it has, but
 // gives none to a parent whose parts alone carry the load.
 func TestStreamRecompute_MultisportParentLoad(t *testing.T) {
