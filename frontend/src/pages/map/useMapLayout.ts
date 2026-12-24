@@ -5,10 +5,13 @@ const BUTTONS_MIN_WIDTH_PX = 110
 const SEARCH_TOP_PX = 12
 const GAP_PX = 8
 
-// The search is beside the buttons, or below all their rows when it would cover them.
+// Below all rows of the buttons.
+const belowButtons = (map: DOMRect, buttons: DOMRect) => buttons.bottom - map.top + 6
+
+// The search is beside the buttons, or below them when it would cover them.
 function searchTop(map?: DOMRect, buttons?: DOMRect, search?: DOMRect): number | null {
   if (!map || !buttons?.width || !search?.width) return null
-  return search.right + GAP_PX > buttons.left ? buttons.bottom - map.top + 6 : SEARCH_TOP_PX
+  return search.right + GAP_PX > buttons.left ? belowButtons(map, buttons) : SEARCH_TOP_PX
 }
 
 export function useMapLayout() {
@@ -20,6 +23,7 @@ export function useMapLayout() {
   const topAreaRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLDivElement>(null)
   const [searchTopPx, setSearchTopPx] = useState(SEARCH_TOP_PX)
+  const [panelsTopPx, setPanelsTopPx] = useState(48)
   const [searchFits, setSearchFits] = useState(true)
   const [topButtonsFit, setTopButtonsFit] = useState(true)
   const [baseStylesCollapsed, setBaseStylesCollapsedState] = useState(false)
@@ -27,12 +31,11 @@ export function useMapLayout() {
   useEffect(() => {
     let rafId = 0
     const measure = () => {
-      const searchTopNow = searchTop(
-        mapRelativeRef.current?.getBoundingClientRect(),
-        topButtonsRef.current?.getBoundingClientRect(),
-        searchRef.current?.getBoundingClientRect(),
-      )
+      const map = mapRelativeRef.current?.getBoundingClientRect()
+      const buttons = topButtonsRef.current?.getBoundingClientRect()
+      const searchTopNow = searchTop(map, buttons, searchRef.current?.getBoundingClientRect())
       if (searchTopNow !== null) setSearchTopPx(searchTopNow)
+      if (map && buttons?.width) setPanelsTopPx(belowButtons(map, buttons))
       const roomPx = topAreaRef.current?.clientWidth ?? 0
       setSearchFits(roomPx >= SEARCH_MIN_WIDTH_PX)
       setTopButtonsFit(roomPx >= BUTTONS_MIN_WIDTH_PX)
@@ -73,6 +76,7 @@ export function useMapLayout() {
     topAreaRef,
     searchRef,
     searchTopPx,
+    panelsTopPx,
     searchFits,
     topButtonsFit,
     baseStylesCollapsed,

@@ -2,8 +2,9 @@ import { useRef, useEffect, useState, useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate, useLocation } from 'react-router-dom'
 import type { RoutePlannerMapHandle } from '@/components/route-planner/RoutePlannerMap'
-import { getRoute, type PlannedRoute, type RouteSuggestion } from '@/api/routes'
+import { getRoute, type PlannedRoute, type RouteSuggestion, type RouteSuggestionResponse } from '@/api/routes'
 import { useDiscardQuestion } from '@/hooks/useDiscardQuestion'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useRoutePlanner } from '@/hooks/useRoutePlanner'
 import { appendCoordinates, segmentsInWaypointOrder } from '@/hooks/routePlanner/geometry'
 import { ROUTE_TOASTS } from '@/hooks/routePlanner/useRouteSaving'
@@ -48,6 +49,9 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
       return true
     }
   })
+
+  // On a phone, upright or on its side, the open panel leaves little of the map.
+  const roomBesidePanel = useMediaQuery('(min-width: 40rem) and (min-height: 30rem)', true)
 
   const planner = useRoutePlanner()
   const { addToast } = useToast()
@@ -196,6 +200,12 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
     }
     setFitPending(false)
   }, [fitPending, planner.waypoints.length, plannerCombinedCoords.length, styleVersion])
+  const showSuggestions = (response: RouteSuggestionResponse) => {
+    setRouteSuggestions(response.suggestions)
+    setSuggestionPartialSearch(response.partial_search)
+    setShowSuggestionDialog(false)
+    if (!roomBesidePanel) setPlannerPanelOpen(false)
+  }
   const { hoveredSuggestion, setHoveredSuggestion } = useSuggestionLayers(mapRef, routeSuggestions, styleVersion)
 
   // Build RoutePlannerState for useRouteEditor
@@ -305,8 +315,8 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
       setShowSuggestionDialog,
       routeSuggestions,
       setRouteSuggestions,
+      showSuggestions,
       suggestionPartialSearch,
-      setSuggestionPartialSearch,
       hoveredSuggestion,
       setHoveredSuggestion,
       highlight,
