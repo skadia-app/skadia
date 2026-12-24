@@ -46,3 +46,47 @@ func contributionsSQL(area CountingArea, user string) string {
         WHERE c.user_id = ` + user + ` AND c.` + outingAreaColumns[area] + `
     )`
 }
+
+// TagActivityCountsSQL returns a query for the number of activities with a tag:
+// tag_id and activity_count, without the tags that have none. A tag at any
+// recording is a tag of the outing, also at one that is itself left out of the
+// statistics (OutingFilter.Any has the same rule), but an outing that does not
+// count is left out. user is the parameter of the query with the id of the user.
+// tags are the ids of the tags to count, as the operand of IN, or empty for all.
+func TagActivityCountsSQL(user, tags string) string {
+	return `WITH ` + contributionsSQL(CountingTotals, user) + ` ` + tagCountsOfContributionsSQL(tags)
+}
+
+// tagCountsOfContributionsSQL is TagActivityCountsSQL for a query that has the
+// expression contributions already.
+func tagCountsOfContributionsSQL(tags string) string {
+	assigned := `JOIN activity_tags at ON at.activity_id = c.activity_id`
+	if tags != "" {
+		// OFFSET 0 keeps the lookup per recording, see contributionsSQL.
+		assigned = `CROSS JOIN LATERAL (
+            SELECT tag_id FROM activity_tags
+            WHERE activity_id = c.activity_id AND tag_id IN (` + tags + `)
+            OFFSET 0
+        ) at`
+	}
+	return `SELECT at.tag_id, count(DISTINCT c.outing_id)::int AS activity_count
+        FROM contributions c ` + assigned + `
+        GROUP BY at.tag_id`
+}
+
+// tagNameCountsOfContributionsSQL returns a query for the number of activities
+// with names in activities.tags: name and activity_count. user and names are the
+// parameters of the query with the id of the user and the array of names. The
+// query needs the expression contributions.
+func tagNameCountsOfContributionsSQL(user, names string) string {
+	// The set of recordings that have a name at all saves most of the lookups.
+	return `SELECT named.name, count(DISTINCT c.outing_id)::int AS activity_count
+        FROM contributions c CROSS JOIN LATERAL (
+            SELECT unnest(a.tags) AS name FROM activities a WHERE a.id = c.activity_id OFFSET 0
+        ) named
+        WHERE (c.activity_id IN (
+            SELECT id FROM activities WHERE user_id = ` + user + ` AND tags && ` + names + `::text[]
+        )) IS TRUE
+          AND named.name = ANY(` + names + `::text[])
+        GROUP BY named.name`
+}

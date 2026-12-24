@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -41,13 +42,6 @@ func scanTag(row interface{ Scan(...any) error }) (model.Tag, error) {
 		&t.Lat, &t.Lng, &t.HasAutomation, &t.CoverFileID,
 	)
 	return t, err
-}
-
-// ListSelectableTags returns only persisted tags from the tags table for userID
-// (ordered by activity count DESC, name ASC, enriched with tag zones) and never
-// exposes synthetic empty-ID orphan rows.
-func (db *DB) ListSelectableTags(ctx context.Context, userID string) ([]model.CountedTag, error) {
-	return db.listTags(ctx, userID, nil)
 }
 
 // ListTags returns all tags for a user, ordered by activity count DESC, name ASC,
@@ -121,7 +115,9 @@ func (db *DB) listTags(ctx context.Context, userID string, orphans []string) ([]
 	return tags, nil
 }
 
-// WithActivityCounts adds the number of activities to tags of the user.
+// WithActivityCounts adds the number of activities to tags of the user. That
+// reads all recordings of the account, so call it after a write has been
+// committed, not while its locks are held.
 func (db *DB) WithActivityCounts(ctx context.Context, userID string, tags []model.Tag) ([]model.CountedTag, error) {
 	counted := make([]model.CountedTag, len(tags))
 	if len(tags) == 0 {
@@ -141,18 +137,25 @@ func (db *DB) WithActivityCounts(ctx context.Context, userID string, tags []mode
 	return counted, nil
 }
 
-// tagActivityCounts returns the counter of the tags of the user with these ids,
-// or of all tags if there are none, and how many recordings have these names in
-// activities.tags.
+// tagActivityCounts returns how many activities of the user have the tags with
+// these ids, or all tags if there are none, and how many have these names in
+// activities.tags. Both are missing if there is no activity.
 func tagActivityCounts(ctx context.Context, q Querier, userID string, ids, names []string) (byID, byName map[string]int, err error) {
-	rows, err := q.Query(ctx, `
-		SELECT id::text, '' AS name, activity_count FROM tags
-		WHERE user_id = $1 AND ($2::uuid[] IS NULL OR id = ANY($2))
+	args := []any{userID}
+	tags := ""
+	if len(ids) > 0 {
+		args = append(args, ids)
+		tags = "SELECT unnest($2::uuid[])"
+	}
+	query := `WITH ` + contributionsSQL(CountingTotals, "$1") + `
+		SELECT tag_id::text, '' AS name, activity_count FROM (` + tagCountsOfContributionsSQL(tags) + `) tagged`
+	if len(names) > 0 {
+		args = append(args, names)
+		query += `
 		UNION ALL
-		SELECT '', named.name, count(*)::int
-		FROM activities a CROSS JOIN LATERAL unnest(a.tags) AS named(name)
-		WHERE a.user_id = $1 AND named.name = ANY($3::text[])
-		GROUP BY named.name`, userID, ids, names)
+		SELECT '', name, activity_count FROM (` + tagNameCountsOfContributionsSQL("$1", "$"+strconv.Itoa(len(args))) + `) named`
+	}
+	rows, err := q.Query(ctx, query, args...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("count activities of tags: %w", err)
 	}

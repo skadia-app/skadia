@@ -52,34 +52,39 @@ func (db *DB) ListTagAffectedActivityIDs(ctx context.Context, userID, tagID stri
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
-// GetTagActivities returns a lightweight list of activities that have the given tag.
+// GetTagActivities returns a lightweight list of the 50 latest activities with
+// the given tag, one for each that TagActivityCountsSQL counts. The tag may be
+// at another recording of the activity: a leg or the second device of a group.
 func (db *DB) GetTagActivities(ctx context.Context, tagID, userID string) ([]model.TagActivity, error) {
+	return tagActivities(ctx, db.Pool, tagID, userID)
+}
+
+func tagActivities(ctx context.Context, q Querier, tagID, userID string) ([]model.TagActivity, error) {
 	activityTitleSQL := ActivityDisplayTitleSQL("a")
-	rows, err := db.Pool.Query(ctx, `
-		SELECT a.id, a.title, NULLIF(`+activityTitleSQL+`, ''), a.title_auto, COALESCE(a.title_is_manual, false), a.started_at, a.sport_type, a.distance_m, a.timezone
-		FROM activities a
-		JOIN activity_tags at_join ON at_join.activity_id = a.id
-		WHERE at_join.tag_id = $1 AND a.user_id = $2
-		ORDER BY a.started_at DESC
+	rows, err := q.Query(ctx, `
+		WITH `+contributionsSQL(CountingTotals, "$2")+`, tagged AS MATERIALIZED (
+			SELECT c.outing_id, array_agg(c.activity_id::text ORDER BY c.activity_id <> c.outing_id, c.activity_id) AS activity_ids
+			FROM contributions c
+			WHERE (c.activity_id IN (SELECT at.activity_id FROM activity_tags at WHERE at.tag_id = $1)) IS TRUE
+			GROUP BY c.outing_id
+		)
+		SELECT a.id, a.title, NULLIF(`+activityTitleSQL+`, ''), a.title_auto, COALESCE(a.title_is_manual, false), a.started_at, a.sport_type, a.distance_m, a.timezone,
+		       tagged.activity_ids
+		FROM tagged
+		JOIN activities a ON a.id = tagged.outing_id
+		ORDER BY a.started_at DESC, a.id DESC
 		LIMIT 50
 	`, tagID, userID)
 	if err != nil {
 		return nil, fmt.Errorf("get tag activities: %w", err)
 	}
-	defer rows.Close()
-	var activities []model.TagActivity
-	for rows.Next() {
+	activities, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (model.TagActivity, error) {
 		var a model.TagActivity
-		if err := rows.Scan(&a.ID, &a.Title, &a.DisplayTitle, &a.TitleAuto, &a.TitleIsManual, &a.StartedAt, &a.SportType, &a.DistanceM, &a.Timezone); err != nil {
-			return nil, fmt.Errorf("scan tag activity: %w", err)
-		}
-		activities = append(activities, a)
-	}
-	if err := rows.Err(); err != nil {
+		err := row.Scan(&a.ID, &a.Title, &a.DisplayTitle, &a.TitleAuto, &a.TitleIsManual, &a.StartedAt, &a.SportType, &a.DistanceM, &a.Timezone, &a.TaggedActivityIDs)
+		return a, err
+	})
+	if err != nil {
 		return nil, fmt.Errorf("get tag activities: %w", err)
-	}
-	if activities == nil {
-		activities = []model.TagActivity{}
 	}
 	return activities, nil
 }

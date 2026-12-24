@@ -112,14 +112,22 @@ func TestListRulesUsesSystemTagCountsForReadonlySyncRules(t *testing.T) {
 		systemType string
 		count      int
 	}{
-		{name: systemTagNameForModifier("is_electric"), systemCode: "is_electric", systemType: "electric_sync", count: 11},
-		{name: systemTagNameForModifier("is_indoor"), systemCode: "is_indoor", systemType: "indoor_sync", count: 22},
-		{name: systemTagNameForModifier("is_virtual"), systemCode: "is_virtual", systemType: "virtual_sync", count: 33},
+		{name: systemTagNameForModifier("is_electric"), systemCode: "is_electric", systemType: "electric_sync", count: 1},
+		{name: systemTagNameForModifier("is_indoor"), systemCode: "is_indoor", systemType: "indoor_sync", count: 2},
+		{name: systemTagNameForModifier("is_virtual"), systemCode: "is_virtual", systemType: "virtual_sync", count: 3},
 	} {
 		if _, err := db.Pool.Exec(ctx, `
-			INSERT INTO tags (user_id, name, color, text_color, category, is_system, system_code, activity_count)
-			VALUES ($1, $2, '#111111', '#ffffff', 'system', true, $3, $4)
-			ON CONFLICT (user_id, name) DO UPDATE SET is_system = true, system_code = EXCLUDED.system_code, activity_count = EXCLUDED.activity_count
+			WITH tag AS (
+				INSERT INTO tags (user_id, name, color, text_color, category, is_system, system_code)
+				VALUES ($1, $2, '#111111', '#ffffff', 'system', true, $3)
+				ON CONFLICT (user_id, name) DO UPDATE SET is_system = true, system_code = EXCLUDED.system_code
+				RETURNING id
+			), added AS (
+				INSERT INTO activities (user_id, sport_type, started_at)
+				SELECT $1, 'cycling', '2026-05-01Z'::timestamptz + n * interval '1 day' FROM generate_series(1, $4::int) n
+				RETURNING id
+			)
+			INSERT INTO activity_tags (activity_id, tag_id, assigned_by) SELECT added.id, tag.id, 'auto' FROM added, tag
 		`, userID, row.name, row.systemCode, row.count); err != nil {
 			t.Fatalf("insert tag %s: %v", row.name, err)
 		}
@@ -131,9 +139,9 @@ func TestListRulesUsesSystemTagCountsForReadonlySyncRules(t *testing.T) {
 		}
 	}
 
-	rules, err := db.ListRules(ctx, userID)
+	rules, err := db.ListRulesWithCounts(ctx, userID)
 	if err != nil {
-		t.Fatalf("ListRules: %v", err)
+		t.Fatalf("ListRulesWithCounts: %v", err)
 	}
 	got := map[string]int{}
 	for _, rule := range rules {
@@ -142,12 +150,23 @@ func TestListRulesUsesSystemTagCountsForReadonlySyncRules(t *testing.T) {
 		}
 	}
 	for systemType, want := range map[string]int{
-		"electric_sync": 11,
-		"indoor_sync":   22,
-		"virtual_sync":  33,
+		"electric_sync": 1,
+		"indoor_sync":   2,
+		"virtual_sync":  3,
 	} {
 		if got[systemType] != want {
 			t.Fatalf("%s times_applied = %d, want %d (all counts: %#v)", systemType, got[systemType], want, got)
+		}
+	}
+
+	// The evaluation of rules does not need the numbers and does not pay for them.
+	rules, err = db.ListRules(ctx, userID)
+	if err != nil {
+		t.Fatalf("ListRules: %v", err)
+	}
+	for _, rule := range rules {
+		if rule.TimesApplied != 0 {
+			t.Errorf("ListRules: %s has times_applied %d, want the stored 0", rule.Name, rule.TimesApplied)
 		}
 	}
 }

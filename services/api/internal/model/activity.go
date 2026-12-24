@@ -1265,6 +1265,9 @@ type TagActivity struct {
 	SportType     string    `json:"sport_type"`
 	DistanceM     *float64  `json:"distance_m,omitempty"`
 	Timezone      *string   `json:"timezone,omitempty"`
+	// TaggedActivityIDs are the recordings of the activity that have the tag:
+	// itself, legs or other devices. There is at least one.
+	TaggedActivityIDs []string `json:"tagged_activity_ids"`
 }
 
 // TimeInZoneData represents time spent in a specific training zone.

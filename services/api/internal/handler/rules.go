@@ -29,7 +29,7 @@ func (h *Handler) ListRules(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	items, err := h.DB.ListRules(r.Context(), userID)
+	items, err := h.DB.ListRulesWithCounts(r.Context(), userID)
 	if err != nil {
 		slog.Error("list rules failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list rules", r.URL.Path)

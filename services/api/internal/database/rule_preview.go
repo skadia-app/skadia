@@ -118,7 +118,7 @@ func (db *DB) previewsRestricted() bool {
 
 func (db *DB) PreviewRulesTx(ctx context.Context, tx pgx.Tx, userID, id string) ([]model.AutomationRule, error) {
 	if id == "" {
-		return db.listRulesOn(ctx, tx, userID)
+		return listRulesOn(ctx, tx, userID, false)
 	}
 	r, err := scanRule(tx.QueryRow(ctx, `SELECT `+ruleSelectCols+` FROM automation_rules WHERE id=$1 AND user_id=$2`, id, userID))
 	if err != nil {
