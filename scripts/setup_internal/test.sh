@@ -2127,6 +2127,50 @@ ENV
     assert_contains "PostgreSQL memory limits (shared_buffers=768MB, mem_limit=3g) — already configured, skipping." "$tmp/out"
 }
 
+test_reconfigure_keeps_own_database_values() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    install_ram_stub_podman "$tmp" 17179869184
+    write_completed_local_env "$tmp/.env"
+    sed -i 's/^\(POSTGRES_RANDOM_PAGE_COST\)=.*/\1=1.5/; s/^\(POSTGRES_EFFECTIVE_CACHE_SIZE\)=.*/\1=3GB/; s/^\(POSTGRES_SHARED_BUFFERS\)=.*/\1=768MB/; s/^\(POSTGRES_MEM_LIMIT\)=.*/\1=3g/' "$tmp/.env"
+    grep '^POSTGRES_.*=.*[0-9]' "$tmp/.env" > "$tmp/before"
+
+    # Reconfigure: mode, DB type Enter, profile, ML n, LLM n, storage, SMTP skip,
+    # registration, admin skip.
+    run_setup_interactive_input "$tmp" $'\n\n\nn\nn\n\n2\n\n2\n' --reconfigure
+    ! grep -vxFf "$tmp/.env" "$tmp/before" || fail "Enter changed these database values"
+
+    # Another disk type replaces its four values within the kept limit.
+    run_setup_interactive_input "$tmp" $'\n2\n\nn\nn\n\n2\n\n2\n' --reconfigure
+    assert_env "$tmp/.env" "POSTGRES_RANDOM_PAGE_COST" "4.0"
+    assert_env "$tmp/.env" "POSTGRES_EFFECTIVE_CACHE_SIZE" "1536MB"
+    assert_env "$tmp/.env" "POSTGRES_SHARED_BUFFERS" "768MB"
+    assert_env "$tmp/.env" "POSTGRES_MEM_LIMIT" "3g"
+}
+
+test_new_database_values_fit_the_kept_memory_limit() {
+    local tmp limit want_sb want_ecs want_mwm
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    install_ram_stub_podman "$tmp" 17179869184
+    while read -r limit want_sb want_ecs want_mwm; do
+        printf '%s\n' "POSTGRES_MEM_LIMIT=$limit" POSTGRES_RANDOM_PAGE_COST=4.0 > "$tmp/.env"
+        run_setup "$tmp"
+        assert_env "$tmp/.env" "POSTGRES_MEM_LIMIT" "$limit"
+        assert_env "$tmp/.env" "POSTGRES_SHARED_BUFFERS" "$want_sb"
+        assert_env "$tmp/.env" "POSTGRES_EFFECTIVE_IO_CONCURRENCY" "2"
+        assert_env "$tmp/.env" "POSTGRES_EFFECTIVE_CACHE_SIZE" "$want_ecs"
+        assert_env "$tmp/.env" "POSTGRES_MAINTENANCE_WORK_MEM" "$want_mwm"
+    done <<'TXT'
+1g 512MB 512MB 128MB
+1610612736 768MB 768MB 192MB
+2GiB 1GB 1GB 256MB
+many 512MB 512MB 128MB
+TXT
+    assert_contains "Setup cannot tell how much memory POSTGRES_MEM_LIMIT=many allows" "$tmp/out"
+}
+
 test_interactive_port_collision_offers_fallback_and_updates_urls() {
     local tmp
     tmp="$(new_fixture)"

@@ -1542,6 +1542,14 @@ fi
 step "Step 7: Database tuning"
 
 _db_tuning_done=false
+# The database values written in this run. The others may be the user's own.
+_db_written=""
+_db_type_before=""
+case "$(env_get "POSTGRES_RANDOM_PAGE_COST")" in
+    "") ;;
+    4|4.0) _db_type_before="hdd" ;;
+    *) _db_type_before="nvme" ;;
+esac
 if [ -f docker-compose.override.yml ] && grep -q "random_page_cost" docker-compose.override.yml 2>/dev/null; then
     warn "docker-compose.override.yml contains legacy PostgreSQL command tuning."
     warn "Compose replaces the whole postgres command when command is overridden;"
@@ -1558,7 +1566,7 @@ if ! $RECONFIG \
 fi
 
 if ! $_db_tuning_done; then
-    DB_STORAGE_TYPE="nvme"
+    DB_STORAGE_TYPE="${_db_type_before:-nvme}"
     if ! $QUIET; then
         echo ""
         echo "What type of storage does your database use?"
@@ -1568,7 +1576,7 @@ if ! $_db_tuning_done; then
         echo "Note: SSD/NVMe is strongly recommended. HDD could experience significant"
         echo "performance issues with OSM import and routing features."
         echo ""
-        ask_choice "Storage type" "$(case "$(env_get POSTGRES_RANDOM_PAGE_COST)" in 4|4.0) echo hdd ;; esac)" nvme hdd
+        ask_choice "Storage type" "$_db_type_before" nvme hdd
         DB_STORAGE_TYPE="$ANSWER"
     fi
 
@@ -1580,13 +1588,20 @@ if ! $_db_tuning_done; then
         _label="NVMe/SSD"
     fi
 
-    env_set "POSTGRES_RANDOM_PAGE_COST" "$_rpc"
-    env_set "POSTGRES_EFFECTIVE_IO_CONCURRENCY" "$_eic"
-    env_set "POSTGRES_EFFECTIVE_CACHE_SIZE" "$_ecs"
-    env_set "POSTGRES_MAINTENANCE_WORK_MEM" "$_mwm"
+    for _db_default in "POSTGRES_RANDOM_PAGE_COST=$_rpc" "POSTGRES_EFFECTIVE_IO_CONCURRENCY=$_eic" \
+        "POSTGRES_EFFECTIVE_CACHE_SIZE=$_ecs" "POSTGRES_MAINTENANCE_WORK_MEM=$_mwm"; do
+        _db_key="${_db_default%%=*}"
+        if ! env_is_set "$_db_key" || [ "${_db_type_before:-$DB_STORAGE_TYPE}" != "$DB_STORAGE_TYPE" ]; then
+            env_set "$_db_key" "${_db_default#*=}"
+            _db_written+=" $_db_key"
+        fi
+    done
+fi
+if [ -n "$_db_written" ]; then
     ok "Database tuning written to .env ($_label profile)."
     DB_TUNING_LABEL="$_label optimized"
 else
+    $_db_tuning_done || ok "Database tuning in .env stays unchanged ($_label)."
     DB_TUNING_LABEL="already configured"
 fi
 
@@ -1745,37 +1760,49 @@ else
 fi
 
 _pg_mem_updated=false
-if $RECONFIG || ! env_is_set "POSTGRES_SHARED_BUFFERS"; then
+if ! env_is_set "POSTGRES_SHARED_BUFFERS"; then
     env_set "POSTGRES_SHARED_BUFFERS" "$_pg_shared_buffers_default"
+    _db_written+=" POSTGRES_SHARED_BUFFERS"
     _pg_mem_updated=true
 fi
-if $RECONFIG || ! env_is_set "POSTGRES_MEM_LIMIT"; then
+if ! env_is_set "POSTGRES_MEM_LIMIT"; then
     env_set "POSTGRES_MEM_LIMIT" "$_pg_mem_limit_default"
     _pg_mem_updated=true
 fi
-_pg_sb_effective="$(env_get "POSTGRES_SHARED_BUFFERS")"
 _pg_ml_effective="$(env_get "POSTGRES_MEM_LIMIT")"
-if $_pg_mem_updated && ! $_db_tuning_done; then
-    # Keep Step 7 defaults within the selected container memory tier so
-    # CREATE INDEX / VACUUM do not OOM-kill PostgreSQL on 4-8 GiB hosts.
-    case "$_pg_ml_effective" in
-        1g)
-            env_set "POSTGRES_EFFECTIVE_CACHE_SIZE" "512MB"
-            env_set "POSTGRES_MAINTENANCE_WORK_MEM" "128MB"
-            ;;
-        1536m)
-            env_set "POSTGRES_EFFECTIVE_CACHE_SIZE" "768MB"
-            env_set "POSTGRES_MAINTENANCE_WORK_MEM" "192MB"
-            ;;
-        2g)
-            env_set "POSTGRES_EFFECTIVE_CACHE_SIZE" "1GB"
-            env_set "POSTGRES_MAINTENANCE_WORK_MEM" "256MB"
-            ;;
-        4g)
-            env_set "POSTGRES_EFFECTIVE_CACHE_SIZE" "2GB"
-            ;;
+
+# memory_mib VALUE — prints a memory size such as 1536m, 2GB or 2147483648
+# (bytes) in MiB, rounded down, or nothing if it is not one.
+memory_mib() {
+    local mib
+    [[ "${1,,}" =~ ^([0-9]{1,12})(\.[0-9]+)?(([kmgt])i?b?|b)?$ ]] || return 0
+    mib="$((10#${BASH_REMATCH[1]}))"
+    case "${BASH_REMATCH[4]}" in
+        t) mib=$((mib * 1048576)) ;;
+        g) mib=$((mib * 1024)) ;;
+        m) ;;
+        k) mib=$((mib / 1024)) ;;
+        *) mib=$((mib / 1048576)) ;;
     esac
+    if [ "$mib" -gt 0 ]; then echo "$mib"; fi
+}
+
+# New values have to fit the memory limit, which may be the user's own, or
+# CREATE INDEX / VACUUM can OOM-kill PostgreSQL.
+_pg_limit_mib="$(memory_mib "$_pg_ml_effective")"
+if [ -n "$_db_written" ] && [ -z "$_pg_limit_mib" ]; then
+    _pg_limit_mib=1024
+    warn "Setup cannot tell how much memory POSTGRES_MEM_LIMIT=$_pg_ml_effective allows and chooses new database values for 1 GiB."
 fi
+for _db_share in POSTGRES_SHARED_BUFFERS:2 POSTGRES_EFFECTIVE_CACHE_SIZE:2 POSTGRES_MAINTENANCE_WORK_MEM:8; do
+    _db_key="${_db_share%:*}"
+    [[ "$_db_written " == *" $_db_key "* ]] || continue
+    _db_max=$((_pg_limit_mib / ${_db_share#*:}))
+    if [ "$(memory_mib "$(env_get "$_db_key")")" -gt "$_db_max" ]; then
+        env_set "$_db_key" "$( ((_db_max % 1024)) && echo "${_db_max}MB" || echo "$((_db_max / 1024))GB")"
+    fi
+done
+_pg_sb_effective="$(env_get "POSTGRES_SHARED_BUFFERS")"
 if $_pg_mem_updated; then
     if [ -n "$_pg_ram_mib" ]; then
         _pg_ram_gib=$(( (_pg_ram_mib + 512) / 1024 ))
