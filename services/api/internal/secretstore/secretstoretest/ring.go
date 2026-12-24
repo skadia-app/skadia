@@ -7,9 +7,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/secretstore"
 )
 
-// Ring returns a ring with one key that is made of the byte. It stores values
-// in the bound format, so a test fails where a value is not read with the place
-// it was stored for.
+// Ring returns a ring with one key that is made of the byte.
 func Ring(b byte) *secretstore.Ring {
 	const digits = "0123456789abcdef"
 	ring, err := secretstore.NewRing(secretstore.Keys{
@@ -18,5 +16,5 @@ func Ring(b byte) *secretstore.Ring {
 	if err != nil {
 		panic(err)
 	}
-	return ring.WithBoundFormat()
+	return ring
 }

@@ -16,6 +16,8 @@ import (
 const keyVersion1 = byte(0x01)
 
 // Encrypt encrypts plaintext with AES-256-GCM using the given hex-encoded key.
+// Skadia stored credentials in this form before package secretstore bound them to
+// their place; tests use it to make such values.
 // The returned string is base64-encoded and contains a 1-byte version prefix
 // (0x01) followed by the random nonce and the GCM ciphertext+tag.
 func Encrypt(plaintext, hexKey string) (string, error) {

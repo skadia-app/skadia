@@ -38,6 +38,16 @@ func seal(t *testing.T, ring *Ring, place Binding, value string) string {
 	return sealed
 }
 
+// sealOlder encrypts as Skadia did before values were bound to their place.
+func sealOlder(t *testing.T, key, value string) string {
+	t.Helper()
+	sealed, err := crypto.Encrypt(value, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sealed
+}
+
 // places are values as they are stored in the bound format with the key 01…01.
 // They must stay readable: a change of the format needs a new prefix.
 var places = []struct {
@@ -65,7 +75,7 @@ func TestRing_ReadsStoredValues(t *testing.T) {
 
 // A bound value can be read at its own place only.
 func TestRing_Binding(t *testing.T) {
-	bound := ringOf(t, Keys{Current: hexKey("01")}).WithBoundFormat()
+	bound := ringOf(t, Keys{Current: hexKey("01")})
 	all := []Binding{
 		Setting("google.client_secret"),
 		InstanceMapLayer(nil),
@@ -113,15 +123,15 @@ func TestRing_Binding(t *testing.T) {
 func TestRing_Unreadable(t *testing.T) {
 	ring := ringOf(t, Keys{Current: hexKey("01")})
 	place := Setting("smtp.password")
-	bound := seal(t, ring.WithBoundFormat(), place, "secret")
-	older := seal(t, ring, place, "secret")
+	bound := seal(t, ring, place, "secret")
+	older := sealOlder(t, hexKey("01"), "secret")
 	id := ring.current.id
 	for name, stored := range map[string]string{
 		"empty": "", "text": "secret", "only the prefix": "v2:", "no value": "v2:" + id, "empty value": "v2:" + id + ":",
 		"not base64": "v2:" + id + ":%", "too short": "v2:" + id + ":AAAA", "unknown key": "v2:0000000000000000:" + bound[len("v2:"+id+":"):],
 		"cut off": bound[:len(bound)-4], "older format cut off": older[:len(older)-4], "unknown format": "v3" + bound[2:],
-		"other key":        seal(t, ringOf(t, Keys{Current: hexKey("02")}).WithBoundFormat(), place, "secret"),
-		"older, other key": seal(t, ringOf(t, Keys{Current: hexKey("02")}), place, "secret"),
+		"other key":        seal(t, ringOf(t, Keys{Current: hexKey("02")}), place, "secret"),
+		"older, other key": sealOlder(t, hexKey("02"), "secret"),
 	} {
 		if got, err := ring.Open(place, stored); !errors.Is(err, ErrUnreadable) || got != "" {
 			t.Errorf("%s: got %q, %v", name, got, err)
@@ -130,8 +140,8 @@ func TestRing_Unreadable(t *testing.T) {
 }
 
 // Every installation had some of the four older variables. It must read all its
-// values after the update, whether or not it gets ENCRYPTION_KEY. A server that
-// still runs the version before must read what is stored from then on.
+// values after the update, whether or not it gets ENCRYPTION_KEY, and store all
+// of them with one key.
 func TestRing_OlderVariables(t *testing.T) {
 	for set := range 1 << 5 {
 		choose := func(bit int, pair string) string {
@@ -148,42 +158,21 @@ func TestRing_OlderVariables(t *testing.T) {
 		if set == 0 {
 			continue
 		}
+		only := ringOf(t, Keys{Current: cmp.Or(keys.Current, keys.Settings, keys.OAuth, keys.LLM, keys.Komoot)})
 		for _, tc := range places {
-			var before string // the key the version before uses
-			switch tc.place.store() {
-			case storeModels:
-				before = keys.LLM
-			case storeKomoot:
-				before = cmp.Or(keys.Komoot, keys.LLM)
-			default:
-				before = cmp.Or(keys.Settings, keys.OAuth)
-			}
 			stored := seal(t, ring, tc.place, "new")
-			if got, err := ring.Open(tc.place, stored); err != nil || got != "new" {
-				t.Errorf("%05b %s: own value %q, %v", set, tc.name, got, err)
+			for name, reader := range map[string]*Ring{"all keys": ring, "the expected key": only} {
+				if got, err := reader.Open(tc.place, stored); err != nil || got != "new" {
+					t.Errorf("%05b %s: with %s, the value is %q, %v", set, tc.name, name, got, err)
+				}
 			}
-			bound := seal(t, ring.WithBoundFormat(), tc.place, "bound")
-			if got, err := ring.Open(tc.place, bound); err != nil || got != "bound" {
-				t.Errorf("%05b %s: bound value %q, %v", set, tc.name, got, err)
-			}
-			// ENCRYPTION_KEY is for stores without a key of their own, and for all
-			// of them in the bound format.
-			current := cmp.Or(keys.Current, keys.Settings, keys.OAuth, keys.LLM, keys.Komoot)
-			if got, err := crypto.Decrypt(stored, cmp.Or(before, current)); err != nil || got != "new" {
-				t.Errorf("%05b %s: with the expected key, the value is %q, %v", set, tc.name, got, err)
-			}
-			if got, err := ringOf(t, Keys{Current: current}).Open(tc.place, bound); err != nil || got != "bound" {
-				t.Errorf("%05b %s: with the expected key, the bound value is %q, %v", set, tc.name, got, err)
-			}
-			if before == "" {
-				continue
-			}
-			old, err := crypto.Encrypt("old", before)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got, err := ring.Open(tc.place, old); err != nil || got != "old" {
-				t.Errorf("%05b %s: value from before %q, %v", set, tc.name, got, err)
+			for _, before := range []string{keys.Settings, keys.OAuth, keys.LLM, keys.Komoot} {
+				if before == "" {
+					continue
+				}
+				if got, err := ring.Open(tc.place, sealOlder(t, before, "old")); err != nil || got != "old" {
+					t.Errorf("%05b %s: value from before %q, %v", set, tc.name, got, err)
+				}
 			}
 		}
 	}
@@ -197,7 +186,7 @@ func TestRing_ValueWithoutVersion(t *testing.T) {
 	var versioned []byte
 	for len(versioned) < 2 || versioned[1] != versioned[0] {
 		var err error
-		if versioned, err = base64.StdEncoding.DecodeString(seal(t, ring, place, "secret")); err != nil {
+		if versioned, err = base64.StdEncoding.DecodeString(sealOlder(t, hexKey("01"), "secret")); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -210,8 +199,8 @@ func TestRing_PreviousKeys(t *testing.T) {
 	place := KomootPassword(user)
 	first, second := ringOf(t, Keys{Current: hexKey("01")}), ringOf(t, Keys{Current: hexKey("02")})
 	stored := []string{
-		seal(t, first, place, "secret"), seal(t, first.WithBoundFormat(), place, "secret"),
-		seal(t, second, place, "secret"), seal(t, second.WithBoundFormat(), place, "secret"),
+		sealOlder(t, hexKey("01"), "secret"), seal(t, first, place, "secret"),
+		sealOlder(t, hexKey("02"), "secret"), seal(t, second, place, "secret"),
 	}
 	for name, ring := range map[string]*Ring{
 		"with a new key":   ringOf(t, Keys{Current: hexKey("03"), Previous: []string{hexKey("02"), hexKey("01")}}),
@@ -223,6 +212,11 @@ func TestRing_PreviousKeys(t *testing.T) {
 				t.Errorf("%s: value %d is %q, %v", name, i, got, err)
 			}
 		}
+	}
+
+	older := ringOf(t, Keys{Previous: []string{hexKey("01")}, Settings: hexKey("02")})
+	if got, err := second.Open(place, seal(t, older, place, "secret")); err != nil || got != "secret" {
+		t.Errorf("with a previous key and an older variable, not stored with the variable: %q, %v", got, err)
 	}
 
 	readOnly := ringOf(t, Keys{Previous: []string{hexKey("01")}})

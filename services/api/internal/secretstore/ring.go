@@ -73,11 +73,6 @@ type Ring struct {
 	// but not stored.
 	current *key
 	read    []*key
-	// perStore are the keys of the older variables for values in the older format.
-	perStore map[string]*key
-	// writeBound stores values in the bound format. It is off until all running
-	// servers can read that format.
-	writeBound bool
 }
 
 type key struct {
@@ -90,7 +85,7 @@ type key struct {
 // NewRing checks the keys. It returns nil if there are none. No error contains a
 // key.
 func NewRing(keys Keys) (*Ring, error) {
-	ring := &Ring{perStore: map[string]*key{}}
+	ring := &Ring{}
 	add := func(variable, value string) (*key, error) {
 		if value == "" {
 			return nil, nil
@@ -106,8 +101,8 @@ func NewRing(keys Keys) (*Ring, error) {
 		return parsed, nil
 	}
 
-	current, err := add("ENCRYPTION_KEY", keys.Current)
-	if err != nil {
+	var err error
+	if ring.current, err = add("ENCRYPTION_KEY", keys.Current); err != nil {
 		return nil, err
 	}
 	for _, value := range keys.Previous {
@@ -115,29 +110,22 @@ func NewRing(keys Keys) (*Ring, error) {
 			return nil, err
 		}
 	}
-	var older [4]*key
-	for i, variable := range []struct{ name, value string }{
+	for _, variable := range []struct{ name, value string }{
 		// The first one that is set takes the place of ENCRYPTION_KEY.
 		{"SETTINGS_ENCRYPTION_KEY", keys.Settings},
 		{"OAUTH_ENCRYPTION_KEY", keys.OAuth},
 		{"LLM_ENCRYPTION_KEY", keys.LLM},
 		{"KOMOOT_ENCRYPTION_KEY", keys.Komoot},
 	} {
-		if older[i], err = add(variable.name, variable.value); err != nil {
+		older, err := add(variable.name, variable.value)
+		if err != nil {
 			return nil, err
 		}
+		ring.current = cmp.Or(ring.current, older)
 	}
 	if len(ring.read) == 0 {
 		return nil, nil
 	}
-
-	settings, oauth, llm, komoot := older[0], older[1], older[2], older[3]
-	ring.current = cmp.Or(current, settings, oauth, llm, komoot)
-	for _, store := range []string{storeSettings, storeMapLayers, storeUserMapLayers, storeMails} {
-		ring.perStore[store] = cmp.Or(settings, oauth, ring.current)
-	}
-	ring.perStore[storeModels] = cmp.Or(llm, ring.current)
-	ring.perStore[storeKomoot] = cmp.Or(komoot, llm, ring.current)
 	return ring, nil
 }
 
@@ -169,13 +157,6 @@ func derive(secret []byte, purpose string, length int) ([]byte, error) {
 	return hkdf.Key(sha256.New, secret, nil, purpose, length)
 }
 
-// WithBoundFormat returns the same keys, storing values in the bound format.
-func (r *Ring) WithBoundFormat() *Ring {
-	bound := *r
-	bound.writeBound = true
-	return &bound
-}
-
 // CanSeal reports whether values can be stored.
 func (r *Ring) CanSeal() bool { return r != nil && r.current != nil }
 
@@ -189,9 +170,6 @@ func (r *Ring) Seal(place Binding, plaintext string) (string, error) {
 	}
 	if !r.CanSeal() {
 		return "", ErrNoKey
-	}
-	if !r.writeBound {
-		return crypto.Encrypt(plaintext, r.perStore[place.store()].hex)
 	}
 	nonce := make([]byte, r.current.aead.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
