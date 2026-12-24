@@ -26,8 +26,8 @@ package handler
 //	database/recording_group_join.go (TryFusionLockTx) | derived: dbutil.AdvisoryLockKey("fusion:"+userID) | per-user serialization of fusion merge, revert and recording group changes
 //	handler/media_limits.go                      | derived: hashtextextended("activity_photo_limit:"+userID+":"+activityID, 0) | per-activity media-count limit
 //	handler/media_limits.go                      | derived: hashtextextended("route_photo_limit:"+userID+":"+routeID, 0)       | per-route media-count limit
-//	shadowfs/unified.go                         | derived: advisoryLockKey("shadowfs:"+userID)             | per-user purge of all files (session-level; its statements on user_files run on the locked connection)
-//	shadowfs/relocate.go                        | derived: advisoryLockKey("shadowfs:register:"+userID)    | per-user registration of files with a quota or stored once per content, moves of local files and clean-up after failed ones (tx-scoped)
+//	shadowfs/unified.go                         | derived: dbutil.AdvisoryLockKey("shadowfs:"+userID)      | per-user purge of all files (session-level; its statements on user_files run on the locked connection)
+//	shadowfs/relocate.go                        | derived: dbutil.AdvisoryLockKey("shadowfs:register:"+userID) | per-user registration of files with a quota or stored once per content, moves of local files and clean-up after failed ones (tx-scoped)
 //	database/best_efforts.go                    | derived: dbutil.AdvisoryLockKey("best_effort:"+userID)   | per-user best-effort computation
 //	database/lift_detection_db.go (TryLiftLock) | derived: 0x4C494654<<32 | fnv32a(activityID)             | per-activity lift enrichment run and insert of a single lift candidate
 //	database/stream_rewrite.go                  | derived: hashtextextended('activity_postprocess:'||id, 0) | per-activity postprocess / fusion cleanup / delete serialization (outer)
@@ -40,7 +40,7 @@ package handler
 //	migrate/migrate.go                          | dbutil.SchemaMigrationsLockKey (fixed constant, see database.LockSchemaMigrations) | one process at a time applies migrations; session-level, migrations run on the locked connection
 //	pmc/service.go                              | derived: pmcLockBase ^ int64(fnv32a(userID)); pmcLockBase = 0x504D4343 | per-user PMC recalculation
 //
-// Note: dbutil.AdvisoryLockKey uses FNV-64a. shadowfs.advisoryLockKey also uses FNV-64a (same algorithm).
+// Note: dbutil.AdvisoryLockKey uses FNV-64a.
 // The PMC key uses FNV-32a XOR'd with a base constant to place it in a distinct numeric range.
 const (
 	bulkRenameAdvisoryLockKey int64 = 0x1E_BB6A_CA0FE_BA5E1

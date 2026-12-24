@@ -18,7 +18,7 @@ func TestDeleteAllForUserWaitsForARunningPurge(t *testing.T) {
 	base := t.TempDir()
 	fs := NewUnifiedShadowFS(pool, NewLocalBackend(base), nil, "local", base, NewSchemaRenderer(), nil, 1, 0, "", "", "")
 	userID := uuid.NewString()
-	key := advisoryLockKey("shadowfs:" + userID)
+	key := dbutil.AdvisoryLockKey("shadowfs:" + userID)
 
 	holder, err := dbutil.TrySessionLock(ctx, pool, key, "running purge")
 	if err != nil || holder == nil {

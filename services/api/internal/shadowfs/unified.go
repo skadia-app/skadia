@@ -969,7 +969,7 @@ func (u *UnifiedShadowFS) DeleteAllForUser(ctx context.Context, userID string) e
 	// on user_files run on the connection of the lock and fail when that
 	// session is gone; the deletes in the storage and the lookup of the
 	// account's directory do not depend on it.
-	lock, err := dbutil.AcquireSessionLock(ctx, u.pool, advisoryLockKey("shadowfs:"+userID), "file purge of user "+userID)
+	lock, err := dbutil.AcquireSessionLock(ctx, u.pool, dbutil.AdvisoryLockKey("shadowfs:"+userID), "file purge of user "+userID)
 	if err != nil {
 		return fmt.Errorf("shadowfs: %w", err)
 	}
