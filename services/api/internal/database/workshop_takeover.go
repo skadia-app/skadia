@@ -97,11 +97,12 @@ func (db *DB) HoldWorkshopRestore(ctx context.Context, userID string) (release f
 	}
 	// The server computes the key, so the mark and the statements that look
 	// for it share one definition.
-	var key int64
-	if err := db.Pool.QueryRow(ctx, `SELECT `+fmt.Sprintf(workshopRestoreMarkKey, "$1::uuid::text"), userID).Scan(&key); err != nil {
+	name := "workshop restore of user " + userID
+	key, err := dbutil.ServerAdvisoryLockKey(ctx, db.Pool, name, fmt.Sprintf(workshopRestoreMarkKey, "$1::uuid::text"), userID)
+	if err != nil {
 		return nil, fmt.Errorf("mark workshop restore: %w", err)
 	}
-	release, held, err := db.TryAcquireSessionAdvisoryLock(ctx, key, "workshop restore of user "+userID)
+	release, held, err := db.TryAcquireSessionAdvisoryLock(ctx, key, name)
 	if err != nil {
 		return nil, fmt.Errorf("mark workshop restore: %w", err)
 	}

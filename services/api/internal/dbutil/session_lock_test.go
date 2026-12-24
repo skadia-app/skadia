@@ -3,9 +3,11 @@ package dbutil_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
@@ -147,6 +149,68 @@ func TestUnlockReportsAnUnconfirmedRelease(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// failedUnlockTrace is a pgx tracer that lets the release statement of a
+// lock fail and keeps what the context of that statement looked like.
+type failedUnlockTrace struct {
+	testdb.FailQueries
+	seen, alive bool
+	left        time.Duration
+}
+
+func (tr *failedUnlockTrace) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.Contains(data.SQL, string(tr.FailQueries)) {
+		tr.seen, tr.alive = true, ctx.Err() == nil
+		if deadline, ok := ctx.Deadline(); ok {
+			tr.left = time.Until(deadline)
+		}
+	}
+	return tr.FailQueries.TraceQueryStart(ctx, conn, data)
+}
+
+// The release does not depend on the context of the caller, which may have
+// ended, and it is bounded by a time limit of its own. When its statement
+// fails, the session does not go back to the pool.
+func TestUnlockAfterTheCallerGaveUp(t *testing.T) {
+	cfg, err := pgxpool.ParseConfig(testdb.RequireSafeDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := &failedUnlockTrace{FailQueries: "pg_advisory_unlock"}
+	cfg.MaxConns = 1
+	cfg.ConnConfig.Tracer = tr
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	lock, err := dbutil.TrySessionLock(ctx, pool, testLockKey, "test")
+	if err != nil || lock == nil {
+		t.Fatalf("free lock: acquired = %t, error = %v", lock != nil, err)
+	}
+	defer lock.Unlock()
+	var before, after int
+	if err := lock.Conn().QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if lock.Unlock() {
+		t.Fatal("Unlock reports a release whose statement failed")
+	}
+	if !tr.seen || !tr.alive || tr.left <= 0 || tr.left > 5*time.Second {
+		t.Fatalf("release statement: ran = %t, context alive = %t, time left = %s, want a live context with at most 5s",
+			tr.seen, tr.alive, tr.left)
+	}
+	if err := pool.QueryRow(t.Context(), `SELECT pg_backend_pid()`).Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if after == before {
+		t.Fatal("the session of the failed release serves the next caller")
+	}
+	testdb.WaitAdvisoryLockFree(t, testdb.Open(t), testLockKey)
 }
 
 // Held follows what the server lists for the session of the lock, not what

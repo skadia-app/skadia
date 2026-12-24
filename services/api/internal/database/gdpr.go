@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 )
 
 // HealthHypertables lists health tables backed by TimescaleDB hypertables.
@@ -61,7 +62,7 @@ func (db *DB) PurgeDeletedUsers(ctx context.Context, storageCleanup func(ctx con
 	for _, uid := range userIDs {
 		if err := db.deleteUserData(ctx, uid, storageCleanup, true); err != nil {
 			if errors.Is(err, ErrPurgeSkipped) {
-				slog.Info("GDPR purge skipped (user no longer eligible)", "user_id", uid)
+				slog.Info("GDPR purge skipped (user no longer eligible, or another purge of the user is running)", "user_id", uid)
 			} else {
 				slog.Error("GDPR purge failed for user", "user_id", uid, "error", err)
 			}
@@ -81,12 +82,13 @@ var ErrPurgeSkipped = errors.New("GDPR: purge skipped: user not marked for delet
 //
 // Audit-Trail (Option H — Audit-First architecture):
 //
-//	A persistent audit trail is written to auth_audit_log via LogAuthEvent.
+//	A persistent audit trail is written to auth_audit_log via
+//	LogAuthEventStrict; the completed event is part of the phase 2 transaction.
 //	auth_audit_log.user_id is ON DELETE SET NULL by design, so the audit
 //	entries survive the user-row deletion. The events are:
-//	  - gdpr_purge_started   — at the very beginning
-//	  - gdpr_purge_skipped   — when the user is no longer marked for deletion
-//	  - gdpr_purge_failed    — on any hard failure (with phase + error details)
+//	  - gdpr_purge_started   — once the purge holds its lock, before any data work
+//	  - gdpr_purge_skipped   — when the user is no longer eligible
+//	  - gdpr_purge_failed    — on a hard failure after the started event (with phase + error details)
 //	  - gdpr_purge_completed — on success
 //	background_jobs is used only as ephemeral live-status for the admin UI;
 //	it is NOT the source of truth for audit (background_jobs rows are
@@ -136,33 +138,23 @@ func (db *DB) deleteUserData(ctx context.Context, userID string, storageCleanup 
 	//     pods have already done all of Phase 1's heavy lifting)
 	//
 	// The lock is held on a dedicated connection checked out from the pool for
-	// the entire purge, then explicitly unlocked before pool release. We use a
-	// session-level lock (pg_try_advisory_lock) rather than transaction-level
-	// because Phase 1 runs OUTSIDE any TX, so the lock has to outlive multiple
-	// statements.
-	conn, err := db.Pool.Acquire(ctx)
+	// the entire purge and released before the connection goes back. It is a
+	// session-level lock rather than a transaction-level one because Phase 1
+	// runs OUTSIDE any TX, so the lock has to outlive multiple statements.
+	key, err := userPurgeLockKey(ctx, db.Pool, userID)
 	if err != nil {
-		return fmt.Errorf("GDPR: acquire connection: %w", err)
+		return fmt.Errorf("GDPR: %w", err)
 	}
-	defer conn.Release()
-
-	var locked bool
-	if err := conn.QueryRow(ctx,
-		`SELECT pg_try_advisory_lock(hashtextextended('gdpr_purge:' || $1, 0))`, userID).Scan(&locked); err != nil {
-		// The server may have acquired the lock before cancellation was observed.
-		destroyPooledConn(conn)
+	lock, err := dbutil.TrySessionLock(ctx, db.Pool, key, userPurgeLockName(userID))
+	if err != nil {
 		return fmt.Errorf("GDPR: acquire advisory lock: %w", err)
 	}
-	if !locked {
+	if lock == nil {
 		slog.Warn("GDPR: another purge for this user is in progress, skipping", "user_id", userID)
 		return ErrPurgeSkipped
 	}
-	defer func() {
-		if err := unlockUserPurgeSession(conn, userID); err != nil {
-			slog.Warn("GDPR: release advisory lock failed; closing backend session", "user_id", userID, "error", err)
-			destroyPooledConn(conn)
-		}
-	}()
+	defer lock.Unlock()
+	conn := lock.Conn()
 
 	purgeJobID, err := db.startUserPurge(ctx, conn, userID)
 	if err != nil {
@@ -171,8 +163,8 @@ func (db *DB) deleteUserData(ctx context.Context, userID string, storageCleanup 
 
 	// recordPurgeFailure marks the background_jobs row as failed AND writes
 	// a persistent gdpr_purge_failed event to auth_audit_log with phase + error
-	// details. Both writes happen on the locked connection so they remain
-	// per-user serialised. If the audit insert ALSO fails, log at ERROR level
+	// details. The job update runs on the locked connection, the audit event
+	// goes through the pool. If the audit insert ALSO fails, log at ERROR level
 	// with a special "GDPR_AUDIT_LOST" tag so a centralised log alert can fire
 	// — the caller is already in failure state and cannot meaningfully recover.
 	//
