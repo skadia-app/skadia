@@ -37,7 +37,11 @@ type DerivedRecomputeItem struct {
 // likely stopped; the attempts then end the wait and log the reason. The import
 // of another part of a multisport activity does not matter, and a re-check of
 // the totals never waits.
-const derivedRecomputeReadySQL = `(q.recheck_totals OR q.requested_at < now() - interval '1 hour' OR NOT EXISTS (
+//
+// The rows of a deleted account wait until it is restored, because the account
+// cannot be used and may be purged. The sweep then continues with them.
+const derivedRecomputeReadySQL = `EXISTS (SELECT 1 FROM users u WHERE u.id = q.user_id AND u.deleted_at IS NULL)
+	AND (q.recheck_totals OR q.requested_at < now() - interval '1 hour' OR NOT EXISTS (
 	SELECT 1 FROM activities a WHERE a.id = q.activity_id AND a.import_pending_hash IS NOT NULL))`
 
 // enqueueDerivedRecomputeTx marks the activity for the stream-only
@@ -105,8 +109,8 @@ func enqueueDerivedRecomputeOfTx(ctx context.Context, tx pgx.Tx, bulk bool, sel 
 // non-bulk requests first, then the oldest, leaving out the activities in
 // skip (a run passes the rows that already failed in it, so a failing row
 // is retried by the next run instead of at once) and those that wait
-// for an import (derivedRecomputeReadySQL). Rows locked by a concurrent claim
-// are skipped. The claim holds no lease of its own: the
+// for an import or belong to a deleted account (derivedRecomputeReadySQL).
+// Rows locked by a concurrent claim are skipped. The claim holds no lease of its own: the
 // rows of a user are drained only by that user's single running
 // stream_recompute lease job, which owns them while it holds its lease.
 func (db *DB) ClaimDerivedRecompute(ctx context.Context, userID string, limit int, skip []string) ([]DerivedRecomputeItem, error) {
@@ -308,8 +312,8 @@ func (db *DB) InsertStreamRecomputeJob(ctx context.Context, userID string) (bool
 var skipStreamRecomputeJobInsert func() bool
 
 // EnsureDerivedRecomputeJobs inserts a stream_recompute job for every user
-// with queued activities and no running job, and returns how many it
-// inserted (startUserJobs).
+// with queued activities that can run and no running job, and returns how many
+// it inserted (startUserJobs).
 func (db *DB) EnsureDerivedRecomputeJobs(ctx context.Context) (int, error) {
 	users, err := db.UsersWithPendingDerivedRecompute(ctx, JobTypeStreamRecompute)
 	if err != nil {

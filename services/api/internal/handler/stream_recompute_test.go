@@ -576,6 +576,34 @@ func TestStreamRecompute_NoFeedbackLoop(t *testing.T) {
 	}
 }
 
+// A running job of a deleted account ends without a notification and starts no
+// new one. The rows stay, and the sweep continues with them after a restore.
+func TestStreamRecompute_WaitsForDeletedAccount(t *testing.T) {
+	e := newRVTEnv(t)
+	e.srCleanupJobs()
+	e.srBare(2, false)
+	e.exec(`UPDATE users SET deleted_at = now() WHERE id = $1`, e.userID)
+	status, failed, processed := e.srJob(e.srRun())
+	if status != "completed" || failed != 0 || processed != 0 || e.srNotifications() != 0 {
+		t.Fatalf("job %s, %d failed, %d processed, %d notifications; want completed without any", status, failed, processed, e.srNotifications())
+	}
+	if _, err := e.h.DB.EnsureDerivedRecomputeJobs(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if e.srQueued() != 2 || e.srRunningJobs() != 0 {
+		t.Fatalf("queue %d, jobs %d while the account is deleted; want 2 and 0", e.srQueued(), e.srRunningJobs())
+	}
+
+	e.exec(`UPDATE users SET deleted_at = NULL WHERE id = $1`, e.userID)
+	if _, err := e.h.DB.EnsureDerivedRecomputeJobs(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.srDrain()
+	if e.srQueued() != 0 {
+		t.Fatalf("queue %d after the restore, want 0", e.srQueued())
+	}
+}
+
 // A full reprocess that cannot compute the training load finishes, and the
 // queue computes the load as soon as the values can be read again.
 func TestReprocessQueuesFailedTrainingLoad(t *testing.T) {
