@@ -156,6 +156,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The activity list keeps filters for tags, equipment and devices when you reload the page or open a link to it. Before, they stayed in the address but no longer had an effect.
 - Filters by tag name the tags Skadia provides in the language of the interface also after you choose one, and no longer offer names without a tag entry, which had no effect.
 - Garmin gear without default sports in the export is no longer assigned to new activities on its own. Its type still decides which sports it is suggested for. Importing Garmin gear again with a more precise type changes only the type and keeps the sports.
+- If a Garmin export lists the same gear several times, the import now also finds default sports that only a later entry names.
 - Stopping the task that permanently removes deleted accounts ends it at once, also when the server shuts down. Before, it reported an error for every remaining account, ended as completed and could leave the account in progress marked as running. The next run finishes that account.
 - The gear overview and the page of a piece of equipment name its type in words. A part recorded as equipment shows the name of the part and an unknown type shows “Unknown type”; before, a technical key such as `bike.chain` appeared. The link “Check type” leads to the page where you correct it.
 - The workshop form of a part shows the type of equipment it is limited to and lets you change it. The message that such a part does not fit names this setting.

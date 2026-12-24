@@ -126,15 +126,19 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 	}
 
 	// Resolve identities and their classifications before creating any rows.
-	// Keep the first entry's metadata; only the type and electric flag can be
-	// refined by another entry for the same item.
+	// Keep the first entry's metadata; another entry for the same item can only
+	// refine the type and electric flag and supply missing default sports.
 	classifications := make(map[string]garminGearReimportCorrection)
+	sports := make(map[string][]gear.GearDefaultPredicate)
 	for i := range items {
 		item := &items[i]
 		item.keys = garminGearImportKeys(item.dto, identities)
 		if len(item.keys) != 0 {
 			key := item.keys[0]
 			classifications[key] = classifications[key].refine(garminGearReimportPlan(item.dto.GearTypeName))
+			if len(sports[key]) == 0 {
+				sports[key] = garminDefaultPredicatesForDTO(item.dto, item.defaultSports)
+			}
 		}
 	}
 	total := len(items)
@@ -163,6 +167,7 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 		}
 		classification := classifications[item.keys[0]]
 		create.Type = classification.newType
+		create.ApplicableSportPredicates = new(sports[item.keys[0]])
 		if classification.addElectric {
 			create.Modifiers = garminGearModifiers("E_BIKE")
 		}

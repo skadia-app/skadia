@@ -270,3 +270,16 @@ func TestGarminTypeCorrectionKeepsSports(t *testing.T) {
 		})
 	}
 }
+
+// The entries for one item can be spread over several sections or files, and
+// only a later one may name its default sports.
+func TestGarminGearTakesSportsFromLaterEntry(t *testing.T) {
+	x := newGarminSportsTest(t)
+	x.takeOver(t)
+	x.load(t, `[{"gearDTOS":[{"gearPk":1,"uuid":"shoes-1","customMakeModel":"Shoes","gearTypeName":"SHOES"}]},
+ {"gearDTOS":[{"gearPk":1,"customMakeModel":"Shoes","gearTypeName":"RUNNING_SHOES"}],
+  "gearActivityTypeDTOS":[{"gearPk":1,"activityType":{"typeKey":"hiking"}}]},
+ {"gearDTOS":[{"gearPk":1,"uuid":"shoes-1","customMakeModel":"Shoes","gearTypeName":"SHOES"}],
+  "gearActivityTypeDTOS":[{"gearPk":1,"activityType":{"typeKey":"cycling"}}]}]`)
+	x.check(t, "shoes-1", "shoes.running", gear.GearDefaultPredicate{SportType: "hiking"})
+}
