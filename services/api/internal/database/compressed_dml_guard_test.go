@@ -14,11 +14,12 @@ import (
 	"testing"
 )
 
-// compressedTableDMLRE matches SQL that deletes from a table whose rows reach
-// a compressed hypertable (directly or through ON DELETE CASCADE), or updates
-// activity_streams in place.
+// compressedTableDMLRE matches SQL that deletes from a compressed hypertable
+// or from users, which cascades to one, or updates activity_streams in place.
+// Deleting activities reaches activity_streams through a trigger function that
+// sets custom plans itself.
 var compressedTableDMLRE = regexp.MustCompile(
-	`(?is)\b(DELETE\s+FROM\s+(ONLY\s+)?(public\.)?(activities|users|activity_streams|health_monitoring_samples)\b|UPDATE\s+(ONLY\s+)?(public\.)?activity_streams\b)`)
+	`(?is)\b(DELETE\s+FROM\s+(ONLY\s+)?(public\.)?(users|activity_streams|health_monitoring_samples)\b|UPDATE\s+(ONLY\s+)?(public\.)?activity_streams\b)`)
 
 // compressedDMLHelpers configure a transaction for DML on compressed tables
 // (see forceCustomPlanTx).
@@ -98,12 +99,12 @@ func findUnguardedCompressedDML(fset *token.FileSet, file *ast.File, path string
 }
 
 // TestCompressedTableDMLGuard requires every non-test function in the API
-// that deletes activities, users, activity_streams or
-// health_monitoring_samples, or updates activity_streams, to configure its
-// transaction with one of compressedDMLHelpers. Without it, the sixth such
-// statement on a pooled connection may run with a generic plan and decompress
-// nearly every compressed chunk (see forceCustomPlanTx). SQL built only from
-// format placeholders (e.g. "DELETE FROM %s") is not detected.
+// that deletes users, activity_streams or health_monitoring_samples, or updates
+// activity_streams, to configure its transaction with one of
+// compressedDMLHelpers. Without it, the sixth such statement on a pooled
+// connection may run with a generic plan and decompress nearly every compressed
+// chunk (see forceCustomPlanTx). SQL built only from format placeholders (e.g.
+// "DELETE FROM %s") is not detected.
 func TestCompressedTableDMLGuard(t *testing.T) {
 	root := filepath.Join("..", "..") // services/api
 	fset := token.NewFileSet()
@@ -164,7 +165,7 @@ func TestCompressedTableDMLGuard_DetectsUnguardedStatements(t *testing.T) {
 const purgeSQL = "delete from health_monitoring_samples where user_id = $1"
 
 func unguardedDelete(tx T) {
-	tx.Exec(ctx, ` + "`DELETE FROM activities WHERE id = $1`" + `, id)
+	tx.Exec(ctx, ` + "`DELETE FROM activity_streams WHERE activity_id = $1`" + `, id)
 }
 
 func unguardedUpdate(tx T) {

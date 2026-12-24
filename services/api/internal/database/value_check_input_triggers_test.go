@@ -22,6 +22,10 @@ var checkInputDBFunctions = map[string]struct {
 	triggers []string // "table:trigger", sorted; empty: called, not a trigger
 	reason   string
 }{
+	"delete_rows_of_activities": {
+		[]string{"activities:activity_rows_delete"},
+		"deletes the stream rows of deleted activities; the activities are gone, and their delete queues the ones that depend on them",
+	},
 	"fn_fusion_source_removes_group_member": {
 		[]string{"activity_fusion_memberships:trg_fusion_source_removes_group_member"},
 		"a new fusion source leaves its recording group; the fusion merge queues the group peers of the sources before it inserts the memberships",

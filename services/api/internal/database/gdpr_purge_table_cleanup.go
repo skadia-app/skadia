@@ -72,6 +72,9 @@ func (db *DB) deleteUserDataPhase1(ctx context.Context, conn *pgxpool.Conn, user
 	}
 
 	retryDelete := func(name, sql string, args ...any) {
+		if ctx.Err() != nil {
+			return // reported once, below
+		}
 		const maxAttempts = 3
 		var lastErr error
 		for attempt := 1; attempt <= maxAttempts; attempt++ {
@@ -83,7 +86,10 @@ func (db *DB) deleteUserDataPhase1(ctx context.Context, conn *pgxpool.Conn, user
 				backoff := time.Duration(attempt) * 250 * time.Millisecond
 				slog.Warn("GDPR: phase1 delete transient error, retrying",
 					"table", name, "attempt", attempt, "backoff_ms", backoff.Milliseconds(), "error", err)
-				time.Sleep(backoff)
+				select {
+				case <-ctx.Done():
+				case <-time.After(backoff):
+				}
 				continue
 			}
 			return // success
@@ -152,5 +158,10 @@ func (db *DB) deleteUserDataPhase1(ctx context.Context, conn *pgxpool.Conn, user
 			fmt.Sprintf(`DELETE FROM %s WHERE user_id = $1`, pgx.Identifier{table}.Sanitize()), userID)
 	}
 
+	// A canceled purge must not go on to the files. If a statement was running,
+	// its error says so already.
+	if err := ctx.Err(); err != nil && len(phase1Errors) == 0 {
+		phase1Errors = append(phase1Errors, err.Error())
+	}
 	return actIDs, segIDs, phase1Errors
 }
