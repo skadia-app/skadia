@@ -2,6 +2,7 @@ package shadowfs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -61,9 +62,14 @@ func NewReconcileJob(pool *pgxpool.Pool, local, s3 StorageBackend, basePath stri
 	}
 }
 
-// Run executes all 11 reconciliation checks and returns the combined result.
+// ReconcileChecks is the number of checks Run executes.
+const ReconcileChecks = 11
+
+// Run executes all reconciliation checks and returns the combined result.
+// A failed check does not stop the others; its error is part of the returned
+// one, next to the result of the checks that worked.
 // The provided progressFn is called after each check with the current check
-// index (1–11); passing nil is valid if progress tracking is not needed.
+// index (1–ReconcileChecks); passing nil is valid if progress tracking is not needed.
 func (j *ReconcileJob) Run(ctx context.Context, progressFn func(current int)) (ReconcileResult, error) {
 	var result ReconcileResult
 
@@ -72,7 +78,7 @@ func (j *ReconcileJob) Run(ctx context.Context, progressFn func(current int)) (R
 		fn   func(ctx context.Context, r *ReconcileResult) error
 	}
 
-	checks := []check{
+	checks := [ReconcileChecks]check{
 		{"orphaned_files", j.checkOrphanedFiles},
 		{"dangling_records", j.checkDanglingRecords},
 		{"size_mismatches", j.checkSizeMismatches},
@@ -86,14 +92,15 @@ func (j *ReconcileJob) Run(ctx context.Context, progressFn func(current int)) (R
 		{"s3_orphans", j.checkS3Orphans},
 	}
 
+	var errs []error
 	for i, c := range checks {
 		if ctx.Err() != nil {
-			return result, ctx.Err()
+			return result, errors.Join(append(errs, ctx.Err())...)
 		}
 		slog.Info("shadowfs reconcile: running check", "check", c.name, "index", i+1)
 		if err := c.fn(ctx, &result); err != nil {
 			slog.Error("shadowfs reconcile: check failed", "check", c.name, "error", err)
-			// Continue with remaining checks — partial results are better than none.
+			errs = append(errs, fmt.Errorf("%s: %w", c.name, err))
 		}
 		if progressFn != nil {
 			progressFn(i + 1)
@@ -113,7 +120,7 @@ func (j *ReconcileJob) Run(ctx context.Context, progressFn func(current int)) (R
 		"orphan_warnings", result.OrphanWarnings,
 		"archive_warnings", len(result.ArchiveWarnings),
 	)
-	return result, nil
+	return result, errors.Join(errs...)
 }
 
 // ---------- Check 1: Orphaned files ----------
