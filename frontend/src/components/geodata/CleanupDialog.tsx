@@ -23,7 +23,8 @@ import {
   requestGeodataCleanup,
   requestGeodataIntermediateCleanup,
 } from '@/api/geodata'
-import { formatBytes, geodataApiErrorText } from './geodataLabels'
+import { geodataApiErrorText } from './geodataLabels'
+import { fmtBytes } from '@/lib/format'
 
 export type CleanupTarget =
   | { type: 'cells'; kind: string; group: GeoUnassignedGroup }
@@ -61,7 +62,7 @@ export function cleanupErrorText(err: unknown): string {
   }
   const changed = changedListing(err)
   if (changed) {
-    return i18n.t('geodata.cleanup.errors.listing_changed', { count: changed.count, size: formatBytes(changed.bytes) })
+    return i18n.t('geodata.cleanup.errors.listing_changed', { count: changed.count, size: fmtBytes(changed.bytes) })
   }
   return geodataApiErrorText(err)
 }
@@ -110,7 +111,7 @@ export default function CleanupDialog({ target, onClose }: { target: CleanupTarg
     title = t('geodata.cleanup.cellsTitle', { kind: kindLabel })
     message = t('geodata.cleanup.cellsMessage', {
       count: target.group.cells.length,
-      size: formatBytes(target.group.bytes),
+      size: fmtBytes(target.group.bytes),
     })
     if (target.kind === 'dem_cell') warning = t('geodata.cleanup.elevationWarning')
   } else {
@@ -118,7 +119,7 @@ export default function CleanupDialog({ target, onClose }: { target: CleanupTarg
     title = t('geodata.cleanup.intermediateTitle', { label })
     message = t('geodata.cleanup.intermediateMessage', {
       count: files?.count ?? target.item.count,
-      size: formatBytes(files?.bytes ?? target.item.bytes),
+      size: fmtBytes(files?.bytes ?? target.item.bytes),
     })
     if (target.item.kind === 'dem_source') warning = t('geodata.cleanup.demSourceWarning')
   }

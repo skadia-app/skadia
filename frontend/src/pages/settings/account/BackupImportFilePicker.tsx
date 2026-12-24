@@ -1,6 +1,7 @@
 import type { RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
-import { formatBytes, webImportPartLimitBytes, type MultipartManifestPart } from './backupImport'
+import { webImportPartLimitBytes, type MultipartManifestPart } from './backupImport'
+import { fmtKnownBytes } from '@/lib/format'
 
 interface SingleZipPickerProps {
   inputRef: RefObject<HTMLInputElement | null>
@@ -106,7 +107,7 @@ export function MultipartFilesPicker({
                 <div className="min-w-0">
                   <p className="truncate font-medium text-neutral-700 dark:text-neutral-300">{part.name}</p>
                   <p className={tooLarge ? 'text-red-600 dark:text-red-400' : 'text-neutral-500 dark:text-neutral-500'}>
-                    {file ? formatBytes(file.size) : t('account.dataImport.missing')}
+                    {file ? fmtKnownBytes(file.size) : t('account.dataImport.missing')}
                     {tooLarge ? t('account.dataImport.webUploadLimitExceededSuffix') : ''}
                   </p>
                 </div>

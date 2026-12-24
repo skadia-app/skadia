@@ -9,7 +9,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { ModalHeader } from '@/components/ui/ModalHeader'
 import ConfirmModal from '@/components/ConfirmModal'
-import { formatList } from '@/lib/format'
+import { formatList, fmtKnownBytes } from '@/lib/format'
 import { useDebounce } from '@/lib/useDebounce'
 import { useToast } from '@/lib/toast'
 import { i18n } from '@/i18n/i18n'
@@ -80,7 +80,6 @@ import {
   featureHelp,
   featureLabel,
   featureList,
-  formatKnownBytes,
   formatDay,
   geodataApiErrorText,
   offlineUnavailableText,
@@ -124,7 +123,7 @@ export function OfflineDetailSelect({ value, onChange, sizes }: OfflineDetailSel
           return (
             <option key={zoom} value={zoom}>
               {bytes != null && bytes >= 0
-                ? t('geodata.offline.detailOption', { zoom, size: formatKnownBytes(bytes) })
+                ? t('geodata.offline.detailOption', { zoom, size: fmtKnownBytes(bytes) })
                 : t('geodata.offline.detailOptionNoSize', { zoom })}
             </option>
           )

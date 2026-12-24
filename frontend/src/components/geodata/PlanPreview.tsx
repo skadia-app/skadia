@@ -8,9 +8,7 @@ import type { GeoPlan, GeoPlanSource } from '@/api/geodata'
 import { geodataApiErrorCode } from '@/api/geodata'
 import {
   formatApproxDuration,
-  formatBytes,
   formatDate,
-  formatKnownBytes,
   geodataApiErrorText,
   offlinePlanText,
   planStepLabel,
@@ -18,7 +16,7 @@ import {
   regionName,
   volumeList,
 } from './geodataLabels'
-import { formatList } from '@/lib/format'
+import { formatList, fmtBytes, fmtKnownBytes } from '@/lib/format'
 
 export interface PlanSummary {
   downloadBytes: number
@@ -136,14 +134,14 @@ export default function PlanPreview({
   const s = summarizePlan(plan)
   const missing = plan.totals.filesystems.filter(fs => !fs.ok)
   const parts: string[] = []
-  if (s.downloadBytes > 0) parts.push(t('geodata.plan.download', { size: formatBytes(s.downloadBytes) }))
+  if (s.downloadBytes > 0) parts.push(t('geodata.plan.download', { size: fmtBytes(s.downloadBytes) }))
   if (s.persistentBytes === null) parts.push(t('geodata.plan.diskUnknown'))
-  else if (s.persistentBytes > 0) parts.push(t('geodata.plan.diskGrowth', { size: formatBytes(s.persistentBytes) }))
-  else if (s.persistentBytes < 0) parts.push(t('geodata.plan.diskSavings', { size: formatBytes(-s.persistentBytes) }))
-  if (s.transientBytes > 0) parts.push(t('geodata.plan.diskTemporary', { size: formatBytes(s.transientBytes) }))
-  if (s.databaseBytes > 0) parts.push(t('geodata.plan.database', { size: formatBytes(s.databaseBytes) }))
-  if (s.freedBytes > 0) parts.push(t('geodata.plan.freed', { size: formatBytes(s.freedBytes) }))
-  if (plan.totals.filesystems.length > 0) parts.push(t('geodata.plan.free', { size: formatKnownBytes(s.freeBytes) }))
+  else if (s.persistentBytes > 0) parts.push(t('geodata.plan.diskGrowth', { size: fmtBytes(s.persistentBytes) }))
+  else if (s.persistentBytes < 0) parts.push(t('geodata.plan.diskSavings', { size: fmtBytes(-s.persistentBytes) }))
+  if (s.transientBytes > 0) parts.push(t('geodata.plan.diskTemporary', { size: fmtBytes(s.transientBytes) }))
+  if (s.databaseBytes > 0) parts.push(t('geodata.plan.database', { size: fmtBytes(s.databaseBytes) }))
+  if (s.freedBytes > 0) parts.push(t('geodata.plan.freed', { size: fmtBytes(s.freedBytes) }))
+  if (plan.totals.filesystems.length > 0) parts.push(t('geodata.plan.free', { size: fmtKnownBytes(s.freeBytes) }))
   if (s.seconds != null) parts.push(t('geodata.plan.duration', { duration: formatApproxDuration(s.seconds) }))
 
   // An area with only offline map work has no steps; it still has a line.
@@ -162,7 +160,7 @@ export default function PlanPreview({
     if (src.fetch === 'download' || (!src.fetch && fetch && src.state !== 'present')) {
       details.push(
         (src.download_bytes ?? 0) > 0
-          ? t('geodata.plan.sourceDownload', { size: formatBytes(src.download_bytes) })
+          ? t('geodata.plan.sourceDownload', { size: fmtBytes(src.download_bytes) })
           : t('geodata.plan.sourceDownloadUnknown'),
       )
     } else if (src.fetch === 'patch') {
@@ -241,12 +239,12 @@ export default function PlanPreview({
           {(fs.missing_bytes ?? 0) > 0
             ? t('geodata.plan.notEnoughSpace', {
                 volumes: volumeList(fs.volumes),
-                missing: formatBytes(fs.missing_bytes),
-                free: formatKnownBytes(fs.free_bytes),
+                missing: fmtBytes(fs.missing_bytes),
+                free: fmtKnownBytes(fs.free_bytes),
               })
             : t('geodata.plan.notEnoughSpaceNoAmount', {
                 volumes: volumeList(fs.volumes),
-                free: formatKnownBytes(fs.free_bytes),
+                free: fmtKnownBytes(fs.free_bytes),
               })}
         </p>
       ))}

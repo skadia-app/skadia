@@ -24,13 +24,13 @@ import { useToast } from '@/lib/toast'
 import {
   areaName,
   formatBuild,
-  formatBytes,
   formatDate,
   formatDateTime,
   geodataApiErrorText,
   offlineCellErrorText,
   offlineUnavailableText,
 } from './geodataLabels'
+import { fmtBytes } from '@/lib/format'
 
 /** Setting keys and the bounds the server accepts. */
 const OFFLINE_REFRESH_DAYS_KEY = 'geodata.offline_refresh_days'
@@ -256,7 +256,7 @@ export default function OfflineMapSection({ offline, areas, actionsDisabled = fa
         <Row label={t('geodata.offline.section.overview')}>
           {offline.overview
             ? t('geodata.offline.section.overviewValue', {
-                size: formatBytes(offline.overview.bytes),
+                size: fmtBytes(offline.overview.bytes),
                 date: formatBuild(offline.overview.build),
               })
             : t('geodata.offline.section.overviewMissing')}
@@ -266,7 +266,7 @@ export default function OfflineMapSection({ offline, areas, actionsDisabled = fa
             {t('geodata.offline.section.cellsValue', {
               present: cells.present,
               desired: cells.desired,
-              size: formatBytes(cells.bytes),
+              size: fmtBytes(cells.bytes),
             })}
             {cells.working > 0 && ` · ${t('geodata.offline.section.cellsWorking', { count: cells.working })}`}
             {cells.failed > 0 && (
@@ -296,7 +296,7 @@ export default function OfflineMapSection({ offline, areas, actionsDisabled = fa
                 label: areaLabel(a.id),
                 zoom: a.max_zoom,
                 count: a.cells,
-                size: formatBytes(a.cells_bytes),
+                size: fmtBytes(a.cells_bytes),
               })}
             </li>
           ))}
@@ -391,7 +391,7 @@ export default function OfflineMapSection({ offline, areas, actionsDisabled = fa
           <p>
             {t('geodata.offline.section.legacy.file', {
               path: legacy.path ?? 'data/tiles/basemap.pmtiles',
-              size: formatBytes(legacy.bytes),
+              size: fmtBytes(legacy.bytes),
               date: formatDate(legacy.modified_at),
             })}
           </p>
@@ -438,7 +438,7 @@ export default function OfflineMapSection({ offline, areas, actionsDisabled = fa
             t('geodata.offline.section.updateConfirm.message', {
               date: formatBuild(confirm.to_build),
               count: confirm.cells,
-              size: formatBytes(confirm.bytes),
+              size: fmtBytes(confirm.bytes),
             }),
             t('geodata.offline.section.updateConfirm.note'),
           ]}

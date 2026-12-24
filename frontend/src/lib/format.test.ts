@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { i18n } from '@/i18n/i18n'
 import {
   dateFnsLocaleForLanguage,
+  fmtBytes,
   fmtDateCompact,
   fmtDay,
   fmtDuration,
   fmtDurationMin,
+  fmtKnownBytes,
+  fmtNumber,
   fmtPower,
   formatList,
 } from './format'
@@ -57,5 +60,31 @@ describe('format helpers locale defaults', () => {
   it('formats a duration as hours and minutes', () => {
     expect(fmtDurationMin(433, 'hours')).toBe('7:13 h')
     expect(fmtDurationMin(5, 'hours')).toBe('0:05 h')
+  })
+
+  it('writes file sizes with the decimal sign of the active language', async () => {
+    await i18n.changeLanguage('de')
+    expect(fmtBytes(1.7 * 1024 ** 3)).toBe('1,7 GB')
+    expect(fmtBytes(380 * 1024 ** 2)).toBe('380 MB')
+    expect(fmtBytes(512)).toBe('512 B')
+    expect(fmtBytes(3000 * 1024 ** 4)).toBe('3.000 TB')
+
+    await i18n.changeLanguage('en')
+    expect(fmtBytes(1.7 * 1024 ** 3)).toBe('1.7 GB')
+  })
+
+  it('tells an unknown file size from a measured size of zero', () => {
+    expect(fmtBytes(0)).toBe('—')
+    expect(fmtBytes(null)).toBe('—')
+    expect(fmtKnownBytes(0)).toBe('0 B')
+    expect(fmtKnownBytes(2048)).toBe('2 KB')
+  })
+
+  it('formats numbers in the active language with an exact number of decimals', async () => {
+    await i18n.changeLanguage('de')
+    expect(fmtNumber(-1234.5, 2)).toBe('−1.234,50')
+    await i18n.changeLanguage('en')
+    expect(fmtNumber(1234.5, 2)).toBe('1,234.50')
+    expect(fmtNumber(1234.5)).toBe('1,234.5')
   })
 })

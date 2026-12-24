@@ -1,6 +1,7 @@
 import { i18n } from '@/i18n/i18n'
 import { parseLocalISO } from '@/lib/dateUtils'
 import { isSupportedLanguage, localeForLanguage, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
+import { formatDisplayNumber } from '@/lib/units'
 import { de, enUS, es, fr, it, type Locale } from 'date-fns/locale'
 
 export type DurationStyle = 'clock' | 'hours' | 'human' | 'compact' | 'short' | 'lifetime' | 'abbr' | 'decimal'
@@ -13,6 +14,38 @@ const DATE_FNS_LOCALES: Record<SupportedLanguage, Locale> = { de, en: enUS, fr, 
 export function activeLocale(): string {
   const baseLanguage = i18n.language?.split('-')[0] ?? ''
   return localeForLanguage(isSupportedLanguage(baseLanguage) ? baseLanguage : FALLBACK_LANGUAGE)
+}
+
+// ── Numbers ─────────────────────────────────────────────────────────────────
+
+const numberFormats = new Map<string, Intl.NumberFormat>()
+
+/** The number format of a language; a plain number as options sets the exact number of decimals. */
+export function numberFormat(
+  options: Intl.NumberFormatOptions | number = {},
+  locale: string = activeLocale(),
+): Intl.NumberFormat {
+  const resolved =
+    typeof options === 'number' ? { minimumFractionDigits: options, maximumFractionDigits: options } : options
+  const key = `${locale}|${JSON.stringify(resolved)}`
+  let format = numberFormats.get(key)
+  if (!format) {
+    format = new Intl.NumberFormat(locale, resolved)
+    numberFormats.set(key, format)
+  }
+  return format
+}
+
+/**
+ * Format a number in the app language, with the typographic minus sign. A plain number as options sets the exact
+ * number of decimals: fmtNumber(1234.5, 2) is "1,234.50" in en-US.
+ */
+export function fmtNumber(
+  value: number,
+  options: Intl.NumberFormatOptions | number = {},
+  locale: string = activeLocale(),
+): string {
+  return formatDisplayNumber(numberFormat(options, locale), value)
 }
 
 /** Join names into a list such as "a, b and c" in the active language. */
@@ -53,13 +86,8 @@ export function fmtDuration(s: number | null | undefined, style: DurationStyle =
     case 'lifetime':
       // From ten days on the total is shown in days, with the unit word of the active language.
       if (h >= 240) {
-        return new Intl.NumberFormat(activeLocale(), {
-          style: 'unit',
-          unit: 'day',
-          unitDisplay: 'long',
-          minimumFractionDigits: 1,
-          maximumFractionDigits: 1,
-        }).format(h / 24)
+        const options = { style: 'unit', unit: 'day', unitDisplay: 'long' } as const
+        return fmtNumber(h / 24, { ...options, minimumFractionDigits: 1, maximumFractionDigits: 1 })
       }
       return `${h} h`
     case 'decimal': {
@@ -201,13 +229,19 @@ export function fmtLocalDateTimeInput(d: Date): string {
 
 // ── Byte / size formatters ──────────────────────────────────────────────────
 
-/** Format bytes as human-readable string (B / KB / MB / GB / TB). Returns '—' for null/NaN/0. */
-export function fmtBytes(bytes: number | null | undefined): string {
-  if (bytes == null || isNaN(bytes) || bytes <= 0) return '—'
-  const units = ['B', 'KB', 'MB', 'GB', 'TB']
-  const i = Math.floor(Math.log(bytes) / Math.log(1024))
-  const val = bytes / Math.pow(1024, i)
-  return `${val.toFixed(i === 0 ? 0 : 1)} ${units[i]}`
+const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'] as const
+
+/** Format a size in bytes, e.g. "4.4 GB". Returns '—' for null, NaN and 0, which stands for an unknown size. */
+export function fmtBytes(bytes: number | null | undefined, locale: string = activeLocale()): string {
+  if (bytes == null || !Number.isFinite(bytes) || bytes <= 0) return '—'
+  const i = Math.min(BYTE_UNITS.length - 1, Math.max(0, Math.floor(Math.log(bytes) / Math.log(1024))))
+  const digits = i === 0 ? 0 : 1
+  return `${fmtNumber(bytes / 1024 ** i, { maximumFractionDigits: digits }, locale)} ${BYTE_UNITS[i]}`
+}
+
+/** Like fmtBytes, for measured sizes: 0 is a size and not an unknown value. */
+export function fmtKnownBytes(bytes: number, locale: string = activeLocale()): string {
+  return bytes === 0 ? `0 ${BYTE_UNITS[0]}` : fmtBytes(bytes, locale)
 }
 
 // ── User-Agent parsing ─────────────────────────────────────────────────────

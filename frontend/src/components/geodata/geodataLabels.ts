@@ -15,7 +15,7 @@ import {
   geodataApiStatus,
 } from '@/api/geodata'
 import { addDays, dayIn, knownZone } from '@/lib/accountDay'
-import { formatList } from '@/lib/format'
+import { fmtBytes, formatList } from '@/lib/format'
 
 function locale(): string {
   return i18n.language || 'de'
@@ -25,23 +25,7 @@ function textOr(key: string, fallback: string, params?: Record<string, unknown>)
   return i18n.exists(key) ? i18n.t(key, params ?? {}) : fallback
 }
 
-// ── Numbers, sizes, dates, durations ─────────────────────────────────────────
-
-const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'] as const
-
-/** Size with a localized decimal separator, e.g. "4,4 GB". */
-export function formatBytes(bytes: number | null | undefined): string {
-  if (bytes == null || !Number.isFinite(bytes) || bytes <= 0) return i18n.t('geodata.none')
-  const i = Math.min(BYTE_UNITS.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)))
-  const value = bytes / 1024 ** i
-  const formatted = new Intl.NumberFormat(locale(), { maximumFractionDigits: i === 0 ? 0 : 1 }).format(value)
-  return `${formatted} ${BYTE_UNITS[i]}`
-}
-
-/** An explicit zero for measured sizes. Other callers use zero for an unknown estimate. */
-export function formatKnownBytes(bytes: number): string {
-  return bytes === 0 ? `0 ${BYTE_UNITS[0]}` : formatBytes(bytes)
-}
+// ── Dates, durations ─────────────────────────────────────────
 
 /** Rounded duration for estimates: minutes, hours or days. */
 export function formatApproxDuration(seconds: number | null | undefined): string {
@@ -557,7 +541,7 @@ export function areaDeleteMessage(area: GeoArea, areas: readonly GeoArea[]): str
     const user = areas.find(a => a.id !== area.id && a.sources.some(s => s.id === src.id))
     if (user) parts.push(i18n.t('geodata.delete.sourceShared', { label: areaName(user) }))
     else if (src.state === 'present' && src.size_bytes) {
-      parts.push(i18n.t('geodata.delete.sourceFreed', { size: formatBytes(src.size_bytes) }))
+      parts.push(i18n.t('geodata.delete.sourceFreed', { size: fmtBytes(src.size_bytes) }))
     }
   }
   parts.push(i18n.t('geodata.delete.gridsKept'))
@@ -583,9 +567,9 @@ export function offlinePlanText(o: GeoPlanOffline): string {
   const parts = [i18n.t('geodata.plan.offlineCells', { count: o.cells })]
   if (o.local_cells > 0) parts.push(i18n.t('geodata.plan.offlineLocal', { count: o.local_cells }))
   if (o.download_bytes > 0) {
-    parts.push(i18n.t('geodata.plan.download', { size: formatBytes(o.download_bytes) }))
+    parts.push(i18n.t('geodata.plan.download', { size: fmtBytes(o.download_bytes) }))
     if (o.overview_download_bytes && o.overview_download_bytes > 0) {
-      parts.push(i18n.t('geodata.plan.offlineOverview', { size: formatBytes(o.overview_download_bytes) }))
+      parts.push(i18n.t('geodata.plan.offlineOverview', { size: fmtBytes(o.overview_download_bytes) }))
     }
   } else if (o.by_zoom != null) {
     parts.push(i18n.t('geodata.plan.offlineNoDownload'))
@@ -741,11 +725,11 @@ export function offlineCellErrorText(err: Pick<GeoErrorInfo, 'code' | 'params' |
   switch (err.code) {
     case 'insufficient_disk': {
       const bytes = num(params.bytes)
-      return bytes != null && bytes > 0 ? i18n.t(base, { size: formatBytes(bytes) }) : i18n.t(`${base}NoAmount`)
+      return bytes != null && bytes > 0 ? i18n.t(base, { size: fmtBytes(bytes) }) : i18n.t(`${base}NoAmount`)
     }
     case 'disk_low': {
       const free = num(params.free_bytes)
-      return free != null ? i18n.t(base, { free: formatBytes(free) }) : i18n.t(`${base}NoAmount`)
+      return free != null ? i18n.t(base, { free: fmtBytes(free) }) : i18n.t(`${base}NoAmount`)
     }
     case 'timeout': {
       const seconds = num(params.limit_seconds)
@@ -777,8 +761,8 @@ export function missingSpaceText(params: Record<string, unknown> | null | undefi
       const volumes = Array.isArray(entry.volumes) ? (entry.volumes as string[]) : []
       if (bytes == null) return null
       return volumes.length > 0
-        ? i18n.t('geodata.space.missingOn', { amount: formatBytes(bytes), volumes: volumeList(volumes) })
-        : formatBytes(bytes)
+        ? i18n.t('geodata.space.missingOn', { amount: fmtBytes(bytes), volumes: volumeList(volumes) })
+        : fmtBytes(bytes)
     })
     .filter((p): p is string => p !== null)
   return parts.length > 0 ? parts.join('; ') : null
@@ -810,7 +794,7 @@ export function areaErrorText(err: GeoErrorInfo): string {
     case GEO_ERROR_CODES.diskLow: {
       const free = num(params.free_bytes)
       return free != null
-        ? i18n.t('geodata.errors.disk_low', { free: formatBytes(free) })
+        ? i18n.t('geodata.errors.disk_low', { free: fmtBytes(free) })
         : i18n.t('geodata.errors.disk_lowNoAmount')
     }
     case GEO_ERROR_CODES.insufficientDisk: {
@@ -892,7 +876,7 @@ export function planWarningText(w: GeoPlanWarning, areaLabel: (id: string) => st
         area,
         size:
           (num(params.download_bytes) ?? 0) > 0
-            ? formatBytes(num(params.download_bytes))
+            ? fmtBytes(num(params.download_bytes))
             : i18n.t('geodata.plan.sourceSizeUnknown'),
       })
     case 'source_shared':
@@ -918,7 +902,7 @@ export function planWarningText(w: GeoPlanWarning, areaLabel: (id: string) => st
       return i18n.t('geodata.planWarnings.offline_legacy_archive', {
         area,
         path: typeof params.path === 'string' ? params.path : '',
-        size: formatBytes(num(params.bytes)),
+        size: fmtBytes(num(params.bytes)),
         date: formatDate(typeof params.modified_at === 'string' ? params.modified_at : null),
       })
     case 'offline_unavailable':
