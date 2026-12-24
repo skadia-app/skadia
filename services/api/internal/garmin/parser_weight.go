@@ -43,8 +43,8 @@ func decodeWeight(raw []byte, userID string) (parsedWeightData, error) {
 			if ws.Timestamp.IsZero() || ws.Timestamp.Before(minSaneTimestamp) {
 				continue
 			}
-			if ws.Weight == typedef.WeightInvalid {
-				continue
+			if ws.Weight == typedef.WeightInvalid || ws.Weight == typedef.WeightCalculating {
+				continue // The scale has no result, or not yet.
 			}
 
 			// Weight: uint16 /100 → kg, *1000 → grams
