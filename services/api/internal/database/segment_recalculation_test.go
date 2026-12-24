@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -221,9 +223,9 @@ func TestRecomputeSegmentActivitySupersedesInsteadOfDeletes(t *testing.T) {
 	oldID := insertSegmentRecalculationEffort(t, db, segmentID, versionID, activityID, userID, startedAt, oldIdentity, 60)
 
 	newEffort := testSegmentRecalculationEffort(segmentID, versionID, activityID, userID, startedAt, oldIdentity, 55)
-	result, err := db.SupersedeSegmentEffortsForActivitySegments(ctx, activityID, userID, []string{segmentID}, []*model.SegmentEffort{newEffort}, &runID, nil, nil)
+	result, err := replaceTestEfforts(ctx, db, activityID, userID, segmentID, &runID, newEffort)
 	if err != nil {
-		t.Fatalf("SupersedeSegmentEffortsForActivitySegments: %v", err)
+		t.Fatalf("replace the effort: %v", err)
 	}
 	if result.Superseded != 1 || result.Inserted != 1 {
 		t.Fatalf("result = %#v, want one superseded and one inserted", result)
@@ -264,9 +266,9 @@ func TestRecomputeSegmentActivityCanSupersedeToNoReplacement(t *testing.T) {
 	runID := insertSegmentRecalculationRun(t, db, segmentID, userID)
 	oldID := insertSegmentRecalculationEffort(t, db, segmentID, versionID, activityID, userID, time.Date(2025, 5, 2, 9, 10, 0, 0, time.UTC), "test-removed-"+uuid.NewString(), 60)
 
-	result, err := db.SupersedeSegmentEffortsForActivitySegments(ctx, activityID, userID, []string{segmentID}, nil, &runID, nil, nil)
+	result, err := replaceTestEfforts(ctx, db, activityID, userID, segmentID, &runID)
 	if err != nil {
-		t.Fatalf("SupersedeSegmentEffortsForActivitySegments: %v", err)
+		t.Fatalf("replace the effort: %v", err)
 	}
 	if result.Superseded != 1 || result.Inserted != 0 {
 		t.Fatalf("result = %#v, want one superseded and zero inserted", result)
@@ -301,8 +303,8 @@ func TestSegmentRecalculationRunFailureLeavesOldEffortsActive(t *testing.T) {
 	oldID := insertSegmentRecalculationEffort(t, db, segmentID, versionID, activityID, userID, startedAt, identity, 60)
 
 	badEffort := testSegmentRecalculationEffort(segmentID, uuid.NewString(), activityID, userID, startedAt, identity, 55)
-	if _, err := db.SupersedeSegmentEffortsForActivitySegments(ctx, activityID, userID, []string{segmentID}, []*model.SegmentEffort{badEffort}, &runID, nil, nil); err == nil {
-		t.Fatal("SupersedeSegmentEffortsForActivitySegments succeeded with invalid segment version, want error")
+	if _, err := replaceTestEfforts(ctx, db, activityID, userID, segmentID, &runID, badEffort); err == nil {
+		t.Fatal("replacing the effort succeeded with invalid segment version, want error")
 	}
 
 	var active bool
@@ -568,7 +570,7 @@ func TestSegmentChangeWaitsForRecalculatedActivity(t *testing.T) {
 	waitForBlockedBackend(t, db, tx.Conn().PgConn().PID())
 	effort := testSegmentRecalculationEffort(segmentID, versionID, activityID, userID, startedAt, "lock-order", 60)
 	result, err := SupersedeSegmentEffortsForActivitySegmentsWithCheckpointTx(t.Context(), tx, activityID, userID, []string{segmentID},
-		[]*model.SegmentEffort{effort}, nil, &claim.RunID, nil, nil)
+		[]*model.SegmentEffort{effort}, nil, &claim.RunID)
 	if err != nil {
 		t.Fatalf("store the effort: %v", err)
 	}
@@ -749,6 +751,18 @@ func insertSegmentRecalculationRunActivity(t *testing.T, db *DB, runID, activity
 	`, runID, activityID, userID, status, claimedUntil); err != nil {
 		t.Fatalf("insert recalculation run activity: %v", err)
 	}
+}
+
+// replaceTestEfforts replaces the current efforts of an activity on a segment.
+func replaceTestEfforts(ctx context.Context, db *DB, activityID, userID, segmentID string, runID *string, efforts ...*model.SegmentEffort) (result SegmentEffortSupersedeResult, err error) {
+	err = pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		if err := LockSegmentEffortReplacementTx(ctx, tx, activityID, userID); err != nil {
+			return err
+		}
+		result, err = SupersedeSegmentEffortsForActivitySegmentsWithCheckpointTx(ctx, tx, activityID, userID, []string{segmentID}, efforts, nil, runID)
+		return err
+	})
+	return result, err
 }
 
 func insertSegmentRecalculationEffort(t *testing.T, db *DB, segmentID, versionID, activityID, userID string, startedAt time.Time, identity string, elapsed int) string {

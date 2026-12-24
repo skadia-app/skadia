@@ -203,6 +203,37 @@ func TestSegmentMatchIsStoredAtOnce(t *testing.T) {
 	}
 }
 
+// A recalculation for a period covers whole activities. Which version of the
+// segment counts depends on their start, so an effort that lies after the end of
+// the period goes with the others.
+func TestSegmentRunReplacesAllEffortsOfAnActivity(t *testing.T) {
+	for name, tc := range map[string]struct {
+		track string
+		want  []storedEffort
+	}{
+		"still on the course": {track: testCourseNear, want: []storedEffort{{15, "cycling"}}},
+		"no longer near":      {track: testCourseFar},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newImportedLiftEnv(t)
+			versionID := segmentCurrentVersionID(t, e.h.DB.Pool, e.drawn)
+			e.moveCourse(t, e.drawn, tc.track)
+			e.exec(t, `UPDATE segment_versions SET valid_until_at = $2 WHERE id = $1`, versionID, e.startedAt.Add(2*time.Second))
+			e.exec(t, `UPDATE segment_efforts SET started_at = $2 WHERE id = $1`, e.drawnEffort, e.startedAt.Add(5*time.Second))
+			until := e.startedAt.Add(4 * time.Second)
+			if _, err := e.h.DB.UpdateSegmentVersionValidity(t.Context(), e.drawn, versionID, e.userID, false, model.SegmentVersionValidityUpdate{
+				OperationID: uuid.NewString(), ValidUntilAt: &until, Recalculate: true,
+			}); err != nil {
+				t.Fatalf("change the period: %v", err)
+			}
+			e.h.processSegmentRecalculationRuns(t.Context())
+			if got := e.efforts(t, e.drawn); fmt.Sprint(got) != fmt.Sprint(tc.want) {
+				t.Errorf("efforts %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // A writer gives up when the data does not come to rest, and keeps the efforts.
 func TestSegmentMatchGivesUpAfterRepeatedChanges(t *testing.T) {
 	for writer, write := range segmentEffortWriters {

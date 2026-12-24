@@ -161,11 +161,10 @@ func (db *DB) StoreSegmentMatch(ctx context.Context, scope SegmentMatchScope, ma
 	}
 
 	var runID *string
-	var fromAt, untilAt *time.Time
 	if claim != nil {
-		runID, fromAt, untilAt = &claim.RunID, claim.FromAt, claim.UntilAt
+		runID = &claim.RunID
 	}
-	result, err := SupersedeSegmentEffortsForActivitySegmentsWithCheckpointTx(ctx, tx, scope.ActivityID, scope.UserID, segmentIDs, match.Efforts, match.CheckpointEfforts, runID, fromAt, untilAt)
+	result, err := SupersedeSegmentEffortsForActivitySegmentsWithCheckpointTx(ctx, tx, scope.ActivityID, scope.UserID, segmentIDs, match.Efforts, match.CheckpointEfforts, runID)
 	if err != nil {
 		return nil, err
 	}

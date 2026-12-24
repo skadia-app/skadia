@@ -38,8 +38,6 @@ type SegmentRecalculationActivityClaim struct {
 	UserID     string
 	ClaimToken string
 	Generation int64
-	FromAt     *time.Time
-	UntilAt    *time.Time
 }
 
 type supersededEffortRef struct {
@@ -313,7 +311,7 @@ WITH eligible_activity AS (
      AND atp.is_indoor = COALESCE(a.is_indoor, false)
      AND atp.is_virtual = COALESCE(a.is_virtual, false)
      AND atp.is_electric = COALESCE(a.is_electric, false)
-    WHERE ($3::timestamptz IS NULL OR COALESCE(a.ended_at, a.started_at) > $3)
+    WHERE ($3::timestamptz IS NULL OR a.started_at >= $3 OR a.ended_at > $3)
       AND ($4::timestamptz IS NULL OR a.started_at < $4)
       AND ($5::boolean OR a.user_id = $6::uuid)
 ),
@@ -399,8 +397,8 @@ candidate_activity AS (
     JOIN activities a ON a.id = se.activity_id
     WHERE se.segment_id = $2
       AND se.superseded_at IS NULL
-      AND ($3::timestamptz IS NULL OR se.started_at >= $3)
-      AND ($4::timestamptz IS NULL OR se.started_at < $4)
+      AND ($3::timestamptz IS NULL OR a.started_at >= $3 OR a.ended_at > $3)
+      AND ($4::timestamptz IS NULL OR a.started_at < $4)
       AND ($5::boolean OR se.user_id = $6::uuid)
 )
 INSERT INTO segment_recalculation_run_activities (run_id, activity_id, user_id)
@@ -432,9 +430,7 @@ func (db *DB) ClaimNextSegmentRecalculationActivity(ctx context.Context, workerI
 			       r.segment_id,
 			       ra.activity_id,
 			       ra.user_id,
-			       r.generation,
-			       r.requested_from_at,
-			       r.requested_until_at
+			       r.generation
 			FROM segment_recalculation_runs r
 			CROSS JOIN LATERAL (
 			    SELECT activity_id, user_id
@@ -464,12 +460,12 @@ func (db *DB) ClaimNextSegmentRecalculationActivity(ctx context.Context, workerI
 			WHERE ra.run_id = picked.run_id
 			  AND ra.activity_id = picked.activity_id
 			RETURNING ra.run_id, picked.segment_id, ra.activity_id, ra.user_id,
-			          ra.claim_token, picked.generation, picked.requested_from_at, picked.requested_until_at
+			          ra.claim_token, picked.generation
 		)
 		SELECT run_id, segment_id, activity_id, user_id, claim_token::text,
-		       generation, requested_from_at, requested_until_at
+		       generation
 		FROM updated
-	`, claimTTL, workerID, SegmentImportRunSource).Scan(&claim.RunID, &claim.SegmentID, &claim.ActivityID, &claim.UserID, &claim.ClaimToken, &claim.Generation, &claim.FromAt, &claim.UntilAt)
+	`, claimTTL, workerID, SegmentImportRunSource).Scan(&claim.RunID, &claim.SegmentID, &claim.ActivityID, &claim.UserID, &claim.ClaimToken, &claim.Generation)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, tx.Commit(ctx)
 	}
@@ -781,37 +777,13 @@ func (db *DB) ListActiveSegmentRecalculationJobs(ctx context.Context, userID str
 	return jobs, nil
 }
 
-// SupersedeSegmentEffortsForActivitySegments replaces active efforts for an
-// activity/segment set without deleting history. Old active rows are marked
-// inactive first so the partial active match-identity index cannot reject the
-// replacement rows.
-func (db *DB) SupersedeSegmentEffortsForActivitySegments(ctx context.Context, activityID, userID string, segmentIDs []string, efforts []*model.SegmentEffort, runID *string, fromAt, untilAt *time.Time) (SegmentEffortSupersedeResult, error) {
-	return db.SupersedeSegmentEffortsForActivitySegmentsWithCheckpoint(ctx, activityID, userID, segmentIDs, efforts, nil, runID, fromAt, untilAt)
-}
-
-func (db *DB) SupersedeSegmentEffortsForActivitySegmentsWithCheckpoint(ctx context.Context, activityID, userID string, segmentIDs []string, efforts []*model.SegmentEffort, checkpointMatches []model.CheckpointMatchedEffort, runID *string, fromAt, untilAt *time.Time) (SegmentEffortSupersedeResult, error) {
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return SegmentEffortSupersedeResult{}, fmt.Errorf("begin supersede segment efforts: %w", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-
-	if err := LockSegmentEffortReplacementTx(ctx, tx, activityID, userID); err != nil {
-		return SegmentEffortSupersedeResult{}, err
-	}
-	result, err := SupersedeSegmentEffortsForActivitySegmentsWithCheckpointTx(ctx, tx, activityID, userID, segmentIDs, efforts, checkpointMatches, runID, fromAt, untilAt)
-	if err != nil {
-		return SegmentEffortSupersedeResult{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return SegmentEffortSupersedeResult{}, fmt.Errorf("commit supersede segment efforts: %w", err)
-	}
-	return result, nil
-}
-
-// SupersedeSegmentEffortsForActivitySegmentsWithCheckpointTx runs in the
-// transaction of a caller that holds LockSegmentEffortReplacementTx.
-func SupersedeSegmentEffortsForActivitySegmentsWithCheckpointTx(ctx context.Context, tx pgx.Tx, activityID, userID string, segmentIDs []string, efforts []*model.SegmentEffort, checkpointMatches []model.CheckpointMatchedEffort, runID *string, fromAt, untilAt *time.Time) (SegmentEffortSupersedeResult, error) {
+// SupersedeSegmentEffortsForActivitySegmentsWithCheckpointTx replaces the
+// current efforts of an activity on the segments without deleting history. All
+// of them go, whatever part of the activity they lie in: the version of a
+// segment is chosen by the start of the activity. The old rows are marked
+// first, so that the index on the current match identities accepts the new ones.
+// The caller holds LockSegmentEffortReplacementTx.
+func SupersedeSegmentEffortsForActivitySegmentsWithCheckpointTx(ctx context.Context, tx pgx.Tx, activityID, userID string, segmentIDs []string, efforts []*model.SegmentEffort, checkpointMatches []model.CheckpointMatchedEffort, runID *string) (SegmentEffortSupersedeResult, error) {
 	if len(segmentIDs) == 0 {
 		return SegmentEffortSupersedeResult{}, nil
 	}
@@ -826,9 +798,6 @@ func SupersedeSegmentEffortsForActivitySegmentsWithCheckpointTx(ctx context.Cont
 			continue
 		}
 		if _, ok := segmentSet[effort.SegmentID]; !ok {
-			continue
-		}
-		if !timeInOptionalRange(effort.StartedAt, fromAt, untilAt) {
 			continue
 		}
 		effort.CreatedByRecalculationRunID = runID
@@ -846,9 +815,6 @@ func SupersedeSegmentEffortsForActivitySegmentsWithCheckpointTx(ctx context.Cont
 		if _, ok := segmentSet[match.Effort.SegmentID]; !ok {
 			continue
 		}
-		if !timeInOptionalRange(match.Effort.StartedAt, fromAt, untilAt) {
-			continue
-		}
 		match.Effort.CreatedByRecalculationRunID = runID
 		match.Effort.SupersededAt = nil
 		match.Effort.SupersededReason = nil
@@ -857,7 +823,7 @@ func SupersedeSegmentEffortsForActivitySegmentsWithCheckpointTx(ctx context.Cont
 		filteredCheckpoint = append(filteredCheckpoint, match)
 	}
 
-	superseded, err := markActiveSegmentEffortsSupersededTx(ctx, tx, activityID, userID, segmentIDs, runID, fromAt, untilAt)
+	superseded, err := markActiveSegmentEffortsSupersededTx(ctx, tx, activityID, userID, segmentIDs, runID)
 	if err != nil {
 		return SegmentEffortSupersedeResult{}, err
 	}
@@ -874,17 +840,7 @@ func SupersedeSegmentEffortsForActivitySegmentsWithCheckpointTx(ctx context.Cont
 	return SegmentEffortSupersedeResult{Superseded: len(superseded), Inserted: len(inserted) + len(filteredCheckpoint)}, nil
 }
 
-func timeInOptionalRange(value time.Time, fromAt, untilAt *time.Time) bool {
-	if fromAt != nil && value.Before(*fromAt) {
-		return false
-	}
-	if untilAt != nil && !value.Before(*untilAt) {
-		return false
-	}
-	return true
-}
-
-func markActiveSegmentEffortsSupersededTx(ctx context.Context, tx pgx.Tx, activityID, userID string, segmentIDs []string, runID *string, fromAt, untilAt *time.Time) ([]supersededEffortRef, error) {
+func markActiveSegmentEffortsSupersededTx(ctx context.Context, tx pgx.Tx, activityID, userID string, segmentIDs []string, runID *string) ([]supersededEffortRef, error) {
 	reason := "admin_correction"
 	if runID != nil {
 		reason = "recalculated_removed"
@@ -903,10 +859,8 @@ func markActiveSegmentEffortsSupersededTx(ctx context.Context, tx pgx.Tx, activi
 		  AND user_id = $2
 		  AND segment_id = ANY($3::uuid[])
 		  AND superseded_at IS NULL
-		  AND ($6::timestamptz IS NULL OR started_at >= $6)
-		  AND ($7::timestamptz IS NULL OR started_at < $7)
 		RETURNING id, COALESCE(match_identity_key, ''), started_at`,
-		activityID, userID, segmentIDs, reason, runID, fromAt, untilAt)
+		activityID, userID, segmentIDs, reason, runID)
 	if err != nil {
 		return nil, fmt.Errorf("supersede active segment efforts: %w", err)
 	}

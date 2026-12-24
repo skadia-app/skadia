@@ -249,7 +249,7 @@ func (db *DB) RetireActivitySegments(ctx context.Context, userID, activityID str
 		if err := lockSegmentsOfEffortsTx(ctx, tx, ids); err != nil {
 			return err
 		}
-		_, err = SupersedeSegmentEffortsForActivitySegmentsWithCheckpointTx(ctx, tx, activityID, userID, ids, nil, nil, nil, nil, nil)
+		_, err = SupersedeSegmentEffortsForActivitySegmentsWithCheckpointTx(ctx, tx, activityID, userID, ids, nil, nil, nil)
 		return err
 	}
 	err := pgx.BeginFunc(ctx, db.Pool, retire)
