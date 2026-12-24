@@ -109,7 +109,7 @@ func WriteGearTools() []*Tool {
 func CreateGearTool() *Tool {
 	return &Tool{
 		Name:                 "create_gear",
-		Description:          "Create a new top-level gear item such as a bike, shoes, watch, or sensor after user confirmation. Do not use for components such as chains, tires, cassettes, brake pads, forks, or shocks; attach those as components.",
+		Description:          "Create a new top-level gear item such as a bike, shoes, watch, or sensor after user confirmation. Do not use for components such as chains, tires, cassettes, brake pads, forks, or shocks; attach those as components. Gear without applicable_sport_predicates is not picked by default for new activities.",
 		InputSchema:          createGearInputSchema,
 		Permission:           PermissionWriteSafe,
 		RequiresConfirmation: true,
@@ -218,13 +218,20 @@ func executeCreateGear(ctx context.Context, deps *WriteExecutionDeps, userID str
 	if err != nil {
 		return nil, err
 	}
+	// Omitted sports mean none. Left unset, an account kept in the workshop
+	// would get those of the type, and the gear would become the default for
+	// future activities without createGearSetsDefaults reporting it.
+	sports := []gearpkg.GearDefaultPredicate{}
+	if in.ApplicableSportPredicates != nil {
+		sports = *in.ApplicableSportPredicates
+	}
 	create := &model.GearCreate{
 		Name:                      strings.TrimSpace(in.Name),
 		Type:                      strings.TrimSpace(in.GearType),
 		Scope:                     strings.TrimSpace(in.Scope),
 		Brand:                     in.Brand,
 		Model:                     in.ModelName,
-		ApplicableSportPredicates: in.ApplicableSportPredicates,
+		ApplicableSportPredicates: &sports,
 		Attributes:                in.Attributes,
 		Modifiers:                 in.Modifiers,
 		Components:                components,
