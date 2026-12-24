@@ -7,19 +7,11 @@ import { CanvasRenderer } from 'echarts/renderers'
 import { fetchStreaks } from '@/api/analytics'
 import type { StreaksResponse } from '@/api/analytics'
 import { useAnalyticsFilters } from '@/lib/analyticsFilters'
+import { fmtDateMedium } from '@/lib/format'
 import { useECharts } from '@/hooks/useECharts'
 import { FALLBACK_LANGUAGE } from '@/i18n/languages'
 
 echarts.use([BarChart, GridComponent, TooltipComponent, CanvasRenderer])
-
-function fmtDate(dateStr: string | undefined, locale: string): string {
-  if (!dateStr) return '—'
-  try {
-    return new Date(dateStr).toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' })
-  } catch {
-    return dateStr
-  }
-}
 
 interface StreakCardProps {
   label: string
@@ -27,21 +19,10 @@ interface StreakCardProps {
   record: number
   unitSingular: string
   unitPlural: string
-  recordFrom?: string
-  recordTo?: string
   locale: string
 }
 
-function StreakCard({
-  label,
-  current,
-  record,
-  unitSingular,
-  unitPlural,
-  recordFrom,
-  recordTo,
-  locale,
-}: StreakCardProps) {
+function StreakCard({ label, current, record, unitSingular, unitPlural, locale }: StreakCardProps) {
   const { t } = useTranslation()
   const formatInteger = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 })
   const isFire = current >= 7
@@ -75,11 +56,6 @@ function StreakCard({
               {t('analyticsTrainingStats.streaks.record', { count: record, unit: recordUnit })}
             </span>
           </div>
-          {(recordFrom || recordTo) && (
-            <div className="text-xs text-neutral-400 mt-0.5">
-              {fmtDate(recordFrom, locale)} – {fmtDate(recordTo, locale)}
-            </div>
-          )}
         </div>
       )}
     </div>
@@ -109,7 +85,7 @@ function StreakHistoryChart({ data }: MiniBarChartProps) {
           const d = sorted[item.dataIndex]
           return `<div style="font-size:11px">
             <div style="font-weight:600">${t('analyticsTrainingStats.streaks.daysValue', { count: item.value })}</div>
-            <div style="color:#9ca3af">${fmtDate(d.from, locale)} – ${fmtDate(d.to, locale)}</div>
+            <div style="color:#9ca3af">${fmtDateMedium(d.from, 'UTC', locale)} – ${fmtDateMedium(d.to, 'UTC', locale)}</div>
           </div>`
         },
       },

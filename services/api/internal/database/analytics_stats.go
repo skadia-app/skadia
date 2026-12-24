@@ -28,7 +28,7 @@ type LifetimeStats struct {
 }
 
 // GetLifetimeStats returns aggregated lifetime statistics for a user. A
-// multisport activity counts once.
+// multisport activity counts once, but on every day on which a part of it began.
 func (db *DB) GetLifetimeStats(ctx context.Context, userID string, filter OutingFilter) (*LifetimeStats, error) {
 	const totals = `
 		SELECT
@@ -39,7 +39,7 @@ func (db *DB) GetLifetimeStats(ctx context.Context, userID string, filter Outing
 			COALESCE(SUM(moving_time_s), 0)::bigint           AS total_moving_time_s,
 			COALESCE(SUM(elapsed_time_s), 0)::bigint          AS total_elapsed_time_s,
 			COALESCE(SUM(total_calories), 0)::bigint          AS total_calories,
-			COUNT(DISTINCT %s)                                AS active_days,
+			(SELECT COUNT(*) FROM days)                       AS active_days,
 			COALESCE(SUM(lift_count), 0)::bigint              AS lift_ride_count,
 			COALESCE(SUM(lift_ascent_m), 0)                   AS lift_ascent_m,
 			COALESCE(SUM(lift_descent_m), 0)                  AS lift_descent_m,
@@ -48,7 +48,7 @@ func (db *DB) GetLifetimeStats(ctx context.Context, userID string, filter Outing
 
 	var s LifetimeStats
 	err := db.withKnownZones(ctx, userID, filter, func(filter OutingFilter) error {
-		query := "WITH " + CountedOutingsSQL(CountingTotals, filter) + fmt.Sprintf(totals, activityLocalDateSQL(""))
+		query := "WITH " + CountedOutingsSQL(CountingTotals, filter) + outingDaysSQL() + totals
 		return db.Pool.QueryRow(ctx, query, filter.QueryArgs(userID)...).Scan(
 			&s.TotalActivities,
 			&s.TotalDistanceM,
@@ -85,21 +85,20 @@ func (db *DB) GetLifetimeStats(ctx context.Context, userID string, filter Outing
 // "descent" returns net descent.
 func (db *DB) GetEddingtonData(ctx context.Context, userID string, metric string, filter OutingFilter) ([]float64, error) {
 	// Use whitelisted metric to avoid injection.
-	value := "COALESCE(SUM(net_distance_m), 0) / 1000.0"
+	value := "net_distance_m / 1000.0"
 	switch metric {
 	case "elevation":
-		value = "COALESCE(SUM(net_elevation_gain_m), 0)"
+		value = "net_elevation_gain_m"
 	case "descent":
-		value = "COALESCE(SUM(net_elevation_loss_m), 0)"
+		value = "net_elevation_loss_m"
 	}
 
 	var values []float64
 	err := db.withKnownZones(ctx, userID, filter, func(filter OutingFilter) error {
 		rows, err := db.Pool.Query(ctx, `
-			WITH `+CountedOutingsSQL(CountingTotals, filter)+`
+			WITH `+CountedOutingsSQL(CountingTotals, filter)+outingDaysSQL()+`
 			SELECT `+value+` AS value
-			FROM outings
-			GROUP BY `+activityLocalDateSQL("")+`
+			FROM days
 			ORDER BY value DESC`, filter.QueryArgs(userID)...)
 		if err != nil {
 			return err
@@ -261,9 +260,9 @@ func (db *DB) GetActiveDays(ctx context.Context, userID string) ([]time.Time, er
 	var days []time.Time
 	err := db.withKnownZones(ctx, userID, OutingFilter{}, func(filter OutingFilter) error {
 		rows, err := db.Pool.Query(ctx, `
-			WITH `+CountedOutingsSQL(CountingTotals, filter)+`
-			SELECT DISTINCT `+activityLocalDateSQL("")+` AS day
-			FROM outings
+			WITH `+CountedOutingsSQL(CountingTotals, filter)+outingDaysSQL()+`
+			SELECT day
+			FROM days
 			ORDER BY day`, filter.QueryArgs(userID)...)
 		if err != nil {
 			return err

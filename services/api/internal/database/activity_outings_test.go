@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
@@ -30,7 +32,7 @@ func TestStatisticsCountOutings(t *testing.T) {
 	stats, err := db.GetLifetimeStats(ctx, seed.UserID, all)
 	check("lifetime", stats, err, &LifetimeStats{
 		TotalActivities: 7, TotalDistanceM: 176000, TotalElevationM: 1340, TotalElevationLossM: 2240,
-		TotalMovingTimeS: 33260, TotalElapsedTimeS: 37860, TotalCalories: 5850, ActiveDays: 7, Countries: 3,
+		TotalMovingTimeS: 33260, TotalElapsedTimeS: 37860, TotalCalories: 5850, ActiveDays: 8, Countries: 3,
 		LiftRideCount: 3, LiftAscentM: 900, LiftDistanceM: 8000,
 	})
 	stats, err = db.GetLifetimeStats(ctx, seed.OtherID, all)
@@ -39,15 +41,16 @@ func TestStatisticsCountOutings(t *testing.T) {
 		TotalMovingTimeS: 10000, TotalElapsedTimeS: 11000, TotalCalories: 1920, ActiveDays: 2, Countries: 2,
 	})
 
+	// The swim of the triathlon began on January 31, its other legs on February 1.
 	eddington, err := db.GetEddingtonData(ctx, seed.UserID, "km", all)
-	check("Eddington distance", eddington, err, []float64{52, 30, 30, 25, 15, 12, 12})
+	check("Eddington distance", eddington, err, []float64{50, 30, 30, 25, 15, 12, 12, 2})
 	eddington, err = db.GetEddingtonData(ctx, seed.UserID, "elevation", all)
-	check("Eddington ascent", eddington, err, []float64{450, 300, 200, 140, 100, 100, 50})
+	check("Eddington ascent", eddington, err, []float64{450, 300, 200, 140, 100, 100, 50, 0})
 	eddington, err = db.GetEddingtonData(ctx, seed.UserID, "descent", all)
-	check("Eddington descent", eddington, err, []float64{1000, 450, 300, 200, 140, 100, 50})
+	check("Eddington descent", eddington, err, []float64{1000, 450, 300, 200, 140, 100, 50, 0})
 
 	days, err := db.GetActiveDays(ctx, seed.UserID)
-	check("active days", days, err, []time.Time{date(1, 31), date(2, 14), date(3, 10), date(3, 20), date(4, 12), date(4, 20), date(5, 2)})
+	check("active days", days, err, []time.Time{date(1, 31), date(2, 1), date(2, 14), date(3, 10), date(3, 20), date(4, 12), date(4, 20), date(5, 2)})
 
 	yearly, err := db.GetYearlyOverview(ctx, seed.UserID)
 	check("yearly overview", yearly, err, []YearlyOverviewRow{
@@ -223,6 +226,117 @@ func TestOutingFilterNumbersArguments(t *testing.T) {
 	}
 }
 
+// Active days, streaks and Eddington numbers take each part of an outing on the
+// day it began in its own zone, or without one in that of the outing. Everything
+// else stays with the outing.
+func TestDaysOfAnOutingOverSeveralDays(t *testing.T) {
+	ctx := t.Context()
+	db := &DB{Pool: testdb.Open(t)}
+	f := visibilityFixture{db: db, userID: insertGearVisibilityUser(t, db)}
+	at := func(day, hour int) time.Time { return time.Date(2026, 6, day, hour, 0, 0, 0, time.UTC) }
+	insert := func(parent any, sport string, start time.Time, zone any, km float64) string {
+		t.Helper()
+		id := uuid.NewString()
+		f.exec(t, `INSERT INTO activities (id, user_id, parent_id, sport_type, started_at, timezone,
+				distance_m, elevation_gain_m, elevation_loss_m, file_hash)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, id, f.userID, parent, sport, start, zone, km*1000, km*10, km*20, uuid.NewString())
+		return id
+	}
+	tour := insert(nil, "multisport", at(9, 6), "Europe/Berlin", 0)
+	insert(tour, "cycling", at(9, 6), "Europe/Berlin", 70)
+	insert(tour, "hiking", at(9, 15), "Europe/Berlin", 5)
+	insert(tour, "cycling", at(10, 23), nil, 60)          // June 11 in the zone of the tour
+	insert(tour, "cycling", at(12, 16), "Asia/Tokyo", 50) // June 13 there, June 12 in the zone of the tour
+	left := insert(tour, "cycling", at(14, 8), "Europe/Berlin", 40)
+	f.exec(t, `UPDATE activities SET exclude_from_stats = true WHERE id = $1`, left)
+	insert(nil, "running", at(11, 8), "Europe/Berlin", 10)
+
+	var cycling, longTour, june OutingFilter
+	cycling.Units("a.sport_type = " + cycling.Arg("cycling"))
+	longTour.Totals("outing.distance_m >= " + longTour.Arg(150000.0))
+	june.Whole("a.started_at < " + june.Arg(at(10, 0)))
+	for _, tt := range []struct {
+		name                string
+		filter              OutingFilter
+		outings             int64
+		km, ascent, descent []float64
+	}{
+		{"all", OutingFilter{}, 2, []float64{75, 70, 50}, []float64{750, 700, 500}, []float64{1500, 1400, 1000}},
+		{"a sport", cycling, 1, []float64{70, 60, 50}, []float64{700, 600, 500}, []float64{1400, 1200, 1000}},
+		{"a distance of the whole", longTour, 1, []float64{75, 60, 50}, []float64{750, 600, 500}, []float64{1500, 1200, 1000}},
+		{"a period in which the whole began", june, 1, []float64{75, 60, 50}, []float64{750, 600, 500}, []float64{1500, 1200, 1000}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			stats, err := db.GetLifetimeStats(ctx, f.userID, tt.filter)
+			if err != nil || stats.ActiveDays != 3 || stats.TotalActivities != tt.outings {
+				t.Errorf("lifetime = %+v, err = %v; want 3 active days, %d outings", stats, err, tt.outings)
+			}
+			for metric, want := range map[string][]float64{"km": tt.km, "elevation": tt.ascent, "descent": tt.descent} {
+				values, err := db.GetEddingtonData(ctx, f.userID, metric, tt.filter)
+				if err != nil || !reflect.DeepEqual(values, want) {
+					t.Errorf("Eddington %s = %v, err = %v; want %v", metric, values, err, want)
+				}
+			}
+		})
+	}
+	days, err := db.GetActiveDays(ctx, f.userID)
+	want := []time.Time{at(9, 0), at(11, 0), at(13, 0)}
+	if err != nil || !reflect.DeepEqual(days, want) {
+		t.Errorf("active days = %v, err = %v; want %v", days, err, want)
+	}
+}
+
+// A part without a zone has that of the whole, else that of the first part with
+// one, also if this part is left out.
+func TestDayOfAPartWithoutZone(t *testing.T) {
+	ctx := t.Context()
+	db := &DB{Pool: testdb.Open(t)}
+	const berlin, newYork = "Europe/Berlin", "America/New_York"
+	for _, tt := range []struct {
+		name          string
+		whole         any
+		first, second any
+		leftOut       bool   // the first part
+		sport         string // of the part without a zone, on June 11 only in Berlin
+		days          []int
+	}{
+		{"zone of the whole", berlin, newYork, newYork, false, "running", []int{10, 11}},
+		{"zone of the first part", nil, berlin, newYork, false, "running", []int{10, 11}},
+		{"zone of the second part", "", nil, berlin, false, "running", []int{10, 11}},
+		{"zone of a part left out", nil, berlin, nil, true, "running", []int{10, 11}},
+		{"no zone", nil, nil, nil, false, "running", []int{10}},
+		{"change between the parts", berlin, berlin, berlin, false, "transition", []int{10, 11}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := visibilityFixture{db: db, userID: insertGearVisibilityUser(t, db)}
+			// The id of the first part is the larger one.
+			first, second := uuid.NewString(), uuid.NewString()
+			if first < second {
+				first, second = second, first
+			}
+			whole := uuid.NewString()
+			insert := func(id string, parent any, sport string, hour int, zone any) {
+				t.Helper()
+				f.exec(t, `INSERT INTO activities (id, user_id, parent_id, sport_type, started_at, timezone, file_hash, exclude_from_stats)
+					VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, id, f.userID, parent, sport,
+					time.Date(2026, 6, 10, hour, 0, 0, 0, time.UTC), zone, uuid.NewString(), id == first && tt.leftOut)
+			}
+			insert(whole, nil, "multisport", 12, tt.whole)
+			insert(first, whole, "cycling", 12, tt.first)
+			insert(second, whole, "cycling", 14, tt.second)
+			insert(uuid.NewString(), whole, tt.sport, 23, nil)
+			days, err := db.GetActiveDays(ctx, f.userID)
+			var got []int
+			for _, day := range days {
+				got = append(got, day.Day())
+			}
+			if err != nil || !reflect.DeepEqual(got, tt.days) {
+				t.Errorf("active days in June = %v, err = %v; want %v", got, err, tt.days)
+			}
+		})
+	}
+}
+
 // A zone that the database does not know, as older versions stored them, counts
 // as not recorded: the next leg decides, and at last UTC.
 func TestLocalDaysWithUnknownZones(t *testing.T) {
@@ -232,27 +346,32 @@ func TestLocalDaysWithUnknownZones(t *testing.T) {
 	f := visibilityFixture{db: db, userID: seed.UserID}
 	var filter OutingFilter
 	filter.Units("a.sport_type = " + filter.Arg("running"))
-	check := func(day int) {
+	check := func(running []float64, march ...int) {
 		t.Helper()
 		days, err := db.GetActiveDays(ctx, seed.UserID)
-		want := time.Date(2026, 3, day, 0, 0, 0, 0, time.UTC)
-		if err != nil || len(days) != 7 || !days[3].Equal(want) {
-			t.Errorf("active days = %v, err = %v; want %v", days, err, want)
+		var got []int
+		for _, day := range days {
+			if day.Month() == time.March {
+				got = append(got, day.Day())
+			}
+		}
+		if err != nil || !reflect.DeepEqual(got, march) {
+			t.Errorf("active days in March = %v, err = %v; want %v", got, err, march)
 		}
 		stats, err := db.GetLifetimeStats(ctx, seed.UserID, filter)
-		if err != nil || stats.ActiveDays != 3 || stats.TotalDistanceM != 30000 {
+		if err != nil || stats.ActiveDays != int64(len(running)) || stats.TotalDistanceM != 30000 {
 			t.Errorf("lifetime of running = %+v, err = %v", stats, err)
 		}
 		values, err := db.GetEddingtonData(ctx, seed.UserID, "km", filter)
-		if err != nil || !reflect.DeepEqual(values, []float64{10, 10, 10}) {
-			t.Errorf("Eddington distance of running = %v, err = %v", values, err)
+		if err != nil || !reflect.DeepEqual(values, running) {
+			t.Errorf("Eddington distance of running = %v, err = %v; want %v", values, err, running)
 		}
 	}
 	const zone = `UPDATE activities SET timezone = 'Mars/Base' WHERE id = ANY($1)`
 	f.exec(t, zone, []string{seed.Activities["duathlon run 1"]})
-	check(20)
+	check([]float64{10, 10, 10}, 10, 20)
 	f.exec(t, `UPDATE activities SET timezone = 'Mars/Base' WHERE parent_id = $1`, seed.Activities["duathlon"])
-	check(19)
+	check([]float64{10, 10, 5, 5}, 10, 19, 20)
 }
 
 // Of a group only the primary recording counts, with its legs if it is a

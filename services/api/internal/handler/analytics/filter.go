@@ -77,12 +77,19 @@ func (h *Handler) accountDates(w http.ResponseWriter, r *http.Request, userID st
 	if _, err := time.Parse(time.DateOnly, r.URL.Query().Get("to")); err == nil {
 		return from, to, true
 	}
+	to, ok = h.accountToday(w, r, userID)
+	return from, to, ok
+}
+
+// accountToday returns the current day in the zone of the account as midnight in
+// UTC. If it cannot be read, it answers the request and ok is false.
+func (h *Handler) accountToday(w http.ResponseWriter, r *http.Request, userID string) (today time.Time, ok bool) {
 	now, err := h.DB.AccountNow(r.Context(), userID)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to determine the current day", r.URL.Path)
-		return from, to, false
+		return time.Time{}, false
 	}
-	return from, time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC), true
+	return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC), true
 }
 
 func ParseFilters(r *http.Request) AnalyticsFilter {
