@@ -120,7 +120,7 @@ func TestPreviewRuleMatchesKeepsOwnedIDsInRequestOrder(t *testing.T) {
 		ids[i] = foreign
 	}
 	ids[0], ids[ruleBatchSize], ids[499], ids[500] = second, first, second, first
-	got, err := PreviewRuleMatches(ctx, db, owner, rule, ids)
+	got, err := PreviewRuleMatches(ctx, db, nil, owner, rule, ids)
 	if err != nil {
 		t.Fatal(err)
 	}

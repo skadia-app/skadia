@@ -82,7 +82,11 @@ func executeDryRunRule(ctx context.Context, deps *PreviewExecutionDeps, userID s
 	if err != nil {
 		return nil, err
 	}
-	matches, err := automation.PreviewRuleMatches(ctx, db, userID, *rule, activityIDs)
+	segments := deps.StoredRuleSegment
+	if in.RuleBody != nil {
+		segments = deps.NewRuleSegment
+	}
+	matches, err := automation.PreviewRuleMatches(ctx, db, segments, userID, *rule, activityIDs)
 	if err != nil {
 		return nil, err
 	}
