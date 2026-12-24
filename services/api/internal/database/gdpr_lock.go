@@ -2,27 +2,21 @@ package database
 
 import (
 	"context"
-	"fmt"
-	"time"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 )
 
-// unlockUserPurgeSession must confirm release before the connection is reused.
-// Cleanup has its own deadline because the purge's context may be canceled.
-// On any error the caller must destroy the session instead of returning it.
-func unlockUserPurgeSession(conn interface {
-	QueryRow(context.Context, string, ...any) pgx.Row
-}, userID string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	var unlocked bool
-	if err := conn.QueryRow(ctx,
-		`SELECT pg_advisory_unlock(hashtextextended('gdpr_purge:' || $1, 0))`, userID).Scan(&unlocked); err != nil {
-		return fmt.Errorf("unlock user purge: %w", err)
-	}
-	if !unlocked {
-		return fmt.Errorf("unlock user purge: release not confirmed")
-	}
-	return nil
+// userPurgeLockKey asks the server for the key of the session-level advisory
+// lock that serializes the purge of userID. The server computes the key, so
+// it stays the one that a process of an earlier version takes while both
+// versions run next to each other.
+func userPurgeLockKey(ctx context.Context, pool *pgxpool.Pool, userID string) (int64, error) {
+	return dbutil.ServerAdvisoryLockKey(ctx, pool, userPurgeLockName(userID),
+		`hashtextextended('gdpr_purge:' || $1, 0)`, userID)
+}
+
+// userPurgeLockName names the purge lock of userID in errors and log lines.
+func userPurgeLockName(userID string) string {
+	return "purge of user " + userID
 }

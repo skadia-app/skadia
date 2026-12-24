@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 )
 
 // HealthHypertables lists health tables backed by TimescaleDB hypertables.
@@ -136,33 +137,23 @@ func (db *DB) deleteUserData(ctx context.Context, userID string, storageCleanup 
 	//     pods have already done all of Phase 1's heavy lifting)
 	//
 	// The lock is held on a dedicated connection checked out from the pool for
-	// the entire purge, then explicitly unlocked before pool release. We use a
-	// session-level lock (pg_try_advisory_lock) rather than transaction-level
-	// because Phase 1 runs OUTSIDE any TX, so the lock has to outlive multiple
-	// statements.
-	conn, err := db.Pool.Acquire(ctx)
+	// the entire purge and released before the connection goes back. It is a
+	// session-level lock rather than a transaction-level one because Phase 1
+	// runs OUTSIDE any TX, so the lock has to outlive multiple statements.
+	key, err := userPurgeLockKey(ctx, db.Pool, userID)
 	if err != nil {
-		return fmt.Errorf("GDPR: acquire connection: %w", err)
+		return fmt.Errorf("GDPR: %w", err)
 	}
-	defer conn.Release()
-
-	var locked bool
-	if err := conn.QueryRow(ctx,
-		`SELECT pg_try_advisory_lock(hashtextextended('gdpr_purge:' || $1, 0))`, userID).Scan(&locked); err != nil {
-		// The server may have acquired the lock before cancellation was observed.
-		destroyPooledConn(conn)
+	lock, err := dbutil.TrySessionLock(ctx, db.Pool, key, userPurgeLockName(userID))
+	if err != nil {
 		return fmt.Errorf("GDPR: acquire advisory lock: %w", err)
 	}
-	if !locked {
+	if lock == nil {
 		slog.Warn("GDPR: another purge for this user is in progress, skipping", "user_id", userID)
 		return ErrPurgeSkipped
 	}
-	defer func() {
-		if err := unlockUserPurgeSession(conn, userID); err != nil {
-			slog.Warn("GDPR: release advisory lock failed; closing backend session", "user_id", userID, "error", err)
-			destroyPooledConn(conn)
-		}
-	}()
+	defer lock.Unlock()
+	conn := lock.Conn()
 
 	purgeJobID, err := db.startUserPurge(ctx, conn, userID)
 	if err != nil {

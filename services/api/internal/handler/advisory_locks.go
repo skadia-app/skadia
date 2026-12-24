@@ -33,7 +33,7 @@ package handler
 //	database/lift_detection_db.go (TryLiftLock) | derived: 0x4C494654<<32 | fnv32a(activityID)             | per-activity lift enrichment run and insert of a single lift candidate
 //	database/stream_rewrite.go                  | derived: hashtextextended('activity_postprocess:'||id, 0) | per-activity postprocess / fusion cleanup / delete serialization (outer)
 //	database/stream_rewrite.go                  | derived: hashtextextended('activity_streams:'||id, 0)     | per-activity stream rewrite / delete serialization (inner, tx-scoped)
-//	database/gdpr.go                            | derived: hashtextextended('gdpr_purge:'+userID, 0)       | per-user GDPR purge serialization (PostgreSQL builtin hash)
+//	database/gdpr_lock.go (userPurgeLockKey)    | derived: hashtextextended('gdpr_purge:'||userID, 0)      | per-user GDPR purge serialization (session-level; the server computes the key, the purge runs on the locked connection)
 //	database/map_layers_db.go                   | derived: hashtextextended('user_map_layers:'||userID, 0) | per-user limit of own map layers
 //	osm/pipeline.go                             | derived: int64(fnv32a(regionID))           | per-OSM-region import serialization
 //	osm/country_boundary_index.go               | CountryBoundaryIndexLockKey (fixed constant, see database.LockCountryBoundaryIndex) | country boundary index build
