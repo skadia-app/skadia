@@ -371,10 +371,10 @@ describe('SegmentsPage filters', () => {
     )
   })
 
-  it('keeps core-safe segment actions but hides full-only recompute and enrichment filters', async () => {
+  it('keeps the recalculation in the core profile but hides the enrichment filters', async () => {
     mocks.capabilities = {
       features: {
-        segment_recompute: { configured: false, available: false, reason: 'core_profile' },
+        segment_recompute: { configured: true, available: true },
         segment_enrichment_suggest: { configured: false, available: false, reason: 'core_profile' },
       },
     }
@@ -403,7 +403,7 @@ describe('SegmentsPage filters', () => {
 
     expect(await screen.findByText('Core Segment')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Segment zeichnen' })).toBeInTheDocument()
-    expect(screen.queryByTitle('Matching neu berechnen')).not.toBeInTheDocument()
+    expect(screen.getByTitle('Matching neu berechnen')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: /Erweiterte Filter/ }))
 

@@ -12,7 +12,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
-	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -319,10 +318,6 @@ func TestQueuedRunOfImportedLiftKeepsEfforts(t *testing.T) {
 func TestImportedLiftRequests(t *testing.T) {
 	e := newImportedLiftEnv(t)
 	pool := e.h.DB.Pool
-	// Recalculating and publishing segments need map data.
-	seedActivityStopsTestWay(t, pool)
-	capabilities.InvalidateCache()
-	t.Cleanup(capabilities.InvalidateCache)
 	shutdown.Shutdown(time.Millisecond)
 	t.Cleanup(shutdown.Reset)
 	r := chi.NewRouter()

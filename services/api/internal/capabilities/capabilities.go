@@ -581,6 +581,8 @@ func BuildFromRuntime(input DetectInput, runtime RuntimeProbeState) Capabilities
 	set(KeyRouting, true, routingAvailable, routingReason)
 	set(KeySegments, true, true, "")
 	set(KeySegmentVersionWorkflow, true, true, "")
+	set(KeySegmentRecompute, true, true, "")
+	set(KeySegmentPublish, true, true, "")
 	set(KeyAIAgent, true, true, "")
 
 	mlStorageReadAvailable := false
@@ -616,8 +618,6 @@ func BuildFromRuntime(input DetectInput, runtime RuntimeProbeState) Capabilities
 		{KeySurfaceEnrichment, runtime.SurfaceEnrich, ReasonMissingArtifacts},
 		{KeyActivityTrackSummaryGeo, runtime.SurfaceEnrich, ReasonMissingArtifacts},
 		{KeyActivityTrackSummarySurface, runtime.SurfaceEnrich, ReasonMissingArtifacts},
-		{KeySegmentRecompute, runtime.SurfaceEnrich, ReasonMissingArtifacts},
-		{KeySegmentPublish, runtime.SurfaceEnrich, ReasonMissingArtifacts},
 		{KeySegmentOSMLiftImport, runtime.SurfaceEnrich, ReasonMissingArtifacts},
 		{KeySegmentEnrichmentSuggest, runtime.SurfaceEnrich && badRouterAvailable, ReasonMissingArtifacts},
 		{KeyOSMLiftSnap, runtime.SurfaceEnrich, ReasonMissingArtifacts},
