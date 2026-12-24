@@ -553,12 +553,15 @@ func retrackUnified(reader GraphReader, state *SparseRouterState,
 	// (buildVeTailProfile), so the whole profile is DEM-accurate end to end. A place
 	// at a node uses nothing of its way and would only repeat the node.
 	var srcTailProfile, dstTailProfile []ElevationPoint
+	var srcIsWhole, dstIsWhole bool // the part is the whole way
+	var dstEnd uint64
 	if srcVE != nil {
 		partialCoords := extractPartialEdgeGeometry(reader, srcVE, chain[0], true)
 		partialProfile := buildVeTailProfile(reader, srcVE, chain[0], true)
 		withPart := slices.Concat(partialCoords, coords)
 		if lengthM := partLengthM(partialProfile, withPart[:len(partialCoords)+1]); lengthM >= minPartM {
 			coords, srcTailProfile, srcPartM = withPart, partialProfile, lengthM
+			srcIsWhole = srcVE.isAtOtherEnd(chain[0])
 			ways.addBefore(len(partialCoords), lengthM, srcVE.Proj.EdgeTags1, reader.EdgeTags2(srcVE.Proj.EdgeHandle))
 		}
 	}
@@ -566,11 +569,12 @@ func retrackUnified(reader GraphReader, state *SparseRouterState,
 	// Destination-side: insert partial edge geometry from last node to projection point.
 	if dstVE != nil {
 		lastNode := len(coords) - 1
-		dstEnd, _ := dstVE.ends(reader).at(nodeKey(reader, bestDstNode))
+		dstEnd, _ = dstVE.ends(reader).at(nodeKey(reader, bestDstNode))
 		withPart := append(coords, extractPartialEdgeGeometry(reader, dstVE, dstEnd, false)...)
 		partialProfile := buildVeTailProfile(reader, dstVE, dstEnd, false)
 		if lengthM := partLengthM(partialProfile, withPart[lastNode:]); lengthM >= minPartM {
 			coords, dstTailProfile, dstPartM = withPart, partialProfile, lengthM
+			dstIsWhole = dstVE.isAtOtherEnd(dstEnd)
 			ways.addAfter(lastNode, lengthM, dstVE.Proj.EdgeTags1, reader.EdgeTags2(dstVE.Proj.EdgeHandle))
 		} else if len(coords) == 1 {
 			coords, dstTailProfile = withPart, partialProfile // A line needs two points.
@@ -599,6 +603,13 @@ func retrackUnified(reader GraphReader, state *SparseRouterState,
 		AscentSum:        ascentSum,
 		DescentSum:       descentSum,
 		EdgeHandles:      edgeHandles,
+	}
+	partsCount := nEdges == 0 && !srcIsWhole && !dstIsWhole
+	if srcIsWhole || partsCount && srcPartM > 0 {
+		result.compareWay(reader, srcVE.Proj.EdgeHandle, srcVE.tagsBetween(chain[0], true), srcPartM, srcAscent, srcDescent, cfg)
+	}
+	if dstIsWhole || partsCount && dstPartM > 0 {
+		result.compareWay(reader, dstVE.Proj.EdgeHandle, dstVE.tagsBetween(dstEnd, false), dstPartM, dstAscent, dstDescent, cfg)
 	}
 	result.describeWays(ways)
 	// The profile covers the parts at both ends as well. It comes last, because

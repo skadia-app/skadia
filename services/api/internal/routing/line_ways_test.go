@@ -3,6 +3,7 @@ package routing
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"math"
 	"slices"
 	"testing"
@@ -214,31 +215,78 @@ func eleOf(p ElevationPoint) float64 {
 	return *p.EleM
 }
 
-// The parts at the ends must not count as whole ways: the quality of a loop and
-// its overlap compare whole ways only.
-func TestRoutes_PartsOfWaysAreNoWholeWays(t *testing.T) {
+// The quality of a loop and its overlap compare the ways used from end to end,
+// also when the route begins or ends at a node. Parts of ways only count when
+// there is nothing else.
+func TestRoutes_WaysForTheComparisonOfLoops(t *testing.T) {
 	r := newTestRouter(threeWays())
+	cfg := simpleCostConfig()
+	flat := func(forest uint8, west bool) float64 {
+		if west {
+			return 100 + float64(forest)
+		}
+		return 1 + float64(forest)
+	}
+	cfg.EdgeCostRaw = func(tags1, tags2 uint64) EdgeCostFactors {
+		return EdgeCostFactors{Flat: float32(flat(graph.DecodeForestPct(tags2), graph.DecodeIsReverse(tags1)))}
+	}
+	wayM := haversineSum([]LatLonEle{{Lat: 47, Lon: 11}, {Lat: 47, Lon: 11.02}})
+	climbM := map[bool]map[uint8]float64{false: {10: 40, 100: 40}, true: {30: 80}} // by direction
 	for _, tc := range []struct {
-		from, to  float64
-		wholeWays int
-		forest    []uint8
+		from, to float64
+		forest   []uint8
+		counting []uint8
+		part     float64 // of each way that counts
 	}{
-		{11.015, 11.045, 1, []uint8{10, 100, 30}},
-		{11.045, 11.015, 1, []uint8{30, 100, 10}},
-		{11.025, 11.035, 0, []uint8{100}},
+		{11.015, 11.045, []uint8{10, 100, 30}, []uint8{100}, 1},
+		{11.045, 11.015, []uint8{30, 100, 10}, []uint8{100}, 1},
+		{11, 11.045, []uint8{10, 100, 30}, []uint8{100, 10}, 1},
+		{11.045, 11, []uint8{30, 100, 10}, []uint8{100, 10}, 1},
+		{11.015, 11.06, []uint8{10, 100, 30}, []uint8{100, 30}, 1},
+		{11.06, 11.015, []uint8{30, 100, 10}, []uint8{100, 30}, 1},
+		{11, 11.02, []uint8{10}, []uint8{10}, 1},
+		{11.02, 11, []uint8{10}, []uint8{10}, 1},
+		{11.025, 11.035, []uint8{100}, []uint8{100}, 0.5},
+		{11.035, 11.025, []uint8{100}, []uint8{100}, 0.5},
+		{11.055, 11.045, []uint8{30}, []uint8{30}, 0.5},
+		{11.015, 11.025, []uint8{10, 100}, []uint8{10, 100}, 0.25},
+		{11.025, 11.015, []uint8{100, 10}, []uint8{100, 10}, 0.25},
+		// Less than a metre beside a node.
+		{11.000008, 11.045, []uint8{10, 100, 30}, []uint8{100, 10}, 1},
+		{11.000008, 11.019992, []uint8{10}, []uint8{10}, 1},
 	} {
-		route, err := r.RouteVia(context.Background(), []LatLon{{Lat: 47, Lon: tc.from}, {Lat: 47, Lon: tc.to}}, simpleCostConfig())
+		route, err := r.RouteVia(context.Background(), []LatLon{{Lat: 47, Lon: tc.from}, {Lat: 47, Lon: tc.to}}, cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var forest []uint8
-		for _, tags2 := range route.EdgeTags2 {
-			forest = append(forest, graph.DecodeForestPct(tags2))
+		name := fmt.Sprintf("%v to %v: ", tc.from, tc.to)
+		forestOf := func(tags2 []uint64) (pcts []uint8) {
+			for _, tags := range tags2 {
+				pcts = append(pcts, graph.DecodeForestPct(tags))
+			}
+			return pcts
 		}
-		if len(route.EdgeHandles) != tc.wholeWays || !slices.Equal(forest, tc.forest) || len(route.EdgeTags1) != len(forest) {
-			t.Errorf("%v to %v: %d whole ways and forest %v, want %d and %v",
-				tc.from, tc.to, len(route.EdgeHandles), forest, tc.wholeWays, tc.forest)
+		var counting []uint64
+		for _, handle := range route.EdgeHandles {
+			counting = append(counting, r.reader.EdgeTags2(handle))
 		}
+		if got := forestOf(route.EdgeTags2); !slices.Equal(got, tc.forest) || len(route.EdgeTags1) != len(got) {
+			t.Errorf("%sforest %v, want %v", name, got, tc.forest)
+		}
+		if got := forestOf(counting); !slices.Equal(got, tc.counting) {
+			t.Errorf("%sways with forest %v count, want %v", name, got, tc.counting)
+			continue
+		}
+		var lengthM, quality, climb float64
+		west := tc.from > tc.to
+		for _, forest := range tc.counting {
+			lengthM += tc.part * wayM
+			quality += tc.part * wayM * flat(forest, west)
+			climb += tc.part * climbM[west][forest]
+		}
+		assertInDelta(t, lengthM, float64(route.DistSum), 5, name+"length")
+		assertInDelta(t, quality/lengthM, float64(route.QualitySum/route.DistSum), 0.5, name+"quality")
+		assertInDelta(t, climb, route.WholeWaysAscentM, 0.2, name+"climb")
 	}
 }
 

@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/skadia-app/skadia/services/api/internal/routing"
@@ -74,22 +73,6 @@ func passesQualityGate(
 	return true
 }
 
-// routeBack routes from the turning point of a loop to its start. Quality and
-// overlap compare whole ways, so a way back over parts of neighbouring ways
-// cannot be judged. A loop may still end on the way on which it began.
-func routeBack(ctx context.Context, router *routing.UnifiedRouter, turn, start routing.LatLon,
-	cfg *routing.CostConfig,
-) (*routing.RouteResult, error) {
-	route, err := router.RouteVia(ctx, []routing.LatLon{turn, start}, cfg)
-	if err != nil {
-		return nil, err
-	}
-	if len(route.EdgeHandles) == 0 && !route.WithinOneWay {
-		return nil, errors.New("way back without a whole way")
-	}
-	return route, nil
-}
-
 // suggestRoundTripVariant constructs a round-trip from a Pareto-selected variant
 // node back to the source. It:
 //  1. Reconstructs leg1 from the Pareto slab (source → variant node).
@@ -125,8 +108,8 @@ func suggestRoundTripVariant(
 	leg1WayIDs := routing.ExtractWayIDsFromEdges(leg1Edges, router.Reader())
 
 	// --- Leg 2: natural route back ---
-	turn, start := routing.LatLon{Lat: paretoNode.Lat, Lon: paretoNode.Lon}, routing.LatLon{Lat: srcLat, Lon: srcLon}
-	leg2Natural, err := routeBack(ctx, router, turn, start, cfg)
+	wayBack := []routing.LatLon{{Lat: paretoNode.Lat, Lon: paretoNode.Lon}, {Lat: srcLat, Lon: srcLon}}
+	leg2Natural, err := router.RouteVia(ctx, wayBack, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("leg2 natural: %w", err)
 	}
@@ -159,7 +142,7 @@ func suggestRoundTripVariant(
 			penaltyCfg.WayPenalties[wid] = opts.SoftPenaltyFactor
 		}
 
-		leg2Penalized, penErr := routeBack(ctx, router, turn, start, &penaltyCfg)
+		leg2Penalized, penErr := router.RouteVia(ctx, wayBack, &penaltyCfg)
 
 		if penErr != nil || leg2Penalized == nil {
 			leg2Final = leg2Natural

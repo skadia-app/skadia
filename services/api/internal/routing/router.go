@@ -145,6 +145,21 @@ func (ve *VirtualEndpoint) distanceToEndM(end uint64) float64 {
 	return (1 - ve.Proj.FractionAB) * ve.Proj.EdgeDistM
 }
 
+// isAtOtherEnd reports whether the way from the place to one of its ends is the
+// whole way, as for a place at a crossing.
+func (ve *VirtualEndpoint) isAtOtherEnd(end uint64) bool {
+	return ve.distanceToEndM(ve.otherEnd(end)) < atNodeM
+}
+
+// tagsBetween returns the tags of the way in the direction of travel between the
+// place and one of its ends.
+func (ve *VirtualEndpoint) tagsBetween(end uint64, towardsEnd bool) uint64 {
+	if (end == ve.GlobalB) == towardsEnd {
+		return ve.Proj.EdgeTags1
+	}
+	return graph.OppositeDirection(ve.Proj.EdgeTags1)
+}
+
 // otherEnd returns the end of the way that is not the given one.
 func (ve *VirtualEndpoint) otherEnd(end uint64) uint64 {
 	if end == ve.GlobalA {
@@ -331,15 +346,18 @@ func (r *UnifiedRouter) routeSameEdge(srcVE *VirtualEndpoint, dst graph.EdgeProj
 		DistanceM:        directDist,
 		TotalDistanceM:   directDist, // same-edge: approach-free at this stage; addApproach overrides
 		AscentM:          ascent,
-		WholeWaysAscentM: ascent,
 		DescentM:         descent,
 		Cost:             cost,
 		ElevationProfile: &slicedProfile, // full-resolution sliced profile
-		WithinOneWay:     true,
 	}
 	var ways lineWays
 	if directDist >= minPartM {
 		ways.addAfter(0, directDist, proj.EdgeTags1, r.reader.EdgeTags2(proj.EdgeHandle))
+		tags1 := proj.EdgeTags1
+		if reversed {
+			tags1 = graph.OppositeDirection(tags1)
+		}
+		result.compareWay(r.reader, proj.EdgeHandle, tags1, directDist, ascent, descent, cfg)
 	}
 	result.describeWays(ways)
 	return result

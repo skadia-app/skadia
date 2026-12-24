@@ -50,6 +50,20 @@ func (r *RouteResult) describeWays(w lineWays) {
 		w.fromM, w.toM, len(r.Coordinates)-1)
 }
 
+// compareWay adds a way at an end of the route to those that count when loops
+// are compared: its tags in the direction of travel, and the length and the
+// climb of the route on it.
+func (r *RouteResult) compareWay(reader GraphReader, handle, tags1 uint64, lengthM, ascentM, descentM float64, cfg *CostConfig) {
+	r.EdgeHandles = append(r.EdgeHandles, handle)
+	r.WholeWaysAscentM += ascentM
+	if cfg != nil && cfg.EdgeCostRaw != nil {
+		r.DistSum += float32(lengthM)
+		r.QualitySum += float32(lengthM) * cfg.EdgeCostRaw(tags1, reader.EdgeTags2(handle)).Flat
+		r.AscentSum += float32(ascentM)
+		r.DescentSum += float32(descentM)
+	}
+}
+
 // partLengthM returns the length of a part of a way. The profile comes first,
 // because distances on a route follow it.
 func partLengthM(profile []ElevationPoint, line []LatLonEle) float64 {

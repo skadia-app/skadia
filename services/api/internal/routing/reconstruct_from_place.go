@@ -154,10 +154,13 @@ func comesBackTo(way, line []LatLonEle) bool {
 	return false
 }
 
+// atNodeM is how close to a node of the graph a place is at that node.
+const atNodeM = 1
+
 // isAtNode reports whether a place is at a node of the graph.
 func isAtNode(reader GraphReader, place LatLon, node uint64) bool {
 	lat, lon, _ := reader.NodeCoord(node)
-	return geo.DistanceHaversine(place.Lat, place.Lon, float64(lat)/1e7, float64(lon)/1e7) < 1
+	return geo.DistanceHaversine(place.Lat, place.Lon, float64(lat)/1e7, float64(lon)/1e7) < atNodeM
 }
 
 // firstEndOnPath finds the first node of a path that is an end of the way at a
