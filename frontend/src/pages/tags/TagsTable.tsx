@@ -108,7 +108,7 @@ export function TagsTable({
                   )}
                 </td>
                 <td className="px-4 py-3 text-right">
-                  <div className="flex items-center justify-end gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                  <div className="flex items-center justify-end gap-1.5 pointer-coarse:-my-2 pointer-coarse:-mr-2 pointer-coarse:gap-0 pointer-coarse:[&>*]:p-3 opacity-0 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 transition-opacity">
                     <button
                       type="button"
                       onClick={() => onEdit(tag.id)}

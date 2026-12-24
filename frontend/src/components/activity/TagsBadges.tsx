@@ -244,7 +244,8 @@ export default function TagsBadges({ tags, activityId, isVirtual, commuteContext
               {!isHardcoded && (
                 <button
                   onClick={() => removeMut.mutate({ name: tag, tagId: tagObj?.id })}
-                  className="ml-1.5 text-xs opacity-0 transition-opacity group-hover:opacity-100"
+                  aria-label={t('tagsBadges.remove', { tag: tagLabel })}
+                  className="ml-1.5 text-xs opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:-my-2 pointer-coarse:-mr-2.5 pointer-coarse:px-2.5 pointer-coarse:py-2 pointer-coarse:opacity-100"
                   title={t('tagsBadges.remove', { tag: tagLabel })}
                 >
                   &times;

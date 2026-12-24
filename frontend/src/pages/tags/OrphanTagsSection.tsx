@@ -54,11 +54,12 @@ export function OrphanTagsSection({ tags }: { tags: Tag[] }) {
                   {tag.activity_count}
                 </td>
                 <td className="px-4 py-3 text-right">
-                  <div className="flex items-center justify-end gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                  <div className="flex items-center justify-end gap-1.5 pointer-coarse:-my-2 pointer-coarse:-mr-2 pointer-coarse:[&>*]:p-3 opacity-0 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 transition-opacity">
                     <button
                       onClick={() => deleteOrphanMut.mutate(tag.name)}
                       disabled={deleteOrphanMut.isPending}
                       className="px-2.5 py-1 rounded-md text-xs font-medium text-red-600 dark:text-red-400 border border-red-200 dark:border-red-800 hover:bg-red-50 dark:hover:bg-red-950/30 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                      aria-label={t('tagsBadges.remove', { tag: displayTagName(tag, t) })}
                       title={t('tagsPage.orphans.removeFromAll')}
                     >
                       {t('tagsPage.remove')}
