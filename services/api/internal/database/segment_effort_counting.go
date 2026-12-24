@@ -30,10 +30,11 @@ func effortOutsideZonesSQL(effort string) string {
 	return `NOT ` + effort + `.in_privacy_zone`
 }
 
-// effortCountsPubliclySQL decides which efforts the stored ranks and the
-// counts for everyone include.
+// effortCountsPubliclySQL decides which efforts the leaderboards, the stored
+// ranks and the counts for everyone include. When an account is deleted or
+// restored, a trigger queues the segments it rode for new ranks and counts.
 func effortCountsPubliclySQL(effort, activity string) string {
-	return `(` + activity + `.visibility = 'public' AND ` + effortOutsideZonesSQL(effort) + `)`
+	return `(` + activity + `.visibility = 'public' AND ` + effortOutsideZonesSQL(effort) + ` AND ` + accountNotDeletedSQL(effort+".user_id") + `)`
 }
 
 // effortNotHeldSQL holds unless the efforts of the rider wait for a check
