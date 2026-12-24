@@ -84,6 +84,15 @@ describe('cards of the recording groups', () => {
     expect(screen.getByText(text('duplicateReview.groupedHint'))).toBeInTheDocument()
   })
 
+  it('names the number of recordings once, next to the time difference', () => {
+    renderPanel(group('g1', member('a'), { ...member('b'), started_at: '2026-05-31T08:05:00Z' }))
+    const count = i18n.t('workshopOperations.duplicateReview.recordingCount', { count: 2 })
+    expect(screen.getAllByText(count, { exact: false })).toHaveLength(1)
+    expect(
+      screen.getByText(i18n.t('workshopOperations.duplicateReview.timeDifference', { count: 5 })),
+    ).toBeInTheDocument()
+  })
+
   it('says that there are no groups yet', () => {
     renderPanel()
     expect(screen.getByText(text('duplicateReview.empty'))).toBeInTheDocument()

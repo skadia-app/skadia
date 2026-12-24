@@ -234,10 +234,7 @@ function GroupItem({ group, onDissolved }: GroupItemProps) {
         <span className="text-xs bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400 px-2 py-0.5 rounded-full font-semibold">
           {overlapBadgeText(members, t)}
         </span>
-        <span className="text-neutral-400 text-xs">
-          {timeDiff && `· ${timeDiff}`}
-          {` · ${t('workshopOperations.duplicateReview.recordingCount', { count: members.length })}`}
-        </span>
+        {timeDiff && <span className="text-neutral-400 text-xs">{timeDiff}</span>}
       </div>
 
       {/* Activity Cards */}
