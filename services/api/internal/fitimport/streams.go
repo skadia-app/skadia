@@ -536,52 +536,38 @@ func radarNearestRangeM(val proto.Value, fd *mesgdef.FieldDescription) *int16 {
 // devFieldElements splits a numeric developer field value into scalar values;
 // a scalar value yields itself.
 func devFieldElements(val proto.Value) []proto.Value {
-	var out []proto.Value
 	switch val.Type() {
+	case proto.TypeInvalid:
+		return nil
 	case proto.TypeSliceInt8:
-		for _, x := range val.SliceInt8() {
-			out = append(out, proto.Int8(x))
-		}
+		return wrapElements(val.SliceInt8(), proto.Int8)
 	case proto.TypeSliceUint8:
-		for _, x := range val.SliceUint8() {
-			out = append(out, proto.Uint8(x))
-		}
+		return wrapElements(val.SliceUint8(), proto.Uint8)
 	case proto.TypeSliceInt16:
-		for _, x := range val.SliceInt16() {
-			out = append(out, proto.Int16(x))
-		}
+		return wrapElements(val.SliceInt16(), proto.Int16)
 	case proto.TypeSliceUint16:
-		for _, x := range val.SliceUint16() {
-			out = append(out, proto.Uint16(x))
-		}
+		return wrapElements(val.SliceUint16(), proto.Uint16)
 	case proto.TypeSliceInt32:
-		for _, x := range val.SliceInt32() {
-			out = append(out, proto.Int32(x))
-		}
+		return wrapElements(val.SliceInt32(), proto.Int32)
 	case proto.TypeSliceUint32:
-		for _, x := range val.SliceUint32() {
-			out = append(out, proto.Uint32(x))
-		}
+		return wrapElements(val.SliceUint32(), proto.Uint32)
 	case proto.TypeSliceInt64:
-		for _, x := range val.SliceInt64() {
-			out = append(out, proto.Int64(x))
-		}
+		return wrapElements(val.SliceInt64(), proto.Int64)
 	case proto.TypeSliceUint64:
-		for _, x := range val.SliceUint64() {
-			out = append(out, proto.Uint64(x))
-		}
+		return wrapElements(val.SliceUint64(), proto.Uint64)
 	case proto.TypeSliceFloat32:
-		for _, x := range val.SliceFloat32() {
-			out = append(out, proto.Float32(x))
-		}
+		return wrapElements(val.SliceFloat32(), proto.Float32)
 	case proto.TypeSliceFloat64:
-		for _, x := range val.SliceFloat64() {
-			out = append(out, proto.Float64(x))
-		}
+		return wrapElements(val.SliceFloat64(), proto.Float64)
 	default:
-		if val.Type() != proto.TypeInvalid {
-			out = append(out, val)
-		}
+		return []proto.Value{val}
+	}
+}
+
+func wrapElements[T any](elems []T, wrap func(T) proto.Value) []proto.Value {
+	out := make([]proto.Value, len(elems))
+	for i, x := range elems {
+		out[i] = wrap(x)
 	}
 	return out
 }
