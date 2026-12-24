@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -29,28 +31,23 @@ func (db *DB) startUserPurge(ctx context.Context, conn *pgxpool.Conn, userID str
 	// ---- Insert tracking row (advisory-lock-protected, no race possible) ----
 	//
 	// The lock guarantees no concurrent INSERT, so we can safely DELETE any
-	// leftover 'running' row from a crashed previous attempt and INSERT-RETURNING
-	// our own. We capture the id explicitly so all subsequent UPDATEs target
-	// THIS purge attempt and never accidentally hit a stale row.
+	// leftover 'running' row from a crashed previous attempt and insert our
+	// own. We choose the id here so all subsequent UPDATEs target THIS purge
+	// attempt and never accidentally hit a stale row.
 	if _, err := conn.Exec(ctx, `DELETE FROM background_jobs
 		WHERE job_type = 'gdpr_purge' AND user_id = $1 AND status = 'running'`, userID); err != nil {
 		// A real database failure also fails the INSERT below, which records
 		// gdpr_purge_failed; a leftover row alone does not block the purge.
 		slog.Warn("GDPR: clear stale purge rows failed", "user_id", userID, "error", err)
 	}
-	var purgeJobID string
-	if err := conn.QueryRow(ctx, `INSERT INTO background_jobs (id, job_type, user_id, status)
-		VALUES (gen_random_uuid(), 'gdpr_purge', $1, 'running')
-		RETURNING id`, userID).Scan(&purgeJobID); err != nil {
-		// Tracking row failed — purge cannot proceed safely.
-		if auditErr := db.LogAuthEventStrict(ctx, "", "gdpr_purge_failed", "", "system", map[string]string{
-			"user_id": userID,
-			"phase":   "init",
-			"error":   err.Error(),
-		}); auditErr != nil {
-			slog.Error("GDPR_AUDIT_LOST: gdpr_purge_failed (init) insert failed",
-				"user_id", userID, "error", auditErr)
-		}
+	purgeJobID := uuid.NewString()
+	if _, err := conn.Exec(ctx, `INSERT INTO background_jobs (id, job_type, user_id, status)
+		VALUES ($1, 'gdpr_purge', $2, 'running')`, purgeJobID, userID); err != nil {
+		// Tracking row failed — purge cannot proceed safely. A canceled insert
+		// may have stored the row all the same.
+		recordCtx, cancel := purgeRecordContext(ctx)
+		defer cancel()
+		db.recordUserPurgeFailure(recordCtx, userID, purgeJobID, "init", err.Error())
 		return "", fmt.Errorf("GDPR: insert tracking job: %w", err)
 	}
 
@@ -92,12 +89,67 @@ func anonymizeUserAgentAuditTx(ctx context.Context, tx pgx.Tx, userID string, re
 	return nil
 }
 
+// purgeRecordTimeout bounds the writes that give a purge attempt its final
+// state. They wait for the server to end the transaction of a canceled purge.
+const purgeRecordTimeout = 15 * time.Second
+
+// purgeRecordContext is the context for these writes. It outlives a canceled
+// ctx: without it a stopped purge would stay 'running' and leave no trace in
+// the audit log.
+func purgeRecordContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), purgeRecordTimeout)
+}
+
+// recordUserPurgeFailure marks the background_jobs row of the attempt as failed
+// and writes a persistent gdpr_purge_failed event with phase and error to
+// auth_audit_log. A failed purge must be visible to admins although its
+// transaction was rolled back, so both writes run outside of it. They go
+// through the pool, because canceling a statement closes the connection that
+// holds the purge lock; ctx comes from purgeRecordContext, and the caller has
+// ended the transaction of the purge.
+//
+// Only a running row changes. If the answer to the final COMMIT was lost, the
+// purge may have completed; its row says so, and no failure is recorded.
+//
+// The event has no user_id and names the account under details.user_id: the
+// user row may be gone, which would violate the foreign key. If the event cannot
+// be written, the GDPR_AUDIT_LOST tag lets a log alert fire; the caller is in a
+// failure state already and cannot recover.
+func (db *DB) recordUserPurgeFailure(ctx context.Context, userID, purgeJobID, phase, errMsg string) {
+	var completed bool
+	tag, err := db.Pool.Exec(ctx, `UPDATE background_jobs SET status = 'failed', error = $2, finished_at = NOW()
+		WHERE id = $1 AND status = 'running'`, purgeJobID, errMsg)
+	if err == nil && tag.RowsAffected() == 0 {
+		// A statement of its own: the update may have waited for that COMMIT, and
+		// the snapshot it started with does not show the result.
+		err = db.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM background_jobs WHERE id = $1 AND status = 'completed')`,
+			purgeJobID).Scan(&completed)
+	}
+	if err != nil {
+		slog.Error("GDPR: record failed purge job", "user_id", userID, "phase", phase, "error", err)
+	}
+	if completed {
+		slog.Warn("GDPR: purge completed although its last statement failed", "user_id", userID, "phase", phase, "error", errMsg)
+		return
+	}
+	if err := db.LogAuthEventStrict(ctx, "", "gdpr_purge_failed", "", "system", map[string]string{
+		"user_id": userID,
+		"phase":   phase,
+		"error":   errMsg,
+	}); err != nil {
+		slog.Error("GDPR_AUDIT_LOST: gdpr_purge_failed event could not be written",
+			"user_id", userID, "phase", phase, "audit_error", err)
+	}
+}
+
 // skipUserPurge records a non-destructive refusal outside the purge transaction.
-func (db *DB) skipUserPurge(ctx context.Context, conn *pgxpool.Conn, userID, purgeJobID string) {
+func (db *DB) skipUserPurge(ctx context.Context, userID, purgeJobID string) {
+	ctx, cancel := purgeRecordContext(ctx)
+	defer cancel()
 	// Skipped is NOT a failure — the user is no longer eligible. The
 	// user still exists at this point, so we can keep the FK on user_id
 	// intact for the audit event.
-	if _, err := conn.Exec(ctx,
+	if _, err := db.Pool.Exec(ctx,
 		`UPDATE background_jobs SET status = 'completed', error = 'skipped: user not eligible for purge', finished_at = NOW()
 		 WHERE id = $1`, purgeJobID); err != nil {
 		slog.Warn("GDPR: mark skipped purge failed", "user_id", userID, "error", err)

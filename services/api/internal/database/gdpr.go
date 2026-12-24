@@ -34,7 +34,8 @@ func AllHealthTables() []string {
 
 // PurgeDeletedUsers purges accounts after the 30-day grace period and resumes
 // already-claimed purges, including explicit attempts started before expiry.
-// Intended to be called by a daily cleanup job.
+// Intended to be called by a daily cleanup job. A canceled ctx ends the run with
+// its error: the account in progress keeps its claim, the others are untouched.
 // storageCleanup is an optional callback that deletes all stored files for a user;
 // pass nil to skip external storage cleanup.
 func (db *DB) PurgeDeletedUsers(ctx context.Context, storageCleanup func(ctx context.Context, userID string) error) error {
@@ -60,7 +61,16 @@ func (db *DB) PurgeDeletedUsers(ctx context.Context, storageCleanup func(ctx con
 	}
 
 	for _, uid := range userIDs {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("purge of deleted users stopped: %w", err)
+		}
 		if err := db.deleteUserData(ctx, uid, storageCleanup, true); err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				// The run was canceled, which says nothing about this account.
+				// It stays claimed, and the next run finishes it.
+				slog.Info("GDPR purge stopped, the next run resumes it", "user_id", uid, "error", err)
+				return fmt.Errorf("purge of deleted users stopped: %w", ctxErr)
+			}
 			if errors.Is(err, ErrPurgeSkipped) {
 				slog.Info("GDPR purge skipped (user no longer eligible, or another purge of the user is running)", "user_id", uid)
 			} else {
@@ -161,48 +171,20 @@ func (db *DB) deleteUserData(ctx context.Context, userID string, storageCleanup 
 		return err
 	}
 
-	// recordPurgeFailure marks the background_jobs row as failed AND writes
-	// a persistent gdpr_purge_failed event to auth_audit_log with phase + error
-	// details. The job update runs on the locked connection, the audit event
-	// goes through the pool. If the audit insert ALSO fails, log at ERROR level
-	// with a special "GDPR_AUDIT_LOST" tag so a centralised log alert can fire
-	// — the caller is already in failure state and cannot meaningfully recover.
-	//
-	// Outside-TX background_jobs update: spec Phase 0.3 explicitly permits
-	// this — a failed purge MUST be visible to admins even if the TX is
-	// rolled back. Phase 0.3 forbids markJobDone (success) outside TX, NOT
-	// the failure-status outside TX.
-	//
-	// Audit event uses user_id="" (NULL in DB) and stores the actual purged
-	// user-id under details.user_id. This avoids FK violations when the failure
-	// happens AFTER `DELETE FROM users` (the user row is gone but the audit
-	// insert would otherwise FK-violate).
-	//
-	// The phase-2 transaction runs on conn as well, so a job status write on
-	// conn while it is open would become part of it: it fails once the
-	// transaction is aborted, and the deferred rollback discards it otherwise.
-	// rollbackPhase2Tx ends that transaction first.
+	// The phase-2 transaction holds the lock on the tracking row, so it has to
+	// end before the failure can be recorded.
 	var phase2Tx pgx.Tx
-	rollbackPhase2Tx := func() {
+	rollbackPhase2Tx := func(ctx context.Context) {
 		if phase2Tx != nil {
 			_ = phase2Tx.Rollback(ctx)
 			phase2Tx = nil
 		}
 	}
 	recordPurgeFailure := func(phase, errMsg string) {
-		rollbackPhase2Tx()
-		if _, err := conn.Exec(ctx, `UPDATE background_jobs SET status = 'failed', error = $2, finished_at = NOW()
-			WHERE id = $1`, purgeJobID, errMsg); err != nil {
-			slog.Error("GDPR: recordPurgeFailure update failed", "user_id", userID, "error", err)
-		}
-		if err := db.LogAuthEventStrict(ctx, "", "gdpr_purge_failed", "", "system", map[string]string{
-			"user_id": userID,
-			"phase":   phase,
-			"error":   errMsg,
-		}); err != nil {
-			slog.Error("GDPR_AUDIT_LOST: gdpr_purge_failed event could not be written",
-				"user_id", userID, "phase", phase, "audit_error", err)
-		}
+		recordCtx, cancel := purgeRecordContext(ctx)
+		defer cancel()
+		rollbackPhase2Tx(recordCtx)
+		db.recordUserPurgeFailure(recordCtx, userID, purgeJobID, phase, errMsg)
 	}
 
 	// Claim eligibility before any non-transactional deletion or file cleanup.
@@ -210,7 +192,7 @@ func (db *DB) deleteUserData(ctx context.Context, userID string, storageCleanup 
 	// a partial failure; another purge attempt can safely resume instead.
 	if err := claimUserPurge(ctx, conn, userID, onlyExpired); err != nil {
 		if errors.Is(err, ErrPurgeSkipped) {
-			db.skipUserPurge(ctx, conn, userID, purgeJobID)
+			db.skipUserPurge(ctx, userID, purgeJobID)
 			return ErrPurgeSkipped
 		}
 		recordPurgeFailure("claim", err.Error())
@@ -265,8 +247,8 @@ func (db *DB) deleteUserData(ctx context.Context, userID string, storageCleanup 
 		return fmt.Errorf("GDPR: user %s not found: %w", userID, err)
 	}
 	if deletedAt == nil {
-		rollbackPhase2Tx()
-		db.skipUserPurge(ctx, conn, userID, purgeJobID)
+		rollbackPhase2Tx(ctx)
+		db.skipUserPurge(ctx, userID, purgeJobID)
 		return ErrPurgeSkipped
 	}
 

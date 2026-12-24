@@ -152,6 +152,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Stopping the task that permanently removes deleted accounts ends it at once, also when the server shuts down. Before, it reported an error for every remaining account, ended as completed and could leave the account in progress marked as running. The next run finishes that account.
 - The gear overview and the page of a piece of equipment name its type in words. A part recorded as equipment shows the name of the part and an unknown type shows “Unknown type”; before, a technical key such as `bike.chain` appeared. The link “Check type” leads to the page where you correct it.
 - The workshop form of a part shows the type of equipment it is limited to and lets you change it. The message that such a part does not fit names this setting.
 - Lists of types name the type above also when both have the same name, as with gravel bikes.
