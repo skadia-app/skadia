@@ -82,9 +82,6 @@ func (h *Handler) IsResumableJob(j tasks.LegacyJob) bool {
 	if time.Since(j.StartedAt) > maxResumableJobAge {
 		return false
 	}
-	if !h.resumeJobAllowedByCapabilities(j.JobType) {
-		return false
-	}
 	switch j.JobType {
 	case "recalc_best_efforts", "recalc_best_efforts_all":
 		return h.BestEfforts != nil
@@ -238,18 +235,6 @@ func (h *Handler) deploymentProfile() string {
 		return h.Config.DeploymentProfile
 	}
 	return "full"
-}
-
-func (h *Handler) resumeJobAllowedByCapabilities(jobType string) bool {
-	if h.deploymentProfile() != "core" {
-		return true
-	}
-	switch jobType {
-	case "segment_recompute", "segment_publish":
-		return false
-	default:
-		return true
-	}
 }
 
 func bestEffortsCheckpointFromJob(job database.BackgroundJob) allUsersBestEffortsCheckpoint {

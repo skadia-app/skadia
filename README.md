@@ -176,7 +176,7 @@ Choose `SKADIA_DEPLOYMENT_PROFILE` during `./scripts/setup.sh`:
 | Local OSM enrichment (surfaces, summits, OSM lift snap) | No | Yes |
 | Integrated local routing engine, route suggestions, coverage & DEM | No | Yes |
 | Heuristic lift detection | Yes | Yes |
-| Public segment publishing & recompute | No | Yes |
+| Public segment publishing & recompute | Yes | Yes |
 | Storage backend | Local only | Local or S3 / Garage (`s3`) |
 | Optional `ml` & local `llm` Compose profiles | Disabled (external LLM only for chat) | Optional (`ml`, `llm`) |
 

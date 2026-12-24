@@ -44,7 +44,8 @@ func TestIsResumableJob(t *testing.T) {
 		{"best efforts all", full, tasks.LegacyJob{JobType: "recalc_best_efforts_all", StartedAt: now}, true},
 		{"not resumable type", full, tasks.LegacyJob{JobType: "osm_import", StartedAt: now}, false},
 		{"too old", full, tasks.LegacyJob{JobType: "segment_recompute", StartedAt: now.Add(-maxResumableJobAge - time.Minute)}, false},
-		{"blocked in core", core, tasks.LegacyJob{JobType: "segment_recompute", StartedAt: now}, false},
+		{"segment recompute in core", core, tasks.LegacyJob{JobType: "segment_recompute", StartedAt: now}, true},
+		{"segment publish in core", core, tasks.LegacyJob{JobType: "segment_publish", StartedAt: now}, true},
 		{"best efforts in core", core, tasks.LegacyJob{JobType: "recalc_best_efforts", StartedAt: now}, true},
 		{"best efforts without service", noBE, tasks.LegacyJob{JobType: "recalc_best_efforts", StartedAt: now}, false},
 	} {

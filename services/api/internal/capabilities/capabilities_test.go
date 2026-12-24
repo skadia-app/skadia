@@ -82,8 +82,9 @@ func TestBuildFeatureStatesCoreBlocksFullOnlyCapabilities(t *testing.T) {
 	assertFeature(t, caps, KeyBadRouter, false, false, ReasonCoreProfile)
 	assertFeature(t, caps, KeyOSMImport, false, false, ReasonCoreProfile)
 	assertFeature(t, caps, KeyCoverageTiles, false, false, ReasonCoreProfile)
-	assertFeature(t, caps, KeySegmentRecompute, false, false, ReasonCoreProfile)
-	assertFeature(t, caps, KeySegmentPublish, false, false, ReasonCoreProfile)
+	assertFeature(t, caps, KeySegmentRecompute, true, true, "")
+	assertFeature(t, caps, KeySegmentPublish, true, true, "")
+	assertFeature(t, caps, KeySegmentOSMLiftImport, false, false, ReasonCoreProfile)
 	assertFeature(t, caps, KeyMLService, false, false, ReasonCoreProfile)
 	assertFeature(t, caps, KeyAIAgent, true, true, "")
 	if caps.BadRouter || caps.RouteSuggestion || caps.MLService {
@@ -136,6 +137,9 @@ func TestBuildFeatureStatesFullKeepsBootstrapCapabilitiesAvailableWithoutArtifac
 	}, RuntimeProbeState{})
 
 	assertFeature(t, caps, KeyOSMImport, true, true, "")
+	assertFeature(t, caps, KeySegmentRecompute, true, true, "")
+	assertFeature(t, caps, KeySegmentPublish, true, true, "")
+	assertFeature(t, caps, KeySegmentOSMLiftImport, true, false, ReasonMissingArtifacts)
 	assertFeature(t, caps, KeyBRouterSegmentBuild, true, true, "")
 	assertFeature(t, caps, KeyCoverage, true, false, ReasonMissingArtifacts)
 	assertFeature(t, caps, KeyRoutingTiles, true, false, ReasonMissingArtifacts)
