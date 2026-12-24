@@ -45,7 +45,7 @@ func checkColumnDests(t *testing.T, row any, columns []string, dests []any, unst
 }
 
 func TestStreamScanDestsMatchColumns(t *testing.T) {
-	columns := strings.Fields(strings.ReplaceAll(streamPointColumnsSQL, ",", " "))
+	columns := sqlColumnNames(streamPointColumnsSQL)
 	var point model.StreamPoint
 	checkColumnDests(t, &point, columns, streamPointScanDest(&point), "DeveloperFieldsFormat")
 	var response model.StreamResponse
@@ -70,7 +70,7 @@ func TestInsertStreamsStoresMissingValuesAsNull(t *testing.T) {
 		FROM activity_streams WHERE activity_id = $1`, id).Scan(&stored); err != nil {
 		t.Fatalf("count stored values: %v", err)
 	}
-	if want := []int{strings.Count(streamPointColumnsSQL, ",") + 1, 1}; !slices.Equal(stored, want) {
+	if want := []int{len(sqlColumnNames(streamPointColumnsSQL)), 1}; !slices.Equal(stored, want) {
 		t.Errorf("stored values per point = %v, want %v", stored, want)
 	}
 	got, err := db.GetStreamPoints(ctx, id)
