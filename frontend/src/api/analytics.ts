@@ -140,18 +140,21 @@ export interface TrainingVolumeSeriesPoint {
   period: string
   sport_type: string
   value: number
+  /** Value of the whole period. It can differ from the sum of its sports: the
+   * time of a multisport activity includes transitions, which have no sport. */
+  period_total: number
+}
+
+interface TrainingVolumeResponse {
+  periods?: Array<{ period: string; by_sport: Record<string, number>; total: number }>
 }
 
 export async function fetchTrainingVolumeSeries(params: string): Promise<TrainingVolumeSeriesPoint[]> {
-  const result = await apiClient<
-    { periods?: Array<{ period: string; by_sport: Record<string, number> }> } | TrainingVolumeSeriesPoint[]
-  >(`/analytics/training-volume?${params}`)
-  if (Array.isArray(result)) return result
+  const result = await apiClient<TrainingVolumeResponse>(`/analytics/training-volume?${params}`)
   const flat: TrainingVolumeSeriesPoint[] = []
-  for (const period of (result as { periods?: Array<{ period: string; by_sport: Record<string, number> }> })?.periods ??
-    []) {
-    for (const [sport_type, value] of Object.entries(period.by_sport ?? {})) {
-      flat.push({ period: period.period, sport_type, value: value as number })
+  for (const { period, by_sport, total } of result?.periods ?? []) {
+    for (const [sport_type, value] of Object.entries(by_sport ?? {})) {
+      flat.push({ period, sport_type, value, period_total: total })
     }
   }
   return flat

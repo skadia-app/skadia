@@ -6,7 +6,7 @@ import { expectMarkupNameAsText, MARKUP_NAME } from '@/test/markupText'
 
 const state = vi.hoisted(() => ({
   option: undefined as any,
-  data: [] as Array<{ period: string; sport_type: string; value: number }>,
+  data: [] as Array<{ period: string; sport_type: string; value: number; period_total: number }>,
 }))
 
 vi.mock('echarts/core', () => ({ default: undefined, use: vi.fn() }))
@@ -46,7 +46,7 @@ import TrainingVolumeChart from '../TrainingVolumeChart'
 describe('TrainingVolumeChart tooltip text', () => {
   it('shows an imported sport type with markup as text', async () => {
     await i18n.changeLanguage('en')
-    state.data = [{ period: '2026-05', sport_type: MARKUP_NAME, value: 1000 }]
+    state.data = [{ period: '2026-05', sport_type: MARKUP_NAME, value: 1000, period_total: 1000 }]
 
     render(<TrainingVolumeChart />)
 
@@ -57,5 +57,23 @@ describe('TrainingVolumeChart tooltip text', () => {
       { seriesName: series.name, value: 1000, axisValueLabel: '2026-05', color: '#000' },
     ])
     expectMarkupNameAsText(html, sportLabel(MARKUP_NAME))
+  })
+
+  it('shows the total of the period instead of the sum of its sports', async () => {
+    await i18n.changeLanguage('en')
+    state.data = [
+      { period: '2026-05-01', sport_type: 'cycling', value: 10000, period_total: 25000 },
+      { period: '2026-06-01', sport_type: 'cycling', value: 10000, period_total: 31000 },
+      { period: '2026-06-01', sport_type: 'running', value: 20000, period_total: 31000 },
+    ]
+
+    render(<TrainingVolumeChart />)
+
+    const html = state.option.tooltip.formatter([
+      { seriesName: 'Cycling', value: 10000, axisValueLabel: '2026-06-01', color: '#000' },
+      { seriesName: 'Running', value: 20000, axisValueLabel: '2026-06-01', color: '#000' },
+    ])
+    expect(html).toMatch(/31(\.0+)?\s*km/)
+    expect(html).not.toMatch(/30(\.0+)?\s*km/)
   })
 })
