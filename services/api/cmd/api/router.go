@@ -181,10 +181,6 @@ func mountAPIRoutes(
 
 			r.Get("/imports", h.GetImports)
 
-			// User-triggered enrichment backfills (non-admin, user-scoped).
-			r.Get("/enrichment/geocoding-gap", h.GeocodingGap)
-			r.Post("/enrichment/geocoding-backfill", h.GeocodingBackfill)
-
 			mountTagRoutes(r, h)
 
 			mountSettingsRoutes(r, h)
@@ -213,25 +209,7 @@ func mountAPIRoutes(
 			r.Get("/media/{bucket}/*", h.ServeMedia)
 			r.Get("/files/{fileID}", h.ServeFile)
 
-			// Geo
-			r.Get("/geo/visited-pois", h.GetVisitedPOIs)
-			r.Get("/geo/search", h.SearchAddress)
-
-			// DEM Elevation
-			r.Post("/elevation/query", h.QueryElevation)
-			r.Post("/elevation/profile", h.ElevationProfile)
-
-			// Entdeckungskarte
-			r.Get("/terra-incognita/coverage", h.GetTerraIncognitaCoverage)
-
-			// Summits Collection
-			r.Get("/summits/collection", h.GetSummitCollection)
-			r.Get("/summits/tile-version", h.GetSummitTileVersion)
-			r.Get("/summits/by-name/activities", h.GetSummitActivitiesByName)
-			r.Get("/summits/{osm_id}/activities", h.GetSummitActivities)
-
-			// Isochrone
-			r.Post("/isochrone", h.Isochrone)
+			mountGeoRoutes(r, h)
 
 			// Object access scopes
 			r.Post("/access-scopes", h.CreateObjectAccessScope)
@@ -384,8 +362,6 @@ func mountAPIRoutes(
 
 			mountRoutePlanningRoutes(r, h)
 
-			// POI search
-			r.Get("/search/pois", h.SearchPOIs)
 		})
 	})
 
