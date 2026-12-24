@@ -406,8 +406,7 @@ func (e *Engine) importAllFiles(
 			if errors.Is(err, shadowfs.ErrQuotaExceeded) {
 				return fileIndex, fmt.Errorf("phase 0 file %s (%s): %w", oldFileID, rec.FileName, err)
 			}
-			result.Warnings = append(result.Warnings,
-				fmt.Sprintf("Phase 0 file %s (%s): %v", oldFileID, rec.FileName, err))
+			result.warnFailure(fmt.Sprintf("Phase 0 file %s (%s)", oldFileID, rec.FileName), err)
 			continue // Non-fatal: skip this file, continue with others.
 		}
 
@@ -454,8 +453,7 @@ func (e *Engine) importEditSidecars(
 		// pre-remap needed here. The activity is in IDMap after Phase 5, so
 		// importFileByID will find actOldID → actNewID correctly.
 		if err := e.importFileByID(ctx, resolver, idMap, userID, oldFileID, fileIndex, nil, result); err != nil {
-			result.Warnings = append(result.Warnings,
-				fmt.Sprintf("Edit sidecar %s: %v", oldFileID, err))
+			result.warnFailure("Edit sidecar "+oldFileID, err)
 		}
 	}
 	if err := linkEditSidecars(ctx, e.DB, userID); err != nil {

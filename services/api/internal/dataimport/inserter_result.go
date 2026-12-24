@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"sort"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 )
 
 // ImportResult summarises a completed import run.
@@ -90,4 +92,11 @@ type ImportError struct {
 	RowIndex int
 	OldID    string
 	Error    string
+}
+
+// warnFailure notes for the user what did not work. The note only has a fixed
+// reason: the error itself can name paths and servers and is in the log.
+func (r *ImportResult) warnFailure(what string, err error) {
+	slog.Warn("dataimport: "+what, "error", err)
+	r.Warnings = append(r.Warnings, what+": "+importdiag.SafeErrorReason(err))
 }
