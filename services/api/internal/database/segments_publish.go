@@ -24,9 +24,9 @@ func (db *DB) PublishSegmentAndSeedRecalculationRun(ctx context.Context, segment
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 	scope := SegmentRecalculationScope{
-		SegmentID:       segmentID,
-		IncludeAllUsers: true,
-		OperationID:     operationID,
+		SegmentID:   segmentID,
+		Audience:    SegmentViewers,
+		OperationID: operationID,
 	}
 	reason := "segment publish recompute"
 	idempotencyKey := segmentRecalculationOperationKey(scope, reason)
@@ -34,7 +34,7 @@ func (db *DB) PublishSegmentAndSeedRecalculationRun(ctx context.Context, segment
 	if runID, total, err := segmentRecalculationRunByKeyTx(ctx, tx, idempotencyKey); err != nil || runID != "" {
 		return runID != "", runID, total, err
 	}
-	published, ownerID, name, err := db.publishSegmentTx(ctx, tx, segmentID, actorID, isAdmin, privacyZoneConfirmed)
+	published, name, err := db.publishSegmentTx(ctx, tx, segmentID, actorID, isAdmin, privacyZoneConfirmed)
 	if err != nil {
 		return false, "", 0, err
 	}
@@ -73,7 +73,6 @@ func (db *DB) PublishSegmentAndSeedRecalculationRun(ctx context.Context, segment
 	if err != nil {
 		return false, "", 0, fmt.Errorf("marshal publish recalculation metadata: %w", err)
 	}
-	scope.OwnerUserID = ownerID
 	runID, total, err := seedSegmentRecalculationRunTx(ctx, tx, actorID, scope, reason, idempotencyKey, metadataJSON)
 	if err != nil {
 		return false, "", 0, err
@@ -84,33 +83,33 @@ func (db *DB) PublishSegmentAndSeedRecalculationRun(ctx context.Context, segment
 	return true, runID, total, nil
 }
 
-func (db *DB) publishSegmentTx(ctx context.Context, tx pgx.Tx, segmentID, actorID string, isAdmin bool, privacyZoneConfirmed bool) (bool, string, string, error) {
+func (db *DB) publishSegmentTx(ctx context.Context, tx pgx.Tx, segmentID, actorID string, isAdmin bool, privacyZoneConfirmed bool) (bool, string, error) {
 	if err := authorizeSegmentExposureTx(ctx, tx, segmentID, actorID, isAdmin); err != nil {
-		return false, "", "", err
+		return false, "", err
 	}
 	if err := ensureSegmentPublishAllowedTx(ctx, tx, segmentID); err != nil {
-		return false, "", "", err
+		return false, "", err
 	}
-	var ownerID, name string
+	var name string
 	if err := tx.QueryRow(ctx, `
-		SELECT s.created_by::text, s.name
+		SELECT s.name
 		FROM segments s
 		`+activeSegmentCourseVersionLateral("JOIN", "s.id", "s.course_kind", "NOW()", "id")+`
 		WHERE s.id = $1
 		  AND s.visibility IN ('private', 'shared')
-	`, segmentID).Scan(&ownerID, &name); err != nil {
+	`, segmentID).Scan(&name); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return false, "", "", nil
+			return false, "", nil
 		}
-		return false, "", "", fmt.Errorf("load segment publish state: %w", err)
+		return false, "", fmt.Errorf("load segment publish state: %w", err)
 	}
 	if err := setSegmentAccessTx(ctx, tx, []string{segmentID}, "public", nil); err != nil {
-		return false, "", "", err
+		return false, "", err
 	}
 	if err := confirmSegmentZoneOverlapTx(ctx, tx, segmentID, actorID, privacyZoneConfirmed); err != nil {
-		return false, "", "", err
+		return false, "", err
 	}
-	return true, ownerID, name, nil
+	return true, name, nil
 }
 
 // ensureSegmentPublishAllowedTx keeps courses made from a route behind the

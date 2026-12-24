@@ -120,7 +120,7 @@ func TestSegmentEffortsMatchTheStoredState(t *testing.T) {
 		"segment moves away and is recalculated": {change: func(t *testing.T, e *importedLiftEnv, segmentID string) {
 			e.moveCourse(t, segmentID, testCourseFar)
 			if _, _, err := e.h.DB.SeedSegmentRecalculationRun(t.Context(), e.userID, database.SegmentRecalculationScope{
-				SegmentID: segmentID, OwnerUserID: e.userID, OperationID: uuid.NewString(),
+				SegmentID: segmentID, Audience: database.SegmentUser(e.userID), OperationID: uuid.NewString(),
 			}, "test", nil); err != nil {
 				t.Fatalf("seed run: %v", err)
 			}

@@ -897,7 +897,7 @@ func TestZoneChangeAndSegmentStepAtTheSameTime(t *testing.T) {
 	route := f.routeCourse(t, "public")
 	steps := map[string]func(ctx context.Context, tx pgx.Tx) (string, error){
 		"publish": func(ctx context.Context, tx pgx.Tx) (string, error) {
-			_, _, _, err := db.publishSegmentTx(ctx, tx, private, f.ownerID, false, false)
+			_, _, err := db.publishSegmentTx(ctx, tx, private, f.ownerID, false, false)
 			return private, err
 		},
 		"create": func(ctx context.Context, tx pgx.Tx) (string, error) {

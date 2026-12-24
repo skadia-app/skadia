@@ -16,14 +16,37 @@ import (
 var ErrSegmentRecalculationObsolete = errors.New("segment recalculation obsolete")
 
 type SegmentRecalculationScope struct {
-	SegmentID       string
-	OwnerUserID     string
-	IncludeAllUsers bool
-	AdminOverride   bool
-	OperationID     string
-	FromAt          *time.Time
-	UntilAt         *time.Time
-	IdempotencyKey  string
+	SegmentID      string
+	Audience       SegmentRecalculationAudience
+	OperationID    string
+	FromAt         *time.Time
+	UntilAt        *time.Time
+	IdempotencyKey string
+}
+
+// SegmentRecalculationAudience says whose activities a run recalculates: those
+// of SegmentViewers or of SegmentUser. A scope without it is refused.
+type SegmentRecalculationAudience struct {
+	key    string
+	userID *string
+}
+
+// SegmentViewers are all users whose activities are matched against the segment
+// when the run is created.
+var SegmentViewers = SegmentRecalculationAudience{key: "viewers"}
+
+// SegmentUser is a single user, who has to be allowed to see the segment.
+func SegmentUser(userID string) SegmentRecalculationAudience {
+	return SegmentRecalculationAudience{key: "user", userID: &userID}
+}
+
+// scopeKey is the part of the audience in the key of a run. It names a user by
+// a hash that differs between segments, because the run outlives the account.
+func (a SegmentRecalculationAudience) scopeKey(segmentID string) string {
+	if a.userID == nil {
+		return a.key
+	}
+	return a.key + ":" + stableOperationHash("segment-recalculation-audience", segmentID, *a.userID)
 }
 
 type SegmentEffortSupersedeResult struct {
@@ -149,35 +172,14 @@ func scanSegmentRecalculationRun(row pgx.Row) (string, int, error) {
 // seedSegmentRecalculationRunTx creates a run and replaces unfinished ones of
 // the segment. A request repeated with the same key gets its first run back.
 func seedSegmentRecalculationRunTx(ctx context.Context, tx pgx.Tx, actorUserID string, scope SegmentRecalculationScope, reason, idempotencyKey string, metadataJSON []byte) (string, int, error) {
+	if scope.Audience.key == "" {
+		return "", 0, fmt.Errorf("%w: the audience of a recalculation is required", ErrSegmentValidation)
+	}
 	if err := lockSegmentRecalculationSeedTx(ctx, tx, scope.SegmentID); err != nil {
 		return "", 0, err
 	}
 	if runID, total, err := segmentRecalculationRunByKeyTx(ctx, tx, idempotencyKey); err != nil || runID != "" {
 		return runID, total, err
-	}
-
-	var segmentOwner, visibility string
-	if err := tx.QueryRow(ctx, `
-		SELECT created_by, visibility
-		FROM segments
-		WHERE id = $1`, scope.SegmentID).Scan(&segmentOwner, &visibility); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return "", 0, ErrSegmentNotFound
-		}
-		return "", 0, fmt.Errorf("load segment recalculation scope: %w", err)
-	}
-	ownerUserID := strings.TrimSpace(scope.OwnerUserID)
-	if ownerUserID == "" {
-		ownerUserID = segmentOwner
-	}
-	if scope.IncludeAllUsers && visibility != "public" {
-		var actorIsAdmin bool
-		if err := tx.QueryRow(ctx, `SELECT COALESCE(is_admin, false) FROM users WHERE id = $1`, actorUserID).Scan(&actorIsAdmin); err != nil {
-			return "", 0, fmt.Errorf("load recalculation actor admin state: %w", err)
-		}
-		if !scope.AdminOverride || !actorIsAdmin {
-			return "", 0, fmt.Errorf("%w: private segments cannot schedule all-user recalculation without admin override", ErrSegmentNotAuthorized)
-		}
 	}
 
 	var total int
@@ -214,7 +216,7 @@ func seedSegmentRecalculationRunTx(ctx context.Context, tx pgx.Tx, actorUserID s
 		return "", 0, fmt.Errorf("insert segment recalculation run: %w", err)
 	}
 
-	if _, err := tx.Exec(ctx, seedSegmentRecalculationActivitiesSQL, runID, scope.SegmentID, scope.FromAt, scope.UntilAt, scope.IncludeAllUsers, ownerUserID); err != nil {
+	if _, err := tx.Exec(ctx, seedSegmentRecalculationActivitiesSQL, runID, scope.SegmentID, scope.FromAt, scope.UntilAt, scope.Audience.userID); err != nil {
 		return "", 0, fmt.Errorf("seed segment recalculation activities: %w", err)
 	}
 	if err := tx.QueryRow(ctx, `
@@ -259,13 +261,9 @@ func segmentRecalculationScopeKey(scope SegmentRecalculationScope, reason string
 	if scope.UntilAt != nil {
 		until = scope.UntilAt.UTC().Format(time.RFC3339Nano)
 	}
-	audience := "segment_owner"
-	if scope.IncludeAllUsers {
-		audience = "all_users"
-	}
 	return "segment:" + scope.SegmentID +
 		":reason:" + segmentRecalculationReasonClass(reason) +
-		":audience:" + audience +
+		":audience:" + scope.Audience.scopeKey(scope.SegmentID) +
 		":from:" + from +
 		":until:" + until +
 		":policy:segment_recalculation_v1" +
@@ -298,13 +296,27 @@ func segmentRecalculationReasonClass(reason string) string {
 	return normalized
 }
 
+// seedSegmentRecalculationActivitiesSQL adds the activities to a run that can
+// have efforts on the segment or have some already. The access of a single user
+// ($5) is checked when the efforts are stored. The efforts of those who may not
+// see the segment stay as they are.
 var seedSegmentRecalculationActivitiesSQL = `
-WITH eligible_activity AS (
+WITH audience AS MATERIALIZED (
+    SELECT $5::uuid AS user_id
+    WHERE $5::uuid IS NOT NULL
+    UNION ALL
+    SELECT u.id
+    FROM users u
+    JOIN segments s ON s.id = $2 AND ` + matchableSegmentSQL("s", "u.id") + `
+    WHERE $5::uuid IS NULL
+),
+eligible_activity AS (
     SELECT a.id,
            a.user_id,
            a.started_at,
            atp.activity_trait_bucket_key
-    FROM activities a
+    FROM audience
+    JOIN activities a ON a.user_id = audience.user_id
     JOIN activity_trait_projection atp
       ON atp.sport_type = a.sport_type
      AND atp.sub_type = COALESCE(NULLIF(a.sub_type, ''), '_')
@@ -313,7 +325,6 @@ WITH eligible_activity AS (
      AND atp.is_electric = COALESCE(a.is_electric, false)
     WHERE ($3::timestamptz IS NULL OR a.started_at >= $3 OR a.ended_at > $3)
       AND ($4::timestamptz IS NULL OR a.started_at < $4)
-      AND ($5::boolean OR a.user_id = $6::uuid)
 ),
 candidate_activity AS (
     SELECT DISTINCT ea.id, ea.user_id
@@ -395,11 +406,11 @@ candidate_activity AS (
     SELECT se.activity_id, se.user_id
     FROM segment_efforts se
     JOIN activities a ON a.id = se.activity_id
+    JOIN audience ON audience.user_id = se.user_id
     WHERE se.segment_id = $2
       AND se.superseded_at IS NULL
       AND ($3::timestamptz IS NULL OR a.started_at >= $3 OR a.ended_at > $3)
       AND ($4::timestamptz IS NULL OR a.started_at < $4)
-      AND ($5::boolean OR se.user_id = $6::uuid)
 )
 INSERT INTO segment_recalculation_run_activities (run_id, activity_id, user_id)
 SELECT $1, id, user_id

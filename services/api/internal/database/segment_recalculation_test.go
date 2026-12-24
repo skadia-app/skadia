@@ -3,6 +3,9 @@ package database
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -46,10 +49,9 @@ func TestSeedSegmentRecalculationRunUsesActivityTimeVersion(t *testing.T) {
 	insertSegmentRecalculationActivityTrack(t, db, userID, activityAt)
 
 	runID, total, err := db.SeedSegmentRecalculationRun(ctx, userID, SegmentRecalculationScope{
-		SegmentID:       segmentID,
-		OwnerUserID:     userID,
-		OperationID:     "activity-time-version-" + uuid.NewString(),
-		IncludeAllUsers: false,
+		SegmentID:   segmentID,
+		Audience:    SegmentUser(userID),
+		OperationID: "activity-time-version-" + uuid.NewString(),
 	}, "test activity-time active version", nil)
 	if err != nil {
 		t.Fatalf("SeedSegmentRecalculationRun: %v", err)
@@ -59,22 +61,87 @@ func TestSeedSegmentRecalculationRunUsesActivityTimeVersion(t *testing.T) {
 	}
 }
 
-func TestSeedSegmentRecalculationRunRejectsPrivateAllUserScope(t *testing.T) {
-	db, userID := segmentPRTestDB(t)
-	ctx := context.Background()
-	segmentID, _ := insertVersioningTestSegment(t, db, userID, "Seed Private Scope")
-	if _, err := db.Pool.Exec(ctx, `UPDATE segments SET visibility = 'private' WHERE id = $1`, segmentID); err != nil {
-		t.Fatalf("make segment private: %v", err)
+// After a change of the segment, a run covers exactly those whose activities are
+// matched against it. A single user gets a run with only the own activities.
+func TestSegmentRecalculationAudience(t *testing.T) {
+	db, ownerID := segmentPRTestDB(t)
+	guestID, strangerID := insertObjectAccessTestUser(t, db), insertObjectAccessTestUser(t, db)
+	segmentID, versionID := insertVersioningTestSegment(t, db, ownerID, "Audience")
+	if err := db.RebuildSegmentCourseEligibilityProjection(t.Context(), segmentID); err != nil {
+		t.Fatalf("rebuild eligibility projection: %v", err)
 	}
-
-	_, _, err := db.SeedSegmentRecalculationRun(ctx, userID, SegmentRecalculationScope{
-		SegmentID:       segmentID,
-		OwnerUserID:     userID,
-		OperationID:     "private-all-user-" + uuid.NewString(),
-		IncludeAllUsers: true,
-	}, "test private all-user rejection", nil)
-	if !errors.Is(err, ErrSegmentNotAuthorized) {
-		t.Fatalf("SeedSegmentRecalculationRun error = %v, want ErrSegmentNotAuthorized", err)
+	startedAt := time.Date(2025, 4, 1, 8, 0, 0, 0, time.UTC)
+	names := map[string]string{ownerID: "owner", guestID: "guest", strangerID: "stranger"}
+	for userID := range names {
+		activityID := insertVersioningTestActivity(t, db, userID, startedAt)
+		insertSegmentRecalculationEffort(t, db, segmentID, versionID, activityID, userID, startedAt, "audience-"+userID, 60)
+	}
+	scope, err := db.CreateObjectAccessScope(t.Context(), model.ObjectAccessScopeInput{
+		OwnerUserID: ownerID,
+		Grants:      []model.ObjectAccessGrantInput{{PrincipalKind: "user", PrincipalUserID: &guestID, Permission: "view"}},
+	})
+	if err != nil {
+		t.Fatalf("share: %v", err)
+	}
+	withdrawn, err := db.CreateObjectAccessScope(t.Context(), model.ObjectAccessScopeInput{
+		OwnerUserID: ownerID,
+		Grants:      []model.ObjectAccessGrantInput{{PrincipalKind: "user", PrincipalUserID: &guestID, Permission: "view"}},
+	})
+	if err != nil {
+		t.Fatalf("share: %v", err)
+	}
+	if _, err := db.Pool.Exec(t.Context(), `UPDATE object_access_grants SET revoked_at = NOW() WHERE access_scope_id = $1`, withdrawn.ID); err != nil {
+		t.Fatalf("withdraw: %v", err)
+	}
+	for name, tc := range map[string]struct {
+		visibility string
+		scopeID    *string
+		audience   SegmentRecalculationAudience
+		want       string
+	}{
+		"private":              {visibility: "private", audience: SegmentViewers, want: "[owner]"},
+		"shared":               {visibility: "shared", scopeID: &scope.ID, audience: SegmentViewers, want: "[guest owner]"},
+		"no longer shared":     {visibility: "shared", scopeID: &withdrawn.ID, audience: SegmentViewers, want: "[owner]"},
+		"public":               {visibility: "public", audience: SegmentViewers, want: "[guest owner stranger]"},
+		"one user of a public": {visibility: "public", audience: SegmentUser(guestID), want: "[guest]"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := db.Pool.Exec(t.Context(), `UPDATE segments SET visibility = $2, access_scope_id = $3 WHERE id = $1`, segmentID, tc.visibility, tc.scopeID); err != nil {
+				t.Fatal(err)
+			}
+			runID, total, err := db.SeedSegmentRecalculationRun(t.Context(), ownerID, SegmentRecalculationScope{
+				SegmentID: segmentID, Audience: tc.audience, OperationID: uuid.NewString(),
+			}, name, nil)
+			if err != nil {
+				t.Fatalf("SeedSegmentRecalculationRun: %v", err)
+			}
+			rows, err := db.Pool.Query(t.Context(), `SELECT user_id::text FROM segment_recalculation_run_activities WHERE run_id = $1`, runID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (string, error) {
+				var userID string
+				err := row.Scan(&userID)
+				return names[userID], err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if total != len(got) {
+				t.Errorf("total of %d for %d activities", total, len(got))
+			}
+			// Rides that other tests left near the course belong to a public run.
+			got = slices.DeleteFunc(got, func(name string) bool { return name == "" })
+			slices.Sort(got)
+			if fmt.Sprint(got) != tc.want {
+				t.Errorf("run of %v, want %s", got, tc.want)
+			}
+		})
+	}
+	if _, _, err := db.SeedSegmentRecalculationRun(t.Context(), ownerID, SegmentRecalculationScope{
+		SegmentID: segmentID, OperationID: uuid.NewString(),
+	}, "no audience", nil); !errors.Is(err, ErrSegmentValidation) {
+		t.Errorf("run without an audience: %v, want ErrSegmentValidation", err)
 	}
 }
 
@@ -88,12 +155,11 @@ func TestSeedSegmentRecalculationRunObsoletesAllOlderQueuedRuns(t *testing.T) {
 	until := from.Add(time.Hour)
 
 	if _, _, err := db.SeedSegmentRecalculationRun(ctx, userID, SegmentRecalculationScope{
-		SegmentID:       segmentID,
-		OwnerUserID:     userID,
-		OperationID:     "obsolete-all-" + uuid.NewString(),
-		IncludeAllUsers: false,
-		FromAt:          &from,
-		UntilAt:         &until,
+		SegmentID:   segmentID,
+		Audience:    SegmentUser(userID),
+		OperationID: "obsolete-all-" + uuid.NewString(),
+		FromAt:      &from,
+		UntilAt:     &until,
 	}, "test obsolete all older runs", nil); err != nil {
 		t.Fatalf("SeedSegmentRecalculationRun: %v", err)
 	}
@@ -106,6 +172,30 @@ func TestSeedSegmentRecalculationRunObsoletesAllOlderQueuedRuns(t *testing.T) {
 	}
 }
 
+// Runs on segments of others stay when an account is deleted. Nothing in them
+// names the account.
+func TestRecalculationRunDoesNotNameDeletedUser(t *testing.T) {
+	db, ownerID := segmentPRTestDB(t)
+	guestID := insertObjectAccessTestUser(t, db)
+	segmentID, _ := insertVersioningTestSegment(t, db, ownerID, "Deleted Account")
+	runID, _, err := db.SeedSegmentRecalculationRun(t.Context(), guestID, SegmentRecalculationScope{
+		SegmentID: segmentID, Audience: SegmentUser(guestID), OperationID: uuid.NewString(),
+	}, "manual segment recompute", nil)
+	if err != nil {
+		t.Fatalf("SeedSegmentRecalculationRun: %v", err)
+	}
+	if _, err := db.Pool.Exec(t.Context(), `DELETE FROM users WHERE id = $1`, guestID); err != nil {
+		t.Fatalf("delete the account: %v", err)
+	}
+	var run string
+	if err := db.Pool.QueryRow(t.Context(), `SELECT row_to_json(r)::text FROM segment_recalculation_runs r WHERE id = $1`, runID).Scan(&run); err != nil {
+		t.Fatalf("load the run: %v", err)
+	}
+	if strings.Contains(run, guestID) {
+		t.Errorf("the run still names the account: %s", run)
+	}
+}
+
 // A request on its own and a step that changes the segment first and asks for
 // the recalculation at its end wait for each other, one after the other.
 func TestSeedSegmentRecalculationRunWaitsForSegmentChange(t *testing.T) {
@@ -113,7 +203,7 @@ func TestSeedSegmentRecalculationRunWaitsForSegmentChange(t *testing.T) {
 	clearPendingSegmentRecalculationRuns(t, db)
 	segmentID, _ := insertVersioningTestSegment(t, db, userID, "Seed Lock Order")
 	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	scope := SegmentRecalculationScope{SegmentID: segmentID, OwnerUserID: userID, OperationID: uuid.NewString(), FromAt: &from}
+	scope := SegmentRecalculationScope{SegmentID: segmentID, Audience: SegmentUser(userID), OperationID: uuid.NewString(), FromAt: &from}
 	tx, err := db.Pool.Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -172,23 +262,21 @@ func TestSeedSegmentRecalculationRunCoalescesEquivalentReasonAcrossOperations(t 
 	}
 
 	firstID, firstTotal, err := db.SeedSegmentRecalculationRun(ctx, userID, SegmentRecalculationScope{
-		SegmentID:       segmentID,
-		OwnerUserID:     userID,
-		OperationID:     "coalesce-first-" + uuid.NewString(),
-		IncludeAllUsers: false,
-		FromAt:          &from,
-		UntilAt:         &until,
+		SegmentID:   segmentID,
+		Audience:    SegmentUser(userID),
+		OperationID: "coalesce-first-" + uuid.NewString(),
+		FromAt:      &from,
+		UntilAt:     &until,
 	}, "geometry_update", nil)
 	if err != nil {
 		t.Fatalf("SeedSegmentRecalculationRun first: %v", err)
 	}
 	secondID, secondTotal, err := db.SeedSegmentRecalculationRun(ctx, userID, SegmentRecalculationScope{
-		SegmentID:       segmentID,
-		OwnerUserID:     userID,
-		OperationID:     "coalesce-second-" + uuid.NewString(),
-		IncludeAllUsers: false,
-		FromAt:          &from,
-		UntilAt:         &until,
+		SegmentID:   segmentID,
+		Audience:    SegmentUser(userID),
+		OperationID: "coalesce-second-" + uuid.NewString(),
+		FromAt:      &from,
+		UntilAt:     &until,
 	}, "geometry_update", nil)
 	if err != nil {
 		t.Fatalf("SeedSegmentRecalculationRun second: %v", err)
@@ -563,7 +651,7 @@ func TestSegmentChangeWaitsForRecalculatedActivity(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		_, _, err := db.SeedSegmentRecalculationRun(t.Context(), userID, SegmentRecalculationScope{
-			SegmentID: segmentID, OwnerUserID: userID, OperationID: uuid.NewString(),
+			SegmentID: segmentID, Audience: SegmentUser(userID), OperationID: uuid.NewString(),
 		}, "after a change", nil)
 		done <- err
 	}()
@@ -672,19 +760,17 @@ func TestListActiveSegmentRecalculationJobsOnlyShowsUserVisibleRuns(t *testing.T
 	clearPendingSegmentRecalculationRuns(t, db)
 	segmentID, _ := insertVersioningTestSegment(t, db, userID, "Visible Recalc Job")
 	visibleID, _, err := db.SeedSegmentRecalculationRun(ctx, userID, SegmentRecalculationScope{
-		SegmentID:       segmentID,
-		OwnerUserID:     userID,
-		OperationID:     "visible-job-" + uuid.NewString(),
-		IncludeAllUsers: false,
+		SegmentID:   segmentID,
+		Audience:    SegmentUser(userID),
+		OperationID: "visible-job-" + uuid.NewString(),
 	}, "visible job", map[string]any{"visibility": "user_visible", "entity_name": "Visible Recalc Job"})
 	if err != nil {
 		t.Fatalf("SeedSegmentRecalculationRun visible: %v", err)
 	}
 	if _, _, err := db.SeedSegmentRecalculationRun(ctx, userID, SegmentRecalculationScope{
-		SegmentID:       segmentID,
-		OwnerUserID:     userID,
-		OperationID:     "hidden-job-" + uuid.NewString(),
-		IncludeAllUsers: false,
+		SegmentID:   segmentID,
+		Audience:    SegmentUser(userID),
+		OperationID: "hidden-job-" + uuid.NewString(),
 	}, "hidden job", nil); err != nil {
 		t.Fatalf("SeedSegmentRecalculationRun hidden: %v", err)
 	}

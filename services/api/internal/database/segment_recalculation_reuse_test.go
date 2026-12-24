@@ -84,7 +84,7 @@ func TestFinishedRunIsNotReused(t *testing.T) {
 	seed := func(userID, operationID string) string {
 		t.Helper()
 		runID, _, err := db.SeedSegmentRecalculationRun(ctx, userID, SegmentRecalculationScope{
-			SegmentID: segmentID, OwnerUserID: userID, OperationID: operationID,
+			SegmentID: segmentID, Audience: SegmentUser(userID), OperationID: operationID,
 		}, "manual segment recompute", nil)
 		if err != nil {
 			t.Fatalf("SeedSegmentRecalculationRun: %v", err)
@@ -113,10 +113,10 @@ func TestFinishedRunIsNotReused(t *testing.T) {
 
 	t.Run("another rider", func(t *testing.T) {
 		own := seed(ownerID, "manual-3-"+segmentID)
-		finishSegmentRecalculationRun(t, db, own)
 		if other := seed(insertObjectAccessTestUser(t, db), "manual-4-"+segmentID); other == own {
-			t.Error("the request of another rider returned the finished run of the owner")
+			t.Error("the request of another rider returned the unfinished run of the owner")
 		}
+		finishSegmentRecalculationRun(t, db, own)
 	})
 
 	t.Run("rollback", func(t *testing.T) {

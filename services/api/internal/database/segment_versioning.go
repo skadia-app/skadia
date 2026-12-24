@@ -1005,22 +1005,21 @@ func createSegmentRecalculationRunTx(ctx context.Context, tx pgx.Tx, segmentID, 
 	if strings.TrimSpace(reason) == "" {
 		reason = "segment version changed"
 	}
-	var ownerUserID, visibility, segmentName string
+	var segmentName string
 	if err := tx.QueryRow(ctx, `
-		SELECT created_by, visibility, name
+		SELECT name
 		FROM segments
 		WHERE id = $1
 		FOR UPDATE
-	`, segmentID).Scan(&ownerUserID, &visibility, &segmentName); err != nil {
+	`, segmentID).Scan(&segmentName); err != nil {
 		return nil, fmt.Errorf("load segment recalculation scope: %w", err)
 	}
 	scope := SegmentRecalculationScope{
-		SegmentID:       segmentID,
-		OwnerUserID:     ownerUserID,
-		IncludeAllUsers: visibility == "public",
-		OperationID:     operationID,
-		FromAt:          fromAt,
-		UntilAt:         untilAt,
+		SegmentID:   segmentID,
+		Audience:    SegmentViewers,
+		OperationID: operationID,
+		FromAt:      fromAt,
+		UntilAt:     untilAt,
 	}
 	metadata, err := json.Marshal(map[string]any{
 		"source":      "segment_version_workflow",
