@@ -139,6 +139,7 @@ const (
 	ReviewEditsKept     = "edits_kept"          // the activity is trimmed or split, so another recording did not replace its own
 	ReviewNotTrimmed    = "not_trimmed"         // the period the service lists does not fit the recording, which was stored as a whole
 	ReviewSameRecording = "shared_recording"    // the activity shares its recording with one just created and was not created itself
+	ReviewIDTaken       = "id_taken"            // another activity already has the ID the service gave this one
 	ReviewProfileFTP    = "profile_ftp"         // the FTP of the profile was kept and may not be that for cycling
 )
 

@@ -30,6 +30,7 @@ const reasonKeys = new Map([
   ['invalid timestamp format', 'timestamp'],
   ['some records failed', 'partial'],
   ['recording not trimmed', 'notTrimmed'],
+  ['activity id taken', 'idTaken'],
   ['interrupted', 'interrupted'],
   ['document processing failed', 'document'],
   ['processing failed', 'failed'],

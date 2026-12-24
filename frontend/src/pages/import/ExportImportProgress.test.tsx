@@ -88,7 +88,7 @@ describe('ExportImportProgress', () => {
     expect(screen.queryByText(/now visible in the activity list/)).not.toBeInTheDocument()
   })
 
-  it('names activities whose period does not fit their recording', () => {
+  it('names activities to check against their recording', () => {
     show({
       module_results: [
         {
@@ -100,6 +100,7 @@ describe('ExportImportProgress', () => {
           review: [
             { reason: 'not_trimmed', count: 1, names: ['Morning ride'] },
             { reason: 'shared_recording', count: 1, names: ['Second half'] },
+            { reason: 'id_taken', count: 1, names: ['Swim leg'] },
           ],
         },
       ],
@@ -110,6 +111,7 @@ describe('ExportImportProgress', () => {
     )
     expect(screen.getByRole('link', { name: /1 activity .* same recording as another one/ })).toBeInTheDocument()
     expect(screen.getByText('Second half')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /1 activity .* already linked to another/ })).toBeInTheDocument()
   })
 
   it('shows a failed import with its counts', () => {

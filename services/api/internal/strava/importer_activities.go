@@ -109,6 +109,8 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 	if err != nil {
 		return result, err
 	}
+	// Recordings with several sports that more rows stand for, by content.
+	byLegs := map[string]*legImport{}
 	// The first activity of a recording is the one to create it.
 	for done, entry := range recordings.rows {
 		i, row := entry.index, rows[entry.index+1]
@@ -136,7 +138,9 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		}
 
 		// --- Date filter ---
-		if !params.Options.InDateRange(startedAt) {
+		// The first activity of a recording with several sports decides for all.
+		withLegs := byLegs[recordings.hashes[filename]] != nil
+		if !withLegs && !params.Options.InDateRange(startedAt) {
 			result.Skipped++
 			tracker.Skipped(ctx, "date_filtered", nil)
 			continue
@@ -195,6 +199,10 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			hashStr = contentHash(fileBytes)
 			tracker.SetFileHash(ctx, hashStr)
 		}
+		if legs := byLegs[hashStr]; legs != nil {
+			legs.report(ctx, params, result, tracker, entry, gearOpen)
+			continue
+		}
 		var shared []exportRow
 		// settleReported finds all rows of the recording. If there are
 		// several, the row names the sport of one part. It can add what the
@@ -224,77 +232,25 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 					parsedData = sessions[0]
 				}
 				if msParseErr == nil && len(sessions) > 1 {
-					for _, leg := range sessions {
-						if leg.Source == "" {
-							leg.Source = "Strava"
-						}
-					}
-					// A row describes the whole recording unless several rows
-					// share it. Then each row stands for one leg.
 					settleReported(sessions...)
-					// The parts name their own sports.
-					importMeta.PlatformSport = nil
-					if len(shared) == 1 {
-						importMeta.RecordingTitle = data.Title
-						importMeta.RecordingDescription = data.Description
-						for _, leg := range sessions {
-							leg.IsCommute = leg.IsCommute || data.IsCommute
-						}
+					if !params.Options.InDateRange(shared[0].start) {
+						result.Skipped++
+						tracker.Skipped(ctx, "date_filtered", nil)
+						continue
 					}
-					// Stored only once the import is known to need the file.
-					failure := importutil.FailedEntryNotSaved
-					if params.ShadowFS != nil {
-						importMeta.StoreOriginal = func(ctx context.Context) (string, error) {
-							rec, err := params.ShadowFS.Put(ctx, shadowfs.FileEntry{
-								UserID:      params.UserID,
-								FileType:    "activity",
-								ContentType: "application/octet-stream",
-								FileName:    storedName,
-								SizeBytes:   int64(len(fileBytes)),
-								FileHash:    hashStr,
-								Tags:        shadowfs.ActivitySchemaTags(importer.MultisportActivitySchemaTagsInput("fit", "strava", sessions)),
-							}, bytes.NewReader(fileBytes))
-							if err != nil {
-								failure = importutil.FailedFileNotStored
-								return "", err
-							}
-							return rec.ID, nil
-						}
-					}
-					if named := activity.gear.named(); len(named) > 0 {
-						// Gear that fits no leg belongs to the recording as a whole.
-						rest, open := importer.AssignRecordedGear(sessions, account.Select(named), activity.gear.id != "", activities.canAsk)
-						if activity.gear.id != "" {
-							importMeta.ImportGearIDs = rest
-						} else {
-							importMeta.ImportGearCandidates = rest
-						}
-						gearOpen = open || (activity.gear.id == "" && len(rest) > 0 && !activities.canAsk)
-					}
-					msResult, msErr := params.ImportService.ProcessMultisport(
-						ctx, params.UserID, sessions, fileBytes, hashStr,
-						"", "fit", storedName, importMeta,
-					)
-					if msErr != nil {
-						reason := importutil.SafeErrorReason(msErr)
-						slog.Warn("strava activities: ProcessMultisport failed", "module", "activities", "row", i+1, "format", "fit", "reason", importutil.LogReason(msErr))
+					file := recordingFile{content: fileBytes, hash: hashStr, name: storedName}
+					legs, failure, err := activities.importLegs(ctx, params, account, file, sessions, shared)
+					if err != nil {
+						reason := importutil.SafeErrorReason(err)
+						slog.Warn("strava activities: ProcessMultisport failed", "module", "activities", "row", i+1, "format", "fit", "reason", importutil.LogReason(err))
 						result.Fail(failure, label, fmt.Sprintf("activity row %d (fit): %s", i+1, reason))
 						tracker.Error(ctx, errors.New(reason))
-					} else if tracker.KeptEdits(msResult.EditsKept); msResult.Status == "skipped" {
-						result.Skipped++
-						tracker.Skipped(ctx, "duplicate", &msResult.ParentID)
-					} else {
-						if msResult.ParentCreated || msResult.Completed {
-							result.Imported++
-						} else {
-							result.Skipped++ // counts as "not newly created" for import stats
-						}
-						tracker.Completed(ctx, msResult.ParentID)
+						continue
 					}
-					if msErr == nil {
-						importutil.AddEditsReview(&result.Review, labelOf(msResult.ParentID), msResult.EditsKept)
-						importutil.AddGearReview(&result.Review, labelOf(msResult.ParentID), msResult.Status, gearOpen, msResult.Gear)
+					if len(shared) > 1 {
+						byLegs[hashStr] = legs
 					}
+					legs.report(ctx, params, result, tracker, entry, gearOpen)
 					continue
 				}
 			}
