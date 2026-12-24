@@ -362,23 +362,6 @@ func newShadowFSSystemStatusProbe(backend shadowfs.StorageBackend, bucketFn func
 	return shadowFSSystemStatusProbe{backend: backend, bucketFn: bucketFn}
 }
 
-func (p shadowFSSystemStatusProbe) bucketNames() []string {
-	if p.bucketFn == nil {
-		return nil
-	}
-	seen := map[string]bool{}
-	var buckets []string
-	for _, fileType := range shadowfs.UserFacingFileTypes {
-		bucket := p.bucketFn(fileType)
-		if bucket == "" || seen[bucket] {
-			continue
-		}
-		seen[bucket] = true
-		buckets = append(buckets, bucket)
-	}
-	return buckets
-}
-
 func (p shadowFSSystemStatusProbe) optsForBucket(bucket string) *shadowfs.BackendOpts {
 	if bucket == "" {
 		return nil
@@ -394,7 +377,7 @@ func (p shadowFSSystemStatusProbe) HeadBucket(ctx context.Context) error {
 		Ping(context.Context) error
 	}
 	if bucket, ok := p.backend.(bucketPinger); ok {
-		buckets := p.bucketNames()
+		buckets := shadowfs.DistinctBuckets(p.bucketFn)
 		if len(buckets) > 0 {
 			for _, name := range buckets {
 				if err := bucket.PingBucket(ctx, name); err != nil {
@@ -411,7 +394,7 @@ func (p shadowFSSystemStatusProbe) HeadBucket(ctx context.Context) error {
 }
 
 func (p shadowFSSystemStatusProbe) PutGetDelete(ctx context.Context) error {
-	buckets := p.bucketNames()
+	buckets := shadowfs.DistinctBuckets(p.bucketFn)
 	if len(buckets) == 0 {
 		return p.putGetDeleteBucket(ctx, nil)
 	}
@@ -440,7 +423,7 @@ func (p shadowFSSystemStatusProbe) putGetDeleteBucket(ctx context.Context, opts 
 }
 
 func (p shadowFSSystemStatusProbe) ListPrefix(ctx context.Context) error {
-	buckets := p.bucketNames()
+	buckets := shadowfs.DistinctBuckets(p.bucketFn)
 	if len(buckets) == 0 {
 		return p.backend.ListFunc(ctx, ".skadia/status-probe/", nil, func(string) error { return nil })
 	}
@@ -457,7 +440,7 @@ func (p shadowFSSystemStatusProbe) MultipartAbortDryRun(ctx context.Context) err
 		ListMultipartUploads(ctx context.Context, bucket, prefix string) error
 	}
 	if lister, ok := p.backend.(multipartLister); ok {
-		buckets := p.bucketNames()
+		buckets := shadowfs.DistinctBuckets(p.bucketFn)
 		if len(buckets) == 0 {
 			return lister.ListMultipartUploads(ctx, "", ".skadia/status-probe/")
 		}

@@ -864,7 +864,7 @@ func (j *ReconcileJob) checkS3Orphans(ctx context.Context, r *ReconcileResult) e
 	if j.s3 == nil {
 		return nil
 	}
-	buckets := j.allBuckets()
+	buckets := DistinctBuckets(j.bucketFn)
 	for _, bkt := range buckets {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -977,23 +977,6 @@ func s3OrphanKeys(page []string, known map[string]struct{}) []string {
 		orphans = append(orphans, key)
 	}
 	return orphans
-}
-
-// allBuckets returns the distinct S3 buckets used by the configured bucketFn.
-func (j *ReconcileJob) allBuckets() []string {
-	if j.bucketFn == nil {
-		return nil
-	}
-	seen := map[string]bool{}
-	var buckets []string
-	for _, ft := range UserFacingFileTypes {
-		b := j.bucketFn(ft)
-		if b != "" && !seen[b] {
-			seen[b] = true
-			buckets = append(buckets, b)
-		}
-	}
-	return buckets
 }
 
 // extractTagsFromPath extracts best-effort schema variables from an existing storage path.
