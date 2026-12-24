@@ -13,7 +13,8 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-// Reprocessing a leg and deleting it both need the leg and its parent. Each
+// Reprocessing a leg, deleting it, giving it a time zone and importing its
+// recording again need the leg and its parent. Each
 // must lock the lower ID first, whichever of the two it is.
 func TestLegAndParentAreLockedInIDOrder(t *testing.T) {
 	db, userID := activitiesParentTestDB(t)
@@ -33,6 +34,17 @@ func TestLegAndParentAreLockedInIDOrder(t *testing.T) {
 		}
 		return err
 	}
+	zone := func(ctx context.Context, tx pgx.Tx, leg string) error {
+		_, _, err := withParentZones(ctx, tx, userID, []string{leg}, []string{"Europe/Berlin"})
+		return err
+	}
+	reimport := func(ctx context.Context, tx pgx.Tx, leg string) error {
+		var parent string
+		if err := tx.QueryRow(ctx, `SELECT parent_id::text FROM activities WHERE id = $1`, leg).Scan(&parent); err != nil {
+			return err
+		}
+		return lockRecordingTx(ctx, tx, userID, parent)
+	}
 	for _, tc := range []struct {
 		name, parent, leg string
 		lock              func(context.Context, pgx.Tx, string) error
@@ -41,6 +53,10 @@ func TestLegAndParentAreLockedInIDOrder(t *testing.T) {
 		{"reprocess, leg lower", high, low, reprocess},
 		{"delete, parent lower", low, high, remove},
 		{"delete, leg lower", high, low, remove},
+		{"time zone, parent lower", low, high, zone},
+		{"time zone, leg lower", high, low, zone},
+		{"import, parent lower", low, high, reimport},
+		{"import, leg lower", high, low, reimport},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)

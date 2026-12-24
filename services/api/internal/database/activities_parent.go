@@ -111,6 +111,19 @@ func (db *DB) FindMultisportRecording(ctx context.Context, key *model.Activity) 
 	return db.GetActivity(ctx, ids[0])
 }
 
+// lockRecordingTx locks a multisport activity and its legs in id order, as
+// deletion, reprocessing and new time zones do. Writers of the whole and then
+// of its legs take it first, or they could wait for each other.
+func lockRecordingTx(ctx context.Context, tx pgx.Tx, userID, id string) error {
+	_, err := tx.Exec(ctx, `
+		SELECT 1 FROM activities WHERE user_id = $1 AND (id = $2 OR parent_id = $2)
+		ORDER BY id FOR NO KEY UPDATE`, userID, id)
+	if err != nil {
+		return fmt.Errorf("lock multisport recording: %w", err)
+	}
+	return nil
+}
+
 // BackfillRecordingIDs keeps identifiers already attached to a legacy leg
 // and lets uniqueness violations from unrelated activities reach the caller.
 // commutes are the file hashes of the legs that Strava marks as commutes. As
@@ -127,6 +140,9 @@ func (db *DB) BackfillRecordingIDs(ctx context.Context, id string, key *model.Ac
 			if err := LockUserTagAutomationLifecycleTx(ctx, tx, key.UserID); err != nil {
 				return err
 			}
+		}
+		if err := lockRecordingTx(ctx, tx, key.UserID, id); err != nil {
+			return err
 		}
 		var linked bool
 		err := tx.QueryRow(ctx, `
@@ -159,6 +175,9 @@ func (db *DB) BackfillRecordingIDs(ctx context.Context, id string, key *model.Ac
 // keep their current hash so the shared file still resolves by session index.
 func (db *DB) BeginMultisportReplacement(ctx context.Context, parent *model.Activity, hash string, oldHashes []string) error {
 	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		if err := lockRecordingTx(ctx, tx, parent.UserID, parent.ID); err != nil {
+			return err
+		}
 		tag, err := tx.Exec(ctx, `
 			UPDATE activities SET import_pending_hash = $4, rule_unavailable_sources = $5
 			WHERE user_id = $1 AND id = $2 AND file_hash = $3 AND import_pending_hash IS NULL`,
@@ -187,6 +206,9 @@ func (db *DB) BeginMultisportReplacement(ctx context.Context, parent *model.Acti
 // session identities together. A concurrent change to any leg aborts the swap.
 func (db *DB) ReplaceMultisportOriginal(ctx context.Context, parent *model.Activity, fileHash, fileID, format, filename string, oldHashes, newHashes []string) error {
 	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		if err := lockRecordingTx(ctx, tx, parent.UserID, parent.ID); err != nil {
+			return err
+		}
 		tag, err := tx.Exec(ctx, `
 			UPDATE activities SET file_hash = $4, file_id = NULLIF($5, '')::uuid,
 			    original_file_format = $6, original_filename = $7
