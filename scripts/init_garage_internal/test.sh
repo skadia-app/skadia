@@ -231,12 +231,12 @@ chmod +x "$metachar/scripts/init-garage.sh" "$metachar/scripts/lib/secure_temp.s
 cp "$tmp/bin/podman" "$metachar/bin/podman"
 cp "$tmp/bin/docker" "$metachar/bin/docker"
 cat > "$metachar/.env" <<'ENV'
-S3_ACCESS_KEY=custom-key
+S3_ACCESS_KEY="custom-key"
 # S3_SECRET_KEY=
-GARAGE_SECRET_KEY=abc&def|ghi\jkl
-SKADIA_STORAGE_MODE=s3-local-garage
+GARAGE_SECRET_KEY='abc&$HOME|ghi\jkl'
+SKADIA_STORAGE_MODE='s3-local-garage'
 STORAGE_BACKEND=s3
-SKADIA_S3_PROVIDER=local-garage
+SKADIA_S3_PROVIDER=local-garage  # compatibility hint
 ENV
 chmod 0600 "$metachar/.env"
 
@@ -245,7 +245,9 @@ export SKADIA_TEST_COMMAND_LOG="$metachar/commands.log"
 
 (cd "$metachar" && ./scripts/init-garage.sh --start >"$tmp/metachar-test.out")
 
-grep -Fq 'S3_SECRET_KEY=abc&def|ghi\jkl' "$metachar/.env" || fail "S3_SECRET_KEY metacharacters were not preserved"
+grep -Fxq "S3_SECRET_KEY='abc&\$HOME|ghi\\jkl'" "$metachar/.env" || fail "S3_SECRET_KEY metacharacters were not preserved"
+grep -Fxq 'GARAGE_ACCESS_KEY="custom-key"' "$metachar/.env" || fail "GARAGE_ACCESS_KEY was not copied as written"
+assert_contains "garage key import --yes -n skadia-dev-key custom-key " "$metachar/commands.log"
 rm -rf "$metachar"
 
 external="$(mktemp -d)"
@@ -384,6 +386,19 @@ grep -Fq "Garage initialization cannot run with external GARAGE_ENDPOINT=https:/
 if [ -f "$garage_endpoint_external/commands.log" ] && grep -Fq "compose --profile s3 up -d garage" "$garage_endpoint_external/commands.log"; then
     fail "init-garage started Garage with external GARAGE_ENDPOINT"
 fi
+
+printf '%s\n' SKADIA_STORAGE_MODE=s3-local-garage STORAGE_BACKEND=s3 SKADIA_S3_PROVIDER=local-garage 'S3_ACCESS_KEY="skadia-dev-key"' GARAGE_ACCESS_KEY=real-key S3_SECRET_KEY=real-secret > "$garage_endpoint_external/.env"
+(cd "$garage_endpoint_external" && ./scripts/init-garage.sh --start >"$garage_endpoint_external/out" 2>&1) || fail "init-garage failed with a placeholder next to the real key"
+assert_env_matches "$garage_endpoint_external/.env" S3_ACCESS_KEY '^real-key$'
+assert_env_matches "$garage_endpoint_external/.env" GARAGE_ACCESS_KEY '^real-key$'
+
+printf 'SKADIA_STORAGE_MODE=s3-local-garage\nS3_SECRET_KEY=""\nS3_SECRET_KEY=original\n' > "$garage_endpoint_external/.env"
+cp "$garage_endpoint_external/.env" "$garage_endpoint_external/before"
+if (cd "$garage_endpoint_external" && ./scripts/init-garage.sh --start >"$garage_endpoint_external/out" 2>&1); then
+    fail "init-garage accepted two values for one key"
+fi
+assert_contains "more than once in different ways: S3_SECRET_KEY" "$garage_endpoint_external/out"
+cmp "$garage_endpoint_external/before" "$garage_endpoint_external/.env" || fail "init-garage changed an ambiguous .env"
 rm -rf "$garage_endpoint_external"
 
 echo "init-garage internal tests passed"

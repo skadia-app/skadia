@@ -17,6 +17,8 @@ _secure_env_warn_windows_mode_once() {
     local mode="$2"
     if [ "${_SECURE_ENV_WINDOWS_MODE_WARNED:-false}" != "true" ]; then
         _SECURE_ENV_WINDOWS_MODE_WARNED=true
+        # A caller that edits a copy names the file the user knows.
+        file="${SECURE_ENV_LABEL:-$file}"
         echo "WARN: $file permissions are ${mode:-non-POSIX} on Windows; POSIX 0600 is not enforced by Windows filesystems. Ensure $file is on an ACL-protected drive (NTFS/ReFS) restricted to your user." >&2
     fi
 }
@@ -67,16 +69,71 @@ secure_env_ensure_private() {
     fi
 }
 
+# secure_env_get_raw FILE KEY — prints the text after "=" as it is written. Use
+# it to copy or edit a value, so that quotes, escapes and "$" keep their meaning.
+secure_env_get_raw() {
+    local line
+    line="$(grep -m 1 "^$2=" "$1" 2>/dev/null)" || return 0
+    line="${line%$'\r'}"
+    printf '%s\n' "${line#*=}"
+}
+
+# secure_env_get FILE KEY — prints the value without quotes and comment. Use it to
+# decide, compare and display. "$" is not expanded.
 secure_env_get() {
-    local file="$1"
-    local key="$2"
-    grep "^${key}=" "$file" 2>/dev/null | head -1 | cut -d= -f2- || true
+    _secure_env_value "$(secure_env_get_raw "$1" "$2")"
 }
 
 secure_env_is_set() {
-    local file="$1"
-    local key="$2"
-    grep -q "^${key}=.\+" "$file" 2>/dev/null
+    [ -n "$(secure_env_get "$1" "$2")" ]
+}
+
+# secure_env_require_unique_keys FILE — fails when FILE defines a key more than
+# once with different text. Compose uses the last definition and secure_env_get
+# the first one, so a caller could take a secret for missing and replace it.
+secure_env_require_unique_keys() {
+    local keys
+    [ -f "$1" ] || return 0
+    keys="$(awk '
+        /^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*=/ {
+            sub(/\r$/, "")
+            sub(/^[[:space:]]+/, "")
+            key = substr($0, 1, index($0, "=") - 1)
+            if (!(key in line)) line[key] = $0
+            else if (line[key] != $0 && !reported[key]++) printf " %s", key
+        }' "$1")"
+    [ -n "$keys" ] || return 0
+    echo "ERROR: ${SECURE_ENV_LABEL:-$1} defines these keys more than once in different ways:$keys" >&2
+    echo "Keep one line for each of them, then run this script again." >&2
+    return 1
+}
+
+# _secure_env_value TEXT — prints the value of the TEXT after "=". Text that is
+# not fully understood (open quote, other escapes such as \n) is printed as it is.
+_secure_env_value() {
+    local text="$1"
+    local value
+    local single="^[[:space:]]*'([^']*)'[[:space:]]*(#.*)?\$"
+    local double='^[[:space:]]*"(([^"\]|\\["\$])*)"[[:space:]]*(#.*)?$'
+
+    if [[ "$text" =~ $single ]]; then
+        text="${BASH_REMATCH[1]}"
+    elif [[ "$text" =~ $double ]]; then
+        text="${BASH_REMATCH[1]}"
+        value=""
+        while [[ "$text" == *\\* ]]; do
+            value+="${text%%\\*}"
+            text="${text#*\\}"
+            value+="${text:0:1}"
+            text="${text:1}"
+        done
+        text="$value$text"
+    elif [[ ! "$text" =~ ^[[:space:]]*[\"\'] ]]; then
+        text="${text%%[[:space:]]#*}"
+        text="${text#"${text%%[![:space:]]*}"}"
+        text="${text%"${text##*[![:space:]]}"}"
+    fi
+    printf '%s\n' "$text"
 }
 
 secure_env_tmp_dir_for_file() {
@@ -99,11 +156,19 @@ secure_env_set() {
     local key="$2"
     local value="$3"
     local quiet="${4:-false}"
+    local lines
     local tmpdir
     local tmp
     local value_file
 
     secure_env_ensure_private "$file" "$quiet"
+    # A line that already has this value keeps its quotes and comment. An empty
+    # value is always written: Compose can take the comment in "KEY= # x" for it.
+    lines="$(grep "^${key}=" "$file" 2>/dev/null || true)"
+    if [ -n "$value" ] && [ "$(secure_env_get "$file" "$key")" = "$value" ]; then
+        [[ "$lines" == *$'\n'* ]] || return 0
+        value="$(secure_env_get_raw "$file" "$key")"
+    fi
     tmpdir="$(secure_env_tmp_dir_for_file "$file")"
     tmp="$tmpdir/env"
     value_file="$tmpdir/value"
