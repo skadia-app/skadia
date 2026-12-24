@@ -1923,23 +1923,14 @@ else
     echo "  2) Local S3 via Garage (S3 API on this machine, included in Skadia; initialized at the end of setup)"
     echo "  3) External S3-compatible endpoint (you provide endpoint, buckets, and credentials)"
     echo ""
-    _storage_current="$STORAGE_STATE"
-    if $_new_install; then
-        _storage_current="local"
-    elif [ "$STORAGE_STATE" = "invalid" ]; then
-        case "$STORAGE_IN_USE:$(env_get "SKADIA_S3_PROVIDER"):$(env_get "SKADIA_STORAGE_MODE")" in
-            *:*:s3-local-garage|s3:local-garage:*) _storage_current="s3-local-garage" ;;
-            *:*:s3-external|s3:external:*) _storage_current="s3-external" ;;
-        esac
-    fi
-    ask_choice "Storage backend" "$_storage_current" local s3-local-garage s3-external
+    ask_choice "Storage backend" "$($_new_install && echo local || echo "$STORAGE_IN_USE")" local s3-local-garage s3-external
     STORAGE="$ANSWER"
 fi
 
 if ! $_storage_kept; then
     # A backend set by the user stays, unless it needs the S3 storage that is left.
     case "$(env_get "GDPR_ARTIFACT_BACKEND"):$STORAGE_IN_USE:$STORAGE" in
-        :*|s3:s3:local) env_set "GDPR_ARTIFACT_BACKEND" "auto" ;;
+        :*|s3:s3-*:local) env_set "GDPR_ARTIFACT_BACKEND" "auto" ;;
     esac
     [ "$STORAGE" = "local" ] || storage_set_missing_buckets
 fi
@@ -1989,10 +1980,11 @@ case "$STORAGE" in
 esac
 
 STORAGE_BACKEND_AFTER="$(env_get "STORAGE_BACKEND")"
-if ! $_new_install && [ "$STORAGE_IN_USE" != "$STORAGE_BACKEND_AFTER" ]; then
+_storage_backend_before="${STORAGE_IN_USE%%-*}"
+if ! $_new_install && [ "$_storage_backend_before" != "$STORAGE_BACKEND_AFTER" ]; then
     STORAGE_MIGRATION_REQUIRED=true
     STORAGE_MIGRATION_TARGET="$STORAGE_BACKEND_AFTER"
-    warn "Storage backend changed from $STORAGE_IN_USE to $STORAGE_BACKEND_AFTER."
+    warn "Storage backend changed from $_storage_backend_before to $STORAGE_BACKEND_AFTER."
     warn "setup.sh updated .env only; it did not migrate existing files."
     warn "Keep the API stopped, back up the database and storage, then run migrate-storage before the next start."
 fi
@@ -2471,6 +2463,7 @@ install_setup_files
 step "Step 17: Local Garage initialization"
 
 GARAGE_INIT_DONE=false
+_garage_started=false
 if ! $GARAGE_INIT_REQUIRED; then
     skipped "Garage initialization (local Garage S3 not selected)"
 else
@@ -2505,6 +2498,7 @@ else
     if $_run_garage_init; then
         if SKADIA_CONTAINER_RUNTIME="$RUNTIME" "$PROJECT_ROOT/scripts/init-garage.sh" --start; then
             GARAGE_INIT_DONE=true
+            _garage_started=true
             ok "Garage initialized."
         elif $QUIET; then
             error "Garage initialization failed — fix the error above, then run ./scripts/init-garage.sh --start."
@@ -2558,37 +2552,40 @@ fi
 echo ""
 echo "  Next steps:"
 echo "    1. Review .env for additional settings"
-if $STORAGE_MIGRATION_REQUIRED; then
-    _next_step=2
-    if $GARAGE_INIT_REQUIRED && ! $GARAGE_INIT_DONE; then
-        echo "    $_next_step. Initialize Garage:      ./scripts/init-garage.sh --start"
-        _next_step=$((_next_step + 1))
-    fi
-    echo "    $_next_step. Keep API stopped:       ./scripts/compose.sh stop api ml"
-    _next_step=$((_next_step + 1))
-    echo "    $_next_step. Run storage dry-run:    ./scripts/compose.sh run --rm api /api migrate-storage -target=$STORAGE_MIGRATION_TARGET --dry-run"
-    _next_step=$((_next_step + 1))
-    echo "    $_next_step. Run storage migration: ./scripts/compose.sh run --rm api /api migrate-storage -target=$STORAGE_MIGRATION_TARGET"
-    _next_step=$((_next_step + 1))
-    if [ "$STORAGE_MIGRATION_TARGET" = "local" ] && storage_is_garage_endpoint "$(storage_effective S3_ENDPOINT)"; then
-        echo "    $_next_step. Disconnect Garage:      After a complete migration, empty S3_ENDPOINT and GARAGE_ENDPOINT in .env"
-        _next_step=$((_next_step + 1))
-    fi
-    echo "    $_next_step. Start services:         ./scripts/compose.sh up -d --build --remove-orphans"
-    _next_step=$((_next_step + 1))
-    echo "    $_next_step. Open in browser:        $DOMAIN_URL"
-    _next_step=$((_next_step + 1))
-    echo "    $_next_step. Verify SMTP:            Admin UI > System > Email > Send Test Email"
-elif $GARAGE_INIT_REQUIRED && ! $GARAGE_INIT_DONE; then
-    echo "    2. Initialize Garage: ./scripts/init-garage.sh --start"
-    echo "    3. Start services:    ./scripts/compose.sh up -d --build --remove-orphans"
-    echo "    4. Open in browser:   $DOMAIN_URL"
-    echo "    5. Verify SMTP:       Admin UI > System > Email > Send Test Email"
-else
-    echo "    2. Start services:  ./scripts/compose.sh up -d --build --remove-orphans"
-    echo "    3. Open in browser: $DOMAIN_URL"
-    echo "    4. Verify SMTP:     Admin UI > System > Email > Send Test Email"
+_next_steps=()
+add_next_step() { _next_steps+=("$1:" "$2"); } # LABEL COMMAND
+if $GARAGE_INIT_REQUIRED && ! $GARAGE_INIT_DONE; then
+    add_next_step "Initialize Garage" "./scripts/init-garage.sh --start"
+    _garage_started=true
 fi
+if $STORAGE_MIGRATION_REQUIRED; then
+    _garage_is_source=false
+    if [ "$STORAGE_MIGRATION_TARGET" = "local" ] && storage_is_garage_endpoint "$(storage_effective S3_ENDPOINT)"; then
+        _garage_is_source=true
+    fi
+    add_next_step "Keep API stopped" "./scripts/compose.sh stop api ml"
+    # Running the API does not start Garage. As the source, Garage is no longer in
+    # COMPOSE_PROFILES either.
+    if $_garage_is_source || { $GARAGE_INIT_REQUIRED && ! $_garage_started; }; then
+        add_next_step "Start Garage" "./scripts/compose.sh --profile s3 up -d garage"
+    fi
+    add_next_step "Run storage dry-run" "./scripts/compose.sh run --rm api /api migrate-storage -target=$STORAGE_MIGRATION_TARGET --dry-run"
+    add_next_step "Run storage migration" "./scripts/compose.sh run --rm api /api migrate-storage -target=$STORAGE_MIGRATION_TARGET"
+    if $_garage_is_source; then
+        add_next_step "Disconnect Garage" "After a complete migration, empty S3_ENDPOINT and GARAGE_ENDPOINT in .env"
+        add_next_step "Stop Garage" "./scripts/compose.sh --profile s3 stop garage"
+    fi
+fi
+add_next_step "Start services" "./scripts/compose.sh up -d --build --remove-orphans"
+add_next_step "Open in browser" "$DOMAIN_URL"
+add_next_step "Verify SMTP" "Admin UI > System > Email > Send Test Email"
+_width=0
+for ((i = 0; i < ${#_next_steps[@]}; i += 2)); do
+    [ "${#_next_steps[i]}" -le "$_width" ] || _width="${#_next_steps[i]}"
+done
+for ((i = 0; i < ${#_next_steps[@]}; i += 2)); do
+    printf '    %d. %-*s %s\n' "$((i / 2 + 2))" "$_width" "${_next_steps[i]}" "${_next_steps[i + 1]}"
+done
 if $LLM_ENABLED; then
     echo ""
     echo "  Local LLM: no model is included. After the first start, download one with"

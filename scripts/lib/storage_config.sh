@@ -11,7 +11,7 @@ set -euo pipefail
 # Set by storage_resolve:
 #   STORAGE_STATE    local, s3-local-garage, s3-external or invalid
 #   STORAGE_PROBLEM  why the state is invalid
-#   STORAGE_IN_USE   local or s3: where existing files are. A guess for an
+#   STORAGE_IN_USE   where existing files are: STORAGE_STATE, or a guess for an
 #                    invalid state.
 STORAGE_STATE=""
 STORAGE_PROBLEM=""
@@ -82,6 +82,16 @@ storage_resolve() {
         *:s3:*|*:*:local-garage|*:*:external) STORAGE_IN_USE="s3" ;;
         *) STORAGE_IN_USE="local" ;;
     esac
+    if [ "$STORAGE_IN_USE" = "s3" ]; then
+        STORAGE_IN_USE="s3-external"
+        case "$mode:$provider" in
+            s3-local-garage:*) STORAGE_IN_USE="s3-local-garage" ;;
+            s3-external:*) ;;
+            *:local-garage) STORAGE_IN_USE="s3-local-garage" ;;
+            *:external) ;;
+            *) if storage_is_garage_endpoint "$endpoint"; then STORAGE_IN_USE="s3-local-garage"; fi ;;
+        esac
+    fi
 
     if [ -n "$mode" ]; then
         STORAGE_STATE="$mode"
@@ -147,7 +157,7 @@ storage_set_missing_buckets() {
 # Garage mode. An external GARAGE_ENDPOINT is kept only if Garage already uses it.
 _storage_set_garage_connection() {
     if ! env_is_set S3_ENDPOINT && env_is_set GARAGE_ENDPOINT \
-        && { [ "$STORAGE_STATE" = "s3-local-garage" ] || storage_is_garage_endpoint "$(env_get GARAGE_ENDPOINT)"; }; then
+        && { [ "$STORAGE_IN_USE" = "s3-local-garage" ] || storage_is_garage_endpoint "$(env_get GARAGE_ENDPOINT)"; }; then
         env_set S3_ENDPOINT "$(env_get_raw GARAGE_ENDPOINT)"
     fi
     storage_set_missing S3_ENDPOINT S3_REGION S3_FORCE_PATH_STYLE
@@ -156,7 +166,7 @@ _storage_set_garage_connection() {
 # storage_apply_local — a Garage installation keeps its connection in S3_*, so
 # that "migrate-storage -target=local" can still read the stored files.
 storage_apply_local() {
-    if [ "$STORAGE_STATE" = "s3-local-garage" ]; then
+    if [ "$STORAGE_IN_USE" = "s3-local-garage" ]; then
         _storage_set_garage_connection
         _storage_copy_garage_credential "$(storage_credential_key ACCESS_KEY)"
         _storage_copy_garage_credential "$(storage_credential_key SECRET_KEY)"

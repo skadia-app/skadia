@@ -1174,8 +1174,45 @@ test_switch_from_garage_to_local_keeps_the_migration_source() {
     assert_no_env_key "$tmp/.env" "S3_SECRET_KEY"
     assert_not_contains "own-key" "$tmp/out"
     assert_not_contains "file-secret" "$tmp/out"
-    assert_contains "migrate-storage -target=local" "$tmp/out"
-    assert_contains "After a complete migration, empty S3_ENDPOINT and GARAGE_ENDPOINT" "$tmp/out"
+    # Garage has left COMPOSE_PROFILES but is still needed as the source.
+    assert_env "$tmp/.env" "COMPOSE_PROFILES" "full-local-data"
+    assert_next_steps "$tmp" <<'TXT'
+Keep API stopped:      ./scripts/compose.sh stop api ml
+Start Garage:          ./scripts/compose.sh --profile s3 up -d garage
+Run storage dry-run:   ./scripts/compose.sh run --rm api /api migrate-storage -target=local --dry-run
+Run storage migration: ./scripts/compose.sh run --rm api /api migrate-storage -target=local
+Disconnect Garage:     After a complete migration, empty S3_ENDPOINT and GARAGE_ENDPOINT in .env
+Stop Garage:           ./scripts/compose.sh --profile s3 stop garage
+Start services:        ./scripts/compose.sh up -d --build --remove-orphans
+Open in browser:       http://localhost:8080
+Verify SMTP:           Admin UI > System > Email > Send Test Email
+TXT
+}
+
+test_next_steps_start_garage_only_if_it_does_not_run() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    install_fake_init_garage "$tmp"
+    write_completed_local_env "$tmp/.env"
+    # Local storage again after an earlier time with Garage.
+    printf '%s\n' S3_ENDPOINT=http://garage:3900 S3_ACCESS_KEY=own-key S3_SECRET_KEY=own-secret >> "$tmp/.env"
+    cp "$tmp/.env" "$tmp/local"
+    mkdir -p "$tmp/data/garage/meta"
+    : > "$tmp/data/garage/meta/cluster_layout"
+    # Reconfigure: mode, DB type, profile, ML n, LLM n, storage 2 (Garage), SMTP
+    # skip, registration, admin skip; then the initialization.
+    local answers=$'\n\n\nn\nn\n2\n2\n\n2\n'
+
+    run_setup_interactive_input "$tmp" "$answers"$'n\n' --reconfigure
+    assert_contains "3. Start Garage:          ./scripts/compose.sh --profile s3 up -d garage" "$tmp/out"
+    assert_not_contains "Stop Garage" "$tmp/out"
+
+    cp "$tmp/local" "$tmp/.env"
+    run_setup_interactive_input "$tmp" "$answers"$'y\n' --reconfigure
+    assert_contains "Garage initialized." "$tmp/out"
+    assert_contains "3. Run storage dry-run:" "$tmp/out"
+    assert_not_contains "Start Garage" "$tmp/out"
 }
 
 test_reconfigure_storage_backend_change_prints_offline_migration_steps() {
@@ -1213,9 +1250,9 @@ ENV
     assert_env "$tmp/.env" "STORAGE_BACKEND" "s3"
     assert_contains "Storage backend changed from local to s3." "$tmp/out"
     assert_contains "setup.sh updated .env only; it did not migrate existing files." "$tmp/out"
-    assert_contains "Run storage dry-run:    ./scripts/compose.sh run --rm api /api migrate-storage -target=s3 --dry-run" "$tmp/out"
+    assert_contains "Run storage dry-run:   ./scripts/compose.sh run --rm api /api migrate-storage -target=s3 --dry-run" "$tmp/out"
     assert_contains "Run storage migration: ./scripts/compose.sh run --rm api /api migrate-storage -target=s3" "$tmp/out"
-    assert_contains "Start services:         ./scripts/compose.sh up -d --build --remove-orphans" "$tmp/out"
+    assert_contains "Start services:        ./scripts/compose.sh up -d --build --remove-orphans" "$tmp/out"
 }
 
 test_reconfigure_legacy_missing_storage_defaults_to_local_for_migration_warning() {
@@ -2251,6 +2288,14 @@ setup_files_snapshot() {
 
 assert_no_setup_leftovers() {
     [ -z "$(find "$1" -name '.env.setup.*' -o -name '.*.tmp.*')" ] || fail "leftovers: $(find "$1" -name '.*')"
+}
+
+# Compares the next steps after "Review .env" with stdin and their numbers with
+# 2, 3, 4 ...
+assert_next_steps() {
+    local want
+    want="$(awk '{ printf "    %d. %s\n", NR + 1, $0 }')"
+    diff <(printf '%s\n' "$want") <(sed -n '/Review .env for/,/^$/p' "$1/out" | sed '1d;$d') || fail "unexpected next steps"
 }
 
 assert_setup_changed_nothing() {
