@@ -2,11 +2,12 @@
 import { useTranslation } from 'react-i18next'
 import type { OSMStatus } from '@/api/osm'
 import { osmCategoryLabel } from '@/lib/osmCategoryLabels'
+import { fmtNumber } from '@/lib/format'
 
 function OsmStatCard({ value, label }: { value: number; label: string }) {
   return (
     <div className="bg-neutral-50 dark:bg-neutral-800/50 rounded-lg py-2 px-1">
-      <div className="text-base font-bold text-neutral-900 dark:text-neutral-100">{value.toLocaleString()}</div>
+      <div className="text-base font-bold text-neutral-900 dark:text-neutral-100">{fmtNumber(value)}</div>
       <div className="text-xs text-neutral-500 dark:text-neutral-400">{label}</div>
     </div>
   )

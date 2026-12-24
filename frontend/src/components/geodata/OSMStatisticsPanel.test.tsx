@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
+import { i18n } from '@/i18n/i18n'
 import type { OSMStatus } from '@/api/osm'
 import { OSMStatisticsPanel } from './OSMStatisticsPanel'
 
@@ -29,6 +30,15 @@ describe('OSMStatisticsPanel', () => {
     expect(screen.getByText('Gipfel')).toBeInTheDocument()
     expect(screen.getByText('Unbekannte Kategorie')).toBeInTheDocument()
     expect(screen.queryByText('custom_osm_key')).not.toBeInTheDocument()
+  })
+
+  it('groups digits in the way of the app language', async () => {
+    await i18n.changeLanguage('de')
+    const { rerender } = render(<OSMStatisticsPanel status={status({ ways: 1234567 })} />)
+    expect(screen.getByText('1.234.567')).toBeInTheDocument()
+    await i18n.changeLanguage('en')
+    rerender(<OSMStatisticsPanel status={status({ ways: 1234567 })} />)
+    expect(screen.getByText('1,234,567')).toBeInTheDocument()
   })
 
   it('says when no map data is imported', () => {

@@ -12,14 +12,11 @@ import { triggerNativeDownload } from '@/api/client'
 import { FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { useToast } from '@/lib/toast'
 import { abortableSleep } from './abortableSleep'
-import { fmtBytes } from '@/lib/format'
+import { fmtBytes, fmtDateTimeMedium } from '@/lib/format'
 
 function formatExportExpiry(iso: string | undefined, locale: string): string | null {
   if (!iso) return null
-  return new Intl.DateTimeFormat(locale, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(new Date(iso))
+  return fmtDateTimeMedium(new Date(iso), undefined, locale)
 }
 
 export default function DataExportControls() {

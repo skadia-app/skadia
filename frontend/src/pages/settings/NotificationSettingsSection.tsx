@@ -6,6 +6,7 @@ import { useToast } from '@/lib/toast'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { useUser } from '@/providers/UserProvider'
 import { localeForLanguage } from '@/i18n/languages'
+import { fmtDateNumeric } from '@/lib/format'
 
 const NOTIFICATION_TOGGLES = [
   { key: 'notify_enrichment' as NotifyKey, translationKey: 'enrichment' },
@@ -99,7 +100,7 @@ export function NotificationSettingsSection() {
                       (device.platform === 'ios' ? 'iPhone/iPad' : t('settings.notifications.androidDevice'))}
                   </span>
                   <span className="text-xs text-neutral-400 flex-shrink-0">
-                    {new Date(device.created_at).toLocaleDateString(localeForLanguage(locale))}
+                    {fmtDateNumeric(device.created_at, undefined, localeForLanguage(locale))}
                   </span>
                 </div>
                 <button

@@ -22,6 +22,7 @@ import { localeForLanguage, isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18
 import { getJobNotificationTitle } from '@/lib/jobLabels'
 import { areaRequestNotification } from '@/components/geodata/areaRequestNotifications'
 import { plannedChangeNotification } from '@/components/geodata/geodataLabels'
+import { fmtDate } from '@/lib/format'
 
 export interface NotificationItem {
   id: string
@@ -271,10 +272,15 @@ export default function NotificationCenter() {
                           </p>
                         )}
                         <p className="text-xs text-neutral-400 mt-0.5">
-                          {new Date(n.created_at).toLocaleString(localeForLanguage(language), {
-                            dateStyle: 'short',
-                            timeStyle: 'short',
-                          })}
+                          {fmtDate(
+                            n.created_at,
+                            {
+                              dateStyle: 'short',
+                              timeStyle: 'short',
+                            },
+                            undefined,
+                            localeForLanguage(language),
+                          )}
                         </p>
                       </div>
                       <button

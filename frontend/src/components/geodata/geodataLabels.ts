@@ -15,11 +15,7 @@ import {
   geodataApiStatus,
 } from '@/api/geodata'
 import { addDays, dayIn, knownZone } from '@/lib/accountDay'
-import { fmtBytes, formatList } from '@/lib/format'
-
-function locale(): string {
-  return i18n.language || 'de'
-}
+import { fmtBytes, formatList, activeLocale, fmtDate, fmtDateCompact } from '@/lib/format'
 
 function textOr(key: string, fallback: string, params?: Record<string, unknown>): string {
   return i18n.exists(key) ? i18n.t(key, params ?? {}) : fallback
@@ -42,7 +38,7 @@ export function formatDate(iso: string | null | undefined): string {
   if (!iso) return i18n.t('geodata.none')
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return i18n.t('geodata.none')
-  return new Intl.DateTimeFormat(locale(), { day: '2-digit', month: '2-digit', year: 'numeric' }).format(d)
+  return fmtDateCompact(d)
 }
 
 /** Date and time, e.g. "Mo., 14.12., 04:00". */
@@ -50,14 +46,14 @@ export function formatDateTime(iso: string | null | undefined, now: Date = new D
   if (!iso) return i18n.t('geodata.none')
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return i18n.t('geodata.none')
-  return new Intl.DateTimeFormat(locale(), {
+  return fmtDate(d, {
     weekday: 'short',
     day: '2-digit',
     month: '2-digit',
     year: d.getFullYear() !== now.getFullYear() ? 'numeric' : undefined,
     hour: '2-digit',
     minute: '2-digit',
-  }).format(d)
+  })
 }
 
 const DAY_MS = 86_400_000
@@ -71,12 +67,12 @@ export function earliestPlanDay(now: Date = new Date(), timeZone?: string | null
 
 /** A calendar day as text, without the year when `withYear` is false (no zone shift). */
 function formatCalendarDay(y: number, m: number, d: number, withYear: boolean): string {
-  return new Intl.DateTimeFormat(locale(), {
+  return fmtDate(new Date(Date.UTC(y, m - 1, d)), {
     day: '2-digit',
     month: '2-digit',
     year: withYear ? 'numeric' : undefined,
     timeZone: 'UTC',
-  }).format(new Date(Date.UTC(y, m - 1, d)))
+  })
 }
 
 /** A day `YYYY-MM-DD` as text, e.g. "15.07.2027". */
@@ -101,12 +97,12 @@ export function formatPlannedDay(iso: string, timeZone?: string | null, now: Dat
   if (Number.isNaN(at.getTime())) return i18n.t('geodata.none')
   const zone = knownZone(timeZone)
   const sameYear = dayIn(at, zone).slice(0, 4) === dayIn(now, zone).slice(0, 4)
-  return new Intl.DateTimeFormat(locale(), {
+  return fmtDate(at, {
     day: '2-digit',
     month: '2-digit',
     year: sameYear ? undefined : 'numeric',
     timeZone: zone,
-  }).format(at)
+  })
 }
 
 /** What a planned change carries about its day. */
@@ -135,14 +131,14 @@ export function formatPlannedChangeDay(
   if (zone) return formatPlannedDay(change.run_at, zone, now)
   const at = new Date(change.run_at)
   if (Number.isNaN(at.getTime())) return i18n.t('geodata.none')
-  return new Intl.DateTimeFormat(locale(), {
+  return fmtDate(at, {
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
     timeZoneName: 'short',
-  }).format(at)
+  })
 }
 
 /** Planned changes in the order they run (by instant, not by the text of `run_at`). */
@@ -326,7 +322,7 @@ export function regionName(r: RegionNameInput): string {
   const key = `geodata.regions.${r.id}`
   if (i18n.exists(key)) return i18n.t(key)
   if (r.iso?.length === 1) {
-    const name = displayNamesFor(locale())?.of(r.iso[0].toUpperCase())
+    const name = displayNamesFor(activeLocale())?.of(r.iso[0].toUpperCase())
     if (name) return name
   }
   // Older catalogues and saved default labels can still contain line breaks.
@@ -845,7 +841,7 @@ function areaList(value: unknown, areaLabel: (id: string) => string): string {
 
 /** Country name of an ISO 3166-1 alpha-2 code in the UI language; the code itself when unknown. */
 export function countryName(code: string): string {
-  return displayNamesFor(locale())?.of(code.toUpperCase()) ?? code
+  return displayNamesFor(activeLocale())?.of(code.toUpperCase()) ?? code
 }
 
 /** Readable text of a plan warning. */

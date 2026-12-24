@@ -10,6 +10,7 @@ import {
   type TaskRun,
   type TaskSchedule,
 } from '@/api/tasks'
+import { fmtDate, fmtDateCompact, fmtDateTime, fmtTime } from '@/lib/format'
 
 /** i18n prefix of a task: dots in the key become underscores. */
 export function taskCatalogPrefix(taskKey: string): string {
@@ -244,10 +245,6 @@ export function getScheduleFailure(
   return getFailure(lastRun, schedule.last_error)
 }
 
-function locale(): string {
-  return i18n.language || 'de'
-}
-
 export interface FormatRunTimeOptions {
   /** Append the viewer's zone, for times shown next to a schedule's own zone. */
   withZone?: boolean
@@ -260,7 +257,7 @@ export function formatRunTime(iso: string | null | undefined, options: FormatRun
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return i18n.t('tasks.empty')
   const now = options.now ?? new Date()
-  return new Intl.DateTimeFormat(locale(), {
+  return fmtDate(d, {
     weekday: 'short',
     day: '2-digit',
     month: '2-digit',
@@ -268,7 +265,7 @@ export function formatRunTime(iso: string | null | undefined, options: FormatRun
     hour: '2-digit',
     minute: '2-digit',
     timeZoneName: options.withZone ? 'short' : undefined,
-  }).format(d)
+  })
 }
 
 /**
@@ -284,7 +281,7 @@ export function formatDueTime(
   if (Number.isNaN(d.getTime())) return null
   const sameDay = d.toDateString() === now.toDateString()
   if (!sameDay) return { time: formatRunTime(iso, { now }), sameDay }
-  return { time: new Intl.DateTimeFormat(locale(), { hour: '2-digit', minute: '2-digit' }).format(d), sameDay }
+  return { time: fmtTime(d), sameDay }
 }
 
 /** Duration between two instants, `end` defaulting to now. */
@@ -305,7 +302,7 @@ export function formatDuration(startIso: string, endIso?: string | null, now: nu
 export function weekdayName(isoWeekday: number, style: 'short' | 'long' = 'short'): string {
   // 2024-01-01 was a Monday.
   const d = new Date(Date.UTC(2024, 0, isoWeekday))
-  return new Intl.DateTimeFormat(locale(), { weekday: style, timeZone: 'UTC' }).format(d)
+  return fmtDate(d, { weekday: style, timeZone: 'UTC' })
 }
 
 /**
@@ -339,14 +336,7 @@ export function describeTiming(timing: ScheduleTiming, fallbackZone = 'UTC'): st
     case 'once': {
       if (!timing.run_at) return i18n.t('tasks.empty')
       const at = new Date(timing.run_at)
-      const datetime = new Intl.DateTimeFormat(locale(), {
-        day: '2-digit',
-        month: '2-digit',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-        timeZone: zone,
-      }).format(at)
+      const datetime = fmtDateTime(at, zone)
       return i18n.t('tasks.timing.once', { datetime, zone })
     }
     case 'event': {
@@ -365,12 +355,7 @@ export function describeTiming(timing: ScheduleTiming, fallbackZone = 'UTC'): st
 export function formatDateOnly(date: string): string {
   const [y, m, d] = date.split('-').map(Number)
   if (!y || !m || !d) return date
-  return new Intl.DateTimeFormat(locale(), {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    timeZone: 'UTC',
-  }).format(new Date(Date.UTC(y, m - 1, d)))
+  return fmtDateCompact(new Date(Date.UTC(y, m - 1, d)), 'UTC')
 }
 
 /**

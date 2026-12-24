@@ -42,7 +42,7 @@ describe('ZoneTable unit preferences', () => {
 
     expect(screen.getByText('High (mph)')).toBeInTheDocument()
     expect(screen.getByLabelText('Upper bound for zone 1')).toHaveValue(11.2)
-    expect(screen.getByText('11.3')).toBeInTheDocument()
+    expect(screen.getByText('11,3')).toBeInTheDocument()
     expect(screen.getByLabelText('Upper bound for zone 2')).toHaveValue(22.4)
     expect(screen.queryByDisplayValue('18')).not.toBeInTheDocument()
     expect(screen.queryByDisplayValue('36')).not.toBeInTheDocument()
