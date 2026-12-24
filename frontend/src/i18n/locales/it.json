@@ -2589,7 +2589,7 @@
       "warnings": {
         "ascentNotAchieved": {
           "title": "Obiettivo di salita non raggiungibile",
-          "message": "La salita richiesta non è possibile in quest'area. Viene mostrato il suggerimento più vicino."
+          "message": "La salita richiesta non è possibile in quest'area. Vengono mostrati i suggerimenti più vicini."
         },
         "distanceNotAchieved": {
           "title": "Obiettivo distanza non raggiungibile",
