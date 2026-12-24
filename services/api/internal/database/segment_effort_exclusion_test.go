@@ -1,6 +1,8 @@
 package database
 
 import (
+	"fmt"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -177,6 +179,137 @@ func TestEffortsOfMultisportLegsCountEach(t *testing.T) {
 	if got := f.leaderboard(); !slices.Equal(got, []string{first, second}) {
 		t.Fatalf("leaderboard = %v", got)
 	}
+}
+
+// The primary of a group can be a multisport activity. Its legs then come before
+// the other recordings, and a rule compares them with each other.
+func TestEffortsOfGroupedMultisportActivity(t *testing.T) {
+	f := newEffortCountingFixture(t)
+	riderID := f.user()
+	later := effortTestStart.Add(time.Hour)
+	whole := f.activity(riderID, "private", effortTestStart)
+	first, second := f.activity(riderID, "private", effortTestStart), f.activity(riderID, "public", later)
+	f.exec(`UPDATE activities SET parent_id = $1 WHERE id = ANY($2::uuid[])`, whole, []string{first, second})
+	device := f.activity(riderID, "public", effortTestStart)
+	f.group(riderID, whole, device)
+	// The second device was stored first and has the same times.
+	f.effort(device, effortTestStart, 60)
+	f.effort(device, later, 70)
+	f.effort(first, effortTestStart, 60)
+	f.effort(second, later, 70)
+	f.rank()
+	if got := f.leaderboard(); !slices.Equal(got, []string{second}) {
+		t.Errorf("leaderboard = %v, want the public leg %s", got, second)
+	}
+	if got := f.ownTimes(riderID); !slices.Equal(got, []int{60, 70}) {
+		t.Errorf("own times = %v", got)
+	}
+	f.wantRuleRanks("before", riderID, map[string]string{first: "1 ", second: "2 ", device: "1 2 "})
+	f.setExcluded(true, first)
+	f.wantRuleRanks("without the first leg", riderID, map[string]string{first: "1 ", second: "1 ", device: "1 2 "})
+}
+
+// The legs of a secondary recording compare with each other, also if the primary
+// has the same time and the leg therefore does not count.
+func TestRuleEffortRanksOfMultisportSecondary(t *testing.T) {
+	f := newEffortCountingFixture(t)
+	riderID := f.user()
+	later := effortTestStart.Add(time.Hour)
+	primary, whole := f.activity(riderID, "public", effortTestStart), f.activity(riderID, "public", effortTestStart)
+	first, second := f.activity(riderID, "public", effortTestStart), f.activity(riderID, "public", later)
+	f.exec(`UPDATE activities SET parent_id = $1 WHERE id = ANY($2::uuid[])`, whole, []string{first, second})
+	f.group(riderID, primary, whole)
+	f.effort(first, effortTestStart, 60)
+	f.effort(second, later, 70)
+	want := map[string]string{first: "1 ", second: "2 "}
+	f.wantRuleRanks("only the legs", riderID, want)
+	f.effort(primary, effortTestStart, 60)
+	want[primary] = "1 "
+	f.wantRuleRanks("with the primary", riderID, want)
+}
+
+// A leg can no longer be in a group, but older groups may have one as their
+// primary. It still comes before an older time of another recording.
+func TestEffortsOfOldGroupOfLeg(t *testing.T) {
+	f := newEffortCountingFixture(t)
+	riderID := f.user()
+	whole, leg, device := f.activity(riderID, "public", effortTestStart), f.activity(riderID, "public", effortTestStart), f.activity(riderID, "public", effortTestStart)
+	f.effort(device, effortTestStart, 60)
+	f.effort(leg, effortTestStart, 60)
+	// Not committed, so the deferred check of the group does not run.
+	tx, err := f.db.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context()) //nolint:errcheck
+	if _, err := tx.Exec(t.Context(), `WITH grp AS (
+			INSERT INTO recording_groups (user_id, primary_activity_id, primary_choice) VALUES ($1, $2, 'user') RETURNING id
+		) INSERT INTO recording_group_members (group_id, activity_id) SELECT grp.id, m.id FROM grp, unnest(ARRAY[$2, $3]::uuid[]) m(id)`,
+		riderID, leg, device); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(t.Context(), `UPDATE activities SET parent_id = CASE WHEN id = $2 THEN $1::uuid END, is_group_secondary = id = $3
+		WHERE id IN ($2, $3)`, whole, leg, device); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := tx.Query(t.Context(), `SELECT activity_id::text FROM `+CountedEffortsOfUserSQL("$1::uuid")+` se`, riderID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, []string{leg}) {
+		t.Errorf("counted efforts are those of %v, want the primary %s", got, leg)
+	}
+}
+
+// wantRuleRanks checks the ranks rules see, in the order of the efforts of each
+// activity.
+func (f *effortCountingFixture) wantRuleRanks(step, riderID string, ranks map[string]string) {
+	f.t.Helper()
+	efforts, err := getRuleSegmentEfforts(f.t.Context(), f.db.Pool, riderID, slices.Collect(maps.Keys(ranks)))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	for id, want := range ranks {
+		got := ""
+		for _, e := range efforts[id] {
+			got += fmt.Sprintf("%v ", e["rank"])
+		}
+		if got != want {
+			f.t.Errorf("%s: ranks of %s = %q, want %q", step, id, got, want)
+		}
+	}
+}
+
+// A rule that leaves out the best time must find the same rank again
+// afterwards, or the activity would count again with every other run.
+func TestRuleEffortRankIgnoresOwnExclusion(t *testing.T) {
+	f := newEffortCountingFixture(t)
+	riderID := f.user()
+	at := func(hours int) time.Time { return effortTestStart.Add(time.Duration(hours) * time.Hour) }
+	best, secondary := f.activity(riderID, "public", at(0)), f.activity(riderID, "public", at(0))
+	f.group(riderID, best, secondary)
+	next, excluded, last := f.activity(riderID, "public", at(1)), f.activity(riderID, "public", at(2)), f.activity(riderID, "public", at(3))
+	f.effort(best, at(0), 61)
+	// The second device of the best ride was a second faster.
+	f.effort(secondary, at(0), 60)
+	// A repeated match stored the same time twice.
+	f.exec(`UPDATE segment_efforts SET match_identity_key = match_identity_key || ':earlier' WHERE id = $1`, f.effort(next, at(1), 70))
+	f.effort(next, at(1), 70)
+	f.effort(next, at(1).Add(10*time.Minute), 75)
+	f.effort(excluded, at(2), 65)
+	f.effort(last, at(3), 80)
+	f.setExcluded(true, excluded)
+
+	// Both devices of the best ride count so far, so the next one is third.
+	f.wantRuleRanks("before", riderID, map[string]string{best: "1 ", secondary: "1 ", next: "3 3 4 ", excluded: "3 ", last: "5 "})
+	f.setExcluded(true, best)
+	f.wantRuleRanks("without the best ride", riderID, map[string]string{best: "1 ", secondary: "1 ", next: "1 1 2 ", excluded: "1 ", last: "3 "})
+	f.setExcluded(true, next)
+	f.wantRuleRanks("without the next ride", riderID, map[string]string{best: "1 ", secondary: "1 ", next: "1 1 2 ", excluded: "1 ", last: "1 "})
 }
 
 // Lists and rules ask about each effort of a user. Without statistics, as right
