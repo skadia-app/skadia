@@ -310,10 +310,12 @@ const bestEffortNotExcludedSQL = `
 		      )`
 
 // bestEffortActivityFilterSQL limits activities "a" to those that count in
-// records. user is the parameter of the query with the id of the user.
+// records, legs instead of their multisport activity. The first condition also
+// leaves out a multisport activity without legs. user is the parameter of the
+// query with the id of the user.
 func bestEffortActivityFilterSQL(user string) string {
 	return bestEffortSingleSportSQL + `
-		      AND ` + countedActivitiesOfUserSQL(CountingRecords, user)
+		      AND ` + countedUnitsOfUserSQL(CountingRecords, user)
 }
 
 // bestEffortPoolFilterSQL limits best_efforts "be" joined with activities "a"

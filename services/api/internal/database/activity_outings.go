@@ -102,15 +102,18 @@ func UnitGearSQL(unit, whole string) string {
 	return "COALESCE(" + fmt.Sprintf(gearOf, unit) + ", " + fmt.Sprintf(gearOf, whole) + ")"
 }
 
-// transitionSport is the sport of the changes between the disciplines of a
-// multisport activity. Their time belongs to the outing, but to no sport
-// (unitWithSportSQL).
-const transitionSport = "transition"
+// hasSportSQL is the condition that an activity or a unit is no change between
+// the disciplines of a multisport activity. It follows the alias of the row. The
+// time and the load of such a transition belong to the outing, but to no sport:
+// it holds no records and has no part in averages. The query of the activity
+// clusters in the ML service has the same condition.
+const hasSportSQL = `.sport_type <> 'transition'`
 
 // unitWithSportSQL is the condition on a row u of units that it counts for a
-// sport and for gear: it is no transition, unless only transitions are selected.
-const unitWithSportSQL = `(u.sport_type <> '` + transitionSport + `'
-	OR NOT EXISTS (SELECT 1 FROM units WHERE sport_type <> '` + transitionSport + `'))`
+// sport, for gear and in averages (hasSportSQL). Transitions do if only they are
+// selected.
+const unitWithSportSQL = `(u` + hasSportSQL + `
+	OR NOT EXISTS (SELECT 1 FROM units other WHERE other` + hasSportSQL + `))`
 
 // CountedOutingsSQL returns the common table expressions, without WITH, on which
 // all statistics are based. $1 is the id of the user, the arguments of the

@@ -220,8 +220,9 @@ func (db *DB) GetZoneDistribution(ctx context.Context, userID string, zoneType s
 }
 
 // GetPersonalRecords returns the best activity of the user for each metric, of
-// the activities that count in records. The earlier one wins a tie. The trend
-// compares the best of the last 90 days with that of the 90 days before.
+// the activities that count in records. The legs of a multisport activity compete
+// instead of the whole. The earlier one wins a tie. The trend compares the best of
+// the last 90 days with that of the 90 days before.
 func (db *DB) GetPersonalRecords(ctx context.Context, userID string) ([]PersonalRecord, error) {
 	now := time.Now()
 	recent, before := now.AddDate(0, 0, -90), now.AddDate(0, 0, -180)
@@ -237,7 +238,7 @@ func (db *DB) GetPersonalRecords(ctx context.Context, userID string) ([]Personal
 		    (4, 'max_avg_power', 'W', a.avg_power_w::float8)
 		) AS m(position, type, unit, value)
 		WHERE a.user_id = $1
-		  AND `+countedActivitiesOfUserSQL(CountingRecords, "$1")+`
+		  AND `+countedUnitsOfUserSQL(CountingRecords, "$1")+`
 		  AND m.value > 0
 		WINDOW metric AS (PARTITION BY m.position)
 		ORDER BY m.position, m.value DESC, a.started_at, a.id`,

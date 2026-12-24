@@ -51,10 +51,17 @@ func CountedActivitySQL(area CountingArea) string {
 
 // CountedUnitSQL is CountedActivitySQL without multisport activities that have
 // legs: values of single activities are added up or ranked per leg, and the
-// activity itself would count beside its legs. CountedOutingsSQL adds up whole
-// outings.
+// activity itself would count beside its legs. Transitions hold no records
+// (hasSportSQL). CountedOutingsSQL adds up whole outings.
 func CountedUnitSQL(area CountingArea) string {
-	return countedActivitySQL("counted.is_unit AND counted." + countingAreaColumns[area])
+	return countedActivitySQL("counted.is_unit AND counted."+countingAreaColumns[area]) + unitOfAreaSQL(area)
+}
+
+func unitOfAreaSQL(area CountingArea) string {
+	if area == CountingRecords {
+		return " AND a" + hasSportSQL
+	}
+	return ""
 }
 
 func countedActivitySQL(condition string) string {
@@ -77,7 +84,7 @@ func countedActivitiesOfUserSQL(area CountingArea, user string) string {
 // countedUnitsOfUserSQL is CountedUnitSQL in the form of
 // countedActivitiesOfUserSQL.
 func countedUnitsOfUserSQL(area CountingArea, user string) string {
-	return countedOfUserSQL("counted.is_unit AND counted."+countingAreaColumns[area], user)
+	return countedOfUserSQL("counted.is_unit AND counted."+countingAreaColumns[area], user) + unitOfAreaSQL(area)
 }
 
 func countedOfUserSQL(condition, user string) string {

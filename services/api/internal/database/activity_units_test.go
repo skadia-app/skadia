@@ -2,11 +2,14 @@ package database
 
 import (
 	"context"
+	"maps"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // The training load of a multisport activity is that of its legs, each on its
@@ -67,5 +70,76 @@ func TestTrainingLoadCountsLegs(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("load of the day before:\n got %v\nwant %v", got, want)
+	}
+}
+
+// Legs hold the records, not the multisport activity they belong to, and not the
+// changes between them.
+func TestRecordsOfLegs(t *testing.T) {
+	ctx := t.Context()
+	db := &DB{Pool: testdb.Open(t)}
+	seed := testdb.SeedOutings(t, db.Pool)
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.Pool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := seed.Activities
+	exec(`UPDATE activities a SET avg_speed_ms = v.speed, avg_power_w = v.power, max_heart_rate = v.heart_rate
+		FROM (VALUES
+			($1::uuid, 9.0, 300, 199), -- whole triathlon
+			($6::uuid, 12.0, 500, 230), -- its first change
+			($2::uuid, 8.0, 210, 180), -- its bike leg
+			($3::uuid, 4.5, NULL, 180), -- its run leg
+			($4::uuid, 7.5, 200, 180), -- ride
+			($5::uuid, 11.0, 400, 220) -- bike leg left out of the statistics
+		) v(id, speed, power, heart_rate) WHERE a.id = v.id`,
+		id["triathlon"], id["triathlon bike"], id["triathlon run"], id["ride"], id["partial bike"], id["triathlon change 1"])
+
+	records, err := db.GetPersonalRecords(ctx, seed.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, record := range records {
+		got[record.Type] = record.ActivityID
+	}
+	want := map[string]string{
+		"max_distance": id["triathlon bike"], "max_elevation": id["skiing"],
+		"fastest_pace": id["triathlon bike"], "max_avg_power": id["triathlon bike"],
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("records = %v\nwant %v", got, want)
+	}
+
+	if hr, err := db.GetMaxHRPercentile(ctx, seed.UserID); err != nil || hr != 180 {
+		t.Errorf("maximum heart rate = %d, %v; want 180", hr, err)
+	}
+
+	for name, power := range map[string]int{"triathlon": 300, "triathlon change 1": 500, "triathlon bike": 210, "partial bike": 400, "ride": 200} {
+		exec(`INSERT INTO activity_streams (activity_id, time, power_w) SELECT id, started_at, $2 FROM activities WHERE id = $1`, id[name], power)
+		exec(`INSERT INTO best_efforts (user_id, activity_id, category, sport_group, elapsed_time_s, achieved_at)
+			SELECT user_id, id, '10km', 'cycling', 1200 - $2::int, started_at FROM activities WHERE id = $1`, id[name], power)
+	}
+	var powers []int
+	err = db.ForEachPowerStream(ctx, seed.UserID, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC), "",
+		func(stream []model.StreamPointLight) {
+			for _, point := range stream {
+				powers = append(powers, int(*point.PowerW))
+			}
+		})
+	slices.Sort(powers)
+	if want := []int{200, 210}; err != nil || !slices.Equal(powers, want) {
+		t.Errorf("power curve reads %v, %v; want %v", powers, err, want)
+	}
+	efforts, err := db.GetBestEffortsForActivity(ctx, id["triathlon bike"], seed.UserID)
+	if err != nil || len(efforts) != 1 || efforts[0].Rank != 1 {
+		t.Errorf("best efforts of the bike leg = %+v, %v; want rank 1", efforts, err)
+	}
+	for _, name := range []string{"triathlon", "triathlon change 1"} {
+		if efforts, err = db.GetBestEffortsForActivity(ctx, id[name], seed.UserID); err != nil || len(efforts) != 0 {
+			t.Errorf("best efforts of the %s = %+v, %v; want none", name, efforts, err)
+		}
 	}
 }
