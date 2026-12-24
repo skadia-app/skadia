@@ -39,7 +39,7 @@ func SegmentTools() []*Tool {
 	return []*Tool{
 		{
 			Name:        "query_segments",
-			Description: "Search segments and user-owned effort history, including personal record and recent attempts.",
+			Description: "Search segments and user-owned effort history, including personal record and recent attempts. Leaves out times of activities excluded from statistics.",
 			InputSchema: json.RawMessage(`{"type":"object","properties":{"query":{"type":"string"},"include_efforts":{"type":"boolean","default":true},"days":{"type":"integer","minimum":1,"default":365},"date_from":{"type":"string","format":"date"},"date_to":{"type":"string","format":"date"},"limit":{"type":"integer","minimum":1,"maximum":20,"default":5},"sport_query":{"type":"string","description":"Sport, preferably as canonical key (e.g. cycling, running, hiking); the user's wording also works"},"sport_type":{"type":"string"},"sub_type":{"type":"string"},"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"},"in_leaderboard":{"type":"boolean"}},"additionalProperties":false}`),
 			Permission:  PermissionRead,
 			IsUserOwned: true,
@@ -126,7 +126,7 @@ func buildQuerySegmentsSQL(userID string, args querySegmentsArgs) (string, []any
 		return "", nil, err
 	}
 	segmentConditions := []string{"(s.created_by = $1::uuid OR s.visibility = 'public')"}
-	effortConditions := []string{"se.user_id = $1::uuid", database.VisibleActivitySQL()}
+	var effortConditions []string
 	params := []any{userID}
 	if strings.TrimSpace(args.Query) != "" {
 		params = append(params, "%"+args.Query+"%")
@@ -155,7 +155,7 @@ func buildQuerySegmentsSQL(userID string, args querySegmentsArgs) (string, []any
 	}
 	sql := `WITH effort_matches AS (
 			SELECT se.id, se.segment_id, se.started_at, se.elapsed_time_s, a.title AS activity_title, a.id::text AS activity_id
-			FROM segment_efforts se
+			FROM ` + database.CountedEffortsOfUserSQL("$1::uuid") + ` se
 			JOIN activities a ON a.id = se.activity_id AND a.user_id = se.user_id
 		WHERE ` + strings.Join(effortConditions, " AND ") + `
 	)
@@ -193,7 +193,7 @@ func queryRecentSegmentEfforts(ctx context.Context, pool *pgxpool.Pool, userID s
 	if err != nil {
 		return nil, err
 	}
-	conditions := []string{"se.user_id = $1::uuid", "se.segment_id = ANY($2::uuid[])", database.VisibleActivitySQL()}
+	conditions := []string{"se.segment_id = ANY($2::uuid[])"}
 	params := []any{userID, segmentIDs}
 	if criteria.DateFrom == "" {
 		params = append(params, sinceDate(time.Now().UTC(), args.days()))
@@ -213,7 +213,7 @@ func queryRecentSegmentEfforts(ctx context.Context, pool *pgxpool.Pool, userID s
 		InLeaderboard: args.inLeaderboard(),
 	})
 	rows, err := queryRowsFromPoolForUser(ctx, pool, userID, `SELECT se.segment_id::text AS segment_id, se.started_at::date AS date, se.elapsed_time_s, se.avg_heart_rate
-		FROM segment_efforts se
+		FROM `+database.CountedEffortsOfUserSQL("$1::uuid")+` se
 		JOIN activities a ON a.id = se.activity_id AND a.user_id = se.user_id
 		WHERE `+strings.Join(conditions, " AND ")+`
 		ORDER BY se.started_at DESC`, params...)

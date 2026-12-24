@@ -412,8 +412,6 @@ var effortReaders = map[string]effortReaderClass{
 	"internal/database/segments_leaderboard.go:UpdateSegmentEffortRanksTx":             effortsOfOthers,
 	"internal/database/segments_leaderboard.go:leaderboardSQL":                         effortsOfOthers,
 	"internal/database/target_overlays.go:observedEffortSQL":                           effortsOfOthers,
-	"internal/agent/tools/segments.go:buildQuerySegmentsSQL":                           effortsOwn,
-	"internal/agent/tools/segments.go:queryRecentSegmentEfforts":                       effortsOwn,
 	"internal/database/lift_stats_db.go:recomputeLiftStatsTx":                          effortsOwn,
 	"internal/database/rule_input_batch.go:getRuleSegmentEfforts":                      effortsOwn,
 	"internal/database/rule_preview.go:LegacyRuleEfforts":                              effortsOwn,

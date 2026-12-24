@@ -3,12 +3,14 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
@@ -425,5 +427,62 @@ func TestQuerySegmentsExecuteReadUsesReadonlyDeps(t *testing.T) {
 	raw := json.RawMessage(`{"include_efforts": false}`)
 	if _, err := tool.ExecuteRead(context.Background(), &Deps{}, "00000000-0000-0000-0000-000000000001", raw); err == nil {
 		t.Fatalf("ExecuteRead without pool returned nil error")
+	}
+}
+
+// The numbers of the assistant follow the segment page: no time of an excluded
+// activity, none a newer match has replaced, and one ride recorded by two
+// devices counts once, also if only the second one has a time.
+func TestQuerySegmentsReturnsCountingEfforts(t *testing.T) {
+	ctx := t.Context()
+	pool := testdb.Open(t)
+	db := &database.DB{Pool: pool}
+	if err := db.OpenReadonly(ctx, testdb.ReadonlyDSN(t)); err != nil {
+		t.Fatal(err)
+	}
+	defer db.ReadonlyPool.Close()
+	ownerID, otherID := insertActivityToolUser(t, pool), insertActivityToolUser(t, pool)
+	ids := insertToolTestSegmentFixture(t, pool, ownerID, otherID)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM segment_efforts WHERE segment_id = $1::uuid`, ids.segmentID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM segments WHERE id = $1::uuid`, ids.segmentID)
+	})
+	at := time.Now().Add(-24 * time.Hour)
+	effort := func(activityID string, seconds int, supersededAt *time.Time) {
+		t.Helper()
+		exec(`INSERT INTO segment_efforts (segment_id, segment_version_id, activity_id, user_id, started_at, elapsed_time_s, sport_type, sub_type, in_leaderboard, superseded_at)
+			SELECT sv.segment_id, sv.id, $2, $3, $5, $4, 'cycling', 'road', true, $6::timestamptz
+			FROM segment_versions sv WHERE sv.segment_id = $1`, ids.segmentID, activityID, ownerID, seconds, at.Add(-time.Duration(seconds)*time.Second), supersededAt)
+	}
+	excluded := insertActivityToolActivity(t, pool, ownerID, "Excluded ride")
+	exec(`UPDATE activities SET exclude_from_stats = true WHERE id = $1`, excluded)
+	effort(excluded, 100, nil)
+	primary, secondary := insertActivityToolActivity(t, pool, ownerID, "First device"), insertActivityToolActivity(t, pool, ownerID, "Second device")
+	exec(`WITH grp AS (INSERT INTO recording_groups (user_id, primary_activity_id, primary_choice) VALUES ($1, $2, 'user') RETURNING id),
+		role AS (UPDATE activities SET is_group_secondary = true WHERE id = $3)
+		INSERT INTO recording_group_members (group_id, activity_id) SELECT grp.id, m.id FROM grp, unnest(ARRAY[$2, $3]::uuid[]) m(id)`, ownerID, primary, secondary)
+	effort(primary, 280, nil)
+	effort(secondary, 280, nil)
+	effort(secondary, 270, nil)
+	effort(primary, 200, &at)
+
+	got, err := querySegments(ctx, db.ReadonlyPool, ownerID, querySegmentsArgs{Query: "Hill Repeat", IncludeEfforts: true, Limit: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	segments := got["segments"].([]map[string]any)
+	if len(segments) != 1 {
+		t.Fatalf("segments = %#v", got)
+	}
+	// The fixture has another time of 300.
+	seg := segments[0]
+	if fmt.Sprint(seg["pr_seconds"]) != "270" || seg["effort_count"] != int64(3) || len(seg["recent_efforts"].([]map[string]any)) != 3 {
+		t.Errorf("record %v, %v efforts, recent %v; want 270, 3 and three", seg["pr_seconds"], seg["effort_count"], seg["recent_efforts"])
 	}
 }
