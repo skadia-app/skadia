@@ -129,14 +129,13 @@ func (f OutingFilter) UnitWithSportSQL() string {
 // all statistics are based. $1 is the id of the user, the arguments of the
 // filter follow.
 //
-//   - outings has one row per outing with a selected unit: id, started_at and
-//     timezone of the activity itself, or if it has none the zone of its first
-//     leg that has one, and its values. A unit is selected if it
-//     counts in the area and meets the conditions on units. Distance, elevation,
-//     calories, lifts and load are the sum of the selected units. The times come
-//     from the activity itself if all its units are selected and it has the
-//     value, since they include the time between the legs, and otherwise from
-//     the sum. Conditions on outings and on their values apply afterwards.
+//   - outings has one row per outing with a selected unit: id and started_at of
+//     the activity itself, and its values. A unit is selected if it counts in the
+//     area and meets the conditions on units. Distance, elevation, calories,
+//     lifts and load are the sum of the selected units. The times come from the
+//     activity itself if all its units are selected and it has the value, since
+//     they include the time between the legs, and otherwise from the sum.
+//     Conditions on outings and on their values apply afterwards.
 //   - units has the selected units of these outings: activity id, outing_id,
 //     outing_started_at, sport_type, sub_type, visited_country_codes, the
 //     stored avg_speed_ms, avg_heart_rate, max_heart_rate and avg_power_w, and
@@ -196,9 +195,7 @@ func CountedOutingsSQL(area CountingArea, f OutingFilter) string {
 		WHERE a.user_id = $1` + activitiesOnly + `
 	), outings AS MATERIALIZED (
 		SELECT * FROM (
-			SELECT outing_id AS id, outing_started_at AS started_at,
-			       COALESCE(NULLIF(max(timezone) FILTER (WHERE id = outing_id), ''),
-			                (array_agg(timezone ORDER BY started_at, id) FILTER (WHERE id <> outing_id AND timezone <> ''))[1]) AS timezone`)
+			SELECT outing_id AS id, outing_started_at AS started_at`)
 	for _, column := range []string{"elapsed_time_s", "timer_time_s", "moving_time_s"} {
 		fmt.Fprintf(&sql, `,
 			       COALESCE(CASE WHEN bool_and(selected) FILTER (WHERE id <> outing_id) IS NOT FALSE
@@ -238,9 +235,40 @@ func CountedOutingsSQL(area CountingArea, f OutingFilter) string {
 	sql.WriteString(`
 	), units AS (
 		SELECT * FROM recordings
-		WHERE selected AND (outing_id IN (SELECT id FROM outings)) IS TRUE
+		WHERE ` + countedUnitSQL + `
 	)`)
 	return sql.String()
+}
+
+// countedUnitSQL is the condition on a row of recordings that it is among units.
+const countedUnitSQL = `selected AND (outing_id IN (SELECT id FROM outings)) IS TRUE`
+
+// outingDaysSQL returns one more table expression, days, to follow those of
+// CountedOutingsSQL. It has one row per calendar day on which a selected unit
+// began: day, and the net values of these units. The parts of a tour over
+// several days count on their own days, also a change between the disciplines. The
+// zone is that of the part, else of the whole, else of the first part that has
+// one, and at last UTC. Active days, streaks and Eddington numbers read this, in
+// withKnownZones. The day of a training load has its own rule
+// (activityLoadDaySQL). Weeks, months, years and the period of a filter go by the
+// start of the outing.
+//
+// The window finds the zone of the outing without a join, for the reason given
+// at CountedOutingsSQL.
+func outingDaysSQL() string {
+	return `, days AS (
+		SELECT ` + localDateSQL("started_at", "zone") + ` AS day,
+		       sum(net_distance_m) AS net_distance_m, sum(net_elevation_gain_m) AS net_elevation_gain_m,
+		       sum(net_elevation_loss_m) AS net_elevation_loss_m
+		FROM (
+			SELECT *, COALESCE(NULLIF(timezone, ''), NULLIF(first_value(timezone) OVER (
+				PARTITION BY outing_id ORDER BY (timezone <> '') IS TRUE DESC, id = outing_id DESC, started_at, id
+			), '')) AS zone
+			FROM recordings
+		) part
+		WHERE ` + countedUnitSQL + `
+		GROUP BY 1
+	)`
 }
 
 // metricSumSQL returns the sum of a whitelisted column (safeMetricColumn) over
