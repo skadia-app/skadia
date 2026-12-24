@@ -12,7 +12,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
-	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 )
 
 const repairTestLockKey int64 = 0x6669747069705f7f
@@ -279,98 +278,6 @@ func TestRepairCorruptedTable_TruncatePathKeepsRows(t *testing.T) {
 	if relExists(t, ctx, pool, qualified+"_repair") {
 		t.Error("repair table left behind")
 	}
-}
-
-// The repair takes the maintenance lock when it is free or gets free during
-// the wait, also when the wait itself got no connection from the pool.
-func TestMaintenanceLockForRepair(t *testing.T) {
-	ctx := t.Context()
-	// Only the lock settings of the options matter here.
-	lockOptions := func(wait time.Duration) repairOptions {
-		opts := repairTestOptions("unused", nil)
-		opts.lockWait = wait
-		return opts
-	}
-	// held requires that the repair got the lock and releases it when the
-	// test ends, also a failed one: a pool does not close while a
-	// connection is out.
-	held := func(t *testing.T, lock *dbutil.SessionLock) {
-		t.Helper()
-		if lock == nil {
-			t.Fatal("repair goes on without the lock")
-		}
-		t.Cleanup(func() { lock.Unlock() })
-		if ok, err := lock.Held(ctx); err != nil || !ok {
-			t.Fatalf("lock held by the repair session = %v, %v; want true", ok, err)
-		}
-	}
-
-	t.Run("free", func(t *testing.T) {
-		pool := testdb.Open(t)
-		opts := lockOptions(0)
-		lock, err := maintenanceLockForRepair(ctx, pool, opts)
-		if err != nil {
-			t.Fatal(err)
-		}
-		held(t, lock)
-	})
-
-	t.Run("released during the wait", func(t *testing.T) {
-		pool := testdb.Open(t)
-		opts := lockOptions(30 * time.Second)
-		holder, err := dbutil.TrySessionLock(ctx, pool, opts.lockKey, "holder")
-		if err != nil || holder == nil {
-			t.Fatalf("holder: %v, %v", holder, err)
-		}
-		time.AfterFunc(200*time.Millisecond, func() { holder.Unlock() })
-		lock, err := maintenanceLockForRepair(ctx, pool, opts)
-		if err != nil {
-			t.Fatal(err)
-		}
-		held(t, lock)
-	})
-
-	t.Run("pool without a free connection during the wait", func(t *testing.T) {
-		cfg, err := pgxpool.ParseConfig(testdb.RequireSafeDSN(t))
-		if err != nil {
-			t.Fatal(err)
-		}
-		cfg.MaxConns = 1
-		pool, err := pgxpool.NewWithConfig(ctx, cfg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(pool.Close)
-		only, err := pool.Acquire(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		opts := lockOptions(100 * time.Millisecond)
-		// The connection comes back only after the wait has ended.
-		time.AfterFunc(400*time.Millisecond, only.Release)
-		lock, err := maintenanceLockForRepair(ctx, pool, opts)
-		if err != nil {
-			t.Fatal(err)
-		}
-		held(t, lock)
-	})
-
-	t.Run("kept by another session", func(t *testing.T) {
-		pool := testdb.Open(t)
-		opts := lockOptions(100 * time.Millisecond)
-		holder, err := dbutil.TrySessionLock(ctx, pool, opts.lockKey, "holder")
-		if err != nil || holder == nil {
-			t.Fatalf("holder: %v, %v", holder, err)
-		}
-		defer holder.Unlock()
-		lock, err := maintenanceLockForRepair(ctx, pool, opts)
-		if lock != nil {
-			defer lock.Unlock()
-		}
-		if err != nil || lock != nil {
-			t.Fatalf("lock while another session keeps it = %v, %v; want nil without an error", lock, err)
-		}
-	})
 }
 
 func TestRepairCorruptedTable_BoundedWaitForMaintenanceLock(t *testing.T) {

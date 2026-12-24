@@ -242,6 +242,23 @@ func WaitSessionLock(ctx context.Context, pool *pgxpool.Pool, key int64, name st
 	}
 }
 
+// TrySessionLockWithin is TrySessionLock for a caller that gives the holder
+// of the lock some time: it tries again for up to wait.Limit and returns nil
+// without an error when another session still holds the key after that.
+//
+// The wait ends at its limit also when no attempt came through, for example
+// while the pool had no free connection. One more attempt therefore follows
+// it, bounded by ctx only: the caller does without the lock only after the
+// server said that another session holds it. That session can be one the
+// wait gave up at its limit while its attempt was still running.
+func TrySessionLockWithin(ctx context.Context, pool *pgxpool.Pool, key int64, name string, wait SessionLockWait) (*SessionLock, error) {
+	lock, err := WaitSessionLock(ctx, pool, key, name, wait)
+	if errors.Is(err, ErrSessionLockTimeout) {
+		return TrySessionLock(ctx, pool, key, name)
+	}
+	return lock, err
+}
+
 // DestroyPooledConn closes the backend session of conn and gives its slot
 // back to the pool, so that session state such as an advisory lock cannot
 // reach the next user of the connection.
