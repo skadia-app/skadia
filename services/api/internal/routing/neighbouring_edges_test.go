@@ -251,6 +251,7 @@ func TestRouteVia_ToALongBendOverTheShortWay(t *testing.T) {
 				t.Fatal(err)
 			}
 			assertLine(t, route, line...)
+			assertInDelta(t, route.DistanceM, route.Cost, 0.5, "cost of the whole route")
 		}
 	}
 }

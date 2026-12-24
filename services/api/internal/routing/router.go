@@ -92,49 +92,34 @@ func (r *UnifiedRouter) snapToEdge(lat, lon float64, cfg *CostConfig) (*VirtualE
 		OrigLon: lon,
 	}
 
-	edgeCostFactors := cfg.EdgeCost(proj.EdgeTags1, 0)
-
-	// Partial distances from projection point to each endpoint (in cm and mm).
-	distA_cm := proj.FractionAB * proj.EdgeDistM * 100
-	distB_cm := (1 - proj.FractionAB) * proj.EdgeDistM * 100
-
-	// Elevation deltas from projection point to each endpoint (dm → mm).
-	deltaEleA_mm := (proj.EleA_dm - proj.ProjEleDm) * 100
-	deltaEleB_mm := (proj.EleB_dm - proj.ProjEleDm) * 100
-
-	hystA := propagateHysteresis(PathState{}, deltaEleA_mm, int32(distA_cm)*10, cfg)
-	hystB := propagateHysteresis(PathState{}, deltaEleB_mm, int32(distB_cm)*10, cfg)
-
-	ve.CostA = float32(distA_cm)/100.0*edgeCostFactors.Flat + hystA.ElevCost
-	ve.CostB = float32(distB_cm)/100.0*edgeCostFactors.Flat + hystB.ElevCost
-
-	// Direction vectors from projection point to each endpoint.
-	nodeALat, nodeALon, _ := r.reader.NodeCoord(ve.GlobalA)
-	nodeBLat, nodeBLon, _ := r.reader.NodeCoord(ve.GlobalB)
-	projLat7 := int32(proj.ProjLat * 1e7)
-	projLon7 := int32(proj.ProjLon * 1e7)
-
-	dxA, dyA := normalizeDir(float32(nodeALon-projLon7), float32(nodeALat-projLat7))
-	dxB, dyB := normalizeDir(float32(nodeBLon-projLon7), float32(nodeBLat-projLat7))
-	wayClass := edgeCostFactors.WayClass
-
-	effA := ve.CostA + hystA.State.elevationCorrection(cfg)
-	effB := ve.CostB + hystB.State.elevationCorrection(cfg)
-
-	ve.StateA = nodeState{
-		BestCost: ve.CostA, EffectiveCost: effA, FrontierCost: effA,
-		PathState: hystA.State, LastEdgeDX: dxA, LastEdgeDY: dyA,
-		LastWayClass: wayClass, EdgeHandle: proj.EdgeHandle, EdgeTags1: proj.EdgeTags1,
-		Parent: noParent,
-	}
-	ve.StateB = nodeState{
-		BestCost: ve.CostB, EffectiveCost: effB, FrontierCost: effB,
-		PathState: hystB.State, LastEdgeDX: dxB, LastEdgeDY: dyB,
-		LastWayClass: wayClass, EdgeHandle: proj.EdgeHandle, EdgeTags1: proj.EdgeTags1,
-		Parent: noParent,
-	}
-
+	ve.CostA, ve.StateA = r.costOfPart(ve, ve.GlobalA, proj.EleA_dm, cfg)
+	ve.CostB, ve.StateB = r.costOfPart(ve, ve.GlobalB, proj.EleB_dm, cfg)
 	return ve, nil
+}
+
+// costOfPart returns what the way costs from one of its ends to the place, and the
+// state of a search that begins at the place and reaches that end. Like the lookup,
+// it leaves out what can block a way in one direction or for its difficulty: the
+// place is on the way, so a route has to use it.
+func (r *UnifiedRouter) costOfPart(ve *VirtualEndpoint, end uint64, endEleDm int32, cfg *CostConfig) (toPlace float32, atEnd nodeState) {
+	distM := ve.distanceToEndM(end)
+	proj := ve.Proj
+	ecf, penalty := cfg.EdgeCost(proj.EdgeTags1, 0), lookupWayPenalty(proj.EdgeHandle, r.reader, cfg.WayPenalties)
+	cost := func(climbDm int32) (float32, PathState) {
+		h := propagateHysteresis(PathState{}, climbDm*100, int32(distM*1000), cfg)
+		return (float32(distM)*ecf.Flat + h.ElevCost) * penalty, h.State
+	}
+	toPlace, _ = cost(proj.ProjEleDm - endEleDm)
+	fromPlace, state := cost(endEleDm - proj.ProjEleDm)
+	effective := fromPlace + state.elevationCorrection(cfg)
+	endLat, endLon, _ := r.reader.NodeCoord(end)
+	dx, dy := normalizeDir(float32(endLon-int32(proj.ProjLon*1e7)), float32(endLat-int32(proj.ProjLat*1e7)))
+	return toPlace, nodeState{
+		BestCost: fromPlace, EffectiveCost: effective, FrontierCost: effective,
+		PathState: state, LastEdgeDX: dx, LastEdgeDY: dy,
+		LastWayClass: ecf.WayClass, EdgeHandle: proj.EdgeHandle, EdgeTags1: proj.EdgeTags1,
+		Parent: noParent,
+	}
 }
 
 // distanceToEndM returns the length of the way from the place to one of its ends.
@@ -168,8 +153,8 @@ func (ve *VirtualEndpoint) otherEnd(end uint64) uint64 {
 	return ve.GlobalA
 }
 
-// costToEnd returns the cost of the way from the place to one of its ends.
-func (ve *VirtualEndpoint) costToEnd(end uint64) float32 {
+// costFromEnd returns the cost of the way from one of its ends to the place.
+func (ve *VirtualEndpoint) costFromEnd(end uint64) float32 {
 	if end == ve.GlobalA {
 		return ve.CostA
 	}

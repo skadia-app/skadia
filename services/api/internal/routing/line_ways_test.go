@@ -253,6 +253,7 @@ func TestRoutes_WaysForTheComparisonOfLoops(t *testing.T) {
 		{11.025, 11.015, []uint8{100, 10}, []uint8{100, 10}, 0.25},
 		// Less than a metre beside a node.
 		{11.000008, 11.045, []uint8{10, 100, 30}, []uint8{100, 10}, 1},
+		{11.045, 11.000008, []uint8{30, 100, 10}, []uint8{100, 10}, 1},
 		{11.000008, 11.019992, []uint8{10}, []uint8{10}, 1},
 	} {
 		route, err := r.RouteVia(context.Background(), []LatLon{{Lat: 47, Lon: tc.from}, {Lat: 47, Lon: tc.to}}, cfg)

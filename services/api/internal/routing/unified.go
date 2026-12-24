@@ -201,7 +201,7 @@ func findRouteUnified(ctx context.Context, reader GraphReader,
 
 		if dstVE != nil {
 			if end, ok := dstEnds.at(curKey); ok {
-				totalCost := ns.EffectiveCost + dstVE.costToEnd(end)
+				totalCost := ns.EffectiveCost + dstVE.costFromEnd(end)
 				// With equal costs the later node counts.
 				if totalCost <= bestDstCost {
 					bestDstCost = totalCost
@@ -603,6 +603,9 @@ func retrackUnified(reader GraphReader, state *SparseRouterState,
 		AscentSum:        ascentSum,
 		DescentSum:       descentSum,
 		EdgeHandles:      edgeHandles,
+	}
+	if dstVE != nil {
+		result.Cost += float64(dstVE.costFromEnd(dstEnd))
 	}
 	partsCount := nEdges == 0 && !srcIsWhole && !dstIsWhole
 	if srcIsWhole || partsCount && srcPartM > 0 {
