@@ -474,6 +474,12 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - When a map layer cannot be deleted or changed or the order of the layers cannot be saved, the settings say so in words and load the list again. Before, they showed the raw answer of the server. They also explain when Skadia cannot form a unique identifier from the name of a new layer.
 - After an account import, the result lists what was left out or changed, for example a map layer whose address could not be checked. Before, only the number of skipped entries was shown.
 - An account import keeps to the limit of own map layers. The first layers of the export are kept until the limit is reached, and the result names those left out.
+- A trimmed or split activity that covers only a stop shows 0 m. Before, it kept the distance and speed of the whole recording, or had none after a split.
+- Importing the recording of a trimmed or split activity again keeps the part, also with “Replace everything”. Before, the activity got the times and totals of the whole recording back. Calories, training load and other values of the whole recording are no longer added to the part. Values listed in the export of a service, such as heart rate, count if they cover the same time as the part.
+- Another recording of a trimmed or split activity, such as one from the export of a second service, no longer replaces the stored one. Its description, IDs and missing details are still added. If the file would have replaced the recording, the import history names the reason, uploads and the results of Strava and Garmin imports show a notice, and `POST /api/v1/activities/upload` marks these activities with `edits_kept`. A file in the watched folder then stays there.
+- Importing another file of a recording whose start you trimmed, for example its GPX export, finds the trimmed activity. Before, the import created the activity a second time. This also applies to the parts of a multisport recording.
+- The moving time of a trimmed or split activity follows a corrected sport, also for the second part of a split.
+- A known multisport file that stays in the watched folder is no longer stored again each time the folder is read.
 
 ### Security
 

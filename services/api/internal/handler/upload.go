@@ -175,12 +175,17 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 				return
 			}
 
+			msTracker.KeptEdits(msResult.EditsKept)
 			if msResult.Status == "skipped" {
 				msTracker.Skipped(r.Context(), "duplicate", &msResult.ParentID)
-				httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "duplicate", "activity_id": msResult.ParentID})
+				httputil.WriteJSON(w, http.StatusOK, existingUploadResponse("duplicate", msResult.ParentID, msResult.EditsKept))
 				return
 			}
 			msTracker.Completed(r.Context(), msResult.ParentID)
+			if msResult.EditsKept {
+				httputil.WriteJSON(w, http.StatusOK, existingUploadResponse(msResult.Status, msResult.ParentID, true))
+				return
+			}
 
 			// Return parent activity
 			parentAct, _ := h.DB.GetActivity(r.Context(), msResult.ParentID)
@@ -217,20 +222,15 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 			return
 		}
 
+		tracker.KeptEdits(fitResult.EditsKept)
 		if fitResult.Status == "skipped" {
 			tracker.Skipped(r.Context(), "duplicate", &fitResult.ActivityID)
-			httputil.WriteJSON(w, http.StatusOK, map[string]any{
-				"status":      "duplicate",
-				"activity_id": fitResult.ActivityID,
-			})
+			httputil.WriteJSON(w, http.StatusOK, existingUploadResponse("duplicate", fitResult.ActivityID, fitResult.EditsKept))
 			return
 		}
 		if fitResult.Status != "created" && !fitResult.ShouldPostProcess() {
 			tracker.Completed(r.Context(), fitResult.ActivityID)
-			httputil.WriteJSON(w, http.StatusOK, map[string]any{
-				"status":      fitResult.Status,
-				"activity_id": fitResult.ActivityID,
-			})
+			httputil.WriteJSON(w, http.StatusOK, existingUploadResponse(fitResult.Status, fitResult.ActivityID, fitResult.EditsKept))
 			return
 		}
 
@@ -285,10 +285,7 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 
 		switch fitResult.Status {
 		case "enriched", "replaced":
-			httputil.WriteJSON(w, http.StatusOK, map[string]any{
-				"status":      fitResult.Status,
-				"activity_id": fitResult.ActivityID,
-			})
+			httputil.WriteJSON(w, http.StatusOK, existingUploadResponse(fitResult.Status, fitResult.ActivityID, fitResult.EditsKept))
 			return
 		}
 
@@ -346,20 +343,15 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 		return
 	}
 
+	tracker.KeptEdits(gpxResult.EditsKept)
 	if gpxResult.Status == "skipped" {
 		tracker.Skipped(r.Context(), "duplicate", &gpxResult.ActivityID)
-		httputil.WriteJSON(w, http.StatusOK, map[string]any{
-			"status":      "duplicate",
-			"activity_id": gpxResult.ActivityID,
-		})
+		httputil.WriteJSON(w, http.StatusOK, existingUploadResponse("duplicate", gpxResult.ActivityID, gpxResult.EditsKept))
 		return
 	}
 	if gpxResult.Status != "created" && !gpxResult.ShouldPostProcess() {
 		tracker.Completed(r.Context(), gpxResult.ActivityID)
-		httputil.WriteJSON(w, http.StatusOK, map[string]any{
-			"status":      gpxResult.Status,
-			"activity_id": gpxResult.ActivityID,
-		})
+		httputil.WriteJSON(w, http.StatusOK, existingUploadResponse(gpxResult.Status, gpxResult.ActivityID, gpxResult.EditsKept))
 		return
 	}
 
@@ -415,10 +407,7 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 	tracker.Completed(r.Context(), gpxResult.ActivityID)
 
 	if gpxResult.Status == "enriched" || gpxResult.Status == "replaced" {
-		httputil.WriteJSON(w, http.StatusOK, map[string]any{
-			"status":      gpxResult.Status,
-			"activity_id": gpxResult.ActivityID,
-		})
+		httputil.WriteJSON(w, http.StatusOK, existingUploadResponse(gpxResult.Status, gpxResult.ActivityID, gpxResult.EditsKept))
 		return
 	}
 
@@ -439,6 +428,17 @@ func detectFormat(data []byte, filename string) string {
 type activityUploadResponse struct {
 	model.UploadResponse
 	OverlapActivityID string `json:"overlap_activity_id,omitempty"`
+}
+
+// existingUploadResponse answers an upload of a recording that is already there.
+// edits_kept tells that the activity is trimmed or split and that the file,
+// which holds another recording of it, therefore did not replace its own.
+func existingUploadResponse(status, activityID string, editsKept bool) map[string]any {
+	response := map[string]any{"status": status, "activity_id": activityID}
+	if editsKept {
+		response["edits_kept"] = true
+	}
+	return response
 }
 
 func newActivityUploadResponse(activity *model.Activity, overlapID string) activityUploadResponse {

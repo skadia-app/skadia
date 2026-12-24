@@ -3,9 +3,15 @@ package database
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
+	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
 
 // ActivityEditWindow returns the part of the recording an activity of userID
@@ -22,6 +28,50 @@ func ActivityEditWindow(ctx context.Context, q Querier, activityID, userID strin
 		return editor.Window{}, false, fmt.Errorf("activity %s: %w", activityID, err)
 	}
 	return w, edited, nil
+}
+
+// IsWindowEdited reports whether the activity was trimmed or split, also if the
+// stored edit cannot be read.
+func IsWindowEdited(ctx context.Context, q Querier, activityID string) (edited bool, err error) {
+	if err := q.QueryRow(ctx, `SELECT `+WindowEditedSQL(`$1::uuid`), activityID).Scan(&edited); err != nil {
+		return false, fmt.Errorf("check edits of the activity: %w", err)
+	}
+	return edited, nil
+}
+
+// windowMovingTimeTx returns the moving time of a trimmed or split activity for
+// a sport as a file value, from the stored points of its part and its device
+// timer. file is nil for an activity without edits and for a part that cannot be
+// determined, whose time stays. The caller holds the stream lock.
+func windowMovingTimeTx(ctx context.Context, tx pgx.Tx, userID, activityID, sportType, subType string) (file *FileTotals, edited bool, err error) {
+	window, edited, err := ActivityEditWindow(ctx, tx, activityID, userID)
+	if errors.Is(err, editor.ErrInvalidEditWindow) {
+		slog.Warn("moving time: stored edit cannot be read", "activity_id", activityID, "error", err)
+		return nil, true, nil
+	}
+	if err != nil || !edited {
+		return nil, false, err
+	}
+	points, err := getStreamPoints(ctx, tx, activityID)
+	if err != nil {
+		return nil, true, fmt.Errorf("load points of the part: %w", err)
+	}
+	if points = window.Filter(points); len(points) < 2 {
+		return nil, true, nil
+	}
+	var elapsed, timer *int
+	if err := tx.QueryRow(ctx, `SELECT elapsed_time_s, timer_time_s FROM activities WHERE id = $1 AND user_id = $2`,
+		activityID, userID).Scan(&elapsed, &timer); err != nil {
+		return nil, true, fmt.Errorf("load times of the part: %w", err)
+	}
+	if elapsed == nil {
+		return nil, true, nil
+	}
+	return &FileTotals{
+		MovingTimeS: new(float64(activityutil.WindowMovingTime(points, sportType, subType, *elapsed, timer))),
+		Origins:     model.TotalsOrigins{MovingTime: model.OriginEdited},
+		Only:        []valuecheck.Metric{valuecheck.MetricMovingTime},
+	}, true, nil
 }
 
 // ListActivityWindowEdits returns the trims and splits recorded for an

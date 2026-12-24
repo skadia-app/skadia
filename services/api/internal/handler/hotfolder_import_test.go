@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -8,6 +9,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/muktihari/fit/encoder"
+	"github.com/muktihari/fit/profile/mesgdef"
+	"github.com/muktihari/fit/profile/typedef"
+	"github.com/muktihari/fit/proto"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
@@ -72,6 +79,136 @@ func TestHotfolderLinkFailureKeepsSource(t *testing.T) {
 		Scan(&total, &complete); err != nil || total != 1 || complete != 1 {
 		t.Fatalf("after retry: %d activities, %d complete: %v", total, complete, err)
 	}
+}
+
+// The recording of an edited activity stays. A file with another one is kept,
+// since nothing else has it, and the history names the reason.
+func TestHotfolderKeepsEditsAndOtherRecording(t *testing.T) {
+	f := newEditWindowFixture(t)
+	t.Setenv("HOTFOLDER_MODE", "self-service")
+	f.h.Settings = settings.NewSettingsStore(f.h.DB, "", "local")
+	f.h.ImportService = importer.NewService(f.h.DB, f.h.ShadowFS, nil)
+	defer f.h.ImportService.Close()
+	f.h.ImportService.Stage1Deps = &enrichment.Stage1Deps{Weather: offlineImport{}, Geocoder: offlineImport{}}
+	if _, err := f.pool.Exec(t.Context(), "UPDATE users SET import_conflict_strategy='replace_all' WHERE id=$1", f.userID); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "ride.gpx")
+	put := func(content []byte) (kept bool) {
+		t.Helper()
+		if err := os.WriteFile(path, content, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.h.UploadFromFile(t.Context(), f.userID, path); err != nil {
+			t.Fatal(err)
+		}
+		_, err := os.Stat(path)
+		return err == nil
+	}
+	recording := buildEditWindowGPX(0)
+	if put(recording) {
+		t.Fatal("the imported file was not removed")
+	}
+	var id string
+	if err := f.pool.QueryRow(t.Context(), `SELECT id FROM activities WHERE user_id = $1`, f.userID).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	splitAt := editWindowBase.Add(12 * time.Minute)
+	f.postEdit(t, "split", id, map[string]string{"split_at": splitAt.Format(time.RFC3339)})
+	parts := func() string {
+		t.Helper()
+		var state string
+		if err := f.pool.QueryRow(t.Context(), `SELECT string_agg(concat_ws(' ', id, started_at, ended_at, elapsed_time_s, moving_time_s,
+				round(distance_m::numeric, 1), (SELECT count(*) FROM activity_streams s WHERE s.activity_id = a.id)), E'\n' ORDER BY started_at)
+			FROM activities a WHERE user_id = $1`, f.userID).Scan(&state); err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	before := parts()
+
+	other := bytes.Replace(buildEditWindowGPX(500*time.Millisecond), []byte("<type>cycling<"), []byte("<type>mountain_biking<"), 1)
+	if !put(other) {
+		t.Error("the file with another recording was removed")
+	}
+	var subType string
+	if err := f.pool.QueryRow(t.Context(), `SELECT COALESCE(sub_type, '') FROM activities WHERE id = $1`, id).Scan(&subType); err != nil || subType != "mountain" {
+		t.Errorf("the file did not add the kind of ride: %q, %v", subType, err)
+	}
+	var status, reason string
+	if err := f.pool.QueryRow(t.Context(), `SELECT status, COALESCE(skip_reason, '') FROM import_log WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1`,
+		f.userID).Scan(&status, &reason); err != nil || status != "skipped" || reason != "edits_kept" {
+		t.Errorf("history = %s %q, %v, want skipped edits_kept", status, reason, err)
+	}
+	if put(recording) {
+		t.Error("the stored recording was not removed")
+	}
+	if after := parts(); after != before {
+		t.Errorf("the imports changed the parts:\n%s\n\nwant\n%s", after, before)
+	}
+}
+
+// A file that stays in the folder is imported again with every scan. It must not
+// leave another stored copy each time.
+func TestHotfolderStoresMultisportFileOnlyWhenNeeded(t *testing.T) {
+	f := newEditWindowFixture(t)
+	t.Setenv("HOTFOLDER_MODE", "self-service")
+	f.h.Settings = settings.NewSettingsStore(f.h.DB, "", "local")
+	f.h.ImportService = importer.NewService(f.h.DB, f.h.ShadowFS, nil)
+	defer f.h.ImportService.Close()
+	f.h.ImportService.Stage1Deps = &enrichment.Stage1Deps{Weather: offlineImport{}, Geocoder: offlineImport{}}
+	if _, err := f.pool.Exec(t.Context(), "UPDATE users SET import_conflict_strategy='skip' WHERE id=$1", f.userID); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "legs.fit")
+	recording := twoLegFIT(t)
+	put := func() (kept bool, stored int) {
+		t.Helper()
+		if err := os.WriteFile(path, recording, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.h.UploadFromFile(t.Context(), f.userID, path); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM user_files WHERE user_id = $1`, f.userID).Scan(&stored); err != nil {
+			t.Fatal(err)
+		}
+		_, err := os.Stat(path)
+		return err == nil, stored
+	}
+	if kept, stored := put(); kept || stored != 1 {
+		t.Fatalf("first import: file kept = %v, %d stored, want 1", kept, stored)
+	}
+	for range 2 {
+		if kept, stored := put(); !kept || stored != 1 {
+			t.Errorf("known recording: file kept = %v, %d stored, want it kept and 1", kept, stored)
+		}
+	}
+}
+
+// twoLegFIT returns a recording with a cycling and a running leg.
+func twoLegFIT(t *testing.T) []byte {
+	t.Helper()
+	fileID := mesgdef.NewFileId(nil)
+	fileID.Type, fileID.TimeCreated = typedef.FileActivity, editWindowBase
+	msgs := []proto.Message{fileID.ToMesg(nil)}
+	for i, legSport := range []typedef.Sport{typedef.SportCycling, typedef.SportRunning} {
+		at := editWindowBase.Add(time.Duration(i) * 40 * time.Second)
+		for s := range 3 {
+			r := mesgdef.NewRecord(nil)
+			r.Timestamp, r.Distance = at.Add(time.Duration(s)*15*time.Second), uint32(s*5000)
+			msgs = append(msgs, r.ToMesg(nil))
+		}
+		leg := mesgdef.NewSession(nil)
+		leg.Sport, leg.StartTime, leg.Timestamp = legSport, at, at.Add(30*time.Second)
+		leg.TotalElapsedTime, leg.TotalTimerTime, leg.TotalDistance = 30000, 30000, 10000
+		msgs = append(msgs, leg.ToMesg(nil))
+	}
+	var buf bytes.Buffer
+	if err := encoder.New(&buf, encoder.WithProtocolVersion(proto.V2)).Encode(&proto.FIT{Messages: msgs}); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
 }
 
 // Files that are rejected before they are read still appear in the history.

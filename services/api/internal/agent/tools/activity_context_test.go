@@ -399,6 +399,11 @@ func insertWeatherToolUser(t *testing.T, pool *pgxpool.Pool, userID string) {
 	if err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID); err != nil {
+			t.Errorf("delete user: %v", err)
+		}
+	})
 }
 
 func insertWeatherToolReading(t *testing.T, pool *pgxpool.Pool, activityID string, recordedAt time.Time) {

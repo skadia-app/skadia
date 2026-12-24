@@ -2,6 +2,7 @@ package strava
 
 import (
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -303,6 +304,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			data.TSS = tss
 		}
 		data.IsIndoor = isIndoor
+		data.Reported = reportedValues(data, otherMaxHR)
 
 		var fileBytes []byte
 		var format, storedName string
@@ -416,7 +418,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 						slog.Warn("strava activities: ProcessMultisport failed", "module", "activities", "row", i+1, "format", "fit", "reason", importutil.LogReason(msErr))
 						result.Fail(failure, label, fmt.Sprintf("activity row %d (fit): %s", i+1, reason))
 						tracker.Error(ctx, errors.New(reason))
-					} else if msResult.Status == "skipped" {
+					} else if tracker.KeptEdits(msResult.EditsKept); msResult.Status == "skipped" {
 						result.Skipped++
 						tracker.Skipped(ctx, "duplicate", &msResult.ParentID)
 					} else {
@@ -428,6 +430,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 						tracker.Completed(ctx, msResult.ParentID)
 					}
 					if msErr == nil {
+						importutil.AddEditsReview(&result.Review, labelOf(msResult.ParentID), msResult.EditsKept)
 						importutil.AddGearReview(&result.Review, labelOf(msResult.ParentID), msResult.Status, gearOpen, msResult.Gear)
 					}
 					continue
@@ -514,6 +517,10 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			continue
 		}
 
+		// A track that could not be read is a failure of its own and was not left out.
+		editsKept := actResult.EditsKept && trackWarning == nil
+		tracker.KeptEdits(editsKept)
+		importutil.AddEditsReview(&result.Review, labelOf(actResult.ActivityID), editsKept)
 		reviewGear := func() {
 			importutil.AddGearReview(&result.Review, labelOf(actResult.ActivityID), actResult.Status, gearOpen, data.ImportGearOutcome)
 		}
@@ -841,6 +848,19 @@ func applyCSVTimes(data *model.ActivityData, row []string, hdr map[string]int) {
 		data.TotalsOrigins.MovingTime = model.OriginPlatform
 	}
 	activityutil.ApplySummaryTimes(data)
+}
+
+// reportedValues returns what the row says about the activity, before the values
+// of its file are added. The row describes the activity as it is shown there,
+// which can be a part of the recording.
+func reportedValues(data *model.ActivityData, otherMaxHR int) *model.ReportedValues {
+	return &model.ReportedValues{
+		StartedAt: data.StartedAt, ElapsedTimeS: data.ElapsedTimeS,
+		AvgHeartRate: data.AvgHeartRate, MaxHeartRate: cmp.Or(data.MaxHeartRate, otherMaxHR),
+		AvgCadence: data.AvgCadence, AvgTemperatureC: data.AvgTemperatureC,
+		MaxElevationM: data.MaxElevationM, MinElevationM: data.MinElevationM,
+		TotalCalories: data.TotalCalories, TSS: data.TSS,
+	}
 }
 
 // mergeActivityData merges parsedData (GPS/stream data) into base (CSV metadata).

@@ -29,6 +29,14 @@ func (a AccountGear) Select(ids []string) []model.Gear {
 	return out
 }
 
+// AddEditsReview tells the account that a trimmed or split activity kept its
+// recording. name returns what identifies the activity.
+func AddEditsReview(notes *[]ReviewNote, name func() string, kept bool) {
+	if kept {
+		AddReview(notes, ReviewEditsKept, name())
+	}
+}
+
 // AddGearReview tells the account what became of the gear a source names for
 // an activity. name returns what identifies the activity and is only asked for
 // when there is something to tell, status is that of its import, and open

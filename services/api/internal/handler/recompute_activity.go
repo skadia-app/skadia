@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityedit"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -103,7 +104,7 @@ func (h *Handler) recomputeTitleOnly(ctx context.Context, activityID, userID str
 		return pgx.ErrNoRows
 	}
 	if info.ImportPending {
-		return errReprocessPending
+		return activityedit.ErrImportPending
 	}
 	if err := h.refreshRecomputeTitle(ctx, userID, activityID); err != nil {
 		return fmt.Errorf("auto title recompute: %w", err)
@@ -127,10 +128,10 @@ func (r *activityRecompute) checkOriginal(ctx context.Context, info *database.Re
 		return fmt.Errorf("recheck original: %w", err)
 	}
 	if current == nil || current.UserID != r.userID || current.ReprocessOriginal != info.ReprocessOriginal {
-		return errReprocessChanged
+		return activityedit.ErrOriginalChanged
 	}
 	if current.ImportPending {
-		return errReprocessPending
+		return activityedit.ErrImportPending
 	}
 	// The format was resolved from the bytes.
 	current.FileFormat = info.FileFormat
@@ -240,7 +241,7 @@ func (r *activityRecompute) replayStored(ctx context.Context, scope map[string]b
 		return pgx.ErrNoRows
 	}
 	if info.ImportPending {
-		return errReprocessPending
+		return activityedit.ErrImportPending
 	}
 	remaining := expandRecomputeScopeLeaves(scope)
 	aggregated := false
@@ -254,13 +255,13 @@ func (r *activityRecompute) replayStored(ctx context.Context, scope map[string]b
 	// legs were all deleted has nothing left to rebuild.
 	if !aggregated && (info.SportType != "multisport" || info.FileID == "") {
 		if info.FileID != "" || info.ParentFileID != "" {
-			return errReprocessChanged
+			return activityedit.ErrOriginalChanged
 		}
 		source, err := r.h.loadEditTiming(ctx, r.userID, r.activityID, false)
 		if err != nil {
 			return err
 		}
-		restored, err := r.restoreSplitWindow(ctx, info, source)
+		restored, err := activityedit.RestoreSplitWindow(ctx, db, r.userID, r.activityID, info, source)
 		if err != nil {
 			return err
 		}

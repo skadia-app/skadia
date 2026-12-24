@@ -11,6 +11,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityedit"
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/fitimport"
@@ -24,9 +25,6 @@ import (
 
 // errReprocessParse marks the failure to parse the stored original.
 var errReprocessParse = errors.New("original file could not be parsed")
-
-var errReprocessPending = errors.New("activity import is still pending")
-var errReprocessChanged = errors.New("original changed during recompute")
 
 // errNoOriginalFile reports that an activity has no stored original file.
 var errNoOriginalFile = errors.New("no original file stored")
@@ -62,7 +60,7 @@ func (h *Handler) loadRecomputeOriginal(ctx context.Context, activityID, userID 
 	switch info.FileFormat {
 	case "fit", "gpx", "tcx":
 		if len(info.FileHash) == sha256.Size*2 && fmt.Sprintf("%x", sha256.Sum256(raw)) != info.FileHash {
-			return nil, errReprocessChanged
+			return nil, activityedit.ErrOriginalChanged
 		}
 		original.data, err = parseOriginalStreams(info, raw)
 		if err != nil {
@@ -91,7 +89,7 @@ func (h *Handler) loadOriginalActivityFile(ctx context.Context, activityID strin
 		return nil, nil, fmt.Errorf("load reprocess info: %w", err)
 	}
 	if info != nil && info.ImportPending {
-		return nil, nil, errReprocessPending
+		return nil, nil, activityedit.ErrImportPending
 	}
 	if info == nil || info.FileID == "" {
 		return nil, nil, fmt.Errorf("%w for activity %s", errNoOriginalFile, activityID)
@@ -136,7 +134,7 @@ func (h *Handler) loadMultisportLeg(ctx context.Context, userID, childID string)
 		return nil, nil, fmt.Errorf("%w for activity %s", errNoOriginalFile, childID)
 	}
 	if info.ImportPending {
-		return nil, nil, errReprocessPending
+		return nil, nil, activityedit.ErrImportPending
 	}
 	if info.ParentFileID != "" && (info.ParentFileHash == "" || info.FileHash == "") {
 		return nil, nil, fmt.Errorf("%w: missing multisport session identity", errReprocessParse)

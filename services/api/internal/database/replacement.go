@@ -48,7 +48,7 @@ func (db *DB) ReplaceActivityMetrics(ctx context.Context, userID, id string, dat
 		}
 		activityutil.RecomputeMovingTimeForSport(&snapshot, finalSport, finalSub)
 		file := FileTotalsFromData(&snapshot)
-		if data.FileFormat != "" {
+		if file != nil && data.FileFormat != "" {
 			file.Origins = file.Origins.OrDefault(data.FileFormat, false)
 		}
 		if parsedSport == nil && !manual {
@@ -66,11 +66,12 @@ func (db *DB) ReplaceActivityMetrics(ctx context.Context, userID, id string, dat
 			return fmt.Errorf("replace parser metrics: %w", err)
 		}
 		// These minima can come from a fused recording and have no parser
-		// equivalent. Invalidate derived rule inputs in the same commit.
-		if _, err := tx.Exec(ctx, `UPDATE activities SET min_power_w=NULL, min_speed_ms=NULL,
+		// equivalent. A part of the same recording keeps them. Invalidate derived rule inputs in the same commit.
+		if _, err := tx.Exec(ctx, `UPDATE activities SET
+			min_power_w=CASE WHEN $4 THEN min_power_w END, min_speed_ms=CASE WHEN $4 THEN min_speed_ms END,
 			rule_unavailable_sources=ARRAY(SELECT DISTINCT k FROM
 				unnest(rule_unavailable_sources || $3::text[]) k ORDER BY k)
-			WHERE id=$1 AND user_id=$2`, id, userID, ImportRuleSources()); err != nil {
+			WHERE id=$1 AND user_id=$2`, id, userID, ImportRuleSources(), data.Partial); err != nil {
 			return fmt.Errorf("invalidate replacement inputs: %w", err)
 		}
 		if err := setReplacedFileIdentity(ctx, tx, id, data.FileHash, data.FileFormat, data.OriginalName); err != nil {

@@ -207,7 +207,7 @@ type SportCorrection struct {
 	ParsedSportType string
 	ParsedSubType   string
 	// Recording is the parsed original of the activity. If set, the moving
-	// time follows the sport.
+	// time follows the sport. That of a trimmed or split activity always does.
 	Recording *model.ActivityData
 }
 
@@ -280,7 +280,12 @@ func (db *DB) settleReportedSport(ctx context.Context, userID, activityID string
 			if err := LockUserTagAutomationLifecycleTx(ctx, tx, userID); err != nil {
 				return err
 			}
-			if sport.Recording != nil {
+			// The import holds the lock that a trim or split also needs.
+			edited, err := IsWindowEdited(ctx, tx, activityID)
+			if err != nil {
+				return err
+			}
+			if sport.Recording != nil || edited {
 				// Lock order of the totals: streams, decisions, activity.
 				if err := LockActivityStreamsTx(ctx, tx, activityID); err != nil {
 					return err
@@ -314,20 +319,22 @@ func (db *DB) settleReportedSport(ctx context.Context, userID, activityID string
 	return written, nil
 }
 
-// correctMovingTimeTx applies the sport to the moving time of the recording.
-// An edited activity covers only a part of it and stays as it is.
+// correctMovingTimeTx applies the sport to the moving time of the recording, or
+// of the part of it that an edited activity covers.
 func (db *DB) correctMovingTimeTx(ctx context.Context, tx pgx.Tx, userID, activityID string, sport *SportCorrection) (TotalsChange, error) {
-	if sport.Recording == nil {
-		return TotalsChange{}, nil
-	}
-	edits, err := ListActivityWindowEditsTx(ctx, tx, activityID, userID)
-	if err != nil || len(edits) != 0 {
+	file, edited, err := windowMovingTimeTx(ctx, tx, userID, activityID, sport.SportType, sport.SubType)
+	if err != nil {
 		return TotalsChange{}, err
 	}
-	recording := *sport.Recording
-	activityutil.RecomputeMovingTimeForSport(&recording, sport.SportType, sport.SubType)
-	file := FileTotalsFromData(&recording)
-	file.Only = []valuecheck.Metric{valuecheck.MetricMovingTime}
+	if !edited && sport.Recording != nil {
+		recording := *sport.Recording
+		activityutil.RecomputeMovingTimeForSport(&recording, sport.SportType, sport.SubType)
+		file = FileTotalsFromData(&recording)
+		file.Only = []valuecheck.Metric{valuecheck.MetricMovingTime}
+	}
+	if file == nil {
+		return TotalsChange{}, nil
+	}
 	return db.ApplyActivityTotalsTx(ctx, tx, activityID, TotalsOptions{File: file})
 }
 

@@ -3,12 +3,14 @@ package handler
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityedit"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -186,39 +188,39 @@ func TestReprocessTagsScopeKeepsStoredWindow(t *testing.T) {
 
 // A window without positions has no start or end position, not the
 // positions of the whole file.
-func TestApplyEditWindowWithoutPositions(t *testing.T) {
+func TestNarrowWithoutPositions(t *testing.T) {
 	data := parseReprocessSportTestGPX(t, "cycling")
 	data.StartLat, data.StartLng, data.EndLat, data.EndLng = 1, 2, 3, 4
 	for i := range data.Streams {
 		data.Streams[i].Lat, data.Streams[i].Lng = nil, nil
 	}
 	from, to := editWindowBase.Add(5*time.Minute), editWindowBase.Add(15*time.Minute)
-	if err := applyEditWindow(data, editor.Window{From: &from, To: &to}, "cycling", "", false); err != nil {
-		t.Fatalf("applyEditWindow: %v", err)
+	shown, err := activityedit.Narrow(data, editor.Window{From: &from, To: &to}, "cycling", "", false)
+	if err != nil {
+		t.Fatalf("Narrow: %v", err)
 	}
-	if data.StartLat != 0 || data.StartLng != 0 || data.EndLat != 0 || data.EndLng != 0 {
-		t.Errorf("positions = (%v,%v) (%v,%v), want none", data.StartLat, data.StartLng, data.EndLat, data.EndLng)
+	if shown.StartLat != 0 || shown.StartLng != 0 || shown.EndLat != 0 || shown.EndLng != 0 {
+		t.Errorf("positions = (%v,%v) (%v,%v), want none", shown.StartLat, shown.StartLng, shown.EndLat, shown.EndLng)
 	}
 }
 
 // A window that holds the whole recording keeps the parse (session totals,
 // device-bounded moving time).
-func TestApplyEditWindowWholeRecordingKeepsParse(t *testing.T) {
+func TestNarrowWholeRecordingKeepsParse(t *testing.T) {
 	data := parseReprocessSportTestGPX(t, "cycling")
-	want := *data
 	from, to := editWindowBase.Add(-time.Minute), editWindowBase.Add(time.Hour)
-	if err := applyEditWindow(data, editor.Window{From: &from, To: &to}, "cycling", "", false); err != nil {
-		t.Fatalf("applyEditWindow: %v", err)
+	shown, err := activityedit.Narrow(data, editor.Window{From: &from, To: &to}, "cycling", "", false)
+	if err != nil {
+		t.Fatalf("Narrow: %v", err)
 	}
-	if data.StartedAt != want.StartedAt || data.EndedAt != want.EndedAt || data.MovingTimeS != want.MovingTimeS ||
-		data.DistanceM != want.DistanceM || data.StartLat != want.StartLat || data.EndLat != want.EndLat {
+	if !reflect.DeepEqual(shown, data) {
 		t.Errorf("whole-recording window changed the parse")
 	}
 }
 
 // A window with fewer than two positions has no track, so the activity has no
 // GPS. A wider one keeps what the file says.
-func TestApplyEditWindowTooFewPositions(t *testing.T) {
+func TestNarrowTooFewPositions(t *testing.T) {
 	at := func(second int) time.Time { return editWindowBase.Add(time.Duration(second) * time.Second) }
 	for _, tc := range []struct {
 		from int
@@ -232,11 +234,12 @@ func TestApplyEditWindowTooFewPositions(t *testing.T) {
 			}
 			data.Streams = append(data.Streams, p)
 		}
-		if err := applyEditWindow(data, editor.Window{From: new(at(tc.from))}, "cycling", "", false); err != nil {
+		shown, err := activityedit.Narrow(data, editor.Window{From: new(at(tc.from))}, "cycling", "", false)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if data.HasGPS != tc.want {
-			t.Errorf("window from second %d: has GPS %v, want %v", tc.from, data.HasGPS, tc.want)
+		if shown.HasGPS != tc.want {
+			t.Errorf("window from second %d: has GPS %v, want %v", tc.from, shown.HasGPS, tc.want)
 		}
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -107,7 +108,22 @@ func buildParserMetricsSQL(activityID string, data *model.ActivityData, opts par
 	return query, append([]any{activityID}, b.Args()...)
 }
 
+// partClears lists the columns that a part of a recording also clears. Another
+// value the part lacks is unknown, so the stored one stays.
+var partClears = []string{
+	"parsed_sub_type", "sub_type", "fit_sport_id", "fit_sub_sport_id",
+	"ended_at", "elapsed_time_s", "timer_time_s", "start_location", "end_location",
+	"source", "source_device",
+}
+
 func setActivityParserMetrics(b *setBuilder, data *model.ActivityData, opts parserMetricsOptions) {
+	if data.Partial {
+		b.keeps = func(column string, value any) bool {
+			// A part with too little power has no normalized power.
+			clears := slices.Contains(partClears, column) || column == "normalized_power_w" && data.AvgPowerValid
+			return parserMetricIsNull(value) && !clears
+		}
+	}
 	setParserSessionMetrics(b, data, opts)
 	setParserMovementMetrics(b, data)
 	setParserPowerAndSportMetrics(b, data)

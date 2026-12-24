@@ -136,6 +136,7 @@ const (
 	ReviewInactiveGear  = "inactive_gear"       // the gear was stored or retired at the time of the activity
 	ReviewSimilar       = "similar"             // a new item resembles one that no item of the export stands for
 	ReviewRouteSport    = "route_sport"         // the sport of the route is unknown
+	ReviewEditsKept     = "edits_kept"          // the activity is trimmed or split, so another recording did not replace its own
 	ReviewProfileFTP    = "profile_ftp"         // the FTP of the profile was kept and may not be that for cycling
 )
 

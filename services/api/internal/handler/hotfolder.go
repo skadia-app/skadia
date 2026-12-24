@@ -147,27 +147,27 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 			data = sessions[0]
 		}
 		if len(sessions) >= 2 {
-			rec, putErr := h.ShadowFS.Put(ctx, shadowfs.FileEntry{
-				UserID:      userID,
-				FileType:    "activity",
-				ContentType: contentType,
-				FileName:    filename,
-				SizeBytes:   int64(len(decompressed)),
-				FileHash:    hashStr,
-				Tags:        shadowfs.ActivitySchemaTags(importer.MultisportActivitySchemaTagsInput(format, "hotfolder", sessions)),
-			}, bytes.NewReader(decompressed))
-			if putErr != nil {
-				importErr := fmt.Errorf("ShadowFS upload: %w", putErr)
-				tracker.Error(ctx, importErr)
-				return importErr
+			// A file that stays in the folder is read again with every scan, so
+			// it is stored only once the import is known to need it.
+			storeOriginal := func(ctx context.Context) (string, error) {
+				rec, err := h.ShadowFS.Put(ctx, shadowfs.FileEntry{
+					UserID:      userID,
+					FileType:    "activity",
+					ContentType: contentType,
+					FileName:    filename,
+					SizeBytes:   int64(len(decompressed)),
+					FileHash:    hashStr,
+					Tags:        shadowfs.ActivitySchemaTags(importer.MultisportActivitySchemaTagsInput(format, "hotfolder", sessions)),
+				}, bytes.NewReader(decompressed))
+				return rec.ID, err
 			}
-
 			msResult, msErr := h.ImportService.ProcessMultisport(
 				ctx, userID, sessions, decompressed, hashStr,
-				rec.ID, format, filename,
+				"", format, filename,
 				importer.ImportMetadata{
 					SourcePlatform:   "hotfolder",
 					ConflictStrategy: conflictStrategy,
+					StoreOriginal:    storeOriginal,
 				},
 			)
 			if msErr != nil {
@@ -175,7 +175,9 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 				tracker.Error(ctx, importErr)
 				return importErr
 			}
-			if msResult.Status == "skipped" {
+			tracker.KeptEdits(msResult.EditsKept)
+			if msResult.Status == "skipped" || msResult.EditsKept {
+				// Keep the file in place: its recording was not stored.
 				tracker.Skipped(ctx, "duplicate", &msResult.ParentID)
 				return nil
 			}
@@ -222,6 +224,7 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 		return importErr
 	}
 
+	tracker.KeptEdits(result.EditsKept)
 	slog.Info("hotfolder: activity processed", "id", result.ActivityID, "format", importdiag.FileFormat(format))
 
 	// 12. Store and PostProcess only when child data must be written.
@@ -264,15 +267,15 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 			slog.Info("hotfolder: source file deleted after import")
 		}
 		tracker.Completed(ctx, result.ActivityID)
-	} else if result.Status == "enriched" || result.Status == "replaced" {
+	} else if !result.EditsKept && (result.Status == "enriched" || result.Status == "replaced") {
 		if removeErr := removeImportedInput(filePath, info, fileBytes); removeErr != nil {
 			slog.Warn("hotfolder: failed to delete source file after duplicate enrichment", "reason", importdiag.LogReason(removeErr))
 		} else {
 			slog.Info("hotfolder: source file deleted after duplicate enrichment")
 		}
 		tracker.Completed(ctx, result.ActivityID)
-	} else if result.Status == "skipped" {
-		// Duplicate — keep file in place so user notices
+	} else if result.Status == "skipped" || result.EditsKept {
+		// Duplicate, or a recording that was not stored — keep file in place so user notices
 		var existingID *string
 		if result.ActivityID != "" {
 			existingID = &result.ActivityID

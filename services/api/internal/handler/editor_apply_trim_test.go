@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityedit"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 )
 
@@ -186,7 +187,7 @@ func TestApplyDraftTrimOutsideSplit(t *testing.T) {
 	f.putDraft(t, id, draftTrim(editWindowBase.Add(5*time.Minute), editWindowBase.Add(20*time.Minute)))
 	err := f.applyDraft(t, id)
 	var trimErr *draftTrimError
-	if !errors.As(err, &trimErr) || !errors.Is(err, errTrimOutsideSplit) {
+	if !errors.As(err, &trimErr) || !errors.Is(err, activityedit.ErrTrimOutsideSplit) {
 		t.Fatalf("apply err = %v, want a draft trim outside the split window", err)
 	}
 	if n := f.trimRecords(t, id); n != 0 {

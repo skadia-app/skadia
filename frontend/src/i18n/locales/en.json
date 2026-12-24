@@ -188,6 +188,7 @@
       "cancelAll": "Cancel all waiting",
       "cancelFile": "Cancel upload of {{filename}}",
       "clearFinished": "Clear finished",
+      "editsKept": "The activity is trimmed or split. Its recording was not replaced.",
       "errorHttp": "The server did not accept the file (HTTP {{status}})",
       "announce": {
         "running_one": "Upload running: {{count}} file",
@@ -4308,6 +4309,7 @@
       "skipReasons": {
         "alreadyPresent": "Already present",
         "alreadyPresentCorrected": "Already present, details corrected",
+        "editsKept": "Activity is trimmed or split, recording not replaced",
         "dateFiltered": "Outside the selected period",
         "dateUnreadable": "Unreadable date",
         "formatUnsupported": "Unsupported file format",
@@ -4497,6 +4499,8 @@
         "route_sport_other": "{{count}} routes have no sport yet.",
         "profile_ftp_one": "The FTP in your profile was not changed. Check whether the value is right for cycling.",
         "profile_ftp_other": "The FTP in your profile was not changed. Check whether the value is right for cycling.",
+        "edits_kept_one": "{{count}} activity is trimmed or split. Its recording was not replaced by the one in the export.",
+        "edits_kept_other": "{{count}} activities are trimmed or split. Their recordings were not replaced by those in the export.",
         "gear_type_one": "{{count}} item of gear has an unknown type and was created as “Other”. Choose the right one.",
         "gear_type_other": "{{count}} items of gear have an unknown type and were created as “Other”. Choose the right one.",
         "purchase_date_one": "The purchase date of {{count}} item of gear could not be read. Add it if you need it.",

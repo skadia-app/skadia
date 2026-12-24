@@ -16,8 +16,10 @@ import (
 // values for ApplyActivityTotals: distance, gain, loss, moving time and the
 // speeds. A zero total is absent (nil), as for a new import, except for a
 // metric whose origin is edited: a reprocess that replays a trimmed or split
-// window derives the window's moving time, gain and loss from its points,
-// where zero is a value, as in the trim and split themselves. Empty origins
+// window derives the window's distance, moving time, gain and loss from its
+// points, where zero is a value, as in the trim and split themselves. Of a
+// part of a recording only those totals replace the stored ones; nil when
+// there are none. Empty origins
 // are filled by the write path from the stored file format.
 func FileTotalsFromData(data *model.ActivityData) *FileTotals {
 	pos := func(v float64) *float64 {
@@ -32,7 +34,7 @@ func FileTotalsFromData(data *model.ActivityData) *FileTotals {
 		}
 		return pos(v)
 	}
-	return &FileTotals{
+	ft := &FileTotals{
 		DistanceM:      pos(data.DistanceM),
 		ElevationGainM: value(data.ElevationGainM, data.TotalsOrigins.Elevation),
 		ElevationLossM: value(data.ElevationLossM, data.TotalsOrigins.Elevation),
@@ -41,6 +43,27 @@ func FileTotalsFromData(data *model.ActivityData) *FileTotals {
 		MaxSpeedMS:     pos(data.MaxSpeedMS),
 		Origins:        data.TotalsOrigins,
 	}
+	if data.TotalsOrigins.Distance == model.OriginEdited {
+		ft.SetWindowDistance(data.DistanceM, data.AvgSpeedMS, data.MaxSpeedMS)
+	}
+	if data.Partial {
+		for _, total := range []struct {
+			metric valuecheck.Metric
+			origin model.TotalsOrigin
+		}{
+			{valuecheck.MetricDistance, data.TotalsOrigins.Distance},
+			{valuecheck.MetricElevation, data.TotalsOrigins.Elevation},
+			{valuecheck.MetricMovingTime, data.TotalsOrigins.MovingTime},
+		} {
+			if total.origin == model.OriginEdited {
+				ft.Only = append(ft.Only, total.metric)
+			}
+		}
+		if len(ft.Only) == 0 {
+			return nil
+		}
+	}
+	return ft
 }
 
 // ElevationDecisionSourceTx returns the source of the stored elevation

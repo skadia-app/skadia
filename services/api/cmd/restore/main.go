@@ -677,16 +677,10 @@ func restoreOne(
 			activityID = match.ExistingActivityID
 
 		case importer.StrategyEnrichMissing:
-			existing, getErr := db.GetActivity(ctx, match.ExistingActivityID)
-			if getErr != nil {
-				slog.Warn("existing activity laden fehlgeschlagen", "id", match.ExistingActivityID, "error", getErr)
-			}
-			n, enrichErr := importer.EnrichActivity(ctx, db, match.ExistingActivityID, existing, actData)
-			if enrichErr != nil {
-				return "", "", fmt.Errorf("enrich activity %s: %w", match.ExistingActivityID, enrichErr)
+			if _, err := importer.EnrichActivity(ctx, db, match.ExistingActivityID, actData); err != nil {
+				return "", "", fmt.Errorf("enrich activity %s: %w", match.ExistingActivityID, err)
 			}
 			activityID = match.ExistingActivityID
-			_ = n
 		}
 	}
 
@@ -863,8 +857,11 @@ func restoreOne(
 			}
 			if fileID != "" {
 				if _, err := tx.Exec(ctx,
-					`UPDATE activities SET file_id = $1 WHERE id = $2 AND file_id IS NULL`,
-					fileID, activityID,
+					// A trimmed or split activity keeps its recording, so another
+					// file is not its original.
+					`UPDATE activities SET file_id = $1 WHERE id = $2 AND file_id IS NULL
+						AND ($3 OR NOT `+database.WindowEditedSQL(`activities.id`)+`)`,
+					fileID, activityID, match.Confidence == "hash",
 				); err != nil {
 					slog.Warn("activities.file_id verknüpfen fehlgeschlagen",
 						"activity_id", activityID, "file_id", fileID, "error", err)

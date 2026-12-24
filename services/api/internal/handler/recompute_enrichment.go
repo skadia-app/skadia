@@ -36,7 +36,9 @@ func (r *activityRecompute) enrichActivity(ctx context.Context, finalData *model
 		}
 	}
 	if r.scope.doStage1 {
-		if err := enrichment.RunImportStage1(ctx, r.h.DB, r.userID, r.activityID, finalData, r.h.Stage1Deps); err != nil {
+		shown := *finalData
+		shown.Streams = finalData.ShownStreams()
+		if err := enrichment.RunImportStage1(ctx, r.h.DB, r.userID, r.activityID, &shown, r.h.Stage1Deps); err != nil {
 			slog.Warn("reprocess scalar enrichment", "activity_id", r.activityID, "error", err)
 		} else if err := r.markSourcesReady(ctx, "stage1", "light"); err != nil {
 			return err

@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityedit"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
@@ -30,7 +31,7 @@ var splitKeepDEMDecision = database.UserDecision{Metric: valuecheck.MetricElevat
 //  1. While the stored altitude is elevation model altitude, restore the
 //     recorded altitude from the original file (restoreRecordedAltitude);
 //     the dem decision stays as its dem_unavailable fallback.
-//  2. Split at item.Split.At with today's split (splitActivityTx); part 2 is
+//  2. Split at item.Split.At with today's split (activityedit.SplitTx); part 2 is
 //     created as item.Split.NewActivityID with the recorded altitude and no
 //     decisions. The split's audit row marks the step done.
 //  3. Apply the elevation model to part 1 (runDEMApplyTransition).
@@ -97,23 +98,23 @@ func (h *Handler) restoreAltitudeForSplit(ctx context.Context, item database.Val
 // (a reprocess re-applies it to the dem fallback) is transient: the retry
 // restores it first.
 func (h *Handler) splitForTransition(ctx context.Context, item database.ValueTransition) *database.TransitionResult {
-	s := activitySplit{
-		activityID:  item.ActivityID,
-		userID:      item.UserID,
-		newID:       item.Split.NewActivityID,
-		splitAt:     item.Split.At,
-		splitAtText: item.Split.At.UTC().Format(time.RFC3339Nano),
+	s := activityedit.Split{
+		ActivityID: item.ActivityID,
+		UserID:     item.UserID,
+		NewID:      item.Split.NewActivityID,
+		At:         item.Split.At,
+		AtText:     item.Split.At.UTC().Format(time.RFC3339Nano),
 	}
 	var ch1, ch2 database.TotalsChange
 	split := false
 	// The split holds the post-process lock outside the stream lock like the
-	// split endpoint (lock order: activity_edit_ops.go), so a reprocess
+	// split endpoint (lock order: package activityedit), so a reprocess
 	// replays the finished split.
 	unlock, err := h.DB.AcquireActivityPostProcessLock(ctx, item.ActivityID)
 	if err != nil {
 		return &database.TransitionResult{Err: err}
 	}
-	s.timing, err = h.loadEditTiming(ctx, item.UserID, item.ActivityID, true)
+	s.Timing, err = h.loadEditTiming(ctx, item.UserID, item.ActivityID, true)
 	if err != nil {
 		unlock()
 		return &database.TransitionResult{Err: err}
@@ -135,14 +136,14 @@ func (h *Handler) splitForTransition(ctx context.Context, item database.ValueTra
 			return err
 		}
 		if dem {
-			return errAltitudeStateChanged
+			return activityedit.ErrAltitudeStateChanged
 		}
-		ch1, ch2, err = h.splitActivityTx(ctx, tx, s)
+		ch1, ch2, err = activityedit.SplitTx(ctx, h.DB, tx, s)
 		split = err == nil
 		return err
 	})
 	unlock()
-	var rejected *splitRejection
+	var rejected *activityedit.SplitRejection
 	switch {
 	case err == nil:
 	case errors.Is(err, database.ErrValueTransitionSuperseded):

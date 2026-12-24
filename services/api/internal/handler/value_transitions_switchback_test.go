@@ -18,6 +18,7 @@ import (
 	"github.com/muktihari/fit/profile/typedef"
 	"github.com/muktihari/fit/proto"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityedit"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -428,7 +429,7 @@ func vsbRecordedWindowElevation(e *rvtEnv, id string, window editor.Window) (gai
 	if res != nil {
 		e.t.Fatalf("load original: %+v", *res)
 	}
-	gain, loss, ok := windowElevationTotals(window.Filter(orig.data.Streams))
+	gain, loss, ok := activityedit.ElevationTotals(window.Filter(orig.data.Streams))
 	if !ok {
 		e.t.Fatal("fixture: the recorded window has no altitude")
 	}
@@ -436,7 +437,7 @@ func vsbRecordedWindowElevation(e *rvtEnv, id string, window editor.Window) (gai
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	if demGain, _, demOK := windowElevationTotals(window.Filter(stored)); demOK && math.Abs(*demGain-*gain) < 1 {
+	if demGain, _, demOK := activityedit.ElevationTotals(window.Filter(stored)); demOK && math.Abs(*demGain-*gain) < 1 {
 		e.t.Fatalf("fixture: the model's window gain %.3f equals the recorded %.3f", *demGain, *gain)
 	}
 	return gain, loss
@@ -492,16 +493,16 @@ func TestTrimUnderElevationModel_StateChangedBetweenLoadAndLock(t *testing.T) {
 	from, to := rvtStart.Add(600*time.Second), rvtStart.Add(3000*time.Second)
 	gain, loss := vsbRecordedWindowElevation(e, id, editor.Window{From: &from, To: &to})
 
-	if _, err := e.h.recordTrimLocked(e.ctx, id, e.userID, &from, &to, trimNarrow, trimRecordedAltitude{}); !errors.Is(err, errAltitudeStateChanged) {
-		t.Fatalf("attempt read before the model: %v, want errAltitudeStateChanged", err)
+	if _, err := e.h.recordTrimLocked(e.ctx, id, e.userID, &from, &to, activityedit.TrimNarrow, activityedit.RecordedAltitude{}); !errors.Is(err, activityedit.ErrAltitudeStateChanged) {
+		t.Fatalf("attempt read before the model: %v, want activityedit.ErrAltitudeStateChanged", err)
 	}
 	alt, err := e.h.loadTrimRecordedAltitude(e.ctx, id)
-	if err != nil || alt.orig == nil {
+	if err != nil || alt.FileID == "" {
 		t.Fatalf("load recorded altitude: %+v, %v", alt, err)
 	}
-	alt.orig = &switchBackOriginal{fileID: uuid.NewString(), data: alt.orig.data}
-	if _, err := e.h.recordTrimLocked(e.ctx, id, e.userID, &from, &to, trimNarrow, alt); !errors.Is(err, errOriginalReplaced) {
-		t.Fatalf("attempt with a replaced original: %v, want errOriginalReplaced", err)
+	alt.FileID = uuid.NewString()
+	if _, err := e.h.recordTrimLocked(e.ctx, id, e.userID, &from, &to, activityedit.TrimNarrow, alt); !errors.Is(err, activityedit.ErrOriginalReplaced) {
+		t.Fatalf("attempt with a replaced original: %v, want activityedit.ErrOriginalReplaced", err)
 	}
 	var trims int
 	if err := e.pool.QueryRow(e.ctx, `SELECT count(*) FROM activity_edits WHERE activity_id = $1`, id).Scan(&trims); err != nil || trims != 0 {
@@ -517,7 +518,7 @@ func TestTrimUnderElevationModel_StateChangedBetweenLoadAndLock(t *testing.T) {
 // stream locks), without the edit sidecar.
 func (e *rvtEnv) vsbTrim(id string, from, to time.Time) {
 	e.t.Helper()
-	if _, err := e.h.recordTrim(e.ctx, id, e.userID, &from, &to, trimNarrow); err != nil {
+	if _, err := e.h.recordTrim(e.ctx, id, e.userID, &from, &to, activityedit.TrimNarrow); err != nil {
 		e.t.Fatalf("trim: %v", err)
 	}
 }
@@ -608,8 +609,8 @@ func TestElevationSwitchBack_FileReplacedBetweenLoadAndLock(t *testing.T) {
 	newFile := e.vsbFile(vsbFIT(t, vsbFITOptions{altOffset: 50}), "synthetic.fit")
 	e.exec(`UPDATE activities SET file_id = $2 WHERE id = $1`, id, newFile)
 	ud := elevationSwitchBackDecision(items[0].Target)
-	if _, _, err := e.h.restoreRecordedAltitude(e.ctx, items[0], ud, orig); !errors.Is(err, errOriginalReplaced) {
-		t.Fatalf("restore with the replaced original: %v, want errOriginalReplaced", err)
+	if _, _, err := e.h.restoreRecordedAltitude(e.ctx, items[0], ud, orig); !errors.Is(err, activityedit.ErrOriginalReplaced) {
+		t.Fatalf("restore with the replaced original: %v, want activityedit.ErrOriginalReplaced", err)
 	}
 	vsbSameRows(t, "after the refused attempt", e.vsbRows(id), demRows)
 

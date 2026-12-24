@@ -153,7 +153,6 @@ func (r *activityRecompute) replaceDetails(ctx context.Context, data *model.Acti
 	detailBatch.Queue("DELETE FROM activity_jumps WHERE activity_id = $1", r.activityID)
 	detailBatch.Queue("DELETE FROM activity_hr_data WHERE activity_id = $1", r.activityID)
 	detailBatch.Queue("DELETE FROM activity_segment_laps WHERE activity_id = $1", r.activityID)
-	detailBatch.Queue("DELETE FROM activity_time_in_zone WHERE activity_id = $1", r.activityID)
 	br := r.h.DB.Pool.SendBatch(ctx, detailBatch)
 	for range detailBatch.Len() {
 		if _, err := br.Exec(); err != nil {
@@ -162,6 +161,9 @@ func (r *activityRecompute) replaceDetails(ctx context.Context, data *model.Acti
 		}
 	}
 	br.Close()
+	if err := r.h.DB.DeleteRecordedTimeInZones(ctx, r.activityID, data.Partial); err != nil {
+		return err
+	}
 
 	// Parallel inserts via errgroup.
 	g, gCtx := errgroup.WithContext(ctx)

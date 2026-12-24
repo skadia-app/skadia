@@ -44,36 +44,37 @@ func isDifferentFile(existing *model.Activity, newData *model.ActivityData) bool
 // Scalar COALESCE writes, sport additions and file totals commit together.
 // The governed totals only fill file values that are not stored yet
 // (FillMissingOnly); the plausibility check then re-evaluates the activity.
+// A trimmed or split activity takes only values of its part (shownRecording).
 // The count describes submitted fields and effective metric changes after commit.
-func EnrichActivity(ctx context.Context, db *database.DB, existingID string, existing *model.Activity, newData *model.ActivityData) (int, error) {
-	return enrichActivity(ctx, db, existingID, existing, newData, false)
-}
-
-// enrichActivity is EnrichActivity; preserveSport keeps a specific stored
-// sport and only adds its missing details.
-func enrichActivity(ctx context.Context, db *database.DB, existingID string, existing *model.Activity, newData *model.ActivityData, preserveSport bool) (int, error) {
+func EnrichActivity(ctx context.Context, db *database.DB, existingID string, newData *model.ActivityData) (int, error) {
 	if newData == nil {
 		return 0, nil
 	}
-	// Older internal callers may carry only the ID. The write still rechecks
-	// this owner and reads the current tuple while holding its row lock.
-	if existing == nil || existing.UserID == "" {
-		var err error
-		existing, err = db.GetActivity(ctx, existingID)
-		if err != nil {
-			return 0, err
-		}
-		if existing == nil {
-			return 0, database.ErrActivityNotFound
-		}
+	s := &Service{DB: db}
+	unlock, err := s.acquirePostProcessLocks(ctx, existingID)
+	if err != nil {
+		return 0, err
 	}
-	return db.EnrichImportedActivity(ctx, existing.UserID, existingID, newData, preserveSport)
+	defer unlock()
+	existing, err := db.GetActivity(ctx, existingID)
+	if err != nil {
+		return 0, err
+	}
+	if existing == nil {
+		return 0, database.ErrActivityNotFound
+	}
+	shown, _, err := s.addedRecording(ctx, existing, newData, false)
+	if err != nil {
+		return 0, err
+	}
+	return db.EnrichImportedActivity(ctx, existing.UserID, existingID, shown, false)
 }
 
-// enrichStoredActivity applies missing fields. Successful reads are reconciled
+// enrichStoredActivity applies missing fields; preserveSport keeps a specific
+// stored sport and only adds its missing details. Successful reads are reconciled
 // after metadata gear is finished; a post-commit error still needs a refresh.
 func (s *Service) enrichStoredActivity(ctx context.Context, stored *model.Activity, data *model.ActivityData, preserveSport bool) (bool, error) {
-	count, err := enrichActivity(ctx, s.DB, stored.ID, stored, data, preserveSport)
+	count, err := s.DB.EnrichImportedActivity(ctx, stored.UserID, stored.ID, data, preserveSport)
 	if err != nil && count > 0 {
 		s.reconcileStoredActivity(ctx, stored)
 	}
@@ -103,7 +104,8 @@ func (s *Service) reconcileStoredActivity(ctx context.Context, stored *model.Act
 }
 
 // ReplaceActivity prepares a replacement for PostProcess. Callers already
-// holding the activity lock use replaceActivityLocked directly.
+// holding the activity lock use replaceActivityLocked directly. A trimmed or
+// split activity keeps its part, and its recording if newData has another one.
 func ReplaceActivity(ctx context.Context, db *database.DB, existingID string, newData *model.ActivityData) error {
 	if newData == nil {
 		return nil
@@ -121,7 +123,19 @@ func ReplaceActivity(ctx context.Context, db *database.DB, existingID string, ne
 	if existing == nil {
 		return fmt.Errorf("activity no longer exists")
 	}
-	return s.replaceActivityLocked(ctx, existing, newData, false)
+	shown, keepsRecording, err := s.shownRecording(ctx, existing, newData, false)
+	if err != nil {
+		return err
+	}
+	if keepsRecording {
+		_, err := db.EnrichImportedActivity(ctx, existing.UserID, existingID, shown, false)
+		return err
+	}
+	if err := s.replaceActivityLocked(ctx, existing, shown, false); err != nil {
+		return err
+	}
+	newData.ImportPendingHash = shown.ImportPendingHash
+	return nil
 }
 
 func (s *Service) replaceActivityLocked(ctx context.Context, existing *model.Activity, data *model.ActivityData, preserveSport bool) error {

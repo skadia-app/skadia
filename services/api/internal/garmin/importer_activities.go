@@ -262,7 +262,10 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 					continue
 				}
 				links.claim(parentGarminID, msResult.ParentID)
-				importutil.AddGearReview(&result.Review, importutil.ActivityDay(ctx, params.DB, params.UserID, msResult.ParentID, sessions[0].StartedAt), msResult.Status, gearOpen, msResult.Gear)
+				day := importutil.ActivityDay(ctx, params.DB, params.UserID, msResult.ParentID, sessions[0].StartedAt)
+				tracker.KeptEdits(msResult.EditsKept)
+				importutil.AddEditsReview(&result.Review, day, msResult.EditsKept)
+				importutil.AddGearReview(&result.Review, day, msResult.Status, gearOpen, msResult.Gear)
 				if msResult.Status == "skipped" {
 					result.Skipped++
 					tracker.Skipped(ctx, "duplicate", &msResult.ParentID)
@@ -331,8 +334,11 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			links.claim(garminID, actResult.ActivityID)
 		}
 
+		day := importutil.ActivityDay(ctx, params.DB, params.UserID, actResult.ActivityID, data.StartedAt)
+		tracker.KeptEdits(actResult.EditsKept)
+		importutil.AddEditsReview(&result.Review, day, actResult.EditsKept)
 		reviewGear := func() {
-			importutil.AddGearReview(&result.Review, importutil.ActivityDay(ctx, params.DB, params.UserID, actResult.ActivityID, data.StartedAt), actResult.Status, gearOpen, data.ImportGearOutcome)
+			importutil.AddGearReview(&result.Review, day, actResult.Status, gearOpen, data.ImportGearOutcome)
 		}
 		if actResult.Status == "skipped" {
 			reviewGear()

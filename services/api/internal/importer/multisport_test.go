@@ -501,7 +501,7 @@ func TestMovingTimeFollowsKeptSport(t *testing.T) {
 		}
 	}
 	enriched := *data
-	if _, err := EnrichActivity(e.ctx, e.db, stored.ID, stored, &enriched); err != nil {
+	if _, err := EnrichActivity(e.ctx, e.db, stored.ID, &enriched); err != nil {
 		t.Fatal(err)
 	}
 	check("enriched")

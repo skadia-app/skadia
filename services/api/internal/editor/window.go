@@ -37,24 +37,12 @@ var ErrInvalidEditWindow = errors.New("invalid stored edit window")
 
 // Contains reports whether t lies inside the window.
 func (w Window) Contains(t time.Time) bool {
-	if w.From != nil && t.Before(*w.From) {
-		return false
-	}
-	if w.To != nil && t.After(*w.To) {
-		return false
-	}
-	return true
+	return model.TimeBetween(t, w.From, w.To)
 }
 
 // Filter returns the points inside the window, in their order.
 func (w Window) Filter(points []model.StreamPoint) []model.StreamPoint {
-	var result []model.StreamPoint
-	for _, p := range points {
-		if w.Contains(p.Time) {
-			result = append(result, p)
-		}
-	}
-	return result
+	return model.StreamPointsBetween(points, w.From, w.To)
 }
 
 // FillPower fills the power of points, a whole recording, by the rule of the

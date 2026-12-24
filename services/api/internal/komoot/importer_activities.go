@@ -170,6 +170,7 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 					continue
 				}
 				result.TourActivityMap[tour.ID] = ms.ParentID
+				tracker.KeptEdits(ms.EditsKept)
 				if ms.Status == "skipped" {
 					tracker.Skipped(ctx, "duplicate", &ms.ParentID)
 					result.Skipped++
@@ -220,6 +221,7 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 
 		// Always populate TourActivityMap — even for duplicates — so the PhotosImporter can look up the activity ID.
 		result.TourActivityMap[tour.ID] = actResult.ActivityID
+		tracker.KeptEdits(actResult.EditsKept)
 
 		if !actResult.ResumeStorage && actResult.Status != "created" && actResult.ShouldPostProcess() {
 			if postErr := p.ImportService.PostProcess(ctx, p.UserID, actResult.ActivityID, data, "", format, fmt.Sprintf("%d.%s", tour.ID, format), actResult.Origin()); postErr != nil {

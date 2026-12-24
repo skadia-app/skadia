@@ -43,6 +43,16 @@ func TestFileTotalsFromData(t *testing.T) {
 		ft.Origins.Distance != model.OriginDeviceSession {
 		t.Fatalf("FileTotalsFromData = %+v", ft)
 	}
+	// The values of an edit window count also when they are 0.
+	edited := model.TotalsOrigins{Distance: model.OriginEdited}
+	if ft := FileTotalsFromData(&model.ActivityData{TotalsOrigins: edited}); !vtNear(ft.DistanceM, 0) ||
+		!vtNear(ft.AvgSpeedMS, 0) || !vtNear(ft.MaxSpeedMS, 0) {
+		t.Fatalf("window without movement: %+v", ft)
+	}
+	if ft := FileTotalsFromData(&model.ActivityData{DistanceM: 500, AvgSpeedMS: 2, TotalsOrigins: edited}); !vtNear(ft.DistanceM, 500) ||
+		!vtNear(ft.AvgSpeedMS, 2) || ft.MaxSpeedMS != nil {
+		t.Fatalf("window without recorded speed: %+v", ft)
+	}
 }
 
 // altitudeIsDEM follows the caller's stream rewrite, else the stored

@@ -19,6 +19,7 @@ const REVIEW_LINKS: Record<string, string> = {
   similar: '/gear',
   route_sport: '/routes',
   profile_ftp: '/workshop/profile',
+  edits_kept: '/activities',
 }
 
 /** Reasons why items were not imported that have a text. */
