@@ -402,10 +402,25 @@ printf '%s\n' SKADIA_STORAGE_MODE=s3-local-garage STORAGE_BACKEND=s3 SKADIA_S3_P
 assert_env_matches "$garage_endpoint_external/.env" S3_ACCESS_KEY '^real-key$'
 assert_env_matches "$garage_endpoint_external/.env" GARAGE_ACCESS_KEY '^real-key$'
 
-# Endpoints in any spelling the API accepts.
+# Endpoints in any spelling the API accepts; a referenced file stays a file.
+printf 'garage-file-key\n' > "$garage_endpoint_external/key"
 printf '%s\n' SKADIA_STORAGE_MODE=s3-local-garage STORAGE_BACKEND=s3 S3_ENDPOINT=HTTP://Garage:3900// GARAGE_ENDPOINT=http://LOCALHOST:3900// \
-    S3_ACCESS_KEY=real-key S3_SECRET_KEY=real-secret > "$garage_endpoint_external/.env"
+    "GARAGE_ACCESS_KEY_FILE=$garage_endpoint_external/key" GARAGE_SECRET_KEY=real-secret > "$garage_endpoint_external/.env"
 (cd "$garage_endpoint_external" && ./scripts/init-garage.sh --start >"$garage_endpoint_external/out" 2>&1) || fail "init-garage refused the bundled endpoint: $(< "$garage_endpoint_external/out")"
+assert_contains "key import --yes -n skadia-dev-key garage-file-key real-secret" "$garage_endpoint_external/commands.log"
+assert_contains "S3_ACCESS_KEY_FILE=$garage_endpoint_external/key" "$garage_endpoint_external/.env"
+if grep -q '^S3_ACCESS_KEY=\|^GARAGE_ACCESS_KEY=' "$garage_endpoint_external/.env"; then
+    fail "init-garage copied the content of a secret file into .env"
+fi
+
+# An empty secret file must not lead to a new key.
+printf '\n' > "$garage_endpoint_external/key"
+cp "$garage_endpoint_external/.env" "$garage_endpoint_external/before"
+if (cd "$garage_endpoint_external" && ./scripts/init-garage.sh --start >"$garage_endpoint_external/out" 2>&1); then
+    fail "init-garage accepted an empty secret file"
+fi
+assert_contains "S3_ACCESS_KEY_FILE points to a file that is empty or holds a placeholder" "$garage_endpoint_external/out"
+cmp "$garage_endpoint_external/before" "$garage_endpoint_external/.env" || fail "init-garage changed .env despite an empty secret file"
 
 printf 'SKADIA_STORAGE_MODE=s3-local-garage\nS3_SECRET_KEY=""\nS3_SECRET_KEY=original\n' > "$garage_endpoint_external/.env"
 cp "$garage_endpoint_external/.env" "$garage_endpoint_external/before"

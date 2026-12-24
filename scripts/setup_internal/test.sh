@@ -979,11 +979,15 @@ ENV
 }
 
 # storage_values — what the storage rules make of the settings in STORAGE_ENV, in
-# the order of the case table: mode to prefixes.
+# the order of the case table: mode to secret key.
 storage_values() {
-    local path_style=false
+    local name key path_style=false credentials=""
     [ "$(storage_effective S3_FORCE_PATH_STYLE)" != "true" ] || path_style=true
-    echo "$STORAGE_STATE|$(storage_effective S3_ENDPOINT)|$(storage_effective S3_REGION)|$path_style|$(storage_effective S3_BUCKET),$(storage_effective S3_BUCKET_EXPORTS),$(storage_effective S3_BUCKET_IMPORTS),$(storage_effective S3_BUCKET_OFFLINE_MAP)|$(storage_effective S3_EXPORTS_PREFIX),$(storage_effective S3_IMPORTS_PREFIX)"
+    for name in ACCESS_KEY SECRET_KEY; do
+        key="$(storage_credential_key "$name")"
+        credentials+="|$([ -z "$key" ] || storage_credential_value "$key")"
+    done
+    echo "$STORAGE_STATE|$(storage_effective S3_ENDPOINT)|$(storage_effective S3_REGION)|$path_style|$(storage_effective S3_BUCKET),$(storage_effective S3_BUCKET_EXPORTS),$(storage_effective S3_BUCKET_IMPORTS),$(storage_effective S3_BUCKET_OFFLINE_MAP)|$(storage_effective S3_EXPORTS_PREFIX),$(storage_effective S3_IMPORTS_PREFIX)$credentials"
 }
 
 test_storage_rules_match_the_api_case_table() {
@@ -1005,7 +1009,7 @@ test_storage_rules_match_the_api_case_table() {
         done
 
         cases=0
-        while IFS=$'\t' read -r name settings result mode endpoint region path_style buckets prefixes _ secret extra; do
+        while IFS=$'\t' read -r name settings result mode endpoint region path_style buckets prefixes access secret extra; do
             [[ "$name" != "#"* ]] || continue
             [ -n "$secret" ] && [ -z "$extra" ] || fail "malformed storage case: $name"
             cases=$((cases + 1))
@@ -1021,7 +1025,7 @@ test_storage_rules_match_the_api_case_table() {
                 fi
                 STORAGE_ENV[${setting%%=*}]="$value"
             done
-            want="$mode|$endpoint|$region|$path_style|$buckets|$prefixes"
+            want="$mode|$endpoint|$region|$path_style|$buckets|$prefixes|$access|$secret"
             want="$(sed 's/|-/|/g' <<< "$want")"
 
             storage_resolve
@@ -1035,7 +1039,7 @@ test_storage_rules_match_the_api_case_table() {
             [ "$(storage_values)" = "$want" ] || fail "$name: $(storage_values), want $want"
             missing=""
             case "$mode" in
-                s3-local-garage) [ "$result" != "incomplete" ] || continue ;; # setup generates the credentials
+                s3-local-garage) missing="$([ "$access" != "-" ] || echo credentials)" ;;
                 s3-external) missing="$(storage_external_missing)" ;;
             esac
             case "$result" in
@@ -1050,7 +1054,11 @@ test_storage_rules_match_the_api_case_table() {
                 before="$(declare -p STORAGE_ENV)"
                 case "$mode" in
                     local) storage_apply_local ;;
-                    s3-local-garage) storage_apply_garage ;;
+                    s3-local-garage)
+                        storage_apply_garage
+                        storage_apply_garage_credential ACCESS_KEY false
+                        storage_apply_garage_credential SECRET_KEY false
+                        ;;
                     s3-external) storage_apply_external ;;
                 esac
                 storage_resolve
@@ -1112,6 +1120,29 @@ test_quiet_external_s3_accepts_default_buckets_and_garage_names() {
     run_setup "$tmp"
     assert_env "$tmp/.env" "S3_ENDPOINT" "https://s3.example.invalid"
     assert_no_env_key "$tmp/.env" "S3_BUCKET"
+}
+
+test_garage_credential_files_stay_files() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    install_fake_init_garage "$tmp"
+    printf 'file-secret\n' > "$tmp/secret"
+    write_completed_local_env "$tmp/.env"
+    sed -i 's/^SKADIA_STORAGE_MODE=.*/SKADIA_STORAGE_MODE=s3-local-garage/; s/^STORAGE_BACKEND=.*/STORAGE_BACKEND=s3/' "$tmp/.env"
+    printf '%s\n' S3_SECRET_KEY=skadia-dev-secret GARAGE_ACCESS_KEY=own-key "GARAGE_SECRET_KEY_FILE=$tmp/secret" >> "$tmp/.env"
+
+    run_setup "$tmp"
+    assert_env "$tmp/.env" "S3_ACCESS_KEY" "own-key"
+    assert_env "$tmp/.env" "S3_SECRET_KEY_FILE" "$tmp/secret"
+    assert_not_contains "file-secret" "$tmp/.env"
+    assert_not_contains "file-secret" "$tmp/out"
+
+    printf ' \n' > "$tmp/secret"
+    cp "$tmp/.env" "$tmp/unchanged"
+    if run_setup "$tmp"; then fail "setup accepted an empty secret file"; fi
+    assert_contains "S3_SECRET_KEY_FILE points to a file that is empty or holds a placeholder" "$tmp/out"
+    cmp "$tmp/unchanged" "$tmp/.env" || fail "setup changed .env despite an empty secret file"
 }
 
 test_reconfigure_storage_backend_change_prints_offline_migration_steps() {

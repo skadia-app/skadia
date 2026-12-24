@@ -158,6 +158,7 @@ storage_apply_local() {
     STORAGE_STATE="local"
 }
 
+# storage_apply_garage — the credentials follow with storage_apply_garage_credential.
 storage_apply_garage() {
     _storage_set_garage_connection
     _storage_set_kind s3-local-garage s3 local-garage
@@ -173,4 +174,77 @@ storage_apply_external() {
     fi
     _storage_set_kind s3-external s3 external
     STORAGE_STATE="s3-external"
+}
+
+_storage_is_real_credential() {
+    case "$1" in
+        ""|skadia-dev-key|skadia-dev-secret) return 1 ;;
+        *) return 0 ;;
+    esac
+}
+
+# storage_credential_key ACCESS_KEY|SECRET_KEY — prints the key the credential for
+# Garage comes from, or nothing. GARAGE_* wins over GARAGE_*_FILE because Compose
+# already passes GARAGE_* on as S3_*. Placeholders of old templates do not count.
+storage_credential_key() {
+    local key
+    for key in "S3_$1_FILE" "S3_$1" "GARAGE_$1" "GARAGE_$1_FILE"; do
+        if _storage_is_real_credential "$(env_get "$key")"; then
+            printf '%s\n' "$key"
+            return 0
+        fi
+    done
+}
+
+# _storage_copy_garage_credential KEY — copies GARAGE_X to S3_X, also the
+# reference in GARAGE_X_FILE, never the content of the file.
+_storage_copy_garage_credential() {
+    case "$1" in
+        GARAGE_*) env_set "S3_${1#GARAGE_}" "$(env_get_raw "$1")" ;;
+    esac
+}
+
+# storage_credential_value KEY — prints the credential KEY holds or refers to.
+# An unusable file is an error: a new key in its place would lock the API out.
+storage_credential_value() {
+    local file
+    local value
+    if [[ "$1" != *_FILE ]]; then
+        env_get "$1"
+        return 0
+    fi
+    file="$(env_get "$1")"
+    if [ ! -r "$file" ]; then
+        echo "ERROR: $1 points to an unreadable file: $file" >&2
+        return 1
+    fi
+    value="$(_storage_trim "$(< "$file")")"
+    if ! _storage_is_real_credential "$value"; then
+        echo "ERROR: $1 points to a file that is empty or holds a placeholder: $file" >&2
+        echo "Put the credential into this file or correct $1, then run this script again." >&2
+        return 1
+    fi
+    printf '%s\n' "$value"
+}
+
+# storage_apply_garage_credential ACCESS_KEY|SECRET_KEY GENERATOR — chooses or
+# generates the credential for Garage and stores it where the API reads it. Sets
+# STORAGE_CREDENTIAL (empty if GENERATOR printed nothing) and
+# STORAGE_CREDENTIAL_SOURCE, a key name or "generated".
+storage_apply_garage_credential() {
+    STORAGE_CREDENTIAL_SOURCE="$(storage_credential_key "$1")"
+    if [ -z "$STORAGE_CREDENTIAL_SOURCE" ]; then
+        STORAGE_CREDENTIAL_SOURCE="generated"
+        STORAGE_CREDENTIAL="$("$2")"
+        [ -n "$STORAGE_CREDENTIAL" ] || return 0
+        env_set "S3_$1" "$STORAGE_CREDENTIAL"
+        env_set "GARAGE_$1" "$STORAGE_CREDENTIAL"
+        return 0
+    fi
+    STORAGE_CREDENTIAL="$(storage_credential_value "$STORAGE_CREDENTIAL_SOURCE")" || return 1
+    _storage_copy_garage_credential "$STORAGE_CREDENTIAL_SOURCE"
+    if [ "$STORAGE_CREDENTIAL_SOURCE" = "S3_$1" ] && ! env_is_set "GARAGE_$1_FILE" \
+        && ! _storage_is_real_credential "$(env_get "GARAGE_$1")"; then
+        env_set "GARAGE_$1" "$(env_get_raw "S3_$1")"
+    fi
 }

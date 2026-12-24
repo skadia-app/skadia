@@ -184,10 +184,8 @@ env_is_set_or_file() {
     env_is_set "$key" || env_is_set "${key}_FILE"
 }
 
-# env_get_secret_or_file KEY [READER] — READER is env_get (default) or env_get_raw
 env_get_secret_or_file() {
     local key="$1"
-    local reader="${2:-env_get}"
     local file
     file="$(env_get "${key}_FILE")"
     if [ -n "$file" ]; then
@@ -198,7 +196,7 @@ env_get_secret_or_file() {
         sed -n '1p' "$file"
         return 0
     fi
-    "$reader" "$key"
+    env_get "$key"
 }
 
 env_key_exists() {
@@ -1216,77 +1214,20 @@ for key in JWT_SECRET OAUTH_ENCRYPTION_KEY LLM_ENCRYPTION_KEY KOMOOT_ENCRYPTION_
 done
 
 ensure_local_garage_s3_credentials() {
-    local _access
-    local _secret
-    local _garage_access
-    local _garage_secret
-    local _access_source=""
-    local _secret_source=""
+    storage_apply_garage_credential ACCESS_KEY gen_garage_access_key
+    require_secret "$STORAGE_CREDENTIAL" "S3_ACCESS_KEY"
+    case "$STORAGE_CREDENTIAL_SOURCE" in
+        generated|GARAGE_*) ok "S3_ACCESS_KEY set for local Garage." ;;
+    esac
 
-    _garage_access=$(env_get_secret_or_file "GARAGE_ACCESS_KEY")
-    _garage_secret=$(env_get_secret_or_file "GARAGE_SECRET_KEY")
-
-    _access=$(env_get_secret_or_file "S3_ACCESS_KEY")
-    if [ -z "$_access" ] || [ "$_access" = "skadia-dev-key" ]; then
-        if [ -n "$_garage_access" ] && [ "$_garage_access" != "skadia-dev-key" ]; then
-            _access=$(env_get_secret_or_file "GARAGE_ACCESS_KEY" env_get_raw)
-            if env_is_set "GARAGE_ACCESS_KEY"; then
-                _access_source="garage-inline"
-            else
-                _access_source="garage-file"
-            fi
-        else
-            _access=$(gen_garage_access_key)
-            require_secret "$_access" "S3_ACCESS_KEY"
-            _access_source="generated"
-        fi
-        if [ "$_access_source" != "garage-file" ]; then
-            env_set "S3_ACCESS_KEY" "$_access"
-        fi
-        ok "S3_ACCESS_KEY set for local Garage."
-    elif env_is_set "S3_ACCESS_KEY"; then
-        _access_source="s3-inline"
-        _access=$(env_get_secret_or_file "S3_ACCESS_KEY" env_get_raw)
-    else
-        _access_source="s3-file"
-    fi
-    if { [ -z "$_garage_access" ] || [ "$_garage_access" = "skadia-dev-key" ]; } \
-        && { [ "$_access_source" = "generated" ] || [ "$_access_source" = "s3-inline" ]; }; then
-        env_set "GARAGE_ACCESS_KEY" "$_access"
-    fi
-
-    _secret=$(env_get_secret_or_file "S3_SECRET_KEY")
-    if [ -z "$_secret" ] || [ "$_secret" = "skadia-dev-secret" ]; then
-        if [ -n "$_garage_secret" ] && [ "$_garage_secret" != "skadia-dev-secret" ]; then
-            _secret=$(env_get_secret_or_file "GARAGE_SECRET_KEY" env_get_raw)
-            if env_is_set "GARAGE_SECRET_KEY"; then
-                _secret_source="garage-inline"
-            else
-                _secret_source="garage-file"
-            fi
-        else
-            _secret=$(gen_secret)
-            require_secret "$_secret" "S3_SECRET_KEY"
-            _secret_source="generated"
-        fi
-        if [ -n "$_secret" ]; then
-            if [ "$_secret_source" != "garage-file" ]; then
-                env_set "S3_SECRET_KEY" "$_secret"
-                GENERATED_SECRETS["S3_SECRET_KEY"]="$(env_get "S3_SECRET_KEY")"
-            fi
-            ok "S3_SECRET_KEY generated for local Garage."
-        else
-            warn "Could not generate S3_SECRET_KEY — set it manually in .env"
-        fi
-    elif env_is_set "S3_SECRET_KEY"; then
-        _secret_source="s3-inline"
-    else
-        _secret_source="s3-file"
-    fi
-    if { [ -z "$_garage_secret" ] || [ "$_garage_secret" = "skadia-dev-secret" ]; } \
-        && { [ "$_secret_source" = "generated" ] || [ "$_secret_source" = "s3-inline" ]; }; then
-        env_set "GARAGE_SECRET_KEY" "$(env_get_raw "S3_SECRET_KEY")"
-    fi
+    storage_apply_garage_credential SECRET_KEY gen_secret
+    require_secret "$STORAGE_CREDENTIAL" "S3_SECRET_KEY"
+    case "$STORAGE_CREDENTIAL_SOURCE" in
+        generated|GARAGE_SECRET_KEY) GENERATED_SECRETS["S3_SECRET_KEY"]="$STORAGE_CREDENTIAL" ;;
+    esac
+    case "$STORAGE_CREDENTIAL_SOURCE" in
+        generated|GARAGE_*) ok "S3_SECRET_KEY generated for local Garage." ;;
+    esac
 }
 
 # ─── Step 5: Deployment mode ──────────────────────────────────────────────────
