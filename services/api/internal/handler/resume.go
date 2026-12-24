@@ -203,6 +203,15 @@ func (h *Handler) processSegmentRecalculationRuns(ctx context.Context) {
 			h.finishAbandonedSegmentRecalculations(ctx)
 			lookedForAbandoned = time.Now()
 		}
+		empty, err := h.DB.ClaimEmptySegmentRecalculation(ctx, h.DB.WorkerID())
+		if err != nil {
+			slog.Warn("resume: claim empty segment recalculation failed", "error", err)
+			return
+		}
+		if empty != nil {
+			h.finishSegmentRecalculation(ctx, *empty)
+			continue
+		}
 		claim, err := h.DB.ClaimNextSegmentRecalculationActivity(ctx, h.DB.WorkerID(), 5*time.Minute)
 		if err != nil {
 			slog.Warn("resume: claim segment recalculation activity failed", "error", err)

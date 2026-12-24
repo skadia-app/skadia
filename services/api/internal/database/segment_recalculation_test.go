@@ -770,6 +770,84 @@ func TestListActiveSegmentRecalculationJobsOnlyShowsUserVisibleRuns(t *testing.T
 	}
 }
 
+// Runs that may cover the activities of others are listed with rounded times, runs
+// over own activities with their own ones.
+func TestListedSegmentRecalculationTimes(t *testing.T) {
+	db, userID := segmentPRTestDB(t)
+	otherID := insertTestUser(t, db)
+	segmentID, _ := insertVersioningTestSegment(t, db, userID, "Listed times")
+	activityOf := map[string]string{}
+	for i, owner := range []string{userID, otherID} {
+		activityOf[owner] = insertVersioningTestActivity(t, db, owner, time.Date(2025, 5, 6, 9+i, 0, 0, 0, time.UTC))
+	}
+	everyone, own, older := new(false), new(true), (*bool)(nil)
+	for _, tc := range []struct {
+		name                   string
+		own                    *bool // as marked in the metadata
+		created, started, done int   // seconds ago, 0 for never
+		status                 string
+		failedFor              string // owner of the failed activity
+		wantStatus             string // empty if not listed
+		wantStarted, wantDone  int
+	}{
+		{"new", everyone, 1, 0, 0, "queued", "", "running", 1, 0},
+		{"just ended", everyone, 2, 1, 1, "completed", "", "running", 2, 0},
+		{"just failed", everyone, 2, 1, 1, "failed", "", "running", 2, 0},
+		{"still working", everyone, 60, 50, 0, "running", "", "running", 60, 0},
+		{"ended in the first step", everyone, 60, 59, 58, "completed", "", "completed", 60, 50},
+		{"ended in the third step", everyone, 60, 50, 37, "completed", "", "completed", 60, 30},
+		{"ended in the running step", everyone, 57, 50, 3, "completed", "", "running", 57, 0},
+		{"without a mark", older, 60, 50, 37, "completed", "", "completed", 60, 30},
+		{"refresh failed", everyone, 60, 50, 37, "failed", "", "failed", 60, 30},
+		{"own activity failed", everyone, 60, 50, 37, "failed", userID, "failed", 60, 30},
+		{"other activity failed", everyone, 60, 50, 37, "failed", otherID, "completed", 60, 30},
+		{"listed until the rounded end is old", everyone, 306, 305, 305, "completed", "", "completed", 306, 296},
+		{"no longer listed", everyone, 320, 319, 319, "completed", "", "", 0, 0},
+		{"own activities", own, 5, 4, 3, "completed", "", "completed", 4, 3},
+		{"own activities, failed", own, 60, 50, 37, "failed", userID, "failed", 50, 37},
+		{"no own activities", own, 5, 0, 5, "completed", "", "completed", 5, 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runID := insertSegmentRecalculationRun(t, db, segmentID, userID)
+			failed := 0
+			if tc.failedFor != "" {
+				failed = 1
+				insertSegmentRecalculationRunActivity(t, db, runID, activityOf[tc.failedFor], tc.failedFor, "failed", nil)
+			}
+			var now time.Time
+			if err := db.Pool.QueryRow(t.Context(), `
+				UPDATE segment_recalculation_runs
+				SET status = $2, created_at = NOW() - make_interval(secs => $3),
+				    started_at = NOW() - make_interval(secs => NULLIF($4, 0)), completed_at = NOW() - make_interval(secs => NULLIF($5, 0)),
+				    failed_activities = $6,
+				    metadata = jsonb_strip_nulls(jsonb_build_object('visibility', 'user_visible', $7::text, $8::boolean))
+				WHERE id = $1 RETURNING NOW()`,
+				runID, tc.status, tc.created, tc.started, tc.done, failed, segmentRunOwnActivitiesKey, tc.own).Scan(&now); err != nil {
+				t.Fatal(err)
+			}
+			jobs, err := db.ListActiveSegmentRecalculationJobs(t.Context(), userID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			i := slices.IndexFunc(jobs, func(job BackgroundJob) bool { return job.ID == runID })
+			if i < 0 {
+				if tc.wantStatus != "" {
+					t.Error("the run is not listed")
+				}
+				return
+			}
+			job := jobs[i]
+			done := 0
+			if job.FinishedAt != nil {
+				done = int(now.Sub(*job.FinishedAt).Seconds())
+			}
+			if started := int(now.Sub(job.StartedAt).Seconds()); job.Status != tc.wantStatus || started != tc.wantStarted || done != tc.wantDone {
+				t.Errorf("listed as %s, started %d s and ended %d s ago; want %q, %d and %d", job.Status, started, done, tc.wantStatus, tc.wantStarted, tc.wantDone)
+			}
+		})
+	}
+}
+
 // The worker that ends the last activity finishes the run, whatever happened to
 // the other activities, and the progress reaches the total.
 func TestSegmentRecalculationRunIsFinishedAfterItsLastActivity(t *testing.T) {

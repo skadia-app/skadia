@@ -6,6 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
@@ -159,6 +162,36 @@ func TestSegmentRunEndsAfterItsRanks(t *testing.T) {
 			t.Errorf("%d activities in total, want none", total)
 		}
 	})
+}
+
+// A run without activities ends in its turn, after the runs before it.
+func TestEmptySegmentRunTakesItsTurn(t *testing.T) {
+	e := newImportedLiftEnv(t)
+	e.exec(t, `UPDATE segments SET visibility = 'public' WHERE id = $1`, e.drawn)
+	before := e.queueRun(t, e.drawn)
+	runID, total, err := e.h.DB.SeedSegmentRecalculationRun(t.Context(), e.userID, database.SegmentRecalculationScope{
+		SegmentID: e.drawn, Audience: database.SegmentViewers, OperationID: uuid.NewString(), FromAt: new(time.Now().AddDate(10, 0, 0)),
+	}, "empty", map[string]any{"visibility": "user_visible"})
+	if err != nil || total != 0 {
+		t.Fatalf("request = %d activities, %v; want none", total, err)
+	}
+	refreshes := 0
+	h := newTestHandler(t, hookedTestPool(t, queryHook{text: segmentRankLockSQL, onStart: func() {
+		if refreshes++; refreshes == 1 {
+			if status, _ := e.runState(t, runID); status != "queued" {
+				t.Errorf("during the run before, the empty one is %s, want queued", status)
+			}
+		}
+	}}))
+	h.processSegmentRecalculationRuns(t.Context())
+	for _, id := range []string{before, runID} {
+		if status, _ := e.runState(t, id); status != "completed" {
+			t.Errorf("run is %s at the end, want completed", status)
+		}
+	}
+	if refreshes != 2 {
+		t.Errorf("%d refreshes, want one for each run", refreshes)
+	}
 }
 
 // A run whose ranks cannot be stored fails after a while, so that it does not

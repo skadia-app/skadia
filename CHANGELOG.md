@@ -513,7 +513,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Security
 
-- The progress of a segment recalculation shows numbers only when it covers just your own activities. Publishing a segment no longer returns `total_activities`.
+- The progress of a segment recalculation shows numbers only when it covers just your own activities. For all others, the job list shows only that they are running or have ended, in steps of ten seconds. Publishing a segment no longer returns `total_activities`.
 - Similar routes now use the shared ownership rules for the signed-in account.
 - Merging gear now uses the shared ownership rules for the signed-in account. Unknown items return `404 Not Found`.
 - Importing an activity file from a web address checks more reserved address ranges before connecting. Standard NAT64 addresses follow the embedded IPv4 address; local-use NAT64 is refused because its translation prefix is unknown. Documentation and benchmark ranges keep their existing treatment. A redirect to a refused address is answered with `400` instead of `502`.

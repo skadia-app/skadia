@@ -56,6 +56,40 @@ func (db *DB) ClaimProcessedSegmentRecalculation(ctx context.Context, runID, wor
 		RETURNING id, segment_id, false`, runID, workerID))
 }
 
+// ClaimEmptySegmentRecalculation claims a run that was created without
+// activities, once no run before it has a free one.
+func (db *DB) ClaimEmptySegmentRecalculation(ctx context.Context, workerID string) (*SegmentRecalculationFinish, error) {
+	return scanSegmentRecalculationFinish(db.Pool.QueryRow(ctx, `
+		UPDATE segment_recalculation_runs
+		SET status = 'running',
+		    started_at = NOW(),
+		    claimed_at = NOW(),
+		    claimed_by = $1
+		WHERE id = (
+			SELECT id
+			FROM segment_recalculation_runs waiting
+			WHERE status = 'queued'
+			  AND total_activities = 0
+			  AND NOT `+openSegmentRecalculationSQL("waiting.id")+`
+			  AND NOT EXISTS (
+				SELECT 1
+				FROM segment_recalculation_runs earlier
+				WHERE earlier.status IN ('queued', 'running')
+				  AND (`+segmentRunTurnSQL("earlier")+`) < (`+segmentRunTurnSQL("waiting")+`)
+				  AND EXISTS (
+					SELECT 1
+					FROM segment_recalculation_run_activities
+					WHERE run_id = earlier.id
+					  AND `+freeSegmentRecalculationActivitySQL+`
+				  )
+			  )
+			ORDER BY created_at
+			LIMIT 1
+			FOR NO KEY UPDATE SKIP LOCKED
+		)
+		RETURNING id, segment_id, false`, workerID))
+}
+
 // ClaimAbandonedSegmentRecalculation claims an unfinished run without open
 // activities that no worker is finishing.
 func (db *DB) ClaimAbandonedSegmentRecalculation(ctx context.Context, workerID string) (*SegmentRecalculationFinish, error) {
@@ -86,7 +120,7 @@ func scanSegmentRecalculationFinish(row pgx.Row) (*SegmentRecalculationFinish, e
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("claim processed segment recalculation: %w", err)
+		return nil, fmt.Errorf("claim segment recalculation to finish: %w", err)
 	}
 	return &claim, nil
 }

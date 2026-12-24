@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -92,6 +93,72 @@ func TestClaimAbandonedSegmentRecalculation(t *testing.T) {
 		})
 	}
 	clearPendingSegmentRecalculationRuns(t, db)
+}
+
+// A run without activities that a job list shows to its actor waits for the runs
+// before it, unless it is over the own activities. All others end at once.
+func TestClaimEmptySegmentRecalculation(t *testing.T) {
+	db, userID := segmentPRTestDB(t)
+	clearPendingSegmentRecalculationRuns(t, db)
+	t.Cleanup(func() { clearPendingSegmentRecalculationRuns(t, db) })
+	segmentID, _ := insertVersioningTestSegment(t, db, userID, "Empty runs")
+	if _, err := db.Pool.Exec(t.Context(), `UPDATE segments SET visibility = 'public' WHERE id = $1`, segmentID); err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().AddDate(10, 0, 0) // no activity is that late
+	seed := func(audience SegmentRecalculationAudience, visibility string) (runID, status string) {
+		t.Helper()
+		runID, total, err := db.SeedSegmentRecalculationRun(t.Context(), userID, SegmentRecalculationScope{
+			SegmentID: segmentID, Audience: audience, OperationID: uuid.NewString(), FromAt: &later,
+		}, "empty", map[string]any{"visibility": visibility})
+		if err != nil || total != 0 {
+			t.Fatalf("seed = %d activities, %v; want none", total, err)
+		}
+		if err := db.Pool.QueryRow(t.Context(), `SELECT status FROM segment_recalculation_runs WHERE id = $1`, runID).Scan(&status); err != nil {
+			t.Fatal(err)
+		}
+		return runID, status
+	}
+	if _, status := seed(SegmentUser(userID), "user_visible"); status != "completed" {
+		t.Errorf("run over own activities is %s, want completed", status)
+	}
+	if _, status := seed(SegmentViewers, "internal"); status != "completed" {
+		t.Errorf("run outside of the job list is %s, want completed", status)
+	}
+
+	busy := func(at time.Time) string {
+		t.Helper()
+		runID := insertSegmentRecalculationRun(t, db, segmentID, userID)
+		activityID := insertVersioningTestActivity(t, db, userID, at)
+		insertSegmentRecalculationRunActivity(t, db, runID, activityID, userID, "queued", nil)
+		return runID
+	}
+	first := busy(time.Date(2025, 5, 6, 9, 0, 0, 0, time.UTC))
+	emptyID, status := seed(SegmentViewers, "user_visible")
+	if status != "queued" {
+		t.Fatalf("run over the activities of everyone is %s, want queued", status)
+	}
+	second := busy(time.Date(2025, 5, 6, 10, 0, 0, 0, time.UTC))
+
+	for _, want := range []string{first, emptyID, second} {
+		empty, err := db.ClaimEmptySegmentRecalculation(t.Context(), "worker")
+		if err != nil || (empty != nil) != (want == emptyID) {
+			t.Fatalf("claim of an empty run = %+v, %v; want one: %t", empty, err, want == emptyID)
+		}
+		if empty != nil {
+			if want := (SegmentRecalculationFinish{RunID: emptyID, SegmentID: segmentID}); *empty != want {
+				t.Errorf("claim = %+v, want %+v", *empty, want)
+			}
+			if again, err := db.ClaimEmptySegmentRecalculation(t.Context(), "other"); err != nil || again != nil {
+				t.Errorf("claim of a second worker = %+v, %v; want none", again, err)
+			}
+			continue
+		}
+		claim, err := db.ClaimNextSegmentRecalculationActivity(t.Context(), "worker", time.Minute)
+		if err != nil || claim == nil || claim.RunID != want {
+			t.Fatalf("claimed activity = %+v, %v; want one of run %s", claim, err, want)
+		}
+	}
 }
 
 // Of two workers that end the last two activities at the same time, exactly one
