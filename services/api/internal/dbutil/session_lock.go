@@ -88,6 +88,15 @@ const heldSessionLocksSQL = `
 	WHERE locktype = 'advisory' AND granted AND objsubid = 1
 	  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`
 
+// HeldSessionLockKeysSQL lists the keys of the advisory locks with one
+// 64-bit key that sessions hold in the current database. A lock that ends
+// with its transaction and a shared lock are listed as well, a lock in
+// another database of the server is not. It serves a statement that tests a
+// key it computes in SQL, for many rows at once:
+// "<key> IN (" + HeldSessionLockKeysSQL + ")". Code that knows its keys calls
+// AnySessionLockHeld.
+const HeldSessionLockKeysSQL = `SELECT held.key FROM (` + heldSessionLocksSQL + `) held`
+
 // sessionLockQuerier is the part of a connection or a pool that
 // AnySessionLockHeld needs.
 type sessionLockQuerier interface {

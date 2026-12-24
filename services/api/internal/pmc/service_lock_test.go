@@ -11,6 +11,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 )
 
 func TestRecalcLockTimeoutClassification(t *testing.T) {
@@ -74,14 +75,12 @@ func TestRecalculatePMCReleasesUserLock(t *testing.T) {
 	if err := svc.RecalculatePMC(ctx, user, time.Time{}); err != nil {
 		t.Fatalf("recalculate: %v", err)
 	}
-	var held int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_locks
-		WHERE locktype = 'advisory' AND objsubid = 1
-		  AND (classid::bigint << 32) | objid::bigint = $1`, pmcLockKey(user)).Scan(&held); err != nil {
+	held, err := dbutil.AnySessionLockHeld(ctx, pool, []int64{pmcLockKey(user)})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if held != 0 {
-		t.Fatalf("%d sessions still hold the recalculation lock", held)
+	if held {
+		t.Fatal("a session still holds the recalculation lock")
 	}
 }
 
