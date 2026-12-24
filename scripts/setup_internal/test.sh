@@ -3262,6 +3262,73 @@ test_invalid_answers_are_asked_again() {
     assert_contains "Enter a number from 1 to 3, or press Enter for 1." "$tmp/out"
 }
 
+test_enter_keeps_the_configured_values() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    printf 'file-secret\n' > "$tmp/secret"
+    # STORAGE_BACKEND alone selects external S3 here, and the API uses no path
+    # style URLs because S3_FORCE_PATH_STYLE is missing.
+    cat > "$tmp/before" <<ENV
+SKADIA_DEPLOYMENT_MODE=compose-server
+SKADIA_SERVER_TLS_MODE=external-proxy
+SKADIA_DEPLOYMENT_PROFILE=full
+DOMAIN=skadia.example.invalid
+APP_URL=http://skadia.example.invalid
+SKADIA_APP_BIND=10.0.0.5
+TRUSTED_PROXY_CIDRS=10.0.0.6
+COMPOSE_PROFILES=full-local-data,ml
+POSTGRES_RANDOM_PAGE_COST=4.0
+JWT_SECRET=existing-jwt
+STORAGE_BACKEND=s3
+S3_ENDPOINT=https://s3.example.invalid
+S3_REGION=eu-test-1
+S3_BUCKET=own-originals
+S3_ACCESS_KEY="own key"
+S3_SECRET_KEY_FILE=$tmp/secret
+GDPR_ARTIFACT_BACKEND=local
+SMTP_HOST=mail.example.invalid
+SMTP_PORT=465
+SMTP_PASSWORD='mail \$ecret'
+SMTP_TLS=ssl
+REGISTRATION_MODE=approval
+ENV
+    cp "$tmp/before" "$tmp/.env"
+
+    # Enter at every question; the last line answers the admin account.
+    run_setup_interactive_input "$tmp" $'\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n2' --reconfigure
+
+    ! grep -vxFf "$tmp/.env" "$tmp/before" || fail "Enter changed these values"
+    assert_env "$tmp/.env" "SKADIA_STORAGE_MODE" "s3-external"
+    assert_env "$tmp/.env" "S3_FORCE_PATH_STYLE" "false"
+    assert_contains "mail.example.invalid:465 (ssl, unchanged)" "$tmp/out"
+    assert_not_contains "ecret'" "$tmp/out"
+    assert_not_contains "file-secret" "$tmp/out"
+}
+
+test_reconfigure_suggests_open_registration_and_smtp_fields() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    printf '%s\n' STORAGE_BACKEND=s3 S3_ENDPOINT=http://garage:3900 GDPR_ARTIFACT_BACKEND=s3 REGISTRATION_MODE=open \
+        SMTP_PORT=2525 SMTP_USERNAME=user SMTP_PASSWORD=mailpass1 SMTP_FROM=from@example.invalid SMTP_TLS=none > "$tmp/.env"
+
+    # Mode, DB type, profile, ML n, LLM n, storage 1 (local), SMTP skip,
+    # registration Enter, keep open Enter, admin skip.
+    run_setup_interactive_input "$tmp" $'\n\n\nn\nn\n1\n2\n\n\n2\n' --reconfigure
+    assert_env "$tmp/.env" "REGISTRATION_MODE" "open"
+    assert_env "$tmp/.env" "GDPR_ARTIFACT_BACKEND" "auto"
+
+    # Storage stays local; SMTP: new host, everything else Enter; admin skip.
+    sed -i 's/^REGISTRATION_MODE=.*/REGISTRATION_MODE=approval/; s/^GDPR_ARTIFACT_BACKEND=.*/GDPR_ARTIFACT_BACKEND=s3/' "$tmp/.env"
+    run_setup_interactive_input "$tmp" $'\n\n\nn\nn\n\n1\nmail.example.invalid\n\n\n\n\n\n\n2\n' --reconfigure
+    assert_env "$tmp/.env" "GDPR_ARTIFACT_BACKEND" "s3"
+    assert_env "$tmp/.env" "SMTP_USERNAME" "user"
+    assert_env "$tmp/.env" "SMTP_PASSWORD" "mailpass1"
+    assert_env "$tmp/.env" "SMTP_FROM" "from@example.invalid"
+    assert_contains "mail.example.invalid:2525 (none)" "$tmp/out"
+}
+
 test_interactive_local_garage_offers_init() {
     local tmp
     tmp="$(new_fixture)"

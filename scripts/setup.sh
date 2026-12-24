@@ -1551,7 +1551,7 @@ if ! $_db_tuning_done; then
         echo "Note: SSD/NVMe is strongly recommended. HDD could experience significant"
         echo "performance issues with OSM import and routing features."
         echo ""
-        ask_choice "Storage type" "" nvme hdd
+        ask_choice "Storage type" "$(case "$(env_get POSTGRES_RANDOM_PAGE_COST)" in 4|4.0) echo hdd ;; esac)" nvme hdd
         DB_STORAGE_TYPE="$ANSWER"
     fi
 
@@ -1858,8 +1858,8 @@ external_s3_endpoint_valid() {
 
 is_true_or_false() { [[ "$1" =~ ^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee])$ ]]; }
 
+# prompt_external_s3_settings PATH_STYLE — PATH_STYLE is the suggestion for S3_FORCE_PATH_STYLE.
 prompt_external_s3_settings() {
-    local path_style
     echo ""
     echo "External S3 settings (buckets must already exist on the endpoint):"
     ask_value "  Endpoint URL (e.g. https://s3.example.org)" "$(env_get "S3_ENDPOINT")" external_s3_endpoint_valid \
@@ -1870,9 +1870,8 @@ prompt_external_s3_settings() {
     ask_s3_setting "S3_BUCKET_EXPORTS" "Bucket for account exports" not_empty "This bucket is required."
     ask_s3_setting "S3_BUCKET_IMPORTS" "Bucket for account imports" not_empty "This bucket is required."
     ask_s3_setting "S3_BUCKET_OFFLINE_MAP" "Bucket for the offline map (used only with OFFLINE_MAP_STORE=s3)"
-    path_style="$(env_get "S3_FORCE_PATH_STYLE")"
     ask_value "  Use path-style URLs? true for most self-hosted S3 servers (true/false)" \
-        "${path_style:-$(storage_default S3_FORCE_PATH_STYLE)}" is_true_or_false "Enter true or false."
+        "$1" is_true_or_false "Enter true or false."
     env_set "S3_FORCE_PATH_STYLE" "$(printf '%s' "$ANSWER" | tr '[:upper:]' '[:lower:]')"
     ask_s3_secret "S3_ACCESS_KEY" "Access key"
     ask_s3_secret "S3_SECRET_KEY" "Secret key"
@@ -1917,18 +1916,24 @@ else
     echo "  2) Local S3 via Garage (S3 API on this machine, included in Skadia; initialized at the end of setup)"
     echo "  3) External S3-compatible endpoint (you provide endpoint, buckets, and credentials)"
     echo ""
-    case "$STORAGE_IN_USE:$(env_get "SKADIA_S3_PROVIDER"):$(env_get "SKADIA_STORAGE_MODE")" in
-        *:*:s3-local-garage|s3:local-garage:*) _storage_current="s3-local-garage" ;;
-        *:*:s3-external|s3:external:*) _storage_current="s3-external" ;;
-        *) _storage_current="local" ;;
-    esac
-    $_new_install && _storage_current="local"
+    _storage_current="$STORAGE_STATE"
+    if $_new_install; then
+        _storage_current="local"
+    elif [ "$STORAGE_STATE" = "invalid" ]; then
+        case "$STORAGE_IN_USE:$(env_get "SKADIA_S3_PROVIDER"):$(env_get "SKADIA_STORAGE_MODE")" in
+            *:*:s3-local-garage|s3:local-garage:*) _storage_current="s3-local-garage" ;;
+            *:*:s3-external|s3:external:*) _storage_current="s3-external" ;;
+        esac
+    fi
     ask_choice "Storage backend" "$_storage_current" local s3-local-garage s3-external
     STORAGE="$ANSWER"
 fi
 
 if ! $_storage_kept; then
-    env_set "GDPR_ARTIFACT_BACKEND" "auto"
+    # A backend set by the user stays, unless it needs the S3 storage that is left.
+    case "$(env_get "GDPR_ARTIFACT_BACKEND"):$STORAGE_IN_USE:$STORAGE" in
+        :*|s3:s3:local) env_set "GDPR_ARTIFACT_BACKEND" "auto" ;;
+    esac
     [ "$STORAGE" = "local" ] || storage_set_missing_buckets
 fi
 case "$STORAGE" in
@@ -1940,14 +1945,16 @@ case "$STORAGE" in
         GARAGE_INIT_REQUIRED=true
         ;;
     s3-external)
-        storage_apply_external
-        if ! $_storage_kept && ! $QUIET; then
-            prompt_external_s3_settings
+        _path_style="$(env_get "S3_FORCE_PATH_STYLE")"
+        if [ "$STORAGE_STATE" = "s3-external" ] && ! $_new_install && [ "$_path_style" != "true" ]; then
+            # For external S3 the API takes everything but "true" for false.
+            _path_style="false"
         fi
+        storage_apply_external
         missing_s3="$(storage_external_missing)"
-        if [ -n "$missing_s3" ] && ! $QUIET; then
-            warn "External S3 is missing: $missing_s3"
-            prompt_external_s3_settings
+        if ! $QUIET && { ! $_storage_kept || [ -n "$missing_s3" ]; }; then
+            ! $_storage_kept || warn "External S3 is missing: $missing_s3"
+            prompt_external_s3_settings "${_path_style:-$(storage_default S3_FORCE_PATH_STYLE)}"
             missing_s3="$(storage_external_missing)"
         fi
         if [ -n "$missing_s3" ]; then
@@ -2029,8 +2036,7 @@ if ! $RECONFIG && env_is_set "SMTP_HOST"; then
     SMTP_CONFIGURED=true
 fi
 
-SMTP_LABEL="not configured — use Admin UI"
-
+_smtp_unchanged=", unchanged"
 if ! $SMTP_CONFIGURED; then
     if ! $QUIET; then
         echo ""
@@ -2041,49 +2047,70 @@ if ! $SMTP_CONFIGURED; then
         echo ""
         ask_choice "SMTP" skip configure skip
         if [ "$ANSWER" = "configure" ]; then
-            ask_value "SMTP host" ""
+            ask_value "SMTP host" "$(env_get "SMTP_HOST")"
             _smtp_host="$ANSWER"
-            ask_value "SMTP port" "587"
+            _smtp_port="$(env_get "SMTP_PORT")"
+            ask_value "SMTP port" "${_smtp_port:-587}"
             _smtp_port="$ANSWER"
-            ask_value "SMTP username" ""
+            ask_value "SMTP username ('-' for none)" "$(env_get "SMTP_USERNAME")"
             _smtp_user="$ANSWER"
+            _smtp_keep=""
+            if [ "$_smtp_user" = "-" ]; then
+                # The API does not accept a password without a username.
+                _smtp_user=""
+            elif env_is_set_or_file "SMTP_PASSWORD"; then
+                _smtp_keep=" [keep current]"
+            fi
             while true; do
-                ask "SMTP password: " s
+                ask "SMTP password$_smtp_keep: " s
                 _smtp_pass="$ANSWER"
                 env_value_safe "$_smtp_pass" && break
                 warn "$ENV_VALUE_SAFE_HINT"
                 warn "Leave it empty and set the password in Admin UI > System > Email if it needs these characters."
                 _smtp_pass=""
                 ask_yes_no "Leave SMTP password empty?" n
-                [ "$ANSWER" != "y" ] || break
+                if [ "$ANSWER" = "y" ]; then
+                    _smtp_keep=""
+                    break
+                fi
             done
-            ask_value "SMTP from address" ""
+            ask_value "SMTP from address" "$(env_get "SMTP_FROM")"
             _smtp_from="$ANSWER"
             echo "TLS mode:"
             echo "  1) starttls (default, port 587)"
             echo "  2) ssl (port 465)"
             echo "  3) none"
-            ask_choice "TLS mode" "" starttls ssl none
+            ask_choice "TLS mode" "$(env_get "SMTP_TLS")" starttls ssl none
             _smtp_tls="$ANSWER"
 
             if [ -n "$_smtp_host" ]; then
                 env_set "SMTP_HOST"     "$_smtp_host"
                 env_set "SMTP_PORT"     "$_smtp_port"
                 env_set "SMTP_USERNAME" "$_smtp_user"
-                env_set "SMTP_PASSWORD" "$_smtp_pass"
+                if [ -n "$_smtp_pass" ] || [ -z "$_smtp_keep" ]; then
+                    env_set "SMTP_PASSWORD" "$_smtp_pass"
+                fi
                 env_set "SMTP_FROM"     "$_smtp_from"
                 env_set "SMTP_TLS"      "$_smtp_tls"
                 ok "SMTP configured (host: $_smtp_host, port: $_smtp_port, tls: $_smtp_tls)."
-                SMTP_LABEL="$_smtp_host:$_smtp_port ($_smtp_tls)"
+                _smtp_unchanged=""
             else
                 warn "No SMTP host entered — skipping."
             fi
+        elif env_is_set "SMTP_HOST"; then
+            info "SMTP skipped — the existing settings stay."
         else
             info "SMTP skipped — configure later in Admin UI > System > Email."
         fi
     else
         info "SMTP skipped in quiet mode — configure in .env or Admin UI."
     fi
+fi
+SMTP_LABEL="not configured — use Admin UI"
+if env_is_set "SMTP_HOST"; then
+    _smtp_port="$(env_get "SMTP_PORT")"
+    _smtp_tls="$(env_get "SMTP_TLS")"
+    SMTP_LABEL="$(env_get "SMTP_HOST"):${_smtp_port:-587} (${_smtp_tls:-starttls}$_smtp_unchanged)"
 fi
 
 # ─── Step 12: Registration mode ───────────────────────────────────────────────
@@ -2106,13 +2133,15 @@ if ! $_reg_already_set; then
         echo "  2) Open (anyone can register, email verification required)"
         echo "  3) Approval (anyone can register, admin must approve)"
         echo ""
-        ask_choice "Registration mode" "" invite open approval
+        ask_choice "Registration mode" "$(env_get "REGISTRATION_MODE")" invite open approval
         REG_MODE="$ANSWER"
         if [ "$REG_MODE" = "open" ] && ! env_is_set "SMTP_HOST"; then
             echo ""
             warn "Open registration sends verification emails, but SMTP is not configured."
             warn "Sign-ups are rejected until SMTP is set up in .env or in Admin UI > System > Email."
-            ask_yes_no "Use approval mode instead (admin approves new accounts, no email needed)?" y
+            # An installation that is open already can have SMTP in the Admin UI.
+            ask_yes_no "Use approval mode instead (admin approves new accounts, no email needed)?" \
+                "$([ "$(env_get "REGISTRATION_MODE")" = "open" ] && echo n || echo y)"
             if [ "$ANSWER" = "y" ]; then
                 REG_MODE="approval"
             else
@@ -2221,10 +2250,10 @@ if ! $_admin_already_set; then
         ask_choice "Admin account" skip create skip
         if [ "$ANSWER" = "create" ]; then
             echo "Username: 3-30 characters, letters, digits, and underscores; must start with a letter or digit."
-            ask_value "Admin username" "" admin_username_valid "Invalid username — use 3-30 letters, digits, or underscores."
+            ask_value "Admin username" "$(env_get "BOOTSTRAP_ADMIN_USER")" admin_username_valid "Invalid username — use 3-30 letters, digits, or underscores."
             _admin_user="$ANSWER"
             echo "You sign in with this email address (not the username)."
-            ask_value "Admin email (used for login)" "" admin_email_valid "Enter a valid email address such as admin@example.org."
+            ask_value "Admin email (used for login)" "$(env_get "BOOTSTRAP_ADMIN_EMAIL")" admin_email_valid "Enter a valid email address such as admin@example.org."
             _admin_email="$(printf '%s' "$ANSWER" | tr '[:upper:]' '[:lower:]')"
             echo "Password: at least 10 characters; no \$ # quotes, backticks, or backslashes."
             while true; do
