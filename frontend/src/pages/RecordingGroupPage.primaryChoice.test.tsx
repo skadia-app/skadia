@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { lazy, type ReactNode } from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
@@ -77,16 +78,19 @@ const label = (choice: RecordingGroupPrimaryChoice) =>
 const text = (key: string) => i18n.t(`workshopOperations.recordingGroup.${key}`)
 const automaticButton = () => ({ name: i18n.t('workshopOperations.recordingGroup.chooseAutomatically') })
 
-function renderPage() {
+function renderPage(activities: ReactNode = <div data-testid="activities-page" />) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={['/groups/g']}>
         <Routes>
           <Route path="/groups/:groupId" element={<RecordingGroupPage />} />
+          <Route path="/activities" element={activities} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
   )
+  return queryClient
 }
 
 describe('RecordingGroupPage primary choice', () => {
@@ -144,19 +148,49 @@ describe('RecordingGroupPage primary choice', () => {
     expect(screen.getByRole('button', automaticButton())).toBeInTheDocument()
   })
 
+  it('stays when the group can be neither dissolved nor reloaded', async () => {
+    vi.mocked(fetchRecordingGroup).mockResolvedValueOnce(group('a', 'user')).mockRejectedValue(new Error('offline'))
+    vi.mocked(dissolveRecordingGroup).mockRejectedValueOnce(new Error('offline'))
+    const queryClient = renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: text('dissolveGroup') }))
+    fireEvent.click(screen.getByRole('button', { name: text('confirmDissolveYes') }))
+    await waitFor(() => expect(queryClient.getQueryState(['recording-group', 'g'])?.status).toBe('error'))
+    await waitFor(() => expect(screen.getByRole('button', { name: text('confirmDissolveYes') })).toBeEnabled())
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(screen.getByText(label('user'))).toBeInTheDocument()
+    expect(screen.queryByText(text('loadFailed'))).not.toBeInTheDocument()
+    expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'error' }))
+  })
+
   it.each([
-    ['primary', () => fireEvent.click(screen.getByRole('button', automaticButton()))],
+    ['the first request fails', new Error('offline')],
+    ['the group does not exist', new ApiError(404, '', { status: 404 })],
+  ])('shows only the load error when %s', async (_name, error) => {
+    vi.mocked(fetchRecordingGroup).mockRejectedValue(error)
+    renderPage()
+    expect(await screen.findByText(text('loadFailed'))).toBeInTheDocument()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  const busy = new ApiError(409, '', { status: 409, code: 'fusion_busy' })
+
+  it.each([
+    [
+      'primary',
+      () => {
+        vi.mocked(setGroupPrimaryAuto).mockRejectedValueOnce(busy)
+        fireEvent.click(screen.getByRole('button', automaticButton()))
+      },
+    ],
     [
       'dissolve',
       () => {
+        vi.mocked(dissolveRecordingGroup).mockRejectedValueOnce(busy)
         fireEvent.click(screen.getByRole('button', { name: text('dissolveGroup') }))
         fireEvent.click(screen.getByRole('button', { name: text('confirmDissolveYes') }))
       },
     ],
   ])('explains that another fusion is running: %s', async (_name, act) => {
-    const busy = new ApiError(409, '', { status: 409, code: 'fusion_busy' })
-    vi.mocked(setGroupPrimaryAuto).mockRejectedValueOnce(busy)
-    vi.mocked(dissolveRecordingGroup).mockRejectedValueOnce(busy)
     vi.mocked(fetchRecordingGroup).mockResolvedValue(group('a', 'user'))
     renderPage()
     await screen.findByText(label('user'))
@@ -169,5 +203,37 @@ describe('RecordingGroupPage primary choice', () => {
         duration: 0,
       }),
     )
+  })
+
+  it('leaves for the activities once the group is dissolved', async () => {
+    vi.mocked(dissolveRecordingGroup).mockResolvedValueOnce(undefined)
+    vi.mocked(fetchRecordingGroup).mockResolvedValue(group('a', 'auto'))
+    const queryClient = renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: text('dissolveGroup') }))
+    expect(screen.getByText(text('dissolveWithoutFusion'))).toBeInTheDocument()
+    expect(dissolveRecordingGroup).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: text('confirmDissolveYes') }))
+    expect(await screen.findByTestId('activities-page')).toBeInTheDocument()
+    expect(dissolveRecordingGroup).toHaveBeenCalledWith('g')
+    expect(addToast).toHaveBeenCalledWith({ type: 'success', title: text('toasts.groupDissolved') })
+    // The refresh has marked the group as outdated without asking for it again.
+    await waitFor(() => expect(queryClient.getQueryState(['recording-group', 'g'])?.isInvalidated).toBe(true))
+    expect(fetchRecordingGroup).toHaveBeenCalledTimes(1)
+  })
+
+  it('cannot dissolve the group again while the activities are loading', async () => {
+    vi.mocked(dissolveRecordingGroup).mockResolvedValueOnce(undefined)
+    vi.mocked(fetchRecordingGroup).mockResolvedValue(group('a', 'auto'))
+    const NeverLoaded = lazy(() => new Promise<never>(() => {}))
+    const queryClient = renderPage(<NeverLoaded />)
+    const dissolveGroup = await screen.findByRole('button', { name: text('dissolveGroup') })
+    fireEvent.click(dissolveGroup)
+    fireEvent.click(screen.getByRole('button', { name: text('confirmDissolveYes') }))
+    await waitFor(() => expect(queryClient.getQueryState(['recording-group', 'g'])?.isInvalidated).toBe(true))
+    expect(dissolveGroup).toBeVisible()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    fireEvent.click(dissolveGroup)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(dissolveRecordingGroup).toHaveBeenCalledTimes(1)
   })
 })

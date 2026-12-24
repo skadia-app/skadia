@@ -130,8 +130,19 @@ export interface FusionQueueResponse {
   computing: boolean
 }
 
-export async function getFusionQueue(limit = 20, signal?: AbortSignal): Promise<FusionQueueResponse> {
-  return apiClient<FusionQueueResponse>(`/fusion-queue?limit=${limit}`, { signal })
+/**
+ * Reading the queue starts an outdated comparison at once. With `debounced` it
+ * waits until an upload batch is through: for readers that ask again after
+ * every finished run.
+ */
+export async function getFusionQueue(
+  limit = 20,
+  signal?: AbortSignal,
+  trigger?: 'debounced',
+): Promise<FusionQueueResponse> {
+  return apiClient<FusionQueueResponse>(`/fusion-queue?limit=${limit}${trigger ? `&trigger=${trigger}` : ''}`, {
+    signal,
+  })
 }
 
 /** Compares all recordings again, not only new and changed ones. */

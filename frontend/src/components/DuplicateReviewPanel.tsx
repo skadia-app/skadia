@@ -3,9 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useQueries } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
-import { useToast } from '@/lib/toast'
 import { type RecordingGroup, type RecordingGroupMember } from '@/api/types'
-import { dissolveRecordingGroup } from '@/api/recordingGroups'
 import { fetchActivityStreams } from '@/api/activities'
 import { sportDetailLabel, sportColor } from '@/lib/sportTaxonomy'
 import { sportModifierSuffix } from '@/lib/sportModifiers'
@@ -13,6 +11,7 @@ import { isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { fmtDist } from '@/lib/format'
 import { getSourceColor } from '@/lib/comparisonColors'
 import { deviceLabel } from '@/lib/deviceUtils'
+import DissolveGroupDialog from '@/components/DissolveGroupDialog'
 import QueueMiniMap, { type MiniMapTrack } from '@/components/fusion/QueueMiniMap'
 import SportConflictBanner, { type SportConflictChoice } from '@/components/fusion/SportConflictBanner'
 
@@ -146,6 +145,10 @@ function GroupCard({ member, isRichest }: GroupCardProps) {
   )
 }
 
+// A group is settled, so none of its actions stands out.
+const CARD_BUTTON =
+  'flex-1 px-3 py-2.5 rounded-lg border border-neutral-300 dark:border-neutral-600 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-sm font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed'
+
 interface GroupItemProps {
   group: RecordingGroup
   onDissolved: () => void
@@ -153,9 +156,8 @@ interface GroupItemProps {
 
 function GroupItem({ group, onDissolved }: GroupItemProps) {
   const navigate = useNavigate()
-  const { addToast } = useToast()
   const { t } = useTranslation()
-  const [dissolving, setDissolving] = useState(false)
+  const [showDissolveDialog, setShowDissolveDialog] = useState(false)
   const [selectedSport, setSelectedSport] = useState<string | null>(null)
 
   // Lazy-load streams only once the card scrolls into view
@@ -217,22 +219,6 @@ function GroupItem({ group, onDissolved }: GroupItemProps) {
   const editorDisabled = hasSportConflict && !selectedSport
   const selectedSportChoice = sportChoices.find(choice => choice.key === selectedSport)
 
-  async function handleDissolve() {
-    setDissolving(true)
-    try {
-      await dissolveRecordingGroup(group.id)
-      onDissolved()
-    } catch {
-      addToast({
-        type: 'error',
-        title: t('workshopOperations.duplicateReview.toasts.dissolveFailedTitle'),
-        message: t('workshopOperations.duplicateReview.toasts.dissolveFailedMessage'),
-      })
-    } finally {
-      setDissolving(false)
-    }
-  }
-
   // Cards: up to 3 per row, then grid-cols-3 for ≥4
   const useGrid = members.length > 3
 
@@ -248,10 +234,7 @@ function GroupItem({ group, onDissolved }: GroupItemProps) {
         <span className="text-xs bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400 px-2 py-0.5 rounded-full font-semibold">
           {overlapBadgeText(members, t)}
         </span>
-        <span className="text-neutral-400 text-xs">
-          {timeDiff && `· ${timeDiff}`}
-          {` · ${t('workshopOperations.duplicateReview.recordingCount', { count: members.length })}`}
-        </span>
+        {timeDiff && <span className="text-neutral-400 text-xs">{timeDiff}</span>}
       </div>
 
       {/* Activity Cards */}
@@ -277,10 +260,7 @@ function GroupItem({ group, onDissolved }: GroupItemProps) {
 
       {/* Buttons */}
       <div className="flex gap-3">
-        <button
-          onClick={() => navigate(`/activities/group/${group.id}`)}
-          className="flex-1 bg-accent-DEFAULT hover:bg-accent-600 text-white py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer"
-        >
+        <button onClick={() => navigate(`/activities/group/${group.id}`)} className={CARD_BUTTON}>
           {t('workshopOperations.duplicateReview.viewGroup')}
         </button>
         <button
@@ -297,18 +277,12 @@ function GroupItem({ group, onDissolved }: GroupItemProps) {
           }}
           disabled={editorDisabled}
           title={editorDisabled ? t('workshopOperations.duplicateReview.chooseSportFirstTitle') : undefined}
-          className="flex-1 bg-accent-DEFAULT hover:bg-accent-600 disabled:bg-neutral-300 dark:disabled:bg-neutral-700 disabled:text-neutral-500 disabled:cursor-not-allowed text-white py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer"
+          className={CARD_BUTTON}
         >
           {t('workshopOperations.duplicateReview.openEditor')}
         </button>
-        <button
-          onClick={handleDissolve}
-          disabled={dissolving}
-          className="flex-1 border border-neutral-300 dark:border-neutral-600 hover:bg-neutral-50 dark:hover:bg-neutral-800 text-neutral-700 dark:text-neutral-300 py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer disabled:opacity-60"
-        >
-          {dissolving
-            ? t('workshopOperations.duplicateReview.separating')
-            : t('workshopOperations.duplicateReview.separateActivities')}
+        <button onClick={() => setShowDissolveDialog(true)} className={CARD_BUTTON}>
+          {t('workshopOperations.recordingGroup.dissolveGroup')}
         </button>
       </div>
 
@@ -316,6 +290,10 @@ function GroupItem({ group, onDissolved }: GroupItemProps) {
         <p className="text-xs text-amber-600 dark:text-amber-400 mt-2 ml-1">
           {t('workshopOperations.duplicateReview.chooseSportHint')}
         </p>
+      )}
+
+      {showDissolveDialog && (
+        <DissolveGroupDialog group={group} onDissolved={onDissolved} onClose={() => setShowDissolveDialog(false)} />
       )}
     </div>
   )
@@ -329,7 +307,7 @@ export default function DuplicateReviewPanel({ groups, onDone }: DuplicateReview
 
   if (visible.length === 0) {
     return (
-      <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 p-8 text-center">
+      <div className="mt-3 rounded-xl border border-neutral-200 dark:border-neutral-800 p-8 text-center">
         <p className="text-neutral-500 dark:text-neutral-400 text-sm">
           {t('workshopOperations.duplicateReview.empty')}
         </p>
@@ -339,9 +317,8 @@ export default function DuplicateReviewPanel({ groups, onDone }: DuplicateReview
 
   return (
     <div>
-      <p className="text-sm text-neutral-400 dark:text-neutral-500 mb-6">
-        {t('workshopOperations.duplicateReview.groupCount', { count: visible.length })}{' '}
-        {t('workshopOperations.duplicateReview.reviewInstruction')}
+      <p className="mt-1 mb-4 text-sm text-neutral-500 dark:text-neutral-400">
+        {t('workshopOperations.duplicateReview.groupedHint')}
       </p>
 
       {visible.map(group => (

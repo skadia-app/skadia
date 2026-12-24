@@ -64,6 +64,25 @@ func countUserRows(t *testing.T, db *database.DB, table, userID string) int {
 	return n
 }
 
+// waitForFusionJobEnd waits until no comparison of the user is running.
+func waitForFusionJobEnd(t *testing.T, db *database.DB, userID string) {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		running, err := db.HasRunningJob(context.Background(), userID, "fusion_queue_compute")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !running {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the job did not end")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 func TestFusionQueue_EmptyAndSingleActivityDoNotCreateJobOrNotification(t *testing.T) {
 	pool := fusionTestPool(t)
 	ctx := context.Background()
@@ -174,6 +193,61 @@ func TestFusionQueue_RecordingGroupsDefersDuringDebounceWindow(t *testing.T) {
 	}
 	if !state.Stale {
 		t.Fatal("expected cache to remain stale while deferred")
+	}
+}
+
+func TestGetFusionQueue_TriggerParameter(t *testing.T) {
+	pool := fusionTestPool(t)
+	db := &database.DB{Pool: pool}
+
+	for _, tc := range []struct {
+		name, query string
+		wantStart   bool
+	}{
+		{"without the parameter", "?limit=100", true},
+		{"debounced", "?limit=100&trigger=debounced", false},
+		{"unknown value", "?limit=100&trigger=later", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			userID := insertTestUser(t, pool)
+			cleanupUserJobsAndNotifs(t, db, userID)
+			base := time.Date(2026, 6, 3, 9, 0, 0, 0, time.UTC)
+			insertGPSActivityWithTrack(t, db, userID, base, base.Add(30*time.Minute), 47.0, 11.0)
+			insertGPSActivityWithTrack(t, db, userID, base.Add(2*time.Hour), base.Add(3*time.Hour), 47.5, 11.5)
+
+			h := &Handler{DB: db, FusionQueueDebounce: 5 * time.Minute}
+			t.Cleanup(h.StopPendingTimers)
+
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/fusion-queue"+tc.query, nil)
+			req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
+			rr := httptest.NewRecorder()
+			h.GetFusionQueue(rr, req)
+			if rr.Code != http.StatusOK {
+				t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
+			}
+			var resp fusionQueueResponse
+			if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("decode response: %v", err)
+			}
+			if resp.Computing != tc.wantStart {
+				t.Errorf("computing = %v, want %v", resp.Computing, tc.wantStart)
+			}
+			wantJobs := 0
+			if tc.wantStart {
+				wantJobs = 1
+			}
+			if jobs := countUserRows(t, db, "background_jobs", userID); jobs != wantJobs {
+				t.Errorf("background_jobs = %d, want %d", jobs, wantJobs)
+			}
+			h.fusionQueueMu.Lock()
+			armed := h.fusionQueueTimers[userID] != nil
+			h.fusionQueueMu.Unlock()
+			if armed == tc.wantStart {
+				t.Errorf("deferred run armed = %v, want %v", armed, !tc.wantStart)
+			}
+
+			waitForFusionJobEnd(t, db, userID)
+		})
 	}
 }
 

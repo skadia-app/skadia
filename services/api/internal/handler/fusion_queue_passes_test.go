@@ -628,20 +628,7 @@ func TestRescanFusionQueue(t *testing.T) {
 	}
 	h.StopPendingTimers()
 	close(release)
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		running, err := db.HasRunningJob(context.Background(), userID, "fusion_queue_compute")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !running {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the job did not end")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	waitForFusionJobEnd(t, db, userID)
 	mu.Lock()
 	defer mu.Unlock()
 	for _, key := range keys {

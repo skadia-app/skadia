@@ -60,7 +60,7 @@ describe('WorkshopPage deployment capabilities', () => {
     expect(screen.getByText('Physiologisches Profil')).toBeInTheDocument()
     expect(screen.getByText('Ausrüstung')).toBeInTheDocument()
     expect(screen.getByText('Neu verarbeiten')).toBeInTheDocument()
-    expect(screen.getByText('Fusionskandidaten')).toBeInTheDocument()
+    expect(screen.getByText('Aufnahmegruppen')).toBeInTheDocument()
     expect(screen.getByText('Ungeklärte Importe')).toBeInTheDocument()
     expect(screen.queryByText('Zu prüfen')).not.toBeInTheDocument()
     expect(screen.getByText('Dokument-Überprüfung').closest('[aria-disabled="true"]')).not.toBeNull()
