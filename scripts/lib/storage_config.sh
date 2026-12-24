@@ -108,6 +108,22 @@ storage_resolve() {
     if [ -n "$STORAGE_PROBLEM" ]; then STORAGE_STATE="invalid"; fi
 }
 
+# storage_external_missing — prints the settings external S3 needs and .env lacks.
+storage_external_missing() {
+    local key
+    local missing=""
+    for key in S3_ENDPOINT S3_ACCESS_KEY S3_SECRET_KEY S3_REGION; do
+        case "$key" in
+            *_KEY)
+                env_is_set "$key" || env_is_set "${key}_FILE" \
+                    || env_is_set "GARAGE_${key#S3_}" || missing+=" $key"
+                ;;
+            *)     [ -n "$(storage_effective "$key")" ] || missing+=" $key" ;;
+        esac
+    done
+    printf '%s\n' "${missing# }"
+}
+
 _storage_set_kind() {
     env_set SKADIA_STORAGE_MODE "$1"
     env_set STORAGE_BACKEND "$2"

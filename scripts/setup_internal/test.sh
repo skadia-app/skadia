@@ -1033,7 +1033,16 @@ test_storage_rules_match_the_api_case_table() {
                 continue
             fi
             [ "$(storage_values)" = "$want" ] || fail "$name: $(storage_values), want $want"
-            [[ "$result" == accept || "$result" == incomplete ]] || fail "$name: unknown result $result"
+            missing=""
+            case "$mode" in
+                s3-local-garage) [ "$result" != "incomplete" ] || continue ;; # setup generates the credentials
+                s3-external) missing="$(storage_external_missing)" ;;
+            esac
+            case "$result" in
+                accept) [ -z "$missing" ] || fail "$name: missing $missing" ;;
+                incomplete) [ -n "$missing" ] || fail "$name: nothing is missing"; continue ;;
+                *) fail "$name: unknown result $result" ;;
+            esac
 
             # Storing the same state again changes neither its meaning nor, the
             # second time, any key.
@@ -1091,6 +1100,18 @@ test_garage_endpoint_alias_is_stored_once() {
     grep -v '^SKADIA_BUILD_TIME=' "$tmp/.env" > "$tmp/first"
     run_setup "$tmp"
     grep -v '^SKADIA_BUILD_TIME=' "$tmp/.env" | diff "$tmp/first" - || fail "the second run changed .env"
+}
+
+test_quiet_external_s3_accepts_default_buckets_and_garage_names() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    printf '%s\n' SKADIA_STORAGE_MODE=s3-external GARAGE_ENDPOINT=https://s3.example.invalid S3_REGION=eu-test-1 \
+        GARAGE_ACCESS_KEY=external-key GARAGE_SECRET_KEY=external-secret > "$tmp/.env"
+
+    run_setup "$tmp"
+    assert_env "$tmp/.env" "S3_ENDPOINT" "https://s3.example.invalid"
+    assert_no_env_key "$tmp/.env" "S3_BUCKET"
 }
 
 test_reconfigure_storage_backend_change_prints_offline_migration_steps() {

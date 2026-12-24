@@ -2065,19 +2065,6 @@ stop_on_storage_conflict() {
     exit 1
 }
 
-external_s3_missing_settings() {
-    local key
-    missing_s3=()
-    for key in S3_ENDPOINT S3_ACCESS_KEY S3_SECRET_KEY S3_BUCKET S3_BUCKET_EXPORTS S3_BUCKET_IMPORTS S3_REGION; do
-        if [[ "$key" == "S3_ACCESS_KEY" || "$key" == "S3_SECRET_KEY" ]]; then
-            env_is_set_or_file "$key" || missing_s3+=("$key")
-        elif ! env_is_set "$key"; then
-            missing_s3+=("$key")
-        fi
-    done
-    [ "${#missing_s3[@]}" -gt 0 ]
-}
-
 GARAGE_INIT_REQUIRED=false
 STORAGE="local"
 _storage_kept=false
@@ -2133,12 +2120,14 @@ case "$STORAGE" in
         if ! $_storage_kept && ! $QUIET; then
             prompt_external_s3_settings
         fi
-        if external_s3_missing_settings && ! $QUIET; then
-            warn "External S3 is missing: ${missing_s3[*]}"
+        missing_s3="$(storage_external_missing)"
+        if [ -n "$missing_s3" ] && ! $QUIET; then
+            warn "External S3 is missing: $missing_s3"
             prompt_external_s3_settings
+            missing_s3="$(storage_external_missing)"
         fi
-        if external_s3_missing_settings; then
-            error "External S3 requires ${missing_s3[*]}"
+        if [ -n "$missing_s3" ]; then
+            error "External S3 requires $missing_s3"
             error "Set these values in .env (or re-run setup interactively) before starting Skadia."
             exit 1
         fi
