@@ -11,8 +11,9 @@ import {
 /**
  * Everything that counts activities: lists, statistics, records, segment
  * ranks, summits, tiles, tags, devices and workouts. Gear is added by
- * `invalidateGearReads`. Which activities count changes when one is excluded,
- * deleted, grouped, merged or made the primary recording of its group.
+ * `invalidateGearReads`. Which activities count changes when one is entered by
+ * hand, excluded, deleted, grouped, merged or made the primary recording of its
+ * group.
  */
 const COUNTED_ACTIVITY_KEYS: readonly string[] = [
   ...ACTIVITY_LIST_QUERY_KEYS,

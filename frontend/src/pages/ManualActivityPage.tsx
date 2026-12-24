@@ -1,13 +1,14 @@
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createManualActivity } from '@/api/manualActivity'
 import { fetchGear } from '@/api/gear'
 import { gearAssignmentBlock, type GearAssignmentBlock } from '@/api/workshopGuard'
 import GearAssignmentBlocked from '@/components/activity/GearAssignmentBlocked'
 import { useDuplicateNameDetails } from '@/components/gear/workshop/equipmentNames'
 import { fetchTags } from '@/api/tags'
+import { invalidateAfterCountingChange } from '@/lib/countingInvalidation'
 import { CATEGORIES, SPORT_DEFS, manualActivitySportOptions } from '@/lib/sportTaxonomy'
 import { localizeString, supportedLanguageFrom } from '@/i18n/localizedString'
 import { useUser } from '@/providers/UserProvider'
@@ -49,6 +50,7 @@ const FEEL_OPTIONS = [
 export default function ManualActivityPage() {
   const { t, i18n } = useTranslation()
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const { addToast } = useToast()
   const { units } = useUser()
   const language = supportedLanguageFrom(i18n.language)
@@ -165,6 +167,7 @@ export default function ManualActivityPage() {
         workout_rpe: rpe ?? undefined,
         workout_feel: feel ?? undefined,
       })
+      invalidateAfterCountingChange(queryClient)
       addToast({ type: 'success', title: t('manualActivity.toasts.created') })
       navigate(`/activities/${result.id}`)
     } catch (error) {
