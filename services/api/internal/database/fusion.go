@@ -526,6 +526,19 @@ func (db *DB) DeleteFusionCandidatesForActivity(ctx context.Context, activityID 
 	return nil
 }
 
+// DismissFusionCandidates keeps the given recordings of a user separate from
+// each other: the queue no longer offers a pair of two of them, and they are
+// not grouped automatically. A pair that is already dismissed keeps its time.
+func DismissFusionCandidates(ctx context.Context, q Querier, userID string, activityIDs []string) error {
+	if _, err := q.Exec(ctx, `
+		UPDATE fusion_candidates SET dismissed_at = NOW()
+		 WHERE user_id = $1 AND activity_id_a = ANY($2::uuid[]) AND activity_id_b = ANY($2::uuid[])
+		   AND dismissed_at IS NULL`, userID, activityIDs); err != nil {
+		return fmt.Errorf("dismiss fusion candidates: %w", err)
+	}
+	return nil
+}
+
 // FusionSourceIDs includes physical multisport streams, but never expands an
 // earlier fusion into its hidden recordings. Use canonical IDs for lock keys.
 func FusionSourceIDs(ctx context.Context, q Querier, userID string, sources []string) ([]string, error) {

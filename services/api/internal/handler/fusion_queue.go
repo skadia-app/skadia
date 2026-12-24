@@ -858,20 +858,10 @@ func (h *Handler) RescanFusionQueue(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// DismissFusionCandidate markiert ein Fusion-Kandidatenpaar als ignoriert,
-// sodass es nicht mehr in der Queue auftaucht.
-//
-// POST /fusion-candidates/dismiss
-// Body: {"activity_id_a": "<uuid>", "activity_id_b": "<uuid>"}
-//
-// Die kanonische Reihenfolge (activity_id_a < activity_id_b) wird server-seitig
-// normalisiert. Idempotent: ein bereits dismisstes Paar liefert ebenfalls 204.
-func (h *Handler) DismissFusionCandidate(w http.ResponseWriter, r *http.Request) {
-	userID, ok := httputil.RequireUserID(w, r)
-	if !ok {
-		return
-	}
-
+// decodeFusionPair reads the two recordings of a pair from the request body
+// {"activity_id_a": "<uuid>", "activity_id_b": "<uuid>"}, in any order. It
+// answers a broken request itself and then returns false.
+func decodeFusionPair(w http.ResponseWriter, r *http.Request) ([]string, bool) {
 	r.Body = http.MaxBytesReader(w, r.Body, 1024)
 
 	var body struct {
@@ -881,41 +871,45 @@ func (h *Handler) DismissFusionCandidate(w http.ResponseWriter, r *http.Request)
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			httputil.WriteError(w, http.StatusRequestEntityTooLarge, "Too Large", "body exceeds 1 KiB limit", r.URL.Path)
-			return
+			return nil, false
 		}
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
-		return
+		return nil, false
 	}
 	if body.A == "" || body.B == "" {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "activity_id_a and activity_id_b required", r.URL.Path)
-		return
+		return nil, false
 	}
 	if _, err := uuid.Parse(body.A); err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "activity_id_a not a valid UUID", r.URL.Path)
-		return
+		return nil, false
 	}
 	if _, err := uuid.Parse(body.B); err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "activity_id_b not a valid UUID", r.URL.Path)
+		return nil, false
+	}
+	return []string{body.A, body.B}, true
+}
+
+// DismissFusionCandidate keeps the two recordings of a pair separate: the queue
+// no longer offers them, and they are not grouped automatically.
+//
+// POST /api/v1/fusion-candidates/dismiss
+//
+// Answers 204 also when the pair is already dismissed or does not exist.
+func (h *Handler) DismissFusionCandidate(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
 		return
 	}
-
-	// Kanonische Reihenfolge: A < B (entspricht dem PK/Unique-Index in fusion_candidates).
-	a, b := body.A, body.B
-	if a > b {
-		a, b = b, a
+	pair, ok := decodeFusionPair(w, r)
+	if !ok {
+		return
 	}
-
-	tag, err := h.DB.Pool.Exec(r.Context(), `
-		UPDATE fusion_candidates
-		SET dismissed_at = NOW()
-		WHERE user_id = $1 AND activity_id_a = $2 AND activity_id_b = $3 AND dismissed_at IS NULL
-	`, userID, a, b)
-	if err != nil {
-		slog.Error("dismiss fusion candidate: DB error", "user_id", userID, "a", a, "b", b, "err", err)
+	if err := database.DismissFusionCandidates(r.Context(), h.DB.Pool, userID, pair); err != nil {
+		slog.Error("dismiss fusion candidate: DB error", "user_id", userID, "pair", pair, "err", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "database error", r.URL.Path)
 		return
 	}
-	// Idempotent: kein Match (bereits dismissed oder Paar existiert nicht) → 204.
-	_ = tag
 	w.WriteHeader(http.StatusNoContent)
 }
