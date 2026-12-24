@@ -54,7 +54,9 @@ func (p Projection) PlanType(c gear.AccountCatalog, t Target, key string, at tim
 	return out, nil
 }
 
-// retyped keeps the details that also apply to the new type.
+// retyped keeps the details that also apply to the new type. The usual sports
+// of the old type give way to those of the new one. Other sports stay, and an
+// item without sports stays without.
 func (p Projection) retyped(c gear.AccountCatalog, t Target, input IdentityInput, key string) (json.RawMessage, error) {
 	was := input.TypeKey
 	input.TypeKey, input.ApproveProposal = key, false
@@ -79,8 +81,8 @@ func (p Projection) retyped(c gear.AccountCatalog, t Target, input IdentityInput
 	input.TemplateKey = p.retypedLayout(r, d, input.TemplateKey)
 	if t.Kind == GearTarget {
 		input.Scope, input.SubType = "", ""
-		if usual, err := gear.ComputeApplicableSportPredicates(was, input.Modifiers); err != nil || len(input.ApplicableSportPredicates) == 0 ||
-			reflect.DeepEqual(input.ApplicableSportPredicates, usual) {
+		if usual, err := gear.ComputeApplicableSportPredicates(was, input.Modifiers); err != nil ||
+			len(input.ApplicableSportPredicates) > 0 && reflect.DeepEqual(input.ApplicableSportPredicates, usual) {
 			input.ApplicableSportPredicates = nil
 		}
 	} else {

@@ -1,11 +1,14 @@
 package database
 
 import (
+	"encoding/json"
+	"reflect"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	gearpkg "github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
@@ -209,5 +212,79 @@ func TestWorkshopCompatComponentList(t *testing.T) {
 	}
 	if got := f.state(t, workshopPart(front)); got != workshop.StatusMounted {
 		t.Fatalf("listed part is %q", got)
+	}
+}
+
+// A new type brings its own sports only in place of those of the old type.
+// Sports the user chose stay, and gear without sports stays without.
+func TestWorkshopTypeChangeKeepsOwnSports(t *testing.T) {
+	db := mapLayerTestDB(t)
+	f := newTakeoverFixture(t, db)
+	ctx := t.Context()
+	if r := f.run(t, WorkshopTakeoverOptions{}); r.Outcome != WorkshopTakeoverActivated {
+		t.Fatalf("takeover: %+v", r)
+	}
+	sports := func(list ...gearpkg.GearDefaultPredicate) *[]gearpkg.GearDefaultPredicate {
+		list = append([]gearpkg.GearDefaultPredicate{}, list...)
+		return &list
+	}
+	for name, c := range map[string]struct {
+		from         string
+		stored, want *[]gearpkg.GearDefaultPredicate
+	}{
+		"type defaults":    {"shoes", nil, sports(gearpkg.GearDefaultPredicate{SportType: "running"})},
+		"own sports":       {"shoes", sports(gearpkg.GearDefaultPredicate{SportType: "hiking"}), sports(gearpkg.GearDefaultPredicate{SportType: "hiking"})},
+		"no sports":        {"shoes", sports(), sports()},
+		"type without any": {"other", nil, sports()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			update := func(id string) {
+				t.Helper()
+				if g, err := db.UpdateGear(ctx, id, &model.GearUpdate{Type: new("shoes.running")}); err != nil || g.Type != "shoes.running" || !reflect.DeepEqual(g.ApplicableSportPredicates, *c.want) {
+					t.Fatalf("changed type: %v %+v, want sports %+v", err, g, *c.want)
+				}
+			}
+			correct := func(id string) {
+				t.Helper()
+				at := time.Now().UTC()
+				if _, err := db.commitWorkshopCompat(ctx, f.owner, []WorkshopChange{{Kind: "retype", At: at, Target: WorkshopRef{Kind: workshop.GearTarget, ID: id}, Data: json.RawMessage(`{"typeKey":"shoes.running"}`)}}); err != nil {
+					t.Fatal(err)
+				}
+				if g, err := db.GetGear(ctx, id); err != nil || g.Type != "shoes.running" || !reflect.DeepEqual(g.ApplicableSportPredicates, *c.want) {
+					t.Fatalf("corrected type: %v %+v, want sports %+v", err, g, *c.want)
+				}
+			}
+			for _, change := range []func(string){update, correct} {
+				g, err := db.CreateGear(ctx, f.owner, &model.GearCreate{Name: "Shoes", Type: c.from, ApplicableSportPredicates: c.stored})
+				if err != nil {
+					t.Fatal(err)
+				}
+				change(g.ID)
+			}
+		})
+	}
+}
+
+// A correction treats each later edit on its own: sports the user cleared
+// stay cleared, also when the gear had those of its type before.
+func TestWorkshopTypeCorrectionKeepsClearedSports(t *testing.T) {
+	db, owner := gearTestDB(t)
+	x := workshopMergeTest{t, db, owner}
+	at := time.Now().UTC().Truncate(time.Second).AddDate(0, 0, -10)
+	created := x.commit(
+		WorkshopChange{Kind: "takeover", At: at, Target: WorkshopRef{Kind: "account"}, Data: json.RawMessage(`{"zone":"UTC"}`)},
+		WorkshopChange{Kind: "create", At: at, Order: 1, Target: WorkshopRef{Kind: "gear", LocalRef: "shoes"}, Data: json.RawMessage(`{"identity":{"typeKey":"shoes","name":"Shoes"}}`)},
+	)
+	shoes := WorkshopRef{Kind: "gear", ID: created.References["shoes"].ID}
+	x.commit(WorkshopChange{Kind: "edit", At: at.AddDate(0, 0, 4), Target: shoes, Data: json.RawMessage(`{"identity":{"typeKey":"shoes","name":"Shoes","applicableSportPredicates":[]}}`)})
+	x.commit(WorkshopChange{Kind: "retype", At: at.AddDate(0, 0, 2), Target: shoes, Data: json.RawMessage(`{"typeKey":"shoes.running"}`)})
+	s, err := loadWorkshopSnapshot(t.Context(), db.Pool, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for day, want := range map[int]int{1: 3, 3: 1, 5: 0} {
+		if i := s.projection.IdentityAt(workshopGear(shoes.ID), at.AddDate(0, 0, day)); i == nil || (i.TypeKey == "shoes.running") != (day > 2) || len(i.ApplicableSportPredicates) != want {
+			t.Errorf("day %d: %+v, want %d sports", day, i, want)
+		}
 	}
 }
