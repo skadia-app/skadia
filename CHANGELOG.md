@@ -386,6 +386,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The summit layer of the map no longer shows old colors for up to a day after an activity was excluded from statistics, deleted or grouped.
 - The import of map data for a region gives its database lock back even when the statement that releases it fails. Before, a later import of the same region could report a running import until the database connection that held the lock was closed. The same applies to the update of system tags and rules at the start and to the one-off reimport of developer fields.
 - The update of system tags and rules at the start stops with an error when it cannot read the list of accounts to the end. Before, it could end early and report that it was done.
+- With several Skadia databases on one database server: after an interrupted import of map data for a region, an import of the same region in another of these databases no longer makes the index maintenance and the refresh of country boundaries skip their work.
 
 ### Security
 

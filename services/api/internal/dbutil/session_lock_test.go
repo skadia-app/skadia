@@ -3,7 +3,6 @@ package dbutil_test
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -150,6 +149,118 @@ func TestUnlockReportsAnUnconfirmedRelease(t *testing.T) {
 	}
 }
 
+// Held follows what the server lists for the session of the lock, not what
+// the caller once got.
+func TestSessionLockHeld(t *testing.T) {
+	pool := testdb.Open(t)
+	lock := tryLock(t, pool)
+	if lock == nil {
+		t.Fatal("free lock not acquired")
+	}
+	defer lock.Unlock()
+	if held, err := lock.Held(t.Context()); err != nil || !held {
+		t.Fatalf("held after the lock was taken = %v, %v; want true", held, err)
+	}
+
+	// A second lock of another session, on a key that hashing can yield as
+	// well: a negative one.
+	other, err := dbutil.TrySessionLock(t.Context(), pool, -testLockKey, "other")
+	if err != nil || other == nil {
+		t.Fatalf("second key: %v, %v", other, err)
+	}
+	defer other.Unlock()
+	if held, err := other.Held(t.Context()); err != nil || !held {
+		t.Fatalf("held for a negative key = %v, %v; want true", held, err)
+	}
+
+	// The session loses its lock and another session takes it over: the
+	// key is held, but no longer by the session of the lock.
+	if _, err := lock.Conn().Exec(t.Context(), `SELECT pg_advisory_unlock($1)`, testLockKey); err != nil {
+		t.Fatal(err)
+	}
+	if held, err := lock.Held(t.Context()); err != nil || held {
+		t.Fatalf("held after the session gave the lock up = %v, %v; want false", held, err)
+	}
+	successor := tryLock(t, pool)
+	if successor == nil {
+		t.Fatal("lock not free after the session gave it up")
+	}
+	defer successor.Unlock()
+	if held, err := lock.Held(t.Context()); err != nil || held {
+		t.Fatalf("held while another session holds the key = %v, %v; want false", held, err)
+	}
+	if held, err := successor.Held(t.Context()); err != nil || !held {
+		t.Fatalf("held for the session that took the key over = %v, %v; want true", held, err)
+	}
+
+	var pid int
+	if err := other.Conn().QueryRow(t.Context(), `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `SELECT pg_terminate_backend($1)`, pid); err != nil {
+		t.Fatal(err)
+	}
+	if held, err := other.Held(t.Context()); err == nil || held {
+		t.Fatalf("held after the session ended = %v, %v; want an error", held, err)
+	}
+}
+
+// Advisory locks are kept apart per database: a lock on the same key in
+// another database of the server is not a lock of this one.
+func TestAnySessionLockHeld(t *testing.T) {
+	pool := testdb.Open(t)
+	keys := []int64{testLockKey, -testLockKey}
+	anyHeld := func() bool {
+		t.Helper()
+		held, err := dbutil.AnySessionLockHeld(t.Context(), pool, keys)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return held
+	}
+	if anyHeld() {
+		t.Fatal("a key counts as held before any lock was taken")
+	}
+
+	// The maintenance database of a default server. All test databases of
+	// the server share it, so another test run may hold the key there for a
+	// moment.
+	cfg, err := pgxpool.ParseConfig(testdb.RequireSafeDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ConnConfig.Database = "postgres"
+	cfg.MaxConns = 1
+	elsewhere, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(elsewhere.Close)
+	foreign, err := dbutil.WaitSessionLock(t.Context(), elsewhere, testLockKey, "other database", quickWait)
+	if err != nil {
+		t.Fatalf("lock in the other database: %v", err)
+	}
+	defer foreign.Unlock()
+	if anyHeld() {
+		t.Fatal("a lock in another database counts as held")
+	}
+
+	own, err := dbutil.TrySessionLock(t.Context(), pool, -testLockKey, "own database")
+	if err != nil || own == nil {
+		t.Fatalf("lock in the own database: %v, %v", own, err)
+	}
+	defer own.Unlock()
+	if !anyHeld() {
+		t.Fatal("a lock of another session in the own database does not count as held")
+	}
+	if !own.Unlock() {
+		t.Fatal("release not confirmed")
+	}
+	if anyHeld() {
+		t.Fatal("a key counts as held after its release")
+	}
+}
+
 // The work that a lock protects runs on its connection, so it must fail as
 // soon as the session is gone and the lock is free for others.
 func TestSessionLockEndsWithItsSession(t *testing.T) {
@@ -197,13 +308,14 @@ func TestWaitSessionLock(t *testing.T) {
 
 	limited := quickWait
 	limited.Limit = 50 * time.Millisecond
-	if _, err := dbutil.WaitSessionLock(t.Context(), pool, testLockKey, "test", limited); err == nil || !strings.Contains(err.Error(), "lock not acquired within") {
+	_, err := dbutil.WaitSessionLock(t.Context(), pool, testLockKey, "test", limited)
+	if !errors.Is(err, dbutil.ErrSessionLockTimeout) || err.Error() != "test lock not acquired within 50ms" {
 		t.Fatalf("wait at its limit: %v", err)
 	}
 	cancelled, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	_, err := dbutil.WaitSessionLock(cancelled, pool, testLockKey, "test", quickWait)
+	_, err = dbutil.WaitSessionLock(cancelled, pool, testLockKey, "test", quickWait)
 	cancel()
-	if !errors.Is(err, context.DeadlineExceeded) {
+	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, dbutil.ErrSessionLockTimeout) {
 		t.Fatalf("wait with an ending context: %v", err)
 	}
 
@@ -266,7 +378,7 @@ func TestWaitSessionLockLimitBoundsAHangingAttempt(t *testing.T) {
 
 	limited := quickWait
 	limited.Limit = 100 * time.Millisecond
-	if _, err := dbutil.WaitSessionLock(t.Context(), pool, testLockKey, "test", limited); err == nil || !strings.Contains(err.Error(), "lock not acquired within") {
+	if _, err := dbutil.WaitSessionLock(t.Context(), pool, testLockKey, "test", limited); !errors.Is(err, dbutil.ErrSessionLockTimeout) {
 		t.Fatalf("wait without a free connection: %v, want it to end at the limit", err)
 	}
 }

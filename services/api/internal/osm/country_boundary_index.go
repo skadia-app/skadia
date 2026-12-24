@@ -13,6 +13,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 )
 
 // Country boundary lookup index.
@@ -197,21 +199,18 @@ type countryBoundaryRowVersion struct {
 
 func refreshCountryBoundaryIndexRows(ctx context.Context, pool *pgxpool.Pool, wait bool, region string) (CountryBoundaryIndexStats, error) {
 	var stats CountryBoundaryIndexStats
-	conn, err := pool.Acquire(ctx)
-	if err != nil {
-		return stats, fmt.Errorf("acquire connection: %w", err)
-	}
-	defer conn.Release()
-
-	locked, err := lockCountryBoundaryIndex(ctx, conn, wait)
+	lock, err := lockCountryBoundaryIndex(ctx, pool, wait)
 	if err != nil {
 		return stats, err
 	}
-	if !locked {
+	if lock == nil {
 		stats.Skipped = true
 		return stats, nil
 	}
-	defer unlockCountryBoundaryIndex(conn)
+	defer lock.Unlock()
+	// The build runs on the session that holds the lock: when it is lost,
+	// the build fails instead of going on without it.
+	conn := lock.Conn()
 
 	var hasBoundaries, hasIndex, hasRegion bool
 	if err := conn.QueryRow(ctx, `
@@ -610,37 +609,15 @@ func buildCountryBoundaryEntry(ctx context.Context, tx pgx.Tx, boundaryID int64,
 	return sp.Commit(ctx)
 }
 
-// lockCountryBoundaryIndex takes the session-level build lock on conn.
-//
-// When the context ends while pg_advisory_lock waits, pgx cancels the query
-// and closes the connection, which ends the session and with it any lock the
-// server granted in the meantime; the call then reports an error and the
-// caller does not unlock.
-func lockCountryBoundaryIndex(ctx context.Context, conn *pgxpool.Conn, wait bool) (bool, error) {
+// lockCountryBoundaryIndex takes the session-level build lock. With wait it
+// blocks in the database until the lock is free or ctx ends. Without wait
+// it returns nil when another session holds the lock.
+func lockCountryBoundaryIndex(ctx context.Context, pool *pgxpool.Pool, wait bool) (*dbutil.SessionLock, error) {
+	const name = "country boundary index"
 	if wait {
-		if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, CountryBoundaryIndexLockKey); err != nil {
-			return false, fmt.Errorf("lock country boundary index: %w", err)
-		}
-		return true, nil
+		return dbutil.AcquireSessionLock(ctx, pool, CountryBoundaryIndexLockKey, name)
 	}
-	var acquired bool
-	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, CountryBoundaryIndexLockKey).Scan(&acquired); err != nil {
-		return false, fmt.Errorf("lock country boundary index: %w", err)
-	}
-	return acquired, nil
-}
-
-// unlockCountryBoundaryIndex releases the build lock. It uses a fresh
-// context, so it also runs after the caller's context ended. If the unlock
-// fails, the connection is closed instead: the session ends and the server
-// drops the lock, so a pooled connection never keeps it.
-func unlockCountryBoundaryIndex(conn *pgxpool.Conn) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if _, err := conn.Exec(ctx, `SELECT pg_advisory_unlock($1)`, CountryBoundaryIndexLockKey); err != nil {
-		slog.Warn("country boundary index: advisory unlock failed; closing the connection", "error", err)
-		_ = conn.Conn().Close(ctx)
-	}
+	return dbutil.TrySessionLock(ctx, pool, CountryBoundaryIndexLockKey, name)
 }
 
 // regionImportRunning reports whether a region import holds its
@@ -665,13 +642,8 @@ func regionImportRunning(ctx context.Context, conn *pgxpool.Conn) (bool, error) 
 	for i, region := range regions {
 		keys[i] = regionImportLockKey(region)
 	}
-	var held bool
-	if err := conn.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM pg_locks
-			WHERE locktype = 'advisory' AND granted AND objsubid = 1
-			  AND ((classid::bigint << 32) | objid::bigint) = ANY($1)
-		)`, keys).Scan(&held); err != nil {
+	held, err := dbutil.AnySessionLockHeld(ctx, conn, keys)
+	if err != nil {
 		return false, fmt.Errorf("check region import locks: %w", err)
 	}
 	return held, nil
