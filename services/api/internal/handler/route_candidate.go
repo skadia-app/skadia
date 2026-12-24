@@ -10,7 +10,11 @@ type RouteCandidate struct {
 	NodeID uint64
 	ViaLat float64
 	ViaLon float64
+	// StateID is the end of Leg1 in the reachability search.
+	StateID uint32
 
+	// Leg1 begins at the node nearest to the start. Merged does so only until the
+	// loop is selected, see beginAtStart.
 	Leg1   *routing.RouteResult
 	Leg2   *routing.RouteResult
 	Merged *routing.RouteResult
@@ -212,4 +216,11 @@ func mergeCoverage(l1Avg, l1Dist, l2Avg, l2Dist float32) float32 {
 		return 0
 	}
 	return (l1Avg*l1Dist + l2Avg*l2Dist) / total
+}
+
+// setLine sets the line of the loop and the length and climb that belong to it.
+func (c *RouteCandidate) setLine(merged *routing.RouteResult) {
+	c.Merged = merged
+	c.DistanceM, c.WaysDistanceM = merged.TotalDistanceM, merged.DistanceM
+	c.AscentM, c.DescentM, c.WholeWaysAscentM = merged.AscentM, merged.DescentM, merged.WholeWaysAscentM
 }

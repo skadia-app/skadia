@@ -155,7 +155,7 @@ func closestPointOnPolyline(lat, lng float64, pts []geoPoint, cosLat float64) (p
 	distM = math.MaxFloat64
 
 	for i := range len(pts) - 1 {
-		pLat, pLng, d := perpendicularDist(lat, lng,
+		pLat, pLng, d := ClosestPointOnSegment(lat, lng,
 			pts[i].lat, pts[i].lng,
 			pts[i+1].lat, pts[i+1].lng,
 			cosLat)
@@ -168,10 +168,10 @@ func closestPointOnPolyline(lat, lng float64, pts []geoPoint, cosLat float64) (p
 	return projLat, projLng, distM
 }
 
-// perpendicularDist computes the closest point on segment (lat1,lng1)-(lat2,lng2)
+// ClosestPointOnSegment computes the closest point on segment (lat1,lng1)-(lat2,lng2)
 // to the query point (lat,lng) and the Euclidean distance to it, using an
 // equirectangular approximation with the provided cosLat correction factor.
-func perpendicularDist(lat, lng, lat1, lng1, lat2, lng2, cosLat float64) (projLat, projLng, distM float64) {
+func ClosestPointOnSegment(lat, lng, lat1, lng1, lat2, lng2, cosLat float64) (projLat, projLng, distM float64) {
 	x := (lng - lng1) * cosLat * geo.MetersPerDegreeLat
 	y := (lat - lat1) * geo.MetersPerDegreeLat
 

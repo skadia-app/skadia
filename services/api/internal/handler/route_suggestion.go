@@ -249,7 +249,8 @@ func (e routeSuggestionError) Error() string {
 //     half the target distance budget (outward leg).
 //  3. Filter by distance band and select candidates via BuildCandidatePool + PickDiverseIndices.
 //  4. For each variant, build a round-trip with quality gate in parallel.
-//  5. Classify loop quality, compute overlap, and return enriched suggestions.
+//  5. Classify loop quality and compute overlap.
+//  6. Lead the selected loops from the start and return enriched suggestions.
 //
 // If the tiled graph is not loaded, the endpoint returns 503.
 //
@@ -485,6 +486,10 @@ func (h *Handler) SuggestRoutesForUser(ctx context.Context, userID string, req R
 	// Step 7: Pick diverse indices.
 	selectedIdx := routing.PickDiverseIndices(metrics, req.TargetDistanceM, req.TargetAscentM, maxVariants)
 
+	// Lead the selected loops from the chosen start. What follows describes them
+	// as the user sees them.
+	beginAtStart(ctx60, router, rs, built, selectedIdx, routing.LatLon{Lat: startLat, Lon: startLon}, cfg)
+
 	// Step 8: Assign labels and descriptors.
 	labeled := assignLabels(built, selectedIdx, req.TargetDistanceM, coverageAvailable, mappedProfile)
 	if coverageAvailable {
@@ -647,6 +652,36 @@ func (h *Handler) SuggestRoutesForUser(ctx context.Context, userID string, req R
 	}, nil
 }
 
+// beginAtStart leads the selected loops from the chosen start. The search and
+// the selection use lines from the nearest node instead. A loop that cannot
+// begin at the start keeps that line.
+func beginAtStart(
+	ctx context.Context,
+	router *routing.UnifiedRouter,
+	rs *routing.ReachableState,
+	pool []RouteCandidate,
+	selectedIdx []int,
+	start routing.LatLon,
+	cfg *routing.CostConfig,
+) {
+	var eg errgroup.Group
+	for _, idx := range selectedIdx {
+		eg.Go(func() error {
+			c := &pool[idx]
+			leg1, err := router.ReconstructFromPlace(ctx, rs, c.StateID, start, cfg)
+			if err != nil {
+				slog.Warn("suggested loop does not begin at its start", "node", c.NodeID, "err", err)
+			}
+			if err != nil || leg1 == nil {
+				return nil
+			}
+			c.setLine(routing.MergeLegs([]*routing.RouteResult{leg1, c.Leg2}))
+			return nil
+		})
+	}
+	_ = eg.Wait() // no goroutine returns an error
+}
+
 // buildRouteCandidate constructs a RouteCandidate from a CandidateSelection by
 // calling suggestRoundTripVariant and merging coverage from Leg-1 (Pareto state)
 // and Leg-2 (edge-level aggregation).
@@ -711,18 +746,13 @@ func (h *Handler) buildRouteCandidate(
 		intermediatePctTv = outdoor.IntermediateDistTv / outdoor.DistM
 	}
 
-	return &RouteCandidate{
+	c := &RouteCandidate{
+		StateID:              reachable[sel.NodeIdx].StateSlabIDs[sel.StateIdx],
 		NodeID:               reachable[sel.NodeIdx].NodeID,
 		ViaLat:               reachable[sel.NodeIdx].Lat,
 		ViaLon:               reachable[sel.NodeIdx].Lon,
 		Leg1:                 res.Leg1,
 		Leg2:                 res.Leg2,
-		Merged:               merged,
-		DistanceM:            merged.TotalDistanceM,
-		AscentM:              merged.AscentM,
-		DescentM:             merged.DescentM,
-		WaysDistanceM:        merged.DistanceM,
-		WholeWaysAscentM:     merged.WholeWaysAscentM,
 		AvgFlat:              merged.AvgFlat(),
 		MergedForestPct:      mergedForest,
 		MergedRiverProximity: mergedRiver,
@@ -744,7 +774,9 @@ func (h *Handler) buildRouteCandidate(
 		TaggedPctSac:         taggedPctSac,
 		TaggedPctVia:         taggedPctVia,
 		TaggedPctTv:          taggedPctTv,
-	}, nil
+	}
+	c.setLine(merged)
+	return c, nil
 }
 
 // filterByDistanceBand selects reachable nodes where at least one Pareto state
