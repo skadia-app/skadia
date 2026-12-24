@@ -126,7 +126,13 @@ func fusionRowToEntry(row database.FusionCandidateRow) FusionQueueEntry {
 }
 
 // GetFusionQueue gibt Tier-2 Fusionskandidaten zurück.
-// GET /api/v1/fusion-queue?limit=20
+// GET /api/v1/fusion-queue?limit=20[&trigger=debounced]
+//
+// A stale cache is recomputed at once. With trigger=debounced the recompute
+// waits for the debounce window, as in GET /recording-groups: for readers that
+// ask again after every finished run and must not split an upload batch. The
+// answer then says "computing": false although a run is due; it starts when the
+// window has passed.
 func (h *Handler) GetFusionQueue(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -140,15 +146,16 @@ func (h *Handler) GetFusionQueue(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Check staleness and trigger an immediate background recompute when the user
+	// Check staleness and trigger a background recompute, at once when the user
 	// explicitly opens the Fusion Queue page.
+	forceImmediate := r.URL.Query().Get("trigger") != "debounced"
 	state, err := h.DB.GetFusionCacheState(r.Context(), userID)
 	if err != nil {
 		slog.Error("fusion queue: cache check failed", "error", err)
 	}
 	computing := false
 	if err == nil && state.Stale {
-		computing = h.triggerFusionQueueCompute(r.Context(), userID, state, true)
+		computing = h.triggerFusionQueueCompute(r.Context(), userID, state, forceImmediate)
 	} else if err == nil {
 		running, _ := h.DB.HasRunningJob(r.Context(), userID, "fusion_queue_compute")
 		computing = running
