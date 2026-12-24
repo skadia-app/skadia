@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { fetchDiveInfo } from '@/api/activities'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import type { StreamPoint } from '@/api/types'
+import { fmtNumber } from '@/lib/format'
 
 interface DiveDecoPanelProps {
   activityId: string
@@ -26,7 +27,7 @@ function waterTypeLabel(raw: string, t: (key: string) => string): string {
 
 export function DiveDecoPanel({ activityId, streams }: DiveDecoPanelProps) {
   const { t } = useTranslation()
-  const { options, formatElevation } = useUnitFormatters()
+  const { options, formatDepth } = useUnitFormatters()
   const { data: diveInfo, isLoading } = useQuery({
     queryKey: ['dive-info', activityId],
     queryFn: () => fetchDiveInfo(activityId),
@@ -45,27 +46,15 @@ export function DiveDecoPanel({ activityId, streams }: DiveDecoPanelProps) {
 
   // Deco chart data is now rendered by DecoChartPanel in ActivityCharts.tsx
   const hasAnyDecoStreams = streams.some(s => s.ndl_time_s != null || s.cns_load_pct != null)
-  const formatDepth = (meters: number | null | undefined) => {
-    if (meters == null) return '–'
-    if (options.units === 'imperial') return formatElevation(meters)
-    return `${new Intl.NumberFormat(options.locale, {
-      minimumFractionDigits: 1,
-      maximumFractionDigits: 1,
-    }).format(meters)} m`
-  }
   const formatWaterDensity = (kgPerLiter: number | null | undefined) => {
     if (kgPerLiter == null) return '–'
     if (options.units === 'imperial') {
-      return `${new Intl.NumberFormat(options.locale, {
-        minimumFractionDigits: 1,
-        maximumFractionDigits: 1,
-      }).format(kgPerLiter * LB_PER_CUBIC_FOOT_PER_KG_PER_LITER)} lb/ft³`
+      return `${fmtNumber(kgPerLiter * LB_PER_CUBIC_FOOT_PER_KG_PER_LITER, 1, options.locale)} lb/ft³`
     }
-    return `${new Intl.NumberFormat(options.locale, {
-      minimumFractionDigits: 3,
-      maximumFractionDigits: 3,
-    }).format(kgPerLiter)} kg/l`
+    return `${fmtNumber(kgPerLiter, 3, options.locale)} kg/l`
   }
+  const formatPressure = (bar: number | null | undefined, digits: number) =>
+    bar == null ? '–' : fmtNumber(bar, digits, options.locale)
 
   // ── Render ─────────────────────────────────────────────────────────────────
 
@@ -115,21 +104,8 @@ export function DiveDecoPanel({ activityId, streams }: DiveDecoPanelProps) {
             <div>
               <dt className="text-xs text-neutral-500 dark:text-neutral-400">{t('activityDetail.dive.po2Limits')}</dt>
               <dd className="font-medium text-neutral-900 dark:text-neutral-100">
-                {diveInfo.settings.po2_warn?.toLocaleString(options.locale, {
-                  minimumFractionDigits: 1,
-                  maximumFractionDigits: 1,
-                }) ?? '–'}{' '}
-                /{' '}
-                {diveInfo.settings.po2_critical?.toLocaleString(options.locale, {
-                  minimumFractionDigits: 1,
-                  maximumFractionDigits: 1,
-                }) ?? '–'}{' '}
-                /{' '}
-                {diveInfo.settings.po2_deco?.toLocaleString(options.locale, {
-                  minimumFractionDigits: 1,
-                  maximumFractionDigits: 1,
-                }) ?? '–'}{' '}
-                bar
+                {formatPressure(diveInfo.settings.po2_warn, 1)} / {formatPressure(diveInfo.settings.po2_critical, 1)} /{' '}
+                {formatPressure(diveInfo.settings.po2_deco, 1)} bar
               </dd>
             </div>
             {((diveInfo.settings.ccr_low_setpoint ?? 0) > 0 || (diveInfo.settings.ccr_high_setpoint ?? 0) > 0) && (
@@ -138,11 +114,11 @@ export function DiveDecoPanel({ activityId, streams }: DiveDecoPanelProps) {
                   {t('activityDetail.dive.ccrSetpoints')}
                 </dt>
                 <dd className="font-medium text-neutral-900 dark:text-neutral-100">
-                  {t('activityDetail.dive.ccrLow')}: {diveInfo.settings.ccr_low_setpoint?.toFixed(2) ?? '–'} bar
+                  {t('activityDetail.dive.ccrLow')}: {formatPressure(diveInfo.settings.ccr_low_setpoint, 2)} bar
                   {' @ '}
                   {formatDepth(diveInfo.settings.ccr_low_setpoint_depth_m)}
                   {' · '}
-                  {t('activityDetail.dive.ccrHigh')}: {diveInfo.settings.ccr_high_setpoint?.toFixed(2) ?? '–'} bar
+                  {t('activityDetail.dive.ccrHigh')}: {formatPressure(diveInfo.settings.ccr_high_setpoint, 2)} bar
                   {' @ '}
                   {formatDepth(diveInfo.settings.ccr_high_setpoint_depth_m)}
                 </dd>
