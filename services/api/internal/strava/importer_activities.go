@@ -338,6 +338,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 				reported.Corrects = false
 			}
 		}
+		var plan recordingPlan
 		if len(fileBytes) == 0 {
 			settleReported()
 		} else {
@@ -455,6 +456,13 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 				settleReported()
 			} else {
 				settleReported(parsedData)
+				plan = planRecording(entry, shared, parsedData)
+				if plan.trim != nil {
+					importMeta.Trim = plan.trim.window()
+				}
+				if plan.partial {
+					data, otherMaxHR = ofRecording(data, parsedData, plan.trim), 0
+				}
 				mergeActivityData(data, parsedData)
 				data.FileFormat = format
 				reported.Apply(data)
@@ -517,7 +525,12 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		editsKept := actResult.EditsKept && trackWarning == nil
 		tracker.KeptEdits(editsKept)
 		importutil.AddEditsReview(&result.Review, labelOf(actResult.ActivityID), editsKept)
-		tracker.SharedRecording(len(shared) > 1 && ofOtherRow(actResult.Stored, entry) && !actResult.StartedOrResumed())
+		// Told once: a repeated import finds the recording as the user left it.
+		if ownRow := !ofOtherRow(actResult.Stored, entry); !actResult.StartedOrResumed() {
+			tracker.SharedRecording(len(shared) > 1 && !ownRow)
+		} else if ownRow {
+			trackWarning = cmp.Or(trackWarning, plan.tell(ctx, params, result, entry, shared))
+		}
 		reviewGear := func() {
 			importutil.AddGearReview(&result.Review, labelOf(actResult.ActivityID), actResult.Status, gearOpen, data.ImportGearOutcome)
 		}

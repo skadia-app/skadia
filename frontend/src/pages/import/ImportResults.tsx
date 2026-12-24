@@ -20,6 +20,8 @@ const REVIEW_LINKS: Record<string, string> = {
   route_sport: '/routes',
   profile_ftp: '/workshop/profile',
   edits_kept: '/activities',
+  not_trimmed: '/activities',
+  shared_recording: '/activities',
 }
 
 /** Reasons why items were not imported that have a text. */

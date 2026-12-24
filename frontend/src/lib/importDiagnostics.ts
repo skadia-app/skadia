@@ -29,6 +29,7 @@ const reasonKeys = new Map([
   ['activity photo limit exceeded', 'photoLimit'],
   ['invalid timestamp format', 'timestamp'],
   ['some records failed', 'partial'],
+  ['recording not trimmed', 'notTrimmed'],
   ['interrupted', 'interrupted'],
   ['document processing failed', 'document'],
   ['processing failed', 'failed'],
