@@ -185,3 +185,80 @@ func TestSportTypeStatsCountOutings(t *testing.T) {
 		t.Errorf("sports with a separate change = %v, %v; want one transition", rows, err)
 	}
 }
+
+// The list carries what a multisport activity adds to the statistics, also in
+// pages. Added up, the list differs from the statistics only by the lifts.
+func TestActivityListCountedTotals(t *testing.T) {
+	ctx := t.Context()
+	db := &DB{Pool: testdb.Open(t)}
+	seed := testdb.SeedOutings(t, db.Pool)
+	excluded := seed.Activities["duathlon"]
+	if _, err := db.Pool.Exec(ctx, `UPDATE activities SET exclude_from_stats = true WHERE parent_id = $1`, excluded); err != nil {
+		t.Fatal(err)
+	}
+	totals := func(distance float64, elapsed, moving int, ascent float64) *model.CountedTotals {
+		return &model.CountedTotals{Count: 1, DistanceM: &distance, ElapsedTimeS: &elapsed, MovingTimeS: &moving, ElevationGainM: &ascent}
+	}
+	for _, tt := range []struct {
+		account string
+		want    map[string]*model.CountedTotals
+	}{
+		{seed.UserID, map[string]*model.CountedTotals{
+			seed.Activities["triathlon"]: totals(52000, 10000, 9000, 450),
+			seed.Activities["partial"]:   totals(12000, 4440, 3900, 50),
+			excluded:                     {},
+			seed.Activities["ride"]:      nil, seed.Activities["skiing"]: nil,
+			seed.Activities["multisport"]: nil, seed.Activities["merged"]: nil,
+		}},
+		{seed.OtherID, map[string]*model.CountedTotals{
+			seed.Activities["other triathlon"]: totals(52000, 10000, 9000, 450),
+		}},
+	} {
+		for _, limit := range []int{2, 100} {
+			got := map[string]*model.CountedTotals{}
+			for cursor := ""; ; {
+				page, err := db.ListActivities(ctx, tt.account, cursor, limit, "started_at", "desc", model.ActivityFilters{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, a := range page.Activities {
+					got[a.ID] = a.CountedTotals
+				}
+				if cursor = page.NextCursor; cursor == "" {
+					break
+				}
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("counted totals in pages of %d:\n got %+v\nwant %+v", limit, got, tt.want)
+			}
+		}
+	}
+	page, err := db.ListActivities(ctx, seed.UserID, "", 100, "started_at", "desc", model.ActivityFilters{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stats, err := db.GetLifetimeStats(ctx, seed.UserID, OutingFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got LifetimeStats
+	for _, a := range page.Activities {
+		counted := model.CountedTotals{Count: 1, DistanceM: a.DistanceM, MovingTimeS: a.MovingTimeS, ElevationGainM: a.ElevationGainM}
+		if a.CountedTotals != nil {
+			counted = *a.CountedTotals
+		}
+		if counted.Count > 0 {
+			got.TotalActivities++
+			got.TotalDistanceM += *counted.DistanceM
+			got.TotalMovingTimeS += int64(*counted.MovingTimeS)
+			got.TotalElevationM += *counted.ElevationGainM
+		}
+	}
+	want := LifetimeStats{
+		TotalActivities: stats.TotalActivities, TotalMovingTimeS: stats.TotalMovingTimeS,
+		TotalDistanceM: stats.TotalDistanceM + stats.LiftDistanceM, TotalElevationM: stats.TotalElevationM + stats.LiftAscentM,
+	}
+	if got != want {
+		t.Errorf("the list adds up to %+v, the statistics to %+v", got, want)
+	}
+}

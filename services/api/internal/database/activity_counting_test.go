@@ -104,6 +104,21 @@ func TestCountingConditionsWithoutStatistics(t *testing.T) {
 		t.Fatal(err)
 	}
 	outings("outings")
+	var some OutingFilter
+	ids := []string{}
+	if err := tx.QueryRow(t.Context(), `SELECT array_agg(id::text) FROM (
+		SELECT id FROM activities WHERE user_id = $1 AND parent_id IS NULL ORDER BY id LIMIT 100) a`, f.userID).Scan(&ids); err != nil {
+		t.Fatal(err)
+	}
+	some.Only(ids)
+	var n, legs int
+	if err := tx.QueryRow(t.Context(), `WITH `+CountedOutingsSQL(CountingTotals, some)+`
+		SELECT (SELECT count(*) FROM outings), (SELECT count(*) FROM units WHERE id <> outing_id)`, some.QueryArgs(f.userID)...).Scan(&n, &legs); err != nil {
+		t.Fatalf("some outings: %v", err)
+	}
+	if n != len(ids) || legs != len(ids) {
+		t.Errorf("%d outings with %d legs, want %d with one each", n, legs, len(ids))
+	}
 	var device string
 	if err := tx.QueryRow(t.Context(), `INSERT INTO devices (user_id, type, manufacturer) VALUES ($1, 'recorder', 'Example') RETURNING id::text`, f.userID).Scan(&device); err != nil {
 		t.Fatal(err)

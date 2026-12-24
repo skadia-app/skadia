@@ -21,6 +21,8 @@ type OutingFilter struct {
 	members []memberCondition
 	totals  []string
 	args    []any
+	// only is the placeholder of the outings to read.
+	only string
 	// unknownZones is the placeholder of zones to treat as not recorded.
 	unknownZones string
 }
@@ -65,6 +67,10 @@ func (f *OutingFilter) None(condition string) {
 // Totals keeps the outings whose result meets the condition. Its columns are
 // those of outings in CountedOutingsSQL, with the alias outing.
 func (f *OutingFilter) Totals(condition string) { f.totals = append(f.totals, condition) }
+
+// Only reads just the outings with these ids, which are no legs. For a few of
+// them this is much faster than reading all activities of the user.
+func (f *OutingFilter) Only(ids []string) { f.only = f.Arg(ids) + "::uuid[]" }
 
 // QueryArgs returns the arguments of a query with this filter: the user, the
 // values of the filter, then more. nextArg is the number of the first of more.
@@ -142,6 +148,11 @@ func CountedOutingsSQL(area CountingArea, f OutingFilter) string {
 	if f.unknownZones != "" {
 		zone = "CASE WHEN a.timezone <> ALL(" + f.unknownZones + "::text[]) THEN a.timezone END"
 	}
+	countedOnly, activitiesOnly := "", ""
+	if f.only != "" {
+		activitiesOnly = " AND (a.id = ANY(" + f.only + ") OR a.parent_id = ANY(" + f.only + "))"
+		countedOnly = " AND counted.activity_id IN (SELECT a.id FROM activities a WHERE a.user_id = $1" + activitiesOnly + ")"
+	}
 	var sql strings.Builder
 	sql.WriteString(`recordings AS MATERIALIZED (
 		SELECT a.id, COALESCE(whole.id, a.id) AS outing_id, COALESCE(whole.started_at, a.started_at) AS outing_started_at,
@@ -155,7 +166,7 @@ func CountedOutingsSQL(area CountingArea, f OutingFilter) string {
 		       ` + fmt.Sprintf(net, "elevation_loss_m", "lift_descent_m", "net_elevation_loss_m") + `,
 		       (((a.id, COALESCE(whole.id, a.id)) IN (
 		           SELECT counted.activity_id, counted.outing_id FROM skadia_counted_activities counted
-		           WHERE counted.user_id = $1 AND counted.is_unit AND counted.` + countingAreaColumns[area] + `
+		           WHERE counted.user_id = $1 AND counted.is_unit AND counted.` + countingAreaColumns[area] + countedOnly + `
 		       ))`)
 	for _, condition := range f.units {
 		sql.WriteString("\n\t\t       AND (" + condition + ")")
@@ -173,7 +184,7 @@ func CountedOutingsSQL(area CountingArea, f OutingFilter) string {
 			  AND ` + multisportParentIDSQL + ` IS NOT NULL
 			OFFSET 0
 		) whole ON true
-		WHERE a.user_id = $1
+		WHERE a.user_id = $1` + activitiesOnly + `
 	), outings AS MATERIALIZED (
 		SELECT * FROM (
 			SELECT outing_id AS id, outing_started_at AS started_at,

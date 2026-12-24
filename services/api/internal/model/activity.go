@@ -56,6 +56,8 @@ type Activity struct {
 	MaxTemperatureC    *float64   `json:"max_temperature_c,omitempty"`
 	TSS                *float64   `json:"tss,omitempty"`
 	TRIMP              *float64   `json:"trimp,omitempty"`
+	// Set in lists, for an activity with legs.
+	CountedTotals *CountedTotals `json:"counted_totals,omitempty"`
 	// Self-computed metrics (canonical values for PMC pipeline)
 	ComputedTSS             *float64                 `json:"computed_tss,omitempty"`
 	ComputedNPW             *float64                 `json:"computed_np_w,omitempty"`
@@ -416,6 +418,17 @@ type ActivityUpdate struct {
 	ClearWorkoutRpe        *bool    `json:"clear_workout_rpe,omitempty"`
 	ExcludeFromHeatmap     *bool    `json:"exclude_from_heatmap,omitempty"`
 	ExcludeFromStats       *bool    `json:"exclude_from_stats,omitempty"`
+}
+
+// CountedTotals has the values of the legs of a multisport activity that count in
+// statistics, lifts included. They differ from its own if a leg is left out.
+type CountedTotals struct {
+	// Count is 1, or 0 if no leg counts.
+	Count          int      `json:"count"`
+	DistanceM      *float64 `json:"distance_m,omitempty"`
+	ElapsedTimeS   *int     `json:"elapsed_time_s,omitempty"`
+	MovingTimeS    *int     `json:"moving_time_s,omitempty"`
+	ElevationGainM *float64 `json:"elevation_gain_m,omitempty"`
 }
 
 // ActivityList is the paginated list response.

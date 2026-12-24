@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -205,6 +207,59 @@ func (db *DB) ListActivities(ctx context.Context, userID string, cursor string, 
 	if result.Activities == nil {
 		result.Activities = []model.Activity{}
 	}
+	if err := db.addCountedTotals(ctx, userID, result.Activities); err != nil {
+		return nil, err
+	}
 
 	return result, nil
+}
+
+// addCountedTotals sets CountedTotals of the listed activities that have legs. A
+// client that adds up the list can then leave out the same legs as the
+// statistics. The values include the lifts, like those of the activities.
+func (db *DB) addCountedTotals(ctx context.Context, userID string, activities []model.Activity) error {
+	listed := make(map[string]*model.Activity, len(activities))
+	ids := make([]string, len(activities))
+	for i := range activities {
+		listed[activities[i].ID], ids[i] = &activities[i], activities[i].ID
+	}
+	rows, err := db.Pool.Query(ctx, `SELECT a.id::text FROM activities a
+		WHERE a.id = ANY($2::uuid[]) AND a.user_id = $1 AND `+multisportParentSQL, userID, ids)
+	if err != nil {
+		return fmt.Errorf("list activities with legs: %w", err)
+	}
+	wholes, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fmt.Errorf("list activities with legs: %w", err)
+	}
+	if len(wholes) == 0 {
+		return nil
+	}
+	for _, id := range wholes {
+		if a, ok := listed[id]; ok {
+			a.CountedTotals = &model.CountedTotals{}
+		}
+	}
+	var filter OutingFilter
+	filter.Only(wholes)
+	rows, err = db.Pool.Query(ctx, `WITH `+CountedOutingsSQL(CountingTotals, filter)+`
+		SELECT id::text, distance_m, elapsed_time_s, moving_time_s, elevation_gain_m FROM outings`, filter.QueryArgs(userID)...)
+	if err != nil {
+		return fmt.Errorf("counted totals of listed activities: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		totals := model.CountedTotals{Count: 1}
+		if err := rows.Scan(&id, &totals.DistanceM, &totals.ElapsedTimeS, &totals.MovingTimeS, &totals.ElevationGainM); err != nil {
+			return fmt.Errorf("counted totals of listed activities: %w", err)
+		}
+		if a, ok := listed[id]; ok {
+			a.CountedTotals = &totals
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("counted totals of listed activities: %w", err)
+	}
+	return nil
 }
