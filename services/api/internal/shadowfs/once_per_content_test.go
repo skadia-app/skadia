@@ -102,6 +102,26 @@ func testPutOncePerContent(t *testing.T, target string) {
 		}
 	}
 
+	// A registered file that is missing or out of reach does not count as stored.
+	var path string
+	if err := pool.QueryRow(t.Context(), `SELECT storage_path FROM user_files WHERE id = $1`, ids[0]).Scan(&path); err != nil {
+		t.Fatal(err)
+	}
+	stored, moved := filepath.Join(base, path), filepath.Join(t.TempDir(), "moved")
+	if err := os.Rename(stored, moved); err != nil {
+		t.Fatal(err)
+	}
+	if rec, err := store(0).Put(t.Context(), entry(userID, "health"), bytes.NewReader(content)); err == nil {
+		t.Errorf("a missing file counts as stored: %s", rec.ID)
+	}
+	if err := os.Rename(moved, stored); err != nil {
+		t.Fatal(err)
+	}
+	unconfigured := NewUnifiedShadowFS(pool, nil, nil, target, base, NewSchemaRenderer(), nil, 1, 0, "library", "", "")
+	if rec, err := unconfigured.Put(t.Context(), entry(userID, "health"), bytes.NewReader(content)); err == nil {
+		t.Errorf("a file in a storage that is not configured counts as stored: %s", rec.ID)
+	}
+
 	// A file that is being deleted does not count as stored. A new local copy
 	// gets its own place, an object storage has only one for the content.
 	if _, err := pool.Exec(t.Context(), `UPDATE user_files SET status = 'purging' WHERE id = $1`, ids[0]); err != nil {
