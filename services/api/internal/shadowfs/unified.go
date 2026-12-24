@@ -24,6 +24,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
@@ -964,19 +965,16 @@ func (u *UnifiedShadowFS) DeleteAllForUser(ctx context.Context, userID string) e
 		return err
 	}
 
-	conn, err := u.pool.Acquire(ctx)
+	// The purge waits for another purge of the same account. Its statements
+	// on user_files run on the connection of the lock and fail when that
+	// session is gone; the deletes in the storage and the lookup of the
+	// account's directory do not depend on it.
+	lock, err := dbutil.AcquireSessionLock(ctx, u.pool, dbutil.AdvisoryLockKey("shadowfs:"+userID), "file purge of user "+userID)
 	if err != nil {
-		return fmt.Errorf("shadowfs: acquire conn: %w", err)
+		return fmt.Errorf("shadowfs: %w", err)
 	}
-	defer conn.Release()
-
-	lockKey := advisoryLockKey("shadowfs:" + userID)
-	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, lockKey); err != nil {
-		return fmt.Errorf("shadowfs: advisory lock: %w", err)
-	}
-	defer func() {
-		_, _ = conn.Exec(context.Background(), `SELECT pg_advisory_unlock($1)`, lockKey)
-	}()
+	defer lock.Unlock()
+	conn := lock.Conn()
 
 	// Mark all as purging.
 	_, err = conn.Exec(ctx, `UPDATE user_files SET status = 'purging' WHERE user_id = $1`, userID)

@@ -9,31 +9,40 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 )
 
-// liftAdvisoryLockNs is the high-half namespace tag for per-activity
-// advisory locks coordinating concurrent lift-detection writes. The
-// lift-detection enrichment pipeline (services/api/internal/enrichment/
-// lift_enrich.go) uses the SAME constant under the exported name
-// LiftEnrichAdvisoryLockNs — both code paths must hash to identical
-// keys so that an in-progress enrichStreamLifts run blocks a concurrent
-// InsertHeuristicCandidateIfNotRejected call (and vice versa) on the
-// same activity_id.
-//
-// Keep this value in lockstep with services/api/internal/enrichment/
-// lift_enrich.go's LiftEnrichAdvisoryLockNs constant. The mnemonic
+// liftAdvisoryLockNs is the high half of the key of the per-activity lift
+// lock; the 32-bit FNV-1a hash of the activity ID is the low half. The value
 // 0x4C494654 spells "LIFT" in ASCII.
 const liftAdvisoryLockNs int64 = 0x4C494654
 
-// liftAdvisoryLockKey derives the int64 advisory-lock key for one
-// activity_id. The 32-bit FNV-1a hash of the UUID occupies the low
-// half; the namespace tag occupies the high half. Mirrors
-// LiftEnrichLockKey in services/api/internal/enrichment/lift_enrich.go
-// so both packages compute the same key for the same activity.
 func liftAdvisoryLockKey(activityID string) int64 {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(activityID))
 	return (liftAdvisoryLockNs << 32) | int64(h.Sum32())
+}
+
+// TryLiftLock takes the session-level lock that keeps the lift enrichment
+// runs of an activity and the insert of a single candidate apart: the
+// enrichment holds it for its whole run, the insert for its statement. Other
+// writers of lift candidates, such as the review actions of the user and
+// deletions, do not take it.
+//
+// It tries again for up to within and returns nil without an error when a
+// session still holds the lock after that; without a within it tries once.
+// With a within, that session can be one of the caller's own attempts that
+// the limit cut off (dbutil.TrySessionLockWithin), so the caller may do
+// without the lock although no other writer runs. The caller must call
+// Unlock on a returned lock.
+func (db *DB) TryLiftLock(ctx context.Context, activityID string, within time.Duration) (*dbutil.SessionLock, error) {
+	key, name := liftAdvisoryLockKey(activityID), "lifts of activity "+activityID
+	if within <= 0 {
+		return dbutil.TrySessionLock(ctx, db.Pool, key, name)
+	}
+	return dbutil.TrySessionLockWithin(ctx, db.Pool, key, name,
+		dbutil.SessionLockWait{Poll: 10 * time.Millisecond, LogEvery: time.Second, Limit: within})
 }
 
 // GetLiftDetectionOverride returns the per-activity override pointers for
@@ -187,72 +196,35 @@ func (db *DB) InsertHeuristicCandidateIfNotRejected(
 	// land. The advisory lock funnels these calls into single-file order so
 	// that follow-up reject-and-reinsert sequences cannot interleave either.
 	//
-	// We share the SAME advisory-lock namespace as enrichStreamLifts
-	// (lift_enrich.go) so an in-progress enrichment of the same activity
-	// blocks heuristic inserts and vice versa. See liftAdvisoryLockNs.
+	// The lift enrichment of the same activity holds the same lock for its
+	// whole run (TryLiftLock), so it keeps these inserts out and they keep
+	// it out.
 	//
-	// Retry loop (Option A): pg_try_advisory_lock with bounded retries up
-	// to ~100 ms total. The lock is held only for the duration of one
-	// INSERT, so contention windows are sub-ms in practice. If retries
-	// exhaust, return (false, nil): another worker is currently producing
-	// a row for this activity; the caller's batch will see that row on
-	// the next retry path or via the ON CONFLICT branch when the worker
-	// commits. We deliberately do NOT return an error — exhausting retries
-	// is a "skipped this insert because something else is doing it" signal,
-	// not a failure.
-	lockConn, err := db.Pool.Acquire(ctx)
+	// The lock is held only for one INSERT, so another insert frees it within
+	// a moment and a short wait is enough. When the lock is still held after
+	// it, as a rule another writer is producing the rows of this activity
+	// (TryLiftLock names the exception): that is a skipped insert,
+	// (false, nil), not a failure.
+	const lockWait = 100 * time.Millisecond
+	lock, err := db.TryLiftLock(ctx, activityID, lockWait)
 	if err != nil {
-		return false, fmt.Errorf("insert heuristic candidate: acquire conn for advisory lock: %w", err)
+		return false, fmt.Errorf("insert heuristic candidate: %w", err)
 	}
-	defer lockConn.Release()
-	lockKey := liftAdvisoryLockKey(activityID)
-
-	const (
-		maxRetries   = 10
-		retryBackoff = 10 * time.Millisecond // 10 retries × 10 ms ≈ 100 ms total
-	)
-	var locked bool
-	for range maxRetries {
-		if err := lockConn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", lockKey).Scan(&locked); err != nil {
-			return false, fmt.Errorf("insert heuristic candidate: try advisory lock: %w", err)
-		}
-		if locked {
-			break
-		}
-		// Sleep with ctx cancellation: aborting the request must propagate.
-		select {
-		case <-ctx.Done():
-			return false, ctx.Err()
-		case <-time.After(retryBackoff):
-		}
-	}
-	if !locked {
+	if lock == nil {
 		slog.Info("InsertHeuristicCandidateIfNotRejected: another worker holds the lift advisory lock, skipping",
 			"activity_id", activityID,
-			"max_retries", maxRetries,
-			"backoff", retryBackoff)
+			"limit", lockWait)
 		return false, nil
 	}
-	defer func() {
-		// Unlock with a fresh background context so cancellation does not
-		// leak the lock. Mirrors the pattern in enrichStreamLifts.
-		releaseCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if _, unlockErr := lockConn.Exec(releaseCtx, "SELECT pg_advisory_unlock($1)", lockKey); unlockErr != nil {
-			slog.Warn("InsertHeuristicCandidateIfNotRejected: advisory unlock failed",
-				"activity_id", activityID,
-				"error", unlockErr)
-		}
-	}()
+	defer lock.Unlock()
 
 	// Single atomic statement: insert only when no rejected row with boundaries
 	// within ±5 s exists. The interval literals avoid pgx type-inference issues
 	// with make_interval(secs => $N) that appeared in soft-reject.
 	//
-	// Run on the same lockConn so the INSERT is serialized behind the lock
-	// acquisition on this connection (otherwise the lock and the INSERT could
-	// race against the connection-pool scheduler).
-	tag, err := lockConn.Exec(ctx, `
+	// Run on the connection of the lock: the INSERT fails when the session
+	// of the lock is gone, instead of writing without it.
+	tag, err := lock.Conn().Exec(ctx, `
 		INSERT INTO activity_lift_candidates
 			(activity_id, started_at, ended_at, duration_s, ascent_m, descent_m, distance_m,
 			 confidence, confirmed, source)

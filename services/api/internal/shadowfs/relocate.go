@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 )
 
@@ -149,6 +150,6 @@ func discardUnregistered(ctx context.Context, pool *pgxpool.Pool, storage Storag
 
 // lockRegistration waits for the other registrations of the user.
 func lockRegistration(ctx context.Context, tx pgx.Tx, userID string) error {
-	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, advisoryLockKey("shadowfs:register:"+userID))
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, dbutil.AdvisoryLockKey("shadowfs:register:"+userID))
 	return err
 }

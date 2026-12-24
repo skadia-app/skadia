@@ -420,3 +420,89 @@ func TestWaitSessionLockLimitBoundsAHangingAttempt(t *testing.T) {
 		t.Fatalf("wait without a free connection: %v, want it to end at the limit", err)
 	}
 }
+
+// The lock is taken when it is free or gets free during the wait, also when
+// the wait itself got no connection from the pool. The caller does without
+// it only while another session keeps it.
+func TestTrySessionLockWithin(t *testing.T) {
+	ctx := t.Context()
+	within := func(limit time.Duration) dbutil.SessionLockWait {
+		return dbutil.SessionLockWait{Poll: 10 * time.Millisecond, LogEvery: time.Hour, Limit: limit}
+	}
+	// held requires that the caller got the lock and releases it when the
+	// test ends, also a failed one: a pool does not close while a
+	// connection is out.
+	held := func(t *testing.T, lock *dbutil.SessionLock) {
+		t.Helper()
+		if lock == nil {
+			t.Fatal("the caller goes on without the lock")
+		}
+		t.Cleanup(func() { lock.Unlock() })
+		if ok, err := lock.Held(ctx); err != nil || !ok {
+			t.Fatalf("lock held by its session = %v, %v; want true", ok, err)
+		}
+	}
+
+	t.Run("free", func(t *testing.T) {
+		pool := testdb.Open(t)
+		lock, err := dbutil.TrySessionLockWithin(ctx, pool, testLockKey, "test", within(0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		held(t, lock)
+	})
+
+	t.Run("released during the wait", func(t *testing.T) {
+		pool := testdb.Open(t)
+		holder := tryLock(t, pool)
+		if holder == nil {
+			t.Fatal("holder got no lock")
+		}
+		time.AfterFunc(200*time.Millisecond, func() { holder.Unlock() })
+		lock, err := dbutil.TrySessionLockWithin(ctx, pool, testLockKey, "test", within(30*time.Second))
+		if err != nil {
+			t.Fatal(err)
+		}
+		held(t, lock)
+	})
+
+	t.Run("pool without a free connection during the wait", func(t *testing.T) {
+		cfg, err := pgxpool.ParseConfig(testdb.RequireSafeDSN(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.MaxConns = 1
+		pool, err := pgxpool.NewWithConfig(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		only, err := pool.Acquire(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The connection comes back only after the wait has ended.
+		time.AfterFunc(400*time.Millisecond, only.Release)
+		lock, err := dbutil.TrySessionLockWithin(ctx, pool, testLockKey, "test", within(100*time.Millisecond))
+		if err != nil {
+			t.Fatal(err)
+		}
+		held(t, lock)
+	})
+
+	t.Run("kept by another session", func(t *testing.T) {
+		pool := testdb.Open(t)
+		holder := tryLock(t, pool)
+		if holder == nil {
+			t.Fatal("holder got no lock")
+		}
+		defer holder.Unlock()
+		lock, err := dbutil.TrySessionLockWithin(ctx, pool, testLockKey, "test", within(100*time.Millisecond))
+		if lock != nil {
+			defer lock.Unlock()
+		}
+		if err != nil || lock != nil {
+			t.Fatalf("lock while another session keeps it = %v, %v; want nil without an error", lock, err)
+		}
+	})
+}

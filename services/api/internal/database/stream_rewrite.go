@@ -162,7 +162,7 @@ func configureAccountPurgeTx(ctx context.Context, tx pgx.Tx) error {
 //	  -> fusion:<userID> (inner, non-blocking pg_try_advisory_xact_lock)
 //	  -> activity_streams:<id> (inner, transaction-scoped)
 //	  -> best_effort:<userID> (inner, non-blocking pg_try_advisory_lock)
-//	  -> liftAdvisoryLockKey(<id>) (inner, bounded pg_try_advisory_lock)
+//	  -> TryLiftLock(<id>) (inner, one attempt or a bounded wait)
 //
 // Callers MUST NOT acquire activity_postprocess:<id> while already holding
 // activity_streams:<id> or fusion:<userID>. The returned unlock function is

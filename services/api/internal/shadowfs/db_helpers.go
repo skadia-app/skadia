@@ -2,22 +2,12 @@ package shadowfs
 
 import (
 	"context"
-	"hash/fnv"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
-
-// advisoryLockKey computes a 64-bit FNV-1a hash for use as a pg_advisory_lock key.
-// Replaces PostgreSQL's hashtext() which returns only 32 bits (collision-prone with UUIDs).
-func advisoryLockKey(s string) int64 {
-	h := fnv.New64a()
-	h.Write([]byte(s)) //nolint:errcheck
-	// int64 cast is intentional — PostgreSQL advisory lock accepts int64. 63-bit keyspace is sufficient for UUID inputs.
-	return int64(h.Sum64())
-}
 
 const fileRecordColumns = `id, user_id, file_type, storage_backend, storage_path, content_type,
 		file_name, size_bytes, file_hash, parent_type, parent_id, has_sidecar,

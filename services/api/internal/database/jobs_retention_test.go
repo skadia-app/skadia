@@ -367,20 +367,7 @@ func TestAcquireSessionAdvisoryLockWaitsAndReleases(t *testing.T) {
 		}
 		waited <- err
 	}()
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		var waiting int
-		if err := db.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM pg_locks
-			WHERE locktype = 'advisory' AND NOT granted
-			  AND (classid::bigint << 32 | objid::bigint) = $1`, key).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
-		if waiting > 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the second caller does not wait for the lock")
-		}
-	}
+	testdb.WaitAdvisoryLockWaiter(t, db.Pool, key)
 	unlock()
 	unlock() // a second call does nothing
 	if err := <-waited; err != nil {

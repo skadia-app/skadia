@@ -1059,6 +1059,69 @@ func liftBatchFixture(t *testing.T, pool *pgxpool.Pool) (string, string, []lifts
 	return user, activity, candidates, base
 }
 
+// seedLiftBatch stores one lift effort with its candidate row for each of the
+// three candidates of liftBatchFixture.
+func seedLiftBatch(t *testing.T, db *database.DB, user, activity string, candidates []lifts.OSMLiftCandidate) {
+	t.Helper()
+	ctx := t.Context()
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if n, err := insertStage3SegmentEffortsBatched(ctx, db, tx, user, activity, candidates, lifts.MethodACoverageGapForAllOSM(candidates)); err != nil || n != 3 {
+		t.Fatalf("seed batch = %d, %v", n, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// While another session holds the lift lock of the activity, the detection
+// leaves the rows of the activity alone and reports no completed detection.
+func TestDetectStreamLiftsSkipsWhileTheLiftLockIsHeld(t *testing.T) {
+	pool := liftTestPool(t)
+	user, activity, candidates, _ := liftBatchFixture(t, pool)
+	ctx := t.Context()
+	db := &database.DB{Pool: pool}
+	seedLiftBatch(t, db, user, activity, candidates)
+	stored := func() int {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM activity_lift_candidates WHERE activity_id=$1`, activity).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	// With the heuristic alone and no stream, a run that gets the lock
+	// removes the seeded rows.
+	settings := &model.EnrichmentSettings{EnableLiftDetection: true, EnableLiftDetectionHeuristic: true}
+
+	holder, err := db.TryLiftLock(ctx, activity, 0)
+	if err != nil || holder == nil {
+		t.Fatalf("lift lock: %v, %v", holder, err)
+	}
+	defer holder.Unlock()
+	detected, err := detectStreamLifts(ctx, db, user, activity, nil, true, false, settings)
+	if err != nil || detected {
+		t.Fatalf("detect while the lock is held = %t, %v; want false without an error", detected, err)
+	}
+	if n := stored(); n != 3 {
+		t.Fatalf("candidates after the skipped run = %d, want 3", n)
+	}
+
+	if !holder.Unlock() {
+		t.Fatal("release not confirmed")
+	}
+	detected, err = detectStreamLifts(ctx, db, user, activity, nil, true, false, settings)
+	if err != nil || !detected {
+		t.Fatalf("detect after the release = %t, %v; want true", detected, err)
+	}
+	if n := stored(); n != 0 {
+		t.Fatalf("candidates after the run = %d, want 0", n)
+	}
+}
+
 func TestLiftCleanupPreservesRejectedAuditAndNonLiftEfforts(t *testing.T) {
 	for _, heuristic := range []bool{false, true} {
 		t.Run(fmt.Sprintf("heuristic=%t", heuristic), func(t *testing.T) {
@@ -1066,17 +1129,7 @@ func TestLiftCleanupPreservesRejectedAuditAndNonLiftEfforts(t *testing.T) {
 			user, activity, candidates, base := liftBatchFixture(t, pool)
 			ctx := t.Context()
 			db := &database.DB{Pool: pool}
-			tx, err := pool.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer tx.Rollback(ctx)
-			if n, err := insertStage3SegmentEffortsBatched(ctx, db, tx, user, activity, candidates, lifts.MethodACoverageGapForAllOSM(candidates)); err != nil || n != 3 {
-				t.Fatalf("seed batch = %d, %v", n, err)
-			}
-			if err := tx.Commit(ctx); err != nil {
-				t.Fatal(err)
-			}
+			seedLiftBatch(t, db, user, activity, candidates)
 			if _, err := pool.Exec(ctx, `UPDATE activity_lift_candidates SET rejected_by_user=true WHERE activity_id=$1 AND started_at=$2`, activity, base); err != nil {
 				t.Fatal(err)
 			}

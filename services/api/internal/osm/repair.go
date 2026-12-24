@@ -526,18 +526,9 @@ func restoreReplacedTable(ctx context.Context, pool *pgxpool.Pool, schema, table
 
 // maintenanceLockForRepair waits up to opts.lockWait for the maintenance
 // lock. It returns nil without an error when another session still holds
-// the lock after the wait.
-//
-// The wait ends at its limit also when no attempt came through, for example
-// while the pool had no free connection. One more attempt therefore follows
-// it, bounded by ctx only: the repair goes on without the lock only after
-// the server said that another session holds it. That session can be one
-// the wait gave up at its limit while its attempt was still running.
+// the lock after the wait, and only then: the repair goes on without the
+// lock only after the server said so (dbutil.TrySessionLockWithin).
 func maintenanceLockForRepair(ctx context.Context, pool *pgxpool.Pool, opts repairOptions) (*dbutil.SessionLock, error) {
-	lock, err := dbutil.WaitSessionLock(ctx, pool, opts.lockKey, indexMaintenanceLockName,
+	return dbutil.TrySessionLockWithin(ctx, pool, opts.lockKey, indexMaintenanceLockName,
 		dbutil.SessionLockWait{Poll: time.Second, LogEvery: 10 * time.Second, Limit: opts.lockWait})
-	if errors.Is(err, dbutil.ErrSessionLockTimeout) {
-		return dbutil.TrySessionLock(ctx, pool, opts.lockKey, indexMaintenanceLockName)
-	}
-	return lock, err
 }
