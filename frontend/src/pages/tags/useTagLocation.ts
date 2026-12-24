@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { Tag } from '@/api/tags'
 import type { ZoneData } from '@/components/ZoneEditor'
-import { centroid } from '@/lib/geoUtils'
+import { geometryCenter } from '@/lib/geoUtils'
 
 // Location type for tag: pin=simple pin, circle=zone with radius, polygon=zone with polygon
 type LocationType = 'pin' | 'circle' | 'polygon'
@@ -27,10 +27,9 @@ export function useTagLocation(tag?: Tag) {
     }
     if (tag?.zone?.zone_type === 'polygon' && tag.zone.polygon) {
       const poly = typeof tag.zone.polygon === 'string' ? JSON.parse(tag.zone.polygon) : tag.zone.polygon
-      const points = poly.coordinates[0]?.slice(0, -1) as [number, number][] | undefined
-      const center: [number, number] | undefined =
-        tag.lng != null && tag.lat != null ? [tag.lng, tag.lat] : points?.length ? centroid(points) : undefined
-      return { mode: 'polygon', polygon: poly, center }
+      const center: [number, number] | null =
+        tag.lng != null && tag.lat != null ? [tag.lng, tag.lat] : geometryCenter(poly)
+      return { mode: 'polygon', polygon: poly, center: center ?? undefined }
     }
     const lat = tag?.lat != null ? parseFloat(String(tag.lat)) : 51.16
     const lng = tag?.lng != null ? parseFloat(String(tag.lng)) : 10.45
@@ -45,21 +44,10 @@ export function useTagLocation(tag?: Tag) {
       ...(z.mode === 'polygon' ? { polygon: z.polygon } : {}),
     }))
     // Derive base coordinates from the zone center
-    if (z.center) {
-      setLocationLat(z.center[1].toFixed(6))
-      setLocationLng(z.center[0].toFixed(6))
-    } else if (z.polygon?.coordinates?.[0]?.length) {
-      // Polygon: calculate centroid from outer ring
-      const ring = z.polygon.coordinates[0]
-      const n = ring.length
-      let sumLng = 0,
-        sumLat = 0
-      for (const pt of ring) {
-        sumLng += pt[0]
-        sumLat += pt[1]
-      }
-      setLocationLng((sumLng / n).toFixed(6))
-      setLocationLat((sumLat / n).toFixed(6))
+    const center = z.center ?? geometryCenter(z.polygon)
+    if (center) {
+      setLocationLat(center[1].toFixed(6))
+      setLocationLng(center[0].toFixed(6))
     }
   }
 

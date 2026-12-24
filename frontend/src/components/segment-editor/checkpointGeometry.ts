@@ -1,34 +1,5 @@
 import type { CheckpointControl, CheckpointControlGeometryShape } from '@/api/segments'
-
-function checkpointPointRadiusGeometry(coord: [number, number], radiusM: number): GeoJSON.Polygon {
-  const steps = 48
-  const latRad = (coord[1] * Math.PI) / 180
-  const latDelta = radiusM / 111_320
-  const lngDelta = radiusM / (111_320 * Math.max(Math.cos(latRad), 0.01))
-  const ring: [number, number][] = []
-  for (let i = 0; i <= steps; i++) {
-    const angle = (i / steps) * Math.PI * 2
-    ring.push([coord[0] + Math.cos(angle) * lngDelta, coord[1] + Math.sin(angle) * latDelta])
-  }
-  return { type: 'Polygon', coordinates: [ring] }
-}
-
-function checkpointSquareGeometry(coord: [number, number], radiusM: number): GeoJSON.Polygon {
-  const latDelta = radiusM / 111_320
-  const lngDelta = radiusM / (111_320 * Math.max(Math.cos((coord[1] * Math.PI) / 180), 0.01))
-  return {
-    type: 'Polygon',
-    coordinates: [
-      [
-        [coord[0] - lngDelta, coord[1] - latDelta],
-        [coord[0] + lngDelta, coord[1] - latDelta],
-        [coord[0] + lngDelta, coord[1] + latDelta],
-        [coord[0] - lngDelta, coord[1] + latDelta],
-        [coord[0] - lngDelta, coord[1] - latDelta],
-      ],
-    ],
-  }
-}
+import { circlePolygon, geometryCenter, squarePolygon } from '@/lib/geoUtils'
 
 export function createCheckpointControlAtCoordinate(
   coord: [number, number],
@@ -46,7 +17,7 @@ export function createCheckpointControlAtCoordinate(
       role: options.role,
       primitive: 'area',
       geometry_shape: 'polygon',
-      geometry: checkpointSquareGeometry(coord, radius),
+      geometry: squarePolygon(coord, radius),
       required: true,
     }
   }
@@ -63,25 +34,7 @@ export function createCheckpointControlAtCoordinate(
 }
 
 export function checkpointControlCenter(control: CheckpointControl): [number, number] | null {
-  const geometry = control.geometry as { type?: string; coordinates?: unknown } | undefined
-  if (geometry?.type === 'Point' && Array.isArray(geometry.coordinates) && geometry.coordinates.length >= 2) {
-    const [lng, lat] = geometry.coordinates
-    if (typeof lng === 'number' && typeof lat === 'number') return [lng, lat]
-  }
-  if (!geometry?.coordinates) return null
-  const coords: [number, number][] = []
-  const collect = (value: unknown): void => {
-    if (!Array.isArray(value)) return
-    if (value.length >= 2 && typeof value[0] === 'number' && typeof value[1] === 'number') {
-      coords.push([value[0], value[1]])
-      return
-    }
-    value.forEach(collect)
-  }
-  collect(geometry.coordinates)
-  if (coords.length === 0) return null
-  const [lng, lat] = coords.reduce(([lngSum, latSum], coord) => [lngSum + coord[0], latSum + coord[1]], [0, 0])
-  return [lng / coords.length, lat / coords.length]
+  return geometryCenter(control.geometry as GeoJSON.Geometry | undefined)
 }
 
 export function buildCheckpointControlPreviewData(
@@ -123,7 +76,7 @@ export function buildCheckpointControlPreviewData(
     features.push({
       type: 'Feature',
       properties: { kind: 'area' },
-      geometry: checkpointPointRadiusGeometry(coord, radius),
+      geometry: circlePolygon(coord, radius).geometry,
     })
   })
   centers.forEach((coord, idx) => {

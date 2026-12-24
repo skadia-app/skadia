@@ -24,21 +24,6 @@ interface Props {
 
 type ZoneMode = 'circle' | 'polygon'
 
-/** Convert a circle (center + radius) to a 64-point polygon ring */
-function circleToPolygonPoints(center: [number, number], radiusM: number, steps = 64): [number, number][] {
-  const pts: [number, number][] = []
-  const [lng, lat] = center
-  for (let i = 0; i < steps; i++) {
-    const angle = (i / steps) * 2 * Math.PI
-    const dx = radiusM * Math.cos(angle)
-    const dy = radiusM * Math.sin(angle)
-    const dlat = dy / 111320
-    const dlng = dx / (111320 * Math.cos((lat * Math.PI) / 180))
-    pts.push([lng + dlng, lat + dlat])
-  }
-  return pts
-}
-
 export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
   const { t } = useTranslation()
   const { formatDistanceCompact } = useUnitFormatters()
@@ -180,8 +165,7 @@ export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
       // can be stored independently (circle uses center for both lat/lng and geometry)
       if (offsetPinEnabled) {
         // Convert circle to polygon, stored as polygon type
-        const circPts = circleToPolygonPoints([lng, lat], radius)
-        const polygonGeoJSON = buildPolygonGeoJSON(circPts)
+        const polygonGeoJSON = JSON.stringify(circlePolygon([lng, lat], radius).geometry)
         if (zone) {
           updateMut.mutate({
             id: zone.id,

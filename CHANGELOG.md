@@ -470,6 +470,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Lifts you have confirmed stay confirmed when the lifts of an activity are detected again, for example after recalculating or trimming it. Before, they left the totals until you confirmed them again. Lifts that are new ask for a review. "Detect again" in the lift review still starts from scratch.
 - Confirming or rejecting a lift no longer fails now and then while the lifts of the same activity are being changed elsewhere.
 - The second part of a split recording no longer counts twice when another recording of the same trip already counts. While activities are being merged or grouped, a split is refused: the editor says so, and `POST /api/v1/activities/{id}/split` answers `409` with the code `fusion_busy`.
+- The point of a location or a segment checkpoint drawn as an area is now in the middle of its corners. Before, the first corner counted twice and pulled it to one side. Locations saved earlier get the right point when you save them again.
 
 ### Security
 

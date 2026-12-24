@@ -2,6 +2,8 @@ import { ArrowDown, ArrowUp, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { CheckpointControl } from '@/api/segments'
 import ZoneEditor, { type ZoneData } from '@/components/ZoneEditor'
+import { squarePolygon } from '@/lib/geoUtils'
+import { checkpointControlCenter } from './checkpointGeometry'
 import { EDIT_COLOR } from './editorColors'
 
 export function CheckpointControlsList(props: {
@@ -187,51 +189,12 @@ function zoneFromControl(control: CheckpointControl): ZoneData {
 }
 
 function polygonAroundControl(control: CheckpointControl): GeoJSON.Polygon {
-  const point = controlPoint(control) ?? [10, 47]
   const radiusM = control.area_radius_m ?? control.hit_radius_m ?? 50
-  const latDelta = radiusM / 111_320
-  const lngDelta = radiusM / (111_320 * Math.max(Math.cos((point[1] * Math.PI) / 180), 0.01))
-  return {
-    type: 'Polygon',
-    coordinates: [
-      [
-        [point[0] - lngDelta, point[1] - latDelta],
-        [point[0] + lngDelta, point[1] - latDelta],
-        [point[0] + lngDelta, point[1] + latDelta],
-        [point[0] - lngDelta, point[1] + latDelta],
-        [point[0] - lngDelta, point[1] - latDelta],
-      ],
-    ],
-  }
-}
-
-function controlPoint(control: CheckpointControl): [number, number] | null {
-  const geometry = control.geometry as { type?: string; coordinates?: unknown } | undefined
-  if (geometry?.type === 'Point' && Array.isArray(geometry.coordinates) && geometry.coordinates.length >= 2) {
-    const [lng, lat] = geometry.coordinates
-    if (typeof lng === 'number' && typeof lat === 'number') return [lng, lat]
-  }
-  if (geometry?.coordinates) {
-    const coords: [number, number][] = []
-    const collect = (value: unknown): void => {
-      if (!Array.isArray(value)) return
-      if (value.length >= 2 && typeof value[0] === 'number' && typeof value[1] === 'number') {
-        coords.push([value[0], value[1]])
-        return
-      }
-      value.forEach(collect)
-    }
-    collect(geometry.coordinates)
-    if (coords.length > 0) {
-      const [lng, lat] = coords.reduce(([lngSum, latSum], coord) => [lngSum + coord[0], latSum + coord[1]], [0, 0])
-      return [lng / coords.length, lat / coords.length]
-    }
-  }
-  return null
+  return squarePolygon(checkpointControlCenter(control) ?? [10, 47], radiusM)
 }
 
 function pointGeometryForControl(control: CheckpointControl): GeoJSON.Point {
-  return { type: 'Point', coordinates: controlPoint(control) ?? [10, 47] }
+  return { type: 'Point', coordinates: checkpointControlCenter(control) ?? [10, 47] }
 }
 
 function checkpointControlKey(control: CheckpointControl, index: number): string {

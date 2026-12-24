@@ -39,22 +39,42 @@ export function findNearbyLocationTag(lat: number, lng: number, tags: Tag[], thr
 
 // ── Geo shape helpers ─────────────────────────────────────────────────────
 
+/** Degrees that cover a distance in metres at a latitude. Stays finite at the poles. */
+function degreesForMeters(meters: number, lat: number): { lng: number; lat: number } {
+  return { lng: meters / (111320 * Math.max(Math.cos((lat * Math.PI) / 180), 0.01)), lat: meters / 111320 }
+}
+
 /** Approximate circle as a 64-vertex GeoJSON Polygon */
 export function circlePolygon(center: [number, number], radiusM: number, steps = 64): GeoJSON.Feature<GeoJSON.Polygon> {
   const coords: [number, number][] = []
   const [lng, lat] = center
-  for (let i = 0; i <= steps; i++) {
+  const radius = degreesForMeters(radiusM, lat)
+  for (let i = 0; i < steps; i++) {
     const angle = (i / steps) * 2 * Math.PI
-    const dx = radiusM * Math.cos(angle)
-    const dy = radiusM * Math.sin(angle)
-    const dlat = dy / 111320
-    const dlng = dx / (111320 * Math.cos((lat * Math.PI) / 180))
-    coords.push([lng + dlng, lat + dlat])
+    coords.push([lng + radius.lng * Math.cos(angle), lat + radius.lat * Math.sin(angle)])
   }
+  coords.push(coords[0])
   return {
     type: 'Feature',
     properties: {},
     geometry: { type: 'Polygon', coordinates: [coords] },
+  }
+}
+
+/** Square whose sides are `halfSideM` metres away from its center. */
+export function squarePolygon([lng, lat]: [number, number], halfSideM: number): GeoJSON.Polygon {
+  const d = degreesForMeters(halfSideM, lat)
+  return {
+    type: 'Polygon',
+    coordinates: [
+      [
+        [lng - d.lng, lat - d.lat],
+        [lng + d.lng, lat - d.lat],
+        [lng + d.lng, lat + d.lat],
+        [lng - d.lng, lat + d.lat],
+        [lng - d.lng, lat - d.lat],
+      ],
+    ],
   }
 }
 
@@ -69,12 +89,11 @@ export function formatRadius(m: number, unitOptions?: UnitFormatOptions): string
 export function clampToCircle(point: [number, number], center: [number, number], radiusM: number): [number, number] {
   const [plng, plat] = point
   const [clng, clat] = center
-  const dx = (plng - clng) * 111320 * Math.cos((clat * Math.PI) / 180)
-  const dy = (plat - clat) * 111320
-  const dist = Math.sqrt(dx * dx + dy * dy)
+  const meter = degreesForMeters(1, clat)
+  const dist = Math.hypot((plng - clng) / meter.lng, (plat - clat) / meter.lat)
   if (dist <= radiusM) return point
   const scale = (radiusM * 0.95) / dist
-  return [clng + (dx * scale) / (111320 * Math.cos((clat * Math.PI) / 180)), clat + (dy * scale) / 111320]
+  return [clng + (plng - clng) * scale, clat + (plat - clat) * scale]
 }
 
 /** Rough point-in-polygon (ray casting) */
@@ -111,4 +130,24 @@ export function pickMaxZoomForBounds(swLat: number, swLng: number, neLat: number
 export function centroid(points: [number, number][]): [number, number] {
   const sum = points.reduce(([ax, ay], [x, y]) => [ax + x, ay + y], [0, 0])
   return [sum[0] / points.length, sum[1] / points.length]
+}
+
+/** Points of a ring without the last one, which repeats the first. */
+function ringPoints(ring: GeoJSON.Position[] = []): GeoJSON.Position[] {
+  const first = ring[0]
+  const last = ring[ring.length - 1]
+  const closed = ring.length > 1 && first[0] === last[0] && first[1] === last[1]
+  return closed ? ring.slice(0, -1) : ring
+}
+
+/**
+ * Center of a point or an area: the mean of its corners. Holes do not count.
+ * Null for a geometry of another type or without points.
+ */
+export function geometryCenter(geometry: GeoJSON.Geometry | null | undefined): [number, number] | null {
+  let corners: GeoJSON.Position[] = []
+  if (geometry?.type === 'Point') corners = [geometry.coordinates]
+  else if (geometry?.type === 'Polygon') corners = ringPoints(geometry.coordinates[0])
+  else if (geometry?.type === 'MultiPolygon') corners = geometry.coordinates.flatMap(([outer]) => ringPoints(outer))
+  return corners.length > 0 ? centroid(corners.map(([lng, lat]) => [lng, lat])) : null
 }

@@ -89,7 +89,7 @@ describe('CheckpointControlsList', () => {
       expect.objectContaining({
         primitive: 'point',
         geometry_shape: 'point',
-        geometry: { type: 'Point', coordinates: [8.008, 49.008] },
+        geometry: { type: 'Point', coordinates: [expect.closeTo(8.01, 6), expect.closeTo(49.01, 6)] },
         hit_radius_m: 30,
         area_radius_m: undefined,
       }),
@@ -103,7 +103,7 @@ describe('CheckpointControlsList', () => {
       expect.objectContaining({
         primitive: 'area',
         geometry_shape: 'circle',
-        geometry: { type: 'Point', coordinates: [8.008, 49.008] },
+        geometry: { type: 'Point', coordinates: [expect.closeTo(8.01, 6), expect.closeTo(49.01, 6)] },
         hit_radius_m: undefined,
         area_radius_m: 30,
       }),
