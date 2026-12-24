@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/muktihari/fit/decoder"
-	"github.com/muktihari/fit/kit/datetime"
 	"github.com/muktihari/fit/profile/basetype"
 	"github.com/muktihari/fit/profile/mesgdef"
 	"github.com/muktihari/fit/profile/typedef"
@@ -138,99 +138,20 @@ func TestSyntheticMonitoringB_MessageCoverage(t *testing.T) {
 	}
 }
 
-// TestSyntheticHRVNight_TrainingReadiness parses a synthetic HRV night FIT file and
-// checks for msg 369 (Training Readiness).
+// TestSyntheticHRVNight_TrainingReadiness imports the readiness message (369) of
+// a synthetic metrics file, which writes its fields as signed 16-bit numbers.
 func TestSyntheticHRVNight_TrainingReadiness(t *testing.T) {
 	data, err := os.ReadFile("testdata/sample_type44_hrv_night_large.fit")
 	if err != nil {
-		t.Skip("test fixture not available:", err)
+		t.Fatal(err)
 	}
-
-	dec := decoder.New(bytes.NewReader(data), decoder.WithIgnoreChecksum())
-	fit, err := dec.Decode()
-	if err != nil {
-		t.Fatalf("decode failed: %v", err)
+	got := parseMetricsFIT(data, "user-1", time.UTC)
+	if got == nil || len(got.TrainingReadiness) != 1 {
+		t.Fatalf("readiness = %s", asJSON(t, got))
 	}
-
-	var hrv281Count, tr369Count int
-	var trScore, trSleepScore int16
-	var hasScore, hasSleepScore bool
-
-	for i := range fit.Messages {
-		msg := &fit.Messages[i]
-
-		switch msg.Num {
-		case 281: // Proprietary HRV night values
-			rawTS := msg.FieldValueByNum(253).Uint32()
-			rawVal := msg.FieldValueByNum(0).Uint16()
-			if rawTS != basetype.Uint32Invalid && rawVal != basetype.Uint16Invalid {
-				hrv281Count++
-			}
-
-		case 369: // Proprietary Training Readiness
-			rawTS := msg.FieldValueByNum(253).Uint32()
-			if rawTS == basetype.Uint32Invalid {
-				continue
-			}
-			tr369Count++
-			ts := datetime.ToTime(rawTS)
-			t.Logf("  Training Readiness timestamp: %s", ts.Format("2006-01-02 15:04:05"))
-
-			// Field 0: score
-			if v := msg.FieldValueByNum(0); v.Valid(basetype.Sint16) {
-				trScore = v.Int16()
-				hasScore = true
-				t.Logf("  Score: %d", trScore)
-			}
-			// Field 5: sleep_score
-			if v := msg.FieldValueByNum(5); v.Valid(basetype.Sint16) {
-				trSleepScore = v.Int16()
-				hasSleepScore = true
-				t.Logf("  SleepScore: %d", trSleepScore)
-			}
-			// Field 8: recovery_time_factor_pct
-			if v := msg.FieldValueByNum(8); v.Valid(basetype.Sint16) {
-				t.Logf("  RecoveryTimeFactorPct: %d", v.Int16())
-			}
-			// Field 10: acwr_pct
-			if v := msg.FieldValueByNum(10); v.Valid(basetype.Sint16) {
-				t.Logf("  AcwrPct: %d", v.Int16())
-			}
-			// Field 12: stress_history_factor_pct
-			if v := msg.FieldValueByNum(12); v.Valid(basetype.Sint16) {
-				t.Logf("  StressHistoryFactorPct: %d", v.Int16())
-			}
-			// Field 14: hrv_factor_pct
-			if v := msg.FieldValueByNum(14); v.Valid(basetype.Sint16) {
-				t.Logf("  HRVFactorPct: %d", v.Int16())
-			}
-			// Field 16: sleep_history_factor_pct
-			if v := msg.FieldValueByNum(16); v.Valid(basetype.Sint16) {
-				t.Logf("  SleepHistoryFactorPct: %d", v.Int16())
-			}
-		}
-	}
-
-	t.Logf("Synthetic HRV night parse results:")
-	t.Logf("  HRV night values (msg 281): %d", hrv281Count)
-	t.Logf("  Training Readiness (msg 369): %d", tr369Count)
-
-	// HRV night values OR Training Readiness must be present
-	if hrv281Count == 0 && tr369Count == 0 {
-		t.Error("expected at least msg 281 (HRV) or msg 369 (Training Readiness) from synthetic HRV night file")
-	}
-
-	// Training Readiness is optional (firmware-dependent), but log presence
-	if tr369Count > 0 {
-		t.Logf("Training Readiness FOUND — device supports msg 369")
-		if hasScore && (trScore < 0 || trScore > 100) {
-			t.Errorf("Training Readiness score out of range: %d", trScore)
-		}
-		if hasSleepScore && (trSleepScore < 0 || trSleepScore > 100) {
-			t.Errorf("Training Readiness sleep_score out of range: %d", trSleepScore)
-		}
-	} else {
-		t.Log("Training Readiness NOT in this file (older device/firmware) — not an error")
+	r := got.TrainingReadiness[0]
+	if r.Score == nil || *r.Score != 72 || r.SleepScore != nil || r.SleepHistoryFactorPct == nil || *r.SleepHistoryFactorPct != 91 {
+		t.Errorf("readiness = %s", asJSON(t, r))
 	}
 }
 
