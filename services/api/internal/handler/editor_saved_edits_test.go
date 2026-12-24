@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityedit"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 )
 
@@ -95,5 +96,52 @@ func TestRestoredEditsCanBeUsed(t *testing.T) {
 	fileID = sidecarFileIDFor(t, f, id)
 	if got := stored(); got.ActivityID != id || len(got.Edits) != 3 {
 		t.Errorf("stored edits of %s: %+v", got.ActivityID, got.Edits)
+	}
+}
+
+// An import can trim an activity without saving edits for the editor. The
+// editor then starts from the recorded trim, so further edits keep it.
+func TestEditorStartsFromARecordedTrim(t *testing.T) {
+	f := newEditWindowFixture(t)
+	from, to := editWindowBase.Add(5*time.Minute), editWindowBase.Add(15*time.Minute)
+	trimmed := func() string {
+		t.Helper()
+		id := f.importedActivity(t)
+		if _, err := f.h.recordTrim(t.Context(), id, f.userID, &from, &to, activityedit.TrimNarrow); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+
+	id := trimmed()
+	code, draft := f.getDraft(t, id)
+	if code != http.StatusOK || len(draft.Edits) != 2 {
+		t.Fatalf("status %d, edits %+v, want the recorded trim", code, draft.Edits)
+	}
+	at := from.Add(time.Minute).Format(time.RFC3339)
+	f.putDraft(t, id, append(draft.Edits, editor.Edit{Type: editor.EditTypeHRSpikeSmooth, Method: "interpolate", Timestamps: []string{at}}))
+	if err := f.applyDraft(t, id); err != nil {
+		t.Fatal(err)
+	}
+	assertWindow(t, "after another edit", f.windowState(t, id), from, to)
+	if n := f.trimRecords(t, id); n != 1 {
+		t.Errorf("%d trims recorded, want 1", n)
+	}
+
+	// A split of the trimmed activity ends the part earlier.
+	id = trimmed()
+	splitAt := from.Add(4 * time.Minute)
+	if code := f.postEditStatus(t, "split", id, map[string]string{"split_at": splitAt.Format(time.RFC3339Nano)}); code != http.StatusCreated {
+		t.Fatalf("split: status %d", code)
+	}
+	if _, draft = f.getDraft(t, id); len(draft.Edits) != 2 || *draft.Edits[0].Timestamp != from.Format(time.RFC3339Nano) || *draft.Edits[1].Timestamp != splitAt.Format(time.RFC3339Nano) {
+		t.Errorf("edits after a split = %+v", draft.Edits)
+	}
+
+	// The first saved edits hold the recorded part once.
+	id = trimmed()
+	f.h.appendSidecarEdits(t.Context(), f.userID, id, draftTrim(from, to))
+	if _, draft = f.getDraft(t, id); len(draft.Edits) != 2 || *draft.Edits[0].Timestamp != from.Format(time.RFC3339Nano) {
+		t.Errorf("saved edits = %+v, want the recorded trim", draft.Edits)
 	}
 }

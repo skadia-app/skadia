@@ -630,8 +630,9 @@ func mergeStreamFieldsTx(ctx context.Context, tx pgx.Tx, targetID, sourceID stri
 
 // ── Sidecar helpers ───────────────────────────────────────────────────────────
 
-// appendSidecarEdits appends the given edits to the saved ones. Errors are
-// logged as warnings (best-effort); saved edits that cannot be read stay as they are.
+// appendSidecarEdits appends the given trim or split, which is already recorded,
+// to the saved edits. Errors are logged as warnings (best-effort); saved edits
+// that cannot be read stay as they are.
 func (h *Handler) appendSidecarEdits(ctx context.Context, userID, activityID string, edits []editor.Edit) {
 	if h.ShadowFS == nil {
 		return
@@ -646,7 +647,7 @@ func (h *Handler) appendSidecarEdits(ctx context.Context, userID, activityID str
 	}
 	defer unlock()
 
-	sidecar, sidecarFileID, err := h.loadEditSidecar(ctx, userID, activityID)
+	sidecar, sidecarFileID, recorded, err := h.loadEditDraft(ctx, userID, activityID)
 	if err != nil {
 		slog.Warn("edit-ops: load edit sidecar failed", "activity_id", activityID, "error", err)
 		return
@@ -654,7 +655,9 @@ func (h *Handler) appendSidecarEdits(ctx context.Context, userID, activityID str
 	if sidecar == nil {
 		sidecar = &editor.EditSidecar{ActivityID: activityID}
 	}
-	sidecar.Edits = append(sidecar.Edits, edits...)
+	if !recorded { // otherwise the draft has them already
+		sidecar.Edits = append(sidecar.Edits, edits...)
+	}
 	sidecar.UpdatedAt = time.Now()
 	if sidecar.CreatedAt.IsZero() {
 		sidecar.CreatedAt = time.Now()

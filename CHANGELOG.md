@@ -500,6 +500,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Another recording of a trimmed or split activity, such as one from the export of a second service, no longer replaces the stored one. Its description, IDs and missing details are still added. If the file would have replaced the recording, the import history names the reason, uploads and the results of Strava and Garmin imports show a notice, and `POST /api/v1/activities/upload` marks these activities with `edits_kept`. A file in the watched folder then stays there.
 - Importing another file of a recording whose start you trimmed, for example its GPX export, finds the trimmed activity. Before, the import created the activity a second time. This also applies to the parts of a multisport recording.
 - The moving time of a trimmed or split activity follows a corrected sport, also for the second part of a split.
+- The editor starts with the stored trim of an activity even if its saved edits are missing. Before, it showed the whole recording, and applying another edit removed the trim.
 - A known multisport file that stays in the watched folder is no longer stored again each time the folder is read.
 
 ### Security
