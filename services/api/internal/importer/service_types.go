@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -38,6 +39,9 @@ type ImportMetadata struct {
 	// data. LegSports holds one entry per session of a multisport recording.
 	PlatformSport *PlatformSport
 	LegSports     []*PlatformSport
+	// Trim is the part of the recording the service shows. A new activity is
+	// trimmed to it. One that already exists keeps the part it has.
+	Trim *editor.Window
 }
 
 // ActivityResult is returned by ProcessActivity.

@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityedit"
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -940,9 +941,12 @@ func (s *Service) ProcessActivity(ctx context.Context, userID string, data *mode
 	// The initial INSERT and the pending marker must commit together.
 	data.ImportPendingHash = data.FileHash
 	var inserted *model.Activity
-	if meta.ParentID != "" {
+	switch {
+	case meta.ParentID != "":
 		inserted, err = s.DB.InsertActivityWithParent(ctx, userID, data, meta.ParentID)
-	} else {
+	case meta.Trim != nil:
+		inserted, err = activityedit.InsertTrimmed(ctx, s.DB, userID, data, *meta.Trim)
+	default:
 		inserted, err = s.DB.InsertActivity(ctx, userID, data)
 	}
 	if err != nil {
