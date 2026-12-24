@@ -197,31 +197,59 @@ func (db *DB) rebuildSegmentCourseEligibilityProjectionTx(ctx context.Context, t
 			continue
 		}
 
-		batch := &pgx.Batch{}
-		for _, row := range projectedRows {
-			template, err := json.Marshal(row.LeaderboardTemplate)
-			if err != nil {
-				return fmt.Errorf("marshal leaderboard partition template: %w", err)
-			}
-			queueCourseEligibilityProjectionInsert(batch, segmentID, snapshot, row, template)
-		}
-		if err := execCourseEligibilityProjectionBatch(ctx, tx, batch, len(projectedRows)); err != nil {
+		if err := insertCourseEligibilityProjectionRowsTx(ctx, tx, segmentID, snapshot, projectedRows); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func queueCourseEligibilityProjectionInsert(batch *pgx.Batch, segmentID string, snapshot segmentCourseEligibilitySnapshot, row sport.CourseEligibilityProjectionRow, template []byte) {
-	batch.Queue(`
+// courseEligibilityProjectionRecord carries the columns that differ between the
+// rows of a segment version.
+type courseEligibilityProjectionRecord struct {
+	BucketKey   string         `json:"bucket_key"`
+	SourceHash  string         `json:"source_hash"`
+	Preset      string         `json:"preset"`
+	Group       string         `json:"activity_group"`
+	Match       bool           `json:"match_allowed"`
+	Completion  bool           `json:"completion_allowed"`
+	Rank        bool           `json:"rank_allowed"`
+	Leaderboard map[string]any `json:"leaderboard"`
+}
+
+// insertCourseEligibilityProjectionRowsTx writes the rows of a segment version
+// with one statement. A lift has one for each of the more than thousand traits.
+func insertCourseEligibilityProjectionRowsTx(ctx context.Context, tx pgx.Tx, segmentID string, snapshot segmentCourseEligibilitySnapshot, rows []sport.CourseEligibilityProjectionRow) error {
+	records := make([]courseEligibilityProjectionRecord, len(rows))
+	for i, row := range rows {
+		records[i] = courseEligibilityProjectionRecord{
+			BucketKey:   row.ActivityTraitBucketKey,
+			SourceHash:  row.SourceHash,
+			Preset:      row.CompatibilityPreset,
+			Group:       row.ActivityGroup,
+			Match:       row.MatchAllowed,
+			Completion:  row.CompletionAllowed,
+			Rank:        row.RankAllowed,
+			Leaderboard: row.LeaderboardTemplate,
+		}
+	}
+	encoded, err := json.Marshal(records)
+	if err != nil {
+		return fmt.Errorf("marshal course eligibility projection rows: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
 		INSERT INTO target_course_eligibility_projection (
 			target_kind, target_id, target_version_id, matching_contract_key, matching_contract_version,
 			activity_trait_bucket_key, policy_key, policy_version, source_hash, compatibility_preset,
 			activity_group, match_allowed, completion_allowed, rank_allowed, leaderboard_partition_template
 		)
-		VALUES ('segment', $1, $2, $3, $4,
-		        $5, $6, $7, $8, $9,
-		        $10, $11, $12, $13, $14::jsonb)
+		SELECT 'segment', $1::uuid, $2::uuid, $3::text, $4::integer,
+		       bucket_key, $5::text, $6::integer, source_hash, preset,
+		       activity_group, match_allowed, completion_allowed, rank_allowed, leaderboard
+		FROM json_to_recordset($7::json) AS projected(
+			bucket_key text, source_hash text, preset text, activity_group text,
+			match_allowed boolean, completion_allowed boolean, rank_allowed boolean, leaderboard jsonb
+		)
 		ON CONFLICT (target_kind, target_id, target_version_id, activity_trait_bucket_key, policy_key, policy_version)
 		DO UPDATE SET
 			matching_contract_key = EXCLUDED.matching_contract_key,
@@ -235,21 +263,8 @@ func queueCourseEligibilityProjectionInsert(batch *pgx.Batch, segmentID string, 
 			rank_allowed = EXCLUDED.rank_allowed,
 			leaderboard_partition_template = EXCLUDED.leaderboard_partition_template
 	`, segmentID, snapshot.VersionID, snapshot.MatchingContractKey, snapshot.MatchingContractVersion,
-		row.ActivityTraitBucketKey, courseEligibilityPolicyKey, courseEligibilityPolicyVersion,
-		row.SourceHash, row.CompatibilityPreset, row.ActivityGroup, row.MatchAllowed, row.CompletionAllowed,
-		row.RankAllowed, template)
-}
-
-func execCourseEligibilityProjectionBatch(ctx context.Context, tx pgx.Tx, batch *pgx.Batch, queued int) error {
-	results := tx.SendBatch(ctx, batch)
-	for range queued {
-		if _, err := results.Exec(); err != nil {
-			_ = results.Close()
-			return fmt.Errorf("insert course eligibility projection row: %w", err)
-		}
-	}
-	if err := results.Close(); err != nil {
-		return fmt.Errorf("close course eligibility projection batch: %w", err)
+		courseEligibilityPolicyKey, courseEligibilityPolicyVersion, string(encoded)); err != nil {
+		return fmt.Errorf("insert course eligibility projection rows: %w", err)
 	}
 	return nil
 }
@@ -621,44 +636,47 @@ func courseEligibilityProjectionKey(activityTraitBucketKey, policyKey string, po
 	return fmt.Sprintf("%s|%s|%d", activityTraitBucketKey, policyKey, policyVersion)
 }
 
+// rebuildActivityTraitProjectionTx writes all rows with one statement: every
+// change of a segment comes through here, and there are more than a thousand.
 func rebuildActivityTraitProjectionTx(ctx context.Context, tx pgx.Tx) error {
-	for _, bucket := range sport.ActivityTraitBuckets() {
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO activity_trait_projection (
-				activity_trait_bucket_key, trait_policy_key, trait_policy_version, source_hash,
-				sport_type, sub_type, is_indoor, is_virtual, is_electric,
-				movement_families, propulsion_modes, equipment_families,
-				activity_form, environment_state
-			)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-			ON CONFLICT (activity_trait_bucket_key) DO UPDATE SET
-				trait_policy_key = EXCLUDED.trait_policy_key,
-				trait_policy_version = EXCLUDED.trait_policy_version,
-				source_hash = EXCLUDED.source_hash,
-				generated_at = NOW(),
-				sport_type = EXCLUDED.sport_type,
-				sub_type = EXCLUDED.sub_type,
-				is_indoor = EXCLUDED.is_indoor,
-				is_virtual = EXCLUDED.is_virtual,
-				is_electric = EXCLUDED.is_electric,
-				movement_families = EXCLUDED.movement_families,
-				propulsion_modes = EXCLUDED.propulsion_modes,
-				equipment_families = EXCLUDED.equipment_families,
-				activity_form = EXCLUDED.activity_form,
-				environment_state = EXCLUDED.environment_state
-		`, bucket.Key, bucket.TraitPolicyKey, bucket.TraitPolicyVersion, bucket.SourceHash,
-			bucket.SportType, bucket.SubType, bucket.IsIndoor, bucket.IsVirtual, bucket.IsElectric,
-			nonNilTextArray(bucket.MovementFamilies), nonNilTextArray(bucket.PropulsionModes), nonNilTextArray(bucket.EquipmentFamilies),
-			bucket.ActivityForm, bucket.EnvironmentState); err != nil {
-			return fmt.Errorf("upsert activity trait projection %s: %w", bucket.Key, err)
-		}
+	buckets, err := json.Marshal(sport.ActivityTraitBuckets())
+	if err != nil {
+		return fmt.Errorf("marshal activity traits: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO activity_trait_projection (
+			activity_trait_bucket_key, trait_policy_key, trait_policy_version, source_hash,
+			sport_type, sub_type, is_indoor, is_virtual, is_electric,
+			movement_families, propulsion_modes, equipment_families,
+			activity_form, environment_state
+		)
+		SELECT key, trait_policy_key, trait_policy_version, source_hash,
+		       sport_type, sub_type, is_indoor, is_virtual, is_electric,
+		       COALESCE(movement_families, '{}'), COALESCE(propulsion_modes, '{}'), COALESCE(equipment_families, '{}'),
+		       activity_form, environment_state
+		FROM json_to_recordset($1::json) AS bucket(
+			key text, trait_policy_key text, trait_policy_version integer, source_hash text,
+			sport_type text, sub_type text, is_indoor boolean, is_virtual boolean, is_electric boolean,
+			movement_families text[], propulsion_modes text[], equipment_families text[],
+			activity_form text, environment_state text
+		)
+		ON CONFLICT (activity_trait_bucket_key) DO UPDATE SET
+			trait_policy_key = EXCLUDED.trait_policy_key,
+			trait_policy_version = EXCLUDED.trait_policy_version,
+			source_hash = EXCLUDED.source_hash,
+			generated_at = NOW(),
+			sport_type = EXCLUDED.sport_type,
+			sub_type = EXCLUDED.sub_type,
+			is_indoor = EXCLUDED.is_indoor,
+			is_virtual = EXCLUDED.is_virtual,
+			is_electric = EXCLUDED.is_electric,
+			movement_families = EXCLUDED.movement_families,
+			propulsion_modes = EXCLUDED.propulsion_modes,
+			equipment_families = EXCLUDED.equipment_families,
+			activity_form = EXCLUDED.activity_form,
+			environment_state = EXCLUDED.environment_state
+	`, string(buckets)); err != nil {
+		return fmt.Errorf("upsert activity traits: %w", err)
 	}
 	return nil
-}
-
-func nonNilTextArray(values []string) []string {
-	if values == nil {
-		return []string{}
-	}
-	return values
 }
