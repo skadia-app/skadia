@@ -589,3 +589,31 @@ func TestCountingRefresh_PurgedAccount(t *testing.T) {
 		t.Fatalf("own results changed: load %v, heat %v", e.load(), e.heat(first))
 	}
 }
+
+// An account may be removed for good before its own refresh ran. The counts of
+// a segment nobody else rode still follow.
+func TestCountingRefresh_PurgeBeforeRefresh(t *testing.T) {
+	e := newCountingEnv(t)
+	gone := insertTestUser(t, e.db.Pool)
+	activity := insertTestActivityAt(t, e.db.Pool, gone, time.Now().UTC().AddDate(0, 0, -3))
+	e.exec(`UPDATE activities SET visibility = 'public' WHERE id = $1`, activity)
+	insertTestEffortForActivity(t, e.db.Pool, e.segment, lookupLatestTestSegmentVersion(t, e.db.Pool, e.segment), activity, gone, false)
+	if err := e.db.UpdateSegmentEffortRanks(t.Context(), e.segment); err != nil {
+		t.Fatal(err)
+	}
+	e.settle()
+	e.exec(`UPDATE users SET deleted_at = now() - interval '31 days', is_active = false WHERE id = $1`, gone)
+	if err := e.db.DeleteUserData(t.Context(), gone, nil); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.count(`SELECT count(*) FROM counting_changes WHERE user_id = $1`, gone); n != 0 || e.pending() != 1 {
+		t.Fatalf("%d changes of the removed account, %d of the owner; want 0 and 1", n, e.pending())
+	}
+	if _, err := e.db.EnsureCountingRefreshJobs(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	drainCountingRefresh(t, e.h, e.user)
+	if n := e.count(`SELECT effort_count + athlete_count FROM segments WHERE id = $1`, e.segment); n != 0 {
+		t.Fatalf("%d efforts and athletes left", n)
+	}
+}

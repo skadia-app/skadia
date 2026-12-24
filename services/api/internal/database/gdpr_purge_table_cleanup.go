@@ -123,19 +123,17 @@ func (db *DB) deleteUserDataPhase1(ctx context.Context, conn *pgxpool.Conn, user
 		}
 	}
 	if len(actIDs) > 0 {
-		// On segments of others, the remaining times move up. Record that for
-		// one user of each segment: their counting refresh updates its ranks.
+		// On segments of others, the ranks and counts change. Record that for
+		// the owner of each segment, whose counting refresh updates them, with one
+		// row per segment so that it works through many in batches. The changes
+		// recorded for the account itself go with it.
 		retryDelete("segment_efforts(by_activity)", `
 			WITH gone AS (
 				DELETE FROM segment_efforts WHERE activity_id = ANY($1) RETURNING segment_id
-			), others AS (
-				SELECT DISTINCT ON (se.segment_id) se.segment_id, se.user_id, se.activity_id
-				FROM segment_efforts se JOIN users u ON u.id = se.user_id
-				WHERE se.segment_id IN (SELECT segment_id FROM gone) AND se.user_id <> $2 AND se.superseded_at IS NULL
-				ORDER BY se.segment_id, se.user_id
 			)
-			INSERT INTO counting_changes (user_id, activity_id, segment_ids)
-			SELECT user_id, (array_agg(activity_id))[1], array_agg(segment_id) FROM others GROUP BY user_id`,
+			INSERT INTO counting_changes (user_id, segment_ids)
+			SELECT created_by, ARRAY[id] FROM segments
+			WHERE id IN (SELECT segment_id FROM gone) AND created_by <> $2`,
 			actIDs, userID)
 	}
 
