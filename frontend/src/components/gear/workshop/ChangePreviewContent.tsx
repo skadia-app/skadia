@@ -19,6 +19,7 @@ import { previewLabel } from './previewNames'
 import { collidingMounting } from './IssueChoice'
 import { targetKey } from './rows'
 import { partActivityHref, operationKindLabel, statusLabel, targetKindLabel } from './partPresentation'
+import { fmtNumber } from '@/lib/format'
 
 interface PreviewContentProps {
   preview: WorkshopPreview
@@ -31,7 +32,7 @@ interface PreviewContentProps {
 export function ChangePreviewContent({ preview, zone, mergeNames, targetLabel }: PreviewContentProps) {
   const { t, i18n } = useTranslation()
   const { shown: issues, reviewed } = previewIssues(preview)
-  const volume = new Intl.NumberFormat(i18n.language, { maximumSignificantDigits: 12 })
+  const volume = (value: number) => fmtNumber(value, { maximumSignificantDigits: 12 }, i18n.language)
   // The comparison states what happens to both merged records; only effects on others stay in the lists.
   const merge = mergeNames && preview.merge
   const merged = merge ? [merge.source.target.id, merge.primary.target.id] : []
@@ -155,7 +156,7 @@ export function ChangePreviewContent({ preview, zone, mergeNames, targetLabel }:
                             <>
                               {' · '}
                               {t('workshop.history.event.volume', {
-                                value: volume.format(action.volume),
+                                value: volume(action.volume),
                                 unit: action.unit ?? 'ml',
                               })}
                             </>

@@ -11,6 +11,7 @@ import {
   type WorkshopPartTaskState,
   type WorkshopPartMaintenance,
 } from './partPresentation'
+import { fmtNumber } from '@/lib/format'
 
 const states: Record<DueState | 'wearLimit', WorkshopPartTaskState> = {
   current: 'upcoming',
@@ -31,7 +32,7 @@ export function useCareSummary(zone = 'UTC') {
   const { t, i18n } = useTranslation()
   const units = useUnitFormatters()
   const place = usePlaceLabel()
-  const numeric = new Intl.NumberFormat(units.options.locale, { maximumFractionDigits: 4 })
+  const numeric = (value: number) => fmtNumber(value, { maximumFractionDigits: 4 }, units.options.locale)
   function summary(n: Notice): WorkshopPartTask {
     const c = n.task?.conditions?.[n.task.primary] ?? n.rotation
     const m = n.measurement

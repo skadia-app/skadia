@@ -9,6 +9,9 @@ import { formatDuration } from '@/lib/utils'
 import { formatUsageMetric } from '@/lib/gearUsageMetrics'
 import { displayServiceIntervalName } from '@/lib/i18nDisplay'
 import { useUnitFormatters, type UnitFormatters } from '@/lib/useUnitFormatters'
+import { fmtDateCompact } from '@/lib/format'
+import { useUser } from '@/providers/UserProvider'
+import { serviceDayZone } from './detail/formatDate'
 
 interface GearWearTabProps {
   item: Gear
@@ -189,6 +192,7 @@ function RecentServiceEvents({
   currency?: string
 }) {
   const { t } = useTranslation()
+  const { timezone } = useUser()
   return (
     <section
       data-testid="service-events-overview"
@@ -220,7 +224,7 @@ function RecentServiceEvents({
                 </div>
               </div>
               <span className="text-xs text-neutral-500 dark:text-neutral-400 whitespace-nowrap">
-                {formatDateShort(event.performed_at, locale)}
+                {fmtDateCompact(event.performed_at, serviceDayZone(event.performed_at, timezone), locale)}
               </span>
             </Link>
           ))}
@@ -228,12 +232,6 @@ function RecentServiceEvents({
       )}
     </section>
   )
-}
-
-function formatDateShort(dateStr: string, locale: string): string {
-  const date = new Date(dateStr)
-  if (Number.isNaN(date.getTime())) return dateStr
-  return date.toLocaleDateString(locale || undefined, { day: '2-digit', month: '2-digit', year: 'numeric' })
 }
 
 function WearCard({ label, value }: { label: string; value: string }) {

@@ -12,6 +12,7 @@ import { careRule, measurementLimit } from '../maintenance/conditionText'
 import { fieldValueText } from '../partFields'
 import { defaultsForType } from './defaults'
 import { type Kind, type Named, position, type Slot, type Template, title } from './model'
+import { fmtNumber } from '@/lib/format'
 
 /** What readable texts of catalog entries need. */
 export interface FactContext {
@@ -45,7 +46,7 @@ export function taskRule(task: TaskDefault, { units, t }: FactContext) {
 }
 
 function measurementRule(item: MeasurementDefault, { units, t }: FactContext) {
-  return item.limit == null ? item.unit : measurementLimit(item, new Intl.NumberFormat(units.options.locale), t)
+  return item.limit == null ? item.unit : measurementLimit(item, value => fmtNumber(value, {}, units.options.locale), t)
 }
 
 function rules(value: { measurements?: MeasurementDefault[]; tasks?: TaskDefault[] }, context: FactContext): Fact[] {

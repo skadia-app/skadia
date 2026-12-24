@@ -8,7 +8,11 @@ import GearWearTab from './GearWearTab'
 import { listServiceEvents, listServiceIntervals } from '@/api/gear'
 import type { Gear, GearComponent } from '@/api/types'
 
-const userPrefs = vi.hoisted(() => ({ locale: 'en', units: 'imperial' as 'metric' | 'imperial' }))
+const userPrefs = vi.hoisted(() => ({
+  locale: 'en',
+  units: 'imperial' as 'metric' | 'imperial',
+  timezone: 'Pacific/Auckland',
+}))
 
 vi.mock('@/api/gear', () => ({
   listServiceEvents: vi.fn(),
@@ -120,15 +124,23 @@ describe('GearWearTab', () => {
         },
       ]
     })
+    vi.stubEnv('TZ', 'America/Los_Angeles')
     vi.mocked(listServiceEvents).mockImplementation(async (componentId: string) =>
       componentId === 'c1'
         ? [
             {
               id: 'e1',
               component_id: 'c1',
-              performed_at: '2026-05-10T12:00:00Z',
+              performed_at: '2026-05-10T00:00:00Z',
               description: 'Kette gewechselt',
               created_at: '2026-05-10T12:00:00Z',
+            },
+            {
+              id: 'e2',
+              component_id: 'c1',
+              performed_at: '2026-05-06T15:30:00Z',
+              description: 'Kette geölt',
+              created_at: '2026-05-06T15:30:00Z',
             },
           ]
         : [],
@@ -147,5 +159,8 @@ describe('GearWearTab', () => {
     expect(screen.getByText('279.6 mi / 310.7 mi')).toBeInTheDocument()
     expect(screen.getByText('90%')).toBeInTheDocument()
     expect(screen.getByText('Kette gewechselt')).toBeInTheDocument()
+    expect(screen.getByText('10.05.2026')).toBeInTheDocument()
+    expect(screen.getByText('07.05.2026')).toBeInTheDocument()
+    vi.unstubAllEnvs()
   })
 })

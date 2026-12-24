@@ -12,7 +12,7 @@ import { useAccountCurrency } from '@/providers/UserProvider'
 import { linkClass } from '@/components/gear/workshop/controls'
 import { formatMoney, parseCurrency } from '@/lib/currency'
 import DocumentPreviewPanel from '@/components/DocumentPreviewPanel'
-import { fmtBytes } from '@/lib/format'
+import { fmtBytes, fmtDateCompact } from '@/lib/format'
 import { MAX_DOCUMENT_BYTES } from '@/lib/documentUpload'
 import { useDocumentRefresh, useGearDocuments } from '@/components/gear/useDocuments'
 
@@ -112,11 +112,6 @@ function processingStatusLabel(status: string, t: ReturnType<typeof useTranslati
 
 function showProcessingBadge(status?: string): boolean {
   return !!status && !['idle', 'processed'].includes(status)
-}
-
-function formatDate(dateStr: string, locale: string): string {
-  const d = new Date(dateStr)
-  return d.toLocaleDateString(locale || undefined, { day: '2-digit', month: '2-digit', year: 'numeric' })
 }
 
 /** Documented amounts per currency; one sum over several currencies would be wrong. */
@@ -261,7 +256,7 @@ export default function GearDocumentSection({ gearId, onShowCosts }: Props) {
                         {doc.document_date && (
                           <>
                             <span>·</span>
-                            <span>{formatDate(doc.document_date, i18n.language)}</span>
+                            <span>{fmtDateCompact(doc.document_date, 'UTC', i18n.language)}</span>
                           </>
                         )}
                         {doc.document_amount != null && doc.document_amount > 0 && (
@@ -333,7 +328,7 @@ export default function GearDocumentSection({ gearId, onShowCosts }: Props) {
           details={[
             docTypeLabel(previewDoc.doc_type, t),
             fmtBytes(previewDoc.file_size_bytes),
-            previewDoc.document_date && formatDate(previewDoc.document_date, i18n.language),
+            previewDoc.document_date && fmtDateCompact(previewDoc.document_date, 'UTC', i18n.language),
           ]
             .filter(Boolean)
             .join(' · ')}

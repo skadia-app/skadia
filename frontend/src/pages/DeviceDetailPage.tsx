@@ -136,20 +136,8 @@ export default function DeviceDetailPage() {
   const backType = device.type ?? 'recorder'
   const backLabel = backType === 'recorder' ? t('devicePages.recorders') : t('devicePages.sensors')
 
-  const firstSeen = device.first_seen_at
-    ? new Date(device.first_seen_at).toLocaleDateString(i18n.language, {
-        year: 'numeric',
-        month: 'short',
-        day: 'numeric',
-      })
-    : null
-  const lastSeen = device.last_seen_at
-    ? new Date(device.last_seen_at).toLocaleDateString(i18n.language, {
-        year: 'numeric',
-        month: 'short',
-        day: 'numeric',
-      })
-    : null
+  const firstSeen = device.first_seen_at ? fmtDateMedium(device.first_seen_at, undefined, i18n.language) : null
+  const lastSeen = device.last_seen_at ? fmtDateMedium(device.last_seen_at, undefined, i18n.language) : null
 
   const connType = connectionTypeLabel(device.source_type)
   const connBadgeStyle =

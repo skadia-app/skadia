@@ -27,6 +27,7 @@ import { AccountStock } from './AccountStock'
 import { readEquipmentFilters } from './equipment'
 import { useOpenReviews } from './openReviews'
 import { WorkshopHome } from './WorkshopHome'
+import { fmtNumber } from '@/lib/format'
 
 /** The areas of the equipment page. Comparisons are a view of the history. */
 const accountTabs = ['home', 'inventory', 'maintenance', 'history'] as const
@@ -210,7 +211,7 @@ export function WorkshopGear({ view, draft }: WorkshopGearProps) {
                   aria-hidden="true"
                   className="rounded-full bg-amber-100 px-1.5 text-xs font-medium text-amber-900 tabular-nums dark:bg-amber-900/50 dark:text-amber-100"
                 >
-                  {openReviews.toLocaleString(i18n.language)}
+                  {fmtNumber(openReviews, {}, i18n.language)}
                 </span>
                 <span className="sr-only">{t('workshop.review.openCount', { count: openReviews })}</span>
               </>

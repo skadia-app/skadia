@@ -3,7 +3,7 @@ import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useWorkshop, type LifetimeAverage, type LifetimeRow } from '@/api/workshop'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
-import { formatList } from '@/lib/format'
+import { formatList, fmtNumber } from '@/lib/format'
 import { useGearSchema } from '@/lib/gearSchema'
 import { componentTypeMap, typeAncestry } from '@/lib/gearSchemaHelpers'
 import { formatUsageMetric, readingMetrics } from '@/lib/gearUsageMetrics'
@@ -26,12 +26,16 @@ import { statusLabel } from '../partPresentation'
 function formatMounted(seconds: number | undefined, units: UnitFormatters) {
   if (seconds === undefined || !Number.isFinite(seconds)) return '—'
   if (seconds <= 48 * 3600) return formatUsageMetric('elapsed_time_s', seconds, units)
-  return new Intl.NumberFormat(units.options.locale, {
-    style: 'unit',
-    unit: 'day',
-    unitDisplay: 'short',
-    maximumFractionDigits: 0,
-  }).format(seconds / 86400)
+  return fmtNumber(
+    seconds / 86400,
+    {
+      style: 'unit',
+      unit: 'day',
+      unitDisplay: 'short',
+      maximumFractionDigits: 0,
+    },
+    units.options.locale,
+  )
 }
 
 type Names = (kind: 'gear' | 'part', id: string) => string

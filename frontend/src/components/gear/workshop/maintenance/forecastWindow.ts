@@ -1,5 +1,6 @@
 import type { TFunction } from 'i18next'
 import type { DueWindow, TaskForecast } from '@/api/workshop'
+import { dateFormat } from '@/lib/format'
 
 /**
  * The estimated range of an item: its window, or the single estimated day of
@@ -21,7 +22,7 @@ export function estimatedWindow(item: {
  * window shows as a single date.
  */
 export function formatDueWindow(window: DueWindow, zone: string, locale: string) {
-  const format = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: zone || 'UTC' })
+  const format = dateFormat({ dateStyle: 'medium', timeZone: zone || 'UTC' }, undefined, locale)
   const from = new Date(window.from)
   const through = new Date(window.through)
   if (Number.isNaN(from.getTime()) || Number.isNaN(through.getTime())) return undefined

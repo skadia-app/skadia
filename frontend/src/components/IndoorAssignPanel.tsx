@@ -8,7 +8,7 @@ import { displayActivityTitle } from '@/lib/activityTitle'
 import { invalidateAfterTagAssignment } from '@/lib/tagInvalidation'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
-import { normTz } from '@/lib/format'
+import { fmtDate } from '@/lib/format'
 import ColorPicker from '@/components/ColorPicker'
 
 interface Props {
@@ -262,12 +262,16 @@ export default function IndoorAssignPanel({ locationTags, onClose, onPickLocatio
             {sortedFiltered.map(act => {
               const displayTitle = displayActivityTitle(act, sportLabel(act.sport_type, undefined, { language }))
               const dateStr = act.started_at
-                ? new Date(act.started_at).toLocaleDateString(i18n.language, {
-                    weekday: 'short',
-                    day: '2-digit',
-                    month: '2-digit',
-                    ...(normTz(act.timezone) ? { timeZone: normTz(act.timezone) } : {}),
-                  })
+                ? fmtDate(
+                    act.started_at,
+                    {
+                      weekday: 'short',
+                      day: '2-digit',
+                      month: '2-digit',
+                    },
+                    act.timezone,
+                    i18n.language,
+                  )
                 : ''
               const dur = act.elapsed_time_s
                 ? `${Math.floor(act.elapsed_time_s / 3600)}h ${Math.floor((act.elapsed_time_s % 3600) / 60)}m`

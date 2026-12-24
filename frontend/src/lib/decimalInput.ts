@@ -1,3 +1,5 @@
+import { numberFormat } from '@/lib/format'
+
 /**
  * A decimal number typed into a text field: with a comma or a point as the
  * decimal separator, as people write it in their language ("1,5" or "1.5").
@@ -7,6 +9,15 @@ const decimal = /^(\d+([.,]\d*)?|[.,]\d+)$/
 
 /** The `pattern` of a field that takes a non-negative decimal with either separator. */
 export const decimalPattern = '\\d+([.,]\\d*)?|[.,]\\d+'
+
+/** The decimal separator of a language. */
+export function decimalSeparator(language: string): string {
+  return (
+    numberFormat({}, language)
+      .formatToParts(1.5)
+      .find(part => part.type === 'decimal')?.value ?? '.'
+  )
+}
 
 /** The non-negative number of the text, or NaN when it is none (thousands separators included). */
 export function parseDecimal(text: string | undefined): number {
@@ -21,8 +32,7 @@ export function parseDecimal(text: string | undefined): number {
  */
 export function ambiguousDecimal(text: string | undefined, language: string): boolean {
   const value = (text ?? '').trim()
-  const decimal = new Intl.NumberFormat(language).formatToParts(1.5).find(part => part.type === 'decimal')?.value
-  const other = decimal === ',' ? '.' : ','
+  const other = decimalSeparator(language) === ',' ? '.' : ','
   return /^\d{1,3}[.,]\d{3}$/.test(value) && value.includes(other)
 }
 

@@ -1,5 +1,6 @@
 import type { SupportedLanguage } from '@/i18n/languages'
 import { currencyCodes } from './currencyCodes'
+import { fmtNumber } from '@/lib/format'
 
 const known = new Set(currencyCodes)
 
@@ -30,6 +31,6 @@ export function amountLabel(label: string, currency?: string) {
 export function formatMoney(value: number, currency: string | undefined, locale: string) {
   const code = parseCurrency(currency ?? '')
   const options = { minimumFractionDigits: 2, maximumFractionDigits: 2 }
-  if (code) return new Intl.NumberFormat(locale, { ...options, style: 'currency', currency: code }).format(value)
-  return [new Intl.NumberFormat(locale, options).format(value), currency].filter(Boolean).join(' ')
+  if (code) return fmtNumber(value, { ...options, style: 'currency', currency: code }, locale)
+  return [fmtNumber(value, options, locale), currency].filter(Boolean).join(' ')
 }
