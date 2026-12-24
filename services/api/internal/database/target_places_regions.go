@@ -140,7 +140,7 @@ func (db *DB) GetTargetPlace(ctx context.Context, userID, id string, visibleScop
 
 func (db *DB) GetTargetPlaceWithAccess(ctx context.Context, userID, id string, visibleScopes []string, isAdmin bool) (*model.TargetPlace, error) {
 	params := model.ListTargetObjectsParams{UserID: userID, IsAdmin: isAdmin, VisibleAccessScopeIDs: visibleScopes, IncludeGeometry: true, Limit: 1}
-	args, where := targetObjectVisibilityWhere("p", "owner_user_id", params)
+	args, where := targetObjectVisibilityWhere("p", params)
 	args = append(args, id)
 	query := targetPlaceSelectSQLWithEffectivePermissions("$1::uuid") + `
 		JOIN target_object_search_projection p ON p.object_kind = 'place' AND p.object_id = t.id
@@ -160,7 +160,7 @@ func (db *DB) GetTargetPlaceWithAccess(ctx context.Context, userID, id string, v
 }
 
 func (db *DB) ListTargetPlaces(ctx context.Context, params model.ListTargetObjectsParams) ([]model.TargetPlace, error) {
-	args, where := targetObjectVisibilityWhere("p", "owner_user_id", params)
+	args, where := targetObjectVisibilityWhere("p", params)
 	query := targetPlaceSelectSQLWithEffectivePermissions("$1::uuid") + `
 		JOIN target_object_search_projection p ON p.object_kind = 'place' AND p.object_id = t.id
 		WHERE p.object_kind = 'place'
@@ -316,7 +316,7 @@ func (db *DB) GetTargetRegion(ctx context.Context, userID, id string, visibleSco
 
 func (db *DB) GetTargetRegionWithAccess(ctx context.Context, userID, id string, visibleScopes []string, isAdmin bool) (*model.TargetRegion, error) {
 	params := model.ListTargetObjectsParams{UserID: userID, IsAdmin: isAdmin, VisibleAccessScopeIDs: visibleScopes, IncludeGeometry: true, Limit: 1}
-	args, where := targetObjectVisibilityWhere("p", "owner_user_id", params)
+	args, where := targetObjectVisibilityWhere("p", params)
 	args = append(args, id)
 	query := targetRegionSelectSQLWithEffectivePermissions("$1::uuid") + `
 		JOIN target_object_search_projection p ON p.object_kind = 'region' AND p.object_id = t.id
@@ -336,7 +336,7 @@ func (db *DB) GetTargetRegionWithAccess(ctx context.Context, userID, id string, 
 }
 
 func (db *DB) ListTargetRegions(ctx context.Context, params model.ListTargetObjectsParams) ([]model.TargetRegion, error) {
-	args, where := targetObjectVisibilityWhere("p", "owner_user_id", params)
+	args, where := targetObjectVisibilityWhere("p", params)
 	query := targetRegionSelectSQLWithEffectivePermissions("$1::uuid") + `
 		JOIN target_object_search_projection p ON p.object_kind = 'region' AND p.object_id = t.id
 		WHERE p.object_kind = 'region'
@@ -597,27 +597,54 @@ func rebuildTargetRegionProjectionTx(ctx context.Context, tx pgx.Tx, regionID st
 	return nil
 }
 
-func targetObjectVisibilityWhere(alias, ownerColumn string, params model.ListTargetObjectsParams) ([]any, string) {
+func targetObjectVisibilityWhere(alias string, params model.ListTargetObjectsParams) ([]any, string) {
 	var userArg any
 	if strings.TrimSpace(params.UserID) != "" {
 		userArg = strings.TrimSpace(params.UserID)
 	}
-	scopes := params.VisibleAccessScopeIDs
-	args := []any{userArg, params.IsAdmin, scopes}
-	base := fmt.Sprintf(`(
-		%[1]s.visibility = 'public'
-		OR $2::boolean = true
-		OR (%[1]s.%[2]s = $1::uuid)
-		OR (%[1]s.visibility = 'shared' AND %[1]s.access_scope_id = ANY($3::uuid[]))
-		OR `+governanceTargetVisibleSQL(alias+".object_kind", alias+".object_id", "$1::uuid")+`
-	)`, alias, ownerColumn)
-	switch strings.TrimSpace(params.VisibilityMode) {
+	args := []any{userArg, params.IsAdmin, params.VisibleAccessScopeIDs}
+	visible := visibleTargetObjectSQL(alias, "$1::uuid", "$2::boolean", "$2::boolean", "$3::uuid[]")
+	return args, targetVisibilityModeSQL(alias, params.VisibilityMode, visible)
+}
+
+// visibleTargetObjectSQL decides who sees a place or region. alias names a row
+// of target_object_search_projection.
+func visibleTargetObjectSQL(alias, userExpr, adminExpr, seesDeletedExpr, scopesExpr string) string {
+	return targetAccessSQL(alias, alias+".object_kind", alias+".object_id", userExpr, adminExpr, seesDeletedExpr, scopesExpr)
+}
+
+// visibleTargetCollectionSQL decides who sees a collection. alias names a row
+// of target_collection_summary_projection.
+func visibleTargetCollectionSQL(alias, userExpr, adminExpr, seesDeletedExpr, scopesExpr string) string {
+	return targetAccessSQL(alias, "'collection'", alias+".collection_id", userExpr, adminExpr, seesDeletedExpr, scopesExpr)
+}
+
+// targetAccessSQL is the one rule for who sees a place, region or collection:
+// its owner, an administrator, everyone if it is public, and those with a
+// share or a governance permission. What belongs to a deleted account is left
+// to the first two and to those for whom seesDeletedExpr holds.
+func targetAccessSQL(alias, kindExpr, idExpr, userExpr, adminExpr, seesDeletedExpr, scopesExpr string) string {
+	return fmt.Sprintf(`(
+		%[1]s.owner_user_id = %[2]s
+		OR %[3]s = true
+		OR ((
+			%[1]s.visibility = 'public'
+			OR (%[1]s.visibility = 'shared' AND %[1]s.access_scope_id = ANY(%[4]s))
+			OR %[5]s
+		) AND %[6]s)
+	)`, alias, userExpr, adminExpr, scopesExpr, governanceTargetVisibleSQL(kindExpr, idExpr, userExpr),
+		keptForViewerSQL(seesDeletedExpr, noDeletedAccountSQL(alias+".owner_user_id")))
+}
+
+// targetVisibilityModeSQL narrows what the viewer sees to one visibility.
+func targetVisibilityModeSQL(alias, mode, visible string) string {
+	switch mode = strings.TrimSpace(mode); mode {
 	case "", "visible", "all":
-		return args, base
+		return visible
 	case "public", "shared", "private":
-		return args, fmt.Sprintf("(%s.visibility = '%s' AND %s)", alias, strings.TrimSpace(params.VisibilityMode), base)
+		return fmt.Sprintf("(%s.visibility = '%s' AND %s)", alias, mode, visible)
 	default:
-		return args, "FALSE"
+		return "FALSE"
 	}
 }
 

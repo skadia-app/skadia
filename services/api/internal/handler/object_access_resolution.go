@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
 
 func (h *Handler) resolveVisibleAccessScopesForRequest(w http.ResponseWriter, r *http.Request, userID string) []string {
@@ -17,7 +18,7 @@ func (h *Handler) resolveVisibleAccessScopesForRequest(w http.ResponseWriter, r 
 	if strings.TrimSpace(userID) == "" && linkTokenHash == nil {
 		return []string{}
 	}
-	scopes, err := h.DB.ResolveVisibleAccessScopes(r.Context(), userID, linkTokenHash, nil)
+	scopes, err := h.DB.ResolveVisibleAccessScopes(r.Context(), userID, middleware.GetIsAdmin(r.Context()), linkTokenHash, nil)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to resolve access scopes", r.URL.Path)
 		return nil

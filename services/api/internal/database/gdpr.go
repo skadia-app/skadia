@@ -290,7 +290,8 @@ func (db *DB) deleteUserData(ctx context.Context, userID string, storageCleanup 
 	`
 	userAccessScopeWhere := `owner_user_id = $1 OR created_by = $1`
 
-	if err := deleteUserTargetAccessTx(ctx, tx, userID, userPublicationWhere, recordPurgeFailure); err != nil {
+	changedCollections, err := deleteUserTargetAccessTx(ctx, tx, userID, userPublicationWhere, recordPurgeFailure)
+	if err != nil {
 		return err
 	}
 
@@ -298,7 +299,7 @@ func (db *DB) deleteUserData(ctx context.Context, userID string, storageCleanup 
 		return err
 	}
 
-	if err := deleteUserTargetObjectsTx(ctx, tx, userID, recordPurgeFailure); err != nil {
+	if err := deleteUserTargetObjectsTx(ctx, tx, userID, changedCollections, recordPurgeFailure); err != nil {
 		return err
 	}
 

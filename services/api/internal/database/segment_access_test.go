@@ -369,7 +369,7 @@ func TestSegmentReadersAgree(t *testing.T) {
 			{"stranger", stranger, nil}, {"link", stranger, &linkHash},
 		} {
 			want := slices.Contains(tc.readers, viewer.name)
-			scopes, err := db.ResolveVisibleAccessScopes(ctx, viewer.userID, viewer.linkHash, nil)
+			scopes, err := db.ResolveVisibleAccessScopes(ctx, viewer.userID, false, viewer.linkHash, nil)
 			if err != nil {
 				t.Fatalf("ResolveVisibleAccessScopes: %v", err)
 			}
@@ -387,7 +387,7 @@ func TestSegmentReadersAgree(t *testing.T) {
 			}
 			check("list", objectAccessSegmentListContains(list.Segments, courseID), nil)
 			for kind, id := range map[string]string{"course": courseID, "route_publication": publication.ID} {
-				visible, err := db.CanViewTargetOverlaySubject(ctx, viewer.userID, kind, id, scopes)
+				visible, err := db.CanViewTargetOverlaySubject(ctx, viewer.userID, false, kind, id, scopes)
 				check(kind+" overlay", visible, err)
 			}
 			detail, err := db.GetTargetCollection(ctx, viewer.userID, collection.ID, scopes, true)

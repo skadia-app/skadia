@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -270,4 +272,66 @@ func insertHandlerOverlayActivity(t *testing.T, h *Handler, userID, visibility s
 		t.Fatalf("insert overlay activity: %v", err)
 	}
 	return activityID
+}
+
+// What is on an object of a deleted account is not found, except by
+// administrators. A collection only lets go of it.
+func TestOverlaysOnObjectOfDeletedAccount(t *testing.T) {
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	ownerID, authorID, adminID := insertTestUser(t, pool), insertTestUser(t, pool), insertTestUser(t, pool, WithIsAdmin(true))
+	place := createHandlerPlace(t, h, ownerID, "public", nil)
+	hiddenFromAll := createHandlerPlace(t, h, ownerID, "private", nil)
+	report := createHandlerReport(t, h, authorID, "place", place.ID, "public")
+	collection, err := h.DB.CreateTargetCollection(t.Context(), authorID, model.TargetCollectionCreate{Name: "Own tour", CollectionKind: "private_map", Visibility: "private", OriginKey: "manual"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	member, err := h.DB.AddTargetCollectionMember(t.Context(), authorID, collection.ID, model.TargetCollectionMemberCreate{MemberKind: "place", MemberID: &place.ID, OriginKey: "manual"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET deleted_at = now() WHERE id = $1`, ownerID); err != nil {
+		t.Fatal(err)
+	}
+	call := func(serve http.HandlerFunc, method, target string, body []byte, userID string, admin bool, params ...string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := targetRequest(method, target, body, userID)
+		route := chi.NewRouteContext()
+		for i := 0; i < len(params); i += 2 {
+			route.URLParams.Add(params[i], params[i+1])
+		}
+		ctx := context.WithValue(context.WithValue(req.Context(), chi.RouteCtxKey, route), middleware.IsAdminKey, admin)
+		rr := httptest.NewRecorder()
+		serve(rr, req.WithContext(ctx))
+		return rr
+	}
+	for _, tc := range []struct {
+		userID string
+		admin  bool
+	}{{authorID, false}, {adminID, true}} {
+		found, created := http.StatusNotFound, http.StatusNotFound
+		if tc.admin {
+			found, created = http.StatusOK, http.StatusCreated
+		}
+		if rr := call(h.GetTargetReport, http.MethodGet, "/target-overlays/reports/"+report.ID, nil, tc.userID, tc.admin, "id", report.ID); rr.Code != found {
+			t.Errorf("administrator %t reads the report: %d", tc.admin, rr.Code)
+		}
+		if rr := call(h.GetTargetOverlaySummary, http.MethodGet, "/target-overlays/summary?subject_kind=place&subject_id="+place.ID, nil, tc.userID, tc.admin); rr.Code != found {
+			t.Errorf("administrator %t reads the numbers: %d", tc.admin, rr.Code)
+		}
+		if rr := call(h.GetTargetOverlaySummary, http.MethodGet, "/target-overlays/summary?subject_kind=place&subject_id="+hiddenFromAll.ID, nil, tc.userID, tc.admin); rr.Code != http.StatusNotFound {
+			t.Errorf("administrator %t reads the numbers of a private place: %d", tc.admin, rr.Code)
+		}
+		if rr := call(h.AddTargetReportStatus, http.MethodPost, "/target-overlays/reports/"+report.ID+"/status", []byte(`{"status":"resolved","reason":"Test"}`), tc.userID, tc.admin, "id", report.ID); rr.Code != created {
+			t.Errorf("administrator %t sets the status: %d", tc.admin, rr.Code)
+		}
+	}
+	if rr := call(h.UpdateTargetCollectionMember, http.MethodPatch, "/", []byte(`{"sort_order":3}`), authorID, false, "id", collection.ID, "member_id", member.ID); rr.Code != http.StatusNotFound {
+		t.Errorf("hidden entry changed: %d %s", rr.Code, rr.Body)
+	}
+	rr := call(h.DeleteTargetCollectionMember, http.MethodDelete, "/", nil, authorID, false, "id", collection.ID, "member_id", member.ID)
+	if rr.Code != http.StatusOK || strings.TrimSpace(rr.Body.String()) != `{"ok":true}` {
+		t.Errorf("hidden entry removed: %d %s", rr.Code, rr.Body)
+	}
 }

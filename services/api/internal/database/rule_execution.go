@@ -39,6 +39,9 @@ func (db *DB) SetRuleSourcesUnavailable(ctx context.Context, userID, activityID 
 
 // ValidateRuleTargets checks the comparison operands before evaluating any
 // branch. A missing target must never turn a negative condition into a hit.
+// Segments count as long as the activities of the user are matched against
+// them, also while the account of the segment is marked as deleted: a rule
+// does not run later for what it skipped in the meantime.
 func ValidateRuleTargets(ctx context.Context, q Querier, userID string, r model.AutomationRule) error {
 	refs, err := rules.ConditionReferences(r)
 	if err != nil {
@@ -79,7 +82,7 @@ func ValidateRuleTargets(ctx context.Context, q Querier, userID string, r model.
 		case "device":
 			query = "SELECT EXISTS(SELECT FROM devices WHERE id=$1 AND user_id=$2)"
 		case "segment":
-			query = "SELECT EXISTS(SELECT FROM segments s WHERE s.id=$1 AND " + visibleSegmentAccessSQL("s", "$2::uuid", "false") + ")"
+			query = "SELECT EXISTS(SELECT FROM segments s WHERE s.id=$1 AND " + matchableSegmentSQL("s", "$2::uuid") + ")"
 		default:
 			return ErrRuleReference
 		}
@@ -88,6 +91,38 @@ func ValidateRuleTargets(ctx context.Context, q Querier, userID string, r model.
 			return fmt.Errorf("resolve rule reference: %w", err)
 		}
 		if !ok {
+			return fmt.Errorf("%w: %w", ErrRuleReference, &rules.ValidationError{Path: ref.Path, Code: "invalid_reference"})
+		}
+	}
+	return nil
+}
+
+// validateNewRuleSegments checks that the user sees the segments the rule
+// names. Those that the stored rule names already are left to
+// ValidateRuleTargets, so that a rule can be saved again while the account of
+// its segment is marked as deleted.
+func validateNewRuleSegments(ctx context.Context, q Querier, userID string, r model.AutomationRule, stored *model.AutomationRule) error {
+	refs, err := rules.ConditionReferences(r)
+	if err != nil {
+		return err
+	}
+	known := map[string]bool{}
+	if stored != nil {
+		// A stored rule that cannot be read names nothing.
+		storedRefs, _ := rules.ConditionReferences(*stored)
+		for _, ref := range storedRefs {
+			known[ref.Kind+":"+strings.ToLower(ref.ID)] = true
+		}
+	}
+	for _, ref := range refs {
+		if ref.Kind != "segment" || known[ref.Kind+":"+strings.ToLower(ref.ID)] {
+			continue
+		}
+		var visible bool
+		if err := q.QueryRow(ctx, "SELECT EXISTS(SELECT FROM segments s WHERE s.id=$1 AND "+visibleSegmentAccessSQL("s", "$2::uuid", "false")+")", ref.ID, userID).Scan(&visible); err != nil {
+			return fmt.Errorf("resolve rule reference: %w", err)
+		}
+		if !visible {
 			return fmt.Errorf("%w: %w", ErrRuleReference, &rules.ValidationError{Path: ref.Path, Code: "invalid_reference"})
 		}
 	}
@@ -546,7 +581,8 @@ func setDeliveryStatus(r *model.AutomationRule, digest []byte) {
 
 // normalizeForWrite validates the merged rule with the owner's coded system
 // tag system_codes (is_system AND non-empty system_code only; no name fallback).
-func normalizeForWrite(ctx context.Context, q Querier, userID string, r *model.AutomationRule) error {
+// stored is the rule that r replaces, or nil.
+func normalizeForWrite(ctx context.Context, q Querier, userID string, r, stored *model.AutomationRule) error {
 	rows, err := q.Query(ctx, `SELECT lower(id::text), system_code FROM tags WHERE user_id=$1 AND is_system AND system_code IS NOT NULL AND system_code <> ''`, userID)
 	if err != nil {
 		return err
@@ -566,5 +602,8 @@ func normalizeForWrite(ctx context.Context, q Querier, userID string, r *model.A
 	if err = rules.NormalizeRule(r, tagKeys); err != nil {
 		return err
 	}
-	return ValidateRuleTargets(ctx, q, userID, *r)
+	if err = ValidateRuleTargets(ctx, q, userID, *r); err != nil {
+		return err
+	}
+	return validateNewRuleSegments(ctx, q, userID, *r, stored)
 }

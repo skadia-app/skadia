@@ -34,7 +34,7 @@ func ValidateRestoredRule(ctx context.Context, q pgx.Tx, userID string, r *model
 			return err
 		}
 	}
-	if err := normalizeForWrite(ctx, q, userID, r); err != nil {
+	if err := normalizeForWrite(ctx, q, userID, r, nil); err != nil {
 		return err
 	}
 	if err := validateRuleReferences(ctx, q, userID, r.Actions, r.Branches, nil); err != nil {

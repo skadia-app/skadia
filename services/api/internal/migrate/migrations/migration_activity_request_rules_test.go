@@ -23,6 +23,8 @@ func TestMigration_ActivityRequestRules_RoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	_, deletedSegmentsDown := migrationSQLFilesByTopic(t, "deleted_account_segments")
+	exec(deletedSegmentsDown) // A later segment policy also uses the request role.
 	_, summitsDown := migrationSQLFilesByTopic(t, "summits_of_counting_activities")
 	exec(summitsDown) // It builds on the recordings view, like the next one.
 	_, countedDown := migrationSQLFilesByTopic(t, "counted_activities_view")
@@ -107,6 +109,8 @@ func TestMigration_ActivityRequestRules_PreservesTableSettings(t *testing.T) {
 				}
 			}
 
+			_, deletedSegmentsDown := migrationSQLFilesByTopic(t, "deleted_account_segments")
+			exec("later deleted account segments downgrade", deletedSegmentsDown)
 			_, summitsDown := migrationSQLFilesByTopic(t, "summits_of_counting_activities")
 			exec("later summits downgrade", summitsDown)
 			_, countedDown := migrationSQLFilesByTopic(t, "counted_activities_view")
@@ -231,6 +235,10 @@ func TestMigration_ActivityRequestRules_RejectsInvalidRollbackSnapshot(t *testin
 				t.Fatal(err)
 			}
 			defer tx.Rollback(ctx)
+			_, deletedSegmentsDown := migrationSQLFilesByTopic(t, "deleted_account_segments")
+			if _, err := tx.Exec(ctx, deletedSegmentsDown); err != nil {
+				t.Fatal(err)
+			}
 			_, notificationsDown := migrationSQLFilesByTopic(t, "notification_request_reads")
 			if _, err := tx.Exec(ctx, notificationsDown); err != nil {
 				t.Fatal(err)

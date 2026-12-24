@@ -1,0 +1,160 @@
+package database
+
+import "testing"
+
+// contentReaderClass says why a query on content that accounts share does
+// without the rule for deleted accounts.
+type contentReaderClass string
+
+const (
+	// contentOwn is limited to content of the asking account.
+	contentOwn contentReaderClass = "own"
+	// contentCheckedElsewhere is reached only after the caller, or the rest of
+	// the query, applied the rule.
+	contentCheckedElsewhere contentReaderClass = "checked elsewhere"
+	// contentUpkeep decides what to compute, store or delete. No response
+	// contains it.
+	contentUpkeep contentReaderClass = "upkeep"
+)
+
+// contentReadersWithoutRule lists the functions that read segments, published
+// routes, places, regions, collections, what users wrote about them or who may
+// see them, and call none of contentRuleFunc.
+var contentReadersWithoutRule = map[string]contentReaderClass{
+	"internal/agent/tools/rule_confirmation.go:ruleTargetNames":                                contentOwn,
+	"internal/auth/export_tables.go:gdprExportTables":                                          contentOwn,
+	"internal/database/governance.go:userCanManageGovernanceBindingTarget":                     contentOwn,
+	"internal/database/lift_stats_db.go:recomputeLiftStatsTx":                                  contentOwn,
+	"internal/database/route_publications.go:loadRoutePublicationTargetForUpdateTx":            contentOwn,
+	"internal/database/route_publications.go:loadRoutePublicationByOperationTx":                contentOwn,
+	"internal/database/route_publications.go:loadRoutePublicationByIDTx":                       contentOwn,
+	"internal/database/segment_versioning.go:authorizeSegmentOwnerTx":                          contentOwn,
+	"internal/database/segment_zones.go:hideSegmentsInAreaTx":                                  contentOwn,
+	"internal/database/segment_zones.go:visibleSegmentsInAreaTx":                               contentOwn,
+	"internal/database/segment_zones.go:authorizeSegmentExposureTx":                            contentOwn,
+	"internal/database/segment_zones.go:confirmSegmentZoneOverlapTx":                           contentOwn,
+	"internal/database/segments_create_delete.go:createSegmentTx":                              contentOwn,
+	"internal/database/segments_create_delete.go:ImportSegment":                                contentOwn,
+	"internal/database/segments_create_delete.go:DeleteSegment":                                contentOwn,
+	"internal/database/segments_publish.go:publishSegmentTx":                                   contentOwn,
+	"internal/database/segments_publish.go:ensureSegmentPublishAllowedTx":                      contentOwn,
+	"internal/database/segments_update.go:lockSegmentForUpdateTx":                              contentOwn,
+	"internal/database/segments_update.go:createNewSegmentVersionTx":                           contentOwn,
+	"internal/database/target_collections.go:assertTargetCollectionOwnerTx":                    contentOwn,
+	"internal/dataimport/inserter_overlays.go:targetOverlayRowImportable":                      contentOwn,
+	"internal/handler/segment_reverse.go:reverseSegmentTx":                                     contentOwn,
+	"internal/database/object_access.go:ListObjectAccessScopes":                                contentOwn,
+	"internal/database/object_access.go:RevokeObjectAccessGrants":                              contentOwn,
+	"internal/database/object_access.go:validateObjectAccessScopeForShare":                     contentOwn,
+	"internal/database/target_access.go:ValidateObjectAccessScopeForTargetOwner":               contentOwn,
+	"internal/database/route_publications.go:CreateRouteDerivedCourseVersionTx":                contentOwn,
+	"internal/database/segment_versioning.go:trustedSegmentVersionCompatibilityEvidenceTx":     contentOwn,
+	"internal/database/segment_versioning.go:UpdateSegmentVersionGeometry":                     contentOwn,
+	"internal/database/segment_versioning.go:ReverseActiveSegmentVersionTx":                    contentOwn,
+	"internal/database/segments_update.go:createNewSegmentVersionWithPolicyTx":                 contentOwn,
+	"internal/database/segments_list.go:selectFrom":                                            contentCheckedElsewhere,
+	"internal/database/segments_leaderboard.go:segmentLeaderboardScope":                        contentCheckedElsewhere,
+	"internal/database/segments_leaderboard.go:leaderboardSQL":                                 contentCheckedElsewhere,
+	"internal/database/checkpoint_courses.go:GetCheckpointCourseExportMetadata":                contentCheckedElsewhere,
+	"internal/database/target_collections.go:UpdateTargetCollection":                           contentCheckedElsewhere,
+	"internal/database/target_overlays.go:validateTargetOverlayVersion":                        contentCheckedElsewhere,
+	"internal/database/target_overlays.go:CanManageTargetReports":                              contentCheckedElsewhere,
+	"internal/database/target_overlays.go:targetOverlaySubjectOwnerUserID":                     contentCheckedElsewhere,
+	"internal/database/target_overlays.go:AddTargetReportStatus":                               contentCheckedElsewhere,
+	"internal/database/target_overlays.go:targetReportSelectSQL":                               contentCheckedElsewhere,
+	"internal/database/target_places_regions.go:UpdateTargetPlace":                             contentCheckedElsewhere,
+	"internal/database/target_places_regions.go:UpdateTargetRegion":                            contentCheckedElsewhere,
+	"internal/database/target_places_regions.go:updateTargetPlaceTx":                           contentCheckedElsewhere,
+	"internal/database/target_places_regions.go:updateTargetRegionTx":                          contentCheckedElsewhere,
+	"internal/database/target_places_regions.go:targetPlaceSelectSQLWithEffectivePermissions":  contentCheckedElsewhere,
+	"internal/database/target_places_regions.go:targetRegionSelectSQLWithEffectivePermissions": contentCheckedElsewhere,
+	"internal/database/governance.go:UpdateGovernanceScope":                                    contentCheckedElsewhere,
+	"internal/database/governance.go:UpdateGovernanceScopeTargetBinding":                       contentCheckedElsewhere,
+	"internal/database/governance.go:governanceEffectiveReportPermissionsSQL":                  contentCheckedElsewhere,
+	"internal/database/governance.go:governanceEffectivePermissionsSQL":                        contentCheckedElsewhere,
+	"internal/database/governance.go:governanceTargetVisibleSQL":                               contentCheckedElsewhere,
+	"internal/database/segments_leaderboard.go:resolveSegmentLeaderboardGroup":                 contentCheckedElsewhere,
+	"internal/database/segments_query.go:activeSegmentVersionLateral":                          contentCheckedElsewhere,
+	"internal/database/target_collections.go:publishedCollectionMemberSQL":                     contentCheckedElsewhere,
+	"internal/database/lift_review_db.go:RecalculateActivityLifts":                             contentUpkeep,
+	"internal/database/object_access.go:demoteSharedObjectsForScopeTx":                         contentUpkeep,
+	"internal/database/segment_recalculation.go:lockSegmentRecalculationSeedTx":                contentUpkeep,
+	"internal/database/segment_recalculation.go:seedSegmentRecalculationRunTx":                 contentUpkeep,
+	"internal/database/segment_recalculation.go:seedSegmentRecalculationActivitiesSQL":         contentUpkeep,
+	"internal/database/segment_recalculation.go:ValidateSegmentRecalculationActivityClaimTx":   contentUpkeep,
+	"internal/database/segment_recalculation.go:listedSegmentJobsSQL":                          contentUpkeep,
+	"internal/database/segment_versioning.go:LoadSegmentVersionSnapshotTx":                     contentUpkeep,
+	"internal/database/segment_versioning.go:createSegmentRecalculationRunTx":                  contentUpkeep,
+	"internal/database/segments.go:GetSpatialCandidateSegments":                                contentUpkeep,
+	"internal/database/segments.go:GetCheckpointCandidateSegments":                             contentUpkeep,
+	"internal/database/segments_leaderboard.go:UpdateSegmentEffortRanksTx":                     contentUpkeep,
+	"internal/database/segments_lifts.go:findOrCreateImportedLiftSegment":                      contentUpkeep,
+	"internal/database/target_collections.go:rebuildTargetCollectionSummariesTx":               contentUpkeep,
+	"internal/database/target_places_regions.go:rebuildTargetPlaceProjectionTx":                contentUpkeep,
+	"internal/database/target_places_regions.go:rebuildTargetRegionProjectionTx":               contentUpkeep,
+	"internal/database/checkpoint_courses.go:segmentIsCheckpointCourseTx":                      contentUpkeep,
+	"internal/database/counting_refresh.go:LoadCountingBatch":                                  contentUpkeep,
+	"internal/database/counting_refresh.go:expandAccountChanges":                               contentUpkeep,
+	"internal/database/course_eligibility.go:syncActiveSegmentVersionEligibilitySnapshotTx":    contentUpkeep,
+	"internal/database/course_eligibility.go:rebuildSegmentCourseEligibilityProjectionTx":      contentUpkeep,
+	"internal/database/gdpr.go:deleteUserData":                                                 contentUpkeep,
+	"internal/database/gdpr_purge_table_cleanup.go:deleteUserDataPhase1":                       contentUpkeep,
+	"internal/database/gdpr_routes.go:deleteUserRoutePublicationsTx":                           contentUpkeep,
+	"internal/database/gdpr_targets.go:deleteUserTargetAccessTx":                               contentUpkeep,
+	"internal/database/gdpr_targets.go:deleteUserTargetOverlaysTx":                             contentUpkeep,
+	"internal/database/gdpr_targets.go:deleteUserTargetObjectsTx":                              contentUpkeep,
+	"internal/dataimport/engine_target_objects.go:refreshImportedTargetObjectState":            contentUpkeep,
+	"internal/dataimport/tables.go:ImportSkippedTableRationalesForGDPRGuard":                   contentUpkeep,
+	"internal/dataimport/conflicts.go:fkTargetExists":                                          contentUpkeep,
+	"internal/enrichment/lift_enrich.go:loadOSMLiftCandidates":                                 contentUpkeep,
+	"internal/handler/recompute_enrichment.go:clearGeoData":                                    contentUpkeep,
+	"internal/database/checkpoint_courses.go:rebuildCheckpointCourseProjectionTx":              contentUpkeep,
+	"internal/database/course_eligibility.go:RebuildAllCourseEligibilityProjections":           contentUpkeep,
+	"internal/database/course_eligibility.go:VerifyCourseEligibilityProjectionCoverage":        contentUpkeep,
+	"internal/database/governance.go:rebuildGovernanceActorTargetProjectionTx":                 contentUpkeep,
+	"internal/database/rule_execution.go:ValidateRuleTargets":                                  contentUpkeep,
+	"internal/database/segments.go:GetSegmentEndpointsBatch":                                   contentUpkeep,
+	"internal/database/segments.go:segmentVersionsNearSQL":                                     contentUpkeep,
+	"internal/database/segments_lifts.go:ensureImportedLiftSegment":                            contentUpkeep,
+	"internal/handler/segments_recompute.go:RecomputeEffortsForActivity":                       contentUpkeep,
+}
+
+// contentRuleFunc are the functions that contain the rule for deleted accounts.
+var contentRuleFunc = map[string]bool{
+	"accountNotDeletedSQL":                  true,
+	"noDeletedAccountSQL":                   true,
+	"segmentKeptSQL":                        true,
+	"targetKeptSQL":                         true,
+	"rideOnKeptSegmentSQL":                  true,
+	"visibleSegmentAccessSQL":               true,
+	"visibleSegmentAccessWithScopesSQL":     true,
+	"readableSegmentSQL":                    true,
+	"VisibleSegmentAccessForCurrentUserSQL": true,
+	"visibleTargetObjectSQL":                true,
+	"visibleTargetCollectionSQL":            true,
+	"targetObjectVisibilityWhere":           true,
+	"targetCollectionVisibilityWhere":       true,
+	"publicCollectionMemberSQL":             true,
+	"overlayVisibilitySQL":                  true,
+}
+
+// A new query on shared content uses one of the rules, or says here why it can
+// do without. Like the test for efforts, it looks at whole functions.
+func TestEveryReaderOfSharedContentHasTheRule(t *testing.T) {
+	readRe := tableReadRe("segments", "route_course_publications", "target_places", "target_regions", "target_collections",
+		"target_object_search_projection", "target_collection_summary_projection", "target_reports", "target_user_content",
+		"target_activity_observations", "governance_scopes", "governance_scope_target_bindings", "governance_actor_target_projection",
+		"object_access_scopes", "object_access_grants", "segment_versions")
+	found := map[string]bool{}
+	forEachTableReader(t, readRe, contentRuleFunc, func(key string, rule bool) {
+		found[key] = !rule
+		if _, ok := contentReadersWithoutRule[key]; !rule && !ok {
+			t.Errorf("%s reads shared content without a rule for deleted accounts; use one or add it to contentReadersWithoutRule", key)
+		}
+	})
+	for key := range contentReadersWithoutRule {
+		if !found[key] {
+			t.Errorf("%s no longer reads shared content without the rule; remove it from contentReadersWithoutRule", key)
+		}
+	}
+}

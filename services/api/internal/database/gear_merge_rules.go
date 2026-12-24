@@ -143,7 +143,7 @@ func planGearRuleRewrite(ctx context.Context, tx pgx.Tx, userID string, r model.
 		return nil, false, nil
 	}
 	normalized := rw.after
-	if err := normalizeForWrite(ctx, tx, userID, &normalized); err != nil {
+	if err := normalizeForWrite(ctx, tx, userID, &normalized, &rw.before); err != nil {
 		return nil, false, nil
 	}
 	return &rw, true, nil

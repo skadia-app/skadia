@@ -28,6 +28,12 @@ func scanSegmentEffort(row pgx.Row, e *model.SegmentEffort, extra ...any) error 
 	return row.Scan(append(fields, extra...)...)
 }
 
+// rideOnKeptSegmentSQL leaves out a rider's efforts on segments that went with
+// somebody else's deleted account. They stay stored for when it is restored.
+func rideOnKeptSegmentSQL(efforts, segments string) string {
+	return "(" + segments + ".created_by = " + efforts + ".user_id OR " + segmentKeptSQL(segments) + ")"
+}
+
 func (db *DB) GetActivitySegmentEfforts(ctx context.Context, activityID string) ([]model.SegmentEffort, error) {
 	rows, err := db.Pool.Query(ctx, `
 		WITH ranked AS (
@@ -57,6 +63,7 @@ func (db *DB) GetActivitySegmentEfforts(ctx context.Context, activityID string) 
 		LEFT JOIN gear g ON g.id = se.gear_id AND g.user_id = se.user_id
 		WHERE se.activity_id = $1
 		  AND se.superseded_at IS NULL
+		  AND `+rideOnKeptSegmentSQL("se", "s")+`
 		)
 		SELECT id, segment_id, segment_version_id, activity_id,
 		       user_id, started_at, elapsed_time_s,
@@ -131,6 +138,7 @@ func (db *DB) GetActivitySegmentEffortHistory(ctx context.Context, activityID, s
 		LEFT JOIN gear g ON g.id = se.gear_id AND g.user_id = se.user_id
 		WHERE se.activity_id = $1
 		  AND se.segment_id = $2
+		  AND `+rideOnKeptSegmentSQL("se", "s")+`
 		ORDER BY se.started_at ASC, se.created_at ASC, se.id ASC`, activityID, segmentID)
 	if err != nil {
 		return nil, fmt.Errorf("get activity segment effort history: %w", err)
@@ -258,6 +266,7 @@ func (db *DB) GetUserSegmentPRs(ctx context.Context, userID string) ([]model.Seg
 		  AND se.personal_rank IS NOT NULL
 		  AND se.personal_rank <= 3
 		  AND se.superseded_at IS NULL
+		  AND `+rideOnKeptSegmentSQL("se", "s")+`
 		ORDER BY s.name ASC, se.personal_rank ASC`,
 		userID)
 	if err != nil {
@@ -304,6 +313,7 @@ func (db *DB) GetUserGlobalTopSegmentEfforts(ctx context.Context, userID string)
 		  AND se.rank_overall <= 10
 		  AND se.in_leaderboard = true
 		  AND se.superseded_at IS NULL
+		  AND `+rideOnKeptSegmentSQL("se", "s")+`
 		ORDER BY se.rank_overall ASC, s.name ASC`,
 		userID)
 	if err != nil {

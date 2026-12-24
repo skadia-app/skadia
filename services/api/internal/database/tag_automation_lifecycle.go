@@ -524,7 +524,7 @@ func planMergeTagRulesTx(
 			conflicts = append(conflicts, TagMergeRuleConflict{ID: orig.ID, Name: orig.Name, Reason: mergeRuleConflictReason(err)})
 			continue
 		}
-		if err := normalizeForWrite(ctx, tx, userID, &next); err != nil {
+		if err := normalizeForWrite(ctx, tx, userID, &next, &orig); err != nil {
 			conflicts = append(conflicts, TagMergeRuleConflict{ID: orig.ID, Name: orig.Name, Reason: mergeRuleConflictReason(err)})
 			continue
 		}

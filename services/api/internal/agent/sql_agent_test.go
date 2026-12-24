@@ -54,6 +54,8 @@ func TestValidateSQLRejectsUnsafeQueries(t *testing.T) {
 		"SELECT query_to_xml_and_xmlschema('SELECT 1', true, true, '')",
 		"SELECT dblink('dbname=skadia', 'SELECT 1')",
 		"SELECT skadia_current_user_can_view_access_scope('00000000-0000-0000-0000-000000000000'::uuid)",
+		"SELECT skadia_accounts_with_visible_segments()",
+		"SELECT * FROM skadia_accounts_with_visible_segments()",
 		"SELECT nextval('activities_id_seq')",
 		"SELECT currval('activities_id_seq')",
 		"SELECT lo_create(1234)",

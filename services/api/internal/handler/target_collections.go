@@ -130,7 +130,7 @@ func (h *Handler) UpdateTargetCollectionMember(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return
 	}
-	member, err := h.DB.UpdateTargetCollectionMember(r.Context(), userID, chi.URLParam(r, "id"), chi.URLParam(r, "member_id"), input)
+	member, err := h.DB.UpdateTargetCollectionMember(r.Context(), userID, middleware.GetIsAdmin(r.Context()), chi.URLParam(r, "id"), chi.URLParam(r, "member_id"), input)
 	if handleTargetHandlerErr(w, r, err) {
 		return
 	}

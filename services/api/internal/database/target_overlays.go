@@ -138,7 +138,11 @@ func validateTargetOverlayVersion(ctx context.Context, q Querier, subjectKind, s
 	return nil
 }
 
-func (db *DB) CanViewTargetOverlaySubject(ctx context.Context, userID, subjectKind, subjectID string, visibleScopes []string) (bool, error) {
+// CanViewTargetOverlaySubject decides who sees the reports, observations and
+// comments on an object. seesDeleted is set for administrators: unlike
+// elsewhere they see no private objects of others here, but still what deleted
+// accounts shared.
+func (db *DB) CanViewTargetOverlaySubject(ctx context.Context, userID string, seesDeleted bool, subjectKind, subjectID string, visibleScopes []string) (bool, error) {
 	subjectKind = strings.TrimSpace(subjectKind)
 	subjectID = strings.TrimSpace(subjectID)
 	if err := validateOverlaySubjectKind(subjectKind); err != nil {
@@ -149,13 +153,13 @@ func (db *DB) CanViewTargetOverlaySubject(ctx context.Context, userID, subjectKi
 	}
 	switch subjectKind {
 	case "course":
-		return targetCourseVisible(ctx, db, subjectID, userID, visibleScopes)
+		return targetCourseVisible(ctx, db, subjectID, userID, seesDeleted, visibleScopes)
 	case "route_publication":
-		return targetRoutePublicationVisible(ctx, db, subjectID, userID, visibleScopes)
+		return targetRoutePublicationVisible(ctx, db, subjectID, userID, seesDeleted, visibleScopes)
 	case "place", "region":
-		return targetObjectVisibleByProjection(ctx, db, subjectKind, subjectID, userID, visibleScopes)
+		return targetObjectVisibleByProjection(ctx, db, subjectKind, subjectID, userID, seesDeleted, visibleScopes)
 	case "collection":
-		return targetCollectionVisibleBySummary(ctx, db, subjectID, userID, visibleScopes)
+		return targetCollectionVisibleBySummary(ctx, db, subjectID, userID, seesDeleted, visibleScopes)
 	default:
 		return false, nil
 	}
@@ -165,7 +169,7 @@ func (db *DB) targetOverlayVisibleScopesForUser(ctx context.Context, userID stri
 	if strings.TrimSpace(userID) == "" {
 		return []string{}, nil
 	}
-	scopes, err := db.ResolveVisibleAccessScopes(ctx, userID, nil, nil)
+	scopes, err := db.ResolveVisibleAccessScopes(ctx, userID, false, nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -250,6 +254,7 @@ func (db *DB) validateTargetOverlayAccessScopeForSubject(ctx context.Context, ac
 			FROM object_access_scopes s
 			WHERE s.id = $1
 			  AND s.owner_kind = 'user'
+			  AND `+noDeletedAccountSQL("s.owner_user_id")+`
 			  AND (
 			      s.owner_user_id = $2::uuid
 			      OR (
@@ -342,7 +347,7 @@ func (db *DB) CreateTargetReport(ctx context.Context, userID string, input model
 	if err != nil {
 		return nil, err
 	}
-	visible, err := db.CanViewTargetOverlaySubject(ctx, userID, input.SubjectKind, input.SubjectID, scopes)
+	visible, err := db.CanViewTargetOverlaySubject(ctx, userID, false, input.SubjectKind, input.SubjectID, scopes)
 	if err != nil {
 		return nil, err
 	}
@@ -519,7 +524,7 @@ func insertTargetReportStatusTx(ctx context.Context, tx pgx.Tx, userID, reportID
 }
 
 func (db *DB) ListTargetReportStatusEvents(ctx context.Context, userID, reportID string) ([]model.TargetReportStatusEvent, error) {
-	report, err := db.GetTargetReport(ctx, userID, reportID, nil)
+	report, err := db.GetTargetReport(ctx, userID, false, reportID, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -544,19 +549,16 @@ func (db *DB) ListTargetReportStatusEvents(ctx context.Context, userID, reportID
 	return events, rows.Err()
 }
 
-func (db *DB) GetTargetReport(ctx context.Context, userID, reportID string, visibleScopes []string) (*model.TargetReport, error) {
+func (db *DB) GetTargetReport(ctx context.Context, userID string, seesDeleted bool, reportID string, visibleScopes []string) (*model.TargetReport, error) {
 	reportID = strings.TrimSpace(reportID)
 	if reportID == "" {
 		return nil, fmt.Errorf("%w: report id is required", ErrTargetOverlayValidation)
 	}
-	report, err := scanTargetReportRow(db.Pool.QueryRow(ctx, targetReportSelectSQL()+` WHERE r.id = $1`, reportID))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrTargetNotFound
-	}
+	report, err := db.loadTargetReport(ctx, userID, seesDeleted, reportID)
 	if err != nil {
 		return nil, err
 	}
-	if ok, err := db.canReadOverlayRow(ctx, userID, report.SubjectKind, report.SubjectID, report.Visibility, report.AccessScopeID, report.AuthorUserID, visibleScopes); err != nil {
+	if ok, err := db.canReadOverlayRow(ctx, userID, seesDeleted, report.SubjectKind, report.SubjectID, report.Visibility, report.AccessScopeID, report.AuthorUserID, visibleScopes); err != nil {
 		return nil, err
 	} else if !ok {
 		return nil, ErrTargetNotFound
@@ -570,12 +572,27 @@ func (db *DB) GetTargetReport(ctx context.Context, userID, reportID string, visi
 	return report, nil
 }
 
-func (db *DB) GetTargetReportForManagement(ctx context.Context, reportID string) (*model.TargetReport, error) {
+func (db *DB) GetTargetReportForManagement(ctx context.Context, userID string, isAdmin bool, reportID string) (*model.TargetReport, error) {
 	reportID = strings.TrimSpace(reportID)
 	if reportID == "" {
 		return nil, fmt.Errorf("%w: report id is required", ErrTargetOverlayValidation)
 	}
-	report, err := scanTargetReportRow(db.Pool.QueryRow(ctx, targetReportSelectSQL()+` WHERE r.id = $1`, reportID))
+	return db.loadTargetReport(ctx, userID, isAdmin, reportID)
+}
+
+// loadTargetReport reads a report whatever its visibility. To others than
+// administrators, one by a deleted account or on an object of one does not
+// exist.
+func (db *DB) loadTargetReport(ctx context.Context, userID string, isAdmin bool, reportID string) (*model.TargetReport, error) {
+	var userArg any
+	if strings.TrimSpace(userID) != "" {
+		userArg = strings.TrimSpace(userID)
+	}
+	report, err := scanTargetReportRow(db.Pool.QueryRow(ctx, targetReportSelectSQL()+`
+		WHERE r.id = $1
+		  AND (r.author_user_id = $2::uuid OR `+keptForViewerSQL("$3::boolean", noDeletedAccountSQL("r.author_user_id"))+`)
+		  AND `+keptForViewerSQL("$3::boolean", targetKeptSQL("r.overlay_subject_kind", "r.subject_id")),
+		reportID, userArg, isAdmin))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrTargetNotFound
 	}
@@ -591,7 +608,7 @@ func (db *DB) ListTargetReports(ctx context.Context, params model.ListTargetRepo
 			return nil, err
 		}
 	}
-	if ok, err := db.CanViewTargetOverlaySubject(ctx, params.UserID, params.SubjectKind, params.SubjectID, params.VisibleAccessScopeIDs); err != nil {
+	if ok, err := db.CanViewTargetOverlaySubject(ctx, params.UserID, params.Admin, params.SubjectKind, params.SubjectID, params.VisibleAccessScopeIDs); err != nil {
 		return nil, err
 	} else if !ok {
 		return nil, nil
@@ -641,7 +658,7 @@ func (db *DB) CreateTargetActivityObservation(ctx context.Context, actor model.T
 		if err != nil {
 			return nil, err
 		}
-		visible, err := db.CanViewTargetOverlaySubject(ctx, actor.UserID, input.SubjectKind, input.SubjectID, scopes)
+		visible, err := db.CanViewTargetOverlaySubject(ctx, actor.UserID, false, input.SubjectKind, input.SubjectID, scopes)
 		if err != nil {
 			return nil, err
 		}
@@ -747,7 +764,7 @@ func validateCreateTargetObservationInput(input model.CreateTargetActivityObserv
 }
 
 func (db *DB) ListTargetActivityObservations(ctx context.Context, params model.ListTargetActivityObservationsParams) ([]model.TargetActivityObservation, error) {
-	if ok, err := db.CanViewTargetOverlaySubject(ctx, params.UserID, params.SubjectKind, params.SubjectID, params.VisibleAccessScopeIDs); err != nil {
+	if ok, err := db.CanViewTargetOverlaySubject(ctx, params.UserID, params.Admin, params.SubjectKind, params.SubjectID, params.VisibleAccessScopeIDs); err != nil {
 		return nil, err
 	} else if !ok {
 		return nil, nil
@@ -868,7 +885,7 @@ func (db *DB) CreateTargetUserContent(ctx context.Context, userID string, input 
 	if err != nil {
 		return nil, err
 	}
-	if ok, err := db.CanViewTargetOverlaySubject(ctx, userID, input.SubjectKind, input.SubjectID, scopes); err != nil {
+	if ok, err := db.CanViewTargetOverlaySubject(ctx, userID, false, input.SubjectKind, input.SubjectID, scopes); err != nil {
 		return nil, err
 	} else if !ok {
 		return nil, ErrTargetNotFound
@@ -973,7 +990,7 @@ func (db *DB) ListTargetUserContent(ctx context.Context, params model.ListTarget
 			return nil, err
 		}
 	}
-	if ok, err := db.CanViewTargetOverlaySubject(ctx, params.UserID, params.SubjectKind, params.SubjectID, params.VisibleAccessScopeIDs); err != nil {
+	if ok, err := db.CanViewTargetOverlaySubject(ctx, params.UserID, params.Admin, params.SubjectKind, params.SubjectID, params.VisibleAccessScopeIDs); err != nil {
 		return nil, err
 	} else if !ok {
 		return nil, nil
@@ -1058,26 +1075,49 @@ func (db *DB) RebuildTargetOverlaySummary(ctx context.Context, subjectKind, subj
 	return tx.Commit(ctx)
 }
 
+// lockTargetSummaryTx lets only one transaction at a time rebuild a stored
+// summary, or one that began earlier could overwrite it with what it had read
+// before the other's change.
+func lockTargetSummaryTx(ctx context.Context, tx pgx.Tx, summary string) error {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, summary); err != nil {
+		return fmt.Errorf("lock target summary: %w", err)
+	}
+	return nil
+}
+
+// rebuildTargetOverlaySummaryTx stores the public numbers of an object. They
+// leave out deleted accounts; the counting refresh calls this when an account
+// is deleted or restored. A transaction that rebuilds several objects sorts
+// them, since each one stays locked until it ends.
 func rebuildTargetOverlaySummaryTx(ctx context.Context, tx pgx.Tx, subjectKind, subjectID string, targetVersionID *string) error {
 	if err := validateOverlaySubjectKind(subjectKind); err != nil {
 		return err
 	}
+	version := ""
+	if targetVersionID != nil {
+		version = *targetVersionID
+	}
+	if err := lockTargetSummaryTx(ctx, tx, "target_overlay_summary:"+subjectKind+":"+subjectID+":"+version); err != nil {
+		return err
+	}
 	var summary model.TargetOverlaySummary
 	if err := tx.QueryRow(ctx, `
-		WITH latest_status AS (
-			SELECT DISTINCT ON (report_id) report_id, status, created_at
-			FROM target_report_status_events
-			ORDER BY report_id, created_at DESC, id DESC
-		),
-		public_reports AS (
+		WITH public_reports AS (
 			SELECT r.*
 			FROM target_reports r
-			JOIN latest_status ls ON ls.report_id = r.id
+			JOIN LATERAL (
+				SELECT status
+				FROM target_report_status_events e
+				WHERE e.report_id = r.id
+				ORDER BY e.created_at DESC, e.id DESC
+				LIMIT 1
+			) ls ON true
 			WHERE r.overlay_subject_kind = $1
 			  AND r.subject_id = $2
 			  AND r.target_version_id IS NOT DISTINCT FROM $3
 			  AND r.visibility = 'public'
 			  AND r.moderation_state = 'visible'
+			  AND `+noDeletedAccountSQL("r.author_user_id")+`
 			  AND ls.status IN ('open', 'informational')
 			  AND (r.valid_from IS NULL OR r.valid_from <= NOW())
 			  AND (r.valid_until IS NULL OR r.valid_until >= NOW())
@@ -1098,6 +1138,7 @@ func rebuildTargetOverlaySummaryTx(ctx context.Context, tx pgx.Tx, subjectKind, 
 			  AND visibility = 'public'
 			  AND superseded_at IS NULL
 			  AND activity_id IS NULL
+			  AND `+noDeletedAccountSQL("user_id")+`
 		),
 		public_content AS (
 			SELECT content_kind, payload
@@ -1108,6 +1149,7 @@ func rebuildTargetOverlaySummaryTx(ctx context.Context, tx pgx.Tx, subjectKind, 
 			  AND visibility = 'public'
 			  AND moderation_state = 'visible'
 			  AND deleted_at IS NULL
+			  AND `+accountNotDeletedSQL("user_id")+`
 		)
 		SELECT
 			(SELECT COUNT(*)::int FROM public_reports),
@@ -1210,8 +1252,8 @@ func (db *DB) GetTargetOverlaySummary(ctx context.Context, subjectKind, subjectI
 	return summary, nil
 }
 
-func (db *DB) GetTargetOverlaySummaryForViewer(ctx context.Context, userID, subjectKind, subjectID string, targetVersionID *string, visibleScopes []string) (*model.TargetOverlaySummary, error) {
-	if ok, err := db.CanViewTargetOverlaySubject(ctx, userID, subjectKind, subjectID, visibleScopes); err != nil {
+func (db *DB) GetTargetOverlaySummaryForViewer(ctx context.Context, userID string, seesDeleted bool, subjectKind, subjectID string, targetVersionID *string, visibleScopes []string) (*model.TargetOverlaySummary, error) {
+	if ok, err := db.CanViewTargetOverlaySubject(ctx, userID, seesDeleted, subjectKind, subjectID, visibleScopes); err != nil {
 		return nil, err
 	} else if !ok {
 		return nil, ErrTargetNotFound
@@ -1219,8 +1261,8 @@ func (db *DB) GetTargetOverlaySummaryForViewer(ctx context.Context, userID, subj
 	return db.GetTargetOverlaySummary(ctx, subjectKind, subjectID, targetVersionID)
 }
 
-func (db *DB) canReadOverlayRow(ctx context.Context, userID, subjectKind, subjectID, visibility string, accessScopeID, ownerUserID *string, visibleScopes []string) (bool, error) {
-	targetVisible, err := db.CanViewTargetOverlaySubject(ctx, userID, subjectKind, subjectID, visibleScopes)
+func (db *DB) canReadOverlayRow(ctx context.Context, userID string, seesDeleted bool, subjectKind, subjectID, visibility string, accessScopeID, ownerUserID *string, visibleScopes []string) (bool, error) {
+	targetVisible, err := db.CanViewTargetOverlaySubject(ctx, userID, seesDeleted, subjectKind, subjectID, visibleScopes)
 	if err != nil || !targetVisible {
 		return targetVisible, err
 	}
@@ -1239,18 +1281,8 @@ func (db *DB) canReadOverlayRow(ctx context.Context, userID, subjectKind, subjec
 		}
 		var exists bool
 		if err := db.Pool.QueryRow(ctx, `
-			SELECT EXISTS (
-				SELECT 1
-				FROM object_access_scopes s
-				JOIN object_access_grants g ON g.access_scope_id = s.id
-				WHERE s.id = $1
-				  AND s.revoked_at IS NULL
-				  AND g.revoked_at IS NULL
-				  AND g.permission = 'view'
-				  AND g.principal_kind = 'user'
-				  AND g.principal_user_id = $2
-			)
-		`, *accessScopeID, userID).Scan(&exists); err != nil {
+			SELECT `+viewGrantSQL("$1", "$2", "$3::boolean")+`
+		`, *accessScopeID, userID, seesDeleted).Scan(&exists); err != nil {
 			return false, err
 		}
 		return exists, nil
@@ -1261,6 +1293,9 @@ func (db *DB) canReadOverlayRow(ctx context.Context, userID, subjectKind, subjec
 	}
 }
 
+// overlayVisibilitySQL limits reports, observations and user content to the
+// viewer's own and those shared with them. What a deleted account wrote is left
+// to administrators.
 func overlayVisibilitySQL(alias, userColumn, userID string, visibleScopes []string, admin bool, args *[]any) string {
 	if admin {
 		return ""
@@ -1274,10 +1309,12 @@ func overlayVisibilitySQL(alias, userColumn, userID string, visibleScopes []stri
 	*args = append(*args, visibleScopes)
 	scopeRef := fmt.Sprintf("$%d::uuid[]", len(*args))
 	return fmt.Sprintf(` AND (
-		%[1]s.visibility = 'public'
-		OR %[1]s.%[4]s = %[2]s
-		OR (%[1]s.visibility = 'shared' AND %[1]s.access_scope_id = ANY(%[3]s))
-	)`, alias, userRef, scopeRef, userColumn)
+		%[1]s.%[4]s = %[2]s
+		OR ((
+			%[1]s.visibility = 'public'
+			OR (%[1]s.visibility = 'shared' AND %[1]s.access_scope_id = ANY(%[3]s))
+		) AND %[5]s)
+	)`, alias, userRef, scopeRef, userColumn, noDeletedAccountSQL(alias+"."+userColumn))
 }
 
 func liveActivityAuthorizationSQL(alias, userID string, admin bool, args *[]any) string {

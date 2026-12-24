@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -21,6 +22,8 @@ type PublishedCourseFilters struct {
 	HasVariants           *bool
 	VisibilityMode        string
 	VisibleAccessScopeIDs []string
+	// SeesDeleted also lists what deleted accounts shared, for administrators.
+	SeesDeleted bool
 }
 
 func (db *DB) ListPublishedRouteCourses(ctx context.Context, userID string, limit, offset int, filter PublishedCourseFilters) ([]model.PublishedRouteCourse, error) {
@@ -40,15 +43,16 @@ func (db *DB) ListPublishedRouteCourses(ctx context.Context, userID string, limi
 		args = append(args, filter.VisibleAccessScopeIDs)
 		scopeExpr = fmt.Sprintf("$%d::uuid[]", len(args))
 	}
+	seesDeleted := strconv.FormatBool(filter.SeesDeleted)
 	where := []string{
 		"p.subject_kind = 'published_course'",
 		"rcp.publication_state = 'published'",
 		"p.visibility = s.visibility",
 		"p.access_scope_id IS NOT DISTINCT FROM s.access_scope_id",
+		visibleSegmentAccessWithScopesSQL("s", "$1", "false", seesDeleted, scopeExpr),
 	}
 	switch strings.TrimSpace(filter.VisibilityMode) {
 	case "", "visible_to_me":
-		where = append(where, visibleSegmentAccessWithScopesSQL("s", "$1", "false", scopeExpr))
 	case "public", "public_only":
 		where = append(where, "s.visibility = 'public'")
 	case "owner", "owner_private":
@@ -59,7 +63,7 @@ func (db *DB) ListPublishedRouteCourses(ctx context.Context, userID string, limi
 	case "shared":
 		where = append(where, "s.created_by = $1 AND s.visibility = 'shared'")
 	case "shared_visible_to_me":
-		where = append(where, sharedSegmentAccessWithScopesSQL("s", "$1", "false", scopeExpr))
+		where = append(where, "s.visibility = 'shared'")
 	default:
 		return nil, fmt.Errorf("%w: invalid published-course visibility mode", ErrRoutePublicationValidation)
 	}
@@ -150,7 +154,7 @@ func (db *DB) ListPublishedRouteCourses(ctx context.Context, userID string, limi
 					OR rcr.target_course_segment_id = rcp.course_segment_id
 				)
 				  AND rcr.relation_type = 'variant_of'
-				  AND `+visibleSegmentAccessWithScopesSQL("related_s", "$1", "false", scopeExpr)+`
+				  AND `+visibleSegmentAccessWithScopesSQL("related_s", "$1", "false", seesDeleted, scopeExpr)+`
 			) AS has_variants
 		) variants ON true
 		WHERE %s

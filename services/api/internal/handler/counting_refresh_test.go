@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -651,6 +652,56 @@ func TestCountingRefresh_DeletedAccount(t *testing.T) {
 	e.wantRanks(map[string]int{gone: 1, other: 2})
 	if counts(shared) != 2 || counts(alone) != 1 || e.load() != 40 || !e.heat(gone) {
 		t.Fatalf("restored: %d and %d efforts, load %v, heat %v", counts(shared), counts(alone), e.load(), e.heat(gone))
+	}
+}
+
+// The job also rebuilds the stored numbers of what the account wrote about and
+// of the collections its objects are in.
+func TestCountingRefresh_DeletedAccountSummaries(t *testing.T) {
+	e := newCountingEnv(t)
+	owner := insertTestUser(t, e.db.Pool)
+	place, collection := uuid.NewString(), uuid.NewString()
+	t.Cleanup(func() {
+		for _, sql := range []string{
+			`DELETE FROM target_overlay_summary_projection WHERE subject_id = $1`,
+			`DELETE FROM target_places WHERE id = $1`,
+			`DELETE FROM target_collections WHERE id = $1`,
+		} {
+			for _, id := range []string{place, collection} {
+				if _, err := e.db.Pool.Exec(context.Background(), sql, id); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+	})
+	e.exec(`INSERT INTO target_places (id, owner_user_id, name, place_kind, geom, visibility, origin_key)
+		VALUES ($1, $2, 'Test place', 'custom', ST_SetSRID(ST_MakePoint(10, 1), 4326), 'public', 'test')`, place, e.user)
+	e.exec(`INSERT INTO target_collections (id, owner_user_id, name, collection_kind, visibility, origin_key)
+		VALUES ($1, $2, 'Test tour', 'custom', 'public', 'test')`, collection, owner)
+	e.exec(`INSERT INTO target_collection_members (collection_id, member_kind, member_id, origin_key) VALUES ($1, 'place', $2, 'test')`, collection, place)
+	e.exec(`INSERT INTO target_user_content (overlay_subject_kind, subject_id, user_id, content_kind, payload, visibility)
+		VALUES ('collection', $1, $2, 'comment', '{"text":"Test"}', 'public')`, collection, e.user)
+	if err := e.db.RebuildTargetOverlaySummary(t.Context(), "collection", collection, nil); err != nil {
+		t.Fatal(err)
+	}
+	e.settle()
+	for _, step := range []struct {
+		sql  string
+		want int
+	}{
+		{`UPDATE users SET deleted_at = now(), is_active = false WHERE id = $1`, 0},
+		{`UPDATE users SET deleted_at = NULL, is_active = true WHERE id = $1`, 1},
+	} {
+		e.exec(step.sql, e.user)
+		if _, err := e.db.EnsureCountingRefreshJobs(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		drainCountingRefresh(t, e.h, e.user)
+		comments := e.count(`SELECT public_comment_count FROM target_overlay_summary_projection WHERE subject_id = $1`, collection)
+		members := e.count(`SELECT owner_member_count FROM target_collection_summary_projection WHERE collection_id = $1`, collection)
+		if comments != step.want || members != step.want || e.pending() != 0 {
+			t.Errorf("%s: %d comments, %d members, %d changes left; want %d, %d and 0", step.sql, comments, members, e.pending(), step.want, step.want)
+		}
 	}
 }
 

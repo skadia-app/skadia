@@ -181,6 +181,7 @@ func (h *Handler) ListRoutePublications(w http.ResponseWriter, r *http.Request) 
 		SubType:               q.Get("sub_type"),
 		VisibilityMode:        q.Get("visibility_mode"),
 		VisibleAccessScopeIDs: scopes,
+		SeesDeleted:           middleware.GetIsAdmin(r.Context()),
 	}
 	var err error
 	if filter.SACMaxRank, err = parseOptionalIntPointer(q.Get("sac_max_rank")); err != nil {

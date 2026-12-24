@@ -125,7 +125,11 @@ func buildQuerySegmentsSQL(userID string, args querySegmentsArgs) (string, []any
 	if err != nil {
 		return "", nil, err
 	}
-	segmentConditions := []string{"(s.created_by = $1::uuid OR s.visibility = 'public')"}
+	// Of what the account may see, only its own and public segments.
+	segmentConditions := []string{
+		"(s.created_by = $1::uuid OR s.visibility = 'public')",
+		database.VisibleSegmentAccessForCurrentUserSQL("s"),
+	}
 	var effortConditions []string
 	params := []any{userID}
 	if strings.TrimSpace(args.Query) != "" {

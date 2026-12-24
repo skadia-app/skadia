@@ -19,6 +19,8 @@ import (
 // its own transaction, whatever code made it; one counting_refresh job per
 // user works through them and refreshes what is stored: heatmap rows, gear
 // totals, segment ranks, the training load curve and the analytics cache.
+// Deleting and restoring an account also changes the numbers of the objects it
+// wrote about and of the collections its objects are in.
 
 const (
 	// countingRefreshBatch is the number of changes a job handles at once.
@@ -218,6 +220,13 @@ func (c *countingRun) refresh(batch database.CountingBatch) error {
 		return c.h.refreshCrossActivityResults(ctx, userID, batch.SegmentIDs, false)
 	}); err != nil {
 		return err
+	}
+	for _, summary := range batch.Summaries {
+		if err := c.step("summary "+summary.String(), func() []error {
+			return wrapStep("summary of "+summary.String(), db.RefreshCountingSummary(ctx, summary))
+		}); err != nil {
+			return err
+		}
 	}
 	if batch.CurveDue {
 		if err := c.step("curve", func() []error {
