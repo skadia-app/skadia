@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -86,6 +87,27 @@ const heldSessionLocksSQL = `
 	FROM pg_locks
 	WHERE locktype = 'advisory' AND granted AND objsubid = 1
 	  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`
+
+// sessionLockQuerier is the part of a connection or a pool that
+// AnySessionLockHeld needs.
+type sessionLockQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// AnySessionLockHeld reports whether any session holds an advisory lock on
+// one of keys in the current database. It serves a process that reacts to
+// the session lock of another, for example work that leaves the tables to a
+// running import. A lock on the same key that ends with its transaction and
+// a shared lock count as well.
+func AnySessionLockHeld(ctx context.Context, db sessionLockQuerier, keys []int64) (bool, error) {
+	var held bool
+	if err := db.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM (`+heldSessionLocksSQL+`) h WHERE h.key = ANY($1))`,
+		keys).Scan(&held); err != nil {
+		return false, err
+	}
+	return held, nil
+}
 
 // Unlock releases the lock and returns the connection to the pool. When the
 // release fails it closes the backend session, so the lock cannot leak into a

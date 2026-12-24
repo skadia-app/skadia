@@ -205,6 +205,62 @@ func TestSessionLockHeld(t *testing.T) {
 	}
 }
 
+// Advisory locks are kept apart per database: a lock on the same key in
+// another database of the server is not a lock of this one.
+func TestAnySessionLockHeld(t *testing.T) {
+	pool := testdb.Open(t)
+	keys := []int64{testLockKey, -testLockKey}
+	anyHeld := func() bool {
+		t.Helper()
+		held, err := dbutil.AnySessionLockHeld(t.Context(), pool, keys)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return held
+	}
+	if anyHeld() {
+		t.Fatal("a key counts as held before any lock was taken")
+	}
+
+	// The maintenance database of a default server. All test databases of
+	// the server share it, so another test run may hold the key there for a
+	// moment.
+	cfg, err := pgxpool.ParseConfig(testdb.RequireSafeDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ConnConfig.Database = "postgres"
+	cfg.MaxConns = 1
+	elsewhere, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(elsewhere.Close)
+	foreign, err := dbutil.WaitSessionLock(t.Context(), elsewhere, testLockKey, "other database", quickWait)
+	if err != nil {
+		t.Fatalf("lock in the other database: %v", err)
+	}
+	defer foreign.Unlock()
+	if anyHeld() {
+		t.Fatal("a lock in another database counts as held")
+	}
+
+	own, err := dbutil.TrySessionLock(t.Context(), pool, -testLockKey, "own database")
+	if err != nil || own == nil {
+		t.Fatalf("lock in the own database: %v, %v", own, err)
+	}
+	defer own.Unlock()
+	if !anyHeld() {
+		t.Fatal("a lock of another session in the own database does not count as held")
+	}
+	if !own.Unlock() {
+		t.Fatal("release not confirmed")
+	}
+	if anyHeld() {
+		t.Fatal("a key counts as held after its release")
+	}
+}
+
 // The work that a lock protects runs on its connection, so it must fail as
 // soon as the session is gone and the lock is free for others.
 func TestSessionLockEndsWithItsSession(t *testing.T) {

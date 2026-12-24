@@ -642,13 +642,8 @@ func regionImportRunning(ctx context.Context, conn *pgxpool.Conn) (bool, error) 
 	for i, region := range regions {
 		keys[i] = regionImportLockKey(region)
 	}
-	var held bool
-	if err := conn.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM pg_locks
-			WHERE locktype = 'advisory' AND granted AND objsubid = 1
-			  AND ((classid::bigint << 32) | objid::bigint) = ANY($1)
-		)`, keys).Scan(&held); err != nil {
+	held, err := dbutil.AnySessionLockHeld(ctx, conn, keys)
+	if err != nil {
 		return false, fmt.Errorf("check region import locks: %w", err)
 	}
 	return held, nil
