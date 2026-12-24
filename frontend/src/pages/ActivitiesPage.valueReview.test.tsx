@@ -98,6 +98,7 @@ function route(path: string): Promise<unknown> {
   if (path === '/activities/value-decisions/bulk') return Promise.resolve({ job_id: 'bulk-1', activities: 2 })
   if (path === '/value-jobs/bulk-1') return Promise.resolve(bulkJob())
   if (path === '/jobs/active') return Promise.resolve({ jobs: [], pending_enrichments: 0 })
+  if (path.startsWith('/fusion-queue')) return Promise.resolve({ items: [], computing: false })
   // Filter options, badges and the like: empty answers.
   return Promise.resolve([])
 }

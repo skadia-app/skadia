@@ -70,6 +70,25 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
+describe('cards of the recording groups', () => {
+  it('highlights no action, also while the editor needs a sport first', () => {
+    renderPanel(group('g1', member('a'), { ...member('b'), sport_type: 'hiking' }), group('g2', member('c')))
+    const buttons = screen.getAllByRole('button')
+    expect(buttons.filter(b => /(^|\s)bg-accent-DEFAULT(\s|$)/.test(b.className))).toEqual([])
+    const [blocked, open] = screen.getAllByRole('button', { name: text('duplicateReview.openEditor') })
+    expect(blocked).toBeDisabled()
+    expect(blocked).toHaveAttribute('title', text('duplicateReview.chooseSportFirstTitle'))
+    expect(open).toBeEnabled()
+    expect(screen.getByText(text('duplicateReview.groupedHint'))).toBeInTheDocument()
+  })
+
+  it('says that there are no groups yet', () => {
+    renderPanel()
+    expect(screen.getByText(text('duplicateReview.empty'))).toBeInTheDocument()
+    expect(screen.queryByText(text('duplicateReview.groupedHint'))).not.toBeInTheDocument()
+  })
+})
+
 describe('dissolving a group in the overview', () => {
   it('asks first, then removes the card without a success message', async () => {
     vi.mocked(dissolveRecordingGroup).mockResolvedValue(undefined)

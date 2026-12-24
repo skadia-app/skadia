@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import ActivityFilters from '@/components/ActivityFilters'
 import { Pill } from '@/components/ui/Pill'
+import { openPairCountLabel } from '@/lib/openFusionPairs'
 import type { useActivitiesListing } from './useActivitiesListing'
 
 const PAGE_SIZES = [20, 50, 100] as const
@@ -14,7 +15,7 @@ interface ActivityListHeaderProps {
     Listing,
     | 'activities'
     | 'total'
-    | 'fusionCount'
+    | 'openPairCount'
     | 'isFetching'
     | 'searchInput'
     | 'handleSearchChange'
@@ -35,7 +36,7 @@ export function ActivityListHeader({ listing }: ActivityListHeaderProps) {
   const {
     activities,
     total,
-    fusionCount,
+    openPairCount,
     isFetching,
     searchInput,
     handleSearchChange,
@@ -58,7 +59,7 @@ export function ActivityListHeader({ listing }: ActivityListHeaderProps) {
             {t('activities.page.total', { total: total.toLocaleString(i18n.language) })}
           </span>
         )}
-        {fusionCount > 0 && (
+        {openPairCount > 0 && (
           <Link to="/workshop/fusion">
             {/* active={false} (default): notification badge, not user selection.
                   Appearance is className-only, avoiding accent-border conflicts. */}
@@ -66,9 +67,12 @@ export function ActivityListHeader({ listing }: ActivityListHeaderProps) {
               as="span"
               size="sm"
               leftSlot={<span className="w-1.5 h-1.5 rounded-full bg-orange-500 inline-block" />}
-              className="bg-orange-100 text-orange-700 hover:bg-orange-200 dark:bg-orange-900/30 dark:text-orange-400 dark:hover:bg-orange-900/50 transition-colors"
+              className="whitespace-nowrap bg-orange-100 text-orange-700 hover:bg-orange-200 dark:bg-orange-900/30 dark:text-orange-400 dark:hover:bg-orange-900/50 transition-colors"
             >
-              {t('activities.page.fusionCandidates', { count: fusionCount })}
+              {t('activities.page.fusionCandidates', {
+                count: openPairCount,
+                displayCount: openPairCountLabel(openPairCount),
+              })}
             </Pill>
           </Link>
         )}

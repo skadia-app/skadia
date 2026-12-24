@@ -16,6 +16,7 @@ import DuplicateReviewPanel from '@/components/DuplicateReviewPanel'
 import FusionGroupContextDialog from '@/components/fusion/FusionGroupContextDialog'
 import { useGroupRecordings } from '@/components/fusion/useGroupRecordings'
 import { fusionPairGroups } from '@/lib/fusionPairGroups'
+import { OPEN_PAIRS_LIMIT, openPairCountLabel } from '@/lib/openFusionPairs'
 import { fmtDateCompact } from '@/lib/format'
 import { sportDetailLabel } from '@/lib/sportTaxonomy'
 import { isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
@@ -134,32 +135,31 @@ function CandidateRow({ c, onDismissed, grouping }: CandidateRowProps) {
         {/* A pair within one group is settled; only an outdated list shows it. */}
         {pair.relation !== 'same-group' && (
           <div className="flex flex-wrap items-center gap-2 sm:flex-shrink-0">
-            <button
-              onClick={handleFusionClick}
-              disabled={isGrouping}
-              className="cursor-pointer px-3 py-1.5 text-xs rounded-lg bg-accent-DEFAULT text-white hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-            >
-              {t('workshopOperations.fusionQueue.merge')}
-            </button>
             {pair.relation !== 'different-groups' && (
               <button
                 onClick={handleGroupOnly}
                 disabled={isGrouping}
-                className="cursor-pointer px-3 py-1.5 text-xs rounded-lg border border-neutral-300 dark:border-neutral-600 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                className="cursor-pointer px-3 py-1.5 text-xs font-medium rounded-lg bg-accent-DEFAULT text-white hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                 title={t('fusionGroupContext.groupOnlyHint')}
               >
-                {pair.relation === 'one-grouped'
-                  ? t('fusionGroupContext.groupOnly')
-                  : t('workshopOperations.fusionQueue.groupOnly')}
+                {t('workshopOperations.fusionQueue.groupOnly')}
               </button>
             )}
             <button
               onClick={handleDismiss}
               disabled={isGrouping}
-              className="cursor-pointer px-3 py-1.5 text-xs rounded-lg border border-neutral-300 dark:border-neutral-600 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              className="cursor-pointer px-3 py-1.5 text-xs font-medium rounded-lg border border-neutral-300 dark:border-neutral-600 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               title={t('workshopOperations.fusionQueue.dismissTitle')}
             >
               {t('workshopOperations.fusionQueue.dismiss')}
+            </button>
+            {/* A button in the look of a link: opens the form or a dialog, and waits while grouping. */}
+            <button
+              onClick={handleFusionClick}
+              disabled={isGrouping}
+              className="cursor-pointer py-1.5 text-xs text-accent-DEFAULT hover:underline disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {t('workshopOperations.fusionQueue.merge')}
             </button>
           </div>
         )}
@@ -193,9 +193,13 @@ export default function FusionQueuePage() {
   const groups = data ?? []
 
   const computingPollsRef = useRef(0)
-  const { data: queueData, isLoading: queueLoading } = useQuery({
+  const {
+    data: queueData,
+    isPending: queueLoading,
+    isError: queueFailed,
+  } = useQuery({
     queryKey: ['fusion-queue'],
-    queryFn: () => getFusionQueue(50),
+    queryFn: () => getFusionQueue(OPEN_PAIRS_LIMIT),
     refetchInterval: query => {
       if (!query.state.data?.computing) {
         computingPollsRef.current = 0
@@ -221,6 +225,7 @@ export default function FusionQueuePage() {
 
   function handleDismissed() {
     queryClient.invalidateQueries({ queryKey: ['fusion-queue'] })
+    queryClient.invalidateQueries({ queryKey: ['recording-groups-badge'] })
   }
 
   const rescan = useMutation({
@@ -242,19 +247,13 @@ export default function FusionQueuePage() {
   return (
     <div className="max-w-5xl mx-auto space-y-6 py-8 px-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
+        <div className="min-w-64 flex-1">
           <h1 className="text-2xl font-bold text-neutral-900 dark:text-neutral-100">
             {t('workshopOperations.fusionQueue.title')}
           </h1>
           <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
             {t('workshopOperations.fusionQueue.description')}
           </p>
-          {!isLoading && groups.length > 0 && (
-            <p className="mt-0.5 text-sm text-neutral-400 dark:text-neutral-500">
-              {t('workshopOperations.duplicateReview.groupCount', { count: groups.length })}{' '}
-              {t('workshopOperations.duplicateReview.reviewInstruction')}
-            </p>
-          )}
         </div>
         <button
           type="button"
@@ -266,44 +265,64 @@ export default function FusionQueuePage() {
         </button>
       </div>
 
-      {isLoading ? (
-        <div className="flex items-center justify-center py-12 text-neutral-400 text-sm">{t('common.loading')}</div>
-      ) : (
-        <DuplicateReviewPanel groups={groups} onDone={() => refetch()} />
-      )}
-
-      {/* Tier 2: GPS similarity candidates */}
-      {(queueLoading || queueItems.length > 0 || queueComputing) && (
-        <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-5">
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="text-sm font-semibold text-neutral-700 dark:text-neutral-300">
-              {t('workshopOperations.fusionQueue.gpsSimilarityPairs')}
-            </h2>
-            {queueComputing && (
-              <span className="text-xs text-neutral-400 animate-pulse">
-                {t('workshopOperations.fusionQueue.computing')}
+      <section
+        aria-labelledby="open-pairs-heading"
+        className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-5"
+      >
+        <div className="flex items-center justify-between gap-4">
+          <h2 id="open-pairs-heading" className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
+            {t('workshopOperations.fusionQueue.gpsSimilarityPairs')}{' '}
+            {queueItems.length > 0 && (
+              <span className="ml-1 text-sm font-normal text-neutral-500 dark:text-neutral-400">
+                {openPairCountLabel(queueItems.length)}
               </span>
             )}
-          </div>
-
-          {queueLoading ? (
-            <p className="text-xs text-neutral-400">{t('common.loading')}</p>
-          ) : queueItems.length === 0 ? (
-            <p className="text-xs text-neutral-400">{t('workshopOperations.fusionQueue.noGpsPairs')}</p>
-          ) : (
-            <div>
-              {queueItems.map(c => (
-                <CandidateRow
-                  key={`${c.activity_id_a}-${c.activity_id_b}`}
-                  c={c}
-                  onDismissed={handleDismissed}
-                  grouping={grouping}
-                />
-              ))}
-            </div>
+          </h2>
+          {queueComputing && (
+            <span className="text-xs text-neutral-400 animate-pulse">
+              {t('workshopOperations.fusionQueue.computing')}
+            </span>
           )}
         </div>
-      )}
+
+        {queueLoading && <p className="mt-2 text-sm text-neutral-400">{t('common.loading')}</p>}
+        {queueFailed && (
+          <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">
+            {t('workshopOperations.fusionQueue.loadFailed')}
+          </p>
+        )}
+        {queueData && !queueFailed && !queueComputing && queueItems.length === 0 && (
+          <p className="mt-2 text-sm text-neutral-500 dark:text-neutral-400">
+            {t('workshopOperations.fusionQueue.noGpsPairs')}
+          </p>
+        )}
+        {queueItems.length > 0 && (
+          <>
+            <p className="mt-1 mb-2 text-sm text-neutral-500 dark:text-neutral-400">
+              {t('workshopOperations.fusionQueue.openPairsHint')}
+            </p>
+            {queueItems.map(c => (
+              <CandidateRow
+                key={`${c.activity_id_a}-${c.activity_id_b}`}
+                c={c}
+                onDismissed={handleDismissed}
+                grouping={grouping}
+              />
+            ))}
+          </>
+        )}
+      </section>
+
+      <section aria-labelledby="recording-groups-heading">
+        <h2 id="recording-groups-heading" className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
+          {t('workshopOperations.duplicateReview.groupedTitle')}
+        </h2>
+        {isLoading ? (
+          <div className="flex items-center justify-center py-12 text-neutral-400 text-sm">{t('common.loading')}</div>
+        ) : (
+          <DuplicateReviewPanel groups={groups} onDone={() => refetch()} />
+        )}
+      </section>
     </div>
   )
 }

@@ -145,6 +145,10 @@ function GroupCard({ member, isRichest }: GroupCardProps) {
   )
 }
 
+// A group is settled, so none of its actions stands out.
+const CARD_BUTTON =
+  'flex-1 px-3 py-2.5 rounded-lg border border-neutral-300 dark:border-neutral-600 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-sm font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed'
+
 interface GroupItemProps {
   group: RecordingGroup
   onDissolved: () => void
@@ -259,10 +263,7 @@ function GroupItem({ group, onDissolved }: GroupItemProps) {
 
       {/* Buttons */}
       <div className="flex gap-3">
-        <button
-          onClick={() => navigate(`/activities/group/${group.id}`)}
-          className="flex-1 bg-accent-DEFAULT hover:bg-accent-600 text-white py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer"
-        >
+        <button onClick={() => navigate(`/activities/group/${group.id}`)} className={CARD_BUTTON}>
           {t('workshopOperations.duplicateReview.viewGroup')}
         </button>
         <button
@@ -279,14 +280,11 @@ function GroupItem({ group, onDissolved }: GroupItemProps) {
           }}
           disabled={editorDisabled}
           title={editorDisabled ? t('workshopOperations.duplicateReview.chooseSportFirstTitle') : undefined}
-          className="flex-1 bg-accent-DEFAULT hover:bg-accent-600 disabled:bg-neutral-300 dark:disabled:bg-neutral-700 disabled:text-neutral-500 disabled:cursor-not-allowed text-white py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer"
+          className={CARD_BUTTON}
         >
           {t('workshopOperations.duplicateReview.openEditor')}
         </button>
-        <button
-          onClick={() => setShowDissolveDialog(true)}
-          className="flex-1 border border-neutral-300 dark:border-neutral-600 hover:bg-neutral-50 dark:hover:bg-neutral-800 text-neutral-700 dark:text-neutral-300 py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer"
-        >
+        <button onClick={() => setShowDissolveDialog(true)} className={CARD_BUTTON}>
           {t('workshopOperations.recordingGroup.dissolveGroup')}
         </button>
       </div>
@@ -312,7 +310,7 @@ export default function DuplicateReviewPanel({ groups, onDone }: DuplicateReview
 
   if (visible.length === 0) {
     return (
-      <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 p-8 text-center">
+      <div className="mt-3 rounded-xl border border-neutral-200 dark:border-neutral-800 p-8 text-center">
         <p className="text-neutral-500 dark:text-neutral-400 text-sm">
           {t('workshopOperations.duplicateReview.empty')}
         </p>
@@ -322,9 +320,8 @@ export default function DuplicateReviewPanel({ groups, onDone }: DuplicateReview
 
   return (
     <div>
-      <p className="text-sm text-neutral-400 dark:text-neutral-500 mb-6">
-        {t('workshopOperations.duplicateReview.groupCount', { count: visible.length })}{' '}
-        {t('workshopOperations.duplicateReview.reviewInstruction')}
+      <p className="mt-1 mb-4 text-sm text-neutral-500 dark:text-neutral-400">
+        {t('workshopOperations.duplicateReview.groupedHint')}
       </p>
 
       {visible.map(group => (
