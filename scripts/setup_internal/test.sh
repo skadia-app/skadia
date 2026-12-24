@@ -3513,7 +3513,8 @@ test_reconfigure_suggests_open_registration_and_smtp_fields() {
     tmp="$(new_fixture)"
     trap 'rm -rf "$tmp"' RETURN
     printf '%s\n' STORAGE_BACKEND=s3 S3_ENDPOINT=http://garage:3900 GDPR_ARTIFACT_BACKEND=s3 REGISTRATION_MODE=open \
-        SMTP_PORT=2525 SMTP_USERNAME=user SMTP_PASSWORD=mailpass1 SMTP_FROM=from@example.invalid SMTP_TLS=none > "$tmp/.env"
+        SMTP_PORT=2525 SMTP_USERNAME=user SMTP_PASSWORD=mailpass1 SMTP_FROM=from@example.invalid SMTP_TLS=none \
+        BOOTSTRAP_ADMIN_EMAIL=admin@example.invalid > "$tmp/.env"
 
     # Mode, DB type, profile, ML n, LLM n, storage 1 (local), SMTP skip,
     # registration Enter, keep open Enter, admin skip.
@@ -3529,6 +3530,8 @@ test_reconfigure_suggests_open_registration_and_smtp_fields() {
     assert_env "$tmp/.env" "SMTP_PASSWORD" "mailpass1"
     assert_env "$tmp/.env" "SMTP_FROM" "from@example.invalid"
     assert_contains "mail.example.invalid:2525 (none)" "$tmp/out"
+    assert_contains "unchanged — BOOTSTRAP_ADMIN_* in .env" "$tmp/out"
+    assert_not_contains "create in browser (first user becomes admin)" "$tmp/out"
 }
 
 test_new_secret_replaces_its_file_reference() {

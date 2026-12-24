@@ -2354,6 +2354,9 @@ if ! $_admin_already_set; then
             ok "Admin account set: $_admin_user — sign in with $_admin_email."
             warn "SECURITY: Remove BOOTSTRAP_ADMIN_PASSWORD from .env after first start."
             ADMIN_LABEL="login with $_admin_email (username $_admin_user)"
+        elif env_is_set "BOOTSTRAP_ADMIN_USER" || env_is_set "BOOTSTRAP_ADMIN_EMAIL"; then
+            info "Admin account skipped — the existing settings stay."
+            ADMIN_LABEL="unchanged — BOOTSTRAP_ADMIN_* in .env"
         else
             info "Admin account skipped — first user registered in browser becomes admin."
         fi
