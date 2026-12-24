@@ -1,0 +1,280 @@
+import '@testing-library/jest-dom/vitest'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { apiClient } from '@/api/client'
+import type { FusionQueueEntry } from '@/api/importWizard'
+import { ToastContainer } from '@/components/Toast'
+import { i18n } from '@/i18n/i18n'
+import { ToastProvider } from '@/lib/toast'
+import { ActivityListHeader } from './activities/ActivityListControls'
+import { useActivitiesListing } from './activities/useActivitiesListing'
+import { queueEntry } from './fusionQueue.test-support'
+import FusionQueuePage from './FusionQueuePage'
+
+vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'en', units: 'metric' }) }))
+vi.mock('@/api/client', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/client')>()),
+  apiClient: vi.fn(),
+}))
+
+const pairs: FusionQueueEntry[] = [
+  { ...queueEntry, title_a: 'First Ride' },
+  { ...queueEntry, activity_id_a: 'activity-c', activity_id_b: 'activity-d', title_a: 'Second Ride' },
+]
+
+/** The server: which pairs are dismissed, and what happens to the next request for a path. */
+const dismissed = new Set<string>()
+const next = new Map<string, () => Promise<unknown>>()
+
+async function serve(path: string, options?: { body?: unknown }): Promise<unknown> {
+  const answer = answerOf(path, options?.body as { activity_id_a: string })
+  const [key] = path.split('?')
+  const intercept = next.get(key)
+  next.delete(key)
+  await intercept?.()
+  return answer()
+}
+
+/** Reads see the state at the time of the request, writes take effect unless the request fails. */
+function answerOf(path: string, body: { activity_id_a: string }): () => unknown {
+  if (path === '/fusion-candidates/dismiss') return () => void dismissed.add(body.activity_id_a)
+  if (path === '/fusion-candidates/restore') return () => void dismissed.delete(body.activity_id_a)
+  if (path.startsWith('/fusion-queue')) {
+    const items = pairs.filter(pair => !dismissed.has(pair.activity_id_a))
+    return () => ({ items, computing: false })
+  }
+  if (path.startsWith('/activities?')) return () => ({ activities: [], next_cursor: null, total: 0 })
+  return () => []
+}
+
+const fail = () => Promise.reject(new Error('offline'))
+const requests = (path: string) =>
+  vi
+    .mocked(apiClient)
+    .mock.calls.filter(([called]) => called === path)
+    .map(([, options]) => options?.body)
+
+function ActivityList() {
+  return <ActivityListHeader listing={useActivitiesListing(() => {}, undefined)} />
+}
+
+async function renderQueue() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={queryClient}>
+      <ToastProvider>
+        <MemoryRouter initialEntries={['/workshop/fusion']}>
+          <Link to="/activities">Leave</Link>
+          <Routes>
+            <Route path="/workshop/fusion" element={<FusionQueuePage />} />
+            <Route path="/activities" element={<ActivityList />} />
+          </Routes>
+        </MemoryRouter>
+        <ToastContainer />
+      </ToastProvider>
+    </QueryClientProvider>,
+  )
+  await screen.findByText('First Ride')
+  return queryClient
+}
+
+const queueText = (key: string) => i18n.t(`workshopOperations.fusionQueue.${key}`)
+const answers = (key: string) => screen.queryAllByRole('button', { name: queueText(key) })
+const keepSeparate = (row = 0) => fireEvent.click(answers('dismiss')[row])
+const undoButtons = () => screen.queryAllByRole('button', { name: i18n.t('common.undo') })
+const undo = () => {
+  expect(undoButtons()).toHaveLength(1)
+  fireEvent.click(undoButtons()[0])
+}
+const toasts = () => screen.queryAllByRole('alert').map(toast => toast.textContent)
+const gone = (title: string) => waitFor(() => expect(screen.queryByText(title)).not.toBeInTheDocument())
+
+describe('FusionQueuePage undo', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    dismissed.clear()
+    next.clear()
+    vi.mocked(apiClient).mockImplementation(serve as typeof apiClient)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('opens the pair again and renews the badge of the activity list', async () => {
+    const queryClient = await renderQueue()
+    keepSeparate()
+    await gone('First Ride')
+    expect(toasts()).toEqual([expect.stringContaining(queueText('toasts.dismissed'))])
+
+    queryClient.setQueryData(['recording-groups-badge'], 1)
+    undo()
+    expect(await screen.findByText('First Ride')).toBeInTheDocument()
+    expect(requests('/fusion-candidates/restore')).toEqual([
+      { activity_id_a: 'activity-a', activity_id_b: 'activity-b' },
+    ])
+    for (const key of ['groupOnly', 'dismiss', 'merge']) {
+      expect(answers(key)).toHaveLength(2)
+      for (const button of answers(key)) expect(button).toBeEnabled()
+    }
+    expect(queryClient.getQueryState(['recording-groups-badge'])?.isInvalidated).toBe(true)
+    expect(toasts()).toEqual([])
+  })
+
+  it('takes back only the last of two decisions', async () => {
+    await renderQueue()
+    keepSeparate()
+    await gone('First Ride')
+    keepSeparate()
+    await gone('Second Ride')
+    expect(toasts()).toHaveLength(1)
+
+    undo()
+    expect(await screen.findByText('Second Ride')).toBeInTheDocument()
+    expect(screen.queryByText('First Ride')).not.toBeInTheDocument()
+    expect([...dismissed]).toEqual(['activity-a'])
+  })
+
+  it('stores a double click once and locks all rows until the list is reloaded', async () => {
+    await renderQueue()
+    let reload = () => {}
+    next.set('/fusion-queue', () => new Promise<void>(resolve => (reload = resolve)))
+    const buttons = ['groupOnly', 'dismiss', 'merge'].flatMap(answers)
+    expect(buttons).toHaveLength(6)
+    const [first] = answers('dismiss')
+    fireEvent.click(first)
+    fireEvent.click(first)
+    for (const button of buttons) expect(button).toBeDisabled()
+    await waitFor(() => expect(undoButtons()).toHaveLength(1))
+    for (const button of buttons) expect(button).toBeDisabled()
+
+    reload()
+    await gone('First Ride')
+    expect(requests('/fusion-candidates/dismiss')).toHaveLength(1)
+    expect(toasts()).toHaveLength(1)
+    await waitFor(() => expect(answers('dismiss')[0]).toBeEnabled())
+  })
+
+  it('keeps a usable row when undo comes before the list is reloaded', async () => {
+    await renderQueue()
+    let reload = () => {}
+    next.set('/fusion-queue', () => new Promise<void>(resolve => (reload = resolve)))
+    keepSeparate()
+    await waitFor(() => expect(undoButtons()).toHaveLength(1))
+    undo()
+    await waitFor(() => expect(answers('dismiss')[0]).toBeEnabled())
+    // The outdated answer without the pair arrives last.
+    await act(async () => reload())
+    expect(screen.getByText('First Ride')).toBeInTheDocument()
+
+    keepSeparate()
+    await gone('First Ride')
+  })
+
+  it.each(['succeeds', 'fails'])('locks the rows until undo %s, also when it starts before the reload', async end => {
+    await renderQueue()
+    let reload = () => {}
+    next.set('/fusion-queue', () => new Promise<void>(resolve => (reload = resolve)))
+    keepSeparate()
+    await waitFor(() => expect(undoButtons()).toHaveLength(1))
+    let finish = () => {}
+    next.set(
+      '/fusion-candidates/restore',
+      () => new Promise<void>((resolve, reject) => (finish = end === 'fails' ? () => reject(new Error()) : resolve)),
+    )
+    undo()
+    reload()
+    await gone('First Ride')
+    // The answer is saved and the list reloaded; only undo still runs.
+    await act(async () => {})
+    for (const key of ['groupOnly', 'dismiss', 'merge']) expect(answers(key)[0]).toBeDisabled()
+    keepSeparate()
+    expect(requests('/fusion-candidates/dismiss')).toHaveLength(1)
+
+    finish()
+    await waitFor(() => expect(answers('dismiss')[0]).toBeEnabled())
+    expect(answers('dismiss')).toHaveLength(end === 'fails' ? 1 : 2)
+    expect(undoButtons()).toHaveLength(end === 'fails' ? 1 : 0)
+  })
+
+  it('unlocks the rows when the list could not be reloaded', async () => {
+    await renderQueue()
+    next.set('/fusion-queue', fail)
+    keepSeparate()
+    expect(await screen.findByText(queueText('loadFailed'))).toBeInTheDocument()
+    await waitFor(() => expect(answers('dismiss')[0]).toBeEnabled())
+  })
+
+  it('offers undo again when it failed', async () => {
+    await renderQueue()
+    keepSeparate()
+    await gone('First Ride')
+    next.set('/fusion-candidates/restore', fail)
+    undo()
+    expect(await screen.findByText(queueText('toasts.restoreFailedTitle'))).toBeInTheDocument()
+    expect(toasts()).toEqual([expect.stringContaining(queueText('toasts.restoreFailedMessage'))])
+    expect(screen.queryByText('First Ride')).not.toBeInTheDocument()
+
+    undo()
+    expect(await screen.findByText('First Ride')).toBeInTheDocument()
+    expect(toasts()).toEqual([])
+  })
+
+  it('replaces a failed undo with the next decision', async () => {
+    await renderQueue()
+    keepSeparate()
+    await gone('First Ride')
+    next.set('/fusion-candidates/restore', fail)
+    undo()
+    await screen.findByText(queueText('toasts.restoreFailedTitle'))
+    keepSeparate()
+    await gone('Second Ride')
+    expect(toasts()).toEqual([expect.stringContaining(queueText('toasts.dismissed'))])
+  })
+
+  it('offers undo for eight seconds and keeps the message about a failed undo', async () => {
+    await renderQueue()
+    // From here on time passes only where the test says so.
+    vi.useFakeTimers()
+    const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+    keepSeparate()
+    await pass(100)
+    expect(screen.queryByText('First Ride')).not.toBeInTheDocument()
+    await pass(7700)
+    expect(undoButtons()).toHaveLength(1)
+    await pass(400)
+    expect(undoButtons()).toHaveLength(0)
+
+    next.set('/fusion-candidates/restore', fail)
+    keepSeparate()
+    await pass(100)
+    undo()
+    await pass(60_000)
+    expect(toasts()).toEqual([expect.stringContaining(queueText('toasts.restoreFailedTitle'))])
+    expect(undoButtons()).toHaveLength(1)
+  })
+
+  it('still works after leaving the page', async () => {
+    await renderQueue()
+    keepSeparate()
+    await gone('First Ride')
+    fireEvent.click(screen.getByRole('link', { name: 'Leave' }))
+    const badge = (count: number) => i18n.t('activities.page.fusionCandidates', { count, displayCount: String(count) })
+    expect(await screen.findByText(badge(1))).toBeInTheDocument()
+
+    undo()
+    expect(await screen.findByText(badge(2))).toBeInTheDocument()
+    expect([...dismissed]).toEqual([])
+  })
+
+  it('offers no undo when the decision could not be stored', async () => {
+    await renderQueue()
+    next.set('/fusion-candidates/dismiss', fail)
+    keepSeparate()
+    await waitFor(() => expect(toasts()).toEqual([expect.stringContaining(queueText('toasts.dismissFailedTitle'))]))
+    expect(undoButtons()).toHaveLength(0)
+    expect(screen.getByText('First Ride')).toBeInTheDocument()
+    expect(answers('dismiss')[0]).toBeEnabled()
+  })
+})

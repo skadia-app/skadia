@@ -34,6 +34,7 @@
     "back": "Back",
     "next": "Next",
     "reset": "Reset",
+    "undo": "Undo",
     "dialog": "Dialog",
     "closeEsc": "Close (Esc)",
     "untitled": "Untitled"
@@ -11972,8 +11973,11 @@
       "loadFailed": "The list could not be loaded.",
       "rescan": "Compare all recordings again",
       "toasts": {
+        "dismissed": "Kept separate",
         "dismissFailedTitle": "Not saved",
         "dismissFailedMessage": "The decision could not be saved. Try again.",
+        "restoreFailedTitle": "Not undone",
+        "restoreFailedMessage": "The decision could not be undone.",
         "rescanFailedTitle": "Comparison not started",
         "rescanFailedMessage": "The recordings could not be compared again. Try again later."
       }

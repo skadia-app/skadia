@@ -34,6 +34,7 @@
     "back": "Indietro",
     "next": "Avanti",
     "reset": "Ripristina",
+    "undo": "Annulla",
     "dialog": "Dialogo",
     "closeEsc": "Chiudi (Esc)",
     "untitled": "Senza titolo"
@@ -11972,8 +11973,11 @@
       "loadFailed": "Impossibile caricare l’elenco.",
       "rescan": "Confronta di nuovo tutte le registrazioni",
       "toasts": {
+        "dismissed": "Tenute separate",
         "dismissFailedTitle": "Non salvato",
         "dismissFailedMessage": "Non è stato possibile salvare la decisione. Riprova.",
+        "restoreFailedTitle": "Non annullato",
+        "restoreFailedMessage": "Non è stato possibile annullare la decisione.",
         "rescanFailedTitle": "Confronto non avviato",
         "rescanFailedMessage": "Non è stato possibile confrontare di nuovo le registrazioni. Riprova più tardi."
       }

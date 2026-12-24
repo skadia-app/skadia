@@ -4,17 +4,12 @@ import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { fetchRecordingGroups } from '@/api/recordingGroups'
 import { type RecordingGroup } from '@/api/types'
-import {
-  dismissFusionCandidate,
-  getFusionQueue,
-  rescanFusionQueue,
-  type FusionQueueEntry,
-  type FusionQueueResponse,
-} from '@/api/importWizard'
+import { getFusionQueue, rescanFusionQueue, type FusionQueueEntry, type FusionQueueResponse } from '@/api/importWizard'
 import { useToast } from '@/lib/toast'
 import DuplicateReviewPanel from '@/components/DuplicateReviewPanel'
 import FusionGroupContextDialog from '@/components/fusion/FusionGroupContextDialog'
 import { useGroupRecordings } from '@/components/fusion/useGroupRecordings'
+import { useKeepSeparate } from '@/components/fusion/useKeepSeparate'
 import { fusionPairGroups } from '@/lib/fusionPairGroups'
 import { OPEN_PAIRS_LIMIT, openPairCountLabel } from '@/lib/openFusionPairs'
 import { fmtDateCompact, fmtNumber } from '@/lib/format'
@@ -24,12 +19,14 @@ import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
 interface CandidateRowProps {
   c: FusionQueueEntry
-  onDismissed: () => void
+  onKeepSeparate: (activityIdA: string, activityIdB: string) => void
   /** Shared by all rows: grouping one pair can settle others of the same trip. */
   grouping: ReturnType<typeof useGroupRecordings>
+  /** An answer to one of the pairs is being stored or taken back, or the list reloaded after it. */
+  locked: boolean
 }
 
-function CandidateRow({ c, onDismissed, grouping }: CandidateRowProps) {
+function CandidateRow({ c, onKeepSeparate, grouping, locked }: CandidateRowProps) {
   const { addToast } = useToast()
   const { t, i18n } = useTranslation()
   const { formatDistanceCompact } = useUnitFormatters()
@@ -37,7 +34,7 @@ function CandidateRow({ c, onDismissed, grouping }: CandidateRowProps) {
   const navigate = useNavigate()
   const [showGroupDialog, setShowGroupDialog] = useState(false)
 
-  const { isGrouping, createGroup, joinGroup } = grouping
+  const { createGroup, joinGroup } = grouping
 
   const pair = fusionPairGroups({
     activityIdA: c.activity_id_a,
@@ -53,20 +50,6 @@ function CandidateRow({ c, onDismissed, grouping }: CandidateRowProps) {
         ? await joinGroup(pair.groupId, pair.externalActivityId)
         : await createGroup([c.activity_id_a, c.activity_id_b])
     if (grouped) addToast({ type: 'success', title: t('fusionGroupContext.toasts.grouped') })
-  }
-
-  async function handleDismiss() {
-    try {
-      await dismissFusionCandidate(c.activity_id_a, c.activity_id_b)
-      onDismissed()
-    } catch {
-      addToast({
-        type: 'error',
-        title: t('workshopOperations.fusionQueue.toasts.dismissFailedTitle'),
-        message: t('workshopOperations.fusionQueue.toasts.dismissFailedMessage'),
-        duration: 0,
-      })
-    }
   }
 
   function sportMeta(sportType: string, subType: string, isElectric: boolean, isIndoor: boolean, isVirtual: boolean) {
@@ -138,7 +121,7 @@ function CandidateRow({ c, onDismissed, grouping }: CandidateRowProps) {
             {pair.relation !== 'different-groups' && (
               <button
                 onClick={handleGroupOnly}
-                disabled={isGrouping}
+                disabled={locked}
                 className="cursor-pointer px-3 py-1.5 text-xs font-medium rounded-lg bg-accent-DEFAULT text-white hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                 title={t('fusionGroupContext.groupOnlyHint')}
               >
@@ -146,17 +129,17 @@ function CandidateRow({ c, onDismissed, grouping }: CandidateRowProps) {
               </button>
             )}
             <button
-              onClick={handleDismiss}
-              disabled={isGrouping}
+              onClick={() => onKeepSeparate(c.activity_id_a, c.activity_id_b)}
+              disabled={locked}
               className="cursor-pointer px-3 py-1.5 text-xs font-medium rounded-lg border border-neutral-300 dark:border-neutral-600 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               title={t('workshopOperations.fusionQueue.dismissTitle')}
             >
               {t('workshopOperations.fusionQueue.dismiss')}
             </button>
-            {/* A button in the look of a link: opens the form or a dialog, and waits while grouping. */}
+            {/* A button in the look of a link: opens the form or a dialog, and waits like the others. */}
             <button
               onClick={handleFusionClick}
-              disabled={isGrouping}
+              disabled={locked}
               className="cursor-pointer py-1.5 text-xs text-accent-DEFAULT hover:underline disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {t('workshopOperations.fusionQueue.merge')}
@@ -194,6 +177,7 @@ export default function FusionQueuePage() {
   const { addToast } = useToast()
   const queryClient = useQueryClient()
   const grouping = useGroupRecordings()
+  const { isSaving, keepSeparate } = useKeepSeparate()
 
   const {
     data: groups,
@@ -235,11 +219,6 @@ export default function FusionQueuePage() {
     }
     prevComputingRef.current = queueComputing
   }, [queueComputing, queryClient])
-
-  function handleDismissed() {
-    queryClient.invalidateQueries({ queryKey: ['fusion-queue'] })
-    queryClient.invalidateQueries({ queryKey: ['recording-groups-badge'] })
-  }
 
   const rescan = useMutation({
     mutationFn: rescanFusionQueue,
@@ -314,8 +293,9 @@ export default function FusionQueuePage() {
               <CandidateRow
                 key={`${c.activity_id_a}-${c.activity_id_b}`}
                 c={c}
-                onDismissed={handleDismissed}
+                onKeepSeparate={keepSeparate}
                 grouping={grouping}
+                locked={grouping.isGrouping || isSaving}
               />
             ))}
           </>

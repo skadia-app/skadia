@@ -7,10 +7,11 @@ import { ApiError } from '@/api/client'
 import { dismissFusionCandidate, getFusionQueue, type FusionQueueEntry } from '@/api/importWizard'
 import { addGroupMember, createRecordingGroup, fetchRecordingGroups } from '@/api/recordingGroups'
 import { i18n } from '@/i18n/i18n'
+import { queueEntry } from './fusionQueue.test-support'
 import FusionQueuePage from './FusionQueuePage'
 
 const addToast = vi.fn()
-vi.mock('@/lib/toast', () => ({ useToast: () => ({ addToast }) }))
+vi.mock('@/lib/toast', () => ({ useToast: () => ({ addToast, clearGroup: vi.fn() }) }))
 vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'en', units: 'metric' }) }))
 vi.mock('@/components/DuplicateReviewPanel', () => ({ default: () => <div data-testid="group-cards" /> }))
 vi.mock('@/components/fusion/FusionGroupContextDialog', () => ({ default: () => <div data-testid="group-dialog" /> }))
@@ -22,41 +23,9 @@ vi.mock('@/api/recordingGroups', () => ({
 vi.mock('@/api/importWizard', () => ({
   getFusionQueue: vi.fn(),
   dismissFusionCandidate: vi.fn(),
+  restoreFusionCandidate: vi.fn(),
   rescanFusionQueue: vi.fn(),
 }))
-
-const queueEntry: FusionQueueEntry = {
-  activity_id_a: 'activity-a',
-  activity_id_b: 'activity-b',
-  title_a: 'Morning Ride',
-  title_b: 'Device Track',
-  started_at_a: '2026-05-31T08:00:00Z',
-  started_at_b: '2026-05-31T08:01:00Z',
-  sport_type_a: 'cycling',
-  sport_type_b: 'cycling',
-  sub_type_a: 'road',
-  sub_type_b: 'road',
-  is_electric_a: false,
-  is_electric_b: false,
-  is_indoor_a: false,
-  is_indoor_b: false,
-  is_virtual_a: false,
-  is_virtual_b: false,
-  distance_m_a: 1609.344,
-  distance_m_b: 804.672,
-  overlap_percent: 98.4,
-  field_richness_a: 3,
-  field_richness_b: 2,
-  time_diff_sec: 60,
-  source_device_a: 'Device A',
-  source_a: 'fit',
-  original_file_format_a: 'fit',
-  source_device_b: 'Device B',
-  source_b: 'fit',
-  original_file_format_b: 'fit',
-  group_id_a: null,
-  group_id_b: null,
-}
 
 type Groups = Pick<FusionQueueEntry, 'group_id_a' | 'group_id_b'>
 const queueOf = (...items: FusionQueueEntry[]) => ({ items, computing: false }) as never
