@@ -31,7 +31,7 @@ func (db *DB) InsertMonitoringSamples(ctx context.Context, samples []model.Monit
 	columns := []string{
 		"user_id", "ts", "heart_rate", "activity_type", "intensity",
 		"temperature_c", "temperature_min_c", "temperature_max_c",
-		"stress", "body_battery", "body_battery_delta",
+		"stress", "body_battery",
 		"respiration_rate", "sleep_level",
 		"spo2_pct", "spo2_confidence", "wrist_temperature_c",
 	}
@@ -40,7 +40,7 @@ func (db *DB) InsertMonitoringSamples(ctx context.Context, samples []model.Monit
 		rows[i] = []any{
 			s.UserID, s.TS, s.HeartRate, s.ActivityType, s.Intensity,
 			s.TemperatureC, s.TemperatureMinC, s.TemperatureMaxC,
-			s.Stress, s.BodyBattery, s.BodyBatteryDelta,
+			s.Stress, s.BodyBattery,
 			s.RespirationRate, s.SleepLevel,
 			s.SpO2Pct, s.SpO2Confidence, s.WristTemperatureC,
 		}
@@ -57,14 +57,14 @@ func (db *DB) InsertMonitoringSamples(ctx context.Context, samples []model.Monit
 		INSERT INTO health_monitoring_samples (
 			user_id, ts, heart_rate, activity_type, intensity,
 			temperature_c, temperature_min_c, temperature_max_c,
-			stress, body_battery, body_battery_delta,
+			stress, body_battery,
 			respiration_rate, sleep_level,
 			spo2_pct, spo2_confidence, wrist_temperature_c
 		)
 		SELECT
 			user_id, ts, heart_rate, activity_type, intensity,
 			temperature_c, temperature_min_c, temperature_max_c,
-			stress, body_battery, body_battery_delta,
+			stress, body_battery,
 			respiration_rate, sleep_level,
 			spo2_pct, spo2_confidence, wrist_temperature_c
 		FROM _hms_staging
@@ -78,7 +78,6 @@ func (db *DB) InsertMonitoringSamples(ctx context.Context, samples []model.Monit
 			temperature_max_c   = COALESCE(EXCLUDED.temperature_max_c,   health_monitoring_samples.temperature_max_c),
 			stress              = COALESCE(EXCLUDED.stress,              health_monitoring_samples.stress),
 			body_battery        = COALESCE(EXCLUDED.body_battery,        health_monitoring_samples.body_battery),
-			body_battery_delta  = COALESCE(EXCLUDED.body_battery_delta,  health_monitoring_samples.body_battery_delta),
 			respiration_rate    = COALESCE(EXCLUDED.respiration_rate,    health_monitoring_samples.respiration_rate),
 			sleep_level         = COALESCE(EXCLUDED.sleep_level,         health_monitoring_samples.sleep_level),
 			spo2_pct            = GREATEST(EXCLUDED.spo2_pct, health_monitoring_samples.spo2_pct),
@@ -101,7 +100,7 @@ func (db *DB) GetMonitoringSamples(ctx context.Context, userID string, from, to 
 	rows, err := db.Pool.Query(ctx, `
 		SELECT user_id, ts, heart_rate, activity_type, intensity,
 		       temperature_c, temperature_min_c, temperature_max_c,
-		       stress, body_battery, body_battery_delta,
+		       stress, body_battery,
 		       respiration_rate, sleep_level,
 		       spo2_pct, spo2_confidence, wrist_temperature_c
 		FROM health_monitoring_samples
@@ -119,7 +118,7 @@ func (db *DB) GetMonitoringSamples(ctx context.Context, userID string, from, to 
 		if err := rows.Scan(
 			&s.UserID, &s.TS, &s.HeartRate, &s.ActivityType, &s.Intensity,
 			&s.TemperatureC, &s.TemperatureMinC, &s.TemperatureMaxC,
-			&s.Stress, &s.BodyBattery, &s.BodyBatteryDelta,
+			&s.Stress, &s.BodyBattery,
 			&s.RespirationRate, &s.SleepLevel,
 			&s.SpO2Pct, &s.SpO2Confidence, &s.WristTemperatureC,
 		); err != nil {
@@ -137,7 +136,7 @@ func (db *DB) GetMonitoringSamplesBucketed(ctx context.Context, userID string, f
 		       time_bucket($4::INTERVAL, ts) AS ts,
 		       avg(heart_rate)::SMALLINT, NULL::SMALLINT, NULL::SMALLINT,
 		       avg(temperature_c)::REAL, min(temperature_min_c)::REAL, max(temperature_max_c)::REAL,
-		       avg(stress)::SMALLINT, min(body_battery)::SMALLINT, NULL::SMALLINT,
+		       avg(stress)::SMALLINT, min(body_battery)::SMALLINT,
 		       avg(respiration_rate)::REAL, NULL::SMALLINT,
 		       avg(spo2_pct)::SMALLINT, NULL::SMALLINT, avg(wrist_temperature_c)::REAL
 		FROM health_monitoring_samples
@@ -156,7 +155,7 @@ func (db *DB) GetMonitoringSamplesBucketed(ctx context.Context, userID string, f
 		if err := rows.Scan(
 			&s.UserID, &s.TS, &s.HeartRate, &s.ActivityType, &s.Intensity,
 			&s.TemperatureC, &s.TemperatureMinC, &s.TemperatureMaxC,
-			&s.Stress, &s.BodyBattery, &s.BodyBatteryDelta,
+			&s.Stress, &s.BodyBattery,
 			&s.RespirationRate, &s.SleepLevel,
 			&s.SpO2Pct, &s.SpO2Confidence, &s.WristTemperatureC,
 		); err != nil {
@@ -172,7 +171,7 @@ func (db *DB) GetMonitoringDaily(ctx context.Context, userID string, from, to ti
 		SELECT user_id, day,
 		       heart_rate_avg::SMALLINT, NULL::SMALLINT, NULL::SMALLINT,
 		       NULL::REAL, NULL::REAL, NULL::REAL,
-		       stress_avg::SMALLINT, body_battery_min, NULL::SMALLINT,
+		       stress_avg::SMALLINT, body_battery_min,
 		       respiration_rate_avg, NULL::SMALLINT,
 		       spo2_avg::SMALLINT, NULL::SMALLINT, NULL::REAL
 		FROM health_monitoring_daily
@@ -190,7 +189,7 @@ func (db *DB) GetMonitoringDaily(ctx context.Context, userID string, from, to ti
 		if err := rows.Scan(
 			&s.UserID, &s.TS, &s.HeartRate, &s.ActivityType, &s.Intensity,
 			&s.TemperatureC, &s.TemperatureMinC, &s.TemperatureMaxC,
-			&s.Stress, &s.BodyBattery, &s.BodyBatteryDelta,
+			&s.Stress, &s.BodyBattery,
 			&s.RespirationRate, &s.SleepLevel,
 			&s.SpO2Pct, &s.SpO2Confidence, &s.WristTemperatureC,
 		); err != nil {

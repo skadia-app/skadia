@@ -150,6 +150,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 - The ML service settings no longer show switches for nightly jobs. The switches had no effect because Skadia has no scheduler for these jobs. `GET /api/v1/admin/settings/ml` and `PUT /api/v1/admin/settings/ml/{key}` are gone with them.
 - The ML service no longer includes the time series models and their internal endpoints under `/ml/forecast`, which no part of Skadia used. `GET /ml/models` no longer returns `tsfm`. Readiness, change points, clustering and photo search are unchanged.
+- `GET /api/v1/health/monitoring` no longer returns `body_battery_delta`. Garmin sensor files do not contain the change of the Body Battery; the import had stored a different value under this name.
 
 ### Fixed
 

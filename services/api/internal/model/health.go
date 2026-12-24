@@ -313,7 +313,6 @@ type MonitoringSample struct {
 	TemperatureMaxC   *float64  `json:"temperature_max_c,omitempty"`
 	Stress            *int16    `json:"stress,omitempty"`
 	BodyBattery       *int16    `json:"body_battery,omitempty"`
-	BodyBatteryDelta  *int16    `json:"body_battery_delta,omitempty"`
 	RespirationRate   *float64  `json:"respiration_rate,omitempty"`
 	SleepLevel        *int16    `json:"sleep_level,omitempty"`
 	SpO2Pct           *int16    `json:"spo2_pct,omitempty"`

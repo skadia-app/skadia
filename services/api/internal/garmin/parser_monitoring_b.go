@@ -153,24 +153,18 @@ func decodeMonitoringB(raw []byte, userID string, account *time.Location) (parse
 				})
 			}
 
-			// Body Battery: undocumented field 3 (int8, 0-100)
+			// Body Battery: undocumented field 3 (int8, 0-100). Field 2 is not
+			// its change; it follows the stress.
 			bbVal := msg.FieldValueByNum(3)
 			if bbVal.Valid(basetype.Sint8) {
 				bb := bbVal.Int8()
 				if bb >= 0 && bb <= 100 {
 					bbInt16 := int16(bb)
-					sample := model.MonitoringSample{
+					legacyBB = append(legacyBB, model.MonitoringSample{
 						UserID:      userID,
 						TS:          ts,
 						BodyBattery: &bbInt16,
-					}
-					// Body Battery Delta: undocumented field 2 (int8)
-					bbDeltaVal := msg.FieldValueByNum(2)
-					if bbDeltaVal.Valid(basetype.Sint8) {
-						delta := int16(bbDeltaVal.Int8())
-						sample.BodyBatteryDelta = &delta
-					}
-					legacyBB = append(legacyBB, sample)
+					})
 				}
 			}
 
@@ -591,9 +585,6 @@ func mergeMonitoringSample(dst, src *model.MonitoringSample) {
 	}
 	if dst.BodyBattery == nil && src.BodyBattery != nil {
 		dst.BodyBattery = src.BodyBattery
-	}
-	if dst.BodyBatteryDelta == nil && src.BodyBatteryDelta != nil {
-		dst.BodyBatteryDelta = src.BodyBatteryDelta
 	}
 	if dst.RespirationRate == nil && src.RespirationRate != nil {
 		dst.RespirationRate = src.RespirationRate

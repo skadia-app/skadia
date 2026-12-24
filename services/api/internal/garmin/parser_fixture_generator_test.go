@@ -296,12 +296,12 @@ func TestDecodeMonitoringBSourcePriority(t *testing.T) {
 				legacy := mesgdef.NewSpo2Data(nil)
 				legacy.Timestamp, legacy.ReadingSpo2, legacy.ReadingConfidence = ts, uint8(97-i), 90
 				messages = append(messages, legacy.ToMesg(nil))
-				s := model.MonitoringSample{UserID: "synthetic-user", TS: ts, HeartRate: i16(int16(60 + i)), Stress: i16(int16(20 + i)), BodyBattery: i16(int16(50 + i)), BodyBatteryDelta: i16(int16(i - 1)), RespirationRate: f64(float64(1500+i*10) / 100), SpO2Pct: i16(int16(97 - i)), SpO2Confidence: i16(90)}
+				s := model.MonitoringSample{UserID: "synthetic-user", TS: ts, HeartRate: i16(int16(60 + i)), Stress: i16(int16(20 + i)), BodyBattery: i16(int16(50 + i)), RespirationRate: f64(float64(1500+i*10) / 100), SpO2Pct: i16(int16(97 - i)), SpO2Confidence: i16(90)}
 				if tc.stress {
 					s.Stress = nil
 				}
 				if tc.bb {
-					s.BodyBattery, s.BodyBatteryDelta = nil, nil
+					s.BodyBattery = nil
 				}
 				if tc.spo2 {
 					s.SpO2Pct, s.SpO2Confidence = nil, nil
