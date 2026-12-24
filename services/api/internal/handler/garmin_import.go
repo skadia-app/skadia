@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
 	"net/http"
 
@@ -10,7 +9,6 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/garmin"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
-	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 )
 
@@ -60,57 +58,18 @@ func (h *Handler) DetectGarminModules(w http.ResponseWriter, r *http.Request) {
 // POST /api/v1/import/garmin/start
 // Body: {"source_path": "/path/to/garmin/export", "modules": ["activities", "profile"]}
 func (h *Handler) StartGarminImport(w http.ResponseWriter, r *http.Request) {
-	userID, ok := httputil.RequireUserID(w, r)
+	start, ok := h.readImportStart(w, r)
 	if !ok {
 		return
 	}
-
-	var req struct {
-		SourcePath string                  `json:"source_path"`
-		Modules    []string                `json:"modules"`
-		Options    *importer.ImportOptions `json:"options,omitempty"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
-		return
-	}
-	cleaned, isTemp, ok := h.resolveImportSourcePath(w, r, userID, req.SourcePath)
-	if !ok {
-		return
-	}
-	req.SourcePath = cleaned
 
 	cb := h.garminJobCallbacks()
-	h.startImportAsync(w, r, userID, req.SourcePath, isTemp, cb,
+	h.startImportAsync(w, r, start.userID, start.sourcePath, start.isTemp, cb,
 		func(ctx context.Context, jobID string, source importutil.DirSource) {
 			src := &garmin.DirSource{DirSource: source}
-			registry := h.buildGarminRegistry()
-			onProgress, onModuleComplete := makeProgressCallbacks(cb, "garmin import", jobID)
-
-			params := garmin.ImportParams{
-				Source:           src,
-				UserID:           userID,
-				DB:               h.DB,
-				ShadowFS:         h.ShadowFS,
-				ImportService:    h.ImportService,
-				JobID:            jobID,
-				OnProgress:       onProgress,
-				OnModuleComplete: onModuleComplete,
-			}
-			if req.Options != nil {
-				params.Options = *req.Options
-			}
-
-			report, err := registry.RunModules(ctx, req.Modules, params)
-			h.startSegmentRecalculationRuns("garmin-import")
-			if !cb.finish(ctx, jobID, report, err) {
-				return
-			}
-			if h.AnalyticsInvalidator != nil {
-				if err := h.AnalyticsInvalidator.PublishAnalyticsInvalidate(userID); err != nil {
-					slog.Warn("garmin import: analytics invalidate failed", "user_id", userID, "reason", importutil.LogReason(err))
-				}
-			}
+			params := newImportParams[garmin.ExportSource](h, cb, "garmin import", start.userID, jobID, src)
+			params.Options = start.options
+			h.runGarminImport(ctx, cb, "garmin import", start.modules, params)
 		},
 	)
 }
@@ -135,39 +94,26 @@ func (h *Handler) UploadGarminZIP(w http.ResponseWriter, r *http.Request) {
 	h.startImportAsync(w, r, userID, tmpDir, true, cb,
 		func(ctx context.Context, jobID string, source importutil.DirSource) {
 			src := &garmin.DirSource{DirSource: source}
-			registry := h.buildGarminRegistry()
-			allModules := registry.Detect(src)
-			moduleNames := make([]string, 0, len(allModules))
-			for _, m := range allModules {
-				if m.Available {
-					moduleNames = append(moduleNames, m.Name)
-				}
-			}
-
-			onProgress, onModuleComplete := makeProgressCallbacks(cb, "garmin import (zip)", jobID)
-			params := garmin.ImportParams{
-				Source:           src,
-				UserID:           userID,
-				DB:               h.DB,
-				ShadowFS:         h.ShadowFS,
-				ImportService:    h.ImportService,
-				JobID:            jobID,
-				OnProgress:       onProgress,
-				OnModuleComplete: onModuleComplete,
-			}
-
-			report, err := registry.RunModules(ctx, moduleNames, params)
-			h.startSegmentRecalculationRuns("garmin-import")
-			if !cb.finish(ctx, jobID, report, err) {
-				return
-			}
-			if h.AnalyticsInvalidator != nil {
-				if err := h.AnalyticsInvalidator.PublishAnalyticsInvalidate(userID); err != nil {
-					slog.Warn("garmin import (zip): analytics invalidate failed", "user_id", userID, "reason", importutil.LogReason(err))
-				}
-			}
+			modules := availableModules(h.buildGarminRegistry().Detect(src))
+			params := newImportParams[garmin.ExportSource](h, cb, "garmin import (zip)", userID, jobID, src)
+			h.runGarminImport(ctx, cb, "garmin import (zip)", modules, params)
 		},
 	)
+}
+
+// runGarminImport runs the modules, starts the matching of imported segments and
+// stores the outcome of the job. A completed run invalidates the analytics.
+func (h *Handler) runGarminImport(ctx context.Context, cb importJobCallbacks, logTag string, modules []string, params garmin.ImportParams) {
+	report, err := h.buildGarminRegistry().RunModules(ctx, modules, params)
+	h.startSegmentRecalculationRuns("garmin-import")
+	if !cb.finish(ctx, params.JobID, report, err) {
+		return
+	}
+	if h.AnalyticsInvalidator != nil {
+		if err := h.AnalyticsInvalidator.PublishAnalyticsInvalidate(params.UserID); err != nil {
+			slog.Warn(logTag+": analytics invalidate failed", "user_id", params.UserID, "reason", importutil.LogReason(err))
+		}
+	}
 }
 
 // GetGarminImportJob returns the current status of an import job.
@@ -200,18 +146,21 @@ func (h *Handler) ScanGarminExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer source.Close()
-	src := &garmin.DirSource{DirSource: source}
-	registry := h.buildGarminRegistry()
-	modules := registry.Detect(src)
+	result := h.scanGarminSource(r.Context(), "garmin scan", userID, source)
 
-	result := buildScanResult(r.Context(), "garmin scan", modules, func(ctx context.Context, name string) (int, error) {
+	httputil.WriteJSON(w, http.StatusOK, result)
+}
+
+// scanGarminSource counts the items of an opened export per module.
+func (h *Handler) scanGarminSource(ctx context.Context, logPrefix, userID string, source importutil.DirSource) map[string]categoryStats {
+	src := &garmin.DirSource{DirSource: source}
+	modules := h.buildGarminRegistry().Detect(src)
+	return buildScanResult(ctx, logPrefix, modules, func(ctx context.Context, name string) (int, error) {
 		if name == "activities" {
 			return scanExistingGarminActivities(ctx, h, userID, src)
 		}
 		return 0, nil
 	})
-
-	httputil.WriteJSON(w, http.StatusOK, result)
 }
 
 // scanExistingGarminActivities counts actual eligible archive files already
@@ -227,31 +176,12 @@ func scanExistingGarminActivities(ctx context.Context, h *Handler, userID string
 // POST /api/v1/import/garmin/upload-zip-scan
 // Body: multipart/form-data { file: <export.zip> }
 func (h *Handler) UploadGarminZIPScan(w http.ResponseWriter, r *http.Request) {
-	userID, ok := httputil.RequireUserID(w, r)
-	if !ok {
-		return
-	}
-
-	tmpDir, ok := parseUploadedZIP(w, r, userID, r.URL.Path)
-	if !ok {
-		return
-	}
-
-	source, ok := h.openImportSource(w, r, userID, tmpDir, true)
+	userID, tmpDir, source, ok := h.openUploadedImportSource(w, r)
 	if !ok {
 		return
 	}
 	defer source.Close()
-	src := &garmin.DirSource{DirSource: source}
-	registry := h.buildGarminRegistry()
-	modules := registry.Detect(src)
-
-	scanResult := buildScanResult(r.Context(), "garmin zip scan", modules, func(ctx context.Context, name string) (int, error) {
-		if name == "activities" {
-			return scanExistingGarminActivities(ctx, h, userID, src)
-		}
-		return 0, nil
-	})
+	scanResult := h.scanGarminSource(r.Context(), "garmin zip scan", userID, source)
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"source_path": tmpDir,
