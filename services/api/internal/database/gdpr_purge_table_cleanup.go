@@ -93,13 +93,19 @@ func (db *DB) deleteUserDataPhase1(ctx context.Context, conn *pgxpool.Conn, user
 		phase1Errors = append(phase1Errors, fmt.Sprintf("%s: %s", name, lastErr))
 	}
 
-	actIDs := db.getUserActivityIDs(ctx, userID)
+	actIDs, err := db.purgeTargetIDs(ctx, "activities", `SELECT id::text FROM activities WHERE user_id = $1`, userID)
+	if err != nil {
+		return nil, nil, []string{err.Error()}
+	}
+	segIDs, err := db.purgeTargetIDs(ctx, "segments", `SELECT id::text FROM segments WHERE created_by = $1`, userID)
+	if err != nil {
+		return nil, nil, []string{err.Error()}
+	}
 	if len(actIDs) > 0 {
 		retryDelete("activity_streams",
 			`DELETE FROM activity_streams WHERE activity_id = ANY($1)`, actIDs)
 	}
 
-	segIDs := db.getUserSegmentIDs(ctx, userID)
 	if len(segIDs) > 0 {
 		var hasCourseEligibilityProjection bool
 		if err := conn.QueryRow(ctx,

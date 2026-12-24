@@ -205,6 +205,37 @@ func TestDeleteUserDataRecordsPhase2FailureJobStatus(t *testing.T) {
 	}
 }
 
+// If the activities or segments of the account cannot be read, the purge stops
+// before it removes files or the user, and a later one can finish it.
+func TestDeleteUserDataStopsWhenItsTargetsAreUnreadable(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	for _, query := range []string{"FROM activities WHERE user_id = $1", "FROM segments WHERE created_by = $1"} {
+		userID := uuid.NewString()
+		if _, err := db.Pool.Exec(t.Context(), `
+			INSERT INTO users (id, username, email, email_verified, registration_source, deleted_at)
+			VALUES ($1::uuid, 'gdpr_unread_' || $1::text, $1::text || '@example.com', true, 'test', NOW() - INTERVAL '31 days')`, userID); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_, _ = db.Pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID)
+			_, _ = db.Pool.Exec(context.Background(), `DELETE FROM background_jobs WHERE user_id = $1`, userID)
+		})
+		filesRemoved := false
+		removeFiles := func(context.Context, string) error { filesRemoved = true; return nil }
+
+		failing := &DB{Pool: testdb.OpenFailing(t, query)}
+		if err := failing.DeleteUserData(t.Context(), userID, removeFiles); err == nil || filesRemoved {
+			t.Fatalf("%s: error %v, files removed = %v; want an error before", query, err, filesRemoved)
+		}
+		if status, errText := gdprPurgeJobStatus(t, t.Context(), db, userID); status != "failed" {
+			t.Errorf("%s: purge job status = %q (%q), want failed", query, status, errText)
+		}
+		if err := db.DeleteUserData(t.Context(), userID, removeFiles); err != nil || !filesRemoved {
+			t.Errorf("%s: later purge: error %v, files removed = %v", query, err, filesRemoved)
+		}
+	}
+}
+
 // TestDeleteUserDataRemovesJobsThatCanNeverRun verifies that a completed purge
 // deletes the user's queued and running jobs, including a crashed earlier
 // purge attempt left in a non-terminal state, and keeps the purge's own
