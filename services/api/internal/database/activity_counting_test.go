@@ -1,13 +1,41 @@
 package database
 
 import (
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 )
+
+// analyzeOtherAccount gives the planner statistics about the activities of
+// another account, but none about those the transaction inserts afterwards. The
+// lock of ANALYZE lasts until the end of the transaction and keeps autovacuum
+// away. Autovacuum does not count rows that are not committed: it would take the
+// tables for empty, and then every lookup by primary key reads the whole index.
+func analyzeOtherAccount(t *testing.T, tx pgx.Tx) {
+	t.Helper()
+	other := uuid.NewString()
+	for _, sql := range []string{
+		`INSERT INTO users (id, username, email, email_verified, registration_source)
+			VALUES ($1::uuid, 'other-' || $1::text, $1::text || '@example.com', true, 'test')`,
+		`INSERT INTO activities (user_id, sport_type, started_at)
+			SELECT $1::uuid, 'cycling', '2020-01-01Z'::timestamptz + n * interval '1 day' FROM generate_series(1, 1000) n`,
+		`WITH tag AS (INSERT INTO tags (user_id, name, color) VALUES ($1::uuid, 'other', '#333333') RETURNING id)
+			INSERT INTO activity_tags (activity_id, tag_id, assigned_by)
+			SELECT a.id, tag.id, 'manual' FROM activities a, tag WHERE a.user_id = $1::uuid`,
+	} {
+		if _, err := tx.Exec(t.Context(), sql, other); err != nil {
+			t.Fatalf("%v\n%s", err, sql)
+		}
+	}
+	if _, err := tx.Exec(t.Context(), `ANALYZE activities, activity_tags`); err != nil {
+		t.Fatal(err)
+	}
+}
 
 // Right after a large import the planner has no statistics about the account and
 // expects a single activity. The conditions must not read all activities of the
@@ -20,7 +48,7 @@ func TestCountingConditionsWithoutStatistics(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(t.Context()) //nolint:errcheck
-	// Not committed, so no automatic ANALYZE sees them.
+	analyzeOtherAccount(t, tx)
 	if _, err := tx.Exec(t.Context(), `INSERT INTO activities (user_id, sport_type, started_at, computed_tss, tss, has_gps)
 		SELECT $1, 'cycling', $2::timestamptz + n * interval '1 day', 50, 50, true FROM generate_series(1, $3::int) n`,
 		f.userID, time.Date(2024, 1, 1, 8, 0, 0, 0, time.UTC), activities); err != nil {
@@ -52,12 +80,18 @@ func TestCountingConditionsWithoutStatistics(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, sql := range []string{
+		`SET LOCAL statement_timeout = 0`, // the limit is for the queries
 		`INSERT INTO activities (user_id, sport_type, started_at, tss)
 			SELECT user_id, sport_type, started_at, 50 FROM activities, generate_series(1, 9) WHERE user_id = $1`,
 		`INSERT INTO health_readiness_scores (user_id, calendar_date, hrv_weekly_avg_ms)
 			SELECT DISTINCT user_id, started_at::date + 1, 50 FROM activities WHERE user_id = $1`,
+		`SET LOCAL statement_timeout = '10s'`,
 	} {
-		if _, err := hrv.Exec(t.Context(), sql, f.userID); err != nil {
+		var args []any
+		if strings.Contains(sql, "$1") {
+			args = append(args, f.userID)
+		}
+		if _, err := hrv.Exec(t.Context(), sql, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
