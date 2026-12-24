@@ -9,6 +9,7 @@ import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { distanceInputUnit, distanceToDisplayValue } from '@/lib/units'
 import type { StreamPoint } from '@/api/types'
 import { escapeHtml } from '@/lib/html'
+import { fmtNumber } from '@/lib/format'
 
 echarts.use([LineChart, GridComponent, TooltipComponent, LegendComponent, VisualMapComponent, CanvasRenderer])
 
@@ -64,11 +65,7 @@ export function RadarDensityChart({ streams }: Props) {
       const vehicleSeriesName = t('activityDetail.radarDensity.series.vehicles')
       const nearestVehicleSeriesName = t('activityDetail.radarDensity.series.nearestVehicle')
       const distanceUnit = distanceInputUnit(options.units)
-      const formatAxisNumber = (value: number, digits: number) =>
-        new Intl.NumberFormat(options.locale, {
-          minimumFractionDigits: digits,
-          maximumFractionDigits: digits,
-        }).format(value)
+      const formatAxisNumber = (value: number, digits: number) => fmtNumber(value, digits, options.locale)
 
       // Build range series data as [x, y] pairs to support visualMap on the line
       const rangeSeriesData = xData.map((x, i) => [x, rangeData[i]] as [number, number | null])
@@ -199,7 +196,7 @@ export function RadarDensityChart({ streams }: Props) {
             axisLabel: {
               fontSize: 10,
               color: theme.textColor,
-              formatter: (v: number) => String(Math.round(v)),
+              formatter: (v: number) => fmtNumber(v, 0),
             },
             splitLine: { lineStyle: { color: theme.gridLineColor, type: 'dashed' } },
             minInterval: 1,

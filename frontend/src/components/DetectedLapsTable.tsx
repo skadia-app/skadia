@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQuery } from '@tanstack/react-query'
 import { fetchDetectedLaps } from '@/api/segments'
-import { fmtDuration } from '@/lib/format'
+import { fmtDuration, fmtPower } from '@/lib/format'
 import { formatSpeedValue } from '@/lib/sportFieldLabels'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
@@ -123,7 +123,7 @@ export default function DetectedLapsTable({ activityId, sportType }: Props) {
                       {lap.avg_heart_rate != null ? `${Math.round(lap.avg_heart_rate)}` : '--'}
                     </td>
                     <td className="px-3 py-2 text-right tabular-nums text-neutral-700 dark:text-neutral-300">
-                      {lap.avg_power_w != null ? `${Math.round(lap.avg_power_w)} W` : '--'}
+                      {lap.avg_power_w != null ? fmtPower(lap.avg_power_w) : '--'}
                     </td>
                   </tr>
                 )

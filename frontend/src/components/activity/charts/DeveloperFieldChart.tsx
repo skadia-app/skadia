@@ -9,6 +9,7 @@ import { escapeHtml } from '@/lib/html'
 import { getChartAxis } from './timeline'
 import { setupChartInteractions, type TimelinePanelProps } from './chartInteractions'
 import { buildTooltipPosLine, timelineOptions, indexedTooltip } from './chartOptions'
+import { fmtNumber } from '@/lib/format'
 
 const DEV_FIELD_MEANINGFUL_UNITS = new Set([
   'Watts',
@@ -179,7 +180,7 @@ export function DeveloperFieldChart(props: DeveloperFieldChartProps) {
             if (v == null || isNaN(v)) continue
             const unit = getDevFieldUnit(field.field_key, field.units)
             const color = fieldColors.get(field.field_key) ?? DEV_FIELD_COLOR
-            html += `<div style="font-size:13px;color:${color}"><strong>${v.toFixed(1)}\u202f${escapeHtml(unit)}</strong> ${escapeHtml(displayName)}</div>`
+            html += `<div style="font-size:13px;color:${color}"><strong>${fmtNumber(v, 1)}\u202f${escapeHtml(unit)}</strong> ${escapeHtml(displayName)}</div>`
           }
           return html + '</div>'
         }, 'developer'),

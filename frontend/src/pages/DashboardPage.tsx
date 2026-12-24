@@ -11,7 +11,7 @@ import { displayActivityTitle } from '@/lib/activityTitle'
 import { sumActivities } from '@/lib/activityTotals'
 import { formatDuration } from '@/lib/utils'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
-import { normTz } from '@/lib/format'
+import { fmtDate } from '@/lib/format'
 import { fetchHRVAnalysis } from '@/api/analytics'
 import type { HRVAnalysis } from '@/api/analytics'
 import { ReadinessCardCompact } from '@/components/analytics/ReadinessCard'
@@ -185,11 +185,7 @@ export default function DashboardPage() {
                   {displayActivityTitle(a, sportLabel(a.sport_type, a.sub_type))}
                 </span>
                 <span className="text-xs text-neutral-400 flex-shrink-0">
-                  {new Date(a.started_at).toLocaleDateString(locale, {
-                    day: '2-digit',
-                    month: 'short',
-                    ...(normTz(a.timezone) ? { timeZone: normTz(a.timezone) } : {}),
-                  })}
+                  {fmtDate(a.started_at, { day: '2-digit', month: 'short' }, a.timezone, locale)}
                 </span>
                 <span className="text-xs text-neutral-400 flex-shrink-0 hidden sm:inline">
                   {formatDuration(a.moving_time_s ?? a.elapsed_time_s)}

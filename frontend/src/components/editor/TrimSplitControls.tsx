@@ -10,6 +10,7 @@ import { Spinner } from '@/components/ui/Spinner'
 import { transitionFailureKey } from '@/lib/valueCheckLabels'
 import { useTranslation } from 'react-i18next'
 import { useActivitySplit } from './useActivitySplit'
+import { fmtNumber } from '@/lib/format'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -299,7 +300,7 @@ export function TrimSplitControls({
   const maxIdx = totalPoints - 1
   const trimActive = trimStart > 0 || trimEnd < maxIdx
   const keptCount = trimEnd - trimStart + 1
-  const keptPct = totalPoints > 0 ? ((keptCount / totalPoints) * 100).toFixed(1) : '0.0'
+  const keptPct = totalPoints > 0 ? fmtNumber((keptCount / totalPoints) * 100, 1) : fmtNumber(0, 1)
 
   // ── Render ──────────────────────────────────────────────────────────────────
   return (

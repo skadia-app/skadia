@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useECharts } from '@/hooks/useECharts'
 import { type StreamPoint } from '@/api/types'
+import { fmtNumber } from '@/lib/format'
 
 // Power phase averages for gauge diagram (pedal analytics)
 // Uses circular mean (atan2) because start angles cluster around 350°/0° boundary —
@@ -176,8 +177,8 @@ export function PowerPhaseGaugePanel({
     const d = liveData
     const isDark = document.documentElement.classList.contains('dark')
     const ringColor = isDark ? '#404040' : '#e5e5e5'
-    const balL = d.leftBalance != null ? `${d.leftBalance.toFixed(0)}%` : null
-    const balR = d.leftBalance != null ? `${(100 - d.leftBalance).toFixed(0)}%` : null
+    const balL = d.leftBalance != null ? `${fmtNumber(d.leftBalance, 0)}%` : null
+    const balR = d.leftBalance != null ? `${fmtNumber(100 - d.leftBalance, 0)}%` : null
     const isLive = hoverIdx != null
 
     const leftFull = buildGaugeOption(
@@ -243,18 +244,18 @@ export function PowerPhaseGaugePanel({
       <div className="flex justify-around text-center -mt-1 mb-1">
         <div className="text-xs text-neutral-500 dark:text-neutral-400">
           <div>
-            {ppLabel} {d.leftStart.toFixed(0)}°–{d.leftEnd.toFixed(0)}°
+            {ppLabel} {fmtNumber(d.leftStart, 0)}°–{fmtNumber(d.leftEnd, 0)}°
           </div>
           <div className="text-[10px] text-neutral-400 dark:text-neutral-500">
-            {peakLabel} {d.leftPeakStart.toFixed(0)}°–{d.leftPeakEnd.toFixed(0)}°
+            {peakLabel} {fmtNumber(d.leftPeakStart, 0)}°–{fmtNumber(d.leftPeakEnd, 0)}°
           </div>
         </div>
         <div className="text-xs text-neutral-500 dark:text-neutral-400">
           <div>
-            {ppLabel} {d.rightStart.toFixed(0)}°–{d.rightEnd.toFixed(0)}°
+            {ppLabel} {fmtNumber(d.rightStart, 0)}°–{fmtNumber(d.rightEnd, 0)}°
           </div>
           <div className="text-[10px] text-neutral-400 dark:text-neutral-500">
-            {peakLabel} {d.rightPeakStart.toFixed(0)}°–{d.rightPeakEnd.toFixed(0)}°
+            {peakLabel} {fmtNumber(d.rightPeakStart, 0)}°–{fmtNumber(d.rightPeakEnd, 0)}°
           </div>
         </div>
       </div>

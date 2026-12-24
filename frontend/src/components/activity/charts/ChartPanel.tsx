@@ -5,6 +5,7 @@ import { finiteMinMax, calcAltitudeYRange } from './chartData'
 import { type SunMarkLine, getChartAxis, buildSplitMarkLines } from './timeline'
 import { setupChartInteractions, type TimelinePanelProps } from './chartInteractions'
 import { buildTooltipPosLine, timelineOptions, indexedTooltip } from './chartOptions'
+import { fmtNumber } from '@/lib/format'
 
 // ── SVG symbols for sunrise/sunset mark points ──────────────────────────────
 
@@ -119,7 +120,7 @@ export function ChartPanel(props: TimelinePanelProps & LineOptions) {
         const xVal = xData[idx]
         const posLine = buildTooltipPosLine(xVal, xMode, data, unitOptions)
 
-        const valStr = `${v.toFixed(decimals)}\u2009${unit}`
+        const valStr = `${fmtNumber(v, decimals)}\u2009${unit}`
 
         let html = `<div style="line-height:1.75;min-width:130px">`
         html += `<div style="color:#888;font-size:11px;margin-bottom:1px">${posLine}</div>`
@@ -129,7 +130,7 @@ export function ChartPanel(props: TimelinePanelProps & LineOptions) {
           for (const es of extraSeries) {
             const ev = es.values[idx]
             if (!isNaN(ev)) {
-              html += `<div style="font-size:13px;color:${es.color}"><strong>${ev.toFixed(decimals)}\u2009${escapeHtml(unit)}</strong> ${escapeHtml(es.name)}</div>`
+              html += `<div style="font-size:13px;color:${es.color}"><strong>${fmtNumber(ev, decimals)}\u2009${escapeHtml(unit)}</strong> ${escapeHtml(es.name)}</div>`
             }
           }
         }
@@ -139,7 +140,7 @@ export function ChartPanel(props: TimelinePanelProps & LineOptions) {
           if (gradeVal != null && !isNaN(gradeVal)) {
             const sign = gradeVal >= 0 ? '+' : ''
             const gc = Math.abs(gradeVal) > 10 ? '#dc2626' : Math.abs(gradeVal) > 4 ? '#ea580c' : '#16a34a'
-            html += `<div style="color:${gc};font-size:12px;margin-top:1px">${t('activityCharts.labels.grade')}\u2009${sign}${gradeVal.toFixed(1)}\u202f%</div>`
+            html += `<div style="color:${gc};font-size:12px;margin-top:1px">${t('activityCharts.labels.grade')}\u2009${sign}${fmtNumber(gradeVal, 1)}\u202f%</div>`
           }
         }
         return html + '</div>'
@@ -165,7 +166,7 @@ export function ChartPanel(props: TimelinePanelProps & LineOptions) {
                   padding: [2, 5],
                   borderRadius: 3,
                   formatter: (p: { value: number; name: string }) =>
-                    `${p.name}: ${p.value.toFixed(decimals)}\u2009${unit}`,
+                    `${p.name}: ${fmtNumber(p.value, decimals)}\u2009${unit}`,
                   color: '#444',
                   fontSize: 11,
                 },

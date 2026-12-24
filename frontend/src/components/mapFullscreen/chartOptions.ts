@@ -4,6 +4,7 @@ import { elevationToDisplayValue, speedToDisplayValue, temperatureToDisplayValue
 import type { UnitFormatters } from '@/lib/useUnitFormatters'
 import { escapeHtml } from '@/lib/html'
 import { formatElapsed, type ChartData, type XMode, type StreamDef, type MetricFieldKey } from './chartData'
+import { fmtNumber } from '@/lib/format'
 
 interface ChartOptionsInput {
   data: ChartData
@@ -57,7 +58,7 @@ export function buildFullscreenChartOptions({
       axisLabel: {
         fontSize: 10,
         color: stream.color,
-        formatter: (v: number) => `${Math.round(v)}`,
+        formatter: (v: number) => fmtNumber(v, 0),
       },
       splitLine: { show: !isRight, lineStyle: { color: 'rgba(200,200,200,0.3)', type: 'dashed' } },
       axisLine: { show: showAxis, lineStyle: { color: stream.color } },
@@ -157,7 +158,7 @@ export function buildFullscreenChartOptions({
           const decimals = ['altitude', 'temperature', 'heartRate', 'power', 'cadence'].includes(stream.key) ? 0 : 1
           html += `<div style="font-size:12px">`
           html += `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${stream.color};margin-right:4px;vertical-align:middle"></span>`
-          html += `<strong>${item.value[1].toFixed(decimals)}</strong>\u2009${escapeHtml(stream.unit)}`
+          html += `<strong>${fmtNumber(item.value[1], decimals)}</strong>\u2009${escapeHtml(stream.unit)}`
           html += `</div>`
         }
 

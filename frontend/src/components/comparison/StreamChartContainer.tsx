@@ -7,6 +7,7 @@ import StreamChart, { type StreamSeries } from './StreamChart'
 import { useSources } from './SourcesContext'
 import { useStreamData, type PreparedStreamData } from '@/hooks/useStreamData'
 import {
+  formatMinutesSeconds,
   elevationInputUnit,
   elevationToDisplayValue,
   paceDisplayUnit,
@@ -69,13 +70,6 @@ function shortLengthDisplayUnit(units: UnitSystem): 'mm' | 'in' {
 }
 
 // ── Main component ────────────────────────────────────────────────────────────
-
-function formatDurationMinutes(minutes: number): string {
-  const totalSeconds = Math.round(minutes * 60)
-  const mins = Math.floor(totalSeconds / 60)
-  const secs = String(totalSeconds % 60).padStart(2, '0')
-  return `${mins}:${secs}`
-}
 
 interface StreamChartContainerProps {
   /** Override chart height in px */
@@ -235,7 +229,7 @@ function StreamChartContainerInner({
     if (!speedDef || !isPaceMode) return undefined
     return (v: number) => {
       if (v <= 0) return '—'
-      return `${formatDurationMinutes(v)} ${paceDisplayUnit(unitOptions.units)}`
+      return `${formatMinutesSeconds(v * 60)} ${paceDisplayUnit(unitOptions.units)}`
     }
   }, [speedDef, isPaceMode, unitOptions.units])
 

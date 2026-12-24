@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ActivityJump } from '@/api/types'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { fmtNumber } from '@/lib/format'
 
 interface Props {
   jumpCount: number
@@ -18,17 +19,10 @@ export function JumpSection({ jumpCount, jumps }: Props) {
   const formatJumpHeight = (meters: number) => {
     const value = options.units === 'imperial' ? meters * 3.280839895 : meters
     const unit = options.units === 'imperial' ? 'ft' : 'm'
-    return `${new Intl.NumberFormat(options.locale, {
-      minimumFractionDigits: 1,
-      maximumFractionDigits: 1,
-    }).format(value)} ${unit}`
+    return `${fmtNumber(value, 1, options.locale)} ${unit}`
   }
 
-  const formatSeconds = (seconds: number) =>
-    `${new Intl.NumberFormat(options.locale, {
-      minimumFractionDigits: 1,
-      maximumFractionDigits: 1,
-    }).format(seconds)} s`
+  const formatSeconds = (seconds: number) => `${fmtNumber(seconds, 1, options.locale)} s`
 
   return (
     <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden">

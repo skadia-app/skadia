@@ -5,6 +5,7 @@ import { escapeHtml } from '@/lib/html'
 import { getChartAxis, buildSplitMarkLines } from './timeline'
 import { setupChartInteractions, type TimelinePanelProps } from './chartInteractions'
 import { currentLanguage, buildTooltipPosLine, timelineOptions, indexedTooltip, lineMarkers } from './chartOptions'
+import { fmtNumber } from '@/lib/format'
 
 export function RunningDynamicsChartPanel(props: TimelinePanelProps) {
   const { data, xMode, unitOptions, splitMarkers } = props
@@ -34,7 +35,7 @@ export function RunningDynamicsChartPanel(props: TimelinePanelProps) {
             html += `<div style="font-size:13px;color:#10B981"><strong>${Math.round(gct)}\u202fms</strong> ${escapeHtml(gctLabel)}</div>`
           const vo = voValues[idx]
           if (!isNaN(vo))
-            html += `<div style="font-size:13px;color:#06B6D4"><strong>${vo.toFixed(1)}\u202fcm</strong> ${escapeHtml(verticalOscillationLabel)}</div>`
+            html += `<div style="font-size:13px;color:#06B6D4"><strong>${fmtNumber(vo, 1)}\u202fcm</strong> ${escapeHtml(verticalOscillationLabel)}</div>`
           return html + '</div>'
         }),
 

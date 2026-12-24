@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ZoneDistribution } from '@/api/types'
+import { fmtNumber } from '@/lib/format'
 
 interface ZoneDistributionChartProps {
   distribution: ZoneDistribution
@@ -51,7 +52,7 @@ export default function ZoneDistributionChart({ distribution }: ZoneDistribution
               title={t('activityTables.zones.segmentTitle', {
                 zone: z.zone_index + 1,
                 minutes: Math.round(z.seconds / 60),
-                percent: pct.toFixed(1),
+                percent: fmtNumber(pct, 1),
               })}
             />
           )
@@ -67,7 +68,7 @@ export default function ZoneDistributionChart({ distribution }: ZoneDistribution
               {t('activityTables.zones.legendItem', {
                 zone: z.zone_index + 1,
                 minutes: Math.round(z.seconds / 60),
-                percent: pct.toFixed(0),
+                percent: fmtNumber(pct, 0),
               })}
             </div>
           )

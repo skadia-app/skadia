@@ -23,6 +23,7 @@ import { SummitBadge } from './SummitBadge'
 import { escapeHtml } from '@/lib/html'
 import { highwayLabel, surfaceGroupKey, surfaceGroupLabel } from '@/lib/surfaceConstants'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { fmtNumber } from '@/lib/format'
 
 echarts.use([
   LineChart,
@@ -168,7 +169,7 @@ function gradeColor(grade: number): string {
 
 function formatGrade(grade: number): string {
   const sign = grade >= 0 ? '+' : ''
-  return `${sign}${grade.toFixed(1)} %`
+  return `${sign}${fmtNumber(grade, 1)} %`
 }
 
 /** The grade in the tooltip. A gap has none. */

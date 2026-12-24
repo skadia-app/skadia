@@ -32,7 +32,7 @@ import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { getTagBadgeStyle, resolveTagByIdOrName, selectableTags } from '@/lib/tagUtils'
 import { displayTagName } from '@/lib/i18nDisplay'
 import { activityPlaceText } from '@/lib/activityFacts'
-import { fmtTime } from '@/lib/format'
+import { fmtPower, fmtTime } from '@/lib/format'
 import { modifierLabel, type SportModifierKey } from '@/lib/sportModifiers'
 import { QuickEditApplicableModifierKeys } from '@/lib/generatedQuickEditApplicableModifiers'
 import { isSupportedLanguage, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
@@ -794,7 +794,7 @@ function formatHeartRate(value: number | null | undefined): string | null {
 
 function formatPower(value: number | null | undefined): string | null {
   if (value == null || !Number.isFinite(value) || value <= 0) return null
-  return `${Math.round(value)} W`
+  return fmtPower(value)
 }
 
 function Stat({ label, value }: { label: string; value: string | null | undefined }) {

@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import type { Activity, StreamPoint } from '@/api/types'
 import type { ValueCheck, ValueMetricName } from '@/api/valueCheck'
 import { hasValueTileMarker, ValueTileMarker } from '@/components/activity/ValueTileMarker'
-import { fmtDuration } from '@/lib/format'
+import { fmtDuration, fmtNumber, fmtPower } from '@/lib/format'
 import { formatDuration } from '@/lib/utils'
 import { fieldLabel, fieldUnit, formatSpeedValue, cyclesLabel, defaultSpeedMode } from '@/lib/sportFieldLabels'
 import { getSegmentGroup } from '@/lib/sportTaxonomy'
@@ -183,22 +183,22 @@ export function StatsGrid({ activity, streams, variant = 'default', valueCheck, 
     activity.avg_power_w != null
       ? {
           label: `Ø ${fieldLabel('power', sport)}`,
-          value: `${Math.round(activity.avg_power_w)} W`,
+          value: fmtPower(activity.avg_power_w),
           secondary: showPedallingPower
-            ? t('activityStats.powerWhilePedalling', { power: `${Math.round(pedallingPower)} W` })
+            ? t('activityStats.powerWhilePedalling', { power: fmtPower(pedallingPower) })
             : undefined,
         }
       : null,
     activity.max_power_w != null
       ? {
           label: `Max. ${fieldLabel('power', sport)}`,
-          value: `${Math.round(activity.max_power_w)} W`,
+          value: fmtPower(activity.max_power_w),
         }
       : null,
     activity.normalized_power_w != null
       ? {
           label: 'NP',
-          value: `${Math.round(activity.normalized_power_w)} W`,
+          value: fmtPower(activity.normalized_power_w),
           title: t('activityStats.normalizedPower'),
         }
       : null,
@@ -262,7 +262,7 @@ export function StatsGrid({ activity, streams, variant = 'default', valueCheck, 
     activity.total_work_j != null
       ? {
           label: t('activityStats.work'),
-          value: `${(activity.total_work_j / 1000).toFixed(1)} kJ`,
+          value: `${fmtNumber(activity.total_work_j / 1000, 1)} kJ`,
         }
       : null,
 
@@ -270,7 +270,7 @@ export function StatsGrid({ activity, streams, variant = 'default', valueCheck, 
     activity.total_cycles != null && cyclesLabel(sport) != null
       ? {
           label: cyclesLabel(sport)!,
-          value: `${activity.total_cycles.toLocaleString(unitOptions.locale)}`,
+          value: `${fmtNumber(activity.total_cycles, {}, unitOptions.locale)}`,
         }
       : null,
 
@@ -278,7 +278,7 @@ export function StatsGrid({ activity, streams, variant = 'default', valueCheck, 
     activity.intensity_factor != null
       ? {
           label: 'IF',
-          value: activity.intensity_factor.toFixed(2),
+          value: fmtNumber(activity.intensity_factor, 2),
           title: t('activityStats.intensityFactor'),
         }
       : null,
@@ -287,7 +287,7 @@ export function StatsGrid({ activity, streams, variant = 'default', valueCheck, 
     activity.left_right_balance != null
       ? {
           label: 'Balance L/R',
-          value: `${activity.left_right_balance.toFixed(1)} / ${(100 - activity.left_right_balance).toFixed(1)} %`,
+          value: `${fmtNumber(activity.left_right_balance, 1)} / ${fmtNumber(100 - activity.left_right_balance, 1)} %`,
         }
       : null,
 
@@ -326,7 +326,7 @@ export function StatsGrid({ activity, streams, variant = 'default', valueCheck, 
     activity.avg_spo2_pct != null
       ? {
           label: 'Ø SpO2',
-          value: `${activity.avg_spo2_pct.toFixed(1)} %`,
+          value: `${fmtNumber(activity.avg_spo2_pct, 1)} %`,
           title: t('activityStats.avgSpo2Title'),
         }
       : null,
@@ -334,19 +334,19 @@ export function StatsGrid({ activity, streams, variant = 'default', valueCheck, 
     activity.is_electric && activity.avg_lev_motor_power_w != null
       ? {
           label: t('activityStats.avgMotorPower'),
-          value: `${Math.round(activity.avg_lev_motor_power_w)} W`,
+          value: fmtPower(activity.avg_lev_motor_power_w),
         }
       : null,
     activity.is_electric && activity.max_lev_motor_power_w != null
       ? {
           label: t('activityStats.maxMotorPower'),
-          value: `${Math.round(activity.max_lev_motor_power_w)} W`,
+          value: fmtPower(activity.max_lev_motor_power_w),
         }
       : null,
     activity.is_electric && activity.lev_battery_consumption_pct != null
       ? {
           label: t('activityStats.batteryConsumption'),
-          value: `${activity.lev_battery_consumption_pct.toFixed(1)} %`,
+          value: `${fmtNumber(activity.lev_battery_consumption_pct, 1)} %`,
         }
       : null,
 
@@ -373,7 +373,7 @@ export function StatsGrid({ activity, streams, variant = 'default', valueCheck, 
     activity.avg_stroke_count != null
       ? {
           label: t('activityStats.avgStrokesPerLength'),
-          value: `${activity.avg_stroke_count.toFixed(1)}`,
+          value: `${fmtNumber(activity.avg_stroke_count, 1)}`,
         }
       : null,
     activity.avg_stroke_distance_m != null
@@ -434,7 +434,7 @@ function TrainingEffect({ value, label, description }: { value: number; label: s
         title={description}
         className="cursor-help list-none rounded focus-visible:ring-2 focus-visible:ring-accent-DEFAULT"
       >
-        {value.toFixed(1)}
+        {fmtNumber(value, 1)}
         <span className="block text-xs font-normal text-neutral-500 underline decoration-dotted underline-offset-2 dark:text-neutral-400">
           {label}
         </span>

@@ -9,6 +9,7 @@ import type { SupportedLanguage } from '@/i18n/languages'
 import {
   distanceInputUnit,
   elevationInputUnit,
+  formatMinutesSeconds,
   formatPace as formatUnitPace,
   formatSpeed as formatUnitSpeed,
   paceDisplayUnit,
@@ -54,19 +55,13 @@ export type FieldKey =
 /** min/100m pace for swimming. speedMs=0 returns '—'. */
 export function formatPace100m(speedMs: number): string {
   if (!speedMs || speedMs <= 0 || !isFinite(speedMs)) return '—'
-  const secPer100 = 100 / speedMs
-  const min = Math.floor(secPer100 / 60)
-  const sec = Math.floor(secPer100 % 60)
-  return `${min}:${sec.toString().padStart(2, '0')} min/100m`
+  return `${formatMinutesSeconds(100 / speedMs)} min/100m`
 }
 
 /** min/500m pace for rowing. speedMs=0 returns '—'. */
 export function formatPace500m(speedMs: number): string {
   if (!speedMs || speedMs <= 0 || !isFinite(speedMs)) return '—'
-  const secPer500 = 500 / speedMs
-  const min = Math.floor(secPer500 / 60)
-  const sec = Math.floor(secPer500 % 60)
-  return `${min}:${sec.toString().padStart(2, '0')} min/500m`
+  return `${formatMinutesSeconds(500 / speedMs)} min/500m`
 }
 
 // ── Speed format per sport ──────────────────────────────────────────────────────

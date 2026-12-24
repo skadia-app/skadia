@@ -2,43 +2,26 @@ import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { fetchHealthContext } from '@/api/activities'
 import type { HealthContext } from '@/api/types'
-import { isSupportedLanguage, localeForLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
+import { fmtNumber, fmtTime } from '@/lib/format'
 
 interface HealthContextCardsProps {
   activityId: string
 }
 
-function activeLocale(language: string): string {
-  const languageCode = language.split('-')[0]
-  return localeForLanguage(isSupportedLanguage(languageCode) ? languageCode : FALLBACK_LANGUAGE)
-}
-
-function formatInteger(value: number, locale: string): string {
-  return new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(Math.round(value))
-}
-
-function formatDurationMin(totalMin: number, locale: string, t: ReturnType<typeof useTranslation>['t']): string {
-  const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 })
+function formatDurationMin(totalMin: number, t: ReturnType<typeof useTranslation>['t']): string {
   const h = Math.floor(totalMin / 60)
   const m = totalMin % 60
   if (h > 0) {
     return t('healthContextCards.duration.hoursMinutes', {
-      hours: number.format(h),
-      minutes: number.format(m),
+      hours: fmtNumber(h, 0),
+      minutes: fmtNumber(m, 0),
     })
   }
-  return t('healthContextCards.duration.minutes', { minutes: number.format(m) })
+  return t('healthContextCards.duration.minutes', { minutes: fmtNumber(m, 0) })
 }
 
-function formatHrvTime(ts: string, locale: string): string {
-  // ts is a full timestamp string — extract HH:MM
-  try {
-    const d = new Date(ts)
-    if (isNaN(d.getTime())) return ts
-    return d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
-  } catch {
-    return ts
-  }
+function formatHrvTime(ts: string): string {
+  return Number.isNaN(Date.parse(ts)) ? ts : fmtTime(ts)
 }
 
 function scoreColor(score: number): string {
@@ -58,8 +41,7 @@ interface SleepCardProps {
 }
 
 function SleepCard({ hc }: SleepCardProps) {
-  const { t, i18n } = useTranslation()
-  const locale = activeLocale(i18n.language)
+  const { t } = useTranslation()
   const totalMin = hc.sleep_duration_min ?? 0
   const deepMin = hc.deep_sleep_min ?? 0
   const remMin = hc.rem_sleep_min ?? 0
@@ -71,9 +53,9 @@ function SleepCard({ hc }: SleepCardProps) {
   const deepSleepLabel = t('healthCharts.sleepStages.deep')
   const lightSleepLabel = t('healthCharts.sleepStages.light')
   const remSleepLabel = t('healthCharts.sleepStages.rem')
-  const deepDuration = formatDurationMin(deepMin, locale, t)
-  const remDuration = formatDurationMin(remMin, locale, t)
-  const lightDuration = formatDurationMin(lightMin, locale, t)
+  const deepDuration = formatDurationMin(deepMin, t)
+  const remDuration = formatDurationMin(remMin, t)
+  const lightDuration = formatDurationMin(lightMin, t)
 
   return (
     <div className="flex-1 min-w-0 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-3 space-y-1.5">
@@ -90,7 +72,7 @@ function SleepCard({ hc }: SleepCardProps) {
 
       {hc.sleep_duration_min != null && (
         <div className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
-          {formatDurationMin(hc.sleep_duration_min, locale, t)}
+          {formatDurationMin(hc.sleep_duration_min, t)}
         </div>
       )}
 
@@ -155,19 +137,17 @@ interface HrvCardProps {
 }
 
 function HrvCard({ hc }: HrvCardProps) {
-  const { i18n } = useTranslation()
-  const locale = activeLocale(i18n.language)
+  // Shows numbers in the app language, so it has to follow a change of the language.
+  useTranslation()
   return (
     <div className="flex-1 min-w-0 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-3 space-y-1">
       <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400 uppercase tracking-wide">HRV</div>
       <div className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
-        {formatInteger(hc.hrv_rmssd ?? 0, locale)}{' '}
+        {fmtNumber(hc.hrv_rmssd ?? 0, 0)}{' '}
         <span className="text-xs font-normal text-neutral-500 dark:text-neutral-400">ms</span>
       </div>
       {hc.hrv_measured_at && (
-        <div className="text-[11px] text-neutral-400 dark:text-neutral-500">
-          {formatHrvTime(hc.hrv_measured_at, locale)}
-        </div>
+        <div className="text-[11px] text-neutral-400 dark:text-neutral-500">{formatHrvTime(hc.hrv_measured_at)}</div>
       )}
     </div>
   )
@@ -178,15 +158,14 @@ interface RestingHrCardProps {
 }
 
 function RestingHrCard({ hc }: RestingHrCardProps) {
-  const { t, i18n } = useTranslation()
-  const locale = activeLocale(i18n.language)
+  const { t } = useTranslation()
   return (
     <div className="flex-1 min-w-0 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-3 space-y-1">
       <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400 uppercase tracking-wide">
         {t('analyticsHealthInsights.factorNames.restingHr')}
       </div>
       <div className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
-        {formatInteger(hc.resting_hr ?? 0, locale)}{' '}
+        {fmtNumber(hc.resting_hr ?? 0, 0)}{' '}
         <span className="text-xs font-normal text-neutral-500 dark:text-neutral-400">bpm</span>
       </div>
     </div>

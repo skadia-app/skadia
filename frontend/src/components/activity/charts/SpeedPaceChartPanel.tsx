@@ -2,12 +2,19 @@ import { useMemo, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useECharts } from '@/hooks/useECharts'
 import { getSegmentGroup } from '@/lib/sportTaxonomy'
-import { paceDisplayUnit, paceToDisplayValue, speedDisplayUnit, speedToDisplayValue } from '@/lib/units'
+import {
+  formatMinutesSeconds,
+  paceDisplayUnit,
+  paceToDisplayValue,
+  speedDisplayUnit,
+  speedToDisplayValue,
+} from '@/lib/units'
 import { escapeHtml } from '@/lib/html'
 import { hasValidData, paddedAxisRange } from './chartData'
 import { getChartAxis, buildSplitMarkLines } from './timeline'
 import { setupChartInteractions, type TimelinePanelProps } from './chartInteractions'
 import { buildTooltipPosLine, timelineOptions, indexedTooltip, lineMarkers } from './chartOptions'
+import { fmtNumber } from '@/lib/format'
 
 /** 30-sample simple moving average — smooths noisy per-second pace data. */
 function sma(arr: number[], window = 30): number[] {
@@ -33,12 +40,7 @@ function sma(arr: number[], window = 30): number[] {
 /** Format a pace value as "m:ss unit" for tooltip display. */
 function formatMinutePace(minutes: number, unit: string): string {
   if (isNaN(minutes) || !isFinite(minutes) || minutes <= 0) return '—'
-  const min = Math.floor(minutes)
-  const sec = Math.round((minutes - min) * 60)
-  if (sec >= 60) {
-    return `${min + 1}:00\u202f${unit}`
-  }
-  return `${min}:${sec.toString().padStart(2, '0')}\u202f${unit}`
+  return `${formatMinutesSeconds(minutes * 60)}\u202f${unit}`
 }
 
 const COLOR_PACE = '#3B82F6'
@@ -118,7 +120,7 @@ export function SpeedPaceChartPanel(props: SpeedPaceChartPanelProps) {
             let html = `<div style="line-height:1.75;min-width:130px">`
             html += `<div style="color:#888;font-size:11px;margin-bottom:1px">${posLine}</div>`
             if (!isNaN(v))
-              html += `<div style="font-size:13px;color:#3b82f6"><strong>${v.toFixed(1)}\u202f${escapeHtml(displaySpeedUnit)}</strong></div>`
+              html += `<div style="font-size:13px;color:#3b82f6"><strong>${fmtNumber(v, 1)}\u202f${escapeHtml(displaySpeedUnit)}</strong></div>`
             return html + '</div>'
           }),
 
@@ -190,14 +192,7 @@ export function SpeedPaceChartPanel(props: SpeedPaceChartPanelProps) {
           html += `<div style="color:#888;font-size:11px;margin-bottom:1px">${posLine}</div>`
           const pv = displayPaceMinutes(primary[idx])
           if (!isNaN(pv)) {
-            // Primary pace: sport-specific unit
-            let min = Math.floor(pv)
-            let sec = Math.round((pv - min) * 60)
-            if (sec >= 60) {
-              min += 1
-              sec = 0
-            }
-            html += `<div style="font-size:13px;color:${COLOR_PACE}"><strong>${min}:${sec.toString().padStart(2, '0')}\u202f${escapeHtml(paceUnit)}</strong> ${escapeHtml(paceLabel)}</div>`
+            html += `<div style="font-size:13px;color:${COLOR_PACE}"><strong>${formatMinutesSeconds(pv * 60)}\u202f${escapeHtml(paceUnit)}</strong> ${escapeHtml(paceLabel)}</div>`
           }
           for (const { name, color, values } of comparisons) {
             if (isNaN(values[idx])) continue
@@ -215,11 +210,7 @@ export function SpeedPaceChartPanel(props: SpeedPaceChartPanelProps) {
             fontSize: 11,
             color: '#666',
             margin: 8,
-            formatter: (v: number) => {
-              const min = Math.floor(v)
-              const sec = Math.round((v - min) * 60)
-              return `${min}:${sec.toString().padStart(2, '0')}`
-            },
+            formatter: (v: number) => formatMinutesSeconds(v * 60),
           },
           splitLine: { lineStyle: { color: '#eee', type: 'dashed' } },
           axisLine: { show: false },

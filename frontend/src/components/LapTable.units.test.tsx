@@ -64,4 +64,23 @@ describe('LapTable unit preferences', () => {
 
     expect(screen.getByText('4.1 ft')).toBeInTheDocument()
   })
+
+  it('groups the thousands of a power', () => {
+    renderTable(
+      [
+        {
+          id: 'lap-1',
+          lap_index: 0,
+          start_time: '2026-05-01T08:00:00Z',
+          timer_time_s: 10,
+          avg_power_w: 1234.4,
+          normalized_power_w: 1250,
+        },
+      ],
+      'cycling',
+    )
+
+    expect(screen.getByText('1,234 W')).toBeInTheDocument()
+    expect(screen.getByText('1,250 W')).toBeInTheDocument()
+  })
 })

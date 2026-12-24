@@ -7,7 +7,7 @@ import type { BestEffortRanked, NearMiss } from '@/api/bestEfforts'
 import { activityCountryCodes } from '@/lib/countryFlags'
 import CountryFlag from '@/components/CountryFlag'
 import { displayActivityTitle } from '@/lib/activityTitle'
-import { fmtActivityDate, fmtTime } from '@/lib/format'
+import { fmtActivityDate, fmtTime, fmtNumber } from '@/lib/format'
 import { sportDetailLabel } from '@/lib/sportTaxonomy'
 import { categoryLabel, formatBestEffortValue } from '@/lib/bestEffortLabels'
 import TagsBadges from '@/components/activity/TagsBadges'
@@ -77,7 +77,7 @@ function bestEffortTopLabel(percentile: number | null | undefined, locale: strin
   if (percentile == null) return null
   const normalized = Math.min(1, Math.max(0, percentile))
   const topPercent = normalized >= 1 ? 1 : Math.ceil((1 - normalized) * 100)
-  return t('activityContext.bestEfforts.topPercent', { percent: topPercent.toLocaleString(locale) })
+  return t('activityContext.bestEfforts.topPercent', { percent: fmtNumber(topPercent, {}, locale) })
 }
 
 function bestEffortValueLabel(effort: BestEffortRanked, unitOptions: UnitFormatOptions): string | null {

@@ -3,7 +3,7 @@ import { useSearchParams, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useQueries } from '@tanstack/react-query'
 import { applyMapStyle } from '@/lib/applyMapStyle'
-import { fmtDateTime } from '@/lib/format'
+import { fmtDateTime, fmtNumber } from '@/lib/format'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import type { SupportedLanguage } from '@/i18n/languages'
 import * as echarts from 'echarts/core'
@@ -118,10 +118,7 @@ function formatChartSpeedValue(
   if (speedMode === 'pace') {
     return `${formatDecimalMinutes(value)} ${unit}`
   }
-  const formatted = new Intl.NumberFormat(unitFormatters.options.locale, {
-    minimumFractionDigits: 1,
-    maximumFractionDigits: 1,
-  }).format(value)
+  const formatted = fmtNumber(value, 1, unitFormatters.options.locale)
   return `${formatted} ${unit}`
 }
 
@@ -601,8 +598,8 @@ function ComparisonChart({
                   if (!items || items.length === 0) return ''
                   const xLabel =
                     xMode === 'distance'
-                      ? `${items[0].value[0].toFixed(2)} ${distanceInputUnit(unitFormatters.options.units)}`
-                      : `${items[0].value[0].toFixed(1)} min`
+                      ? `${fmtNumber(items[0].value[0], 2)} ${distanceInputUnit(unitFormatters.options.units)}`
+                      : `${fmtNumber(items[0].value[0], 1)} min`
                   const lines = items.map(item => {
                     const formatted = formatChartSpeedValue(item.value[1], speedMode, speedUnit, unitFormatters)
                     return `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${item.color};margin-right:4px;"></span>${escapeHtml(item.seriesName)}: <b>${formatted}</b>`

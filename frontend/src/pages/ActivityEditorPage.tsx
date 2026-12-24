@@ -29,6 +29,7 @@ import {
   splitWindowIndexBounds,
 } from '@/lib/editorDraftTrim'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
+import { fmtNumber } from '@/lib/format'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -518,7 +519,7 @@ export default function ActivityEditorPage() {
         result.count > 0
           ? t('activityEditor.status.gpsOutliersDetected', {
               count: result.count,
-              maxSpeed: result.max_speed_ms.toFixed(1),
+              maxSpeed: fmtNumber(result.max_speed_ms, 1),
               sport: sportLabel(result.sport_type, null, { language }),
             })
           : t('activityEditor.status.noGpsOutliers'),
