@@ -3329,6 +3329,68 @@ test_reconfigure_suggests_open_registration_and_smtp_fields() {
     assert_contains "mail.example.invalid:2525 (none)" "$tmp/out"
 }
 
+test_new_secret_replaces_its_file_reference() {
+    local tmp secret
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    printf 'file-secret\n' > "$tmp/secret"
+    cat > "$tmp/.env" <<ENV
+SKADIA_STORAGE_MODE=s3-external
+S3_ENDPOINT=https://s3.example.invalid
+S3_REGION=eu-test-1
+S3_ACCESS_KEY_FILE=$tmp/secret
+GARAGE_SECRET_KEY=external-secret
+SMTP_HOST=mail.example.invalid
+SMTP_USERNAME=user
+SMTP_PASSWORD_FILE=$tmp/secret
+BOOTSTRAP_ADMIN_USER=admin_one
+BOOTSTRAP_ADMIN_EMAIL=admin@example.invalid
+BOOTSTRAP_ADMIN_PASSWORD_FILE=/run/secrets/admin
+ENV
+
+    # Mode, DB type, profile, ML n, LLM n, storage, endpoint, region, three
+    # buckets, offline map, path style, new access key, secret key Enter; SMTP:
+    # host, port, username, new password, from, TLS; registration; admin:
+    # username, email and password Enter.
+    run_setup_interactive_input "$tmp" $'\n\n\nn\nn\n\n\n\n\n\n\n\n\nnew-access\n\n1\n\n\n\nnew-mailpass\nfrom@example.invalid\n\n\n1\n\n\n\n' --reconfigure
+
+    assert_env "$tmp/.env" "S3_ACCESS_KEY" "new-access"
+    assert_env "$tmp/.env" "S3_ACCESS_KEY_FILE" ""
+    assert_env "$tmp/.env" "GARAGE_SECRET_KEY" "external-secret"
+    assert_no_env_key "$tmp/.env" "S3_SECRET_KEY"
+    assert_env "$tmp/.env" "SMTP_PASSWORD" "new-mailpass"
+    assert_env "$tmp/.env" "SMTP_PASSWORD_FILE" ""
+    assert_env "$tmp/.env" "BOOTSTRAP_ADMIN_PASSWORD_FILE" "/run/secrets/admin"
+    assert_no_env_key "$tmp/.env" "BOOTSTRAP_ADMIN_PASSWORD"
+    for secret in file-secret external-secret new-access new-mailpass; do
+        assert_not_contains "$secret" "$tmp/out"
+    done
+}
+
+test_garage_keys_are_not_suggested_for_external_s3() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    printf '%s\n' SKADIA_STORAGE_MODE=s3-local-garage S3_ACCESS_KEY=garage-access GARAGE_SECRET_KEY=garage-secret \
+        SMTP_HOST=mail.example.invalid SMTP_USERNAME=user SMTP_PASSWORD_FILE=/run/secrets/smtp \
+        BOOTSTRAP_ADMIN_PASSWORD_FILE=/run/secrets/admin > "$tmp/.env"
+
+    # Mode, DB type, profile, ML n, LLM n, storage 3 (external), endpoint, region,
+    # three buckets, offline map, path style, access key and secret key each Enter
+    # and then a new one; SMTP: host, port, no username, password, from, TLS;
+    # registration; admin: username, email, new password twice.
+    run_setup_interactive_input "$tmp" $'\n\n\nn\nn\n3\nhttps://s3.example.invalid\n\n\n\n\n\n\n\nnew-access\n\nnew-secret\n1\n\n\n-\n\n\n\n\n1\nadmin_one\nadmin@example.invalid\nnew-adminpass\nnew-adminpass\n' --reconfigure
+
+    assert_contains "Access key is required." "$tmp/out"
+    assert_contains "Secret key is required." "$tmp/out"
+    assert_env "$tmp/.env" "S3_ACCESS_KEY" "new-access"
+    assert_env "$tmp/.env" "S3_SECRET_KEY" "new-secret"
+    assert_env "$tmp/.env" "SMTP_USERNAME" ""
+    assert_env "$tmp/.env" "SMTP_PASSWORD_FILE" ""
+    assert_env "$tmp/.env" "BOOTSTRAP_ADMIN_PASSWORD" "new-adminpass"
+    assert_env "$tmp/.env" "BOOTSTRAP_ADMIN_PASSWORD_FILE" ""
+}
+
 test_interactive_local_garage_offers_init() {
     local tmp
     tmp="$(new_fixture)"

@@ -186,6 +186,13 @@ env_is_set_or_file() {
     env_is_set "$key" || env_is_set "${key}_FILE"
 }
 
+# env_set_secret KEY VALUE — also removes a KEY_FILE reference, which the API
+# would prefer to the new value.
+env_set_secret() {
+    env_set "$1" "$2"
+    if env_is_set "$1_FILE"; then env_set "$1_FILE" ""; fi
+}
+
 env_get_secret_or_file() {
     local key="$1"
     local file
@@ -1832,18 +1839,18 @@ ask_s3_setting() {
     env_set "$1" "$ANSWER"
 }
 
-# ask_s3_secret KEY LABEL — asks for a secret without echo. Keeps an existing
-# value (or a KEY_FILE reference) on Enter.
+# ask_s3_secret KEY LABEL — asks for a secret without echo. Enter keeps the one
+# in use, wherever it is set, but never a key of the bundled Garage.
 ask_s3_secret() {
     local keep=""
-    ! env_is_set_or_file "$1" || keep=" [keep current]"
+    if $_s3_keep_keys && [[ " $(storage_external_missing) " != *" $1 "* ]]; then keep=" [keep current]"; fi
     while true; do
         ask "  $2$keep: " s
         if [ -z "$ANSWER" ]; then
             [ -z "$keep" ] || return 0
             warn "$2 is required."
         elif env_value_safe "$ANSWER"; then
-            env_set "$1" "$ANSWER"
+            env_set_secret "$1" "$ANSWER"
             return 0
         else
             warn "$ENV_VALUE_SAFE_HINT"
@@ -1949,6 +1956,12 @@ case "$STORAGE" in
         if [ "$STORAGE_STATE" = "s3-external" ] && ! $_new_install && [ "$_path_style" != "true" ]; then
             # For external S3 the API takes everything but "true" for false.
             _path_style="false"
+        fi
+        _s3_endpoint="$(storage_effective S3_ENDPOINT)"
+        _s3_keep_keys=false
+        if [ "$STORAGE_STATE" = "s3-external" ] || { [ "$STORAGE_STATE" != "s3-local-garage" ] \
+            && [ -n "$_s3_endpoint" ] && ! storage_is_garage_endpoint "$_s3_endpoint"; }; then
+            _s3_keep_keys=true
         fi
         storage_apply_external
         missing_s3="$(storage_external_missing)"
@@ -2088,7 +2101,7 @@ if ! $SMTP_CONFIGURED; then
                 env_set "SMTP_PORT"     "$_smtp_port"
                 env_set "SMTP_USERNAME" "$_smtp_user"
                 if [ -n "$_smtp_pass" ] || [ -z "$_smtp_keep" ]; then
-                    env_set "SMTP_PASSWORD" "$_smtp_pass"
+                    env_set_secret "SMTP_PASSWORD" "$_smtp_pass"
                 fi
                 env_set "SMTP_FROM"     "$_smtp_from"
                 env_set "SMTP_TLS"      "$_smtp_tls"
@@ -2256,9 +2269,14 @@ if ! $_admin_already_set; then
             ask_value "Admin email (used for login)" "$(env_get "BOOTSTRAP_ADMIN_EMAIL")" admin_email_valid "Enter a valid email address such as admin@example.org."
             _admin_email="$(printf '%s' "$ANSWER" | tr '[:upper:]' '[:lower:]')"
             echo "Password: at least 10 characters; no \$ # quotes, backticks, or backslashes."
+            _admin_keep=""
+            if env_is_set "BOOTSTRAP_ADMIN_PASSWORD_FILE" || [ -z "$(admin_password_problem "$(env_get "BOOTSTRAP_ADMIN_PASSWORD")")" ]; then
+                _admin_keep=" [keep current]"
+            fi
             while true; do
-                ask "Admin password: " s
+                ask "Admin password$_admin_keep: " s
                 _admin_pass="$ANSWER"
+                [ -n "$_admin_pass" ] || [ -z "$_admin_keep" ] || break
                 _pw_problem="$(admin_password_problem "$_admin_pass")"
                 if [ -n "$_pw_problem" ]; then
                     warn "$_pw_problem Try again."
@@ -2278,7 +2296,7 @@ if ! $_admin_already_set; then
             fi
             env_set "BOOTSTRAP_ADMIN_USER"     "$_admin_user"
             env_set "BOOTSTRAP_ADMIN_EMAIL"    "$_admin_email"
-            env_set "BOOTSTRAP_ADMIN_PASSWORD" "$_admin_pass"
+            [ -z "$_admin_pass" ] || env_set_secret "BOOTSTRAP_ADMIN_PASSWORD" "$_admin_pass"
             ok "Admin account set: $_admin_user — sign in with $_admin_email."
             warn "SECURITY: Remove BOOTSTRAP_ADMIN_PASSWORD from .env after first start."
             ADMIN_LABEL="login with $_admin_email (username $_admin_user)"
