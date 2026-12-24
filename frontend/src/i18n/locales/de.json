@@ -2589,7 +2589,7 @@
       "warnings": {
         "ascentNotAchieved": {
           "title": "Höhenmeter-Ziel nicht erreichbar",
-          "message": "In diesem Gebiet ist der gewünschte Anstieg nicht möglich. Angezeigt wird der nächstmögliche Vorschlag."
+          "message": "In diesem Gebiet ist der gewünschte Anstieg nicht möglich. Angezeigt werden die nächstmöglichen Vorschläge."
         },
         "distanceNotAchieved": {
           "title": "Distanz-Ziel nicht erreichbar",

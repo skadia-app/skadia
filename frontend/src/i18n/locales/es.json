@@ -2589,7 +2589,7 @@
       "warnings": {
         "ascentNotAchieved": {
           "title": "Objetivo de ascenso no alcanzable",
-          "message": "El ascenso solicitado no es posible en esta zona. Se muestra la sugerencia más cercana."
+          "message": "El ascenso solicitado no es posible en esta zona. Se muestran las sugerencias más cercanas."
         },
         "distanceNotAchieved": {
           "title": "Objetivo de distancia no alcanzable",

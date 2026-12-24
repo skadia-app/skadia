@@ -2589,7 +2589,7 @@
       "warnings": {
         "ascentNotAchieved": {
           "title": "Objectif de montée inaccessible",
-          "message": "La montée demandée n'est pas possible dans cette zone. La suggestion la plus proche est affichée."
+          "message": "La montée demandée n'est pas possible dans cette zone. Les suggestions les plus proches sont affichées."
         },
         "distanceNotAchieved": {
           "title": "Objectif de distance inaccessible",

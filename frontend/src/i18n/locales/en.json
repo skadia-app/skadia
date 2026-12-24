@@ -2589,7 +2589,7 @@
       "warnings": {
         "ascentNotAchieved": {
           "title": "Ascent target not reachable",
-          "message": "The requested ascent is not possible in this area. The closest possible suggestion is shown."
+          "message": "The requested ascent is not possible in this area. The closest possible suggestions are shown."
         },
         "distanceNotAchieved": {
           "title": "Distance target not reachable",
