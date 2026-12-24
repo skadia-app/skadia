@@ -1,13 +1,12 @@
 import { useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { buildMapLineColor } from '@/lib/mapSportColors'
 import { getHeatmapSettings } from '@/api/settings'
 import { fetchTerraIncognita } from '@/api/terraIncognita'
 import { removeTerraIncognitaLayers, addTerraIncognitaLayers } from '@/lib/mapTerraIncognita'
 import type { MapFilterState, ViewMode } from '@/lib/mapFilterState'
 import type { MapRef } from './mapRef'
 import { reconcileMapLayerOrder, type LayerOrderRef } from './mapLayerOrder'
-import { removeOverlayLayers, addActivityLayers, computeTracksOpacity, trackHighlightFilter } from './activityLayers'
+import { removeOverlayLayers, addActivityLayers, computeTracksOpacity, applyTrackHighlight } from './activityLayers'
 
 interface ActivityLayerOptions {
   mapRef: MapRef
@@ -96,9 +95,9 @@ export function useActivityLayers({
     const map = mapRef.current
     if (!map || styleVersion === 0 || viewMode !== 'tracks') return
 
+    // Constant paint values and feature state only: a filter or data-driven
+    // paint change would make MapLibre parse every loaded tile again.
     const { lineOpacity, glowOpacity } = computeTracksOpacity(filters.opacity, highlightedTrackIds.length > 0)
-    const filterExpr = trackHighlightFilter(highlightedTrackIds)
-    const lineColor = buildMapLineColor(filters.colorConfig, globalSportColors)
 
     if (map.getLayer('heatmap-lines')) {
       map.setPaintProperty('heatmap-lines', 'line-opacity', lineOpacity)
@@ -106,21 +105,7 @@ export function useActivityLayers({
     if (map.getLayer('heatmap-tracks-glow')) {
       map.setPaintProperty('heatmap-tracks-glow', 'line-opacity', glowOpacity)
     }
-    if (map.getLayer('heatmap-track-highlight-halo')) {
-      map.setFilter('heatmap-track-highlight-halo', filterExpr)
-    }
-    if (map.getLayer('heatmap-track-highlight-line')) {
-      map.setFilter('heatmap-track-highlight-line', filterExpr)
-      map.setPaintProperty('heatmap-track-highlight-line', 'line-color', lineColor)
-    }
-  }, [
-    highlightedTrackIds,
-    viewMode,
-    filters.opacity,
-    filters.colorConfig,
-    globalSportColors,
-    heatmapSettings,
-    styleVersion,
-  ])
+    applyTrackHighlight(map, highlightedTrackIds)
+  }, [highlightedTrackIds, viewMode, filters.opacity, styleVersion])
   return { teleportThresholdM, terraIncognitaData, terraIncognitaFetching }
 }

@@ -39,7 +39,9 @@ function makeMap() {
   const canvas = document.createElement('canvas')
   const sources = new Map<string, { tiles?: string[]; setData: ReturnType<typeof vi.fn> }>()
   const layers = new Set<string>()
+  const highlighted = new Set<string | number>()
   return {
+    highlighted,
     on(event: string, handler: string | ((event: unknown) => void)) {
       if (typeof handler === 'string') return
       if (!handlers.has(event)) handlers.set(event, new Set())
@@ -79,6 +81,8 @@ function makeMap() {
     setLayoutProperty: vi.fn(),
     getLayoutProperty: vi.fn(),
     setPaintProperty: vi.fn(),
+    setFeatureState: vi.fn(({ id }: { id: string | number }) => highlighted.add(id)),
+    removeFeatureState: vi.fn(({ id }: { id: string | number }) => highlighted.delete(id)),
     queryRenderedFeatures: vi.fn((): { properties: { activity_id: string } }[] => []),
   }
 }
@@ -236,6 +240,7 @@ it('ignores a stale track preview and keeps the editor active while the planner 
   map.emit('mousedown', click)
   map.emit('click', click)
   expect(fetchTrackPreviews).toHaveBeenCalledWith(['track'], { limit: 50, offset: 0 })
+  expect([...map.highlighted]).toEqual(['track'])
   fireEvent.click(screen.getByTitle(i18n.t('map.routePlanner')))
   fireEvent.click(screen.getByTitle(i18n.t('map.hideRoutePlanner')))
   expect(localStorage.getItem('skadia-planner-panel-visible')).toBe('false')
@@ -252,11 +257,10 @@ it('ignores a stale track preview and keeps the editor active while the planner 
   await act(async () =>
     finish({ total: 1, items: [{ id: 'track', track_ids: ['track'] } as TrackPreviewsResponse['items'][number]] }),
   )
-  expect(map.setFilter).toHaveBeenLastCalledWith('heatmap-track-highlight-line', [
-    'in',
-    ['get', 'activity_id'],
-    ['literal', []],
-  ])
+  expect(map.highlighted.size).toBe(0)
+  // A highlight change must not touch layer filters: MapLibre would parse every loaded tile again.
+  expect(map.setFilter).not.toHaveBeenCalledWith('heatmap-track-highlight-line', expect.anything())
+  expect(map.setFilter).not.toHaveBeenCalledWith('heatmap-track-highlight-halo', expect.anything())
   expect(fetchTrackPreviews).toHaveBeenCalledTimes(1)
 })
 
