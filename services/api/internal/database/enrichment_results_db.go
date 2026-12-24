@@ -173,13 +173,17 @@ func (db *DB) DeleteActivityStops(ctx context.Context, activityID string) error 
 
 // ClearTrackResults removes the results derived from the track or the shown
 // points of an activity of the user, whether or not their detection is enabled:
-// climbs, stops, intervals, detected laps, place tags and surfaces. Lifts and
-// segment efforts have their own ways out.
+// climbs, stops, intervals, detected laps, place tags and surfaces, and the
+// lifts outside the shown part (clearHiddenLiftsTx). Other segment efforts have
+// their own way out.
 func (db *DB) ClearTrackResults(ctx context.Context, userID, activityID string) error {
 	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
 		var one int
 		if err := tx.QueryRow(ctx, `SELECT 1 FROM activities WHERE id = $1 AND user_id = $2 FOR NO KEY UPDATE`, activityID, userID).Scan(&one); err != nil {
 			return fmt.Errorf("clear track results: %w", err)
+		}
+		if err := clearHiddenLiftsTx(ctx, tx, userID, activityID); err != nil {
+			return err
 		}
 		for _, table := range []string{
 			"activity_climbs", "activity_stops", "activity_intervals", "activity_detected_laps",
@@ -191,6 +195,41 @@ func (db *DB) ClearTrackResults(ctx context.Context, userID, activityID string) 
 		}
 		return nil
 	})
+}
+
+// clearHiddenLiftsTx removes the lifts outside the shown part of an activity, or
+// all without a track, with their efforts. The others stay, because the user may
+// have confirmed them; only their detection replaces them. Rejected lifts stay
+// as a record of that decision. One effort can span several lifts, so a lift
+// that stays can lose it. The caller holds the activity.
+func clearHiddenLiftsTx(ctx context.Context, tx pgx.Tx, userID, activityID string) error {
+	if err := LockSegmentEffortReplacementTx(ctx, tx, activityID, userID); err != nil {
+		return err
+	}
+	window, _, err := ActivityEditWindow(ctx, tx, activityID, userID)
+	if err != nil {
+		return err
+	}
+	for _, sql := range []string{
+		`DELETE FROM activity_lift_candidates l USING activities a
+		 WHERE l.activity_id = $1 AND a.id = l.activity_id AND a.user_id = $2 AND NOT l.rejected_by_user
+		   AND (NOT a.has_gps OR l.started_at < $3::timestamptz OR l.ended_at > $4::timestamptz)`,
+		`DELETE FROM segment_efforts l USING activities a, segments s
+		 WHERE l.activity_id = $1 AND a.id = l.activity_id AND a.user_id = $2 AND s.id = l.segment_id AND `+ImportedLiftSQL("s")+`
+		   AND (NOT a.has_gps OR l.started_at < $3::timestamptz OR l.started_at + make_interval(secs => l.elapsed_time_s) > $4::timestamptz)`,
+	} {
+		if _, err := tx.Exec(ctx, sql, activityID, userID, window.From, window.To); err != nil {
+			return fmt.Errorf("clear lifts outside the shown part: %w", err)
+		}
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE activity_lift_candidates l SET segment_effort_id = NULL FROM activities a
+		WHERE l.activity_id = $1 AND a.id = l.activity_id AND a.user_id = $2 AND l.segment_effort_id IS NOT NULL
+		  AND NOT EXISTS (SELECT 1 FROM segment_efforts e WHERE e.id = l.segment_effort_id AND e.activity_id = l.activity_id)`,
+		activityID, userID); err != nil {
+		return fmt.Errorf("detach lifts from removed efforts: %w", err)
+	}
+	return nil
 }
 
 // VisitedPOI represents a unique visited restaurant/hut.

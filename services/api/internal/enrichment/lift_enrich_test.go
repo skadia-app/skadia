@@ -15,6 +15,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment/lifts"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -451,7 +452,7 @@ func TestReadStage3WindowRow_SplitsRepeatedVisitsToSameOSMLift(t *testing.T) {
 		SegmentVersionID: segmentVersionID,
 		LengthM:          liftLengthM,
 		BearingDeg:       90,
-	})
+	}, editor.Window{})
 	if err != nil {
 		t.Fatalf("readStage3WindowRow: %v", err)
 	}
@@ -520,7 +521,7 @@ func TestReadStage3WindowRow_RejectsParallelOffsetTrack(t *testing.T) {
 		OSMID:      syntheticOSMID,
 		LengthM:    liftLengthM,
 		BearingDeg: 90,
-	})
+	}, editor.Window{})
 	if err != nil {
 		t.Fatalf("readStage3WindowRow: %v", err)
 	}
@@ -599,7 +600,7 @@ func TestReadStage3WindowRow_RejectsPartialLineTraversal(t *testing.T) {
 		OSMID:      syntheticOSMID,
 		LengthM:    liftLengthM,
 		BearingDeg: 90,
-	})
+	}, editor.Window{})
 	if err != nil {
 		t.Fatalf("readStage3WindowRow: %v", err)
 	}
@@ -678,7 +679,7 @@ func TestReadStage3WindowRow_RejectsShortOSMOnlyLift(t *testing.T) {
 		OSMID:      syntheticOSMID,
 		LengthM:    liftLengthM,
 		BearingDeg: 90,
-	})
+	}, editor.Window{})
 	if err != nil {
 		t.Fatalf("readStage3WindowRow: %v", err)
 	}
@@ -1338,4 +1339,34 @@ func assertLiftBatchPairs(t *testing.T, pool *pgxpool.Pool, activity string, can
 	if count != i {
 		t.Fatalf("efforts=%d pairs=%d", count, i)
 	}
+}
+
+// trimLiftBatch cuts the last of the three lifts of liftBatchFixture off.
+func trimLiftBatch(t *testing.T, pool *pgxpool.Pool, user, activity string, base time.Time) {
+	t.Helper()
+	end := base.Add(15 * time.Minute)
+	if _, err := pool.Exec(t.Context(), `UPDATE activities SET started_at=$2, ended_at=$3 WHERE id=$1`, activity, base, end); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO activity_edits (activity_id,user_id,edit_type,edit_data)
+		VALUES ($1,$2,'trim',jsonb_build_object('trim_start',$3::timestamptz,'trim_end',$4::timestamptz))`, activity, user, base, end); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Every stage reads only the shown part of a trimmed recording.
+func TestLiftsOfTrimmedActivity(t *testing.T) {
+	pool := liftTestPool(t)
+	user, activity, candidates, base := liftBatchFixture(t, pool)
+	trimLiftBatch(t, pool, user, activity, base)
+	db := &database.DB{Pool: pool}
+	stream, err := GetEnrichmentStream(t.Context(), db, user, activity)
+	if err != nil || len(stream) != 6 {
+		t.Fatalf("stream of %d points, %v", len(stream), err)
+	}
+	settings := &model.EnrichmentSettings{EnableLiftDetection: true, EnableLiftDetectionOSM: true}
+	if result, err := detectStreamLifts(t.Context(), db, user, activity, stream, liftRun{skipGearRefresh: true}, settings); err != nil || !result.detected {
+		t.Fatalf("detect = %+v, %v", result, err)
+	}
+	assertLiftBatchPairs(t, pool, activity, candidates[:2], base)
 }

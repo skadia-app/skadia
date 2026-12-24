@@ -50,7 +50,8 @@ func (h *Handler) keepStoredEditWindow(ctx context.Context, activityID, userID s
 // points of all of them (activityutil.FillPower).
 //
 // Streams, track points and laps stay whole: edits are non-destructive and
-// the stored streams keep the full recording. Session totals the edits do not
+// the stored streams keep the full recording; the stored track is cut when it
+// is written (database.ReplaceTrackTx). Session totals the edits do not
 // window (calories, training load and other device totals) keep the parsed
 // whole-file values.
 func applyEditWindow(data *model.ActivityData, window editor.Window, sportType, subType string, merged bool) error {
@@ -103,6 +104,14 @@ func applyEditWindow(data *model.ActivityData, window editor.Window, sportType, 
 	if w.AvgTemp != nil {
 		data.AvgTemperatureC = *w.AvgTemp
 	}
+	// A track needs two positions (database.beginTrackWriteTx).
+	positions := 0
+	for _, p := range points {
+		if p.Lat != nil && p.Lng != nil {
+			positions++
+		}
+	}
+	data.HasGPS = data.HasGPS && positions >= 2
 	// A zero position is written as no position (buildActivityMetricsUpdateSQL).
 	data.StartLat, data.StartLng, data.EndLat, data.EndLng = 0, 0, 0, 0
 	if w.StartLat != nil {

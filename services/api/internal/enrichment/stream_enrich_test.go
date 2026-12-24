@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -194,7 +195,6 @@ func TestRunStreamEnrichment_LiftOnlyStrictReturnsModuleError(t *testing.T) {
 		t.Fatalf("insert streams: %v", err)
 	}
 
-	db := &database.DB{Pool: pool}
 	settings := StreamEnrichmentSettings{
 		EnableLiftDetection:     true,
 		EnableStopDetection:     false,
@@ -203,7 +203,15 @@ func TestRunStreamEnrichment_LiftOnlyStrictReturnsModuleError(t *testing.T) {
 		FailOnModuleError:       true,
 	}
 
-	err := RunStreamEnrichment(ctx, db, "not-a-uuid", activityID, settings)
+	// A read-only connection still loads the stream, but no lift can be stored.
+	config := pool.Config()
+	config.ConnConfig.RuntimeParams["default_transaction_read_only"] = "on"
+	readonly, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer readonly.Close()
+	err = RunStreamEnrichment(ctx, &database.DB{Pool: readonly}, userID, activityID, settings)
 	if err == nil {
 		t.Fatal("RunStreamEnrichment returned nil for strict lift module failure")
 	}

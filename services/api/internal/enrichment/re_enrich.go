@@ -115,7 +115,7 @@ func reEnrichActivity(ctx context.Context, db *database.DB, userID, activityID s
 	var stream []EnrichmentStreamPoint
 	if hasStream {
 		var err error
-		stream, err = getEnrichmentStream(ctx, db, activityID)
+		stream, err = getEnrichmentStream(ctx, db, userID, activityID)
 		if err != nil {
 			return fmt.Errorf("load stream: %w", err)
 		}
@@ -234,7 +234,7 @@ func reEnrichActivity(ctx context.Context, db *database.DB, userID, activityID s
 			var surfStream []EnrichmentStreamPoint
 			if graphReader != nil {
 				if stream == nil {
-					stream, _ = getEnrichmentStream(ctx, db, activityID)
+					stream, _ = getEnrichmentStream(ctx, db, userID, activityID)
 				}
 				surfStream = stream
 			}

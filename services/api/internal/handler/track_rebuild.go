@@ -16,6 +16,7 @@ import (
 // activity shows: the track, the heatmap, the places, the surfaces and the
 // lifts. Results that no later step replaces are removed first, because they
 // can come from points that are no longer shown. Without a track that is all.
+// Lifts the user confirmed stay confirmed if the detection finds them again.
 //
 // The caller holds the activity's post-process lock and recalculates the other
 // derived results afterwards, also after an error. It gets the activity as it
@@ -31,7 +32,7 @@ func (h *Handler) rebuildTrackResults(ctx context.Context, it database.DerivedRe
 		"geo", "summits", "borders", "surfaces", "ascents", "intervals", "stops", "segments", "laps"); err != nil {
 		return nil, segments, err
 	}
-	if _, err := h.DB.RebuildActivityTrack(ctx, activityID); err != nil {
+	if err := h.DB.RebuildShownTrack(ctx, activityID, userID); err != nil {
 		return nil, segments, fmt.Errorf("rebuild track: %w", err)
 	}
 	if err := h.DB.ClearTrackResults(ctx, userID, activityID); err != nil {
@@ -78,6 +79,10 @@ func (h *Handler) rebuildTrackResults(ctx context.Context, it database.DerivedRe
 // leaves the "totals" rule source alone: a crash in between must not block the
 // next attempt.
 func (r *activityRecompute) rebuildLifts(ctx context.Context, act *model.Activity) error {
+	// The lifts outside the shown part are gone, whether or not a detection follows.
+	if err := r.h.DB.RecomputeLiftStats(ctx, r.userID, r.activityID); err != nil {
+		return err
+	}
 	settings, err := r.h.DB.GetEnrichmentSettings(ctx, r.userID)
 	if err != nil {
 		return err
@@ -91,9 +96,6 @@ func (r *activityRecompute) rebuildLifts(ctx context.Context, act *model.Activit
 			DerivedFollows:      true,
 			Bulk:                r.bulk,
 		})
-	}
-	if err := r.h.DB.RecomputeLiftStats(ctx, r.userID, r.activityID); err != nil {
-		return err
 	}
 	_, err = r.h.DB.ApplyActivityTotals(ctx, r.activityID, database.TotalsOptions{
 		ExistingOnly: true, Bulk: r.bulk, DerivedFollows: true,

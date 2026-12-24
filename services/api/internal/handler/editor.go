@@ -656,6 +656,7 @@ func (h *Handler) applySidecarEdits(ctx context.Context, activityID, userID stri
 		return err
 	}
 	if gpsChanged {
+		h.DB.StartQueuedRecompute(ctx, userID)
 		if err := h.DB.RebuildActivityHeatmapAtomic(ctx, userID, activityID); err != nil {
 			slog.Error("editor: rebuild heatmap failed", "id", activityID, "error", err)
 		}

@@ -121,7 +121,7 @@ func RunImportGeo(ctx context.Context, db *database.DB, userID, activityID strin
 		var surfStream []EnrichmentStreamPoint
 		if graphReader != nil {
 			var err error
-			surfStream, err = getEnrichmentStream(ctx, db, activityID)
+			surfStream, err = getEnrichmentStream(ctx, db, userID, activityID)
 			if err != nil {
 				return errors.Join(geoErr, err)
 			}
@@ -566,7 +566,7 @@ func runStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 				}
 				var surfStream []EnrichmentStreamPoint
 				if !skipStreamEnrichment && graphReader != nil {
-					surfStream, _ = getEnrichmentStream(ctx, db, activityID)
+					surfStream, _ = getEnrichmentStream(ctx, db, userID, activityID)
 				}
 				if err := EnrichTrackAnalysis(ctx, db, activityID, trackSettings, graphReader, surfStream); err != nil {
 					slog.Warn("stage1: surfaces enrichment failed (non-fatal)", "activity_id", activityID, "error", err)

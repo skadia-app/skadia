@@ -503,7 +503,7 @@ func (h *Handler) recordTrimTx(ctx context.Context, tx pgx.Tx, activityID, userI
 	if err != nil {
 		return false, none, err
 	}
-	return true, ch, nil
+	return true, ch, h.DB.FollowEditWindowTx(ctx, tx, activityID, userID, database.TrackSource{ActivityID: activityID, Window: current})
 }
 
 // editActivity is what trim and split read of the edited activity inside
@@ -782,6 +782,7 @@ type activitySplit struct {
 type splitParts struct {
 	part1, part2       []model.StreamPoint
 	metrics1, metrics2 editor.WindowTotals
+	window             editor.Window // of the activity before the split
 	title              *string
 	events             []model.EventRecord
 }
@@ -818,6 +819,7 @@ func (h *Handler) prepareSplitTx(ctx context.Context, tx pgx.Tx, s activitySplit
 	if err != nil {
 		return p, fmt.Errorf("resolve current window: %w", err)
 	}
+	p.window = current
 	basis, _, err := editBasisTx(ctx, tx, s.userID, s.activityID, s.timing)
 	if err != nil {
 		return p, err
@@ -915,13 +917,6 @@ func (h *Handler) splitActivityTx(ctx context.Context, tx pgx.Tx, s activitySpli
 		return ch1, ch2, fmt.Errorf("update part 1 window: %w", err)
 	}
 
-	var trackPts []model.TrackPoint
-	for _, pt := range p.part2 {
-		if pt.Lat != nil && pt.Lng != nil {
-			trackPts = append(trackPts, model.TrackPoint{Lat: *pt.Lat, Lng: *pt.Lng})
-		}
-	}
-
 	// Create the new activity for part 2 by copying the original's
 	// properties, including the check inputs that come from the recording
 	// (flags, recording device and, below, its sensors), so both parts are
@@ -966,7 +961,7 @@ func (h *Handler) splitActivityTx(ctx context.Context, tx pgx.Tx, s activitySpli
 			$11, $12,
 			$13, $14,
 			$15, $16,
-			$24,
+			false,
 			CASE WHEN $17::float8 IS NULL THEN NULL
 			     ELSE ST_SetSRID(ST_MakePoint($18::float8, $17::float8), 4326) END,
 			CASE WHEN $19::float8 IS NULL THEN NULL
@@ -986,7 +981,6 @@ func (h *Handler) splitActivityTx(ctx context.Context, tx pgx.Tx, s activitySpli
 		p.metrics2.AvgCad, p.metrics2.AvgTemp,
 		p.metrics2.StartLat, p.metrics2.StartLng,
 		p.metrics2.EndLat, p.metrics2.EndLng, p.metrics2.TimerS, p.metrics2.AerobicDecoupling, p.metrics2.NormalizedPW,
-		len(trackPts) >= 2,
 	)
 	if err != nil {
 		return ch1, ch2, fmt.Errorf("create split activity: %w", err)
@@ -1043,9 +1037,6 @@ func (h *Handler) splitActivityTx(ctx context.Context, tx pgx.Tx, s activitySpli
 	if err := h.DB.InsertStreamsTx(ctx, tx, s.newID, p.part2); err != nil {
 		return ch1, ch2, fmt.Errorf("insert part 2 streams: %w", err)
 	}
-	if err := h.DB.InsertTrackTx(ctx, tx, s.newID, trackPts); err != nil {
-		return ch1, ch2, fmt.Errorf("insert part 2 track: %w", err)
-	}
 
 	// Audit rows precede the totals: the check reads them as "window
 	// edited", and a reprocess replays each part's window from its row.
@@ -1059,14 +1050,25 @@ func (h *Handler) splitActivityTx(ctx context.Context, tx pgx.Tx, s activitySpli
 	if ch1, err = h.applyWindowTotals(ctx, tx, s.activityID, p.part1, p.metrics1); err != nil {
 		return ch1, ch2, fmt.Errorf("apply part 1 totals: %w", err)
 	}
+	// The check of the totals reads the lifts.
+	if err := database.CopyLiftDecisionsTx(ctx, tx, s.activityID, s.newID, editor.Window{From: &s.splitAt, To: p.window.To}); err != nil {
+		return ch1, ch2, err
+	}
 	if ch2, err = h.applyWindowTotals(ctx, tx, s.newID, p.part2, p.metrics2); err != nil {
 		return ch1, ch2, fmt.Errorf("apply part 2 totals: %w", err)
+	}
+	// Part 2 first: both are cut from the track the activity still has.
+	before := database.TrackSource{ActivityID: s.activityID, Window: p.window}
+	for _, id := range []string{s.newID, s.activityID} {
+		if err := h.DB.FollowEditWindowTx(ctx, tx, id, s.userID, before); err != nil {
+			return ch1, ch2, fmt.Errorf("cut track of split: %w", err)
+		}
 	}
 	return ch1, ch2, nil
 }
 
 // afterSplit runs the follow-up steps of a committed split (best effort):
-// the derived recompute of both parts, the heatmap of part 2, the library
+// the background recompute of both parts (also of the heatmap), the library
 // path and the edit sidecar of part 1.
 func (h *Handler) afterSplit(ctx context.Context, s activitySplit, ch1, ch2 database.TotalsChange) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
@@ -1076,18 +1078,11 @@ func (h *Handler) afterSplit(ctx context.Context, s activitySplit, ch1, ch2 data
 			slog.Warn("split: after totals change failed", "id", ch.ActivityID, "error", err)
 		}
 	}
-	h.rebuildPart2Heatmap(ctx, s.userID, s.newID)
 	h.refreshActivityFilePathBestEffort(ctx, s.userID, s.activityID, "")
 	splitAtStr := s.splitAtText
 	h.appendSidecarEdits(ctx, s.userID, s.activityID, []editor.Edit{
 		{Type: "trim_end", Timestamp: &splitAtStr},
 	})
-}
-
-func (h *Handler) rebuildPart2Heatmap(ctx context.Context, userID, newID string) {
-	if err := h.DB.RebuildActivityHeatmapAtomic(ctx, userID, newID); err != nil {
-		slog.Warn("split: rebuild part 2 heatmap failed", "id", newID, "error", err)
-	}
 }
 
 // errSplitWaitsForElevationChange refuses a split while a switch-back from

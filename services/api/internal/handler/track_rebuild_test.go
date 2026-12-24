@@ -127,3 +127,46 @@ func TestTrackRebuild_WithoutPositions(t *testing.T) {
 		t.Error("queue not empty")
 	}
 }
+
+// The lifts that a trim cuts off leave the totals, also where no detection
+// follows. A lift that stays does not refer to a removed effort. A sport without
+// lifts keeps none.
+func TestTrackRebuild_LiftTotalsWithoutDetection(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change       string
+		counted, own int
+	}{
+		"detection off": {`UPDATE user_enrichment_settings SET enable_lift_detection = false WHERE user_id = (SELECT user_id FROM activities WHERE id = $1)`, 1, 2},
+		"virtual":       {`UPDATE activities SET is_virtual = true WHERE id = $1`, 0, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, id := newTREnv(t)
+			for _, at := range []int{600, 3000} {
+				e.exec(`INSERT INTO activity_lift_candidates (activity_id, started_at, ended_at, duration_s, ascent_m, descent_m, distance_m, confidence, confirmed)
+					VALUES ($1, $2, $3, 200, 100, 0, 200, 'high', true)`, id, ewtAt(at), ewtAt(at+200))
+			}
+			e.exec(`INSERT INTO activity_lift_candidates (activity_id, started_at, ended_at, duration_s, ascent_m, descent_m, distance_m, confidence, confirmed, source, segment_effort_id)
+				VALUES ($1, $2, $3, 200, 100, 0, 200, 'high', true, 'osm', gen_random_uuid())`, id, ewtAt(900), ewtAt(1100))
+			if err := e.h.DB.RecomputeLiftStats(e.ctx, e.userID, id); err != nil {
+				t.Fatal(err)
+			}
+			e.exec(tc.change, id)
+			e.srDrain()
+			lifts := func() int {
+				return e.srCount(`SELECT lift_count FROM activities WHERE id = $1 AND lift_ascent_m = 100 * lift_count`, id)
+			}
+			if n := lifts(); n != 2 {
+				t.Fatalf("thin fixture: %d lifts counted", n)
+			}
+
+			e.ewtTrim(id, 0, 1800)
+			e.srDrain()
+			if n := lifts(); n != tc.counted {
+				t.Errorf("%d lifts counted after the trim, want %d", n, tc.counted)
+			}
+			if n := e.srCount(`SELECT count(*) FROM activity_lift_candidates WHERE activity_id = $1 AND confirmed AND segment_effort_id IS NULL`, id); n != tc.own {
+				t.Errorf("%d confirmed lifts without a removed effort, want %d", n, tc.own)
+			}
+		})
+	}
+}

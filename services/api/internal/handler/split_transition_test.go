@@ -163,6 +163,11 @@ func (e *rvtEnv) stsAfterOneStep(id, newID string, recorded []vsbRow, splitAt ti
 	if n := e.stsSplitRows(id); n != 1 {
 		e.t.Fatalf("part 1 has %d split audit rows, want 1", n)
 	}
+	// The job starts by itself or with the next sweep.
+	if _, err := e.h.DB.InsertStreamRecomputeJob(e.ctx, e.userID); err != nil {
+		e.t.Fatal(err)
+	}
+	e.srDrain()
 	var hasGPS, heatmap bool
 	if err := e.pool.QueryRow(e.ctx, `
 		SELECT has_gps, EXISTS (SELECT 1 FROM heatmap_lines WHERE activity_id = a.id) FROM activities a WHERE id = $1`, newID).Scan(&hasGPS, &heatmap); err != nil {
@@ -269,7 +274,7 @@ func TestSplitUnderDEM_ResumeAfterEachStep(t *testing.T) {
 					t.Fatal("split step: part 2 not created")
 				}
 				// Stopped before the follow-up steps.
-				e.exec(`DELETE FROM heatmap_lines WHERE activity_id = $1`, acc.NewActivityID)
+				e.exec(`DELETE FROM background_jobs WHERE user_id = $1 AND job_type = $2`, e.userID, database.JobTypeStreamRecompute)
 			}
 
 			counts := e.vsbRun()

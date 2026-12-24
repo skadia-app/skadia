@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment/lifts"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -1054,12 +1055,16 @@ func insertStage3SegmentEffortsBatched(
 	if len(plans) == 0 {
 		return 0, nil
 	}
+	shown, _, err := database.ActivityEditWindow(ctx, tx, activityID, userID)
+	if err != nil {
+		return 0, fmt.Errorf("stage3 shown part: %w", err)
+	}
 	// Step 1: per-lift time-window reads and reject-filter pre-checks.
 	// Collect the rows that will be batch-inserted.
 	rows := make([]stage3Row, 0, len(plans))
 	for _, plan := range plans {
 		osm := osmCandidates[plan.OSMCandidateIdx]
-		row, ok, err := readStage3WindowRow(ctx, db, userID, activityID, osm)
+		row, ok, err := readStage3WindowRow(ctx, db, userID, activityID, osm, shown)
 		if err != nil {
 			return 0, fmt.Errorf("stage3 window read: %w", err)
 		}
@@ -1126,7 +1131,7 @@ func insertStage3SegmentEffortsBatched(
 		isReverses[i] = r.isReverse
 		isMethodAOnlys[i] = true
 	}
-	_, err := tx.Exec(ctx, `
+	_, err = tx.Exec(ctx, `
 		INSERT INTO segment_efforts
 			(id, activity_id, segment_id, segment_version_id, user_id,
 			 started_at, elapsed_time_s, distance_m, elevation_gain_m,
@@ -1212,7 +1217,7 @@ func insertStage3SegmentEffortsBatched(
 }
 
 // readStage3WindowRow runs the per-lift time-window read for one OSM lift:
-// extracts samples within the OSM shape corridor, derives
+// extracts samples of the shown part within the OSM shape corridor, derives
 // duration/ascent/bearing/isReverse, and rejects runs whose line shape
 // diverges from the OSM lift beyond the snap shape cap.
 // Returns (row, true, nil) on success, (zero, false, nil) when the lift
@@ -1222,7 +1227,9 @@ func readStage3WindowRow(
 	db *database.DB,
 	userID, activityID string,
 	osm lifts.OSMLiftCandidate,
+	shown editor.Window,
 ) (stage3Row, bool, error) {
+	bounds, args := database.EditWindowSQL(shown, []any{activityID, osm.OSMID, userID, stage3ProximityM})
 	dbRows, err := db.Pool.Query(ctx, `
 		SELECT ast.time, ast.altitude_m, ast.lat, ast.lng
 		FROM activity_streams ast
@@ -1234,9 +1241,9 @@ func readStage3WindowRow(
 				ST_SetSRID(ST_MakePoint(ast.lng, ast.lat), 4326)::geography,
 				(SELECT geom::geography FROM osm_lifts WHERE osm_id = $2 ORDER BY (name IS NULL), (aerialway IS NULL), ST_Length(geom) DESC, COALESCE(source_region, '') LIMIT 1),
 				$4
-			  )
+			  )`+bounds+`
 			ORDER BY ast.time
-	`, activityID, osm.OSMID, userID, stage3ProximityM)
+	`, args...)
 	if err != nil {
 		return stage3Row{}, false, fmt.Errorf("time-window query: %w", err)
 	}

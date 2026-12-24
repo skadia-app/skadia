@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/editor"
 )
 
 // DeleteActivityLiftCandidates removes all lift candidates for an activity (Stage 2 data).
@@ -322,4 +324,22 @@ func (db *DB) RestoreLiftCandidate(ctx context.Context, userID, candidateID stri
 	db.afterLiftStatsCommit(ctx, userID, activityID, gearIDs)
 	db.StartQueuedRecompute(ctx, userID)
 	return activityID, nil
+}
+
+// CopyLiftDecisionsTx gives the second part of a split the lifts of activityID
+// inside window that the user confirmed or rejected. Lift detection on the part
+// then keeps the decisions.
+func CopyLiftDecisionsTx(ctx context.Context, tx pgx.Tx, activityID, partID string, window editor.Window) error {
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO activity_lift_candidates (activity_id, started_at, ended_at, duration_s,
+			ascent_m, descent_m, distance_m, confidence, confirmed, source, rejected_by_user)
+		SELECT $2, started_at, ended_at, duration_s,
+			ascent_m, descent_m, distance_m, confidence, confirmed, source, rejected_by_user
+		FROM activity_lift_candidates
+		WHERE activity_id = $1 AND (confirmed OR rejected_by_user)
+		  AND COALESCE(started_at >= $3::timestamptz, true) AND COALESCE(ended_at <= $4::timestamptz, true)`,
+		activityID, partID, window.From, window.To); err != nil {
+		return fmt.Errorf("copy lift decisions: %w", err)
+	}
+	return nil
 }

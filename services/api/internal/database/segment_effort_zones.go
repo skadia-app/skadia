@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/editor"
 )
 
 // Segment efforts and privacy zones. A trigger marks an effort when it is
@@ -122,6 +124,41 @@ func refreshEffortZonesOfActivityTx(ctx context.Context, tx pgx.Tx, activityID s
 	}
 	return upsertEffortZoneChecksTx(ctx, tx, false, true,
 		`SELECT $1::uuid AS user_id, unnest($2::uuid[]) AS segment_id`, userID, changed)
+}
+
+// retireEffortsOutsideWindowTx supersedes the current efforts of an activity
+// that do not lie completely inside w, the part of the recording it shows, and
+// queues the ranks of their segments. skadia_effort_in_privacy_zone asks the
+// track first: an effort in a part the track no longer shows would count as
+// outside every zone. The duration is a whole number of seconds, hence the
+// extra one, as there. Efforts that still fit are found again by the matcher.
+// The caller holds LockSegmentEffortReplacementTx. It returns whether there were
+// such efforts.
+func retireEffortsOutsideWindowTx(ctx context.Context, tx pgx.Tx, activityID, userID string, w editor.Window) (bool, error) {
+	const outside = `se.activity_id = $1 AND se.user_id = $2 AND (
+		se.started_at < $3::timestamptz OR se.started_at + make_interval(secs => se.elapsed_time_s + 1) > $4::timestamptz)`
+	args := []any{activityID, userID, w.From, w.To}
+	if err := lockCurrentEffortsTx(ctx, tx, outside, args...); err != nil {
+		return false, err
+	}
+	rows, err := tx.Query(ctx, `
+		UPDATE segment_efforts se
+		SET superseded_at = NOW(), superseded_reason = 'admin_correction',
+		    superseded_by_recalculation_run_id = NULL, superseded_by_effort_id = NULL
+		WHERE se.superseded_at IS NULL AND `+outside+`
+		RETURNING se.segment_id::text`, args...)
+	if err != nil {
+		return false, fmt.Errorf("retire efforts outside the shown part: %w", err)
+	}
+	segmentIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return false, fmt.Errorf("retire efforts outside the shown part: %w", err)
+	}
+	if len(segmentIDs) == 0 {
+		return false, nil
+	}
+	return true, upsertEffortZoneChecksTx(ctx, tx, false, true,
+		`SELECT DISTINCT $1::uuid AS user_id, id AS segment_id FROM unnest($2::uuid[]) id`, userID, segmentIDs)
 }
 
 // ClaimEffortZoneChecks returns up to limit queued checks of the user, oldest
