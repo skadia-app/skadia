@@ -15,7 +15,7 @@ import {
 export interface UnitFormatters {
   options: UnitFormatOptions
   formatDistance: (meters: number | null | undefined) => string
-  formatDistanceCompact: (meters: number | null | undefined) => string
+  formatDistanceCompact: (meters: number | null | undefined, digits?: number) => string
   formatElevation: (meters: number | null | undefined) => string
   formatElevationGain: (meters: number | null | undefined) => string | null
   formatElevationLoss: (meters: number | null | undefined) => string | null
@@ -37,9 +37,9 @@ export function useUnitFormatters(): UnitFormatters {
         if (meters == null || Number.isNaN(meters)) return '\u2014'
         return formatUnitDistance(meters, options)
       },
-      formatDistanceCompact: (meters: number | null | undefined) => {
+      formatDistanceCompact: (meters: number | null | undefined, digits?: number) => {
         if (meters == null || Number.isNaN(meters)) return '\u2014'
-        return formatUnitDistanceCompact(meters, options)
+        return formatUnitDistanceCompact(meters, options, digits)
       },
       formatElevation: (meters: number | null | undefined) => {
         if (meters == null || Number.isNaN(meters)) return '\u2014'

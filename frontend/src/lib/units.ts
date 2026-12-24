@@ -55,18 +55,19 @@ export function formatDistance(meters: number, options: UnitFormatOptions): stri
   return `${formatNumber(meters / 1000, options.locale, 1)} km`
 }
 
-export function formatDistanceCompact(meters: number, options: UnitFormatOptions): string {
+/** Short distances in m or ft, longer ones in km or mi with `digits` decimals. */
+export function formatDistanceCompact(meters: number, options: UnitFormatOptions, digits = 1): string {
   const absMeters = Math.abs(meters)
   if (options.units === 'imperial') {
     if (absMeters < METERS_PER_MILE) {
       return `${formatInteger(meters * FEET_PER_METER, options.locale)} ft`
     }
-    return `${formatNumber(meters / METERS_PER_MILE, options.locale, 1)} mi`
+    return `${formatNumber(meters / METERS_PER_MILE, options.locale, digits)} mi`
   }
   if (absMeters < 1000) {
     return `${formatInteger(meters, options.locale)} m`
   }
-  return `${formatNumber(meters / 1000, options.locale, 1)} km`
+  return `${formatNumber(meters / 1000, options.locale, digits)} km`
 }
 
 export function formatShortLength(meters: number, options: UnitFormatOptions): string {

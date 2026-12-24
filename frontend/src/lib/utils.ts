@@ -1,26 +1,13 @@
 import { clsx, type ClassValue } from 'clsx'
 import { twMerge } from 'tailwind-merge'
-import { fmtDuration, fmtDist } from '@/lib/format'
-import { formatElevation, type UnitFormatOptions } from '@/lib/units'
+import { fmtDuration } from '@/lib/format'
 export { sportColor, sportLabel } from '@/lib/sportTaxonomy'
 
 /** Backwards-compatible re-export — defaults to 'human' style (was the old utils.ts format). */
 export const formatDuration = (s: number) => fmtDuration(s, 'human')
-export const formatDistance = fmtDist
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
-}
-
-// Returns null when no useful value is available (null, undefined, NaN, <= 0).
-export function formatElevationGain(meters: number | null | undefined, unitOptions?: UnitFormatOptions): string | null {
-  if (meters == null || isNaN(meters) || meters <= 0) return null
-  return `+${unitOptions ? formatElevation(meters, unitOptions) : `${Math.round(meters)} m`}`
-}
-
-export function formatElevationLoss(meters: number | null | undefined, unitOptions?: UnitFormatOptions): string | null {
-  if (meters == null || isNaN(meters) || meters <= 0) return null
-  return `−${unitOptions ? formatElevation(meters, unitOptions) : `${Math.round(meters)} m`}`
 }
 
 /** Show blue "I" badge when activity is indoor. Always shown, no suppression. */

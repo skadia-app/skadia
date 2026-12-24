@@ -8,7 +8,7 @@ import { fetchActivityStreams } from '@/api/activities'
 import { sportDetailLabel, sportColor } from '@/lib/sportTaxonomy'
 import { sportModifierSuffix } from '@/lib/sportModifiers'
 import { isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
-import { fmtDist } from '@/lib/format'
+import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { getSourceColor } from '@/lib/comparisonColors'
 import { deviceLabel } from '@/lib/deviceUtils'
 import DissolveGroupDialog from '@/components/DissolveGroupDialog'
@@ -100,6 +100,7 @@ interface GroupCardProps {
 
 function GroupCard({ member, isRichest }: GroupCardProps) {
   const { t, i18n } = useTranslation()
+  const { formatDistanceCompact } = useUnitFormatters()
   const dl = deviceLabel(
     member.recording_device_name ?? member.source_device,
     member.source,
@@ -135,7 +136,7 @@ function GroupCard({ member, isRichest }: GroupCardProps) {
         {new Date(member.started_at).toLocaleString(i18n.language, { dateStyle: 'short', timeStyle: 'short' })}
       </p>
       <p className="text-xs text-neutral-500 dark:text-neutral-400">
-        {fmtDist(member.distance_m)} ·{' '}
+        {formatDistanceCompact(member.distance_m, 2)} ·{' '}
         {t('workshopOperations.duplicateReview.fieldCount', { count: member.field_richness })}
       </p>
       <p className="text-xs text-neutral-400 dark:text-neutral-500 truncate mt-1">

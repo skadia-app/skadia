@@ -1,6 +1,4 @@
 import type { Tag } from '@/api/tags'
-import { formatDistanceCompact } from '@/lib/units'
-import type { UnitFormatOptions } from '@/lib/units'
 
 export const EARTH_RADIUS_M = 6_371_000
 
@@ -76,13 +74,6 @@ export function squarePolygon([lng, lat]: [number, number], halfSideM: number): 
       ],
     ],
   }
-}
-
-/** Format metres as a display radius. */
-export function formatRadius(m: number, unitOptions?: UnitFormatOptions): string {
-  if (unitOptions) return formatDistanceCompact(m, unitOptions)
-  if (m >= 1000) return `${(m / 1000).toFixed(1).replace('.0', '')} km`
-  return `${m} m`
 }
 
 /** Clamp a point to within radiusM of center (0.95 shrink factor) */

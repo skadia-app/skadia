@@ -4,7 +4,7 @@ import { isSupportedLanguage, localeForLanguage, type SupportedLanguage, FALLBAC
 import { formatDisplayNumber } from '@/lib/units'
 import { de, enUS, es, fr, it, type Locale } from 'date-fns/locale'
 
-export type DurationStyle = 'clock' | 'hours' | 'human' | 'compact' | 'short' | 'lifetime' | 'abbr' | 'decimal'
+export type DurationStyle = 'clock' | 'hours' | 'human' | 'compact' | 'short' | 'lifetime' | 'abbr'
 export type DateFnsLocale = Locale
 
 export const DEFAULT_LOCALE = localeForLanguage(FALLBACK_LANGUAGE)
@@ -90,24 +90,12 @@ export function fmtDuration(s: number | null | undefined, style: DurationStyle =
         return fmtNumber(h / 24, { ...options, minimumFractionDigits: 1, maximumFractionDigits: 1 })
       }
       return `${h} h`
-    case 'decimal': {
-      const hours = s / 3600
-      if (hours >= 1) return `${hours.toFixed(1)} h`
-      return `${m} min`
-    }
   }
 }
 
 /** Format minutes (not seconds) — wrapper around fmtDuration for router/planner use. */
 export function fmtDurationMin(minutes: number, style: DurationStyle = 'human'): string {
   return fmtDuration(minutes * 60, style)
-}
-
-/** Format meters as km or m. Returns '--' for null/NaN. */
-export function fmtDist(m?: number | null): string {
-  if (m == null || isNaN(m)) return '—'
-  if (m >= 1000) return `${(m / 1000).toFixed(2)} km`
-  return `${Math.round(m)} m`
 }
 
 // Old DB data may have "UTC+HH:MM" format from before the b2f4b2f6 fix.
@@ -280,10 +268,4 @@ export function fmtHr(v: number | null | undefined): string {
 export function fmtPower(v: number | null | undefined, locale: string = activeLocale()): string {
   if (v == null || isNaN(v)) return '\u2014'
   return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(Math.round(v))} W`
-}
-
-/** Format an elevation gain value in metres. Returns '—' for null/NaN/zero. */
-export function fmtElevation(v: number | null | undefined, locale: string = activeLocale()): string {
-  if (v == null || isNaN(v) || v <= 0) return '\u2014'
-  return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(Math.round(v))} m`
 }

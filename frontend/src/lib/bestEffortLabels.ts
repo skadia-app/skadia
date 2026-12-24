@@ -1,4 +1,4 @@
-import { fmtDuration, fmtDist } from '@/lib/format'
+import { fmtDuration, fmtNumber } from '@/lib/format'
 import { localizeString, type LocalizedString } from '@/i18n/localizedString'
 import type { SupportedLanguage } from '@/i18n/languages'
 import {
@@ -53,36 +53,30 @@ export function categoryKeysForRecordGroup(recordGroup?: string): string[] {
  * Format a best effort value for display.
  * - dist_* / elev_* → fmtDuration(elapsed_time_s) — time taken to cover the distance/elevation
  * - power_* → rounded watts
- * - sup_longest_distance → fmtDist (metres input)
- * - sup_most_elevation / sup_biggest_climb → metres rounded
+ * - sup_longest_distance → distance (metres input)
+ * - sup_most_elevation / sup_biggest_climb → elevation (metres input)
  * - sup_longest_duration → fmtDuration (seconds input)
  */
 export function formatBestEffortValue(
   category: string,
-  elapsed_time_s?: number | null,
-  value_numeric?: number | null,
-  unitOptions?: UnitFormatOptions,
+  elapsed_time_s: number | null | undefined,
+  value_numeric: number | null | undefined,
+  unitOptions: UnitFormatOptions,
 ): string {
   if (category.startsWith('dist_') || category.startsWith('elev_')) {
     if (elapsed_time_s != null) return fmtDuration(elapsed_time_s)
     return '—'
   }
   if (category.startsWith('power_')) {
-    if (value_numeric != null) {
-      return unitOptions
-        ? formatUnitPower(value_numeric, unitOptions)
-        : `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 }).format(Math.round(value_numeric))} W`
-    }
+    if (value_numeric != null) return formatUnitPower(value_numeric, unitOptions)
     return '—'
   }
   if (category === 'sup_longest_distance') {
-    if (value_numeric != null)
-      return unitOptions ? formatUnitDistance(value_numeric, unitOptions) : fmtDist(value_numeric)
+    if (value_numeric != null) return formatUnitDistance(value_numeric, unitOptions)
     return '—'
   }
   if (category === 'sup_most_elevation' || category === 'sup_biggest_climb') {
-    if (value_numeric != null)
-      return unitOptions ? formatUnitElevation(value_numeric, unitOptions) : `${Math.round(value_numeric)} m`
+    if (value_numeric != null) return formatUnitElevation(value_numeric, unitOptions)
     return '—'
   }
   if (category === 'sup_longest_duration') {
@@ -91,7 +85,7 @@ export function formatBestEffortValue(
   }
   // Fallback
   if (elapsed_time_s != null) return fmtDuration(elapsed_time_s)
-  if (value_numeric != null) return value_numeric.toLocaleString(unitOptions?.locale, { maximumFractionDigits: 1 })
+  if (value_numeric != null) return fmtNumber(value_numeric, { maximumFractionDigits: 1 }, unitOptions.locale)
   return '—'
 }
 
@@ -126,16 +120,16 @@ export interface BestEffortDisplay {
 
 /**
  * Format a best effort for display with sport-aware formatting.
- * Cycling distance categories show km/h as primary, time as secondary.
+ * Cycling distance categories show the speed as primary, time as secondary.
  */
 export function formatBestEffortDisplay(
   category: string,
-  elapsed_time_s?: number | null,
-  value_numeric?: number | null,
-  sportGroup?: string,
-  unitOptions?: UnitFormatOptions,
+  elapsed_time_s: number | null | undefined,
+  value_numeric: number | null | undefined,
+  sportGroup: string | undefined,
+  unitOptions: UnitFormatOptions,
 ): BestEffortDisplay {
-  // Cycling distance: show km/h as primary, time as secondary
+  // Cycling distance: show the speed as primary, time as secondary
   if (
     sportGroup?.startsWith('cycling') &&
     category.startsWith('dist_') &&
@@ -145,12 +139,7 @@ export function formatBestEffortDisplay(
     const distM = DIST_METERS[category]
     if (distM) {
       return {
-        primary: unitOptions
-          ? formatUnitSpeed(distM / elapsed_time_s, unitOptions)
-          : (distM / 1000 / (elapsed_time_s / 3600)).toLocaleString(undefined, {
-              minimumFractionDigits: 1,
-              maximumFractionDigits: 1,
-            }) + ' km/h',
+        primary: formatUnitSpeed(distM / elapsed_time_s, unitOptions),
         secondary: fmtDuration(elapsed_time_s),
       }
     }

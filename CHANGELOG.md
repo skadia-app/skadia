@@ -510,6 +510,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - A known multisport file that stays in the watched folder is no longer stored again each time the folder is read.
 - Passwords and API keys that an early version stored could in rare cases not be decrypted, although the key was right.
 - A queued mail that cannot be decrypted, for example after a change of the key, no longer holds up the other mails.
+- Detected laps and intervals, ball speeds and the cards of possible duplicates follow the units and the language of your account. Before, they always used km, km/h and a decimal point. The seconds of a pace are rounded.
 
 ### Security
 

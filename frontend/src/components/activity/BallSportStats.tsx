@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import type { Activity } from '@/api/types'
-import { formatSpeedKmh } from '@/lib/sportFieldLabels'
+import { formatSpeedValue } from '@/lib/sportFieldLabels'
+import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { ActivityStatCard } from './ActivityStatCard'
 
 interface Props {
@@ -9,6 +10,7 @@ interface Props {
 
 export function BallSportStats({ activity }: Props) {
   const { t } = useTranslation()
+  const { options } = useUnitFormatters()
   const hasScore = activity.player_score != null || activity.opponent_score != null
   const hasBall = activity.max_ball_speed_ms != null || activity.avg_ball_speed_ms != null
 
@@ -36,13 +38,13 @@ export function BallSportStats({ activity }: Props) {
         {activity.max_ball_speed_ms != null && (
           <ActivityStatCard
             label={t('activityTables.ballSports.maxBallSpeed')}
-            value={formatSpeedKmh(activity.max_ball_speed_ms)}
+            value={formatSpeedValue(activity.max_ball_speed_ms, activity.sport_type, 'speed', options)}
           />
         )}
         {activity.avg_ball_speed_ms != null && (
           <ActivityStatCard
             label={t('activityTables.ballSports.avgBallSpeed')}
-            value={formatSpeedKmh(activity.avg_ball_speed_ms)}
+            value={formatSpeedValue(activity.avg_ball_speed_ms, activity.sport_type, 'speed', options)}
           />
         )}
       </div>

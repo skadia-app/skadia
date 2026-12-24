@@ -11,6 +11,7 @@ import { i18n } from '@/i18n/i18n'
 import DuplicateReviewPanel from './DuplicateReviewPanel'
 
 const addToast = vi.fn()
+vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'en', units: 'metric' }) }))
 vi.mock('@/lib/toast', () => ({ useToast: () => ({ addToast }) }))
 vi.mock('@/api/recordingGroups', () => ({ dissolveRecordingGroup: vi.fn() }))
 vi.mock('@/api/activities', () => ({ fetchActivityStreams: vi.fn(async () => []) }))
