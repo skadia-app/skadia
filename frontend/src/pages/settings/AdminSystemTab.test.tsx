@@ -44,6 +44,10 @@ function emailTemplate(locale: string, overrides: Record<string, unknown> = {}) 
   }
 }
 
+vi.mock('@/api/encryption', () => ({
+  fetchEncryptionUsage: async () => ({ can_store: true, keys: [], outdated: 0, settled: true, unusable: [] }),
+}))
+
 vi.mock('@/lib/toast', () => ({
   useToast: () => ({ addToast: mocks.addToast }),
 }))

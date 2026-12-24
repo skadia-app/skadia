@@ -2192,6 +2192,58 @@
         "enableLibrarySyncAutoImport": "Enable Library Sync Auto-Import",
         "enableTimescaleCompression": "Enable TimescaleDB compression",
         "selfService": "Self-service"
+      },
+      "encryption": {
+        "title": "Encryption",
+        "description": "Skadia stores passwords and API keys only encrypted. If they have leaked, a new encryption key does not help: renew them at the provider.",
+        "loadFailed": "The state of the encryption could not be loaded.",
+        "noKey": "No key for storing is set. Skadia cannot store passwords and API keys. Set ENCRYPTION_KEY and restart Skadia.",
+        "upToDate": "All readable passwords and API keys are stored with the current key.",
+        "converting_one": "Skadia converts {{count}} value to the current key within the next ten minutes.",
+        "converting_other": "Skadia converts {{count}} values to the current key within the next ten minutes.",
+        "failing_one": "{{count}} value could not be converted to the current key yet. Skadia tries again after ten minutes. The server log gives the reason.",
+        "failing_other": "{{count}} values could not be converted to the current key yet. Skadia tries again after ten minutes. The server log gives the reason.",
+        "failed_one": "{{count}} value could not be converted to the current key. The server log gives the reason. Fix it and restart Skadia.",
+        "failed_other": "{{count}} values could not be converted to the current key. The server log gives the reason. Fix it and restart Skadia.",
+        "restartNeeded_one": "{{count}} value is not stored with the current key yet. Restart Skadia to convert it. If several servers run, all of them need the same current key.",
+        "restartNeeded_other": "{{count}} values are not stored with the current key yet. Restart Skadia to convert them. If several servers run, all of them need the same current key.",
+        "currentKey": "Current key",
+        "currentKeyRepeated": "Several variables contain this key. ENCRYPTION_KEY is enough, you can remove the other entries.",
+        "earlierKeys": "Other keys in the configuration",
+        "position": "(no. {{position}})",
+        "keyInUse_one": "{{count}} value still needs this key. Do not remove it.",
+        "keyInUse_other": "{{count}} values still need this key. Do not remove it.",
+        "keyMaybeInUse_one": "No readable value uses this key. Leave it for now: Skadia checks once more ten minutes after the start.",
+        "keyMaybeInUse_other": "No readable value uses these keys. Leave them for now: Skadia checks once more ten minutes after the start.",
+        "keyUnused_one": "No readable value uses this key. Unless you are just introducing it, you can remove it once the change is complete on all servers. If it was in use before, keep it with your backups: older backups can only be read with it.",
+        "keyUnused_other": "No readable value uses these keys. Unless you are just introducing them, you can remove them once the change is complete on all servers. If they were in use before, keep them with your backups: older backups can only be read with them.",
+        "unusable": "Not readable",
+        "addMissingKey": "If you still have the missing key, add it to {{variable}} and restart Skadia.",
+        "otherwiseReenter": "Otherwise the values have to be entered again.",
+        "reasons": {
+          "noKey_one": "{{count}} value is stored with a key that is not in the configuration, or is damaged.",
+          "noKey_other": "{{count}} values are stored with a key that is not in the configuration, or are damaged.",
+          "misplaced_one": "{{count}} value belongs to another place or is damaged.",
+          "misplaced_other": "{{count}} values belong to another place or are damaged.",
+          "noAddress_one": "{{count}} model lacks the address its API key was entered for.",
+          "noAddress_other": "{{count}} models lack the address their API key was entered for."
+        },
+        "stores": {
+          "server_settings": "Credentials for email and social login",
+          "map_layers": "Keys of shared map layers",
+          "user_map_layers": "Keys of custom maps",
+          "llm_system_config": "API keys of the AI models",
+          "komoot_credentials": "Komoot passwords",
+          "email_outbox": "Queued emails"
+        },
+        "reenter": {
+          "server_settings": "Enter them again on this page.",
+          "map_layers": "Enter them again under “Map layers”.",
+          "user_map_layers": "Whoever created the map has to enter the key there again.",
+          "llm_system_config": "Enter them again under “AI & ML”.",
+          "komoot_credentials": "The people affected have to sign in to Komoot again when they import.",
+          "email_outbox": "Skadia cannot send these emails as they are. They expire on their own after a while."
+        }
       }
     },
     "adminSystemStatus": {

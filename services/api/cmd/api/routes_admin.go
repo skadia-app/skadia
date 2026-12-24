@@ -86,6 +86,7 @@ func mountAdminRoutes(
 		// System diagnostics
 		r.Get("/system-status", h.GetAdminSystemStatus)
 		r.Get("/system-status/export", h.GetAdminSystemStatusExport)
+		r.Get("/encryption", h.GetAdminEncryption)
 
 		// ShadowFS dashboard & reconciliation
 		r.Get("/storage", h.StorageDashboard)

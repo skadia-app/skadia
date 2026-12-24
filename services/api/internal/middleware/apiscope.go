@@ -623,6 +623,7 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	add(http.MethodGet, "/api/v1/admin/audit-log", adminScope(ScopeAdminFull))
 	add(http.MethodPost, "/api/v1/admin/users/{id}/restore", adminScope(ScopeAdminFull))
 	// Server settings & email templates
+	add(http.MethodGet, "/api/v1/admin/encryption", adminScope(ScopeAdminFull))
 	add(http.MethodGet, "/api/v1/admin/settings", adminScope(ScopeAdminFull))
 	add(http.MethodPut, "/api/v1/admin/settings", adminScope(ScopeAdminFull))
 	add(http.MethodPost, "/api/v1/admin/settings/reload", adminScope(ScopeAdminFull))
