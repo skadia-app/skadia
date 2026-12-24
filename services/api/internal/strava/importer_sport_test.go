@@ -11,8 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/muktihari/fit/profile/typedef"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityedit"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/fitimport"
@@ -475,22 +477,36 @@ func TestCorrectedSportChangesTheMovingTime(t *testing.T) {
 	if got := moving(ride); got != asRide {
 		t.Fatalf("moving time %d after the withdrawal, want %d", got, asRide)
 	}
-	// The values of another file or of a trimmed activity are not touched.
-	for name, change := range map[string]string{
-		"another original": `UPDATE activities SET file_hash = 'other' WHERE user_id = $1`,
-		"trimmed activity": `INSERT INTO activity_edits (activity_id, user_id, edit_type, edit_data)
-			SELECT id, user_id, 'trim', '{}' FROM activities WHERE user_id = $1`,
-	} {
-		i := newSportImport(t)
-		i.strava(file, enrich, "Ride")
-		if _, err := i.db.Pool.Exec(t.Context(), change, i.user); err != nil {
-			t.Fatal(err)
-		}
-		i.strava(file, enrich, "Hike")
-		i.check(name, "hiking", "cycling", "strava hiking/cycling")
-		if got := moving(i); got != asRide {
-			t.Errorf("%s: moving time %d after the correction, want %d", name, got, asRide)
-		}
+	// The values of another file are not touched.
+	other := newSportImport(t)
+	other.strava(file, enrich, "Ride")
+	if _, err := other.db.Pool.Exec(t.Context(), `UPDATE activities SET file_hash = 'other' WHERE user_id = $1`, other.user); err != nil {
+		t.Fatal(err)
+	}
+	other.strava(file, enrich, "Hike")
+	other.check("another original", "hiking", "cycling", "strava hiking/cycling")
+	if got := moving(other); got != asRide {
+		t.Errorf("another original: moving time %d after the correction, want %d", got, asRide)
+	}
+
+	// A trimmed activity gets the time of its part, here the slow half.
+	trimmed := newSportImport(t)
+	trimmed.strava(file, enrich, "Ride")
+	id, from, to := trimmed.activity().ID, sportImportStart.Add(15*time.Second), sportImportStart.Add(30*time.Second)
+	if err := trimmed.db.WithActivityStreamsLock(t.Context(), id, func(tx pgx.Tx) error {
+		_, _, err := activityedit.RecordTrimTx(t.Context(), trimmed.db, tx, activityedit.Trim{ActivityID: id, UserID: trimmed.user, Start: &from, End: &to})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	trimmed.strava(file, enrich, "Hike")
+	trimmed.check("trimmed activity", "hiking", "cycling", "strava hiking/cycling")
+	if got := moving(trimmed); got != 15 {
+		t.Errorf("trimmed activity: moving time %d after the correction, want 15", got)
+	}
+	trimmed.strava(file, enrich, "Ride")
+	if got := moving(trimmed); got != 0 {
+		t.Errorf("trimmed activity: moving time %d after the withdrawal, want 0", got)
 	}
 }
 

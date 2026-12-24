@@ -341,6 +341,9 @@ func TestImportWithUnusableEdit(t *testing.T) {
 			if a, err := e.db.GetActivity(e.ctx, id); err != nil || a.Description == nil {
 				t.Errorf("the description was not added: %v", err)
 			}
+			if _, err := e.db.SettleReportedSport(e.ctx, e.user, id, map[string]any{"activity_id": id}, &database.SportCorrection{SportType: "walking"}); err != nil {
+				t.Errorf("correct the sport: %v", err)
+			}
 			if _, err := e.svc.ProcessActivity(e.ctx, e.user, e.wholeRecording("recording"), nil, ImportMetadata{SourcePlatform: "webui", ConflictStrategy: StrategyReplaceAll}); err == nil {
 				t.Error("the recording was replaced although its part is unknown")
 			}
@@ -399,6 +402,30 @@ func TestMultisportImportWithUnusableEdit(t *testing.T) {
 			}
 			if a, err := e.db.GetActivity(e.ctx, first); err != nil || a.ImportPendingHash != nil {
 				t.Errorf("the first leg is unfinished: %v", err)
+			}
+		})
+	}
+}
+
+// A corrected sport also decides what counts as moving in a part.
+func TestCorrectedSportSetsMovingTimeOfThePart(t *testing.T) {
+	for _, withFile := range []bool{true, false} {
+		t.Run(fmt.Sprintf("file=%v", withFile), func(t *testing.T) {
+			e := newIVEnv(t)
+			id := e.editedActivity()
+			before := e.cols(id).MovingS
+			if before == nil || *before > 1600 {
+				t.Fatalf("moving time counts the stop of 5 minutes:\n%s", e.editedState(id))
+			}
+			correction := &database.SportCorrection{SportType: "strength_training"}
+			if withFile {
+				correction.Recording = e.wholeRecording("recording")
+			}
+			if changed, err := e.db.SettleReportedSport(e.ctx, e.user, id, map[string]any{"activity_id": id}, correction); err != nil || !changed {
+				t.Fatalf("correction = %v, %v", changed, err)
+			}
+			if got := e.cols(id).MovingS; got == nil || *got != 1800 {
+				t.Errorf("moving time of the part is not 1800 s:\n%s", e.editedState(id))
 			}
 		})
 	}

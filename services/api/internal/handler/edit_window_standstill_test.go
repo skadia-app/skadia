@@ -90,3 +90,36 @@ func TestSplitPartWithoutDistancePoints(t *testing.T) {
 		t.Errorf("distance %v, average speed %v, want both unknown", distance, avg)
 	}
 }
+
+// The second part of a split has no file. Its moving time still follows a sport
+// chosen later, from the points of the part.
+func TestSplitPartMovingTimeFollowsTheSport(t *testing.T) {
+	f := newEditWindowFixture(t)
+	id := f.importedFile(t, "gpx", buildStandstillGPX())
+	var resp struct {
+		NewID string `json:"new_activity_id"`
+	}
+	at := editWindowBase.Add(5 * time.Minute)
+	if err := json.Unmarshal(f.postEdit(t, "split", id, map[string]string{"split_at": at.Format(time.RFC3339)}), &resp); err != nil {
+		t.Fatal(err)
+	}
+	moving := func() (s int) {
+		t.Helper()
+		if err := f.pool.QueryRow(t.Context(), `SELECT moving_time_s FROM activities WHERE id = $1`, resp.NewID).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	if got := moving(); got < 290 || got > 310 {
+		t.Fatalf("test setup: moving time %d s, want about 300", got)
+	}
+	// Every second counts for this sport.
+	if _, err := f.pool.Exec(t.Context(), `UPDATE activities SET sport_type = 'strength_training', sub_type = NULL, sport_type_is_manual = true
+		WHERE id = $1`, resp.NewID); err != nil {
+		t.Fatal(err)
+	}
+	f.reprocess(t, resp.NewID, "metrics")
+	if got := moving(); got != 900 {
+		t.Errorf("moving time %d s after the change of the sport, want the 900 s of the part", got)
+	}
+}

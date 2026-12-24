@@ -33,7 +33,8 @@ func (t *RecordingTiming) CheckTx(ctx context.Context, tx pgx.Tx, userID string)
 }
 
 // ReprocessStoredTimes repairs the wall window without replacing any
-// streams or file totals. An activity without its own original can still
+// streams. The moving time of a part follows its sport; the other file totals
+// stay. An activity without its own original can still
 // recover device timing from its split source. The caller holds the
 // postprocess lock. Revalidate both identities inside the transaction.
 func (db *DB) ReprocessStoredTimes(ctx context.Context, userID, id string, expected ReprocessOriginal, source *RecordingTiming) (bool, error) {
@@ -125,7 +126,11 @@ func (db *DB) ReprocessStoredTimes(ctx context.Context, userID, id string, expec
 			return err
 		}
 		updated = true
-		change, err = db.ApplyActivityTotalsTx(ctx, tx, id, TotalsOptions{})
+		moving, _, err := windowMovingTimeTx(ctx, tx, userID, id, info.SportType, info.SubType)
+		if err != nil {
+			return err
+		}
+		change, err = db.ApplyActivityTotalsTx(ctx, tx, id, TotalsOptions{File: moving})
 		if err != nil {
 			return err
 		}
