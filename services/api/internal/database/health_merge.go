@@ -62,13 +62,9 @@ type healthStatement struct {
 }
 
 func newHealthStatement(table, columns string) healthStatement {
-	fields := strings.Fields(strings.ReplaceAll(columns, ",", " "))
+	fields := sqlColumnNames(columns)
 	fields = append(fields, "metric_meta")
 	assignments := strings.Join(fields[2:], ", ")
-	args := make([]string, len(fields))
-	for i := range args {
-		args[i] = fmt.Sprintf("$%d", i+1)
-	}
 	merge := func(candidate string) string {
 		return fmt.Sprintf(`(%s) = (SELECT %s FROM jsonb_populate_record(NULL::%s,
     merge_health_metrics(to_jsonb(current_row), %s)) AS merged)`, assignments, assignments, table, candidate)
@@ -94,7 +90,7 @@ func newHealthStatement(table, columns string) healthStatement {
  INSERT INTO %[1]s AS current_row (%[2]s)
  SELECT %[2]s FROM jsonb_populate_record(NULL::%[1]s,
     (SELECT merge_health_metrics('{}', to_jsonb(input)) FROM input))
- ON CONFLICT (user_id,%[4]s) DO UPDATE SET %[5]s`, table, list, strings.Join(args, ", "), fields[1], merge("to_jsonb(EXCLUDED)")) + returning("(SELECT to_jsonb(input) FROM input)"),
+ ON CONFLICT (user_id,%[4]s) DO UPDATE SET %[5]s`, table, list, sqlParameters(1, len(fields)), fields[1], merge("to_jsonb(EXCLUDED)")) + returning("(SELECT to_jsonb(input) FROM input)"),
 		partial: fmt.Sprintf("UPDATE %s AS current_row SET %s WHERE user_id=$1 AND %s=$2", table, merge(patch), fields[1]) + returning(patch),
 	}
 }
