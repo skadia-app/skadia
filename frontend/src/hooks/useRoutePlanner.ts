@@ -106,7 +106,6 @@ export function useRoutePlanner() {
     revision,
     undo,
     redo,
-    cancelStep: planner.cancel,
     canUndo: planner.canUndo,
     canRedo: planner.canRedo,
     undoStep: planner.undoLabel,

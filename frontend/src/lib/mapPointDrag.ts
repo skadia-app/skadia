@@ -8,6 +8,12 @@ import { attachClicks } from './mapClicks'
 /** From this distance on, a press is a drag. Pass it to the map as `clickTolerance` too. */
 export const DRAG_TOLERANCE_PX = 5
 
+/** How far from the middle of a point a finger still takes hold of it. */
+export const TOUCH_RADIUS_PX = 22
+
+/** A finger that rests on a point for this long and then leaves it means its menu. */
+const LONG_PRESS_MS = 500
+
 export interface PointDragOptions<Id> {
   /** The point at a position of the map in pixels, and where that point is. */
   pointAt: (at: maplibregl.Point, touch: boolean) => { id: Id; lngLat: maplibregl.LngLatLike } | null
@@ -18,6 +24,11 @@ export interface PointDragOptions<Id> {
   onDragCancel: (id: Id) => void
   /** A click or tap anywhere on the map, with the point below it. Not the second one of a double click. */
   onClick: (event: maplibregl.MapMouseEvent, id: Id | null, touch: boolean) => void
+  /**
+   * A finger has rested on the point without moving it: the counterpart of a right click, which the browser does not
+   * report for a finger that may drag. It comes when the finger leaves, so a drag can begin slowly.
+   */
+  onLongPress?: (id: Id, finger: { clientX: number; clientY: number }) => void
 }
 
 export interface PointDrag {
@@ -26,6 +37,11 @@ export interface PointDrag {
   isFromTouch: (event: maplibregl.MapMouseEvent) => boolean
   /** Interrupts a drag. Tells whether a point was pressed. */
   cancel: () => boolean
+  /**
+   * Whether a `contextmenu` event of the map may open a menu: not during a drag, nor with the button that ended one. If
+   * so, the press that belongs to it is over and is not a click.
+   */
+  opensMenu: (event: maplibregl.MapMouseEvent) => boolean
   detach: () => void
 }
 
@@ -34,6 +50,7 @@ interface Press<Id> {
   /** The finger that pressed. Others, also beside the map, do not move the point. */
   touch: number | null
   start: maplibregl.Point
+  time: number
   /** From the pointer to the point, so that the point does not jump below the pointer. */
   offset: maplibregl.Point
   dragging: boolean
@@ -43,6 +60,8 @@ export function attachPointDrag<Id>(map: maplibregl.Map, options: PointDragOptio
   let press: Press<Id> | null = null
   // A drag that returns to its start would otherwise end with a click.
   let ignoreClick = false
+  // The button that interrupts a drag opens no menu, neither when it is pressed nor when it is released.
+  let ignoreMenu = false
 
   const release = () => {
     press = null
@@ -51,10 +70,10 @@ export function attachPointDrag<Id>(map: maplibregl.Map, options: PointDragOptio
     window.removeEventListener('blur', cancel)
   }
 
-  const start = (at: maplibregl.Point, touch: number | null) => {
+  const start = (at: maplibregl.Point, time: number, touch: number | null) => {
     const hit = options.pointAt(at, touch !== null)
     if (!hit) return false
-    press = { id: hit.id, touch, start: at, offset: map.project(hit.lngLat).sub(at), dragging: false }
+    press = { id: hit.id, touch, start: at, time, offset: map.project(hit.lngLat).sub(at), dragging: false }
     window.addEventListener('blur', cancel)
     return true
   }
@@ -104,12 +123,12 @@ export function attachPointDrag<Id>(map: maplibregl.Map, options: PointDragOptio
 
   const onMouseDown = (e: maplibregl.MapMouseEvent) => {
     // Another button interrupts a drag, and the click of the first one is still to come.
-    cancel()
+    ignoreMenu = cancel()
     if (e.originalEvent.button !== 0) return
     ignoreClick = false
     // Together with Ctrl the map rotates.
     if (e.originalEvent.ctrlKey) return
-    if (!start(e.point, null)) return
+    if (!start(e.point, e.originalEvent.timeStamp, null)) return
     // Keeps the map from moving along.
     e.preventDefault()
     window.addEventListener('mousemove', onMouseMove)
@@ -120,8 +139,9 @@ export function attachPointDrag<Id>(map: maplibregl.Map, options: PointDragOptio
     // A second finger means zooming or moving the map.
     if (cancel()) return
     ignoreClick = false
+    ignoreMenu = false
     const [finger, second] = e.originalEvent.targetTouches
-    if (!second && start(positionOf(finger), finger.identifier)) e.preventDefault()
+    if (!second && start(positionOf(finger), e.originalEvent.timeStamp, finger.identifier)) e.preventDefault()
   }
   const onTouchMove = (e: maplibregl.MapTouchEvent) => {
     // `e.point` would be the middle of all fingers on the screen.
@@ -129,7 +149,12 @@ export function attachPointDrag<Id>(map: maplibregl.Map, options: PointDragOptio
     if (finger) move(positionOf(finger))
   }
   const onTouchEnd = (e: maplibregl.MapTouchEvent) => {
+    const rested = press && !press.dragging && e.originalEvent.timeStamp - press.time >= LONG_PRESS_MS ? press : null
     end()
+    if (rested && options.onLongPress) {
+      ignoreClick = true
+      options.onLongPress(rested.id, e.originalEvent.changedTouches[0])
+    }
     // A short drag or an interrupted press would otherwise be followed by a click.
     if (ignoreClick && e.originalEvent.cancelable) e.originalEvent.preventDefault()
   }
@@ -140,6 +165,16 @@ export function attachPointDrag<Id>(map: maplibregl.Map, options: PointDragOptio
       return
     }
     options.onClick(e, options.pointAt(e.point, touch)?.id ?? null, touch)
+  }
+
+  const opensMenu = ({ originalEvent: { buttons, ctrlKey } }: maplibregl.MapMouseEvent) => {
+    // With Ctrl the left button itself opens the menu. Otherwise it belongs to something else.
+    const isLeftHeld = (buttons & 1) !== 0 && !(ctrlKey && buttons === 1)
+    if (ignoreMenu || isLeftHeld || press?.dragging) return false
+    cancel()
+    // A finger is still on the map, and its release would close the menu.
+    ignoreClick = true
+    return true
   }
 
   map.on('mousedown', onMouseDown)
@@ -153,6 +188,7 @@ export function attachPointDrag<Id>(map: maplibregl.Map, options: PointDragOptio
     isDragging: () => press?.dragging ?? false,
     isFromTouch: clicks.isFromTouch,
     cancel,
+    opensMenu,
     detach: () => {
       cancel()
       map.off('mousedown', onMouseDown)

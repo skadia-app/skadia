@@ -28,8 +28,6 @@ export function useEditHistory<T, L>(make: (revision: number) => T, limit: numbe
       getValue: () => latest.current.present.value,
       /** The revision that belongs to `getValue()`. */
       getRevision: () => latest.current.present.revision,
-      /** Whether a step begun with `begin` still waits for `finish` or `cancel`. */
-      isStepOpen: () => latest.current.open !== null,
       commit: (value: T, label: L, mergeKey?: string | null) => {
         apply(h => editHistory.commit(h, value, label, mergeKey))
       },
