@@ -42,6 +42,7 @@ type ReconcileResult struct {
 	PurgingCleaned  int      `json:"purging_cleaned"`
 	RenameFixed     int      `json:"rename_fixed"`
 	OrphanWarnings  int      `json:"orphan_warnings"`            // S3 objects with no registry entry
+	UnknownAccounts int      `json:"unknown_account_objects"`    // those of OrphanWarnings whose account does not exist
 	ArchiveWarnings []string `json:"archive_warnings,omitempty"` // users with >1GB archives
 }
 
@@ -118,6 +119,7 @@ func (j *ReconcileJob) Run(ctx context.Context, progressFn func(current int)) (R
 		"purging_cleaned", result.PurgingCleaned,
 		"rename_fixed", result.RenameFixed,
 		"orphan_warnings", result.OrphanWarnings,
+		"unknown_account_objects", result.UnknownAccounts,
 		"archive_warnings", len(result.ArchiveWarnings),
 	)
 	return result, errors.Join(errs...)
@@ -863,127 +865,6 @@ func (j *ReconcileJob) checkS3Dangling(ctx context.Context, r *ReconcileResult) 
 		slog.Info("reconcile: removed dangling S3 record", "id", d.id, "path", d.path)
 	}
 	return nil
-}
-
-// ---------- Check 11: S3 orphan warnings ----------
-// S3 objects with no corresponding registry entry. Log only — does NOT delete.
-func (j *ReconcileJob) checkS3Orphans(ctx context.Context, r *ReconcileResult) error {
-	if j.s3 == nil {
-		return nil
-	}
-	buckets := DistinctBuckets(j.bucketFn)
-	for _, bkt := range buckets {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		// Get all user IDs that have S3-backed files to scope the listing.
-		rows, err := j.pool.Query(ctx, `SELECT DISTINCT user_id FROM user_files WHERE storage_backend = 's3'`)
-		if err != nil {
-			return fmt.Errorf("query s3 user_ids: %w", err)
-		}
-		var userIDs []string
-		for rows.Next() {
-			var uid string
-			if err := rows.Scan(&uid); err != nil {
-				continue
-			}
-			userIDs = append(userIDs, uid)
-		}
-		rows.Close()
-
-		for _, uid := range userIDs {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			// Collect S3 keys in pages of 1000, then batch-check against the registry.
-			const pageSize = 1000
-			var page []string
-			flushPage := func() {
-				if len(page) == 0 {
-					return
-				}
-				// Query which of the collected keys (and the main files of
-				// companion sidecars) exist in user_files.
-				checkRows, err := j.pool.Query(ctx,
-					`SELECT storage_path FROM user_files WHERE storage_backend = 's3' AND storage_path = ANY($1)`,
-					registryLookupKeys(page))
-				if err != nil {
-					slog.Error("reconcile: batch orphan check query failed", "bucket", bkt, "err", err)
-					page = page[:0]
-					return
-				}
-				known := make(map[string]struct{}, len(page))
-				for checkRows.Next() {
-					var sp string
-					if checkRows.Scan(&sp) == nil {
-						known[sp] = struct{}{}
-					}
-				}
-				checkRows.Close()
-				for _, key := range s3OrphanKeys(page, known) {
-					r.OrphanWarnings++
-					slog.Warn("reconcile: orphan S3 object", "bucket", bkt, "key", key)
-				}
-				page = page[:0]
-			}
-
-			_ = j.s3.ListFunc(ctx, uid+"/", &BackendOpts{Bucket: bkt}, func(path string) error {
-				page = append(page, path)
-				if len(page) >= pageSize {
-					flushPage()
-				}
-				return nil
-			})
-			flushPage()
-		}
-	}
-	return nil
-}
-
-// companionSuffixes are the sidecar suffixes written next to a registered
-// main file (PutCompanion). Sidecars have no user_files row of their own.
-var companionSuffixes = []string{".meta.json", ".meta"}
-
-// companionBase returns the main-file key a sidecar key belongs to.
-func companionBase(key string) (string, bool) {
-	for _, suffix := range companionSuffixes {
-		if base, ok := strings.CutSuffix(key, suffix); ok && base != "" && !strings.HasSuffix(base, "/") {
-			return base, true
-		}
-	}
-	return "", false
-}
-
-// registryLookupKeys returns the keys to look up in user_files for a page of
-// listed S3 keys: every key plus the main-file key of each sidecar.
-func registryLookupKeys(page []string) []string {
-	lookup := make([]string, 0, len(page))
-	for _, key := range page {
-		lookup = append(lookup, key)
-		if base, ok := companionBase(key); ok {
-			lookup = append(lookup, base)
-		}
-	}
-	return lookup
-}
-
-// s3OrphanKeys returns the listed keys that have no registry entry. A sidecar
-// counts as registered when its main file is registered; a sidecar whose main
-// file is unknown is still reported.
-func s3OrphanKeys(page []string, known map[string]struct{}) []string {
-	var orphans []string
-	for _, key := range page {
-		if _, ok := known[key]; ok {
-			continue
-		}
-		if base, ok := companionBase(key); ok {
-			if _, ok := known[base]; ok {
-				continue
-			}
-		}
-		orphans = append(orphans, key)
-	}
-	return orphans
 }
 
 // extractTagsFromPath extracts best-effort schema variables from an existing storage path.

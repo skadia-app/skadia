@@ -738,7 +738,7 @@ func dryRunTargetProbeFileTypes(ctx context.Context, pool *pgxpool.Pool, sourceN
 
 func validateDryRunPathOnlySidecars(ctx context.Context, pool *pgxpool.Pool, source, target StorageBackend, bucketFn func(string) string, scope migrateScope) (int64, error) {
 	var count int64
-	err := forEachPathOnlySidecar(ctx, pool, scope, func(path string) error {
+	err := forEachPathOnlySidecar(ctx, pool, scope, nil, func(path string) error {
 		opts := migrBucketOpts(bucketFn, fusionCompanionFileType)
 		exists, err := source.Exists(ctx, path, opts)
 		if err != nil {
@@ -769,7 +769,7 @@ func validateDryRunPathOnlySidecars(ctx context.Context, pool *pgxpool.Pool, sou
 func migratePathOnlySidecars(ctx context.Context, pool *pgxpool.Pool, source, target StorageBackend, bucketFn func(string) string, scope migrateScope) (int64, error) {
 	var migrated int64
 	opts := migrBucketOpts(bucketFn, fusionCompanionFileType)
-	err := forEachPathOnlySidecar(ctx, pool, scope, func(path string) error {
+	err := forEachPathOnlySidecar(ctx, pool, scope, nil, func(path string) error {
 		exists, err := source.Exists(ctx, path, opts)
 		if err != nil {
 			return fmt.Errorf("check path-only sidecar source %s: %w", path, err)
@@ -802,13 +802,17 @@ func migratePathOnlySidecars(ctx context.Context, pool *pgxpool.Pool, source, ta
 	return migrated, err
 }
 
-func forEachPathOnlySidecar(ctx context.Context, pool *pgxpool.Pool, scope migrateScope, fn func(path string) error) error {
+// forEachPathOnlySidecar calls fn with the sidecar path of every activity
+// without a file of its own, whether or not the sidecar exists. A list limits
+// it to these activities, nil does not.
+func forEachPathOnlySidecar(ctx context.Context, pool *pgxpool.Pool, scope migrateScope, activityIDs []string, fn func(path string) error) error {
 	rows, err := pool.Query(ctx,
 		`SELECT id::text, user_id::text
 		 FROM activities
 		 WHERE file_id IS NULL
 		   AND ($1::uuid IS NULL OR user_id = $1::uuid)
-		 ORDER BY user_id, id`, scope.arg())
+		   AND ($2::uuid[] IS NULL OR id = ANY($2::uuid[]))
+		 ORDER BY user_id, id`, scope.arg(), activityIDs)
 	if err != nil {
 		return fmt.Errorf("list path-only sidecar candidates: %w", err)
 	}
