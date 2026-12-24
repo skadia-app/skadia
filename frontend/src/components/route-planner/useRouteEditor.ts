@@ -18,6 +18,7 @@ import type { RouteWaypoint, RouteSegment } from '@/api/routes'
 import { isDrawn } from '@/hooks/routePlanner/geometry'
 import type { SegmentKey } from '@/hooks/useRoutePlanner'
 import { nearestPointOnPolyline } from '@/lib/catmull-rom'
+import { rangeLine } from '@/lib/coordRanges'
 import { surfaceGroupKey } from '@/lib/surfaceConstants'
 import { filterSubSegmentsByDescriptor, type DescriptorKey } from '@/lib/descriptorFilter'
 import type { RouteSubSegment } from '@/lib/routeSurfaceAggregation'
@@ -655,13 +656,12 @@ export function useRouteEditor(
       }
 
       for (const sub of matching) {
-        const start = Math.max(0, sub.from_idx)
-        const end = Math.min(coords.length - 1, sub.to_idx)
-        if (end - start < 1) continue
+        const line = rangeLine(coords, { from: sub.from_idx, to: sub.to_idx })
+        if (!line) continue
         features.push({
           type: 'Feature',
           properties: {},
-          geometry: { type: 'LineString', coordinates: coords.slice(start, end + 1) },
+          geometry: { type: 'LineString', coordinates: line },
         })
       }
     }

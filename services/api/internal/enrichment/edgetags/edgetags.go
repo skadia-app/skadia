@@ -47,9 +47,12 @@ func ContiguousRangesFromMatch(matches []bool, edgeCoordStart []int, lastCoordId
 		}
 
 		edgeFrom := edgeCoordStart[i]
-		edgeTo := lastCoordIdx + 1
+		edgeTo := lastCoordIdx
 		if i+1 < nEdges {
 			edgeTo = edgeCoordStart[i+1]
+		}
+		if edgeTo <= edgeFrom {
+			continue // without length
 		}
 		if current != nil && current.To == edgeFrom {
 			current.To = edgeTo

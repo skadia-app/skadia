@@ -311,26 +311,25 @@ func segmentMap(fromIdx, toIdx int, fromDistM, toDistM float64, tags1, tags2 uin
 }
 
 func addScaleRanges(ranges *edgetags.AllRanges, fromIdx, toIdx int, tags1, tags2 uint64) {
-	toExclusive := toIdx + 1
 	if sac := graph.SacScaleShort(graph.DecodeSacScale(tags1)); sac != "" {
 		if ranges.Sac == nil {
 			ranges.Sac = map[string][]edgetags.CoordRange{}
 		}
-		appendCoordRange(ranges.Sac, sac, fromIdx, toExclusive)
+		appendCoordRange(ranges.Sac, sac, fromIdx, toIdx)
 	}
 	if mtb := graph.MtbScaleShort(graph.DecodeMtbScale(tags1)); mtb != "" {
 		if ranges.Mtb == nil {
 			ranges.Mtb = map[string][]edgetags.CoordRange{}
 		}
-		appendCoordRange(ranges.Mtb, mtb, fromIdx, toExclusive)
+		appendCoordRange(ranges.Mtb, mtb, fromIdx, toIdx)
 	}
 	if vf := graph.ViaFerrataScaleShort(graph.DecodeViaFerrataScale(tags2)); vf != "" {
 		if ranges.Vf == nil {
 			ranges.Vf = map[string][]edgetags.CoordRange{}
 		}
-		appendCoordRange(ranges.Vf, vf, fromIdx, toExclusive)
+		appendCoordRange(ranges.Vf, vf, fromIdx, toIdx)
 	} else if graph.DecodeHighway(tags1) == graph.HighwayViaFerrata {
-		ranges.VfUnknown = appendFlatCoordRange(ranges.VfUnknown, fromIdx, toExclusive)
+		ranges.VfUnknown = appendFlatCoordRange(ranges.VfUnknown, fromIdx, toIdx)
 	}
 }
 
@@ -339,10 +338,10 @@ func appendCoordRange(dst map[string][]edgetags.CoordRange, key string, from, to
 }
 
 func appendFlatCoordRange(dst []edgetags.CoordRange, from, to int) []edgetags.CoordRange {
-	if to <= from+1 {
+	if to <= from {
 		return dst
 	}
-	if len(dst) > 0 && dst[len(dst)-1].To == from+1 {
+	if len(dst) > 0 && dst[len(dst)-1].To == from {
 		dst[len(dst)-1].To = to
 		return dst
 	}

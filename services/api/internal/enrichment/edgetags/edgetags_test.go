@@ -20,7 +20,7 @@ func TestContiguousRangesFromMatch_Basic(t *testing.T) {
 	lastCoordIdx := 24
 
 	got := ContiguousRangesFromMatch(matches, edgeCoordStart, lastCoordIdx)
-	want := []CoordRange{{From: 0, To: 10}, {From: 15, To: 25}}
+	want := []CoordRange{{From: 0, To: 10}, {From: 15, To: 24}}
 	if len(got) != len(want) {
 		t.Fatalf("len: got %d, want %d", len(got), len(want))
 	}
@@ -28,6 +28,14 @@ func TestContiguousRangesFromMatch_Basic(t *testing.T) {
 		if got[i] != want[i] {
 			t.Errorf("range %d: got %+v, want %+v", i, got[i], want[i])
 		}
+	}
+}
+
+// Two places can share a point. A match without length must not become a range.
+func TestContiguousRangesFromMatch_LeavesOutWaysWithoutLength(t *testing.T) {
+	got := ContiguousRangesFromMatch([]bool{true, false, true, true}, []int{0, 0, 0, 7}, 7)
+	if len(got) != 1 || got[0] != (CoordRange{From: 0, To: 7}) {
+		t.Errorf("got %+v, want one range from 0 to 7", got)
 	}
 }
 
@@ -53,10 +61,10 @@ func TestComputeAllRanges_SingleSacEdge(t *testing.T) {
 	tags1 := uint64(2) << 14
 	tags2 := uint64(80)
 	got := ComputeAllRanges([]int{0}, []uint64{tags1}, []uint64{tags2}, 9)
-	if len(got.Forest) != 1 || got.Forest[0] != (CoordRange{From: 0, To: 10}) {
+	if len(got.Forest) != 1 || got.Forest[0] != (CoordRange{From: 0, To: 9}) {
 		t.Errorf("Forest: %+v", got.Forest)
 	}
-	if r, ok := got.Sac["T2"]; !ok || len(r) != 1 || r[0] != (CoordRange{From: 0, To: 10}) {
+	if r, ok := got.Sac["T2"]; !ok || len(r) != 1 || r[0] != (CoordRange{From: 0, To: 9}) {
 		t.Errorf("Sac[T2]: ok=%v val=%+v", ok, r)
 	}
 	if got.Protected != nil {
@@ -136,7 +144,7 @@ func TestComputeTypeRangesFromLabels_Basic(t *testing.T) {
 		t.Fatal("expected non-nil result")
 	}
 
-	// Asphalt should yield two ranges: [0,5) and [8,10).
+	// Asphalt should yield two ranges. The last point is their end.
 	asphalt := got["asphalt"]
 	if len(asphalt) != 2 {
 		t.Fatalf("asphalt: want 2 ranges, got %d: %v", len(asphalt), asphalt)
@@ -144,11 +152,11 @@ func TestComputeTypeRangesFromLabels_Basic(t *testing.T) {
 	if asphalt[0] != (CoordRange{From: 0, To: 5}) {
 		t.Errorf("asphalt[0]: got %+v, want {0,5}", asphalt[0])
 	}
-	if asphalt[1] != (CoordRange{From: 8, To: 10}) {
-		t.Errorf("asphalt[1]: got %+v, want {8,10}", asphalt[1])
+	if asphalt[1] != (CoordRange{From: 8, To: 9}) {
+		t.Errorf("asphalt[1]: got %+v, want {8,9}", asphalt[1])
 	}
 
-	// Gravel should yield one range: [5,8).
+	// Gravel should yield one range, up to the first asphalt point.
 	gravel := got["gravel"]
 	if len(gravel) != 1 || gravel[0] != (CoordRange{From: 5, To: 8}) {
 		t.Errorf("gravel: got %v, want [{5 8}]", gravel)
@@ -170,7 +178,7 @@ func TestComputeTypeRangesFromLabels_AllSameType(t *testing.T) {
 	if got == nil || len(got["asphalt"]) != 1 {
 		t.Fatalf("expected single range, got %v", got)
 	}
-	if got["asphalt"][0] != (CoordRange{From: 0, To: 3}) {
-		t.Errorf("asphalt: got %+v, want {0,3}", got["asphalt"][0])
+	if got["asphalt"][0] != (CoordRange{From: 0, To: 2}) {
+		t.Errorf("asphalt: got %+v, want {0,2}", got["asphalt"][0])
 	}
 }

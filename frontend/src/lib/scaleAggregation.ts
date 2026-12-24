@@ -1,4 +1,6 @@
 import type { CoordRange } from '@/api/routes'
+import { rangeLine } from './coordRanges'
+import { cumulativeDistancesM } from './geoUtils'
 
 const SAC_ORDER = ['T1', 'T2', 'T3', 'T4', 'T5', 'T6'] as const
 const MTB_ORDER = ['S0', 'S1', 'S2', 'S3', 'S4', 'S5'] as const
@@ -10,27 +12,8 @@ export interface ScaleBadgeLevel {
   km: number // cumulative distance in km
 }
 
-function haversineM(a: number[], b: number[]): number {
-  const [lon1, lat1] = a
-  const [lon2, lat2] = b
-  const R = 6371000
-  const toRad = (deg: number) => (deg * Math.PI) / 180
-  const dLat = toRad(lat2 - lat1)
-  const dLon = toRad(lon2 - lon1)
-  const s = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2
-  return 2 * R * Math.asin(Math.sqrt(s))
-}
-
 function rangeLengthM(coords: number[][], range: CoordRange): number {
-  let sum = 0
-  // range.to is EXCLUSIVE (API convention, matches backend route_ranges.go).
-  // Iterate edges from coords[from] to coords[to].
-  const from = Math.max(0, range.from)
-  const to = Math.min(range.to, coords.length - 1)
-  for (let i = from; i < to; i++) {
-    sum += haversineM(coords[i], coords[i + 1])
-  }
-  return sum
+  return cumulativeDistancesM(rangeLine(coords, range) ?? []).at(-1) ?? 0
 }
 
 /**

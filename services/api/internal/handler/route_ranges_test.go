@@ -31,7 +31,7 @@ func TestContiguousRangesFromMatch_AllMatch(t *testing.T) {
 		[]int{0, 5, 10},
 		14,
 	)
-	want := []CoordRange{{From: 0, To: 15}} // last edge: lastCoordIdx+1
+	want := []CoordRange{{From: 0, To: 14}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
@@ -44,7 +44,7 @@ func TestContiguousRangesFromMatch_Alternating(t *testing.T) {
 		[]int{0, 5, 10},
 		14,
 	)
-	want := []CoordRange{{From: 0, To: 5}, {From: 10, To: 15}}
+	want := []CoordRange{{From: 0, To: 5}, {From: 10, To: 14}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
@@ -56,7 +56,7 @@ func TestContiguousRangesFromMatch_ContiguousMerges(t *testing.T) {
 		[]int{0, 5, 10, 15},
 		19,
 	)
-	want := []CoordRange{{From: 0, To: 10}, {From: 15, To: 20}}
+	want := []CoordRange{{From: 0, To: 10}, {From: 15, To: 19}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
@@ -86,8 +86,8 @@ func TestComputeForestRanges_AllForestEdges(t *testing.T) {
 	edgeTags2 := []uint64{encodeForestPct(70), encodeForestPct(80), encodeForestPct(90)}
 	edgeCoordStart := []int{0, 5, 10}
 	got := computeForestRanges(edgeCoordStart, edgeTags2, 14)
-	if len(got) != 1 || got[0].From != 0 || got[0].To != 15 {
-		t.Fatalf("got %v, want one range [0,15)", got)
+	if len(got) != 1 || got[0].From != 0 || got[0].To != 14 {
+		t.Fatalf("got %v, want one range from 0 to 14", got)
 	}
 }
 
@@ -115,8 +115,8 @@ func TestComputeProtectedRanges_AllProtectedEdges(t *testing.T) {
 	edgeTags2 := []uint64{encodeProtectedArea(1), encodeProtectedArea(2), encodeProtectedArea(3)}
 	edgeCoordStart := []int{0, 5, 10}
 	got := computeProtectedRanges(edgeCoordStart, edgeTags2, 14)
-	if len(got) != 1 || got[0].From != 0 || got[0].To != 15 {
-		t.Fatalf("got %v, want one range [0,15)", got)
+	if len(got) != 1 || got[0].From != 0 || got[0].To != 14 {
+		t.Fatalf("got %v, want one range from 0 to 14", got)
 	}
 }
 

@@ -12,6 +12,7 @@ import {
   summitTextField,
 } from '@/lib/summitLabels'
 import { SAC_COLORS, MTB_COLORS, HIGHLIGHT_COLORS, VF_COLORS, VF_UNKNOWN_COLOR } from '@/lib/scaleColors'
+import { rangeLine } from '@/lib/coordRanges'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import type { UseBaseMapStyleResult } from '@/hooks/useBaseMapStyle'
 import type { MapRef } from './mapRef'
@@ -281,11 +282,11 @@ export function useRouteDescriptorLayers({
     const features: GeoJSON.Feature[] = []
     for (const [level, levelRanges] of Object.entries(ranges)) {
       for (const r of levelRanges as CoordRange[]) {
-        const slice = parsedCoords.slice(r.from, Math.min(r.to, parsedCoords.length))
-        if (slice.length >= 2) {
+        const coordinates = rangeLine(parsedCoords, r)
+        if (coordinates) {
           features.push({
             type: 'Feature',
-            geometry: { type: 'LineString', coordinates: slice },
+            geometry: { type: 'LineString', coordinates },
             properties: { level, category: planner.scaleEffective },
           })
         }
@@ -328,14 +329,12 @@ export function useRouteDescriptorLayers({
       src.setData({ type: 'FeatureCollection', features: [] })
       return
     }
-    const features = unknown.map(r => ({
-      type: 'Feature' as const,
-      properties: {},
-      geometry: {
-        type: 'LineString' as const,
-        coordinates: parsedCoords.slice(r.from, Math.min(r.to, parsedCoords.length)),
-      },
-    }))
+    const features = unknown.flatMap(r => {
+      const coordinates = rangeLine(parsedCoords, r)
+      return coordinates
+        ? [{ type: 'Feature' as const, properties: {}, geometry: { type: 'LineString' as const, coordinates } }]
+        : []
+    })
     src.setData({ type: 'FeatureCollection', features })
   }, [planner.routeStats?.vf_unknown_ranges, parsedCoords, layersReady, styleVersion])
 
@@ -396,11 +395,11 @@ export function useRouteDescriptorLayers({
     if (!ranges || !category) return []
     const features: GeoJSON.Feature[] = []
     for (const r of ranges) {
-      const slice = parsedCoords.slice(r.from, Math.min(r.to, parsedCoords.length))
-      if (slice.length >= 2) {
+      const coordinates = rangeLine(parsedCoords, r)
+      if (coordinates) {
         features.push({
           type: 'Feature',
-          geometry: { type: 'LineString', coordinates: slice },
+          geometry: { type: 'LineString', coordinates },
           properties: { category },
         })
       }

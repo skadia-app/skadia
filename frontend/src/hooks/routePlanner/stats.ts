@@ -84,15 +84,15 @@ export function withReplacedLine(stats: RouteStats, before: RouteSegment[], afte
   const startIdx = joinedCoordinates(before.slice(0, first)).length - 1
   const endIdx = joinedCoordinates(before.slice(0, before.length - same)).length - 1
   const shift = coordinates.length - joinedCoordinates(before).length
-  // Neighbouring lines share a vertex, and the end of a range is exclusive.
+  // Neighbouring lines and ranges share a vertex.
   const move = (ranges: CoordRange[]) =>
     ranges.flatMap(({ from, to }) => {
-      if (to <= startIdx + 1) return [{ from, to }]
+      if (to <= startIdx) return [{ from, to }]
       if (from >= endIdx) return [{ from: from + shift, to: to + shift }]
       const isBefore = from < startIdx
-      const isAfter = to > endIdx + 1
+      const isAfter = to > endIdx
       return [
-        ...(isBefore ? [{ from, to: startIdx + 1 }] : []),
+        ...(isBefore ? [{ from, to: startIdx }] : []),
         ...(isAfter ? [{ from: endIdx + shift, to: to + shift }] : []),
       ]
     })
