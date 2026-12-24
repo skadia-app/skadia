@@ -90,6 +90,14 @@ type ActivityData struct {
 	// ImportGearOutcome is set by the import that settled the gear.
 	ImportGearOutcome GearOutcome `json:"-"`
 
+	// Partial marks the values of an activity that shows only a part of the
+	// recording (PartOfRecording). A value it lacks is unknown for the part:
+	// what is stored stays.
+	Partial bool `json:"-"`
+	// Reported are the values a service lists for the activity itself, nil
+	// without any. The fields below can mix them with those of the recording.
+	Reported *ReportedValues `json:"-"`
+
 	FileHash      string
 	FileFormat    string // "fit", "gpx", "tcx"
 	OriginalName  string

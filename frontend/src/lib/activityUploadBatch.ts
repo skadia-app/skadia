@@ -20,13 +20,15 @@ export interface UploadBatchEntry {
   state: UploadEntryState
   /** Activity created, updated, or matched as duplicate by the server. */
   activityId?: string
+  /** The activity is trimmed or split, so the file did not replace its recording. */
+  editsKept?: boolean
   /** Registered import reason, set for `failed` entries only. */
   error?: string
   /** HTTP status of a `failed` entry whose response carried no usable reason. */
   httpStatus?: number
 }
 
-export type UploadOutcome = Pick<UploadBatchEntry, 'state' | 'activityId' | 'error' | 'httpStatus'>
+export type UploadOutcome = Pick<UploadBatchEntry, 'state' | 'activityId' | 'editsKept' | 'error' | 'httpStatus'>
 
 export interface UploadBatchSummary {
   total: number
@@ -80,21 +82,23 @@ function stringField(record: Record<string, unknown> | undefined, key: string): 
  * Response shapes written by the handler:
  *  - `{status: 'duplicate', activity_id}`: file already imported
  *  - `{status: 'enriched' | 'replaced', activity_id}`: existing activity updated
+ *    (both with `edits_kept` if it is trimmed or split and kept its recording)
  *  - `{status: 'completed', data_type: 'non_activity', fit_type, skip_reason?}`: monitoring FIT, no activity
  *  - `{activity: {id, ...}, warnings?}`: new single-session activity
  *  - activity object (`id`) or `{parent_id}`: new multisport activity
  */
 export function classifyUploadResponse(response: unknown): UploadOutcome {
   const body = asRecord(response)
+  const kept = body?.edits_kept === true ? { editsKept: true } : {}
   if (stringField(body, 'status') === 'duplicate') {
-    return { state: 'duplicate', activityId: stringField(body, 'activity_id') }
+    return { state: 'duplicate', activityId: stringField(body, 'activity_id'), ...kept }
   }
   const status = stringField(body, 'status')
   if (status === 'completed' && stringField(body, 'data_type') === 'non_activity') {
     return { state: stringField(body, 'skip_reason') === 'duplicate' ? 'duplicate' : 'processed' }
   }
   if (status === 'enriched' || status === 'replaced') {
-    return { state: 'updated', activityId: stringField(body, 'activity_id') }
+    return { state: 'updated', activityId: stringField(body, 'activity_id'), ...kept }
   }
   const activityId =
     stringField(body, 'activity_id') ??

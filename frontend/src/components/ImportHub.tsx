@@ -503,6 +503,9 @@ function BatchEntryList({
                 </>
               )}
             </span>
+            {entry.editsKept && (
+              <span className="block text-neutral-500 dark:text-neutral-400">{t('importHub.batch.editsKept')}</span>
+            )}
             {(entry.error || entry.httpStatus !== undefined) && (
               <span className="block text-red-600 dark:text-red-400 break-words line-clamp-3">
                 {entry.error
@@ -879,7 +882,7 @@ function useImportHubUpload(refetchQueueCount: () => unknown) {
         const entries = run.entries.filter(entry => !entry.isMedia || entry.state === 'cancelled')
         if (!media.attempted) {
           const only = entries[0]
-          if (entries.length === 1 && (only.state === 'imported' || only.state === 'duplicate')) {
+          if (entries.length === 1 && !only.editsKept && (only.state === 'imported' || only.state === 'duplicate')) {
             setUploadState({ type: 'success', count: only.state === 'imported' ? 1 : 0, run: run.entries })
             successTimerRef.current = setTimeout(
               () => setUploadState(prev => (prev.type === 'success' ? { type: 'idle' } : prev)),

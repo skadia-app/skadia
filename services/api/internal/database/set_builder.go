@@ -10,6 +10,8 @@ type setBuilder struct {
 	args  []any
 	idx   int
 	onSet func(string, any)
+	// keeps leaves out an assignment, so the column stays as stored.
+	keeps func(string, any) bool
 }
 
 func newSetBuilder(startIdx int) *setBuilder {
@@ -20,6 +22,9 @@ func newSetBuilder(startIdx int) *setBuilder {
 // name — never pass user-controlled input here, as it is interpolated directly
 // into the SQL string without further validation.
 func (b *setBuilder) Set(col string, val any) {
+	if b.keeps != nil && b.keeps(col, val) {
+		return
+	}
 	if b.onSet != nil {
 		b.onSet(col, val)
 	}

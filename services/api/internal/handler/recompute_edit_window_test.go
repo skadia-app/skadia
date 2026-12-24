@@ -160,10 +160,18 @@ func TestReprocessKeepsTrimmedWindow(t *testing.T) {
 		t.Fatalf("trim kept distance %.1f of the whole file (%.1f)", trimmed.distance, whole.distance)
 	}
 
-	for _, scope := range [][]string{{"metrics"}, {"sport_type"}, {"streams", "metrics", "sport_type", "details"}} {
+	// The recording has the time in zones only as a whole, so that of the part stays.
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO activity_time_in_zone (activity_id, zone_type, zone_index, seconds) VALUES ($1, 'hr', 1, 600)`, id); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, scope := range [][]string{{"metrics"}, {"sport_type"}, {"details"}, {"streams", "metrics", "sport_type", "details"}} {
 		f.reprocess(t, id, scope...)
 		got := f.windowState(t, id)
 		label := "reprocess " + scopeLabel(scope)
+		if zones, err := f.h.DB.GetTimeInZones(t.Context(), id, nil, nil); err != nil || len(zones) != 1 {
+			t.Errorf("%s: %d zones, %v, want the stored one", label, len(zones), err)
+		}
 		assertWindow(t, label, got, from, to)
 		if math.Abs(got.distance-trimmed.distance) > 0.01 {
 			t.Errorf("%s: distance_m = %.2f, want trimmed %.2f", label, got.distance, trimmed.distance)

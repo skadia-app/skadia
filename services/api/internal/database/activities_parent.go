@@ -173,6 +173,7 @@ func (db *DB) BackfillRecordingIDs(ctx context.Context, id string, key *model.Ac
 // BeginMultisportReplacement records the incoming file and all outstanding
 // legs together. Until ReplaceMultisportOriginal swaps the original, legs
 // keep their current hash so the shared file still resolves by session index.
+// A trimmed or split leg keeps its recording, so the replacement fails.
 func (db *DB) BeginMultisportReplacement(ctx context.Context, parent *model.Activity, hash string, oldHashes []string) error {
 	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
 		if err := lockRecordingTx(ctx, tx, parent.UserID, parent.ID); err != nil {
@@ -190,7 +191,8 @@ func (db *DB) BeginMultisportReplacement(ctx context.Context, parent *model.Acti
 		}
 		tag, err = tx.Exec(ctx, `
 			UPDATE activities SET import_pending_hash = file_hash, rule_unavailable_sources = $4
-			WHERE user_id = $1 AND parent_id = $2 AND file_hash = ANY($3) AND import_pending_hash IS NULL`,
+			WHERE user_id = $1 AND parent_id = $2 AND file_hash = ANY($3) AND import_pending_hash IS NULL
+				AND NOT `+WindowEditedSQL("activities.id"),
 			parent.UserID, parent.ID, oldHashes, ImportRuleSources())
 		if err != nil {
 			return err

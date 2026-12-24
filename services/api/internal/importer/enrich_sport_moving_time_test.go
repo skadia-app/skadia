@@ -38,7 +38,7 @@ func TestDuplicateEnrichmentMovingTimeUsesFinalSubtype(t *testing.T) {
 			if incoming.MovingTimeS != 0 {
 				t.Fatalf("incoming moving=%d", incoming.MovingTimeS)
 			}
-			if _, err := enrichActivity(e.ctx, e.db, stored.ID, stored, incoming, tc.preserve); err != nil {
+			if _, err := e.db.EnrichImportedActivity(e.ctx, stored.UserID, stored.ID, incoming, tc.preserve); err != nil {
 				t.Fatal(err)
 			}
 			got, err := e.db.GetActivity(e.ctx, stored.ID)

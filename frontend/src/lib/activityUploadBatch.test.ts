@@ -37,6 +37,17 @@ describe('classifyUploadResponse', () => {
     })
   })
 
+  it.each([
+    ['duplicate', 'duplicate'],
+    ['enriched', 'updated'],
+  ])('tells that an edited activity (%s) kept its recording', (status, state) => {
+    expect(classifyUploadResponse({ status, activity_id: 'act-4', edits_kept: true })).toEqual({
+      state,
+      activityId: 'act-4',
+      editsKept: true,
+    })
+  })
+
   it('maps a monitoring FIT file without activity to processed', () => {
     expect(classifyUploadResponse({ status: 'completed', data_type: 'non_activity', fit_type: 32 })).toEqual({
       state: 'processed',

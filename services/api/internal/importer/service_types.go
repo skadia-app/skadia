@@ -48,6 +48,7 @@ type ActivityResult struct {
 	ResumeStorage         bool            // The original failed to link on the first attempt.
 	ProtectedRecording    bool            // A derived result or recording container must remain unchanged.
 	PostProcessRequired   bool            // true when imported child data must be written for this result
+	EditsKept             bool            // The user trimmed or split the activity, so this other recording did not replace its own.
 	Stored                *model.Activity // the activity as it was before this import, nil for a new one
 }
 

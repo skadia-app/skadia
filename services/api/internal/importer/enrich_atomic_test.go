@@ -122,7 +122,7 @@ func TestImportedMovingTimeUsesCurrentManualChoice(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-			} else if _, err := enrichActivity(e.ctx, e.db, stale.ID, stale, incoming, true); err != nil {
+			} else if _, err := e.db.EnrichImportedActivity(e.ctx, stale.UserID, stale.ID, incoming, true); err != nil {
 				t.Fatal(err)
 			}
 			got, err := e.db.GetActivity(e.ctx, stale.ID)
@@ -183,7 +183,7 @@ func TestMetadataSidecarFollowsFinalGear(t *testing.T) {
 				incoming.ImportGearIDs = []string{gear.ID}
 				var result *ActivityResult
 				if recording {
-					result, err = e.svc.enrichRecordingPart(e.ctx, e.user, first.ActivityID, nil, incoming, meta)
+					result, err = e.svc.enrichRecordingPart(e.ctx, e.user, first.ActivityID, nil, incoming, meta, false)
 				} else {
 					result, err = e.svc.ProcessActivity(e.ctx, e.user, incoming, nil, meta)
 				}

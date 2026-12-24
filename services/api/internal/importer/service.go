@@ -401,6 +401,16 @@ func (s *Service) PostProcess(
 		}
 	}()
 
+	// The values follow the part the activity shows. Points, laps and the other
+	// rows are stored for the whole recording.
+	shown, keepsRecording, err := s.shownRecording(ctx, activity, data, false)
+	if err != nil {
+		return fmt.Errorf("postprocess: %w", err)
+	}
+	if keepsRecording {
+		return errors.New("postprocess: another recording cannot replace that of an edited activity")
+	}
+
 	// Guard against wiping child tables / stored streams when an incoming
 	// replacement carries no stream points for an activity that already has streams.
 	if len(data.Streams) == 0 {
@@ -448,7 +458,7 @@ func (s *Service) PostProcess(
 	}
 
 	// Scalar preparation must not start a competing weather writer.
-	scalar := *data
+	scalar := *shown
 	scalar.IsVirtual, scalar.IsElectric, scalar.IsIndoor = activity.IsVirtual, activity.IsElectric, activity.IsIndoor
 	scalar.SportType, scalar.SubType = activity.SportType, ""
 	if activity.SubType != nil {
@@ -461,7 +471,7 @@ func (s *Service) PostProcess(
 	if err := s.replaceParsedStreams(ctx, activityID, userID, data); err != nil {
 		return fmt.Errorf("replace streams: %w", err)
 	}
-	if err := s.clearPostProcessData(ctx, activityID); err != nil {
+	if err := s.clearPostProcessData(ctx, activityID, shown.Partial); err != nil {
 		return err
 	}
 
@@ -589,8 +599,8 @@ func (s *Service) PostProcess(
 	})
 
 	g.Go(func() error {
-		if len(data.TimeInZoneData) > 0 {
-			if err := s.DB.SaveTimeInZones(gCtx, activityID, nil, nil, data.TimeInZoneData); err != nil {
+		if len(shown.TimeInZoneData) > 0 {
+			if err := s.DB.SaveTimeInZones(gCtx, activityID, nil, nil, shown.TimeInZoneData); err != nil {
 				slog.Error("save time in zones failed", "reason", importdiag.LogReason(err))
 			}
 		}
@@ -696,7 +706,7 @@ func (s *Service) PostProcess(
 	// the check's eligibility decides. The steps below compute every
 	// derived result on the effective stream, so neither call enqueues the
 	// stream-only recompute (DerivedFollows).
-	if err := s.applyImportedTotals(ctx, activityID, data); err != nil {
+	if err := s.applyImportedTotals(ctx, activityID, shown); err != nil {
 		return fmt.Errorf("apply imported totals: %w", err)
 	}
 	ready := []string{"totals"}
@@ -715,7 +725,7 @@ func (s *Service) PostProcess(
 		return err
 	}
 
-	activity, err = s.processRulePhases(ctx, userID, activityID, data, fresh)
+	activity, err = s.processRulePhases(ctx, userID, activityID, shown, fresh)
 	if err != nil {
 		return fmt.Errorf("postprocess rules: %w", err)
 	}
@@ -797,7 +807,7 @@ func (s *Service) PostProcess(
 		if effectiveFileID == "" && activity != nil && activity.FileID != nil {
 			effectiveFileID = *activity.FileID
 		}
-		s.writeMetaCompanionAndRefreshActivityFile(ctx, userID, activityID, effectiveFileID, data, activity)
+		s.writeMetaCompanionAndRefreshActivityFile(ctx, userID, activityID, effectiveFileID, shown, activity)
 	}
 
 	slog.Info("activity post-processed", "id", activityID, "format", importdiag.FileFormat(format), "streams", len(data.Streams), "sensors", len(data.Sensors), "has_gps", data.HasGPS)
@@ -856,7 +866,8 @@ func (s *Service) writeMetaCompanionAndRefreshActivityFile(
 	}
 }
 
-func (s *Service) clearPostProcessData(ctx context.Context, activityID string) error {
+// clearPostProcessData removes the rows of the previous recording.
+func (s *Service) clearPostProcessData(ctx context.Context, activityID string, partial bool) error {
 	cleanups := []struct {
 		name string
 		fn   func(context.Context, string) error
@@ -880,12 +891,14 @@ func (s *Service) clearPostProcessData(ctx context.Context, activityID string) e
 		}
 	}
 
+	if err := s.DB.DeleteRecordedTimeInZones(ctx, activityID, partial); err != nil {
+		return err
+	}
 	deletes := []struct {
 		name string
 		sql  string
 	}{
 		{"rr intervals", `DELETE FROM activity_rr_intervals WHERE activity_id = $1`},
-		{"time in zones", `DELETE FROM activity_time_in_zone WHERE activity_id = $1`},
 		{"dive gases", `DELETE FROM activity_dive_gases WHERE activity_id = $1`},
 		{"dive settings", `DELETE FROM activity_dive_settings WHERE activity_id = $1`},
 	}
@@ -1054,7 +1067,19 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 		}
 	}
 
-	if meta.ConflictStrategy == StrategyReplaceAll && len(data.Streams) == 0 {
+	keeps := meta.ConflictStrategy == StrategySkip
+	shown, keepsRecording := data, false
+	if !keeps {
+		// Before the first write, as it fails if the part has no points left.
+		cut := s.addedRecording
+		if meta.ConflictStrategy == StrategyReplaceAll {
+			cut = s.shownRecording
+		}
+		if shown, keepsRecording, err = cut(ctx, existing, data, false); err != nil {
+			return nil, err
+		}
+	}
+	if meta.ConflictStrategy == StrategyReplaceAll && len(data.Streams) == 0 && !keepsRecording {
 		hasStreams, err := s.DB.HasStreamPoints(ctx, id)
 		if err != nil {
 			return nil, fmt.Errorf("check existing streams: %w", err)
@@ -1063,7 +1088,6 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 			return nil, fmt.Errorf("replace activity %s: %w", id, database.ErrEmptyStreamReplacement)
 		}
 	}
-	keeps := meta.ConflictStrategy == StrategySkip
 	result.PlatformIDsBackfilled, _ = s.backfillPlatformIDs(ctx, userID, id, meta, data.IsCommute && !keeps)
 	if len(result.PlatformIDsBackfilled) > 0 {
 		result.Status = "enriched"
@@ -1077,38 +1101,45 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 			result.Status = "enriched"
 		}
 	}
-	switch meta.ConflictStrategy {
-	case StrategySkip:
+	if keeps {
 		return s.finishMetadataImport(ctx, userID, result, meta, data)
-	case StrategyReplaceAll:
-		result.Status = "replaced"
-	default:
+	}
+	replaces := meta.ConflictStrategy == StrategyReplaceAll
+	if !replaces {
 		richness, err := s.compareStreamRichness(ctx, data, id)
 		if err != nil {
 			return nil, fmt.Errorf("compare stream richness: %w", err)
 		}
-		if richness <= 0 {
-			changed, err := s.settleAndEnrich(ctx, userID, existing, data, meta)
-			if err != nil {
-				return nil, fmt.Errorf("enrich duplicate: %w", err)
-			}
-			if changed {
-				result.Status = "enriched"
-			}
-
-			return s.finishMetadataImport(ctx, userID, result, meta, data)
-		}
-		result.Status = "enriched"
+		replaces = richness > 0
 	}
-	corrected, err := s.settleSport(ctx, userID, id, existing, data, meta, true)
+	if !replaces || keepsRecording {
+		result.EditsKept = replaces
+		changed, err := s.settleAndEnrich(ctx, userID, existing, shown, meta)
+		if err != nil {
+			return nil, fmt.Errorf("enrich duplicate: %w", err)
+		}
+		if changed {
+			result.Status = "enriched"
+		}
+		return s.finishMetadataImport(ctx, userID, result, meta, data)
+	}
+	result.Status = "enriched"
+	if meta.ConflictStrategy == StrategyReplaceAll {
+		result.Status = "replaced"
+	}
+	corrected, err := s.settleSport(ctx, userID, id, existing, shown, meta, true)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.replaceActivityLocked(ctx, existing, data, meta.PreserveExistingSport); err != nil {
+	if err := s.replaceActivityLocked(ctx, existing, shown, meta.PreserveExistingSport); err != nil {
 		if corrected {
 			s.reconcileStoredActivity(ctx, existing)
 		}
 		return nil, fmt.Errorf("replace activity %s: %w", id, err)
+	}
+	data.ImportPendingHash = shown.ImportPendingHash
+	if !shown.Partial {
+		data.MovingTimeS, data.TotalsOrigins = shown.MovingTimeS, shown.TotalsOrigins
 	}
 	result.PostProcessRequired = true
 	return result, nil

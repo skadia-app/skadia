@@ -448,6 +448,9 @@ func switchBackElevationFile(ctx context.Context, tx pgx.Tx, activityID string, 
 	only := []valuecheck.Metric{valuecheck.MetricElevation}
 	switch {
 	case origin == nil:
+		if data.Partial && data.TotalsOrigins.Elevation == "" {
+			return nil, nil // the part has no recorded altitude
+		}
 		parsed := database.FileTotalsFromData(data)
 		return &database.FileTotals{
 			ElevationGainM: parsed.ElevationGainM,

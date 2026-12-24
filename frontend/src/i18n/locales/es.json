@@ -188,6 +188,7 @@
       "cancelAll": "Cancelar todos los que están en espera",
       "cancelFile": "Cancelar la subida de {{filename}}",
       "clearFinished": "Ocultar los finalizados",
+      "editsKept": "La actividad está recortada o dividida. Su grabación no se ha sustituido.",
       "errorHttp": "El servidor no aceptó el archivo (HTTP {{status}})",
       "announce": {
         "running_one": "Subida en curso: {{count}} archivo",
@@ -4308,6 +4309,7 @@
       "skipReasons": {
         "alreadyPresent": "Ya existe",
         "alreadyPresentCorrected": "Ya existe, datos corregidos",
+        "editsKept": "La actividad está recortada o dividida, grabación no sustituida",
         "dateFiltered": "Fuera del período elegido",
         "dateUnreadable": "Fecha ilegible",
         "formatUnsupported": "Formato de archivo no compatible",
@@ -4497,6 +4499,8 @@
         "route_sport_other": "{{count}} rutas aún no tienen deporte.",
         "profile_ftp_one": "La FTP de tu perfil no se ha modificado. Comprueba si el valor es correcto para el ciclismo.",
         "profile_ftp_other": "La FTP de tu perfil no se ha modificado. Comprueba si el valor es correcto para el ciclismo.",
+        "edits_kept_one": "{{count}} actividad está recortada o dividida. Su grabación no se ha sustituido por la de la exportación.",
+        "edits_kept_other": "{{count}} actividades están recortadas o divididas. Sus grabaciones no se han sustituido por las de la exportación.",
         "gear_type_one": "{{count}} equipamiento tiene un tipo desconocido y se creó como «Otros». Elige el correcto.",
         "gear_type_other": "{{count}} equipamientos tienen un tipo desconocido y se crearon como «Otros». Elige el correcto.",
         "purchase_date_one": "No se pudo leer la fecha de compra de {{count}} equipamiento. Añádela si la necesitas.",

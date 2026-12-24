@@ -24,6 +24,15 @@ func ActivityEditWindow(ctx context.Context, q Querier, activityID, userID strin
 	return w, edited, nil
 }
 
+// IsWindowEdited reports whether the activity was trimmed or split, also if the
+// stored edit cannot be read.
+func IsWindowEdited(ctx context.Context, q Querier, activityID string) (edited bool, err error) {
+	if err := q.QueryRow(ctx, `SELECT `+WindowEditedSQL(`$1::uuid`), activityID).Scan(&edited); err != nil {
+		return false, fmt.Errorf("check edits of the activity: %w", err)
+	}
+	return edited, nil
+}
+
 // ListActivityWindowEdits returns the trims and splits recorded for an
 // activity of userID, oldest first, for editor.ResolveWindow.
 func (db *DB) ListActivityWindowEdits(ctx context.Context, activityID, userID string) ([]editor.AuditEdit, error) {

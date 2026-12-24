@@ -40,6 +40,7 @@ const reasonKeys = new Map([
 const skipReasonKeys = new Map([
   ['duplicate', 'alreadyPresent'],
   ['duplicate_corrected', 'alreadyPresentCorrected'],
+  ['edits_kept', 'editsKept'],
   ['date_filtered', 'dateFiltered'],
   ['date_parse_error', 'dateUnreadable'],
   ['format_unsupported', 'formatUnsupported'],

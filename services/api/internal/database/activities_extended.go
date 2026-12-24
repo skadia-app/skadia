@@ -67,6 +67,19 @@ func getTimeInZones(ctx context.Context, q dbQueryer, activityID string, lapID *
 	return zones, nil
 }
 
+// DeleteRecordedTimeInZones removes the time in zones a recording brought before
+// the rows of its next processing are saved. An activity that shows only a part
+// of the recording keeps that of the activity: the recording has it only as a
+// whole (model.PartOfRecording).
+func (db *DB) DeleteRecordedTimeInZones(ctx context.Context, activityID string, partial bool) error {
+	if _, err := db.Pool.Exec(ctx, `
+		DELETE FROM activity_time_in_zone
+		WHERE activity_id = $1 AND (NOT $2 OR lap_id IS NOT NULL OR segment_lap_id IS NOT NULL)`, activityID, partial); err != nil {
+		return fmt.Errorf("delete time in zones: %w", err)
+	}
+	return nil
+}
+
 // SaveTimeInZones replaces time-in-zone data for a given scope (activity + optional lap/segment_lap).
 // It DELETEs existing rows for the scope, then batch-INSERTs the new zones.
 // If zones is empty, only the DELETE is performed (clearing old data).

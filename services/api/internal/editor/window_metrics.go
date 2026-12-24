@@ -18,9 +18,8 @@ var ErrWindowTooFewPoints = errors.New("edit window holds fewer than two points 
 type WindowTotals struct {
 	StreamMetrics
 	TimerS *int
-	// movingFromTime: the points carry neither speed nor positions, so
-	// MovingS is recording time, not measured movement.
-	movingFromTime bool
+	// moving returns the moving time for an elapsed time and a device timer.
+	moving func(elapsedS int, timerS *int) int
 	// Start and end position: the first and last window point with a
 	// position, nil when no window point has one.
 	StartLat, StartLng *float64
@@ -35,11 +34,8 @@ type WindowTotals struct {
 // a reprocess of an edited activity all use it, so a reprocess reproduces
 // what the edit wrote.
 //
-// Moving time follows the stream rule for the activity's sport tuple
-// (activityutil.StreamMovingTime). Points without speed and positions cannot
-// tell movement from rest: the recorded time without long gaps stands in, or
-// the device timer of the window when ApplyTiming knows it. A device timer
-// otherwise covers the whole recording and does not bound a window.
+// Moving time follows activityutil.WindowMovingTime for the activity's sport
+// tuple, with the device timer of the window when ApplyTiming knows it.
 // Distance and average speed follow WindowStreamMetrics, which also reads
 // recording, the stored points of the whole recording. The points carry
 // filled power (activityutil.FillPower).
@@ -48,8 +44,10 @@ func WindowMetrics(recording, points []model.StreamPoint, sportType, subType str
 		return WindowTotals{}, ErrWindowTooFewPoints
 	}
 	t := WindowTotals{StreamMetrics: WindowStreamMetrics(recording, points)}
-	t.movingFromTime = !activityutil.HasGPSData(points) && !activityutil.HasSpeedData(points)
-	t.MovingS = min(activityutil.StreamMovingTime(points, sportType, subType, activityutil.CalcRecordingTime(points)), t.ElapsedS)
+	t.moving = func(elapsedS int, timerS *int) int {
+		return activityutil.WindowMovingTime(points, sportType, subType, elapsedS, timerS)
+	}
+	t.MovingS = t.moving(t.ElapsedS, nil)
 	for i := range points {
 		if p := points[i]; p.Lat != nil && p.Lng != nil {
 			t.StartLat, t.StartLng = p.Lat, p.Lng
@@ -147,10 +145,7 @@ func (m *WindowTotals) ApplyTiming(window Window, timing Timing) {
 	m.StartedAt, m.EndedAt = start, end
 	m.ElapsedS = (activitytime.Window{Start: start, End: end}).Elapsed()
 	m.TimerS = timing.ClipTimer(start, end)
-	if m.movingFromTime && m.TimerS != nil {
-		m.MovingS = *m.TimerS
-	}
-	m.MovingS = min(m.MovingS, m.ElapsedS)
+	m.MovingS = m.moving(m.ElapsedS, m.TimerS)
 	if m.ElapsedS > 0 && m.DistanceM != nil {
 		m.AvgSpeedMS = *m.DistanceM / float64(m.ElapsedS)
 	}

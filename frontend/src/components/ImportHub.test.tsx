@@ -257,6 +257,17 @@ describe('ImportHub', () => {
       expect(container.querySelector('input[type="file"]')).not.toBeNull()
     })
 
+    it('keeps a single file listed when the edited activity kept its recording', async () => {
+      mocks.apiUpload.mockResolvedValueOnce({ status: 'duplicate', activity_id: 'act-1', edits_kept: true })
+      const { container } = renderUploadPanel()
+      dropFiles(container, ['ride.fit'])
+
+      expect(
+        await screen.findByText('Die Aktivität ist zugeschnitten oder aufgeteilt. Ihre Aufnahme wurde nicht ersetzt.'),
+      ).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Aktivität öffnen' })).toBeInTheDocument()
+    })
+
     it('localizes a media quota failure and hides provider details', async () => {
       mocks.apiUpload.mockResolvedValueOnce({
         results: [{ filename: 'private-server-name.jpg', status: 'storage_quota_exceeded', error: 'private response' }],

@@ -114,6 +114,19 @@ func StreamMovingTime(streams []model.StreamPoint, sportType, subType string, fa
 	}
 }
 
+// WindowMovingTime returns the moving time of a part of a recording from the
+// points inside it: StreamMovingTime for the sport tuple. Points without speed
+// and positions cannot tell movement from rest: the recorded time without long
+// gaps stands in, or timerS, the device timer of the part, when it is known. A
+// device timer otherwise covers the whole recording and does not bound a part.
+func WindowMovingTime(points []model.StreamPoint, sportType, subType string, elapsedS int, timerS *int) int {
+	fallback := CalcRecordingTime(points)
+	if timerS != nil {
+		fallback = *timerS
+	}
+	return min(StreamMovingTime(points, sportType, subType, fallback), elapsedS)
+}
+
 // DeviceBoundedMovingTime returns the moving time of a file whose device
 // records a timer time (FIT session timer, TCX lap time). The timer is
 // authoritative: it already excludes the pauses the device detected. Stream
@@ -145,7 +158,8 @@ func MovingTimeBound(data *model.ActivityData) int {
 
 // RecomputeMovingTimeForSport recomputes data.MovingTimeS with the sport
 // tuple the activity is stored with, using the rule of the file's format:
-// StreamMovingTime for GPX, DeviceBoundedMovingTime for FIT and TCX. The
+// StreamMovingTime for GPX, DeviceBoundedMovingTime for FIT and TCX, and
+// WindowMovingTime for a part of a recording (data.Partial). The
 // parsers apply the same rule with the parsed sport, so callers that replace
 // the parsed sport afterwards (a platform sport on import, a kept or manual
 // sport on reprocess) call this with the final tuple. With the parsed tuple
@@ -154,6 +168,13 @@ func MovingTimeBound(data *model.ActivityData) int {
 // its moving time.
 func RecomputeMovingTimeForSport(data *model.ActivityData, sportType, subType string) {
 	if data == nil {
+		return
+	}
+	if data.Partial {
+		if points := data.ShownStreams(); len(points) >= 2 {
+			data.MovingTimeS = WindowMovingTime(points, sportType, subType, data.ElapsedTimeS, data.TimerTimeS)
+			data.TotalsOrigins.MovingTime = model.OriginEdited
+		}
 		return
 	}
 	if m := data.ExportedMovingTimeS; m != nil && *m >= 0 && *m <= data.ElapsedTimeS {

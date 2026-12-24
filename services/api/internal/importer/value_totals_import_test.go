@@ -504,11 +504,7 @@ func TestImportValueDecisions_Enrich(t *testing.T) {
 
 		dup := e.hikeData(ivStart, ref, ref.GPS*0.5, "iv-"+uuid.NewString())
 		dup.TotalsOrigins = model.TotalsOrigins{Distance: model.OriginPlatform, Elevation: model.OriginPlatform, MovingTime: model.OriginPlatform}
-		existing, err := e.db.GetActivity(e.ctx, id)
-		if err != nil || existing == nil {
-			t.Fatalf("get activity: %v", err)
-		}
-		if _, err := EnrichActivity(e.ctx, e.db, id, existing, dup); err != nil {
+		if _, err := EnrichActivity(e.ctx, e.db, id, dup); err != nil {
 			t.Fatalf("EnrichActivity: %v", err)
 		}
 		d, _ := e.row(id, valuecheck.MetricDistance)
@@ -539,7 +535,7 @@ func TestImportValueDecisions_Enrich(t *testing.T) {
 			t.Fatalf("insert activity: %v", err)
 		}
 		newData := &model.ActivityData{SportType: "running", DistanceM: 5000, MovingTimeS: 1750}
-		n, err := EnrichActivity(e.ctx, e.db, id, &model.Activity{}, newData)
+		n, err := EnrichActivity(e.ctx, e.db, id, newData)
 		if err != nil {
 			t.Fatalf("EnrichActivity: %v", err)
 		}

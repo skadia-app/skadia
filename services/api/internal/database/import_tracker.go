@@ -17,6 +17,8 @@ type ImportTracker struct {
 	db    *DB
 	logID string
 	start time.Time
+	// editsKept makes the outcome edits_kept, see KeptEdits.
+	editsKept bool
 }
 
 // NewImportTracker inserts a new import_log entry (status=pending) and returns
@@ -123,13 +125,23 @@ func (t *ImportTracker) SetFileHash(ctx context.Context, hash string) {
 	}
 }
 
+// KeptEdits tells whether the file did not replace the recording of an activity
+// because the user has trimmed or split it. The entry then names this as the
+// reason, whether or not the file added details.
+func (t *ImportTracker) KeptEdits(kept bool) { t.editsKept = kept }
+
 // Completed marks the entry as completed. activityID may be empty (e.g. monitoring FITs).
 func (t *ImportTracker) Completed(ctx context.Context, activityID string) {
 	t.CompletedWithWarning(ctx, activityID, nil)
 }
 
 // CompletedWithWarning preserves a successful fallback alongside its diagnostic.
+// A warning says more than KeptEdits: the recording could not be read at all.
 func (t *ImportTracker) CompletedWithWarning(ctx context.Context, activityID string, warning error) {
+	if t.editsKept && warning == nil {
+		t.Skipped(ctx, "edits_kept", &activityID)
+		return
+	}
 	var msg *string
 	if warning != nil {
 		msg = new(importdiag.SafeErrorReason(warning))
@@ -156,6 +168,9 @@ func (t *ImportTracker) Skipped(ctx context.Context, reason string, activityID *
 		return
 	}
 	elapsed := int(time.Since(t.start).Milliseconds())
+	if t.editsKept {
+		reason = "edits_kept"
+	}
 	var reasonPtr *string
 	if reason != "" {
 		reasonPtr = new(importdiag.SkipReason(reason))

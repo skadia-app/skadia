@@ -175,7 +175,9 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 				tracker.Error(ctx, importErr)
 				return importErr
 			}
-			if msResult.Status == "skipped" {
+			tracker.KeptEdits(msResult.EditsKept)
+			if msResult.Status == "skipped" || msResult.EditsKept {
+				// Keep the file in place: its recording was not stored.
 				tracker.Skipped(ctx, "duplicate", &msResult.ParentID)
 				return nil
 			}
@@ -222,6 +224,7 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 		return importErr
 	}
 
+	tracker.KeptEdits(result.EditsKept)
 	slog.Info("hotfolder: activity processed", "id", result.ActivityID, "format", importdiag.FileFormat(format))
 
 	// 12. Store and PostProcess only when child data must be written.
@@ -264,15 +267,15 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 			slog.Info("hotfolder: source file deleted after import")
 		}
 		tracker.Completed(ctx, result.ActivityID)
-	} else if result.Status == "enriched" || result.Status == "replaced" {
+	} else if !result.EditsKept && (result.Status == "enriched" || result.Status == "replaced") {
 		if removeErr := removeImportedInput(filePath, info, fileBytes); removeErr != nil {
 			slog.Warn("hotfolder: failed to delete source file after duplicate enrichment", "reason", importdiag.LogReason(removeErr))
 		} else {
 			slog.Info("hotfolder: source file deleted after duplicate enrichment")
 		}
 		tracker.Completed(ctx, result.ActivityID)
-	} else if result.Status == "skipped" {
-		// Duplicate — keep file in place so user notices
+	} else if result.Status == "skipped" || result.EditsKept {
+		// Duplicate, or a recording that was not stored — keep file in place so user notices
 		var existingID *string
 		if result.ActivityID != "" {
 			existingID = &result.ActivityID

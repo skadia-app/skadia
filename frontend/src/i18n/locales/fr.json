@@ -188,6 +188,7 @@
       "cancelAll": "Annuler tous les fichiers en attente",
       "cancelFile": "Annuler le téléversement de {{filename}}",
       "clearFinished": "Masquer les fichiers terminés",
+      "editsKept": "L'activité est rognée ou divisée. Son enregistrement n'a pas été remplacé.",
       "errorHttp": "Le serveur n'a pas accepté le fichier (HTTP {{status}})",
       "announce": {
         "running_one": "Téléversement en cours : {{count}} fichier",
@@ -4308,6 +4309,7 @@
       "skipReasons": {
         "alreadyPresent": "Déjà présent",
         "alreadyPresentCorrected": "Déjà présent, informations corrigées",
+        "editsKept": "L'activité est rognée ou divisée, enregistrement non remplacé",
         "dateFiltered": "Hors de la période choisie",
         "dateUnreadable": "Date illisible",
         "formatUnsupported": "Format de fichier non pris en charge",
@@ -4497,6 +4499,8 @@
         "route_sport_other": "{{count}} itinéraires n'ont pas encore de sport.",
         "profile_ftp_one": "La FTP de ton profil n'a pas été modifiée. Vérifie que la valeur est correcte pour le vélo.",
         "profile_ftp_other": "La FTP de ton profil n'a pas été modifiée. Vérifie que la valeur est correcte pour le vélo.",
+        "edits_kept_one": "{{count}} activité est rognée ou divisée. Son enregistrement n'a pas été remplacé par celui de l'export.",
+        "edits_kept_other": "{{count}} activités sont rognées ou divisées. Leurs enregistrements n'ont pas été remplacés par ceux de l'export.",
         "gear_type_one": "{{count}} équipement a un type inconnu et a été créé comme « Autre ». Choisis le bon type.",
         "gear_type_other": "{{count}} équipements ont un type inconnu et ont été créés comme « Autre ». Choisis le bon type.",
         "purchase_date_one": "La date d'achat de {{count}} équipement n'a pas pu être lue. Ajoute-la si besoin.",

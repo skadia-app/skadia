@@ -272,6 +272,7 @@ func (h *Handler) importFileBytes(ctx context.Context, userID string, fileBytes 
 				msTracker.Error(ctx, fmt.Errorf("process multisport: %w", msErr))
 				return nil, &importError{importErrGeneral, importdiag.SafeErrorReason(msErr)}
 			}
+			msTracker.KeptEdits(msResult.EditsKept)
 			if msResult.Status == "skipped" {
 				msTracker.Skipped(ctx, "duplicate", &msResult.ParentID)
 				return &importBytesResult{Duplicate: true}, nil
@@ -317,6 +318,7 @@ func (h *Handler) importFileBytes(ctx context.Context, userID string, fileBytes 
 		return nil, &importError{importErrGeneral, importdiag.SafeErrorReason(processErr)}
 	}
 
+	tracker.KeptEdits(result.EditsKept)
 	// enriched/replaced are successful operations — mark as completed
 	if !result.ResumeStorage && (result.Status == "enriched" || result.Status == "replaced") {
 		slog.Info("import_url: activity enriched/replaced", "id", result.ActivityID, "status", result.Status)
