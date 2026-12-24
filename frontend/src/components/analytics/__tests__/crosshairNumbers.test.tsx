@@ -146,7 +146,14 @@ it.each<[string, ComponentType, unknown]>([
 
 it('writes the numbers of the projection in the app language in its tooltip', () => {
   show(FitnessProjection, [
-    { metric: 'ctl', target: 1250.5, current: 42.123456, predicted_date: null, on_track: true, weekly_needed: 0 },
+    {
+      metric: 'ctl',
+      target: 1250.5,
+      current: 42.123456,
+      predicted_date: '2020-03-14',
+      on_track: true,
+      weekly_needed: 0,
+    },
   ])
   const point = { axisValueLabel: 'CTL', color: '#000' }
   const html = shown().tooltip.formatter([
@@ -155,6 +162,7 @@ it('writes the numbers of the projection in the app language in its tooltip', ()
   ])
   expect(html).toContain('>42,1<')
   expect(html).toContain('>1.250,5<')
+  expect(document.body.textContent).toContain('14. März 2020')
 })
 
 it('names a time of the power curve alike in the tooltip and at the crosshair', () => {

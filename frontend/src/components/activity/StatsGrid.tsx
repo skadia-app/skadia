@@ -255,7 +255,7 @@ export function StatsGrid({ activity, streams, variant = 'default', valueCheck, 
     activity.total_calories != null
       ? {
           label: t('activityStats.calories'),
-          value: `${Math.round(activity.total_calories)} kcal`,
+          value: `${fmtNumber(activity.total_calories, 0)} kcal`,
         }
       : null,
 

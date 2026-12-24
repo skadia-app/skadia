@@ -10,7 +10,7 @@ import { useAnalyticsFilters } from '@/lib/analyticsFilters'
 import { useECharts } from '@/hooks/useECharts'
 import { dayTooltip, seriesLine } from '@/components/analytics/health/healthChart'
 import FilterActiveBadge from '@/components/analytics/filters/FilterActiveBadge'
-import { fmtNumber } from '@/lib/format'
+import { fmtDay, fmtNumber } from '@/lib/format'
 
 echarts.use([BarChart, LineChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer])
 
@@ -76,7 +76,7 @@ function ProjectionCard({ projection }: { projection: Projection }) {
         {projection.predicted_date && (
           <span>
             {t('analyticsHealthInsights.projection.expected')}:{' '}
-            <strong className="text-neutral-700 dark:text-neutral-200">{projection.predicted_date}</strong>
+            <strong className="text-neutral-700 dark:text-neutral-200">{fmtDay(projection.predicted_date)}</strong>
           </span>
         )}
         {projection.weekly_needed > 0 && (

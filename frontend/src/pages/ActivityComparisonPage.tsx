@@ -141,7 +141,7 @@ function formatHr(v: number | null | undefined): string {
 
 function formatCalories(v: number | null | undefined): string {
   if (v == null || isNaN(v)) return '\u2014'
-  return `${Math.round(v)} kcal`
+  return `${fmtNumber(v, 0)} kcal`
 }
 
 // ── Metric row definitions ───────────────────────────────────────────────────

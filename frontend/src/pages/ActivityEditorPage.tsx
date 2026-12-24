@@ -30,7 +30,7 @@ import {
 } from '@/lib/editorDraftTrim'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { withAxisFormats } from '@/lib/chartCrosshair'
-import { fmtNumber, fmtTime, fmtTimeSeconds } from '@/lib/format'
+import { fmtHr, fmtNumber, fmtTime, fmtTimeSeconds } from '@/lib/format'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -190,10 +190,10 @@ function buildHRChartOption(
       backgroundColor: '#111827',
       borderColor: '#374151',
       textStyle: { color: '#f9fafb', fontSize: 12 },
-      formatter: (params: { axisValue: string; value: number }[]) => {
+      formatter: (params: { axisValue: number; value: [string, number | null] }[]) => {
         if (!params?.length) return ''
         const time = fmtTimeSeconds(params[0].axisValue, timezone)
-        return `${time}<br/>${labels.heartRateTooltip}: <b>${params[0].value} bpm</b>`
+        return `${time}<br/>${labels.heartRateTooltip}: <b>${fmtHr(params[0].value[1])}</b>`
       },
     },
     series: [
