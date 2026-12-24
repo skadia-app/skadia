@@ -504,6 +504,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The moving time of a trimmed or split activity follows a corrected sport, also for the second part of a split.
 - The editor starts with the stored trim of an activity even if its saved edits are missing. Before, it showed the whole recording, and applying another edit removed the trim.
 - A known multisport file that stays in the watched folder is no longer stored again each time the folder is read.
+- Passwords and API keys that an early version stored could in rare cases not be decrypted, although the key was right.
 
 ### Security
 

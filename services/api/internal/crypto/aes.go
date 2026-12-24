@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 )
@@ -51,23 +52,21 @@ func Decrypt(encoded, hexKey string) (string, error) {
 		return "", err
 	}
 
-	nonceSize := gcm.NonceSize()
-
-	// Detect version byte: if first byte is 0x01 and remaining bytes are long
-	// enough to hold nonce + at least one byte of ciphertext, treat as versioned.
-	// Otherwise fall back to legacy (nonce starts at byte 0).
-	var payload []byte
-	if len(data) > 1+nonceSize && data[0] == keyVersion1 {
-		payload = data[1:]
-	} else {
-		payload = data
+	// The first byte is the version or, in the legacy format, the start of a
+	// random nonce, which can have the same value. So both are tried.
+	plaintext, err := open(gcm, data)
+	if err != nil && len(data) > 0 && data[0] == keyVersion1 {
+		plaintext, err = open(gcm, data[1:])
 	}
+	return plaintext, err
+}
 
-	if len(payload) < nonceSize {
-		return "", fmt.Errorf("crypto: ciphertext too short")
+// open decrypts a nonce followed by the ciphertext.
+func open(gcm cipher.AEAD, payload []byte) (string, error) {
+	if len(payload) < gcm.NonceSize() {
+		return "", errors.New("crypto: ciphertext too short")
 	}
-
-	plaintext, err := gcm.Open(nil, payload[:nonceSize], payload[nonceSize:], nil)
+	plaintext, err := gcm.Open(nil, payload[:gcm.NonceSize()], payload[gcm.NonceSize():], nil)
 	if err != nil {
 		return "", fmt.Errorf("crypto: decrypt: %w", err)
 	}
