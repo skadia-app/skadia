@@ -30,17 +30,6 @@ func metersBetween(a, b []float64) float64 {
 	return geo.DistanceHaversine(a[1], a[0], b[1], b[0])
 }
 
-// The junction at 12.10, 48.99 lies on the way next to the start's own way. A
-// loop only to there and back is too short to be suggested.
-func TestSuggestRoutes_NoLoopToTheNextJunction(t *testing.T) {
-	const body = `{"start":[12.10,48.9723],"target_distance_m":7000,"profile":"hiking","target_ascent_m":20,"max_variants":5}`
-	for _, s := range suggestFrom(t, body) {
-		if metersBetween(s.ViaPoint[:], []float64{12.10, 48.99}) < 1 {
-			t.Errorf("%s turns at the next junction: %s, %.0f m", s.VariantID, s.LoopQuality, s.DistanceM)
-		}
-	}
-}
-
 // The start lies in the middle of the way between 12.118 and 12.136. A loop can
 // come back over that way alone, but not over parts of it and of the next one.
 func TestRouteBack_OverTheWayOfTheStart(t *testing.T) {

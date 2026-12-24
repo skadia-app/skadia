@@ -1,7 +1,9 @@
 package graph
 
 import (
+	"iter"
 	"math"
+	"slices"
 
 	"github.com/skadia-app/skadia/services/api/internal/geo"
 )
@@ -224,106 +226,149 @@ type EdgeProjection struct {
 
 // FindNearestEdgeLocal finds the closest graph edge to (lat, lon) using the
 // spatial grid. It first searches a 5×5 cell neighbourhood; if nothing is found,
-// it expands to 9×9. An optional filter can reject edges by tags1.
+// it expands to 9×9. An edge is found from the cells of its two nodes, so the
+// middle of a way of several kilometres can be missed. An optional filter can
+// reject edges by tags1. Of the two directions of a way it returns the same one
+// for every place on that way.
 func (g *Graph) FindNearestEdgeLocal(lat, lon float64, filter func(tags1 uint64) bool) (EdgeProjection, bool) {
-	grid := g.Grid
-	if grid == nil || g.NodeCount == 0 {
+	if g.Grid == nil || g.NodeCount == 0 {
 		return EdgeProjection{}, false
 	}
 
 	cosLat := math.Cos(lat * math.Pi / 180)
-	centerRow := int((lat - grid.MinLat) / grid.CellSize)
-	centerCol := int((lon - grid.MinLon) / grid.CellSize)
-
-	// Try 5×5 first (radius 2).
-	if proj, ok := g.searchEdgesInRadius(lat, lon, cosLat, centerRow, centerCol, 2, filter); ok {
-		return proj, true
+	from, edge, ok := g.nearestEdgeInRadius(lat, lon, cosLat, 2, filter)
+	if !ok {
+		if from, edge, ok = g.nearestEdgeInRadius(lat, lon, cosLat, 4, filter); !ok {
+			return EdgeProjection{}, false
+		}
 	}
-	// Expand to 9×9 (radius 4).
-	return g.searchEdgesInRadius(lat, lon, cosLat, centerRow, centerCol, 4, filter)
+	return g.inOneDirection(g.projectOnEdge(lat, lon, from, edge), filter), true
 }
 
-// searchEdgesInRadius iterates grid cells within the given radius around
-// (centerRow, centerCol) and finds the edge with the smallest projection distance.
-func (g *Graph) searchEdgesInRadius(lat, lon, cosLat float64, centerRow, centerCol, radius int,
-	filter func(tags1 uint64) bool) (EdgeProjection, bool) {
+// nearestEdgeInRadius returns the edge closest to (lat, lon) and its source node,
+// from the grid cells within the given radius around that point.
+func (g *Graph) nearestEdgeInRadius(lat, lon, cosLat float64, radius int,
+	filter func(tags1 uint64) bool) (bestFrom, bestEdge uint32, found bool) {
 
-	grid := g.Grid
-	best := EdgeProjection{DistanceM: math.MaxFloat64}
-	found := false
-	// seen tracks visited edges within this tile using the local edge index (uint32).
-	// uint32 is sufficient because FindNearestEdgeLocal operates on a single graph tile;
-	// cross-tile deduplication is handled by TiledGraphReader, which calls this per-tile.
-	seen := make(map[uint32]bool, 256)
+	bestM := math.MaxFloat64
+	nodeDistM := func(node uint32) float64 {
+		dLat := (float64(g.NodeLat[node])/1e7 - lat) * geo.MetersPerDegreeLat
+		dLon := (float64(g.NodeLon[node])/1e7 - lon) * cosLat * geo.MetersPerDegreeLat
+		return math.Sqrt(dLat*dLat + dLon*dLon)
+	}
 
-	for dr := -radius; dr <= radius; dr++ {
-		for dc := -radius; dc <= radius; dc++ {
-			r := centerRow + dr
-			c := centerCol + dc
-			if r < 0 || r >= grid.Rows || c < 0 || c >= grid.Cols {
+	for node := range g.nodesAround(lat, lon, radius) {
+		fromM := nodeDistM(node)
+		for edge := g.Offsets[node]; edge < g.Offsets[node+1]; edge++ {
+			// No point of a way is farther from its ends than the way is long, so
+			// most ways are too far away whatever their line looks like. The
+			// lengths are rounded, hence the tolerance.
+			longestM := float64(g.EdgeDist[edge])/100*1.01 + 1
+			if fromM-longestM >= bestM {
 				continue
 			}
-			ci := r*grid.Cols + c
-			start := grid.CellStart[ci]
-			end := grid.CellStart[ci+1]
+			toNode := g.Targets[edge]
+			if (fromM+nodeDistM(toNode)-longestM)/2 >= bestM || (filter != nil && !filter(g.EdgeTags1[edge])) {
+				continue
+			}
+			if _, _, distM := closestPointOnPolyline(lat, lon, getEdgeGeometry(g, edge, node, toNode), cosLat); distM < bestM {
+				bestM, bestFrom, bestEdge, found = distM, node, edge, true
+			}
+		}
+	}
+	return bestFrom, bestEdge, found
+}
 
-			for idx := start; idx < end; idx++ {
-				node := grid.NodeOrder[idx]
-				for eIdx := g.Offsets[node]; eIdx < g.Offsets[node+1]; eIdx++ {
-					if seen[eIdx] {
-						continue
-					}
-					seen[eIdx] = true
-
-					tags1 := g.EdgeTags1[eIdx]
-					if filter != nil && !filter(tags1) {
-						continue
-					}
-
-					toNode := g.Targets[eIdx]
-					pts := getEdgeGeometry(g, eIdx, node, toNode)
-					projLat, projLon, distM := closestPointOnPolyline(lat, lon, pts, cosLat)
-
-					if distM < best.DistanceM {
-						totalLen, fracLen := computeFractionAlongPolyline(pts, projLat, projLon, cosLat)
-						frac := 0.0
-						if totalLen > 0 {
-							frac = fracLen / totalLen
-						}
-
-						eleA := g.NodeEle[node]
-						eleB := g.NodeEle[toNode]
-						projEle := int32(float64(eleA) + frac*float64(eleB-eleA))
-
-						best = EdgeProjection{
-							TileID:     g.TileID,
-							EdgeIdx:    eIdx,
-							EdgeHandle: uint64(g.TileID)<<32 | uint64(eIdx),
-							EdgeTags1:  tags1,
-							NodeA:      node,
-							NodeB:      toNode,
-							ProjLat:    projLat,
-							ProjLon:    projLon,
-							ProjEleDm:  projEle,
-							DistanceM:  distM,
-							FractionAB: frac,
-							EdgeDistM:  float64(g.EdgeDist[eIdx]) / 100.0,
-							EleA_dm:    eleA,
-							EleB_dm:    eleB,
-						}
-						found = true
-
-						// Early termination: if within 10m, no need to keep searching.
-						if distM < 10 {
-							return best, true
-						}
-					}
+// nodesAround yields the nodes in the grid cells within the given radius around
+// (lat, lon), from the inside out, because a close way rules out most others.
+func (g *Graph) nodesAround(lat, lon float64, radius int) iter.Seq[uint32] {
+	grid := g.Grid
+	centerRow := int((lat - grid.MinLat) / grid.CellSize)
+	centerCol := int((lon - grid.MinLon) / grid.CellSize)
+	type cell struct{ index, ring int }
+	cells := make([]cell, 0, (2*radius+1)*(2*radius+1))
+	for r := max(centerRow-radius, 0); r <= min(centerRow+radius, grid.Rows-1); r++ {
+		for c := max(centerCol-radius, 0); c <= min(centerCol+radius, grid.Cols-1); c++ {
+			cells = append(cells, cell{r*grid.Cols + c, max(r-centerRow, centerRow-r, c-centerCol, centerCol-c)})
+		}
+	}
+	slices.SortStableFunc(cells, func(a, b cell) int { return a.ring - b.ring })
+	return func(yield func(uint32) bool) {
+		for _, cell := range cells {
+			for _, node := range grid.NodeOrder[grid.CellStart[cell.index]:grid.CellStart[cell.index+1]] {
+				if !yield(node) {
+					return
 				}
 			}
 		}
 	}
+}
 
-	return best, found
+// inOneDirection returns the place on the same direction for both edges of a
+// way, which are equally close to it: the one in which the way was mapped,
+// unless the filter rejects it.
+func (g *Graph) inOneDirection(place EdgeProjection, filter func(tags1 uint64) bool) EdgeProjection {
+	for other := g.Offsets[place.NodeB]; other < g.Offsets[place.NodeB+1]; other++ {
+		tags1 := g.EdgeTags1[other]
+		if g.Targets[other] != place.NodeA || tags1 > place.EdgeTags1 ||
+			(tags1 == place.EdgeTags1 && other >= place.EdgeIdx) || (filter != nil && !filter(tags1)) {
+			continue
+		}
+		if back := g.projectOnEdge(place.ProjLat, place.ProjLon, place.NodeB, other); back.IsSamePlace(place) {
+			back.DistanceM = place.DistanceM
+			return back
+		}
+	}
+	return place
+}
+
+// IsSamePlace reports whether a place on two edges that join the same nodes is
+// the same place on the same way: on its other direction, or on the copy that
+// another tile has of it. Two different ways can join the same nodes as well and
+// even have the same length and tags, such as the halves of a loop. Then the
+// place is on the line of only one of them.
+func (p EdgeProjection) IsSamePlace(other EdgeProjection) bool {
+	const sameM = 1 // Both edges can differ from the way by 0.4 m.
+	return p.EdgeDistM == other.EdgeDistM && WithoutDirection(p.EdgeTags1) == WithoutDirection(other.EdgeTags1) &&
+		geo.DistanceHaversine(p.ProjLat, p.ProjLon, other.ProjLat, other.ProjLon) <= sameM
+}
+
+// projectOnEdge describes the point of an edge that is closest to (lat, lon).
+func (g *Graph) projectOnEdge(lat, lon float64, from, edge uint32) EdgeProjection {
+	to := g.Targets[edge]
+	p := EdgeProjection{
+		TileID:     g.TileID,
+		EdgeIdx:    edge,
+		EdgeHandle: uint64(g.TileID)<<32 | uint64(edge),
+		EdgeTags1:  g.EdgeTags1[edge],
+		NodeA:      from,
+		NodeB:      to,
+		EdgeDistM:  float64(g.EdgeDist[edge]) / 100.0,
+		EleA_dm:    g.NodeEle[from],
+		EleB_dm:    g.NodeEle[to],
+	}
+	return p.at(lat, lon, getEdgeGeometry(g, edge, from, to))
+}
+
+// At returns the point of the same edge that is closest to (lat, lon). The line
+// contains all points of the edge from node A to node B, in units of 1e-7 degrees.
+func (p EdgeProjection) At(lat, lon float64, line [][2]int32) EdgeProjection {
+	pts := make([]geoPoint, len(line))
+	for i, c := range line {
+		pts[i] = geoPoint{float64(c[0]) / 1e7, float64(c[1]) / 1e7}
+	}
+	return p.at(lat, lon, pts)
+}
+
+func (p EdgeProjection) at(lat, lon float64, line []geoPoint) EdgeProjection {
+	cosLat := math.Cos(lat * math.Pi / 180)
+	p.ProjLat, p.ProjLon, p.DistanceM = closestPointOnPolyline(lat, lon, line, cosLat)
+	p.FractionAB = 0
+	if totalLen, fracLen := computeFractionAlongPolyline(line, p.ProjLat, p.ProjLon, cosLat); totalLen > 0 {
+		p.FractionAB = fracLen / totalLen
+	}
+	p.ProjEleDm = int32(float64(p.EleA_dm) + p.FractionAB*float64(p.EleB_dm-p.EleA_dm))
+	return p
 }
 
 // computeFractionAlongPolyline determines where along the polyline the

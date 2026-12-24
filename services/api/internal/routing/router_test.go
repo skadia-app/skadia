@@ -229,10 +229,13 @@ func TestRoute_ContextCancelled_ReturnsEarly(t *testing.T) {
 	nodes := [][3]float64{
 		{47.0, 11.0, 5000},
 		{47.1, 11.1, 5000},
+		{47.2, 11.2, 5000},
 	}
 	edges := [][4]int{
-		{0, 1, 100000, 16},
-		{1, 0, 100000, 16},
+		{0, 1, 1350000, 16},
+		{1, 0, 1350000, 16},
+		{1, 2, 1350000, 16},
+		{2, 1, 1350000, 16},
 	}
 
 	g := makeTestGraph(nodes, edges)
@@ -244,7 +247,7 @@ func TestRoute_ContextCancelled_ReturnsEarly(t *testing.T) {
 
 	_, err := r.Route(ctx, RouteRequest{
 		FromLat: 47.0, FromLon: 11.0,
-		ToLat: 47.1, ToLon: 11.1,
+		ToLat: 47.2, ToLon: 11.2,
 	}, cfg)
 
 	if err == nil {
