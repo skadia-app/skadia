@@ -396,7 +396,7 @@ func validArgs(tool *Tool) json.RawMessage {
 // production code calls an executor, and no tool looks up rights itself.
 func TestOnlyTheGatewayRunsTools(t *testing.T) {
 	executor := regexp.MustCompile(`\.(ExecuteRead|ExecutePreview|ExecuteWrite|PrepareWrite)\(`)
-	storedRights := regexp.MustCompile(`chat_user_preferences|agent_accesses|ChatUserPreferences|AgentAccess\b|\.Access\b`)
+	storedRights := regexp.MustCompile(`agent_accesses|AgentAccess\b|AssistantAccess\b|\.Access\b`)
 	core := []string{"actions.go", "execution.go", "gateway.go"}
 	runs := 0
 	for _, root := range []string{"../../../internal", "../../../cmd"} {

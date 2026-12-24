@@ -68,7 +68,7 @@ BEGIN
 	END IF;
 
 	-- Set transaction-local RLS context so tables with FORCE ROW LEVEL SECURITY
-	-- (e.g. automation_rules, chat_user_preferences, agent_audit_log) remain
+	-- (e.g. automation_rules, agent_accesses, agent_audit_log) remain
 	-- visible when running under non-superuser database roles.
 	PERFORM set_config('app.current_user_id', dev_id::text, true);
 

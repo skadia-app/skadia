@@ -212,3 +212,25 @@ func (r *Registry) RequiredAreas(name string) []agent.ReadScope {
 	}
 	return out
 }
+
+// WriteTools lists the registered write tools by area and name.
+func (r *Registry) WriteTools() []agent.WriteToolInfo {
+	out := []agent.WriteToolInfo{}
+	for _, scope := range agent.ReadScopes() {
+		for _, name := range r.sortedNames() {
+			tool := r.tools[name]
+			if tool.Permission == PermissionRead || len(tool.Rights.Areas) == 0 || tool.Rights.Areas[0] != scope.ID {
+				continue
+			}
+			out = append(out, agent.WriteToolInfo{
+				Name:                 name,
+				Area:                 scope.ID,
+				RequiresAreas:        r.RequiredAreas(name),
+				Destructive:          tool.Permission == PermissionWriteDestructive,
+				RequiresAdmin:        tool.RequiresAdmin,
+				RequiredCapabilities: tool.RequiredCapabilities,
+			})
+		}
+	}
+	return out
+}

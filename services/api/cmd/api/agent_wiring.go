@@ -9,7 +9,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	agenttools "github.com/skadia-app/skadia/services/api/internal/agent/tools"
 	"github.com/skadia-app/skadia/services/api/internal/config"
-	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
@@ -49,7 +48,7 @@ func wireAgent(h *handler.Handler, cfg *config.Config) {
 		SQLAgent:           agent.NewSQLAgent(db),
 		Audit:              agent.NewAuditWriter(db),
 		Confirm:            confirmMgr,
-		Access:             assistantAccess(db),
+		Access:             agent.AssistantAccess(db),
 	}
 	chatTrustStore := agent.NewPostgresTrustStore(db)
 	chatAgent := agent.New(agent.Config{
@@ -71,26 +70,8 @@ func wireAgent(h *handler.Handler, cfg *config.Config) {
 	// routing features of the unified router attached to h below. The provider
 	// is only called per request, after startup wiring is complete.
 	toolDeps.CapabilityProvider = h.RuntimeCapabilities
+	h.AgentWriteTools = toolRegistry.WriteTools
 	toolDeps.RouteGoalSuggester = routeGoalSuggester(h)
-}
-
-// assistantAccess reads the rights of the assistant from the user's chat
-// settings, which decide about writes and the text of documents. All data
-// areas are readable.
-func assistantAccess(db *database.DB) agent.AccessLoader {
-	return func(ctx context.Context, userID string) (*agent.AccessSettings, error) {
-		prefs, err := db.GetChatPrefs(ctx, userID)
-		if err != nil {
-			return nil, err
-		}
-		settings := agent.DefaultAccessSettings()
-		if prefs.ExposeDocumentExtractedData {
-			settings.ReadScopes = append(settings.ReadScopes, agent.ScopeDocumentsText)
-		}
-		settings.WriteEnabled = prefs.ChatWriteToolsEnabled
-		settings.AllowedWriteTools = prefs.ChatAllowedWriteTools
-		return &settings, nil
-	}
 }
 
 func routeGoalSuggester(h *handler.Handler) agenttools.RouteGoalSuggester {

@@ -31,6 +31,7 @@ var GDPRRegistry = map[string]TableCategory{
 	"activity_gear_removals":       Export,
 	"activity_photos":              Export,
 	"activity_developer_apps":      Export,
+	"agent_accesses":               Export, // read rights and enabled write tools of the assistant
 	"automation_rules":             Export,
 	"best_effort_exclusions":       Export,
 	"best_efforts":                 Export, // ableitbar aber günstig; teuer zu recomputen
@@ -39,7 +40,6 @@ var GDPRRegistry = map[string]TableCategory{
 	"chain_rotation_members":       Export,
 	"chat_messages":                Export,
 	"chat_sessions":                Export,
-	"chat_user_preferences":        Export,
 	"chat_write_trust":             Export, // per-model write-trust levels; identity is a hash, the API host is not stored
 	"component_assignments":        Export,
 	"custom_map_markers":           Export,
@@ -292,7 +292,7 @@ var ExportedTables = []string{
 	"devices",
 	"chat_sessions",
 	"chat_messages",
-	"chat_user_preferences",
+	"agent_accesses",
 	"chat_write_trust",
 	"route_photos",
 	"gear_documents",

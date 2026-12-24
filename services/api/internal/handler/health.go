@@ -58,6 +58,8 @@ type Handler struct {
 	LLMResolver LLMRoleResolver
 	// WriteTrust holds chat write-trust levels; nil uses the database.
 	WriteTrust agent.TrustStore
+	// AgentWriteTools lists the write tools a user can enable for an agent.
+	AgentWriteTools func() []agent.WriteToolInfo
 
 	// Segregated publisher interfaces. Production wires all six fields to the
 	// same *event.Publisher; tests can substitute a FakeInvalidator (or other

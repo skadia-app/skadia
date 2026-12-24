@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 // AccessSettings are the stored rights of one access to a user's data.
@@ -174,4 +176,36 @@ func joinScopes(scopes []ReadScope) string {
 		names[i] = string(scope)
 	}
 	return strings.Join(names, ", ")
+}
+
+// AssistantAccess loads the rights of the assistant the user talks to in the
+// app. Without stored rights the defaults apply.
+func AssistantAccess(db *database.DB) AccessLoader {
+	return func(ctx context.Context, userID string) (*AccessSettings, error) {
+		stored, err := db.GetAssistantAccess(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+		settings := DefaultAccessSettings()
+		if stored != nil {
+			settings = AccessSettings{WriteEnabled: stored.WriteEnabled, AllowedWriteTools: stored.AllowedWriteTools}
+			for _, scope := range stored.ReadScopes {
+				settings.ReadScopes = append(settings.ReadScopes, ReadScope(scope))
+			}
+		}
+		return &settings, nil
+	}
+}
+
+// WriteToolInfo describes a write tool for the settings of an access.
+type WriteToolInfo struct {
+	Name string
+	// Area is the group in the settings.
+	Area ReadScope
+	// RequiresAreas are all areas that must be readable for the tool to
+	// work, in display order.
+	RequiresAreas        []ReadScope
+	Destructive          bool
+	RequiresAdmin        bool
+	RequiredCapabilities []string
 }

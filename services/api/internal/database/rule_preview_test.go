@@ -10,8 +10,8 @@ import (
 )
 
 func TestLoadRuleForPreviewReadonlyRLS(t *testing.T) {
-	db, userA := chatPrefsTestDB(t)
-	_, userB := chatPrefsTestDB(t)
+	db, userA := userTestDB(t)
+	_, userB := userTestDB(t)
 	ctx := context.Background()
 
 	rule, err := db.CreateRule(ctx, userA, &model.AutomationRuleCreate{
@@ -42,7 +42,7 @@ func TestLoadRuleForPreviewReadonlyRLS(t *testing.T) {
 }
 
 func TestAutomationRulesReadonlyRequiresGUCAndCannotWrite(t *testing.T) {
-	db, userID := chatPrefsTestDB(t)
+	db, userID := userTestDB(t)
 	ctx := context.Background()
 	rule, err := db.CreateRule(ctx, userID, &model.AutomationRuleCreate{
 		Name:       "Readonly Rule",
@@ -75,7 +75,7 @@ func TestAutomationRulesReadonlyRequiresGUCAndCannotWrite(t *testing.T) {
 }
 
 func TestAutomationRuleAPIsWorkWithForcedRLS(t *testing.T) {
-	db, userID := chatPrefsTestDB(t)
+	db, userID := userTestDB(t)
 	ctx := context.Background()
 
 	rule, err := db.CreateRule(ctx, userID, &model.AutomationRuleCreate{
@@ -119,7 +119,7 @@ func TestAutomationRuleAPIsWorkWithForcedRLS(t *testing.T) {
 }
 
 func TestRuleEffortComparisonKeepsFormerRanks(t *testing.T) {
-	db, user := chatPrefsTestDB(t)
+	db, user := userTestDB(t)
 	ctx := t.Context()
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
@@ -156,8 +156,8 @@ func TestRuleEffortComparisonKeepsFormerRanks(t *testing.T) {
 }
 
 func TestPreviewTagRemovalsIncludesCustomAndSystemTags(t *testing.T) {
-	db, owner := chatPrefsTestDB(t)
-	_, other := chatPrefsTestDB(t)
+	db, owner := userTestDB(t)
+	_, other := userTestDB(t)
 	db.ReadonlyPool = agentAuditReadonlyPool(t)
 	ctx := context.Background()
 

@@ -10,7 +10,7 @@ import (
 )
 
 func TestGetRecentMessagesReturnsNewestInChronologicalOrder(t *testing.T) {
-	db, userID := chatPrefsTestDB(t)
+	db, userID := userTestDB(t)
 	ctx := context.Background()
 
 	session, err := db.CreateSession(ctx, userID)
@@ -48,7 +48,7 @@ func TestGetRecentMessagesReturnsNewestInChronologicalOrder(t *testing.T) {
 }
 
 func TestChatMessageStructuredMetadataAndErrorRoundTrip(t *testing.T) {
-	db, userID := chatPrefsTestDB(t)
+	db, userID := userTestDB(t)
 	ctx := context.Background()
 
 	session, err := db.CreateSession(ctx, userID)

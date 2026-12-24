@@ -9,7 +9,7 @@ import (
 )
 
 func TestAgentRateLimitGuardsAndFixedWindow(t *testing.T) {
-	db, userID := chatPrefsTestDB(t)
+	db, userID := userTestDB(t)
 	ctx := context.Background()
 	now := time.Date(2026, 12, 7, 14, 23, 10, 0, time.UTC)
 
@@ -89,7 +89,7 @@ func TestAgentRateLimitGuardsAndFixedWindow(t *testing.T) {
 }
 
 func TestAgentRateLimitConcurrentAcrossReplicas(t *testing.T) {
-	db, userID := chatPrefsTestDB(t)
+	db, userID := userTestDB(t)
 	ctx := context.Background()
 	now := time.Date(2026, 12, 7, 15, 0, 5, 0, time.UTC)
 

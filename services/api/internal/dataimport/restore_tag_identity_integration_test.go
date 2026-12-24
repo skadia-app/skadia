@@ -42,7 +42,7 @@ func openTagRestoreTestPool(t *testing.T) *pgxpool.Pool {
 // temporary NOSUPERUSER NOBYPASSRLS role that inherits table ownership from
 // the schema owner. Non-forced RLS tables behave like a production non-superuser
 // application owner role, while FORCE ROW LEVEL SECURITY tables
-// (chat_user_preferences, automation_rules, chat_write_trust, agent_audit_log)
+// (agent_accesses, automation_rules, chat_write_trust, agent_audit_log)
 // strictly enforce app.current_user_id policies.
 func openRestrictedTagRestorePool(t *testing.T, adminPool *pgxpool.Pool) *pgxpool.Pool {
 	t.Helper()
@@ -53,7 +53,7 @@ func openRestrictedTagRestorePool(t *testing.T, adminPool *pgxpool.Pool) *pgxpoo
 		SELECT pg_get_userbyid(relowner)
 		FROM pg_class
 		WHERE relnamespace = 'public'::regnamespace
-		  AND relname = 'chat_user_preferences'
+		  AND relname = 'agent_accesses'
 	`).Scan(&tableOwner); err != nil {
 		t.Fatalf("resolve table owner for restricted pool: %v", err)
 	}
@@ -1473,15 +1473,12 @@ func TestGDPRExportToFreshAccountRestoreRoundtripSingleAndMultipart(t *testing.T
 			}
 			db.SeedRecommendedRules(ctx, srcUserID)
 
-			// Seed FORCE-RLS chat_user_preferences (must restore under restricted role)
+			// Seed FORCE-RLS agent_accesses (must restore under restricted role)
 			// and chat_write_trust (must remain deliberately excluded on restore).
 			if err := db.WithUserTx(ctx, srcUserID, func(tx pgx.Tx) error {
 				if _, err := tx.Exec(ctx, `
-					INSERT INTO chat_user_preferences (
-						user_id, chat_expose_document_extracted_data,
-						chat_write_tools_enabled, chat_allowed_write_tools
-					)
-					VALUES ($1, true, true, '["update_activity_title","create_automation_rule"]'::jsonb)
+					INSERT INTO agent_accesses (user_id, kind, read_scopes, write_enabled, allowed_write_tools)
+					VALUES ($1, 'assistant', '["gear","documents_text"]', true, '["update_activity_title","create_automation_rule"]')
 				`, srcUserID); err != nil {
 					return err
 				}
@@ -1491,7 +1488,7 @@ func TestGDPRExportToFreshAccountRestoreRoundtripSingleAndMultipart(t *testing.T
 				`, srcUserID, strings.Repeat("a", 64))
 				return err
 			}); err != nil {
-				t.Fatalf("seed source chat preferences and write trust: %v", err)
+				t.Fatalf("seed source assistant access and write trust: %v", err)
 			}
 
 			var srcFrostID, srcLiftSysID, srcCommuteID, srcIndoorID, srcMarathonID string
@@ -1827,26 +1824,19 @@ func TestGDPRExportToFreshAccountRestoreRoundtripSingleAndMultipart(t *testing.T
 				t.Fatal("restore changed the target identity, credentials or administrator role")
 			}
 
-			// Verify FORCE-RLS chat_user_preferences restored cleanly under the
+			// Verify FORCE-RLS agent_accesses restored cleanly under the
 			// restricted NOSUPERUSER NOBYPASSRLS role while chat_write_trust stayed excluded.
 			if err := restrictedDB.WithUserTx(ctx, targetUserID, func(tx pgx.Tx) error {
-				var exposeDocs, writeTools bool
-				var allowedTools []byte
+				var writeTools bool
+				var scopes, allowedTools string
 				if err := tx.QueryRow(ctx, `
-					SELECT chat_expose_document_extracted_data, chat_write_tools_enabled, chat_allowed_write_tools
-					FROM chat_user_preferences WHERE user_id = $1
-				`, targetUserID).Scan(&exposeDocs, &writeTools, &allowedTools); err != nil {
-					return fmt.Errorf("select restored chat_user_preferences: %w", err)
+					SELECT read_scopes::text, write_enabled, allowed_write_tools::text
+					FROM agent_accesses WHERE user_id = $1 AND kind = 'assistant'
+				`, targetUserID).Scan(&scopes, &writeTools, &allowedTools); err != nil {
+					return fmt.Errorf("select restored agent_accesses: %w", err)
 				}
-				if !exposeDocs || !writeTools {
-					t.Fatalf("restored chat_user_preferences booleans = (expose=%v write=%v), want (true, true)", exposeDocs, writeTools)
-				}
-				var gotTools []string
-				if err := json.Unmarshal(allowedTools, &gotTools); err != nil {
-					t.Fatalf("unmarshal chat_allowed_write_tools %s: %v", allowedTools, err)
-				}
-				if !slices.Equal(gotTools, []string{"update_activity_title", "create_automation_rule"}) {
-					t.Fatalf("restored chat_allowed_write_tools = %v, want [update_activity_title create_automation_rule]", gotTools)
+				if scopes != `["gear", "documents_text"]` || !writeTools || allowedTools != `["update_activity_title", "create_automation_rule"]` {
+					t.Fatalf("restored assistant access = %s %v %s", scopes, writeTools, allowedTools)
 				}
 				var trustCount int
 				if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM chat_write_trust WHERE user_id = $1`, targetUserID).Scan(&trustCount); err != nil {

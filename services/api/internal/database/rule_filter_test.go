@@ -11,8 +11,8 @@ func TestActivityRuleFilter(t *testing.T) {
 			t.Errorf("accepted %v", args)
 		}
 	}
-	db, owner := chatPrefsTestDB(t)
-	_, other := chatPrefsTestDB(t)
+	db, owner := userTestDB(t)
+	_, other := userTestDB(t)
 	ctx := t.Context()
 	var want []string
 	for _, row := range [][3]string{{owner, "cycling", "2024-03-31T23:59:59.999999Z"}, {owner, "cycling", "2024-03-31T00:00:00Z"}, {owner, "cycling", "2024-04-01T00:00:00Z"}, {owner, "running", "2024-03-31T15:00:00Z"}, {other, "cycling", "2024-03-31T16:00:00Z"}} {
