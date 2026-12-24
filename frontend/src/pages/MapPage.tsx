@@ -79,8 +79,11 @@ function LoadedMapPage() {
     baseStylesFullRowRef,
     collapsedRowRef,
     viewModeGroupRef,
+    topAreaRef,
     searchRef,
-    topOverlap,
+    searchTopPx,
+    searchFits,
+    topButtonsFit,
     baseStylesCollapsed,
     viewModesRaised,
   } = useMapLayout()
@@ -137,7 +140,11 @@ function LoadedMapPage() {
             paddingRight: filterPanelVisible ? '16rem' : '1.25rem',
           }}
         >
-          <div ref={mapRelativeRef} className="relative flex-1 min-h-0 overflow-hidden">
+          {/* --map-controls-left: room for the zoom and undo buttons. In a low window they are side by side. */}
+          <div
+            ref={mapRelativeRef}
+            className={`relative flex-1 min-h-0 overflow-hidden [--map-controls-left:3rem] pointer-coarse:[--map-controls-left:4rem] ${plannerActive && !plannerPanelOpen ? '[@media(height<30rem)]:[--map-controls-left:7.5rem] pointer-coarse:[@media(height<30rem)]:[--map-controls-left:9rem]' : ''}`}
+          >
             <RoutePlannerMap
               ref={routePlannerMapRef}
               className="w-full h-full"
@@ -188,16 +195,23 @@ function LoadedMapPage() {
               <OverlayTimes {...times} />
             </ViewModePicker>
 
-            {/* Geocoding search — centered, drops below buttons on narrow widths */}
+            {/* Geocoding search — centered beside the zoom and undo buttons, below the toggle buttons on narrow maps.
+                Next to an open side panel there may be no room for it. */}
             <div
-              ref={searchRef}
-              className={`absolute ${topOverlap ? 'top-12' : 'top-3'} left-1/2 -translate-x-1/2 z-[9]`}
+              ref={topAreaRef}
+              className={`absolute left-[var(--map-controls-left)] right-4 z-[9] flex justify-center pointer-events-none ${searchFits ? '' : 'invisible'}`}
+              style={{ top: searchTopPx }}
             >
-              <GeoSearch mapRef={mapRef} embedded settingsLink />
+              <div ref={searchRef} className="min-w-0 pointer-events-auto">
+                <GeoSearch mapRef={mapRef} embedded settingsLink />
+              </div>
             </div>
 
-            {/* Toggle buttons — top-right, above search (z-10 > z-[9]) */}
-            <div ref={topButtonsRef} className="absolute top-3 right-4 z-10 flex gap-1.5 flex-wrap justify-end">
+            {/* Toggle buttons — top-right, above search (z-10 > z-[9]), beside the zoom and undo buttons */}
+            <div
+              ref={topButtonsRef}
+              className={`absolute top-3 right-4 z-10 flex max-w-[calc(100%-1rem-var(--map-controls-left))] gap-1.5 flex-wrap justify-end ${topButtonsFit ? '' : 'invisible'}`}
+            >
               {/* Route Planner toggle button */}
               <button
                 onClick={route.togglePlanner}
