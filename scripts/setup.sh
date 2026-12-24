@@ -1937,6 +1937,7 @@ stop_on_storage_conflict() {
 
 GARAGE_INIT_REQUIRED=false
 STORAGE="local"
+_storage_location_before="$(storage_location)"
 _storage_kept=false
 if [ "$DEPLOYMENT_PROFILE" = "core" ]; then
     if $QUIET || ! $RECONFIG; then stop_on_storage_conflict; fi
@@ -2643,6 +2644,12 @@ if $LLM_ENABLED; then
     echo "  Local LLM: no model is included. After the first start, download one with"
     echo "    ./scripts/compose.sh exec ollama ollama pull <model>"
     echo "  and select it in the Admin UI."
+fi
+if ! $_new_install && [ "$STORAGE" = "s3-external" ] && [ "$_storage_backend_before" = "s3" ] \
+    && [ "$(storage_location)" != "$_storage_location_before" ]; then
+    echo ""
+    echo "  The S3 address or a bucket changed. Files stored so far stay at the old location;"
+    echo "  setup and migrate-storage do not copy them."
 fi
 if profile_list_contains "$_existing_profiles" "proxy" && ! profile_list_contains "$(env_get "COMPOSE_PROFILES")" "proxy"; then
     echo ""

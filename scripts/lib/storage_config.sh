@@ -69,6 +69,12 @@ storage_effective() {
     printf '%s\n' "$value"
 }
 
+# storage_location — prints the address and the buckets of S3, to compare them.
+storage_location() {
+    local key
+    for key in S3_ENDPOINT S3_BUCKET{,_EXPORTS,_IMPORTS,_OFFLINE_MAP}; do storage_effective "$key"; done
+}
+
 storage_resolve() {
     local mode backend provider endpoint
     mode="$(_storage_trim "$(env_get SKADIA_STORAGE_MODE)")"

@@ -1238,6 +1238,13 @@ test_external_s3_switches_to_garage_only_through_local_storage() {
         rm "$tmp/asked"
     done
 
+    # Another bucket of external S3: storage, address, region, bucket, exports,
+    # imports, offline map, path style and both keys.
+    cp "$tmp/external" "$tmp/.env"
+    run_setup_interactive_input "$tmp" $'\n\n\nn\nn\n\n\n\nother-originals\n\n\n\n\n\n\n2\n\n2\n' --reconfigure
+    assert_env "$tmp/.env" "S3_BUCKET" "other-originals"
+    assert_contains "Files stored so far stay at the old location" "$tmp/out"
+
     # Refused, then local storage; SMTP skip, registration, admin skip.
     cp "$tmp/external" "$tmp/.env"
     run_setup_interactive_input "$tmp" $'\n\n\nn\nn\n2\n1\n2\n\n2\n' --reconfigure
@@ -3557,6 +3564,7 @@ ENV
     assert_env "$tmp/.env" "SMTP_PASSWORD_FILE" ""
     assert_env "$tmp/.env" "BOOTSTRAP_ADMIN_PASSWORD_FILE" "/run/secrets/admin"
     assert_no_env_key "$tmp/.env" "BOOTSTRAP_ADMIN_PASSWORD"
+    assert_not_contains "stay at the old location" "$tmp/out"
     for secret in file-secret external-secret new-access new-mailpass; do
         assert_not_contains "$secret" "$tmp/out"
     done
@@ -3584,6 +3592,7 @@ test_garage_keys_are_not_suggested_for_external_s3() {
     assert_env "$tmp/.env" "SMTP_PASSWORD_FILE" ""
     assert_env "$tmp/.env" "BOOTSTRAP_ADMIN_PASSWORD" "new-adminpass"
     assert_env "$tmp/.env" "BOOTSTRAP_ADMIN_PASSWORD_FILE" ""
+    assert_contains "Files stored so far stay at the old location" "$tmp/out"
 }
 
 test_interactive_local_garage_offers_init() {
