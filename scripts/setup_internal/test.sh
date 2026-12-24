@@ -2794,7 +2794,7 @@ S3_BUCKET="own-originals" # photos
 COMPOSE_FILE="docker-compose.yml"
 S3_ACCESS_KEY="abc\n"
 GARAGE_RPC_SECRET="quoted-rpc"
-GARAGE_ADMIN_TOKEN='quoted-token'
+GARAGE_ADMIN_TOKEN='quoted&token'
 GARAGE_SECRET_KEY='abc$HOME'
 OAUTH_ENCRYPTION_KEY="original" # keep
 REGISTRATION_MODE=approval # ask me first
@@ -2820,7 +2820,7 @@ ENV
     assert_env "$tmp/.env" "S3_SECRET_KEY" "'abc\$HOME'"
     assert_env "$tmp/.env" "GARAGE_ACCESS_KEY" '"abc\n"'
     assert_contains 'rpc_secret = "quoted-rpc"' "$tmp/garage/garage.toml"
-    assert_contains 'admin_token = "quoted-token"' "$tmp/garage/garage.toml"
+    assert_contains 'admin_token = "quoted&token"' "$tmp/garage/garage.toml"
     [ -d "$tmp/my data/garage/meta" ] || fail "the quoted data root was not used"
     assert_contains "Registration mode (approval)" "$tmp/out"
 }

@@ -12,6 +12,10 @@
 
 set -euo pipefail
 
+# Bash 5.2 and later replace an "&" in ${text//old/new} with the matched text.
+# Passwords and tokens have to go in as they are.
+shopt -u patsub_replacement 2>/dev/null || true
+
 QUIET=false
 RECONFIG=false
 INIT_GARAGE_FLAG=false
