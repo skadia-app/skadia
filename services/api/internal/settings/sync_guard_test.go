@@ -153,7 +153,7 @@ func TestEnvVarSync_SecretsInSetupScript(t *testing.T) {
 		"SMTP_PASSWORD":        true,
 		// Optional while setup.sh generates the older variables.
 		"ENCRYPTION_KEY": true,
-		// Falls back to OAUTH_ENCRYPTION_KEY at runtime — not auto-generated.
+		// An older variable, optional since there is ENCRYPTION_KEY.
 		"SETTINGS_ENCRYPTION_KEY": true,
 		// Has a dev default in .env.example — user must change for production.
 		"POSTGRES_PASSWORD": true,
