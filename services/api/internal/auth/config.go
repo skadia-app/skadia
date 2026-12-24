@@ -64,18 +64,6 @@ func ValidateConfig(cfg *config.Config) {
 		cfg.JWTSecretBytes = decoded
 	}
 
-	// OAuth encryption key — warn when social login is configured via env but key is missing.
-	// Social login can now also be configured via UI/DB, so this is no longer fatal.
-	if (cfg.StravaClientID != "" || cfg.GoogleClientID != "") && cfg.OAuthEncryptionKey == "" {
-		slog.Warn("OAUTH_ENCRYPTION_KEY not set — social login configured via env will not work. Generate: openssl rand -hex 32")
-	}
-	if cfg.OAuthEncryptionKey != "" {
-		decoded, err := hex.DecodeString(cfg.OAuthEncryptionKey)
-		if err != nil || len(decoded) != 32 {
-			log.Fatal("OAUTH_ENCRYPTION_KEY must be 64 hex chars (32 bytes). Generate: openssl rand -hex 32")
-		}
-	}
-
 	// Validate registration mode
 	switch cfg.RegistrationMode {
 	case "invite", "open", "approval":

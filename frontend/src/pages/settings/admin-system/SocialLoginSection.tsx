@@ -104,7 +104,6 @@ export function SocialLoginSection({ settings, onSaved }: SocialLoginSectionProp
   const [googleClientId, setGoogleClientId] = useState('')
   const [googleClientSecret, setGoogleClientSecret] = useState('***')
   const [saving, setSaving] = useState(false)
-  const oauthEncryptionConfigured = settings?._meta?.oauth_encryption_configured !== 'false'
 
   useEffect(() => {
     if (!settings) return
@@ -150,11 +149,6 @@ export function SocialLoginSection({ settings, onSaved }: SocialLoginSectionProp
       description={t('settings.adminSystem.social.description')}
     >
       <div className="space-y-3">
-        {!oauthEncryptionConfigured && (
-          <div className="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-200">
-            {t('settings.adminSystem.social.missingEncryptionKey')}
-          </div>
-        )}
         <ProviderBlock
           name="Strava"
           clientId={stravaClientId}

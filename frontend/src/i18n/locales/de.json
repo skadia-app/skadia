@@ -2172,8 +2172,7 @@
       },
       "social": {
         "title": "Social Login",
-        "description": "OAuth-Provider für die Anmeldung mit externen Konten.",
-        "missingEncryptionKey": "OAUTH_ENCRYPTION_KEY fehlt. Social Login bleibt deaktiviert, bis der Server-Schlüssel gesetzt ist."
+        "description": "OAuth-Provider für die Anmeldung mit externen Konten."
       },
       "filesystem": {
         "title": "Dateisystem & Datenbank",

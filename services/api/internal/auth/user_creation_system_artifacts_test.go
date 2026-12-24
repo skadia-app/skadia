@@ -118,10 +118,9 @@ func newDBBackedAuthHandler(t *testing.T, db *database.DB, overrides map[string]
 	maps.Copy(values, overrides)
 	st := settings.NewStoreForTest(values)
 	cfg := &config.Config{
-		JWTSecret:          strings.Repeat("ab", 32),
-		JWTSecretBytes:     []byte(strings.Repeat("a", 32)),
-		AppURL:             values["app.url"],
-		OAuthEncryptionKey: strings.Repeat("0123456789abcdef", 2),
+		JWTSecret:      strings.Repeat("ab", 32),
+		JWTSecretBytes: []byte(strings.Repeat("a", 32)),
+		AppURL:         values["app.url"],
 	}
 	return NewHandler(db, cfg, st, NewMailerWithDB(db, st, testOutboxEncryptionKey), middleware.NewRateLimiter(context.Background()), context.Background())
 }
@@ -504,7 +503,6 @@ func TestSeedFailureRollsBackOAuthUser(t *testing.T) {
 
 	_, isNew, err := db.GetOrCreateUserByOAuthSeeded(ctx,
 		provider, providerID, email, true, "oauth_seed_rollback_"+strings.ReplaceAll(suffix[:8], "-", "_"),
-		[]byte("access"), []byte("refresh"), nil, strings.Repeat("0123456789abcdef", 4),
 		true, false, seedArtifactsThenFail(t, &seenUserID))
 	if err == nil {
 		t.Fatal("GetOrCreateUserByOAuthSeeded succeeded with failing seeder")
@@ -639,7 +637,6 @@ func TestOAuthNewUserCreatesSystemArtifactsExistingLoginDoesNotReseed(t *testing
 
 	user, isNew, err := db.GetOrCreateUserByOAuthSeeded(ctx,
 		"test_provider", "provider-"+suffix, "oauth-"+suffix+"@example.com", true, "oauth_"+suffix[:8],
-		[]byte("access"), []byte("refresh"), nil, strings.Repeat("0123456789abcdef", 4),
 		true, false, automation.EnsureSystemArtifactsTx)
 	if err != nil {
 		t.Fatalf("create oauth user: %v", err)
@@ -651,7 +648,6 @@ func TestOAuthNewUserCreatesSystemArtifactsExistingLoginDoesNotReseed(t *testing
 
 	_, isNew, err = db.GetOrCreateUserByOAuthSeeded(ctx,
 		"test_provider", "provider-"+suffix, "oauth-"+suffix+"@example.com", true, "oauth_"+suffix[:8],
-		[]byte("access-2"), []byte("refresh-2"), nil, strings.Repeat("0123456789abcdef", 4),
 		true, false, func(context.Context, pgx.Tx, string) error {
 			return errors.New("existing login must not reseed")
 		})
@@ -671,7 +667,6 @@ func TestOAuthUserWithoutVerifiedProviderEmailDoesNotClaimLocalEmail(t *testing.
 
 	user, isNew, err := db.GetOrCreateUserByOAuthSeeded(ctx,
 		"google", "provider-unverified-"+suffix, "oauth-unverified-"+suffix+"@example.com", false, "oauth_"+suffix[:8],
-		[]byte("access"), []byte("refresh"), nil, strings.Repeat("0123456789abcdef", 4),
 		true, false, automation.EnsureSystemArtifactsTx)
 	if err != nil {
 		t.Fatalf("create oauth user: %v", err)

@@ -16,7 +16,6 @@ export interface SettingField {
 
 export interface SettingsResponseMeta {
   storage_backend?: string
-  oauth_encryption_configured?: string
 }
 
 export type SettingsResponse = Record<string, Record<string, SettingField>> & {

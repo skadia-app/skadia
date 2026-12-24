@@ -75,7 +75,6 @@ func TestAuthConfigEndpoint(t *testing.T) {
 		RegistrationMode:   "open",
 		StravaClientID:     "test-strava-id",
 		StravaClientSecret: "test-strava-secret",
-		OAuthEncryptionKey: strings.Repeat("0123456789abcdef", 2),
 		GoogleClientID:     "", // not configured
 	})
 
@@ -112,7 +111,6 @@ func TestAuthConfigBothProviders(t *testing.T) {
 		StravaClientSecret: "strava-secret",
 		GoogleClientID:     "google-id",
 		GoogleClientSecret: "google-secret",
-		OAuthEncryptionKey: strings.Repeat("0123456789abcdef", 2),
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/auth/config", nil)
@@ -141,7 +139,6 @@ func TestAuthConfigHidesIncompleteOAuthProviders(t *testing.T) {
 		StravaClientSecret: "",
 		GoogleClientID:     "google-id",
 		GoogleClientSecret: "google-secret",
-		OAuthEncryptionKey: "",
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/auth/config", nil)
@@ -156,8 +153,8 @@ func TestAuthConfigHidesIncompleteOAuthProviders(t *testing.T) {
 		t.Fatalf("unmarshal: %v", err)
 	}
 	providers := resp["social_providers"].([]any)
-	if len(providers) != 0 {
-		t.Fatalf("expected no providers for incomplete OAuth config, got %v", providers)
+	if len(providers) != 1 || providers[0] != "google" {
+		t.Fatalf("expected only the provider with ID and secret, got %v", providers)
 	}
 }
 

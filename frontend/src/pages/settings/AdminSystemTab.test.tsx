@@ -518,9 +518,8 @@ describe('AdminSystemTab', () => {
     )
   })
 
-  it('displays the missing OAuth encryption warning and keeps locked fields disabled', async () => {
+  it('keeps locked social login fields disabled', async () => {
     mocks.getAdminSettings.mockResolvedValue({
-      _meta: { oauth_encryption_configured: 'false' },
       social: {
         strava_client_id: { value: 'example-client', source: 'env', locked: true },
         strava_client_secret: { value: '', source: 'env', locked: true, has_value: true },
@@ -528,9 +527,9 @@ describe('AdminSystemTab', () => {
     })
     render(<AdminSystemTab />, { wrapper })
 
-    expect(await screen.findByText(/OAUTH_ENCRYPTION_KEY fehlt/)).toBeInTheDocument()
+    const provider = await screen.findByRole('button', { name: /^Strava/ })
     expect(screen.queryByPlaceholderText('Client ID')).not.toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: /^Strava/ }))
+    await userEvent.click(provider)
     expect(screen.getByDisplayValue('example-client')).toBeDisabled()
     expect(screen.getByPlaceholderText('Client Secret')).toHaveValue('***')
     expect(screen.getByPlaceholderText('Client Secret')).toBeDisabled()

@@ -10,7 +10,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/skadia-app/skadia/services/api/internal/crypto"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -445,15 +444,11 @@ func (db *DB) CreateBootstrapAdminSeeded(ctx context.Context, email, username, p
 	return u, nil
 }
 
-// GetOrCreateUserByOAuth looks up or creates a user via OAuth provider.
+// GetOrCreateUserByOAuthSeeded looks up or creates a user via OAuth provider and
+// creates seed data in the same transaction as a new user.
 // Returns (user, isNewUser, error). Returns ErrEmailCollision if the provider
 // email already belongs to an existing user.
-func (db *DB) GetOrCreateUserByOAuth(ctx context.Context, provider, providerID, providerEmail string, providerEmailVerified bool, username string, accessToken, refreshToken []byte, tokenExpiry *time.Time, oauthEncKey string, isActive bool, pendingApproval bool) (*model.User, bool, error) {
-	return db.GetOrCreateUserByOAuthSeeded(ctx, provider, providerID, providerEmail, providerEmailVerified, username, accessToken, refreshToken, tokenExpiry, oauthEncKey, isActive, pendingApproval, nil)
-}
-
-// GetOrCreateUserByOAuthSeeded creates seed data in the same transaction as a new OAuth user.
-func (db *DB) GetOrCreateUserByOAuthSeeded(ctx context.Context, provider, providerID, providerEmail string, providerEmailVerified bool, username string, accessToken, refreshToken []byte, tokenExpiry *time.Time, oauthEncKey string, isActive bool, pendingApproval bool, seeder UserCreateSeeder, opts ...UserCreateOption) (*model.User, bool, error) {
+func (db *DB) GetOrCreateUserByOAuthSeeded(ctx context.Context, provider, providerID, providerEmail string, providerEmailVerified bool, username string, isActive bool, pendingApproval bool, seeder UserCreateSeeder, opts ...UserCreateOption) (*model.User, bool, error) {
 	// 1. Check oauth_connections for existing link.
 	var userID, staleUserID string
 	err := db.Pool.QueryRow(ctx,
@@ -531,7 +526,7 @@ func (db *DB) GetOrCreateUserByOAuthSeeded(ctx context.Context, provider, provid
 		return nil, false, err
 	}
 
-	if err := db.CreateOAuthConnection(ctx, tx, u.ID, provider, providerID, providerEmail, "", accessToken, refreshToken, tokenExpiry, oauthEncKey); err != nil {
+	if err := db.CreateOAuthConnection(ctx, tx, u.ID, provider, providerID, providerEmail, ""); err != nil {
 		return nil, false, err
 	}
 	if err := runUserCreateSeeder(ctx, tx, u.ID, seeder); err != nil {
@@ -545,34 +540,17 @@ func (db *DB) GetOrCreateUserByOAuthSeeded(ctx context.Context, provider, provid
 }
 
 // CreateOAuthConnection stores an OAuth provider connection for a user.
-// Tokens are encrypted with AES-256-GCM before storage.
-func (db *DB) CreateOAuthConnection(ctx context.Context, tx pgx.Tx, userID, provider, providerID, providerEmail, scopes string, accessToken, refreshToken []byte, tokenExpiry *time.Time, oauthEncKey string) error {
-	var encAccess, encRefresh []byte
-
-	if len(accessToken) > 0 {
-		enc, err := crypto.Encrypt(string(accessToken), oauthEncKey)
-		if err != nil {
-			return fmt.Errorf("encrypt access token: %w", err)
-		}
-		encAccess = []byte(enc)
-	}
-	if len(refreshToken) > 0 {
-		enc, err := crypto.Encrypt(string(refreshToken), oauthEncKey)
-		if err != nil {
-			return fmt.Errorf("encrypt refresh token: %w", err)
-		}
-		encRefresh = []byte(enc)
-	}
-
+// The provider's tokens are not stored: they are only needed during the login.
+func (db *DB) CreateOAuthConnection(ctx context.Context, tx pgx.Tx, userID, provider, providerID, providerEmail, scopes string) error {
 	var emailPtr *string
 	if providerEmail != "" {
 		emailPtr = &providerEmail
 	}
 
 	_, err := tx.Exec(ctx,
-		`INSERT INTO oauth_connections (user_id, provider, provider_id, provider_email, scopes, access_token, refresh_token, token_expiry)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		userID, provider, providerID, emailPtr, scopes, encAccess, encRefresh, tokenExpiry,
+		`INSERT INTO oauth_connections (user_id, provider, provider_id, provider_email, scopes)
+		 VALUES ($1, $2, $3, $4, $5)`,
+		userID, provider, providerID, emailPtr, scopes,
 	)
 	if err != nil {
 		return fmt.Errorf("create oauth connection: %w", err)

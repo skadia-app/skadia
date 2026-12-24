@@ -105,8 +105,7 @@ func (h *Handler) AdminGetSettings(w http.ResponseWriter, r *http.Request) {
 		resp[k] = v
 	}
 	resp["_meta"] = map[string]string{
-		"storage_backend":             storageBackend,
-		"oauth_encryption_configured": strconv.FormatBool(h.Config != nil && h.Config.OAuthEncryptionKey != ""),
+		"storage_backend": storageBackend,
 	}
 
 	httputil.WriteJSONNoCache(w, http.StatusOK, resp)
