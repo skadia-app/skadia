@@ -69,6 +69,17 @@ func ReadScopes() []ReadScopeInfo {
 	return slices.Clone(readScopes)
 }
 
+// scopesIn returns the scopes of a set in display order.
+func scopesIn(set map[ReadScope]bool) []ReadScope {
+	var out []ReadScope
+	for _, scope := range readScopes {
+		if set[scope.ID] {
+			out = append(out, scope.ID)
+		}
+	}
+	return out
+}
+
 // sqlTableAreas assigns every table of TableWhitelist that holds user data to
 // its data area. The database enforces the same assignment with one policy
 // per table. A table whose rows are bound to the user through another table

@@ -108,9 +108,16 @@ func (r AccessRights) DisabledAreas() []ReadScope {
 	if r.unavailable {
 		return nil
 	}
+	return r.areas(false)
+}
+
+// ReadableAreas lists the data areas in effect, in display order.
+func (r AccessRights) ReadableAreas() []ReadScope { return r.areas(true) }
+
+func (r AccessRights) areas(readable bool) []ReadScope {
 	var out []ReadScope
 	for _, info := range readScopes {
-		if info.Kind == ScopeKindArea && !r.CanRead(info.ID) {
+		if info.Kind == ScopeKindArea && r.CanRead(info.ID) == readable {
 			out = append(out, info.ID)
 		}
 	}

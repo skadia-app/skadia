@@ -91,6 +91,14 @@ func TestBootstrapRollbackRestoresOriginalConnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	areaDownPaths, err := filepath.Glob("migrations/*_sql_agent_data_areas.down.sql")
+	if err != nil || len(areaDownPaths) != 1 {
+		t.Fatalf("find SQL agent data areas down migration: %v, %v", areaDownPaths, err)
+	}
+	areaDown, err := os.ReadFile(areaDownPaths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
 	// Replay just the preamble of the last legacy role migration on an
 	// existing schema. Earlier migrations may have performed the same step.
 	bootstrap, err := bootstrapRoleSQL("000411_sql_agent_role.up.sql", "GRANT skadia_sql_agent TO skadia_readonly;")
@@ -104,6 +112,10 @@ func TestBootstrapRollbackRestoresOriginalConnect(t *testing.T) {
 		}
 		defer tx.Rollback(ctx)
 		testdb.LockForRoleReplay(ctx, t, tx)
+		// The data area policies call the role naming function.
+		if _, err := tx.Exec(ctx, string(areaDown)); err != nil {
+			t.Fatalf("roll back SQL agent data areas: %v", err)
+		}
 		// The recording source view depends on the role naming function.
 		// Unwind it once before replaying the installation roles migration.
 		if _, err := tx.Exec(ctx, string(zoneProfileDown)); err != nil {

@@ -45,7 +45,7 @@ func TestMigration_DeletedAccountSegments_RowSecurity(t *testing.T) {
 		seenByOthers[owner] = all
 		for _, role := range []string{"skadia_readonly", "skadia_sql_agent"} {
 			for viewer, names := range seenByOthers {
-				exec(`SELECT set_config('app.current_user_id', $1, true), set_config('role', public.skadia_db_role($2), true)`, viewer, role)
+				exec(`SELECT set_config('app.current_user_id', $1, true), set_config('app.sql_agent_areas', 'activities', true), set_config('role', public.skadia_db_role($2), true)`, viewer, role)
 				rows, err := tx.Query(t.Context(), `SELECT name FROM segments WHERE created_by = $1 ORDER BY name`, owner)
 				if err != nil {
 					t.Fatal(err)
@@ -197,7 +197,7 @@ func TestMigration_DeletedAccountSegments_DistinctOverManyChunks(t *testing.T) {
 	liftReadsExec(t, tx, `INSERT INTO segment_efforts (segment_id, segment_version_id, activity_id, user_id, started_at, elapsed_time_s)
 		SELECT $1, $2, $3, $4, now() - week * interval '7 days', 100 FROM generate_series(1, 80) AS week`, segment, version, activity, rider)
 	liftReadsExec(t, tx, `ANALYZE segment_efforts`)
-	liftReadsExec(t, tx, `SELECT set_config('app.current_user_id', $1, true), set_config('role', public.skadia_db_role('skadia_sql_agent'), true)`, rider)
+	liftReadsExec(t, tx, `SELECT set_config('app.current_user_id', $1, true), set_config('app.sql_agent_areas', 'activities', true), set_config('role', public.skadia_db_role('skadia_sql_agent'), true)`, rider)
 	for _, query := range []string{
 		`SELECT DISTINCT e.segment_id FROM segment_efforts e JOIN segments s ON s.id = e.segment_id`,
 		`SELECT DISTINCT segment_id FROM segment_efforts WHERE segment_id IN (SELECT id FROM segments)`,

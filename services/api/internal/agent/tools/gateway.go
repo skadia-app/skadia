@@ -318,6 +318,9 @@ func finishRead(ctx context.Context, tool *Tool, value any, quota *ToolQuotaStat
 		return ReadOutcome{Result: interruptedRead(status)}, nil
 	}
 	if err != nil {
+		if _, denied := errors.AsType[*agent.AccessDeniedError](err); denied {
+			return ReadOutcome{Result: refusedCall(err)}, err
+		}
 		return ReadOutcome{}, err
 	}
 	if quota != nil {

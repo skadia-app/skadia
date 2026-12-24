@@ -44,7 +44,11 @@ func executeRunSQL(ctx context.Context, deps *Deps, userID string, args json.Raw
 	if sql == "" {
 		return nil, agent.ErrSQLArguments
 	}
-	rows, more, err := deps.SQLAgent.ExecuteSQL(ctx, sql, userID, 100)
+	rights := agent.AccessRightsFrom(ctx)
+	if closed := agent.SQLClosedAreas(sql, rights); len(closed) > 0 {
+		return nil, &agent.AccessDeniedError{Tool: "run_sql", Reason: agent.ToolUnavailableDisabledByUser, Areas: closed}
+	}
+	rows, more, err := deps.SQLAgent.ExecuteSQL(ctx, sql, userID, rights.ReadableAreas(), 100)
 	if err != nil {
 		return nil, err
 	}
@@ -79,6 +83,10 @@ func runSQLAuditDetail(tables []string, rowCount int, err error) json.RawMessage
 	if err != nil {
 		detail["status"] = "error"
 		detail["error"] = "execution_failed"
+		if denied, ok := errors.AsType[*agent.AccessDeniedError](err); ok {
+			detail["error"] = "area_disabled"
+			detail["blocked_areas"] = denied.Areas
+		}
 	}
 	raw, _ := json.Marshal(detail)
 	return raw
