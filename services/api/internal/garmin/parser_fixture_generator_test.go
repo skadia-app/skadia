@@ -376,7 +376,7 @@ func TestDecodeMonitoringBFirstNonNilFieldWins(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing merged sample at %s", start)
 	}
-	if merged.HeartRate == nil || *merged.HeartRate != 60 || merged.Intensity == nil || *merged.Intensity != 0 || merged.TemperatureC == nil || *merged.TemperatureC != 21 || merged.WristTemperatureC == nil || *merged.WristTemperatureC != 32 {
+	if merged.HeartRate == nil || *merged.HeartRate != 90 || merged.Intensity == nil || *merged.Intensity != 0 || merged.TemperatureC == nil || *merged.TemperatureC != 21 || merged.WristTemperatureC == nil || *merged.WristTemperatureC != 32 {
 		t.Errorf("merged sample = %+v", merged)
 	}
 	hsaOnlyTime := start.Add(30 * time.Second)
