@@ -59,9 +59,12 @@ func (f *OutingFilter) Modifiers(electric, indoor, virtual *bool) {
 	}
 }
 
-// Commute keeps the outings with the system tag for a commute at any of their
-// parts, or at none.
-func (f *OutingFilter) Commute(want *bool) { f.anyOrNone(systemTagSQL("is_commute"), want) }
+// Commute keeps the outings that are a commute at any of their parts, or at
+// none. The flag sets the system tag, but not the other way round, and an account
+// can lack the tag.
+func (f *OutingFilter) Commute(want *bool) {
+	f.anyOrNone("a.is_commute OR "+systemTagSQL("is_commute"), want)
+}
 
 // Race keeps the outings with the system tag for a race at any of their parts, or
 // at none.
