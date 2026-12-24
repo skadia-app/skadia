@@ -117,8 +117,8 @@ export function PlannerDialogs({
   setShowSuggestionDialog,
   routeSuggestions,
   setRouteSuggestions,
+  showSuggestions,
   suggestionPartialSearch,
-  setSuggestionPartialSearch,
   hoveredSuggestion,
   setHoveredSuggestion,
   highlight,
@@ -160,9 +160,7 @@ export function PlannerDialogs({
                   })
                   return
                 }
-                setRouteSuggestions(response.suggestions)
-                setSuggestionPartialSearch(response.partial_search)
-                setShowSuggestionDialog(false)
+                showSuggestions(response)
               }}
             />
           )
