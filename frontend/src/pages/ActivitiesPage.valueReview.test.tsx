@@ -268,8 +268,8 @@ describe('ActivitiesPage list session', () => {
     )
   }
 
-  function saveCursorSession(key = CURSOR_KEY, cursor = 'remembered-cursor') {
-    const filterKey = JSON.stringify(filtersToApiParams(paramsToFilters(new URLSearchParams('q=synthetic&gps=true'))))
+  function saveCursorSession(key = CURSOR_KEY, cursor = 'remembered-cursor', search = 'q=synthetic&gps=true') {
+    const filterKey = JSON.stringify(filtersToApiParams(paramsToFilters(new URLSearchParams(search))))
     sessionStorage.setItem(
       key,
       JSON.stringify({
@@ -831,6 +831,29 @@ describe('ActivitiesPage list session', () => {
       expect(activityRequests().at(-1)?.get('cursor')).toBe('remembered-cursor')
     },
   )
+
+  it('restores a later page of a list filtered by a tag from the saved cursors', async () => {
+    const search = 'include_tags=00000000-0000-4000-8000-000000000001'
+    saveCursorSession(CURSOR_KEY, 'remembered-cursor', search)
+    mockCursorPages()
+    renderPage(`?page=2&${search}`)
+    await screen.findByText('Synthetic ride three')
+    expect(activityRequests()).toHaveLength(1)
+    expect(activityRequests()[0]?.get('cursor')).toBe('remembered-cursor')
+    expect(`include_tags=${activityRequests()[0]?.get('include_tags')}`).toBe(search)
+  })
+
+  it('applies the tags, gear and devices of a link to the first request', async () => {
+    const ids = [1, 2, 3].map(n => `00000000-0000-4000-8000-00000000000${n}`)
+    const link = `include_tags=${ids[0]}&exclude_gear=${ids[1]}&include_devices=${ids[2]}`
+    renderPage(`?${link}`)
+    await screen.findByText('Synthetic ride one')
+    const request = activityRequests()[0]
+    for (const [key, value] of new URLSearchParams(link)) {
+      expect(request?.get(key)).toBe(value)
+      expect(currentParams().get(key)).toBe(value)
+    }
+  })
 
   it.each([false, true])('updates only the page after newer incoming navigation (strict=%s)', async strict => {
     mockCursorPages()

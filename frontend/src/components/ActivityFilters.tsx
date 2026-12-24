@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { fetchGear } from '@/api/gear'
+import { fetchDevices } from '@/api/hardware'
+import { fetchTags } from '@/api/tags'
 import { useClickOutside } from '@/hooks/useClickOutside'
 import { generateActivityFilterOptions, getAllSportKeys } from '@/lib/sportOptions'
 import { sportLabel } from '@/lib/sportTaxonomy'
@@ -11,6 +15,9 @@ import { modifierKeysForCapability, modifierLabel } from '@/lib/sportModifiers'
 import type { TagFilter, TagFilterState } from '@/components/TagFilterInput'
 import type { GearFilter, GearFilterState, DeviceFilter } from '@/components/GearFilterInput'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
+import { hardwareDeviceName } from '@/lib/deviceUtils'
+import { displayTagName } from '@/lib/i18nDisplay'
+import { canonicalUuid, UUID_PATTERN } from '@/lib/uuid'
 
 const ACTIVITY_SPORT_OPTIONS = generateActivityFilterOptions()
 const ALL_SPORT_KEYS = getAllSportKeys(ACTIVITY_SPORT_OPTIONS)
@@ -63,6 +70,69 @@ function parseCountryCodes(value: string): string[] {
         .filter(v => /^[A-Z]{2}$/.test(v)),
     ),
   ]
+}
+
+/** The ids in the parameters include_<kind> and exclude_<kind>, each once. The API rejects other text than ids. */
+function parseIdFilters(p: URLSearchParams, kind: string): { id: string; state: 'include' | 'exclude' }[] {
+  const states = new Map<string, 'include' | 'exclude'>()
+  for (const state of ['include', 'exclude'] as const) {
+    for (const text of p.get(`${state}_${kind}`)?.split(',') ?? []) {
+      const id = canonicalUuid(text)
+      if (UUID_PATTERN.test(id) && !states.has(id)) states.set(id, state)
+    }
+  }
+  return [...states].map(([id, state]) => ({ id, state }))
+}
+
+/**
+ * Adds names, colours and types to filters restored from the URL, which holds
+ * ids only. The filters work without them, so the lists are read for display
+ * alone. An id that is in none of them, such as that of a deleted tag, stays a
+ * filter that can be removed.
+ */
+function useNamedFilters(filters: ActivityFilterState) {
+  const { t } = useTranslation()
+  const unnamed = (list: { name: string }[]) => list.some(f => f.name === '')
+  const tags = useQuery({ queryKey: ['tags'], queryFn: fetchTags, enabled: unnamed(filters.tagFilters) })
+  const gear = useQuery({ queryKey: ['gear'], queryFn: () => fetchGear(), enabled: unnamed(filters.gearFilters) })
+  const devices = useQuery({
+    queryKey: ['devices-all'],
+    queryFn: () => fetchDevices(),
+    enabled: unnamed(filters.deviceFilters),
+  })
+  // Only a list that was just loaded shows that an entry does not exist.
+  const missing = (query: { isSuccess: boolean; isFetching: boolean }, unknown: string) =>
+    query.isSuccess && !query.isFetching ? unknown : '…'
+
+  return {
+    tagFilters: filters.tagFilters.map(f => {
+      if (f.name) return f
+      const tag = tags.data?.find(item => item.id === f.id)
+      return {
+        ...f,
+        name: tag ? displayTagName(tag, t) : missing(tags, t('activityOperations.filters.unknownTag')),
+        color: tag?.color ?? '#9ca3af',
+      }
+    }),
+    gearFilters: filters.gearFilters.map(f => {
+      if (f.name) return f
+      const item = gear.data?.find(entry => entry.id === f.id)
+      return {
+        ...f,
+        name: item?.name ?? missing(gear, t('activityOperations.filters.unknownGear')),
+        type: item?.type ?? '',
+      }
+    }),
+    deviceFilters: filters.deviceFilters.map(f => {
+      if (f.name) return f
+      const device = devices.data?.find(item => item.id === f.id)
+      return {
+        ...f,
+        name: device ? hardwareDeviceName(device) : missing(devices, t('devicePages.unknownDevice')),
+        deviceType: device?.type ?? f.deviceType,
+      }
+    }),
+  }
 }
 
 /** Serialize filter state to URL search params */
@@ -120,10 +190,10 @@ export function paramsToFilters(p: URLSearchParams): ActivityFilterState {
   f.gearId = p.get('gear') ?? ''
   f.search = p.get('q') ?? ''
   f.countryCodes = parseCountryCodes(p.get('countries') ?? '')
-  // tagFilters, gearFilters and deviceFilters require full objects and cannot be restored from URL IDs alone
-  f.tagFilters = []
-  f.gearFilters = []
-  f.deviceFilters = []
+  // The URL has ids only. useNamedFilters looks up what the chips show.
+  f.tagFilters = parseIdFilters(p, 'tags').map(item => ({ ...item, name: '', color: '' }))
+  f.gearFilters = parseIdFilters(p, 'gear').map(item => ({ ...item, name: '', type: '' }))
+  f.deviceFilters = parseIdFilters(p, 'devices').map(item => ({ ...item, name: '', deviceType: 'recorder' }))
   return f
 }
 
@@ -184,6 +254,8 @@ export default function ActivityFilters({ filters, onChange }: Props) {
       setCountryInput(countryCodesValue)
     }
   }, [countryCodesValue])
+
+  const named = useNamedFilters(filters)
 
   // Count active filters
   const activeCount = countActive(filters)
@@ -510,7 +582,7 @@ export default function ActivityFilters({ filters, onChange }: Props) {
               <span className="ml-1 opacity-60 text-xs">&times;</span>
             </Pill>
           ))}
-          {filters.tagFilters.map(tf => (
+          {named.tagFilters.map(tf => (
             <button
               key={`tag-${tf.id}`}
               onClick={() => {
@@ -536,7 +608,7 @@ export default function ActivityFilters({ filters, onChange }: Props) {
               <span className="opacity-60 text-[10px]">{tf.state === 'include' ? '\u2713' : '\u2715'}</span>
             </button>
           ))}
-          {filters.gearFilters.map(gf => (
+          {named.gearFilters.map(gf => (
             <button
               key={`gear-${gf.id}`}
               onClick={() => {
@@ -562,7 +634,7 @@ export default function ActivityFilters({ filters, onChange }: Props) {
               <span className="opacity-60 text-[10px]">{gf.state === 'include' ? '\u2713' : '\u2715'}</span>
             </button>
           ))}
-          {filters.deviceFilters.map(df => (
+          {named.deviceFilters.map(df => (
             <button
               key={`device-${df.id}`}
               onClick={() => {
