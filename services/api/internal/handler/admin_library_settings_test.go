@@ -201,7 +201,7 @@ func TestUpdateAdminLibrarySettingsUnknownTypeRejected(t *testing.T) {
 }
 
 func TestUpdateAdminLibrarySettingsRequiresAdmin(t *testing.T) {
-	// Admin enforcement is handled at the middleware level in main.go.
+	// Admin enforcement is handled at the middleware level in cmd/api.
 	// The /admin/* route group is wrapped with RequireAdmin() before reaching
 	// any handler, so there is no handler-level admin check to unit-test.
 	//
@@ -227,6 +227,6 @@ func TestUpdateAdminLibrarySettingsRequiresAdmin(t *testing.T) {
 		t.Log("handler has DB pool wired — admin check could theoretically be handler-level")
 	}
 	// Document the contract: handler does NOT enforce admin on its own.
-	// RequireAdmin middleware in main.go is the single enforcement point.
+	// RequireAdmin middleware in cmd/api/routes_admin.go is the single enforcement point.
 	t.Log("admin boundary: RequireAdmin middleware at /admin/* route group (main.go)")
 }
