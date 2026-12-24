@@ -15,6 +15,7 @@
 - Value check: hint = hint, suggested value = suggestion, implausible = implausible, elevation (metric) = elevation (“elevation gain” only for the ascent alone), moving time = moving time.
 - Model evaluation (LLM) — reasoning effort = reasoning effort, test case = test case, requests per minute = requests per minute, interrupted = interrupted.
 - In chat, “Confirmed” records a decision and “Executed” means the operation succeeded. A count can cover the entire selection even when the card says “Details shortened”.
+- Assistant permissions (settings): read, change (the write permissions), area (what the assistant may read, e.g. “Activities”), read access, free queries (the assistant’s own SQL queries), document text (OCR text), route planning, saved routes & places. Route planning and saved routes are two separate areas.
 - Automation rules — light phase = Light phase, enable delivery = Enable delivery, preview only = Preview only, simulate = Simulate, weather tag = weather tag.
 - Automation rules — dwell = Stay in area, inactive copy = inactive copy, prepend to title = Prepend to title, append to title = Append to title, set description = Set description.
 - App URL (administration settings): app URL = app URL (the address at which Skadia is reached), http address / https address = http address / https address, sign in = sign in.

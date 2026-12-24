@@ -9782,31 +9782,67 @@
       "maxHopsHint": "Máximo de pasos de trabajo por respuesta (llamada a herramienta, evaluación, siguiente llamada ...).",
       "contextCapWarning": "Este límite ({{cap}}) está muy por debajo de la ventana de contexto del modelo ({{window}}). El agente solo usará una parte del contexto disponible."
     },
-    "chatWriteToolSettings": {
+    "agentRights": {
       "title": "Permisos del agente de IA",
-      "description": "Controla qué datos sensibles de documentos y sugerencias de cambio puede usar el asistente.",
+      "description": "Define qué datos tuyos puede leer el asistente y qué puede cambiar. Lo que lee se envía al proveedor LLM configurado.",
       "loadError": "No se pudieron cargar los permisos del agente.",
       "toasts": {
         "saved": "Permisos del agente guardados",
         "saveFailed": "No se pudieron guardar los permisos del agente"
       },
-      "documentText": {
-        "label": "Permitir al agente de IA acceder al texto OCR de documentos",
-        "description": "El texto OCR puede contener direcciones, nombres o importes y se comparte con el proveedor LLM configurado para preguntas relacionadas."
+      "read": {
+        "title": "Lectura",
+        "description": "Los datos cartográficos públicos y el estado del servicio siempre se pueden leer."
       },
-      "writeTools": {
+      "write": {
+        "title": "Cambios",
         "label": "El agente de IA puede sugerir cambios",
         "description": "Las herramientas activadas muestran una vista previa antes de cada cambio y requieren tu confirmación explícita."
       },
+      "needsAreas": "Necesita acceso de lectura a: {{areas}}",
       "selectAll": "Seleccionar todo",
       "deselectAll": "Deseleccionar todo",
-      "groups": {
-        "gear": "Equipamiento",
-        "activities": "Actividades",
-        "health": "Salud",
-        "tags": "Etiquetas",
-        "automation": "Automatización",
-        "routes": "Rutas"
+      "scopes": {
+        "activities": {
+          "label": "Actividades",
+          "description": "Salidas, estadísticas, segmentos, récords y lugares visitados"
+        },
+        "health": {
+          "label": "Salud",
+          "description": "Sueño, HRV, peso y carga de entrenamiento"
+        },
+        "gear": {
+          "label": "Equipamiento",
+          "description": "Bicis, componentes y mantenimiento"
+        },
+        "documents": {
+          "label": "Documentos",
+          "description": "Comprobantes y manuales de tu equipamiento"
+        },
+        "documents_text": {
+          "label": "Texto de los documentos",
+          "description": "El texto OCR puede contener direcciones, nombres o importes y se comparte con el proveedor LLM configurado para preguntas relacionadas."
+        },
+        "photos": {
+          "label": "Fotos",
+          "description": "Búsqueda en las fotos de tus actividades"
+        },
+        "planning": {
+          "label": "Planificación de rutas",
+          "description": "Calcular y proponer rutas, tus perfiles de routing"
+        },
+        "routes": {
+          "label": "Rutas y lugares guardados",
+          "description": "Rutas guardadas y tus propios lugares"
+        },
+        "tags": {
+          "label": "Tags y reglas",
+          "description": "Tags y reglas de automatización"
+        },
+        "sql": {
+          "label": "Consultas libres",
+          "description": "Consultas SQL escritas por el asistente, solo sobre las áreas permitidas. Que pueda usarlas depende también del modelo elegido."
+        }
       },
       "tools": {
         "create_gear": "Crear equipamiento",

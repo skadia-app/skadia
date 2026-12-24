@@ -112,8 +112,6 @@ func (h *Handler) enforceChatRateLimit(w http.ResponseWriter, r *http.Request, u
 // ChatRoutes returns a chi.Router with all chat-related routes.
 func (h *Handler) ChatRoutes() http.Handler {
 	r := chi.NewRouter()
-	r.Get("/preferences", h.GetChatPreferences)
-	r.Put("/preferences", h.PutChatPreferences)
 	r.Get("/sessions", h.ListChatSessions)
 	r.Post("/sessions", h.CreateChatSession)
 	r.Get("/sessions/{id}/messages", h.GetChatMessages)

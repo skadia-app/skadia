@@ -16,6 +16,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/agent/tools"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
 
 const defaultAccessJSON = `{"kind":"assistant","read_scopes":["activities","health","gear","documents","photos","planning","routes","tags","sql"],"write_enabled":false,"allowed_write_tools":[]}`
@@ -32,12 +33,8 @@ func accessTestHandler(t *testing.T) (*Handler, string) {
 
 func accessRequest(t *testing.T, h *Handler, method, path, userID, body string) *httptest.ResponseRecorder {
 	t.Helper()
-	routes := h.AgentRoutes()
-	if path == "/preferences" {
-		routes = h.ChatRoutes()
-	}
 	w := httptest.NewRecorder()
-	routes.ServeHTTP(w, chatPrefsRequest(t, method, path, userID, []byte(body)))
+	h.AgentRoutes().ServeHTTP(w, chatPrefsRequest(t, method, path, userID, []byte(body)))
 	return w
 }
 
@@ -243,26 +240,14 @@ func TestAgentSettingsDoNotConsumeChatSendRateLimit(t *testing.T) {
 	}
 }
 
-// The older routes show and change the same rights and keep what they cannot show.
-func TestChatPreferencesKeepOtherScopes(t *testing.T) {
+// The older routes for these settings are gone.
+func TestChatPreferenceRoutesAreGone(t *testing.T) {
 	h, userID := accessTestHandler(t)
-	enableMLServiceForTest(t)
-	const off = `{"chat_expose_document_extracted_data":false,"chat_write_tools_enabled":false,"chat_allowed_write_tools":[]}`
-	mustAnswer(t, accessRequest(t, h, http.MethodGet, "/preferences", userID, ""), 200, off)
-	mustAnswer(t, accessRequest(t, h, http.MethodPut, "/preferences", userID, off), 200, off)
-	mustAnswer(t, accessRequest(t, h, http.MethodGet, "/accesses/assistant", userID, ""), 200, defaultAccessJSON)
-
-	mustAnswer(t, accessRequest(t, h, http.MethodPut, "/accesses/assistant", userID,
-		`{"read_scopes":["gear","documents"],"write_enabled":false,"allowed_write_tools":[]}`), 200, "")
-	const on = `{"chat_expose_document_extracted_data":true,"chat_write_tools_enabled":true,"chat_allowed_write_tools":["create_gear"]}`
-	mustAnswer(t, accessRequest(t, h, http.MethodPut, "/preferences", userID, on), 200, on)
-	mustAnswer(t, accessRequest(t, h, http.MethodGet, "/accesses/assistant", userID, ""), 200,
-		`{"kind":"assistant","read_scopes":["gear","documents","documents_text"],"write_enabled":true,"allowed_write_tools":["create_gear"]}`)
-	mustAnswer(t, accessRequest(t, h, http.MethodPut, "/preferences", userID, off), 200, off)
-	mustAnswer(t, accessRequest(t, h, http.MethodGet, "/accesses/assistant", userID, ""), 200,
-		`{"kind":"assistant","read_scopes":["gear","documents"],"write_enabled":false,"allowed_write_tools":[]}`)
-	mustAnswer(t, accessRequest(t, h, http.MethodPut, "/preferences", userID,
-		`{"chat_write_tools_enabled":true,"chat_allowed_write_tools":["delete_activity"]}`), 400, "")
+	for _, method := range []string{http.MethodGet, http.MethodPut} {
+		w := httptest.NewRecorder()
+		h.ChatRoutes().ServeHTTP(w, chatPrefsRequest(t, method, "/preferences", userID, []byte(`{}`)))
+		mustAnswer(t, w, http.StatusNotFound, "")
+	}
 }
 
 // A stored list with an element that is no text must not close everything.
@@ -281,5 +266,33 @@ func TestStoredAccessSurvivesOddElements(t *testing.T) {
 	}
 	if !slices.Equal(settings.ReadScopes, []agent.ReadScope{agent.ScopeGear}) {
 		t.Fatalf("read scopes = %v, want gear", settings.ReadScopes)
+	}
+}
+
+// A tool that needs an administrator cannot be granted by anyone else.
+func TestAdminWriteToolsAreGrantedByAdminsOnly(t *testing.T) {
+	h, userID := accessTestHandler(t)
+	h.AgentWriteTools = func() []agent.WriteToolInfo {
+		return []agent.WriteToolInfo{{Name: "admin_change", Area: agent.ScopeGear, RequiresAreas: []agent.ReadScope{agent.ScopeGear}, RequiresAdmin: true}}
+	}
+	const grant = `{"read_scopes":["gear"],"write_enabled":true,"allowed_write_tools":["admin_change"]}`
+	mustAnswer(t, accessRequest(t, h, http.MethodPut, "/accesses/assistant", userID, grant), 400, "")
+	for method, path := range map[string]string{http.MethodGet: "/rights-catalog", http.MethodPut: "/accesses/assistant"} {
+		r := chatPrefsRequest(t, method, path, insertTestUser(t, h.DB.Pool), []byte(grant))
+		w := httptest.NewRecorder()
+		h.AgentRoutes().ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), middleware.IsAdminKey, true)))
+		mustAnswer(t, w, 200, "")
+		if !strings.Contains(w.Body.String(), "admin_change") {
+			t.Errorf("%s %s as an administrator = %s", method, path, w.Body.String())
+		}
+	}
+	if w := accessRequest(t, h, http.MethodGet, "/rights-catalog", userID, ""); strings.Contains(w.Body.String(), "admin_change") {
+		t.Errorf("catalog = %s", w.Body.String())
+	}
+	if err := h.DB.SaveAssistantAccess(t.Context(), userID, database.AgentAccess{AllowedWriteTools: []string{"admin_change"}}); err != nil {
+		t.Fatal(err)
+	}
+	if w := accessRequest(t, h, http.MethodGet, "/accesses/assistant", userID, ""); strings.Contains(w.Body.String(), "admin_change") {
+		t.Errorf("rights = %s", w.Body.String())
 	}
 }

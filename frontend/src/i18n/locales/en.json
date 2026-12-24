@@ -9782,31 +9782,67 @@
       "maxHopsHint": "Maximum work steps per answer (tool call, evaluation, next call, ...).",
       "contextCapWarning": "This limit ({{cap}}) is well below the model's context window ({{window}}). The agent will only use part of the available context."
     },
-    "chatWriteToolSettings": {
+    "agentRights": {
       "title": "AI agent permissions",
-      "description": "Controls which sensitive document data and change suggestions the assistant may use.",
+      "description": "Sets which of your data the assistant may read and what it may change. What it reads is sent to the configured LLM provider.",
       "loadError": "Agent permissions could not be loaded.",
       "toasts": {
         "saved": "Agent permissions saved",
         "saveFailed": "Agent permissions could not be saved"
       },
-      "documentText": {
-        "label": "Make document OCR text available to the AI agent",
-        "description": "OCR text can contain addresses, names, or amounts and is shared with the configured LLM provider for matching questions."
+      "read": {
+        "title": "Read",
+        "description": "Public map data and the service status can always be read."
       },
-      "writeTools": {
+      "write": {
+        "title": "Change",
         "label": "AI agent may suggest changes",
         "description": "Enabled tools show a preview before each change and require your explicit confirmation."
       },
+      "needsAreas": "Needs read access to: {{areas}}",
       "selectAll": "Select all",
       "deselectAll": "Deselect all",
-      "groups": {
-        "gear": "Gear",
-        "activities": "Activities",
-        "health": "Health",
-        "tags": "Tags",
-        "automation": "Automation",
-        "routes": "Routes"
+      "scopes": {
+        "activities": {
+          "label": "Activities",
+          "description": "Tours, statistics, segments, records and visited places"
+        },
+        "health": {
+          "label": "Health",
+          "description": "Sleep, HRV, weight and training load"
+        },
+        "gear": {
+          "label": "Gear",
+          "description": "Bikes, components and maintenance"
+        },
+        "documents": {
+          "label": "Documents",
+          "description": "Receipts and manuals for your gear"
+        },
+        "documents_text": {
+          "label": "Document text",
+          "description": "OCR text can contain addresses, names, or amounts and is shared with the configured LLM provider for matching questions."
+        },
+        "photos": {
+          "label": "Photos",
+          "description": "Search in the photos of your activities"
+        },
+        "planning": {
+          "label": "Route planning",
+          "description": "Calculate and suggest routes, your own routing profiles"
+        },
+        "routes": {
+          "label": "Saved routes & places",
+          "description": "Saved routes and your own places"
+        },
+        "tags": {
+          "label": "Tags & rules",
+          "description": "Tags and automation rules"
+        },
+        "sql": {
+          "label": "Free queries",
+          "description": "SQL queries written by the assistant, only across the areas it may read. Whether it can use them also depends on the selected model."
+        }
       },
       "tools": {
         "create_gear": "Create gear",

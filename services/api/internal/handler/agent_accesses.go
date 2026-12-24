@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -75,11 +76,14 @@ func (h *Handler) requireAgentSettingsUser(w http.ResponseWriter, r *http.Reques
 	return userID, true
 }
 
-func (h *Handler) agentWriteTools() []agent.WriteToolInfo {
+// agentWriteTools returns the write tools the user of the request can grant.
+func (h *Handler) agentWriteTools(ctx context.Context) []agent.WriteToolInfo {
 	if h.AgentWriteTools == nil {
 		return nil
 	}
-	return h.AgentWriteTools()
+	return slices.DeleteFunc(slices.Clone(h.AgentWriteTools()), func(tool agent.WriteToolInfo) bool {
+		return tool.RequiresAdmin && !middleware.GetIsAdmin(ctx)
+	})
 }
 
 // GetAgentRightsCatalog handles GET /api/v1/agent/rights-catalog: every scope
@@ -100,10 +104,7 @@ func (h *Handler) GetAgentRightsCatalog(w http.ResponseWriter, r *http.Request) 
 			Available: available(scope.RequiredCapability), RequiredCapability: scope.RequiredCapability,
 		})
 	}
-	for _, tool := range h.agentWriteTools() {
-		if tool.RequiresAdmin && !middleware.GetIsAdmin(r.Context()) {
-			continue
-		}
+	for _, tool := range h.agentWriteTools(r.Context()) {
 		out.WriteTools = append(out.WriteTools, rightsCatalogWriteTool{
 			Name: tool.Name, Area: tool.Area, RequiresAreas: tool.RequiresAreas, Destructive: tool.Destructive,
 			Available: available(tool.RequiredCapabilities...), RequiredCapabilities: tool.RequiredCapabilities,
@@ -122,7 +123,7 @@ func (h *Handler) GetAssistantAccess(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	httputil.WriteJSON(w, http.StatusOK, h.assistantAccessResponse(settings))
+	httputil.WriteJSON(w, http.StatusOK, h.assistantAccessResponse(r.Context(), settings))
 }
 
 // PutAssistantAccess handles PUT /api/v1/agent/accesses/assistant.
@@ -145,9 +146,7 @@ func (h *Handler) PutAssistantAccess(w http.ResponseWriter, r *http.Request) {
 	for _, scope := range *req.ReadScopes {
 		settings.ReadScopes = append(settings.ReadScopes, agent.ReadScope(scope))
 	}
-	h.saveAssistantAccess(w, r, userID, settings, func(saved agent.AccessSettings) any {
-		return h.assistantAccessResponse(saved)
-	})
+	h.saveAssistantAccess(w, r, userID, settings)
 }
 
 func (h *Handler) loadAssistantAccess(w http.ResponseWriter, r *http.Request, userID string) (agent.AccessSettings, bool) {
@@ -161,8 +160,8 @@ func (h *Handler) loadAssistantAccess(w http.ResponseWriter, r *http.Request, us
 }
 
 // saveAssistantAccess checks and stores new rights and answers the request.
-func (h *Handler) saveAssistantAccess(w http.ResponseWriter, r *http.Request, userID string, next agent.AccessSettings, response func(agent.AccessSettings) any) {
-	if err := h.checkAccessNames(next); err != nil {
+func (h *Handler) saveAssistantAccess(w http.ResponseWriter, r *http.Request, userID string, next agent.AccessSettings) {
+	if err := h.checkAccessNames(r.Context(), next); err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
 		return
 	}
@@ -187,7 +186,7 @@ func (h *Handler) saveAssistantAccess(w http.ResponseWriter, r *http.Request, us
 			return
 		}
 	}
-	next = h.knownAccessSettings(next)
+	next = h.knownAccessSettings(r.Context(), next)
 	stored := database.AgentAccess{WriteEnabled: next.WriteEnabled, AllowedWriteTools: next.AllowedWriteTools}
 	for _, scope := range next.ReadScopes {
 		stored.ReadScopes = append(stored.ReadScopes, string(scope))
@@ -197,17 +196,17 @@ func (h *Handler) saveAssistantAccess(w http.ResponseWriter, r *http.Request, us
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to save the rights of the assistant", r.URL.Path)
 		return
 	}
-	httputil.WriteJSON(w, http.StatusOK, response(next))
+	httputil.WriteJSON(w, http.StatusOK, h.assistantAccessResponse(r.Context(), next))
 }
 
-func (h *Handler) checkAccessNames(settings agent.AccessSettings) error {
+func (h *Handler) checkAccessNames(ctx context.Context, settings agent.AccessSettings) error {
 	scopes := agent.ReadScopes()
 	for _, name := range settings.ReadScopes {
 		if !slices.ContainsFunc(scopes, func(scope agent.ReadScopeInfo) bool { return scope.ID == name }) {
 			return fmt.Errorf("unknown read scope: %q", name)
 		}
 	}
-	tools := h.agentWriteTools()
+	tools := h.agentWriteTools(ctx)
 	for _, name := range settings.AllowedWriteTools {
 		if strings.TrimSpace(name) == "" {
 			return fmt.Errorf("allowed write tools contain an empty name")
@@ -222,14 +221,14 @@ func (h *Handler) checkAccessNames(settings agent.AccessSettings) error {
 // knownAccessSettings returns the settings in catalog order, without
 // duplicates and without names this version does not know. Such names can come
 // from an import or a newer version.
-func (h *Handler) knownAccessSettings(settings agent.AccessSettings) agent.AccessSettings {
+func (h *Handler) knownAccessSettings(ctx context.Context, settings agent.AccessSettings) agent.AccessSettings {
 	out := agent.AccessSettings{ReadScopes: []agent.ReadScope{}, WriteEnabled: settings.WriteEnabled, AllowedWriteTools: []string{}}
 	for _, scope := range agent.ReadScopes() {
 		if slices.Contains(settings.ReadScopes, scope.ID) {
 			out.ReadScopes = append(out.ReadScopes, scope.ID)
 		}
 	}
-	for _, tool := range h.agentWriteTools() {
+	for _, tool := range h.agentWriteTools(ctx) {
 		if slices.Contains(settings.AllowedWriteTools, tool.Name) {
 			out.AllowedWriteTools = append(out.AllowedWriteTools, tool.Name)
 		}
@@ -237,8 +236,8 @@ func (h *Handler) knownAccessSettings(settings agent.AccessSettings) agent.Acces
 	return out
 }
 
-func (h *Handler) assistantAccessResponse(settings agent.AccessSettings) agentAccessResponse {
-	known := h.knownAccessSettings(settings)
+func (h *Handler) assistantAccessResponse(ctx context.Context, settings agent.AccessSettings) agentAccessResponse {
+	known := h.knownAccessSettings(ctx, settings)
 	return agentAccessResponse{
 		Kind: "assistant", ReadScopes: known.ReadScopes, WriteEnabled: known.WriteEnabled, AllowedWriteTools: known.AllowedWriteTools,
 	}
