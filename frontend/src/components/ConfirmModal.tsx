@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { type ReactNode, useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ModalShell } from '@/components/ui/ModalShell'
 
@@ -36,13 +36,16 @@ export default function ConfirmModal({
   onClose,
 }: ConfirmModalProps) {
   const { t } = useTranslation()
+  const titleId = useId()
   const resolvedConfirmLabel = confirmLabel ?? t('common.confirm')
   const resolvedCancelLabel = cancelLabel ?? t('common.cancel')
 
   return (
-    <ModalShell onClose={onClose} maxWidth="max-w-sm">
+    <ModalShell onClose={onClose} maxWidth="max-w-sm" ariaLabelledBy={titleId}>
       <div className="space-y-4">
-        <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">{title}</h2>
+        <h2 id={titleId} className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+          {title}
+        </h2>
         {typeof message === 'string' ? (
           <p className="text-sm text-neutral-600 dark:text-neutral-400">{message}</p>
         ) : (
