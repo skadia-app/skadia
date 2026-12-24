@@ -88,6 +88,30 @@ describe('ExportImportProgress', () => {
     expect(screen.queryByText(/now visible in the activity list/)).not.toBeInTheDocument()
   })
 
+  it('names activities whose period does not fit their recording', () => {
+    show({
+      module_results: [
+        {
+          kind: 'activities',
+          created: 2,
+          skipped: 1,
+          open: 0,
+          failed: 0,
+          review: [
+            { reason: 'not_trimmed', count: 1, names: ['Morning ride'] },
+            { reason: 'shared_recording', count: 1, names: ['Second half'] },
+          ],
+        },
+      ],
+    })
+    expect(screen.getByRole('link', { name: /period of 1 activity .* does not fit its recording/ })).toHaveAttribute(
+      'href',
+      '/activities',
+    )
+    expect(screen.getByRole('link', { name: /1 activity .* same recording as another one/ })).toBeInTheDocument()
+    expect(screen.getByText('Second half')).toBeInTheDocument()
+  })
+
   it('shows a failed import with its counts', () => {
     show({
       status: 'failed',

@@ -1,6 +1,7 @@
 package database
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"log/slog"
@@ -17,8 +18,9 @@ type ImportTracker struct {
 	db    *DB
 	logID string
 	start time.Time
-	// editsKept makes the outcome edits_kept, see KeptEdits.
-	editsKept bool
+	// skipReason makes the outcome skipped for this reason, see KeptEdits and
+	// SharedRecording.
+	skipReason string
 }
 
 // NewImportTracker inserts a new import_log entry (status=pending) and returns
@@ -128,7 +130,20 @@ func (t *ImportTracker) SetFileHash(ctx context.Context, hash string) {
 // KeptEdits tells whether the file did not replace the recording of an activity
 // because the user has trimmed or split it. The entry then names this as the
 // reason, whether or not the file added details.
-func (t *ImportTracker) KeptEdits(kept bool) { t.editsKept = kept }
+func (t *ImportTracker) KeptEdits(kept bool) {
+	if kept {
+		t.skipReason = "edits_kept"
+	}
+}
+
+// SharedRecording tells that the recording belongs to another activity of the
+// same export, so this one was not created. The entry names this as the
+// reason, whether or not the file added details.
+func (t *ImportTracker) SharedRecording(shared bool) {
+	if shared {
+		t.skipReason = "shared_recording"
+	}
+}
 
 // Completed marks the entry as completed. activityID may be empty (e.g. monitoring FITs).
 func (t *ImportTracker) Completed(ctx context.Context, activityID string) {
@@ -136,10 +151,10 @@ func (t *ImportTracker) Completed(ctx context.Context, activityID string) {
 }
 
 // CompletedWithWarning preserves a successful fallback alongside its diagnostic.
-// A warning says more than KeptEdits: the recording could not be read at all.
+// A warning says more than the reason to skip the recording.
 func (t *ImportTracker) CompletedWithWarning(ctx context.Context, activityID string, warning error) {
-	if t.editsKept && warning == nil {
-		t.Skipped(ctx, "edits_kept", &activityID)
+	if t.skipReason != "" && warning == nil {
+		t.Skipped(ctx, t.skipReason, &activityID)
 		return
 	}
 	var msg *string
@@ -168,9 +183,7 @@ func (t *ImportTracker) Skipped(ctx context.Context, reason string, activityID *
 		return
 	}
 	elapsed := int(time.Since(t.start).Milliseconds())
-	if t.editsKept {
-		reason = "edits_kept"
-	}
+	reason = cmp.Or(t.skipReason, reason)
 	var reasonPtr *string
 	if reason != "" {
 		reasonPtr = new(importdiag.SkipReason(reason))

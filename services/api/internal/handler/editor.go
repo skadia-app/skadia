@@ -45,7 +45,7 @@ func (h *Handler) GetActivityEdits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sidecar, _, err := h.loadEditSidecar(r.Context(), userID, activityID)
+	sidecar, _, _, err := h.loadEditDraft(r.Context(), userID, activityID)
 	if err != nil {
 		slog.Error("editor: load edit sidecar failed", "id", activityID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load edit sidecar", r.URL.Path)
@@ -785,6 +785,28 @@ func (h *Handler) recalcActivityMetricsFromStreams(ctx context.Context, activity
 		fields["max_heart_rate"] = *metrics.MaxHR
 	}
 	return h.DB.UpdateEnrichmentFields(ctx, activityID, fields)
+}
+
+// loadEditDraft returns the edits the editor starts with: the saved ones or, if
+// there are none, the recorded trim. An activity can be trimmed without saved
+// edits, for example by an import, and a draft without the trim would remove it
+// when it is applied. recorded reports the second case; sidecar is nil without
+// either.
+func (h *Handler) loadEditDraft(ctx context.Context, userID, activityID string) (sidecar *editor.EditSidecar, fileID string, recorded bool, err error) {
+	sidecar, fileID, err = h.loadEditSidecar(ctx, userID, activityID)
+	if err != nil || sidecar != nil {
+		return sidecar, fileID, false, err
+	}
+	edits, err := h.DB.ListActivityWindowEdits(ctx, activityID, userID)
+	if err != nil {
+		return nil, "", false, err
+	}
+	trim, err := editor.RecordedTrimDraft(edits)
+	if err != nil || trim == nil {
+		return nil, fileID, false, err
+	}
+	now := time.Now()
+	return &editor.EditSidecar{Version: 1, ActivityID: activityID, CreatedAt: now, UpdatedAt: now, Edits: trim}, fileID, true, nil
 }
 
 // loadEditSidecar returns the saved edits of an activity with the ID of their

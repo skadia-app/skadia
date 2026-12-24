@@ -71,6 +71,20 @@ func DraftTrim(edits []Edit, points []model.StreamPoint) (start, end *time.Time,
 	return start, end, ok, nil
 }
 
+// RecordedTrimDraft returns the draft entries that select the part an activity
+// covers after its recorded edits, nil if none of them is a trim.
+func RecordedTrimDraft(recorded []AuditEdit) ([]Edit, error) {
+	if !slices.ContainsFunc(recorded, func(e AuditEdit) bool { return e.Type == AuditEditTrim }) {
+		return nil, nil
+	}
+	w, _, err := ResolveWindow(recorded)
+	if err != nil {
+		return nil, err
+	}
+	from, to := w.From.UTC().Format(time.RFC3339Nano), w.To.UTC().Format(time.RFC3339Nano)
+	return []Edit{{Type: "trim_start", Timestamp: &from}, {Type: "trim_end", Timestamp: &to}}, nil
+}
+
 func snapStart(t time.Time, points []model.StreamPoint) *time.Time {
 	for _, p := range points {
 		if !p.Time.Before(t) {

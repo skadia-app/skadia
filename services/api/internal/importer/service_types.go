@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -38,6 +39,9 @@ type ImportMetadata struct {
 	// data. LegSports holds one entry per session of a multisport recording.
 	PlatformSport *PlatformSport
 	LegSports     []*PlatformSport
+	// Trim is the part of the recording the service shows. A new activity is
+	// trimmed to it. One that already exists keeps the part it has.
+	Trim *editor.Window
 }
 
 // ActivityResult is returned by ProcessActivity.
@@ -54,6 +58,12 @@ type ActivityResult struct {
 
 func (r *ActivityResult) ShouldPostProcess() bool {
 	return r != nil && r.PostProcessRequired
+}
+
+// StartedOrResumed reports whether the activity is new or was not completely
+// imported yet.
+func (r *ActivityResult) StartedOrResumed() bool {
+	return r.Status == "created" || r.Status != "skipped" && r.Stored != nil && r.Stored.ImportPendingHash != nil
 }
 
 // Origin grants delivery only to a newly inserted, non-resumed recording.

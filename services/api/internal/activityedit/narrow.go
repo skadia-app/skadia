@@ -112,10 +112,10 @@ func Narrow(recording *model.ActivityData, window editor.Window, sportType, subT
 	return data, nil
 }
 
-// reportedEdgeTolerance is how far the start and the end a service lists for an
+// ReportedEdgeTolerance is how far the start and the end a service lists for an
 // activity can be from those of the part it is compared with. A service cuts
 // between two points and rounds.
-const reportedEdgeTolerance = 30 * time.Second
+const ReportedEdgeTolerance = 30 * time.Second
 
 // ApplyReported fills values a part of a recording lacks with those a service
 // lists for the activity, if both cover the same time. Otherwise the listed
@@ -123,8 +123,8 @@ const reportedEdgeTolerance = 30 * time.Second
 func ApplyReported(part *model.ActivityData) {
 	r := part.Reported
 	if r == nil || r.StartedAt.IsZero() || r.ElapsedTimeS <= 0 ||
-		r.StartedAt.Sub(part.StartedAt).Abs() > reportedEdgeTolerance ||
-		r.StartedAt.Add(time.Duration(r.ElapsedTimeS)*time.Second).Sub(part.EndedAt).Abs() > reportedEdgeTolerance {
+		r.StartedAt.Sub(part.StartedAt).Abs() > ReportedEdgeTolerance ||
+		r.StartedAt.Add(time.Duration(r.ElapsedTimeS)*time.Second).Sub(part.EndedAt).Abs() > ReportedEdgeTolerance {
 		return
 	}
 	part.AvgHeartRate = cmp.Or(part.AvgHeartRate, r.AvgHeartRate)
