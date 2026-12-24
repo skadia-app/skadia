@@ -88,11 +88,6 @@ func (db *DB) withKnownZones(ctx context.Context, userID string, filter OutingFi
 	})
 }
 
-// MultisportUnitSQL is the condition on a unit that the sport multisport
-// selects: every leg, and a multisport activity entered without legs. It is for
-// OutingFilter.Units.
-const MultisportUnitSQL = `(a.sport_type = 'multisport' OR whole.id IS NOT NULL)`
-
 // UnitGearSQL returns the id of the primary gear a unit was done with: its own,
 // or else that of its multisport activity, such as the shoes entered for the
 // whole. The arguments are the ids of the unit and of the multisport activity,
