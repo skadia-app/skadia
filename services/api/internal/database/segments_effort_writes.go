@@ -2,7 +2,6 @@ package database
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -290,14 +289,5 @@ func (db *DB) RetireActivitySegments(ctx context.Context, userID, activityID str
 	if _, err := db.SupersedeSegmentEffortsForActivitySegmentsWithCheckpoint(ctx, activityID, userID, ids, nil, nil, nil, nil, nil); err != nil {
 		return err
 	}
-	var result error
-	for _, id := range ids {
-		if err := db.UpdateSegmentEffortRanks(ctx, id); err != nil {
-			result = errors.Join(result, err)
-		}
-		if _, err := db.RebuildTargetObservationsFromSegmentEfforts(ctx, id, 1000); err != nil {
-			result = errors.Join(result, err)
-		}
-	}
-	return result
+	return db.RefreshSegmentResults(ctx, ids...)
 }

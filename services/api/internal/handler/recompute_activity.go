@@ -25,18 +25,20 @@ type activityRecompute struct {
 	scope      recomputeScopeFlags
 	bulk       bool
 	skipped    []string
+	// segments defers the refresh of segments to the end of a bulk run.
+	segments *database.SegmentCollector
 }
 
 // reprocessActivity refreshes the selected parts of an activity. An empty
 // scope selects all normal stages. Speed smoothing is always opt-in.
 // Bulk runs suppress per-activity analytics and can defer segment ranking
 // by supplying a collector shared by their workers.
-func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID string, scope map[string]bool, smoothWindow int, skipAnalyticsEvent bool, segColl *segCollector) error {
-	run := activityRecompute{h: h, activityID: activityID, userID: userID, bulk: skipAnalyticsEvent}
-	return run.execute(ctx, scope, smoothWindow, segColl)
+func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID string, scope map[string]bool, smoothWindow int, skipAnalyticsEvent bool, segments *database.SegmentCollector) error {
+	run := activityRecompute{h: h, activityID: activityID, userID: userID, bulk: skipAnalyticsEvent, segments: segments}
+	return run.execute(ctx, scope, smoothWindow)
 }
 
-func (run *activityRecompute) execute(ctx context.Context, scope map[string]bool, smoothWindow int, segColl *segCollector) error {
+func (run *activityRecompute) execute(ctx context.Context, scope map[string]bool, smoothWindow int) error {
 	h, activityID, userID := run.h, run.activityID, run.userID
 	flags := buildRecomputeScopeFlags(scope)
 	if flags.autoTitleOnly() {
@@ -89,7 +91,7 @@ func (run *activityRecompute) execute(ctx context.Context, scope map[string]bool
 	if err := run.enrichActivity(ctx, finalData, smoothWindow); err != nil {
 		return err
 	}
-	return run.reconcileActivity(ctx, finalData, segColl)
+	return run.reconcileActivity(ctx, finalData)
 }
 
 func (h *Handler) recomputeTitleOnly(ctx context.Context, activityID, userID string) error {

@@ -204,11 +204,8 @@ func (h *Handler) refreshRecalculatedSegment(ctx context.Context, claim database
 	if !due && err == nil {
 		return
 	}
-	if err := h.DB.UpdateSegmentEffortRanks(ctx, claim.SegmentID); err != nil {
-		slog.Warn("segment recalculation run: update ranks failed", "segment_id", claim.SegmentID, "error", err)
-	}
-	if _, err := h.DB.RebuildTargetObservationsFromSegmentEfforts(ctx, claim.SegmentID, 1000); err != nil {
-		slog.Warn("segment recalculation run: rebuild target observations failed", "segment_id", claim.SegmentID, "error", err)
+	if err := h.DB.RefreshSegmentResults(ctx, claim.SegmentID); err != nil {
+		slog.Warn("segment recalculation run: refresh of the segment failed", "segment_id", claim.SegmentID, "error", err)
 	}
 }
 
@@ -321,17 +318,8 @@ func (h *Handler) RecomputeEffortsForActivity(ctx context.Context, activityID, u
 			continue
 		}
 
-		if err := h.DB.UpdateSegmentEffortRanks(ctx, segID); err != nil {
-			slog.Warn("post-fusion segment recompute: update ranks failed",
-				"activity_id", activityID,
-				"segment_id", segID,
-				"err", err)
-		}
-		if _, err := h.DB.RebuildTargetObservationsFromSegmentEfforts(ctx, segID, 1000); err != nil {
-			slog.Warn("post-fusion segment recompute: rebuild target observations failed",
-				"activity_id", activityID,
-				"segment_id", segID,
-				"err", err)
+		if err := h.DB.RefreshSegmentResults(ctx, segID); err != nil {
+			slog.Warn("post-fusion segment recompute: refresh failed", "activity_id", activityID, "error", err)
 		}
 	}
 	return nil

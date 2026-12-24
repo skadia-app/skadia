@@ -19,7 +19,7 @@ import (
 
 // Match against the stored activity first. Rules may change its sport or
 // totals, so all dependent outputs use the refreshed row after those rules.
-func (r *activityRecompute) reconcileActivity(ctx context.Context, finalData *model.ActivityData, segColl *segCollector) error {
+func (r *activityRecompute) reconcileActivity(ctx context.Context, finalData *model.ActivityData) error {
 	activity, err := r.reload(ctx)
 	if err != nil {
 		return err
@@ -27,7 +27,7 @@ func (r *activityRecompute) reconcileActivity(ctx context.Context, finalData *mo
 	if r.scope.doSegments {
 		matchCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
 		sportType, subType := segmentMatchSportTupleForReprocess(nil, activity)
-		segmentErr := matchActivitySegments(matchCtx, r.h.DB, r.activityID, r.userID, sportType, subType, activity.GearID, activity.StartedAt, segColl)
+		segmentErr := matchActivitySegments(matchCtx, r.h.DB, r.activityID, r.userID, sportType, subType, activity.GearID, activity.StartedAt, r.segments)
 		lapErr := DetectAndStoreLaps(matchCtx, r.h.DB, r.activityID, r.userID)
 		cancel()
 		if err := errors.Join(segmentErr, lapErr); err != nil {

@@ -86,7 +86,7 @@ func (h *Handler) RecomputeActivity(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		ctx := context.Background()
 		run := activityRecompute{h: h, activityID: id, userID: userID}
-		if err := run.execute(ctx, scope, smoothWindow, nil); err != nil {
+		if err := run.execute(ctx, scope, smoothWindow); err != nil {
 			slog.Error("reprocess: failed", "id", id, "error", err)
 			if errors.Is(err, database.ErrRecorderConfigured) {
 				h.setBackgroundJobI18nMetadata(ctx, jobID, adminJobI18n{
@@ -223,7 +223,7 @@ func (h *Handler) runMultisportRecompute(jobID, parentID, userID string, childre
 		}
 		_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(i))
 		run := activityRecompute{h: h, activityID: child.ID, userID: child.UserID}
-		if err := run.execute(ctx, scope, 0, nil); err != nil {
+		if err := run.execute(ctx, scope, 0); err != nil {
 			failures++
 			slog.Error("reprocess multisport: child failed", "parent_id", parentID, "child_id", child.ID, "error", err)
 		} else {
