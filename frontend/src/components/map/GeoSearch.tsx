@@ -75,7 +75,7 @@ export default function GeoSearch({
   return (
     <div
       ref={containerRef}
-      className={embedded ? 'relative w-80' : 'absolute top-3 left-1/2 -translate-x-1/2 z-10 w-80'}
+      className={embedded ? 'relative w-80 max-w-full' : 'absolute top-3 left-1/2 -translate-x-1/2 z-10 w-80'}
     >
       <div className="relative">
         <input
