@@ -781,7 +781,6 @@
       "fromActivities": "From activities",
       "activityCount_one": "Activity ({{count}})",
       "activityCount_other": "Activities ({{count}})",
-      "noActivities": "No activities assigned yet",
       "galleryCount_one": "Gallery ({{count}} photo)",
       "galleryCount_other": "Gallery ({{count}} photos)",
       "chooseCoverPhoto": "Choose photo as cover image",
@@ -3913,7 +3912,12 @@
       "loading": "Loading activities...",
       "empty": "No activities assigned.",
       "removeFromTag": "Remove from tag",
-      "showManage": "Show / manage activities"
+      "showManage": "Show / manage activities",
+      "limited": "{{shown}} of {{total}} activities",
+      "removeFromAll": "Remove tag from all recordings of this activity",
+      "showInList": "Show in the activity list",
+      "noneCounted": "No counted activity. Check the activity list",
+      "loadError": "Could not load activities."
     },
     "merge": {
       "title": "Merge tags",

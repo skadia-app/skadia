@@ -12,6 +12,7 @@ import {
 } from '@/api/tags'
 import { fetchActivity, updateActivity } from '@/api/activities'
 import { findNearbyLocationTag } from '@/lib/geoUtils'
+import { invalidateAfterTagAssignment, invalidateTagLifecycleQueries } from '@/lib/tagInvalidation'
 import { createLocationTagPinElement } from '@/components/map/locationTagPin'
 import type { MapRef } from './mapRef'
 
@@ -58,7 +59,6 @@ export function useLocationTags(mapRef: MapRef, styleVersion: number, showLocati
   const snapMarkerRef = useRef<{ marker: maplibregl.Marker; el: HTMLElement } | null>(null)
   const snapClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [selectedLocationTagId, setSelectedLocationTagId] = useState<string | null>(null)
-  const [tagActivitiesVersion, setTagActivitiesVersion] = useState(0)
   const [newLocationPick, setNewLocationPick] = useState<LocationPick | null>(null)
   const [showIndoorAssign, setShowIndoorAssign] = useState(false)
   const locationTagsRef = useRef<Tag[]>([])
@@ -104,23 +104,24 @@ export function useLocationTags(mapRef: MapRef, styleVersion: number, showLocati
 
   const mergeTagMutation = useMutation({
     mutationFn: ({ targetId, sourceId }: { targetId: string; sourceId: string }) => mergeTags(targetId, sourceId),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['tags'] })
-      setTagMergeDialog(null)
-    },
+    onSuccess: () => setTagMergeDialog(null),
+    // Also after an error: the server reports what fails after the merge as well.
+    onSettled: () => invalidateTagLifecycleQueries(queryClient),
   })
+
+  function refreshAfterAssignment() {
+    invalidateAfterTagAssignment(queryClient)
+    queryClient.invalidateQueries({ queryKey: ['unlocated-activities'] })
+  }
 
   async function assignToMarker(tagId: string, activityIDs: string[], inner: HTMLElement | null) {
     try {
       await assignActivitiesToTag(tagId, activityIDs)
-      queryClient.invalidateQueries({ queryKey: ['activities'] })
-      queryClient.invalidateQueries({ queryKey: ['unlocated-activities'] })
-      queryClient.invalidateQueries({ queryKey: ['tags'] })
       syncTagLocation(tagId).catch(() => {})
-      setTagActivitiesVersion(v => v + 1)
     } catch (err) {
       console.error('Failed to assign activities:', err)
     }
+    refreshAfterAssignment()
     setShowIndoorAssign(false)
     if (!inner) return
     // Pulse
@@ -284,16 +285,12 @@ export function useLocationTags(mapRef: MapRef, styleVersion: number, showLocati
   async function saveLocation(pick: LocationPick, coordinates: { lat: number; lng: number }) {
     try {
       const newTag = await createLocation(pick, coordinates)
-      queryClient.invalidateQueries({ queryKey: ['tags'] })
-      queryClient.invalidateQueries({ queryKey: ['activities'] })
-      if (pick.dropLngLat) {
-        queryClient.invalidateQueries({ queryKey: ['unlocated-activities'] })
-        setSelectedLocationTagId(newTag.id)
-      }
+      if (pick.dropLngLat) setSelectedLocationTagId(newTag.id)
       syncTagLocation(newTag.id).catch(() => {})
     } catch (err) {
       console.error('Failed to create location tag:', err)
     }
+    refreshAfterAssignment()
     setNewLocationPick(null)
   }
 
@@ -435,10 +432,6 @@ export function useLocationTags(mapRef: MapRef, styleVersion: number, showLocati
         setNewLocationPick({ name, color, activityIDs })
         setShowIndoorAssign(false)
       },
-      onAssigned: () => {
-        queryClient.invalidateQueries({ queryKey: ['activities'] })
-        queryClient.invalidateQueries({ queryKey: ['tags'] })
-      },
     },
     dialogs: {
       newLocationPick,
@@ -452,7 +445,6 @@ export function useLocationTags(mapRef: MapRef, styleVersion: number, showLocati
       mergeTagMutation,
     },
     selectedLocationTag,
-    tagActivitiesVersion,
     closePopup: () => setSelectedLocationTagId(null),
   }
 }

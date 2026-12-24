@@ -38,18 +38,34 @@ func scanRuleRow(r *model.AutomationRule, row pgx.Row) error {
 	return nil
 }
 
+// ListRules returns the rules of a user for their evaluation. TimesApplied is
+// the stored number, which the read-only rules of system tags do not keep.
 func (db *DB) ListRules(ctx context.Context, userID string) ([]model.AutomationRule, error) {
+	return db.listRules(ctx, userID, false)
+}
+
+// ListRulesWithCounts returns the rules of a user for display. For the read-only
+// rules of system tags it counts the assignments of the tag, which reads all of
+// them, so an import that lists the rules for every file leaves that out.
+func (db *DB) ListRulesWithCounts(ctx context.Context, userID string) ([]model.AutomationRule, error) {
+	return db.listRules(ctx, userID, true)
+}
+
+func (db *DB) listRules(ctx context.Context, userID string, countTags bool) ([]model.AutomationRule, error) {
 	var items []model.AutomationRule
 	err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
 		var err error
-		items, err = db.listRulesOn(ctx, tx, userID)
+		items, err = listRulesOn(ctx, tx, userID, countTags)
 		return err
 	})
 	return items, err
 }
 
-func (db *DB) listRulesOn(ctx context.Context, q Querier, userID string) ([]model.AutomationRule, error) {
-	readonlySyncs := readonlySystemModifierTagSyncs()
+func listRulesOn(ctx context.Context, q Querier, userID string, countTags bool) ([]model.AutomationRule, error) {
+	var readonlySyncs []systemModifierTagSync
+	if countTags {
+		readonlySyncs = readonlySystemModifierTagSyncs()
+	}
 	args := []any{userID}
 	caseParts := make([]string, 0, len(readonlySyncs))
 	for _, sync := range readonlySyncs {
@@ -58,7 +74,7 @@ func (db *DB) listRulesOn(ctx context.Context, q Querier, userID string) ([]mode
 		codeParam := len(args) + 1
 		args = append(args, sync.ModifierKey)
 		caseParts = append(caseParts, fmt.Sprintf(
-			"WHEN ar.system_type = $%d THEN COALESCE((SELECT t.activity_count FROM tags t WHERE t.user_id = ar.user_id AND t.is_system = true AND t.system_code = $%d LIMIT 1), 0)",
+			"WHEN ar.system_type = $%d THEN (SELECT count(*) FROM activity_tags at JOIN tags t ON t.id = at.tag_id WHERE t.user_id = ar.user_id AND t.is_system = true AND t.system_code = $%d)",
 			systemTypeParam, codeParam,
 		))
 	}

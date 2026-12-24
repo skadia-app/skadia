@@ -15,6 +15,7 @@ import * as maplibregl from '@/lib/maplibre'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { assignActivitiesToTag, unassignActivitiesFromTag } from '@/api/tags'
+import { invalidateAfterTagAssignment } from '@/lib/tagInvalidation'
 import type { Tag } from '@/api/tags'
 import { updateActivity } from '@/api/activities'
 import { useCreateLocationTag } from '@/hooks/useCreateLocationTag'
@@ -297,18 +298,16 @@ export default function ActivityLocationTagSection({
   const assignMutation = useMutation({
     mutationFn: (tagId: string) => assignActivitiesToTag(tagId, [activityId]),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['activity', activityId] })
       onUpdate()
       setShowPicker(false)
     },
+    onSettled: () => invalidateAfterTagAssignment(queryClient),
   })
 
   const removeMutation = useMutation({
     mutationFn: (tagId: string) => unassignActivitiesFromTag(tagId, [activityId]),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['activity', activityId] })
-      onUpdate()
-    },
+    onSuccess: () => onUpdate(),
+    onSettled: () => invalidateAfterTagAssignment(queryClient),
   })
 
   const patchLocationMutation = useMutation({

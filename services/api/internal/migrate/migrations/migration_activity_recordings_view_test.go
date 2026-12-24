@@ -191,7 +191,7 @@ func TestMigration_ActivityRecordingsView_RespectsRowPolicies(t *testing.T) {
 func TestMigration_ActivityRecordingsView_RoundTrip(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, "activity_recordings_view")
 	tx := recordingsViewTx(t)
-	for _, topic := range []string{"summits_of_counting_activities", "counted_activities_view"} {
+	for _, topic := range []string{"contribution_outings", "summits_of_counting_activities", "counted_activities_view"} {
 		_, later := migrationSQLFilesByTopic(t, topic)
 		recordingsViewExec(t, tx, later)
 	}

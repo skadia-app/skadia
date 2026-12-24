@@ -47,7 +47,14 @@ func (h *Handler) SetRouteTags(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httputil.WriteJSON(w, http.StatusOK, tags)
+	counted, err := h.DB.WithActivityCounts(r.Context(), userID, tags)
+	if err != nil {
+		slog.Error("set route tags: count activities failed", "route_id", routeID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to read updated tags", r.URL.Path)
+		return
+	}
+
+	httputil.WriteJSON(w, http.StatusOK, counted)
 }
 
 // AddRouteTag adds a single tag to a route.

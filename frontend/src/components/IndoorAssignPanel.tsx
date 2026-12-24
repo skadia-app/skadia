@@ -5,6 +5,7 @@ import { fetchActivities } from '@/api/activities'
 import { createTag, syncTagLocation, assignActivitiesToTag } from '@/api/tags'
 import type { Tag } from '@/api/tags'
 import { displayActivityTitle } from '@/lib/activityTitle'
+import { invalidateAfterTagAssignment } from '@/lib/tagInvalidation'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { normTz } from '@/lib/format'
@@ -14,19 +15,12 @@ interface Props {
   locationTags: Tag[]
   onClose: () => void
   onPickLocation: (name: string, color: string, activityIDs: string[]) => void
-  onAssigned: () => void
   onDragStateChange?: (isDragging: boolean) => void
 }
 
 const colorPalette = ['#f97316', '#3b82f6', '#10b981', '#8b5cf6', '#f43f5e', '#06b6d4', '#eab308', '#6b7280']
 
-export default function IndoorAssignPanel({
-  locationTags,
-  onClose,
-  onPickLocation,
-  onAssigned,
-  onDragStateChange,
-}: Props) {
+export default function IndoorAssignPanel({ locationTags, onClose, onPickLocation, onDragStateChange }: Props) {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
   const language = supportedLanguageFrom(i18n.language)
@@ -96,12 +90,13 @@ export default function IndoorAssignPanel({
       await assignActivitiesToTag(tag.id, Array.from(selectedIds))
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['activities'] })
-      queryClient.invalidateQueries({ queryKey: ['unlocated-activities'] })
-      onAssigned()
       setSelectedIds(new Set())
       if (selectedTagId) syncTagLocation(selectedTagId).catch(() => {})
       setSelectedTagId('')
+    },
+    onSettled: () => {
+      invalidateAfterTagAssignment(queryClient)
+      queryClient.invalidateQueries({ queryKey: ['unlocated-activities'] })
     },
   })
 

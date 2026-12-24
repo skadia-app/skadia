@@ -2,7 +2,7 @@ import { Fragment } from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import type { Tag } from '@/api/tags'
-import { getTagBadgeStyle } from '@/lib/tagUtils'
+import { activitiesWithTagPath, getTagBadgeStyle } from '@/lib/tagUtils'
 import { displayTagName } from '@/lib/i18nDisplay'
 import { TagActivitiesPanel } from './TagActivitiesPanel'
 
@@ -11,6 +11,31 @@ const knownTagCategoryKeys = new Set(['custom', 'system', 'weather', 'standort',
 function tagCategoryKey(category?: string | null): string {
   if (!category) return 'custom'
   return knownTagCategoryKeys.has(category) ? category : 'unknown'
+}
+
+function ActivityCount({ tag, onToggle }: { tag: Tag; onToggle: () => void }) {
+  const { t, i18n } = useTranslation()
+  if (tag.activity_count > 0) {
+    return (
+      <button
+        onClick={onToggle}
+        className="text-sm text-accent-DEFAULT hover:underline cursor-pointer tabular-nums"
+        title={t('tagsPage.activities.showManage')}
+      >
+        {tag.activity_count.toLocaleString(i18n.language)}
+      </button>
+    )
+  }
+  if (!tag.id) return <span className="text-neutral-700 dark:text-neutral-300">{tag.activity_count}</span>
+  return (
+    <Link
+      to={activitiesWithTagPath(tag.id)}
+      className="text-neutral-700 dark:text-neutral-300 underline decoration-neutral-300 dark:decoration-neutral-600 underline-offset-2 hover:text-accent-DEFAULT hover:decoration-current pointer-coarse:-m-3 pointer-coarse:p-3"
+      title={t('tagsPage.activities.noneCounted')}
+    >
+      {tag.activity_count}
+    </Link>
+  )
 }
 
 interface TagsTableProps {
@@ -42,16 +67,16 @@ export function TagsTable({
       <table className="w-full text-sm">
         <thead>
           <tr className="bg-neutral-50 dark:bg-neutral-900/50 border-b border-neutral-200 dark:border-neutral-800">
-            <th className="text-left px-4 py-3 text-neutral-500 dark:text-neutral-400 font-medium">
+            <th className="text-left px-2 sm:px-4 py-3 text-neutral-500 dark:text-neutral-400 font-medium">
               {t('tagsPage.table.tag')}
             </th>
-            <th className="text-left px-4 py-3 text-neutral-500 dark:text-neutral-400 font-medium">
+            <th className="hidden sm:table-cell text-left px-4 py-3 text-neutral-500 dark:text-neutral-400 font-medium">
               {t('tagsPage.table.category')}
             </th>
-            <th className="text-right px-4 py-3 text-neutral-500 dark:text-neutral-400 font-medium">
+            <th className="text-right px-2 sm:px-4 py-3 text-neutral-500 dark:text-neutral-400 font-medium">
               {t('tagsPage.table.activities')}
             </th>
-            <th className="text-right px-4 py-3 text-neutral-500 dark:text-neutral-400 font-medium">
+            <th className="text-right px-2 sm:px-4 py-3 text-neutral-500 dark:text-neutral-400 font-medium">
               {t('tagsPage.table.actions')}
             </th>
           </tr>
@@ -64,10 +89,10 @@ export function TagsTable({
                   editingId === tag.id ? 'bg-accent-DEFAULT/10 dark:bg-accent-DEFAULT/15' : ''
                 }`}
               >
-                <td className="px-4 py-3">
+                <td className="px-2 sm:px-4 py-3">
                   <div className="flex items-center gap-2">
                     <span
-                      className="inline-block px-2.5 py-1 rounded-full text-xs font-medium"
+                      className="inline-block px-2.5 py-1 rounded-full text-xs font-medium [overflow-wrap:anywhere]"
                       style={getTagBadgeStyle(tag.color || '#f3f4f6')}
                     >
                       {displayTagName(tag, t)}
@@ -93,21 +118,13 @@ export function TagsTable({
                     )}
                   </div>
                 </td>
-                <td className="px-4 py-3 text-neutral-500 dark:text-neutral-400">{categoryLabel(tag.category)}</td>
-                <td className="px-4 py-3 text-right tabular-nums">
-                  {tag.activity_count > 0 ? (
-                    <button
-                      onClick={() => onToggleActivities(tag.id)}
-                      className="text-sm text-accent-DEFAULT hover:underline cursor-pointer tabular-nums"
-                      title={t('tagsPage.activities.showManage')}
-                    >
-                      {tag.activity_count}
-                    </button>
-                  ) : (
-                    <span className="text-neutral-700 dark:text-neutral-300">{tag.activity_count}</span>
-                  )}
+                <td className="hidden sm:table-cell px-4 py-3 text-neutral-500 dark:text-neutral-400">
+                  {categoryLabel(tag.category)}
                 </td>
-                <td className="px-4 py-3 text-right">
+                <td className="px-2 sm:px-4 py-3 text-right tabular-nums">
+                  <ActivityCount tag={tag} onToggle={() => onToggleActivities(tag.id)} />
+                </td>
+                <td className="px-2 sm:px-4 py-3 text-right">
                   <div className="flex items-center justify-end gap-1.5 pointer-coarse:-my-2 pointer-coarse:-mr-2 pointer-coarse:gap-0 pointer-coarse:[&>*]:p-3 opacity-0 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 transition-opacity">
                     <button
                       type="button"

@@ -104,11 +104,17 @@ func executeResolveEntity(ctx context.Context, deps *Deps, userID string, raw js
 		params = []any{userID, query, limit}
 	case "tag":
 		sql = `
-			SELECT id::text, name, 'tag' AS entity_type, category, activity_count
-			FROM tags
-			WHERE user_id = $1 AND name ILIKE $2
-			ORDER BY name ASC
-			LIMIT $3`
+			WITH matches AS MATERIALIZED (
+				SELECT id, name, category
+				FROM tags
+				WHERE user_id = $1 AND name ILIKE $2
+				ORDER BY name ASC
+				LIMIT $3
+			), counts AS MATERIALIZED (` + database.TagActivityCountsSQL("$1", "SELECT id FROM matches") + `)
+			SELECT m.id::text, m.name, 'tag' AS entity_type, m.category, COALESCE(counts.activity_count, 0) AS activity_count
+			FROM matches m
+			LEFT JOIN counts ON counts.tag_id = m.id
+			ORDER BY m.name ASC`
 		params = []any{userID, query, limit}
 	case "route":
 		sql = `

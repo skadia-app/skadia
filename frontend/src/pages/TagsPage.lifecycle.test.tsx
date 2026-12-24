@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -10,6 +10,7 @@ import {
   deleteTagZone,
   fetchTags,
   fetchTagActivities,
+  seedDefaultTags,
   unassignActivitiesFromTag,
   getTagDeleteImpact,
   getTagMergePreview,
@@ -34,7 +35,7 @@ vi.mock('@/api/tags', async () => ({
   upsertTagZone: vi.fn(),
   deleteTagZone: vi.fn(),
   deleteOrphanTag: vi.fn(),
-  seedDefaultTags: vi.fn(async () => ({ created: 0 })),
+  seedDefaultTags: vi.fn(async () => []),
 }))
 
 vi.mock('maplibre-gl', () => {
@@ -94,6 +95,34 @@ describe('TagsPage tag lifecycle flows', () => {
     await i18n.changeLanguage('en')
     Element.prototype.scrollIntoView = vi.fn()
     vi.clearAllMocks()
+  })
+
+  it.each([
+    ['nothing', [], 1],
+    ['a tag', [{ id: 'seeded', name: 'Seeded' }], 2],
+  ])('loads the list again only if seeding created something (%s)', async (_, created, loads) => {
+    const tag = makeTag({ id: 'known', name: 'Known tag' })
+    // The first load ends after the seeding, so the order of the two answers does not matter.
+    let finishLoad!: (tags: Tag[]) => void
+    vi.mocked(fetchTags).mockReturnValueOnce(new Promise(resolve => (finishLoad = resolve)))
+    const after = [tag, ...created.map(makeTag)]
+    vi.mocked(fetchTags).mockResolvedValue(after)
+    vi.mocked(seedDefaultTags).mockResolvedValueOnce(after.map(item => ({ ...item })))
+    renderTagsPage()
+    await waitFor(() => expect(seedDefaultTags).toHaveBeenCalledTimes(1))
+    await act(async () => finishLoad([tag]))
+    expect(await screen.findAllByText(after.at(-1)!.name)).not.toHaveLength(0)
+    expect(fetchTags).toHaveBeenCalledTimes(loads)
+  })
+
+  it('links a tag without counted activities to the activity list', async () => {
+    vi.mocked(fetchTags).mockResolvedValue([
+      makeTag({ id: 'unused', name: 'Unused' }),
+      makeTag({ id: 'used', name: 'Used', activity_count: 2 }),
+    ])
+    renderTagsPage()
+    expect(await screen.findByRole('link', { name: '0' })).toHaveAttribute('href', '/activities?include_tags=unused')
+    expect(screen.getByRole('button', { name: '2' })).toBeInTheDocument()
   })
 
   it('locks system tag name, category, and location while sending only presentation fields and explicit empty description when cleared', async () => {
@@ -432,7 +461,13 @@ describe('TagsPage tag lifecycle flows', () => {
     const tag = makeTag({ id: 'assigned-tag', name: 'Assigned tag', activity_count: 1 })
     vi.mocked(fetchTags).mockResolvedValue([tag])
     vi.mocked(fetchTagActivities).mockResolvedValue([
-      { id: 'activity-alpha', title: 'Morning ride', sport_type: 'cycling', started_at: '' },
+      {
+        id: 'activity-alpha',
+        title: 'Morning ride',
+        sport_type: 'cycling',
+        started_at: '',
+        tagged_activity_ids: ['activity-alpha'],
+      },
     ])
     vi.mocked(unassignActivitiesFromTag).mockResolvedValue(undefined)
     const { invalidateSpy } = renderTagsPage()
@@ -447,7 +482,7 @@ describe('TagsPage tag lifecycle flows', () => {
     fireEvent.click(screen.getByTitle('Remove from tag'))
     await waitFor(() => expect(unassignActivitiesFromTag).toHaveBeenCalledWith(tag.id, ['activity-alpha']))
     await waitFor(() => {
-      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['tag-activities', tag.id] })
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['tag-activities'] })
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['tags'] })
       expect(invalidatedRoots(invalidateSpy)).toEqual(
         expect.arrayContaining(['activities', 'activities-infinite', 'activity']),
@@ -461,7 +496,13 @@ describe('TagsPage tag lifecycle flows', () => {
     const tag = makeTag({ id: 'synthetic-assigned', name: 'Synthetic assigned tag', activity_count: 1 })
     vi.mocked(fetchTags).mockResolvedValue([tag])
     vi.mocked(fetchTagActivities).mockResolvedValue([
-      { id: 'synthetic-activity', title: 'Synthetic activity', sport_type: 'cycling', started_at: '' },
+      {
+        id: 'synthetic-activity',
+        title: 'Synthetic activity',
+        sport_type: 'cycling',
+        started_at: '',
+        tagged_activity_ids: ['synthetic-activity'],
+      },
     ])
     renderTagsPage(viaURL ? `/workshop/tags?edit=${tag.id}` : '/workshop/tags')
     if (!viaURL) fireEvent.click(await screen.findByTitle('Edit'))
@@ -607,13 +648,14 @@ describe('TagsPage tag lifecycle flows', () => {
       affected_rules: [],
     })
     vi.mocked(mergeTags).mockRejectedValueOnce(new Error('Merge unavailable'))
-    renderTagsPage()
+    const { invalidateSpy } = renderTagsPage()
     fireEvent.change(await screen.findByLabelText('Source tag (will be deleted)'), { target: { value: source.id } })
     fireEvent.change(screen.getByLabelText('Target tag (kept)'), { target: { value: target.id } })
     fireEvent.click(screen.getByRole('button', { name: 'Merge' }))
     const dialog = await screen.findByRole('dialog')
     const confirm = within(dialog).getByRole('button', { name: 'Confirm merge' })
     await waitFor(() => expect(confirm).toBeEnabled())
+    invalidateSpy.mockClear()
     fireEvent.click(confirm)
     await waitFor(() =>
       expect(openModal).toHaveBeenCalledWith(
@@ -623,8 +665,45 @@ describe('TagsPage tag lifecycle flows', () => {
         }),
       ),
     )
+    // The server also reports what fails after the merge, so the source may be gone.
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['tags'] })
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.getByLabelText('Source tag (will be deleted)')).toHaveValue(source.id)
     expect(screen.getByLabelText('Target tag (kept)')).toHaveValue(target.id)
+  })
+
+  it('offers no merge with a tag that is gone after a failed merge', async () => {
+    const source = makeTag({ id: 'gone-source', name: 'Gone source' })
+    const target = makeTag({ id: 'kept-target', name: 'Kept target' })
+    const other = makeTag({ id: 'other-source', name: 'Other source' })
+    vi.mocked(fetchTags).mockResolvedValue([source, target, other])
+    vi.mocked(getTagMergePreview).mockResolvedValue({
+      activity_assignments: 0,
+      transferable_assignments: 0,
+      already_present_assignments: 0,
+      discarded_assignments: 0,
+      route_links: 0,
+      source_has_zone: false,
+      target_has_zone: false,
+      affected_rules: [],
+    })
+    vi.mocked(mergeTags).mockImplementationOnce(async () => {
+      vi.mocked(fetchTags).mockResolvedValue([target, other])
+      throw new Error('tags merged, but the updates after it failed')
+    })
+    renderTagsPage()
+    const sourceField = await screen.findByLabelText('Source tag (will be deleted)')
+    fireEvent.change(sourceField, { target: { value: source.id } })
+    fireEvent.change(screen.getByLabelText('Target tag (kept)'), { target: { value: target.id } })
+    fireEvent.click(screen.getByRole('button', { name: 'Merge' }))
+    const confirm = within(await screen.findByRole('dialog')).getByRole('button', { name: 'Confirm merge' })
+    await waitFor(() => expect(confirm).toBeEnabled())
+    fireEvent.click(confirm)
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Merge' })).toBeDisabled())
+    expect(sourceField).toHaveValue('')
+    fireEvent.change(sourceField, { target: { value: other.id } })
+    expect(screen.getByRole('button', { name: 'Merge' })).toBeEnabled()
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 })

@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { setActivityDetail } from '@/lib/activityDetailCache'
 import { invalidateAfterCountingEdit } from '@/lib/countingInvalidation'
+import { invalidateAfterTagAssignment } from '@/lib/tagInvalidation'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { Loader2, Pencil, Save, X } from 'lucide-react'
@@ -223,7 +224,6 @@ export default function ActivityQuickEditModal({
     }
 
     if (diff.add.length > 0 || diff.remove.length > 0) {
-      queryClient.invalidateQueries({ queryKey: ['tags'] })
       return updateActivity(activity.id, {})
     }
     return updated
@@ -233,12 +233,11 @@ export default function ActivityQuickEditModal({
     setSaving(true)
     setError(null)
     let savedAny = false
+    let savedTags = false
     try {
       const patch = buildActivityQuickEditPatch(baseActivity, draft)
       const knownTags: Tag[] =
         allTags ?? (await queryClient.fetchQuery<Tag[]>({ queryKey: ['tags'], queryFn: fetchTags }))
-      const tagDiff = diffQuickEditTags(baseActivity.tags ?? [], draft.tags, knownTags, draft.tagIds)
-      const tagsChanged = tagDiff.add.length > 0 || tagDiff.remove.length > 0
       let updated = await syncTagDiffs(
         baseActivity.tags ?? [],
         draft.tags,
@@ -247,14 +246,15 @@ export default function ActivityQuickEditModal({
         draft.tagIds,
         () => {
           savedAny = true
+          savedTags = true
         },
       )
-      if (tagsChanged) savedAny = true
       if (hasPatchValues(patch)) {
         updated = await updateActivity(activity.id, patch)
         savedAny = true
       }
       setActivityDetail(queryClient, activity.id, updated)
+      if (savedTags) invalidateAfterTagAssignment(queryClient, activity.id)
       invalidateAfterCountingEdit(queryClient, baseActivity, updated)
       queryClient.invalidateQueries({ queryKey: ['activities'] })
       queryClient.invalidateQueries({ queryKey: ['activity', activity.id] })
@@ -265,12 +265,14 @@ export default function ActivityQuickEditModal({
         try {
           const current = await fetchActivity(activity.id)
           setActivityDetail(queryClient, activity.id, current)
+          if (savedTags) invalidateAfterTagAssignment(queryClient, activity.id)
           invalidateAfterCountingEdit(queryClient, baseActivity, current)
           queryClient.invalidateQueries({ queryKey: ['activities'] })
           setDraft(activityQuickEditDraftFromActivity(current, allTags))
           setDraftDirty(false)
           onSaved(current)
         } catch {
+          if (savedTags) invalidateAfterTagAssignment(queryClient)
           queryClient.invalidateQueries({ queryKey: ['activities'] })
           queryClient.invalidateQueries({ queryKey: ['activity', activity.id] })
         }

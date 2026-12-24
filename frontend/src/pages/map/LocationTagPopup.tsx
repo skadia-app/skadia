@@ -1,75 +1,53 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { X } from 'lucide-react'
-import { useQueryClient } from '@tanstack/react-query'
-import { useNavigate } from 'react-router-dom'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link, useNavigate } from 'react-router-dom'
 import ColorPicker from '@/components/ColorPicker'
-import { getTagBadgeStyle } from '@/lib/tagUtils'
+import { activitiesWithTagPath, getTagBadgeStyle } from '@/lib/tagUtils'
 import { fmtDateCompact } from '@/lib/format'
 import { displayActivityTitle } from '@/lib/activityTitle'
 import { useAuthImage } from '@/hooks/useAuthImage'
 import AuthenticatedImage from '@/components/AuthenticatedImage'
 import AuthenticatedMedia from '@/components/AuthenticatedMedia'
-import { isVideoPhoto, listActivityPhotos, type ActivityPhoto } from '@/api/activityPhotos'
+import { isVideoPhoto, type ActivityPhoto } from '@/api/activityPhotos'
 import { updateTag, fetchTagActivities, clearTagCoverImage, type Tag, type TagActivity } from '@/api/tags'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { DEFAULT_TAG_COLOR, safeCssColor } from '@/lib/cssColor'
+import { useTaggedPhotos } from './useTaggedPhotos'
 
 interface LocationTagPopupProps {
   selectedLocationTag: Tag
-  tagActivitiesVersion: number
   onClose: () => void
 }
 
-export function LocationTagPopup({ selectedLocationTag, tagActivitiesVersion, onClose }: LocationTagPopupProps) {
-  const { t } = useTranslation()
+const NO_ACTIVITIES: TagActivity[] = []
+
+export function LocationTagPopup({ selectedLocationTag, onClose }: LocationTagPopupProps) {
+  const { t, i18n } = useTranslation()
   const { formatDistanceCompact } = useUnitFormatters()
 
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const selectedLocationTagId = selectedLocationTag.id
-  const [tagActivitiesLoading, setTagActivitiesLoading] = useState(true)
-  const [tagActivities, setTagActivities] = useState<TagActivity[]>([])
+  const {
+    data: tagActivities = NO_ACTIVITIES,
+    isLoading: tagActivitiesLoading,
+    isLoadingError: tagActivitiesFailed,
+  } = useQuery({
+    queryKey: ['tag-activities', selectedLocationTagId],
+    queryFn: () => fetchTagActivities(selectedLocationTagId),
+  })
+  const activityCount = selectedLocationTag.activity_count
   const coverImageBlobUrl = useAuthImage(
     selectedLocationTag.cover_file_id ? `/api/v1/tags/${selectedLocationTag.id}/cover` : undefined,
   )
-  useEffect(() => {
-    let cancelled = false
-    setTagActivitiesLoading(true)
-    fetchTagActivities(selectedLocationTagId)
-      .then(acts => {
-        if (!cancelled) setTagActivities(acts)
-      })
-      .catch(() => {
-        if (!cancelled) setTagActivities([])
-      })
-      .finally(() => {
-        if (!cancelled) setTagActivitiesLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [selectedLocationTagId, tagActivitiesVersion])
 
-  // Location tag popup: gallery state + photo loading
-  const [tagPhotos, setTagPhotos] = useState<ActivityPhoto[]>([])
+  // Location tag popup: photos and gallery state
+  const tagPhotos = useTaggedPhotos(tagActivities)
   const [tagGalleryOpen, setTagGalleryOpen] = useState(false)
   const [tagGallerySelectMode, setTagGallerySelectMode] = useState(false)
   const [tagLightboxPhoto, setTagLightboxPhoto] = useState<ActivityPhoto | null>(null)
-
-  useEffect(() => {
-    if (!selectedLocationTagId || tagActivities.length === 0) {
-      setTagPhotos([])
-      return
-    }
-    let cancelled = false
-    Promise.all(tagActivities.map(act => listActivityPhotos(act.id).catch(() => []))).then(results => {
-      if (!cancelled) setTagPhotos(results.flat())
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [selectedLocationTagId, tagActivities])
 
   return (
     <>
@@ -176,7 +154,7 @@ export function LocationTagPopup({ selectedLocationTag, tagActivitiesVersion, on
           {/* Tag name + color */}
           <div className="px-4 pt-3 pb-2 flex items-center gap-3 flex-shrink-0 border-b border-neutral-100 dark:border-neutral-800">
             <span
-              className="inline-block px-3 py-1 rounded-full text-sm font-semibold cursor-pointer hover:opacity-80 transition-opacity"
+              className="inline-block min-w-0 [overflow-wrap:anywhere] px-3 py-1 rounded-full text-sm font-semibold cursor-pointer hover:opacity-80 transition-opacity"
               style={getTagBadgeStyle(selectedLocationTag.color)}
               onClick={() => {
                 navigate(`/workshop/tags?edit=${selectedLocationTag.id}`)
@@ -198,17 +176,32 @@ export function LocationTagPopup({ selectedLocationTag, tagActivitiesVersion, on
           <div className="flex-shrink-0">
             <div className="px-4 pt-2 pb-1">
               <span className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
-                {t('map.locationTags.activityCount', { count: tagActivities.length })}
+                {tagActivities.length > 0 && tagActivities.length < activityCount
+                  ? t('tagsPage.activities.limited', {
+                      shown: tagActivities.length.toLocaleString(i18n.language),
+                      total: activityCount.toLocaleString(i18n.language),
+                    })
+                  : t('map.locationTags.activityCount', { count: activityCount })}
               </span>
             </div>
             {tagActivitiesLoading ? (
               <div className="flex items-center justify-center py-4 text-sm text-neutral-400">
                 {t('common.loading')}
               </div>
+            ) : tagActivitiesFailed ? (
+              <div className="px-4 py-3 text-sm text-red-600 dark:text-red-400 text-center">
+                {t('tagsPage.activities.loadError')}
+              </div>
             ) : tagActivities.length === 0 ? (
               <div className="px-4 py-3 text-sm text-neutral-400 text-center">
                 {selectedLocationTag.description && <p className="mb-1 text-xs">{selectedLocationTag.description}</p>}
-                {t('map.locationTags.noActivities')}
+                <Link
+                  to={activitiesWithTagPath(selectedLocationTagId)}
+                  onClick={onClose}
+                  className="inline-block py-1 text-accent-DEFAULT hover:underline"
+                >
+                  {t('tagsPage.activities.noneCounted')}
+                </Link>
               </div>
             ) : (
               <ul className="divide-y divide-neutral-100 dark:divide-neutral-800 max-h-[200px] overflow-y-auto">

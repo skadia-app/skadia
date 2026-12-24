@@ -356,7 +356,7 @@ func TestTagResponseSystemCodeDisplayKeys(t *testing.T) {
 		"weather_rain": "tags.system.weather_rain.label",
 	} {
 		c := code
-		resp := tagResponseFromModel(model.Tag{
+		resp := tagResponseFromModel(model.CountedTag{
 			Name:       "placeholder",
 			IsSystem:   true,
 			SystemCode: &c,

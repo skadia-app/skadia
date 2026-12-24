@@ -25,6 +25,8 @@ func TestMigration_ActivityRequestRules_RoundTrip(t *testing.T) {
 	}
 	_, deletedSegmentsDown := migrationSQLFilesByTopic(t, "deleted_account_segments")
 	exec(deletedSegmentsDown) // A later segment policy also uses the request role.
+	_, contributionsDown := migrationSQLFilesByTopic(t, "contribution_outings")
+	exec(contributionsDown) // It builds on the view of the next one.
 	_, summitsDown := migrationSQLFilesByTopic(t, "summits_of_counting_activities")
 	exec(summitsDown) // It builds on the recordings view, like the next one.
 	_, countedDown := migrationSQLFilesByTopic(t, "counted_activities_view")
@@ -111,6 +113,8 @@ func TestMigration_ActivityRequestRules_PreservesTableSettings(t *testing.T) {
 
 			_, deletedSegmentsDown := migrationSQLFilesByTopic(t, "deleted_account_segments")
 			exec("later deleted account segments downgrade", deletedSegmentsDown)
+			_, contributionsDown := migrationSQLFilesByTopic(t, "contribution_outings")
+			exec("later contribution outings downgrade", contributionsDown)
 			_, summitsDown := migrationSQLFilesByTopic(t, "summits_of_counting_activities")
 			exec("later summits downgrade", summitsDown)
 			_, countedDown := migrationSQLFilesByTopic(t, "counted_activities_view")

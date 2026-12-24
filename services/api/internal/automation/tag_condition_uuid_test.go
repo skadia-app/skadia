@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -101,16 +103,16 @@ func TestTagConditionPreservesMatchAfterTagRename(t *testing.T) {
 		t.Fatal("expected rules referencing renamed tag UUID to match and mutate activity")
 	}
 
-	assigned, err := db.GetTagsByActivity(ctx, actID)
+	rows, err := pool.Query(ctx, `SELECT t.name FROM activity_tags at JOIN tags t ON t.id = at.tag_id WHERE at.activity_id = $1`, actID)
 	if err != nil {
-		t.Fatalf("GetTagsByActivity: %v", err)
+		t.Fatalf("load assigned tags: %v", err)
 	}
-	gotNames := map[string]bool{}
-	for _, tg := range assigned {
-		gotNames[tg.Name] = true
+	gotNames, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatalf("load assigned tags: %v", err)
 	}
 	for _, want := range []string{"AfterRename", "MatchedHasTag", "MatchedTagsContains"} {
-		if !gotNames[want] {
+		if !slices.Contains(gotNames, want) {
 			t.Fatalf("assigned tags = %v, missing %q", gotNames, want)
 		}
 	}

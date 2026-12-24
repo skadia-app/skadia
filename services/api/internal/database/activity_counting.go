@@ -93,17 +93,3 @@ func countedOfUserSQL(condition, user string) string {
         WHERE counted.user_id = ` + user + ` AND ` + condition + `
     )) IS TRUE`
 }
-
-// contributesToPlacesSQL returns the condition that a recording adds its summits
-// and other places to those its user visited: neither it nor its multisport
-// activity nor the primary of its group is left out there. A secondary of a
-// group contributes, since only one of several devices may have recorded a
-// summit. user is the parameter of the query with the id of the user. The
-// activity row must be aliased as a. The rule itself is the view
-// skadia_activity_contributions, which the summit tiles read as well.
-func contributesToPlacesSQL(user string) string {
-	return `(a.id IN (
-        SELECT c.activity_id FROM skadia_activity_contributions c
-        WHERE c.user_id = ` + user + ` AND c.in_places
-    )) IS TRUE`
-}

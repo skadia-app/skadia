@@ -264,6 +264,34 @@ describe('ActivityQuickEditModal', () => {
     expect(updateActivity).toHaveBeenCalledWith('act-1', {})
   })
 
+  it.each([
+    ['a tag change', true, undefined],
+    ['a tag change that was saved in part', true, new Error('refresh failed')],
+    ['another change', false, undefined],
+  ])('refreshes the tag lists and the other details after %s', async (_, tagChange, failure) => {
+    const user = userEvent.setup()
+    const initial = activity({ tags: ['Custom'] })
+    vi.mocked(fetchActivity).mockResolvedValue(initial)
+    vi.mocked(fetchTags).mockResolvedValue([tag({ id: 'tag-1', name: 'Custom' })])
+    vi.mocked(unassignActivitiesFromTag).mockResolvedValue(undefined)
+    if (failure) vi.mocked(updateActivity).mockRejectedValue(failure)
+    else vi.mocked(updateActivity).mockResolvedValue(initial)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    const others = [
+      ['tag-activities', 'tag-1'],
+      ['activity', 'second-device'],
+    ]
+    for (const key of [...others, ['activities', 'x']]) client.setQueryData(key, {})
+
+    renderModal(initial, client)
+    await user.type(await screen.findByLabelText('Titel'), ' 2')
+    if (tagChange) await user.click(screen.getByRole('button', { name: 'Custom entfernen' }))
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    await vi.waitFor(() => expect(client.getQueryState(['activities', 'x'])?.isInvalidated).toBe(true))
+    for (const key of others) expect(client.getQueryState(key)?.isInvalidated, key[0]).toBe(tagChange)
+  })
+
   it('keeps detailed privacy controls collapsed until Details is opened and saves them through the modal', async () => {
     const user = userEvent.setup()
     const initial = activity({

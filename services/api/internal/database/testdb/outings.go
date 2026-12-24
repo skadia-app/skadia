@@ -35,6 +35,29 @@ type outingRow struct {
 	countries           []string
 }
 
+// seedAccount creates an account that is removed after the test. Its activities
+// must not get stream rows.
+func seedAccount(t testing.TB, pool *pgxpool.Pool) string {
+	t.Helper()
+	id := uuid.NewString()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO users (id, username, email, email_verified, registration_source)
+		VALUES ($1, $2, $3, true, 'test')`, id, "outings-"+id, id+"@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for _, query := range []string{
+			`DELETE FROM activities WHERE user_id = $1`,
+			`UPDATE tags SET is_system = false, system_code = NULL WHERE user_id = $1`,
+			`DELETE FROM users WHERE id = $1`,
+		} {
+			if _, err := pool.Exec(context.Background(), query, id); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	return id
+}
+
 // SeedOutings records what an account can have done, with values that are
 // different for each way of counting:
 //
@@ -58,23 +81,6 @@ func SeedOutings(t testing.TB, pool *pgxpool.Pool) Outings {
 		if _, err := pool.Exec(t.Context(), query, args...); err != nil {
 			t.Fatalf("seed outings: %v\n%s", err, query)
 		}
-	}
-	user := func() string {
-		id := uuid.NewString()
-		exec(`INSERT INTO users (id, username, email, email_verified, registration_source)
-			VALUES ($1, $2, $3, true, 'test')`, id, "outings-"+id, id+"@example.com")
-		t.Cleanup(func() {
-			for _, query := range []string{
-				`DELETE FROM activities WHERE user_id = $1`,
-				`UPDATE tags SET is_system = false, system_code = NULL WHERE user_id = $1`,
-				`DELETE FROM users WHERE id = $1`,
-			} {
-				if _, err := pool.Exec(context.Background(), query, id); err != nil {
-					t.Error(err)
-				}
-			}
-		})
-		return id
 	}
 	insert := func(userID, prefix string, rows []outingRow) {
 		t.Helper()
@@ -116,7 +122,7 @@ func SeedOutings(t testing.TB, pool *pgxpool.Pool) Outings {
 		}
 	}
 
-	seed.UserID, seed.OtherID = user(), user()
+	seed.UserID, seed.OtherID = seedAccount(t, pool), seedAccount(t, pool)
 	insert(seed.UserID, "", []outingRow{
 		{"ride", "", "cycling", at(3, 10, 8, 0), zone, 30000, 300, 300, 4000, 3800, 3600, 600, 60, 130, []string{"CH"}},
 		{"skiing", "", "alpine_skiing", at(2, 14, 9, 0), zone, 20000, 1000, 1000, 7200, 7000, 5000, 500, 40, nil, []string{"AT"}},

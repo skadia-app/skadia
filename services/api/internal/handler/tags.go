@@ -28,13 +28,13 @@ import (
 )
 
 type tagResponse struct {
-	model.Tag
+	model.CountedTag
 	DisplayKey     *string `json:"display_key,omitempty"`
 	DescriptionKey *string `json:"description_key,omitempty"`
 }
 
-func tagResponseFromModel(tag model.Tag) tagResponse {
-	resp := tagResponse{Tag: tag}
+func tagResponseFromModel(tag model.CountedTag) tagResponse {
+	resp := tagResponse{CountedTag: tag}
 	if tag.SystemCode != nil && *tag.SystemCode != "" {
 		if dispKey, descKey, ok := automation.SystemTagDisplayKeysByCode(*tag.SystemCode); ok {
 			resp.DisplayKey = &dispKey
@@ -44,12 +44,24 @@ func tagResponseFromModel(tag model.Tag) tagResponse {
 	return resp
 }
 
-func tagResponsesFromModels(tags []model.Tag) []tagResponse {
+func tagResponsesFromModels(tags []model.CountedTag) []tagResponse {
 	responses := make([]tagResponse, len(tags))
 	for i := range tags {
 		responses[i] = tagResponseFromModel(tags[i])
 	}
 	return responses
+}
+
+// writeTag answers with a tag that was read or written before, and the number of
+// activities that have it.
+func (h *Handler) writeTag(w http.ResponseWriter, r *http.Request, userID string, tag model.Tag) {
+	counted, err := h.DB.WithActivityCounts(r.Context(), userID, []model.Tag{tag})
+	if err != nil {
+		slog.Error("count activities of tag failed", "tag_id", tag.ID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to count the activities of the tag", r.URL.Path)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, tagResponseFromModel(counted[0]))
 }
 
 // ListTags returns all tags for the authenticated user.
@@ -116,7 +128,9 @@ func (h *Handler) CreateTag(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httputil.WriteJSON(w, http.StatusCreated, tagResponseFromModel(*tag))
+	// No activity has a new tag yet. Without a query, nothing can fail after the
+	// tag was saved: a second attempt would run into its own name.
+	httputil.WriteJSON(w, http.StatusCreated, tagResponseFromModel(model.CountedTag{Tag: *tag}))
 }
 
 // UpdateTag updates an existing tag.
@@ -261,7 +275,7 @@ func (h *Handler) UpdateTag(w http.ResponseWriter, r *http.Request) {
 		h.startLocationBackfill(userID, tagID, nil, true, nil)
 	}
 
-	httputil.WriteJSON(w, http.StatusOK, tagResponseFromModel(*tag))
+	h.writeTag(w, r, userID, *tag)
 }
 
 // DeleteTag deletes a tag.
@@ -337,7 +351,7 @@ func (h *Handler) UploadTagCoverImage(w http.ResponseWriter, r *http.Request) {
 			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to update tag", r.URL.Path)
 			return
 		}
-		httputil.WriteJSON(w, http.StatusOK, tagResponseFromModel(*updated))
+		h.writeTag(w, r, userID, *updated)
 		return
 	}
 
@@ -464,7 +478,7 @@ func (h *Handler) UploadTagCoverImage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	httputil.WriteJSON(w, http.StatusOK, tagResponseFromModel(*updated))
+	h.writeTag(w, r, userID, *updated)
 }
 
 // ClearTagCoverImage löscht das Cover-Bild und den Thumbnail eines Tags.
@@ -512,7 +526,7 @@ func (h *Handler) ClearTagCoverImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httputil.WriteJSON(w, http.StatusOK, tagResponseFromModel(*updated))
+	h.writeTag(w, r, userID, *updated)
 }
 
 // ServeTagCover serves the tag cover image (thumbnail preferred, original fallback).
@@ -979,7 +993,7 @@ func (h *Handler) MergeTag(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	httputil.WriteJSON(w, http.StatusOK, tagResponseFromModel(*res.Tag))
+	h.writeTag(w, r, userID, *res.Tag)
 }
 
 func (h *Handler) reconcileActivitySnapshots(ctx context.Context, userID string, ids []string, beforeByID map[string]*model.Activity, skipFilePath bool) error {
@@ -1198,6 +1212,7 @@ func (h *Handler) DeleteOrphanTag(w http.ResponseWriter, r *http.Request) {
 }
 
 // SeedDefaultTags creates the default autotag definitions if they don't exist.
+// It answers like ListTags, so a client can tell by the list whether anything changed.
 //
 // Phase 4b.A.3: the system tags + automation rules (Rundtour, E-Bike, Pendeln,
 // Indoor, virtuell, Frost, Nacht) are seeded by automation.EnsureSystemArtifacts

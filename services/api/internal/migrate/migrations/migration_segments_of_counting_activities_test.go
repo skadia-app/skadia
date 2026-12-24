@@ -38,6 +38,8 @@ func TestMigration_SegmentsOfCountingActivities_RoundTrip(t *testing.T) {
 		}
 		return out
 	}
+	_, later := migrationSQLFilesByTopic(t, "contribution_outings")
+	recordingsViewExec(t, tx, later)
 	before := state()
 	if !slices.Contains(before, "column in_segments") {
 		t.Fatalf("applied: %q", before)

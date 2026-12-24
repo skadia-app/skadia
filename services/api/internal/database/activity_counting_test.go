@@ -133,4 +133,22 @@ func TestCountingConditionsWithoutStatistics(t *testing.T) {
 		t.Fatal(err)
 	}
 	outings("outings in a request")
+
+	if _, err := tx.Exec(t.Context(), `RESET ROLE`); err != nil {
+		t.Fatal(err)
+	}
+	// The tag is at every leg, and a name without a tag entry at every activity.
+	var tag string
+	if err := tx.QueryRow(t.Context(), `INSERT INTO tags (user_id, name, color) VALUES ($1, 'everywhere', '#333333') RETURNING id::text`, f.userID).Scan(&tag); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(t.Context(), `INSERT INTO activity_tags (activity_id, tag_id, assigned_by)
+		SELECT id, $2, 'manual' FROM activities WHERE user_id = $1 AND parent_id IS NOT NULL`, f.userID, tag); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(t.Context(), `UPDATE activities SET tags = '{loose}' WHERE user_id = $1`, f.userID); err != nil {
+		t.Fatal(err)
+	}
+	// TestContributionQueriesWithMergesAndGroups has the restricted roles.
+	checkContributionQueries(t, tx, f.userID, tag, activities, time.Second)
 }

@@ -83,6 +83,14 @@ func TestBootstrapRollbackRestoresOriginalConnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	outingDownPaths, err := filepath.Glob("migrations/*_contribution_outings.down.sql")
+	if err != nil || len(outingDownPaths) != 1 {
+		t.Fatalf("find contribution outings down migration: %v, %v", outingDownPaths, err)
+	}
+	outingDown, err := os.ReadFile(outingDownPaths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
 	// Replay just the preamble of the last legacy role migration on an
 	// existing schema. Earlier migrations may have performed the same step.
 	bootstrap, err := bootstrapRoleSQL("000411_sql_agent_role.up.sql", "GRANT skadia_sql_agent TO skadia_readonly;")
@@ -108,7 +116,7 @@ func TestBootstrapRollbackRestoresOriginalConnect(t *testing.T) {
 		if want {
 			set = "GRANT CONNECT ON DATABASE %I TO PUBLIC"
 		}
-		for _, sql := range []string{string(segmentDown), string(readerDown), string(down), "DO $$ BEGIN EXECUTE format('" + set + "', current_database()); END $$;", bootstrap, bootstrap, string(up), string(down)} {
+		for _, sql := range []string{string(outingDown), string(segmentDown), string(readerDown), string(down), "DO $$ BEGIN EXECUTE format('" + set + "', current_database()); END $$;", bootstrap, bootstrap, string(up), string(down)} {
 			if _, err := tx.Exec(ctx, sql); err != nil {
 				t.Fatal(err)
 			}

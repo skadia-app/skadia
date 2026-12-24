@@ -49,7 +49,7 @@ function renderManualActivityPage() {
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
 
-  return render(
+  render(
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
         <MemoryRouter>
@@ -58,6 +58,7 @@ function renderManualActivityPage() {
       </ToastProvider>
     </QueryClientProvider>,
   )
+  return queryClient
 }
 
 function numericField(label: string): HTMLInputElement {
@@ -104,7 +105,8 @@ describe('ManualActivityPage units', () => {
 
   it('keeps metric distance and elevation inputs on kilometer and meter units', async () => {
     mockUserPrefs.units = 'metric'
-    renderManualActivityPage()
+    const queryClient = renderManualActivityPage()
+    for (const key of ['activities', 'summit-collection', 'settings']) queryClient.setQueryData([key], [])
     const user = userEvent.setup()
 
     const distanceField = screen.getByText('Distance').closest('div')
@@ -128,6 +130,11 @@ describe('ManualActivityPage units', () => {
     expect(payload?.distance_m).toBeCloseTo(3500, 3)
     expect(payload?.elevation_gain_m).toBeCloseTo(120, 3)
     expect(payload?.elevation_loss_m).toBeCloseTo(30, 3)
+
+    // Lists and numbers that have the new activity are read again.
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/activities/activity-1'))
+    const stale = (key: string) => queryClient.getQueryState([key])?.isInvalidated
+    expect(['activities', 'summit-collection', 'settings'].map(stale)).toEqual([true, true, false])
   })
 })
 

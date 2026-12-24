@@ -496,9 +496,9 @@ func TestListRulesReadonlySyncStatsUseSystemCodeWithDisambiguatedName(t *testing
 		t.Fatalf("insert indoor_sync rule: %v", err)
 	}
 
-	rulesList, err := db.ListRules(ctx, userID)
+	rulesList, err := db.ListRulesWithCounts(ctx, userID)
 	if err != nil {
-		t.Fatalf("ListRules: %v", err)
+		t.Fatalf("ListRulesWithCounts: %v", err)
 	}
 	found := false
 	for _, r := range rulesList {
@@ -510,7 +510,7 @@ func TestListRulesReadonlySyncStatsUseSystemCodeWithDisambiguatedName(t *testing
 		}
 	}
 	if !found {
-		t.Fatal("indoor_sync rule not found in ListRules")
+		t.Fatal("indoor_sync rule not found in ListRulesWithCounts")
 	}
 }
 
@@ -1188,11 +1188,11 @@ func TestUpdateTagRenameDoesNotBlockOtherUserActivityUpdate(t *testing.T) {
 	}
 }
 
-// TestListSelectableTagsExcludesOrphansAndUpdateActivityPreservesLegacyOrphans
-// verifies that selectable tag queries never expose empty-ID orphan rows and
-// that UpdateActivity preserves pre-existing unresolved legacy tag names on save
+// TestListTagsPutsOrphansLastAndUpdateActivityPreservesLegacyOrphans verifies
+// that names without a tag entry follow the stored tags in the list and that
+// UpdateActivity preserves pre-existing unresolved legacy tag names on save
 // until explicitly removed, while still dropping brand-new unknown raw tag names.
-func TestListSelectableTagsExcludesOrphansAndUpdateActivityPreservesLegacyOrphans(t *testing.T) {
+func TestListTagsPutsOrphansLastAndUpdateActivityPreservesLegacyOrphans(t *testing.T) {
 	db, userID := newTagLifecycleTestEnv(t)
 	ctx := context.Background()
 
@@ -1205,31 +1205,13 @@ func TestListSelectableTagsExcludesOrphansAndUpdateActivityPreservesLegacyOrphan
 		t.Fatalf("seed legacy orphan tag: %v", err)
 	}
 
-	selectable, err := db.ListSelectableTags(ctx, userID)
-	if err != nil {
-		t.Fatalf("ListSelectableTags: %v", err)
-	}
-	for _, tg := range selectable {
-		if tg.ID == "" || tg.Category == "orphan" {
-			t.Fatalf("ListSelectableTags exposed orphan/empty-ID row: %+v", tg)
-		}
-	}
-	if len(selectable) != 1 || selectable[0].ID != ownedTag.ID {
-		t.Fatalf("ListSelectableTags = %+v, want only OwnedTag", selectable)
-	}
-
 	allWithOrphans, err := db.ListTags(ctx, userID)
 	if err != nil {
 		t.Fatalf("ListTags: %v", err)
 	}
-	foundOrphan := false
-	for _, tg := range allWithOrphans {
-		if tg.Category == "orphan" && tg.Name == "LegacyOrphan" && tg.ID == "" {
-			foundOrphan = true
-		}
-	}
-	if !foundOrphan {
-		t.Fatalf("ListTags did not surface LegacyOrphan for management cleanup: %+v", allWithOrphans)
+	if len(allWithOrphans) != 2 || allWithOrphans[0].ID != ownedTag.ID ||
+		allWithOrphans[1].Category != "orphan" || allWithOrphans[1].Name != "LegacyOrphan" || allWithOrphans[1].ID != "" {
+		t.Fatalf("ListTags = %+v, want OwnedTag, then LegacyOrphan for management cleanup", allWithOrphans)
 	}
 
 	// Save activity keeping LegacyOrphan, adding OwnedTag, and attempting a brand-new unknown raw tag.

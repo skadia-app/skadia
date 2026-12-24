@@ -2,7 +2,7 @@ import { useRef, useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useLocation } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { fetchTags, seedDefaultTags } from '@/api/tags'
+import { fetchTags, seedDefaultTags, type Tag } from '@/api/tags'
 import { displayTagName } from '@/lib/i18nDisplay'
 import { TagsTable } from './tags/TagsTable'
 import { OrphanTagsSection } from './tags/OrphanTagsSection'
@@ -50,24 +50,35 @@ export default function TagsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   })
 
-  const { data: tags, isLoading } = useQuery({
+  const {
+    data: tags,
+    isLoading,
+    isFetching,
+  } = useQuery({
     queryKey: ['tags'],
     queryFn: fetchTags,
   })
 
   // Auto-seed default tags on first load (creates Rundtour, weather tags etc.)
   const hasSeed = useRef(false)
+  const [seededTags, setSeededTags] = useState<Tag[] | null>(null)
   useEffect(() => {
     if (hasSeed.current) return
     hasSeed.current = true
     seedDefaultTags()
-      .then(() => {
-        queryClient.invalidateQueries({ queryKey: ['tags'] })
-      })
+      .then(setSeededTags)
       .catch(() => {
         /* ignore */
       })
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Counting for the list is expensive: load it again only if seeding left it different.
+  // Compared once the first load is done, which may have started before the seeding.
+  useEffect(() => {
+    if (!seededTags || !tags || isFetching) return
+    setSeededTags(null)
+    if (JSON.stringify(seededTags) !== JSON.stringify(tags)) queryClient.invalidateQueries({ queryKey: ['tags'] })
+  }, [seededTags, tags, isFetching, queryClient])
 
   function closeActivities(id: string) {
     setExpandedActivitiesId(current => (current === id ? null : current))
