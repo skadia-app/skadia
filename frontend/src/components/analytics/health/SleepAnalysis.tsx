@@ -97,6 +97,7 @@ export default function SleepAnalysisChart() {
           {
             ...valueAxis(theme, {
               formatter: v => t('analyticsHealthInsights.sleep.axisHours', { value: formatInteger.format(v / 60) }),
+              crosshair: v => fmtDurationMin(v, 'hours'),
             }),
             interval: 120,
             max: ({ max }: { max: number }) => Math.ceil(max / 120) * 120,

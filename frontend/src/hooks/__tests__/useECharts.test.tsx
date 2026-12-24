@@ -212,6 +212,22 @@ describe('useECharts — DOM-containment dispose guard', () => {
     mockDispose.mockImplementation(() => {})
   })
 
+  it('formats the numbers at the crosshair, also after a change of the theme', async () => {
+    const tooltip = { axisPointer: { type: 'cross' } }
+    function Fixture() {
+      const ref = useECharts(() => ({ tooltip, yAxis: { type: 'value' } }), [])
+      return <div ref={ref} />
+    }
+    const { unmount } = render(<Fixture />)
+    document.documentElement.classList.add('dark')
+    await waitFor(() => expect(mockSetOption).toHaveBeenCalledTimes(2))
+    for (const [option] of mockSetOption.mock.calls) {
+      expect(option.yAxis.axisPointer.label.formatter({ value: 53.28471 })).toMatch(/^53[.,]3$/)
+    }
+    unmount()
+    document.documentElement.className = ''
+  })
+
   it('redraws an open chart when the theme changes, and only then', async () => {
     function Fixture() {
       const ref = useECharts(theme => ({ color: theme.textColor }), [])

@@ -41,6 +41,7 @@ vi.mock('@/providers/UserProvider', () => ({
   useUser: () => ({ locale: 'en', units: 'metric' }),
 }))
 
+import { withCrosshairFormats } from '@/lib/chartCrosshair'
 import TrainingVolumeChart from '../TrainingVolumeChart'
 
 describe('TrainingVolumeChart tooltip text', () => {
@@ -75,5 +76,16 @@ describe('TrainingVolumeChart tooltip text', () => {
     ])
     expect(html).toMatch(/31(\.0+)?\s*km/)
     expect(html).not.toMatch(/30(\.0+)?\s*km/)
+  })
+
+  it('names the distance at the crosshair more precisely than the axis', async () => {
+    await i18n.changeLanguage('en')
+    state.data = [{ period: '2026-05-01', sport_type: 'cycling', value: 1234567, period_total: 1234567 }]
+
+    render(<TrainingVolumeChart />)
+
+    const { yAxis } = withCrosshairFormats(state.option) as any
+    expect(yAxis.axisLabel.formatter(1234567)).toBe('1k')
+    expect(yAxis.axisPointer.label.formatter({ value: 1234567 })).toBe('1,234.6 km')
   })
 })

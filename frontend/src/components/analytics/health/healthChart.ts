@@ -1,4 +1,5 @@
 import type { EChartsTheme } from '@/hooks/useECharts'
+import { crosshairFormat } from '@/lib/chartCrosshair'
 import { fmtDay } from '@/lib/format'
 import { escapeHtml } from '@/lib/html'
 
@@ -18,17 +19,20 @@ export function dayAxis(theme: EChartsTheme, days: string[]) {
 
 interface ValueAxisOptions {
   formatter?: (value: number) => string
+  /** Format at the crosshair, when the labels of the axis are too coarse between two of them. */
+  crosshair?: (value: number) => string
   /** Colour of the labels when they belong to one series. */
   color?: string
   /** Off for a second axis, so that only one set of lines crosses the chart. */
   grid?: boolean
 }
 
-export function valueAxis(theme: EChartsTheme, { formatter, color, grid = true }: ValueAxisOptions = {}) {
+export function valueAxis(theme: EChartsTheme, { formatter, crosshair, color, grid = true }: ValueAxisOptions = {}) {
   return {
     type: 'value',
     nameTextStyle: { fontSize: FONT_SIZE, color: theme.textColor },
     axisLabel: { fontSize: FONT_SIZE, color: color ?? theme.textColor, formatter },
+    ...(crosshair && { axisPointer: crosshairFormat(crosshair) }),
     splitLine: { show: grid, lineStyle: { color: theme.gridLineColor, type: 'dashed' } },
   }
 }

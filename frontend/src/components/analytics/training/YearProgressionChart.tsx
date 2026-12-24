@@ -20,6 +20,7 @@ import YearProgressionFullscreenModal from './YearProgressionFullscreenModal'
 import { getMetricDisplay } from './trainingMetricDisplay'
 import { yearProgressionOption } from './yearProgressionOption'
 import { bindLineXBrushZoom } from './chartBrushZoom'
+import { withCrosshairFormats } from '@/lib/chartCrosshair'
 
 echarts.use([
   LineChart,
@@ -192,8 +193,8 @@ export default function YearProgressionChart() {
       series: cumulSeries,
     }
 
-    monthlyChart.current.setOption(monthlyOption, { notMerge: true })
-    cumulChart.current.setOption(cumulOption, { notMerge: true })
+    monthlyChart.current.setOption(withCrosshairFormats(monthlyOption), { notMerge: true })
+    cumulChart.current.setOption(withCrosshairFormats(cumulOption), { notMerge: true })
 
     const brushOptions = { dataZoomIndexes: [0], maxValue: monthLabels.length - 1 }
     const cleanupMonthlyBrush = bindLineXBrushZoom(monthlyChart.current, brushOptions)

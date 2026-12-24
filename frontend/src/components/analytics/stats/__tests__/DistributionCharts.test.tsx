@@ -188,6 +188,13 @@ describe('DistributionCharts — global filter', () => {
     const html = option.tooltip.formatter({ name: 'Cycling', value: 1609.344, percent: 100 })
     expect(html).toContain('1.0 mi')
     expect(html).not.toContain('km')
+
+    await user.click(screen.getAllByRole('button', { name: 'Bars' })[0])
+    const bars = chartOptionBuilders
+      .map(build => build())
+      .filter(o => o.series?.[0]?.type === 'bar')
+      .at(-1)
+    expect(bars.xAxis.axisLabel.formatter(1609.344)).toBe('1.0 mi')
   })
 
   it('shows gear and country names with markup as text in pie and bar tooltips', async () => {

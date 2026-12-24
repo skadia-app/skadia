@@ -100,7 +100,7 @@ export default function HRVAnalysisChart() {
         ),
         xAxis: dayAxis(theme, dates),
         yAxis: {
-          ...valueAxis(theme, { formatter: v => `${v} ms` }),
+          ...valueAxis(theme, { formatter: v => `${v} ms`, crosshair: v => `${formatOneDecimal(v)} ms` }),
           scale: true,
         },
         dataZoom: [{ type: 'inside', xAxisIndex: 0, filterMode: 'none' }],

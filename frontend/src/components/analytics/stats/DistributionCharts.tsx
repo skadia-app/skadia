@@ -14,6 +14,9 @@ import { cn } from '@/lib/utils'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { formatDistance, type UnitFormatOptions } from '@/lib/units'
 import { escapeHtml } from '@/lib/html'
+import { crosshairFormat } from '@/lib/chartCrosshair'
+import { durationTicks } from '@/lib/durationTicks'
+import { fmtDuration } from '@/lib/format'
 
 echarts.use([PieChart, BarChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer])
 
@@ -85,6 +88,13 @@ function fmtMetricValue(
     })
   }
   return new Intl.NumberFormat(options.locale).format(Math.round(value))
+}
+
+/** Ticks at values that the short labels of the axis name exactly. */
+function metricTicks(metric: MetricKey, values: number[]) {
+  if (metric === 'count') return { minInterval: 1 }
+  if (metric === 'distance') return {}
+  return { ...durationTicks(Math.max(0, ...values)), axisPointer: crosshairFormat(v => fmtDuration(v, 'abbr')) }
 }
 
 interface DistChartProps {
@@ -181,7 +191,16 @@ function DistChartCard({ type, label, metric, params, onLabelClick }: DistChartP
         },
         xAxis: {
           type: 'value',
-          axisLabel: { fontSize: 9, color: '#9ca3af' },
+          ...metricTicks(
+            metric,
+            topData.map(d => d.value),
+          ),
+          axisLabel: {
+            fontSize: 9,
+            color: '#9ca3af',
+            hideOverlap: true,
+            formatter: (value: number) => fmtMetricValue(value, metric, unitOptions, t),
+          },
           splitLine: { lineStyle: { color: '#e5e7eb', type: 'dashed' } },
         },
         yAxis: {

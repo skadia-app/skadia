@@ -1,4 +1,6 @@
 import type { MetricKey } from '@/hooks/useYearProgression'
+import { crosshairFormat } from '@/lib/chartCrosshair'
+import { activeLocale } from '@/lib/format'
 import type { UnitFormatters } from '@/lib/useUnitFormatters'
 import {
   distanceInputUnit,
@@ -53,7 +55,9 @@ export function getMetricDisplay(metric: MetricKey, formatters: UnitFormatters):
 }
 
 /** The value axis of these charts, with short numbers without their unit. */
-export function metricAxis({ displayValue }: MetricDisplay) {
+export function metricAxis({ displayValue, formatLabel }: MetricDisplay) {
+  // The ticks are at round numbers of the data, so they can be at parts of an hour or a mile.
+  const short = new Intl.NumberFormat(activeLocale(), { maximumFractionDigits: 1 })
   return {
     type: 'value',
     axisLabel: {
@@ -61,9 +65,10 @@ export function metricAxis({ displayValue }: MetricDisplay) {
       color: '#6b7280',
       formatter: (raw: number) => {
         const value = displayValue(raw)
-        return value >= 1000 ? `${(value / 1000).toFixed(0)}k` : value.toFixed(0)
+        return value >= 1000 ? `${(value / 1000).toFixed(0)}k` : formatDisplayNumber(short, value)
       },
     },
+    axisPointer: crosshairFormat(formatLabel),
     splitLine: { lineStyle: { color: '#1f2937', type: 'dashed' } },
   }
 }
