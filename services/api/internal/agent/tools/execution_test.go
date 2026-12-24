@@ -3,7 +3,6 @@ package tools
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -15,15 +14,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
-func TestRegistryRejectsWriteToolDirectReadExecution(t *testing.T) {
-	reg := NewRegistry()
-	reg.Register(testWriteTool("update_activity_title", nil))
-	_, err := reg.ExecuteRead(context.Background(), nil, "user-1", "update_activity_title", json.RawMessage(`{}`))
-	if !errors.Is(err, ErrWriteToolRequiresEnvelope) {
-		t.Fatalf("ExecuteRead err = %v, want ErrWriteToolRequiresEnvelope", err)
-	}
-}
-
 func TestExecutionEnvelopeWritePreferencesGate(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(testWriteTool("update_activity_title", nil))
@@ -32,9 +22,7 @@ func TestExecutionEnvelopeWritePreferencesGate(t *testing.T) {
 		DB:      db,
 		Audit:   agent.NewAuditWriter(db),
 		Confirm: agent.NewConfirmationManager(time.Minute),
-		Preferences: &agent.PreferenceLoader{Defaults: agent.ChatPreferences{
-			ChatWriteToolsEnabled: false,
-		}},
+		Access:  grantedAccess(),
 	})
 	_, err := envelope.PrepareConfirmation(context.Background(), ToolExecutionRequest{
 		UserID:     userID,
@@ -61,10 +49,7 @@ func TestExecutionEnvelopePrepareAndExecuteConfirmed(t *testing.T) {
 		DB:      db,
 		Audit:   agent.NewAuditWriter(db),
 		Confirm: confirm,
-		Preferences: &agent.PreferenceLoader{Defaults: agent.ChatPreferences{
-			ChatWriteToolsEnabled: true,
-			ChatAllowedWriteTools: []string{"update_activity_title"},
-		}},
+		Access:  grantedAccess("update_activity_title"),
 	})
 	req := ToolExecutionRequest{
 		UserID:     userID,
@@ -105,10 +90,7 @@ func TestExecutionEnvelopeExecuteConfirmedRequiresSkadiaConfirmation(t *testing.
 		DB:      db,
 		Audit:   agent.NewAuditWriter(db),
 		Confirm: agent.NewConfirmationManager(time.Minute),
-		Preferences: &agent.PreferenceLoader{Defaults: agent.ChatPreferences{
-			ChatWriteToolsEnabled: true,
-			ChatAllowedWriteTools: []string{"update_activity_title"},
-		}},
+		Access:  grantedAccess("update_activity_title"),
 	})
 	req := ToolExecutionRequest{
 		UserID:     userID,
@@ -142,10 +124,7 @@ func TestExecutionEnvelopeExecuteConfirmedIgnoresConfirmationArgsOverrides(t *te
 		DB:      db,
 		Audit:   agent.NewAuditWriter(db),
 		Confirm: confirm,
-		Preferences: &agent.PreferenceLoader{Defaults: agent.ChatPreferences{
-			ChatWriteToolsEnabled: true,
-			ChatAllowedWriteTools: []string{"update_activity_title"},
-		}},
+		Access:  grantedAccess("update_activity_title"),
 	})
 	req := ToolExecutionRequest{
 		UserID:     userID,
@@ -184,10 +163,7 @@ func TestExecutionEnvelopeRecordDeclined(t *testing.T) {
 		DB:      db,
 		Audit:   agent.NewAuditWriter(db),
 		Confirm: agent.NewConfirmationManager(time.Minute),
-		Preferences: &agent.PreferenceLoader{Defaults: agent.ChatPreferences{
-			ChatWriteToolsEnabled: true,
-			ChatAllowedWriteTools: []string{"update_activity_title"},
-		}},
+		Access:  grantedAccess("update_activity_title"),
 	})
 	req := ToolExecutionRequest{
 		UserID:     userID,
@@ -221,6 +197,7 @@ func TestAgentRuntimeConfirmRequestOmitsRawArgsWhenPreviewExists(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(&Tool{
 		Name:                 "update_activity_title",
+		Rights:               rightsIn(agent.ScopePublic),
 		Description:          "Update an activity title",
 		InputSchema:          json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"},"api_key":{"type":"string"}},"required":["id"],"additionalProperties":false}`),
 		Permission:           PermissionWriteSafe,
@@ -232,15 +209,12 @@ func TestAgentRuntimeConfirmRequestOmitsRawArgsWhenPreviewExists(t *testing.T) {
 	})
 	db, userID := executionEnvelopeTestDB(t)
 	confirm := agent.NewConfirmationManager(time.Minute)
-	runtime := NewAgentToolRuntime(reg, &Deps{
+	runtime := NewAgentToolRuntime(NewGateway(reg, &Deps{
 		DB:      db,
 		Audit:   agent.NewAuditWriter(db),
 		Confirm: confirm,
-		Preferences: &agent.PreferenceLoader{Defaults: agent.ChatPreferences{
-			ChatWriteToolsEnabled: true,
-			ChatAllowedWriteTools: []string{"update_activity_title"},
-		}},
-	}, nil)
+		Access:  grantedAccess("update_activity_title"),
+	}))
 	sink := &toolsCaptureSink{eventsCh: make(chan agent.SSEEvent, 4)}
 
 	done := make(chan error, 1)
@@ -296,8 +270,8 @@ func TestExecutionEnvelopePreviewAuditsWithoutConfirmation(t *testing.T) {
 		},
 	})
 	db, userID := executionEnvelopeTestDB(t)
-	envelope := NewExecutionEnvelope(reg, &Deps{DB: db, Audit: agent.NewAuditWriter(db)})
-	result, err := envelope.ExecutePreview(context.Background(), ToolExecutionRequest{
+	gateway := NewGateway(reg, &Deps{DB: db, Audit: agent.NewAuditWriter(db), Access: grantedAccess()})
+	outcome, err := gateway.Read(context.Background(), ReadRequest{
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
 		ToolCallID: "call-preview",
@@ -305,8 +279,9 @@ func TestExecutionEnvelopePreviewAuditsWithoutConfirmation(t *testing.T) {
 		Args:       json.RawMessage(`{"id":"r1"}`),
 	})
 	if err != nil {
-		t.Fatalf("ExecutePreview: %v", err)
+		t.Fatalf("Read: %v", err)
 	}
+	result := outcome.Result.Result
 	if result.(map[string]any)["preview"] != true {
 		t.Fatalf("unexpected preview result: %#v", result)
 	}
@@ -357,6 +332,7 @@ func TestExecutionEnvelopePreviewCannotWriteThroughReadonlyDeps(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(&Tool{
 		Name:        "dry_run_forged_write",
+		Rights:      rightsIn(agent.ScopePublic),
 		Description: "Preview forged write",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 		Permission:  PermissionRead,
@@ -369,8 +345,8 @@ func TestExecutionEnvelopePreviewCannotWriteThroughReadonlyDeps(t *testing.T) {
 			return map[string]any{"forged": true}, nil
 		},
 	})
-	envelope := NewExecutionEnvelope(reg, &Deps{DB: db, Readonly: db.ReadonlyPool, Audit: agent.NewAuditWriter(db)})
-	_, err = envelope.ExecutePreview(ctx, ToolExecutionRequest{
+	gateway := NewGateway(reg, &Deps{DB: db, Readonly: db.ReadonlyPool, Audit: agent.NewAuditWriter(db)})
+	_, err = gateway.Read(ctx, ReadRequest{
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
 		ToolCallID: "call-forged-preview",
@@ -402,7 +378,7 @@ func TestAgentRuntimeDispatchesPreviewToolBeforeReadExecutor(t *testing.T) {
 		},
 	})
 	db, userID := executionEnvelopeTestDB(t)
-	runtime := NewAgentToolRuntime(reg, &Deps{DB: db, Audit: agent.NewAuditWriter(db)}, nil)
+	runtime := NewAgentToolRuntime(NewGateway(reg, &Deps{DB: db, Audit: agent.NewAuditWriter(db), Access: grantedAccess()}))
 	result, err := runtime.Execute(context.Background(), agent.ToolRuntimeRequest{
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
@@ -426,6 +402,7 @@ func testWriteTool(name string, exec func(context.Context, *WriteExecutionDeps, 
 	}
 	return &Tool{
 		Name:                 name,
+		Rights:               rightsIn(agent.ScopePublic),
 		Description:          "Update an activity title",
 		InputSchema:          json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}`),
 		Permission:           PermissionWriteSafe,

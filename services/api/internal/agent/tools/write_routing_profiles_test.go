@@ -3,7 +3,6 @@ package tools
 import (
 	"context"
 	"encoding/json"
-	"slices"
 	"strings"
 	"testing"
 
@@ -31,19 +30,9 @@ func TestCreateRoutingProfileVariantToolMetadataAndWritePrefs(t *testing.T) {
 		t.Fatalf("schema invalid: %v", err)
 	}
 
-	defs := reg.Definitions([]string{"list_routing_profiles"}, &agent.ChatPreferences{
-		ChatWriteToolsEnabled: true,
-		ChatAllowedWriteTools: []string{"create_routing_profile_variant"},
-	})
-	if len(defs) != 1 || defs[0].Name != "list_routing_profiles" {
-		t.Fatalf("Definitions should not add write tools by itself: %#v", defs)
-	}
-	filter := reg.AddEnabledWriteTools([]string{"list_routing_profiles"}, &agent.ChatPreferences{
-		ChatWriteToolsEnabled: true,
-		ChatAllowedWriteTools: []string{"create_routing_profile_variant"},
-	})
-	if containsRoutingProfileWriteTestString(filter, "create_routing_profile_variant") {
-		t.Fatalf("AddEnabledWriteTools = %#v, did not want implicit write tool", filter)
+	request := agent.ToolCatalogRequest{}
+	if offers(reg.Catalog(request, defaultRights(), nil), tool.Name) || !offers(reg.Catalog(request, defaultRights(tool.Name), nil), tool.Name) {
+		t.Fatal("create_routing_profile_variant must be offered exactly when the user enabled it")
 	}
 }
 
@@ -228,8 +217,4 @@ func TestExecuteCreateRoutingProfileVariantPreservesBaseProfileScopeAndConfig(t 
 	if config["traffic_penalty"].(float64) != 0.2 || config["forest_bonus"].(float64) != 0.7 {
 		t.Fatalf("config = %#v, want inherited and changed values", config)
 	}
-}
-
-func containsRoutingProfileWriteTestString(values []string, want string) bool {
-	return slices.Contains(values, want)
 }

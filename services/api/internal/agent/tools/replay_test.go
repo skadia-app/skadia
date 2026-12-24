@@ -42,9 +42,9 @@ func TestReplayNeverCoversChatPrefsReaders(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		readers += strings.Count(string(raw), "GetChatPrefs(")
+		readers += strings.Count(string(raw), "CanRead(agent.ScopeDocumentsText)")
 	}
 	if readers != 2 {
-		t.Fatalf("GetChatPrefs calls in tool handlers = %d, want 2; check whether the new reader's tool needs Replay: ReplayNever", readers)
+		t.Fatalf("tools that check the right to document text = %d, want 2; check whether the new reader needs Replay: ReplayNever", readers)
 	}
 }

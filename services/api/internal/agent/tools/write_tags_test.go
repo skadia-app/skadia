@@ -222,12 +222,6 @@ func TestDeleteTagWriteToolSummarizesAndCascades(t *testing.T) {
 func tagWriteEnvelope(t *testing.T, pool *pgxpool.Pool, userID string, allowedTools ...string) *ExecutionEnvelope {
 	t.Helper()
 	db := &database.DB{Pool: pool}
-	if _, err := db.UpsertChatPrefs(context.Background(), userID, database.ChatUserPreferences{
-		ChatWriteToolsEnabled: true,
-		ChatAllowedWriteTools: allowedTools,
-	}); err != nil {
-		t.Fatalf("upsert chat prefs: %v", err)
-	}
 	reg := NewRegistry()
 	for _, tool := range WriteTagTools() {
 		reg.Register(tool)
@@ -236,16 +230,7 @@ func tagWriteEnvelope(t *testing.T, pool *pgxpool.Pool, userID string, allowedTo
 		DB:      db,
 		Audit:   agent.NewAuditWriter(db),
 		Confirm: agent.NewConfirmationManager(5 * time.Minute),
-		Preferences: &agent.PreferenceLoader{LoadFunc: func(ctx context.Context, userID string) (*agent.ChatPreferences, error) {
-			prefs, err := db.GetChatPrefs(ctx, userID)
-			if err != nil {
-				return nil, err
-			}
-			return &agent.ChatPreferences{
-				ChatWriteToolsEnabled: prefs.ChatWriteToolsEnabled,
-				ChatAllowedWriteTools: prefs.ChatAllowedWriteTools,
-			}, nil
-		}},
+		Access:  grantedAccess(allowedTools...),
 	})
 }
 

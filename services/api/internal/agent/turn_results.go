@@ -38,7 +38,7 @@ func (a *Agent) executeToolCall(ctx context.Context, req ChatRequest, call pendi
 	}
 	allowed := exposure.allowedNames()
 	loaded := slices.Contains(allowed, call.Name)
-	replay := exposure.replayAllowed(call.Name) && json.Valid(args)
+	replay := json.Valid(args) && exposure.replayAllowed(call.Name, args)
 	event := SSEEvent{ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, ToolStep: step}
 	if replay {
 		event.ModelArgs = args

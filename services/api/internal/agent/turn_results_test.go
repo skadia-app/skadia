@@ -294,7 +294,7 @@ func TestReplayBoundedByFirstFittedRequest(t *testing.T) {
 		t.Fatalf("stored evidence differs from first request: %.160s vs %.160s", stored[0].ModelResult, first.Content)
 	}
 	history := []ChatHistoryMessage{{Role: "user", Content: "Check."}, {Role: "assistant", Content: "Done.", ToolSteps: StoredToolSteps(stored)}}
-	larger := buildConversation("", history, "Again?", 10, replayOptions{Turns: 1, Allowed: func(name string) bool { return name == tool }})
+	larger := buildConversation("", history, "Again?", 10, replayOptions{Turns: 1, Allowed: func(name string, _ json.RawMessage) bool { return name == tool }})
 	for _, msg := range larger {
 		if msg.Role == "tool" {
 			if !msg.IsReplay || !strings.Contains(msg.Content, `"source":"replay"`) || strings.Contains(msg.Content, "hidden") {

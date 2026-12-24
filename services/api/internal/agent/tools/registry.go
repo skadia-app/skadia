@@ -2,6 +2,7 @@ package tools
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -184,7 +185,9 @@ type Deps struct {
 	SQLAgent           *agent.SQLAgent
 	Audit              *agent.AuditWriter
 	Confirm            *agent.ConfirmationManager
-	Preferences        *agent.PreferenceLoader
+	// Access loads the rights of the user's access. Without it nothing but
+	// public data is readable.
+	Access             agent.AccessLoader
 	ExternalConsent    *ExternalReadConsentManager
 	CapabilityProvider func(context.Context) capabilities.Capabilities
 }
@@ -285,18 +288,11 @@ func (r *Registry) Register(t *Tool) {
 	r.tools[t.Name] = t
 }
 
-type adminReadAccessCtxKey struct{}
+// adminRequiredError names the tool that only administrators can use.
+type adminRequiredError string
 
-func withAdminReadAccess(ctx context.Context, isAdmin bool) context.Context {
-	return context.WithValue(ctx, adminReadAccessCtxKey{}, isAdmin)
-}
-
-func hasAdminReadAccess(ctx context.Context) bool {
-	if ctx == nil {
-		return false
-	}
-	v, _ := ctx.Value(adminReadAccessCtxKey{}).(bool)
-	return v
+func (e adminRequiredError) Error() string {
+	return "admin privileges required for tool: " + string(e)
 }
 
 // requireAdminAccess enforces Tool.RequiresAdmin fail-closed across all tool
@@ -307,11 +303,11 @@ func requireAdminAccess(ctx context.Context, deps *Deps, userID string, callerIs
 		return nil
 	}
 	if !callerIsAdmin {
-		return fmt.Errorf("admin privileges required for tool: %s", tool.Name)
+		return adminRequiredError(tool.Name)
 	}
 	if deps != nil && deps.DB != nil && deps.DB.Pool != nil {
 		if _, err := uuid.Parse(userID); err != nil {
-			return fmt.Errorf("admin privileges required for tool: %s", tool.Name)
+			return adminRequiredError(tool.Name)
 		}
 		var isAdmin bool
 		err := deps.DB.Pool.QueryRow(ctx, `
@@ -320,33 +316,10 @@ func requireAdminAccess(ctx context.Context, deps *Deps, userID string, callerIs
 			WHERE id = $1::uuid AND is_active = true AND deleted_at IS NULL
 		`, userID).Scan(&isAdmin)
 		if err != nil || !isAdmin {
-			return fmt.Errorf("admin privileges required for tool: %s", tool.Name)
+			return adminRequiredError(tool.Name)
 		}
 	}
 	return nil
-}
-
-func (r *Registry) ExecuteRead(ctx context.Context, deps *Deps, userID, toolName string, args json.RawMessage) (any, error) {
-	t, ok := r.tools[toolName]
-	if !ok {
-		return nil, fmt.Errorf("unknown tool: %s", toolName)
-	}
-	if t.Permission != PermissionRead {
-		return nil, ErrWriteToolRequiresEnvelope
-	}
-	if t.ExecuteRead == nil {
-		return nil, fmt.Errorf("tool has no read executor: %s", toolName)
-	}
-	if err := requireAdminAccess(ctx, deps, userID, hasAdminReadAccess(ctx), t); err != nil {
-		return nil, err
-	}
-	if err := requireToolCapabilities(ctx, deps, t); err != nil {
-		return nil, err
-	}
-	if err := validateArgs(t.Name, t.InputSchema, args); err != nil {
-		return nil, err
-	}
-	return t.ExecuteRead(ctx, deps, userID, args)
 }
 
 // Names returns all registered tool names in sorted order.
@@ -362,75 +335,31 @@ func (r *Registry) Get(name string) (*Tool, bool) {
 	return t, ok
 }
 
-func (r *Registry) AddEnabledWriteTools(filter []string, prefs *agent.ChatPreferences) []string {
-	return append([]string(nil), filter...)
-}
-
-func (r *Registry) Definitions(filter []string, prefs *agent.ChatPreferences) []llmwire.ToolDefinition {
-	return r.DefinitionsForUser(filter, prefs, false)
-}
-
-// DefinitionsForUser returns visible tool definitions, excluding RequiresAdmin
-// tools unless isAdmin is true.
-func (r *Registry) DefinitionsForUser(filter []string, prefs *agent.ChatPreferences, isAdmin bool) []llmwire.ToolDefinition {
-	filterSet := namesSet(filter)
-	allowedWrites := allowedWriteToolSet(prefs)
-	defs := make([]llmwire.ToolDefinition, 0, len(r.tools))
-	names := r.sortedNames()
-	if len(filter) > 0 {
-		names = filter
-	}
-	seen := map[string]bool{}
-	for _, name := range names {
-		if seen[name] {
-			continue
-		}
-		seen[name] = true
-		t := r.tools[name]
-		if t == nil || !nameAllowed(filterSet, name) {
-			continue
-		}
-		if t.RequiresAdmin && !isAdmin {
-			continue
-		}
-		if t.Permission != PermissionRead {
-			if prefs == nil || !prefs.ChatWriteToolsEnabled || !allowedWrites[name] {
-				continue
-			}
-		}
-		defs = append(defs, t.definition())
-	}
-	return defs
-}
-
 func requireToolCapabilities(ctx context.Context, deps *Deps, tool *Tool) error {
-	if reason, key := toolCapabilityUnavailableReason(ctx, deps, tool); reason != "" {
+	if reason, key := capabilityUnavailableReason(ctx, deps, tool.RequiredCapabilities...); reason != "" {
 		return FeatureUnavailableError{Tool: tool.Name, Capability: key, Reason: reason}
 	}
 	return nil
 }
 
-func toolCapabilityUnavailableReason(ctx context.Context, deps *Deps, tool *Tool) (string, string) {
-	if tool == nil || len(tool.RequiredCapabilities) == 0 || deps == nil || deps.CapabilityProvider == nil {
+// capabilityUnavailableReason returns the first capability the installation
+// lacks and why. Both are empty when nothing is missing, or when no
+// capabilities are reported at all.
+func capabilityUnavailableReason(ctx context.Context, deps *Deps, keys ...string) (reason, key string) {
+	if len(keys) == 0 || deps == nil || deps.CapabilityProvider == nil {
 		return "", ""
 	}
 	caps := deps.CapabilityProvider(ctx)
-	for _, key := range tool.RequiredCapabilities {
+	for _, key := range keys {
 		state, ok := caps.Features[key]
 		if !ok {
 			return capabilities.ReasonNotConfigured, key
 		}
 		if !state.Configured {
-			if state.Reason != "" {
-				return state.Reason, key
-			}
-			return capabilities.ReasonNotConfigured, key
+			return cmp.Or(state.Reason, capabilities.ReasonNotConfigured), key
 		}
 		if !state.Available {
-			if state.Reason != "" {
-				return state.Reason, key
-			}
-			return capabilities.ReasonMissingArtifacts, key
+			return cmp.Or(state.Reason, capabilities.ReasonMissingArtifacts), key
 		}
 	}
 	return "", ""
@@ -464,7 +393,18 @@ func (r *Registry) sortedNames() []string {
 	return names
 }
 
-func (r *Registry) CapabilityManifest() []map[string]any {
+func (r *Registry) inManifest(tool *Tool, rights agent.AccessRights) bool {
+	if tool == nil || tool.RequiresAdmin || tool.Capability == nil || !tool.Capability.PlannerSelectable {
+		return false
+	}
+	denied := r.checkRights(tool, decision{listing: true, rights: rights})
+	return denied == nil || len(denied.Areas) == 0
+}
+
+// CapabilityManifest lists the tools per capability area. Tools the user
+// closed by switching off a data area are left out; write tools the user has
+// not enabled are listed.
+func (r *Registry) CapabilityManifest(rights agent.AccessRights) []map[string]any {
 	if r == nil {
 		return nil
 	}
@@ -477,7 +417,7 @@ func (r *Registry) CapabilityManifest() []map[string]any {
 	areas := map[string]*areaEntry{}
 	for _, name := range r.sortedNames() {
 		tool := r.tools[name]
-		if tool == nil || tool.RequiresAdmin || tool.Capability == nil || !tool.Capability.PlannerSelectable {
+		if !r.inManifest(tool, rights) {
 			continue
 		}
 		area := tool.Capability.Area
@@ -619,30 +559,4 @@ func validateSchema(toolName string, schema json.RawMessage) error {
 		return fmt.Errorf("compile input schema for %s: %w", toolName, err)
 	}
 	return nil
-}
-
-func namesSet(names []string) map[string]bool {
-	if len(names) == 0 {
-		return nil
-	}
-	set := make(map[string]bool, len(names))
-	for _, name := range names {
-		set[name] = true
-	}
-	return set
-}
-
-func nameAllowed(set map[string]bool, name string) bool {
-	return set == nil || set[name]
-}
-
-func allowedWriteToolSet(prefs *agent.ChatPreferences) map[string]bool {
-	allowed := make(map[string]bool)
-	if prefs == nil {
-		return allowed
-	}
-	for _, name := range prefs.ChatAllowedWriteTools {
-		allowed[name] = true
-	}
-	return allowed
 }

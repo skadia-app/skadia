@@ -68,21 +68,26 @@ func compareGolden(t *testing.T, name string, got any) {
 	}
 }
 
-// writeSettings are the write settings a user can have, by name.
-func writeSettings(reg *tools.Registry) map[string]*agent.ChatPreferences {
+// writeSettings are the default rights with the write settings a user can
+// have, by name.
+func writeSettings(reg *tools.Registry) map[string]agent.AccessSettings {
 	all := writeToolNames(reg)
-	return map[string]*agent.ChatPreferences{
-		"writes_off":           {},
-		"writes_off_with_list": {ChatAllowedWriteTools: all},
-		"writes_on_none":       {ChatWriteToolsEnabled: true},
-		"writes_on_some":       {ChatWriteToolsEnabled: true, ChatAllowedWriteTools: []string{"bulk_tag_activities", "create_tag", "save_planned_route"}},
-		"writes_on_all":        {ChatWriteToolsEnabled: true, ChatAllowedWriteTools: all},
+	with := func(enabled bool, names ...string) agent.AccessSettings {
+		settings := agent.DefaultAccessSettings()
+		settings.WriteEnabled, settings.AllowedWriteTools = enabled, names
+		return settings
+	}
+	return map[string]agent.AccessSettings{
+		"writes_off":           with(false),
+		"writes_off_with_list": with(false, all...),
+		"writes_on_none":       with(true),
+		"writes_on_some":       with(true, "bulk_tag_activities", "create_tag", "save_planned_route"),
+		"writes_on_all":        with(true, all...),
 	}
 }
 
-func productionRuntime(reg *tools.Registry, prefs *agent.ChatPreferences) (*tools.AgentToolRuntime, *agent.PreferenceLoader) {
-	loader := &agent.PreferenceLoader{Defaults: *prefs}
-	return tools.NewAgentToolRuntime(reg, &tools.Deps{Preferences: loader}, nil), loader
+func productionRuntime(reg *tools.Registry, settings agent.AccessSettings) *tools.AgentToolRuntime {
+	return tools.NewAgentToolRuntime(tools.NewGateway(reg, &tools.Deps{Access: fixedAccess(settings)}))
 }
 
 func TestDefaultRightsCatalog(t *testing.T) {
@@ -107,11 +112,11 @@ func TestDefaultRightsCatalog(t *testing.T) {
 		PreviewTools []string               `json:"preview_tools"`
 		Cases        map[string]catalogCase `json:"cases"`
 	}{Tools: map[string]toolEntry{}, Cases: map[string]catalogCase{}}
-	for name, prefs := range writeSettings(reg) {
-		runtime, _ := productionRuntime(reg, prefs)
+	for name, settings := range writeSettings(reg) {
+		runtime := productionRuntime(reg, settings)
 		for _, isAdmin := range []bool{false, true} {
 			for _, sql := range []bool{false, true} {
-				catalog := runtime.ToolCatalog(t.Context(), agent.ToolCatalogRequest{Prefs: prefs, IsAdmin: isAdmin, SQLEnabled: sql})
+				catalog := runtime.ToolCatalog(t.Context(), agent.ToolCatalogRequest{UserID: harnessUserID, IsAdmin: isAdmin, SQLEnabled: sql})
 				entry := catalogCase{Visible: []string{}, Unavailable: catalog.Unavailable, DisabledWrites: catalog.DisabledWrites}
 				for _, info := range catalog.Visible {
 					entry.Visible = append(entry.Visible, info.Name)
@@ -180,15 +185,14 @@ func TestDefaultRightsFirstRequest(t *testing.T) {
 
 // firstRequest runs a turn through the agent with the production tool runtime
 // and returns the first request sent to the model.
-func firstRequest(t *testing.T, reg *tools.Registry, mode string, prefs *agent.ChatPreferences) llmwire.ChatRequest {
+func firstRequest(t *testing.T, reg *tools.Registry, mode string, settings agent.AccessSettings) llmwire.ChatRequest {
 	t.Helper()
-	runtime, loader := productionRuntime(reg, prefs)
+	runtime := productionRuntime(reg, settings)
 	setting, _ := json.Marshal(map[string]any{"base_profile": "large", "overrides": map[string]any{"tool_exposure": mode}})
 	var first llmwire.ChatRequest
 	a := agent.New(agent.Config{
 		LLMResolver:  harnessResolver(harnessConnection{BaseURL: "http://llm.test/v1", ModelName: "model", ContextWindow: 1_000_000}),
 		ProfileStore: fixtureProfileStore{setting: setting},
-		Preferences:  loader,
 		Skills:       loadHarnessSkills(t),
 		Tools:        runtime,
 		Now:          func() time.Time { return time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC) },
@@ -215,8 +219,8 @@ func firstRequest(t *testing.T, reg *tools.Registry, mode string, prefs *agent.C
 func TestDefaultRightsManifest(t *testing.T) {
 	reg := newFixtureRegistry()
 	out := map[string]any{}
-	for name, prefs := range writeSettings(reg) {
-		runtime, _ := productionRuntime(reg, prefs)
+	for name, settings := range writeSettings(reg) {
+		runtime := productionRuntime(reg, settings)
 		result, err := runtime.Execute(t.Context(), agent.ToolRuntimeRequest{
 			UserID: harnessUserID, SessionID: harnessSessionID, ToolCallID: "c1",
 			ToolName: "get_agent_capability_manifest", Args: json.RawMessage(`{}`),

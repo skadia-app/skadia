@@ -45,7 +45,7 @@ func TestGearConversationMatrix(t *testing.T) {
 							BaseURL: "https://llm.example.invalid/v1", ModelName: "scripted-model",
 							ContextWindow: presetContextWindow(t, preset),
 						},
-						Prefs: scenarioPrefs(reg, scenario), Skills: skills,
+						Access: scenarioAccess(reg, scenario), Skills: skills,
 						Runtime: suiteRuntime(reg, suite, scenario), StreamFor: scriptedStreamFor(suite),
 					}
 					outcome := runScenario(t.Context(), run, scenario, lang)
@@ -75,6 +75,7 @@ func TestGearStatusOutcomes(t *testing.T) {
 	}{{"declined", false, false, "declined"}, {"confirmed but failed", true, true, "failed"}, {"executed", true, false, "succeeded"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			runtime := suiteRuntime(reg, suite, scenario)
+			runtime.setAccess(allWrites(reg))
 			runtime.gear.confirmStatus, runtime.gear.failStatus = tc.confirm, tc.fail
 			sink := &captureSink{}
 			for i, step := range scenario.Turns[0].Script {
@@ -152,6 +153,7 @@ func TestGearWriteCallIDs(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runtime := suiteRuntime(reg, suite, scenario)
+			runtime.setAccess(allWrites(reg))
 			runtime.gear.confirmStatus, runtime.gear.failStatus = tc.confirm, tc.fail
 			sink := &captureSink{}
 			req := agent.ToolRuntimeRequest{

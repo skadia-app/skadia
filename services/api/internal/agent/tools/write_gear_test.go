@@ -592,12 +592,6 @@ func TestBatchSetActivityGearRejectsChangedOwnershipBeforeScheduling(t *testing.
 
 func gearWriteEnvelope(t *testing.T, fx gearToolFixture, allowedTools ...string) *ExecutionEnvelope {
 	t.Helper()
-	if _, err := fx.db.UpsertChatPrefs(context.Background(), fx.userID, database.ChatUserPreferences{
-		ChatWriteToolsEnabled: true,
-		ChatAllowedWriteTools: allowedTools,
-	}); err != nil {
-		t.Fatalf("upsert chat prefs: %v", err)
-	}
 	reg := NewRegistry()
 	for _, tool := range WriteGearTools() {
 		reg.Register(tool)
@@ -606,16 +600,7 @@ func gearWriteEnvelope(t *testing.T, fx gearToolFixture, allowedTools ...string)
 		DB:      fx.db,
 		Audit:   agent.NewAuditWriter(fx.db),
 		Confirm: agent.NewConfirmationManager(5 * time.Minute),
-		Preferences: &agent.PreferenceLoader{LoadFunc: func(ctx context.Context, userID string) (*agent.ChatPreferences, error) {
-			prefs, err := fx.db.GetChatPrefs(ctx, userID)
-			if err != nil {
-				return nil, err
-			}
-			return &agent.ChatPreferences{
-				ChatWriteToolsEnabled: prefs.ChatWriteToolsEnabled,
-				ChatAllowedWriteTools: prefs.ChatAllowedWriteTools,
-			}, nil
-		}},
+		Access:  grantedAccess(allowedTools...),
 	})
 }
 

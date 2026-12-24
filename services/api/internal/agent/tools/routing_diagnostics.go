@@ -20,7 +20,7 @@ type analyzeRoutePointsArgs struct {
 	Intent string       `json:"intent,omitempty"`
 }
 
-func executeAnalyzeRoutePoints(_ context.Context, deps *Deps, userID string, raw json.RawMessage) (any, error) {
+func executeAnalyzeRoutePoints(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (any, error) {
 	var args analyzeRoutePointsArgs
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, fmt.Errorf("decode analyze_route_points args: %w", err)
@@ -28,7 +28,7 @@ func executeAnalyzeRoutePoints(_ context.Context, deps *Deps, userID string, raw
 	points := make([]routeResolverRef, 0, len(args.Points))
 	invalidRefs := []string{}
 	for _, point := range args.Points {
-		resolved, err := resolveRoutePointForUser(point, userID)
+		resolved, err := resolveRoutePointForUser(ctx, point, userID)
 		if err != nil {
 			if point.Ref != "" {
 				invalidRefs = append(invalidRefs, point.Ref)

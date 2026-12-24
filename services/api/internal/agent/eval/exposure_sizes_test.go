@@ -46,7 +46,7 @@ func measureExposure(t *testing.T, mode, promptMode string) exposureRequestSize 
 	run := harnessRun{
 		Connection:  harnessConnection{BaseURL: "http://llm.test/v1", ModelName: "model", ContextWindow: 1_000_000},
 		ProfileJSON: setting,
-		Prefs:       allWritesPrefs(reg),
+		Access:      allWrites(reg),
 		IsAdmin:     true,
 		Skills:      loadHarnessSkills(t),
 		Runtime:     newFixtureToolRuntime(reg, nil),

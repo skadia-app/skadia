@@ -21,9 +21,8 @@ func TestRunSQLToolSchemaValid(t *testing.T) {
 	if err := reg.ValidateSchemas(); err != nil {
 		t.Fatalf("ValidateSchemas: %v", err)
 	}
-	defs := reg.Definitions([]string{"run_sql"}, nil)
-	if len(defs) != 1 || defs[0].Name != "run_sql" {
-		t.Fatalf("unexpected defs: %#v", defs)
+	if !offers(reg.Catalog(agent.ToolCatalogRequest{SQLEnabled: true}, defaultRights(), nil), "run_sql") {
+		t.Fatal("run_sql is not offered")
 	}
 }
 
@@ -68,9 +67,10 @@ func TestRunSQLArgumentErrors(t *testing.T) {
 	tool := RunSQLTool()
 	reg := NewRegistry()
 	reg.Register(tool)
+	gateway := NewGateway(reg, &Deps{Access: grantedAccess()})
 	for _, input := range []string{`{}`, `{"sql":null}`, `{"sql":123}`, `{"sql":`, `{"sql":"SELECT 1","extra":3}`} {
 		args := json.RawMessage(input)
-		_, err := reg.ExecuteRead(t.Context(), &Deps{}, uuid.NewString(), tool.Name, args)
+		_, err := gateway.Read(t.Context(), ReadRequest{UserID: uuid.NewString(), ToolName: tool.Name, Args: args})
 		for _, failure := range []error{ValidateToolArgs(tool, args), err} {
 			if code, _, counts := agent.SQLDiagnostic(failure); code != "sql_arguments" || !counts {
 				t.Fatalf("%s: wrong argument failure %v (%s)", input, failure, code)
@@ -123,11 +123,12 @@ func newRunSQLTestRuntime(t *testing.T) (*AgentToolRuntime, string) {
 	t.Cleanup(func() { _, _ = db.Pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID) })
 	reg := NewRegistry()
 	reg.Register(RunSQLTool())
-	runtime := NewAgentToolRuntime(reg, &Deps{
+	runtime := NewAgentToolRuntime(NewGateway(reg, &Deps{
 		DB:       db,
 		SQLAgent: agent.NewSQLAgent(db),
 		Audit:    agent.NewAuditWriter(db),
-	}, nil)
+		Access:   grantedAccess(),
+	}))
 	return runtime, userID
 }
 

@@ -317,11 +317,7 @@ func TestSendChatMessagePersistsUserQuestionAsAssistantContext(t *testing.T) {
 	question := `The tag "Intervalle" does not exist yet. Should I create it first?`
 	h.Agent = agent.New(agent.Config{
 		LLMResolver: agent.NewLLMResolver(h.DB, agent.LLMResolverConfig{BaseURL: "http://llm.test/v1", APIKey: "key", Model: "model"}),
-		Preferences: &agent.PreferenceLoader{Defaults: agent.ChatPreferences{
-			ChatWriteToolsEnabled: true,
-			ChatAllowedWriteTools: []string{"tag_activity"},
-		}},
-		Tools: handlerAskUserRuntime{question: question},
+		Tools:       handlerAskUserRuntime{question: question},
 		StreamChat: func(ctx context.Context, cfg agent.LLMConfig, params llmwire.ChatRequest) agent.ChatStream {
 			return &handlerFakeStream{events: []llmwire.ChatStreamEvent{{
 				ToolCalls:    []llmwire.ToolCallDelta{{Index: 0, ID: "call-tag", Name: "tag_activity", Args: `{"tag_name":"Intervalle"}`}},
@@ -384,7 +380,6 @@ func TestSendChatMessagePassesInterfaceLanguageToPrompt(t *testing.T) {
 	var systemPrompt string
 	h.Agent = agent.New(agent.Config{
 		LLMResolver: agent.NewLLMResolver(h.DB, agent.LLMResolverConfig{BaseURL: "http://llm.test/v1", APIKey: "key", Model: "model"}),
-		Preferences: &agent.PreferenceLoader{Defaults: agent.ChatPreferences{}},
 		StreamChat: func(ctx context.Context, cfg agent.LLMConfig, params llmwire.ChatRequest) agent.ChatStream {
 			if systemPrompt == "" && len(params.Messages) > 0 {
 				systemPrompt = params.Messages[0].Content
@@ -501,26 +496,18 @@ type handlerAskUserRuntime struct {
 	question string
 }
 
-func (r handlerAskUserRuntime) AddEnabledWriteTools(filter []string, prefs *agent.ChatPreferences) []string {
-	return filter
+func (r handlerAskUserRuntime) ToolCatalog(context.Context, agent.ToolCatalogRequest) agent.ToolCatalog {
+	return singleToolCatalog("tag_activity", true)
 }
 
-func (r handlerAskUserRuntime) Definitions(filter []string, prefs *agent.ChatPreferences) []llmwire.ToolDefinition {
-	// Like the registry, an empty filter means every tool.
-	if len(filter) == 0 {
-		filter = []string{"tag_activity"}
+func singleToolCatalog(name string, write bool) agent.ToolCatalog {
+	return agent.ToolCatalog{
+		Visible: []agent.ToolInfo{{
+			Name: name, Area: "other", Summary: "Synthetic tool.", Write: write,
+			Definition: llmwire.ToolDefinition{Name: name, Description: "Synthetic tool.", InputSchema: json.RawMessage(`{"type":"object"}`)},
+		}},
+		Areas: []agent.ToolArea{{Name: "other", Description: "Tools"}},
 	}
-	defs := make([]llmwire.ToolDefinition, 0, len(filter))
-	for _, name := range filter {
-		if name == "tag_activity" {
-			defs = append(defs, llmwire.ToolDefinition{
-				Name:        "tag_activity",
-				Description: "Tag an activity.",
-				InputSchema: json.RawMessage(`{"type":"object"}`),
-			})
-		}
-	}
-	return defs
 }
 
 func (r handlerAskUserRuntime) Execute(ctx context.Context, req agent.ToolRuntimeRequest, sink agent.SSESink) (agent.ToolRuntimeResult, error) {

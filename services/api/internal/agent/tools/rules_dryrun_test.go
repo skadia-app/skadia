@@ -32,9 +32,9 @@ func TestDryRunRuleToolPreviewsExistingRuleAndAudits(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateRule: %v", err)
 	}
-	envelope := dryRunRuleEnvelope(pool)
+	gateway := dryRunRuleGateway(pool)
 	args := json.RawMessage(`{"rule_id":"` + rule.ID + `","sample_size":10}`)
-	result, err := envelope.ExecutePreview(context.Background(), ToolExecutionRequest{
+	result, err := readPreview(context.Background(), gateway, ToolExecutionRequest{
 		UserID: userID, SessionID: uuid.NewString(), ToolCallID: "call-dry-run", ToolName: "dry_run_rule", Args: args,
 	})
 	if err != nil {
@@ -61,7 +61,7 @@ func TestDryRunRuleToolReturnsFirstMatchedBranchActions(t *testing.T) {
 	pool := testdb.Open(t)
 	userID := insertActivityToolUser(t, pool)
 	activityID := insertActivityToolActivity(t, pool, userID, "Branchrunde")
-	envelope := dryRunRuleEnvelope(pool)
+	gateway := dryRunRuleGateway(pool)
 	args := json.RawMessage(`{
 		"rule_body": {
 			"name": "Branch Preview",
@@ -73,7 +73,7 @@ func TestDryRunRuleToolReturnsFirstMatchedBranchActions(t *testing.T) {
 		},
 		"sample_size": 10
 	}`)
-	result, err := envelope.ExecutePreview(context.Background(), ToolExecutionRequest{
+	result, err := readPreview(context.Background(), gateway, ToolExecutionRequest{
 		UserID: userID, SessionID: uuid.NewString(), ToolCallID: "call-dry-run-branch", ToolName: "dry_run_rule", Args: args,
 	})
 	if err != nil {
@@ -97,8 +97,8 @@ func TestDryRunRuleToolReturnsFirstMatchedBranchActions(t *testing.T) {
 func TestDryRunRuleToolRequiresExactlyOneRuleSource(t *testing.T) {
 	pool := testdb.Open(t)
 	userID := insertActivityToolUser(t, pool)
-	envelope := dryRunRuleEnvelope(pool)
-	_, err := envelope.ExecutePreview(context.Background(), ToolExecutionRequest{
+	gateway := dryRunRuleGateway(pool)
+	_, err := readPreview(context.Background(), gateway, ToolExecutionRequest{
 		UserID: userID, SessionID: uuid.NewString(), ToolCallID: "call-dry-run-invalid", ToolName: "dry_run_rule", Args: json.RawMessage(`{}`),
 	})
 	if err == nil || !strings.Contains(err.Error(), "exactly one") {
@@ -106,11 +106,18 @@ func TestDryRunRuleToolRequiresExactlyOneRuleSource(t *testing.T) {
 	}
 }
 
-func dryRunRuleEnvelope(pool *pgxpool.Pool) *ExecutionEnvelope {
+// readPreview runs a preview tool through the gateway and returns its value.
+func readPreview(ctx context.Context, gateway *Gateway, req ToolExecutionRequest) (any, error) {
+	outcome, err := gateway.Read(ctx, ReadRequest{ToolExecutionRequest: req})
+	return outcome.Result.Result, err
+}
+
+func dryRunRuleGateway(pool *pgxpool.Pool) *Gateway {
 	db := &database.DB{Pool: pool}
 	reg := NewRegistry()
 	reg.Register(DryRunRuleTool())
-	return NewExecutionEnvelope(reg, &Deps{
+	return NewGateway(reg, &Deps{
+		Access:   grantedAccess(),
 		DB:       db,
 		Readonly: pool,
 		Audit:    agent.NewAuditWriter(db),
@@ -166,11 +173,11 @@ func TestDryRunRuleToolOnSegment(t *testing.T) {
 	}
 	reg := NewRegistry()
 	RegisterRulePreviewTools(reg)
-	envelope := NewExecutionEnvelope(reg, &Deps{DB: db, Readonly: testdb.OpenReadonly(t), Audit: agent.NewAuditWriter(db)})
+	gateway := NewGateway(reg, &Deps{Access: grantedAccess(), DB: db, Readonly: testdb.OpenReadonly(t), Audit: agent.NewAuditWriter(db)})
 	preview := func(name, args string) (int, error) {
 		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
-		result, err := envelope.ExecutePreview(ctx, ToolExecutionRequest{
+		result, err := readPreview(ctx, gateway, ToolExecutionRequest{
 			UserID: userID, SessionID: uuid.NewString(), ToolCallID: name, ToolName: "dry_run_rule", Args: json.RawMessage(args),
 		})
 		if err != nil {

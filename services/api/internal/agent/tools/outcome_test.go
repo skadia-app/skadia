@@ -44,7 +44,7 @@ func TestRuntimeRouteObstacles(t *testing.T) {
 	t.Setenv("SKADIA_AGENT_MAX_DIRECT_LEG_M", "100000")
 	reg := NewRegistry()
 	RegisterRouteTools(reg)
-	runtime := NewAgentToolRuntime(reg, &Deps{BRouterSegmentsDir: t.TempDir()}, nil)
+	runtime := NewAgentToolRuntime(NewGateway(reg, &Deps{BRouterSegmentsDir: t.TempDir(), Access: grantedAccess()}))
 	for _, tc := range []struct {
 		name, tool, args string
 		want             map[string]any

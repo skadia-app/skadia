@@ -2,6 +2,8 @@ package tools
 
 import (
 	"encoding/json"
+	"maps"
+	"slices"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 )
@@ -44,6 +46,31 @@ func (r ToolRights) areasFor(args json.RawMessage) (areas []agent.ReadScope, ok 
 	value, _ := in[r.Property].(string)
 	area, ok := r.ByValue[value]
 	return []agent.ReadScope{area}, ok
+}
+
+// missing returns the areas a call needs and rights does not grant. ok is true
+// when nothing is missing. listing asks for the tool as a whole: one readable
+// area is enough when the arguments decide it.
+func (r ToolRights) missing(rights agent.AccessRights, args json.RawMessage, listing bool) (areas []agent.ReadScope, ok bool) {
+	if listing && len(r.ByValue) > 0 {
+		for _, value := range slices.Sorted(maps.Keys(r.ByValue)) {
+			if rights.CanRead(r.ByValue[value]) {
+				return nil, true
+			}
+			areas = append(areas, r.ByValue[value])
+		}
+		return areas, false
+	}
+	needed, ok := r.areasFor(args)
+	if !ok {
+		return nil, false
+	}
+	for _, area := range needed {
+		if !rights.CanRead(area) {
+			areas = append(areas, area)
+		}
+	}
+	return areas, len(areas) == 0
 }
 
 func rightsIn(areas ...agent.ReadScope) ToolRights { return ToolRights{Areas: areas} }

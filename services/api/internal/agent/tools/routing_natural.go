@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/dem"
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
@@ -297,7 +298,7 @@ func executeGetRoutingCoverage(ctx context.Context, deps *Deps, userID string, r
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, fmt.Errorf("decode get_routing_coverage args: %w", err)
 	}
-	points, invalidRefs := routeCoveragePointsForUser(args, userID)
+	points, invalidRefs := routeCoveragePointsForUser(ctx, args, userID)
 	bbox := args.BBox
 	if bbox == nil && len(points) > 0 {
 		b := bboxForPoints(points)
@@ -385,7 +386,7 @@ func executePlanRouteBetween(ctx context.Context, deps *Deps, userID string, raw
 	waypoints := make([][]float64, 0, len(points))
 	resolvedNames := make([]string, 0, len(points))
 	for _, point := range points {
-		resolved, err := resolveRoutePointForUser(point, userID)
+		resolved, err := resolveRoutePointForUser(ctx, point, userID)
 		if err != nil {
 			return map[string]any{"error": err.Error(), "needs_resolution": true, "fallback": true}, nil
 		}
@@ -466,7 +467,7 @@ func executeSuggestRouteGoal(ctx context.Context, deps *Deps, userID string, raw
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, fmt.Errorf("decode suggest_route_goal args: %w", err)
 	}
-	start, err := resolveRoutePointForUser(args.Start, userID)
+	start, err := resolveRoutePointForUser(ctx, args.Start, userID)
 	if err != nil {
 		return map[string]any{"error": err.Error(), "needs_resolution": true, "fallback": true}, nil
 	}
@@ -758,6 +759,13 @@ func addRefsToRouteCandidates(userID string, rows []map[string]any, refKind stri
 	return rows
 }
 
+const (
+	// routeRefPrefix starts every reference a tool hands out for a place.
+	routeRefPrefix = "route-ref:"
+	// routeRefSourceUserLocation marks a reference to a saved place.
+	routeRefSourceUserLocation = "user_location"
+)
+
 // encodeRouteResolverRef stores ref and returns its opaque token. ownerID is
 // the user the ref is handed to; it only bounds how many refs one user holds
 // and is not checked on decode (user_location refs carry their own UserID).
@@ -767,14 +775,14 @@ func encodeRouteResolverRef(ownerID string, ref routeResolverRef) string {
 		ref.CreatedAt = time.Now()
 	}
 	routeResolverRefCache.Store(token, ownerID, ref)
-	return "route-ref:" + token
+	return routeRefPrefix + token
 }
 
 func decodeRouteResolverRef(raw string) (routeResolverRef, error) {
-	if !strings.HasPrefix(raw, "route-ref:") {
+	if !strings.HasPrefix(raw, routeRefPrefix) {
 		return routeResolverRef{}, fmt.Errorf("unknown resolver ref")
 	}
-	token := strings.TrimPrefix(raw, "route-ref:")
+	token := strings.TrimPrefix(raw, routeRefPrefix)
 	parsedToken, err := uuid.Parse(token)
 	if err != nil || parsedToken.String() != token {
 		return routeResolverRef{}, fmt.Errorf("invalid resolver ref")
@@ -793,20 +801,23 @@ func decodeRouteResolverRef(raw string) (routeResolverRef, error) {
 	return ref, nil
 }
 
-func decodeRouteResolverRefForUser(raw, userID string) (routeResolverRef, error) {
+func decodeRouteResolverRefForUser(ctx context.Context, raw, userID string) (routeResolverRef, error) {
 	ref, err := decodeRouteResolverRef(raw)
 	if err != nil {
 		return routeResolverRef{}, err
 	}
-	if ref.Source == "user_location" && (userID == "" || ref.UserID != userID) {
+	// A reference to a saved place carries its name and position. Without the
+	// right to saved places it is as unknown as one of another user.
+	if ref.Source == routeRefSourceUserLocation &&
+		(userID == "" || ref.UserID != userID || !agent.AccessRightsFrom(ctx).CanRead(agent.ScopeRoutes)) {
 		return routeResolverRef{}, fmt.Errorf("invalid_or_foreign_route_ref")
 	}
 	return ref, nil
 }
 
-func resolveRoutePointForUser(point routePoint, userID string) (routeResolverRef, error) {
+func resolveRoutePointForUser(ctx context.Context, point routePoint, userID string) (routeResolverRef, error) {
 	if point.Ref != "" {
-		return decodeRouteResolverRefForUser(point.Ref, userID)
+		return decodeRouteResolverRefForUser(ctx, point.Ref, userID)
 	}
 	if point.Lat == nil || point.Lng == nil {
 		return routeResolverRef{}, fmt.Errorf("route point needs a resolver ref or lat/lng")
@@ -817,11 +828,11 @@ func resolveRoutePointForUser(point routePoint, userID string) (routeResolverRef
 	return routeResolverRef{Kind: "coordinate", Source: "user", Name: "coordinate", Lat: *point.Lat, Lng: *point.Lng}, nil
 }
 
-func routeCoveragePointsForUser(args getRoutingCoverageArgs, userID string) ([]routeResolverRef, []string) {
+func routeCoveragePointsForUser(ctx context.Context, args getRoutingCoverageArgs, userID string) ([]routeResolverRef, []string) {
 	points := make([]routeResolverRef, 0)
 	invalidRefs := []string{}
 	for _, ref := range append(append([]string{}, args.PlaceRefs...), args.FeatureRefs...) {
-		decoded, err := decodeRouteResolverRefForUser(ref, userID)
+		decoded, err := decodeRouteResolverRefForUser(ctx, ref, userID)
 		if err != nil {
 			invalidRefs = append(invalidRefs, ref)
 			continue
@@ -829,7 +840,7 @@ func routeCoveragePointsForUser(args getRoutingCoverageArgs, userID string) ([]r
 		points = append(points, decoded)
 	}
 	for _, point := range args.Points {
-		decoded, err := resolveRoutePointForUser(point, userID)
+		decoded, err := resolveRoutePointForUser(ctx, point, userID)
 		if err != nil {
 			if point.Ref != "" {
 				invalidRefs = append(invalidRefs, point.Ref)

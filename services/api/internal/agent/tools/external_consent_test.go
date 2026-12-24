@@ -14,6 +14,7 @@ func TestExternalReadConsentRequiresServerIssuedConfirmedToken(t *testing.T) {
 	executed := 0
 	reg.Register(&Tool{
 		Name:        "external_place_lookup",
+		Rights:      rightsIn(agent.ScopePublic),
 		Description: "External place lookup",
 		InputSchema: json.RawMessage(`{
 			"type":"object",
@@ -43,7 +44,7 @@ func TestExternalReadConsentRequiresServerIssuedConfirmedToken(t *testing.T) {
 		},
 	})
 	consent := NewExternalReadConsentManager(time.Minute)
-	runtime := NewAgentToolRuntime(reg, &Deps{ExternalConsent: consent}, nil)
+	runtime := NewAgentToolRuntime(NewGateway(reg, &Deps{ExternalConsent: consent}))
 
 	first := executeGuardrailTool(t, runtime, "user-a", "external_place_lookup", json.RawMessage(`{"query":"Synthetic Place"}`))
 	assertToolStatus(t, first, "requires_user_confirmation")
@@ -101,6 +102,7 @@ func TestExternalReadConsentRejectsTokenForDifferentUserOrArgs(t *testing.T) {
 	executed := 0
 	reg.Register(&Tool{
 		Name:        "external_weather_lookup",
+		Rights:      rightsIn(agent.ScopePublic),
 		Description: "External weather lookup",
 		InputSchema: json.RawMessage(`{
 			"type":"object",
@@ -119,7 +121,7 @@ func TestExternalReadConsentRejectsTokenForDifferentUserOrArgs(t *testing.T) {
 		},
 	})
 	consent := NewExternalReadConsentManager(time.Minute)
-	runtime := NewAgentToolRuntime(reg, &Deps{ExternalConsent: consent}, nil)
+	runtime := NewAgentToolRuntime(NewGateway(reg, &Deps{ExternalConsent: consent}))
 
 	first := executeGuardrailTool(t, runtime, "user-a", "external_weather_lookup", json.RawMessage(`{"query":"synthetic forecast window"}`))
 	request := consentRequestFromResult(t, first)

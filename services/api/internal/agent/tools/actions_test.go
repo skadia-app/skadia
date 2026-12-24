@@ -172,6 +172,7 @@ func TestExecutePreviewAuditRedactsArgsAndDetail(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(&Tool{
 		Name:        "dry_run_secret_preview",
+		Rights:      rightsIn(agent.ScopePublic),
 		Description: "Preview secret",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"},"api_key":{"type":"string"}},"required":["id"],"additionalProperties":false}`),
 		Permission:  PermissionRead,
@@ -181,7 +182,7 @@ func TestExecutePreviewAuditRedactsArgsAndDetail(t *testing.T) {
 		},
 	})
 	db, userID := executionEnvelopeTestDB(t)
-	envelope := NewExecutionEnvelope(reg, &Deps{DB: db, Audit: agent.NewAuditWriter(db)})
+	gateway := NewGateway(reg, &Deps{DB: db, Audit: agent.NewAuditWriter(db)})
 	req := ToolExecutionRequest{
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
@@ -189,9 +190,9 @@ func TestExecutePreviewAuditRedactsArgsAndDetail(t *testing.T) {
 		ToolName:   "dry_run_secret_preview",
 		Args:       json.RawMessage(`{"id":"a1","api_key":"secret"}`),
 	}
-	result, err := envelope.ExecutePreview(context.Background(), req)
+	result, err := readPreview(context.Background(), gateway, req)
 	if err != nil {
-		t.Fatalf("ExecutePreview: %v", err)
+		t.Fatalf("Read: %v", err)
 	}
 	if got := result.(map[string]any)["access_token"]; got != "[redacted]" {
 		t.Fatalf("preview result access_token = %#v, want redacted", got)
@@ -370,10 +371,7 @@ func TestExecuteConfirmedActionPreflightFailureCompletesAuditAndCancelsConfirmat
 	if !confirm.Resolve(sessionID, toolCallID, agent.ConfirmResponse{Confirmed: true, Source: "user"}) {
 		t.Fatal("Resolve returned false")
 	}
-	envelope.Deps.Preferences = &agent.PreferenceLoader{Defaults: agent.ChatPreferences{
-		ChatWriteToolsEnabled: true,
-		ChatAllowedWriteTools: []string{},
-	}}
+	envelope.Deps.Access = grantedAccess()
 	if _, err := envelope.ExecuteConfirmedAction(context.Background(), prepared.ActionID, userID); err == nil {
 		t.Fatal("ExecuteConfirmedAction succeeded after write tool was disallowed")
 	}
@@ -486,10 +484,7 @@ func TestCallerContextCannotBypassWriteAllowList(t *testing.T) {
 		DB:      db,
 		Audit:   agent.NewAuditWriter(db),
 		Confirm: agent.NewConfirmationManager(time.Minute),
-		Preferences: &agent.PreferenceLoader{Defaults: agent.ChatPreferences{
-			ChatWriteToolsEnabled: true,
-			ChatAllowedWriteTools: []string{"update_activity"},
-		}},
+		Access:  grantedAccess("update_activity"),
 	})
 
 	_, err := envelope.PrepareAction(context.Background(), ConfirmableActionRequest{
@@ -571,6 +566,7 @@ func TestRequiresAdminWriteToolBlocksNonAdminAndMidSessionDemotion(t *testing.T)
 	writeCalls := 0
 	reg.Register(&Tool{
 		Name:                 "admin_write_action",
+		Rights:               rightsIn(agent.ScopePublic),
 		Description:          "Admin write",
 		InputSchema:          json.RawMessage(`{"type":"object","properties":{"v":{"type":"string"}},"additionalProperties":false}`),
 		Permission:           PermissionWriteSafe,
@@ -589,10 +585,7 @@ func TestRequiresAdminWriteToolBlocksNonAdminAndMidSessionDemotion(t *testing.T)
 		DB:      db,
 		Audit:   agent.NewAuditWriter(db),
 		Confirm: confirm,
-		Preferences: &agent.PreferenceLoader{Defaults: agent.ChatPreferences{
-			ChatWriteToolsEnabled: true,
-			ChatAllowedWriteTools: []string{"admin_write_action"},
-		}},
+		Access:  grantedAccess("admin_write_action"),
 	}
 	envelope := NewExecutionEnvelope(reg, deps)
 
@@ -652,9 +645,6 @@ func actionDepsWithConfirm(db *database.DB, userID string, confirm *agent.Confir
 		DB:      db,
 		Audit:   agent.NewAuditWriter(db),
 		Confirm: confirm,
-		Preferences: &agent.PreferenceLoader{Defaults: agent.ChatPreferences{
-			ChatWriteToolsEnabled: true,
-			ChatAllowedWriteTools: []string{"update_activity", "update_activity_title"},
-		}},
+		Access:  grantedAccess("update_activity", "update_activity_title"),
 	}
 }

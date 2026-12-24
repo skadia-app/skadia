@@ -3,7 +3,6 @@ package tools
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -13,54 +12,27 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
-	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
+// AgentToolRuntime connects the chat stream to the Gateway: it applies the
+// offer of the running turn, asks the user through the stream, and leaves
+// every decision about rights and every execution to the Gateway.
 type AgentToolRuntime struct {
-	Registry *Registry
-	Deps     *Deps
-	Envelope *ExecutionEnvelope
-	Limiter  *ToolQuotaLimiter
+	*Gateway
 }
 
-func NewAgentToolRuntime(reg *Registry, deps *Deps, envelope *ExecutionEnvelope) *AgentToolRuntime {
-	if envelope == nil {
-		envelope = NewExecutionEnvelope(reg, deps)
-	}
-	var db *database.DB
-	if deps != nil {
-		db = deps.DB
-	}
-	return &AgentToolRuntime{Registry: reg, Deps: deps, Envelope: envelope, Limiter: NewToolQuotaLimiterWithDB(db)}
+func NewAgentToolRuntime(gateway *Gateway) *AgentToolRuntime {
+	return &AgentToolRuntime{Gateway: gateway}
 }
 
-func (r *AgentToolRuntime) AddEnabledWriteTools(filter []string, prefs *agent.ChatPreferences) []string {
-	if r == nil || r.Registry == nil {
-		return filter
-	}
-	return r.capabilityFilteredNames(context.Background(), r.Registry.AddEnabledWriteTools(filter, prefs), false)
-}
-
-func (r *AgentToolRuntime) Definitions(filter []string, prefs *agent.ChatPreferences) []llmwire.ToolDefinition {
-	return r.DefinitionsForUser(filter, prefs, false)
-}
-
-// DefinitionsForUser returns visible tool definitions for the caller,
-// respecting capabilities, write preferences, and RequiresAdmin fail-closed.
-func (r *AgentToolRuntime) DefinitionsForUser(filter []string, prefs *agent.ChatPreferences, isAdmin bool) []llmwire.ToolDefinition {
-	if r == nil || r.Registry == nil {
-		return nil
-	}
-	filter = r.capabilityFilteredNames(context.Background(), filter, true)
-	if r.Deps != nil && r.Deps.CapabilityProvider != nil && len(filter) == 0 {
-		return nil
-	}
-	return r.Registry.DefinitionsForUser(filter, prefs, isAdmin)
+// ToolCatalog implements agent.ToolRuntime.
+func (r *AgentToolRuntime) ToolCatalog(ctx context.Context, req agent.ToolCatalogRequest) agent.ToolCatalog {
+	return r.Catalog(ctx, req)
 }
 
 func (r *AgentToolRuntime) Execute(ctx context.Context, req agent.ToolRuntimeRequest, sink agent.SSESink) (agent.ToolRuntimeResult, error) {
-	if r == nil || r.Registry == nil {
+	if r == nil || r.Gateway == nil || r.Registry == nil {
 		return agent.ToolRuntimeResult{}, fmt.Errorf("tool registry is not configured")
 	}
 	tool, ok := r.Registry.Get(req.ToolName)
@@ -76,33 +48,10 @@ func (r *AgentToolRuntime) executeTool(ctx context.Context, req agent.ToolRuntim
 	if err := CheckToolAdmission(req); err != nil {
 		return runtimeResult(nil, agent.OutcomeBlocked, "unavailable"), err
 	}
-	if err := requireAdminAccess(ctx, r.Deps, req.UserID, req.IsAdmin, tool); err != nil {
-		return runtimeResult(nil, agent.OutcomeBlocked, "unavailable"), err
+	if tool.Permission != PermissionRead {
+		return r.executeConfirmedWrite(ctx, req, sink)
 	}
-	if err := requireToolCapabilities(ctx, r.Deps, tool); err != nil {
-		return runtimeResult(nil, agent.OutcomeBlocked, "unavailable"), err
-	}
-
-	switch {
-	case tool.AuditMode == AuditPreview && tool.ExecutePreview != nil:
-		return r.executeGuardedRead(ctx, req, tool, req.Args, sink, func(execCtx context.Context, args json.RawMessage) (any, error) {
-			execReq := toExecutionRequest(req, tool.AuditMode)
-			execReq.Args = args
-			return r.Envelope.ExecutePreview(execCtx, execReq)
-		})
-	case tool.AuditMode == AuditRead && tool.Permission == PermissionRead:
-		return r.executeGuardedRead(ctx, req, tool, req.Args, sink, func(execCtx context.Context, args json.RawMessage) (any, error) {
-			execReq := req
-			execReq.Args = args
-			return r.executeAuditedRead(withAdminReadAccess(execCtx, req.IsAdmin), execReq, tool)
-		})
-	case tool.Permission == PermissionRead:
-		return r.executeGuardedRead(ctx, req, tool, req.Args, sink, func(execCtx context.Context, args json.RawMessage) (any, error) {
-			return r.Registry.ExecuteRead(withAdminReadAccess(execCtx, req.IsAdmin), r.Deps, req.UserID, req.ToolName, args)
-		})
-	default:
-		return r.executeConfirmedWrite(ctx, req, sink, tool)
-	}
+	return r.executeRead(ctx, req, sink, tool)
 }
 
 // CheckToolAdmission applies the per-turn admission rule for a tool call
@@ -117,152 +66,93 @@ func CheckToolAdmission(req agent.ToolRuntimeRequest) error {
 	return nil
 }
 
-// ValidateToolArgs validates call arguments against the tool's input schema.
-func ValidateToolArgs(tool *Tool, args json.RawMessage) error {
-	return validateArgs(tool.Name, tool.InputSchema, args)
-}
-
 func stringInList(values []string, want string) bool {
 	return slices.Contains(values, want)
 }
 
-func (r *AgentToolRuntime) capabilityFilteredNames(ctx context.Context, filter []string, expandEmpty bool) []string {
-	if r == nil || r.Registry == nil || r.Deps == nil || r.Deps.CapabilityProvider == nil {
-		return filter
+func (r *AgentToolRuntime) executeRead(ctx context.Context, req agent.ToolRuntimeRequest, sink agent.SSESink, tool *Tool) (agent.ToolRuntimeResult, error) {
+	call := ReadRequest{
+		ToolExecutionRequest: toExecutionRequest(req, tool.AuditMode),
+		CanAsk:               sink != nil && r.Deps.Confirm != nil,
 	}
-	names := filter
-	if len(names) == 0 && expandEmpty {
-		names = r.Registry.sortedNames()
+	call.Args = stripExternalReadConsentArgs(req.Args)
+	if tool.ExternalRead != nil && tool.ExternalRead.Policy == ExternalReadPolicyManualConfirm {
+		released, result, err := r.releaseDeclaredExternalRead(ctx, req, call, sink, tool)
+		if released == nil {
+			return result, err
+		}
+		ctx = released
 	}
-	out := make([]string, 0, len(names))
-	seen := map[string]bool{}
-	for _, name := range names {
-		if seen[name] {
-			continue
-		}
-		seen[name] = true
-		tool, ok := r.Registry.Get(name)
-		if !ok {
-			continue
-		}
-		if reason, _ := toolCapabilityUnavailableReason(ctx, r.Deps, tool); reason == "" {
-			out = append(out, name)
-		}
+	outcome, err := r.Read(ctx, call)
+	if err != nil || outcome.Question == nil {
+		return outcome.Result, err
 	}
-	return out
+	question := outcome.Question
+	reason, confirmed, err := r.confirmExternalRead(ctx, req, question.Purpose, question.Summary, question.Preview, sink)
+	switch {
+	case err != nil:
+		return unansweredExternalRead(ctx, err)
+	case !confirmed:
+		return question.Decline(reason)
+	}
+	outcome, err = question.Approve(ctx)
+	return outcome.Result, err
 }
 
-func (r *AgentToolRuntime) executeGuardedRead(ctx context.Context, req agent.ToolRuntimeRequest, tool *Tool, args json.RawMessage, sink agent.SSESink, exec func(context.Context, json.RawMessage) (any, error)) (agent.ToolRuntimeResult, error) {
-	cleanArgs := stripExternalReadConsentArgs(args)
-	interactive := sink != nil && r.Deps != nil && r.Deps.Confirm != nil && (tool.AuditMode == "" || tool.AuditMode == AuditNone)
-
-	// Non-SSE fallback for declarative Tool.ExternalRead policies.
-	if !interactive {
-		if consentResult, ok, err := r.requireExternalReadConsent(ctx, req, tool, cleanArgs, args); ok || err != nil {
-			return runtimeResult(consentResult, agent.OutcomeBlocked, "confirmation_required"), err
+// releaseDeclaredExternalRead gets the consent for a tool that declares an
+// ExternalRead policy before the tool runs. It returns the context to run in,
+// or the result that stands in for the call.
+func (r *AgentToolRuntime) releaseDeclaredExternalRead(ctx context.Context, req agent.ToolRuntimeRequest, call ReadRequest, sink agent.SSESink, tool *Tool) (context.Context, agent.ToolRuntimeResult, error) {
+	if _, no := r.authorize(ctx, call.ToolExecutionRequest); no != nil {
+		return nil, refusedCall(no.err), no.err
+	}
+	if !call.CanAsk || (tool.AuditMode != "" && tool.AuditMode != AuditNone) {
+		consent, needed, err := r.requireExternalReadConsent(ctx, req, tool, call.Args, req.Args)
+		if needed || err != nil {
+			return nil, runtimeResult(consent, agent.OutcomeBlocked, "confirmation_required"), err
+		}
+		return ctx, agent.ToolRuntimeResult{}, nil
+	}
+	purpose := tool.ExternalRead.Purpose
+	if purpose == "" {
+		purpose = tool.Name
+	}
+	var args any
+	if len(call.Args) > 0 {
+		var parsed any
+		if json.Unmarshal(call.Args, &parsed) == nil {
+			args = sanitizeAuditValue(parsed)
 		}
 	}
-
-	// Atomically consume Tool.RateLimitPerHour ONCE before Pass 1 (never again in Pass 2).
-	var quota *ToolQuotaState
-	if tool.RateLimitPerHour > 0 {
-		state := r.toolQuotaLimiter().AllowContext(ctx, req.UserID, tool.Name, tool.RateLimitPerHour)
-		quota = &state
-		if !state.Allowed {
-			return runtimeResult(map[string]any{
-				"status":          "rate_limited",
-				"blocking_reason": "rate_limited",
-				"rate_limit":      state,
-			}, agent.OutcomeBlocked, "rate_limited"), nil
-		}
+	reason, confirmed, err := r.confirmExternalRead(ctx, req, purpose,
+		fmt.Sprintf("Run external query for %s (%s)?", tool.Name, purpose),
+		map[string]any{"kind": "external_read", "purpose": purpose, "tool": tool.Name, "args": args}, sink)
+	switch {
+	case err != nil:
+		result, err := unansweredExternalRead(ctx, err)
+		return nil, result, err
+	case !confirmed:
+		return nil, declinedRead(declinedExternalRead(reason, purpose)), nil
 	}
+	return withExternalReadApproval(ctx, tool.Name, purpose), agent.ToolRuntimeResult{}, nil
+}
 
-	// Interactive confirmation for declarative Tool.ExternalRead policies.
-	if interactive && tool.ExternalRead != nil && tool.ExternalRead.Policy == ExternalReadPolicyManualConfirm {
-		purpose := tool.ExternalRead.Purpose
-		if purpose == "" {
-			purpose = tool.Name
-		}
-		var sanitizedArgs any
-		if len(cleanArgs) > 0 {
-			var parsed any
-			if err := json.Unmarshal(cleanArgs, &parsed); err == nil {
-				sanitizedArgs = sanitizeAuditValue(parsed)
-			}
-		}
-		needed := &errExternalReadConfirmNeeded{
-			ToolName: tool.Name,
-			Purpose:  purpose,
-			Summary:  fmt.Sprintf("Run external query for %s (%s)?", tool.Name, purpose),
-			Preview: map[string]any{
-				"kind":    "external_read",
-				"purpose": purpose,
-				"tool":    tool.Name,
-				"args":    sanitizedArgs,
-			},
-		}
-		declined, confirmed, err := r.confirmExternalRead(ctx, req, needed, sink)
-		if err != nil {
-			if status := contextBlockStatus(ctx, err); status != "" {
-				return interruptedRead(status), nil
-			}
-			return agent.ToolRuntimeResult{}, err
-		}
-		if !confirmed {
-			if quota != nil {
-				declined = withToolQuotaState(declined, *quota)
-			}
-			return declinedRead(declined), nil
-		}
-		ctx = withExternalReadApproval(ctx, tool.Name, purpose)
-	}
-
-	// Pass 1: run with short tool I/O timeout; local hits return immediately with no prompt.
-	pass1Ctx := ctx
-	if interactive {
-		pass1Ctx = withInteractiveExternalConfirm(ctx)
-	}
-	result, err := r.executeReadWithTimeout(pass1Ctx, tool, cleanArgs, exec)
-
-	// Two-phase interactive confirmation if Pass 1 signaled an external read requiring consent.
-	var confirmNeeded *errExternalReadConfirmNeeded
-	if interactive && errors.As(err, &confirmNeeded) && confirmNeeded != nil {
-		declined, confirmed, confirmErr := r.confirmExternalRead(ctx, req, confirmNeeded, sink)
-		if confirmErr != nil {
-			if status := contextBlockStatus(ctx, confirmErr); status != "" {
-				return interruptedRead(status), nil
-			}
-			return agent.ToolRuntimeResult{}, confirmErr
-		}
-		if !confirmed {
-			if quota != nil {
-				declined = withToolQuotaState(declined, *quota)
-			}
-			return declinedRead(declined), nil
-		}
-		// Pass 2: run with one-shot approval and a fresh tool I/O timeout (no second ToolQuotaLimiter burn).
-		pass2Ctx := withExternalReadApproval(ctx, req.ToolName, confirmNeeded.Purpose)
-		result, err = r.executeReadWithTimeout(pass2Ctx, tool, cleanArgs, exec)
-	}
-
+func unansweredExternalRead(ctx context.Context, err error) (agent.ToolRuntimeResult, error) {
 	if status := contextBlockStatus(ctx, err); status != "" {
 		return interruptedRead(status), nil
 	}
-	if err != nil {
-		return agent.ToolRuntimeResult{}, err
-	}
-	if quota != nil {
-		result = withToolQuotaState(result, *quota)
-	}
-	return completedRead(tool, result), nil
+	return agent.ToolRuntimeResult{}, err
 }
 
+// confirmExternalRead asks the user through the stream and waits for the
+// answer. reason says why a lookup was not released.
 func (r *AgentToolRuntime) confirmExternalRead(
 	ctx context.Context,
 	req agent.ToolRuntimeRequest,
-	needed *errExternalReadConfirmNeeded,
+	purpose, summary string,
+	preview map[string]any,
 	sink agent.SSESink,
-) (declinedResult any, confirmed bool, err error) {
+) (reason string, confirmed bool, err error) {
 	expiresAt := time.Now().Add(5 * time.Minute)
 	// For external_read confirmations, the waiting goroutine retains cleanArgs
 	// in memory; persist empty args '{}' and a neutral summary so location
@@ -274,11 +164,11 @@ func (r *AgentToolRuntime) confirmExternalRead(
 		Kind:       agent.ConfirmKindExternalRead,
 		Tool:       req.ToolName,
 		Args:       json.RawMessage(`{}`),
-		Summary:    needed.Purpose,
+		Summary:    purpose,
 		ExpiresAt:  expiresAt,
 	})
 	if regErr != nil {
-		return nil, false, regErr
+		return "", false, regErr
 	}
 
 	cancelPending := func() {
@@ -292,12 +182,12 @@ func (r *AgentToolRuntime) confirmExternalRead(
 		ID:         req.MessageID,
 		ToolCallID: req.ToolCallID,
 		Tool:       req.ToolName,
-		Summary:    needed.Summary,
-		Preview:    needed.Preview,
+		Summary:    summary,
+		Preview:    preview,
 		ExpiresAt:  &expiresAt,
 	}); sendErr != nil {
 		cancelPending()
-		return nil, false, sendErr
+		return "", false, sendErr
 	}
 
 	ticker := time.NewTicker(15 * time.Second)
@@ -306,7 +196,7 @@ func (r *AgentToolRuntime) confirmExternalRead(
 		select {
 		case <-ctx.Done():
 			cancelPending()
-			return nil, false, ctx.Err()
+			return "", false, ctx.Err()
 		case <-ticker.C:
 			_ = sink.WriteRaw(": waiting_for_confirmation\n\n")
 		case resp := <-respCh:
@@ -318,12 +208,12 @@ func (r *AgentToolRuntime) confirmExternalRead(
 					Tool:       req.ToolName,
 				}); sendErr != nil {
 					cancelPending()
-					return nil, false, sendErr
+					return "", false, sendErr
 				}
 				detachCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 				r.Deps.Confirm.MarkConsumed(detachCtx, req.SessionID, req.ToolCallID)
 				cancel()
-				return nil, true, nil
+				return "", true, nil
 			}
 			reason := resp.Source
 			if reason == "" {
@@ -336,15 +226,9 @@ func (r *AgentToolRuntime) confirmExternalRead(
 				Tool:       req.ToolName,
 				Reason:     reason,
 			}); sendErr != nil {
-				return nil, false, sendErr
+				return "", false, sendErr
 			}
-			return map[string]any{
-				"status":          "declined",
-				"detail_status":   "user_declined_external_read",
-				"blocking_reason": "user_declined",
-				"reason":          reason,
-				"purpose":         needed.Purpose,
-			}, false, nil
+			return reason, false, nil
 		}
 	}
 }
@@ -379,50 +263,8 @@ func (r *AgentToolRuntime) requireExternalReadConsent(ctx context.Context, req a
 	}, true, nil
 }
 
-func (r *AgentToolRuntime) executeReadWithTimeout(ctx context.Context, tool *Tool, args json.RawMessage, exec func(context.Context, json.RawMessage) (any, error)) (any, error) {
-	execCtx := ctx
-	cancel := func() {}
-	if tool.Timeout > 0 {
-		execCtx, cancel = context.WithTimeout(ctx, tool.Timeout)
-	}
-	defer cancel()
-
-	type readResult struct {
-		result any
-		err    error
-	}
-	done := make(chan readResult, 1)
-	go func() {
-		result, err := exec(execCtx, args)
-		done <- readResult{result: result, err: err}
-	}()
-
-	select {
-	case out := <-done:
-		return out.result, out.err
-	case <-execCtx.Done():
-		return nil, execCtx.Err()
-	}
-}
-
-func contextBlockStatus(parent context.Context, err error) string {
-	if err == nil {
-		return ""
-	}
-	if errors.Is(err, context.Canceled) {
-		return "cancelled"
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		if parent != nil && errors.Is(parent.Err(), context.Canceled) {
-			return "cancelled"
-		}
-		return "timed_out"
-	}
-	return ""
-}
-
 func (r *AgentToolRuntime) PublicToolCallArgs(toolName string, args json.RawMessage) (json.RawMessage, bool) {
-	if r == nil || r.Registry == nil {
+	if r == nil || r.Gateway == nil || r.Registry == nil {
 		return nil, false
 	}
 	tool, ok := r.Registry.Get(toolName)
@@ -442,43 +284,8 @@ func (r *AgentToolRuntime) PublicToolCallArgs(toolName string, args json.RawMess
 	return nil, false
 }
 
-func (r *AgentToolRuntime) executeAuditedRead(ctx context.Context, req agent.ToolRuntimeRequest, tool *Tool) (any, error) {
-	if r == nil || r.Deps == nil || r.Deps.DB == nil || r.Deps.Audit == nil {
-		return nil, fmt.Errorf("audited read tool requires audit storage")
-	}
-	args := req.Args
-	var tables []string
-	if tool.Name == "run_sql" {
-		args, tables = runSQLAuditArgs(req.Args)
-	}
-	claimed, row, err := r.Deps.Audit.ClaimPending(ctx, databaseAgentAuditRow(req, tool.Name, args))
-	if err != nil {
-		return nil, err
-	}
-	// Audited reads never reuse an earlier call, even with identical arguments.
-	if !claimed || row == nil || row.ResultStatus != "pending" {
-		return nil, agent.ErrReadAuditConflict
-	}
-	result, execErr := r.Registry.ExecuteRead(ctx, r.Deps, req.UserID, req.ToolName, req.Args)
-	status := "executed"
-	if execErr != nil {
-		status = "error"
-	}
-	detail := json.RawMessage(nil)
-	if tool.Name == "run_sql" {
-		detail = runSQLAuditDetail(tables, runSQLResultRowCount(result), execErr)
-	}
-	// The reservation is already committed, even if the read was cancelled.
-	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	if err := r.Deps.Audit.CompleteRead(auditCtx, req.UserID, row.ID, status, detail); err != nil {
-		return nil, err
-	}
-	return result, execErr
-}
-
-func (r *AgentToolRuntime) executeConfirmedWrite(ctx context.Context, req agent.ToolRuntimeRequest, sink agent.SSESink, tool *Tool) (agent.ToolRuntimeResult, error) {
-	prepared, err := r.Envelope.PrepareAction(ctx, ConfirmableActionRequest{
+func (r *AgentToolRuntime) executeConfirmedWrite(ctx context.Context, req agent.ToolRuntimeRequest, sink agent.SSESink) (agent.ToolRuntimeResult, error) {
+	prepared, err := r.PrepareAction(ctx, ConfirmableActionRequest{
 		UserID:     req.UserID,
 		SessionID:  req.SessionID,
 		ToolCallID: req.ToolCallID,
@@ -496,10 +303,10 @@ func (r *AgentToolRuntime) executeConfirmedWrite(ctx context.Context, req agent.
 				QuestionParams: params,
 			}, nil
 		}
-		return agent.ToolRuntimeResult{}, err
+		return refusedCall(err), err
 	}
 	if prepared.Status != ActionStatusPending {
-		status, err := r.Envelope.GetActionStatus(ctx, prepared.ActionID, req.UserID)
+		status, err := r.GetActionStatus(ctx, prepared.ActionID, req.UserID)
 		if err != nil {
 			return agent.ToolRuntimeResult{}, err
 		}
@@ -530,7 +337,7 @@ func (r *AgentToolRuntime) executeConfirmedWrite(ctx context.Context, req agent.
 	}); err != nil {
 		detachCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		_ = r.Envelope.RecordDeclinedAction(detachCtx, prepared.ActionID, req.UserID, "cancelled")
+		_ = r.RecordDeclinedAction(detachCtx, prepared.ActionID, req.UserID, "cancelled")
 		return agent.ToolRuntimeResult{}, err
 	}
 
@@ -541,7 +348,7 @@ func (r *AgentToolRuntime) executeConfirmedWrite(ctx context.Context, req agent.
 		case <-ctx.Done():
 			detachCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
-			_ = r.Envelope.RecordDeclined(detachCtx, toExecutionRequest(req, AuditWrite), "cancelled")
+			_ = r.RecordDeclined(detachCtx, toExecutionRequest(req, AuditWrite), "cancelled")
 			return agent.ToolRuntimeResult{}, ctx.Err()
 		case <-ticker.C:
 			_ = sink.WriteRaw(": waiting_for_confirmation\n\n")
@@ -553,7 +360,7 @@ func (r *AgentToolRuntime) executeConfirmedWrite(ctx context.Context, req agent.
 					if r.Deps != nil && r.Deps.Confirm != nil {
 						r.Deps.Confirm.CancelAction(prepared.ActionID)
 					}
-					_ = r.Envelope.RecordDeclinedAction(detachCtx, prepared.ActionID, req.UserID, "cancelled")
+					_ = r.RecordDeclinedAction(detachCtx, prepared.ActionID, req.UserID, "cancelled")
 					return agent.ToolRuntimeResult{}, err
 				}
 				return r.executeWrite(ctx, prepared.ActionID, req.UserID)
@@ -562,7 +369,7 @@ func (r *AgentToolRuntime) executeConfirmedWrite(ctx context.Context, req agent.
 			if reason == "" {
 				reason = "declined"
 			}
-			if err := r.Envelope.RecordDeclinedAction(ctx, prepared.ActionID, req.UserID, reason); err != nil {
+			if err := r.RecordDeclinedAction(ctx, prepared.ActionID, req.UserID, reason); err != nil {
 				return agent.ToolRuntimeResult{}, err
 			}
 			if err := sink.Send(agent.SSEEvent{Type: agent.EventToolDeclined, ID: req.MessageID, ToolCallID: req.ToolCallID, Tool: req.ToolName, Reason: reason}); err != nil {
@@ -604,21 +411,11 @@ func (r *AgentToolRuntime) autoConfirmWrite(ctx context.Context, req agent.ToolR
 		detachCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		r.Deps.Confirm.CancelAction(prepared.ActionID)
-		_ = r.Envelope.RecordDeclinedAction(detachCtx, prepared.ActionID, req.UserID, "cancelled")
+		_ = r.RecordDeclinedAction(detachCtx, prepared.ActionID, req.UserID, "cancelled")
 		return agent.ToolRuntimeResult{}, true, err
 	}
 	result, err := r.executeWrite(ctx, prepared.ActionID, req.UserID)
 	return result, true, err
-}
-
-func databaseAgentAuditRow(req agent.ToolRuntimeRequest, toolName string, args json.RawMessage) database.AgentAuditRow {
-	return database.AgentAuditRow{
-		UserID:     req.UserID,
-		SessionID:  req.SessionID,
-		ToolCallID: req.ToolCallID,
-		ToolName:   toolName,
-		Args:       args,
-	}
 }
 
 func toExecutionRequest(req agent.ToolRuntimeRequest, mode AuditMode) ToolExecutionRequest {
@@ -761,21 +558,7 @@ func (l *ToolQuotaLimiter) AllowContext(ctx context.Context, userID, toolName st
 	}
 }
 
-func (r *AgentToolRuntime) toolQuotaLimiter() *ToolQuotaLimiter {
-	if r.Limiter == nil {
-		var db *database.DB
-		if r.Deps != nil {
-			db = r.Deps.DB
-		}
-		r.Limiter = NewToolQuotaLimiterWithDB(db)
-	}
-	return r.Limiter
-}
-
 func (r *AgentToolRuntime) externalConsentManager() *ExternalReadConsentManager {
-	if r.Deps == nil {
-		r.Deps = &Deps{}
-	}
 	if r.Deps.ExternalConsent == nil {
 		r.Deps.ExternalConsent = NewExternalReadConsentManager(0)
 	}

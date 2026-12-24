@@ -9,6 +9,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	agenttools "github.com/skadia-app/skadia/services/api/internal/agent/tools"
 	"github.com/skadia-app/skadia/services/api/internal/config"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
@@ -29,17 +30,6 @@ func wireAgent(h *handler.Handler, cfg *config.Config) {
 		slog.Warn("agent skills load failed; continuing without skill context", "error", err)
 		agentSkills = map[string]*agent.Skill{}
 	}
-	agentPrefs := &agent.PreferenceLoader{LoadFunc: func(ctx context.Context, userID string) (*agent.ChatPreferences, error) {
-		prefs, err := db.GetChatPrefs(ctx, userID)
-		if err != nil {
-			return nil, err
-		}
-		return &agent.ChatPreferences{
-			ChatExposeDocumentExtractedData: prefs.ExposeDocumentExtractedData,
-			ChatWriteToolsEnabled:           prefs.ChatWriteToolsEnabled,
-			ChatAllowedWriteTools:           prefs.ChatAllowedWriteTools,
-		}, nil
-	}}
 	toolRegistry := agenttools.NewRegistry()
 	agenttools.RegisterAll(toolRegistry)
 	toolDeps := &agenttools.Deps{
@@ -59,17 +49,15 @@ func wireAgent(h *handler.Handler, cfg *config.Config) {
 		SQLAgent:           agent.NewSQLAgent(db),
 		Audit:              agent.NewAuditWriter(db),
 		Confirm:            confirmMgr,
-		Preferences:        agentPrefs,
+		Access:             assistantAccess(db),
 	}
-	toolEnvelope := agenttools.NewExecutionEnvelope(toolRegistry, toolDeps)
 	chatTrustStore := agent.NewPostgresTrustStore(db)
 	chatAgent := agent.New(agent.Config{
 		DB:             db,
 		LLMResolver:    llmResolver,
 		ProfileStore:   db,
-		Preferences:    agentPrefs,
 		Skills:         agentSkills,
-		Tools:          agenttools.NewAgentToolRuntime(toolRegistry, toolDeps, toolEnvelope),
+		Tools:          agenttools.NewAgentToolRuntime(agenttools.NewGateway(toolRegistry, toolDeps)),
 		DefaultProfile: "auto",
 		TrustStore:     chatTrustStore,
 	})
@@ -84,6 +72,25 @@ func wireAgent(h *handler.Handler, cfg *config.Config) {
 	// is only called per request, after startup wiring is complete.
 	toolDeps.CapabilityProvider = h.RuntimeCapabilities
 	toolDeps.RouteGoalSuggester = routeGoalSuggester(h)
+}
+
+// assistantAccess reads the rights of the assistant from the user's chat
+// settings, which decide about writes and the text of documents. All data
+// areas are readable.
+func assistantAccess(db *database.DB) agent.AccessLoader {
+	return func(ctx context.Context, userID string) (*agent.AccessSettings, error) {
+		prefs, err := db.GetChatPrefs(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+		settings := agent.DefaultAccessSettings()
+		if prefs.ExposeDocumentExtractedData {
+			settings.ReadScopes = append(settings.ReadScopes, agent.ScopeDocumentsText)
+		}
+		settings.WriteEnabled = prefs.ChatWriteToolsEnabled
+		settings.AllowedWriteTools = prefs.ChatAllowedWriteTools
+		return &settings, nil
+	}
 }
 
 func routeGoalSuggester(h *handler.Handler) agenttools.RouteGoalSuggester {

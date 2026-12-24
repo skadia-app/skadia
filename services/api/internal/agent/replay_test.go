@@ -98,7 +98,7 @@ func TestBuildConversationReplaysCompleteStepsOfLastTurns(t *testing.T) {
 		{Role: "user", Content: "u3"},
 		{Role: "assistant", Content: "a3", ToolSteps: [][]HistoryToolCall{step("aggregate_stats", `{"s":3}`)}},
 	}
-	allowed := func(name string) bool { return name != "get_gear_documents" }
+	allowed := func(name string, _ json.RawMessage) bool { return name != "get_gear_documents" }
 	msgs := buildConversation("sys", history, "now", 20, replayOptions{Turns: 2, Allowed: allowed})
 
 	var got []string
@@ -157,7 +157,7 @@ func TestBuildConversationWithoutReplayTurns(t *testing.T) {
 		{Role: "user", Content: "u1"},
 		{Role: "assistant", Content: "a1", ToolSteps: [][]HistoryToolCall{{{Tool: "gear_list", Result: "{}"}}}},
 	}
-	msgs := buildConversation("sys", history, "now", 20, replayOptions{Turns: 0, Allowed: func(string) bool { return true }})
+	msgs := buildConversation("sys", history, "now", 20, replayOptions{Turns: 0, Allowed: func(string, json.RawMessage) bool { return true }})
 	for _, m := range msgs {
 		if len(m.ToolCalls) > 0 || m.Role == "tool" {
 			t.Fatalf("replayed although Turns is 0: %+v", msgs)
@@ -171,7 +171,7 @@ func TestTrimReplayToContextDropsReplayBeforeHistory(t *testing.T) {
 		{Role: "user", Content: "u1"},
 		{Role: "assistant", Content: "a1", ToolSteps: [][]HistoryToolCall{{{Tool: "gear_list", Result: big}}, {{Tool: "find_gear", Result: big}}}},
 	}
-	msgs := buildConversation("sys", history, "now", 20, replayOptions{Turns: 1, Allowed: func(string) bool { return true }})
+	msgs := buildConversation("sys", history, "now", 20, replayOptions{Turns: 1, Allowed: func(string, json.RawMessage) bool { return true }})
 	full := estimatedRequestTokens(msgs, nil, 0)
 	// Room for everything but one replayed step.
 	trimmed := trimReplayToContext(msgs, nil, 0, full-500)
@@ -227,9 +227,10 @@ func TestExposureReplayAllowedFollowsCatalog(t *testing.T) {
 	state := &exposureState{catalog: ToolCatalog{Visible: []ToolInfo{
 		{Name: "gear_list"},
 		{Name: "get_gear_documents", NoReplay: true},
+		{Name: "resolve_entity", ReplayCall: func(json.RawMessage) bool { return false }},
 	}}}
-	for name, want := range map[string]bool{"gear_list": true, "get_gear_documents": false, "hidden_tool": false} {
-		if got := state.replayAllowed(name); got != want {
+	for name, want := range map[string]bool{"gear_list": true, "get_gear_documents": false, "resolve_entity": false, "hidden_tool": false} {
+		if got := state.replayAllowed(name, json.RawMessage(`{}`)); got != want {
 			t.Errorf("replayAllowed(%s) = %v, want %v", name, got, want)
 		}
 	}

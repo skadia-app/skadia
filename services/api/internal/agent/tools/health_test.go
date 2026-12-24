@@ -187,28 +187,13 @@ func TestLegacyHealthAliasesRemoved(t *testing.T) {
 func healthWriteEnvelope(t *testing.T, pool *pgxpool.Pool, userID string) *ExecutionEnvelope {
 	t.Helper()
 	db := &database.DB{Pool: pool}
-	if _, err := db.UpsertChatPrefs(context.Background(), userID, database.ChatUserPreferences{
-		ChatWriteToolsEnabled: true,
-		ChatAllowedWriteTools: []string{"record_health_metric"},
-	}); err != nil {
-		t.Fatalf("upsert chat prefs: %v", err)
-	}
 	reg := NewRegistry()
 	reg.Register(RecordHealthMetricTool())
 	return NewExecutionEnvelope(reg, &Deps{
 		DB:      db,
 		Audit:   agent.NewAuditWriter(db),
 		Confirm: agent.NewConfirmationManager(5 * time.Minute),
-		Preferences: &agent.PreferenceLoader{LoadFunc: func(ctx context.Context, userID string) (*agent.ChatPreferences, error) {
-			prefs, err := db.GetChatPrefs(ctx, userID)
-			if err != nil {
-				return nil, err
-			}
-			return &agent.ChatPreferences{
-				ChatWriteToolsEnabled: prefs.ChatWriteToolsEnabled,
-				ChatAllowedWriteTools: prefs.ChatAllowedWriteTools,
-			}, nil
-		}},
+		Access:  grantedAccess("record_health_metric"),
 	})
 }
 

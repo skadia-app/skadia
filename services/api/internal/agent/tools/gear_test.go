@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
@@ -47,11 +48,6 @@ func TestEscapeLikePrefixEscapesWildcardsBeforeAppendingPrefixWildcard(t *testin
 
 func TestGetGearDocumentsIncludesExtractedDataAndCostSummaryWhenOptedIn(t *testing.T) {
 	fx := newGearToolFixture(t)
-	if _, err := fx.db.UpsertChatPrefs(context.Background(), fx.userID, database.ChatUserPreferences{
-		ExposeDocumentExtractedData: true,
-	}); err != nil {
-		t.Fatalf("upsert chat prefs: %v", err)
-	}
 	docID := uuid.NewString()
 	_, err := fx.pool.Exec(context.Background(), `
 		INSERT INTO gear_documents
@@ -66,7 +62,7 @@ func TestGetGearDocumentsIncludesExtractedDataAndCostSummaryWhenOptedIn(t *testi
 		t.Fatalf("insert gear document: %v", err)
 	}
 
-	got, err := executeGetGearDocuments(context.Background(), &Deps{DB: fx.db}, fx.userID, json.RawMessage(`{"gear_id":"`+fx.gearID+`"}`))
+	got, err := executeGetGearDocuments(reading(t.Context(), agent.ScopeDocumentsText), &Deps{DB: fx.db}, fx.userID, json.RawMessage(`{"gear_id":"`+fx.gearID+`"}`))
 	if err != nil {
 		t.Fatalf("executeGetGearDocuments: %v", err)
 	}
@@ -117,11 +113,6 @@ func TestGetGearDocumentsHidesExtractedDataByDefault(t *testing.T) {
 
 func TestGetGearDocumentsHidesExtractedDataWhenOptedOut(t *testing.T) {
 	fx := newGearToolFixture(t)
-	if _, err := fx.db.UpsertChatPrefs(context.Background(), fx.userID, database.ChatUserPreferences{
-		ExposeDocumentExtractedData: false,
-	}); err != nil {
-		t.Fatalf("upsert chat prefs: %v", err)
-	}
 	_, err := fx.pool.Exec(context.Background(), `
 		INSERT INTO gear_documents
 			(id, user_id, gear_id, doc_type, original_filename, content_type, file_size_bytes,
@@ -135,7 +126,7 @@ func TestGetGearDocumentsHidesExtractedDataWhenOptedOut(t *testing.T) {
 		t.Fatalf("insert gear document: %v", err)
 	}
 
-	got, err := executeGetGearDocuments(context.Background(), &Deps{DB: fx.db}, fx.userID, json.RawMessage(`{"gear_id":"`+fx.gearID+`"}`))
+	got, err := executeGetGearDocuments(reading(t.Context()), &Deps{DB: fx.db}, fx.userID, json.RawMessage(`{"gear_id":"`+fx.gearID+`"}`))
 	if err != nil {
 		t.Fatalf("executeGetGearDocuments: %v", err)
 	}

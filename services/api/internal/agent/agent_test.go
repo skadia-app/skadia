@@ -67,14 +67,10 @@ func TestAgentStreamExecutesToolCallThenStreamsFinalAnswer(t *testing.T) {
 }
 
 func TestAgentStreamUserQuestionHardStopsAfterToolResult(t *testing.T) {
-	runtime := &fakeToolRuntime{result: ToolRuntimeResult{AskUser: true, Question: "Tag anlegen?"}}
+	runtime := &fakeToolRuntime{result: ToolRuntimeResult{AskUser: true, Question: "Tag anlegen?"}, writes: []string{"tag_activity"}}
 	agent := New(Config{
 		LLMResolver: NewLLMResolver(fakeLLMConfigStore{}, LLMResolverConfig{BaseURL: "http://llm.test/v1", APIKey: "key", Model: "model"}),
 		Tools:       runtime,
-		Preferences: &PreferenceLoader{Defaults: ChatPreferences{
-			ChatWriteToolsEnabled: true,
-			ChatAllowedWriteTools: []string{"tag_activity"},
-		}},
 		StreamChat: func(ctx context.Context, cfg LLMConfig, params llmwire.ChatRequest) ChatStream {
 			return &fakeStream{events: []llmwire.ChatStreamEvent{{
 				ToolCalls: []llmwire.ToolCallDelta{{
@@ -97,15 +93,11 @@ func TestAgentStreamUserQuestionHardStopsAfterToolResult(t *testing.T) {
 }
 
 func TestAgentStreamUserQuestionSkipsRemainingSameTurnToolCalls(t *testing.T) {
-	runtime := &fakeToolRuntime{result: ToolRuntimeResult{AskUser: true, Question: "Tag anlegen?"}}
+	runtime := &fakeToolRuntime{result: ToolRuntimeResult{AskUser: true, Question: "Tag anlegen?"}, writes: []string{"tag_activity"}}
 	streamCalls := 0
 	agent := New(Config{
 		LLMResolver: NewLLMResolver(fakeLLMConfigStore{}, LLMResolverConfig{BaseURL: "http://llm.test/v1", APIKey: "key", Model: "model"}),
 		Tools:       runtime,
-		Preferences: &PreferenceLoader{Defaults: ChatPreferences{
-			ChatWriteToolsEnabled: true,
-			ChatAllowedWriteTools: []string{"tag_activity"},
-		}},
 		StreamChat: func(ctx context.Context, cfg LLMConfig, params llmwire.ChatRequest) ChatStream {
 			streamCalls++
 			if streamCalls > 1 {
@@ -894,41 +886,36 @@ type fakeToolRuntime struct {
 	publicArgsAllow bool
 	defs            []llmwire.ToolDefinition
 	defsByName      map[string]llmwire.ToolDefinition
+	// writes are the write tools the user enabled.
+	writes []string
 }
 
-func (r *fakeToolRuntime) AddEnabledWriteTools(filter []string, prefs *ChatPreferences) []string {
-	return filter
-}
-
-func (r *fakeToolRuntime) Definitions(filter []string, prefs *ChatPreferences) []llmwire.ToolDefinition {
-	if len(filter) == 0 && r.defsByName != nil {
-		filter = slices.Sorted(maps.Keys(r.defsByName))
-	}
-	if len(filter) == 0 && len(r.defs) == 0 {
-		// Without explicit definitions the fake offers the core read tools
-		// and the write tools the user enabled.
-		filter = unroutedCoreReadTools(&ModelProfile{EnableSQLAgent: true})
-		if prefs != nil && prefs.ChatWriteToolsEnabled {
-			filter = append(filter, prefs.ChatAllowedWriteTools...)
-		}
-	}
+// ToolCatalog offers defsByName, else defs, else the core read tools and the
+// write tools the user enabled.
+func (r *fakeToolRuntime) ToolCatalog(_ context.Context, req ToolCatalogRequest) ToolCatalog {
+	defs := r.defs
 	if r.defsByName != nil {
-		out := make([]llmwire.ToolDefinition, 0, len(filter))
-		for _, name := range filter {
-			if def, ok := r.defsByName[name]; ok {
-				out = append(out, def)
-			}
+		defs = slices.Collect(maps.Values(r.defsByName))
+	} else if len(defs) == 0 {
+		for _, name := range append(unroutedCoreReadTools(&ModelProfile{EnableSQLAgent: true}), r.writes...) {
+			defs = append(defs, llmwire.ToolDefinition{Name: name, Description: name, InputSchema: json.RawMessage(`{"type":"object"}`)})
 		}
-		return out
 	}
-	if len(r.defs) == 0 && len(filter) > 0 {
-		out := make([]llmwire.ToolDefinition, 0, len(filter))
-		for _, name := range filter {
-			out = append(out, llmwire.ToolDefinition{Name: name, Description: name, InputSchema: json.RawMessage(`{"type":"object"}`)})
+	return plainCatalog(defs, req)
+}
+
+// plainCatalog lists definitions without areas or rights.
+func plainCatalog(defs []llmwire.ToolDefinition, req ToolCatalogRequest) ToolCatalog {
+	catalog := ToolCatalog{Unavailable: map[string]string{}, Areas: []ToolArea{{Name: "other", Description: "Tools"}}}
+	for _, def := range defs {
+		if def.Name == "run_sql" && !req.SQLEnabled {
+			catalog.Unavailable[def.Name] = ToolUnavailableDisabledByUser
+			continue
 		}
-		return out
+		catalog.Visible = append(catalog.Visible, ToolInfo{Name: def.Name, Area: "other", Summary: truncate(def.Description, 90), Definition: def})
 	}
-	return r.defs
+	slices.SortFunc(catalog.Visible, func(x, y ToolInfo) int { return strings.Compare(x.Name, y.Name) })
+	return catalog
 }
 
 func (r *fakeToolRuntime) Execute(ctx context.Context, req ToolRuntimeRequest, sink SSESink) (ToolRuntimeResult, error) {
@@ -947,12 +934,8 @@ type fakeToolRuntimeNoPublicArgs struct {
 	result ToolRuntimeResult
 }
 
-func (r *fakeToolRuntimeNoPublicArgs) AddEnabledWriteTools(filter []string, prefs *ChatPreferences) []string {
-	return filter
-}
-
-func (r *fakeToolRuntimeNoPublicArgs) Definitions(filter []string, prefs *ChatPreferences) []llmwire.ToolDefinition {
-	return (&fakeToolRuntime{}).Definitions(filter, prefs)
+func (r *fakeToolRuntimeNoPublicArgs) ToolCatalog(ctx context.Context, req ToolCatalogRequest) ToolCatalog {
+	return (&fakeToolRuntime{writes: []string{"create_gear"}}).ToolCatalog(ctx, req)
 }
 
 func (r *fakeToolRuntimeNoPublicArgs) Execute(ctx context.Context, req ToolRuntimeRequest, sink SSESink) (ToolRuntimeResult, error) {

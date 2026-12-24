@@ -356,7 +356,7 @@ func TestPlanRouteBetweenCoverageAcceptsOwnedUserLocationRefs(t *testing.T) {
 	}))
 	defer server.Close()
 
-	result, err := executePlanRouteBetween(context.Background(), &Deps{BRouterURL: server.URL, BRouterSegmentsDir: segmentsDir}, userID, json.RawMessage(`{
+	result, err := executePlanRouteBetween(reading(t.Context()), &Deps{BRouterURL: server.URL, BRouterSegmentsDir: segmentsDir}, userID, json.RawMessage(`{
 		"from": {"ref": "`+startRef+`"},
 		"to": {"lat": 48.1, "lng": 11.2},
 		"profile_key": "hiking-mountain"
