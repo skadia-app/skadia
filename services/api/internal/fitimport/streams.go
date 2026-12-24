@@ -53,92 +53,10 @@ func ExtractStreams(records []*mesgdef.Record, fieldDescs []*mesgdef.FieldDescri
 			Time: rec.Timestamp,
 		}
 
-		// GPS coordinates (semicircles → degrees)
-		if rec.PositionLat != invalidSint32 && rec.PositionLong != invalidSint32 {
-			lat := float64(rec.PositionLat) * semicirclesToDegrees
-			lng := float64(rec.PositionLong) * semicirclesToDegrees
-			if activityutil.IsValidGPSCoord(lat, lng) {
-				sp.Lat = &lat
-				sp.Lng = &lng
-			}
-		}
-
-		// Altitude (EnhancedAltitude: uint32, Scale: 5, Offset: 500)
-		if rec.EnhancedAltitude != 0xFFFFFFFF && rec.EnhancedAltitude != 0 {
-			alt := float64(rec.EnhancedAltitude)/5.0 - 500.0
-			sp.AltitudeM = &alt
-		} else if rec.Altitude != 0xFFFF {
-			alt := float64(rec.Altitude)/5.0 - 500.0
-			if alt > -500 && alt < 10000 {
-				sp.AltitudeM = &alt
-			}
-		}
-
-		// Speed (EnhancedSpeed: uint32, Scale: 1000)
-		if rec.EnhancedSpeed != 0xFFFFFFFF && rec.EnhancedSpeed != 0 {
-			spd := float64(rec.EnhancedSpeed) / 1000.0
-			sp.SpeedMS = &spd
-		} else if rec.Speed != 0xFFFF {
-			spd := float64(rec.Speed) / 1000.0
-			sp.SpeedMS = &spd
-		}
-
-		// Distance (uint32, Scale: 100)
-		// An explicit starting zero anchors the first distance interval.
-		if rec.Distance != 0xFFFFFFFF && (rec.Distance != 0 || len(streams) == 0) {
-			dist := float64(rec.Distance) / 100.0
-			sp.DistanceM = &dist
-		}
-
-		// Heart rate
-		if rec.HeartRate != 0xFF && rec.HeartRate != 0 {
-			hr := int16(rec.HeartRate)
-			sp.HeartRate = &hr
-		}
-
-		// Power. Zero is a measurement: freewheeling counts in averages.
-		// The upper half of the range is no plausible power; its top is the
-		// marker for an invalid value.
-		if rec.Power <= math.MaxInt16 {
-			pw := int16(rec.Power)
-			sp.PowerW = &pw
-		}
-
-		// Cadence. Zero is a measurement: coasting or standing still.
-		if rec.Cadence != basetype.Uint8Invalid {
-			cad := int16(rec.Cadence)
-			sp.Cadence = &cad
-		}
-
-		// Temperature
-		if rec.Temperature != 0x7F {
-			temp := int16(rec.Temperature)
-			sp.TemperatureC = &temp
-		}
-
-		// Running Dynamics — Ground Contact Time (StanceTime: uint16, Scale: 10, Units: ms)
-		if rec.StanceTime != 0xFFFF && rec.StanceTime != 0 {
-			gct := int16(rec.StanceTimeScaled()) // ms
-			sp.GroundContactTimeMs = &gct
-		}
-
-		// Running Dynamics — Vertical Oscillation (uint16, Scale: 10, Units: mm)
-		if rec.VerticalOscillation != 0xFFFF && rec.VerticalOscillation != 0 {
-			vo := int16(rec.VerticalOscillationScaled()) // mm
-			sp.VerticalOscillationMm = &vo
-		}
-
-		// Running Dynamics — Stance Time Percent (uint16, Scale: 100, Units: %)
-		if rec.StanceTimePercent != 0xFFFF && rec.StanceTimePercent != 0 {
-			stp := float32(rec.StanceTimePercentScaled()) // %
-			sp.StanceTimePercent = &stp
-		}
-
-		// Left/Right Balance — mask out the "left" bit (bit 7); value 0–100 = left%
-		if uint8(rec.LeftRightBalance) != 0xFF {
-			lrb := int16(uint8(rec.LeftRightBalance) & 0x7F)
-			sp.LeftRightBalance = &lrb
-		}
+		applyRecordPosition(&sp, rec)
+		applyRecordMotion(&sp, rec, len(streams) == 0)
+		applyRecordSensors(&sp, rec)
+		applyRecordRunningDynamics(&sp, rec)
 
 		// --- FIT SDK — Terrain & Movement ---
 
@@ -627,6 +545,108 @@ func ExtractStreams(records []*mesgdef.Record, fieldDescs []*mesgdef.FieldDescri
 
 	consolidated := activityutil.ConsolidateParsedStreams(streams, activityutil.ConflictLastNonNil)
 	return activityutil.FillMissingDistanceAndSpeed(activityutil.FixDistanceResets(consolidated.Points))
+}
+
+// applyRecordPosition sets the GPS position of a record.
+func applyRecordPosition(sp *model.StreamPoint, rec *mesgdef.Record) {
+	// GPS coordinates (semicircles → degrees)
+	if rec.PositionLat != invalidSint32 && rec.PositionLong != invalidSint32 {
+		lat := float64(rec.PositionLat) * semicirclesToDegrees
+		lng := float64(rec.PositionLong) * semicirclesToDegrees
+		if activityutil.IsValidGPSCoord(lat, lng) {
+			sp.Lat = &lat
+			sp.Lng = &lng
+		}
+	}
+}
+
+// applyRecordMotion sets altitude, speed and distance of a record. first
+// marks the first kept record of the stream.
+func applyRecordMotion(sp *model.StreamPoint, rec *mesgdef.Record, first bool) {
+	// Altitude (EnhancedAltitude: uint32, Scale: 5, Offset: 500)
+	if rec.EnhancedAltitude != 0xFFFFFFFF && rec.EnhancedAltitude != 0 {
+		alt := float64(rec.EnhancedAltitude)/5.0 - 500.0
+		sp.AltitudeM = &alt
+	} else if rec.Altitude != 0xFFFF {
+		alt := float64(rec.Altitude)/5.0 - 500.0
+		if alt > -500 && alt < 10000 {
+			sp.AltitudeM = &alt
+		}
+	}
+
+	// Speed (EnhancedSpeed: uint32, Scale: 1000)
+	if rec.EnhancedSpeed != 0xFFFFFFFF && rec.EnhancedSpeed != 0 {
+		spd := float64(rec.EnhancedSpeed) / 1000.0
+		sp.SpeedMS = &spd
+	} else if rec.Speed != 0xFFFF {
+		spd := float64(rec.Speed) / 1000.0
+		sp.SpeedMS = &spd
+	}
+
+	// Distance (uint32, Scale: 100)
+	// An explicit starting zero anchors the first distance interval.
+	if rec.Distance != 0xFFFFFFFF && (rec.Distance != 0 || first) {
+		dist := float64(rec.Distance) / 100.0
+		sp.DistanceM = &dist
+	}
+}
+
+// applyRecordSensors sets heart rate, power, cadence, temperature and
+// left/right balance of a record.
+func applyRecordSensors(sp *model.StreamPoint, rec *mesgdef.Record) {
+	// Heart rate
+	if rec.HeartRate != 0xFF && rec.HeartRate != 0 {
+		hr := int16(rec.HeartRate)
+		sp.HeartRate = &hr
+	}
+
+	// Power. Zero is a measurement: freewheeling counts in averages.
+	// The upper half of the range is no plausible power; its top is the
+	// marker for an invalid value.
+	if rec.Power <= math.MaxInt16 {
+		pw := int16(rec.Power)
+		sp.PowerW = &pw
+	}
+
+	// Cadence. Zero is a measurement: coasting or standing still.
+	if rec.Cadence != basetype.Uint8Invalid {
+		cad := int16(rec.Cadence)
+		sp.Cadence = &cad
+	}
+
+	// Temperature
+	if rec.Temperature != 0x7F {
+		temp := int16(rec.Temperature)
+		sp.TemperatureC = &temp
+	}
+
+	// Left/Right Balance — mask out the "left" bit (bit 7); value 0–100 = left%
+	if uint8(rec.LeftRightBalance) != 0xFF {
+		lrb := int16(uint8(rec.LeftRightBalance) & 0x7F)
+		sp.LeftRightBalance = &lrb
+	}
+}
+
+// applyRecordRunningDynamics sets ground contact time, vertical oscillation
+// and stance time percent of a record.
+func applyRecordRunningDynamics(sp *model.StreamPoint, rec *mesgdef.Record) {
+	// Running Dynamics — Ground Contact Time (StanceTime: uint16, Scale: 10, Units: ms)
+	if rec.StanceTime != 0xFFFF && rec.StanceTime != 0 {
+		gct := int16(rec.StanceTimeScaled()) // ms
+		sp.GroundContactTimeMs = &gct
+	}
+
+	// Running Dynamics — Vertical Oscillation (uint16, Scale: 10, Units: mm)
+	if rec.VerticalOscillation != 0xFFFF && rec.VerticalOscillation != 0 {
+		vo := int16(rec.VerticalOscillationScaled()) // mm
+		sp.VerticalOscillationMm = &vo
+	}
+
+	// Running Dynamics — Stance Time Percent (uint16, Scale: 100, Units: %)
+	if rec.StanceTimePercent != 0xFFFF && rec.StanceTimePercent != 0 {
+		stp := float32(rec.StanceTimePercentScaled()) // %
+		sp.StanceTimePercent = &stp
+	}
 }
 
 // DevFieldNumber returns a scalar numeric developer field value as it is
