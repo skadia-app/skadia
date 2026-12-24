@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -85,7 +86,7 @@ func normalizeSegmentElevationKindForCreate(segmentType, climbType string, reque
 	if err := validateRequestedSegmentElevationKind(requested); err != nil {
 		return "", err
 	}
-	if segmentType == "lap" {
+	if segmentType == database.SegmentTypeLap {
 		return "flat", nil
 	}
 	if requested != nil {
@@ -105,7 +106,7 @@ func normalizeSegmentElevationKindForUpdate(
 	if err := validateRequestedSegmentElevationKind(requested); err != nil {
 		return "", err
 	}
-	if segmentType == "lap" {
+	if segmentType == database.SegmentTypeLap {
 		return "flat", nil
 	}
 	if requested != nil {

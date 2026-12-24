@@ -436,6 +436,63 @@ func TestRollbackKeepsSegmentAccess(t *testing.T) {
 	}
 }
 
+// A stored revision can be older than the rules for lap courses.
+func TestRollbackKeepsLapCourseRules(t *testing.T) {
+	db, ownerID := segmentPRTestDB(t)
+	ctx := t.Context()
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM segments WHERE created_by = $1`, ownerID)
+	})
+	lap := objectAccessSegmentCreate("rollback lap", "private", nil)
+	lap.SegmentType = SegmentTypeLap
+	lap.GeoJSONTrack = `{"type":"LineString","coordinates":[[7,47],[7.002,47],[7.002,47.002],[7,47]]}`
+	segment, err := db.CreateSegment(ctx, ownerID, lap)
+	if err != nil {
+		t.Fatalf("CreateSegment: %v", err)
+	}
+	from := time.Date(2025, 7, 1, 0, 0, 0, 0, time.UTC)
+	revision, err := db.UpdateSegmentVersionValidity(ctx, segment.ID, latestSegmentVersionID(t, db, segment.ID), ownerID, false, model.SegmentVersionValidityUpdate{
+		OperationID: "rollback-lap", ValidFromAt: &from, Recalculate: true,
+	})
+	if err != nil {
+		t.Fatalf("UpdateSegmentVersionValidity: %v", err)
+	}
+	storeSnapshot := func(segmentType string) {
+		t.Helper()
+		if _, err := db.Pool.Exec(ctx, `
+			UPDATE segment_version_revisions
+			SET before_snapshot = jsonb_set(jsonb_set(before_snapshot, '{segment}', before_snapshot->'segment' || jsonb_build_object(
+				'segment_type', $2::text, 'bidirectional', true, 'segment_type_meta', '{"surface":"Asphalt","finish_lat":1.5}'::jsonb)),
+				'{versions,0,eligibility_bidirectional}', 'true')
+			WHERE id = $1`, revision.ID, segmentType); err != nil {
+			t.Fatal(err)
+		}
+	}
+	storeSnapshot("standard")
+	if _, err := db.RollbackSegmentVersionRevision(ctx, segment.ID, revision.ID, ownerID, false, "undo", false); !errors.Is(err, ErrSegmentTypeChangeUnsupported) {
+		t.Fatalf("rollback to another type: error = %v, want ErrSegmentTypeChangeUnsupported", err)
+	}
+	storeSnapshot(SegmentTypeLap)
+	if _, err := db.RollbackSegmentVersionRevision(ctx, segment.ID, revision.ID, ownerID, false, "undo", false); err != nil {
+		t.Fatalf("RollbackSegmentVersionRevision: %v", err)
+	}
+	var bidirectional bool
+	var meta string
+	if err := db.Pool.QueryRow(ctx, `SELECT bidirectional, segment_type_meta::text FROM segments WHERE id = $1`, segment.ID).Scan(&bidirectional, &meta); err != nil {
+		t.Fatal(err)
+	}
+	if bidirectional || meta != `{"surface": "Asphalt"}` {
+		t.Errorf("restored: bidirectional = %v, meta = %s", bidirectional, meta)
+	}
+	var versions int
+	if err := db.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM segment_versions WHERE segment_id = $1 AND eligibility_bidirectional`, segment.ID).Scan(&versions); err != nil {
+		t.Fatal(err)
+	}
+	if versions != 0 {
+		t.Errorf("%d restored versions are bidirectional", versions)
+	}
+}
+
 func TestCollectionCountsFollowSegmentAccess(t *testing.T) {
 	db, ownerID := routeSubTypeTestDB(t)
 	ctx := t.Context()

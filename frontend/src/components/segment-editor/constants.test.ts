@@ -26,9 +26,9 @@ describe('BIDIRECTIONAL_DEFAULT', () => {
     expect(BIDIRECTIONAL_DEFAULT.trail).toBe(false)
     expect(BIDIRECTIONAL_DEFAULT.wintersport).toBe(false)
   })
-  it('standard and lap default to true', () => {
+  it('standard defaults to true and lap to false', () => {
     expect(BIDIRECTIONAL_DEFAULT.standard).toBe(true)
-    expect(BIDIRECTIONAL_DEFAULT.lap).toBe(true)
+    expect(BIDIRECTIONAL_DEFAULT.lap).toBe(false)
   })
 })
 

@@ -5,6 +5,7 @@ import { Point, type LayerSpecification, type SourceSpecification, type StyleSpe
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
+import type { LapPreview } from '@/api/segments'
 import { ToastProvider } from '@/lib/toast'
 import { ToastContainer } from './Toast'
 import { COMPACT_QUERY } from './segment-editor/useDetailsSheet'
@@ -32,6 +33,8 @@ const style: StyleSpecification = { version: 8, sources: {}, layers: [] }
 const createCheckpointCourse = vi.hoisted(() => vi.fn(async () => ({ id: 'course-test', name: 'Test course' })))
 const createSegment = vi.hoisted(() => vi.fn(async (_: unknown) => ({ id: 'segment-test', name: 'Test line' })))
 
+const previewLapCourse = vi.hoisted(() => vi.fn())
+
 const maps: TestMap[] = []
 
 class TestMap {
@@ -39,6 +42,9 @@ class TestMap {
   private listeners = new Map<string, Set<Listener>>()
   private sources = new Map<string, { data: GeoJSON.GeoJSON | undefined; setData(data: GeoJSON.GeoJSON): void }>()
   private layers = new Map<string, LayerSpecification>()
+
+  /** Like the library, which rejects sources and layers until the style is there. */
+  private styleLoading = false
 
   constructor({ style }: { style: StyleSpecification }) {
     this.loadStyle(style)
@@ -62,6 +68,7 @@ class TestMap {
     this.now += 1000
     const originalEvent = { button: 0, detail: 1, timeStamp: this.now, ...original }
     const point = project([lng, lat])
+    if (event === 'style.load') this.styleLoading = false
     const mapEvent = { lngLat: unproject(point), point, originalEvent, preventDefault: vi.fn() }
     for (const handler of [...(this.listeners.get(event) ?? [])]) handler(mapEvent)
     return mapEvent
@@ -75,6 +82,8 @@ class TestMap {
   getStyle = () => ({ layers: [...this.layers.values()] })
   getCanvas = () => this.canvas
   getCanvasContainer = () => this.canvas
+  hasImage = () => false
+  addImage = () => {}
   resize = () => {}
   fitBounds = () => {}
   getCenter = () => ({ lng: 12, lat: 47 })
@@ -92,11 +101,20 @@ class TestMap {
   private loadStyle(style: StyleSpecification) {
     for (const [id, source] of Object.entries(style.sources)) this.addSource(id, source)
     for (const layer of style.layers) this.addLayer(layer)
+    this.styleLoading = true
   }
+  /**
+   * How the library takes the next style: it builds it anew, applies the differences at once,
+   * finds no difference, or fails to fetch it. The last two send no event.
+   */
+  nextStyle: 'rebuild' | 'differences' | 'no difference' | 'failure' = 'rebuild'
   setStyle = vi.fn((style: StyleSpecification) => {
+    if (this.nextStyle === 'failure' || this.nextStyle === 'no difference') return
+    this.styleLoading = false
     this.sources.clear()
     this.layers.clear()
     this.loadStyle(style)
+    this.emit(this.nextStyle === 'differences' ? 'style.load' : 'styledataloading')
   })
   remove = () => this.listeners.clear()
   removeLayer = (id: string) => this.layers.delete(id)
@@ -107,6 +125,7 @@ class TestMap {
     this.sources.delete(id)
   }
   addLayer(layer: LayerSpecification, before?: string) {
+    if (this.styleLoading) throw new Error('Style is not done loading.')
     if (this.layers.has(layer.id)) throw new Error(`Layer "${layer.id}" already exists.`)
     const entries = [...this.layers]
     const index = entries.findIndex(([id]) => id === before)
@@ -117,6 +136,7 @@ class TestMap {
 
   addSource(id: string, source: SourceSpecification | { data: GeoJSON.GeoJSON }) {
     const data = 'data' in source && typeof source.data !== 'string' ? source.data : undefined
+    if (this.styleLoading) throw new Error('Style is not done loading.')
     if (this.sources.has(id)) throw new Error(`Source "${id}" already exists.`)
     this.sources.set(id, {
       data,
@@ -145,6 +165,7 @@ vi.mock('@/api/segments', async importOriginal => ({
   ...(await importOriginal<typeof import('@/api/segments')>()),
   createCheckpointCourse,
   createSegment,
+  previewLapCourse,
 }))
 vi.mock('@/hooks/useCapabilities', () => ({ useCapabilities: () => ({}) }))
 vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'de', units: 'metric' }) }))
@@ -201,12 +222,18 @@ function openWithDeferredStyle(
   act(() => map.emit('load'))
   return {
     map,
-    changeStyle(nextStyle: StyleSpecification = mapStyle) {
+    replaceStyle() {
+      baseMap.style = { ...mapStyle, name: 'replacement' }
+      rerender(editor())
+      expect(map.setStyle).toHaveBeenCalledTimes(1)
+    },
+    changeStyle(nextStyle: StyleSpecification = mapStyle, whileLoading?: () => void) {
       baseMap.style = { ...nextStyle, name: 'replacement' }
       rerender(editor())
       expect(map.getSource('activity-track')).toBeUndefined()
       expect(map.getSource('drawn-line')).toBeUndefined()
-      act(() => map.emit('style.load'))
+      whileLoading?.()
+      act(() => void map.emit('style.load'))
     },
   }
 }
@@ -478,176 +505,6 @@ describe('SegmentEditorModal with a deferred basemap', () => {
     },
   )
 
-  it('lets a map click pick a lap finish after the basemap loads', () => {
-    const { map } = openWithDeferredStyle('lap')
-    expect(screen.getByRole('button', { name: 'Speichern' })).toBeDisabled()
-
-    act(() => map.emit('click'))
-
-    expect(screen.getByText('1 Runde erkannt')).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Speichern' })).toBeEnabled()
-  })
-
-  it('removes all lap overlays on reset and can detect laps again after a style change', () => {
-    const { map, changeStyle } = openWithDeferredStyle('lap', {
-      trackPoints: [...points, points[1], points[0]],
-    })
-    act(() => map.emit('click', 12, 47))
-    expect(screen.getByText('2 Runden erkannt')).toBeVisible()
-    for (const index of [1, 2]) {
-      expect(map.getLayer(`lap-segment-${index}`)).toBeDefined()
-      expect(map.getSource(`lap-seg-${index}`)?.data).toMatchObject({
-        geometry: {
-          type: 'LineString',
-          coordinates: [
-            [12, 47],
-            [12.01, 47],
-            [12, 47],
-          ],
-        },
-      })
-    }
-
-    fireEvent.click(screen.getByRole('button', { name: 'Zurück' }))
-    expect(screen.getByRole('button', { name: 'Speichern' })).toBeDisabled()
-    for (const index of [1, 2]) {
-      expect(map.getLayer(`lap-segment-${index}`)).toBeUndefined()
-      expect(map.getSource(`lap-seg-${index}`)).toBeUndefined()
-    }
-
-    changeStyle()
-    expect(map.getLayer('lap-segment-1')).toBeUndefined()
-    expect(map.getSource('lap-seg-1')).toBeUndefined()
-    act(() => map.emit('click', 12, 47))
-    expect(screen.getByText('2 Runden erkannt')).toBeVisible()
-    expect(map.getSource('lap-seg-2')).toBeDefined()
-    expect(screen.getByRole('button', { name: 'Speichern' })).toBeEnabled()
-  })
-
-  it('snapshots remaining source references once when clearing multiple laps', () => {
-    const { map } = openWithDeferredStyle('lap', {
-      trackPoints: [...points, points[1], points[0]],
-    })
-    act(() => map.emit('click'))
-    expect(screen.getByText('2 Runden erkannt')).toBeVisible()
-    const retainedSource = map.getSource('lap-seg-1')
-    map.addLayer({ id: 'external-lap-reference', type: 'line', source: 'lap-seg-1' })
-    const getStyle = vi.spyOn(map, 'getStyle')
-
-    fireEvent.click(screen.getByRole('button', { name: 'Zurück' }))
-
-    expect(getStyle).toHaveBeenCalledTimes(1)
-    expect(map.getLayer('lap-segment-1')).toBeUndefined()
-    expect(map.getLayer('lap-segment-2')).toBeUndefined()
-    expect(map.getSource('lap-seg-2')).toBeUndefined()
-    expect(map.getSource('lap-seg-1')).toBe(retainedSource)
-    expect(map.getLayer('external-lap-reference')).toMatchObject({ source: 'lap-seg-1' })
-    getStyle.mockRestore()
-  })
-
-  it('preserves similarly named basemap layers while selecting and clearing laps', () => {
-    const baseLayer: LayerSpecification = { id: 'lap-segment-labels', type: 'background' }
-    const { map, changeStyle } = openWithDeferredStyle('lap', {}, { ...style, layers: [baseLayer] })
-    expect(map.getLayer('lap-segment-labels')).toEqual(baseLayer)
-
-    act(() => map.emit('click'))
-    expect(map.getLayer('lap-segment-1')).toBeDefined()
-    expect(map.getLayer('lap-segment-labels')).toEqual(baseLayer)
-
-    changeStyle()
-    expect(map.getLayer('lap-segment-1')).toBeDefined()
-    expect(map.getLayer('lap-segment-labels')).toEqual(baseLayer)
-
-    fireEvent.click(screen.getByRole('button', { name: 'Zurück' }))
-    expect(map.getLayer('lap-segment-1')).toBeUndefined()
-    expect(map.getSource('lap-seg-1')).toBeUndefined()
-    expect(map.getLayer('lap-segment-labels')).toEqual(baseLayer)
-
-    act(() => map.emit('click'))
-    expect(map.getSource('lap-seg-1')).toBeDefined()
-    expect(map.getLayer('lap-segment-labels')).toEqual(baseLayer)
-  })
-
-  it.each(['lap-segment-1', 'lap-seg-1'])(
-    'keeps the custom raster %s and visible laps through selection, style replacement and reset',
-    baseId => {
-      const rasterStyle = (id: string): StyleSpecification => ({
-        version: 8,
-        sources: { [id]: { type: 'raster', tiles: ['/tiles/{z}/{x}/{y}.png'] } },
-        layers: [{ id, type: 'raster', source: id }],
-      })
-      const { map, changeStyle } = openWithDeferredStyle('lap', {}, rasterStyle(baseId))
-      const addLayer = map.addLayer.bind(map)
-      const layerErrors: string[] = []
-      vi.spyOn(map, 'addLayer').mockImplementation(layer => {
-        if (map.getLayer(layer.id)) {
-          layerErrors.push(layer.id)
-          return
-        }
-        addLayer(layer)
-      })
-      const baseLayer = map.getLayer(baseId)
-      const baseSource = map.getSource(baseId)
-      const lapLayers = () => map.getStyle().layers.filter(layer => layer.type === 'line')
-
-      act(() => map.emit('click'))
-      expect(layerErrors).toEqual([])
-      expect(map.getLayer(baseId)).toBe(baseLayer)
-      expect(map.getSource(baseId)).toBe(baseSource)
-      expect(lapLayers()).toHaveLength(1)
-      const oldLap = lapLayers()[0]
-      expect(oldLap).toMatchObject({ type: 'line' })
-      expect('source' in oldLap && map.getSource(oldLap.source as string)?.data).toMatchObject({
-        geometry: {
-          type: 'LineString',
-          coordinates: [
-            [12, 47],
-            [12.01, 47],
-            [12, 47],
-          ],
-        },
-      })
-
-      // The next base style can reuse a previously editor-owned ID.
-      const replacementId = baseId === 'lap-seg-1' && 'source' in oldLap ? (oldLap.source as string) : oldLap.id
-      changeStyle(rasterStyle(replacementId))
-      const replacementBase = map.getLayer(replacementId)
-      const replacementSource = map.getSource(replacementId)
-      expect(layerErrors).toEqual([])
-      expect(replacementBase).toMatchObject({ type: 'raster', source: replacementId })
-      expect(replacementSource).toBeDefined()
-      expect(lapLayers()).toHaveLength(1)
-      const replacementLap = lapLayers()[0]
-      expect(replacementLap.id).not.toBe(replacementId)
-
-      fireEvent.click(screen.getByRole('button', { name: 'Zurück' }))
-      expect(lapLayers()).toHaveLength(0)
-      expect(map.getLayer(replacementId)).toBe(replacementBase)
-      expect(map.getSource(replacementId)).toBe(replacementSource)
-      expect('source' in replacementLap && map.getSource(replacementLap.source as string)).toBeUndefined()
-
-      act(() => map.emit('click'))
-      expect(lapLayers()).toHaveLength(1)
-      expect(map.getLayer(replacementId)).toBe(replacementBase)
-      expect(map.getSource(replacementId)).toBe(replacementSource)
-    },
-  )
-
-  it('removes its unused lap source when the layer cannot be added', () => {
-    const { map } = openWithDeferredStyle('lap')
-    const addLayer = vi.spyOn(map, 'addLayer').mockImplementationOnce(() => {})
-
-    act(() => map.emit('click'))
-    expect(map.getLayer('lap-segment-1')).toBeUndefined()
-    expect(map.getSource('lap-seg-1')).toBeUndefined()
-
-    addLayer.mockRestore()
-    fireEvent.click(screen.getByRole('button', { name: 'Zurück' }))
-    act(() => map.emit('click'))
-    expect(map.getLayer('lap-segment-1')).toBeDefined()
-    expect(map.getSource('lap-seg-1')).toBeDefined()
-  })
-
   it.each(['track', 'draw', 'lap', 'checkpoint'] as const)('starts a new %s segment as private', mode => {
     openWithDeferredStyle(mode)
     expect(screen.getByRole('option', { name: 'Privat', selected: true })).toBeInTheDocument()
@@ -713,6 +570,224 @@ describe('SegmentEditorModal with a deferred basemap', () => {
     fireEvent.keyDown(window, { key: 'Escape' })
     fireEvent.click(screen.getByRole('button', { name: 'Änderungen verwerfen' }))
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('Creating a lap course', () => {
+  const lapLine: [number, number][] = [
+    [12, 47],
+    [12.01, 47],
+    [12, 47],
+  ]
+  const lap = (startedAt: string, elapsed: number) => ({
+    started_at: startedAt,
+    elapsed_time_s: elapsed,
+    distance_m: 1700,
+    coordinates: lapLine,
+  })
+  const twoLaps: LapPreview = {
+    track_geojson: '{"type":"LineString","coordinates":[[12,47],[12.01,47],[12,47]]}',
+    length_m: 1520,
+    laps: [lap('2026-05-20T12:00:00Z', 200), lap('2026-05-20T12:03:20Z', 190)],
+  }
+  const openLaps = (options: Partial<SegmentEditorModalProps> = {}) =>
+    openWithDeferredStyle('lap', { sourceActivityId: 'activity-test', ...options })
+  const lapFeatures = (map: TestMap) => {
+    const data = mapData(map, 'editor:laps')
+    return data?.type === 'FeatureCollection' ? data.features : []
+  }
+  const finishes = (map: TestMap) => {
+    const data = mapData(map, 'editor:lap-finish')
+    return data?.type === 'FeatureCollection' ? data.features : []
+  }
+  const save = () => screen.getByRole('button', { name: 'Speichern' })
+
+  beforeEach(() => {
+    maps.length = 0
+    baseMap.style = null
+    createSegment.mockClear()
+    previewLapCourse.mockReset().mockResolvedValue(twoLaps)
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('shows the track before a finish is chosen', () => {
+    const { map } = openLaps()
+    expect(coordinates(mapData(map, 'activity-track'))).toEqual(lapLine)
+    expect(screen.getByText(/Klicke auf deiner Spur/)).toBeInTheDocument()
+    expect(screen.getByText(/Tippe auf deiner Spur/)).toBeInTheDocument()
+    expect(save()).toBeDisabled()
+    expect(previewLapCourse).not.toHaveBeenCalled()
+  })
+
+  it('shows the laps of the clicked finish with their times and saves the line of the preview', async () => {
+    const { map } = openLaps()
+    act(() => void map.emit('click', 12.0099, 47.0001))
+
+    expect(await screen.findByText('2 Runden erkannt')).toBeVisible()
+    // The finish is the closest point of the track, not the click.
+    expect(previewLapCourse.mock.lastCall![0]).toMatchObject({ activity_id: 'activity-test', lat: 47, lng: 12.01 })
+    expect(finishes(map)).toMatchObject([{ properties: { label: 'Z' }, geometry: { type: 'Point' } }])
+    expect(screen.getAllByRole('listitem').map(item => item.textContent)).toEqual(['Runde 13:20', 'Runde 23:10'])
+    expect(lapFeatures(map)).toHaveLength(2)
+    expect(lapFeatures(map)[0].properties!.color).not.toBe(lapFeatures(map)[1].properties!.color)
+
+    fireEvent.change(screen.getByRole('textbox', { name: /Name/ }), { target: { value: 'Testrunde' } })
+    fireEvent.click(save())
+    await waitFor(() => expect(createSegment).toHaveBeenCalled())
+    expect(createSegment.mock.lastCall![0]).toMatchObject({
+      segment_type: 'lap',
+      bidirectional: false,
+      geojson_track: twoLaps.track_geojson,
+      source_activity_id: 'activity-test',
+    })
+  })
+
+  it('ignores a click far from the track', () => {
+    const { map } = openLaps()
+    act(() => void map.emit('click', 12.005, 47.01))
+    expect(previewLapCourse).not.toHaveBeenCalled()
+    expect(finishes(map)).toEqual([])
+  })
+
+  it.each([
+    ['no_second_pass', /kein zweites Mal/],
+    ['not_closed', /zu weit auseinander/],
+    ['too_short', /kürzer als 150 m/],
+    ['sport_not_selected', /Sportart dieser Aktivität/],
+    ['sport_unsupported', /keine Rundkurse/],
+  ] as const)('says why a finish gives no laps: %s', async (reason, text) => {
+    previewLapCourse.mockResolvedValue({ laps: [], reason })
+    const { map } = openLaps()
+    act(() => void map.emit('click'))
+    expect(await screen.findByText(text)).toBeVisible()
+    expect(finishes(map)).toHaveLength(1)
+    expect(save()).toBeDisabled()
+  })
+
+  it('offers to try again when the laps could not be loaded', async () => {
+    previewLapCourse.mockRejectedValueOnce(new Error('offline'))
+    const { map } = openLaps()
+    act(() => void map.emit('click'))
+    expect(await screen.findByText('Die Runden konnten nicht geladen werden.')).toBeVisible()
+    expect(save()).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Erneut versuchen' }))
+    expect(await screen.findByText('2 Runden erkannt')).toBeVisible()
+    expect(save()).toBeEnabled()
+  })
+
+  it('drops the laps of the old finish while it looks for those of a new one', async () => {
+    const { map } = openLaps()
+    act(() => void map.emit('click'))
+    await screen.findByText('2 Runden erkannt')
+
+    previewLapCourse.mockReturnValue(new Promise(() => {}))
+    act(() => void map.emit('click', 12.01, 47))
+    expect(await screen.findByText('Runden werden gesucht …')).toBeVisible()
+    expect(lapFeatures(map)).toEqual([])
+    expect(save()).toBeDisabled()
+  })
+
+  it('looks for the laps again when the sports change', async () => {
+    const { map } = openLaps()
+    act(() => void map.emit('click'))
+    await screen.findByText('2 Runden erkannt')
+    const before = previewLapCourse.mock.lastCall![0]
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Rad/ }))
+    await waitFor(() => expect(previewLapCourse).toHaveBeenCalledTimes(2))
+    const after = previewLapCourse.mock.lastCall![0]
+    expect(after.allowed_predicates).not.toEqual(before.allowed_predicates)
+    expect(after).toMatchObject({ lat: before.lat, lng: before.lng })
+  })
+
+  it('keeps finish, laps and track when the style changes, until the finish is removed', async () => {
+    const { map, changeStyle } = openLaps()
+    act(() => void map.emit('click'))
+    await screen.findByText('2 Runden erkannt')
+
+    changeStyle()
+    expect(coordinates(mapData(map, 'activity-track'))).toEqual(lapLine)
+    expect(finishes(map)).toHaveLength(1)
+    expect(lapFeatures(map)).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Ziel entfernen' }))
+    expect(finishes(map)).toEqual([])
+    expect(lapFeatures(map)).toEqual([])
+    expect(screen.getByText(/Klicke auf deiner Spur/)).toBeInTheDocument()
+  })
+
+  it('shows the laps below the direction arrows and the finish above them', () => {
+    const images: { onload?: () => void }[] = []
+    vi.stubGlobal(
+      'Image',
+      class {
+        onload?: () => void
+        constructor() {
+          images.push(this)
+        }
+      },
+    )
+    const { map } = openLaps()
+    // The arrows arrive once their image is loaded.
+    act(() => images[0].onload!())
+    expect(map.getStyle().layers.map(layer => layer.id)).toEqual([
+      'activity-track-line',
+      'editor:laps-casing',
+      'editor:laps',
+      'activity-track-arrows',
+      'editor:lap-finish',
+      'editor:lap-finish-label',
+    ])
+  })
+
+  it('waits with a new finish until a changed map style is there', () => {
+    const { map, changeStyle } = openLaps()
+    changeStyle(style, () => act(() => void map.emit('click')))
+    expect(finishes(map)).toHaveLength(1)
+  })
+
+  it.each(['differences', 'no difference', 'failure'] as const)('draws after a style change: %s', outcome => {
+    const { map, replaceStyle } = openLaps()
+    map.nextStyle = outcome
+    replaceStyle()
+    act(() => void map.emit('click'))
+    expect(finishes(map)).toHaveLength(1)
+  })
+
+  it('moves the finish to the start of the line that will be saved', async () => {
+    previewLapCourse.mockResolvedValue({
+      ...twoLaps,
+      track_geojson: '{"type":"LineString","coordinates":[[12.0001,47.0001],[12.01,47],[12.0001,47.0001]]}',
+    })
+    const { map } = openLaps()
+    act(() => void map.emit('click'))
+    expect(finishes(map)).toMatchObject([{ geometry: { coordinates: [12, 47] } }])
+    await screen.findByText('2 Runden erkannt')
+    expect(screen.getByText(/^Rundkurs: 1,5/)).toBeInTheDocument()
+    expect(finishes(map)).toMatchObject([{ geometry: { coordinates: [12.0001, 47.0001] } }])
+    expect(previewLapCourse).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks before closing once a finish is chosen', async () => {
+    const onClose = vi.fn()
+    const { map } = openLaps({ onClose })
+    act(() => void map.emit('click'))
+    await screen.findByText('2 Runden erkannt')
+    pressEscape()
+    expect(discardDialog()).toBeVisible()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('offers no other type and no direction', () => {
+    openLaps()
+    expect(screen.getAllByRole('radio').map(type => type.textContent)).toEqual(['Rundkurs'])
+    expect(screen.queryByText('In beide Richtungen matchen')).toBeNull()
+  })
+
+  it('does not offer lap courses for a section of the track', () => {
+    openWithDeferredStyle('track')
+    expect(screen.queryByRole('radio', { name: 'Rundkurs' })).toBeNull()
+    expect(screen.getByRole('radio', { name: 'Trail' })).toBeInTheDocument()
   })
 })
 

@@ -5,7 +5,7 @@ import { UndoRedoButtons } from '@/components/shared/UndoRedoButtons'
 import { MAX_LINE_POINTS } from '@/lib/catmull-rom'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { cn } from '@/lib/utils'
-import { BarButton, SegmentEditorBar, type SegmentEditorBarActions } from './SegmentEditorBar'
+import { BarButton, BarStatus, PointerText, SegmentEditorBar, type SegmentEditorBarActions } from './SegmentEditorBar'
 import type { SegmentDrawing } from './useSegmentDrawing'
 
 interface DrawModeBottomBarProps extends SegmentEditorBarActions {
@@ -26,29 +26,23 @@ export function DrawModeBottomBar({ drawing, distanceKm, ...actions }: DrawModeB
       {...actions}
       canSave={drawing.smooth.coords.length >= 2}
       header={
-        <div className="flex items-start gap-3 pb-1.5 text-xs">
-          <p
-            role="status"
-            className={cn(
-              'flex-1',
-              drawing.full
-                ? 'font-medium text-amber-700 dark:text-amber-400'
-                : 'text-neutral-500 dark:text-neutral-400',
-            )}
-          >
-            {drawing.full ? (
-              t('segmentEditor.draw.hints.full', { max: MAX_LINE_POINTS })
-            ) : (
-              <>
-                <span className="pointer-coarse:hidden">{t(`segmentEditor.draw.hints.${state}`)}</span>
-                <span className="hidden pointer-coarse:inline">{t(`segmentEditor.draw.touchHints.${state}`)}</span>
-              </>
-            )}
-          </p>
-          <span className="shrink-0 tabular-nums text-neutral-600 dark:text-neutral-300">
-            {t('segmentEditor.draw.points', { count: line.length })} · {formatDistance(distanceKm * 1000)}
-          </span>
-        </div>
+        <BarStatus
+          warning={drawing.full}
+          aside={
+            <>
+              {t('segmentEditor.draw.points', { count: line.length })} · {formatDistance(distanceKm * 1000)}
+            </>
+          }
+        >
+          {drawing.full ? (
+            t('segmentEditor.draw.hints.full', { max: MAX_LINE_POINTS })
+          ) : (
+            <PointerText
+              mouse={t(`segmentEditor.draw.hints.${state}`)}
+              touch={t(`segmentEditor.draw.touchHints.${state}`)}
+            />
+          )}
+        </BarStatus>
       }
     >
       <UndoRedoButtons

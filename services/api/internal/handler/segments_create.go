@@ -109,7 +109,7 @@ func (h *Handler) CreateSegment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	create.ElevationKind = &elevationKind
-	if create.SegmentType == "lap" {
+	if create.SegmentType == database.SegmentTypeLap {
 		create.ClimbType = "standard"
 	}
 

@@ -12,37 +12,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-func normalizeSegmentTrackForTypeTx(ctx context.Context, tx pgx.Tx, segmentType, trackGeoJSON string) (string, error) {
-	if segmentType != "lap" {
-		return trackGeoJSON, nil
-	}
-	var gapM float64
-	if err := tx.QueryRow(ctx, `
-		SELECT ST_Distance(
-			ST_StartPoint(ST_SetSRID(ST_GeomFromGeoJSON($1), 4326))::geography,
-			ST_EndPoint(ST_SetSRID(ST_GeomFromGeoJSON($1), 4326))::geography
-		)`, trackGeoJSON).Scan(&gapM); err != nil {
-		return "", fmt.Errorf("check lap gap: %w", err)
-	}
-	if gapM > 50 {
-		return "", fmt.Errorf("%w: lap segment must be a closed loop; start-end gap is %.0fm (max 50m)", ErrSegmentValidation, gapM)
-	}
-	if gapM <= 0.1 {
-		return trackGeoJSON, nil
-	}
-	var normalized string
-	if err := tx.QueryRow(ctx, `
-		SELECT ST_AsGeoJSON(
-			ST_AddPoint(
-				ST_SetSRID(ST_GeomFromGeoJSON($1), 4326),
-				ST_StartPoint(ST_SetSRID(ST_GeomFromGeoJSON($1), 4326))
-			)
-		)`, trackGeoJSON).Scan(&normalized); err != nil {
-		return "", fmt.Errorf("auto-close lap track: %w", err)
-	}
-	return normalized, nil
-}
-
 func (db *DB) CreateSegment(ctx context.Context, userID string, create *model.SegmentCreate) (*model.Segment, error) {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
@@ -100,20 +69,17 @@ func (db *DB) createSegmentTx(ctx context.Context, tx pgx.Tx, userID string, cre
 	if create.Bidirectional != nil {
 		bidirectional = *create.Bidirectional
 	}
-	allowedPredicates, err := segmentPredicatesForCreate(create.SegmentType, create.AllowedPredicates)
+	if create.SegmentType == SegmentTypeLap {
+		bidirectional = false
+		segmentTypeMeta = lapTypeMeta(segmentTypeMeta)
+	}
+	allowedPredicates, segmentSportGroup, err := segmentSportsForCreate(create.SegmentType, create.SportGroup, create.AllowedPredicates)
 	if err != nil {
 		return nil, err
 	}
 	allowedPredicatesJSON, err := marshalSegmentPredicates(allowedPredicates)
 	if err != nil {
 		return nil, fmt.Errorf("marshal segment predicates: %w", err)
-	}
-	segmentSportGroup := create.SportGroup
-	if segmentSportGroup == "" {
-		segmentSportGroup = "generic"
-	}
-	if allowedPredicates != nil {
-		segmentSportGroup = segmentSportGroupFromPredicates(allowedPredicates)
 	}
 	var elevationKind any
 	if create.ElevationKind != nil {
@@ -151,7 +117,7 @@ func (db *DB) createSegmentTx(ctx context.Context, tx pgx.Tx, userID string, cre
 		return nil, fmt.Errorf("insert segment: %w", err)
 	}
 
-	trackGeoJSON, err := normalizeSegmentTrackForTypeTx(ctx, tx, create.SegmentType, create.GeoJSONTrack)
+	trackGeoJSON, err := normalizeSegmentTrackForType(ctx, tx, create.SegmentType, create.GeoJSONTrack)
 	if err != nil {
 		return nil, err
 	}

@@ -38,3 +38,4 @@
 - Leistung: power while pedalling = Leistung beim Treten (Durchschnitt ohne Rollen, also ohne 0 W).
 - Zeichnen (Segment-Editor, Routenplaner): undo = Rückgängig, redo = Wiederholen, placed point = gesetzter Punkt, round / corner (Art eines Punkts) = Rund / Ecke, done = Fertig, continue drawing = Weiterzeichnen. segment details = Angaben zum Segment (Name, Typ, Sichtbarkeit; nie „Formular“), selection (Teil eines Tracks) = Auswahl.
 - Private Zonen: private zone = private Zone (nie „Privatzone“ oder „Datenschutzzone“), hidden by a private zone = wegen privater Zone verborgen (das Segment wurde privat gestellt, weil es eine Zone berührt hat), keep private = privat lassen, share again = wieder freigeben.
+- Rundkurs (Segment-Editor): lap course = Rundkurs (Segment vom Typ „Rundkurs“), lap = Runde (einmal um den Kurs), finish = Ziel, create lap = Runde anlegen, preview of the laps = erkannte Runden.

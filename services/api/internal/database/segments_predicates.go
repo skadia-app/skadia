@@ -1,6 +1,7 @@
 package database
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 
@@ -81,14 +82,9 @@ func segmentTypeUsesDerivedDefaultPredicates(segmentType string) bool {
 	}
 }
 
-func defaultSegmentPredicatesForType(segmentType string) ([]sport.Predicate, error) {
-	if !segmentTypeUsesDerivedDefaultPredicates(segmentType) {
-		return nil, nil
-	}
+// everySegmentPredicateForType returns the sports that the editor offers for a segment type.
+func everySegmentPredicateForType(segmentType string) []sport.Predicate {
 	entries := sport.SegmentProjectionEntriesForType(segmentType)
-	if len(entries) == 0 {
-		return nil, fmt.Errorf("%w: segment_type %s has no default predicates", ErrSegmentValidation, segmentType)
-	}
 	preds := make([]sport.Predicate, 0, len(entries))
 	for _, entry := range entries {
 		pred := sport.Predicate{Sport: entry.SportType}
@@ -97,6 +93,17 @@ func defaultSegmentPredicatesForType(segmentType string) ([]sport.Predicate, err
 			pred.SubType = &subType
 		}
 		preds = append(preds, pred)
+	}
+	return preds
+}
+
+func defaultSegmentPredicatesForType(segmentType string) ([]sport.Predicate, error) {
+	if !segmentTypeUsesDerivedDefaultPredicates(segmentType) {
+		return nil, nil
+	}
+	preds := everySegmentPredicateForType(segmentType)
+	if len(preds) == 0 {
+		return nil, fmt.Errorf("%w: segment_type %s has no default predicates", ErrSegmentValidation, segmentType)
 	}
 	normalized, err := normalizeSegmentPredicates(preds)
 	if err != nil {
@@ -122,6 +129,18 @@ func segmentPredicatesForCreate(segmentType string, requested []sport.Predicate)
 		}
 	}
 	return normalized, nil
+}
+
+// segmentSportsForCreate returns the sports a new segment is stored with.
+func segmentSportsForCreate(segmentType, sportGroup string, requested []sport.Predicate) ([]sport.Predicate, string, error) {
+	predicates, err := segmentPredicatesForCreate(segmentType, requested)
+	if err != nil {
+		return nil, "", err
+	}
+	if predicates != nil {
+		return predicates, segmentSportGroupFromPredicates(predicates), nil
+	}
+	return nil, cmp.Or(sportGroup, "generic"), nil
 }
 
 func segmentPredicatesForUpdate(segmentType string, raw json.RawMessage) ([]sport.Predicate, bool, error) {

@@ -729,7 +729,7 @@ func (h *Handler) PublishRouteCourse(w http.ResponseWriter, r *http.Request) {
 		OperationID:                  req.OperationID,
 		PrivacyZoneConfirmed:         req.PrivacyZoneConfirmed,
 	})
-	if writeSegmentExposureError(w, r, err) {
+	if writeSegmentExposureError(w, r, err) || writeSegmentTypeChangeError(w, r, err) {
 		return
 	}
 	if errors.Is(err, database.ErrVersionMismatch) {

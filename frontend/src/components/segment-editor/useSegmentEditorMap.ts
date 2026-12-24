@@ -12,8 +12,17 @@ import type { SegmentEditorModalProps } from '../SegmentEditorModal'
 import type { TrackPoint } from './TrackModeBottomBar'
 import { DRAWN_LINE_CASING_LAYER } from './useSegmentDrawingMap'
 
+/** Shows the direction of the activity, and of what is selected from it. */
+export const ACTIVITY_TRACK_ARROWS_LAYER = 'activity-track-arrows'
+
+/** The finish of a lap course. Layers of the base map cannot have a colon in their name. */
+export const LAP_FINISH_LAYER = 'editor:lap-finish'
+
+/** Points on the track, which the arrows must not cover. */
+const TRACK_POINT_LAYERS = ['hover-point-marker', LAP_FINISH_LAYER]
+
 /** The lowest layer of each mode. */
-const OVERLAY_LAYERS = ['activity-track-line', DRAWN_LINE_CASING_LAYER, 'checkpoint-display-line', 'lap-segment-1']
+const OVERLAY_LAYERS = ['activity-track-line', DRAWN_LINE_CASING_LAYER, 'checkpoint-display-line']
 
 interface SegmentEditorMapOptions {
   mode: SegmentEditorModalProps['mode']
@@ -25,14 +34,15 @@ interface SegmentEditorMapOptions {
 // Adds direction-chevron symbols on the activity-track source.
 // Called after the track source is added on initial style load and style restores.
 function addArrowLayer(m: maplibregl.Map) {
-  if (m.getLayer('activity-track-arrows')) return
+  if (m.getLayer(ACTIVITY_TRACK_ARROWS_LAYER)) return
   const arrowSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="M8 0 L16 8 L8 16 L8 10 L0 10 L0 6 L8 6 Z" fill="#fff" stroke="#333" stroke-width="1"/></svg>`
   const img = new Image(16, 16)
   img.onload = () => {
     if (!m.hasImage('arrow')) m.addImage('arrow', img)
-    if (m.getLayer('activity-track-arrows')) return
-    m.addLayer({
-      id: 'activity-track-arrows',
+    if (m.getLayer(ACTIVITY_TRACK_ARROWS_LAYER)) return
+    const lowestPoint = TRACK_POINT_LAYERS.find(id => m.getLayer(id))
+    const arrows: maplibregl.AddLayerObject = {
+      id: ACTIVITY_TRACK_ARROWS_LAYER,
       type: 'symbol',
       source: 'activity-track',
       layout: {
@@ -43,7 +53,8 @@ function addArrowLayer(m: maplibregl.Map) {
         'icon-rotation-alignment': 'auto',
         'icon-allow-overlap': true,
       },
-    })
+    }
+    m.addLayer(arrows, lowestPoint)
   }
   img.onerror = () => {
     /* fallback: skip arrow layer */
@@ -109,6 +120,7 @@ export function useSegmentEditorMap({ mode, trackPoints }: SegmentEditorMapOptio
   // Downstream effects that add custom layers depend on this so they re-run
   // after every setStyle() wipes the custom layer slate clean.
   const [styleVersion, setStyleVersion] = useState(0)
+  const styleCountRef = useRef(0)
 
   // ── Camera-restore ref (A4) ────────────────────────────────────────────────
   // Populated just before setStyle(); the style.load handler reads + clears it.
@@ -148,8 +160,14 @@ export function useSegmentEditorMap({ mode, trackPoints }: SegmentEditorMapOptio
         pendingCameraRestoreRef.current = null
       }
       map.resize()
-      setStyleVersion(v => v + 1)
+      styleCountRef.current += 1
+      setStyleVersion(styleCountRef.current)
     })
+
+    // The map takes no sources or layers while it builds a style anew, and laps can
+    // arrive just then. It keeps the old style, and says nothing here, while it
+    // fetches another one, if that fails, and if it only applies the differences.
+    map.on('styledataloading', () => setStyleVersion(0))
 
     map.on('load', () => {
       map.getCanvas().style.cursor = 'crosshair'
@@ -196,7 +214,7 @@ export function useSegmentEditorMap({ mode, trackPoints }: SegmentEditorMapOptio
   // setStyle() wipes all custom sources + layers. styleVersion bumps whenever
   // style.load fires (initial load + every setStyle()), causing this effect to
   // re-add every custom layer that should be present.
-  // styleVersion === 0 means the initial load has not yet fired — skip to avoid
+  // styleVersion === 0 means that a style is still loading — skip to avoid
   // the race where map.isStyleLoaded() returns false.
   useEffect(() => {
     if (styleVersion === 0) return
@@ -205,7 +223,7 @@ export function useSegmentEditorMap({ mode, trackPoints }: SegmentEditorMapOptio
 
     // Own the activity-track source and layer on both initial style load and style restores.
     // The direction arrows follow the order of the points.
-    if (mode === 'track' && trackPoints.length >= 2) showActivityTrack(map, trackPoints)
+    if ((mode === 'track' || mode === 'lap') && trackPoints.length >= 2) showActivityTrack(map, trackPoints)
   }, [mode, trackPoints, styleVersion])
 
   // ── Heatmap toggle useEffect ──────────────────────────────────────────────

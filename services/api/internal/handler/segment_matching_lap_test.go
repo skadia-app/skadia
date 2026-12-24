@@ -17,12 +17,11 @@ func TestMatcherFreezesMetadataForLapEfforts(t *testing.T) {
 	var segmentID string
 	if err := pool.QueryRow(ctx, `
 		INSERT INTO segments (
-			id, name, sport_group, segment_type, segment_type_meta,
+			id, name, sport_group, segment_type,
 			created_by, visibility, bidirectional
 		)
 		VALUES (
 			gen_random_uuid(), 'lap metadata test', 'generic', 'lap',
-			'{"finish_lat":0,"finish_lng":0}'::jsonb,
 			$1, 'public', true
 		)
 		RETURNING id`, userID).Scan(&segmentID); err != nil {

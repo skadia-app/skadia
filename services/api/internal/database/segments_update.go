@@ -32,7 +32,15 @@ func (db *DB) UpdateSegment(ctx context.Context, segmentID, userID string, isAdm
 	if err != nil || current == nil {
 		return nil, err
 	}
+	if update.SegmentType != nil {
+		if err := checkSegmentTypeChange(current.segmentType, *update.SegmentType); err != nil {
+			return nil, err
+		}
+	}
 	changes := segmentMetadataChanges(update)
+	if current.segmentType == SegmentTypeLap {
+		update = changes.fixLapFields(current, update)
+	}
 	versioned, err := changes.addVersionedFields(current, update)
 	if err != nil {
 		return nil, err
@@ -179,6 +187,30 @@ func segmentMetadataChanges(update *model.SegmentUpdate) segmentChanges {
 		changes.assign("elevation_kind", *update.ElevationKind)
 	}
 	return changes
+}
+
+// fixLapFields gives a lap course the values that every one has: it is ridden
+// in either direction without a setting, and its finish is the start of its
+// line. Matching uses neither field, so this needs no new version. The returned
+// update leaves both alone.
+func (c *segmentChanges) fixLapFields(current *segmentUpdateState, update *model.SegmentUpdate) *model.SegmentUpdate {
+	fixed := *update
+	fixed.Bidirectional = nil
+	if current.bidirectional {
+		c.assign("bidirectional", false)
+	}
+	stored := lapTypeMeta(current.typeMeta)
+	if update.SegmentTypeMeta != nil {
+		meta := lapTypeMeta(*update.SegmentTypeMeta)
+		fixed.SegmentTypeMeta = &meta
+	}
+	if !sameSegmentTypeMeta(stored, current.typeMeta) {
+		if fixed.SegmentTypeMeta == nil || sameSegmentTypeMeta(*fixed.SegmentTypeMeta, stored) {
+			c.assign("segment_type_meta", stored)
+		}
+		current.typeMeta = stored
+	}
+	return &fixed
 }
 
 // addVersionedFields collects the fields that decide about matching and

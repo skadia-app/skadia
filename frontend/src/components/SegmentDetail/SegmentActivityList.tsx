@@ -60,10 +60,13 @@ function getDirectionLabels(segment: Segment | undefined, t: TFunction) {
 }
 
 function getAvailableModes(segment?: Segment): Array<'standard' | 'reverse' | 'all'> {
-  // Nicht-bidirektionale Segmente haben nur eine sinnvolle Richtung — die gespeicherte.
-  if (segment && !segment.bidirectional) return ['standard']
+  // A segment for one direction has only that one, and the laps of a lap course have none.
+  if (segment && (!segment.bidirectional || segment.segment_type === 'lap')) return ['standard']
   return ['standard', 'reverse', 'all']
 }
+
+/** An activity can pass a segment several times, for example with every lap of a lap course. */
+const countActivities = (performances: Performance[]) => new Set(performances.map(p => p.activity_id)).size
 
 interface SegmentActivityListProps {
   segmentId: string
@@ -125,6 +128,9 @@ export function SegmentActivityList({ segmentId, segment, filters }: SegmentActi
       return true
     })
   }, [all, filters])
+
+  const shown = countActivities(filtered)
+  const total = countActivities(all)
 
   return (
     <div className="flex flex-col gap-3">
@@ -189,13 +195,9 @@ export function SegmentActivityList({ segmentId, segment, filters }: SegmentActi
       {/* Result count */}
       {!isLoading && all.length > 0 && (
         <div className="text-xs text-neutral-500 dark:text-neutral-400">
-          {filtered.length === all.length
-            ? t('segmentDetail.activityList.count', { count: all.length })
-            : t('segmentDetail.activityList.filteredCount', {
-                count: filtered.length,
-                filtered: filtered.length,
-                total: all.length,
-              })}
+          {shown === total
+            ? t('segmentDetail.activityList.count', { count: total })
+            : t('segmentDetail.activityList.filteredCount', { count: shown, filtered: shown, total })}
         </div>
       )}
     </div>

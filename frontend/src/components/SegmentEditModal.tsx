@@ -28,7 +28,13 @@ import { ClimbTypePills } from './segment-editor/ClimbTypePills'
 import { MapPreview } from './segment-editor/MapPreview'
 import { SportCategoryChips } from './segment-editor/SportCategoryChips'
 import { expandCategoryToSportTypes, isCategoryFullyActive, whitelistForSegmentType } from '@/lib/sportCategoryHelpers'
-import { BIDIRECTIONAL_DEFAULT, type ClimbType, type SegType } from './segment-editor/constants'
+import {
+  BIDIRECTIONAL_DEFAULT,
+  SEGMENT_TYPES,
+  selectableSegmentTypes,
+  type ClimbType,
+  type SegType,
+} from './segment-editor/constants'
 import { Pill } from './ui/Pill'
 import { filterSegmentSportSelection, removeSegmentSportSelectionKeys } from './segment-editor/segmentSportSelection'
 import { SPORT_DEFS, sportLabel } from '@/lib/sportTaxonomy'
@@ -41,7 +47,6 @@ import {
 } from './segment-editor/segmentSave'
 import VisibilityAccessField from './target-objects/VisibilityAccessField'
 
-const SEGMENT_TYPES: readonly SegType[] = ['standard', 'trail', 'lap', 'wintersport', 'wassersport', 'lift']
 const CLIMB_TYPES: readonly ClimbType[] = ['standard', 'bergauf', 'bergab']
 
 interface SaveRequest {
@@ -302,7 +307,7 @@ export default function SegmentEditModal({ segment: initialSegment, onClose, foc
             {t('segmentEdit.fields.segmentType')}
           </label>
           <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={t('segmentEdit.fields.segmentType')}>
-            {SEGMENT_TYPES.map(type => (
+            {selectableSegmentTypes(initialSegType === 'lap').map(type => (
               <Pill
                 key={type}
                 active={segType === type}

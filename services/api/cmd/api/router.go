@@ -746,6 +746,7 @@ func mountAPIRoutes(
 			r.Get("/segment-prs/global-top", h.GetGlobalTopSegmentEfforts)
 			r.Post("/segments", h.CreateSegment)
 			r.Delete("/segments", h.DeleteSegments)
+			r.Post("/segments/lap-preview", h.PreviewLapCourse)
 			r.Post("/segments/import", h.ImportSegment)
 			r.Post("/segments/import-lifts", h.ImportLiftsFromOSM)
 			r.With(middleware.RateLimitPerUser(authRL, "segment-enrichment:", 30.0/60, 5)).

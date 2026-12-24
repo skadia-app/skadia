@@ -1,39 +1,69 @@
-// frontend/src/components/segment-editor/LapModeBottomBar.tsx
-import { Flag } from 'lucide-react'
+import { RotateCw, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { cn } from '@/lib/utils'
-import { BarButton, SegmentEditorBar, type SegmentEditorBarActions } from './SegmentEditorBar'
+import { fmtDuration } from '@/lib/format'
+import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { lapColor, type LapCourse } from './lapEditing'
+import { BarButton, BarStatus, PointerText, SegmentEditorBar, type SegmentEditorBarActions } from './SegmentEditorBar'
 
-export interface LapModeBottomBarProps extends SegmentEditorBarActions {
-  detectedLaps: number
-  onBack: () => void
+interface LapModeBottomBarProps extends SegmentEditorBarActions {
+  course: LapCourse
 }
 
-export function LapModeBottomBar({ detectedLaps, onBack, ...actions }: LapModeBottomBarProps) {
+export function LapModeBottomBar({ course, ...actions }: LapModeBottomBarProps) {
   const { t } = useTranslation()
-  const hasLaps = detectedLaps >= 1
+  const { formatDistance } = useUnitFormatters()
+  const { finish, laps, reason, loading, failed } = course
 
   return (
-    <SegmentEditorBar {...actions} canSave={hasLaps}>
-      {/* Lap count indicator */}
-      <div className="flex flex-1 items-center gap-1.5">
-        <Flag
-          className={cn(
-            'size-3.5 shrink-0',
-            hasLaps ? 'text-accent-DEFAULT' : 'text-neutral-400 dark:text-neutral-600',
+    <SegmentEditorBar
+      {...actions}
+      canSave={course.track !== null}
+      header={
+        <>
+          <BarStatus
+            warning={failed || reason !== null}
+            aside={
+              course.lengthM !== null &&
+              t('segmentEditor.lap.courseLength', { distance: formatDistance(course.lengthM) })
+            }
+          >
+            {finish === null ? (
+              <PointerText mouse={t('segmentEditor.lap.hint')} touch={t('segmentEditor.lap.touchHint')} />
+            ) : loading ? (
+              t('segmentEditor.lap.loading')
+            ) : failed ? (
+              t('segmentEditor.lap.failed')
+            ) : reason ? (
+              t(`segmentEditor.lap.reasons.${reason}`)
+            ) : (
+              t('segmentEditor.lap.detected', { count: laps.length })
+            )}
+          </BarStatus>
+          {laps.length > 0 && (
+            <ol className="flex flex-wrap gap-x-4 gap-y-1 pb-1.5 text-xs roomy:max-h-20 roomy:overflow-y-auto">
+              {laps.map((lap, index) => (
+                <li key={lap.started_at} className="flex items-center gap-1.5">
+                  <span
+                    aria-hidden="true"
+                    className="size-2.5 rounded-full"
+                    style={{ backgroundColor: lapColor(index) }}
+                  />
+                  {t('segmentEditor.lap.number', { number: index + 1 })}
+                  <span className="font-medium tabular-nums">{fmtDuration(lap.elapsed_time_s)}</span>
+                </li>
+              ))}
+            </ol>
           )}
-        />
-        {hasLaps ? (
-          <span className="text-xs font-medium text-neutral-700 dark:text-neutral-300">
-            {t('segmentEditor.lap.detected', { count: detectedLaps })}
-          </span>
-        ) : (
-          <span className="text-xs text-neutral-400 dark:text-neutral-500">
-            {t('segmentEditor.lap.clickTrackHint')}
-          </span>
-        )}
-      </div>
-      <BarButton label={t('common.back')} onClick={onBack} />
+        </>
+      }
+    >
+      <BarButton
+        icon={<X />}
+        label={t('segmentEditor.lap.removeFinish')}
+        onClick={course.clearFinish}
+        disabled={finish === null}
+      />
+      {failed && <BarButton icon={<RotateCw />} label={t('common.retry')} onClick={course.retry} />}
     </SegmentEditorBar>
   )
 }

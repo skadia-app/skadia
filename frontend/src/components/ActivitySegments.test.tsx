@@ -16,8 +16,8 @@ vi.mock('react-router-dom', () => ({
 }))
 
 vi.mock('@/components/SegmentEditorModal', () => ({
-  default: ({ onSuccess }: { onSuccess: (created: { id: string }) => void }) => (
-    <button type="button" onClick={() => onSuccess({ id: 'segment-1' })}>
+  default: ({ mode, onSuccess }: { mode: string; onSuccess: (created: { id: string }) => void }) => (
+    <button type="button" data-mode={mode} onClick={() => onSuccess({ id: 'segment-1' })}>
       Mock segment save
     </button>
   ),
@@ -94,6 +94,26 @@ describe('ActivitySegments', () => {
       queryKey: ['activity-segments', 'activity-1'],
       type: 'active',
     })
+  })
+
+  it.each([
+    ['Segment erstellen', 'track'],
+    ['Runde anlegen', 'lap'],
+  ])('opens the editor with "%s" in mode %s', async (button, mode) => {
+    vi.mocked(fetchActivitySegments).mockResolvedValue([])
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ActivitySegments
+          activityId="activity-1"
+          streams={[
+            { time: '2026-05-20T12:00:00Z', lat: 48.1, lng: 11.1 },
+            { time: '2026-05-20T12:00:10Z', lat: 48.2, lng: 11.2 },
+          ]}
+        />
+      </QueryClientProvider>,
+    )
+    await userEvent.click(await screen.findByRole('button', { name: button }))
+    expect(screen.getByRole('button', { name: 'Mock segment save' })).toHaveAttribute('data-mode', mode)
   })
 
   it('labels checkpoint course hits distinctly', async () => {

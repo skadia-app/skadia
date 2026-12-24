@@ -122,7 +122,7 @@ func reverseSegmentTx(ctx context.Context, db *database.DB, segID, userID string
 	}
 	// Lap segments are closed loops with no meaningful direction concept.
 	// Reversing them would corrupt leaderboard direction-partitioning.
-	if segmentType == "lap" {
+	if segmentType == database.SegmentTypeLap {
 		return 0, errLapSegmentCannotBeReversed
 	}
 

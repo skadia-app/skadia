@@ -283,7 +283,7 @@ func parseBoundedIntQuery(r *http.Request, key string, fallback, min, max int) i
 // writeSegmentVersionChangeError is writeSegmentVersionWorkflowError for a step
 // that changes the course people see.
 func writeSegmentVersionChangeError(w http.ResponseWriter, r *http.Request, err error) {
-	if !writeSegmentExposureError(w, r, err) {
+	if !writeSegmentExposureError(w, r, err) && !writeSegmentTypeChangeError(w, r, err) {
 		writeSegmentVersionWorkflowError(w, r, err)
 	}
 }

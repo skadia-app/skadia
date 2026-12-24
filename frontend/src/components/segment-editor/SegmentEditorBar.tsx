@@ -77,6 +77,42 @@ export function SegmentEditorBar({ header, children, canSave, onSave, saving, de
   )
 }
 
+interface BarStatusProps {
+  /** What to do next, or why it does not go on. */
+  children: ReactNode
+  warning: boolean
+  /** Short figures at the end of the line. */
+  aside?: ReactNode
+}
+
+/** The line above the tools that guides through a mode. */
+export function BarStatus({ children, warning, aside }: BarStatusProps) {
+  return (
+    <div className="flex items-start gap-3 pb-1.5 text-xs">
+      <p
+        role="status"
+        className={cn(
+          'flex-1',
+          warning ? 'font-medium text-amber-700 dark:text-amber-400' : 'text-neutral-500 dark:text-neutral-400',
+        )}
+      >
+        {children}
+      </p>
+      {aside && <span className="shrink-0 tabular-nums text-neutral-600 dark:text-neutral-300">{aside}</span>}
+    </div>
+  )
+}
+
+/** The same hint for a mouse and for fingers. */
+export function PointerText({ mouse, touch }: { mouse: string; touch: string }) {
+  return (
+    <>
+      <span className="pointer-coarse:hidden">{mouse}</span>
+      <span className="hidden pointer-coarse:inline">{touch}</span>
+    </>
+  )
+}
+
 interface BarButtonProps {
   icon?: ReactNode
   label: string

@@ -11131,9 +11131,22 @@
       "remove": "Rimuovi checkpoint"
     },
     "lap": {
-      "clickTrackHint": "Clicca sulla traccia — imposta partenza/arrivo",
+      "hint": "Fai clic sulla tua traccia nel punto in cui finisce un giro.",
+      "touchHint": "Tocca la tua traccia nel punto in cui finisce un giro.",
+      "loading": "Ricerca dei giri …",
+      "failed": "Impossibile caricare i giri.",
       "detected_one": "{{count}} giro rilevato",
-      "detected_other": "{{count}} giri rilevati"
+      "detected_other": "{{count}} giri rilevati",
+      "reasons": {
+        "no_second_pass": "L’attività non passa di qui una seconda volta. Scegli un altro arrivo.",
+        "not_closed": "L’inizio e la fine del giro sono troppo distanti. Scegli un altro arrivo.",
+        "too_short": "Il giro è lungo meno di 150 m o ha troppo pochi punti registrati. Scegli un altro arrivo.",
+        "sport_not_selected": "Lo sport di questa attività non è tra gli sport selezionati.",
+        "sport_unsupported": "Non esistono circuiti per lo sport di questa attività."
+      },
+      "number": "Giro {{number}}",
+      "removeFinish": "Rimuovi arrivo",
+      "courseLength": "Circuito: {{distance}}"
     },
     "draw": {
       "points_one": "{{count}} punto",
@@ -12765,6 +12778,8 @@
   "activitySegments": {
     "createSegment": "Crea segmento",
     "createSegmentTitle": "Crea un segmento dalla traccia di questa attività",
+    "createLap": "Crea giro",
+    "createLapTitle": "Crea un circuito da un giro di questa attività",
     "empty": "Nessuna corrispondenza segmento",
     "unnamed": "Senza nome",
     "checkpointCourseCompleted": "Percorso a checkpoint completato",

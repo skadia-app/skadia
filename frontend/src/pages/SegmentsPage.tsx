@@ -27,7 +27,12 @@ import SegmentEditorModal from '@/components/SegmentEditorModal'
 import SegmentEditModal from '@/components/SegmentEditModal'
 import DifficultyBadge from '@/components/DifficultyBadge'
 import { EyeOff, Lock, Trash2, FilterX, ChevronDown, ChevronUp, Users } from 'lucide-react'
-import { SAC_SCALE_OPTIONS, MTB_SCALE_OPTIONS, SURFACE_DROPDOWN_OPTIONS } from '@/components/segment-editor/constants'
+import {
+  SAC_SCALE_OPTIONS,
+  MTB_SCALE_OPTIONS,
+  SEGMENT_TYPES,
+  SURFACE_DROPDOWN_OPTIONS,
+} from '@/components/segment-editor/constants'
 import { Pill } from '@/components/ui/Pill'
 import { isSupportedLanguage, localeForLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 
@@ -50,8 +55,7 @@ const SPORT_GROUP_COLORS: Record<string, string> = {
 }
 
 const SPORT_GROUPS = ['bike', 'foot', 'swim', 'ski', 'paddle', 'generic'] as const
-const SEGMENT_TYPES = ['standard', 'trail', 'lap', 'lift', 'wintersport', 'wassersport'] as const
-const DEFAULT_SEGMENT_TYPES = ['standard', 'trail', 'wintersport', 'wassersport']
+const DEFAULT_SEGMENT_TYPES: readonly string[] = SEGMENT_TYPES.filter(type => type !== 'lift')
 const SURFACE_LABELS = new Set(SURFACE_DROPDOWN_OPTIONS)
 
 // Canonical list of visibility-filter values. Used both for iteration in the
@@ -220,7 +224,7 @@ export default function SegmentsPage() {
   // Fetch all sport groups for hideUnused filtering
   const { data: allGroupsData } = useQuery({
     queryKey: ['segments', 'all-groups'],
-    queryFn: () => fetchSegments({ segment_types: 'standard,trail,lift,wintersport,wassersport', limit: 500 }),
+    queryFn: () => fetchSegments({ segment_types: SEGMENT_TYPES.join(','), limit: 500 }),
     enabled: hideUnused,
     staleTime: 60_000,
   })

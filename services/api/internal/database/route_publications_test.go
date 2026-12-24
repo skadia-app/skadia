@@ -137,6 +137,33 @@ func TestRoutePublicationRejectsInvalidEquivalenceAndOpenLap(t *testing.T) {
 		t.Fatalf("open lap error = %v, want ErrSegmentValidation", err)
 	}
 
+	_, closed := createRoutePublicationTestSnapshot(t, db, userID, "closed route")
+	if _, err := db.Pool.Exec(ctx, `
+		UPDATE planned_route_snapshots
+		SET geometry = ST_SetSRID(ST_GeomFromText('LINESTRING(7 47,7.002 47,7.002 47.002,7 47)'), 4326) WHERE id = $1`, closed.ID); err != nil {
+		t.Fatal(err)
+	}
+	lapCourse, err := db.PublishRouteSnapshotAsCourse(ctx, model.PublishRouteSnapshotInput{
+		RouteSnapshotID:     closed.ID,
+		ActorUserID:         userID,
+		SourceRouteVersion:  closed.SourceRouteVersion,
+		PublishPolicy:       "new_course",
+		EquivalenceDecision: "version_specific",
+		Visibility:          "private",
+		CompatibilityPreset: SegmentTypeLap,
+		OperationID:         "publish-closed-lap",
+	})
+	if err != nil {
+		t.Fatalf("closed lap: %v", err)
+	}
+	var bidirectional bool
+	if err := db.Pool.QueryRow(ctx, `SELECT bidirectional FROM segments WHERE id = $1`, lapCourse.CourseSegmentID).Scan(&bidirectional); err != nil {
+		t.Fatal(err)
+	}
+	if bidirectional {
+		t.Error("lap course from a route is bidirectional")
+	}
+
 	first := publishSearchTestCourse(t, db, userID, "course with a sport", "publish-with-sport")
 	if _, err := db.Pool.Exec(ctx, `UPDATE planned_route_snapshots SET sport_type = 'generic', sub_type = NULL WHERE id = $1`, snapshot.ID); err != nil {
 		t.Fatal(err)
@@ -180,6 +207,21 @@ func TestRoutePublicationExistingCoursePoliciesCreateVersions(t *testing.T) {
 	}
 
 	_, secondSnapshot := createRoutePublicationTestSnapshot(t, db, userID, "course v2")
+	_, err = db.PublishRouteSnapshotAsCourse(ctx, model.PublishRouteSnapshotInput{
+		RouteSnapshotID:              secondSnapshot.ID,
+		ActorUserID:                  userID,
+		SourceRouteVersion:           secondSnapshot.SourceRouteVersion,
+		PublishPolicy:                "new_version_same_course",
+		Visibility:                   "private",
+		CompatibilityPreset:          SegmentTypeLap,
+		TargetPublicationID:          &first.ID,
+		TargetCourseSegmentID:        &first.CourseSegmentID,
+		TargetCourseSegmentVersionID: &first.CourseSegmentVersionID,
+		OperationID:                  "publish-existing-course-as-lap",
+	})
+	if !errors.Is(err, ErrSegmentTypeChangeUnsupported) || !errors.Is(err, ErrRoutePublicationValidation) {
+		t.Fatalf("new version as a lap: error = %v, want ErrSegmentTypeChangeUnsupported", err)
+	}
 	second, err := db.PublishRouteSnapshotAsCourse(ctx, model.PublishRouteSnapshotInput{
 		RouteSnapshotID:              secondSnapshot.ID,
 		ActorUserID:                  userID,

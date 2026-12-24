@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { Check, Loader2, RefreshCw, X } from 'lucide-react'
 import { listObjectAccessScopes } from '@/api/accessScopes'
 import type { SegmentVisibility } from '@/api/segments'
-import { BIDIRECTIONAL_DEFAULT, type SegType, type ClimbType } from './constants'
+import { BIDIRECTIONAL_DEFAULT, selectableSegmentTypes, type SegType, type ClimbType } from './constants'
 import { Pill } from '../ui/Pill'
 import { DifficultySelects } from './DifficultySelects'
 import { SurfaceDropdown } from './SurfaceDropdown'
@@ -234,7 +234,7 @@ export function SegmentSidebar(props: SegmentSidebarProps) {
               role="radiogroup"
               aria-label={t('segmentEditor.sidebar.segmentTypeAria')}
             >
-              {(['standard', 'trail', 'lap', 'wintersport', 'wassersport', 'lift'] as SegType[]).map(segType => (
+              {selectableSegmentTypes(mode === 'lap').map(segType => (
                 <Pill
                   key={segType}
                   role="radio"
@@ -360,7 +360,8 @@ export function SegmentSidebar(props: SegmentSidebarProps) {
           </Field>
         )}
 
-        {!checkpointMode && (
+        {/* Laps count in either direction. */}
+        {!checkpointMode && mode !== 'lap' && (
           <Field label={t('segmentEditor.sidebar.fields.direction')}>
             <ToggleRow
               checked={meta.bidirectional}
