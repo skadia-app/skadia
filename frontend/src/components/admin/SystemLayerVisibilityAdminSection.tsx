@@ -201,6 +201,7 @@ export function SystemLayerVisibilityAdminSection() {
   const qc = useQueryClient()
   const { systemVisibility, isLoading } = useMapLayers()
   const { keys, isLoading: keysLoading } = useSystemLayerKeys()
+  const [failures, setFailures] = useState(0)
 
   const patchMut = useMutation({
     mutationFn: ({ key, body }: { key: string; body: Partial<SystemLayerVisibility> }) =>
@@ -209,9 +210,10 @@ export function SystemLayerVisibilityAdminSection() {
       addToast({ type: 'success', title: t('mapLayersAdmin.systemVisibility.toastSaved') })
       void invalidateMapLayers(qc)
     },
-    onError: (err: unknown) => {
-      const msg = err instanceof Error ? err.message : String(err)
-      addToast({ type: 'error', title: t('mapLayersAdmin.systemVisibility.toastError'), message: msg, duration: 0 })
+    onError: () => {
+      addToast({ type: 'error', title: t('mapLayersAdmin.systemVisibility.toastError'), duration: 0 })
+      // The rows keep what was entered, so they start again with the stored values.
+      void invalidateMapLayers(qc).finally(() => setFailures(n => n + 1))
     },
   })
 
@@ -247,7 +249,7 @@ export function SystemLayerVisibilityAdminSection() {
         <GroupHeader isCoverage={false} />
         {vectorKeys.map(descriptor => (
           <VisibilityRow
-            key={descriptor.key}
+            key={`${descriptor.key}:${failures}`}
             layerKey={descriptor.key}
             defaultLabel={descriptor.default_label}
             isCoverage={false}
@@ -263,7 +265,7 @@ export function SystemLayerVisibilityAdminSection() {
         <GroupHeader isCoverage={true} />
         {coverageKeys.map(descriptor => (
           <VisibilityRow
-            key={descriptor.key}
+            key={`${descriptor.key}:${failures}`}
             layerKey={descriptor.key}
             defaultLabel={descriptor.default_label}
             isCoverage={true}

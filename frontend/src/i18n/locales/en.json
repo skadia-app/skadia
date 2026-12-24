@@ -387,6 +387,7 @@
       "secret_required_for_new_host": "The saved key is only meant for the previous server. Enter the key for the new address",
       "encryption_not_configured": "Skadia cannot store the key securely. An administrator has to set the environment variable SETTINGS_ENCRYPTION_KEY and restart Skadia",
       "duplicate_name": "Name already in use",
+      "key_collision": "Skadia cannot form a unique identifier from this name. Choose a name that starts differently and contains Latin letters or digits.",
       "rate_limited": "Too many requests in a short time. Wait a moment and try again.",
       "unknown": "The layer could not be saved. Try again later."
     },
@@ -407,6 +408,9 @@
     },
     "changedMeanwhile": "The layer has been changed in the meantime. Open it again and repeat your change.",
     "deletedMeanwhile": "The layer has been deleted in the meantime.",
+    "deleteFailed": "The layer could not be deleted. Try again later.",
+    "sortFailed": "The order could not be saved. Try again later.",
+    "sortOutdated": "The order was not saved because a layer has been deleted in the meantime. Try again.",
     "labelsPeaks": {
       "label": "Base map shows summit names",
       "hint": "Tick this if this base map shows summit names itself. Skadia then writes summit names only where needed."

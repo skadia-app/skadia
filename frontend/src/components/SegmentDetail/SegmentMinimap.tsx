@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { applyMapStyle } from '@/lib/applyMapStyle'
+import { circlePolygon, geometryCenter } from '@/lib/geoUtils'
 import * as maplibregl from '@/lib/maplibre'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
@@ -177,54 +178,26 @@ function checkpointControlFeatures(segment: Segment, labels: { start: string; fi
     if (!geometry) return []
     const label =
       control.role === 'start' ? labels.start : control.role === 'finish' ? labels.finish : String(index + 1)
-    const point =
-      control.geometry_shape === 'point' || control.geometry_shape === 'circle'
-        ? geometry
-        : centroidFeatureGeometry(geometry)
+    const center = geometryCenter(geometry)
     const features: GeoJSON.Feature[] = []
     if (control.primitive === 'area') {
       if (control.geometry_shape === 'circle' && geometry.type === 'Point' && control.area_radius_m) {
         features.push({
           type: 'Feature',
-          geometry: circleAreaGeometry(geometry.coordinates as [number, number], control.area_radius_m),
+          geometry: circlePolygon(geometry.coordinates as [number, number], control.area_radius_m).geometry,
           properties: { kind: 'area' },
         })
       } else if (geometry.type !== 'Point') {
         features.push({ type: 'Feature', geometry, properties: { kind: 'area' } })
       }
     }
-    if (point) {
-      features.push({ type: 'Feature', geometry: point, properties: { kind: 'point', label } })
+    if (center) {
+      features.push({
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: center },
+        properties: { kind: 'point', label },
+      })
     }
     return features
   })
-}
-
-function circleAreaGeometry(coord: [number, number], radiusM: number): GeoJSON.Polygon {
-  const steps = 48
-  const latRad = (coord[1] * Math.PI) / 180
-  const latDelta = radiusM / 111_320
-  const lngDelta = radiusM / (111_320 * Math.max(Math.cos(latRad), 0.01))
-  const ring: [number, number][] = []
-  for (let i = 0; i <= steps; i++) {
-    const angle = (i / steps) * Math.PI * 2
-    ring.push([coord[0] + Math.cos(angle) * lngDelta, coord[1] + Math.sin(angle) * latDelta])
-  }
-  return { type: 'Polygon', coordinates: [ring] }
-}
-
-function centroidFeatureGeometry(geometry: GeoJSON.Geometry): GeoJSON.Point | null {
-  const coords: [number, number][] = []
-  const collect = (value: unknown): void => {
-    if (!Array.isArray(value)) return
-    if (value.length >= 2 && typeof value[0] === 'number' && typeof value[1] === 'number') {
-      coords.push([value[0], value[1]])
-      return
-    }
-    value.forEach(collect)
-  }
-  collect((geometry as { coordinates?: unknown }).coordinates)
-  if (coords.length === 0) return null
-  const [lngSum, latSum] = coords.reduce(([lng, lat], coord) => [lng + coord[0], lat + coord[1]], [0, 0])
-  return { type: 'Point', coordinates: [lngSum / coords.length, latSum / coords.length] }
 }

@@ -45,12 +45,10 @@ export function useUserMapLayersMutations() {
   const userId = useCurrentUserId()
   const queryKey = useMemo(() => ['user-map-layers', userId] as const, [userId])
   const invalidate = () => qc.invalidateQueries({ queryKey })
-  const create = useMutation({
-    mutationFn: createUserMapLayer,
-    onSuccess: invalidate,
-    // Another tab may have used up the limit. The message does not wait for the list.
-    onError: () => void invalidate(),
-  })
+  // A failure can mean that the list is outdated, for example because another tab
+  // has used up the limit. The message does not wait for the new list.
+  const refresh = { onSuccess: invalidate, onError: () => void invalidate() }
+  const create = useMutation({ mutationFn: createUserMapLayer, ...refresh })
   const update = useMutation({
     mutationKey: ['user-map-layer-update'],
     mutationFn: ({ id, body }: UpdateUserMapLayerVars) => patchUserMapLayer(id, body),
@@ -69,8 +67,8 @@ export function useUserMapLayersMutations() {
       }
     },
   })
-  const remove = useMutation({ mutationFn: deleteUserMapLayer, onSuccess: invalidate })
-  const sort = useMutation({ mutationFn: bulkSortUserMapLayers, onSuccess: invalidate })
+  const remove = useMutation({ mutationFn: deleteUserMapLayer, ...refresh })
+  const sort = useMutation({ mutationFn: bulkSortUserMapLayers, ...refresh })
 
   /** Shows a change in every list and on the map without saving it, for example while a slider moves. */
   const preview = useCallback(

@@ -387,6 +387,7 @@
       "secret_required_for_new_host": "La clé enregistrée ne vaut que pour le serveur précédent. Saisis la clé pour la nouvelle adresse",
       "encryption_not_configured": "Skadia ne peut pas enregistrer la clé de façon sûre. Un administrateur doit définir la variable d'environnement SETTINGS_ENCRYPTION_KEY et redémarrer Skadia",
       "duplicate_name": "Nom déjà utilisé",
+      "key_collision": "Skadia ne peut pas former un identifiant unique à partir de ce nom. Choisis un nom qui commence autrement et contient des lettres latines ou des chiffres.",
       "rate_limited": "Trop de requêtes en peu de temps. Attends un instant et réessaie.",
       "unknown": "Le layer n'a pas pu être enregistré. Réessaie plus tard."
     },
@@ -407,6 +408,9 @@
     },
     "changedMeanwhile": "Le layer a été modifié entre-temps. Ouvre-le à nouveau et refais ta modification.",
     "deletedMeanwhile": "Le layer a été supprimé entre-temps.",
+    "deleteFailed": "Le layer n'a pas pu être supprimé. Réessaie plus tard.",
+    "sortFailed": "L'ordre n'a pas pu être enregistré. Réessaie plus tard.",
+    "sortOutdated": "L'ordre n'a pas été enregistré, car un layer a été supprimé entre-temps. Réessaie.",
     "labelsPeaks": {
       "label": "La carte de base affiche les noms des sommets",
       "hint": "Coche cette case si cette carte de base affiche elle-même les noms des sommets. Skadia n’écrit alors les noms des sommets que là où c’est utile."

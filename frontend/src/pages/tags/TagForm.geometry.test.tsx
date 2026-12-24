@@ -279,6 +279,22 @@ describe('TagForm real zone editor mode changes', () => {
     )
   })
 
+  it('moves the stored point of an area to the middle of its corners when the tag is saved', async () => {
+    const tag = circleTag()
+    tag.zone = {
+      ...tag.zone!,
+      zone_type: 'polygon',
+      polygon: JSON.stringify(polygon),
+      center: undefined,
+      radius_m: undefined,
+    }
+    mount(tag)
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(updateTag).toHaveBeenCalledWith(tag.id, expect.objectContaining({ lat: 5.666667, lng: 4.666667 })),
+    )
+  })
+
   it('uses the polygon vertices rather than an unrelated default when no tag center exists', async () => {
     const tag = circleTag()
     tag.lat = null

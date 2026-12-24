@@ -278,7 +278,7 @@ describe('TagsPage editor persistence', () => {
         ],
       }),
     })
-    expect(updateTag).toHaveBeenCalledWith(tag.id, expect.objectContaining({ lat: 5.5, lng: 4.5 }))
+    expect(updateTag).toHaveBeenCalledWith(tag.id, expect.objectContaining({ lat: 5.666667, lng: 4.666667 }))
     expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
   })
 

@@ -387,6 +387,7 @@
       "secret_required_for_new_host": "La clave guardada solo vale para el servidor anterior. Introduce la clave para la nueva dirección",
       "encryption_not_configured": "Skadia no puede guardar la clave de forma segura. Un administrador debe definir la variable de entorno SETTINGS_ENCRYPTION_KEY y reiniciar Skadia",
       "duplicate_name": "El nombre ya está en uso",
+      "key_collision": "Skadia no puede formar un identificador único a partir de este nombre. Elige un nombre que empiece de otra forma y contenga letras latinas o cifras.",
       "rate_limited": "Demasiadas solicitudes en poco tiempo. Espera un momento e inténtalo de nuevo.",
       "unknown": "No se pudo guardar la capa. Inténtalo de nuevo más tarde."
     },
@@ -407,6 +408,9 @@
     },
     "changedMeanwhile": "La capa se ha modificado mientras tanto. Ábrela de nuevo y repite el cambio.",
     "deletedMeanwhile": "La capa se ha eliminado entretanto.",
+    "deleteFailed": "No se pudo eliminar la capa. Inténtalo de nuevo más tarde.",
+    "sortFailed": "No se pudo guardar el orden. Inténtalo de nuevo más tarde.",
+    "sortOutdated": "El orden no se guardó porque entretanto se ha eliminado una capa. Inténtalo de nuevo.",
     "labelsPeaks": {
       "label": "El mapa base muestra los nombres de las cumbres",
       "hint": "Marca esta opción si este mapa base ya muestra los nombres de las cumbres. Skadia escribe entonces los nombres de las cumbres solo donde hacen falta."
