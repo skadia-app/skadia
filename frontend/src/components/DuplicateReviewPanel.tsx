@@ -14,6 +14,7 @@ import { deviceLabel } from '@/lib/deviceUtils'
 import DissolveGroupDialog from '@/components/DissolveGroupDialog'
 import QueueMiniMap, { type MiniMapTrack } from '@/components/fusion/QueueMiniMap'
 import SportConflictBanner, { type SportConflictChoice } from '@/components/fusion/SportConflictBanner'
+import { fmtDate } from '@/lib/format'
 
 interface DuplicateReviewPanelProps {
   groups: RecordingGroup[]
@@ -133,7 +134,7 @@ function GroupCard({ member, isRichest }: GroupCardProps) {
         {member.display_title ?? member.title}
       </p>
       <p className="text-xs text-neutral-500 dark:text-neutral-400">
-        {new Date(member.started_at).toLocaleString(i18n.language, { dateStyle: 'short', timeStyle: 'short' })}
+        {fmtDate(member.started_at, { dateStyle: 'short', timeStyle: 'short' }, undefined, i18n.language)}
       </p>
       <p className="text-xs text-neutral-500 dark:text-neutral-400">
         {formatDistanceCompact(member.distance_m, 2)} ·{' '}

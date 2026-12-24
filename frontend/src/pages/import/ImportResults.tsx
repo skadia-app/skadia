@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import type { ImportKindResult, ImportReviewNote } from './exportImportApi'
 import { importCategoryLabel } from './importLabels'
+import { fmtNumber } from '@/lib/format'
 
 const COUNTS = ['created', 'updated', 'skipped', 'open', 'failed'] as const
 
@@ -54,7 +55,7 @@ function NoteText({ text, note }: { text: string; note: ImportReviewNote }) {
 /** What became of the items of an export, and what the account has to check. */
 export function ImportResults({ results }: { results: ImportKindResult[] }) {
   const { t, i18n } = useTranslation()
-  const numbers = new Intl.NumberFormat(i18n.language)
+  const numbers = (value: number) => fmtNumber(value, {}, i18n.language)
   // Few kinds of items are corrected by an import, so their column appears only then.
   const counts = COUNTS.filter(count => count !== 'updated' || results.some(row => row.updated))
   const notes = results.flatMap(row => row.review ?? []).filter(note => note.reason in REVIEW_LINKS)
@@ -93,7 +94,7 @@ export function ImportResults({ results }: { results: ImportKindResult[] }) {
                           : ''
                     }`}
                   >
-                    {numbers.format(row[count] ?? 0)}
+                    {numbers(row[count] ?? 0)}
                   </td>
                 ))}
               </tr>

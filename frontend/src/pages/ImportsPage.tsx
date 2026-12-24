@@ -27,6 +27,7 @@ import { fetchImportQueueCount } from '@/api/importQueue'
 import { ImportUploadPanel } from '@/components/ImportHub'
 import ImportQueueTab from '@/components/ImportQueueTab'
 import { ImportSourcePanel, type ImportSource } from '@/pages/ImportPage'
+import { fmtDate, fmtNumber } from '@/lib/format'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -63,17 +64,22 @@ function elapsedLabel(createdAt: string, t: TFunction): string {
 
 function formatDuration(ms: number): string {
   if (ms < 1000) return `${ms}ms`
-  return `${(ms / 1000).toFixed(1)}s`
+  return `${fmtNumber(ms / 1000, 1)}s`
 }
 
 function formatHistoryDate(value: string, language: string): string {
-  return new Intl.DateTimeFormat(language, {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(new Date(value))
+  return fmtDate(
+    new Date(value),
+    {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    },
+    undefined,
+    language,
+  )
 }
 
 // ---------------------------------------------------------------------------

@@ -112,7 +112,7 @@ const queueEntry: FusionQueueEntry = {
   is_virtual_b: false,
   distance_m_a: 1609.344,
   distance_m_b: 804.672,
-  overlap_percent: 98.4,
+  overlap_percent: 98.44,
   field_richness_a: 3,
   field_richness_b: 2,
   time_diff_sec: 60,
@@ -212,6 +212,12 @@ describe('Fusion unit formatting', () => {
     expect(screen.getByText(content => content.includes('2,640 ft'))).toBeInTheDocument()
     expect(screen.queryByText(content => content.includes('1.6 km'))).not.toBeInTheDocument()
     expect(screen.queryByText(content => content.includes('805 m'))).not.toBeInTheDocument()
+  })
+
+  it('writes the overlap in the notation of the app language', async () => {
+    await i18n.changeLanguage('de')
+    render(<FusionQueuePage />, { wrapper: wrapper() })
+    expect(await screen.findByText(/^98,4% .* 1 min/)).toBeInTheDocument()
   })
 
   it('formats fusion source dropdown distances with the active unit preference', async () => {

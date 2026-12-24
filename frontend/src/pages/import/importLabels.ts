@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next'
 import { importReasonLabel, isImportReason } from '@/lib/importDiagnostics'
 import type { CategoryStats, ConflictStrategy } from '@/api/importWizard'
+import { fmtTimeSeconds } from '@/lib/format'
 
 function safeBackendIdentifier(value: string): string {
   return /^[A-Za-z0-9_.:-]+$/.test(value) ? value : 'unknown'
@@ -82,7 +83,7 @@ export function komootPhaseLabel(phase: string | null | undefined, t: TFunction)
 }
 
 export function formatTimestamp(d: Date, language = 'de'): string {
-  return d.toLocaleTimeString(language, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+  return fmtTimeSeconds(d, undefined, language)
 }
 
 export function importCategoryLabel(cat: string, t: TFunction): string {
