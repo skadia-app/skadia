@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/outbound"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
 	"github.com/skadia-app/skadia/services/api/internal/routing/brouterenrich"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
@@ -380,7 +381,7 @@ func executeQueryCoverage(ctx context.Context, deps *Deps, _ string, raw json.Ra
 	}
 	resp, err := routeHTTPClient.Do(req)
 	if err != nil {
-		return map[string]any{"error": fmt.Sprintf("Coverage query unavailable: %v", err), "values": map[string]any{}}, nil
+		return map[string]any{"error": fmt.Sprintf("Coverage query unavailable: %v", outbound.WithoutURL(err)), "values": map[string]any{}}, nil
 	}
 	defer resp.Body.Close()
 	body, err := readCappedBody(resp.Body, maxCoverageResponseBytes)

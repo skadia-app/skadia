@@ -20,6 +20,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/geo"
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/outbound"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
 	"github.com/skadia-app/skadia/services/api/internal/routing/brouterenrich"
 )
@@ -223,7 +224,7 @@ func (h *Handler) RouteViabrouter(w http.ResponseWriter, r *http.Request) {
 	}
 	httpReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, targetURL.String(), nil)
 	if err != nil {
-		slog.Warn("BRouter: failed to create request", "error", err)
+		slog.Warn("BRouter: failed to create request", "error", outbound.WithoutURL(err))
 		httputil.WriteJSON(w, http.StatusOK, map[string]any{
 			"status": "brouter_unavailable",
 			"error":  "BRouter nicht erreichbar",
@@ -232,10 +233,8 @@ func (h *Handler) RouteViabrouter(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, err := client.Do(httpReq)
 	if err != nil {
-		slog.Warn("BRouter request failed",
-			"error", err,
-			"url", targetURL.String(),
-		)
+		// Without the address: it contains the waypoints.
+		slog.Warn("BRouter request failed", "error", outbound.WithoutURL(err))
 		failure := routeFailure{Status: "brouter_unavailable", Error: "BRouter nicht erreichbar"}
 		// BRouter was reached but did not answer in time: a waypoint in a
 		// segment without data still means no route, so the segments are
@@ -256,12 +255,10 @@ func (h *Handler) RouteViabrouter(w http.ResponseWriter, r *http.Request) {
 	// the failure is missing data.
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, brouterErrorBodyLimit))
-		slog.Warn("BRouter returned non-200",
-			"status", resp.StatusCode,
-			"body", string(body),
-		)
 		failure := routeFailure{Status: routeStatusNoRoute, Error: string(body)}
 		failure = h.routeFailureWithData(r.Context(), failure, geodata.KindBRouterSegment, points)
+		// Without the text: it can name the place. The response still has it.
+		slog.Warn("BRouter returned non-200", "status", resp.StatusCode, "failure", failure.Status)
 		httputil.WriteJSON(w, http.StatusOK, failure)
 		return
 	}
@@ -273,7 +270,7 @@ func (h *Handler) RouteViabrouter(w http.ResponseWriter, r *http.Request) {
 	// pipeline rather than seeing a 5xx.
 	bodyBytes, err := io.ReadAll(resp.Body)
 	if err != nil {
-		slog.Warn("BRouter proxy: failed to read upstream body", "error", err)
+		slog.Warn("BRouter proxy: failed to read upstream body", "error", outbound.WithoutURL(err))
 		http.Error(w, "BRouter Upstream nicht erreichbar", http.StatusBadGateway)
 		return
 	}

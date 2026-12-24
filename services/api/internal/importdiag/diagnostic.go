@@ -26,6 +26,9 @@ var (
 	ErrFileTooLarge               = errors.New("file too large")
 	// ErrSomeRecordsFailed marks an import that stored only a part of its file.
 	ErrSomeRecordsFailed = errors.New("some records failed")
+	// ErrNetworkRequest marks a failed request whose error no longer has the
+	// type of the HTTP client, because its address was removed.
+	ErrNetworkRequest = errors.New("network request failed")
 )
 
 const fallback = "processing failed"
@@ -113,8 +116,8 @@ func SafeErrorReason(err error) string {
 	if _, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
 		return "unexpected JSON format"
 	}
-	if _, ok := errors.AsType[*url.Error](err); ok {
-		return "network request failed"
+	if _, ok := errors.AsType[*url.Error](err); ok || errors.Is(err, ErrNetworkRequest) {
+		return ErrNetworkRequest.Error()
 	}
 	if _, ok := errors.AsType[net.Error](err); ok {
 		return "network error"

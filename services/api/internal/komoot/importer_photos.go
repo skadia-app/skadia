@@ -81,7 +81,7 @@ func (i *PhotosImporter) Import(ctx context.Context, p KomootImportParams) (*Kom
 
 			data, err := DownloadPhoto(ctx, imageURL)
 			if err != nil {
-				slog.Warn("komoot photos: download failed", "url", imageURL, "error", err)
+				slog.Warn("komoot photos: download failed", "tour_id", tourID, "photo_id", item.ID, "error", err)
 				result.Errors = append(result.Errors, fmt.Sprintf("download photo (tour %d): %s", tourID, err))
 				tracker.Error(ctx, err)
 				continue
@@ -119,7 +119,7 @@ func (i *PhotosImporter) Import(ctx context.Context, p KomootImportParams) (*Kom
 
 			photoResult, photoErr := p.ImportService.ProcessPhoto(ctx, p.UserID, activityID, data, photoMeta)
 			if photoErr != nil {
-				slog.Warn("komoot photos: process failed", "url", imageURL, "error", photoErr)
+				slog.Warn("komoot photos: process failed", "tour_id", tourID, "photo_id", item.ID, "error", photoErr)
 				result.Errors = append(result.Errors, fmt.Sprintf("process photo (tour %d): %s", tourID, photoErr))
 				tracker.Error(ctx, photoErr)
 				continue

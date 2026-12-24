@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/outbound"
 )
 
 var hibpClient = &http.Client{Timeout: 3 * time.Second}
@@ -22,7 +24,7 @@ func CheckHIBP(password string) (bool, error) {
 
 	resp, err := hibpClient.Get("https://api.pwnedpasswords.com/range/" + prefix)
 	if err != nil {
-		return false, fmt.Errorf("HIBP API request failed: %w", err)
+		return false, fmt.Errorf("HIBP API request failed: %w", outbound.WithoutURL(err))
 	}
 	defer resp.Body.Close()
 
