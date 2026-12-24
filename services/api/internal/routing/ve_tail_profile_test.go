@@ -1,5 +1,5 @@
 // ve_tail_profile_test.go — Unit tests for buildVeTailProfile,
-// reverseElevSlice, concatProfilesWithJunctionDedup. These exercise the
+// reverseElevSlice, joinProfileParts. These exercise the
 // Phase C.2 VE-tail elevation logic that retrackUnified now uses to feed
 // applyProfileToCoords across the full route (instead of only the network
 // portion).
@@ -91,82 +91,24 @@ func TestReverseElevSlice_PropagatesNil(t *testing.T) {
 	}
 }
 
-// --- concatProfilesWithJunctionDedup ---
-
-func TestConcatProfilesWithJunctionDedup_ThreeParts(t *testing.T) {
-	// src tail: 0..50m, ele 100..110
-	// network: 0..200m, ele 110..130 (first point junction with src tail's last)
-	// dst tail: 0..40m, ele 130..125 (first point junction with network's last)
-	src := []ElevationPoint{
-		{DistM: 0, EleM: new(float64(100))},
-		{DistM: 50, EleM: new(float64(110))},
-	}
-	net := []ElevationPoint{
-		{DistM: 0, EleM: new(float64(110))},
-		{DistM: 100, EleM: new(float64(120))},
-		{DistM: 200, EleM: new(float64(130))},
-	}
-	dst := []ElevationPoint{
-		{DistM: 0, EleM: new(float64(130))},
-		{DistM: 40, EleM: new(float64(125))},
-	}
-	got := concatProfilesWithJunctionDedup(src, net, dst)
-	// Expected: 2 + (3-1) + (2-1) = 5 points
-	if len(got) != 5 {
-		t.Fatalf("len: want 5, got %d", len(got))
-	}
-	wantDist := []float64{0, 50, 150, 250, 290}
-	wantEle := []float64{100, 110, 120, 130, 125}
-	for i := range got {
-		if math.Abs(got[i].DistM-wantDist[i]) > 1e-6 {
-			t.Errorf("[%d].DistM: want %v, got %v", i, wantDist[i], got[i].DistM)
-		}
-		if got[i].EleM == nil || math.Abs(*got[i].EleM-wantEle[i]) > 1e-6 {
-			t.Errorf("[%d].EleM: want %v, got %v", i, wantEle[i], got[i].EleM)
-		}
-	}
-}
-
-func TestConcatProfilesWithJunctionDedup_SkipsEmpty(t *testing.T) {
-	net := []ElevationPoint{
-		{DistM: 0, EleM: new(float64(100))},
-		{DistM: 100, EleM: new(float64(120))},
-	}
-	got := concatProfilesWithJunctionDedup(nil, net, nil)
-	if len(got) != 2 {
-		t.Fatalf("len: want 2, got %d", len(got))
-	}
-	if got[0].DistM != 0 || got[1].DistM != 100 {
-		t.Errorf("dist axis: want [0, 100], got [%v, %v]", got[0].DistM, got[1].DistM)
-	}
-}
-
-func TestConcatProfilesWithJunctionDedup_AllEmpty(t *testing.T) {
-	if got := concatProfilesWithJunctionDedup(nil, nil, nil); got != nil {
-		t.Errorf("want nil, got %v", got)
-	}
-}
-
-func TestConcatProfilesWithJunctionDedup_SinglePointTail_NotEatenByDedup(t *testing.T) {
-	// Edge case: src tail has only 1 point (degenerate fraction). The first
-	// non-empty part is emitted in full — dedup only applies to subsequent
-	// parts. So a 1-point src tail contributes its single sample.
-	src := []ElevationPoint{{DistM: 0, EleM: new(float64(100))}}
-	net := []ElevationPoint{
-		{DistM: 0, EleM: new(float64(105))},
-		{DistM: 50, EleM: new(float64(115))},
-	}
-	got := concatProfilesWithJunctionDedup(src, net, nil)
-	// First part emitted in full (1 point), second part minus its first → 1 point.
-	if len(got) != 2 {
-		t.Fatalf("len: want 2, got %d", len(got))
-	}
-	// distAccum after src = 0 (its last DistM); net[1] shifted to 0+50=50.
-	if got[0].DistM != 0 || *got[0].EleM != 100 {
-		t.Errorf("[0]: want {0, 100}, got {%v, %v}", got[0].DistM, *got[0].EleM)
-	}
-	if math.Abs(got[1].DistM-50) > 1e-6 || *got[1].EleM != 115 {
-		t.Errorf("[1]: want {50, 115}, got {%v, %v}", got[1].DistM, *got[1].EleM)
+func TestJoinProfileParts(t *testing.T) {
+	start := profilePart{[]ElevationPoint{{0, new(100.0)}, {50, new(110.0)}}, 50}
+	ways := profilePart{[]ElevationPoint{{0, new(110.0)}, {100, new(120.0)}, {200, new(130.0)}}, 200}
+	end := profilePart{[]ElevationPoint{{0, new(130.0)}, {40, new(125.0)}}, 40}
+	gap := profilePart{nil, 80}
+	for name, tc := range map[string]struct {
+		parts     []profilePart
+		dist, ele []float64
+	}{
+		"three parts":              {[]profilePart{start, ways, end}, []float64{0, 50, 150, 250, 290}, []float64{100, 110, 120, 130, 125}},
+		"parts that are not used":  {[]profilePart{{}, ways, {}}, []float64{0, 100, 200}, []float64{110, 120, 130}},
+		"nothing at all":           {[]profilePart{{}, {}, {}}, nil, nil},
+		"no elevations at first":   {[]profilePart{gap, ways}, []float64{80, 180, 280}, []float64{110, 120, 130}},
+		"no elevations in between": {[]profilePart{start, gap, end}, []float64{0, 50, 130, 170}, []float64{100, 110, 130, 125}},
+		"elevations end too early": {[]profilePart{{ways.points, 230}, end}, []float64{0, 100, 200, 230, 270}, []float64{110, 120, 130, 130, 125}},
+		"a single elevation":       {[]profilePart{{start.points[:1], 0}, ways}, []float64{0, 100, 200}, []float64{100, 120, 130}},
+	} {
+		t.Run(name, func(t *testing.T) { checkProfile(t, joinProfileParts(tc.parts...), tc.dist, tc.ele) })
 	}
 }
 

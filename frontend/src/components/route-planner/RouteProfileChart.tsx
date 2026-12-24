@@ -246,7 +246,7 @@ export function buildSubSegmentRanges(segments: RouteSegment[]): DistRangeWaySur
     const { segment: seg, startM, lengthM, lineStartM } = placed
     const subs = seg.sub_segments
     if (subs && subs.length > 0) {
-      // The stored distances of the way details leave out the first partial way.
+      // Routes saved earlier can have distances that leave out the first partial way.
       const distancesM = vertexDistancesM(placed)
       for (const sub of subs) {
         out.push({

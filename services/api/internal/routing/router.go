@@ -274,7 +274,7 @@ func (r *UnifiedRouter) routeSameEdge(srcVE, dstVE *VirtualEndpoint, cfg *CostCo
 	cf := ecf.slopeWeighted(hyst.UpWeight, hyst.DownWeight)
 	cost := float64(float32(distCm)/100.0*cf + hyst.ElevCost)
 
-	return &RouteResult{
+	result := &RouteResult{
 		Coordinates:      slicedCoords,
 		DistanceM:        directDist,
 		TotalDistanceM:   directDist, // same-edge: approach-free at this stage; addApproach overrides
@@ -283,7 +283,14 @@ func (r *UnifiedRouter) routeSameEdge(srcVE, dstVE *VirtualEndpoint, cfg *CostCo
 		DescentM:         descent,
 		Cost:             cost,
 		ElevationProfile: &slicedProfile, // full-resolution sliced profile
+		WithinOneWay:     true,
 	}
+	var ways lineWays
+	if directDist >= minPartM {
+		ways.addAfter(0, directDist, proj.EdgeTags1, r.reader.EdgeTags2(proj.EdgeHandle))
+	}
+	result.describeWays(ways)
+	return result
 }
 
 // Route computes a route from start to destination using edge projection
@@ -973,10 +980,10 @@ func (r *UnifiedRouter) addApproach(result *RouteResult, srcVE, dstVE *VirtualEn
 			// The ways have no elevations. They still separate the approaches.
 			netProfile = []ElevationPoint{{DistM: 0}, {DistM: result.DistanceM}}
 		}
-		combined := concatProfilesWithJunctionDedup(
-			result.ApproachFromProfile,
-			netProfile,
-			result.ApproachToProfile,
+		combined := joinProfileParts(
+			profilePart{result.ApproachFromProfile, approachFromM},
+			profilePart{netProfile, netProfile[len(netProfile)-1].DistM},
+			profilePart{result.ApproachToProfile, approachToM},
 		)
 		if len(combined) > 0 {
 			result.ElevationProfile = &combined
@@ -986,7 +993,7 @@ func (r *UnifiedRouter) addApproach(result *RouteResult, srcVE, dstVE *VirtualEn
 	// Approach-inclusive total distance for the response. result.DistanceM stays
 	// network-only — used by cost/stat consumers; do not mutate.
 	//
-	// Note: concatProfilesWithJunctionDedup removes the shared boundary point
+	// Note: joinProfileParts removes the shared boundary point
 	// between ApproachFrom and the network profile (and between the network
 	// profile and ApproachTo). When approach_from_m is very small, this dedup
 	// compresses the first few meters visually — the chart appears to "start"

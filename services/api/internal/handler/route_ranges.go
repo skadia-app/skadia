@@ -31,10 +31,6 @@ func contiguousRangesFromMatch(
 	return edgetags.ContiguousRangesFromMatch(matches, edgeCoordStart, lastCoordIdx)
 }
 
-func lastRealCoordIdx(r *routing.RouteResult) int {
-	return edgetags.LastRealCoordIdx(len(r.Coordinates), r.LastEdgeCoordEnd)
-}
-
 func aggregateForestProtectedFromResult(r *routing.RouteResult) (forestPct, protectedPct float64) {
 	coords := make([]edgetags.LatLng, len(r.Coordinates))
 	for i, c := range r.Coordinates {
@@ -44,6 +40,6 @@ func aggregateForestProtectedFromResult(r *routing.RouteResult) (forestPct, prot
 		coords,
 		r.EdgeCoordStart,
 		r.EdgeTags2,
-		edgetags.LastRealCoordIdx(len(r.Coordinates), r.LastEdgeCoordEnd),
+		len(r.Coordinates)-1,
 	)
 }

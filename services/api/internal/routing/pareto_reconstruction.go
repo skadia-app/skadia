@@ -111,11 +111,6 @@ func reconstructPathWithNodes(
 // edges[i], and nodeIDs[len(edges)] is the final destination node.
 // Source-node coordinates are emitted before each edge's intermediate geometry
 // so the output matches the retrack format used by unified.go.
-//
-// Segments are populated by calling buildSegmentsUnified after the geometry
-// loop, mirroring the pattern in retrackUnified. EdgeTags1/EdgeTags2 are read
-// via the GraphReader (both available since Phase 1). This ensures mergeLegs
-// in result.go can include leg1 edges in the final user-facing segments array.
 func BuildRouteResultFromEdges(
 	edges []EdgeHandle,
 	nodeIDs []uint64,
@@ -195,36 +190,12 @@ func BuildRouteResultFromEdges(
 		})
 	}
 
-	// After the geometry loop, attach per-edge slices to the result so handlers
-	// can build CoordRanges against result.Coordinates.
-	result.EdgeCoordStart = edgeCoordStart
-	result.EdgeTags1 = edgeTags1
-	result.EdgeTags2 = edgeTags2
+	result.describeWays(lineWays{firstPoint: edgeCoordStart, tags1: edgeTags1, tags2: edgeTags2, fromM: edgeStartDistM, toM: edgeEndDistM})
 
-	// Attach the full-resolution elevation profile.
 	if len(profile) > 0 {
-		profileCopy := profile
-		result.ElevationProfile = &profileCopy
 		// The search only knows the elevations at the nodes.
 		result.AscentM, result.DescentM = climbOf(profile)
-	}
-
-	// Build Segments so mergeLegs in result.go can include leg1 outdoor tags in
-	// the user-facing segments array. Mirrors retrackUnified's pattern exactly.
-	// edgeStartDistM / edgeEndDistM now populated from buildElevationProfile.
-	if len(edges) > 0 {
-		result.Segments = buildSegmentsUnified(len(edges),
-			edgeCoordStart, edgeTags1, edgeTags2,
-			edgeStartDistM, edgeEndDistM,
-			len(result.Coordinates)-1)
-	}
-
-	// Overwrite all coord[2] Ele placeholders with values interpolated from the
-	// profile via cumulative-Haversine distance (Spec Rev 2.3 §6.5 / F1).
-	// Both NodeCoord-derived placeholders and DP-geometry 0.0-placeholders are
-	// replaced — this is the single source of truth for coord elevation.
-	if result.ElevationProfile != nil && len(*result.ElevationProfile) > 0 {
-		applyProfileToCoords(result.Coordinates, *result.ElevationProfile)
+		result.setProfile(profile, edgeEndDistM[len(edges)-1])
 	}
 
 	return result

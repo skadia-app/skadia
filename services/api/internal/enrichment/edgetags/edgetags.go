@@ -70,13 +70,6 @@ func ContiguousRangesFromMatch(matches []bool, edgeCoordStart []int, lastCoordId
 	return out
 }
 
-func LastRealCoordIdx(coordsLen, lastEdgeCoordEnd int) int {
-	if lastEdgeCoordEnd > 0 {
-		return lastEdgeCoordEnd - 1
-	}
-	return coordsLen - 1
-}
-
 func ComputeAllRanges(edgeCoordStart []int, edgeTags1 []uint64, edgeTags2 []uint64, lastCoordIdx int) AllRanges {
 	n := len(edgeTags1)
 	if n == 0 || len(edgeTags2) != n || len(edgeCoordStart) != n {

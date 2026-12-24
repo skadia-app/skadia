@@ -595,10 +595,7 @@ func (h *Handler) SuggestRoutesForUser(ctx context.Context, userID string, req R
 		}
 
 		// Range computation per variant — single fused pass over edge tags (regression case).
-		// Use LastEdgeCoordEnd-1 when set to exclude the dst-VE air-line tail from
-		// range highlights (F2: dst-VE Range-Bleed fix).
-		lastCoordIdx := lastRealCoordIdx(merged)
-		allRanges := computeAllRanges(merged.EdgeCoordStart, merged.EdgeTags1, merged.EdgeTags2, lastCoordIdx)
+		allRanges := computeAllRanges(merged.EdgeCoordStart, merged.EdgeTags1, merged.EdgeTags2, len(merged.Coordinates)-1)
 		forestRanges := allRanges.Forest
 		protectedRanges := allRanges.Protected
 		sacRanges := allRanges.Sac

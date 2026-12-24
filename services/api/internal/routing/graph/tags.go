@@ -419,6 +419,10 @@ func DecodeRiverProximity(v uint64) uint8 { return uint8((v >> 61) & 0x07) }
 // edges (bidirectional ways traversed from To→From in the CSR).
 func DecodeIsReverse(v uint64) bool { return (v>>61)&1 == 1 }
 
+// WithoutDirection clears the bit of DecodeIsReverse, which is no property of
+// the way itself.
+func WithoutDirection(v uint64) uint64 { return v &^ (1 << 61) }
+
 func clamp(v, lo, hi int) int {
 	if v < lo {
 		return lo

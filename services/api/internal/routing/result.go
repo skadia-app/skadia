@@ -47,30 +47,22 @@ type RouteResult struct {
 	AscentSum  float32 `json:"-"`
 	DescentSum float32 `json:"-"`
 
-	// EdgeHandles stores the edge handle sequence of the route.
-	// Used for WayID-based overlap detection in round-trip quality gate.
-	// Populated by retrackUnified; empty for approach segments.
+	// EdgeHandles are the whole ways of the route, for comparing loops. The parts
+	// of ways at the ends of a leg are missing here, so the indices do not match
+	// those of EdgeCoordStart.
 	EdgeHandles []uint64 `json:"-"`
 
-	// EdgeCoordStart[i] = index in Coordinates[] where edge i begins (the network
-	// node of that edge). len(EdgeCoordStart) == len(EdgeHandles). The last edge's
-	// coord-range ends at len(Coordinates)-1 (destination coord).
-	// Populated analog zu EdgeHandles in retrackUnified und BuildRouteResultFromEdges.
-	// json:"-" — intern für Handler-seitige Range-Berechnung, nicht im API-Response.
-	EdgeCoordStart []int    `json:"-"`
-	EdgeTags1      []uint64 `json:"-"` // Tags1 pro Edge — SAC/MTB-Stufen-Ranges
-	EdgeTags2      []uint64 `json:"-"` // Tags2 pro Edge — Forest/Protected/Traffic-Ranges
+	// WithinOneWay is true when both places lie on the same way and the route
+	// follows it from one to the other.
+	WithinOneWay bool `json:"-"`
 
-	// LastEdgeCoordEnd is the coordinate index (exclusive upper bound) of the last
-	// real network edge — i.e. len(Coordinates) at the moment the destination node
-	// was appended, BEFORE any dst virtual-edge (VE) air-line tail is concatenated.
-	//
-	// Use this as the lastCoordIdx argument to computeAllRanges instead of
-	// len(Coordinates)-1 to prevent range-highlights from bleeding into the
-	// straight-line approach segment appended by the dst-VE path.
-	// Zero means no dst-VE was appended (dst-VE is nil); callers should fall back to
-	// len(Coordinates)-1 when this field is zero.
-	LastEdgeCoordEnd int `json:"-"`
+	// EdgeCoordStart[i] is the index in Coordinates[] where way i begins, also for
+	// ways of which the route only uses a part. The last one ends with the line.
+	// EdgeTags1 and EdgeTags2 have the same length. The handlers find the ranges
+	// of difficulties, forest and protected areas with them.
+	EdgeCoordStart []int    `json:"-"`
+	EdgeTags1      []uint64 `json:"-"`
+	EdgeTags2      []uint64 `json:"-"`
 
 	// ElevationProfile holds the full-resolution elevation profile for this route.
 	// Pointer-to-slice so nil is distinguishable from empty slice in JSON:
@@ -253,6 +245,42 @@ func lineWithInnerApproaches(leg *RouteResult, isFirst, isLast bool) ([]LatLonEl
 	return line, before
 }
 
+// appendLine adds the line of the next leg and returns where it begins. Legs share
+// the point where they meet. When the next one begins a few metres away, the line
+// in between leads over no way.
+func (r *RouteResult) appendLine(line []LatLonEle) (first int) {
+	first = len(r.Coordinates)
+	if first > 0 && len(line) > 0 {
+		if haversineSum([]LatLonEle{r.Coordinates[first-1], line[0]}) < minPartM {
+			first--
+			line = line[1:]
+		} else {
+			r.addNoWay(first - 1)
+		}
+	}
+	r.Coordinates = append(r.Coordinates, line...)
+	return first
+}
+
+// appendWays adds the ways of a leg whose line begins at the given point.
+func (r *RouteResult) appendWays(leg *RouteResult, firstPoint int) {
+	if len(leg.Coordinates) == 0 {
+		return // Its ways have nothing to refer to.
+	}
+	for _, idx := range leg.EdgeCoordStart {
+		r.EdgeCoordStart = append(r.EdgeCoordStart, idx+firstPoint)
+	}
+	r.EdgeTags1 = append(r.EdgeTags1, leg.EdgeTags1...)
+	r.EdgeTags2 = append(r.EdgeTags2, leg.EdgeTags2...)
+}
+
+// addNoWay marks the line from a point on as leading over no way.
+func (r *RouteResult) addNoWay(firstPoint int) {
+	r.EdgeCoordStart = append(r.EdgeCoordStart, firstPoint)
+	r.EdgeTags1 = append(r.EdgeTags1, 0)
+	r.EdgeTags2 = append(r.EdgeTags2, 0)
+}
+
 // mergeLegs concatenates multiple RouteResults (via-point legs) into one. The
 // approaches at both ends of the route stay approaches. Those between two legs
 // become part of the line: they count for TotalDistanceM, not for DistanceM.
@@ -276,17 +304,12 @@ func mergeLegs(legs []*RouteResult) *RouteResult {
 	var mergedDistM float64
 
 	for i, leg := range legs {
-		coordsBefore := len(result.Coordinates)
 		isLastLeg := i == len(legs)-1
 		approachFromM := haversineSum(leg.ApproachFrom)
 
 		line, coordsBeforeLine := lineWithInnerApproaches(leg, i == 0, isLastLeg)
-		if i == 0 {
-			result.Coordinates = append(result.Coordinates, line...)
-		} else if len(line) > 0 {
-			// Skip first coordinate (duplicate of previous leg's last)
-			result.Coordinates = append(result.Coordinates, line[1:]...)
-		}
+		lineStart := result.appendLine(line)
+		segOffset := lineStart + coordsBeforeLine
 		result.DistanceM += leg.DistanceM
 		result.AscentM += leg.AscentM
 		result.DescentM += leg.DescentM
@@ -313,10 +336,6 @@ func mergeLegs(legs []*RouteResult) *RouteResult {
 			}
 		}
 
-		segOffset := 0
-		if i > 0 {
-			segOffset = coordsBefore - 1 + coordsBeforeLine
-		}
 		// Way distances start with the line, the profile with the first approach.
 		lineStartM := mergedDistM + approachFromM - firstApproachM
 		for _, seg := range leg.Segments {
@@ -335,40 +354,13 @@ func mergeLegs(legs []*RouteResult) *RouteResult {
 		result.PassStats.TotalDurationMs += leg.PassStats.TotalDurationMs
 		result.EdgeHandles = append(result.EdgeHandles, leg.EdgeHandles...)
 
-		// EdgeCoordStart, EdgeTags1, EdgeTags2 are per-edge slices that MUST stay
-		// length-synchronous (invariant: len(EdgeTags1) == len(EdgeTags2) == len(EdgeCoordStart)).
-		// contiguousRangesFromMatch / computeScaleRanges iterate over edgeTags* and
-		// index edgeCoordStart[i] directly — a length mismatch causes an out-of-range panic.
-		//
-		// Guard: a follow-leg with no Coordinates has no real edges to contribute.
-		// Appending its tags (or CoordStart entries) without a corresponding coord anchor
-		// would break the invariant and produce bogus map-range data.
-		// EdgeHandles is intentionally NOT guarded here: its consumers (aggregateLegOutdoor,
-		// aggregateLeg2Coverage, ExtractWayIDsFromHandles) iterate handles independently
-		// via reader.EdgeTags*(handle) and do not correlate with EdgeCoordStart by index.
-		if i == 0 {
-			result.EdgeCoordStart = append(result.EdgeCoordStart, leg.EdgeCoordStart...)
-			result.EdgeTags1 = append(result.EdgeTags1, leg.EdgeTags1...)
-			result.EdgeTags2 = append(result.EdgeTags2, leg.EdgeTags2...)
-		} else if len(leg.Coordinates) > 0 {
-			for _, idx := range leg.EdgeCoordStart {
-				result.EdgeCoordStart = append(result.EdgeCoordStart, idx+segOffset)
-			}
-			result.EdgeTags1 = append(result.EdgeTags1, leg.EdgeTags1...)
-			result.EdgeTags2 = append(result.EdgeTags2, leg.EdgeTags2...)
+		// The approaches between two legs lead over no way.
+		if coordsBeforeLine > 0 {
+			result.addNoWay(lineStart)
 		}
-		// Empty follow-leg (len(Coordinates)==0): EdgeCoordStart/Tags1/Tags2 skipped above.
-
-		// Propagate LastEdgeCoordEnd only from the last leg.
-		// Intermediate legs are internally cut — their LastEdgeCoordEnd is a
-		// mid-route boundary that is irrelevant for the merged route's dst-VE
-		// cutoff. If every leg with LastEdgeCoordEnd > 0 overwrote the result, a
-		// stale value from a penultimate leg would persist when the final leg has
-		// LastEdgeCoordEnd == 0 (e.g. no dst-VE on that leg), producing incorrect
-		// range-highlight truncation for the merged route.
-		// Only the final leg determines where the dst-VE tail begins (if any).
-		if isLastLeg && leg.LastEdgeCoordEnd > 0 {
-			result.LastEdgeCoordEnd = leg.LastEdgeCoordEnd + segOffset
+		result.appendWays(leg, segOffset)
+		if !isLastLeg && len(leg.ApproachTo) > 1 {
+			result.addNoWay(segOffset + len(leg.Coordinates) - 1)
 		}
 
 		// Advance distance accumulator at the END of leg processing so that the

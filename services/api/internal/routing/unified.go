@@ -595,53 +595,41 @@ func retrackUnified(reader GraphReader, state *SparseRouterState,
 	profile, edgeStartDistM, edgeEndDistM := buildElevationProfile(reader, edgeHandles)
 	totalAscent, totalDescent := climbOf(profile)
 
-	// Build RouteSegments: group contiguous edges with same Tags1
-	segments := buildSegmentsUnified(nEdges, edgeCoordStart,
-		edgeTags1, edgeTags2, edgeStartDistM, edgeEndDistM, len(coords)-1)
+	var srcPartM, wholeWaysM, dstPartM float64
+	if nEdges > 0 {
+		wholeWaysM = edgeEndDistM[nEdges-1]
+	}
+	ways := lineWays{firstPoint: edgeCoordStart, tags1: edgeTags1, tags2: edgeTags2, fromM: edgeStartDistM, toM: edgeEndDistM}
 
 	// Source-side: insert partial edge geometry from projection point to seed node.
 	// Without this, there's a straight line (Luftlinie) from the projection to the
 	// first network node — visually cutting across roads/bridges/water.
 	//
-	// srcVeLen tracks how many coords were prepended. applyProfileToCoords below
-	// must skip these: the profile excludes the approach and
-	// starts at the first network node, not the VE projection point. Applying the
-	// profile across the whole slice would clamp srcVE coords to profile[0].EleM,
-	// overwriting the DEM-interpolated elevations from extractPartialEdgeGeometry.
-	var srcVeLen int
+	// The profiles of both partial ways come from the full-resolution edge profile
+	// (buildVeTailProfile), so the whole profile is DEM-accurate end to end. A place
+	// at a node uses nothing of its way and would only repeat the node.
+	var srcTailProfile, dstTailProfile []ElevationPoint
 	if srcVE != nil {
 		partialCoords := extractPartialEdgeGeometry(reader, srcVE, chain[0].nodeID, true)
-		if len(partialCoords) > 0 {
-			srcVeLen = len(partialCoords)
-			coords = append(partialCoords, coords...)
-			for i := range segments {
-				segments[i].FromIdx += len(partialCoords)
-				segments[i].ToIdx += len(partialCoords)
-			}
-			// Shift edgeCoordStart so indices still match the updated coords slice.
-			for i := range edgeCoordStart {
-				edgeCoordStart[i] += len(partialCoords)
-			}
+		partialProfile := buildVeTailProfile(reader, srcVE, chain[0].nodeID, true)
+		withPart := slices.Concat(partialCoords, coords)
+		if lengthM := partLengthM(partialProfile, withPart[:len(partialCoords)+1]); lengthM >= minPartM {
+			coords, srcTailProfile, srcPartM = withPart, partialProfile, lengthM
+			ways.addBefore(len(partialCoords), lengthM, srcVE.Proj.EdgeTags1, reader.EdgeTags2(srcVE.Proj.EdgeHandle))
 		}
 	}
 
-	// Record the coordinate length after the last real network edge (destination
-	// node + any intermediate edge geometry), BEFORE appending the dst-VE air-line
-	// tail. computeAllRanges in the handler uses this as lastCoordIdx to prevent
-	// range-highlights from bleeding into the straight-line projection segment.
-	lastRealEdgeCoordEnd := len(coords)
-
 	// Destination-side: insert partial edge geometry from last node to projection point.
-	//
-	// dstVeLen tracks how many coords were appended. applyProfileToCoords below
-	// must skip these: the profile ends at bestDstNode. Applying the
-	// profile across dstVE coords would clamp them to profile[last].EleM, overwriting
-	// the DEM-interpolated elevations from extractPartialEdgeGeometry.
-	var dstVeLen int
 	if dstVE != nil {
-		partialCoords := extractPartialEdgeGeometry(reader, dstVE, bestDstNode, false)
-		dstVeLen = len(partialCoords)
-		coords = append(coords, partialCoords...)
+		lastNode := len(coords) - 1
+		withPart := append(coords, extractPartialEdgeGeometry(reader, dstVE, bestDstNode, false)...)
+		partialProfile := buildVeTailProfile(reader, dstVE, bestDstNode, false)
+		if lengthM := partLengthM(partialProfile, withPart[lastNode:]); lengthM >= minPartM {
+			coords, dstTailProfile, dstPartM = withPart, partialProfile, lengthM
+			ways.addAfter(lastNode, lengthM, dstVE.Proj.EdgeTags1, reader.EdgeTags2(dstVE.Proj.EdgeHandle))
+		} else if len(coords) == 1 {
+			coords, dstTailProfile = withPart, partialProfile // A line needs two points.
+		}
 	}
 
 	// Calculate total distance from coordinates using geo.DistanceHaversine
@@ -651,70 +639,34 @@ func retrackUnified(reader GraphReader, state *SparseRouterState,
 		totalDist += geo.DistanceHaversine(coords[i-1].Lat, coords[i-1].Lon, coords[i].Lat, coords[i].Lon)
 	}
 
-	// Build VE-tail profiles from the high-resolution EdgeElevProf
-	// via SliceEdgeElevProf and prepend/append them to the network profile.
-	// This replaces the previous behaviour where applyProfileToCoords ran only
-	// on the network slice and the VE-tail coords kept their (linearly
-	// interpolated) elevations from extractPartialEdgeGeometry. The combined
-	// profile is now DEM-accurate end-to-end and applyProfileToCoords runs
-	// across the full coord slice.
-	var srcTailProfile, dstTailProfile []ElevationPoint
-	if srcVE != nil && srcVeLen > 0 {
-		srcTailProfile = buildVeTailProfile(reader, srcVE, chain[0].nodeID, true)
-	}
-	if dstVE != nil && dstVeLen > 0 {
-		dstTailProfile = buildVeTailProfile(reader, dstVE, bestDstNode, false)
-	}
-
-	combined := concatProfilesWithJunctionDedup(srcTailProfile, profile, dstTailProfile)
-
 	srcAscent, srcDescent := climbOf(srcTailProfile)
 	dstAscent, dstDescent := climbOf(dstTailProfile)
 
-	// Nil versus empty: routes whose edges have no DEM data
-	// produce an empty profile slice. Store nil so JSON output is `null` and
-	// mergeLegs/frontend code can distinguish "not computed" from "computed+empty".
-	var elevProfile *[]ElevationPoint
-	if len(combined) > 0 {
-		elevProfile = &combined
-	}
-
-	// Overwrite coord[2] (Ele) from the profile so that
-	// DP-intermediate points no longer carry the stale carriedEle value.
-	// MUST run after all coord mutations (srcVE prepend, dstVE append) to avoid
-	// subsequent writes re-introducing the spike.
-	//
-	// The profile spans the full route (srcVE-tail + network + dstVE-tail),
-	// so applyProfileToCoords runs across the entire coord slice — VE-tail coords
-	// get DEM-accurate elevations from EdgeElevProf instead of the linear
-	// NodeA↔NodeB interpolation done in extractPartialEdgeGeometry.
-	if elevProfile != nil {
-		applyProfileToCoords(coords, *elevProfile)
-	}
-
-	return &RouteResult{
+	result := &RouteResult{
 		Coordinates:      coords,
 		DistanceM:        totalDist,
 		AscentM:          totalAscent + srcAscent + dstAscent,
 		DescentM:         totalDescent + srcDescent + dstDescent,
 		WholeWaysAscentM: totalAscent,
 		Cost:             float64(state.nodes[bestDstNode].BestCost),
-		Segments:         segments,
 		DistSum:          distSum,
 		QualitySum:       qualitySum,
 		AscentSum:        ascentSum,
 		DescentSum:       descentSum,
 		EdgeHandles:      edgeHandles,
-		EdgeCoordStart:   edgeCoordStart,
-		EdgeTags1:        edgeTags1,
-		EdgeTags2:        edgeTags2,
-		LastEdgeCoordEnd: lastRealEdgeCoordEnd, // excludes the dst-VE air-line tail
-		ElevationProfile: elevProfile,
 	}
+	result.describeWays(ways)
+	// The profile covers the parts at both ends as well. It comes last, because
+	// it replaces the elevations of all points.
+	result.setProfile(joinProfileParts(
+		profilePart{srcTailProfile, srcPartM}, profilePart{profile, wholeWaysM}, profilePart{dstTailProfile, dstPartM},
+	), srcPartM+wholeWaysM+dstPartM)
+	return result
 }
 
-// buildSegmentsUnified groups edges into RouteSegments by Tags1 identity and
-// outdoor-relevant Tags2 bits (outdoorTags2Mask). Changes in Tags1 or in any of
+// buildSegmentsUnified groups edges into RouteSegments by Tags1 identity, apart
+// from the direction in which the graph stores them, and by outdoor-relevant
+// Tags2 bits (outdoorTags2Mask). Changes in Tags1 or in any of
 // mtb:scale:uphill / via_ferrata_scale / trail_visibility start a new segment.
 // Forest/noise bits in Tags2 do NOT split segments.
 //
@@ -738,7 +690,7 @@ func buildSegmentsUnified(nEdges int,
 	segFirstEdgeIdx := 0 // index of the first edge in the current segment group
 
 	for i := 1; i < nEdges; i++ {
-		if edgeTags1[i] != curTags1 ||
+		if graph.WithoutDirection(edgeTags1[i]) != graph.WithoutDirection(curTags1) ||
 			(edgeTags2[i]&outdoorTags2Mask) != (curTags2&outdoorTags2Mask) {
 			seg := makeSegmentFromTags(segFromCoord, edgeCoordStart[i], curTags1, curTags2)
 			// Populate distance anchors when available.

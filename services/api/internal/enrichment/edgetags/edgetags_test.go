@@ -45,18 +45,6 @@ func TestContiguousRangesFromMatch_Empty(t *testing.T) {
 	}
 }
 
-func TestLastRealCoordIdx_WithEnd(t *testing.T) {
-	if got := LastRealCoordIdx(10, 7); got != 6 {
-		t.Errorf("got %d, want 6", got)
-	}
-}
-
-func TestLastRealCoordIdx_NoEnd(t *testing.T) {
-	if got := LastRealCoordIdx(10, 0); got != 9 {
-		t.Errorf("got %d, want 9", got)
-	}
-}
-
 func TestComputeAllRanges_SingleSacEdge(t *testing.T) {
 	tags1 := uint64(2) << 14
 	tags2 := uint64(80)

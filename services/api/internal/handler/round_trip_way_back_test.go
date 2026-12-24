@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/geo"
+	"github.com/skadia-app/skadia/services/api/internal/routing"
 )
 
 func suggestFrom(t *testing.T, body string) []RouteSuggestion {
@@ -37,5 +38,19 @@ func TestSuggestRoutes_NoLoopToTheNextJunction(t *testing.T) {
 		if metersBetween(s.ViaPoint[:], []float64{12.10, 48.99}) < 1 {
 			t.Errorf("%s turns at the next junction: %s, %.0f m", s.VariantID, s.LoopQuality, s.DistanceM)
 		}
+	}
+}
+
+// The start lies in the middle of the way between 12.118 and 12.136. A loop can
+// come back over that way alone, but not over parts of it and of the next one.
+func TestRouteBack_OverTheWayOfTheStart(t *testing.T) {
+	router := newTestRoutingHandler(t).Router
+	cfg := &routing.CostConfig{EdgeCost: func(_, _ uint64) routing.EdgeCostFactors { return routing.EdgeCostFactors{Flat: 1} }}
+	start := routing.LatLon{Lat: 48.972, Lon: 12.127}
+	if route, err := routeBack(t.Context(), router, routing.LatLon{Lat: 48.972, Lon: 12.134}, start, cfg); err != nil || route.DistanceM < 400 {
+		t.Errorf("way back within one way: %v", err)
+	}
+	if _, err := routeBack(t.Context(), router, routing.LatLon{Lat: 48.972, Lon: 12.112}, start, cfg); err == nil {
+		t.Error("way back over parts of two ways must be rejected")
 	}
 }

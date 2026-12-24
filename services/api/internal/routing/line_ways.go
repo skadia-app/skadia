@@ -1,0 +1,60 @@
+package routing
+
+import "slices"
+
+// lineWays lists the ways a line uses, in order. It includes those of which the
+// line only uses a part, at the start and the end. A way reaches from its first
+// point to that of the next way or to the end of the line. Distances count from
+// the start of the line, along the elevation profile.
+type lineWays struct {
+	firstPoint   []int
+	tags1, tags2 []uint64
+	fromM, toM   []float64
+}
+
+// minPartM is the length from which a route uses a part of a way at all.
+const minPartM = 0.01
+
+// addBefore puts a part of a way before the others, which move back by its
+// points and its length.
+func (w *lineWays) addBefore(points int, lengthM float64, tags1, tags2 uint64) {
+	for i := range w.firstPoint {
+		w.firstPoint[i] += points
+		w.fromM[i] += lengthM
+		w.toM[i] += lengthM
+	}
+	w.firstPoint = slices.Insert(w.firstPoint, 0, 0)
+	w.tags1 = slices.Insert(w.tags1, 0, tags1)
+	w.tags2 = slices.Insert(w.tags2, 0, tags2)
+	w.fromM = slices.Insert(w.fromM, 0, 0)
+	w.toM = slices.Insert(w.toM, 0, lengthM)
+}
+
+// addAfter puts a part of a way that begins at the given point after the others.
+func (w *lineWays) addAfter(firstPoint int, lengthM float64, tags1, tags2 uint64) {
+	var fromM float64
+	if n := len(w.toM); n > 0 {
+		fromM = w.toM[n-1]
+	}
+	w.firstPoint = append(w.firstPoint, firstPoint)
+	w.tags1 = append(w.tags1, tags1)
+	w.tags2 = append(w.tags2, tags2)
+	w.fromM = append(w.fromM, fromM)
+	w.toM = append(w.toM, fromM+lengthM)
+}
+
+// describeWays adds the ways of a finished line to a route.
+func (r *RouteResult) describeWays(w lineWays) {
+	r.EdgeCoordStart, r.EdgeTags1, r.EdgeTags2 = w.firstPoint, w.tags1, w.tags2
+	r.Segments = buildSegmentsUnified(len(w.firstPoint), w.firstPoint, w.tags1, w.tags2,
+		w.fromM, w.toM, len(r.Coordinates)-1)
+}
+
+// partLengthM returns the length of a part of a way. The profile comes first,
+// because distances on a route follow it.
+func partLengthM(profile []ElevationPoint, line []LatLonEle) float64 {
+	if n := len(profile); n > 0 && profile[n-1].DistM > 0 {
+		return profile[n-1].DistM
+	}
+	return haversineSum(line)
+}
