@@ -73,3 +73,27 @@ func WaitAdvisoryLockFree(t testing.TB, pool *pgxpool.Pool, key int64) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// WaitAdvisoryLockWaiter fails the test unless a session waits for the
+// advisory lock key within a few seconds, with a statement that blocks in
+// the lock request. It tells a caller that waits for the lock from one that
+// has not reached it yet.
+func WaitAdvisoryLockWaiter(t testing.TB, pool *pgxpool.Pool, key int64) {
+	t.Helper()
+	ctx := context.Background()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var waiting int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_locks
+			WHERE locktype = 'advisory' AND NOT granted AND objsubid = 1
+			  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+			  AND (classid::bigint << 32) | objid::bigint = $1`, key).Scan(&waiting); err != nil {
+			t.Fatalf("testdb.WaitAdvisoryLockWaiter: %v", err)
+		}
+		if waiting > 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no session waits for advisory lock %d", key)
+		}
+	}
+}
