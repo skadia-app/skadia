@@ -65,7 +65,7 @@ var demStreamWriters = map[string]demWriterClass{
 	"internal/handler/editor.go:applyHREditsToStreams":         {demWriterStored, "editor heart rate edits keep the stored altitude"},
 	"internal/handler/activity_edit_ops.go:mergeStreamFieldsTx": {demWriterStored,
 		"merges fields of stored streams (no production caller)"},
-	"internal/handler/activity_edit_ops.go:splitActivityTx": {demWriterStored,
+	"internal/activityedit/split.go:SplitTx": {demWriterStored,
 		"part 2 copies stored rows; never over model altitude: a plain split is refused then, the split in one step restores the recorded altitude first"},
 	"internal/database/gdpr_purge_table_cleanup.go:deleteUserDataPhase1": {demWriterStored, "user deletion"},
 

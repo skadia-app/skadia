@@ -81,7 +81,7 @@ var streamTimeCarriers = map[string][]string{
 	// Each caller creates the activity in the same transaction.
 	"InitNewActivityStreamTimeRangeTx": {
 		"cmd/restore/main.go:restoreOne",
-		"internal/handler/activity_edit_ops.go:splitActivityTx",
+		"internal/activityedit/split.go:SplitTx",
 		"internal/handler/fusion_merge_metadata.go:createMergedActivity",
 	},
 }

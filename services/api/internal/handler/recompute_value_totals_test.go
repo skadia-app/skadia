@@ -19,6 +19,7 @@ import (
 	"github.com/muktihari/fit/profile/typedef"
 	"github.com/muktihari/fit/proto"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityedit"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/geo"
@@ -666,7 +667,7 @@ func TestWeatherBackfillRechecksEligibility(t *testing.T) {
 		t.Fatalf("candidates %v: %v", ids, err)
 	}
 	e.exec("UPDATE activities SET import_pending_hash='pending' WHERE id=$1", id)
-	if err := e.h.backfillActivity(e.ctx, e.userID, id, nil, nil); !errors.Is(err, errReprocessPending) {
+	if err := e.h.backfillActivity(e.ctx, e.userID, id, nil, nil); !errors.Is(err, activityedit.ErrImportPending) {
 		t.Fatalf("pending import should skip enrichment backfill, got %v", err)
 	}
 	if in, err := e.h.DB.WeatherBackfillInput(e.ctx, e.userID, id); err != nil || in != nil {

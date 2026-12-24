@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityedit"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -262,14 +263,14 @@ func TestSplitOfTrimmedActivityKeepsTrim(t *testing.T) {
 // A stored window with fewer than two points of the original file (none, or
 // a single one without duration) stops the reprocess instead of restoring the
 // whole file.
-func TestApplyEditWindowRejectsTooFewPoints(t *testing.T) {
+func TestNarrowRejectsTooFewPoints(t *testing.T) {
 	for name, bounds := range map[string][2]time.Duration{
 		"empty":     {2 * time.Hour, 3 * time.Hour},
 		"one point": {5*time.Minute - time.Second, 5*time.Minute + time.Second},
 	} {
 		data := parseReprocessSportTestGPX(t, "cycling")
 		from, to := editWindowBase.Add(bounds[0]), editWindowBase.Add(bounds[1])
-		err := applyEditWindow(data, editor.Window{From: &from, To: &to}, "cycling", "", false)
+		_, err := activityedit.Narrow(data, editor.Window{From: &from, To: &to}, "cycling", "", false)
 		if !errors.Is(err, editor.ErrWindowTooFewPoints) {
 			t.Errorf("%s: err = %v, want ErrWindowTooFewPoints", name, err)
 		}
@@ -279,19 +280,24 @@ func TestApplyEditWindowRejectsTooFewPoints(t *testing.T) {
 	}
 }
 
-// Streams and track points stay whole: edits are non-destructive.
-func TestApplyEditWindowKeepsStreams(t *testing.T) {
+// The recording stays whole, because edits are non-destructive. The copy holds
+// the points and values of the window.
+func TestNarrowKeepsRecording(t *testing.T) {
 	data := parseReprocessSportTestGPX(t, "cycling")
 	streams, track := len(data.Streams), len(data.TrackPoints)
 	from, to := editWindowBase.Add(5*time.Minute), editWindowBase.Add(15*time.Minute)
-	if err := applyEditWindow(data, editor.Window{From: &from, To: &to}, "cycling", "", false); err != nil {
-		t.Fatalf("applyEditWindow: %v", err)
+	shown, err := activityedit.Narrow(data, editor.Window{From: &from, To: &to}, "cycling", "", false)
+	if err != nil {
+		t.Fatalf("Narrow: %v", err)
 	}
-	if len(data.Streams) != streams || len(data.TrackPoints) != track {
-		t.Errorf("streams/track = %d/%d, want whole %d/%d", len(data.Streams), len(data.TrackPoints), streams, track)
+	if len(data.Streams) != streams || len(data.TrackPoints) != track || !data.StartedAt.Equal(editWindowBase) {
+		t.Errorf("recording has %d/%d points from %s, want whole %d/%d", len(data.Streams), len(data.TrackPoints), data.StartedAt, streams, track)
 	}
-	if !data.StartedAt.Equal(from) || !data.EndedAt.Equal(to) || data.ElapsedTimeS != 600 {
-		t.Errorf("window = [%s, %s] elapsed %d, want [%s, %s] 600", data.StartedAt, data.EndedAt, data.ElapsedTimeS, from, to)
+	if !shown.StartedAt.Equal(from) || !shown.EndedAt.Equal(to) || shown.ElapsedTimeS != 600 {
+		t.Errorf("window = [%s, %s] elapsed %d, want [%s, %s] 600", shown.StartedAt, shown.EndedAt, shown.ElapsedTimeS, from, to)
+	}
+	if n := len(shown.Streams); n == 0 || n >= streams || shown.Streams[0].Time.Before(from) || shown.Streams[n-1].Time.After(to) {
+		t.Errorf("window holds %d of %d points", n, streams)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityedit"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
@@ -231,15 +232,6 @@ func runDistanceFileTransition(ctx context.Context, h *Handler, item database.Va
 	return applyQueuedDistanceDecision(ctx, h, item)
 }
 
-// errOriginalReplaced: the activity's original file changed between
-// loading it and locking the stream (a re-import); the switch-back retries
-// with the new file.
-var errOriginalReplaced = errors.New("the original file was replaced while it was read")
-
-// errAltitudeStateChanged: the stored altitude became elevation model
-// altitude after the switch-back checked it; the switch-back retries.
-var errAltitudeStateChanged = errors.New("the stored altitude changed while the switch-back ran")
-
 // switchBackOriginal is the parsed original a switch-back restores the
 // recorded altitude from, with the file it was read from.
 type switchBackOriginal struct {
@@ -343,7 +335,7 @@ func (h *Handler) loadSwitchBackOriginal(ctx context.Context, activityID string)
 // the transition's row lock (database.LockValueTransitionTx). When the
 // stored altitude is elevation model altitude it first restores the
 // recorded altitude from orig, which must still be the activity's file
-// (else errOriginalReplaced, a retry reads the new one): the stored rows
+// (else activityedit.ErrOriginalReplaced, a retry reads the new one): the stored rows
 // keep every column but the altitude (restoreAltitudeFromParsed); when more
 // than altitudeRestoreMaxUnmatchedPct of the rows find no parsed point, the
 // streams and the track are replaced by the parsed ones instead. The window
@@ -382,7 +374,7 @@ func (h *Handler) restoreRecordedAltitude(ctx context.Context, item database.Val
 			return err
 		}
 		if orig == nil {
-			return errAltitudeStateChanged
+			return activityedit.ErrAltitudeStateChanged
 		}
 		var fileID *string
 		var startedAt time.Time
@@ -395,7 +387,7 @@ func (h *Handler) restoreRecordedAltitude(ctx context.Context, item database.Val
 			return fmt.Errorf("load activity: %w", err)
 		}
 		if fileID == nil || *fileID != orig.fileID {
-			return errOriginalReplaced
+			return activityedit.ErrOriginalReplaced
 		}
 		stored, err := h.DB.GetStreamPointsTx(ctx, tx, item.ActivityID)
 		if err != nil {
@@ -465,7 +457,7 @@ func switchBackElevationFile(ctx context.Context, tx pgx.Tx, activityID string, 
 		}, nil
 	case model.TotalsOrigin(*origin) == model.OriginEdited:
 		window := editor.Window{From: &startedAt, To: endedAt}.Filter(points)
-		gain, loss, _ := windowElevationTotals(window)
+		gain, loss, _ := activityedit.ElevationTotals(window)
 		return &database.FileTotals{
 			ElevationGainM: gain,
 			ElevationLossM: loss,

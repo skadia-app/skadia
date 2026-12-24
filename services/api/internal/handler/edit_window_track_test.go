@@ -15,6 +15,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityedit"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
@@ -29,7 +30,7 @@ func ewtAt(second int) *time.Time { return new(rvtStart.Add(time.Duration(second
 
 func (e *rvtEnv) ewtTrim(id string, from, to int) {
 	e.t.Helper()
-	if ok, err := e.h.recordTrim(e.ctx, id, e.userID, ewtAt(from), ewtAt(to), trimReplace); err != nil || !ok {
+	if ok, err := e.h.recordTrim(e.ctx, id, e.userID, ewtAt(from), ewtAt(to), activityedit.TrimReplace); err != nil || !ok {
 		e.t.Fatalf("trim to %d–%d: %v, %v", from, to, ok, err)
 	}
 }

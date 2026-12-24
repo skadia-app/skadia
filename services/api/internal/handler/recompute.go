@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityedit"
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
@@ -47,7 +48,7 @@ func (h *Handler) RecomputeActivity(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if activity.ImportPendingHash != nil {
-		httputil.WriteError(w, http.StatusConflict, "Conflict", errReprocessPending.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusConflict, "Conflict", activityedit.ErrImportPending.Error(), r.URL.Path)
 		return
 	}
 

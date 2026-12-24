@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityedit"
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -218,7 +219,7 @@ func (h *Handler) backfillActivity(ctx context.Context, userID, id string, allRu
 		return database.ErrNotFound
 	}
 	if info.ImportPending {
-		return errReprocessPending
+		return activityedit.ErrImportPending
 	}
 	var data model.ActivityData
 	if err := h.DB.Pool.QueryRow(ctx, `

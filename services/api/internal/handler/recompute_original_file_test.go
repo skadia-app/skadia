@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/muktihari/fit/profile/typedef"
+	"github.com/skadia-app/skadia/services/api/internal/activityedit"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 )
@@ -313,21 +314,21 @@ func TestRecomputeRefusesPendingOrChangedMultisportOriginal(t *testing.T) {
 	exec("UPDATE activities SET file_hash=$2 WHERE id=$1", parent, hash)
 	for _, id := range []string{parent, child} {
 		exec("UPDATE activities SET import_pending_hash='incoming' WHERE id=$1", id)
-		recompute(errReprocessPending)
+		recompute(activityedit.ErrImportPending)
 		exec("UPDATE activities SET import_pending_hash=NULL WHERE id=$1", id)
 	}
 	h.ShadowFS = replacingOriginalStore{fs, func() {
 		exec("UPDATE activities SET import_pending_hash='incoming' WHERE id=$1", parent)
 	}}
-	recompute(errReprocessPending)
+	recompute(activityedit.ErrImportPending)
 	exec("UPDATE activities SET import_pending_hash=NULL WHERE id=$1", parent)
 	replacement := fs.store(t, pool, userID, raw)
 	h.ShadowFS = replacingOriginalStore{fs, func() {
 		exec("UPDATE activities SET file_id=$2 WHERE id=$1", parent, replacement)
 	}}
-	recompute(errReprocessChanged)
+	recompute(activityedit.ErrOriginalChanged)
 	h.ShadowFS = replacingOriginalStore{fs, func() {
 		exec("UPDATE activities SET file_hash=$2 WHERE id=$1", child, importer.MultisportSessionHash(hash, 0))
 	}}
-	recompute(errReprocessChanged)
+	recompute(activityedit.ErrOriginalChanged)
 }

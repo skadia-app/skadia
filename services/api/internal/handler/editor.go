@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityedit"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
@@ -68,7 +69,7 @@ func (h *Handler) GetActivityEdits(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activity edits", r.URL.Path)
 		return
 	}
-	split, err := splitWindow(edits)
+	split, err := activityedit.SplitWindow(edits)
 	if err != nil {
 		slog.Error("editor: resolve split window failed", "id", activityID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to resolve activity splits", r.URL.Path)
@@ -238,7 +239,7 @@ func (h *Handler) DeleteActivityEdits(w http.ResponseWriter, r *http.Request) {
 	// for splits: a split created a second activity, so its rows stay and a
 	// reprocess keeps cutting the recording at the split. The trim rows go
 	// with the has_edits flag in one transaction, under the post-process
-	// lock and the stream lock like a trim (lock order: activity_edit_ops.go).
+	// lock and the stream lock like a trim (lock order: package activityedit).
 	// While a split in one step is pending, the trims stay: the split relies
 	// on the window it was requested for.
 	var sidecarFileID string
@@ -259,7 +260,7 @@ func (h *Handler) DeleteActivityEdits(w http.ResponseWriter, r *http.Request) {
 			return fmt.Errorf("resolve edit sidecar: %w", resolveErr)
 		}
 		var discardErr error
-		trimsRemoved, change, discardErr = h.discardTrimsTx(ctx, tx, activityID, userID)
+		trimsRemoved, change, discardErr = activityedit.DiscardTrimsTx(ctx, h.DB, tx, activityID, userID)
 		if discardErr != nil {
 			return discardErr
 		}
@@ -297,8 +298,8 @@ func (h *Handler) DeleteActivityEdits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The discard committed the values of the whole range (discardTrimsTx). A
-	// metrics reprocess re-reads them from the original file, if there is one,
+	// The discard committed the values of the whole range
+	// (activityedit.DiscardTrimsTx). A metrics reprocess re-reads them from the original file, if there is one,
 	// before the response, as the editor's apply step does. A client
 	// disconnect must not cut either off halfway, and a failure only leaves
 	// the restored values in place, so it is logged.
@@ -540,7 +541,7 @@ var errDraftRecompute = errors.New("recompute from original file failed")
 //
 //  1. The draft is the source of the activity's trim: its trim entries
 //     (trim_start, trim_end, crop; editor.DraftTrim) replace the recorded
-//     trims through recordTrim (trimReplace), the trim endpoint's path. The
+//     trims through recordTrim (activityedit.TrimReplace), the trim endpoint's path. The
 //     draft holds absolute times of the whole recording the editor shows; a
 //     bound it leaves open is the edge of the split window, so moving a bound
 //     outward widens the trim again, but never past a split. A draft without
@@ -568,7 +569,7 @@ func (h *Handler) applyEditDraft(ctx context.Context, activityID, userID string,
 		if err != nil {
 			return &draftTrimError{err: fmt.Errorf("%w: %v", errDraftTrimInvalid, err)}
 		}
-		if _, err := h.recordTrim(ctx, activityID, userID, start, end, trimReplace); err != nil {
+		if _, err := h.recordTrim(ctx, activityID, userID, start, end, activityedit.TrimReplace); err != nil {
 			return &draftTrimError{err: err}
 		}
 	}

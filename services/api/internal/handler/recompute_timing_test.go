@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityedit"
 	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
@@ -447,7 +448,7 @@ func TestDiscardTrimRestoresFilelessValues(t *testing.T) {
 	// Replacing the trim keeps what the first one saw.
 	bound := func(minute int) *time.Time { return new(editWindowBase.Add(time.Duration(minute) * time.Minute)) }
 	for _, bounds := range [][2]*time.Time{{bound(3), bound(12)}, {bound(8), nil}, {nil, nil}} {
-		if _, err := f.h.recordTrim(t.Context(), id, f.userID, bounds[0], bounds[1], trimReplace); err != nil {
+		if _, err := f.h.recordTrim(t.Context(), id, f.userID, bounds[0], bounds[1], activityedit.TrimReplace); err != nil {
 			t.Fatal(err)
 		}
 		if bounds[0] != nil && bounds[1] == nil {
@@ -467,7 +468,7 @@ func TestDiscardTrimKeepsLaterSplit(t *testing.T) {
 	cut := editWindowBase.Add(15 * time.Minute)
 	f.splitAt(t, id, cut)
 	// A trim recorded after the split still carries the first original.
-	if _, err := f.h.recordTrim(t.Context(), id, f.userID, new(editWindowBase.Add(7*time.Minute)), nil, trimReplace); err != nil {
+	if _, err := f.h.recordTrim(t.Context(), id, f.userID, new(editWindowBase.Add(7*time.Minute)), nil, activityedit.TrimReplace); err != nil {
 		t.Fatal(err)
 	}
 	f.discardEdits(t, id)
