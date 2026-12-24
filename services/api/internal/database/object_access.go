@@ -267,25 +267,12 @@ func (db *DB) demoteSharedObjectsForScopeTx(ctx context.Context, tx pgx.Tx, scop
 			return err
 		}
 	}
-	if _, err := tx.Exec(ctx, `
-		UPDATE target_collections
-		SET visibility = 'private',
-		    access_scope_id = NULL,
-		    updated_at = NOW()
-		WHERE visibility = 'shared'
-		  AND access_scope_id = $1
-	`, scopeID); err != nil {
+	collectionIDs, err := demoteTargetObjectRowsForScopeTx(ctx, tx, "target_collections", scopeID)
+	if err != nil {
 		return fmt.Errorf("demote shared target collections for revoked scope: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `
-		UPDATE target_collection_summary_projection
-		SET visibility = 'private',
-		    access_scope_id = NULL,
-		    updated_at = NOW()
-		WHERE visibility = 'shared'
-		  AND access_scope_id = $1
-	`, scopeID); err != nil {
-		return fmt.Errorf("demote shared target collection projections for revoked scope: %w", err)
+	if err := rebuildTargetCollectionSummariesTx(ctx, tx, `id = ANY($1)`, collectionIDs); err != nil {
+		return err
 	}
 	return nil
 }

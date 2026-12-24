@@ -400,3 +400,40 @@ func TestPurgeRebuildsOnlyTheCollectionsItChanges(t *testing.T) {
 		t.Errorf("collection with nothing of the account was rebuilt: %d members", members)
 	}
 }
+
+// A rebuild that is under way when the last access is revoked read the
+// collection as shared. The stored row must not stay like that.
+func TestRevokedScopeReachesTheSummaryDuringARebuild(t *testing.T) {
+	f := newSharedContentFixture(t)
+	ctx := t.Context()
+	collection := createTargetCollectionFixture(t, f.db, f.goneID, "Test tour", "shared", &f.scopeID)
+	tx, err := f.db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background()) //nolint:errcheck
+	if err := rebuildTargetCollectionSummaryTx(ctx, tx, collection.ID); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- pgx.BeginFunc(ctx, f.db.Pool, func(tx pgx.Tx) error { return f.db.demoteSharedObjectsForScopeTx(ctx, tx, f.scopeID) })
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("the revocation did not wait, error %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	var visibility string
+	var scope *string
+	if err := f.db.Pool.QueryRow(ctx, `SELECT visibility, access_scope_id::text FROM target_collection_summary_projection WHERE collection_id = $1`, collection.ID).
+		Scan(&visibility, &scope); err != nil || visibility != "private" || scope != nil {
+		t.Errorf("stored as %s with scope %v, error %v; want private", visibility, scope, err)
+	}
+}
