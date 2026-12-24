@@ -42,7 +42,7 @@ func (r FITResult) Record(ctx context.Context, tracker *database.ImportTracker, 
 	tracker.Finish(ctx, r.Skipped, err)
 }
 
-type fitProcessor func(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string, window *monitoringWindow) (skipped string, err error)
+type fitProcessor func(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) (skipped string, err error)
 
 type fitType struct {
 	importType string
@@ -53,41 +53,31 @@ type fitType struct {
 // import and the category in the import history all follow this table.
 var fitTypes = map[uint8]fitType{
 	fitFileTypeActivity: {importType: model.ImportTypeActivity},
-	fitFileTypeWorkout:  {model.ImportTypeWorkout, withoutSamples(processWorkoutFIT)},
-	fitFileTypeCourse:   {model.ImportTypeRoute, withoutSamples(processCourseFIT)},
-	fitFileTypeSegment:  {model.ImportTypeSegment, withoutSamples(processSegmentFIT)},
+	fitFileTypeWorkout:  {model.ImportTypeWorkout, processWorkoutFIT},
+	fitFileTypeCourse:   {model.ImportTypeRoute, processCourseFIT},
+	fitFileTypeSegment:  {model.ImportTypeSegment, processSegmentFIT},
 
 	fitFileTypeMonitoringA:     {model.ImportTypeMonitoring, processMonitoringBFIT},
 	fitFileTypeMonitoringDaily: {model.ImportTypeMonitoring, processMonitoringBFIT},
 	fitFileTypeMonitoringB:     {model.ImportTypeMonitoring, processMonitoringBFIT},
 	fitFileTypeSleep:           {model.ImportTypeMonitoring, processSleepFIT},
-	fitFileTypeSpO2:            {model.ImportTypeMonitoring, withoutSamples(processSpO2FIT)},
-	fitFileTypeMonitorMain:     {model.ImportTypeMonitoring, withoutSamples(processMonitorMainFIT)},
-	fitFileTypeMetrics:         {model.ImportTypeMonitoring, withoutSamples(processMetricsFIT)},
-	fitFileTypeWeight:          {model.ImportTypeMonitoring, withoutSamples(processWeightFIT)},
+	fitFileTypeSpO2:            {model.ImportTypeMonitoring, processSpO2FIT},
+	fitFileTypeMonitorMain:     {model.ImportTypeMonitoring, processMonitorMainFIT},
+	fitFileTypeMetrics:         {model.ImportTypeMonitoring, processMetricsFIT},
+	fitFileTypeWeight:          {model.ImportTypeMonitoring, processWeightFIT},
 	// A sport profile holds training zones, not measurements. The export groups
 	// it with the sensor files, and so does the import history.
-	fitFileTypeSport: {model.ImportTypeMonitoring, withoutSamples(processSportFIT)},
-}
-
-func withoutSamples(process func(context.Context, *database.DB, shadowfs.ShadowFS, []byte, string) (string, error)) fitProcessor {
-	return func(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string, _ *monitoringWindow) (string, error) {
-		return process(ctx, db, fs, data, userID)
-	}
+	fitFileTypeSport: {model.ImportTypeMonitoring, processSportFIT},
 }
 
 // RouteFITByType imports a FIT file that is not an activity.
 func RouteFITByType(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string, ftype uint8) (FITResult, error) {
-	return routeFITByType(ctx, db, fs, data, userID, ftype, nil)
-}
-
-func routeFITByType(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string, ftype uint8, window *monitoringWindow) (FITResult, error) {
 	kind := fitTypes[ftype]
 	result := FITResult{Type: ftype, ImportType: kind.importType, Handled: kind.process != nil}
 	if !result.Handled {
 		return result, nil
 	}
 	var err error
-	result.Skipped, err = kind.process(ctx, db, fs, data, userID, window)
+	result.Skipped, err = kind.process(ctx, db, fs, data, userID)
 	return result, err
 }

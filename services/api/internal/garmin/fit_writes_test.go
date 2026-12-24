@@ -41,13 +41,9 @@ func TestMonitoringFileStoresTheRestAfterAFailure(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	var window monitoringWindow
-	_, err = processMonitoringBFIT(t.Context(), p.DB, &archiveOnly{}, raw, p.UserID, &window)
+	_, err = processMonitoringBFIT(t.Context(), p.DB, &archiveOnly{}, raw, p.UserID)
 	if !errors.Is(err, importdiag.ErrSomeRecordsFailed) || importdiag.LogReason(err) != "some records failed: database error (SQLSTATE 23514)" {
 		t.Errorf("error %v, reason %q", err, importdiag.LogReason(err))
-	}
-	if window != (monitoringWindow{}) {
-		t.Errorf("window %+v covers samples that were not stored", window)
 	}
 	rows, err := p.DB.GetHealthDailySummaries(t.Context(), p.UserID, "2026-06-15", "2026-06-15")
 	if err != nil || len(rows) != 1 || rows[0].RestingHeartRate == nil || *rows[0].RestingHeartRate != 50 {

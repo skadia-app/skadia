@@ -32,7 +32,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The system status and `/healthz` show routing segments that BRouter cannot read because their format does not match `lookups.dat`. `/healthz` has a new `brouter_segments` entry and then reports `degraded`; each server process checks at most once a minute.
 - Strava imports recognise mountain bike and electric bike rides that a recent export lists as plain rides, and take over descriptions. Activities you already have get a missing description, and the commute flag when the import first links them to Strava. A description you clear stays empty from now on.
 - You can enter weight, body values, blood pressure and resting heart rate on every page with the plus sign next to the upload button. Enter saves the values. The time is now unless you change it. With a height in your physiological profile you see the BMI as you type.
-- The health tab of the analysis starts with the latest value of each measurement and its day, now also for blood pressure. The HRV chart shows the value of each day next to the seven-day average.
+- The health tab of the analysis starts with the latest value of each measurement from the last 365 days and its day, now also for blood pressure. The HRV chart shows the value of each day next to the seven-day average.
 - Every point in `GET /api/v1/analytics/hrv` has the new field `day_rmssd`. The response now also contains days that only have such a value; `rmssd` is `null` there. `GET /api/v1/analytics/health-metrics` contains the daily values as `hrv_day`.
 - `POST /api/v1/health/resting-heart-rate` stores a resting heart rate you measured yourself. It counts for the day of `measured_at` in the account time zone and answers `409 Conflict` like the other health entries if it would replace a protected value. These requests now answer `400` for an invalid measurement time instead of using the present time, and for a time in the future or before 1900.
 - New sports: softball, ultimate and hybrid racing, plus canicross as a kind of running and skijoring as a kind of cross-country skiing. Canicross does not count for running records. On segments, canicross and skijoring appear in rankings only if the segment allows no other kind of running or cross-country skiing.
@@ -150,7 +150,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 - The ML service settings no longer show switches for nightly jobs. The switches had no effect because Skadia has no scheduler for these jobs. `GET /api/v1/admin/settings/ml` and `PUT /api/v1/admin/settings/ml/{key}` are gone with them.
 - The ML service no longer includes the time series models and their internal endpoints under `/ml/forecast`, which no part of Skadia used. `GET /ml/models` no longer returns `tsfm`. Readiness, change points, clustering and photo search are unchanged.
-- `GET /api/v1/health/monitoring` no longer returns `body_battery_delta`. Garmin sensor files do not contain the change of the Body Battery; the import had stored a different value under this name.
+- `GET /api/v1/health/monitoring` no longer returns `body_battery_delta`. Garmin sensor files do not contain the change of the Body Battery; the import had stored a different value under this name. The upgrade deletes the stored values, and account exports no longer contain them.
 
 ### Fixed
 
@@ -187,6 +187,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Importing Garmin sensor files reads the training readiness of the device, such as the score, the sleep score, the recovery time and the weekly HRV average. Before, these values stayed empty unless the export also listed them separately.
 - Importing Garmin weight files leaves out entries of a scale that was still measuring. Before, each of them became a weight of 655.34 kg. Entries you already have with this weight stay until you delete them.
 - Sensor files, workouts, segments and other Garmin files without a timestamp of their own are archived under the day they were created. Before, they were filed under the day of the import. Files you already have stay where they are.
+- `GET /api/v1/health/monitoring/daily`, and `GET /api/v1/health/monitoring` with `bucket=1d` or for more than 90 days, combine the sensor values of each calendar day in the time zone of the account. Before, the days followed UTC, and older days could be missing, for example after restoring an account export. The answers now also contain the temperatures.
 - If the measurements of a Garmin sensor file cannot be stored completely, the import keeps the rest, such as the resting heart rate of the day, and the import history says that some records failed.
 - Restoring an account export keeps the saved edits of an activity available in the editor, and they can be applied right away. Before, the editor showed none. Accounts restored earlier stay as they are.
 - If the storage cannot be read for a moment, the editor reports an error instead of showing no edits, and a new trim or split no longer replaces the edits saved before.
@@ -472,6 +473,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - A merged recording gets the strictest settings of its sources, including the parts of a multisport activity: the narrowest visibility, a hidden map, hidden individual values and the exclusions from heatmap and statistics. Before, it took them from only one source. A virtual source keeps the result out of the heatmap unless you choose a sport for it. Recordings merged earlier keep their settings.
 - The `.meta` files in the library now contain the hidden map and the visibility of individual values. A restore applies them and builds the heatmap from the restored settings. Files written earlier get the two settings with the next change to the details of the activity; until then a restore cannot bring them back. Restoring onto an existing activity keeps its hidden map, hidden values, exclusions and a narrower visibility. The summary of a restore counts incompletely restored activities (`PARTIAL`) separately.
 - Accounts marked for deletion no longer appear in segment leaderboards and in the rides recorded on a segment, not even for administrators. Ranks, records and counts of the other riders follow in the background; if the account is restored, its rides return. Installations with several API processes should stop the old ones before the update, or the stored ranks may keep counting these accounts.
+- Daily averages of Garmin sensor values are removed from the database when an account is deleted. Before, days older than 30 days stayed in a derived table that only database administrators could read. The upgrade deletes them.
 
 ---
 

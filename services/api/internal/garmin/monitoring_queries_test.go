@@ -19,9 +19,6 @@ import (
 func TestImportedMonitoringSamplesAreRead(t *testing.T) {
 	db := &database.DB{Pool: testdb.Open(t)}
 	ctx := t.Context()
-	if err := EnsureMonitoringDailyCA(ctx, db.Pool); err != nil {
-		t.Fatal(err)
-	}
 	user := insertGarminProgressTestUser(t, db)
 	at := time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
 	stress := mesgdef.NewStressLevel(nil)

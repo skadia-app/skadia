@@ -52,10 +52,8 @@ func (h *Handler) GetHealthMonitoring(w http.ResponseWriter, r *http.Request) {
 	switch bucket {
 	case "1m":
 		results, err = h.DB.GetMonitoringSamples(r.Context(), userID, from, to)
-	case "15m", "1h":
+	case "15m", "1h", "1d":
 		results, err = h.DB.GetMonitoringSamplesBucketed(r.Context(), userID, from, to, bucket)
-	case "1d":
-		results, err = h.DB.GetMonitoringDaily(r.Context(), userID, from, to)
 	default:
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid bucket: "+bucket, r.URL.Path)
 		return
@@ -67,7 +65,7 @@ func (h *Handler) GetHealthMonitoring(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, results)
 }
 
-// GetHealthMonitoringDaily returns daily aggregated monitoring data from Continuous Aggregate.
+// GetHealthMonitoringDaily returns the monitoring data of each calendar day of the account.
 // GET /api/v1/health/monitoring/daily?from=2006-01-02&to=2006-01-02
 func (h *Handler) GetHealthMonitoringDaily(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
@@ -90,7 +88,6 @@ func (h *Handler) GetHealthMonitoringDaily(w http.ResponseWriter, r *http.Reques
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid to: "+err.Error(), r.URL.Path)
 		return
 	}
-	to = to.Add(24*time.Hour - time.Nanosecond)
 	results, err := h.DB.GetMonitoringDaily(r.Context(), userID, from, to)
 	if err != nil {
 		httputil.HandleDBErr(w, r, err, "get monitoring daily")

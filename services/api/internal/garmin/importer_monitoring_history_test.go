@@ -45,16 +45,6 @@ func readMonitoringHistory(t *testing.T, db *database.DB, userID string) []monit
 	return out
 }
 
-// monitoringTestDB includes the daily aggregate the API creates on startup.
-func monitoringTestDB(t *testing.T) *database.DB {
-	t.Helper()
-	pool := testdb.Open(t)
-	if err := EnsureMonitoringDailyCA(context.Background(), pool); err != nil {
-		t.Fatal(err)
-	}
-	return &database.DB{Pool: pool}
-}
-
 func monitoringExport(t *testing.T, archives ...[][2]string) *DirSource {
 	t.Helper()
 	dir := t.TempDir()
@@ -78,7 +68,7 @@ func monitoringFixture(t *testing.T) string {
 }
 
 func TestMonitoringImportKeepsOneHistoryEntryPerArchive(t *testing.T) {
-	db := monitoringTestDB(t)
+	db := &database.DB{Pool: testdb.Open(t)}
 	userID := insertGarminProgressTestUser(t, db)
 	fit := monitoringFixture(t)
 	src := monitoringExport(t,
@@ -196,7 +186,7 @@ func TestMonitoringHistoryStaysActiveDuringLongArchives(t *testing.T) {
 }
 
 func TestMonitoringImportKeepsHistoryPerCourse(t *testing.T) {
-	db := monitoringTestDB(t)
+	db := &database.DB{Pool: testdb.Open(t)}
 	userID := insertGarminProgressTestUser(t, db)
 	t.Cleanup(func() {
 		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM routes WHERE user_id = $1`, userID)
@@ -232,7 +222,7 @@ func TestMonitoringProgressIsThrottled(t *testing.T) {
 
 // Device files are found with and without the enclosing export directory.
 func TestMonitoringImportFindsExtractedArchives(t *testing.T) {
-	db := monitoringTestDB(t)
+	db := &database.DB{Pool: testdb.Open(t)}
 	dir := t.TempDir()
 	zipDir := filepath.Join(dir, "DI-Connect-Uploaded-Files")
 	if err := os.MkdirAll(zipDir, 0o755); err != nil {

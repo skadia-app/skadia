@@ -13,6 +13,7 @@ import (
 	"github.com/muktihari/fit/profile/typedef"
 	"github.com/muktihari/fit/proto"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -54,7 +55,7 @@ func (s *monitoringObservedSource) OpenContained(name string) (*os.File, error) 
 func TestMonitoringFinalInterruptedSensorKeepsError(t *testing.T) {
 	for _, trailing := range []bool{false, true} {
 		t.Run(fmt.Sprint(trailing), func(t *testing.T) {
-			db := monitoringTestDB(t)
+			db := &database.DB{Pool: testdb.Open(t)}
 			user := insertGarminProgressTestUser(t, db)
 			fit := monitoringFixture(t)
 			entries := [][2]string{{"first.fit", fit}, {"last.fit", fit}}
@@ -83,7 +84,7 @@ func TestMonitoringFinalInterruptedSensorKeepsError(t *testing.T) {
 }
 
 func TestMonitoringLateCancellationDoesNotUndoFinishedHistory(t *testing.T) {
-	db := monitoringTestDB(t)
+	db := &database.DB{Pool: testdb.Open(t)}
 	user := insertGarminProgressTestUser(t, db)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -100,7 +101,7 @@ func TestMonitoringLateCancellationDoesNotUndoFinishedHistory(t *testing.T) {
 }
 
 func TestMonitoringProgressCancellationStartsNoNewHistory(t *testing.T) {
-	db := monitoringTestDB(t)
+	db := &database.DB{Pool: testdb.Open(t)}
 	user := insertGarminProgressTestUser(t, db)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -116,7 +117,7 @@ func TestMonitoringProgressCancellationStartsNoNewHistory(t *testing.T) {
 func TestMonitoringRecognizedReadFailuresKeepTheirType(t *testing.T) {
 	for _, course := range []bool{false, true} {
 		t.Run(fmt.Sprint(course), func(t *testing.T) {
-			db := monitoringTestDB(t)
+			db := &database.DB{Pool: testdb.Open(t)}
 			user := insertGarminProgressTestUser(t, db)
 			data, kind := monitoringFixture(t), model.ImportTypeMonitoring
 			if course {
@@ -147,7 +148,7 @@ func TestMonitoringRecognizedReadFailuresKeepTheirType(t *testing.T) {
 }
 
 func TestMonitoringUnsupportedFITLeavesNoHistory(t *testing.T) {
-	db := monitoringTestDB(t)
+	db := &database.DB{Pool: testdb.Open(t)}
 	user := insertGarminProgressTestUser(t, db)
 	// A valid settings FIT is not a sensor, course, workout, segment or activity.
 	data, err := encodeSyntheticFIT([]proto.Message{syntheticFileID(typedef.FileSettings, syntheticFixtureTimeMin)})
@@ -170,7 +171,7 @@ func TestMonitoringUnsupportedFITLeavesNoHistory(t *testing.T) {
 func TestMonitoringCountsOnlyForProgressConsumer(t *testing.T) {
 	for _, progress := range []bool{false, true} {
 		t.Run(fmt.Sprint(progress), func(t *testing.T) {
-			db := monitoringTestDB(t)
+			db := &database.DB{Pool: testdb.Open(t)}
 			user := insertGarminProgressTestUser(t, db)
 			src := &monitoringObservedSource{DirSource: monitoringExport(t, [][2]string{{"sensor.fit", monitoringFixture(t)}})}
 			params := ImportParams{Source: src, DB: db, UserID: user, ShadowFS: &archiveOnly{}}
@@ -240,7 +241,7 @@ func TestMonitoringDetectStopsOnCancellation(t *testing.T) {
 }
 
 func TestMonitoringRepeatedCourseIsSkipped(t *testing.T) {
-	db := monitoringTestDB(t)
+	db := &database.DB{Pool: testdb.Open(t)}
 	user := insertGarminProgressTestUser(t, db)
 	t.Cleanup(func() { _, _ = db.Pool.Exec(context.Background(), `DELETE FROM routes WHERE user_id=$1`, user) })
 	src := monitoringExport(t, [][2]string{{"course.fit", string(syntheticCourseFIT(t))}})
@@ -267,7 +268,7 @@ func TestMonitoringRepeatedCourseIsSkipped(t *testing.T) {
 
 // An archive whose sensor files hold no measurements is not a failed one.
 func TestMonitoringArchiveWithoutMeasurementsIsSkipped(t *testing.T) {
-	db := monitoringTestDB(t)
+	db := &database.DB{Pool: testdb.Open(t)}
 	user := insertGarminProgressTestUser(t, db)
 	empty, err := encodeSyntheticFIT([]proto.Message{syntheticFileID(typedef.FileMonitoringB, time.Date(2026, 6, 15, 9, 0, 0, 0, time.UTC))})
 	if err != nil {
@@ -292,7 +293,7 @@ func checkMonitoringSkipReason(t *testing.T, db *database.DB, user, want string)
 func TestMonitoringOperationTimeoutContinuesWithHealthySensor(t *testing.T) {
 	for _, operationErr := range []error{context.DeadlineExceeded, context.Canceled} {
 		t.Run(operationErr.Error(), func(t *testing.T) {
-			db := monitoringTestDB(t)
+			db := &database.DB{Pool: testdb.Open(t)}
 			user := insertGarminProgressTestUser(t, db)
 			fit := monitoringFixture(t)
 			storage := &monitoringOperationStorage{put: func(n int) error {
@@ -315,7 +316,7 @@ func TestMonitoringOperationTimeoutContinuesWithHealthySensor(t *testing.T) {
 }
 
 func TestMonitoringParentCancellationSurvivesWrappedStorageError(t *testing.T) {
-	db := monitoringTestDB(t)
+	db := &database.DB{Pool: testdb.Open(t)}
 	user := insertGarminProgressTestUser(t, db)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -348,7 +349,7 @@ func TestMonitoringAlreadyCanceledDoesNotFindArchives(t *testing.T) {
 }
 
 func TestMonitoringSupportedCountMatchesFinalProgress(t *testing.T) {
-	db := monitoringTestDB(t)
+	db := &database.DB{Pool: testdb.Open(t)}
 	user := insertGarminProgressTestUser(t, db)
 	settings, err := encodeSyntheticFIT([]proto.Message{syntheticFileID(typedef.FileSettings, syntheticFixtureTimeMin)})
 	if err != nil {
@@ -370,7 +371,7 @@ func TestMonitoringSupportedCountMatchesFinalProgress(t *testing.T) {
 }
 
 func TestMonitoringSingleRecognizedReadFailureHasSensorHistory(t *testing.T) {
-	db := monitoringTestDB(t)
+	db := &database.DB{Pool: testdb.Open(t)}
 	user := insertGarminProgressTestUser(t, db)
 	src := &monitoringObservedSource{DirSource: monitoringExport(t, [][2]string{{"sensor.fit", monitoringFixture(t)}})}
 	result, err := (&MonitoringFITImporter{}).Import(t.Context(), ImportParams{Source: src, DB: db, UserID: user, OnProgress: func(int, int, string) {
