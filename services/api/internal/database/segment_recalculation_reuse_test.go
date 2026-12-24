@@ -129,8 +129,9 @@ func TestFinishedRunIsNotReused(t *testing.T) {
 		if err := db.DeleteActivity(ctx, rider, activityID); err != nil {
 			t.Fatalf("DeleteActivity: %v", err)
 		}
-		if got := listed(); got != 0 {
-			t.Errorf("%d jobs listed for a run without activities, want none", got)
+		// It is shown as running until a worker has finished it.
+		if got := listed(); got != 1 {
+			t.Errorf("%d jobs listed for a run that is not finished, want 1", got)
 		}
 		insertVersioningTestActivity(t, db, rider, time.Date(2025, 8, 3, 9, 0, 0, 0, time.UTC))
 		if second := seed(rider, "deleted-2-"+segmentID); second == first {

@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -112,25 +111,6 @@ func (h *Handler) recomputeSegmentEffortsForActivityInRun(ctx context.Context, c
 	scope := database.SegmentMatchScope{ActivityID: claim.ActivityID, UserID: claim.UserID, SegmentIDs: []string{claim.SegmentID}, IncludeHidden: true}
 	_, err := replaceSegmentEfforts(ctx, h.DB, scope, &claim)
 	return err
-}
-
-// refreshRecalculatedSegment refreshes the ranks and observations of a run's
-// segment once the run is finished, and now and then before that. Batching
-// avoids repeated segment-wide work after every activity. The final refresh
-// also takes place while the process is stopping.
-func (h *Handler) refreshRecalculatedSegment(ctx context.Context, claim database.SegmentRecalculationActivityClaim) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-	defer cancel()
-	due, err := h.DB.SegmentRecalculationRefreshDue(ctx, claim.RunID)
-	if err != nil {
-		slog.Warn("segment recalculation run: read progress failed", "run_id", claim.RunID, "error", err)
-	}
-	if !due && err == nil {
-		return
-	}
-	if err := h.DB.RefreshSegmentResultsFully(ctx, claim.SegmentID); err != nil {
-		slog.Warn("segment recalculation run: refresh of the segment failed", "segment_id", claim.SegmentID, "error", err)
-	}
 }
 
 // RecomputeEffortsForActivity matches the activity again after two recordings

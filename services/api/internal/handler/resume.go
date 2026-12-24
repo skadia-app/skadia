@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"sync/atomic"
 	"time"
@@ -59,15 +60,6 @@ func (w *singleWorker) request(start func(run func(ctx context.Context)), work f
 // them. They may run for longer, possibly in another live process, and the
 // lease runner (lease_jobs.go) claims them once their lease expires.
 const maxResumableJobAge = 4 * time.Hour
-
-// ResumeInterruptedJobs restarts the worker of segment recalculation runs
-// that a previous process left unfinished. The runs keep their own lease
-// (segment_recalculation_runs.claimed_by), so calling it on every instance at
-// startup is safe. Interrupted background_jobs rows are handled by the
-// scheduler's reaper, which resumes them through IsResumableJob and ResumeJob.
-func (h *Handler) ResumeInterruptedJobs(ctx context.Context) {
-	h.resumeSegmentRecalculationRuns(ctx)
-}
 
 // IsResumableJob reports whether an orphaned background job may be resumed:
 // its type is resumable, it is not older than maxResumableJobAge, and this
@@ -159,8 +151,32 @@ func (h *Handler) finishResumedJob(ctx context.Context, jobID string, workErr er
 	}
 }
 
-func (h *Handler) resumeSegmentRecalculationRuns(ctx context.Context) {
-	h.startSegmentRecalculationRuns("segment-recalculation-resume")
+// segmentRecalculationInterval is how often every server process looks for
+// segment recalculations left behind.
+const segmentRecalculationInterval = time.Minute
+
+// RunSegmentRecalculations starts the worker of segment recalculation runs now
+// and at every interval until ctx ends. That way, runs go on after a process has
+// died or the database was unavailable, without waiting for a new request. The
+// runs keep their own claims, so this is safe on every instance.
+//
+// Interrupted background_jobs rows are handled by the scheduler's reaper, which
+// resumes them through IsResumableJob and ResumeJob.
+func (h *Handler) RunSegmentRecalculations(ctx context.Context) {
+	h.runSegmentRecalculations(ctx, segmentRecalculationInterval)
+}
+
+func (h *Handler) runSegmentRecalculations(ctx context.Context, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		h.startSegmentRecalculationRuns("interval")
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
 func (h *Handler) startSegmentRecalculationRuns(reason string) {
@@ -180,38 +196,137 @@ func (h *Handler) startSegmentRecalculationRuns(reason string) {
 const segmentRecalculationRetryPause = time.Second
 
 func (h *Handler) processSegmentRecalculationRuns(ctx context.Context) {
-	for {
+	var lookedForAbandoned time.Time
+	for ctx.Err() == nil {
+		// A worker can be busy for hours.
+		if time.Since(lookedForAbandoned) >= segmentRecalculationInterval {
+			h.finishAbandonedSegmentRecalculations(ctx)
+			lookedForAbandoned = time.Now()
+		}
 		claim, err := h.DB.ClaimNextSegmentRecalculationActivity(ctx, h.DB.WorkerID(), 5*time.Minute)
 		if err != nil {
 			slog.Warn("resume: claim segment recalculation activity failed", "error", err)
 			return
 		}
-		if claim == nil {
-			waiting, err := h.DB.SegmentRecalculationActivityWaiting(ctx)
-			if err != nil {
-				slog.Warn("resume: look for waiting segment recalculation activities failed", "error", err)
-			}
-			if !waiting {
-				return
-			}
-			// Another process has locked what is left. It may be stopped before
-			// it gets to it.
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(segmentRecalculationRetryPause):
-			}
-			continue
-		}
-		err = h.recomputeSegmentEffortsForActivityInRun(ctx, *claim)
-		if err != nil {
-			h.endFailedSegmentRecalculation(ctx, *claim, err)
-		}
-		if err != nil && ctx.Err() != nil {
+		if claim != nil {
+			h.processSegmentRecalculationActivity(ctx, *claim)
+		} else if !h.waitForLockedSegmentRecalculation(ctx) {
 			return
 		}
-		h.refreshRecalculatedSegment(ctx, *claim)
 	}
+}
+
+// waitForLockedSegmentRecalculation pauses if another process has locked what is
+// left. It may be stopped before it gets to it. Without anything left, it
+// returns false.
+func (h *Handler) waitForLockedSegmentRecalculation(ctx context.Context) bool {
+	waiting, err := h.DB.SegmentRecalculationActivityWaiting(ctx)
+	if err != nil {
+		slog.Warn("resume: look for waiting segment recalculation activities failed", "error", err)
+	}
+	if !waiting {
+		return false
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(segmentRecalculationRetryPause):
+	}
+	return true
+}
+
+var errSegmentRecalculationAttempts = errors.New("earlier attempts did not come to an end")
+
+func (h *Handler) processSegmentRecalculationActivity(ctx context.Context, claim database.SegmentRecalculationActivityClaim) {
+	err := errSegmentRecalculationAttempts
+	if !claim.GiveUp {
+		err = h.recomputeSegmentEffortsForActivityInRun(ctx, claim)
+	}
+	if err != nil {
+		h.endFailedSegmentRecalculation(ctx, claim, err)
+		if ctx.Err() != nil {
+			return
+		}
+	}
+	h.refreshOrFinishSegmentRecalculation(ctx, claim)
+}
+
+// endingContext is for a short statement that ends a piece of work. It still
+// runs while the process is stopping, so that no other worker has to wait for
+// the claim to expire.
+func endingContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+}
+
+// refreshOrFinishSegmentRecalculation finishes the run of a processed activity if
+// it was the last one. Before that, it refreshes the ranks and observations of
+// the segment now and then, not after every activity.
+func (h *Handler) refreshOrFinishSegmentRecalculation(ctx context.Context, claim database.SegmentRecalculationActivityClaim) {
+	claimCtx, cancelClaim := endingContext(ctx)
+	defer cancelClaim()
+	finish, err := h.DB.ClaimProcessedSegmentRecalculation(claimCtx, claim.RunID, h.DB.WorkerID())
+	if err != nil {
+		slog.Warn("segment recalculation run: read progress failed", "run_id", claim.RunID, "error", err)
+		return
+	}
+	if finish != nil {
+		h.finishSegmentRecalculation(ctx, *finish)
+		return
+	}
+	if ctx.Err() != nil {
+		return // the next worker goes on with the run
+	}
+	due, err := h.DB.SegmentRecalculationRefreshDue(ctx, claim.RunID)
+	if err != nil {
+		slog.Warn("segment recalculation run: read progress failed", "run_id", claim.RunID, "error", err)
+	}
+	if !due {
+		return
+	}
+	refreshCtx, cancel := context.WithTimeout(ctx, database.SegmentRecalculationFinishTimeout)
+	defer cancel()
+	if err := h.DB.RefreshSegmentResultsFully(refreshCtx, claim.SegmentID); err != nil {
+		slog.Warn("segment recalculation run: refresh of the segment failed", "segment_id", claim.SegmentID, "error", err)
+	}
+}
+
+// finishAbandonedSegmentRecalculations finishes the runs without open activities
+// that no worker is finishing. After a failure, the others wait for the next
+// interval: a run that cannot be finished must not hold up the activities.
+func (h *Handler) finishAbandonedSegmentRecalculations(ctx context.Context) {
+	for ctx.Err() == nil {
+		finish, err := h.DB.ClaimAbandonedSegmentRecalculation(ctx, h.DB.WorkerID())
+		if err != nil {
+			slog.Warn("resume: look for unfinished segment recalculations failed", "error", err)
+			return
+		}
+		if finish == nil || !h.finishSegmentRecalculation(ctx, *finish) {
+			return
+		}
+	}
+}
+
+// finishSegmentRecalculation refreshes the ranks and observations of the segment
+// of a claimed run and then ends the run. If that fails or the process is
+// stopping, the run stays unfinished for another try, unless it is to be given
+// up. It reports whether the segment was refreshed.
+func (h *Handler) finishSegmentRecalculation(ctx context.Context, finish database.SegmentRecalculationFinish) bool {
+	refreshCtx, cancel := context.WithTimeout(ctx, database.SegmentRecalculationFinishTimeout)
+	defer cancel()
+	refreshErr := h.DB.RefreshSegmentResultsFully(refreshCtx, finish.SegmentID)
+	if refreshErr != nil {
+		giveUp := finish.GiveUp && ctx.Err() == nil
+		slog.Warn("segment recalculation run: refresh of the segment failed",
+			"run_id", finish.RunID, "segment_id", finish.SegmentID, "given_up", giveUp, "error", refreshErr)
+		if !giveUp {
+			return false
+		}
+	}
+	endCtx, cancelEnd := endingContext(ctx)
+	defer cancelEnd()
+	if err := h.DB.FinishSegmentRecalculation(endCtx, finish.RunID, refreshErr != nil); err != nil {
+		slog.Warn("segment recalculation run: end failed", "run_id", finish.RunID, "error", err)
+	}
+	return refreshErr == nil
 }
 
 // endFailedSegmentRecalculation ends a claimed activity that was not
@@ -220,7 +335,7 @@ func (h *Handler) endFailedSegmentRecalculation(ctx context.Context, claim datab
 	var action string
 	var err error
 	if ctx.Err() != nil {
-		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		releaseCtx, cancel := endingContext(ctx)
 		defer cancel()
 		action, err = "release", h.DB.ReleaseSegmentRecalculationActivity(releaseCtx, claim)
 	} else {

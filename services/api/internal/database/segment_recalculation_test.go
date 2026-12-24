@@ -558,6 +558,13 @@ func TestReleasedSegmentRecalculationActivityIsClaimedAgain(t *testing.T) {
 	if second == nil || second.ActivityID != activityID {
 		t.Fatalf("claim after release = %#v, want %s", second, activityID)
 	}
+	var attempts int
+	if err := db.Pool.QueryRow(ctx, `SELECT attempt_count FROM segment_recalculation_run_activities WHERE run_id = $1`, runID).Scan(&attempts); err != nil {
+		t.Fatal(err)
+	}
+	if attempts != 1 {
+		t.Errorf("%d attempts, want the released one not to count", attempts)
+	}
 	// A late release of the first claim must not take the second one away.
 	if err := db.ReleaseSegmentRecalculationActivity(ctx, *first); err != nil {
 		t.Fatal(err)
@@ -599,22 +606,30 @@ func TestSegmentRecalculationRunsOfImportsWaitForOthers(t *testing.T) {
 
 func TestSegmentRecalculationRefreshDue(t *testing.T) {
 	db, userID := segmentPRTestDB(t)
-	ctx := context.Background()
+	ctx := t.Context()
+	clearPendingSegmentRecalculationRuns(t, db)
 	segmentID, _ := insertVersioningTestSegment(t, db, userID, "Refresh Due")
 	runID := insertSegmentRecalculationRun(t, db, segmentID, userID)
+	activityID := insertVersioningTestActivity(t, db, userID, time.Date(2025, 5, 6, 9, 0, 0, 0, time.UTC))
+	insertSegmentRecalculationRunActivity(t, db, runID, activityID, userID, "queued", nil)
+	t.Cleanup(func() { clearPendingSegmentRecalculationRuns(t, db) })
 
 	for _, tc := range []struct {
 		status            string
+		open              bool
 		processed, failed int
 		want              bool
 	}{
-		{"running", 1, 0, false},
-		{"running", 0, 1, false},
-		{"running", segmentRecalculationRefreshEvery, 0, true},
-		{"running", segmentRecalculationRefreshEvery - 1, 1, true},
-		{"running", segmentRecalculationRefreshEvery, 1, false},
-		{"completed", segmentRecalculationRefreshEvery + 1, 0, true},
-		{"failed", 0, 1, true},
+		{"running", true, 1, 0, false},
+		{"running", true, 0, 1, false},
+		{"running", true, segmentRecalculationRefreshEvery, 0, true},
+		{"running", true, segmentRecalculationRefreshEvery - 1, 1, true},
+		{"running", true, segmentRecalculationRefreshEvery, 1, false},
+		// Finishing the run refreshes the segment.
+		{"running", false, segmentRecalculationRefreshEvery, 0, false},
+		// Ended by a process of an earlier version.
+		{"completed", false, segmentRecalculationRefreshEvery + 1, 0, true},
+		{"obsolete", true, 1, 0, true},
 	} {
 		if _, err := db.Pool.Exec(ctx, `
 			UPDATE segment_recalculation_runs
@@ -622,17 +637,22 @@ func TestSegmentRecalculationRefreshDue(t *testing.T) {
 			WHERE id = $1`, runID, tc.status, tc.processed, tc.failed); err != nil {
 			t.Fatalf("set run progress: %v", err)
 		}
+		if _, err := db.Pool.Exec(ctx, `
+			UPDATE segment_recalculation_run_activities SET status = CASE WHEN $2 THEN 'queued' ELSE 'completed' END
+			WHERE run_id = $1`, runID, tc.open); err != nil {
+			t.Fatalf("set activity: %v", err)
+		}
 		due, err := db.SegmentRecalculationRefreshDue(ctx, runID)
 		if err != nil {
 			t.Fatalf("SegmentRecalculationRefreshDue: %v", err)
 		}
 		if due != tc.want {
-			t.Errorf("%s after %d processed and %d failed activities: due = %v, want %v", tc.status, tc.processed, tc.failed, due, tc.want)
+			t.Errorf("%s (open: %t) after %d processed and %d failed activities: due = %v, want %v", tc.status, tc.open, tc.processed, tc.failed, due, tc.want)
 		}
 	}
 }
 
-func TestFailSegmentRecalculationActivityFinalizesRun(t *testing.T) {
+func TestFailSegmentRecalculationActivity(t *testing.T) {
 	db, userID := segmentPRTestDB(t)
 	ctx := context.Background()
 	clearPendingSegmentRecalculationRuns(t, db)
@@ -662,7 +682,7 @@ func TestFailSegmentRecalculationActivityFinalizesRun(t *testing.T) {
 	`, runID, activityID).Scan(&runStatus, &failedActivities, &errorCode, &errorMessage); err != nil {
 		t.Fatalf("load failed run: %v", err)
 	}
-	if runStatus != "failed" || failedActivities != 1 || errorCode != "activity_failed" {
+	if runStatus != "running" || failedActivities != 1 || errorCode != "activity_failed" {
 		t.Fatalf("run status/failed/code = %q/%d/%q", runStatus, failedActivities, errorCode)
 	}
 	if errorMessage != "activity recalculation failed" {
@@ -750,9 +770,9 @@ func TestListActiveSegmentRecalculationJobsOnlyShowsUserVisibleRuns(t *testing.T
 	}
 }
 
-// A run ends with its last activity, whatever happened to the others, and its
-// progress reaches the total.
-func TestSegmentRecalculationRunEndsWithItsLastActivity(t *testing.T) {
+// The worker that ends the last activity finishes the run, whatever happened to
+// the other activities, and the progress reaches the total.
+func TestSegmentRecalculationRunIsFinishedAfterItsLastActivity(t *testing.T) {
 	db, userID := segmentPRTestDB(t)
 	clearPendingSegmentRecalculationRuns(t, db)
 	completed := segmentRecalculationOutcome{status: "completed", efforts: SegmentEffortSupersedeResult{Superseded: 1, Inserted: 2}}
@@ -779,7 +799,7 @@ func TestSegmentRecalculationRunEndsWithItsLastActivity(t *testing.T) {
 				insertSegmentRecalculationRunActivity(t, db, runID, activityID, userID, "queued", nil)
 			}
 			for i, outcome := range tc.outcomes {
-				claim, err := db.ClaimNextSegmentRecalculationActivity(t.Context(), "test-worker", time.Minute)
+				claim, err := db.ClaimNextSegmentRecalculationActivity(t.Context(), fmt.Sprintf("worker-%d", i+1), time.Minute)
 				if err != nil || claim == nil || claim.RunID != runID {
 					t.Fatalf("claim %d = %#v, %v", i, claim, err)
 				}
@@ -799,10 +819,33 @@ func TestSegmentRecalculationRunEndsWithItsLastActivity(t *testing.T) {
 				if err := end(); err != nil {
 					t.Fatalf("end activity %d: %v", i, err)
 				}
+				// The run cannot be finished before its last activity.
+				if i+1 < len(tc.outcomes) {
+					if err := db.FinishSegmentRecalculation(t.Context(), runID, true); err != nil {
+						t.Fatal(err)
+					}
+				}
 				// A second end of the same activity must not count again.
 				if err := end(); !errors.Is(err, ErrSegmentValidation) {
 					t.Fatalf("end activity %d again: %v, want ErrSegmentValidation", i, err)
 				}
+			}
+			finishing := func(workerID string, want bool) {
+				t.Helper()
+				finish, err := db.ClaimProcessedSegmentRecalculation(t.Context(), runID, workerID)
+				if err != nil || (finish != nil) != want || (want && *finish != SegmentRecalculationFinish{RunID: runID, SegmentID: segmentID}) {
+					t.Errorf("claim of %s for finishing = %+v, %v; want one: %t", workerID, finish, err, want)
+				}
+			}
+			finishing("worker-0", false)
+			finishing(fmt.Sprintf("worker-%d", len(tc.outcomes)), !tc.endedByOther)
+			if err := db.FinishSegmentRecalculation(t.Context(), runID, false); err != nil {
+				t.Fatal(err)
+			}
+			finishing(fmt.Sprintf("worker-%d", len(tc.outcomes)), false)
+			// An ended run stays as it is.
+			if err := db.FinishSegmentRecalculation(t.Context(), runID, true); err != nil {
+				t.Fatal(err)
 			}
 			var status string
 			var processed, failedNum, open int
