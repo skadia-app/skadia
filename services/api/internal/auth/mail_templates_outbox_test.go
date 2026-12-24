@@ -3,12 +3,14 @@ package auth
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/secretstore"
 	"github.com/skadia-app/skadia/services/api/internal/secretstore/secretstoretest"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
@@ -537,5 +539,143 @@ func TestEmailWorkerRetriesUntilExpiryInsteadOfMaxAttempts(t *testing.T) {
 	}
 	if status != "pending" || recipientCiphertext == "" || payloadCiphertext == "" || len(payload) != 0 {
 		t.Fatalf("retryable job status/recipient_ciphertext/payload_ciphertext/payload = %q/%q/%q/%v, want pending/retained ciphertext/redacted plaintext", status, recipientCiphertext, payloadCiphertext, payload)
+	}
+}
+
+// Without a key to encrypt it, a mail is not queued but sent directly. Those
+// already in the queue go out as long as their key is among the previous ones.
+func TestMailerWithoutKeyToEncrypt(t *testing.T) {
+	db := testMailDB(t)
+	cleanupMailTables(t, db)
+	keys := secretstore.Keys{Current: strings.Repeat("0a", 32)}
+	full, err := secretstore.NewRing(keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readOnly, err := secretstore.NewRing(secretstore.Keys{Previous: []string{keys.Current}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := settings.NewStoreForTest(map[string]string{
+		"app.name": "Skadia", "app.url": "https://fit.example.test", "smtp.host": "smtp.example.test", "smtp.port": "587", "smtp.from": "noreply@example.test", "smtp.tls": "starttls",
+	})
+	delivered := make(chan string, 2)
+	send := func(secrets *secretstore.Ring, to string) *Mailer {
+		mailer := NewMailerWithDB(db, st, secrets)
+		mailer.deliverRaw = func(to, _, _, _, _ string) error {
+			delivered <- to
+			return nil
+		}
+		mailer.SendAdminApprovalNeeded("", to, DefaultEmailLocale, "ada", "ada@example.test")
+		return mailer
+	}
+	expect := func(name, to string, queued int) {
+		t.Helper()
+		select {
+		case got := <-delivered:
+			if got != to {
+				t.Errorf("%s: delivered to %q", name, got)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: not delivered", name)
+		}
+		var pending int
+		if err := db.Pool.QueryRow(t.Context(), `SELECT count(*) FROM email_outbox WHERE status = 'pending'`).Scan(&pending); err != nil {
+			t.Fatal(err)
+		}
+		if pending != queued {
+			t.Errorf("%s: %d mails in the queue, want %d", name, pending, queued)
+		}
+	}
+	send(full, "queued@example.test")
+	if send(nil, "direct@example.test").HasOutbox() {
+		t.Error("there is a queue without a key")
+	}
+	expect("no key", "direct@example.test", 1)
+	mailer := send(readOnly, "previous@example.test")
+	expect("only a previous key", "previous@example.test", 1)
+	if err := NewEmailWorker("worker", mailer, 5).ProcessOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	expect("the queued mail", "queued@example.test", 0)
+}
+
+// A mail that was queued with another key waits for a server that has it and
+// does not hold up the others.
+func TestEmailWorkerSkipsUnreadableJob(t *testing.T) {
+	db := testMailDB(t)
+	cleanupMailTables(t, db)
+	ctx := t.Context()
+	enqueue := func(secrets *secretstore.Ring, recipient string) string {
+		id, err := NewEmailOutboxStore(db, secrets).Enqueue(ctx, EmailJob{
+			TemplateKey: EmailTemplatePasswordReset, Recipient: recipient,
+			Payload: map[string]string{"AppName": "Skadia", "AppURL": "https://fit.example.test", "Username": "ada", "ActionURL": "https://fit.example.test/reset-password?token=raw"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	otherSecrets := secretstoretest.Ring(2)
+	foreign := enqueue(otherSecrets, "other-key@example.test")
+	moved, readable := enqueue(testOutboxSecrets, "moved@example.test"), enqueue(testOutboxSecrets, "readable@example.test")
+	// The recipient of another mail cannot be put in its place.
+	if _, err := db.Pool.Exec(ctx, `UPDATE email_outbox SET recipient_ciphertext = (SELECT recipient_ciphertext FROM email_outbox WHERE id = $2) WHERE id = $1`, moved, readable); err != nil {
+		t.Fatal(err)
+	}
+
+	st := settings.NewStoreForTest(map[string]string{
+		"app.name": "Skadia", "app.url": "https://fit.example.test", "smtp.host": "smtp.example.test", "smtp.port": "587", "smtp.from": "noreply@example.test", "smtp.tls": "starttls",
+	})
+	process := func(secrets *secretstore.Ring) []string {
+		var delivered []string
+		mailer := NewMailerWithDB(db, st, secrets)
+		mailer.deliverRaw = func(to, _, _, _, _ string) error {
+			delivered = append(delivered, to)
+			return nil
+		}
+		if err := NewEmailWorker("worker", mailer, 5).ProcessOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return delivered
+	}
+	if got := process(testOutboxSecrets); !slices.Equal(got, []string{"readable@example.test"}) {
+		t.Fatalf("delivered to %q", got)
+	}
+	for id, want := range map[string]string{foreign: "pending", moved: "pending", readable: "sent"} {
+		var status string
+		var stored bool
+		if err := db.Pool.QueryRow(ctx, `SELECT status, recipient_ciphertext <> '' FROM email_outbox WHERE id = $1`, id).Scan(&status, &stored); err != nil {
+			t.Fatal(err)
+		}
+		if status != want || stored != (want == "pending") {
+			t.Errorf("status %q and recipient kept %t, want %s", status, stored, want)
+		}
+	}
+	// However often a job could not be read, its wait stays the same, and it
+	// lines up behind the mails that came in meanwhile.
+	if _, err := db.Pool.Exec(ctx, `UPDATE email_outbox SET attempt_count = 9, next_attempt_at = now() - interval '1 minute' WHERE status = 'pending'`); err != nil {
+		t.Fatal(err)
+	}
+	process(testOutboxSecrets)
+	var waiting int
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM email_outbox WHERE status = 'pending' AND next_attempt_at BETWEEN now() + interval '4 minutes' AND now() + interval '5 minutes'`).Scan(&waiting); err != nil {
+		t.Fatal(err)
+	}
+	if waiting != 2 {
+		t.Errorf("%d unreadable jobs wait five minutes, want 2", waiting)
+	}
+	if _, err := db.Pool.Exec(ctx, `UPDATE email_outbox SET next_attempt_at = now() - interval '1 minute' WHERE status = 'pending'`); err != nil {
+		t.Fatal(err)
+	}
+	later := enqueue(testOutboxSecrets, "later@example.test")
+	if _, err := db.Pool.Exec(ctx, `UPDATE email_outbox SET next_attempt_at = now() - interval '2 minutes' WHERE id = $1`, later); err != nil {
+		t.Fatal(err)
+	}
+	if jobs, err := NewEmailOutboxStore(db, testOutboxSecrets).Claim(ctx, "worker", 1, time.Now()); err != nil || len(jobs) != 1 || jobs[0].ID != later {
+		t.Errorf("claimed %v, %v, want the job that is due first", jobs, err)
+	}
+	if got := process(otherSecrets); !slices.Equal(got, []string{"other-key@example.test"}) {
+		t.Errorf("with the other key delivered to %q", got)
 	}
 }

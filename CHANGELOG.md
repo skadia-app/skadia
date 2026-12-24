@@ -506,6 +506,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The editor starts with the stored trim of an activity even if its saved edits are missing. Before, it showed the whole recording, and applying another edit removed the trim.
 - A known multisport file that stays in the watched folder is no longer stored again each time the folder is read.
 - Passwords and API keys that an early version stored could in rare cases not be decrypted, although the key was right.
+- A queued mail that cannot be decrypted, for example after a change of the key, no longer holds up the other mails.
 
 ### Security
 

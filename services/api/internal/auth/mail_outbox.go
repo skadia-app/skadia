@@ -23,6 +23,8 @@ type EmailJob struct {
 	Payload   map[string]string
 	ExpiresAt time.Time
 	Attempts  int
+	// Unreadable is why a claimed job cannot be sent.
+	Unreadable error
 }
 
 type EmailOutboxStore struct {
@@ -74,6 +76,8 @@ func (s *EmailOutboxStore) Enqueue(ctx context.Context, job EmailJob) (string, e
 	return id, nil
 }
 
+// Claim takes jobs that are due. One that cannot be read is among them with the
+// reason in Unreadable, so that it does not hold up the others.
 func (s *EmailOutboxStore) Claim(ctx context.Context, workerID string, limit int, now time.Time) ([]EmailJob, error) {
 	if limit <= 0 {
 		return nil, nil
@@ -85,7 +89,7 @@ func (s *EmailOutboxStore) Claim(ctx context.Context, workerID string, limit int
 			     WHERE status = 'pending'
 			       AND next_attempt_at <= $3
 			       AND expires_at > $3
-			     ORDER BY created_at, id
+			     ORDER BY next_attempt_at, created_at, id
 		     LIMIT $2
 		     FOR UPDATE SKIP LOCKED
 		 )
@@ -113,24 +117,30 @@ func (s *EmailOutboxStore) Claim(ctx context.Context, workerID string, limit int
 		if err := rows.Scan(&job.ID, &job.UserID, &job.TemplateKey, &job.Locale, &recipientCiphertext, &payloadCiphertext, &job.Attempts); err != nil {
 			return nil, fmt.Errorf("scan claimed email job: %w", err)
 		}
-		recipient, err := s.secrets.Open(secretstore.MailRecipient(job.ID), recipientCiphertext)
-		if err != nil {
-			return nil, fmt.Errorf("decrypt email recipient: %w", err)
-		}
-		rawPayload, err := s.secrets.Open(secretstore.MailPayload(job.ID), payloadCiphertext)
-		if err != nil {
-			return nil, fmt.Errorf("decrypt email payload: %w", err)
-		}
-		job.Recipient = recipient
-		if err := json.Unmarshal([]byte(rawPayload), &job.Payload); err != nil {
-			return nil, fmt.Errorf("decode email payload: %w", err)
-		}
+		job.Recipient, job.Payload, job.Unreadable = s.open(job.ID, recipientCiphertext, payloadCiphertext)
 		jobs = append(jobs, job)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate claimed email jobs: %w", err)
 	}
 	return jobs, nil
+}
+
+// open decrypts the recipient and the content of a job.
+func (s *EmailOutboxStore) open(id, recipientCiphertext, payloadCiphertext string) (string, map[string]string, error) {
+	recipient, err := s.secrets.Open(secretstore.MailRecipient(id), recipientCiphertext)
+	if err != nil {
+		return "", nil, fmt.Errorf("decrypt email recipient: %w", err)
+	}
+	raw, err := s.secrets.Open(secretstore.MailPayload(id), payloadCiphertext)
+	if err != nil {
+		return "", nil, fmt.Errorf("decrypt email payload: %w", err)
+	}
+	var payload map[string]string
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		return "", nil, fmt.Errorf("decode email payload: %w", err)
+	}
+	return recipient, payload, nil
 }
 
 func (s *EmailOutboxStore) ExpirePending(ctx context.Context, now time.Time) error {
