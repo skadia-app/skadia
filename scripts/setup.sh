@@ -1960,8 +1960,22 @@ else
     echo "  2) Local S3 via Garage (S3 API on this machine, included in Skadia; initialized at the end of setup)"
     echo "  3) External S3-compatible endpoint (you provide endpoint, buckets, and credentials)"
     echo ""
-    ask_choice "Storage backend" "$($_new_install && echo local || echo "$STORAGE_IN_USE")" local s3-local-garage s3-external
-    STORAGE="$ANSWER"
+    while true; do
+        ask_choice "Storage backend" "$($_new_install && echo local || echo "$STORAGE_IN_USE")" local s3-local-garage s3-external
+        STORAGE="$ANSWER"
+        if [ "$STORAGE" != "s3-local-garage" ] || $_new_install || ! storage_has_external; then break; fi
+        warn "Setup cannot switch from external S3 to Garage directly: files stored at the provider would stay there."
+        if [ "$STORAGE_IN_USE" = "local" ]; then
+            echo "  Local storage is in use, but .env still has the address of external S3."
+            echo "  1. Choose local storage now."
+            echo "  2. If no files are left at the provider, empty S3_ENDPOINT and GARAGE_ENDPOINT in .env."
+        else
+            echo "  1. Choose local storage now and follow the migration steps setup shows at the end."
+            echo "  2. After a complete migration, empty S3_ENDPOINT and GARAGE_ENDPOINT in .env."
+        fi
+        echo "  3. Run ./scripts/setup.sh --reconfigure again and choose Garage."
+        [ "$STORAGE_STATE" != "invalid" ] || echo "  If the files already are in Garage, stop here and correct .env instead: $STORAGE_PROBLEM."
+    done
 fi
 
 if ! $_storage_kept; then
@@ -1974,6 +1988,7 @@ fi
 case "$STORAGE" in
     s3-local-garage)
         storage_apply_garage
+        ! $STORAGE_RESET || info "The S3 settings in .env had no address of Garage and were replaced."
         ensure_local_garage_s3_credentials
         $_storage_kept || ok "Storage: Local Garage S3 selected."
         STORAGE_LABEL="Garage (local S3)"

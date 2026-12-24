@@ -1074,6 +1074,35 @@ test_storage_rules_match_the_api_case_table() {
             fi
         done < "$ROOT/services/api/internal/config/testdata/storage_cases.tsv"
         [ "$cases" -gt 0 ] || fail "no storage cases"
+
+        # Settings the API rejects: the storage in use is still recognized, and
+        # Garage keeps its settings when it is chosen again, but gets none of a
+        # provider.
+        while IFS='|' read -r mode backend provider endpoint want; do
+            STORAGE_ENV=([SKADIA_STORAGE_MODE]="$mode" [STORAGE_BACKEND]="$backend" [SKADIA_S3_PROVIDER]="$provider"
+                [S3_ENDPOINT]="$endpoint" [S3_BUCKET]=own-bucket [S3_ACCESS_KEY]=own-key)
+            name="$mode|$backend|$provider|$endpoint"
+            storage_resolve
+            [ "$STORAGE_STATE:$STORAGE_IN_USE" = "invalid:$want" ] || fail "$name: $STORAGE_STATE:$STORAGE_IN_USE, want $want"
+            [ "$want" != "s3-external" ] || continue
+            storage_apply_garage
+            kept="own-bucket:own-key"
+            [ "$endpoint" != "https://s3.example.invalid" ] || kept="skadia-originals:"
+            [ "${STORAGE_ENV[S3_BUCKET]}:${STORAGE_ENV[S3_ACCESS_KEY]}" = "$kept" ] \
+                || fail "$name: ${STORAGE_ENV[S3_BUCKET]}:${STORAGE_ENV[S3_ACCESS_KEY]}, want $kept"
+        done <<'TXT'
+s3-local-garage|local||http://garage:3900|s3-local-garage
+s3-local-garage|local|||s3-local-garage
+s3-local-garage|s3|external|http://garage:3900|s3-local-garage
+s3-local-garage|s3|external|https://s3.example.invalid|s3-local-garage
+local|s3||http://garage:3900|local
+local|s3|local-garage||local
+garage||||local
+s3|s3|local-garage||s3-local-garage
+s3-garage|s3||http://garage:3900|s3-local-garage
+s3|s3|external||s3-external
+s3-external|s3|local-garage||s3-external
+TXT
     )
 }
 
@@ -1187,6 +1216,51 @@ Start services:        ./scripts/compose.sh up -d --build --remove-orphans
 Open in browser:       http://localhost:8080
 Verify SMTP:           Admin UI > System > Email > Send Test Email
 TXT
+}
+
+test_external_s3_switches_to_garage_only_through_local_storage() {
+    local tmp endpoint
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    install_fake_init_garage "$tmp"
+    write_completed_local_env "$tmp/.env"
+    sed -i 's/^SKADIA_STORAGE_MODE=.*/SKADIA_STORAGE_MODE=s3-external/; s/^STORAGE_BACKEND=.*/STORAGE_BACKEND=s3/' "$tmp/.env"
+    printf '%s\n' S3_ENDPOINT=https://s3.example.invalid S3_REGION=eu-test-1 S3_FORCE_PATH_STYLE=false \
+        S3_BUCKET=own-originals S3_ACCESS_KEY=provider-key GARAGE_SECRET_KEY=provider-secret >> "$tmp/.env"
+    cp "$tmp/.env" "$tmp/external"
+
+    # Reconfigure: mode, DB type, profile, ML n, LLM n, storage 2 (Garage) is
+    # refused and asked again; without an address external S3 stays in use.
+    for endpoint in https://s3.example.invalid ""; do
+        sed "s|^S3_ENDPOINT=.*|S3_ENDPOINT=$endpoint|" "$tmp/external" > "$tmp/.env"
+        abort_setup_at_last_question "$tmp" $'\n\n\nn\nn\n2\n' --reconfigure
+        assert_contains "Setup cannot switch from external S3 to Garage directly" "$tmp/out"
+        rm "$tmp/asked"
+    done
+
+    # Refused, then local storage; SMTP skip, registration, admin skip.
+    cp "$tmp/external" "$tmp/.env"
+    run_setup_interactive_input "$tmp" $'\n\n\nn\nn\n2\n1\n2\n\n2\n' --reconfigure
+    assert_env "$tmp/.env" "STORAGE_BACKEND" "local"
+    assert_env "$tmp/.env" "S3_ACCESS_KEY" "provider-key"
+    assert_contains "migrate-storage -target=local" "$tmp/out"
+    assert_not_contains "Start Garage" "$tmp/out"
+
+    # The address still points to the provider.
+    abort_setup_at_last_question "$tmp" $'\n\n\nn\nn\n2\n' --reconfigure
+    assert_contains "If no files are left at the provider, empty S3_ENDPOINT and GARAGE_ENDPOINT in .env." "$tmp/out"
+    assert_not_contains "migration steps" "$tmp/out"
+
+    # Without it, Garage gets settings of its own. Garage init n.
+    sed -i 's/^S3_ENDPOINT=.*/S3_ENDPOINT=/' "$tmp/.env"
+    run_setup_interactive_input "$tmp" $'\n\n\nn\nn\n2\n2\n\n2\nn\n' --reconfigure
+    assert_env "$tmp/.env" "S3_ENDPOINT" "http://garage:3900"
+    assert_env "$tmp/.env" "S3_REGION" "us-east-1"
+    assert_env "$tmp/.env" "S3_FORCE_PATH_STYLE" "true"
+    assert_env "$tmp/.env" "S3_BUCKET" "skadia-originals"
+    assert_env_matches "$tmp/.env" "S3_ACCESS_KEY" '^GK[0-9a-f]{24}$'
+    assert_env_matches "$tmp/.env" "GARAGE_SECRET_KEY" '^[0-9a-f]{64}$'
+    assert_not_contains "provider-" "$tmp/.env"
 }
 
 test_next_steps_start_garage_only_if_it_does_not_run() {
