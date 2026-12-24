@@ -2660,6 +2660,10 @@ if $STORAGE_MIGRATION_REQUIRED; then
     _next_step=$((_next_step + 1))
     echo "    $_next_step. Run storage migration: ./scripts/compose.sh run --rm api /api migrate-storage -target=$STORAGE_MIGRATION_TARGET"
     _next_step=$((_next_step + 1))
+    if [ "$STORAGE_MIGRATION_TARGET" = "local" ] && storage_is_garage_endpoint "$(storage_effective S3_ENDPOINT)"; then
+        echo "    $_next_step. Disconnect Garage:      After a complete migration, empty S3_ENDPOINT and GARAGE_ENDPOINT in .env"
+        _next_step=$((_next_step + 1))
+    fi
     echo "    $_next_step. Start services:         ./scripts/compose.sh up -d --build --remove-orphans"
     _next_step=$((_next_step + 1))
     echo "    $_next_step. Open in browser:        $DOMAIN_URL"

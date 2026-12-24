@@ -1065,6 +1065,12 @@ test_storage_rules_match_the_api_case_table() {
             done
             [ "$(declare -p STORAGE_ENV)" = "$before" ] || fail "$name: the second run changed the settings"
             [ "$(storage_values)" = "$want" ] || fail "$name: stored as $(storage_values), want $want"
+            if [ "$mode" = "s3-local-garage" ]; then
+                storage_apply_local
+                # The API ignores GARAGE_* files outside of Garage mode.
+                for key in GARAGE_ENDPOINT GARAGE_{ACCESS,SECRET}_KEY{,_FILE}; do unset "STORAGE_ENV[$key]"; done
+                [ "$(storage_values)" = "local${want#"$mode"}" ] || fail "$name: $(storage_values) after the switch to local"
+            fi
         done < "$ROOT/services/api/internal/config/testdata/storage_cases.tsv"
         [ "$cases" -gt 0 ] || fail "no storage cases"
     )
@@ -1143,6 +1149,32 @@ test_garage_credential_files_stay_files() {
     if run_setup "$tmp"; then fail "setup accepted an empty secret file"; fi
     assert_contains "S3_SECRET_KEY_FILE points to a file that is empty or holds a placeholder" "$tmp/out"
     cmp "$tmp/unchanged" "$tmp/.env" || fail "setup changed .env despite an empty secret file"
+}
+
+test_switch_from_garage_to_local_keeps_the_migration_source() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    printf 'file-secret\n' > "$tmp/secret"
+    write_completed_local_env "$tmp/.env"
+    sed -i 's/^SKADIA_STORAGE_MODE=.*/SKADIA_STORAGE_MODE=s3-local-garage/; s/^STORAGE_BACKEND=.*/STORAGE_BACKEND=s3/' "$tmp/.env"
+    printf '%s\n' GARAGE_ACCESS_KEY=own-key "GARAGE_SECRET_KEY_FILE=$tmp/secret" >> "$tmp/.env"
+
+    # Reconfigure: mode, DB type, profile, ML n, LLM n, storage 1 (local), SMTP
+    # skip, registration, admin skip.
+    run_setup_interactive_input "$tmp" $'\n\n\nn\nn\n1\n2\n\n2\n' --reconfigure
+
+    assert_env "$tmp/.env" "SKADIA_STORAGE_MODE" "local"
+    assert_env "$tmp/.env" "S3_ENDPOINT" "http://garage:3900"
+    assert_env "$tmp/.env" "S3_REGION" "us-east-1"
+    assert_env "$tmp/.env" "S3_FORCE_PATH_STYLE" "true"
+    assert_env "$tmp/.env" "S3_ACCESS_KEY" "own-key"
+    assert_env "$tmp/.env" "S3_SECRET_KEY_FILE" "$tmp/secret"
+    assert_no_env_key "$tmp/.env" "S3_SECRET_KEY"
+    assert_not_contains "own-key" "$tmp/out"
+    assert_not_contains "file-secret" "$tmp/out"
+    assert_contains "migrate-storage -target=local" "$tmp/out"
+    assert_contains "After a complete migration, empty S3_ENDPOINT and GARAGE_ENDPOINT" "$tmp/out"
 }
 
 test_reconfigure_storage_backend_change_prints_offline_migration_steps() {

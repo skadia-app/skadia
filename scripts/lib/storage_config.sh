@@ -153,7 +153,14 @@ _storage_set_garage_connection() {
     storage_set_missing S3_ENDPOINT S3_REGION S3_FORCE_PATH_STYLE
 }
 
+# storage_apply_local — a Garage installation keeps its connection in S3_*, so
+# that "migrate-storage -target=local" can still read the stored files.
 storage_apply_local() {
+    if [ "$STORAGE_STATE" = "s3-local-garage" ]; then
+        _storage_set_garage_connection
+        _storage_copy_garage_credential "$(storage_credential_key ACCESS_KEY)"
+        _storage_copy_garage_credential "$(storage_credential_key SECRET_KEY)"
+    fi
     _storage_set_kind local local ""
     STORAGE_STATE="local"
 }
