@@ -181,7 +181,7 @@ func (db *DB) StoreSegmentMatch(ctx context.Context, scope SegmentMatchScope, ma
 		return nil, err
 	}
 	if claim != nil {
-		if err := CompleteSegmentRecalculationActivityTx(ctx, tx, *claim, result); err != nil {
+		if err := endSegmentRecalculationActivityTx(ctx, tx, *claim, segmentRecalculationOutcome{status: "completed", efforts: result}); err != nil {
 			return nil, err
 		}
 	}
@@ -223,7 +223,9 @@ func checkSegmentMatchClaimTx(ctx context.Context, tx pgx.Tx, claim SegmentRecal
 	if visible {
 		return false, nil
 	}
-	return true, skipSegmentRecalculationActivityTx(ctx, tx, claim, segmentRecalculationSkipNotVisible)
+	return true, endSegmentRecalculationActivityTx(ctx, tx, claim, segmentRecalculationOutcome{
+		status: "skipped", errorCode: segmentRecalculationSkipNotVisible,
+	})
 }
 
 // lockSegmentsOfEffortsTx keeps the segments from being deleted and their

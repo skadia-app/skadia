@@ -410,6 +410,13 @@ ON CONFLICT (run_id, activity_id) DO NOTHING`
 // export can contain hundreds of segments, so these runs wait for all others.
 const SegmentImportRunSource = "segment_import"
 
+// freeSegmentRecalculationActivitySQL selects the activities of a run that a
+// worker may claim.
+const freeSegmentRecalculationActivitySQL = `(status = 'queued' OR (status = 'running' AND claimed_until < NOW()))`
+
+// ClaimNextSegmentRecalculationActivity claims a free activity of the pending
+// runs. It passes over locked ones: without a claim, there can still be work,
+// see SegmentRecalculationActivityWaiting.
 func (db *DB) ClaimNextSegmentRecalculationActivity(ctx context.Context, workerID string, ttl time.Duration) (*SegmentRecalculationActivityClaim, error) {
 	if ttl <= 0 {
 		ttl = 5 * time.Minute
@@ -421,31 +428,34 @@ func (db *DB) ClaimNextSegmentRecalculationActivity(ctx context.Context, workerI
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
+	// Deleting a segment locks its runs before their activities. A claim takes
+	// both without waiting, so that the two never block each other. The runs are
+	// put in order before their activities are read. That way, only those up to
+	// the first one with a free activity are locked.
 	var claim SegmentRecalculationActivityClaim
 	err = tx.QueryRow(ctx, `
 		WITH picked AS (
-			-- The first run with a free activity, so that a claim does not read
-			-- the activities of all pending runs.
 			SELECT r.id AS run_id,
 			       r.segment_id,
 			       ra.activity_id,
 			       ra.user_id,
 			       r.generation
-			FROM segment_recalculation_runs r
+			FROM (
+			    SELECT id, segment_id, generation
+			    FROM segment_recalculation_runs
+			    WHERE status IN ('queued', 'running')
+			    ORDER BY (metadata->>'source' = $3) IS TRUE, created_at
+			    FOR KEY SHARE SKIP LOCKED
+			) r
 			CROSS JOIN LATERAL (
 			    SELECT activity_id, user_id
 			    FROM segment_recalculation_run_activities
 			    WHERE run_id = r.id
-			      AND (
-			        status = 'queued'
-			        OR (status = 'running' AND claimed_until < NOW())
-			      )
+			      AND `+freeSegmentRecalculationActivitySQL+`
 			    ORDER BY activity_id
 			    FOR UPDATE SKIP LOCKED
 			    LIMIT 1
 			) ra
-			WHERE r.status IN ('queued', 'running')
-			ORDER BY (r.metadata->>'source' = $3) IS TRUE, r.created_at
 			LIMIT 1
 		),
 		updated AS (
@@ -472,14 +482,22 @@ func (db *DB) ClaimNextSegmentRecalculationActivity(ctx context.Context, workerI
 	if err != nil {
 		return nil, fmt.Errorf("claim segment recalculation activity: %w", err)
 	}
+	// This does not wait either: deleting the account of the actor locks the run
+	// and then wants the claimed activity. The next claim marks the run instead,
+	// and a run that is still queued can end as well.
 	if _, err := tx.Exec(ctx, `
 		UPDATE segment_recalculation_runs
 		SET status = 'running',
 		    started_at = COALESCE(started_at, NOW()),
 		    claimed_at = NOW(),
 		    claimed_by = $2
-		WHERE id = $1
-		  AND status = 'queued'
+		WHERE id = (
+			SELECT id
+			FROM segment_recalculation_runs
+			WHERE id = $1
+			  AND status = 'queued'
+			FOR NO KEY UPDATE SKIP LOCKED
+		)
 	`, claim.RunID, workerID); err != nil {
 		return nil, fmt.Errorf("mark segment recalculation run running: %w", err)
 	}
@@ -489,92 +507,170 @@ func (db *DB) ClaimNextSegmentRecalculationActivity(ctx context.Context, workerI
 	return &claim, nil
 }
 
-// ValidateSegmentRecalculationActivityClaimTx locks a claimed activity and its
-// run until the efforts are stored. The segment comes first, as in
-// lockSegmentRecalculationSeedTx: storing an effort needs it, and a step that
-// changes the segment replaces its runs afterwards. The run is locked no
-// stronger than its counters need.
-func ValidateSegmentRecalculationActivityClaimTx(ctx context.Context, tx pgx.Tx, claim SegmentRecalculationActivityClaim) error {
+// SegmentRecalculationActivityWaiting reports whether a pending run has a free
+// activity, also while another transaction has locked it.
+func (db *DB) SegmentRecalculationActivityWaiting(ctx context.Context) (bool, error) {
+	var waiting bool
+	err := db.Pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM segment_recalculation_runs r
+			WHERE r.status IN ('queued', 'running')
+			  AND EXISTS (
+				SELECT 1
+				FROM segment_recalculation_run_activities
+				WHERE run_id = r.id
+				  AND `+freeSegmentRecalculationActivitySQL+`
+			  )
+		)`).Scan(&waiting)
+	return waiting, err
+}
+
+// lockSegmentRecalculationActivityTx locks a claimed activity and its run, and
+// returns the status of the run. The segment comes first, as in
+// lockSegmentRecalculationSeedTx: storing an effort needs it, and deleting the
+// segment goes on to its runs and their activities. The run is locked no
+// stronger than its counters need, so that others can claim its activities.
+func lockSegmentRecalculationActivityTx(ctx context.Context, tx pgx.Tx, claim SegmentRecalculationActivityClaim) (runStatus string, err error) {
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM segments WHERE id = $1 FOR KEY SHARE`, claim.SegmentID); err != nil {
-		return fmt.Errorf("lock segment of a recalculated activity: %w", err)
+		return "", fmt.Errorf("lock segment of a recalculated activity: %w", err)
 	}
-	var runStatus, activityStatus string
-	var runGeneration, currentGeneration int64
-	err := tx.QueryRow(ctx, `
-		SELECT r.status, ra.status, r.generation, COALESCE(s.generation, 0)
+	err = tx.QueryRow(ctx, `
+		SELECT r.status
 		FROM segment_recalculation_run_activities ra
 		JOIN segment_recalculation_runs r ON r.id = ra.run_id
-		LEFT JOIN segment_recalculation_segment_state s ON s.segment_id = r.segment_id
 		WHERE ra.run_id = $1
 		  AND ra.activity_id = $2
 		  AND ra.claim_token = $3::uuid
+		  AND ra.status = 'running'
 		FOR NO KEY UPDATE OF r, ra
-	`, claim.RunID, claim.ActivityID, claim.ClaimToken).Scan(&runStatus, &activityStatus, &runGeneration, &currentGeneration)
+	`, claim.RunID, claim.ActivityID, claim.ClaimToken).Scan(&runStatus)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return fmt.Errorf("%w: stale segment recalculation activity claim", ErrSegmentValidation)
+		return "", fmt.Errorf("%w: stale segment recalculation activity claim", ErrSegmentValidation)
 	}
 	if err != nil {
-		return fmt.Errorf("validate segment recalculation activity claim: %w", err)
+		return "", fmt.Errorf("lock segment recalculation activity: %w", err)
+	}
+	return runStatus, nil
+}
+
+// ValidateSegmentRecalculationActivityClaimTx locks a claimed activity and its
+// run until the efforts are stored.
+func ValidateSegmentRecalculationActivityClaimTx(ctx context.Context, tx pgx.Tx, claim SegmentRecalculationActivityClaim) error {
+	runStatus, err := lockSegmentRecalculationActivityTx(ctx, tx, claim)
+	if err != nil {
+		return err
 	}
 	if runStatus == "obsolete" {
 		return fmt.Errorf("%w: replaced by a later run", ErrSegmentRecalculationObsolete)
 	}
-	if runStatus != "running" || activityStatus != "running" {
+	if runStatus != "running" {
 		return fmt.Errorf("%w: stale segment recalculation activity claim", ErrSegmentValidation)
 	}
-	if claim.Generation != 0 && claim.Generation != runGeneration {
-		return fmt.Errorf("%w: stale segment recalculation generation", ErrSegmentRecalculationObsolete)
+	var generation int64
+	if err := tx.QueryRow(ctx, `
+		SELECT COALESCE((SELECT generation FROM segment_recalculation_segment_state WHERE segment_id = $1), 0)
+	`, claim.SegmentID).Scan(&generation); err != nil {
+		return fmt.Errorf("load segment recalculation generation: %w", err)
 	}
-	if runGeneration != currentGeneration {
+	if claim.Generation != generation {
 		return fmt.Errorf("%w: obsolete segment recalculation generation", ErrSegmentRecalculationObsolete)
 	}
 	return nil
 }
 
-func CompleteSegmentRecalculationActivityTx(ctx context.Context, tx pgx.Tx, claim SegmentRecalculationActivityClaim, result SegmentEffortSupersedeResult) error {
-	tag, err := tx.Exec(ctx, `
+// segmentRecalculationOutcome is how a claimed activity of a run ended.
+type segmentRecalculationOutcome struct {
+	status       string // completed, skipped or failed
+	errorCode    string
+	errorMessage string
+	efforts      SegmentEffortSupersedeResult
+}
+
+// Reasons why a recalculation run left out an activity.
+const (
+	segmentRecalculationSkipObsolete   = "obsolete_generation"
+	segmentRecalculationSkipNotVisible = "segment_not_visible"
+)
+
+// endSegmentRecalculationActivityTx ends a claimed activity, and its run if it
+// was the last one. A skipped activity counts as processed, so that the
+// progress of the run reaches the total. A run that has ended already stays as
+// it is. The caller holds lockSegmentRecalculationActivityTx, so no other
+// activity of the run ends at the same time.
+func endSegmentRecalculationActivityTx(ctx context.Context, tx pgx.Tx, claim SegmentRecalculationActivityClaim, outcome segmentRecalculationOutcome) error {
+	if _, err := tx.Exec(ctx, `
 		UPDATE segment_recalculation_run_activities
-		SET status = 'completed',
+		SET status = $3,
+		    error_code = NULLIF($4, ''),
+		    error_message = NULLIF($5, ''),
 		    processed_at = NOW(),
 		    claimed_until = NULL
 		WHERE run_id = $1
 		  AND activity_id = $2
-		  AND claim_token = $3::uuid
-		  AND status = 'running'
-	`, claim.RunID, claim.ActivityID, claim.ClaimToken)
-	if err != nil {
-		return fmt.Errorf("complete segment recalculation activity: %w", err)
+	`, claim.RunID, claim.ActivityID, outcome.status, outcome.errorCode, outcome.errorMessage); err != nil {
+		return fmt.Errorf("end segment recalculation activity: %w", err)
 	}
-	if tag.RowsAffected() != 1 {
-		return fmt.Errorf("%w: stale segment recalculation activity claim", ErrSegmentValidation)
-	}
-	if _, err := tx.Exec(ctx, `
-		UPDATE segment_recalculation_runs
-		SET processed_activities = processed_activities + 1,
-		    superseded_efforts = superseded_efforts + $2,
-		    inserted_efforts = inserted_efforts + $3
-		WHERE id = $1
-	`, claim.RunID, result.Superseded, result.Inserted); err != nil {
-		return fmt.Errorf("update segment recalculation counters: %w", err)
+	failed := 0
+	if outcome.status == "failed" {
+		failed = 1
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE segment_recalculation_runs r
-		SET status = CASE
-		        WHEN failed_activities > 0 THEN 'failed'
+		SET processed_activities = r.processed_activities + 1 - $2,
+		    failed_activities = r.failed_activities + $2,
+		    superseded_efforts = r.superseded_efforts + $3,
+		    inserted_efforts = r.inserted_efforts + $4,
+		    status = CASE
+		        WHEN pending.has_pending THEN r.status
+		        WHEN r.failed_activities + $2 > 0 THEN 'failed'
 		        ELSE 'completed'
 		    END,
-		    completed_at = NOW()
+		    completed_at = CASE WHEN pending.has_pending THEN r.completed_at ELSE NOW() END
+		FROM (
+			SELECT EXISTS (
+				SELECT 1
+				FROM segment_recalculation_run_activities
+				WHERE run_id = $1
+				  AND status IN ('queued', 'running')
+			) AS has_pending
+		) pending
 		WHERE r.id = $1
-		  AND NOT EXISTS (
-		    SELECT 1
-		    FROM segment_recalculation_run_activities ra
-		    WHERE ra.run_id = r.id
-		      AND ra.status IN ('queued', 'running')
-		  )
-	`, claim.RunID); err != nil {
-		return fmt.Errorf("complete segment recalculation run if done: %w", err)
+		  AND r.status IN ('queued', 'running')
+	`, claim.RunID, failed, outcome.efforts.Superseded, outcome.efforts.Inserted); err != nil {
+		return fmt.Errorf("count ended segment recalculation activity: %w", err)
 	}
 	return nil
+}
+
+// endUnmatchedSegmentRecalculationActivity ends a claimed activity whose
+// efforts stay as they are. The lock of the activity comes first, as when
+// efforts are stored, so that deleting the account waits for it before it goes
+// on to the run.
+func (db *DB) endUnmatchedSegmentRecalculationActivity(ctx context.Context, claim SegmentRecalculationActivityClaim, outcome segmentRecalculationOutcome) error {
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM activities WHERE id = $1 FOR NO KEY UPDATE`, claim.ActivityID); err != nil {
+			return fmt.Errorf("lock activity that was not recalculated: %w", err)
+		}
+		if _, err := lockSegmentRecalculationActivityTx(ctx, tx, claim); err != nil {
+			return err
+		}
+		return endSegmentRecalculationActivityTx(ctx, tx, claim, outcome)
+	})
+}
+
+func (db *DB) SkipObsoleteSegmentRecalculationActivity(ctx context.Context, claim SegmentRecalculationActivityClaim) error {
+	return db.endUnmatchedSegmentRecalculationActivity(ctx, claim, segmentRecalculationOutcome{
+		status: "skipped", errorCode: segmentRecalculationSkipObsolete,
+	})
+}
+
+// FailSegmentRecalculationActivity ends a claimed activity that could not be
+// recalculated. The caller logs the cause: it may name internals.
+func (db *DB) FailSegmentRecalculationActivity(ctx context.Context, claim SegmentRecalculationActivityClaim) error {
+	return db.endUnmatchedSegmentRecalculationActivity(ctx, claim, segmentRecalculationOutcome{
+		status: "failed", errorCode: "activity_failed", errorMessage: "activity recalculation failed",
+	})
 }
 
 // segmentRecalculationRefreshEvery is the number of processed activities after
@@ -603,127 +699,6 @@ func (db *DB) ReleaseSegmentRecalculationActivity(ctx context.Context, claim Seg
 		return fmt.Errorf("release segment recalculation activity: %w", err)
 	}
 	return nil
-}
-
-// Reasons why a recalculation run left out an activity.
-const (
-	segmentRecalculationSkipObsolete   = "obsolete_generation"
-	segmentRecalculationSkipNotVisible = "segment_not_visible"
-)
-
-func (db *DB) SkipObsoleteSegmentRecalculationActivity(ctx context.Context, claim SegmentRecalculationActivityClaim) error {
-	if err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
-		return skipSegmentRecalculationActivityTx(ctx, tx, claim, segmentRecalculationSkipObsolete)
-	}); err != nil {
-		return fmt.Errorf("skip obsolete segment recalculation activity: %w", err)
-	}
-	return nil
-}
-
-// skipSegmentRecalculationActivityTx ends a claimed activity without a change
-// of its efforts, and its run if it was the last one. The run counts it as
-// processed, so that its progress reaches the total.
-func skipSegmentRecalculationActivityTx(ctx context.Context, tx pgx.Tx, claim SegmentRecalculationActivityClaim, reason string) error {
-	tag, err := tx.Exec(ctx, `
-		UPDATE segment_recalculation_run_activities
-		SET status = 'skipped',
-		    error_code = $4,
-		    error_message = NULL,
-		    processed_at = NOW(),
-		    claimed_until = NULL
-		WHERE run_id = $1
-		  AND activity_id = $2
-		  AND claim_token = $3::uuid
-		  AND status = 'running'
-	`, claim.RunID, claim.ActivityID, claim.ClaimToken, reason)
-	if err != nil {
-		return fmt.Errorf("skip segment recalculation activity: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("%w: stale segment recalculation activity claim", ErrSegmentValidation)
-	}
-	if _, err := tx.Exec(ctx, `
-		WITH pending AS (
-			SELECT EXISTS (
-				SELECT 1
-				FROM segment_recalculation_run_activities
-				WHERE run_id = $1
-				  AND status IN ('queued', 'running')
-			) AS has_pending
-		)
-		UPDATE segment_recalculation_runs r
-		SET processed_activities = processed_activities + 1,
-		    status = CASE
-				WHEN pending.has_pending THEN r.status
-				WHEN failed_activities > 0 THEN 'failed'
-				ELSE 'completed'
-			END,
-		    completed_at = CASE WHEN pending.has_pending THEN r.completed_at ELSE NOW() END
-		FROM pending
-		WHERE r.id = $1
-		  AND r.status IN ('queued', 'running')
-	`, claim.RunID); err != nil {
-		return fmt.Errorf("update segment recalculation run after a skip: %w", err)
-	}
-	return nil
-}
-
-func (db *DB) FailSegmentRecalculationActivity(ctx context.Context, claim SegmentRecalculationActivityClaim, errText string) error {
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin fail segment recalculation activity: %w", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-
-	var updated int
-	err = tx.QueryRow(ctx, `
-		UPDATE segment_recalculation_run_activities
-		SET status = 'failed',
-		    error_code = 'activity_failed',
-		    error_message = NULLIF($4, ''),
-		    processed_at = NOW(),
-		    claimed_until = NULL
-		WHERE run_id = $1
-		  AND activity_id = $2
-		  AND claim_token = $3::uuid
-		  AND status = 'running'
-		RETURNING 1
-	`, claim.RunID, claim.ActivityID, claim.ClaimToken, sanitizedSegmentRecalculationErrorMessage(errText)).Scan(&updated)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return fmt.Errorf("%w: stale segment recalculation activity claim", ErrSegmentValidation)
-	}
-	if err != nil {
-		return fmt.Errorf("fail segment recalculation activity: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `
-		WITH pending AS (
-			SELECT EXISTS (
-				SELECT 1
-				FROM segment_recalculation_run_activities
-				WHERE run_id = $1
-				  AND status IN ('queued', 'running')
-			) AS has_pending
-		)
-		UPDATE segment_recalculation_runs r
-		SET failed_activities = failed_activities + 1,
-		    status = CASE WHEN pending.has_pending THEN r.status ELSE 'failed' END,
-		    completed_at = CASE WHEN pending.has_pending THEN r.completed_at ELSE NOW() END
-		FROM pending
-		WHERE r.id = $1
-	`, claim.RunID); err != nil {
-		return fmt.Errorf("update failed segment recalculation run: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit failed segment recalculation activity: %w", err)
-	}
-	return nil
-}
-
-func sanitizedSegmentRecalculationErrorMessage(errText string) string {
-	if strings.TrimSpace(errText) == "" {
-		return "activity recalculation failed"
-	}
-	return "activity recalculation failed"
 }
 
 // listedSegmentJobsSQL selects the segment recalculations of the @users that

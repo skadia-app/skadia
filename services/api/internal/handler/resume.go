@@ -176,16 +176,33 @@ func (h *Handler) startSegmentRecalculationRuns(reason string) {
 	slog.Debug("segment recalculation worker started", "job_id", jobID, "reason", reason)
 }
 
+// segmentRecalculationRetryPause is the pause of a worker while the activities
+// left are locked by others.
+const segmentRecalculationRetryPause = time.Second
+
 func (h *Handler) processSegmentRecalculationRuns(ctx context.Context) {
-	workerID := "api-segment-recalculation"
 	for {
-		claim, err := h.DB.ClaimNextSegmentRecalculationActivity(ctx, workerID, 5*time.Minute)
+		claim, err := h.DB.ClaimNextSegmentRecalculationActivity(ctx, h.DB.WorkerID(), 5*time.Minute)
 		if err != nil {
 			slog.Warn("resume: claim segment recalculation activity failed", "error", err)
 			return
 		}
 		if claim == nil {
-			return
+			waiting, err := h.DB.SegmentRecalculationActivityWaiting(ctx)
+			if err != nil {
+				slog.Warn("resume: look for waiting segment recalculation activities failed", "error", err)
+			}
+			if !waiting {
+				return
+			}
+			// Another process has locked what is left. It may be stopped before
+			// it gets to it.
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(segmentRecalculationRetryPause):
+			}
+			continue
 		}
 		err = h.recomputeSegmentEffortsForActivityInRun(ctx, *claim)
 		if err != nil {
@@ -219,8 +236,11 @@ func (h *Handler) endFailedSegmentRecalculation(ctx context.Context, claim datab
 			"run_id", claim.RunID,
 			"segment_id", claim.SegmentID,
 			"activity_id", claim.ActivityID,
-			"error_code", "activity_failed")
-		action, err = "mark failed", h.DB.FailSegmentRecalculationActivity(ctx, claim, cause.Error())
+			"error", cause)
+		// What held up the recalculation may still hold the activity.
+		failCtx, cancel := context.WithTimeout(ctx, segmentEffortTimeout)
+		defer cancel()
+		action, err = "mark failed", h.DB.FailSegmentRecalculationActivity(failCtx, claim)
 	}
 	if err != nil {
 		slog.Warn("resume: end segment recalculation activity failed", "action", action, "run_id", claim.RunID, "error", err)

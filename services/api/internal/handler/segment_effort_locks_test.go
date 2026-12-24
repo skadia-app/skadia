@@ -148,20 +148,24 @@ func TestStoringEffortsDoesNotDeadlock(t *testing.T) {
 		_, err = db.StoreSegmentMatch(ctx, scope, match, claim)
 		return err
 	}
+	claimActivity := func(ctx context.Context, e *importedLiftEnv) (claim database.SegmentRecalculationActivityClaim, err error) {
+		err = e.h.DB.Pool.QueryRow(ctx, `
+			UPDATE segment_recalculation_run_activities ra
+			SET status = 'running', claim_token = gen_random_uuid(), claimed_at = NOW(),
+			    claimed_until = NOW() + INTERVAL '5 minutes', claimed_by = $2
+			FROM segment_recalculation_runs r
+			WHERE r.id = ra.run_id AND r.segment_id = $1
+			RETURNING ra.run_id, r.segment_id, ra.activity_id, ra.user_id, ra.claim_token::text, r.generation`, e.drawn, claimed).Scan(
+			&claim.RunID, &claim.SegmentID, &claim.ActivityID, &claim.UserID, &claim.ClaimToken, &claim.Generation)
+		return claim, err
+	}
 	writers := map[string]segmentLockStep{
 		"import": func(ctx context.Context, e *importedLiftEnv, db *database.DB) error {
 			return store(ctx, e, db, database.SegmentMatchScope{ActivityID: e.activityID, UserID: e.userID}, nil)
 		},
 		"run": func(ctx context.Context, e *importedLiftEnv, db *database.DB) error {
-			var claim database.SegmentRecalculationActivityClaim
-			if err := e.h.DB.Pool.QueryRow(ctx, `
-				UPDATE segment_recalculation_run_activities ra
-				SET status = 'running', claim_token = gen_random_uuid(), claimed_at = NOW(),
-				    claimed_until = NOW() + INTERVAL '5 minutes', claimed_by = $2
-				FROM segment_recalculation_runs r
-				WHERE r.id = ra.run_id AND r.segment_id = $1
-				RETURNING ra.run_id, r.segment_id, ra.activity_id, ra.user_id, ra.claim_token::text, r.generation`, e.drawn, claimed).Scan(
-				&claim.RunID, &claim.SegmentID, &claim.ActivityID, &claim.UserID, &claim.ClaimToken, &claim.Generation); err != nil {
+			claim, err := claimActivity(ctx, e)
+			if err != nil {
 				return err
 			}
 			scope := database.SegmentMatchScope{ActivityID: e.activityID, UserID: e.userID, SegmentIDs: []string{e.drawn}}
@@ -212,16 +216,37 @@ func TestStoringEffortsDoesNotDeadlock(t *testing.T) {
 			return err
 		},
 	}
+	// Deleting the segments of an account also removes their runs. Runs on a
+	// segment of another user stay, and the account goes on to them at its end.
+	const guestPurge = "purge of the account of a guest"
+	others[guestPurge] = others["purge of the account"]
 	// Without the segment or the activity there is no claim either.
 	gone := map[string][]error{}
-	for _, name := range []string{"deletion of the segment", "deletion of the activity", "purge of the account"} {
+	for _, name := range []string{"deletion of the segment", "deletion of the activity", "purge of the account", guestPurge} {
 		gone[name] = []error{pgx.ErrNoRows, database.ErrSegmentValidation}
 	}
 	pool, pausing := fusionTestPool(t), newPausingPool(t)
 	writers["new track"] = others["new track"]
+	writers["claim"] = func(ctx context.Context, _ *importedLiftEnv, db *database.DB) error {
+		_, err := db.ClaimNextSegmentRecalculationActivity(ctx, claimed, time.Minute)
+		return err
+	}
+	writers["failure"] = func(ctx context.Context, e *importedLiftEnv, db *database.DB) error {
+		claim, err := claimActivity(ctx, e)
+		if err != nil {
+			return err
+		}
+		return db.FailSegmentRecalculationActivity(ctx, claim)
+	}
+	// The other writers only take some of the locks.
+	only := map[string][]string{
+		"new track": {"deletion of the activity", "new recording"},
+		"claim":     {"deletion of the segment", "deletion of the activity", "purge of the account", guestPurge},
+		"failure":   {"deletion of the segment", "deletion of the activity", "purge of the account", guestPurge},
+	}
 	for writer, write := range writers {
 		for name, other := range others {
-			if writer == "new track" && name != "deletion of the activity" && name != "new recording" {
+			if names := only[writer]; names != nil && !slices.Contains(names, name) {
 				continue
 			}
 			t.Run(writer+"/"+name, func(t *testing.T) {
@@ -231,7 +256,14 @@ func TestStoringEffortsDoesNotDeadlock(t *testing.T) {
 					paused = t.Run(strconv.Itoa(n), func(t *testing.T) {
 						e := newImportedLiftEnvIn(t, pool)
 						e.exec(t, `UPDATE activities SET visibility = 'public' WHERE id = $1`, e.activityID)
-						if writer == "run" {
+						if name == guestPurge {
+							e.exec(t, `UPDATE segments SET created_by = $2, visibility = 'public' WHERE id = $1`, e.drawn, insertTestUser(t, pool))
+						}
+						switch writer {
+						case "claim":
+							runID := e.queueRun(t, e.drawn)
+							e.exec(t, `UPDATE segment_recalculation_runs SET created_at = '2000-01-01' WHERE id = $1`, runID)
+						case "run", "failure":
 							runID := e.queueRun(t, e.drawn)
 							e.exec(t, `UPDATE segment_recalculation_runs SET status = 'running' WHERE id = $1`, runID)
 						}

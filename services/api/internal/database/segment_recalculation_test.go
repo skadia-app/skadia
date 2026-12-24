@@ -464,7 +464,7 @@ func TestSegmentRecalculationRefreshDue(t *testing.T) {
 	}
 }
 
-func TestFailSegmentRecalculationActivityFinalizesRunAndRedactsError(t *testing.T) {
+func TestFailSegmentRecalculationActivityFinalizesRun(t *testing.T) {
 	db, userID := segmentPRTestDB(t)
 	ctx := context.Background()
 	clearPendingSegmentRecalculationRuns(t, db)
@@ -480,7 +480,7 @@ func TestFailSegmentRecalculationActivityFinalizesRunAndRedactsError(t *testing.
 	if claim == nil {
 		t.Fatal("claim = nil, want queued activity")
 	}
-	if err := db.FailSegmentRecalculationActivity(ctx, *claim, "raw sql /tmp/private/path failed"); err != nil {
+	if err := db.FailSegmentRecalculationActivity(ctx, *claim); err != nil {
 		t.Fatalf("FailSegmentRecalculationActivity: %v", err)
 	}
 
@@ -574,8 +574,8 @@ func TestSegmentChangeWaitsForRecalculatedActivity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store the effort: %v", err)
 	}
-	if err := CompleteSegmentRecalculationActivityTx(t.Context(), tx, *claim, result); err != nil {
-		t.Fatalf("CompleteSegmentRecalculationActivityTx: %v", err)
+	if err := endSegmentRecalculationActivityTx(t.Context(), tx, *claim, segmentRecalculationOutcome{status: "completed", efforts: result}); err != nil {
+		t.Fatalf("endSegmentRecalculationActivityTx: %v", err)
 	}
 	if err := tx.Commit(t.Context()); err != nil {
 		t.Fatal(err)
@@ -696,6 +696,135 @@ func TestListActiveSegmentRecalculationJobsOnlyShowsUserVisibleRuns(t *testing.T
 	if len(jobs) != 1 || jobs[0].ID != visibleID || jobs[0].JobType != "segment_recalculation" {
 		t.Fatalf("jobs = %#v, want exactly visible segment recalculation job %s", jobs, visibleID)
 	}
+}
+
+// A run ends with its last activity, whatever happened to the others, and its
+// progress reaches the total.
+func TestSegmentRecalculationRunEndsWithItsLastActivity(t *testing.T) {
+	db, userID := segmentPRTestDB(t)
+	clearPendingSegmentRecalculationRuns(t, db)
+	completed := segmentRecalculationOutcome{status: "completed", efforts: SegmentEffortSupersedeResult{Superseded: 1, Inserted: 2}}
+	skipped := segmentRecalculationOutcome{status: "skipped", errorCode: segmentRecalculationSkipNotVisible}
+	failed := segmentRecalculationOutcome{status: "failed", errorCode: "activity_failed"}
+	for _, tc := range []struct {
+		name                 string
+		endedByOther         bool
+		outcomes             []segmentRecalculationOutcome
+		status               string
+		processed, failedNum int
+	}{
+		{"skipped first", false, []segmentRecalculationOutcome{skipped, completed}, "completed", 2, 0},
+		{"skipped last", false, []segmentRecalculationOutcome{completed, skipped}, "completed", 2, 0},
+		{"failed first", false, []segmentRecalculationOutcome{failed, completed}, "failed", 1, 1},
+		{"failed first, then skipped", false, []segmentRecalculationOutcome{failed, skipped}, "failed", 1, 1},
+		{"replaced meanwhile", true, []segmentRecalculationOutcome{failed}, "obsolete", 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			segmentID, _ := insertVersioningTestSegment(t, db, userID, "Run "+tc.name)
+			runID := insertSegmentRecalculationRun(t, db, segmentID, userID)
+			for i := range tc.outcomes {
+				activityID := insertVersioningTestActivity(t, db, userID, time.Date(2025, 5, 6, 9+i, 0, 0, 0, time.UTC))
+				insertSegmentRecalculationRunActivity(t, db, runID, activityID, userID, "queued", nil)
+			}
+			for i, outcome := range tc.outcomes {
+				claim, err := db.ClaimNextSegmentRecalculationActivity(t.Context(), "test-worker", time.Minute)
+				if err != nil || claim == nil || claim.RunID != runID {
+					t.Fatalf("claim %d = %#v, %v", i, claim, err)
+				}
+				if tc.endedByOther {
+					if _, err := db.Pool.Exec(t.Context(), `UPDATE segment_recalculation_runs SET status = 'obsolete', completed_at = NOW() WHERE id = $1`, runID); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := db.endUnmatchedSegmentRecalculationActivity(t.Context(), *claim, outcome); err != nil {
+					t.Fatalf("end activity %d: %v", i, err)
+				}
+				// A second end of the same activity must not count again.
+				if err := db.endUnmatchedSegmentRecalculationActivity(t.Context(), *claim, outcome); !errors.Is(err, ErrSegmentValidation) {
+					t.Fatalf("end activity %d again: %v, want ErrSegmentValidation", i, err)
+				}
+			}
+			var status string
+			var processed, failedNum, open int
+			if err := db.Pool.QueryRow(t.Context(), `
+				SELECT status, processed_activities, failed_activities,
+				       (SELECT count(*) FROM segment_recalculation_run_activities WHERE run_id = r.id AND status IN ('queued', 'running'))
+				FROM segment_recalculation_runs r WHERE id = $1`, runID).Scan(&status, &processed, &failedNum, &open); err != nil {
+				t.Fatal(err)
+			}
+			if status != tc.status || processed != tc.processed || failedNum != tc.failedNum || open != 0 {
+				t.Errorf("run = %s, %d processed, %d failed, %d open; want %s, %d, %d, 0", status, processed, failedNum, open, tc.status, tc.processed, tc.failedNum)
+			}
+		})
+	}
+}
+
+// While one worker stores the efforts of an activity, another one claims the
+// next activity of the same run.
+func TestClaimDoesNotWaitForStoredActivityOfTheSameRun(t *testing.T) {
+	db, userID := segmentPRTestDB(t)
+	clearPendingSegmentRecalculationRuns(t, db)
+	segmentID, _ := insertVersioningTestSegment(t, db, userID, "Claim Beside Writer")
+	runID := insertSegmentRecalculationRun(t, db, segmentID, userID)
+	for hour := 9; hour < 11; hour++ {
+		activityID := insertVersioningTestActivity(t, db, userID, time.Date(2025, 5, 6, hour, 0, 0, 0, time.UTC))
+		insertSegmentRecalculationRunActivity(t, db, runID, activityID, userID, "queued", nil)
+	}
+	first, err := db.ClaimNextSegmentRecalculationActivity(t.Context(), "first", time.Minute)
+	if err != nil || first == nil {
+		t.Fatalf("first claim = %v, %v", first, err)
+	}
+	tx, err := db.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background()) //nolint:errcheck
+	if _, err := lockSegmentRecalculationActivityTx(t.Context(), tx, *first); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	second, err := db.ClaimNextSegmentRecalculationActivity(ctx, "second", time.Minute)
+	if err != nil || second == nil || second.RunID != runID || second.ActivityID == first.ActivityID {
+		t.Fatalf("claim beside the first = %#v, %v; want the other activity of the run", second, err)
+	}
+}
+
+// Processes of an earlier version lock the whole run while they store efforts.
+// What is left of it then counts as waiting and not as done.
+func TestLockedRunIsWaiting(t *testing.T) {
+	db, userID := segmentPRTestDB(t)
+	clearPendingSegmentRecalculationRuns(t, db)
+	waits := func(want bool) {
+		t.Helper()
+		if waiting, err := db.SegmentRecalculationActivityWaiting(t.Context()); err != nil || waiting != want {
+			t.Fatalf("waiting = %t, %v; want %t", waiting, err, want)
+		}
+	}
+	waits(false)
+	segmentID, _ := insertVersioningTestSegment(t, db, userID, "Locked Run")
+	runID := insertSegmentRecalculationRun(t, db, segmentID, userID)
+	activityID := insertVersioningTestActivity(t, db, userID, time.Date(2025, 5, 6, 9, 0, 0, 0, time.UTC))
+	insertSegmentRecalculationRunActivity(t, db, runID, activityID, userID, "queued", nil)
+	tx, err := db.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background()) //nolint:errcheck
+	if _, err := tx.Exec(t.Context(), `SELECT 1 FROM segment_recalculation_runs WHERE id = $1 FOR UPDATE`, runID); err != nil {
+		t.Fatal(err)
+	}
+	if claim, err := db.ClaimNextSegmentRecalculationActivity(t.Context(), "test-worker", time.Minute); err != nil || claim != nil {
+		t.Fatalf("claim in a locked run = %#v, %v", claim, err)
+	}
+	waits(true)
+	if err := tx.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if claim, err := db.ClaimNextSegmentRecalculationActivity(t.Context(), "test-worker", time.Minute); err != nil || claim == nil {
+		t.Fatalf("claim after the lock = %#v, %v", claim, err)
+	}
+	waits(false)
 }
 
 func insertSegmentRecalculationRun(t *testing.T, db *DB, segmentID, userID string) string {
