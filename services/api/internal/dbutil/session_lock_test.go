@@ -203,6 +203,9 @@ func TestSessionLockHeld(t *testing.T) {
 	if held, err := other.Held(t.Context()); err == nil || held {
 		t.Fatalf("held after the session ended = %v, %v; want an error", held, err)
 	}
+	// The server reports the end of a session before it has released the
+	// locks of that session, and the next test expects the key to be free.
+	testdb.WaitAdvisoryLockFree(t, pool, -testLockKey)
 }
 
 // Advisory locks are kept apart per database: a lock on the same key in
