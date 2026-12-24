@@ -36,7 +36,7 @@ vi.mock('@/api/tags', async () => {
     upsertTagZone: vi.fn(),
     deleteTagZone: vi.fn(),
     deleteOrphanTag: vi.fn(),
-    seedDefaultTags: vi.fn(async () => ({ created: 0 })),
+    seedDefaultTags: vi.fn(async () => []),
   }
 })
 

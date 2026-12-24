@@ -195,8 +195,10 @@ export async function deleteTag(id: string): Promise<void> {
   await apiClient(`/tags/${id}`, { method: 'DELETE' })
 }
 
-export async function seedDefaultTags(): Promise<{ created: number }> {
-  return apiClient<{ created: number }>('/tags/seed-defaults', { method: 'POST' })
+/** Creates the default tags and rules that are missing. Returns the list of `fetchTags` as it is afterwards. */
+export async function seedDefaultTags(): Promise<Tag[]> {
+  const tags = await apiClient<Tag[]>('/tags/seed-defaults', { method: 'POST' })
+  return tags.map(normaliseTag)
 }
 
 export interface TagActivity {

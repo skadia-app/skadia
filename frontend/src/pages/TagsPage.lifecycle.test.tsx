@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -10,6 +10,7 @@ import {
   deleteTagZone,
   fetchTags,
   fetchTagActivities,
+  seedDefaultTags,
   unassignActivitiesFromTag,
   getTagDeleteImpact,
   getTagMergePreview,
@@ -34,7 +35,7 @@ vi.mock('@/api/tags', async () => ({
   upsertTagZone: vi.fn(),
   deleteTagZone: vi.fn(),
   deleteOrphanTag: vi.fn(),
-  seedDefaultTags: vi.fn(async () => ({ created: 0 })),
+  seedDefaultTags: vi.fn(async () => []),
 }))
 
 vi.mock('maplibre-gl', () => {
@@ -94,6 +95,24 @@ describe('TagsPage tag lifecycle flows', () => {
     await i18n.changeLanguage('en')
     Element.prototype.scrollIntoView = vi.fn()
     vi.clearAllMocks()
+  })
+
+  it.each([
+    ['nothing', [], 1],
+    ['a tag', [{ id: 'seeded', name: 'Seeded' }], 2],
+  ])('loads the list again only if seeding created something (%s)', async (_, created, loads) => {
+    const tag = makeTag({ id: 'known', name: 'Known tag' })
+    // The first load ends after the seeding, so the order of the two answers does not matter.
+    let finishLoad!: (tags: Tag[]) => void
+    vi.mocked(fetchTags).mockReturnValueOnce(new Promise(resolve => (finishLoad = resolve)))
+    const after = [tag, ...created.map(makeTag)]
+    vi.mocked(fetchTags).mockResolvedValue(after)
+    vi.mocked(seedDefaultTags).mockResolvedValueOnce(after.map(item => ({ ...item })))
+    renderTagsPage()
+    await waitFor(() => expect(seedDefaultTags).toHaveBeenCalledTimes(1))
+    await act(async () => finishLoad([tag]))
+    expect(await screen.findAllByText(after.at(-1)!.name)).not.toHaveLength(0)
+    expect(fetchTags).toHaveBeenCalledTimes(loads)
   })
 
   it('locks system tag name, category, and location while sending only presentation fields and explicit empty description when cleared', async () => {
