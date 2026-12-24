@@ -92,6 +92,16 @@ describe('LiftSection', () => {
     expect(items.length).toBeGreaterThan(0)
   })
 
+  it('shows the start of a lift in the time zone of the activity', async () => {
+    mockApiFetch.mockImplementation((url: string) =>
+      Promise.resolve({ json: () => Promise.resolve(url.includes('/lifts/candidates') ? makeCandidates([{}]) : {}) }),
+    )
+    render(<LiftSection activity={makeActivity({ timezone: 'Asia/Tokyo' })} onToggleExclude={async () => {}} />, {
+      wrapper,
+    })
+    expect(await screen.findByText(/18:00 ·/)).toBeInTheDocument()
+  })
+
   it('shows only heuristic candidates in sub-list, not OSM', async () => {
     const candidates = makeCandidates([
       { id: 'h-confirmed', source: 'heuristic', confirmed: true, ascent_m: 150, descent_m: 0 },

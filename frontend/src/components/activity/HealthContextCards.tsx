@@ -6,6 +6,8 @@ import { fmtNumber, fmtTime } from '@/lib/format'
 
 interface HealthContextCardsProps {
   activityId: string
+  /** The time zone of the activity. */
+  timezone?: string | null
 }
 
 function formatDurationMin(totalMin: number, t: ReturnType<typeof useTranslation>['t']): string {
@@ -20,8 +22,8 @@ function formatDurationMin(totalMin: number, t: ReturnType<typeof useTranslation
   return t('healthContextCards.duration.minutes', { minutes: fmtNumber(m, 0) })
 }
 
-function formatHrvTime(ts: string): string {
-  return Number.isNaN(Date.parse(ts)) ? ts : fmtTime(ts)
+function formatHrvTime(ts: string, timezone: string | null | undefined): string {
+  return Number.isNaN(Date.parse(ts)) ? ts : fmtTime(ts, timezone)
 }
 
 function scoreColor(score: number): string {
@@ -134,9 +136,10 @@ function SleepCard({ hc }: SleepCardProps) {
 
 interface HrvCardProps {
   hc: HealthContext
+  timezone?: string | null
 }
 
-function HrvCard({ hc }: HrvCardProps) {
+function HrvCard({ hc, timezone }: HrvCardProps) {
   // Shows numbers in the app language, so it has to follow a change of the language.
   useTranslation()
   return (
@@ -147,7 +150,9 @@ function HrvCard({ hc }: HrvCardProps) {
         <span className="text-xs font-normal text-neutral-500 dark:text-neutral-400">ms</span>
       </div>
       {hc.hrv_measured_at && (
-        <div className="text-[11px] text-neutral-400 dark:text-neutral-500">{formatHrvTime(hc.hrv_measured_at)}</div>
+        <div className="text-[11px] text-neutral-400 dark:text-neutral-500">
+          {formatHrvTime(hc.hrv_measured_at, timezone)}
+        </div>
       )}
     </div>
   )
@@ -172,7 +177,7 @@ function RestingHrCard({ hc }: RestingHrCardProps) {
   )
 }
 
-export function HealthContextCards({ activityId }: HealthContextCardsProps) {
+export function HealthContextCards({ activityId, timezone }: HealthContextCardsProps) {
   const { data: hc } = useQuery({
     queryKey: ['health', 'activity-context', activityId],
     queryFn: () => fetchHealthContext(activityId),
@@ -190,7 +195,7 @@ export function HealthContextCards({ activityId }: HealthContextCardsProps) {
   return (
     <div className="flex flex-wrap gap-3">
       {hasSleep && <SleepCard hc={hc} />}
-      {hasHrv && <HrvCard hc={hc} />}
+      {hasHrv && <HrvCard hc={hc} timezone={timezone} />}
       {hasRhr && <RestingHrCard hc={hc} />}
     </div>
   )

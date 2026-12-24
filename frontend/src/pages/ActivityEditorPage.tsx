@@ -29,7 +29,8 @@ import {
   splitWindowIndexBounds,
 } from '@/lib/editorDraftTrim'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
-import { fmtNumber } from '@/lib/format'
+import { withAxisFormats } from '@/lib/chartCrosshair'
+import { fmtNumber, fmtTime, fmtTimeSeconds } from '@/lib/format'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -107,6 +108,7 @@ function buildHRChartOption(
   showPreview: boolean,
   sidecar: EditSidecar | null,
   labels: { heartRateAxis: string; heartRateTooltip: string },
+  timezone: string | null | undefined,
 ) {
   const times: string[] = []
   const hrValues: (number | null)[] = []
@@ -167,12 +169,10 @@ function buildHRChartOption(
     xAxis: {
       type: 'time',
       axisLabel: {
-        formatter: (val: number) => {
-          const d = new Date(val)
-          return `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`
-        },
+        formatter: (val: number) => fmtTime(val, timezone),
         color: '#9ca3af',
         fontSize: 11,
+        hideOverlap: true,
       },
       axisLine: { lineStyle: { color: '#374151' } },
       splitLine: { show: false },
@@ -192,8 +192,7 @@ function buildHRChartOption(
       textStyle: { color: '#f9fafb', fontSize: 12 },
       formatter: (params: { axisValue: string; value: number }[]) => {
         if (!params?.length) return ''
-        const t = new Date(params[0].axisValue)
-        const time = `${t.getHours().toString().padStart(2, '0')}:${t.getMinutes().toString().padStart(2, '0')}:${t.getSeconds().toString().padStart(2, '0')}`
+        const time = fmtTimeSeconds(params[0].axisValue, timezone)
         return `${time}<br/>${labels.heartRateTooltip}: <b>${params[0].value} bpm</b>`
       },
     },
@@ -389,13 +388,20 @@ export default function ActivityEditorPage() {
   const chartRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!chartRef.current || !hasHR) return
-    const option = buildHRChartOption(streams, displaySpikeTimestamps, showPreview, sidecar ?? null, {
-      heartRateAxis: t('activityEditor.heartRateAxis'),
-      heartRateTooltip: t('activityEditor.heartRateTooltip'),
-    })
+    const option = buildHRChartOption(
+      streams,
+      displaySpikeTimestamps,
+      showPreview,
+      sidecar ?? null,
+      {
+        heartRateAxis: t('activityEditor.heartRateAxis'),
+        heartRateTooltip: t('activityEditor.heartRateTooltip'),
+      },
+      activity?.timezone,
+    )
     const chart =
       echarts.getInstanceByDom(chartRef.current) ?? echarts.init(chartRef.current, undefined, { renderer: 'canvas' })
-    chart.setOption(option, true)
+    chart.setOption(withAxisFormats(option), true)
   })
 
   const showStatus = useCallback((msg: string, duration = 3000) => {

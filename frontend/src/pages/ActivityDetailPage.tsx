@@ -740,7 +740,7 @@ export default function ActivityDetailPage() {
       {categoryForSport(activity.sport_type).key === 'game' && <BallSportStats activity={activity} />}
 
       {/* Health context from the night before (sleep, HRV, resting HR) */}
-      <HealthContextCards activityId={activity.id} />
+      <HealthContextCards activityId={activity.id} timezone={activity.timezone} />
 
       {/* Suunto-specific metrics: Peak EPOC + Recovery Time */}
       {(activity.suunto_peak_epoc != null || activity.suunto_recovery_time_h != null) && (
