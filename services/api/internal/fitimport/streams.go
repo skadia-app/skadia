@@ -57,64 +57,7 @@ func ExtractStreams(records []*mesgdef.Record, fieldDescs []*mesgdef.FieldDescri
 		applyRecordMotion(&sp, rec, len(streams) == 0)
 		applyRecordSensors(&sp, rec)
 		applyRecordRunningDynamics(&sp, rec)
-
-		// --- FIT SDK — Terrain & Movement ---
-
-		// Grade (int16, Scale: 100 → %)
-		// Note: Some newer devices (e.g. Fenix 8) omit grade from Record messages entirely.
-		// They compute GAP internally (field 140) but don't expose the raw grade.
-		if rec.Grade != basetype.Sint16Invalid {
-			v := rec.GradeScaled()
-			sp.GradePct = &v
-		}
-
-		// Vertical Speed (int16, Scale: 1000 → m/s)
-		if rec.VerticalSpeed != basetype.Sint16Invalid {
-			v := rec.VerticalSpeedScaled()
-			sp.VerticalSpeedMs = &v
-		}
-
-		// GPS Accuracy (uint8, raw m)
-		if rec.GpsAccuracy != basetype.Uint8Invalid {
-			v := int16(rec.GpsAccuracy)
-			sp.GpsAccuracyM = &v
-		}
-
-		// Calories (uint16, raw kcal)
-		if rec.Calories != basetype.Uint16Invalid {
-			v := int32(rec.Calories)
-			sp.Calories = &v
-		}
-
-		// Resistance (uint8, raw 0-254)
-		if rec.Resistance != basetype.Uint8Invalid {
-			v := int16(rec.Resistance)
-			sp.Resistance = &v
-		}
-
-		// Total Cycles (uint32, raw)
-		if rec.TotalCycles != basetype.Uint32Invalid {
-			v := int32(rec.TotalCycles)
-			sp.TotalCycles = &v
-		}
-
-		// Accumulated Power (uint32, raw watts)
-		if rec.AccumulatedPower != basetype.Uint32Invalid {
-			v := int32(rec.AccumulatedPower)
-			sp.AccumulatedPowerW = &v
-		}
-
-		// Absolute Pressure (uint32, raw Pa)
-		if rec.AbsolutePressure != basetype.Uint32Invalid {
-			v := int32(rec.AbsolutePressure)
-			sp.AbsolutePressurePa = &v
-		}
-
-		// Ascent Rate (int32, Scale: 1000 → m/s)
-		if rec.AscentRate != basetype.Sint32Invalid {
-			v := rec.AscentRateScaled()
-			sp.AscentRateMs = &v
-		}
+		applyRecordTerrainAndMovement(&sp, rec)
 
 		// Time From Course (int32, Scale: 1000 → s)
 		if rec.TimeFromCourse != basetype.Sint32Invalid {
@@ -646,6 +589,67 @@ func applyRecordRunningDynamics(sp *model.StreamPoint, rec *mesgdef.Record) {
 	if rec.StanceTimePercent != 0xFFFF && rec.StanceTimePercent != 0 {
 		stp := float32(rec.StanceTimePercentScaled()) // %
 		sp.StanceTimePercent = &stp
+	}
+}
+
+// applyRecordTerrainAndMovement sets grade, vertical speed, GPS accuracy,
+// calories, resistance, total cycles, accumulated power, absolute pressure
+// and ascent rate of a record.
+func applyRecordTerrainAndMovement(sp *model.StreamPoint, rec *mesgdef.Record) {
+	// Grade (int16, Scale: 100 → %)
+	// Note: Some newer devices (e.g. Fenix 8) omit grade from Record messages entirely.
+	// They compute GAP internally (field 140) but don't expose the raw grade.
+	if rec.Grade != basetype.Sint16Invalid {
+		v := rec.GradeScaled()
+		sp.GradePct = &v
+	}
+
+	// Vertical Speed (int16, Scale: 1000 → m/s)
+	if rec.VerticalSpeed != basetype.Sint16Invalid {
+		v := rec.VerticalSpeedScaled()
+		sp.VerticalSpeedMs = &v
+	}
+
+	// GPS Accuracy (uint8, raw m)
+	if rec.GpsAccuracy != basetype.Uint8Invalid {
+		v := int16(rec.GpsAccuracy)
+		sp.GpsAccuracyM = &v
+	}
+
+	// Calories (uint16, raw kcal)
+	if rec.Calories != basetype.Uint16Invalid {
+		v := int32(rec.Calories)
+		sp.Calories = &v
+	}
+
+	// Resistance (uint8, raw 0-254)
+	if rec.Resistance != basetype.Uint8Invalid {
+		v := int16(rec.Resistance)
+		sp.Resistance = &v
+	}
+
+	// Total Cycles (uint32, raw)
+	if rec.TotalCycles != basetype.Uint32Invalid {
+		v := int32(rec.TotalCycles)
+		sp.TotalCycles = &v
+	}
+
+	// Accumulated Power (uint32, raw watts)
+	if rec.AccumulatedPower != basetype.Uint32Invalid {
+		v := int32(rec.AccumulatedPower)
+		sp.AccumulatedPowerW = &v
+	}
+
+	// Absolute Pressure (uint32, raw Pa)
+	if rec.AbsolutePressure != basetype.Uint32Invalid {
+		v := int32(rec.AbsolutePressure)
+		sp.AbsolutePressurePa = &v
+	}
+
+	// Ascent Rate (int32, Scale: 1000 → m/s)
+	if rec.AscentRate != basetype.Sint32Invalid {
+		v := rec.AscentRateScaled()
+		sp.AscentRateMs = &v
 	}
 }
 
