@@ -245,14 +245,7 @@ func (h *Handler) runDeveloperFieldReimport(ctx context.Context, filter database
 	}
 	// The session lock lives on an otherwise idle connection; confirm it is
 	// still held before recording the pass.
-	var held bool
-	if err := lock.Conn().QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM pg_locks
-			WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted
-			  AND objsubid = 1
-			  AND ((classid::bigint << 32) | objid::bigint) = $1
-		)`, database.LockDeveloperFieldReimport).Scan(&held); err != nil || !held {
+	if held, err := lock.Held(ctx); err != nil || !held {
 		slog.Warn("developer field reimport: lock lost before completion; it runs again on the next start", "error", err)
 		return nil
 	}

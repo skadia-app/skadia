@@ -18,6 +18,27 @@ import (
 // marker on only while its limit has not passed.
 var ErrSessionLockNoConnection = errors.New("no connection for the session lock")
 
+// ErrSessionLockTimeout marks the error of a WaitSessionLock whose limit
+// passed before it held the lock. A caller that goes on without the lock in
+// this case tests for it with errors.Is. The wait also ends this way when
+// every attempt hung, for example while the pool had no free connection.
+var ErrSessionLockTimeout = errors.New("session lock wait timed out")
+
+// sessionLockTimeoutError keeps the text of the timeout apart from the
+// marker, so the message names the lock and the limit only.
+type sessionLockTimeoutError struct {
+	name  string
+	limit time.Duration
+}
+
+func (e *sessionLockTimeoutError) Error() string {
+	return fmt.Sprintf("%s lock not acquired within %s", e.name, e.limit)
+}
+
+func (e *sessionLockTimeoutError) Is(target error) bool {
+	return target == ErrSessionLockTimeout
+}
+
 // SessionLock is a session-level advisory lock together with the pooled
 // connection whose backend session holds it.
 type SessionLock struct {
@@ -35,6 +56,36 @@ type SessionLock struct {
 func (l *SessionLock) Conn() *pgxpool.Conn {
 	return l.conn
 }
+
+// Held asks the server whether the session of the lock still holds it. Work
+// that runs on other connections calls it before a step that must not happen
+// without the lock: the lock ends with its session, and a lost session shows
+// only when the connection is used. An error means the check itself failed,
+// which includes a session that is gone.
+//
+// Held runs a statement on the connection of the lock, so it must not run
+// at the same time as other work on Conn, and not after Unlock.
+func (l *SessionLock) Held(ctx context.Context) (bool, error) {
+	var held bool
+	if err := l.conn.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM (`+heldSessionLocksSQL+`) h WHERE h.pid = pg_backend_pid() AND h.key = $1)`,
+		l.key).Scan(&held); err != nil {
+		return false, fmt.Errorf("check %s lock: %w", l.name, err)
+	}
+	return held, nil
+}
+
+// heldSessionLocksSQL lists the advisory locks with one 64-bit key that
+// sessions hold in the current database, with the key and the process of
+// each. The server keeps advisory locks apart per database, so a lock on the
+// same key in another database of the server is not listed. pg_locks does
+// not tell a session-level lock from one that ends with its transaction, and
+// a shared lock is listed like an exclusive one.
+const heldSessionLocksSQL = `
+	SELECT (classid::bigint << 32) | objid::bigint AS key, pid
+	FROM pg_locks
+	WHERE locktype = 'advisory' AND granted AND objsubid = 1
+	  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`
 
 // Unlock releases the lock and returns the connection to the pool. When the
 // release fails it closes the backend session, so the lock cannot leak into a
@@ -120,6 +171,7 @@ type SessionLockWait struct {
 
 // WaitSessionLock is TrySessionLock for work that must not be skipped: it
 // tries again until the lock is free, ctx ends or wait.Limit has passed.
+// After the limit its error carries ErrSessionLockTimeout.
 //
 // Between two attempts it holds no connection and runs no statement. A
 // statement that blocks in pg_advisory_lock would keep its snapshot for the
@@ -132,7 +184,7 @@ func WaitSessionLock(ctx context.Context, pool *pgxpool.Pool, key int64, name st
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("wait for %s lock: %w", name, err)
 		}
-		return fmt.Errorf("%s lock not acquired within %s", name, wait.Limit)
+		return &sessionLockTimeoutError{name: name, limit: wait.Limit}
 	}
 	start := time.Now()
 	var lastLog time.Time
