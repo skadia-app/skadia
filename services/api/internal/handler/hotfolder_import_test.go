@@ -11,6 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/muktihari/fit/encoder"
+	"github.com/muktihari/fit/profile/mesgdef"
+	"github.com/muktihari/fit/profile/typedef"
+	"github.com/muktihari/fit/proto"
+
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
@@ -141,6 +146,69 @@ func TestHotfolderKeepsEditsAndOtherRecording(t *testing.T) {
 	if after := parts(); after != before {
 		t.Errorf("the imports changed the parts:\n%s\n\nwant\n%s", after, before)
 	}
+}
+
+// A file that stays in the folder is imported again with every scan. It must not
+// leave another stored copy each time.
+func TestHotfolderStoresMultisportFileOnlyWhenNeeded(t *testing.T) {
+	f := newEditWindowFixture(t)
+	t.Setenv("HOTFOLDER_MODE", "self-service")
+	f.h.Settings = settings.NewSettingsStore(f.h.DB, "", "local")
+	f.h.ImportService = importer.NewService(f.h.DB, f.h.ShadowFS, nil)
+	defer f.h.ImportService.Close()
+	f.h.ImportService.Stage1Deps = &enrichment.Stage1Deps{Weather: offlineImport{}, Geocoder: offlineImport{}}
+	if _, err := f.pool.Exec(t.Context(), "UPDATE users SET import_conflict_strategy='skip' WHERE id=$1", f.userID); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "legs.fit")
+	recording := twoLegFIT(t)
+	put := func() (kept bool, stored int) {
+		t.Helper()
+		if err := os.WriteFile(path, recording, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.h.UploadFromFile(t.Context(), f.userID, path); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM user_files WHERE user_id = $1`, f.userID).Scan(&stored); err != nil {
+			t.Fatal(err)
+		}
+		_, err := os.Stat(path)
+		return err == nil, stored
+	}
+	if kept, stored := put(); kept || stored != 1 {
+		t.Fatalf("first import: file kept = %v, %d stored, want 1", kept, stored)
+	}
+	for range 2 {
+		if kept, stored := put(); !kept || stored != 1 {
+			t.Errorf("known recording: file kept = %v, %d stored, want it kept and 1", kept, stored)
+		}
+	}
+}
+
+// twoLegFIT returns a recording with a cycling and a running leg.
+func twoLegFIT(t *testing.T) []byte {
+	t.Helper()
+	fileID := mesgdef.NewFileId(nil)
+	fileID.Type, fileID.TimeCreated = typedef.FileActivity, editWindowBase
+	msgs := []proto.Message{fileID.ToMesg(nil)}
+	for i, legSport := range []typedef.Sport{typedef.SportCycling, typedef.SportRunning} {
+		at := editWindowBase.Add(time.Duration(i) * 40 * time.Second)
+		for s := range 3 {
+			r := mesgdef.NewRecord(nil)
+			r.Timestamp, r.Distance = at.Add(time.Duration(s)*15*time.Second), uint32(s*5000)
+			msgs = append(msgs, r.ToMesg(nil))
+		}
+		leg := mesgdef.NewSession(nil)
+		leg.Sport, leg.StartTime, leg.Timestamp = legSport, at, at.Add(30*time.Second)
+		leg.TotalElapsedTime, leg.TotalTimerTime, leg.TotalDistance = 30000, 30000, 10000
+		msgs = append(msgs, leg.ToMesg(nil))
+	}
+	var buf bytes.Buffer
+	if err := encoder.New(&buf, encoder.WithProtocolVersion(proto.V2)).Encode(&proto.FIT{Messages: msgs}); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
 }
 
 // Files that are rejected before they are read still appear in the history.
