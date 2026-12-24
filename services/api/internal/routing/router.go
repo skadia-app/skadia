@@ -3,6 +3,7 @@ package routing
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -493,7 +494,7 @@ func (r *UnifiedRouter) Route(ctx context.Context, req RouteRequest,
 	// Unsegmented Pass1 (default or fallback from failed segmentation).
 	if result == nil {
 		var legErr error
-		result, legErr = r.routeLegPass1(ctx, srcVE, dstVE, cfg, res0)
+		result, legErr = r.routeLegPass1(ctx, srcVE, dstVE, cfg, res0, 0)
 		if legErr != nil {
 			return nil, legErr
 		}
@@ -574,7 +575,7 @@ func (r *UnifiedRouter) RouteVia(ctx context.Context, waypoints []LatLon,
 		}
 
 		// Pass 1 + retrack.
-		leg, err := r.routeLegPass1(ctx, srcVE, dstVE, cfg, res0)
+		leg, err := r.routeLegPass1(ctx, srcVE, dstVE, cfg, res0, 0)
 		if err != nil {
 			return nil, fmt.Errorf("leg %d: %w", i, err)
 		}
@@ -810,14 +811,20 @@ func paretoCovNorm(sum, dist float32) float32 {
 }
 
 // routeLegPass1 runs Pass1 + Retrack for a single leg given a Pass0 result.
+// maxCost is the most that the route may cost, 0 for no limit.
 func (r *UnifiedRouter) routeLegPass1(ctx context.Context,
 	srcVE, dstVE *VirtualEndpoint, cfg *CostConfig,
-	res0 *routeResult,
+	res0 *routeResult, maxCost float32,
 ) (*RouteResult, error) {
 	trackIndex := buildTrackIndexUnified(res0.state, res0.bestDstNode, noParent)
 	pass1MaxCost := res0.totalCost * cfg.Pass0Coefficient * cfg.Pass0Coefficient
 	res1, err := findRouteUnified(ctx, r.reader, srcVE, dstVE, 0, res0.bestDstNode, cfg,
 		0, pass1MaxCost, trackIndex, nil, nil)
+	if errors.Is(err, ErrNoRoute) {
+		// Pass 0 only compares the elevations at the nodes. A hill between them can
+		// cost more than the budget from pass 0, but there is a route.
+		res1, err = findRouteUnified(ctx, r.reader, srcVE, dstVE, 0, res0.bestDstNode, cfg, 0, maxCost, nil, nil, nil)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("pass1: %w", err)
 	}
@@ -857,7 +864,7 @@ func (r *UnifiedRouter) routeToNode(ctx context.Context, from *VirtualEndpoint, 
 	if err != nil {
 		return nil, fmt.Errorf("pass0: %w", err)
 	}
-	result, err := r.routeLegPass1(ctx, from, nil, cfg, res0)
+	result, err := r.routeLegPass1(ctx, from, nil, cfg, res0, maxCost*cfg.Pass0Coefficient)
 	if err != nil {
 		return nil, err
 	}

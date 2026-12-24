@@ -3,11 +3,13 @@ package routing
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
 	"testing"
 
+	"github.com/skadia-app/skadia/services/api/internal/geo"
 	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
 )
 
@@ -400,5 +402,40 @@ func TestMergeLegs_KeepsTheStartOfALegBesideTheOneBefore(t *testing.T) {
 				t.Errorf("way back from point %d of %v, ways from %v", back.FromIdx, route.Coordinates, route.EdgeCoordStart)
 			}
 		})
+	}
+}
+
+// A hill between two nodes costs far more than their elevations tell. When there
+// is no other way, the route leads over it.
+func TestRouteVia_OverHillsBetweenNodes(t *testing.T) {
+	g := threeWays()
+	for node := range g.NodeEle {
+		g.NodeEle[node] = 5000
+	}
+	for i := range g.EdgeElevProf {
+		g.EdgeElevProf[i] = []int32{5000, 6000, 7000, 6000, 5000}[i%5]
+	}
+	cfg := simpleCostConfig()
+	cfg.UphillCost = 3000
+	for _, lons := range [][2]float64{{11, 11.02}, {11.06, 11}, {11.01, 11.05}, {11.055, 11.005}} {
+		from, to := LatLon{Lat: 47, Lon: lons[0]}, LatLon{Lat: 47, Lon: lons[1]}
+		via, err := newTestRouter(g).RouteVia(t.Context(), []LatLon{from, to}, cfg)
+		if err != nil {
+			t.Errorf("%v: %v", lons, err)
+			continue
+		}
+		assertInDelta(t, geo.DistanceHaversine(from.Lat, from.Lon, to.Lat, to.Lon), via.DistanceM, 1, "length")
+	}
+	// A caller's limit counts in the search over the hills as well.
+	r := newTestRouter(g)
+	from, err := r.snapToEdge(47, 11.01, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if route, err := r.routeToNode(t.Context(), from, 0, cfg, 1e4); !errors.Is(err, ErrNoRoute) {
+		t.Errorf("route %v, error %v within the limit, want ErrNoRoute", route, err)
+	}
+	if _, err := r.routeToNode(t.Context(), from, 0, cfg, 1e7); err != nil {
+		t.Errorf("with a high limit: %v", err)
 	}
 }
