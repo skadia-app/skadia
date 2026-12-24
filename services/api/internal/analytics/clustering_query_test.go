@@ -57,12 +57,21 @@ func TestClusteringQuery(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		// The legs of a multisport activity are samples, the whole and the
+		// change between them are none.
+		if _, err := tx.Exec(ctx, `WITH whole AS (INSERT INTO activities (user_id, sport_type, title, started_at, elapsed_time_s)
+  VALUES ($1, 'multisport', 'Duathlon', now(), 5400) RETURNING id)
+ INSERT INTO activities (user_id, sport_type, title, started_at, elapsed_time_s, parent_id)
+ SELECT $1, leg.sport, 'Leg', now(), leg.elapsed, whole.id FROM whole, (VALUES ('running', 1500), ('transition', 9000), ('cycling', 2400)) leg(sport, elapsed)`, uid); err != nil {
+			t.Fatal(err)
+		}
+
 		var count, maxHR, elapsed int
 		var locale string
 		if err := tx.QueryRow(ctx, `SELECT count(*), max(max_hr), max(elapsed_s), max(locale) FROM (`+string(query)+`) AS samples`, uid).Scan(&count, &maxHR, &elapsed, &locale); err != nil {
 			t.Fatal(err)
 		}
-		if count != 1 || elapsed != 3600 || maxHR != tc.want || locale != "fr" {
+		if count != 3 || elapsed != 3600 || maxHR != tc.want || locale != "fr" {
 			t.Fatalf("%s: got %d samples, duration %d, max HR %d, locale %q", tc.name, count, elapsed, maxHR, locale)
 		}
 	}
