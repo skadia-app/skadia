@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
@@ -33,21 +34,17 @@ type importedLiftEnv struct {
 
 func newImportedLiftEnv(t *testing.T) *importedLiftEnv {
 	t.Helper()
-	pool := fusionTestPool(t)
+	return newImportedLiftEnvIn(t, fusionTestPool(t))
+}
+
+func newImportedLiftEnvIn(t *testing.T, pool *pgxpool.Pool) *importedLiftEnv {
+	t.Helper()
 	e := &importedLiftEnv{h: newTestHandler(t, pool), userID: insertTestUser(t, pool)}
 	e.activityID = insertMinimalActivity(t, e.h.DB, e.userID)
 	if err := pool.QueryRow(t.Context(), `SELECT started_at FROM activities WHERE id = $1`, e.activityID).Scan(&e.startedAt); err != nil {
 		t.Fatalf("load activity: %v", err)
 	}
-	var points []model.StreamPoint
-	for i := range 6 {
-		points = append(points, model.StreamPoint{
-			Time: e.startedAt.Add(time.Duration(i) * 3 * time.Second),
-			Lat:  new(10 + float64(i)*0.0002),
-			Lng:  new(20 + float64(i)*0.0002),
-		})
-	}
-	insertStreams(t, e.h.DB, e.activityID, points)
+	insertStreams(t, e.h.DB, e.activityID, e.points(3*time.Second))
 	if err := e.h.DB.EnsureActivityTrack(t.Context(), e.activityID); err != nil {
 		t.Fatalf("EnsureActivityTrack: %v", err)
 	}
@@ -115,7 +112,7 @@ func TestMatchingLeavesImportedLiftEffortsAlone(t *testing.T) {
 		drawnStays bool
 	}{
 		"all segments of the activity": {run: func(t *testing.T, e *importedLiftEnv) error {
-			return MatchActivitySegments(t.Context(), e.h.DB, e.activityID, e.userID, "cycling", "", nil, e.startedAt)
+			return MatchActivitySegments(t.Context(), e.h.DB, e.activityID, e.userID)
 		}},
 		"after merging recordings": {run: func(t *testing.T, e *importedLiftEnv) error {
 			return e.h.RecomputeEffortsForActivity(t.Context(), e.activityID, e.userID)

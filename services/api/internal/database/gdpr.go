@@ -240,6 +240,13 @@ func (db *DB) deleteUserData(ctx context.Context, userID string, storageCleanup 
 		return fmt.Errorf("GDPR: %w", err)
 	}
 
+	// Whoever stores segment times or a track holds the activity first and needs
+	// the user and the times after it.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM activities WHERE user_id = $1 ORDER BY id FOR UPDATE`, userID); err != nil {
+		recordPurgeFailure("phase2_lock_activities", err.Error())
+		return fmt.Errorf("GDPR: lock activities: %w", err)
+	}
+
 	// Safety net — verify user is still marked for deletion.
 	var deletedAt *time.Time
 	if err := tx.QueryRow(ctx,

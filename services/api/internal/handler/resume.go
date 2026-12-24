@@ -21,7 +21,6 @@ import (
 // logic deletes prior results and re-runs from scratch.
 var resumableJobTypes = map[string]bool{
 	"segment_recompute":       true,
-	"segment_publish":         true,
 	"recalc_best_efforts":     true,
 	"recalc_best_efforts_all": true,
 }
@@ -121,9 +120,7 @@ func (h *Handler) ResumeJob(j tasks.LegacyJob) {
 	}
 	switch job.JobType {
 	case "segment_recompute":
-		h.resumeSegmentRecompute(*job)
-	case "segment_publish":
-		h.resumeSegmentPublish(*job)
+		h.resumeSegmentRanks(*job)
 	case "recalc_best_efforts":
 		h.resumeBestEffortsRecalc(*job)
 	case "recalc_best_efforts_all":
@@ -286,140 +283,24 @@ func (h *Handler) resumeAllUsersBestEffortsRecalc(job database.BackgroundJob) {
 	})
 }
 
-// resumeSegmentPublish restarts a segment_publish job from scratch after an interrupted API restart.
-// The segment is already public at this point; we re-delete all efforts and rematch all users' activities.
-func (h *Handler) resumeSegmentPublish(job database.BackgroundJob) {
-	segmentID := ""
-	if job.EntityID != nil {
-		segmentID = *job.EntityID
-	}
-	if segmentID == "" {
-		slog.Warn("resume: segment_publish job has no entity_id", "job_id", job.ID)
+// resumeSegmentRanks restarts the rank refresh of a segment that became
+// private. Older rows of the same type stood for matching all activities
+// again; recalculation runs do that now, so such a row ends as interrupted.
+func (h *Handler) resumeSegmentRanks(job database.BackgroundJob) {
+	if job.EntityID == nil || *job.EntityID == "" || segmentRecomputeKind(job.Metadata) != segmentRecomputeEffortRanks {
+		slog.Warn("resume: segment_recompute job is no rank refresh", "job_id", job.ID)
 		h.failUnresumableJob(job.ID)
 		return
 	}
-
-	slog.Info("resume: restarting segment publish recompute",
-		"job_id", job.ID, "segment_id", segmentID)
-
+	segmentID := *job.EntityID
+	slog.Info("resume: restarting segment rank refresh", "job_id", job.ID, "segment_id", segmentID)
 	tasks.GoJob(job.ID, func(ctx context.Context) {
-		ids, err := h.DB.ListAllActivityIDsForSegmentRecompute(ctx, segmentID)
-		if err != nil {
-			slog.Error("resume segment_publish: list activities failed", "job_id", job.ID, "error", err)
-			h.finishResumedJob(ctx, job.ID, err)
-			return
-		}
-
-		if err := h.DB.ResetBackgroundJobProgress(ctx, job.ID, int64(len(ids))); err != nil {
-			slog.Warn("resume segment_publish: reset progress failed", "job_id", job.ID, "error", err)
-		}
-
-		for i, actID := range ids {
-			if ctx.Err() != nil {
-				break
-			}
-			act, err := h.DB.GetActivity(ctx, actID)
-			if err != nil || act == nil {
-				continue
-			}
-			if err := h.recomputeSegmentEffortsForActivity(ctx, segmentID, actID, act.UserID); err != nil {
-				slog.Warn("resume segment_publish: activity match failed",
-					"segment_id", segmentID,
-					"activity_id", actID,
-					"error", err)
-			}
-			if i%10 == 0 || i == len(ids)-1 {
-				if err := h.DB.UpdateBackgroundJobProgress(ctx, job.ID, int64(i+1)); err != nil {
-					slog.Warn("resume segment_publish: progress update failed", "job_id", job.ID, "error", err)
-				}
-			}
-		}
-		if ctx.Err() != nil {
-			h.finishResumedJob(ctx, job.ID, nil)
-			return
-		}
-		slog.Info("resume segment_publish: recompute done", "job_id", job.ID, "segment_id", segmentID)
-
-		if err := h.DB.UpdateSegmentEffortRanks(ctx, segmentID); err != nil {
-			slog.Warn("resume segment_publish: final rank update failed", "segment_id", segmentID, "error", err)
-		}
-
-		h.finishResumedJob(ctx, job.ID, nil)
-	})
-}
-
-// resumeSegmentRecompute restarts a segment recompute job from scratch.
-// The matching is idempotent for the activity set selected for recompute.
-func (h *Handler) resumeSegmentRecompute(job database.BackgroundJob) {
-	segmentID := ""
-	if job.EntityID != nil {
-		segmentID = *job.EntityID
-	}
-	if segmentID == "" {
-		slog.Warn("resume: segment_recompute job has no entity_id", "job_id", job.ID)
-		h.failUnresumableJob(job.ID)
-		return
-	}
-
-	// A rank refresh (public→private switch) resumes as what it was, not as
-	// a re-match of all the user's activities on the segment.
-	if segmentRecomputeKind(job.Metadata) == segmentRecomputeEffortRanks {
-		slog.Info("resume: restarting segment rank refresh", "job_id", job.ID, "segment_id", segmentID)
-		tasks.GoJob(job.ID, func(ctx context.Context) {
-			h.runSegmentToPrivateRecompute(ctx, job.ID, segmentID)
-		})
-		return
-	}
-
-	slog.Info("resume: restarting segment recompute",
-		"job_id", job.ID, "segment_id", segmentID, "user_id", job.UserID)
-
-	tasks.GoJob(job.ID, func(ctx context.Context) {
-		// List activity IDs and reset progress.
-		ids, err := h.DB.ListActivityIDsForSegmentRecompute(ctx, job.UserID, segmentID)
-		if err != nil {
-			slog.Error("resume: list activities failed", "job_id", job.ID, "error", err)
-			h.finishResumedJob(ctx, job.ID, err)
-			return
-		}
-
-		if err := h.DB.ResetBackgroundJobProgress(ctx, job.ID, int64(len(ids))); err != nil {
-			slog.Warn("resume: reset progress failed", "job_id", job.ID, "error", err)
-		}
-
-		for i, actID := range ids {
-			if ctx.Err() != nil {
-				break
-			}
-			if err := h.recomputeSegmentEffortsForActivity(ctx, segmentID, actID, job.UserID); err != nil {
-				slog.Warn("resume: activity match failed",
-					"segment_id", segmentID,
-					"activity_id", actID,
-					"error", err)
-			}
-
-			if i%10 == 0 || i == len(ids)-1 {
-				if err := h.DB.UpdateBackgroundJobProgress(ctx, job.ID, int64(i+1)); err != nil {
-					slog.Warn("resume: update progress failed", "job_id", job.ID, "error", err)
-				}
-			}
-		}
-		if ctx.Err() != nil {
-			h.finishResumedJob(ctx, job.ID, nil)
-			return
-		}
-		slog.Info("resume: segment recompute done", "job_id", job.ID, "segment_id", segmentID)
-
-		if err := h.DB.UpdateSegmentEffortRanks(ctx, segmentID); err != nil {
-			slog.Warn("resume: final rank update failed", "segment_id", segmentID, "error", err)
-		}
-
-		h.finishResumedJob(ctx, job.ID, nil)
+		h.runSegmentToPrivateRecompute(ctx, job.ID, segmentID)
 	})
 }
 
 // segmentRecomputeKind returns what a segment_recompute row recomputes
-// (metadata segmentRecomputeKindKey); "" for the full re-match.
+// (metadata segmentRecomputeKindKey); "" for the older full re-match.
 func segmentRecomputeKind(metadata []byte) string {
 	if len(metadata) == 0 {
 		return ""

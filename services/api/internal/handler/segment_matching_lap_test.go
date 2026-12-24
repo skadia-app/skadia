@@ -3,7 +3,6 @@ package handler
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
@@ -60,7 +59,7 @@ func TestMatcherFreezesMetadataForLapEfforts(t *testing.T) {
 		t.Fatalf("mark activity indoor/virtual: %v", err)
 	}
 
-	if err := MatchActivitySegments(ctx, db, activityID, userID, "cycling", "", nil, time.Now().UTC()); err != nil {
+	if err := MatchActivitySegments(ctx, db, activityID, userID); err != nil {
 		t.Fatalf("match segments: %v", err)
 	}
 

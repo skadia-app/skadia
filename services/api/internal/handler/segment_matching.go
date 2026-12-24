@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"slices"
 	"time"
 
 	"github.com/paulmach/orb"
@@ -13,7 +12,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/geo"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
 const (
@@ -27,283 +25,212 @@ const (
 // MatchActivitySegments matches an activity against all segments visible to the user.
 // Uses sub-track extraction: finds traversals through segments by detecting
 // entry/exit points near segment start/end, then verifies with Hausdorff distance.
-func MatchActivitySegments(ctx context.Context, db *database.DB, activityID, userID, sportType, subType string, gearID *string, activityDate time.Time) error {
-	return matchActivitySegments(ctx, db, activityID, userID, sportType, subType, gearID, activityDate, nil)
+func MatchActivitySegments(ctx context.Context, db *database.DB, activityID, userID string) error {
+	return matchActivitySegments(ctx, db, activityID, userID, nil)
 }
 
-func matchActivitySegments(ctx context.Context, db *database.DB, activityID, userID, sportType, subType string, gearID *string, activityDate time.Time, segments *database.SegmentCollector) error {
+func matchActivitySegments(ctx context.Context, db *database.DB, activityID, userID string, segments *database.SegmentCollector) error {
 	if err := db.SetRuleSourcesUnavailable(ctx, userID, activityID, true, "segments"); err != nil {
 		return err
 	}
-	slog.Info("segment matching started", "activity_id", activityID, "sport_type", sportType)
 
-	matchCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
+	// The limit also covers the refresh of the segments.
+	matchCtx, cancel := context.WithTimeout(ctx, segmentEffortTimeout)
 	defer cancel()
 
-	affectedSegmentIDs, affectedErr := db.GetAffectedSegmentIDs(matchCtx, activityID, false)
-	if affectedErr != nil {
-		return fmt.Errorf("read affected segments: %w", affectedErr)
-	}
-
-	allEfforts, checkpointMatches, matchedSegmentIDs, candidateSegmentIDs, matchCount, err := collectSegmentEfforts(matchCtx, db, activityID, userID, sportType, subType, gearID, activityDate)
+	segmentIDs, err := replaceSegmentEfforts(matchCtx, db, database.SegmentMatchScope{ActivityID: activityID, UserID: userID}, nil)
 	if err != nil {
-		return fmt.Errorf("collect segment efforts: %w", err)
+		return err
 	}
-
-	replacementSegmentIDs := make(map[string]struct{}, len(candidateSegmentIDs)+len(affectedSegmentIDs))
-	for segID := range candidateSegmentIDs {
-		replacementSegmentIDs[segID] = struct{}{}
-	}
-	for _, segID := range affectedSegmentIDs {
-		replacementSegmentIDs[segID] = struct{}{}
-	}
-	for segID := range matchedSegmentIDs {
-		replacementSegmentIDs[segID] = struct{}{}
-	}
-	segmentIDs := make([]string, 0, len(replacementSegmentIDs))
-	for segID := range replacementSegmentIDs {
-		segmentIDs = append(segmentIDs, segID)
-	}
-	slices.Sort(segmentIDs)
-	if len(segmentIDs) > 0 {
-		if _, err := db.SupersedeSegmentEffortsForActivitySegmentsWithCheckpoint(matchCtx, activityID, userID, segmentIDs, allEfforts, checkpointMatches, nil, nil, nil); err != nil {
-			return fmt.Errorf("replace segment efforts: %w", err)
-		}
-	}
-
 	if err := db.SegmentEffortsChanged(matchCtx, segments, segmentIDs...); err != nil {
 		return err
 	}
-	slog.Info("segment matching complete", "activity_id", activityID, "matched", matchCount)
 	return db.SetRuleSourcesUnavailable(matchCtx, userID, activityID, false, "segments")
 }
 
-// collectSegmentEfforts performs the read-only and in-memory phases of segment matching:
-// spatial pre-filter, GPS stream load, endpoint batch-load, and traversal detection.
-// It returns the computed efforts and matched segment IDs without writing to the database.
-// This separation allows callers such as recomputeSegmentEffortsForActivity to wrap
-// the subsequent INSERT inside an existing transaction.
-// With onlySegmentIDs, only these segments are matched.
-func collectSegmentEfforts(ctx context.Context, db *database.DB, activityID, userID, sportType, subType string, gearID *string, activityDate time.Time, onlySegmentIDs ...string) (allEfforts []*model.SegmentEffort, checkpointMatches []model.CheckpointMatchedEffort, matchedSegmentIDs map[string]struct{}, candidateSegmentIDs map[string]struct{}, matchCount int, err error) {
-	matchedSegmentIDs = make(map[string]struct{})
-	candidateSegmentIDs = make(map[string]struct{})
-
-	activityContext, bucketKey, ok, err := segmentMatchBucket(ctx, db, activityID, sportType, subType)
-	if err != nil {
-		return nil, nil, nil, nil, 0, err
+// matchSegments computes the efforts of an activity without storing them: it
+// loads what the match depends on, then the GPS stream, and finds the
+// traversals of each candidate. It returns nil if the activity does not exist.
+func matchSegments(ctx context.Context, db *database.DB, scope database.SegmentMatchScope) (*database.SegmentMatch, error) {
+	// The basis comes before the points: points that change later raise the
+	// revision it contains, and the result is discarded.
+	basis, err := database.LoadSegmentMatchBasis(ctx, db.Pool, scope)
+	if err != nil || basis == nil {
+		return nil, err
 	}
-	if !ok {
-		slog.Debug("segment matching: no activity trait bucket", "activity_id", activityID, "sport_type", sportType, "sub_type", subType)
-		return nil, nil, matchedSegmentIDs, candidateSegmentIDs, 0, nil
+	match := &database.SegmentMatch{Basis: basis}
+	if len(basis.Courses) == 0 && len(basis.Checkpoints) == 0 {
+		slog.Debug("segment matching: no candidates", "activity_id", scope.ActivityID, "bucket", basis.BucketKey)
+		return match, nil
 	}
 
-	// 1. Spatial pre-filter: only segments within 50m of activity track
-	candidates, err := db.GetSpatialCandidateSegments(ctx, activityID, userID, bucketKey, activityDate, onlySegmentIDs...)
+	// Load the effective GPS stream once: geometry and elapsed times are the file values, speed is the effective speed.
+	gpsStream, _, err := db.GetEffectiveGPSStream(ctx, scope.ActivityID)
 	if err != nil {
-		return nil, nil, nil, nil, 0, fmt.Errorf("spatial pre-filter: %w", err)
-	}
-	checkpointCandidates, err := db.GetCheckpointCandidateSegments(ctx, activityID, userID, bucketKey, activityDate, onlySegmentIDs...)
-	if err != nil {
-		return nil, nil, nil, nil, 0, fmt.Errorf("checkpoint candidate pre-filter: %w", err)
-	}
-	if len(candidates) == 0 && len(checkpointCandidates) == 0 {
-		slog.Debug("segment matching: no spatial candidates", "activity_id", activityID)
-		return nil, nil, matchedSegmentIDs, candidateSegmentIDs, 0, nil
-	}
-	for _, cand := range candidates {
-		candidateSegmentIDs[cand.SegmentID] = struct{}{}
-	}
-	for _, cand := range checkpointCandidates {
-		candidateSegmentIDs[cand.SegmentID] = struct{}{}
-	}
-
-	// 2. Load the effective GPS stream once: geometry and elapsed times are the file values, speed is the effective speed.
-	gpsStream, _, err := db.GetEffectiveGPSStream(ctx, activityID)
-	if err != nil {
-		return nil, nil, nil, nil, 0, fmt.Errorf("get GPS stream: %w", err)
+		return nil, fmt.Errorf("get GPS stream: %w", err)
 	}
 	if len(gpsStream) < 2 {
-		slog.Debug("segment matching: GPS stream too short", "activity_id", activityID, "points", len(gpsStream))
-		return nil, nil, matchedSegmentIDs, candidateSegmentIDs, 0, nil
+		slog.Debug("segment matching: GPS stream too short", "activity_id", scope.ActivityID, "points", len(gpsStream))
+		return match, nil
 	}
 
-	checkpointSamples := checkpointSamplesFromGPSStream(gpsStream)
-	for _, cand := range checkpointCandidates {
-		attempts, err := database.MatchCheckpointSequenceV1(checkpointSamples, cand.Controls)
+	source := effortSource{activityID: scope.ActivityID, userID: scope.UserID, activity: basis.Activity}
+	if match.CheckpointEfforts, err = source.checkpointEfforts(gpsStream, basis.Checkpoints); err != nil {
+		return nil, err
+	}
+	if len(gpsStream) < minSegmentMatchPoints || len(basis.Courses) == 0 {
+		return match, nil
+	}
+
+	// Batch-load the endpoints and lengths of all candidates
+	versionIDs := make([]string, 0, len(basis.Courses))
+	for _, cand := range basis.Courses {
+		versionIDs = append(versionIDs, cand.VersionID)
+	}
+	endpointMap, err := db.GetSegmentEndpointsBatch(ctx, versionIDs)
+	if err != nil {
+		return nil, fmt.Errorf("batch endpoint load: %w", err)
+	}
+	for _, cand := range basis.Courses {
+		endpoints := endpointMap[cand.VersionID]
+		switch {
+		case endpoints == nil:
+		case cand.SegmentType == database.SegmentTypeLap:
+			match.Efforts = append(match.Efforts, source.lapEfforts(gpsStream, cand, endpoints)...)
+		default:
+			match.Efforts = append(match.Efforts, source.courseEfforts(gpsStream, cand, endpoints)...)
+		}
+	}
+	source.identifyCourseEfforts(match.Efforts)
+	return match, nil
+}
+
+// effortSource is the activity that efforts are taken from.
+type effortSource struct {
+	activityID, userID string
+	activity           database.SegmentMatchActivity
+}
+
+func (a effortSource) checkpointEfforts(gpsStream []database.GPSStreamPoint, candidates []database.CheckpointCandidateSegment) ([]model.CheckpointMatchedEffort, error) {
+	var efforts []model.CheckpointMatchedEffort
+	samples := checkpointSamplesFromGPSStream(gpsStream)
+	for _, cand := range candidates {
+		attempts, err := database.MatchCheckpointSequenceV1(samples, cand.Controls)
 		if err != nil {
-			return nil, nil, nil, nil, 0, fmt.Errorf("match checkpoint segment %s: %w", cand.SegmentID, err)
+			return nil, fmt.Errorf("match checkpoint segment %s: %w", cand.SegmentID, err)
 		}
 		for _, attempt := range attempts {
 			effort := &model.SegmentEffort{
 				SegmentID:        cand.SegmentID,
 				SegmentVersionID: cand.VersionID,
-				ActivityID:       activityID,
-				UserID:           userID,
+				ActivityID:       a.activityID,
+				UserID:           a.userID,
 				StartedAt:        attempt.StartedAt,
 				ElapsedTimeS:     attempt.ElapsedTimeS,
 				IsReverse:        false,
-				SportType:        sportType,
-				SubType:          subType,
-				GearID:           gearID,
+				SportType:        a.activity.SportType,
+				SubType:          a.activity.SubType,
+				GearID:           a.activity.GearID,
 				DistanceM:        attempt.DistanceM,
 				ElevationGainM:   attempt.ElevationGainM,
 				OccurrenceIndex:  attempt.OccurrenceIndex,
 				OccurrenceHash:   &attempt.OccurrenceHash,
 			}
 			database.ApplyCandidateEligibilityToEffort(effort, cand.CandidateSegment)
-			database.PrepareCheckpointSequenceV1EffortMetadata(effort, activityContext)
-			checkpointMatches = append(checkpointMatches, model.CheckpointMatchedEffort{Effort: effort, ControlHits: attempt.ControlHits})
-			matchedSegmentIDs[cand.SegmentID] = struct{}{}
-			matchCount++
+			database.PrepareCheckpointSequenceV1EffortMetadata(effort, a.activity.SegmentMatchActivityContext)
+			efforts = append(efforts, model.CheckpointMatchedEffort{Effort: effort, ControlHits: attempt.ControlHits})
 		}
 	}
+	return efforts, nil
+}
 
-	if len(gpsStream) < minSegmentMatchPoints || len(candidates) == 0 {
-		return allEfforts, checkpointMatches, matchedSegmentIDs, candidateSegmentIDs, matchCount, nil
+// lapEfforts finds the passes of the finish of a lap course instead of matching
+// parts of the track.
+func (a effortSource) lapEfforts(gpsStream []database.GPSStreamPoint, cand database.CandidateSegment, endpoints *database.SegmentEndpoints) []*model.SegmentEffort {
+	ride := newFinishRide(gpsStream, endpoints.StartLat, endpoints.StartLng)
+	laps := ride.laps(endpoints.LengthM)
+	efforts := make([]*model.SegmentEffort, 0, len(laps))
+	for _, lap := range laps {
+		efforts = append(efforts, a.effort(cand, ride.points(lap), ride.elapsedSeconds(lap), false)) // laps have no direction
 	}
+	if len(laps) > 0 {
+		slog.Info("lap segment matched", "activity_id", a.activityID, "segment_id", cand.SegmentID, "laps", len(laps))
+	}
+	return efforts
+}
 
-	// 3. Batch-load the endpoints and lengths of all candidates
-	versionIDs := make([]string, 0, len(candidates))
-	for _, cand := range candidates {
-		versionIDs = append(versionIDs, cand.VersionID)
+// courseEfforts finds the rides along a course, in both directions if it allows
+// that.
+func (a effortSource) courseEfforts(gpsStream []database.GPSStreamPoint, cand database.CandidateSegment, endpoints *database.SegmentEndpoints) []*model.SegmentEffort {
+	var efforts []*model.SegmentEffort
+	course := courseInMercator(cand.TrackWKB)
+	if course == nil {
+		return nil
 	}
-	endpointMap, err := db.GetSegmentEndpointsBatch(ctx, versionIDs)
+	for _, trav := range findTraversals(gpsStream, endpoints) {
+		if trav.isReverse && shouldSkipReverseTraversal(cand) {
+			continue
+		}
+		subTrack := gpsStream[trav.startIdx : trav.endIdx+1]
+		if !isReasonableLength(subTrack, endpoints.LengthM) {
+			continue
+		}
+		subLS := geo.LineStringFromLatLng(subTrack, func(p database.GPSStreamPoint) (float64, float64) {
+			return p.Lat, p.Lng
+		})
+		hausdorffM := geo.HausdorffDistancePlanar(geo.LineStringToMercator(subLS), course)
+		if hausdorffM > segmentMatchThresholdM {
+			continue
+		}
+		elapsedS := elapsedSeconds(gpsStream, trav.startIdx, trav.endIdx)
+		if elapsedS < minSegmentEffortTimeS {
+			continue
+		}
+		effort := a.effort(cand, subTrack, elapsedS, trav.isReverse)
+		efforts = append(efforts, effort)
+		slog.Info("segment matched",
+			"activity_id", a.activityID,
+			"segment_id", cand.SegmentID,
+			"hausdorff_m", hausdorffM,
+			"elapsed_s", effort.ElapsedTimeS,
+			"is_reverse", trav.isReverse)
+	}
+	return efforts
+}
+
+// courseInMercator returns the course of a segment in the projection that
+// distances are compared in, or nil if it is no line.
+func courseInMercator(trackWKB []byte) orb.LineString {
+	if len(trackWKB) == 0 {
+		return nil
+	}
+	geom, err := geo.UnmarshalWKB(trackWKB)
 	if err != nil {
-		return nil, nil, nil, nil, 0, fmt.Errorf("batch endpoint load: %w", err)
+		return nil
 	}
-
-	source := effortSource{activityID: activityID, userID: userID, sportType: sportType, subType: subType, gearID: gearID}
-
-	for _, cand := range candidates {
-		// Look up endpoints from batch result
-		endpoints := endpointMap[cand.VersionID]
-		if endpoints == nil {
-			continue
-		}
-
-		// Lap courses: passes of the finish instead of sub-track matching
-		if cand.SegmentType == database.SegmentTypeLap {
-			ride := newFinishRide(gpsStream, endpoints.StartLat, endpoints.StartLng)
-			laps := ride.laps(endpoints.LengthM)
-			for _, lap := range laps {
-				allEfforts = append(allEfforts, source.effort(cand, ride.points(lap), ride.elapsedSeconds(lap), false)) // laps have no direction
-			}
-			if len(laps) > 0 {
-				matchCount += len(laps)
-				matchedSegmentIDs[cand.SegmentID] = struct{}{}
-				slog.Info("lap segment matched", "activity_id", activityID, "segment_id", cand.SegmentID, "laps", len(laps))
-			}
-			continue
-		}
-
-		// 4. Find traversals (forward and reverse)
-		traversals := findTraversals(gpsStream, endpoints)
-		if shouldSkipReverseTraversal(cand) {
-			// Segment is not bidirectional: filter out reverse traversals.
-			// Forward traversals remain eligible. §4.2 Item 10.
-			filtered := traversals[:0]
-			for _, t := range traversals {
-				if !t.isReverse {
-					filtered = append(filtered, t)
-				}
-			}
-			traversals = filtered
-		}
-		if len(traversals) == 0 {
-			continue
-		}
-
-		// Parse segment track from WKB for in-memory Hausdorff
-		var segLSMerc orb.LineString
-		if len(cand.TrackWKB) > 0 {
-			segGeom, wkbErr := geo.UnmarshalWKB(cand.TrackWKB)
-			if wkbErr == nil {
-				if ls, ok := segGeom.(orb.LineString); ok {
-					segLSMerc = geo.LineStringToMercator(ls)
-				}
-			}
-		}
-
-		for _, trav := range traversals {
-			subTrack := gpsStream[trav.startIdx : trav.endIdx+1]
-
-			// 5. Length validation
-			if !isReasonableLength(subTrack, endpoints.LengthM) {
-				continue
-			}
-
-			// 6. In-memory Hausdorff distance (Mercator projection)
-			// TrackWKB is always present since Task 18; skip if somehow nil.
-			if segLSMerc == nil {
-				continue
-			}
-			subLS := geo.LineStringFromLatLng(subTrack, func(p database.GPSStreamPoint) (float64, float64) {
-				return p.Lat, p.Lng
-			})
-			subLSMerc := geo.LineStringToMercator(subLS)
-			hausdorffM := geo.HausdorffDistancePlanar(subLSMerc, segLSMerc)
-
-			if hausdorffM > segmentMatchThresholdM {
-				continue
-			}
-
-			// 7. Elapsed time
-			elapsedS := elapsedSeconds(gpsStream, trav.startIdx, trav.endIdx)
-			if elapsedS < minSegmentEffortTimeS {
-				continue
-			}
-
-			// 8. In-memory metrics from GPS stream (no DB round-trip).
-			effort := source.effort(cand, gpsStream[trav.startIdx:trav.endIdx+1], elapsedS, trav.isReverse)
-			allEfforts = append(allEfforts, effort)
-			matchedSegmentIDs[cand.SegmentID] = struct{}{}
-			matchCount++
-			slog.Info("segment matched",
-				"activity_id", activityID,
-				"segment_id", cand.SegmentID,
-				"hausdorff_m", hausdorffM,
-				"elapsed_s", effort.ElapsedTimeS,
-				"is_reverse", trav.isReverse)
-		}
+	line, ok := geom.(orb.LineString)
+	if !ok {
+		return nil
 	}
+	return geo.LineStringToMercator(line)
+}
 
-	occurrenceCounters := make(map[string]int)
-	for _, effort := range allEfforts {
-		occurrenceBase := database.BuildCourseGPSV1OccurrenceBase(
+// identifyCourseEfforts gives each effort the identity that tells it from the
+// others of the activity.
+func (a effortSource) identifyCourseEfforts(efforts []*model.SegmentEffort) {
+	occurrences := make(map[string]int)
+	for _, effort := range efforts {
+		base := database.BuildCourseGPSV1OccurrenceBase(
 			effort.ActivityID,
 			effort.SegmentID,
 			effort.SegmentVersionID,
 			effort.StartedAt,
 			effort.IsReverse,
 		)
-		effort.OccurrenceIndex = occurrenceCounters[occurrenceBase]
-		occurrenceCounters[occurrenceBase]++
-		database.PrepareCourseGPSV1EffortMetadata(effort, activityContext)
+		effort.OccurrenceIndex = occurrences[base]
+		occurrences[base]++
+		database.PrepareCourseGPSV1EffortMetadata(effort, a.activity.SegmentMatchActivityContext)
 	}
-
-	return allEfforts, checkpointMatches, matchedSegmentIDs, candidateSegmentIDs, matchCount, nil
-}
-
-// segmentMatchBucket returns the trait bucket that decides which segments take
-// an activity. It is false for an activity that no segment takes.
-func segmentMatchBucket(ctx context.Context, db *database.DB, activityID, sportType, subType string) (database.SegmentMatchActivityContext, string, bool, error) {
-	activityContext, err := db.GetSegmentMatchActivityContext(ctx, activityID)
-	if err != nil {
-		return activityContext, "", false, fmt.Errorf("get segment match activity context: %w", err)
-	}
-	bucketKey, ok := sport.ActivityTraitBucketKeyForActivityLegacyCandidate(sportType, subType, sport.ActivityModifierState{
-		IsIndoor:   activityContext.IsIndoor,
-		IsVirtual:  activityContext.IsVirtual,
-		IsElectric: activityContext.IsElectric,
-	})
-	return activityContext, bucketKey, ok, nil
-}
-
-// effortSource is the activity that efforts are taken from.
-type effortSource struct {
-	activityID, userID string
-	sportType, subType string
-	gearID             *string
 }
 
 // effort is a ride over a segment, from the first to the last of its points.
@@ -321,9 +248,9 @@ func (a effortSource) effort(cand database.CandidateSegment, ride []database.GPS
 		StartedAt:        ride[0].Time,
 		ElapsedTimeS:     elapsedS,
 		IsReverse:        isReverse,
-		SportType:        a.sportType,
-		SubType:          a.subType,
-		GearID:           a.gearID,
+		SportType:        a.activity.SportType,
+		SubType:          a.activity.SubType,
+		GearID:           a.activity.GearID,
 		AvgSpeedMs:       avgSpeed,
 		AvgHeartRate:     avgHR,
 		AvgPowerW:        avgPower,
@@ -400,7 +327,7 @@ func findTraversals(stream []database.GPSStreamPoint, ep *database.SegmentEndpoi
 }
 
 // shouldSkipReverseTraversal is a pure-function gate used by
-// collectSegmentEfforts. Returns true when the segment is not bidirectional and
+// courseEfforts. Returns true when the segment is not bidirectional and
 // reverse-traversal efforts must be discarded. Extracted for testability — see
 // TestShouldSkipReverseTraversal. Spec §4.2 Item 10.
 func shouldSkipReverseTraversal(seg database.CandidateSegment) bool {

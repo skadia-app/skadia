@@ -351,7 +351,8 @@ func TestEffortWritersSetTheZoneMark(t *testing.T) {
 	for name, write := range map[string]func(*model.SegmentEffort) error{
 		"insert": func(e *model.SegmentEffort) error { return f.db.InsertSegmentEffort(t.Context(), e) },
 		"replace": func(e *model.SegmentEffort) error {
-			return f.db.ReplaceSegmentEffortsForActivitySegments(t.Context(), e.ActivityID, riderID, []string{f.segmentID}, []*model.SegmentEffort{e})
+			_, err := replaceTestEfforts(t.Context(), f.db, e.ActivityID, riderID, f.segmentID, nil, e)
+			return err
 		},
 		"checkpoints": func(e *model.SegmentEffort) error {
 			e.LeaderboardEquivalenceGroupID = ""

@@ -38,8 +38,6 @@ type SegmentRecalculationActivityClaim struct {
 	UserID     string
 	ClaimToken string
 	Generation int64
-	FromAt     *time.Time
-	UntilAt    *time.Time
 }
 
 type supersededEffortRef struct {
@@ -313,7 +311,7 @@ WITH eligible_activity AS (
      AND atp.is_indoor = COALESCE(a.is_indoor, false)
      AND atp.is_virtual = COALESCE(a.is_virtual, false)
      AND atp.is_electric = COALESCE(a.is_electric, false)
-    WHERE ($3::timestamptz IS NULL OR COALESCE(a.ended_at, a.started_at) > $3)
+    WHERE ($3::timestamptz IS NULL OR a.started_at >= $3 OR a.ended_at > $3)
       AND ($4::timestamptz IS NULL OR a.started_at < $4)
       AND ($5::boolean OR a.user_id = $6::uuid)
 ),
@@ -399,8 +397,8 @@ candidate_activity AS (
     JOIN activities a ON a.id = se.activity_id
     WHERE se.segment_id = $2
       AND se.superseded_at IS NULL
-      AND ($3::timestamptz IS NULL OR se.started_at >= $3)
-      AND ($4::timestamptz IS NULL OR se.started_at < $4)
+      AND ($3::timestamptz IS NULL OR a.started_at >= $3 OR a.ended_at > $3)
+      AND ($4::timestamptz IS NULL OR a.started_at < $4)
       AND ($5::boolean OR se.user_id = $6::uuid)
 )
 INSERT INTO segment_recalculation_run_activities (run_id, activity_id, user_id)
@@ -432,9 +430,7 @@ func (db *DB) ClaimNextSegmentRecalculationActivity(ctx context.Context, workerI
 			       r.segment_id,
 			       ra.activity_id,
 			       ra.user_id,
-			       r.generation,
-			       r.requested_from_at,
-			       r.requested_until_at
+			       r.generation
 			FROM segment_recalculation_runs r
 			CROSS JOIN LATERAL (
 			    SELECT activity_id, user_id
@@ -464,12 +460,12 @@ func (db *DB) ClaimNextSegmentRecalculationActivity(ctx context.Context, workerI
 			WHERE ra.run_id = picked.run_id
 			  AND ra.activity_id = picked.activity_id
 			RETURNING ra.run_id, picked.segment_id, ra.activity_id, ra.user_id,
-			          ra.claim_token, picked.generation, picked.requested_from_at, picked.requested_until_at
+			          ra.claim_token, picked.generation
 		)
 		SELECT run_id, segment_id, activity_id, user_id, claim_token::text,
-		       generation, requested_from_at, requested_until_at
+		       generation
 		FROM updated
-	`, claimTTL, workerID, SegmentImportRunSource).Scan(&claim.RunID, &claim.SegmentID, &claim.ActivityID, &claim.UserID, &claim.ClaimToken, &claim.Generation, &claim.FromAt, &claim.UntilAt)
+	`, claimTTL, workerID, SegmentImportRunSource).Scan(&claim.RunID, &claim.SegmentID, &claim.ActivityID, &claim.UserID, &claim.ClaimToken, &claim.Generation)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, tx.Commit(ctx)
 	}
@@ -496,7 +492,8 @@ func (db *DB) ClaimNextSegmentRecalculationActivity(ctx context.Context, workerI
 // ValidateSegmentRecalculationActivityClaimTx locks a claimed activity and its
 // run until the efforts are stored. The segment comes first, as in
 // lockSegmentRecalculationSeedTx: storing an effort needs it, and a step that
-// changes the segment replaces its runs afterwards.
+// changes the segment replaces its runs afterwards. The run is locked no
+// stronger than its counters need.
 func ValidateSegmentRecalculationActivityClaimTx(ctx context.Context, tx pgx.Tx, claim SegmentRecalculationActivityClaim) error {
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM segments WHERE id = $1 FOR KEY SHARE`, claim.SegmentID); err != nil {
 		return fmt.Errorf("lock segment of a recalculated activity: %w", err)
@@ -511,13 +508,16 @@ func ValidateSegmentRecalculationActivityClaimTx(ctx context.Context, tx pgx.Tx,
 		WHERE ra.run_id = $1
 		  AND ra.activity_id = $2
 		  AND ra.claim_token = $3::uuid
-		FOR UPDATE OF r, ra
+		FOR NO KEY UPDATE OF r, ra
 	`, claim.RunID, claim.ActivityID, claim.ClaimToken).Scan(&runStatus, &activityStatus, &runGeneration, &currentGeneration)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("%w: stale segment recalculation activity claim", ErrSegmentValidation)
 	}
 	if err != nil {
 		return fmt.Errorf("validate segment recalculation activity claim: %w", err)
+	}
+	if runStatus == "obsolete" {
+		return fmt.Errorf("%w: replaced by a later run", ErrSegmentRecalculationObsolete)
 	}
 	if runStatus != "running" || activityStatus != "running" {
 		return fmt.Errorf("%w: stale segment recalculation activity claim", ErrSegmentValidation)
@@ -605,18 +605,29 @@ func (db *DB) ReleaseSegmentRecalculationActivity(ctx context.Context, claim Seg
 	return nil
 }
 
-func (db *DB) SkipObsoleteSegmentRecalculationActivity(ctx context.Context, claim SegmentRecalculationActivityClaim) error {
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin skip obsolete segment recalculation activity: %w", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
+// Reasons why a recalculation run left out an activity.
+const (
+	segmentRecalculationSkipObsolete   = "obsolete_generation"
+	segmentRecalculationSkipNotVisible = "segment_not_visible"
+)
 
-	var updated int
-	err = tx.QueryRow(ctx, `
+func (db *DB) SkipObsoleteSegmentRecalculationActivity(ctx context.Context, claim SegmentRecalculationActivityClaim) error {
+	if err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		return skipSegmentRecalculationActivityTx(ctx, tx, claim, segmentRecalculationSkipObsolete)
+	}); err != nil {
+		return fmt.Errorf("skip obsolete segment recalculation activity: %w", err)
+	}
+	return nil
+}
+
+// skipSegmentRecalculationActivityTx ends a claimed activity without a change
+// of its efforts, and its run if it was the last one. The run counts it as
+// processed, so that its progress reaches the total.
+func skipSegmentRecalculationActivityTx(ctx context.Context, tx pgx.Tx, claim SegmentRecalculationActivityClaim, reason string) error {
+	tag, err := tx.Exec(ctx, `
 		UPDATE segment_recalculation_run_activities
 		SET status = 'skipped',
-		    error_code = 'obsolete_generation',
+		    error_code = $4,
 		    error_message = NULL,
 		    processed_at = NOW(),
 		    claimed_until = NULL
@@ -624,34 +635,35 @@ func (db *DB) SkipObsoleteSegmentRecalculationActivity(ctx context.Context, clai
 		  AND activity_id = $2
 		  AND claim_token = $3::uuid
 		  AND status = 'running'
-		RETURNING 1
-	`, claim.RunID, claim.ActivityID, claim.ClaimToken).Scan(&updated)
-	if errors.Is(err, pgx.ErrNoRows) {
+	`, claim.RunID, claim.ActivityID, claim.ClaimToken, reason)
+	if err != nil {
+		return fmt.Errorf("skip segment recalculation activity: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
 		return fmt.Errorf("%w: stale segment recalculation activity claim", ErrSegmentValidation)
 	}
-	if err != nil {
-		return fmt.Errorf("skip obsolete segment recalculation activity: %w", err)
-	}
 	if _, err := tx.Exec(ctx, `
+		WITH pending AS (
+			SELECT EXISTS (
+				SELECT 1
+				FROM segment_recalculation_run_activities
+				WHERE run_id = $1
+				  AND status IN ('queued', 'running')
+			) AS has_pending
+		)
 		UPDATE segment_recalculation_runs r
-		SET status = CASE
+		SET processed_activities = processed_activities + 1,
+		    status = CASE
+				WHEN pending.has_pending THEN r.status
 				WHEN failed_activities > 0 THEN 'failed'
 				ELSE 'completed'
 			END,
-		    completed_at = NOW()
+		    completed_at = CASE WHEN pending.has_pending THEN r.completed_at ELSE NOW() END
+		FROM pending
 		WHERE r.id = $1
 		  AND r.status IN ('queued', 'running')
-		  AND NOT EXISTS (
-			SELECT 1
-			FROM segment_recalculation_run_activities ra
-			WHERE ra.run_id = r.id
-			  AND ra.status IN ('queued', 'running')
-		  )
 	`, claim.RunID); err != nil {
-		return fmt.Errorf("complete segment recalculation run after obsolete skip: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit obsolete segment recalculation skip: %w", err)
+		return fmt.Errorf("update segment recalculation run after a skip: %w", err)
 	}
 	return nil
 }
@@ -777,41 +789,15 @@ func (db *DB) ListActiveSegmentRecalculationJobs(ctx context.Context, userID str
 	return jobs, nil
 }
 
-// SupersedeSegmentEffortsForActivitySegments replaces active efforts for an
-// activity/segment set without deleting history. Old active rows are marked
-// inactive first so the partial active match-identity index cannot reject the
-// replacement rows.
-func (db *DB) SupersedeSegmentEffortsForActivitySegments(ctx context.Context, activityID, userID string, segmentIDs []string, efforts []*model.SegmentEffort, runID *string, fromAt, untilAt *time.Time) (SegmentEffortSupersedeResult, error) {
-	return db.SupersedeSegmentEffortsForActivitySegmentsWithCheckpoint(ctx, activityID, userID, segmentIDs, efforts, nil, runID, fromAt, untilAt)
-}
-
-func (db *DB) SupersedeSegmentEffortsForActivitySegmentsWithCheckpoint(ctx context.Context, activityID, userID string, segmentIDs []string, efforts []*model.SegmentEffort, checkpointMatches []model.CheckpointMatchedEffort, runID *string, fromAt, untilAt *time.Time) (SegmentEffortSupersedeResult, error) {
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return SegmentEffortSupersedeResult{}, fmt.Errorf("begin supersede segment efforts: %w", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-
-	result, err := SupersedeSegmentEffortsForActivitySegmentsWithCheckpointTx(ctx, tx, activityID, userID, segmentIDs, efforts, checkpointMatches, runID, fromAt, untilAt)
-	if err != nil {
-		return SegmentEffortSupersedeResult{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return SegmentEffortSupersedeResult{}, fmt.Errorf("commit supersede segment efforts: %w", err)
-	}
-	return result, nil
-}
-
-func SupersedeSegmentEffortsForActivitySegmentsTx(ctx context.Context, tx pgx.Tx, activityID, userID string, segmentIDs []string, efforts []*model.SegmentEffort, runID *string, fromAt, untilAt *time.Time) (SegmentEffortSupersedeResult, error) {
-	return SupersedeSegmentEffortsForActivitySegmentsWithCheckpointTx(ctx, tx, activityID, userID, segmentIDs, efforts, nil, runID, fromAt, untilAt)
-}
-
-func SupersedeSegmentEffortsForActivitySegmentsWithCheckpointTx(ctx context.Context, tx pgx.Tx, activityID, userID string, segmentIDs []string, efforts []*model.SegmentEffort, checkpointMatches []model.CheckpointMatchedEffort, runID *string, fromAt, untilAt *time.Time) (SegmentEffortSupersedeResult, error) {
+// SupersedeSegmentEffortsForActivitySegmentsWithCheckpointTx replaces the
+// current efforts of an activity on the segments without deleting history. All
+// of them go, whatever part of the activity they lie in: the version of a
+// segment is chosen by the start of the activity. The old rows are marked
+// first, so that the index on the current match identities accepts the new ones.
+// The caller holds LockSegmentEffortReplacementTx.
+func SupersedeSegmentEffortsForActivitySegmentsWithCheckpointTx(ctx context.Context, tx pgx.Tx, activityID, userID string, segmentIDs []string, efforts []*model.SegmentEffort, checkpointMatches []model.CheckpointMatchedEffort, runID *string) (SegmentEffortSupersedeResult, error) {
 	if len(segmentIDs) == 0 {
 		return SegmentEffortSupersedeResult{}, nil
-	}
-	if err := LockSegmentEffortReplacementTx(ctx, tx, activityID, userID); err != nil {
-		return SegmentEffortSupersedeResult{}, err
 	}
 
 	segmentSet := make(map[string]struct{}, len(segmentIDs))
@@ -824,9 +810,6 @@ func SupersedeSegmentEffortsForActivitySegmentsWithCheckpointTx(ctx context.Cont
 			continue
 		}
 		if _, ok := segmentSet[effort.SegmentID]; !ok {
-			continue
-		}
-		if !timeInOptionalRange(effort.StartedAt, fromAt, untilAt) {
 			continue
 		}
 		effort.CreatedByRecalculationRunID = runID
@@ -844,9 +827,6 @@ func SupersedeSegmentEffortsForActivitySegmentsWithCheckpointTx(ctx context.Cont
 		if _, ok := segmentSet[match.Effort.SegmentID]; !ok {
 			continue
 		}
-		if !timeInOptionalRange(match.Effort.StartedAt, fromAt, untilAt) {
-			continue
-		}
 		match.Effort.CreatedByRecalculationRunID = runID
 		match.Effort.SupersededAt = nil
 		match.Effort.SupersededReason = nil
@@ -855,7 +835,7 @@ func SupersedeSegmentEffortsForActivitySegmentsWithCheckpointTx(ctx context.Cont
 		filteredCheckpoint = append(filteredCheckpoint, match)
 	}
 
-	superseded, err := markActiveSegmentEffortsSupersededTx(ctx, tx, activityID, userID, segmentIDs, runID, fromAt, untilAt)
+	superseded, err := markActiveSegmentEffortsSupersededTx(ctx, tx, activityID, userID, segmentIDs, runID)
 	if err != nil {
 		return SegmentEffortSupersedeResult{}, err
 	}
@@ -872,17 +852,7 @@ func SupersedeSegmentEffortsForActivitySegmentsWithCheckpointTx(ctx context.Cont
 	return SegmentEffortSupersedeResult{Superseded: len(superseded), Inserted: len(inserted) + len(filteredCheckpoint)}, nil
 }
 
-func timeInOptionalRange(value time.Time, fromAt, untilAt *time.Time) bool {
-	if fromAt != nil && value.Before(*fromAt) {
-		return false
-	}
-	if untilAt != nil && !value.Before(*untilAt) {
-		return false
-	}
-	return true
-}
-
-func markActiveSegmentEffortsSupersededTx(ctx context.Context, tx pgx.Tx, activityID, userID string, segmentIDs []string, runID *string, fromAt, untilAt *time.Time) ([]supersededEffortRef, error) {
+func markActiveSegmentEffortsSupersededTx(ctx context.Context, tx pgx.Tx, activityID, userID string, segmentIDs []string, runID *string) ([]supersededEffortRef, error) {
 	reason := "admin_correction"
 	if runID != nil {
 		reason = "recalculated_removed"
@@ -901,10 +871,8 @@ func markActiveSegmentEffortsSupersededTx(ctx context.Context, tx pgx.Tx, activi
 		  AND user_id = $2
 		  AND segment_id = ANY($3::uuid[])
 		  AND superseded_at IS NULL
-		  AND ($6::timestamptz IS NULL OR started_at >= $6)
-		  AND ($7::timestamptz IS NULL OR started_at < $7)
 		RETURNING id, COALESCE(match_identity_key, ''), started_at`,
-		activityID, userID, segmentIDs, reason, runID, fromAt, untilAt)
+		activityID, userID, segmentIDs, reason, runID)
 	if err != nil {
 		return nil, fmt.Errorf("supersede active segment efforts: %w", err)
 	}

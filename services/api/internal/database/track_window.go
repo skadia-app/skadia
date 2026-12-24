@@ -31,9 +31,10 @@ type trackWrite struct {
 }
 
 // beginTrackWriteTx prepares tx for writing the track of an activity. It takes
-// the locks in their common order (zones, efforts, track row) and retires the
-// efforts outside the shown part before that part changes. A stored trim or
-// split that cannot be read is an error: the track must not show too much.
+// the locks in their common order (activity, zones, efforts, track row) and
+// retires the efforts outside the shown part before that part changes. A stored
+// trim or split that cannot be read is an error: the track must not show too
+// much.
 func beginTrackWriteTx(ctx context.Context, tx pgx.Tx, activityID string) (trackWrite, error) {
 	w := trackWrite{activityID: activityID}
 	var userID string

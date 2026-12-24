@@ -13,6 +13,13 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
+// primaryGearIDSQL selects the main gear of an activity, or NULL. activityIDExpr
+// must be a trusted SQL expression, never user input.
+func primaryGearIDSQL(activityIDExpr string) string {
+	return `(SELECT aga.gear_id FROM activity_gear_assignments aga
+		WHERE aga.activity_id = ` + activityIDExpr + ` AND aga.role_key = 'primary' LIMIT 1)`
+}
+
 func activityGearRoleLabel(roleKey string) string {
 	for _, role := range gear.Schema.AssignmentRoles {
 		if role.Key == roleKey {

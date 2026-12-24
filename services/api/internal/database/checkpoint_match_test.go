@@ -364,7 +364,7 @@ func TestGetCheckpointCandidateSegmentsBatchLoadsControls(t *testing.T) {
 	})
 
 	counter.controlSelects.Store(0)
-	candidates, err := db.GetCheckpointCandidateSegments(ctx, activityID, userID, candidateBucketKey(t, "cycling", ""), activityDate)
+	candidates, err := GetCheckpointCandidateSegments(ctx, db.Pool, SegmentMatchScope{ActivityID: activityID, UserID: userID}, candidateBucketKey(t, "cycling", ""), activityDate)
 	if err != nil {
 		t.Fatalf("GetCheckpointCandidateSegments: %v", err)
 	}

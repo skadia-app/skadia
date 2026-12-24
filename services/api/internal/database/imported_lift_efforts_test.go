@@ -219,12 +219,9 @@ func TestRecalculateActivityLiftsWaitsForEffortReplacement(t *testing.T) {
 			t.Fatal("the reset does not wait for the lock on the efforts")
 		case <-time.After(10 * time.Millisecond):
 		}
-		// The transaction holds the lock of the activity, so a waiting session
-		// of this database that asks for the same key is the reset.
 		if err := tx.QueryRow(t.Context(), `
-			SELECT EXISTS (
-				SELECT 1 FROM pg_locks w JOIN pg_locks h USING (locktype, database, classid, objid, objsubid)
-				WHERE w.locktype = 'advisory' AND NOT w.granted AND h.granted AND h.pid = pg_backend_pid())`).Scan(&waiting); err != nil {
+			SELECT EXISTS (SELECT 1 FROM pg_locks
+			               WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))`).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
 	}

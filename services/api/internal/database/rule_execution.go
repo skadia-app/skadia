@@ -46,7 +46,8 @@ func ValidateRuleTargets(ctx context.Context, q Querier, userID string, r model.
 	return validateRuleTargets(ctx, q, nil, userID, r)
 }
 
-// SegmentCheck reports whether a rule of the user may name the segment.
+// SegmentCheck reports whether a rule of the user may name the segment, or
+// whether a recalculation may replace the efforts of the user there.
 type SegmentCheck func(ctx context.Context, userID, segmentID string) (bool, error)
 
 // StoredRuleSegment accepts the segments the activities of the user are matched

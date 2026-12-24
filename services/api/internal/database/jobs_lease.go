@@ -365,6 +365,13 @@ func (db *DB) RetryLeaseJobLater(ctx context.Context, jobID, workerID string, re
 	return nil
 }
 
+// IsDeadlock reports whether the database ended a transaction because it and
+// another one waited for each other. Repeating it helps.
+func IsDeadlock(err error) bool {
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	return ok && pgErr.Code == "40P01"
+}
+
 // IsTransientDBError reports whether err is a database failure that may
 // pass on its own: a connection or network failure, a timeout or query
 // cancellation on the server side, a lock not granted in time, a

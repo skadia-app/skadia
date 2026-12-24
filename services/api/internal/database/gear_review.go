@@ -227,8 +227,7 @@ func gearMergeRetryable(err error) bool {
 	if errors.Is(err, errGearMergeActivitiesChanged) {
 		return true
 	}
-	pgErr, ok := errors.AsType[*pgconn.PgError](err)
-	return ok && pgErr.Code == "40P01"
+	return IsDeadlock(err)
 }
 
 // gearMergeOnRetry lets tests observe that a merge attempt is repeated.

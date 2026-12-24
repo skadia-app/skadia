@@ -28,7 +28,7 @@ func (e *wtEnv) smeSegment(fromS, toS int) string {
 	segID := uuid.New().String()
 	if _, err := e.pool.Exec(e.ctx, `
 		INSERT INTO segments (id, created_by, name, sport_group, segment_type)
-		VALUES ($1, $2, 'effective-speed-test', 'bike', 'standard')`, segID, e.user); err != nil {
+		VALUES ($1, $2, 'effective-speed-test', 'foot', 'standard')`, segID, e.user); err != nil {
 		e.t.Fatalf("insert segment: %v", err)
 	}
 	if _, err := e.pool.Exec(e.ctx, `
@@ -57,7 +57,7 @@ func (e *wtEnv) smeMatch(id, segID string) (avg *float64, start time.Time, elaps
 	if err := e.db.EnsureActivityTrack(e.ctx, id); err != nil {
 		e.t.Fatalf("EnsureActivityTrack: %v", err)
 	}
-	if err := MatchActivitySegments(e.ctx, e.db, id, e.user, "cycling", "", nil, wtStart); err != nil {
+	if err := MatchActivitySegments(e.ctx, e.db, id, e.user); err != nil {
 		e.t.Fatalf("match segments: %v", err)
 	}
 	if err := e.pool.QueryRow(e.ctx, `

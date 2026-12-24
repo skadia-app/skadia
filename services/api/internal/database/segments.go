@@ -116,7 +116,7 @@ type CheckpointCandidateSegment struct {
 // probes the segment track index; the exact geodesic check runs only on
 // segments whose box overlaps it. Lifts imported from map data are left out:
 // only the lift detection stores their efforts.
-func (db *DB) GetSpatialCandidateSegments(ctx context.Context, activityID, userID, activityTraitBucketKey string, activityDate time.Time, onlySegmentIDs ...string) ([]CandidateSegment, error) {
+func GetSpatialCandidateSegments(ctx context.Context, q Querier, scope SegmentMatchScope, activityTraitBucketKey string, activityDate time.Time) ([]CandidateSegment, error) {
 	query := `
 		WITH near AS MATERIALIZED (
 			SELECT g.track_full, g.box, ` + segmentNearWrappedBoxSQL("g.box") + ` AS wrapped_box
@@ -146,12 +146,13 @@ func (db *DB) GetSpatialCandidateSegments(ctx context.Context, activityID, userI
 		 AND cep.activity_trait_bucket_key = $3
 		 AND cep.match_allowed = true
 		CROSS JOIN near
-		WHERE ` + matchableSegmentSQL("s", "$2") + `
+		WHERE ($6 OR ` + matchableSegmentSQL("s", "$2") + `)
 		  AND NOT ` + ImportedLiftSQL("s") + `
 		  AND sv.track IS NOT NULL
 		  AND ` + segmentNearBoxesSQL("sv.track", "near.box", "near.wrapped_box") + `
-		  AND ST_DWithin(near.track_full::geography, sv.track::geography, ` + fmt.Sprint(segmentNearDistanceM) + `)`
-	rows, err := db.Pool.Query(ctx, query, activityID, userID, activityTraitBucketKey, activityDate, onlySegmentIDs)
+		  AND ST_DWithin(near.track_full::geography, sv.track::geography, ` + fmt.Sprint(segmentNearDistanceM) + `)
+		ORDER BY s.id`
+	rows, err := q.Query(ctx, query, scope.ActivityID, scope.UserID, activityTraitBucketKey, activityDate, scope.SegmentIDs, scope.IncludeHidden)
 	if err != nil {
 		return nil, fmt.Errorf("get spatial candidate segments: %w", err)
 	}
@@ -182,7 +183,9 @@ func ApplyCandidateEligibilityToEffort(e *model.SegmentEffort, candidate Candida
 	e.InLeaderboard = candidate.RankAllowed
 }
 
-func (db *DB) GetCheckpointCandidateSegments(ctx context.Context, activityID, userID, activityTraitBucketKey string, activityDate time.Time, onlySegmentIDs ...string) ([]CheckpointCandidateSegment, error) {
+// GetCheckpointCandidateSegments returns the checkpoint courses whose required
+// controls all lie on the activity track.
+func GetCheckpointCandidateSegments(ctx context.Context, q Querier, scope SegmentMatchScope, activityTraitBucketKey string, activityDate time.Time) ([]CheckpointCandidateSegment, error) {
 	query := `
 		SELECT s.id, sv.id, s.sport_group, COALESCE(s.distance_m, 0),
 		       s.segment_type, s.bidirectional,
@@ -200,7 +203,7 @@ func (db *DB) GetCheckpointCandidateSegments(ctx context.Context, activityID, us
 		JOIN activity_tracks at ON at.activity_id = $1
 		WHERE s.course_kind = 'checkpoint_sequence'
 		  AND ($5::uuid[] IS NULL OR s.id = ANY($5))
-		  AND ` + matchableSegmentSQL("s", "$2") + `
+		  AND ($6 OR ` + matchableSegmentSQL("s", "$2") + `)
 		  AND at.track_full IS NOT NULL
 		  AND NOT EXISTS (
 		      SELECT 1
@@ -221,8 +224,9 @@ func (db *DB) GetCheckpointCandidateSegments(ctx context.Context, activityID, us
 		                AND ST_Intersects(at.track_full, c.geom)
 		            )
 		        )
-		  )`
-	rows, err := db.Pool.Query(ctx, query, activityID, userID, activityTraitBucketKey, activityDate, onlySegmentIDs)
+		  )
+		ORDER BY s.id`
+	rows, err := q.Query(ctx, query, scope.ActivityID, scope.UserID, activityTraitBucketKey, activityDate, scope.SegmentIDs, scope.IncludeHidden)
 	if err != nil {
 		return nil, fmt.Errorf("get checkpoint candidate segments: %w", err)
 	}
@@ -244,7 +248,7 @@ func (db *DB) GetCheckpointCandidateSegments(ctx context.Context, activityID, us
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("get checkpoint candidate segments: %w", err)
 	}
-	controlsByVersionID, err := db.getCheckpointControlsByVersionIDs(ctx, versionIDs)
+	controlsByVersionID, err := getCheckpointControlsByVersionIDs(ctx, q, versionIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -258,12 +262,12 @@ func (db *DB) GetCheckpointCandidateSegments(ctx context.Context, activityID, us
 	return result, nil
 }
 
-func (db *DB) getCheckpointControlsByVersionIDs(ctx context.Context, segmentVersionIDs []string) (map[string][]model.CheckpointControl, error) {
+func getCheckpointControlsByVersionIDs(ctx context.Context, q Querier, segmentVersionIDs []string) (map[string][]model.CheckpointControl, error) {
 	controlsByVersionID := make(map[string][]model.CheckpointControl, len(segmentVersionIDs))
 	if len(segmentVersionIDs) == 0 {
 		return controlsByVersionID, nil
 	}
-	rows, err := db.Pool.Query(ctx, `
+	rows, err := q.Query(ctx, `
 		SELECT segment_version_id::text, id::text, sequence_index, role, primitive, geometry_shape, label,
 		       ST_AsGeoJSON(geom), hit_radius_m, area_radius_m, required
 		FROM course_version_controls
@@ -291,20 +295,6 @@ func (db *DB) getCheckpointControlsByVersionIDs(ctx context.Context, segmentVers
 		return nil, fmt.Errorf("iterate checkpoint controls: %w", err)
 	}
 	return controlsByVersionID, nil
-}
-
-func (db *DB) GetSegmentMatchActivityContext(ctx context.Context, activityID string) (SegmentMatchActivityContext, error) {
-	var result SegmentMatchActivityContext
-	err := db.Pool.QueryRow(ctx, `
-		SELECT COALESCE(is_indoor, false),
-		       COALESCE(is_virtual, false),
-		       COALESCE(is_electric, false)
-		FROM activities
-		WHERE id = $1`, activityID).Scan(&result.IsIndoor, &result.IsVirtual, &result.IsElectric)
-	if err != nil {
-		return result, fmt.Errorf("get segment match activity context: %w", err)
-	}
-	return result, nil
 }
 
 // SegmentEndpoints holds start/end coordinates and length of a segment version.
