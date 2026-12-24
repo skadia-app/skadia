@@ -148,7 +148,7 @@ export default function IndoorAssignPanel({ locationTags, onClose, onPickLocatio
   }
 
   return (
-    <div className="absolute top-[3.5rem] right-[17.5rem] z-10 w-72 max-h-[calc(100vh-8.75rem)] flex flex-col rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white/95 dark:bg-neutral-900/95 backdrop-blur-sm shadow-lg overflow-hidden">
+    <div className="pointer-events-auto w-72 max-w-full min-h-0 max-h-full flex flex-col overflow-y-auto rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white/95 dark:bg-neutral-900/95 backdrop-blur-sm shadow-lg">
       {/* Header */}
       <div className="flex items-center justify-between px-4 py-3 border-b border-neutral-100 dark:border-neutral-800">
         <span className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">{t('indoorAssign.title')}</span>
@@ -237,8 +237,8 @@ export default function IndoorAssignPanel({ locationTags, onClose, onPickLocatio
         </select>
       </div>
 
-      {/* Activity list */}
-      <div className="flex-1 overflow-y-auto">
+      {/* Activity list. In a low window the whole panel scrolls too. */}
+      <div className="min-h-32 flex-1 overflow-y-auto">
         {isLoading ? (
           <div className="py-8 text-center text-xs text-neutral-400">{t('common.loading')}</div>
         ) : filtered.length === 0 ? (

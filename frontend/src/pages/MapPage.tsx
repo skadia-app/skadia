@@ -82,6 +82,7 @@ function LoadedMapPage() {
     topAreaRef,
     searchRef,
     searchTopPx,
+    panelsTopPx,
     searchFits,
     topButtonsFit,
     baseStylesCollapsed,
@@ -274,16 +275,23 @@ function LoadedMapPage() {
               styleVersion={styleVersion}
             />
 
-            {/* Custom Maps Panel */}
-            {showCustomMaps && (
-              <CustomMapsPanel
-                onAddMarkerMode={setAddMarkerModeMapID}
-                addMarkerModeMapID={addMarkerModeMapID}
-                onClose={() => setShowCustomMaps(false)}
-              />
-            )}
-
-            {showIndoorAssign && <IndoorAssignPanel {...tags.indoor} />}
+            {/* Panels of the toggle buttons: below them, above the pickers at the bottom, each scrolling on its own.
+                Side by side, or one below the other where the map is narrow. */}
+            <div
+              className={`@container absolute right-4 z-10 w-[calc(100%-1rem-var(--map-controls-left))] pointer-events-none ${viewModesRaised ? 'bottom-[calc(var(--map-controls-bottom,1rem)+4.75rem)]' : 'bottom-[calc(var(--map-controls-bottom,1rem)+2.5rem)]'} ${topButtonsFit ? '' : 'invisible'}`}
+              style={{ top: panelsTopPx }}
+            >
+              <div className="flex h-full flex-col items-end gap-2 @min-[35rem]:flex-row-reverse @min-[35rem]:items-start">
+                {showCustomMaps && (
+                  <CustomMapsPanel
+                    onAddMarkerMode={setAddMarkerModeMapID}
+                    addMarkerModeMapID={addMarkerModeMapID}
+                    onClose={() => setShowCustomMaps(false)}
+                  />
+                )}
+                {showIndoorAssign && <IndoorAssignPanel {...tags.indoor} />}
+              </div>
+            </div>
             <PlannerDialogs {...route.dialogs} />
             <LocationDialogs {...tags.dialogs} />
             {tags.selectedLocationTag && (

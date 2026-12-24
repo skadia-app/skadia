@@ -28,7 +28,7 @@ function Layout() {
 type Rect = { left: number; top: number; width: number; height: number }
 
 function SearchLayout({ map, buttons, search }: { map: Rect; buttons: Rect; search: Rect }) {
-  const { mapRelativeRef, topButtonsRef, topAreaRef, searchRef, searchTopPx, searchFits, topButtonsFit } =
+  const { mapRelativeRef, topButtonsRef, topAreaRef, searchRef, searchTopPx, panelsTopPx, searchFits, topButtonsFit } =
     useMapLayout()
   const at = (ref: { current: HTMLDivElement | null }, r: Rect) => (e: HTMLDivElement | null) => {
     if (e) {
@@ -44,6 +44,7 @@ function SearchLayout({ map, buttons, search }: { map: Rect; buttons: Rect; sear
         <div ref={at(searchRef, search)} />
       </div>
       <output>{searchFits ? `${searchTopPx} px` : topButtonsFit ? 'no search' : 'no search, no buttons'}</output>
+      <div role="group" style={{ top: panelsTopPx }} />
     </div>
   )
 }
@@ -89,6 +90,7 @@ describe('useMapLayout', () => {
       { left: 940, top: 68, width: 444, height: 30 },
       { left: 556, top: 68, width: 320, height: 38 },
       '12 px',
+      48,
     ],
     [
       'puts the search below all rows of the buttons',
@@ -96,6 +98,7 @@ describe('useMapLayout', () => {
       { left: 87, top: 68, width: 267, height: 66 },
       { left: 84, top: 68, width: 270, height: 38 },
       '84 px',
+      84,
     ],
     [
       'hides only the search on a narrow map between two panels',
@@ -103,6 +106,7 @@ describe('useMapLayout', () => {
       { left: 360, top: 68, width: 136, height: 174 },
       { left: 352, top: 68, width: 144, height: 38 },
       'no search',
+      192,
     ],
     [
       'hides search and buttons on the strip beside an open panel',
@@ -110,10 +114,13 @@ describe('useMapLayout', () => {
       { left: 288, top: 68, width: 66, height: 190 },
       { left: 352, top: 68, width: 2, height: 38 },
       'no search, no buttons',
+      208,
     ],
-  ])('%s', (_, map, buttons, search, expected) => {
+  ])('%s', (_, map, buttons, search, expected, panelsTop) => {
     render(<SearchLayout map={map} buttons={buttons} search={search} />)
     act(() => vi.advanceTimersToNextFrame())
     expect(screen.getByRole('status').textContent).toBe(expected)
+    // The panels of the buttons never cover them.
+    expect(screen.getByRole('group').style.top).toBe(`${panelsTop}px`)
   })
 })
