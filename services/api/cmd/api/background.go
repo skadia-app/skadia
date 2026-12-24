@@ -116,6 +116,8 @@ func startBackgroundJobs(ctx context.Context, cfg *config.Config, h *handler.Han
 	go recalculatePMC(ctx, h.DB, h.PMC)
 	stopWatchers := startHotfolderWatchers(ctx, cfg, h, authHandler)
 
+	shutdown.Go("reencrypt-credentials", h.Reencrypt.Run)
+
 	// One-off: re-read developer field values of earlier imports from their
 	// original FIT files (recorded as done in server_settings once complete).
 	shutdown.Go("developer-field-reimport", func(ctx context.Context) {

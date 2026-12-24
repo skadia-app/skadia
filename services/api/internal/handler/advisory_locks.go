@@ -38,6 +38,7 @@ package handler
 //	osm/pipeline.go                             | derived: int64(fnv32a(regionID))           | per-OSM-region import serialization
 //	osm/country_boundary_index.go               | CountryBoundaryIndexLockKey (fixed constant, see database.LockCountryBoundaryIndex) | country boundary index build
 //	osm/required_indexes.go                     | OSMRequiredIndexesLockKey (fixed constant, see database.LockOSMRequiredIndexes) | required OSM index maintenance
+//	reencrypt/reencrypt.go                      | reencrypt.LockKey, derived: dbutil.AdvisoryLockKey("reencrypt credentials") | one process at a time stores the credentials again with its key (session-level; runs on the locked connection)
 //	migrate/migrate.go                          | dbutil.SchemaMigrationsLockKey (fixed constant, see database.LockSchemaMigrations) | one process at a time applies migrations; session-level, migrations run on the locked connection
 //	pmc/service.go                              | derived: pmcLockBase ^ int64(fnv32a(userID)); pmcLockBase = 0x504D4343 | per-user PMC recalculation
 //

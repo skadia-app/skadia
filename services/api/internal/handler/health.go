@@ -24,6 +24,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/offlinemap"
 	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
+	"github.com/skadia-app/skadia/services/api/internal/reencrypt"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
 	"github.com/skadia-app/skadia/services/api/internal/secretstore"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
@@ -73,6 +74,7 @@ type Handler struct {
 	ActivitySync       *activitysync.Reconciler // nil lazily falls back to Handler deps
 	WatcherManager     *shadowfs.WatcherManager // nil when per-user hotfolder is not configured
 	Config             *HandlerConfig           // Handler configuration
+	Reencrypt          *reencrypt.Service       // stores credentials again with the current key
 	ImportService      *importer.Service        // shared post-processing pipeline
 	AIBrokerHTTPClient *http.Client             // optional test override; production uses SSRF-protected client
 	GraphManager       *routing.GraphManager    // nil when routing graph is not configured

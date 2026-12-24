@@ -29,6 +29,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/observability"
 	"github.com/skadia-app/skadia/services/api/internal/outbound"
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
+	"github.com/skadia-app/skadia/services/api/internal/reencrypt"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
@@ -189,6 +190,7 @@ func runServer() {
 		DEMSvc:                  demSvc,
 		StartupMaintenanceReady: courseEligibilityProjectionReady,
 		Config:                  handlerCfg,
+		Reencrypt:               reencrypt.New(db.Pool, cfg.Secrets),
 	}
 	h.ActivitySync = h.NewActivityReconciler()
 	if err := wireMapProxy(h, cfg); err != nil {
