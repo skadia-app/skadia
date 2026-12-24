@@ -711,9 +711,10 @@ func TestStreamRecompute_MultisportParentLoad(t *testing.T) {
 		e.exec(`UPDATE activities SET parent_id = $2 WHERE id = $1`, ids[2*i+1], parent)
 	}
 	e.exec(`UPDATE activities SET computed_tss = 1 WHERE id = $1`, loaded)
-	for _, parent := range []string{loaded, bare} {
-		if _, err := e.h.recomputeStreamDerived(e.ctx, parent, e.userID); err != nil {
-			t.Fatal(err)
+	// The curve counts the legs, so only they make it due.
+	for id, curve := range map[string]bool{loaded: false, bare: false, ids[1]: true} {
+		if res, err := e.h.recomputeStreamDerived(e.ctx, id, e.userID); err != nil || res.Curve != curve {
+			t.Fatalf("curve due = %v, %v; want %v", res.Curve, err, curve)
 		}
 	}
 	if n := e.srCount(`SELECT count(*) FROM activities WHERE id = $1 AND computed_tss BETWEEN 63 AND 65`, loaded); n != 1 {

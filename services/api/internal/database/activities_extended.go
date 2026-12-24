@@ -110,10 +110,11 @@ func (db *DB) SaveTimeInZones(ctx context.Context, activityID string, lapID *str
 }
 
 // ForEachPowerStream calls fn with the time-ordered samples of every
-// activity with power in a date range that counts in records, one activity at a time and limited to
-// the window its trims and splits leave. Samples without power are included,
-// so gaps keep their place in time. sportType is optional; pass an empty string
-// to include all sport types.
+// activity with power in a date range that counts in records, one activity at a
+// time and limited to the window its trims and splits leave. The legs of a
+// multisport activity take part instead of the whole. Samples without power are
+// included, so gaps keep their place in time. sportType is optional; pass an
+// empty string to include all sport types.
 func (db *DB) ForEachPowerStream(ctx context.Context, userID string, from, to time.Time, sportType string, fn func(stream []model.StreamPointLight)) error {
 	sources, err := db.powerStreamSources(ctx, userID, from, to, sportType)
 	if err != nil {
@@ -130,18 +131,18 @@ func (db *DB) ForEachPowerStream(ctx context.Context, userID string, from, to ti
 }
 
 // powerStreamSources lists the activities of a date range that count in records
-// and hold a power sample above 0 W. Only FIT recordings have developer fields. The bound on the
-// sample time only spares the query the older chunks: an activity's window
-// never starts before from. If no sample lies in the window, the loader falls
-// back to all samples; such an activity is listed only when one of them is not
-// older than from.
+// and hold a power sample above 0 W, legs instead of their multisport activity.
+// Only FIT recordings have developer fields. The bound on the sample time only
+// spares the query the older chunks: an activity's window never starts before
+// from. If no sample lies in the window, the loader falls back to all samples;
+// such an activity is listed only when one of them is not older than from.
 // The statement is planned for its values (see queryEffectiveWindow).
 func (db *DB) powerStreamSources(ctx context.Context, userID string, from, to time.Time, sportType string) ([]model.EffectiveStreamSources, error) {
 	rows, err := db.Pool.Query(ctx, effectiveStreamSourcesSelectSQL+effectiveStreamSourcesJoinSQL+`
 		WHERE a.user_id = $1
 		  AND a.started_at >= $2 AND a.started_at <= $3
 		  AND ($4 = '' OR a.sport_type = $4)
-		  AND `+CountedActivitySQL(CountingRecords)+`
+		  AND `+CountedUnitSQL(CountingRecords)+`
 		  AND (EXISTS (
 			SELECT 1 FROM activity_streams p
 			WHERE p.activity_id = a.id AND p.time >= $2 AND p.power_w > 0
@@ -181,26 +182,32 @@ type SportTypeStatRow struct {
 	Count     int     `json:"count"`
 }
 
-// GetSportTypeStats returns the activity count per sport tuple for a user,
-// ordered by count descending. The filters offer the sports it returns, also
-// the filter of the activity list, so activities left out of the statistics are
-// included. When from/to are non-nil, restricts to activities whose start falls
-// in [from, to] (inclusive lower, inclusive upper).
+// GetSportTypeStats returns the number of activities per sport tuple for a user,
+// ordered by count descending. A multisport activity counts once for each sport
+// of its legs and once as multisport, but not for the changes between them. A
+// change that no longer belongs to one counts like any other activity. The
+// filters offer the sports it returns, also the filter of the activity list, so
+// activities left out of the statistics are included. When from/to are non-nil,
+// restricts to activities whose start falls in [from, to] (inclusive lower,
+// inclusive upper); a leg follows its multisport activity.
 func (db *DB) GetSportTypeStats(ctx context.Context, userID string, from, to *time.Time) ([]SportTypeStatRow, error) {
 	args := []any{userID}
-	where := "a.user_id = $1 AND " + visibleActivityFilter
+	period := ""
 	if from != nil {
 		args = append(args, *from)
-		where += fmt.Sprintf(" AND a.started_at >= $%d", len(args))
+		period += fmt.Sprintf(" AND whole.started_at >= $%d", len(args))
 	}
 	if to != nil {
 		args = append(args, *to)
-		where += fmt.Sprintf(" AND a.started_at <= $%d", len(args))
+		period += fmt.Sprintf(" AND whole.started_at <= $%d", len(args))
 	}
-	q := `SELECT sport_type, sub_type, COUNT(*)::int AS count
-		FROM activities a
-		WHERE ` + where + `
-		GROUP BY sport_type, sub_type
+	q := `SELECT a.sport_type, a.sub_type, COUNT(DISTINCT counted.outing_id)::int AS count
+		FROM skadia_counted_activities counted
+		JOIN activities a ON a.id = counted.activity_id
+		JOIN activities whole ON whole.id = counted.outing_id
+		WHERE counted.user_id = $1
+		  AND (counted.is_whole OR a` + hasSportSQL + `)` + period + `
+		GROUP BY a.sport_type, a.sub_type
 		ORDER BY count DESC`
 	rows, err := db.Pool.Query(ctx, q, args...)
 	if err != nil {

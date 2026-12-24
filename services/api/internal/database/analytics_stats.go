@@ -49,7 +49,7 @@ func (db *DB) GetLifetimeStats(ctx context.Context, userID string, filter Outing
 	var s LifetimeStats
 	err := db.withKnownZones(ctx, userID, filter, func(filter OutingFilter) error {
 		query := "WITH " + CountedOutingsSQL(CountingTotals, filter) + fmt.Sprintf(totals, activityLocalDateSQL(""))
-		return db.Pool.QueryRow(ctx, query, filter.queryArgs(userID)...).Scan(
+		return db.Pool.QueryRow(ctx, query, filter.QueryArgs(userID)...).Scan(
 			&s.TotalActivities,
 			&s.TotalDistanceM,
 			&s.TotalElevationM,
@@ -73,7 +73,7 @@ func (db *DB) GetLifetimeStats(ctx context.Context, userID string, filter Outing
 		SELECT COUNT(DISTINCT vc.country_code)
 		FROM units u
 		CROSS JOIN LATERAL unnest(u.visited_country_codes) AS vc(country_code)`
-	if err := db.Pool.QueryRow(ctx, countryQuery, filter.queryArgs(userID)...).Scan(&s.Countries); err != nil {
+	if err := db.Pool.QueryRow(ctx, countryQuery, filter.QueryArgs(userID)...).Scan(&s.Countries); err != nil {
 		return nil, fmt.Errorf("get lifetime countries: %w", err)
 	}
 	return &s, nil
@@ -100,7 +100,7 @@ func (db *DB) GetEddingtonData(ctx context.Context, userID string, metric string
 			SELECT `+value+` AS value
 			FROM outings
 			GROUP BY `+activityLocalDateSQL("")+`
-			ORDER BY value DESC`, filter.queryArgs(userID)...)
+			ORDER BY value DESC`, filter.QueryArgs(userID)...)
 		if err != nil {
 			return err
 		}
@@ -127,7 +127,7 @@ type DistributionRow struct {
 //
 // Distance buckets sort outings. The others group their units, so an outing
 // counts once in every sport, country and gear it has. Transitions are left out
-// by sport and by gear (unitWithSportSQL).
+// by sport and by gear (OutingFilter.UnitWithSportSQL).
 func (db *DB) GetDistribution(ctx context.Context, userID string, distType string, metric string, filter OutingFilter) ([]DistributionRow, error) {
 	countExpr, from := "COUNT(DISTINCT u.outing_id)", "units u"
 	var labelExpr string
@@ -140,7 +140,7 @@ func (db *DB) GetDistribution(ctx context.Context, userID string, distType strin
 		labelExpr = "COALESCE(g.name, 'No Gear')"
 		from += `
 		LEFT JOIN gear g ON g.id = ` + UnitGearSQL("u.id", "u.outing_id") + ` AND g.user_id = $1
-		WHERE ` + unitWithSportSQL
+		WHERE ` + filter.UnitWithSportSQL()
 	case "distance_bucket":
 		countExpr, from = "COUNT(*)", "outings u"
 		labelExpr = `CASE
@@ -155,7 +155,7 @@ func (db *DB) GetDistribution(ctx context.Context, userID string, distType strin
 	default:
 		// "sport"
 		labelExpr = "u.sport_type"
-		from += " WHERE " + unitWithSportSQL
+		from += " WHERE " + filter.UnitWithSportSQL()
 	}
 
 	// Whitelist metric to avoid injection.
@@ -183,7 +183,7 @@ func (db *DB) GetDistribution(ctx context.Context, userID string, distType strin
 		GROUP BY 1
 		ORDER BY value DESC`
 
-	rows, err := db.Pool.Query(ctx, query, filter.queryArgs(userID)...)
+	rows, err := db.Pool.Query(ctx, query, filter.QueryArgs(userID)...)
 	if err != nil {
 		return nil, fmt.Errorf("get distribution (%s/%s): %w", distType, metric, err)
 	}
@@ -264,7 +264,7 @@ func (db *DB) GetActiveDays(ctx context.Context, userID string) ([]time.Time, er
 			WITH `+CountedOutingsSQL(CountingTotals, filter)+`
 			SELECT DISTINCT `+activityLocalDateSQL("")+` AS day
 			FROM outings
-			ORDER BY day`, filter.queryArgs(userID)...)
+			ORDER BY day`, filter.QueryArgs(userID)...)
 		if err != nil {
 			return err
 		}

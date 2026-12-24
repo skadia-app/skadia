@@ -203,13 +203,13 @@ func (db *DB) ReplaceProfileFTP(ctx context.Context, userID string, old, ftp int
 }
 
 // GetMaxHRPercentile returns the 90th percentile of the maximum heart rates of
-// the activities that count in records.
+// the activities that count in records, legs instead of their multisport activity.
 func (db *DB) GetMaxHRPercentile(ctx context.Context, userID string) (int, error) {
 	var maxHR int
 	err := db.Pool.QueryRow(ctx,
 		`SELECT COALESCE(PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY max_heart_rate), 0)::int
 		 FROM activities a WHERE a.user_id = $1 AND max_heart_rate IS NOT NULL AND max_heart_rate > 0
-		   AND `+CountedActivitySQL(CountingRecords),
+		   AND `+CountedUnitSQL(CountingRecords),
 		userID,
 	).Scan(&maxHR)
 	if err != nil {

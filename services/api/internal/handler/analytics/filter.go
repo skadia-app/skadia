@@ -2,7 +2,6 @@ package analytics
 
 import (
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -255,19 +254,6 @@ func splitSportTypeFilter(raw string) ([]string, []string) {
 	return sports, subs
 }
 
-// systemTagSQL is the condition that an activity a has the system tag with the
-// code.
-func systemTagSQL(code string) string {
-	return "a.id IN (SELECT at.activity_id FROM activity_tags at JOIN tags t ON t.id = at.tag_id" +
-		" WHERE t.system_code = '" + code + "' AND t.user_id = $1 AND t.is_system)"
-}
-
-// unitGearSQL is the condition that a unit a was done with one of the gear items
-// in the placeholder gear.
-func unitGearSQL(gear string) string {
-	return database.UnitGearSQL("a.id", "whole.id") + " = ANY(" + gear + "::uuid[])"
-}
-
 // Outings translates the filter for the statistics. Conditions on what was done
 // apply to each unit, so that of a triathlon only the matching legs stay.
 // Conditions on the outing apply to all of it, and limits of distance and
@@ -277,12 +263,7 @@ func (f *AnalyticsFilter) Outings() database.OutingFilter {
 	f.addUnitConditions(&out)
 	f.addOutingConditions(&out)
 
-	if f.DistMin != nil {
-		out.Totals("outing.distance_m >= " + out.Arg(*f.DistMin*1000))
-	}
-	if f.DistMax != nil {
-		out.Totals("outing.distance_m <= " + out.Arg(*f.DistMax*1000))
-	}
+	out.DistanceBetween(f.DistMin, f.DistMax)
 	if f.ElevMin != nil {
 		out.Totals("outing.elevation_gain_m >= " + out.Arg(*f.ElevMin))
 	}
@@ -292,33 +273,14 @@ func (f *AnalyticsFilter) Outings() database.OutingFilter {
 	return out
 }
 
-// addSportCondition keeps the units of one of the sports. The sport multisport
-// stands for all units of multisport activities.
-func (f *AnalyticsFilter) addSportCondition(out *database.OutingFilter) {
-	var sports []string
-	for _, pred := range f.SportPredicates {
-		switch {
-		case pred.SubType != nil:
-			sports = append(sports, "(a.sport_type = "+out.Arg(pred.Sport)+" AND COALESCE(a.sub_type, '') = "+out.Arg(*pred.SubType)+")")
-		case pred.Sport == "multisport":
-			sports = append(sports, database.MultisportUnitSQL)
-		default:
-			sports = append(sports, "a.sport_type = "+out.Arg(pred.Sport))
-		}
-	}
-	if len(sports) == 0 && len(f.SportTypes) > 0 {
-		sports = append(sports, "a.sport_type = ANY("+out.Arg(f.SportTypes)+")")
-		if slices.Contains(f.SportTypes, "multisport") {
-			sports = append(sports, database.MultisportUnitSQL)
-		}
-	}
-	if len(sports) > 0 {
-		out.Units(strings.Join(sports, " OR "))
-	}
-}
-
 func (f *AnalyticsFilter) addUnitConditions(out *database.OutingFilter) {
-	f.addSportCondition(out)
+	sports := f.SportPredicates
+	if len(sports) == 0 {
+		for _, sportType := range f.SportTypes {
+			sports = append(sports, sport.Predicate{Sport: sportType})
+		}
+	}
+	out.Sports(sports)
 	if len(f.SubTypes) > 0 {
 		out.Units("a.sub_type = ANY(" + out.Arg(f.SubTypes) + ")")
 	}
@@ -330,14 +292,10 @@ func (f *AnalyticsFilter) addUnitConditions(out *database.OutingFilter) {
 		out.Units("a.avg_speed_ms >= " + out.Arg(1000.0 / *f.PaceMaxSecKm))
 	}
 	if f.GearID != nil {
-		out.Units(unitGearSQL(out.Arg([]uuid.UUID{*f.GearID})))
+		out.Gear([]uuid.UUID{*f.GearID})
 	}
-	if len(f.IncludeGear) > 0 {
-		out.Units(unitGearSQL(out.Arg(f.IncludeGear)))
-	}
-	if len(f.ExcludeGear) > 0 {
-		out.Units("(" + unitGearSQL(out.Arg(f.ExcludeGear)) + ") IS NOT TRUE")
-	}
+	out.Gear(f.IncludeGear)
+	out.WithoutGear(f.ExcludeGear)
 	if len(f.Intensity) > 0 {
 		out.Units("a.intensity = ANY(" + out.Arg(f.Intensity) + ")")
 	}
@@ -353,15 +311,7 @@ func (f *AnalyticsFilter) addUnitConditions(out *database.OutingFilter) {
 	if f.PowerMax != nil {
 		out.Units("a.avg_power_w <= " + out.Arg(*f.PowerMax))
 	}
-	if f.IsElectric != nil {
-		out.Units("a.is_electric = " + out.Arg(*f.IsElectric))
-	}
-	if f.IsIndoor != nil {
-		out.Units("a.is_indoor = " + out.Arg(*f.IsIndoor))
-	}
-	if f.IsVirtual != nil {
-		out.Units("a.is_virtual = " + out.Arg(*f.IsVirtual))
-	}
+	out.Modifiers(f.IsElectric, f.IsIndoor, f.IsVirtual)
 }
 
 func (f *AnalyticsFilter) addOutingConditions(out *database.OutingFilter) {
@@ -400,24 +350,12 @@ func (f *AnalyticsFilter) addOutingConditions(out *database.OutingFilter) {
 	if len(f.TimeOfDay) > 0 {
 		out.Any("a.time_of_day && " + out.Arg(f.TimeOfDay))
 	}
-	if len(f.Countries) > 0 {
-		out.Any("a.visited_country_codes && " + out.Arg(f.Countries) + "::text[]")
-	}
+	out.Countries(f.Countries)
 	if len(f.Tags) > 0 {
 		out.Any("a.tags && " + out.Arg(f.Tags))
 	}
-	for _, flag := range []struct {
-		want *bool
-		code string
-	}{{f.IsCommute, "is_commute"}, {f.IsRace, "race"}} {
-		switch {
-		case flag.want == nil:
-		case *flag.want:
-			out.Any(systemTagSQL(flag.code))
-		default:
-			out.None(systemTagSQL(flag.code))
-		}
-	}
+	out.Commute(f.IsCommute)
+	out.Race(f.IsRace)
 	// The outing must have all of these tags, each at any of its parts.
 	for _, tag := range f.IncludeTags {
 		out.Any("a.id IN (SELECT at.activity_id FROM activity_tags at WHERE at.tag_id = " + out.Arg(tag) + ")")

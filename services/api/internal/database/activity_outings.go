@@ -21,6 +21,10 @@ type OutingFilter struct {
 	members []memberCondition
 	totals  []string
 	args    []any
+	// transitions is set if the sports select nothing but transitions.
+	transitions bool
+	// only is the placeholder of the outings to read.
+	only string
 	// unknownZones is the placeholder of zones to treat as not recorded.
 	unknownZones string
 }
@@ -66,9 +70,13 @@ func (f *OutingFilter) None(condition string) {
 // those of outings in CountedOutingsSQL, with the alias outing.
 func (f *OutingFilter) Totals(condition string) { f.totals = append(f.totals, condition) }
 
-// queryArgs returns the arguments of a query with this filter: the user, the
+// Only reads just the outings with these ids, which are no legs. For a few of
+// them this is much faster than reading all activities of the user.
+func (f *OutingFilter) Only(ids []string) { f.only = f.Arg(ids) + "::uuid[]" }
+
+// QueryArgs returns the arguments of a query with this filter: the user, the
 // values of the filter, then more. nextArg is the number of the first of more.
-func (f OutingFilter) queryArgs(userID string, more ...any) []any {
+func (f OutingFilter) QueryArgs(userID string, more ...any) []any {
 	return slices.Concat([]any{userID}, f.args, more)
 }
 
@@ -88,11 +96,6 @@ func (db *DB) withKnownZones(ctx context.Context, userID string, filter OutingFi
 	})
 }
 
-// MultisportUnitSQL is the condition on a unit that the sport multisport
-// selects: every leg, and a multisport activity entered without legs. It is for
-// OutingFilter.Units.
-const MultisportUnitSQL = `(a.sport_type = 'multisport' OR whole.id IS NOT NULL)`
-
 // UnitGearSQL returns the id of the primary gear a unit was done with: its own,
 // or else that of its multisport activity, such as the shoes entered for the
 // whole. The arguments are the ids of the unit and of the multisport activity,
@@ -102,15 +105,25 @@ func UnitGearSQL(unit, whole string) string {
 	return "COALESCE(" + fmt.Sprintf(gearOf, unit) + ", " + fmt.Sprintf(gearOf, whole) + ")"
 }
 
-// transitionSport is the sport of the changes between the disciplines of a
-// multisport activity. Their time belongs to the outing, but to no sport
-// (unitWithSportSQL).
+// hasSportSQL is the condition that an activity or a unit is no change between
+// the disciplines of a multisport activity. It follows the alias of the row. The
+// time and the load of such a transition belong to the outing, but to no sport:
+// it holds no records and has no part in averages. The query of the activity
+// clusters in the ML service has the same condition.
+const hasSportSQL = `.sport_type <> '` + transitionSport + `'`
+
+// transitionSport is the sport of the changes between the disciplines.
 const transitionSport = "transition"
 
-// unitWithSportSQL is the condition on a row u of units that it counts for a
-// sport and for gear: it is no transition, unless only transitions are selected.
-const unitWithSportSQL = `(u.sport_type <> '` + transitionSport + `'
-	OR NOT EXISTS (SELECT 1 FROM units WHERE sport_type <> '` + transitionSport + `'))`
+// UnitWithSportSQL is the condition on a row u of units that it counts for a
+// sport, for gear, in averages and among records (hasSportSQL). Transitions do if
+// the filter asks for this sport alone, not if only they are left of an outing.
+func (f OutingFilter) UnitWithSportSQL() string {
+	if f.transitions {
+		return "TRUE"
+	}
+	return "u" + hasSportSQL
+}
 
 // CountedOutingsSQL returns the common table expressions, without WITH, on which
 // all statistics are based. $1 is the id of the user, the arguments of the
@@ -125,7 +138,9 @@ const unitWithSportSQL = `(u.sport_type <> '` + transitionSport + `'
 //     value, since they include the time between the legs, and otherwise from
 //     the sum. Conditions on outings and on their values apply afterwards.
 //   - units has the selected units of these outings: activity id, outing_id,
-//     outing_started_at, sport_type, visited_country_codes and the same values.
+//     outing_started_at, sport_type, sub_type, visited_country_codes, the
+//     stored avg_speed_ms, avg_heart_rate, max_heart_rate and avg_power_w, and
+//     the same values.
 //
 // The net_ values are without the lifts, never below zero per unit. The switch
 // of a multisport activity to keep the lifts applies to its legs.
@@ -142,10 +157,16 @@ func CountedOutingsSQL(area CountingArea, f OutingFilter) string {
 	if f.unknownZones != "" {
 		zone = "CASE WHEN a.timezone <> ALL(" + f.unknownZones + "::text[]) THEN a.timezone END"
 	}
+	countedOnly, activitiesOnly := "", ""
+	if f.only != "" {
+		activitiesOnly = " AND (a.id = ANY(" + f.only + ") OR a.parent_id = ANY(" + f.only + "))"
+		countedOnly = " AND counted.activity_id IN (SELECT a.id FROM activities a WHERE a.user_id = $1" + activitiesOnly + ")"
+	}
 	var sql strings.Builder
 	sql.WriteString(`recordings AS MATERIALIZED (
 		SELECT a.id, COALESCE(whole.id, a.id) AS outing_id, COALESCE(whole.started_at, a.started_at) AS outing_started_at,
-		       a.started_at, ` + zone + ` AS timezone, COALESCE(a.sport_type, 'unknown') AS sport_type, a.visited_country_codes,
+		       a.started_at, ` + zone + ` AS timezone, COALESCE(a.sport_type, 'unknown') AS sport_type, a.sub_type, a.visited_country_codes,
+		       a.avg_speed_ms, a.avg_heart_rate, a.max_heart_rate, a.avg_power_w,
 		       a.elapsed_time_s, a.timer_time_s, a.moving_time_s,
 		       a.distance_m, a.elevation_gain_m, a.elevation_loss_m, a.total_calories, a.tss,
 		       a.lift_count, a.lift_distance_m, a.lift_ascent_m, a.lift_descent_m,
@@ -154,7 +175,7 @@ func CountedOutingsSQL(area CountingArea, f OutingFilter) string {
 		       ` + fmt.Sprintf(net, "elevation_loss_m", "lift_descent_m", "net_elevation_loss_m") + `,
 		       (((a.id, COALESCE(whole.id, a.id)) IN (
 		           SELECT counted.activity_id, counted.outing_id FROM skadia_counted_activities counted
-		           WHERE counted.user_id = $1 AND counted.is_unit AND counted.` + countingAreaColumns[area] + `
+		           WHERE counted.user_id = $1 AND counted.is_unit AND counted.` + countingAreaColumns[area] + countedOnly + `
 		       ))`)
 	for _, condition := range f.units {
 		sql.WriteString("\n\t\t       AND (" + condition + ")")
@@ -172,7 +193,7 @@ func CountedOutingsSQL(area CountingArea, f OutingFilter) string {
 			  AND ` + multisportParentIDSQL + ` IS NOT NULL
 			OFFSET 0
 		) whole ON true
-		WHERE a.user_id = $1
+		WHERE a.user_id = $1` + activitiesOnly + `
 	), outings AS MATERIALIZED (
 		SELECT * FROM (
 			SELECT outing_id AS id, outing_started_at AS started_at,

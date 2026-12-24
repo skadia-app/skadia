@@ -20,7 +20,8 @@ func TestGetHRVCorrelation(t *testing.T) {
 	for _, query := range []string{
 		`INSERT INTO activities (user_id, started_at, timezone, sport_type, tss) VALUES
 			($1, '2026-01-01 18:30Z', '+05:45', 'cycling', 30), ($1, '2026-01-03 00:15Z', '-00:30', 'cycling', 40),
-			($1, '2026-01-02 08:00Z', NULL, 'cycling', 10)`,
+			($1, '2026-01-02 08:00Z', NULL, 'cycling', 10),
+			($1, '2026-01-04 06:00Z', '-12:00', 'cycling', 20)`,
 		`INSERT INTO health_readiness_scores (user_id, calendar_date, hrv_weekly_avg_ms) VALUES ($1, '2026-01-03', 50)`,
 		`INSERT INTO health_snapshots (user_id, measured_at_utc, rmssd_ms, source_type, extra_data) VALUES ($1, '2026-01-04 06:00Z', 47, 'garmin_fit', '{"weekly_avg_ms":49}')`,
 	} {
@@ -34,7 +35,7 @@ func TestGetHRVCorrelation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []HRVCorrelationPoint{{Date: "2026-01-03", RMSSD: 50, DailyTSS: 80}, {Date: "2026-01-04", RMSSD: 49}}
+	want := []HRVCorrelationPoint{{Date: "2026-01-03", RMSSD: 50, DailyTSS: 80}, {Date: "2026-01-04", RMSSD: 49, DailyTSS: 20}}
 	if !slices.Equal(got, want) {
 		t.Errorf("HRV correlation = %v, want %v", got, want)
 	}

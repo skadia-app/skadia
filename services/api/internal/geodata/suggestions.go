@@ -15,7 +15,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 )
 
@@ -80,14 +79,15 @@ func catalogueSuggestions() suggestionCatalogue {
 // catalogue area is being deleted is not listed (a change would answer
 // area_deleting, an add area_exists; it is listed again once the deletion
 // has finished). Only activities with a start position count that are not
-// virtual, not indoor and not the child of another activity, and whose
-// owner is not deleted. The owner's privacy settings hold for every user,
-// adminID included: an activity left out of the heatmap or the places,
-// or one that starts in an active privacy zone of its owner, does not
-// count, and the admin's box spans only the points that count. A point in
-// two polygons (the polygons are buffers and overlap at borders) belongs
-// to the one it lies deepest in, then to the lowest id; a point in none is
-// not counted.
+// virtual and not indoor, and whose owner is not deleted. A multisport
+// activity counts once, at the start of its first part that meets this and
+// is not left out; its own row has no start position. The owner's privacy
+// settings hold for every user, adminID included: an activity left out of
+// the heatmap or the places, or one that starts in an active privacy zone
+// of its owner, does not count, and the admin's box spans only the points
+// that count. A point in two polygons (the polygons are buffers and overlap
+// at borders) belongs to the one it lies deepest in, then to the lowest id;
+// a point in none is not counted.
 //
 // A region is listed when adminID has activities there or at least
 // SuggestionMinOtherUsers other users have. The threshold and every
@@ -122,8 +122,13 @@ const (
 // not count, nor does a start inside one of the owner's active privacy
 // zones (its polygon, else the circle of radius_m around its centre,
 // as the track masking draws it). The zone shapes are built once, so
-// that each point costs a box test against its owner's zones.
-var suggestionPtsSQL = `
+// that each point costs a box test against its owner's zones. Of a
+// multisport activity, the first part is chosen that has a start, is
+// neither virtual nor indoor and is not left out. Only then are the zones
+// checked: if the chosen start lies in one, the activity does not count,
+// although a later part starts elsewhere. A part passed over before that
+// can lie in a zone as well.
+const suggestionPtsSQL = `
 CREATE TEMP TABLE suggestion_pts ON COMMIT DROP AS
 WITH zone AS MATERIALIZED (
 	SELECT z.user_id,
@@ -132,18 +137,19 @@ WITH zone AS MATERIALIZED (
 	  FROM user_privacy_zones z
 	 WHERE z.is_active = true
 )
-SELECT a.id AS aid, a.user_id, a.start_location AS g,
-       floor(ST_X(a.start_location) / $1::float8)::int AS cx, floor(ST_Y(a.start_location) / $1::float8)::int AS cy
-  FROM activities a
-  JOIN users u ON u.id = a.user_id AND u.deleted_at IS NULL
- WHERE a.start_location IS NOT NULL
-   AND NOT a.is_virtual
-   AND a.is_indoor IS NOT TRUE
-   AND a.parent_id IS NULL
-   AND ` + database.CountedActivitySQL(database.CountingPlaces) + `
-   AND ` + database.CountedActivitySQL(database.CountingHeatmap) + `
-   AND NOT EXISTS (SELECT 1 FROM zone z
-                    WHERE z.user_id = a.user_id AND z.g && a.start_location AND ST_Intersects(z.g, a.start_location))`
+SELECT s.aid, s.user_id, s.g, floor(ST_X(s.g) / $1::float8)::int AS cx, floor(ST_Y(s.g) / $1::float8)::int AS cy
+  FROM (SELECT DISTINCT ON (counted.outing_id) counted.outing_id AS aid, a.user_id, a.start_location AS g
+          FROM activities a
+          JOIN users u ON u.id = a.user_id AND u.deleted_at IS NULL
+          JOIN skadia_counted_activities counted
+            ON counted.activity_id = a.id AND counted.user_id IS NOT DISTINCT FROM a.user_id
+         WHERE a.start_location IS NOT NULL
+           AND NOT a.is_virtual
+           AND a.is_indoor IS NOT TRUE
+           AND counted.is_unit AND counted.in_places AND counted.in_heatmap
+         ORDER BY counted.outing_id, a.started_at, a.id) s
+ WHERE NOT EXISTS (SELECT 1 FROM zone z
+                    WHERE z.user_id = s.user_id AND z.g && s.g AND ST_Intersects(z.g, s.g))`
 
 // The steps fill temporary tables (dropped with the transaction) and
 // ANALYZE them, so that the planner sees real row counts: the counts of

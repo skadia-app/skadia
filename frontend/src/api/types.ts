@@ -75,6 +75,18 @@ export interface FusionMembership {
   field_key: string
 }
 
+/**
+ * The values of the legs of a multisport activity that count in statistics, lifts
+ * included. They differ from its own if a leg is left out. `count` is 0 if none counts.
+ */
+interface CountedTotals {
+  count: number
+  distance_m?: number
+  elapsed_time_s?: number
+  moving_time_s?: number
+  elevation_gain_m?: number
+}
+
 export interface Activity {
   id: string
   user_id: string
@@ -92,6 +104,8 @@ export interface Activity {
   is_commute: boolean
   exclude_from_heatmap: boolean
   exclude_from_stats: boolean
+  /** In lists, for an activity with legs. */
+  counted_totals?: CountedTotals
   started_at: string
   ended_at?: string
   elapsed_time_s: number

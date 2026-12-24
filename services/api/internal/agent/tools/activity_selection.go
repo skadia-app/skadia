@@ -10,7 +10,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
@@ -207,30 +206,10 @@ func resolveActivitySelectionIDs(ctx context.Context, pool *pgxpool.Pool, userID
 }
 
 // buildActivitySelectionPlan selects the activities a search finds and a write
-// tool changes: every visible one, also those left out of the statistics.
+// tool changes: every visible one, also those left out of the statistics, a
+// multisport activity and each of its legs on their own. For sums see
+// activityOutingFilter.
 func buildActivitySelectionPlan(userID string, criteria activitySelectionCriteria, now time.Time) (*activitySelectionPlan, error) {
-	plan, err := buildActivityCriteriaPlan(userID, criteria, now)
-	if err != nil {
-		return nil, err
-	}
-	plan.Conditions = visibleUnlessNamed(plan.Conditions, len(plan.Criteria.ActivityIDs) > 0)
-	return plan, nil
-}
-
-// buildActivityCountingPlan selects the activities that count in an area, like
-// the matching statistic of the app.
-func buildActivityCountingPlan(userID string, area database.CountingArea, criteria activitySelectionCriteria, now time.Time) (*activitySelectionPlan, error) {
-	plan, err := buildActivityCriteriaPlan(userID, criteria, now)
-	if err != nil {
-		return nil, err
-	}
-	plan.Conditions = append(plan.Conditions, database.CountedActivitySQL(area))
-	return plan, nil
-}
-
-// buildActivityCriteriaPlan holds the criteria alone. Callers decide whether
-// the activities have to be visible or to count.
-func buildActivityCriteriaPlan(userID string, criteria activitySelectionCriteria, now time.Time) (*activitySelectionPlan, error) {
 	normalized, err := normalizeActivitySelectionCriteria(criteria)
 	if err != nil {
 		return nil, err
@@ -242,33 +221,13 @@ func buildActivityCriteriaPlan(userID string, criteria activitySelectionCriteria
 		params = append(params, normalized.ActivityIDs)
 		conditions = append(conditions, fmt.Sprintf("a.id::text = ANY($%d)", len(params)))
 	}
-
-	defaultDaysApplied := false
-	hasExplicitTimeBound := normalized.Days != nil || normalized.DateFrom != "" || normalized.DateTo != ""
-	if len(normalized.ActivityIDs) == 0 && !hasExplicitTimeBound && !normalized.AllHistory {
-		defaultDays := defaultActivitySelectionDays
-		normalized.Days = &defaultDays
-		defaultDaysApplied = true
+	period, defaultDaysApplied, err := resolveActivityPeriod(&normalized, now)
+	if err != nil {
+		return nil, err
 	}
-	if normalized.Days != nil {
-		params = append(params, sinceDate(now, *normalized.Days))
-		conditions = append(conditions, fmt.Sprintf("a.started_at >= $%d", len(params)))
-	}
-	if normalized.DateFrom != "" {
-		from, err := parseDateOnly(normalized.DateFrom)
-		if err != nil {
-			return nil, fmt.Errorf("invalid date_from %q: %w", normalized.DateFrom, err)
-		}
-		params = append(params, from)
-		conditions = append(conditions, fmt.Sprintf("a.started_at >= $%d", len(params)))
-	}
-	if normalized.DateTo != "" {
-		to, err := parseDateOnly(normalized.DateTo)
-		if err != nil {
-			return nil, fmt.Errorf("invalid date_to %q: %w", normalized.DateTo, err)
-		}
-		params = append(params, to.AddDate(0, 0, 1))
-		conditions = append(conditions, fmt.Sprintf("a.started_at < $%d", len(params)))
+	for _, bound := range period {
+		params = append(params, bound.at)
+		conditions = append(conditions, fmt.Sprintf("a.started_at %s $%d", bound.operator, len(params)))
 	}
 
 	conditions, params = applyActivityFilters(conditions, params, ActivityFilters{
@@ -308,10 +267,46 @@ func buildActivityCriteriaPlan(userID string, criteria activitySelectionCriteria
 	return &activitySelectionPlan{
 		Criteria:            normalized,
 		CriteriaForResponse: activitySelectionCriteriaResponse(normalized, defaultDaysApplied),
-		Conditions:          conditions,
+		Conditions:          visibleUnlessNamed(conditions, len(normalized.ActivityIDs) > 0),
 		Params:              params,
 		DefaultDaysApplied:  defaultDaysApplied,
 	}, nil
+}
+
+// periodBound limits the start of an activity.
+type periodBound struct {
+	operator string
+	at       time.Time
+}
+
+// resolveActivityPeriod returns the limits of the criteria on the start. Without
+// any it sets the default number of days, unless activities are named or the
+// whole history is wanted.
+func resolveActivityPeriod(criteria *activitySelectionCriteria, now time.Time) (bounds []periodBound, defaultDaysApplied bool, err error) {
+	hasExplicitTimeBound := criteria.Days != nil || criteria.DateFrom != "" || criteria.DateTo != ""
+	if len(criteria.ActivityIDs) == 0 && !hasExplicitTimeBound && !criteria.AllHistory {
+		defaultDays := defaultActivitySelectionDays
+		criteria.Days = &defaultDays
+		defaultDaysApplied = true
+	}
+	if criteria.Days != nil {
+		bounds = append(bounds, periodBound{">=", sinceDate(now, *criteria.Days)})
+	}
+	if criteria.DateFrom != "" {
+		from, err := parseDateOnly(criteria.DateFrom)
+		if err != nil {
+			return nil, false, fmt.Errorf("invalid date_from %q: %w", criteria.DateFrom, err)
+		}
+		bounds = append(bounds, periodBound{">=", from})
+	}
+	if criteria.DateTo != "" {
+		to, err := parseDateOnly(criteria.DateTo)
+		if err != nil {
+			return nil, false, fmt.Errorf("invalid date_to %q: %w", criteria.DateTo, err)
+		}
+		bounds = append(bounds, periodBound{"<", to.AddDate(0, 0, 1)})
+	}
+	return bounds, defaultDaysApplied, nil
 }
 
 func normalizeActivitySelectionCriteria(criteria activitySelectionCriteria) (activitySelectionCriteria, error) {

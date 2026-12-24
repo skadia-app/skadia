@@ -19,10 +19,10 @@ const storedTrainingLoadFilter = `a.computed_tss IS NOT NULL
 		  AND NOT (a.rule_unavailable_sources && ARRAY['load','totals'])`
 
 // trainingLoadFilter selects the activities, aliased as a, whose load counts in
-// the training load curve.
+// the training load curve. The load of a multisport activity is that of its legs.
 var trainingLoadFilter = storedTrainingLoadFilter + `
 		  AND a.computed_tss > 0
-		  AND ` + CountedActivitySQL(CountingLoad)
+		  AND ` + CountedUnitSQL(CountingLoad)
 
 // ActivityDay returns the calendar day (YYYY-MM-DD) of startedAt in the
 // activity's recorded zone, else in the account zone. An empty activityID

@@ -1,0 +1,109 @@
+package database
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/google/uuid"
+
+	"github.com/skadia-app/skadia/services/api/internal/sport"
+)
+
+// The conditions on what a user did, as the statistics and the assistant both
+// offer them. Each method decides whether the condition selects units or whole
+// outings. A nil or empty argument selects everything.
+
+// Sports keeps the units of one of the sports. A sport without a sub type
+// includes all of them, an empty sub type stands for activities without one. The
+// sport multisport stands for all units of multisport activities.
+func (f *OutingFilter) Sports(sports []sport.Predicate) {
+	var conditions []string
+	for _, wanted := range sports {
+		switch {
+		case wanted.SubType != nil:
+			conditions = append(conditions, "(a.sport_type = "+f.Arg(wanted.Sport)+" AND COALESCE(a.sub_type, '') = "+f.Arg(*wanted.SubType)+")")
+		case wanted.Sport == "multisport":
+			// Every leg, and a multisport activity entered without legs.
+			conditions = append(conditions, `(a.sport_type = 'multisport' OR whole.id IS NOT NULL)`)
+		default:
+			conditions = append(conditions, "a.sport_type = "+f.Arg(wanted.Sport))
+		}
+	}
+	if len(conditions) > 0 {
+		f.transitions = !slices.ContainsFunc(sports, func(wanted sport.Predicate) bool { return wanted.Sport != transitionSport })
+		f.Units(strings.Join(conditions, " OR "))
+	}
+}
+
+// Gear keeps the units done with one of the gear items (UnitGearSQL).
+func (f *OutingFilter) Gear(items []uuid.UUID) {
+	if len(items) > 0 {
+		f.Units(UnitGearSQL("a.id", "whole.id") + " = ANY(" + f.Arg(items) + "::uuid[])")
+	}
+}
+
+// WithoutGear keeps the units done with none of the gear items.
+func (f *OutingFilter) WithoutGear(items []uuid.UUID) {
+	if len(items) > 0 {
+		f.Units("(" + UnitGearSQL("a.id", "whole.id") + " = ANY(" + f.Arg(items) + "::uuid[])) IS NOT TRUE")
+	}
+}
+
+// Modifiers keeps the units that are, or are not, electric, indoor and virtual.
+func (f *OutingFilter) Modifiers(electric, indoor, virtual *bool) {
+	for _, flag := range []struct {
+		column string
+		want   *bool
+	}{{"is_electric", electric}, {"is_indoor", indoor}, {"is_virtual", virtual}} {
+		if flag.want != nil {
+			f.Units("a." + flag.column + " = " + f.Arg(*flag.want))
+		}
+	}
+}
+
+// Commute keeps the outings that are a commute at any of their parts, or at
+// none. The flag sets the system tag, but not the other way round, and an account
+// can lack the tag.
+func (f *OutingFilter) Commute(want *bool) {
+	f.anyOrNone("a.is_commute OR "+systemTagSQL("is_commute"), want)
+}
+
+// Race keeps the outings with the system tag for a race at any of their parts, or
+// at none.
+func (f *OutingFilter) Race(want *bool) { f.anyOrNone(systemTagSQL("race"), want) }
+
+// systemTagSQL is the condition that an activity a has the system tag with the
+// code.
+func systemTagSQL(code string) string {
+	return "a.id IN (SELECT at.activity_id FROM activity_tags at JOIN tags t ON t.id = at.tag_id" +
+		" WHERE t.system_code = '" + code + "' AND t.user_id = $1 AND t.is_system)"
+}
+
+func (f *OutingFilter) anyOrNone(condition string, want *bool) {
+	switch {
+	case want == nil:
+	case *want:
+		f.Any(condition)
+	default:
+		f.None(condition)
+	}
+}
+
+// Countries keeps the outings that visited one of the countries (ISO 3166-1
+// alpha-2, upper case).
+func (f *OutingFilter) Countries(codes []string) {
+	if len(codes) > 0 {
+		f.Any("a.visited_country_codes && " + f.Arg(codes) + "::text[]")
+	}
+}
+
+// DistanceBetween limits what the selected units of an outing add up to, in
+// kilometres.
+func (f *OutingFilter) DistanceBetween(minKM, maxKM *float64) {
+	if minKM != nil {
+		f.Totals("outing.distance_m >= " + f.Arg(*minKM*1000))
+	}
+	if maxKM != nil {
+		f.Totals("outing.distance_m <= " + f.Arg(*maxKM*1000))
+	}
+}

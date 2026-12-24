@@ -21,8 +21,8 @@ func TestCountingConditionsWithoutStatistics(t *testing.T) {
 	}
 	defer tx.Rollback(t.Context()) //nolint:errcheck
 	// Not committed, so no automatic ANALYZE sees them.
-	if _, err := tx.Exec(t.Context(), `INSERT INTO activities (user_id, sport_type, started_at, computed_tss, has_gps)
-		SELECT $1, 'cycling', $2::timestamptz + n * interval '1 day', 50, true FROM generate_series(1, $3::int) n`,
+	if _, err := tx.Exec(t.Context(), `INSERT INTO activities (user_id, sport_type, started_at, computed_tss, tss, has_gps)
+		SELECT $1, 'cycling', $2::timestamptz + n * interval '1 day', 50, 50, true FROM generate_series(1, $3::int) n`,
 		f.userID, time.Date(2024, 1, 1, 8, 0, 0, 0, time.UTC), activities); err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,35 @@ func TestCountingConditionsWithoutStatistics(t *testing.T) {
 	check("visible", VisibleActivitySQL())
 	check("counted", CountedActivitySQL(CountingLoad))
 	check("counted, whole pool", countedActivitiesOfUserSQL(CountingLoad, "$1"))
+	check("units", CountedUnitSQL(CountingLoad))
+	check("units, whole pool", countedUnitsOfUserSQL(CountingLoad, "$1"))
 	check("contributes to places", contributesToPlacesSQL("$1"))
+
+	hrv, err := tx.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sql := range []string{
+		`INSERT INTO activities (user_id, sport_type, started_at, tss)
+			SELECT user_id, sport_type, started_at, 50 FROM activities, generate_series(1, 9) WHERE user_id = $1`,
+		`INSERT INTO health_readiness_scores (user_id, calendar_date, hrv_weekly_avg_ms)
+			SELECT DISTINCT user_id, started_at::date + 1, 50 FROM activities WHERE user_id = $1`,
+	} {
+		if _, err := hrv.Exec(t.Context(), sql, f.userID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start, days := time.Now(), 0
+	if err := hrv.QueryRow(t.Context(), `SELECT count(*) FROM (`+hrvCorrelationQuery()+`) d(day, rmssd, tss) WHERE tss = 500`,
+		f.userID, "2024-01-01", "2025-12-31", "UTC").Scan(&days); err != nil {
+		t.Fatalf("load before each HRV day: %v after %v", err, time.Since(start))
+	}
+	if days != activities {
+		t.Errorf("load before %d HRV days, want %d", days, activities)
+	}
+	if err := hrv.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	outings := func(name string) {
 		t.Helper()
 		start := time.Now()
@@ -76,6 +104,31 @@ func TestCountingConditionsWithoutStatistics(t *testing.T) {
 		t.Fatal(err)
 	}
 	outings("outings")
+	var some OutingFilter
+	ids := []string{}
+	if err := tx.QueryRow(t.Context(), `SELECT array_agg(id::text) FROM (
+		SELECT id FROM activities WHERE user_id = $1 AND parent_id IS NULL ORDER BY id LIMIT 100) a`, f.userID).Scan(&ids); err != nil {
+		t.Fatal(err)
+	}
+	some.Only(ids)
+	var n, legs int
+	if err := tx.QueryRow(t.Context(), `WITH `+CountedOutingsSQL(CountingTotals, some)+`
+		SELECT (SELECT count(*) FROM outings), (SELECT count(*) FROM units WHERE id <> outing_id)`, some.QueryArgs(f.userID)...).Scan(&n, &legs); err != nil {
+		t.Fatalf("some outings: %v", err)
+	}
+	if n != len(ids) || legs != len(ids) {
+		t.Errorf("%d outings with %d legs, want %d with one each", n, legs, len(ids))
+	}
+	var device string
+	if err := tx.QueryRow(t.Context(), `INSERT INTO devices (user_id, type, manufacturer) VALUES ($1, 'recorder', 'Example') RETURNING id::text`, f.userID).Scan(&device); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(t.Context(), `UPDATE activities SET recording_device_id = $2 WHERE user_id = $1`, f.userID, device); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := scanHWDevice(tx.QueryRow(t.Context(), hwDevicesSQL("d.id = $1"), device)); err != nil || d == nil || d.ActivityCount != activities {
+		t.Fatalf("activities of the device: %+v, %v; want %d", d, err, activities)
+	}
 	if _, err := tx.Exec(t.Context(), `SET LOCAL ROLE `+pgx.Identifier{role}.Sanitize()); err != nil {
 		t.Fatal(err)
 	}

@@ -16,11 +16,14 @@ SELECT a.id,
 FROM activities a
 JOIN users u ON u.id = a.user_id
 WHERE a.user_id = $1::uuid AND a.elapsed_time_s > 0
-    -- Only activities that count in the statistics, each recording once.
+    -- Only activities that count in the statistics, each recording once. The
+    -- legs of a multisport activity are samples, not the whole and not the
+    -- changes between the disciplines (hasSportSQL in the API).
+    AND a.sport_type <> 'transition'
     AND EXISTS (
         SELECT 1 FROM skadia_counted_activities counted
         WHERE counted.activity_id = a.id AND counted.user_id IS NOT DISTINCT FROM a.user_id
-          AND counted.in_totals
+          AND counted.is_unit AND counted.in_totals
     )
 ORDER BY a.started_at DESC, a.id
 LIMIT 2000

@@ -44,20 +44,25 @@ type HRVCorrelationPoint struct {
 	DailyTSS float64 `json:"daily_tss"`
 }
 
+// hrvCorrelationQuery adds up the load of each day once and joins the days, not
+// the activities, with the HRV. The bounds on the start leave room for every time
+// zone.
 func hrvCorrelationQuery() string {
 	return `
-		SELECT
-			h.calendar_date         AS date,
-			h.weekly_avg_ms         AS rmssd,
-			COALESCE(SUM(a.tss), 0) AS daily_tss
+		WITH load AS MATERIALIZED (
+			SELECT ` + activityLocalDateSQL("a") + ` AS day, SUM(a.tss) AS tss
+			FROM activities a
+			WHERE a.user_id = $1::uuid
+			  AND a.started_at >= ($2::date - 2)::timestamp AT TIME ZONE 'UTC'
+			  AND a.started_at < ($3::date + 1)::timestamp AT TIME ZONE 'UTC'
+			  AND ` + countedUnitsOfUserSQL(CountingLoad, "$1::uuid") + `
+			GROUP BY day
+		)
+		SELECT h.calendar_date, h.weekly_avg_ms, COALESCE(load.tss, 0)
 		FROM health_hrv_days($1::uuid, $2::date, $3::date, $4) h
-		LEFT JOIN activities a
-			ON  a.user_id = $1::uuid
-			AND ` + activityLocalDateSQL("a") + ` = h.calendar_date - INTERVAL '1 day'
-			AND ` + CountedActivitySQL(CountingLoad) + `
+		LEFT JOIN load ON load.day = h.calendar_date - 1
 		WHERE h.weekly_avg_ms IS NOT NULL
-		GROUP BY h.calendar_date, h.weekly_avg_ms
-		ORDER BY date
+		ORDER BY h.calendar_date
 	`
 }
 

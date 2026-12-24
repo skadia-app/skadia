@@ -33,24 +33,14 @@ var metricUnits = map[string]string{
 	"avg_power":       "W",
 }
 
-var metricSQL = map[string]string{
-	"total_distance":  "COALESCE(SUM(distance_m), 0) / 1000.0 AS value",
-	"total_duration":  "COALESCE(SUM(elapsed_time_s), 0) / 3600.0 AS value",
-	"count":           "COUNT(*) AS value",
-	"avg_heart_rate":  "ROUND(AVG(avg_heart_rate)::numeric, 1)::float8 AS value",
-	"total_elevation": "COALESCE(SUM(elevation_gain_m), 0) AS value",
-	"avg_distance":    "ROUND((COALESCE(AVG(distance_m), 0) / 1000.0)::numeric, 2)::float8 AS value",
-	"avg_speed":       "ROUND((COALESCE(AVG(avg_speed_ms), 0) * 3.6)::numeric, 2)::float8 AS value",
-	"avg_power":       "ROUND(COALESCE(AVG(avg_power_w), 0)::numeric, 1)::float8 AS value",
-}
-
+// recordOrderSQL ranks the rows of units in database.CountedOutingsSQL.
 var recordOrderSQL = map[string]string{
-	"longest_distance":  "a.distance_m DESC NULLS LAST",
-	"longest_duration":  "a.elapsed_time_s DESC NULLS LAST",
-	"most_elevation":    "a.elevation_gain_m DESC NULLS LAST",
-	"highest_avg_speed": "a.avg_speed_ms DESC NULLS LAST",
-	"highest_avg_power": "a.avg_power_w DESC NULLS LAST",
-	"highest_hr":        "a.max_heart_rate DESC NULLS LAST, a.avg_heart_rate DESC NULLS LAST",
+	"longest_distance":  "distance_m DESC NULLS LAST",
+	"longest_duration":  "elapsed_time_s DESC NULLS LAST",
+	"most_elevation":    "elevation_gain_m DESC NULLS LAST",
+	"highest_avg_speed": "avg_speed_ms DESC NULLS LAST",
+	"highest_avg_power": "avg_power_w DESC NULLS LAST",
+	"highest_hr":        "max_heart_rate DESC NULLS LAST, avg_heart_rate DESC NULLS LAST",
 }
 
 var recordValueSQL = map[string]string{
@@ -185,7 +175,7 @@ func ActivityTools() []*Tool {
 	tools := []*Tool{
 		{
 			Name:        "query_activities",
-			Description: "List recent activities with optional date, sport, modifier, distance, title, gear, tag, and sort filters. Those marked excluded_from_stats do not count in totals.",
+			Description: "List recent activities with optional date, sport, modifier, distance, title, gear, tag, and sort filters. For totals use aggregate_stats: rows include multisport legs and those marked excluded_from_stats.",
 			InputSchema: json.RawMessage(`{"type":"object","properties":{"sport_query":{"type":"string","description":"Sport, preferably as canonical key (e.g. cycling, running, hiking, swimming); the user's wording also works"},"sport_type":{"type":"string"},"sub_type":{"type":"string"},"days":{"type":"integer","minimum":1},"date_from":{"type":"string","format":"date"},"date_to":{"type":"string","format":"date"},"limit":{"type":"integer","minimum":1,"maximum":50},"sort_by":{"type":"string","enum":["date","distance","duration","hr","elevation"]},"min_distance_km":{"type":"number","minimum":0},"max_distance_km":{"type":"number","minimum":0},"title_search":{"type":"string"},"gear_id":{"type":"string","format":"uuid"},"tag_name":{"type":"string"},"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"},"country_codes":{"type":"array","items":{"type":"string","pattern":"^[A-Za-z]{2}$"}}},"additionalProperties":false}`),
 			Permission:  PermissionRead,
 			IsUserOwned: true,
@@ -194,7 +184,7 @@ func ActivityTools() []*Tool {
 		PreviewActivitySelectionTool(),
 		{
 			Name:        "aggregate_stats",
-			Description: "Aggregate activity metrics over a recent period, optionally grouped by time or sport. Leaves out activities excluded from statistics.",
+			Description: "Aggregate activity metrics, optionally grouped by time or sport. Leaves out activities excluded from statistics; a multisport activity counts once.",
 			InputSchema: json.RawMessage(`{"type":"object","properties":{"metric":{"type":"string","enum":["total_distance","total_duration","count","avg_heart_rate","total_elevation","avg_distance","avg_speed","avg_power"]},"sport_query":{"type":"string","description":"Sport, preferably as canonical key (e.g. cycling, running, hiking); the user's wording also works"},"sport_type":{"type":"string"},"sub_type":{"type":"string"},"days":{"type":"integer","minimum":1},"date_from":{"type":"string","format":"date"},"date_to":{"type":"string","format":"date"},"all_history":{"type":"boolean"},"group_by":{"type":"string","enum":["none","week","month","sport","sport_tuple"]},"min_distance_km":{"type":"number","minimum":0},"max_distance_km":{"type":"number","minimum":0},"title_search":{"type":"string"},"gear_id":{"type":"string","format":"uuid"},"tag_name":{"type":"string"},"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"},"country_codes":{"type":"array","items":{"type":"string","pattern":"^[A-Za-z]{2}$"}}},"additionalProperties":false}`),
 			Permission:  PermissionRead,
 			IsUserOwned: true,
@@ -202,7 +192,7 @@ func ActivityTools() []*Tool {
 		},
 		{
 			Name:        "aggregate_time_series",
-			Description: "Aggregate user-owned activity metrics into day, week, month, or year buckets for trend questions. Leaves out activities excluded from statistics.",
+			Description: "Aggregate activity metrics into day, week, month, or year buckets for trend questions. Leaves out activities excluded from statistics; a multisport activity counts once.",
 			InputSchema: json.RawMessage(`{"type":"object","properties":{"metric":{"type":"string","enum":["total_distance","total_duration","count","avg_heart_rate","total_elevation","avg_distance","avg_speed","avg_power"]},"bucket":{"type":"string","enum":["day","week","month","year"]},"sport_query":{"type":"string","description":"Sport, preferably as canonical key (e.g. cycling, running, hiking); the user's wording also works"},"sport_type":{"type":"string"},"sub_type":{"type":"string"},"days":{"type":"integer","minimum":1},"date_from":{"type":"string","format":"date"},"date_to":{"type":"string","format":"date"},"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"},"country_codes":{"type":"array","items":{"type":"string","pattern":"^[A-Za-z]{2}$"}}},"additionalProperties":false}`),
 			Permission:  PermissionRead,
 			IsUserOwned: true,
@@ -210,7 +200,7 @@ func ActivityTools() []*Tool {
 		},
 		{
 			Name:        "query_records",
-			Description: "Find top activities by distance, duration, elevation, speed, power, or heart rate with reusable sport/date/gear/tag filters. Leaves out activities excluded from statistics.",
+			Description: "Find top activities by distance, duration, elevation, speed, power, or heart rate with sport/date/gear/tag filters. Leaves out activities excluded from statistics; ranks the legs of a multisport activity, not the whole.",
 			InputSchema: json.RawMessage(`{"type":"object","properties":{"record_type":{"type":"string","enum":["longest_distance","longest_duration","most_elevation","highest_avg_speed","highest_avg_power","highest_hr"]},"sport_query":{"type":"string","description":"Sport, preferably as canonical key (e.g. cycling, running, hiking); the user's wording also works"},"sport_type":{"type":"string"},"sub_type":{"type":"string"},"days":{"type":"integer","minimum":1},"date_from":{"type":"string","format":"date"},"date_to":{"type":"string","format":"date"},"all_history":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":20},"min_distance_km":{"type":"number","minimum":0},"max_distance_km":{"type":"number","minimum":0},"title_search":{"type":"string"},"gear_id":{"type":"string","format":"uuid"},"tag_name":{"type":"string"},"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"},"country_codes":{"type":"array","items":{"type":"string","pattern":"^[A-Za-z]{2}$"}}},"additionalProperties":false}`),
 			Permission:  PermissionRead,
 			IsUserOwned: true,
@@ -218,7 +208,7 @@ func ActivityTools() []*Tool {
 		},
 		{
 			Name:        "compare_periods",
-			Description: "Compare count, distance, duration, heart rate, and elevation between two date ranges. Leaves out activities excluded from statistics.",
+			Description: "Compare count, distance, duration, heart rate, and elevation of two date ranges. Leaves out activities excluded from statistics; a multisport activity counts once.",
 			InputSchema: json.RawMessage(`{"type":"object","required":["period1_start","period1_end","period2_start","period2_end"],"properties":{"period1_start":{"type":"string","format":"date"},"period1_end":{"type":"string","format":"date"},"period2_start":{"type":"string","format":"date"},"period2_end":{"type":"string","format":"date"},"sport_query":{"type":"string","description":"Sport, preferably as canonical key (e.g. cycling, running, hiking); the user's wording also works"},"sport_type":{"type":"string"},"sub_type":{"type":"string"},"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"},"country_codes":{"type":"array","items":{"type":"string","pattern":"^[A-Za-z]{2}$"}}},"additionalProperties":false}`),
 			Permission:  PermissionRead,
 			IsUserOwned: true,
@@ -425,155 +415,6 @@ func buildQueryActivitiesSQL(userID string, args queryActivitiesArgs, now time.T
 	return sql, plan.Params, nil
 }
 
-func buildAggregateStatsSQL(userID string, args aggregateStatsArgs, now time.Time) (string, []any, error) {
-	plan, err := buildActivityCountingPlan(userID, database.CountingTotals, activitySelectionCriteria{
-		SportQuery:    args.SportQuery,
-		SportType:     args.SportType,
-		SubType:       args.SubType,
-		Days:          args.Days,
-		DateFrom:      args.DateFrom,
-		DateTo:        args.DateTo,
-		AllHistory:    args.AllHistory,
-		MinDistanceKM: args.MinDistanceKM,
-		MaxDistanceKM: args.MaxDistanceKM,
-		TitleSearch:   args.TitleSearch,
-		GearID:        args.GearID,
-		TagName:       args.TagName,
-		IsElectric:    args.IsElectric,
-		IsIndoor:      args.IsIndoor,
-		IsVirtual:     args.IsVirtual,
-		IsCommute:     args.IsCommute,
-		CountryCodes:  args.CountryCodes,
-	}, now)
-	if err != nil {
-		return "", nil, err
-	}
-	where := strings.Join(plan.Conditions, " AND ")
-	aggExpr := metricSQL[args.metric()]
-	switch args.groupBy() {
-	case "week":
-		return fmt.Sprintf("SELECT date_trunc('week', a.started_at)::date AS period, %s FROM activities a WHERE %s GROUP BY period ORDER BY period", aggExpr, where), plan.Params, nil
-	case "month":
-		return fmt.Sprintf("SELECT date_trunc('month', a.started_at)::date AS period, %s FROM activities a WHERE %s GROUP BY period ORDER BY period", aggExpr, where), plan.Params, nil
-	case "sport":
-		return fmt.Sprintf("SELECT a.sport_type AS period, %s FROM activities a WHERE %s GROUP BY a.sport_type ORDER BY value DESC", aggExpr, where), plan.Params, nil
-	case "sport_tuple":
-		periodExpr := "CASE WHEN a.sub_type IS NULL OR a.sub_type = '' THEN a.sport_type ELSE a.sport_type || '/' || a.sub_type END AS period"
-		return fmt.Sprintf("SELECT %s, a.sport_type, a.sub_type, %s FROM activities a WHERE %s GROUP BY a.sport_type, a.sub_type ORDER BY value DESC", periodExpr, aggExpr, where), plan.Params, nil
-	default:
-		return fmt.Sprintf("SELECT %s, COUNT(*) AS activity_count FROM activities a WHERE %s", aggExpr, where), plan.Params, nil
-	}
-}
-
-func buildAggregateTimeSeriesSQL(userID string, args aggregateTimeSeriesArgs, now time.Time) (string, []any, map[string]any, error) {
-	days := args.Days
-	if days == nil && args.DateFrom == "" && args.DateTo == "" {
-		defaultDays := 365
-		days = &defaultDays
-	}
-	plan, err := buildActivityCountingPlan(userID, database.CountingTotals, activitySelectionCriteria{
-		SportQuery:   args.SportQuery,
-		SportType:    args.SportType,
-		SubType:      args.SubType,
-		Days:         days,
-		DateFrom:     args.DateFrom,
-		DateTo:       args.DateTo,
-		IsElectric:   args.IsElectric,
-		IsIndoor:     args.IsIndoor,
-		IsVirtual:    args.IsVirtual,
-		IsCommute:    args.IsCommute,
-		CountryCodes: args.CountryCodes,
-	}, now)
-	if err != nil {
-		return "", nil, nil, err
-	}
-	aggExpr := metricSQL[args.metric()]
-	where := strings.Join(plan.Conditions, " AND ")
-	sql := fmt.Sprintf("SELECT date_trunc('%s', a.started_at)::date AS period, %s, COUNT(*) AS activity_count FROM activities a WHERE %s GROUP BY period ORDER BY period", args.bucket(), aggExpr, where)
-	return sql, plan.Params, plan.CriteriaForResponse, nil
-}
-
-func buildQueryRecordsSQL(userID string, args queryRecordsArgs, now time.Time) (string, []any, map[string]any, error) {
-	days := args.Days
-	if days == nil && args.DateFrom == "" && args.DateTo == "" && !args.AllHistory {
-		defaultDays := 365
-		days = &defaultDays
-	}
-	plan, err := buildActivityCountingPlan(userID, database.CountingRecords, activitySelectionCriteria{
-		SportQuery:    args.SportQuery,
-		SportType:     args.SportType,
-		SubType:       args.SubType,
-		Days:          days,
-		DateFrom:      args.DateFrom,
-		DateTo:        args.DateTo,
-		AllHistory:    args.AllHistory,
-		MinDistanceKM: args.MinDistanceKM,
-		MaxDistanceKM: args.MaxDistanceKM,
-		TitleSearch:   args.TitleSearch,
-		GearID:        args.GearID,
-		TagName:       args.TagName,
-		IsElectric:    args.IsElectric,
-		IsIndoor:      args.IsIndoor,
-		IsVirtual:     args.IsVirtual,
-		IsCommute:     args.IsCommute,
-		CountryCodes:  args.CountryCodes,
-	}, now)
-	if err != nil {
-		return "", nil, nil, err
-	}
-	recordType := args.recordType()
-	sql := "SELECT a.id, a.title, a.sport_type, a.sub_type, a.started_at, " +
-		"a.distance_m, a.elapsed_time_s, a.avg_heart_rate, a.max_heart_rate, a.elevation_gain_m, " +
-		"a.avg_speed_ms, a.avg_power_w, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute, " + excludedFromStatsSQL + ", a.start_city, " +
-		recordValueSQL[recordType] + " AS record_value " +
-		"FROM activities a WHERE " + strings.Join(plan.Conditions, " AND ") + " " +
-		fmt.Sprintf("ORDER BY %s, a.started_at DESC NULLS LAST LIMIT %d", recordOrderSQL[recordType], args.limit())
-	return sql, plan.Params, plan.CriteriaForResponse, nil
-}
-
-func buildComparePeriodSQL(userID, start, end string, args comparePeriodsArgs) (string, []any, error) {
-	startDate, err := parseDateOnly(start)
-	if err != nil {
-		return "", nil, fmt.Errorf("invalid period start %q: %w", start, err)
-	}
-	endDate, err := parseDateOnly(end)
-	if err != nil {
-		return "", nil, fmt.Errorf("invalid period end %q: %w", end, err)
-	}
-	conditions := []string{"a.user_id = $1", "a.started_at::date BETWEEN $2 AND $3", database.CountedActivitySQL(database.CountingTotals)}
-	params := []any{userID, startDate, endDate}
-	criteria, err := normalizeActivitySelectionCriteria(activitySelectionCriteria{
-		SportQuery:   args.SportQuery,
-		SportType:    args.SportType,
-		SubType:      args.SubType,
-		IsElectric:   args.IsElectric,
-		IsIndoor:     args.IsIndoor,
-		IsVirtual:    args.IsVirtual,
-		IsCommute:    args.IsCommute,
-		CountryCodes: args.CountryCodes,
-	})
-	if err != nil {
-		return "", nil, err
-	}
-	conditions, params = applyActivityFilters(conditions, params, ActivityFilters{
-		TableAlias:   "a",
-		SportType:    criteria.SportType,
-		SubType:      criteria.SubType,
-		IsElectric:   criteria.IsElectric,
-		IsIndoor:     criteria.IsIndoor,
-		IsVirtual:    criteria.IsVirtual,
-		IsCommute:    criteria.IsCommute,
-		CountryCodes: criteria.CountryCodes,
-	})
-	sql := "SELECT COUNT(*) AS count, " +
-		"ROUND((COALESCE(SUM(distance_m), 0) / 1000.0)::numeric, 1)::float8 AS total_distance_km, " +
-		"COALESCE(SUM(elapsed_time_s), 0) AS total_duration_s, " +
-		"ROUND(COALESCE(AVG(avg_heart_rate), 0)::numeric, 1)::float8 AS avg_heart_rate, " +
-		"ROUND(COALESCE(SUM(elevation_gain_m), 0)::numeric, 0)::float8 AS total_elevation_m " +
-		"FROM activities a WHERE " + strings.Join(conditions, " AND ")
-	return sql, params, nil
-}
-
 func buildActivityDetailSQL(userID string, args getActivityDetailArgs) (string, []any, error) {
 	activityID, err := uuid.Parse(args.ActivityID)
 	if err != nil {
@@ -652,7 +493,7 @@ func (a aggregateStatsArgs) days() int {
 }
 
 func (a aggregateStatsArgs) metric() string {
-	if metricSQL[a.Metric] == "" {
+	if metricUnits[a.Metric] == "" {
 		return "count"
 	}
 	return a.Metric
@@ -668,7 +509,7 @@ func (a aggregateStatsArgs) groupBy() string {
 }
 
 func (a aggregateTimeSeriesArgs) metric() string {
-	if metricSQL[a.Metric] == "" {
+	if metricUnits[a.Metric] == "" {
 		return "count"
 	}
 	return a.Metric
