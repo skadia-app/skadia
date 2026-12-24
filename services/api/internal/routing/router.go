@@ -154,6 +154,67 @@ func (ve *VirtualEndpoint) otherEnd(end uint64) uint64 {
 	return ve.GlobalA
 }
 
+// costToEnd returns the cost of the way from the place to one of its ends.
+func (ve *VirtualEndpoint) costToEnd(end uint64) float32 {
+	if end == ve.GlobalA {
+		return ve.CostA
+	}
+	return ve.CostB
+}
+
+// wayEnds finds the ends of the way at a place by their coordinates, because a
+// node near a tile border has another ID in every tile.
+type wayEnds struct {
+	keyA, keyB int64
+	a, b       uint64
+}
+
+func (ve *VirtualEndpoint) ends(reader GraphReader) wayEnds {
+	return wayEnds{nodeKey(reader, ve.GlobalA), nodeKey(reader, ve.GlobalB), ve.GlobalA, ve.GlobalB}
+}
+
+// at returns the ID that the way itself uses for its end with the given node key.
+func (w wayEnds) at(key int64) (end uint64, ok bool) {
+	switch key {
+	case w.keyA:
+		return w.a, true
+	case w.keyB:
+		return w.b, true
+	}
+	return 0, false
+}
+
+// onWayOf returns where the place is on the edge of another place, when both are
+// on the same way: tiles have their own copies of the ways that cross their border.
+func (ve *VirtualEndpoint) onWayOf(reader GraphReader, other *VirtualEndpoint) (graph.EdgeProjection, bool) {
+	if ve.Proj.EdgeHandle == other.Proj.EdgeHandle {
+		return ve.Proj, true
+	}
+	own, ends := ve.ends(reader), other.ends(reader)
+	if (own.keyA != ends.keyA || own.keyB != ends.keyB) && (own.keyA != ends.keyB || own.keyB != ends.keyA) {
+		return graph.EdgeProjection{}, false
+	}
+	proj := other.Proj.At(ve.Proj.ProjLat, ve.Proj.ProjLon, edgeLine(reader, other))
+	if !proj.IsSamePlace(ve.Proj) {
+		return graph.EdgeProjection{}, false
+	}
+	proj.DistanceM = ve.Proj.DistanceM
+	return proj, true
+}
+
+// edgeLine returns all points of the edge at a place, from node A to node B.
+func edgeLine(reader GraphReader, ve *VirtualEndpoint) [][2]int32 {
+	latA, lonA, _ := reader.NodeCoord(ve.GlobalA)
+	latB, lonB, _ := reader.NodeCoord(ve.GlobalB)
+	lats, lons := reader.EdgeGeometry(ve.Proj.EdgeHandle)
+	line := make([][2]int32, 0, len(lats)+2)
+	line = append(line, [2]int32{latA, lonA})
+	for i := range lats {
+		line = append(line, [2]int32{lats[i], lons[i]})
+	}
+	return append(line, [2]int32{latB, lonB})
+}
+
 // normalizeDir returns a unit-length direction vector. Returns (0,0) for zero-length input.
 func normalizeDir(dx, dy float32) (float32, float32) {
 	lenSq := dx*dx + dy*dy
@@ -165,7 +226,8 @@ func normalizeDir(dx, dy float32) (float32, float32) {
 }
 
 // routeSameEdge handles the special case where source and destination project
-// to the same edge. The direct path on the edge is always optimal (triangle inequality).
+// to the same way. It follows that way, even where the network would be cheaper
+// for two places near its ends.
 //
 // Coordinates and the elevation profile are sliced together
 // from the full-resolution edge data via sliceEdgeCoordsAndProfile. The unified
@@ -173,10 +235,10 @@ func normalizeDir(dx, dy float32) (float32, float32) {
 // descent are integrated over the sliced profile so non-monotonic edges
 // (Stichweg/Refugio approach with intermediate humps) report correct elevation
 // gain instead of the previous endpoint-only delta.
-func (r *UnifiedRouter) routeSameEdge(srcVE, dstVE *VirtualEndpoint, cfg *CostConfig) *RouteResult {
+func (r *UnifiedRouter) routeSameEdge(srcVE *VirtualEndpoint, dst graph.EdgeProjection, cfg *CostConfig) *RouteResult {
 	proj := srcVE.Proj
 	fracFrom := srcVE.Proj.FractionAB
-	fracTo := dstVE.Proj.FractionAB
+	fracTo := dst.FractionAB
 
 	// Determine travel direction. fStart/fEnd are the canonical (ascending)
 	// fraction bounds passed to the slicer; reversed = traveler walks B→A.
@@ -186,16 +248,7 @@ func (r *UnifiedRouter) routeSameEdge(srcVE, dstVE *VirtualEndpoint, cfg *CostCo
 		fStart, fEnd = fracTo, fracFrom
 	}
 
-	// Build the master full-edge coord polyline: [NodeA, ...intermediates..., NodeB].
-	nodeALat, nodeALon, _ := r.reader.NodeCoord(srcVE.GlobalA)
-	nodeBLat, nodeBLon, _ := r.reader.NodeCoord(srcVE.GlobalB)
-	intermLats, intermLons := r.reader.EdgeGeometry(proj.EdgeHandle)
-	coordsRaw := make([][2]int32, 0, len(intermLats)+2)
-	coordsRaw = append(coordsRaw, [2]int32{nodeALat, nodeALon})
-	for i := range intermLats {
-		coordsRaw = append(coordsRaw, [2]int32{intermLats[i], intermLons[i]})
-	}
-	coordsRaw = append(coordsRaw, [2]int32{nodeBLat, nodeBLon})
+	coordsRaw := edgeLine(r.reader, srcVE)
 
 	// Build the master profile from raw EdgeElevProf data (cm → m, NoData → nil).
 	elevsDm, segDistsCm := r.reader.EdgeElevProfile(proj.EdgeHandle)
@@ -217,7 +270,7 @@ func (r *UnifiedRouter) routeSameEdge(srcVE, dstVE *VirtualEndpoint, cfg *CostCo
 		usedFallback = true
 		slicedCoords = []LatLonEle{
 			{Lat: srcVE.Proj.ProjLat, Lon: srcVE.Proj.ProjLon, Ele: float64(srcVE.Proj.ProjEleDm) / 10.0, EleValid: true},
-			{Lat: dstVE.Proj.ProjLat, Lon: dstVE.Proj.ProjLon, Ele: float64(dstVE.Proj.ProjEleDm) / 10.0, EleValid: true},
+			{Lat: dst.ProjLat, Lon: dst.ProjLon, Ele: float64(dst.ProjEleDm) / 10.0, EleValid: true},
 		}
 		fallbackDist := math.Abs(fEnd-fStart) * proj.EdgeDistM
 		if fallbackDist <= 1e-6 {
@@ -231,7 +284,7 @@ func (r *UnifiedRouter) routeSameEdge(srcVE, dstVE *VirtualEndpoint, cfg *CostCo
 		} else {
 			slicedProfile = []ElevationPoint{
 				{DistM: 0, EleM: new(float64(srcVE.Proj.ProjEleDm) / 10.0)},
-				{DistM: fallbackDist, EleM: new(float64(dstVE.Proj.ProjEleDm) / 10.0)},
+				{DistM: fallbackDist, EleM: new(float64(dst.ProjEleDm) / 10.0)},
 			}
 		}
 	}
@@ -266,7 +319,7 @@ func (r *UnifiedRouter) routeSameEdge(srcVE, dstVE *VirtualEndpoint, cfg *CostCo
 		deltaEleDm = int32(math.Round((*endEleM - *startEleM) * 10))
 	} else {
 		// NoData on either endpoint — fall back to projection elevations.
-		deltaEleDm = dstVE.Proj.ProjEleDm - srcVE.Proj.ProjEleDm
+		deltaEleDm = dst.ProjEleDm - srcVE.Proj.ProjEleDm
 	}
 	hyst := propagateHysteresis(PathState{}, deltaEleDm*100, int32(distCm)*10, cfg)
 
@@ -319,8 +372,8 @@ func (r *UnifiedRouter) Route(ctx context.Context, req RouteRequest,
 
 	// Same-edge shortcut: if both endpoints project onto the same edge,
 	// the direct on-edge path is always optimal (triangle inequality).
-	if srcVE.Proj.EdgeHandle == dstVE.Proj.EdgeHandle {
-		result := r.routeSameEdge(srcVE, dstVE, cfg)
+	if onSrcWay, ok := dstVE.onWayOf(r.reader, srcVE); ok {
+		result := r.routeSameEdge(srcVE, onSrcWay, cfg)
 		r.addApproach(result, srcVE, dstVE, cfg, true, true)
 		result.PassStats.TotalDurationMs = time.Since(totalStart).Milliseconds()
 		return result, nil
@@ -489,8 +542,8 @@ func (r *UnifiedRouter) RouteVia(ctx context.Context, waypoints []LatLon,
 		dstVE := ves[i+1]
 
 		// Same-edge shortcut.
-		if srcVE.Proj.EdgeHandle == dstVE.Proj.EdgeHandle {
-			leg := r.routeSameEdge(srcVE, dstVE, cfg)
+		if onSrcWay, ok := dstVE.onWayOf(r.reader, srcVE); ok {
+			leg := r.routeSameEdge(srcVE, onSrcWay, cfg)
 			legs = append(legs, leg)
 			continue
 		}

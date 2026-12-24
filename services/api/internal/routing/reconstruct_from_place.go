@@ -163,13 +163,10 @@ func isAtNode(reader GraphReader, place LatLon, node uint64) bool {
 // firstEndOnPath finds the first node of a path that is an end of the way at a
 // place, and which end it is. The index is negative when there is none.
 func firstEndOnPath(reader GraphReader, ve *VirtualEndpoint, nodeIDs []uint64) (index int, end uint64) {
-	keyA, keyB := nodeKey(reader, ve.GlobalA), nodeKey(reader, ve.GlobalB)
+	ends := ve.ends(reader)
 	for i, node := range nodeIDs {
-		switch nodeKey(reader, node) {
-		case keyA:
-			return i, ve.GlobalA
-		case keyB:
-			return i, ve.GlobalB
+		if end, ok := ends.at(nodeKey(reader, node)); ok {
+			return i, end
 		}
 	}
 	return -1, 0

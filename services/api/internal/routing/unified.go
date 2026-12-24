@@ -78,7 +78,7 @@ const outdoorTags2Mask uint64 = (0x7 << 30) | (0x7 << 33) | (0x7 << 36)
 //
 // passCoeff > 1.0 for pass0 (inadmissible A*), 0 for pass1 (Dijkstra).
 // trackIndex: nil for pass0, map from pass0 path for pass1 cost-cutting.
-// maxCost: 0 for pass0 (unlimited), pass0 totalCost for pass1.
+// maxCost: no way that costs more is followed, 0 for no limit.
 // landmarkH: optional ALT heuristic (nil = euclidean only).
 //
 // Returns routeResult with state, totalCost, expansions, and duration.
@@ -97,20 +97,18 @@ func findRouteUnified(ctx context.Context, reader GraphReader,
 	var srcLat, srcLon int32
 	var dstLat, dstLon, dstEle int32
 
-	// Determine effective destination nodes
-	var effectiveDstA, effectiveDstB uint64
+	// The destination: both ends of its way or a single node, by any of their IDs.
+	var dstEnds wayEnds
+	var dstKey int64
 	if dstVE != nil {
-		effectiveDstA = dstVE.GlobalA
-		effectiveDstB = dstVE.GlobalB
+		dstEnds = dstVE.ends(reader)
 		dstLat = int32(dstVE.OrigLat * 1e7)
 		dstLon = int32(dstVE.OrigLon * 1e7)
-		_, _, dstEle = reader.NodeCoord(effectiveDstA)
+		_, _, dstEle = reader.NodeCoord(dstVE.GlobalA)
 	} else {
-		effectiveDstA = dstNode
-		effectiveDstB = dstNode
 		dstLat, dstLon, dstEle = reader.NodeCoord(dstNode)
+		dstKey = nodeKey(reader, dstNode)
 	}
-	dstKey := nodeKey(reader, effectiveDstA)
 
 	if srcVE != nil {
 		srcLat = int32(srcVE.OrigLat * 1e7)
@@ -179,71 +177,40 @@ func findRouteUnified(ctx context.Context, reader GraphReader,
 		ns.Expanded = true
 		state.nodes[entry.NodeID] = ns
 
-		// Dual destination termination
+		// Current node coordinates (once per expansion): they identify the
+		// destination and give the direction for the turn cost.
+		curLat, curLon, curEle := reader.NodeCoord(entry.NodeID)
+		curKey := graph.CoordKeyToInt64(graph.CoordKey{Lat: curLat, Lon: curLon})
+
 		if dstVE != nil {
-			if entry.NodeID == effectiveDstA || entry.NodeID == effectiveDstB {
-				totalCost := ns.EffectiveCost
-				if entry.NodeID == effectiveDstA {
-					totalCost += dstVE.CostA
-				} else {
-					totalCost += dstVE.CostB
-				}
-				// Use <= (not <) so that a non-seed destination with equal cost
-				// replaces a seed destination. This prevents the bestDstNode from
-				// being stuck on an unrelaxed seed when src/dst VEs share a node.
+			if end, ok := dstEnds.at(curKey); ok {
+				totalCost := ns.EffectiveCost + dstVE.costToEnd(end)
+				// With equal costs the later node counts.
 				if totalCost <= bestDstCost {
 					bestDstCost = totalCost
 					bestDstNode = entry.NodeID
 				}
 			}
 
-			if passCoeff > 0 {
-				// Pass0 (inadmissible): terminate once any destination is reached and expanded.
-				// Both-expanded is unnecessary — inadmissible A* provides no optimality guarantee.
-				if bestDstCost < math.MaxFloat32 {
-					dstAExpanded := false
-					dstBExpanded := false
-					if nsA, ok := state.nodes[effectiveDstA]; ok {
-						dstAExpanded = nsA.Expanded
-					}
-					if nsB, ok := state.nodes[effectiveDstB]; ok {
-						dstBExpanded = nsB.Expanded
-					}
-					if dstAExpanded || dstBExpanded {
-						return &routeResult{
-							state: state, totalCost: bestDstCost,
-							expansions: expansions, durationMs: time.Since(start).Milliseconds(),
-							bestDstNode: bestDstNode,
-						}, nil
-					}
-				}
-			}
-
-			// Pass1 Dijkstra termination: if min frontier cost exceeds best
-			// known destination cost, no remaining path can improve. However,
-			// skip termination when the bestDstNode is an unrelaxed source seed
-			// — its cost comes from partial edge seeding, not real edge traversal.
-			// Terminating early in this case would prevent discovery of better
-			// paths through the other seed node (shared src/dst VE node).
-			bestIsUnrelaxedSeed := (bestDstNode == state.srcSeedA || bestDstNode == state.srcSeedB) &&
-				state.nodes[bestDstNode].Parent == noParent
-			if passCoeff == 0 && bestDstCost < math.MaxFloat32 && !bestIsUnrelaxedSeed &&
-				frontier.PeekCost() > bestDstCost {
+			// Pass0 (inadmissible) stops at the first end it reaches, because it
+			// guarantees no optimum anyway. Pass1 (Dijkstra) stops at the first node
+			// that costs more: all others left cost more as well. The frontier alone
+			// does not tell this, the ways from this node are not in it yet. With
+			// an elevation buffer the result is not always the cheapest one: a way
+			// can get cheaper later, but expanded nodes stay closed.
+			if bestDstCost < math.MaxFloat32 && (passCoeff > 0 || ns.EffectiveCost > bestDstCost) {
 				return &routeResult{
 					state: state, totalCost: bestDstCost,
 					expansions: expansions, durationMs: time.Since(start).Milliseconds(),
 					bestDstNode: bestDstNode,
 				}, nil
 			}
-		} else {
-			// Single destination, by any of its IDs
-			if entry.NodeID == effectiveDstA || nodeKey(reader, entry.NodeID) == dstKey {
-				return &routeResult{
-					state: state, totalCost: ns.EffectiveCost,
-					expansions: expansions, durationMs: time.Since(start).Milliseconds(),
-					bestDstNode: entry.NodeID,
-				}, nil
-			}
+		} else if curKey == dstKey {
+			return &routeResult{
+				state: state, totalCost: ns.EffectiveCost,
+				expansions: expansions, durationMs: time.Since(start).Milliseconds(),
+				bestDstNode: entry.NodeID,
+			}, nil
 		}
 
 		// Cost-cutting via trackIndex (pass1 only).
@@ -267,9 +234,6 @@ func findRouteUnified(ctx context.Context, reader GraphReader,
 		if bwd != nil && bwd.ShouldPrune(entry.NodeID, ns.EffectiveCost) {
 			continue
 		}
-
-		// Current node coordinates (once per expansion, for turn cost direction)
-		curLat, curLon, curEle := reader.NodeCoord(entry.NodeID)
 
 		reader.ForEachEdge(entry.NodeID, func(ev EdgeView) {
 			ecf := cfg.EdgeCost(ev.Tags1, ev.Tags2)
@@ -622,8 +586,9 @@ func retrackUnified(reader GraphReader, state *SparseRouterState,
 	// Destination-side: insert partial edge geometry from last node to projection point.
 	if dstVE != nil {
 		lastNode := len(coords) - 1
-		withPart := append(coords, extractPartialEdgeGeometry(reader, dstVE, bestDstNode, false)...)
-		partialProfile := buildVeTailProfile(reader, dstVE, bestDstNode, false)
+		dstEnd, _ := dstVE.ends(reader).at(nodeKey(reader, bestDstNode))
+		withPart := append(coords, extractPartialEdgeGeometry(reader, dstVE, dstEnd, false)...)
+		partialProfile := buildVeTailProfile(reader, dstVE, dstEnd, false)
 		if lengthM := partLengthM(partialProfile, withPart[lastNode:]); lengthM >= minPartM {
 			coords, dstTailProfile, dstPartM = withPart, partialProfile, lengthM
 			ways.addAfter(lastNode, lengthM, dstVE.Proj.EdgeTags1, reader.EdgeTags2(dstVE.Proj.EdgeHandle))

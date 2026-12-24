@@ -88,10 +88,10 @@ func TestSameEdgeRoute(t *testing.T) {
 	}
 
 	if srcVE.Proj.EdgeIdx != dstVE.Proj.EdgeIdx || srcVE.Proj.TileID != dstVE.Proj.TileID {
-		t.Skip("projections landed on different edges — not a same-edge test")
+		t.Fatal("two places on one way are on different edges")
 	}
 
-	result := r.routeSameEdge(srcVE, dstVE, cfg)
+	result := r.routeSameEdge(srcVE, dstVE.Proj, cfg)
 	if result == nil {
 		t.Fatal("routeSameEdge returned nil")
 	}
@@ -150,16 +150,16 @@ func TestSameEdgeRoute_Reversed(t *testing.T) {
 	}
 
 	if srcVE.Proj.EdgeIdx != dstVE.Proj.EdgeIdx || srcVE.Proj.TileID != dstVE.Proj.TileID {
-		t.Skip("projections landed on different edges — not a same-edge test")
+		t.Fatal("two places on one way are on different edges")
 	}
 
 	// Verify src is at higher fraction (closer to Node 1) than dst (closer to Node 0)
 	if srcVE.Proj.FractionAB <= dstVE.Proj.FractionAB {
-		t.Skipf("src fraction (%.3f) not > dst fraction (%.3f) — not the reversed case",
+		t.Fatalf("src fraction (%.3f) not > dst fraction (%.3f) — not the reversed case",
 			srcVE.Proj.FractionAB, dstVE.Proj.FractionAB)
 	}
 
-	result := r.routeSameEdge(srcVE, dstVE, cfg)
+	result := r.routeSameEdge(srcVE, dstVE.Proj, cfg)
 	if result == nil {
 		t.Fatal("routeSameEdge returned nil")
 	}

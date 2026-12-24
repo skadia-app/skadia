@@ -1104,7 +1104,7 @@ func TestRouteSameEdge_FullResolutionCoordsAndProfile(t *testing.T) {
 			srcVE.Proj.EdgeHandle, dstVE.Proj.EdgeHandle)
 	}
 
-	result := r.routeSameEdge(srcVE, dstVE, cfg)
+	result := r.routeSameEdge(srcVE, dstVE.Proj, cfg)
 	if result == nil {
 		t.Fatal("routeSameEdge returned nil")
 	}
@@ -1165,7 +1165,7 @@ func TestRouteSameEdge_ReversedDirection_ProfileAscends(t *testing.T) {
 			srcVE.Proj.FractionAB, dstVE.Proj.FractionAB)
 	}
 
-	result := r.routeSameEdge(srcVE, dstVE, cfg)
+	result := r.routeSameEdge(srcVE, dstVE.Proj, cfg)
 	if result == nil {
 		t.Fatal("routeSameEdge returned nil")
 	}
