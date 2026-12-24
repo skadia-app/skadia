@@ -86,6 +86,8 @@ beforeEach(() => {
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
+type CrosshairLabel = { label: { formatter: (params: { value: number }) => string } }
+
 describe('RouteProfileChart — K?-Chip-Reset (LF-#11, V6-Retrofit)', () => {
   /**
    * Invariant (I9 / LF-#11):
@@ -229,13 +231,15 @@ describe('RouteProfileChart — route unit display', () => {
     )
 
     const option = chartMockState.optionFactory?.() as {
-      xAxis: { axisLabel: { formatter: (value: number) => string } }
-      yAxis: { axisLabel: { formatter: (value: number) => string } }
+      xAxis: { axisLabel: { formatter: (value: number) => string }; axisPointer: CrosshairLabel }
+      yAxis: { axisLabel: { formatter: (value: number) => string }; axisPointer: CrosshairLabel }
       tooltip: { formatter: (params: unknown) => string }
     }
 
     expect(option.xAxis.axisLabel.formatter(1.609344)).toBe('1,0 mi')
     expect(option.yAxis.axisLabel.formatter(304.8)).toBe('1.000 ft')
+    expect(option.xAxis.axisPointer.label.formatter({ value: 1.609344 })).toBe('1,0 mi')
+    expect(option.yAxis.axisPointer.label.formatter({ value: 304.8 })).toBe('1.000 ft')
     expect(option.tooltip.formatter([{ dataIndex: 1, axisValue: 5.85 }])).toContain('3,6 mi')
     expect(option.tooltip.formatter([{ dataIndex: 1, axisValue: 5.85 }])).toContain('1.673 ft')
   })
