@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import type { RefObject } from 'react'
+import { useState, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ImportResult } from './backupImport'
 
@@ -61,6 +61,7 @@ interface BackupImportResultProps {
 
 export function BackupImportResult({ result, errorsExpanded, onToggleErrors, onReset }: BackupImportResultProps) {
   const { t } = useTranslation()
+  const [notesOpen, setNotesOpen] = useState(false)
   return (
     <div className="space-y-4">
       {/* Summary row */}
@@ -101,6 +102,24 @@ export function BackupImportResult({ result, errorsExpanded, onToggleErrors, onR
             </ul>
           )}
         </div>
+      )}
+
+      {!!result.warnings?.length && (
+        <details
+          className="rounded-lg border border-amber-200 dark:border-amber-800 overflow-hidden"
+          onToggle={e => setNotesOpen(e.currentTarget.open)}
+        >
+          <summary className="px-3 py-2 text-sm font-medium text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 hover:bg-amber-100 dark:hover:bg-amber-950/50 transition-colors cursor-pointer">
+            {t('account.dataImport.resultWarnings', { count: result.warnings.length })}
+          </summary>
+          {notesOpen && (
+            <ul className="px-3 py-2 space-y-1 font-mono text-xs text-neutral-700 dark:text-neutral-300 max-h-40 overflow-y-auto break-words">
+              {result.warnings.map((warning, idx) => (
+                <li key={idx}>{warning}</li>
+              ))}
+            </ul>
+          )}
+        </details>
       )}
 
       {result.workshopNotice && (

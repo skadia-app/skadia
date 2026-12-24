@@ -4,6 +4,8 @@ export interface ImportResult {
   imported: number
   skipped: number
   errors: string[]
+  /** What the import left out or changed, for example layers beyond the limit. */
+  warnings?: string[]
   workshopNotice?: boolean
 }
 
@@ -86,7 +88,7 @@ export function formatBytes(bytes: number): string {
 }
 
 export function parseImportResult(status: DataImportStatus): ImportResult {
-  return { ...importCounts(status), workshopNotice: !!status.workshop_notice }
+  return { ...importCounts(status), warnings: status.warnings ?? [], workshopNotice: !!status.workshop_notice }
 }
 
 function importCounts(status: DataImportStatus): ImportResult {

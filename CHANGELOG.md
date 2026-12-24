@@ -472,6 +472,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The second part of a split recording no longer counts twice when another recording of the same trip already counts. While activities are being merged or grouped, a split is refused: the editor says so, and `POST /api/v1/activities/{id}/split` answers `409` with the code `fusion_busy`.
 - The point of a location or a segment checkpoint drawn as an area is now in the middle of its corners. Before, the first corner counted twice and pulled it to one side. Locations saved earlier get the right point when you save them again.
 - When a map layer cannot be deleted or changed or the order of the layers cannot be saved, the settings say so in words and load the list again. Before, they showed the raw answer of the server. They also explain when Skadia cannot form a unique identifier from the name of a new layer.
+- After an account import, the result lists what was left out or changed, for example a map layer whose address could not be checked. Before, only the number of skipped entries was shown.
 
 ### Security
 

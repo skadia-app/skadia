@@ -75,6 +75,7 @@ vi.mock('@/api/client', async () => {
   }
 })
 
+import { BackupImportResult } from './account/BackupImportStatus'
 import AccountSettingsTab, {
   formatDataImportFailure,
   formatDataImportProgressMessage,
@@ -322,6 +323,28 @@ describe('AccountSettingsTab multipart GDPR import', () => {
       workshopNotice: true,
     })
     expect(parseImportResult({ ...status, workshop_notice: '' }).workshopNotice).toBe(false)
+  })
+
+  it('lists what the import left out', async () => {
+    const status = { job_id: 'import-1', status: 'completed', entities_imported: 3 } as const
+    const show = (warnings?: string[]) => (
+      <I18nProvider>
+        <MemoryRouter>
+          <BackupImportResult
+            result={parseImportResult({ ...status, warnings })}
+            errorsExpanded={false}
+            onToggleErrors={vi.fn()}
+            onReset={vi.fn()}
+          />
+        </MemoryRouter>
+      </I18nProvider>
+    )
+    const { rerender } = render(show(['map layer "One": skipped', 'map layer "Two": skipped']))
+    expect(screen.queryByText('map layer "Two": skipped')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByText('2 Hinweise zum Import'))
+    expect(await screen.findByText('map layer "Two": skipped')).toBeInTheDocument()
+    rerender(show())
+    expect(screen.queryByText(/zum Import/)).not.toBeInTheDocument()
   })
 })
 
