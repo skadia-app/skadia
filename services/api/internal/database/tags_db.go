@@ -2,10 +2,12 @@ package database
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -21,7 +23,7 @@ func tagSelectColsAliased(alias string) string {
 		p = alias + "."
 	}
 	return p + `id, ` + p + `user_id, ` + p + `name, ` + p + `color, ` + p + `text_color, ` + p + `category, ` + p + `is_system, ` + p + `system_code, ` +
-		p + `is_auto, ` + p + `conditions, ` + p + `condition_groups, ` + p + `conditions_logic, ` + p + `description, ` + p + `activity_count, ` + p + `created_at, ` +
+		p + `is_auto, ` + p + `conditions, ` + p + `condition_groups, ` + p + `conditions_logic, ` + p + `description, ` + p + `created_at, ` +
 		p + `lat, ` + p + `lng, ` + p + `has_automation, ` + p + `cover_file_id`
 }
 
@@ -35,74 +37,26 @@ func scanTag(row interface{ Scan(...any) error }) (model.Tag, error) {
 		&t.ID, &t.UserID, &t.Name, &t.Color, &t.TextColor,
 		&t.Category, &t.IsSystem, &t.SystemCode, &t.IsAuto, &t.Conditions,
 		&t.ConditionGroups, &t.ConditionsLogic,
-		&t.Description, &t.ActivityCount, &t.CreatedAt,
+		&t.Description, &t.CreatedAt,
 		&t.Lat, &t.Lng, &t.HasAutomation, &t.CoverFileID,
 	)
 	return t, err
 }
 
 // ListSelectableTags returns only persisted tags from the tags table for userID
-// (ordered by activity_count DESC, name ASC, enriched with tag zones) and never
+// (ordered by activity count DESC, name ASC, enriched with tag zones) and never
 // exposes synthetic empty-ID orphan rows.
-func (db *DB) ListSelectableTags(ctx context.Context, userID string) ([]model.Tag, error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT `+tagSelectCols+`
-		FROM tags
-		WHERE user_id = $1
-		ORDER BY activity_count DESC, name ASC`,
-		userID,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("list tags: %w", err)
-	}
-	defer rows.Close()
-
-	var tags []model.Tag
-	for rows.Next() {
-		t, err := scanTag(rows)
-		if err != nil {
-			return nil, fmt.Errorf("scan tag: %w", err)
-		}
-		if t.ID == "" {
-			continue
-		}
-		tags = append(tags, t)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list tags: %w", err)
-	}
-	if tags == nil {
-		tags = []model.Tag{}
-	}
-
-	// Enrich with zone data in a single query.
-	zones, err := db.getTagZonesByUserID(ctx, userID)
-	if err != nil {
-		// Non-fatal: log and continue without zone data
-		slog.Warn("list tags: failed to load zones", "error", err)
-	} else {
-		for i := range tags {
-			if z, ok := zones[tags[i].ID]; ok {
-				tags[i].Zone = z
-			}
-		}
-	}
-
-	return tags, nil
+func (db *DB) ListSelectableTags(ctx context.Context, userID string) ([]model.CountedTag, error) {
+	return db.listTags(ctx, userID, nil)
 }
 
-// ListTags returns all tags for a user, ordered by activity_count DESC, name ASC,
+// ListTags returns all tags for a user, ordered by activity count DESC, name ASC,
 // followed by synthetic orphan entries (category="orphan", id="") for unresolved
 // legacy tag names in activities.tags so the tags management view can clean them up.
-func (db *DB) ListTags(ctx context.Context, userID string) ([]model.Tag, error) {
-	tags, err := db.ListSelectableTags(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-
-	// Append orphan tags: tag names in activities.tags TEXT[] with no matching tags table entry.
-	orphanRows, orphanErr := db.Pool.Query(ctx, `
-		SELECT unnested.name, COUNT(DISTINCT a.id) AS activity_count
+func (db *DB) ListTags(ctx context.Context, userID string) ([]model.CountedTag, error) {
+	// Tag names in activities.tags TEXT[] with no matching tags table entry.
+	rows, err := db.Pool.Query(ctx, `
+		SELECT DISTINCT unnested.name
 		FROM activities a
 		CROSS JOIN LATERAL unnest(a.tags) AS unnested(name)
 		WHERE a.user_id = $1
@@ -111,30 +65,111 @@ func (db *DB) ListTags(ctx context.Context, userID string) ([]model.Tag, error) 
 		      SELECT 1 FROM tags t
 		      WHERE t.user_id = $1 AND t.name = unnested.name
 		  )
-		GROUP BY unnested.name
-		ORDER BY activity_count DESC, unnested.name ASC`,
+		ORDER BY unnested.name`,
 		userID,
 	)
-	if orphanErr == nil {
-		for orphanRows.Next() {
-			var name string
-			var count int
-			if scanErr := orphanRows.Scan(&name, &count); scanErr == nil {
-				tags = append(tags, model.Tag{
-					ID:            "",
-					UserID:        userID,
-					Name:          name,
-					Color:         "#9CA3AF",
-					TextColor:     "#FFFFFF",
-					Category:      "orphan",
-					ActivityCount: count,
-				})
-			}
-		}
-		orphanRows.Close()
+	if err != nil {
+		return nil, fmt.Errorf("list orphan tags: %w", err)
+	}
+	orphans, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("list orphan tags: %w", err)
+	}
+	return db.listTags(ctx, userID, orphans)
+}
+
+// listTags returns the tags of the user, then one entry per orphan name.
+func (db *DB) listTags(ctx context.Context, userID string, orphans []string) ([]model.CountedTag, error) {
+	rows, err := db.Pool.Query(ctx, `SELECT `+tagSelectCols+` FROM tags WHERE user_id = $1 ORDER BY name, id`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list tags: %w", err)
+	}
+	stored, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (model.Tag, error) { return scanTag(row) })
+	if err != nil {
+		return nil, fmt.Errorf("list tags: %w", err)
+	}
+	byID, byName, err := tagActivityCounts(ctx, db.Pool, userID, nil, orphans)
+	if err != nil {
+		return nil, err
 	}
 
+	// Zones are optional: log and continue without them.
+	zones, err := db.getTagZonesByUserID(ctx, userID)
+	if err != nil {
+		slog.Warn("list tags: failed to load zones", "error", err)
+	}
+	tags := make([]model.CountedTag, 0, len(stored)+len(orphans))
+	for _, tag := range stored {
+		tag.Zone = zones[tag.ID]
+		tags = append(tags, model.CountedTag{Tag: tag, ActivityCount: byID[tag.ID]})
+	}
+	for _, name := range orphans {
+		tags = append(tags, model.CountedTag{
+			UserID:        userID,
+			Name:          name,
+			Color:         "#9CA3AF",
+			TextColor:     "#FFFFFF",
+			Category:      "orphan",
+			ActivityCount: byName[name],
+		})
+	}
+	// Stable: the database has put the names in order, so that two lists of the
+	// same tags are equal.
+	mostUsedFirst := func(a, b model.CountedTag) int { return cmp.Compare(b.ActivityCount, a.ActivityCount) }
+	slices.SortStableFunc(tags[:len(stored)], mostUsedFirst)
+	slices.SortStableFunc(tags[len(stored):], mostUsedFirst)
 	return tags, nil
+}
+
+// WithActivityCounts adds the number of activities to tags of the user.
+func (db *DB) WithActivityCounts(ctx context.Context, userID string, tags []model.Tag) ([]model.CountedTag, error) {
+	counted := make([]model.CountedTag, len(tags))
+	if len(tags) == 0 {
+		return counted, nil
+	}
+	ids := make([]string, len(tags))
+	for i, tag := range tags {
+		ids[i] = tag.ID
+	}
+	byID, _, err := tagActivityCounts(ctx, db.Pool, userID, ids, nil)
+	if err != nil {
+		return nil, err
+	}
+	for i, tag := range tags {
+		counted[i] = model.CountedTag{Tag: tag, ActivityCount: byID[tag.ID]}
+	}
+	return counted, nil
+}
+
+// tagActivityCounts returns the counter of the tags of the user with these ids,
+// or of all tags if there are none, and how many recordings have these names in
+// activities.tags.
+func tagActivityCounts(ctx context.Context, q Querier, userID string, ids, names []string) (byID, byName map[string]int, err error) {
+	rows, err := q.Query(ctx, `
+		SELECT id::text, '' AS name, activity_count FROM tags
+		WHERE user_id = $1 AND ($2::uuid[] IS NULL OR id = ANY($2))
+		UNION ALL
+		SELECT '', named.name, count(*)::int
+		FROM activities a CROSS JOIN LATERAL unnest(a.tags) AS named(name)
+		WHERE a.user_id = $1 AND named.name = ANY($3::text[])
+		GROUP BY named.name`, userID, ids, names)
+	if err != nil {
+		return nil, nil, fmt.Errorf("count activities of tags: %w", err)
+	}
+	byID, byName = map[string]int{}, map[string]int{}
+	var id, name string
+	var count int
+	if _, err := pgx.ForEachRow(rows, []any{&id, &name, &count}, func() error {
+		if id != "" {
+			byID[id] = count
+		} else {
+			byName[name] = count
+		}
+		return nil
+	}); err != nil {
+		return nil, nil, fmt.Errorf("count activities of tags: %w", err)
+	}
+	return byID, byName, nil
 }
 
 // GetTagByID returns a single tag by ID, scoped to the given user.

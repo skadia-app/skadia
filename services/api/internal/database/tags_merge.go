@@ -227,7 +227,7 @@ func mergeTagTx(ctx context.Context, tx pgx.Tx, targetTagID, sourceTagID, userID
 		return nil, fmt.Errorf("merge tags: refresh automation state: %w", err)
 	}
 
-	// 6. Return the surviving target tag (with refreshed activity_count and has_automation).
+	// 6. Return the surviving target tag (with refreshed has_automation).
 	t, err := scanTag(tx.QueryRow(ctx,
 		`SELECT `+tagSelectCols+` FROM tags WHERE id = $1`,
 		targetTagID,

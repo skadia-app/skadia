@@ -472,7 +472,7 @@ func TestIsSystemNonModifierTagAndGates(t *testing.T) {
 
 func TestTagResponseDoesNotInventSystemDisplayKeysFromMutableName(t *testing.T) {
 	desc := "stored fallback"
-	resp := tagResponseFromModel(model.Tag{
+	resp := tagResponseFromModel(model.CountedTag{
 		Name:        "Indoor",
 		IsSystem:    true,
 		Description: &desc,
@@ -490,7 +490,7 @@ func TestTagResponseDoesNotInventSystemDisplayKeysFromMutableName(t *testing.T) 
 }
 
 func TestTagResponseOmitsDisplayKeysForCustomTags(t *testing.T) {
-	resp := tagResponseFromModel(model.Tag{
+	resp := tagResponseFromModel(model.CountedTag{
 		Name:     "Indoor",
 		IsSystem: false,
 	})

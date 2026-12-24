@@ -52,38 +52,6 @@ func (db *DB) ListTagAffectedActivityIDs(ctx context.Context, userID, tagID stri
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
-// GetTagsByActivity returns all tags assigned to an activity via the activity_tags junction table.
-func (db *DB) GetTagsByActivity(ctx context.Context, activityID string) ([]model.Tag, error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT `+tagSelectColsAliased("t")+`
-		FROM tags t
-		JOIN activity_tags at ON at.tag_id = t.id
-		WHERE at.activity_id = $1
-		ORDER BY t.name ASC`,
-		activityID,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("get tags by activity: %w", err)
-	}
-	defer rows.Close()
-
-	var tags []model.Tag
-	for rows.Next() {
-		t, err := scanTag(rows)
-		if err != nil {
-			return nil, fmt.Errorf("scan tag: %w", err)
-		}
-		tags = append(tags, t)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("get tags by activity: %w", err)
-	}
-	if tags == nil {
-		tags = []model.Tag{}
-	}
-	return tags, nil
-}
-
 // GetTagActivities returns a lightweight list of activities that have the given tag.
 func (db *DB) GetTagActivities(ctx context.Context, tagID, userID string) ([]model.TagActivity, error) {
 	activityTitleSQL := ActivityDisplayTitleSQL("a")

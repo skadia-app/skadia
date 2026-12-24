@@ -607,7 +607,6 @@ type Tag struct {
 	ConditionGroups json.RawMessage `json:"condition_groups,omitempty"`
 	ConditionsLogic *string         `json:"conditions_logic,omitempty"`
 	Description     *string         `json:"description,omitempty"`
-	ActivityCount   int             `json:"activity_count"`
 	CreatedAt       time.Time       `json:"created_at"`
 	// Optional geo-coordinates — when set, the tag acts as a "location tag"
 	// that appears as a pin on the map.
@@ -616,6 +615,13 @@ type Tag struct {
 	Zone          *TagZone `json:"zone,omitempty"`
 	HasAutomation bool     `json:"has_automation"`
 	CoverFileID   *string  `json:"cover_file_id,omitempty"`
+}
+
+// CountedTag is a tag with the number of activities that have it. The number is
+// calculated, so loading or writing a tag does not provide it.
+type CountedTag struct {
+	Tag
+	ActivityCount int `json:"activity_count"`
 }
 
 // TagZone represents an optional geographic zone attached to a location tag.
