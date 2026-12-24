@@ -89,7 +89,7 @@ func (h *Handler) Isochrone(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Validate coordinate range.
-	if req.Start[0] < -180 || req.Start[0] > 180 || req.Start[1] < -90 || req.Start[1] > 90 {
+	if !validLatLng(req.Start[1], req.Start[0]) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "start coordinates out of range", r.URL.Path)
 		return
 	}
