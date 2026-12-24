@@ -36,12 +36,21 @@ type ImportMetadata struct {
 	// PlatformSport can correct a different sport.
 	PreserveExistingSport bool
 	// PlatformSport is the sport the service reports, already applied to the
-	// data. LegSports holds one entry per session of a multisport recording.
+	// data.
 	PlatformSport *PlatformSport
-	LegSports     []*PlatformSport
+	// Legs holds one entry per session of a multisport recording, or none.
+	Legs []RecordingLeg
 	// Trim is the part of the recording the service shows. A new activity is
 	// trimmed to it. One that already exists keeps the part it has.
 	Trim *editor.Window
+}
+
+// RecordingLeg is what a service says about one session of a multisport
+// recording. Title, description and commute flag are in the data of the session,
+// as for a single activity.
+type RecordingLeg struct {
+	PlatformSport    *PlatformSport
+	StravaActivityID int64
 }
 
 // ActivityResult is returned by ProcessActivity.
@@ -53,6 +62,7 @@ type ActivityResult struct {
 	ProtectedRecording    bool            // A derived result or recording container must remain unchanged.
 	PostProcessRequired   bool            // true when imported child data must be written for this result
 	EditsKept             bool            // The user trimmed or split the activity, so this other recording did not replace its own.
+	IDTaken               bool            // Strava's ID of this leg belongs to an activity outside the recording and stayed there.
 	Stored                *model.Activity // the activity as it was before this import, nil for a new one
 }
 

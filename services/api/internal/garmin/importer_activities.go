@@ -216,10 +216,10 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 				}
 				meta.GarminActivityID = parentGarminID
 				legIDs := matchGarminLegs(summaries.childrenByParent[parentGarminID], sessions)
-				meta.LegSports = make([]*importer.PlatformSport, len(sessions))
+				meta.Legs = make([]importer.RecordingLeg, len(sessions))
 				for i, leg := range sessions {
-					meta.LegSports[i] = reportedSport(summaries.activityType[legIDs[i]])
-					meta.LegSports[i].Apply(leg)
+					meta.Legs[i].PlatformSport = reportedSport(summaries.activityType[legIDs[i]])
+					meta.Legs[i].PlatformSport.Apply(leg)
 				}
 				gearOpen, gearErr := recorded.assignRecording(ctx, &meta, legIDs, sessions)
 				if gearErr != nil {

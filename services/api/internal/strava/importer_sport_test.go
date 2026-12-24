@@ -637,7 +637,8 @@ func TestStravaLinkAndCommutesAreStoredTogether(t *testing.T) {
 	}
 	stravaID := int64(777)
 	link := func(ctx context.Context) (bool, error) {
-		return i.db.BackfillRecordingIDs(ctx, id, &model.Activity{UserID: i.user, StravaActivityID: &stravaID}, legHash)
+		flagged, _, err := i.db.BackfillRecordingIDs(ctx, id, &model.Activity{UserID: i.user, StravaActivityID: &stravaID}, legHash)
+		return flagged, err
 	}
 	state := func() (linked bool, commutes int) {
 		t.Helper()

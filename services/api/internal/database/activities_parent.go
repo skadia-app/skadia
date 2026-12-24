@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"slices"
 	"sync"
 	"time"
 
@@ -20,23 +21,27 @@ import (
 // The parent holds no metrics itself; metrics are aggregated from children via
 // AggregateParentMetrics after all children are inserted.
 // file_hash is stored so re-imports of the same file can detect the existing parent.
+// A Strava ID that another activity holds stays there and is cleared in act.
 func (db *DB) InsertMultisportParent(ctx context.Context, act *model.Activity) error {
 	return insertMultisportParent(ctx, db.Pool, act)
 }
 
 func insertMultisportParent(ctx context.Context, q rowQuerier, act *model.Activity) error {
-	_, err := q.Exec(ctx, `
+	return q.QueryRow(ctx, `
 		INSERT INTO activities (
 			id, user_id, sport_type, sub_type, title, started_at, file_hash,
 			is_indoor, is_electric, is_virtual, exclude_from_heatmap, has_gps,
 			visibility, enrichment_status, garmin_activity_id, strava_activity_id, komoot_tour_id,
 			source, import_pending_hash, rule_unavailable_sources, description
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11, $15, 'complete', $12, $13, $14, $16, $17, $18, $19)`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11, $15, 'complete', $12,
+			(SELECT $13::bigint WHERE NOT EXISTS (SELECT 1 FROM activities WHERE user_id = $2 AND strava_activity_id = $13)),
+			$14, $16, $17, $18, $19)
+		RETURNING strava_activity_id`,
 		act.ID, act.UserID, act.SportType, act.SubType, act.Title, act.StartedAt, act.FileHash,
 		act.IsIndoor, act.IsElectric, act.IsVirtual, act.HasGPS, act.GarminActivityID, act.StravaActivityID, act.KomootTourID,
-		visibilityOrDefault(act.Visibility), act.Source, act.ImportPendingHash, ImportRuleSources(), act.Description)
-	return err
+		visibilityOrDefault(act.Visibility), act.Source, act.ImportPendingHash, ImportRuleSources(), act.Description,
+	).Scan(&act.StravaActivityID)
 }
 
 // AcquireMultisportImportLock serializes a recording's hash and platform
@@ -88,27 +93,46 @@ func (db *DB) AcquireMultisportImportLock(ctx context.Context, userID string) (f
 }
 
 // FindMultisportRecording resolves an original even if an older importer
-// merged it into one activity, or attached its platform ID to a leg.
-func (db *DB) FindMultisportRecording(ctx context.Context, key *model.Activity) (*model.Activity, error) {
+// merged it into one activity, or attached its platform ID to a leg. The file
+// decides before the IDs. legStravaIDs are those of its legs. They only lead to
+// one stored recording with legs, as any other holder is an activity of its own.
+func (db *DB) FindMultisportRecording(ctx context.Context, key *model.Activity, legStravaIDs ...int64) (*model.Activity, error) {
+	// A group the user made of single activities is no recording.
 	rows, err := db.Pool.Query(ctx, `
-		SELECT DISTINCT COALESCE(p.id, a.id)
+		SELECT DISTINCT ON (COALESCE(p.id, a.id)) COALESCE(p.id, a.id), CASE
+		    WHEN a.file_hash = $2 OR a.sport_type = 'multisport' AND a.import_pending_hash = $2 THEN 0
+		    WHEN a.strava_activity_id = ANY($6) THEN 2
+		    ELSE 1 END AS proof
 		FROM activities a
 		LEFT JOIN activities p ON p.id = a.parent_id AND p.user_id = a.user_id AND p.sport_type = 'multisport'
 		WHERE a.user_id = $1 AND (a.file_hash = $2 OR (a.sport_type = 'multisport' AND a.import_pending_hash = $2)
-		    OR a.garmin_activity_id = $3
-		    OR a.strava_activity_id = $4 OR a.komoot_tour_id = $5)`,
-		key.UserID, key.FileHash, key.GarminActivityID, key.StravaActivityID, key.KomootTourID)
+		    OR a.garmin_activity_id = $3 OR a.komoot_tour_id = $5
+		    OR a.strava_activity_id = $4 AND (p.id IS NULL OR p.file_hash IS NOT NULL)
+		    OR a.strava_activity_id = ANY($6) AND CASE WHEN p.id IS NULL THEN a.sport_type = 'multisport' AND a.file_hash IS NOT NULL
+		        ELSE p.file_hash IS NOT NULL END)
+		ORDER BY COALESCE(p.id, a.id), proof`,
+		key.UserID, key.FileHash, key.GarminActivityID, key.StravaActivityID, key.KomootTourID, legStravaIDs)
 	if err != nil {
 		return nil, err
 	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil || len(ids) == 0 {
+	const byLeg = 2
+	type match struct {
+		ID    string
+		Proof int
+	}
+	matches, err := pgx.CollectRows(rows, pgx.RowToStructByPos[match])
+	if err != nil || len(matches) == 0 {
 		return nil, err
 	}
-	if len(ids) != 1 {
+	slices.SortStableFunc(matches, func(a, b match) int { return a.Proof - b.Proof })
+	best := matches[0]
+	if len(matches) > 1 && matches[1].Proof == best.Proof {
+		if best.Proof == byLeg {
+			return nil, nil
+		}
 		return nil, fmt.Errorf("file and platform identifiers match different recordings")
 	}
-	return db.GetActivity(ctx, ids[0])
+	return db.GetActivity(ctx, best.ID)
 }
 
 // lockRecordingTx locks a multisport activity and its legs in id order, as
@@ -124,17 +148,17 @@ func lockRecordingTx(ctx context.Context, tx pgx.Tx, userID, id string) error {
 	return nil
 }
 
-// BackfillRecordingIDs keeps identifiers already attached to a legacy leg
-// and lets uniqueness violations from unrelated activities reach the caller.
-// commutes are the file hashes of the legs that Strava marks as commutes. As
-// with SetActivityStravaID, only the first link flags them and the recording.
-// It reports whether that has changed an activity.
-func (db *DB) BackfillRecordingIDs(ctx context.Context, id string, key *model.Activity, commutes ...string) (bool, error) {
+// BackfillRecordingIDs keeps identifiers already attached to a legacy leg and
+// lets uniqueness violations of Garmin and Komoot IDs from unrelated activities
+// reach the caller. A Strava ID that such an activity holds stays there, and
+// taken is set. commutes are the file hashes of the legs that Strava marks as
+// commutes. As with SetActivityStravaID, only the first link flags them and the
+// recording. flagged reports whether that has changed an activity.
+func (db *DB) BackfillRecordingIDs(ctx context.Context, id string, key *model.Activity, commutes ...string) (flagged, taken bool, err error) {
 	if key.GarminActivityID == nil && key.StravaActivityID == nil && key.KomootTourID == nil {
-		return false, nil
+		return false, false, nil
 	}
-	flagged := false
-	err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
 		if len(commutes) != 0 {
 			// The flag also assigns its system tag.
 			if err := LockUserTagAutomationLifecycleTx(ctx, tx, key.UserID); err != nil {
@@ -150,13 +174,15 @@ func (db *DB) BackfillRecordingIDs(ctx context.Context, id string, key *model.Ac
 			    garmin_activity_id = COALESCE(a.garmin_activity_id, CASE WHEN NOT EXISTS (
 			        SELECT 1 FROM activities c WHERE c.user_id = a.user_id AND c.parent_id = a.id AND c.garmin_activity_id = $3) THEN $3 END),
 			    strava_activity_id = COALESCE(a.strava_activity_id, CASE WHEN NOT EXISTS (
-			        SELECT 1 FROM activities c WHERE c.user_id = a.user_id AND c.parent_id = a.id AND c.strava_activity_id = $4) THEN $4 END),
+			        SELECT 1 FROM activities c WHERE c.user_id = a.user_id AND c.strava_activity_id = $4) THEN $4 END),
 			    komoot_tour_id = COALESCE(a.komoot_tour_id, CASE WHEN NOT EXISTS (
 			        SELECT 1 FROM activities c WHERE c.user_id = a.user_id AND c.parent_id = a.id AND c.komoot_tour_id = $5) THEN $5 END)
 			FROM (SELECT id, strava_activity_id FROM activities WHERE user_id = $1 AND id = $2 FOR UPDATE) before
 			WHERE a.id = before.id
-			RETURNING before.strava_activity_id IS NULL AND a.strava_activity_id IS NOT NULL`,
-			key.UserID, id, key.GarminActivityID, key.StravaActivityID, key.KomootTourID).Scan(&linked)
+			RETURNING before.strava_activity_id IS NULL AND a.strava_activity_id IS NOT NULL, EXISTS (
+			    SELECT 1 FROM activities c WHERE c.user_id = a.user_id AND c.strava_activity_id = $4
+			    AND c.id <> a.id AND c.parent_id IS DISTINCT FROM a.id)`,
+			key.UserID, id, key.GarminActivityID, key.StravaActivityID, key.KomootTourID).Scan(&linked, &taken)
 		if err != nil || !linked || len(commutes) == 0 {
 			return err
 		}
@@ -167,7 +193,73 @@ func (db *DB) BackfillRecordingIDs(ctx context.Context, id string, key *model.Ac
 		flagged = tag.RowsAffected() > 0
 		return err
 	})
-	return flagged, err
+	return flagged, taken, err
+}
+
+// FreeLegStravaIDs prepares the legs of a recording to be linked to Strava.
+// legs holds the file hash of the leg each ID belongs to. An earlier import can
+// have linked the recording as a whole, or another leg, to it; the ID is taken
+// from there unless its leg is linked already. The recording then gets its own
+// ID, if it has one. IDs of activities outside the recording stay where they
+// are and are returned.
+func (db *DB) FreeLegStravaIDs(ctx context.Context, userID, recordingID string, ownID int64, legs map[int64]string) (taken []int64, err error) {
+	ids, hashes := make([]int64, 0, len(legs)), make([]string, 0, len(legs))
+	for id, hash := range legs {
+		ids, hashes = append(ids, id), append(hashes, hash)
+	}
+	err = pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		if err := lockRecordingTx(ctx, tx, userID, recordingID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE activities a SET strava_activity_id = CASE WHEN a.id = $2 AND NOT EXISTS (
+			    SELECT 1 FROM activities o WHERE o.user_id = $1 AND o.strava_activity_id = $5) THEN NULLIF($5::bigint, 0) END
+			FROM unnest($3::bigint[], $4::text[]) leg(id, hash)
+			WHERE a.user_id = $1 AND (a.id = $2 OR a.parent_id = $2) AND a.strava_activity_id = leg.id
+			  AND NOT EXISTS (SELECT 1 FROM activities l WHERE l.user_id = $1 AND l.parent_id = $2 AND l.file_hash = leg.hash
+			      AND l.strava_activity_id IS NOT NULL)`, userID, recordingID, ids, hashes, ownID); err != nil {
+			return fmt.Errorf("move strava IDs to legs: %w", err)
+		}
+		rows, err := tx.Query(ctx, `
+			SELECT strava_activity_id FROM activities
+			WHERE user_id = $1 AND strava_activity_id = ANY($3) AND id <> $2 AND parent_id IS DISTINCT FROM $2`, userID, recordingID, ids)
+		if err != nil {
+			return err
+		}
+		taken, err = pgx.CollectRows(rows, pgx.RowTo[int64])
+		return err
+	})
+	return taken, err
+}
+
+// SetRecordingCommute marks a recording all legs of which are commutes. Once
+// its import has finished, the flag is a choice of its own.
+func (db *DB) SetRecordingCommute(ctx context.Context, userID, recordingID string) error {
+	err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		// The flag also assigns its system tag.
+		if err := LockUserTagAutomationLifecycleTx(ctx, tx, userID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			UPDATE activities SET is_commute = true
+			WHERE user_id = $1 AND id = $2 AND import_pending_hash IS NOT NULL AND NOT is_commute`, userID, recordingID)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("set commute flag of recording: %w", err)
+	}
+	return nil
+}
+
+// FillImportedLegTitle names a leg that has no title.
+func (db *DB) FillImportedLegTitle(ctx context.Context, userID, legID, title string) (bool, error) {
+	tag, err := db.Pool.Exec(ctx, `
+		UPDATE activities SET title = $3
+		WHERE user_id = $1 AND id = $2 AND parent_id IS NOT NULL AND COALESCE(title, '') = '' AND NOT COALESCE(title_is_manual, false)`, userID, legID, title)
+	if err != nil {
+		return false, fmt.Errorf("fill title of leg: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
 }
 
 // BeginMultisportReplacement records the incoming file and all outstanding
@@ -255,16 +347,6 @@ func (db *DB) InsertActivityWithParent(ctx context.Context, userID string, data 
 	var createdAt, updatedAt time.Time
 	var isElectric bool
 
-	// Once its import has finished, the commute flag of the recording is a
-	// choice of its own. A deleted leg that comes back must not set it again.
-	if data.IsCommute {
-		if _, err := db.Pool.Exec(ctx, `
-			UPDATE activities SET is_commute = true
-			WHERE user_id = $1 AND id = $2 AND import_pending_hash IS NOT NULL AND NOT is_commute`, userID, parentID); err != nil {
-			return nil, fmt.Errorf("set commute flag of parent: %w", err)
-		}
-	}
-
 	// Re-use the same column set as InsertActivity, adding parent_id.
 	err := db.Pool.QueryRow(ctx, `
 		INSERT INTO activities (
@@ -322,7 +404,7 @@ func (db *DB) InsertActivityWithParent(ctx context.Context, userID string, data 
 			min_core_temperature_c, max_core_temperature_c,
 			avg_lap_time_s, best_lap_index, num_laps, first_lap_index,
 			intensity_factor, left_right_balance, sport_profile_name, sport_index,
-			nec_lat, nec_lng, swc_lat, swc_lng, import_pending_hash, rule_unavailable_sources, timer_time_s, is_commute
+			nec_lat, nec_lng, swc_lat, swc_lng, import_pending_hash, rule_unavailable_sources, timer_time_s, is_commute, description
 		) VALUES (
 			-- Core ($1-$4, parsed reuses $3/$4)
 			$1, $2, $3, $4,
@@ -415,7 +497,7 @@ func (db *DB) InsertActivityWithParent(ctx context.Context, userID string, data 
 			-- FIT SDK: Intensity/Balance/Profile ($139-$142)
 			$139, $140, $141, $142,
 			-- Bounding Box ($143-$146)
-			$143, $144, $145, $146, $147, $148, $149, $150
+			$143, $144, $145, $146, $147, $148, $149, $150, $151
 		)
 		RETURNING id, is_electric, created_at, updated_at`,
 		userID, nilIfEmpty(data.FileHash), data.SportType, nilIfEmpty(data.SubType), // $1-$4
@@ -473,7 +555,7 @@ func (db *DB) InsertActivityWithParent(ctx context.Context, userID string, data 
 		data.AvgLapTimeS, data.BestLapIndex, data.NumLaps, data.FirstLapIndex, // $135-$138
 		data.IntensityFactor, data.LeftRightBalance, data.SportProfileName, data.SportIndex, // $139-$142
 		data.NecLat, data.NecLng, data.SwcLat, data.SwcLng, nilIfEmpty(data.ImportPendingHash), initialRuleSources(data.ImportPendingHash), // $143-$148
-		data.TimerTimeS, data.IsCommute, // $149-$150
+		data.TimerTimeS, data.IsCommute, nilIfEmpty(data.Description), // $149-$151
 	).Scan(&id, &isElectric, &createdAt, &updatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("insert activity with parent: %w", err)
@@ -492,6 +574,7 @@ func (db *DB) InsertActivityWithParent(ctx context.Context, userID string, data 
 		IsElectric:           isElectric,
 		IsVirtual:            data.IsVirtual,
 		IsCommute:            data.IsCommute,
+		Description:          ptrString(data.Description),
 		ExcludeFromHeatmap:   data.IsVirtual,
 		IsIndoor:             data.IsIndoor,
 		HasGPS:               data.HasGPS,
@@ -530,7 +613,8 @@ func getChildActivities(ctx context.Context, q dbQueryer, parentID, accountID st
 		       a.elevation_loss_m, a.avg_heart_rate, a.avg_power_w, a.parent_id,
 		       a.is_indoor, a.is_electric, a.is_virtual, a.is_commute, a.exclude_from_heatmap, a.has_gps, a.enrichment_status, a.visibility,
 		       COALESCE(a.tags, '{}'),
-		       a.file_hash, a.import_pending_hash, a.file_id, a.original_filename, a.original_file_format
+		       a.file_hash, a.import_pending_hash, a.file_id, a.original_filename, a.original_file_format,
+		       a.strava_activity_id, COALESCE(a.sport_type_is_manual, false), COALESCE(a.sport_conflict_pending, false)
 		FROM `+activitiesTable+` a
 		WHERE a.parent_id = $1 AND `+ownerPredicate+`
 		ORDER BY a.started_at`, args...)
@@ -549,6 +633,7 @@ func getChildActivities(ctx context.Context, q dbQueryer, parentID, accountID st
 			&a.IsIndoor, &a.IsElectric, &a.IsVirtual, &a.IsCommute, &a.ExcludeFromHeatmap, &a.HasGPS, &a.EnrichmentStatus, &a.Visibility,
 			&a.Tags,
 			&a.FileHash, &a.ImportPendingHash, &a.FileID, &a.OriginalFilename, &a.OriginalFileFormat,
+			&a.StravaActivityID, &a.SportTypeIsManual, &a.SportConflictPending,
 		); err != nil {
 			return nil, fmt.Errorf("scan child activity: %w", err)
 		}

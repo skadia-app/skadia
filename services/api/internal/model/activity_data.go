@@ -211,8 +211,7 @@ type ActivityData struct {
 	// Transient — not persisted directly; applied via RunStage1 → fields["title"].
 	Title string `json:"-"`
 
-	// Description is the text of a connected service. Only a new activity
-	// without a parent takes it over.
+	// Description is the text of a connected service.
 	Description string `json:"-"`
 
 	// SportName is the name from the FIT Sport message (MesgNum 12), used as auto-title fallback.

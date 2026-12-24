@@ -5,10 +5,11 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -57,8 +58,12 @@ func TestMultisportRecordingIdentity(t *testing.T) {
 		t.Fatalf("concurrent results %+v, %+v: %v", results[0], results[1], errs)
 	}
 	id := results[0].ParentID
-	if _, err := run("first", StrategyReplaceAll, 11223); err == nil || !strings.Contains(err.Error(), "different recordings") {
-		t.Fatalf("expected conflicting recording identifiers to fail, got %v", err)
+	// The file decides if the ID belongs to another recording.
+	if got, err := run("first", StrategySkip, 11223); err != nil || got.ParentID != id || !got.IDTaken {
+		t.Fatalf("recording with the ID of another one = %+v, %v", got, err)
+	}
+	if held, err := e.db.GetActivityIDByStravaID(e.ctx, e.user, 11223); err != nil || held != original.ID {
+		t.Fatalf("ID of the other recording moved to %q, %v", held, err)
 	}
 	for _, step := range []struct {
 		strategy     ConflictStrategy
@@ -88,6 +93,151 @@ func TestMultisportRecordingIdentity(t *testing.T) {
 		if step.strategy == StrategyEnrichMissing && (legs[0].AvgHeartRate == nil || *legs[0].AvgHeartRate != 143) {
 			t.Fatal("missing data was not enriched")
 		}
+	}
+}
+
+// brick is a recording of a ride and a run, imported as the one or the other
+// activity of a service.
+type brick struct {
+	*ivEnv
+	hash string
+}
+
+func (b brick) process(strategy ConflictStrategy, meta ImportMetadata, describe ...func(legs []*model.ActivityData)) *MultisportResult {
+	b.t.Helper()
+	var legs []*model.ActivityData
+	for i, sport := range []string{"cycling", "running"} {
+		start := ivStart.Add(time.Duration(i) * time.Hour)
+		legs = append(legs, &model.ActivityData{FileFormat: "fit", SportType: sport, StartedAt: start, EndedAt: start.Add(50 * time.Minute), ElapsedTimeS: 3000})
+	}
+	for _, d := range describe {
+		d(legs)
+	}
+	meta.SourcePlatform, meta.ConflictStrategy, meta.PreserveExistingSport = "strava", strategy, true
+	result, err := b.svc.ProcessMultisport(b.ctx, b.user, legs, nil, b.hash, "", "fit", "brick.fit", meta)
+	if err != nil || len(result.Children) != 2 {
+		b.t.Fatalf("%+v = %+v, %v", meta, result, err)
+	}
+	return result
+}
+
+// state lists Strava ID, commute flag and text of the recording and its legs.
+func (b brick) state(parentID string) (state string) {
+	b.t.Helper()
+	if err := b.db.Pool.QueryRow(b.ctx, `SELECT string_agg(format('%s %s %s', COALESCE(strava_activity_id::text, '-'), is_commute, COALESCE(description, '-')), ', '
+			ORDER BY parent_id NULLS FIRST, started_at)
+		FROM activities WHERE user_id = $1 AND (id = $2 OR parent_id = $2)`, b.user, parentID).Scan(&state); err != nil {
+		b.t.Fatal(err)
+	}
+	return state
+}
+
+func twoActivities(ride, run int64) ImportMetadata {
+	return ImportMetadata{Legs: []RecordingLeg{{StravaActivityID: ride}, {StravaActivityID: run}}}
+}
+
+func describeLegs(legs []*model.ActivityData) {
+	legs[0].Description, legs[1].Description, legs[1].IsCommute = "Synthetic ride", "Synthetic run", true
+}
+
+func TestLegsTakeTheirOwnDetails(t *testing.T) {
+	b := brick{newIVEnv(t), "own"}
+	const linked = "- f -, 71 f Synthetic ride, 72 t Synthetic run"
+	created := b.process(StrategySkip, twoActivities(71, 72), describeLegs)
+	if got := b.state(created.ParentID); got != linked {
+		t.Errorf("new recording = %s, want %s", got, linked)
+	}
+	// What the user clears stays cleared once a leg is linked.
+	b.exec(`UPDATE activities SET is_commute = false, description = '' WHERE user_id = $1`, b.user)
+	again := b.process(StrategyEnrichMissing, twoActivities(71, 72), describeLegs)
+	if got := b.state(created.ParentID); again.ParentID != created.ParentID || got != "- f , 71 f , 72 f " {
+		t.Errorf("repeated import = %s", got)
+	}
+	// Another file of the same activities is found by the IDs of the legs.
+	b.hash = "own again"
+	if again = b.process(StrategyEnrichMissing, twoActivities(71, 72)); again.ParentID != created.ParentID {
+		t.Error("the changed file created a second recording")
+	}
+}
+
+// An earlier import linked the whole recording to one of the activities.
+func TestLegsTakeTheirIDFromTheRecording(t *testing.T) {
+	for strategy, want := range map[ConflictStrategy]string{
+		StrategySkip:          "- f -, 71 f -, 72 f -",
+		StrategyEnrichMissing: "- f -, 71 f Synthetic ride, 72 t Synthetic run",
+	} {
+		b := brick{newIVEnv(t), "earlier"}
+		earlier := b.process(StrategySkip, ImportMetadata{StravaActivityID: 72})
+		if got := b.state(earlier.ParentID); got != "72 f -, - f -, - f -" {
+			t.Fatalf("earlier import = %s", got)
+		}
+		b.process(strategy, twoActivities(71, 72), describeLegs)
+		if got := b.state(earlier.ParentID); got != want {
+			t.Errorf("%s = %s, want %s", strategy, got, want)
+		}
+	}
+}
+
+// An earlier import finished only the first leg.
+func TestInterruptedRecordingLinksFinishedLegs(t *testing.T) {
+	b := brick{newIVEnv(t), "interrupted"}
+	first := b.process(StrategySkip, ImportMetadata{StravaActivityID: 71})
+	b.exec(`UPDATE activities SET import_pending_hash = file_hash WHERE user_id = $1 AND (id = $2 OR id = $3)`, b.user, first.ParentID, first.Children[1].ActivityID)
+	resumed := b.process(StrategySkip, twoActivities(71, 72), describeLegs, func(legs []*model.ActivityData) { legs[0].Title = "Ride" })
+	if got := b.state(first.ParentID); !resumed.Completed || got != "- f -, 71 f Synthetic ride, 72 t Synthetic run" {
+		t.Errorf("recording = %s, %+v", got, resumed)
+	}
+	leg, err := b.db.GetActivity(b.ctx, first.Children[0].ActivityID)
+	if err != nil || leg.Title == nil || *leg.Title != "Ride" {
+		t.Errorf("linked leg = %+v, %v", leg, err)
+	}
+}
+
+func TestRecordingGetsItsIDBackFromTheLegs(t *testing.T) {
+	b := brick{newIVEnv(t), "whole"}
+	first := b.process(StrategySkip, ImportMetadata{StravaActivityID: 71})
+	meta := twoActivities(71, 72)
+	meta.StravaActivityID = 70
+	b.process(StrategySkip, meta)
+	if got := b.state(first.ParentID); got != "70 f -, 71 f -, 72 f -" {
+		t.Errorf("recording = %s", got)
+	}
+}
+
+func TestLegOfAnotherActivityIsNotLinked(t *testing.T) {
+	for name, holder := range map[string]func(e *ivEnv) string{
+		"single activity": func(e *ivEnv) string {
+			id, _ := e.importNew(&model.ActivityData{FileHash: "single", FileFormat: "fit", SportType: "running", StartedAt: ivStart.Add(24 * time.Hour), ElapsedTimeS: 60}, StrategySkip)
+			return id
+		},
+		"part of a group the user made": func(e *ivEnv) string {
+			var ids []string
+			for i, hash := range []string{"first", "second"} {
+				id, _ := e.importNew(&model.ActivityData{FileHash: hash, FileFormat: "fit", SportType: "running",
+					StartedAt: ivStart.Add(time.Duration(24+i) * time.Hour), ElapsedTimeS: 60}, StrategySkip)
+				ids = append(ids, id)
+			}
+			group := uuid.NewString()
+			e.exec(`INSERT INTO activities (id, user_id, sport_type, started_at) VALUES ($1, $2, 'multisport', $3)`, group, e.user, ivStart.Add(24*time.Hour))
+			e.exec(`UPDATE activities SET parent_id = $1 WHERE id = ANY($2)`, group, ids)
+			return ids[0]
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := brick{newIVEnv(t), "shared"}
+			held := holder(b.ivEnv)
+			b.exec(`UPDATE activities SET strava_activity_id = 72 WHERE id = $1`, held)
+			created := b.process(StrategySkip, twoActivities(71, 72))
+			if got := b.state(created.ParentID); got != "- f -, 71 f -, - f -" || !created.ParentCreated {
+				t.Errorf("recording = %s, %+v", got, created)
+			}
+			if created.IDTaken || created.Children[0].IDTaken || !created.Children[1].IDTaken {
+				t.Errorf("taken = %v, %v, %v", created.IDTaken, created.Children[0].IDTaken, created.Children[1].IDTaken)
+			}
+			if id, err := b.db.GetActivityIDByStravaID(b.ctx, b.user, 72); err != nil || id != held {
+				t.Errorf("ID is held by %q, %v", id, err)
+			}
+		})
 	}
 }
 

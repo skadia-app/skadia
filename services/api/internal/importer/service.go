@@ -1101,7 +1101,11 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 		if err != nil {
 			return nil, err
 		}
-		if filled {
+		titled, err := s.fillLegTitle(ctx, result, data.Title)
+		if err != nil {
+			return nil, err
+		}
+		if filled || titled {
 			result.Status = "enriched"
 		}
 	}
@@ -1156,6 +1160,15 @@ func (s *Service) fillMissingDescription(ctx context.Context, stored *model.Acti
 		return false, nil
 	}
 	return s.DB.FillImportedDescription(ctx, stored.UserID, stored.ID, description)
+}
+
+// fillLegTitle names a leg that has just been linked. An import that finds the
+// recording only as a whole leaves its legs without a title.
+func (s *Service) fillLegTitle(ctx context.Context, linked *ActivityResult, title string) (bool, error) {
+	if title == "" || linked.Stored.ParentID == nil || len(linked.PlatformIDsBackfilled) == 0 {
+		return false, nil
+	}
+	return s.DB.FillImportedLegTitle(ctx, linked.Stored.UserID, linked.ActivityID, title)
 }
 
 // describes reports whether the imported text belongs to the stored activity.
