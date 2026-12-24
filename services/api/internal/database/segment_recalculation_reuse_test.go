@@ -40,7 +40,7 @@ func TestPublishAgainSchedulesNewRun(t *testing.T) {
 	}
 	publish := func(operationID string) string {
 		t.Helper()
-		published, runID, _, err := db.PublishSegmentAndSeedRecalculationRun(ctx, segment.ID, ownerID, false, operationID, false, nil)
+		published, runID, err := db.PublishSegmentAndSeedRecalculationRun(ctx, segment.ID, ownerID, false, operationID, false, nil)
 		if err != nil || !published {
 			t.Fatalf("publish %s = %t, %v", operationID, published, err)
 		}

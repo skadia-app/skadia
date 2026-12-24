@@ -174,6 +174,71 @@ func TestSegmentRecalculationRunCarriesGeneration(t *testing.T) {
 	}
 }
 
+// Runs over own activities only show numbers. All others show none.
+func TestRunOverActivitiesOfOthersShowsNoNumbers(t *testing.T) {
+	db, ownerID := segmentPRTestDB(t)
+	clearPendingSegmentRecalculationRuns(t, db)
+	guestID := insertObjectAccessTestUser(t, db)
+	segmentID, _ := insertVersioningTestSegment(t, db, ownerID, "Numbers")
+	if err := db.RebuildSegmentCourseEligibilityProjection(t.Context(), segmentID); err != nil {
+		t.Fatalf("rebuild eligibility projection: %v", err)
+	}
+	insertVersioningTestActivity(t, db, guestID, time.Date(2025, 4, 1, 8, 0, 0, 0, time.UTC))
+	scope, err := db.CreateObjectAccessScope(t.Context(), model.ObjectAccessScopeInput{
+		OwnerUserID: ownerID,
+		Grants:      []model.ObjectAccessGrantInput{{PrincipalKind: "user", PrincipalUserID: &guestID, Permission: "view"}},
+	})
+	if err != nil {
+		t.Fatalf("share: %v", err)
+	}
+	for _, tc := range []struct {
+		name, visibility string
+		scopeID          *string
+		actorID          string
+		audience         SegmentRecalculationAudience
+		ownRide          bool
+		shown            int64
+	}{
+		{name: "shared, only a ride of the guest", visibility: "shared", scopeID: &scope.ID, actorID: ownerID, audience: SegmentViewers},
+		{name: "public, only a ride of the guest", visibility: "public", actorID: ownerID, audience: SegmentViewers},
+		{name: "request of the guest", visibility: "public", actorID: guestID, audience: SegmentUser(guestID), shown: 1},
+		{name: "private, changed by an admin", visibility: "private", actorID: guestID, audience: SegmentViewers, ownRide: true},
+		{name: "private", visibility: "private", actorID: ownerID, audience: SegmentViewers, ownRide: true, shown: 1},
+		{name: "public, also an own ride", visibility: "public", actorID: ownerID, audience: SegmentViewers, ownRide: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.ownRide {
+				activityID := insertVersioningTestActivity(t, db, ownerID, time.Date(2025, 4, 2, 8, 0, 0, 0, time.UTC))
+				t.Cleanup(func() {
+					if err := db.DeleteActivity(context.Background(), ownerID, activityID); err != nil {
+						t.Errorf("DeleteActivity: %v", err)
+					}
+				})
+			}
+			if _, err := db.Pool.Exec(t.Context(), `UPDATE segments SET visibility = $2, access_scope_id = $3 WHERE id = $1`, segmentID, tc.visibility, tc.scopeID); err != nil {
+				t.Fatal(err)
+			}
+			runID, total, err := db.SeedSegmentRecalculationRun(t.Context(), tc.actorID, SegmentRecalculationScope{
+				SegmentID: segmentID, Audience: tc.audience, OperationID: uuid.NewString(),
+			}, tc.name, map[string]any{"visibility": "user_visible"})
+			if err != nil || total == 0 {
+				t.Fatalf("run with %d activities, %v", total, err)
+			}
+			jobs, err := db.ListActiveSegmentRecalculationJobs(t.Context(), tc.actorID)
+			if err != nil {
+				t.Fatalf("ListActiveSegmentRecalculationJobs: %v", err)
+			}
+			i := slices.IndexFunc(jobs, func(job BackgroundJob) bool { return job.ID == runID })
+			if i < 0 {
+				t.Fatal("the run is not listed")
+			}
+			if jobs[i].ProgressTotal != tc.shown || jobs[i].ProgressCurrent != 0 {
+				t.Errorf("progress %d of %d, want 0 of %d", jobs[i].ProgressCurrent, jobs[i].ProgressTotal, tc.shown)
+			}
+		})
+	}
+}
+
 // Runs on segments of others stay when an account is deleted. Nothing in them
 // names the account.
 func TestRecalculationRunDoesNotNameDeletedUser(t *testing.T) {

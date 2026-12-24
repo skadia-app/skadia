@@ -92,7 +92,7 @@ func TestListedJobMarksChangeExactlyWithTheLists(t *testing.T) {
 		{"second import fails", `UPDATE strava_import_jobs SET status = 'failed', completed_at = NOW() WHERE user_id = $1`, []any{userID}, strava},
 		{"recalculation is queued", `WITH run AS (
 				INSERT INTO segment_recalculation_runs (segment_id, actor_user_id, operation_key_hash, idempotency_key, generation, reason, total_activities, metadata)
-				VALUES ($1::uuid, $2, $1::text, $1::text, 1, 'example', 5, '{"visibility": "user_visible"}') RETURNING id)
+				VALUES ($1::uuid, $2, $1::text, $1::text, 1, 'example', 5, '{"visibility": "user_visible", "own_activities_only": true}') RETURNING id)
 			INSERT INTO segment_recalculation_run_activities (run_id, activity_id, user_id) SELECT id, $3, $2 FROM run`, []any{segmentID, userID, activityID}, segments},
 		{"recalculation progress", `UPDATE segment_recalculation_runs SET processed_activities = 2 WHERE segment_id = $1`, []any{segmentID}, segments},
 		{"recalculation completes", `UPDATE segment_recalculation_runs SET status = 'completed', completed_at = NOW() WHERE segment_id = $1`, []any{segmentID}, segments},

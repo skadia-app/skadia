@@ -202,7 +202,7 @@ func TestSegmentAccessReachesEveryVersion(t *testing.T) {
 
 func publishTestSegment(t *testing.T, db *DB, segmentID, ownerID string) {
 	t.Helper()
-	ok, _, _, err := db.PublishSegmentAndSeedRecalculationRun(t.Context(), segmentID, ownerID, false, uuid.NewString(), false, nil)
+	ok, _, err := db.PublishSegmentAndSeedRecalculationRun(t.Context(), segmentID, ownerID, false, uuid.NewString(), false, nil)
 	if err != nil || !ok {
 		t.Fatalf("PublishSegmentAndSeedRecalculationRun = %t, %v", ok, err)
 	}

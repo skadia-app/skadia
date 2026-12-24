@@ -372,7 +372,7 @@ func TestRouteDerivedCourseCannotBypassPublicationGateThroughSegmentPublish(t *t
 		t.Fatalf("PublishRouteSnapshotAsCourse private: %v", err)
 	}
 
-	published, _, _, err := db.PublishSegmentAndSeedRecalculationRun(ctx, publication.CourseSegmentID, userID, false, "legacy-segment-publish-bypass", false, nil)
+	published, _, err := db.PublishSegmentAndSeedRecalculationRun(ctx, publication.CourseSegmentID, userID, false, "legacy-segment-publish-bypass", false, nil)
 	if !errors.Is(err, ErrRoutePublicationValidation) {
 		t.Fatalf("route-derived segment publish error = %v, want ErrRoutePublicationValidation", err)
 	}
@@ -395,7 +395,7 @@ func TestWithdrawnRouteCourseCanBePublishedAgain(t *testing.T) {
 		t.Fatalf("withdraw: %v", err)
 	}
 	publish := func(confirmed bool) error {
-		_, _, _, err := f.db.PublishSegmentAndSeedRecalculationRun(t.Context(), segmentID, f.ownerID, false, uuid.NewString(), confirmed, nil)
+		_, _, err := f.db.PublishSegmentAndSeedRecalculationRun(t.Context(), segmentID, f.ownerID, false, uuid.NewString(), confirmed, nil)
 		return err
 	}
 	if err := publish(false); !errors.Is(err, ErrSegmentPublishPrivacyConfirmationRequired) {

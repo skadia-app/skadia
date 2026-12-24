@@ -14,13 +14,13 @@ import (
 // public and queues matching for all users. The result is false if the segment
 // is public already. The run ID is empty for lifts imported from map data,
 // because there is nothing to match.
-func (db *DB) PublishSegmentAndSeedRecalculationRun(ctx context.Context, segmentID, actorID string, isAdmin bool, operationID string, privacyZoneConfirmed bool, metadata map[string]any) (bool, string, int, error) {
+func (db *DB) PublishSegmentAndSeedRecalculationRun(ctx context.Context, segmentID, actorID string, isAdmin bool, operationID string, privacyZoneConfirmed bool, metadata map[string]any) (bool, string, error) {
 	if strings.TrimSpace(operationID) == "" {
-		return false, "", 0, fmt.Errorf("%w: operation_id is required", ErrSegmentValidation)
+		return false, "", fmt.Errorf("%w: operation_id is required", ErrSegmentValidation)
 	}
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
-		return false, "", 0, fmt.Errorf("begin publish segment tx: %w", err)
+		return false, "", fmt.Errorf("begin publish segment tx: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 	scope := SegmentRecalculationScope{
@@ -31,31 +31,31 @@ func (db *DB) PublishSegmentAndSeedRecalculationRun(ctx context.Context, segment
 	reason := "segment publish recompute"
 	idempotencyKey := segmentRecalculationOperationKey(scope, reason)
 	// A repeated request must not publish again what was withdrawn since.
-	if runID, total, err := segmentRecalculationRunByKeyTx(ctx, tx, idempotencyKey); err != nil || runID != "" {
-		return runID != "", runID, total, err
+	if runID, _, err := segmentRecalculationRunByKeyTx(ctx, tx, idempotencyKey); err != nil || runID != "" {
+		return runID != "", runID, err
 	}
 	published, name, err := db.publishSegmentTx(ctx, tx, segmentID, actorID, isAdmin, privacyZoneConfirmed)
 	if err != nil {
-		return false, "", 0, err
+		return false, "", err
 	}
 	if !published {
-		return false, "", 0, nil
+		return false, "", nil
 	}
 	if err := syncActiveSegmentVersionEligibilitySnapshotTx(ctx, tx, segmentID); err != nil {
-		return false, "", 0, err
+		return false, "", err
 	}
 	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, segmentID); err != nil {
-		return false, "", 0, err
+		return false, "", err
 	}
 	importedLift, err := IsImportedLift(ctx, tx, segmentID)
 	if err != nil {
-		return false, "", 0, err
+		return false, "", err
 	}
 	if importedLift {
 		if err := tx.Commit(ctx); err != nil {
-			return false, "", 0, fmt.Errorf("commit publish segment tx: %w", err)
+			return false, "", fmt.Errorf("commit publish segment tx: %w", err)
 		}
-		return true, "", 0, nil
+		return true, "", nil
 	}
 	if metadata == nil {
 		metadata = map[string]any{}
@@ -71,16 +71,16 @@ func (db *DB) PublishSegmentAndSeedRecalculationRun(ctx context.Context, segment
 	}
 	metadataJSON, err := json.Marshal(metadata)
 	if err != nil {
-		return false, "", 0, fmt.Errorf("marshal publish recalculation metadata: %w", err)
+		return false, "", fmt.Errorf("marshal publish recalculation metadata: %w", err)
 	}
-	runID, total, err := seedSegmentRecalculationRunTx(ctx, tx, actorID, scope, reason, idempotencyKey, metadataJSON)
+	runID, _, err := seedSegmentRecalculationRunTx(ctx, tx, actorID, scope, reason, idempotencyKey, metadataJSON)
 	if err != nil {
-		return false, "", 0, err
+		return false, "", err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return false, "", 0, fmt.Errorf("commit publish segment tx: %w", err)
+		return false, "", fmt.Errorf("commit publish segment tx: %w", err)
 	}
-	return true, runID, total, nil
+	return true, runID, nil
 }
 
 func (db *DB) publishSegmentTx(ctx context.Context, tx pgx.Tx, segmentID, actorID string, isAdmin bool, privacyZoneConfirmed bool) (bool, string, error) {

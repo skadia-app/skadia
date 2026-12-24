@@ -204,8 +204,12 @@ func seedSegmentRecalculationRunTx(ctx context.Context, tx pgx.Tx, actorUserID s
 		        -- Server processes of an earlier version give up runs whose
 		        -- generation is not the one of the segment.
 		        COALESCE((SELECT generation FROM segment_recalculation_segment_state WHERE segment_id = $2), 0),
-		        $6, $7, $8, COALESCE($9::jsonb, '{}'::jsonb))
-	`, runID, scope.SegmentID, actorUserID, stableOperationHash(scope.OperationID, "operation"), idempotencyKey, reason, scope.FromAt, scope.UntilAt, metadataJSON); err != nil {
+		        $6, $7, $8,
+		        COALESCE($9::jsonb, '{}'::jsonb) || jsonb_build_object('`+segmentRunOwnActivitiesKey+`', COALESCE(
+		            $10::uuid = $3::uuid,
+		            (SELECT visibility = 'private' AND created_by = $3::uuid FROM segments WHERE id = $2),
+		            false)))
+	`, runID, scope.SegmentID, actorUserID, stableOperationHash(scope.OperationID, "operation"), idempotencyKey, reason, scope.FromAt, scope.UntilAt, metadataJSON, scope.Audience.userID); err != nil {
 		return "", 0, fmt.Errorf("insert segment recalculation run: %w", err)
 	}
 
@@ -411,6 +415,10 @@ SELECT $1, id, user_id
 FROM candidate_activity
 ON CONFLICT (run_id, activity_id) DO NOTHING`
 
+// segmentRunOwnActivitiesKey marks in the metadata a run that can only contain
+// activities of the user who asked for it.
+const segmentRunOwnActivitiesKey = "own_activities_only"
+
 // SegmentImportRunSource is the metadata source of runs queued by an import. An
 // export can contain hundreds of segments, so these runs wait for all others.
 const SegmentImportRunSource = "segment_import"
@@ -448,7 +456,8 @@ func (db *DB) ClaimNextSegmentRecalculationActivity(ctx context.Context, workerI
 			    SELECT id, segment_id
 			    FROM segment_recalculation_runs
 			    WHERE status IN ('queued', 'running')
-			    ORDER BY (metadata->>'source' = $3) IS TRUE, created_at
+			    ORDER BY (metadata->>'source' = $3) IS TRUE,
+			             created_at
 			    FOR KEY SHARE SKIP LOCKED
 			) r
 			CROSS JOIN LATERAL (
@@ -662,7 +671,8 @@ func (db *DB) ReleaseSegmentRecalculationActivity(ctx context.Context, claim Seg
 }
 
 // listedSegmentJobsSQL selects the segment recalculations of the @users that
-// a job list may show.
+// a job list may show. The numbers of a run that covers the activities of
+// others are left out.
 var listedSegmentJobsSQL = `
 	SELECT r.id,
 	       r.actor_user_id AS user_id,
@@ -671,8 +681,10 @@ var listedSegmentJobsSQL = `
 	       COALESCE(NULLIF(r.metadata->>'entity_name', ''), s.name) AS entity_name,
 	       CASE WHEN r.status = 'queued' THEN 'running' ELSE r.status END AS status,
 	       'recalculation' AS phase,
-	       LEAST(r.total_activities, r.processed_activities + r.failed_activities)::bigint AS progress_current,
-	       r.total_activities::bigint AS progress_total,
+	       CASE WHEN r.metadata->>'` + segmentRunOwnActivitiesKey + `' = 'true'
+	            THEN LEAST(r.total_activities, r.processed_activities + r.failed_activities) ELSE 0 END::bigint AS progress_current,
+	       CASE WHEN r.metadata->>'` + segmentRunOwnActivitiesKey + `' = 'true'
+	            THEN r.total_activities ELSE 0 END::bigint AS progress_total,
 	       COALESCE(r.started_at, r.created_at) AS started_at,
 	       r.completed_at AS finished_at,
 	       NULL::text AS error
