@@ -23,6 +23,9 @@ type SegmentMatchScope struct {
 	ActivityID string
 	UserID     string
 	SegmentIDs []string // nil: all segments
+	// IncludeHidden also takes segments that the user may not see. The access
+	// is then checked when the result is stored.
+	IncludeHidden bool
 }
 
 // SegmentMatchBasis is everything a match depends on, read before the match and
@@ -125,7 +128,9 @@ func (b *SegmentMatchBasis) segmentIDs() []string {
 // StoreSegmentMatch replaces the current efforts of the scope by those of the
 // match, on the candidates and wherever else the activity has efforts. With a
 // claim it also ends the claimed activity of a recalculation run. It returns
-// the segments whose efforts were replaced.
+// the segments whose efforts were replaced. If the user may not see the segment
+// of the claim at the moment, the efforts stay and the activity is skipped: a
+// recalculation is no reason to lose them.
 //
 // Locks are taken in the order that everything storing efforts of an activity
 // keeps: the activity, the privacy zones of the user and the efforts of the
@@ -144,8 +149,15 @@ func (db *DB) StoreSegmentMatch(ctx context.Context, scope SegmentMatchScope, ma
 		return nil, err
 	}
 	if claim != nil {
-		if err := ValidateSegmentRecalculationActivityClaimTx(ctx, tx, *claim); err != nil {
+		skipped, err := checkSegmentMatchClaimTx(ctx, tx, *claim)
+		if err != nil {
 			return nil, err
+		}
+		if skipped {
+			if err := tx.Commit(ctx); err != nil {
+				return nil, fmt.Errorf("commit skipped segment recalculation activity: %w", err)
+			}
+			return nil, nil
 		}
 	}
 
@@ -196,6 +208,22 @@ func lockSegmentMatchTx(ctx context.Context, tx pgx.Tx, scope SegmentMatchScope,
 	slices.Sort(segmentIDs)
 	segmentIDs = slices.Compact(segmentIDs)
 	return segmentIDs, lockSegmentsOfEffortsTx(ctx, tx, segmentIDs)
+}
+
+// checkSegmentMatchClaimTx locks the claimed activity of a run. If the user may
+// not see the segment, it ends the activity as skipped and returns true.
+func checkSegmentMatchClaimTx(ctx context.Context, tx pgx.Tx, claim SegmentRecalculationActivityClaim) (skipped bool, err error) {
+	if err := ValidateSegmentRecalculationActivityClaimTx(ctx, tx, claim); err != nil {
+		return false, err
+	}
+	visible, err := StoredRuleSegment(tx)(ctx, claim.UserID, claim.SegmentID)
+	if err != nil {
+		return false, fmt.Errorf("check access to a recalculated segment: %w", err)
+	}
+	if visible {
+		return false, nil
+	}
+	return true, skipSegmentRecalculationActivityTx(ctx, tx, claim, segmentRecalculationSkipNotVisible)
 }
 
 // lockSegmentsOfEffortsTx keeps the segments from being deleted and their

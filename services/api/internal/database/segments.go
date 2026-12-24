@@ -146,13 +146,13 @@ func GetSpatialCandidateSegments(ctx context.Context, q Querier, scope SegmentMa
 		 AND cep.activity_trait_bucket_key = $3
 		 AND cep.match_allowed = true
 		CROSS JOIN near
-		WHERE ` + matchableSegmentSQL("s", "$2") + `
+		WHERE ($6 OR ` + matchableSegmentSQL("s", "$2") + `)
 		  AND NOT ` + ImportedLiftSQL("s") + `
 		  AND sv.track IS NOT NULL
 		  AND ` + segmentNearBoxesSQL("sv.track", "near.box", "near.wrapped_box") + `
 		  AND ST_DWithin(near.track_full::geography, sv.track::geography, ` + fmt.Sprint(segmentNearDistanceM) + `)
 		ORDER BY s.id`
-	rows, err := q.Query(ctx, query, scope.ActivityID, scope.UserID, activityTraitBucketKey, activityDate, scope.SegmentIDs)
+	rows, err := q.Query(ctx, query, scope.ActivityID, scope.UserID, activityTraitBucketKey, activityDate, scope.SegmentIDs, scope.IncludeHidden)
 	if err != nil {
 		return nil, fmt.Errorf("get spatial candidate segments: %w", err)
 	}
@@ -203,7 +203,7 @@ func GetCheckpointCandidateSegments(ctx context.Context, q Querier, scope Segmen
 		JOIN activity_tracks at ON at.activity_id = $1
 		WHERE s.course_kind = 'checkpoint_sequence'
 		  AND ($5::uuid[] IS NULL OR s.id = ANY($5))
-		  AND ` + matchableSegmentSQL("s", "$2") + `
+		  AND ($6 OR ` + matchableSegmentSQL("s", "$2") + `)
 		  AND at.track_full IS NOT NULL
 		  AND NOT EXISTS (
 		      SELECT 1
@@ -226,7 +226,7 @@ func GetCheckpointCandidateSegments(ctx context.Context, q Querier, scope Segmen
 		        )
 		  )
 		ORDER BY s.id`
-	rows, err := q.Query(ctx, query, scope.ActivityID, scope.UserID, activityTraitBucketKey, activityDate, scope.SegmentIDs)
+	rows, err := q.Query(ctx, query, scope.ActivityID, scope.UserID, activityTraitBucketKey, activityDate, scope.SegmentIDs, scope.IncludeHidden)
 	if err != nil {
 		return nil, fmt.Errorf("get checkpoint candidate segments: %w", err)
 	}

@@ -109,7 +109,7 @@ func (h *Handler) recomputeSegmentEffortsForActivity(ctx context.Context, segmen
 // recalculation run and ends it. New runs of lifts imported from map data are
 // refused, but older ones may still be queued; they end without a change.
 func (h *Handler) recomputeSegmentEffortsForActivityInRun(ctx context.Context, claim database.SegmentRecalculationActivityClaim) error {
-	scope := database.SegmentMatchScope{ActivityID: claim.ActivityID, UserID: claim.UserID, SegmentIDs: []string{claim.SegmentID}}
+	scope := database.SegmentMatchScope{ActivityID: claim.ActivityID, UserID: claim.UserID, SegmentIDs: []string{claim.SegmentID}, IncludeHidden: true}
 	_, err := replaceSegmentEfforts(ctx, h.DB, scope, &claim)
 	return err
 }

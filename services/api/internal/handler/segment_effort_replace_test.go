@@ -234,6 +234,59 @@ func TestSegmentRunReplacesAllEffortsOfAnActivity(t *testing.T) {
 	}
 }
 
+// A recalculation keeps the efforts of someone who cannot see the segment at
+// the moment. Only the access at the time of storing counts.
+func TestSegmentRunKeepsEffortsWithoutAccess(t *testing.T) {
+	for name, tc := range map[string]struct {
+		grantedAgain bool
+		status       string
+		reason       string
+	}{
+		"revoked":                               {status: "skipped", reason: "segment_not_visible"},
+		"revoked and granted again on matching": {grantedAgain: true, status: "completed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newImportedLiftEnv(t)
+			owner, scope := insertTestUser(t, e.h.DB.Pool), uuid.NewString()
+			e.exec(t, `INSERT INTO object_access_scopes (id, owner_kind, owner_user_id, scope_kind) VALUES ($1, 'user', $2, 'manual')`, scope, owner)
+			e.exec(t, `UPDATE segments SET created_by = $2, visibility = 'shared', access_scope_id = $3 WHERE id = $1`, e.drawn, owner, scope)
+			t.Cleanup(func() {
+				_, _ = e.h.DB.Pool.Exec(context.Background(), `DELETE FROM segments WHERE id = $1`, e.drawn)
+				_, _ = e.h.DB.Pool.Exec(context.Background(), `DELETE FROM object_access_scopes WHERE id = $1`, scope)
+			})
+			grant := func() {
+				e.exec(t, `INSERT INTO object_access_grants (access_scope_id, principal_kind, principal_user_id, permission)
+					VALUES ($1, 'user', $2, 'view')`, scope, e.userID)
+			}
+			grant()
+			runID := e.queueRun(t, e.drawn)
+			e.exec(t, `DELETE FROM object_access_grants WHERE access_scope_id = $1`, scope)
+			h, attempts := beforeStoring(t, func(int) {
+				if tc.grantedAgain {
+					grant()
+				}
+			})
+			h.processSegmentRecalculationRuns(t.Context())
+
+			var status, reason, runStatus string
+			var processed int
+			if err := e.h.DB.Pool.QueryRow(t.Context(), `
+				SELECT ra.status, COALESCE(ra.error_code, ''), r.status, r.processed_activities
+				FROM segment_recalculation_run_activities ra JOIN segment_recalculation_runs r ON r.id = ra.run_id
+				WHERE ra.run_id = $1`, runID).Scan(&status, &reason, &runStatus, &processed); err != nil {
+				t.Fatal(err)
+			}
+			if status != tc.status || reason != tc.reason || runStatus != "completed" || processed != 1 || *attempts != 1 {
+				t.Errorf("activity %s (%s), run %s with %d activities after %d matches, want %s (%s), completed with 1 after 1",
+					status, reason, runStatus, processed, *attempts, tc.status, tc.reason)
+			}
+			if id, _ := e.current(t, e.drawn); (id == e.drawnEffort) == tc.grantedAgain {
+				t.Errorf("effort %s, before the run %s", id, e.drawnEffort)
+			}
+		})
+	}
+}
+
 // A writer gives up when the data does not come to rest, and keeps the efforts.
 func TestSegmentMatchGivesUpAfterRepeatedChanges(t *testing.T) {
 	for writer, write := range segmentEffortWriters {

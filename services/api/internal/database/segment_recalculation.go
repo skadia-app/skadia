@@ -605,18 +605,29 @@ func (db *DB) ReleaseSegmentRecalculationActivity(ctx context.Context, claim Seg
 	return nil
 }
 
-func (db *DB) SkipObsoleteSegmentRecalculationActivity(ctx context.Context, claim SegmentRecalculationActivityClaim) error {
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin skip obsolete segment recalculation activity: %w", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
+// Reasons why a recalculation run left out an activity.
+const (
+	segmentRecalculationSkipObsolete   = "obsolete_generation"
+	segmentRecalculationSkipNotVisible = "segment_not_visible"
+)
 
-	var updated int
-	err = tx.QueryRow(ctx, `
+func (db *DB) SkipObsoleteSegmentRecalculationActivity(ctx context.Context, claim SegmentRecalculationActivityClaim) error {
+	if err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		return skipSegmentRecalculationActivityTx(ctx, tx, claim, segmentRecalculationSkipObsolete)
+	}); err != nil {
+		return fmt.Errorf("skip obsolete segment recalculation activity: %w", err)
+	}
+	return nil
+}
+
+// skipSegmentRecalculationActivityTx ends a claimed activity without a change
+// of its efforts, and its run if it was the last one. The run counts it as
+// processed, so that its progress reaches the total.
+func skipSegmentRecalculationActivityTx(ctx context.Context, tx pgx.Tx, claim SegmentRecalculationActivityClaim, reason string) error {
+	tag, err := tx.Exec(ctx, `
 		UPDATE segment_recalculation_run_activities
 		SET status = 'skipped',
-		    error_code = 'obsolete_generation',
+		    error_code = $4,
 		    error_message = NULL,
 		    processed_at = NOW(),
 		    claimed_until = NULL
@@ -624,34 +635,35 @@ func (db *DB) SkipObsoleteSegmentRecalculationActivity(ctx context.Context, clai
 		  AND activity_id = $2
 		  AND claim_token = $3::uuid
 		  AND status = 'running'
-		RETURNING 1
-	`, claim.RunID, claim.ActivityID, claim.ClaimToken).Scan(&updated)
-	if errors.Is(err, pgx.ErrNoRows) {
+	`, claim.RunID, claim.ActivityID, claim.ClaimToken, reason)
+	if err != nil {
+		return fmt.Errorf("skip segment recalculation activity: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
 		return fmt.Errorf("%w: stale segment recalculation activity claim", ErrSegmentValidation)
 	}
-	if err != nil {
-		return fmt.Errorf("skip obsolete segment recalculation activity: %w", err)
-	}
 	if _, err := tx.Exec(ctx, `
+		WITH pending AS (
+			SELECT EXISTS (
+				SELECT 1
+				FROM segment_recalculation_run_activities
+				WHERE run_id = $1
+				  AND status IN ('queued', 'running')
+			) AS has_pending
+		)
 		UPDATE segment_recalculation_runs r
-		SET status = CASE
+		SET processed_activities = processed_activities + 1,
+		    status = CASE
+				WHEN pending.has_pending THEN r.status
 				WHEN failed_activities > 0 THEN 'failed'
 				ELSE 'completed'
 			END,
-		    completed_at = NOW()
+		    completed_at = CASE WHEN pending.has_pending THEN r.completed_at ELSE NOW() END
+		FROM pending
 		WHERE r.id = $1
 		  AND r.status IN ('queued', 'running')
-		  AND NOT EXISTS (
-			SELECT 1
-			FROM segment_recalculation_run_activities ra
-			WHERE ra.run_id = r.id
-			  AND ra.status IN ('queued', 'running')
-		  )
 	`, claim.RunID); err != nil {
-		return fmt.Errorf("complete segment recalculation run after obsolete skip: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit obsolete segment recalculation skip: %w", err)
+		return fmt.Errorf("update segment recalculation run after a skip: %w", err)
 	}
 	return nil
 }
