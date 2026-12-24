@@ -254,6 +254,33 @@ func TestMergeLegs_LegProfileDoesntStartAtZero_DistanceShiftPreservesContinuity(
 	}
 }
 
+// The stored lengths of ways differ a little from those of the line, so a profile
+// can be longer or shorter than its leg.
+func TestMergeLegs_ProfileOfOtherLengthThanTheLine(t *testing.T) {
+	const legM = 100.0
+	for _, profileM := range []float64{95, 110} {
+		var legs []*RouteResult
+		for range 3 {
+			leg := makeTestLeg(legM, []ElevationPoint{{0, new(500.0)}, {3, new(501.0)}, {profileM, new(520.0)}})
+			leg.Coordinates = []LatLonEle{{Lon: 11}, {Lon: 11.001}}
+			leg.Segments = []RouteSegment{{ToIdx: 1, ToDistM: profileM}}
+			legs = append(legs, leg)
+		}
+		merged := mergeLegs(legs)
+		profile := *merged.ElevationProfile
+		for i := 1; i < len(profile); i++ {
+			if profile[i].DistM <= profile[i-1].DistM {
+				t.Errorf("profile of %.0f m goes back from %.0f to %.0f m", profileM, profile[i-1].DistM, profile[i].DistM)
+			}
+		}
+		for i, segment := range merged.Segments {
+			assertInDelta(t, float64(i)*profileM, segment.FromDistM, 0.01, "start of the way")
+		}
+		assertInDelta(t, 3*profileM, merged.TotalDistanceM, 0.01, "total")
+		assertInDelta(t, 3*legM, merged.DistanceM, 0.01, "distance")
+	}
+}
+
 func TestMergeLegs_FirstLegNilProfile_NoDedupOnFollowLegStart(t *testing.T) {
 	leg1 := makeTestLeg(50.0, nil) // no profile
 	leg2 := makeTestLeg(40.0, []ElevationPoint{{0, new(float64(110))}, {40, new(float64(130))}})
