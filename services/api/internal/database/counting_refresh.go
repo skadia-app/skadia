@@ -23,10 +23,34 @@ type CountingBatch struct {
 	// their groups, lost those of a deleted one, or were ridden by an account
 	// that was deleted, restored or removed.
 	SegmentIDs []string
+	// Summaries contain texts or objects of an account that was deleted or
+	// restored.
+	Summaries []CountingSummary
 	// CurveDue is false if no activity changed, only an account.
 	CurveDue bool
 	// gearIDs were used on deleted activities.
 	gearIDs []string
+}
+
+// collectionMembersSummary is the kind of a CountingSummary for the outline and
+// the member counts of a collection.
+const collectionMembersSummary = "collection_members"
+
+// CountingSummary names stored numbers to rebuild: those of the reports,
+// observations, comments and ratings of an object, or of a collection's
+// members.
+type CountingSummary struct {
+	Kind      string
+	ID        string
+	VersionID *string
+}
+
+func (s CountingSummary) String() string {
+	name := s.Kind + " " + s.ID
+	if s.VersionID != nil {
+		name += " " + *s.VersionID
+	}
+	return name
 }
 
 // Changes is the number of changes in the batch.
@@ -82,28 +106,75 @@ func (db *DB) LoadCountingBatch(ctx context.Context, userID string, limit int) (
 	if err != nil {
 		return CountingBatch{}, fmt.Errorf("load counting changes: %w", err)
 	}
+	rows, err := db.Pool.Query(ctx, `
+		SELECT summary_kind, summary_id::text, summary_version_id::text FROM counting_changes
+		WHERE id = ANY($1) AND summary_kind IS NOT NULL
+		GROUP BY summary_kind, summary_id, summary_version_id
+		ORDER BY summary_kind, summary_id, summary_version_id`, b.changeIDs)
+	if err != nil {
+		return CountingBatch{}, fmt.Errorf("load summaries to refresh: %w", err)
+	}
+	if b.Summaries, err = pgx.CollectRows(rows, pgx.RowToStructByPos[CountingSummary]); err != nil {
+		return CountingBatch{}, fmt.Errorf("load summaries to refresh: %w", err)
+	}
 	return b, nil
 }
 
 // expandAccountChanges replaces the marks that the account was deleted or
-// restored by one change per segment it rode, so that a large account is
-// worked through in batches. A mark is visible once the change of the account
-// is committed, so efforts stored until then are covered.
+// restored by one change per segment it rode and per summary it is part of, so
+// that a large account is worked through in batches. A mark is visible once the
+// change of the account is committed, so what was stored until then is covered.
 func (db *DB) expandAccountChanges(ctx context.Context, userID string) error {
 	err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
 		marks, err := tx.Exec(ctx, `
 			DELETE FROM counting_changes
-			WHERE user_id = $1 AND activity_id IS NULL AND segment_ids = '{}'`, userID)
+			WHERE user_id = $1 AND activity_id IS NULL AND segment_ids = '{}' AND summary_kind IS NULL`, userID)
 		if err != nil || marks.RowsAffected() == 0 {
 			return err
 		}
 		// Its own statement: with a condition on the deleted marks, the server
 		// can fail to plan the DISTINCT over the chunks of the efforts.
-		_, err = tx.Exec(ctx, `
+		if _, err = tx.Exec(ctx, `
 			INSERT INTO counting_changes (user_id, segment_ids)
 			SELECT $1, ARRAY[ridden.segment_id]
 			FROM (SELECT DISTINCT segment_id FROM segment_efforts
-			      WHERE user_id = $1 AND superseded_at IS NULL) ridden`, userID)
+			      WHERE user_id = $1 AND superseded_at IS NULL) ridden`, userID); err != nil {
+			return err
+		}
+		// Observations with an activity are not part of the summary.
+		if _, err = tx.Exec(ctx, `
+			INSERT INTO counting_changes (user_id, summary_kind, summary_id, summary_version_id)
+			SELECT $1, kind, id, version_id FROM (
+				SELECT overlay_subject_kind, subject_id, target_version_id FROM target_reports WHERE author_user_id = $1
+				UNION
+				SELECT overlay_subject_kind, subject_id, target_version_id FROM target_user_content WHERE user_id = $1
+				UNION
+				SELECT overlay_subject_kind, subject_id, target_version_id FROM target_activity_observations
+				WHERE user_id = $1 AND activity_id IS NULL
+			) written (kind, id, version_id)`, userID); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `
+			INSERT INTO counting_changes (user_id, summary_kind, summary_id)
+			SELECT $1, $2, collection_id FROM (
+				SELECT m.collection_id
+				FROM (
+					SELECT 'course' AS kind, id FROM segments WHERE created_by = $1
+					UNION ALL
+					SELECT 'route_publication', rcp.id
+					FROM route_course_publications rcp JOIN segments s ON s.id = rcp.course_segment_id
+					WHERE s.created_by = $1
+					UNION ALL
+					SELECT 'place', id FROM target_places WHERE owner_user_id = $1
+					UNION ALL
+					SELECT 'region', id FROM target_regions WHERE owner_user_id = $1
+					UNION ALL
+					SELECT 'collection', id FROM target_collections WHERE owner_user_id = $1
+				) own
+				JOIN target_collection_members m ON m.member_kind = own.kind AND m.member_id = own.id AND m.removed_at IS NULL
+				UNION
+				SELECT id FROM target_collections WHERE owner_user_id = $1
+			) counted`, userID, collectionMembersSummary)
 		return err
 	})
 	if err != nil {
@@ -119,6 +190,24 @@ func (db *DB) FinishCountingBatch(ctx context.Context, b CountingBatch) error {
 		return fmt.Errorf("finish counting changes: %w", err)
 	}
 	return nil
+}
+
+// RefreshCountingSummary rebuilds the stored numbers. An object that has none
+// is gone or was never written about.
+func (db *DB) RefreshCountingSummary(ctx context.Context, s CountingSummary) error {
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		if s.Kind == collectionMembersSummary {
+			return rebuildTargetCollectionSummaryTx(ctx, tx, s.ID)
+		}
+		var stored bool
+		if err := tx.QueryRow(ctx, `
+			SELECT EXISTS (SELECT FROM target_overlay_summary_projection
+			               WHERE overlay_subject_kind = $1 AND subject_id = $2 AND target_version_id IS NOT DISTINCT FROM $3)`,
+			s.Kind, s.ID, s.VersionID).Scan(&stored); err != nil || !stored {
+			return err
+		}
+		return rebuildTargetOverlaySummaryTx(ctx, tx, s.Kind, s.ID, s.VersionID)
+	})
 }
 
 // RefreshCountingGear updates the totals of the gear that the batch's

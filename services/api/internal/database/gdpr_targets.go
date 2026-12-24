@@ -3,6 +3,8 @@ package database
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -267,7 +269,8 @@ func deleteUserTargetOverlaysTx(ctx context.Context, tx pgx.Tx, userID string, r
 		recordPurgeFailure("phase2_target_user_content", err.Error())
 		return fmt.Errorf("GDPR: delete target user content: %w", err)
 	}
-	for _, subject := range affectedOverlaySubjects {
+	for _, key := range slices.Sorted(maps.Keys(affectedOverlaySubjects)) {
+		subject := affectedOverlaySubjects[key]
 		if err := rebuildTargetOverlaySummaryTx(ctx, tx, subject.kind, subject.id, subject.versionID); err != nil {
 			recordPurgeFailure("phase2_target_overlay_summaries", err.Error())
 			return fmt.Errorf("GDPR: rebuild target overlay summary: %w", err)

@@ -293,37 +293,26 @@ func (db *DB) ListTargetCollections(ctx context.Context, params model.ListTarget
 	page += fmt.Sprintf(" ORDER BY s.updated_at DESC, s.collection_id DESC LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2)
 	args = append(args, targetLimit(params.Limit), targetOffset(params.Offset))
 
+	// The stored counts leave out members of deleted accounts, which
+	// administrators see.
+	ownerCounts, allMembers := "s.owner_member_count, pub.member_count, s.owner_counts_by_kind, s.owner_counts_by_role", ""
+	if params.IsAdmin {
+		ownerCounts = "every.member_count, pub.member_count, every.counts_by_kind, every.counts_by_role"
+		allMembers = `
+		CROSS JOIN LATERAL ` + collectionMemberCountsSQL("s.collection_id", "true") + ` every`
+	}
 	// Members change their visibility on their own, so public counts are not
 	// stored but counted for the collections of this page.
 	query := `
 		SELECT s.collection_id, s.owner_user_id, s.lifecycle_owner_kind, s.lifecycle_owner_ref,
 		       s.name, s.collection_kind, s.visibility, s.access_scope_id,
 		       CASE WHEN s.bounds IS NULL THEN NULL ELSE ST_AsGeoJSON(s.bounds)::text END,
-		       s.owner_member_count, pub.member_count,
-		       s.owner_counts_by_kind, s.owner_counts_by_role,
+		       ` + ownerCounts + `,
 		       pub.counts_by_kind, pub.counts_by_role,
 		       ` + governanceEffectivePermissionsSQL("collection", "s.collection_id", "$1::uuid") + `,
 		       s.updated_at, s.archived_at
 		FROM (` + page + `) s
-		CROSS JOIN LATERAL (
-			WITH members AS MATERIALIZED (
-				SELECT m.member_kind, COALESCE(NULLIF(m.role, ''), 'member') AS role_key
-				FROM target_collection_members m
-				WHERE m.collection_id = s.collection_id
-				  AND m.removed_at IS NULL
-				  AND ` + publicCollectionMemberSQL("m") + `
-			)
-			SELECT
-				(SELECT COUNT(*)::int FROM members) AS member_count,
-				(
-					SELECT COALESCE(jsonb_object_agg(member_kind, n ORDER BY member_kind), '{}'::jsonb)
-					FROM (SELECT member_kind, COUNT(*)::int AS n FROM members GROUP BY member_kind) kinds
-				) AS counts_by_kind,
-				(
-					SELECT COALESCE(jsonb_object_agg(role_key, n ORDER BY role_key), '{}'::jsonb)
-					FROM (SELECT role_key, COUNT(*)::int AS n FROM members GROUP BY role_key) roles
-				) AS counts_by_role
-		) pub
+		CROSS JOIN LATERAL ` + collectionMemberCountsSQL("s.collection_id", publicCollectionMemberSQL("m")) + ` pub` + allMembers + `
 		ORDER BY s.updated_at DESC, s.collection_id DESC`
 
 	rows, err := db.Pool.Query(ctx, query, args...)
@@ -351,10 +340,40 @@ func (db *DB) ListTargetCollections(ctx context.Context, params model.ListTarget
 	return out, rows.Err()
 }
 
+// collectionMemberCountsSQL counts the members m of a collection that fulfil the
+// condition, in total, by kind and by role.
+func collectionMemberCountsSQL(collectionID, condition string) string {
+	return `(
+			WITH members AS MATERIALIZED (
+				SELECT m.member_kind, COALESCE(NULLIF(m.role, ''), 'member') AS role_key
+				FROM target_collection_members m
+				WHERE m.collection_id = ` + collectionID + `
+				  AND m.removed_at IS NULL
+				  AND ` + condition + `
+			)
+			SELECT
+				(SELECT COUNT(*)::int FROM members) AS member_count,
+				(
+					SELECT COALESCE(jsonb_object_agg(member_kind, n ORDER BY member_kind), '{}'::jsonb)
+					FROM (SELECT member_kind, COUNT(*)::int AS n FROM members GROUP BY member_kind) kinds
+				) AS counts_by_kind,
+				(
+					SELECT COALESCE(jsonb_object_agg(role_key, n ORDER BY role_key), '{}'::jsonb)
+					FROM (SELECT role_key, COUNT(*)::int AS n FROM members GROUP BY role_key) roles
+				) AS counts_by_role
+		)`
+}
+
 // publicCollectionMemberSQL reports whether everyone who may see the collection
 // may also see this member. alias names a target_collection_members row.
 func publicCollectionMemberSQL(alias string) string {
-	return strings.ReplaceAll(`(m.membership_visibility <> 'owner_only' AND `+targetKeptSQL("m.member_kind", "m.member_id")+` AND CASE m.member_kind
+	return "(" + targetKeptSQL(alias+".member_kind", alias+".member_id") + " AND " + publishedCollectionMemberSQL(alias) + ")"
+}
+
+// publishedCollectionMemberSQL is publicCollectionMemberSQL without regard to
+// deleted accounts.
+func publishedCollectionMemberSQL(alias string) string {
+	return strings.ReplaceAll(`(m.membership_visibility <> 'owner_only' AND CASE m.member_kind
 		WHEN 'place' THEN EXISTS (SELECT 1 FROM target_places p WHERE p.id = m.member_id AND p.visibility = 'public' AND p.archived_at IS NULL)
 		WHEN 'region' THEN EXISTS (SELECT 1 FROM target_regions r WHERE r.id = m.member_id AND r.visibility = 'public' AND r.archived_at IS NULL)
 		WHEN 'collection' THEN EXISTS (SELECT 1 FROM target_collections c WHERE c.id = m.member_id AND c.visibility = 'public' AND c.archived_at IS NULL)
@@ -610,8 +629,19 @@ func rebuildTargetCollectionSummariesTx(ctx context.Context, tx pgx.Tx, conditio
 }
 
 // rebuildTargetCollectionSummaryTx stores what depends on the collection, its
-// membership and the outline of its public places and regions.
+// membership and the outline of its public places and regions. Members that
+// belong to a deleted account are left out, unless the collection itself does:
+// then only its owner and administrators see it, with all members. The counting
+// refresh calls this when an account is deleted or restored.
 func rebuildTargetCollectionSummaryTx(ctx context.Context, tx pgx.Tx, collectionID string) error {
+	// Changes of the collection hold its row before they get here, and storing
+	// the summary needs it too. So the row comes before the summary's lock.
+	if _, err := tx.Exec(ctx, `SELECT FROM target_collections WHERE id = $1 FOR KEY SHARE`, collectionID); err != nil {
+		return fmt.Errorf("lock collection of the summary: %w", err)
+	}
+	if err := lockTargetSummaryTx(ctx, tx, "target_collection_summary:"+collectionID); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `DELETE FROM target_collection_summary_projection WHERE collection_id = $1`, collectionID); err != nil {
 		return fmt.Errorf("delete collection summary projection: %w", err)
 	}
@@ -621,17 +651,19 @@ func rebuildTargetCollectionSummaryTx(ctx context.Context, tx pgx.Tx, collection
 			FROM target_collection_members
 			WHERE collection_id = $1
 			  AND removed_at IS NULL
+			  AND (`+targetKeptSQL("target_collection_members.member_kind", "target_collection_members.member_id")+`
+			       OR NOT `+targetKeptSQL("'collection'", "$1::uuid")+`)
 		),
 		member_geoms AS (
 			SELECT p.geom
 			FROM active_members m
 			JOIN target_places p ON m.member_kind = 'place' AND p.id = m.member_id
-			WHERE `+publicCollectionMemberSQL("m")+`
+			WHERE `+publishedCollectionMemberSQL("m")+`
 			UNION ALL
 			SELECT r.geom
 			FROM active_members m
 			JOIN target_regions r ON m.member_kind = 'region' AND r.id = m.member_id
-			WHERE `+publicCollectionMemberSQL("m")+`
+			WHERE `+publishedCollectionMemberSQL("m")+`
 		),
 			member_counts AS (
 				SELECT COUNT(*)::int AS owner_member_count FROM active_members

@@ -1075,26 +1075,49 @@ func (db *DB) RebuildTargetOverlaySummary(ctx context.Context, subjectKind, subj
 	return tx.Commit(ctx)
 }
 
+// lockTargetSummaryTx lets only one transaction at a time rebuild a stored
+// summary, or one that began earlier could overwrite it with what it had read
+// before the other's change.
+func lockTargetSummaryTx(ctx context.Context, tx pgx.Tx, summary string) error {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, summary); err != nil {
+		return fmt.Errorf("lock target summary: %w", err)
+	}
+	return nil
+}
+
+// rebuildTargetOverlaySummaryTx stores the public numbers of an object. They
+// leave out deleted accounts; the counting refresh calls this when an account
+// is deleted or restored. A transaction that rebuilds several objects sorts
+// them, since each one stays locked until it ends.
 func rebuildTargetOverlaySummaryTx(ctx context.Context, tx pgx.Tx, subjectKind, subjectID string, targetVersionID *string) error {
 	if err := validateOverlaySubjectKind(subjectKind); err != nil {
 		return err
 	}
+	version := ""
+	if targetVersionID != nil {
+		version = *targetVersionID
+	}
+	if err := lockTargetSummaryTx(ctx, tx, "target_overlay_summary:"+subjectKind+":"+subjectID+":"+version); err != nil {
+		return err
+	}
 	var summary model.TargetOverlaySummary
 	if err := tx.QueryRow(ctx, `
-		WITH latest_status AS (
-			SELECT DISTINCT ON (report_id) report_id, status, created_at
-			FROM target_report_status_events
-			ORDER BY report_id, created_at DESC, id DESC
-		),
-		public_reports AS (
+		WITH public_reports AS (
 			SELECT r.*
 			FROM target_reports r
-			JOIN latest_status ls ON ls.report_id = r.id
+			JOIN LATERAL (
+				SELECT status
+				FROM target_report_status_events e
+				WHERE e.report_id = r.id
+				ORDER BY e.created_at DESC, e.id DESC
+				LIMIT 1
+			) ls ON true
 			WHERE r.overlay_subject_kind = $1
 			  AND r.subject_id = $2
 			  AND r.target_version_id IS NOT DISTINCT FROM $3
 			  AND r.visibility = 'public'
 			  AND r.moderation_state = 'visible'
+			  AND `+noDeletedAccountSQL("r.author_user_id")+`
 			  AND ls.status IN ('open', 'informational')
 			  AND (r.valid_from IS NULL OR r.valid_from <= NOW())
 			  AND (r.valid_until IS NULL OR r.valid_until >= NOW())
@@ -1115,6 +1138,7 @@ func rebuildTargetOverlaySummaryTx(ctx context.Context, tx pgx.Tx, subjectKind, 
 			  AND visibility = 'public'
 			  AND superseded_at IS NULL
 			  AND activity_id IS NULL
+			  AND `+noDeletedAccountSQL("user_id")+`
 		),
 		public_content AS (
 			SELECT content_kind, payload
@@ -1125,6 +1149,7 @@ func rebuildTargetOverlaySummaryTx(ctx context.Context, tx pgx.Tx, subjectKind, 
 			  AND visibility = 'public'
 			  AND moderation_state = 'visible'
 			  AND deleted_at IS NULL
+			  AND `+accountNotDeletedSQL("user_id")+`
 		)
 		SELECT
 			(SELECT COUNT(*)::int FROM public_reports),

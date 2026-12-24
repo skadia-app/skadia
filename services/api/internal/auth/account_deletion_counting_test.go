@@ -16,7 +16,8 @@ import (
 )
 
 // Every way to delete and to restore an account changes the leaderboard at once
-// and makes the segments of the account due for new ranks and counts.
+// and makes the segments of the account due for new ranks and counts, as well as
+// the numbers of what it wrote about.
 func TestDeletingAndRestoringAnAccountRefreshesSegments(t *testing.T) {
 	h, db := apiKeyTestHandler(t, nil)
 	adminID, _ := insertAPIKeyTestUser(t, db, true)
@@ -30,6 +31,7 @@ func TestDeletingAndRestoringAnAccountRefreshesSegments(t *testing.T) {
 	}
 	segmentID, versionID, activityID := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	t.Cleanup(func() {
+		exec(`DELETE FROM target_user_content WHERE user_id = $1`, userID)
 		exec(`DELETE FROM segment_efforts WHERE segment_id = $1`, segmentID)
 		exec(`DELETE FROM segments WHERE id = $1`, segmentID)
 		exec(`DELETE FROM counting_changes WHERE user_id = $1`, userID)
@@ -42,6 +44,9 @@ func TestDeletingAndRestoringAnAccountRefreshesSegments(t *testing.T) {
 		VALUES ($1::uuid, $2, 'cycling', 'mountain', '2026-05-14 09:30Z', $1::text, 'public')`, activityID, userID)
 	exec(`INSERT INTO segment_efforts (segment_id, segment_version_id, activity_id, user_id, started_at, elapsed_time_s, sport_type, sub_type)
 		VALUES ($1, $2, $3, $4, '2026-05-14 09:31Z', 60, 'cycling', 'mountain')`, segmentID, versionID, activityID, userID)
+	exec(`INSERT INTO target_user_content (overlay_subject_kind, subject_id, target_version_id, user_id, content_kind, payload, visibility)
+		VALUES ('course', $1, $2, $3, 'comment', '{"text":"Test"}', 'public')`, segmentID, versionID, userID)
+	wantSummary := "course " + segmentID + " " + versionID
 
 	token := "synthetic-cancel-token-" + userID
 	if err := db.CreateEmailToken(t.Context(), uuid.MustParse(userID), HashToken(token), "cancel_deletion", time.Now().Add(time.Hour)); err != nil {
@@ -77,6 +82,9 @@ func TestDeletingAndRestoringAnAccountRefreshesSegments(t *testing.T) {
 		}
 		if !slices.Equal(batch.SegmentIDs, []string{segmentID}) || len(efforts) != step.shown {
 			t.Errorf("%s: segments %v are due, %d efforts shown; want %s and %d", step.name, batch.SegmentIDs, len(efforts), segmentID, step.shown)
+		}
+		if len(batch.Summaries) != 1 || batch.Summaries[0].String() != wantSummary {
+			t.Errorf("%s: summaries %v are due, want %s", step.name, batch.Summaries, wantSummary)
 		}
 	}
 }
