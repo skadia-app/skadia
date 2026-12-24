@@ -1,5 +1,5 @@
 import type { EChartsTheme } from '@/hooks/useECharts'
-import { crosshairFormat } from '@/lib/chartCrosshair'
+import { crosshairFormat, withDayFormat } from '@/lib/chartCrosshair'
 import { fmtDay } from '@/lib/format'
 import { escapeHtml } from '@/lib/html'
 
@@ -7,14 +7,13 @@ const FONT_SIZE = 10
 
 /** Category axis over calendar days (YYYY-MM-DD). Tooltip headings use its day format as well. */
 export function dayAxis(theme: EChartsTheme, days: string[]) {
-  return {
+  return withDayFormat({
     type: 'category',
     data: days,
-    axisLabel: { fontSize: FONT_SIZE, color: theme.textColor, formatter: (day: string) => fmtDay(day) },
-    axisPointer: { label: { formatter: ({ value }: { value: unknown }) => fmtDay(String(value)) } },
+    axisLabel: { fontSize: FONT_SIZE, color: theme.textColor },
     splitLine: { show: false },
     axisLine: { lineStyle: { color: theme.isDark ? '#404040' : '#d4d4d4' } },
-  }
+  })
 }
 
 interface ValueAxisOptions {
@@ -81,7 +80,7 @@ export interface TooltipItem {
   color: string
 }
 
-/** Tooltip over a dayAxis: its day, then the HTML of each series with a value there. */
+/** Tooltip over a dayAxis or another category axis: its label, then the HTML of each series with a value there. */
 export function dayTooltip(line: (item: TooltipItem & { value: number }) => string) {
   return {
     ...TOOLTIP,

@@ -20,7 +20,7 @@ import { useActiveJobs } from '@/lib/useActiveJobs'
 import { useGlobalSportSettings } from '@/lib/globalSportSettings'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
-import { fmtDuration } from '@/lib/format'
+import { fmtDuration, fmtDateNumeric } from '@/lib/format'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { triggerBlobDownload } from '@/lib/utils'
 import SegmentEditorModal from '@/components/SegmentEditorModal'
@@ -1351,7 +1351,7 @@ function LeaderboardModal({
                       {fmtDuration(entry.elapsed_time_s)}
                     </td>
                     <td className="px-3 py-2 text-neutral-500 dark:text-neutral-400">
-                      {new Date(entry.started_at).toLocaleDateString(dateLocale)}
+                      {fmtDateNumeric(entry.started_at, undefined, dateLocale)}
                     </td>
                     <td className="px-3 py-2 text-neutral-500 dark:text-neutral-400">{entry.gear_name ?? '--'}</td>
                   </tr>

@@ -6,6 +6,7 @@ import type { Warning } from '@/api/analytics'
 import { useAnalyticsFilters } from '@/lib/analyticsFilters'
 import { formatDateOnly } from '@/lib/taskLabels'
 import { FALLBACK_LANGUAGE } from '@/i18n/languages'
+import { fmtNumber } from '@/lib/format'
 
 const COLLAPSED_WARNINGS = 5
 
@@ -144,7 +145,7 @@ function AnomalyText({ warning }: { warning: Warning }) {
   const { unit, max = Infinity } = ANOMALY_METRICS[warning.type] ?? {}
   const locale = i18n.language || FALLBACK_LANGUAGE
   const format = (value: number, options?: Intl.NumberFormatOptions) =>
-    new Intl.NumberFormat(locale, { maximumFractionDigits: 1, ...options }).format(value)
+    fmtNumber(value, { maximumFractionDigits: 1, ...options }, locale)
   const formatWithUnit = (value: number) =>
     unit === '%' ? format(value, { style: 'unit', unit: 'percent' }) : [format(value), unit].filter(Boolean).join(' ')
   return (
@@ -256,11 +257,13 @@ export default function WarningsPanel() {
                 <div className="flex items-center gap-3 text-xs text-neutral-500 dark:text-neutral-400">
                   <span>
                     {t('analyticsHealthInsights.common.value')}:{' '}
-                    <strong className="text-neutral-700 dark:text-neutral-200">{warning.value.toFixed(1)}</strong>
+                    <strong className="text-neutral-700 dark:text-neutral-200">{fmtNumber(warning.value, 1)}</strong>
                   </span>
                   <span>
                     {t('analyticsHealthInsights.warnings.threshold')}:{' '}
-                    <strong className="text-neutral-700 dark:text-neutral-200">{warning.threshold.toFixed(1)}</strong>
+                    <strong className="text-neutral-700 dark:text-neutral-200">
+                      {fmtNumber(warning.threshold, 1)}
+                    </strong>
                   </span>
                 </div>
 

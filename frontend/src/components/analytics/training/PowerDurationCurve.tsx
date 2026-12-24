@@ -16,7 +16,7 @@ import type { PDCParams } from '@/api/activities'
 import type { PowerCurvePoint } from '@/api/types'
 import { useECharts } from '@/hooks/useECharts'
 import { crosshairFormat } from '@/lib/chartCrosshair'
-import { fmtDuration, fmtPower } from '@/lib/format'
+import { fmtDuration, fmtPower, fmtNumber } from '@/lib/format'
 import { presetToRange } from '@/lib/accountDay'
 import { useAccountToday } from '@/providers/UserProvider'
 import { bindLineXBrushZoom, lineXBrush, lineXBrushToolboxFeature } from './chartBrushZoom'
@@ -125,7 +125,7 @@ export default function PowerDurationCurve() {
               html += `<div style="display:flex;align-items:center;gap:6px;margin-bottom:2px">
                 <span style="display:inline-block;width:10px;height:2px;background:${p.color}"></span>
                 <span style="color:#d1d5db">${escapeHtml(p.seriesName)}:</span>
-                <strong style="color:#f9fafb">${Math.round(p.value[1])} W</strong>
+                <strong style="color:#f9fafb">${fmtPower(p.value[1])}</strong>
               </div>`
             }
             return html
@@ -151,7 +151,7 @@ export default function PowerDurationCurve() {
           type: 'value',
           name: 'Watt',
           nameTextStyle: { fontSize: 10, color: '#6b7280' },
-          axisLabel: { fontSize: 10, color: '#6b7280', formatter: (v: number) => `${v}W` },
+          axisLabel: { fontSize: 10, color: '#6b7280', formatter: (v: number) => `${fmtNumber(v)}W` },
           axisPointer: crosshairFormat(v => fmtPower(v)),
           splitLine: { lineStyle: { color: '#1f2937', type: 'dashed' } },
         },

@@ -15,8 +15,8 @@ import { CanvasRenderer } from 'echarts/renderers'
 import { fetchZoneDistributionSeries, type ZoneDistributionSeriesPoint } from '@/api/analytics'
 import { useAnalyticsFilters } from '@/lib/analyticsFilters'
 import { useECharts } from '@/hooks/useECharts'
-import { fmtDuration } from '@/lib/format'
-import { crosshairFormat } from '@/lib/chartCrosshair'
+import { fmtDuration, fmtNumber } from '@/lib/format'
+import { crosshairFormat, withDayFormat } from '@/lib/chartCrosshair'
 import { durationTicks } from '@/lib/durationTicks'
 import { cn } from '@/lib/utils'
 import { bindLineXBrushZoom, lineXBrush, lineXBrushToolboxFeature } from './chartBrushZoom'
@@ -116,7 +116,7 @@ export default function ZoneDistributionChart() {
               const p = params as { name: string; value: number; percent: number }
               return `<div style="font-size:12px">
                 <div style="font-weight:600;margin-bottom:2px">${escapeHtml(p.name)}</div>
-                <div>${fmtDuration(p.value, 'abbr')} (${p.percent?.toFixed(1)}%)</div>
+                <div>${fmtDuration(p.value, 'abbr')} (${fmtNumber(p.percent, 1)}%)</div>
               </div>`
             },
           },
@@ -210,7 +210,7 @@ export default function ZoneDistributionChart() {
             return html
           },
         },
-        xAxis: {
+        xAxis: withDayFormat({
           type: 'category',
           data: periods,
           axisLabel: {
@@ -219,7 +219,7 @@ export default function ZoneDistributionChart() {
             rotate: periods.length > 12 ? 30 : 0,
           },
           axisLine: { lineStyle: { color: '#374151' } },
-        },
+        }),
         yAxis: {
           type: 'value',
           ...periodTicks(data),
@@ -228,7 +228,7 @@ export default function ZoneDistributionChart() {
             color: '#6b7280',
             formatter: (v: number) => {
               const h = v / 3600
-              return h >= 1 ? `${h.toFixed(0)}h` : `${(v / 60).toFixed(0)}m`
+              return h >= 1 ? `${fmtNumber(h, 0)}h` : `${fmtNumber(v / 60, 0)}m`
             },
           },
           axisPointer: crosshairFormat(v => fmtDuration(v, 'abbr')),

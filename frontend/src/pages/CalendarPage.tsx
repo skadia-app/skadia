@@ -31,7 +31,15 @@ import type { PMCDataPoint } from '@/api/stats'
 import { sportColor, sportLabel } from '@/lib/sportTaxonomy'
 import { displayActivityTitle } from '@/lib/activityTitle'
 import { sumActivities } from '@/lib/activityTotals'
-import { dateFnsLocaleForLanguage, normTz, type DateFnsLocale } from '@/lib/format'
+import {
+  dateFnsLocaleForLanguage,
+  normTz,
+  type DateFnsLocale,
+  dateFormat,
+  fmtDate,
+  fmtDay,
+  fmtNumber,
+} from '@/lib/format'
 import { useTheme } from '@/lib/theme'
 import { formatDuration } from '@/lib/utils'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -69,13 +77,9 @@ function toDateKey(iso: string, timezone?: string | null): string {
   const tz = normTz(timezone)
   if (!tz) return iso.slice(0, 10)
   try {
-    const d = new Date(iso)
-    return new Intl.DateTimeFormat('en-CA', {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      timeZone: tz,
-    }).format(d)
+    return dateFormat({ year: 'numeric', month: '2-digit', day: '2-digit', timeZone: tz }, null, 'en-CA').format(
+      new Date(iso),
+    )
   } catch {
     return iso.slice(0, 10)
   }
@@ -88,16 +92,21 @@ function formatWeeklyTime(seconds: number): string {
 }
 
 function formatShortDateRange(start: Date, end: Date, locale: string): string {
-  const formatter = new Intl.DateTimeFormat(locale, { day: '2-digit', month: '2-digit' })
+  const formatter = dateFormat({ day: '2-digit', month: '2-digit' }, undefined, locale)
   return `${formatter.format(start)}–${formatter.format(end)}`
 }
 
 export function formatCalendarDayHeading(day: Date, locale: string): string {
-  return new Intl.DateTimeFormat(locale, {
-    weekday: 'long',
-    month: 'long',
-    day: 'numeric',
-  }).format(day)
+  return fmtDate(
+    day,
+    {
+      weekday: 'long',
+      month: 'long',
+      day: 'numeric',
+    },
+    undefined,
+    locale,
+  )
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────
@@ -661,13 +670,15 @@ function WeekGridView({
                       {summary.ctl != null && (
                         <div className="flex justify-between">
                           <span className="text-blue-500">CTL</span>
-                          <span className="font-medium tabular-nums text-blue-500">{summary.ctl.toFixed(0)}</span>
+                          <span className="font-medium tabular-nums text-blue-500">{fmtNumber(summary.ctl, 0)}</span>
                         </div>
                       )}
                       {summary.atl != null && (
                         <div className="flex justify-between">
                           <span className="text-accent-DEFAULT">ATL</span>
-                          <span className="font-medium tabular-nums text-accent-DEFAULT">{summary.atl.toFixed(0)}</span>
+                          <span className="font-medium tabular-nums text-accent-DEFAULT">
+                            {fmtNumber(summary.atl, 0)}
+                          </span>
                         </div>
                       )}
                       {summary.tsb != null && (
@@ -679,7 +690,7 @@ function WeekGridView({
                             }`}
                           >
                             {summary.tsb >= 0 ? '+' : ''}
-                            {summary.tsb.toFixed(0)}
+                            {fmtNumber(summary.tsb, 0)}
                           </span>
                         </div>
                       )}
@@ -810,7 +821,7 @@ function DayCell({
                 </svg>
                 <span className="tabular-nums">
                   {healthDaily.total_steps >= 1000
-                    ? `${(healthDaily.total_steps / 1000).toFixed(1)}k`
+                    ? `${fmtNumber(healthDaily.total_steps / 1000, 1)}k`
                     : healthDaily.total_steps}
                 </span>
               </div>
@@ -821,7 +832,7 @@ function DayCell({
                 <svg className="w-2.5 h-2.5 text-indigo-500 shrink-0" fill="currentColor" viewBox="0 0 24 24">
                   <path d="M7 13c1.66 0 3-1.34 3-3S8.66 7 7 7s-3 1.34-3 3 1.34 3 3 3zm12-6h-8v7H3V5H1v15h2v-3h18v3h2v-9c0-2.21-1.79-4-4-4z" />
                 </svg>
-                <span className="tabular-nums">{sleepH.toFixed(1)}h</span>
+                <span className="tabular-nums">{fmtNumber(sleepH, 1)}h</span>
               </div>
             )}
             {hrv?.value != null && (
@@ -1293,7 +1304,7 @@ function YearHeatmapView({ load, year }: YearHeatmapProps) {
         formatter: (params: unknown) => {
           const p = params as { value: [string, number] }
           if (!p.value) return ''
-          return `${p.value[0]}<br/>TSS: <strong>${p.value[1]}</strong>`
+          return `${fmtDay(p.value[0])}<br/>TSS: <strong>${fmtNumber(p.value[1], 0)}</strong>`
         },
       },
       visualMap: {

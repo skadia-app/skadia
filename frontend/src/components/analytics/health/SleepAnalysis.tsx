@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useCallback, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import * as echarts from 'echarts/core'
 import { BarChart, LineChart } from 'echarts/charts'
@@ -11,7 +11,7 @@ import HealthSection from '@/components/analytics/health/HealthSection'
 import { dayAxis, dayTooltip, seriesLine, valueAxis } from '@/components/analytics/health/healthChart'
 import { useECharts } from '@/hooks/useECharts'
 import { FALLBACK_LANGUAGE } from '@/i18n/languages'
-import { fmtDurationMin } from '@/lib/format'
+import { fmtDurationMin, fmtNumber } from '@/lib/format'
 
 echarts.use([BarChart, LineChart, GridComponent, TooltipComponent, LegendComponent, DataZoomComponent, CanvasRenderer])
 
@@ -30,7 +30,7 @@ export default function SleepAnalysisChart() {
   const { t, i18n } = useTranslation()
   const { from, to } = useHealthRange()
   const locale = i18n.language || FALLBACK_LANGUAGE
-  const formatInteger = useMemo(() => new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }), [locale])
+  const formatInteger = useCallback((value: number) => fmtNumber(value, 0, locale), [locale])
   const deepSleepLabel = t('analyticsHealthInsights.sleep.series.deep')
   const remLabel = t('analyticsHealthInsights.sleep.series.rem')
   const otherLabel = t('analyticsHealthInsights.sleep.series.other')
@@ -89,14 +89,14 @@ export default function SleepAnalysisChart() {
         tooltip: dayTooltip(item =>
           seriesLine(
             item,
-            item.seriesName === scoreLabel ? formatInteger.format(item.value) : fmtDurationMin(item.value, 'hours'),
+            item.seriesName === scoreLabel ? formatInteger(item.value) : fmtDurationMin(item.value, 'hours'),
           ),
         ),
         xAxis: dayAxis(theme, dates),
         yAxis: [
           {
             ...valueAxis(theme, {
-              formatter: v => t('analyticsHealthInsights.sleep.axisHours', { value: formatInteger.format(v / 60) }),
+              formatter: v => t('analyticsHealthInsights.sleep.axisHours', { value: formatInteger(v / 60) }),
               crosshair: v => fmtDurationMin(v, 'hours'),
             }),
             interval: 120,
@@ -164,7 +164,7 @@ export default function SleepAnalysisChart() {
               })}
             </span>
             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-accent-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-300 font-medium">
-              {t('analyticsHealthInsights.sleep.averageScore', { value: formatInteger.format(data.avg_score) })}
+              {t('analyticsHealthInsights.sleep.averageScore', { value: formatInteger(data.avg_score) })}
             </span>
             {trend && (
               <span

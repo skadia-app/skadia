@@ -5,6 +5,7 @@ import { MapPin } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
+import { fmtDateNumeric } from '@/lib/format'
 
 interface SimilarRoute {
   id: string
@@ -50,7 +51,7 @@ export default function RouteSimilarityCard({ activityId }: { activityId: string
                 {r.title || sportLabel(r.sport_type, undefined, { language })}
               </p>
               <p className="text-xs text-neutral-500">
-                {new Date(r.started_at).toLocaleDateString(i18n.language)} ·{' '}
+                {fmtDateNumeric(r.started_at, undefined, i18n.language)} ·{' '}
                 {sportLabel(r.sport_type, undefined, { language })}
               </p>
             </div>

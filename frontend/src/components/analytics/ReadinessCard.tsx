@@ -12,6 +12,7 @@ import {
   type ReadinessPathPreference,
 } from '@/api/analytics'
 import { recommendationText } from './readinessRecommendations'
+import { fmtNumber } from '@/lib/format'
 
 const LEVEL_COLORS: Record<ReadinessLevel, string> = {
   critical: '#ef4444',
@@ -330,7 +331,7 @@ function FactorRow({ factor }: { factor: ReadinessFactor }) {
       <div className="flex items-center gap-1 flex-shrink-0">
         {factor.value !== null && (
           <span className="tabular-nums text-neutral-700 dark:text-neutral-200 font-medium">
-            {factor.value.toFixed(0)}
+            {fmtNumber(factor.value, 0)}
           </span>
         )}
         <span

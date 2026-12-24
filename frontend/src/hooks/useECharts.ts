@@ -1,6 +1,6 @@
 import { useRef, useEffect } from 'react'
 import * as echarts from 'echarts/core'
-import { withCrosshairFormats } from '@/lib/chartCrosshair'
+import { withAxisFormats } from '@/lib/chartCrosshair'
 
 export interface EChartsTheme {
   isDark: boolean
@@ -59,7 +59,7 @@ export function useECharts(
     if (!containerRef.current || !enabled) return
 
     const chart = echarts.init(containerRef.current, undefined, { renderer: 'canvas' })
-    chart.setOption(withCrosshairFormats(getOption(getTheme())))
+    chart.setOption(withAxisFormats(getOption(getTheme())))
 
     const chartCleanup = onChart?.(chart)
 
@@ -72,7 +72,7 @@ export function useECharts(
       const theme = getTheme()
       if (theme.isDark === isDark) return
       isDark = theme.isDark
-      chart.setOption(withCrosshairFormats(getOption(theme)))
+      chart.setOption(withAxisFormats(getOption(theme)))
     })
     themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
 

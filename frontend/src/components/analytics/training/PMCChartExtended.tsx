@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef, useEffect } from 'react'
+import { useEffect, useRef, useMemo, useState, useCallback } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import * as echarts from 'echarts/core'
 import { LineChart, BarChart } from 'echarts/charts'
@@ -20,9 +20,11 @@ import { parseLocalISO } from '@/lib/dateUtils'
 import { useAccountToday } from '@/providers/UserProvider'
 import { useChangepoints, changepointsToMarkLines } from '@/components/analytics/ChangepointMarkers'
 import { useECharts } from '@/hooks/useECharts'
+import { sliderDay, withDayFormat } from '@/lib/chartCrosshair'
 import { cn } from '@/lib/utils'
 import { FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { escapeHtml } from '@/lib/html'
+import { fmtDateNumeric, fmtNumber } from '@/lib/format'
 
 echarts.use([
   LineChart,
@@ -127,15 +129,9 @@ function buildDateMap(days: PMCDay[]): Map<string, PMCDay> {
 export default function PMCChartExtended() {
   const { t, i18n } = useTranslation()
   const locale = i18n.language || FALLBACK_LANGUAGE
-  const formatZeroDecimals = useMemo(() => new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }), [locale])
-  const formatOneDecimal = useMemo(
-    () => new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
-    [locale],
-  )
-  const formatTwoDecimals = useMemo(
-    () => new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
-    [locale],
-  )
+  const formatZeroDecimals = useCallback((value: number) => fmtNumber(value, 0, locale), [locale])
+  const formatOneDecimal = useCallback((value: number) => fmtNumber(value, 1, locale), [locale])
+  const formatTwoDecimals = useCallback((value: number) => fmtNumber(value, 2, locale), [locale])
   const [range, setRange] = useState<TimeRange>('6m')
   const changepoints = useChangepoints('ctl', 180)
   const [localFrom, setLocalFrom] = useState<string>('')
@@ -426,19 +422,19 @@ export default function PMCChartExtended() {
               html += `<div style="display:flex;align-items:center;gap:6px;margin-bottom:2px">
                 <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${p.color}"></span>
                 <span style="color:#d1d5db">${escapeHtml(p.seriesName)}:</span>
-                <strong style="color:#f9fafb">${formatOneDecimal.format(p.value)}</strong>
+                <strong style="color:#f9fafb">${formatOneDecimal(p.value)}</strong>
               </div>`
             }
             return html
           },
         },
-        xAxis: {
+        xAxis: withDayFormat({
           type: 'category',
           data: allDates,
           axisLabel: { fontSize: 10, color: '#6b7280' },
           splitLine: { show: false },
           axisLine: { lineStyle: { color: '#374151' } },
-        },
+        }),
         yAxis: {
           type: 'value',
           axisLabel: { fontSize: 10, color: '#6b7280' },
@@ -455,6 +451,7 @@ export default function PMCChartExtended() {
             fillerColor: 'rgba(59,130,246,0.1)',
             handleStyle: { color: '#3b82f6' },
             textStyle: { color: '#6b7280', fontSize: 10 },
+            labelFormatter: sliderDay,
           },
         ],
         series: [
@@ -749,7 +746,7 @@ export default function PMCChartExtended() {
           const days = effectiveCombinedData?.days ?? []
           const lastDate = days[days.length - 1]?.date
           const isHistorical = lastDate && lastDate !== today
-          const dateSuffix = isHistorical ? ` (${parseLocalISO(lastDate).toLocaleDateString(locale)})` : ''
+          const dateSuffix = isHistorical ? ` (${fmtDateNumeric(parseLocalISO(lastDate), undefined, locale)})` : ''
           return (
             <div className="flex items-center gap-2 flex-wrap">
               {/* CTL / ATL / TSB badges */}
@@ -757,12 +754,12 @@ export default function PMCChartExtended() {
                 <>
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300">
                     <span className="w-2 h-2 rounded-full bg-blue-500 inline-block" />
-                    CTL {formatOneDecimal.format(latest.ctl)}
+                    CTL {formatOneDecimal(latest.ctl)}
                     {dateSuffix}
                   </span>
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-accent-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-300">
                     <span className="w-2 h-2 rounded-full bg-accent-DEFAULT inline-block" />
-                    ATL {formatOneDecimal.format(latest.atl)}
+                    ATL {formatOneDecimal(latest.atl)}
                     {dateSuffix}
                   </span>
                   <span
@@ -772,7 +769,7 @@ export default function PMCChartExtended() {
                       className={`w-2 h-2 rounded-full inline-block ${latest.tsb >= 0 ? 'bg-emerald-500' : 'bg-rose-500'}`}
                     />
                     TSB {latest.tsb >= 0 ? '+' : ''}
-                    {formatOneDecimal.format(latest.tsb)}
+                    {formatOneDecimal(latest.tsb)}
                     {dateSuffix}
                   </span>
                 </>
@@ -791,21 +788,21 @@ export default function PMCChartExtended() {
                         .filter(Boolean)
                         .join(' - ')}
                     >
-                      ACWR {formatTwoDecimals.format(effectiveCombinedData.acwr)}
+                      ACWR {formatTwoDecimals(effectiveCombinedData.acwr)}
                       {dateSuffix}
                     </span>
                   )}
                   <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
                     {t('analyticsPmc.ramp')} {effectiveCombinedData.ramp_rate >= 0 ? '+' : ''}
-                    {formatOneDecimal.format(effectiveCombinedData.ramp_rate)}/{t('analyticsPmc.weekShort')}
+                    {formatOneDecimal(effectiveCombinedData.ramp_rate)}/{t('analyticsPmc.weekShort')}
                     {dateSuffix}
                   </span>
                   <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
-                    {t('analyticsPmc.monotony')} {formatTwoDecimals.format(effectiveCombinedData.monotony)}
+                    {t('analyticsPmc.monotony')} {formatTwoDecimals(effectiveCombinedData.monotony)}
                     {dateSuffix}
                   </span>
                   <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
-                    {t('analyticsPmc.strain')} {formatZeroDecimals.format(effectiveCombinedData.strain)}
+                    {t('analyticsPmc.strain')} {formatZeroDecimals(effectiveCombinedData.strain)}
                     {dateSuffix}
                   </span>
                 </>

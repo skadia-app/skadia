@@ -9,7 +9,7 @@ import { GridComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import { useECharts } from '@/hooks/useECharts'
 import { fetchPRHistory, type PRHistoryEntry } from '@/api/bestEfforts'
-import { fmtDuration } from '@/lib/format'
+import { fmtDuration, fmtDate } from '@/lib/format'
 import { escapeHtml } from '@/lib/html'
 import { categoryLabel } from '@/lib/bestEffortLabels'
 import { localeForLanguage } from '@/i18n/languages'
@@ -97,11 +97,16 @@ export function PRProgressionChart({
         textStyle: { color: '#f3f4f6', fontSize: 11 },
         formatter: (params: { data: [number, number, PRHistoryEntry] }) => {
           const [ts, yVal, entry] = params.data
-          const date = new Date(ts).toLocaleDateString(locale, {
-            day: '2-digit',
-            month: 'short',
-            year: 'numeric',
-          })
+          const date = fmtDate(
+            ts,
+            {
+              day: '2-digit',
+              month: 'short',
+              year: 'numeric',
+            },
+            undefined,
+            locale,
+          )
           const val = formatYValue(category, yVal, locale)
           const activityLine = entry.activity_name
             ? `<br/><span style="opacity:0.7">${escapeHtml(entry.activity_name)}</span>`
@@ -119,7 +124,7 @@ export function PRProgressionChart({
         axisLabel: {
           color: theme.textColor,
           fontSize: 10,
-          formatter: (val: number) => new Date(val).toLocaleDateString(locale, { month: 'short', year: '2-digit' }),
+          formatter: (val: number) => fmtDate(val, { month: 'short', year: '2-digit' }, undefined, locale),
         },
         axisLine: { lineStyle: { color: '#374151' } },
         splitLine: { show: false },

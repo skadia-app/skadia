@@ -128,12 +128,15 @@ export function dateFormat(
   return format
 }
 
+/** An ISO date string, a time in milliseconds or a Date. */
+export type DateInput = string | number | Date
+
 /**
  * Format a point in time in the app language. Pass the time zone of the activity for its times (IANA or UTC offset).
  * Returns '—' for an invalid date. For a variant with a name of its own, see the functions below.
  */
 export function fmtDate(
-  value: string | number | Date,
+  value: DateInput,
   options: Intl.DateTimeFormatOptions,
   timezone?: string | null,
   locale: string = activeLocale(),
@@ -143,51 +146,56 @@ export function fmtDate(
   return dateFormat(options, timezone, locale).format(date)
 }
 
-/** Format an ISO date string or a Date as HH:MM. */
-export function fmtTime(value: string | Date, timezone?: string | null, locale?: string): string {
+/** Format a point in time as HH:MM. */
+export function fmtTime(value: DateInput, timezone?: string | null, locale?: string): string {
   return fmtDate(value, { hour: '2-digit', minute: '2-digit' }, timezone, locale)
 }
 
-/** Format an ISO date string as HH:MM:SS. */
-export function fmtTimeSeconds(iso: string, timezone?: string | null, locale?: string): string {
-  return fmtDate(iso, { hour: '2-digit', minute: '2-digit', second: '2-digit' }, timezone, locale)
+/** Format a point in time as HH:MM:SS. */
+export function fmtTimeSeconds(value: DateInput, timezone?: string | null, locale?: string): string {
+  return fmtDate(value, { hour: '2-digit', minute: '2-digit', second: '2-digit' }, timezone, locale)
 }
 
-/** Format an ISO date string as a full weekday and date. Example in en-US: "Saturday, March 28, 2026" */
-export function fmtActivityDate(iso: string, timezone?: string | null, locale?: string): string {
-  return fmtDate(iso, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }, timezone, locale)
+/** Format a point in time as a full weekday and date. Example in en-US: "Saturday, March 28, 2026" */
+export function fmtActivityDate(value: DateInput, timezone?: string | null, locale?: string): string {
+  return fmtDate(value, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }, timezone, locale)
 }
 
-/** Format an ISO date string as short weekday and date. Example in en-US: "Sat, Mar 28, 2026" */
-export function fmtActivityDateShort(iso: string, timezone?: string | null, locale?: string): string {
-  return fmtDate(iso, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }, timezone, locale)
+/** Format a point in time as short weekday and date. Example in en-US: "Sat, Mar 28, 2026" */
+export function fmtActivityDateShort(value: DateInput, timezone?: string | null, locale?: string): string {
+  return fmtDate(value, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }, timezone, locale)
 }
 
-/** Format an ISO date string as date and time. Example in en-US: "03/28/2026, 10:15 AM" */
-export function fmtDateTime(iso: string, timezone?: string | null, locale?: string): string {
+/** Format a point in time as date and time. Example in en-US: "03/28/2026, 10:15 AM" */
+export function fmtDateTime(value: DateInput, timezone?: string | null, locale?: string): string {
   const day = { year: 'numeric', month: '2-digit', day: '2-digit' } as const
-  return fmtDate(iso, { ...day, hour: '2-digit', minute: '2-digit' }, timezone, locale)
+  return fmtDate(value, { ...day, hour: '2-digit', minute: '2-digit' }, timezone, locale)
 }
 
-/** Format an ISO date string as date and time with abbreviated month. Example in en-US: "Mar 28, 2026, 10:15 AM" */
-export function fmtDateTimeMedium(iso: string, timezone?: string | null, locale?: string): string {
-  return fmtDate(iso, { dateStyle: 'medium', timeStyle: 'short' }, timezone, locale)
+/** Format a point in time as date and time with abbreviated month. Example in en-US: "Mar 28, 2026, 10:15 AM" */
+export function fmtDateTimeMedium(value: DateInput, timezone?: string | null, locale?: string): string {
+  return fmtDate(value, { dateStyle: 'medium', timeStyle: 'short' }, timezone, locale)
 }
 
-/** Format an ISO date string as date and time with seconds. Example in en-US: "3/28/2026, 10:15:30 AM" */
-export function fmtDateTimeSeconds(iso: string, timezone?: string | null, locale?: string): string {
+/** Format a point in time as date and time with seconds. Example in en-US: "3/28/2026, 10:15:30 AM" */
+export function fmtDateTimeSeconds(value: DateInput, timezone?: string | null, locale?: string): string {
   const day = { year: 'numeric', month: 'numeric', day: 'numeric' } as const
-  return fmtDate(iso, { ...day, hour: 'numeric', minute: 'numeric', second: 'numeric' }, timezone, locale)
+  return fmtDate(value, { ...day, hour: 'numeric', minute: 'numeric', second: 'numeric' }, timezone, locale)
 }
 
-/** Format an ISO date string as compact numeric date. Example in en-US: "03/28/2026" */
-export function fmtDateCompact(iso: string, timezone?: string | null, locale?: string): string {
-  return fmtDate(iso, { day: '2-digit', month: '2-digit', year: 'numeric' }, timezone, locale)
+/** Format a point in time as compact numeric date. Example in en-US: "03/28/2026" */
+export function fmtDateCompact(value: DateInput, timezone?: string | null, locale?: string): string {
+  return fmtDate(value, { day: '2-digit', month: '2-digit', year: 'numeric' }, timezone, locale)
 }
 
-/** Format an ISO date string as medium date with abbreviated month. Example in en-US: "Mar 28, 2026" */
-export function fmtDateMedium(iso: string, timezone?: string | null, locale?: string): string {
-  return fmtDate(iso, { day: 'numeric', month: 'short', year: 'numeric' }, timezone, locale)
+/** Format a point in time as short numeric date. Example in en-US: "3/28/2026" */
+export function fmtDateNumeric(value: DateInput, timezone?: string | null, locale?: string): string {
+  return fmtDate(value, { year: 'numeric', month: 'numeric', day: 'numeric' }, timezone, locale)
+}
+
+/** Format a point in time as medium date with abbreviated month. Example in en-US: "Mar 28, 2026" */
+export function fmtDateMedium(value: DateInput, timezone?: string | null, locale?: string): string {
+  return fmtDate(value, { day: 'numeric', month: 'short', year: 'numeric' }, timezone, locale)
 }
 
 /**

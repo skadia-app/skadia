@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { apiClient } from '@/api/client'
 import { getCapabilities } from '@/api/routes'
+import { fmtNumber } from '@/lib/format'
 
 export interface Changepoint {
   date: string
@@ -48,7 +49,7 @@ export function changepointsToMarkLines(changepoints: Changepoint[]): object[] {
     },
     label: {
       show: true,
-      formatter: `${cp.direction === 'up' ? '↑' : '↓'}${Math.abs(cp.magnitude).toFixed(1)}`,
+      formatter: `${cp.direction === 'up' ? '↑' : '↓'}${fmtNumber(Math.abs(cp.magnitude), 1)}`,
       fontSize: 10,
     },
   }))

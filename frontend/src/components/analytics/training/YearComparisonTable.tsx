@@ -6,6 +6,7 @@ import type { MetricKey } from '@/hooks/useYearProgression'
 import { yearOf } from '@/lib/accountDay'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { useAccountToday } from '@/providers/UserProvider'
+import { fmtNumber } from '@/lib/format'
 
 const FIXED_METRIC_META: Partial<Record<MetricKey, { unit: string; factor: number; decimals: number }>> = {
   moving_time_s: { unit: 'h', factor: 1 / 3600, decimals: 1 },
@@ -66,12 +67,12 @@ function cumulativeUpTo(yearData: YearProgressionYearData, upToMonth: number): n
 }
 
 function fmtFixed(raw: number, meta: { unit: string; factor: number; decimals: number }): string {
-  return `${(raw * meta.factor).toFixed(meta.decimals)} ${meta.unit}`
+  return `${fmtNumber(raw * meta.factor, meta.decimals)} ${meta.unit}`
 }
 
 function fmtFixedDelta(diff: number, meta: { unit: string; factor: number; decimals: number }): string {
   const converted = diff * meta.factor
-  const abs = Math.abs(converted).toFixed(meta.decimals)
+  const abs = fmtNumber(Math.abs(converted), meta.decimals)
   const sign = diff >= 0 ? '+' : '−'
   return `${sign}${abs} ${meta.unit}`
 }

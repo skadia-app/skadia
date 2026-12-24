@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useCallback } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import * as echarts from 'echarts/core'
 import { LineChart, ScatterChart } from 'echarts/charts'
@@ -19,6 +19,7 @@ import HealthSection from '@/components/analytics/health/HealthSection'
 import { dayAxis, dayTooltip, seriesLine, valueAxis } from '@/components/analytics/health/healthChart'
 import { useHealthRange } from '@/components/analytics/filters/HealthRangeContext'
 import { FALLBACK_LANGUAGE } from '@/i18n/languages'
+import { fmtNumber } from '@/lib/format'
 
 echarts.use([
   LineChart,
@@ -40,10 +41,7 @@ export default function HRVAnalysisChart() {
   const weeklyLabel = t('healthCharts.hrvKinds.weeklyAverage')
   const baselineLabel = t('analyticsHealthInsights.hrvAnalysis.baselineBand')
   const locale = i18n.language || FALLBACK_LANGUAGE
-  const formatOneDecimal = useMemo(
-    () => new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format,
-    [locale],
-  )
+  const formatOneDecimal = useCallback((value: number) => fmtNumber(value, 1, locale), [locale])
 
   const queryParams = new URLSearchParams({ from, to }).toString()
 
@@ -100,7 +98,10 @@ export default function HRVAnalysisChart() {
         ),
         xAxis: dayAxis(theme, dates),
         yAxis: {
-          ...valueAxis(theme, { formatter: v => `${v} ms`, crosshair: v => `${formatOneDecimal(v)} ms` }),
+          ...valueAxis(theme, {
+            formatter: v => `${fmtNumber(v, {}, locale)} ms`,
+            crosshair: v => `${formatOneDecimal(v)} ms`,
+          }),
           scale: true,
         },
         dataZoom: [{ type: 'inside', xAxisIndex: 0, filterMode: 'none' }],
@@ -178,7 +179,7 @@ export default function HRVAnalysisChart() {
         ],
       }
     },
-    [data, changepoints, dayLabel, weeklyLabel, baselineLabel, formatOneDecimal, t],
+    [data, changepoints, dayLabel, weeklyLabel, baselineLabel, formatOneDecimal, locale, t],
   )
 
   const anomalyCount = data?.anomalies?.length ?? 0

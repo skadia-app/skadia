@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { fetchInsightsCorrelations } from '@/api/analytics'
 import { useAnalyticsFilters } from '@/lib/analyticsFilters'
 import FilterActiveBadge from '@/components/analytics/filters/FilterActiveBadge'
+import { fmtNumber } from '@/lib/format'
 
 function correlationColor(r: number): string {
   if (r >= 0.5) return '#10b981'
@@ -184,7 +185,7 @@ export default function CorrelationsPanel() {
 
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-neutral-500" style={{ color: correlationColor(corr.r_pearson) }}>
-                    r = {corr.r_pearson.toFixed(2)} &middot; {correlationLabel(corr.r_pearson, t)}
+                    r = {fmtNumber(corr.r_pearson, 2)} &middot; {correlationLabel(corr.r_pearson, t)}
                   </span>
                   <span className="text-neutral-400">
                     {t('analyticsHealthInsights.correlations.comparedDays', { count: corr.n })}

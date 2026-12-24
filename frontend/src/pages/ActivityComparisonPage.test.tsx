@@ -1,8 +1,10 @@
 import '@testing-library/jest-dom/vitest'
+import { i18n } from '@/i18n/i18n'
+import { fmtNumber } from '@/lib/format'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Activity, StreamPoint } from '@/api/types'
 import ActivityComparisonPage from './ActivityComparisonPage'
 import { expectMarkupNameAsText, MARKUP_NAME } from '@/test/markupText'
@@ -61,6 +63,8 @@ vi.mock('maplibre-gl', () => {
   }
   return { ...api, default: api }
 })
+
+const language = i18n.language
 
 function activity(id: string, overrides: Partial<Activity> = {}): Activity {
   return {
@@ -144,6 +148,8 @@ describe('ActivityComparisonPage units', () => {
     const option = mocks.echartsSetOption.mock.calls.at(-1)?.[0]
     expect(option.xAxis.name).toBe('mi')
     expect(option.yAxis.name).toBe('mph')
+    expect(option.xAxis.axisLabel.formatter(0.5)).toBe(fmtNumber(0.5, 1))
+    expect(option.yAxis.axisLabel.formatter(1000)).toBe(fmtNumber(1000))
     expect(option.series[0].data.at(-1)[0]).toBeCloseTo(1)
     expect(option.series[0].data.at(-1)[1]).toBeCloseTo(10)
 
@@ -154,6 +160,39 @@ describe('ActivityComparisonPage units', () => {
       expect(altitudeOption.yAxis.name).toBe('ft')
       expect(altitudeOption.series[0].data.at(-1)[1]).toBeCloseTo(1000)
     })
+  })
+})
+
+describe('ActivityComparisonPage chart tooltip numbers', () => {
+  beforeEach(async () => {
+    vi.clearAllMocks()
+    mockUserPrefs.locale = 'de'
+    mockUserPrefs.units = 'metric'
+    await i18n.changeLanguage('de')
+    mocks.fetchActivity.mockImplementation((id: string) => Promise.resolve(activity(id)))
+    mocks.fetchActivityStreams.mockResolvedValue(streams().map(point => ({ ...point, heart_rate: 150, power_w: 200 })))
+  })
+  afterEach(() => i18n.changeLanguage(language))
+
+  const tooltip = (x: number, y: number) =>
+    mocks.echartsSetOption.mock.calls
+      .at(-1)?.[0]
+      .tooltip.formatter([{ seriesName: 'Tour', value: [x, y], color: '#3b82f6' }]) as string
+
+  it.each([
+    ['Höhe', 2240.515655557242, '2.241 m'],
+    ['Herzfrequenz', 151.6, '152 bpm'],
+    ['Leistung', 1234.4, '1.234 W'],
+  ])('writes the values of the tab %s with their unit', async (tab, value, text) => {
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: tab }))
+
+    await waitFor(() => expect(tooltip(4.35, value)).toContain(`<b>${text}</b>`))
+    expect(tooltip(4.35, value)).toMatch(/^4,35 km<br/)
+    expect(tooltip(4.35, NaN)).toContain('<b>\u2014</b>')
+
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('activityComparison.xMode.time') }))
+    await waitFor(() => expect(tooltip(4.35, value)).toMatch(/^4,4 min<br/))
   })
 })
 

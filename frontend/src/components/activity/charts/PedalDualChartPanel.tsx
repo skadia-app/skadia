@@ -67,7 +67,7 @@ export function PedalDualChartPanel(props: PedalDualChartPanelProps) {
           max: 100,
           name: '%',
           nameTextStyle: { fontSize: 10, color: '#666' },
-          axisLabel: { fontSize: 11, color: '#666', margin: 8, formatter: (v: number) => `${v}` },
+          axisLabel: { fontSize: 11, color: '#666', margin: 8 },
           splitLine: { lineStyle: { color: '#eee', type: 'dashed' } },
           axisLine: { show: false },
           axisTick: { show: false },

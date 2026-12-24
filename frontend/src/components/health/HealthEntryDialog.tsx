@@ -7,7 +7,7 @@ import ConfirmModal from '@/components/ConfirmModal'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { Spinner } from '@/components/ui/Spinner'
 import { useUserProfile } from '@/hooks/useUserProfile'
-import { fmtLocalDateTimeInput, formatList } from '@/lib/format'
+import { fmtLocalDateTimeInput, formatList, fmtNumber } from '@/lib/format'
 import { useToast } from '@/lib/toast'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { cn } from '@/lib/utils'
@@ -55,7 +55,7 @@ function MeasurementField({ field, value, error, describedBy, readOnly, onChange
   const { options } = useUnitFormatters()
   const id = useId()
   const { min, max, unit } = healthFieldLimits(field, options.units)
-  const limit = (n: number) => n.toLocaleString(options.locale)
+  const limit = (n: number) => fmtNumber(n, {}, options.locale)
   return (
     <div className="min-w-0 flex-1 space-y-1">
       <label htmlFor={id} className={LABEL_CLASS}>
@@ -270,7 +270,7 @@ export default function HealthEntryDialog({ onClose }: { onClose: () => void }) 
             {bmi != null && (
               <span id={bmiId} className="shrink-0 text-sm tabular-nums text-neutral-600 dark:text-neutral-400">
                 {t('healthDialogs.bmi', {
-                  value: bmi.toLocaleString(options.locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+                  value: fmtNumber(bmi, 1, options.locale),
                 })}
               </span>
             )}

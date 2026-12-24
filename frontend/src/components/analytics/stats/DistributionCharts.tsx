@@ -16,7 +16,7 @@ import { formatDistance, type UnitFormatOptions } from '@/lib/units'
 import { escapeHtml } from '@/lib/html'
 import { crosshairFormat } from '@/lib/chartCrosshair'
 import { durationTicks } from '@/lib/durationTicks'
-import { fmtDuration } from '@/lib/format'
+import { fmtDuration, fmtNumber } from '@/lib/format'
 
 echarts.use([PieChart, BarChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer])
 
@@ -79,15 +79,15 @@ function fmtMetricValue(
     const h = Math.floor(value / 3600)
     if (h >= 1) {
       return t('analyticsTrainingStats.distributions.durationHours', {
-        value: new Intl.NumberFormat(options.locale, { maximumFractionDigits: 0 }).format(h),
+        value: fmtNumber(h, 0, options.locale),
       })
     }
     const minutes = Math.round(value / 60)
     return t('analyticsTrainingStats.distributions.durationMinutes', {
-      value: new Intl.NumberFormat(options.locale, { maximumFractionDigits: 0 }).format(minutes),
+      value: fmtNumber(minutes, 0, options.locale),
     })
   }
-  return new Intl.NumberFormat(options.locale).format(Math.round(value))
+  return fmtNumber(value, 0, options.locale)
 }
 
 /** Ticks at values that the short labels of the axis name exactly. */
@@ -109,10 +109,7 @@ function DistChartCard({ type, label, metric, params, onLabelClick }: DistChartP
   const { t } = useTranslation()
   const { options: unitOptions } = useUnitFormatters()
   const [chartType, setChartType] = useState<ChartType>('pie')
-  const percentFormatter = new Intl.NumberFormat(unitOptions.locale, {
-    minimumFractionDigits: 1,
-    maximumFractionDigits: 1,
-  })
+  const percentFormatter = (value: number) => fmtNumber(value, 1, unitOptions.locale)
 
   const metricOption = METRIC_OPTIONS.find(o => o.value === metric)!
 
@@ -137,7 +134,7 @@ function DistChartCard({ type, label, metric, params, onLabelClick }: DistChartP
               const p = params as { name: string; value: number; percent: number }
               return `<div style="font-size:12px">
                 <div style="font-weight:600">${escapeHtml(p.name)}</div>
-                <div>${fmtMetricValue(p.value, metric, unitOptions, t)} (${percentFormatter.format(p.percent ?? 0)}%)</div>
+                <div>${fmtMetricValue(p.value, metric, unitOptions, t)} (${percentFormatter(p.percent ?? 0)}%)</div>
               </div>`
             },
           },

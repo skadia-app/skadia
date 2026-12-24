@@ -100,7 +100,6 @@ export function GlucoseChartPanel({ streams }: GlucoseChartPanelProps) {
           axisLabel: {
             fontSize: 10,
             color: theme.textColor,
-            formatter: (v: number) => `${v}`,
           },
           splitLine: { lineStyle: { color: theme.gridLineColor, type: 'dashed' } },
           name: 'mg/dL',

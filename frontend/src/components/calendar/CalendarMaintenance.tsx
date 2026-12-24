@@ -10,6 +10,7 @@ import {
   type MaintenanceTiming,
   type MaintenanceWindow,
 } from './maintenanceEntries'
+import { dateFormat } from '@/lib/format'
 
 const edge: Record<MaintenanceTiming, string> = {
   due: 'border-rose-500',
@@ -41,7 +42,7 @@ function day(value: string) {
 }
 
 function formatMaintenanceWindow(window: MaintenanceWindow, locale: string) {
-  const format = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', timeZone: 'UTC' })
+  const format = dateFormat({ day: 'numeric', month: 'short', timeZone: 'UTC' }, undefined, locale)
   return window.from === window.through
     ? format.format(day(window.from))
     : format.formatRange(day(window.from), day(window.through))

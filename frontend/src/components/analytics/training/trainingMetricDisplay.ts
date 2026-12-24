@@ -1,14 +1,8 @@
 import type { MetricKey } from '@/hooks/useYearProgression'
 import { crosshairFormat } from '@/lib/chartCrosshair'
-import { activeLocale } from '@/lib/format'
+import { fmtNumber } from '@/lib/format'
 import type { UnitFormatters } from '@/lib/useUnitFormatters'
-import {
-  distanceInputUnit,
-  distanceToDisplayValue,
-  elevationInputUnit,
-  elevationToDisplayValue,
-  formatDisplayNumber,
-} from '@/lib/units'
+import { distanceInputUnit, distanceToDisplayValue, elevationInputUnit, elevationToDisplayValue } from '@/lib/units'
 
 export interface MetricDisplay {
   unit: string
@@ -29,8 +23,7 @@ export function getMetricDisplay(metric: MetricKey, formatters: UnitFormatters):
     displayValue: (raw: number) => number,
     formatLabel?: MetricDisplay['formatLabel'],
   ) {
-    const format = new Intl.NumberFormat(locale, { minimumFractionDigits: decimals, maximumFractionDigits: decimals })
-    const formatValue = (raw: number) => formatDisplayNumber(format, displayValue(raw))
+    const formatValue = (raw: number) => fmtNumber(displayValue(raw), decimals, locale)
     return { unit, displayValue, formatValue, formatLabel: formatLabel ?? (raw => `${formatValue(raw)} ${unit}`) }
   }
 
@@ -57,7 +50,6 @@ export function getMetricDisplay(metric: MetricKey, formatters: UnitFormatters):
 /** The value axis of these charts, with short numbers without their unit. */
 export function metricAxis({ displayValue, formatLabel }: MetricDisplay) {
   // The ticks are at round numbers of the data, so they can be at parts of an hour or a mile.
-  const short = new Intl.NumberFormat(activeLocale(), { maximumFractionDigits: 1 })
   return {
     type: 'value',
     axisLabel: {
@@ -65,7 +57,8 @@ export function metricAxis({ displayValue, formatLabel }: MetricDisplay) {
       color: '#6b7280',
       formatter: (raw: number) => {
         const value = displayValue(raw)
-        return value >= 1000 ? `${(value / 1000).toFixed(0)}k` : formatDisplayNumber(short, value)
+        const [short, suffix] = value >= 1000 ? [value / 1000, 'k'] : [value, '']
+        return fmtNumber(short, { maximumFractionDigits: 1 }) + suffix
       },
     },
     axisPointer: crosshairFormat(formatLabel),
