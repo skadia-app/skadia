@@ -160,12 +160,10 @@ describe('useRoutePlanner undoes and redoes edits', () => {
     expect(requests).toHaveLength(2)
   })
 
-  it('inserts and places a waypoint in one step and calculates once', async () => {
+  it('inserts a waypoint in one step and calculates both ways', async () => {
     const { result, requests, run } = await renderWith(savedRoute(['a', 'b']))
-    await run(planner => planner.insertViaWaypoint('a', place))
-    expect(requests).toHaveLength(0)
+    await run(planner => planner.insertViaWaypoint('a', [47.06, 11.06]))
     expect(result.current).toMatchObject({ undoStep: 'insertWaypoint', canSave: false })
-    await run(planner => planner.moveWaypoint(planner.waypoints[1].id, [47.06, 11.06]))
     expect(requests.map(request => [request.from, request.to])).toEqual([
       [
         [47, 11],
@@ -182,28 +180,6 @@ describe('useRoutePlanner undoes and redoes edits', () => {
     expect(result.current).toMatchObject({ canUndo: false, hasUnsavedChanges: false, redoStep: 'insertWaypoint' })
   })
 
-  it('drops a waypoint that is still being placed and keeps the history', async () => {
-    const { result, requests, run } = await renderWith(savedRoute(['a', 'b', 'c']))
-    await run(planner => planner.moveWaypoint('c', [47.3, 11.3]))
-    await run(planner => planner.undo())
-    await run(planner => planner.insertViaWaypoint('a', place))
-    await run(planner => planner.cancelStep())
-    expect(legs(result)).toEqual(['a-b', 'b-c'])
-    expect(result.current).toMatchObject({ canUndo: false, redoStep: 'moveWaypoint', isCalculating: false })
-    expect(requests).toHaveLength(1)
-  })
-
-  it('leaves no gap when another edit ends the insertion', async () => {
-    const { result, requests, run } = await renderWith(savedRoute(['a', 'b', 'c']))
-    await run(planner => planner.insertViaWaypoint('a', place))
-    await run(planner => planner.removeWaypoint('c'))
-    await run(planner => planner.undo())
-    expect(result.current).toMatchObject({ undoStep: 'insertWaypoint', isCalculating: true })
-    for (const request of requests.filter(({ signal }) => !signal?.aborted)) await request.succeed()
-    const inserted = result.current.waypoints[1].id
-    expect(legs(result)).toEqual([`a-${inserted}`, `${inserted}-b`, 'b-c'])
-  })
-
   it('takes edits without an effect for no step', async () => {
     const { result, run } = await renderWith(savedRoute(['a', 'b']))
     const { waypoints } = result.current
@@ -212,7 +188,7 @@ describe('useRoutePlanner undoes and redoes edits', () => {
     await run(planner => planner.setRoutingEngine('badrouter'))
     await run(planner => planner.setBrouterProfile(planner.brouterProfile))
     await run(planner => planner.removeWaypoint('unknown'))
-    expect(result.current.insertViaWaypoint('b', place)).toBeNull()
+    await run(planner => planner.insertViaWaypoint('b', place))
     await run(planner => planner.retryFailedLegs())
     await run(planner => planner.clearError())
     expect(result.current).toMatchObject({ canUndo: false, hasUnsavedChanges: false })

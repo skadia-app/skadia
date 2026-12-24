@@ -216,12 +216,7 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
       addWaypoint: (latlng: [number, number]) => void planner.addWaypoint(latlng),
       moveWaypoint: planner.moveWaypoint,
       removeWaypoint: planner.removeWaypoint,
-      insertWaypoint: (afterId: string, latlng: [number, number]): string | null => {
-        // The point enters drag mode immediately; moveWaypoint (on mouseup) completes the step.
-        const id = planner.insertViaWaypoint(afterId, latlng)
-        if (id === null) void planner.addWaypoint(latlng)
-        return id
-      },
+      insertWaypoint: planner.insertViaWaypoint,
       setWaypointType: (_id: string, _type: import('@/api/routes').RouteWaypoint['type']) => {
         // type assignment is managed automatically by useRoutePlanner
       },

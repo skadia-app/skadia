@@ -21,13 +21,12 @@ export function usePlannerUndo({
   enabled,
 }: PlannerUndoOptions): UndoControls {
   const { t } = useTranslation()
-  const { undo, redo, cancelStep, revision, undoStep, redoStep } = planner
+  const { undo, redo, revision, undoStep, redoStep } = planner
 
   // During a drag, undo only ends the drag, and redo does nothing. The history stays as it was.
   const onUndo = useCallback(() => {
-    if (cancelDrag()) cancelStep()
-    else undo()
-  }, [cancelDrag, cancelStep, undo])
+    if (!cancelDrag()) undo()
+  }, [cancelDrag, undo])
   const onRedo = useCallback(() => {
     if (!isDragging) redo()
   }, [isDragging, redo])

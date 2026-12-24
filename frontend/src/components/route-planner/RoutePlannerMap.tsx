@@ -6,7 +6,7 @@ import { pickMaxZoomForBounds } from '@/lib/geoUtils'
 import { keepControlsAboveAttribution } from '@/lib/mapAttribution'
 import { onCameraMoved } from '@/lib/mapCamera'
 import { createViewportWriter, type StoredViewport } from '@/lib/mapViewport'
-import { DRAG_START_PX } from './useRouteEditor'
+import { DRAG_TOLERANCE_PX } from '@/lib/mapPointDrag'
 
 export interface RoutePlannerMapHandle {
   setHoverPoint(p: { lat: number; lng: number } | null): void
@@ -121,7 +121,7 @@ export const RoutePlannerMap = forwardRef<RoutePlannerMapHandle, RoutePlannerMap
       style: initialStyle,
       center: initialCenter,
       zoom: initialZoom,
-      clickTolerance: DRAG_START_PX,
+      clickTolerance: DRAG_TOLERANCE_PX,
       // Without a choice here the sources can be folded away on narrow maps only.
       attributionControl: {},
       transformRequest: mapRequestTransform,

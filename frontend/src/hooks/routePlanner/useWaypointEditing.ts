@@ -69,7 +69,7 @@ function withMovedWaypoint(s: RoutePlannerState, wpId: string, latlng: ControlPo
   return next
 }
 
-export function useWaypointEditing({ getState, commit, open, change, finish, isStepOpen }: Planner) {
+export function useWaypointEditing({ getState, commit }: Planner) {
   const addWaypoint = useCallback(
     (latlng: [number, number], poi?: { id: number; name: string; type: string }) => {
       const added: RouteWaypoint = {
@@ -105,17 +105,9 @@ export function useWaypointEditing({ getState, commit, open, change, finish, isS
     [commit],
   )
 
-  /** Moves a waypoint, or places the one that was just inserted. */
   const moveWaypoint = useCallback(
-    (wpId: string, latlng: [number, number]) => {
-      if (isStepOpen()) {
-        change(withMovedWaypoint(getState(), wpId, latlng))
-        finish()
-      } else {
-        commit('moveWaypoint', s => withMovedWaypoint(s, wpId, latlng))
-      }
-    },
-    [getState, commit, change, finish, isStepOpen],
+    (wpId: string, latlng: [number, number]) => commit('moveWaypoint', s => withMovedWaypoint(s, wpId, latlng)),
+    [commit],
   )
 
   // Legs between waypoints that stay neighbours in the same direction keep their line.
@@ -133,22 +125,18 @@ export function useWaypointEditing({ getState, commit, open, change, finish, isS
     [commit],
   )
 
-  /**
-   * Inserts a via waypoint after `afterId` and returns its ID, or null at the end of the route.
-   * The step lasts until `moveWaypoint` places it, and nothing is calculated before.
-   */
+  /** Inserts a via waypoint after `afterId`, unless the route ends there. */
   const insertViaWaypoint = useCallback(
     (afterId: string, latlng: [number, number]) => {
       const s = getState()
       const idx = s.waypoints.findIndex(w => w.id === afterId)
       const [before, after] = [s.waypoints[idx], s.waypoints[idx + 1]]
-      if (!before || !after) return null
+      if (!before || !after) return
       const added: RouteWaypoint = { id: crypto.randomUUID(), latlng, type: 'via' }
       const next = withWaypoints(s, [...s.waypoints.slice(0, idx + 1), added, ...s.waypoints.slice(idx + 1)])
-      open('insertWaypoint', withPendingLegs(next, [legKey(before, added), legKey(added, after)]))
-      return added.id
+      commit('insertWaypoint', () => withPendingLegs(next, [legKey(before, added), legKey(added, after)]))
     },
-    [getState, open],
+    [getState, commit],
   )
 
   return { addWaypoint, removeWaypoint, moveWaypoint, reorderWaypoints, insertViaWaypoint }

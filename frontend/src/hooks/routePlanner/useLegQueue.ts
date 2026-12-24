@@ -48,7 +48,7 @@ function waitingLegs({ waypoints, pendingLegs }: RoutePlannerState, running: Req
  * state of the history that waits for it.
  */
 export function useLegQueue(
-  { state, revision, getState, isStepOpen, patch, patchCurrent }: Planner,
+  { state, revision, getState, patch, patchCurrent }: Planner,
   capabilities: ReturnType<typeof useCapabilities>,
 ) {
   const { addToast } = useToast()
@@ -62,8 +62,6 @@ export function useLegQueue(
     const running = requests.current
     const s = getState()
     cancelOutdated(running, s)
-    // A waypoint that is still being placed.
-    if (isStepOpen()) return
     const routers = queryClient.getQueryData<Capabilities>(CAPABILITIES_QUERY_KEY)
     const missing = s.routingEngine === 'badrouter' && featureMissing(routers, 'badrouter')
 
@@ -112,7 +110,7 @@ export function useLegQueue(
         )
       }
     }
-  }, [getState, isStepOpen, patch, routersKnown, queryClient, addToast])
+  }, [getState, patch, routersKnown, queryClient, addToast])
 
   useEffect(run, [run, state.pendingLegs, revision])
 

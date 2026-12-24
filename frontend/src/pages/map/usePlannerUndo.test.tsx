@@ -4,7 +4,7 @@ import type { PlannerStep, useRoutePlanner } from '@/hooks/useRoutePlanner'
 import { ToastProvider } from '@/lib/toast'
 import { usePlannerUndo } from './usePlannerUndo'
 
-const actions = { undo: vi.fn(), redo: vi.fn(), cancelStep: vi.fn() }
+const actions = { undo: vi.fn(), redo: vi.fn() }
 const cancelDrag = vi.fn()
 
 /** The planner after `undoStep`, with one undone move. */
@@ -50,7 +50,8 @@ describe('usePlannerUndo', () => {
 
       press(UNDO)
       controls.current.onUndo()
-      expect(calls()).toEqual(['cancelStep', 'cancelStep'])
+      expect(cancelDrag).toHaveBeenCalledTimes(2)
+      expect(calls()).toEqual([])
     },
   )
 

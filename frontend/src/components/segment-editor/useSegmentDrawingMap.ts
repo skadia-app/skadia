@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import * as maplibregl from '@/lib/maplibre'
 import { useNoDoubleTapZoom } from '@/lib/mapClicks'
-import { attachPointDrag, type PointDrag } from '@/lib/mapPointDrag'
+import { attachPointDrag, TOUCH_RADIUS_PX, type PointDrag } from '@/lib/mapPointDrag'
 import { lngNear } from '@/lib/catmull-rom'
 import { hasOwnUndo } from '@/hooks/useUndoShortcuts'
 import {
@@ -30,7 +30,6 @@ export const DRAWN_LINE_CASING_LAYER = 'drawn-line-casing'
 
 /** How far from a point or the line the pointer still hits it. */
 const MOUSE_RADIUS_PX = 10
-const TOUCH_RADIUS_PX = 22
 const hitRadius = (touch: boolean) => (touch ? TOUCH_RADIUS_PX : MOUSE_RADIUS_PX)
 
 const ARROW_KEYS: Partial<Record<string, [x: number, y: number]>> = {

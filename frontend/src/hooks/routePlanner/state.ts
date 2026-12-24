@@ -101,30 +101,12 @@ export function usePlannerState() {
     revision => ({ ...INITIAL_STATE, profileConfig: { profile: readStoredProfile() }, savedRevision: revision }),
     HISTORY_LIMIT,
   )
-  const {
-    value,
-    getValue: getState,
-    getRevision,
-    commit: commitValue,
-    begin,
-    change,
-    patch,
-    reset: startOver,
-  } = history
+  const { value, getValue: getState, getRevision, commit: commitValue, patch, reset: startOver } = history
 
   /** Adds a step, or none when `update` returns the state it was given. */
   const commit = useCallback(
     (step: PlannerStep, update: (s: RoutePlannerState) => RoutePlannerState) => commitValue(update(getState()), step),
     [commitValue, getState],
-  )
-
-  /** Begins a step that lasts until `finish` or `cancel`, with a first change. */
-  const open = useCallback(
-    (step: PlannerStep, first: RoutePlannerState) => {
-      begin(step)
-      change(first)
-    },
-    [begin, change],
   )
 
   /** Changes the state that is shown, and none to undo or redo. */
@@ -145,7 +127,7 @@ export function usePlannerState() {
     [getState, startOver],
   )
 
-  return { ...history, state: value, getState, commit, open, patchCurrent, reset }
+  return { ...history, state: value, getState, commit, patchCurrent, reset }
 }
 
 /** A new route with the settings of the current one. Everything that starts another route builds on it. */
