@@ -109,6 +109,9 @@ type Tool struct {
 	// ForeignTextFor optionally narrows ForeignText per call. Register fills
 	// it from toolForeignTextFor when unset.
 	ForeignTextFor func(args json.RawMessage) ForeignText
+	// Rights declares the data areas the tool needs. Register fills it from
+	// toolRights when unset.
+	Rights ToolRights
 }
 
 // ReplayPolicy controls whether a tool's results are replayed in later turns.
@@ -275,6 +278,9 @@ func (r *Registry) Register(t *Tool) {
 	}
 	if t.ForeignTextFor == nil {
 		t.ForeignTextFor = toolForeignTextFor[t.Name]
+	}
+	if !t.Rights.Declared() {
+		t.Rights = toolRights[t.Name]
 	}
 	r.tools[t.Name] = t
 }
