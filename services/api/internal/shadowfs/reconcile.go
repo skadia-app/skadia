@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -793,7 +794,7 @@ func (j *ReconcileJob) checkArchiveWarnings(ctx context.Context, r *ReconcileRes
 
 // ---------- Check 10: S3 dangling records ----------
 // Registry entries with storage_backend='s3' where the S3 object no longer exists.
-// DELETE the record.
+// DELETE the record, unless the bucket itself cannot be read.
 func (j *ReconcileJob) checkS3Dangling(ctx context.Context, r *ReconcileResult) error {
 	if j.s3 == nil {
 		return nil
@@ -806,13 +807,17 @@ func (j *ReconcileJob) checkS3Dangling(ctx context.Context, r *ReconcileResult) 
 	defer rows.Close()
 
 	type entry struct {
-		id, path, fileType string
+		id, path, bucket string
 	}
 	var entries []entry
 	for rows.Next() {
 		var e entry
-		if err := rows.Scan(&e.id, &e.path, &e.fileType); err != nil {
+		var fileType string
+		if err := rows.Scan(&e.id, &e.path, &fileType); err != nil {
 			continue
+		}
+		if j.bucketFn != nil {
+			e.bucket = j.bucketFn(fileType)
 		}
 		entries = append(entries, e)
 	}
@@ -822,40 +827,44 @@ func (j *ReconcileJob) checkS3Dangling(ctx context.Context, r *ReconcileResult) 
 
 	// Fan out S3 HeadObject checks with a bounded worker pool (16 goroutines).
 	// Sequential checks would take ~13 min for 10k files at 80ms/request.
-	type danglingResult struct {
-		id, path string
-	}
-	dangling := make(chan danglingResult, len(entries))
-
-	eg, egCtx := errgroup.WithContext(ctx)
-	sem := make(chan struct{}, 16)
+	dangling := make(chan entry, len(entries))
+	var failed atomic.Int64
+	var eg errgroup.Group
+	eg.SetLimit(16)
 	for _, e := range entries {
 		eg.Go(func() error {
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			bucket := ""
-			if j.bucketFn != nil {
-				bucket = j.bucketFn(e.fileType)
-			}
-			exists, err := j.s3.Exists(egCtx, e.path, &BackendOpts{Bucket: bucket})
-			if err != nil {
+			exists, err := j.s3.Exists(ctx, e.path, &BackendOpts{Bucket: e.bucket})
+			switch {
+			case err != nil:
+				failed.Add(1)
 				slog.Warn("reconcile: s3 exists check failed", "path", e.path, "err", err)
-				return nil
-			}
-			if !exists {
-				dangling <- danglingResult{id: e.id, path: e.path}
+			case !exists:
+				dangling <- e
 			}
 			return nil
 		})
 	}
-	if err := eg.Wait(); err != nil {
-		return err
-	}
+	_ = eg.Wait() // The checks return no error.
 	close(dangling)
 
+	var errs []error
+	if n := failed.Load(); n > 0 {
+		errs = append(errs, fmt.Errorf("%d of %d files not checked", n, len(entries)))
+	}
+	buckets := map[string]error{}
 	for d := range dangling {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return errors.Join(append(errs, ctx.Err())...)
+		}
+		bucketErr, checked := buckets[d.bucket]
+		if !checked {
+			if bucketErr = j.checkS3BucketReadable(ctx, d.bucket); bucketErr != nil {
+				errs = append(errs, fmt.Errorf("bucket %s, records kept: %w", d.bucket, bucketErr))
+			}
+			buckets[d.bucket] = bucketErr
+		}
+		if bucketErr != nil {
+			continue
 		}
 		if _, err := j.pool.Exec(ctx, `DELETE FROM user_files WHERE id = $1`, d.id); err != nil {
 			slog.Error("reconcile: failed to delete dangling S3 record", "id", d.id, "err", err)
@@ -864,7 +873,19 @@ func (j *ReconcileJob) checkS3Dangling(ctx context.Context, r *ReconcileResult) 
 		r.DanglingCleaned++
 		slog.Info("reconcile: removed dangling S3 record", "id", d.id, "path", d.path)
 	}
-	return nil
+	return errors.Join(errs...)
+}
+
+// checkS3BucketReadable fails unless the bucket exists and can be listed. A
+// request for an object gets the same answer 404 from a missing bucket as for
+// a missing object.
+func (j *ReconcileJob) checkS3BucketReadable(ctx context.Context, bucket string) error {
+	errFound := errors.New("found")
+	err := j.s3.ListFunc(ctx, "", &BackendOpts{Bucket: bucket}, func(string) error { return errFound })
+	if errors.Is(err, errFound) {
+		return nil
+	}
+	return err
 }
 
 // extractTagsFromPath extracts best-effort schema variables from an existing storage path.
