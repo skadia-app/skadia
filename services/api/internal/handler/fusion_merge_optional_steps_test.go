@@ -43,7 +43,7 @@ func newOptionalStepsFixture(t *testing.T) optionalStepsFixture {
 		})
 		if _, err := pool.Exec(ctx, `
 			WITH tag AS (
-				INSERT INTO tags (user_id, name, color, activity_count) VALUES ($1, $2, '#ffffff', 0) RETURNING id
+				INSERT INTO tags (user_id, name, color) VALUES ($1, $2, '#ffffff') RETURNING id
 			)
 			INSERT INTO activity_tags (activity_id, tag_id, assigned_by) SELECT $3, id, 'test' FROM tag`, user, tag, id); err != nil {
 			t.Fatal(err)
@@ -164,11 +164,6 @@ func TestFusionMerge_OptionalStepFailureCommitsWithWarning(t *testing.T) {
 			}
 			if !slices.Equal(names, tc.tags) || !slices.Equal(links, tc.tags) {
 				t.Errorf("tag names = %v, links = %v, want %v for both", names, links, tc.tags)
-			}
-			var stale int
-			if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM tags t WHERE t.user_id = $1
-				AND t.activity_count <> (SELECT count(*) FROM activity_tags l WHERE l.tag_id = t.id)`, f.user).Scan(&stale); err != nil || stale != 0 {
-				t.Errorf("tags with a wrong activity count = %d, err = %v", stale, err)
 			}
 		})
 	}

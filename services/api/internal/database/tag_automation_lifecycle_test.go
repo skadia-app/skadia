@@ -895,16 +895,18 @@ func TestConcurrentRuleModifierWritesReversedUUIDOrderNoDeadlock(t *testing.T) {
 		}
 	}
 
-	for _, tid := range []string{lowID, highID} {
-		var stored, actual int
+	// The last round removes both tags again.
+	for _, activity := range []string{actA, actB} {
+		var names []string
+		var links int
 		if err := db.Pool.QueryRow(ctx, `
-			SELECT t.activity_count, (SELECT COUNT(DISTINCT activity_id) FROM activity_tags WHERE tag_id = t.id)
-			FROM tags t WHERE t.id = $1
-		`, tid).Scan(&stored, &actual); err != nil {
-			t.Fatalf("verify count %s: %v", tid, err)
+			SELECT COALESCE(tags, '{}'), (SELECT COUNT(*) FROM activity_tags WHERE activity_id = a.id)
+			FROM activities a WHERE id = $1
+		`, activity).Scan(&names, &links); err != nil {
+			t.Fatalf("read tags of %s: %v", activity, err)
 		}
-		if stored != actual {
-			t.Fatalf("modifier %s count drift: stored=%d actual=%d", tid, stored, actual)
+		if len(names) != 0 || links != 0 {
+			t.Fatalf("activity %s has the names %v and %d assignments after the last round, want none", activity, names, links)
 		}
 	}
 }

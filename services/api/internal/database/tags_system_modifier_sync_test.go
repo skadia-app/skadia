@@ -133,11 +133,13 @@ func hasJunctionRow(t *testing.T, db *DB, activityID, tagID string) bool {
 	return exists
 }
 
+// tagActivityCount returns the calculated number of activities with a tag.
 func tagActivityCount(t *testing.T, db *DB, tagID string) int {
 	t.Helper()
 	var count int
-	if err := db.Pool.QueryRow(context.Background(),
-		`SELECT activity_count FROM tags WHERE id = $1`, tagID,
+	if err := db.Pool.QueryRow(context.Background(), `
+		SELECT COALESCE((SELECT activity_count FROM (`+
+		TagActivityCountsSQL("(SELECT user_id FROM tags WHERE id = $1)", "$1")+`) counts), 0)`, tagID,
 	).Scan(&count); err != nil {
 		t.Fatalf("tagActivityCount: %v", err)
 	}
@@ -169,7 +171,7 @@ func TestAssignActivitiesToTagSystemModifierIndoor(t *testing.T) {
 		t.Fatalf("activity_tags missing Indoor junction row")
 	}
 	if got := tagActivityCount(t, db, indoorTagID); got != 1 {
-		t.Fatalf("activity_count = %d, want 1", got)
+		t.Fatalf("number of activities = %d, want 1", got)
 	}
 }
 
@@ -202,7 +204,7 @@ func TestAssignActivitiesToTagSystemModifierTagIndoorUnassignClearsState(t *test
 		t.Fatalf("activity_tags still has Indoor junction row")
 	}
 	if got := tagActivityCount(t, db, indoorTagID); got != 0 {
-		t.Fatalf("activity_count = %d, want 0", got)
+		t.Fatalf("number of activities = %d, want 0", got)
 	}
 }
 

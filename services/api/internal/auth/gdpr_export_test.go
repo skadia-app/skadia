@@ -175,6 +175,8 @@ func TestIsDenied(t *testing.T) {
 		{"oauth_connections", "access_token", true},
 		{"oauth_connections", "refresh_token", true},
 		{"oauth_connections", "provider", false},
+		{"tags", "activity_count", true},
+		{"tags", "name", false},
 		{"user_map_layers", "auth_secret_enc", true},
 		{"user_map_layers", "auth_header", false},
 		{"object_access_grants", "link_token_hash", true},

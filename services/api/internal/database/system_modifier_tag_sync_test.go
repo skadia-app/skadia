@@ -383,13 +383,13 @@ func TestWithSystemModifierTagSyncSuspendedRollsBackOnPanic(t *testing.T) {
 		t.Fatalf("activity %s tags = %v after panic, want empty", target, tags)
 	}
 
-	// Indoor system tag activity_count must still be 0 — no junction inserted.
+	// The Indoor system tag must still have no assignment.
 	var count int
-	if err := db.Pool.QueryRow(ctx, `SELECT activity_count FROM tags WHERE id = $1`, indoorTagID).Scan(&count); err != nil {
-		t.Fatalf("query Indoor activity_count: %v", err)
+	if err := db.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM activity_tags WHERE tag_id = $1`, indoorTagID).Scan(&count); err != nil {
+		t.Fatalf("count Indoor assignments: %v", err)
 	}
 	if count != 0 {
-		t.Fatalf("Indoor activity_count = %d after panic, want 0 (resync side effect leaked past rollback)", count)
+		t.Fatalf("Indoor assignments = %d after panic, want 0 (resync side effect leaked past rollback)", count)
 	}
 
 	// Sanity: the pool is still usable — a panic that left an open tx on the

@@ -230,8 +230,8 @@ func (e *Engine) insertTagRow(
 		}
 	}
 
-	// Ignore backup counters and flags. Recount memberships after importing
-	// activity tags and refresh automation flags after importing rules.
+	// Ignore the backup's counter, which is not maintained, and its flags, which
+	// are refreshed after importing the rules.
 	if _, hasCol := targetColumnByName(targetCols, "activity_count"); len(targetCols) == 0 || hasCol {
 		row["activity_count"] = 0
 	}

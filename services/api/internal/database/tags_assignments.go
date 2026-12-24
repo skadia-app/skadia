@@ -31,8 +31,8 @@ func (db *DB) ChangeTagAssignmentsWithSnapshots(ctx context.Context, tagID, user
 // For registry-backed system modifier tags (Indoor / Pendeln / virtuell /
 // cycling-only E-Bike) the function flips the corresponding modifier column
 // inside WithSystemModifierTagSyncSuspended and lets the resync function
-// repair activities.tags, the activity_tags junction, removal records, and
-// activity_count atomically. For E-Bike specifically, non-cycling activities
+// repair activities.tags, the activity_tags junction and removal records
+// atomically. For E-Bike specifically, non-cycling activities
 // are filtered out so is_electric is never set on a running/walking row.
 //
 // For all other tags the function inserts activity_tags rows and updates the
@@ -123,7 +123,7 @@ func (db *DB) assignActivitiesToTag(ctx context.Context, tagID, userID string, a
 		accepted = owned
 		recheckUsers, err = watchValueCheckInputsOfTx(ctx, tx, userID, owned, true, func() error {
 			for _, actID := range owned {
-				if err := linkActivityTagNoCountExec(ctx, tx, actID, tagID, "manual"); err != nil {
+				if err := linkActivityTagExec(ctx, tx, actID, tagID, "manual"); err != nil {
 					return fmt.Errorf("assign activities to tag: link %s: %w", actID, err)
 				}
 				if _, err := tx.Exec(ctx,
@@ -332,7 +332,7 @@ func (db *DB) AssignActivityToTagTx(ctx context.Context, tx pgx.Tx, tagID, userI
 	}
 	return watchValueCheckInputsTx(ctx, tx, activityID, userID, func() error {
 		if mode == "add" {
-			if err := linkActivityTagNoCountExec(ctx, tx, activityID, tagID, "agent_tool"); err != nil {
+			if err := linkActivityTagExec(ctx, tx, activityID, tagID, "agent_tool"); err != nil {
 				return err
 			}
 			if _, err := tx.Exec(ctx,

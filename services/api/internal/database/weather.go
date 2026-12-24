@@ -71,10 +71,6 @@ func syncWeatherTagsTx(ctx context.Context, tx pgx.Tx, userID, activityID string
 			codes = append(codes, code)
 		}
 	}
-	// Serialize count snapshots for concurrent imports by the same owner.
-	if _, err := tx.Exec(ctx, `SELECT id FROM tags WHERE user_id=$1 AND is_system AND category='weather' ORDER BY id FOR NO KEY UPDATE`, userID); err != nil {
-		return err
-	}
 	if _, err := tx.Exec(ctx, `
   DELETE FROM activity_tags atg USING tags t
   WHERE atg.activity_id=$1 AND atg.tag_id=t.id AND atg.assigned_by='enrichment'

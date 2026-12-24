@@ -476,9 +476,6 @@ func TestApplyRuleChangeAddTagIgnoresForeignTag(t *testing.T) {
 	if _, err := pool.Exec(ctx, `INSERT INTO activity_tags (activity_id, tag_id, assigned_by) VALUES ($1, $2, 'manual')`, victimActivity, victimTag); err != nil {
 		t.Fatalf("victim junction: %v", err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE tags SET activity_count = 1 WHERE id = $1`, victimTag); err != nil {
-		t.Fatalf("victim count: %v", err)
-	}
 	attackerActivity := rulesSafetyActivity(t, pool, attacker)
 
 	if _, err := db.ApplyRuleChange(ctx, attacker, attackerActivity, "add_tag", victimTag); err != nil {
@@ -495,11 +492,11 @@ func TestApplyRuleChangeAddTagIgnoresForeignTag(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM activity_tags WHERE activity_id = $1`, attackerActivity).Scan(&junctions); err != nil {
 		t.Fatalf("count junctions: %v", err)
 	}
-	if err := pool.QueryRow(ctx, `SELECT activity_count FROM tags WHERE id = $1`, victimTag).Scan(&count); err != nil {
-		t.Fatalf("read victim count: %v", err)
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM activity_tags WHERE tag_id = $1`, victimTag).Scan(&count); err != nil {
+		t.Fatalf("count victim assignments: %v", err)
 	}
 	if junctions != 0 || count != 1 {
-		t.Fatalf("junctions = %d, victim activity_count = %d; want 0 and 1", junctions, count)
+		t.Fatalf("junctions = %d, victim assignments = %d; want 0 and 1", junctions, count)
 	}
 
 	// Writing to a foreign activity through any field is a no-op.
@@ -531,7 +528,7 @@ func TestApplyRuleChangeAddAndRemoveOwnTag(t *testing.T) {
 	}
 	var tags []string
 	var count int
-	if err := pool.QueryRow(ctx, `SELECT a.tags, t.activity_count FROM activities a, tags t WHERE a.id = $1 AND t.id = $2`, activity, tag).Scan(&tags, &count); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT a.tags, (SELECT COUNT(*) FROM activity_tags WHERE tag_id = $2) FROM activities a WHERE a.id = $1`, activity, tag).Scan(&tags, &count); err != nil {
 		t.Fatalf("read: %v", err)
 	}
 	if len(tags) != 1 || tags[0] != "Gravel" || count != 1 {
@@ -540,7 +537,7 @@ func TestApplyRuleChangeAddAndRemoveOwnTag(t *testing.T) {
 	if _, err := db.ApplyRuleChange(ctx, owner, activity, "remove_tag", tag); err != nil {
 		t.Fatalf("remove_tag: %v", err)
 	}
-	if err := pool.QueryRow(ctx, `SELECT COALESCE(a.tags, '{}'), t.activity_count FROM activities a, tags t WHERE a.id = $1 AND t.id = $2`, activity, tag).Scan(&tags, &count); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT COALESCE(a.tags, '{}'), (SELECT COUNT(*) FROM activity_tags WHERE tag_id = $2) FROM activities a WHERE a.id = $1`, activity, tag).Scan(&tags, &count); err != nil {
 		t.Fatalf("read: %v", err)
 	}
 	if len(tags) != 0 || count != 0 {

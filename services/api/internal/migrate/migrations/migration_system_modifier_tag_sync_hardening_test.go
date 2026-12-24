@@ -242,11 +242,7 @@ func damageSystemModifierState(t *testing.T, ctx context.Context, tx pgx.Tx, f s
 	//    For Indoor we want to start with a missing junction row + missing
 	//    array entry, plus a stale removal row even though is_indoor=true.
 	//    Use the skip flag so the AFTER-DELETE reconcile trigger introduced
-	//    in m.1 does not undo the damage by flipping modifier columns AND
-	//    does not recompute tags.activity_count (step 4 deliberately sets
-	//    counts to 9999 to verify that resync repairs them; without the skip
-	//    flag the m.1 trigger would recompute on each junction delete and
-	//    leave counts at a different stale value before resync even runs).
+	//    in m.1 does not undo the damage by flipping modifier columns.
 	if _, err := tx.Exec(ctx, `SET LOCAL skadia.skip_system_modifier_tag_sync = 'true'`); err != nil {
 		t.Fatalf("damage: set skip flag: %v", err)
 	}
@@ -300,8 +296,7 @@ func damageSystemModifierState(t *testing.T, ctx context.Context, tx pgx.Tx, f s
 		t.Fatalf("damage: insert stale removal: %v", err)
 	}
 
-	// 4. Stale activity_count values that the resync recomputes. Includes
-	//    the user2 E-Bike manual tag, which the resync MUST NOT touch.
+	// 4. A value in the unused column activity_count, which nothing may write.
 	if _, err := tx.Exec(ctx, `
 		UPDATE tags SET activity_count = 9999
 		WHERE id IN ($1, $2, $3, $4, $5, $6, $7)
@@ -376,11 +371,21 @@ func activityHasTag(t *testing.T, ctx context.Context, tx pgx.Tx, activityID, ta
 	}
 }
 
-func tagActivityCount(t *testing.T, ctx context.Context, tx pgx.Tx, tagID string) int {
+func tagAssignments(t *testing.T, ctx context.Context, tx pgx.Tx, tagID string) int {
+	t.Helper()
+	var n int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM activity_tags WHERE tag_id = $1`, tagID).Scan(&n); err != nil {
+		t.Fatalf("count tag assignments: %v", err)
+	}
+	return n
+}
+
+// storedTagCounter reads tags.activity_count, which is no longer maintained.
+func storedTagCounter(t *testing.T, ctx context.Context, tx pgx.Tx, tagID string) int {
 	t.Helper()
 	var n int
 	if err := tx.QueryRow(ctx, `SELECT activity_count FROM tags WHERE id = $1`, tagID).Scan(&n); err != nil {
-		t.Fatalf("query tag count: %v", err)
+		t.Fatalf("query stored tag counter: %v", err)
 	}
 	return n
 }
@@ -456,7 +461,7 @@ func TestMigration_SystemModifierTagSyncResyncRepairsAllCurrentModifiers(t *test
 		t.Fatalf("stale Indoor removal row was not cleared")
 	}
 
-	// Counts for user1 system tags are correct.
+	// Each modifier tag of user1 is assigned to its one activity.
 	want := map[string]int{
 		f.indoorTagID:      1,
 		commuteSystemTagID: 1,
@@ -464,23 +469,31 @@ func TestMigration_SystemModifierTagSyncResyncRepairsAllCurrentModifiers(t *test
 		f.eBikeTagID:       1,
 	}
 	for tagID, w := range want {
-		if got := tagActivityCount(t, ctx, tx, tagID); got != w {
-			t.Fatalf("tag %s activity_count = %d, want %d", tagID, got, w)
+		if got := tagAssignments(t, ctx, tx, tagID); got != w {
+			t.Fatalf("tag %s has %d assignments, want %d", tagID, got, w)
 		}
 	}
 
-	// user2's manual E-Bike tag is untouched: still is_system=false and the
-	// stale activity_count we set as part of damage stays untouched because
-	// no resync-scope activity belongs to user2.
+	// user2's manual E-Bike tag is untouched.
 	if tagIsSystem(t, ctx, tx, f.user2EBikeManualTagID) {
 		t.Fatalf("user2 manual E-Bike tag was wrongly promoted to is_system=true")
 	}
-	if got := tagActivityCount(t, ctx, tx, f.user2EBikeManualTagID); got != 9999 {
-		t.Fatalf("user2 manual E-Bike count = %d, want 9999 (untouched)", got)
+
+	// Neither the resync nor a new or deleted assignment writes the unused
+	// column activity_count.
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO activity_tags (activity_id, tag_id, assigned_by) VALUES ($1, $2, 'manual')
+		ON CONFLICT DO NOTHING
+	`, f.indoorID, f.unrelatedTagID); err != nil {
+		t.Fatalf("assign unrelated tag: %v", err)
 	}
-	// user1 unrelated tag count also untouched (we set it to 9999 too).
-	if got := tagActivityCount(t, ctx, tx, f.unrelatedTagID); got != 9999 {
-		t.Fatalf("user1 unrelated tag count = %d, want 9999 (untouched)", got)
+	if _, err := tx.Exec(ctx, `DELETE FROM activity_tags WHERE tag_id = $1`, f.eBikeTagID); err != nil {
+		t.Fatalf("delete E-Bike assignments: %v", err)
+	}
+	for _, id := range []string{f.indoorTagID, f.pendelnTagID, f.virtuellTagID, f.eBikeTagID, f.unrelatedTagID, f.user2EBikeManualTagID} {
+		if got := storedTagCounter(t, ctx, tx, id); got != 9999 {
+			t.Errorf("tag %s activity_count = %d, want 9999 (not written)", id, got)
+		}
 	}
 }
 
@@ -558,8 +571,14 @@ func TestMigration_SystemModifierTagSyncRespectsCyclingOnlyEBike(t *testing.T) {
 	}
 }
 
+// TestMigration_SystemModifierTagSyncRecomputesOnlyAffectedSystemCounts covers
+// the recount of the resync before the stored counter was removed.
 func TestMigration_SystemModifierTagSyncRecomputesOnlyAffectedSystemCounts(t *testing.T) {
 	ctx, tx := beginMigrationTx(t)
+	_, counterRemovalDownSQL := migrationSQLFilesByTopic(t, "tag_counter_removal")
+	if _, err := tx.Exec(ctx, counterRemovalDownSQL); err != nil {
+		t.Fatalf("restore the stored counter: %v", err)
+	}
 	f := makeSystemModifierTagSyncFixture(t, ctx, tx)
 
 	// Set every count in the world to 9999 — the user2 manual E-Bike tag plus
@@ -584,7 +603,7 @@ func TestMigration_SystemModifierTagSyncRecomputesOnlyAffectedSystemCounts(t *te
 	}
 	mustRecomputed := []string{f.indoorTagID, commuteSystemTagID, f.virtuellTagID, f.eBikeTagID}
 	for _, id := range mustRecomputed {
-		if got := tagActivityCount(t, ctx, tx, id); got == 9999 {
+		if got := storedTagCounter(t, ctx, tx, id); got == 9999 {
 			t.Fatalf("tag %s activity_count was not recomputed (still 9999)", id)
 		}
 	}
@@ -592,7 +611,7 @@ func TestMigration_SystemModifierTagSyncRecomputesOnlyAffectedSystemCounts(t *te
 	// Tags whose counts MUST NOT be touched.
 	mustUntouched := []string{f.pendelnTagID, f.unrelatedTagID, f.user2EBikeManualTagID}
 	for _, id := range mustUntouched {
-		if got := tagActivityCount(t, ctx, tx, id); got != 9999 {
+		if got := storedTagCounter(t, ctx, tx, id); got != 9999 {
 			t.Fatalf("tag %s activity_count = %d, want 9999 (must not be recomputed)", id, got)
 		}
 	}
@@ -932,14 +951,14 @@ func containsStr(ss []string, s string) bool {
 	return slices.Contains(ss, s)
 }
 
-// TestSkadiaResyncSystemModifierTagsActivityCountUnderConcurrency runs two
+// TestSkadiaResyncSystemModifierTagsUnderConcurrency runs two
 // concurrent transactions that each update a different activity owned by the same
 // user and then call skadia_resync_system_modifier_tags. After both commit, the
-// Indoor system tag must have activity_count = 2.
+// Indoor system tag must be assigned to both.
 //
 // The ORDER BY id FOR UPDATE fence in the resync function (Critic #12) makes lock
 // acquisition deterministic so the two transactions do not deadlock.
-func TestSkadiaResyncSystemModifierTagsActivityCountUnderConcurrency(t *testing.T) {
+func TestSkadiaResyncSystemModifierTagsUnderConcurrency(t *testing.T) {
 	pool := migrationTestPool(t)
 	ctx := context.Background()
 
@@ -958,7 +977,7 @@ func TestSkadiaResyncSystemModifierTagsActivityCountUnderConcurrency(t *testing.
 		}
 	})
 
-	// Insert four system tags (resync recomputes all four for the user).
+	// Insert the four modifier tags of the user.
 	var indoorTagID string
 	if err := pool.QueryRow(ctx, `
 		INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto, description, activity_count, system_code)
@@ -982,7 +1001,7 @@ func TestSkadiaResyncSystemModifierTagsActivityCountUnderConcurrency(t *testing.
 
 	// Insert two activities. Both will become indoor after the resync call.
 	// Triggers are intentionally bypassed so the activities start inconsistent,
-	// proving the resync—not the triggers—drives the count.
+	// proving the resync—not the triggers—assigns the tags.
 	a1ID := uuid.NewString()
 	a2ID := uuid.NewString()
 	for _, id := range []string{a1ID, a2ID} {
@@ -994,7 +1013,7 @@ func TestSkadiaResyncSystemModifierTagsActivityCountUnderConcurrency(t *testing.
 		}
 	}
 	// Remove any junctions that the INSERT trigger may have created for Indoor,
-	// so the resync call does real insert work (not just count recompute).
+	// so the resync call has something to insert.
 	if _, err := pool.Exec(ctx, `
 		DELETE FROM activity_tags at
 		USING tags t
@@ -1002,10 +1021,6 @@ func TestSkadiaResyncSystemModifierTagsActivityCountUnderConcurrency(t *testing.
 		  AND at.activity_id IN ($2, $3)
 	`, userID, a1ID, a2ID); err != nil {
 		t.Fatalf("clear pre-existing junctions: %v", err)
-	}
-	// Also reset count to 0 to make the assertion unambiguous.
-	if _, err := pool.Exec(ctx, `UPDATE tags SET activity_count = 0 WHERE id = $1`, indoorTagID); err != nil {
-		t.Fatalf("reset count: %v", err)
 	}
 
 	// --- Concurrent resync: each goroutine opens its own transaction. ---
@@ -1051,14 +1066,14 @@ func TestSkadiaResyncSystemModifierTagsActivityCountUnderConcurrency(t *testing.
 		}
 	}
 
-	// After both transactions committed, the Indoor system tag must count exactly
-	// 2 — one junction per activity inserted by the resync.
+	// After both transactions committed, the Indoor system tag must have exactly
+	// one junction per activity, inserted by the resync.
 	var count int
-	if err := pool.QueryRow(ctx, `SELECT activity_count FROM tags WHERE id = $1`, indoorTagID).Scan(&count); err != nil {
-		t.Fatalf("query activity_count: %v", err)
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM activity_tags WHERE tag_id = $1`, indoorTagID).Scan(&count); err != nil {
+		t.Fatalf("count Indoor assignments: %v", err)
 	}
 	if count != 2 {
-		t.Fatalf("Indoor activity_count = %d, want 2 (ORDER BY id FOR UPDATE fence must prevent race)", count)
+		t.Fatalf("Indoor assignments = %d, want 2", count)
 	}
 }
 
@@ -1252,14 +1267,14 @@ func TestMigration000353DownRoundTripPreservesPre353State(t *testing.T) {
 }
 
 // snapshotResyncState captures every row in the activity_tags / activities.tags /
-// tags.activity_count / tags.is_system / activity_tag_removals tables that
+// assignments per tag / tags.is_system / activity_tag_removals tables that
 // skadia_resync_system_modifier_tags can legally touch for the supplied user
 // and activity IDs. Returned shape is deterministic so reflect.DeepEqual can
 // diff snapshot_after_1 vs snapshot_after_5 for the idempotency assertion.
 type resyncStateSnapshot struct {
 	tagsArrays    map[string][]string // activityID -> sorted tag names from activities.tags
 	junctionPairs []string            // sorted "<activityID>:<tagID>" pairs
-	tagCounts     map[string]int      // tagID -> activity_count for system tags of the user
+	tagCounts     map[string]int      // tagID -> number of assignments
 	tagIsSystem   map[string]bool     // tagID -> is_system for tags in scope (system + name-collision tags)
 	removalPairs  []string            // sorted "<activityID>:<tagID>" pairs in activity_tag_removals
 }
@@ -1301,7 +1316,7 @@ func snapshotResyncState(t *testing.T, ctx context.Context, tx pgx.Tx, userID st
 	for _, tid := range tagIDs {
 		var count int
 		var isSystem bool
-		if err := tx.QueryRow(ctx, `SELECT activity_count, is_system FROM tags WHERE id = $1`, tid).Scan(&count, &isSystem); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT (SELECT count(*) FROM activity_tags WHERE tag_id = $1), is_system FROM tags WHERE id = $1`, tid).Scan(&count, &isSystem); err != nil {
 			t.Fatalf("snapshot tag %s: %v", tid, err)
 		}
 		snap.tagCounts[tid] = count
@@ -1888,8 +1903,7 @@ func TestTriggerDirectionAGuardLeavesCorruptOLDUnmediated(t *testing.T) {
 // TestActivityTagsDeleteTriggerFlipsModifierColumn covers the m.1 DELETE-trigger
 // contract: a direct DELETE FROM activity_tags against a registry-backed
 // reserved-name junction must reconcile the activity row — flip the modifier
-// column to false, strip the literal from activities.tags, and recompute the
-// tag's activity_count. Without this trigger, an admin SQL DELETE would leave
+// column to false and strip the literal from activities.tags. Without this trigger, an admin SQL DELETE would leave
 // is_indoor=true while the junction is gone (denormalisation drift).
 func TestActivityTagsDeleteTriggerFlipsModifierColumn(t *testing.T) {
 	ctx, tx := beginMigrationTx(t)
@@ -1909,13 +1923,10 @@ func TestActivityTagsDeleteTriggerFlipsModifierColumn(t *testing.T) {
 	}
 
 	// Modifier column flipped to false; literal stripped from tags array;
-	// junction gone; activity_count decreased.
+	// junction gone.
 	assertModifierFlag(t, ctx, tx, actID, "is_indoor", false)
 	activityHasTag(t, ctx, tx, actID, "Indoor", false)
 	hasSystemTagLink(t, ctx, tx, f.userID, actID, "Indoor", false)
-	if got := tagActivityCount(t, ctx, tx, f.indoorTagID); got != 0 {
-		t.Fatalf("Indoor tag activity_count = %d, want 0", got)
-	}
 }
 
 // TestActivityTagsDeleteTriggerSkipFlag covers the bulk-helper contract: under
@@ -2034,8 +2045,7 @@ func TestActivityTagsDeleteTriggerCASCADEFromTagsDelete(t *testing.T) {
 
 // TestActivityTagsDeleteTriggerEBikeStrip covers the cycling-only E-Bike
 // branch: deleting the E-Bike junction on a cycling activity must flip
-// is_electric=false. The tag literal is stripped from the tags array and
-// activity_count is decremented.
+// is_electric=false. The tag literal is stripped from the tags array.
 func TestActivityTagsDeleteTriggerEBikeStrip(t *testing.T) {
 	ctx, tx := beginMigrationTx(t)
 	f := makeDirectionAFixture(t, ctx, tx)
@@ -2052,9 +2062,7 @@ func TestActivityTagsDeleteTriggerEBikeStrip(t *testing.T) {
 
 	assertModifierFlag(t, ctx, tx, actID, "is_electric", false)
 	activityHasTag(t, ctx, tx, actID, "E-Bike", false)
-	if got := tagActivityCount(t, ctx, tx, f.eBikeTagID); got != 0 {
-		t.Fatalf("E-Bike tag activity_count = %d, want 0", got)
-	}
+	hasSystemTagLink(t, ctx, tx, f.userID, actID, "E-Bike", false)
 }
 
 // TestActivityTagsDeleteTriggerEBikeStripPreservesFlagOnNonCycling encodes the

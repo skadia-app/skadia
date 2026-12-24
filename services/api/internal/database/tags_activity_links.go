@@ -188,48 +188,18 @@ func loadAndLockTagSnapshotsTx(ctx context.Context, tx pgx.Tx, userID, sourceNam
 	return affected, snapshots, nil
 }
 
-// recomputeTagActivityCountTx locks the target tag row FOR NO KEY UPDATE in a
-// separate statement before recounting activity_count from activity_tags so
-// READ COMMITTED always evaluates the subquery under a fresh post-lock snapshot
-// without deadlocking against FK FOR KEY SHARE locks on activity_tags.
-func recomputeTagActivityCountTx(ctx context.Context, tx pgx.Tx, tagID string) error {
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM tags WHERE id = $1 FOR NO KEY UPDATE`, tagID); err != nil {
-		return err
-	}
-	_, err := tx.Exec(ctx,
-		`UPDATE tags
-		 SET activity_count = (SELECT COUNT(DISTINCT activity_id) FROM activity_tags WHERE tag_id = $1)
-		 WHERE id = $1`,
-		tagID)
-	return err
-}
-
 // LinkActivityTag links a tag to an activity with the given assignment type.
 // If the link already exists, it's silently ignored (ON CONFLICT DO NOTHING).
-// tags.activity_count is maintained by trg_activity_tags_after_insert.
 func (db *DB) LinkActivityTag(ctx context.Context, activityID, tagID, assignedBy string) error {
-	return linkActivityTagNoCountExec(ctx, db.Pool, activityID, tagID, assignedBy)
+	return linkActivityTagExec(ctx, db.Pool, activityID, tagID, assignedBy)
 }
 
-func linkActivityTagNoCountExec(ctx context.Context, q systemModifierTagSyncQuerier, activityID, tagID, assignedBy string) error {
+func linkActivityTagExec(ctx context.Context, q systemModifierTagSyncQuerier, activityID, tagID, assignedBy string) error {
 	if _, err := q.Exec(ctx,
 		`INSERT INTO activity_tags (activity_id, tag_id, assigned_by) VALUES ($1, $2, $3)
 		 ON CONFLICT (activity_id, tag_id) DO NOTHING`,
 		activityID, tagID, assignedBy); err != nil {
 		return fmt.Errorf("link activity tag: %w", err)
-	}
-	return nil
-}
-
-// linkActivityTagExec runs the LinkActivityTag SQL inside tx with an explicit
-// pre-locked activity_count recount. Used by LinkActivityTagTx inside suspended
-// modifier-sync transactions where trg_activity_tags_after_insert is skipped.
-func linkActivityTagExec(ctx context.Context, tx pgx.Tx, activityID, tagID, assignedBy string) error {
-	if err := linkActivityTagNoCountExec(ctx, tx, activityID, tagID, assignedBy); err != nil {
-		return err
-	}
-	if err := recomputeTagActivityCountTx(ctx, tx, tagID); err != nil {
-		return fmt.Errorf("link activity tag: update count: %w", err)
 	}
 	return nil
 }

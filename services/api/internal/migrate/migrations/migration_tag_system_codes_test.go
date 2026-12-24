@@ -1032,11 +1032,11 @@ func TestMigration_TagSystemCodes_UnifiedModifierTriggersAndVirtualToggle(t *tes
 		t.Fatalf("after is_virtual=true: excl=%v tags=%v, want excl=true and virtuell", excl, tagsArr)
 	}
 	var vCount int
-	if err := tx.QueryRow(ctx, `SELECT activity_count FROM tags WHERE id = $1`, tagIDs["is_virtual"]).Scan(&vCount); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM activity_tags WHERE tag_id = $1`, tagIDs["is_virtual"]).Scan(&vCount); err != nil {
 		t.Fatalf("virtual count: %v", err)
 	}
 	if vCount != 1 {
-		t.Fatalf("virtual activity_count = %d, want 1", vCount)
+		t.Fatalf("virtual assignments = %d, want 1", vCount)
 	}
 
 	// Direct DELETE from activity_tags while is_virtual=true MUST fail with an English diagnostic.
@@ -1064,11 +1064,11 @@ func TestMigration_TagSystemCodes_UnifiedModifierTriggersAndVirtualToggle(t *tes
 	if slices.Contains(tagsArr, "virtuell") {
 		t.Fatalf("expected virtuell removed from tags[], got %v", tagsArr)
 	}
-	if err := tx.QueryRow(ctx, `SELECT activity_count FROM tags WHERE id = $1`, tagIDs["is_virtual"]).Scan(&vCount); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM activity_tags WHERE tag_id = $1`, tagIDs["is_virtual"]).Scan(&vCount); err != nil {
 		t.Fatalf("virtual count after false: %v", err)
 	}
 	if vCount != 0 {
-		t.Fatalf("virtual activity_count = %d, want 0", vCount)
+		t.Fatalf("virtual assignments = %d, want 0", vCount)
 	}
 
 	// 2. Direction A (UPDATE activities SET tags = ...) for ALL 4 modifiers.
@@ -1090,15 +1090,12 @@ func TestMigration_TagSystemCodes_UnifiedModifierTriggersAndVirtualToggle(t *tes
 		t.Fatalf("after dir A add: indoor=%v commute=%v virtual=%v electric=%v excl=%v", isIn, isCom, isVirt, isElec, excl)
 	}
 	for code, tid := range tagIDs {
-		var linkCnt, tagCnt int
+		var linkCnt int
 		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM activity_tags WHERE activity_id = $1 AND tag_id = $2`, actID, tid).Scan(&linkCnt); err != nil {
 			t.Fatalf("count junction %s: %v", code, err)
 		}
-		if err := tx.QueryRow(ctx, `SELECT activity_count FROM tags WHERE id = $1`, tid).Scan(&tagCnt); err != nil {
-			t.Fatalf("count tag %s: %v", code, err)
-		}
-		if linkCnt != 1 || tagCnt != 1 {
-			t.Fatalf("modifier %s after dir A add: linkCnt=%d tagCnt=%d, want 1/1", code, linkCnt, tagCnt)
+		if linkCnt != 1 {
+			t.Fatalf("modifier %s after dir A add: linkCnt=%d, want 1", code, linkCnt)
 		}
 	}
 
@@ -1116,15 +1113,12 @@ func TestMigration_TagSystemCodes_UnifiedModifierTriggersAndVirtualToggle(t *tes
 		t.Fatalf("after dir A remove: indoor=%v commute=%v virtual=%v electric=%v, want all false", isIn, isCom, isVirt, isElec)
 	}
 	for code, tid := range tagIDs {
-		var linkCnt, tagCnt int
+		var linkCnt int
 		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM activity_tags WHERE activity_id = $1 AND tag_id = $2`, actID, tid).Scan(&linkCnt); err != nil {
 			t.Fatalf("count junction %s: %v", code, err)
 		}
-		if err := tx.QueryRow(ctx, `SELECT activity_count FROM tags WHERE id = $1`, tid).Scan(&tagCnt); err != nil {
-			t.Fatalf("count tag %s: %v", code, err)
-		}
-		if linkCnt != 0 || tagCnt != 0 {
-			t.Fatalf("modifier %s after dir A remove: linkCnt=%d tagCnt=%d, want 0/0", code, linkCnt, tagCnt)
+		if linkCnt != 0 {
+			t.Fatalf("modifier %s after dir A remove: linkCnt=%d, want 0", code, linkCnt)
 		}
 	}
 
@@ -1385,26 +1379,32 @@ func TestMigration_TagSystemCodes_ConcurrentModifierWritesNoDeadlock(t *testing.
 		}
 	}
 
-	// Verify final activity_count matches actual activity_tags count for every modifier tag.
+	// The flags, the names and the assignments of every modifier tag agree in the end.
 	for code, tid := range tagIDs {
-		var stored, actual int
+		var differing int
 		if err := pool.QueryRow(ctx, `
-			SELECT t.activity_count, (SELECT COUNT(DISTINCT activity_id) FROM activity_tags WHERE tag_id = t.id)
-			FROM tags t WHERE t.id = $1
-		`, tid).Scan(&stored, &actual); err != nil {
-			t.Fatalf("verify count %s: %v", code, err)
+			SELECT count(*)
+			FROM activities a
+			JOIN tags t ON t.id = $1 AND t.user_id = a.user_id
+			CROSS JOIN LATERAL (SELECT
+				COALESCE(CASE t.system_code WHEN 'is_indoor' THEN a.is_indoor WHEN 'is_commute' THEN a.is_commute
+					WHEN 'is_virtual' THEN a.is_virtual WHEN 'is_electric' THEN a.is_electric AND a.sport_type = 'cycling' END, false) AS flag,
+				t.name = ANY(COALESCE(a.tags, '{}')) AS named,
+				EXISTS (SELECT 1 FROM activity_tags WHERE activity_id = a.id AND tag_id = t.id) AS linked) s
+			WHERE s.flag <> s.linked OR s.named <> s.linked
+		`, tid).Scan(&differing); err != nil {
+			t.Fatalf("compare modifier %s: %v", code, err)
 		}
-		if stored != actual {
-			t.Fatalf("modifier %s count drift after concurrent writes: stored=%d actual=%d", code, stored, actual)
+		if differing != 0 {
+			t.Fatalf("modifier %s: flag, name and assignment differ at %d activities after concurrent writes", code, differing)
 		}
 	}
 }
 
-// TestMigration_TagSystemCodes_ConcurrentActivityCountAccuracy verifies that
-// concurrent INSERT, DELETE, and UPDATE OF tag_id (reassignment) on ordinary
-// custom tags maintain exact activity_count with zero snapshot-race drift and
-// zero deadlocks.
-func TestMigration_TagSystemCodes_ConcurrentActivityCountAccuracy(t *testing.T) {
+// TestMigration_TagSystemCodes_ConcurrentAssignments verifies that concurrent
+// INSERT, DELETE, and UPDATE OF tag_id (reassignment) on ordinary custom tags
+// lose no assignment and do not deadlock.
+func TestMigration_TagSystemCodes_ConcurrentAssignments(t *testing.T) {
 	pool := migrationTestPool(t)
 	ctx := context.Background()
 
@@ -1457,15 +1457,12 @@ func TestMigration_TagSystemCodes_ConcurrentActivityCountAccuracy(t *testing.T) 
 			{"tagA", tagA, wantA},
 			{"tagB", tagB, wantB},
 		} {
-			var stored, actual int
-			if err := pool.QueryRow(ctx, `
-				SELECT t.activity_count, (SELECT COUNT(DISTINCT activity_id) FROM activity_tags WHERE tag_id = t.id)
-				FROM tags t WHERE t.id = $1
-			`, tc.id).Scan(&stored, &actual); err != nil {
+			var got int
+			if err := pool.QueryRow(ctx, `SELECT count(*) FROM activity_tags WHERE tag_id = $1`, tc.id).Scan(&got); err != nil {
 				t.Fatalf("%s query %s: %v", phase, tc.name, err)
 			}
-			if stored != tc.want || actual != tc.want {
-				t.Fatalf("%s %s count mismatch: stored=%d actual=%d want=%d", phase, tc.name, stored, actual, tc.want)
+			if got != tc.want {
+				t.Fatalf("%s %s has %d assignments, want %d", phase, tc.name, got, tc.want)
 			}
 		}
 	}

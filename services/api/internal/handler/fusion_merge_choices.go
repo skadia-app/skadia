@@ -186,8 +186,7 @@ func lookupPrimaryGearTx(ctx context.Context, tx database.Querier, activityID st
 
 // The activity row already holds the metadata source's tag names. Its links
 // must still be copied even when no override was requested. The names and
-// links of a source are copied together or not at all; the trigger on
-// activity_tags keeps tags.activity_count.
+// links of a source are copied together or not at all.
 func applyFusionTags(ctx context.Context, tx pgx.Tx, p fusionFinalizeParams) ([]fusionWarning, error) {
 	var warnings []fusionWarning
 	if p.tagsMerge {

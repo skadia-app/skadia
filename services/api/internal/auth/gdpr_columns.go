@@ -39,6 +39,7 @@ var ExportDenyColumns = map[string][]string{
 	"object_access_grants": {"link_token_hash"},
 	"oauth_connections":    {"access_token", "refresh_token"},
 	"user_api_keys":        {"key_hash"},
+	"tags":                 {"activity_count"}, // not maintained, the number is calculated
 	"user_map_layers":      {"auth_secret_enc"},
 	// Terminal embedding markers bind a source server's work attempt and
 	// registry revision; portable photo and embedding data are still exported.

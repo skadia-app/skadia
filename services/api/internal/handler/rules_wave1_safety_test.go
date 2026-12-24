@@ -387,7 +387,7 @@ func TestRuleCommuteRemovalForOtherAndUnassignedBikes(t *testing.T) {
 		}
 	}
 	var count int
-	if err := pool.QueryRow(ctx, "SELECT activity_count FROM tags WHERE id=$1", tag).Scan(&count); err != nil || count != 1 {
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM activity_tags WHERE tag_id=$1", tag).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("commute count %d %v", count, err)
 	}
 }

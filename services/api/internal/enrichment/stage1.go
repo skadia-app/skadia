@@ -503,9 +503,9 @@ func runStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 	//  - the BEFORE UPDATE trigger does not perform Direction-B/C/D writes
 	//    per row (resync repairs once at commit instead);
 	//  - any failure in the middle rolls back every write — modifier flags,
-	//    activities.tags, activity_tags, and tags.activity_count cannot end
-	//    up partially applied as they previously could under the
-	//    fire-and-forget best-effort pattern.
+	//    activities.tags and activity_tags cannot end up partially applied
+	//    as they previously could under the fire-and-forget best-effort
+	//    pattern.
 	if err := runStage1ModifierTagBlock(ctx, db, activityID, userID, fields, customAutoTags, systemTagPlan); err != nil {
 		slog.Error("stage1 modifier tag block failed", "activity_id", activityID, "error", err)
 		resetCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -863,7 +863,7 @@ func runStage1ModifierTagBlock(
 		// trigger (tags array → modifier flag) still runs even with the skip
 		// flag set, so writing the live modifier tag names here keeps the
 		// modifier flags in sync; resync at commit handles the modifier
-		// junction/count denormalization once for the activity.
+		// junction denormalization once for the activity.
 		if len(tagsToMerge) > 0 {
 			if _, err := tx.Exec(ctx, `
 				UPDATE activities

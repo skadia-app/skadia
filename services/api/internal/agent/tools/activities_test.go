@@ -595,16 +595,17 @@ func TestBulkTagActivitiesConcurrentWithSingleActivityWriterNoDeadlock(t *testin
 		}
 	}
 
-	// Verify activity_count matches actual junctions after concurrent batch + single writes.
-	var stored, actual int
+	// The names at the activities match the assignments after concurrent batch + single writes.
+	var differing int
 	if err := pool.QueryRow(ctx, `
-		SELECT t.activity_count, (SELECT COUNT(DISTINCT activity_id) FROM activity_tags WHERE tag_id = t.id)
-		FROM tags t WHERE t.id = $1
-	`, tagID).Scan(&stored, &actual); err != nil {
-		t.Fatalf("verify tag count: %v", err)
+		SELECT count(*) FROM tags t JOIN activities a ON a.user_id = t.user_id
+		WHERE t.id = $1 AND (t.name = ANY(COALESCE(a.tags, '{}')))
+		   <> EXISTS (SELECT 1 FROM activity_tags WHERE activity_id = a.id AND tag_id = t.id)
+	`, tagID).Scan(&differing); err != nil {
+		t.Fatalf("compare names and assignments: %v", err)
 	}
-	if stored != actual {
-		t.Fatalf("tag count drift: stored=%d actual=%d", stored, actual)
+	if differing != 0 {
+		t.Fatalf("%d activities whose names and assignments differ, want none", differing)
 	}
 }
 
