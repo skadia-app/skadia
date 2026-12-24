@@ -19,7 +19,7 @@ WHERE a.user_id = $1::uuid AND a.elapsed_time_s > 0
     -- Only activities that count in the statistics, each recording once.
     AND EXISTS (
         SELECT 1 FROM skadia_counted_activities counted
-        WHERE counted.activity_id = a.id AND counted.user_id = a.user_id
+        WHERE counted.activity_id = a.id AND counted.user_id IS NOT DISTINCT FROM a.user_id
           AND counted.in_totals
     )
 ORDER BY a.started_at DESC, a.id

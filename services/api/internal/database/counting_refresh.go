@@ -16,7 +16,8 @@ import (
 type CountingBatch struct {
 	changeIDs []int64
 	// ActivityIDs are the changed activities that still exist, the sources
-	// of changed fusion results, and the multisport legs of either.
+	// of changed fusion results, the results of changed sources, and the
+	// multisport legs of all of them.
 	ActivityIDs []string
 	// SegmentIDs have efforts of these activities, lost those of a deleted
 	// one, or were ridden by an account that was deleted, restored or removed.
@@ -38,7 +39,8 @@ func (db *DB) LoadCountingBatch(ctx context.Context, userID string, limit int) (
 		return b, err
 	}
 	// Whether a fusion result is a group secondary also decides whether its
-	// sources count.
+	// sources count. When sources stop counting, their result takes their
+	// place.
 	err := db.Pool.QueryRow(ctx, `
 		WITH changes AS (
 			SELECT id, activity_id, segment_ids, gear_ids FROM counting_changes
@@ -48,6 +50,9 @@ func (db *DB) LoadCountingBatch(ctx context.Context, userID string, limit int) (
 			UNION
 			SELECT source_id FROM activity_fusion_memberships
 			WHERE user_id = $1 AND merged_id IN (SELECT activity_id FROM changes)
+			UNION
+			SELECT merged_id FROM activity_fusion_memberships
+			WHERE user_id = $1 AND source_id IN (SELECT activity_id FROM changes)
 		), affected AS (
 			SELECT id FROM activities
 			WHERE user_id = $1 AND (id IN (SELECT id FROM roots) OR parent_id IN (SELECT id FROM roots))
@@ -117,35 +122,6 @@ func (db *DB) RefreshCountingGear(ctx context.Context, userID string, b Counting
 		return nil
 	}
 	return db.refreshUsage(ctx, userID, "", gear, false)
-}
-
-// StaleHeatmapActivities returns those of the user's activities ids whose
-// heatmap rows do not match their settings: rows of an activity that is
-// excluded or virtual, or missing rows of one that is shown. Recordings that
-// became secondaries of a group keep their rows: all recordings of a group may
-// be drawn, and counting each group once is tracked in #181.
-func (db *DB) StaleHeatmapActivities(ctx context.Context, userID string, ids []string) ([]string, error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT a.id::text
-		FROM activities a
-		CROSS JOIN LATERAL (
-			SELECT EXISTS (SELECT FROM heatmap_lines h WHERE h.activity_id = a.id) AS lines,
-			       EXISTS (SELECT FROM heatmap_points h WHERE h.activity_id = a.id) AS points
-		) stored
-		WHERE a.user_id = $1 AND a.id = ANY($2::uuid[])
-		  AND CASE WHEN a.has_gps AND NOT a.is_virtual AND NOT a.exclude_from_heatmap
-		           THEN NOT a.is_group_secondary AND NOT (stored.lines AND stored.points)
-		                AND EXISTS (SELECT FROM activity_tracks t WHERE t.activity_id = a.id AND t.track_full IS NOT NULL)
-		           ELSE stored.lines OR stored.points END
-		ORDER BY a.id`, userID, ids)
-	if err != nil {
-		return nil, fmt.Errorf("find stale heatmap rows: %w", err)
-	}
-	stale, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return nil, fmt.Errorf("find stale heatmap rows: %w", err)
-	}
-	return stale, nil
 }
 
 // CountCountingChanges returns the number of the user's pending changes.

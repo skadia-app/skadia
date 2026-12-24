@@ -79,9 +79,8 @@ type Store interface {
 	// lock. Use it synchronously and always call unlock when done.
 	AcquireBestEffortLock(ctx context.Context, userID string) (context.Context, func(), error)
 	GetBestEffortsForActivityRec(ctx context.Context, activityID, userID string) ([]BestEffortRankedRecord, error)
-	// GetBestEffortRecalcActivities replaces the former GetBestEffortRecalcIDs +
-	// GetBestEffortActivityInfo pair used in RecalcAll. A single query returns
-	// all eligible activities with full metadata, eliminating the N+1 pattern.
+	// GetBestEffortRecalcActivities returns all activities that best efforts are
+	// computed for with full metadata in a single query.
 	GetBestEffortRecalcActivities(ctx context.Context, userID string) ([]ActivityInfo, error)
 	// GetBestEffortActivityInfo is retained for single-activity compute paths
 	// (e.g. triggered after import or edit).
@@ -261,8 +260,7 @@ func (s *Service) RecalcAllFromCheckpoint(ctx context.Context, userID, afterActi
 	}
 	defer unlock()
 
-	// E-1: single query instead of GetBestEffortRecalcIDs + per-activity
-	// GetBestEffortActivityInfo — eliminates the N+1 DB round-trips.
+	// A single query instead of GetBestEffortActivityInfo per activity.
 	activities, err := s.Store.GetBestEffortRecalcActivities(ctx, userID)
 	if err != nil {
 		return fmt.Errorf("get recalc activities: %w", err)

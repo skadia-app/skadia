@@ -113,9 +113,9 @@ func (f *suggestionFixture) boxZone(user string, w, s, e, n float64) {
 }
 
 // The owners' privacy settings hold for every user, the asking admin
-// included: an activity excluded from the heatmap or the stats and a start
-// inside an active privacy zone of its owner (circle or polygon) do not
-// count, and the admin's box spans only the points that count. An inactive
+// included: an activity excluded from the heatmap or the stats, the source of
+// a fused activity and a start inside an active privacy zone of its owner
+// (circle or polygon) do not count, and the admin's box spans only the points that count. An inactive
 // zone and another user's zone hide nothing. Each region has two other
 // users that count; the third decides whether it is listed.
 func TestSuggestions_OwnersPrivacySettings(t *testing.T) {
@@ -142,6 +142,14 @@ func TestSuggestions_OwnersPrivacySettings(t *testing.T) {
 	})
 	third("p-stats", 1, func(u string, lon, lat float64) {
 		f.activity(u, lon, lat, activityOpts{excludeStats: true})
+	})
+	third("p-source", 8, func(u string, lon, lat float64) {
+		source := f.activity(u, lon, lat, activityOpts{})
+		merged := f.activity(u, 0, 0, activityOpts{noLocation: true})
+		if _, err := f.tx.Exec(ctx, `INSERT INTO activity_fusion_memberships (merged_id, source_id, field_key, user_id)
+			VALUES ($1, $2, 'gps', $3)`, merged, source, u); err != nil {
+			t.Fatal(err)
+		}
 	})
 	third("p-circle", 2, func(u string, lon, lat float64) {
 		f.circleZone(u, lon+0.001, lat, 500, true) // about 90 m away

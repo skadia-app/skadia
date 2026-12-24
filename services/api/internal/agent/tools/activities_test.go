@@ -843,8 +843,11 @@ func TestAssistantSumsOnlyCountedActivities(t *testing.T) {
 	check("time series", sql, err, counted, visible)
 	sql, _, err = buildComparePeriodSQL("user-1", "2026-05-01", "2026-05-12", comparePeriodsArgs{})
 	check("period comparison", sql, err, counted, visible)
-	sql, _, err = buildQueryActivitiesSQL("user-1", queryActivitiesArgs{}, now)
+	sql, _, _, err = buildQueryRecordsSQL("user-1", queryRecordsArgs{}, now)
 	_, where, _ := strings.Cut(sql, "FROM activities a WHERE")
+	check("records", where, err, database.CountedActivitySQL(database.CountingRecords), visible)
+	sql, _, err = buildQueryActivitiesSQL("user-1", queryActivitiesArgs{}, now)
+	_, where, _ = strings.Cut(sql, "FROM activities a WHERE")
 	check("search", where, err, visible, counted)
 	plan, err := buildActivitySelectionPlan("user-1", activitySelectionCriteria{}, now)
 	if err != nil {
@@ -879,6 +882,14 @@ func TestActivityToolSumsLeaveOutExcludedActivities(t *testing.T) {
 	period, err := queryPeriodStats(ctx, deps, userID, now.AddDate(0, 0, -30).Format(time.DateOnly), now.AddDate(0, 0, 1).Format(time.DateOnly), comparePeriodsArgs{})
 	if err != nil || period["count"] != int64(1) {
 		t.Errorf("period = %v, err = %v; want one activity", period, err)
+	}
+	sql, params, _, err = buildQueryRecordsSQL(userID, queryRecordsArgs{}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err = queryRowsForUser(ctx, deps, userID, sql, params...)
+	if err != nil || len(rows) != 1 || rows[0]["title"] != "Counted ride" {
+		t.Errorf("records = %v, err = %v; want the counted ride", rows, err)
 	}
 	sql, params, err = buildQueryActivitiesSQL(userID, queryActivitiesArgs{}, now)
 	if err != nil {

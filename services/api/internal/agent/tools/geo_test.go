@@ -74,7 +74,7 @@ func TestBuildQueryGeoFeaturesSQLSelectsNamedStops(t *testing.T) {
 			t.Fatal(err)
 		}
 		named := len(ids) > 0
-		if strings.Contains(sql, database.VisibleActivitySQL()) == named || strings.Contains(sql, "a.id = ANY(") != named {
+		if strings.Contains(sql, database.CountedActivitySQL(database.CountingPlaces)) == named || strings.Contains(sql, "a.id = ANY(") != named {
 			t.Errorf("activity IDs %v: selection = %s, params = %v", ids, sql, params)
 		}
 	}
@@ -125,6 +125,31 @@ func TestBuildQueryGeoFeaturesSQLFiltersByVisitedCountryCodes(t *testing.T) {
 	}
 	if !strings.Contains(dataSQL, "a.visited_country_codes &&") {
 		t.Fatalf("SQL missing visited-country filter:\n%s", dataSQL)
+	}
+}
+
+// Places follow the summit collection of the app; named activities are shown as
+// they are.
+func TestGeoFeaturesLeaveOutActivitiesThatDoNotCount(t *testing.T) {
+	const user = "00000000-0000-0000-0000-000000000001"
+	counted := database.CountedActivitySQL(database.CountingPlaces)
+	for _, feature := range []string{"summit", "gastronomy"} {
+		for _, ids := range [][]string{nil, {"00000000-0000-0000-0000-0000000000a1"}} {
+			args := queryGeoFeaturesArgs{FeatureType: feature, GroupBy: "year", ActivityIDs: ids}
+			count, list, _, _, _, err := buildQueryGeoFeaturesSQL(user, args, fixedAgentToolNow())
+			if err != nil {
+				t.Fatal(err)
+			}
+			groups, _, err := buildQueryGeoFeatureGroupsSQL(user, args, fixedAgentToolNow())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, sql := range []string{count, list, groups} {
+				if strings.Contains(sql, counted) != (ids == nil) {
+					t.Errorf("%s with activities %v:\n%s", feature, ids, sql)
+				}
+			}
+		}
 	}
 }
 

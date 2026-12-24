@@ -719,7 +719,7 @@ func (s *Service) PostProcess(
 	if err != nil {
 		return fmt.Errorf("postprocess rules: %w", err)
 	}
-	if err := s.DB.RebuildRuleActivityHeatmap(ctx, activity); err != nil {
+	if err := s.DB.RebuildActivityHeatmapAtomic(ctx, userID, activityID); err != nil {
 		return fmt.Errorf("import heatmap: %w", err)
 	}
 

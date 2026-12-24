@@ -323,6 +323,37 @@ func TestGetBestEffortActivityInfoExcludesMultiSessionActivities(t *testing.T) {
 	}
 }
 
+// Whether an activity counts is decided when the efforts are read, so they are
+// computed for every recording.
+func TestBestEffortsAreComputedForActivitiesThatDoNotCount(t *testing.T) {
+	db, userID, merged := bestEffortsCleanupDB(t)
+	want := map[string]bool{merged: true}
+	for _, change := range []string{
+		`UPDATE activities SET exclude_from_stats = true WHERE id = $1`,
+		`UPDATE activities SET is_group_secondary = true WHERE id = $1`,
+		`INSERT INTO activity_fusion_memberships (merged_id, source_id, field_key, user_id)
+		 SELECT '` + merged + `', id, 'gps', user_id FROM activities WHERE id = $1`,
+	} {
+		id := insertBestEffortEligibilityActivity(t, db, userID, "not-counted", "")
+		if _, err := db.Pool.Exec(t.Context(), change, id); err != nil {
+			t.Fatal(err)
+		}
+		if info, err := db.GetBestEffortActivityInfo(t.Context(), id); err != nil || info == nil {
+			t.Errorf("GetBestEffortActivityInfo after %q = %v, %v; want the activity", change, info, err)
+		}
+		want[id] = true
+	}
+	activities, err := db.GetBestEffortRecalcActivities(t.Context(), userID)
+	if err != nil || len(activities) != len(want) {
+		t.Fatalf("GetBestEffortRecalcActivities = %d activities, %v; want %d", len(activities), err, len(want))
+	}
+	for _, activity := range activities {
+		if !want[activity.ID] {
+			t.Errorf("unexpected activity %s", activity.ID)
+		}
+	}
+}
+
 func TestGetBestEffortRecalcActivitiesOrdersEqualStartTimesByID(t *testing.T) {
 	db, userID, _ := bestEffortsCleanupDB(t)
 	ctx := context.Background()

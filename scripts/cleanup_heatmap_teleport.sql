@@ -54,93 +54,30 @@ WHERE activity_id IN (SELECT activity_id FROM teleport_activities);
 \echo 'heatmap_lines gelöscht.'
 
 -- ────────────────────────────────────────────────────────────────────────────
--- Schritt 2: heatmap_lines neu befüllen (mit Teleportationsfilter)
+-- Step 2: remove the heatmap_points of the same activities
 -- ────────────────────────────────────────────────────────────────────────────
 \echo ''
-\echo '=== Befülle heatmap_lines neu (mit Teleportationsfilter) ==='
-
-WITH line_groups AS (
-  -- Same decomposition as the API: every part of the (privacy-masked) track
-  -- is split on its own and again at GPS jumps over 2000 m.
-  -- Only activities shown on the heatmap get rows, sampled at the owner's
-  -- interval.
-  SELECT a.id AS activity_id, a.user_id, a.sport_type, a.sub_type, a.started_at,
-         COALESCE(u.heatmap_sample_interval_m, 20) AS interval_m, l.geom
-  FROM activities a
-  JOIN activity_tracks t ON t.activity_id = a.id
-  JOIN users u ON u.id = a.user_id
-  CROSS JOIN LATERAL skadia_heatmap_track_lines(COALESCE(t.track_public, t.track_full)) AS l(geom)
-  WHERE a.id IN (SELECT activity_id FROM teleport_activities)
-    AND a.has_gps
-    AND NOT a.exclude_from_heatmap
-    AND NOT a.is_group_secondary
-    AND t.track_full IS NOT NULL
-)
-INSERT INTO heatmap_lines (user_id, activity_id, sport_type, sub_type, geom, geom_3857, activity_date)
-SELECT user_id, activity_id, sport_type, sub_type, geom, ST_Transform(geom, 3857), started_at::date
-FROM line_groups
-WHERE geom IS NOT NULL;
-
-\echo 'heatmap_lines neu befüllt.'
-
--- ────────────────────────────────────────────────────────────────────────────
--- Schritt 3: Alte heatmap_points für betroffene Aktivitäten löschen
--- ────────────────────────────────────────────────────────────────────────────
-\echo ''
-\echo '=== Lösche betroffene heatmap_points ==='
+\echo '=== Remove affected heatmap_points ==='
 
 DELETE FROM heatmap_points
 WHERE activity_id IN (SELECT activity_id FROM teleport_activities);
 
-\echo 'heatmap_points gelöscht.'
-
 -- ────────────────────────────────────────────────────────────────────────────
--- Step 4: refill heatmap_points (teleport filter, owner's sampling interval)
--- ────────────────────────────────────────────────────────────────────────────
-\echo ''
-\echo '=== Refill heatmap_points (owner sampling interval) ==='
-
-WITH line_groups AS (
-  -- Same decomposition as the API: every part of the (privacy-masked) track
-  -- is split on its own and again at GPS jumps over 2000 m.
-  -- Only activities shown on the heatmap get rows, sampled at the owner's
-  -- interval.
-  SELECT a.id AS activity_id, a.user_id, a.sport_type, a.sub_type, a.started_at,
-         COALESCE(u.heatmap_sample_interval_m, 20) AS interval_m, l.geom
-  FROM activities a
-  JOIN activity_tracks t ON t.activity_id = a.id
-  JOIN users u ON u.id = a.user_id
-  CROSS JOIN LATERAL skadia_heatmap_track_lines(COALESCE(t.track_public, t.track_full)) AS l(geom)
-  WHERE a.id IN (SELECT activity_id FROM teleport_activities)
-    AND a.has_gps
-    AND NOT a.exclude_from_heatmap
-    AND NOT a.is_group_secondary
-    AND t.track_full IS NOT NULL
-)
-INSERT INTO heatmap_points (user_id, activity_id, sport_type, sub_type, activity_date, geom)
-SELECT user_id, activity_id, sport_type, sub_type, started_at::date,
-       (ST_DumpPoints(ST_Segmentize(geom::geography, interval_m)::geometry)).geom
-FROM line_groups
-WHERE geom IS NOT NULL;
-
-\echo 'heatmap_points neu befüllt.'
-
--- ────────────────────────────────────────────────────────────────────────────
--- Schritt 5: Ergebnis prüfen – darf keine Zeilen mehr anzeigen
+-- Step 3: let the API rebuild the rows. Its counting_refresh job decides which
+-- activities the heatmap shows and splits their tracks at GPS jumps.
 -- ────────────────────────────────────────────────────────────────────────────
 \echo ''
-\echo '=== Verbleibende Teleportationslinien (soll leer sein) ==='
-SELECT hl.id, hl.activity_id,
-       ROUND(MAX(ST_Length(seg.geom::geography))::numeric, 1) AS max_segment_m
-FROM heatmap_lines hl
-JOIN LATERAL (SELECT (ST_DumpSegments(hl.geom)).geom) seg(geom) ON true
-WHERE hl.activity_id IN (SELECT activity_id FROM teleport_activities)
-GROUP BY hl.id, hl.activity_id
-HAVING MAX(ST_Length(seg.geom::geography)) > 2000;
+\echo '=== Queue the activities for the counting_refresh job ==='
+
+INSERT INTO counting_changes (user_id, activity_id)
+SELECT a.user_id, a.id
+FROM activities a
+JOIN teleport_activities t ON t.activity_id = a.id;
 
 DROP TABLE teleport_activities;
 
 COMMIT;
 
 \echo ''
-\echo 'Bereinigung abgeschlossen.'
+\echo 'Done. The running API rebuilds the rows of the activities the heatmap shows.'
+\echo 'Other recordings of a group stay without rows.'

@@ -110,7 +110,7 @@ func (db *DB) SaveTimeInZones(ctx context.Context, activityID string, lapID *str
 }
 
 // ForEachPowerStream calls fn with the time-ordered samples of every
-// activity with power in a date range, one activity at a time and limited to
+// activity with power in a date range that counts in records, one activity at a time and limited to
 // the window its trims and splits leave. Samples without power are included,
 // so gaps keep their place in time. sportType is optional; pass an empty string
 // to include all sport types.
@@ -129,8 +129,8 @@ func (db *DB) ForEachPowerStream(ctx context.Context, userID string, from, to ti
 	return nil
 }
 
-// powerStreamSources lists the activities of a date range that hold a power
-// sample above 0 W. Only FIT recordings have developer fields. The bound on the
+// powerStreamSources lists the activities of a date range that count in records
+// and hold a power sample above 0 W. Only FIT recordings have developer fields. The bound on the
 // sample time only spares the query the older chunks: an activity's window
 // never starts before from. If no sample lies in the window, the loader falls
 // back to all samples; such an activity is listed only when one of them is not
@@ -141,6 +141,7 @@ func (db *DB) powerStreamSources(ctx context.Context, userID string, from, to ti
 		WHERE a.user_id = $1
 		  AND a.started_at >= $2 AND a.started_at <= $3
 		  AND ($4 = '' OR a.sport_type = $4)
+		  AND `+CountedActivitySQL(CountingRecords)+`
 		  AND (EXISTS (
 			SELECT 1 FROM activity_streams p
 			WHERE p.activity_id = a.id AND p.time >= $2 AND p.power_w > 0

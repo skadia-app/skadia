@@ -291,34 +291,36 @@ const bestEffortTieOrderSQL = `, be.achieved_at ASC, be.activity_id ASC`
 // that all have the same elapsed time or none.
 const bestEffortUntimedRankingOrderSQL = bestEffortValueOrderSQL + bestEffortTieOrderSQL
 
-const sharedBestEffortActivityEligibilitySQL = `
-		      AND NOT COALESCE(%s.exclude_from_stats, false)
-		      AND NOT COALESCE(%s.is_group_secondary, false)
-		      AND NOT EXISTS (SELECT 1 FROM public.activity_fusion_memberships m WHERE m.source_id = %s.id)
-		      AND (%s.num_sessions IS NULL OR %s.num_sessions <= 1)`
+// bestEffortSingleSportSQL limits activities "a" to those that best efforts are
+// computed for. A multisport activity has none, its parts have their own.
+// Whether an activity counts in rankings does not matter here: that is decided
+// by bestEffortPoolFilterSQL when they are read, so a change needs no
+// computation.
+const bestEffortSingleSportSQL = `
+		      AND (a.num_sessions IS NULL OR a.num_sessions <= 1)`
 
-func bestEffortActivityEligibilitySQL(activityAlias string) string {
-	return fmt.Sprintf(
-		sharedBestEffortActivityEligibilitySQL,
-		activityAlias,
-		activityAlias,
-		activityAlias,
-		activityAlias,
-		activityAlias,
-	)
-}
-
-// bestEffortPoolFilterSQL limits best_efforts "be" joined with activities "a"
-// to the efforts that count for rankings and comparisons: the activity is
-// eligible and the user has not excluded the effort, alone or with '__all__'.
-func bestEffortPoolFilterSQL() string {
-	return bestEffortActivityEligibilitySQL("a") + `
+// bestEffortNotExcludedSQL drops efforts "be" that the user has excluded, alone
+// or with '__all__'.
+const bestEffortNotExcludedSQL = `
 		      AND NOT EXISTS (
 		          SELECT 1 FROM public.best_effort_exclusions exc
 		          WHERE exc.user_id     = be.user_id
 		            AND exc.activity_id = be.activity_id
 		            AND (exc.category   = '__all__' OR exc.category = be.category)
 		      )`
+
+// bestEffortActivityFilterSQL limits activities "a" to those that count in
+// records. user is the parameter of the query with the id of the user.
+func bestEffortActivityFilterSQL(user string) string {
+	return bestEffortSingleSportSQL + `
+		      AND ` + countedActivitiesOfUserSQL(CountingRecords, user)
+}
+
+// bestEffortPoolFilterSQL limits best_efforts "be" joined with activities "a"
+// to the efforts that count for rankings and comparisons: the activity counts
+// in records and the user has not excluded the effort.
+func bestEffortPoolFilterSQL(user string) string {
+	return bestEffortActivityFilterSQL(user) + bestEffortNotExcludedSQL
 }
 
 // bestEffortColumnsSQL lists the columns of best_efforts "be" that make up a
@@ -416,16 +418,23 @@ type placedBestEffort struct {
 //
 // The index narrows the read down only while few efforts share the best values:
 // efforts equal in time, or in value for the second index, are read together
-// and sorted, and efforts that do not count are read and dropped.
+// and sorted, and efforts that do not count are read and dropped. The
+// activities that count are determined once: checked per effort or in a join,
+// the planner may do so for all activities of the user and every own effort.
 func placeActivityBestEffortsSQL() string {
 	const rivalsOfOwn = `
 		        FROM public.best_efforts be
-		        JOIN public.activities a ON a.id = be.activity_id
 		        WHERE be.user_id = own.user_id
 		          AND be.category = own.category
 		          AND be.sport_group = own.sport_group
 		          AND be.activity_id <> own.activity_id`
-	return `WITH own AS MATERIALIZED (
+	const countingEfforts = `
+		      AND (be.activity_id IN (SELECT c.id FROM counting c)) IS TRUE` + bestEffortNotExcludedSQL
+	return `WITH counting AS MATERIALIZED (
+		    SELECT a.id FROM public.activities a
+		    WHERE a.user_id = $2` + bestEffortActivityFilterSQL("$2") + `
+		),
+		own AS MATERIALIZED (
 		    SELECT ` + bestEffortColumnsSQL + `,
 		        (SELECT low.elapsed_time_s FROM public.best_efforts low
 		         WHERE low.user_id = be.user_id AND low.category = be.category AND low.sport_group = be.sport_group
@@ -435,24 +444,20 @@ func placeActivityBestEffortsSQL() string {
 		         WHERE high.user_id = be.user_id AND high.category = be.category AND high.sport_group = be.sport_group
 		         ORDER BY high.elapsed_time_s DESC LIMIT 1) AS timed
 		    FROM public.best_efforts be
-		    JOIN public.activities a ON a.id = be.activity_id
 		    WHERE be.activity_id = $1
-		      AND be.user_id = $2
-` + bestEffortPoolFilterSQL() + `
+		      AND be.user_id = $2` + countingEfforts + `
 		),
 		rivals AS (
 		    SELECT be.*
 		    FROM own
 		    CROSS JOIN LATERAL (
 		        (SELECT ` + bestEffortColumnsSQL + rivalsOfOwn + `
-		          AND own.timed
-` + bestEffortPoolFilterSQL() + `
+		          AND own.timed` + countingEfforts + `
 		        ORDER BY ` + bestEffortRankingOrderSQL + `
 		        LIMIT $3)
 		        UNION ALL
 		        (SELECT ` + bestEffortColumnsSQL + rivalsOfOwn + `
-		          AND NOT own.timed
-` + bestEffortPoolFilterSQL() + `
+		          AND NOT own.timed` + countingEfforts + `
 		        ORDER BY ` + bestEffortUntimedRankingOrderSQL + `
 		        LIMIT $3)
 		    ) be
@@ -553,7 +558,7 @@ func getBestEffortPersonalRecords(ctx context.Context, q dbQueryer, userID strin
 		      AND ($2::text = '' OR be.sport_group = $2)
 		      AND ($4::timestamptz IS NULL OR be.achieved_at >= $4)
 		      AND ($5::timestamptz IS NULL OR be.achieved_at <  $5)
-`+bestEffortPoolFilterSQL()+`
+`+bestEffortPoolFilterSQL("$1")+`
 		)
 		SELECT
 		    id, user_id, activity_id, category, sport_group,
@@ -646,45 +651,9 @@ func (db *DB) DeleteBestEffortExclusion(ctx context.Context, userID, activityID,
 	})
 }
 
-// GetBestEffortRecalcIDs returns the IDs of all activities eligible for best
-// effort computation for a user, in chronological order (started_at ASC).
-//
-// NOTE: RecalcAll uses GetBestEffortRecalcActivities (returns full ActivityInfo,
-// eliminates N+1). This function is retained as a lightweight alternative for
-// callers that only need IDs (e.g. counting eligible activities).
-//
-// Excluded activities: deleted, excluded_from_stats, group secondaries, fusion sources.
-func (db *DB) GetBestEffortRecalcIDs(ctx context.Context, userID string) ([]string, error) {
-	rows, err := db.Pool.Query(ctx,
-		`SELECT id FROM activities
-		 WHERE user_id = $1
-`+bestEffortActivityEligibilitySQL("activities")+`
-		 ORDER BY started_at ASC, id ASC`,
-		userID,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("get best effort recalc ids: %w", err)
-	}
-	defer rows.Close()
-
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("scan recalc id: %w", err)
-		}
-		ids = append(ids, id)
-	}
-	if ids == nil {
-		ids = []string{}
-	}
-	return ids, rows.Err()
-}
-
-// GetBestEffortRecalcActivities returns all activities eligible for best effort
-// computation for a user with full ActivityInfo, in chronological order.
-// This combines the logic of GetBestEffortRecalcIDs + GetBestEffortActivityInfo
-// into a single query, eliminating the N+1 pattern in RecalcAll.
+// GetBestEffortRecalcActivities returns all activities of a user that best
+// efforts are computed for, with full ActivityInfo, in chronological order. It
+// is GetBestEffortActivityInfo for all activities in a single query.
 func (db *DB) GetBestEffortRecalcActivities(ctx context.Context, userID string) ([]bestefforts.ActivityInfo, error) {
 	rows, err := db.bestEffortExecutor(ctx).Query(ctx,
 		`SELECT
@@ -707,7 +676,7 @@ func (db *DB) GetBestEffortRecalcActivities(ctx context.Context, userID string) 
 		     WHERE activity_id = a.id
 		 ) cl ON true
 		 WHERE a.user_id = $1
-`+bestEffortActivityEligibilitySQL("a")+`
+`+bestEffortSingleSportSQL+`
 		 ORDER BY a.started_at ASC, a.id ASC`,
 		userID,
 	)
@@ -788,7 +757,7 @@ func (db *DB) GetBestEffortActivityInfo(ctx context.Context, activityID string) 
 		     WHERE activity_id = a.id
 		 ) cl ON true
 		 WHERE a.id = $1
-`+bestEffortActivityEligibilitySQL("a")+``,
+`+bestEffortSingleSportSQL,
 		activityID,
 	)
 	var info bestefforts.ActivityInfo
@@ -923,7 +892,7 @@ func getEffortPercentiles(ctx context.Context, q dbQueryer, placed []placedBestE
 		 WHERE be.user_id = $1
 		   AND (be.category, be.sport_group) IN (SELECT * FROM unnest($2::text[], $3::text[]))
 		   AND (be.elapsed_time_s IS NOT NULL OR be.value_numeric IS NOT NULL)
-`+bestEffortPoolFilterSQL()+`
+`+bestEffortPoolFilterSQL("$1")+`
 		 GROUP BY be.category, be.sport_group
 		 HAVING COUNT(*) >= $4`,
 		userID, categories, sportGroups, minEffortsForPercentile,
@@ -992,7 +961,7 @@ func getPRHistory(ctx context.Context, q dbQueryer, userID string, category, spo
 		 WHERE be.user_id    = $1
 		   AND be.category   = $2
 		   AND be.sport_group = $3
-`+bestEffortPoolFilterSQL()+`
+`+bestEffortPoolFilterSQL("$1")+`
 		 ORDER BY a.started_at ASC
 		 LIMIT 200`,
 		userID, category, sportGroup,

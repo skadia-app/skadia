@@ -40,7 +40,7 @@ func (db *DB) GetRunningFormBaseline(ctx context.Context, userID string) (*Runni
 			COUNT(*) AS activity_count
 		FROM activities a
 		WHERE a.user_id = $1
-			AND `+CountedActivitySQL(CountingTotals)+`
+			AND `+countedActivitiesOfUserSQL(CountingTotals, "$1")+`
 			AND running_form_tier IS NOT NULL
 			-- Top-level running covers canonical road, trail, indoor, track, and virtual runs.
 			AND sport_type = 'running'
@@ -71,7 +71,7 @@ func (db *DB) GetRunningFormTrend(ctx context.Context, userID string, from, to *
 			running_form_gct_asymmetry_pct, running_form_tier
 		FROM activities a
 		WHERE a.user_id = $1
-			AND `+CountedActivitySQL(CountingTotals)+`
+			AND `+countedActivitiesOfUserSQL(CountingTotals, "$1")+`
 			AND running_form_tier IS NOT NULL
 			-- Top-level running covers canonical road, trail, indoor, track, and virtual runs.
 			AND sport_type = 'running'

@@ -237,9 +237,11 @@ func HeatmapInputChanged(before, after *model.Activity) bool {
 		!samePtr(before.SubType, after.SubType)
 }
 
-// BestEffortInputChanged reports whether any Records grouping input changed.
+// BestEffortInputChanged reports whether an input of the best efforts changed.
+// Leaving an activity out of the records is none: the rankings check that when
+// they are read.
 func BestEffortInputChanged(before, after *model.Activity) bool {
-	return sportContextChanged(before, after) || before.ExcludeFromStats != after.ExcludeFromStats
+	return sportContextChanged(before, after)
 }
 
 // RunningFormInputChanged reports whether an activity entered or left the

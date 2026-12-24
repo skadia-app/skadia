@@ -110,8 +110,9 @@ func (f ptFixture) addCircleZone(t *testing.T, lon float64, radiusM int) string 
 
 func (f ptFixture) clearHeatmap(t *testing.T) {
 	t.Helper()
-	if err := f.db.DeleteHeatmapData(context.Background(), f.activityID); err != nil {
-		t.Fatalf("delete heatmap data: %v", err)
+	if _, err := f.pool.Exec(context.Background(), `WITH l AS (DELETE FROM heatmap_lines WHERE activity_id = $1)
+		DELETE FROM heatmap_points WHERE activity_id = $1`, f.activityID); err != nil {
+		t.Fatalf("delete heatmap rows: %v", err)
 	}
 }
 
@@ -226,20 +227,6 @@ func TestTrackPublic_MidRouteZoneKeepsBothOutsideParts(t *testing.T) {
 	}
 
 	// Every heatmap write path decomposes the parts without bridging the gap.
-	t.Run("RebuildHeatmapData", func(t *testing.T) {
-		if err := f.db.RebuildHeatmapData(ctx, f.activityID); err != nil {
-			t.Fatalf("RebuildHeatmapData: %v", err)
-		}
-		f.assertSplitAroundZone(t)
-	})
-	t.Run("InsertHeatmapData", func(t *testing.T) {
-		f.clearHeatmap(t)
-		if err := f.db.InsertHeatmapData(ctx, f.userID, f.activityID, "cycling", nil,
-			time.Date(2026, 5, 1, 8, 0, 0, 0, time.UTC), 20); err != nil {
-			t.Fatalf("InsertHeatmapData: %v", err)
-		}
-		f.assertSplitAroundZone(t)
-	})
 	t.Run("RebuildActivityHeatmapAtomic", func(t *testing.T) {
 		f.clearHeatmap(t)
 		if err := f.db.RebuildActivityHeatmapAtomic(ctx, f.userID, f.activityID); err != nil {
@@ -249,7 +236,7 @@ func TestTrackPublic_MidRouteZoneKeepsBothOutsideParts(t *testing.T) {
 	})
 	t.Run("BackfillHeatmapAll", func(t *testing.T) {
 		f.clearHeatmap(t)
-		if _, err := f.db.BackfillHeatmapAll(ctx, f.userID, 20); err != nil {
+		if _, err := f.db.BackfillHeatmapAll(ctx, f.userID); err != nil {
 			t.Fatalf("BackfillHeatmapAll: %v", err)
 		}
 		f.assertSplitAroundZone(t)
@@ -259,8 +246,8 @@ func TestTrackPublic_MidRouteZoneKeepsBothOutsideParts(t *testing.T) {
 func TestTrackPublic_RecomputeAllAppliesAndClearsZones(t *testing.T) {
 	ctx := context.Background()
 	f := privacyTrackTestFixture(t, ptStraightTrackWKT())
-	if err := f.db.RebuildHeatmapData(ctx, f.activityID); err != nil {
-		t.Fatalf("RebuildHeatmapData: %v", err)
+	if err := f.db.RebuildActivityHeatmapAtomic(ctx, f.userID, f.activityID); err != nil {
+		t.Fatalf("RebuildActivityHeatmapAtomic: %v", err)
 	}
 
 	zoneID := f.addCircleZone(t, ptZoneLon, ptZoneRadiusM)
@@ -305,8 +292,8 @@ func TestTrackPublic_FullyMaskedStoresEmptyAndNoHeatmap(t *testing.T) {
 	if err := f.db.RecomputeAllTrackPublic(ctx, f.userID); err != nil {
 		t.Fatalf("RecomputeAllTrackPublic: %v", err)
 	}
-	if err := f.db.RebuildHeatmapData(ctx, f.activityID); err != nil {
-		t.Fatalf("RebuildHeatmapData: %v", err)
+	if err := f.db.RebuildActivityHeatmapAtomic(ctx, f.userID, f.activityID); err != nil {
+		t.Fatalf("RebuildActivityHeatmapAtomic: %v", err)
 	}
 	var (
 		wkt           string
@@ -549,7 +536,7 @@ func TestTrackPublic_EveryTrackWriteMasksActiveZones(t *testing.T) {
 				if err := write(); err != nil {
 					t.Fatal(err)
 				}
-				if err := f.db.RebuildHeatmapData(ctx, f.activityID); err != nil {
+				if err := f.db.RebuildActivityHeatmapAtomic(ctx, f.userID, f.activityID); err != nil {
 					t.Fatal(err)
 				}
 				f.assertSplitAroundZone(t)
@@ -620,7 +607,7 @@ func TestTrackPublic_WriteWaitingForZoneChangeUsesNewZones(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if err := f.db.RebuildHeatmapData(ctx, f.activityID); err != nil {
+	if err := f.db.RebuildActivityHeatmapAtomic(ctx, f.userID, f.activityID); err != nil {
 		t.Fatal(err)
 	}
 	f.assertSplitAroundZone(t)

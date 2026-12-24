@@ -461,8 +461,8 @@ func TestHighRateTrackFlagAndPrivacyRebuildAndRecomputeAll(t *testing.T) {
 
 	// 3. Large privacy zone covering the entire track -> RecomputeAllTrackPublic stores
 	// LINESTRING EMPTY and removes heatmap_lines (incl. geom_3857) & heatmap_points.
-	if err := db.RebuildHeatmapData(ctx, actHighRate); err != nil {
-		t.Fatalf("RebuildHeatmapData initial: %v", err)
+	if err := db.RebuildActivityHeatmapAtomic(ctx, userID, actHighRate); err != nil {
+		t.Fatalf("RebuildActivityHeatmapAtomic initial: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO user_privacy_zones (user_id, name, zone_type, center, radius_m, is_active)

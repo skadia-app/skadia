@@ -354,12 +354,10 @@ func (db *DB) RecomputeAllTrackPublic(ctx context.Context, userID string) error 
 		return fmt.Errorf("iterate activities for heatmap privacy refresh: %w", err)
 	}
 	for _, actID := range actIDs {
-		if err := db.RebuildHeatmapData(ctx, actID); err != nil {
+		if err := db.RebuildActivityHeatmapAtomic(ctx, userID, actID); err != nil {
 			return fmt.Errorf("refresh heatmap for activity %s: %w", actID, err)
 		}
 	}
-	db.InvalidateTerraIncognitaCache(ctx, userID)
-
 	return nil
 }
 

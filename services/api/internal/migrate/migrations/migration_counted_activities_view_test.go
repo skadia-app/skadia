@@ -100,6 +100,8 @@ func TestMigration_CountedActivitiesView_RoundTrip(t *testing.T) {
 		return out
 	}
 	before := state()
+	_, later := migrationSQLFilesByTopic(t, "summits_of_counting_activities")
+	recordingsViewExec(t, tx, later)
 	recordingsViewExec(t, tx, down)
 	if got := state(); len(before) != 2 || len(got) != 1 {
 		t.Fatalf("views before = %q, after the down migration = %q; want two and one", before, got)

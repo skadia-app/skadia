@@ -90,17 +90,12 @@ func (h *Handler) rebuildFusionArtifacts(ctx context.Context, p fusionFinalizePa
 		if ctx.Err() != nil {
 			return false
 		}
-		if !freshMerged.ExcludeFromHeatmap {
-			if err := h.DB.RebuildHeatmapData(ctx, p.merged.ID); err != nil {
-				if ctx.Err() == nil {
-					slog.Warn("fusion-merge: rebuild heatmap failed", "error", err)
-				}
+		if err := h.DB.RebuildActivityHeatmapAtomic(ctx, p.userID, p.merged.ID); err != nil {
+			if ctx.Err() != nil {
+				return false
 			}
+			slog.Warn("fusion-merge: rebuild heatmap failed", "error", err)
 		}
-		if ctx.Err() != nil {
-			return false
-		}
-		h.DB.InvalidateTerraIncognitaCache(ctx, p.userID)
 	}
 
 	h.writeFusionMeta(ctx, freshMerged)

@@ -118,7 +118,7 @@ func setupGroupRefreshFixture(t *testing.T, db *DB) groupRefreshFixture {
 		}
 	}
 	for _, id := range []string{f.primaryID, f.secondaryID} {
-		if err := db.RebuildHeatmapData(ctx, id); err != nil {
+		if err := db.RebuildActivityHeatmapAtomic(ctx, f.userID, id); err != nil {
 			t.Fatalf("initial heatmap rebuild: %v", err)
 		}
 	}
@@ -615,7 +615,8 @@ func TestDeleteActivity_PrimaryOfThreeMemberGroup(t *testing.T) {
 	}
 	// Simulate secondaries whose heatmap rows an earlier rebuild removed.
 	for _, id := range []string{actB, actC} {
-		if err := db.DeleteHeatmapData(ctx, id); err != nil {
+		if _, err := db.Pool.Exec(ctx, `WITH l AS (DELETE FROM heatmap_lines WHERE activity_id = $1)
+			DELETE FROM heatmap_points WHERE activity_id = $1`, id); err != nil {
 			t.Fatalf("delete heatmap rows: %v", err)
 		}
 	}
@@ -660,7 +661,7 @@ func TestStaleHeatmapActivities_LeavesRowsOfSecondary(t *testing.T) {
 	if _, err := db.Pool.Exec(ctx, `UPDATE activities SET is_group_secondary = FALSE WHERE id = $1`, f.secondaryID); err != nil {
 		t.Fatalf("clear flag: %v", err)
 	}
-	if err := db.RebuildHeatmapData(ctx, f.secondaryID); err != nil {
+	if err := db.RebuildActivityHeatmapAtomic(ctx, f.userID, f.secondaryID); err != nil {
 		t.Fatalf("build heatmap rows: %v", err)
 	}
 	if _, err := db.Pool.Exec(ctx, `UPDATE activities SET is_group_secondary = TRUE WHERE id = $1`, f.secondaryID); err != nil {

@@ -757,16 +757,10 @@ func (h *Handler) applyStreamDedupActivity(
 				recomputeErrs = append(recomputeErrs, fmt.Errorf("rebuild track: %w", trackErr))
 			} else {
 				effectiveHasGPS = hasGPS
-				if hasGPS {
-					if hmErr := h.DB.RebuildHeatmapData(recomputeCtx, cand.ActivityID); hmErr != nil {
-						slog.Warn("stream dedup: rebuild heatmap after GPS conflict failed",
-							"job_id", jobID, "activity_id", cand.ActivityID, "error", hmErr)
-						recomputeErrs = append(recomputeErrs, fmt.Errorf("rebuild heatmap: %w", hmErr))
-					}
-				} else if hmErr := h.DB.DeleteHeatmapData(recomputeCtx, cand.ActivityID); hmErr != nil {
-					slog.Warn("stream dedup: delete heatmap after GPS cleared failed",
+				if hmErr := h.DB.RebuildActivityHeatmapAtomic(recomputeCtx, cand.UserID, cand.ActivityID); hmErr != nil {
+					slog.Warn("stream dedup: rebuild heatmap after GPS conflict failed",
 						"job_id", jobID, "activity_id", cand.ActivityID, "error", hmErr)
-					recomputeErrs = append(recomputeErrs, fmt.Errorf("delete heatmap: %w", hmErr))
+					recomputeErrs = append(recomputeErrs, fmt.Errorf("rebuild heatmap: %w", hmErr))
 				}
 			}
 		}

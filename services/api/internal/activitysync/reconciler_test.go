@@ -62,14 +62,14 @@ func TestChangeDetectors_NoOpAndFields(t *testing.T) {
 		t.Fatalf("DistanceM change should not trigger file path refresh")
 	}
 
-	// ExcludeFromStats triggers best efforts + sidecar, not heatmap or file path.
+	// ExcludeFromStats triggers the sidecar only.
 	statsChanged := clone
 	statsChanged.ExcludeFromStats = true
-	if !BestEffortInputChanged(base, &statsChanged) || !SidecarInputChanged(base, &statsChanged) {
-		t.Fatalf("expected ExcludeFromStats to trigger best efforts and sidecar")
+	if !SidecarInputChanged(base, &statsChanged) {
+		t.Fatalf("expected ExcludeFromStats to trigger the sidecar")
 	}
-	if HeatmapInputChanged(base, &statsChanged) || FilePathInputChanged(base, &statsChanged) {
-		t.Fatalf("ExcludeFromStats must not trigger heatmap or file path")
+	if BestEffortInputChanged(base, &statsChanged) || HeatmapInputChanged(base, &statsChanged) || FilePathInputChanged(base, &statsChanged) {
+		t.Fatalf("ExcludeFromStats must not trigger best efforts, heatmap or file path")
 	}
 
 	// Settings that limit what others see belong in the companion file only.
@@ -883,7 +883,7 @@ func TestReconcileAfterChange_ConcurrentSportVsVirtualHeatmapSerialization(t *te
 		if _, err := rec.ReconcileAfterChange(ctx, before, &after, ReconcileOptions{}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := db.BackfillHeatmapAll(ctx, userID, 20); err != nil {
+		if _, err := db.BackfillHeatmapAll(ctx, userID); err != nil {
 			t.Fatal(err)
 		}
 		assertZeroHeatmapAndClearedCache(t)

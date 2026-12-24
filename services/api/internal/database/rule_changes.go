@@ -26,9 +26,9 @@ func (c *RuleChanges) record(field string, before, after activityWriteInputs) {
 	sport := before.totals != after.totals || before.electric != after.electric
 	c.Totals = c.Totals || sport
 	c.Heatmap = c.Heatmap || before.heatmap != after.heatmap
-	c.BestEfforts = c.BestEfforts || sport || before.excluded != after.excluded
+	c.BestEfforts = c.BestEfforts || sport
 	c.RunningForm = c.RunningForm || before.running != after.running
-	c.Sidecar = c.Sidecar || c.Heatmap || c.BestEfforts
+	c.Sidecar = c.Sidecar || c.Heatmap || c.BestEfforts || before.excluded != after.excluded
 	c.FilePath = c.FilePath || sport
 	switch field {
 	case "visibility":
