@@ -261,6 +261,41 @@ func TestAnySessionLockHeld(t *testing.T) {
 	}
 }
 
+// The list of held keys contains the key of another session's lock for as
+// long as it is held.
+func TestHeldSessionLockKeysSQL(t *testing.T) {
+	pool := testdb.Open(t)
+	listed := func(key int64) bool {
+		t.Helper()
+		var found bool
+		if err := pool.QueryRow(t.Context(),
+			`SELECT $1::bigint IN (`+dbutil.HeldSessionLockKeysSQL+`)`, key).Scan(&found); err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	if listed(testLockKey) {
+		t.Fatal("a key is listed before any lock was taken")
+	}
+	lock := tryLock(t, pool)
+	if lock == nil {
+		t.Fatal("free lock not acquired")
+	}
+	defer lock.Unlock()
+	if !listed(testLockKey) {
+		t.Fatal("the key of a held lock is not listed")
+	}
+	if listed(-testLockKey) {
+		t.Fatal("a key that no session holds is listed")
+	}
+	if !lock.Unlock() {
+		t.Fatal("release not confirmed")
+	}
+	if listed(testLockKey) {
+		t.Fatal("a key is listed after its release")
+	}
+}
+
 // The work that a lock protects runs on its connection, so it must fail as
 // soon as the session is gone and the lock is free for others.
 func TestSessionLockEndsWithItsSession(t *testing.T) {

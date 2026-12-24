@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/buildinfo"
+	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
@@ -73,18 +74,12 @@ var workshopTakeoverDeferringJobs = []string{"data_import", JobTypeApplyRules, J
 // dies, and pg_locks shows it to every process of the installation.
 const workshopRestoreMarkKey = `hashtextextended('workshop_restore:' || %s, 0)`
 
-// workshopRestoreMarksSQL lists the keys of all advisory locks held in the
-// current database.
-const workshopRestoreMarksSQL = `SELECT (l.classid::bigint << 32) | l.objid::bigint FROM pg_locks l
- WHERE l.locktype='advisory' AND l.granted AND l.objsubid=1
-   AND l.database=(SELECT oid FROM pg_database WHERE datname=current_database())`
-
 // workshopTakeoverDeferredSQL is the condition that a job of the types in
 // jobTypes or a marked restore keeps the account from switching. owner is
 // the SQL expression of its ID as text.
 func workshopTakeoverDeferredSQL(owner, jobTypes string) string {
 	return `(EXISTS(SELECT FROM background_jobs j WHERE j.user_id=` + owner + ` AND j.status='running' AND j.job_type=ANY(` + jobTypes + `))
-   OR ` + fmt.Sprintf(workshopRestoreMarkKey, owner) + ` IN (` + workshopRestoreMarksSQL + `))`
+   OR ` + fmt.Sprintf(workshopRestoreMarkKey, owner) + ` IN (` + dbutil.HeldSessionLockKeysSQL + `))`
 }
 
 // ErrWorkshopRestoreRunning reports that another restore of the account
@@ -100,29 +95,20 @@ func (db *DB) HoldWorkshopRestore(ctx context.Context, userID string) (release f
 	if _, err := uuid.Parse(userID); err != nil {
 		return nil, ErrWorkshopTarget
 	}
-	conn, err := db.Pool.Acquire(ctx)
+	// The server computes the key, so the mark and the statements that look
+	// for it share one definition.
+	var key int64
+	if err := db.Pool.QueryRow(ctx, `SELECT `+fmt.Sprintf(workshopRestoreMarkKey, "$1::uuid::text"), userID).Scan(&key); err != nil {
+		return nil, fmt.Errorf("mark workshop restore: %w", err)
+	}
+	release, held, err := db.TryAcquireSessionAdvisoryLock(ctx, key, "workshop restore of user "+userID)
 	if err != nil {
 		return nil, fmt.Errorf("mark workshop restore: %w", err)
 	}
-	key := fmt.Sprintf(workshopRestoreMarkKey, "$1::uuid::text")
-	var held bool
-	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(`+key+`)`, userID).Scan(&held); err != nil || !held {
-		conn.Release()
-		if err == nil {
-			err = ErrWorkshopRestoreRunning
-		}
-		return nil, fmt.Errorf("mark workshop restore: %w", err)
+	if !held {
+		return nil, fmt.Errorf("mark workshop restore: %w", ErrWorkshopRestoreRunning)
 	}
-	return func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if _, err := conn.Exec(ctx, `SELECT pg_advisory_unlock(`+key+`)`, userID); err != nil {
-			// Never return a connection that may still hold the mark.
-			_ = conn.Hijack().Close(ctx)
-			return
-		}
-		conn.Release()
-	}, nil
+	return release, nil
 }
 
 // workshopTakeoverRecentZones is the number of latest activities whose

@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
@@ -513,6 +514,25 @@ func TestWorkshopTakeoverDefersForRestoreMark(t *testing.T) {
 	if result := f.run(t, WorkshopTakeoverOptions{}); result.Outcome != WorkshopTakeoverActivated {
 		t.Fatalf("after the restore %+v", result)
 	}
+}
+
+// A mark that was not taken returns no release function, and the account
+// can be marked afterwards.
+func TestHoldWorkshopRestoreFailures(t *testing.T) {
+	db := mapLayerTestDB(t)
+	if release, err := db.HoldWorkshopRestore(t.Context(), "no-uuid"); !errors.Is(err, ErrWorkshopTarget) || release != nil {
+		t.Fatalf("invalid account: %v, release returned = %v", err, release != nil)
+	}
+	user := uuid.NewString()
+	failing := &DB{Pool: testdb.OpenFailing(t, "pg_try_advisory_lock")}
+	release, err := failing.HoldWorkshopRestore(t.Context(), user)
+	if err == nil || errors.Is(err, ErrWorkshopRestoreRunning) || release != nil {
+		t.Fatalf("failed lock statement: %v, release returned = %v", err, release != nil)
+	}
+	if release, err = db.HoldWorkshopRestore(t.Context(), user); err != nil {
+		t.Fatalf("mark after the failed attempt: %v", err)
+	}
+	release()
 }
 
 // Accounts without activities or files switch as well: a later restore
