@@ -192,10 +192,7 @@ func applyRecordExtendedRunningDynamics(sp *model.StreamPoint, rec *mesgdef.Reco
 	sp.VerticalRatioPct = scaledPtr(rec.VerticalRatioScaled())
 	sp.StanceTimeBalancePct = scaledPtr(rec.StanceTimeBalanceScaled())
 	// Prefer the 16-bit cycle length: the 8-bit field ends at 2.54 m.
-	sp.CycleLengthM = scaledPtr(rec.CycleLength16Scaled())
-	if sp.CycleLengthM == nil {
-		sp.CycleLengthM = scaledPtr(rec.CycleLengthScaled())
-	}
+	sp.CycleLengthM = scaledPtr(preferScaled(rec.CycleLength16Scaled(), rec.CycleLengthScaled()))
 	sp.FractionalCadence = scaledPtr(rec.FractionalCadenceScaled())
 }
 
