@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -96,6 +96,10 @@ describe('StreaksDisplay — global filter', () => {
     mockFetchStreaks.mockResolvedValue(makeStreaksResponse())
   })
 
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
   it('calls useAnalyticsFilters to obtain query params', () => {
     renderWithProviders()
     expect(mockToQueryString).toHaveBeenCalled()
@@ -139,7 +143,9 @@ describe('StreaksDisplay — global filter', () => {
     await screen.findByText('Noch keine Serien')
   })
 
-  it('formats streak history tooltip dates with the active locale', async () => {
+  it.each(['America/Los_Angeles', 'UTC', 'Asia/Tokyo'])('shows the days of a streak unshifted in %s', async tz => {
+    vi.stubEnv('TZ', tz)
+    expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe(tz)
     await i18n.changeLanguage('en')
     mockFetchStreaks.mockResolvedValue({
       current_streak: 7,
