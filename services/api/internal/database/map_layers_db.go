@@ -310,6 +310,14 @@ func (db *DB) GetUserMapLayer(ctx context.Context, userID string, id int64) (mod
 		`SELECT `+userMapLayerColumns+` FROM user_map_layers WHERE user_id = $1 AND id = $2`, userID, id)
 }
 
+// UserMapLayersFull tells whether the user already has as many own layers as
+// the limit allows.
+func UserMapLayersFull(ctx context.Context, tx pgx.Tx, userID string, limit int) (bool, error) {
+	var n int
+	err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM user_map_layers WHERE user_id = $1`, userID).Scan(&n)
+	return n >= limit, err
+}
+
 // InsertUserMapLayer enforces the per-user limit before inserting. Inserts of the
 // same user wait for each other, so they cannot pass it together. Returns
 // ErrLimitReached when count >= limit, ErrDuplicateName on a case-insensitive
@@ -325,13 +333,11 @@ func (db *DB) InsertUserMapLayer(ctx context.Context, m *model.UserMapLayer, lim
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('user_map_layers:' || $1, 0))`, m.UserID); err != nil {
 		return err
 	}
-	var n int
-	if err := tx.QueryRow(ctx,
-		`SELECT COUNT(*) FROM user_map_layers WHERE user_id = $1`, m.UserID,
-	).Scan(&n); err != nil {
+	full, err := UserMapLayersFull(ctx, tx, m.UserID, limit)
+	if err != nil {
 		return err
 	}
-	if n >= limit {
+	if full {
 		return ErrLimitReached
 	}
 

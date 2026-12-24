@@ -26,6 +26,7 @@ const (
 	skipped
 	skippedWithWarning
 	skippedSystemRule
+	skippedLayerLimit
 	insertedInactiveRule
 	failed
 )
@@ -373,6 +374,10 @@ func (e *Engine) importTable(
 		case skippedSystemRule:
 			result.EntitiesSkipped++
 			result.Warnings = append(result.Warnings, systemRuleWarning(rowIndex))
+		case skippedLayerLimit:
+			result.EntitiesSkipped++
+			result.Warnings = append(result.Warnings,
+				fmt.Sprintf("map layer %q: skipped (the account has reached the limit of own map layers)", rawRow["name"]))
 		case skippedWithWarning:
 			result.EntitiesSkipped++
 			result.Warnings = append(result.Warnings,

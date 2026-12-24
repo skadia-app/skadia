@@ -1179,6 +1179,8 @@
       "resultErrors_one": "1 error",
       "resultErrors_other": "{{count}} errores",
       "errorsHeading": "Detalles de errores",
+      "resultWarnings_one": "1 nota sobre la importación",
+      "resultWarnings_other": "{{count}} notas sobre la importación",
       "resultEnrichmentHint": "Los datos derivados (Best Efforts, PMC, segmentos) se calculan en segundo plano - puede tardar unos minutos.",
       "resultOAuthHint": "Las conexiones a servicios externos (Garmin, Wahoo etc.) deben volver a vincularse después de la importación.",
       "newImport": "Nueva importación",

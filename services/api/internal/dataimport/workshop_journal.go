@@ -214,7 +214,7 @@ func (e *Engine) followKeptHistory(ctx context.Context, userID string, archive *
 	if errors.Is(err, database.ErrWorkshopInvalid) {
 		// The account's own history does not fit its equipment. That is
 		// older than this restore, which has nothing left to add.
-		result.Warnings = append(result.Warnings, fmt.Sprintf("equipment does not follow the workshop history: %v", err))
+		result.warnFailure("equipment does not follow the workshop history", err)
 		return nil
 	}
 	return err
@@ -306,7 +306,7 @@ func restoreTakeoverSummary(ctx context.Context, tx pgx.Tx, archive *workshopArc
 		err = errors.New("more than one summary")
 	}
 	if err != nil {
-		result.Warnings = append(result.Warnings, fmt.Sprintf("workshop takeover summary not restored: %v", err))
+		result.warnFailure("workshop takeover summary not restored", err)
 		return 0, nil
 	}
 	if len(summaries) == 0 {

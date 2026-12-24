@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 	"syscall"
 	"time"
@@ -211,7 +210,7 @@ func (e *Engine) RunImport(ctx context.Context, input ImportInput) (*ImportResul
 		if errors.Is(err, shadowfs.ErrQuotaExceeded) {
 			e.cleanupImportedFiles(ctx, input.TargetUserID, result)
 		}
-		result.Warnings = append(result.Warnings, fmt.Sprintf("Phase 0 partial failure: %v — imported files were rolled back where possible", err))
+		result.warnFailure("the files of the export were not imported completely", err)
 		return result, fmt.Errorf("RunImport phase 0 (files): %w", err)
 	}
 	result.PhasesCompleted = 1
@@ -298,8 +297,7 @@ func (e *Engine) RunImport(ctx context.Context, input ImportInput) (*ImportResul
 	// This is a no-op for v_new (memberships file present) and v_regular exports.
 	if err := RunLegacyFusionMembershipsIfNeeded(ctx, e.DB, input.Source, idMap, input.TargetUserID, manifest.SchemaMigration); err != nil {
 		// Non-fatal: log + warn, do not abort the whole import.
-		slog.Warn("dataimport: RunLegacyFusionMembershipsIfNeeded failed", "error", err)
-		result.Warnings = append(result.Warnings, fmt.Sprintf("legacy fusion memberships derivation: %v", err))
+		result.warnFailure("legacy fusion memberships derivation", err)
 	}
 
 	// Phase 7: Health + External + file_attachments.
@@ -342,7 +340,7 @@ func (e *Engine) RunImport(ctx context.Context, input ImportInput) (*ImportResul
 		return result, fmt.Errorf("restore workshop: %w", err)
 	}
 	if err := e.dropUnusedDocumentFiles(ctx, archive, idMap, input.TargetUserID, result); err != nil {
-		result.Warnings = append(result.Warnings, fmt.Sprintf("unused document files not removed: %v", err))
+		result.warnFailure("unused document files not removed", err)
 	}
 	if err := refreshImportedTargetObjectState(ctx, e.DB, input.TargetUserID); err != nil {
 		return result, fmt.Errorf("RunImport phase 9 (target object state): %w", err)
@@ -354,14 +352,14 @@ func (e *Engine) RunImport(ctx context.Context, input ImportInput) (*ImportResul
 		input.OnProgress(ProgressEvent{Phase: 10, PhasesTotal: totalPhases, Message: "Triggering enrichment..."})
 	}
 	if err := triggerEnrichment(ctx, e.DB, input.TargetUserID, activityCount, idMap); err != nil {
-		result.Warnings = append(result.Warnings, fmt.Sprintf("triggerEnrichment: %v", err))
+		result.warnFailure("recalculation of the imported data not started", err)
 	}
 	result.PhasesCompleted++
 
 	// ── 9. Write import_log entry ────────────────────────────────────────────
 	if err := e.writeImportLog(ctx, input.TargetUserID, result, manifest, start); err != nil {
 		// Non-fatal.
-		result.Warnings = append(result.Warnings, fmt.Sprintf("import_log write: %v", err))
+		result.warnFailure("entry in the import history not written", err)
 	}
 
 	// ── 10. Result ────────────────────────────────────────────────────────────

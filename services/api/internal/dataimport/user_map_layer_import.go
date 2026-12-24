@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -68,6 +69,7 @@ func checkUserMapLayerImportRow(row map[string]any, addresses *model.LayerAddres
 
 // Own map layers have BIGSERIAL IDs, not UUIDs. Allocate from the target DB
 // instead of inserting a source ID that may already belong to another account.
+// A layer beyond the limit per account is left out, as the API refuses it.
 func (e *Engine) insertUserMapLayer(ctx context.Context, tx pgx.Tx, spec tableSpec, row map[string]any, userID string, insertCols []string, geometryCols map[string]bool, targetCols []targetColumn) (insertResult, int64, error) {
 	var id int64
 	err := tx.QueryRow(ctx, `SELECT id FROM user_map_layers WHERE user_id=$1 AND lower(name)=lower($2) ORDER BY id LIMIT 1`, userID, row["name"]).Scan(&id)
@@ -76,6 +78,19 @@ func (e *Engine) insertUserMapLayer(ctx context.Context, tx pgx.Tx, spec tableSp
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return failed, 0, fmt.Errorf("find own map layer: %w", err)
+	}
+	if e.SettingsStore != nil {
+		limit, err := e.SettingsStore.GetInt("library.user_map_layer_limit")
+		if err != nil {
+			return failed, 0, err
+		}
+		full, err := database.UserMapLayersFull(ctx, tx, userID, limit)
+		if err != nil {
+			return failed, 0, fmt.Errorf("count own map layers: %w", err)
+		}
+		if full {
+			return skippedLayerLimit, 0, nil
+		}
 	}
 	// Older restores inserted explicit IDs without advancing the sequence.
 	// Only retry a primary-key collision; never overwrite that existing row or
