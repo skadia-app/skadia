@@ -197,33 +197,6 @@ type RouteSuggestion struct {
 	ElevationProfile *[]routing.ElevationPoint `json:"elevation_profile"`
 }
 
-// ResponsePassedSummit is a handler-internal DTO for database.PassedSummit.
-// It avoids serialising DB types directly (DTO-layer isolation).
-type ResponsePassedSummit struct {
-	OsmID    int64    `json:"osm_id"`
-	OsmType  string   `json:"osm_type,omitempty"` // "N", "W" or "R"; node and way ids overlap
-	Name     string   `json:"name"`
-	EleM     *float64 `json:"ele_m,omitempty"`
-	Category string   `json:"category,omitempty"`
-	DistM    float64  `json:"dist_m"`
-	Lat      float64  `json:"lat"`
-	Lng      float64  `json:"lng"`
-}
-
-// toResponseSummit maps a database.PassedSummit to a ResponsePassedSummit DTO.
-func toResponseSummit(s database.PassedSummit) ResponsePassedSummit {
-	return ResponsePassedSummit{
-		OsmID:    s.OsmID,
-		OsmType:  s.OsmType,
-		Name:     s.Name,
-		EleM:     s.EleM, // *float64 pointer copy — no precision loss
-		Category: s.Category,
-		DistM:    float64(s.DistM),
-		Lat:      s.Lat,
-		Lng:      s.Lng,
-	}
-}
-
 // RouteSuggestionResponse is the JSON response for POST /api/v1/routes/suggest.
 type RouteSuggestionResponse struct {
 	Suggestions       []RouteSuggestion `json:"suggestions"`
@@ -532,15 +505,7 @@ func (h *Handler) SuggestRoutesForUser(ctx context.Context, userID string, req R
 	// h.DB is nil when the handler is constructed without a database (e.g. offline
 	// routing-only deployments or unit-test harnesses that do not provision DB).
 	// In that case summit detection is skipped and the default radius is used.
-	radiusM := 80.0 // Default fallback (matches Migration 000318 DEFAULT)
-	if h.DB != nil && userID != "" {
-		if settings, err := h.DB.GetEnrichmentSettings(ctx, userID); err == nil && settings != nil {
-			radiusM = settings.SummitDetectionRadiusM
-		} else if err != nil {
-			slog.Warn("get enrichment settings failed; falling back to default radius",
-				"user_id", userID, "error", err)
-		}
-	}
+	radiusM := h.summitDetectionRadiusM(ctx, userID, "get enrichment settings failed; falling back to default radius")
 
 	// Step 10a: Pre-compute summit queries in parallel (regression case).
 	// All variants' WKB encoding + PostGIS queries run concurrently before the
@@ -605,11 +570,7 @@ func (h *Handler) SuggestRoutesForUser(ctx context.Context, userID string, req R
 		vfUnknownRanges := allRanges.VfUnknown
 
 		// Consume pre-computed summit results (regression case: parallel pre-fetch above).
-		summitsPassed := summitsPerVariant[i]
-		responseSummits := make([]ResponsePassedSummit, 0, len(summitsPassed))
-		for _, s := range summitsPassed {
-			responseSummits = append(responseSummits, toResponseSummit(s))
-		}
+		responseSummits := toResponseSummits(summitsPerVariant[i])
 
 		suggestions = append(suggestions, RouteSuggestion{
 			Variant:                i + 1,

@@ -238,30 +238,17 @@ func (h *Handler) RouteCalculate(w http.ResponseWriter, r *http.Request) {
 
 	// Summit-Gate: nur wenn DB + Coordinates vorhanden.
 	// userID ist bereits via httputil.RequireUserID gesetzt (Endpoint ist auth-gated).
-	// Analog zum Muster in route_suggestion.go:434-442.
 	if h.DB != nil && h.DB.Pool != nil && len(result.Coordinates) >= 2 {
 		wkb, wkbErr := coordsToLineStringWKB(result.Coordinates)
 		if wkbErr == nil {
-			// Radius aus user_enrichment_settings.summit_detection_radius_m
-			// (Default 80, Range 10–150) — Muster aus route_suggestion.go:434-442.
-			radiusM := 80.0 // Default fallback (matches Migration 000318 DEFAULT)
-			if settings, serr := h.DB.GetEnrichmentSettings(ctx, userID); serr == nil && settings != nil {
-				radiusM = settings.SummitDetectionRadiusM
-			} else if serr != nil {
-				slog.Warn("get enrichment settings failed; falling back to default radius",
-					"user_id", userID, "error", serr)
-			}
+			radiusM := h.summitDetectionRadiusM(ctx, userID, "get enrichment settings failed; falling back to default radius")
 			summits, summitErr := database.FindSummitsAlongGeom(ctx, h.DB.Pool, wkb, radiusM)
 			if summitErr == nil {
-				resp := make([]ResponsePassedSummit, 0, len(summits))
-				for _, s := range summits {
-					resp = append(resp, toResponseSummit(s))
-				}
 				// Only emit summits_passed when non-empty — mirrors omitempty on
 				// RouteSuggestion.SummitsPassed to prevent shape-divergence between
 				// /routing/route-internal and /routes/suggest (V6-Retrofit parity).
-				if len(resp) > 0 {
-					extras["summits_passed"] = resp
+				if len(summits) > 0 {
+					extras["summits_passed"] = toResponseSummits(summits)
 				}
 			} else {
 				slog.Warn("summits along route failed", "error", summitErr)
