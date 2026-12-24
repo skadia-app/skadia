@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
@@ -12,7 +12,7 @@ import FusionQueuePage from './FusionQueuePage'
 const addToast = vi.fn()
 vi.mock('@/lib/toast', () => ({ useToast: () => ({ addToast }) }))
 vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'en', units: 'metric' }) }))
-vi.mock('@/components/DuplicateReviewPanel', () => ({ default: () => null }))
+vi.mock('@/components/DuplicateReviewPanel', () => ({ default: () => <div data-testid="group-cards" /> }))
 vi.mock('@/components/fusion/FusionGroupContextDialog', () => ({ default: () => <div data-testid="group-dialog" /> }))
 vi.mock('@/api/recordingGroups', () => ({
   fetchRecordingGroups: vi.fn(async () => []),
@@ -300,6 +300,35 @@ describe('FusionQueuePage sections', () => {
     expect(await screen.findByText(queueText('loadFailed'))).toBeInTheDocument()
     expect(screen.getByText('Morning Ride')).toBeInTheDocument()
     expect(queueButton('groupOnly')).toBeEnabled()
+  })
+
+  it('does not claim that there are no groups when they could not be loaded', async () => {
+    vi.mocked(fetchRecordingGroups).mockRejectedValueOnce(new Error('offline'))
+    answer(Promise.resolve(queueOf()))
+    const queryClient = renderPage()
+    const groups = screen.getByRole('region', { name: i18n.t('workshopOperations.duplicateReview.groupedTitle') })
+    expect(await within(groups).findByRole('alert')).toHaveTextContent(queueText('loadFailed'))
+    expect(within(groups).queryByTestId('group-cards')).not.toBeInTheDocument()
+
+    void queryClient.invalidateQueries({ queryKey: ['recording-groups'] })
+    expect(await within(groups).findByTestId('group-cards')).toBeInTheDocument()
+    expect(within(groups).queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['no groups', [], false],
+    ['groups', [{ id: 'group-1', members: [] }], true],
+  ])('shows the error line when a refresh fails after %s were loaded', async (_name, loaded, keepsCards) => {
+    vi.mocked(fetchRecordingGroups)
+      .mockResolvedValueOnce(loaded as never)
+      .mockRejectedValueOnce(new Error('offline'))
+    answer(Promise.resolve(queueOf()))
+    const queryClient = renderPage()
+    expect(await screen.findByTestId('group-cards')).toBeInTheDocument()
+
+    void queryClient.invalidateQueries({ queryKey: ['recording-groups'] })
+    expect(await screen.findByRole('alert')).toHaveTextContent(queueText('loadFailed'))
+    expect(screen.queryAllByTestId('group-cards')).toHaveLength(keepsCards ? 1 : 0)
   })
 
   it('caps the number of open pairs', async () => {

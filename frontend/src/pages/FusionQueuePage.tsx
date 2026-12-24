@@ -180,17 +180,30 @@ function CandidateRow({ c, onDismissed, grouping }: CandidateRowProps) {
   )
 }
 
+function LoadFailed() {
+  const { t } = useTranslation()
+  return (
+    <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">
+      {t('workshopOperations.fusionQueue.loadFailed')}
+    </p>
+  )
+}
+
 export default function FusionQueuePage() {
   const { t } = useTranslation()
   const { addToast } = useToast()
   const queryClient = useQueryClient()
   const grouping = useGroupRecordings()
 
-  const { data, isLoading, refetch } = useQuery<RecordingGroup[]>({
+  const {
+    data: groups,
+    isPending: groupsLoading,
+    isError: groupsFailed,
+    refetch,
+  } = useQuery<RecordingGroup[]>({
     queryKey: ['recording-groups'],
     queryFn: () => fetchRecordingGroups(50),
   })
-  const groups = data ?? []
 
   const computingPollsRef = useRef(0)
   const {
@@ -286,11 +299,7 @@ export default function FusionQueuePage() {
         </div>
 
         {queueLoading && <p className="mt-2 text-sm text-neutral-400">{t('common.loading')}</p>}
-        {queueFailed && (
-          <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">
-            {t('workshopOperations.fusionQueue.loadFailed')}
-          </p>
-        )}
+        {queueFailed && <LoadFailed />}
         {queueData && !queueFailed && !queueComputing && queueItems.length === 0 && (
           <p className="mt-2 text-sm text-neutral-500 dark:text-neutral-400">
             {t('workshopOperations.fusionQueue.noGpsPairs')}
@@ -317,9 +326,11 @@ export default function FusionQueuePage() {
         <h2 id="recording-groups-heading" className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
           {t('workshopOperations.duplicateReview.groupedTitle')}
         </h2>
-        {isLoading ? (
+        {groupsLoading && (
           <div className="flex items-center justify-center py-12 text-neutral-400 text-sm">{t('common.loading')}</div>
-        ) : (
+        )}
+        {groupsFailed && <LoadFailed />}
+        {groups && !(groupsFailed && groups.length === 0) && (
           <DuplicateReviewPanel groups={groups} onDone={() => refetch()} />
         )}
       </section>
