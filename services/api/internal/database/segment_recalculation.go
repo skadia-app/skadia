@@ -95,10 +95,19 @@ func (db *DB) SeedSegmentRecalculationRun(ctx context.Context, actorUserID strin
 
 // lockSegmentRecalculationSeedTx lets one request at a time look for or create
 // a run of the segment. It locks the segment itself, like every step that
-// changes the segment and asks for a recalculation at its end.
+// changes the segment and asks for a recalculation at its end. Imported lifts
+// are refused, also while an older run of theirs is unfinished.
 func lockSegmentRecalculationSeedTx(ctx context.Context, tx pgx.Tx, segmentID string) error {
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM segments WHERE id = $1 FOR UPDATE`, segmentID); err != nil {
+	var importedLift bool
+	err := tx.QueryRow(ctx, `SELECT `+ImportedLiftSQL("segments")+` FROM segments WHERE id = $1 FOR UPDATE`, segmentID).Scan(&importedLift)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrSegmentNotFound
+	}
+	if err != nil {
 		return fmt.Errorf("lock segment for its recalculation: %w", err)
+	}
+	if importedLift {
+		return ErrSegmentOSMLift
 	}
 	return nil
 }

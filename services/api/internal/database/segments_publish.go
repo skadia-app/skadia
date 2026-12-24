@@ -12,7 +12,8 @@ import (
 
 // PublishSegmentAndSeedRecalculationRun makes a private or shared segment
 // public and queues matching for all users. The result is false if the segment
-// is public already.
+// is public already. The run ID is empty for lifts imported from map data,
+// because there is nothing to match.
 func (db *DB) PublishSegmentAndSeedRecalculationRun(ctx context.Context, segmentID, actorID string, isAdmin bool, operationID string, privacyZoneConfirmed bool, metadata map[string]any) (bool, string, int, error) {
 	if strings.TrimSpace(operationID) == "" {
 		return false, "", 0, fmt.Errorf("%w: operation_id is required", ErrSegmentValidation)
@@ -45,6 +46,16 @@ func (db *DB) PublishSegmentAndSeedRecalculationRun(ctx context.Context, segment
 	}
 	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, segmentID); err != nil {
 		return false, "", 0, err
+	}
+	importedLift, err := IsImportedLift(ctx, tx, segmentID)
+	if err != nil {
+		return false, "", 0, err
+	}
+	if importedLift {
+		if err := tx.Commit(ctx); err != nil {
+			return false, "", 0, fmt.Errorf("commit publish segment tx: %w", err)
+		}
+		return true, "", 0, nil
 	}
 	if metadata == nil {
 		metadata = map[string]any{}

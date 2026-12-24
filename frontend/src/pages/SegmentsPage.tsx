@@ -1085,7 +1085,7 @@ export default function SegmentsPage() {
                       </svg>
                     </button>
                   )}
-                  {segmentRecomputeAvailable && (
+                  {segmentRecomputeAvailable && !isImportedLift(segment) && (
                     <button
                       title={t('segmentDetail.actions.recomputeTitle')}
                       onClick={e => handleRecompute(e, segment.id)}

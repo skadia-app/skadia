@@ -244,13 +244,17 @@ func ImportedLiftSegmentIDs(ctx context.Context, q Querier, activityID string) (
 	return ids, nil
 }
 
-// GetAffectedSegmentIDs returns all segment IDs that have efforts for a given activity.
-func (db *DB) GetAffectedSegmentIDs(ctx context.Context, activityID string) ([]string, error) {
+// GetAffectedSegmentIDs returns the segments with current efforts of the
+// activity. Ordinary matching asks without imported lifts, whose efforts belong
+// to the lift detection.
+func (db *DB) GetAffectedSegmentIDs(ctx context.Context, activityID string, withImportedLifts bool) ([]string, error) {
 	rows, err := db.Pool.Query(ctx,
-		`SELECT DISTINCT segment_id
-		 FROM segment_efforts
-		 WHERE activity_id = $1
-		   AND superseded_at IS NULL`, activityID)
+		`SELECT DISTINCT se.segment_id
+		 FROM segment_efforts se
+		 JOIN segments s ON s.id = se.segment_id
+		 WHERE se.activity_id = $1
+		   AND se.superseded_at IS NULL
+		   AND ($2 OR NOT `+ImportedLiftSQL("s")+`)`, activityID, withImportedLifts)
 	if err != nil {
 		return nil, fmt.Errorf("get affected segment IDs: %w", err)
 	}
@@ -299,9 +303,10 @@ func (db *DB) DeleteAllSegmentEffortsBySegmentForActivities(ctx context.Context,
 }
 
 // RetireActivitySegments replaces all active efforts for an activity whose
-// new recording has no GPS, even on deployments without a matcher.
+// new recording has no GPS, even on deployments without a matcher. Such a
+// recording has no lift rides either.
 func (db *DB) RetireActivitySegments(ctx context.Context, userID, activityID string) error {
-	ids, err := db.GetAffectedSegmentIDs(ctx, activityID)
+	ids, err := db.GetAffectedSegmentIDs(ctx, activityID, true)
 	if err != nil || len(ids) == 0 {
 		return err
 	}

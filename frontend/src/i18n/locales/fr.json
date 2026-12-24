@@ -6259,6 +6259,7 @@
       "showAnyway": "Montrer quand même",
       "publishTitle": "Publier le segment ?",
       "publishAdminMessage": "Action admin : tu publies un segment appartenant à un autre utilisateur. Tous les utilisateurs pourront ensuite le voir et toutes les activités seront matchées rétroactivement. Le créateur ne sera pas notifié.",
+      "publishLiftMessage": "Tous les utilisateurs pourront ensuite voir cette remontée mécanique. Les temps des trajets détectés restent inchangés.",
       "publishMessage": "Tous les utilisateurs pourront ensuite voir le segment. Un job Recompute sera lancé.",
       "deleteTitle": "Supprimer le segment ?",
       "deleteMessage": "La suppression est irréversible."

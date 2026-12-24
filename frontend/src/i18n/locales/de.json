@@ -6259,6 +6259,7 @@
       "showAnyway": "Trotzdem freigeben",
       "publishTitle": "Segment veröffentlichen?",
       "publishAdminMessage": "Admin-Aktion: Du veröffentlichst ein fremdes Segment. Alle Nutzer können es danach sehen, alle Aktivitäten werden rückwirkend gematcht. Der Ersteller wird nicht benachrichtigt.",
+      "publishLiftMessage": "Alle Nutzer können diesen Lift danach sehen. Die Zeiten der erkannten Liftfahrten bleiben, wie sie sind.",
       "publishMessage": "Alle Nutzer können das Segment danach sehen. Ein Recompute-Job wird gestartet.",
       "deleteTitle": "Segment löschen?",
       "deleteMessage": "Löschen ist nicht rückgängig zu machen."

@@ -289,6 +289,9 @@ func writeSegmentVersionChangeError(w http.ResponseWriter, r *http.Request, err 
 }
 
 func writeSegmentVersionWorkflowError(w http.ResponseWriter, r *http.Request, err error) {
+	if writeImportedLiftError(w, r, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, database.ErrSegmentNotFound):
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "segment revision not found", r.URL.Path)

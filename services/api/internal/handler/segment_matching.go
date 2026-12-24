@@ -40,7 +40,7 @@ func matchActivitySegments(ctx context.Context, db *database.DB, activityID, use
 	matchCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
 
-	affectedSegmentIDs, affectedErr := db.GetAffectedSegmentIDs(matchCtx, activityID)
+	affectedSegmentIDs, affectedErr := db.GetAffectedSegmentIDs(matchCtx, activityID, false)
 	if affectedErr != nil {
 		return fmt.Errorf("read affected segments: %w", affectedErr)
 	}

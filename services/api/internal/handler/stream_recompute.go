@@ -521,7 +521,7 @@ func (h *Handler) recomputeStreamDerived(ctx context.Context, activityID, userID
 			errs = append(errs, fmt.Errorf("stream enrichment: %w", err))
 		}
 
-		affected, err := h.DB.GetAffectedSegmentIDs(ctx, activityID)
+		affected, err := h.DB.GetAffectedSegmentIDs(ctx, activityID, false)
 		if err != nil {
 			errs = append(errs, err)
 		}

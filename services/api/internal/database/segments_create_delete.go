@@ -253,6 +253,19 @@ func ImportedLiftSQL(segments string) string {
 	return "(" + segments + ".segment_type = 'lift' AND " + segments + ".osm_lift_id IS NOT NULL)"
 }
 
+// IsImportedLift reports whether the segment is a lift imported from map data.
+func IsImportedLift(ctx context.Context, q Querier, segmentID string) (bool, error) {
+	var imported bool
+	err := q.QueryRow(ctx, `SELECT `+ImportedLiftSQL("segments")+` FROM segments WHERE id = $1`, segmentID).Scan(&imported)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("check for imported lift: %w", err)
+	}
+	return imported, nil
+}
+
 func (db *DB) DeleteSegment(ctx context.Context, userID, segmentID string, isAdmin bool) error {
 	var importedLift bool
 	var createdBy string

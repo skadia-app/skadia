@@ -118,6 +118,29 @@ func TestRecalculateActivityLiftsKeepsDrawnLiftEfforts(t *testing.T) {
 	}
 }
 
+// Matching asks for affected segments without imported lifts. A recording
+// without GPS has no lift rides, so it loses those efforts too.
+func TestAffectedSegmentsAndImportedLifts(t *testing.T) {
+	fx := newLiftDedupFixture(t)
+	db := &database.DB{Pool: fx.pool}
+	fx.addEffort(t, fx.segmentID, fx.versionID)
+	drawn := fx.addDrawnLift(t)
+	for withLifts, want := range map[bool][]string{false: {drawn}, true: {drawn, fx.segmentID}} {
+		got, err := db.GetAffectedSegmentIDs(t.Context(), fx.activityID, withLifts)
+		slices.Sort(got)
+		slices.Sort(want)
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatalf("affected segments (imported lifts: %t) = %v, %v; want %v", withLifts, got, err, want)
+		}
+	}
+	if err := db.RetireActivitySegments(t.Context(), fx.userID, fx.activityID); err != nil {
+		t.Fatalf("RetireActivitySegments: %v", err)
+	}
+	if got := fx.currentEffortSegments(t); len(got) != 0 {
+		t.Fatalf("segments with efforts = %v, want none", got)
+	}
+}
+
 // Writers of recordings change the activity first and ask for the lock on its
 // efforts then. The reset has to do the same, or both block each other.
 func TestRecalculateActivityLiftsLocksTheActivityFirst(t *testing.T) {

@@ -17,7 +17,7 @@ import (
 var (
 	ErrSegmentNotFound                           = errors.New("segment not found")
 	ErrSegmentNotAuthorized                      = errors.New("segment not authorized")
-	ErrSegmentOSMLift                            = errors.New("OSM-imported lift segments cannot be deleted")
+	ErrSegmentOSMLift                            = errors.New("lifts imported from map data are managed by the lift detection")
 	ErrSegmentValidation                         = errors.New("segment validation failed")
 	ErrSegmentPublishPrivacyConfirmationRequired = errors.New("segment publish privacy confirmation required")
 )
@@ -114,7 +114,8 @@ type CheckpointCandidateSegment struct {
 // within segmentNearDistanceM of the activity track, filtered by the course
 // eligibility projection. The activity's grown box is computed once and
 // probes the segment track index; the exact geodesic check runs only on
-// segments whose box overlaps it.
+// segments whose box overlaps it. Lifts imported from map data are left out:
+// only the lift detection stores their efforts.
 func (db *DB) GetSpatialCandidateSegments(ctx context.Context, activityID, userID, activityTraitBucketKey string, activityDate time.Time, onlySegmentIDs ...string) ([]CandidateSegment, error) {
 	query := `
 		WITH near AS MATERIALIZED (
@@ -146,6 +147,7 @@ func (db *DB) GetSpatialCandidateSegments(ctx context.Context, activityID, userI
 		 AND cep.match_allowed = true
 		CROSS JOIN near
 		WHERE ` + matchableSegmentSQL("s", "$2") + `
+		  AND NOT ` + ImportedLiftSQL("s") + `
 		  AND sv.track IS NOT NULL
 		  AND ` + segmentNearBoxesSQL("sv.track", "near.box", "near.wrapped_box") + `
 		  AND ST_DWithin(near.track_full::geography, sv.track::geography, ` + fmt.Sprint(segmentNearDistanceM) + `)`

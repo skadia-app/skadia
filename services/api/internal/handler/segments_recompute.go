@@ -103,9 +103,15 @@ func (h *Handler) runSegmentToPrivateRecompute(ctx context.Context, jobID, segme
 // Rank updates happen outside the transaction because they are non-critical and
 // idempotent — a partial rank failure does not corrupt effort data.
 //
+// Lifts imported from map data keep their efforts; the lift detection replaces
+// them.
+//
 // The caller is responsible for running this inside a shutdown.Go goroutine
 // or other long-running context when appropriate.
 func (h *Handler) recomputeSegmentEffortsForActivity(ctx context.Context, segmentID, activityID, userID string) error {
+	if importedLift, err := database.IsImportedLift(ctx, h.DB.Pool, segmentID); err != nil || importedLift {
+		return err
+	}
 	// Load the activity to get sport metadata required by collectSegmentEfforts.
 	act, err := h.DB.GetActivity(ctx, activityID)
 	if err != nil {
@@ -149,6 +155,9 @@ func (h *Handler) recomputeSegmentEffortsForActivity(ctx context.Context, segmen
 }
 
 func (h *Handler) recomputeSegmentEffortsForActivityInRun(ctx context.Context, claim database.SegmentRecalculationActivityClaim) error {
+	if done, err := h.skipImportedLiftInRun(ctx, claim); err != nil || done {
+		return err
+	}
 	act, err := h.DB.GetActivity(ctx, claim.ActivityID)
 	if err != nil {
 		return fmt.Errorf("load activity for segment recalculation run: %w", err)
@@ -186,6 +195,31 @@ func (h *Handler) recomputeSegmentEffortsForActivityInRun(ctx context.Context, c
 		return fmt.Errorf("commit segment recalculation activity tx: %w", err)
 	}
 	return nil
+}
+
+// skipImportedLiftInRun ends a claimed activity without touching its efforts if
+// the segment is a lift imported from map data. New runs of such lifts are
+// refused, but older ones may still be queued.
+func (h *Handler) skipImportedLiftInRun(ctx context.Context, claim database.SegmentRecalculationActivityClaim) (bool, error) {
+	importedLift, err := database.IsImportedLift(ctx, h.DB.Pool, claim.SegmentID)
+	if err != nil || !importedLift {
+		return false, err
+	}
+	tx, err := h.beginTx(ctx)
+	if err != nil {
+		return false, fmt.Errorf("begin segment recalculation activity tx: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if err := database.ValidateSegmentRecalculationActivityClaimTx(ctx, tx, claim); err != nil {
+		return false, err
+	}
+	if err := database.CompleteSegmentRecalculationActivityTx(ctx, tx, claim, database.SegmentEffortSupersedeResult{}); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, fmt.Errorf("commit segment recalculation activity tx: %w", err)
+	}
+	return true, nil
 }
 
 // refreshRecalculatedSegment refreshes the ranks and observations of a run's
@@ -269,7 +303,9 @@ func (h *Handler) RecomputeEffortsForActivity(ctx context.Context, activityID, u
 		SELECT DISTINCT se.segment_id
 		FROM segment_efforts se
 		JOIN segment_versions sv ON sv.id = se.segment_version_id
+		JOIN segments s ON s.id = se.segment_id
 		WHERE se.activity_id = $1
+		  AND NOT `+database.ImportedLiftSQL("s")+`
 		  AND se.user_id = $2
 		  AND se.superseded_at IS NULL
 		  AND se.match_source_type = 'platform_activity'
@@ -322,6 +358,16 @@ func (h *Handler) RecomputeEffortsForActivity(ctx context.Context, activityID, u
 			slog.Warn("post-fusion segment recompute: refresh failed", "activity_id", activityID, "error", err)
 		}
 	}
+
+	// The efforts on imported lifts stay, but which recording counts for a
+	// ride can have changed.
+	liftIDs, err := database.ImportedLiftSegmentIDs(ctx, h.DB.Pool, activityID)
+	if err != nil {
+		return err
+	}
+	if err := h.DB.RefreshSegmentResults(ctx, liftIDs...); err != nil {
+		slog.Warn("post-fusion segment recompute: refresh of lifts failed", "activity_id", activityID, "error", err)
+	}
 	return nil
 }
 
@@ -364,6 +410,13 @@ func (h *Handler) RecomputeSegment(w http.ResponseWriter, r *http.Request) {
 		"visibility":  "user_visible",
 		"entity_name": seg.Name,
 	})
+	if writeImportedLiftError(w, r, err) {
+		return
+	}
+	if errors.Is(err, database.ErrSegmentNotFound) {
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "segment not found", r.URL.Path)
+		return
+	}
 	if err != nil {
 		slog.Error("segment recompute: seed recalculation run failed", "segment_id", id, "user_id", userID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to queue recompute", r.URL.Path)
