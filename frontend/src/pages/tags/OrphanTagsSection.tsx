@@ -2,18 +2,14 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { deleteOrphanTag, type Tag } from '@/api/tags'
 import { displayTagName } from '@/lib/i18nDisplay'
+import { invalidateAfterTagAssignment } from '@/lib/tagInvalidation'
 
 export function OrphanTagsSection({ tags }: { tags: Tag[] }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const deleteOrphanMut = useMutation({
     mutationFn: (name: string) => deleteOrphanTag(name),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['tags'] })
-      queryClient.invalidateQueries({ queryKey: ['activities'] })
-      queryClient.invalidateQueries({ queryKey: ['activities-infinite'] })
-      queryClient.invalidateQueries({ queryKey: ['activity'] })
-    },
+    onSettled: () => invalidateAfterTagAssignment(queryClient),
   })
 
   const orphans = tags.filter(tag => tag.category === 'orphan')

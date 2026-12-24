@@ -5,7 +5,7 @@ import { getTagMergePreview, mergeTags, type Tag, type TagMergeConflictResult } 
 import { ModalShell } from '@/components/ui/ModalShell'
 import { getTagBadgeStyle } from '@/lib/tagUtils'
 import { displayTagName } from '@/lib/i18nDisplay'
-import { invalidateTagLifecycleQueries } from './invalidateTagLifecycleQueries'
+import { invalidateTagLifecycleQueries } from '@/lib/tagInvalidation'
 
 export function MergeTagsModal({
   sourceTag,
@@ -46,6 +46,8 @@ export function MergeTagsModal({
       onMerged(survivingTag)
     },
     onError: (err: unknown) => {
+      // The tags may be merged all the same: the server also reports what fails afterwards.
+      invalidateTagLifecycleQueries(queryClient)
       onUnexpectedError(err)
     },
   })

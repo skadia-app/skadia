@@ -182,6 +182,7 @@ async function renderPage({ retryProfile = false, withPin = false } = {}) {
   )
   // The first page of a run also compiles its code. On a busy machine that alone can take longer than a second.
   await waitFor(() => expect(mapOptions).toMatchObject({ center: [1, 2], zoom: 8 }), { timeout: 4000 })
+  return client
 }
 
 afterEach(() => {
@@ -265,7 +266,8 @@ it('ignores a stale track preview and keeps the editor active while the planner 
 })
 
 it('assigns direct and nearby drops exactly once, and asks before creating a distant location', async () => {
-  await renderPage({ withPin: true })
+  const client = await renderPage({ withPin: true })
+  client.setQueryData(['tag-activities', 'place'], [])
   map.emit('style.load')
   const canvas = map.getCanvas()
   const drop = (element: Element, x: number, ids: unknown) => {
@@ -279,6 +281,7 @@ it('assigns direct and nearby drops exactly once, and asks before creating a dis
   expect(assignActivitiesToTag).not.toHaveBeenCalled()
   drop(document.querySelector('[data-tag-id="place"]')!, 50, ['one'])
   await waitFor(() => expect(syncTagLocation).toHaveBeenCalledTimes(1))
+  expect(client.getQueryState(['tag-activities', 'place'])?.isInvalidated).toBe(true)
   drop(canvas, 55, ['two', 'three'])
   await waitFor(() => expect(syncTagLocation).toHaveBeenCalledTimes(2))
   expect(vi.mocked(assignActivitiesToTag).mock.calls).toEqual([

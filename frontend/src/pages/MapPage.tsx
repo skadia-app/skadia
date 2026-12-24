@@ -290,7 +290,6 @@ function LoadedMapPage() {
               <LocationTagPopup
                 key={tags.selectedLocationTag.id}
                 selectedLocationTag={tags.selectedLocationTag}
-                tagActivitiesVersion={tags.tagActivitiesVersion}
                 onClose={tags.closePopup}
               />
             )}

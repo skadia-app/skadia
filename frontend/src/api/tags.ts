@@ -203,6 +203,8 @@ export async function seedDefaultTags(): Promise<Tag[]> {
 
 export interface TagActivity {
   id: string
+  /** Every recording and part of the activity that carries the tag; not necessarily `id` itself. */
+  tagged_activity_ids: string[]
   title: string | null
   display_title?: string | null
   title_auto?: string | null
@@ -213,8 +215,11 @@ export interface TagActivity {
   timezone?: string | null
 }
 
+/** One row per activity, 50 at most. `Tag.activity_count` is the number of all of them. */
 export async function fetchTagActivities(tagId: string): Promise<TagActivity[]> {
-  return apiClient<TagActivity[]>(`/tags/${tagId}/activities`)
+  const activities = await apiClient<TagActivity[]>(`/tags/${tagId}/activities`)
+  // During an update, a server of the previous version may answer without the field.
+  return activities.map(act => ({ ...act, tagged_activity_ids: act.tagged_activity_ids ?? [act.id] }))
 }
 
 export interface TagActivityAssignmentOptions {

@@ -7,25 +7,26 @@ import { useModal } from '@/lib/modal'
 export function useTagMerge(tags: Tag[]) {
   const { t } = useTranslation()
   const { openModal } = useModal()
-  const [mergeSourceId, setMergeSourceId] = useState('')
-  const [mergeTargetId, setMergeTargetId] = useState('')
+  const [sourceId, setSourceId] = useState('')
+  const [targetId, setTargetId] = useState('')
   const [mergePreviewOpen, setMergePreviewOpen] = useState(false)
   const [mergeSuccess, setMergeSuccess] = useState<string | null>(null)
-  const mergeSrc = mergeSourceId ? tags.find(tag => tag.id === mergeSourceId) : undefined
-  const mergeTgt = mergeTargetId ? tags.find(tag => tag.id === mergeTargetId) : undefined
+  // A selected tag can disappear: a merge that reports an error may have happened all the same.
+  const mergeSrc = sourceId ? tags.find(tag => tag.id === sourceId) : undefined
+  const mergeTgt = targetId ? tags.find(tag => tag.id === targetId) : undefined
 
   function selectSource(id: string) {
-    setMergeSourceId(id)
+    setSourceId(id)
     setMergeSuccess(null)
   }
 
   function selectTarget(id: string) {
-    setMergeTargetId(id)
+    setTargetId(id)
     setMergeSuccess(null)
   }
 
   function openPreview() {
-    if (!mergeSourceId || !mergeTargetId) return
+    if (!mergeSrc || !mergeTgt) return
     setMergeSuccess(null)
     setMergePreviewOpen(true)
   }
@@ -33,8 +34,8 @@ export function useTagMerge(tags: Tag[]) {
   function onMerged(survivingTag: Tag) {
     setMergePreviewOpen(false)
     setMergeSuccess(t('tagsPage.merge.success', { tag: displayTagName(survivingTag, t) }))
-    setMergeSourceId('')
-    setMergeTargetId('')
+    setSourceId('')
+    setTargetId('')
   }
 
   function onUnexpectedError(err: unknown) {
@@ -49,8 +50,8 @@ export function useTagMerge(tags: Tag[]) {
   }
 
   return {
-    mergeSourceId,
-    mergeTargetId,
+    mergeSourceId: mergeSrc?.id ?? '',
+    mergeTargetId: mergeTgt?.id ?? '',
     mergeSrc,
     mergeTgt,
     mergeSuccess,

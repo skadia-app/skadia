@@ -781,7 +781,6 @@
       "fromActivities": "De actividades",
       "activityCount_one": "Actividad ({{count}})",
       "activityCount_other": "Actividades ({{count}})",
-      "noActivities": "Aún no hay actividades asignadas",
       "galleryCount_one": "Galería ({{count}} foto)",
       "galleryCount_other": "Galería ({{count}} fotos)",
       "chooseCoverPhoto": "Elegir foto como imagen de portada",
@@ -3913,7 +3912,12 @@
       "loading": "Cargando actividades...",
       "empty": "No hay actividades asignadas.",
       "removeFromTag": "Quitar del tag",
-      "showManage": "Mostrar / gestionar actividades"
+      "showManage": "Mostrar / gestionar actividades",
+      "limited": "{{shown}} de {{total}} actividades",
+      "removeFromAll": "Quitar el tag de todas las grabaciones de esta actividad",
+      "showInList": "Mostrar en la lista de actividades",
+      "noneCounted": "Ninguna actividad contada. Compruébalo en la lista de actividades",
+      "loadError": "No se pudieron cargar las actividades."
     },
     "merge": {
       "title": "Fusionar tags",

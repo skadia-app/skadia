@@ -5,6 +5,7 @@ const COMMUTE_RADIUS_M = 200
 import { haversineM } from '@/lib/geoUtils'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { setActivityDetail } from '@/lib/activityDetailCache'
+import { invalidateAfterTagAssignment } from '@/lib/tagInvalidation'
 import { useClickOutside } from '@/hooks/useClickOutside'
 import { fetchTags, createTag, unassignActivitiesFromTag, assignActivitiesToTag } from '@/api/tags'
 import { updateActivity } from '@/api/activities'
@@ -58,6 +59,9 @@ export default function TagsBadges({ tags, activityId, isVirtual, commuteContext
     return getTagBadgeStyle(fallbackColors[index % fallbackColors.length])
   }
 
+  // The change may be saved, but the answer with the current activity is missing.
+  const refreshAfterError = () => invalidateAfterTagAssignment(queryClient)
+
   const removeMut = useMutation({
     mutationFn: async ({ name: tagToRemove, tagId }: { name: string; tagId?: string }) => {
       // Read fresh data from cache to avoid stale closure over allTags.
@@ -76,8 +80,9 @@ export default function TagsBadges({ tags, activityId, isVirtual, commuteContext
     },
     onSuccess: updated => {
       setActivityDetail(queryClient, activityId, updated)
-      queryClient.invalidateQueries({ queryKey: ['tags'] })
+      invalidateAfterTagAssignment(queryClient, activityId)
     },
+    onError: refreshAfterError,
   })
 
   const addMut = useMutation({
@@ -98,6 +103,7 @@ export default function TagsBadges({ tags, activityId, isVirtual, commuteContext
     },
     onSuccess: (updated, { name: tagName, tagId }) => {
       setActivityDetail(queryClient, activityId, updated)
+      invalidateAfterTagAssignment(queryClient, activityId)
       setSearch('')
       setAddOpen(false)
 
@@ -122,6 +128,7 @@ export default function TagsBadges({ tags, activityId, isVirtual, commuteContext
         }
       }
     },
+    onError: refreshAfterError,
   })
 
   const createAndAddMut = useMutation({
@@ -132,10 +139,11 @@ export default function TagsBadges({ tags, activityId, isVirtual, commuteContext
     },
     onSuccess: updated => {
       setActivityDetail(queryClient, activityId, updated)
-      queryClient.invalidateQueries({ queryKey: ['tags'] })
+      invalidateAfterTagAssignment(queryClient, activityId)
       setSearch('')
       setAddOpen(false)
     },
+    onError: refreshAfterError,
   })
 
   // Close popover on click outside

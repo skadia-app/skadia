@@ -22,8 +22,15 @@ vi.mock('../CommuteModal', () => ({
   default: () => <div data-testid="commute-modal" />,
 }))
 
-function renderTags(tags: string[] = [], extraProps: Partial<React.ComponentProps<typeof TagsBadges>> = {}) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+function newClient() {
+  return new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+}
+
+function renderTags(
+  tags: string[] = [],
+  extraProps: Partial<React.ComponentProps<typeof TagsBadges>> = {},
+  client = newClient(),
+) {
   return render(
     <QueryClientProvider client={client}>
       <TagsBadges tags={tags} activityId="act-1" {...extraProps} />
@@ -34,7 +41,7 @@ function renderTags(tags: string[] = [], extraProps: Partial<React.ComponentProp
 describe('TagsBadges', () => {
   beforeEach(async () => {
     await i18n.changeLanguage('de')
-    vi.mocked(fetchTags).mockResolvedValue([])
+    vi.mocked(fetchTags).mockReset().mockResolvedValue([])
     vi.mocked(assignActivitiesToTag).mockClear()
     vi.mocked(unassignActivitiesFromTag).mockClear()
     vi.mocked(updateActivity).mockClear()
@@ -52,6 +59,49 @@ describe('TagsBadges', () => {
       expect(assignActivitiesToTag).toHaveBeenCalledWith('tag-new', ['act-1'])
       expect(updateActivity).toHaveBeenCalledWith('act-1', {})
     })
+  })
+
+  it.each(['add', 'remove'])(
+    'refreshes the counts and the other details after %s, not the written detail',
+    async change => {
+      vi.mocked(fetchTags).mockResolvedValue([
+        { id: 't-1', name: 'Tour', color: '#10b981', activity_count: 1 },
+      ] as Tag[])
+      const client = newClient()
+      for (const key of [
+        ['tag-activities', 't-1'],
+        ['activity', 'act-1'],
+        ['activity', 'second-device'],
+      ]) {
+        client.setQueryData(key, {})
+      }
+      renderTags(change === 'add' ? [] : ['Tour'], {}, client)
+      if (change === 'add') {
+        fireEvent.click(screen.getByTitle('Tag hinzufügen'))
+        fireEvent.click(await screen.findByRole('button', { name: /Tour/ }))
+      } else {
+        await waitFor(() => expect(client.getQueryData(['tags'])).toHaveLength(1))
+        fireEvent.click(screen.getByRole('button', { name: /Tour/ }))
+      }
+
+      await waitFor(() => expect(client.getQueryState(['tag-activities', 't-1'])?.isInvalidated).toBe(true))
+      expect(fetchTags).toHaveBeenCalledTimes(2)
+      expect(client.getQueryState(['activity', 'second-device'])?.isInvalidated).toBe(true)
+      expect(client.getQueryState(['activity', 'act-1'])?.isInvalidated).toBe(false)
+    },
+  )
+
+  it('refreshes the counts if the server answers with an error, as the change may be saved', async () => {
+    vi.mocked(fetchTags).mockResolvedValue([{ id: 't-1', name: 'Tour', color: '#10b981', activity_count: 1 }] as Tag[])
+    vi.mocked(unassignActivitiesFromTag).mockRejectedValueOnce(new Error('activities unassigned, but an update failed'))
+    const client = newClient()
+    client.setQueryData(['activity', 'act-1'], {})
+    renderTags(['Tour'], {}, client)
+    await waitFor(() => expect(client.getQueryData(['tags'])).toHaveLength(1))
+    fireEvent.click(screen.getByRole('button', { name: /Tour/ }))
+
+    await waitFor(() => expect(client.getQueryState(['activity', 'act-1'])?.isInvalidated).toBe(true))
+    expect(fetchTags).toHaveBeenCalledTimes(2)
   })
 
   it('uses system_code for virtual lock, commute modal trigger, and localized display labels without hijacking custom tags', async () => {

@@ -781,7 +781,6 @@
       "fromActivities": "Aus Aktivitäten",
       "activityCount_one": "Aktivität ({{count}})",
       "activityCount_other": "Aktivitäten ({{count}})",
-      "noActivities": "Noch keine Aktivitäten zugeordnet",
       "galleryCount_one": "Galerie ({{count}} Foto)",
       "galleryCount_other": "Galerie ({{count}} Fotos)",
       "chooseCoverPhoto": "Foto als Titelbild wählen",
@@ -3913,7 +3912,12 @@
       "loading": "Lade Aktivitäten...",
       "empty": "Keine Aktivitäten zugeordnet.",
       "removeFromTag": "Vom Tag entfernen",
-      "showManage": "Aktivitäten anzeigen / verwalten"
+      "showManage": "Aktivitäten anzeigen / verwalten",
+      "limited": "{{shown}} von {{total}} Aktivitäten",
+      "removeFromAll": "Tag von allen Aufzeichnungen dieser Aktivität entfernen",
+      "showInList": "In der Aktivitätenliste anzeigen",
+      "noneCounted": "Keine gezählte Aktivität. In der Aktivitätenliste nachsehen",
+      "loadError": "Aktivitäten konnten nicht geladen werden."
     },
     "merge": {
       "title": "Tags fusionieren",

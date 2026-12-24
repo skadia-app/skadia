@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { createTag, assignActivitiesToTag, syncTagLocation } from '../api/tags'
+import { invalidateAfterTagAssignment } from '@/lib/tagInvalidation'
 
 interface CreateLocationTagParams {
   name: string
@@ -33,9 +34,8 @@ export function useCreateLocationTag() {
 
       return tag
     },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['tags'] })
-      qc.invalidateQueries({ queryKey: ['activities'] })
+    onSettled: () => {
+      invalidateAfterTagAssignment(qc)
       qc.invalidateQueries({ queryKey: ['unlocated-activities'] })
     },
   })

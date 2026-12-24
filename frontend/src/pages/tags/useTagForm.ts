@@ -4,7 +4,7 @@ import { ApiError } from '@/api/client'
 import { createTag, updateTag, upsertTagZone, deleteTagZone, type Tag } from '@/api/tags'
 import { getTagTextColor } from '@/lib/tagUtils'
 import { DEFAULT_TAG_COLOR, safeCssColor } from '@/lib/cssColor'
-import { invalidateTagLifecycleQueries } from './invalidateTagLifecycleQueries'
+import { invalidateTagLifecycleQueries } from '@/lib/tagInvalidation'
 import { useTagLocation } from './useTagLocation'
 
 export const colorPalette = [

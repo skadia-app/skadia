@@ -79,3 +79,8 @@ export function resolveTagByIdOrName<T extends ResolvableTag>(
 export function isSystemModifierTag(tag: { is_system?: boolean; system_code?: string | null } | undefined): boolean {
   return Boolean(tag && tag.is_system === true && tag.system_code)
 }
+
+/** The activity list filtered by one tag. */
+export function activitiesWithTagPath(tagId: string): string {
+  return `/activities?${new URLSearchParams({ include_tags: tagId })}`
+}
