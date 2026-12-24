@@ -3,6 +3,7 @@ package analytics
 import (
 	"math"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
@@ -79,10 +80,11 @@ func calculateStreaks(days []time.Time, today time.Time, start func(time.Time) t
 }
 
 // calculateDayStreaks returns the current and the longest streak of days with an
-// activity, and the last 20 streaks for the chart.
+// activity, and the 20 longest streaks for the chart, the longest first.
 func calculateDayStreaks(days []time.Time, today time.Time) (current, longest int, history []streakPeriod) {
 	current, longest, history = calculateStreaks(days, today, func(day time.Time) time.Time { return day }, 1)
-	return current, longest, history[max(0, len(history)-20):]
+	slices.SortStableFunc(history, func(a, b streakPeriod) int { return b.Count - a.Count })
+	return current, longest, history[:min(20, len(history))]
 }
 
 // calculateWeekStreaks returns the current and the longest streak of weeks, from

@@ -242,6 +242,19 @@ func TestCalculateWeekStreaks(t *testing.T) {
 	}
 }
 
+// A long streak stays in the history, however many short ones follow it.
+func TestStreakHistoryHasTheLongest(t *testing.T) {
+	first := daySeq("2026-01-01")[0]
+	days := []time.Time{first, first.AddDate(0, 0, 1), first.AddDate(0, 0, 2)}
+	for i := range 25 {
+		days = append(days, first.AddDate(0, 0, 10+2*i))
+	}
+	_, longest, history := calculateDayStreaks(days, first)
+	if want := (streakPeriod{From: "2026-01-01", To: "2026-01-03", Count: 3}); longest != 3 || len(history) != 20 || history[0] != want {
+		t.Errorf("longest = %d, history = %v; want 20 streaks, first %v", longest, history, want)
+	}
+}
+
 func TestCurrentStreaks(t *testing.T) {
 	days := daySeq("2026-06-05", "2026-06-06", "2026-06-07") // Friday to Sunday
 	for _, tt := range []struct {
