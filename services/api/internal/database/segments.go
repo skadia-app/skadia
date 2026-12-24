@@ -145,7 +145,7 @@ func (db *DB) GetSpatialCandidateSegments(ctx context.Context, activityID, userI
 		 AND cep.activity_trait_bucket_key = $3
 		 AND cep.match_allowed = true
 		CROSS JOIN near
-		WHERE ` + visibleSegmentExportSQL("s", "$2") + `
+		WHERE ` + visibleSegmentAccessSQL("s", "$2", "false") + `
 		  AND sv.track IS NOT NULL
 		  AND ` + segmentNearBoxesSQL("sv.track", "near.box", "near.wrapped_box") + `
 		  AND ST_DWithin(near.track_full::geography, sv.track::geography, ` + fmt.Sprint(segmentNearDistanceM) + `)`
@@ -198,7 +198,7 @@ func (db *DB) GetCheckpointCandidateSegments(ctx context.Context, activityID, us
 		JOIN activity_tracks at ON at.activity_id = $1
 		WHERE s.course_kind = 'checkpoint_sequence'
 		  AND ($5::uuid[] IS NULL OR s.id = ANY($5))
-		  AND ` + visibleSegmentExportSQL("s", "$2") + `
+		  AND ` + visibleSegmentAccessSQL("s", "$2", "false") + `
 		  AND at.track_full IS NOT NULL
 		  AND NOT EXISTS (
 		      SELECT 1

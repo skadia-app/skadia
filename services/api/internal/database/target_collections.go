@@ -768,21 +768,11 @@ func (db *DB) listTargetCollectionMembers(ctx context.Context, collectionID, use
 		           WHEN m.member_id IS NULL THEN m.membership_visibility = 'public_safe'
 		           WHEN m.member_kind IN ('place', 'region') THEN (
 		               obj.object_id IS NOT NULL
-		               AND (
-		                   obj.visibility = 'public'
-		                   OR obj.owner_user_id = $2::uuid
-		                   OR (obj.visibility = 'shared' AND obj.access_scope_id = ANY($3::uuid[]))
-		                   OR `+governanceTargetVisibleSQL("obj.object_kind", "obj.object_id", "$2::uuid")+`
-		               )
+		               AND `+visibleTargetObjectSQL("obj", "$2::uuid", "false", "$3::uuid[]")+`
 		           )
 		           WHEN m.member_kind = 'collection' THEN (
 		               child.collection_id IS NOT NULL
-		               AND (
-		                   child.visibility = 'public'
-		                   OR child.owner_user_id = $2::uuid
-		                   OR (child.visibility = 'shared' AND child.access_scope_id = ANY($3::uuid[]))
-		                   OR `+governanceTargetVisibleSQL("'collection'", "child.collection_id", "$2::uuid")+`
-		               )
+		               AND `+visibleTargetCollectionSQL("child", "$2::uuid", "false", "$3::uuid[]")+`
 		           )
 		           WHEN m.member_kind = 'course' THEN (
 		               course.id IS NOT NULL
@@ -867,16 +857,11 @@ func targetObjectVisibleByProjection(ctx context.Context, db *DB, kind, id, user
 	if err := db.Pool.QueryRow(ctx, `
 		SELECT EXISTS (
 			SELECT 1
-			FROM target_object_search_projection
-			WHERE object_kind = $1
-			  AND object_id = $2
-			  AND archived_at IS NULL
-			  AND (
-				visibility = 'public'
-				OR owner_user_id = $3::uuid
-				OR (visibility = 'shared' AND access_scope_id = ANY($4::uuid[]))
-				OR `+governanceTargetVisibleSQL("object_kind", "object_id", "$3::uuid")+`
-			  )
+			FROM target_object_search_projection obj
+			WHERE obj.object_kind = $1
+			  AND obj.object_id = $2
+			  AND obj.archived_at IS NULL
+			  AND `+visibleTargetObjectSQL("obj", "$3::uuid", "false", "$4::uuid[]")+`
 		)
 	`, kind, id, userArg, visibleScopes).Scan(&exists); err != nil {
 		return false, err
@@ -893,15 +878,10 @@ func targetCollectionVisibleBySummary(ctx context.Context, db *DB, id, userID st
 	if err := db.Pool.QueryRow(ctx, `
 		SELECT EXISTS (
 			SELECT 1
-			FROM target_collection_summary_projection
-			WHERE collection_id = $1
-			  AND archived_at IS NULL
-			  AND (
-				visibility = 'public'
-				OR owner_user_id = $2::uuid
-				OR (visibility = 'shared' AND access_scope_id = ANY($3::uuid[]))
-				OR `+governanceTargetVisibleSQL("'collection'", "collection_id", "$2::uuid")+`
-			  )
+			FROM target_collection_summary_projection c
+			WHERE c.collection_id = $1
+			  AND c.archived_at IS NULL
+			  AND `+visibleTargetCollectionSQL("c", "$2::uuid", "false", "$3::uuid[]")+`
 		)
 	`, id, userArg, visibleScopes).Scan(&exists); err != nil {
 		return false, err
@@ -1062,21 +1042,8 @@ func targetCollectionVisibilityWhere(alias string, params model.ListTargetCollec
 		userArg = strings.TrimSpace(params.UserID)
 	}
 	args := []any{userArg, params.IsAdmin, params.VisibleAccessScopeIDs}
-	base := fmt.Sprintf(`(
-		%[1]s.visibility = 'public'
-		OR $2::boolean = true
-		OR (%[1]s.owner_user_id = $1::uuid)
-		OR (%[1]s.visibility = 'shared' AND %[1]s.access_scope_id = ANY($3::uuid[]))
-		OR `+governanceTargetVisibleSQL("'collection'", alias+".collection_id", "$1::uuid")+`
-	)`, alias)
-	switch strings.TrimSpace(params.VisibilityMode) {
-	case "", "visible", "all":
-		return args, base
-	case "public", "shared", "private":
-		return args, fmt.Sprintf("(%s.visibility = '%s' AND %s)", alias, strings.TrimSpace(params.VisibilityMode), base)
-	default:
-		return args, "FALSE"
-	}
+	visible := visibleTargetCollectionSQL(alias, "$1::uuid", "$2::boolean", "$3::uuid[]")
+	return args, targetVisibilityModeSQL(alias, params.VisibilityMode, visible)
 }
 
 func redactTargetCollectionForViewer(collection *model.TargetCollection, params model.ListTargetCollectionsParams) {

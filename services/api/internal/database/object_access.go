@@ -477,34 +477,38 @@ func (db *DB) ResolveVisibleAccessScopes(ctx context.Context, viewerUserID strin
 	return ids, nil
 }
 
-func visibleSegmentAccessSQL(alias, userExpr, adminExpr string) string {
-	return visibleSegmentAccessWithScopesSQL(alias, userExpr, adminExpr, "")
-}
-
-func visibleSegmentAccessWithScopesSQL(alias, userExpr, adminExpr, resolvedScopesExpr string) string {
-	grantExpr := fmt.Sprintf(`EXISTS (
+// viewGrantSQL holds if the user has a grant to view the access scope. Scopes
+// opened by a link are resolved beforehand (ResolveVisibleAccessScopes).
+func viewGrantSQL(scopeExpr, userExpr string) string {
+	return fmt.Sprintf(`EXISTS (
 		SELECT 1
 		FROM object_access_scopes oas
 		JOIN object_access_grants oag ON oag.access_scope_id = oas.id
-		WHERE oas.id = %s.access_scope_id
+		WHERE oas.id = %s
 		  AND oas.revoked_at IS NULL
 		  AND oag.revoked_at IS NULL
 		  AND oag.permission = 'view'
 		  AND oag.principal_kind = 'user'
 		  AND oag.principal_user_id = %s
-	)`, alias, userExpr)
-	if strings.TrimSpace(resolvedScopesExpr) != "" {
-		grantExpr += fmt.Sprintf(" OR %s.access_scope_id = ANY(%s)", alias, resolvedScopesExpr)
-	}
-	return visibleSegmentAccessWithGrantSQL(alias, userExpr, adminExpr, grantExpr)
+	)`, scopeExpr, userExpr)
+}
+
+func visibleSegmentAccessSQL(alias, userExpr, adminExpr string) string {
+	return visibleSegmentAccessWithScopesSQL(alias, userExpr, adminExpr, "")
+}
+
+func visibleSegmentAccessWithScopesSQL(alias, userExpr, adminExpr, resolvedScopesExpr string) string {
+	return segmentAccessSQL(alias, userExpr, adminExpr,
+		sharedSegmentSQL(alias, segmentGrantSQL(alias, userExpr, resolvedScopesExpr)))
 }
 
 // readableSegmentSQL decides who may read a segment and lists the courses and
 // route publications in collections: visible access as above, or a governance
 // permission on the course. userExpr must have type uuid.
 func readableSegmentSQL(alias, userExpr, adminExpr, resolvedScopesExpr string) string {
-	return "(" + visibleSegmentAccessWithScopesSQL(alias, userExpr, adminExpr, resolvedScopesExpr) +
-		" OR " + governanceTargetVisibleSQL("'course'", alias+".id", userExpr) + ")"
+	return segmentAccessSQL(alias, userExpr, adminExpr,
+		sharedSegmentSQL(alias, segmentGrantSQL(alias, userExpr, resolvedScopesExpr)),
+		governanceTargetVisibleSQL("'course'", alias+".id", userExpr))
 }
 
 // VisibleSegmentAccessForCurrentUserSQL applies segment visibility for a
@@ -514,71 +518,36 @@ func readableSegmentSQL(alias, userExpr, adminExpr, resolvedScopesExpr string) s
 // the application pool, without direct reads of the access-control tables.
 // alias must be a trusted SQL identifier, never user input.
 func VisibleSegmentAccessForCurrentUserSQL(alias string) string {
-	return visibleSegmentAccessWithGrantSQL(
+	return segmentAccessSQL(
 		alias,
 		"NULLIF(current_setting('app.current_user_id', true), '')::uuid",
 		"false",
-		fmt.Sprintf("public.skadia_current_user_can_view_access_scope(%s.access_scope_id)", alias),
+		sharedSegmentSQL(alias, fmt.Sprintf("public.skadia_current_user_can_view_access_scope(%s.access_scope_id)", alias)),
 	)
 }
 
-func visibleSegmentAccessWithGrantSQL(alias, userExpr, adminExpr, grantExpr string) string {
+// segmentAccessSQL is the one rule for who sees a segment: its owner, an
+// administrator, everyone if it is public, and those for whom one of the
+// grants holds.
+func segmentAccessSQL(alias, userExpr, adminExpr string, grants ...string) string {
 	return fmt.Sprintf(`(
-		%s.visibility = 'public'
-		OR %s.created_by = %s
-		OR %s = true
-		OR (
-			%s.visibility = 'shared'
-			AND (%s)
-		)
-	)`, alias, alias, userExpr, adminExpr, alias, grantExpr)
+		%[1]s.created_by = %[2]s
+		OR %[3]s = true
+		OR %[1]s.visibility = 'public'
+		OR %[4]s
+	)`, alias, userExpr, adminExpr, strings.Join(grants, " OR "))
 }
 
-func sharedSegmentAccessWithScopesSQL(alias, userExpr, adminExpr, resolvedScopesExpr string) string {
-	scopeClause := ""
+func sharedSegmentSQL(alias, grantExpr string) string {
+	return fmt.Sprintf("(%s.visibility = 'shared' AND (%s))", alias, grantExpr)
+}
+
+func segmentGrantSQL(alias, userExpr, resolvedScopesExpr string) string {
+	grant := viewGrantSQL(alias+".access_scope_id", userExpr)
 	if strings.TrimSpace(resolvedScopesExpr) != "" {
-		scopeClause = fmt.Sprintf(" OR %s.access_scope_id = ANY(%s)", alias, resolvedScopesExpr)
+		grant += fmt.Sprintf(" OR %s.access_scope_id = ANY(%s)", alias, resolvedScopesExpr)
 	}
-	return fmt.Sprintf(`(
-		%s.visibility = 'shared'
-		AND (
-			%s.created_by = %s
-			OR %s = true
-			OR EXISTS (
-				SELECT 1
-				FROM object_access_scopes oas
-				JOIN object_access_grants oag ON oag.access_scope_id = oas.id
-				WHERE oas.id = %s.access_scope_id
-				  AND oas.revoked_at IS NULL
-				  AND oag.revoked_at IS NULL
-				  AND oag.permission = 'view'
-				  AND oag.principal_kind = 'user'
-				  AND oag.principal_user_id = %s
-			)
-			%s
-		)
-	)`, alias, alias, userExpr, adminExpr, alias, userExpr, scopeClause)
-}
-
-func visibleSegmentExportSQL(alias, userExpr string) string {
-	return fmt.Sprintf(`(
-		%s.visibility = 'public'
-		OR %s.created_by = %s
-		OR (
-			%s.visibility = 'shared'
-			AND EXISTS (
-				SELECT 1
-				FROM object_access_scopes oas
-				JOIN object_access_grants oag ON oag.access_scope_id = oas.id
-				WHERE oas.id = %s.access_scope_id
-				  AND oas.revoked_at IS NULL
-				  AND oag.revoked_at IS NULL
-				  AND oag.permission = 'view'
-				  AND oag.principal_kind = 'user'
-				  AND oag.principal_user_id = %s
-			)
-		)
-	)`, alias, alias, userExpr, alias, alias, userExpr)
+	return grant
 }
 
 func validateSegmentAccessScopePair(visibility string, accessScopeID *string) error {

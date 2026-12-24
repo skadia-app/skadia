@@ -1239,17 +1239,7 @@ func (db *DB) canReadOverlayRow(ctx context.Context, userID, subjectKind, subjec
 		}
 		var exists bool
 		if err := db.Pool.QueryRow(ctx, `
-			SELECT EXISTS (
-				SELECT 1
-				FROM object_access_scopes s
-				JOIN object_access_grants g ON g.access_scope_id = s.id
-				WHERE s.id = $1
-				  AND s.revoked_at IS NULL
-				  AND g.revoked_at IS NULL
-				  AND g.permission = 'view'
-				  AND g.principal_kind = 'user'
-				  AND g.principal_user_id = $2
-			)
+			SELECT `+viewGrantSQL("$1", "$2")+`
 		`, *accessScopeID, userID).Scan(&exists); err != nil {
 			return false, err
 		}

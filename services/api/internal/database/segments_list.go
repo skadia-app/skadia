@@ -229,43 +229,31 @@ LEFT JOIN checkpoint_course_projection cp ON cp.segment_id = s.id`
 }
 
 func (q *segmentListQuery) visibility(p model.ListSegmentsParams) string {
-	// Bind each optional argument once, and only when its clause is present.
-	admin := ""
-	adminExpr := func() string {
-		if admin == "" {
-			admin = q.args.bind(p.IsAdmin)
-		}
-		return admin
+	admin := q.args.bind(p.IsAdmin)
+	scopes := "NULL::uuid[]"
+	if len(p.VisibleAccessScopeIDs) > 0 {
+		scopes = q.args.bind(p.VisibleAccessScopeIDs) + "::uuid[]"
 	}
-	scopes := ""
-	scopesExpr := func() string {
-		if len(p.VisibleAccessScopeIDs) == 0 {
-			return "NULL::uuid[]"
-		}
-		if scopes == "" {
-			scopes = q.args.bind(p.VisibleAccessScopeIDs) + "::uuid[]"
-		}
-		return scopes
-	}
+	readable := readableSegmentSQL("s", "$1::uuid", admin, scopes)
 	if p.VisibilityFilter == "" {
-		return readableSegmentSQL("s", "$1::uuid", adminExpr(), scopesExpr())
+		return readable
 	}
-	governance := governanceTargetVisibleSQL("'course'", "s.id", "$1::uuid")
 	var parts []string
 	for token := range strings.SplitSeq(p.VisibilityFilter, ",") {
 		switch strings.TrimSpace(token) {
 		case "public":
 			parts = append(parts, "s.visibility = 'public'")
 		case "private":
-			parts = append(parts, "(s.visibility = 'private' AND (s.created_by = $1 OR "+adminExpr()+" = true OR "+governance+"))")
+			parts = append(parts, "s.visibility = 'private'")
 		case "shared":
-			parts = append(parts, "("+sharedSegmentAccessWithScopesSQL("s", "$1", adminExpr(), scopesExpr())+" OR "+governance+")")
+			// A governance permission counts as shared, too.
+			parts = append(parts, "s.visibility = 'shared' OR "+governanceTargetVisibleSQL("'course'", "s.id", "$1::uuid"))
 		}
 	}
 	if len(parts) == 0 {
-		return "FALSE"
+		parts = []string{"FALSE"}
 	}
-	return "(" + strings.Join(parts, " OR ") + ")"
+	return "((" + strings.Join(parts, " OR ") + ") AND " + readable + ")"
 }
 
 func (q *segmentListQuery) in(values []string) string {

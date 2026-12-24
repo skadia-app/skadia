@@ -230,7 +230,7 @@ func similarSegmentExistsTx(ctx context.Context, tx pgx.Tx, userID, sportGroup, 
 			JOIN segment_versions candidate ON `+segmentTracksNearSQL("candidate.track", "imported.track")+`
 			JOIN segments s ON s.id = candidate.segment_id
 			`+activeCourseGPSV1VersionLateral("JOIN", "s.id", "CURRENT_TIMESTAMP", "id, track")+`
-			WHERE `+visibleSegmentExportSQL("s", "$1")+`
+			WHERE `+visibleSegmentAccessSQL("s", "$1", "false")+`
 			  AND s.segment_type = 'standard' AND s.sport_group = $2 AND s.allowed_predicates IS NULL
 			  AND candidate.id = sv.id
 			  AND abs(ST_Length(sv.track::geography) - imported.length_m) <= $5 * imported.length_m
