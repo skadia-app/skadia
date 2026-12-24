@@ -97,8 +97,8 @@ const heldSessionLocksSQL = `
 // AnySessionLockHeld.
 const HeldSessionLockKeysSQL = `SELECT held.key FROM (` + heldSessionLocksSQL + `) held`
 
-// sessionLockQuerier is the part of a connection or a pool that
-// AnySessionLockHeld needs.
+// sessionLockQuerier is the part of a connection or a pool that reads one
+// row.
 type sessionLockQuerier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
