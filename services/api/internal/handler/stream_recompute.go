@@ -573,8 +573,7 @@ func (h *Handler) recomputeFromPoints(ctx context.Context, act *model.Activity) 
 	if err != nil {
 		moduleErrs = append(moduleErrs, err)
 	}
-	sportType, subType := segmentMatchSportTupleForReprocess(nil, act)
-	if err := MatchActivitySegments(ctx, h.DB, activityID, userID, sportType, subType, act.GearID, act.StartedAt); err != nil {
+	if err := MatchActivitySegments(ctx, h.DB, activityID, userID); err != nil {
 		moduleErrs = append(moduleErrs, err)
 	}
 	if err := DetectAndStoreLaps(ctx, h.DB, activityID, userID); err != nil {

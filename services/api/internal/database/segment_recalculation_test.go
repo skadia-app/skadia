@@ -552,6 +552,9 @@ func TestSegmentChangeWaitsForRecalculatedActivity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(context.Background()) //nolint:errcheck
+	if err := LockSegmentEffortReplacementTx(t.Context(), tx, activityID, userID); err != nil {
+		t.Fatalf("LockSegmentEffortReplacementTx: %v", err)
+	}
 	if err := ValidateSegmentRecalculationActivityClaimTx(t.Context(), tx, *claim); err != nil {
 		t.Fatalf("ValidateSegmentRecalculationActivityClaimTx: %v", err)
 	}

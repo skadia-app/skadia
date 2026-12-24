@@ -89,7 +89,8 @@ var contentReadersWithoutRule = map[string]contentReaderClass{
 	"internal/database/segments.go:GetCheckpointCandidateSegments":                             contentUpkeep,
 	"internal/database/segments_leaderboard.go:UpdateSegmentEffortRanksTx":                     contentUpkeep,
 	"internal/database/segments_effort_writes.go:ImportedLiftSegmentIDs":                       contentUpkeep,
-	"internal/database/segments_effort_writes.go:GetAffectedSegmentIDs":                        contentUpkeep,
+	"internal/database/segments_effort_writes.go:affectedSegmentIDs":                           contentUpkeep,
+	"internal/database/segment_match_store.go:lockSegmentsOfEffortsTx":                         contentUpkeep,
 	"internal/database/segments_lifts.go:findOrCreateImportedLiftSegment":                      contentUpkeep,
 	"internal/database/target_collections.go:rebuildTargetCollectionSummariesTx":               contentUpkeep,
 	"internal/database/target_places_regions.go:rebuildTargetPlaceProjectionTx":                contentUpkeep,
@@ -119,7 +120,6 @@ var contentReadersWithoutRule = map[string]contentReaderClass{
 	"internal/database/segments.go:GetSegmentEndpointsBatch":                                   contentUpkeep,
 	"internal/database/segments.go:segmentVersionsNearSQL":                                     contentUpkeep,
 	"internal/database/segments_lifts.go:ensureImportedLiftSegment":                            contentUpkeep,
-	"internal/handler/segments_recompute.go:RecomputeEffortsForActivity":                       contentUpkeep,
 }
 
 // contentRuleFunc are the functions that contain the rule for deleted accounts.

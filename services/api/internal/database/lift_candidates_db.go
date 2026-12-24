@@ -116,7 +116,7 @@ func getLiftCandidates(ctx context.Context, tx pgx.Tx, activityID string, filter
 // lockActivityOfLiftTx locks the activity of a lift candidate of the user, or
 // returns pgx.ErrNoRows. Every change of lifts locks in the same order, so that
 // two of them cannot block each other: the activity, the efforts
-// (LockSegmentEffortReplacementTx) where it replaces them, then the candidates.
+// (LockImportedLiftEffortsTx) where it replaces them, then the candidates.
 func lockActivityOfLiftTx(ctx context.Context, tx pgx.Tx, userID, candidateID string) error {
 	var one int
 	return tx.QueryRow(ctx, `

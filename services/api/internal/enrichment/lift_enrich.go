@@ -347,7 +347,7 @@ func replaceStreamLifts(
 	if err != nil {
 		return liftResult{}, err
 	}
-	liftsBefore, err := cleanupLiftDetectionTx(ctx, tx, userID, activityID, false)
+	liftsBefore, err := cleanupLiftDetectionTx(ctx, tx, userID, activityID, false, osmCandidates)
 	if err != nil {
 		return liftResult{}, err
 	}
@@ -503,7 +503,7 @@ func clearStreamLifts(ctx context.Context, db *database.DB, userID, activityID s
 		return liftResult{}, fmt.Errorf("enrichStreamLifts: both-off begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
-	segmentIDs, err := cleanupLiftDetectionTx(ctx, tx, userID, activityID, true)
+	segmentIDs, err := cleanupLiftDetectionTx(ctx, tx, userID, activityID, true, nil)
 	if err != nil {
 		return liftResult{}, err
 	}
@@ -598,18 +598,20 @@ func keepLiftReviewTx(ctx context.Context, tx pgx.Tx, activityID string, known [
 
 // cleanupLiftDetectionTx removes derived lift rows while preserving rejected
 // audit decisions and returns the lifts from map data that lost efforts. The
-// caller owns the transaction and activity advisory lock.
-func cleanupLiftDetectionTx(ctx context.Context, tx pgx.Tx, userID, activityID string, bothOff bool) ([]string, error) {
+// caller owns the transaction and activity advisory lock, and stores efforts on
+// no other lifts than the candidates.
+func cleanupLiftDetectionTx(ctx context.Context, tx pgx.Tx, userID, activityID string, bothOff bool, candidates []lifts.OSMLiftCandidate) ([]string, error) {
 	prefix := "enrichStreamLifts: "
 	rejectedLabel := "rejected audit"
 	if bothOff {
 		prefix += "both-off "
 		rejectedLabel = "rejected"
 	}
-	if err := database.LockSegmentEffortReplacementTx(ctx, tx, activityID, userID); err != nil {
-		return nil, fmt.Errorf("%s%w", prefix, err)
+	stored := make([]string, len(candidates))
+	for i, c := range candidates {
+		stored[i] = c.SegmentID
 	}
-	segmentIDs, err := database.ImportedLiftSegmentIDs(ctx, tx, activityID)
+	segmentIDs, err := database.LockImportedLiftEffortsTx(ctx, tx, activityID, userID, stored...)
 	if err != nil {
 		return nil, fmt.Errorf("%s%w", prefix, err)
 	}

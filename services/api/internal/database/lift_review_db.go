@@ -249,7 +249,8 @@ func (db *DB) RecalculateActivityLifts(ctx context.Context, userID, activityID s
 
 	// After the activity row, like the writers of tracks, and before the
 	// candidates and efforts, like the lift detection.
-	if err := LockSegmentEffortReplacementTx(ctx, tx, activityID, userID); err != nil {
+	liftIDs, err := LockImportedLiftEffortsTx(ctx, tx, activityID, userID)
+	if err != nil {
 		return fmt.Errorf("recalculate activity lifts: %w", err)
 	}
 
@@ -264,10 +265,6 @@ func (db *DB) RecalculateActivityLifts(ctx context.Context, userID, activityID s
 	// Hard-DELETE coupled lift segment_efforts. Mirrors the join shape used
 	// in enrichStreamLifts (lift_enrich.go) so re-enrichment runs against
 	// an empty slate.
-	liftIDs, err := ImportedLiftSegmentIDs(ctx, tx, activityID)
-	if err != nil {
-		return fmt.Errorf("recalculate activity lifts: %w", err)
-	}
 	if _, err := tx.Exec(ctx, `
 		DELETE FROM segment_efforts se
 		USING segments s

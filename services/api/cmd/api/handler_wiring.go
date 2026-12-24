@@ -139,11 +139,7 @@ func wireImporter(h *handler.Handler, cfg *config.Config, settingsStore *setting
 	}
 	// The importer waits for both sources before evaluating enrichment rules.
 	importSvc.SegmentMatcher = func(ctx context.Context, act *model.Activity) (error, error) {
-		var sub string
-		if act.SubType != nil {
-			sub = *act.SubType
-		}
-		matchErr := handler.MatchActivitySegments(ctx, db, act.ID, act.UserID, act.SportType, sub, act.GearID, act.StartedAt)
+		matchErr := handler.MatchActivitySegments(ctx, db, act.ID, act.UserID)
 		return matchErr, handler.DetectAndStoreLaps(ctx, db, act.ID, act.UserID)
 	}
 	importSvc.PostImportHook = h.MaybeTriggerFusionQueueCompute

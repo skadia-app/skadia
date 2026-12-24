@@ -159,7 +159,7 @@ func TestEffectiveConsumersAgree(t *testing.T) {
 	if err := e.h.DB.EnsureActivityTrack(e.ctx, id); err != nil {
 		t.Fatalf("EnsureActivityTrack: %v", err)
 	}
-	if err := MatchActivitySegments(e.ctx, e.h.DB, id, e.userID, "running", "", nil, rvtStart); err != nil {
+	if err := MatchActivitySegments(e.ctx, e.h.DB, id, e.userID); err != nil {
 		t.Fatalf("match segments: %v", err)
 	}
 	var avg *float64

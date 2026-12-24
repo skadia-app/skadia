@@ -191,7 +191,7 @@ func (e *rvtEnv) srDirect(id string) {
 	}); err != nil {
 		e.t.Fatalf("RunStreamEnrichment: %v", err)
 	}
-	if err := MatchActivitySegments(e.ctx, e.h.DB, id, e.userID, "running", "", nil, rvtStart); err != nil {
+	if err := MatchActivitySegments(e.ctx, e.h.DB, id, e.userID); err != nil {
 		e.t.Fatalf("match segments: %v", err)
 	}
 	if err := DetectAndStoreLaps(e.ctx, e.h.DB, id, e.userID); err != nil {

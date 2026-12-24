@@ -136,7 +136,14 @@ func segmentEffortEligibilityPolicyVersion(e *model.SegmentEffort) int {
 // activity's segment efforts. segment_efforts has UUID primary keys, so without
 // this lock concurrent matcher runs for the same activity can interleave and
 // recreate logical duplicates.
+//
+// The activity comes first: whoever changes or deletes it holds its row before
+// anything else. The lock is as strong as an update of the row needs, because
+// two transactions that both strengthen a weaker one block each other.
 func LockSegmentEffortReplacementTx(ctx context.Context, tx pgx.Tx, activityID, userID string) error {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM activities WHERE id = $1 FOR NO KEY UPDATE`, activityID); err != nil {
+		return fmt.Errorf("lock activity of segment efforts: %w", err)
+	}
 	if err := LockZonesForEffortsTx(ctx, tx, userID); err != nil {
 		return err
 	}
@@ -181,12 +188,31 @@ func ImportedLiftSegmentIDs(ctx context.Context, q Querier, activityID string) (
 	return ids, nil
 }
 
+// LockImportedLiftEffortsTx prepares tx for removing the efforts of an activity
+// on lifts imported from map data and for storing some on the lifts in stored.
+// The locks have the order of StoreSegmentMatch. It returns the lifts on which
+// the activity has current efforts.
+func LockImportedLiftEffortsTx(ctx context.Context, tx pgx.Tx, activityID, userID string, stored ...string) ([]string, error) {
+	if err := LockSegmentEffortReplacementTx(ctx, tx, activityID, userID); err != nil {
+		return nil, err
+	}
+	liftIDs, err := ImportedLiftSegmentIDs(ctx, tx, activityID)
+	if err != nil {
+		return nil, err
+	}
+	return liftIDs, lockSegmentsOfEffortsTx(ctx, tx, slices.Concat(liftIDs, stored))
+}
+
 // GetAffectedSegmentIDs returns the segments with current efforts of the
 // activity. Ordinary matching asks without imported lifts, whose efforts belong
 // to the lift detection.
 func (db *DB) GetAffectedSegmentIDs(ctx context.Context, activityID string, withImportedLifts bool) ([]string, error) {
-	rows, err := db.Pool.Query(ctx,
-		`SELECT DISTINCT se.segment_id
+	return affectedSegmentIDs(ctx, db.Pool, activityID, withImportedLifts)
+}
+
+func affectedSegmentIDs(ctx context.Context, q Querier, activityID string, withImportedLifts bool) ([]string, error) {
+	rows, err := q.Query(ctx,
+		`SELECT DISTINCT se.segment_id::text
 		 FROM segment_efforts se
 		 JOIN segments s ON s.id = se.segment_id
 		 WHERE se.activity_id = $1
@@ -195,33 +221,43 @@ func (db *DB) GetAffectedSegmentIDs(ctx context.Context, activityID string, with
 	if err != nil {
 		return nil, fmt.Errorf("get affected segment IDs: %w", err)
 	}
-	defer rows.Close()
-
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("scan segment ID: %w", err)
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list segment IDs: %w", err)
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("get affected segment IDs: %w", err)
 	}
 	return ids, nil
 }
+
+// SegmentEffortAttempts is how often a replacement of efforts is tried when
+// another change interferes.
+const SegmentEffortAttempts = 3
 
 // RetireActivitySegments replaces all active efforts for an activity whose
 // new recording has no GPS, even on deployments without a matcher. Such a
 // recording has no lift rides either.
 func (db *DB) RetireActivitySegments(ctx context.Context, userID, activityID string) error {
-	ids, err := db.GetAffectedSegmentIDs(ctx, activityID, true)
-	if err != nil || len(ids) == 0 {
+	var ids []string
+	retire := func(tx pgx.Tx) error {
+		err := LockSegmentEffortReplacementTx(ctx, tx, activityID, userID)
+		if err != nil {
+			return err
+		}
+		if ids, err = affectedSegmentIDs(ctx, tx, activityID, true); err != nil || len(ids) == 0 {
+			return err
+		}
+		slices.Sort(ids)
+		if err := lockSegmentsOfEffortsTx(ctx, tx, ids); err != nil {
+			return err
+		}
+		_, err = SupersedeSegmentEffortsForActivitySegmentsWithCheckpointTx(ctx, tx, activityID, userID, ids, nil, nil, nil, nil, nil)
 		return err
 	}
-	slices.Sort(ids)
-	if _, err := db.SupersedeSegmentEffortsForActivitySegmentsWithCheckpoint(ctx, activityID, userID, ids, nil, nil, nil, nil, nil); err != nil {
-		return err
+	err := pgx.BeginFunc(ctx, db.Pool, retire)
+	for attempt := 1; attempt < SegmentEffortAttempts && IsDeadlock(err); attempt++ {
+		err = pgx.BeginFunc(ctx, db.Pool, retire)
+	}
+	if err != nil {
+		return fmt.Errorf("retire segment efforts of activity: %w", err)
 	}
 	return db.RefreshSegmentResults(ctx, ids...)
 }

@@ -47,7 +47,7 @@ func TestSpatialCandidateSegmentsExcludeSpecializedEmptyPredicates(t *testing.T)
 	insertCandidateSegment(t, db, userID, emptyWinterID, "Winter Empty", "generic", "wintersport", "[]")
 	insertCandidateSegment(t, db, userID, controlID, "Running Control", "foot", "standard", "")
 
-	candidates, err := db.GetSpatialCandidateSegments(ctx, activityID, userID, candidateBucketKey(t, "running", ""), activityDate)
+	candidates, err := GetSpatialCandidateSegments(ctx, db.Pool, SegmentMatchScope{ActivityID: activityID, UserID: userID}, candidateBucketKey(t, "running", ""), activityDate)
 	if err != nil {
 		t.Fatalf("GetSpatialCandidateSegments: %v", err)
 	}
@@ -70,7 +70,7 @@ func TestSpatialCandidateSegmentsExcludeSpecializedEmptyPredicates(t *testing.T)
 		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM segments WHERE id = $1`, otherID)
 	})
 	insertCandidateSegment(t, db, userID, otherID, "Other Running", "foot", "standard", "")
-	only, err := db.GetSpatialCandidateSegments(ctx, activityID, userID, candidateBucketKey(t, "running", ""), activityDate, otherID)
+	only, err := GetSpatialCandidateSegments(ctx, db.Pool, SegmentMatchScope{ActivityID: activityID, UserID: userID, SegmentIDs: []string{otherID}}, candidateBucketKey(t, "running", ""), activityDate)
 	if err != nil {
 		t.Fatalf("GetSpatialCandidateSegments for one segment: %v", err)
 	}
@@ -93,7 +93,7 @@ func TestSpatialCandidateSegmentsUsesUnboundedVersionValidity(t *testing.T) {
 		t.Fatalf("set unbounded validity: %v", err)
 	}
 
-	candidates, err := db.GetSpatialCandidateSegments(ctx, activityID, userID, candidateBucketKey(t, "cycling", ""), activityDate.Add(-365*24*time.Hour))
+	candidates, err := GetSpatialCandidateSegments(ctx, db.Pool, SegmentMatchScope{ActivityID: activityID, UserID: userID}, candidateBucketKey(t, "cycling", ""), activityDate.Add(-365*24*time.Hour))
 	if err != nil {
 		t.Fatalf("GetSpatialCandidateSegments: %v", err)
 	}
@@ -116,7 +116,7 @@ func TestSpatialCandidateSegmentsRejectsFutureOnlyVersionWithoutFallback(t *test
 		t.Fatalf("set future validity: %v", err)
 	}
 
-	candidates, err := db.GetSpatialCandidateSegments(ctx, activityID, userID, candidateBucketKey(t, "cycling", ""), activityDate)
+	candidates, err := GetSpatialCandidateSegments(ctx, db.Pool, SegmentMatchScope{ActivityID: activityID, UserID: userID}, candidateBucketKey(t, "cycling", ""), activityDate)
 	if err != nil {
 		t.Fatalf("GetSpatialCandidateSegments: %v", err)
 	}
@@ -151,7 +151,7 @@ func TestSpatialCandidateSegmentsUseEligibilityProjectionParityCases(t *testing.
 	insertCandidateSegment(t, db, userID, genericFallbackID, "Generic Fallback", "generic", "standard", "")
 	insertCandidateSegment(t, db, userID, bikeForGenericID, "Bike For Generic", "bike", "standard", "")
 
-	mountainCandidates, err := db.GetSpatialCandidateSegments(ctx, activityID, userID, candidateBucketKey(t, "cycling", "mountain"), activityDate)
+	mountainCandidates, err := GetSpatialCandidateSegments(ctx, db.Pool, SegmentMatchScope{ActivityID: activityID, UserID: userID}, candidateBucketKey(t, "cycling", "mountain"), activityDate)
 	if err != nil {
 		t.Fatalf("mountain candidates: %v", err)
 	}
@@ -167,7 +167,7 @@ func TestSpatialCandidateSegmentsUseEligibilityProjectionParityCases(t *testing.
 		}
 	}
 
-	roadCandidates, err := db.GetSpatialCandidateSegments(ctx, activityID, userID, candidateBucketKey(t, "cycling", "road"), activityDate)
+	roadCandidates, err := GetSpatialCandidateSegments(ctx, db.Pool, SegmentMatchScope{ActivityID: activityID, UserID: userID}, candidateBucketKey(t, "cycling", "road"), activityDate)
 	if err != nil {
 		t.Fatalf("road candidates: %v", err)
 	}
@@ -179,7 +179,7 @@ func TestSpatialCandidateSegmentsUseEligibilityProjectionParityCases(t *testing.
 	if !ok {
 		t.Fatalf("future cycling subtype did not fall back to parent bucket")
 	}
-	futureCandidates, err := db.GetSpatialCandidateSegments(ctx, activityID, userID, futureKey, activityDate)
+	futureCandidates, err := GetSpatialCandidateSegments(ctx, db.Pool, SegmentMatchScope{ActivityID: activityID, UserID: userID}, futureKey, activityDate)
 	if err != nil {
 		t.Fatalf("future subtype candidates: %v", err)
 	}
@@ -191,7 +191,7 @@ func TestSpatialCandidateSegmentsUseEligibilityProjectionParityCases(t *testing.
 	if !ok {
 		t.Fatalf("unknown sport did not produce generic fallback bucket")
 	}
-	unknownCandidates, err := db.GetSpatialCandidateSegments(ctx, activityID, userID, unknownKey, activityDate)
+	unknownCandidates, err := GetSpatialCandidateSegments(ctx, db.Pool, SegmentMatchScope{ActivityID: activityID, UserID: userID}, unknownKey, activityDate)
 	if err != nil {
 		t.Fatalf("unknown sport candidates: %v", err)
 	}
@@ -233,7 +233,7 @@ func TestSpatialCandidateSegmentsUseEligibilityProjectionVisibility(t *testing.T
 		t.Fatalf("set visibility fixtures: %v", err)
 	}
 
-	candidates, err := db.GetSpatialCandidateSegments(ctx, activityID, userID, candidateBucketKey(t, "cycling", ""), activityDate)
+	candidates, err := GetSpatialCandidateSegments(ctx, db.Pool, SegmentMatchScope{ActivityID: activityID, UserID: userID}, candidateBucketKey(t, "cycling", ""), activityDate)
 	if err != nil {
 		t.Fatalf("visibility candidates: %v", err)
 	}

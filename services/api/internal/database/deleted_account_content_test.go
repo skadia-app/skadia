@@ -551,11 +551,11 @@ func TestMatchingKeepsCoursesOfDeletedAccount(t *testing.T) {
 	}
 	f.whileDeleted(func(when string, _ bool) {
 		at, key := time.Now().UTC().Add(24*time.Hour), candidateBucketKey(t, "cycling", "")
-		lines, err := f.db.GetSpatialCandidateSegments(t.Context(), activityID, f.strangerID, key, at)
+		lines, err := GetSpatialCandidateSegments(t.Context(), f.db.Pool, SegmentMatchScope{ActivityID: activityID, UserID: f.strangerID}, key, at)
 		if err != nil || !slices.ContainsFunc(lines, func(c CandidateSegment) bool { return c.SegmentID == line }) {
 			t.Errorf("%s: line course is no candidate, error %v", when, err)
 		}
-		checkpoints, err := f.db.GetCheckpointCandidateSegments(t.Context(), activityID, f.strangerID, key, at)
+		checkpoints, err := GetCheckpointCandidateSegments(t.Context(), f.db.Pool, SegmentMatchScope{ActivityID: activityID, UserID: f.strangerID}, key, at)
 		if err != nil || !slices.ContainsFunc(checkpoints, func(c CheckpointCandidateSegment) bool { return c.SegmentID == checkpoint.ID }) {
 			t.Errorf("%s: checkpoint course is no candidate, error %v", when, err)
 		}

@@ -15,7 +15,7 @@ import (
 //
 // pts is a slice of [lat, lng] pairs ordered along the route.
 // The caller must pass at least 5 pairs to satisfy the GPS-stream length guard
-// in collectSegmentEfforts.
+// in matchSegments.
 func insertActivityWithTrack(t *testing.T, pool *database.DB, userID, sportType, trackWKT string, pts [][2]float64) string {
 	t.Helper()
 	ctx := context.Background()
@@ -85,7 +85,6 @@ func TestMatcherSkipsReverseTraversal(t *testing.T) {
 	})
 
 	ctx := context.Background()
-	now := time.Now().UTC()
 
 	// Forward activity: GPS stream West→East, matches segment forward direction.
 	// Points at lat=0, lng=0..1 in 5 steps of 0.25.
@@ -99,7 +98,7 @@ func TestMatcherSkipsReverseTraversal(t *testing.T) {
 	fwdTrack := "LINESTRING(0 0, 0.25 0, 0.5 0, 0.75 0, 1 0)"
 	fwdActID := insertActivityWithTrack(t, db, userID, "cycling", fwdTrack, fwdPts)
 
-	if err := MatchActivitySegments(ctx, db, fwdActID, userID, "cycling", "", nil, now); err != nil {
+	if err := MatchActivitySegments(ctx, db, fwdActID, userID); err != nil {
 		t.Fatalf("match fwd segments: %v", err)
 	}
 
@@ -146,7 +145,7 @@ func TestMatcherSkipsReverseTraversal(t *testing.T) {
 	revTrack := "LINESTRING(1 0, 0.75 0, 0.5 0, 0.25 0, 0 0)"
 	revActID := insertActivityWithTrack(t, db, userID, "cycling", revTrack, revPts)
 
-	if err := MatchActivitySegments(ctx, db, revActID, userID, "cycling", "", nil, now); err != nil {
+	if err := MatchActivitySegments(ctx, db, revActID, userID); err != nil {
 		t.Fatalf("match rev segments: %v", err)
 	}
 
@@ -172,7 +171,6 @@ func TestMatcherAllowsReverseTraversalWhenBidirectional(t *testing.T) {
 	})
 
 	ctx := context.Background()
-	now := time.Now().UTC()
 	reversePts := [][2]float64{
 		{0, 1.00},
 		{0, 0.75},
@@ -183,7 +181,7 @@ func TestMatcherAllowsReverseTraversalWhenBidirectional(t *testing.T) {
 	reverseTrack := "LINESTRING(1 0, 0.75 0, 0.5 0, 0.25 0, 0 0)"
 	activityID := insertActivityWithTrack(t, db, userID, "cycling", reverseTrack, reversePts)
 
-	if err := MatchActivitySegments(ctx, db, activityID, userID, "cycling", "", nil, now); err != nil {
+	if err := MatchActivitySegments(ctx, db, activityID, userID); err != nil {
 		t.Fatalf("match segments: %v", err)
 	}
 

@@ -101,10 +101,9 @@ func (h *Handler) previewLapCourse(ctx context.Context, activity *model.Activity
 	if activity.SubType != nil {
 		subType = *activity.SubType
 	}
-	_, bucketKey, hasBucket, err := segmentMatchBucket(ctx, h.DB, activity.ID, activity.SportType, subType)
-	if err != nil {
-		return nil, err
-	}
+	bucketKey, hasBucket := database.SegmentMatchBucketKey(activity.SportType, subType, database.SegmentMatchActivityContext{
+		IsIndoor: activity.IsIndoor, IsVirtual: activity.IsVirtual, IsElectric: activity.IsElectric,
+	})
 	sportSelected, err := database.LapCourseAcceptsBucket(req.SportGroup, req.AllowedPredicates, bucketKey)
 	if err != nil {
 		return nil, err

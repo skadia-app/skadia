@@ -204,7 +204,7 @@ func (db *DB) ClearTrackResults(ctx context.Context, userID, activityID string) 
 // as a record of that decision. One effort can span several lifts, so a lift
 // that stays can lose it. The caller holds the activity.
 func clearHiddenLiftsTx(ctx context.Context, tx pgx.Tx, userID, activityID string) error {
-	if err := LockSegmentEffortReplacementTx(ctx, tx, activityID, userID); err != nil {
+	if _, err := LockImportedLiftEffortsTx(ctx, tx, activityID, userID); err != nil {
 		return err
 	}
 	window, _, err := ActivityEditWindow(ctx, tx, activityID, userID)

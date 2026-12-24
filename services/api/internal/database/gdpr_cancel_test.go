@@ -174,20 +174,20 @@ func TestDeleteUserDataCanceledInFinalDelete(t *testing.T) {
 	pool := testdb.Open(t)
 	db := &DB{Pool: pool}
 	id := gdprResumeFixture(t, pool, true)
-	activity := uuid.NewString()
-	if _, err := pool.Exec(t.Context(), `INSERT INTO activities (id, user_id, started_at, sport_type)
-		VALUES ($1, $2, '2026-05-01 08:00Z', 'cycling')`, activity, id); err != nil {
+	gear := uuid.NewString()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO gear (id, user_id, name, type, scope)
+		VALUES ($1, $2, 'Test bike', 'bike', 'bike')`, gear, id); err != nil {
 		t.Fatal(err)
 	}
 
-	// A lock on the activity holds up the cascade of the last statement.
+	// A lock on the gear holds up the cascade of the last statement.
 	holder, err := pool.Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer holder.Rollback(context.WithoutCancel(t.Context())) //nolint:errcheck
 	var holderPID int32
-	if err := holder.QueryRow(t.Context(), `SELECT pg_backend_pid() FROM activities WHERE id = $1 FOR UPDATE`, activity).Scan(&holderPID); err != nil {
+	if err := holder.QueryRow(t.Context(), `SELECT pg_backend_pid() FROM gear WHERE id = $1 FOR UPDATE`, gear).Scan(&holderPID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -201,9 +201,9 @@ func TestDeleteUserDataCanceledInFinalDelete(t *testing.T) {
 		t.Fatalf("canceled purge = %v, want context.Canceled", err)
 	}
 	assertPurgeStopped(t, pool, id)
-	var activities int
-	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM activities WHERE user_id = $1`, id).Scan(&activities); err != nil || activities != 1 {
-		t.Fatalf("%d activities after the rollback, error %v; want 1", activities, err)
+	var left int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM gear WHERE user_id = $1`, id).Scan(&left); err != nil || left != 1 {
+		t.Fatalf("%d gear items after the rollback, error %v; want 1", left, err)
 	}
 
 	if err := holder.Rollback(t.Context()); err != nil {

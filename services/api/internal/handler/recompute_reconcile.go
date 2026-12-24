@@ -26,8 +26,7 @@ func (r *activityRecompute) reconcileActivity(ctx context.Context, finalData *mo
 	}
 	if r.scope.doSegments {
 		matchCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
-		sportType, subType := segmentMatchSportTupleForReprocess(nil, activity)
-		segmentErr := matchActivitySegments(matchCtx, r.h.DB, r.activityID, r.userID, sportType, subType, activity.GearID, activity.StartedAt, r.segments)
+		segmentErr := matchActivitySegments(matchCtx, r.h.DB, r.activityID, r.userID, r.segments)
 		lapErr := DetectAndStoreLaps(matchCtx, r.h.DB, r.activityID, r.userID)
 		cancel()
 		if err := errors.Join(segmentErr, lapErr); err != nil {

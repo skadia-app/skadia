@@ -496,7 +496,8 @@ func (db *DB) ClaimNextSegmentRecalculationActivity(ctx context.Context, workerI
 // ValidateSegmentRecalculationActivityClaimTx locks a claimed activity and its
 // run until the efforts are stored. The segment comes first, as in
 // lockSegmentRecalculationSeedTx: storing an effort needs it, and a step that
-// changes the segment replaces its runs afterwards.
+// changes the segment replaces its runs afterwards. The run is locked no
+// stronger than its counters need.
 func ValidateSegmentRecalculationActivityClaimTx(ctx context.Context, tx pgx.Tx, claim SegmentRecalculationActivityClaim) error {
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM segments WHERE id = $1 FOR KEY SHARE`, claim.SegmentID); err != nil {
 		return fmt.Errorf("lock segment of a recalculated activity: %w", err)
@@ -511,13 +512,16 @@ func ValidateSegmentRecalculationActivityClaimTx(ctx context.Context, tx pgx.Tx,
 		WHERE ra.run_id = $1
 		  AND ra.activity_id = $2
 		  AND ra.claim_token = $3::uuid
-		FOR UPDATE OF r, ra
+		FOR NO KEY UPDATE OF r, ra
 	`, claim.RunID, claim.ActivityID, claim.ClaimToken).Scan(&runStatus, &activityStatus, &runGeneration, &currentGeneration)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("%w: stale segment recalculation activity claim", ErrSegmentValidation)
 	}
 	if err != nil {
 		return fmt.Errorf("validate segment recalculation activity claim: %w", err)
+	}
+	if runStatus == "obsolete" {
+		return fmt.Errorf("%w: replaced by a later run", ErrSegmentRecalculationObsolete)
 	}
 	if runStatus != "running" || activityStatus != "running" {
 		return fmt.Errorf("%w: stale segment recalculation activity claim", ErrSegmentValidation)
@@ -792,6 +796,9 @@ func (db *DB) SupersedeSegmentEffortsForActivitySegmentsWithCheckpoint(ctx conte
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
+	if err := LockSegmentEffortReplacementTx(ctx, tx, activityID, userID); err != nil {
+		return SegmentEffortSupersedeResult{}, err
+	}
 	result, err := SupersedeSegmentEffortsForActivitySegmentsWithCheckpointTx(ctx, tx, activityID, userID, segmentIDs, efforts, checkpointMatches, runID, fromAt, untilAt)
 	if err != nil {
 		return SegmentEffortSupersedeResult{}, err
@@ -802,12 +809,11 @@ func (db *DB) SupersedeSegmentEffortsForActivitySegmentsWithCheckpoint(ctx conte
 	return result, nil
 }
 
+// SupersedeSegmentEffortsForActivitySegmentsWithCheckpointTx runs in the
+// transaction of a caller that holds LockSegmentEffortReplacementTx.
 func SupersedeSegmentEffortsForActivitySegmentsWithCheckpointTx(ctx context.Context, tx pgx.Tx, activityID, userID string, segmentIDs []string, efforts []*model.SegmentEffort, checkpointMatches []model.CheckpointMatchedEffort, runID *string, fromAt, untilAt *time.Time) (SegmentEffortSupersedeResult, error) {
 	if len(segmentIDs) == 0 {
 		return SegmentEffortSupersedeResult{}, nil
-	}
-	if err := LockSegmentEffortReplacementTx(ctx, tx, activityID, userID); err != nil {
-		return SegmentEffortSupersedeResult{}, err
 	}
 
 	segmentSet := make(map[string]struct{}, len(segmentIDs))

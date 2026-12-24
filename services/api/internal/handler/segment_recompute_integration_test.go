@@ -12,31 +12,18 @@ package handler
 //	  verifies that each (segment_id, activity_id) ends up with at most 1
 //	  effort row — no cross-segment duplication from the O(N) batched path.
 //
-//	  Pre-fix (before R3-1 filter in recomputeSegmentEffortsForActivity):
-//	  running for seg1 would INSERT allEfforts (including seg2), leaving seg2
-//	  with 2 rows.  Pre-fix (before R4-2 O(N) refactor): collectSegmentEfforts
-//	  was called N times redundantly.  Both bugs are now guarded by this test.
-//
 //	TestRecomputeSegmentEffortsForActivity_TxFailureRollsBack (R2-10)
-//	  Pre-seeds one segment_effort for (segment_id, activity_id).
-//	  Injects a TxFactory that fails on the DELETE inside the transaction.
-//	  Verifies that the pre-seeded effort is still present after the failed
-//	  recompute — i.e. the DELETE was rolled back, not committed.
-//
-// Before R2-10: the DELETE was on Pool.Exec (auto-commit), so a failure *after*
-// the DELETE would leave the pair with zero efforts.  The new implementation
-// wraps both DELETE and INSERT in a single transaction, so any mid-tx failure
-// preserves the pre-recompute state.
+//	  Lets the transaction fail while the old efforts are being retired and
+//	  verifies that they are still current afterwards.
 
 import (
 	"context"
-	"fmt"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -46,7 +33,7 @@ import (
 //
 // Setup: two segments with identical tracks (LINESTRING 16.361 48.201 →
 // 16.362 48.202) inside a Vienna bbox; the activity carries a GPS stream of 6
-// points that traverses both segments.  collectSegmentEfforts is expected to
+// points that traverses both segments.  matchSegments is expected to
 // return one effort per segment (same geometry → both matched).
 //
 // Invariant under test: after RecomputeEffortsForActivity, each
@@ -55,7 +42,7 @@ import (
 //	Pre-fix R3-1 (no SegmentID filter in recomputeSegmentEffortsForActivity):
 //	Processing seg1 inserted ALL efforts (including seg2 → seg2 ends up 2×).
 //
-//	Pre-fix R4-2 (O(N²) loop): collectSegmentEfforts ran N times (identical
+//	Pre-fix R4-2 (O(N²) loop): matchSegments ran N times (identical
 //	GPS-stream work repeated per segment) — no DB correctness bug, but the
 //	per-segment INSERT was still sourced from the correctly-filtered slice,
 //	so this test also guards against any regression in effort distribution.
@@ -73,7 +60,7 @@ func TestRecomputeEffortsForActivity_NoDuplicatesAcrossSegments(t *testing.T) {
 	// Insert a real GPS stream: 6 points linearly interpolated along the segment
 	// LINESTRING(16.361 48.201, 16.362 48.202), timestamped 3 s apart.
 	// Requirements met:
-	//   - ≥5 GPS points (collectSegmentEfforts bails at <5)
+	//   - ≥5 GPS points (matchSegments bails at <5)
 	//   - start point within endpointProximityM=40m of segment start (48.201, 16.361)
 	//   - end point within endpointProximityM=40m of segment end   (48.202, 16.362)
 	//   - elapsed time = 15 s ≥ minSegmentEffortTimeS=5
@@ -169,14 +156,14 @@ func TestRecomputeEffortsForActivity_NoDuplicatesAcrossSegments(t *testing.T) {
 		t.Fatalf("pre-seed: want 1 effort for seg2, got %d", n)
 	}
 
-	// RecomputeEffortsForActivity calls collectSegmentEfforts ONCE for the activity,
+	// RecomputeEffortsForActivity calls matchSegments ONCE for the activity,
 	// groups efforts by segment_id, then applies a per-segment transactional
 	// DELETE + INSERT.  With the real GPS stream the matcher should produce one
 	// effort per segment (both have the same LINESTRING, both get traversed).
 	//
 	// Pre-fix R3-1 scenario (no SegmentID filter): processing seg1 would INSERT
 	// allEfforts (including seg2 entries) → seg2 ends up with 2 rows.
-	// Pre-fix R4-2 scenario (O(N²)): collectSegmentEfforts ran N times, but the
+	// Pre-fix R4-2 scenario (O(N²)): matchSegments ran N times, but the
 	// INSERT-slice was still filtered (R3-1 already applied), so no correctness
 	// regression in that dimension — both are guarded by the ≤1 assertion below.
 	if err := h.RecomputeEffortsForActivity(ctx, actID, userID); err != nil {
@@ -252,7 +239,7 @@ func TestMatchActivitySegmentsIsIdempotentForRepeatedRuns(t *testing.T) {
 	}
 
 	for range 2 {
-		if err := MatchActivitySegments(ctx, db, actID, userID, "cycling", "", nil, baseTime); err != nil {
+		if err := MatchActivitySegments(ctx, db, actID, userID); err != nil {
 			t.Fatalf("match segments: %v", err)
 		}
 	}
@@ -271,7 +258,9 @@ func TestMatchActivitySegmentsIsIdempotentForRepeatedRuns(t *testing.T) {
 	}
 }
 
-func TestRecomputeEffortsForActivityIgnoresFutureOnlyVersion(t *testing.T) {
+// A version that is not valid on the day of the activity takes no new effort,
+// and an effort left on it from before is retired.
+func TestRecomputeEffortsForActivityRetiresEffortOfFutureVersion(t *testing.T) {
 	pool := fusionTestPool(t)
 	ctx := context.Background()
 	db := &database.DB{Pool: pool}
@@ -336,13 +325,13 @@ func TestRecomputeEffortsForActivityIgnoresFutureOnlyVersion(t *testing.T) {
 
 	var count int
 	if err := pool.QueryRow(ctx,
-		`SELECT COUNT(*) FROM segment_efforts WHERE segment_id = $1 AND activity_id = $2`,
+		`SELECT COUNT(*) FROM segment_efforts WHERE segment_id = $1 AND activity_id = $2 AND superseded_at IS NULL`,
 		segID, actID,
 	).Scan(&count); err != nil {
 		t.Fatalf("count segment_efforts: %v", err)
 	}
-	if count != 1 {
-		t.Fatalf("future-only version effort count = %d, want existing effort preserved", count)
+	if count != 0 {
+		t.Fatalf("future-only version effort count = %d, want the effort retired", count)
 	}
 }
 
@@ -409,26 +398,10 @@ func TestRecomputeSegmentEffortsForActivity_TxFailureRollsBack(t *testing.T) {
 	}
 	assertEffortCount(1)
 
-	// Inject a TxFactory that fails while retiring old active rows inside the tx.
-	// This simulates any mid-transaction failure that would previously leave
-	// the (segment_id, activity_id) pair with zero efforts.
-	injectedErr := fmt.Errorf("injected: supersede failure for R2-10 rollback test")
-	h := &Handler{
-		DB: db,
-		TxFactory: func(txCtx context.Context) (pgx.Tx, error) {
-			realTx, err := db.Pool.Begin(txCtx)
-			if err != nil {
-				return nil, err
-			}
-			return &mockTx{
-				Tx:          realTx,
-				shouldFail:  sqlContains("update segment_efforts"),
-				injectedErr: injectedErr,
-			}, nil
-		},
-	}
+	// Storing fails while the old efforts are being retired.
+	h := &Handler{DB: &database.DB{Pool: testdb.OpenFailing(t, "UPDATE segment_efforts")}}
 
-	// recomputeSegmentEffortsForActivity must return an error (the injected one).
+	// recomputeSegmentEffortsForActivity must return the error.
 	err = h.recomputeSegmentEffortsForActivity(ctx, segID, actID, userID)
 	if err == nil {
 		t.Fatal("expected error from recomputeSegmentEffortsForActivity, got nil")
