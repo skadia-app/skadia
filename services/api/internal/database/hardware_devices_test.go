@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -313,5 +314,105 @@ func TestHWDeviceInsertSerialSQL_ConflictStaysInFamily(t *testing.T) {
 	// Another family never hits the conflict: it inserts a new row.
 	if got := insert(32, "Other Recorder"); got == existing {
 		t.Fatalf("other-family insert merged into %s", existing)
+	}
+}
+
+// A device lists a multisport activity once, whichever of its legs it was part
+// of, and counts as many activities as all pages of the list hold.
+func TestDeviceActivitiesCountOutings(t *testing.T) {
+	ctx := t.Context()
+	db := &DB{Pool: testdb.Open(t)}
+	seed := testdb.SeedOutings(t, db.Pool)
+	id := seed.Activities
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.Pool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	device := func(user, kind string) string {
+		return upsertHWDeviceForTest(t, db, model.DeviceUpsert{UserID: user, Type: kind, ProductName: "Device", SourceType: "antplus"})
+	}
+	recorder, sensor := device(seed.UserID, "recorder"), device(seed.UserID, "sensor")
+	otherRecorder, unused := device(seed.OtherID, "recorder"), device(seed.OtherID, "sensor")
+	record := func(device string, names ...string) {
+		t.Helper()
+		for _, name := range names {
+			exec(`UPDATE activities SET recording_device_id = $2 WHERE id = $1`, id[name], device)
+		}
+	}
+	wear := func(names ...string) {
+		t.Helper()
+		for _, name := range names {
+			exec(`INSERT INTO activity_sensors (activity_id, device_index, source_type, device_id) VALUES ($1, 1, 'antplus', $2)`, id[name], sensor)
+		}
+	}
+	record(recorder, "ride", "skiing", "triathlon", "triathlon swim", "triathlon change 1", "triathlon bike", "duathlon run 1", "duathlon run 2",
+		"partial bike", "source")
+	record(otherRecorder, "other ride", "other triathlon run")
+	wear("triathlon bike", "triathlon run", "duathlon", "ride")
+	exec(`INSERT INTO activity_developer_apps (activity_id, application_id, device_id) VALUES ($1, '\x01', $2), ($3, '\x01', $2)`,
+		id["triathlon run"], sensor, id["partial run"])
+	// The page of two ends between activities that began at the same time.
+	exec(`UPDATE activities SET started_at = (SELECT started_at FROM activities WHERE id = $1) WHERE id = $2`, id["ride"], id["skiing"])
+
+	for _, tt := range []struct {
+		name, user, device string
+		want               []string
+	}{
+		{"recorder", seed.UserID, recorder, []string{"source", "partial", "duathlon", "ride", "skiing", "triathlon"}},
+		{"sensor", seed.UserID, sensor, []string{"partial", "duathlon", "ride", "triathlon"}},
+		{"recorder of the other account", seed.OtherID, otherRecorder, []string{"other ride", "other triathlon"}},
+		{"unused", seed.OtherID, unused, nil},
+	} {
+		for _, limit := range []int{1, 2, 3, 4, 50} {
+			var got []string
+			for after := ""; ; {
+				page, err := db.ListDeviceActivities(ctx, tt.device, limit, after)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, activity := range page {
+					got = append(got, activity.ID)
+				}
+				if len(page) < limit {
+					break
+				}
+				after = page[len(page)-1].StartedAt.Format(time.RFC3339Nano)
+			}
+			var want []string
+			for _, name := range tt.want {
+				want = append(want, id[name])
+			}
+			slices.Sort(got)
+			slices.Sort(want)
+			if !slices.Equal(got, want) {
+				t.Errorf("%s in pages of %d: %v, want %v", tt.name, limit, got, want)
+			}
+		}
+		one, err := db.GetHWDevice(ctx, tt.device)
+		if err != nil || one == nil || one.ActivityCount != len(tt.want) {
+			t.Errorf("%s: %+v, %v; want %d activities", tt.name, one, err, len(tt.want))
+		}
+		for _, kind := range []string{"", one.Type} {
+			devices, err := db.ListHWDevices(ctx, tt.user, kind)
+			if err != nil {
+				t.Fatal(err)
+			}
+			i := slices.IndexFunc(devices, func(d model.Device) bool { return d.ID == tt.device })
+			if want := map[string]int{"": 2}[kind]; i < 0 || devices[i].ActivityCount != len(tt.want) || len(devices) != max(want, 1) {
+				t.Errorf("%s in the list of type %q: %+v; want %d activities", tt.name, kind, devices, len(tt.want))
+			}
+		}
+	}
+	page, err := db.ListDeviceActivities(ctx, recorder, 50, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.IsSortedFunc(page, func(a, b DeviceActivitySummary) int { return b.StartedAt.Compare(a.StartedAt) }) {
+		t.Errorf("activities are not sorted by their start: %+v", page)
+	}
+	if last := page[len(page)-1]; last.SportType != "multisport" || last.DistanceM == nil || *last.DistanceM != 52000 {
+		t.Errorf("triathlon is listed as %+v, want the whole activity", last)
 	}
 }

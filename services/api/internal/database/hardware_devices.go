@@ -228,25 +228,45 @@ func upsertHWDevice(ctx context.Context, q rowQuerier, d model.DeviceUpsert) (st
 	return newID, nil
 }
 
+// deviceOutingsSQL lists the activities (outing_id) each device (device_id)
+// recorded or was worn in, once per device. The legs of a multisport activity
+// stand for the whole. Every recording counts, also one left out of the
+// statistics or merged into another, which no longer names its recorder.
+// condition selects the devices, aliased as d.
+func deviceOutingsSQL(condition string) string {
+	return `SELECT DISTINCT used.device_id, COALESCE(whole.id, a.id) AS outing_id
+		FROM (
+			SELECT d.id AS device_id, d.user_id, r.id AS activity_id
+			FROM devices d JOIN activities r ON r.recording_device_id = d.id
+			WHERE d.type = 'recorder' AND ` + condition + `
+			UNION ALL
+			SELECT d.id, d.user_id, s.activity_id
+			FROM devices d JOIN activity_sensors s ON s.device_id = d.id
+			WHERE d.type = 'sensor' AND ` + condition + `
+			UNION ALL
+			SELECT d.id, d.user_id, app.activity_id
+			FROM devices d JOIN activity_developer_apps app ON app.device_id = d.id
+			WHERE d.type = 'sensor' AND ` + condition + `
+		) used
+		JOIN activities a ON a.id = used.activity_id AND a.user_id IS NOT DISTINCT FROM used.user_id
+		LEFT JOIN activities whole ON whole.id = ` + multisportParentIDSQL + `::uuid AND whole.user_id IS NOT DISTINCT FROM a.user_id`
+}
+
+// hwDevicesSQL selects the devices, aliased as d, that condition describes, with
+// their activity_count.
+func hwDevicesSQL(condition string) string {
+	return `SELECT ` + hwDeviceSelectCols + `, COALESCE(counts.activities, 0) AS activity_count
+		FROM devices d
+		LEFT JOIN (
+			SELECT device_id, COUNT(*) AS activities FROM (` + deviceOutingsSQL(condition) + `) outings GROUP BY device_id
+		) counts ON counts.device_id = d.id
+		WHERE ` + condition
+}
+
 // GetHWDevice returns a single hardware device by ID, including activity_count.
 // Returns nil, nil if not found.
 func (db *DB) GetHWDevice(ctx context.Context, id string) (*model.Device, error) {
-	d, err := scanHWDevice(db.Pool.QueryRow(ctx,
-		`SELECT `+hwDeviceSelectCols+`,
-			CASE d.type
-				WHEN 'recorder' THEN (SELECT COUNT(*) FROM activities WHERE recording_device_id = d.id)
-				WHEN 'sensor'   THEN (
-					SELECT COUNT(DISTINCT activity_id) FROM (
-						SELECT activity_id FROM activity_sensors WHERE device_id = d.id
-						UNION
-						SELECT activity_id FROM activity_developer_apps WHERE device_id = d.id
-					) sub
-				)
-				ELSE 0
-			END AS activity_count
-		 FROM devices d
-		 WHERE d.id = $1`, id,
-	))
+	d, err := scanHWDevice(db.Pool.QueryRow(ctx, hwDevicesSQL("d.id = $1"), id))
 	if err != nil {
 		return nil, fmt.Errorf("get hw device: %w", err)
 	}
@@ -254,42 +274,14 @@ func (db *DB) GetHWDevice(ctx context.Context, id string) (*model.Device, error)
 }
 
 // ListHWDevices returns all hardware devices for a user, optionally filtered by type.
-// Uses aggregated CTEs for performance. Results are ordered by last_seen_at DESC.
+// Results are ordered by last_seen_at DESC.
 func (db *DB) ListHWDevices(ctx context.Context, userID, deviceType string) ([]model.Device, error) {
-	query := `
-		WITH recorder_counts AS (
-			SELECT recording_device_id AS device_id, COUNT(*) AS c
-			FROM activities WHERE recording_device_id IS NOT NULL
-			GROUP BY recording_device_id
-		),
-		sensor_counts AS (
-			SELECT device_id, COUNT(DISTINCT activity_id) AS c
-			FROM (
-				SELECT device_id, activity_id FROM activity_sensors WHERE device_id IS NOT NULL
-				UNION
-				SELECT device_id, activity_id FROM activity_developer_apps WHERE device_id IS NOT NULL
-			) combined
-			GROUP BY device_id
-		)
-		SELECT ` + hwDeviceSelectCols + `,
-			CASE d.type
-				WHEN 'recorder' THEN COALESCE(rc.c, 0)
-				WHEN 'sensor'   THEN COALESCE(sc.c, 0)
-				ELSE 0
-			END AS activity_count
-		FROM devices d
-		LEFT JOIN recorder_counts rc ON rc.device_id = d.id
-		LEFT JOIN sensor_counts   sc ON sc.device_id = d.id
-		WHERE d.user_id = $1`
-
-	var args []any
-	args = append(args, userID)
-
+	condition, args := "d.user_id = $1", []any{userID}
 	if deviceType != "" {
-		query += ` AND d.type = $2`
+		condition += " AND d.type = $2"
 		args = append(args, deviceType)
 	}
-	query += ` ORDER BY d.last_seen_at DESC`
+	query := hwDevicesSQL(condition) + ` ORDER BY d.last_seen_at DESC`
 
 	rows, err := db.Pool.Query(ctx, query, args...)
 	if err != nil {
@@ -546,83 +538,28 @@ func (db *DB) DeleteOrphanDevices(ctx context.Context) (int64, error) {
 	return tag.RowsAffected(), nil
 }
 
-// ListDeviceActivities returns paginated activities for a hardware device.
-// For recorder devices it queries activities.recording_device_id;
-// for sensor devices it queries via activity_sensors.device_id.
-// afterCursor is an ISO-8601 / RFC3339 timestamp for keyset pagination (started_at <).
+// ListDeviceActivities returns the activities activity_count of a hardware
+// device counts, newest first and in pages. afterCursor is an ISO-8601 / RFC3339
+// timestamp for keyset pagination (started_at <). A page holds more than limit
+// activities if the last ones began at the same time, because the next page
+// starts before that time.
 func (db *DB) ListDeviceActivities(ctx context.Context, deviceID string, limit int, afterCursor string) ([]DeviceActivitySummary, error) {
 	if limit <= 0 {
 		limit = 20
 	}
-
-	// Determine device type.
-	var deviceType string
-	err := db.Pool.QueryRow(ctx, `SELECT type FROM devices WHERE id = $1`, deviceID).Scan(&deviceType)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return []DeviceActivitySummary{}, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("list device activities (type lookup): %w", err)
-	}
-
-	var rows pgx.Rows
-	activityTitleSQL := ActivityDisplayTitleSQL("a")
-
-	if deviceType == "recorder" {
-		if afterCursor != "" {
-			rows, err = db.Pool.Query(ctx,
-				`SELECT a.id::text, a.started_at,
-				     `+activityTitleSQL+`,
-				     a.sport_type, a.distance_m, a.timezone
-				 FROM activities a
-				 WHERE a.recording_device_id = $1 AND a.started_at < $2::timestamptz
-				 ORDER BY a.started_at DESC LIMIT $3`,
-				deviceID, afterCursor, limit,
-			)
-		} else {
-			rows, err = db.Pool.Query(ctx,
-				`SELECT a.id::text, a.started_at,
-				     `+activityTitleSQL+`,
-				     a.sport_type, a.distance_m, a.timezone
-				 FROM activities a
-				 WHERE a.recording_device_id = $1
-				 ORDER BY a.started_at DESC LIMIT $2`,
-				deviceID, limit,
-			)
-		}
-	} else {
-		// sensor: look up via activity_sensors join
-		if afterCursor != "" {
-			rows, err = db.Pool.Query(ctx,
-				`SELECT a.id::text, a.started_at,
-				     `+activityTitleSQL+`,
-				     a.sport_type, a.distance_m, a.timezone
-				 FROM activities a
-				 INNER JOIN (
-					SELECT activity_id FROM activity_sensors WHERE device_id = $1
-					UNION
-					SELECT activity_id FROM activity_developer_apps WHERE device_id = $1
-				 ) s ON s.activity_id = a.id
-				 WHERE a.started_at < $2::timestamptz
-				 ORDER BY a.started_at DESC LIMIT $3`,
-				deviceID, afterCursor, limit,
-			)
-		} else {
-			rows, err = db.Pool.Query(ctx,
-				`SELECT a.id::text, a.started_at,
-				     `+activityTitleSQL+`,
-				     a.sport_type, a.distance_m, a.timezone
-				 FROM activities a
-				 INNER JOIN (
-					SELECT activity_id FROM activity_sensors WHERE device_id = $1
-					UNION
-					SELECT activity_id FROM activity_developer_apps WHERE device_id = $1
-				 ) s ON s.activity_id = a.id
-				 ORDER BY a.started_at DESC LIMIT $2`,
-				deviceID, limit,
-			)
-		}
-	}
+	rows, err := db.Pool.Query(ctx, `
+		SELECT page.* FROM (
+			SELECT a.id::text, a.started_at,
+			       `+ActivityDisplayTitleSQL("a")+` AS title,
+			       a.sport_type, a.distance_m, a.timezone
+			FROM (`+deviceOutingsSQL("d.id = $1")+`) outings
+			JOIN activities a ON a.id = outings.outing_id
+			WHERE $2 = '' OR a.started_at < NULLIF($2, '')::timestamptz
+			ORDER BY a.started_at DESC
+			FETCH FIRST ($3::bigint) ROWS WITH TIES
+		) page
+		ORDER BY page.started_at DESC, page.id`,
+		deviceID, afterCursor, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list device activities: %w", err)
 	}

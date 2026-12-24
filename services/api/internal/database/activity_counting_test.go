@@ -104,6 +104,16 @@ func TestCountingConditionsWithoutStatistics(t *testing.T) {
 		t.Fatal(err)
 	}
 	outings("outings")
+	var device string
+	if err := tx.QueryRow(t.Context(), `INSERT INTO devices (user_id, type, manufacturer) VALUES ($1, 'recorder', 'Example') RETURNING id::text`, f.userID).Scan(&device); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(t.Context(), `UPDATE activities SET recording_device_id = $2 WHERE user_id = $1`, f.userID, device); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := scanHWDevice(tx.QueryRow(t.Context(), hwDevicesSQL("d.id = $1"), device)); err != nil || d == nil || d.ActivityCount != activities {
+		t.Fatalf("activities of the device: %+v, %v; want %d", d, err, activities)
+	}
 	if _, err := tx.Exec(t.Context(), `SET LOCAL ROLE `+pgx.Identifier{role}.Sanitize()); err != nil {
 		t.Fatal(err)
 	}
