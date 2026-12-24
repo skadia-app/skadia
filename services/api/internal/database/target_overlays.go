@@ -1302,10 +1302,11 @@ func liveActivityAuthorizationSQL(alias, userID string, admin bool, args *[]any)
 }
 
 // observedEffortSQL shows the observation of an effort only while the effort
-// exists, and to nobody but the rider if a privacy zone keeps it from others.
-// That includes admins: they could otherwise tell which efforts lie in a zone.
-// An account import stores observations without their efforts; only the rider
-// sees them.
+// exists, and to nobody but the rider if a privacy zone keeps it from others or
+// the account is deleted. That includes admins: they could otherwise tell which
+// efforts lie in a zone. An account import stores observations without their
+// efforts; only the rider sees them. Observations from other sources follow the
+// account as well.
 func observedEffortSQL(alias, userID string, args *[]any) string {
 	var userArg any
 	if strings.TrimSpace(userID) != "" {
@@ -1313,7 +1314,7 @@ func observedEffortSQL(alias, userID string, args *[]any) string {
 	}
 	*args = append(*args, userArg)
 	return fmt.Sprintf(` AND (
-		%[1]s.source_type <> 'segment_effort'
+		%[1]s.source_type <> 'segment_effort' AND (%[1]s.user_id IS NULL OR %[1]s.user_id = $%[2]d::uuid OR %[5]s)
 		OR %[1]s.source_effort_id IS NULL AND %[1]s.user_id = $%[2]d::uuid
 		OR EXISTS (
 			SELECT 1
@@ -1321,9 +1322,10 @@ func observedEffortSQL(alias, userID string, args *[]any) string {
 			WHERE se.id = %[1]s.source_effort_id
 			  AND se.started_at = %[1]s.source_effort_started_at
 			  AND se.superseded_at IS NULL
-			  AND (se.user_id = $%[2]d::uuid OR %[3]s AND %[4]s)
+			  AND (se.user_id = $%[2]d::uuid OR %[3]s AND %[4]s AND %[6]s)
 		)
-	)`, alias, len(*args), effortOutsideZonesSQL("se"), effortNotHeldSQL("se"))
+	)`, alias, len(*args), effortOutsideZonesSQL("se"), effortNotHeldSQL("se"),
+		accountNotDeletedSQL(alias+".user_id"), accountNotDeletedSQL("se.user_id"))
 }
 
 func (db *DB) userOwnsActivity(ctx context.Context, userID, activityID string) (bool, error) {

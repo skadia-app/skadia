@@ -219,10 +219,12 @@ func (c *countingRun) refresh(batch database.CountingBatch) error {
 	}); err != nil {
 		return err
 	}
-	if err := c.step("curve", func() []error {
-		return c.h.refreshCrossActivityResults(ctx, userID, nil, true)
-	}); err != nil {
-		return err
+	if batch.CurveDue {
+		if err := c.step("curve", func() []error {
+			return c.h.refreshCrossActivityResults(ctx, userID, nil, true)
+		}); err != nil {
+			return err
+		}
 	}
 	if c.h.AnalyticsInvalidator != nil {
 		if err := c.h.AnalyticsInvalidator.PublishAnalyticsInvalidate(userID); err != nil {

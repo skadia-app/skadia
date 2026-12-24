@@ -418,40 +418,17 @@ func (db *DB) deleteUserData(ctx context.Context, userID string, storageCleanup 
 	return nil
 }
 
-func (db *DB) getUserActivityIDs(ctx context.Context, userID string) []string {
-	rows, err := db.Pool.Query(ctx,
-		`SELECT id FROM activities WHERE user_id = $1`, userID)
+// purgeTargetIDs reads the IDs whose dependent rows phase 1 deletes. The purge
+// must not go on without them: the final delete of the user would remove these
+// rows without the work phase 1 does for them.
+func (db *DB) purgeTargetIDs(ctx context.Context, what, query, userID string) ([]string, error) {
+	rows, err := db.Pool.Query(ctx, query, userID)
 	if err != nil {
-		slog.Warn("GDPR: query activity IDs failed", "user_id", userID, "error", err)
-		return nil
+		return nil, fmt.Errorf("read %s: %w", what, err)
 	}
-	defer rows.Close()
-
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err == nil {
-			ids = append(ids, id)
-		}
-	}
-	return ids
-}
-
-func (db *DB) getUserSegmentIDs(ctx context.Context, userID string) []string {
-	rows, err := db.Pool.Query(ctx,
-		`SELECT id FROM segments WHERE created_by = $1`, userID)
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		slog.Warn("GDPR: query segment IDs failed", "user_id", userID, "error", err)
-		return nil
+		return nil, fmt.Errorf("read %s: %w", what, err)
 	}
-	defer rows.Close()
-
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err == nil {
-			ids = append(ids, id)
-		}
-	}
-	return ids
+	return ids, nil
 }

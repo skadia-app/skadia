@@ -18,9 +18,11 @@ type CountingBatch struct {
 	// ActivityIDs are the changed activities that still exist, the sources
 	// of changed fusion results, and the multisport legs of either.
 	ActivityIDs []string
-	// SegmentIDs have efforts of these activities or lost those of a
-	// deleted one.
+	// SegmentIDs have efforts of these activities, lost those of a deleted
+	// one, or were ridden by an account that was deleted, restored or removed.
 	SegmentIDs []string
+	// CurveDue is false if no activity changed, only an account.
+	CurveDue bool
 	// gearIDs were used on deleted activities.
 	gearIDs []string
 }
@@ -28,9 +30,13 @@ type CountingBatch struct {
 // Changes is the number of changes in the batch.
 func (b CountingBatch) Changes() int { return len(b.changeIDs) }
 
-// LoadCountingBatch reads the oldest limit changes of the user.
+// LoadCountingBatch reads the oldest limit changes of the user. It first
+// replaces the marks of a deleted or restored account (expandAccountChanges).
 func (db *DB) LoadCountingBatch(ctx context.Context, userID string, limit int) (CountingBatch, error) {
 	var b CountingBatch
+	if err := db.expandAccountChanges(ctx, userID); err != nil {
+		return b, err
+	}
 	// Whether a fusion result is a group secondary also decides whether its
 	// sources count.
 	err := db.Pool.QueryRow(ctx, `
@@ -51,16 +57,44 @@ func (db *DB) LoadCountingBatch(ctx context.Context, userID string, limit int) (
 			SELECT segment_id FROM segment_efforts
 			WHERE activity_id IN (SELECT id FROM affected) AND superseded_at IS NULL
 		)
-		SELECT COALESCE((SELECT array_agg(id ORDER BY id) FROM changes), '{}'),
+		SELECT EXISTS (SELECT FROM changes WHERE activity_id IS NOT NULL),
+		       COALESCE((SELECT array_agg(id ORDER BY id) FROM changes), '{}'),
 		       COALESCE((SELECT array_agg(id::text ORDER BY id) FROM affected), '{}'),
 		       COALESCE((SELECT array_agg(id::text ORDER BY id) FROM segments), '{}'),
 		       COALESCE((SELECT array_agg(id::text ORDER BY id) FROM gear
 		                 WHERE user_id = $1 AND id IN (SELECT unnest(gear_ids) FROM changes)), '{}')`,
-		userID, limit).Scan(&b.changeIDs, &b.ActivityIDs, &b.SegmentIDs, &b.gearIDs)
+		userID, limit).Scan(&b.CurveDue, &b.changeIDs, &b.ActivityIDs, &b.SegmentIDs, &b.gearIDs)
 	if err != nil {
 		return CountingBatch{}, fmt.Errorf("load counting changes: %w", err)
 	}
 	return b, nil
+}
+
+// expandAccountChanges replaces the marks that the account was deleted or
+// restored by one change per segment it rode, so that a large account is
+// worked through in batches. A mark is visible once the change of the account
+// is committed, so efforts stored until then are covered.
+func (db *DB) expandAccountChanges(ctx context.Context, userID string) error {
+	err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		marks, err := tx.Exec(ctx, `
+			DELETE FROM counting_changes
+			WHERE user_id = $1 AND activity_id IS NULL AND segment_ids = '{}'`, userID)
+		if err != nil || marks.RowsAffected() == 0 {
+			return err
+		}
+		// Its own statement: with a condition on the deleted marks, the server
+		// can fail to plan the DISTINCT over the chunks of the efforts.
+		_, err = tx.Exec(ctx, `
+			INSERT INTO counting_changes (user_id, segment_ids)
+			SELECT $1, ARRAY[ridden.segment_id]
+			FROM (SELECT DISTINCT segment_id FROM segment_efforts
+			      WHERE user_id = $1 AND superseded_at IS NULL) ridden`, userID)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("expand changes of the account: %w", err)
+	}
+	return nil
 }
 
 // FinishCountingBatch deletes the batch's changes. Changes committed since the
