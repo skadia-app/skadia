@@ -942,10 +942,10 @@ func (s *Service) ProcessActivity(ctx context.Context, userID string, data *mode
 	data.ImportPendingHash = data.FileHash
 	var inserted *model.Activity
 	switch {
+	case meta.Trim != nil:
+		inserted, err = activityedit.InsertTrimmed(ctx, s.DB, userID, data, meta.ParentID, *meta.Trim)
 	case meta.ParentID != "":
 		inserted, err = s.DB.InsertActivityWithParent(ctx, userID, data, meta.ParentID)
-	case meta.Trim != nil:
-		inserted, err = activityedit.InsertTrimmed(ctx, s.DB, userID, data, *meta.Trim)
 	default:
 		inserted, err = s.DB.InsertActivity(ctx, userID, data)
 	}

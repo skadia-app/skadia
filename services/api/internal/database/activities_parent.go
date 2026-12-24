@@ -343,12 +343,22 @@ func (db *DB) IsStandaloneImport(ctx context.Context, userID, id string) (bool, 
 // InsertActivityWithParent inserts an activity and links it to a multisport parent.
 // Mirrors InsertActivity but adds parent_id to the INSERT.
 func (db *DB) InsertActivityWithParent(ctx context.Context, userID string, data *model.ActivityData, parentID string) (*model.Activity, error) {
+	return insertActivityWithParent(ctx, db.Pool, userID, data, parentID)
+}
+
+// InsertActivityWithParentTx is InsertActivityWithParent in the transaction of
+// the caller.
+func (db *DB) InsertActivityWithParentTx(ctx context.Context, tx pgx.Tx, userID string, data *model.ActivityData, parentID string) (*model.Activity, error) {
+	return insertActivityWithParent(ctx, tx, userID, data, parentID)
+}
+
+func insertActivityWithParent(ctx context.Context, q rowQuerier, userID string, data *model.ActivityData, parentID string) (*model.Activity, error) {
 	var id string
 	var createdAt, updatedAt time.Time
 	var isElectric bool
 
 	// Re-use the same column set as InsertActivity, adding parent_id.
-	err := db.Pool.QueryRow(ctx, `
+	err := q.QueryRow(ctx, `
 		INSERT INTO activities (
 			user_id, file_hash, sport_type, sub_type,
 			parsed_sport_type, parsed_sub_type,
@@ -560,7 +570,7 @@ func (db *DB) InsertActivityWithParent(ctx context.Context, userID string, data 
 	if err != nil {
 		return nil, fmt.Errorf("insert activity with parent: %w", err)
 	}
-	if err := persistActivitySessionMetrics(ctx, db.Pool, id, data); err != nil {
+	if err := persistActivitySessionMetrics(ctx, q, id, data); err != nil {
 		return nil, err
 	}
 

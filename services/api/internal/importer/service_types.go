@@ -51,6 +51,7 @@ type ImportMetadata struct {
 type RecordingLeg struct {
 	PlatformSport    *PlatformSport
 	StravaActivityID int64
+	Trim             *editor.Window // the part of the leg the service shows, as in ImportMetadata
 }
 
 // ActivityResult is returned by ProcessActivity.

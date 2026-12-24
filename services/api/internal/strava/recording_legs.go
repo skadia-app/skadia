@@ -2,6 +2,7 @@ package strava
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"slices"
 	"time"
@@ -89,11 +90,14 @@ func (r exportRow) coversAll(sessions []*model.ActivityData) bool {
 }
 
 // describeLeg adds what the row says about a leg to its data.
-func (a rowActivity) describeLeg(leg *model.ActivityData, stravaID int64) importer.RecordingLeg {
+func (a rowActivity) describeLeg(leg *model.ActivityData, row exportRow, plan recordingPlan) importer.RecordingLeg {
 	if a.data == nil {
 		return importer.RecordingLeg{} // the row fails when its turn comes
 	}
-	described := importer.RecordingLeg{StravaActivityID: stravaID}
+	described := importer.RecordingLeg{StravaActivityID: row.id}
+	if plan.trim != nil {
+		described.Trim, leg.Reported = plan.trim.window(), reportedDuring(a.data, plan.trim)
+	}
 	leg.Title, leg.Description = a.data.Title, a.data.Description
 	leg.IsCommute = leg.IsCommute || a.data.IsCommute
 	if a.data.SportType != "multisport" {
@@ -109,6 +113,7 @@ func (a rowActivity) describeLeg(leg *model.ActivityData, stravaID int64) import
 type legImport struct {
 	*importer.MultisportResult
 	legs     map[int]int         // by index of the row
+	plans    []recordingPlan     // of each leg
 	gear     []model.GearOutcome // of each leg
 	single   int                 // the row for a recording stored as one activity
 	whole    int                 // the row for the recording as a whole, or -1
@@ -126,7 +131,7 @@ type recordingFile struct {
 // details of all rows, whatever row it is made for. failure tells why the
 // account has no import if there is an error.
 func (r *activityRows) importLegs(ctx context.Context, params ImportParams, account importutil.AccountGear, file recordingFile, sessions []*model.ActivityData, shared []exportRow) (imported *legImport, failure string, err error) {
-	l := &legImport{legs: map[int]int{}, single: shared[0].index, whole: -1}
+	l := &legImport{legs: map[int]int{}, plans: make([]recordingPlan, len(sessions)), single: shared[0].index, whole: -1}
 	meta := importer.ImportMetadata{
 		SourcePlatform: "strava", ConflictStrategy: params.Options.ConflictStrategy, PreserveExistingSport: true,
 		Legs: make([]importer.RecordingLeg, len(sessions)),
@@ -138,8 +143,9 @@ func (r *activityRows) importLegs(ctx context.Context, params ImportParams, acco
 	}
 	for leg, i := range matchLegs(shared, sessions) {
 		if i >= 0 {
-			l.legs[shared[i].index] = leg
-			meta.Legs[leg] = r.activity(shared[i].index).describeLeg(sessions[leg], shared[i].id)
+			row := shared[i]
+			l.legs[row.index], l.plans[leg] = leg, planRecording(row, []exportRow{row}, sessions[leg])
+			meta.Legs[leg] = r.activity(row.index).describeLeg(sessions[leg], row, l.plans[leg])
 		}
 	}
 	r.describeRecording(l, &meta, account, sessions, shared)
@@ -222,6 +228,7 @@ func (r *activityRows) describeRecording(l *legImport, meta *importer.ImportMeta
 func (l *legImport) report(ctx context.Context, params ImportParams, result *ImportResult, tracker *database.ImportTracker, row exportRow, gearOpen bool) {
 	created := l.ParentCreated || l.Completed
 	activityID, status, taken, gear := l.ParentID, l.Status, l.IDTaken, l.Gear
+	var plan recordingPlan
 	leg, own := l.legs[row.index]
 	switch {
 	case l.Unsplit:
@@ -229,6 +236,7 @@ func (l *legImport) report(ctx context.Context, params ImportParams, result *Imp
 	case own && len(l.Children) == 0: // the stored recording was left alone
 	case own:
 		child := l.Children[leg]
+		plan = l.plans[leg]
 		created = created || child.StartedOrResumed()
 		activityID, status, taken, gear = child.ActivityID, child.Status, child.IDTaken, l.gear[leg]
 	default:
@@ -254,6 +262,7 @@ func (l *legImport) report(ctx context.Context, params ImportParams, result *Imp
 	if created {
 		result.Imported++
 		// The result tells it once, as a repeated import would only say it again.
+		warning = cmp.Or(plan.tell(ctx, params, result, row, nil), warning)
 		if taken {
 			importutil.AddReview(&result.Review, importutil.ReviewIDTaken, label())
 		}

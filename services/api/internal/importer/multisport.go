@@ -482,7 +482,7 @@ func (s *Service) ProcessMultisport(
 	for i, data := range sessions {
 		data.FileHash = oldHashes[i]
 		childMeta.ConflictStrategy = meta.ConflictStrategy
-		childMeta.PlatformSport, childMeta.StravaActivityID = legs[i].PlatformSport, legs[i].StravaActivityID
+		childMeta.PlatformSport, childMeta.StravaActivityID, childMeta.Trim = legs[i].PlatformSport, legs[i].StravaActivityID, legs[i].Trim
 		idTaken := slices.Contains(takenIDs, childMeta.StravaActivityID)
 		if idTaken {
 			childMeta.StravaActivityID = 0

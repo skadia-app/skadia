@@ -144,13 +144,9 @@ func divides(rows []exportRow, points []model.StreamPoint) bool {
 // takes its own. A trimmed activity can still use them for trim, which is that
 // period.
 func ofRecording(row, recording *model.ActivityData, trim *shownRange) *model.ActivityData {
-	reported := *row.Reported
-	if trim != nil {
-		reported.StartedAt, reported.ElapsedTimeS = trim.from, int(trim.to.Sub(trim.from).Seconds())
-	}
 	return &model.ActivityData{
 		Source: row.Source, StartedAt: row.StartedAt, Title: row.Title, Description: row.Description,
-		SportType: row.SportType, SubType: row.SubType, Reported: &reported,
+		SportType: row.SportType, SubType: row.SubType, Reported: reportedDuring(row, trim),
 		IsElectric: row.IsElectric, IsVirtual: row.IsVirtual, IsIndoor: row.IsIndoor, IsCommute: row.IsCommute,
 
 		// mergeActivityData adds the rest.
@@ -159,4 +155,14 @@ func ofRecording(row, recording *model.ActivityData, trim *shownRange) *model.Ac
 		AvgCadence: recording.AvgCadence, AvgTemperatureC: recording.AvgTemperatureC,
 		TotalCalories: recording.TotalCalories, TSS: recording.TSS,
 	}
+}
+
+// reportedDuring returns the values a row lists. If the activity is trimmed,
+// they are those of the trim, although the row rounds its times.
+func reportedDuring(row *model.ActivityData, trim *shownRange) *model.ReportedValues {
+	reported := *row.Reported
+	if trim != nil {
+		reported.StartedAt, reported.ElapsedTimeS = trim.from, int(trim.to.Sub(trim.from).Seconds())
+	}
+	return &reported
 }
