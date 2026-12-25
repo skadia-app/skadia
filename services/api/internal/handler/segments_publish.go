@@ -116,15 +116,15 @@ func (h *Handler) PublishSegment(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// writeImportedLiftError answers a request that would recalculate a lift
-// imported from map data. It reports whether it did.
-func writeImportedLiftError(w http.ResponseWriter, r *http.Request, err error) bool {
+const importedLiftRecalculationDetail = "the efforts of lifts imported from map data come from the lift detection; the segment cannot be recalculated"
+
+// writeImportedLiftError answers a request that a lift imported from map data
+// does not allow. It reports whether it did.
+func writeImportedLiftError(w http.ResponseWriter, r *http.Request, err error, detail string) bool {
 	if !errors.Is(err, database.ErrSegmentOSMLift) {
 		return false
 	}
-	httputil.WriteProblem(w, http.StatusUnprocessableEntity, "Lift Managed By Detection",
-		"the efforts of lifts imported from map data come from the lift detection; the segment cannot be recalculated",
-		"segment_lift_managed", r.URL.Path)
+	httputil.WriteProblem(w, http.StatusUnprocessableEntity, "Lift Managed By Detection", detail, "segment_lift_managed", r.URL.Path)
 	return true
 }
 

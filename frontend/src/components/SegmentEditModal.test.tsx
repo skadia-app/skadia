@@ -1,10 +1,11 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
 import SegmentEditModal from './SegmentEditModal'
 import type { Segment } from '@/api/segments'
+import { segmentPredicatesForSelection } from '@/lib/segmentProjection'
 
 const mocks = vi.hoisted(() => ({
   fetchSegment: vi.fn(),
@@ -325,5 +326,211 @@ describe('SegmentEditModal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
 
     await waitFor(() => expect(mocks.updateSegment).toHaveBeenCalledWith('seg-1', { name: 'Neuer Name' }))
+  })
+
+  const wayOnly = [{ field: 'surface', concerns: 'way', old: 'Asphalt', new: 'Naturweg' }]
+  const rulesOnly = [{ field: 'bidirectional', concerns: 'rules', old: true, new: false }]
+  const changeConflict = (changed: unknown[], versions = 1) =>
+    new ApiError(409, '', { code: 'segment_change_kind_required', changed, versions })
+  const save = () => fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+  const direction = () => screen.getByRole('checkbox', { name: 'In beide Richtungen matchen' })
+  const toggleDirection = async () => {
+    await waitFor(() => expect(direction()).toBeEnabled())
+    fireEvent.click(direction())
+  }
+
+  it.each([
+    { answer: /Angabe war falsch/, kind: 'correction' },
+    { answer: /Der Weg hat sich verändert/, kind: 'new_version' },
+  ])('asks what a change means and sends the answer $kind', async ({ answer, kind }) => {
+    mocks.updateSegment.mockRejectedValueOnce(changeConflict(wayOnly)).mockResolvedValueOnce(segmentFixture())
+    const onClose = renderModal()
+    fireEvent.change(await screen.findByDisplayValue('Privates Segment'), { target: { value: 'Neuer Name' } })
+    save()
+
+    const question = await screen.findByRole('dialog', { name: /War die Angabe falsch/ })
+    expect(question).toHaveTextContent('OberflächeAsphalt → wird zuNaturweg')
+    expect(question).not.toHaveTextContent('heutige Version')
+    expect(within(question).getByRole('button', { name: 'Zurück' })).toHaveFocus()
+    fireEvent.click(within(question).getByRole('button', { name: answer }))
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(mocks.updateSegment.mock.calls).toEqual([
+      ['seg-1', { name: 'Neuer Name' }],
+      ['seg-1', { name: 'Neuer Name', version_change: { kind } }],
+    ])
+  })
+
+  it('does not list the sports when all of them count for the old and the new type', async () => {
+    const all = (type: 'standard' | 'wintersport') => segmentPredicatesForSelection(type, null)
+    mocks.updateSegment.mockRejectedValueOnce(
+      changeConflict([
+        { field: 'segment_type', concerns: 'rules', old: 'wintersport', new: 'standard' },
+        { field: 'allowed_predicates', concerns: 'rules', old: all('wintersport'), new: all('standard') },
+      ]),
+    )
+    renderModal(segmentFixture({ segment_type: 'wintersport' }))
+    await toggleDirection()
+    save()
+    const question = await screen.findByRole('dialog', { name: 'Ab wann gilt das?' })
+    expect(question).toHaveTextContent('Wintersport → wird zuStandard')
+    expect(question).not.toHaveTextContent('Erlaubte Sportarten')
+  })
+
+  it('keeps the input and shows no error after going back', async () => {
+    mocks.updateSegment.mockRejectedValueOnce(changeConflict(rulesOnly, 2))
+    const onClose = renderModal()
+    await toggleDirection()
+    save()
+
+    const question = await screen.findByRole('dialog', { name: 'Ab wann gilt das?' })
+    expect(question).toHaveTextContent('Ja → wird zuNein')
+    expect(question).toHaveTextContent('nur für die heutige Version')
+    fireEvent.click(within(question).getByRole('button', { name: 'Zurück' }))
+
+    expect(screen.queryByRole('dialog', { name: 'Ab wann gilt das?' })).not.toBeInTheDocument()
+    expect(direction()).not.toBeChecked()
+    expect(screen.queryByText(/Fehler beim Speichern/)).not.toBeInTheDocument()
+    expect(onClose).not.toHaveBeenCalled()
+    expect(mocks.updateSegment).toHaveBeenCalledOnce()
+  })
+
+  it('says how to answer differently for the way and the rules', async () => {
+    mocks.updateSegment.mockRejectedValueOnce(
+      changeConflict([
+        { field: 'segment_type', concerns: 'rules', old: 'standard', new: 'trail' },
+        { field: 'allowed_predicates', concerns: 'rules', old: null, new: [{ sport: 'cycling' }] },
+        { field: 'mtb_scale', concerns: 'way', old: null, new: 'S2' },
+      ]),
+    )
+    renderModal()
+    await toggleDirection()
+    save()
+
+    const question = await screen.findByRole('dialog', { name: /Waren die Angaben falsch/ })
+    expect(question).toHaveTextContent('Segment-TypStandard → wird zuTrail')
+    expect(question).toHaveTextContent('Erlaubte Sportartenohne Einschränkung → ')
+    expect(question).toHaveTextContent('MTB-Skalakeine Angabe → wird zuS2')
+    expect(question).toHaveTextContent('speichere zuerst nur die Berichtigung')
+  })
+
+  it('asks about the change and then about the zone, and the last request carries both answers', async () => {
+    mocks.updateSegment
+      .mockRejectedValueOnce(changeConflict(rulesOnly))
+      .mockRejectedValueOnce(privacyConflict())
+      .mockResolvedValueOnce({ ...segmentFixture(), recalculation_run_id: 'run-1' })
+    renderModal()
+    await toggleDirection()
+    fireEvent.click(screen.getByRole('button', { name: 'Geteilt wählen' }))
+    save()
+    fireEvent.click(await screen.findByRole('button', { name: /War falsch eingestellt/ }))
+    press(await latestModal('In einer privaten Zone'), 'Trotzdem freigeben')
+
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith(
+        expect.objectContaining({ message: expect.stringContaining('neu ausgewertet') }),
+      ),
+    )
+    expect(mocks.updateSegment).toHaveBeenLastCalledWith('seg-1', {
+      visibility: 'shared',
+      access_scope_id: 'scope-1',
+      bidirectional: false,
+      version_change: { kind: 'correction' },
+      privacy_zone_confirmed: true,
+    })
+  })
+
+  it('creates a new version on request without a question', async () => {
+    mocks.updateSegment.mockResolvedValue(segmentFixture())
+    renderModal()
+    await waitFor(() => expect(direction()).toBeEnabled())
+    fireEvent.click(screen.getByRole('checkbox', { name: /Der Weg hat sich verändert/ }))
+    save()
+    await waitFor(() =>
+      expect(mocks.updateSegment).toHaveBeenCalledWith('seg-1', { version_change: { kind: 'new_version' } }),
+    )
+  })
+
+  it('changes nothing when the type is changed and set back', async () => {
+    const onClose = renderModal(
+      segmentFixture({
+        segment_type: 'trail',
+        segment_type_meta: { surface: 'Naturweg', mtb_scale: 'S2', difficulty_color: 'red' },
+      }),
+    )
+    const pick = (name: string) => fireEvent.click(screen.getByRole('radio', { name }))
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Standard' })).toBeEnabled())
+    pick('Standard')
+    expect(direction()).toBeChecked()
+    pick('Wintersport')
+    pick('Trail')
+    expect(direction()).toBeChecked()
+    save()
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(mocks.updateSegment).not.toHaveBeenCalled()
+  })
+
+  const pickType = async (...names: string[]) => {
+    for (const name of names) {
+      await waitFor(() => expect(screen.getByRole('radio', { name })).toBeEnabled())
+      fireEvent.click(screen.getByRole('radio', { name }))
+    }
+  }
+  const savedSports = async (): Promise<string[]> => {
+    save()
+    await waitFor(() => expect(mocks.updateSegment).toHaveBeenCalled())
+    return mocks.updateSegment.mock.calls[0][1].allowed_predicates.map((p: { sport: string }) => p.sport)
+  }
+
+  it('brings back the sports of the first type, also after a choice for another one', async () => {
+    mocks.updateSegment.mockResolvedValue(segmentFixture())
+    renderModal(segmentFixture({ segment_type: 'trail', allowed_predicates: [{ sport: 'cycling' }] }))
+    await pickType('Wintersport')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Wintersport' }))
+    await pickType('Trail')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Laufen & Wandern' }))
+    const sports = await savedSports()
+    expect(sports).toEqual(expect.arrayContaining(['cycling', 'running']))
+    expect(sports).not.toContain('alpine_skiing')
+  })
+
+  it.each([
+    { from: 'wintersport', stored: 'alpine_skiing', to: 'Standard', want: 'cycling' },
+    { from: 'standard', stored: 'cycling', to: 'Wintersport', want: 'alpine_skiing' },
+  ])('allows all sports of $to when it accepts none of the stored ones', async ({ from, stored, to, want }) => {
+    mocks.updateSegment.mockResolvedValue(segmentFixture())
+    renderModal(segmentFixture({ segment_type: from, allowed_predicates: [{ sport: stored }] }))
+    await pickType(to)
+    const sports = await savedSports()
+    expect(sports).toContain(want)
+    expect(sports).not.toContain(stored)
+  })
+
+  it('locks the settings without a reason until it knows the user', async () => {
+    let known: (me: unknown) => void = () => {}
+    mocks.getMe.mockReturnValueOnce(new Promise(resolve => (known = resolve)))
+    renderModal()
+    expect(direction()).toBeDisabled()
+    expect(screen.queryByText(/wem das Segment gehört/)).not.toBeInTheDocument()
+    act(() => known({ user_id: 'user-1', is_admin: false }))
+    await waitFor(() => expect(direction()).toBeEnabled())
+  })
+
+  it('locks what decides about efforts for an admin on the segment of someone else', async () => {
+    mocks.getMe.mockResolvedValue({ user_id: 'admin-1', is_admin: true })
+    mocks.updateSegment.mockRejectedValueOnce(new ApiError(403, '', { code: 'segment_settings_owner_only' }))
+    renderModal(segmentFixture({ visibility: 'public' }))
+    const reason = 'Typ, Sportarten, Richtung und neue Versionen kann nur ändern, wem das Segment gehört.'
+
+    expect(await screen.findByText(reason)).toBeInTheDocument()
+    expect(direction()).toBeDisabled()
+    expect(screen.getByRole('checkbox', { name: /Der Weg hat sich verändert/ })).toBeDisabled()
+    expect(screen.getByRole('radio', { name: 'Trail' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Richtung umkehren/ })).toBeDisabled()
+    expect(screen.getByRole('checkbox', { name: 'Rad' })).toBeDisabled()
+
+    fireEvent.change(screen.getByDisplayValue('Privates Segment'), { target: { value: 'Neuer Name' } })
+    save()
+    await waitFor(() => expect(screen.getAllByText(reason)).toHaveLength(2))
   })
 })

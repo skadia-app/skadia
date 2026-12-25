@@ -170,7 +170,7 @@ func (h *Handler) RecomputeSegment(w http.ResponseWriter, r *http.Request) {
 		"visibility":  "user_visible",
 		"entity_name": seg.Name,
 	})
-	if writeImportedLiftError(w, r, err) {
+	if writeImportedLiftError(w, r, err, importedLiftRecalculationDetail) {
 		return
 	}
 	if errors.Is(err, database.ErrSegmentNotFound) {

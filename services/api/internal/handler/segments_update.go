@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -48,6 +47,11 @@ func (h *Handler) UpdateSegment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if len(update.NewVersion) > 0 {
+		httputil.WriteProblem(w, http.StatusUnprocessableEntity, "Validation Error", "new_version is no longer supported; use version_change", "unsupported_field", r.URL.Path)
+		return
+	}
+
 	// Validate visibility value (clean 400 instead of DB CHECK constraint 500).
 	if update.Visibility != nil && *update.Visibility != "public" && *update.Visibility != "private" && *update.Visibility != "shared" {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "visibility must be 'public', 'private', or 'shared'", r.URL.Path)
@@ -76,11 +80,13 @@ func (h *Handler) UpdateSegment(w http.ResponseWriter, r *http.Request) {
 	if update.SegmentType != nil {
 		effectiveSegType = *update.SegmentType
 	}
+	segmentTypeChanged := effectiveSegType != existing.SegmentType
 	effectiveClimbType := "standard"
 	if existing.ClimbType != nil && *existing.ClimbType != "" {
 		effectiveClimbType = *existing.ClimbType
 	}
-	if update.ClimbType != nil {
+	climbTypeChanged := update.ClimbType != nil && *update.ClimbType != effectiveClimbType
+	if climbTypeChanged {
 		effectiveClimbType = *update.ClimbType
 	}
 	elevationKind, err := normalizeSegmentElevationKindForUpdate(
@@ -88,14 +94,14 @@ func (h *Handler) UpdateSegment(w http.ResponseWriter, r *http.Request) {
 		effectiveSegType,
 		effectiveClimbType,
 		update.ElevationKind,
-		update.ClimbType != nil,
-		update.SegmentType != nil,
+		climbTypeChanged,
+		segmentTypeChanged,
 	)
 	if err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid elevation_kind", r.URL.Path)
 		return
 	}
-	if update.ElevationKind != nil || update.ClimbType != nil || update.SegmentType != nil || effectiveSegType == database.SegmentTypeLap {
+	if update.ElevationKind != nil || climbTypeChanged || segmentTypeChanged || effectiveSegType == database.SegmentTypeLap {
 		update.ElevationKind = &elevationKind
 	}
 	if effectiveSegType == database.SegmentTypeLap {
@@ -103,26 +109,13 @@ func (h *Handler) UpdateSegment(w http.ResponseWriter, r *http.Request) {
 		update.ClimbType = &standardClimb
 	}
 
-	// Normalize historic German labels in segment_type_meta before DB write.
 	if update.SegmentTypeMeta != nil && len(*update.SegmentTypeMeta) > 0 {
-		var m map[string]any
-		if err := json.Unmarshal(*update.SegmentTypeMeta, &m); err != nil {
+		meta, err := normalizeSegmentTypeMeta(*update.SegmentTypeMeta, effectiveSegType)
+		if err != nil {
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "segment_type_meta: invalid JSON", r.URL.Path)
 			return
 		}
-		if sv, ok := m["surface"].(string); ok {
-			m["surface"] = normalizeSurfaceLabel(sv)
-		}
-		if dv, ok := m["difficulty_color"].(string); ok {
-			m["difficulty_color"] = normalizeDifficultyColor(dv)
-		}
-		stripIncompatibleMeta(m, effectiveSegType)
-		buf, err := json.Marshal(m)
-		if err != nil {
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "re-marshal meta", r.URL.Path)
-			return
-		}
-		*update.SegmentTypeMeta = buf
+		update.SegmentTypeMeta = &meta
 	}
 
 	segment, err := h.DB.UpdateSegment(r.Context(), id, userID, isAdmin, &update)
@@ -130,7 +123,7 @@ func (h *Handler) UpdateSegment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		if writeSegmentTypeChangeError(w, r, err) {
+		if writeSegmentTypeChangeError(w, r, err) || writeSegmentSettingsError(w, r, err) {
 			return
 		}
 		if errors.Is(err, database.ErrSegmentValidation) {
@@ -144,6 +137,10 @@ func (h *Handler) UpdateSegment(w http.ResponseWriter, r *http.Request) {
 	if segment == nil {
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "segment not found", r.URL.Path)
 		return
+	}
+
+	if segment.RecalculationRunID != nil {
+		h.startSegmentRecalculationRuns("segment-correction")
 	}
 
 	// If switching public→private: recompute counts so effort_count/athlete_count
@@ -240,4 +237,33 @@ func writeSegmentTypeChangeError(w http.ResponseWriter, r *http.Request, err err
 	}
 	httputil.WriteProblem(w, http.StatusUnprocessableEntity, "Validation Error", database.ErrSegmentTypeChangeUnsupported.Error(), "segment_type_change_unsupported", r.URL.Path)
 	return true
+}
+
+// segmentChangeKindProblem asks for version_change and lists what it is about.
+type segmentChangeKindProblem struct {
+	model.ProblemDetail
+	Changed  []model.SegmentFieldChange `json:"changed"`
+	Versions int                        `json:"versions"`
+}
+
+// writeSegmentSettingsError answers a change of the settings of a segment that
+// was refused or needs an answer first. It reports whether it did.
+func writeSegmentSettingsError(w http.ResponseWriter, r *http.Request, err error) bool {
+	if required, ok := errors.AsType[*database.SegmentChangeKindRequiredError](err); ok {
+		const code = "segment_change_kind_required"
+		httputil.WriteProblemBody(w, http.StatusConflict, segmentChangeKindProblem{
+			Type: "https://skadia.io/errors/" + code, Title: "Kind Of Change Required", Status: http.StatusConflict,
+			Detail: "say with version_change whether the stored values were wrong or whether the new ones apply from now on",
+			Code:   code, Instance: r.URL.Path,
+			Changed:  required.Changed,
+			Versions: required.Versions,
+		})
+		return true
+	}
+	if errors.Is(err, database.ErrSegmentSettingsOwnerOnly) {
+		httputil.WriteProblem(w, http.StatusForbidden, "Forbidden", database.ErrSegmentSettingsOwnerOnly.Error(),
+			"segment_settings_owner_only", r.URL.Path)
+		return true
+	}
+	return writeImportedLiftError(w, r, err, "only name, description and access of a lift imported from map data can be changed")
 }

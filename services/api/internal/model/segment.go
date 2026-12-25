@@ -93,7 +93,6 @@ type SegmentUpdate struct {
 	Description       *string          `json:"description,omitempty"`
 	SegmentType       *string          `json:"segment_type,omitempty"` // nil = unchanged; handler whitelists
 	SegmentTypeMeta   *json.RawMessage `json:"segment_type_meta,omitempty"`
-	NewVersion        bool             `json:"new_version,omitempty"`
 	TerrainType       *string          `json:"terrain_type,omitempty"`
 	ClimbType         *string          `json:"climb_type,omitempty"`
 	ElevationKind     *string          `json:"elevation_kind,omitempty"`
@@ -105,6 +104,48 @@ type SegmentUpdate struct {
 	// PrivacyZoneConfirmed answers the 409 "Privacy Confirmation Required" that
 	// sharing a segment with more people can return. It holds for this request.
 	PrivacyZoneConfirmed bool `json:"privacy_zone_confirmed,omitempty"`
+
+	// VersionChange answers the 409 "segment_change_kind_required".
+	VersionChange *SegmentVersionChange `json:"version_change,omitempty"`
+	// NewVersion is the former field for a new version. Requests with it are
+	// refused, because ignoring it would change the version of today instead.
+	NewVersion json.RawMessage `json:"new_version,omitempty"`
+}
+
+// Kinds of a SegmentVersionChange.
+const (
+	// SegmentVersionChangeCorrection says that the stored values were wrong. The
+	// version of today gets the new ones.
+	SegmentVersionChangeCorrection = "correction"
+	// SegmentVersionChangeNew says that the new values apply from now on, in a
+	// version of their own.
+	SegmentVersionChangeNew = "new_version"
+)
+
+type SegmentVersionChange struct {
+	Kind string `json:"kind"`
+}
+
+// What a SegmentFieldChange is about.
+const (
+	SegmentChangeConcernsWay   = "way"
+	SegmentChangeConcernsRules = "rules"
+)
+
+// SegmentFieldChange is one setting that an update changes. An empty detail is
+// null, and so are allowed_predicates without a restriction.
+type SegmentFieldChange struct {
+	Field    string `json:"field"`
+	Concerns string `json:"concerns"`
+	Old      any    `json:"old"`
+	New      any    `json:"new"`
+}
+
+// UpdatedSegment is a segment after a change. RecalculationRunID is set when
+// the change also evaluates activities again.
+type UpdatedSegment struct {
+	Segment
+	RecalculationRunID *string `json:"recalculation_run_id,omitempty"`
 }
 
 type SegmentVersion struct {

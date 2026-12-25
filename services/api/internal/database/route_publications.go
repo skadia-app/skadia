@@ -493,7 +493,7 @@ func (db *DB) CreateRouteDerivedCourseVersionTx(ctx context.Context, tx pgx.Tx, 
 		segmentSportGroupFromPredicates(predicates), predicatesJSON); err != nil {
 		return "", nil, fmt.Errorf("update route-derived course segment: %w", err)
 	}
-	if err := syncActiveSegmentVersionEligibilitySnapshotTx(ctx, tx, segmentID); err != nil {
+	if _, err := syncActiveSegmentVersionEligibilitySnapshotTx(ctx, tx, segmentID); err != nil {
 		return "", nil, err
 	}
 	trustedEvidence := map[string]any(nil)

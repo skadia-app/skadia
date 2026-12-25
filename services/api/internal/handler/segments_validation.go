@@ -1,8 +1,8 @@
 package handler
 
 import (
+	"encoding/json"
 	"fmt"
-	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -118,40 +118,14 @@ func normalizeSegmentElevationKindForUpdate(
 	return stored, nil
 }
 
-// normalizeSurfaceLabel maps historic German editor strings onto the new
-// parent-group labels used by the Surface-taxonomy overhaul (Migration 000316).
-// Modern keys and user-only sub-types pass through unchanged. Whitespace is trimmed.
-//
-// This helper is permanent (no sunset). Redundant normalize-cost is O(1); eliminates
-// risk that third-party API clients or stale imports still write old keys and would
-// otherwise hit DifficultyBadge/SurfacesBar silent-no-render paths.
-func normalizeSurfaceLabel(s string) string {
-	s = strings.TrimSpace(s)
-	switch s {
-	case "Schotter":
-		return "Schotter (grob)"
-	case "Erde":
-		return "Naturweg"
-	default:
-		return s
+// normalizeSegmentTypeMeta prepares segment_type_meta of a request for storing:
+// current labels, and nothing that does not apply to the segment type.
+func normalizeSegmentTypeMeta(raw json.RawMessage, segType string) (json.RawMessage, error) {
+	var meta map[string]any
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		return nil, err
 	}
-}
-
-// normalizeDifficultyColor maps historic German difficulty-color strings to the
-// canonical English keys used by DifficultyBadge and the segment leaderboard UI.
-// Modern English keys and empty strings pass through unchanged. Whitespace is trimmed.
-//
-// This helper is permanent (no sunset) — mirrors normalizeSurfaceLabel in purpose.
-func normalizeDifficultyColor(s string) string {
-	s = strings.TrimSpace(s)
-	switch s {
-	case "blau":
-		return "blue"
-	case "rot":
-		return "red"
-	case "schwarz":
-		return "black"
-	default:
-		return s
-	}
+	database.NormalizeSegmentTypeMeta(meta)
+	stripIncompatibleMeta(meta, segType)
+	return json.Marshal(meta)
 }

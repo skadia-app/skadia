@@ -38,6 +38,7 @@ var contentReadersWithoutRule = map[string]contentReaderClass{
 	"internal/database/segments_create_delete.go:DeleteSegment":                                contentOwn,
 	"internal/database/segments_publish.go:publishSegmentTx":                                   contentOwn,
 	"internal/database/segments_publish.go:ensureSegmentPublishAllowedTx":                      contentOwn,
+	"internal/database/segment_change.go:segmentChangeKindRequiredTx":                          contentOwn,
 	"internal/database/segments_update.go:lockSegmentForUpdateTx":                              contentOwn,
 	"internal/database/segments_update.go:createNewSegmentVersionTx":                           contentOwn,
 	"internal/database/target_collections.go:assertTargetCollectionOwnerTx":                    contentOwn,

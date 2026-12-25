@@ -6370,6 +6370,7 @@
   "segmentEdit": {
     "title": "Edit segment",
     "checkpointGeometryLocked": "Checkpoint geometry cannot be edited here.",
+    "settingsLocked": "Only the owner of the segment can change its type, sports, direction and versions.",
     "publishHint": "Publish: all users can see this segment. A Recompute job will start.",
     "actions": {
       "save": "Save",
@@ -6384,11 +6385,12 @@
       "climbType": "Elevation profile",
       "bidirectional": "Match in both directions",
       "allowedSports": "Allowed sport types",
-      "newVersion": "Create new version",
-      "newVersionHint": "Only enable this when the route changes substantially. Existing best times stay assigned to the old version."
+      "newVersion": "The path has changed",
+      "newVersionHint": "A new version of the segment applies from now on. Existing times stay with the old one."
     },
     "toasts": {
       "updated": "Segment updated",
+      "recalculating": "Activities are being evaluated again. Times and the leaderboard may still change.",
       "reversedTitle": "Segment reversed",
       "reversedMessage": "Existing efforts stay assigned to their original version.",
       "reverseFailed": "Reverse failed"
@@ -6397,6 +6399,36 @@
       "reverseTitle": "Reverse direction?",
       "reverseWithEfforts": "The direction will be stored as a new segment version. Existing efforts stay assigned to their original version. This action cannot be undone.",
       "reverseMessage": "Store the segment direction as a new version?"
+    },
+    "change": {
+      "noValue": "not set",
+      "anySport": "no restriction",
+      "allSports": "all sports",
+      "noSports": "none",
+      "becomes": "becomes",
+      "onlyToday": "This applies only to the current version. Older versions stay as they are.",
+      "way": {
+        "title": "Was the value wrong, or has the path changed?",
+        "wrong": "The value was wrong",
+        "wrongEffect": "The value is corrected. Times and the leaderboard stay as they are.",
+        "new": "The path has changed",
+        "newEffect": "A new version with its own leaderboard applies from now on. Existing times stay with the old one."
+      },
+      "rules": {
+        "title": "From when does this apply?",
+        "wrong": "It was set incorrectly",
+        "wrongEffect": "The setting is also corrected for past activities. They are evaluated again, so times may disappear or be added. The leaderboard stays the same.",
+        "new": "It applies from now on",
+        "newEffect": "A new version applies from now on. Existing times stay, and the leaderboard continues."
+      },
+      "both": {
+        "title": "Were the values wrong, or has the path changed?",
+        "wrong": "The values were wrong",
+        "wrongEffect": "Everything is also corrected for past activities. They are evaluated again, so times may disappear or be added. The leaderboard stays the same.",
+        "new": "The path has changed",
+        "newEffect": "A new version with its own leaderboard applies from now on. Existing times stay with the old one.",
+        "hint": "The answer applies to all changes. If both are true, go back, save only the correction first and then the rest."
+      }
     },
     "errors": {
       "forbidden": "No permission: you are not the owner of this segment.",

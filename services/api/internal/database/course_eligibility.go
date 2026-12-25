@@ -3,8 +3,10 @@ package database
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -50,8 +52,17 @@ func (db *DB) RebuildSegmentCourseEligibilityProjection(ctx context.Context, seg
 	return nil
 }
 
-func syncActiveSegmentVersionEligibilitySnapshotTx(ctx context.Context, tx pgx.Tx, segmentID string) error {
-	_, err := tx.Exec(ctx, `
+// segmentVersionPeriod is the time a segment version applies to.
+type segmentVersionPeriod struct {
+	from, until *time.Time
+}
+
+// syncActiveSegmentVersionEligibilitySnapshotTx copies the settings of the
+// segment into the version of today and returns its period, or nil when no
+// version is valid today.
+func syncActiveSegmentVersionEligibilitySnapshotTx(ctx context.Context, tx pgx.Tx, segmentID string) (*segmentVersionPeriod, error) {
+	var period segmentVersionPeriod
+	err := tx.QueryRow(ctx, `
 		WITH current_segment AS (
 			SELECT segment_type,
 			       sport_group,
@@ -84,11 +95,15 @@ func syncActiveSegmentVersionEligibilitySnapshotTx(ctx context.Context, tx pgx.T
 		    eligibility_elevation_kind = cs.elevation_kind
 		FROM current_segment cs, active_version av
 		WHERE sv.id = av.id
-	`, segmentID)
-	if err != nil {
-		return fmt.Errorf("sync active segment version eligibility snapshot: %w", err)
+		RETURNING sv.valid_from_at, sv.valid_until_at
+	`, segmentID).Scan(&period.from, &period.until)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
 	}
-	return nil
+	if err != nil {
+		return nil, fmt.Errorf("sync active segment version eligibility snapshot: %w", err)
+	}
+	return &period, nil
 }
 
 type segmentCourseEligibilitySnapshot struct {

@@ -297,12 +297,32 @@ export async function fetchSegments(params: FetchSegmentsOpts = {}): Promise<Seg
   return apiClient<SegmentsResponse>(`/segments${q ? `?${q}` : ''}`)
 }
 
+/** correction: the stored values were wrong. new_version: the new values apply from now on. */
+export interface SegmentVersionChange {
+  kind: 'correction' | 'new_version'
+}
+
+export interface SegmentFieldChange {
+  field: string
+  /** way: a detail of the way itself. rules: decides which activities count and how. */
+  concerns: 'way' | 'rules'
+  /** null = no value; for allowed_predicates no restriction */
+  old: unknown
+  new: unknown
+}
+
+export interface UpdatedSegment extends Segment {
+  /** Set when the change makes the server evaluate activities again. */
+  recalculation_run_id?: string
+}
+
 export interface UpdateSegmentPayload {
   name?: string
   description?: string
   segment_type?: string
   segment_type_meta?: Record<string, unknown>
-  new_version?: boolean
+  /** answers the 409 that a change of the settings can return; new_version alone adds a version without a changed setting */
+  version_change?: SegmentVersionChange
   terrain_type?: string
   climb_type?: string
   elevation_kind?: 'flat' | 'hilly' | 'uphill' | 'downhill'
@@ -354,8 +374,8 @@ export async function fetchSegment(
   return apiClient<Segment>(`/segments/${id}${query ? `?${query}` : ''}`)
 }
 
-export async function updateSegment(id: string, payload: UpdateSegmentPayload): Promise<Segment> {
-  return apiClient<Segment>(`/segments/${id}`, { method: 'PUT', body: payload })
+export async function updateSegment(id: string, payload: UpdateSegmentPayload): Promise<UpdatedSegment> {
+  return apiClient<UpdatedSegment>(`/segments/${id}`, { method: 'PUT', body: payload })
 }
 
 export async function createSegment(payload: CreateSegmentPayload): Promise<Segment> {

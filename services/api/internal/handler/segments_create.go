@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -134,26 +133,13 @@ func (h *Handler) CreateSegment(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Normalize historic German labels in segment_type_meta before DB write.
 	if len(create.SegmentTypeMeta) > 0 {
-		var m map[string]any
-		if err := json.Unmarshal(create.SegmentTypeMeta, &m); err != nil {
+		meta, err := normalizeSegmentTypeMeta(create.SegmentTypeMeta, create.SegmentType)
+		if err != nil {
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "segment_type_meta: invalid JSON", r.URL.Path)
 			return
 		}
-		if sv, ok := m["surface"].(string); ok {
-			m["surface"] = normalizeSurfaceLabel(sv)
-		}
-		if dv, ok := m["difficulty_color"].(string); ok {
-			m["difficulty_color"] = normalizeDifficultyColor(dv)
-		}
-		stripIncompatibleMeta(m, create.SegmentType)
-		buf, err := json.Marshal(m)
-		if err != nil {
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "re-marshal meta", r.URL.Path)
-			return
-		}
-		create.SegmentTypeMeta = buf
+		create.SegmentTypeMeta = meta
 	}
 
 	segment, err := h.DB.CreateSegment(r.Context(), userID, &create)

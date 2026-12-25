@@ -44,18 +44,28 @@ func newLapTestServer(t *testing.T) *lapTestServer {
 // ride stores a cycling activity along the points, one every ten seconds.
 func (s *lapTestServer) ride(t *testing.T, points [][2]float64) string {
 	t.Helper()
+	return s.rideAt(t, points, time.Now())
+}
+
+func (s *lapTestServer) rideAt(t *testing.T, points [][2]float64, startedAt time.Time) string {
+	t.Helper()
 	coordinates := make([]string, len(points))
 	for i, p := range points {
 		coordinates[i] = fmt.Sprintf("%.7f %.7f", p[1], p[0])
 	}
-	return insertActivityWithTrack(t, s.h.DB, s.userID, "cycling", "LINESTRING("+strings.Join(coordinates, ",")+")", points)
+	return insertActivityWithTrackAt(t, s.h.DB, s.userID, "cycling", "LINESTRING("+strings.Join(coordinates, ",")+")", points, startedAt)
 }
 
 func (s *lapTestServer) request(t *testing.T, method, path, userID, body string, wantStatus int) []byte {
 	t.Helper()
+	return s.requestAs(t, method, path, userID, false, body, wantStatus)
+}
+
+func (s *lapTestServer) requestAs(t *testing.T, method, path, userID string, isAdmin bool, body string, wantStatus int) []byte {
+	t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	rec := httptest.NewRecorder()
-	s.router.ServeHTTP(rec, req.WithContext(withUserAndAdmin(req.Context(), userID, false)))
+	s.router.ServeHTTP(rec, req.WithContext(withUserAndAdmin(req.Context(), userID, isAdmin)))
 	if rec.Code != wantStatus {
 		t.Fatalf("%s %s = %d, want %d: %s", method, path, rec.Code, wantStatus, rec.Body.String())
 	}
@@ -208,9 +218,9 @@ func TestUpdateLapCourse_DB(t *testing.T) {
 
 	for _, tc := range []struct{ id, body string }{
 		{lapID, `{"segment_type":"standard"}`},
-		{lapID, `{"segment_type":"standard","new_version":true}`},
+		{lapID, `{"segment_type":"standard","version_change":{"kind":"new_version"}}`},
 		{standardID, `{"segment_type":"lap"}`},
-		{standardID, `{"segment_type":"lap","new_version":true}`},
+		{standardID, `{"segment_type":"lap","version_change":{"kind":"new_version"}}`},
 	} {
 		var problem struct {
 			Code string `json:"code"`
@@ -239,7 +249,7 @@ func TestUpdateLapCourse_DB(t *testing.T) {
 		}
 	}
 	s.request(t, http.MethodPut, "/api/v1/segments/"+lapID, s.userID,
-		`{"new_version":true,"segment_type_meta":{"surface":"Naturweg","finish_lat":3.5}}`, http.StatusOK)
+		`{"version_change":{"kind":"new_version"},"segment_type_meta":{"surface":"Naturweg","finish_lat":3.5}}`, http.StatusOK)
 	if _, _, meta, _ := s.stored(t, lapID); meta != `{"surface": "Naturweg"}` {
 		t.Fatalf("meta = %s", meta)
 	}
