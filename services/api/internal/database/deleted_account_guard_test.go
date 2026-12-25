@@ -71,6 +71,9 @@ var contentReadersWithoutRule = map[string]contentReaderClass{
 	"internal/database/governance.go:UpdateGovernanceScope":                                 contentCheckedElsewhere,
 	"internal/database/governance.go:UpdateGovernanceScopeTargetBinding":                    contentCheckedElsewhere,
 	"internal/database/governance.go:governanceGrantedPermissionsSQL":                       contentCheckedElsewhere,
+	"internal/database/governance.go:governanceUserRoleSQL":                                 contentCheckedElsewhere,
+	"internal/database/governance.go:governanceScopeOwnedByTx":                              contentCheckedElsewhere,
+	"internal/database/governance.go:requireGovernanceRoleGrantTx":                          contentCheckedElsewhere,
 	"internal/database/segments_leaderboard.go:resolveSegmentLeaderboardGroup":              contentCheckedElsewhere,
 	"internal/database/segments_detail.go:GetSegmentVersions":                               contentCheckedElsewhere, // visibleSegmentForResults checks access before listing periods.
 	"internal/database/segments_effort_reads.go:GetSegmentPerformances":                     contentCheckedElsewhere,
