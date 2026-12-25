@@ -1,18 +1,14 @@
 package strava
 
 import (
-	"bytes"
-	"cmp"
 	"context"
 	"slices"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
 // legStartTolerances are how far the start of a row can be from that of its
@@ -120,17 +116,11 @@ type legImport struct {
 	gearOpen bool                // of the recording as a whole
 }
 
-// recordingFile is a decompressed file of the export.
-type recordingFile struct {
-	content    []byte
-	hash, name string
-}
-
 // importLegs imports a FIT file with several sports. shared are all rows of the
 // recording, by start. The first import creates all legs, so it takes the
 // details of all rows, whatever row it is made for. failure tells why the
 // account has no import if there is an error.
-func (r *activityRows) importLegs(ctx context.Context, params ImportParams, account importutil.AccountGear, file recordingFile, sessions []*model.ActivityData, shared []exportRow) (imported *legImport, failure string, err error) {
+func (r *activityRows) importLegs(ctx context.Context, params ImportParams, account importutil.AccountGear, file recordingFile, sessions []*model.ActivityData, shared []exportRow) (imported sharedImport, failure string, err error) {
 	l := &legImport{legs: map[int]int{}, plans: make([]recordingPlan, len(sessions)), single: shared[0].index, whole: -1}
 	meta := importer.ImportMetadata{
 		SourcePlatform: "strava", ConflictStrategy: params.Options.ConflictStrategy, PreserveExistingSport: true,
@@ -152,29 +142,11 @@ func (r *activityRows) importLegs(ctx context.Context, params ImportParams, acco
 	if l.whole >= 0 {
 		l.single = l.whole
 	}
-	// Stored only once the import is known to need the file.
-	failure = importutil.FailedEntryNotSaved
-	if params.ShadowFS != nil {
-		meta.StoreOriginal = func(ctx context.Context) (string, error) {
-			rec, err := params.ShadowFS.Put(ctx, shadowfs.FileEntry{
-				UserID:      params.UserID,
-				FileType:    "activity",
-				ContentType: "application/octet-stream",
-				FileName:    file.name,
-				SizeBytes:   int64(len(file.content)),
-				FileHash:    file.hash,
-				Tags:        shadowfs.ActivitySchemaTags(importer.MultisportActivitySchemaTagsInput("fit", "strava", sessions)),
-			}, bytes.NewReader(file.content))
-			if err != nil {
-				failure = importutil.FailedFileNotStored
-				return "", err
-			}
-			return rec.ID, nil
-		}
-	}
+	store, failed := file.store(params, importer.MultisportActivitySchemaTagsInput("fit", "strava", sessions))
+	meta.StoreOriginal = store
 	l.MultisportResult, err = params.ImportService.ProcessMultisport(ctx, params.UserID, sessions, file.content, file.hash, "", "fit", file.name, meta)
 	if err != nil {
-		return nil, failure, err
+		return nil, failed(), err
 	}
 	for _, session := range sessions {
 		l.gear = append(l.gear, session.ImportGearOutcome)
@@ -224,6 +196,8 @@ func (r *activityRows) describeRecording(l *legImport, meta *importer.ImportMeta
 	}
 }
 
+func (l *legImport) leaves(exportRow) bool { return false }
+
 // report counts one row of the recording and tells the account about it.
 func (l *legImport) report(ctx context.Context, params ImportParams, result *ImportResult, tracker *database.ImportTracker, row exportRow, gearOpen bool) {
 	created := l.ParentCreated || l.Completed
@@ -242,36 +216,12 @@ func (l *legImport) report(ctx context.Context, params ImportParams, result *Imp
 	default:
 		own, gearOpen = row.index == l.whole, l.gearOpen
 	}
-	label := row.label(ctx, params, activityID)
 	if !own {
-		result.Skipped++
-		tracker.SharedRecording(true)
-		tracker.Skipped(ctx, "duplicate", &activityID)
-		if created {
-			importutil.AddReview(&result.Review, importutil.ReviewSameRecording, label())
-		}
+		reportShared(ctx, params, result, tracker, row, activityID, created)
 		return
 	}
-	tracker.KeptEdits(l.EditsKept)
-	importutil.AddEditsReview(&result.Review, label, l.EditsKept)
-	importutil.AddGearReview(&result.Review, label, status, gearOpen, gear)
-	var warning error
-	if taken {
-		warning = importdiag.ErrIDTaken
-	}
-	if created {
-		result.Imported++
-		// The result tells it once, as a repeated import would only say it again.
-		warning = cmp.Or(plan.tell(ctx, params, result, row, nil), warning)
-		if taken {
-			importutil.AddReview(&result.Review, importutil.ReviewIDTaken, label())
-		}
-	} else {
-		result.Skipped++ // counts as "not newly created" for import stats
-		if status == "skipped" && !taken {
-			tracker.Skipped(ctx, "duplicate", &activityID)
-			return
-		}
-	}
-	tracker.CompletedWithWarning(ctx, activityID, warning)
+	rowOutcome{
+		activityID: activityID, status: status, created: created, idTaken: taken, editsKept: l.EditsKept,
+		plan: plan, gear: gear, gearOpen: gearOpen,
+	}.report(ctx, params, result, tracker, row)
 }

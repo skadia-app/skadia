@@ -165,3 +165,24 @@ func (a rowActivity) settleSport(reported *importer.PlatformSport, data *model.A
 	}
 	applyOffroadTag(data.SportType, &data.SubType, a.tags)
 }
+
+// withRecording returns the data of the activity together with those of its
+// recording, which is nil if it has none.
+func (a rowActivity) withRecording(recording *model.ActivityData, format string, plan recordingPlan, reported *importer.PlatformSport) *model.ActivityData {
+	data, otherMaxHR := a.data, a.otherMaxHR
+	if recording != nil {
+		if plan.partial {
+			data, otherMaxHR = ofRecording(data, recording, plan.period), 0
+		}
+		mergeActivityData(data, recording)
+		data.FileFormat = format
+		a.settleSport(reported, data)
+	}
+	// The coarsest and least reliable details fill what is still open.
+	if data.MaxHeartRate == 0 {
+		data.MaxHeartRate = otherMaxHR
+	}
+	applyOffroadTag(data.SportType, &data.SubType, a.tags)
+	a.gear.assignTo(data)
+	return data
+}

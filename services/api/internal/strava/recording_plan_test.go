@@ -161,3 +161,60 @@ func TestPlanOfSeveralRows(t *testing.T) {
 		})
 	}
 }
+
+// The recording is split where the next activity begins. A part is only trimmed
+// if the row leaves out more than rounding explains, or a break.
+func TestDivideARecording(t *testing.T) {
+	const s, m, h = time.Second, time.Minute, time.Hour
+	type part struct{ cutFrom, cutTo, trimFrom, trimTo time.Duration } // -1 for none
+	const none = time.Duration(-1)
+	// paused stops at 20 minutes and continues at 40.
+	paused := slices.DeleteFunc(planPoints(), func(p model.StreamPoint) bool {
+		at := p.Time.Sub(planStart)
+		return at > 20*m && at < 40*m
+	})
+	stopped := recordingOf(planPoints())
+	stopped.StartedAt, stopped.EndedAt = planStart, planStart.Add(50*m)
+	for name, tc := range map[string]struct {
+		recording *model.ActivityData
+		rows      []exportRow
+		want      []part
+	}{
+		"consecutive": {recordingOf(planPoints()), []exportRow{planRow(0, 30*m), planRow(30*m, h)}, []part{{none, 30 * m, none, none}, {30 * m, none, none, none}}},
+		"limits": {recordingOf(planPoints()), []exportRow{planRow(30*s, 30*m-30*s), planRow(30*m, h-30*s)},
+			[]part{{none, 30 * m, none, none}, {30 * m, none, none, none}}},
+		"over the limits": {recordingOf(planPoints()), []exportRow{planRow(31*s, 30*m-31*s), planRow(30*m, h-31*s)},
+			[]part{{none, 30 * m, 31 * s, 30*m - 31*s}, {30 * m, none, 30 * m, h - 31*s}}},
+		"overlap": {recordingOf(planPoints()), []exportRow{planRow(0, 30*m+s), planRow(30*m, h)}, []part{{none, 30 * m, none, none}, {30 * m, none, none, none}}},
+		"three with a gap": {recordingOf(planPoints()), []exportRow{planRow(0, 10*m), planRow(10*m, 20*m), planRow(25*m, h)},
+			[]part{{none, 10 * m, none, none}, {10 * m, 25 * m, 10 * m, 20 * m}, {25 * m, none, none, none}}},
+		"break without points": {recordingOf(paused), []exportRow{planRow(0, 20*m), planRow(40*m, h)}, []part{{none, 40 * m, 0, 20 * m}, {40 * m, none, none, none}}},
+		"break counted":        {recordingOf(paused), []exportRow{planRow(0, 40*m), planRow(40*m, h)}, []part{{none, 40 * m, none, none}, {40 * m, none, none, none}}},
+		"until the stop":       {stopped, []exportRow{planRow(0, 30*m), planRow(30*m, 50*m)}, []part{{none, 30 * m, none, none}, {30 * m, none, none, none}}},
+		"after the stop":       {stopped, []exportRow{planRow(0, 50*m), planRow(51*m, h)}, nil},
+		"one moment left":      {recordingOf(planPoints()), []exportRow{planRow(0, s), planRow(0, h)}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			at := func(p *time.Time) time.Duration {
+				if p == nil {
+					return none
+				}
+				return p.Sub(planStart)
+			}
+			var got []part
+			for _, p := range divide(tc.rows, tc.recording) {
+				g := part{at(p.cut.From), at(p.cut.To), none, none}
+				if trim := p.plan.trim; trim != nil {
+					g.trimFrom, g.trimTo = at(&trim.from), at(&trim.to)
+				}
+				if !p.plan.partial || p.plan.review != "" {
+					t.Errorf("plan = %+v", p.plan)
+				}
+				got = append(got, g)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("parts = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

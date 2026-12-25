@@ -36,6 +36,9 @@ func newTrimImport(t *testing.T) *trimImport {
 	return &trimImport{T: t, db: db, user: insertStravaTestUser(t, db), svc: svc}
 }
 
+const exportHeader = "Activity ID,Activity Date,Activity Type,Activity Name,Filename,Elapsed Time,Distance,Distance," +
+	"Elevation Gain,Elevation Loss,Average Speed,Average Heart Rate,Max Heart Rate,Max Heart Rate,Calories,Training Load\n"
+
 // run imports the rows with a recording of 20 minutes, 121 points with 1 m of
 // ascent each, under two names.
 func (i *trimImport) run(rows string) *ImportResult {
@@ -45,8 +48,7 @@ func (i *trimImport) run(rows string) *ImportResult {
 
 func (i *trimImport) runWith(rows string, options importer.ImportOptions, file string) *ImportResult {
 	i.Helper()
-	source := writeTestStravaExport(i.T, "Activity ID,Activity Date,Activity Type,Activity Name,Filename,Elapsed Time,Distance,Distance,"+
-		"Elevation Gain,Elevation Loss,Average Speed,Average Heart Rate,Max Heart Rate,Max Heart Rate,Calories,Training Load\n"+rows, "",
+	source := writeTestStravaExport(i.T, exportHeader+rows, "",
 		map[string]string{"ride.gpx": file, "copy.gpx": file, "ride.fit": file})
 	result, err := (&ActivitiesImporter{}).Import(i.Context(), ImportParams{Source: source, DB: i.db, UserID: i.user, ImportService: i.svc,
 		Options: options})
@@ -70,34 +72,38 @@ func (i *trimImport) row(id int, name, file string, from, to time.Duration) stri
 	return fmt.Sprintf("%d,\"%s\",Ride,%s,%s,%d,9.9,9900,777,555,9.5,133,170,171,432,21\n", id, planStart.Add(from).Format("02.01.2006, 15:04:05"), name, file, int((to-from)/time.Second))
 }
 
-// stored describes the only activity of the account.
-func (i *trimImport) stored() (id, state string) {
+type storedActivity struct{ ID, State string }
+
+// stored describes the activities of the account by start.
+func (i *trimImport) stored() []storedActivity {
 	i.Helper()
 	rows, err := i.db.Pool.Query(i.Context(), `
 		SELECT id, format('strava %s, %s s from %s s, %s m, +%s -%s, hr %s/%s, %s kcal, load %s, edited %s, %s of %s points, edits %s',
 			strava_activity_id, elapsed_time_s, extract(epoch FROM started_at - $2)::int, round(distance_m::numeric, -1), round(elevation_gain_m), round(elevation_loss_m),
 			avg_heart_rate, max_heart_rate, total_calories, tss, has_edits,
 			(SELECT point_count FROM activity_tracks WHERE activity_id = a.id), (SELECT count(*) FROM activity_streams WHERE activity_id = a.id),
-			(SELECT string_agg(edit_type, ',') FROM activity_edits WHERE activity_id = a.id))
-		FROM activities a WHERE user_id = $1`, i.user, planStart)
+			(SELECT string_agg(edit_type, ',' ORDER BY edit_type) FROM activity_edits WHERE activity_id = a.id))
+		FROM activities a WHERE user_id = $1 ORDER BY started_at`, i.user, planStart)
 	if err != nil {
 		i.Fatal(err)
 	}
-	type activity struct{ ID, State string }
-	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[activity])
-	if err != nil || len(all) != 1 {
-		i.Fatalf("activities = %+v, %v", all, err)
+	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[storedActivity])
+	if err != nil {
+		i.Fatal(err)
 	}
-	return all[0].ID, all[0].State
+	return all
 }
 
 func (i *trimImport) check(step, want string) string {
 	i.Helper()
-	id, got := i.stored()
-	if got != want {
+	all := i.stored()
+	if len(all) != 1 {
+		i.Fatalf("%s: activities = %+v", step, all)
+	}
+	if got := all[0].State; got != want {
 		i.Errorf("%s:\n%s, want\n%s", step, got, want)
 	}
-	return id
+	return all[0].ID
 }
 
 // The points name the values of the part. Only what they cannot know comes from
@@ -193,32 +199,20 @@ func TestImportKeepsRecordingItCannotTrim(t *testing.T) {
 	i.check("second import", whole)
 }
 
-func TestImportOfRowsThatShareARecording(t *testing.T) {
-	for name, tc := range map[string]struct {
-		end    time.Duration // of the first row
-		review bool
-	}{
-		"consecutive": {10 * time.Minute, false},
-		"overlapping": {12 * time.Minute, true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			i := newTrimImport(t)
-			rows := i.row(102, "Second", "copy.gpx", 10*time.Minute, 20*time.Minute) + i.row(101, "First", "ride.gpx", 0, tc.end)
-			result := i.run(rows)
-			if result.Imported != 1 || result.Skipped != 1 || (len(result.Review) != 0) != tc.review {
-				t.Errorf("import = %+v", result)
-			}
-			if tc.review && (result.Review[0].Reason != importutil.ReviewSameRecording || result.Review[0].Count != 1 || result.Review[0].Names[0] != "Second") {
-				t.Errorf("review = %+v", result.Review)
-			}
-			i.check("first import", "strava 101, 1200 s from 0 s, 4010 m, +118 -, hr /,  kcal, load , edited f, 121 of 121 points, edits ")
-			if got := i.history(); got != "completed, skipped shared_recording" {
-				t.Errorf("history = %s", got)
-			}
-			if result := i.run(rows); result.Skipped != 2 || len(result.Review) != 0 {
-				t.Errorf("second import = %+v", result)
-			}
-		})
+func TestImportOfRowsThatOverlap(t *testing.T) {
+	i := newTrimImport(t)
+	rows := i.row(102, "Second", "copy.gpx", 10*time.Minute, 20*time.Minute) + i.row(101, "First", "ride.gpx", 0, 12*time.Minute)
+	result := i.run(rows)
+	if result.Imported != 1 || result.Skipped != 1 || len(result.Review) != 1 || result.Review[0].Reason != importutil.ReviewSameRecording ||
+		result.Review[0].Count != 1 || result.Review[0].Names[0] != "Second" {
+		t.Errorf("import = %+v", result)
+	}
+	i.check("first import", "strava 101, 1200 s from 0 s, 4010 m, +118 -, hr /,  kcal, load , edited f, 121 of 121 points, edits ")
+	if got := i.history(); got != "completed, skipped shared_recording" {
+		t.Errorf("history = %s", got)
+	}
+	if result := i.run(rows); result.Skipped != 2 || len(result.Review) != 0 {
+		t.Errorf("second import = %+v", result)
 	}
 }
 

@@ -4367,7 +4367,7 @@
         "alreadyPresent": "Déjà présent",
         "alreadyPresentCorrected": "Déjà présent, informations corrigées",
         "editsKept": "L'activité est rognée ou divisée, enregistrement non remplacé",
-        "sharedRecording": "L'enregistrement appartient déjà à une autre activité de l'export",
+        "sharedRecording": "Une autre activité de l'export avec le même enregistrement est déjà dans Skadia",
         "dateFiltered": "Hors de la période choisie",
         "dateUnreadable": "Date illisible",
         "formatUnsupported": "Format de fichier non pris en charge",

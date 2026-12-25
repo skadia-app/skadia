@@ -4367,7 +4367,7 @@
         "alreadyPresent": "Bereits vorhanden",
         "alreadyPresentCorrected": "Bereits vorhanden, Angaben korrigiert",
         "editsKept": "Aktivität ist zugeschnitten oder aufgeteilt, Aufnahme nicht ersetzt",
-        "sharedRecording": "Aufnahme gehört schon zu einer anderen Aktivität des Exports",
+        "sharedRecording": "Eine andere Aktivität des Exports mit derselben Aufnahme ist schon in Skadia",
         "dateFiltered": "Außerhalb des gewählten Zeitraums",
         "dateUnreadable": "Datum nicht lesbar",
         "formatUnsupported": "Nicht unterstütztes Dateiformat",
