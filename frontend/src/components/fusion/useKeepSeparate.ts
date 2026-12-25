@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
 import { dismissFusionCandidate, restoreFusionCandidate } from '@/api/importWizard'
+import { invalidateOpenPairs } from '@/lib/fusionCacheInvalidation'
 import { useToast } from '@/lib/toast'
 
 /** The messages about the last pair that was kept separate. */
@@ -28,12 +29,6 @@ export function useKeepSeparate() {
     setRunning(count => count - 1)
   }
 
-  /** Ends with the reload of a visible queue. */
-  function refresh() {
-    queryClient.invalidateQueries({ queryKey: ['recording-groups-badge'] })
-    return queryClient.invalidateQueries({ queryKey: ['fusion-queue'] })
-  }
-
   async function restore(activityIdA: string, activityIdB: string) {
     try {
       await restoreFusionCandidate(activityIdA, activityIdB)
@@ -49,7 +44,7 @@ export function useKeepSeparate() {
       })
       return
     }
-    await refresh()
+    await invalidateOpenPairs(queryClient)
   }
 
   function undoAction(activityIdA: string, activityIdB: string) {
@@ -67,7 +62,7 @@ export function useKeepSeparate() {
         group: UNDO_TOASTS,
         action: undoAction(activityIdA, activityIdB),
       })
-      await refresh()
+      await invalidateOpenPairs(queryClient)
     } catch {
       addToast({
         type: 'error',

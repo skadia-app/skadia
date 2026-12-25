@@ -6,6 +6,7 @@ import { fetchActiveJobs } from '@/api/jobs'
 import { CAPABILITIES_QUERY_KEY } from '@/hooks/useCapabilities'
 import type { ActiveJob } from '@/api/jobs'
 import { countingRefreshInvalidation } from '@/lib/countingInvalidation'
+import { invalidateOpenPairs } from '@/lib/fusionCacheInvalidation'
 import { getJobNotificationTitle, isRuleApplyJob, selectDisplayJobs } from '@/lib/jobLabels'
 import {
   ACTIVITY_LIST_QUERY_KEYS,
@@ -230,9 +231,8 @@ export function invalidateQueriesForCompletedJob(
   }
 
   if (job.job_type === 'fusion_queue_compute') {
-    queryClient.invalidateQueries({ queryKey: ['fusion-queue'] })
+    invalidateOpenPairs(queryClient)
     queryClient.invalidateQueries({ queryKey: ['recording-groups'] })
-    queryClient.invalidateQueries({ queryKey: ['recording-groups-badge'] })
     queryClient.invalidateQueries({ queryKey: ['notifications'] })
     return
   }

@@ -10,6 +10,15 @@ export interface FusionInvalidationScope {
   regroupedIds?: string[]
 }
 
+/**
+ * After a change of the open pairs alone: the fusion queue and the badge that
+ * counts them. Ends when a visible queue has been reloaded, also when that failed.
+ */
+export function invalidateOpenPairs(qc: QueryClient): Promise<void> {
+  qc.invalidateQueries({ queryKey: ['recording-groups-badge'] })
+  return qc.invalidateQueries({ queryKey: ['fusion-queue'] })
+}
+
 // Invalidates every React-Query cache that can become stale after a fusion, its
 // revert or a change of a recording group. Centralising the key list prevents
 // each new call site from missing one — e.g. the recording-group tab bar

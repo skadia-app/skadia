@@ -47,8 +47,7 @@ const group = (id: string, ...members: RecordingGroupMember[]) => ({ id, members
 const text = (key: string) => i18n.t(`workshopOperations.${key}`)
 const button = (key: string) => screen.getByRole('button', { name: text(key) })
 
-const renderPanel = (...groups: RecordingGroup[]) =>
-  renderWithClient(<DuplicateReviewPanel groups={groups} onDone={() => {}} />)
+const renderPanel = (...groups: RecordingGroup[]) => renderWithClient(<DuplicateReviewPanel groups={groups} />)
 
 function renderWithClient(ui: ReactNode) {
   const queryClient = new QueryClient()
@@ -183,7 +182,7 @@ describe('dissolving a group in the overview', () => {
       .mockResolvedValue([])
     const Overview = () => {
       const { data } = useQuery<RecordingGroup[]>({ queryKey: ['recording-groups'], queryFn: load })
-      return data && <DuplicateReviewPanel groups={data} onDone={() => {}} />
+      return data && <DuplicateReviewPanel groups={data} />
     }
     const invalidate = renderWithClient(<Overview />)
     await screen.findByText('Recording a')

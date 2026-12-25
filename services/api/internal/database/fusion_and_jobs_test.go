@@ -3,6 +3,8 @@ package database
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -125,6 +127,83 @@ func TestAnnounceNewFusionCandidates_FailedNotification(t *testing.T) {
 			t.Errorf("announced %d, notified of %d, %v, want %d", n, notified, err, want)
 		}
 	}
+}
+
+// Most pairs have the same overlap, so the rest of the order decides which rows
+// the queue shows and where.
+func TestGetCachedFusionCandidates_Order(t *testing.T) {
+	pool := testdb.Open(t)
+	db := &DB{Pool: pool}
+	ctx := t.Context()
+	userID := seedFusionTestUser(t, pool)
+	base := time.Date(2030, 5, 1, 8, 0, 0, 0, time.UTC)
+
+	type pair struct {
+		a, b           string
+		startA, startB time.Time
+		overlap        float64
+	}
+	day := func(n int) time.Time { return base.AddDate(0, 0, n) }
+	id := func(n int) string { return fmt.Sprintf("%s%04d", userID[:32], n) }
+	// In the expected order. The third pair is ahead of the fourth only by its
+	// second activity; the last three differ only in their IDs, first in the
+	// second and then in the first one.
+	want := []pair{
+		{id(80), id(81), day(9), day(9), 100},
+		{id(70), id(71), day(8), day(1), 100},
+		{id(60), id(61), day(2), day(7), 100},
+		{id(50), id(51), day(6), day(6), 100},
+		{id(10), id(20), day(5), day(5), 100},
+		{id(10), id(21), day(5), day(5), 100},
+		{id(11), id(20), day(5), day(5), 100},
+		{id(30), id(31), day(20), day(20), 90},
+	}
+	// Stored in another order than expected, and not simply reversed.
+	for _, i := range []int{3, 6, 0, 7, 5, 2, 4, 1} {
+		p := want[i]
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO activities (id, user_id, sport_type, started_at, has_gps)
+			 VALUES ($1, $3, 'cycling', $4, true), ($2, $3, 'cycling', $5, true)
+			 ON CONFLICT (id) DO NOTHING`, p.a, p.b, userID, p.startA, p.startB); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO fusion_candidates (user_id, activity_id_a, activity_id_b, overlap_percent, field_richness_a, field_richness_b, time_diff_sec)
+			 VALUES ($1, $2, $3, $4, 1, 1, 0)`, userID, p.a, p.b, p.overlap); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	check := func(when string) {
+		t.Helper()
+		for limit := 1; limit <= len(want); limit++ {
+			rows, err := db.GetCachedFusionCandidates(ctx, userID, limit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got, expected []string
+			for _, r := range rows {
+				got = append(got, r.ActivityIDA[32:]+"-"+r.ActivityIDB[32:])
+			}
+			for _, p := range want[:limit] {
+				expected = append(expected, p.a[32:]+"-"+p.b[32:])
+			}
+			if !slices.Equal(got, expected) {
+				t.Errorf("%s, limit %d: pairs = %v, want %v", when, limit, got, expected)
+			}
+		}
+	}
+	check("after insert")
+
+	// Dismissing a pair and taking it back writes its row to another place.
+	first := []string{want[0].a, want[0].b}
+	if err := DismissFusionCandidates(ctx, pool, userID, first); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RestoreFusionCandidates(ctx, pool, userID, first); err != nil {
+		t.Fatal(err)
+	}
+	check("after undo")
 }
 
 func TestApplyFusionPass_PreservesDismissedAndMonotonicSeq(t *testing.T) {
