@@ -253,7 +253,7 @@ func writeSegmentVersionChangeError(w http.ResponseWriter, r *http.Request, err 
 }
 
 func writeSegmentVersionWorkflowError(w http.ResponseWriter, r *http.Request, err error) {
-	if writeImportedLiftError(w, r, err) {
+	if writeImportedLiftError(w, r, err, importedLiftRecalculationDetail) {
 		return
 	}
 	switch {

@@ -252,7 +252,7 @@ func TestUpdateSegmentAccessKeepsVersion(t *testing.T) {
 		t.Run(string(segment.CourseKind), func(t *testing.T) {
 			versionID := latestSegmentVersionID(t, db, segment.ID)
 			group := activeTestLeaderboardEquivalenceGroup(t, db, segment.ID, versionID)
-			update := func(change model.SegmentUpdate) *model.Segment {
+			update := func(change model.SegmentUpdate) *model.UpdatedSegment {
 				t.Helper()
 				got, err := db.UpdateSegment(ctx, segment.ID, ownerID, false, &change)
 				if err != nil || got == nil {
@@ -307,13 +307,12 @@ func TestUpdateSegmentIgnoresUnchangedVersionedFields(t *testing.T) {
 	}
 	for name, change := range map[string]model.SegmentUpdate{
 		"type":      {SegmentType: new("trail")},
-		"meta":      {SegmentTypeMeta: new(json.RawMessage(`{"surface":"gravel"}`))},
 		"direction": {Bidirectional: new(!segment.Bidirectional)},
 		"sports":    {AllowedPredicates: json.RawMessage(`[]`)},
 	} {
 		change.Name = new("not stored")
-		if got, err := db.UpdateSegment(ctx, segment.ID, ownerID, false, &change); got != nil || !errors.Is(err, ErrSegmentValidation) {
-			t.Errorf("%s without a new version: segment %v, error %v, want ErrSegmentValidation", name, got, err)
+		if got, err := db.UpdateSegment(ctx, segment.ID, ownerID, false, &change); got != nil || changeKindRequired(err) == nil {
+			t.Errorf("%s without an answer: segment %v, error %v, want a question", name, got, err)
 		}
 	}
 	if loaded, err := db.GetSegment(ctx, segment.ID, ownerID, false, false); err != nil || loaded.Name != "only the name" {

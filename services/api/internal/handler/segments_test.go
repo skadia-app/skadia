@@ -429,7 +429,7 @@ func TestSharingSegmentAsksForZoneConfirmationEachTime_DB(t *testing.T) {
 			publish("publish again", false, database.ErrSegmentPublishPrivacyConfirmationRequired)
 			if name == "line" {
 				setAccess("share with a new version",
-					`{"visibility":"shared","access_scope_id":"`+scope.ID+`","privacy_zone_confirmed":true,"new_version":true}`,
+					`{"visibility":"shared","access_scope_id":"`+scope.ID+`","privacy_zone_confirmed":true,"version_change":{"kind":"new_version"}}`,
 					http.StatusOK, "shared")
 				assertSourceActivityPublishConfirmationStored(t, pool, seg.ID, userID)
 			}
@@ -924,15 +924,17 @@ func TestSegmentsHandlerUpdatePreservesElevationKindWhenOmitted(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &seg); err != nil {
 		t.Fatalf("unmarshal create response: %v", err)
 	}
-	rec = performSegmentRequest(t, r, http.MethodPut, "/api/v1/segments/"+seg.ID, `{"description":"still hilly"}`, userID)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("update status = %d, want 200; body: %s", rec.Code, rec.Body.String())
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &seg); err != nil {
-		t.Fatalf("unmarshal update response: %v", err)
-	}
-	if seg.ElevationKind != "hilly" {
-		t.Fatalf("elevation_kind = %s, want hilly", seg.ElevationKind)
+	for _, body := range []string{`{"description":"still hilly"}`, `{"climb_type":"standard","segment_type":"standard"}`} {
+		rec = performSegmentRequest(t, r, http.MethodPut, "/api/v1/segments/"+seg.ID, body, userID)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d, want 200; body: %s", body, rec.Code, rec.Body.String())
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &seg); err != nil {
+			t.Fatalf("unmarshal update response: %v", err)
+		}
+		if seg.ElevationKind != "hilly" {
+			t.Fatalf("%s: elevation_kind = %s, want hilly", body, seg.ElevationKind)
+		}
 	}
 }
 
@@ -1196,33 +1198,4 @@ func TestGetSegment_IncludeGeoJSON_FlagControlsResponseField(t *testing.T) {
 			t.Errorf("TrackGeoJSON = %q, want string containing \"LineString\"", *seg.TrackGeoJSON)
 		}
 	})
-}
-
-func TestNormalizeSurfaceLabel(t *testing.T) {
-	cases := []struct {
-		input, want string
-	}{
-		{"", ""},
-		{"Asphalt", "Asphalt"},
-		{"Pflaster", "Pflaster"},
-		{"Schotter", "Schotter (grob)"}, // historic: promoted to grob
-		{"Schotter (fein)", "Schotter (fein)"},
-		{"Schotter (grob)", "Schotter (grob)"},
-		{"Erde", "Naturweg"}, // historic
-		{"Naturweg", "Naturweg"},
-		{"Naturweg (fest)", "Naturweg (fest)"}, // user-only sub-type: pass through
-		{"Holz", "Holz"},
-		{"Sportbelag", "Sportbelag"},
-		{"Schnee", "Schnee"},
-		{"Wechselnd", "Wechselnd"},  // editor-only: pass through
-		{"   Asphalt  ", "Asphalt"}, // trim whitespace
-		{"Unbekannt", "Unbekannt"},
-		{"NonsenseValue", "NonsenseValue"}, // unknown stays raw (UI falls back)
-	}
-	for _, c := range cases {
-		got := normalizeSurfaceLabel(c.input)
-		if got != c.want {
-			t.Errorf("normalizeSurfaceLabel(%q) = %q, want %q", c.input, got, c.want)
-		}
-	}
 }

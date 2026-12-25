@@ -401,18 +401,6 @@ func TestSegmentVersionOperationIDRejectsDifferentReplayPayload(t *testing.T) {
 	}
 }
 
-func TestSegmentUpdateRequiresVersionedPathForMatchingRelevantMetadata(t *testing.T) {
-	db, userID := segmentPRTestDB(t)
-	ctx := context.Background()
-	segmentID, _ := insertVersioningTestSegment(t, db, userID, "Metadata Guard")
-	bidirectional := false
-
-	_, err := db.UpdateSegment(ctx, segmentID, userID, false, &model.SegmentUpdate{Bidirectional: &bidirectional})
-	if !errors.Is(err, ErrSegmentValidation) {
-		t.Fatalf("UpdateSegment metadata error = %v, want ErrSegmentValidation", err)
-	}
-}
-
 func TestInsertSegmentEffortRequiresActiveEquivalenceMembership(t *testing.T) {
 	db, userID := segmentPRTestDB(t)
 	ctx := context.Background()

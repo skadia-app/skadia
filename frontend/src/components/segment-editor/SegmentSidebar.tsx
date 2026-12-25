@@ -12,11 +12,10 @@ import { SurfaceDropdown } from './SurfaceDropdown'
 import { ClimbTypePills } from './ClimbTypePills'
 import { DifficultyColorPicker } from './DifficultyColorPicker'
 import { SportCategoryChips } from './SportCategoryChips'
-import { isCategoryFullyActive, expandCategoryToSportTypes } from '@/lib/sportCategoryHelpers'
+import { whitelistForSegmentType } from '@/lib/sportCategoryHelpers'
 import { cn } from '@/lib/utils'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
-import { filterSegmentSportSelection, removeSegmentSportSelectionKeys } from './segmentSportSelection'
-import { segmentEligibleSelectionKeys } from '@/lib/segmentProjection'
+import { sportSelectionForType, toggleSport, toggleSportCategory } from './segmentSportSelection'
 import type { RequiredField } from './useSegmentPublication'
 
 export interface SegmentMetadata {
@@ -60,10 +59,6 @@ export interface SegmentSidebarProps {
   enrichmentStatus?: string
 }
 
-function eligibleKeys(segType: SegType): readonly string[] | undefined {
-  return segType === 'wintersport' || segType === 'wassersport' ? segmentEligibleSelectionKeys(segType) : undefined
-}
-
 export function SegmentSidebar(props: SegmentSidebarProps) {
   const { t } = useTranslation()
   const { formatDistance, formatElevation } = useUnitFormatters()
@@ -104,10 +99,7 @@ export function SegmentSidebar(props: SegmentSidebarProps) {
     if (!meta.userEditedBidirectional) {
       patch.bidirectional = BIDIRECTIONAL_DEFAULT[newType]
     }
-    const whitelist = eligibleKeys(newType)
-    if (meta.sportTypes && whitelist) {
-      patch.sportTypes = filterSegmentSportSelection(meta.sportTypes, whitelist)
-    }
+    patch.sportTypes = sportSelectionForType(meta.sportTypes, newType)
     if (newType === 'wintersport' || newType === 'wassersport' || newType === 'lift') {
       patch.sacScale = null
       patch.mtbScale = null
@@ -126,35 +118,15 @@ export function SegmentSidebar(props: SegmentSidebarProps) {
     })
   }
 
-  const toggleSportType = (key: string) => {
-    const current = meta.sportTypes
-    if (current === null) {
-      onMetaChange({ sportTypes: [key] })
-      return
-    }
-    const next = current.includes(key) ? removeSegmentSportSelectionKeys(current, [key]) : [...current, key]
-    onMetaChange({ sportTypes: next })
-  }
+  const toggleSportType = (key: string) => onMetaChange({ sportTypes: toggleSport(meta.sportTypes, key) })
 
   const setAll = () => onMetaChange({ sportTypes: null })
 
-  const toggleUiCategory = (uiKey: string) => {
-    const whitelist = eligibleKeys(meta.segType)
-    const categoryTypes = expandCategoryToSportTypes(uiKey, whitelist)
-    const current = meta.sportTypes
-
-    if (isCategoryFullyActive(uiKey, current, whitelist)) {
-      const next = removeSegmentSportSelectionKeys(current, categoryTypes)
-      onMetaChange({ sportTypes: next })
-    } else {
-      const base = current ?? []
-      const next = Array.from(new Set([...base, ...categoryTypes]))
-      onMetaChange({ sportTypes: next })
-    }
-  }
+  const toggleUiCategory = (uiKey: string) =>
+    onMetaChange({ sportTypes: toggleSportCategory(meta.sportTypes, meta.segType, uiKey) })
 
   const availableSportTypes = useMemo(() => {
-    const whitelist = eligibleKeys(meta.segType)
+    const whitelist = whitelistForSegmentType(meta.segType)
     if (whitelist) return allSportTypes.filter(s => whitelist.includes(s.key))
     return allSportTypes
   }, [meta.segType, allSportTypes])

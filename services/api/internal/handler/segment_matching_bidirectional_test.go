@@ -18,11 +18,16 @@ import (
 // in matchSegments.
 func insertActivityWithTrack(t *testing.T, pool *database.DB, userID, sportType, trackWKT string, pts [][2]float64) string {
 	t.Helper()
+	return insertActivityWithTrackAt(t, pool, userID, sportType, trackWKT, pts, time.Now())
+}
+
+func insertActivityWithTrackAt(t *testing.T, pool *database.DB, userID, sportType, trackWKT string, pts [][2]float64, startedAt time.Time) string {
+	t.Helper()
 	ctx := context.Background()
 
 	// The window starts at the first stream row (the effective GPS load
 	// reads the rows inside the activity window).
-	base := time.Now().UTC().Truncate(time.Second)
+	base := startedAt.UTC().Truncate(time.Second)
 	var activityID string
 	err := pool.Pool.QueryRow(ctx,
 		`INSERT INTO activities (id, user_id, sport_type, started_at)

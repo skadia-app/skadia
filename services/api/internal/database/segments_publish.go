@@ -41,7 +41,7 @@ func (db *DB) PublishSegmentAndSeedRecalculationRun(ctx context.Context, segment
 	if !published {
 		return false, "", nil
 	}
-	if err := syncActiveSegmentVersionEligibilitySnapshotTx(ctx, tx, segmentID); err != nil {
+	if _, err := syncActiveSegmentVersionEligibilitySnapshotTx(ctx, tx, segmentID); err != nil {
 		return false, "", err
 	}
 	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, segmentID); err != nil {

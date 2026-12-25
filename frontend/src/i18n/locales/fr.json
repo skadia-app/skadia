@@ -6370,6 +6370,7 @@
   "segmentEdit": {
     "title": "Modifier le segment",
     "checkpointGeometryLocked": "La géométrie des checkpoints ne peut pas être modifiée ici.",
+    "settingsLocked": "Seul le propriétaire du segment peut modifier le type, les sports, le sens et les versions.",
     "publishHint": "Publication : tous les utilisateurs pourront voir ce segment. Un job Recompute démarrera.",
     "actions": {
       "save": "Enregistrer",
@@ -6384,11 +6385,12 @@
       "climbType": "Profil d'altitude",
       "bidirectional": "Correspondance dans les deux sens",
       "allowedSports": "Types de sport autorisés",
-      "newVersion": "Créer une nouvelle version",
-      "newVersionHint": "À activer seulement si l'itinéraire change de manière importante. Les meilleures performances existantes restent liées à l'ancienne version."
+      "newVersion": "Le chemin a changé",
+      "newVersionHint": "Une nouvelle version du segment s’applique dès maintenant. Les temps existants restent liés à l’ancienne."
     },
     "toasts": {
       "updated": "Segment mis à jour",
+      "recalculating": "Les activités sont réévaluées. Les temps et le classement peuvent encore changer.",
       "reversedTitle": "Segment inversé",
       "reversedMessage": "Les efforts existants restent liés à leur version d'origine.",
       "reverseFailed": "Inversion échouée"
@@ -6397,6 +6399,36 @@
       "reverseTitle": "Inverser le sens ?",
       "reverseWithEfforts": "Le sens sera enregistré comme nouvelle version du segment. Les efforts existants restent liés à leur version d'origine. Cette action est irréversible.",
       "reverseMessage": "Enregistrer le sens du segment comme nouvelle version ?"
+    },
+    "change": {
+      "noValue": "non renseigné",
+      "anySport": "sans restriction",
+      "allSports": "tous les sports",
+      "noSports": "aucun",
+      "becomes": "devient",
+      "onlyToday": "Cela ne concerne que la version actuelle. Les versions plus anciennes restent telles quelles.",
+      "way": {
+        "title": "La valeur était-elle fausse ou le chemin a-t-il changé ?",
+        "wrong": "La valeur était fausse",
+        "wrongEffect": "La valeur est corrigée. Les temps et le classement restent tels quels.",
+        "new": "Le chemin a changé",
+        "newEffect": "Une nouvelle version avec son propre classement s’applique dès maintenant. Les temps existants restent liés à l’ancienne."
+      },
+      "rules": {
+        "title": "À partir de quand cela s’applique-t-il ?",
+        "wrong": "Le réglage était faux",
+        "wrongEffect": "Le réglage est aussi corrigé pour les activités passées. Elles sont réévaluées : des temps peuvent disparaître ou s’ajouter. Le classement reste le même.",
+        "new": "Dès maintenant",
+        "newEffect": "Une nouvelle version s’applique dès maintenant. Les temps existants restent et le classement continue."
+      },
+      "both": {
+        "title": "Les valeurs étaient-elles fausses ou le chemin a-t-il changé ?",
+        "wrong": "Les valeurs étaient fausses",
+        "wrongEffect": "Tout est aussi corrigé pour les activités passées. Elles sont réévaluées : des temps peuvent disparaître ou s’ajouter. Le classement reste le même.",
+        "new": "Le chemin a changé",
+        "newEffect": "Une nouvelle version avec son propre classement s’applique dès maintenant. Les temps existants restent liés à l’ancienne.",
+        "hint": "La réponse vaut pour toutes les modifications. Si les deux sont vrais, reviens en arrière, enregistre d’abord la correction seule, puis le reste."
+      }
     },
     "errors": {
       "forbidden": "Aucune autorisation : tu n'es pas le propriétaire de ce segment.",

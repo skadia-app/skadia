@@ -9,19 +9,26 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
-// UpdateSegment changes metadata and access of a segment. Fields that already
-// have the requested value are no change. What decides about matching needs
-// NewVersion; name, description, terrain and access do not. Making a segment
-// public goes through PublishSegmentAndSeedRecalculationRun. Sharing with more
-// people may need PrivacyZoneConfirmed. The result is nil when the segment does
-// not exist or may not be edited.
-func (db *DB) UpdateSegment(ctx context.Context, segmentID, userID string, isAdmin bool, update *model.SegmentUpdate) (*model.Segment, error) {
+// UpdateSegment changes settings and access of a segment. Fields that already
+// have the requested value are no change. Name, description, terrain and access
+// change the segment only. What else changes is written to the version of today
+// or, with VersionChange, to a new one; classifySegmentChange says when the user
+// has to choose. Making a segment public goes through
+// PublishSegmentAndSeedRecalculationRun. Sharing with more people may need
+// PrivacyZoneConfirmed. The result is nil when the segment does not exist or may
+// not be edited.
+func (db *DB) UpdateSegment(ctx context.Context, segmentID, userID string, isAdmin bool, update *model.SegmentUpdate) (*model.UpdatedSegment, error) {
+	newVersion, answered, err := segmentVersionChangeKind(update.VersionChange)
+	if err != nil {
+		return nil, err
+	}
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("begin segment update tx: %w", err)
@@ -41,12 +48,20 @@ func (db *DB) UpdateSegment(ctx context.Context, segmentID, userID string, isAdm
 	if current.segmentType == SegmentTypeLap {
 		update = changes.fixLapFields(current, update)
 	}
-	versioned, err := changes.addVersionedFields(current, update)
+	unversioned := len(changes.set)
+	next, err := changes.addVersionedFields(current, update)
 	if err != nil {
 		return nil, err
 	}
-	if versioned && !update.NewVersion {
-		return nil, fmt.Errorf("%w: changes to segment type, type details, allowed sports and direction require new_version", ErrSegmentValidation)
+	change, err := classifySegmentChange(current.segmentSettings, next)
+	if err != nil {
+		return nil, err
+	}
+	if err := current.checkSettingsUpdate(userID, update, change, newVersion || len(changes.set) > unversioned, newVersion); err != nil {
+		return nil, err
+	}
+	if change.ambiguous && !answered && current.ownerID == userID {
+		return nil, segmentChangeKindRequiredTx(ctx, tx, segmentID, change)
 	}
 	widened, err := current.applyAccessUpdateTx(ctx, tx, segmentID, userID, update)
 	if err != nil {
@@ -57,19 +72,14 @@ func (db *DB) UpdateSegment(ctx context.Context, segmentID, userID string, isAdm
 			return nil, err
 		}
 	}
-	if update.NewVersion {
-		if err := db.createNewSegmentVersionTx(ctx, tx, segmentID); err != nil {
-			return nil, err
-		}
+	var runID *string
+	if newVersion {
+		err = db.addSegmentVersionTx(ctx, tx, segmentID, change.equivalenceDecision())
 	} else if len(changes.set) > 0 {
-		if err := syncActiveSegmentVersionEligibilitySnapshotTx(ctx, tx, segmentID); err != nil {
-			return nil, err
-		}
+		runID, err = db.updateVersionOfTodayTx(ctx, tx, segmentID, userID, change)
 	}
-	if update.NewVersion || len(changes.set) > 0 {
-		if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, segmentID); err != nil {
-			return nil, err
-		}
+	if err != nil {
+		return nil, err
 	}
 	if widened {
 		if err := confirmSegmentZoneOverlapTx(ctx, tx, segmentID, userID, update.PrivacyZoneConfirmed); err != nil {
@@ -80,7 +90,49 @@ func (db *DB) UpdateSegment(ctx context.Context, segmentID, userID string, isAdm
 		return nil, fmt.Errorf("commit segment update tx: %w", err)
 	}
 
-	return db.GetSegment(ctx, segmentID, userID, isAdmin, false)
+	segment, err := db.GetSegment(ctx, segmentID, userID, isAdmin, false)
+	if err != nil || segment == nil {
+		return nil, err
+	}
+	return &model.UpdatedSegment{Segment: *segment, RecalculationRunID: runID}, nil
+}
+
+func segmentVersionChangeKind(change *model.SegmentVersionChange) (newVersion, answered bool, err error) {
+	switch {
+	case change == nil:
+		return false, false, nil
+	case change.Kind == model.SegmentVersionChangeCorrection:
+		return false, true, nil
+	case change.Kind == model.SegmentVersionChangeNew:
+		return true, true, nil
+	default:
+		return false, false, fmt.Errorf("%w: version_change.kind must be %q or %q", ErrSegmentValidation, model.SegmentVersionChangeCorrection, model.SegmentVersionChangeNew)
+	}
+}
+
+// addSegmentVersionTx starts a version with the stored settings.
+func (db *DB) addSegmentVersionTx(ctx context.Context, tx pgx.Tx, segmentID, equivalenceDecision string) error {
+	if err := db.createNewSegmentVersionTx(ctx, tx, segmentID, equivalenceDecision); err != nil {
+		return err
+	}
+	return db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, segmentID)
+}
+
+// updateVersionOfTodayTx gives the version of today the stored settings. When
+// they decide about matching, it also creates a run over the activities in the
+// period of the version and returns its ID.
+func (db *DB) updateVersionOfTodayTx(ctx context.Context, tx pgx.Tx, segmentID, actorUserID string, change segmentChange) (*string, error) {
+	period, err := syncActiveSegmentVersionEligibilitySnapshotTx(ctx, tx, segmentID)
+	if err != nil {
+		return nil, err
+	}
+	if period == nil && len(change.fields) > 0 {
+		return nil, errNoSegmentVersionToday
+	}
+	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, segmentID); err != nil || !change.rules {
+		return nil, err
+	}
+	return createSegmentRecalculationRunTx(ctx, tx, segmentID, actorUserID, uuid.NewString(), "segment corrected", period.from, period.until, true)
 }
 
 // segmentUpdateState is the stored state an update is compared with.
@@ -90,10 +142,31 @@ type segmentUpdateState struct {
 	zoneHidden    bool
 	visibility    string
 	accessScopeID *string
-	segmentType   string
-	typeMeta      []byte
-	predicates    []sport.Predicate
-	bidirectional bool
+	checkpoint    bool
+	terrainType   string
+	climbType     string
+	elevationKind string
+	segmentSettings
+}
+
+// checkSettingsUpdate refuses changes that this segment or this user does not
+// allow. touched is true when a setting other than name, description, terrain
+// and access changes, also one without an effect.
+func (s *segmentUpdateState) checkSettingsUpdate(userID string, update *model.SegmentUpdate, change segmentChange, touched, newVersion bool) error {
+	if s.mapLift && (touched || differs(update.TerrainType, s.terrainType) || differs(update.ClimbType, s.climbType) || differs(update.ElevationKind, s.elevationKind)) {
+		return ErrSegmentOSMLift
+	}
+	if s.checkpoint && touched {
+		return fmt.Errorf("%w: type, details, sports, direction and versions of a checkpoint course cannot be changed", ErrSegmentValidation)
+	}
+	if s.ownerID != userID && (newVersion || change.rules) {
+		return ErrSegmentSettingsOwnerOnly
+	}
+	return nil
+}
+
+func differs(requested *string, stored string) bool {
+	return requested != nil && *requested != stored
 }
 
 // lockSegmentForUpdateTx locks the segment row. It returns nil when the
@@ -103,12 +176,14 @@ func lockSegmentForUpdateTx(ctx context.Context, tx pgx.Tx, segmentID, userID st
 	var predicates []byte
 	err := tx.QueryRow(ctx, `
 		SELECT s.created_by, `+ImportedLiftSQL("s")+`, s.zone_hidden_at IS NOT NULL, COALESCE(s.visibility, 'public'), s.access_scope_id,
-		       s.segment_type, s.segment_type_meta, s.allowed_predicates, s.bidirectional
+		       s.segment_type, s.segment_type_meta, s.allowed_predicates, s.bidirectional,
+		       s.course_kind = 'checkpoint_sequence', COALESCE(s.terrain_type, 'standard'), COALESCE(s.climb_type, 'standard'), s.elevation_kind
 		FROM segments s
 		WHERE s.id = $1 AND ($3 OR s.created_by = $2)
 		FOR UPDATE
 	`, segmentID, userID, isAdmin).Scan(&state.ownerID, &state.mapLift, &state.zoneHidden, &state.visibility, &state.accessScopeID,
-		&state.segmentType, &state.typeMeta, &predicates, &state.bidirectional)
+		&state.segmentType, &state.typeMeta, &predicates, &state.bidirectional,
+		&state.checkpoint, &state.terrainType, &state.climbType, &state.elevationKind)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -213,60 +288,62 @@ func (c *segmentChanges) fixLapFields(current *segmentUpdateState, update *model
 	return &fixed
 }
 
-// addVersionedFields collects the fields that decide about matching and
-// reports whether one of them differs from the stored state.
-func (c *segmentChanges) addVersionedFields(current *segmentUpdateState, update *model.SegmentUpdate) (bool, error) {
-	before := len(c.set)
-	typeChanged := update.SegmentType != nil && *update.SegmentType != current.segmentType
-	if typeChanged {
-		c.assign("segment_type", *update.SegmentType)
+// addVersionedFields collects the changed fields that a version keeps or that
+// describe its way, and returns the settings after the update.
+func (c *segmentChanges) addVersionedFields(current *segmentUpdateState, update *model.SegmentUpdate) (segmentSettings, error) {
+	next := current.segmentSettings
+	if update.SegmentType != nil && *update.SegmentType != current.segmentType {
+		next.segmentType = *update.SegmentType
+		c.assign("segment_type", next.segmentType)
 	}
 	if update.SegmentTypeMeta != nil && !sameSegmentTypeMeta(*update.SegmentTypeMeta, current.typeMeta) {
+		next.typeMeta = *update.SegmentTypeMeta
 		c.assign("segment_type_meta", *update.SegmentTypeMeta)
 	}
 	if update.Bidirectional != nil && *update.Bidirectional != current.bidirectional {
-		c.assign("bidirectional", *update.Bidirectional)
+		next.bidirectional = *update.Bidirectional
+		c.assign("bidirectional", next.bidirectional)
 	}
-	if typeChanged || len(update.AllowedPredicates) > 0 {
-		if err := c.addPredicates(current, update); err != nil {
-			return false, err
+	if next.segmentType != current.segmentType || len(update.AllowedPredicates) > 0 {
+		predicates, err := c.addPredicates(current.segmentSettings, next.segmentType, update.AllowedPredicates)
+		if err != nil {
+			return segmentSettings{}, err
 		}
+		next.predicates = predicates
 	}
-	return len(c.set) > before, nil
+	return next, nil
 }
 
-// addPredicates distinguishes omission on a type change from an explicit JSON
-// null.
-func (c *segmentChanges) addPredicates(current *segmentUpdateState, update *model.SegmentUpdate) error {
-	segmentType := current.segmentType
-	if update.SegmentType != nil {
-		segmentType = *update.SegmentType
-	}
+// addPredicates returns the sports after the update. It distinguishes omission
+// on a type change from an explicit JSON null.
+func (c *segmentChanges) addPredicates(current segmentSettings, segmentType string, requested json.RawMessage) ([]sport.Predicate, error) {
 	var predicates []sport.Predicate
 	var err error
-	if len(update.AllowedPredicates) == 0 {
+	if len(requested) == 0 {
 		if current.predicates != nil || !segmentTypeUsesDerivedDefaultPredicates(segmentType) {
-			return validateSegmentTypeChangePredicates(segmentType, current.predicates)
+			return current.predicates, validateSegmentTypeChangePredicates(segmentType, current.predicates)
 		}
 		predicates, err = defaultSegmentPredicatesForType(segmentType)
 	} else {
-		predicates, _, err = segmentPredicatesForUpdate(segmentType, update.AllowedPredicates)
+		predicates, _, err = segmentPredicatesForUpdate(segmentType, requested)
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if reflect.DeepEqual(predicates, current.predicates) {
-		return nil
+	// An imported segment has a group and no list. The group belongs to the type,
+	// so asking for all sports along with another type replaces it.
+	allForNewType := predicates == nil && len(requested) > 0 && segmentType != current.segmentType
+	if !allForNewType && sameSegmentPredicates(predicates, current.predicates) {
+		return current.predicates, nil
 	}
 	raw, err := marshalSegmentPredicates(predicates)
 	if err != nil {
-		return fmt.Errorf("marshal segment predicates: %w", err)
+		return nil, fmt.Errorf("marshal segment predicates: %w", err)
 	}
-	if predicates != nil {
-		c.assign("sport_group", segmentSportGroupFromPredicates(predicates))
-	}
+	// Without a list the group decides, so it must not keep the former sports.
+	c.assign("sport_group", segmentSportGroupFromPredicates(predicates))
 	c.assign("allowed_predicates", raw)
-	return nil
+	return predicates, nil
 }
 
 func (c segmentChanges) updateTx(ctx context.Context, tx pgx.Tx, segmentID string) error {
@@ -296,7 +373,7 @@ func (db *DB) createNewSegmentVersion(ctx context.Context, segmentID string) err
 		return fmt.Errorf("begin create new segment version tx: %w", err)
 	}
 	defer tx.Rollback(ctx)
-	if err := db.createNewSegmentVersionTx(ctx, tx, segmentID); err != nil {
+	if err := db.createNewSegmentVersionTx(ctx, tx, segmentID, "version_specific"); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -306,14 +383,18 @@ func (db *DB) createNewSegmentVersion(ctx context.Context, segmentID string) err
 }
 
 // createNewSegmentVersionTx copies the latest segment_version into a new version row.
-func (db *DB) createNewSegmentVersionTx(ctx context.Context, tx pgx.Tx, segmentID string) error {
+func (db *DB) createNewSegmentVersionTx(ctx context.Context, tx pgx.Tx, segmentID, equivalenceDecision string) error {
 	var actorUserID string
 	if err := tx.QueryRow(ctx, `SELECT created_by FROM segments WHERE id = $1`, segmentID).Scan(&actorUserID); err != nil {
 		return fmt.Errorf("select segment owner for new version: %w", err)
 	}
-	_, _, err := db.createNewSegmentVersionWithPolicyTx(ctx, tx, segmentID, actorUserID, "manual_new_version", "version_specific")
+	_, _, err := db.createNewSegmentVersionWithPolicyTx(ctx, tx, segmentID, actorUserID, "manual_new_version", equivalenceDecision)
 	return err
 }
+
+// errNoSegmentVersionToday refuses a change of the version of today when there
+// is none.
+var errNoSegmentVersionToday = fmt.Errorf("%w: no version of the segment is valid today", ErrSegmentValidation)
 
 func (db *DB) createNewSegmentVersionWithPolicyTx(ctx context.Context, tx pgx.Tx, segmentID, actorUserID, operation, equivalenceDecision string) (string, string, error) {
 	operationID := stableOperationHash(segmentID, actorUserID, operation, time.Now().UTC().Format(time.RFC3339Nano))
@@ -328,8 +409,8 @@ func (db *DB) createNewSegmentVersionWithPolicyTx(ctx context.Context, tx pgx.Tx
 	if err != nil {
 		return "", "", err
 	}
-	var versionID string
-	if err := tx.QueryRow(ctx, `
+	var versionID, previousVersionID string
+	err = tx.QueryRow(ctx, `
 		WITH boundary AS (
 			SELECT NOW() AS at
 		),
@@ -386,10 +467,22 @@ func (db *DB) createNewSegmentVersionWithPolicyTx(ctx context.Context, tx pgx.Tx
 		       1,
 		       boundary.at
 		FROM active, next_version, next_future, boundary, closed
-		RETURNING id`, segmentID).Scan(&versionID); err != nil {
+		RETURNING id, (SELECT id FROM active)`, segmentID).Scan(&versionID, &previousVersionID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", errNoSegmentVersionToday
+	}
+	if err != nil {
 		return "", "", fmt.Errorf("create new segment version: %w", err)
 	}
-	if err := applyEquivalenceDecisionTx(ctx, tx, segmentID, versionID, "", actorUserID, operationID, equivalenceDecision, operation, nil); err != nil {
+	var continueFrom string
+	var evidence map[string]any
+	if equivalenceDecision == "continue_group" {
+		continueFrom = previousVersionID
+		if evidence, err = trustedSegmentVersionCompatibilityEvidenceTx(ctx, tx, segmentID, continueFrom, versionID, actorUserID); err != nil {
+			return "", "", err
+		}
+	}
+	if err := applyEquivalenceDecisionTx(ctx, tx, segmentID, versionID, continueFrom, actorUserID, operationID, equivalenceDecision, operation, evidence); err != nil {
 		return "", "", err
 	}
 	after, err := LoadSegmentVersionSnapshotTx(ctx, tx, segmentID)

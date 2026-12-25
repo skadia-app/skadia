@@ -60,7 +60,7 @@ func TestRebuildSegmentCourseEligibilityProjectionEmptyPredicatesDeletesRows(t *
 	}
 
 	emptyPredicates := json.RawMessage(`[]`)
-	if _, err := db.UpdateSegment(ctx, segmentID, userID, false, &model.SegmentUpdate{AllowedPredicates: emptyPredicates, NewVersion: true}); err != nil {
+	if _, err := db.UpdateSegment(ctx, segmentID, userID, false, &model.SegmentUpdate{AllowedPredicates: emptyPredicates, VersionChange: newSegmentVersion}); err != nil {
 		t.Fatalf("set empty predicates: %v", err)
 	}
 	if err := db.RebuildSegmentCourseEligibilityProjection(ctx, segmentID); err != nil {
@@ -95,7 +95,7 @@ func TestRebuildSegmentCourseEligibilityProjectionUpdatesAfterSegmentTypeChange(
 	}
 
 	liftType := "lift"
-	if _, err := db.UpdateSegment(ctx, segmentID, userID, false, &model.SegmentUpdate{SegmentType: &liftType, NewVersion: true}); err != nil {
+	if _, err := db.UpdateSegment(ctx, segmentID, userID, false, &model.SegmentUpdate{SegmentType: &liftType, VersionChange: newSegmentVersion}); err != nil {
 		t.Fatalf("UpdateSegment: %v", err)
 	}
 
@@ -158,7 +158,7 @@ func TestUpdateSegmentNewVersionRebuildsCourseEligibilityProjection(t *testing.T
 		t.Fatalf("initial projected versions = %d, want 1", got)
 	}
 
-	if _, err := db.UpdateSegment(ctx, segment.ID, userID, false, &model.SegmentUpdate{NewVersion: true}); err != nil {
+	if _, err := db.UpdateSegment(ctx, segment.ID, userID, false, &model.SegmentUpdate{VersionChange: newSegmentVersion}); err != nil {
 		t.Fatalf("UpdateSegment new version: %v", err)
 	}
 	if got := countProjectedVersions(t, db, segment.ID); got != 2 {
@@ -173,8 +173,8 @@ func TestUpdateSegmentNewVersionSnapshotsEligibilityAtVersionBoundary(t *testing
 
 	liftType := "lift"
 	if _, err := db.UpdateSegment(ctx, segment.ID, userID, false, &model.SegmentUpdate{
-		NewVersion:  true,
-		SegmentType: &liftType,
+		VersionChange: newSegmentVersion,
+		SegmentType:   &liftType,
 	}); err != nil {
 		t.Fatalf("UpdateSegment new lift version: %v", err)
 	}
@@ -195,6 +195,40 @@ func TestUpdateSegmentNewVersionSnapshotsEligibilityAtVersionBoundary(t *testing
 	}
 	if courseEligibilityAnyRankAllowed(t, db, segment.ID, v2, "lift") {
 		t.Fatalf("lift eligibility snapshot allowed ranking")
+	}
+}
+
+// A segment that no longer has a list of sports counts for all of them, also
+// when its group named a single kind of sport.
+func TestUpdateSegmentToAllSports(t *testing.T) {
+	db, userID := segmentPRTestDB(t)
+	allSports := json.RawMessage(`null`)
+	for name, tc := range map[string]struct {
+		before []sport.Predicate
+		update model.SegmentUpdate
+		want   string
+	}{
+		"list removed":            {[]sport.Predicate{{Sport: "cycling"}}, model.SegmentUpdate{AllowedPredicates: allSports}, "bike foot generic paddle ski swim"},
+		"group only, repeated":    {nil, model.SegmentUpdate{AllowedPredicates: allSports}, "bike"},
+		"group only, into a lift": {nil, model.SegmentUpdate{AllowedPredicates: allSports, SegmentType: new("lift")}, "bike foot generic paddle ski swim"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			segment := createCourseEligibilitySegment(t, db, userID, "standard", "bike", tc.before)
+			tc.update.VersionChange = segmentCorrection
+			if _, err := db.UpdateSegment(t.Context(), segment.ID, userID, false, &tc.update); err != nil {
+				t.Fatal(err)
+			}
+			var groups string
+			if err := db.Pool.QueryRow(t.Context(), `
+				SELECT string_agg(DISTINCT p.activity_group, ' ' ORDER BY p.activity_group)
+				FROM target_course_eligibility_projection p WHERE p.target_version_id = $1`,
+				latestSegmentVersionID(t, db, segment.ID)).Scan(&groups); err != nil {
+				t.Fatal(err)
+			}
+			if groups != tc.want {
+				t.Errorf("groups = %q, want %q", groups, tc.want)
+			}
+		})
 	}
 }
 
@@ -226,7 +260,7 @@ func TestUpdateSegmentNewVersionRollsBackVersionWhenProjectionRebuildFails(t *te
 		`)
 	})
 
-	if _, err := db.UpdateSegment(ctx, segment.ID, userID, false, &model.SegmentUpdate{NewVersion: true}); err == nil {
+	if _, err := db.UpdateSegment(ctx, segment.ID, userID, false, &model.SegmentUpdate{VersionChange: newSegmentVersion}); err == nil {
 		t.Fatalf("UpdateSegment new version succeeded despite forced projection failure")
 	}
 	if got := countSegmentVersions(t, db, segment.ID); got != initialVersions {
@@ -330,6 +364,47 @@ func TestCourseEligibilityProjectionRowsMatchFullRebuild(t *testing.T) {
 		if _, rows := stored(id); rows != single[name] {
 			t.Errorf("%s: the rows of the segment differ from those of the full rebuild", name)
 		}
+	}
+}
+
+// Two segments can be changed at the same time, although both need the traits of
+// all activities. A stored trait that differs is still replaced.
+func TestSegmentProjectionLeavesCurrentTraitsUnlocked(t *testing.T) {
+	db, userID := segmentPRTestDB(t)
+	ctx := t.Context()
+	first, _ := insertCourseEligibilitySegmentFixture(t, db, userID, "standard", "bike", nil)
+	second, _ := insertCourseEligibilitySegmentFixture(t, db, userID, "standard", "bike", nil)
+	if err := db.RebuildActivityTraitProjection(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if outdated, err := db.Pool.Exec(ctx, `UPDATE activity_trait_projection SET source_hash = 'old' WHERE sport_type = 'cycling'`); err != nil || outdated.RowsAffected() == 0 {
+		t.Fatalf("%d traits, %v", outdated.RowsAffected(), err)
+	}
+	if err := db.RebuildActivityTraitProjection(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var old int
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM activity_trait_projection WHERE source_hash = 'old'`).Scan(&old); err != nil || old != 0 {
+		t.Fatalf("%d outdated traits, %v", old, err)
+	}
+
+	begin := func() pgx.Tx {
+		t.Helper()
+		tx, err := db.Pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+		if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout = '2s'`); err != nil {
+			t.Fatal(err)
+		}
+		return tx
+	}
+	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, begin(), first); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, begin(), second); err != nil {
+		t.Errorf("second segment while the first is being changed: %v", err)
 	}
 }
 

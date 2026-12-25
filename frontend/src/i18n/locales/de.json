@@ -6370,6 +6370,7 @@
   "segmentEdit": {
     "title": "Segment bearbeiten",
     "checkpointGeometryLocked": "Checkpoint-Geometrie ist hier nicht bearbeitbar.",
+    "settingsLocked": "Typ, Sportarten, Richtung und neue Versionen kann nur ändern, wem das Segment gehört.",
     "publishHint": "Veröffentlichen: alle User können das Segment sehen. Ein Recompute-Job startet.",
     "actions": {
       "save": "Speichern",
@@ -6384,11 +6385,12 @@
       "climbType": "Höhenprofil",
       "bidirectional": "In beide Richtungen matchen",
       "allowedSports": "Erlaubte Sportarten",
-      "newVersion": "Neue Version erstellen",
-      "newVersionHint": "Nur aktivieren, wenn sich die Route grundlegend ändert. Bestehende Bestzeiten bleiben der alten Version zugeordnet."
+      "newVersion": "Der Weg hat sich verändert",
+      "newVersionHint": "Ab jetzt gilt eine neue Version des Segments. Bisherige Zeiten bleiben bei der alten."
     },
     "toasts": {
       "updated": "Segment aktualisiert",
+      "recalculating": "Aktivitäten werden neu ausgewertet. Zeiten und Bestenliste können sich noch ändern.",
       "reversedTitle": "Segment umgekehrt",
       "reversedMessage": "Bestehende Efforts bleiben ihrer ursprünglichen Version zugeordnet.",
       "reverseFailed": "Umkehren fehlgeschlagen"
@@ -6397,6 +6399,36 @@
       "reverseTitle": "Richtung umkehren?",
       "reverseWithEfforts": "Die Richtung wird als neue Segmentversion gespeichert. Bestehende Efforts bleiben ihrer ursprünglichen Version zugeordnet. Diese Aktion kann nicht rückgängig gemacht werden.",
       "reverseMessage": "Richtung des Segments als neue Version speichern?"
+    },
+    "change": {
+      "noValue": "keine Angabe",
+      "anySport": "ohne Einschränkung",
+      "allSports": "alle Sportarten",
+      "noSports": "keine",
+      "becomes": "wird zu",
+      "onlyToday": "Das gilt nur für die heutige Version. Ältere Versionen bleiben, wie sie sind.",
+      "way": {
+        "title": "War die Angabe falsch, oder hat sich der Weg verändert?",
+        "wrong": "Angabe war falsch",
+        "wrongEffect": "Die Angabe wird berichtigt. Zeiten und Bestenliste bleiben, wie sie sind.",
+        "new": "Der Weg hat sich verändert",
+        "newEffect": "Ab jetzt gilt eine neue Version mit eigener Bestenliste. Bisherige Zeiten bleiben bei der alten."
+      },
+      "rules": {
+        "title": "Ab wann gilt das?",
+        "wrong": "War falsch eingestellt",
+        "wrongEffect": "Die Einstellung wird auch für bisherige Aktivitäten berichtigt. Sie werden neu ausgewertet, dabei können Zeiten wegfallen oder dazukommen. Die Bestenliste bleibt dieselbe.",
+        "new": "Gilt ab jetzt",
+        "newEffect": "Ab jetzt gilt eine neue Version. Bisherige Zeiten bleiben, und die Bestenliste läuft weiter."
+      },
+      "both": {
+        "title": "Waren die Angaben falsch, oder hat sich der Weg verändert?",
+        "wrong": "Angaben waren falsch",
+        "wrongEffect": "Alles wird auch für bisherige Aktivitäten berichtigt. Sie werden neu ausgewertet, dabei können Zeiten wegfallen oder dazukommen. Die Bestenliste bleibt dieselbe.",
+        "new": "Der Weg hat sich verändert",
+        "newEffect": "Ab jetzt gilt eine neue Version mit eigener Bestenliste. Bisherige Zeiten bleiben bei der alten.",
+        "hint": "Die Antwort gilt für alle Änderungen. Trifft beides zu, geh zurück, speichere zuerst nur die Berichtigung und danach den Rest."
+      }
     },
     "errors": {
       "forbidden": "Keine Berechtigung: Du bist nicht der Besitzer dieses Segments.",

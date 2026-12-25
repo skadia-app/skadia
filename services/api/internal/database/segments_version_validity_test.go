@@ -79,7 +79,7 @@ func TestCreateNewSegmentVersionUsesActiveVersionBeforeFutureVersion(t *testing.
 		t.Fatalf("insert future version: %v", err)
 	}
 
-	segment, err := db.UpdateSegment(ctx, segmentID, userID, false, &model.SegmentUpdate{NewVersion: true})
+	segment, err := db.UpdateSegment(ctx, segmentID, userID, false, &model.SegmentUpdate{VersionChange: newSegmentVersion})
 	if err != nil {
 		t.Fatalf("UpdateSegment(new_version): %v", err)
 	}
@@ -182,7 +182,7 @@ func TestUpdateSegmentPreservesPredicateStatesAcrossVersions(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = db.Pool.Exec(context.Background(), "DELETE FROM segments WHERE id = $1", segment.ID)
 	})
-	update := func(change model.SegmentUpdate) *model.Segment {
+	update := func(change model.SegmentUpdate) *model.UpdatedSegment {
 		t.Helper()
 		got, err := db.UpdateSegment(ctx, segment.ID, owner, false, &change)
 		if err != nil || got == nil {
@@ -190,7 +190,7 @@ func TestUpdateSegmentPreservesPredicateStatesAcrossVersions(t *testing.T) {
 		}
 		return got
 	}
-	got := update(model.SegmentUpdate{NewVersion: true, AllowedPredicates: []byte("[]")})
+	got := update(model.SegmentUpdate{VersionChange: newSegmentVersion, AllowedPredicates: []byte("[]")})
 	if got.AllowedPredicates == nil || len(got.AllowedPredicates) != 0 {
 		t.Fatalf("empty predicates = %#v", got.AllowedPredicates)
 	}
@@ -199,11 +199,11 @@ func TestUpdateSegmentPreservesPredicateStatesAcrossVersions(t *testing.T) {
 		got.AllowedPredicates == nil || len(got.AllowedPredicates) != 0 {
 		t.Fatalf("metadata update lost values: %+v", got)
 	}
-	got = update(model.SegmentUpdate{NewVersion: true, AllowedPredicates: []byte("null")})
+	got = update(model.SegmentUpdate{VersionChange: newSegmentVersion, AllowedPredicates: []byte("null")})
 	if got.AllowedPredicates != nil {
 		t.Fatalf("cleared predicates = %#v", got.AllowedPredicates)
 	}
-	got = update(model.SegmentUpdate{NewVersion: true, SegmentType: new("wintersport"), Bidirectional: new(false)})
+	got = update(model.SegmentUpdate{VersionChange: newSegmentVersion, SegmentType: new("wintersport"), Bidirectional: new(false)})
 	if got.SegmentType != "wintersport" || got.Bidirectional || len(got.AllowedPredicates) == 0 {
 		t.Fatalf("specialized type defaults: %+v", got)
 	}

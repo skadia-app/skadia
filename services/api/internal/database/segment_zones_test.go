@@ -335,7 +335,7 @@ func TestSegmentChangesWithoutNewCourseDoNotAsk(t *testing.T) {
 			return f.setValidity(t, segmentID, *confirmed, f.ownerID, false, &from, nil, false)
 		},
 		"surface": func() error {
-			_, err := f.db.UpdateSegment(t.Context(), segmentID, f.ownerID, false, &model.SegmentUpdate{NewVersion: true, Bidirectional: new(true)})
+			_, err := f.db.UpdateSegment(t.Context(), segmentID, f.ownerID, false, &model.SegmentUpdate{VersionChange: newSegmentVersion, Bidirectional: new(true)})
 			return err
 		},
 		"description": func() error {

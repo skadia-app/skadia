@@ -19,6 +19,7 @@ var (
 	ErrSegmentNotAuthorized                      = errors.New("segment not authorized")
 	ErrSegmentOSMLift                            = errors.New("lifts imported from map data are managed by the lift detection")
 	ErrSegmentValidation                         = errors.New("segment validation failed")
+	ErrSegmentSettingsOwnerOnly                  = errors.New("only the owner may change type, sports and direction of a segment or create a new version")
 	ErrSegmentPublishPrivacyConfirmationRequired = errors.New("segment publish privacy confirmation required")
 )
 
