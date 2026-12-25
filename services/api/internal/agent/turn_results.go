@@ -105,8 +105,9 @@ func (a *Agent) executeToolCall(ctx context.Context, req ChatRequest, call pendi
 			result.ReasonCode = "execution_failed"
 		}
 		_, denied := errors.AsType[*AccessDeniedError](err)
+		_, noReader := errors.AsType[ReaderUnavailableError](err)
 		switch {
-		case denied:
+		case denied, noReader:
 			result.Outcome, result.ReasonCode = OutcomeBlocked, "unavailable"
 		case errors.Is(err, ErrReadAuditConflict):
 			result.Outcome, result.ReasonCode = OutcomeBlocked, "call_conflict"

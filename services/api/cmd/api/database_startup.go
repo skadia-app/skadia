@@ -81,7 +81,7 @@ func prepareDatabase(ctx context.Context, db *database.DB, cfg *config.Config) b
 			}
 		}
 	} else {
-		slog.Warn("READONLY_DATABASE_URL is not configured; agent read tools will fall back to the owner database pool without readonly RLS enforcement, and SQL/preview tools will be unavailable")
+		slog.Warn("READONLY_DATABASE_URL is not configured; most assistant tools that read account data report that they are not available, including SQL and previews, and so do the changes that need such a read first")
 	}
 
 	if err := shadowfs.CanonicalizeParentTypes(ctx, db.Pool); err != nil {

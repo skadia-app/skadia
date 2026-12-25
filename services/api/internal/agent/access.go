@@ -145,6 +145,21 @@ func AccessRightsFrom(ctx context.Context) AccessRights {
 	return rights
 }
 
+// ReaderUnavailableError says that a call needs the read-only database access
+// of the assistant and that this installation has none. Every path that reads
+// through that access returns this one type, so the caller can report it the
+// same way.
+type ReaderUnavailableError struct{}
+
+func (ReaderUnavailableError) Error() string {
+	return "reader_unavailable: this tool reads through the read-only database access of the assistant, which this installation has not set up (READONLY_DATABASE_URL)"
+}
+
+// readerUnavailableModelMessage tells the model about a ReaderUnavailableError
+// in fixed words. It names no setting: the model can only pass on that the
+// operator has to act and that another try changes nothing.
+const readerUnavailableModelMessage = "Error: this tool cannot read the user's data, because the assistant's read access to the database is not set up in this installation. Trying again does not help; whoever runs the installation has to set it up."
+
 // AccessDeniedError is the refusal of a call the rights do not allow.
 type AccessDeniedError struct {
 	Tool string

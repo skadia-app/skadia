@@ -140,7 +140,7 @@ func AutofixSQL(sql string) string {
 // AnalyzeSQL recognizes in the query.
 func (a *SQLAgent) ExecuteSQL(ctx context.Context, sql, userID string, areas []ReadScope, maxRows int) ([]map[string]any, bool, error) {
 	if a == nil || a.db == nil || a.db.ReadonlyPool == nil {
-		return nil, false, fmt.Errorf("readonly database pool is not configured")
+		return nil, false, ReaderUnavailableError{}
 	}
 	if strings.TrimSpace(userID) == "" {
 		return nil, false, fmt.Errorf("user_id is required")

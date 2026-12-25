@@ -21,7 +21,7 @@ func TestResolveUserLocationOwnerIsolationAndLeakedRefRejected(t *testing.T) {
 	insertRouteLocationTag(t, pool, userA, "Synthetic Depot", "standort", 48.10, 11.10)
 	insertRouteLocationTag(t, pool, userB, "Synthetic Depot", "standort", 49.10, 12.10)
 
-	result, err := executeResolveUserLocation(context.Background(), &Deps{DB: &database.DB{Pool: pool}}, userA, json.RawMessage(`{
+	result, err := executeResolveUserLocation(context.Background(), readerDeps(t, &database.DB{Pool: pool}), userA, json.RawMessage(`{
 		"query": "Synthetic Depot",
 		"category": "standort"
 	}`))
@@ -61,7 +61,7 @@ func TestResolveUserLocationAmbiguousMissingCoordinatesAndNotFound(t *testing.T)
 	insertRouteLocationTag(t, pool, userID, "Synthetic Start South", "standort", 48.20, 11.20)
 	insertRouteLocationTagWithoutCoords(t, pool, userID, "Synthetic Start Empty", "standort")
 
-	result, err := executeResolveUserLocation(context.Background(), &Deps{DB: &database.DB{Pool: pool}}, userID, json.RawMessage(`{
+	result, err := executeResolveUserLocation(context.Background(), readerDeps(t, &database.DB{Pool: pool}), userID, json.RawMessage(`{
 		"query": "Synthetic Start",
 		"limit": 10
 	}`))
@@ -76,7 +76,7 @@ func TestResolveUserLocationAmbiguousMissingCoordinatesAndNotFound(t *testing.T)
 		t.Fatalf("skipped_missing_coordinates = %#v, want 1", got["skipped_missing_coordinates"])
 	}
 
-	none, err := executeResolveUserLocation(context.Background(), &Deps{DB: &database.DB{Pool: pool}}, userID, json.RawMessage(`{
+	none, err := executeResolveUserLocation(context.Background(), readerDeps(t, &database.DB{Pool: pool}), userID, json.RawMessage(`{
 		"query": "No Such Synthetic Pin"
 	}`))
 	if err != nil {

@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/gearmetrics"
 )
 
@@ -597,10 +598,11 @@ func gearWriteEnvelope(t *testing.T, fx gearToolFixture, allowedTools ...string)
 		reg.Register(tool)
 	}
 	return NewExecutionEnvelope(reg, &Deps{
-		DB:      fx.db,
-		Audit:   agent.NewAuditWriter(fx.db),
-		Confirm: agent.NewConfirmationManager(5 * time.Minute),
-		Access:  grantedAccess(allowedTools...),
+		DB:       fx.db,
+		Readonly: testdb.OpenReadonly(t),
+		Audit:    agent.NewAuditWriter(fx.db),
+		Confirm:  agent.NewConfirmationManager(5 * time.Minute),
+		Access:   grantedAccess(allowedTools...),
 	})
 }
 

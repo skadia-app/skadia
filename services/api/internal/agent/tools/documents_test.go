@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
 func TestSearchDocumentsRequiresDocumentTextPreference(t *testing.T) {
@@ -23,7 +24,7 @@ func TestSearchDocumentsRequiresDocumentTextPreference(t *testing.T) {
 	}) {
 		t.Fatal("document search must never be replayed")
 	}
-	runtime := NewAgentToolRuntime(NewGateway(reg, &Deps{DB: fx.db, Audit: agent.NewAuditWriter(fx.db), Access: grantedAccess()}))
+	runtime := NewAgentToolRuntime(NewGateway(reg, &Deps{DB: fx.db, Readonly: testdb.OpenReadonly(t), Audit: agent.NewAuditWriter(fx.db), Access: grantedAccess()}))
 	req := agent.ToolRuntimeRequest{
 		UserID: fx.userID, SessionID: uuid.NewString(), ToolCallID: "disabled",
 		ToolName: "search_documents", Args: json.RawMessage(`{"query":"Kette"}`),
@@ -57,7 +58,7 @@ func TestSearchDocumentsFindsExtractedMarkdown(t *testing.T) {
 	insertSearchDocument(t, fx, "receipt.pdf", "## Rechnung\n\nNeue GX Fahrradkette montiert.", "OCR Text")
 	insertSearchDocument(t, fx, "manual.pdf", "Handbuch ohne Treffer", "Manual Text")
 
-	got, err := executeSearchDocuments(reading(t.Context(), agent.ScopeDocumentsText), &Deps{DB: fx.db}, fx.userID, json.RawMessage(`{"query":"GX Fahrradkette","limit":5}`))
+	got, err := executeSearchDocuments(reading(t.Context(), agent.ScopeDocumentsText), readerDeps(t, fx.db), fx.userID, json.RawMessage(`{"query":"GX Fahrradkette","limit":5}`))
 	if err != nil {
 		t.Fatalf("executeSearchDocuments: %v", err)
 	}
@@ -83,7 +84,7 @@ func TestSearchDocumentsFiltersByGearID(t *testing.T) {
 	insertSearchDocumentForGear(t, fx, fx.gearID, "fixture.pdf", "Garantie Rahmen", "")
 	insertSearchDocumentForGear(t, fx, otherGearID, "other.pdf", "Garantie Laufrad", "")
 
-	got, err := executeSearchDocuments(reading(t.Context(), agent.ScopeDocumentsText), &Deps{DB: fx.db}, fx.userID, json.RawMessage(`{"query":"Garantie","gear_id":"`+fx.gearID+`"}`))
+	got, err := executeSearchDocuments(reading(t.Context(), agent.ScopeDocumentsText), readerDeps(t, fx.db), fx.userID, json.RawMessage(`{"query":"Garantie","gear_id":"`+fx.gearID+`"}`))
 	if err != nil {
 		t.Fatalf("executeSearchDocuments: %v", err)
 	}

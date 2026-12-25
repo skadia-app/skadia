@@ -27,7 +27,7 @@ func executeActivityDetailForWeather(t *testing.T, deps *Deps, userID, activityI
 
 func TestGetActivityDetailReadsStoredWeather(t *testing.T) {
 	pool := testdb.Open(t)
-	deps := &Deps{DB: &database.DB{Pool: pool}}
+	deps := readerDeps(t, &database.DB{Pool: pool})
 	userID := uuid.NewString()
 	recordedAt := time.Date(2026, 5, 12, 8, 30, 0, 0, time.UTC)
 
@@ -85,7 +85,7 @@ func TestGetActivityDetailReadsStoredWeather(t *testing.T) {
 
 func TestGetActivityDetailReportsKnownTimes(t *testing.T) {
 	pool := testdb.Open(t)
-	deps := &Deps{DB: &database.DB{Pool: pool}}
+	deps := readerDeps(t, &database.DB{Pool: pool})
 	userID := uuid.NewString()
 	activityID := insertWeatherToolActivity(t, pool, userID, false)
 	for _, tc := range []struct {

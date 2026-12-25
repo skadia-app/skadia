@@ -348,7 +348,7 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("DATABASE_URL is required")
 	}
 	if cfg.ReadonlyDatabaseURL == "" {
-		slog.Warn("READONLY_DATABASE_URL not set — SQL agent will be unavailable until configured")
+		slog.Warn("READONLY_DATABASE_URL not set — most assistant tools that read account data, and the changes that need such a read first, will be unavailable until configured")
 	}
 
 	// M24: DEV_AUTH production guard — refuse to enable in non-localhost deployments.

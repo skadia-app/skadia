@@ -138,7 +138,7 @@ func TestRetroactiveRuleReservesBeforeCommit(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE activities SET sport_type='cycling' WHERE user_id=$1 AND id=$2`, owner, other); err != nil {
 		t.Fatal(err)
 	}
-	prepared, err := prepareApplyAutomationRuleRetroactively(ctx, &Deps{DB: db}, owner, json.RawMessage(`{"rule_id":"`+rule.ID+`","sport_type":"running"}`))
+	prepared, err := prepareApplyAutomationRuleRetroactively(ctx, readerDeps(t, db), owner, json.RawMessage(`{"rule_id":"`+rule.ID+`","sport_type":"running"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestRetroactiveRuleReservesBeforeCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
-	deps := &WriteExecutionDeps{Deps: &Deps{DB: db}, Tx: tx, AfterCommit: &callbacks}
+	deps := &WriteExecutionDeps{Deps: readerDeps(t, db), Tx: tx, AfterCommit: &callbacks}
 	if _, err := executeApplyAutomationRuleRetroactively(ctx, deps, owner, json.RawMessage(`{"rule_id":"`+rule.ID+`"}`)); !errors.Is(err, database.ErrRuleVersionMismatch) {
 		t.Fatalf("missing revision: %v", err)
 	}

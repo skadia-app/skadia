@@ -167,6 +167,9 @@ func safeToolErrorSummary(err error) string {
 	if denied, ok := errors.AsType[*AccessDeniedError](err); ok {
 		return denied.modelMessage()
 	}
+	if _, ok := errors.AsType[ReaderUnavailableError](err); ok {
+		return readerUnavailableModelMessage
+	}
 	lower := strings.ToLower(err.Error())
 	switch {
 	case strings.Contains(lower, "not available for this turn"):

@@ -765,19 +765,11 @@ func executeQueryGearMaintenance(ctx context.Context, deps *Deps, userID string,
 }
 
 func requireReadPool(deps *Deps, toolName string) (*pgxpool.Pool, error) {
-	pool := readPool(deps)
-	if pool == nil {
-		return nil, fmt.Errorf("%s requires DB", toolName)
-	}
-	return pool, nil
-}
-
-func readPool(deps *Deps) *pgxpool.Pool {
 	pool, err := readonlyPool(deps)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("%s: %w", toolName, err)
 	}
-	return pool
+	return pool, nil
 }
 
 func escapeLikePrefix(value string) string {

@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,7 +11,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
@@ -645,5 +649,27 @@ func TestExecuteQueryCoverageFailureDoesNotNameTheAddress(t *testing.T) {
 	message, _ := result.(map[string]any)["error"].(string)
 	if !strings.HasPrefix(message, "Coverage query unavailable: ") || !strings.Contains(message, "refused") || strings.Contains(message, "12.34") {
 		t.Errorf("error = %q, want the reason without the address", message)
+	}
+}
+
+// Only an absent or empty vertex table means that the topology is missing;
+// a refused or failed read stays an error of the call.
+func TestIsMissingTopology(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"no vertex", pgx.ErrNoRows, true},
+		{"no vertex table", &pgconn.PgError{Code: "42P01"}, true},
+		{"read refused", &pgconn.PgError{Code: "42501"}, false},
+		{"no read access", agent.ReaderUnavailableError{}, false},
+		{"connection lost", errors.New("unexpected EOF"), false},
+		{"no error", nil, false},
+	}
+	for _, tc := range cases {
+		if got := isMissingTopology(tc.err); got != tc.want {
+			t.Errorf("%s: isMissingTopology = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

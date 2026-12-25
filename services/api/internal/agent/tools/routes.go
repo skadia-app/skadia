@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/outbound"
@@ -313,8 +315,10 @@ func executeGetIsochrone(ctx context.Context, deps *Deps, _ string, raw json.Raw
 	var nearestID int64
 	if err := withReadonlyUserTx(ctx, deps, "", func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, nearestSQL, args.Lng, args.Lat).Scan(&nearestID)
-	}); err != nil {
+	}); isMissingTopology(err) {
 		return map[string]any{"error": "No topology available - an OSM import with trail topology is required"}, nil
+	} else if err != nil {
+		return nil, err
 	}
 	timeMinutes := clampIntPtr(args.TimeMinutes, 30, 1, maxIsochroneMinutes)
 	rows, err := queryRows(ctx, deps, distanceSQL, nearestID, float64(timeMinutes))
@@ -645,6 +649,17 @@ func haversineMeters(lat1, lng1, lat2, lng2 float64) float64 {
 	a := math.Sin(dPhi/2)*math.Sin(dPhi/2) +
 		math.Cos(phi1)*math.Cos(phi2)*math.Sin(dLambda/2)*math.Sin(dLambda/2)
 	return earthRadiusM * 2 * math.Atan2(math.Sqrt(a), math.Sqrt(1-a))
+}
+
+// isMissingTopology reports whether the nearest-vertex query failed because
+// the installation holds no trail topology: the vertex table is absent or
+// empty. Every other error is a failed call.
+func isMissingTopology(err error) bool {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return true
+	}
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	return ok && pgErr.Code == "42P01" // undefined_table
 }
 
 func buildIsochroneSQL() (string, string, string) {

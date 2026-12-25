@@ -307,7 +307,8 @@ func refusedCall(err error) agent.ToolRuntimeResult {
 	_, denied := errors.AsType[*agent.AccessDeniedError](err)
 	_, admin := errors.AsType[adminRequiredError](err)
 	_, capability := errors.AsType[FeatureUnavailableError](err)
-	if denied || admin || capability {
+	_, reader := errors.AsType[agent.ReaderUnavailableError](err)
+	if denied || admin || capability || reader {
 		return runtimeResult(nil, agent.OutcomeBlocked, "unavailable")
 	}
 	return agent.ToolRuntimeResult{}
@@ -318,10 +319,9 @@ func finishRead(ctx context.Context, tool *Tool, value any, quota *ToolQuotaStat
 		return ReadOutcome{Result: interruptedRead(status)}, nil
 	}
 	if err != nil {
-		if _, denied := errors.AsType[*agent.AccessDeniedError](err); denied {
-			return ReadOutcome{Result: refusedCall(err)}, err
-		}
-		return ReadOutcome{}, err
+		// A refusal that only shows while the tool runs carries its status
+		// like one decided before the run.
+		return ReadOutcome{Result: refusedCall(err)}, err
 	}
 	if quota != nil {
 		value = withToolQuotaState(value, *quota)

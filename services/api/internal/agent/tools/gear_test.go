@@ -62,7 +62,7 @@ func TestGetGearDocumentsIncludesExtractedDataAndCostSummaryWhenOptedIn(t *testi
 		t.Fatalf("insert gear document: %v", err)
 	}
 
-	got, err := executeGetGearDocuments(reading(t.Context(), agent.ScopeDocumentsText), &Deps{DB: fx.db}, fx.userID, json.RawMessage(`{"gear_id":"`+fx.gearID+`"}`))
+	got, err := executeGetGearDocuments(reading(t.Context(), agent.ScopeDocumentsText), readerDeps(t, fx.db), fx.userID, json.RawMessage(`{"gear_id":"`+fx.gearID+`"}`))
 	if err != nil {
 		t.Fatalf("executeGetGearDocuments: %v", err)
 	}
@@ -98,7 +98,7 @@ func TestGetGearDocumentsHidesExtractedDataByDefault(t *testing.T) {
 		t.Fatalf("insert gear document: %v", err)
 	}
 
-	got, err := executeGetGearDocuments(context.Background(), &Deps{DB: fx.db}, fx.userID, json.RawMessage(`{"gear_id":"`+fx.gearID+`"}`))
+	got, err := executeGetGearDocuments(context.Background(), readerDeps(t, fx.db), fx.userID, json.RawMessage(`{"gear_id":"`+fx.gearID+`"}`))
 	if err != nil {
 		t.Fatalf("executeGetGearDocuments: %v", err)
 	}
@@ -126,7 +126,7 @@ func TestGetGearDocumentsHidesExtractedDataWhenOptedOut(t *testing.T) {
 		t.Fatalf("insert gear document: %v", err)
 	}
 
-	got, err := executeGetGearDocuments(reading(t.Context()), &Deps{DB: fx.db}, fx.userID, json.RawMessage(`{"gear_id":"`+fx.gearID+`"}`))
+	got, err := executeGetGearDocuments(reading(t.Context()), readerDeps(t, fx.db), fx.userID, json.RawMessage(`{"gear_id":"`+fx.gearID+`"}`))
 	if err != nil {
 		t.Fatalf("executeGetGearDocuments: %v", err)
 	}
@@ -180,7 +180,7 @@ func TestGearServiceEventsDoesNotReturnEventType(t *testing.T) {
 		t.Fatalf("insert service event: %v", err)
 	}
 
-	got, err := executeGearServiceEvents(context.Background(), &Deps{DB: fx.db}, fx.userID, json.RawMessage(`{"gear_id":"`+fx.gearID+`"}`))
+	got, err := executeGearServiceEvents(context.Background(), readerDeps(t, fx.db), fx.userID, json.RawMessage(`{"gear_id":"`+fx.gearID+`"}`))
 	if err != nil {
 		t.Fatalf("executeGearServiceEvents: %v", err)
 	}
@@ -203,7 +203,7 @@ func TestGearServiceEventsOfStoredPart(t *testing.T) {
 	if _, err := fx.pool.Exec(context.Background(), `UPDATE gear_components SET gear_id=NULL WHERE id=$1`, componentID); err != nil {
 		t.Fatal(err)
 	}
-	got, err := executeGearServiceEvents(context.Background(), &Deps{DB: fx.db}, fx.userID, json.RawMessage(`{"component_id":"`+componentID+`"}`))
+	got, err := executeGearServiceEvents(context.Background(), readerDeps(t, fx.db), fx.userID, json.RawMessage(`{"component_id":"`+componentID+`"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestGearServiceEventsOfStoredPart(t *testing.T) {
 		t.Fatalf("stored part events = %d, want 1", len(events))
 	}
 	other := fx.insertUser(t)
-	got, err = executeGearServiceEvents(context.Background(), &Deps{DB: fx.db}, other, json.RawMessage(`{"component_id":"`+componentID+`"}`))
+	got, err = executeGearServiceEvents(context.Background(), readerDeps(t, fx.db), other, json.RawMessage(`{"component_id":"`+componentID+`"}`))
 	if err != nil || len(got.(map[string]any)["events"].([]map[string]any)) != 0 {
 		t.Fatalf("another account sees the part's events: %v %v", got, err)
 	}
@@ -222,7 +222,7 @@ func TestGearListTypePrefixTreatsWildcardsLiterally(t *testing.T) {
 	fx.insertGear(t, "Literal Percent", "bike%literal", "bike", false)
 	fx.insertGear(t, "Wildcard Target", "bikeXliteral", "bike", false)
 
-	got, err := executeGearList(context.Background(), &Deps{DB: fx.db}, fx.userID, json.RawMessage(`{"type":"bike%"}`))
+	got, err := executeGearList(context.Background(), readerDeps(t, fx.db), fx.userID, json.RawMessage(`{"type":"bike%"}`))
 	if err != nil {
 		t.Fatalf("executeGearList: %v", err)
 	}
@@ -288,7 +288,7 @@ func TestQueryGearMaintenanceReturnsComponentsAndAlerts(t *testing.T) {
 		t.Fatalf("insert service interval: %v", err)
 	}
 
-	got, err := executeQueryGearMaintenance(context.Background(), &Deps{DB: fx.db}, fx.userID, json.RawMessage(`{"gear_query":"Fixture","component_type":"chain"}`))
+	got, err := executeQueryGearMaintenance(context.Background(), readerDeps(t, fx.db), fx.userID, json.RawMessage(`{"gear_query":"Fixture","component_type":"chain"}`))
 	if err != nil {
 		t.Fatalf("executeQueryGearMaintenance: %v", err)
 	}
@@ -318,7 +318,7 @@ func TestGearStatsCrossUserIsolationReturnsEmpty(t *testing.T) {
 	foreignUserID := fx.insertUser(t)
 	foreignGearID := fx.insertGearForUser(t, foreignUserID, "Foreign Bike", "bike", "bike", false)
 
-	got, err := executeGetGearStats(context.Background(), &Deps{DB: fx.db}, fx.userID, json.RawMessage(`{"gear_id":"`+foreignGearID+`"}`))
+	got, err := executeGetGearStats(context.Background(), readerDeps(t, fx.db), fx.userID, json.RawMessage(`{"gear_id":"`+foreignGearID+`"}`))
 	if err != nil {
 		t.Fatalf("executeGetGearStats: %v", err)
 	}
@@ -420,7 +420,7 @@ func (fx gearToolFixture) insertActivity(t *testing.T, distanceM float64, elapse
 
 func (fx gearToolFixture) maintenanceQuery(t *testing.T, args string) map[string]any {
 	t.Helper()
-	got, err := executeQueryGearMaintenance(t.Context(), &Deps{DB: fx.db}, fx.userID, json.RawMessage(args))
+	got, err := executeQueryGearMaintenance(t.Context(), readerDeps(t, fx.db), fx.userID, json.RawMessage(args))
 	if err != nil {
 		t.Fatalf("query_gear_maintenance(%s): %v", args, err)
 	}
@@ -635,9 +635,11 @@ func TestGearMaintenanceReadOnlyIsolation(t *testing.T) {
 	fx.maintenanceExec(t, `UPDATE gear_components SET total_distance_m=100 WHERE id IN ($1,$2)`, a, b)
 	fx.maintenanceExec(t, `INSERT INTO gear_service_intervals (component_id,name,metric_key,interval_type,interval_value)
 	    VALUES ($1,'Test','distance_m','distance_m',100), ($2,'Test','distance_m','distance_m',100)`, a, b)
-	// Exercise the explicit owner predicate independently of RLS.
-	if r := fx.maintenanceQuery(t, fmt.Sprintf(`{"component_id":%q}`, b)); r["count"] != 0 {
-		t.Fatalf("foreign component in owner pool: %v", r)
+	// The owner pool stands in for the reader here only: it shows that the
+	// queries select by account themselves, without row-level security.
+	got, err := executeQueryGearMaintenance(ctx, &Deps{DB: fx.db, Readonly: fx.pool}, fx.userID, json.RawMessage(fmt.Sprintf(`{"component_id":%q}`, b)))
+	if err != nil || got.(map[string]any)["count"] != 0 {
+		t.Fatalf("foreign component in owner pool: %v, %v", got, err)
 	}
 	if err := fx.db.OpenReadonly(ctx, testdb.ReadonlyDSN(t)); err != nil {
 		t.Fatal(err)
