@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"strings"
 	"time"
@@ -116,6 +117,9 @@ type ApplyOptions struct {
 	// OverrideTagRemovals is honored only for explicit manual runs.
 	OverrideTagRemovals bool
 	Changes             *database.RuleChanges
+	// Unavailable are rule sources that this run must not read, in addition to
+	// those stored with the activity (rule_unavailable_sources).
+	Unavailable []string
 }
 
 type applyContext struct {
@@ -130,6 +134,7 @@ type applyContext struct {
 	trigger             string
 	allowExternal       bool
 	deferGearTotals     bool
+	unavailable         []string
 }
 
 func (ac applyContext) record(mutated bool, field string, value any) {
@@ -165,6 +170,7 @@ func ApplyRulesToActivityWithOptions(ctx context.Context, db *database.DB, activ
 		allowExternal:       opts.AllowExternal,
 		changes:             opts.Changes,
 		overrideTagRemovals: occasion == Manual && opts.OverrideTagRemovals,
+		unavailable:         opts.Unavailable,
 	})
 }
 
@@ -193,6 +199,10 @@ func applyRulesToActivity(ctx context.Context, db *database.DB, activityID, user
 	}
 	if actMap == nil {
 		return false, database.ErrNotFound
+	}
+	if len(ac.unavailable) > 0 {
+		stored, _ := actMap["rule_unavailable_sources"].([]string)
+		actMap["rule_unavailable_sources"] = slices.Concat(stored, ac.unavailable)
 	}
 	if ac.deferGearTotals {
 		// The postprocess owner has already installed the new track. Other

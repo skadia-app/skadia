@@ -13,7 +13,6 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
-	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
 // DeleteActivities bulk-deletes owned activities and their children.
@@ -46,6 +45,7 @@ func (h *Handler) DeleteActivities(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteJSON(w, http.StatusOK, map[string]any{"deleted": 0})
 		return
 	}
+	cancelFusionCleanup(ids...)
 	lockIDs := append([]string{"!multisport:" + userID}, ids...)
 	unlock, err := h.DB.AcquireActivityPostProcessLocks(lockCtx, lockIDs)
 	if err != nil {
@@ -60,9 +60,6 @@ func (h *Handler) DeleteActivities(w http.ResponseWriter, r *http.Request) {
 		slog.Error("bulk delete activities: collect files failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list activity files", r.URL.Path)
 		return
-	}
-	for _, id := range ids {
-		shutdown.Cancel("post-commit-fusion-cleanup:" + id)
 	}
 	// Finish the destructive phase even if the client disconnects. Files are
 	// touched only after the row transaction commits, so a failed DB write

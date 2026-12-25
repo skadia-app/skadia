@@ -12,8 +12,8 @@ import (
 )
 
 // The background job derives aerobic decoupling from the stored streams within
-// the activity's window, also for an activity without an original file. So does a
-// merge, whose points without power never stand for 0 W.
+// the activity's window, also for an activity without an original file. In a merged
+// one the points without power never stand for 0 W.
 func TestStreamRecompute_AerobicDecoupling(t *testing.T) {
 	f := newEditWindowFixture(t)
 	const seconds = 3600
@@ -53,11 +53,7 @@ func TestStreamRecompute_AerobicDecoupling(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if c.merged {
-			if !f.h.recomputeFusionEfforts(t.Context(), f.userID, id) {
-				t.Fatalf("%s: not recomputed", name)
-			}
-		} else if _, err := f.h.recomputeStreamDerived(t.Context(), database.DerivedRecomputeItem{ActivityID: id}, f.userID); err != nil {
+		if _, err := f.h.recomputeStreamDerived(t.Context(), database.DerivedRecomputeItem{ActivityID: id}, f.userID); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		var got *float64

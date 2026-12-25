@@ -165,7 +165,7 @@ var streamConsumers = map[string]streamConsumer{
 	"internal/handler/fusion_streams.go:fusionMergeStreamColumn:sql":                                  {consumerRaw, "builds the fused stream"},
 	"internal/handler/fusion_streams.go:fusionMergeStreamPower:sql":                                   {consumerRaw, "builds the fused stream"},
 	"internal/handler/fusion_streams.go:insertUnifiedTimelineInto:sql":                                {consumerRaw, "builds the fused stream"},
-	"internal/handler/fusion_postcommit.go:recomputeFusionEfforts:GetEffectiveStreamPoints":           {consumerEffective, "best efforts after fusion"},
+	"internal/handler/fusion_merge_finalize.go:setFusionTimezoneTx:sql":                               {consumerNA, "first position only"},
 	"internal/handler/stream_recompute.go:recomputePointTotals:GetEffectiveStreamPoints":              {consumerEffective, "aerobic decoupling and power totals after a change or a merge"},
 	"internal/handler/stream_recompute.go:recomputePointTotals:GetStreamPoints":                       {consumerRaw, "whole recording for the laps and to tell coasting from a missing power meter"},
 	"internal/handler/fusion_merge_files.go:fitLevelMerge:GetStreamPoints":                            {consumerRaw, "serialize stored fusion measurements for replay"},

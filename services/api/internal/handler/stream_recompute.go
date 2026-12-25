@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -37,8 +38,8 @@ import (
 // queues itself again. It checks the totals only when it removes lifts left over
 // in an activity without GPS.
 //
-// A trim or split also asks for a rebuild of the track and of what follows from
-// it (rebuildTrackResults), including the lifts. That request ends only when
+// A trim, a split or a merge also asks for a rebuild of the track and of what
+// follows from it (rebuildTrackResults), including the lifts. That request ends only when
 // the whole recompute succeeded, and what the lifts queue does not renew it.
 
 // streamRecomputeBatch is the number of queue rows a job claims at once;
@@ -227,9 +228,7 @@ func (h *Handler) runStreamRecomputeJob(ctx context.Context, job *database.Lease
 			}
 			// The batch's shared results may be stale: its rows run again.
 			for i := range errs {
-				if errs[i] == nil {
-					errs[i] = err
-				}
+				errs[i] = cmp.Or(errs[i], err)
 			}
 		}
 
@@ -238,15 +237,12 @@ func (h *Handler) runStreamRecomputeJob(ctx context.Context, job *database.Lease
 		}
 		curveBusy := false
 		for i, it := range items {
-			if errors.Is(errs[i], pmc.ErrRecalcLockTimeout) {
-				// Another recalculation was still running. That is no fault
-				// of the activity, so the row keeps its attempts.
+			errText, counts := recomputeOutcome(errs[i])
+			if !counts {
 				curveBusy = true
 				continue
 			}
-			errText := ""
-			if errs[i] != nil {
-				errText = errs[i].Error()
+			if errText != "" {
 				failedHere = append(failedHere, it.ActivityID)
 				slog.Warn("stream_recompute job: activity failed",
 					"job_id", job.ID, "user_id", job.UserID, "activity_id", it.ActivityID,
@@ -298,6 +294,20 @@ func (h *Handler) runStreamRecomputeJob(ctx context.Context, job *database.Lease
 	h.restartQueuedLeaseJob(ctx, database.JobTypeStreamRecompute, job.UserID, keptFailures,
 		db.CountDerivedRecompute, db.InsertStreamRecomputeJob)
 	return nil
+}
+
+// recomputeOutcome returns the error text to record for a computed queue row,
+// empty for success. counts is false if the row keeps its attempts, because only
+// another recalculation of the training load curve was still running. That is no
+// fault of the activity.
+func recomputeOutcome(err error) (errText string, counts bool) {
+	switch {
+	case err == nil:
+		return "", true
+	case errors.Is(err, pmc.ErrRecalcLockTimeout):
+		return "", false
+	}
+	return err.Error(), true
 }
 
 // streamRecomputeItem runs one claimed queue row: the queued re-check of
@@ -376,6 +386,10 @@ func (h *Handler) refreshCrossActivityResults(ctx context.Context, userID string
 	if err := h.DB.InvalidateAnalyticsCache(ctx, userID); err != nil {
 		errs = append(errs, fmt.Errorf("invalidate analytics cache: %w", err))
 	}
+	if len(errs) > 1 {
+		// A busy curve alone is no failure (recomputeOutcome), but must not hide one.
+		errs = slices.DeleteFunc(errs, func(err error) bool { return errors.Is(err, pmc.ErrRecalcLockTimeout) })
+	}
 	return errs
 }
 
@@ -386,18 +400,24 @@ type streamDerivedResult struct {
 	// Curve: the training load curve is due, because the activity's load
 	// counts for its day.
 	Curve bool
+	// Load: the training load was computed and stored.
+	Load bool
 }
 
 // recomputePointTotals derives from the stored streams what the activity itself
 // stores: the aerobic decoupling, the power totals and their ratios. The totals
 // of the device stay if they describe the points. They do not for a trimmed or
 // split recording and for one with a second power channel, whose laps are also
-// derived. Without a stream the values stay. The caller holds the activity's
-// post-process lock.
+// derived. Without a stream the values stay, except for the ratios of a merged
+// activity, whose totals can come from several recordings. The caller holds the
+// activity's post-process lock.
 func (h *Handler) recomputePointTotals(ctx context.Context, act *model.Activity) error {
 	shown, meta, err := h.DB.GetEffectiveStreamPoints(ctx, act.ID)
-	if err != nil || len(shown) == 0 {
+	if err != nil {
 		return err
+	}
+	if len(shown) == 0 {
+		return h.recomputeStoredPowerRatios(ctx, act, meta.Sources.Merged)
 	}
 	edited, err := h.hasEditWindow(ctx, act)
 	if err != nil {
@@ -428,10 +448,21 @@ func (h *Handler) recomputePointTotals(ctx context.Context, act *model.Activity)
 			}
 		}
 	}
-	if avg != nil {
+	if avg != nil || meta.Sources.Merged {
 		fields["variability_index"], fields["efficiency_factor"] = nil, nil
-		maps.Copy(fields, enrichment.PowerRatioFields(*avg, normalized, derefFloat(act.AvgHeartRate)))
+		maps.Copy(fields, enrichment.PowerRatioFields(derefFloat(avg), normalized, derefFloat(act.AvgHeartRate)))
 	}
+	return h.DB.UpdateEnrichmentFields(ctx, act.ID, fields)
+}
+
+// recomputeStoredPowerRatios renews the ratios of the stored power totals of a
+// merged activity without points. Those of any other activity stay.
+func (h *Handler) recomputeStoredPowerRatios(ctx context.Context, act *model.Activity, merged bool) error {
+	if !merged {
+		return nil
+	}
+	fields := map[string]any{"variability_index": nil, "efficiency_factor": nil}
+	maps.Copy(fields, enrichment.PowerRatioFields(derefFloat(act.AvgPowerW), derefFloat(act.NormalizedPowerW), derefFloat(act.AvgHeartRate)))
 	return h.DB.UpdateEnrichmentFields(ctx, act.ID, fields)
 }
 
@@ -509,7 +540,7 @@ func (h *Handler) recomputeStreamDerived(ctx context.Context, it database.Derive
 			return res, err
 		}
 		if err != nil {
-			errs = append(errs, fmt.Errorf("rebuild after a change of the shown part: %w", err))
+			errs = append(errs, fmt.Errorf("rebuild of the track results: %w", err))
 		}
 		if err := streamRecomputeFault("rebuilt", activityID); err != nil {
 			return res, err
@@ -531,6 +562,8 @@ func (h *Handler) recomputeStreamDerived(ctx context.Context, it database.Derive
 	if h.PMC != nil {
 		if err := h.PMC.ComputeStoredTSS(ctx, userID, activityID); err != nil {
 			errs = append(errs, fmt.Errorf("training load: %w", err))
+		} else {
+			res.Load = true
 		}
 	}
 	res.Curve = true

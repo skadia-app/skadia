@@ -25,9 +25,6 @@ var segmentEffortWriters = map[string]func(t *testing.T, h *Handler, e *imported
 	"import": func(t *testing.T, h *Handler, e *importedLiftEnv, _ string) error {
 		return MatchActivitySegments(t.Context(), h.DB, e.activityID, e.userID)
 	},
-	"merge": func(t *testing.T, h *Handler, e *importedLiftEnv, _ string) error {
-		return h.RecomputeEffortsForActivity(t.Context(), e.activityID, e.userID)
-	},
 	"new segment": func(t *testing.T, h *Handler, e *importedLiftEnv, segmentID string) error {
 		return h.recomputeSegmentEffortsForActivity(t.Context(), segmentID, e.activityID, e.userID)
 	},

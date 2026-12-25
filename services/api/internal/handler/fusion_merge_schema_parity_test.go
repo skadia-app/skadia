@@ -112,10 +112,9 @@ func TestHasOwnUUIDPK_MatchesRealSchema(t *testing.T) {
 	pool := fusionTestPool(t)
 	ctx := context.Background()
 
-	// All six related tables handled by copyRelatedTablesUnion.
+	// All related tables handled by copyRelatedTablesUnion.
 	tables := []string{
 		"activity_photos",
-		"activity_geo_tags",
 		"activity_privacy_sections",
 		"activity_tag_removals",
 		"activity_gear_removals",

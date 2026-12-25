@@ -64,6 +64,12 @@ func (db *DB) notifyValueTotalsChanged(ctx context.Context, ch TotalsChange) {
 // enqueues of overlapping sets lock in the same order. It returns the
 // distinct owners of the queued activities (for StartQueuedRecompute).
 func enqueueValueRecheckTx(ctx context.Context, tx pgx.Tx, bulk bool, sel string, args ...any) ([]string, error) {
+	return queueValueRechecksTx(ctx, tx, bulk, "NULL", sel, args...)
+}
+
+// queueValueRechecksTx is enqueueValueRecheckTx with the wait that a row
+// queued already has afterwards (an SQL expression over the row q).
+func queueValueRechecksTx(ctx context.Context, tx pgx.Tx, bulk bool, retryAt, sel string, args ...any) ([]string, error) {
 	rows, err := tx.Query(ctx, `
 		WITH queued AS (
 			INSERT INTO activity_derived_recompute_queue AS q
@@ -78,7 +84,7 @@ func enqueueValueRecheckTx(ctx context.Context, tx pgx.Tx, bulk bool, sel string
 			    bulk = q.bulk AND EXCLUDED.bulk,
 			    attempts = 0,
 			    last_error = NULL,
-			    retry_at = NULL,
+			    retry_at = `+retryAt+`,
 			    recheck_totals = true
 			RETURNING q.user_id
 		)
@@ -255,15 +261,19 @@ func EnqueueGroupPeersValueRecheckTx(ctx context.Context, tx pgx.Tx, activityIDs
 // sibling (group elevation evidence and candidate), so a change of those
 // re-evaluates their stored decisions and findings. AfterTotalsChange calls
 // it after the commit of the change: queued in the changing transaction,
-// the key-share locks of enqueueValueRecheckTx on the peers would wait
+// the key-share locks of queueValueRechecksTx on the peers would wait
 // while that transaction holds its own activity row locked, and two
 // members changing at once would deadlock. A crash between the two commits
 // leaves the peers' stored findings as they were until their next re-check.
+//
+// Nobody changed the peers themselves. One that was just merged therefore
+// keeps its delay (QueueFusionResultTx): the job would otherwise start its
+// recompute beside the merging process.
 func (db *DB) recheckGroupPeers(ctx context.Context, activityID string, bulk bool) error {
 	var users []string
 	err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
 		var err error
-		users, err = enqueueValueRecheckTx(ctx, tx, bulk, `
+		users, err = queueValueRechecksTx(ctx, tx, bulk, fusionDelaySQL, `
 			SELECT m.activity_id
 			  FROM recording_group_members s
 			  JOIN recording_group_members m ON m.group_id = s.group_id AND m.activity_id <> s.activity_id

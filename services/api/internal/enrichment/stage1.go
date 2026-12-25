@@ -22,7 +22,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
-	"github.com/skadia-app/skadia/services/api/internal/sport"
 	"github.com/skadia-app/skadia/services/api/internal/timezone"
 )
 
@@ -50,6 +49,30 @@ func DetermineTimezone(lat, lng float64) string {
 		return ""
 	}
 	return finder.GetTimezoneName(lng, lat)
+}
+
+// StartTimezone returns the time zone at the start position. It is empty without
+// one, for a virtual activity, whose positions are simulated, and for a zone the
+// database does not know.
+func StartTimezone(ctx context.Context, q interface {
+	Begin(ctx context.Context) (pgx.Tx, error)
+}, activityID string, data *model.ActivityData) (string, error) {
+	if !hasStartPosition(data) || data.IsVirtual {
+		return "", nil
+	}
+	tz := DetermineTimezone(data.StartLat, data.StartLng)
+	if tz == "" {
+		return "", nil
+	}
+	known, err := database.KnowsTimeZone(ctx, q, tz)
+	if err != nil {
+		return "", err
+	}
+	if !known {
+		slog.Warn("the database does not know the time zone", "activity_id", activityID, "timezone", tz)
+		return "", nil
+	}
+	return tz, nil
 }
 
 func stage1FallbackTimezone(data *model.ActivityData) string {
@@ -200,10 +223,13 @@ func RunImportStage1(ctx context.Context, db *database.DB, userID, activityID st
 	return runStage1(ctx, db, userID, activityID, data, false, true, nil, true, deps, stage1Import)
 }
 
-// RunFusionStage1 processes the committed track and geo inputs. The caller
+// RunFusionStage1 determines light, intensity and system tags of a merged
+// activity. The merge has set the time zone, and the recompute of its recording
+// provides everything else; only without GPS the place names come from here,
+// because a location set by hand is not part of the recording. The caller
 // fetches weather synchronously before running enrichment rules.
-func RunFusionStage1(ctx context.Context, db *database.DB, userID, activityID string, data *model.ActivityData, gr routing.GraphReader, deps *Stage1Deps) error {
-	return runStage1(ctx, db, userID, activityID, data, false, false, gr, false, deps, stage1Fusion)
+func RunFusionStage1(ctx context.Context, db *database.DB, userID, activityID string, data *model.ActivityData, deps *Stage1Deps) error {
+	return runStage1(ctx, db, userID, activityID, data, false, true, nil, true, deps, stage1Fusion)
 }
 
 type stage1Mode uint8
@@ -215,10 +241,10 @@ const (
 )
 
 func runStage1(ctx context.Context, db *database.DB, userID, activityID string, data *model.ActivityData, asyncWeather bool, skipStreamEnrichment bool, graphReader routing.GraphReader, skipGeo bool, deps *Stage1Deps, mode stage1Mode) error {
-	coordinated := mode == stage1Import
+	coordinated := mode != stage1Standalone
 	weatherFetcher, geocoder := resolveStage1Deps(deps)
 	fields := make(map[string]any)
-	if coordinated {
+	if mode == stage1Import {
 		// Retire missing measurements from the previous recording, too.
 		for _, field := range []string{"intensity", "time_of_day", "sunrise_at", "sunset_at", "efficiency_factor", "variability_index", "aerobic_decoupling"} {
 			fields[field] = nil
@@ -236,24 +262,16 @@ func runStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 
 	addLightFields(fields, data)
 
-	// Timezone from GPS coordinates (skip virtual — GPS is simulated)
-	if hasStartPosition(data) && !data.IsVirtual {
-		if tz := DetermineTimezone(data.StartLat, data.StartLng); tz != "" {
-			known, err := database.KnowsTimeZone(ctx, db.Pool, tz)
-			switch {
-			case err != nil:
-				slog.Warn("stage1: could not check the time zone", "activity_id", activityID, "error", err)
-				sourceErr = errors.Join(sourceErr, err)
-			case known:
-				fields["timezone"] = tz
-			default:
-				slog.Warn("stage1: the database does not know the time zone", "activity_id", activityID, "timezone", tz)
-			}
+	if mode != stage1Fusion {
+		tz, err := StartTimezone(ctx, db.Pool, activityID, data)
+		if err != nil {
+			slog.Warn("stage1: could not check the time zone", "activity_id", activityID, "error", err)
+			sourceErr = errors.Join(sourceErr, err)
 		}
-	}
-
-	if _, hasTz := fields["timezone"]; !hasTz {
-		if tz := stage1FallbackTimezone(data); tz != "" {
+		if tz == "" {
+			tz = stage1FallbackTimezone(data)
+		}
+		if tz != "" {
 			fields["timezone"] = tz
 		}
 	}
@@ -281,7 +299,9 @@ func runStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 		}
 	}
 
-	maps.Copy(fields, PowerRatioFields(data.AvgPowerW, data.NormalizedPowerW, data.AvgHeartRate))
+	if mode != stage1Fusion {
+		maps.Copy(fields, PowerRatioFields(data.AvgPowerW, data.NormalizedPowerW, data.AvgHeartRate))
+	}
 
 	// Without a stream (a merge derives the value on its own) nothing can be
 	// said. With one, an effort that is not steady clears an older value.
@@ -351,7 +371,7 @@ func runStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 		}
 	}
 
-	if !coordinated {
+	if mode == stage1Standalone || mode == stage1Fusion && !data.HasGPS {
 		_ = addLocationFields(ctx, db, userID, data, geocoder, fields)
 	}
 
@@ -553,11 +573,7 @@ func runStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 		// Skip for virtual/indoor activities and water sports — OSM road surface
 		// matching produces nonsensical results for these.
 		if data.HasGPS && !data.IsVirtual {
-			skipSurfaces := false
-			if def, ok := sport.GetSportDef(data.SportType); ok {
-				skipSurfaces = def.CategoryKey == "water"
-			}
-			if !skipSurfaces {
+			if !isWaterSport(data.SportType) {
 				trackSettings := enrichSettings
 				if trackSettings == nil {
 					trackSettings = defaultSurfaceTrackAnalysisSettings()

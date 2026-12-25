@@ -113,25 +113,6 @@ func (h *Handler) recomputeSegmentEffortsForActivityInRun(ctx context.Context, c
 	return err
 }
 
-// RecomputeEffortsForActivity matches the activity again after two recordings
-// were merged into it, and refreshes the segments concerned.
-func (h *Handler) RecomputeEffortsForActivity(ctx context.Context, activityID, userID string) error {
-	segmentIDs, err := replaceSegmentEfforts(ctx, h.DB, database.SegmentMatchScope{ActivityID: activityID, UserID: userID}, nil)
-	if err != nil {
-		return err
-	}
-	// The efforts on imported lifts stay, but which recording counts for a
-	// ride can have changed.
-	liftIDs, err := database.ImportedLiftSegmentIDs(ctx, h.DB.Pool, activityID)
-	if err != nil {
-		return err
-	}
-	if err := h.DB.RefreshSegmentResults(ctx, append(segmentIDs, liftIDs...)...); err != nil {
-		slog.Warn("post-fusion segment recompute: refresh failed", "activity_id", activityID, "error", err)
-	}
-	return nil
-}
-
 // RecomputeSegment queues durable recalculation activities for the caller's
 // GPS activities against a single segment.
 func (h *Handler) RecomputeSegment(w http.ResponseWriter, r *http.Request) {

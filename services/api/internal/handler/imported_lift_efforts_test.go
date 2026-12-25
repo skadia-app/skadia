@@ -114,9 +114,6 @@ func TestMatchingLeavesImportedLiftEffortsAlone(t *testing.T) {
 		"all segments of the activity": {run: func(t *testing.T, e *importedLiftEnv) error {
 			return MatchActivitySegments(t.Context(), e.h.DB, e.activityID, e.userID)
 		}},
-		"after merging recordings": {run: func(t *testing.T, e *importedLiftEnv) error {
-			return e.h.RecomputeEffortsForActivity(t.Context(), e.activityID, e.userID)
-		}},
 		"one segment": {drawnStays: true, run: func(t *testing.T, e *importedLiftEnv) error {
 			return e.h.recomputeSegmentEffortsForActivity(t.Context(), e.imported, e.activityID, e.userID)
 		}},

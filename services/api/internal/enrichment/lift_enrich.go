@@ -529,7 +529,7 @@ func ClearLifts(ctx context.Context, db *database.DB, userID, activityID string,
 		return err
 	}
 	// The lifts are gone, also if a later step failed.
-	if settings.PublishRuleSources {
+	if settings.publishTotals() {
 		if markErr := db.SetRuleSourcesUnavailable(ctx, userID, activityID, true, "totals"); markErr != nil {
 			return errors.Join(err, markErr)
 		}
@@ -537,7 +537,7 @@ func ClearLifts(ctx context.Context, db *database.DB, userID, activityID string,
 	if recheckErr := recheckTotalsAfterLifts(ctx, db, userID, activityID, settings); recheckErr != nil {
 		return errors.Join(err, recheckErr)
 	}
-	if settings.PublishRuleSources {
+	if settings.publishTotals() {
 		err = errors.Join(err, db.SetRuleSourcesUnavailable(ctx, userID, activityID, false, "totals"))
 	}
 	return err

@@ -203,6 +203,12 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Last, because every other request for the activity starts the job at once.
+	if err := database.QueueFusionResultTx(ctx, tx, userID, merged.ID); err != nil {
+		slog.Error("fusion-merge: queue recompute failed", "merged_id", merged.ID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to queue the recompute", r.URL.Path)
+		return
+	}
 	if err := tx.Commit(ctx); err != nil {
 		slog.Error("fusion-merge: commit transaction failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to commit transaction", r.URL.Path)
@@ -239,7 +245,7 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// After commit, the supervisor owns cleanup independently of the request.
-	shutdown.Go("post-commit-fusion-cleanup:"+merged.ID, func(bgCtx context.Context) {
+	shutdown.Go(fusionCleanupTask(merged.ID), func(bgCtx context.Context) {
 		h.postCommitFusionCleanup(bgCtx, fp)
 	})
 

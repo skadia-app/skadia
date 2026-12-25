@@ -109,7 +109,7 @@ func TestFusionMergedRecordingReplay(t *testing.T) {
 			if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
 				t.Fatal(err)
 			}
-			shutdown.Cancel("post-commit-fusion-cleanup:" + resp.ID)
+			shutdown.Cancel(fusionCleanupTask(resp.ID))
 			if !full && !strings.Contains(strings.Join(resp.Warnings, " "), "metadata") {
 				t.Errorf("missing changed original warning: %v", resp.Warnings)
 			}

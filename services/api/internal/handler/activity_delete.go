@@ -12,7 +12,6 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
-	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
 func (h *Handler) DeleteActivity(w http.ResponseWriter, r *http.Request) {
@@ -61,11 +60,8 @@ func (h *Handler) deleteActivity(w http.ResponseWriter, r *http.Request, userID,
 	}
 	// Stop registered work before waiting for its lock. Keep source work alive
 	// when its activity is retained; the transaction still locks and revalidates
-	// all source rows before detaching them. Cancellation is not rolled back if
-	// deletion fails, and does not automatically restart the interrupted stage.
-	for _, deletedID := range deletedIDs {
-		shutdown.Cancel("post-commit-fusion-cleanup:" + deletedID)
-	}
+	// all source rows before detaching them.
+	cancelFusionCleanup(deletedIDs...)
 	unlock, err := h.DB.AcquireActivityPostProcessLocks(lockCtx, append([]string{"!multisport:" + userID}, deletedIDs...))
 	if err != nil {
 		slog.Error("delete activity: acquire postprocess locks failed", "id", id, "error", err)

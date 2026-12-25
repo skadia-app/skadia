@@ -10,6 +10,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/activitytime"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -91,6 +92,9 @@ func (h *Handler) applyFusionTxExtras(ctx context.Context, tx pgx.Tx, p fusionFi
 		warnings = append(warnings, *warning)
 	}
 
+	if err := setFusionTimezoneTx(ctx, tx, p.userID, p.merged.ID); err != nil {
+		return nil, nil, err
+	}
 	if err := copyRelatedTablesUnion(ctx, tx, p.merged.ID, p.allSourceIDs, p.metadataSourceID, p.userID); err != nil {
 		return nil, nil, fmt.Errorf("related-tables union-copy: %w", err)
 	}
@@ -113,6 +117,34 @@ func (h *Handler) applyFusionTxExtras(ctx context.Context, tx pgx.Tx, p fusionFi
 	}
 
 	return warnings, totals, nil
+}
+
+// setFusionTimezoneTx gives the merged activity the time zone where its recording
+// starts, or else that of the location set by hand. It belongs to the merge,
+// because the day the training load counts for depends on it. Without a usable
+// position the zone of the metadata source stays.
+func setFusionTimezoneTx(ctx context.Context, tx pgx.Tx, userID, mergedID string) error {
+	var data model.ActivityData
+	if err := tx.QueryRow(ctx, `
+		SELECT a.is_virtual, COALESCE(p.lat, a.location_lat, 0), COALESCE(p.lng, a.location_lng, 0)
+		FROM activities a LEFT JOIN LATERAL (
+			SELECT s.lat, s.lng FROM activity_streams s
+			WHERE s.activity_id = a.id AND s.lat IS NOT NULL AND s.lng IS NOT NULL
+			ORDER BY s.time LIMIT 1) p ON true
+		WHERE a.id = $1 AND a.user_id = $2`, mergedID, userID).Scan(&data.IsVirtual, &data.StartLat, &data.StartLng); err != nil {
+		return fmt.Errorf("first position of the merged activity: %w", err)
+	}
+	zone, err := enrichment.StartTimezone(ctx, tx, mergedID, &data)
+	if err != nil {
+		return fmt.Errorf("time zone of the merged activity: %w", err)
+	}
+	if zone == "" {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `UPDATE activities SET timezone = $3 WHERE id = $1 AND user_id = $2`, mergedID, userID, zone); err != nil {
+		return fmt.Errorf("store time zone of the merged activity: %w", err)
+	}
+	return nil
 }
 
 // Carry rejected lifts to the same timestamps on the unified timeline so

@@ -167,7 +167,7 @@ func TestFusionMerge_EditingMergedActivityPreservesSourceSidecar(t *testing.T) {
 	}
 	mergedID := resp.ID
 	t.Cleanup(func() {
-		shutdown.Cancel("post-commit-fusion-cleanup:" + mergedID)
+		shutdown.Cancel(fusionCleanupTask(mergedID))
 		if unlock, lockErr := f.h.DB.AcquireActivityPostProcessLock(context.Background(), mergedID); lockErr == nil {
 			unlock()
 		}
