@@ -33,15 +33,12 @@ source "$PROJECT_ROOT/scripts/lib/secure_env.sh"
 source "$PROJECT_ROOT/scripts/lib/runtime.sh"
 # shellcheck source=scripts/lib/secret_gen.sh
 source "$PROJECT_ROOT/scripts/lib/secret_gen.sh"
+# shellcheck source=scripts/lib/storage_config.sh
+source "$PROJECT_ROOT/scripts/lib/storage_config.sh"
 
 secure_env_require_unique_keys .env
 
-env_file_get() {
-    local key="$1"
-    secure_env_get ".env" "$key"
-}
-
-# env_get KEY [READER] — READER is secure_env_get_raw to copy a value to another key
+# env_get KEY [READER] — the process environment wins over .env
 env_get() {
     local key="$1"
     local reader="${2:-secure_env_get}"
@@ -52,37 +49,20 @@ env_get() {
     "$reader" ".env" "$key"
 }
 
+# env_get_raw KEY — prints the text as written, to copy it to another key
+env_get_raw() {
+    env_get "$1" secure_env_get_raw
+}
+
 env_is_set() {
     local key="$1"
     [ -n "$(env_get "$key")" ]
-}
-
-read_secret_path() {
-    local key="$1"
-    local file="$2"
-    if [ ! -r "$file" ]; then
-        echo "ERROR: ${key}_FILE points to an unreadable file: $file" >&2
-        exit 1
-    fi
-    sed -n '1p' "$file"
 }
 
 env_set() {
     local key="$1"
     local value="$2"
     secure_env_set ".env" "$key" "$value" "true"
-}
-
-env_default() {
-    local key="$1"
-    local fallback="$2"
-    local value
-    value="$(env_get "$key")"
-    if [ -n "$value" ]; then
-        printf '%s\n' "$value"
-    else
-        printf '%s\n' "$fallback"
-    fi
 }
 
 detect_compose() {
@@ -180,20 +160,14 @@ if [ -n "$s3_provider" ] && [ "$s3_provider" != "local-garage" ]; then
     echo "ERROR: Garage initialization requires SKADIA_S3_PROVIDER=local-garage, got ${s3_provider}." >&2
     exit 1
 fi
-case "${s3_endpoint%/}" in
-    ""|"http://garage:3900"|"https://garage:3900"|"http://localhost:3900"|"http://127.0.0.1:3900") ;;
-    *)
-        echo "ERROR: Garage initialization cannot run with external S3_ENDPOINT=${s3_endpoint}." >&2
-        exit 1
-        ;;
-esac
-case "${garage_endpoint%/}" in
-    ""|"http://garage:3900"|"https://garage:3900"|"http://localhost:3900"|"http://127.0.0.1:3900") ;;
-    *)
-        echo "ERROR: Garage initialization cannot run with external GARAGE_ENDPOINT=${garage_endpoint}." >&2
-        exit 1
-        ;;
-esac
+if [ -n "$s3_endpoint" ] && ! storage_is_garage_endpoint "$s3_endpoint"; then
+    echo "ERROR: Garage initialization cannot run with external S3_ENDPOINT=${s3_endpoint}." >&2
+    exit 1
+fi
+if [ -n "$garage_endpoint" ] && ! storage_is_garage_endpoint "$garage_endpoint"; then
+    echo "ERROR: Garage initialization cannot run with external GARAGE_ENDPOINT=${garage_endpoint}." >&2
+    exit 1
+fi
 
 if $START_GARAGE; then
     echo "Starting Garage service..."
@@ -244,95 +218,26 @@ else
     echo "No staged Garage layout changes; layout already applied."
 fi
 
-_s3_access_inline="$(env_get S3_ACCESS_KEY)"
-_s3_access_raw="$(env_get S3_ACCESS_KEY secure_env_get_raw)"
-[ "$_s3_access_inline" != "skadia-dev-key" ] || _s3_access_inline=""
-_s3_access_file="$(env_get S3_ACCESS_KEY_FILE)"
-_garage_access_inline="$(env_get GARAGE_ACCESS_KEY)"
-_garage_access_file="$(env_get GARAGE_ACCESS_KEY_FILE)"
-if [ -n "$_s3_access_file" ]; then
-    S3_ACCESS_KEY="$(read_secret_path S3_ACCESS_KEY "$_s3_access_file")"
-    access_source="s3-file"
-elif [ -n "$_s3_access_inline" ]; then
-    S3_ACCESS_KEY="$_s3_access_inline"
-    access_source="s3-inline"
-elif [ -n "$_garage_access_file" ]; then
-    S3_ACCESS_KEY="$(read_secret_path GARAGE_ACCESS_KEY "$_garage_access_file")"
-    access_source="garage-file"
-elif [ -n "$_garage_access_inline" ]; then
-    S3_ACCESS_KEY="$_garage_access_inline"
-    access_source="garage-inline"
-else
-    S3_ACCESS_KEY=""
-    access_source=""
+storage_apply_garage_credential ACCESS_KEY gen_garage_access_key
+S3_ACCESS_KEY="$STORAGE_CREDENTIAL"
+if [ "$STORAGE_CREDENTIAL_SOURCE" = "generated" ] && [ -n "$S3_ACCESS_KEY" ]; then
+    echo "Generated S3_ACCESS_KEY for local Garage and saved it to .env."
 fi
-if [ -z "$S3_ACCESS_KEY" ] || [ "$S3_ACCESS_KEY" = "skadia-dev-key" ]; then
-    S3_ACCESS_KEY="$(gen_garage_access_key)"
-    if [ -n "$S3_ACCESS_KEY" ]; then
-        echo "Generated S3_ACCESS_KEY for local Garage and saved it to .env."
-        env_set S3_ACCESS_KEY "$S3_ACCESS_KEY"
-        env_set GARAGE_ACCESS_KEY "$S3_ACCESS_KEY"
-        access_source="generated"
-    fi
-fi
-if [ "$access_source" = "garage-inline" ] && { [ -z "$(env_file_get S3_ACCESS_KEY)" ] || [ "$(env_file_get S3_ACCESS_KEY)" = "skadia-dev-key" ]; }; then
-    env_set S3_ACCESS_KEY "$(env_get GARAGE_ACCESS_KEY secure_env_get_raw)"
-fi
-if [ "$access_source" = "s3-inline" ] && { [ -z "$(env_file_get GARAGE_ACCESS_KEY)" ] || [ "$(env_file_get GARAGE_ACCESS_KEY)" = "skadia-dev-key" ]; }; then
-    env_set GARAGE_ACCESS_KEY "$_s3_access_raw"
-fi
-
-_s3_secret_inline="$(env_get S3_SECRET_KEY)"
-_s3_secret_file="$(env_get S3_SECRET_KEY_FILE)"
-_garage_secret_inline="$(env_get GARAGE_SECRET_KEY)"
-_garage_secret_file="$(env_get GARAGE_SECRET_KEY_FILE)"
-if [ -n "$_s3_secret_file" ]; then
-    S3_SECRET_KEY="$(read_secret_path S3_SECRET_KEY "$_s3_secret_file")"
-    secret_source="s3-file"
-elif [ -n "$_s3_secret_inline" ]; then
-    S3_SECRET_KEY="$_s3_secret_inline"
-    secret_source="s3-inline"
-else
-    S3_SECRET_KEY=""
-    secret_source=""
-fi
-if [ -z "$S3_SECRET_KEY" ] || [ "$S3_SECRET_KEY" = "skadia-dev-secret" ]; then
-    if [ -n "$_garage_secret_file" ]; then
-        garage_secret="$(read_secret_path GARAGE_SECRET_KEY "$_garage_secret_file")"
-        garage_secret_source="garage-file"
-    else
-        garage_secret="$_garage_secret_inline"
-        garage_secret_source="garage-inline"
-    fi
-    if [ -n "$garage_secret" ] && [ "$garage_secret" != "skadia-dev-secret" ]; then
-        S3_SECRET_KEY="$garage_secret"
-        secret_source="$garage_secret_source"
-    else
-        S3_SECRET_KEY="$(gen_secret)"
-        secret_source="generated"
-    fi
-    if [ -n "$S3_SECRET_KEY" ]; then
-        if [ "$secret_source" = "garage-inline" ]; then
-            env_set S3_SECRET_KEY "$(env_get GARAGE_SECRET_KEY secure_env_get_raw)"
-        elif [ "$secret_source" = "generated" ]; then
-            env_set S3_SECRET_KEY "$S3_SECRET_KEY"
-        fi
-        if [ "$secret_source" = "generated" ] || [ "$secret_source" = "s3-inline" ]; then
-            env_set GARAGE_SECRET_KEY "$S3_SECRET_KEY"
-        fi
-        echo "Generated S3_SECRET_KEY for local Garage and saved it to .env."
-    fi
-fi
+storage_apply_garage_credential SECRET_KEY gen_secret
+S3_SECRET_KEY="$STORAGE_CREDENTIAL"
+case "$STORAGE_CREDENTIAL_SOURCE" in
+    generated|GARAGE_*) [ -z "$S3_SECRET_KEY" ] || echo "Generated S3_SECRET_KEY for local Garage and saved it to .env." ;;
+esac
 if [ -z "$S3_ACCESS_KEY" ] || [ -z "$S3_SECRET_KEY" ]; then
     echo "ERROR: S3_ACCESS_KEY and S3_SECRET_KEY are required for Garage initialization." >&2
     exit 1
 fi
 
 BUCKETS=()
-append_bucket "$(env_default S3_BUCKET skadia-originals)"
-append_bucket "$(env_default S3_BUCKET_EXPORTS skadia-exports)"
-append_bucket "$(env_default S3_BUCKET_IMPORTS skadia-imports)"
-append_bucket "$(env_default S3_BUCKET_OFFLINE_MAP skadia-offline-map)"
+append_bucket "$(storage_effective S3_BUCKET)"
+append_bucket "$(storage_effective S3_BUCKET_EXPORTS)"
+append_bucket "$(storage_effective S3_BUCKET_IMPORTS)"
+append_bucket "$(storage_effective S3_BUCKET_OFFLINE_MAP)"
 append_bucket "$(env_get S3_BUCKET_ACTIVITY)"
 append_bucket "$(env_get S3_BUCKET_MEDIA)"
 
