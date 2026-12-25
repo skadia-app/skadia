@@ -12,6 +12,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/buildinfo"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
+	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/migrate"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -37,7 +38,7 @@ func (h *Handler) GetAdminSystemStatus(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	status := h.collectAdminSystemStatus(ctx)
-	w.Header().Set("Cache-Control", "no-store")
+	httpcache.Set(w.Header(), httpcache.NoStore)
 	httputil.WriteJSON(w, http.StatusOK, systemstatus.SanitizeSystemStatusForUI(status))
 }
 
@@ -53,7 +54,7 @@ func (h *Handler) GetAdminSystemStatusExport(w http.ResponseWriter, r *http.Requ
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Content-Disposition", `attachment; filename="skadia-system-status.json"`)
-	w.Header().Set("Cache-Control", "no-store")
+	httpcache.Set(w.Header(), httpcache.NoStore)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(payload)
 }

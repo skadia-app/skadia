@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/outbound"
 )
@@ -23,7 +24,7 @@ type Tile struct {
 	Image       []byte
 	ContentType string
 	// CacheControl is the header for the browser.
-	CacheControl string
+	CacheControl httpcache.Policy
 }
 
 // Codes of Error, stable for the web interface.

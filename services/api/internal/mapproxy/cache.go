@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -20,15 +21,15 @@ const (
 
 // cacheControl returns how long the browser may keep a tile: as long as its
 // server says, but at most a day, and an hour if it says nothing.
-func cacheControl(upstream http.Header, now time.Time) string {
+func cacheControl(upstream http.Header, now time.Time) httpcache.Policy {
 	maxAge, stated := time.Duration(0), false
 	for directive := range strings.SplitSeq(strings.Join(upstream.Values("Cache-Control"), ","), ",") {
 		name, value, _ := strings.Cut(strings.TrimSpace(directive), "=")
 		switch strings.ToLower(name) {
 		case "no-store":
-			return "private, no-store"
+			return httpcache.PrivateNoStore
 		case "no-cache":
-			return "private, no-cache"
+			return httpcache.PrivateRevalidate
 		case "max-age":
 			if seconds, err := strconv.ParseUint(strings.Trim(value, `"`), 10, 31); err == nil {
 				maxAge, stated = time.Duration(seconds)*time.Second-age(upstream), true
@@ -45,8 +46,7 @@ func cacheControl(upstream http.Header, now time.Time) string {
 	if !stated {
 		maxAge = defaultMaxAge
 	}
-	maxAge = min(max(maxAge, 0), longestMaxAge)
-	return "private, max-age=" + strconv.Itoa(int(maxAge.Seconds()))
+	return httpcache.PrivateMaxAge(min(maxAge, longestMaxAge))
 }
 
 // age returns how long caches on the way have kept the tile already.

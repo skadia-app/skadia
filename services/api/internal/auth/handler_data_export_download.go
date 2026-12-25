@@ -16,6 +16,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
+	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/storedfile"
@@ -95,7 +96,7 @@ func (h *Handler) streamDataExportArtifact(w http.ResponseWriter, r *http.Reques
 	}
 	ref = confirmedRef
 
-	w.Header().Set("Cache-Control", "no-store")
+	httpcache.Set(w.Header(), httpcache.NoStore)
 	w.Header().Set("Pragma", "no-cache")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")

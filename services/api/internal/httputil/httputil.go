@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -30,7 +31,7 @@ func WriteJSON(w http.ResponseWriter, status int, data any) {
 // Use this for all auth endpoints to prevent caching of tokens, credentials,
 // and other security-sensitive data.
 func WriteJSONNoCache(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Cache-Control", "no-store")
+	httpcache.Set(w.Header(), httpcache.NoStore)
 	WriteJSON(w, status, v)
 }
 

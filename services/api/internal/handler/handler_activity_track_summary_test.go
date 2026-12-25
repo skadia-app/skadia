@@ -268,9 +268,9 @@ func TestBuildTrackSummary_ResampleSpacingMPresent(t *testing.T) {
 // changes.
 func TestTrackSummaryCacheControl_RegressionGuard(t *testing.T) {
 	const want = "private, no-cache, must-revalidate"
-	if trackSummaryCacheControl != want {
+	if got := trackSummaryCacheControl.String(); got != want {
 		t.Errorf("trackSummaryCacheControl = %q, want %q — see test comment for context",
-			trackSummaryCacheControl, want)
+			got, want)
 	}
 }
 

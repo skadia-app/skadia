@@ -9,6 +9,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	gearpkg "github.com/skadia-app/skadia/services/api/internal/gear"
+	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -214,7 +215,7 @@ func (h *Handler) GetGear(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if primary != "" {
-			w.Header().Set("Cache-Control", "private, no-store")
+			httpcache.Set(w.Header(), httpcache.PrivateNoStore)
 			http.Redirect(w, r, primary, http.StatusTemporaryRedirect)
 			return
 		}

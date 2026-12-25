@@ -16,6 +16,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/offlinemap"
@@ -382,11 +383,11 @@ func (h *Handler) ProxyMartinTile(w http.ResponseWriter, r *http.Request) {
 	// shareable Cache-Control either.
 	switch {
 	case resp.StatusCode != http.StatusOK:
-		w.Header().Set("Cache-Control", "private, no-cache")
+		httpcache.Set(w.Header(), httpcache.PrivateRevalidate)
 	case isJSON || parsed.isCatalog || !parsed.hasCoords:
-		w.Header().Set("Cache-Control", "private, no-cache")
+		httpcache.Set(w.Header(), httpcache.PrivateRevalidate)
 	default:
-		w.Header().Set("Cache-Control", "private, max-age=3600")
+		httpcache.Set(w.Header(), httpcache.PrivateMaxAge(time.Hour))
 	}
 	// The response depends on the authenticated user (JWT or API key), so a cache
 	// must not serve it to a request carrying different credentials.

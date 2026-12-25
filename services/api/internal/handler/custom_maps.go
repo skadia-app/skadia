@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -274,7 +275,7 @@ func (h *Handler) UploadCustomMapMarkerImage(w http.ResponseWriter, r *http.Requ
 // ServeCustomMapMarkerImage serves the image of a custom map marker.
 // GET /api/v1/custom-maps/{mapID}/markers/{markerID}/image
 func (h *Handler) ServeCustomMapMarkerImage(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
+	httpcache.Set(w.Header(), httpcache.NoStore)
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
 		return

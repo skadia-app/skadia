@@ -21,6 +21,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/event"
+	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/imageutil"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
@@ -899,8 +900,8 @@ func (h *Handler) interpolateFromTrack(ctx context.Context, activityID, userID s
 func serveResolvedFile(w http.ResponseWriter, r *http.Request, resolved shadowfs.ResolvedFile) {
 	setFileHeaders := func() {
 		storedfile.SetServeHeaders(w.Header(), resolved.ContentType, resolved.FileName)
-		if w.Header().Get("Cache-Control") == "" {
-			w.Header().Set("Cache-Control", "private, max-age=86400")
+		if !httpcache.IsSet(w.Header()) {
+			httpcache.Set(w.Header(), httpcache.PrivateMaxAge(24*time.Hour))
 		}
 	}
 

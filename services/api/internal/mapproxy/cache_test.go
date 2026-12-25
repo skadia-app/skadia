@@ -31,7 +31,7 @@ func TestCacheControl(t *testing.T) {
 		if tc.expires != "" {
 			header.Set("Expires", tc.expires)
 		}
-		if got := cacheControl(header, now); got != tc.want {
+		if got := cacheControl(header, now).String(); got != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
 		}
 	}
@@ -42,7 +42,7 @@ func TestCacheControl_Age(t *testing.T) {
 		"590": "private, max-age=10", "900": "private, max-age=0", "-5": "private, max-age=600", "x": "private, max-age=600",
 	} {
 		header := http.Header{"Cache-Control": {"max-age=600"}, "Age": {age}}
-		if got := cacheControl(header, time.Now()); got != want {
+		if got := cacheControl(header, time.Now()).String(); got != want {
 			t.Errorf("Age %s: got %q, want %q", age, got, want)
 		}
 	}

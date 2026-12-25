@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
+	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
 	graphpkg "github.com/skadia-app/skadia/services/api/internal/routing/graph"
@@ -144,7 +146,7 @@ func (h *Handler) CoverageTile(w http.ResponseWriter, r *http.Request) {
 
 func writePNG(w http.ResponseWriter, data []byte) {
 	w.Header().Set("Content-Type", "image/png")
-	w.Header().Set("Cache-Control", "private, max-age=3600")
+	httpcache.Set(w.Header(), httpcache.PrivateMaxAge(time.Hour))
 	writeResponseBody(w, data)
 }
 

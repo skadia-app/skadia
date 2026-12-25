@@ -16,6 +16,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/event"
+	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
@@ -512,7 +513,7 @@ func (h *Handler) GetImportQueueItemThumb(w http.ResponseWriter, r *http.Request
 			}
 			defer rc.Close()
 			storedfile.SetServeHeaders(w.Header(), "image/jpeg", "")
-			w.Header().Set("Cache-Control", "private, max-age=3600")
+			httpcache.Set(w.Header(), httpcache.PrivateMaxAge(time.Hour))
 			w.WriteHeader(http.StatusOK)
 			_, _ = io.Copy(w, rc)
 			return
@@ -578,7 +579,7 @@ func (h *Handler) GetImportQueueItemPreview(w http.ResponseWriter, r *http.Reque
 		}
 		defer rc.Close()
 		storedfile.SetServeHeaders(w.Header(), "image/jpeg", "")
-		w.Header().Set("Cache-Control", "private, max-age=3600")
+		httpcache.Set(w.Header(), httpcache.PrivateMaxAge(time.Hour))
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.Copy(w, rc)
 		return
@@ -596,5 +597,5 @@ func serveImportQueueOriginalHeaders(w http.ResponseWriter, item *database.Impor
 		ct = "image/jpeg"
 	}
 	storedfile.SetServeHeaders(w.Header(), ct, item.OriginalFilename)
-	w.Header().Set("Cache-Control", "private, max-age=3600")
+	httpcache.Set(w.Header(), httpcache.PrivateMaxAge(time.Hour))
 }

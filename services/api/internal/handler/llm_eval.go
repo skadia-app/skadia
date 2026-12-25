@@ -15,6 +15,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/agent/eval"
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmstate"
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
+	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -201,7 +202,7 @@ func (out *evaluationWriter) write(data any) error {
 			contentType = "application/x-ndjson"
 		}
 		out.w.Header().Set("Content-Type", contentType)
-		out.w.Header().Set("Cache-Control", "no-store")
+		httpcache.Set(out.w.Header(), httpcache.NoStore)
 		out.w.Header().Set("X-Accel-Buffering", "no")
 	}
 	if out.deadlines {

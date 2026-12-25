@@ -6,13 +6,14 @@ import (
 	"net/http"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 func requireMapViewportUserID(w http.ResponseWriter, r *http.Request) (string, bool) {
-	w.Header().Set("Cache-Control", "no-store")
+	httpcache.Set(w.Header(), httpcache.NoStore)
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
 		return "", false
