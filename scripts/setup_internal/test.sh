@@ -70,11 +70,33 @@ assert_command_log_not_contains() {
     fi
 }
 
+# setup_part_names — the files of scripts/lib/setup/ in the order setup.sh reads them.
+setup_part_names() {
+    sed -n 's|^source "$PROJECT_ROOT/scripts/lib/setup/\([a-z0-9_]*\.sh\)"$|\1|p' "$ROOT/scripts/setup.sh"
+    sed -n '/^SETUP_STEPS=($/,/^)$/s|^    \([a-z0-9_]*\)$|\1.sh|p' "$ROOT/scripts/setup.sh"
+}
+
+# setup_text — writes setup.sh and its parts to one file, in the order in which
+# they run, and sets SETUP_TEXT to its path. For tests that look at the text of
+# setup; it fails if a part would be missing from that text.
+setup_text() {
+    local name names parts
+    names="$(setup_part_names)"
+    parts="$(cd "$ROOT/scripts/lib/setup" && printf '%s\n' *)"
+    [ "$(LC_ALL=C sort <<<"$names")" = "$(LC_ALL=C sort <<<"$parts")" ] || fail "setup.sh does not read each file of scripts/lib/setup once: ${names//$'\n'/ }"
+    SETUP_TEXT="$(mktemp)"
+    cat "$ROOT/scripts/setup.sh" > "$SETUP_TEXT"
+    for name in $names; do
+        cat "$ROOT/scripts/lib/setup/$name" >> "$SETUP_TEXT"
+    done
+}
+
 new_fixture() {
     local tmp
     tmp="$(mktemp -d)"
-    mkdir -p "$tmp/scripts/lib" "$tmp/bin"
+    mkdir -p "$tmp/scripts/lib/setup" "$tmp/bin"
     cp "$ROOT/scripts/setup.sh" "$tmp/scripts/setup.sh"
+    cp "$ROOT/scripts/lib/setup/"*.sh "$tmp/scripts/lib/setup/"
     cp "$ROOT/scripts/lib/secure_temp.sh" "$tmp/scripts/lib/secure_temp.sh"
     cp "$ROOT/scripts/lib/secure_env.sh" "$tmp/scripts/lib/secure_env.sh"
     cp "$ROOT/scripts/lib/runtime.sh" "$tmp/scripts/lib/runtime.sh"
@@ -321,7 +343,8 @@ ENV
 }
 
 test_env_writers_use_shared_secret_safe_helper() {
-    assert_not_contains 'tmp="$(mktemp .env.XXXXXX)"' "$ROOT/scripts/setup.sh"
+    setup_text
+    assert_not_contains 'tmp="$(mktemp .env.XXXXXX)"' "$SETUP_TEXT"
     assert_not_contains 'tmp="$(mktemp .env.XXXXXX)"' "$ROOT/scripts/init-garage.sh"
     assert_contains "secure_env" "$ROOT/scripts/setup.sh"
     assert_contains "secure_env" "$ROOT/scripts/init-garage.sh"
@@ -1655,6 +1678,7 @@ test_smoke_uses_unique_project_name_and_checks_ready_endpoints() {
 }
 
 test_static_install_defaults_are_compose_safe() {
+    setup_text
     assert_contains "SKADIA_DEPLOYMENT_MODE=compose-local" "$ROOT/.env.example"
     assert_contains "SKADIA_DEPLOYMENT_PROFILE=full" "$ROOT/.env.example"
     assert_contains "COMPOSE_FILE=docker-compose.yml" "$ROOT/.env.example"
@@ -1732,7 +1756,7 @@ test_static_install_defaults_are_compose_safe() {
     assert_contains '"COMPOSE_PROJECT_NAME=$project_name"' "$ROOT/scripts/deployment_smoke.sh"
     assert_contains 'skadia-smoke' "$ROOT/scripts/deployment_smoke.sh"
     assert_contains '.skadia-smoke-root' "$ROOT/scripts/deployment_smoke.sh"
-    assert_contains 'Compose render check' "$ROOT/scripts/setup.sh"
+    assert_contains 'Compose render check' "$SETUP_TEXT"
 }
 
 test_template_readonly_url_does_not_contain_placeholder_password() {
@@ -1742,13 +1766,15 @@ test_template_readonly_url_does_not_contain_placeholder_password() {
 }
 
 test_setup_does_not_source_dotenv_when_rendering_garage_config() {
-    assert_not_contains "source .env" "$ROOT/scripts/setup.sh"
-    assert_contains 'render_garage_config garage/garage.toml.template "$SETUP_DRAFT_DIR/garage.toml"' "$ROOT/scripts/setup.sh"
+    setup_text
+    assert_not_contains "source .env" "$SETUP_TEXT"
+    assert_contains 'render_garage_config garage/garage.toml.template "$SETUP_DRAFT_DIR/garage.toml"' "$SETUP_TEXT"
 }
 
 test_hook_activation_supports_git_worktrees() {
-    assert_contains "rev-parse --is-inside-work-tree" "$ROOT/scripts/setup.sh"
-    assert_not_contains '[ -d "$PROJECT_ROOT/.git" ]' "$ROOT/scripts/setup.sh"
+    setup_text
+    assert_contains "rev-parse --is-inside-work-tree" "$SETUP_TEXT"
+    assert_not_contains '[ -d "$PROJECT_ROOT/.git" ]' "$SETUP_TEXT"
 }
 
 test_generated_postgres_password_updates_direct_database_url() {
@@ -2016,9 +2042,27 @@ SH
 }
 
 test_setup_step_numbers_are_unique_and_ordered() {
+    setup_text
     local steps
-    steps="$(grep -o 'step "Step [0-9][0-9]*:' "$ROOT/scripts/setup.sh" | awk '{print $3}' | tr -d ':')"
+    steps="$(grep -o 'step "Step [0-9][0-9]*:' "$SETUP_TEXT" | awk '{print $3}' | tr -d ':')"
     [ "$steps" = "$(seq 0 18)" ] || fail "setup step sequence is: $(printf '%s' "$steps" | tr '\n' ' ')"
+}
+
+test_setup_reads_each_of_its_parts_once() {
+    setup_text
+}
+
+test_setup_names_a_missing_step_file_before_the_first_step() {
+    local tmp
+    tmp="$(new_fixture)"
+    rm "$tmp/scripts/lib/setup/finish.sh"
+    if run_setup "$tmp"; then
+        fail "setup ran without one of its files"
+    fi
+    assert_contains "scripts/lib/setup/finish.sh is missing or not readable" "$tmp/out"
+    assert_not_contains "Step 0" "$tmp/out"
+    [ ! -e "$tmp/.env" ] || fail "setup wrote .env"
+    [ ! -e "$tmp/data" ] || fail "setup created data directories"
 }
 
 install_windows_git_bash_stubs() {
@@ -2844,10 +2888,11 @@ ENV
 }
 
 test_env_value_and_admin_validation_helpers() {
+    setup_text
     local fn
     fn="$(mktemp)"
     trap 'rm -f "$fn"' RETURN
-    sed -n '/^ascii_matches() (/,/^)/p; /^byte_length() (/,/^)/p; /^env_value_safe() {/,/^}/p; /^admin_email_valid() {/,/^}/p; /^admin_username_valid() {/,/^}/p' "$ROOT/scripts/setup.sh" > "$fn"
+    sed -n '/^ascii_matches() (/,/^)/p; /^byte_length() (/,/^)/p; /^env_value_safe() {/,/^}/p; /^admin_email_valid() {/,/^}/p; /^admin_username_valid() {/,/^}/p' "$SETUP_TEXT" > "$fn"
     (
         # shellcheck disable=SC1090
         source "$fn"
@@ -3915,14 +3960,15 @@ test_garage_selection_defaults_offline_map_bucket() {
 }
 
 test_ml_prompt_no_longer_claims_s3_requirement() {
-    assert_not_contains "photo embeddings require S3" "$ROOT/scripts/setup.sh"
+    setup_text
+    assert_not_contains "photo embeddings require S3" "$SETUP_TEXT"
     assert_contains '"CMD", "ollama", "list"' "$ROOT/docker-compose.yml"
     assert_not_contains "ghcr.io/berriai/litellm" "$ROOT/docker-compose.yml"
     assert_not_contains '"curl", "-sf", "http://localhost:11434/api/tags"' "$ROOT/docker-compose.yml"
     assert_not_contains '"curl", "-sf", "http://localhost:4000/health"' "$ROOT/docker-compose.yml"
     assert_contains 'BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}' "$ROOT/docker-compose.yml"
-    assert_not_contains "kubernetes-deployment.md" "$ROOT/scripts/setup.sh"
-    assert_not_contains "howto-storage-backend-migration.md" "$ROOT/scripts/setup.sh"
+    assert_not_contains "kubernetes-deployment.md" "$SETUP_TEXT"
+    assert_not_contains "howto-storage-backend-migration.md" "$SETUP_TEXT"
 }
 
 test_setup_warns_when_legacy_litellm_config_exists() {

@@ -1402,7 +1402,7 @@ check "seal: restored set passes" seal_install "$SLN" --doctor --offline
 # The hook activation of setup.sh is a function; it runs here on scratch
 # repositories with the output helpers replaced.
 SETUP_FN="$W/activate_git_hooks.sh"
-sed -n '/^activate_git_hooks() {$/,/^}$/p' "$ROOT/scripts/setup.sh" >"$SETUP_FN"
+sed -n '/^activate_git_hooks() {$/,/^}$/p' "$ROOT/scripts/lib/setup/system.sh" >"$SETUP_FN"
 check "setup.sh: the hook activation is a function" grep -q '^activate_git_hooks() {$' "$SETUP_FN"
 setup_hooks() { # root
   (
