@@ -33,6 +33,7 @@ func newLapTestServer(t *testing.T) *lapTestServer {
 	r.Post("/api/v1/segments", h.CreateSegment)
 	r.Post("/api/v1/segments/lap-preview", h.PreviewLapCourse)
 	r.Put("/api/v1/segments/{id}", h.UpdateSegment)
+	r.Post("/api/v1/segments/{id}/reverse", h.ReverseSegment)
 	r.Patch("/api/v1/segments/{id}/versions/{version_id}/geometry", h.UpdateSegmentVersionGeometry)
 	shutdown.Shutdown(time.Millisecond) // the tests run the backfill themselves
 	t.Cleanup(shutdown.Reset)

@@ -36,6 +36,22 @@ func (s *lapTestServer) directions(t *testing.T, segmentID, activityID string) s
 	return fmt.Sprint(directions)
 }
 
+// newVersionFrom changes the segment with a new version and moves its start.
+func (s *lapTestServer) newVersionFrom(t *testing.T, segmentID, changes string, from time.Time) {
+	t.Helper()
+	first := segmentCurrentVersionID(t, s.pool, segmentID)
+	s.request(t, http.MethodPut, "/api/v1/segments/"+segmentID, s.userID, `{`+changes+`,"version_change":{"kind":"new_version"}}`, http.StatusOK)
+	second := segmentCurrentVersionID(t, s.pool, segmentID)
+	for _, step := range []struct{ sql, id string }{
+		{`UPDATE segment_versions SET valid_until_at = $2 WHERE id = $1`, first},
+		{`UPDATE segment_versions SET valid_from_at = $2 WHERE id = $1`, second},
+	} {
+		if _, err := s.pool.Exec(t.Context(), step.sql, step.id, from); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestCorrectSegmentDirection_DB(t *testing.T) {
 	s := newLapTestServer(t)
 	outAndBack := lapRide([][2]float64{{0, 0}, {400, 0}}, [][2]float64{{400, 0}, {0, 0}})
@@ -53,17 +69,7 @@ func TestCorrectSegmentDirection_DB(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := "/api/v1/segments/" + segment.ID
-	first := segmentCurrentVersionID(t, s.pool, segment.ID)
-	s.request(t, http.MethodPut, path, s.userID, `{"version_change":{"kind":"new_version"}}`, http.StatusOK)
-	second, boundary := segmentCurrentVersionID(t, s.pool, segment.ID), now.AddDate(0, 0, -10)
-	for _, step := range []struct{ sql, id string }{
-		{`UPDATE segment_versions SET valid_until_at = $2 WHERE id = $1`, first},
-		{`UPDATE segment_versions SET valid_from_at = $2 WHERE id = $1`, second},
-	} {
-		if _, err := s.pool.Exec(t.Context(), step.sql, step.id, boundary); err != nil {
-			t.Fatal(err)
-		}
-	}
+	s.newVersionFrom(t, segment.ID, `"name":"Out and back"`, now.AddDate(0, 0, -10))
 	if _, err := s.pool.Exec(t.Context(), `UPDATE segments SET visibility = 'public' WHERE id = $1`, segment.ID); err != nil {
 		t.Fatal(err)
 	}

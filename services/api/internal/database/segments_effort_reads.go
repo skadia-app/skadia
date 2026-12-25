@@ -34,6 +34,8 @@ func rideOnKeptSegmentSQL(efforts, segments string) string {
 	return "(" + segments + ".created_by = " + efforts + ".user_id OR " + segmentKeptSQL(segments) + ")"
 }
 
+// GetActivitySegmentEfforts lists the current efforts of an activity. Surface
+// and difficulty are those of the version the time belongs to.
 func (db *DB) GetActivitySegmentEfforts(ctx context.Context, activityID string) ([]model.SegmentEffort, error) {
 	rows, err := db.Pool.Query(ctx, `
 		WITH ranked AS (
@@ -50,11 +52,12 @@ func (db *DB) GetActivitySegmentEfforts(ctx context.Context, activityID string) 
 		       s.name AS segment_name,
 		       NULL::text AS display_name,
 		       g.name AS gear_name,
-		       s.segment_type_meta,
+		       sv.segment_type_meta,
 		       s.course_kind,
 		       cp.control_summary,
 		       `+distinctEffortSQL+` AS is_distinct
 		FROM segment_efforts se
+		JOIN segment_versions sv ON sv.id = se.segment_version_id
 		JOIN segments s ON s.id = se.segment_id
 		LEFT JOIN checkpoint_course_projection cp
 		       ON cp.segment_id = s.id

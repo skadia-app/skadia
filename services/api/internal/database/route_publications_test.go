@@ -806,6 +806,9 @@ func TestRoutePublicationNewVersionUsesNewMatchingSettings(t *testing.T) {
 	db, userID := routeSubTypeTestDB(t)
 	ctx := t.Context()
 	first := publishSearchTestCourse(t, db, userID, "matching settings v1", "matching-settings-v1")
+	if _, err := db.Pool.Exec(ctx, `UPDATE segments SET segment_type_meta = '{"surface": "Asphalt"}', bidirectional = false WHERE id = $1`, first.CourseSegmentID); err != nil {
+		t.Fatalf("set surface and direction: %v", err)
+	}
 	_, snapshot := createRoutePublicationTestSnapshot(t, db, userID, "matching settings v2")
 	second, err := db.PublishRouteSnapshotAsCourse(ctx, model.PublishRouteSnapshotInput{
 		RouteSnapshotID:              snapshot.ID,
@@ -822,13 +825,13 @@ func TestRoutePublicationNewVersionUsesNewMatchingSettings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PublishRouteSnapshotAsCourse: %v", err)
 	}
-	for versionID, want := range map[string]string{first.CourseSegmentVersionID: "standard", second.CourseSegmentVersionID: "trail"} {
+	for versionID, want := range map[string]string{first.CourseSegmentVersionID: "standard true {}", second.CourseSegmentVersionID: `trail false {"surface": "Asphalt"}`} {
 		var got string
-		if err := db.Pool.QueryRow(ctx, `SELECT eligibility_segment_type FROM segment_versions WHERE id = $1`, versionID).Scan(&got); err != nil {
+		if err := db.Pool.QueryRow(ctx, `SELECT concat_ws(' ', eligibility_segment_type, eligibility_bidirectional::text, segment_type_meta::text) FROM segment_versions WHERE id = $1`, versionID).Scan(&got); err != nil {
 			t.Fatalf("load version: %v", err)
 		}
 		if got != want {
-			t.Errorf("version %s has type %s, want %s", versionID, got, want)
+			t.Errorf("version %s has %s, want %s", versionID, got, want)
 		}
 	}
 }
