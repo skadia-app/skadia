@@ -51,6 +51,7 @@ func (h *Handler) GetUserMapLayerTile(w http.ResponseWriter, r *http.Request) {
 	layer, err := h.DB.GetUserMapLayer(r.Context(), uid, id)
 	// A browser that several people use must not show one the tiles of another.
 	w.Header().Add("Vary", "Authorization")
+	w.Header().Add("Vary", "X-API-Key")
 	h.serveMapLayerTile(w, r, uid, storedTileLayer{model.OwnMapLayer, id, &layer.MapLayerFields}, err)
 }
 
