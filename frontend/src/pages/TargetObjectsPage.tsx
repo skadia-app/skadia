@@ -11,33 +11,17 @@ import {
   deleteTargetRegion,
   listTargetPlaces,
   listTargetRegions,
-  type MultiPolygonGeometry,
-  type PointGeometry,
-  type PolygonGeometry,
   type TargetPlaceKind,
   type TargetRegionKind,
-  type TargetPlace,
-  type TargetRegion,
 } from '@/api/targetObjects'
 import PlaceRegionEditor, { type PlaceRegionEditorValue } from '@/components/target-objects/PlaceRegionEditor'
 import { placeKindLabel, regionKindLabel, targetVisibilityLabel } from '@/components/target-objects/targetLabels'
-
-function asPointGeometry(value: PlaceRegionEditorValue, t: ReturnType<typeof useTranslation>['t']): PointGeometry {
-  if (value.geometry.type !== 'Point') {
-    throw new Error(t('targetObjects.invalidPointGeometry'))
-  }
-  return value.geometry
-}
-
-function asRegionGeometry(
-  value: PlaceRegionEditorValue,
-  t: ReturnType<typeof useTranslation>['t'],
-): PolygonGeometry | MultiPolygonGeometry {
-  if (value.geometry.type !== 'Polygon' && value.geometry.type !== 'MultiPolygon') {
-    throw new Error(t('targetObjects.invalidRegionGeometry'))
-  }
-  return value.geometry
-}
+import {
+  asPointGeometry,
+  asRegionGeometry,
+  targetObjectErrorMessage,
+  targetObjectRights,
+} from '@/components/target-objects/targetObjectForm'
 
 export default function TargetObjectsPage() {
   const { t } = useTranslation()
@@ -60,7 +44,7 @@ export default function TargetObjectsPage() {
       createTargetPlace({
         name: value.name,
         place_kind: value.kind as TargetPlaceKind,
-        geometry: asPointGeometry(value, t),
+        geometry: asPointGeometry(value.geometry),
         visibility: value.visibility,
         access_scope_id: value.access_scope_id,
         origin_key: 'manual',
@@ -73,7 +57,7 @@ export default function TargetObjectsPage() {
       addToast({
         type: 'error',
         title: t('targetObjects.placeSaveFailed'),
-        message: errorMessage(error, t),
+        message: targetObjectErrorMessage(error, t),
         duration: 0,
       }),
   })
@@ -82,7 +66,7 @@ export default function TargetObjectsPage() {
       createTargetRegion({
         name: value.name,
         region_kind: value.kind as TargetRegionKind,
-        geometry: asRegionGeometry(value, t),
+        geometry: asRegionGeometry(value.geometry),
         visibility: value.visibility,
         access_scope_id: value.access_scope_id,
         origin_key: 'manual',
@@ -95,7 +79,7 @@ export default function TargetObjectsPage() {
       addToast({
         type: 'error',
         title: t('targetObjects.regionSaveFailed'),
-        message: errorMessage(error, t),
+        message: targetObjectErrorMessage(error, t),
         duration: 0,
       }),
   })
@@ -109,7 +93,7 @@ export default function TargetObjectsPage() {
       addToast({
         type: 'error',
         title: t('targetObjects.placeArchiveFailed'),
-        message: errorMessage(error, t),
+        message: targetObjectErrorMessage(error, t),
         duration: 0,
       }),
   })
@@ -123,7 +107,7 @@ export default function TargetObjectsPage() {
       addToast({
         type: 'error',
         title: t('targetObjects.regionArchiveFailed'),
-        message: errorMessage(error, t),
+        message: targetObjectErrorMessage(error, t),
         duration: 0,
       }),
   })
@@ -171,7 +155,7 @@ export default function TargetObjectsPage() {
               name={place.name}
               kind={placeKindLabel(place.place_kind, t)}
               visibility={targetVisibilityLabel(place.visibility, t)}
-              canArchive={canArchiveObject(place, me)}
+              canArchive={targetObjectRights(place, me).canArchive}
               archiveBusy={archivePlaceMutation.isPending}
               onArchive={() => archivePlaceMutation.mutate(place.id)}
             />
@@ -185,7 +169,7 @@ export default function TargetObjectsPage() {
               name={region.name}
               kind={regionKindLabel(region.region_kind, t)}
               visibility={targetVisibilityLabel(region.visibility, t)}
-              canArchive={canArchiveObject(region, me)}
+              canArchive={targetObjectRights(region, me).canArchive}
               archiveBusy={archiveRegionMutation.isPending}
               onArchive={() => archiveRegionMutation.mutate(region.id)}
             />
@@ -249,18 +233,6 @@ function ObjectRow({
       )}
     </div>
   )
-}
-
-function errorMessage(error: unknown, t: ReturnType<typeof useTranslation>['t']): string {
-  return error instanceof Error ? error.message : t('targetObjects.tryAgain')
-}
-
-function canArchiveObject(
-  object: TargetPlace | TargetRegion,
-  me?: { user_id?: string; is_admin?: boolean } | null,
-): boolean {
-  const permissions = new Set(object.effective_permissions ?? [])
-  return Boolean(me?.is_admin || me?.user_id === object.owner_user_id || permissions.has('hide_or_archive'))
 }
 
 function tabClass(active: boolean) {

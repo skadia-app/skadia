@@ -35,9 +35,9 @@ var (
 	}
 )
 
-// storedShape is the geometry stored for a GeoJSON parameter.
+// storedShape is the geometry stored for a GeoJSON parameter, without altitudes.
 func (k targetObjectKind) storedShape(param string) string {
-	return fmt.Sprintf(k.stored, "ST_SetSRID(ST_GeomFromGeoJSON("+param+"), 4326)")
+	return fmt.Sprintf(k.stored, "ST_SetSRID(ST_Force2D(ST_GeomFromGeoJSON("+param+")), 4326)")
 }
 
 // makeTargetObjectsPrivateTx makes the places and regions private that meet

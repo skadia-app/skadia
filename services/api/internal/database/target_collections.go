@@ -99,7 +99,11 @@ func (db *DB) UpdateTargetCollection(ctx context.Context, userID, id string, inp
 		}
 		return nil, fmt.Errorf("load target collection: %w", err)
 	}
-	if err := db.requireTargetObjectUpdatePermissions(ctx, userID, "collection", id, current.OwnerUserID, targetCollectionUpdatePermissions(input)); err != nil {
+	rights, err := targetUpdateRightsTx(ctx, tx, "collection", id, current.OwnerUserID, userID)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireTargetUpdateRights(rights, targetCollectionUpdatePermissions(input)); err != nil {
 		return nil, err
 	}
 	if input.CollectionKind != nil {

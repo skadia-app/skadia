@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -162,10 +163,22 @@ func (db *DB) updateTargetObject(ctx context.Context, k targetObjectKind, userID
 		}
 		return fmt.Errorf("load target %s for update: %w", k.kind, err)
 	}
+	rights, err := targetUpdateRightsTx(ctx, tx, k.kind, id, next.OwnerUserID, userID)
+	if err != nil {
+		return err
+	}
 	if err := validateTargetObjectFields(k, subkind, input.GeometryGeoJSON, input.ExternalRefVisibility); err != nil {
 		return err
 	}
-	if err := db.requireTargetObjectUpdatePermissions(ctx, userID, k.kind, id, next.OwnerUserID, targetObjectUpdatePermissions(input, subkind)); err != nil {
+	if err := dropUnchangedTargetFieldsTx(ctx, tx, k, &next, nextSubkind, &input, &subkind); err != nil {
+		return err
+	}
+	needed := targetObjectUpdatePermissions(input, subkind)
+	if len(needed) == 0 {
+		*out, *outSubkind = next, nextSubkind
+		return nil
+	}
+	if err := requireTargetUpdateRights(rights, needed); err != nil {
 		return err
 	}
 	if input.Name != nil {
@@ -224,6 +237,50 @@ func (db *DB) updateTargetObject(ctx context.Context, k targetObjectKind, userID
 		return fmt.Errorf("commit update target %s: %w", k.kind, err)
 	}
 	return nil
+}
+
+// dropUnchangedTargetFieldsTx leaves only the fields in the request that change
+// the object: a client may send back what it was given, and that needs no
+// permission. References always count as a change. Not everyone who may edit an
+// object sees them, and the answer would tell whether a guess is right.
+func dropUnchangedTargetFieldsTx(ctx context.Context, tx pgx.Tx, k targetObjectKind, current *model.TargetObject, currentSubkind string, input *model.TargetObjectUpdate, subkind **string) error {
+	if input.Name != nil && strings.TrimSpace(*input.Name) == current.Name {
+		input.Name = nil
+	}
+	if input.Description != nil && current.Description != nil && *input.Description == *current.Description {
+		input.Description = nil
+	}
+	if *subkind != nil && strings.TrimSpace(**subkind) == currentSubkind {
+		*subkind = nil
+	}
+	if input.Metadata != nil && sameJSON(targetMetadata(*input.Metadata), targetMetadata(current.Metadata)) {
+		input.Metadata = nil
+	}
+	visibility := current.Visibility
+	if input.Visibility != nil {
+		visibility = targetVisibilityOrDefault(*input.Visibility)
+		if visibility == current.Visibility {
+			input.Visibility = nil
+		}
+	}
+	if input.AccessScopeID != nil && (visibility != "shared" || current.AccessScopeID != nil && *input.AccessScopeID == *current.AccessScopeID) {
+		input.AccessScopeID = nil
+	}
+	if input.GeometryGeoJSON != nil {
+		var same bool
+		if err := tx.QueryRow(ctx, `SELECT ST_AsGeoJSON(`+k.storedShape("$1")+`)::text = $2`, *input.GeometryGeoJSON, current.GeometryGeoJSON).Scan(&same); err != nil {
+			return fmt.Errorf("compare the geometry of target %s: %w", k.kind, err)
+		}
+		if same {
+			input.GeometryGeoJSON = nil
+		}
+	}
+	return nil
+}
+
+func sameJSON(a, b json.RawMessage) bool {
+	var x, y any
+	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
 }
 
 func (db *DB) getTargetObject(ctx context.Context, k targetObjectKind, userID, id string, visibleScopes []string, isAdmin bool, out *model.TargetObject, outSubkind *string) error {
@@ -467,19 +524,37 @@ func (db *DB) validateTargetAccessForExistingOwner(ctx context.Context, visibili
 	return db.validateTargetAccessForUserOwner(ctx, visibility, accessScopeID, *ownerUserID)
 }
 
-func (db *DB) requireTargetObjectUpdatePermissions(ctx context.Context, userID, targetKind, targetID string, ownerUserID *string, permissions []string) error {
-	if ownerUserID != nil && strings.TrimSpace(userID) != "" && *ownerUserID == strings.TrimSpace(userID) {
-		return nil
+// targetUpdatePermissions are those that allow some change of an object.
+var targetUpdatePermissions = []string{"edit_metadata", "edit_geometry", "link_external_refs", "publish"}
+
+// targetUpdateRightsTx returns what the user may change about the object: the
+// owner everything, others what their roles allow. Those who may change nothing
+// get ErrTargetNotFound.
+func targetUpdateRightsTx(ctx context.Context, tx pgx.Tx, targetKind, targetID string, ownerUserID *string, userID string) ([]string, error) {
+	if ownerUserID != nil && *ownerUserID == userID {
+		return targetUpdatePermissions, nil
 	}
-	if len(permissions) == 0 {
-		permissions = []string{"edit_metadata"}
+	var rights []string
+	if err := tx.QueryRow(ctx, `
+		SELECT CASE WHEN `+targetKeptSQL(targetKindLiteral(targetKind), "$1::uuid")+`
+			THEN `+governanceEffectivePermissionsSQL(targetKind, "$1::uuid", "$2::uuid")+` ELSE '{}' END`,
+		targetID, userID).Scan(&rights); err != nil {
+		return nil, fmt.Errorf("load permissions for target %s: %w", targetKind, err)
 	}
-	for _, permission := range permissions {
-		ok, err := db.CanEditTarget(ctx, userID, targetKind, targetID, permission)
-		if err != nil {
-			return err
-		}
-		if !ok {
+	if !slices.ContainsFunc(rights, func(right string) bool { return slices.Contains(targetUpdatePermissions, right) }) {
+		return nil, ErrTargetNotFound
+	}
+	return rights, nil
+}
+
+// requireTargetUpdateRights compares the rights with the permissions that the
+// changed fields need.
+func requireTargetUpdateRights(rights, needed []string) error {
+	if len(needed) == 0 {
+		needed = []string{"edit_metadata"}
+	}
+	for _, permission := range needed {
+		if !slices.Contains(rights, permission) {
 			return ErrTargetNotFound
 		}
 	}
@@ -586,6 +661,9 @@ func validTargetPolygonCoordinates(polygon [][][]float64) bool {
 			if !validTargetPointCoordinates(point) {
 				return false
 			}
+		}
+		if first, last := ring[0], ring[len(ring)-1]; first[0] != last[0] || first[1] != last[1] {
+			return false
 		}
 	}
 	return true

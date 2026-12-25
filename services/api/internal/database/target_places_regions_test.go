@@ -149,7 +149,7 @@ func TestTargetObjectUpdateRequiresChangedFieldPermission(t *testing.T) {
 	if _, err := db.UpdateTargetPlace(ctx, externalRefManagerID, place.ID, model.TargetPlaceUpdate{ExternalRef: &externalRef}); err != nil {
 		t.Fatalf("external-ref-scoped update: %v", err)
 	}
-	if _, err := db.UpdateTargetPlace(ctx, externalRefManagerID, place.ID, model.TargetPlaceUpdate{Name: &renamed}); !errors.Is(err, ErrTargetNotFound) {
+	if _, err := db.UpdateTargetPlace(ctx, externalRefManagerID, place.ID, model.TargetPlaceUpdate{Name: new("another name")}); !errors.Is(err, ErrTargetNotFound) {
 		t.Fatalf("external-ref permission changed metadata err = %v, want ErrTargetNotFound", err)
 	}
 }
@@ -287,6 +287,54 @@ func TestRevokingAccessScopeDemotesTargetObjects(t *testing.T) {
 	assertTargetAccessState(t, db, "target_regions", region.ID, "private", false)
 	assertTargetAccessState(t, db, "target_collections", collectionID, "private", false)
 	assertTargetCollectionProjectionAccessState(t, db, collectionID, "private", false)
+}
+
+// A client may send back what the server gave it: that is no change, and takes
+// no permission.
+func TestUnchangedTargetFieldsTakeNoPermission(t *testing.T) {
+	db, ownerID := segmentPRTestDB(t)
+	ctx := t.Context()
+	editorID := insertObjectAccessTestUser(t, db)
+	scope := createTargetObjectAccessScope(t, db, ownerID, editorID)
+	// More digits than the server returns.
+	region := createTargetRegionFixture(t, db, ownerID, "Test region", "shared", &scope.ID, `[[[8.1234567891234,49],[8.2,49],[8.2,49.1],[8.1234567891234,49]]]`)
+	createTargetObjectGovernanceGrant(t, db, ownerID, editorID, "region", region.ID, []string{"edit_metadata"}, "metadata")
+
+	seen, err := db.GetTargetRegion(ctx, editorID, region.ID, []string{scope.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := "New name"
+	sent := func() model.TargetRegionUpdate {
+		return model.TargetRegionUpdate{
+			Name: &name, RegionKind: &seen.RegionKind, GeometryGeoJSON: &seen.GeometryGeoJSON,
+			Visibility: &seen.Visibility, AccessScopeID: seen.AccessScopeID, Metadata: &seen.Metadata,
+		}
+	}
+	changed, err := db.UpdateTargetRegion(ctx, editorID, region.ID, sent())
+	if err != nil {
+		t.Fatalf("new name with the rest unchanged: %v", err)
+	}
+	if changed.Name != name || changed.Visibility != "shared" || changed.AccessScopeID == nil || *changed.AccessScopeID != scope.ID {
+		t.Errorf("stored %q, %s, scope %v", changed.Name, changed.Visibility, changed.AccessScopeID)
+	}
+	var exact bool
+	if err := db.Pool.QueryRow(ctx, `SELECT ST_XMin(geom) = 8.1234567891234 FROM target_regions WHERE id = $1`, region.ID).Scan(&exact); err != nil || !exact {
+		t.Errorf("the stored shape lost digits, error %v", err)
+	}
+
+	public, moved, ownRef := "public", `{"type":"Polygon","coordinates":[[[8,49],[8.2,49],[8.2,49.1],[8,49]]]}`, "test:own"
+	for what, change := range map[string]func(*model.TargetRegionUpdate){
+		"visibility": func(u *model.TargetRegionUpdate) { u.Visibility = &public },
+		"geometry":   func(u *model.TargetRegionUpdate) { u.GeometryGeoJSON = &moved },
+		"reference":  func(u *model.TargetRegionUpdate) { u.ExternalRef = &ownRef },
+	} {
+		update := sent()
+		change(&update)
+		if _, err := db.UpdateTargetRegion(ctx, editorID, region.ID, update); !errors.Is(err, ErrTargetNotFound) {
+			t.Errorf("new %s without the permission: %v, want ErrTargetNotFound", what, err)
+		}
+	}
 }
 
 func createTargetObjectGovernanceGrant(t *testing.T, db *DB, ownerID, actorID, targetKind, targetID string, permissions []string, permissionsScope string) {
@@ -472,5 +520,30 @@ func assertTargetCollectionProjectionAccessState(t *testing.T, db *DB, collectio
 	}
 	if visibility != wantVisibility || hasScope != wantScope {
 		t.Fatalf("collection projection access state = %s/%v, want %s/%v", visibility, hasScope, wantVisibility, wantScope)
+	}
+}
+
+func TestTargetGeometryRingsHaveToBeClosed(t *testing.T) {
+	for ring, valid := range map[string]bool{
+		`[[7,47],[7.1,47],[7.1,47.1],[7,47]]`:     true,
+		`[[7,47],[7.1,47],[7.1,47.1],[7,47.1]]`:   false,
+		`[[7,47],[7.1,47],[7.1,47.1],[7,47.001]]`: false,
+	} {
+		for kind, coordinates := range map[string]string{"Polygon": `[` + ring + `]`, "MultiPolygon": `[[` + ring + `]]`} {
+			err := validateTargetGeoJSONKind(`{"type":"`+kind+`","coordinates":`+coordinates+`}`, targetRegions.shapes)
+			if valid && err != nil || !valid && !errors.Is(err, ErrTargetValidation) {
+				t.Errorf("%s %s: %v, want valid %t", kind, ring, err, valid)
+			}
+		}
+	}
+}
+
+func TestTargetGeometryIsStoredWithoutAltitude(t *testing.T) {
+	db, ownerID := segmentPRTestDB(t)
+	place := createTargetPlaceFixture(t, db, ownerID, "summit", "private", nil, `[8,49,1200]`)
+	region := createTargetRegionFixture(t, db, ownerID, "ridge", "private", nil, `[[[8,49,1200],[8.1,49,1210],[8.1,49.1,1220],[8,49,1200]]]`)
+	if place.GeometryGeoJSON != `{"type":"Point","coordinates":[8,49]}` ||
+		region.GeometryGeoJSON != `{"type":"MultiPolygon","coordinates":[[[[8,49],[8.1,49],[8.1,49.1],[8,49]]]]}` {
+		t.Errorf("stored %s and %s", place.GeometryGeoJSON, region.GeometryGeoJSON)
 	}
 }
