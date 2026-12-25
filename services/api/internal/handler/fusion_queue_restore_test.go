@@ -96,6 +96,29 @@ func TestRestoreFusionCandidate_AnySpelling(t *testing.T) {
 	}
 }
 
+// Both routes find the pair in every spelling of an ID that they accept.
+func TestFusionPairRequest_UUIDSpellings(t *testing.T) {
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	userID := insertTestUser(t, pool)
+	for name, spell := range map[string]func(id string) string{
+		"URN":             func(id string) string { return "urn:uuid:" + id },
+		"braces":          func(id string) string { return "{" + id + "}" },
+		"without hyphens": func(id string) string { return strings.ReplaceAll(id, "-", "") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, b := insertMinimalActivity(t, h.DB, userID), insertMinimalActivity(t, h.DB, userID)
+			insertFusionPair(t, h.DB, userID, a, b)
+			if code := dismissRequest(t, h, userID, spell(a), spell(b)); code != http.StatusNoContent {
+				t.Fatalf("dismiss: status = %d", code)
+			}
+			assertFusionPairDismissed(t, h.DB, userID, a, b, true)
+			restoreRequest(t, h, userID, spell(a), spell(b), http.StatusNoContent)
+			assertFusionPairDismissed(t, h.DB, userID, a, b, false)
+		})
+	}
+}
+
 func TestRestoreFusionCandidate_DeletedRecording(t *testing.T) {
 	pool := fusionTestPool(t)
 	t.Cleanup(shutdown.Reset)

@@ -859,8 +859,9 @@ func (h *Handler) RescanFusionQueue(w http.ResponseWriter, r *http.Request) {
 }
 
 // decodeFusionPair reads the two recordings of a pair from the request body
-// {"activity_id_a": "<uuid>", "activity_id_b": "<uuid>"}, in any order. It
-// answers a broken request itself and then returns false.
+// {"activity_id_a": "<uuid>", "activity_id_b": "<uuid>"}, in any order. The
+// result has the canonical spelling: uuid.Parse accepts more than the database.
+// It answers a broken request itself and then returns false.
 func decodeFusionPair(w http.ResponseWriter, r *http.Request) ([]string, bool) {
 	r.Body = http.MaxBytesReader(w, r.Body, 1024)
 
@@ -880,15 +881,17 @@ func decodeFusionPair(w http.ResponseWriter, r *http.Request) ([]string, bool) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "activity_id_a and activity_id_b required", r.URL.Path)
 		return nil, false
 	}
-	if _, err := uuid.Parse(body.A); err != nil {
+	a, err := uuid.Parse(body.A)
+	if err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "activity_id_a not a valid UUID", r.URL.Path)
 		return nil, false
 	}
-	if _, err := uuid.Parse(body.B); err != nil {
+	b, err := uuid.Parse(body.B)
+	if err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "activity_id_b not a valid UUID", r.URL.Path)
 		return nil, false
 	}
-	return []string{body.A, body.B}, true
+	return []string{a.String(), b.String()}, true
 }
 
 // DismissFusionCandidate keeps the two recordings of a pair separate: the queue
