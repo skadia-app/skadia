@@ -27,7 +27,7 @@ const (
 var contentReadersWithoutRule = map[string]contentReaderClass{
 	"internal/agent/tools/rule_confirmation.go:ruleTargetNames":                             contentOwn,
 	"internal/auth/export_tables.go:gdprExportTables":                                       contentOwn,
-	"internal/database/governance.go:userCanManageGovernanceBindingTarget":                  contentOwn,
+	"internal/database/governance.go:governanceTargetOwnerSQL":                              contentOwn,
 	"internal/database/lift_stats_db.go:recomputeLiftStatsTx":                               contentOwn,
 	"internal/database/route_publications.go:loadRoutePublicationTargetForUpdateTx":         contentOwn,
 	"internal/database/route_publications.go:loadRoutePublicationByOperationTx":             contentOwn,
@@ -61,7 +61,6 @@ var contentReadersWithoutRule = map[string]contentReaderClass{
 	"internal/database/checkpoint_courses.go:GetCheckpointCourseExportMetadata":             contentCheckedElsewhere,
 	"internal/database/target_collections.go:CanEditTarget":                                 contentCheckedElsewhere,
 	"internal/database/target_places_regions.go:updateTargetObject":                         contentCheckedElsewhere,
-	"internal/database/governance.go:userOwnsTarget":                                        contentOwn,
 	"internal/database/governance.go:governanceGrantableSQL":                                contentCheckedElsewhere,
 	"internal/database/target_collections.go:UpdateTargetCollection":                        contentCheckedElsewhere,
 	"internal/database/object_access.go:activeViewGrantSQL":                                 contentCheckedElsewhere,
@@ -72,9 +71,7 @@ var contentReadersWithoutRule = map[string]contentReaderClass{
 	"internal/database/target_overlays.go:targetReportSelectSQL":                            contentCheckedElsewhere,
 	"internal/database/governance.go:UpdateGovernanceScope":                                 contentCheckedElsewhere,
 	"internal/database/governance.go:UpdateGovernanceScopeTargetBinding":                    contentCheckedElsewhere,
-	"internal/database/governance.go:governanceEffectiveReportPermissionsSQL":               contentCheckedElsewhere,
-	"internal/database/governance.go:governanceEffectivePermissionsSQL":                     contentCheckedElsewhere,
-	"internal/database/governance.go:governanceTargetVisibleSQL":                            contentCheckedElsewhere,
+	"internal/database/governance.go:governanceGrantedPermissionsSQL":                       contentCheckedElsewhere,
 	"internal/database/segments_leaderboard.go:resolveSegmentLeaderboardGroup":              contentCheckedElsewhere,
 	"internal/database/segments_detail.go:GetSegmentVersions":                               contentCheckedElsewhere, // visibleSegmentForResults checks access before listing periods.
 	"internal/database/segments_effort_reads.go:GetSegmentPerformances":                     contentCheckedElsewhere,
