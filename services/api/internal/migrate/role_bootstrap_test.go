@@ -67,6 +67,14 @@ func TestBootstrapRollbackRestoresOriginalConnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	receiptDownPaths, err := filepath.Glob("migrations/*_workshop_receipt_times_reader.down.sql")
+	if err != nil || len(receiptDownPaths) != 1 {
+		t.Fatalf("find workshop receipt times reader down migration: %v, %v", receiptDownPaths, err)
+	}
+	receiptDown, err := os.ReadFile(receiptDownPaths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
 	zoneDownPaths, err := filepath.Glob("migrations/*_activity_zone_profile.down.sql")
 	if err != nil || len(zoneDownPaths) != 1 {
 		t.Fatalf("find activity zone profile down migration: %v, %v", zoneDownPaths, err)
@@ -128,7 +136,7 @@ func TestBootstrapRollbackRestoresOriginalConnect(t *testing.T) {
 		if want {
 			set = "GRANT CONNECT ON DATABASE %I TO PUBLIC"
 		}
-		for _, sql := range []string{string(outingDown), string(segmentDown), string(readerDown), string(down), "DO $$ BEGIN EXECUTE format('" + set + "', current_database()); END $$;", bootstrap, bootstrap, string(up), string(down)} {
+		for _, sql := range []string{string(outingDown), string(segmentDown), string(receiptDown), string(readerDown), string(down), "DO $$ BEGIN EXECUTE format('" + set + "', current_database()); END $$;", bootstrap, bootstrap, string(up), string(down)} {
 			if _, err := tx.Exec(ctx, sql); err != nil {
 				t.Fatal(err)
 			}
