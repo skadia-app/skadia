@@ -493,6 +493,67 @@ func TestDerivedRecompute_TrackRebuildRequest(t *testing.T) {
 	}
 }
 
+// The check of a group member waits for the merging process, but not for a pause
+// after failures. What is left once the process is done waits no longer.
+func TestDerivedRecompute_FusionDelay(t *testing.T) {
+	e := newVTEnv(t)
+	merged, member := e.activity(vtAct{noStream: true}), e.activity(vtAct{noStream: true})
+	inTx := func(f func(tx pgx.Tx) error) {
+		t.Helper()
+		if err := pgx.BeginFunc(e.ctx, e.pool, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waits := func(what string, want bool) {
+		t.Helper()
+		var got bool
+		if err := e.pool.QueryRow(e.ctx, `SELECT COALESCE(retry_at > now() + interval '9 minutes', false) FROM activity_derived_recompute_queue WHERE activity_id = $1`, merged).Scan(&got); err != nil || got != want {
+			t.Fatalf("%s: waits %v, %v", what, got, err)
+		}
+	}
+	setWait := func(attempts int, wait string) {
+		t.Helper()
+		if _, err := e.pool.Exec(e.ctx, `UPDATE activity_derived_recompute_queue SET attempts = $2, retry_at = now() + $3::interval WHERE activity_id = $1`, merged, attempts, wait); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.db.CreateRecordingGroup(e.ctx, e.user, []string{merged, member}, merged, "running"); err != nil {
+		t.Fatal(err)
+	}
+	recheck := func() {
+		t.Helper()
+		if err := e.db.recheckGroupPeers(e.ctx, member, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	inTx(func(tx pgx.Tx) error { return QueueFusionResultTx(e.ctx, tx, e.user, merged) })
+	waits("merged", true)
+	recheck()
+	waits("check of a member", true)
+	setWait(0, "1 minute")
+	if it, err := e.db.StartFusionRecompute(e.ctx, e.user, merged); err != nil || it == nil || !it.RecheckTotals {
+		t.Fatalf("start: %+v, %v", it, err)
+	}
+	waits("process started", true)
+	if err := e.db.EndFusionDelay(e.ctx, e.user, merged); err != nil {
+		t.Fatal(err)
+	}
+	waits("process done", false)
+	if it, err := e.db.StartFusionRecompute(e.ctx, e.user, merged); err != nil || it == nil {
+		t.Fatalf("start without a delay: %+v, %v", it, err)
+	}
+	waits("a request that lifted the delay", false)
+
+	setWait(derivedRecomputeMaxAttempts, "6 hours")
+	if err := e.db.EndFusionDelay(e.ctx, e.user, merged); err != nil {
+		t.Fatal(err)
+	}
+	waits("pause after failures", true)
+	recheck()
+	waits("check of a member after failures", false)
+}
+
 // Nothing else would repeat a rebuild of the track, so its row outlives the
 // attempts and waits for a later one or a new request.
 func TestDerivedRecompute_FailedTrackRebuildWaits(t *testing.T) {

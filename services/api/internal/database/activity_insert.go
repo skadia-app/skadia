@@ -404,6 +404,11 @@ func ImportRuleSources() []string {
 	return []string{"light", "recorder", "sensors", "laps", "segments", "weather", "load", "geo", "summits", "borders", "surfaces", "stops", "ascents", "intervals", "lift", "totals", "stage1"}
 }
 
+// recordingRuleSources are those of ImportRuleSources that the background job
+// derives from the stored recording. Place names ("geo") come along if it has
+// GPS. The load is not among them: a copied one counts until it is recomputed.
+var recordingRuleSources = []string{"stops", "ascents", "intervals", "lift", "segments", "laps", "summits", "borders", "surfaces"}
+
 func initialRuleSources(pending string) []string {
 	if pending == "" {
 		return []string{}

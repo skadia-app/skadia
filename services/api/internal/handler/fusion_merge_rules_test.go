@@ -61,7 +61,7 @@ func TestFusionEnrichmentRules(t *testing.T) {
 			defer unlock()
 			data := &model.ActivityData{SportType: "cycling", HasGPS: true, StartLat: 21, StartLng: 22,
 				StartedAt: start, EndedAt: start.Add(time.Hour), ElapsedTimeS: 3600}
-			err = h.runFusionEnrichment(ctx, owner, id, data, nil)
+			_, err = h.runFusionEnrichment(ctx, owner, id, data, true)
 			if (variant == "success") != (err == nil) || probe.calls != 1 {
 				t.Fatalf("weather calls=%d err=%v", probe.calls, err)
 			}
@@ -125,7 +125,7 @@ func TestFusionEnrichmentRulesPreserveFusionPrimaryGear(t *testing.T) {
 		SportType: "cycling", HasGPS: true, StartLat: 21, StartLng: 22,
 		StartedAt: start, EndedAt: start.Add(time.Hour), ElapsedTimeS: 3600,
 	}
-	if err := h.runFusionEnrichment(ctx, owner, id, data, nil); err != nil {
+	if _, err := h.runFusionEnrichment(ctx, owner, id, data, true); err != nil {
 		t.Fatalf("runFusionEnrichment: %v", err)
 	}
 	if probe.calls != 1 {

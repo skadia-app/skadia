@@ -1,19 +1,30 @@
 package handler
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
-	"sync"
+	"slices"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/activitysync"
 	"github.com/skadia-app/skadia/services/api/internal/automation"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/skadia-app/skadia/services/api/internal/routing"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
+)
+
+// The recompute of a merged recording and the steps after it have budgets of
+// their own, so that a slow recompute does not cost the rules. Together they stay
+// below the delay that holds the background job back meanwhile
+// (database.StartFusionRecompute). If what follows takes longer still, the
+// activity lock keeps the job apart. Variables for tests.
+var (
+	fusionRecomputeBudget = 5 * time.Minute
+	fusionFollowUpBudget  = 3 * time.Minute
 )
 
 func fusionCleanupTask(mergedID string) string { return "post-commit-fusion-cleanup:" + mergedID }
@@ -21,40 +32,51 @@ func fusionCleanupTask(mergedID string) string { return "post-commit-fusion-clea
 // cancelFusionCleanup stops the work of this process on merged activities that
 // are about to be deleted. It comes before the wait for their post-process
 // locks, which that work can hold for minutes. If the deletion fails, the
-// cancelled work does not start again.
+// background job catches up on the recompute.
 func cancelFusionCleanup(ids ...string) {
 	for _, id := range ids {
 		shutdown.Cancel(fusionCleanupTask(id))
 	}
 }
 
-// Release the activity lock between stages so delete or revert can
-// preempt the remaining work. Each stage reloads the merged row under
-// its own lock. Candidate cleanup must run once outside it,
-// even if the merged activity has already disappeared.
+// postCommitFusionCleanup finishes a merge: it runs the recompute the merge has
+// queued, so that the rules see complete values without a wait for a free job,
+// and then the steps that exist only here. The outcome of the recompute is
+// recorded after the rules: a repetition by the job must not run beside them.
+// If the process ends before, or the work is cancelled, nothing is recorded
+// and the job does the recompute.
 func (h *Handler) postCommitFusionCleanup(ctx context.Context, p fusionFinalizeParams) {
-	cleanupCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
-
+	id := p.merged.ID
 	// Runs last on every return: it can take minutes and must not use up the
 	// time of the steps for the merged activity.
 	defer func() {
 		if err := h.reconcileGroupSportChange(ctx, p.userID, p.sportChanged, false); err != nil {
-			slog.Warn("fusion-merge: reconcile group members failed", "merged_id", p.merged.ID, "error", err)
+			slog.Warn("fusion-merge: reconcile group members failed", "merged_id", id, "error", err)
 		}
 	}()
-	dropCandidates := sync.OnceFunc(func() { h.dropFusionSourceCandidates(ctx, p) })
-	defer dropCandidates()
+	// Also if the merged activity is gone already.
+	h.dropFusionSourceCandidates(ctx, p)
 
-	proceed := h.rebuildFusionArtifacts(cleanupCtx, p)
-	dropCandidates()
-	if !proceed || cleanupCtx.Err() != nil {
+	item, load, err := h.recomputeFusionResult(ctx, p.userID, id)
+	if ctx.Err() != nil {
 		return
 	}
-	if !h.recomputeFusionEfforts(cleanupCtx, p.userID, p.merged.ID) || cleanupCtx.Err() != nil {
+	if err != nil {
+		slog.Warn("fusion-merge: recompute of the merged activity failed", "id", id, "error", err)
+	}
+	h.finishFusionResult(ctx, p.userID, id, err == nil || load)
+	if ctx.Err() != nil {
 		return
 	}
-	h.enrichFusion(cleanupCtx, p.userID, p.merged.ID)
+	recordCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	var recordErr error
+	if errText, counts := recomputeOutcome(err); item != nil && counts {
+		_, recordErr = h.DB.FinishDerivedRecompute(recordCtx, *item, errText)
+	}
+	if err := errors.Join(recordErr, h.DB.EndFusionDelay(recordCtx, p.userID, id)); err != nil {
+		slog.Warn("fusion-merge: record the recompute of the merged activity", "id", id, "error", err)
+	}
 }
 
 func (h *Handler) dropFusionSourceCandidates(ctx context.Context, p fusionFinalizeParams) {
@@ -67,124 +89,74 @@ func (h *Handler) dropFusionSourceCandidates(ctx context.Context, p fusionFinali
 	}
 }
 
-func (h *Handler) rebuildFusionArtifacts(ctx context.Context, p fusionFinalizeParams) bool {
-	unlockPostProcess, lockErr := h.DB.AcquireActivityPostProcessLock(ctx, p.merged.ID)
-	if lockErr != nil {
-		if ctx.Err() == nil {
-			slog.Warn("fusion-merge: acquire postprocess lock failed, skipping post-commit cleanup",
-				"id", p.merged.ID, "error", lockErr)
-		}
-		return false
+// recomputeFusionResult computes the queue row of a merged activity as the
+// background job would. It returns the row, nil if the job was faster and there
+// is none left, and whether it stored the training load.
+func (h *Handler) recomputeFusionResult(ctx context.Context, userID, id string) (item *database.DerivedRecomputeItem, load bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, fusionRecomputeBudget)
+	defer cancel()
+	item, err = h.DB.StartFusionRecompute(ctx, userID, id)
+	if err != nil || item == nil {
+		return nil, false, err
 	}
-	defer unlockPostProcess()
-
-	freshMerged, freshErr := h.DB.GetActivity(ctx, p.merged.ID)
-	if freshErr != nil {
-		if ctx.Err() == nil {
-			slog.Warn("fusion-merge: reload merged activity failed, skipping post-commit cleanup",
-				"id", p.merged.ID, "error", freshErr)
-		}
-		return false
+	var res streamDerivedResult
+	err = database.RecoverLeaseItem(&database.LeaseJob{JobType: "fusion-merge", UserID: userID}, id, func() error {
+		var err error
+		res, err = h.streamRecomputeItem(ctx, userID, *item)
+		return err
+	})
+	refreshErrs := h.refreshCrossActivityResults(ctx, userID, slices.Compact(slices.Sorted(slices.Values(res.SegmentIDs))), res.Curve)
+	refreshErr := errors.Join(refreshErrs...)
+	if err != nil && refreshErr != nil {
+		slog.Warn("fusion-merge: refresh after the recompute", "id", id, "error", refreshErr)
 	}
-	if freshMerged == nil {
-		slog.Debug("fusion-merge: post-commit cleanup skipped, merged activity already deleted",
-			"id", p.merged.ID)
-		return false
-	}
-
-	// Rebuild track + heatmap AFTER commit — only now can db.Pool see the new
-	// merged activity and its streams.
-	if freshMerged.HasGPS {
-		if err := h.DB.EnsureActivityTrack(ctx, p.merged.ID); err != nil {
-			if ctx.Err() == nil {
-				slog.Warn("fusion-merge: ensure track failed", "error", err)
-			}
-		}
-		if ctx.Err() != nil {
-			return false
-		}
-		if err := h.DB.RebuildActivityHeatmapAtomic(ctx, p.userID, p.merged.ID); err != nil {
-			if ctx.Err() != nil {
-				return false
-			}
-			slog.Warn("fusion-merge: rebuild heatmap failed", "error", err)
-		}
-	}
-
-	h.writeFusionMeta(ctx, freshMerged)
-	return true
+	return item, res.Load, cmp.Or(err, refreshErr)
 }
 
-func (h *Handler) recomputeFusionEfforts(ctx context.Context, userID, mergedID string) bool {
-	unlockPostProcess, lockErr := h.DB.AcquireActivityPostProcessLock(ctx, mergedID)
-	if lockErr != nil {
-		if ctx.Err() == nil {
-			slog.Warn("fusion-merge: acquire postprocess lock for efforts failed", "id", mergedID, "error", lockErr)
-		}
-		return false
-	}
-	defer unlockPostProcess()
-
-	act, err := h.DB.GetActivity(ctx, mergedID)
+// finishFusionResult runs what is not part of the recompute: light, intensity
+// and system tags, weather, the rules and the .meta companion. The activity lock
+// is held until the companion is written, so that a deletion does not run beside
+// it. An activity that is gone needs nothing. Without loadReady the stored load
+// is still that of a source, and the rules do not see it.
+func (h *Handler) finishFusionResult(ctx context.Context, userID, id string, loadReady bool) {
+	stepCtx, cancel := context.WithTimeout(ctx, fusionFollowUpBudget)
+	defer cancel()
+	unlock, err := h.DB.AcquireActivityPostProcessLock(stepCtx, id)
 	if err != nil {
-		slog.Warn("fusion-merge: reload merged activity for efforts failed", "id", mergedID, "error", err)
-		return false
-	}
-	if act == nil {
-		return false
-	}
-
-	if h.BestEfforts != nil {
-		info, err := h.DB.GetBestEffortActivityInfo(ctx, mergedID)
-		if err != nil {
-			slog.Warn("fusion-merge: get best effort info failed", "id", mergedID, "error", err)
-		} else if info != nil {
-			stream, _, err := h.DB.GetEffectiveStreamPoints(ctx, mergedID)
-			if err != nil {
-				slog.Warn("fusion-merge: get stream points for best efforts failed", "id", mergedID, "error", err)
-			} else if _, err := h.BestEfforts.ComputeForActivity(ctx, *info, stream); err != nil {
-				slog.Warn("fusion-merge: compute best efforts failed", "id", mergedID, "error", err)
-			}
-		}
-	}
-
-	// The merge copied the values of one source.
-	if err := h.recomputePointTotals(ctx, act); err != nil {
-		slog.Warn("fusion-merge: totals of the merged points failed", "id", mergedID, "error", err)
-	}
-
-	if err := h.RecomputeEffortsForActivity(ctx, mergedID, userID); err != nil {
-		slog.Warn("fusion-merge: segment effort recompute failed",
-			"activity_id", mergedID, "err", err)
-	}
-	return true
-}
-
-func (h *Handler) enrichFusion(ctx context.Context, userID, mergedID string) {
-	unlockPostProcess, lockErr := h.DB.AcquireActivityPostProcessLock(ctx, mergedID)
-	if lockErr != nil {
 		if ctx.Err() == nil {
-			slog.Warn("fusion-merge: acquire postprocess lock for re-enrich failed", "id", mergedID, "error", lockErr)
+			slog.Warn("fusion-merge: lock merged activity", "id", id, "error", err)
 		}
 		return
 	}
-	defer unlockPostProcess()
-
-	act, err := h.DB.GetActivity(ctx, mergedID)
+	defer unlock()
+	act, err := h.DB.GetActivity(stepCtx, id)
 	if err != nil {
-		slog.Warn("fusion-merge: re-enrich: reload merged activity failed", "id", mergedID, "error", err)
+		slog.Warn("fusion-merge: load merged activity", "id", id, "error", err)
 		return
 	}
-	if act == nil {
+	if act == nil || act.UserID != userID {
 		return
 	}
-
-	var gr routing.GraphReader
-	if h.GraphManager != nil {
-		gr = h.GraphManager.Reader()
+	changed, err := h.runFusionEnrichment(stepCtx, userID, id, storedEnrichmentData(act), loadReady)
+	if err != nil {
+		slog.Warn("fusion-merge: enrichment and rules", "id", id, "error", err)
 	}
-	if err := h.runFusionEnrichment(ctx, userID, mergedID, storedEnrichmentData(act), gr); err != nil {
-		slog.Warn("fusion-merge: enrichment and rules", "id", mergedID, "error", err)
+	if ctx.Err() != nil && !changed {
+		// A deletion may be waiting for the lock. If it fails, the companion
+		// follows with the next change of the activity.
+		return
+	}
+	// What the rules changed stays, also if the time was up or the work was
+	// cancelled meanwhile.
+	metaCtx, cancelMeta := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancelMeta()
+	act, err = h.DB.GetActivity(metaCtx, id)
+	if err != nil {
+		slog.Warn("fusion-merge: reload merged activity for its companion", "id", id, "error", err)
+		return
+	}
+	if act != nil {
+		h.writeFusionMeta(metaCtx, act)
 	}
 }
 
@@ -235,44 +207,46 @@ func storedEnrichmentData(act *model.Activity) *model.ActivityData {
 }
 
 // The post-commit owner holds the activity lock across weather and rules.
-// Keep failed weather unavailable while allowing independent rules to run.
-func (h *Handler) runFusionEnrichment(ctx context.Context, userID, id string, data *model.ActivityData, gr routing.GraphReader) error {
+// Keep failed weather unavailable while allowing independent rules to run. It
+// reports whether the rules changed the activity.
+func (h *Handler) runFusionEnrichment(ctx context.Context, userID, id string, data *model.ActivityData, loadReady bool) (bool, error) {
 	// A failed weather marker must leave the activity pending for another attempt.
 	tag, err := h.DB.Pool.Exec(ctx, `UPDATE activities SET enrichment_status='running',
 		rule_unavailable_sources=ARRAY(SELECT DISTINCT k FROM
 			unnest(rule_unavailable_sources || ARRAY['weather']) k ORDER BY k)
 		WHERE user_id=$1 AND id=$2 AND enrichment_status='pending'`, userID, id)
 	if err != nil {
-		return fmt.Errorf("claim fusion enrichment: %w", err)
+		return false, fmt.Errorf("claim fusion enrichment: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return nil
+		return false, nil
 	}
-	if err := enrichment.RunFusionStage1(ctx, h.DB, userID, id, data, gr, h.Stage1Deps); err != nil {
-		return err
+	if err := enrichment.RunFusionStage1(ctx, h.DB, userID, id, data, h.Stage1Deps); err != nil {
+		return false, err
+	}
+	if !data.HasGPS { // otherwise part of the rebuild of the track
+		if err := h.DB.RefreshActivityVisitedCountries(ctx, id); err != nil {
+			slog.Warn("fusion-merge: countries of the merged activity", "id", id, "error", err)
+		}
 	}
 	weatherErr := enrichment.RefreshImportWeather(ctx, h.DB, userID, id, data, h.Stage1Deps)
 	if weatherErr == nil {
 		if err := h.DB.SetRuleSourcesUnavailable(ctx, userID, id, false, "weather"); err != nil {
-			return err
+			return false, err
 		}
 	}
 	allRules, err := h.DB.ListRules(ctx, userID)
 	if err != nil {
-		return errors.Join(weatherErr, err)
+		return false, errors.Join(weatherErr, err)
 	}
+	// The load of a source counts until the job has computed the new one, as after
+	// a trim (recomputeFromPoints). Only the rules must not read it.
+	var opts automation.ApplyOptions
+	if !loadReady {
+		opts.Unavailable = []string{"load"}
+	}
+	// The caller writes the companion.
 	changed, applyErr := h.applyRulesAndReconcile(ctx, id, userID, allRules, automation.Enriched,
-		automation.ApplyOptions{}, activitysync.ReconcileOptions{SyncBestEfforts: true, SkipSidecar: true})
-	if changed {
-		publish, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-		defer cancel()
-		fresh, err := h.DB.GetActivity(publish, id)
-		if err != nil {
-			return errors.Join(weatherErr, applyErr, err)
-		}
-		if fresh != nil && fresh.UserID == userID {
-			h.writeFusionMeta(publish, fresh)
-		}
-	}
-	return errors.Join(weatherErr, applyErr)
+		opts, activitysync.ReconcileOptions{SyncBestEfforts: true, SkipSidecar: true})
+	return changed, errors.Join(weatherErr, applyErr)
 }

@@ -22,6 +22,16 @@ const (
 	trackRebuildCrashDelay      = 7 * 24 * time.Hour
 )
 
+// fusionRecomputeDelay holds the job back from the result of a merge: first
+// while the merging process attaches the file (QueueFusionResultTx), then, from
+// the start of its recompute, while it computes and applies the rules
+// (StartFusionRecompute). Normally both are done long before.
+const fusionRecomputeDelay = 10 * time.Minute
+
+// fusionDelaySQL is the wait that a merge set for the queue row q, or NULL. Every
+// other wait follows a failure and comes with attempts.
+const fusionDelaySQL = `CASE WHEN q.attempts = 0 THEN q.retry_at END`
+
 // DerivedRecomputeItem is a claimed queue row. RequestedAt identifies the
 // request: FinishDerivedRecompute and RecheckQueuedTotals act only on a row
 // that was not re-enqueued since the claim.
@@ -75,8 +85,8 @@ func enqueueDerivedRecomputeTx(ctx context.Context, tx pgx.Tx, activityID, userI
 	return err
 }
 
-// queueTrackRebuildTx is enqueueDerivedRecomputeTx for a change of the part of
-// the recording the activity shows: the job also rebuilds the track, the
+// queueTrackRebuildTx is enqueueDerivedRecomputeTx for a change of the recording
+// or of the part of it the activity shows: the job also rebuilds the track, the
 // heatmap, the places, the surfaces and the lifts.
 func queueTrackRebuildTx(ctx context.Context, tx pgx.Tx, activityID, userID string) error {
 	if err := enqueueDerivedRecomputeTx(ctx, tx, activityID, userID, false); err != nil {
@@ -86,6 +96,42 @@ func queueTrackRebuildTx(ctx context.Context, tx pgx.Tx, activityID, userID stri
 		UPDATE activity_derived_recompute_queue SET rebuild_track_at = requested_at
 		WHERE activity_id = $1`, activityID); err != nil {
 		return fmt.Errorf("queue track rebuild: %w", err)
+	}
+	return nil
+}
+
+// QueueFusionResultTx queues the result of a merge for everything that follows
+// from its recording: with GPS like a change of the shown part
+// (queueTrackRebuildTx), otherwise for the recompute. Until that is done, rules
+// must not read the values as if they were known.
+//
+// The merging process computes the row itself after the commit
+// (StartFusionRecompute). The job only takes over if that has not ended after
+// fusionRecomputeDelay. A change of the activity lifts the delay, so this is the
+// last write of the merge to the queue; a re-check because of another member of
+// its recording group (recheckGroupPeers) does not.
+func QueueFusionResultTx(ctx context.Context, tx pgx.Tx, userID, activityID string) error {
+	var hasGPS bool
+	if err := tx.QueryRow(ctx, `
+		UPDATE activities SET rule_unavailable_sources = ARRAY(
+			SELECT DISTINCT k FROM unnest(rule_unavailable_sources || $3::text[] || CASE WHEN has_gps THEN ARRAY['geo'] END) k ORDER BY k)
+		WHERE id = $1 AND user_id = $2
+		RETURNING has_gps`, activityID, userID, recordingRuleSources).Scan(&hasGPS); err != nil {
+		return fmt.Errorf("queue merged activity: %w", err)
+	}
+	var err error
+	if hasGPS {
+		err = queueTrackRebuildTx(ctx, tx, activityID, userID)
+	} else {
+		err = enqueueDerivedRecomputeTx(ctx, tx, activityID, userID, false)
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE activity_derived_recompute_queue SET retry_at = clock_timestamp() + $2::interval
+		WHERE activity_id = $1`, activityID, fusionRecomputeDelay); err != nil {
+		return fmt.Errorf("queue merged activity: %w", err)
 	}
 	return nil
 }
@@ -175,7 +221,7 @@ func claimDerivedRecompute(ctx context.Context, q Querier, userID string, limit 
 		skip = []string{}
 	}
 	rows, err := q.Query(ctx, `
-		SELECT activity_id::text, requested_at, bulk, attempts, recheck_totals, recompute_derived, rebuild_track_at
+		SELECT `+derivedRecomputeItemColumns+`
 		FROM activity_derived_recompute_queue q
 		WHERE user_id = $1
 		  AND `+derivedRecomputeReadySQL+`
@@ -187,15 +233,56 @@ func claimDerivedRecompute(ctx context.Context, q Querier, userID string, limit 
 	if err != nil {
 		return nil, fmt.Errorf("claim derived recompute: %w", err)
 	}
-	items, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (DerivedRecomputeItem, error) {
-		var it DerivedRecomputeItem
-		err := r.Scan(&it.ActivityID, &it.RequestedAt, &it.Bulk, &it.Attempts, &it.RecheckTotals, &it.RecomputeDerived, &it.RebuildTrackAt)
-		return it, err
-	})
+	items, err := pgx.CollectRows(rows, scanDerivedRecomputeItem)
 	if err != nil {
 		return nil, fmt.Errorf("claim derived recompute: %w", err)
 	}
 	return items, nil
+}
+
+const derivedRecomputeItemColumns = `activity_id::text, requested_at, bulk, attempts, recheck_totals, recompute_derived, rebuild_track_at`
+
+func scanDerivedRecomputeItem(r pgx.CollectableRow) (DerivedRecomputeItem, error) {
+	var it DerivedRecomputeItem
+	err := r.Scan(&it.ActivityID, &it.RequestedAt, &it.Bulk, &it.Attempts, &it.RecheckTotals, &it.RecomputeDerived, &it.RebuildTrackAt)
+	return it, err
+}
+
+// StartFusionRecompute returns the queue row of a merged activity of the user for
+// the merging process, and nil if the job was faster. A delay that still runs
+// starts anew. The caller computes the row like a claimed one: the activity's
+// post-process lock keeps it apart from a job that does the same, and
+// FinishDerivedRecompute ends only the request read here. Afterwards it calls
+// EndFusionDelay.
+func (db *DB) StartFusionRecompute(ctx context.Context, userID, activityID string) (*DerivedRecomputeItem, error) {
+	rows, err := db.Pool.Query(ctx, `
+		UPDATE activity_derived_recompute_queue q
+		SET retry_at = CASE WHEN `+fusionDelaySQL+` > now() THEN now() + $3::interval ELSE q.retry_at END
+		WHERE activity_id = $1 AND user_id = $2
+		RETURNING `+derivedRecomputeItemColumns, activityID, userID, fusionRecomputeDelay)
+	if err != nil {
+		return nil, fmt.Errorf("load derived recompute: %w", err)
+	}
+	it, err := pgx.CollectExactlyOneRow(rows, scanDerivedRecomputeItem)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load derived recompute: %w", err)
+	}
+	return &it, nil
+}
+
+// EndFusionDelay lets the job take what is left in the queue for a merged
+// activity once the merging process is done with it: a request that came
+// meanwhile, or its own that could not be finished.
+func (db *DB) EndFusionDelay(ctx context.Context, userID, activityID string) error {
+	if _, err := db.Pool.Exec(ctx, `
+		UPDATE activity_derived_recompute_queue q SET retry_at = NULL
+		WHERE activity_id = $1 AND user_id = $2 AND `+fusionDelaySQL+` IS NOT NULL`, activityID, userID); err != nil {
+		return fmt.Errorf("end the delay of a merged activity: %w", err)
+	}
+	return nil
 }
 
 // FinishDerivedRecompute records the outcome of one claimed item. errText
@@ -232,7 +319,7 @@ func (db *DB) FinishDerivedRecompute(ctx context.Context, item DerivedRecomputeI
 		return false, fmt.Errorf("finish derived recompute: record failure: %w", err)
 	}
 	if delayed {
-		slog.Error("rebuild of a trimmed or split activity failed; it is tried again later",
+		slog.Error("rebuild of the track results of an activity failed; it is tried again later",
 			"activity_id", item.ActivityID, "attempts", attempts, "retry_in", trackRebuildRetryDelay, "error", errText)
 		return false, nil
 	}
@@ -270,7 +357,7 @@ func (db *DB) DropDerivedRecompute(ctx context.Context, userID, activityID, errT
 		RETURNING bulk
 	`, activityID, userID, derivedRecomputeMaxAttempts, errText, trackRebuildCrashDelay).Scan(&bulk)
 	if err == nil {
-		slog.Error("rebuild of a trimmed or split activity failed; it is tried again later",
+		slog.Error("rebuild of the track results of an activity failed; it is tried again later",
 			"activity_id", activityID, "retry_in", trackRebuildCrashDelay, "error", errText)
 		return true, false, bulk, nil
 	}

@@ -234,6 +234,11 @@ type StreamEnrichmentSettings struct {
 	// selected sources have been marked unavailable. Skipped modules stay blocked.
 	PublishRuleSources bool
 
+	// TotalsStayReady leaves the rule source of the totals alone while the lifts
+	// are detected. The background job refuses an activity without totals, so an
+	// attempt that ends in between would block every later one.
+	TotalsStayReady bool
+
 	// DerivedFollows: the caller recomputes every result derived from the
 	// effective stream right after the enrichment (the importer's
 	// post-processing), so the totals re-evaluation after lift detection
@@ -246,6 +251,10 @@ type StreamEnrichmentSettings struct {
 	// (database.TotalsOptions.Bulk), whose follow-up steps send no push or
 	// e-mail notifications.
 	Bulk bool
+}
+
+func (s StreamEnrichmentSettings) publishTotals() bool {
+	return s.PublishRuleSources && !s.TotalsStayReady
 }
 
 func (s StreamEnrichmentSettings) liftRun() liftRun {
@@ -407,7 +416,7 @@ func runLiftModule(ctx context.Context, db *database.DB, userID, activityID stri
 		}
 		return nil, moduleErr, nil
 	}
-	if settings.PublishRuleSources {
+	if settings.publishTotals() {
 		if err := db.SetRuleSourcesUnavailable(ctx, userID, activityID, true, "totals"); err != nil {
 			return nil, nil, err
 		}
@@ -419,7 +428,9 @@ func runLiftModule(ctx context.Context, db *database.DB, userID, activityID stri
 	if err := recheckTotalsAfterLifts(ctx, db, userID, activityID, settings); err != nil {
 		return nil, moduleErr, err
 	}
-	completed = []string{"totals"}
+	if !settings.TotalsStayReady {
+		completed = append(completed, "totals")
+	}
 	if lifts.detected && liftErr == nil {
 		completed = append(completed, "lift")
 	}

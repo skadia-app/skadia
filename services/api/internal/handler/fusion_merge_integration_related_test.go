@@ -24,12 +24,12 @@ import (
 // Setup:
 //
 //	Activity A: 1 photo (hash="hash-a"), 2 geo_tags (osm_id=100 + osm_id=200), 1 privacy_section
-//	Activity B: 1 photo (hash="hash-b"), 2 geo_tags (osm_id=200 + osm_id=300), 1 privacy_section
+//	Activity B: 1 photo (hash="hash-b"), 2 geo_tags (osm_id=200 twice), 1 privacy_section
 //
 // Fuse A+B → merged M. Assertions:
 //
 //	M.photos              == 2  (hash-a from A, hash-b from B; no collision by file_hash)
-//	M.geo_tags            == 3  (osm_id 100 + 200 + 300; dedup by osm_id — 200 appears in both but counts once)
+//	M.geo_tags            == 0  (the merged recording gets places from its own track)
 //	M.privacy_sections    == 2  (no dedup — one per source, duplicates harmless)
 //	A.photos, B.photos    == 1 each (sources not cannibalized)
 //	A.geo_tags, B.geo_tags== 2 each (sources not cannibalized)
@@ -74,8 +74,6 @@ func TestRelatedTablesUnionCopy(t *testing.T) {
 	insertTestPhoto(t, actB, "hash-b")
 
 	// Insert geo_tags: A gets node 100 + node 200, B gets node 200 + way 200.
-	// Node 200 overlaps and is dedup'd; way 200 is a different OSM object with
-	// the same number and must be kept.
 	insertTestGeoTag := func(t *testing.T, activityID, osmType string, osmID int64) {
 		t.Helper()
 		if _, err := pool.Exec(ctx,
@@ -89,8 +87,8 @@ func TestRelatedTablesUnionCopy(t *testing.T) {
 
 	insertTestGeoTag(t, actA, "N", 100)
 	insertTestGeoTag(t, actA, "N", 200)
-	insertTestGeoTag(t, actB, "N", 200) // overlapping OSM object — should be dedup'd
-	insertTestGeoTag(t, actB, "W", 200) // same number, different OSM object — kept
+	insertTestGeoTag(t, actB, "N", 200)
+	insertTestGeoTag(t, actB, "W", 200)
 
 	// Insert 1 privacy_section per source.
 	insertTestPrivacySection := func(t *testing.T, activityID string) {
@@ -154,8 +152,8 @@ func TestRelatedTablesUnionCopy(t *testing.T) {
 	if got := countRows(t, "activity_photos", mergedID); got != 2 {
 		t.Errorf("merged photos: want 2, got %d", got)
 	}
-	if got := countRows(t, "activity_geo_tags", mergedID); got != 3 {
-		t.Errorf("merged geo_tags: want 3 (dedup by osm_type+osm_id — node 200 counted once, way 200 kept), got %d", got)
+	if got := countRows(t, "activity_geo_tags", mergedID); got != 0 {
+		t.Errorf("merged geo_tags: want 0 (not copied from the sources), got %d", got)
 	}
 	if got := countRows(t, "activity_privacy_sections", mergedID); got != 2 {
 		t.Errorf("merged privacy_sections: want 2 (no dedup), got %d", got)
@@ -170,15 +168,15 @@ func TestRelatedTablesUnionCopy(t *testing.T) {
 		t.Errorf("source B photos after merge: want 0 (reassigned to merged), got %d", got)
 	}
 
-	// geo_tags and privacy_sections are INSERT-copied (not reassigned), so sources retain originals.
+	// The sources keep their geo_tags.
 	if got := countRows(t, "activity_geo_tags", actA); got != 2 {
-		t.Errorf("source A geo_tags after merge: want 2 (union-copied, not cannibalized), got %d", got)
+		t.Errorf("source A geo_tags after merge: want 2, got %d", got)
 	}
 	if got := countRows(t, "activity_geo_tags", actB); got != 2 {
-		t.Errorf("source B geo_tags after merge: want 2 (union-copied, not cannibalized), got %d", got)
+		t.Errorf("source B geo_tags after merge: want 2, got %d", got)
 	}
 
-	t.Logf("related-tables union-copy: photos=2 (reassigned) geo_tags=3 (dedup) privacy_sections=2 — OK")
+	t.Logf("related-tables union-copy: photos=2 (reassigned) geo_tags=0 privacy_sections=2 — OK")
 }
 
 // ─── copyRelatedTablesUnion partial-failure rollback ─────────────────────────

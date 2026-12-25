@@ -13,7 +13,6 @@ import (
 // Only these identifiers can appear in the generated staging queries.
 var allowedRelatedTables = map[string]struct{}{
 	"activity_photos":           {},
-	"activity_geo_tags":         {},
 	"activity_privacy_sections": {},
 	"activity_tag_removals":     {},
 	"activity_gear_removals":    {},
@@ -41,10 +40,6 @@ func copyRelatedTablesUnion(ctx context.Context, tx database.Querier, mergedID s
 		mergedID, sources, userID,
 	); err != nil {
 		return fmt.Errorf("activity_photos reassign: %w", err)
-	}
-	if err := copyRelatedTableUnion(ctx, tx, mergedID, sources, "activity_geo_tags",
-		`ON CONFLICT (activity_id, osm_type, osm_id) WHERE osm_id IS NOT NULL DO NOTHING`); err != nil {
-		return fmt.Errorf("activity_geo_tags: %w", err)
 	}
 	if err := copyRelatedTableUnion(ctx, tx, mergedID, sources, "activity_privacy_sections",
 		``); err != nil {
@@ -189,8 +184,6 @@ func rewriteFusionRelatedIDs(ctx context.Context, tx database.Querier, tempName,
 func relatedTableHasOwnUUIDPK(table string) bool {
 	switch table {
 	case "activity_photos":
-		return true // PK: id UUID
-	case "activity_geo_tags":
 		return true // PK: id UUID
 	case "activity_privacy_sections":
 		return true // PK: id UUID

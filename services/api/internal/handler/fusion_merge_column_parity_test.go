@@ -35,7 +35,6 @@ func TestFusionRelatedTablesCopyAllColumns(t *testing.T) {
 
 	tables := []string{
 		"activity_photos",
-		"activity_geo_tags",
 		"activity_privacy_sections",
 		"activity_tag_removals",
 		"activity_gear_removals",

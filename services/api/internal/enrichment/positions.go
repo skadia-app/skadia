@@ -91,7 +91,7 @@ func settleWithoutPositions(ctx context.Context, db *database.DB, userID, activi
 		// A caller that recomputes what follows from the totals decides on
 		// their sources itself.
 		lifts := settings
-		lifts.PublishRuleSources = settings.PublishRuleSources && !settings.DerivedFollows
+		lifts.TotalsStayReady = settings.TotalsStayReady || settings.DerivedFollows
 		if err := ClearLifts(ctx, db, userID, activityID, lifts); err != nil {
 			errs = append(errs, fmt.Errorf("remove lifts: %w", err))
 		} else {

@@ -28,6 +28,23 @@ func (h *Handler) computeFusionTotals(ctx context.Context, tx pgx.Tx, p fusionFi
 	); err != nil {
 		return nil, nil, fmt.Errorf("determine GPS availability: %w", err)
 	}
+	// What was copied from the track of a source does not belong to a recording
+	// without one. The start names are those of the metadata source: if it has no
+	// start, they come from the location set by hand, which stays.
+	if _, err := tx.Exec(ctx, `
+		UPDATE activities a SET start_location = NULL, end_location = NULL, gps_accuracy_m = NULL,
+			nec_lat = NULL, nec_lng = NULL, swc_lat = NULL, swc_lng = NULL,
+			visited_country_codes = array_remove(ARRAY[NULLIF(upper(trim(a.location_country_code)), '')]::text[], NULL),
+			start_city = CASE WHEN m.start_location IS NULL THEN a.start_city END,
+			start_state = CASE WHEN m.start_location IS NULL THEN a.start_state END,
+			start_country = CASE WHEN m.start_location IS NULL THEN a.start_country END,
+			start_country_code = CASE WHEN m.start_location IS NULL THEN a.start_country_code END,
+			end_city = NULL, end_country = NULL, end_country_code = NULL
+		FROM activities m
+		WHERE a.id = $1 AND NOT a.has_gps AND m.id = $2`, p.merged.ID, p.metadataSourceID,
+	); err != nil {
+		return nil, nil, fmt.Errorf("clear places without GPS: %w", err)
+	}
 
 	totals, err := readFusionTotalsColumns(ctx, tx, p.merged.ID, p.metadataSourceID, p.fieldMap)
 	if err != nil {
