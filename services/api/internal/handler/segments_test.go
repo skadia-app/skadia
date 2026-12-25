@@ -337,8 +337,8 @@ func TestPublishSegmentFromPrivacyZoneSourceRequiresCurrentVersionConfirmation_D
 	}
 
 	published, _, err := db.PublishSegmentAndSeedRecalculationRun(context.Background(), seg.ID, userID, false, "publish-privacy-red", false, nil)
-	if !errors.Is(err, database.ErrSegmentPublishPrivacyConfirmationRequired) {
-		t.Fatalf("publish without confirmation error = %v, want ErrSegmentPublishPrivacyConfirmationRequired", err)
+	if !errors.Is(err, database.ErrPrivacyZoneConfirmationRequired) {
+		t.Fatalf("publish without confirmation error = %v, want ErrPrivacyZoneConfirmationRequired", err)
 	}
 	if published {
 		t.Fatal("publish without confirmation returned published=true")
@@ -421,12 +421,12 @@ func TestSharingSegmentAsksForZoneConfirmationEachTime_DB(t *testing.T) {
 			setAccess("share", share, http.StatusConflict, "private")
 			setAccess("share confirmed", shareConfirmed, http.StatusOK, "shared")
 			assertSourceActivityPublishConfirmationStored(t, pool, seg.ID, userID)
-			publish("shared to public", false, database.ErrSegmentPublishPrivacyConfirmationRequired)
+			publish("shared to public", false, database.ErrPrivacyZoneConfirmationRequired)
 			publish("shared to public confirmed", true, nil)
 			setAccess("public to shared", share, http.StatusOK, "shared")
 			setAccess("withdraw", withdraw, http.StatusOK, "private")
 			setAccess("share again", share, http.StatusConflict, "private")
-			publish("publish again", false, database.ErrSegmentPublishPrivacyConfirmationRequired)
+			publish("publish again", false, database.ErrPrivacyZoneConfirmationRequired)
 			if name == "line" {
 				setAccess("share with a new version",
 					`{"visibility":"shared","access_scope_id":"`+scope.ID+`","privacy_zone_confirmed":true,"version_change":{"kind":"new_version"}}`,

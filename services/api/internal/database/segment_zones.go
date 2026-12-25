@@ -31,14 +31,13 @@ func lockPrivacyZonesTx(ctx context.Context, tx pgx.Tx, userID string, exclusive
 	return nil
 }
 
-// lockZonesForNewObjectTx keeps the zones of the owner as they are until a
-// new segment is stored and checked by confirmSegmentZoneOverlapTx. It comes
-// before the first write: creating a segment can also lock rows that all accounts
+// LockZonesForNewObjectsTx keeps the zones of the owner as they are until new
+// segments, places or regions are stored and checked against them. Private ones
+// need it too: a zone change that is still running would not see them, and they
+// would not see its zone when they are shown right afterwards. It comes before
+// the first write: creating a segment can also lock rows that all accounts
 // share, and nobody may hold those while waiting for a zone.
-func lockZonesForNewObjectTx(ctx context.Context, tx pgx.Tx, ownerID, visibility string) error {
-	if visibility == "private" {
-		return nil
-	}
+func LockZonesForNewObjectsTx(ctx context.Context, tx pgx.Tx, ownerID string) error {
 	return lockPrivacyZonesTx(ctx, tx, ownerID, false)
 }
 
@@ -279,7 +278,7 @@ func authorizeSegmentExposureTx(ctx context.Context, tx pgx.Tx, segmentID, actor
 // people or changes the course of a visible one. It runs as the last step of
 // the transaction, when the new state is stored. If the segment lies in an
 // active privacy zone of its owner, this request has to confirm it; otherwise
-// the result is ErrSegmentPublishPrivacyConfirmationRequired. Earlier
+// the result is ErrPrivacyZoneConfirmationRequired. Earlier
 // confirmations do not count: zones may have changed since.
 func confirmSegmentZoneOverlapTx(ctx context.Context, tx pgx.Tx, segmentID, actorID string, confirmed bool) error {
 	var overlap bool
@@ -296,7 +295,7 @@ func confirmSegmentZoneOverlapTx(ctx context.Context, tx pgx.Tx, segmentID, acto
 		return nil
 	}
 	if !confirmed {
-		return ErrSegmentPublishPrivacyConfirmationRequired
+		return ErrPrivacyZoneConfirmationRequired
 	}
 	// Stored for the version people see now, or the latest one if the segment
 	// only applies later. The table is visible to the API only.

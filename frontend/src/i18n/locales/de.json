@@ -5405,6 +5405,8 @@
     "placeSaveFailed": "Ort konnte nicht gespeichert werden",
     "regionSaved": "Bereich gespeichert",
     "regionSaveFailed": "Bereich konnte nicht gespeichert werden",
+    "placeInZone": "Der Ort liegt in einer deiner privaten Zonen. Wer ihn sehen darf, sieht seine genaue Lage, auch in der Zone.",
+    "regionInZone": "Der Bereich liegt ganz oder teilweise in einer deiner privaten Zonen. Wer ihn sehen darf, sieht seine ganze Fläche, auch in der Zone.",
     "placeArchived": "Ort archiviert",
     "placeArchiveFailed": "Ort konnte nicht archiviert werden",
     "regionArchived": "Bereich archiviert",

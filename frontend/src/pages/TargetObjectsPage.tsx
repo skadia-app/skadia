@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { getMe } from '@/api/auth'
+import { useZoneConfirmation } from '@/hooks/useZoneConfirmation'
 import { useToast } from '@/lib/toast'
 import {
   createTargetPlace,
@@ -27,6 +28,7 @@ export default function TargetObjectsPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const { addToast } = useToast()
+  const askAboutZone = useZoneConfirmation()
   const [mode, setMode] = useState<'place' | 'region'>('place')
   const [search, setSearch] = useState('')
   const { data: me } = useQuery({ queryKey: ['me'], queryFn: getMe, staleTime: 60_000 })
@@ -39,49 +41,43 @@ export default function TargetObjectsPage() {
     queryFn: () => listTargetRegions({ search, limit: 100 }),
   })
 
-  const createPlaceMutation = useMutation({
-    mutationFn: (value: PlaceRegionEditorValue) =>
-      createTargetPlace({
+  const createMutation = useMutation<unknown, Error, { value: PlaceRegionEditorValue; confirmed?: boolean }>({
+    mutationFn: ({ value, confirmed }) => {
+      const common = {
         name: value.name,
-        place_kind: value.kind as TargetPlaceKind,
-        geometry: asPointGeometry(value.geometry),
         visibility: value.visibility,
         access_scope_id: value.access_scope_id,
         origin_key: 'manual',
-      }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['target-places'] })
-      addToast({ type: 'success', title: t('targetObjects.placeSaved') })
+        privacy_zone_confirmed: confirmed,
+      }
+      return value.mode === 'place'
+        ? createTargetPlace({
+            ...common,
+            place_kind: value.kind as TargetPlaceKind,
+            geometry: asPointGeometry(value.geometry),
+          })
+        : createTargetRegion({
+            ...common,
+            region_kind: value.kind as TargetRegionKind,
+            geometry: asRegionGeometry(value.geometry),
+          })
     },
-    onError: error =>
+    onSuccess: (_, { value }) => {
+      queryClient.invalidateQueries({ queryKey: [value.mode === 'place' ? 'target-places' : 'target-regions'] })
+      addToast({
+        type: 'success',
+        title: value.mode === 'place' ? t('targetObjects.placeSaved') : t('targetObjects.regionSaved'),
+      })
+    },
+    onError: (error, { value }) => {
+      if (askAboutZone(error, () => createMutation.mutate({ value, confirmed: true }), value.mode)) return
       addToast({
         type: 'error',
-        title: t('targetObjects.placeSaveFailed'),
+        title: value.mode === 'place' ? t('targetObjects.placeSaveFailed') : t('targetObjects.regionSaveFailed'),
         message: targetObjectErrorMessage(error, t),
         duration: 0,
-      }),
-  })
-  const createRegionMutation = useMutation({
-    mutationFn: (value: PlaceRegionEditorValue) =>
-      createTargetRegion({
-        name: value.name,
-        region_kind: value.kind as TargetRegionKind,
-        geometry: asRegionGeometry(value.geometry),
-        visibility: value.visibility,
-        access_scope_id: value.access_scope_id,
-        origin_key: 'manual',
-      }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['target-regions'] })
-      addToast({ type: 'success', title: t('targetObjects.regionSaved') })
+      })
     },
-    onError: error =>
-      addToast({
-        type: 'error',
-        title: t('targetObjects.regionSaveFailed'),
-        message: targetObjectErrorMessage(error, t),
-        duration: 0,
-      }),
   })
   const archivePlaceMutation = useMutation({
     mutationFn: deleteTargetPlace,
@@ -139,11 +135,8 @@ export default function TargetObjectsPage() {
       <PlaceRegionEditor
         key={mode}
         mode={mode}
-        busy={createPlaceMutation.isPending || createRegionMutation.isPending}
-        onSubmit={value => {
-          if (value.mode === 'place') createPlaceMutation.mutate(value)
-          else createRegionMutation.mutate(value)
-        }}
+        busy={createMutation.isPending}
+        onSubmit={value => createMutation.mutate({ value })}
       />
 
       <section className="grid gap-4 lg:grid-cols-2">

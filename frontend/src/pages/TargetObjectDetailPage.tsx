@@ -26,6 +26,7 @@ import {
   targetObjectRights,
 } from '@/components/target-objects/targetObjectForm'
 import TargetOverlayTabs from '@/components/target-overlays/TargetOverlayTabs'
+import { useZoneConfirmation } from '@/hooks/useZoneConfirmation'
 import { useToast } from '@/lib/toast'
 
 type DetailKind = 'place' | 'region'
@@ -51,6 +52,7 @@ export default function TargetObjectDetailPage() {
   const detailKind: DetailKind = kind === 'region' ? 'region' : 'place'
   const queryClient = useQueryClient()
   const { addToast } = useToast()
+  const askAboutZone = useZoneConfirmation()
   const [editing, setEditing] = useState(false)
   const { data: me } = useQuery({ queryKey: ['me'], queryFn: getMe, staleTime: 60_000 })
   const detail = useQuery({
@@ -79,7 +81,11 @@ export default function TargetObjectDetailPage() {
         duration: 0,
       }),
   })
-  const updateMutation = useMutation<TargetPlaceResponse | TargetRegionResponse, Error, PlaceRegionEditorChanges>({
+  const updateMutation = useMutation<
+    TargetPlaceResponse | TargetRegionResponse,
+    Error,
+    PlaceRegionEditorChanges & { privacy_zone_confirmed?: boolean }
+  >({
     mutationFn: ({ kind, geometry, ...changes }): Promise<TargetPlaceResponse | TargetRegionResponse> =>
       detailKind === 'region'
         ? updateTargetRegion(id, {
@@ -101,13 +107,16 @@ export default function TargetObjectDetailPage() {
         title: detailKind === 'region' ? t('targetObjects.regionSaved') : t('targetObjects.placeSaved'),
       })
     },
-    onError: error =>
+    onError: (error, changes) => {
+      const confirm = () => updateMutation.mutate({ ...changes, privacy_zone_confirmed: true })
+      if (askAboutZone(error, confirm, detailKind)) return
       addToast({
         type: 'error',
         title: detailKind === 'region' ? t('targetObjects.regionSaveFailed') : t('targetObjects.placeSaveFailed'),
         message: targetObjectErrorMessage(error, t),
         duration: 0,
-      }),
+      })
+    },
   })
 
   const object = detail.data

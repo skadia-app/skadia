@@ -109,6 +109,8 @@ export type TargetPlaceCreateRequest = Omit<Partial<TargetPlace>, 'id' | 'geomet
   place_kind: TargetPlaceKind
   geometry: PointGeometry | string
   visibility: TargetVisibility
+  /** The answer to the question about a privacy zone; see useZoneConfirmation. */
+  privacy_zone_confirmed?: boolean
 }
 export type TargetPlaceUpdateRequest = Partial<TargetPlaceCreateRequest>
 export type TargetRegionCreateRequest = Omit<
@@ -119,6 +121,8 @@ export type TargetRegionCreateRequest = Omit<
   region_kind: TargetRegionKind
   geometry: PolygonGeometry | MultiPolygonGeometry | string
   visibility: TargetVisibility
+  /** The answer to the question about a privacy zone; see useZoneConfirmation. */
+  privacy_zone_confirmed?: boolean
 }
 export type TargetRegionUpdateRequest = Partial<TargetRegionCreateRequest>
 export type TargetCollectionCreateRequest = Omit<Partial<TargetCollection>, 'id' | 'collection_kind' | 'visibility'> & {

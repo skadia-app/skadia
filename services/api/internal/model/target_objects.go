@@ -38,6 +38,10 @@ type TargetObject struct {
 }
 
 type TargetObjectCreate struct {
+	// PrivacyZoneConfirmed answers the 409 "Privacy Confirmation Required" that
+	// creating or changing a public or shared object can return. It holds for
+	// this request.
+	PrivacyZoneConfirmed  bool            `json:"privacy_zone_confirmed,omitempty"`
 	Name                  string          `json:"name"`
 	Description           *string         `json:"description,omitempty"`
 	GeometryGeoJSON       string          `json:"geometry"`
@@ -52,6 +56,8 @@ type TargetObjectCreate struct {
 }
 
 type TargetObjectUpdate struct {
+	// PrivacyZoneConfirmed is TargetObjectCreate.PrivacyZoneConfirmed.
+	PrivacyZoneConfirmed  bool             `json:"privacy_zone_confirmed,omitempty"`
 	Name                  *string          `json:"name,omitempty"`
 	Description           *string          `json:"description,omitempty"`
 	GeometryGeoJSON       *string          `json:"geometry,omitempty"`

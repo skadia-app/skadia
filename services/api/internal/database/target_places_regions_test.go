@@ -112,7 +112,8 @@ func TestGovernanceGrantMakesPrivateTargetObjectsReadable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetTargetRegion governed private: %v", err)
 	}
-	if gotRegion.ID != region.ID || !strings.Contains(strings.Join(gotRegion.EffectivePermissions, ","), "edit_geometry") {
+	// Its shape is up to the owner, but the role still shows the region.
+	if gotRegion.ID != region.ID || len(gotRegion.EffectivePermissions) != 0 {
 		t.Fatalf("governed region = %#v", gotRegion)
 	}
 

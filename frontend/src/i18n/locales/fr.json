@@ -5405,6 +5405,8 @@
     "placeSaveFailed": "Le lieu n'a pas pu être enregistré",
     "regionSaved": "Zone enregistrée",
     "regionSaveFailed": "La zone n'a pas pu être enregistrée",
+    "placeInZone": "Le lieu se trouve dans une de tes zones privées. Les personnes qui peuvent le voir voient sa position exacte, y compris dans la zone.",
+    "regionInZone": "La zone se trouve entièrement ou en partie dans une de tes zones privées. Les personnes qui peuvent la voir voient toute sa surface, y compris dans la zone privée.",
     "placeArchived": "Lieu archivé",
     "placeArchiveFailed": "Le lieu n'a pas pu être archivé",
     "regionArchived": "Zone archivée",

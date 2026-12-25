@@ -3,11 +3,13 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -40,6 +42,19 @@ func newPrivacyZoneChange(zone *model.PrivacyZone, hidden []model.SegmentRef) pr
 		hidden = []model.SegmentRef{}
 	}
 	return privacyZoneChange{PrivacyZone: zone, HiddenSegments: hidden}
+}
+
+// writeZoneConfirmationRequired answers a request that would show more people
+// something in a privacy zone of its owner without a confirmation. It reports
+// whether it did.
+func writeZoneConfirmationRequired(w http.ResponseWriter, r *http.Request, err error) bool {
+	if !errors.Is(err, database.ErrPrivacyZoneConfirmationRequired) {
+		return false
+	}
+	httputil.WriteProblem(w, http.StatusConflict, "Privacy Confirmation Required",
+		"it lies in one of your active privacy zones; confirm to show it to others",
+		"segment_publish_privacy_confirmation_required", r.URL.Path)
+	return true
 }
 
 func (h *Handler) CreatePrivacyZone(w http.ResponseWriter, r *http.Request) {

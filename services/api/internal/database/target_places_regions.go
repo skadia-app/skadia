@@ -116,6 +116,9 @@ func (db *DB) createTargetObject(ctx context.Context, k targetObjectKind, userID
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
+	if err := LockZonesForNewObjectsTx(ctx, tx, userID); err != nil {
+		return err
+	}
 	if err := scanTargetObject(tx.QueryRow(ctx, `
 		INSERT INTO `+k.table+` (
 			owner_user_id, name, description, `+k.subkind+`, geom, visibility,
@@ -133,6 +136,11 @@ func (db *DB) createTargetObject(ctx context.Context, k targetObjectKind, userID
 		refVisibility, targetMetadata(input.Metadata),
 	), out, outSubkind); err != nil {
 		return fmt.Errorf("insert target %s: %w", k.kind, err)
+	}
+	if visibility != "private" {
+		if err := confirmTargetObjectZoneOverlapTx(ctx, tx, k, out.ID, input.PrivacyZoneConfirmed); err != nil {
+			return err
+		}
 	}
 	if err := rebuildTargetObjectProjectionTx(ctx, tx, k, out.ID); err != nil {
 		return err
@@ -181,33 +189,15 @@ func (db *DB) updateTargetObject(ctx context.Context, k targetObjectKind, userID
 	if err := requireTargetUpdateRights(rights, needed); err != nil {
 		return err
 	}
-	if input.Name != nil {
-		next.Name = strings.TrimSpace(*input.Name)
-	}
-	if subkind != nil {
-		nextSubkind = strings.TrimSpace(*subkind)
-	}
-	if input.ExternalRefVisibility != nil {
-		next.ExternalRefVisibility = targetExternalRefVisibility(*input.ExternalRefVisibility)
-	}
-	if input.Metadata != nil {
-		next.Metadata = targetMetadata(*input.Metadata)
-	}
-	if input.Visibility != nil {
-		next.Visibility = targetVisibilityOrDefault(*input.Visibility)
-	}
-	next.AccessScopeID = cmp.Or(input.AccessScopeID, next.AccessScopeID)
-	if next.Visibility != "shared" {
-		next.AccessScopeID = nil
-	}
+	before := next
+	applyTargetObjectUpdate(&next, &nextSubkind, input, subkind)
 	if err := db.validateTargetAccessForExistingOwner(ctx, next.Visibility, next.AccessScopeID, next.OwnerUserID); err != nil {
 		return err
 	}
 
 	shape := "geom"
-	args := []any{id, next.Name, cmp.Or(input.Description, next.Description), nextSubkind, next.Visibility, next.AccessScopeID,
-		cmp.Or(input.ExternalRefKind, next.ExternalRefKind), cmp.Or(input.ExternalRefID, next.ExternalRefID), cmp.Or(input.ExternalRef, next.ExternalRef),
-		next.ExternalRefVisibility, next.Metadata}
+	args := []any{id, next.Name, next.Description, nextSubkind, next.Visibility, next.AccessScopeID,
+		next.ExternalRefKind, next.ExternalRefID, next.ExternalRef, next.ExternalRefVisibility, next.Metadata}
 	if input.GeometryGeoJSON != nil {
 		args = append(args, *input.GeometryGeoJSON)
 		shape = k.storedShape(fmt.Sprintf("$%d", len(args)))
@@ -230,6 +220,11 @@ func (db *DB) updateTargetObject(ctx context.Context, k targetObjectKind, userID
 		RETURNING `+k.columnsSQL(""), args...), out, outSubkind); err != nil {
 		return fmt.Errorf("update target %s: %w", k.kind, err)
 	}
+	if showsTargetObjectMore(&before, &next, input.GeometryGeoJSON != nil) {
+		if err := confirmTargetObjectZoneOverlapTx(ctx, tx, k, id, input.PrivacyZoneConfirmed); err != nil {
+			return err
+		}
+	}
 	if err := rebuildTargetObjectProjectionTx(ctx, tx, k, id); err != nil {
 		return err
 	}
@@ -237,6 +232,34 @@ func (db *DB) updateTargetObject(ctx context.Context, k targetObjectKind, userID
 		return fmt.Errorf("commit update target %s: %w", k.kind, err)
 	}
 	return nil
+}
+
+// applyTargetObjectUpdate puts the changed fields into next, except the shape:
+// the database derives the stored one from the request.
+func applyTargetObjectUpdate(next *model.TargetObject, nextSubkind *string, input model.TargetObjectUpdate, subkind *string) {
+	if input.Name != nil {
+		next.Name = strings.TrimSpace(*input.Name)
+	}
+	next.Description = cmp.Or(input.Description, next.Description)
+	if subkind != nil {
+		*nextSubkind = strings.TrimSpace(*subkind)
+	}
+	next.ExternalRefKind = cmp.Or(input.ExternalRefKind, next.ExternalRefKind)
+	next.ExternalRefID = cmp.Or(input.ExternalRefID, next.ExternalRefID)
+	next.ExternalRef = cmp.Or(input.ExternalRef, next.ExternalRef)
+	if input.ExternalRefVisibility != nil {
+		next.ExternalRefVisibility = targetExternalRefVisibility(*input.ExternalRefVisibility)
+	}
+	if input.Metadata != nil {
+		next.Metadata = targetMetadata(*input.Metadata)
+	}
+	if input.Visibility != nil {
+		next.Visibility = targetVisibilityOrDefault(*input.Visibility)
+	}
+	next.AccessScopeID = cmp.Or(input.AccessScopeID, next.AccessScopeID)
+	if next.Visibility != "shared" {
+		next.AccessScopeID = nil
+	}
 }
 
 // dropUnchangedTargetFieldsTx leaves only the fields in the request that change

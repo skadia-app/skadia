@@ -5405,6 +5405,8 @@
     "placeSaveFailed": "Impossibile salvare il luogo",
     "regionSaved": "Area salvata",
     "regionSaveFailed": "Impossibile salvare l'area",
+    "placeInZone": "Il luogo si trova in una delle tue zone private. Chi può vederlo vede la sua posizione esatta, anche nella zona.",
+    "regionInZone": "L'area si trova del tutto o in parte in una delle tue zone private. Chi può vederla vede tutta la superficie, anche nella zona.",
     "placeArchived": "Luogo archiviato",
     "placeArchiveFailed": "Impossibile archiviare il luogo",
     "regionArchived": "Area archiviata",

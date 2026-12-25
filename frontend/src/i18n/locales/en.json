@@ -5405,6 +5405,8 @@
     "placeSaveFailed": "Place could not be saved",
     "regionSaved": "Area saved",
     "regionSaveFailed": "Area could not be saved",
+    "placeInZone": "The place lies in one of your private zones. Everyone who may see it sees its exact position, including in the zone.",
+    "regionInZone": "The area lies fully or partly in one of your private zones. Everyone who may see it sees all of it, including the part in the zone.",
     "placeArchived": "Place archived",
     "placeArchiveFailed": "Place could not be archived",
     "regionArchived": "Area archived",

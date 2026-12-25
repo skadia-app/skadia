@@ -566,9 +566,15 @@ func (db *DB) ListGovernanceEffectiveTargets(ctx context.Context, actor model.Go
 	args := []any{strings.TrimSpace(actor.ActorType), actor.ActorUserID, actor.ActorRef}
 	query := `
 		SELECT actor_type, actor_user_id, actor_ref, scope_id, target_kind, target_id,
-		       permissions, permissions_scope, valid_from, valid_until
+		       granted.permissions, permissions_scope, valid_from, valid_until
 		FROM governance_actor_target_projection gatp
-		WHERE actor_type = $1
+		CROSS JOIN LATERAL (
+			SELECT array_agg(p.permission ORDER BY p.position) AS permissions
+			FROM unnest(gatp.permissions) WITH ORDINALITY AS p(permission, position)
+			WHERE ` + governanceGrantableSQL("p.permission") + `
+		) granted
+		WHERE granted.permissions IS NOT NULL
+		  AND actor_type = $1
 		  AND (
 			($2::uuid IS NOT NULL AND actor_user_id = $2::uuid)
 			OR ($2::uuid IS NULL AND actor_ref = $3)
@@ -587,7 +593,7 @@ func (db *DB) ListGovernanceEffectiveTargets(ctx context.Context, actor model.Go
 	if strings.TrimSpace(filter.Permission) != "" {
 		permissionArg := len(args) + 1
 		args = append(args, strings.TrimSpace(filter.Permission))
-		query += fmt.Sprintf(" AND $%d = ANY(permissions)", len(args))
+		query += fmt.Sprintf(" AND $%d = ANY(granted.permissions)", len(args))
 		query += " AND " + governancePermissionScopePredicateSQL(fmt.Sprintf("$%d", permissionArg), "permissions_scope")
 	}
 	if strings.TrimSpace(filter.PermissionsScope) != "" {
@@ -617,6 +623,22 @@ func (db *DB) ListGovernanceEffectiveTargets(ctx context.Context, actor model.Go
 	return out, rows.Err()
 }
 
+// governanceGrantableSQL reports whether a role gives its actor a permission
+// on the object of the projection row gatp. Who sees a place or region of a
+// user, and its shape, is up to that user alone, as with segments: both depend
+// on the user's privacy zones.
+func governanceGrantableSQL(permissionExpr string) string {
+	owned := func(k targetObjectKind) string {
+		return fmt.Sprintf(`EXISTS (
+			SELECT 1 FROM %s o
+			WHERE gatp.target_kind = '%s' AND o.id = gatp.target_id
+			  AND o.lifecycle_owner_kind = 'user' AND o.owner_user_id IS DISTINCT FROM gatp.actor_user_id
+		)`, k.table, k.kind)
+	}
+	return fmt.Sprintf(`NOT (%s IN ('publish', 'edit_geometry') AND (%s OR %s))`,
+		permissionExpr, owned(targetPlaces), owned(targetRegions))
+}
+
 func governanceEffectivePermissionsSQL(targetKind, targetIDExpr, actorUserExpr string) string {
 	return fmt.Sprintf(`COALESCE(ARRAY(
 		SELECT DISTINCT permission.permission
@@ -629,6 +651,7 @@ func governanceEffectivePermissionsSQL(targetKind, targetIDExpr, actorUserExpr s
 		  AND (gatp.valid_from IS NULL OR gatp.valid_from <= NOW())
 		  AND (gatp.valid_until IS NULL OR gatp.valid_until > NOW())
 		  AND `+governancePermissionScopePredicateSQL("permission.permission", "gatp.permissions_scope")+`
+		  AND `+governanceGrantableSQL("permission.permission")+`
 		ORDER BY permission.permission
 		), '{}'::text[])`, actorUserExpr, targetKindLiteral(targetKind), targetIDExpr)
 }

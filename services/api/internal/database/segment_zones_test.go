@@ -286,8 +286,8 @@ func TestSegmentExposureAsksInPrivacyZone(t *testing.T) {
 			f.setZone(t, true)
 			step := tc.prepare(t)
 			before := f.state(t)
-			if _, err := step(false); !errors.Is(err, ErrSegmentPublishPrivacyConfirmationRequired) {
-				t.Fatalf("without confirmation: %v, want ErrSegmentPublishPrivacyConfirmationRequired", err)
+			if _, err := step(false); !errors.Is(err, ErrPrivacyZoneConfirmationRequired) {
+				t.Fatalf("without confirmation: %v, want ErrPrivacyZoneConfirmationRequired", err)
 			}
 			if after := f.state(t); after != before {
 				t.Fatalf("a refused step changed the segments: %s, before %s", after, before)
@@ -681,7 +681,7 @@ func TestZoneHiddenRouteCourse(t *testing.T) {
 			if _, hidden := f.addZone(t, 7, 47, 50); len(hidden) != 1 || hidden[0].ID != publication.CourseSegmentID {
 				t.Fatalf("hidden segments = %v, want the course", hidden)
 			}
-			if err := tc.show(t, f, publication, false); !errors.Is(err, ErrSegmentPublishPrivacyConfirmationRequired) {
+			if err := tc.show(t, f, publication, false); !errors.Is(err, ErrPrivacyZoneConfirmationRequired) {
 				t.Fatalf("without confirmation: %v", err)
 			}
 			if err := tc.show(t, f, publication, true); err != nil {
@@ -912,7 +912,7 @@ func TestZoneChangeAndSegmentStepAtTheSameTime(t *testing.T) {
 		if err := tx.Commit(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		if err := <-done; !errors.Is(err, ErrSegmentPublishPrivacyConfirmationRequired) {
+		if err := <-done; !errors.Is(err, ErrPrivacyZoneConfirmationRequired) {
 			t.Fatalf("step after the zone = %v, want a question", err)
 		}
 	}
@@ -953,6 +953,18 @@ func TestZoneChangeAndSegmentStepAtTheSameTime(t *testing.T) {
 			}
 		})
 	}
+	t.Run("create a private one waits for the zone", func(t *testing.T) {
+		waitsForZone(t, func(ctx context.Context) error {
+			segment, err := db.CreateSegment(ctx, f.ownerID, objectAccessSegmentCreate("concurrent", "private", nil))
+			if err != nil {
+				return err
+			}
+			return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+				_, _, err := db.publishSegmentTx(ctx, tx, segment.ID, f.ownerID, false, false)
+				return err
+			})
+		})
+	})
 	t.Run("new course waits for the zone", func(t *testing.T) {
 		segmentID := f.create(t, "public", segmentZoneOutside)
 		versionID := latestSegmentVersionID(t, db, segmentID)
@@ -1066,7 +1078,7 @@ func TestZoneChangeDoesNotHoldUpOtherAccounts(t *testing.T) {
 			if err := tx.Commit(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			if err := <-created; !errors.Is(err, ErrSegmentPublishPrivacyConfirmationRequired) {
+			if err := <-created; !errors.Is(err, ErrPrivacyZoneConfirmationRequired) {
 				t.Errorf("segment of the zone owner = %v, want a question", err)
 			}
 		})
