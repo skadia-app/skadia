@@ -15,10 +15,8 @@ import (
 // know these two. Only those marked true write who sees an object or its shape:
 // they have to respect the privacy zones of its owner.
 var targetObjectWriters = map[string]bool{
-	"internal/database/target_places_regions.go:insertTargetPlaceTx":   true,
-	"internal/database/target_places_regions.go:updateTargetPlaceTx":   true,
-	"internal/database/target_places_regions.go:insertTargetRegionTx":  true,
-	"internal/database/target_places_regions.go:updateTargetRegionTx":  true,
+	"internal/database/target_places_regions.go:createTargetObject":    true,
+	"internal/database/target_places_regions.go:updateTargetObject":    true,
 	"internal/database/target_object_state.go:makeTargetKindPrivateTx": true,
 	"internal/dataimport/inserter.go:doInsert":                         true, // private, see prepareTargetImportRow
 
@@ -32,19 +30,25 @@ var targetObjectWriters = map[string]bool{
 	"internal/database/import_jobs.go:completeImportJob":             false, // other tables
 }
 
-// The second half matches SQL that ends where the code adds the table name. The
-// group in front tells a write from a lock, FOR UPDATE.
-var targetObjectWriteRe = regexp.MustCompile(`(?i)(\bfor\s+|\bkey\s+)?\b(?:insert\s+into|update)\s+(?:only\s+)?(?:(?:public\.)?"?target_(?:places|regions)\b|%s|$)`)
+// The second pattern matches SQL that ends where the code adds the table name.
+// The group in front tells a write from a lock, FOR UPDATE.
+var (
+	targetObjectWriteRe      = regexp.MustCompile(`(?i)(\bfor\s+|\bkey\s+)?\b(?:insert\s+into|update)\s+(?:only\s+)?(?:public\.)?"?target_(?:places|regions)\b`)
+	targetObjectNamedWriteRe = regexp.MustCompile(`(?i)(\bfor\s+|\bkey\s+)?\b(?:insert\s+into|update)\s+(?:only\s+)?(?:%s|$)`)
+)
 
 func TestEveryWriterOfPlacesAndRegionsIsKnown(t *testing.T) {
 	found := map[string]bool{}
-	forEachTableReader(t, targetObjectWriteRe, nil, func(key string, _ bool) {
-		if !strings.HasPrefix(key, "internal/database/") && !strings.HasPrefix(key, "internal/dataimport/") {
-			return
-		}
+	check := func(key string) {
 		found[key] = true
 		if _, ok := targetObjectWriters[key]; !ok {
 			t.Errorf("%s may write places and regions; add it to targetObjectWriters, and make sure it respects privacy zones if it writes visibility, access_scope_id or geom", key)
+		}
+	}
+	forEachTableReader(t, targetObjectWriteRe, nil, func(key string, _ bool) { check(key) })
+	forEachTableReader(t, targetObjectNamedWriteRe, nil, func(key string, _ bool) {
+		if strings.HasPrefix(key, "internal/database/") || strings.HasPrefix(key, "internal/dataimport/") {
+			check(key)
 		}
 	})
 	for key := range targetObjectWriters {

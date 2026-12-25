@@ -9,26 +9,36 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-// targetObjectKind names what differs between places and regions in SQL that is
-// the same for both.
+// targetObjectKind names what differs between places and regions. Everything
+// else about them has one implementation.
 type targetObjectKind struct {
 	kind     string // object_kind of the search projection
 	table    string
-	subkind  string // column with the kind the user chose
+	subkind  string // column and field with the kind the user chose
+	subkinds map[string]struct{}
+	shapes   map[string]struct{} // GeoJSON types
+	stored   string              // turns the geometry of a request into the stored one
 	bounds   string
 	centroid string
 }
 
 var (
 	targetPlaces = targetObjectKind{
-		kind: "place", table: "target_places", subkind: "place_kind",
+		kind: "place", table: "target_places", subkind: "place_kind", subkinds: allowedTargetPlaceKinds,
+		shapes: map[string]struct{}{"Point": {}}, stored: "%s",
 		bounds: "geom", centroid: "geom",
 	}
 	targetRegions = targetObjectKind{
-		kind: "region", table: "target_regions", subkind: "region_kind",
+		kind: "region", table: "target_regions", subkind: "region_kind", subkinds: allowedTargetRegionKinds,
+		shapes: map[string]struct{}{"Polygon": {}, "MultiPolygon": {}}, stored: "ST_Multi(%s)",
 		bounds: "ST_Envelope(geom)", centroid: "ST_PointOnSurface(geom)",
 	}
 )
+
+// storedShape is the geometry stored for a GeoJSON parameter.
+func (k targetObjectKind) storedShape(param string) string {
+	return fmt.Sprintf(k.stored, "ST_SetSRID(ST_GeomFromGeoJSON("+param+"), 4326)")
+}
 
 // makeTargetObjectsPrivateTx makes the places and regions private that meet
 // where, and returns them. It locks places before regions, each by ID, and
