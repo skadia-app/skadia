@@ -13,7 +13,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
-func TestOptionalActivityMeasurementRead(t *testing.T) {
+func TestRunOptionalStep(t *testing.T) {
 	pool := testdb.Open(t)
 	begin := func(t *testing.T) pgx.Tx {
 		t.Helper()

@@ -134,8 +134,8 @@ func measurementAssertDerivedReads(t *testing.T, db *DB, account, id string, ind
 	t.Helper()
 	marker := float64(index + 1)
 	dive, err := db.GetOwnedActivityDiveInfo(t.Context(), account, id)
-	if err != nil || dive.Po2Error != nil {
-		t.Fatalf("compressed dive read: err=%v optional=%v", err, dive.Po2Error)
+	if err != nil {
+		t.Fatalf("compressed dive read: %v", err)
 	}
 	if p := dive.Po2Stats; p == nil || p.MinPo2 != 0.5+marker || p.MaxPo2 != 1.5+marker ||
 		p.MinPo2Depth == nil || *p.MinPo2Depth != 30+marker || p.MaxPo2Depth == nil || *p.MaxPo2Depth != 10+marker {

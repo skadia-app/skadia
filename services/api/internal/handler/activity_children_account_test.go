@@ -239,8 +239,7 @@ func TestChildrenAccountTitlesAndFusion(t *testing.T) {
 }
 
 // childrenAccountStatement accepts the statement that reads one part of the
-// children response. Optional reads must restore their savepoint after it
-// failed on the server.
+// children response.
 func childrenAccountStatement(part string) func(string, []any) bool {
 	return func(statement string, _ []any) bool {
 		sql := strings.Join(strings.Fields(strings.ToLower(statement)), "")
@@ -274,33 +273,28 @@ func TestChildrenAccountReadFailures(t *testing.T) {
 				router := childrenAccountRouter(childrenAccountPool(t, faultCfg))
 				rec := childrenAccountGET(t, router, account, parent)
 				trace.Require(t)
-				if part == "children" {
-					childrenAccountProblem(t, rec, http.StatusInternalServerError, "failed to get child activities")
-				} else {
-					got := childrenAccountResponse(t, rec)
-					if len(got) != 2 || got[0].ID != merged || got[1].ID != source {
-						t.Fatalf("base children changed on optional failure: %+v", got)
-					}
-					var raw struct {
-						Children []map[string]json.RawMessage `json:"children"`
-					}
-					if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
-						t.Fatal(err)
-					}
-					for _, child := range raw.Children {
-						for _, key := range []string{"fusion_memberships", "fusion_source_count"} {
-							if _, exists := child[key]; exists {
-								t.Fatalf("optional failure retained partial %q: %s", key, rec.Body)
-							}
-						}
-					}
-				}
+				childrenAccountProblem(t, rec, http.StatusInternalServerError, "failed to get child activities")
 				// The same one-connection pool must remain usable after rollback.
 				got := childrenAccountResponse(t, childrenAccountGET(t, router, account, parent))
 				want := []model.FusionMembershipResponse{{SourceID: source, FieldKey: "gps"}}
 				if len(got) != 2 || !reflect.DeepEqual(got[0].FusionMemberships, want) || got[1].FusionSourceCount != 1 {
 					t.Fatalf("healthy request after failure lost fusion data: %+v", got)
 				}
+			})
+		}
+		// A statement that ends before it is sent leaves the transaction
+		// usable: only the error of the read itself can fail the response.
+		for part, text := range map[string]string{
+			"children":    "WHERE a.parent_id = $1",
+			"memberships": "WHERE m.merged_id = ANY($1)",
+			"counts":      "COUNT(DISTINCT m.merged_id)",
+		} {
+			t.Run(part+" canceled", func(t *testing.T) {
+				faultCfg := cfg.Copy()
+				faultCfg.ConnConfig.Tracer = testdb.FailQueries(text)
+				router := childrenAccountRouter(childrenAccountPool(t, faultCfg))
+				rec := childrenAccountGET(t, router, account, parent)
+				childrenAccountProblem(t, rec, http.StatusInternalServerError, "failed to get child activities")
 			})
 		}
 	})

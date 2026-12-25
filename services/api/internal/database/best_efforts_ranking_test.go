@@ -278,8 +278,8 @@ func TestActivityBestEffortsMatchRankingOfFullHistory(t *testing.T) {
 	for _, activityID := range append(ids, emptyID, foreignActivityID) {
 		want := referenceBestEffortDetail(t, db, activityID, userID)
 		got, err := db.GetOwnedActivityBestEffortDetail(t.Context(), userID, activityID)
-		if err != nil || got.PercentileError != nil {
-			t.Fatalf("activity %s: %v, percentiles: %v", activityID, err, got.PercentileError)
+		if err != nil {
+			t.Fatalf("activity %s: %v", activityID, err)
 		}
 		// Near misses follow the ranked results in order of category and rank;
 		// an activity has one sport group, so this equals the reference order.
@@ -338,8 +338,8 @@ func TestActivityBestEffortsFollowOtherActivities(t *testing.T) {
 	check := func(step, activityID string, rank int, percentile *float64, missedBy int) {
 		t.Helper()
 		got, err := db.GetOwnedActivityBestEffortDetail(t.Context(), userID, activityID)
-		if err != nil || got.PercentileError != nil {
-			t.Fatalf("%s: %v, percentiles: %v", step, err, got.PercentileError)
+		if err != nil {
+			t.Fatalf("%s: %v", step, err)
 		}
 		gotRank, gotMissedBy := 0, 0
 		if len(got.Ranked) > 0 {

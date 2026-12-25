@@ -24,7 +24,7 @@ func (h *Handler) GetChildActivities(w http.ResponseWriter, r *http.Request) {
 	}
 	id := chi.URLParam(r, "id")
 
-	result, err := h.DB.GetOwnedChildActivities(r.Context(), userID, id)
+	children, err := h.DB.GetOwnedChildActivities(r.Context(), userID, id)
 	if errors.Is(err, database.ErrActivityNotFound) {
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
 		return
@@ -39,16 +39,8 @@ func (h *Handler) GetChildActivities(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load parent activity", r.URL.Path)
 		return
 	}
-	children := result.Children
 	if children == nil {
 		children = []model.Activity{}
-	}
-	if result.FusionError != nil {
-		slog.Error("fusion_memberships batch fetch failed — child-activities endpoint returning partial data",
-			"action", "fusion_memberships_batch_error",
-			"parent_id", id,
-			"activity_count", len(children),
-			"error", result.FusionError)
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"children": children})

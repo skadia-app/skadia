@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -74,15 +75,17 @@ func combinedChildTracks(ctx context.Context, tx pgx.Tx, children []combinedTrac
 	return tracks, nil
 }
 
+// readCombinedTrackGeometry returns nothing for a child without a stored
+// track.
 func readCombinedTrackGeometry(ctx context.Context, tx pgx.Tx, activityID string) (json.RawMessage, error) {
-	// A track that cannot be read is left out.
 	var geometry json.RawMessage
-	readErr, err := RunOptionalStep(ctx, tx, func(sp pgx.Tx) error {
-		return sp.QueryRow(ctx, `SELECT ST_AsGeoJSON(track_full)
+	err := tx.QueryRow(ctx, `SELECT ST_AsGeoJSON(track_full)
         FROM public.activity_tracks WHERE activity_id = $1`, activityID).Scan(&geometry)
-	})
-	if err != nil || readErr != nil {
-		return nil, err
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load track of child %s: %w", activityID, err)
 	}
 	return geometry, nil
 }

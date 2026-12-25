@@ -47,9 +47,6 @@ func (h *Handler) GetActivityDiveInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if result.Po2Error != nil {
-		slog.Warn("get dive po2 stats failed", "activity_id", activityID, "error", result.Po2Error)
-	}
 	gases := result.Gases
 	if gases == nil {
 		gases = []model.DiveGas{}

@@ -2,8 +2,8 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
 
 	"github.com/jackc/pgx/v5"
@@ -21,42 +21,27 @@ type ActivityZoneDistributionInputs struct {
 }
 
 // GetOwnedActivityZoneDistributionInputs reads the zone inputs in one
-// account-bound snapshot of the requested activity.
+// account-bound snapshot of the requested activity. An activity without
+// stored zones, without samples or without a profile has no such inputs;
+// every part that cannot be read is an error.
 func (db *DB) GetOwnedActivityZoneDistributionInputs(ctx context.Context, userID, activityID string) (ActivityZoneDistributionInputs, error) {
 	var result ActivityZoneDistributionInputs
 	err := db.withOwnedActivityMeasurementTx(ctx, userID, activityID, "self", func(tx pgx.Tx, rootID string) error {
-		readErr, err := RunOptionalStep(ctx, tx, func(sp pgx.Tx) error {
-			var err error
-			result.FITZones, err = getTimeInZones(ctx, sp, rootID, nil, nil)
+		var err error
+		if result.FITZones, err = getTimeInZones(ctx, tx, rootID, nil, nil); err != nil {
 			return err
-		})
-		if err != nil {
-			return err
-		}
-		if readErr != nil {
-			slog.Warn("get time in zones failed", "activity_id", rootID, "error", readErr)
 		}
 		if slices.ContainsFunc(result.FITZones, func(zone model.TimeInZone) bool { return zone.ZoneType == "hr" }) {
 			return nil
 		}
 
-		readErr, err = RunOptionalStep(ctx, tx, func(sp pgx.Tx) error {
-			var err error
-			result.MaxHR, err = getZoneProfileMaxHR(ctx, sp)
-			return err
-		})
-		if err != nil {
+		maxHR, found, err := getZoneProfileMaxHR(ctx, tx)
+		if err != nil || !found {
+			// Without a profile the heart rate fallback supplies no zones.
 			return err
 		}
-		if readErr != nil {
-			// No available profile means the HR fallback supplies no zones.
-			return nil
-		}
-		_, err = RunOptionalStep(ctx, tx, func(sp pgx.Tx) error {
-			var err error
-			result.HeartRates, err = getActivityZoneHeartRates(ctx, sp, rootID)
-			return err
-		})
+		result.MaxHR = maxHR
+		result.HeartRates, err = getActivityZoneHeartRates(ctx, tx, rootID)
 		return err
 	})
 	if err != nil {
@@ -65,18 +50,24 @@ func (db *DB) GetOwnedActivityZoneDistributionInputs(ctx context.Context, userID
 	return result, nil
 }
 
-func getZoneProfileMaxHR(ctx context.Context, tx pgx.Tx) (int, error) {
+// getZoneProfileMaxHR returns the maximum heart rate of the profile that
+// belongs to the bound activity. found is false when there is no such profile.
+func getZoneProfileMaxHR(ctx context.Context, tx pgx.Tx) (maxHR int, found bool, err error) {
 	var profile model.UserProfile
 	var birthYear *int
-	if err := tx.QueryRow(ctx, `SELECT max_hr_bpm, max_hr_detected_bpm, birth_year
-        FROM public.skadia_activity_zone_profile`).Scan(&profile.MaxHrBpm, &profile.MaxHrDetectedBpm, &birthYear); err != nil {
-		return 0, fmt.Errorf("get heart rate zone profile: %w", err)
+	err = tx.QueryRow(ctx, `SELECT max_hr_bpm, max_hr_detected_bpm, birth_year
+        FROM public.skadia_activity_zone_profile`).Scan(&profile.MaxHrBpm, &profile.MaxHrDetectedBpm, &birthYear)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("get heart rate zone profile: %w", err)
 	}
 	if birthYear != nil {
 		formula := maxHRFormulaForBirthYear(*birthYear)
 		profile.MaxHrFormulaBpm = &formula
 	}
-	return profile.EffectiveMaxHR(), nil
+	return profile.EffectiveMaxHR(), true, nil
 }
 
 func getActivityZoneHeartRates(ctx context.Context, tx pgx.Tx, activityID string) ([]int16, error) {
