@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -180,14 +181,22 @@ func (db *DB) UpdateActivityFileInfoWithoutStoredFile(ctx context.Context, id, f
 // LinkActivityOriginalFile points an activity at its stored original file and
 // records that file's format and filename in the same statement, so the three
 // columns are written together. An empty format or filename keeps the stored
-// value.
+// value. The activities that were split off the recording follow, as they name
+// its file.
 func (db *DB) LinkActivityOriginalFile(ctx context.Context, id, fileID, format, filename string) error {
 	_, err := db.Pool.Exec(ctx, `
-		UPDATE activities SET
-			file_id = $2,
-			original_file_format = COALESCE(NULLIF($3, ''), original_file_format),
-			original_filename = COALESCE(NULLIF($4, ''), original_filename)
-		WHERE id = $1`,
+		WITH linked AS (
+			UPDATE activities SET
+				file_id = $2::uuid,
+				original_file_format = COALESCE(NULLIF($3, ''), original_file_format),
+				original_filename = COALESCE(NULLIF($4, ''), original_filename)
+			WHERE id = $1
+			RETURNING id, user_id
+		)
+		UPDATE activity_edits e SET edit_data = jsonb_set(e.edit_data, '{source_file_id}', to_jsonb($2::uuid::text))
+		FROM linked l JOIN activities source ON source.user_id = l.user_id AND (source.id = l.id OR source.parent_id = l.id)
+		WHERE e.user_id = l.user_id AND e.edit_type = '`+editor.AuditEditSplit+`'
+		  AND e.edit_data->>'source_activity_id' = source.id::text AND e.edit_data->>'source_hash' = source.file_hash`,
 		id, fileID, format, filename,
 	)
 	if err != nil {

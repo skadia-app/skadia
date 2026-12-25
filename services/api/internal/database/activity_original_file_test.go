@@ -89,6 +89,38 @@ func TestLinkActivityOriginalFile(t *testing.T) {
 	})
 }
 
+// The activities that were split off a recording follow its file, but not that
+// of another recording.
+func TestLinkActivityOriginalFileNamesItInTheSplits(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	source, fileID := originalFileTestActivity(t, t.Context(), db, "fit", "")
+	other, _ := originalFileTestActivity(t, t.Context(), db, "fit", "")
+	named := map[string]string{ // by the recording a split names
+		`'source_activity_id', a.id, 'source_hash', a.file_hash`:            fileID,
+		`'source_activity_id', a.id, 'source_hash', 'earlier'`:              "",
+		`'source_activity_id', '` + other + `', 'source_hash', a.file_hash`: "",
+	}
+	edits := map[string]string{}
+	for recording := range named {
+		var id string
+		if err := db.Pool.QueryRow(t.Context(), `
+			INSERT INTO activity_edits (activity_id, user_id, edit_type, edit_data)
+			SELECT id, user_id, 'split', jsonb_build_object('part', 2, `+recording+`) FROM activities a WHERE id = $1 RETURNING id`, source).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		edits[recording] = id
+	}
+	if err := db.LinkActivityOriginalFile(t.Context(), source, fileID, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	for recording, want := range named {
+		var got string
+		if err := db.Pool.QueryRow(t.Context(), `SELECT COALESCE(edit_data->>'source_file_id', '') FROM activity_edits WHERE id = $1`, edits[recording]).Scan(&got); err != nil || got != want {
+			t.Errorf("%s: file %q, want %q, %v", recording, got, want, err)
+		}
+	}
+}
+
 func TestUpdateActivityFileInfoWithoutStoredFile(t *testing.T) {
 	ctx := context.Background()
 	db := &DB{Pool: testdb.Open(t)}
