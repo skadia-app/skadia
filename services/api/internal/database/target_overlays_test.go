@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -313,7 +314,8 @@ func TestSegmentEffortObservationsPassOverLockedActivities(t *testing.T) {
 		if _, err := tx.Exec(t.Context(), `SELECT 1 FROM activities WHERE id = $1 FOR UPDATE`, locked); err != nil {
 			t.Fatal(err)
 		}
-		return func() { _ = tx.Rollback(context.Background()) }
+		// The timer below and the end of the test can release it at the same time.
+		return sync.OnceFunc(func() { _ = tx.Rollback(context.Background()) })
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
