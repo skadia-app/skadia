@@ -99,7 +99,7 @@ type SegmentUpdate struct {
 	ElevationKind     *string          `json:"elevation_kind,omitempty"`
 	Visibility        *string          `json:"visibility,omitempty"`         // "public" | "private" | "shared"
 	AccessScopeID     *string          `json:"access_scope_id,omitempty"`    // required for shared, forbidden for public/private
-	AllowedPredicates json.RawMessage  `json:"allowed_predicates,omitempty"` // absent = unchanged; null = legacy match-all inside stored sport_group; [] = no sports; entries = tuple predicates
+	AllowedPredicates json.RawMessage  `json:"allowed_predicates,omitempty"` // absent = unchanged; null = all sports, unless there was no list before: then the stored sport_group stays; [] = no sports; entries = tuple predicates
 	Bidirectional     *bool            `json:"bidirectional,omitempty"`      // nil = unchanged
 
 	// PrivacyZoneConfirmed answers the 409 "Privacy Confirmation Required" that

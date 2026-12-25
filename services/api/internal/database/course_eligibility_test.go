@@ -198,6 +198,40 @@ func TestUpdateSegmentNewVersionSnapshotsEligibilityAtVersionBoundary(t *testing
 	}
 }
 
+// A segment that no longer has a list of sports counts for all of them, also
+// when its group named a single kind of sport.
+func TestUpdateSegmentToAllSports(t *testing.T) {
+	db, userID := segmentPRTestDB(t)
+	allSports := json.RawMessage(`null`)
+	for name, tc := range map[string]struct {
+		before []sport.Predicate
+		update model.SegmentUpdate
+		want   string
+	}{
+		"list removed":            {[]sport.Predicate{{Sport: "cycling"}}, model.SegmentUpdate{AllowedPredicates: allSports}, "bike foot generic paddle ski swim"},
+		"group only, repeated":    {nil, model.SegmentUpdate{AllowedPredicates: allSports}, "bike"},
+		"group only, into a lift": {nil, model.SegmentUpdate{AllowedPredicates: allSports, SegmentType: new("lift")}, "bike foot generic paddle ski swim"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			segment := createCourseEligibilitySegment(t, db, userID, "standard", "bike", tc.before)
+			tc.update.NewVersion = true
+			if _, err := db.UpdateSegment(t.Context(), segment.ID, userID, false, &tc.update); err != nil {
+				t.Fatal(err)
+			}
+			var groups string
+			if err := db.Pool.QueryRow(t.Context(), `
+				SELECT string_agg(DISTINCT p.activity_group, ' ' ORDER BY p.activity_group)
+				FROM target_course_eligibility_projection p WHERE p.target_version_id = $1`,
+				latestSegmentVersionID(t, db, segment.ID)).Scan(&groups); err != nil {
+				t.Fatal(err)
+			}
+			if groups != tc.want {
+				t.Errorf("groups = %q, want %q", groups, tc.want)
+			}
+		})
+	}
+}
+
 func TestUpdateSegmentNewVersionRollsBackVersionWhenProjectionRebuildFails(t *testing.T) {
 	db, userID := segmentPRTestDB(t)
 	ctx := context.Background()

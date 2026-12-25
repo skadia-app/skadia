@@ -255,16 +255,18 @@ func (c *segmentChanges) addPredicates(current *segmentUpdateState, update *mode
 	if err != nil {
 		return err
 	}
-	if reflect.DeepEqual(predicates, current.predicates) {
+	// An imported segment has a group and no list. The group belongs to the type,
+	// so asking for all sports along with another type replaces it.
+	allForNewType := predicates == nil && len(update.AllowedPredicates) > 0 && segmentType != current.segmentType
+	if !allForNewType && reflect.DeepEqual(predicates, current.predicates) {
 		return nil
 	}
 	raw, err := marshalSegmentPredicates(predicates)
 	if err != nil {
 		return fmt.Errorf("marshal segment predicates: %w", err)
 	}
-	if predicates != nil {
-		c.assign("sport_group", segmentSportGroupFromPredicates(predicates))
-	}
+	// Without a list the group decides, so it must not keep the former sports.
+	c.assign("sport_group", segmentSportGroupFromPredicates(predicates))
 	c.assign("allowed_predicates", raw)
 	return nil
 }
