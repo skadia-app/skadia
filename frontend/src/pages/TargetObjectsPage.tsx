@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { getMe } from '@/api/auth'
@@ -31,14 +31,21 @@ export default function TargetObjectsPage() {
   const askAboutZone = useZoneConfirmation()
   const [mode, setMode] = useState<'place' | 'region'>('place')
   const [search, setSearch] = useState('')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const ownPrivate = searchParams.get('own_private') === 'true'
+  const filters = {
+    search,
+    limit: 100,
+    ...(ownPrivate && { owner: 'me' as const, visibility_mode: 'private' as const }),
+  }
   const { data: me } = useQuery({ queryKey: ['me'], queryFn: getMe, staleTime: 60_000 })
   const places = useQuery({
-    queryKey: ['target-places', search],
-    queryFn: () => listTargetPlaces({ search, limit: 100 }),
+    queryKey: ['target-places', filters],
+    queryFn: () => listTargetPlaces(filters),
   })
   const regions = useQuery({
-    queryKey: ['target-regions', search],
-    queryFn: () => listTargetRegions({ search, limit: 100 }),
+    queryKey: ['target-regions', filters],
+    queryFn: () => listTargetRegions(filters),
   })
 
   const createMutation = useMutation<unknown, Error, { value: PlaceRegionEditorValue; confirmed?: boolean }>({
@@ -115,12 +122,25 @@ export default function TargetObjectsPage() {
           <h1 className="text-2xl font-semibold tracking-normal">{t('targetObjects.title')}</h1>
           <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">{t('targetObjects.description')}</p>
         </div>
-        <input
-          value={search}
-          onChange={event => setSearch(event.target.value)}
-          placeholder={t('targetObjects.search')}
-          className="w-full rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900 sm:w-72"
-        />
+        <div className="space-y-2 sm:w-72">
+          <input
+            value={search}
+            onChange={event => setSearch(event.target.value)}
+            placeholder={t('targetObjects.search')}
+            className="w-full rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900"
+          />
+          <label className="flex cursor-pointer items-center gap-2 text-sm text-neutral-600 dark:text-neutral-400">
+            <input
+              type="checkbox"
+              checked={ownPrivate}
+              onChange={event =>
+                setSearchParams(event.target.checked ? { own_private: 'true' } : {}, { replace: true })
+              }
+              className="h-4 w-4 rounded accent-accent-DEFAULT"
+            />
+            {t('targetObjects.ownPrivate')}
+          </label>
+        </div>
       </div>
 
       <div className="flex gap-2">

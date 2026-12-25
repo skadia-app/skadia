@@ -452,6 +452,9 @@ func targetVisibilityModeSQL(alias, mode, visible string) string {
 }
 
 func appendTargetObjectFilters(query string, args *[]any, params model.ListTargetObjectsParams, alias string) string {
+	if params.OnlyOwn {
+		query += " AND " + alias + ".owner_user_id = $1::uuid" // the user of targetObjectVisibilityWhere
+	}
 	if len(params.Kinds) > 0 {
 		*args = append(*args, params.Kinds)
 		query += fmt.Sprintf(" AND %s.object_subkind = ANY($%d::text[])", alias, len(*args))

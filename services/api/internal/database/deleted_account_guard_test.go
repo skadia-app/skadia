@@ -97,6 +97,7 @@ var contentReadersWithoutRule = map[string]contentReaderClass{
 	"internal/database/segments_lifts.go:findOrCreateImportedLiftSegment":                   contentUpkeep,
 	"internal/database/target_overlays.go:addSegmentEffortObservations":                     contentUpkeep,
 	"internal/database/target_object_state.go:makeTargetKindPrivateTx":                      contentUpkeep,
+	"internal/database/target_object_state.go:lockOwnedTargetObjectsTx":                     contentUpkeep,
 	"internal/database/target_object_state.go:insertTargetObjectProjectionsTx":              contentUpkeep,
 	"internal/database/target_object_zones.go:confirmTargetObjectZoneOverlapTx":             contentUpkeep,
 	"internal/database/target_collections.go:rebuildTargetCollectionSummariesTx":            contentUpkeep,

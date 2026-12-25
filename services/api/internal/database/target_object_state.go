@@ -100,9 +100,27 @@ func rebuildTargetObjectProjectionTx(ctx context.Context, tx pgx.Tx, k targetObj
 	return insertTargetObjectProjectionsTx(ctx, tx, k, `id = $1`, id)
 }
 
+// lockOwnedTargetObjectsTx locks all places of the user and then all regions,
+// also the private ones: one of them may be about to become public.
+func lockOwnedTargetObjectsTx(ctx context.Context, tx pgx.Tx, userID string) error {
+	for _, k := range []targetObjectKind{targetPlaces, targetRegions} {
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM `+k.table+` WHERE owner_user_id = $1 ORDER BY id FOR NO KEY UPDATE`, userID); err != nil {
+			return fmt.Errorf("lock %s of their owner: %w", k.table, err)
+		}
+	}
+	return nil
+}
+
 // RebuildOwnedTargetObjectProjectionsTx writes the search rows of all places
-// and regions of an account.
+// and regions of an account. The locks keep new objects and steps that make some
+// of them private away from the rows this replaces.
 func RebuildOwnedTargetObjectProjectionsTx(ctx context.Context, tx pgx.Tx, userID string) error {
+	if err := lockPrivacyZonesTx(ctx, tx, userID, true); err != nil {
+		return err
+	}
+	if err := lockOwnedTargetObjectsTx(ctx, tx, userID); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `DELETE FROM target_object_search_projection WHERE owner_user_id = $1`, userID); err != nil {
 		return fmt.Errorf("delete target object projections: %w", err)
 	}

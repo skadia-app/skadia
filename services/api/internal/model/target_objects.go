@@ -12,6 +12,13 @@ type TargetObjectRef struct {
 	Name string `json:"name"`
 }
 
+// ZoneHidden names what became private because of a change of the privacy zones.
+type ZoneHidden struct {
+	Segments []SegmentRef
+	Places   []TargetObjectRef
+	Regions  []TargetObjectRef
+}
+
 // TargetObject holds what places and regions have in common.
 type TargetObject struct {
 	ID                    string                `json:"id"`
@@ -412,6 +419,7 @@ type GeoBBox struct {
 type ListTargetObjectsParams struct {
 	UserID                string
 	IsAdmin               bool
+	OnlyOwn               bool // of UserID, also for admins and accounts with a role
 	VisibilityMode        string
 	VisibleAccessScopeIDs []string
 	Kinds                 []string

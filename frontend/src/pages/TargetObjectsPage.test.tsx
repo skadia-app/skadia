@@ -29,6 +29,21 @@ const zoneRefusal = () => {
   return new ApiError(409, JSON.stringify(json), json)
 }
 
+function renderPage(path = '/objects') {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ToastProvider>
+        <ModalProvider>
+          <MemoryRouter initialEntries={[path]}>
+            <TargetObjectsPage />
+          </MemoryRouter>
+          <ModalContainer />
+        </ModalProvider>
+      </ToastProvider>
+    </QueryClientProvider>,
+  )
+}
+
 describe('TargetObjectsPage', () => {
   it.each([
     [
@@ -47,18 +62,7 @@ describe('TargetObjectsPage', () => {
     ],
   ])('asks before it shows a %s in a private zone', async (_, tab, create, save, question) => {
     create.mockRejectedValueOnce(zoneRefusal()).mockResolvedValueOnce({})
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <ToastProvider>
-          <ModalProvider>
-            <MemoryRouter>
-              <TargetObjectsPage />
-            </MemoryRouter>
-            <ModalContainer />
-          </ModalProvider>
-        </ToastProvider>
-      </QueryClientProvider>,
-    )
+    renderPage()
     fireEvent.click(screen.getByRole('button', { name: tab }))
     fireEvent.change(screen.getByLabelText(en.targetObjects.editor.name), { target: { value: 'Example' } })
     fireEvent.click(screen.getByRole('button', { name: save }))
@@ -68,5 +72,15 @@ describe('TargetObjectsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: en.segmentDetail.modals.showAnyway }))
     await waitFor(() => expect(create).toHaveBeenCalledTimes(2))
     expect(create).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'Example', privacy_zone_confirmed: true }))
+  })
+
+  it('lists only the private objects of the user on request', async () => {
+    const own = { search: '', limit: 100, owner: 'me', visibility_mode: 'private' }
+    renderPage('/objects?own_private=true')
+    await waitFor(() => expect(api.listTargetPlaces).toHaveBeenLastCalledWith(own))
+    expect(api.listTargetRegions).toHaveBeenLastCalledWith(own)
+
+    fireEvent.click(screen.getByRole('checkbox', { name: en.targetObjects.ownPrivate }))
+    await waitFor(() => expect(api.listTargetPlaces).toHaveBeenLastCalledWith({ search: '', limit: 100 }))
   })
 })

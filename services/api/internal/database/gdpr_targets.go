@@ -328,6 +328,10 @@ func deleteUserTargetObjectsTx(ctx context.Context, tx pgx.Tx, userID string, ch
 		recordPurgeFailure("phase2_target_revision_snapshot_creator", err.Error())
 		return fmt.Errorf("GDPR: anonymize target revision snapshot creators: %w", err)
 	}
+	if err := lockOwnedTargetObjectsTx(ctx, tx, userID); err != nil {
+		recordPurgeFailure("phase2_target_objects_lock", err.Error())
+		return fmt.Errorf("GDPR: %w", err)
+	}
 	if _, err := tx.Exec(ctx, `
 		DELETE FROM target_object_search_projection
 		WHERE (object_kind = 'place' AND object_id IN (

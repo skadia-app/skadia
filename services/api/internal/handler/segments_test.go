@@ -1068,7 +1068,7 @@ func TestSegmentHiddenByPrivacyZoneIsGoneForOthers(t *testing.T) {
 		}
 	}
 	check("before, other account", strangerID, false, true, false)
-	if _, hidden, err := h.DB.CreatePrivacyZone(t.Context(), ownerID, "Zone", 47, 7, 50, model.DefaultPrivacyZoneColor, "circle", nil); err != nil || len(hidden) != 1 {
+	if _, hidden, err := h.DB.CreatePrivacyZone(t.Context(), ownerID, "Zone", 47, 7, 50, model.DefaultPrivacyZoneColor, "circle", nil); err != nil || len(hidden.Segments) != 1 {
 		t.Fatalf("CreatePrivacyZone = %v, %v", hidden, err)
 	}
 	check("after, other account", strangerID, false, false, false)

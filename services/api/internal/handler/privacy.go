@@ -30,18 +30,23 @@ func (h *Handler) ListPrivacyZones(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, zones)
 }
 
-// privacyZoneChange is the answer to a saved zone: the zone and the segments
-// that became private because of it.
+// privacyZoneChange is the answer to a saved zone: the zone and what became
+// private because of it.
 type privacyZoneChange struct {
 	*model.PrivacyZone
-	HiddenSegments []model.SegmentRef `json:"hidden_segments"`
+	HiddenSegments []model.SegmentRef      `json:"hidden_segments"`
+	HiddenPlaces   []model.TargetObjectRef `json:"hidden_places"`
+	HiddenRegions  []model.TargetObjectRef `json:"hidden_regions"`
 }
 
-func newPrivacyZoneChange(zone *model.PrivacyZone, hidden []model.SegmentRef) privacyZoneChange {
-	if hidden == nil {
-		hidden = []model.SegmentRef{}
+func newPrivacyZoneChange(zone *model.PrivacyZone, hidden model.ZoneHidden) privacyZoneChange {
+	// Lists, also if they are empty.
+	return privacyZoneChange{
+		PrivacyZone:    zone,
+		HiddenSegments: append([]model.SegmentRef{}, hidden.Segments...),
+		HiddenPlaces:   append([]model.TargetObjectRef{}, hidden.Places...),
+		HiddenRegions:  append([]model.TargetObjectRef{}, hidden.Regions...),
 	}
-	return privacyZoneChange{PrivacyZone: zone, HiddenSegments: hidden}
 }
 
 // writeZoneConfirmationRequired answers a request that would show more people

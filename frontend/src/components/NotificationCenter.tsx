@@ -42,6 +42,7 @@ export interface NotificationItem {
 /** The pages where the user can act on a notification. */
 const NOTIFICATION_LINKS: Record<string, string> = {
   'notifications.privacy.segmentsHidden': '/segments?zone_hidden=true',
+  'notifications.privacy.targetObjectsHidden': '/objects?own_private=true',
 }
 
 function notificationKey({ data }: NotificationItem): string | undefined {

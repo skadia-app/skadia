@@ -442,11 +442,11 @@ func (f *segmentZoneFixture) visibility(t *testing.T, segmentID string) (visibil
 
 func (f *segmentZoneFixture) addZone(t *testing.T, lng, lat float64, radiusM int) (zoneID string, hidden []model.SegmentRef) {
 	t.Helper()
-	zone, hidden, err := f.db.CreatePrivacyZone(t.Context(), f.ownerID, "Zone", lat, lng, radiusM, model.DefaultPrivacyZoneColor, "circle", nil)
+	zone, changed, err := f.db.CreatePrivacyZone(t.Context(), f.ownerID, "Zone", lat, lng, radiusM, model.DefaultPrivacyZoneColor, "circle", nil)
 	if err != nil {
 		t.Fatalf("CreatePrivacyZone: %v", err)
 	}
-	return zone.ID, hidden
+	return zone.ID, changed.Segments
 }
 
 func (f *segmentZoneFixture) updateZone(t *testing.T, zoneID string, update model.PrivacyZoneUpdate) []model.SegmentRef {
@@ -455,7 +455,7 @@ func (f *segmentZoneFixture) updateZone(t *testing.T, zoneID string, update mode
 	if err != nil || zone == nil {
 		t.Fatalf("UpdatePrivacyZone: %v, %v", zone, err)
 	}
-	return hidden
+	return hidden.Segments
 }
 
 func segmentRefIDs(segments []model.SegmentRef) []string {
@@ -484,7 +484,7 @@ func TestGrowingPrivacyZoneHidesSegments(t *testing.T) {
 			if err != nil {
 				t.Fatalf("CreatePrivacyZone: %v", err)
 			}
-			return hidden
+			return hidden.Segments
 		}},
 		{"enlarge", func(t *testing.T, f *segmentZoneFixture) string {
 			zoneID, _ := f.addZone(t, 6.99, 47, 50)
@@ -942,7 +942,7 @@ func TestZoneChangeAndSegmentStepAtTheSameTime(t *testing.T) {
 				if err != nil {
 					t.Errorf("CreatePrivacyZone: %v", err)
 				}
-				done <- hidden
+				done <- hidden.Segments
 			}()
 			waitForBlockedBackend(t, db, tx.Conn().PgConn().PID())
 			if err := tx.Commit(t.Context()); err != nil {
@@ -1002,7 +1002,7 @@ func TestZoneChangeAndSegmentStepAtTheSameTime(t *testing.T) {
 			if err != nil {
 				t.Errorf("CreatePrivacyZone: %v", err)
 			}
-			done <- hidden
+			done <- hidden.Segments
 		}()
 		waitForBlockedBackend(t, db, change)
 		if err := holder.Rollback(t.Context()); err != nil {
@@ -1025,7 +1025,7 @@ func TestZoneChangeAndSegmentStepAtTheSameTime(t *testing.T) {
 			if err != nil {
 				t.Errorf("CreatePrivacyZone: %v", err)
 			}
-			done <- hidden
+			done <- hidden.Segments
 		}()
 		waitForBlockedBackend(t, db, tx.Conn().PgConn().PID())
 		if err := tx.Commit(t.Context()); err != nil {

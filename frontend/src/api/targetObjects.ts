@@ -16,7 +16,17 @@ export type PolygonGeometry = { type: 'Polygon'; coordinates: number[][][] }
 export type MultiPolygonGeometry = { type: 'MultiPolygon'; coordinates: number[][][][] }
 export type TargetGeometry = PointGeometry | PolygonGeometry | MultiPolygonGeometry
 
+/** Names a place or region in answers about something else. */
+export interface TargetObjectRef {
+  kind: 'place' | 'region'
+  id: string
+  name: string
+}
+
 export interface TargetObjectListParams {
+  /** Only objects of the user, also for administrators. */
+  owner?: 'me'
+  visibility_mode?: TargetVisibility
   kinds?: string[]
   bbox?: [number, number, number, number]
   search?: string
@@ -24,7 +34,7 @@ export interface TargetObjectListParams {
   offset?: number
 }
 
-export type TargetCollectionListParams = Omit<TargetObjectListParams, 'bbox'>
+export type TargetCollectionListParams = Omit<TargetObjectListParams, 'bbox' | 'owner'>
 
 export interface TargetPlace {
   id: string
@@ -367,6 +377,8 @@ export function listGovernanceEffectiveTargets(
 
 function targetObjectListQuery(params: TargetObjectListParams): Record<string, string> {
   return cleanQuery({
+    owner: params.owner,
+    visibility_mode: params.visibility_mode,
     kinds: params.kinds?.join(','),
     bbox: params.bbox?.join(','),
     search: params.search,

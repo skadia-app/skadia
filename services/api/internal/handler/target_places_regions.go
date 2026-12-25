@@ -15,31 +15,11 @@ import (
 )
 
 func (h *Handler) ListTargetPlaces(w http.ResponseWriter, r *http.Request) {
-	userID := middleware.GetUserID(r.Context())
-	scopes := h.resolveTargetVisibleScopes(w, r, userID)
-	if scopes == nil && userID != "" {
-		return
-	}
-	visibilityMode, ok := parseTargetVisibilityMode(w, r)
+	params, ok := h.targetObjectListParams(w, r)
 	if !ok {
 		return
 	}
-	includeGeometry, ok := parseTargetIncludeGeometry(w, r)
-	if !ok {
-		return
-	}
-	places, err := h.DB.ListTargetPlaces(r.Context(), model.ListTargetObjectsParams{
-		UserID:                userID,
-		IsAdmin:               middleware.GetIsAdmin(r.Context()),
-		VisibilityMode:        visibilityMode,
-		VisibleAccessScopeIDs: scopes,
-		Kinds:                 splitCSV(r.URL.Query().Get("kinds")),
-		BBox:                  parseTargetBBox(r.URL.Query().Get("bbox")),
-		Search:                r.URL.Query().Get("search"),
-		IncludeGeometry:       includeGeometry,
-		Limit:                 parseIntDefault(r.URL.Query().Get("limit"), 100),
-		Offset:                parseIntDefault(r.URL.Query().Get("offset"), 0),
-	})
+	places, err := h.DB.ListTargetPlaces(r.Context(), params)
 	if handleTargetHandlerErr(w, r, err) {
 		return
 	}
@@ -111,31 +91,11 @@ func (h *Handler) DeleteTargetPlace(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) ListTargetRegions(w http.ResponseWriter, r *http.Request) {
-	userID := middleware.GetUserID(r.Context())
-	scopes := h.resolveTargetVisibleScopes(w, r, userID)
-	if scopes == nil && userID != "" {
-		return
-	}
-	visibilityMode, ok := parseTargetVisibilityMode(w, r)
+	params, ok := h.targetObjectListParams(w, r)
 	if !ok {
 		return
 	}
-	includeGeometry, ok := parseTargetIncludeGeometry(w, r)
-	if !ok {
-		return
-	}
-	regions, err := h.DB.ListTargetRegions(r.Context(), model.ListTargetObjectsParams{
-		UserID:                userID,
-		IsAdmin:               middleware.GetIsAdmin(r.Context()),
-		VisibilityMode:        visibilityMode,
-		VisibleAccessScopeIDs: scopes,
-		Kinds:                 splitCSV(r.URL.Query().Get("kinds")),
-		BBox:                  parseTargetBBox(r.URL.Query().Get("bbox")),
-		Search:                r.URL.Query().Get("search"),
-		IncludeGeometry:       includeGeometry,
-		Limit:                 parseIntDefault(r.URL.Query().Get("limit"), 100),
-		Offset:                parseIntDefault(r.URL.Query().Get("offset"), 0),
-	})
+	regions, err := h.DB.ListTargetRegions(r.Context(), params)
 	if handleTargetHandlerErr(w, r, err) {
 		return
 	}
@@ -204,6 +164,42 @@ func (h *Handler) DeleteTargetRegion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// targetObjectListParams reads the filters of the lists of places and regions.
+func (h *Handler) targetObjectListParams(w http.ResponseWriter, r *http.Request) (params model.ListTargetObjectsParams, ok bool) {
+	userID := middleware.GetUserID(r.Context())
+	scopes := h.resolveTargetVisibleScopes(w, r, userID)
+	if scopes == nil && userID != "" {
+		return params, false
+	}
+	visibilityMode, ok := parseTargetVisibilityMode(w, r)
+	if !ok {
+		return params, false
+	}
+	includeGeometry, ok := parseTargetIncludeGeometry(w, r)
+	if !ok {
+		return params, false
+	}
+	query := r.URL.Query()
+	owner := query.Get("owner")
+	if owner != "" && owner != "me" {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid owner parameter", r.URL.Path)
+		return params, false
+	}
+	return model.ListTargetObjectsParams{
+		UserID:                userID,
+		IsAdmin:               middleware.GetIsAdmin(r.Context()),
+		OnlyOwn:               owner == "me",
+		VisibilityMode:        visibilityMode,
+		VisibleAccessScopeIDs: scopes,
+		Kinds:                 splitCSV(query.Get("kinds")),
+		BBox:                  parseTargetBBox(query.Get("bbox")),
+		Search:                query.Get("search"),
+		IncludeGeometry:       includeGeometry,
+		Limit:                 parseIntDefault(query.Get("limit"), 100),
+		Offset:                parseIntDefault(query.Get("offset"), 0),
+	}, true
 }
 
 func (h *Handler) resolveTargetVisibleScopes(w http.ResponseWriter, r *http.Request, userID string) []string {
