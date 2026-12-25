@@ -597,6 +597,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Skadia no longer stores the access tokens it receives when you sign in with Strava or Google, and the update removes the ones stored before. Signing in this way no longer needs `OAUTH_ENCRYPTION_KEY`: a provider that has a client ID and a client secret is offered after the update even if it was off because that key was missing. Keep the key anyway: it can still be needed to read stored passwords and keys. `GET /api/v1/admin/settings` no longer returns `oauth_encryption_configured`.
 - The update removes stored API keys of AI model roles that no longer exist. No page showed them.
 - Database access for a signed-in account follows two row rules per table: one that allows its rows and one that limits access to them. If the update finds a row rule for this access that Skadia did not install, it stops without changes and says what to do.
+- Registering, listing and removing push devices now use account-bound database permissions. Each registration belongs to exactly one account.
 
 ---
 
