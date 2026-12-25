@@ -24,12 +24,6 @@ func (r *activityRecompute) enrichActivity(ctx context.Context, finalData *model
 			return err
 		}
 	}
-	// With GPS the detection replaces the lifts in one step.
-	if r.scope.doLifts && !finalData.HasGPS {
-		if err := enrichment.ClearLifts(ctx, r.h.DB, r.userID, r.activityID, enrichment.StreamEnrichmentSettings{Bulk: r.bulk, Segments: r.segments, PublishRuleSources: true}); err != nil {
-			return err
-		}
-	}
 	if r.scope.doSpeedSmooth {
 		if err := r.smoothSpeed(ctx, smoothWindow); err != nil {
 			return err
@@ -66,7 +60,7 @@ func (r *activityRecompute) enrichFromTotals(ctx context.Context, finalData *mod
 	if r.h.GraphManager != nil {
 		gr = r.h.GraphManager.Reader()
 	}
-	if r.scope.doStreamEnrichment && finalData.HasGPS {
+	if r.scope.doStreamEnrichment {
 		if err := r.enrichStreams(ctx); err != nil {
 			return err
 		}
@@ -161,7 +155,11 @@ func (r *activityRecompute) enrichGeo(ctx context.Context, finalData *model.Acti
 	} else if err := r.markSourcesReady(ctx, "geo"); err != nil {
 		return err
 	}
-	if !finalData.HasGPS {
+	settled, err := enrichment.SettlePlacesWithoutPositions(ctx, r.h.DB, r.userID, r.activityID)
+	if err != nil {
+		slog.Warn("reprocess: detections without positions", "activity_id", r.activityID, "error", err)
+	}
+	if err != nil || settled {
 		return nil
 	}
 	if r.scope.allScope {

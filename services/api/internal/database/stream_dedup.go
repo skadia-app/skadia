@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // StreamDedupCandidate holds the minimal activity metadata needed for
@@ -13,10 +15,17 @@ type StreamDedupCandidate struct {
 	ActivityID string
 	UserID     string
 	SportType  string
-	HasGPS     bool
 	HasEdits   bool
 	StartedAt  *time.Time
 	EndedAt    *time.Time
+}
+
+func collectStreamDedupCandidates(rows pgx.Rows) ([]StreamDedupCandidate, error) {
+	out, err := pgx.CollectRows(rows, pgx.RowToStructByPos[StreamDedupCandidate])
+	if err != nil {
+		return nil, fmt.Errorf("scan stream dedup candidates: %w", err)
+	}
+	return out, nil
 }
 
 // ListStreamDedupCandidatesBatch returns the next keyset page of activities
@@ -37,7 +46,7 @@ func (db *DB) ListStreamDedupCandidatesBatch(
 
 	var sb strings.Builder
 	sb.WriteString(`
-		SELECT a.id::text, a.user_id::text, a.sport_type, a.has_gps, a.has_edits, a.started_at, a.ended_at
+		SELECT a.id::text, a.user_id::text, a.sport_type, a.has_edits, a.started_at, a.ended_at
 		FROM activities a
 		JOIN users u ON u.id = a.user_id
 		WHERE u.deleted_at IS NULL
@@ -59,17 +68,7 @@ func (db *DB) ListStreamDedupCandidatesBatch(
 	if err != nil {
 		return nil, fmt.Errorf("list stream dedup candidates batch: %w", err)
 	}
-	defer rows.Close()
-
-	out := make([]StreamDedupCandidate, 0, batchSize)
-	for rows.Next() {
-		var c StreamDedupCandidate
-		if err := rows.Scan(&c.ActivityID, &c.UserID, &c.SportType, &c.HasGPS, &c.HasEdits, &c.StartedAt, &c.EndedAt); err != nil {
-			return nil, fmt.Errorf("scan stream dedup candidate: %w", err)
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
+	return collectStreamDedupCandidates(rows)
 }
 
 // GetStreamDedupCandidatesByIDs fetches explicit activity candidates ordered
@@ -86,7 +85,7 @@ func (db *DB) GetStreamDedupCandidatesByIDs(
 
 	var sb strings.Builder
 	sb.WriteString(`
-		SELECT a.id::text, a.user_id::text, a.sport_type, a.has_gps, a.has_edits, a.started_at, a.ended_at
+		SELECT a.id::text, a.user_id::text, a.sport_type, a.has_edits, a.started_at, a.ended_at
 		FROM activities a
 		JOIN users u ON u.id = a.user_id
 		WHERE a.id = ANY($1::uuid[])
@@ -103,17 +102,7 @@ func (db *DB) GetStreamDedupCandidatesByIDs(
 	if err != nil {
 		return nil, fmt.Errorf("get stream dedup candidates by ids: %w", err)
 	}
-	defer rows.Close()
-
-	out := make([]StreamDedupCandidate, 0, len(activityIDs))
-	for rows.Next() {
-		var c StreamDedupCandidate
-		if err := rows.Scan(&c.ActivityID, &c.UserID, &c.SportType, &c.HasGPS, &c.HasEdits, &c.StartedAt, &c.EndedAt); err != nil {
-			return nil, fmt.Errorf("scan stream dedup candidate: %w", err)
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
+	return collectStreamDedupCandidates(rows)
 }
 
 // CountActivityStreamDuplicates counts total rows and extra duplicate-timestamp

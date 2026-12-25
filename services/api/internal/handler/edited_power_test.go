@@ -1,12 +1,14 @@
 package handler
 
 import (
+	"errors"
 	"math"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/editor"
 )
 
 // Average, maximum and normalized power, variability index and efficiency
@@ -123,7 +125,8 @@ func TestEditedActivityPower(t *testing.T) {
 		}
 	})
 
-	// Without a readable window the stored totals stay, the rest is recalculated.
+	// Without a readable window the stored totals stay and climbs and intervals
+	// are not detected. The rest is recalculated.
 	t.Run("unreadable trim", func(t *testing.T) {
 		id := f.importedFile(t, "tcx", powerTCXFile(watts))
 		f.postEdit(t, "trim", id, map[string]string{"trim_start": cut.Format(time.RFC3339)})
@@ -132,7 +135,9 @@ func TestEditedActivityPower(t *testing.T) {
 			t.Fatal(err)
 		}
 		spoil(t, id)
-		recompute(t, id)
+		if _, err := f.h.recomputeStreamDerived(t.Context(), database.DerivedRecomputeItem{ActivityID: id}, f.userID); !errors.Is(err, editor.ErrInvalidEditWindow) {
+			t.Errorf("error = %v, want that of the window", err)
+		}
 		if got := stored(t, id); got != (power{210, 222, -1, -1}) {
 			t.Errorf("power = %+v, want the stored totals and no variability index", got)
 		}

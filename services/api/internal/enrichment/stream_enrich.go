@@ -12,7 +12,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
 // EnrichmentStreamPoint is a single row from activity_streams loaded once and
@@ -304,6 +303,11 @@ func allStreamEnabled() StreamEnrichmentSettings {
 //   - ascents   → enrichStreamAscents   (climb detection)
 //   - intervals → enrichStreamIntervals (interval detection)
 //
+// Lifts and stops need positions. For an activity without GPS every result that
+// needs them is removed instead, also those of other detections
+// (settleWithoutPositions); ascents and intervals are detected all the same. A
+// multisport parent has no recording of its own and is left alone.
+//
 // Lifts read the stored stream. When the lifts module ran, the governed
 // totals are re-evaluated (database.TotalsOptions.ExistingOnly); stops,
 // ascents and intervals then read the effective stream
@@ -318,6 +322,25 @@ func allStreamEnabled() StreamEnrichmentSettings {
 func RunStreamEnrichment(ctx context.Context, db *database.DB, userID, activityID string, settings StreamEnrichmentSettings) error {
 	slog.Info("running stream enrichment (Go SQL)", "activity_id", activityID)
 
+	// The activity is gone if it was deleted meanwhile: the post-commit
+	// fusion-cleanup goroutine outlives its request.
+	act, parent, err := detectionTarget(ctx, db, userID, activityID)
+	if err != nil {
+		return err
+	}
+	if act == nil || parent {
+		return nil
+	}
+	var moduleErr error
+	if !act.HasGPS {
+		if err := settleWithoutPositions(ctx, db, userID, activityID, settings, positionSources); err != nil {
+			slog.Warn("stream enrichment: results that need positions were not all removed", "activity_id", activityID, "error", err)
+			if settings.FailOnModuleError {
+				moduleErr = err
+			}
+		}
+	}
+
 	// Load activity_streams ONCE — decompression happens here, not per module.
 	stream, err := getEnrichmentStream(ctx, db, userID, activityID)
 	if err != nil {
@@ -325,130 +348,123 @@ func RunStreamEnrichment(ctx context.Context, db *database.DB, userID, activityI
 			"activity_id", activityID,
 			"error", err,
 		)
-		return err
+		return errors.Join(moduleErr, err)
 	}
 	if len(stream) == 0 {
 		slog.Debug("stream enrichment: empty stream, nothing to do", "activity_id", activityID)
-		return nil
+		if act.HasGPS {
+			return nil
+		}
+		return errors.Join(moduleErr, settleWithoutPoints(ctx, db, userID, activityID, settings))
 	}
 
-	// Skip stream enrichment for water-category sports (diving, swimming, etc.).
-	// Ascent detection, stop detection, and interval detection all rely on
-	// altitude/speed data that is meaningless or zero underwater.
-	//
-	// Note: db.GetActivity returns (nil, nil) when the row is not found
-	// (cf. pgx.ErrNoRows branch). Guard against nil here — the post-commit
-	// fusion-cleanup goroutine outlives the request and can race with test
-	// teardown or source-activity deletion.
-	act, err := db.GetActivity(ctx, activityID)
-	if err != nil {
-		return err
-	}
-	if act == nil {
-		return nil
-	}
-	if def, ok := sport.GetSportDef(act.SportType); ok && def.CategoryKey == "water" {
+	if isWaterSport(act.SportType) {
 		slog.Debug("stream enrichment: skipping for water sport",
 			"activity_id", activityID,
 			"sport_type", act.SportType,
 		)
-		if settings.ReplaceLifts {
+		if settings.ReplaceLifts && act.HasGPS {
 			return ClearLifts(ctx, db, userID, activityID, settings)
 		}
-		return nil
+		return moduleErr
 	}
-	var moduleErr error
 	var completed []string
-	publish := func() error {
-		if settings.PublishRuleSources {
-			return db.SetRuleSourcesUnavailable(ctx, userID, activityID, false, completed...)
-		}
-		return nil
-	}
-
-	// Lift detection reads the stored (raw) stream: it must not depend on
-	// value decisions. Its result is a check input, so the
-	// totals are re-evaluated before the other modules read the effective
-	// stream.
-	if settings.EnableLiftDetection {
-		if settings.PublishRuleSources {
-			if err := db.SetRuleSourcesUnavailable(ctx, userID, activityID, true, "totals"); err != nil {
-				return err
-			}
-		}
-		lifts, liftErr := enrichStreamLiftsOpts(ctx, db, userID, activityID, stream, settings.liftRun())
-		if liftErr != nil {
-			slog.Warn("stream enrichment module failed", "module", "lifts", "activity_id", activityID, "error", liftErr)
-			if settings.FailOnModuleError {
-				moduleErr = fmt.Errorf("stream enrichment module lifts: %w", liftErr)
-			}
-		}
-		if err := recheckTotalsAfterLifts(ctx, db, userID, activityID, settings); err != nil {
+	if act.HasGPS {
+		lifts, liftErr, err := runLiftModule(ctx, db, userID, activityID, stream, settings)
+		moduleErr = errors.Join(moduleErr, liftErr)
+		if err != nil {
 			return errors.Join(moduleErr, err)
 		}
-		completed = append(completed, "totals")
-		if lifts.detected && liftErr == nil {
-			completed = append(completed, "lift")
-		}
-	} else if settings.ReplaceLifts {
-		if err := ClearLifts(ctx, db, userID, activityID, settings); err != nil {
-			slog.Warn("stream enrichment module failed", "module", "lifts", "activity_id", activityID, "error", err)
-			if settings.FailOnModuleError {
-				moduleErr = fmt.Errorf("stream enrichment module lifts: %w", err)
-			}
-		}
-	} else {
-		slog.Debug("stream enrichment module disabled, skipping",
-			"module", "lifts",
-			"activity_id", activityID,
-		)
+		completed = lifts
 	}
+	detected, detectErr := runEffectiveModules(ctx, db, userID, act, stream, settings)
+	completed = append(completed, detected...)
+	return errors.Join(moduleErr, detectErr, publishDetections(ctx, db, userID, activityID, settings, completed...))
+}
 
-	type module struct {
+// runLiftModule detects the lifts, or removes them if the detection is switched
+// off and settings.ReplaceLifts asks for it. It returns the rule sources that
+// are complete. A failed module is in moduleErr; err ends the enrichment.
+//
+// Lift detection reads the stored (raw) stream: it must not depend on value
+// decisions. Its result is a check input, so the totals are re-evaluated before
+// the other modules read the effective stream.
+func runLiftModule(ctx context.Context, db *database.DB, userID, activityID string, stream []EnrichmentStreamPoint, settings StreamEnrichmentSettings) (completed []string, moduleErr, err error) {
+	failed := func(err error) error {
+		slog.Warn("stream enrichment module failed", "module", "lifts", "activity_id", activityID, "error", err)
+		if !settings.FailOnModuleError {
+			return nil
+		}
+		return fmt.Errorf("stream enrichment module lifts: %w", err)
+	}
+	if !settings.EnableLiftDetection {
+		if !settings.ReplaceLifts {
+			slog.Debug("stream enrichment module disabled, skipping", "module", "lifts", "activity_id", activityID)
+			return nil, nil, nil
+		}
+		if err := ClearLifts(ctx, db, userID, activityID, settings); err != nil {
+			moduleErr = failed(err)
+		}
+		return nil, moduleErr, nil
+	}
+	if settings.PublishRuleSources {
+		if err := db.SetRuleSourcesUnavailable(ctx, userID, activityID, true, "totals"); err != nil {
+			return nil, nil, err
+		}
+	}
+	lifts, liftErr := enrichStreamLiftsOpts(ctx, db, userID, activityID, stream, settings.liftRun())
+	if liftErr != nil {
+		moduleErr = failed(liftErr)
+	}
+	if err := recheckTotalsAfterLifts(ctx, db, userID, activityID, settings); err != nil {
+		return nil, moduleErr, err
+	}
+	completed = []string{"totals"}
+	if lifts.detected && liftErr == nil {
+		completed = append(completed, "lift")
+	}
+	return completed, moduleErr, nil
+}
+
+// runEffectiveModules runs the modules that read the effective stream and
+// returns the rule sources that are complete.
+func runEffectiveModules(ctx context.Context, db *database.DB, userID string, act *model.Activity, stream []EnrichmentStreamPoint, settings StreamEnrichmentSettings) (completed []string, err error) {
+	modules := []struct {
 		name                 string
 		enabled              bool
+		needsPositions       bool // settleWithoutPositions stands in for it without GPS
 		alwaysPropagateError bool
 		fn                   func(context.Context, *database.DB, string, string, []EnrichmentStreamPoint) error
-	}
-	modules := []module{
-		{name: "stops", enabled: settings.EnableStopDetection, fn: enrichStreamStops},
+	}{
+		{name: "stops", enabled: settings.EnableStopDetection, needsPositions: true, fn: enrichStreamStops},
 		{name: "ascents", enabled: settings.EnableAscentDetection, fn: enrichStreamAscents},
 		{name: "intervals", enabled: settings.EnableIntervalDetection, alwaysPropagateError: true, fn: enrichStreamIntervals},
 	}
-
-	var effective []EnrichmentStreamPoint
-	if settings.EnableStopDetection || settings.EnableAscentDetection || settings.EnableIntervalDetection {
-		effective, err = effectiveEnrichmentStream(ctx, db, activityID, stream)
-		if err != nil {
-			slog.Warn("stream enrichment: failed to load effective stream, skipping stops, ascents and intervals",
-				"activity_id", activityID,
-				"error", err,
-			)
-			return errors.Join(moduleErr, err, publish())
-		}
+	if !settings.EnableStopDetection && !settings.EnableAscentDetection && !settings.EnableIntervalDetection {
+		slog.Debug("stream enrichment: stops, ascents and intervals disabled, skipping", "activity_id", act.ID)
+		return nil, nil
+	}
+	effective, err := effectiveEnrichmentStream(ctx, db, act.ID, stream)
+	if err != nil {
+		slog.Warn("stream enrichment: failed to load effective stream, skipping stops, ascents and intervals",
+			"activity_id", act.ID, "error", err)
+		return nil, err
 	}
 
+	var errs []error
 	for _, m := range modules {
-		if !m.enabled {
-			slog.Debug("stream enrichment module disabled, skipping",
-				"module", m.name,
-				"activity_id", activityID,
-			)
+		if !m.enabled || m.needsPositions && !act.HasGPS {
+			slog.Debug("stream enrichment module skipped", "module", m.name, "activity_id", act.ID)
 			continue
 		}
-		if err := m.fn(ctx, db, userID, activityID, effective); err != nil {
-			slog.Warn("stream enrichment module failed",
-				"module", m.name,
-				"activity_id", activityID,
-				"error", err,
-			)
+		if err := m.fn(ctx, db, userID, act.ID, effective); err != nil {
+			slog.Warn("stream enrichment module failed", "module", m.name, "activity_id", act.ID, "error", err)
 			if settings.FailOnModuleError || m.alwaysPropagateError {
-				moduleErr = errors.Join(moduleErr, fmt.Errorf("stream enrichment module %s: %w", m.name, err))
+				errs = append(errs, fmt.Errorf("stream enrichment module %s: %w", m.name, err))
 			}
 			continue
 		}
 		completed = append(completed, m.name)
 	}
-
-	return errors.Join(moduleErr, publish())
+	return completed, errors.Join(errs...)
 }

@@ -33,8 +33,9 @@ import (
 // recheck_totals); the job runs it first (database.RecheckQueuedTotals) and
 // recomputes the derived results only when the row asks for them or the
 // re-check changed the totals. The re-check records that in its own
-// transaction and the recompute never writes the governed totals or runs
-// lift detection, so the job never queues itself again.
+// transaction and the recompute never runs lift detection, so the job never
+// queues itself again. It checks the totals only when it removes lifts left over
+// in an activity without GPS.
 //
 // A trim or split also asks for a rebuild of the track and of what follows from
 // it (rebuildTrackResults), including the lifts. That request ends only when
@@ -461,8 +462,9 @@ func (h *Handler) storeLapPower(ctx context.Context, activityID string, recordin
 // original. A deleted activity and one of another user need nothing, a
 // multisport parent only what it lacks from its legs and its own training load.
 // Only an item with RebuildTrackAt first rebuilds the track and what follows
-// from it, including the lifts (rebuildTrackResults); any other never writes
-// the governed totals and never runs lift detection.
+// from it, including the lifts (rebuildTrackResults); any other never runs lift
+// detection and checks the governed totals only after removing lifts left over
+// in an activity without GPS.
 func (h *Handler) recomputeStreamDerived(ctx context.Context, it database.DerivedRecomputeItem, userID string) (streamDerivedResult, error) {
 	var res streamDerivedResult
 	activityID := it.ActivityID
@@ -513,14 +515,12 @@ func (h *Handler) recomputeStreamDerived(ctx context.Context, it database.Derive
 			return res, err
 		}
 	}
-	if act.HasGPS {
-		segments, moduleErrs, err := h.recomputeFromPoints(ctx, act)
-		if err != nil {
-			return res, err
-		}
-		res.SegmentIDs = append(res.SegmentIDs, segments...)
-		errs = append(errs, moduleErrs...)
+	segments, moduleErrs, err := h.recomputeFromPoints(ctx, act, it.Bulk)
+	if err != nil {
+		return res, err
 	}
+	res.SegmentIDs = append(res.SegmentIDs, segments...)
+	errs = append(errs, moduleErrs...)
 
 	if err := h.recomputePointTotals(ctx, act); err != nil {
 		errs = append(errs, fmt.Errorf("totals of the points: %w", err))
@@ -540,13 +540,16 @@ func (h *Handler) recomputeStreamDerived(ctx context.Context, it database.Derive
 // recomputeFromPoints detects climbs, stops, intervals, segment efforts and laps
 // again. It returns the segments the activity had efforts on and the errors of
 // single results; err means that nothing was recomputed.
-func (h *Handler) recomputeFromPoints(ctx context.Context, act *model.Activity) (segmentIDs []string, moduleErrs []error, err error) {
+func (h *Handler) recomputeFromPoints(ctx context.Context, act *model.Activity, bulk bool) (segmentIDs []string, moduleErrs []error, err error) {
 	activityID, userID := act.ID, act.UserID
 	// The load is not marked: the stored one goes on counting until the new
 	// one replaces it, also if no attempt succeeds. After a change of the
 	// values it is closer to the truth than a day without load.
-	if err := h.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, true,
-		"ascents", "intervals", "stops", "segments", "laps"); err != nil {
+	pending := []string{"stops", "segments", "laps"}
+	if act.HasGPS {
+		pending = append(pending, "ascents", "intervals")
+	}
+	if err := h.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, true, pending...); err != nil {
 		return nil, nil, err
 	}
 	userSettings, err := h.DB.GetEnrichmentSettings(ctx, userID)
@@ -557,21 +560,31 @@ func (h *Handler) recomputeFromPoints(ctx context.Context, act *model.Activity) 
 	if userSettings != nil {
 		streamSettings = enrichment.StreamSettingsFromModel(userSettings)
 	}
+	if !act.HasGPS {
+		// A detection that does not run must not block a source for good.
+		if err := h.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, true, streamSettings.PointSources(act.SportType)...); err != nil {
+			return nil, nil, err
+		}
+	}
 	// Lifts are a check input, not a derived result: running them
 	// would re-evaluate the totals and could queue this recompute again.
 	// Only a rebuild of the track runs them, once.
 	streamSettings.EnableLiftDetection = false
+	// Lifts left over in an activity without GPS are removed. What follows from
+	// the totals is recomputed below.
+	streamSettings.DerivedFollows = true
+	streamSettings.Bulk = bulk
 	streamSettings.PublishRuleSources = true
 	streamSettings.FailOnModuleError = true
 	streamSettings.SkipGearRefresh = true
 	streamSettings.ForceDisableOSMSnap = h.featureNotAvailableReasonWithContext(ctx, capabilities.KeyOSMLiftSnap) != ""
-	if err := enrichment.RunStreamEnrichment(ctx, h.DB, userID, activityID, streamSettings); err != nil {
-		moduleErrs = append(moduleErrs, fmt.Errorf("stream enrichment: %w", err))
-	}
-
+	// Without GPS the enrichment already removes the efforts.
 	segmentIDs, err = h.DB.GetAffectedSegmentIDs(ctx, activityID, false)
 	if err != nil {
 		moduleErrs = append(moduleErrs, err)
+	}
+	if err := enrichment.RunStreamEnrichment(ctx, h.DB, userID, activityID, streamSettings); err != nil {
+		moduleErrs = append(moduleErrs, fmt.Errorf("stream enrichment: %w", err))
 	}
 	if err := MatchActivitySegments(ctx, h.DB, activityID, userID); err != nil {
 		moduleErrs = append(moduleErrs, err)

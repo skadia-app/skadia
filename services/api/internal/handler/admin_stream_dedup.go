@@ -738,21 +738,17 @@ func (h *Handler) applyStreamDedupActivity(
 		recomputeCtx, cancel := context.WithTimeout(context.Background(), streamDedupRecomputeTimeout)
 		defer cancel()
 
-		effectiveHasGPS := cand.HasGPS
 		var recomputeErrs []error
 		if conflictItem.ConflictGroups > 0 && hasGPSConflictColumn(conflictItem.Columns) {
-			hasGPS, trackErr := h.DB.RebuildActivityTrack(recomputeCtx, cand.ActivityID)
+			_, trackErr := h.DB.RebuildActivityTrack(recomputeCtx, cand.ActivityID)
 			if trackErr != nil {
 				slog.Warn("stream dedup: rebuild activity track and privacy mask failed",
 					"job_id", jobID, "activity_id", cand.ActivityID, "error", trackErr)
 				recomputeErrs = append(recomputeErrs, fmt.Errorf("rebuild track: %w", trackErr))
-			} else {
-				effectiveHasGPS = hasGPS
-				if hmErr := h.DB.RebuildActivityHeatmapAtomic(recomputeCtx, cand.UserID, cand.ActivityID); hmErr != nil {
-					slog.Warn("stream dedup: rebuild heatmap after GPS conflict failed",
-						"job_id", jobID, "activity_id", cand.ActivityID, "error", hmErr)
-					recomputeErrs = append(recomputeErrs, fmt.Errorf("rebuild heatmap: %w", hmErr))
-				}
+			} else if hmErr := h.DB.RebuildActivityHeatmapAtomic(recomputeCtx, cand.UserID, cand.ActivityID); hmErr != nil {
+				slog.Warn("stream dedup: rebuild heatmap after GPS conflict failed",
+					"job_id", jobID, "activity_id", cand.ActivityID, "error", hmErr)
+				recomputeErrs = append(recomputeErrs, fmt.Errorf("rebuild heatmap: %w", hmErr))
 			}
 		}
 
@@ -763,7 +759,7 @@ func (h *Handler) applyStreamDedupActivity(
 				"job_id", jobID, "activity_id", cand.ActivityID, "error", err)
 			recomputeErrs = append(recomputeErrs, fmt.Errorf("apply totals: %w", err))
 		}
-		if err := h.recomputeDerivedFromStoredStreams(recomputeCtx, cand.ActivityID, cand.UserID, cand.SportType, effectiveHasGPS, segments); err != nil {
+		if err := h.recomputeDerivedFromStoredStreams(recomputeCtx, cand.ActivityID, cand.UserID, cand.SportType, segments); err != nil {
 			recomputeErrs = append(recomputeErrs, err)
 		}
 		if len(recomputeErrs) > 0 {

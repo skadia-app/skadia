@@ -96,7 +96,7 @@ func TestStreamDedupApply_Reevaluates(t *testing.T) {
 		INSERT INTO activity_streams SELECT * FROM activity_streams
 		WHERE activity_id = $1 AND time = $2`, id, rvtStart.Add(600*time.Second))
 
-	cand := database.StreamDedupCandidate{ActivityID: id, UserID: e.userID, SportType: "hiking", HasGPS: true}
+	cand := database.StreamDedupCandidate{ActivityID: id, UserID: e.userID, SportType: "hiking"}
 	var report StreamDedupReport
 	rewritten, ok := e.h.applyStreamDedupActivity(e.ctx, "synthetic-job", cand, activityutil.ConflictSkip, &report, nil)
 	if !rewritten || !ok {

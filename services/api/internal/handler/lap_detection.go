@@ -7,6 +7,7 @@ import (
 	"sort"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/geo"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -34,7 +35,11 @@ type lapBoundary struct {
 // DetectAndStoreLaps replaces the activity's detected laps with the result of
 // DetectLaps on the effective GPS stream (windowed for derived activities).
 // It is a no-op when the user disabled lap detection: existing rows are kept.
+// Without GPS there are no laps, whatever the setting.
 func DetectAndStoreLaps(ctx context.Context, db *database.DB, activityID, userID string) error {
+	if settled, err := enrichment.SettleWithoutPositions(ctx, db, userID, activityID, "laps"); err != nil || settled {
+		return err
+	}
 	if err := db.SetRuleSourcesUnavailable(ctx, userID, activityID, true, "laps"); err != nil {
 		return err
 	}

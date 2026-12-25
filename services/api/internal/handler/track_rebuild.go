@@ -15,7 +15,7 @@ import (
 // rebuildTrackResults renews what follows from the part of the recording the
 // activity shows: the track, the heatmap, the places, the surfaces and the
 // lifts. Results that no later step replaces are removed first, because they
-// can come from points that are no longer shown. Without a track that is all.
+// can come from points that are no longer shown.
 // Lifts the user confirmed stay confirmed if the detection finds them again.
 //
 // The caller holds the activity's post-process lock and recalculates the other
@@ -51,26 +51,17 @@ func (h *Handler) rebuildTrackResults(ctx context.Context, it database.DerivedRe
 	}
 	step("heatmap", h.DB.RebuildActivityHeatmapAtomic(ctx, userID, activityID))
 	step("lifts", r.rebuildLifts(ctx, act))
-	if !act.HasGPS {
-		err := h.DB.RetireActivitySegments(ctx, userID, activityID)
-		if err == nil {
-			err = r.markSourcesReady(ctx, "segments", "laps")
-		}
-		step("segments", err)
-	}
 
 	err = enrichment.RefreshImportLocations(ctx, h.DB, userID, activityID, storedEnrichmentData(act), h.Stage1Deps)
 	if err == nil {
 		err = r.markSourcesReady(ctx, "geo")
 	}
 	step("locations", err)
-	if act.HasGPS {
-		var gr routing.GraphReader
-		if h.GraphManager != nil {
-			gr = h.GraphManager.Reader()
-		}
-		step("places", enrichment.RunImportGeo(ctx, h.DB, userID, activityID, act.SportType, act.IsVirtual, gr))
+	var gr routing.GraphReader
+	if h.GraphManager != nil {
+		gr = h.GraphManager.Reader()
 	}
+	step("places", enrichment.RunImportGeo(ctx, h.DB, userID, activityID, act.SportType, act.IsVirtual, gr))
 	step("countries", h.DB.RefreshActivityVisitedCountries(ctx, activityID))
 	return act, segments, errors.Join(errs...)
 }

@@ -101,26 +101,18 @@ func (s *Service) afterImportRules(ctx context.Context, before *model.Activity, 
 func (s *Service) matchImported(ctx context.Context, a *model.Activity) error {
 	ctx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
+	settled, err := enrichment.SettleWithoutPositions(ctx, s.DB, a.UserID, a.ID, "segments", "laps")
+	if err != nil {
+		slog.Warn("import without positions", "activity_id", a.ID, "reason", importdiag.LogReason(err))
+	}
+	if settled {
+		return nil
+	}
 	if err := s.DB.SetRuleSourcesUnavailable(ctx, a.UserID, a.ID, true, "segments", "laps"); err != nil {
 		return err
 	}
 	var matchErr, lapErr error
-	if !a.HasGPS {
-		matchErr = s.DB.RetireActivitySegments(ctx, a.UserID, a.ID)
-		if matchErr == nil {
-			matchErr = s.DB.SetRuleSourcesUnavailable(ctx, a.UserID, a.ID, false, "segments")
-		}
-		enabled, err := s.DB.LapDetectionEnabled(ctx, a.UserID)
-		if err != nil {
-			return err
-		}
-		if enabled {
-			lapErr = s.DB.ReplaceDetectedLaps(ctx, a.UserID, a.ID, nil)
-			if lapErr == nil {
-				lapErr = s.DB.SetRuleSourcesUnavailable(ctx, a.UserID, a.ID, false, "laps")
-			}
-		}
-	} else if s.SegmentMatcher != nil {
+	if s.SegmentMatcher != nil {
 		matchErr, lapErr = s.SegmentMatcher(ctx, a)
 	} else {
 		slog.Warn("no segment matcher configured", "activity_id", a.ID)
@@ -146,40 +138,30 @@ func (s *Service) deriveImported(ctx context.Context, a *model.Activity, data *m
 	} else if err := s.DB.SetRuleSourcesUnavailable(ctx, user, id, false, "geo"); err != nil {
 		return nil, err
 	}
-	if a.HasGPS {
-		settings, err := s.DB.GetEnrichmentSettings(ctx, user)
-		if err == nil {
-			stream := enrichment.StreamSettingsFromModel(settings)
-			stream.DerivedFollows = true
-			stream.ReplaceLifts = true
-			stream.FailOnModuleError = true
-			stream.SkipGearRefresh = true
-			stream.PublishRuleSources = true
-			err = enrichment.RunStreamEnrichment(ctx, s.DB, user, id, stream)
-		}
-		if err != nil {
-			slog.Warn("import stream enrichment failed", "activity_id", id, "reason", importdiag.LogReason(err))
-		}
-		geoErr := enrichment.RunImportGeo(ctx, s.DB, user, id, a.SportType, a.IsVirtual, s.graphReader())
-		countriesErr := s.DB.RefreshActivityVisitedCountries(ctx, id)
-		if err := errors.Join(geoErr, countriesErr); err != nil {
-			slog.Warn("import geo failed", "activity_id", id, "reason", importdiag.LogReason(err))
-		}
-	} else {
-		// The recording can replace one with GPS.
-		if err := enrichment.ClearLifts(ctx, s.DB, user, id, enrichment.StreamEnrichmentSettings{DerivedFollows: true, PublishRuleSources: true}); err != nil {
-			slog.Warn("clear lifts of import", "activity_id", id, "reason", importdiag.LogReason(err))
-		}
-		if err := s.DB.RefreshActivityVisitedCountries(ctx, id); err != nil {
-			slog.Warn("refresh visited countries", "activity_id", id, "reason", importdiag.LogReason(err))
-		}
+	settings, err := s.DB.GetEnrichmentSettings(ctx, user)
+	if err == nil {
+		stream := enrichment.StreamSettingsFromModel(settings)
+		stream.DerivedFollows = true
+		stream.ReplaceLifts = true
+		stream.FailOnModuleError = true
+		stream.SkipGearRefresh = true
+		stream.PublishRuleSources = true
+		err = enrichment.RunStreamEnrichment(ctx, s.DB, user, id, stream)
+	}
+	if err != nil {
+		slog.Warn("import stream enrichment failed", "activity_id", id, "reason", importdiag.LogReason(err))
+	}
+	geoErr := enrichment.RunImportGeo(ctx, s.DB, user, id, a.SportType, a.IsVirtual, s.graphReader())
+	countriesErr := s.DB.RefreshActivityVisitedCountries(ctx, id)
+	if err := errors.Join(geoErr, countriesErr); err != nil {
+		slog.Warn("import geo failed", "activity_id", id, "reason", importdiag.LogReason(err))
 	}
 	if initial {
 		if err := enrichment.RunAutoTitle(ctx, s.DB, user, id); err != nil {
 			slog.Warn("generate import title", "activity_id", id, "reason", importdiag.LogReason(err))
 		}
 	}
-	a, err := s.reloadImported(ctx, user, id)
+	a, err = s.reloadImported(ctx, user, id)
 	if err != nil {
 		return nil, err
 	}

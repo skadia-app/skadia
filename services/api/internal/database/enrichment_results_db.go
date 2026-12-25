@@ -2,7 +2,10 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -179,23 +182,86 @@ func (db *DB) DeleteActivityStops(ctx context.Context, activityID string) error 
 // their own way out.
 func (db *DB) ClearTrackResults(ctx context.Context, userID, activityID string) error {
 	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
-		var one int
-		if err := tx.QueryRow(ctx, `SELECT 1 FROM activities WHERE id = $1 AND user_id = $2 FOR NO KEY UPDATE`, activityID, userID).Scan(&one); err != nil {
-			return fmt.Errorf("clear track results: %w", err)
+		if err := lockForResultsTx(ctx, tx, userID, activityID); err != nil {
+			return err
 		}
 		if err := clearHiddenLiftsTx(ctx, tx, userID, activityID); err != nil {
 			return err
 		}
-		for _, table := range []string{
-			"activity_climbs", "activity_stops", "activity_intervals", "activity_detected_laps",
-			"activity_geo_tags", "activity_enrichments", "activity_enrichment_meta",
-		} {
-			if _, err := tx.Exec(ctx, `DELETE FROM `+table+` WHERE activity_id = $1`, activityID); err != nil {
-				return fmt.Errorf("clear %s: %w", table, err)
-			}
-		}
-		return nil
+		tables := slices.Concat(slices.Collect(maps.Values(positionResultTables))...)
+		return deleteResultsTx(ctx, tx, activityID, append(tables, pointResultTables...))
 	})
+}
+
+// positionResultTables hold the results a detection derives from the positions
+// of an activity, by the rule source they feed, pointResultTables those that need
+// only its other points. Lifts and segment efforts have their own way out.
+var (
+	positionResultTables = map[string][]string{
+		"stops":    {"activity_stops"},
+		"laps":     {"activity_detected_laps"},
+		"summits":  {"activity_geo_tags"},
+		"borders":  {"activity_geo_tags"},
+		"surfaces": {"activity_enrichments", "activity_enrichment_meta"},
+	}
+	pointResultTables = []string{"activity_climbs", "activity_intervals"}
+)
+
+// ClearPositionResults removes the results that feed the given rule sources
+// (positionResultTables) from an activity of the user without GPS. It reports
+// false and removes nothing if the activity is gone or has GPS by now: a
+// recording that replaced the earlier one keeps its results.
+func (db *DB) ClearPositionResults(ctx context.Context, userID, activityID string, sources ...string) (cleared bool, err error) {
+	var tables []string
+	for _, source := range sources {
+		found, ok := positionResultTables[source]
+		if !ok {
+			return false, fmt.Errorf("clear results of activity: %q has no result table", source)
+		}
+		tables = append(tables, found...)
+	}
+	err = pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		var hasGPS bool
+		err := tx.QueryRow(ctx, `SELECT has_gps FROM activities WHERE id = $1 AND user_id = $2 FOR NO KEY UPDATE`, activityID, userID).Scan(&hasGPS)
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && hasGPS {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("clear results of activity: %w", err)
+		}
+		cleared = true
+		return deleteResultsTx(ctx, tx, activityID, tables)
+	})
+	return cleared && err == nil, err
+}
+
+// ClearPointResults removes the climbs and intervals of an activity of the user.
+func (db *DB) ClearPointResults(ctx context.Context, userID, activityID string) error {
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		if err := lockForResultsTx(ctx, tx, userID, activityID); err != nil {
+			return err
+		}
+		return deleteResultsTx(ctx, tx, activityID, pointResultTables)
+	})
+}
+
+func lockForResultsTx(ctx context.Context, tx pgx.Tx, userID, activityID string) error {
+	var one int
+	if err := tx.QueryRow(ctx, `SELECT 1 FROM activities WHERE id = $1 AND user_id = $2 FOR NO KEY UPDATE`, activityID, userID).Scan(&one); err != nil {
+		return fmt.Errorf("clear results of activity: %w", err)
+	}
+	return nil
+}
+
+func deleteResultsTx(ctx context.Context, tx pgx.Tx, activityID string, tables []string) error {
+	tables = slices.Clone(tables)
+	slices.Sort(tables)
+	for _, table := range slices.Compact(tables) {
+		if _, err := tx.Exec(ctx, `DELETE FROM `+table+` WHERE activity_id = $1`, activityID); err != nil {
+			return fmt.Errorf("clear %s: %w", table, err)
+		}
+	}
+	return nil
 }
 
 // clearHiddenLiftsTx removes the lifts outside the shown part of an activity, or
