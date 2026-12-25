@@ -36,7 +36,7 @@ func TestBuildFilterSQLWrapsEveryCondition(t *testing.T) {
 	clause, _ := buildFilterSQL(model.ActivityFilters{
 		HasLocation:    &hasLocation,
 		IsIndoor:       &isIndoor,
-		ExcludeDevices: []string{"device-a"},
+		ExcludeDevices: []uuid.UUID{uuid.New()},
 	}, 1)
 
 	want := "AND (is_indoor = $2) AND (location_lat IS NOT NULL AND location_lng IS NOT NULL) AND ((recording_device_id IS NULL"

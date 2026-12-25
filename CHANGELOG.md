@@ -507,6 +507,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The map layer with visited stops counts a place once per activity, also if several devices recorded the stop or you came back on the same trip.
 - A workout counts an activity once, also if several devices recorded it, and finds it by the workout of any of its parts or devices. The list of its activities leads to the whole activity.
 - The assistant counts summits, food stops and other places once per activity, also if several devices recorded them, and names the title and the date of the whole activity. A place whose name differs between recordings is one place. Groups by year, sport or place now respect the filter for the country.
+- `GET /api/v1/activities` answers `400` instead of `500` if `gear_id`, `include_tags`, `exclude_tags`, `include_gear`, `exclude_gear`, `include_devices` or `exclude_devices` contains something that is no id.
 - On phones, the tables of the tag page fit the screen, without the column for the category. Before, their buttons were beyond the edge.
 - Lists, tags and statistics show an activity entered by hand at once. Before, open pages could miss it for up to five minutes.
 - The buttons to remove a tag from an activity and those in the lists of the tag page are visible on touch devices and when you reach them with the keyboard. Before, they appeared only under the mouse pointer.

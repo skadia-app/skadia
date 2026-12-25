@@ -94,13 +94,13 @@ func buildFilterSQL(filters model.ActivityFilters, startIdx int) (string, []any)
 			args = append(args, codes)
 		}
 	}
-	if filters.GearID != "" {
+	if filters.GearID != nil {
 		idx++
 		conds = append(conds, fmt.Sprintf(
 			"EXISTS (SELECT 1 FROM activity_gear_assignments aga"+
 				" WHERE aga.activity_id = activities.id AND aga.gear_id = $%d::uuid AND aga.role_key = 'primary')",
 			idx))
-		args = append(args, filters.GearID)
+		args = append(args, *filters.GearID)
 	}
 	if filters.Search != "" {
 		idx++

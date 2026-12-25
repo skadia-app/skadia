@@ -39,7 +39,7 @@ func TestReadPathReturnsNullWhenActivityHasNoGear(t *testing.T) {
 	})
 
 	list, err := db.ListActivities(ctx, userID, "", 50, "started_at", "desc",
-		model.ActivityFilters{GearID: g.ID})
+		model.ActivityFilters{GearID: new(uuid.MustParse(g.ID))})
 	if err != nil {
 		t.Fatalf("ListActivities: %v", err)
 	}
@@ -258,7 +258,7 @@ func TestListActivities_GearIDViaAssignment(t *testing.T) {
 	ctx := context.Background()
 
 	list, err := db.ListActivities(ctx, userID, "", 50, "started_at", "desc",
-		model.ActivityFilters{GearID: gearID})
+		model.ActivityFilters{GearID: new(uuid.MustParse(gearID))})
 	if err != nil {
 		t.Fatalf("ListActivities with gear filter: %v", err)
 	}

@@ -15,7 +15,7 @@ import (
 // activities.gear_id column was dropped in 000355's final block; any remaining
 // reference in the generated SQL would crash at runtime.
 func TestGearFilterSQL_AgaOnly(t *testing.T) {
-	clause, _ := buildFilterSQL(model.ActivityFilters{GearID: uuid.NewString()}, 1)
+	clause, _ := buildFilterSQL(model.ActivityFilters{GearID: new(uuid.New())}, 1)
 
 	if strings.Contains(clause, "activities.gear_id") {
 		t.Errorf("buildFilterSQL GearID clause still references the dropped activities.gear_id column:\n%s", clause)
@@ -98,7 +98,7 @@ func TestListActivities_GearFilter_CrossUserIsolation(t *testing.T) {
 
 	// Query as user B using user A's gear ID — must return 0 results.
 	list, err := db.ListActivities(ctx, userBID, "", 50, "started_at", "desc",
-		model.ActivityFilters{GearID: gearAID})
+		model.ActivityFilters{GearID: new(uuid.MustParse(gearAID))})
 	if err != nil {
 		t.Fatalf("ListActivities as user B: %v", err)
 	}
