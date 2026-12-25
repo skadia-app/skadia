@@ -493,29 +493,42 @@ new_parent_dir() {
 }
 
 test_gc_drops_zombie_db() {
-  local parent orphan="${FIX}0000000000a1" role remaining
+  local parent orphan="${FIX}0000000000a1" role unused similar remaining
   role="skadia_stream_$orphan"
+  # A marked role the database does not refer to, and the role of a database
+  # whose name only starts the same.
+  unused="skadia_other_$orphan"
+  similar="skadia_stream_${orphan}b"
   parent="$(new_parent_dir)"
   make_registered_db "$orphan" "$parent/removed-worktree"
 
   # shellcheck source=lib.sh
   source "$SCRIPT_DIR/lib.sh"
-  fixture_psql "$orphan" --set=role="$role" --set=db="$orphan" >/dev/null <<'SQL' || return 1
+  fixture_psql "$orphan" --set=role="$role" --set=unused="$unused" --set=similar="$similar" \
+    --set=db="$orphan" >/dev/null <<'SQL' || return 1
+DROP ROLE IF EXISTS :"similar";
 BEGIN;
 CREATE ROLE :"role" NOLOGIN;
 SELECT format('COMMENT ON ROLE %I IS %L', :'role', 'Skadia database role for ' || :'db') \gexec
 GRANT SELECT ON _test_meta TO :"role";
+CREATE ROLE :"unused" NOLOGIN;
+SELECT format('COMMENT ON ROLE %I IS %L', :'unused', 'Skadia database role for ' || :'db') \gexec
+CREATE ROLE :"similar" NOLOGIN;
+SELECT format('COMMENT ON ROLE %I IS %L', :'similar', 'Skadia database role for ' || :'db' || 'b') \gexec
 COMMIT;
 SQL
 
   "$TEST_DB_SH" gc 2>/dev/null || return 1
 
   assert_db_dropped "$orphan" "gc drops a DB whose worktree path is gone" || return 1
-  remaining="$(psql_admin --set=role="$role" <<'SQL'
-SELECT rolname FROM pg_roles WHERE rolname = :'role';
+  remaining="$(psql_admin --set=role="$role" --set=unused="$unused" --set=similar="$similar" <<'SQL'
+SELECT string_agg(rolname, ' ' ORDER BY rolname) FROM pg_roles WHERE rolname IN (:'role', :'unused', :'similar');
 SQL
 )" || return 1
-  assert_eq "$remaining" "" "gc drops the marked stream role with a dependency on the removed DB"
+  psql_admin --set=similar="$similar" >/dev/null <<'SQL' || return 1
+DROP ROLE IF EXISTS :"similar";
+SQL
+  assert_eq "$remaining" "$similar" "gc drops every role marked for the removed DB and keeps the role of another DB"
 }
 
 test_gc_keeps_dbs_it_must_not_drop() {
