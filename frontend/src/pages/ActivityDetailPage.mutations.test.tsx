@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Activity } from '@/api/types'
@@ -18,13 +19,6 @@ const activityDetailMocks = vi.hoisted(() => ({
       osm_lift_snap: { configured: true, available: true },
     },
   } as Capabilities,
-}))
-
-vi.mock('react-router-dom', () => ({
-  useParams: () => ({ id: 'act-1' }),
-  useNavigate: () => vi.fn(),
-  useLocation: () => ({ pathname: '/activities/act-1', search: '', hash: '', state: null }),
-  Link: ({ children }: { children: ReactNode }) => children,
 }))
 
 vi.mock('@/lib/auth', () => ({
@@ -237,10 +231,21 @@ function makeActivity(): Activity {
   }
 }
 
+function Address() {
+  return <output data-testid="address">{useLocation().pathname}</output>
+}
+
 function wrapper(queryClient: QueryClient) {
   return ({ children }: { children: ReactNode }) => (
     <ToastProvider>
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/activities/act-1']}>
+          <Address />
+          <Routes>
+            <Route path="/activities/:id" element={children} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
     </ToastProvider>
   )
 }
@@ -339,15 +344,11 @@ describe('ActivityDetailPage', () => {
     fireEvent.click(screen.getByText('7,0%'))
     expect(screen.getByText('act-1-highlighted')).toBeInTheDocument()
 
-    const history = vi.spyOn(window.history, 'replaceState').mockImplementation(() => {})
-    try {
-      fireEvent.click(screen.getByRole('button', { name: 'act-1' }))
-      expect(screen.getByText('act-1-highlighted')).toBeInTheDocument()
-      fireEvent.click(screen.getByRole('button', { name: 'act-2' }))
-    } finally {
-      history.mockRestore()
-    }
+    fireEvent.click(screen.getByRole('button', { name: 'act-1' }))
+    expect(screen.getByText('act-1-highlighted')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'act-2' }))
     expect(screen.getByText('act-2-clear')).toBeInTheDocument()
+    expect(screen.getByTestId('address')).toHaveTextContent('/activities/act-2')
     fireEvent.click(screen.getByText('7,0%'))
     expect(screen.getByText('act-2-highlighted')).toBeInTheDocument()
   })
