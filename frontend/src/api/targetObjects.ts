@@ -24,7 +24,7 @@ export interface TargetObjectListParams {
   offset?: number
 }
 
-export interface TargetCollectionListParams extends TargetObjectListParams {}
+export type TargetCollectionListParams = Omit<TargetObjectListParams, 'bbox'>
 
 export interface TargetPlace {
   id: string
@@ -67,7 +67,6 @@ export interface TargetCollectionSummary {
   collection_kind: TargetCollectionKind
   visibility: TargetVisibility
   access_scope_id?: string | null
-  bounds?: string | TargetGeometry | null
   owner_member_count?: number
   public_member_count?: number
   updated_at?: string

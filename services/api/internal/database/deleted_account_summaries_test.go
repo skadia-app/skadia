@@ -107,7 +107,7 @@ func TestSummaryLeavesOutDeletedAccount(t *testing.T) {
 	check("restored", all)
 }
 
-// The outline and the member counts of a collection follow the account whose
+// The member counts of a collection follow the account whose
 // objects are in it.
 func TestCollectionSummaryLeavesOutDeletedAccount(t *testing.T) {
 	f := newSharedContentFixture(t)
@@ -125,27 +125,26 @@ func TestCollectionSummaryLeavesOutDeletedAccount(t *testing.T) {
 	}
 	addTargetCollectionMemberFixture(t, f.db, f.strangerID, collection.ID, "place",
 		createTargetPlaceFixture(t, f.db, f.strangerID, "Own place", "public", nil, `[10,1]`).ID, "member")
-	check := func(when string, wantMembers int, wantEast float64) {
+	check := func(when string, wantMembers int) {
 		t.Helper()
 		var members int
-		var east float64
-		if err := f.db.Pool.QueryRow(t.Context(), `SELECT owner_member_count, ST_XMax(bounds) FROM target_collection_summary_projection WHERE collection_id = $1`, collection.ID).
-			Scan(&members, &east); err != nil {
+		if err := f.db.Pool.QueryRow(t.Context(), `SELECT owner_member_count FROM target_collection_summary_projection WHERE collection_id = $1`, collection.ID).
+			Scan(&members); err != nil {
 			t.Fatal(err)
 		}
-		if members != wantMembers || east != wantEast {
-			t.Errorf("%s: %d members up to longitude %v, want %d up to %v", when, members, east, wantMembers, wantEast)
+		if members != wantMembers {
+			t.Errorf("%s: %d members, want %d", when, members, wantMembers)
 		}
 	}
-	check("before", 6, 30.1)
+	check("before", 6)
 	f.deleteAccount(f.goneID)
 	if got := f.refreshSummaries(f.goneID); got != 2 {
 		t.Errorf("%d summaries rebuilt, want those of the collection and of its own one", got)
 	}
-	check("deleted", 1, 10)
+	check("deleted", 1)
 	f.restoreAccount(f.goneID)
 	f.refreshSummaries(f.goneID)
-	check("restored", 6, 30.1)
+	check("restored", 6)
 }
 
 // A rebuild waits for one that is under way, so that neither overwrites the
@@ -189,7 +188,7 @@ func TestSummaryRebuildsWaitForEachOther(t *testing.T) {
 }
 
 // Only administrators see the collection of a deleted account, with all its
-// members and its outline.
+// members.
 func TestCollectionOfDeletedAccountKeepsItsNumbers(t *testing.T) {
 	f := newSharedContentFixture(t)
 	ctx := t.Context()
@@ -198,16 +197,15 @@ func TestCollectionOfDeletedAccountKeepsItsNumbers(t *testing.T) {
 	for owner, at := range map[string]string{f.goneID: `[10,1]`, f.strangerID: `[20,1]`, otherGone: `[30,1]`} {
 		addTargetCollectionMemberFixture(t, f.db, f.goneID, collection.ID, "place", createTargetPlaceFixture(t, f.db, owner, "Test place", "public", nil, at).ID, "member")
 	}
-	check := func(when string, wantStored int, wantEast float64) {
+	check := func(when string, wantStored int) {
 		t.Helper()
 		var stored int
-		var east float64
-		if err := f.db.Pool.QueryRow(ctx, `SELECT owner_member_count, ST_XMax(bounds) FROM target_collection_summary_projection WHERE collection_id = $1`, collection.ID).
-			Scan(&stored, &east); err != nil {
+		if err := f.db.Pool.QueryRow(ctx, `SELECT owner_member_count FROM target_collection_summary_projection WHERE collection_id = $1`, collection.ID).
+			Scan(&stored); err != nil {
 			t.Fatal(err)
 		}
-		if stored != wantStored || east != wantEast {
-			t.Errorf("%s: %d members up to longitude %v, want %d up to %v", when, stored, east, wantStored, wantEast)
+		if stored != wantStored {
+			t.Errorf("%s: %d members, want %d", when, stored, wantStored)
 		}
 		list, err := f.db.ListTargetCollections(ctx, model.ListTargetCollectionsParams{UserID: f.admin.userID, IsAdmin: true, Limit: 1000})
 		if err != nil {
@@ -221,16 +219,16 @@ func TestCollectionOfDeletedAccountKeepsItsNumbers(t *testing.T) {
 			t.Errorf("%s: administrator sees %d members in the list and %d on the page, want 3", when, got, len(detail.Members))
 		}
 	}
-	check("before", 3, 30)
+	check("before", 3)
 	f.deleteAccount(otherGone)
 	f.refreshSummaries(otherGone)
-	check("account of a member deleted", 2, 20)
+	check("account of a member deleted", 2)
 	f.deleteAccount(f.goneID)
 	f.refreshSummaries(f.goneID)
-	check("both deleted", 3, 30)
+	check("both deleted", 3)
 	f.restoreAccount(f.goneID)
 	f.refreshSummaries(f.goneID)
-	check("collection restored", 2, 20)
+	check("collection restored", 2)
 }
 
 // Several changes of a collection at the same time are all counted, whichever is
@@ -379,24 +377,24 @@ func TestPurgeRebuildsOnlyTheCollectionsItChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	stored := func(id string) (members int, visibility string, east float64) {
+	stored := func(id string) (members int, visibility string) {
 		t.Helper()
-		if err := f.db.Pool.QueryRow(ctx, `SELECT owner_member_count, visibility, ST_XMax(bounds) FROM target_collection_summary_projection WHERE collection_id = $1`, id).
-			Scan(&members, &visibility, &east); err != nil {
+		if err := f.db.Pool.QueryRow(ctx, `SELECT owner_member_count, visibility FROM target_collection_summary_projection WHERE collection_id = $1`, id).
+			Scan(&members, &visibility); err != nil {
 			t.Fatal(err)
 		}
-		return members, visibility, east
+		return members, visibility
 	}
 	for name, id := range collections {
 		wantVisibility := "public"
 		if name == "access through the account" {
 			wantVisibility = "private"
 		}
-		if members, visibility, east := stored(id); members != 1 || visibility != wantVisibility || east != 10 {
-			t.Errorf("collection with %s: %d members, %s, up to longitude %v; want its own place only, %s", name, members, visibility, east, wantVisibility)
+		if members, visibility := stored(id); members != 1 || visibility != wantVisibility {
+			t.Errorf("collection with %s: %d members, %s; want its own place only, %s", name, members, visibility, wantVisibility)
 		}
 	}
-	if members, _, _ := stored(untouched); members != 77 {
+	if members, _ := stored(untouched); members != 77 {
 		t.Errorf("collection with nothing of the account was rebuilt: %d members", members)
 	}
 }

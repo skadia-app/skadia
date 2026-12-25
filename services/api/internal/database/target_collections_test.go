@@ -202,9 +202,6 @@ func TestCollectionSummaryDoesNotLeakPrivateMemberEnvelopeOrCounts(t *testing.T)
 		t.Fatalf("ListTargetCollections public: %v", err)
 	}
 	publicSummary := findTargetCollectionSummary(t, publicSummaries, collection.ID)
-	if publicSummary.BoundsGeoJSON != nil {
-		t.Fatalf("public summary leaked private member bounds: %s", *publicSummary.BoundsGeoJSON)
-	}
 	if publicSummary.OwnerMemberCount != 0 || publicSummary.PublicMemberCount != 0 {
 		t.Fatalf("public counts owner=%d public=%d, want 0/0", publicSummary.OwnerMemberCount, publicSummary.PublicMemberCount)
 	}
@@ -319,13 +316,13 @@ func TestGovernanceManageMembersCanEditCollectionMembers(t *testing.T) {
 	}
 }
 
-func TestCollectionSummaryProjectionTracksBoundsAndCounts(t *testing.T) {
+func TestCollectionSummaryProjectionTracksCounts(t *testing.T) {
 	db, ownerID := segmentPRTestDB(t)
 	ctx := context.Background()
-	collection := createTargetCollectionFixture(t, db, ownerID, "bounds", "public", nil)
-	place := createTargetPlaceFixture(t, db, ownerID, "bounds place", "public", nil, `[8,49]`)
-	region := createTargetRegionFixture(t, db, ownerID, "bounds region", "public", nil, `[[[8.01,49.01],[8.02,49.01],[8.02,49.02],[8.01,49.02],[8.01,49.01]]]`)
-	route, snapshot := createRoutePublicationTestSnapshot(t, db, ownerID, "bounds route publication")
+	collection := createTargetCollectionFixture(t, db, ownerID, "counts", "public", nil)
+	place := createTargetPlaceFixture(t, db, ownerID, "counts place", "public", nil, `[8,49]`)
+	region := createTargetRegionFixture(t, db, ownerID, "counts region", "public", nil, `[[[8.01,49.01],[8.02,49.01],[8.02,49.02],[8.01,49.02],[8.01,49.01]]]`)
+	route, snapshot := createRoutePublicationTestSnapshot(t, db, ownerID, "counts route publication")
 	if _, err := db.CreateRoutePublicationPrivacyReview(ctx, route.ID, snapshot.ID, ownerID, snapshot.SourceRouteVersion, "public", true); err != nil {
 		t.Fatalf("CreateRoutePublicationPrivacyReview: %v", err)
 	}
@@ -360,9 +357,6 @@ func TestCollectionSummaryProjectionTracksBoundsAndCounts(t *testing.T) {
 	assertCollectionCountMap(t, summary.PublicCountsByKind, map[string]int{"place": 1, "region": 1, "course": 1, "route_publication": 1})
 	assertCollectionCountMap(t, summary.OwnerCountsByRole, map[string]int{"poi": 1, "area": 1, "trail": 1, "variant": 1})
 	assertCollectionCountMap(t, summary.PublicCountsByRole, map[string]int{"poi": 1, "area": 1, "trail": 1, "variant": 1})
-	if summary.BoundsGeoJSON == nil || *summary.BoundsGeoJSON == "" {
-		t.Fatal("summary bounds missing")
-	}
 }
 
 func TestCollectionSummaryInvalidatesWhenMemberChanges(t *testing.T) {

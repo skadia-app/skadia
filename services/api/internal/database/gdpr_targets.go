@@ -69,15 +69,6 @@ func deleteUserTargetAccessTx(ctx context.Context, tx pgx.Tx, userID string, use
 	}
 	changedCollections = append(changedCollections, removedFrom...)
 	if _, err := tx.Exec(ctx, `
-		DELETE FROM target_collection_member_reverse_index
-		WHERE collection_member_id NOT IN (
-			SELECT id FROM target_collection_members WHERE removed_at IS NULL
-		)
-	`); err != nil {
-		recordPurgeFailure("phase2_target_collection_reverse_index", err.Error())
-		return nil, fmt.Errorf("GDPR: delete target collection reverse index: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `
 		DELETE FROM governance_actor_target_projection
 		WHERE actor_user_id = $1
 		   OR scope_id IN (

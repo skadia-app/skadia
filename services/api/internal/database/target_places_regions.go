@@ -121,9 +121,6 @@ func (db *DB) UpdateTargetPlace(ctx context.Context, userID, id string, input mo
 	if err := rebuildTargetObjectProjectionTx(ctx, tx, targetPlaces, id); err != nil {
 		return nil, err
 	}
-	if err := rebuildCollectionsForMemberSourceTx(ctx, tx, "place", id); err != nil {
-		return nil, err
-	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit update target place: %w", err)
 	}
@@ -295,9 +292,6 @@ func (db *DB) UpdateTargetRegion(ctx context.Context, userID, id string, input m
 		return nil, err
 	}
 	if err := rebuildTargetObjectProjectionTx(ctx, tx, targetRegions, id); err != nil {
-		return nil, err
-	}
-	if err := rebuildCollectionsForMemberSourceTx(ctx, tx, "region", id); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -538,9 +532,6 @@ func (db *DB) archiveTargetObject(ctx context.Context, k targetObjectKind, userI
 		return ErrTargetNotFound
 	}
 	if err := rebuildTargetObjectProjectionTx(ctx, tx, k, id); err != nil {
-		return err
-	}
-	if err := rebuildCollectionsForMemberSourceTx(ctx, tx, k.kind, id); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {

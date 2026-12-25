@@ -186,7 +186,6 @@ type TargetCollectionSummary struct {
 	CollectionKind       string                `json:"collection_kind"`
 	Visibility           string                `json:"visibility"`
 	AccessScopeID        *string               `json:"access_scope_id,omitempty"`
-	BoundsGeoJSON        *string               `json:"bounds,omitempty"`
 	OwnerMemberCount     int                   `json:"owner_member_count,omitempty"`
 	PublicMemberCount    int                   `json:"public_member_count,omitempty"`
 	OwnerCountsByKind    json.RawMessage       `json:"owner_counts_by_kind,omitempty"`
@@ -449,7 +448,6 @@ type ListTargetCollectionsParams struct {
 	VisibilityMode        string
 	VisibleAccessScopeIDs []string
 	CollectionKinds       []string
-	BBox                  *GeoBBox
 	Search                string
 	Limit                 int
 	Offset                int

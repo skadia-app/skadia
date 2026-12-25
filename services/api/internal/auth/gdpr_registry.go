@@ -169,7 +169,6 @@ var GDPRRegistry = map[string]TableCategory{
 	"target_course_eligibility_projection":           Derived,
 	"target_object_search_projection":                Derived,
 	"target_collection_summary_projection":           Derived,
-	"target_collection_member_reverse_index":         Derived,
 	"governance_actor_target_projection":             Derived,
 	"segments_legacy_sub_type_hints":                 Derived,
 	"terra_incognita_cache":                          Derived,
