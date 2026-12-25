@@ -3,6 +3,10 @@ version: 2
 # Conservative defaults: weekly cadence, grouped minor+patch PRs, hard caps
 # per ecosystem so a single bad upstream doesn't flood the queue.
 #
+# The runs start at night, so that their checks do not compete with other pull
+# requests for runners. A change of this file on main starts all of them at
+# once, whatever the schedule says.
+#
 # Major-version bumps land as separate PRs (default behaviour) — review and
 # merge manually because they often need code adjustments.
 #
@@ -19,7 +23,7 @@ updates:
     schedule:
       interval: weekly
       day: monday
-      time: "06:00"
+      time: "03:30"
       timezone: "Europe/Berlin"
     cooldown:
       default-days: 7
@@ -37,7 +41,7 @@ updates:
     schedule:
       interval: weekly
       day: monday
-      time: "06:00"
+      time: "03:30"
       timezone: "Europe/Berlin"
     cooldown:
       default-days: 7
@@ -53,6 +57,8 @@ updates:
     schedule:
       interval: weekly
       day: monday
+      time: "03:30"
+      timezone: "Europe/Berlin"
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
@@ -88,6 +94,8 @@ updates:
     directory: /.github
     schedule:
       interval: monthly
+      time: "03:30"
+      timezone: "Europe/Berlin"
     cooldown:
       default-days: 7
     open-pull-requests-limit: 2
@@ -99,6 +107,8 @@ updates:
     schedule:
       interval: weekly
       day: monday
+      time: "03:30"
+      timezone: "Europe/Berlin"
     cooldown:
       default-days: 7
     open-pull-requests-limit: 2
@@ -110,6 +120,8 @@ updates:
     schedule:
       interval: weekly
       day: monday
+      time: "03:30"
+      timezone: "Europe/Berlin"
     cooldown:
       default-days: 7
     open-pull-requests-limit: 10
@@ -139,6 +151,8 @@ updates:
       - /.github/actions/*
     schedule:
       interval: monthly
+      time: "03:30"
+      timezone: "Europe/Berlin"
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
@@ -161,6 +175,8 @@ updates:
     directory: /services/api
     schedule:
       interval: monthly
+      time: "03:30"
+      timezone: "Europe/Berlin"
     cooldown:
       default-days: 7
     open-pull-requests-limit: 3
@@ -170,6 +186,8 @@ updates:
     directory: /services/ml
     schedule:
       interval: monthly
+      time: "03:30"
+      timezone: "Europe/Berlin"
     cooldown:
       default-days: 7
     open-pull-requests-limit: 3
@@ -179,6 +197,8 @@ updates:
     directory: /frontend
     schedule:
       interval: monthly
+      time: "03:30"
+      timezone: "Europe/Berlin"
     cooldown:
       default-days: 7
     open-pull-requests-limit: 3
@@ -192,6 +212,8 @@ updates:
     directory: /
     schedule:
       interval: monthly
+      time: "03:30"
+      timezone: "Europe/Berlin"
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
