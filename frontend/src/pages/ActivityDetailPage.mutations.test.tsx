@@ -2,9 +2,10 @@ import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { Activity } from '@/api/types'
+import type { Activity, GroupTag } from '@/api/types'
 import type { Capabilities } from '@/api/routes'
 import { ToastProvider } from '@/lib/toast'
 
@@ -18,13 +19,6 @@ const activityDetailMocks = vi.hoisted(() => ({
       osm_lift_snap: { configured: true, available: true },
     },
   } as Capabilities,
-}))
-
-vi.mock('react-router-dom', () => ({
-  useParams: () => ({ id: 'act-1' }),
-  useNavigate: () => vi.fn(),
-  useLocation: () => ({ pathname: '/activities/act-1', search: '', hash: '', state: null }),
-  Link: ({ children }: { children: ReactNode }) => children,
 }))
 
 vi.mock('@/lib/auth', () => ({
@@ -143,7 +137,16 @@ vi.mock('@/components/activity/RadarSummary', () => ({ RadarSummary: () => null 
 vi.mock('@/components/activity/RadarDensityChart', () => ({ RadarDensityChart: () => null }))
 vi.mock('@/components/activity/SensorList', () => ({ SensorList: () => null }))
 vi.mock('@/components/activity/TrackMap', () => ({ default: () => null }))
-vi.mock('@/components/activity/TagsBadges', () => ({ default: () => null }))
+vi.mock('@/components/activity/TagsBadges', async () => {
+  const { default: GroupTagBadges } = await vi.importActual<typeof import('@/components/activity/GroupTagBadges')>(
+    '@/components/activity/GroupTagBadges',
+  )
+  return {
+    default: ({ groupTags }: { groupTags?: GroupTag[] }) => (
+      <GroupTagBadges groupTags={groupTags} allTags={undefined} linked />
+    ),
+  }
+})
 vi.mock('@/components/activity/ZoneDistributionChart', () => ({ default: () => null }))
 vi.mock('@/components/activity/HealthContextCards', () => ({ HealthContextCards: () => null }))
 vi.mock('@/components/track-summary/StatsRow', () => ({ default: () => null }))
@@ -237,10 +240,21 @@ function makeActivity(): Activity {
   }
 }
 
+function Address() {
+  return <output data-testid="address">{useLocation().pathname}</output>
+}
+
 function wrapper(queryClient: QueryClient) {
   return ({ children }: { children: ReactNode }) => (
     <ToastProvider>
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/activities/act-1']}>
+          <Address />
+          <Routes>
+            <Route path="/activities/:id" element={children} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
     </ToastProvider>
   )
 }
@@ -303,6 +317,29 @@ describe('ActivityDetailPage', () => {
     })
   })
 
+  it('follows the tag of another recording back to the one it was opened with', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+    const others = { 'act-1': 'act-2', 'act-2': 'act-1' }
+    queryClient.setQueryData(['recording-group', 'group-1'], {
+      id: 'group-1',
+      members: Object.keys(others).map(activity_id => ({ activity_id, source_device: activity_id })),
+    })
+    for (const [id, other] of Object.entries(others)) {
+      queryClient.setQueryData(['activity', id], {
+        ...makeActivity(),
+        id,
+        recording_group_id: 'group-1',
+        group_tags: [{ tag_id: 'tag', name: `only at ${other}`, activity_id: other, source: 'recording' }],
+      })
+      queryClient.setQueryData(['activity-streams', id], [])
+    }
+    render(<ActivityDetailPage />, { wrapper: wrapper(queryClient) })
+    fireEvent.click(screen.getByRole('button', { name: 'act-2' }))
+    fireEvent.click(await screen.findByRole('link', { name: /only at act-1/ }))
+    expect(await screen.findByRole('link', { name: /only at act-2/ })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /only at act-1/ })).not.toBeInTheDocument()
+  })
+
   it('clears the pinned climb when switching between cached recordings', () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
     const ids = ['act-1', 'act-2']
@@ -339,15 +376,11 @@ describe('ActivityDetailPage', () => {
     fireEvent.click(screen.getByText('7,0%'))
     expect(screen.getByText('act-1-highlighted')).toBeInTheDocument()
 
-    const history = vi.spyOn(window.history, 'replaceState').mockImplementation(() => {})
-    try {
-      fireEvent.click(screen.getByRole('button', { name: 'act-1' }))
-      expect(screen.getByText('act-1-highlighted')).toBeInTheDocument()
-      fireEvent.click(screen.getByRole('button', { name: 'act-2' }))
-    } finally {
-      history.mockRestore()
-    }
+    fireEvent.click(screen.getByRole('button', { name: 'act-1' }))
+    expect(screen.getByText('act-1-highlighted')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'act-2' }))
     expect(screen.getByText('act-2-clear')).toBeInTheDocument()
+    expect(screen.getByTestId('address')).toHaveTextContent('/activities/act-2')
     fireEvent.click(screen.getByText('7,0%'))
     expect(screen.getByText('act-2-highlighted')).toBeInTheDocument()
   })

@@ -67,6 +67,9 @@ function invalidateActivityRecomputeQueries(queryClient: QueryClient, activityId
   ]) {
     queryClient.invalidateQueries({ queryKey: [key, activityId] })
   }
+  // Its tags can be new, and the other recordings of its group show them. Those
+  // load when they are opened next, as many of these jobs can end in a row.
+  queryClient.invalidateQueries({ queryKey: ['activity'], refetchType: 'none' })
 }
 
 /** Whether the job is a run of the recompute that users start or schedule. */

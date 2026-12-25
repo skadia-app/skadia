@@ -41,6 +41,8 @@ export default function DeleteConfirmModal({ activityIds, activityTitle, onClose
       }
       invalidateAfterCountingChange(queryClient)
       activityIds.forEach(id => queryClient.removeQueries({ queryKey: ['activity', id] }))
+      // The other recordings of a group and the whole of a leg show its tags.
+      queryClient.invalidateQueries({ queryKey: ['activity'] })
       onDeleted()
       onClose()
     },

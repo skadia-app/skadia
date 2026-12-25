@@ -44,3 +44,66 @@ func TestResolveTagCountsOutings(t *testing.T) {
 		}
 	}
 }
+
+// The list and the statistics find an activity by the tag of its second device.
+// The preview of a change shows the rows with the tag, which are those the write
+// tools change.
+func TestTagCriterionReadsAllRecordings(t *testing.T) {
+	pool := testdb.Open(t)
+	seed := testdb.SeedRecordingGroups(t, pool)
+	readonly := testdb.OpenReadonly(t)
+	names := map[string]string{}
+	for name, id := range seed.Activities {
+		names[id] = name
+	}
+	found := func(rows []map[string]any) []string {
+		t.Helper()
+		var got []string
+		for _, row := range rows {
+			got = append(got, names[fmt.Sprint(row["id"])])
+		}
+		slices.Sort(got)
+		return got
+	}
+	for _, tt := range []struct {
+		tag           string
+		listed, owned []string
+		count         int64
+	}{
+		{"SECOND", []string{"excluded", "pair", "triathlon"}, nil, 2},
+		{"both", []string{"pair", "repeat"}, []string{"pair", "repeat"}, 2},
+		{"brick", []string{"triathlon", "triathlon run"}, []string{"triathlon run"}, 1},
+		{"dropped", nil, nil, 0},
+	} {
+		args := json.RawMessage(fmt.Sprintf(`{"tag_name":%q,"date_from":"2026-01-01","date_to":"2026-12-31"}`, tt.tag))
+		result, err := executeQueryActivities(t.Context(), &Deps{Readonly: readonly}, seed.UserID, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := result.(map[string]any)["activities"].([]map[string]any)
+		if got := found(rows); !slices.Equal(got, tt.listed) {
+			t.Errorf("list with %s: %v, want %v", tt.tag, got, tt.listed)
+		}
+		for _, row := range rows {
+			name := names[fmt.Sprint(row["id"])]
+			if _, other := row["tag_only_at_other_recording"]; other == slices.Contains(tt.owned, name) {
+				t.Errorf("list with %s: tag of %s only at another recording = %v", tt.tag, name, other)
+			}
+		}
+		result, err = executePreviewActivitySelection(t.Context(), &PreviewExecutionDeps{Readonly: readonly}, seed.UserID, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := found(result.(map[string]any)["sample_activities"].([]map[string]any)); !slices.Equal(got, tt.owned) {
+			t.Errorf("preview with %s: %v, want %v", tt.tag, got, tt.owned)
+		}
+		result, err = executeAggregateStats(t.Context(), &Deps{Readonly: readonly}, seed.UserID,
+			json.RawMessage(fmt.Sprintf(`{"tag_name":%q,"all_history":true,"metric":"count"}`, tt.tag)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rows := result.(map[string]any)["data"].([]map[string]any); len(rows) != 1 || rows[0]["activity_count"] != tt.count {
+			t.Errorf("statistics with %s: %v, want %d activities", tt.tag, rows, tt.count)
+		}
+	}
+}

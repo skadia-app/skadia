@@ -415,4 +415,33 @@ describe('ActivityQuickEditModal', () => {
     expect(screen.getByRole('button', { name: 'Race' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Create' })).not.toBeInTheDocument()
   })
+
+  it('shows the tags of other recordings without a way to remove them and does not save them', async () => {
+    const user = userEvent.setup()
+    const initial = activity({
+      tags: ['Custom'],
+      group_tags: [{ tag_id: 'tag-second', name: 'Second', activity_id: 'second-device', source: 'recording' }],
+    })
+    vi.mocked(fetchActivity).mockResolvedValue(initial)
+    vi.mocked(fetchTags).mockResolvedValue([tag(), tag({ id: 'tag-second', name: 'Second' })])
+    vi.mocked(updateActivity).mockResolvedValue(initial)
+
+    renderModal(initial)
+
+    const origin = 'Second: aus einer anderen Aufzeichnung'
+    expect(await screen.findByText(origin)).toBeInTheDocument()
+    expect(screen.getByText(/^Gestrichelte Tags/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Second entfernen' })).not.toBeInTheDocument()
+
+    // Added here it is one of its own, until it is removed again.
+    await user.click(await screen.findByRole('button', { name: 'Second' }))
+    expect(screen.queryByText(origin)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Second entfernen' }))
+    expect(screen.getByText(origin)).toBeInTheDocument()
+
+    await user.type(screen.getByLabelText('Titel'), ' 2')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(updateActivity).toHaveBeenCalledExactlyOnceWith('act-1', { title: 'Partial row 2' })
+    expect(assignActivitiesToTag).not.toHaveBeenCalled()
+  })
 })

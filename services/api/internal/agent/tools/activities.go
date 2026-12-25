@@ -403,11 +403,18 @@ func buildQueryActivitiesSQL(userID string, args queryActivitiesArgs, now time.T
 		IsVirtual:     args.IsVirtual,
 		IsCommute:     args.IsCommute,
 		CountryCodes:  args.CountryCodes,
-	}, now)
+	}, now, outingTags)
 	if err != nil {
 		return "", nil, err
 	}
-	sql := "SELECT a.id, a.title, a.sport_type, a.sub_type, a.started_at, " +
+	otherTag := ""
+	if plan.OwnTag != "" {
+		// The write tools change only the tags of the activity itself. The rows say
+		// so and not the description of the tool, which has to stay short for models
+		// with a small context.
+		otherTag = "NOT (" + plan.OwnTag + ") AS tag_only_at_other_recording, "
+	}
+	sql := "SELECT a.id, a.title, a.sport_type, a.sub_type, a.started_at, " + otherTag +
 		"a.distance_m, a.elapsed_time_s, a.avg_heart_rate, a.elevation_gain_m, " +
 		"a.avg_speed_ms, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute, " + excludedFromStatsSQL + ", a.start_city " +
 		"FROM activities a WHERE " + strings.Join(plan.Conditions, " AND ") + " " +

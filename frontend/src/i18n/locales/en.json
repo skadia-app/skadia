@@ -4093,7 +4093,9 @@
     "searchPlaceholder": "Search or create tag...",
     "create": "Create “{{tag}}”",
     "empty": "No tags found",
-    "remove": "Remove {{tag}}"
+    "remove": "Remove {{tag}}",
+    "fromRecording": "{{tag}}: from another recording",
+    "fromPart": "{{tag}}: from a part of this activity"
   },
   "tagFilter": {
     "title": "Tags",
@@ -4173,7 +4175,8 @@
       "searchPlaceholder": "Search or create tag...",
       "create": "Create",
       "remove": "Remove {{tag}}",
-      "removeDisablesModifier": "Remove {{tag}} (turns off {{modifier}})"
+      "removeDisablesModifier": "Remove {{tag}} (turns off {{modifier}})",
+      "foreignHint": "Dashed tags belong to another recording or to a part. You can remove them there."
     },
     "rpe": {
       "notSet": "Not set",

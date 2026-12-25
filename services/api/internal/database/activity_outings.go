@@ -29,8 +29,9 @@ type OutingFilter struct {
 	unknownZones string
 }
 
-// memberCondition is a condition on the rows of an outing: at least one of them
-// meets sql, or none does. With whole, only the row of the outing itself counts.
+// memberCondition is a condition on the recordings of an outing: at least one of
+// them meets sql, or none does. With whole, only the row of the outing itself
+// counts.
 type memberCondition struct {
 	sql         string
 	whole, none bool
@@ -54,9 +55,10 @@ func (f *OutingFilter) Whole(condition string) {
 	f.members = append(f.members, memberCondition{sql: condition, whole: true})
 }
 
-// Any keeps the outings of which at least one activity row a meets the
-// condition: the activity itself or a leg, also one that is not selected or
-// left out of the area. A tag at one leg is a tag of the outing.
+// Any keeps the outings of which at least one recording meets the condition on
+// its activity row a: the activity itself, a leg or another device of a recording
+// group, also one that is not selected or left out of the area. A tag at one of
+// them is a tag of the outing, as in TagActivityCountsSQL.
 func (f *OutingFilter) Any(condition string) {
 	f.members = append(f.members, memberCondition{sql: condition})
 }
@@ -162,6 +164,11 @@ func CountedOutingsSQL(area CountingArea, f OutingFilter) string {
 		countedOnly = " AND counted.activity_id IN (SELECT a.id FROM activities a WHERE a.user_id = $1" + activitiesOnly + ")"
 	}
 	var sql strings.Builder
+	if slices.ContainsFunc(f.members, func(member memberCondition) bool { return !member.whole }) {
+		// The other devices of a group are not among recordings, which has the
+		// values: they would count as further legs there.
+		sql.WriteString("recordings_of_outings AS MATERIALIZED (" + recordingsOfOutingsSQL("$1") + "), ")
+	}
 	sql.WriteString(`recordings AS MATERIALIZED (
 		SELECT a.id, COALESCE(whole.id, a.id) AS outing_id, COALESCE(whole.started_at, a.started_at) AS outing_started_at,
 		       a.started_at, ` + zone + ` AS timezone, COALESCE(a.sport_type, 'unknown') AS sport_type, a.sub_type, a.visited_country_codes,
@@ -181,7 +188,9 @@ func CountedOutingsSQL(area CountingArea, f OutingFilter) string {
 	}
 	sql.WriteString(`) IS TRUE AS selected`)
 	for i, member := range f.members {
-		fmt.Fprintf(&sql, ",\n\t\t       (%s) IS TRUE AS member_%d", member.sql, i)
+		if member.whole {
+			fmt.Fprintf(&sql, ",\n\t\t       (%s) IS TRUE AS member_%d", member.sql, i)
+		}
 	}
 	// The gate on parent_id keeps other activities from looking for a parent.
 	sql.WriteString(`
@@ -218,9 +227,9 @@ func CountedOutingsSQL(area CountingArea, f OutingFilter) string {
 		case member.whole:
 			fmt.Fprintf(&sql, "\n\t\t\t   AND bool_or(member_%d AND id = outing_id)", i)
 		case member.none:
-			fmt.Fprintf(&sql, "\n\t\t\t   AND NOT bool_or(member_%d)", i)
+			sql.WriteString("\n\t\t\t   AND (outing_id IN (" + outingsOfRecordingsSQL("recordings_of_outings", "$1", member.sql) + ")) IS NOT TRUE")
 		default:
-			fmt.Fprintf(&sql, "\n\t\t\t   AND bool_or(member_%d)", i)
+			sql.WriteString("\n\t\t\t   AND (outing_id IN (" + outingsOfRecordingsSQL("recordings_of_outings", "$1", member.sql) + ")) IS TRUE")
 		}
 	}
 	sql.WriteString(`

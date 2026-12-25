@@ -17,7 +17,9 @@ import {
   selectableTags,
 } from '@/lib/tagUtils'
 import { displayTagName } from '@/lib/i18nDisplay'
+import type { GroupTag } from '@/api/types'
 import CommuteModal from './CommuteModal'
+import GroupTagBadges from './GroupTagBadges'
 
 interface CommuteContext {
   hasGps: boolean
@@ -30,12 +32,13 @@ interface CommuteContext {
 
 interface TagsBadgesProps {
   tags: string[]
+  groupTags?: GroupTag[]
   activityId: string
   isVirtual?: boolean
   commuteContext?: CommuteContext
 }
 
-export default function TagsBadges({ tags, activityId, isVirtual, commuteContext }: TagsBadgesProps) {
+export default function TagsBadges({ tags, groupTags, activityId, isVirtual, commuteContext }: TagsBadgesProps) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [addOpen, setAddOpen] = useState(false)
@@ -262,6 +265,7 @@ export default function TagsBadges({ tags, activityId, isVirtual, commuteContext
             </span>
           )
         })}
+        <GroupTagBadges groupTags={groupTags} allTags={allTags} linked />
       </div>
 
       {showCommuteModal && (

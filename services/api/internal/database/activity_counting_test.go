@@ -1,6 +1,7 @@
 package database
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -185,4 +186,53 @@ func TestCountingConditionsWithoutStatistics(t *testing.T) {
 	}
 	// TestContributionQueriesWithMergesAndGroups has the restricted roles.
 	checkContributionQueries(t, tx, f.userID, tag, activities, time.Second)
+}
+
+// Many conditions must stay fast without statistics as well. The planner expects
+// few recordings then, and a condition that it turns into a join compares each
+// recording with each other.
+func TestOutingFiltersWithoutStatistics(t *testing.T) {
+	const activities = 3000
+	f := newVisibilityFixture(t)
+	tx, err := f.db.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context()) //nolint:errcheck
+	analyzeOtherAccount(t, tx)
+	var tag string
+	if err := tx.QueryRow(t.Context(), `INSERT INTO tags (user_id, name, color) VALUES ($1, 'everywhere', '#333333') RETURNING id::text`, f.userID).Scan(&tag); err != nil {
+		t.Fatal(err)
+	}
+	for _, sql := range []string{
+		`SET LOCAL session_replication_role = replica`, // the triggers take long for so many rows
+		`INSERT INTO activities (user_id, sport_type, started_at)
+			SELECT user_id, 'cycling', '2020-01-01Z'::timestamptz + n * interval '1 day' FROM tags, generate_series(1, ` + strconv.Itoa(activities) + `) n WHERE id = $1`,
+		`INSERT INTO activity_tags (activity_id, tag_id, assigned_by)
+			SELECT a.id, tags.id, 'manual' FROM activities a JOIN tags USING (user_id) WHERE tags.id = $1`,
+		`SET LOCAL session_replication_role = origin`,
+		`SET LOCAL statement_timeout = '10s'`,
+	} {
+		var args []any
+		if strings.Contains(sql, "$1") {
+			args = append(args, tag)
+		}
+		if _, err := tx.Exec(t.Context(), sql, args...); err != nil {
+			t.Fatalf("%v\n%s", err, sql)
+		}
+	}
+	var filter OutingFilter
+	for range 5 {
+		filter.Any("a.id IN (SELECT at.activity_id FROM activity_tags at WHERE at.tag_id = " + filter.Arg(tag) + ")")
+	}
+	check := func(name, sql string, args ...any) {
+		t.Helper()
+		checkFastQuery(t, name, activities, 500*time.Millisecond, func() (n int, err error) {
+			err = tx.QueryRow(t.Context(), sql, args...).Scan(&n)
+			return n, err
+		})
+	}
+	check("statistics", `WITH `+CountedOutingsSQL(CountingTotals, filter)+` SELECT count(*) FROM outings`, filter.QueryArgs(f.userID)...)
+	check("search", `SELECT count(*) FROM activities a WHERE a.user_id = $1 AND `+
+		OutingsWithSQL("$1", "a.id IN (SELECT at.activity_id FROM activity_tags at WHERE at.tag_id = $2)"), f.userID, tag)
 }

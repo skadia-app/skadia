@@ -4093,7 +4093,9 @@
     "searchPlaceholder": "Buscar o crear tag...",
     "create": "Crear “{{tag}}”",
     "empty": "No se encontraron tags",
-    "remove": "Quitar {{tag}}"
+    "remove": "Quitar {{tag}}",
+    "fromRecording": "{{tag}}: de otra grabación",
+    "fromPart": "{{tag}}: de una parte de esta actividad"
   },
   "tagFilter": {
     "title": "Tags",
@@ -4173,7 +4175,8 @@
       "searchPlaceholder": "Buscar o crear tag...",
       "create": "Crear",
       "remove": "Eliminar {{tag}}",
-      "removeDisablesModifier": "Eliminar {{tag}} (desactiva {{modifier}})"
+      "removeDisablesModifier": "Eliminar {{tag}} (desactiva {{modifier}})",
+      "foreignHint": "Los tags con borde discontinuo pertenecen a otra grabación o a una parte. Puedes quitarlos allí."
     },
     "rpe": {
       "notSet": "No establecido",

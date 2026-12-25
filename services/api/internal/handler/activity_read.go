@@ -174,20 +174,7 @@ func (h *Handler) GetActivity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Populate fusion membership fields.
-	if memberships, fusionErr := h.DB.GetFusionMembershipsForMerged(r.Context(), id); fusionErr == nil {
-		for _, m := range memberships {
-			activity.FusionMemberships = append(activity.FusionMemberships,
-				model.FusionMembershipResponse{SourceID: m.SourceID, FieldKey: m.FieldKey})
-		}
-	} else {
-		slog.Warn("get activity: get fusion memberships failed", "id", id, "error", fusionErr)
-	}
-	if count, fusionErr := h.DB.CountFusionMembershipsAsSource(r.Context(), id); fusionErr == nil {
-		activity.FusionSourceCount = count
-	} else {
-		slog.Warn("get activity: count fusion source memberships failed", "id", id, "error", fusionErr)
-	}
+	h.addRelatedRecordings(r.Context(), activity)
 	if assignments, gearErr := h.DB.ListActivityGearAssignments(r.Context(), userID, id); gearErr == nil {
 		activity.GearAssignments = assignments
 	} else {
@@ -208,6 +195,30 @@ func (h *Handler) GetActivity(w http.ResponseWriter, r *http.Request) {
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, resp)
+}
+
+// addRelatedRecordings adds what the answers with a single activity say about its
+// other recordings: merges and the tags of the group. If a read fails, the answer
+// lacks that part.
+func (h *Handler) addRelatedRecordings(ctx context.Context, activity *model.Activity) {
+	if memberships, err := h.DB.GetFusionMembershipsForMerged(ctx, activity.ID); err == nil {
+		for _, m := range memberships {
+			activity.FusionMemberships = append(activity.FusionMemberships,
+				model.FusionMembershipResponse{SourceID: m.SourceID, FieldKey: m.FieldKey})
+		}
+	} else {
+		slog.Warn("activity detail: get fusion memberships failed", "id", activity.ID, "error", err)
+	}
+	if count, err := h.DB.CountFusionMembershipsAsSource(ctx, activity.ID); err == nil {
+		activity.FusionSourceCount = count
+	} else {
+		slog.Warn("activity detail: count fusion source memberships failed", "id", activity.ID, "error", err)
+	}
+	if tags, err := h.DB.GroupTags(ctx, activity.UserID, activity.ID); err == nil {
+		activity.GroupTags = tags
+	} else {
+		slog.Warn("activity detail: get tags of the other recordings failed", "id", activity.ID, "error", err)
+	}
 }
 
 // overlayEffectiveGradeStats replaces the session grade statistics of the

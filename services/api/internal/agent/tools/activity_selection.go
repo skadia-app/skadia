@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
@@ -78,6 +79,9 @@ type activitySelectionPlan struct {
 	Conditions          []string
 	Params              []any
 	DefaultDaysApplied  bool
+	// OwnTag is the condition that the activity itself has the tag of the criteria,
+	// empty without one.
+	OwnTag string
 }
 
 type activitySelectionResult struct {
@@ -125,7 +129,7 @@ func executePreviewActivitySelection(ctx context.Context, deps *PreviewExecution
 }
 
 func previewActivitySelection(ctx context.Context, pool *pgxpool.Pool, userID string, criteria activitySelectionCriteria, now time.Time, sampleSize int) (*activitySelectionResult, error) {
-	plan, err := buildActivitySelectionPlan(userID, criteria, now)
+	plan, err := buildActivitySelectionPlan(userID, criteria, now, ownTags)
 	if err != nil {
 		return nil, err
 	}
@@ -162,7 +166,7 @@ func previewActivitySelection(ctx context.Context, pool *pgxpool.Pool, userID st
 }
 
 func resolveActivitySelectionIDs(ctx context.Context, pool *pgxpool.Pool, userID string, criteria activitySelectionCriteria, now time.Time, cap int) (*activitySelectionResult, error) {
-	plan, err := buildActivitySelectionPlan(userID, criteria, now)
+	plan, err := buildActivitySelectionPlan(userID, criteria, now, ownTags)
 	if err != nil {
 		return nil, err
 	}
@@ -205,11 +209,23 @@ func resolveActivitySelectionIDs(ctx context.Context, pool *pgxpool.Pool, userID
 	}, nil
 }
 
+// tagScope says which activities the criterion for a tag finds.
+type tagScope int
+
+const (
+	// ownTags finds the activities that have the tag themselves. Write tools use
+	// it, also in their previews: they change exactly these rows.
+	ownTags tagScope = iota
+	// outingTags also finds an activity by the tag of a leg or of another device of
+	// its recording group, as the statistics do.
+	outingTags
+)
+
 // buildActivitySelectionPlan selects the activities a search finds and a write
 // tool changes: every visible one, also those left out of the statistics, a
 // multisport activity and each of its legs on their own. For sums see
 // activityOutingFilter.
-func buildActivitySelectionPlan(userID string, criteria activitySelectionCriteria, now time.Time) (*activitySelectionPlan, error) {
+func buildActivitySelectionPlan(userID string, criteria activitySelectionCriteria, now time.Time, tags tagScope) (*activitySelectionPlan, error) {
 	normalized, err := normalizeActivitySelectionCriteria(criteria)
 	if err != nil {
 		return nil, err
@@ -260,9 +276,15 @@ func buildActivitySelectionPlan(userID string, criteria activitySelectionCriteri
 		params = append(params, gearID)
 		conditions = append(conditions, fmt.Sprintf("EXISTS (SELECT 1 FROM activity_gear_assignments aga WHERE aga.activity_id = a.id AND aga.user_id = a.user_id AND aga.role_key = 'primary' AND aga.gear_id = $%d)", len(params)))
 	}
+	ownTag := ""
 	if normalized.TagName != "" {
 		params = append(params, normalized.TagName)
-		conditions = append(conditions, fmt.Sprintf("EXISTS (SELECT 1 FROM activity_tags at JOIN tags t ON t.id = at.tag_id WHERE at.activity_id = a.id AND t.user_id = a.user_id AND lower(t.name) = lower($%d))", len(params)))
+		ownTag = taggedActivitySQL(fmt.Sprintf("$%d", len(params)))
+		tagged := ownTag
+		if tags == outingTags {
+			tagged = "(" + ownTag + " OR " + database.OutingsWithSQL("$1", ownTag) + ")"
+		}
+		conditions = append(conditions, tagged)
 	}
 	return &activitySelectionPlan{
 		Criteria:            normalized,
@@ -270,7 +292,15 @@ func buildActivitySelectionPlan(userID string, criteria activitySelectionCriteri
 		Conditions:          visibleUnlessNamed(conditions, len(normalized.ActivityIDs) > 0),
 		Params:              params,
 		DefaultDaysApplied:  defaultDaysApplied,
+		OwnTag:              ownTag,
 	}, nil
+}
+
+// taggedActivitySQL is the condition that an activity a has a tag with the name.
+// name is a parameter of the query, $1 the id of the user.
+func taggedActivitySQL(name string) string {
+	return "a.id IN (SELECT at.activity_id FROM activity_tags at JOIN tags t ON t.id = at.tag_id" +
+		" WHERE t.user_id = $1 AND lower(t.name) = lower(" + name + "))"
 }
 
 // periodBound limits the start of an activity.

@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
-import { useParams, Link } from 'react-router-dom'
+import { useNavigate, useParams, Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import {
@@ -119,13 +119,11 @@ export function shouldRenderLiftSection(
 export default function ActivityDetailPage() {
   const { t } = useTranslation()
   const { formatDistance, formatElevation } = useUnitFormatters()
-  const { id: urlId } = useParams<{ id: string }>()
-  const [activeActivityId, setActiveActivityId] = useState(urlId!)
+  // The address alone says which recording is shown, also after a switch between
+  // the recordings of a group. A link to any of them works then.
+  const activeActivityId = useParams<{ id: string }>().id!
+  const navigate = useNavigate()
   const [hoveredClimbRange, setHoveredClimbRange] = useState<{ startKm: number; endKm: number } | null>(null)
-  const selectActivity = useCallback((id: string) => {
-    setActiveActivityId(id)
-    setHoveredClimbRange(null)
-  }, [])
   const queryClient = useQueryClient()
   const { addToast } = useToast()
   const { data: capabilities } = useCapabilities()
@@ -133,10 +131,9 @@ export default function ActivityDetailPage() {
   const surfaceEnrichmentAvailable = featureAvailable(capabilities, 'surface_enrichment')
   const osmLiftSnapAvailable = featureAvailable(capabilities, 'osm_lift_snap')
 
-  // Sync when URL changes from external navigation (not tab clicks)
   useEffect(() => {
-    selectActivity(urlId!)
-  }, [urlId, selectActivity])
+    setHoveredClimbRange(null)
+  }, [activeActivityId])
 
   const { data: activity, isLoading } = useQuery({
     queryKey: ['activity', activeActivityId],
@@ -315,7 +312,7 @@ export default function ActivityDetailPage() {
   // Per-activity module visibility (persisted in localStorage)
   const [hiddenModules, setHiddenModules] = useState<Set<string>>(() => {
     try {
-      const raw = localStorage.getItem(`skadia-hidden-modules-${urlId ?? ''}`)
+      const raw = localStorage.getItem(`skadia-hidden-modules-${activeActivityId ?? ''}`)
       return raw ? new Set(JSON.parse(raw) as string[]) : new Set()
     } catch {
       return new Set()
@@ -703,9 +700,7 @@ export default function ActivityDetailPage() {
         valueCheck={valueCheck}
         activeActivityId={activeActivityId}
         onActiveActivityChange={nextId => {
-          if (nextId === activeActivityId) return
-          selectActivity(nextId)
-          window.history.replaceState(null, '', `/activities/${nextId}`)
+          if (nextId !== activeActivityId) navigate(`/activities/${nextId}`, { replace: true })
         }}
         bestEfforts={bestEffortsData?.best_efforts ?? []}
         nearMisses={bestEffortsData?.near_misses ?? []}
