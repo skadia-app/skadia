@@ -23,6 +23,8 @@ func TestMigration_ActivityRequestRules_RoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	_, storedAnalyticsDown := migrationSQLFilesByTopic(t, "stored_analytics_request_reads")
+	exec(storedAnalyticsDown) // Remove later stored analytics policies and grants before dropping the request role.
 	_, deletedSegmentsDown := migrationSQLFilesByTopic(t, "deleted_account_segments")
 	exec(deletedSegmentsDown) // A later segment policy also uses the request role.
 	_, contributionsDown := migrationSQLFilesByTopic(t, "contribution_outings")
@@ -111,6 +113,8 @@ func TestMigration_ActivityRequestRules_PreservesTableSettings(t *testing.T) {
 				}
 			}
 
+			_, storedAnalyticsDown := migrationSQLFilesByTopic(t, "stored_analytics_request_reads")
+			exec("later stored analytics request reads downgrade", storedAnalyticsDown)
 			_, deletedSegmentsDown := migrationSQLFilesByTopic(t, "deleted_account_segments")
 			exec("later deleted account segments downgrade", deletedSegmentsDown)
 			_, contributionsDown := migrationSQLFilesByTopic(t, "contribution_outings")
