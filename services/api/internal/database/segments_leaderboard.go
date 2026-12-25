@@ -161,6 +161,8 @@ func (scope segmentLeaderboardScope) conditions(q model.SegmentLeaderboardQuery,
 
 func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQuery) (string, []any) {
 	args := segmentQueryArgs{q.SegmentID}
+	// The recording that counts is chosen before the conditions apply.
+	matches := "(" + scope.conditions(q, &args) + ") IS TRUE"
 	query := `
 		WITH matching AS (
 			SELECT se.id, se.segment_id, se.segment_version_id, se.activity_id,
@@ -181,7 +183,8 @@ func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQu
 		       u.display_name,
 		       g.name AS gear_name,
 		       ` + effortCountsPubliclySQL("se", "act") + ` AND ` + effortNotHeldSQL("se") + ` AS counts_publicly,
-		       ` + effortCountsSQL("") + ` AS counts
+		       ` + effortCountsSQL(matches) + ` AS counts,
+		       ` + matches + ` AS matches
 		FROM segment_efforts se
 		JOIN segments s ON s.id = se.segment_id
 		JOIN segment_versions sv ON sv.id = se.segment_version_id
@@ -192,11 +195,12 @@ func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQu
 			       ON current_gv.segment_version_id = se.segment_version_id
 			      AND current_gv.leaderboard_surface = 'default'
 			      AND current_gv.retired_at IS NULL` + effortCountingJoin + `
-		WHERE se.segment_id = $1 AND se.superseded_at IS NULL AND ` + scope.conditions(q, &args) + `
+		WHERE se.segment_id = $1 AND se.superseded_at IS NULL
 		),
 		ranked AS (
 			SELECT *,` + effortRanksSQL + `
 			FROM matching
+			WHERE matches
 		)
 		SELECT id, segment_id, segment_version_id, activity_id,
 		       user_id, started_at, elapsed_time_s,
@@ -323,7 +327,8 @@ func UpdateSegmentEffortRanksTx(ctx context.Context, tx pgx.Tx, segmentID string
 			       COALESCE(current_gv.group_id, se.leaderboard_equivalence_group_id) AS equivalence_group_id,
 			       se.leaderboard_sport_type, se.leaderboard_direction,
 			       `+effortCountsPubliclySQL("se", "a")+` AS counts_publicly,
-			       `+effortCountsSQL("COALESCE(current_gv.group_id, se.leaderboard_equivalence_group_id)")+` AS counts
+			       se.in_leaderboard IS TRUE
+			         AND `+effortCountsSQL("COALESCE(current_gv.group_id, se.leaderboard_equivalence_group_id)")+` AS counts
 			FROM segment_efforts se
 			JOIN activities a ON a.id = se.activity_id
 			LEFT JOIN segment_leaderboard_equivalence_group_versions current_gv
@@ -331,7 +336,6 @@ func UpdateSegmentEffortRanksTx(ctx context.Context, tx pgx.Tx, segmentID string
 			      AND current_gv.leaderboard_surface = 'default'
 			      AND current_gv.retired_at IS NULL`+effortCountingJoin+`
 			WHERE se.segment_id = $1
-			  AND se.in_leaderboard = true
 			  AND se.superseded_at IS NULL
 		), ranked AS (
 			SELECT *,`+effortRanksSQL+`

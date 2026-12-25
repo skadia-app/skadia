@@ -131,7 +131,7 @@ func getRuleSegmentEfforts(ctx context.Context, q dbQueryer, userID string, ids 
 			SELECT se.activity_id, se.segment_id, se.elapsed_time_s, se.started_at, se.id,
 			       counting.outing_id, counting.top_id,
 			       `+effortCountsSQL("")+` AS counts,
-			       `+effortCountsSQL("counting.top_id")+` AS counts_in_top,
+			       `+distinctCountingEffortSQL("")+` AS counts_in_top,
 			       `+distinctEffortSQL+` AS is_distinct
 			FROM segment_efforts se
 			JOIN chunk_segments cs ON cs.segment_id = se.segment_id`+effortCountingJoin+`

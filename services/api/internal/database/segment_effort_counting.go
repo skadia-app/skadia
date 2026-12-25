@@ -1,40 +1,67 @@
 package database
 
 // Which activities count is decided by the views in activity_counting.go. Several
-// devices can record the same ride, and each traversal of a segment counts once
-// for all of them.
+// devices can record the same ride, and only one of them counts on a segment.
 
 // effortCountingJoin adds to each effort se, as counting, what
 // skadia_activity_contributions says about its recording: whether it counts,
 // the recording it belongs to (top_id, for a leg its multisport activity) and
 // the outing, named after its primary recording. shown_to_others is false for
-// the other recordings of an outing whose primary is not public. The columns are
-// NULL for the source of a fused activity, whose result counts instead. OFFSET 0
-// keeps the planner from joining the whole view, whose size it underestimates:
-// the recording of each effort is looked up by its id.
+// the other recordings of an outing whose primary is not public;
+// device_started_at is their start and NULL for the primary. The columns are NULL
+// for the source of a fused activity, whose result counts instead. OFFSET 0 keeps
+// the planner from joining the whole view, whose size it underestimates: the
+// recording of each effort is looked up by its id.
 const effortCountingJoin = `
 	LEFT JOIN LATERAL (
 		SELECT c.in_segments, c.top_id, c.outing_id,
 		       c.top_id = c.outing_id
-		       OR (SELECT visibility = 'public' FROM activities WHERE id = c.outing_id) AS shown_to_others
+		       OR (SELECT visibility = 'public' FROM activities WHERE id = c.outing_id) AS shown_to_others,
+		       CASE WHEN c.top_id <> c.outing_id THEN (SELECT started_at FROM activities WHERE id = c.top_id) END AS device_started_at
 		FROM skadia_activity_contributions c
 		WHERE c.activity_id = se.activity_id AND c.user_id IS NOT DISTINCT FROM se.user_id
 		OFFSET 0
 	) counting ON true`
 
-// effortCountsSQL holds for the one effort of each traversal that counts: that
-// of the primary recording or its legs, or else the oldest of the other
-// recordings that count. It expects segment_efforts as se and effortCountingJoin. The choice is
-// made among the rows of the query, so conditions on one recording belong
-// outside. partition names further columns that keep efforts apart, or is empty.
-func effortCountsSQL(partition string) string {
+// chosenRecordingSQL holds for the efforts of the one recording that stands for
+// its outing on a segment, in each direction: the primary if it has a time
+// there, or else the first of the others to start. Devices never measure exactly
+// the same, so their times cannot be compared one by one. The primary is chosen
+// even if its effort is excluded, since another device rode the same course; the
+// others need an effort that counts.
+const chosenRecordingSQL = `counting.top_id = FIRST_VALUE(counting.top_id) OVER (
+		PARTITION BY counting.outing_id, se.segment_id, se.is_reverse
+		ORDER BY (counting.in_segments OR counting.top_id = counting.outing_id) DESC,
+		         (counting.top_id = counting.outing_id) DESC, counting.device_started_at, counting.top_id
+	)`
+
+// effortCopyOrderSQL puts first the copy of a traversal stored twice that stands
+// for it: one that may have a place on the leaderboard, or else the oldest.
+const effortCopyOrderSQL = `se.in_leaderboard IS TRUE DESC, se.created_at, se.id`
+
+// distinctCountingEffortSQL holds for one effort of each traversal within a
+// recording and its legs, unless it is excluded: a repeated match can store the
+// same traversal twice. partition names further columns that keep efforts apart,
+// or is empty.
+func distinctCountingEffortSQL(partition string) string {
 	if partition != "" {
 		partition += ", "
 	}
 	return `(counting.in_segments IS TRUE AND ROW_NUMBER() OVER (
-		PARTITION BY counting.in_segments, se.segment_id, ` + partition + `counting.outing_id, se.started_at, se.elapsed_time_s, se.is_reverse
-		ORDER BY (counting.top_id = counting.outing_id) DESC, se.created_at, se.id
+		PARTITION BY counting.in_segments, se.segment_id, ` + partition + `counting.top_id, se.started_at, se.elapsed_time_s, se.is_reverse
+		ORDER BY ` + effortCopyOrderSQL + `
 	) = 1)`
+}
+
+// effortCountsSQL holds for the efforts that count: those of the chosen
+// recording, each traversal once. It expects segment_efforts as se and
+// effortCountingJoin. The recording is chosen among the rows of the query, so a
+// condition that may differ between the recordings of an outing belongs outside.
+// So that the copy of a traversal which meets such a condition is kept, partition
+// names it, unless it is in_leaderboard, which effortCopyOrderSQL covers. The
+// choice does not depend on partition.
+func effortCountsSQL(partition string) string {
+	return `(` + chosenRecordingSQL + ` AND ` + distinctCountingEffortSQL(partition) + `)`
 }
 
 // distinctEffortSQL holds for one effort of each traversal within an activity: a
@@ -42,7 +69,7 @@ func effortCountsSQL(partition string) string {
 // as se.
 const distinctEffortSQL = `(ROW_NUMBER() OVER (
 		PARTITION BY se.activity_id, se.segment_id, se.started_at, se.elapsed_time_s, se.is_reverse
-		ORDER BY se.created_at, se.id
+		ORDER BY ` + effortCopyOrderSQL + `
 	) = 1)`
 
 // CountedEffortsOfUserSQL is a subquery for FROM with the efforts of one user that

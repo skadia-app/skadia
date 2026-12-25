@@ -47,6 +47,8 @@ func (f *effortCountingFixture) ownTimes(riderID string) []int {
 	for _, e := range prs {
 		stored = append(stored, e.ElapsedTimeS)
 	}
+	// Each direction has its own records, so the ranks do not give an order.
+	slices.Sort(stored)
 	rows, err := f.db.Pool.Query(f.t.Context(), `SELECT elapsed_time_s FROM `+CountedEffortsOfUserSQL("$1::uuid")+` se
 		WHERE se.segment_id = $2 ORDER BY 1`, riderID, f.segmentID)
 	if err != nil {
@@ -133,38 +135,6 @@ func TestExcludedEffortsDoNotCount(t *testing.T) {
 	}
 }
 
-// A traversal several recordings of a group have counts once, by the primary or
-// else by the oldest recording that counts itself.
-func TestGroupedEffortsCountOnce(t *testing.T) {
-	f := newEffortCountingFixture(t)
-	riderID := f.user()
-	primary, second, third := f.activity(riderID, "public", effortTestStart), f.activity(riderID, "public", effortTestStart), f.activity(riderID, "public", effortTestStart)
-	f.group(riderID, primary, second, third)
-	lap := effortTestStart.Add(10 * time.Minute)
-	f.effort(third, effortTestStart, 60)
-	f.effort(second, effortTestStart, 60)
-	f.effort(primary, effortTestStart, 60)
-	// The primary missed the second lap.
-	f.effort(second, lap, 90)
-	f.exec(`UPDATE segment_efforts SET created_at = created_at - interval '1 minute' WHERE activity_id = $1`, second)
-	f.effort(third, lap, 90)
-
-	want := func(ids ...string) {
-		t.Helper()
-		f.rank()
-		if got := f.leaderboard(); !slices.Equal(got, ids) {
-			t.Fatalf("leaderboard = %v, want %v", got, ids)
-		}
-		f.wantCounts(riderID, len(ids), min(1, len(ids)), len(ids))
-	}
-	want(primary, second)
-	f.setExcluded(true, second)
-	want(primary, third)
-	f.setExcluded(true, primary)
-	f.setExcluded(false, second)
-	want()
-}
-
 // Two legs of the same multisport activity can ride the same segment. Both
 // count.
 func TestEffortsOfMultisportLegsCountEach(t *testing.T) {
@@ -226,6 +196,11 @@ func TestRuleEffortRanksOfMultisportSecondary(t *testing.T) {
 	f.effort(primary, effortTestStart, 60)
 	want[primary] = "1 "
 	f.wantRuleRanks("with the primary", riderID, want)
+	// Another ride is slower than the primary and between the two legs.
+	other := f.activity(riderID, "public", later.Add(24*time.Hour))
+	f.effort(other, later.Add(24*time.Hour), 65)
+	want[other], want[second] = "2 ", "3 "
+	f.wantRuleRanks("with another ride", riderID, want)
 }
 
 // A leg can no longer be in a group, but older groups may have one as their
@@ -304,8 +279,9 @@ func TestRuleEffortRankIgnoresOwnExclusion(t *testing.T) {
 	f.effort(last, at(3), 80)
 	f.setExcluded(true, excluded)
 
-	// Both devices of the best ride count so far, so the next one is third.
-	f.wantRuleRanks("before", riderID, map[string]string{best: "1 ", secondary: "1 ", next: "3 3 4 ", excluded: "3 ", last: "5 "})
+	// Only one device of the best ride counts, so the next ride is second. So is
+	// the excluded one, compared with the rides that count.
+	f.wantRuleRanks("before", riderID, map[string]string{best: "1 ", secondary: "1 ", next: "2 2 3 ", excluded: "2 ", last: "4 "})
 	f.setExcluded(true, best)
 	f.wantRuleRanks("without the best ride", riderID, map[string]string{best: "1 ", secondary: "1 ", next: "1 1 2 ", excluded: "1 ", last: "3 "})
 	f.setExcluded(true, next)
@@ -356,6 +332,9 @@ func TestCountedEffortsWithoutStatistics(t *testing.T) {
 		}
 	}
 	check("owner")
+	if err := UpdateSegmentEffortRanksTx(t.Context(), tx, f.segmentID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := tx.Exec(t.Context(), `SELECT set_config('app.current_user_id', $1, true)`, riderID); err != nil {
 		t.Fatal(err)
 	}

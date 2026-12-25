@@ -783,4 +783,26 @@ func TestCountingRefresh_SegmentRanks(t *testing.T) {
 	want("primary counted again", all, 3)
 	update(primary, &model.ActivityUpdate{Visibility: new("private")})
 	want("primary private", map[string]int{best: 0, next: 1, last: 2}, 2)
+
+	// Two devices with a time each: the primary counts.
+	if err := e.db.DissolveRecordingGroup(t.Context(), e.user, group.ID); err != nil {
+		t.Fatal(err)
+	}
+	want("group dissolved", all, 3)
+	group, err = e.db.GroupRecordings(t.Context(), e.user, []string{best, next})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, primary := range []string{next, best, next} {
+		if err := e.db.SetRecordingGroupPrimary(t.Context(), e.user, group.ID, primary); err != nil {
+			t.Fatal(err)
+		}
+		ranks := map[string]int{best: 0, next: 0, last: 2}
+		ranks[primary] = 1
+		want("primary with a time", ranks, 2)
+	}
+	if err := e.db.DissolveRecordingGroup(t.Context(), e.user, group.ID); err != nil {
+		t.Fatal(err)
+	}
+	want("two devices dissolved", all, 3)
 }
