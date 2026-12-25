@@ -255,11 +255,13 @@ func TestCombinedTrackReads_TrackFailure(t *testing.T) {
 }
 
 // A statement that ends before it is sent leaves the transaction usable: only
-// the error of the read itself can fail the response. After the parent was
-// found, every such failure is a read error, the commit included.
+// the error of the read itself can fail the response. A parent that cannot be
+// looked up is a server error, not a missing activity. After the parent was
+// found, every failure is a read error, the commit included.
 func TestCombinedTrackReads_CanceledStatement(t *testing.T) {
 	_, account, parent, _ := combinedTrackFailureFixture(t)
 	for _, tc := range []struct{ name, text, detail string }{
+		{"parent lookup", "sport_type = 'multisport'", "failed to load multisport activity"},
 		{"child list", "WHERE parent_id = $1", "failed to load child activities"},
 		{"track", "ST_AsGeoJSON(track_full)", "failed to load child activities"},
 		{"commit", "commit", "failed to load child activities"},

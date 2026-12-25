@@ -57,13 +57,17 @@ func (h *Handler) GetCombinedTrack(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
 	tracks, err := h.DB.GetOwnedCombinedTracks(ctx, userID, activityID)
-	if errors.Is(err, database.ErrActivityDetailRead) {
-		slog.Error("get combined track: failed to load child activities", "activity_id", activityID, "err", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load child activities", r.URL.Path)
+	if errors.Is(err, database.ErrActivityNotFound) {
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "multisport activity not found", r.URL.Path)
 		return
 	}
 	if err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "multisport activity not found", r.URL.Path)
+		detail := "failed to load multisport activity"
+		if errors.Is(err, database.ErrActivityDetailRead) {
+			detail = "failed to load child activities"
+		}
+		slog.Error("get combined track failed", "activity_id", activityID, "detail", detail, "err", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", detail, r.URL.Path)
 		return
 	}
 
