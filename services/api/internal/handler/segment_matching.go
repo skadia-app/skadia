@@ -327,9 +327,9 @@ func findTraversals(stream []database.GPSStreamPoint, ep *database.SegmentEndpoi
 }
 
 // shouldSkipReverseTraversal is a pure-function gate used by
-// courseEfforts. Returns true when the segment is not bidirectional and
-// reverse-traversal efforts must be discarded. Extracted for testability — see
-// TestShouldSkipReverseTraversal. Spec §4.2 Item 10.
+// courseEfforts. Returns true when the version of the segment is not
+// bidirectional and reverse-traversal efforts must be discarded. Extracted for
+// testability — see TestShouldSkipReverseTraversal.
 func shouldSkipReverseTraversal(seg database.CandidateSegment) bool {
 	return !seg.Bidirectional
 }

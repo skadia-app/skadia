@@ -115,8 +115,9 @@ type CheckpointCandidateSegment struct {
 // within segmentNearDistanceM of the activity track, filtered by the course
 // eligibility projection. The activity's grown box is computed once and
 // probes the segment track index; the exact geodesic check runs only on
-// segments whose box overlaps it. Lifts imported from map data are left out:
-// only the lift detection stores their efforts.
+// segments whose box overlaps it. Track, type and direction are those of the
+// version valid at activityDate, not those of today. Lifts imported from map data are
+// left out: only the lift detection stores their efforts.
 func GetSpatialCandidateSegments(ctx context.Context, q Querier, scope SegmentMatchScope, activityTraitBucketKey string, activityDate time.Time) ([]CandidateSegment, error) {
 	query := `
 		WITH near AS MATERIALIZED (
@@ -133,13 +134,13 @@ func GetSpatialCandidateSegments(ctx context.Context, q Querier, scope SegmentMa
 			WHERE $5::uuid[] IS NULL OR v.segment_id = ANY($5)
 		)
 		SELECT s.id, sv.id, s.sport_group, COALESCE(s.distance_m, 0),
-		       s.segment_type,
-		       ST_AsBinary(sv.track), s.bidirectional,
+		       sv.eligibility_segment_type,
+		       ST_AsBinary(sv.track), sv.eligibility_bidirectional,
 		       cep.activity_trait_bucket_key, cep.rank_allowed,
 		       cep.completion_allowed, cep.source_hash
 		FROM near_segment ns
 		JOIN segments s ON s.id = ns.segment_id
-		` + activeCourseGPSV1VersionLateral("JOIN", "s.id", "$4", "id, track") + `
+		` + activeCourseGPSV1VersionLateral("JOIN", "s.id", "$4", "id, track, eligibility_segment_type, eligibility_bidirectional") + `
 		JOIN target_course_eligibility_projection cep
 		  ON cep.target_kind = 'segment'
 		 AND cep.target_id = s.id
