@@ -5,13 +5,15 @@ package database
 // for all of them.
 
 // effortCountingJoin adds to each effort se, as counting, what
-// skadia_activity_contributions says about its recording. The columns are NULL
-// for the source of a fused activity, whose result counts instead. OFFSET 0 keeps
-// the planner from joining the whole view, whose size it underestimates: the
+// skadia_activity_contributions says about its recording: whether it counts,
+// the recording it belongs to (top_id, for a leg its multisport activity) and
+// the outing, named after its primary recording. The columns are NULL for the
+// source of a fused activity, whose result counts instead. OFFSET 0 keeps the
+// planner from joining the whole view, whose size it underestimates: the
 // recording of each effort is looked up by its id.
 const effortCountingJoin = `
 	LEFT JOIN LATERAL (
-		SELECT c.in_segments, c.main_activity_id, c.top_id
+		SELECT c.in_segments, c.top_id, c.outing_id
 		FROM skadia_activity_contributions c
 		WHERE c.activity_id = se.activity_id AND c.user_id IS NOT DISTINCT FROM se.user_id
 		OFFSET 0
@@ -27,8 +29,8 @@ func effortCountsSQL(partition string) string {
 		partition += ", "
 	}
 	return `(counting.in_segments IS TRUE AND ROW_NUMBER() OVER (
-		PARTITION BY counting.in_segments, se.segment_id, ` + partition + `counting.main_activity_id, se.started_at, se.elapsed_time_s, se.is_reverse
-		ORDER BY (counting.main_activity_id IN (se.activity_id, counting.top_id)) DESC, se.created_at, se.id
+		PARTITION BY counting.in_segments, se.segment_id, ` + partition + `counting.outing_id, se.started_at, se.elapsed_time_s, se.is_reverse
+		ORDER BY (counting.top_id = counting.outing_id) DESC, se.created_at, se.id
 	) = 1)`
 }
 
