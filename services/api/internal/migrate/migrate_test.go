@@ -108,6 +108,7 @@ func TestRequireCurrentSchema(t *testing.T) {
 
 func TestRetryAfterDeadlock(t *testing.T) {
 	deadlock := fmt.Errorf("execute migration: %w", &pgconn.PgError{Code: "40P01"})
+	lockWait := fmt.Errorf("execute migration: %w", &pgconn.PgError{Code: "55P03"})
 	missingTable := fmt.Errorf("execute migration: %w", &pgconn.PgError{Code: "42P01"})
 	plain := errors.New("connection lost")
 	always := func(err error) []error {
@@ -125,6 +126,8 @@ func TestRetryAfterDeadlock(t *testing.T) {
 		"success":                {[]error{nil}, 1, nil},
 		"deadlock, then success": {[]error{deadlock, deadlock, nil}, 3, nil},
 		"deadlock every time":    {always(deadlock), deadlockAttempts, deadlock},
+		"no lock, then success":  {[]error{lockWait, deadlock, lockWait, nil}, 4, nil},
+		"no lock every time":     {always(lockWait), deadlockAttempts, lockWait},
 		"other database error":   {[]error{missingTable, nil}, 1, missingTable},
 		"other error":            {[]error{plain, nil}, 1, plain},
 	} {
@@ -327,8 +330,10 @@ FROM %[1]s.schema_migrations`, schema, attemptsSeq, m.version)).Scan(&attempts, 
 func TestApplyMigrationFailureKeepsTheVersionState(t *testing.T) {
 	const (
 		deadlock     = "40P01"
+		lockWait     = "55P03"
 		missingTable = "42P01"
 	)
+	const advice = "start again when that session has finished"
 	usual := embeddedMigration{version: 2, name: "000002_probe.up.sql"}
 	// Runs through applyMigrationAtomically.
 	atomic := embeddedMigration{version: 2, name: "000002_activity_zone_profile.up.sql"}
@@ -342,6 +347,8 @@ func TestApplyMigrationFailureKeepsTheVersionState(t *testing.T) {
 		"other error":         {usual, missingTable, 1, true},
 		"deadlock every time, version in the transaction": {atomic, deadlock, deadlockAttempts, false},
 		"other error, version in the transaction":         {atomic, missingTable, 1, false},
+		"no lock every time":                              {usual, lockWait, deadlockAttempts, true},
+		"no lock every time, version in the transaction":  {atomic, lockWait, deadlockAttempts, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
@@ -359,6 +366,10 @@ $$;`, tc.code)
 			err := applyMigration(ctx, pool, tc.migration, statement)
 			if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != tc.code {
 				t.Fatalf("applyMigration: %v, want the injected error %s", err, tc.code)
+			}
+			// Only a failure that leaves the version clean may be started again.
+			if got, want := strings.Contains(err.Error(), advice), tc.code == lockWait && !tc.wantDirty; got != want {
+				t.Fatalf("applyMigration: %v; advice to start again = %v, want %v", err, got, want)
 			}
 
 			var attempts int64
