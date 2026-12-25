@@ -26,7 +26,8 @@ const (
 // fullStreamPoint returns a stream point with every field of model.StreamPoint
 // set to a distinct non-zero value, derived from the struct via reflection.
 // A field type it cannot fill fails the test, so new StreamPoint fields are
-// covered automatically. Values are exactly representable in REAL columns.
+// covered automatically. Values are exactly representable in REAL columns and,
+// for up to 300 seeds, fit into SMALLINT ones.
 func fullStreamPoint(t *testing.T, at time.Time, seed int) model.StreamPoint {
 	t.Helper()
 	var p model.StreamPoint
@@ -34,7 +35,7 @@ func fullStreamPoint(t *testing.T, at time.Time, seed int) model.StreamPoint {
 	for i := range v.NumField() {
 		f := v.Field(i)
 		name := v.Type().Field(i).Name
-		n := (seed*7+i)%50 + 1
+		n := seed*v.NumField() + i + 1
 		switch f.Interface().(type) {
 		case time.Time:
 			f.Set(reflect.ValueOf(at))

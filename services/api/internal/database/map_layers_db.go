@@ -48,11 +48,7 @@ var mapLayerFieldColumns = strings.Join(model.MapLayerColumns(), ", ")
 // mapLayerFieldValues lists the parameters for mapLayerFieldColumns, starting
 // with $first.
 func mapLayerFieldValues(first int) string {
-	values := make([]string, len(model.MapLayerColumns()))
-	for i := range values {
-		values[i] = fmt.Sprintf("$%d", first+i)
-	}
-	return strings.Join(values, ", ")
+	return sqlParameters(first, len(model.MapLayerColumns()))
 }
 
 var mapLayerColumns = `id, key, is_system, requires_capability, created_at, updated_at, ` + mapLayerFieldColumns

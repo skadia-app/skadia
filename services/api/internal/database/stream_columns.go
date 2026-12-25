@@ -1,11 +1,14 @@
 package database
 
-import "github.com/skadia-app/skadia/services/api/internal/model"
+import (
+	"slices"
 
-// streamPointColumnsSQL is the column list of a full stream load, in the
-// order of streamPointScanDest and streamResponseScanDest. GetStreams,
-// getStreamPoints and the derived loads of the effective stream layer read
-// exactly these columns.
+	"github.com/skadia-app/skadia/services/api/internal/model"
+)
+
+// streamPointColumnsSQL is the column list of a stream point, in the order of
+// streamPointScanDest. GetStreams, getStreamPoints and the derived loads of the
+// effective stream layer read exactly these columns, copyStreams writes them.
 const streamPointColumnsSQL = `
 	time, lat, lng, altitude_m, speed_ms, distance_m,
 	heart_rate, power_w, cadence, temperature_c,
@@ -41,57 +44,61 @@ const streamPointColumnsSQL = `
 	radar_vehicle_count, radar_nearest_range_m, radar_total_count,
 	running_smoothness_pct, glucose_mg_dl`
 
-// streamPointScanDest returns the scan destinations of streamPointColumnsSQL
-// for one stream point.
+// streamDeveloperFieldsIndex is the position of developer_fields, the one column
+// that is stored in another form than the field holds.
+var streamDeveloperFieldsIndex = slices.Index(sqlColumnNames(streamPointColumnsSQL), "developer_fields")
+
+// streamPointScanDest returns the fields of one stream point in the order of
+// streamPointColumnsSQL, as scan destinations and as the values to write.
 func streamPointScanDest(s *model.StreamPoint) []any {
 	return []any{
-		// Core (10)
+		// Core
 		&s.Time, &s.Lat, &s.Lng, &s.AltitudeM, &s.SpeedMS, &s.DistanceM,
 		&s.HeartRate, &s.PowerW, &s.Cadence, &s.TemperatureC,
-		// Running dynamics original (4)
+		// Running Dynamics
 		&s.GroundContactTimeMs, &s.VerticalOscillationMm, &s.StanceTimePercent, &s.LeftRightBalance,
-		// Terrain & Movement (14)
+		// Respiration, Stress, Terrain & Movement
 		&s.RespirationRate, &s.StressLevel,
 		&s.GradePct, &s.VerticalSpeedMs, &s.GpsAccuracyM,
 		&s.Calories, &s.Resistance, &s.TotalCycles, &s.AccumulatedPowerW,
 		&s.AbsolutePressurePa, &s.AscentRateMs, &s.TimeFromCourseS,
 		&s.ActivityType, &s.DeviceIndex,
-		// Running Dynamics extended (5)
+		// Running Dynamics extended
 		&s.StepLengthMm, &s.VerticalRatioPct, &s.StanceTimeBalancePct,
 		&s.CycleLengthM, &s.FractionalCadence,
-		// Pedal Analytics (7)
+		// Pedal Analytics
 		&s.LeftTorqueEffectivenessPct, &s.RightTorqueEffectivenessPct,
 		&s.LeftPedalSmoothnessPct, &s.RightPedalSmoothnessPct,
 		&s.CombinedPedalSmoothnessPct,
 		&s.LeftPcoMm, &s.RightPcoMm,
-		// Power Phase (8)
+		// Power Phase
 		&s.LeftPowerPhaseStartDeg, &s.LeftPowerPhaseEndDeg,
 		&s.LeftPowerPhasePeakStartDeg, &s.LeftPowerPhasePeakEndDeg,
 		&s.RightPowerPhaseStartDeg, &s.RightPowerPhaseEndDeg,
 		&s.RightPowerPhasePeakStartDeg, &s.RightPowerPhasePeakEndDeg,
-		// Hemoglobin / Muscle Oxygen (6)
+		// Hemoglobin / Muscle Oxygen
 		&s.TotalHemoglobinConc, &s.TotalHemoglobinConcMin, &s.TotalHemoglobinConcMax,
 		&s.SaturatedHemoglobinPct, &s.SaturatedHemoglobinPctMin, &s.SaturatedHemoglobinPctMax,
-		// E-Bike (5)
+		// E-Bike
 		&s.MotorPowerW, &s.EbikeTravelRangeKm, &s.EbikeBatteryLevelPct,
 		&s.EbikeAssistMode, &s.EbikeAssistLevelPct,
-		// Health / Stress (4)
+		// Health / Stress
 		&s.CoreTemperatureC, &s.EnhancedRespirationRate, &s.CurrentStress, &s.BatterySocPct,
-		// MTB Metrics (2)
+		// MTB Metrics
 		&s.Grit, &s.Flow,
-		// Garmin Stamina + GAP (3)
+		// Garmin Stamina + GAP
 		&s.PotentialStamina, &s.Stamina, &s.GapSpeedMS,
-		// Racket / Ball Sports (3)
+		// Racket / Ball Sports
 		&s.StrokeType, &s.Zone, &s.BallSpeedMs,
-		// Diving (12)
+		// Diving
 		&s.DepthM, &s.NextStopDepthM, &s.NextStopTimeS, &s.TimeToSurfaceS,
 		&s.NdlTimeS, &s.CnsLoadPct, &s.N2LoadPct, &s.AirTimeRemainingS,
 		&s.PressureSac, &s.VolumeSac, &s.Rmv, &s.Po2,
-		// GPS Metadata (1)
+		// GPS Metadata
 		&s.Heading,
-		// Developer Fields (1)
+		// Developer Fields
 		&s.DeveloperFields,
-		// Phase 4b — Developer Field promotions (5)
+		// Developer Field promotions
 		&s.RadarVehicleCount, &s.RadarNearestRangeM, &s.RadarTotalCount,
 		&s.RunningSmoothnessPct, &s.GlucoseMgDl,
 	}
@@ -100,55 +107,5 @@ func streamPointScanDest(s *model.StreamPoint) []any {
 // streamResponseScanDest returns the scan destinations of
 // streamPointColumnsSQL for one API stream row.
 func streamResponseScanDest(s *model.StreamResponse) []any {
-	return []any{
-		// Core (10)
-		&s.Time, &s.Lat, &s.Lng, &s.AltitudeM, &s.SpeedMS, &s.DistanceM,
-		&s.HeartRate, &s.PowerW, &s.Cadence, &s.TemperatureC,
-		// Running dynamics original (4)
-		&s.GroundContactTimeMs, &s.VerticalOscillationMm, &s.StanceTimePercent, &s.LeftRightBalance,
-		// Terrain & Movement (14)
-		&s.RespirationRate, &s.StressLevel,
-		&s.GradePct, &s.VerticalSpeedMs, &s.GpsAccuracyM,
-		&s.Calories, &s.Resistance, &s.TotalCycles, &s.AccumulatedPowerW,
-		&s.AbsolutePressurePa, &s.AscentRateMs, &s.TimeFromCourseS,
-		&s.ActivityType, &s.DeviceIndex,
-		// Running Dynamics extended (5)
-		&s.StepLengthMm, &s.VerticalRatioPct, &s.StanceTimeBalancePct,
-		&s.CycleLengthM, &s.FractionalCadence,
-		// Pedal Analytics (7)
-		&s.LeftTorqueEffectivenessPct, &s.RightTorqueEffectivenessPct,
-		&s.LeftPedalSmoothnessPct, &s.RightPedalSmoothnessPct,
-		&s.CombinedPedalSmoothnessPct,
-		&s.LeftPcoMm, &s.RightPcoMm,
-		// Power Phase (8)
-		&s.LeftPowerPhaseStartDeg, &s.LeftPowerPhaseEndDeg,
-		&s.LeftPowerPhasePeakStartDeg, &s.LeftPowerPhasePeakEndDeg,
-		&s.RightPowerPhaseStartDeg, &s.RightPowerPhaseEndDeg,
-		&s.RightPowerPhasePeakStartDeg, &s.RightPowerPhasePeakEndDeg,
-		// Hemoglobin / Muscle Oxygen (6)
-		&s.TotalHemoglobinConc, &s.TotalHemoglobinConcMin, &s.TotalHemoglobinConcMax,
-		&s.SaturatedHemoglobinPct, &s.SaturatedHemoglobinPctMin, &s.SaturatedHemoglobinPctMax,
-		// E-Bike (5)
-		&s.MotorPowerW, &s.EbikeTravelRangeKm, &s.EbikeBatteryLevelPct,
-		&s.EbikeAssistMode, &s.EbikeAssistLevelPct,
-		// Health / Stress (4)
-		&s.CoreTemperatureC, &s.EnhancedRespirationRate, &s.CurrentStress, &s.BatterySocPct,
-		// MTB Metrics (2)
-		&s.Grit, &s.Flow,
-		// Garmin Stamina + GAP (3)
-		&s.PotentialStamina, &s.Stamina, &s.GapSpeedMS,
-		// Racket / Ball Sports (3)
-		&s.StrokeType, &s.Zone, &s.BallSpeedMs,
-		// Diving (12)
-		&s.DepthM, &s.NextStopDepthM, &s.NextStopTimeS, &s.TimeToSurfaceS,
-		&s.NdlTimeS, &s.CnsLoadPct, &s.N2LoadPct, &s.AirTimeRemainingS,
-		&s.PressureSac, &s.VolumeSac, &s.Rmv, &s.Po2,
-		// GPS Metadata (1)
-		&s.Heading,
-		// Developer Fields (1)
-		&s.DeveloperFields,
-		// Phase 4b — Developer Field promotions (5)
-		&s.RadarVehicleCount, &s.RadarNearestRangeM, &s.RadarTotalCount,
-		&s.RunningSmoothnessPct, &s.GlucoseMgDl,
-	}
+	return streamPointScanDest((*model.StreamPoint)(s))
 }
