@@ -51,6 +51,7 @@ func TestFiltersSelectOutings(t *testing.T) {
 		// Conditions on units.
 		{"sport_type=cycling", 4, 115, 14400},
 		{"sport_type=multisport", 4, 109, 21260},
+		{"sport_type=multisport:", 4, 109, 21260},
 		{"sport_type=multisport,alpine_skiing", 5, 121, 26260},
 		{"sport_type=cycling:gravel_cycling,multisport", 5, 139, 24860},
 		{"sport_type=cycling:gravel_cycling,running", 4, 60, 11100},

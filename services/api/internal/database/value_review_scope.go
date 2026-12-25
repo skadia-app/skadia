@@ -96,7 +96,7 @@ func valueReviewOpenItemsSQL(userID string) string {
 			  ))`
 }
 
-// valueReviewOpenSQL is a condition on the activities row of the list query:
+// valueReviewOpenSQL is a condition on the activity row a of the list query:
 // the activity or one of its hidden parts (valueReviewPartsSQL) has an open
 // value review item. It runs the other way round than valueReviewPartsSQL:
 // from the user's few open items to the visible activities they belong to,
@@ -112,7 +112,7 @@ func valueReviewOpenSQL(userID string) string {
 		return `JOIN recording_group_members rs ON rs.activity_id = ` + secondary + `.id
 		JOIN recording_group_members mate ON mate.group_id = rs.group_id AND mate.activity_id <> ` + secondary + `.id`
 	}
-	return `activities.id IN (
+	return `a.id IN (
 		WITH open_d AS (
 			` + valueReviewOpenItemsSQL(userID) + `
 		)

@@ -12,7 +12,8 @@ import (
 )
 
 func TestActivityDateFiltersUseISOOffsets(t *testing.T) {
-	pool := testdb.Open(t)
+	db := &DB{Pool: testdb.Open(t)}
+	userID := insertGearVisibilityUser(t, db)
 	for _, tt := range []struct {
 		name      string
 		startedAt time.Time
@@ -29,17 +30,16 @@ func TestActivityDateFiltersUseISOOffsets(t *testing.T) {
 		{"missing zone defaults to UTC", time.Date(2026, 1, 2, 0, 15, 0, 0, time.UTC), nil, "2026-01-02"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			clause, filters := buildFilterSQL(model.ActivityFilters{DateFrom: tt.day, DateTo: tt.day}, 2)
-			args := append([]any{tt.startedAt, tt.timezone}, filters...)
-			var matches bool
-			err := pool.QueryRow(t.Context(), `
-				SELECT EXISTS (SELECT 1
-				FROM (VALUES ($1::timestamptz, $2::text)) AS activities(started_at, timezone)
-				WHERE true `+clause+`)`, args...).Scan(&matches)
+			var id string
+			if err := db.Pool.QueryRow(t.Context(), `INSERT INTO activities (user_id, sport_type, started_at, timezone)
+				VALUES ($1, 'cycling', $2, $3) RETURNING id::text`, userID, tt.startedAt, tt.timezone).Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			list, err := db.ListActivities(t.Context(), userID, "", 100, "started_at", "desc", model.ActivityFilters{DateFrom: tt.day, DateTo: tt.day})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !matches {
+			if !slices.ContainsFunc(list.Activities, func(a model.Activity) bool { return a.ID == id }) {
 				t.Errorf("activity starting %s in %v was not included on %s", tt.startedAt, tt.timezone, tt.day)
 			}
 		})

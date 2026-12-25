@@ -2,31 +2,12 @@ package database
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
-
-// TestGearFilterSQL_AgaOnly checks that buildFilterSQL for GearID produces an
-// EXISTS subquery rooted at activity_gear_assignments. The legacy
-// activities.gear_id column was dropped in 000355's final block; any remaining
-// reference in the generated SQL would crash at runtime.
-func TestGearFilterSQL_AgaOnly(t *testing.T) {
-	clause, _ := buildFilterSQL(model.ActivityFilters{GearID: new(uuid.New())}, 1)
-
-	if strings.Contains(clause, "activities.gear_id") {
-		t.Errorf("buildFilterSQL GearID clause still references the dropped activities.gear_id column:\n%s", clause)
-	}
-	if !strings.Contains(clause, "EXISTS") {
-		t.Errorf("buildFilterSQL GearID clause missing EXISTS subquery:\n%s", clause)
-	}
-	if !strings.Contains(clause, "activity_gear_assignments") {
-		t.Errorf("buildFilterSQL GearID clause missing activity_gear_assignments reference:\n%s", clause)
-	}
-}
 
 // seedCrossUserGear creates two independent users each with their own gear and
 // an activity linked to it via activity_gear_assignments.  Returns both (db,

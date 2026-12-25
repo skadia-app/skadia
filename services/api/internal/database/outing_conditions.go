@@ -20,11 +20,12 @@ func (f *OutingFilter) Sports(sports []sport.Predicate) {
 	var conditions []string
 	for _, wanted := range sports {
 		switch {
+		case wanted.Sport == "multisport" && (wanted.SubType == nil || *wanted.SubType == ""):
+			// Every leg, and a multisport activity entered without legs. The sport has
+			// no sub types, so asking for none of them is no restriction.
+			conditions = append(conditions, `(a.sport_type = 'multisport' OR whole.id IS NOT NULL)`)
 		case wanted.SubType != nil:
 			conditions = append(conditions, "(a.sport_type = "+f.Arg(wanted.Sport)+" AND COALESCE(a.sub_type, '') = "+f.Arg(*wanted.SubType)+")")
-		case wanted.Sport == "multisport":
-			// Every leg, and a multisport activity entered without legs.
-			conditions = append(conditions, `(a.sport_type = 'multisport' OR whole.id IS NOT NULL)`)
 		default:
 			conditions = append(conditions, "a.sport_type = "+f.Arg(wanted.Sport))
 		}

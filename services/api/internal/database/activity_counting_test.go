@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // analyzeOtherAccount gives the planner statistics about the activities of
@@ -235,4 +236,16 @@ func TestOutingFiltersWithoutStatistics(t *testing.T) {
 	check("statistics", `WITH `+CountedOutingsSQL(CountingTotals, filter)+` SELECT count(*) FROM outings`, filter.QueryArgs(f.userID)...)
 	check("search", `SELECT count(*) FROM activities a WHERE a.user_id = $1 AND `+
 		OutingsWithSQL("$1", "a.id IN (SELECT at.activity_id FROM activity_tags at WHERE at.tag_id = $2)"), f.userID, tag)
+
+	id := []uuid.UUID{uuid.MustParse(tag)}
+	for name, filters := range map[string]model.ActivityFilters{
+		"list": {},
+		"list by sport, property, gear and tags": {
+			SportTypes: []string{"cycling"}, IsIndoor: new(false), ExcludeGear: []uuid.UUID{uuid.New()},
+			IncludeTags: id, ExcludeTags: []uuid.UUID{uuid.New()},
+		},
+	} {
+		listed := activityListFilter(filters)
+		check(name, "SELECT count(*) FROM activities a WHERE "+listed.ListedSQL(), listed.QueryArgs(f.userID)...)
+	}
 }

@@ -3,47 +3,12 @@ package database
 import (
 	"context"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
-
-func TestBuildFilterSQLParenthesisesMissingLocation(t *testing.T) {
-	hasLocation := false
-	clause, args := buildFilterSQL(model.ActivityFilters{
-		SportTypes:  []string{"hiking"},
-		HasLocation: &hasLocation,
-		Search:      "summit",
-	}, 1)
-
-	if !strings.Contains(clause, "((location_lat IS NULL OR location_lng IS NULL))") {
-		t.Fatalf("missing-location condition is not parenthesised: %q", clause)
-	}
-	if !strings.HasPrefix(clause, "AND (sport_type = ANY($2)) AND (") {
-		t.Fatalf("conditions are not individually wrapped: %q", clause)
-	}
-	if len(args) != 2 || args[1] != "summit" {
-		t.Fatalf("args = %#v, want sport types and search term", args)
-	}
-}
-
-func TestBuildFilterSQLWrapsEveryCondition(t *testing.T) {
-	hasLocation := true
-	isIndoor := false
-	clause, _ := buildFilterSQL(model.ActivityFilters{
-		HasLocation:    &hasLocation,
-		IsIndoor:       &isIndoor,
-		ExcludeDevices: []uuid.UUID{uuid.New()},
-	}, 1)
-
-	want := "AND (is_indoor = $2) AND (location_lat IS NOT NULL AND location_lng IS NOT NULL) AND ((recording_device_id IS NULL"
-	if !strings.HasPrefix(clause, want) {
-		t.Fatalf("clause = %q, want prefix %q", clause, want)
-	}
-}
 
 // TestListActivitiesMissingLocationFilterStaysUserScoped guards the
 // has_location=false filter: its OR must not escape the user_id and

@@ -1,190 +1,91 @@
 package database
 
 import (
-	"fmt"
-	"strings"
+	"github.com/google/uuid"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-// buildFilterSQL constructs dynamic WHERE conditions from ActivityFilters.
-// startIdx counts the existing arguments. The first is always the user ID.
-// Returns the SQL fragment (e.g. "AND (sport_type = ANY($2)) AND (...)") and args slice.
-func buildFilterSQL(filters model.ActivityFilters, startIdx int) (string, []any) {
-	var conds []string
-	var args []any
-	idx := startIdx
-
+// activityListFilter returns the filters of the activity list. Sports, gear and
+// the properties electric, indoor and virtual have to fit one and the same unit,
+// such as a leg of a multisport activity, and a tag may be at any recording, as
+// in the statistics. The other filters look at the listed activity alone.
+func activityListFilter(filters model.ActivityFilters) OutingFilter {
+	var f OutingFilter
 	if len(filters.SportPredicates) > 0 {
-		var parts []string
-		for _, pred := range filters.SportPredicates {
-			idx++
-			sportIdx := idx
-			args = append(args, pred.Sport)
-			if pred.SubType == nil {
-				parts = append(parts, fmt.Sprintf("sport_type = $%d", sportIdx))
-				continue
-			}
-			idx++
-			subIdx := idx
-			args = append(args, *pred.SubType)
-			parts = append(parts, fmt.Sprintf("(sport_type = $%d AND COALESCE(sub_type, '') = $%d)", sportIdx, subIdx))
-		}
-		if len(parts) > 0 {
-			conds = append(conds, "("+strings.Join(parts, " OR ")+")")
-		}
-	} else if len(filters.SportTypes) > 0 {
-		idx++
-		conds = append(conds, fmt.Sprintf("sport_type = ANY($%d)", idx))
-		args = append(args, filters.SportTypes)
+		f.Sports(filters.SportPredicates)
+	} else {
+		f.SportTypes(filters.SportTypes)
 	}
-	if len(filters.SubTypes) > 0 {
-		idx++
-		conds = append(conds, fmt.Sprintf("sub_type = ANY($%d)", idx))
-		args = append(args, filters.SubTypes)
+	f.SubTypes(filters.SubTypes)
+	f.Modifiers(filters.IsElectric, filters.IsIndoor, filters.IsVirtual)
+	if filters.GearID != nil {
+		f.Gear([]uuid.UUID{*filters.GearID})
 	}
+	f.Gear(filters.IncludeGear)
+	f.WithoutGear(filters.ExcludeGear)
+
+	f.AnyTag(filters.IncludeTags)
+	f.NoTag(filters.ExcludeTags)
+
 	// The activity-local date uses both started_at and timezone, so the
 	// (user_id, started_at) index can restrict the user but not the local date.
 	if filters.DateFrom != "" {
-		idx++
-		conds = append(conds, fmt.Sprintf("%s >= $%d::date", activityLocalDateSQL(""), idx))
-		args = append(args, filters.DateFrom)
+		f.Whole(activityLocalDateSQL("a") + " >= " + f.Arg(filters.DateFrom) + "::date")
 	}
 	if filters.DateTo != "" {
-		idx++
-		conds = append(conds, fmt.Sprintf("%s <= $%d::date", activityLocalDateSQL(""), idx))
-		args = append(args, filters.DateTo)
-	}
-	if filters.IsIndoor != nil {
-		idx++
-		conds = append(conds, fmt.Sprintf("is_indoor = $%d", idx))
-		args = append(args, *filters.IsIndoor)
-	}
-	if filters.IsElectric != nil {
-		idx++
-		conds = append(conds, fmt.Sprintf("is_electric = $%d", idx))
-		args = append(args, *filters.IsElectric)
-	}
-	if filters.IsVirtual != nil {
-		idx++
-		conds = append(conds, fmt.Sprintf("is_virtual = $%d", idx))
-		args = append(args, *filters.IsVirtual)
+		f.Whole(activityLocalDateSQL("a") + " <= " + f.Arg(filters.DateTo) + "::date")
 	}
 	if filters.IsCommute != nil {
-		idx++
-		conds = append(conds, fmt.Sprintf("is_commute = $%d", idx))
-		args = append(args, *filters.IsCommute)
+		f.Whole("a.is_commute = " + f.Arg(*filters.IsCommute))
 	}
 	if filters.HasGPS != nil {
-		idx++
-		conds = append(conds, fmt.Sprintf("has_gps = $%d", idx))
-		args = append(args, *filters.HasGPS)
+		f.Whole("a.has_gps = " + f.Arg(*filters.HasGPS))
 	}
 	if filters.HasLocation != nil {
 		if *filters.HasLocation {
-			conds = append(conds, "location_lat IS NOT NULL AND location_lng IS NOT NULL")
+			f.Whole("a.location_lat IS NOT NULL AND a.location_lng IS NOT NULL")
 		} else {
-			conds = append(conds, "(location_lat IS NULL OR location_lng IS NULL)")
+			f.Whole("a.location_lat IS NULL OR a.location_lng IS NULL")
 		}
 	}
-	if len(filters.CountryCodes) > 0 {
-		if codes := normalizeCountryCodes(filters.CountryCodes); len(codes) > 0 {
-			idx++
-			conds = append(conds, fmt.Sprintf("visited_country_codes && $%d::text[]", idx))
-			args = append(args, codes)
-		}
-	}
-	if filters.GearID != nil {
-		idx++
-		conds = append(conds, fmt.Sprintf(
-			"EXISTS (SELECT 1 FROM activity_gear_assignments aga"+
-				" WHERE aga.activity_id = activities.id AND aga.gear_id = $%d::uuid AND aga.role_key = 'primary')",
-			idx))
-		args = append(args, *filters.GearID)
+	if codes := normalizeCountryCodes(filters.CountryCodes); len(codes) > 0 {
+		f.Whole("a.visited_country_codes && " + f.Arg(codes) + "::text[]")
 	}
 	if filters.Search != "" {
-		idx++
-		// The EXISTS subquery is self-contained (uses activities.id, not the outer rgm alias)
-		// so it works in both the main list query and the COUNT query.
-		conds = append(conds, fmt.Sprintf(`(
-			title ILIKE '%%' || $%d || '%%'
-			OR title_auto ILIKE '%%' || $%d || '%%'
-			OR EXISTS (
-				SELECT 1 FROM recording_group_members rgm_p
-				JOIN recording_group_members rgm_s ON rgm_s.group_id = rgm_p.group_id
-				JOIN activities a_s ON a_s.id = rgm_s.activity_id
-				WHERE rgm_p.activity_id = activities.id
-				  AND rgm_s.activity_id != activities.id
-				  AND (a_s.title ILIKE '%%' || $%d || '%%' OR a_s.title_auto ILIKE '%%' || $%d || '%%')
-			)
-		)`, idx, idx, idx, idx))
-		args = append(args, filters.Search)
+		found := " ILIKE '%' || " + f.Arg(filters.Search) + " || '%'"
+		f.Whole(`a.title` + found + ` OR a.title_auto` + found + ` OR EXISTS (
+			SELECT 1 FROM recording_group_members rgm_p
+			JOIN recording_group_members rgm_s ON rgm_s.group_id = rgm_p.group_id
+			JOIN activities a_s ON a_s.id = rgm_s.activity_id
+			WHERE rgm_p.activity_id = a.id
+			  AND rgm_s.activity_id != a.id
+			  AND (a_s.title` + found + ` OR a_s.title_auto` + found + `)
+		)`)
 	}
 	if filters.LiftReview == "pending" {
-		conds = append(conds, `EXISTS (
+		f.Whole(`EXISTS (
 			SELECT 1
 			FROM activity_lift_candidates alc
-			WHERE alc.activity_id = activities.id
+			WHERE alc.activity_id = a.id
 			  AND NOT alc.confirmed
 			  AND NOT alc.rejected_by_user
 		)`)
 	}
 	if filters.ValueReview == "open" {
-		conds = append(conds, valueReviewOpenSQL("$1"))
+		f.Whole(valueReviewOpenSQL("$1"))
 	}
-	if len(filters.IncludeTags) > 0 {
-		idx++
-		conds = append(conds, fmt.Sprintf("id IN (SELECT activity_id FROM activity_tags WHERE tag_id = ANY($%d))", idx))
-		args = append(args, filters.IncludeTags)
-	}
-	if len(filters.ExcludeTags) > 0 {
-		idx++
-		conds = append(conds, fmt.Sprintf("id NOT IN (SELECT activity_id FROM activity_tags WHERE tag_id = ANY($%d))", idx))
-		args = append(args, filters.ExcludeTags)
-	}
-	if len(filters.IncludeGear) > 0 {
-		idx++
-		conds = append(conds, fmt.Sprintf(
-			"EXISTS (SELECT 1 FROM activity_gear_assignments aga"+
-				" WHERE aga.activity_id = activities.id AND aga.gear_id = ANY($%d::uuid[]) AND aga.role_key = 'primary')",
-			idx))
-		args = append(args, filters.IncludeGear)
-	}
-	if len(filters.ExcludeGear) > 0 {
-		idx++
-		conds = append(conds, fmt.Sprintf(
-			"NOT EXISTS (SELECT 1 FROM activity_gear_assignments aga"+
-				" WHERE aga.activity_id = activities.id AND aga.gear_id = ANY($%d::uuid[]) AND aga.role_key = 'primary')",
-			idx))
-		args = append(args, filters.ExcludeGear)
+	usedDevice := func(devices string) string {
+		return "a.id IN (SELECT activity_id FROM activity_sensors WHERE device_id = ANY(" + devices + ")" +
+			" UNION SELECT activity_id FROM activity_developer_apps WHERE device_id = ANY(" + devices + "))"
 	}
 	if len(filters.IncludeDevices) > 0 {
-		idx++
-		conds = append(conds, fmt.Sprintf(
-			"(recording_device_id = ANY($%d) OR id IN ("+
-				"SELECT activity_id FROM activity_sensors WHERE device_id = ANY($%d) "+
-				"UNION "+
-				"SELECT activity_id FROM activity_developer_apps WHERE device_id = ANY($%d)))",
-			idx, idx, idx))
-		args = append(args, filters.IncludeDevices)
+		devices := f.Arg(filters.IncludeDevices)
+		f.Whole("a.recording_device_id = ANY(" + devices + ") OR " + usedDevice(devices))
 	}
 	if len(filters.ExcludeDevices) > 0 {
-		idx++
-		conds = append(conds, fmt.Sprintf(
-			"(recording_device_id IS NULL OR recording_device_id != ALL($%d)) "+
-				"AND id NOT IN ("+
-				"SELECT activity_id FROM activity_sensors WHERE device_id = ANY($%d) "+
-				"UNION "+
-				"SELECT activity_id FROM activity_developer_apps WHERE device_id = ANY($%d))",
-			idx, idx, idx))
-		args = append(args, filters.ExcludeDevices)
+		devices := f.Arg(filters.ExcludeDevices)
+		f.Whole("(a.recording_device_id IS NULL OR a.recording_device_id != ALL(" + devices + ")) AND NOT " + usedDevice(devices))
 	}
-
-	if len(conds) == 0 {
-		return "", nil
-	}
-	// The fragment is spliced after the caller's user_id and visibility
-	// predicates. Wrap every condition so a top-level OR inside one of them
-	// can never escape that scope through operator precedence.
-	return "AND (" + strings.Join(conds, ") AND (") + ")", args
+	return f
 }

@@ -285,9 +285,9 @@ func TestListActivitiesValueReviewFilter_HiddenParts(t *testing.T) {
 	for _, a := range otherList.Activities {
 		gotOther[a.ID] = true
 	}
-	// foreignSource is hidden by the forged membership row, so only the
-	// multisport parent is listed for its owner.
-	if !maps.Equal(gotOther, map[string]bool{foreignMulti: true}) {
+	// The forged membership row names an activity of another account as the
+	// result, so it does not hide foreignSource from its owner.
+	if !maps.Equal(gotOther, map[string]bool{foreignMulti: true, foreignSource: true}) {
 		t.Fatalf("other user listed %v", gotOther)
 	}
 }

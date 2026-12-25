@@ -212,6 +212,8 @@ func TestActivityListCountedTotals(t *testing.T) {
 		}},
 		{seed.OtherID, map[string]*model.CountedTotals{
 			seed.Activities["other triathlon"]: totals(52000, 10000, 9000, 450),
+			// It names a multisport activity of the first account as its parent.
+			seed.Activities["other ride"]: nil,
 		}},
 	} {
 		for _, limit := range []int{2, 100} {
