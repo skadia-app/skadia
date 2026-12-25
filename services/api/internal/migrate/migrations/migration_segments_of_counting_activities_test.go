@@ -45,7 +45,8 @@ func TestMigration_SegmentsOfCountingActivities_RoundTrip(t *testing.T) {
 		t.Fatalf("applied: %q", before)
 	}
 	recordingsViewExec(t, tx, down)
-	want := []string{"column activity_id", "column in_places", "column user_id", "policy request_account", "view {security_invoker=true}"}
+	want := []string{"column activity_id", "column in_places", "column user_id", "policy request_account",
+		"policy request_account_scope", "view {security_invoker=true}"}
 	if got := state(); !slices.Equal(got, want) {
 		t.Fatalf("after down:\n%q\nwant\n%q", got, want)
 	}

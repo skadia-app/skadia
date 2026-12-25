@@ -337,6 +337,7 @@ func TestApplyMigrationFailureKeepsTheVersionState(t *testing.T) {
 	usual := embeddedMigration{version: 2, name: "000002_probe.up.sql"}
 	// Runs through applyMigrationAtomically.
 	atomic := embeddedMigration{version: 2, name: "000002_activity_zone_profile.up.sql"}
+	accountScope := embeddedMigration{version: 2, name: "000002_request_account_scope.up.sql"}
 	for name, tc := range map[string]struct {
 		migration    embeddedMigration
 		code         string
@@ -349,6 +350,7 @@ func TestApplyMigrationFailureKeepsTheVersionState(t *testing.T) {
 		"other error, version in the transaction":         {atomic, missingTable, 1, false},
 		"no lock every time":                              {usual, lockWait, deadlockAttempts, true},
 		"no lock every time, version in the transaction":  {atomic, lockWait, deadlockAttempts, false},
+		"refusal of the request account rules":            {accountScope, "0A000", 1, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()

@@ -334,7 +334,7 @@ func runMigration(ctx context.Context, db migrationDB, m embeddedMigration, stat
 		topic == "activity_zone_profile.up.sql" || topic == "best_effort_request_rules.up.sql" ||
 		topic == "activity_lift_reads.up.sql" || topic == "workout_request_reads.up.sql" ||
 		topic == "notification_request_reads.up.sql" ||
-		topic == "stored_analytics_request_reads.up.sql" {
+		topic == "stored_analytics_request_reads.up.sql" || topic == "request_account_scope.up.sql" {
 		var applied bool
 		if err := retryAfterDeadlock(ctx, deadlockRetryDelay, func() (err error) {
 			if applied, err = applyMigrationAtomically(ctx, db, m.version, statement); err != nil {

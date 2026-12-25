@@ -23,6 +23,7 @@ func TestMigration_ActivityRequestRules_RoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	requestAccountScopeRollback(t, tx)
 	_, storedAnalyticsDown := migrationSQLFilesByTopic(t, "stored_analytics_request_reads")
 	exec(storedAnalyticsDown) // Remove later stored analytics policies and grants before dropping the request role.
 	_, deletedSegmentsDown := migrationSQLFilesByTopic(t, "deleted_account_segments")
@@ -113,6 +114,7 @@ func TestMigration_ActivityRequestRules_PreservesTableSettings(t *testing.T) {
 				}
 			}
 
+			requestAccountScopeRollback(t, tx)
 			_, storedAnalyticsDown := migrationSQLFilesByTopic(t, "stored_analytics_request_reads")
 			exec("later stored analytics request reads downgrade", storedAnalyticsDown)
 			_, deletedSegmentsDown := migrationSQLFilesByTopic(t, "deleted_account_segments")
@@ -243,6 +245,7 @@ func TestMigration_ActivityRequestRules_RejectsInvalidRollbackSnapshot(t *testin
 				t.Fatal(err)
 			}
 			defer tx.Rollback(ctx)
+			requestAccountScopeRollback(t, tx)
 			_, deletedSegmentsDown := migrationSQLFilesByTopic(t, "deleted_account_segments")
 			if _, err := tx.Exec(ctx, deletedSegmentsDown); err != nil {
 				t.Fatal(err)
