@@ -44,6 +44,19 @@ func pushDeviceCalls(h *Handler, user, id, token string) map[string]func() *http
 	}
 }
 
+// An ID the database cannot read names no registration. The route answers
+// like for an unknown ID and does not ask the database: the handler has none.
+func TestRemovingAPushDeviceWithMalformedID(t *testing.T) {
+	h := &Handler{}
+	id := uuid.NewString()
+	for _, malformed := range []string{"not-an-id", id[:35], "{" + id + "}", "urn:uuid:" + id} {
+		res := servePushDevice(h.DeleteDevice, http.MethodDelete, uuid.NewString(), malformed, "")
+		if res.Code != http.StatusNotFound || !strings.Contains(res.Body.String(), "device not found") {
+			t.Fatalf("%q: HTTP %d: %s", malformed, res.Code, res.Body)
+		}
+	}
+}
+
 // A route that cannot reach its account-bound transaction is a server error.
 // It must not look like a success, an empty list or a missing registration.
 func TestPushDeviceRoutesReportDatabaseFailures(t *testing.T) {

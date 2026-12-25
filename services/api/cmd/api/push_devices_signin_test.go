@@ -160,7 +160,8 @@ func TestPushDevicesAfterWebSignIn(t *testing.T) {
 	// Input checks and their answers are unchanged.
 	request(t, http.MethodPost, "/api/v1/devices/register", tokenA, "", map[string]any{"token": "", "platform": "ios"}, http.StatusBadRequest)
 	request(t, http.MethodPost, "/api/v1/devices/register", tokenA, "", map[string]any{"token": token, "platform": "desktop"}, http.StatusBadRequest)
-	request(t, http.MethodDelete, "/api/v1/devices/not-an-id", tokenA, "", nil, http.StatusInternalServerError)
+	// A malformed ID is answered like an unknown one.
+	request(t, http.MethodDelete, "/api/v1/devices/not-an-id", tokenA, "", nil, http.StatusNotFound)
 	list(tokenB, b, token)
 	for _, path := range []string{"/api/v1/devices", "/api/v1/devices/register"} {
 		method := http.MethodGet
