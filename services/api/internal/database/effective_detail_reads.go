@@ -57,8 +57,7 @@ func (db *DB) GetOwnedEffectiveSegmentLaps(ctx context.Context, userID, activity
 func (db *DB) withOwnedEffectiveDetailRequestTx(ctx context.Context, userID, activityID string, read func(pgx.Tx) error) error {
 	// The window read from activities and the view's authoritative window
 	// must use the same snapshot, including during trim or split updates.
-	opts := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
-	return db.withRequestTxOptions(ctx, userID, opts, activityID,
+	return db.withRequestTxOptions(ctx, userID, requestReadSnapshot, activityID,
 		readOwnedActivity(ctx, activityID, withActivityDetailReadError(read)))
 }
 

@@ -239,3 +239,83 @@ func TestWithRequestTxRejectsLoginWithoutRequestRole(t *testing.T) {
 		t.Fatalf("role switch error = %v, want insufficient_privilege", err)
 	}
 }
+
+// A read snapshot keeps one view of the database for all its statements. The
+// plain request transaction is the control: its second statement sees the
+// transaction another session committed in between.
+func TestWithRequestReadSnapshotKeepsOneReadOnlyAccountSnapshot(t *testing.T) {
+	pool := newRequestTxTestPool(t, 2)
+	db := &DB{Pool: pool}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	role := dbrole.ForDatabase(dbrole.Request, pool.Config().ConnConfig.Database)
+	account := uuid.NewString()
+
+	type txState struct {
+		requestTxState
+		isolation, readOnly string
+	}
+	sameAfterForeignCommit := func(tx pgx.Tx, accountID string) (txState, bool, error) {
+		var state txState
+		var before, after string
+		err := tx.QueryRow(ctx, `
+			SELECT current_user, COALESCE(current_setting('app.current_user_id', true), ''),
+			       current_setting('transaction_isolation'), current_setting('transaction_read_only'),
+			       pg_current_snapshot()::text`).Scan(&state.role, &state.account, &state.isolation, &state.readOnly, &before)
+		if err != nil {
+			return state, false, err
+		}
+		if accountID != state.account {
+			t.Errorf("callback account = %q, bound account = %q", accountID, state.account)
+		}
+		// Another session assigns and commits a transaction id.
+		if _, err := pool.Exec(ctx, `SELECT pg_current_xact_id()`); err != nil {
+			return state, false, err
+		}
+		err = tx.QueryRow(ctx, `SELECT pg_current_snapshot()::text`).Scan(&after)
+		return state, before == after, err
+	}
+
+	var got txState
+	var same bool
+	err := db.withRequestReadSnapshot(ctx, account, func(tx pgx.Tx, accountID string) (err error) {
+		got, same, err = sameAfterForeignCommit(tx, accountID)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := txState{requestTxState{role: role, account: account}, "repeatable read", "on"}
+	if got != want || !same {
+		t.Fatalf("read snapshot = %+v, same snapshot after a foreign commit = %v; want %+v, true", got, same, want)
+	}
+
+	err = db.withRequestTx(ctx, account, func(tx pgx.Tx, accountID string) (err error) {
+		got, same, err = sameAfterForeignCommit(tx, accountID)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.isolation != "read committed" || got.readOnly != "off" || same {
+		t.Fatalf("control transaction = %+v, same snapshot = %v; want read committed, writable, a new snapshot", got, same)
+	}
+
+	// The connection is reusable and unbound afterwards.
+	after, err := readRequestTxState(ctx, pool)
+	if err != nil || after.role == role || after.account != "" {
+		t.Fatalf("connection after the snapshot = %+v, %v; want the login role without an account", after, err)
+	}
+}
+
+func TestWithRequestReadSnapshotRejectsInvalidAccountBeforeOpeningTransaction(t *testing.T) {
+	// No pool: validation must precede any database access.
+	db := &DB{}
+	err := db.withRequestReadSnapshot(t.Context(), uuid.Nil.String(), func(pgx.Tx, string) error {
+		t.Fatal("callback ran for an invalid account")
+		return nil
+	})
+	if err == nil {
+		t.Fatal("invalid account accepted")
+	}
+}

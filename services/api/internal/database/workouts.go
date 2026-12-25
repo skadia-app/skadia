@@ -96,8 +96,7 @@ func (db *DB) GetWorkout(ctx context.Context, workoutID, userID string) (*model.
 	var workout *model.WorkoutRecord
 	var steps []model.WorkoutStepRecord
 	var activities []model.WorkoutActivityRef
-	options := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
-	err := db.withRequestTxOptions(ctx, userID, options, "", func(tx pgx.Tx, accountID string) error {
+	err := db.withRequestReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
 		var err error
 		workout, steps, activities, err = getWorkout(ctx, tx, workoutID, accountID)
 		return err
@@ -229,8 +228,7 @@ func workoutOutingsSQL(user string) string {
 // ListWorkouts reads templates and the number of counted activities in the same snapshot.
 func (db *DB) ListWorkouts(ctx context.Context, userID string, limit, offset int) ([]model.WorkoutRecord, error) {
 	var result []model.WorkoutRecord
-	options := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
-	err := db.withRequestTxOptions(ctx, userID, options, "", func(tx pgx.Tx, accountID string) error {
+	err := db.withRequestReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
 		var err error
 		result, err = listWorkouts(ctx, tx, accountID, limit, offset)
 		return err

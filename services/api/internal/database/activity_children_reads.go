@@ -21,8 +21,7 @@ type ChildActivityReads struct {
 func (db *DB) GetOwnedChildActivities(ctx context.Context, userID, parentID string) (ChildActivityReads, error) {
 	var result ChildActivityReads
 	parentFound := false
-	opts := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
-	err := db.withRequestTxOptions(ctx, userID, opts, "", func(tx pgx.Tx, accountID string) error {
+	err := db.withRequestReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
 		return readOwnedActivity(ctx, parentID, func(tx pgx.Tx) error {
 			parentFound = true
 			var err error

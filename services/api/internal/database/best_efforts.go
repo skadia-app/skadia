@@ -353,8 +353,7 @@ type ActivityBestEffortDetail struct {
 // yields the same empty result as an activity with no stored efforts.
 func (db *DB) GetOwnedActivityBestEffortDetail(ctx context.Context, userID, activityID string) (ActivityBestEffortDetail, error) {
 	var result ActivityBestEffortDetail
-	options := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
-	err := db.withRequestTxOptions(ctx, userID, options, "", func(tx pgx.Tx, accountID string) error {
+	err := db.withRequestReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
 		placed, err := placeActivityBestEfforts(ctx, tx, activityID, accountID)
 		if err != nil {
 			return err

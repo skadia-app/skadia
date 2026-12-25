@@ -20,6 +20,17 @@ func (db *DB) withRequestTx(ctx context.Context, userID string, fn func(pgx.Tx, 
 	return db.withRequestTxOptions(ctx, userID, pgx.TxOptions{}, "", fn)
 }
 
+// requestReadSnapshot makes all statements of a request transaction read the
+// same state of the database and refuses writes. Readers with an activity
+// scope pass it to their own entry point.
+var requestReadSnapshot = pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+
+// withRequestReadSnapshot is withRequestTx for a response that reads with
+// several statements: they share one read-only snapshot (requestReadSnapshot).
+func (db *DB) withRequestReadSnapshot(ctx context.Context, userID string, fn func(pgx.Tx, string) error) error {
+	return db.withRequestTxOptions(ctx, userID, requestReadSnapshot, "", fn)
+}
+
 // requestActivityScope selects a fixed read surface, not caller-supplied SQL.
 type requestActivityScope struct {
 	detailID        string
