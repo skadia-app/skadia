@@ -92,8 +92,8 @@ func TestSuggestRoutes_Integration_EnrichmentSettings(t *testing.T) {
 // near the test fixture route.
 //
 // The test grid (see testhelper_routing_test.go) runs through coordinates
-// around 48.97°N / 12.10°E. We seed a summit at (48.972, 12.082) (node 2,0 of
-// the grid — within the default 80 m radius of the route).
+// around 48.97°N / 12.10°E. We seed a summit at (48.981, 12.100), node (1,1) of
+// the grid, which the shortest and the longest loop pass.
 //
 // Setup requirements:
 //   - TEST_DATABASE_URL with schema ≥ Mig 000315 (osm_pois table, summit category).
@@ -102,8 +102,8 @@ func TestSuggestRoutes_Integration_SummitDetection(t *testing.T) {
 	pool := routeSuggestionTestPool(t)
 
 	// Seed a test summit near the grid route and register cleanup.
-	summitOsmID := insertTestSummitForHandler(t, pool, "Testgipfel Integration", 48.972, 12.082)
-	t.Logf("seeded test summit osm_id=%d at (48.972, 12.082)", summitOsmID)
+	summitOsmID := insertTestSummitForHandler(t, pool, "Testgipfel Integration", 48.981, 12.100)
+	t.Logf("seeded test summit osm_id=%d at (48.981, 12.100)", summitOsmID)
 
 	db := &database.DB{Pool: pool}
 	setup := newTestRoutingHandler(t)
@@ -132,7 +132,7 @@ func TestSuggestRoutes_Integration_SummitDetection(t *testing.T) {
 	}
 	if !found {
 		// This may legitimately fail if the routing fixture doesn't produce a
-		// route through node(2,0). Log the actual routes to aid debugging.
+		// route through node(1,1). Log the actual routes to aid debugging.
 		for i, s := range resp.Suggestions {
 			t.Logf("suggestion[%d] variant=%s summits=%d", i, s.VariantID, len(s.SummitsPassed))
 		}
