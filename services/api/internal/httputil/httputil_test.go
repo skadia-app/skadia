@@ -225,3 +225,25 @@ func TestParseUUIDs(t *testing.T) {
 		}
 	}
 }
+
+func TestIsDatabaseUUID(t *testing.T) {
+	id := uuid.NewString()
+	undashed := strings.ReplaceAll(id, "-", "")
+	for _, tc := range []struct {
+		in   string
+		want bool
+	}{
+		{id, true},
+		{strings.ToUpper(id), true},
+		{undashed, true},
+		{strings.ToUpper(undashed), true},
+		{"urn:uuid:" + id, false},
+		{"{" + id + "}", false},
+		{"not-a-uuid", false},
+		{"", false},
+	} {
+		if got := IsDatabaseUUID(tc.in); got != tc.want {
+			t.Errorf("IsDatabaseUUID(%q) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+}

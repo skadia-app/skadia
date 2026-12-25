@@ -122,7 +122,7 @@ func (h *Handler) DismissWorkshopRestoreNotice(w http.ResponseWriter, r *http.Re
 		return
 	}
 	id := chi.URLParam(r, "id")
-	if !databaseID(id) {
+	if !httputil.IsDatabaseUUID(id) {
 		workshopResponse(w, r, nil, database.ErrWorkshopTarget)
 		return
 	}

@@ -167,6 +167,13 @@ func ParsePagination(r *http.Request, defaultLimit, maxLimit int) (limit, offset
 	return limit, offset
 }
 
+// IsDatabaseUUID reports whether id can be read by the database as a UUID
+// record ID. Its codec accepts canonical 36-character and undashed 32-character
+// UUIDs, not the other forms uuid.Parse allows.
+func IsDatabaseUUID(id string) bool {
+	return (len(id) == 32 || len(id) == 36) && uuid.Validate(id) == nil
+}
+
 // ParseUUIDs reads a comma-separated list of ids, without its empty entries. If one
 // is invalid, it returns an error together with the valid ones.
 func ParseUUIDs(list string) (ids []uuid.UUID, err error) {
