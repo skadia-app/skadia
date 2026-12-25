@@ -98,9 +98,9 @@ func (e *wtEnv) activityWith(pts []model.StreamPoint) string {
 	e.t.Helper()
 	var id string
 	if err := e.pool.QueryRow(e.ctx, `
-		INSERT INTO activities (user_id, sport_type, started_at, ended_at, elapsed_time_s, original_file_format)
-		VALUES ($1, 'hiking', $2, $3, $4, 'fit')
-		RETURNING id`, e.user, wtStart, wtStart.Add(wtDurS*time.Second), wtDurS).Scan(&id); err != nil {
+		INSERT INTO activities (user_id, sport_type, started_at, ended_at, elapsed_time_s, original_file_format, has_gps)
+		VALUES ($1, 'hiking', $2, $3, $4, 'fit', $5)
+		RETURNING id`, e.user, wtStart, wtStart.Add(wtDurS*time.Second), wtDurS, hasPositions(pts)).Scan(&id); err != nil {
 		e.t.Fatalf("insert activity: %v", err)
 	}
 	if err := e.db.InsertStreams(e.ctx, id, pts); err != nil {

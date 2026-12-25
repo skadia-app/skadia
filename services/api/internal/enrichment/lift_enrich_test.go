@@ -66,8 +66,8 @@ func liftTestActivity(t *testing.T, pool *pgxpool.Pool, userID string) string {
 	activityID := uuid.New().String()
 	now := time.Now().UTC().Truncate(time.Second)
 	_, err := pool.Exec(ctx, `
-		INSERT INTO activities (id, user_id, sport_type, started_at, ended_at, file_hash)
-		VALUES ($1, $2, 'hiking', $3, $4, $5)
+		INSERT INTO activities (id, user_id, sport_type, started_at, ended_at, file_hash, has_gps)
+		VALUES ($1, $2, 'hiking', $3, $4, $5, true)
 	`, activityID, userID, now, now.Add(2*time.Hour), uuid.New().String())
 	if err != nil {
 		t.Fatalf("insert activity: %v", err)
