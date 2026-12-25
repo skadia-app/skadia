@@ -188,7 +188,7 @@
         "kind": "font",
         "license": "GPL-2.0 with font exception",
         "name": "Liberation Sans",
-        "source": "https://github.com/mozilla/pdf.js/tree/v6.5.438/external/standard_fonts",
+        "source": "https://github.com/mozilla/pdf.js/tree/v{version}/external/standard_fonts",
         "texts": {
           "node_modules/pdfjs-dist/standard_fonts/LICENSE_LIBERATION": "d2c4d5b3e115a519cb58eb691aa64538397e2611f9ebe801392cf9667997e7dc"
         }
@@ -237,7 +237,7 @@
         "name": "Brotli",
         "kind": "embedded",
         "license": "MIT",
-        "source": "https://github.com/mozilla/pdf.js/tree/v6.5.438/external/brotli",
+        "source": "https://github.com/mozilla/pdf.js/tree/v{version}/external/brotli",
         "texts": {
           "legal/brotli.txt": "31e66a357564ec9ab5b4c07c595b7f085cd3964c5388120d6b95a2dc1b37b245"
         }
@@ -287,7 +287,7 @@
         "name": "Open in Browser filename parser",
         "kind": "embedded",
         "license": "Apache-2.0 AND MPL-2.0",
-        "source": "https://github.com/mozilla/pdf.js/blob/v6.5.438/src/display/content_disposition.js",
+        "source": "https://github.com/mozilla/pdf.js/blob/v{version}/src/display/content_disposition.js",
         "texts": {
           "node_modules/pdfjs-dist/LICENSE": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
           "legal/content-disposition.txt": "5903cdc7f31b197c4064e51754b59eca5621f9ad41bc4fcbdaa1fa1e2f9f3580"

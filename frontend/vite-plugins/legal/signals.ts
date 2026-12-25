@@ -28,18 +28,18 @@ export function sourceMap(root: string, entry: string, source: string): SourceMa
 
 export class Review {
   private details: { carrier: string; entry: string; file: string; fingerprint: string }[] = []
-  private blocks = new Map<string, Set<string>>()
-  // Only the notices themselves count. Many packages repeat their own version
-  // in them or put a build hash into file names, so both change with every
-  // release while the terms stay the same.
-  inspect(name: string, version: string, entry: string, source: string, map?: SourceMapInput) {
+  private blocks = new Map<string, string[]>()
+  // Count the notices of every installed copy of a package. Many packages repeat
+  // their own version in them or put a build hash into file names, so both
+  // change with every release while the terms stay the same.
+  inspect(copy: string, version: string, entry: string, source: string, map?: SourceMapInput) {
     const add = (file: string, content: string) => {
       for (const match of signals(content)) {
-        const rows = this.blocks.get(name) ?? new Set<string>()
+        const rows = this.blocks.get(copy) ?? []
         const fingerprint = sha(match.replaceAll('v' + version, 'v<version>'))
-        if (diagnose()) this.details.push({ carrier: name, entry, file, fingerprint })
-        rows.add(fingerprint)
-        this.blocks.set(name, rows)
+        if (diagnose()) this.details.push({ carrier: copy, entry, file, fingerprint })
+        rows.push(fingerprint)
+        this.blocks.set(copy, rows)
       }
     }
     add(entry, source)
@@ -49,7 +49,7 @@ export class Review {
   }
   check(root: string, packages: string[], evidence?: unknown) {
     const markers = Object.fromEntries(
-      [...this.blocks].sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, rows]) => [name, sha([...rows].sort().join())]),
+      [...this.blocks].sort(([a], [b]) => (a < b ? -1 : 1)).map(([copy, rows]) => [copy, sha(rows.sort().join())]),
     )
     const approved = JSON.parse(read(root, 'legal/markers.json'))
     const changed = [...new Set([...Object.keys(markers), ...Object.keys(approved)])].filter(
