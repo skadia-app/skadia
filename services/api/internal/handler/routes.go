@@ -152,7 +152,7 @@ func (h *Handler) ListRoutes(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) ListRoutePublications(w http.ResponseWriter, r *http.Request) {
 	userID := middleware.GetUserID(r.Context())
-	hasLinkToken := routePublicationRequestHasLinkToken(r)
+	hasLinkToken := objectAccessLinkTokenFromRequest(r) != ""
 	scopes := h.resolveVisibleAccessScopesForRequest(w, r, userID)
 	if scopes == nil {
 		return
@@ -225,13 +225,6 @@ func (h *Handler) ListRoutePublications(w http.ResponseWriter, r *http.Request) 
 		"limit":   limit,
 		"offset":  offset,
 	})
-}
-
-func routePublicationRequestHasLinkToken(r *http.Request) bool {
-	if strings.TrimSpace(r.URL.Query().Get("link_token")) != "" {
-		return true
-	}
-	return strings.TrimSpace(r.Header.Get("X-Skadia-Link-Token")) != ""
 }
 
 func parseOptionalIntPointer(raw string) (*int, error) {
