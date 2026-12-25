@@ -28,15 +28,17 @@ export function sourceMap(root: string, entry: string, source: string): SourceMa
 
 export class Review {
   private details: { carrier: string; entry: string; file: string; fingerprint: string }[] = []
-  private blocks = new Map<string, string[]>()
-  inspect(name: string, entry: string, source: string, map?: SourceMapInput) {
+  private blocks = new Map<string, Set<string>>()
+  // Only the notices themselves count. Many packages repeat their own version
+  // in them or put a build hash into file names, so both change with every
+  // release while the terms stay the same.
+  inspect(name: string, version: string, entry: string, source: string, map?: SourceMapInput) {
     const add = (file: string, content: string) => {
-      const matches = signals(content)
-      if (matches.length) {
-        const rows = this.blocks.get(name) ?? []
-        const fingerprint = sha(JSON.stringify([entry, file, matches]))
+      for (const match of signals(content)) {
+        const rows = this.blocks.get(name) ?? new Set<string>()
+        const fingerprint = sha(match.replaceAll('v' + version, 'v<version>'))
         if (diagnose()) this.details.push({ carrier: name, entry, file, fingerprint })
-        rows.push(fingerprint)
+        rows.add(fingerprint)
         this.blocks.set(name, rows)
       }
     }
@@ -47,7 +49,7 @@ export class Review {
   }
   check(root: string, packages: string[], evidence?: unknown) {
     const markers = Object.fromEntries(
-      [...this.blocks].sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, rows]) => [name, sha(rows.sort().join())]),
+      [...this.blocks].sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, rows]) => [name, sha([...rows].sort().join())]),
     )
     const approved = JSON.parse(read(root, 'legal/markers.json'))
     const changed = [...new Set([...Object.keys(markers), ...Object.keys(approved)])].filter(

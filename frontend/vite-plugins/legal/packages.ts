@@ -5,8 +5,7 @@ import { type Catalog, creditedText, type Entry, type Text, read, requireEvidenc
 import { Embedded } from './embedded.ts'
 
 interface Supplement {
-  version: string
-  integrity: string
+  files: Record<string, string>
   entry: string
   hash: string
   license: string
@@ -46,11 +45,27 @@ export function packageTexts(root: string, license: string): Text[] {
   }))
 }
 
+// Everything reviewed for a package except its version: license identifier,
+// its own license and notice files, and the file that contains foreign code.
+export function checkReviewed(
+  name: string,
+  rule: Pick<Supplement, 'license' | 'reason' | 'files' | 'hash'>,
+  found: { license: string; files: Text[]; entry: string },
+) {
+  requireEvidence(rule.license === found.license && rule.reason, name)
+  requireEvidence(
+    found.files.length === Object.keys(rule.files).length &&
+      found.files.every(({ label, value }) => rule.files[label] === sha(value)),
+    name + ' license text changed',
+  )
+  requireEvidence(sha(found.entry) === rule.hash, name + ' entry changed')
+}
+
 export function addPackages(catalog: Catalog, root: string, inputs: Set<string>, version: string) {
   const legal = path.join(root, 'legal')
   const lock = JSON.parse(read(root, 'package-lock.json')).packages
   const supplements: Record<string, Supplement> = JSON.parse(
-    read(legal, 'supplements.json', 'bcf0e5121215e04a261ec4ced7d0d0fad215d183f8f6abc6ebd7ea745c16de98'),
+    read(legal, 'supplements.json', '4ed7842a674e02b35652df6f21f5d96ac41698d6d89fc2eab1c1cb71a1b661fb'),
   )
   const embedded = new Embedded(legal)
   const roots = new Map<string, Set<string>>()
@@ -83,14 +98,8 @@ export function addPackages(catalog: Catalog, root: string, inputs: Set<string>,
     const files = packageTexts(pkg, license)
     const rule = supplements[name]
     if (rule) {
-      requireEvidence(
-        rule.integrity === pin.integrity && rule.license === license && rule.version === pkgVersion && rule.reason,
-        name,
-      )
-      requireEvidence(
-        roots.get(key)?.has(rule.entry) && sha(read(pkg, rule.entry)) === rule.hash,
-        name + ' entry changed',
-      )
+      requireEvidence(roots.get(key)?.has(rule.entry), name + ' entry changed')
+      checkReviewed(name, rule, { license, files, entry: read(pkg, rule.entry) })
       applied.add(name)
     }
     if (name === '@protomaps/basemaps') {
@@ -106,7 +115,7 @@ export function addPackages(catalog: Catalog, root: string, inputs: Set<string>,
         label: path.basename(label),
         value: creditedText(legal, read(root, label), hash),
       }))
-      const fingerprint = sha(JSON.stringify([rule?.integrity, rule?.entry, part.texts]))
+      const fingerprint = sha(JSON.stringify([pin.integrity, rule?.entry, part.texts]))
       catalog.add(
         { name: part.name, version: null, kind: part.kind, license: part.license, source: part.source ?? undefined },
         fingerprint,
@@ -118,7 +127,7 @@ export function addPackages(catalog: Catalog, root: string, inputs: Set<string>,
       if (!isSourceEntry(entry)) continue
       const source = read(pkg, entry)
       const map = sourceMap(pkg, entry, source)
-      review.inspect(name, entry, source, map)
+      review.inspect(name, pkgVersion, entry, source, map)
       if (map) embedded.inspect(catalog, id, map, name + '@' + pkgVersion, pin.integrity, entry)
     }
   }

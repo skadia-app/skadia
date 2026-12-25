@@ -21,6 +21,11 @@ FILES = {
     "license-text": "skadia-license.txt",
 }
 RESOURCES = {"font", "icon", "data"}
+REQUIRED_NOTICES = {
+    "echarts": {"NOTICE", "licenses/LICENSE-d3"},
+    "es-toolkit": {"NOTICE"},
+    "@protomaps/basemaps": {"LICENSE.md"},
+}
 
 
 def require(condition, detail):
@@ -131,6 +136,9 @@ def check_assets(directory, version, expected):
 
 def check_inputs(root, by_id):
     supplements = read_json(LEGAL / "supplements.json")
+    roots = read_json(LEGAL / "contributions.json")
+    lock = read_json(FRONTEND / "package-lock.json")["packages"]
+    pins = package_pins(supplements, roots, lock)
     manifest = read_json(FRONTEND / "basemap-assets.manifest.json")
     # Use the same path expansion and upstream pin check as the asset installer.
     script = """
@@ -149,17 +157,14 @@ def check_inputs(root, by_id):
     )
     check_assets(
         root / "assets/pdfjs",
-        supplements["pdfjs-dist"]["version"],
+        lock["node_modules/pdfjs-dist"]["version"],
         read_json(LEGAL / "pdf-assets.json"),
     )
 
-    check_packages(
-        by_id,
-        read_json(LEGAL / "contributions.json"),
-        read_json(FRONTEND / "package-lock.json")["packages"],
-    )
-    check_notices(by_id, supplements)
-    check_parts(by_id, supplements, manifest, read_json(LEGAL / "embedded/rules.json"))
+    check_packages(by_id, roots, lock)
+    check_notices(by_id, supplements, pins)
+    rules = read_json(LEGAL / "embedded/rules.json")
+    check_parts(by_id, supplements, pins, manifest, rules)
 
 
 def json_digest(value):
@@ -167,13 +172,31 @@ def json_digest(value):
     return digest(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode())
 
 
+def package_name(root):
+    return root.rsplit("node_modules/", 1)[-1]
+
+
+def package_id(name, pin):
+    return json_digest([name, pin["version"], None, pin["integrity"]])
+
+
+def package_pins(supplements, roots, lock):
+    """Find the installed copies of every package with reviewed parts."""
+    pins = {name: [] for name in supplements}
+    for root in roots:
+        if package_name(root) in pins:
+            pins[package_name(root)].append(lock[root])
+    require(all(pins.values()), "unused package rule")
+    return pins
+
+
 def check_packages(by_id, roots, lock):
     require(roots and roots == sorted(set(roots)), "invalid contribution list")
     expected = {}
     for root in roots:
         pin = lock[root]
-        name = root.rsplit("node_modules/", 1)[-1]
-        key = json_digest([name, pin["version"], None, pin["integrity"]])
+        name = package_name(root)
+        key = package_id(name, pin)
         expected[key] = (name, pin["version"], pin["license"], None)
 
     packages = {}
@@ -183,25 +206,21 @@ def check_packages(by_id, roots, lock):
     require(packages == expected, packages.items() ^ expected.items())
 
 
-def check_notices(by_id, supplements):
-    notices = {
-        "echarts": {"NOTICE", "licenses/LICENSE-d3"},
-        "es-toolkit": {"NOTICE"},
-        "@protomaps/basemaps": {"LICENSE.md"},
-    }
-    require(notices.keys() <= supplements.keys(), "missing package rules")
+def check_notices(by_id, supplements, pins):
+    require(REQUIRED_NOTICES.keys() <= supplements.keys(), "missing package rules")
     for carrier, rule in supplements.items():
-        parent = json_digest([carrier, rule["version"], None, rule["integrity"]])
-        package = by_id[parent]
-        require(
-            package["kind"] == "package" and package["license"] == rule["license"],
-            carrier,
-        )
-        labels = {ref["label"] for ref in package["texts"]}
-        require(notices.get(carrier, set()) <= labels, carrier)
+        for pin in pins[carrier]:
+            package = by_id[package_id(carrier, pin)]
+            require(
+                package["kind"] == "package" and package["license"] == rule["license"],
+                carrier,
+            )
+            texts = {ref["label"]: ref["hash"] for ref in package["texts"]}
+            require(REQUIRED_NOTICES.get(carrier, set()) <= texts.keys(), carrier)
+            require(rule["files"].items() <= texts.items(), carrier)
 
 
-def expected_parts(supplements, manifest, rules):
+def expected_parts(supplements, pins, manifest, rules):
     for name, kind, license_name, key in [
         ("Noto Sans", "font", "OFL-1.1", "fontsLicenseSha256"),
         ("Map sprites", "icon", "MIT", "spritesLicenseSha256"),
@@ -212,20 +231,25 @@ def expected_parts(supplements, manifest, rules):
         yield (identity, None, kind, name, version, None, license_name, (sha,))
 
     for carrier, rule in supplements.items():
-        parent = json_digest([carrier, rule["version"], None, rule["integrity"]])
-        for part in rule["parts"]:
-            fingerprint = json_digest([rule["integrity"], rule["entry"], part["texts"]])
-            identity = json_digest([part["name"], None, part["source"], fingerprint])
-            yield (
-                identity,
-                parent,
-                part["kind"],
-                part["name"],
-                None,
-                part["source"],
-                part["license"],
-                tuple(part["texts"].values()),
-            )
+        for pin in pins[carrier]:
+            parent = package_id(carrier, pin)
+            for part in rule["parts"]:
+                fingerprint = json_digest(
+                    [pin["integrity"], rule["entry"], part["texts"]]
+                )
+                identity = json_digest(
+                    [part["name"], None, part["source"], fingerprint]
+                )
+                yield (
+                    identity,
+                    parent,
+                    part["kind"],
+                    part["name"],
+                    None,
+                    part["source"],
+                    part["license"],
+                    tuple(part["texts"].values()),
+                )
 
     for rule in rules:
         carrier, version = rule["carrier"].rsplit("@", 1)
@@ -248,10 +272,10 @@ def expected_parts(supplements, manifest, rules):
         )
 
 
-def check_parts(by_id, supplements, manifest, rules):
+def check_parts(by_id, supplements, pins, manifest, rules):
     # Repeated inputs can share one identity, but every distinct fingerprint
     # and every link to a carrier must survive the build.
-    expected = set(expected_parts(supplements, manifest, rules))
+    expected = set(expected_parts(supplements, pins, manifest, rules))
     parts = {
         (
             c["id"],
