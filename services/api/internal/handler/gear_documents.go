@@ -4,7 +4,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -109,7 +108,7 @@ func (h *Handler) DownloadGearDocument(w http.ResponseWriter, r *http.Request) {
 		}
 		defer rc.Close()
 		storedfile.SetServeHeaders(w.Header(), doc.ContentType, doc.OriginalFilename)
-		httpcache.Set(w.Header(), httpcache.PrivateMaxAge(24*time.Hour))
+		httpcache.Set(w.Header(), httpcache.NoStore)
 		io.Copy(w, rc) //nolint:errcheck
 		return
 	}

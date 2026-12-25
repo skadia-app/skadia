@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -338,7 +337,7 @@ func (h *Handler) streamRoutePhotoVariant(w http.ResponseWriter, r *http.Request
 		fileName = "route-photo"
 	}
 	storedfile.SetServeHeaders(w.Header(), contentType, fileName)
-	httpcache.Set(w.Header(), httpcache.PrivateMaxAge(24*time.Hour))
+	httpcache.Set(w.Header(), httpcache.NoStore)
 	if sizeBytes > 0 {
 		w.Header().Set("Content-Length", strconv.FormatInt(sizeBytes, 10))
 	}

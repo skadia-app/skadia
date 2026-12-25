@@ -513,7 +513,7 @@ func (h *Handler) GetImportQueueItemThumb(w http.ResponseWriter, r *http.Request
 			}
 			defer rc.Close()
 			storedfile.SetServeHeaders(w.Header(), "image/jpeg", "")
-			httpcache.Set(w.Header(), httpcache.PrivateMaxAge(time.Hour))
+			httpcache.Set(w.Header(), httpcache.NoStore)
 			w.WriteHeader(http.StatusOK)
 			_, _ = io.Copy(w, rc)
 			return
@@ -579,7 +579,7 @@ func (h *Handler) GetImportQueueItemPreview(w http.ResponseWriter, r *http.Reque
 		}
 		defer rc.Close()
 		storedfile.SetServeHeaders(w.Header(), "image/jpeg", "")
-		httpcache.Set(w.Header(), httpcache.PrivateMaxAge(time.Hour))
+		httpcache.Set(w.Header(), httpcache.NoStore)
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.Copy(w, rc)
 		return
@@ -597,5 +597,5 @@ func serveImportQueueOriginalHeaders(w http.ResponseWriter, item *database.Impor
 		ct = "image/jpeg"
 	}
 	storedfile.SetServeHeaders(w.Header(), ct, item.OriginalFilename)
-	httpcache.Set(w.Header(), httpcache.PrivateMaxAge(time.Hour))
+	httpcache.Set(w.Header(), httpcache.NoStore)
 }

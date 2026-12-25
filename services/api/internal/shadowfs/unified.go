@@ -746,6 +746,7 @@ func (u *UnifiedShadowFS) Resolve(ctx context.Context, userID, fileID string) (R
 		fullPath := filepath.Join(u.basePath, rec.StoragePath)
 		return ResolvedFile{
 			Type:        "local",
+			FileID:      rec.ID,
 			Path:        fullPath,
 			ContentType: rec.ContentType,
 			FileName:    rec.FileName,
@@ -767,6 +768,7 @@ func (u *UnifiedShadowFS) Resolve(ctx context.Context, userID, fileID string) (R
 		}
 		return ResolvedFile{
 			Type:        "s3",
+			FileID:      rec.ID,
 			URL:         presigned.URL,
 			ExpiresAt:   time.Now().Add(15 * time.Minute),
 			ContentType: rec.ContentType,

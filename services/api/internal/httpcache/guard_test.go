@@ -32,10 +32,6 @@ var lifetimeUsers = map[string]allowance{
 	"internal/handler/coverage_tiles.go":  {1, "coverage rasters built from public geodata, the same for every account"},
 	"internal/mapproxy/cache.go":          {1, "map tiles of other servers, for as long as that server states and at most a day; the tiles of an account's own layers vary by its credentials"},
 	"internal/handler/tile_proxy.go":      {1, "map tiles drawn per account, an hour; they vary by its credentials"},
-	"internal/handler/activity_photos.go": {1, "stored files of an account, a day"},
-	"internal/handler/gear_documents.go":  {1, "gear documents, a day"},
-	"internal/handler/route_photos.go":    {1, "route photos, a day"},
-	"internal/handler/import_queue.go":    {3, "previews of queued imports, an hour"},
 }
 
 // fileServers lists the files that hand a file to net/http, which adds
