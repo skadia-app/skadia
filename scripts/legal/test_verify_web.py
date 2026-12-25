@@ -123,10 +123,62 @@ class VerificationTests(unittest.TestCase):
                 carriers=[parent],
                 source=source,
             )
-        web.check_parts(items, {}, manifest, rules)
+        web.check_parts(items, {}, {}, manifest, rules)
         del items[key]
         with self.assertRaises(ValueError):
-            web.check_parts(items, {}, manifest, rules)
+            web.check_parts(items, {}, {}, manifest, rules)
+
+    def test_reviewed_parts_follow_the_installed_version(self):
+        text = web.digest(b"text")
+        manifest = {
+            "version": "v1",
+            "fontsLicenseSha256": text,
+            "spritesLicenseSha256": text,
+        }
+        part = {
+            "name": "child",
+            "license": "MIT",
+            "kind": "embedded",
+            "source": None,
+            "texts": {"legal/child.txt": text},
+        }
+        rule = {
+            "license": "MIT",
+            "entry": "index.js",
+            "files": {"LICENSE": text},
+            "parts": [part],
+        }
+        roots = ["node_modules/sample"]
+        for version, integrity in [("1.0.0", "first"), ("1.1.0", "second")]:
+            lock = {roots[0]: {"version": version, "integrity": integrity}}
+            with self.assertRaises(ValueError):
+                web.package_pins({"other": rule}, roots, lock)
+            reviewed = {"sample": rule}
+            pins = web.package_pins(reviewed, roots, lock)
+            parent = web.json_digest(["sample", version, None, integrity])
+            items = {parent: dict(component("sample", version=version), id=parent)}
+            for name, kind, license_name in [
+                ("Noto Sans", "font", "OFL-1.1"),
+                ("Map sprites", "icon", "MIT"),
+            ]:
+                key = web.json_digest([name, "v1", None, text])
+                items[key] = dict(
+                    component(name, kind, "v1"), id=key, license=license_name
+                )
+            fingerprint = web.json_digest([integrity, "index.js", part["texts"]])
+            key = web.json_digest(["child", None, None, fingerprint])
+            items[key] = dict(
+                component("child", "embedded", None), id=key, carriers=[parent]
+            )
+            with patch.object(web, "REQUIRED_NOTICES", {}):
+                web.check_notices(items, reviewed, pins)
+                changed = {"sample": dict(rule, files={"LICENSE": web.digest(b"x")})}
+                with self.assertRaises(ValueError):
+                    web.check_notices(items, changed, pins)
+            web.check_parts(items, reviewed, pins, manifest, [])
+            del items[key]
+            with self.assertRaises(ValueError):
+                web.check_parts(items, reviewed, pins, manifest, [])
 
     def test_mixed_versions_and_missing_assets(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -1,15 +1,13 @@
 {
   "@protomaps/basemaps": {
-    "integrity": "sha512-K1Yk6bWdULulYg+R2QRVXx4NzJZan5YQhpejEG0c1/sXruJrfPIPZuakpf3jwAgVmjIRVQwAv+yRafDeN0aaUQ==",
     "license": "BSD-3-Clause",
     "parts": [],
     "reason": "Missing license in package. Use complete upstream terms at 3ea8293a28131c3dc63f1bb20827bdb8a76df06f.",
-    "version": "5.7.2",
     "entry": "dist/esm/index.js",
-    "hash": "9d6ee63bee82fd4af79bedaaab538f904341b35fbc1f6254b86166aa4ee24cf1"
+    "hash": "9d6ee63bee82fd4af79bedaaab538f904341b35fbc1f6254b86166aa4ee24cf1",
+    "files": {}
   },
   "echarts": {
-    "integrity": "sha512-q0yaFPggC9FUdsWH4blavRWFmxdrIodbkoKNAjJudAI6CA9gNPxHtV2RcZNEepZVlk4yvBYkOkbk6HIVpIyHZA==",
     "license": "Apache-2.0",
     "parts": [
       {
@@ -23,12 +21,15 @@
       }
     ],
     "reason": "Conservatively retain the aggregate attribution for number utilities despite tree shaking.",
-    "version": "6.1.0",
     "entry": "lib/util/number.js",
-    "hash": "5c1fdde1796abcd18d630dc611a498ef8f54b794141871368a0ce0b0f3b702ee"
+    "hash": "5c1fdde1796abcd18d630dc611a498ef8f54b794141871368a0ce0b0f3b702ee",
+    "files": {
+      "LICENSE": "634293835b43a6dd2094fa39182a3d9a6b9ca43b7fdb9ac354e8037af2a3093a",
+      "NOTICE": "d491d358344f842685c1b1585970999db65fe30ecf7ef3867af8814f4016c016",
+      "licenses/LICENSE-d3": "e1211892da0b0e0585b7aebe8f98c1274fba15bafe47fa1f4ee8a7a502c06304"
+    }
   },
   "es-toolkit": {
-    "integrity": "sha512-iUqZ+NlwH4jUgRmXZUxFBsV/9762TQEa1O4IXLFBmDEjVHScBytKuseX23I0+v9ShZ5MYxEx6WKNzm6IPnex8g==",
     "license": "MIT",
     "parts": [
       {
@@ -42,12 +43,14 @@
       }
     ],
     "reason": "The compatibility modules use portions covered by the bundled permission notice.",
-    "version": "1.53.2",
     "entry": "dist/compat/util/eq.mjs",
-    "hash": "6bcbeca8377eeb4740a2854408ea31464e59dce556f372fc2ab9d807df744066"
+    "hash": "6bcbeca8377eeb4740a2854408ea31464e59dce556f372fc2ab9d807df744066",
+    "files": {
+      "LICENSE": "51f3674294d988d89dbebd31273baaeb3c697a15482d9699b14d1fded2e132a7",
+      "NOTICE": "11ee5e3bce9b0a4dde7f73811caf98978e710228d891c3111ad8ef8d7d2a916f"
+    }
   },
   "maplibre-gl": {
-    "integrity": "sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==",
     "license": "BSD-3-Clause",
     "parts": [
       {
@@ -143,12 +146,13 @@
       }
     ],
     "reason": "Cover additional attributions in the bundled source maps and aggregate license. The separate triangulation adaptation beyond line 896 of earcut has no generated segments in either map. The production build replaces the segment distance function in both reviewed entries before bundling.",
-    "version": "6.22.0",
     "entry": "dist/maplibre-gl.mjs",
-    "hash": "69aabd76b8f12c0ea23ad7baa1aa2450bf03779260c27cec184c17db25468dbc"
+    "hash": "69aabd76b8f12c0ea23ad7baa1aa2450bf03779260c27cec184c17db25468dbc",
+    "files": {
+      "LICENSE.txt": "ee5fc05a0677eaf69601d2c7db0d9ecd6cc27c3abc1d0733bc9ed34707cf8ef2"
+    }
   },
   "micromark-util-html-tag-name": {
-    "integrity": "sha512-2cNEiYDhCWKI+Gs9T0Tiysk136SnR13hhO8yW6BGNyhOC4qYFnwF1nKfD3HFAIXA5c45RrIG1ub11GiXeYd1xA==",
     "license": "MIT",
     "parts": [
       {
@@ -162,12 +166,13 @@
       }
     ],
     "reason": "Attribution for the HTML tag lists derived from section 4.6, with the search tag added.",
-    "version": "2.0.1",
     "entry": "index.js",
-    "hash": "da74ea4080075b3f45a13eda9a05789e7038e1560954aff6979daafa68d0f096"
+    "hash": "da74ea4080075b3f45a13eda9a05789e7038e1560954aff6979daafa68d0f096",
+    "files": {
+      "license": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb"
+    }
   },
   "pdfjs-dist": {
-    "integrity": "sha512-vg8Pw1x+AFKy4AMDvhuWl5cOYV8d698UoEANoFFhc79hqXDnZQqnOXoxw3HG907WHOg1JYOvLhP756boddFxpA==",
     "license": "Apache-2.0",
     "parts": [
       {
@@ -290,12 +295,25 @@
       }
     ],
     "reason": "Legacy library and worker include a sum polyfill. Pinned fonts, maps and non-WASM decoders retain their separate terms.",
-    "version": "6.5.438",
     "entry": "legacy/build/pdf.worker.min.mjs",
-    "hash": "b4c8353ded0d88d2e2009574a29eb4e0c3ff7e942ecdf51ef5f71566a9667f31"
+    "hash": "b4c8353ded0d88d2e2009574a29eb4e0c3ff7e942ecdf51ef5f71566a9667f31",
+    "files": {
+      "LICENSE": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+      "cmaps/LICENSE": "aa92ab5a472974865a96fd4a4e9c13bb41bf6fe1b309cb6b8da48bc9e19839a2",
+      "iccs/LICENSE": "286e4fd7b447330b2c88e23890e3cd0a9d38cb398d4a59cb247f578ccbda3213",
+      "standard_fonts/LICENSE_FOXIT": "b578cdd2345840ada550bd12519533812320d5f1d21cf4c1c7e1b1b0a31c98b7",
+      "standard_fonts/LICENSE_LIBERATION": "d2c4d5b3e115a519cb58eb691aa64538397e2611f9ebe801392cf9667997e7dc",
+      "wasm/LICENSE_JBIG2": "9e66b7f1b934a28b37f3bc4dac97915de1674271e79a0a88182a18ed9731b4d1",
+      "wasm/LICENSE_OPENJPEG": "a6af136f3e15038a666b61f376612a07d9a4e48cb7c01adbf3e33b3f14ab49b6",
+      "wasm/LICENSE_PDFJS_JBIG2": "aad3cce09842e00e9e11ad5e8fef8cc02fbc3a3768fe2f007443b9cee37aaee5",
+      "wasm/LICENSE_PDFJS_OPENJPEG": "717fc62da03292dbb4dd0c8280bd4ce7bb8550dcf31d772bc93455fb50313425",
+      "wasm/LICENSE_PDFJS_QCMS": "508a77d2e7b51d98adeed32648ad124b7b30241a8e70b2e72c99f92d8e5874d1",
+      "wasm/LICENSE_PDFJS_QUICKJS": "7fdaed3d938f3dfce7189db07e74773c23789143a55db81a95d09dcbfda267b0",
+      "wasm/LICENSE_QCMS": "36d847ae882f6574ebc72f56a4f354e4f104fde4a584373496482e97d52d31bc",
+      "wasm/LICENSE_QUICKJS": "598fd7fc928e4350abce36e337ba5a1346923c5c692f5be92c3d8e29ddd7c18d"
+    }
   },
   "react-pdf": {
-    "integrity": "sha512-k6XF2jtWRD7E66BTIyoe80iXJVSecf5XFpFs76fYo4EJcpdLbLl2hI1kGIFe3cpZAsU6Feh+1RqTWr/emU2dKg==",
     "license": "MIT",
     "parts": [
       {
@@ -310,12 +328,13 @@
       }
     ],
     "reason": "Individual files carry separate Apache headers.",
-    "version": "11.1.0",
     "entry": "dist/LinkService.js",
-    "hash": "00212613412b418702d220a35e3bc3edcd9a2efd5690afe4fa0a1877a8a69bf2"
+    "hash": "00212613412b418702d220a35e3bc3edcd9a2efd5690afe4fa0a1877a8a69bf2",
+    "files": {
+      "LICENSE": "c205058a880f412b34d1c660ea2889d86876b3a2a3c77cedf5996e674b2e24f7"
+    }
   },
   "tailwind-merge": {
-    "integrity": "sha512-mso1nJGehpi+6B8vjy21KqSBRiH07O2gTohSaf7TjbNTYRtT8CHqKJ+6IykDEhfE8e1UpKX7Cx5WjL3QI7jbrQ==",
     "license": "MIT",
     "parts": [
       {
@@ -329,12 +348,13 @@
       }
     ],
     "reason": "Modified twJoin credits the same author and MIT terms as the installed copy.",
-    "version": "3.7.3",
     "entry": "dist/bundle-mjs.mjs",
-    "hash": "32ca2580bd04de5bbf31bc76646ff1bf8882d951c3c832835e1a867fe4397718"
+    "hash": "32ca2580bd04de5bbf31bc76646ff1bf8882d951c3c832835e1a867fe4397718",
+    "files": {
+      "LICENSE.md": "d4c70c7ce38cea8778f0aed3fc0bef0a9dbd27f13bd8b6773cbd6d37941971e5"
+    }
   },
   "vfile": {
-    "integrity": "sha512-KzIbH/9tXat2u30jf+smMwFCsno4wHVdNmzFyL+T/L3UGqqk6JKfVqOFOZEpZSHADH1k40ab6NUIXZq422ov3Q==",
     "license": "MIT",
     "parts": [
       {
@@ -357,13 +377,13 @@
       }
     ],
     "reason": "Both original notices from minpath.browser.js apply to the adapted implementation.",
-    "version": "6.0.3",
     "entry": "lib/minpath.browser.js",
-    "hash": "6c011d74955d2c202e1af91c8616e92e0a2381dce628128553dd81b03c900f95"
+    "hash": "6c011d74955d2c202e1af91c8616e92e0a2381dce628128553dd81b03c900f95",
+    "files": {
+      "license": "05811400116ed61f1a7693b78fe8ca6598c155a12f3978e609db4df648a4cb3d"
+    }
   },
   "lucide-react": {
-    "version": "1.92.0",
-    "integrity": "sha512-132BJrvYBJKRNpi7NKbtgc/Lop5ZUIHf4QgbAObkyl3BJm14dozoOuTwxqjOitOqmaPL826wo3705qgeJmbiDQ==",
     "license": "ISC",
     "reason": "Derived glyphs are enumerated in the aggregate license.",
     "parts": [
@@ -378,11 +398,12 @@
       }
     ],
     "entry": "dist/esm/icons/chevron-right.mjs",
-    "hash": "cf2c376eba2c94f0ff4e57ead04b92ae07e47dbefbbebccecd1447ccbda22047"
+    "hash": "cf2c376eba2c94f0ff4e57ead04b92ae07e47dbefbbebccecd1447ccbda22047",
+    "files": {
+      "LICENSE": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57"
+    }
   },
   "@radix-ui/utils": {
-    "integrity": "sha512-oWD8ir4kwvjnW3Qk6NJLRSYxnzZeQWuLX1uGu5X3RR3IXMoGIGRipKLoVAXpYE0AGjZIs3rIQI/LTjN+7/ZmeA==",
-    "version": "0.0.5",
     "license": "MIT",
     "entry": "dist/dom.mjs",
     "hash": "c1bca60ef322f244e0f5f1e0228147c703983e1f4a00106ed20d1835d3960f37",
@@ -406,6 +427,9 @@
         }
       }
     ],
-    "reason": "The package source maps identify the fork in aria-hidden.ts and the getActiveElement adaptation in dom.ts. Their original credits accompany the package MIT terms."
+    "reason": "The package source maps identify the fork in aria-hidden.ts and the getActiveElement adaptation in dom.ts. Their original credits accompany the package MIT terms.",
+    "files": {
+      "LICENSE": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    }
   }
 }

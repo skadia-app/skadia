@@ -5,7 +5,7 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import { Catalog, read, sha, sourceMetadata } from './catalog'
 import { Embedded, mappedSources } from './embedded'
 import { Review, signals, sourceMap } from './signals'
-import { isSourceEntry, packagePath, packageTexts } from './packages'
+import { checkReviewed, isSourceEntry, packagePath, packageTexts } from './packages'
 import { cssImages } from './build'
 
 function temp() {
@@ -116,13 +116,46 @@ it('requires review for a new attribution inside an existing package', () => {
   fs.writeFileSync(path.join(root, 'legal/markers.json'), '{}')
   fs.writeFileSync(path.join(root, 'legal/contributions.json'), '["node_modules/sample"]')
   const review = new Review()
-  review.inspect('sample', 'index.js', '// sample')
+  review.inspect('sample', '1.0.0', 'index.js', '// sample')
   review.check(root, ['node_modules/sample'])
-  review.inspect('sample', 'index.js', '', {
+  review.inspect('sample', '1.0.0', 'index.js', '', {
     sources: ['src/index.js'],
     sourcesContent: ['/*! @license newly embedded */'],
   })
   expect(() => review.check(root, ['node_modules/sample'])).toThrow(/sample/)
+})
+
+it('requires review for changed terms, not for a new version or file name', () => {
+  const root = temp()
+  fs.mkdirSync(path.join(root, 'legal'))
+  fs.writeFileSync(path.join(root, 'legal/contributions.json'), '["node_modules/sample"]')
+  const reviewed = sha([sha('/** sample v<version> | @license MIT */')].join())
+  fs.writeFileSync(path.join(root, 'legal/markers.json'), JSON.stringify({ sample: reviewed }))
+  const check = (version: string, entry: string, notice: string) => {
+    const review = new Review()
+    review.inspect('sample', version, entry, notice)
+    review.check(root, ['node_modules/sample'])
+  }
+  check('1.0.0', 'chunk-A.js', '/** sample v1.0.0 | @license MIT */')
+  check('1.1.0', 'chunk-B.js', '/** sample v1.1.0 | @license MIT */')
+  expect(() => check('1.1.0', 'chunk-B.js', '/** sample v1.1.0 | @license GPL */')).toThrow(/sample/)
+  expect(() => check('1.1.0', 'chunk-B.js', '/** sample v1.1.0 | @license MIT */ /** (c) Other */')).toThrow(/sample/)
+  expect(() => check('1.1.0', 'chunk-B.js', '// no notice left')).toThrow(/sample/)
+})
+
+it('requires review when the terms or the reviewed file of a package change', () => {
+  const rule = { license: 'MIT', reason: 'Contains foreign code.', files: { LICENSE: sha('terms') }, hash: sha('code') }
+  const terms = { label: 'LICENSE', value: 'terms' }
+  const found = { license: 'MIT', files: [terms], entry: 'code' }
+  expect(() => checkReviewed('sample', rule, found)).not.toThrow()
+  for (const change of [
+    { license: 'GPL-3.0-only' },
+    { files: [{ ...terms, value: 'other terms' }] },
+    { files: [terms, { label: 'NOTICE', value: 'credit' }] },
+    { files: [] },
+    { entry: 'other code' },
+  ])
+    expect(() => checkReviewed('sample', rule, { ...found, ...change })).toThrow(/sample/)
 })
 
 it('recognizes short license banners and line comments adjacent to code', () => {
