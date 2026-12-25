@@ -252,6 +252,58 @@ func CountedOutingsSQL(area CountingArea, f OutingFilter) string {
 // countedUnitSQL is the condition on a row of recordings that it is among units.
 const countedUnitSQL = `selected AND (outing_id IN (SELECT id FROM outings)) IS TRUE`
 
+// ListedSQL returns the condition that an activity row a stands for an outing
+// with a unit that meets the conditions on units, and that the outing meets those
+// on its recordings. The rules are those of CountedOutingsSQL, but nothing is
+// added up: Totals and Only have no effect, and an outing left out of the
+// statistics is listed as well. A change between the disciplines meets no
+// condition on units unless the filter asks for this sport alone. An outing with
+// no other unit, such as a multisport activity whose legs are all hidden, stands
+// for itself, so that it can still be found by its own values. The arguments are
+// those of QueryArgs.
+//
+// The first condition looks up each activity, so that a page of the latest ones
+// does not read the whole account. The others read it once. IS TRUE keeps the
+// planner from joining them, see contributionsSQL.
+func (f OutingFilter) ListedSQL() string {
+	var sql strings.Builder
+	sql.WriteString(`a.user_id = $1 AND (
+		SELECT counted.is_whole FROM skadia_counted_activities counted
+		WHERE counted.activity_id = a.id AND counted.user_id IS NOT DISTINCT FROM a.user_id
+	) IS TRUE`)
+	if len(f.units) > 0 {
+		sql.WriteString(` AND (a.id IN (
+		SELECT counted.outing_id FROM skadia_counted_activities counted
+		JOIN activities a ON a.id = counted.activity_id
+		CROSS JOIN LATERAL (SELECT NULLIF(counted.outing_id, counted.activity_id) AS id) whole
+		WHERE counted.user_id = $1 AND `)
+		if f.transitions {
+			sql.WriteString("counted.is_unit")
+		} else {
+			sql.WriteString(`CASE WHEN counted.is_whole THEN NOT EXISTS (
+			SELECT 1 FROM activities leg
+			JOIN skadia_counted_activities part ON part.activity_id = leg.id
+			WHERE leg.parent_id = a.id AND leg.user_id = $1 AND leg` + hasSportSQL + `
+		) ELSE a` + hasSportSQL + ` END`)
+		}
+		for _, condition := range f.units {
+			sql.WriteString(" AND (" + condition + ")")
+		}
+		sql.WriteString(`)) IS TRUE`)
+	}
+	for _, member := range f.members {
+		switch {
+		case member.whole:
+			sql.WriteString(" AND (" + member.sql + ")")
+		case member.none:
+			sql.WriteString(" AND NOT (" + OutingsWithSQL("$1", member.sql) + ")")
+		default:
+			sql.WriteString(" AND " + OutingsWithSQL("$1", member.sql))
+		}
+	}
+	return sql.String()
+}
+
 // outingDaysSQL returns one more table expression, days, to follow those of
 // CountedOutingsSQL. It has one row per calendar day on which a selected unit
 // began: day, and the net values of these units. The parts of a tour over

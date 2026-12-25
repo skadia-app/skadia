@@ -13,13 +13,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-// Both the count and every page use the same visible activities. The
-// cursor only narrows the page, so the count stays stable across pages.
-const activityListScope = `WHERE user_id = $1
-	AND parent_id IS NULL
-	AND NOT is_group_secondary
-	AND NOT EXISTS (SELECT 1 FROM activity_fusion_memberships WHERE source_id = activities.id)`
-
 type activityListOrder struct {
 	column, direction, comparison string
 }
@@ -61,7 +54,7 @@ func (o activityListOrder) after(cursor string, next int) (string, []any) {
 		return "", nil
 	}
 
-	pair := fmt.Sprintf("(%s, activities.id) %s ($%d, $%d)", o.column, o.comparison, next, next+1)
+	pair := fmt.Sprintf("(%s, a.id) %s ($%d, $%d)", o.column, o.comparison, next, next+1)
 	if o.column == "started_at" {
 		stamp, err := time.Parse(time.RFC3339Nano, value)
 		if err != nil {
@@ -72,7 +65,7 @@ func (o activityListOrder) after(cursor string, next int) (string, []any) {
 	// Numeric columns sort nulls last in both directions. Once inside
 	// that group only the ID can advance the cursor.
 	if value == "" {
-		return fmt.Sprintf("AND %s IS NULL AND activities.id %s $%d", o.column, o.comparison, next), []any{id}
+		return fmt.Sprintf("AND %s IS NULL AND a.id %s $%d", o.column, o.comparison, next), []any{id}
 	}
 	var number any
 	if o.column == "elapsed_time_s" {
@@ -119,29 +112,31 @@ func (db *DB) ListActivities(ctx context.Context, userID string, cursor string, 
 	limit = min(limit, MaxActivityListLimit)
 
 	order := newActivityListOrder(sortBy, sortDir)
-	filterSQL, filterArgs := buildFilterSQL(filters, 1)
-	where := activityListScope + " " + filterSQL
-	args := append([]any{userID}, filterArgs...)
+	// Both the count and every page use the same condition. The cursor only
+	// narrows the page, so the count stays stable across pages.
+	filter := activityListFilter(filters)
+	where := "WHERE " + filter.ListedSQL()
+	args := filter.QueryArgs(userID)
 	var total int
-	if err := db.Pool.QueryRow(ctx, "SELECT COUNT(*) FROM activities "+where, args...).Scan(&total); err != nil {
+	if err := db.Pool.QueryRow(ctx, "SELECT COUNT(*) FROM activities a "+where, args...).Scan(&total); err != nil {
 		return nil, fmt.Errorf("count activities: %w", err)
 	}
 
-	activityTitleSQL := ActivityDisplayTitleSQL("activities")
+	activityTitleSQL := ActivityDisplayTitleSQL("a")
 	groupMemberTitleSQL := ActivityDisplayTitleSQL("a2")
-	selectCols := `activities.id, sport_type, sub_type,
+	selectCols := `a.id, sport_type, sub_type,
 		COALESCE(
 			NULLIF(` + activityTitleSQL + `, ''),
 			(SELECT NULLIF(` + groupMemberTitleSQL + `, '')
 			 FROM recording_group_members rgm2
 			 JOIN activities a2 ON a2.id = rgm2.activity_id
 			 WHERE rgm2.group_id = rgm.group_id
-			   AND rgm2.activity_id != activities.id
+			   AND rgm2.activity_id != a.id
 			   AND (` + groupMemberTitleSQL + `) != ''
 			 LIMIT 1)
 		) AS title,
-		activities.title_auto,
-		COALESCE(activities.title_is_manual, false),
+		a.title_auto,
+		COALESCE(a.title_is_manual, false),
 		started_at, distance_m,
 		elapsed_time_s, timer_time_s, moving_time_s, elevation_gain_m, elevation_loss_m, is_indoor, is_electric, is_virtual, exclude_from_heatmap, exclude_from_stats, visibility,
 		created_at, updated_at, sport_conflict_pending, timezone, rgm.group_id, visited_country_codes`
@@ -151,8 +146,8 @@ func (db *DB) ListActivities(ctx context.Context, userID string, cursor string, 
 	args = append(args, limit+1)
 	query := fmt.Sprintf(`
 		SELECT %s
-		FROM activities
-		LEFT JOIN recording_group_members rgm ON rgm.activity_id = activities.id
+		FROM activities a
+		LEFT JOIN recording_group_members rgm ON rgm.activity_id = a.id
 		%s
 		%s
 		ORDER BY %s

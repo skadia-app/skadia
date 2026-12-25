@@ -103,7 +103,6 @@ func joinedStrings(root ast.Node) []string {
 // else asks skadia_activity_recordings and the views built on it, through the
 // helpers in activity_counting.go.
 var countingRuleReaders = map[string]string{
-	"internal/database/activities_list.go:activityListScope":                  "the activity list shows excluded activities and filters by group and merge itself",
 	"internal/database/activities_parent.go:CorrectMixedMultisportFlagsTx":    "writes the exclusion of a multisport parent",
 	"internal/database/activities_parent.go:aggregateParentMetrics":           "adds up the legs of a parent, without the sources of an old merge",
 	"internal/database/activities_parent.go:detachMultisportLegs":             "hands the exclusion of the parent on to its legs",

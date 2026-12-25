@@ -20,11 +20,12 @@ func (f *OutingFilter) Sports(sports []sport.Predicate) {
 	var conditions []string
 	for _, wanted := range sports {
 		switch {
+		case wanted.Sport == "multisport" && (wanted.SubType == nil || *wanted.SubType == ""):
+			// Every leg, and a multisport activity entered without legs. The sport has
+			// no sub types, so asking for none of them is no restriction.
+			conditions = append(conditions, `(a.sport_type = 'multisport' OR whole.id IS NOT NULL)`)
 		case wanted.SubType != nil:
 			conditions = append(conditions, "(a.sport_type = "+f.Arg(wanted.Sport)+" AND COALESCE(a.sub_type, '') = "+f.Arg(*wanted.SubType)+")")
-		case wanted.Sport == "multisport":
-			// Every leg, and a multisport activity entered without legs.
-			conditions = append(conditions, `(a.sport_type = 'multisport' OR whole.id IS NOT NULL)`)
 		default:
 			conditions = append(conditions, "a.sport_type = "+f.Arg(wanted.Sport))
 		}
@@ -32,6 +33,22 @@ func (f *OutingFilter) Sports(sports []sport.Predicate) {
 	if len(conditions) > 0 {
 		f.transitions = !slices.ContainsFunc(sports, func(wanted sport.Predicate) bool { return wanted.Sport != transitionSport })
 		f.Units(strings.Join(conditions, " OR "))
+	}
+}
+
+// SportTypes is Sports for sports without a sub type.
+func (f *OutingFilter) SportTypes(sportTypes []string) {
+	var sports []sport.Predicate
+	for _, sportType := range sportTypes {
+		sports = append(sports, sport.Predicate{Sport: sportType})
+	}
+	f.Sports(sports)
+}
+
+// SubTypes keeps the units with one of the sub types, of whatever sport.
+func (f *OutingFilter) SubTypes(subTypes []string) {
+	if len(subTypes) > 0 {
+		f.Units("a.sub_type = ANY(" + f.Arg(subTypes) + ")")
 	}
 }
 
@@ -59,6 +76,24 @@ func (f *OutingFilter) Modifiers(electric, indoor, virtual *bool) {
 			f.Units("a." + flag.column + " = " + f.Arg(*flag.want))
 		}
 	}
+}
+
+// AnyTag keeps the outings that have one of the tags at any of their recordings.
+func (f *OutingFilter) AnyTag(tags []uuid.UUID) {
+	if len(tags) > 0 {
+		f.Any(f.taggedSQL(tags))
+	}
+}
+
+// NoTag keeps the outings that have none of the tags at any of their recordings.
+func (f *OutingFilter) NoTag(tags []uuid.UUID) {
+	if len(tags) > 0 {
+		f.None(f.taggedSQL(tags))
+	}
+}
+
+func (f *OutingFilter) taggedSQL(tags []uuid.UUID) string {
+	return "a.id IN (SELECT at.activity_id FROM activity_tags at WHERE at.tag_id = ANY(" + f.Arg(tags) + "::uuid[]))"
 }
 
 // Commute keeps the outings that are a commute at any of their recordings, or at

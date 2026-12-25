@@ -2,19 +2,87 @@ package handler
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
+
+// parseActivityListFilters reads the filters of the activity list from the query.
+func parseActivityListFilters(query url.Values) (model.ActivityFilters, error) {
+	filters := model.ActivityFilters{
+		DateFrom: query.Get("date_from"),
+		DateTo:   query.Get("date_to"),
+		Search:   query.Get("search"),
+	}
+	if sports := query.Get("sport_type"); strings.Contains(sports, ":") {
+		predicates, err := sport.PredicatesFromFilterTokens(sports)
+		if err != nil {
+			return filters, err
+		}
+		filters.SportPredicates = predicates
+	} else if sports != "" {
+		filters.SportTypes = strings.Split(sports, ",")
+	}
+	for name, flag := range map[string]**bool{
+		"is_indoor": &filters.IsIndoor, "is_electric": &filters.IsElectric, "is_virtual": &filters.IsVirtual,
+		"is_commute": &filters.IsCommute, "has_gps": &filters.HasGPS, "has_location": &filters.HasLocation,
+	} {
+		if value := query.Get(name); value != "" {
+			*flag = new(value == "true")
+		}
+	}
+	for name, list := range map[string]*[]string{
+		"sub_type": &filters.SubTypes, "country_codes": &filters.CountryCodes,
+	} {
+		if value := query.Get(name); value != "" {
+			*list = strings.Split(value, ",")
+		}
+	}
+	for _, list := range []struct {
+		name string
+		ids  *[]uuid.UUID
+	}{
+		{"include_tags", &filters.IncludeTags}, {"exclude_tags", &filters.ExcludeTags},
+		{"include_gear", &filters.IncludeGear}, {"exclude_gear", &filters.ExcludeGear},
+		{"include_devices", &filters.IncludeDevices}, {"exclude_devices", &filters.ExcludeDevices},
+	} {
+		ids, err := httputil.ParseUUIDs(query.Get(list.name))
+		if err != nil {
+			return filters, fmt.Errorf("invalid %s filter", list.name)
+		}
+		*list.ids = ids
+	}
+	if value := query.Get("gear_id"); value != "" {
+		id, err := uuid.Parse(value)
+		if err != nil {
+			return filters, errors.New("invalid gear_id filter")
+		}
+		filters.GearID = &id
+	}
+	for _, review := range []struct {
+		name, state string
+		value       *string
+	}{{"lift_review", "pending", &filters.LiftReview}, {"value_review", "open", &filters.ValueReview}} {
+		*review.value = query.Get(review.name)
+		if *review.value != "" && *review.value != review.state {
+			return filters, fmt.Errorf("invalid %s filter", review.name)
+		}
+	}
+	return filters, nil
+}
 
 func (h *Handler) ListActivities(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
@@ -39,85 +107,10 @@ func (h *Handler) ListActivities(w http.ResponseWriter, r *http.Request) {
 		sortDir = "desc"
 	}
 
-	// Parse filter parameters
-	var filters model.ActivityFilters
-	if st := r.URL.Query().Get("sport_type"); st != "" {
-		if strings.Contains(st, ":") {
-			preds, err := sport.PredicatesFromFilterTokens(st)
-			if err != nil {
-				httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
-				return
-			}
-			filters.SportPredicates = preds
-		} else {
-			filters.SportTypes = strings.Split(st, ",")
-		}
-	}
-	if sub := r.URL.Query().Get("sub_type"); sub != "" {
-		filters.SubTypes = strings.Split(sub, ",")
-	}
-	filters.DateFrom = r.URL.Query().Get("date_from")
-	filters.DateTo = r.URL.Query().Get("date_to")
-	if v := r.URL.Query().Get("is_indoor"); v != "" {
-		b := v == "true"
-		filters.IsIndoor = &b
-	}
-	if v := r.URL.Query().Get("is_electric"); v != "" {
-		b := v == "true"
-		filters.IsElectric = &b
-	}
-	if v := r.URL.Query().Get("is_virtual"); v != "" {
-		b := v == "true"
-		filters.IsVirtual = &b
-	}
-	if v := r.URL.Query().Get("is_commute"); v != "" {
-		b := v == "true"
-		filters.IsCommute = &b
-	}
-	if v := r.URL.Query().Get("has_gps"); v != "" {
-		b := v == "true"
-		filters.HasGPS = &b
-	}
-	if v := r.URL.Query().Get("has_location"); v != "" {
-		b := v == "true"
-		filters.HasLocation = &b
-	}
-	filters.GearID = r.URL.Query().Get("gear_id")
-	filters.Search = r.URL.Query().Get("search")
-	if v := r.URL.Query().Get("lift_review"); v != "" {
-		if v != "pending" {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid lift_review filter", r.URL.Path)
-			return
-		}
-		filters.LiftReview = v
-	}
-	if v := r.URL.Query().Get("value_review"); v != "" {
-		if v != "open" {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid value_review filter", r.URL.Path)
-			return
-		}
-		filters.ValueReview = v
-	}
-	if v := r.URL.Query().Get("include_tags"); v != "" {
-		filters.IncludeTags = strings.Split(v, ",")
-	}
-	if v := r.URL.Query().Get("exclude_tags"); v != "" {
-		filters.ExcludeTags = strings.Split(v, ",")
-	}
-	if v := r.URL.Query().Get("include_gear"); v != "" {
-		filters.IncludeGear = strings.Split(v, ",")
-	}
-	if v := r.URL.Query().Get("exclude_gear"); v != "" {
-		filters.ExcludeGear = strings.Split(v, ",")
-	}
-	if v := r.URL.Query().Get("include_devices"); v != "" {
-		filters.IncludeDevices = strings.Split(v, ",")
-	}
-	if v := r.URL.Query().Get("exclude_devices"); v != "" {
-		filters.ExcludeDevices = strings.Split(v, ",")
-	}
-	if v := r.URL.Query().Get("country_codes"); v != "" {
-		filters.CountryCodes = strings.Split(v, ",")
+	filters, err := parseActivityListFilters(r.URL.Query())
+	if err != nil {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+		return
 	}
 
 	list, err := h.DB.ListActivities(r.Context(), userID, cursor, limit, sortBy, sortDir, filters)

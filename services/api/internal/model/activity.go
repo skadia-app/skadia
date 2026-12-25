@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
@@ -472,16 +474,16 @@ type ActivityFilters struct {
 	IsCommute       *bool
 	HasGPS          *bool
 	HasLocation     *bool
-	GearID          string
+	GearID          *uuid.UUID
 	Search          string
 	LiftReview      string
 	ValueReview     string // "open": activities, or hidden parts of them, with an open value review
-	IncludeTags     []string
-	ExcludeTags     []string
-	IncludeGear     []string
-	ExcludeGear     []string
-	IncludeDevices  []string
-	ExcludeDevices  []string
+	IncludeTags     []uuid.UUID
+	ExcludeTags     []uuid.UUID
+	IncludeGear     []uuid.UUID
+	ExcludeGear     []uuid.UUID
+	IncludeDevices  []uuid.UUID
+	ExcludeDevices  []uuid.UUID
 	CountryCodes    []string
 }
 

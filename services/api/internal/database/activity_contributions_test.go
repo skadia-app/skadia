@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
@@ -368,6 +369,13 @@ func checkContributionQueries(t *testing.T, q Querier, userID, tag string, outin
 		{"activities found by a tag", outings, func() (n int, err error) {
 			err = q.QueryRow(t.Context(), `SELECT count(*) FROM activities a WHERE a.user_id = $1 AND `+
 				OutingsWithSQL("$1", "a.id IN (SELECT at.activity_id FROM activity_tags at WHERE at.tag_id = $2)"), userID, tag).Scan(&n)
+			return n, err
+		}},
+		{"list by sport and tags", outings, func() (n int, err error) {
+			filter := activityListFilter(model.ActivityFilters{
+				SportTypes: []string{"cycling", "running"}, IsIndoor: new(false), IncludeTags: []uuid.UUID{uuid.MustParse(tag)}, ExcludeTags: []uuid.UUID{uuid.New()},
+			})
+			err = q.QueryRow(t.Context(), "SELECT count(*) FROM activities a WHERE "+filter.ListedSQL(), filter.QueryArgs(userID)...).Scan(&n)
 			return n, err
 		}},
 		{"tags of the other recordings", 1, func() (int, error) {

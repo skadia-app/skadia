@@ -165,42 +165,11 @@ func ParseFilters(r *http.Request) AnalyticsFilter {
 	f.PowerMin = parseOptInt(q.Get("power_min"))
 	f.PowerMax = parseOptInt(q.Get("power_max"))
 
-	if v := q.Get("include_tags"); v != "" {
-		for s := range strings.SplitSeq(v, ",") {
-			if s = strings.TrimSpace(s); s != "" {
-				if uid, err := uuid.Parse(s); err == nil {
-					f.IncludeTags = append(f.IncludeTags, uid)
-				}
-			}
-		}
-	}
-	if v := q.Get("exclude_tags"); v != "" {
-		for s := range strings.SplitSeq(v, ",") {
-			if s = strings.TrimSpace(s); s != "" {
-				if uid, err := uuid.Parse(s); err == nil {
-					f.ExcludeTags = append(f.ExcludeTags, uid)
-				}
-			}
-		}
-	}
-	if v := q.Get("include_gear"); v != "" {
-		for s := range strings.SplitSeq(v, ",") {
-			if s = strings.TrimSpace(s); s != "" {
-				if uid, err := uuid.Parse(s); err == nil {
-					f.IncludeGear = append(f.IncludeGear, uid)
-				}
-			}
-		}
-	}
-	if v := q.Get("exclude_gear"); v != "" {
-		for s := range strings.SplitSeq(v, ",") {
-			if s = strings.TrimSpace(s); s != "" {
-				if uid, err := uuid.Parse(s); err == nil {
-					f.ExcludeGear = append(f.ExcludeGear, uid)
-				}
-			}
-		}
-	}
+	// The statistics ignore ids that are invalid.
+	f.IncludeTags, _ = httputil.ParseUUIDs(q.Get("include_tags"))
+	f.ExcludeTags, _ = httputil.ParseUUIDs(q.Get("exclude_tags"))
+	f.IncludeGear, _ = httputil.ParseUUIDs(q.Get("include_gear"))
+	f.ExcludeGear, _ = httputil.ParseUUIDs(q.Get("exclude_gear"))
 
 	return f
 }
@@ -281,16 +250,12 @@ func (f *AnalyticsFilter) Outings() database.OutingFilter {
 }
 
 func (f *AnalyticsFilter) addUnitConditions(out *database.OutingFilter) {
-	sports := f.SportPredicates
-	if len(sports) == 0 {
-		for _, sportType := range f.SportTypes {
-			sports = append(sports, sport.Predicate{Sport: sportType})
-		}
+	if len(f.SportPredicates) > 0 {
+		out.Sports(f.SportPredicates)
+	} else {
+		out.SportTypes(f.SportTypes)
 	}
-	out.Sports(sports)
-	if len(f.SubTypes) > 0 {
-		out.Units("a.sub_type = ANY(" + out.Arg(f.SubTypes) + ")")
-	}
+	out.SubTypes(f.SubTypes)
 	if f.PaceMinSecKm != nil {
 		// Pace in s/km is 1000 / speed in m/s: the fastest pace is the highest speed.
 		out.Units("a.avg_speed_ms <= " + out.Arg(1000.0 / *f.PaceMinSecKm))
@@ -365,11 +330,9 @@ func (f *AnalyticsFilter) addOutingConditions(out *database.OutingFilter) {
 	out.Race(f.IsRace)
 	// The outing must have all of these tags, each at any of its recordings.
 	for _, tag := range f.IncludeTags {
-		out.Any("a.id IN (SELECT at.activity_id FROM activity_tags at WHERE at.tag_id = " + out.Arg(tag) + ")")
+		out.AnyTag([]uuid.UUID{tag})
 	}
-	if len(f.ExcludeTags) > 0 {
-		out.None("a.id IN (SELECT at.activity_id FROM activity_tags at WHERE at.tag_id = ANY(" + out.Arg(f.ExcludeTags) + "::uuid[]))")
-	}
+	out.NoTag(f.ExcludeTags)
 }
 
 func normalizeCountryCodes(values []string) []string {
