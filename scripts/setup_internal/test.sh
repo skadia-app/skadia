@@ -1329,6 +1329,7 @@ ENV
 
     assert_env "$tmp/.env" "SKADIA_STORAGE_MODE" "s3-local-garage"
     assert_env "$tmp/.env" "STORAGE_BACKEND" "s3"
+    assert_env "$tmp/.env" "ENCRYPTION_KEY" "existing-settings"
     assert_contains "Storage backend changed from local to s3." "$tmp/out"
     assert_contains "setup.sh updated .env only; it did not migrate existing files." "$tmp/out"
     assert_contains "Run storage dry-run:   ./scripts/compose.sh run --rm api /api migrate-storage -target=s3 --dry-run" "$tmp/out"
@@ -3207,6 +3208,7 @@ ENV
     cat >> "$tmp/.env" <<'ENV'
 DATABASE_URL="postgres://skadia:skadia_dev_password@${DB_HOST}/skadia"  # local
 JWT_SECRET=  # not chosen yet
+ENCRYPTION_KEY=""
 SETTINGS_ENCRYPTION_KEY=""
 ENV
 
@@ -3218,7 +3220,8 @@ ENV
     assert_env "$tmp/.env" "SKADIA_STORAGE_MODE" "s3-local-garage"
     assert_env "$tmp/.env" "COMPOSE_PROFILES" "full-local-data,s3"
     assert_env_matches "$tmp/.env" "JWT_SECRET" '^[0-9a-f]{64}$'
-    assert_env_matches "$tmp/.env" "SETTINGS_ENCRYPTION_KEY" '^[0-9a-f]{64}$'
+    assert_env "$tmp/.env" "ENCRYPTION_KEY" '"original" # keep'
+    assert_env "$tmp/.env" "SETTINGS_ENCRYPTION_KEY" '""'
     assert_env_matches "$tmp/.env" "DATABASE_URL" '^"postgres://skadia:[0-9a-f]{32}@\$\{DB_HOST\}/skadia"  # local$'
     # Copied as written, so Compose reads the same value from both keys.
     assert_env "$tmp/.env" "S3_SECRET_KEY" "'abc\$HOME'"
@@ -3227,6 +3230,106 @@ ENV
     assert_contains 'admin_token = "quoted&token"' "$tmp/garage/garage.toml"
     [ -d "$tmp/my data/garage/meta" ] || fail "the quoted data root was not used"
     assert_contains "Registration mode (approval)" "$tmp/out"
+}
+
+test_new_install_gets_one_encryption_key() {
+    local tmp key
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+
+    run_setup "$tmp"
+
+    assert_env_matches "$tmp/.env" "ENCRYPTION_KEY" '^[0-9a-f]{64}$'
+    for key in OAUTH LLM KOMOOT SETTINGS; do assert_env "$tmp/.env" "${key}_ENCRYPTION_KEY" ""; done
+    assert_env "$tmp/.env" "ENCRYPTION_KEY_PREVIOUS" ""
+
+    cp "$tmp/.env" "$tmp/before"
+    run_setup "$tmp"
+    diff <(grep ENCRYPTION_KEY "$tmp/before") <(grep ENCRYPTION_KEY "$tmp/.env") || fail "a second run changed the keys"
+}
+
+# Runs setup with the lines $1 in .env and expects the lines $2 as the only
+# encryption keys afterwards.
+check_encryption_keys() {
+    local tmp
+    tmp="$(new_fixture)"
+    printf '%s\n' "$1" > "$tmp/.env"
+    run_setup "$tmp"
+    diff <(printf '%s\n' "$2" | sort) <(grep -E '^[A-Z_]*ENCRYPTION_KEY[A-Z_]*=.' "$tmp/.env" | tr -d '\r' | sort) \
+        || fail "wrong encryption keys for: $1"
+    cp "$tmp/out" "$TMPDIR/out"
+    rm -rf "$tmp"
+}
+
+test_older_encryption_key_in_use_is_taken_over() {
+    local order lines i
+    # The API tries the older variables in this order.
+    mapfile -t order < <(sed -nE 's/^\t\t\{"([A-Z]+_ENCRYPTION_KEY)", keys\..*/\1/p' "$ROOT/services/api/internal/secretstore/ring.go")
+    [ "${#order[@]}" -eq 4 ] || fail "older variables in ring.go: ${order[*]}"
+    lines=""
+    for ((i = 3; i >= 0; i--)); do
+        lines+="${order[i]}=key$i"$'\n'
+        check_encryption_keys "${lines%$'\n'}" "${lines}ENCRYPTION_KEY=key$i"
+        assert_contains "ENCRYPTION_KEY taken over from ${order[i]}." "$TMPDIR/out"
+        assert_not_contains "ENCRYPTION_KEY already set" "$TMPDIR/out"
+    done
+    check_encryption_keys $'OAUTH_ENCRYPTION_KEY=oauth\r\nLLM_ENCRYPTION_KEY=llm\r' \
+        $'OAUTH_ENCRYPTION_KEY=oauth\nLLM_ENCRYPTION_KEY=llm\nENCRYPTION_KEY=oauth'
+    check_encryption_keys 'LLM_ENCRYPTION_KEY=llm # $5' $'LLM_ENCRYPTION_KEY=llm # $5\nENCRYPTION_KEY=llm # $5'
+}
+
+test_encryption_key_file_is_taken_over_as_file() {
+    # As in the API, a file counts before the value next to it.
+    check_encryption_keys $'OAUTH_ENCRYPTION_KEY=oauth\nOAUTH_ENCRYPTION_KEY_FILE=/run/oauth\nLLM_ENCRYPTION_KEY=llm' \
+        $'OAUTH_ENCRYPTION_KEY=oauth\nOAUTH_ENCRYPTION_KEY_FILE=/run/oauth\nLLM_ENCRYPTION_KEY=llm\nENCRYPTION_KEY_FILE=/run/oauth'
+    check_encryption_keys 'KOMOOT_ENCRYPTION_KEY_FILE=/run/komoot' $'KOMOOT_ENCRYPTION_KEY_FILE=/run/komoot\nENCRYPTION_KEY_FILE=/run/komoot'
+}
+
+test_encryption_key_in_use_is_never_replaced() {
+    local lines
+    for lines in $'ENCRYPTION_KEY=new\nENCRYPTION_KEY_PREVIOUS=old' $'ENCRYPTION_KEY_FILE=/run/new\nLLM_ENCRYPTION_KEY=llm'; do
+        check_encryption_keys "$lines" "$lines"
+        assert_contains "ENCRYPTION_KEY already set." "$TMPDIR/out"
+    done
+}
+
+test_unclear_encryption_key_is_left_to_the_administrator() {
+    local lines
+    # Compose resolves a reference at the place where it is written.
+    for lines in 'SETTINGS_ENCRYPTION_KEY=${OAUTH_ENCRYPTION_KEY}' 'LLM_ENCRYPTION_KEY_FILE=${SECRETS_DIR}/llm'; do
+        check_encryption_keys "$lines" "$lines"
+        assert_contains "${lines%%=*} refers to another variable" "$TMPDIR/out"
+    done
+    export SETTINGS_ENCRYPTION_KEY=from-shell
+    check_encryption_keys 'LLM_ENCRYPTION_KEY=llm' 'LLM_ENCRYPTION_KEY=llm'
+    assert_contains "SETTINGS_ENCRYPTION_KEY is set in this shell" "$TMPDIR/out"
+    assert_not_contains "from-shell" "$TMPDIR/out"
+    check_encryption_keys 'ENCRYPTION_KEY=own' 'ENCRYPTION_KEY=own'
+    assert_contains "SETTINGS_ENCRYPTION_KEY is set in this shell" "$TMPDIR/out"
+    export SETTINGS_ENCRYPTION_KEY=same
+    check_encryption_keys 'SETTINGS_ENCRYPTION_KEY=same' $'SETTINGS_ENCRYPTION_KEY=same\nENCRYPTION_KEY=same'
+}
+
+test_generated_encryption_key_for_an_existing_database_warns() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    mkdir -p "$tmp/data/postgres/base"
+    run_setup "$tmp"
+    assert_env_matches "$tmp/.env" "ENCRYPTION_KEY" '^[0-9a-f]{64}$'
+    assert_contains "add it as ENCRYPTION_KEY_PREVIOUS" "$tmp/out"
+}
+
+test_encryption_key_in_the_template_keeps_the_questions() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    sed 's/^ENCRYPTION_KEY=$/ENCRYPTION_KEY=own/' "$tmp/.env.example" > "$tmp/.env"
+
+    run_setup_interactive_input "$tmp" "" || true
+
+    assert_contains "Deployment mode:" "$tmp/out"
+    assert_not_contains "already configured" "$tmp/out"
 }
 
 test_setup_refuses_different_definitions_of_a_key() {
@@ -3973,6 +4076,8 @@ run_test() {
     current_test="$1"
     trap '[ -e "$run_dir/$current_test.passed" ] || { echo "--- $current_test did not pass:"; cat "$run_dir/$current_test.log"; } >&3' EXIT
     export TMPDIR="$run_dir/$1"
+    # setup.sh takes keys of the shell into account.
+    unset {,SETTINGS_,OAUTH_,LLM_,KOMOOT_}ENCRYPTION_KEY{,_FILE}
     "$1"
     touch "$run_dir/$1.passed"
 }
