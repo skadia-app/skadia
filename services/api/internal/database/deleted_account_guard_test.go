@@ -23,7 +23,6 @@ const (
 var contentReadersWithoutRule = map[string]contentReaderClass{
 	"internal/agent/tools/rule_confirmation.go:ruleTargetNames":                                contentOwn,
 	"internal/auth/export_tables.go:gdprExportTables":                                          contentOwn,
-	"internal/database/governance.go:governanceTargetOwnerSQL":                                 contentOwn,
 	"internal/database/lift_stats_db.go:recomputeLiftStatsTx":                                  contentOwn,
 	"internal/database/route_publications.go:loadRoutePublicationTargetForUpdateTx":            contentOwn,
 	"internal/database/route_publications.go:loadRoutePublicationByOperationTx":                contentOwn,
@@ -116,6 +115,8 @@ var contentReadersWithoutRule = map[string]contentReaderClass{
 	"internal/database/course_eligibility.go:RebuildAllCourseEligibilityProjections":           contentUpkeep,
 	"internal/database/course_eligibility.go:VerifyCourseEligibilityProjectionCoverage":        contentUpkeep,
 	"internal/database/governance.go:rebuildGovernanceActorTargetProjectionTx":                 contentUpkeep,
+	"internal/database/governance.go:governanceTargetRightsSQL":                                contentUpkeep,
+	"internal/database/governance.go:governanceTargetOwnerSQL":                                 contentUpkeep,
 	"internal/database/rule_execution.go:StoredRuleSegment":                                    contentUpkeep,
 	"internal/database/segments.go:GetSegmentEndpointsBatch":                                   contentUpkeep,
 	"internal/database/segments.go:segmentVersionsNearSQL":                                     contentUpkeep,

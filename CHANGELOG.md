@@ -592,6 +592,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Daily averages of Garmin sensor values are removed from the database when an account is deleted. Before, days older than 30 days stayed in a derived table that only database administrators could read. The upgrade deletes them.
 - Skadia no longer stores the access tokens it receives when you sign in with Strava or Google, and the update removes the ones stored before. Signing in this way no longer needs `OAUTH_ENCRYPTION_KEY`: a provider that has a client ID and a client secret is offered after the update even if it was off because that key was missing. Keep the key anyway: it can still be needed to read stored passwords and keys. `GET /api/v1/admin/settings` no longer returns `oauth_encryption_configured`.
 - The update removes stored API keys of AI model roles that no longer exist. No page showed them.
+- A governance binding made by someone who manages a place, region or collection without owning it gives the roles of its scope at most the rights the owner gave that manager, without the right to manage roles, and only while the owner's grant lasts. A role the owner grants later needs a new binding.
 
 ---
 
