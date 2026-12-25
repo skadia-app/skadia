@@ -37,7 +37,7 @@ export default function SportConflictBanner({
       <p className="text-amber-700 dark:text-amber-400 text-sm font-medium mb-2">
         {t('workshopOperations.sportConflict.differentSportsDetected')}
       </p>
-      <div className="flex gap-3">
+      <div className="flex flex-wrap gap-3">
         {choices.map(choice => {
           const suffix = sportModifierSuffix(
             {
@@ -52,7 +52,7 @@ export default function SportConflictBanner({
               key={choice.key}
               onClick={() => onSelect(choice)}
               disabled={isSaving}
-              className={`flex-1 rounded-lg py-2 text-sm text-center transition-colors border-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+              className={`flex-1 max-md:basis-28 rounded-lg max-md:px-2 py-2 text-sm text-center transition-colors border-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                 selectedKey === choice.key
                   ? 'border-amber-400 bg-amber-100 dark:bg-amber-800/40 text-amber-800 dark:text-amber-300 font-medium'
                   : 'border-transparent bg-white dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300 hover:border-amber-300'

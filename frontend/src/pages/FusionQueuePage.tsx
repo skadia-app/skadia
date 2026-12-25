@@ -72,11 +72,15 @@ function CandidateRow({ c, onKeepSeparate, grouping, locked }: CandidateRowProps
   return (
     <>
       <div className="flex flex-col sm:flex-row items-start gap-x-4 gap-y-2 py-3 border-b border-neutral-100 dark:border-neutral-800 last:border-0">
-        <div className="flex-1 min-w-0">
+        {/* In a column the text is as wide as the row, not as its longest title. */}
+        <div className="w-full sm:w-auto sm:flex-1 min-w-0">
           <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <p className="font-medium text-neutral-900 dark:text-neutral-100 truncate">
+                <p
+                  className="font-medium text-neutral-900 dark:text-neutral-100 wrap-anywhere sm:truncate"
+                  title={c.title_a || undefined}
+                >
                   {c.title_a || t('workshopOperations.common.untitled')}
                 </p>
                 {(c.group_id_a ?? null) !== null && (
@@ -93,7 +97,10 @@ function CandidateRow({ c, onKeepSeparate, grouping, locked }: CandidateRowProps
             <div className="text-neutral-400 self-center text-xs">↔</div>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <p className="font-medium text-neutral-900 dark:text-neutral-100 truncate">
+                <p
+                  className="font-medium text-neutral-900 dark:text-neutral-100 wrap-anywhere sm:truncate"
+                  title={c.title_b || undefined}
+                >
                   {c.title_b || t('workshopOperations.common.untitled')}
                 </p>
                 {(c.group_id_b ?? null) !== null && (

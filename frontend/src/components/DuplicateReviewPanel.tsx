@@ -116,7 +116,7 @@ function GroupCard({ member, isRichest }: GroupCardProps) {
           : 'border-neutral-200 dark:border-neutral-700'
       }`}
     >
-      {/* First line: "more data" spacer + sport badge, keeping all cards the same height. */}
+      {/* First line: "more data" or its empty place, so the sport is on the right on every card. */}
       <div className="flex items-center justify-between mb-1.5">
         {isRichest ? (
           <span className="text-xs text-accent-DEFAULT dark:text-orange-400 font-semibold">
@@ -221,7 +221,8 @@ function GroupItem({ group, onDissolved }: GroupItemProps) {
   const editorDisabled = hasSportConflict && !selectedSport
   const selectedSportChoice = sportChoices.find(choice => choice.key === selectedSport)
 
-  // Cards: up to 3 per row, then grid-cols-3 for ≥4
+  // Cards: one per row on narrow screens, so sports keep their words whole.
+  // From md on up to 3 per row, then grid-cols-3 for ≥4.
   const useGrid = members.length > 3
 
   const timeDiff = timeDiffText(members, t)
@@ -240,7 +241,7 @@ function GroupItem({ group, onDissolved }: GroupItemProps) {
       </div>
 
       {/* Activity Cards */}
-      <div className={`${useGrid ? 'grid grid-cols-3' : 'flex'} gap-3 mb-4`}>
+      <div className={`flex flex-col gap-3 mb-4 ${useGrid ? 'md:grid md:grid-cols-3' : 'md:flex-row'}`}>
         {sorted.map(member => (
           <GroupCard key={member.activity_id} member={member} isRichest={member.activity_id === richestId} />
         ))}
@@ -261,7 +262,7 @@ function GroupItem({ group, onDissolved }: GroupItemProps) {
       </div>
 
       {/* Buttons */}
-      <div className="flex gap-3">
+      <div className="flex flex-wrap gap-3">
         <button onClick={() => navigate(`/activities/group/${group.id}`)} className={CARD_BUTTON}>
           {t('workshopOperations.duplicateReview.viewGroup')}
         </button>
