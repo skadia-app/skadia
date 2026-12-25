@@ -137,11 +137,20 @@ func ReadAccountTimeZone(ctx context.Context, q rowQuerier, userID string) (stri
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return "", fmt.Errorf("read account time zone: %w", err)
 	}
-	if zone == nil {
-		return "UTC", nil
-	}
-	name, _ := timezone.Resolve(*zone)
+	name, _ := accountZone(zone)
 	return name, nil
+}
+
+// accountZone returns the zone of an account for its stored name: UTC for an
+// account without a row (nil) and for a name that timezone.Resolve does not
+// know. ReadAccountTimeZone and readRequestAccountProfile share this rule;
+// readers that leave the zone to the database or derive one of their own do
+// not use it.
+func accountZone(stored *string) (string, *time.Location) {
+	if stored == nil {
+		return "UTC", time.UTC
+	}
+	return timezone.Resolve(*stored)
 }
 
 // AccountNow returns the present time in the zone of the account, for readers
