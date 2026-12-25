@@ -229,8 +229,10 @@ func (s *Service) schedulePostImportHook(_ context.Context, userID string) {
 // Lock order: stream lock → decision rows (ReapplyDEMToParsedStreamsTx) →
 // activity row (streams_rev, then ApplyActivityTotalsTx), the order of every
 // other writer of decision rows.
-func (s *Service) replaceParsedStreams(ctx context.Context, activityID, userID string, data *model.ActivityData) error {
-	streams := data.Streams
+//
+// streams are the points the activity stores: all of the recording, or those of
+// its part if it was split off.
+func (s *Service) replaceParsedStreams(ctx context.Context, activityID, userID string, recording *model.ActivityData, streams []model.StreamPoint) error {
 	// The elevation model rewrite replaces the altitude pointers in place;
 	// the parsed ones are kept for the fallback.
 	parsed := make([]*float64, len(streams))
@@ -257,7 +259,7 @@ func (s *Service) replaceParsedStreams(ctx context.Context, activityID, userID s
 			if err := s.DB.ReplaceStreamsTx(ctx, tx, activityID, streams); err != nil {
 				return err
 			}
-			if err := s.DB.ReplaceTrackTx(ctx, tx, activityID, userID, data); err != nil {
+			if err := s.DB.ReplaceTrackTx(ctx, tx, activityID, userID, recording); err != nil {
 				return fmt.Errorf("replace track: %w", err)
 			}
 			if st == database.DEMStreamUnchanged {
@@ -356,10 +358,30 @@ const (
 
 // PostProcess serializes file linkage, replacement and derived writes through
 // the two rule phases. Only explicit new-import provenance permits delivery.
+// An unfinished import of a divided recording is completed as a whole, whichever
+// source brings the file again: the later parts first, activityID last.
 func (s *Service) PostProcess(
 	ctx context.Context,
 	userID, activityID string,
 	data *model.ActivityData,
+	fileID, format, filename string,
+	options ...PostProcessOption,
+) error {
+	if data.ImportPendingHash != "" {
+		if err := s.finishLaterParts(ctx, userID, activityID, data, fileID, format, filename); err != nil {
+			s.abortGearImport(ctx, userID, activityID)
+			return err
+		}
+	}
+	return s.postProcess(ctx, userID, activityID, data, fileID, format, filename, options...)
+}
+
+// postProcess is PostProcess for one activity. recording is always the whole
+// one, also for an activity that was split off it.
+func (s *Service) postProcess(
+	ctx context.Context,
+	userID, activityID string,
+	recording *model.ActivityData,
 	fileID, format, filename string,
 	options ...PostProcessOption,
 ) error {
@@ -381,20 +403,27 @@ func (s *Service) PostProcess(
 	if activity == nil || activity.UserID != userID {
 		return fmt.Errorf("postprocess load activity: %w", pgx.ErrNoRows)
 	}
+	// data holds the rows the activity stores.
+	data, later := recording, false
+	if activity.FileHash == nil {
+		if later, err = s.DB.IsRecordingPart(ctx, userID, activityID, recording.FileHash); err != nil {
+			return err
+		}
+	}
 	// A second worker may have finished while this attempt stored its
 	// original or waited for the lock. Never clear a completed recording.
-	if hash := data.ImportPendingHash; hash != "" {
-		if activity.ImportPendingHash == nil && activity.FileHash != nil && *activity.FileHash == hash {
+	if hash := recording.ImportPendingHash; hash != "" {
+		if activity.ImportPendingHash == nil && (later || activity.FileHash != nil && *activity.FileHash == hash) {
 			return nil
 		}
-		if activity.ImportPendingHash == nil || *activity.ImportPendingHash != hash || hash != data.FileHash {
+		if activity.ImportPendingHash == nil || *activity.ImportPendingHash != hash || hash != recording.FileHash {
 			return fmt.Errorf("postprocess import identity changed")
 		}
 	}
 
 	// Replacement already registered the previous gear. Once identity has
 	// been verified, an early failure must release that registration too.
-	gearStarted := data.ImportPendingHash != ""
+	gearStarted := recording.ImportPendingHash != ""
 	gearFinished := false
 	defer func() {
 		if gearStarted && !gearFinished {
@@ -403,13 +432,19 @@ func (s *Service) PostProcess(
 	}()
 
 	// The values follow the part the activity shows. Points, laps and the other
-	// rows are stored for the whole recording.
-	shown, keepsRecording, err := s.shownRecording(ctx, activity, data, false)
+	// rows are stored for the whole recording. A later part has only its own points.
+	shown, keepsRecording, err := s.shownRecording(ctx, activity, recording, false)
 	if err != nil {
 		return fmt.Errorf("postprocess: %w", err)
 	}
 	if keepsRecording {
 		return errors.New("postprocess: another recording cannot replace that of an edited activity")
+	}
+	if later {
+		fileID = "" // it belongs to the first part
+		if data, err = s.rowsOfLaterPart(ctx, activity, recording); err != nil {
+			return err
+		}
 	}
 
 	// Guard against wiping child tables / stored streams when an incoming
@@ -426,13 +461,13 @@ func (s *Service) PostProcess(
 	}
 
 	fresh := slices.Contains(options, newImport) && !slices.Contains(options, repeatImport)
-	gear, err := s.DB.BeginRuleGearImport(ctx, userID, activityID, database.RecordedGear{Items: data.ImportGearIDs})
+	gear, err := s.DB.BeginRuleGearImport(ctx, userID, activityID, database.RecordedGear{Items: recording.ImportGearIDs})
 	if err != nil {
 		return fmt.Errorf("begin gear import: %w", err)
 	}
-	data.ImportGearOutcome.Add(gear)
+	recording.ImportGearOutcome.Add(gear)
 	gearStarted = true
-	if err := s.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, data.ImportGearUnavailable && len(data.ImportGearIDs) == 0 && activity.GearID == nil, "gear"); err != nil {
+	if err := s.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, recording.ImportGearUnavailable && len(recording.ImportGearIDs) == 0 && activity.GearID == nil, "gear"); err != nil {
 		return fmt.Errorf("mark gear source: %w", err)
 	}
 	if err := s.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, true, database.ImportRuleSources()...); err != nil {
@@ -469,7 +504,7 @@ func (s *Service) PostProcess(
 
 	// Only clear dependent rows after the stream, track and privacy mask
 	// have all committed. A failed track insert preserves the previous data.
-	if err := s.replaceParsedStreams(ctx, activityID, userID, data); err != nil {
+	if err := s.replaceParsedStreams(ctx, activityID, userID, recording, data.Streams); err != nil {
 		return fmt.Errorf("replace streams: %w", err)
 	}
 	if err := s.clearPostProcessData(ctx, activityID, shown.Partial); err != nil {
@@ -811,23 +846,23 @@ func (s *Service) PostProcess(
 		s.writeMetaCompanionAndRefreshActivityFile(ctx, userID, activityID, effectiveFileID, shown, activity)
 	}
 
-	slog.Info("activity post-processed", "id", activityID, "format", importdiag.FileFormat(format), "streams", len(data.Streams), "sensors", len(data.Sensors), "has_gps", data.HasGPS)
+	slog.Info("activity post-processed", "id", activityID, "format", importdiag.FileFormat(format), "streams", len(data.Streams), "sensors", len(data.Sensors), "has_gps", recording.HasGPS)
 	// Bump the fusion cache invalidation sequence/timestamp now that GPS streams
 	// and tracks are committed (covering immediate GET /fusion-queue runs that
 	// happened before InsertStreams committed, as well as StrategyReplaceAll),
 	// then re-arm the trailing post-import debounce.
-	if data.HasGPS && s.DB != nil {
+	if recording.HasGPS && s.DB != nil {
 		if err := s.DB.InvalidateFusionCache(ctx, userID); err != nil {
 			slog.Warn("activity post-processed: invalidate fusion cache failed", "user_id", userID, "reason", importdiag.LogReason(err))
 		}
 	}
-	if data.ImportPendingHash != "" {
-		if err := s.DB.CompleteActivityImport(ctx, userID, activityID, data.ImportPendingHash); err != nil {
+	if recording.ImportPendingHash != "" {
+		if err := s.DB.CompleteActivityImport(ctx, userID, activityID, recording.ImportPendingHash); err != nil {
 			return fmt.Errorf("finish activity import: %w", err)
 		}
 	}
 	// A rule can have settled the gear in the meantime.
-	if err := s.offerOpenGear(ctx, userID, activityID, data, false); err != nil {
+	if err := s.offerOpenGear(ctx, userID, activityID, recording, false); err != nil {
 		return err
 	}
 	if err := s.DB.FinishRuleGearImport(ctx, userID, activityID, fresh); err != nil {
@@ -1046,27 +1081,18 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 	if existing.KomootTourID != nil {
 		meta.KomootTourID = 0
 	}
-	if pending := existing.ImportPendingHash; pending != nil {
-		if *pending != data.FileHash {
-			return nil, fmt.Errorf("a different recording is awaiting completion")
+	later := false
+	if existing.FileHash == nil {
+		if later, err = s.DB.IsRecordingPart(ctx, userID, id, data.FileHash); err != nil {
+			return nil, err
 		}
-		result.ResumeStorage = existing.FileID == nil && meta.ParentID == ""
-		if meta.ConflictStrategy != StrategyReplaceAll {
-			if err := s.DB.RenewRuleGearHandoff(ctx, userID, id, *pending); err != nil {
-				return nil, fmt.Errorf("resume gear handoff: %w", err)
-			}
-			data.ImportPendingHash = *pending
-			result.Status, result.PostProcessRequired = "enriched", true
-			result.PlatformIDsBackfilled, _ = s.backfillPlatformIDs(ctx, userID, id, meta, data.IsCommute)
-			if sameActivity {
-				// Another service can have started the import.
-				if _, err := s.fillMissingDescription(ctx, existing, data.Description); err != nil {
-					return nil, err
-				}
-			}
-			if _, err := s.settleSport(ctx, userID, id, existing, data, meta, false); err != nil {
-				return nil, err
-			}
+	}
+	if existing.ImportPendingHash != nil {
+		resumed, err := s.resumeImport(ctx, existing, data, meta, sameActivity, later, result)
+		if err != nil {
+			return nil, err
+		}
+		if resumed {
 			return result, nil
 		}
 	}
@@ -1121,7 +1147,7 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 		replaces = richness > 0
 	}
 	if !replaces || keepsRecording {
-		result.EditsKept = replaces
+		result.EditsKept = replaces && !later // the points it keeps are those of this file
 		changed, err := s.settleAndEnrich(ctx, userID, existing, shown, meta)
 		if err != nil {
 			return nil, fmt.Errorf("enrich duplicate: %w", err)
@@ -1151,6 +1177,45 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 	}
 	result.PostProcessRequired = true
 	return result, nil
+}
+
+// resumeImport prepares an unfinished import to be completed with data. It
+// reports false if the recording is replaced instead, which only the one with
+// the file can be. later marks an activity that was split off.
+func (s *Service) resumeImport(ctx context.Context, existing *model.Activity, data *model.ActivityData, meta ImportMetadata, sameActivity, later bool, result *ActivityResult) (bool, error) {
+	id, userID, pending := existing.ID, existing.UserID, *existing.ImportPendingHash
+	if pending != data.FileHash {
+		return false, fmt.Errorf("a different recording is awaiting completion")
+	}
+	result.ResumeStorage = existing.FileID == nil && meta.ParentID == "" && !later
+	if existing.Title != nil {
+		divided, err := s.DB.IsWindowSplit(ctx, id)
+		if err != nil {
+			return false, err
+		}
+		if divided {
+			data.Title = "" // it can be that of the recording or of another part
+		}
+	}
+	if meta.ConflictStrategy == StrategyReplaceAll && !later {
+		return false, nil
+	}
+	if err := s.DB.RenewRuleGearHandoff(ctx, userID, id, pending); err != nil {
+		return false, fmt.Errorf("resume gear handoff: %w", err)
+	}
+	data.ImportPendingHash = pending
+	result.Status, result.PostProcessRequired = "enriched", true
+	result.PlatformIDsBackfilled, _ = s.backfillPlatformIDs(ctx, userID, id, meta, data.IsCommute)
+	if sameActivity {
+		// Another service can have started the import.
+		if _, err := s.fillMissingDescription(ctx, existing, data.Description); err != nil {
+			return false, err
+		}
+	}
+	if _, err := s.settleSport(ctx, userID, id, existing, data, meta, false); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // fillMissingDescription spares most repeated imports the query, as they bring

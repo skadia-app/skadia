@@ -231,6 +231,14 @@ func highRateTrackTx(ctx context.Context, tx pgx.Tx, activityID, userID string) 
 	return line, nil
 }
 
+func recordedPositions(streams []model.StreamPoint) []editor.StreamPoint {
+	points := make([]editor.StreamPoint, len(streams))
+	for i, p := range streams {
+		points[i] = editor.StreamPoint{Time: p.Time, Lat: p.Lat, Lng: p.Lng}
+	}
+	return points
+}
+
 // recordingPositionsTx returns time and position of every stored stream point.
 func recordingPositionsTx(ctx context.Context, tx pgx.Tx, activityID string) ([]editor.StreamPoint, error) {
 	var points []editor.StreamPoint

@@ -24,6 +24,24 @@ type AuditEdit struct {
 	Data json.RawMessage
 }
 
+// SplitRecord is the audit data of a split. Part 1 is the activity that was
+// split and names the new one. Part 2 is the new one: it names the activity it
+// was split off and the recording it comes from, whose file it never owns.
+type SplitRecord struct {
+	SplitAt string `json:"split_at"`
+	Part    int    `json:"part"`
+
+	NewActivityID string `json:"new_activity_id,omitempty"`
+
+	OriginalActivityID string     `json:"original_activity_id,omitempty"`
+	PartEnd            *time.Time `json:"part_end,omitempty"`
+	// SourceFileID is empty for a recording without a stored file and nil in old
+	// records, which did not name the recording.
+	SourceFileID     *string `json:"source_file_id,omitempty"`
+	SourceHash       string  `json:"source_hash,omitempty"`
+	SourceActivityID string  `json:"source_activity_id,omitempty"`
+}
+
 // Window is the part of the original recording an activity covers after the
 // user's trims and splits. A nil bound is open. Both bounds are inclusive, as
 // in the trim (FilterStreamsByWindow) and split operations.
@@ -88,11 +106,7 @@ func ResolveWindow(edits []AuditEdit) (w Window, ok bool, err error) {
 			w = Window{From: &from, To: &to}
 			ok = true
 		case AuditEditSplit:
-			var d struct {
-				SplitAt string     `json:"split_at"`
-				Part    int        `json:"part"`
-				PartEnd *time.Time `json:"part_end,omitempty"`
-			}
+			var d SplitRecord
 			if err := json.Unmarshal(e.Data, &d); err != nil {
 				return Window{}, false, fmt.Errorf("%w: decode split: %v", ErrInvalidEditWindow, err)
 			}

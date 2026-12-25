@@ -39,6 +39,15 @@ func IsWindowEdited(ctx context.Context, q Querier, activityID string) (edited b
 	return edited, nil
 }
 
+// IsWindowSplit reports whether the activity is a part of a split recording.
+func (db *DB) IsWindowSplit(ctx context.Context, activityID string) (split bool, err error) {
+	if err := db.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM activity_edits WHERE activity_id = $1 AND edit_type = $2)`,
+		activityID, editor.AuditEditSplit).Scan(&split); err != nil {
+		return false, fmt.Errorf("check splits of the activity: %w", err)
+	}
+	return split, nil
+}
+
 // windowMovingTimeTx returns the moving time of a trimmed or split activity for
 // a sport as a file value, from the stored points of its part and its device
 // timer. file is nil for an activity without edits and for a part that cannot be

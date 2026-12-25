@@ -1,8 +1,8 @@
 package activityedit
 
 import (
+	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -140,33 +140,20 @@ func SplitTx(ctx context.Context, db *database.DB, tx pgx.Tx, s Split) (ch1, ch2
 	if err != nil {
 		return ch1, ch2, err
 	}
-	editData1, _ := json.Marshal(map[string]any{
-		"split_at":        s.AtText,
-		"new_activity_id": s.NewID,
-		"part":            1,
-	})
-	part2 := map[string]any{
-		"split_at":             s.AtText,
-		"original_activity_id": s.ActivityID,
-		"part":                 2,
-		"part_end":             p.metrics2.EndedAt,
-		"source_file_id":       "",
+	part1 := editor.SplitRecord{SplitAt: s.AtText, Part: 1, NewActivityID: s.NewID}
+	part2 := editor.SplitRecord{
+		SplitAt: s.AtText, Part: 2, OriginalActivityID: s.ActivityID, PartEnd: &p.metrics2.EndedAt, SourceFileID: new(""),
 	}
 	if s.Timing != nil {
-		fileID := s.Timing.Identity.FileID
-		if fileID == "" {
-			fileID = s.Timing.Identity.ParentFileID
-		}
-		part2["source_file_id"] = fileID
-		part2["source_hash"] = s.Timing.Identity.FileHash
-		part2["source_activity_id"] = s.Timing.SourceID
+		part2.SourceFileID = new(cmp.Or(s.Timing.Identity.FileID, s.Timing.Identity.ParentFileID))
+		part2.SourceHash = s.Timing.Identity.FileHash
+		part2.SourceActivityID = s.Timing.SourceID
 		if s.Timing.SourceID == s.ActivityID && !s.Timing.Window.Start.IsZero() {
 			if err := database.ReplaceTimerEventsTx(ctx, tx, s.ActivityID, p.events, time.Time{}, time.Time{}); err != nil {
 				return ch1, ch2, err
 			}
 		}
 	}
-	editData2, _ := json.Marshal(part2)
 
 	// Determine suffix for the new activity title.
 	origTitle := "(Teil 2)"
@@ -307,10 +294,10 @@ func SplitTx(ctx context.Context, db *database.DB, tx pgx.Tx, s Split) (ch1, ch2
 	// Audit rows precede the totals: the check reads them as "window
 	// edited", and a reprocess replays each part's window from its row.
 	// Part 2 starts without decisions.
-	if err := insertWindowEdit(ctx, tx, s.ActivityID, s.UserID, editor.AuditEditSplit, editData1); err != nil {
+	if err := insertSplit(ctx, tx, s.ActivityID, s.UserID, part1); err != nil {
 		return ch1, ch2, err
 	}
-	if err := insertWindowEdit(ctx, tx, s.NewID, s.UserID, editor.AuditEditSplit, editData2); err != nil {
+	if err := insertSplit(ctx, tx, s.NewID, s.UserID, part2); err != nil {
 		return ch1, ch2, err
 	}
 	if ch1, err = applyWindowTotals(ctx, db, tx, s.ActivityID, p.part1, p.metrics1); err != nil {

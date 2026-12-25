@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/geo"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -49,7 +50,11 @@ func (db *DB) ReplaceTrackTx(ctx context.Context, tx pgx.Tx, activityID, userID 
 	if err := deleteTrack(ctx, tx, activityID); err != nil {
 		return err
 	}
-	if err := w.insertTx(ctx, tx, data.TrackPoints, data.HasHighRateTrack); err != nil || !w.edited {
+	var recording []editor.StreamPoint
+	if w.edited && data.HasHighRateTrack {
+		recording = recordedPositions(data.Streams)
+	}
+	if err := w.insertTx(ctx, tx, data.TrackPoints, data.HasHighRateTrack, recording); err != nil || !w.edited {
 		return err
 	}
 	return syncTrackColumns(ctx, tx, activityID, userID)
@@ -63,10 +68,13 @@ func insertTrack(ctx context.Context, tx pgx.Tx, activityID string, trackPoints 
 	if err != nil {
 		return err
 	}
-	return w.insertTx(ctx, tx, trackPoints, isHighRate)
+	return w.insertTx(ctx, tx, trackPoints, isHighRate, nil)
 }
 
-func (w trackWrite) insertTx(ctx context.Context, tx pgx.Tx, trackPoints []model.TrackPoint, isHighRate bool) error {
+// insertTx stores the shown part of trackPoints, which were made from the points
+// in recording, or from the stored ones if it is nil. A part that was split off
+// stores only its own.
+func (w trackWrite) insertTx(ctx context.Context, tx pgx.Tx, trackPoints []model.TrackPoint, isHighRate bool, recording []editor.StreamPoint) error {
 	if !w.edited {
 		if len(trackPoints) < 2 {
 			return refreshEffortZonesOfActivityTx(ctx, tx, w.activityID)
@@ -74,9 +82,11 @@ func (w trackWrite) insertTx(ctx context.Context, tx pgx.Tx, trackPoints []model
 		return w.storePointsTx(ctx, tx, trackPoints, isHighRate)
 	}
 	if isHighRate {
-		recording, err := recordingPositionsTx(ctx, tx, w.activityID)
-		if err != nil {
-			return err
+		if recording == nil {
+			var err error
+			if recording, err = recordingPositionsTx(ctx, tx, w.activityID); err != nil {
+				return err
+			}
 		}
 		line := geo.LineStringFromLatLng(trackPoints, func(p model.TrackPoint) (float64, float64) {
 			return p.Lat, p.Lng

@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityedit"
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
@@ -25,6 +26,7 @@ const (
 // recordingPlan tells how to import a row with the recording it names.
 type recordingPlan struct {
 	trim    *shownRange // the part a new activity shows, nil for all of it
+	period  *shownRange // when that activity takes place, nil if the row tells it
 	partial bool        // the totals of the row are not those of the recording
 	review  string      // what the account has to check if the recording is new
 }
@@ -36,7 +38,7 @@ func planRecording(row exportRow, shared []exportRow, recording *model.ActivityD
 	switch {
 	case len(shared) > 1:
 		plan := recordingPlan{partial: !shown.whole}
-		if !divides(shared, recording.Streams) {
+		if divide(shared, recording) == nil {
 			plan.review = importutil.ReviewSameRecording
 		}
 		return plan
@@ -45,7 +47,7 @@ func planRecording(row exportRow, shared []exportRow, recording *model.ActivityD
 	case shown.trim == nil:
 		return recordingPlan{partial: true, review: importutil.ReviewNotTrimmed}
 	default:
-		return recordingPlan{trim: shown.trim, partial: true}
+		return recordingPlan{trim: shown.trim, period: shown.trim, partial: true}
 	}
 }
 
@@ -85,7 +87,7 @@ func (r shownRange) window() *editor.Window { return &editor.Window{From: &r.fro
 // An untrimmed activity does not show points the device wrote after it was
 // stopped, so they are no sign of a cut either.
 func (r exportRow) shows(recording *model.ActivityData) shownPart {
-	points := editor.Window{}.Within(editor.ParsedTiming(recording).Window).Filter(recording.Streams)
+	points := pointsUntilStop(recording)
 	first, last := activityutil.RecordingBounds(points)
 	if !first.Before(last) {
 		return shownPart{whole: true} // nothing to cut
@@ -101,18 +103,29 @@ func (r exportRow) shows(recording *model.ActivityData) shownPart {
 	if !r.within(activityutil.RecordingBounds(recording.Streams)) {
 		return shownPart{}
 	}
-	from, to := first, last
+	return shownPart{trim: r.trimOf(points, startsLate, endsEarly)}
+}
+
+// pointsUntilStop returns the points up to the time at which the device was
+// stopped.
+func pointsUntilStop(recording *model.ActivityData) []model.StreamPoint {
+	return editor.Window{}.Within(editor.ParsedTiming(recording).Window).Filter(recording.Streams)
+}
+
+// trimOf returns the range of points without those beyond a side of the row that
+// differs. It is nil if they do not have a course.
+func (r exportRow) trimOf(points []model.StreamPoint, startsLate, endsEarly bool) *shownRange {
+	from, to := activityutil.RecordingBounds(points)
 	if startsLate {
 		from = r.start
 	}
 	if endsEarly {
 		to = r.end().Add(time.Second - 1) // the row counts whole seconds
 	}
-	inside := model.StreamPointsBetween(points, &from, &to)
-	if from, to = activityutil.RecordingBounds(inside); !from.Before(to) {
-		return shownPart{}
+	if from, to = activityutil.RecordingBounds(model.StreamPointsBetween(points, &from, &to)); !from.Before(to) {
+		return nil
 	}
-	return shownPart{trim: &shownRange{from, to}}
+	return &shownRange{from, to}
 }
 
 // shifted reports whether the row differs from the recording only by a time zone.
@@ -125,28 +138,65 @@ func (r exportRow) within(first, last time.Time) bool {
 	return first.Sub(r.start) <= edgeTolerance && r.end().Sub(last) <= edgeTolerance
 }
 
-// divides reports whether the rows, by start, are consecutive parts of the
-// recording, so that it could be split into them.
-func divides(rows []exportRow, points []model.StreamPoint) bool {
-	first, last := activityutil.RecordingBounds(points)
+// divide returns the part of the recording that belongs to each of the rows, by
+// start, if they are consecutive parts of it. Otherwise it returns nil.
+//
+// The recording is split where the next activity begins. One that ends earlier
+// is also trimmed, even if nothing was recorded in between: a long break before
+// the next activity is not part of it.
+func divide(rows []exportRow, recording *model.ActivityData) []recordingPart {
+	first, last := activityutil.RecordingBounds(recording.Streams)
+	points, whole := pointsUntilStop(recording), editor.ParsedTiming(recording).Window
+	starts := make([]time.Time, len(rows))
 	for i, r := range rows {
 		if r.id == 0 || r.start.IsZero() || r.elapsed == 0 || !r.within(first, last) ||
 			i > 0 && rows[i-1].end().Sub(r.start) > maxOverlap ||
 			len(model.StreamPointsBetween(points, &r.start, new(r.end()))) < 2 {
-			return false
+			return nil
+		}
+		starts[i] = r.start
+	}
+	parts := make([]recordingPart, len(rows))
+	for i, cut := range activityedit.CutAt(starts[1:]...) {
+		inside := cut.Filter(points)
+		from, to := activityutil.RecordingBounds(inside)
+		if !from.Before(to) {
+			return nil
+		}
+		// An untrimmed part begins and ends with the recording, which can last
+		// longer than its points.
+		period := shownRange{from, to}
+		if during := cut.Within(whole); during.From != nil && during.To != nil {
+			period = shownRange{*during.From, *during.To}
+		}
+		if cut.To != nil {
+			to = *cut.To
+		}
+		parts[i] = recordingPart{cut: cut, plan: recordingPlan{period: &period, partial: true}}
+		startsLate, endsEarly := rows[i].start.Sub(from) > edgeTolerance, to.Sub(rows[i].end()) > edgeTolerance
+		if startsLate || endsEarly {
+			if parts[i].plan.trim = rows[i].trimOf(inside, startsLate, endsEarly); parts[i].plan.trim == nil {
+				return nil
+			}
+			parts[i].plan.period = parts[i].plan.trim
 		}
 	}
-	return true
+	return parts
+}
+
+// recordingPart is the part of a shared recording that belongs to a row.
+type recordingPart struct {
+	cut  editor.Window
+	plan recordingPlan // what the row shows of it
 }
 
 // ofRecording returns the data of a row whose period is not that of the
 // recording. The totals of the row describe the listed period, so the recording
-// takes its own. A trimmed activity can still use them for trim, which is that
-// period.
-func ofRecording(row, recording *model.ActivityData, trim *shownRange) *model.ActivityData {
+// takes its own. An activity that shows only that period can still use them.
+func ofRecording(row, recording *model.ActivityData, period *shownRange) *model.ActivityData {
 	return &model.ActivityData{
 		Source: row.Source, StartedAt: row.StartedAt, Title: row.Title, Description: row.Description,
-		SportType: row.SportType, SubType: row.SubType, Reported: reportedDuring(row, trim),
+		SportType: row.SportType, SubType: row.SubType, Reported: reportedDuring(row, period),
 		IsElectric: row.IsElectric, IsVirtual: row.IsVirtual, IsIndoor: row.IsIndoor, IsCommute: row.IsCommute,
 
 		// mergeActivityData adds the rest.
@@ -157,12 +207,12 @@ func ofRecording(row, recording *model.ActivityData, trim *shownRange) *model.Ac
 	}
 }
 
-// reportedDuring returns the values a row lists. If the activity is trimmed,
-// they are those of the trim, although the row rounds its times.
-func reportedDuring(row *model.ActivityData, trim *shownRange) *model.ReportedValues {
+// reportedDuring returns the values a row lists. They are those of the period of
+// its activity, if that is known, although the row can name other times.
+func reportedDuring(row *model.ActivityData, period *shownRange) *model.ReportedValues {
 	reported := *row.Reported
-	if trim != nil {
-		reported.StartedAt, reported.ElapsedTimeS = trim.from, int(trim.to.Sub(trim.from).Seconds())
+	if period != nil {
+		reported.StartedAt, reported.ElapsedTimeS = period.from, int(period.to.Sub(period.from).Seconds())
 	}
 	return &reported
 }

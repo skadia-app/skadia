@@ -65,15 +65,10 @@ func (h *Handler) loadEditTiming(ctx context.Context, userID, id string, allowSt
 		if err != nil {
 			return nil, err
 		}
-		var source struct {
-			Part     int     `json:"part"`
-			ID       string  `json:"original_activity_id"`
-			SourceID string  `json:"source_activity_id"`
-			File     *string `json:"source_file_id"`
-			Hash     string  `json:"source_hash"`
-		}
+		var source editor.SplitRecord
 		for _, e := range edits {
 			if e.Type == editor.AuditEditSplit {
+				source = editor.SplitRecord{}
 				if err := json.Unmarshal(e.Data, &source); err != nil {
 					return nil, err
 				}
@@ -82,20 +77,20 @@ func (h *Handler) loadEditTiming(ctx context.Context, userID, id string, allowSt
 				}
 			}
 		}
-		if source.Part != 2 || uuid.Validate(source.ID) != nil {
+		if source.Part != 2 || uuid.Validate(source.OriginalActivityID) != nil {
 			return nil, nil
 		}
-		id = source.ID
-		if uuid.Validate(source.SourceID) == nil {
-			id = source.SourceID
+		id = source.OriginalActivityID
+		if uuid.Validate(source.SourceActivityID) == nil {
+			id = source.SourceActivityID
 		}
 		// Legacy audit rows omitted the identity. New rows distinguish
 		// that case from a known fileless split with an empty file ID.
-		if source.File != nil && *source.File == "" {
+		if source.SourceFileID != nil && *source.SourceFileID == "" {
 			return nil, nil
 		}
-		if expectedFile == "" && source.File != nil {
-			expectedFile, expectedHash = *source.File, source.Hash
+		if expectedFile == "" && source.SourceFileID != nil {
+			expectedFile, expectedHash = *source.SourceFileID, source.SourceHash
 		}
 	}
 	return nil, fmt.Errorf("cyclic split source")

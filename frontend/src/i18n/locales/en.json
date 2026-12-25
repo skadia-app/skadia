@@ -4367,7 +4367,7 @@
         "alreadyPresent": "Already present",
         "alreadyPresentCorrected": "Already present, details corrected",
         "editsKept": "Activity is trimmed or split, recording not replaced",
-        "sharedRecording": "The recording already belongs to another activity of the export",
+        "sharedRecording": "Another activity of the export with the same recording is already in Skadia",
         "dateFiltered": "Outside the selected period",
         "dateUnreadable": "Unreadable date",
         "formatUnsupported": "Unsupported file format",

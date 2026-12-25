@@ -117,14 +117,19 @@ func Narrow(recording *model.ActivityData, window editor.Window, sportType, subT
 // between two points and rounds.
 const ReportedEdgeTolerance = 30 * time.Second
 
+// SamePeriod reports whether the time from start to end is that from first to
+// last, within ReportedEdgeTolerance.
+func SamePeriod(start, end, first, last time.Time) bool {
+	return start.Sub(first).Abs() <= ReportedEdgeTolerance && end.Sub(last).Abs() <= ReportedEdgeTolerance
+}
+
 // ApplyReported fills values a part of a recording lacks with those a service
 // lists for the activity, if both cover the same time. Otherwise the listed
 // values belong to another part, or to the whole recording.
 func ApplyReported(part *model.ActivityData) {
 	r := part.Reported
 	if r == nil || r.StartedAt.IsZero() || r.ElapsedTimeS <= 0 ||
-		r.StartedAt.Sub(part.StartedAt).Abs() > ReportedEdgeTolerance ||
-		r.StartedAt.Add(time.Duration(r.ElapsedTimeS)*time.Second).Sub(part.EndedAt).Abs() > ReportedEdgeTolerance {
+		!SamePeriod(r.StartedAt, r.StartedAt.Add(time.Duration(r.ElapsedTimeS)*time.Second), part.StartedAt, part.EndedAt) {
 		return
 	}
 	part.AvgHeartRate = cmp.Or(part.AvgHeartRate, r.AvgHeartRate)

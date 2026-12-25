@@ -2,6 +2,7 @@ package activityedit
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -117,6 +118,14 @@ func insertWindowEdit(ctx context.Context, q database.Querier, activityID, userI
 		return fmt.Errorf("insert %s audit record: %w", editType, err)
 	}
 	return nil
+}
+
+func insertSplit(ctx context.Context, q database.Querier, activityID, userID string, split editor.SplitRecord) error {
+	editData, err := json.Marshal(split)
+	if err != nil {
+		return fmt.Errorf("encode split: %w", err)
+	}
+	return insertWindowEdit(ctx, q, activityID, userID, editor.AuditEditSplit, editData)
 }
 
 // windowFileTotals builds the file totals of a trimmed or split window with
