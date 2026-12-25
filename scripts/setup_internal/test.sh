@@ -73,6 +73,7 @@ assert_command_log_not_contains() {
 # setup_part_names — the files of scripts/lib/setup/ in the order setup.sh reads them.
 setup_part_names() {
     sed -n 's|^source "$PROJECT_ROOT/scripts/lib/setup/\([a-z0-9_]*\.sh\)"$|\1|p' "$ROOT/scripts/setup.sh"
+    sed -n '/^SETUP_STEPS=($/,/^)$/s|^    \([a-z0-9_]*\)$|\1.sh|p' "$ROOT/scripts/setup.sh"
 }
 
 # setup_text — writes setup.sh and its parts to one file, in the order in which
@@ -2049,6 +2050,19 @@ test_setup_step_numbers_are_unique_and_ordered() {
 
 test_setup_reads_each_of_its_parts_once() {
     setup_text
+}
+
+test_setup_names_a_missing_step_file_before_the_first_step() {
+    local tmp
+    tmp="$(new_fixture)"
+    rm "$tmp/scripts/lib/setup/finish.sh"
+    if run_setup "$tmp"; then
+        fail "setup ran without one of its files"
+    fi
+    assert_contains "scripts/lib/setup/finish.sh is missing or not readable" "$tmp/out"
+    assert_not_contains "Step 0" "$tmp/out"
+    [ ! -e "$tmp/.env" ] || fail "setup wrote .env"
+    [ ! -e "$tmp/data" ] || fail "setup created data directories"
 }
 
 install_windows_git_bash_stubs() {
