@@ -240,6 +240,15 @@ func (db *DB) deleteUserData(ctx context.Context, userID string, storageCleanup 
 		return fmt.Errorf("GDPR: %w", err)
 	}
 
+	// The purge ends roles and bindings of the account and derives the rights
+	// that rest on them. Like every such change it takes the lock for that
+	// first: a change that grants the account a role holds the lock and needs
+	// the row of the account after it.
+	if err := lockGovernanceDerivationTx(ctx, tx); err != nil {
+		recordPurgeFailure("phase2_governance_lock", err.Error())
+		return fmt.Errorf("GDPR: %w", err)
+	}
+
 	// Whoever stores segment times or a track holds the activity first and needs
 	// the user and the times after it.
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM activities WHERE user_id = $1 ORDER BY id FOR UPDATE`, userID); err != nil {
