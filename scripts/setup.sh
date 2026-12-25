@@ -59,6 +59,8 @@ source "$PROJECT_ROOT/scripts/lib/runtime.sh"
 source "$PROJECT_ROOT/scripts/lib/secret_gen.sh"
 # shellcheck source=scripts/lib/storage_config.sh
 source "$PROJECT_ROOT/scripts/lib/storage_config.sh"
+# shellcheck source=scripts/lib/prompts.sh
+source "$PROJECT_ROOT/scripts/lib/prompts.sh"
 
 # ─── Colors ───────────────────────────────────────────────────────────────────
 
@@ -182,6 +184,13 @@ env_is_set() {
 env_is_set_or_file() {
     local key="$1"
     env_is_set "$key" || env_is_set "${key}_FILE"
+}
+
+# env_set_secret KEY VALUE — also removes a KEY_FILE reference, which the API
+# would prefer to the new value.
+env_set_secret() {
+    env_set "$1" "$2"
+    if env_is_set "$1_FILE"; then env_set "$1_FILE" ""; fi
 }
 
 env_get_secret_or_file() {
@@ -541,8 +550,8 @@ case "$OS" in
                 warn "Move your project to the Linux filesystem for acceptable I/O performance."
                 warn "Recommended: mv '$PROJECT_ROOT' ~/skadia && cd ~/skadia"
                 if ! $QUIET; then
-                    read -rp "Continue anyway? (y/N) " _choice
-                    [[ "$_choice" =~ ^[Yy] ]] || exit 1
+                    ask_yes_no "Continue anyway?" n
+                    [ "$ANSWER" = "y" ] || exit 1
                 fi
             else
                 ok "Project is on Linux filesystem — WSL2 performance is acceptable."
@@ -952,8 +961,8 @@ case "$FS_TYPE" in
                     exit 1
                 fi
                 if ! $QUIET; then
-                    read -rp "Continue anyway? (y/N) " _choice
-                    [[ "$_choice" =~ ^[Yy] ]] || exit 1
+                    ask_yes_no "Continue anyway?" n
+                    [ "$ANSWER" = "y" ] || exit 1
                 fi
             fi
         else
@@ -1244,11 +1253,6 @@ fi
 
 if ! $_mode_already_set; then
     DEPLOYMENT_MODE="compose-local"
-    case "$_previous_deployment_mode" in
-        compose-server) _mode_default="2" ;;
-        development) _mode_default="3" ;;
-        *) _mode_default="1" ;;
-    esac
     if ! $QUIET; then
         echo ""
         echo "Deployment mode:"
@@ -1256,12 +1260,8 @@ if ! $_mode_already_set; then
         echo "  2) Server Compose install reachable from other machines (public HTTPS domain, LAN, or your own reverse proxy)"
         echo "  3) Development (Vite frontend on :5173)"
         echo ""
-        read -rp "Deployment mode [$_mode_default]: " _deployment_choice
-        case "${_deployment_choice:-$_mode_default}" in
-            2) DEPLOYMENT_MODE="compose-server" ;;
-            3) DEPLOYMENT_MODE="development" ;;
-            *) DEPLOYMENT_MODE="compose-local" ;;
-        esac
+        ask_choice "Deployment mode" "$_previous_deployment_mode" compose-local compose-server development
+        DEPLOYMENT_MODE="$ANSWER"
     fi
     env_set "SKADIA_DEPLOYMENT_MODE" "$DEPLOYMENT_MODE"
     ok "Deployment mode: $DEPLOYMENT_MODE"
@@ -1325,6 +1325,8 @@ trusted_proxy_cidrs_valid() {
     done
 }
 
+trusted_proxy_answer_valid() { [ "$1" = "-" ] || trusted_proxy_cidrs_valid "$1"; }
+
 # SERVER_TLS_MODE (compose-server only):
 #   letsencrypt     public domain, HTTPS via the bundled Traefik proxy + Let's Encrypt
 #   lan-http        local network, plain HTTP via the bundled Traefik proxy on port 80
@@ -1345,6 +1347,8 @@ infer_server_tls_mode() {
     fi
 }
 
+server_domain_valid() { [ -n "$1" ] && [ "$1" != "localhost" ]; }
+
 SERVER_TLS_MODE=""
 _tls_mode_prompted=false
 if [ "$DEPLOYMENT_MODE" = "compose-server" ]; then
@@ -1360,11 +1364,6 @@ if [ "$DEPLOYMENT_MODE" = "compose-server" ]; then
         SERVER_TLS_MODE="${_existing_tls_mode:-letsencrypt}"
     else
         _tls_mode_prompted=true
-        case "$_existing_tls_mode" in
-            lan-http) _tls_default="2" ;;
-            external-proxy) _tls_default="3" ;;
-            *) _tls_default="1" ;;
-        esac
         echo ""
         echo "How will users reach this server?"
         echo "  1) Public domain with HTTPS via Let's Encrypt"
@@ -1374,12 +1373,8 @@ if [ "$DEPLOYMENT_MODE" = "compose-server" ]; then
         echo "  3) Behind my own reverse proxy / TLS terminator (bundled proxy disabled)"
         echo "     Skadia listens on SKADIA_APP_PORT; your proxy forwards requests to it."
         echo ""
-        read -rp "Server access mode [$_tls_default]: " _tls_choice
-        case "${_tls_choice:-$_tls_default}" in
-            2) SERVER_TLS_MODE="lan-http" ;;
-            3) SERVER_TLS_MODE="external-proxy" ;;
-            *) SERVER_TLS_MODE="letsencrypt" ;;
-        esac
+        ask_choice "Server access mode" "$_existing_tls_mode" letsencrypt lan-http external-proxy
+        SERVER_TLS_MODE="$ANSWER"
     fi
     case "$SERVER_TLS_MODE" in
         letsencrypt|lan-http|external-proxy) ;;
@@ -1426,10 +1421,9 @@ elif [ "$DEPLOYMENT_MODE" = "compose-local" ]; then
     env_set "DEV_AUTH" "false"
     ok "Local Compose mode: HTTP only, built app container, DEV_AUTH disabled."
 elif ! $_domain_already_set; then
-    CURRENT_DOMAIN=$(env_get "DOMAIN")
-    DEFAULT_DOMAIN=${CURRENT_DOMAIN:-}
-    if [ "$DEFAULT_DOMAIN" = "localhost" ]; then
-        DEFAULT_DOMAIN=""
+    DOMAIN="$(env_get "DOMAIN")"
+    if [ "$DOMAIN" = "localhost" ]; then
+        DOMAIN=""
     fi
     case "$SERVER_TLS_MODE" in
         lan-http) _domain_prompt="Host name or IP address clients use on your network (e.g. 192.168.1.20 or skadia.lan)" ;;
@@ -1437,22 +1431,11 @@ elif ! $_domain_already_set; then
         *) _domain_prompt="Public domain for Skadia (e.g. skadia.example.org)" ;;
     esac
 
-    if $QUIET; then
-        if [ -z "$DEFAULT_DOMAIN" ]; then
-            error "compose-server requires a non-localhost DOMAIN"
-            exit 1
-        fi
-        DOMAIN=$DEFAULT_DOMAIN
-    else
-        if [ -n "$DEFAULT_DOMAIN" ]; then
-            read -rp "$_domain_prompt [$DEFAULT_DOMAIN]: " DOMAIN
-            DOMAIN=${DOMAIN:-$DEFAULT_DOMAIN}
-        else
-            read -rp "$_domain_prompt: " DOMAIN
-        fi
+    if ! $QUIET; then
+        ask_value "$_domain_prompt" "$DOMAIN" server_domain_valid "Enter a host name or address other than localhost."
+        DOMAIN="$ANSWER"
     fi
-
-    if [ -z "$DOMAIN" ] || [ "$DOMAIN" = "localhost" ]; then
+    if ! server_domain_valid "$DOMAIN"; then
         error "compose-server requires a non-localhost DOMAIN"
         exit 1
     fi
@@ -1465,12 +1448,8 @@ if [ "$DEPLOYMENT_MODE" = "compose-server" ]; then
         letsencrypt)
             ACME_EMAIL="${ACME_EMAIL:-$(env_get "ACME_EMAIL")}"
             if ! $QUIET && { $RECONFIG || [ -z "$ACME_EMAIL" ]; }; then
-                if [ -n "$ACME_EMAIL" ]; then
-                    read -rp "ACME email for Let's Encrypt [$ACME_EMAIL]: " _acme_input
-                    ACME_EMAIL="${_acme_input:-$ACME_EMAIL}"
-                else
-                    read -rp "ACME email for Let's Encrypt: " ACME_EMAIL
-                fi
+                ask_value "ACME email for Let's Encrypt" "$ACME_EMAIL"
+                ACME_EMAIL="$ANSWER"
             fi
             if [ -n "$ACME_EMAIL" ]; then
                 env_set "ACME_EMAIL" "$ACME_EMAIL"
@@ -1511,40 +1490,19 @@ if [ "$DEPLOYMENT_MODE" = "compose-server" ]; then
             _app_bind="${_app_bind:-127.0.0.1}"
             _trusted_proxies="$(env_get "TRUSTED_PROXY_CIDRS")"
             if ! $QUIET && { $RECONFIG || $_tls_mode_prompted || ! env_is_set "SKADIA_APP_BIND"; }; then
-                _scheme_default="Y"
-                [ "$_proxy_scheme" = "http" ] && _scheme_default="n"
-                read -rp "Does your reverse proxy serve Skadia over HTTPS? [${_scheme_default}]: " _https_choice
-                case "${_https_choice:-$_scheme_default}" in
-                    [Nn]*) _proxy_scheme="http" ;;
-                    *) _proxy_scheme="https" ;;
-                esac
+                ask_yes_no "Does your reverse proxy serve Skadia over HTTPS?" "$([ "$_proxy_scheme" = "http" ] && echo n || echo y)"
+                _proxy_scheme="$([ "$ANSWER" = "y" ] && echo https || echo http)"
                 echo "Address the Skadia app port binds to on this host:"
                 echo "  127.0.0.1    — reverse proxy runs on this host (recommended)"
                 echo "  <LAN IP>     — reverse proxy runs on another host; use this host's address on that network"
                 echo "  0.0.0.0      — all interfaces (port ${_configured_app_port} serves plain HTTP on every network)"
-                while true; do
-                    read -rp "Bind address [$_app_bind]: " _bind_input
-                    _bind_input="${_bind_input:-$_app_bind}"
-                    if is_ipv4_address "$_bind_input"; then
-                        _app_bind="$_bind_input"
-                        break
-                    fi
-                    warn "Enter an IPv4 address such as 127.0.0.1, 192.168.1.20, or 0.0.0.0."
-                done
+                ask_value "Bind address" "$_app_bind" is_ipv4_address "Enter an IPv4 address such as 127.0.0.1, 192.168.1.20, or 0.0.0.0."
+                _app_bind="$ANSWER"
                 echo "Optional: IP addresses/CIDRs of your reverse proxy as seen by Skadia (comma-separated)."
                 echo "Needed so login rate limits and audit logs see real client IPs. Leave empty to skip, '-' to clear."
-                while true; do
-                    read -rp "Trusted proxy CIDRs [${_trusted_proxies}]: " _proxy_input
-                    case "$_proxy_input" in
-                        "") _proxy_input="$_trusted_proxies" ;;
-                        -) _proxy_input="" ;;
-                    esac
-                    if trusted_proxy_cidrs_valid "$_proxy_input"; then
-                        _trusted_proxies="$_proxy_input"
-                        break
-                    fi
-                    warn "Enter IPs or CIDRs such as 172.16.0.0/12 or 10.0.0.5, separated by commas (no /0)."
-                done
+                ask_value "Trusted proxy CIDRs" "$_trusted_proxies" trusted_proxy_answer_valid \
+                    "Enter IPs or CIDRs such as 172.16.0.0/12 or 10.0.0.5, separated by commas (no /0)."
+                _trusted_proxies="${ANSWER/#-/}"
             fi
             if ! trusted_proxy_cidrs_valid "$_trusted_proxies"; then
                 error "TRUSTED_PROXY_CIDRS contains an invalid entry: '$_trusted_proxies'"
@@ -1600,11 +1558,8 @@ if ! $_db_tuning_done; then
         echo "Note: SSD/NVMe is strongly recommended. HDD could experience significant"
         echo "performance issues with OSM import and routing features."
         echo ""
-        read -rp "Storage type [1]: " _db_choice
-        case "${_db_choice:-1}" in
-            2) DB_STORAGE_TYPE="hdd" ;;
-            *) DB_STORAGE_TYPE="nvme" ;;
-        esac
+        ask_choice "Storage type" "$(case "$(env_get POSTGRES_RANDOM_PAGE_COST)" in 4|4.0) echo hdd ;; esac)" nvme hdd
+        DB_STORAGE_TYPE="$ANSWER"
     fi
 
     if [ "$DB_STORAGE_TYPE" = "hdd" ]; then
@@ -1662,13 +1617,8 @@ if ! $_deployment_profile_already_set; then
         echo ""
         profile_summary "core"
         echo ""
-        _profile_default="1"
-        [ "$(env_get "SKADIA_DEPLOYMENT_PROFILE")" = "core" ] && _profile_default="2"
-        read -rp "Deployment profile [$_profile_default]: " _profile_choice
-        case "${_profile_choice:-$_profile_default}" in
-            2) DEPLOYMENT_PROFILE="core" ;;
-            *) DEPLOYMENT_PROFILE="full" ;;
-        esac
+        ask_choice "Deployment profile" "$(env_get "SKADIA_DEPLOYMENT_PROFILE")" full core
+        DEPLOYMENT_PROFILE="$ANSWER"
     fi
     env_set "SKADIA_DEPLOYMENT_PROFILE" "$DEPLOYMENT_PROFILE"
 fi
@@ -1848,11 +1798,11 @@ elif $QUIET; then
     profile_list_contains "$_existing_profiles" "llm" && LLM_ENABLED=true
 else
     # Fresh installs default to yes (Full); a reconfigure keeps the current choice.
-    _ml_default="Y/n"
-    _llm_default="Y/n"
+    _ml_default="y"
+    _llm_default="y"
     if $RECONFIG && env_is_set "COMPOSE_PROFILES" && ! $_env_looks_like_fresh_example && ! $_new_install; then
-        profile_list_contains "$_existing_profiles" "ml" || _ml_default="y/N"
-        profile_list_contains "$_existing_profiles" "llm" || _llm_default="y/N"
+        profile_list_contains "$_existing_profiles" "ml" || _ml_default="n"
+        profile_list_contains "$_existing_profiles" "llm" || _llm_default="n"
     fi
     echo ""
     echo "Optional services for the Full profile:"
@@ -1862,11 +1812,8 @@ else
     echo "    words to find it), and — once an LLM provider is configured — draft gear entries"
     echo "    extracted from uploaded PDF receipts. Runs on the CPU; no GPU needed. Works with local"
     echo "    file storage and S3. The first build downloads PyTorch and takes noticeably longer."
-    read -rp "  Enable ML service? [$_ml_default]: " _enable_ml
-    case "${_enable_ml:-$([ "$_ml_default" = "Y/n" ] && echo y || echo n)}" in
-        [Nn]*) ML_ENABLED=false ;;
-        *) ML_ENABLED=true ;;
-    esac
+    ask_yes_no "  Enable ML service?" "$_ml_default"
+    [ "$ANSWER" = "n" ] || ML_ENABLED=true
     echo ""
     echo "  Local LLM containers (Compose profile 'llm')"
     echo "    Runs a local language-model server and broker on this machine for the experimental"
@@ -1876,120 +1823,65 @@ else
     echo "    No model is included: after the first start, download one with"
     echo "    ./scripts/compose.sh exec ollama ollama pull <model> and select it in the Admin UI."
     echo "    Uses host port 127.0.0.1:11434 — stop any other local language-model server on that port."
-    read -rp "  Enable local LLM containers? [$_llm_default]: " _enable_llm
-    case "${_enable_llm:-$([ "$_llm_default" = "Y/n" ] && echo y || echo n)}" in
-        [Nn]*) LLM_ENABLED=false ;;
-        *) LLM_ENABLED=true ;;
-    esac
+    ask_yes_no "  Enable local LLM containers?" "$_llm_default"
+    [ "$ANSWER" = "n" ] || LLM_ENABLED=true
 fi
 if [ "$DEPLOYMENT_PROFILE" = "full" ]; then
     ok "Optional services: ML $($ML_ENABLED && echo enabled || echo disabled), local LLM $($LLM_ENABLED && echo enabled || echo disabled)."
 fi
 
-# prompt_value KEY LABEL DEFAULT [required] — asks for a .env value, keeping the
-# current value (or DEFAULT) on Enter. Required values are re-asked until non-empty.
-prompt_value() {
-    local key="$1"
-    local label="$2"
-    local default="$3"
-    local required="${4:-}"
+# ask_s3_setting KEY LABEL [CHECK HINT] — asks for an external S3 setting and
+# suggests the value in .env or else the default.
+ask_s3_setting() {
     local current
-    local input
-    current="$(env_get "$key")"
-    current="${current:-$default}"
-    while true; do
-        if [ -n "$current" ]; then
-            read -rp "  $label [$current]: " input
-            input="${input:-$current}"
-        else
-            read -rp "  $label: " input
-        fi
-        if [ -n "$input" ] || [ "$required" != "required" ]; then
-            env_set "$key" "$input"
-            return 0
-        fi
-        warn "$label is required."
-    done
+    current="$(env_get "$1")"
+    ask_value "  $2" "${current:-$(storage_default "$1")}" "${@:3}"
+    env_set "$1" "$ANSWER"
 }
 
-# prompt_secret_value KEY LABEL — asks for a secret without echo. Keeps an
-# existing value (or a KEY_FILE reference) on Enter.
-prompt_secret_value() {
-    local key="$1"
-    local label="$2"
-    local input
+# ask_s3_secret KEY LABEL — asks for a secret without echo. Enter keeps the one
+# in use, wherever it is set, but never a key of the bundled Garage.
+ask_s3_secret() {
+    local keep=""
+    if $_s3_keep_keys && [[ " $(storage_external_missing) " != *" $1 "* ]]; then keep=" [keep current]"; fi
     while true; do
-        if env_is_set_or_file "$key"; then
-            read -rsp "  $label [keep current]: " input; echo ""
-            [ -z "$input" ] && return 0
+        ask "  $2$keep: " s
+        if [ -z "$ANSWER" ]; then
+            [ -z "$keep" ] || return 0
+            warn "$2 is required."
+        elif env_value_safe "$ANSWER"; then
+            env_set_secret "$1" "$ANSWER"
+            return 0
         else
-            read -rsp "  $label: " input; echo ""
-        fi
-        if [ -z "$input" ]; then
-            warn "$label is required."
-        elif ! env_value_safe "$input"; then
             warn "$ENV_VALUE_SAFE_HINT"
-            warn "Store it in a file and set ${key}_FILE in .env instead."
-        else
-            env_set "$key" "$input"
-            return 0
+            warn "Store it in a file and set $1_FILE in .env instead."
         fi
     done
 }
 
-prompt_external_s3_endpoint() {
-    local current
-    local input
-    current="$(env_get "S3_ENDPOINT")"
-    while true; do
-        if [ -n "$current" ]; then
-            read -rp "  Endpoint URL (e.g. https://s3.example.org) [$current]: " input
-            input="${input:-$current}"
-        else
-            read -rp "  Endpoint URL (e.g. https://s3.example.org): " input
-        fi
-        if ! ascii_matches "$input" '^https?://[^[:space:]/]+'; then
-            warn "Enter a URL starting with https:// or http://."
-        elif storage_is_garage_endpoint "$input"; then
-            warn "The bundled Garage endpoint is not an external S3 endpoint. Enter your provider's endpoint, or re-run setup and choose 'Local S3 via Garage'."
-        else
-            env_set "S3_ENDPOINT" "$input"
-            return 0
-        fi
-        current=""
-    done
+external_s3_endpoint_valid() {
+    ascii_matches "$1" '^https?://[^[:space:]/]+' && ! storage_is_garage_endpoint "$1"
 }
 
-prompt_external_s3_path_style() {
-    local current
-    local input
-    current="$(env_get "S3_FORCE_PATH_STYLE")"
-    current="${current:-$(storage_default S3_FORCE_PATH_STYLE)}"
-    while true; do
-        read -rp "  Use path-style URLs? true for most self-hosted S3 servers (true/false) [$current]: " input
-        input="$(printf '%s' "${input:-$current}" | tr '[:upper:]' '[:lower:]')"
-        case "$input" in
-            true|false)
-                env_set "S3_FORCE_PATH_STYLE" "$input"
-                return 0
-                ;;
-        esac
-        warn "Enter true or false."
-    done
-}
+is_true_or_false() { [[ "$1" =~ ^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee])$ ]]; }
 
+# prompt_external_s3_settings PATH_STYLE — PATH_STYLE is the suggestion for S3_FORCE_PATH_STYLE.
 prompt_external_s3_settings() {
     echo ""
     echo "External S3 settings (buckets must already exist on the endpoint):"
-    prompt_external_s3_endpoint
-    prompt_value "S3_REGION" "Region" "$(storage_default S3_REGION)" required
-    prompt_value "S3_BUCKET" "Bucket for originals and media" "$(storage_default S3_BUCKET)" required
-    prompt_value "S3_BUCKET_EXPORTS" "Bucket for account exports" "$(storage_default S3_BUCKET_EXPORTS)" required
-    prompt_value "S3_BUCKET_IMPORTS" "Bucket for account imports" "$(storage_default S3_BUCKET_IMPORTS)" required
-    prompt_value "S3_BUCKET_OFFLINE_MAP" "Bucket for the offline map (used only with OFFLINE_MAP_STORE=s3)" "$(storage_default S3_BUCKET_OFFLINE_MAP)"
-    prompt_external_s3_path_style
-    prompt_secret_value "S3_ACCESS_KEY" "Access key"
-    prompt_secret_value "S3_SECRET_KEY" "Secret key"
+    ask_value "  Endpoint URL (e.g. https://s3.example.org)" "$(env_get "S3_ENDPOINT")" external_s3_endpoint_valid \
+        "Enter your provider's URL starting with https:// or http://. For the bundled Garage, re-run setup and choose 'Local S3 via Garage'."
+    env_set "S3_ENDPOINT" "$ANSWER"
+    ask_s3_setting "S3_REGION" "Region" not_empty "Region is required."
+    ask_s3_setting "S3_BUCKET" "Bucket for originals and media" not_empty "This bucket is required."
+    ask_s3_setting "S3_BUCKET_EXPORTS" "Bucket for account exports" not_empty "This bucket is required."
+    ask_s3_setting "S3_BUCKET_IMPORTS" "Bucket for account imports" not_empty "This bucket is required."
+    ask_s3_setting "S3_BUCKET_OFFLINE_MAP" "Bucket for the offline map (used only with OFFLINE_MAP_STORE=s3)"
+    ask_value "  Use path-style URLs? true for most self-hosted S3 servers (true/false)" \
+        "$1" is_true_or_false "Enter true or false."
+    env_set "S3_FORCE_PATH_STYLE" "$(printf '%s' "$ANSWER" | tr '[:upper:]' '[:lower:]')"
+    ask_s3_secret "S3_ACCESS_KEY" "Access key"
+    ask_s3_secret "S3_SECRET_KEY" "Secret key"
     ok "External S3 settings saved to .env."
 }
 
@@ -2031,21 +1923,24 @@ else
     echo "  2) Local S3 via Garage (S3 API on this machine, included in Skadia; initialized at the end of setup)"
     echo "  3) External S3-compatible endpoint (you provide endpoint, buckets, and credentials)"
     echo ""
-    case "$STORAGE_IN_USE:$(env_get "SKADIA_S3_PROVIDER"):$(env_get "SKADIA_STORAGE_MODE")" in
-        *:*:s3-local-garage|s3:local-garage:*) _storage_default="2" ;;
-        *:*:s3-external|s3:external:*) _storage_default="3" ;;
-        *) _storage_default="1" ;;
-    esac
-    $_new_install && _storage_default="1"
-    read -rp "Storage backend [$_storage_default]: " _storage_choice
-    case "${_storage_choice:-$_storage_default}" in
-        2) STORAGE="s3-local-garage" ;;
-        3) STORAGE="s3-external" ;;
-    esac
+    _storage_current="$STORAGE_STATE"
+    if $_new_install; then
+        _storage_current="local"
+    elif [ "$STORAGE_STATE" = "invalid" ]; then
+        case "$STORAGE_IN_USE:$(env_get "SKADIA_S3_PROVIDER"):$(env_get "SKADIA_STORAGE_MODE")" in
+            *:*:s3-local-garage|s3:local-garage:*) _storage_current="s3-local-garage" ;;
+            *:*:s3-external|s3:external:*) _storage_current="s3-external" ;;
+        esac
+    fi
+    ask_choice "Storage backend" "$_storage_current" local s3-local-garage s3-external
+    STORAGE="$ANSWER"
 fi
 
 if ! $_storage_kept; then
-    env_set "GDPR_ARTIFACT_BACKEND" "auto"
+    # A backend set by the user stays, unless it needs the S3 storage that is left.
+    case "$(env_get "GDPR_ARTIFACT_BACKEND"):$STORAGE_IN_USE:$STORAGE" in
+        :*|s3:s3:local) env_set "GDPR_ARTIFACT_BACKEND" "auto" ;;
+    esac
     [ "$STORAGE" = "local" ] || storage_set_missing_buckets
 fi
 case "$STORAGE" in
@@ -2057,14 +1952,22 @@ case "$STORAGE" in
         GARAGE_INIT_REQUIRED=true
         ;;
     s3-external)
-        storage_apply_external
-        if ! $_storage_kept && ! $QUIET; then
-            prompt_external_s3_settings
+        _path_style="$(env_get "S3_FORCE_PATH_STYLE")"
+        if [ "$STORAGE_STATE" = "s3-external" ] && ! $_new_install && [ "$_path_style" != "true" ]; then
+            # For external S3 the API takes everything but "true" for false.
+            _path_style="false"
         fi
+        _s3_endpoint="$(storage_effective S3_ENDPOINT)"
+        _s3_keep_keys=false
+        if [ "$STORAGE_STATE" = "s3-external" ] || { [ "$STORAGE_STATE" != "s3-local-garage" ] \
+            && [ -n "$_s3_endpoint" ] && ! storage_is_garage_endpoint "$_s3_endpoint"; }; then
+            _s3_keep_keys=true
+        fi
+        storage_apply_external
         missing_s3="$(storage_external_missing)"
-        if [ -n "$missing_s3" ] && ! $QUIET; then
-            warn "External S3 is missing: $missing_s3"
-            prompt_external_s3_settings
+        if ! $QUIET && { ! $_storage_kept || [ -n "$missing_s3" ]; }; then
+            ! $_storage_kept || warn "External S3 is missing: $missing_s3"
+            prompt_external_s3_settings "${_path_style:-$(storage_default S3_FORCE_PATH_STYLE)}"
             missing_s3="$(storage_external_missing)"
         fi
         if [ -n "$missing_s3" ]; then
@@ -2146,8 +2049,7 @@ if ! $RECONFIG && env_is_set "SMTP_HOST"; then
     SMTP_CONFIGURED=true
 fi
 
-SMTP_LABEL="not configured — use Admin UI"
-
+_smtp_unchanged=", unchanged"
 if ! $SMTP_CONFIGURED; then
     if ! $QUIET; then
         echo ""
@@ -2156,51 +2058,72 @@ if ! $SMTP_CONFIGURED; then
         echo "  1) Configure now"
         echo "  2) Skip (configure later)"
         echo ""
-        read -rp "SMTP [2]: " _smtp_choice
-        if [[ "${_smtp_choice:-2}" == "1" ]]; then
-            read -rp "SMTP host: " _smtp_host
-            read -rp "SMTP port [587]: " _smtp_port
-            _smtp_port=${_smtp_port:-587}
-            read -rp "SMTP username: " _smtp_user
+        ask_choice "SMTP" skip configure skip
+        if [ "$ANSWER" = "configure" ]; then
+            ask_value "SMTP host" "$(env_get "SMTP_HOST")"
+            _smtp_host="$ANSWER"
+            _smtp_port="$(env_get "SMTP_PORT")"
+            ask_value "SMTP port" "${_smtp_port:-587}"
+            _smtp_port="$ANSWER"
+            ask_value "SMTP username ('-' for none)" "$(env_get "SMTP_USERNAME")"
+            _smtp_user="$ANSWER"
+            _smtp_keep=""
+            if [ "$_smtp_user" = "-" ]; then
+                # The API does not accept a password without a username.
+                _smtp_user=""
+            elif env_is_set_or_file "SMTP_PASSWORD"; then
+                _smtp_keep=" [keep current]"
+            fi
             while true; do
-                read -rsp "SMTP password: " _smtp_pass; echo ""
+                ask "SMTP password$_smtp_keep: " s
+                _smtp_pass="$ANSWER"
                 env_value_safe "$_smtp_pass" && break
                 warn "$ENV_VALUE_SAFE_HINT"
                 warn "Leave it empty and set the password in Admin UI > System > Email if it needs these characters."
                 _smtp_pass=""
-                read -rp "Leave SMTP password empty? [y/N]: " _smtp_pass_empty
-                case "$_smtp_pass_empty" in [Yy]*) break ;; esac
+                ask_yes_no "Leave SMTP password empty?" n
+                if [ "$ANSWER" = "y" ]; then
+                    _smtp_keep=""
+                    break
+                fi
             done
-            read -rp "SMTP from address: " _smtp_from
+            ask_value "SMTP from address" "$(env_get "SMTP_FROM")"
+            _smtp_from="$ANSWER"
             echo "TLS mode:"
             echo "  1) starttls (default, port 587)"
             echo "  2) ssl (port 465)"
             echo "  3) none"
-            read -rp "TLS mode [1]: " _smtp_tls_choice
-            case "${_smtp_tls_choice:-1}" in
-                2) _smtp_tls="ssl" ;;
-                3) _smtp_tls="none" ;;
-                *) _smtp_tls="starttls" ;;
-            esac
+            ask_choice "TLS mode" "$(env_get "SMTP_TLS")" starttls ssl none
+            _smtp_tls="$ANSWER"
 
             if [ -n "$_smtp_host" ]; then
                 env_set "SMTP_HOST"     "$_smtp_host"
                 env_set "SMTP_PORT"     "$_smtp_port"
                 env_set "SMTP_USERNAME" "$_smtp_user"
-                env_set "SMTP_PASSWORD" "$_smtp_pass"
+                if [ -n "$_smtp_pass" ] || [ -z "$_smtp_keep" ]; then
+                    env_set_secret "SMTP_PASSWORD" "$_smtp_pass"
+                fi
                 env_set "SMTP_FROM"     "$_smtp_from"
                 env_set "SMTP_TLS"      "$_smtp_tls"
                 ok "SMTP configured (host: $_smtp_host, port: $_smtp_port, tls: $_smtp_tls)."
-                SMTP_LABEL="$_smtp_host:$_smtp_port ($_smtp_tls)"
+                _smtp_unchanged=""
             else
                 warn "No SMTP host entered — skipping."
             fi
+        elif env_is_set "SMTP_HOST"; then
+            info "SMTP skipped — the existing settings stay."
         else
             info "SMTP skipped — configure later in Admin UI > System > Email."
         fi
     else
         info "SMTP skipped in quiet mode — configure in .env or Admin UI."
     fi
+fi
+SMTP_LABEL="not configured — use Admin UI"
+if env_is_set "SMTP_HOST"; then
+    _smtp_port="$(env_get "SMTP_PORT")"
+    _smtp_tls="$(env_get "SMTP_TLS")"
+    SMTP_LABEL="$(env_get "SMTP_HOST"):${_smtp_port:-587} (${_smtp_tls:-starttls}$_smtp_unchanged)"
 fi
 
 # ─── Step 12: Registration mode ───────────────────────────────────────────────
@@ -2223,21 +2146,20 @@ if ! $_reg_already_set; then
         echo "  2) Open (anyone can register, email verification required)"
         echo "  3) Approval (anyone can register, admin must approve)"
         echo ""
-        read -rp "Registration mode [1]: " _reg_choice
-        case "${_reg_choice:-1}" in
-            2) REG_MODE="open" ;;
-            3) REG_MODE="approval" ;;
-            *) REG_MODE="invite" ;;
-        esac
+        ask_choice "Registration mode" "$(env_get "REGISTRATION_MODE")" invite open approval
+        REG_MODE="$ANSWER"
         if [ "$REG_MODE" = "open" ] && ! env_is_set "SMTP_HOST"; then
             echo ""
             warn "Open registration sends verification emails, but SMTP is not configured."
             warn "Sign-ups are rejected until SMTP is set up in .env or in Admin UI > System > Email."
-            read -rp "Use approval mode instead (admin approves new accounts, no email needed)? [Y/n]: " _reg_switch
-            case "${_reg_switch:-y}" in
-                [Nn]*) warn "Keeping open registration — configure SMTP before inviting users." ;;
-                *) REG_MODE="approval" ;;
-            esac
+            # An installation that is open already can have SMTP in the Admin UI.
+            ask_yes_no "Use approval mode instead (admin approves new accounts, no email needed)?" \
+                "$([ "$(env_get "REGISTRATION_MODE")" = "open" ] && echo n || echo y)"
+            if [ "$ANSWER" = "y" ]; then
+                REG_MODE="approval"
+            else
+                warn "Keeping open registration — configure SMTP before inviting users."
+            fi
         fi
     fi
     env_set "REGISTRATION_MODE" "$REG_MODE"
@@ -2338,33 +2260,30 @@ if ! $_admin_already_set; then
         echo "  1) Create now"
         echo "  2) Skip (create in browser)"
         echo ""
-        read -rp "Admin account [2]: " _admin_choice
-        if [[ "${_admin_choice:-2}" == "1" ]]; then
+        ask_choice "Admin account" skip create skip
+        if [ "$ANSWER" = "create" ]; then
             echo "Username: 3-30 characters, letters, digits, and underscores; must start with a letter or digit."
-            while true; do
-                read -rp "Admin username: " _admin_user
-                admin_username_valid "$_admin_user" && break
-                warn "Invalid username — use 3-30 letters, digits, or underscores."
-            done
+            ask_value "Admin username" "$(env_get "BOOTSTRAP_ADMIN_USER")" admin_username_valid "Invalid username — use 3-30 letters, digits, or underscores."
+            _admin_user="$ANSWER"
             echo "You sign in with this email address (not the username)."
-            while true; do
-                read -rp "Admin email (used for login): " _admin_email
-                _admin_email="$(printf '%s' "$_admin_email" | tr '[:upper:]' '[:lower:]')"
-                admin_email_valid "$_admin_email" && break
-                warn "Enter a valid email address such as admin@example.org."
-            done
+            ask_value "Admin email (used for login)" "$(env_get "BOOTSTRAP_ADMIN_EMAIL")" admin_email_valid "Enter a valid email address such as admin@example.org."
+            _admin_email="$(printf '%s' "$ANSWER" | tr '[:upper:]' '[:lower:]')"
             echo "Password: at least 10 characters; no \$ # quotes, backticks, or backslashes."
+            _admin_keep=""
+            if env_is_set "BOOTSTRAP_ADMIN_PASSWORD_FILE" || [ -z "$(admin_password_problem "$(env_get "BOOTSTRAP_ADMIN_PASSWORD")")" ]; then
+                _admin_keep=" [keep current]"
+            fi
             while true; do
-                read -rsp "Admin password: " _admin_pass; echo ""
+                ask "Admin password$_admin_keep: " s
+                _admin_pass="$ANSWER"
+                [ -n "$_admin_pass" ] || [ -z "$_admin_keep" ] || break
                 _pw_problem="$(admin_password_problem "$_admin_pass")"
                 if [ -n "$_pw_problem" ]; then
                     warn "$_pw_problem Try again."
                     continue
                 fi
-                read -rsp "Confirm password: " _admin_pass2; echo ""
-                if [ "$_admin_pass" = "$_admin_pass2" ]; then
-                    break
-                fi
+                ask "Confirm password: " s
+                [ "$ANSWER" != "$_admin_pass" ] || break
                 warn "Passwords do not match — try again."
             done
 
@@ -2377,7 +2296,7 @@ if ! $_admin_already_set; then
             fi
             env_set "BOOTSTRAP_ADMIN_USER"     "$_admin_user"
             env_set "BOOTSTRAP_ADMIN_EMAIL"    "$_admin_email"
-            env_set "BOOTSTRAP_ADMIN_PASSWORD" "$_admin_pass"
+            [ -z "$_admin_pass" ] || env_set_secret "BOOTSTRAP_ADMIN_PASSWORD" "$_admin_pass"
             ok "Admin account set: $_admin_user — sign in with $_admin_email."
             warn "SECURITY: Remove BOOTSTRAP_ADMIN_PASSWORD from .env after first start."
             ADMIN_LABEL="login with $_admin_email (username $_admin_user)"
@@ -2439,6 +2358,13 @@ find_free_app_port() {
     echo "8088"
 }
 
+port_answer_valid() {
+    case "$1" in
+        keep|KEEP|Keep) return 0 ;;
+    esac
+    [[ "$1" =~ ^[0-9]{1,5}$ ]] && [ "$1" -ge 1 ] && [ "$1" -le 65535 ]
+}
+
 _app_port="$(env_get "SKADIA_APP_PORT")"
 _app_port="${_app_port:-8080}"
 case "$_app_port" in
@@ -2450,32 +2376,21 @@ case "$_app_port" in
         if ! $QUIET && port_is_in_use "$_app_port"; then
             warn "Port $_app_port is already in use — Skadia may not start correctly."
             _suggested_port="$(find_free_app_port "$_app_port")"
-            read -rp "Use alternative host port for Skadia [$_suggested_port] (Enter to accept, enter a port, or 'keep'): " _port_choice
-            _port_choice="${_port_choice:-$_suggested_port}"
-            case "$_port_choice" in
-                keep|KEEP|Keep)
-                    warn "Keeping occupied port $_app_port."
-                    ;;
-                ''|*[!0-9]*)
-                    warn "Invalid port '$_port_choice' — keeping $_app_port."
-                    ;;
-                *)
-                    if [ "$_port_choice" -ge 1 ] && [ "$_port_choice" -le 65535 ]; then
-                        _old_app_port="$_app_port"
-                        _app_port="$_port_choice"
-                        env_set "SKADIA_APP_PORT" "$_app_port"
-                        if [ "$(env_get "APP_URL")" = "http://localhost:${_old_app_port}" ]; then
-                            env_set "APP_URL" "http://localhost:${_app_port}"
-                        fi
-                        if [ "$(env_get "FRONTEND_URL")" = "http://localhost:${_old_app_port}" ]; then
-                            env_set "FRONTEND_URL" "http://localhost:${_app_port}"
-                        fi
-                        ok "Updated SKADIA_APP_PORT to $_app_port."
-                    else
-                        warn "Port '$_port_choice' out of range (1-65535) — keeping $_app_port."
+            ask_value "Use alternative host port for Skadia (Enter to accept, enter a port, or 'keep')" "$_suggested_port" \
+                port_answer_valid "Enter a port from 1 to 65535, or 'keep'."
+            if [[ "$ANSWER" == [Kk]* ]]; then
+                warn "Keeping occupied port $_app_port."
+            else
+                _old_app_port="$_app_port"
+                _app_port="$ANSWER"
+                env_set "SKADIA_APP_PORT" "$_app_port"
+                for key in APP_URL FRONTEND_URL; do
+                    if [ "$(env_get "$key")" = "http://localhost:${_old_app_port}" ]; then
+                        env_set "$key" "http://localhost:${_app_port}"
                     fi
-                    ;;
-            esac
+                done
+                ok "Updated SKADIA_APP_PORT to $_app_port."
+            fi
         fi
         case "$DEPLOYMENT_MODE" in
             compose-server)
@@ -2572,25 +2487,20 @@ else
             echo "Local Garage already has data. Initialization is safe to repeat (completed steps are skipped);"
             echo "run it again only if buckets or the access key changed."
             _garage_default="n"
-            _garage_hint="[y/N]"
         else
             echo "Local Garage S3 needs a one-time initialization (node layout, buckets, access key)."
             echo "This starts only the garage container; the API will fail to start until this is done."
             _garage_default="y"
-            _garage_hint="[Y/n]"
         fi
-        read -rp "Initialize Garage now? $_garage_hint: " _garage_choice
-        case "${_garage_choice:-$_garage_default}" in
-            [Yy]*) _run_garage_init=true ;;
-            *)
-                if [ "$_garage_default" = "y" ]; then
-                    info "Skipped — run ./scripts/init-garage.sh --start before starting Skadia."
-                else
-                    GARAGE_INIT_DONE=true
-                    info "Skipped — Garage was initialized before."
-                fi
-                ;;
-        esac
+        ask_yes_no "Initialize Garage now?" "$_garage_default"
+        if [ "$ANSWER" = "y" ]; then
+            _run_garage_init=true
+        elif [ "$_garage_default" = "y" ]; then
+            info "Skipped — run ./scripts/init-garage.sh --start before starting Skadia."
+        else
+            GARAGE_INIT_DONE=true
+            info "Skipped — Garage was initialized before."
+        fi
     fi
     if $_run_garage_init; then
         if SKADIA_CONTAINER_RUNTIME="$RUNTIME" "$PROJECT_ROOT/scripts/init-garage.sh" --start; then

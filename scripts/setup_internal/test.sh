@@ -80,6 +80,7 @@ new_fixture() {
     cp "$ROOT/scripts/lib/runtime.sh" "$tmp/scripts/lib/runtime.sh"
     cp "$ROOT/scripts/lib/secret_gen.sh" "$tmp/scripts/lib/secret_gen.sh"
     cp "$ROOT/scripts/lib/storage_config.sh" "$tmp/scripts/lib/storage_config.sh"
+    cp "$ROOT/scripts/lib/prompts.sh" "$tmp/scripts/lib/prompts.sh"
     cp "$ROOT/.env.example" "$tmp/.env.example"
     chmod +x "$tmp/scripts/setup.sh" "$tmp/scripts/lib/"*.sh
 
@@ -2117,8 +2118,8 @@ SKADIA_APP_PORT=8080
 ENV
     chmod 0600 "$tmp/.env"
 
-    # Interactive answers: SMTP (n), Admin (n), Port fallback (Enter -> accept 8088)
-    run_setup_interactive_input "$tmp" $'n\nn\n\n'
+    # Interactive answers: SMTP (2), Admin (2), Port fallback (Enter -> accept 8088)
+    run_setup_interactive_input "$tmp" $'2\n2\n\n'
 
     assert_env "$tmp/.env" "SKADIA_APP_PORT" "8088"
     assert_env "$tmp/.env" "APP_URL" "http://localhost:8088"
@@ -2331,6 +2332,7 @@ ENV
     # the question for another port.
     SKADIA_TEST_KEEP_ENV_MODE=true abort_setup_at_last_question "$tmp" $'2\n3\n\ny\n\n10.0.0.6\n\n\nn\nn\n3\nhttps://s3.example.invalid\neu-test-1\n\n\n\n\n\nnew-access\nnew-secret\n2\n2\ny\n2\n' --reconfigure
     assert_contains "Use alternative host port" "$tmp/asked"
+    assert_contains "The input ended before all questions were answered." "$tmp/out"
 
     # The next run takes .env as the finished install it still is.
     SKADIA_TEST_KEEP_ENV_MODE=true run_setup_interactive_input "$tmp" $'2\n2\nkeep\nn\n'
@@ -3199,6 +3201,194 @@ ENV
     assert_command_log_contains "init-garage runtime=podman args=--start" "$tmp/commands.log"
     assert_contains "Garage initialized." "$tmp/out"
     assert_not_contains "Initialize Garage:" "$tmp/out"
+}
+
+# Asks one question with the functions of setup.sh. $1 is the input, the rest is
+# the call. Prints the hints and then the answer.
+ask_with_input() (
+    warn() { echo "hint"; }
+    error() { echo "error: $*"; }
+    # shellcheck source=scripts/lib/prompts.sh
+    source "$ROOT/scripts/lib/prompts.sh"
+    "${@:2}" < <(printf '%s' "$1") || exit
+    echo "$ANSWER"
+)
+
+test_questions_accept_only_valid_answers() {
+    local ended=$'\nerror: The input ended before all questions were answered.'
+    expect() { # INPUT WANT CALL...
+        local got status=0
+        got="$(ask_with_input "$1" "${@:3}")" || status=$?
+        [ "$got" = "$2" ] || fail "$(printf '%q ' "${@:3}") with $(printf '%q' "$1"): $got"
+        [[ "$2" != *"$ended" && "$status" = 0 || "$2" = *"$ended" && "$status" = 1 ]] || fail "exit $status after $(printf '%q' "$1")"
+    }
+    expect $'\n' b ask_choice Q b a b c
+    expect $'\n' a ask_choice Q other a b c
+    expect $'q\n0\n4\n22\n1 2\n3\n' $'hint\nhint\nhint\nhint\nhint\nc' ask_choice Q b a b c
+    expect $'2\r\n' b ask_choice Q "" a b
+    expect "2" b ask_choice Q "" a b
+    expect "" "$ended" ask_choice Q "" a b
+    expect $'9\n' $'hint\n'"$ended" ask_choice Q "" a b
+
+    expect $'\n' n ask_yes_no Q n
+    expect $'\n' y ask_yes_no Q y
+    expect $'1\nja\nYES\n' $'hint\nhint\ny' ask_yes_no Q n
+    expect $'No\n' n ask_yes_no Q y
+
+    expect $'\n' "old value" ask_value Q "old value"
+    expect $'\nnew value\n' $'hint\nnew value' ask_value Q "" not_empty H
+    expect $'a\\b $c\n' 'a\b $c' ask_value Q old
+    not_old() { [ "$1" != "old" ]; }
+    expect $'\n\nnew\n' hint ask_value Q old not_old H
+}
+
+test_invalid_answers_are_asked_again() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    install_fake_init_garage "$tmp"
+
+    # One or more invalid answers before the valid one: mode, access mode,
+    # domain, DB type, profile, ML, LLM, storage, SMTP, registration, admin; the
+    # last answer has no line break.
+    run_setup_interactive_input "$tmp" $'4\n2\nlan\n2\n\nlocalhost\n192.168.1.20\nssd\n2\nfull\n1\n1\ny\nmaybe\nn\nq\n4\n2\nno\n2\n0\n3\nno\n2\nwhat\nn'
+
+    assert_env "$tmp/.env" "SKADIA_SERVER_TLS_MODE" "lan-http"
+    assert_env "$tmp/.env" "DOMAIN" "192.168.1.20"
+    assert_env "$tmp/.env" "POSTGRES_RANDOM_PAGE_COST" "4.0"
+    assert_env "$tmp/.env" "COMPOSE_PROFILES" "full-local-data,s3,ml,proxy"
+    assert_env "$tmp/.env" "SKADIA_STORAGE_MODE" "s3-local-garage"
+    assert_env "$tmp/.env" "REGISTRATION_MODE" "approval"
+    assert_contains "Enter a number from 1 to 3, or press Enter for 1." "$tmp/out"
+}
+
+test_enter_keeps_the_configured_values() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    printf 'file-secret\n' > "$tmp/secret"
+    # STORAGE_BACKEND alone selects external S3 here, and the API uses no path
+    # style URLs because S3_FORCE_PATH_STYLE is missing.
+    cat > "$tmp/before" <<ENV
+SKADIA_DEPLOYMENT_MODE=compose-server
+SKADIA_SERVER_TLS_MODE=external-proxy
+SKADIA_DEPLOYMENT_PROFILE=full
+DOMAIN=skadia.example.invalid
+APP_URL=http://skadia.example.invalid
+SKADIA_APP_BIND=10.0.0.5
+TRUSTED_PROXY_CIDRS=10.0.0.6
+COMPOSE_PROFILES=full-local-data,ml
+POSTGRES_RANDOM_PAGE_COST=4.0
+JWT_SECRET=existing-jwt
+STORAGE_BACKEND=s3
+S3_ENDPOINT=https://s3.example.invalid
+S3_REGION=eu-test-1
+S3_BUCKET=own-originals
+S3_ACCESS_KEY="own key"
+S3_SECRET_KEY_FILE=$tmp/secret
+GDPR_ARTIFACT_BACKEND=local
+SMTP_HOST=mail.example.invalid
+SMTP_PORT=465
+SMTP_PASSWORD='mail \$ecret'
+SMTP_TLS=ssl
+REGISTRATION_MODE=approval
+ENV
+    cp "$tmp/before" "$tmp/.env"
+
+    # Enter at every question; the last line answers the admin account.
+    run_setup_interactive_input "$tmp" $'\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n2' --reconfigure
+
+    ! grep -vxFf "$tmp/.env" "$tmp/before" || fail "Enter changed these values"
+    assert_env "$tmp/.env" "SKADIA_STORAGE_MODE" "s3-external"
+    assert_env "$tmp/.env" "S3_FORCE_PATH_STYLE" "false"
+    assert_contains "mail.example.invalid:465 (ssl, unchanged)" "$tmp/out"
+    assert_not_contains "ecret'" "$tmp/out"
+    assert_not_contains "file-secret" "$tmp/out"
+}
+
+test_reconfigure_suggests_open_registration_and_smtp_fields() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    printf '%s\n' STORAGE_BACKEND=s3 S3_ENDPOINT=http://garage:3900 GDPR_ARTIFACT_BACKEND=s3 REGISTRATION_MODE=open \
+        SMTP_PORT=2525 SMTP_USERNAME=user SMTP_PASSWORD=mailpass1 SMTP_FROM=from@example.invalid SMTP_TLS=none > "$tmp/.env"
+
+    # Mode, DB type, profile, ML n, LLM n, storage 1 (local), SMTP skip,
+    # registration Enter, keep open Enter, admin skip.
+    run_setup_interactive_input "$tmp" $'\n\n\nn\nn\n1\n2\n\n\n2\n' --reconfigure
+    assert_env "$tmp/.env" "REGISTRATION_MODE" "open"
+    assert_env "$tmp/.env" "GDPR_ARTIFACT_BACKEND" "auto"
+
+    # Storage stays local; SMTP: new host, everything else Enter; admin skip.
+    sed -i 's/^REGISTRATION_MODE=.*/REGISTRATION_MODE=approval/; s/^GDPR_ARTIFACT_BACKEND=.*/GDPR_ARTIFACT_BACKEND=s3/' "$tmp/.env"
+    run_setup_interactive_input "$tmp" $'\n\n\nn\nn\n\n1\nmail.example.invalid\n\n\n\n\n\n\n2\n' --reconfigure
+    assert_env "$tmp/.env" "GDPR_ARTIFACT_BACKEND" "s3"
+    assert_env "$tmp/.env" "SMTP_USERNAME" "user"
+    assert_env "$tmp/.env" "SMTP_PASSWORD" "mailpass1"
+    assert_env "$tmp/.env" "SMTP_FROM" "from@example.invalid"
+    assert_contains "mail.example.invalid:2525 (none)" "$tmp/out"
+}
+
+test_new_secret_replaces_its_file_reference() {
+    local tmp secret
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    printf 'file-secret\n' > "$tmp/secret"
+    cat > "$tmp/.env" <<ENV
+SKADIA_STORAGE_MODE=s3-external
+S3_ENDPOINT=https://s3.example.invalid
+S3_REGION=eu-test-1
+S3_ACCESS_KEY_FILE=$tmp/secret
+GARAGE_SECRET_KEY=external-secret
+SMTP_HOST=mail.example.invalid
+SMTP_USERNAME=user
+SMTP_PASSWORD_FILE=$tmp/secret
+BOOTSTRAP_ADMIN_USER=admin_one
+BOOTSTRAP_ADMIN_EMAIL=admin@example.invalid
+BOOTSTRAP_ADMIN_PASSWORD_FILE=/run/secrets/admin
+ENV
+
+    # Mode, DB type, profile, ML n, LLM n, storage, endpoint, region, three
+    # buckets, offline map, path style, new access key, secret key Enter; SMTP:
+    # host, port, username, new password, from, TLS; registration; admin:
+    # username, email and password Enter.
+    run_setup_interactive_input "$tmp" $'\n\n\nn\nn\n\n\n\n\n\n\n\n\nnew-access\n\n1\n\n\n\nnew-mailpass\nfrom@example.invalid\n\n\n1\n\n\n\n' --reconfigure
+
+    assert_env "$tmp/.env" "S3_ACCESS_KEY" "new-access"
+    assert_env "$tmp/.env" "S3_ACCESS_KEY_FILE" ""
+    assert_env "$tmp/.env" "GARAGE_SECRET_KEY" "external-secret"
+    assert_no_env_key "$tmp/.env" "S3_SECRET_KEY"
+    assert_env "$tmp/.env" "SMTP_PASSWORD" "new-mailpass"
+    assert_env "$tmp/.env" "SMTP_PASSWORD_FILE" ""
+    assert_env "$tmp/.env" "BOOTSTRAP_ADMIN_PASSWORD_FILE" "/run/secrets/admin"
+    assert_no_env_key "$tmp/.env" "BOOTSTRAP_ADMIN_PASSWORD"
+    for secret in file-secret external-secret new-access new-mailpass; do
+        assert_not_contains "$secret" "$tmp/out"
+    done
+}
+
+test_garage_keys_are_not_suggested_for_external_s3() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    printf '%s\n' SKADIA_STORAGE_MODE=s3-local-garage S3_ACCESS_KEY=garage-access GARAGE_SECRET_KEY=garage-secret \
+        SMTP_HOST=mail.example.invalid SMTP_USERNAME=user SMTP_PASSWORD_FILE=/run/secrets/smtp \
+        BOOTSTRAP_ADMIN_PASSWORD_FILE=/run/secrets/admin > "$tmp/.env"
+
+    # Mode, DB type, profile, ML n, LLM n, storage 3 (external), endpoint, region,
+    # three buckets, offline map, path style, access key and secret key each Enter
+    # and then a new one; SMTP: host, port, no username, password, from, TLS;
+    # registration; admin: username, email, new password twice.
+    run_setup_interactive_input "$tmp" $'\n\n\nn\nn\n3\nhttps://s3.example.invalid\n\n\n\n\n\n\n\nnew-access\n\nnew-secret\n1\n\n\n-\n\n\n\n\n1\nadmin_one\nadmin@example.invalid\nnew-adminpass\nnew-adminpass\n' --reconfigure
+
+    assert_contains "Access key is required." "$tmp/out"
+    assert_contains "Secret key is required." "$tmp/out"
+    assert_env "$tmp/.env" "S3_ACCESS_KEY" "new-access"
+    assert_env "$tmp/.env" "S3_SECRET_KEY" "new-secret"
+    assert_env "$tmp/.env" "SMTP_USERNAME" ""
+    assert_env "$tmp/.env" "SMTP_PASSWORD_FILE" ""
+    assert_env "$tmp/.env" "BOOTSTRAP_ADMIN_PASSWORD" "new-adminpass"
+    assert_env "$tmp/.env" "BOOTSTRAP_ADMIN_PASSWORD_FILE" ""
 }
 
 test_interactive_local_garage_offers_init() {
