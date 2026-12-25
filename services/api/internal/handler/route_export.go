@@ -19,7 +19,7 @@ import (
 
 // ExportRouteGPX handles GET /api/v1/routes/{id}/gpx
 // Returns a GPX file for the requested planned route.
-// Ownership is enforced via GetRoute (WHERE user_id = $2).
+// Ownership is enforced via ReadRoute, which binds the read to the account.
 func (h *Handler) ExportRouteGPX(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -32,7 +32,7 @@ func (h *Handler) ExportRouteGPX(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	route, err := h.DB.GetRoute(r.Context(), id, userID)
+	route, err := h.DB.ReadRoute(r.Context(), id, userID)
 	if httputil.HandleDBErr(w, r, err, "route not found") {
 		return
 	}

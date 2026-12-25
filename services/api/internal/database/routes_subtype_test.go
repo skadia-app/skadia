@@ -140,7 +140,7 @@ func TestPlannedRouteMetadataAndModifiersRoundTrip(t *testing.T) {
 	}
 	assertMetadata(t, loaded, "MTB S2", "mtb", true, false, true, true)
 
-	listed, err := db.ListRoutes(ctx, userID, 10, 0, RouteListFilters{SportType: "cycling", SubType: "mountain"})
+	listed, _, err := db.ListRoutes(ctx, userID, 10, 0, RouteListFilters{SportType: "cycling", SubType: "mountain"})
 	if err != nil {
 		t.Fatalf("ListRoutes: %v", err)
 	}
@@ -297,7 +297,7 @@ func TestListRoutesFiltersBySportTuple(t *testing.T) {
 		}
 	}
 
-	got, err := db.ListRoutes(ctx, userID, 10, 0, RouteListFilters{SportType: "cycling", SubType: "mountain"})
+	got, _, err := db.ListRoutes(ctx, userID, 10, 0, RouteListFilters{SportType: "cycling", SubType: "mountain"})
 	if err != nil {
 		t.Fatalf("ListRoutes cycling/mountain: %v", err)
 	}
@@ -305,7 +305,7 @@ func TestListRoutesFiltersBySportTuple(t *testing.T) {
 		t.Fatalf("cycling/mountain routes = %#v, want only MTB route", got)
 	}
 
-	got, err = db.ListRoutes(ctx, userID, 10, 0, RouteListFilters{SportType: "cycling"})
+	got, _, err = db.ListRoutes(ctx, userID, 10, 0, RouteListFilters{SportType: "cycling"})
 	if err != nil {
 		t.Fatalf("ListRoutes cycling: %v", err)
 	}
@@ -313,7 +313,7 @@ func TestListRoutesFiltersBySportTuple(t *testing.T) {
 		t.Fatalf("cycling routes len = %d, want 2", len(got))
 	}
 
-	got, err = db.ListRoutes(ctx, userID, 10, 0, RouteListFilters{
+	got, _, err = db.ListRoutes(ctx, userID, 10, 0, RouteListFilters{
 		Predicates: []sport.Predicate{
 			{Sport: "cycling", SubType: &mountain},
 			{Sport: "hiking"},
@@ -327,7 +327,7 @@ func TestListRoutesFiltersBySportTuple(t *testing.T) {
 	}
 
 	wantTrue := true
-	got, err = db.ListRoutes(ctx, userID, 10, 0, RouteListFilters{
+	got, _, err = db.ListRoutes(ctx, userID, 10, 0, RouteListFilters{
 		Predicates:      []sport.Predicate{{Sport: "cycling"}},
 		ModifierFilters: sport.ModifierFilters{IsElectric: &wantTrue},
 	})

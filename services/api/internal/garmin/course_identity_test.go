@@ -8,6 +8,8 @@ import (
 	"github.com/muktihari/fit/profile/mesgdef"
 	"github.com/muktihari/fit/profile/typedef"
 	"github.com/muktihari/fit/proto"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 func TestCourseFITIdentityAndCreatedResult(t *testing.T) {
@@ -42,7 +44,7 @@ func TestCourseFITIdentityAndCreatedResult(t *testing.T) {
 			t.Fatalf("%d-point FIT: skipped = %q, %v", points, skipped, err)
 		}
 	}
-	routes, err := db.ListRoutes(t.Context(), user, 10, 0)
+	routes, _, err := db.ListRoutes(t.Context(), user, 10, 0, database.RouteListFilters{})
 	if err != nil || len(routes) != 2 {
 		t.Fatalf("routes=%d err=%v", len(routes), err)
 	}

@@ -135,17 +135,10 @@ func (h *Handler) ListRoutes(w http.ResponseWriter, r *http.Request) {
 		Sort:            r.URL.Query().Get("sort"),
 	}
 
-	routes, err := h.DB.ListRoutes(r.Context(), userID, limit, offset, filters)
+	routes, total, err := h.DB.ListRoutes(r.Context(), userID, limit, offset, filters)
 	if err != nil {
 		slog.Error("list routes failed", "error", err, "user_id", userID)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list routes", r.URL.Path)
-		return
-	}
-
-	total, err := h.DB.CountRoutes(r.Context(), userID, filters)
-	if err != nil {
-		slog.Error("count routes failed", "error", err, "user_id", userID)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to count routes", r.URL.Path)
 		return
 	}
 
@@ -325,8 +318,8 @@ func (h *Handler) GetRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// GetRoute already enforces ownership via WHERE user_id = $2
-	route, err := h.DB.GetRoute(r.Context(), id, userID)
+	// ReadRoute binds the read to the account and enforces ownership.
+	route, err := h.DB.ReadRoute(r.Context(), id, userID)
 	if httputil.HandleDBErr(w, r, err, "route not found", "id", id, "user_id", userID) {
 		return
 	}
