@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -200,16 +201,7 @@ func (db *DB) ListGovernanceScopes(ctx context.Context, userID string, isAdmin b
 		WHERE s.archived_at IS NULL
 		  AND (
 			$2::boolean
-			OR ` + noDeletedAccountSQL("s.owner_user_id") + ` AND EXISTS (
-				SELECT 1
-				FROM governance_actor_roles r
-				WHERE r.scope_id = s.id
-				  AND r.actor_type = 'user'
-				  AND r.actor_user_id = $1::uuid
-				  AND r.revoked_at IS NULL
-				  AND (r.valid_from IS NULL OR r.valid_from <= NOW())
-				  AND (r.valid_until IS NULL OR r.valid_until > NOW())
-			)
+			OR ` + noDeletedAccountSQL("s.owner_user_id") + ` AND ` + governanceUserRoleSQL("s.id", "$1::uuid", false) + `
 		  )`
 	if strings.TrimSpace(filter.Kind) != "" {
 		args = append(args, strings.TrimSpace(filter.Kind))
@@ -263,16 +255,7 @@ func (db *DB) GetGovernanceScope(ctx context.Context, userID string, isAdmin boo
 		  AND s.archived_at IS NULL
 		  AND (
 			$3::boolean
-			OR `+noDeletedAccountSQL("s.owner_user_id")+` AND EXISTS (
-				SELECT 1
-				FROM governance_actor_roles r
-				WHERE r.scope_id = s.id
-				  AND r.actor_type = 'user'
-				  AND r.actor_user_id = $2::uuid
-				  AND r.revoked_at IS NULL
-				  AND (r.valid_from IS NULL OR r.valid_from <= NOW())
-				  AND (r.valid_until IS NULL OR r.valid_until > NOW())
-			)
+			OR `+noDeletedAccountSQL("s.owner_user_id")+` AND `+governanceUserRoleSQL("s.id", "$2::uuid", false)+`
 		  )
 	`, scopeID, userID, isAdmin))
 	if err != nil {
@@ -545,13 +528,9 @@ func rebuildGovernanceActorTargetProjectionTx(ctx context.Context, tx pgx.Tx, sc
 		WHERE r.scope_id = $1
 		  AND r.actor_type IN ('user', 'group', 'system')
 		  AND cardinality(r.permissions) > 0
-		  AND r.revoked_at IS NULL
-		  AND b.revoked_at IS NULL
-		  AND s.archived_at IS NULL
-		  AND (r.valid_from IS NULL OR r.valid_from <= NOW())
-		  AND (r.valid_until IS NULL OR r.valid_until > NOW())
-		  AND (b.valid_from IS NULL OR b.valid_from <= NOW())
-		  AND (b.valid_until IS NULL OR b.valid_until > NOW())
+		  AND `+governanceGrantActiveSQL("r")+`
+		  AND `+governanceGrantActiveSQL("b")+`
+		  AND `+governanceScopeActiveSQL("s")+`
 		GROUP BY r.actor_type, r.actor_user_id, r.actor_ref, r.scope_id,
 		         b.target_kind, b.target_id, b.permissions_scope
 	`, scopeID); err != nil {
@@ -573,8 +552,7 @@ func (db *DB) ListGovernanceEffectiveTargets(ctx context.Context, actor model.Go
 			($2::uuid IS NOT NULL AND actor_user_id = $2::uuid)
 			OR ($2::uuid IS NULL AND actor_ref = $3)
 		  )
-		  AND (valid_from IS NULL OR valid_from <= NOW())
-		  AND (valid_until IS NULL OR valid_until > NOW())
+		  AND ` + governanceValidNowSQL("gatp") + `
 		  AND ` + targetKeptSQL("gatp.target_kind", "gatp.target_id")
 	if strings.TrimSpace(filter.TargetKind) != "" {
 		args = append(args, strings.TrimSpace(filter.TargetKind))
@@ -618,51 +596,79 @@ func (db *DB) ListGovernanceEffectiveTargets(ctx context.Context, actor model.Go
 }
 
 func governanceEffectivePermissionsSQL(targetKind, targetIDExpr, actorUserExpr string) string {
-	return fmt.Sprintf(`COALESCE(ARRAY(
+	return `COALESCE(ARRAY(
 		SELECT DISTINCT permission.permission
-		FROM governance_actor_target_projection gatp
-		CROSS JOIN LATERAL unnest(gatp.permissions) AS permission(permission)
-		WHERE gatp.actor_type = 'user'
-		  AND gatp.actor_user_id = %s
-		  AND gatp.target_kind = %s
-		  AND gatp.target_id = %s
-		  AND (gatp.valid_from IS NULL OR gatp.valid_from <= NOW())
-		  AND (gatp.valid_until IS NULL OR gatp.valid_until > NOW())
-		  AND `+governancePermissionScopePredicateSQL("permission.permission", "gatp.permissions_scope")+`
+		` + governanceGrantedPermissionsSQL(targetKindLiteral(targetKind), targetIDExpr, actorUserExpr) + `
 		ORDER BY permission.permission
-		), '{}'::text[])`, actorUserExpr, targetKindLiteral(targetKind), targetIDExpr)
+		), '{}'::text[])`
 }
 
 func governanceEffectiveReportPermissionsSQL(targetKind, targetIDExpr, actorUserExpr string) string {
-	return fmt.Sprintf(`COALESCE(ARRAY(
+	return `COALESCE(ARRAY(
 		SELECT DISTINCT permission.permission
-		FROM governance_actor_target_projection gatp
-		CROSS JOIN LATERAL unnest(gatp.permissions) AS permission(permission)
-		WHERE gatp.actor_type = 'user'
-		  AND gatp.actor_user_id = %s
-		  AND gatp.target_kind = %s
-		  AND gatp.target_id = %s
+		` + governanceGrantedPermissionsSQL(targetKindLiteral(targetKind), targetIDExpr, actorUserExpr) + `
 		  AND permission.permission = 'manage_reports'
-		  AND (gatp.valid_from IS NULL OR gatp.valid_from <= NOW())
-		  AND (gatp.valid_until IS NULL OR gatp.valid_until > NOW())
-		  AND `+governancePermissionScopePredicateSQL("permission.permission", "gatp.permissions_scope")+`
 		ORDER BY permission.permission
-	), '{}'::text[])`, actorUserExpr, targetKindLiteral(targetKind), targetIDExpr)
+	), '{}'::text[])`
 }
 
 func governanceTargetVisibleSQL(targetKindExpr, targetIDExpr, actorUserExpr string) string {
-	return fmt.Sprintf(`EXISTS (
+	return `EXISTS (
 		SELECT 1
-		FROM governance_actor_target_projection gatp
+		` + governanceGrantedPermissionsSQL(targetKindExpr, targetIDExpr, actorUserExpr) + `
+	)`
+}
+
+// governanceGrantedPermissionsSQL is the FROM and WHERE of a query with one
+// row, permission.permission, for each permission the user holds on the
+// object now. A permission counts only where the binding covers it.
+func governanceGrantedPermissionsSQL(targetKindExpr, targetIDExpr, actorUserExpr string) string {
+	return `FROM governance_actor_target_projection gatp
 		CROSS JOIN LATERAL unnest(gatp.permissions) AS permission(permission)
 		WHERE gatp.actor_type = 'user'
-		  AND gatp.actor_user_id = %s
-		  AND gatp.target_kind = %s
-		  AND gatp.target_id = %s
-		  AND (gatp.valid_from IS NULL OR gatp.valid_from <= NOW())
-		  AND (gatp.valid_until IS NULL OR gatp.valid_until > NOW())
-		  AND `+governancePermissionScopePredicateSQL("permission.permission", "gatp.permissions_scope")+`
-	)`, actorUserExpr, targetKindExpr, targetIDExpr)
+		  AND gatp.actor_user_id = ` + actorUserExpr + `
+		  AND gatp.target_kind = ` + targetKindExpr + `
+		  AND gatp.target_id = ` + targetIDExpr + `
+		  AND ` + governanceValidNowSQL("gatp") + `
+		  AND ` + governancePermissionScopePredicateSQL("permission.permission", "gatp.permissions_scope")
+}
+
+// governanceValidNowSQL holds inside the validity window of a scope, role,
+// binding or derived row.
+func governanceValidNowSQL(alias string) string {
+	prefix := targetColumnPrefix(alias)
+	return `(` + prefix + `valid_from IS NULL OR ` + prefix + `valid_from <= NOW())
+		AND (` + prefix + `valid_until IS NULL OR ` + prefix + `valid_until > NOW())`
+}
+
+// governanceGrantActiveSQL holds while a role or a binding counts: it is not
+// revoked and valid now.
+func governanceGrantActiveSQL(alias string) string {
+	return targetColumnPrefix(alias) + `revoked_at IS NULL AND ` + governanceValidNowSQL(alias)
+}
+
+// governanceScopeActiveSQL holds while a scope gives rights and can be
+// managed.
+func governanceScopeActiveSQL(alias string) string {
+	return targetColumnPrefix(alias) + `archived_at IS NULL`
+}
+
+// governanceUserRoleSQL holds when the user has a role in the scope that
+// counts now; with managing, one that may manage the scope.
+func governanceUserRoleSQL(scopeIDExpr, userExpr string, managing bool) string {
+	manages := ""
+	if managing {
+		manages = `
+			  AND 'manage_roles' = ANY(r.permissions)`
+	}
+	return `EXISTS (
+			SELECT 1
+			FROM governance_actor_roles r
+			WHERE r.scope_id = ` + scopeIDExpr + `
+			  AND r.actor_type = 'user'
+			  AND r.actor_user_id = ` + userExpr + manages + `
+			  AND ` + governanceGrantActiveSQL("r") + `
+		)`
 }
 
 func governancePermissionScopePredicateSQL(permissionExpr, scopeExpr string) string {
@@ -702,25 +708,6 @@ func targetKindLiteral(targetKind string) string {
 	}
 }
 
-func (db *DB) userOwnsTarget(ctx context.Context, userID, targetKind, targetID string) (bool, error) {
-	table := governanceTargetTable(targetKind)
-	if table == "" {
-		return false, fmt.Errorf("%w: unsupported target kind %q", ErrTargetValidation, targetKind)
-	}
-	var exists bool
-	if err := db.Pool.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM `+table+`
-			WHERE id = $1
-			  AND owner_user_id = $2
-			  AND archived_at IS NULL
-		)
-	`, targetID, userID).Scan(&exists); err != nil {
-		return false, err
-	}
-	return exists, nil
-}
-
 func (db *DB) requireGovernanceBindingTargetAuthority(ctx context.Context, userID, targetKind, targetID string) error {
 	userID = strings.TrimSpace(userID)
 	targetKind = strings.TrimSpace(targetKind)
@@ -738,66 +725,47 @@ func (db *DB) requireGovernanceBindingTargetAuthority(ctx context.Context, userI
 	return nil
 }
 
+// userCanManageGovernanceBindingTarget reports whether the user may bind the
+// object to a scope: as its owner, or with the right to manage roles on a
+// place, region or collection.
 func (db *DB) userCanManageGovernanceBindingTarget(ctx context.Context, userID, targetKind, targetID string) (bool, error) {
-	switch strings.TrimSpace(targetKind) {
-	case "place", "region", "collection":
-		owned, err := db.userOwnsTarget(ctx, userID, targetKind, targetID)
-		if err != nil {
-			return false, err
-		}
-		if owned {
-			return true, nil
-		}
-		return db.CanEditTarget(ctx, userID, targetKind, targetID, "manage_roles")
-	case "course":
-		var exists bool
-		if err := db.Pool.QueryRow(ctx, `
-			SELECT EXISTS (
-				SELECT 1 FROM segments
-				WHERE id = $1 AND created_by = $2
-			)
-		`, targetID, userID).Scan(&exists); err != nil {
-			return false, err
-		}
-		return exists, nil
-	case "route_publication":
-		var exists bool
-		if err := db.Pool.QueryRow(ctx, `
-			SELECT EXISTS (
-				SELECT 1 FROM route_course_publications
-				WHERE id = $1 AND actor_user_id = $2 AND retired_at IS NULL
-			)
-		`, targetID, userID).Scan(&exists); err != nil {
-			return false, err
-		}
-		return exists, nil
-	case "privacy_zone":
-		var exists bool
-		if err := db.Pool.QueryRow(ctx, `
-			SELECT EXISTS (
-				SELECT 1 FROM user_privacy_zones
-				WHERE id = $1 AND user_id = $2
-			)
-		`, targetID, userID).Scan(&exists); err != nil {
-			return false, err
-		}
-		return exists, nil
-	case "tag_zone":
-		var exists bool
-		if err := db.Pool.QueryRow(ctx, `
-			SELECT EXISTS (
-				SELECT 1
-				FROM tag_zones z
-				JOIN tags t ON t.id = z.tag_id
-				WHERE z.id = $1 AND t.user_id = $2
-			)
-		`, targetID, userID).Scan(&exists); err != nil {
-			return false, err
-		}
-		return exists, nil
-	default:
+	targetKind = strings.TrimSpace(targetKind)
+	if !slices.Contains(governanceBindingTargetKinds, targetKind) {
 		return false, fmt.Errorf("%w: unsupported target kind %q", ErrTargetValidation, targetKind)
 	}
+	var owned bool
+	if err := db.Pool.QueryRow(ctx, `
+		SELECT COALESCE(`+governanceTargetOwnerSQL("$1::text", "$2::uuid", true)+` = $3::uuid, false)
+	`, targetKind, targetID, userID).Scan(&owned); err != nil {
+		return false, err
+	}
+	if owned {
+		return true, nil
+	}
+	return db.CanEditTarget(ctx, userID, targetKind, targetID, "manage_roles")
+}
+
+// governanceBindingTargetKinds are the kinds of object a binding can name.
+var governanceBindingTargetKinds = []string{"place", "region", "collection", "course", "route_publication", "privacy_zone", "tag_zone"}
+
+// governanceTargetOwnerSQL is the account that owns an object of one of
+// governanceBindingTargetKinds, or NULL without such an account. With
+// current, an archived place, region or collection and a retired publication
+// have no owner.
+func governanceTargetOwnerSQL(kindExpr, idExpr string, current bool) string {
+	archived, retired := "", ""
+	if current {
+		archived, retired = " AND o.archived_at IS NULL", " AND o.retired_at IS NULL"
+	}
+	return `CASE ` + kindExpr + `
+		WHEN 'place' THEN (SELECT o.owner_user_id FROM target_places o WHERE o.id = ` + idExpr + archived + `)
+		WHEN 'region' THEN (SELECT o.owner_user_id FROM target_regions o WHERE o.id = ` + idExpr + archived + `)
+		WHEN 'collection' THEN (SELECT o.owner_user_id FROM target_collections o WHERE o.id = ` + idExpr + archived + `)
+		WHEN 'course' THEN (SELECT o.created_by FROM segments o WHERE o.id = ` + idExpr + `)
+		WHEN 'route_publication' THEN (SELECT o.actor_user_id FROM route_course_publications o WHERE o.id = ` + idExpr + retired + `)
+		WHEN 'privacy_zone' THEN (SELECT o.user_id FROM user_privacy_zones o WHERE o.id = ` + idExpr + `)
+		WHEN 'tag_zone' THEN (SELECT t.user_id FROM tag_zones o JOIN tags t ON t.id = o.tag_id WHERE o.id = ` + idExpr + `)
+	END`
 }
 
 func (db *DB) requireGovernanceScopeManager(ctx context.Context, userID, scopeID string) error {
@@ -809,17 +777,11 @@ func (db *DB) requireGovernanceScopeManager(ctx context.Context, userID, scopeID
 	if err := db.Pool.QueryRow(ctx, `
 		SELECT EXISTS (
 			SELECT 1
-			FROM governance_actor_roles r
-			JOIN governance_scopes s ON s.id = r.scope_id
-			WHERE r.scope_id = $1
-			  AND r.actor_type = 'user'
-			  AND r.actor_user_id = $2
-			  AND 'manage_roles' = ANY(r.permissions)
-			  AND r.revoked_at IS NULL
-			  AND s.archived_at IS NULL
+			FROM governance_scopes s
+			WHERE s.id = $1
+			  AND `+governanceScopeActiveSQL("s")+`
 			  AND `+noDeletedAccountSQL("s.owner_user_id")+`
-			  AND (r.valid_from IS NULL OR r.valid_from <= NOW())
-			  AND (r.valid_until IS NULL OR r.valid_until > NOW())
+			  AND `+governanceUserRoleSQL("s.id", "$2::uuid", true)+`
 		)
 	`, scopeID, userID).Scan(&canManage); err != nil {
 		return err
@@ -828,19 +790,6 @@ func (db *DB) requireGovernanceScopeManager(ctx context.Context, userID, scopeID
 		return nil
 	}
 	return ErrTargetNotFound
-}
-
-func governanceTargetTable(targetKind string) string {
-	switch strings.TrimSpace(targetKind) {
-	case "place":
-		return "target_places"
-	case "region":
-		return "target_regions"
-	case "collection":
-		return "target_collections"
-	default:
-		return ""
-	}
 }
 
 func writeTargetChangeEventTx(ctx context.Context, tx pgx.Tx, subjectType, subjectID string, targetKind, targetID, scopeID *string, actorUserID, action string, beforeSnapshot, afterSnapshot any) error {
