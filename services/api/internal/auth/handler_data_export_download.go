@@ -232,6 +232,9 @@ func (h *Handler) DataExportDownload(w http.ResponseWriter, r *http.Request) {
 
 	checksum, _ := meta["sha256"].(string)
 
+	// http.ServeFile adds Last-Modified; without a policy the browser would
+	// choose a lifetime for the archive itself.
+	httpcache.Set(w.Header(), httpcache.NoStore)
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition",
 		storedfile.ContentDisposition("attachment", "skadia-export-"+time.Now().Format("2006-01-02")+".zip"))
