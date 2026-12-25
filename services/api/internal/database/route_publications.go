@@ -155,7 +155,7 @@ func (db *DB) publishRouteSnapshotAsCourseTx(ctx context.Context, tx pgx.Tx, inp
 	trustedCompatibilityEvidence := map[string]any(nil)
 	switch publishPolicy {
 	case "new_course":
-		if err := lockZonesForNewSegmentTx(ctx, tx, input.ActorUserID, visibility); err != nil {
+		if err := lockZonesForNewObjectTx(ctx, tx, input.ActorUserID, visibility); err != nil {
 			return nil, err
 		}
 		segmentID, versionID, err = db.CreateRouteDerivedCourseTx(ctx, tx, RouteDerivedCourseInput{

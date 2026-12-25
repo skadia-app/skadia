@@ -21,7 +21,7 @@ import (
 // segment to more people or changes its course locks the row of that segment
 // first and reads the zones after that. A step that creates a visible segment
 // has no row to lock yet and shares the lock of the zones instead, before it
-// writes anything (lockZonesForNewSegmentTx). So whichever comes second sees
+// writes anything (lockZonesForNewObjectTx). So whichever comes second sees
 // the result of the first.
 
 func lockPrivacyZonesTx(ctx context.Context, tx pgx.Tx, userID string, exclusive bool) error {
@@ -31,11 +31,11 @@ func lockPrivacyZonesTx(ctx context.Context, tx pgx.Tx, userID string, exclusive
 	return nil
 }
 
-// lockZonesForNewSegmentTx keeps the zones of the owner as they are until a
+// lockZonesForNewObjectTx keeps the zones of the owner as they are until a
 // new segment is stored and checked by confirmSegmentZoneOverlapTx. It comes
 // before the first write: creating a segment can also lock rows that all accounts
 // share, and nobody may hold those while waiting for a zone.
-func lockZonesForNewSegmentTx(ctx context.Context, tx pgx.Tx, ownerID, visibility string) error {
+func lockZonesForNewObjectTx(ctx context.Context, tx pgx.Tx, ownerID, visibility string) error {
 	if visibility == "private" {
 		return nil
 	}

@@ -105,7 +105,7 @@ func createCheckpointCourseTx(ctx context.Context, tx pgx.Tx, userID string, inp
 	if err != nil {
 		return nil, err
 	}
-	if err := lockZonesForNewSegmentTx(ctx, tx, userID, visibility); err != nil {
+	if err := lockZonesForNewObjectTx(ctx, tx, userID, visibility); err != nil {
 		return nil, err
 	}
 

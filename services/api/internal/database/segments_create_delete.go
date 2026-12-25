@@ -86,7 +86,7 @@ func (db *DB) createSegmentTx(ctx context.Context, tx pgx.Tx, userID string, cre
 		elevationKind = *create.ElevationKind
 	}
 	visibility := model.SegmentVisibilityOrDefault(create.Visibility)
-	if err := lockZonesForNewSegmentTx(ctx, tx, userID, visibility); err != nil {
+	if err := lockZonesForNewObjectTx(ctx, tx, userID, visibility); err != nil {
 		return nil, err
 	}
 	if err := validateSegmentAccessScopeForOwner(ctx, tx, visibility, create.AccessScopeID, userID); err != nil {
