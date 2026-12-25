@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
@@ -164,6 +165,23 @@ func ParsePagination(r *http.Request, defaultLimit, maxLimit int) (limit, offset
 		}
 	}
 	return limit, offset
+}
+
+// ParseUUIDs reads a comma-separated list of ids, without its empty entries. If one
+// is invalid, it returns an error together with the valid ones.
+func ParseUUIDs(list string) (ids []uuid.UUID, err error) {
+	for entry := range strings.SplitSeq(list, ",") {
+		if entry = strings.TrimSpace(entry); entry == "" {
+			continue
+		}
+		id, invalid := uuid.Parse(entry)
+		if invalid != nil {
+			err = invalid
+			continue
+		}
+		ids = append(ids, id)
+	}
+	return ids, err
 }
 
 // HandleImportDBErr excludes request paths, job identifiers and driver text.

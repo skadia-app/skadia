@@ -8,9 +8,11 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
@@ -201,6 +203,25 @@ func TestParsePagination(t *testing.T) {
 		if limit != tt.wantLimit || offset != tt.wantOffset {
 			t.Errorf("query=%q: got limit=%d offset=%d, want %d %d",
 				tt.query, limit, offset, tt.wantLimit, tt.wantOffset)
+		}
+	}
+}
+
+func TestParseUUIDs(t *testing.T) {
+	first, second := uuid.New(), uuid.New()
+	for _, tt := range []struct {
+		list    string
+		want    []uuid.UUID
+		invalid bool
+	}{
+		{"", nil, false},
+		{" , ", nil, false},
+		{first.String(), []uuid.UUID{first}, false},
+		{first.String() + ",, " + second.String() + " ,", []uuid.UUID{first, second}, false},
+		{first.String() + ",x," + second.String(), []uuid.UUID{first, second}, true},
+	} {
+		if got, err := ParseUUIDs(tt.list); !slices.Equal(got, tt.want) || (err != nil) != tt.invalid {
+			t.Errorf("ParseUUIDs(%q) = %v, %v; want %v, error: %t", tt.list, got, err, tt.want, tt.invalid)
 		}
 	}
 }

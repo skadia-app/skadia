@@ -165,42 +165,11 @@ func ParseFilters(r *http.Request) AnalyticsFilter {
 	f.PowerMin = parseOptInt(q.Get("power_min"))
 	f.PowerMax = parseOptInt(q.Get("power_max"))
 
-	if v := q.Get("include_tags"); v != "" {
-		for s := range strings.SplitSeq(v, ",") {
-			if s = strings.TrimSpace(s); s != "" {
-				if uid, err := uuid.Parse(s); err == nil {
-					f.IncludeTags = append(f.IncludeTags, uid)
-				}
-			}
-		}
-	}
-	if v := q.Get("exclude_tags"); v != "" {
-		for s := range strings.SplitSeq(v, ",") {
-			if s = strings.TrimSpace(s); s != "" {
-				if uid, err := uuid.Parse(s); err == nil {
-					f.ExcludeTags = append(f.ExcludeTags, uid)
-				}
-			}
-		}
-	}
-	if v := q.Get("include_gear"); v != "" {
-		for s := range strings.SplitSeq(v, ",") {
-			if s = strings.TrimSpace(s); s != "" {
-				if uid, err := uuid.Parse(s); err == nil {
-					f.IncludeGear = append(f.IncludeGear, uid)
-				}
-			}
-		}
-	}
-	if v := q.Get("exclude_gear"); v != "" {
-		for s := range strings.SplitSeq(v, ",") {
-			if s = strings.TrimSpace(s); s != "" {
-				if uid, err := uuid.Parse(s); err == nil {
-					f.ExcludeGear = append(f.ExcludeGear, uid)
-				}
-			}
-		}
-	}
+	// The statistics ignore ids that are invalid.
+	f.IncludeTags, _ = httputil.ParseUUIDs(q.Get("include_tags"))
+	f.ExcludeTags, _ = httputil.ParseUUIDs(q.Get("exclude_tags"))
+	f.IncludeGear, _ = httputil.ParseUUIDs(q.Get("include_gear"))
+	f.ExcludeGear, _ = httputil.ParseUUIDs(q.Get("exclude_gear"))
 
 	return f
 }
