@@ -728,6 +728,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Library folder names are compared regardless of case and Unicode form and cannot use folders reserved for other data. Existing names stay valid.
 - Deleting an activity now also deletes earlier versions of its original file.
 - A governance binding made by someone who manages a place, region or collection without owning it gives the roles of its scope at most the rights the owner gave that manager, without the right to manage roles, and only while the owner's grant lasts. A role the owner grants later needs a new binding.
+- A governance scope with a validity period gives rights and can be managed only within that period, like the roles and bindings in it.
 
 ---
 
