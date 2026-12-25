@@ -2192,6 +2192,58 @@
         "enableLibrarySyncAutoImport": "Library Sync Auto-Import aktivieren",
         "enableTimescaleCompression": "TimescaleDB-Kompression aktivieren",
         "selfService": "Self-Service"
+      },
+      "encryption": {
+        "title": "Verschlüsselung",
+        "description": "Skadia speichert Passwörter und API-Schlüssel nur verschlüsselt. Sind sie in fremde Hände geraten, hilft kein neuer Schlüssel für die Verschlüsselung: Erneuere sie beim jeweiligen Anbieter.",
+        "loadFailed": "Der Stand der Verschlüsselung konnte nicht geladen werden.",
+        "noKey": "Es ist kein Schlüssel zum Speichern gesetzt. Skadia kann keine Passwörter und API-Schlüssel speichern. Setze ENCRYPTION_KEY und starte Skadia neu.",
+        "upToDate": "Alle lesbaren Passwörter und API-Schlüssel sind mit dem aktuellen Schlüssel gespeichert.",
+        "converting_one": "Skadia stellt {{count}} Wert innerhalb der nächsten zehn Minuten auf den aktuellen Schlüssel um.",
+        "converting_other": "Skadia stellt {{count}} Werte innerhalb der nächsten zehn Minuten auf den aktuellen Schlüssel um.",
+        "failing_one": "{{count}} Wert konnte noch nicht auf den aktuellen Schlüssel umgestellt werden. Skadia versucht es nach zehn Minuten wieder. Den Grund nennt das Server-Log.",
+        "failing_other": "{{count}} Werte konnten noch nicht auf den aktuellen Schlüssel umgestellt werden. Skadia versucht es nach zehn Minuten wieder. Den Grund nennt das Server-Log.",
+        "failed_one": "{{count}} Wert konnte nicht auf den aktuellen Schlüssel umgestellt werden. Den Grund nennt das Server-Log. Behebe ihn und starte Skadia neu.",
+        "failed_other": "{{count}} Werte konnten nicht auf den aktuellen Schlüssel umgestellt werden. Den Grund nennt das Server-Log. Behebe ihn und starte Skadia neu.",
+        "restartNeeded_one": "{{count}} Wert ist noch nicht mit dem aktuellen Schlüssel gespeichert. Starte Skadia neu, damit es ihn umstellt. Laufen mehrere Server, muss der aktuelle Schlüssel auf allen derselbe sein.",
+        "restartNeeded_other": "{{count}} Werte sind noch nicht mit dem aktuellen Schlüssel gespeichert. Starte Skadia neu, damit es sie umstellt. Laufen mehrere Server, muss der aktuelle Schlüssel auf allen derselbe sein.",
+        "currentKey": "Aktueller Schlüssel",
+        "currentKeyRepeated": "Derselbe Schlüssel steht in mehreren Variablen. ENCRYPTION_KEY genügt, die anderen Einträge kannst du entfernen.",
+        "earlierKeys": "Weitere Schlüssel in der Konfiguration",
+        "position": "(Nr. {{position}})",
+        "keyInUse_one": "{{count}} Wert braucht diesen Schlüssel noch. Entferne ihn nicht.",
+        "keyInUse_other": "{{count}} Werte brauchen diesen Schlüssel noch. Entferne ihn nicht.",
+        "keyMaybeInUse_one": "Kein lesbarer Wert nutzt diesen Schlüssel. Lass ihn noch stehen: Skadia prüft zehn Minuten nach dem Start noch einmal.",
+        "keyMaybeInUse_other": "Kein lesbarer Wert nutzt diese Schlüssel. Lass sie noch stehen: Skadia prüft zehn Minuten nach dem Start noch einmal.",
+        "keyUnused_one": "Kein lesbarer Wert nutzt diesen Schlüssel. Wenn du ihn nicht gerade neu einführst und der Wechsel auf allen Servern abgeschlossen ist, kannst du ihn entfernen. War er früher in Gebrauch, bewahre ihn bei deinen Sicherungen auf: Ältere Sicherungen sind nur mit ihm lesbar.",
+        "keyUnused_other": "Kein lesbarer Wert nutzt diese Schlüssel. Wenn du sie nicht gerade neu einführst und der Wechsel auf allen Servern abgeschlossen ist, kannst du sie entfernen. Waren sie früher in Gebrauch, bewahre sie bei deinen Sicherungen auf: Ältere Sicherungen sind nur mit ihnen lesbar.",
+        "unusable": "Nicht lesbar",
+        "addMissingKey": "Hast du den fehlenden Schlüssel noch, trage ihn in {{variable}} ein und starte Skadia neu.",
+        "otherwiseReenter": "Sonst müssen die Werte neu eingetragen werden.",
+        "reasons": {
+          "noKey_one": "{{count}} Wert ist mit einem Schlüssel gespeichert, der nicht in der Konfiguration steht, oder beschädigt.",
+          "noKey_other": "{{count}} Werte sind mit einem Schlüssel gespeichert, der nicht in der Konfiguration steht, oder beschädigt.",
+          "misplaced_one": "{{count}} Wert gehört an eine andere Stelle oder ist beschädigt.",
+          "misplaced_other": "{{count}} Werte gehören an eine andere Stelle oder sind beschädigt.",
+          "noAddress_one": "Bei {{count}} Modell fehlt die Adresse, für die der API-Schlüssel eingetragen wurde.",
+          "noAddress_other": "Bei {{count}} Modellen fehlt die Adresse, für die der API-Schlüssel eingetragen wurde."
+        },
+        "stores": {
+          "server_settings": "Zugangsdaten für E-Mail und Social Login",
+          "map_layers": "Schlüssel gemeinsamer Karten-Layer",
+          "user_map_layers": "Schlüssel eigener Karten",
+          "llm_system_config": "API-Schlüssel der KI-Modelle",
+          "komoot_credentials": "Komoot-Passwörter",
+          "email_outbox": "E-Mails in der Warteschlange"
+        },
+        "reenter": {
+          "server_settings": "Trage sie auf dieser Seite neu ein.",
+          "map_layers": "Trage sie unter „Karten-Layer“ neu ein.",
+          "user_map_layers": "Wer die Karte angelegt hat, muss den Schlüssel dort neu eintragen.",
+          "llm_system_config": "Trage sie unter „KI & ML“ neu ein.",
+          "komoot_credentials": "Die Betroffenen müssen sich beim Import neu bei Komoot anmelden.",
+          "email_outbox": "Skadia kann diese E-Mails so nicht senden. Nach einiger Zeit verfallen sie von selbst."
+        }
       }
     },
     "adminSystemStatus": {

@@ -23,7 +23,7 @@ const (
 // unreadable when one of its fields changes. That includes the form in which a
 // caller writes an address or a name, and it means that a migration must not
 // copy or rename such rows. Only this package makes bindings, so all places
-// with encrypted values are listed here.
+// with encrypted values are listed here. Package reencrypt has their columns.
 type Binding struct{ fields []string }
 
 // Setting is the place of a server setting.

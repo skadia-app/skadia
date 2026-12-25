@@ -26,6 +26,9 @@ var (
 	// ErrUnreadable is returned for a value that no key can decrypt at its place:
 	// it was encrypted with another key, belongs elsewhere or is damaged.
 	ErrUnreadable = errors.New("stored value cannot be decrypted")
+	// ErrMisplaced is the ErrUnreadable of a value whose key is known: it belongs
+	// to another place or is damaged.
+	ErrMisplaced = fmt.Errorf("%w at this place", ErrUnreadable)
 )
 
 // boundPrefix starts a value of the form "v2:<key ID>:<base64>". The older
@@ -75,7 +78,17 @@ type Ring struct {
 	read    []*key
 }
 
+// Variable names a key of the configuration.
+type Variable struct {
+	Name string `json:"name"`
+	// Position is the place of the key in ENCRYPTION_KEY_PREVIOUS, counted from 1.
+	Position int `json:"position,omitempty"`
+}
+
 type key struct {
+	// variables are all that hold this key.
+	variables []Variable
+
 	hex    string
 	secret []byte
 	id     string
@@ -86,27 +99,29 @@ type key struct {
 // key.
 func NewRing(keys Keys) (*Ring, error) {
 	ring := &Ring{}
-	add := func(variable, value string) (*key, error) {
+	add := func(value string, variable Variable) (*key, error) {
 		if value == "" {
 			return nil, nil
 		}
 		parsed, err := newKey(value)
 		if err != nil {
-			return nil, fmt.Errorf("%s %w", variable, err)
+			return nil, fmt.Errorf("%s %w", variable.Name, err)
 		}
 		if i := slices.IndexFunc(ring.read, func(k *key) bool { return k.id == parsed.id }); i >= 0 {
+			ring.read[i].variables = append(ring.read[i].variables, variable)
 			return ring.read[i], nil
 		}
+		parsed.variables = []Variable{variable}
 		ring.read = append(ring.read, parsed)
 		return parsed, nil
 	}
 
 	var err error
-	if ring.current, err = add("ENCRYPTION_KEY", keys.Current); err != nil {
+	if ring.current, err = add(keys.Current, Variable{Name: "ENCRYPTION_KEY"}); err != nil {
 		return nil, err
 	}
-	for _, value := range keys.Previous {
-		if _, err := add("ENCRYPTION_KEY_PREVIOUS", value); err != nil {
+	for i, value := range keys.Previous {
+		if _, err := add(value, Variable{Name: "ENCRYPTION_KEY_PREVIOUS", Position: i + 1}); err != nil {
 			return nil, err
 		}
 	}
@@ -117,7 +132,7 @@ func NewRing(keys Keys) (*Ring, error) {
 		{"LLM_ENCRYPTION_KEY", keys.LLM},
 		{"KOMOOT_ENCRYPTION_KEY", keys.Komoot},
 	} {
-		older, err := add(variable.name, variable.value)
+		older, err := add(variable.value, Variable{Name: variable.name})
 		if err != nil {
 			return nil, err
 		}
@@ -176,46 +191,87 @@ func (r *Ring) Seal(place Binding, plaintext string) (string, error) {
 		return "", fmt.Errorf("generate nonce: %w", err)
 	}
 	sealed := r.current.aead.Seal(nonce, nonce, []byte(plaintext), place.additionalData())
-	return boundPrefix + r.current.id + ":" + base64.StdEncoding.EncodeToString(sealed), nil
+	return r.CurrentPrefix() + base64.StdEncoding.EncodeToString(sealed), nil
 }
 
 // Open decrypts the value stored at the place.
 func (r *Ring) Open(place Binding, stored string) (string, error) {
+	plaintext, _, err := r.open(place, stored)
+	return plaintext, err
+}
+
+// KeyOf returns the key that decrypts the value stored at the place, as its index
+// in Keys.
+func (r *Ring) KeyOf(place Binding, stored string) (int, error) {
+	_, found, err := r.open(place, stored)
+	return found, err
+}
+
+// ConfiguredKey describes a key without giving it away.
+type ConfiguredKey struct {
+	Variables []Variable
+	// Current is the key that values are stored with.
+	Current bool
+}
+
+// Keys lists the configured keys.
+func (r *Ring) Keys() []ConfiguredKey {
+	if r == nil {
+		return nil
+	}
+	keys := make([]ConfiguredKey, len(r.read))
+	for i, k := range r.read {
+		keys[i] = ConfiguredKey{Variables: slices.Clone(k.variables), Current: k == r.current}
+	}
+	return keys
+}
+
+// CurrentPrefix is what the values start with that Seal returns, empty when
+// nothing can be stored.
+func (r *Ring) CurrentPrefix() string {
+	if !r.CanSeal() {
+		return ""
+	}
+	return boundPrefix + r.current.id + ":"
+}
+
+// open returns the value with the index of its key.
+func (r *Ring) open(place Binding, stored string) (string, int, error) {
 	if place.store() == "" {
-		return "", errors.New("an encrypted value needs a place")
+		return "", 0, errors.New("an encrypted value needs a place")
 	}
 	if !r.CanOpen() {
-		return "", ErrNoKey
+		return "", 0, ErrNoKey
 	}
 	if bound, ok := strings.CutPrefix(stored, boundPrefix); ok {
 		return r.openBound(place, bound)
 	}
 	// The older format names neither key nor place.
-	for _, k := range r.read {
+	for i, k := range r.read {
 		if plaintext, err := crypto.Decrypt(stored, k.hex); err == nil {
-			return plaintext, nil
+			return plaintext, i, nil
 		}
 	}
-	return "", ErrUnreadable
+	return "", 0, ErrUnreadable
 }
 
-func (r *Ring) openBound(place Binding, bound string) (string, error) {
+func (r *Ring) openBound(place Binding, bound string) (string, int, error) {
 	id, encoded, _ := strings.Cut(bound, ":")
 	i := slices.IndexFunc(r.read, func(k *key) bool { return k.id == id })
 	if i < 0 {
-		return "", ErrUnreadable
+		return "", 0, ErrUnreadable
 	}
 	aead := r.read[i].aead
 	sealed, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil || len(sealed) < aead.NonceSize() {
-		return "", ErrUnreadable
+		return "", 0, ErrMisplaced
 	}
 	nonce, ciphertext := sealed[:aead.NonceSize()], sealed[aead.NonceSize():]
 	plaintext, err := aead.Open(nil, nonce, ciphertext, place.additionalData())
 	if err != nil {
-		return "", ErrUnreadable
+		return "", 0, ErrMisplaced
 	}
-	return string(plaintext), nil
+	return string(plaintext), i, nil
 }
 
 // Derive returns 32 bytes for another purpose than encrypting stored values.

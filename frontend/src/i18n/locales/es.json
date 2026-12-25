@@ -2192,6 +2192,58 @@
         "enableLibrarySyncAutoImport": "Activar Library Sync Auto-Import",
         "enableTimescaleCompression": "Activar compresión TimescaleDB",
         "selfService": "Self-Service"
+      },
+      "encryption": {
+        "title": "Cifrado",
+        "description": "Skadia guarda las contraseñas y claves API solo cifradas. Si se han filtrado, una nueva clave de cifrado no basta: renuévalas en el proveedor.",
+        "loadFailed": "No se pudo cargar el estado del cifrado.",
+        "noKey": "No hay ninguna clave para guardar. Skadia no puede guardar contraseñas ni claves API. Define ENCRYPTION_KEY y reinicia Skadia.",
+        "upToDate": "Todas las contraseñas y claves API legibles están guardadas con la clave actual.",
+        "converting_one": "Skadia pasa {{count}} valor a la clave actual en los próximos diez minutos.",
+        "converting_other": "Skadia pasa {{count}} valores a la clave actual en los próximos diez minutos.",
+        "failing_one": "{{count}} valor aún no se ha podido pasar a la clave actual. Skadia lo intenta de nuevo después de diez minutos. El motivo está en el registro del servidor.",
+        "failing_other": "{{count}} valores aún no se han podido pasar a la clave actual. Skadia lo intenta de nuevo después de diez minutos. El motivo está en el registro del servidor.",
+        "failed_one": "{{count}} valor no se ha podido pasar a la clave actual. El motivo está en el registro del servidor. Soluciona el problema y reinicia Skadia.",
+        "failed_other": "{{count}} valores no se han podido pasar a la clave actual. El motivo está en el registro del servidor. Soluciona el problema y reinicia Skadia.",
+        "restartNeeded_one": "{{count}} valor aún no está guardado con la clave actual. Reinicia Skadia para que lo convierta. Si hay varios servidores en marcha, la clave actual debe ser la misma en todos.",
+        "restartNeeded_other": "{{count}} valores aún no están guardados con la clave actual. Reinicia Skadia para que los convierta. Si hay varios servidores en marcha, la clave actual debe ser la misma en todos.",
+        "currentKey": "Clave actual",
+        "currentKeyRepeated": "Varias variables contienen esta clave. ENCRYPTION_KEY basta, puedes quitar las demás entradas.",
+        "earlierKeys": "Otras claves en la configuración",
+        "position": "(n.º {{position}})",
+        "keyInUse_one": "{{count}} valor aún necesita esta clave. No la quites.",
+        "keyInUse_other": "{{count}} valores aún necesitan esta clave. No la quites.",
+        "keyMaybeInUse_one": "Ningún valor legible usa esta clave. Déjala por ahora: Skadia lo comprueba otra vez diez minutos después del inicio.",
+        "keyMaybeInUse_other": "Ningún valor legible usa estas claves. Déjalas por ahora: Skadia lo comprueba otra vez diez minutos después del inicio.",
+        "keyUnused_one": "Ningún valor legible usa esta clave. Si no la estás introduciendo ahora, puedes quitarla cuando el cambio haya terminado en todos los servidores. Si se usó antes, guárdala junto a tus copias de seguridad: las más antiguas solo se pueden leer con ella.",
+        "keyUnused_other": "Ningún valor legible usa estas claves. Si no las estás introduciendo ahora, puedes quitarlas cuando el cambio haya terminado en todos los servidores. Si se usaron antes, guárdalas junto a tus copias de seguridad: las más antiguas solo se pueden leer con ellas.",
+        "unusable": "No se pueden leer",
+        "addMissingKey": "Si aún tienes la clave que falta, añádela a {{variable}} y reinicia Skadia.",
+        "otherwiseReenter": "De lo contrario, hay que introducir los valores de nuevo.",
+        "reasons": {
+          "noKey_one": "{{count}} valor está guardado con una clave que no está en la configuración, o está dañado.",
+          "noKey_other": "{{count}} valores están guardados con una clave que no está en la configuración, o están dañados.",
+          "misplaced_one": "{{count}} valor pertenece a otro lugar o está dañado.",
+          "misplaced_other": "{{count}} valores pertenecen a otro lugar o están dañados.",
+          "noAddress_one": "A {{count}} modelo le falta la dirección para la que se introdujo su clave API.",
+          "noAddress_other": "A {{count}} modelos les falta la dirección para la que se introdujo su clave API."
+        },
+        "stores": {
+          "server_settings": "Credenciales de e-mail y Social Login",
+          "map_layers": "Claves de capas del mapa compartidas",
+          "user_map_layers": "Claves de mapas propios",
+          "llm_system_config": "Claves API de los modelos de IA",
+          "komoot_credentials": "Contraseñas de Komoot",
+          "email_outbox": "E-mails en cola"
+        },
+        "reenter": {
+          "server_settings": "Introdúcelas de nuevo en esta página.",
+          "map_layers": "Introdúcelas de nuevo en «Capas del mapa».",
+          "user_map_layers": "Quien creó el mapa tiene que introducir allí la clave de nuevo.",
+          "llm_system_config": "Introdúcelas de nuevo en «AI & ML».",
+          "komoot_credentials": "Las personas afectadas tienen que volver a iniciar sesión en Komoot al importar.",
+          "email_outbox": "Skadia no puede enviar estos e-mails tal como están. Caducan por sí solos al cabo de un tiempo."
+        }
       }
     },
     "adminSystemStatus": {

@@ -278,3 +278,40 @@ func TestRing_Derive(t *testing.T) {
 		}
 	}
 }
+
+func TestRing_KeyOf(t *testing.T) {
+	ring := ringOf(t, Keys{Current: hexKey("01"), Previous: []string{hexKey("02"), hexKey("AB")}, LLM: hexKey("ab"), Komoot: hexKey("01")})
+	want := []ConfiguredKey{
+		{Variables: []Variable{{Name: "ENCRYPTION_KEY"}, {Name: "KOMOOT_ENCRYPTION_KEY"}}, Current: true},
+		{Variables: []Variable{{Name: "ENCRYPTION_KEY_PREVIOUS", Position: 1}}},
+		{Variables: []Variable{{Name: "ENCRYPTION_KEY_PREVIOUS", Position: 2}, {Name: "LLM_ENCRYPTION_KEY"}}},
+	}
+	if got := ring.Keys(); !slices.EqualFunc(got, want, func(a, b ConfiguredKey) bool {
+		return a.Current == b.Current && slices.Equal(a.Variables, b.Variables)
+	}) {
+		t.Errorf("keys %+v, want %+v", got, want)
+	}
+	place := KomootPassword(user)
+	for i, pair := range []string{"01", "02", "ab"} {
+		bound := seal(t, ringOf(t, Keys{Current: hexKey(pair)}), place, "secret")
+		for _, stored := range []string{bound, sealOlder(t, hexKey(pair), "secret")} {
+			if got, err := ring.KeyOf(place, stored); err != nil || got != i {
+				t.Errorf("key %s: got %d, %v", pair, got, err)
+			}
+		}
+		if strings.HasPrefix(bound, ring.CurrentPrefix()) != (i == 0) {
+			t.Errorf("key %s: stored as %q, the current prefix is %q", pair, bound, ring.CurrentPrefix())
+		}
+		if _, err := ring.KeyOf(KomootPassword(otherUser), bound); !errors.Is(err, ErrMisplaced) || !errors.Is(err, ErrUnreadable) {
+			t.Errorf("key %s at another place: %v", pair, err)
+		}
+	}
+	for _, stored := range []string{seal(t, ringOf(t, Keys{Current: hexKey("03")}), place, "secret"), sealOlder(t, hexKey("03"), "secret")} {
+		if _, err := ring.KeyOf(place, stored); !errors.Is(err, ErrUnreadable) || errors.Is(err, ErrMisplaced) {
+			t.Errorf("unknown key: %v", err)
+		}
+	}
+	if none := ringOf(t, Keys{}); none.Keys() != nil || none.CurrentPrefix() != "" || ringOf(t, Keys{Previous: []string{hexKey("01")}}).CurrentPrefix() != "" {
+		t.Error("a ring that stores nothing has a prefix")
+	}
+}

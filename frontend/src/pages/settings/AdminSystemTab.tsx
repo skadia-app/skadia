@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { ADMIN_SETTINGS_KEY } from '@/lib/queryKeys'
+import { ADMIN_ENCRYPTION_KEY, ADMIN_SETTINGS_KEY } from '@/lib/queryKeys'
 import { getAdminSettings } from '@/api/adminSettings'
 import { isSmtpDeliveryConfigured } from './admin-system/settingsValues'
 import { AdminSettingsContext } from './admin-system/controls'
@@ -9,6 +9,7 @@ import { EmailTemplatesSection } from './admin-system/EmailTemplatesSection'
 import { RegistrationSection } from './admin-system/RegistrationSection'
 import { SocialLoginSection } from './admin-system/SocialLoginSection'
 import { FilesystemSection } from './admin-system/FilesystemSection'
+import { EncryptionSection } from './admin-system/EncryptionSection'
 
 export default function AdminSystemTab() {
   const { t } = useTranslation()
@@ -26,6 +27,7 @@ export default function AdminSystemTab() {
   })
 
   function handleSaved() {
+    void queryClient.invalidateQueries({ queryKey: ADMIN_ENCRYPTION_KEY })
     return queryClient.invalidateQueries({ queryKey: ADMIN_SETTINGS_KEY })
   }
 
@@ -70,6 +72,7 @@ export default function AdminSystemTab() {
         <RegistrationSection settings={settings ?? null} smtpConfigured={smtpConfigured} onSaved={handleSaved} />
         <SocialLoginSection settings={settings ?? null} onSaved={handleSaved} />
         <FilesystemSection settings={settings ?? null} onSaved={handleSaved} />
+        <EncryptionSection />
       </div>
     </AdminSettingsContext.Provider>
   )

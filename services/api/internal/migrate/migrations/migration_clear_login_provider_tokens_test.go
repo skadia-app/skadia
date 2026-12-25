@@ -3,7 +3,13 @@ package migrations_test
 import "testing"
 
 func TestMigration_ClearLoginProviderTokens_KeepsTheLink(t *testing.T) {
-	up, _ := migrationSQLFilesByTopic(t, "clear_login_provider_tokens")
+	for _, topic := range []string{"clear_login_provider_tokens", "clear_late_login_provider_tokens"} {
+		t.Run(topic, func(t *testing.T) { testClearsLoginProviderTokens(t, topic) })
+	}
+}
+
+func testClearsLoginProviderTokens(t *testing.T, topic string) {
+	up, _ := migrationSQLFilesByTopic(t, topic)
 	tx := recordingsViewTx(t)
 	userID := recordingsViewUser(t, tx)
 	recordingsViewExec(t, tx, `

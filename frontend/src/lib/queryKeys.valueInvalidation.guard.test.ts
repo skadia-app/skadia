@@ -311,6 +311,7 @@ const UNAFFECTED: Record<string, string[]> = {
     'admin-email-templates',
     'admin-library-settings',
     'admin-map-layers',
+    'admin-encryption',
     'admin-settings',
     'admin-storage-dashboard',
     'admin-system-status',

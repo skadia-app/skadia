@@ -3,6 +3,9 @@ import type { QueryClient } from '@tanstack/react-query'
 /** Query key of the admin settings, shared by the settings pages and the dialogs that read or change a setting. */
 export const ADMIN_SETTINGS_KEY = ['admin-settings'] as const
 
+/** Query key of the keys that the stored passwords and API keys need. */
+export const ADMIN_ENCRYPTION_KEY = ['admin-encryption'] as const
+
 /** Equipment reads outside the workshop that show usage, costs, state or assignments. */
 export const GEAR_READ_KEYS = [
   'gear',

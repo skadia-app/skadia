@@ -114,6 +114,7 @@ admin         GET    /api/v1/admin/dem-status
 admin         GET    /api/v1/admin/dem/status
 admin         GET    /api/v1/admin/email/templates
 admin         GET    /api/v1/admin/email/templates/{key}
+admin         GET    /api/v1/admin/encryption
 admin         GET    /api/v1/admin/geodata/areas
 admin         GET    /api/v1/admin/geodata/catalog
 admin         GET    /api/v1/admin/geodata/defaults
