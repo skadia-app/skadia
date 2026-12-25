@@ -6,9 +6,9 @@ package handler
 //
 // What is being tested:
 //
-//	TestRecomputeEffortsForActivity_NoDuplicatesAcrossSegments (R3-1 + R4-2)
+//	TestMatchActivitySegments_NoDuplicatesAcrossSegments (R3-1 + R4-2)
 //	  Inserts a minimal activity with a real GPS stream traversing two
-//	  overlapping test segments.  Calls RecomputeEffortsForActivity and
+//	  overlapping test segments.  Calls MatchActivitySegments and
 //	  verifies that each (segment_id, activity_id) ends up with at most 1
 //	  effort row — no cross-segment duplication from the O(N) batched path.
 //
@@ -27,8 +27,8 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-// TestRecomputeEffortsForActivity_NoDuplicatesAcrossSegments verifies that
-// RecomputeEffortsForActivity (R4-2 O(N) path) does not produce duplicate
+// TestMatchActivitySegments_NoDuplicatesAcrossSegments verifies that
+// MatchActivitySegments (R4-2 O(N) path) does not produce duplicate
 // effort rows for any (segment_id, activity_id) pair.
 //
 // Setup: two segments with identical tracks (LINESTRING 16.361 48.201 →
@@ -36,7 +36,7 @@ import (
 // points that traverses both segments.  matchSegments is expected to
 // return one effort per segment (same geometry → both matched).
 //
-// Invariant under test: after RecomputeEffortsForActivity, each
+// Invariant under test: after MatchActivitySegments, each
 // (segment_id, activity_id) has ≤1 row in segment_efforts.
 //
 //	Pre-fix R3-1 (no SegmentID filter in recomputeSegmentEffortsForActivity):
@@ -46,11 +46,10 @@ import (
 //	GPS-stream work repeated per segment) — no DB correctness bug, but the
 //	per-segment INSERT was still sourced from the correctly-filtered slice,
 //	so this test also guards against any regression in effort distribution.
-func TestRecomputeEffortsForActivity_NoDuplicatesAcrossSegments(t *testing.T) {
+func TestMatchActivitySegments_NoDuplicatesAcrossSegments(t *testing.T) {
 	pool := fusionTestPool(t) // skips if TEST_DATABASE_URL is not set
 	ctx := context.Background()
 	db := &database.DB{Pool: pool}
-	h := &Handler{DB: db}
 	userID := insertTestUser(t, pool)
 
 	// Insert a minimal activity (sport_type=cycling, required by GetSpatialCandidateSegments
@@ -119,7 +118,7 @@ func TestRecomputeEffortsForActivity_NoDuplicatesAcrossSegments(t *testing.T) {
 	seg2ID, seg2VersionID := insertTestSegment("r3-1-seg-B")
 
 	// Pre-seed one legacy effort per segment (simulates existing DB state before recompute).
-	// RecomputeEffortsForActivity DELETEs these and replaces them with GPS-matched efforts.
+	// MatchActivitySegments DELETEs these and replaces them with GPS-matched efforts.
 	startedAt := time.Date(2024, 3, 1, 9, 0, 0, 0, time.UTC)
 	for _, pair := range []struct{ segID, segVersionID string }{
 		{seg1ID, seg1VersionID},
@@ -156,7 +155,7 @@ func TestRecomputeEffortsForActivity_NoDuplicatesAcrossSegments(t *testing.T) {
 		t.Fatalf("pre-seed: want 1 effort for seg2, got %d", n)
 	}
 
-	// RecomputeEffortsForActivity calls matchSegments ONCE for the activity,
+	// MatchActivitySegments calls matchSegments ONCE for the activity,
 	// groups efforts by segment_id, then applies a per-segment transactional
 	// DELETE + INSERT.  With the real GPS stream the matcher should produce one
 	// effort per segment (both have the same LINESTRING, both get traversed).
@@ -166,8 +165,8 @@ func TestRecomputeEffortsForActivity_NoDuplicatesAcrossSegments(t *testing.T) {
 	// Pre-fix R4-2 scenario (O(N²)): matchSegments ran N times, but the
 	// INSERT-slice was still filtered (R3-1 already applied), so no correctness
 	// regression in that dimension — both are guarded by the ≤1 assertion below.
-	if err := h.RecomputeEffortsForActivity(ctx, actID, userID); err != nil {
-		t.Fatalf("RecomputeEffortsForActivity: %v", err)
+	if err := MatchActivitySegments(ctx, db, actID, userID); err != nil {
+		t.Fatalf("MatchActivitySegments: %v", err)
 	}
 
 	// After recompute: pre-seeded efforts were DELETEd; GPS-matched efforts were
@@ -260,11 +259,10 @@ func TestMatchActivitySegmentsIsIdempotentForRepeatedRuns(t *testing.T) {
 
 // A version that is not valid on the day of the activity takes no new effort,
 // and an effort left on it from before is retired.
-func TestRecomputeEffortsForActivityRetiresEffortOfFutureVersion(t *testing.T) {
+func TestMatchActivitySegmentsRetiresEffortOfFutureVersion(t *testing.T) {
 	pool := fusionTestPool(t)
 	ctx := context.Background()
 	db := &database.DB{Pool: pool}
-	h := &Handler{DB: db}
 	userID := insertTestUser(t, pool)
 
 	actID := insertMinimalActivity(t, db, userID)
@@ -319,8 +317,8 @@ func TestRecomputeEffortsForActivityRetiresEffortOfFutureVersion(t *testing.T) {
 		t.Fatalf("pre-seed segment_effort: %v", err)
 	}
 
-	if err := h.RecomputeEffortsForActivity(ctx, actID, userID); err != nil {
-		t.Fatalf("RecomputeEffortsForActivity: %v", err)
+	if err := MatchActivitySegments(ctx, db, actID, userID); err != nil {
+		t.Fatalf("MatchActivitySegments: %v", err)
 	}
 
 	var count int
