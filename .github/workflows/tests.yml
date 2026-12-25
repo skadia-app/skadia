@@ -644,6 +644,7 @@ jobs:
         run: |
           # bash -n reads one file per call.
           for script in scripts/setup.sh \
+              scripts/lib/setup/*.sh \
               scripts/init-garage.sh \
               scripts/setup_internal/test.sh \
               scripts/init_garage_internal/test.sh; do

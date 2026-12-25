@@ -167,11 +167,19 @@ func TestEnvVarSync_SecretsInSetupScript(t *testing.T) {
 		t.Fatalf("reading .env.example: %v", err)
 	}
 
-	setupData, err := os.ReadFile(filepath.Join(root, "scripts", "setup.sh"))
-	if err != nil {
-		t.Fatalf("reading scripts/setup.sh: %v", err)
+	setupFiles, err := filepath.Glob(filepath.Join(root, "scripts", "lib", "setup", "*.sh"))
+	if err != nil || len(setupFiles) == 0 {
+		t.Fatalf("listing scripts/lib/setup: %v (%d files)", err, len(setupFiles))
 	}
-	setupContent := string(setupData)
+	var setupText strings.Builder
+	for _, file := range append(setupFiles, filepath.Join(root, "scripts", "setup.sh")) {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatalf("reading %s: %v", file, err)
+		}
+		setupText.Write(data)
+	}
+	setupContent := setupText.String()
 
 	// Find non-commented lines that define a secret variable.
 	// Matches lines like:  VAR_NAME=  or  VAR_NAME=value
@@ -196,7 +204,7 @@ func TestEnvVarSync_SecretsInSetupScript(t *testing.T) {
 
 	if len(missing) > 0 {
 		t.Errorf("secrets in .env.example not handled by scripts/setup.sh.\n"+
-			"Add generation logic to setup.sh, or to userProvidedSecrets if user-supplied:\n  %s",
+			"Add generation logic to scripts/lib/setup, or to userProvidedSecrets if user-supplied:\n  %s",
 			strings.Join(missing, "\n  "))
 	}
 }
