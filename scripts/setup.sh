@@ -404,10 +404,19 @@ profile_list_append_missing() {
     fi
 }
 
+# render_garage_template TEMPLATE RPC_SECRET ADMIN_TOKEN — prints the rendered config.
+render_garage_template() {
+    local content
+    content="$(< "$1")"
+    content="${content//\$\{GARAGE_RPC_SECRET\}/$2}"
+    content="${content//\$\{GARAGE_ADMIN_TOKEN\}/$3}"
+    printf '%s\n' "$content"
+}
+
+# render_garage_config TEMPLATE TARGET — writes the config with the secrets in .env.
 render_garage_config() {
     local template="$1"
     local target="$2"
-    local content
     local rpc_secret
     local admin_token
     local tmpdir
@@ -415,12 +424,9 @@ render_garage_config() {
 
     rpc_secret="$(env_get "GARAGE_RPC_SECRET")"
     admin_token="$(env_get "GARAGE_ADMIN_TOKEN")"
-    content="$(< "$template")"
-    content="${content//\$\{GARAGE_RPC_SECRET\}/$rpc_secret}"
-    content="${content//\$\{GARAGE_ADMIN_TOKEN\}/$admin_token}"
     tmpdir="$(secure_env_tmp_dir_for_file "$target")"
     tmp="$tmpdir/garage.toml"
-    printf '%s\n' "$content" > "$tmp"
+    render_garage_template "$template" "$rpc_secret" "$admin_token" > "$tmp"
     chmod 0600 "$tmp"
     mv "$tmp" "$target"
     rmdir "$tmpdir" 2>/dev/null || rm -rf "$tmpdir"
@@ -430,15 +436,6 @@ render_garage_config() {
 # garage_toml_value FILE KEY — prints the quoted value of KEY = "..." in FILE.
 garage_toml_value() {
     awk -v key="$2" '$0 ~ "^" key "[[:space:]]*=" { sub(/^[^=]*=[[:space:]]*"/, ""); sub(/"[[:space:]]*$/, ""); print; exit }' "$1"
-}
-
-# render_garage_template TEMPLATE RPC_SECRET ADMIN_TOKEN — prints the rendered config.
-render_garage_template() {
-    local content
-    content="$(< "$1")"
-    content="${content//\$\{GARAGE_RPC_SECRET\}/$2}"
-    content="${content//\$\{GARAGE_ADMIN_TOKEN\}/$3}"
-    printf '%s\n' "$content"
 }
 
 # check_private_file FILE — stops a quiet run when others can read FILE, but does
