@@ -143,6 +143,28 @@ it('requires review for changed terms, not for a new version or file name', () =
   expect(() => check('1.1.0', 'chunk-B.js', '// no notice left')).toThrow(/sample/)
 })
 
+it('requires review when one of several files or copies loses its notice', () => {
+  const root = temp()
+  const copies = ['node_modules/sample', 'node_modules/other/node_modules/sample']
+  fs.mkdirSync(path.join(root, 'legal'))
+  fs.writeFileSync(path.join(root, 'legal/contributions.json'), JSON.stringify(copies))
+  const notice = '/** @license MIT */'
+  const reviewed = sha([sha(notice), sha(notice)].join())
+  fs.writeFileSync(
+    path.join(root, 'legal/markers.json'),
+    JSON.stringify(Object.fromEntries(copies.map(copy => [copy, reviewed]))),
+  )
+  const check = (without?: string) => {
+    const review = new Review()
+    for (const copy of copies)
+      for (const file of ['a.js', 'b.js'])
+        review.inspect(copy, '1.0.0', file, without === copy + '/' + file ? '' : notice)
+    review.check(root, copies)
+  }
+  check()
+  for (const copy of copies) expect(() => check(copy + '/b.js')).toThrow(copy)
+})
+
 it('requires review when the terms or the reviewed file of a package change', () => {
   const rule = { license: 'MIT', reason: 'Contains foreign code.', files: { LICENSE: sha('terms') }, hash: sha('code') }
   const terms = { label: 'LICENSE', value: 'terms' }

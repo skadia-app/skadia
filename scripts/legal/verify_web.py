@@ -21,11 +21,8 @@ FILES = {
     "license-text": "skadia-license.txt",
 }
 RESOURCES = {"font", "icon", "data"}
-REQUIRED_NOTICES = {
-    "echarts": {"NOTICE", "licenses/LICENSE-d3"},
-    "es-toolkit": {"NOTICE"},
-    "@protomaps/basemaps": {"LICENSE.md"},
-}
+# Packages without a license file, and the reviewed text that the build adds.
+SUPPLIED_TEXTS = {"@protomaps/basemaps": ("LICENSE.md", "basemaps.txt")}
 
 
 def require(condition, detail):
@@ -155,9 +152,10 @@ def check_inputs(root, by_id):
     check_assets(
         root / "basemap-assets", manifest["version"], json.loads(result.stdout)
     )
+    require(len(pins["pdfjs-dist"]) == 1, "several pdfjs-dist copies")
     check_assets(
         root / "assets/pdfjs",
-        lock["node_modules/pdfjs-dist"]["version"],
+        pins["pdfjs-dist"][0]["version"],
         read_json(LEGAL / "pdf-assets.json"),
     )
 
@@ -207,17 +205,20 @@ def check_packages(by_id, roots, lock):
 
 
 def check_notices(by_id, supplements, pins):
-    require(REQUIRED_NOTICES.keys() <= supplements.keys(), "missing package rules")
+    require(SUPPLIED_TEXTS.keys() <= supplements.keys(), "missing package rules")
     for carrier, rule in supplements.items():
+        files = dict(rule["files"])
+        if carrier in SUPPLIED_TEXTS:
+            label, name = SUPPLIED_TEXTS[carrier]
+            files[label] = digest((LEGAL / name).read_bytes())
         for pin in pins[carrier]:
             package = by_id[package_id(carrier, pin)]
             require(
                 package["kind"] == "package" and package["license"] == rule["license"],
                 carrier,
             )
-            texts = {ref["label"]: ref["hash"] for ref in package["texts"]}
-            require(REQUIRED_NOTICES.get(carrier, set()) <= texts.keys(), carrier)
-            require(rule["files"].items() <= texts.items(), carrier)
+            texts = sorted((ref["label"], ref["hash"]) for ref in package["texts"])
+            require(texts == sorted(files.items()), carrier)
 
 
 def expected_parts(supplements, pins, manifest, rules):
@@ -237,16 +238,17 @@ def expected_parts(supplements, pins, manifest, rules):
                 fingerprint = json_digest(
                     [pin["integrity"], rule["entry"], part["texts"]]
                 )
-                identity = json_digest(
-                    [part["name"], None, part["source"], fingerprint]
-                )
+                source = part["source"]
+                if source:
+                    source = source.replace("{version}", pin["version"])
+                identity = json_digest([part["name"], None, source, fingerprint])
                 yield (
                     identity,
                     parent,
                     part["kind"],
                     part["name"],
                     None,
-                    part["source"],
+                    source,
                     part["license"],
                     tuple(part["texts"].values()),
                 )

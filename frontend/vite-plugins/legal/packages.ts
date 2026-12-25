@@ -65,7 +65,7 @@ export function addPackages(catalog: Catalog, root: string, inputs: Set<string>,
   const legal = path.join(root, 'legal')
   const lock = JSON.parse(read(root, 'package-lock.json')).packages
   const supplements: Record<string, Supplement> = JSON.parse(
-    read(legal, 'supplements.json', '4ed7842a674e02b35652df6f21f5d96ac41698d6d89fc2eab1c1cb71a1b661fb'),
+    read(legal, 'supplements.json', 'bdcec82c38d17e8dee2a74ecaffe0aba3911f5035517419edfb78fe3ccf9d348'),
   )
   const embedded = new Embedded(legal)
   const roots = new Map<string, Set<string>>()
@@ -116,8 +116,10 @@ export function addPackages(catalog: Catalog, root: string, inputs: Set<string>,
         value: creditedText(legal, read(root, label), hash),
       }))
       const fingerprint = sha(JSON.stringify([pin.integrity, rule?.entry, part.texts]))
+      // Links into the package's own repository name the installed version.
+      const source = part.source?.replaceAll('{version}', pkgVersion)
       catalog.add(
-        { name: part.name, version: null, kind: part.kind, license: part.license, source: part.source ?? undefined },
+        { name: part.name, version: null, kind: part.kind, license: part.license, source },
         fingerprint,
         texts,
         id,
@@ -127,7 +129,7 @@ export function addPackages(catalog: Catalog, root: string, inputs: Set<string>,
       if (!isSourceEntry(entry)) continue
       const source = read(pkg, entry)
       const map = sourceMap(pkg, entry, source)
-      review.inspect(name, pkgVersion, entry, source, map)
+      review.inspect(key, pkgVersion, entry, source, map)
       if (map) embedded.inspect(catalog, id, map, name + '@' + pkgVersion, pin.integrity, entry)
     }
   }

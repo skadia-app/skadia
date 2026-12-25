@@ -139,7 +139,7 @@ class VerificationTests(unittest.TestCase):
             "name": "child",
             "license": "MIT",
             "kind": "embedded",
-            "source": None,
+            "source": "https://example.org/v{version}/child",
             "texts": {"legal/child.txt": text},
         }
         rule = {
@@ -166,15 +166,26 @@ class VerificationTests(unittest.TestCase):
                     component(name, kind, "v1"), id=key, license=license_name
                 )
             fingerprint = web.json_digest([integrity, "index.js", part["texts"]])
-            key = web.json_digest(["child", None, None, fingerprint])
+            source = f"https://example.org/v{version}/child"
+            key = web.json_digest(["child", None, source, fingerprint])
             items[key] = dict(
-                component("child", "embedded", None), id=key, carriers=[parent]
+                component("child", "embedded", None),
+                id=key,
+                carriers=[parent],
+                source=source,
             )
-            with patch.object(web, "REQUIRED_NOTICES", {}):
+            with patch.object(web, "SUPPLIED_TEXTS", {}):
                 web.check_notices(items, reviewed, pins)
-                changed = {"sample": dict(rule, files={"LICENSE": web.digest(b"x")})}
-                with self.assertRaises(ValueError):
-                    web.check_notices(items, changed, pins)
+                for files in ({}, {"LICENSE": web.digest(b"x")}):
+                    changed = {"sample": dict(rule, files=files)}
+                    with self.assertRaises(ValueError):
+                        web.check_notices(items, changed, pins)
+            supplied = {"sample": ("LICENSE.md", "basemaps.txt")}
+            with (
+                patch.object(web, "SUPPLIED_TEXTS", supplied),
+                self.assertRaises(ValueError),
+            ):
+                web.check_notices(items, reviewed, pins)
             web.check_parts(items, reviewed, pins, manifest, [])
             del items[key]
             with self.assertRaises(ValueError):
