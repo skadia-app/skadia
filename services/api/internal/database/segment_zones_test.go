@@ -75,32 +75,28 @@ func (f *segmentZoneFixture) changeCourse(t *testing.T, segmentID, actorID strin
 
 // movedCourse is a visible segment that led through the zone until its course
 // was changed.
-func (f *segmentZoneFixture) movedCourse(t *testing.T) (segmentID, firstVersionID, revisionID string) {
+func (f *segmentZoneFixture) movedCourse(t *testing.T) (segmentID, firstVersionID string) {
 	t.Helper()
 	segmentID = f.create(t, "public", segmentZoneInside)
 	firstVersionID = latestSegmentVersionID(t, f.db, segmentID)
-	revision, err := f.changeCourse(t, segmentID, f.ownerID, false, segmentZoneOutside, false)
-	if err != nil {
+	if _, err := f.changeCourse(t, segmentID, f.ownerID, false, segmentZoneOutside, false); err != nil {
 		t.Fatalf("move the course out of the zone: %v", err)
 	}
-	return segmentID, firstVersionID, revision.ID
+	return segmentID, firstVersionID
 }
 
 // expiredCourse is a public segment in the zone whose only version has ended.
 // A zone does not hide it: nobody sees a course.
-func (f *segmentZoneFixture) expiredCourse(t *testing.T) (segmentID, versionID, revisionID string) {
+func (f *segmentZoneFixture) expiredCourse(t *testing.T) (segmentID, versionID string) {
 	t.Helper()
 	segmentID = f.create(t, "public", segmentZoneInside)
 	dropSegmentZoneConfirmation(t, f.db, segmentID)
 	versionID = latestSegmentVersionID(t, f.db, segmentID)
 	from, until := time.Now().Add(-72*time.Hour), time.Now().Add(-48*time.Hour)
-	revision, err := f.db.UpdateSegmentVersionValidity(t.Context(), segmentID, versionID, f.ownerID, false, model.SegmentVersionValidityUpdate{
-		OperationID: uuid.NewString(), ValidFromAt: &from, ValidUntilAt: &until, Recalculate: true,
-	})
-	if err != nil {
+	if err := f.setValidity(t, segmentID, versionID, f.ownerID, false, &from, &until, false); err != nil {
 		t.Fatalf("end the only version: %v", err)
 	}
-	return segmentID, versionID, revision.ID
+	return segmentID, versionID
 }
 
 func (f *segmentZoneFixture) setValidity(t *testing.T, segmentID, versionID, actorID string, isAdmin bool, from, until *time.Time, confirmed bool) error {
@@ -249,7 +245,7 @@ func TestSegmentExposureAsksInPrivacyZone(t *testing.T) {
 			})
 		}},
 		{"earlier course applies again", func(t *testing.T) func(bool) (string, error) {
-			segmentID, firstVersionID, _ := f.movedCourse(t)
+			segmentID, firstVersionID := f.movedCourse(t)
 			dropSegmentZoneConfirmation(t, db, segmentID)
 			later := time.Now().Add(48 * time.Hour)
 			if err := f.setValidity(t, segmentID, latestSegmentVersionID(t, db, segmentID), ownerID, false, &later, nil, false); err != nil {
@@ -260,25 +256,10 @@ func TestSegmentExposureAsksInPrivacyZone(t *testing.T) {
 			})
 		}},
 		{"expired course applies again", func(t *testing.T) func(bool) (string, error) {
-			segmentID, versionID, _ := f.expiredCourse(t)
+			segmentID, versionID := f.expiredCourse(t)
 			return existing(segmentID, func(confirmed bool) error {
 				from := time.Now().Add(-72 * time.Hour)
 				return f.setValidity(t, segmentID, versionID, ownerID, false, &from, nil, confirmed)
-			})
-		}},
-		{"undo of the expiry", func(t *testing.T) func(bool) (string, error) {
-			segmentID, _, revisionID := f.expiredCourse(t)
-			return existing(segmentID, func(confirmed bool) error {
-				_, err := db.RollbackSegmentVersionRevision(t.Context(), segmentID, revisionID, ownerID, false, "undo", confirmed)
-				return err
-			})
-		}},
-		{"undo", func(t *testing.T) func(bool) (string, error) {
-			segmentID, _, revisionID := f.movedCourse(t)
-			dropSegmentZoneConfirmation(t, db, segmentID)
-			return existing(segmentID, func(confirmed bool) error {
-				_, err := db.RollbackSegmentVersionRevision(t.Context(), segmentID, revisionID, ownerID, false, "undo", confirmed)
-				return err
 			})
 		}},
 		{"course from a route", func(t *testing.T) func(bool) (string, error) {
@@ -392,11 +373,8 @@ func TestAdminMayNotExposeSegmentsOfOthers(t *testing.T) {
 			public := f.create(t, "public", track)
 			versionID := latestSegmentVersionID(t, db, public)
 			from := time.Now().Add(-48 * time.Hour)
-			revision, err := db.UpdateSegmentVersionValidity(t.Context(), public, versionID, f.ownerID, false, model.SegmentVersionValidityUpdate{
-				OperationID: uuid.NewString(), ValidFromAt: &from, Recalculate: true,
-			})
-			if err != nil {
-				t.Fatalf("UpdateSegmentVersionValidity: %v", err)
+			if err := f.setValidity(t, public, versionID, f.ownerID, false, &from, nil, false); err != nil {
+				t.Fatalf("set the start: %v", err)
 			}
 			steps := map[string]func() error{
 				"publish": func() error {
@@ -414,10 +392,6 @@ func TestAdminMayNotExposeSegmentsOfOthers(t *testing.T) {
 					return err
 				},
 				"validity": func() error { return f.setValidity(t, public, versionID, adminID, true, nil, nil, true) },
-				"undo": func() error {
-					_, err := db.RollbackSegmentVersionRevision(t.Context(), public, revision.ID, adminID, true, "undo", true)
-					return err
-				},
 			}
 			before := f.state(t)
 			for step, run := range steps {

@@ -13,7 +13,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
@@ -35,7 +34,6 @@ func newLapTestServer(t *testing.T) *lapTestServer {
 	r.Post("/api/v1/segments/lap-preview", h.PreviewLapCourse)
 	r.Put("/api/v1/segments/{id}", h.UpdateSegment)
 	r.Patch("/api/v1/segments/{id}/versions/{version_id}/geometry", h.UpdateSegmentVersionGeometry)
-	r.Post("/api/v1/segments/{id}/versions/revisions/{revision_id}/rollback", h.RollbackSegmentVersionRevision)
 	shutdown.Shutdown(time.Millisecond) // the tests run the backfill themselves
 	t.Cleanup(shutdown.Reset)
 	userID := insertTestUser(t, pool)
@@ -128,7 +126,7 @@ func (s *lapTestServer) stored(t *testing.T, segmentID string) (name, segmentTyp
 	return name, segmentType, meta, bidirectional
 }
 
-// Neither an earlier version nor a route can turn a segment into a lap course.
+// A new version from a route cannot turn a segment into a lap course.
 func TestLapTypeChangeCode_DB(t *testing.T) {
 	s := newLapTestServer(t)
 	routes := routePublicationRouter(s.h)
@@ -147,25 +145,8 @@ func TestLapTypeChangeCode_DB(t *testing.T) {
 		`"publish_policy":"new_version_same_course","compatibility_preset":"lap","operation_id":"lap-type-version",
 		"target_publication_id":"`+course.PublicationID+`","target_course_segment_id":"`+course.CourseSegmentID+`",
 		"target_course_segment_version_id":"`+course.CourseSegmentVersionID+`"`)
-
-	from := time.Date(2025, 7, 1, 0, 0, 0, 0, time.UTC)
-	revision, err := s.h.DB.UpdateSegmentVersionValidity(t.Context(), course.CourseSegmentID, course.CourseSegmentVersionID, s.userID, false,
-		model.SegmentVersionValidityUpdate{OperationID: "lap-type-validity", ValidFromAt: &from, Recalculate: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.pool.Exec(t.Context(), `
-		UPDATE segment_version_revisions SET before_snapshot = jsonb_set(before_snapshot, '{segment,segment_type}', '"lap"') WHERE id = $1`, revision.ID); err != nil {
-		t.Fatal(err)
-	}
-	rollback := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/segments/"+course.CourseSegmentID+"/versions/revisions/"+revision.ID+"/rollback", strings.NewReader(`{"reason":"undo"}`))
-	s.router.ServeHTTP(rollback, req.WithContext(withUserAndAdmin(req.Context(), s.userID, false)))
-
-	for name, rec := range map[string]*httptest.ResponseRecorder{"route": asLap, "rollback": rollback} {
-		if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), `"segment_type_change_unsupported"`) {
-			t.Errorf("%s = %d: %s", name, rec.Code, rec.Body.String())
-		}
+	if asLap.Code != http.StatusUnprocessableEntity || !strings.Contains(asLap.Body.String(), `"segment_type_change_unsupported"`) {
+		t.Errorf("new version as lap = %d: %s", asLap.Code, asLap.Body.String())
 	}
 }
 

@@ -407,23 +407,16 @@ func TestCheckpointCourseRejectsLineVersionWorkflows(t *testing.T) {
 	}
 }
 
-func TestCheckpointCourseRollbackRestoresControls(t *testing.T) {
+func TestCheckpointCourseValidityRebuildsProjections(t *testing.T) {
 	db, userID := activitiesParentTestDB(t)
-	ctx := context.Background()
-	radius := 30.0
-	future := time.Now().UTC().Add(24 * time.Hour)
-
+	ctx := t.Context()
 	course, err := db.CreateCheckpointCourse(ctx, userID, &model.CheckpointCourseCreate{
-		Name:       "checkpoint-rollback-controls",
+		Name:       "checkpoint-validity",
 		SportGroup: "bike",
 		Visibility: "private",
 		Controls: []model.CheckpointControl{
-			func() model.CheckpointControl {
-				c := checkpointPoint(0, model.CheckpointControlStart, 8.000, 49.000, radius)
-				c.Label = "before"
-				return c
-			}(),
-			checkpointPoint(1, model.CheckpointControlFinish, 8.020, 49.020, radius),
+			checkpointPoint(0, model.CheckpointControlStart, 8.000, 49.000, 30),
+			checkpointPoint(1, model.CheckpointControlFinish, 8.020, 49.020, 30),
 		},
 	})
 	if err != nil {
@@ -432,34 +425,40 @@ func TestCheckpointCourseRollbackRestoresControls(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM segments WHERE id = $1`, course.ID)
 	})
+	for _, sql := range []string{
+		`DELETE FROM checkpoint_course_projection WHERE segment_id = $1`,
+		`DELETE FROM target_course_eligibility_projection WHERE target_kind = 'segment' AND target_id = $1`,
+	} {
+		if _, err := db.Pool.Exec(ctx, sql, course.ID); err != nil {
+			t.Fatalf("clear projections: %v", err)
+		}
+	}
 
 	versionID := latestSegmentVersionID(t, db, course.ID)
+	until := time.Now().Add(24 * time.Hour)
 	revision, err := db.UpdateSegmentVersionValidity(ctx, course.ID, versionID, userID, false, model.SegmentVersionValidityUpdate{
-		OperationID:  "checkpoint-rollback-validity",
-		ValidFromAt:  nil,
-		ValidUntilAt: &future,
-		Recalculate:  true,
+		OperationID: "checkpoint-validity-" + course.ID, ValidUntilAt: &until, Recalculate: true,
 	})
 	if err != nil {
 		t.Fatalf("UpdateSegmentVersionValidity: %v", err)
 	}
-	if _, err := db.Pool.Exec(ctx, `
-		UPDATE course_version_controls
-		SET label = 'mutated'
-		WHERE segment_version_id = $1 AND sequence_index = 0
-	`, versionID); err != nil {
-		t.Fatalf("mutate checkpoint control: %v", err)
+	var after SegmentVersionSnapshot
+	if err := json.Unmarshal(revision.AfterSnapshot, &after); err != nil {
+		t.Fatalf("decode snapshot: %v", err)
 	}
-
-	if _, err := db.RollbackSegmentVersionRevision(ctx, course.ID, revision.ID, userID, false, "restore controls", false); err != nil {
-		t.Fatalf("RollbackSegmentVersionRevision: %v", err)
+	if len(after.Versions) != 1 || len(after.Versions[0].Controls) != 2 {
+		t.Fatalf("snapshot versions = %+v, want one with two controls", after.Versions)
 	}
-	controls, err := db.GetCheckpointControls(ctx, versionID)
-	if err != nil {
-		t.Fatalf("GetCheckpointControls: %v", err)
+	var controls, eligible int
+	if err := db.Pool.QueryRow(ctx, `
+		SELECT COALESCE((SELECT control_count FROM checkpoint_course_projection
+		                 WHERE segment_id = $1 AND active_segment_version_id = $2), 0),
+		       (SELECT COUNT(*) FROM target_course_eligibility_projection
+		        WHERE target_kind = 'segment' AND target_id = $1 AND target_version_id = $2)`, course.ID, versionID).Scan(&controls, &eligible); err != nil {
+		t.Fatalf("query projections: %v", err)
 	}
-	if len(controls) != 2 || controls[0].Label != "before" {
-		t.Fatalf("controls after rollback = %#v, want restored label", controls)
+	if controls != 2 || eligible == 0 {
+		t.Errorf("projections: %d controls, %d eligibility rows, want 2 and some", controls, eligible)
 	}
 }
 

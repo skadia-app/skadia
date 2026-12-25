@@ -31,8 +31,6 @@ func mountSegmentRoutes(r chi.Router, authRL *middleware.RateLimiter, h *handler
 		Patch("/segments/{id}/versions/{version_id}/geometry", h.UpdateSegmentVersionGeometry)
 	r.Get("/segments/{id}/versions/revisions", h.ListSegmentVersionRevisions)
 	r.Get("/segments/{id}/versions/revisions/{revision_id}", h.GetSegmentVersionRevision)
-	r.With(middleware.RateLimitPerUser(authRL, "segment-version:", 10.0/60, 3)).
-		Post("/segments/{id}/versions/revisions/{revision_id}/rollback", h.RollbackSegmentVersionRevision)
 	r.With(middleware.RateLimitPerUser(authRL, "segment-reverse:", 10.0/60, 3)).
 		Post("/segments/{id}/reverse", h.ReverseSegment)
 	r.Get("/segments/{id}/favorite", h.GetSegmentFavoriteStatus)

@@ -407,7 +407,7 @@ func (db *DB) createNewSegmentVersionWithPolicyTx(ctx context.Context, tx pgx.Tx
 	if err != nil {
 		return "", "", err
 	}
-	if _, err := insertSegmentVersionRevisionTx(ctx, tx, segmentID, actorUserID, operation, operation, before, after, nil, nil, nil, nil, operationID, inputHash, nil, beforeHash); err != nil {
+	if _, err := insertSegmentVersionRevisionTx(ctx, tx, segmentID, actorUserID, operation, operation, before, after, nil, nil, nil, operationID, inputHash, nil, beforeHash); err != nil {
 		return "", "", err
 	}
 	groupID, err := activeLeaderboardEquivalenceGroupTx(ctx, tx, segmentID, versionID)

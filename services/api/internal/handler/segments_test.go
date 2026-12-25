@@ -445,7 +445,6 @@ func TestSegmentCourseStepsAskInPrivacyZone_DB(t *testing.T) {
 	r.Put("/api/v1/segments/{id}", h.UpdateSegment)
 	r.Patch("/api/v1/segments/{id}/versions/{version_id}/validity", h.UpdateSegmentVersionValidity)
 	r.Patch("/api/v1/segments/{id}/versions/{version_id}/geometry", h.UpdateSegmentVersionGeometry)
-	r.Post("/api/v1/segments/{id}/versions/revisions/{revision_id}/rollback", h.RollbackSegmentVersionRevision)
 	shutdown.Shutdown(time.Millisecond)
 	t.Cleanup(shutdown.Reset)
 
@@ -488,11 +487,7 @@ func TestSegmentCourseStepsAskInPrivacyZone_DB(t *testing.T) {
 	first := segmentCurrentVersionID(t, pool, segmentID)
 	ask("course", http.MethodPatch, path+"/versions/"+first+"/geometry", geometry(`[[8,49],[8.001,49.001]]`), http.StatusOK)
 	second := segmentCurrentVersionID(t, pool, segmentID)
-	moved := request("course outside", http.MethodPatch, path+"/versions/"+second+"/geometry", geometry(`[[8.1,49.1],[8.102,49.102]]`), ownerID, false, http.StatusOK)
-	revisionID, _ := moved["id"].(string)
-	ask("undo", http.MethodPost, path+"/versions/revisions/"+revisionID+"/rollback", `{"reason":"undo"}`, http.StatusOK)
-
-	request("course outside again", http.MethodPatch, path+"/versions/"+second+"/geometry", geometry(`[[8.1,49.1],[8.103,49.103]]`), ownerID, false, http.StatusOK)
+	request("course outside", http.MethodPatch, path+"/versions/"+second+"/geometry", geometry(`[[8.1,49.1],[8.102,49.102]]`), ownerID, false, http.StatusOK)
 	later := `"` + time.Now().Add(48*time.Hour).UTC().Format(time.RFC3339) + `"`
 	request("start later", http.MethodPatch, path+"/versions/"+segmentCurrentVersionID(t, pool, segmentID)+"/validity", validity(later, "null"), ownerID, false, http.StatusOK)
 	var from time.Time

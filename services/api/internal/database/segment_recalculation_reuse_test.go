@@ -5,8 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -75,7 +73,7 @@ func TestPublishAgainSchedulesNewRun(t *testing.T) {
 func TestFinishedRunIsNotReused(t *testing.T) {
 	db, ownerID := segmentPRTestDB(t)
 	ctx := t.Context()
-	segmentID, versionID := insertVersioningTestSegment(t, db, ownerID, "Finished Run")
+	segmentID, _ := insertVersioningTestSegment(t, db, ownerID, "Finished Run")
 	// A run without activities would be finished at once.
 	insertVersioningTestActivity(t, db, ownerID, time.Date(2025, 8, 1, 9, 0, 0, 0, time.UTC))
 	if err := db.RebuildSegmentCourseEligibilityProjection(ctx, segmentID); err != nil {
@@ -145,23 +143,5 @@ func TestFinishedRunIsNotReused(t *testing.T) {
 			t.Error("the request of another rider returned the unfinished run of the owner")
 		}
 		finishSegmentRecalculationRun(t, db, own)
-	})
-
-	t.Run("rollback", func(t *testing.T) {
-		from := time.Date(2025, 7, 1, 0, 0, 0, 0, time.UTC)
-		change, err := db.UpdateSegmentVersionValidity(ctx, segmentID, versionID, ownerID, false, model.SegmentVersionValidityUpdate{
-			OperationID: "validity-" + uuid.NewString(), ValidFromAt: &from, Recalculate: true,
-		})
-		if err != nil {
-			t.Fatalf("UpdateSegmentVersionValidity: %v", err)
-		}
-		finishSegmentRecalculationRun(t, db, *change.RecalculationRunID)
-		rollback, err := db.RollbackSegmentVersionRevision(ctx, segmentID, change.ID, ownerID, false, "undo", false)
-		if err != nil {
-			t.Fatalf("RollbackSegmentVersionRevision: %v", err)
-		}
-		if *rollback.RecalculationRunID == *change.RecalculationRunID {
-			t.Error("the rollback returned the finished run of the change")
-		}
 	})
 }
