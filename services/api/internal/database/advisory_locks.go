@@ -56,6 +56,11 @@ const (
 	// which defines the value because it cannot import this package).
 	LockOSMRequiredIndexes int64 = osm.OSMRequiredIndexesLockKey
 
+	// LockGovernanceDerivation makes changes to governance scopes, roles and
+	// bindings take turns with each other while the rights derived from them
+	// are rebuilt (lockGovernanceDerivationTx).
+	LockGovernanceDerivation int64 = 0x6669747069705f08
+
 	// LockSchemaMigrations lets only one process at a time apply migrations
 	// (session-level lock, held by the migrate package; see the constant in
 	// dbutil for why it is defined there).

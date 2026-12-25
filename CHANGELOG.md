@@ -727,6 +727,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Deleting an account now finishes only when all of its library files are removed. An interrupted deletion resumes in the next run, and the task reports what is still pending. Update all API and worker processes together and keep the original storage reachable until deletion finishes. After permanent storage loss, `SKADIA_ALLOW_STORAGE_MISMATCH=true` lets the deletion continue; if it stays enabled, files of deleted accounts can remain on other storage with only a warning in the log.
 - Library folder names are compared regardless of case and Unicode form and cannot use folders reserved for other data. Existing names stay valid.
 - Deleting an activity now also deletes earlier versions of its original file.
+- A governance binding made by someone who manages a place, region or collection without owning it gives the roles of its scope at most the rights the owner gave that manager, without the right to manage roles, and only while the owner's grant lasts. A role the owner grants later needs a new binding.
 
 ---
 
