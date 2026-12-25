@@ -1,7 +1,8 @@
 package tools
 
 import (
-	"context"
+	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -97,16 +98,26 @@ func (t *Tool) isPreview() bool {
 	}
 }
 
-// Catalog returns the caller's view of the registry. unavailable reports a
-// capability reason for a tool ("" when available); nil treats every
-// capability as available.
-func (r *Registry) Catalog(req agent.ToolCatalogRequest, unavailable func(*Tool) string) agent.ToolCatalog {
+// Catalog returns the view of the registry that rights allow. capability
+// reports what the installation lacks for a tool; nil treats every capability
+// as available.
+func (r *Registry) Catalog(req agent.ToolCatalogRequest, rights agent.AccessRights, capability func(*Tool) error) agent.ToolCatalog {
 	catalog := agent.ToolCatalog{
 		ReadTools: map[string]bool{}, PreviewTools: map[string]bool{},
 		Unavailable: map[string]string{}, Areas: CapabilityAreas(),
+		DisabledAreas: rights.DisabledAreas(), RightsUnavailable: rights.Unavailable(),
 	}
-	allowedWrites := allowedWriteToolSet(req.Prefs)
-	writesEnabled := req.Prefs != nil && req.Prefs.ChatWriteToolsEnabled
+	question := decision{
+		listing: true,
+		rights:  rights,
+		admin: func(tool *Tool) error {
+			if tool.RequiresAdmin && !req.IsAdmin {
+				return adminRequiredError(tool.Name)
+			}
+			return nil
+		},
+		capability: capability,
+	}
 	for _, name := range r.sortedNames() {
 		tool := r.tools[name]
 		write := tool.Permission != PermissionRead
@@ -115,18 +126,15 @@ func (r *Registry) Catalog(req agent.ToolCatalogRequest, unavailable func(*Tool)
 			catalog.PreviewTools[name] = true
 		}
 		catalog.ReadTools[name] = !write && !preview
-		switch {
-		case tool.RequiresAdmin && !req.IsAdmin:
-			catalog.Unavailable[name] = agent.ToolUnavailableAdminOnly
+		if no := r.decide(name, question); no != nil {
+			catalog.Unavailable[name] = no.reason
+			denied, _ := errors.AsType[*agent.AccessDeniedError](no.err)
+			if write && denied != nil && denied.WriteDisabled && !catalog.RightsUnavailable {
+				catalog.DisabledWrites++
+			}
 			continue
-		case unavailable != nil && unavailable(tool) != "":
-			catalog.Unavailable[name] = agent.ToolUnavailableCapabilityUnavailable
-			continue
-		case write && (!writesEnabled || !allowedWrites[name]):
-			catalog.Unavailable[name] = agent.ToolUnavailableDisabledByUser
-			catalog.DisabledWrites++
-			continue
-		case name == "run_sql" && !req.SQLEnabled:
+		}
+		if name == "run_sql" && !req.SQLEnabled {
 			catalog.Unavailable[name] = agent.ToolUnavailableDisabledByUser
 			continue
 		}
@@ -135,26 +143,18 @@ func (r *Registry) Catalog(req agent.ToolCatalogRequest, unavailable func(*Tool)
 			area = tool.Capability.Area
 		}
 		catalog.Visible = append(catalog.Visible, agent.ToolInfo{
-			Name:       name,
-			Area:       area,
-			Summary:    toolSummary(tool.Description),
-			Write:      write,
-			Preview:    preview,
-			Requires:   r.RequiresClosure(name),
-			NoReplay:   tool.Replay == ReplayNever,
+			Name:     name,
+			Area:     area,
+			Summary:  toolSummary(tool.Description),
+			Write:    write,
+			Preview:  preview,
+			Requires: r.RequiresClosure(name),
+			NoReplay: tool.Replay == ReplayNever,
+			ReplayCall: func(args json.RawMessage) bool {
+				return r.mayReplay(tool, args, rights)
+			},
 			Definition: tool.definition(),
 		})
 	}
 	return catalog
-}
-
-// ToolCatalog implements agent.ToolCatalogProvider with live capability checks.
-func (r *AgentToolRuntime) ToolCatalog(ctx context.Context, req agent.ToolCatalogRequest) agent.ToolCatalog {
-	if r == nil || r.Registry == nil {
-		return agent.ToolCatalog{Unavailable: map[string]string{}}
-	}
-	return r.Registry.Catalog(req, func(tool *Tool) string {
-		reason, _ := toolCapabilityUnavailableReason(ctx, r.Deps, tool)
-		return reason
-	})
 }

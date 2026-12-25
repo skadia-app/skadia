@@ -245,6 +245,9 @@ func (e *Engine) RunImport(ctx context.Context, input ImportInput) (*ImportResul
 			if err := e.restoreMapViewportLayer(ctx, input.TargetUserID, result.restoredMapViewport); err != nil {
 				return result, fmt.Errorf("RunImport phase 2 (map view): %w", err)
 			}
+			if err := convertLegacyChatPreferences(ctx, e.DB, input.Source, input.TargetUserID, result); err != nil {
+				return result, fmt.Errorf("RunImport phase 2 (chat settings): %w", err)
+			}
 		}
 		result.PhasesCompleted++
 	}

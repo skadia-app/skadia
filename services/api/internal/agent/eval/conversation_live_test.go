@@ -579,7 +579,7 @@ run:
 					hr := harnessRun{
 						Connection: conn,
 						Profile:    profile,
-						Prefs:      scenarioPrefs(reg, scenario),
+						Access:     scenarioAccess(reg, scenario),
 						Skills:     skills,
 						Runtime:    suiteRuntime(reg, suite, scenario),
 						StreamFor: func(conversationTurn, string) (agent.ChatStreamFunc, *scriptedModel) {

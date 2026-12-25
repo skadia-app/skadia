@@ -207,7 +207,7 @@ func priorActionResult(status ActionStatus, detail json.RawMessage, completed *t
 
 func (r *AgentToolRuntime) executeWrite(ctx context.Context, id, user string) (agent.ToolRuntimeResult, error) {
 	var prior *database.AgentAuditRow
-	result, err := r.Envelope.executeAction(ctx, id, user, func(row *database.AgentAuditRow) (any, error) {
+	result, err := r.executeAction(ctx, id, user, func(row *database.AgentAuditRow) (any, error) {
 		prior = row
 		return nil, nil
 	})

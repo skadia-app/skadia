@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"testing"
-
-	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
 )
 
 const (
@@ -388,12 +386,8 @@ func TestEffectiveTrustLevel(t *testing.T) {
 // plainRuntime is a tool runtime without a foreign-text classifier.
 type plainRuntime struct{}
 
-func (plainRuntime) AddEnabledWriteTools(filter []string, _ *ChatPreferences) []string {
-	return filter
-}
-
-func (plainRuntime) Definitions([]string, *ChatPreferences) []llmwire.ToolDefinition {
-	return nil
+func (plainRuntime) ToolCatalog(context.Context, ToolCatalogRequest) ToolCatalog {
+	return ToolCatalog{}
 }
 
 func (plainRuntime) Execute(context.Context, ToolRuntimeRequest, SSESink) (ToolRuntimeResult, error) {

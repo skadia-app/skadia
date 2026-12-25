@@ -59,7 +59,7 @@ func TestMigration_ActivityValueDecisionsSQLAgentAccess_GrantPolicyAndRoundTrip(
 		}
 	}
 
-	// Mirror ExecuteSQL: set the user before switching to the agent role.
+	// Mirror ExecuteSQL: set the user and the data areas before switching to the agent role.
 	countAsAgent := func(q pgx.Tx, uid string) int {
 		t.Helper()
 		if _, err := q.Exec(ctx, `RESET ROLE`); err != nil {
@@ -67,6 +67,9 @@ func TestMigration_ActivityValueDecisionsSQLAgentAccess_GrantPolicyAndRoundTrip(
 		}
 		if _, err := q.Exec(ctx, `SELECT set_config('app.current_user_id', $1, true)`, uid); err != nil {
 			t.Fatalf("set app.current_user_id: %v", err)
+		}
+		if _, err := q.Exec(ctx, `SELECT set_config('app.sql_agent_areas', 'activities', true)`); err != nil {
+			t.Fatalf("set app.sql_agent_areas: %v", err)
 		}
 		if _, err := q.Exec(ctx, `SELECT set_config('role', public.skadia_db_role('skadia_sql_agent'), true)`); err != nil {
 			t.Fatalf("SET LOCAL ROLE skadia_sql_agent: %v", err)

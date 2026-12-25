@@ -26,6 +26,14 @@ var (
 	updateAutomationRuleInputSchema = automationRuleSchema(true)
 )
 
+func namesSet(names []string) map[string]bool {
+	set := make(map[string]bool, len(names))
+	for _, name := range names {
+		set[name] = true
+	}
+	return set
+}
+
 // Keep the shared wire grammar small. Field-specific shapes, phase
 // constraints and ownership are checked again against the merged rule.
 func automationRuleSchema(update bool) json.RawMessage {

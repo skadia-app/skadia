@@ -88,12 +88,6 @@ export interface ChatMessage {
   created_at: string
 }
 
-export interface ChatPreferences {
-  chat_expose_document_extracted_data: boolean
-  chat_write_tools_enabled: boolean
-  chat_allowed_write_tools: string[]
-}
-
 // Ordered from least to most permissive.
 export const WRITE_TRUST_LEVELS = ['ask', 'auto_single', 'auto_all'] as const
 export type WriteTrustLevel = (typeof WRITE_TRUST_LEVELS)[number]
@@ -145,17 +139,6 @@ export function getMessages(sessionId: string): Promise<ChatMessage[]> {
 
 export function deleteSession(sessionId: string): Promise<void> {
   return apiClient<void>(`/chat/sessions/${sessionId}`, { method: 'DELETE' })
-}
-
-export function getChatPreferences(): Promise<ChatPreferences> {
-  return apiClient<ChatPreferences>('/chat/preferences')
-}
-
-export function updateChatPreferences(prefs: ChatPreferences): Promise<ChatPreferences> {
-  return apiClient<ChatPreferences>('/chat/preferences', {
-    method: 'PUT',
-    body: prefs,
-  })
 }
 
 export function confirmChatToolCall(

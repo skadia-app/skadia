@@ -30,7 +30,7 @@ func auditedReadFixture(t *testing.T, execute func(context.Context) (any, error)
 		return execute(ctx)
 	}
 	reg.Register(tool)
-	runtime := NewAgentToolRuntime(reg, &Deps{DB: db, Audit: agent.NewAuditWriter(db)}, nil)
+	runtime := NewAgentToolRuntime(NewGateway(reg, &Deps{DB: db, Audit: agent.NewAuditWriter(db), Access: grantedAccess()}))
 	return runtime, agent.ToolRuntimeRequest{
 		UserID: userID, SessionID: uuid.NewString(), MessageID: "first", ToolCallID: "read",
 		ToolName: tool.Name, Args: json.RawMessage(`{"sql":"SELECT 1"}`),
@@ -44,7 +44,7 @@ func TestAuditedReadRejectsOccupiedSlot(t *testing.T) {
 		return "new result", nil
 	})
 	runtime.Registry.Register(&Tool{
-		Name: "test_preview", Description: "Preview", Permission: PermissionRead, AuditMode: AuditPreview,
+		Name: "test_preview", Rights: rightsIn(agent.ScopePublic), Description: "Preview", Permission: PermissionRead, AuditMode: AuditPreview,
 		InputSchema: json.RawMessage(`{"type":"object"}`),
 		ExecutePreview: func(context.Context, *PreviewExecutionDeps, string, json.RawMessage) (any, error) {
 			calls.Add(1)
@@ -69,7 +69,9 @@ func TestAuditedReadRejectsOccupiedSlot(t *testing.T) {
 				if tool == "run_sql" {
 					args, _ = runSQLAuditArgs(req.Args)
 				}
-				claimed, row, err := audit.ClaimPending(ctx, databaseAgentAuditRow(req, tool, args))
+				claimed, row, err := audit.ClaimPending(ctx, database.AgentAuditRow{
+					UserID: req.UserID, SessionID: req.SessionID, ToolCallID: req.ToolCallID, ToolName: tool, Args: args,
+				})
 				if err != nil || !claimed {
 					t.Fatalf("seed audit slot: claimed=%v, err=%v", claimed, err)
 				}
@@ -116,7 +118,7 @@ func TestAuditedReadCancellationCompletesReservation(t *testing.T) {
 	})
 	// Execute the worker directly so we wait for cleanup even after cancellation.
 	tool, _ := runtime.Registry.Get(req.ToolName)
-	result, err := runtime.executeAuditedRead(ctx, req, tool)
+	result, err := runtime.auditedRead(ctx, tool, toExecutionRequest(req, tool.AuditMode))
 	if !errors.Is(err, context.Canceled) || result != nil {
 		t.Fatalf("cancelled read returned result=%v, err=%v", result, err)
 	}

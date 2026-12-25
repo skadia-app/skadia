@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 )
 
@@ -85,7 +86,7 @@ func executeSearchDocuments(ctx context.Context, deps *Deps, userID string, raw 
 	if query == "" {
 		return nil, fmt.Errorf("search_documents requires query")
 	}
-	if !chatDocumentTextEnabled(ctx, deps, userID) {
+	if !agent.AccessRightsFrom(ctx).CanRead(agent.ScopeDocumentsText) {
 		return map[string]any{
 			"documents": []map[string]any{},
 			"count":     0,
@@ -102,14 +103,6 @@ func executeSearchDocuments(ctx context.Context, deps *Deps, userID string, raw 
 		"documents": rows,
 		"count":     len(rows),
 	}, nil
-}
-
-func chatDocumentTextEnabled(ctx context.Context, deps *Deps, userID string) bool {
-	if deps == nil || deps.DB == nil {
-		return false
-	}
-	prefs, err := deps.DB.GetChatPrefs(ctx, userID)
-	return err == nil && prefs != nil && prefs.ExposeDocumentExtractedData
 }
 
 func queryDocumentSearchRows(ctx context.Context, deps *Deps, userID string, args searchDocumentsArgs, query string, limit int) ([]map[string]any, error) {

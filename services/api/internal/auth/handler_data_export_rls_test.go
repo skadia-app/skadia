@@ -31,7 +31,7 @@ import (
 // TestGDPRExportNonSuperuserRLS verifies that both single-ZIP and multipart
 // GDPR exports establish app.current_user_id inside their read-only snapshot
 // transaction so FORCE ROW LEVEL SECURITY tables (automation_rules,
-// chat_user_preferences, chat_write_trust) export completely under a
+// agent_accesses, chat_write_trust) export completely under a
 // NOSUPERUSER NOBYPASSRLS role with strict tenant isolation, persisted
 // completed status, and zero export_errors.
 func TestGDPRExportNonSuperuserRLS(t *testing.T) {
@@ -71,7 +71,7 @@ func TestGDPRExportNonSuperuserRLS(t *testing.T) {
 	//   - RLS tables using strict current_setting('app.current_user_id') (such
 	//     as activities) must fail specifically with SQLSTATE 42704.
 	t.Run("NegativeControlWithoutRLSContext", func(t *testing.T) {
-		forceRLSTables := []string{"automation_rules", "chat_user_preferences", "chat_write_trust"}
+		forceRLSTables := []string{"automation_rules", "agent_accesses", "chat_write_trust"}
 		for _, table := range forceRLSTables {
 			var visible int
 			query := fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE user_id = $1`, pgx.Identifier{table}.Sanitize())
@@ -1047,10 +1047,10 @@ func seedGDPRExportRLSTestUser(t *testing.T, ctx context.Context, pool *pgxpool.
 		t.Fatalf("seed automation_rules (%s): %v", prefix, err)
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO chat_user_preferences (user_id, chat_expose_document_extracted_data, chat_write_tools_enabled, chat_allowed_write_tools)
-		VALUES ($1, true, true, '["create_tag"]'::jsonb)
+		INSERT INTO agent_accesses (user_id, kind, read_scopes, write_enabled, allowed_write_tools)
+		VALUES ($1, 'assistant', '["gear"]'::jsonb, true, '["create_tag"]'::jsonb)
 	`, userID); err != nil {
-		t.Fatalf("seed chat_user_preferences (%s): %v", prefix, err)
+		t.Fatalf("seed agent_accesses (%s): %v", prefix, err)
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO chat_write_trust (user_id, identity_hash, model_label, level)
@@ -1209,10 +1209,10 @@ func assertExportedRLSFiles(t *testing.T, zr *zip.Reader, ownerID string, seed g
 		t.Fatalf("automation_rules export = %#v, want 1 row for owner %s named %q", rulesRows, ownerID, seed.ruleName)
 	}
 
-	var prefRows []map[string]any
-	readJSONFromZip(t, zr, "data/chat_user_preferences.json", &prefRows)
-	if len(prefRows) != 1 || prefRows[0]["user_id"] != ownerID {
-		t.Fatalf("chat_user_preferences export = %#v, want 1 row for owner %s", prefRows, ownerID)
+	var accessRows []map[string]any
+	readJSONFromZip(t, zr, "data/agent_accesses.json", &accessRows)
+	if len(accessRows) != 1 || accessRows[0]["user_id"] != ownerID || accessRows[0]["kind"] != "assistant" {
+		t.Fatalf("agent_accesses export = %#v, want 1 row for owner %s", accessRows, ownerID)
 	}
 
 	var trustRows []map[string]any

@@ -9,7 +9,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
-	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 func TestSearchDocumentsRequiresDocumentTextPreference(t *testing.T) {
@@ -18,13 +17,13 @@ func TestSearchDocumentsRequiresDocumentTextPreference(t *testing.T) {
 
 	reg := NewRegistry()
 	RegisterDocumentTools(reg)
-	catalog := reg.Catalog(agent.ToolCatalogRequest{}, nil)
+	catalog := reg.Catalog(agent.ToolCatalogRequest{}, defaultRights(), nil)
 	if !slices.ContainsFunc(catalog.Visible, func(info agent.ToolInfo) bool {
 		return info.Name == "search_documents" && info.NoReplay
 	}) {
 		t.Fatal("document search must never be replayed")
 	}
-	runtime := NewAgentToolRuntime(reg, &Deps{DB: fx.db, Audit: agent.NewAuditWriter(fx.db)}, nil)
+	runtime := NewAgentToolRuntime(NewGateway(reg, &Deps{DB: fx.db, Audit: agent.NewAuditWriter(fx.db), Access: grantedAccess()}))
 	req := agent.ToolRuntimeRequest{
 		UserID: fx.userID, SessionID: uuid.NewString(), ToolCallID: "disabled",
 		ToolName: "search_documents", Args: json.RawMessage(`{"query":"Kette"}`),
@@ -43,11 +42,9 @@ func TestSearchDocumentsRequiresDocumentTextPreference(t *testing.T) {
 	if result["reason"] != "document_text_not_enabled" {
 		t.Fatalf("reason = %#v, want document_text_not_enabled", result["reason"])
 	}
-	if _, err := fx.db.UpsertChatPrefs(t.Context(), fx.userID, database.ChatUserPreferences{
-		ExposeDocumentExtractedData: true,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	settings := agent.DefaultAccessSettings()
+	settings.ReadScopes = append(settings.ReadScopes, agent.ScopeDocumentsText)
+	runtime.Deps.Access = accessWith(settings)
 	req.ToolCallID, req.Args = "empty", json.RawMessage(`{"query":"unmatched"}`)
 	got, err = runtime.Execute(t.Context(), req, nil)
 	if err != nil || got.Outcome != agent.OutcomeSucceeded || got.ReasonCode != "" || got.Result.(map[string]any)["count"] != 0 {
@@ -57,15 +54,10 @@ func TestSearchDocumentsRequiresDocumentTextPreference(t *testing.T) {
 
 func TestSearchDocumentsFindsExtractedMarkdown(t *testing.T) {
 	fx := newGearToolFixture(t)
-	if _, err := fx.db.UpsertChatPrefs(context.Background(), fx.userID, database.ChatUserPreferences{
-		ExposeDocumentExtractedData: true,
-	}); err != nil {
-		t.Fatalf("upsert chat prefs: %v", err)
-	}
 	insertSearchDocument(t, fx, "receipt.pdf", "## Rechnung\n\nNeue GX Fahrradkette montiert.", "OCR Text")
 	insertSearchDocument(t, fx, "manual.pdf", "Handbuch ohne Treffer", "Manual Text")
 
-	got, err := executeSearchDocuments(context.Background(), &Deps{DB: fx.db}, fx.userID, json.RawMessage(`{"query":"GX Fahrradkette","limit":5}`))
+	got, err := executeSearchDocuments(reading(t.Context(), agent.ScopeDocumentsText), &Deps{DB: fx.db}, fx.userID, json.RawMessage(`{"query":"GX Fahrradkette","limit":5}`))
 	if err != nil {
 		t.Fatalf("executeSearchDocuments: %v", err)
 	}
@@ -87,16 +79,11 @@ func TestSearchDocumentsFindsExtractedMarkdown(t *testing.T) {
 
 func TestSearchDocumentsFiltersByGearID(t *testing.T) {
 	fx := newGearToolFixture(t)
-	if _, err := fx.db.UpsertChatPrefs(context.Background(), fx.userID, database.ChatUserPreferences{
-		ExposeDocumentExtractedData: true,
-	}); err != nil {
-		t.Fatalf("upsert chat prefs: %v", err)
-	}
 	otherGearID := fx.insertGear(t, "Other Bike", "bike", "bike", false)
 	insertSearchDocumentForGear(t, fx, fx.gearID, "fixture.pdf", "Garantie Rahmen", "")
 	insertSearchDocumentForGear(t, fx, otherGearID, "other.pdf", "Garantie Laufrad", "")
 
-	got, err := executeSearchDocuments(context.Background(), &Deps{DB: fx.db}, fx.userID, json.RawMessage(`{"query":"Garantie","gear_id":"`+fx.gearID+`"}`))
+	got, err := executeSearchDocuments(reading(t.Context(), agent.ScopeDocumentsText), &Deps{DB: fx.db}, fx.userID, json.RawMessage(`{"query":"Garantie","gear_id":"`+fx.gearID+`"}`))
 	if err != nil {
 		t.Fatalf("executeSearchDocuments: %v", err)
 	}

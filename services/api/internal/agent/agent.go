@@ -14,7 +14,6 @@ type Config struct {
 	DB             *database.DB
 	LLMResolver    *LLMResolver
 	ProfileStore   ProfileStore
-	Preferences    *PreferenceLoader
 	Skills         map[string]*Skill
 	Tools          ToolRuntime
 	DefaultProfile string
@@ -33,7 +32,6 @@ type Agent struct {
 	db             *database.DB
 	llmResolver    *LLMResolver
 	profileStore   ProfileStore
-	preferences    *PreferenceLoader
 	skills         map[string]*Skill
 	tools          ToolRuntime
 	defaultProfile string
@@ -48,7 +46,6 @@ func New(cfg Config) *Agent {
 		db:             cfg.DB,
 		llmResolver:    cfg.LLMResolver,
 		profileStore:   cfg.ProfileStore,
-		preferences:    cfg.Preferences,
 		skills:         cfg.Skills,
 		tools:          cfg.Tools,
 		defaultProfile: cfg.DefaultProfile,
@@ -101,14 +98,8 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		"capability_resolved_from", profileResolution.CapabilityResolvedFrom,
 	)
 
-	prefs, err := a.preferences.LoadChatPreferences(ctx, req.UserID)
-	if err != nil {
-		slog.Warn("chat preferences load failed", "error", err)
-		prefs = &ChatPreferences{}
-	}
-
 	contextWindow := effectiveContextWindow(profile, cfg)
-	catalog := a.toolCatalog(ctx, prefs, req.IsAdmin, profile)
+	catalog := a.toolCatalog(ctx, req.UserID, req.IsAdmin, profile)
 	exposure, err := selectExposure(catalog, a.skills, profile, contextWindow, BaseSystemPrompt(*profile),
 		TurnContext{Today: a.now(), Locale: req.Locale}, a.firstStep)
 	if err != nil {

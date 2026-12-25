@@ -57,7 +57,7 @@ func executeResolveUserLocation(ctx context.Context, deps *Deps, userID string, 
 	if err != nil {
 		return nil, err
 	}
-	near, _ := resolveOptionalNearPointForUser(args.Near, userID)
+	near, _ := resolveOptionalNearPointForUser(ctx, args.Near, userID)
 	candidates := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
 		lat := numberValue(row["lat"])
@@ -69,7 +69,7 @@ func executeResolveUserLocation(ctx context.Context, deps *Deps, userID string, 
 		name := stringValue(row["name"])
 		row["ref"] = encodeRouteResolverRef(userID, routeResolverRef{
 			Kind:      "location_tag",
-			Source:    "user_location",
+			Source:    routeRefSourceUserLocation,
 			SourceID:  tagID,
 			UserID:    userID,
 			Name:      name,
@@ -78,7 +78,7 @@ func executeResolveUserLocation(ctx context.Context, deps *Deps, userID string, 
 			CreatedAt: time.Now(),
 		})
 		row["confidence"] = routeResolverConfidence(1, numberValue(row["distance_m"]))
-		row["source"] = "user_location"
+		row["source"] = routeRefSourceUserLocation
 		delete(row, "source_id")
 		candidates = append(candidates, row)
 	}
@@ -129,7 +129,7 @@ func executeGeocodePlace(ctx context.Context, deps *Deps, userID string, raw jso
 	}
 	sources := normalizeGeocodePlaceSources(args.Sources)
 	limit := clampIntPtr(args.Limit, 5, 1, 10)
-	near, err := resolveOptionalNearPointForUser(args.Near, userID)
+	near, err := resolveOptionalNearPointForUser(ctx, args.Near, userID)
 	if err != nil {
 		return nil, fmt.Errorf("invalid near point: %w", err)
 	}
@@ -281,11 +281,11 @@ func countUserLocationMatchesMissingCoordinates(ctx context.Context, deps *Deps,
 	return int(numberValue(rows[0]["count"])), nil
 }
 
-func resolveOptionalNearPointForUser(point *routePoint, userID string) (*routeResolverRef, error) {
+func resolveOptionalNearPointForUser(ctx context.Context, point *routePoint, userID string) (*routeResolverRef, error) {
 	if point == nil {
 		return nil, nil
 	}
-	resolved, err := resolveRoutePointForUser(*point, userID)
+	resolved, err := resolveRoutePointForUser(ctx, *point, userID)
 	if err != nil {
 		return nil, err
 	}

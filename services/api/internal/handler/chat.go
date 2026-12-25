@@ -19,55 +19,10 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
-	"github.com/skadia-app/skadia/services/api/internal/capabilities"
-	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
-
-type chatPreferencesResponse struct {
-	ChatExposeDocumentExtractedData bool     `json:"chat_expose_document_extracted_data"`
-	ChatWriteToolsEnabled           bool     `json:"chat_write_tools_enabled"`
-	ChatAllowedWriteTools           []string `json:"chat_allowed_write_tools"`
-}
-
-type updateChatPreferencesRequest struct {
-	ChatExposeDocumentExtractedData bool     `json:"chat_expose_document_extracted_data"`
-	ChatWriteToolsEnabled           bool     `json:"chat_write_tools_enabled"`
-	ChatAllowedWriteTools           []string `json:"chat_allowed_write_tools"`
-}
-
-var chatWriteToolCatalog = map[string]bool{
-	"create_gear":                         true,
-	"update_gear_metadata":                true,
-	"retire_gear":                         true,
-	"set_activity_gear":                   true,
-	"batch_set_activity_gear":             true,
-	"update_activity_metadata":            true,
-	"rename_activity":                     true,
-	"tag_activity":                        true,
-	"bulk_tag_activities":                 true,
-	"record_health_metric":                true,
-	"create_tag":                          true,
-	"update_tag":                          true,
-	"delete_tag":                          true,
-	"merge_tags":                          true,
-	"create_automation_rule":              true,
-	"update_automation_rule":              true,
-	"delete_automation_rule":              true,
-	"enable_automation_rule":              true,
-	"disable_automation_rule":             true,
-	"apply_automation_rule_retroactively": true,
-	"add_gear_component":                  true,
-	"update_gear_component_status":        true,
-	"record_gear_service_event":           true,
-	"create_chain_rotation":               true,
-	"update_gear_default_predicates":      true,
-	"create_routing_profile_variant":      true,
-	"save_planned_route":                  true,
-	"start_recompute_activities":          true,
-}
 
 // chatRateLimiter tracks per-bucket, per-user message rates in memory as a
 // zero-value-safe fallback when PostgreSQL rate limiting is unavailable.
@@ -157,8 +112,6 @@ func (h *Handler) enforceChatRateLimit(w http.ResponseWriter, r *http.Request, u
 // ChatRoutes returns a chi.Router with all chat-related routes.
 func (h *Handler) ChatRoutes() http.Handler {
 	r := chi.NewRouter()
-	r.Get("/preferences", h.GetChatPreferences)
-	r.Put("/preferences", h.PutChatPreferences)
 	r.Get("/sessions", h.ListChatSessions)
 	r.Post("/sessions", h.CreateChatSession)
 	r.Get("/sessions/{id}/messages", h.GetChatMessages)
@@ -170,103 +123,6 @@ func (h *Handler) ChatRoutes() http.Handler {
 	r.Put("/write-trust", h.PutChatWriteTrust)
 	r.Delete("/write-trust/models/{identity_hash}", h.DeleteChatWriteTrustModel)
 	return r
-}
-
-// GetChatPreferences handles GET /api/v1/chat/preferences.
-func (h *Handler) GetChatPreferences(w http.ResponseWriter, r *http.Request) {
-	userID, ok := httputil.RequireUserID(w, r)
-	if !ok {
-		return
-	}
-	if !h.enforceChatRateLimit(w, r, userID, "chat:preferences", 60) {
-		return
-	}
-
-	prefs, err := h.DB.GetChatPrefs(r.Context(), userID)
-	if err != nil {
-		slog.Error("get chat preferences failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get chat preferences", r.URL.Path)
-		return
-	}
-	httputil.WriteJSON(w, http.StatusOK, chatPreferencesResponse{
-		ChatExposeDocumentExtractedData: prefs.ExposeDocumentExtractedData,
-		ChatWriteToolsEnabled:           prefs.ChatWriteToolsEnabled,
-		ChatAllowedWriteTools:           prefs.ChatAllowedWriteTools,
-	})
-}
-
-// PutChatPreferences handles PUT /api/v1/chat/preferences.
-func (h *Handler) PutChatPreferences(w http.ResponseWriter, r *http.Request) {
-	userID, ok := httputil.RequireUserID(w, r)
-	if !ok {
-		return
-	}
-	if !h.enforceChatRateLimit(w, r, userID, "chat:preferences", 60) {
-		return
-	}
-
-	r.Body = http.MaxBytesReader(w, r.Body, 8192)
-	var req updateChatPreferencesRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
-		return
-	}
-	allowedTools, err := validateChatAllowedWriteTools(req.ChatAllowedWriteTools)
-	if err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
-		return
-	}
-	if req.ChatExposeDocumentExtractedData {
-		if reason := h.featureNotAvailableReasonWithContext(r.Context(), capabilities.KeyDocumentML); reason != "" {
-			writeFeatureUnavailable(w, r, capabilities.KeyDocumentML, reason)
-			return
-		}
-	}
-	if req.ChatWriteToolsEnabled {
-		if reason := h.featureNotAvailableReasonWithContext(r.Context(), capabilities.KeyAIAgent); reason != "" {
-			writeFeatureUnavailable(w, r, capabilities.KeyAIAgent, reason)
-			return
-		}
-	}
-
-	prefs, err := h.DB.UpsertChatPrefs(r.Context(), userID, database.ChatUserPreferences{
-		ExposeDocumentExtractedData: req.ChatExposeDocumentExtractedData,
-		ChatWriteToolsEnabled:       req.ChatWriteToolsEnabled,
-		ChatAllowedWriteTools:       allowedTools,
-	})
-	if err != nil {
-		slog.Error("put chat preferences failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to update chat preferences", r.URL.Path)
-		return
-	}
-	httputil.WriteJSON(w, http.StatusOK, chatPreferencesResponse{
-		ChatExposeDocumentExtractedData: prefs.ExposeDocumentExtractedData,
-		ChatWriteToolsEnabled:           prefs.ChatWriteToolsEnabled,
-		ChatAllowedWriteTools:           prefs.ChatAllowedWriteTools,
-	})
-}
-
-func validateChatAllowedWriteTools(names []string) ([]string, error) {
-	if len(names) == 0 {
-		return []string{}, nil
-	}
-	seen := make(map[string]bool, len(names))
-	out := make([]string, 0, len(names))
-	for _, name := range names {
-		name = strings.TrimSpace(name)
-		if name == "" {
-			return nil, fmt.Errorf("chat_allowed_write_tools contains an empty tool name")
-		}
-		if !chatWriteToolCatalog[name] {
-			return nil, fmt.Errorf("unknown or unsafe chat write tool: %s", name)
-		}
-		if seen[name] {
-			continue
-		}
-		seen[name] = true
-		out = append(out, name)
-	}
-	return out, nil
 }
 
 // ListChatSessions handles GET /api/v1/chat/sessions

@@ -107,7 +107,7 @@ func TestPrepareActionReportsAffectedObjects(t *testing.T) {
 
 func TestPrepareActionPreviewRedactsSecrets(t *testing.T) {
 	db, userID := executionEnvelopeTestDB(t)
-	envelope := NewExecutionEnvelope(exportTestRegistry(), actionDeps(db, userID))
+	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDeps(db, userID))
 	prepared, err := envelope.PrepareAction(context.Background(), ConfirmableActionRequest{
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
@@ -134,7 +134,7 @@ func TestPrepareActionPreviewRedactsSecrets(t *testing.T) {
 
 func TestPrepareActionAuditArgsRedactSecrets(t *testing.T) {
 	db, userID := executionEnvelopeTestDB(t)
-	envelope := NewExecutionEnvelope(exportTestRegistry(), actionDeps(db, userID))
+	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDeps(db, userID))
 	prepared, err := envelope.PrepareAction(context.Background(), ConfirmableActionRequest{
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
@@ -172,6 +172,7 @@ func TestExecutePreviewAuditRedactsArgsAndDetail(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(&Tool{
 		Name:        "dry_run_secret_preview",
+		Rights:      rightsIn(agent.ScopePublic),
 		Description: "Preview secret",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"},"api_key":{"type":"string"}},"required":["id"],"additionalProperties":false}`),
 		Permission:  PermissionRead,
@@ -181,7 +182,7 @@ func TestExecutePreviewAuditRedactsArgsAndDetail(t *testing.T) {
 		},
 	})
 	db, userID := executionEnvelopeTestDB(t)
-	envelope := NewExecutionEnvelope(reg, &Deps{DB: db, Audit: agent.NewAuditWriter(db)})
+	gateway := NewGateway(reg, &Deps{DB: db, Audit: agent.NewAuditWriter(db)})
 	req := ToolExecutionRequest{
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
@@ -189,9 +190,9 @@ func TestExecutePreviewAuditRedactsArgsAndDetail(t *testing.T) {
 		ToolName:   "dry_run_secret_preview",
 		Args:       json.RawMessage(`{"id":"a1","api_key":"secret"}`),
 	}
-	result, err := envelope.ExecutePreview(context.Background(), req)
+	result, err := readPreview(context.Background(), gateway, req)
 	if err != nil {
-		t.Fatalf("ExecutePreview: %v", err)
+		t.Fatalf("Read: %v", err)
 	}
 	if got := result.(map[string]any)["access_token"]; got != "[redacted]" {
 		t.Fatalf("preview result access_token = %#v, want redacted", got)
@@ -223,7 +224,7 @@ func TestExecutePreviewAuditRedactsArgsAndDetail(t *testing.T) {
 func TestPrepareActionDuplicatePendingIsIdempotent(t *testing.T) {
 	db, userID := executionEnvelopeTestDB(t)
 	confirm := agent.NewConfirmationManager(time.Minute)
-	envelope := NewExecutionEnvelope(exportTestRegistry(), actionDepsWithConfirm(db, userID, confirm))
+	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDepsWithConfirm(db, userID, confirm))
 	req := ConfirmableActionRequest{
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
@@ -254,7 +255,7 @@ func TestPrepareActionDuplicatePendingIsIdempotent(t *testing.T) {
 
 func TestPrepareActionDuplicatePendingRejectsDifferentArgs(t *testing.T) {
 	db, userID := executionEnvelopeTestDB(t)
-	envelope := NewExecutionEnvelope(exportTestRegistry(), actionDeps(db, userID))
+	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDeps(db, userID))
 	req := ConfirmableActionRequest{
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
@@ -275,7 +276,7 @@ func TestPrepareActionDuplicatePendingRejectsDifferentArgs(t *testing.T) {
 func TestPrepareActionCompletedAuditRejectsDifferentArgs(t *testing.T) {
 	db, userID := executionEnvelopeTestDB(t)
 	confirm := agent.NewConfirmationManager(time.Minute)
-	envelope := NewExecutionEnvelope(exportTestRegistry(), actionDepsWithConfirm(db, userID, confirm))
+	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDepsWithConfirm(db, userID, confirm))
 	sessionID := uuid.NewString()
 	req := ConfirmableActionRequest{
 		UserID:     userID,
@@ -353,7 +354,7 @@ func TestExecuteConfirmedActionRequiresSkadiaConfirmation(t *testing.T) {
 func TestExecuteConfirmedActionPreflightFailureCompletesAuditAndCancelsConfirmation(t *testing.T) {
 	db, userID := executionEnvelopeTestDB(t)
 	confirm := agent.NewConfirmationManager(time.Minute)
-	envelope := NewExecutionEnvelope(exportTestRegistry(), actionDepsWithConfirm(db, userID, confirm))
+	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDepsWithConfirm(db, userID, confirm))
 	sessionID := uuid.NewString()
 	toolCallID := "call-confirm-preflight-error"
 	prepared, err := envelope.PrepareAction(context.Background(), ConfirmableActionRequest{
@@ -370,10 +371,7 @@ func TestExecuteConfirmedActionPreflightFailureCompletesAuditAndCancelsConfirmat
 	if !confirm.Resolve(sessionID, toolCallID, agent.ConfirmResponse{Confirmed: true, Source: "user"}) {
 		t.Fatal("Resolve returned false")
 	}
-	envelope.Deps.Preferences = &agent.PreferenceLoader{Defaults: agent.ChatPreferences{
-		ChatWriteToolsEnabled: true,
-		ChatAllowedWriteTools: []string{},
-	}}
+	envelope.Deps.Access = grantedAccess()
 	if _, err := envelope.ExecuteConfirmedAction(context.Background(), prepared.ActionID, userID); err == nil {
 		t.Fatal("ExecuteConfirmedAction succeeded after write tool was disallowed")
 	}
@@ -392,7 +390,7 @@ func TestExecuteConfirmedActionPreflightFailureCompletesAuditAndCancelsConfirmat
 func TestRecordDeclinedActionDoesNotOverwriteExecutedAction(t *testing.T) {
 	db, userID := executionEnvelopeTestDB(t)
 	confirm := agent.NewConfirmationManager(time.Minute)
-	envelope := NewExecutionEnvelope(exportTestRegistry(), actionDepsWithConfirm(db, userID, confirm))
+	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDepsWithConfirm(db, userID, confirm))
 	sessionID := uuid.NewString()
 	toolCallID := "call-decline-after-execute"
 	prepared, err := envelope.PrepareAction(context.Background(), ConfirmableActionRequest{
@@ -427,7 +425,7 @@ func TestRecordDeclinedActionDoesNotOverwriteExecutedAction(t *testing.T) {
 func TestRecordDeclinedActionCancelsPendingConfirmation(t *testing.T) {
 	db, userID := executionEnvelopeTestDB(t)
 	confirm := agent.NewConfirmationManager(time.Minute)
-	envelope := NewExecutionEnvelope(exportTestRegistry(), actionDepsWithConfirm(db, userID, confirm))
+	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDepsWithConfirm(db, userID, confirm))
 	sessionID := uuid.NewString()
 	toolCallID := "call-decline-cancel"
 	prepared, err := envelope.PrepareAction(context.Background(), ConfirmableActionRequest{
@@ -451,7 +449,7 @@ func TestRecordDeclinedActionCancelsPendingConfirmation(t *testing.T) {
 
 func TestGetActionStatusExpiresAbandonedPendingAuditRow(t *testing.T) {
 	db, userID := executionEnvelopeTestDB(t)
-	envelope := NewExecutionEnvelope(exportTestRegistry(), actionDeps(db, userID))
+	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDeps(db, userID))
 	prepared, err := envelope.PrepareAction(context.Background(), ConfirmableActionRequest{
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
@@ -482,14 +480,11 @@ func TestGetActionStatusExpiresAbandonedPendingAuditRow(t *testing.T) {
 
 func TestCallerContextCannotBypassWriteAllowList(t *testing.T) {
 	db, userID := executionEnvelopeTestDB(t)
-	envelope := NewExecutionEnvelope(exportTestRegistry(), &Deps{
+	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), &Deps{
 		DB:      db,
 		Audit:   agent.NewAuditWriter(db),
 		Confirm: agent.NewConfirmationManager(time.Minute),
-		Preferences: &agent.PreferenceLoader{Defaults: agent.ChatPreferences{
-			ChatWriteToolsEnabled: true,
-			ChatAllowedWriteTools: []string{"update_activity"},
-		}},
+		Access:  grantedAccess("update_activity"),
 	})
 
 	_, err := envelope.PrepareAction(context.Background(), ConfirmableActionRequest{
@@ -507,7 +502,7 @@ func TestCallerContextCannotBypassWriteAllowList(t *testing.T) {
 
 func TestExecuteConfirmedActionRejectsForgedAndForeignActionIDs(t *testing.T) {
 	db, userID := executionEnvelopeTestDB(t)
-	envelope := NewExecutionEnvelope(exportTestRegistry(), actionDeps(db, userID))
+	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDeps(db, userID))
 
 	if _, err := envelope.ExecuteConfirmedAction(context.Background(), "audit:999999999", userID); err == nil {
 		t.Fatal("forged action id succeeded")
@@ -539,7 +534,7 @@ func TestExecuteConfirmedActionRejectsForgedAndForeignActionIDs(t *testing.T) {
 
 func TestRecordDeclinedActionStoresCallerMetadata(t *testing.T) {
 	db, userID := executionEnvelopeTestDB(t)
-	envelope := NewExecutionEnvelope(exportTestRegistry(), actionDeps(db, userID))
+	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDeps(db, userID))
 	prepared, err := envelope.PrepareAction(context.Background(), ConfirmableActionRequest{
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
@@ -571,6 +566,7 @@ func TestRequiresAdminWriteToolBlocksNonAdminAndMidSessionDemotion(t *testing.T)
 	writeCalls := 0
 	reg.Register(&Tool{
 		Name:                 "admin_write_action",
+		Rights:               rightsIn(agent.ScopePublic),
 		Description:          "Admin write",
 		InputSchema:          json.RawMessage(`{"type":"object","properties":{"v":{"type":"string"}},"additionalProperties":false}`),
 		Permission:           PermissionWriteSafe,
@@ -589,10 +585,7 @@ func TestRequiresAdminWriteToolBlocksNonAdminAndMidSessionDemotion(t *testing.T)
 		DB:      db,
 		Audit:   agent.NewAuditWriter(db),
 		Confirm: confirm,
-		Preferences: &agent.PreferenceLoader{Defaults: agent.ChatPreferences{
-			ChatWriteToolsEnabled: true,
-			ChatAllowedWriteTools: []string{"admin_write_action"},
-		}},
+		Access:  grantedAccess("admin_write_action"),
 	}
 	envelope := NewExecutionEnvelope(reg, deps)
 
@@ -652,9 +645,6 @@ func actionDepsWithConfirm(db *database.DB, userID string, confirm *agent.Confir
 		DB:      db,
 		Audit:   agent.NewAuditWriter(db),
 		Confirm: confirm,
-		Preferences: &agent.PreferenceLoader{Defaults: agent.ChatPreferences{
-			ChatWriteToolsEnabled: true,
-			ChatAllowedWriteTools: []string{"update_activity", "update_activity_title"},
-		}},
+		Access:  grantedAccess("update_activity", "update_activity_title"),
 	}
 }

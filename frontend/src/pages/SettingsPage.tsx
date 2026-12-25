@@ -6,7 +6,7 @@ import FileSchemaSettings from '@/components/FileSchemaSettings'
 import LLMSettingsPage from './LLMSettingsPage'
 import ChatProfileSettings from '@/components/ChatProfileSettings'
 import UserLLMModelSettings from '@/components/UserLLMModelSettings'
-import ChatWriteToolSettings from '@/components/ChatWriteToolSettings'
+import AssistantAccessSettings from '@/components/AssistantAccessSettings'
 import ChatWriteTrustSettings from '@/components/ChatWriteTrustSettings'
 import AccountSettingsTab from '@/pages/settings/AccountSettingsTab'
 import AdminSettingsTab from '@/pages/settings/AdminSettingsTab'
@@ -139,7 +139,7 @@ export default function SettingsPage() {
               <NotificationSettingsSection />
               <UserLLMModelSettings />
               <ChatProfileSettings />
-              <ChatWriteToolSettings />
+              <AssistantAccessSettings />
               <ChatWriteTrustSettings />
             </div>
           )}

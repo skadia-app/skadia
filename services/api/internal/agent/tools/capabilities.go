@@ -3,6 +3,8 @@ package tools
 import (
 	"context"
 	"encoding/json"
+
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 )
 
 func AgentCapabilityManifestTool(reg *Registry) *Tool {
@@ -17,17 +19,17 @@ func AgentCapabilityManifestTool(reg *Registry) *Tool {
 			PlannerSelectable: true,
 		},
 		ExecuteRead: func(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (any, error) {
-			return executeAgentCapabilityManifest(reg), nil
+			return executeAgentCapabilityManifest(reg, agent.AccessRightsFrom(ctx)), nil
 		},
 	}
 }
 
-func executeAgentCapabilityManifest(reg *Registry) map[string]any {
+func executeAgentCapabilityManifest(reg *Registry, rights agent.AccessRights) map[string]any {
 	capabilities := []map[string]any(nil)
 	if reg != nil {
-		capabilities = reg.CapabilityManifest()
+		capabilities = reg.CapabilityManifest(rights)
 	}
-	return map[string]any{
+	manifest := map[string]any{
 		"status":       "ok",
 		"capabilities": capabilities,
 		"tool_loading": map[string]any{
@@ -35,4 +37,8 @@ func executeAgentCapabilityManifest(reg *Registry) map[string]any {
 			"writes":  "Write tools are reachable when the user enabled them in the chat settings; every change is previewed and confirmed by the user.",
 		},
 	}
+	if off := rights.DisabledAreas(); len(off) > 0 {
+		manifest["disabled_data_areas"] = off
+	}
+	return manifest
 }

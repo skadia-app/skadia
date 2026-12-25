@@ -172,8 +172,8 @@ type TokenUsage struct {
 }
 
 type ToolRuntime interface {
-	AddEnabledWriteTools(filter []string, prefs *ChatPreferences) []string
-	Definitions(filter []string, prefs *ChatPreferences) []llmwire.ToolDefinition
+	// ToolCatalog describes the tools the caller can use now.
+	ToolCatalog(ctx context.Context, req ToolCatalogRequest) ToolCatalog
 	Execute(ctx context.Context, req ToolRuntimeRequest, sink SSESink) (ToolRuntimeResult, error)
 }
 

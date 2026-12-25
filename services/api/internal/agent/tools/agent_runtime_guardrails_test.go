@@ -20,6 +20,7 @@ func TestAgentToolRuntimeRateLimitPerUserToolPerHour(t *testing.T) {
 	limitedCalls := 0
 	reg.Register(&Tool{
 		Name:             "limited_external_read",
+		Rights:           rightsIn(agent.ScopePublic),
 		Description:      "Limited external read",
 		InputSchema:      json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 		Permission:       PermissionRead,
@@ -31,6 +32,7 @@ func TestAgentToolRuntimeRateLimitPerUserToolPerHour(t *testing.T) {
 	})
 	reg.Register(&Tool{
 		Name:             "other_limited_external_read",
+		Rights:           rightsIn(agent.ScopePublic),
 		Description:      "Other limited external read",
 		InputSchema:      json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 		Permission:       PermissionRead,
@@ -41,6 +43,7 @@ func TestAgentToolRuntimeRateLimitPerUserToolPerHour(t *testing.T) {
 	})
 	reg.Register(&Tool{
 		Name:        "local_read",
+		Rights:      rightsIn(agent.ScopePublic),
 		Description: "Local read",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 		Permission:  PermissionRead,
@@ -48,7 +51,7 @@ func TestAgentToolRuntimeRateLimitPerUserToolPerHour(t *testing.T) {
 			return map[string]any{"status": "ok"}, nil
 		},
 	})
-	runtime := NewAgentToolRuntime(reg, nil, nil)
+	runtime := NewAgentToolRuntime(NewGateway(reg, nil))
 
 	first := executeGuardrailTool(t, runtime, "user-a", "limited_external_read", json.RawMessage(`{}`))
 	assertToolStatus(t, first, "ok")
@@ -93,6 +96,7 @@ func TestAgentToolRuntimeTimeoutReturnsStructuredResult(t *testing.T) {
 	started := make(chan struct{})
 	reg.Register(&Tool{
 		Name:        "slow_external_read",
+		Rights:      rightsIn(agent.ScopePublic),
 		Description: "Slow external read",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 		Permission:  PermissionRead,
@@ -103,7 +107,7 @@ func TestAgentToolRuntimeTimeoutReturnsStructuredResult(t *testing.T) {
 			return nil, ctx.Err()
 		},
 	})
-	runtime := NewAgentToolRuntime(reg, nil, nil)
+	runtime := NewAgentToolRuntime(NewGateway(reg, nil))
 
 	result := executeGuardrailTool(t, runtime, "user-a", "slow_external_read", json.RawMessage(`{}`))
 	assertToolStatus(t, result, "timed_out")
@@ -125,6 +129,7 @@ func TestAgentToolRuntimeCancelReturnsStructuredResult(t *testing.T) {
 	started := make(chan struct{})
 	reg.Register(&Tool{
 		Name:        "cancellable_external_read",
+		Rights:      rightsIn(agent.ScopePublic),
 		Description: "Cancellable external read",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 		Permission:  PermissionRead,
@@ -135,7 +140,7 @@ func TestAgentToolRuntimeCancelReturnsStructuredResult(t *testing.T) {
 			return nil, ctx.Err()
 		},
 	})
-	runtime := NewAgentToolRuntime(reg, nil, nil)
+	runtime := NewAgentToolRuntime(NewGateway(reg, nil))
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan agent.ToolRuntimeResult, 1)
 	go func() {
@@ -176,6 +181,7 @@ func TestAgentToolRuntimeEnforcesEmptyAllowedToolList(t *testing.T) {
 	executed := false
 	reg.Register(&Tool{
 		Name:        "local_read",
+		Rights:      rightsIn(agent.ScopePublic),
 		Description: "Local read",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 		Permission:  PermissionRead,
@@ -184,7 +190,7 @@ func TestAgentToolRuntimeEnforcesEmptyAllowedToolList(t *testing.T) {
 			return map[string]any{"status": "ok"}, nil
 		},
 	})
-	runtime := NewAgentToolRuntime(reg, nil, nil)
+	runtime := NewAgentToolRuntime(NewGateway(reg, nil))
 
 	_, err := runtime.Execute(context.Background(), agent.ToolRuntimeRequest{
 		UserID:       "user-a",
@@ -307,12 +313,18 @@ func TestExternalReadManualConfirmWeatherConfirmedAndDeclined(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(QueryWeatherAtPointTimeTool())
 
-	// 1. Direct ExecuteRead without interactive SSE returns structured requires_user_confirmation (never leaks internal sentinel).
-	direct, err := reg.ExecuteRead(context.Background(), &Deps{}, "user-weather-direct", "query_weather_at_point_time", json.RawMessage(`{"mode":"fetch_only","lat":47.1,"lng":11.2,"time":"2026-05-12T08:30:00Z"}`))
+	// 1. A caller that cannot ask gets a structured requires_user_confirmation (never leaks internal sentinel).
+	direct, err := NewGateway(reg, &Deps{Access: grantedAccess()}).Read(context.Background(), ReadRequest{
+		UserID: "user-weather-direct", ToolName: "query_weather_at_point_time",
+		Args: json.RawMessage(`{"mode":"fetch_only","lat":47.1,"lng":11.2,"time":"2026-05-12T08:30:00Z"}`),
+	})
 	if err != nil {
-		t.Fatalf("direct ExecuteRead error: %v", err)
+		t.Fatalf("direct read error: %v", err)
 	}
-	directMap := direct.(map[string]any)
+	if direct.Question != nil {
+		t.Fatalf("a caller that cannot ask got a question: %+v", direct.Question)
+	}
+	directMap := direct.Result.Result.(map[string]any)
 	if directMap["detail_status"] != "requires_user_confirmation" || fetchCalls != 0 {
 		t.Fatalf("direct result = %#v, fetchCalls=%d", directMap, fetchCalls)
 	}
@@ -320,7 +332,7 @@ func TestExternalReadManualConfirmWeatherConfirmedAndDeclined(t *testing.T) {
 	// 2. Interactive confirmed flow: prompts, fetches once, preserves provider rate_limit + puts tool quota in tool_rate_limit, burns tool quota only ONCE.
 	confirm := agent.NewConfirmationManager(time.Minute)
 	defer confirm.Close()
-	runtime := NewAgentToolRuntime(reg, &Deps{Confirm: confirm}, nil)
+	runtime := NewAgentToolRuntime(NewGateway(reg, &Deps{Confirm: confirm, Access: grantedAccess()}))
 	sink := &guardrailCaptureSink{
 		onSend: func(ev agent.SSEEvent) {
 			if ev.Type == agent.EventToolConfirmRequest {
@@ -395,13 +407,14 @@ func TestExternalReadManualConfirmGeocodePlaceConfirmedAndDeclined(t *testing.T)
 
 	reg := NewRegistry()
 	reg.Register(GeocodePlaceTool())
-	runtime := NewAgentToolRuntime(reg, &Deps{
+	runtime := NewAgentToolRuntime(NewGateway(reg, &Deps{
 		Confirm:           confirm,
+		Access:            grantedAccess(),
 		GeoSearchExternal: provider,
 		GeoSearchPolicy:   geosearch.ExternalPolicyManualConfirm,
 		GeoSearchCache:    geosearch.NewCache(time.Minute),
 		GeoSearchQuota:    geosearch.NewLimiter(10, time.Hour, geocodePlaceFixedClock()),
-	}, nil)
+	}))
 
 	// Confirmed -> calls provider once.
 	sinkOK := &guardrailCaptureSink{
@@ -457,6 +470,7 @@ func TestRequiresAdminFailClosedAcrossVisibilityAndExecution(t *testing.T) {
 	readCalls := 0
 	reg.Register(&Tool{
 		Name:          "admin_diag_read",
+		Rights:        rightsIn(agent.ScopePublic),
 		Description:   "Admin only read",
 		InputSchema:   json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 		Permission:    PermissionRead,
@@ -469,6 +483,7 @@ func TestRequiresAdminFailClosedAcrossVisibilityAndExecution(t *testing.T) {
 	})
 	reg.Register(&Tool{
 		Name:          "admin_preview",
+		Rights:        rightsIn(agent.ScopePublic),
 		Description:   "Admin only preview",
 		InputSchema:   json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 		Permission:    PermissionRead,
@@ -479,33 +494,24 @@ func TestRequiresAdminFailClosedAcrossVisibilityAndExecution(t *testing.T) {
 		},
 	})
 
-	// Visibility: hidden from default Definitions, DefinitionsForUser(false), ExportDefinitions, CapabilityManifest.
-	if defs := reg.Definitions(nil, nil); len(defs) != 0 {
-		t.Fatalf("Definitions leaked admin tools: %#v", defs)
+	// Visibility: offered to administrators only and never in the manifest.
+	if visible := reg.Catalog(agent.ToolCatalogRequest{}, defaultRights(), nil).Visible; len(visible) != 0 {
+		t.Fatalf("catalog leaked admin tools: %#v", visible)
 	}
-	if defs := reg.DefinitionsForUser(nil, nil, false); len(defs) != 0 {
-		t.Fatalf("DefinitionsForUser(false) leaked admin tools: %#v", defs)
+	if visible := reg.Catalog(agent.ToolCatalogRequest{IsAdmin: true}, defaultRights(), nil).Visible; len(visible) != 2 {
+		t.Fatalf("catalog for an administrator has %d tools, want 2", len(visible))
 	}
-	if defs := reg.DefinitionsForUser(nil, nil, true); len(defs) != 2 {
-		t.Fatalf("DefinitionsForUser(true) len = %d, want 2", len(defs))
-	}
-	if exported := reg.ExportDefinitions(ToolExportInternalChat, nil, nil); len(exported) != 0 {
-		t.Fatalf("ExportDefinitions leaked admin tools: %#v", exported)
-	}
-	if manifest := reg.CapabilityManifest(); len(manifest) != 0 {
+	if manifest := reg.CapabilityManifest(defaultRights()); len(manifest) != 0 {
 		t.Fatalf("CapabilityManifest leaked admin tools: %#v", manifest)
 	}
 
-	// Execution fail-closed: direct ExecuteRead, runtime Execute(IsAdmin:false), ExecutePreview(IsAdmin:false).
-	if _, err := reg.ExecuteRead(context.Background(), nil, "u1", "admin_diag_read", json.RawMessage(`{}`)); err == nil || !strings.Contains(err.Error(), "admin privileges required") {
-		t.Fatalf("direct ExecuteRead err = %v, want admin privileges required", err)
-	}
-	runtime := NewAgentToolRuntime(reg, nil, nil)
-	if _, err := runtime.Execute(context.Background(), agent.ToolRuntimeRequest{UserID: "u1", ToolName: "admin_diag_read", Args: json.RawMessage(`{}`), IsAdmin: false}, nil); err == nil {
-		t.Fatal("runtime Execute allowed non-admin on RequiresAdmin tool")
-	}
-	if _, err := runtime.Envelope.ExecutePreview(context.Background(), ToolExecutionRequest{UserID: "u1", ToolName: "admin_preview", Args: json.RawMessage(`{}`), IsAdmin: false}); err == nil {
-		t.Fatal("ExecutePreview allowed non-admin on RequiresAdmin tool")
+	// Execution fails closed.
+	runtime := NewAgentToolRuntime(NewGateway(reg, nil))
+	for _, name := range []string{"admin_diag_read", "admin_preview"} {
+		result, err := runtime.Execute(context.Background(), agent.ToolRuntimeRequest{UserID: "u1", ToolName: name, Args: json.RawMessage(`{}`)}, nil)
+		if err == nil || !strings.Contains(err.Error(), "admin privileges required") || result.Outcome != agent.OutcomeBlocked {
+			t.Fatalf("%s for a non-admin: result %+v, err = %v", name, result.ResultStatus, err)
+		}
 	}
 
 	// Admin caller succeeds when no DB demotion blocks it.
@@ -521,12 +527,13 @@ func TestPublicToolCallArgsSanitizesSecretsAndConsentTokens(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(&Tool{
 		Name:        "read_with_args",
+		Rights:      rightsIn(agent.ScopePublic),
 		Description: "Read tool",
 		InputSchema: json.RawMessage(`{"type":"object"}`),
 		Permission:  PermissionRead,
 		ExecuteRead: func(context.Context, *Deps, string, json.RawMessage) (any, error) { return nil, nil },
 	})
-	runtime := NewAgentToolRuntime(reg, nil, nil)
+	runtime := NewAgentToolRuntime(NewGateway(reg, nil))
 
 	raw, ok := runtime.PublicToolCallArgs("read_with_args", json.RawMessage(`{"query":"alps","api_key":"top-secret","consent_token":"tok-123"}`))
 	if !ok {
@@ -575,7 +582,7 @@ func TestExternalReadManualConfirmTimeoutCancelAndSinkSendFailureCleanup(t *test
 	// 1. Timeout response produces declined/timeout without calling provider.
 	confirm := agent.NewConfirmationManager(time.Minute)
 	defer confirm.Close()
-	runtime := NewAgentToolRuntime(reg, &Deps{Confirm: confirm}, nil)
+	runtime := NewAgentToolRuntime(NewGateway(reg, &Deps{Confirm: confirm, Access: grantedAccess()}))
 	timeoutSink := &guardrailCaptureSink{
 		onSend: func(ev agent.SSEEvent) {
 			if ev.Type == agent.EventToolConfirmRequest {

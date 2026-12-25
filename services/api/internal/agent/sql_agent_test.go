@@ -230,12 +230,14 @@ func TestAutofixSQL(t *testing.T) {
 	}
 }
 
+var everyArea = NewAccessRights(DefaultAccessSettings()).ReadableAreas()
+
 func TestSQLAgentExecuteUsesReadonlyPoolAndSlicesRows(t *testing.T) {
 	ctx := context.Background()
 	db := openSQLAgentTestDB(t)
 	agent := NewSQLAgent(db)
 
-	rows, more, err := agent.ExecuteSQL(ctx, `SELECT generate_series(1, 200) AS n`, "00000000-0000-0000-0000-000000000123", 100)
+	rows, more, err := agent.ExecuteSQL(ctx, `SELECT generate_series(1, 200) AS n`, "00000000-0000-0000-0000-000000000123", everyArea, 100)
 	if err != nil {
 		t.Fatalf("ExecuteSQL: %v", err)
 	}
@@ -276,7 +278,7 @@ func TestSQLAgentValueDecisionsAreScopedToUser(t *testing.T) {
 		}
 	}
 
-	rows, _, err := agent.ExecuteSQL(ctx, `SELECT activity_id::text AS activity_id FROM activity_value_decisions`, userIDs[0], 100)
+	rows, _, err := agent.ExecuteSQL(ctx, `SELECT activity_id::text AS activity_id FROM activity_value_decisions`, userIDs[0], everyArea, 100)
 	if err != nil {
 		t.Fatalf("ExecuteSQL: %v", err)
 	}
@@ -341,7 +343,7 @@ func TestSQLAgentSegmentsDoNotShowZoneConfirmations(t *testing.T) {
 		}
 	}
 
-	rows, _, err := agent.ExecuteSQL(ctx, `SELECT * FROM segments WHERE name LIKE '%`+suffix+`' ORDER BY name`, viewerID, 10)
+	rows, _, err := agent.ExecuteSQL(ctx, `SELECT * FROM segments WHERE name LIKE '%`+suffix+`' ORDER BY name`, viewerID, everyArea, 10)
 	if err != nil {
 		t.Fatalf("ExecuteSQL: %v", err)
 	}
@@ -357,7 +359,7 @@ func TestSQLAgentSegmentsDoNotShowZoneConfirmations(t *testing.T) {
 			t.Errorf("column %s tells the segments apart: %v and %v", column, value, rows[1][column])
 		}
 	}
-	if _, _, err := agent.ExecuteSQL(ctx, `SELECT * FROM segment_zone_confirmations`, viewerID, 10); err == nil {
+	if _, _, err := agent.ExecuteSQL(ctx, `SELECT * FROM segment_zone_confirmations`, viewerID, everyArea, 10); err == nil {
 		t.Error("segment_zone_confirmations is readable")
 	}
 }
@@ -388,7 +390,7 @@ func TestSQLAgentExecuteRejectsValidatorFailures(t *testing.T) {
 	db := openSQLAgentTestDB(t)
 	agent := NewSQLAgent(db)
 
-	if _, _, err := agent.ExecuteSQL(ctx, `SELECT * FROM users`, "00000000-0000-0000-0000-000000000123", 100); err == nil {
+	if _, _, err := agent.ExecuteSQL(ctx, `SELECT * FROM users`, "00000000-0000-0000-0000-000000000123", everyArea, 100); err == nil {
 		t.Fatal("ExecuteSQL returned nil error, want validator error")
 	}
 }
@@ -402,7 +404,7 @@ func TestSQLAgentCorrectsInvalidMaintenanceQuery(t *testing.T) {
 		{"SELECT threshold_value FROM gear_service_intervals", "sql_field"},
 		{"SELECT interval_value FROM gear_service_intervals WHERE", "sql_statement"},
 	} {
-		_, _, err := sqlAgent.ExecuteSQL(t.Context(), tc.query, userID, 100)
+		_, _, err := sqlAgent.ExecuteSQL(t.Context(), tc.query, userID, everyArea, 100)
 		if code, _, counts := SQLDiagnostic(err); code != tc.reason || !counts {
 			t.Errorf("%s: got %q (%v), want %q", tc.query, code, err, tc.reason)
 		}
@@ -412,7 +414,7 @@ func TestSQLAgentCorrectsInvalidMaintenanceQuery(t *testing.T) {
 		SELECT i.id, i.component_id, i.name, i.interval_type, i.interval_value,
 		       i.is_recurring, i.last_service_at, i.last_service_distance_m,
 		       i.next_due_at, i.metric_key, i.last_service_metric_value
-		FROM gear_service_intervals i JOIN gear_components c ON c.id = i.component_id`, userID, 100)
+		FROM gear_service_intervals i JOIN gear_components c ON c.id = i.component_id`, userID, everyArea, 100)
 	if err != nil || rows == nil || len(rows) != 0 || more {
 		t.Fatalf("corrected query returned rows=%v more=%v err=%v", rows, more, err)
 	}
@@ -436,7 +438,7 @@ func TestSQLAgentRefusesSourcesTheJournalKeeps(t *testing.T) {
 		"SELECT count(*) FROM gear_components c JOIN gear_service_events e ON e.component_id=c.id": "sql_source",
 		"SELECT count(*) FROM gear_service_intervals":                                              "sql_source",
 	} {
-		_, _, err := NewSQLAgent(db).ExecuteSQL(t.Context(), query, owner, 10)
+		_, _, err := NewSQLAgent(db).ExecuteSQL(t.Context(), query, owner, everyArea, 10)
 		if code, _, _ := SQLDiagnostic(err); code != want || want == "" && err != nil {
 			t.Errorf("%s: %q %v, want %q", query, code, err, want)
 		}
@@ -648,7 +650,7 @@ func TestSQLAgentRolePrivilegesMatchWhitelistAndRLS(t *testing.T) {
 		{name: "grantee", uid: userB, want: 2},
 		{name: "unrelated", uid: userC, want: 1},
 	} {
-		got, _, err := agent.ExecuteSQL(ctx, segQuery, tc.uid, 10)
+		got, _, err := agent.ExecuteSQL(ctx, segQuery, tc.uid, everyArea, 10)
 		if err != nil {
 			t.Fatalf("ExecuteSQL segments (%s): %v", tc.name, err)
 		}
@@ -658,10 +660,10 @@ func TestSQLAgentRolePrivilegesMatchWhitelistAndRLS(t *testing.T) {
 	}
 
 	wQuery := "SELECT w.id, ws.step_name FROM workouts w JOIN workout_steps ws ON ws.workout_id = w.id WHERE w.id = '" + workoutID + "'"
-	if got, _, err := agent.ExecuteSQL(ctx, wQuery, userA, 10); err != nil || len(got) != 1 {
+	if got, _, err := agent.ExecuteSQL(ctx, wQuery, userA, everyArea, 10); err != nil || len(got) != 1 {
 		t.Fatalf("ExecuteSQL workouts (owner): got %d, err=%v, want 1", len(got), err)
 	}
-	if got, _, err := agent.ExecuteSQL(ctx, wQuery, userB, 10); err != nil || len(got) != 0 {
+	if got, _, err := agent.ExecuteSQL(ctx, wQuery, userB, everyArea, 10); err != nil || len(got) != 0 {
 		t.Fatalf("ExecuteSQL workouts (other): got %d, err=%v, want 0", len(got), err)
 	}
 
@@ -670,7 +672,7 @@ func TestSQLAgentRolePrivilegesMatchWhitelistAndRLS(t *testing.T) {
 		VALUES ($1, '2026-06-15', '2026-06-14T22:00:00Z', '2026-06-15T05:00:00Z')`, userA); err != nil {
 		t.Fatalf("insert sleep: %v", err)
 	}
-	got, _, err := agent.ExecuteSQL(ctx, `SELECT health_sleep_seconds(deep_seconds, light_seconds, rem_seconds, sleep_start_utc, sleep_end_utc) / 3600 AS hours FROM health_sleep`, userA, 10)
+	got, _, err := agent.ExecuteSQL(ctx, `SELECT health_sleep_seconds(deep_seconds, light_seconds, rem_seconds, sleep_start_utc, sleep_end_utc) / 3600 AS hours FROM health_sleep`, userA, everyArea, 10)
 	if err != nil || len(got) != 1 || fmt.Sprint(got[0]["hours"]) != "7" {
 		t.Fatalf("ExecuteSQL sleep = %v, %v, want 7 hours", got, err)
 	}

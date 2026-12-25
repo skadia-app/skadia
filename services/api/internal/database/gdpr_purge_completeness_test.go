@@ -30,6 +30,7 @@ var purgeSeedValues = map[string]map[string]string{
 	"activity_enrichments":                 {"category": "'surface'", "type": "'asphalt'", "length_m": "10", "percentage": "10"},
 	"activity_fusion_memberships":          {"source_id": "{second activities}"},
 	"activity_value_transitions":           {"metric": "'elevation'", "target_source": "'dem'", "split_at": "now()"},
+	"agent_accesses":                       {"kind": "'assistant'", "read_scopes": "'[]'"},
 	"api_idempotency_keys":                 {"request_hash": "repeat('b', 64)"},
 	"chat_write_trust":                     {"identity_hash": "repeat('a', 64)"},
 	"course_version_controls":              {"primitive": "'point'", "geometry_shape": "'point'", "geom": "ST_GeomFromText('POINT(8 49)', 4326)", "hit_radius_m": "10"},

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -165,6 +166,37 @@ func TestSQLFailureBudgetPerMessage(t *testing.T) {
 	}
 }
 
+// A call the rights refuse tells the model which area is closed, not just that
+// something failed. A wrapped refusal counts too.
+func TestRefusedCallNamesTheClosedArea(t *testing.T) {
+	for _, tc := range []struct {
+		name, tool, args string
+		err              error
+		want, not        string
+	}{
+		{"area", "find_gear", `{}`, &AccessDeniedError{Tool: "find_gear", Reason: ToolUnavailableDisabledByUser, Areas: []ReadScope{ScopeGear}}, "switched off what it needs: gear.", "temporary"},
+		{"wrapped", "find_gear", `{}`, fmt.Errorf("read: %w", &AccessDeniedError{Reason: ToolUnavailableDisabledByUser, Areas: []ReadScope{ScopeGear, ScopeActivities}}), "gear, activities.", "temporary"},
+		{"free query", "run_sql", `{"sql":"SELECT a FROM health_sleep"}`, &AccessDeniedError{Tool: "run_sql", Reason: ToolUnavailableDisabledByUser, Areas: []ReadScope{ScopeHealth}}, "switched off what it needs: health.", "query failed"},
+		{"write", "retire_gear", `{}`, &AccessDeniedError{Tool: "retire_gear", Reason: ToolUnavailableDisabledByUser, WriteDisabled: true}, "this change is disabled", "switched off"},
+		{"rights unreadable", "find_gear", `{}`, &AccessDeniedError{Reason: ToolUnavailableRights, Areas: []ReadScope{ScopeGear}}, "temporary problem", "switched off"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lm := &loopModel{steps: [][]llmwire.ToolCallDelta{{loopCall("a", tc.tool, tc.args)}}}
+			sink := runLoopTest(t, resultAgent(&resultRuntime{failures: []error{tc.err}}, lm.stream))
+			for _, e := range sink.events {
+				if e.Type == EventToolResult && (e.Outcome != OutcomeBlocked || e.ReasonCode != "unavailable") {
+					t.Errorf("event = %s/%s, want a blocked call", e.Outcome, e.ReasonCode)
+				}
+			}
+			sent := lm.requests[1].Messages
+			answer := sent[len(sent)-1]
+			if answer.Role != "tool" || !strings.Contains(answer.Content, tc.want) || strings.Contains(answer.Content, tc.not) {
+				t.Errorf("the model reads %s: %s", answer.Role, answer.Content)
+			}
+		})
+	}
+}
+
 func TestFurtherReductionReactivatesReadGate(t *testing.T) {
 	failed := newProjection("run_sql", "invalid", ResultStatus{Outcome: OutcomeFailed})
 	good := newProjection("gear_component_detail", `{"components":[{"id":"`+strings.Repeat("晴", 300)+`"}]}`, ResultStatus{Outcome: OutcomeSucceeded})
@@ -294,7 +326,7 @@ func TestReplayBoundedByFirstFittedRequest(t *testing.T) {
 		t.Fatalf("stored evidence differs from first request: %.160s vs %.160s", stored[0].ModelResult, first.Content)
 	}
 	history := []ChatHistoryMessage{{Role: "user", Content: "Check."}, {Role: "assistant", Content: "Done.", ToolSteps: StoredToolSteps(stored)}}
-	larger := buildConversation("", history, "Again?", 10, replayOptions{Turns: 1, Allowed: func(name string) bool { return name == tool }})
+	larger := buildConversation("", history, "Again?", 10, replayOptions{Turns: 1, Allowed: func(name string, _ json.RawMessage) bool { return name == tool }})
 	for _, msg := range larger {
 		if msg.Role == "tool" {
 			if !msg.IsReplay || !strings.Contains(msg.Content, `"source":"replay"`) || strings.Contains(msg.Content, "hidden") {

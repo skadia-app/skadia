@@ -9,11 +9,12 @@ import (
 type conflictMode int
 
 const (
-	cmInsert   conflictMode = iota // New UUIDs → no conflict possible.
-	cmMergeID                      // Natural-key match → reuse existing ID.
-	cmReplace                      // DELETE existing, then INSERT.
-	cmUpsert                       // ON CONFLICT (ConflictKeys) DO UPDATE.
-	cmSkipWarn                     // FK target check, skip+warn if missing.
+	cmInsert         conflictMode = iota // New UUIDs → no conflict possible.
+	cmMergeID                            // Natural-key match → reuse existing ID.
+	cmReplace                            // DELETE existing, then INSERT.
+	cmReplaceSetting                     // The one row per user stays unless the archive brings one that can be stored.
+	cmUpsert                             // ON CONFLICT (ConflictKeys) DO UPDATE.
+	cmSkipWarn                           // FK target check, skip+warn if missing.
 )
 
 // tableSpec describes one importable table.
@@ -133,10 +134,12 @@ func allTables() []tableSpec {
 			Conflict: cmReplace,
 		},
 		{
-			Name:     "chat_user_preferences",
+			// No row means default rights, so an archive without one must not
+			// reopen what the account has closed.
+			Name:     "agent_accesses",
 			Phase:    2,
-			PKField:  "",
-			Conflict: cmReplace,
+			PKField:  "id",
+			Conflict: cmReplaceSetting,
 		},
 		{
 			Name:     "user_readiness_preferences",

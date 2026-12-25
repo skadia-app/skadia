@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -21,9 +22,8 @@ func TestRunSQLToolSchemaValid(t *testing.T) {
 	if err := reg.ValidateSchemas(); err != nil {
 		t.Fatalf("ValidateSchemas: %v", err)
 	}
-	defs := reg.Definitions([]string{"run_sql"}, nil)
-	if len(defs) != 1 || defs[0].Name != "run_sql" {
-		t.Fatalf("unexpected defs: %#v", defs)
+	if !offers(reg.Catalog(agent.ToolCatalogRequest{SQLEnabled: true}, defaultRights(), nil), "run_sql") {
+		t.Fatal("run_sql is not offered")
 	}
 }
 
@@ -68,9 +68,10 @@ func TestRunSQLArgumentErrors(t *testing.T) {
 	tool := RunSQLTool()
 	reg := NewRegistry()
 	reg.Register(tool)
+	gateway := NewGateway(reg, &Deps{Access: grantedAccess()})
 	for _, input := range []string{`{}`, `{"sql":null}`, `{"sql":123}`, `{"sql":`, `{"sql":"SELECT 1","extra":3}`} {
 		args := json.RawMessage(input)
-		_, err := reg.ExecuteRead(t.Context(), &Deps{}, uuid.NewString(), tool.Name, args)
+		_, err := gateway.Read(t.Context(), ReadRequest{UserID: uuid.NewString(), ToolName: tool.Name, Args: args})
 		for _, failure := range []error{ValidateToolArgs(tool, args), err} {
 			if code, _, counts := agent.SQLDiagnostic(failure); code != "sql_arguments" || !counts {
 				t.Fatalf("%s: wrong argument failure %v (%s)", input, failure, code)
@@ -123,11 +124,12 @@ func newRunSQLTestRuntime(t *testing.T) (*AgentToolRuntime, string) {
 	t.Cleanup(func() { _, _ = db.Pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID) })
 	reg := NewRegistry()
 	reg.Register(RunSQLTool())
-	runtime := NewAgentToolRuntime(reg, &Deps{
+	runtime := NewAgentToolRuntime(NewGateway(reg, &Deps{
 		DB:       db,
 		SQLAgent: agent.NewSQLAgent(db),
 		Audit:    agent.NewAuditWriter(db),
-	}, nil)
+		Access:   grantedAccess(),
+	}))
 	return runtime, userID
 }
 
@@ -199,6 +201,43 @@ func TestRunSQLRuntimeAuditsSensitiveReadWithoutResultRows(t *testing.T) {
 	for _, required := range []string{"sql_hash", "activities", "row_count"} {
 		if !strings.Contains(argsText+detailText, required) {
 			t.Fatalf("audit missing %q in args=%s detail=%s", required, argsText, detailText)
+		}
+	}
+}
+
+func TestRunSQLStopsAtClosedArea(t *testing.T) {
+	runtime, userID := newRunSQLTestRuntime(t)
+	access := &changingAccess{settings: defaultSettings()}
+	access.revoke(agent.ScopeHealth, agent.ScopePhotos)
+	runtime.Deps.Access = access.load
+	run := func(t *testing.T, callID, sql string) (agent.ToolRuntimeResult, string, map[string]any, error) {
+		t.Helper()
+		args, _ := json.Marshal(map[string]string{"sql": sql})
+		sessionID := uuid.NewString()
+		result, err := runtime.Execute(t.Context(), agent.ToolRuntimeRequest{UserID: userID, SessionID: sessionID, ToolCallID: callID, ToolName: "run_sql", Args: args}, nil)
+		var status string
+		var detail map[string]any
+		if scanErr := runtime.Deps.DB.Pool.QueryRow(t.Context(), `
+			SELECT result_status, result_detail FROM agent_audit_log
+			WHERE user_id = $1 AND session_id = $2 AND tool_call_id = $3`, userID, sessionID, callID).Scan(&status, &detail); scanErr != nil {
+			t.Fatal(scanErr)
+		}
+		return result, status, detail, err
+	}
+	result, status, detail, err := run(t, "closed", `SELECT count(*) FROM activity_photos p, health_sleep h, activities a`)
+	denied, ok := errors.AsType[*agent.AccessDeniedError](err)
+	if !ok || !slices.Equal(denied.Areas, []agent.ReadScope{agent.ScopeHealth, agent.ScopePhotos}) || result.Outcome != agent.OutcomeBlocked || result.Result != nil {
+		t.Errorf("query on closed areas = %+v, %v", result, err)
+	}
+	if blocked := fmt.Sprint(detail["blocked_areas"]); status != "error" || blocked != "[health photos]" {
+		t.Errorf("audit = %s %v", status, detail)
+	}
+	if _, status, detail, err := run(t, "open", `SELECT count(*) FROM activities`); err != nil || status != "executed" || detail["blocked_areas"] != nil {
+		t.Errorf("query on an open area: %v, audit %s %v", err, status, detail)
+	}
+	for i, sql := range []string{`SET app.sql_agent_areas = 'health'`, `SELECT set_config('app.sql_agent_areas', 'health', true)`} {
+		if _, status, _, err := run(t, fmt.Sprint("setting-", i), sql); err == nil || status != "error" {
+			t.Errorf("%s: %v, audit %s", sql, err, status)
 		}
 	}
 }

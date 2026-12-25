@@ -16,7 +16,7 @@ func replayRun(t *testing.T, preset string, scenario conversationScenario) harne
 	return harnessRun{
 		Connection: harnessConnection{BackendType: model.LLMBackendOpenAI, BaseURL: "https://llm.example.invalid/v1", ModelName: "scripted-model", ContextWindow: presetContextWindow(t, preset)},
 		Profile:    preset,
-		Prefs:      scenarioPrefs(reg, scenario),
+		Access:     scenarioAccess(reg, scenario),
 		Skills:     loadHarnessSkills(t),
 		Runtime:    newFixtureToolRuntime(reg, suite.resultsFor(scenario)),
 		StreamFor:  scriptedStreamFor(suite),

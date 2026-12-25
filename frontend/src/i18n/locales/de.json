@@ -9782,31 +9782,67 @@
       "maxHopsHint": "Maximale Arbeitsschritte pro Antwort (Tool-Aufruf, Auswertung, nächster Aufruf …).",
       "contextCapWarning": "Dieses Limit ({{cap}}) liegt deutlich unter dem Kontextfenster des Modells ({{window}}). Der Agent nutzt nur einen Teil des verfügbaren Kontexts."
     },
-    "chatWriteToolSettings": {
+    "agentRights": {
       "title": "AI-Agent-Berechtigungen",
-      "description": "Steuert, welche sensiblen Dokumentdaten und Änderungsvorschläge der Assistent verwenden darf.",
+      "description": "Legt fest, welche deiner Daten der Assistent lesen und was er ändern darf. Was er liest, geht an den eingestellten LLM-Anbieter.",
       "loadError": "Agent-Berechtigungen konnten nicht geladen werden.",
       "toasts": {
         "saved": "Agent-Berechtigungen gespeichert",
         "saveFailed": "Agent-Berechtigungen konnten nicht gespeichert werden"
       },
-      "documentText": {
-        "label": "Dokument-OCR-Text dem AI-Agenten zugänglich machen",
-        "description": "OCR-Text kann Adressen, Namen oder Beträge enthalten und wird bei passenden Fragen mit dem konfigurierten LLM-Anbieter geteilt."
+      "read": {
+        "title": "Lesen",
+        "description": "Öffentliche Kartendaten und der Dienststatus sind immer lesbar."
       },
-      "writeTools": {
+      "write": {
+        "title": "Ändern",
         "label": "AI-Agent darf Änderungen vorschlagen",
         "description": "Aktivierte Werkzeuge zeigen vor jeder Änderung eine Vorschau und erfordern deine ausdrückliche Bestätigung."
       },
+      "needsAreas": "Braucht Lesezugriff auf: {{areas}}",
       "selectAll": "Alle auswählen",
       "deselectAll": "Alle abwählen",
-      "groups": {
-        "gear": "Gear",
-        "activities": "Aktivitäten",
-        "health": "Gesundheit",
-        "tags": "Tags",
-        "automation": "Automation",
-        "routes": "Routen"
+      "scopes": {
+        "activities": {
+          "label": "Aktivitäten",
+          "description": "Touren, Statistik, Segmente, Rekorde und besuchte Orte"
+        },
+        "health": {
+          "label": "Gesundheit",
+          "description": "Schlaf, HRV, Gewicht und Trainingslast"
+        },
+        "gear": {
+          "label": "Ausrüstung",
+          "description": "Räder, Komponenten und Wartung"
+        },
+        "documents": {
+          "label": "Dokumente",
+          "description": "Belege und Anleitungen zur Ausrüstung"
+        },
+        "documents_text": {
+          "label": "Dokumenttext",
+          "description": "OCR-Text kann Adressen, Namen oder Beträge enthalten und wird bei passenden Fragen mit dem konfigurierten LLM-Anbieter geteilt."
+        },
+        "photos": {
+          "label": "Fotos",
+          "description": "Suche in den Fotos deiner Aktivitäten"
+        },
+        "planning": {
+          "label": "Routenplanung",
+          "description": "Routen berechnen und vorschlagen, eigene Routing-Profile"
+        },
+        "routes": {
+          "label": "Gespeicherte Routen & Orte",
+          "description": "Gespeicherte Routen und eigene Orte"
+        },
+        "tags": {
+          "label": "Tags & Regeln",
+          "description": "Tags und Automatisierungsregeln"
+        },
+        "sql": {
+          "label": "Freie Abfragen",
+          "description": "Eigene SQL-Abfragen des Assistenten, nur über die freigegebenen Bereiche. Ob er sie nutzen kann, hängt auch vom gewählten Modell ab."
+        }
       },
       "tools": {
         "create_gear": "Gear anlegen",

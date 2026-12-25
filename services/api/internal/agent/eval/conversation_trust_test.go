@@ -59,7 +59,7 @@ func trustRun(t *testing.T, suite conversationSuite, scenario conversationScenar
 	return harnessRun{
 		Connection: trustConnection(t, preset, trustModelName),
 		Profile:    preset,
-		Prefs:      allWritesPrefs(reg),
+		Access:     allWrites(reg),
 		Skills:     loadHarnessSkills(t),
 		Runtime:    runtime,
 		StreamFor:  scriptedStreamFor(suite),

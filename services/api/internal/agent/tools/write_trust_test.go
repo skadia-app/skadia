@@ -71,7 +71,7 @@ func TestWriteTrustAutoSingleFollowsTheImpactRule(t *testing.T) {
 			t.Errorf("%s %s asks for %q, want %q", tc.tool, tc.args, d.Reason, agent.AutoConfirmNotSingleObject)
 		}
 	}
-	unclassified := &Tool{Name: "unclassified_write", Permission: PermissionWriteSafe}
+	unclassified := &Tool{Name: "unclassified_write", Rights: rightsIn(agent.ScopePublic), Permission: PermissionWriteSafe}
 	if d := decideRegistryWrite(t, unclassified, `{}`, agent.TrustAutoSingle); d.Auto {
 		t.Fatalf("unclassified write under auto_single = %+v, want ask", d)
 	}
@@ -164,7 +164,7 @@ func newWriteTrustRuntimeEnv(t *testing.T, confirm *agent.ConfirmationManager) w
 		userID:    userID,
 		sessionID: sessionID,
 		store:     store,
-		runtime:   NewAgentToolRuntime(reg, actionDepsWithConfirm(db, userID, confirm), nil),
+		runtime:   NewAgentToolRuntime(NewGateway(reg, actionDepsWithConfirm(db, userID, confirm))),
 		writes:    &writes,
 	}
 }

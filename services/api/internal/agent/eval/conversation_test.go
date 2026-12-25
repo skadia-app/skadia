@@ -111,7 +111,7 @@ func runDeterministicMatrixWith(t *testing.T, firstStep string) []scenarioOutcom
 				run := harnessRun{
 					Connection: harnessConnection{BackendType: model.LLMBackendOpenAI, BaseURL: "https://llm.example.invalid/v1", ModelName: "scripted-model", ContextWindow: presetContextWindow(t, preset)},
 					Profile:    preset,
-					Prefs:      scenarioPrefs(reg, scenario),
+					Access:     scenarioAccess(reg, scenario),
 					IsAdmin:    false,
 					Skills:     skills,
 					Runtime:    newFixtureToolRuntime(reg, suite.resultsFor(scenario)),

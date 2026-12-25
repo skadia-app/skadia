@@ -63,12 +63,6 @@ func TestAgentMergeTagsReconcilesMoreThanFiftyActivitiesIncludingArrayOnly(t *te
 		}
 	}
 
-	if _, err := db.UpsertChatPrefs(ctx, userID, database.ChatUserPreferences{
-		ChatWriteToolsEnabled: true,
-		ChatAllowedWriteTools: []string{"merge_tags"},
-	}); err != nil {
-		t.Fatalf("upsert chat prefs: %v", err)
-	}
 	reg := NewRegistry()
 	RegisterMiscWriteTools(reg)
 	deps := &Deps{
@@ -77,16 +71,7 @@ func TestAgentMergeTagsReconcilesMoreThanFiftyActivitiesIncludingArrayOnly(t *te
 		ActivitySync: &activitysync.Reconciler{DB: db},
 		Audit:        agent.NewAuditWriter(db),
 		Confirm:      agent.NewConfirmationManager(5 * time.Minute),
-		Preferences: &agent.PreferenceLoader{LoadFunc: func(ctx context.Context, uid string) (*agent.ChatPreferences, error) {
-			prefs, err := db.GetChatPrefs(ctx, uid)
-			if err != nil {
-				return nil, err
-			}
-			return &agent.ChatPreferences{
-				ChatWriteToolsEnabled: prefs.ChatWriteToolsEnabled,
-				ChatAllowedWriteTools: prefs.ChatAllowedWriteTools,
-			}, nil
-		}},
+		Access:       grantedAccess("merge_tags"),
 	}
 	envelope := NewExecutionEnvelope(reg, deps)
 	sessionID := uuid.NewString()
@@ -156,12 +141,6 @@ func TestAgentMergeTagsConfirmationIncludesRuleAndDiscardedImpactParams(t *testi
 		t.Fatalf("CreateRule: %v", err)
 	}
 
-	if _, err := db.UpsertChatPrefs(ctx, userID, database.ChatUserPreferences{
-		ChatWriteToolsEnabled: true,
-		ChatAllowedWriteTools: []string{"merge_tags"},
-	}); err != nil {
-		t.Fatalf("upsert chat prefs: %v", err)
-	}
 	reg := NewRegistry()
 	RegisterMiscWriteTools(reg)
 	envelope := NewExecutionEnvelope(reg, &Deps{
@@ -170,16 +149,7 @@ func TestAgentMergeTagsConfirmationIncludesRuleAndDiscardedImpactParams(t *testi
 		ActivitySync: &activitysync.Reconciler{DB: db},
 		Audit:        agent.NewAuditWriter(db),
 		Confirm:      agent.NewConfirmationManager(5 * time.Minute),
-		Preferences: &agent.PreferenceLoader{LoadFunc: func(ctx context.Context, uid string) (*agent.ChatPreferences, error) {
-			prefs, err := db.GetChatPrefs(ctx, uid)
-			if err != nil {
-				return nil, err
-			}
-			return &agent.ChatPreferences{
-				ChatWriteToolsEnabled: prefs.ChatWriteToolsEnabled,
-				ChatAllowedWriteTools: prefs.ChatAllowedWriteTools,
-			}, nil
-		}},
+		Access:       grantedAccess("merge_tags"),
 	})
 	sessionID := uuid.NewString()
 	args := json.RawMessage(fmt.Sprintf(`{"source_tag_id":"%s","target_tag_id":"%s"}`, srcTag.ID, ebikeID))
@@ -217,12 +187,6 @@ func TestAgentMergeTagsSurfacesPostCommitReconcileError(t *testing.T) {
 		t.Fatalf("AssignActivitiesToTag: %v", err)
 	}
 
-	if _, err := db.UpsertChatPrefs(ctx, userID, database.ChatUserPreferences{
-		ChatWriteToolsEnabled: true,
-		ChatAllowedWriteTools: []string{"merge_tags"},
-	}); err != nil {
-		t.Fatalf("upsert chat prefs: %v", err)
-	}
 	reg := NewRegistry()
 	RegisterMiscWriteTools(reg)
 	envelope := NewExecutionEnvelope(reg, &Deps{
@@ -236,16 +200,7 @@ func TestAgentMergeTagsSurfacesPostCommitReconcileError(t *testing.T) {
 		},
 		Audit:   agent.NewAuditWriter(db),
 		Confirm: agent.NewConfirmationManager(5 * time.Minute),
-		Preferences: &agent.PreferenceLoader{LoadFunc: func(ctx context.Context, uid string) (*agent.ChatPreferences, error) {
-			prefs, err := db.GetChatPrefs(ctx, uid)
-			if err != nil {
-				return nil, err
-			}
-			return &agent.ChatPreferences{
-				ChatWriteToolsEnabled: prefs.ChatWriteToolsEnabled,
-				ChatAllowedWriteTools: prefs.ChatAllowedWriteTools,
-			}, nil
-		}},
+		Access:  grantedAccess("merge_tags"),
 	})
 	sessionID := uuid.NewString()
 	args := json.RawMessage(fmt.Sprintf(`{"source_tag_id":"%s","target_tag_id":"%s"}`, srcTag.ID, virtualID))

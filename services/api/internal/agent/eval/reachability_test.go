@@ -30,8 +30,8 @@ var reachabilityMessages = []string{
 // area (domains), and loadable and callable through load_tools.
 func TestReachableToolsIndependentOfMessage(t *testing.T) {
 	reg := newFixtureRegistry()
-	prefs := allWritesPrefs(reg)
-	catalog := reg.Catalog(agent.ToolCatalogRequest{Prefs: prefs, IsAdmin: true, SQLEnabled: true}, nil)
+	access := allWrites(reg)
+	catalog := reg.Catalog(agent.ToolCatalogRequest{IsAdmin: true, SQLEnabled: true}, agent.NewAccessRights(access), nil)
 	if len(catalog.Visible) == 0 {
 		t.Fatal("empty catalog")
 	}
@@ -68,7 +68,7 @@ func TestReachableToolsIndependentOfMessage(t *testing.T) {
 			run := harnessRun{
 				Connection:  harnessConnection{BaseURL: "http://llm.test/v1", ModelName: "model", ContextWindow: 1_000_000},
 				ProfileJSON: setting,
-				Prefs:       prefs,
+				Access:      access,
 				IsAdmin:     true,
 				Skills:      loadHarnessSkills(t),
 				Runtime:     runtime,
@@ -123,8 +123,8 @@ func TestReachableToolsIndependentOfMessage(t *testing.T) {
 // when the group is larger than max_tools.
 func TestToolGroupsLoadUnderEveryPresetMaxTools(t *testing.T) {
 	reg := newFixtureRegistry()
-	prefs := allWritesPrefs(reg)
-	catalog := reg.Catalog(agent.ToolCatalogRequest{Prefs: prefs, IsAdmin: true, SQLEnabled: true}, nil)
+	access := allWrites(reg)
+	catalog := reg.Catalog(agent.ToolCatalogRequest{IsAdmin: true, SQLEnabled: true}, agent.NewAccessRights(access), nil)
 	groups := 0
 	for _, info := range catalog.Visible {
 		if len(info.Requires) == 0 {
@@ -153,7 +153,7 @@ func TestToolGroupsLoadUnderEveryPresetMaxTools(t *testing.T) {
 				run := harnessRun{
 					Connection:  harnessConnection{BaseURL: "http://llm.test/v1", ModelName: "model", ContextWindow: 1_000_000},
 					ProfileJSON: setting,
-					Prefs:       prefs,
+					Access:      access,
 					IsAdmin:     true,
 					Skills:      loadHarnessSkills(t),
 					Runtime:     newFixtureToolRuntime(reg, nil),
@@ -183,7 +183,8 @@ func TestToolGroupsLoadUnderEveryPresetMaxTools(t *testing.T) {
 func TestFollowUpWriteToolsAreRegisteredWrites(t *testing.T) {
 	reg := newFixtureRegistry()
 	runtime := newFixtureToolRuntime(reg, nil)
-	catalog := runtime.ToolCatalog(context.Background(), agent.ToolCatalogRequest{Prefs: allWritesPrefs(reg)})
+	runtime.setAccess(allWrites(reg))
+	catalog := runtime.ToolCatalog(context.Background(), agent.ToolCatalogRequest{})
 	areas := map[string]bool{}
 	for _, area := range catalog.Areas {
 		areas[area.Name] = true

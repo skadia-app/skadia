@@ -55,9 +55,10 @@ type replayOptions struct {
 	// Turns is the number of most recent assistant turns whose steps are
 	// replayed (ModelProfile.ReplayTurns).
 	Turns int
-	// Allowed reports whether a tool's results may be replayed now: the tool
-	// is visible to the user and not marked NoReplay.
-	Allowed func(tool string) bool
+	// Allowed reports whether the result of a call may be replayed now: the
+	// tool is visible to the user, not marked NoReplay, and the user's rights
+	// still allow the call.
+	Allowed func(tool string, args json.RawMessage) bool
 }
 
 // replayedSteps turns the stored steps of one assistant turn into valid
@@ -65,7 +66,7 @@ type replayOptions struct {
 // result and is allowed; otherwise the whole step is left out. Call IDs are
 // generated, so they are stable and independent of the provider that made
 // the original calls.
-func replayedSteps(turn int, steps [][]HistoryToolCall, allowed func(string) bool) []conversationMessage {
+func replayedSteps(turn int, steps [][]HistoryToolCall, allowed func(string, json.RawMessage) bool) []conversationMessage {
 	var out []conversationMessage
 	for stepIdx, step := range steps {
 		if !replayableStep(step, allowed) {
@@ -89,12 +90,12 @@ func replayedSteps(turn int, steps [][]HistoryToolCall, allowed func(string) boo
 	return out
 }
 
-func replayableStep(step []HistoryToolCall, allowed func(string) bool) bool {
+func replayableStep(step []HistoryToolCall, allowed func(string, json.RawMessage) bool) bool {
 	if len(step) == 0 {
 		return false
 	}
 	for _, call := range step {
-		if call.Tool == "" || call.Result == "" || allowed == nil || !allowed(call.Tool) {
+		if call.Tool == "" || call.Result == "" || allowed == nil || !allowed(call.Tool, call.Args) {
 			return false
 		}
 	}

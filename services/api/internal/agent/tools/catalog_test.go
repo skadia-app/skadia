@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"testing"
 	"unicode/utf8"
@@ -16,14 +17,14 @@ func catalogTestRegistry() *Registry {
 	return reg
 }
 
-func allWritesEnabled(reg *Registry) *agent.ChatPreferences {
-	prefs := &agent.ChatPreferences{ChatWriteToolsEnabled: true}
+func writeToolNames(reg *Registry) []string {
+	var names []string
 	for _, name := range reg.Names() {
 		if tool, _ := reg.Get(name); tool.Permission != PermissionRead {
-			prefs.ChatAllowedWriteTools = append(prefs.ChatAllowedWriteTools, name)
+			names = append(names, name)
 		}
 	}
-	return prefs
+	return names
 }
 
 func TestToolRequiresNameRegisteredTools(t *testing.T) {
@@ -73,8 +74,8 @@ func TestEveryToolHasCapabilityAreaOrIsException(t *testing.T) {
 func TestCatalogVisibilityAndReasons(t *testing.T) {
 	reg := catalogTestRegistry()
 
-	none := reg.Catalog(agent.ToolCatalogRequest{Prefs: &agent.ChatPreferences{}, SQLEnabled: true}, nil)
-	writeCount := len(allWritesEnabled(reg).ChatAllowedWriteTools)
+	none := reg.Catalog(agent.ToolCatalogRequest{SQLEnabled: true}, defaultRights(), nil)
+	writeCount := len(writeToolNames(reg))
 	if none.DisabledWrites != writeCount {
 		t.Errorf("DisabledWrites = %d, want %d", none.DisabledWrites, writeCount)
 	}
@@ -87,7 +88,7 @@ func TestCatalogVisibilityAndReasons(t *testing.T) {
 		t.Errorf("update_gear_metadata reason = %q", none.Unavailable["update_gear_metadata"])
 	}
 
-	all := reg.Catalog(agent.ToolCatalogRequest{Prefs: allWritesEnabled(reg), SQLEnabled: true, IsAdmin: true}, nil)
+	all := reg.Catalog(agent.ToolCatalogRequest{SQLEnabled: true, IsAdmin: true}, defaultRights(writeToolNames(reg)...), nil)
 	if all.DisabledWrites != 0 {
 		t.Errorf("DisabledWrites = %d with all writes enabled", all.DisabledWrites)
 	}
@@ -95,7 +96,7 @@ func TestCatalogVisibilityAndReasons(t *testing.T) {
 		t.Errorf("visible %d of %d tools for an admin with all writes", len(all.Visible), len(reg.Names()))
 	}
 
-	noSQL := reg.Catalog(agent.ToolCatalogRequest{Prefs: allWritesEnabled(reg), SQLEnabled: false, IsAdmin: true}, nil)
+	noSQL := reg.Catalog(agent.ToolCatalogRequest{SQLEnabled: false, IsAdmin: true}, defaultRights(writeToolNames(reg)...), nil)
 	for _, info := range noSQL.Visible {
 		if info.Name == "run_sql" {
 			t.Fatal("run_sql visible with the SQL agent disabled")
@@ -105,11 +106,11 @@ func TestCatalogVisibilityAndReasons(t *testing.T) {
 		t.Errorf("run_sql reason = %q", noSQL.Unavailable["run_sql"])
 	}
 
-	capped := reg.Catalog(agent.ToolCatalogRequest{Prefs: allWritesEnabled(reg), SQLEnabled: true}, func(tool *Tool) string {
+	capped := reg.Catalog(agent.ToolCatalogRequest{SQLEnabled: true}, defaultRights(writeToolNames(reg)...), func(tool *Tool) error {
 		if tool.Name == "search_documents" {
-			return "documents_disabled"
+			return errors.New("documents_disabled")
 		}
-		return ""
+		return nil
 	})
 	if capped.Unavailable["search_documents"] != agent.ToolUnavailableCapabilityUnavailable {
 		t.Errorf("search_documents reason = %q", capped.Unavailable["search_documents"])
@@ -131,8 +132,8 @@ func TestAreaSkillsNameKnownAreas(t *testing.T) {
 
 func TestCatalogSeparatesPreviewsFromReads(t *testing.T) {
 	reg := catalogTestRegistry()
-	visible := reg.Catalog(agent.ToolCatalogRequest{}, nil)
-	hidden := reg.Catalog(agent.ToolCatalogRequest{}, func(*Tool) string { return "unavailable" })
+	visible := reg.Catalog(agent.ToolCatalogRequest{}, defaultRights(), nil)
+	hidden := reg.Catalog(agent.ToolCatalogRequest{}, defaultRights(), func(*Tool) error { return errors.New("unavailable") })
 	for _, name := range []string{"plan_route", "plan_route_between", "suggest_route_goal", "dry_run_rule", "preview_activity_selection"} {
 		listed := slices.ContainsFunc(visible.Visible, func(info agent.ToolInfo) bool { return info.Name == name && info.Preview })
 		if !listed || visible.ReadTools[name] || hidden.ReadTools[name] || !hidden.PreviewTools[name] {
@@ -150,7 +151,7 @@ func TestRoutePreviewRuntimeStatus(t *testing.T) {
 	plan.ExecuteRead = func(context.Context, *Deps, string, json.RawMessage) (any, error) {
 		return map[string]any{"distance_m": 100}, nil
 	}
-	runtime := NewAgentToolRuntime(reg, &Deps{}, nil)
+	runtime := NewAgentToolRuntime(NewGateway(reg, &Deps{Access: grantedAccess()}))
 	for _, tc := range []struct{ name, args, outcome string }{
 		{"plan_route", `{"waypoints":[[1,2],[3,4]],"profile":"test"}`, agent.OutcomeSucceeded},
 		{"suggest_route_goal", `{"start":{"lat":1,"lng":2}}`, agent.OutcomeBlocked},
@@ -166,7 +167,7 @@ func TestRoutePreviewRuntimeStatus(t *testing.T) {
 
 func TestToolSummaryIsShortFirstSentence(t *testing.T) {
 	reg := catalogTestRegistry()
-	catalog := reg.Catalog(agent.ToolCatalogRequest{Prefs: allWritesEnabled(reg), SQLEnabled: true, IsAdmin: true}, nil)
+	catalog := reg.Catalog(agent.ToolCatalogRequest{SQLEnabled: true, IsAdmin: true}, defaultRights(writeToolNames(reg)...), nil)
 	for _, info := range catalog.Visible {
 		if info.Summary == "" {
 			t.Errorf("%s has an empty summary", info.Name)

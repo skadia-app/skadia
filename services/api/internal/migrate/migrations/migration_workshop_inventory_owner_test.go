@@ -16,9 +16,9 @@ func TestMigration_WorkshopInventory_CrossOwnerParent(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
-	// Downgrade the later workshop migrations that exist, newest first, then
+	// Downgrade the later migrations that exist, newest first, then
 	// the inventory itself.
-	for _, pattern := range []string{"*_gear_distinct_pairs.down.sql", "*_workshop_guard.down.sql", "*_workshop_assignment_reviews.down.sql", "*_workshop_revisions.down.sql", "*_workshop_inventory.down.sql"} {
+	for _, pattern := range []string{"*_sql_agent_data_areas.down.sql", "*_gear_distinct_pairs.down.sql", "*_workshop_guard.down.sql", "*_workshop_assignment_reviews.down.sql", "*_workshop_revisions.down.sql", "*_workshop_inventory.down.sql"} {
 		if matches, _ := filepath.Glob(pattern); len(matches) == 0 && !strings.Contains(pattern, "inventory") {
 			continue
 		}

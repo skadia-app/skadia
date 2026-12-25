@@ -100,6 +100,10 @@ func TestMigration_WorkshopInventory_Backfill(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
+	// The data area policy of the parts names the owner the inventory adds.
+	if _, err := tx.Exec(ctx, readMigrationSQL(t, "*_sql_agent_data_areas.down.sql")); err != nil {
+		t.Fatal(err)
+	}
 	// Pairs kept apart reference the owner key the inventory adds.
 	if _, err := tx.Exec(ctx, readMigrationSQL(t, "*_gear_distinct_pairs.down.sql")); err != nil {
 		t.Fatal(err)

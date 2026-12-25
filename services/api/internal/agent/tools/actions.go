@@ -84,14 +84,9 @@ func (e *ExecutionEnvelope) PrepareAction(ctx context.Context, req ConfirmableAc
 	if err != nil {
 		return nil, err
 	}
-	if err := requireAdminAccess(ctx, e.Deps, req.UserID, req.Caller.IsAdmin, tool); err != nil {
-		return nil, err
-	}
-	if err := e.writeAllowed(ctx, req.UserID, tool.Name); err != nil {
-		return nil, err
-	}
-	if err := validateArgs(tool.Name, tool.InputSchema, req.Args); err != nil {
-		return nil, err
+	ctx, no := e.authorize(ctx, ToolExecutionRequest{UserID: req.UserID, ToolName: req.ToolName, Args: req.Args, IsAdmin: req.Caller.IsAdmin})
+	if no != nil {
+		return nil, no.err
 	}
 	preparedPayload, err := e.prepareWritePayload(ctx, tool, req)
 	if err != nil {
@@ -397,17 +392,11 @@ func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, action
 		_ = e.completePendingActionError(ctx, row, actionID, caller, source, err)
 		return nil, err
 	}
-	if err := requireAdminAccess(ctx, e.Deps, row.UserID, caller.IsAdmin, tool); err != nil {
-		_ = e.completePendingActionError(ctx, row, actionID, caller, source, err)
-		return nil, err
-	}
-	if err := e.writeAllowed(ctx, row.UserID, tool.Name); err != nil {
-		_ = e.completePendingActionError(ctx, row, actionID, caller, source, err)
-		return nil, err
-	}
-	if err := validateArgs(tool.Name, tool.InputSchema, req.Args); err != nil {
-		_ = e.completePendingActionError(ctx, row, actionID, caller, source, err)
-		return nil, err
+	// The user can take a right back while the confirmation is open.
+	ctx, no := e.authorize(ctx, ToolExecutionRequest{UserID: row.UserID, ToolName: tool.Name, Args: req.Args, IsAdmin: caller.IsAdmin})
+	if no != nil {
+		_ = e.completePendingActionError(ctx, row, actionID, caller, source, no.err)
+		return nil, no.err
 	}
 	select {
 	case actionSlots <- struct{}{}:

@@ -29,17 +29,6 @@ func wireAgent(h *handler.Handler, cfg *config.Config) {
 		slog.Warn("agent skills load failed; continuing without skill context", "error", err)
 		agentSkills = map[string]*agent.Skill{}
 	}
-	agentPrefs := &agent.PreferenceLoader{LoadFunc: func(ctx context.Context, userID string) (*agent.ChatPreferences, error) {
-		prefs, err := db.GetChatPrefs(ctx, userID)
-		if err != nil {
-			return nil, err
-		}
-		return &agent.ChatPreferences{
-			ChatExposeDocumentExtractedData: prefs.ExposeDocumentExtractedData,
-			ChatWriteToolsEnabled:           prefs.ChatWriteToolsEnabled,
-			ChatAllowedWriteTools:           prefs.ChatAllowedWriteTools,
-		}, nil
-	}}
 	toolRegistry := agenttools.NewRegistry()
 	agenttools.RegisterAll(toolRegistry)
 	toolDeps := &agenttools.Deps{
@@ -59,17 +48,15 @@ func wireAgent(h *handler.Handler, cfg *config.Config) {
 		SQLAgent:           agent.NewSQLAgent(db),
 		Audit:              agent.NewAuditWriter(db),
 		Confirm:            confirmMgr,
-		Preferences:        agentPrefs,
+		Access:             agent.AssistantAccess(db),
 	}
-	toolEnvelope := agenttools.NewExecutionEnvelope(toolRegistry, toolDeps)
 	chatTrustStore := agent.NewPostgresTrustStore(db)
 	chatAgent := agent.New(agent.Config{
 		DB:             db,
 		LLMResolver:    llmResolver,
 		ProfileStore:   db,
-		Preferences:    agentPrefs,
 		Skills:         agentSkills,
-		Tools:          agenttools.NewAgentToolRuntime(toolRegistry, toolDeps, toolEnvelope),
+		Tools:          agenttools.NewAgentToolRuntime(agenttools.NewGateway(toolRegistry, toolDeps)),
 		DefaultProfile: "auto",
 		TrustStore:     chatTrustStore,
 	})
@@ -83,6 +70,7 @@ func wireAgent(h *handler.Handler, cfg *config.Config) {
 	// routing features of the unified router attached to h below. The provider
 	// is only called per request, after startup wiring is complete.
 	toolDeps.CapabilityProvider = h.RuntimeCapabilities
+	h.AgentWriteTools = toolRegistry.WriteTools
 	toolDeps.RouteGoalSuggester = routeGoalSuggester(h)
 }
 

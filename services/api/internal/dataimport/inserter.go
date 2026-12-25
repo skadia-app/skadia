@@ -202,6 +202,14 @@ func (e *Engine) importTable(
 			rowIndex++
 			continue
 		}
+		// Rights for a kind of access this version does not know grant nothing.
+		if kind, _ := stringVal(rawRow["kind"]); spec.Name == "agent_accesses" && kind != "assistant" {
+			result.EntitiesSkipped++
+			result.Warnings = append(result.Warnings,
+				fmt.Sprintf("table %s row %d: skipped (unknown kind of access)", spec.Name, rowIndex))
+			rowIndex++
+			continue
+		}
 		if spec.Name == "recording_groups" {
 			normalizeRecordingGroupImportRow(rawRow, targetCols)
 		}
@@ -548,6 +556,13 @@ func (e *Engine) insertRowWithState(
 		}
 		if !exists {
 			return skippedWithWarning, nil
+		}
+		return e.doInsert(ctx, tx, spec, row, insertCols, geometryCols, targetCols)
+
+	case cmReplaceSetting:
+		// In the savepoint of the row: a failed INSERT brings the old row back.
+		if err := deleteForReplace(ctx, tx, spec, userID); err != nil {
+			return failed, err
 		}
 		return e.doInsert(ctx, tx, spec, row, insertCols, geometryCols, targetCols)
 

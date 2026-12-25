@@ -146,6 +146,8 @@ admin         GET    /api/v1/admin/users
 admin         GET    /api/v1/admin/users/{id}/api-keys
 admin         GET    /api/v1/admin/users/{id}/library-dir
 admin         GET    /api/v1/admin/users/{id}/sessions
+required      GET    /api/v1/agent/accesses/assistant
+required      GET    /api/v1/agent/rights-catalog
 required      GET    /api/v1/analytics/activity-glucose
 required      GET    /api/v1/analytics/anomalies-v2
 required      GET    /api/v1/analytics/changepoints
@@ -188,7 +190,6 @@ required      GET    /api/v1/automation-rules
 required      GET    /api/v1/automation-rules/{id}
 required      GET    /api/v1/best-effort-exclusions
 required      GET    /api/v1/capabilities
-required      GET    /api/v1/chat/preferences
 required      GET    /api/v1/chat/sessions
 required      GET    /api/v1/chat/sessions/{id}/messages
 required      GET    /api/v1/chat/write-trust
@@ -659,9 +660,9 @@ admin         PUT    /api/v1/admin/routing/cache-budget
 admin         PUT    /api/v1/admin/settings
 admin         PUT    /api/v1/admin/task-settings
 admin         PUT    /api/v1/admin/users/{id}/library-dir
+required      PUT    /api/v1/agent/accesses/assistant
 required      PUT    /api/v1/automation-rules/{id}
 required      PUT    /api/v1/automation-rules/{id}/gear-delivery
-required      PUT    /api/v1/chat/preferences
 required      PUT    /api/v1/chat/sessions/{id}/write-trust
 required      PUT    /api/v1/chat/write-trust
 required      PUT    /api/v1/custom-maps/{mapID}

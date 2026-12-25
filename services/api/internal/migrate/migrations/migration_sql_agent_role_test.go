@@ -240,12 +240,15 @@ func TestMigration_SQLAgentRole_PrivilegesRLSAndRoundTrip(t *testing.T) {
 
 	runAsSQLAgent := func(uid string, fn func()) {
 		t.Helper()
-		// Mirror ExecuteSQL order: set_config BEFORE SET LOCAL ROLE skadia_sql_agent.
+		// Mirror ExecuteSQL order: both settings BEFORE SET LOCAL ROLE skadia_sql_agent.
 		if _, err := tx.Exec(ctx, `RESET ROLE`); err != nil {
 			t.Fatalf("RESET ROLE: %v", err)
 		}
 		if _, err := tx.Exec(ctx, `SELECT set_config('app.current_user_id', $1, true)`, uid); err != nil {
 			t.Fatalf("set app.current_user_id: %v", err)
+		}
+		if _, err := tx.Exec(ctx, `SELECT set_config('app.sql_agent_areas', 'activities,gear', true)`); err != nil {
+			t.Fatalf("set app.sql_agent_areas: %v", err)
 		}
 		if _, err := tx.Exec(ctx, `SELECT set_config('role', public.skadia_db_role('skadia_sql_agent'), true)`); err != nil {
 			t.Fatalf("SET LOCAL ROLE skadia_sql_agent: %v", err)
@@ -336,7 +339,10 @@ func TestMigration_SQLAgentRole_PrivilegesRLSAndRoundTrip(t *testing.T) {
 func restoreHistoricalRoleGrants(ctx context.Context, t *testing.T, tx pgx.Tx) {
 	t.Helper()
 	testdb.LockForRoleReplay(ctx, t, tx)
-	// Remove later views that use the installation role helper.
+	// Remove later policies and views that use the installation role helper.
+	if _, err := tx.Exec(ctx, readMigrationFileBySuffix(t, "_sql_agent_data_areas.down.sql")); err != nil {
+		t.Fatalf("apply SQL agent data areas down: %v", err)
+	}
 	_, liftDown := migrationSQLFilesByTopic(t, "activity_lift_reads")
 	if _, err := tx.Exec(ctx, liftDown); err != nil {
 		t.Fatalf("apply activity lift reads down: %v", err)

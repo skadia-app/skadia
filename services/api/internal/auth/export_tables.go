@@ -47,7 +47,7 @@ func gdprExportTables() []gdprExportTableSpec {
 		{"data/device_value_rules.json", "device_value_rules", "user_id = $1 ORDER BY device_id, metric"},
 		{"data/chat_sessions.json", "chat_sessions", "user_id = $1"},
 		{"data/chat_messages.json", "chat_messages", "session_id IN (SELECT id FROM chat_sessions WHERE user_id = $1) ORDER BY created_at"},
-		{"data/chat_user_preferences.json", "chat_user_preferences", "user_id = $1"},
+		{"data/agent_accesses.json", "agent_accesses", "user_id = $1"},
 		{"data/chat_write_trust.json", "chat_write_trust", "user_id = $1 ORDER BY created_at"},
 		{"data/route_photos.json", "route_photos", "user_id = $1"},
 		{"data/gear_documents.json", "gear_documents", "user_id = $1"},

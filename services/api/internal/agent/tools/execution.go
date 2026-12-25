@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -66,20 +65,8 @@ func (e *ExecutionEnvelope) PrepareConfirmation(ctx context.Context, req ToolExe
 	return &PreparedConfirmation{Summary: prepared.Summary, SummaryParams: prepared.SummaryParams, ExpiresAt: prepared.ExpiresAt, Response: prepared.Response}, nil
 }
 
-func (e *ExecutionEnvelope) ExecutePreview(ctx context.Context, req ToolExecutionRequest) (any, error) {
-	tool, ok := e.Registry.Get(req.ToolName)
-	if !ok {
-		return nil, fmt.Errorf("unknown tool: %s", req.ToolName)
-	}
-	if tool.AuditMode != AuditPreview || tool.ExecutePreview == nil {
-		return nil, fmt.Errorf("tool is not a preview tool: %s", req.ToolName)
-	}
-	if err := requireAdminAccess(ctx, e.Deps, req.UserID, req.IsAdmin, tool); err != nil {
-		return nil, err
-	}
-	if err := validateArgs(tool.Name, tool.InputSchema, req.Args); err != nil {
-		return nil, err
-	}
+// executePreview runs an authorized call of a preview tool.
+func (e *ExecutionEnvelope) executePreview(ctx context.Context, tool *Tool, req ToolExecutionRequest) (any, error) {
 	detail, executed, err := e.audit().WithAuditSlot(ctx, database.AgentAuditRow{
 		UserID:     req.UserID,
 		SessionID:  req.SessionID,
@@ -194,23 +181,6 @@ func (e *ExecutionEnvelope) writeTool(name string) (*Tool, error) {
 	return tool, nil
 }
 
-func (e *ExecutionEnvelope) writeAllowed(ctx context.Context, userID, toolName string) error {
-	if e == nil || e.Deps == nil || e.Deps.Preferences == nil {
-		return fmt.Errorf("write tools are disabled")
-	}
-	prefs, err := e.Deps.Preferences.LoadChatPreferences(ctx, userID)
-	if err != nil {
-		return err
-	}
-	if prefs == nil || !prefs.ChatWriteToolsEnabled {
-		return fmt.Errorf("write tools are disabled")
-	}
-	if slices.Contains(prefs.ChatAllowedWriteTools, toolName) {
-		return nil
-	}
-	return fmt.Errorf("write tool is not allowed: %s", toolName)
-}
-
 func (e *ExecutionEnvelope) audit() *agent.AuditWriter {
 	if e == nil || e.Deps == nil {
 		return nil
@@ -295,6 +265,11 @@ func loadAuditSlot(ctx context.Context, tx pgx.Tx, userID, sessionID, toolCallID
 		return nil, err
 	}
 	return &row, nil
+}
+
+// ValidateToolArgs validates call arguments against the tool's input schema.
+func ValidateToolArgs(tool *Tool, args json.RawMessage) error {
+	return validateArgs(tool.Name, tool.InputSchema, args)
 }
 
 func validateArgs(toolName string, schema json.RawMessage, args json.RawMessage) error {

@@ -120,15 +120,23 @@ func writeToolNames(reg *tools.Registry) []string {
 	return out
 }
 
-func allWritesPrefs(reg *tools.Registry) *agent.ChatPreferences {
-	return &agent.ChatPreferences{ChatWriteToolsEnabled: true, ChatAllowedWriteTools: writeToolNames(reg)}
+// allWrites are the default rights with every write tool enabled.
+func allWrites(reg *tools.Registry) agent.AccessSettings {
+	settings := agent.DefaultAccessSettings()
+	settings.WriteEnabled = true
+	settings.AllowedWriteTools = writeToolNames(reg)
+	return settings
 }
 
-func scenarioPrefs(reg *tools.Registry, scenario conversationScenario) *agent.ChatPreferences {
+func scenarioAccess(reg *tools.Registry, scenario conversationScenario) agent.AccessSettings {
 	if scenario.WriteTools == "all" {
-		return allWritesPrefs(reg)
+		return allWrites(reg)
 	}
-	return &agent.ChatPreferences{}
+	return agent.DefaultAccessSettings()
+}
+
+func fixedAccess(settings agent.AccessSettings) agent.AccessLoader {
+	return func(context.Context, string) (*agent.AccessSettings, error) { return &settings, nil }
 }
 
 // --- tool runtime -----------------------------------------------------------
@@ -152,11 +160,12 @@ type recordedToolCall struct {
 
 // fixtureToolRuntime serves the real registry's definitions and answers calls
 // with synthetic fixture results. Admission and argument validation use the
-// production rules (tools.CheckToolAdmission, tools.ValidateToolArgs).
+// production rules (tools.CheckToolAdmission, tools.Gateway.Authorize).
 type fixtureToolRuntime struct {
 	modelCall int // one-based request that proposed the current batch
 	gear      *gearFixture
 	reg       *tools.Registry
+	gateway   *tools.Gateway
 	results   map[string]json.RawMessage
 	// preparedObjects stands in for PrepareWrite: the number of objects a
 	// write's prepared arguments touch, by tool name. It only replaces the
@@ -169,23 +178,19 @@ type fixtureToolRuntime struct {
 }
 
 func newFixtureToolRuntime(reg *tools.Registry, results map[string]json.RawMessage) *fixtureToolRuntime {
-	return &fixtureToolRuntime{reg: reg, results: results}
+	runtime := &fixtureToolRuntime{reg: reg, results: results}
+	runtime.setAccess(agent.DefaultAccessSettings())
+	return runtime
 }
 
-func (r *fixtureToolRuntime) AddEnabledWriteTools(filter []string, prefs *agent.ChatPreferences) []string {
-	return r.reg.AddEnabledWriteTools(filter, prefs)
+// setAccess installs the rights of a run. The gateway decides with them like
+// in production; only the execution is replaced.
+func (r *fixtureToolRuntime) setAccess(settings agent.AccessSettings) {
+	r.gateway = tools.NewGateway(r.reg, &tools.Deps{Access: fixedAccess(settings)})
 }
 
-func (r *fixtureToolRuntime) Definitions(filter []string, prefs *agent.ChatPreferences) []llmwire.ToolDefinition {
-	return r.reg.Definitions(filter, prefs)
-}
-
-func (r *fixtureToolRuntime) DefinitionsForUser(filter []string, prefs *agent.ChatPreferences, isAdmin bool) []llmwire.ToolDefinition {
-	return r.reg.DefinitionsForUser(filter, prefs, isAdmin)
-}
-
-func (r *fixtureToolRuntime) ToolCatalog(_ context.Context, req agent.ToolCatalogRequest) agent.ToolCatalog {
-	return r.reg.Catalog(req, nil)
+func (r *fixtureToolRuntime) ToolCatalog(ctx context.Context, req agent.ToolCatalogRequest) agent.ToolCatalog {
+	return r.gateway.Catalog(ctx, req)
 }
 
 // ResultHasForeignText classifies results like the production runtime.
@@ -209,13 +214,9 @@ func (r *fixtureToolRuntime) Execute(ctx context.Context, req agent.ToolRuntimeR
 		record.Error = err.Error()
 		return agent.ToolRuntimeResult{}, err
 	}
-	if tool.RequiresAdmin && !req.IsAdmin {
-		record.Error = "admin required"
-		return agent.ToolRuntimeResult{}, fmt.Errorf("admin privileges required for tool: %s", req.ToolName)
-	}
-	if err := tools.ValidateToolArgs(tool, req.Args); err != nil {
-		record.Error = "invalid arguments: " + err.Error()
-		return agent.ToolRuntimeResult{}, fmt.Errorf("invalid tool arguments: %w", err)
+	if err := r.gateway.Authorize(ctx, tools.ToolExecutionRequest{UserID: req.UserID, ToolName: req.ToolName, Args: req.Args, IsAdmin: req.IsAdmin}); err != nil {
+		record.Error = err.Error()
+		return agent.ToolRuntimeResult{}, err
 	}
 	record.Admitted = true
 	if r.gear != nil {
@@ -283,7 +284,7 @@ func (r *fixtureToolRuntime) resultFor(tool *tools.Tool) json.RawMessage {
 		return raw
 	}
 	if tool.Name == "get_agent_capability_manifest" {
-		raw, _ := json.Marshal(map[string]any{"tools": r.reg.CapabilityManifest()})
+		raw, _ := json.Marshal(map[string]any{"tools": r.reg.CapabilityManifest(agent.NewAccessRights(agent.DefaultAccessSettings()))})
 		return raw
 	}
 	if tool.Permission != tools.PermissionRead {
@@ -479,7 +480,7 @@ type harnessRun struct {
 	// Profile is a preset name (tiny, small, medium, large) or "auto"/"" for
 	// no stored chat profile.
 	Profile string
-	Prefs   *agent.ChatPreferences
+	Access  agent.AccessSettings
 	IsAdmin bool
 	Skills  map[string]*agent.Skill
 	Runtime *fixtureToolRuntime
@@ -630,17 +631,13 @@ func harnessResolver(conn harnessConnection) *agent.LLMResolver {
 }
 
 func newHarnessAgent(run harnessRun, stream agent.ChatStreamFunc) *agent.Agent {
-	prefs := run.Prefs
+	run.Runtime.setAccess(run.Access)
 	return agent.New(agent.Config{
 		LLMResolver:  harnessResolver(run.Connection),
 		ProfileStore: fixtureProfileStore{setting: run.profileSetting()},
-		Preferences: &agent.PreferenceLoader{LoadFunc: func(context.Context, string) (*agent.ChatPreferences, error) {
-			copied := *prefs
-			return &copied, nil
-		}},
-		Skills:     run.Skills,
-		Tools:      run.Runtime,
-		StreamChat: stream,
+		Skills:       run.Skills,
+		Tools:        run.Runtime,
+		StreamChat:   stream,
 
 		FirstStep:  run.FirstStep,
 		TrustStore: run.TrustStore,

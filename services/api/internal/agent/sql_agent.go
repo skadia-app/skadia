@@ -136,7 +136,9 @@ func AutofixSQL(sql string) string {
 }
 
 // ExecuteSQL reports overflow of the tool's row cap, not of a LIMIT in the SQL.
-func (a *SQLAgent) ExecuteSQL(ctx context.Context, sql, userID string, maxRows int) ([]map[string]any, bool, error) {
+// Tables outside areas return no rows; the database decides that, whatever
+// AnalyzeSQL recognizes in the query.
+func (a *SQLAgent) ExecuteSQL(ctx context.Context, sql, userID string, areas []ReadScope, maxRows int) ([]map[string]any, bool, error) {
 	if a == nil || a.db == nil || a.db.ReadonlyPool == nil {
 		return nil, false, fmt.Errorf("readonly database pool is not configured")
 	}
@@ -164,10 +166,13 @@ func (a *SQLAgent) ExecuteSQL(ctx context.Context, sql, userID string, maxRows i
 	if err != nil {
 		return nil, false, err
 	}
-	// Set RLS user context BEFORE switching to skadia_sql_agent so
+	// Set RLS context BEFORE switching to skadia_sql_agent so
 	// skadia_sql_agent itself requires zero EXECUTE privilege on set_config.
 	if _, err := tx.Exec(ctx, "SELECT set_config('app.current_user_id', $1, true)", userID); err != nil {
 		return nil, false, fmt.Errorf("set local rls context: %w", err)
+	}
+	if _, err := tx.Exec(ctx, "SELECT set_config('app.sql_agent_areas', $1, true)", sqlAreaSetting(areas)); err != nil {
+		return nil, false, fmt.Errorf("set local data areas: %w", err)
 	}
 	if _, err := tx.Exec(ctx, "SET LOCAL ROLE "+pgx.Identifier{agentRole}.Sanitize()); err != nil {
 		return nil, false, fmt.Errorf("switch to sql agent role: %w", err)
@@ -200,6 +205,35 @@ func (a *SQLAgent) ExecuteSQL(ctx context.Context, sql, userID string, maxRows i
 		return result[:maxRows], true, nil
 	}
 	return result, false, nil
+}
+
+// sqlAreaSetting is the value of app.sql_agent_areas. Only known data areas
+// get into it.
+func sqlAreaSetting(areas []ReadScope) string {
+	var names []string
+	for _, scope := range readScopes {
+		if scope.Kind == ScopeKindArea && slices.Contains(areas, scope.ID) {
+			names = append(names, string(scope.ID))
+		}
+	}
+	return strings.Join(names, ",")
+}
+
+// SQLClosedAreas returns the data areas of the tables a query names that
+// rights does not open, in display order. It exists for a clear message;
+// a table AnalyzeSQL misses yields no rows.
+func SQLClosedAreas(sql string, rights AccessRights) []ReadScope {
+	analysis, err := AnalyzeSQL(sql)
+	if err != nil {
+		return nil
+	}
+	closed := map[ReadScope]bool{}
+	for _, table := range analysis.Tables {
+		if area, ok := SQLTableArea(table); ok && !rights.CanRead(area) {
+			closed[area] = true
+		}
+	}
+	return scopesIn(closed)
 }
 
 // journalKept names the tables whose contents the workshop journal keeps once

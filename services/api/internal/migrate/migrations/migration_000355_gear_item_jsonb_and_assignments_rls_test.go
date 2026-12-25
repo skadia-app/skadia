@@ -105,7 +105,9 @@ func TestGearTablePolicyRoles(t *testing.T) {
 		t.Run(table, func(t *testing.T) {
 			want := []string{"SELECT:" + dbrole.ForDatabase(dbrole.Readonly, database)}
 			if table == "activity_gear_assignments" {
-				want = append(want, "SELECT:"+dbrole.ForDatabase(dbrole.SQLAgent, database), "ALL:"+dbrole.ForDatabase(dbrole.Request, database))
+				sqlAgent := "SELECT:" + dbrole.ForDatabase(dbrole.SQLAgent, database)
+				// The SQL agent has one policy for the owner and one for the data area.
+				want = append(want, sqlAgent, sqlAgent, "ALL:"+dbrole.ForDatabase(dbrole.Request, database))
 			}
 			var got []string
 			err := pool.QueryRow(t.Context(), `

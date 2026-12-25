@@ -2,8 +2,7 @@ package agent
 
 import (
 	"context"
-	"slices"
-	"strings"
+	"encoding/json"
 	"unicode/utf8"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
@@ -15,6 +14,8 @@ const (
 	ToolUnavailableCapabilityUnavailable = "capability_unavailable"
 	ToolUnavailableAdminOnly             = "admin_only"
 	ToolUnavailableUnknown               = "unknown"
+	// ToolUnavailableRights: the user's rights could not be loaded.
+	ToolUnavailableRights = "rights_unavailable"
 )
 
 // ToolInfo describes one tool visible to the caller.
@@ -30,7 +31,10 @@ type ToolInfo struct {
 	Requires []string
 	// NoReplay marks tools whose results are never stored for or sent in
 	// later turns (content depends on a data-sharing setting).
-	NoReplay   bool
+	NoReplay bool
+	// ReplayCall reports whether the result of one earlier call may be shown
+	// again under the rights in effect now. Nil allows every call.
+	ReplayCall func(args json.RawMessage) bool
 	Definition llmwire.ToolDefinition
 }
 
@@ -50,22 +54,23 @@ type ToolCatalog struct {
 	ReadTools map[string]bool
 	// PreviewTools keeps skipped previews out of the evidence for reads.
 	PreviewTools map[string]bool
-	// DisabledWrites counts write tools the user has not enabled.
+	// DisabledWrites counts write tools the user has not enabled. A tool
+	// that only lacks a data area is not among them.
 	DisabledWrites int
-	Areas          []ToolArea
+	// DisabledAreas are the data areas the user switched off.
+	DisabledAreas []ReadScope
+	// RightsUnavailable says that the user's rights could not be loaded.
+	RightsUnavailable bool
+	Areas             []ToolArea
 }
 
 // ToolCatalogRequest selects the caller-specific view of the registry.
 type ToolCatalogRequest struct {
-	Prefs      *ChatPreferences
-	IsAdmin    bool
+	UserID  string
+	IsAdmin bool
+	// SQLEnabled is the model profile's release of free queries. It can only
+	// narrow what the user granted.
 	SQLEnabled bool
-}
-
-// ToolCatalogProvider is implemented by tool runtimes that can describe their
-// tools beyond plain definitions.
-type ToolCatalogProvider interface {
-	ToolCatalog(ctx context.Context, req ToolCatalogRequest) ToolCatalog
 }
 
 func (c ToolCatalog) lookup(name string) (ToolInfo, bool) {
@@ -79,25 +84,13 @@ func (c ToolCatalog) lookup(name string) (ToolInfo, bool) {
 
 // toolCatalog describes the tools visible to the user in this turn, with the
 // tool schemas as the model sees them.
-func (a *Agent) toolCatalog(ctx context.Context, prefs *ChatPreferences, isAdmin bool, profile *ModelProfile) ToolCatalog {
-	return withModelFacingSchemas(a.registryToolCatalog(ctx, prefs, isAdmin, profile))
-}
-
-func (a *Agent) registryToolCatalog(ctx context.Context, prefs *ChatPreferences, isAdmin bool, profile *ModelProfile) ToolCatalog {
-	req := ToolCatalogRequest{Prefs: prefs, IsAdmin: isAdmin, SQLEnabled: profileAllowsSQL(profile)}
-	if provider, ok := a.tools.(ToolCatalogProvider); ok {
-		return provider.ToolCatalog(ctx, req)
+func (a *Agent) toolCatalog(ctx context.Context, userID string, isAdmin bool, profile *ModelProfile) ToolCatalog {
+	if a.tools == nil {
+		return ToolCatalog{Unavailable: map[string]string{}}
 	}
-	catalog := ToolCatalog{Unavailable: map[string]string{}, Areas: []ToolArea{{Name: "other", Description: "Tools"}}}
-	for _, def := range a.toolDefinitions(nil, prefs, isAdmin) {
-		if def.Name == "run_sql" && !req.SQLEnabled {
-			catalog.Unavailable[def.Name] = ToolUnavailableDisabledByUser
-			continue
-		}
-		catalog.Visible = append(catalog.Visible, ToolInfo{Name: def.Name, Area: "other", Summary: truncate(def.Description, 90), Definition: def})
-	}
-	slices.SortFunc(catalog.Visible, func(x, y ToolInfo) int { return strings.Compare(x.Name, y.Name) })
-	return catalog
+	return withModelFacingSchemas(a.tools.ToolCatalog(ctx, ToolCatalogRequest{
+		UserID: userID, IsAdmin: isAdmin, SQLEnabled: profileAllowsSQL(profile),
+	}))
 }
 
 func toolDefinitionNames(tools []llmwire.ToolDefinition) []string {
@@ -106,18 +99,6 @@ func toolDefinitionNames(tools []llmwire.ToolDefinition) []string {
 		out = append(out, tool.Name)
 	}
 	return out
-}
-
-func (a *Agent) toolDefinitions(filter []string, prefs *ChatPreferences, isAdmin bool) []llmwire.ToolDefinition {
-	if a.tools == nil {
-		return nil
-	}
-	if adminAware, ok := a.tools.(interface {
-		DefinitionsForUser(filter []string, prefs *ChatPreferences, isAdmin bool) []llmwire.ToolDefinition
-	}); ok {
-		return adminAware.DefinitionsForUser(filter, prefs, isAdmin)
-	}
-	return a.tools.Definitions(filter, prefs)
 }
 
 func truncate(value string, max int) string {

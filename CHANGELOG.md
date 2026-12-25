@@ -8,6 +8,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Added
 
+- You choose which of your data the chat assistant may read: activities, health, gear, documents, photos, route planning, saved routes and places, tags and rules, and whether it may write its own queries. The switches are in the AI settings, together with the changes it may suggest. The assistant says when something you ask about is switched off. Everything stays readable until you change it; the text of documents stays off unless you turned it on. The API has `GET /api/v1/agent/rights-catalog` and `GET` and `PUT /api/v1/agent/accesses/assistant`.
 - You can set your time zone in account settings. It sets the day for the training load of activities without a recorded time zone, for imported sleep and for Readiness, and new schedules of your own use it. A change updates the load in the background. `GET` and `PATCH /api/v1/me` contain the new field `timezone`.
 - About Skadia provides project information, searchable third-party license notices and a text download. You can also read the notices at `/licenses` without signing in.
 - Map layers can use map services (WMS) and tile servers that count rows from the bottom (TMS) or use quadkeys. The layer form translates addresses copied from other map programs, explains why an address cannot be used and can load a tile to test it.
@@ -68,6 +69,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
+- The changes the assistant may suggest are grouped by the data they belong to. A change that needs data the assistant may not read is locked, and your selection is kept. The settings can also be saved if a function that is already turned on is not available at the moment.
 - Statistics load faster for accounts with many merged recordings and soon after a large import.
 - Permanently removing a deleted account takes far less time if it has many activities, and deleting a single activity is faster too.
 - `POST /api/v1/admin/backfill-heatmap` returns the number of activities in `processed`. Before, it was the number of points. It now also removes activities that do not belong on the heatmap.
@@ -159,6 +161,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Removed
 
+- `GET` and `PUT /api/v1/chat/preferences` are gone. `GET` and `PUT /api/v1/agent/accesses/assistant` replace them. Account exports contain `agent_accesses.json` instead of `chat_user_preferences.json`; an import still reads the old file, but only for an account without saved assistant rights.
 - The ML service settings no longer show switches for nightly jobs. The switches had no effect because Skadia has no scheduler for these jobs. `GET /api/v1/admin/settings/ml` and `PUT /api/v1/admin/settings/ml/{key}` are gone with them.
 - The ML service no longer includes the time series models and their internal endpoints under `/ml/forecast`, which no part of Skadia used. `GET /ml/models` no longer returns `tsfm`. Readiness, change points, clustering and photo search are unchanged.
 - `GET /api/v1/health/monitoring` no longer returns `body_battery_delta`. Garmin sensor files do not contain the change of the Body Battery; the import had stored a different value under this name. The upgrade deletes the stored values, and account exports no longer contain them.

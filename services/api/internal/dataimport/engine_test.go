@@ -254,8 +254,12 @@ type zipBuildOpts struct {
 	// activityTags is written to data/activity_tags.json. nil = omit.
 	activityTags []map[string]any
 
-	// chatUserPreferences is written to data/chat_user_preferences.json. nil = omit.
+	// chatUserPreferences is written to data/chat_user_preferences.json, the
+	// file of archives from before agent_accesses. nil = omit.
 	chatUserPreferences []map[string]any
+
+	// agentAccesses is written to data/agent_accesses.json. nil = omit.
+	agentAccesses []map[string]any
 
 	// columns is written to columns.json. nil = omit.
 	columns map[string][]string
@@ -329,6 +333,7 @@ func buildExportZip(t *testing.T, opts zipBuildOpts) string {
 		{"data/oauth_connections.json", opts.oauthConnections},
 		{"data/activity_tags.json", opts.activityTags},
 		{"data/chat_user_preferences.json", opts.chatUserPreferences},
+		{"data/agent_accesses.json", opts.agentAccesses},
 	}
 	for _, te := range tables {
 		if te.rows != nil {

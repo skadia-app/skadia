@@ -18,137 +18,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-func TestChatPreferencesDefaultsAndPut(t *testing.T) {
-	pool := fusionTestPool(t)
-	userID := insertTestUser(t, pool)
-	h := newTestHandler(t, pool)
-	enableMLServiceForTest(t)
-
-	req := chatPrefsRequest(t, http.MethodGet, "/preferences", userID, nil)
-	w := httptest.NewRecorder()
-	h.ChatRoutes().ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("GET status = %d body=%s", w.Code, w.Body.String())
-	}
-	var defaults chatPreferencesResponse
-	if err := json.NewDecoder(w.Body).Decode(&defaults); err != nil {
-		t.Fatalf("decode defaults: %v", err)
-	}
-	if defaults.ChatExposeDocumentExtractedData || defaults.ChatWriteToolsEnabled || len(defaults.ChatAllowedWriteTools) != 0 {
-		t.Fatalf("unexpected defaults: %#v", defaults)
-	}
-
-	body := []byte(`{
-		"chat_expose_document_extracted_data": true,
-		"chat_write_tools_enabled": true,
-		"chat_allowed_write_tools": ["rename_activity", "set_activity_gear", "rename_activity"]
-	}`)
-	req = chatPrefsRequest(t, http.MethodPut, "/preferences", userID, body)
-	w = httptest.NewRecorder()
-	h.ChatRoutes().ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("PUT status = %d body=%s", w.Code, w.Body.String())
-	}
-	var saved chatPreferencesResponse
-	if err := json.NewDecoder(w.Body).Decode(&saved); err != nil {
-		t.Fatalf("decode saved: %v", err)
-	}
-	if !saved.ChatExposeDocumentExtractedData || !saved.ChatWriteToolsEnabled {
-		t.Fatalf("saved flags not set: %#v", saved)
-	}
-	if got := saved.ChatAllowedWriteTools; len(got) != 2 || got[0] != "rename_activity" || got[1] != "set_activity_gear" {
-		t.Fatalf("saved allowed tools = %#v", got)
-	}
-}
-
-func TestChatPreferencesAcceptRoutingProfileVariantWriteTool(t *testing.T) {
-	got, err := validateChatAllowedWriteTools([]string{"create_routing_profile_variant"})
-	if err != nil {
-		t.Fatalf("validateChatAllowedWriteTools: %v", err)
-	}
-	if len(got) != 1 || got[0] != "create_routing_profile_variant" {
-		t.Fatalf("allowed tools = %#v", got)
-	}
-}
-
-func TestChatPreferencesRejectsUnknownWriteTool(t *testing.T) {
-	pool := fusionTestPool(t)
-	userID := insertTestUser(t, pool)
-	h := newTestHandler(t, pool)
-
-	body := []byte(`{
-		"chat_write_tools_enabled": true,
-		"chat_allowed_write_tools": ["rename_activity", "delete_activity"]
-	}`)
-	req := chatPrefsRequest(t, http.MethodPut, "/preferences", userID, body)
-	w := httptest.NewRecorder()
-	h.ChatRoutes().ServeHTTP(w, req)
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("PUT status = %d body=%s, want 400", w.Code, w.Body.String())
-	}
-}
-
-func TestChatPreferencesRejectDocumentExposureWhenDocumentMLUnavailable(t *testing.T) {
-	pool := fusionTestPool(t)
-	userID := insertTestUser(t, pool)
-	h := newTestHandler(t, pool)
-	h.Config = &HandlerConfig{DeploymentProfile: "full"}
-
-	body := []byte(`{
-		"chat_expose_document_extracted_data": true,
-		"chat_write_tools_enabled": false,
-		"chat_allowed_write_tools": []
-	}`)
-	req := chatPrefsRequest(t, http.MethodPut, "/preferences", userID, body)
-	w := httptest.NewRecorder()
-	h.ChatRoutes().ServeHTTP(w, req)
-	if w.Code != http.StatusServiceUnavailable {
-		t.Fatalf("PUT status = %d body=%s, want 503", w.Code, w.Body.String())
-	}
-	if got := w.Body.String(); !strings.Contains(got, `"code":"feature_unavailable"`) {
-		t.Fatalf("response body %q missing feature_unavailable", got)
-	}
-}
-
-func TestChatPreferencesDoNotConsumeChatSendRateLimit(t *testing.T) {
-	pool := fusionTestPool(t)
-	userID := insertTestUser(t, pool)
-	h := newTestHandler(t, pool)
-
-	for i := range 10 {
-		req := chatPrefsRequest(t, http.MethodGet, "/preferences", userID, nil)
-		w := httptest.NewRecorder()
-		h.ChatRoutes().ServeHTTP(w, req)
-		if w.Code != http.StatusOK {
-			t.Fatalf("GET preferences #%d status = %d body=%s", i+1, w.Code, w.Body.String())
-		}
-	}
-
-	session, err := h.DB.CreateSession(context.Background(), userID)
-	if err != nil {
-		t.Fatalf("CreateSession: %v", err)
-	}
-	body := []byte(`{"message_id":"msg-1","message":"Hallo"}`)
-	req := chatPrefsRequest(t, http.MethodPost, "/sessions/"+session.ID+"/send", userID, body)
-	w := httptest.NewRecorder()
-	h.ChatRoutes().ServeHTTP(w, req)
-	if w.Code == http.StatusTooManyRequests {
-		t.Fatalf("chat send was rate-limited by preferences requests: body=%s", w.Body.String())
-	}
-}
-
-func TestChatPreferencesRequiresUser(t *testing.T) {
-	pool := fusionTestPool(t)
-	h := newTestHandler(t, pool)
-
-	req := httptest.NewRequest(http.MethodGet, "/preferences", nil)
-	w := httptest.NewRecorder()
-	h.ChatRoutes().ServeHTTP(w, req)
-	if w.Code != http.StatusUnauthorized {
-		t.Fatalf("GET status = %d body=%s, want 401", w.Code, w.Body.String())
-	}
-}
-
 func TestConfirmChatToolCallResolvesPending(t *testing.T) {
 	pool := fusionTestPool(t)
 	userID := insertTestUser(t, pool)
@@ -317,11 +186,7 @@ func TestSendChatMessagePersistsUserQuestionAsAssistantContext(t *testing.T) {
 	question := `The tag "Intervalle" does not exist yet. Should I create it first?`
 	h.Agent = agent.New(agent.Config{
 		LLMResolver: agent.NewLLMResolver(h.DB, agent.LLMResolverConfig{BaseURL: "http://llm.test/v1", APIKey: "key", Model: "model"}),
-		Preferences: &agent.PreferenceLoader{Defaults: agent.ChatPreferences{
-			ChatWriteToolsEnabled: true,
-			ChatAllowedWriteTools: []string{"tag_activity"},
-		}},
-		Tools: handlerAskUserRuntime{question: question},
+		Tools:       handlerAskUserRuntime{question: question},
 		StreamChat: func(ctx context.Context, cfg agent.LLMConfig, params llmwire.ChatRequest) agent.ChatStream {
 			return &handlerFakeStream{events: []llmwire.ChatStreamEvent{{
 				ToolCalls:    []llmwire.ToolCallDelta{{Index: 0, ID: "call-tag", Name: "tag_activity", Args: `{"tag_name":"Intervalle"}`}},
@@ -384,7 +249,6 @@ func TestSendChatMessagePassesInterfaceLanguageToPrompt(t *testing.T) {
 	var systemPrompt string
 	h.Agent = agent.New(agent.Config{
 		LLMResolver: agent.NewLLMResolver(h.DB, agent.LLMResolverConfig{BaseURL: "http://llm.test/v1", APIKey: "key", Model: "model"}),
-		Preferences: &agent.PreferenceLoader{Defaults: agent.ChatPreferences{}},
 		StreamChat: func(ctx context.Context, cfg agent.LLMConfig, params llmwire.ChatRequest) agent.ChatStream {
 			if systemPrompt == "" && len(params.Messages) > 0 {
 				systemPrompt = params.Messages[0].Content
@@ -501,26 +365,18 @@ type handlerAskUserRuntime struct {
 	question string
 }
 
-func (r handlerAskUserRuntime) AddEnabledWriteTools(filter []string, prefs *agent.ChatPreferences) []string {
-	return filter
+func (r handlerAskUserRuntime) ToolCatalog(context.Context, agent.ToolCatalogRequest) agent.ToolCatalog {
+	return singleToolCatalog("tag_activity", true)
 }
 
-func (r handlerAskUserRuntime) Definitions(filter []string, prefs *agent.ChatPreferences) []llmwire.ToolDefinition {
-	// Like the registry, an empty filter means every tool.
-	if len(filter) == 0 {
-		filter = []string{"tag_activity"}
+func singleToolCatalog(name string, write bool) agent.ToolCatalog {
+	return agent.ToolCatalog{
+		Visible: []agent.ToolInfo{{
+			Name: name, Area: "other", Summary: "Synthetic tool.", Write: write,
+			Definition: llmwire.ToolDefinition{Name: name, Description: "Synthetic tool.", InputSchema: json.RawMessage(`{"type":"object"}`)},
+		}},
+		Areas: []agent.ToolArea{{Name: "other", Description: "Tools"}},
 	}
-	defs := make([]llmwire.ToolDefinition, 0, len(filter))
-	for _, name := range filter {
-		if name == "tag_activity" {
-			defs = append(defs, llmwire.ToolDefinition{
-				Name:        "tag_activity",
-				Description: "Tag an activity.",
-				InputSchema: json.RawMessage(`{"type":"object"}`),
-			})
-		}
-	}
-	return defs
 }
 
 func (r handlerAskUserRuntime) Execute(ctx context.Context, req agent.ToolRuntimeRequest, sink agent.SSESink) (agent.ToolRuntimeResult, error) {

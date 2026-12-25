@@ -9782,31 +9782,67 @@
       "maxHopsHint": "Nombre maximal d'étapes de travail par réponse (appel d'outil, analyse, appel suivant ...).",
       "contextCapWarning": "Cette limite ({{cap}}) est nettement inférieure à la fenêtre de contexte du modèle ({{window}}). L'agent n'utilisera qu'une partie du contexte disponible."
     },
-    "chatWriteToolSettings": {
+    "agentRights": {
       "title": "Autorisations de l’agent IA",
-      "description": "Contrôle les données de document sensibles et les suggestions de modification que l’assistant peut utiliser.",
+      "description": "Définit quelles données l’assistant peut lire et ce qu’il peut modifier. Ce qu’il lit est transmis au fournisseur LLM configuré.",
       "loadError": "Impossible de charger les autorisations de l’agent.",
       "toasts": {
         "saved": "Autorisations de l’agent enregistrées",
         "saveFailed": "Impossible d’enregistrer les autorisations de l’agent"
       },
-      "documentText": {
-        "label": "Rendre le texte OCR des documents accessible à l’agent IA",
-        "description": "Le texte OCR peut contenir des adresses, noms ou montants et est partagé avec le fournisseur LLM configuré pour les questions concernées."
+      "read": {
+        "title": "Lecture",
+        "description": "Les données cartographiques publiques et l’état du service sont toujours lisibles."
       },
-      "writeTools": {
+      "write": {
+        "title": "Modification",
         "label": "L’agent IA peut suggérer des modifications",
         "description": "Les outils activés affichent un aperçu avant chaque modification et nécessitent ta confirmation explicite."
       },
+      "needsAreas": "Nécessite l’accès en lecture à : {{areas}}",
       "selectAll": "Tout sélectionner",
       "deselectAll": "Tout désélectionner",
-      "groups": {
-        "gear": "Équipement",
-        "activities": "Activités",
-        "health": "Santé",
-        "tags": "Tags",
-        "automation": "Automatisation",
-        "routes": "Routes"
+      "scopes": {
+        "activities": {
+          "label": "Activités",
+          "description": "Sorties, statistiques, segments, records et lieux visités"
+        },
+        "health": {
+          "label": "Santé",
+          "description": "Sommeil, HRV, poids et charge d’entraînement"
+        },
+        "gear": {
+          "label": "Équipement",
+          "description": "Vélos, composants et entretien"
+        },
+        "documents": {
+          "label": "Documents",
+          "description": "Justificatifs et notices de ton équipement"
+        },
+        "documents_text": {
+          "label": "Texte des documents",
+          "description": "Le texte OCR peut contenir des adresses, noms ou montants et est partagé avec le fournisseur LLM configuré pour les questions concernées."
+        },
+        "photos": {
+          "label": "Photos",
+          "description": "Recherche dans les photos de tes activités"
+        },
+        "planning": {
+          "label": "Planification d’itinéraires",
+          "description": "Calculer et proposer des itinéraires, tes profils de routage"
+        },
+        "routes": {
+          "label": "Itinéraires et lieux enregistrés",
+          "description": "Itinéraires enregistrés et tes propres lieux"
+        },
+        "tags": {
+          "label": "Tags et règles",
+          "description": "Tags et règles d’automatisation"
+        },
+        "sql": {
+          "label": "Requêtes libres",
+          "description": "Requêtes SQL écrites par l’assistant, uniquement sur les domaines autorisés. Leur disponibilité dépend aussi du modèle choisi."
+        }
       },
       "tools": {
         "create_gear": "Créer un équipement",

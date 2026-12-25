@@ -9,12 +9,14 @@ import (
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
 )
 
-func TestRegistryExecuteRead(t *testing.T) {
+func TestGatewayRead(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(&Tool{
 		Name:        "read_activity",
+		Rights:      rightsIn(agent.ScopePublic),
 		Description: "Read an activity",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}}}`),
 		Permission:  PermissionRead,
@@ -26,27 +28,37 @@ func TestRegistryExecuteRead(t *testing.T) {
 		},
 	})
 
-	result, err := reg.ExecuteRead(context.Background(), nil, "user-1", "read_activity", json.RawMessage(`{"id":"a1"}`))
+	result, err := readValue(t, reg, "read_activity", `{"id":"a1"}`)
 	if err != nil {
-		t.Fatalf("ExecuteRead returned error: %v", err)
+		t.Fatalf("Read returned error: %v", err)
 	}
 	if result.(map[string]string)["ok"] != "yes" {
 		t.Fatalf("unexpected result: %#v", result)
 	}
 }
 
-func TestRegistryExecuteReadUnknownTool(t *testing.T) {
+// readValue runs a read as a user who enabled the write tool of these tests.
+func readValue(t *testing.T, reg *Registry, name, args string) (any, error) {
+	t.Helper()
+	outcome, err := NewGateway(reg, &Deps{Access: grantedAccess("update_activity")}).Read(t.Context(), ReadRequest{
+		UserID: "user-1", ToolName: name, Args: json.RawMessage(args),
+	})
+	return outcome.Result.Result, err
+}
+
+func TestGatewayReadUnknownTool(t *testing.T) {
 	reg := NewRegistry()
-	_, err := reg.ExecuteRead(context.Background(), nil, "user-1", "missing", nil)
+	_, err := readValue(t, reg, "missing", "")
 	if err == nil || !strings.Contains(err.Error(), "unknown tool") {
 		t.Fatalf("expected unknown tool error, got %v", err)
 	}
 }
 
-func TestRegistryExecuteReadRejectsWriteTool(t *testing.T) {
+func TestGatewayReadRejectsWriteTool(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(&Tool{
 		Name:        "update_activity",
+		Rights:      rightsIn(agent.ScopePublic),
 		Description: "Update an activity",
 		InputSchema: json.RawMessage(`{"type":"object"}`),
 		Permission:  PermissionWriteSafe,
@@ -54,7 +66,7 @@ func TestRegistryExecuteReadRejectsWriteTool(t *testing.T) {
 			return "should not run", nil
 		},
 	})
-	_, err := reg.ExecuteRead(context.Background(), nil, "user-1", "update_activity", nil)
+	_, err := readValue(t, reg, "update_activity", "")
 	if !errors.Is(err, ErrWriteToolRequiresEnvelope) {
 		t.Fatalf("expected ErrWriteToolRequiresEnvelope, got %v", err)
 	}
@@ -64,6 +76,7 @@ func TestRegistryValidateSchemas(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(&Tool{
 		Name:        "broken",
+		Rights:      rightsIn(agent.ScopePublic),
 		Description: "Broken schema",
 		InputSchema: json.RawMessage(`{"type": 12}`),
 		Permission:  PermissionRead,
@@ -75,16 +88,18 @@ func TestRegistryValidateSchemas(t *testing.T) {
 	}
 }
 
-func TestRegistryDefinitionsFilterWriteTools(t *testing.T) {
+func TestCatalogFiltersWriteTools(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(&Tool{
 		Name:        "read_activity",
+		Rights:      rightsIn(agent.ScopePublic),
 		Description: "Read an activity",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}}}`),
 		Permission:  PermissionRead,
 	})
 	reg.Register(&Tool{
 		Name:                 "update_activity",
+		Rights:               rightsIn(agent.ScopePublic),
 		Description:          "Update an activity",
 		InputSchema:          json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}}}`),
 		Permission:           PermissionWriteSafe,
@@ -92,35 +107,14 @@ func TestRegistryDefinitionsFilterWriteTools(t *testing.T) {
 		AuditMode:            AuditWrite,
 	})
 
-	defs := reg.Definitions([]string{"read_activity", "update_activity"}, &agent.ChatPreferences{
-		ChatWriteToolsEnabled: false,
-		ChatAllowedWriteTools: []string{"update_activity"},
-	})
-	if len(defs) != 1 || defs[0].Name != "read_activity" {
-		t.Fatalf("expected only read tool, got %#v", defs)
+	request := agent.ToolCatalogRequest{}
+	settings := agent.DefaultAccessSettings()
+	settings.AllowedWriteTools = []string{"update_activity"}
+	if catalog := reg.Catalog(request, agent.NewAccessRights(settings), nil); len(catalog.Visible) != 1 || !offers(catalog, "read_activity") {
+		t.Fatalf("expected only read tool, got %#v", catalog.Visible)
 	}
-
-	defs = reg.Definitions([]string{"read_activity", "update_activity"}, &agent.ChatPreferences{
-		ChatWriteToolsEnabled: true,
-		ChatAllowedWriteTools: []string{"update_activity"},
-	})
-	if len(defs) != 2 || defs[0].Name != "read_activity" || defs[1].Name != "update_activity" {
-		t.Fatalf("expected read and allowed write tool, got %#v", defs)
-	}
-}
-
-func TestRegistryAddEnabledWriteTools(t *testing.T) {
-	reg := NewRegistry()
-	reg.Register(&Tool{Name: "read_activity", InputSchema: json.RawMessage(`{"type":"object"}`), Permission: PermissionRead})
-	reg.Register(&Tool{Name: "delete_activity", InputSchema: json.RawMessage(`{"type":"object"}`), Permission: PermissionWriteDestructive})
-	reg.Register(&Tool{Name: "update_activity", InputSchema: json.RawMessage(`{"type":"object"}`), Permission: PermissionWriteSafe})
-
-	filter := reg.AddEnabledWriteTools([]string{"read_activity"}, &agent.ChatPreferences{
-		ChatWriteToolsEnabled: true,
-		ChatAllowedWriteTools: []string{"update_activity"},
-	})
-	if strings.Join(filter, ",") != "read_activity" {
-		t.Fatalf("unexpected filter: %#v", filter)
+	if catalog := reg.Catalog(request, defaultRights("update_activity"), nil); len(catalog.Visible) != 2 || !offers(catalog, "read_activity") || !offers(catalog, "update_activity") {
+		t.Fatalf("expected read and allowed write tool, got %#v", catalog.Visible)
 	}
 }
 
@@ -130,9 +124,9 @@ func TestAgentCapabilityManifestTool(t *testing.T) {
 	reg.Register(GetAgentServiceStatusTool())
 	reg.Register(AgentCapabilityManifestTool(reg))
 
-	result, err := reg.ExecuteRead(context.Background(), nil, "user-1", "get_agent_capability_manifest", json.RawMessage(`{}`))
+	result, err := readValue(t, reg, "get_agent_capability_manifest", `{}`)
 	if err != nil {
-		t.Fatalf("ExecuteRead returned error: %v", err)
+		t.Fatalf("Read returned error: %v", err)
 	}
 	got := result.(map[string]any)
 	if got["status"] != "ok" {
@@ -155,8 +149,8 @@ func TestAgentCapabilityManifestTool(t *testing.T) {
 
 func TestAgentToolRuntimePublicToolCallArgsFailsClosedForUnknownTools(t *testing.T) {
 	reg := NewRegistry()
-	reg.Register(&Tool{Name: "read_activity", InputSchema: json.RawMessage(`{"type":"object"}`), Permission: PermissionRead})
-	runtime := NewAgentToolRuntime(reg, nil, nil)
+	reg.Register(&Tool{Name: "read_activity", Rights: rightsIn(agent.ScopePublic), InputSchema: json.RawMessage(`{"type":"object"}`), Permission: PermissionRead})
+	runtime := NewAgentToolRuntime(NewGateway(reg, nil))
 
 	if _, include := runtime.PublicToolCallArgs("missing_tool", json.RawMessage(`{"secret":"value"}`)); include {
 		t.Fatal("PublicToolCallArgs exposed args for an unknown tool")
@@ -166,39 +160,102 @@ func TestAgentToolRuntimePublicToolCallArgsFailsClosedForUnknownTools(t *testing
 	}
 }
 
-func TestRegistryLocalMCPReadDefinitionsOmitWriteTools(t *testing.T) {
+func TestCanonicalParamsPorted(t *testing.T) {
+	if ModifierFilterParams["is_virtual"]["description"] == "" {
+		t.Fatalf("modifier params missing is_virtual description")
+	}
+}
+
+func TestCatalogRespectsGlobalWriteDisableAndAllowList(t *testing.T) {
+	reg := writeRightsTestRegistry()
+	settings := agent.DefaultAccessSettings()
+	settings.AllowedWriteTools = []string{"update_activity"}
+	if offers(reg.Catalog(agent.ToolCatalogRequest{}, agent.NewAccessRights(settings), nil), "update_activity") {
+		t.Fatal("disabled write tool is offered")
+	}
+	catalog := reg.Catalog(agent.ToolCatalogRequest{}, defaultRights("update_activity"), nil)
+	if !offers(catalog, "read_activity") || !offers(catalog, "update_activity") || offers(catalog, "delete_activity") {
+		t.Fatalf("offer does not follow the allow list: %#v", catalog.Visible)
+	}
+}
+
+func TestCatalogDefinitionsDoNotLeakMetadata(t *testing.T) {
+	reg := writeRightsTestRegistry()
+	var defs []llmwire.ToolDefinition
+	for _, info := range reg.Catalog(agent.ToolCatalogRequest{}, defaultRights("update_activity"), nil).Visible {
+		defs = append(defs, info.Definition)
+	}
+	raw, err := json.Marshal(defs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{"permission", "audit_mode", "mutation_mode", "requires_confirmation"} {
+		if jsonContains(raw, forbidden) {
+			t.Fatalf("LLM tool definitions leaked %q in %s", forbidden, raw)
+		}
+	}
+}
+
+func writeRightsTestRegistry() *Registry {
 	reg := NewRegistry()
 	reg.Register(&Tool{
 		Name:        "read_activity",
+		Rights:      rightsIn(agent.ScopePublic),
 		Description: "Read activity",
 		InputSchema: json.RawMessage(`{"type":"object"}`),
 		Permission:  PermissionRead,
 	})
 	reg.Register(&Tool{
 		Name:                 "update_activity",
-		Description:          "Update an activity",
+		Rights:               rightsIn(agent.ScopePublic),
+		Description:          "Update activity",
 		InputSchema:          json.RawMessage(`{"type":"object"}`),
 		Permission:           PermissionWriteSafe,
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
-		RateLimitPerHour:     10,
-		IsUserOwned:          true,
+		ExecuteWrite: func(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
+			return map[string]any{"updated": true}, nil
+		},
 	})
-
-	raw, err := json.Marshal(reg.ExportDefinitions(ToolExportLocalMCPRead, nil, &agent.ChatPreferences{
-		ChatWriteToolsEnabled: true,
-		ChatAllowedWriteTools: []string{"update_activity"},
-	}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(raw), "update_activity") {
-		t.Fatalf("read MCP projection exported write tool: %s", raw)
-	}
+	reg.Register(&Tool{
+		Name:                 "delete_activity",
+		Rights:               rightsIn(agent.ScopePublic),
+		Description:          "Delete activity",
+		InputSchema:          json.RawMessage(`{"type":"object"}`),
+		Permission:           PermissionWriteDestructive,
+		RequiresConfirmation: true,
+		AuditMode:            AuditWrite,
+		ExecuteWrite: func(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
+			return map[string]any{"deleted": true}, nil
+		},
+	})
+	return reg
 }
 
-func TestCanonicalParamsPorted(t *testing.T) {
-	if ModifierFilterParams["is_virtual"]["description"] == "" {
-		t.Fatalf("modifier params missing is_virtual description")
+func jsonContains(raw []byte, value string) bool {
+	var decoded any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return false
 	}
+	return containsStringValue(decoded, value)
+}
+
+func containsStringValue(v any, value string) bool {
+	switch x := v.(type) {
+	case string:
+		return x == value
+	case []any:
+		for _, item := range x {
+			if containsStringValue(item, value) {
+				return true
+			}
+		}
+	case map[string]any:
+		for key, item := range x {
+			if key == value || containsStringValue(item, value) {
+				return true
+			}
+		}
+	}
+	return false
 }

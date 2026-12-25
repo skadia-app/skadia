@@ -98,12 +98,11 @@ func (readTestConfig) GetLLMRole(context.Context, string) (model.LLMSystemConfig
 }
 
 type failedReadRuntime struct {
-	handlerAskUserRuntime
 	calls int
 }
 
-func (r *failedReadRuntime) Definitions([]string, *agent.ChatPreferences) []llmwire.ToolDefinition {
-	return []llmwire.ToolDefinition{{Name: "run_sql", InputSchema: json.RawMessage(`{"type":"object"}`)}}
+func (r *failedReadRuntime) ToolCatalog(context.Context, agent.ToolCatalogRequest) agent.ToolCatalog {
+	return singleToolCatalog("run_sql", false)
 }
 
 func (r *failedReadRuntime) Execute(context.Context, agent.ToolRuntimeRequest, agent.SSESink) (agent.ToolRuntimeResult, error) {

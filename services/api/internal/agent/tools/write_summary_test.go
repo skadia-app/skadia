@@ -183,7 +183,7 @@ func TestWriteSummaryParamsMatchDeclaration(t *testing.T) {
 
 	reg := NewRegistry()
 	RegisterAll(reg)
-	deps := &Deps{DB: fx.db, Readonly: fx.pool}
+	deps := &Deps{DB: fx.db, Readonly: fx.pool, Access: grantedAccess(writeToolNames(reg)...)}
 	envelope := NewExecutionEnvelope(reg, deps)
 	for _, tool := range writeToolsSorted(reg) {
 		t.Run(tool.Name, func(t *testing.T) {

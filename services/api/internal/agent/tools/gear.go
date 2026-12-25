@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
@@ -420,12 +421,7 @@ func executeGetGearDocuments(ctx context.Context, deps *Deps, userID string, arg
 	if err != nil {
 		return nil, err
 	}
-	exposeExtracted := false
-	if deps != nil && deps.DB != nil {
-		prefs, err := deps.DB.GetChatPrefs(ctx, userID)
-		exposeExtracted = err == nil && prefs != nil && prefs.ExposeDocumentExtractedData
-	}
-	if !exposeExtracted {
+	if !agent.AccessRightsFrom(ctx).CanRead(agent.ScopeDocumentsText) {
 		for i := range docs {
 			docs[i]["extracted_data"] = nil
 		}

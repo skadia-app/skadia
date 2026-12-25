@@ -15,6 +15,7 @@
 - Comprobación de valores: hint = aviso, suggested value = sugerencia, implausible = poco plausible, elevation (indicador) = desnivel, moving time = tiempo en movimiento.
 - Evaluación de modelos (LLM) — reasoning effort = esfuerzo de razonamiento, test case = caso de prueba, requests per minute = solicitudes por minuto, interrupted = interrumpida.
 - En el chat, «Confirmado» indica la decisión y «Ejecutado» que la operación se ha completado con éxito. El recuento puede incluir toda la selección aunque la tarjeta indique «Detalles abreviados».
+- Permisos del asistente (ajustes): area = área (lo que el asistente puede leer, p. ej. «Actividades»), read access = acceso de lectura, free queries = consultas libres (consultas SQL propias del asistente), document text = texto de los documentos (texto OCR), route planning = planificación de rutas, saved routes & places = rutas y lugares guardados. La planificación y las rutas guardadas son dos áreas distintas.
 - Reglas de automatización — light phase = Fase de luz, enable delivery = Autorizar envío, preview only = Solo vista previa, simulate = Simular, weather tag = tag meteorológico.
 - Reglas de automatización — dwell = Estancia en la zona, inactive copy = copia inactiva, prepend to title = Añadir al inicio del título, append to title = Añadir al final del título, set description = Definir descripción.
 - URL de la app (ajustes de administración): app URL = URL de la app (la dirección en la que Skadia está disponible), http address / https address = dirección http / dirección https, sign in = iniciar sesión.

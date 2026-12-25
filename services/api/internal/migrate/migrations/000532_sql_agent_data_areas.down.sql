@@ -1,0 +1,36 @@
+-- Free queries read every area again. The readonly and the SQL agent role
+-- keep EXECUTE on skadia_db_role, which PUBLIC has by default anyway.
+DROP POLICY sql_agent_area_activities ON public.activities;
+DROP POLICY sql_agent_area_activities ON public.activity_laps;
+DROP POLICY sql_agent_area_activities ON public.activity_splits;
+DROP POLICY sql_agent_area_activities ON public.activity_intervals;
+DROP POLICY sql_agent_area_activities ON public.activity_detected_laps;
+DROP POLICY sql_agent_area_activities ON public.activity_climbs;
+DROP POLICY sql_agent_area_activities ON public.activity_geo_tags;
+DROP POLICY sql_agent_area_activities ON public.activity_stops;
+DROP POLICY sql_agent_area_activities ON public.activity_rr_intervals;
+DROP POLICY sql_agent_area_activities ON public.activity_tags;
+DROP POLICY sql_agent_area_activities ON public.activity_weather;
+DROP POLICY sql_agent_area_activities ON public.activity_enrichments;
+DROP POLICY sql_agent_area_activities ON public.activity_sensors;
+DROP POLICY sql_agent_area_activities ON public.activity_value_decisions;
+DROP POLICY sql_agent_area_activities ON public.segments;
+DROP POLICY sql_agent_area_activities ON public.segment_efforts;
+DROP POLICY sql_agent_area_activities ON public.devices;
+DROP POLICY sql_agent_area_activities ON public.workouts;
+DROP POLICY sql_agent_area_activities ON public.workout_steps;
+DROP POLICY sql_agent_area_health ON public.health_snapshots;
+DROP POLICY sql_agent_area_health ON public.health_sleep;
+DROP POLICY sql_agent_area_health ON public.health_weight_entries;
+DROP POLICY sql_agent_area_health ON public.health_daily_summary;
+DROP POLICY sql_agent_area_health ON public.pmc_daily;
+DROP POLICY sql_agent_area_health ON public.user_daily_features;
+DROP POLICY sql_agent_area_gear ON public.gear;
+DROP POLICY sql_agent_area_gear ON public.gear_components;
+DROP POLICY sql_agent_area_gear ON public.gear_service_events;
+DROP POLICY sql_agent_area_gear ON public.gear_service_intervals;
+DROP POLICY sql_agent_area_gear ON public.activity_gear_assignments;
+DROP POLICY sql_agent_area_photos ON public.activity_photos;
+DROP POLICY sql_agent_area_tags ON public.tags;
+DROP POLICY sql_agent_area_tags ON public.automation_rules;
+DROP POLICY sql_agent_area_routes ON public.planned_routes;
