@@ -85,14 +85,16 @@ func TestMultisportRecordingTakesRowMetadata(t *testing.T) {
 	const header = "Activity ID,Activity Date,Activity Name,Activity Type,Commute,Filename,Elapsed Time\n"
 	for _, tc := range []struct {
 		name, rows, title string
+		imported          int
 		commute           bool
+		legCommutes       int
 	}{
-		{"one row for the recording", `401,"Aug 10, 2025, 7:00:00 AM",Synthetic brick,Triathlon,true,activities/401.fit.gz,70` + "\n", "Synthetic brick", true},
+		{"one row for the recording", `401,"Aug 10, 2025, 7:00:00 AM",Synthetic brick,Triathlon,true,activities/401.fit.gz,70` + "\n", "Synthetic brick", 1, true, 2},
 		{
 			"one row per leg",
 			`401,"Aug 10, 2025, 7:00:00 AM",Synthetic ride,Ride,true,activities/401.fit.gz,30` + "\n" +
 				`402,"Aug 10, 2025, 7:00:40 AM",Synthetic run,Run,false,activities/401.fit.gz,30` + "\n",
-			"Multisport", false,
+			"Multisport", 2, false, 1,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -119,7 +121,7 @@ func TestMultisportRecordingTakesRowMetadata(t *testing.T) {
 				Options: importer.ImportOptions{ConflictStrategy: importer.StrategySkip},
 			}
 			// The second import finds the recording and stores nothing.
-			for i, imported := range []int{1, 0} {
+			for i, imported := range []int{tc.imported, 0} {
 				result, err := (&ActivitiesImporter{}).Import(t.Context(), params)
 				if err != nil || len(result.Errors) != 0 || result.Imported != imported || result.Imported+result.Skipped != strings.Count(tc.rows, "\n") {
 					t.Fatalf("import %d = %+v, error %v, want %d imported", i+1, result, err, imported)
@@ -142,9 +144,9 @@ func TestMultisportRecordingTakesRowMetadata(t *testing.T) {
 			if fileName != "401.fit" || legNames != 2 {
 				t.Errorf("file name = %q, legs named after it = %d, want 401.fit and 2", fileName, legNames)
 			}
-			if title != tc.title || !linked || commute != tc.commute || legs != 2 || (legCommutes == 2) != tc.commute {
-				t.Fatalf("title=%q linked=%v commute=%v legs=%d leg commutes=%d, want %q, linked, commute=%v",
-					title, linked, commute, legs, legCommutes, tc.title, tc.commute)
+			if title != tc.title || !linked || commute != tc.commute || legs != 2 || legCommutes != tc.legCommutes {
+				t.Fatalf("title=%q linked=%v commute=%v legs=%d leg commutes=%d, want %q, linked, commute=%v and %d leg commutes",
+					title, linked, commute, legs, legCommutes, tc.title, tc.commute, tc.legCommutes)
 			}
 		})
 	}

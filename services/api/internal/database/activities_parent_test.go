@@ -111,7 +111,7 @@ func TestAggregateParentMetricsRollsUpModifiers(t *testing.T) {
 	}
 }
 
-func TestRecordingTakesCommuteOnlyFromNewLegs(t *testing.T) {
+func TestTotalsLeaveTheCommuteFlagOfARecording(t *testing.T) {
 	db, userID := activitiesParentTestDB(t)
 	ctx := t.Context()
 	hash := uuid.NewString()
@@ -132,6 +132,9 @@ func TestRecordingTakesCommuteOnlyFromNewLegs(t *testing.T) {
 	if err != nil || len(children) != 1 || !leg.IsCommute || !children[0].IsCommute {
 		t.Fatalf("inserted leg commute=%v, stored legs %+v, error %v", leg.IsCommute, children, err)
 	}
+	if err := db.SetRecordingCommute(ctx, userID, parent.ID); err != nil {
+		t.Fatal(err)
+	}
 	aggregated := func() bool {
 		t.Helper()
 		if _, err := db.AggregateParentMetrics(ctx, parent.ID); err != nil {
@@ -144,7 +147,7 @@ func TestRecordingTakesCommuteOnlyFromNewLegs(t *testing.T) {
 		return stored.IsCommute
 	}
 	if !aggregated() {
-		t.Fatal("imported recording did not take the commute flag of its leg")
+		t.Fatal("imported recording did not become a commute")
 	}
 	// The second state is that of a recording whose file is being replaced.
 	for _, pending := range []*string{nil, new(uuid.NewString())} {

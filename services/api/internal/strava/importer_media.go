@@ -134,6 +134,12 @@ func (m *MediaImporter) Import(ctx context.Context, params ImportParams) (*Impor
 
 		if activityID != "" {
 			photoResult, processErr := params.ImportService.ProcessPhoto(ctx, params.UserID, activityID, data, photoMeta)
+			moved := false
+			// Without links to the legs, photos came to the recording or, by
+			// their time, to any leg.
+			if processErr == nil && photoResult.Status == "duplicate_exact" && uuidToActivityID[uuid] != "" {
+				moved, processErr = params.DB.MoveImportedPhotoToLeg(ctx, params.UserID, photoResult.PhotoID, activityID, photoMeta.OriginalFilename)
+			}
 			if processErr != nil {
 				reason := importutil.SafeErrorReason(processErr)
 				slog.Warn("strava media: ProcessPhoto failed", "module", "media", "row", i+1, "format", mediaFmt, "reason", importutil.LogReason(processErr))
@@ -144,7 +150,11 @@ func (m *MediaImporter) Import(ctx context.Context, params ImportParams) (*Impor
 			switch photoResult.Status {
 			case "duplicate_exact", "duplicate_phash":
 				result.Skipped++
-				tracker.Skipped(ctx, "duplicate", nil)
+				if moved {
+					tracker.Completed(ctx, activityID)
+				} else {
+					tracker.Skipped(ctx, "duplicate", nil)
+				}
 			default:
 				result.Imported++
 				tracker.Completed(ctx, activityID)

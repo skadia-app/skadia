@@ -25,7 +25,9 @@ type MultisportResult struct {
 	ParentCreated bool
 	Completed     bool // finished the first import of this recording, which had been interrupted
 	Status        string
-	Children      []*ActivityResult
+	Children      []*ActivityResult // one per session, none if unsplit or kept without a look at the legs
+	Unsplit       bool              // An earlier import stored the recording as one activity.
+	IDTaken       bool              // Strava's ID of the recording belongs to another activity and stayed there.
 	EditsKept     bool              // The user trimmed or split a part, so this other recording did not replace the stored one.
 	Gear          model.GearOutcome // of the recording and all its legs
 }
@@ -79,15 +81,49 @@ func (s *Service) enrichRecordingPart(ctx context.Context, userID, activityID st
 	if err != nil {
 		return nil, err
 	}
-	changed, err := s.settleAndEnrich(ctx, userID, stored, shown, meta)
+	result := &ActivityResult{ActivityID: stored.ID, Status: "skipped", Stored: stored}
+	changed := false
+	if describes(meta, stored) {
+		if stored.StravaActivityID == nil {
+			result.PlatformIDsBackfilled, _ = s.backfillPlatformIDs(ctx, userID, stored.ID, ImportMetadata{StravaActivityID: meta.StravaActivityID}, data.IsCommute)
+			changed = len(result.PlatformIDsBackfilled) > 0
+		}
+		filled, err := s.fillMissingDescription(ctx, stored, data.Description)
+		if err != nil {
+			return nil, err
+		}
+		titled, err := s.fillLegTitle(ctx, result, data.Title)
+		if err != nil {
+			return nil, err
+		}
+		changed = changed || filled || titled
+	} else {
+		// Another activity of the service has the same recording.
+		meta.PlatformSport = nil
+	}
+	enriched, err := s.settleAndEnrich(ctx, userID, stored, shown, meta)
 	if err != nil {
 		return nil, err
 	}
-	result := &ActivityResult{ActivityID: stored.ID, Status: "skipped", Stored: stored}
-	if changed {
+	if changed || enriched {
 		result.Status = "enriched"
 	}
 	return s.finishMetadataImport(ctx, userID, result, meta, data)
+}
+
+// freeLegIDs lets the legs take their Strava IDs from the recording. hashes are
+// those of the stored legs. It returns the IDs that belong to other activities.
+func (s *Service) freeLegIDs(ctx context.Context, userID, recordingID string, ownID int64, legs []RecordingLeg, hashes []string) ([]int64, error) {
+	ids := map[int64]string{}
+	for i, leg := range legs {
+		if leg.StravaActivityID > 0 {
+			ids[leg.StravaActivityID] = hashes[i]
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	return s.DB.FreeLegStravaIDs(ctx, userID, recordingID, ownID, ids)
 }
 
 // Bound the extra connections held for recording locks. The child processing
@@ -95,7 +131,8 @@ func (s *Service) enrichRecordingPart(ctx context.Context, userID, activityID st
 var multisportSlots = make(chan struct{}, maxConcurrentPostProcess)
 
 // ProcessMultisport resolves file and platform identity before processing any
-// leg. A platform ID describes the complete recording, never a single leg.
+// leg. The platform IDs in meta describe the complete recording. Those of single
+// legs are in meta.Legs.
 func (s *Service) ProcessMultisport(
 	ctx context.Context,
 	userID string,
@@ -107,8 +144,16 @@ func (s *Service) ProcessMultisport(
 	filename string,
 	meta ImportMetadata,
 ) (*MultisportResult, error) {
-	if len(meta.LegSports) != 0 && len(meta.LegSports) != len(sessions) {
-		return nil, fmt.Errorf("multisport import has %d reported sports for %d sessions", len(meta.LegSports), len(sessions))
+	if len(meta.Legs) != 0 && len(meta.Legs) != len(sessions) {
+		return nil, fmt.Errorf("multisport import describes %d legs for %d sessions", len(meta.Legs), len(sessions))
+	}
+	legs := make([]RecordingLeg, len(sessions))
+	copy(legs, meta.Legs)
+	var legIDs []int64
+	for _, leg := range legs {
+		if leg.StravaActivityID > 0 {
+			legIDs = append(legIDs, leg.StravaActivityID)
+		}
 	}
 	if len(sessions) < 2 || fileHash == "" {
 		return nil, fmt.Errorf("multisport import requires a file hash and at least two sessions")
@@ -159,7 +204,7 @@ func (s *Service) ProcessMultisport(
 	if meta.KomootTourID > 0 {
 		key.KomootTourID = &meta.KomootTourID
 	}
-	parent, err := s.DB.FindMultisportRecording(ctx, key)
+	parent, err := s.DB.FindMultisportRecording(ctx, key, legIDs...)
 	if err != nil {
 		return nil, fmt.Errorf("find multisport recording: %w", err)
 	}
@@ -169,6 +214,7 @@ func (s *Service) ProcessMultisport(
 			parent = key
 			result.ParentCreated = true
 			result.Status = "created"
+			result.IDTaken = meta.StravaActivityID > 0 && key.StravaActivityID == nil
 		} else {
 			// A standalone importer may have won the unique index race.
 			pgErr, ok := errors.AsType[*pgconn.PgError](err)
@@ -176,7 +222,7 @@ func (s *Service) ProcessMultisport(
 				return nil, fmt.Errorf("insert multisport parent: %w", err)
 			}
 			var lookupErr error
-			parent, lookupErr = s.DB.FindMultisportRecording(ctx, key)
+			parent, lookupErr = s.DB.FindMultisportRecording(ctx, key, legIDs...)
 			if lookupErr != nil || parent == nil {
 				return nil, fmt.Errorf("resolve concurrent multisport import: %w", errors.Join(err, lookupErr))
 			}
@@ -186,6 +232,12 @@ func (s *Service) ProcessMultisport(
 	resuming := !result.ParentCreated && parent.ImportPendingHash != nil
 	if resuming && *parent.ImportPendingHash != fileHash {
 		return nil, fmt.Errorf("a different recording is awaiting completion")
+	}
+	result.Unsplit = parent.SportType != "multisport"
+	if result.Unsplit && meta.StravaActivityID == 0 && len(legIDs) > 0 {
+		// There are no legs to link, so the first one stands for the recording.
+		meta.StravaActivityID = legIDs[0]
+		key.StravaActivityID = &meta.StravaActivityID
 	}
 	if !result.ParentCreated {
 		// An interrupted import, possibly of another service, is completed with
@@ -197,13 +249,16 @@ func (s *Service) ProcessMultisport(
 		}
 		var commutes []string
 		for i, leg := range sessions {
-			if mayFill && leg.IsCommute {
+			if mayFill && leg.IsCommute && len(legIDs) == 0 {
 				commutes = append(commutes, MultisportSessionHash(storedHash, i))
 			}
 		}
-		changed, err := s.DB.BackfillRecordingIDs(ctx, parent.ID, key, commutes...)
+		changed, taken, err := s.DB.BackfillRecordingIDs(ctx, parent.ID, key, commutes...)
 		if err != nil {
 			return nil, fmt.Errorf("link recording identifiers: %w", err)
+		}
+		if taken {
+			result.IDTaken, meta.StravaActivityID = true, 0
 		}
 		if mayFill && describes(meta, parent) {
 			filled, err := s.fillMissingDescription(ctx, parent, meta.RecordingDescription)
@@ -407,6 +462,16 @@ func (s *Service) ProcessMultisport(
 			return nil, err
 		}
 	}
+	takenIDs, err := s.freeLegIDs(ctx, userID, parent.ID, meta.StravaActivityID, legs, oldHashes)
+	if err != nil {
+		return nil, err
+	}
+	notCommute := func(leg *model.ActivityData) bool { return !leg.IsCommute }
+	if (result.ParentCreated || resuming && !different) && !slices.ContainsFunc(sessions, notCommute) {
+		if err := s.DB.SetRecordingCommute(ctx, userID, parent.ID); err != nil {
+			return nil, err
+		}
+	}
 	childCtx := database.WithDeferredParentMetrics(ctx, parent.ID)
 	childMeta := ImportMetadata{
 		ParentID:              parent.ID,
@@ -416,15 +481,23 @@ func (s *Service) ProcessMultisport(
 	}
 	for i, data := range sessions {
 		data.FileHash = oldHashes[i]
-		if len(meta.LegSports) != 0 {
-			childMeta.PlatformSport = meta.LegSports[i]
+		childMeta.ConflictStrategy = meta.ConflictStrategy
+		childMeta.PlatformSport, childMeta.StravaActivityID, childMeta.Trim = legs[i].PlatformSport, legs[i].StravaActivityID, legs[i].Trim
+		idTaken := slices.Contains(takenIDs, childMeta.StravaActivityID)
+		if idTaken {
+			childMeta.StravaActivityID = 0
 		}
 		var child *ActivityResult
 		storedLeg := existing[oldHashes[i]]
 		if resuming && storedLeg != nil && storedLeg.ImportPendingHash == nil {
 			child = &ActivityResult{ActivityID: storedLeg.ID, Status: "skipped", Stored: storedLeg}
-			if childMeta.PlatformSport != nil && meta.ConflictStrategy != StrategySkip {
-				// Another service may have completed the leg.
+			skips := meta.ConflictStrategy == StrategySkip
+			if childMeta.PlatformSport != nil && !skips || childMeta.StravaActivityID > 0 {
+				// Another service may have completed the leg. While its recording
+				// is being imported, a link brings all details of its activity.
+				if skips {
+					childMeta.ConflictStrategy = StrategyEnrichMissing
+				}
 				child, err = s.enrichRecordingPart(childCtx, userID, storedLeg.ID, &parent.ID, data, childMeta, false)
 				if err != nil {
 					return nil, fmt.Errorf("complete multisport leg %d: %w", i+1, err)
@@ -456,6 +529,7 @@ func (s *Service) ProcessMultisport(
 				}
 			}
 		}
+		child.IDTaken = idTaken
 		result.Children = append(result.Children, child)
 		result.EditsKept = result.EditsKept || child.EditsKept
 		result.Gear.Add(data.ImportGearOutcome)

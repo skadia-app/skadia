@@ -49,7 +49,7 @@ var totalsWriterExceptions = []totalsWriterException{
 	{"internal/database/value_totals.go", "", "the totals write path itself"},
 	{"internal/database/activity_insert.go", "insertActivityOnQuerier",
 		"initial INSERT of a new activity; every caller runs ApplyActivityTotals for it before the import completes"},
-	{"internal/database/activities_parent.go", "InsertActivityWithParent",
+	{"internal/database/activities_parent.go", "insertActivityWithParent",
 		"initial INSERT of a multisport child; the import runs ApplyActivityTotals for it like for insertActivityOnQuerier"},
 	{"internal/database/activities_parent.go", "aggregateParentMetrics",
 		"a multisport parent holds the sum of its children; the write path leaves parents unchanged (no check)"},

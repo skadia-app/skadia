@@ -214,7 +214,7 @@ func (l *garminActivityLinks) claim(id int64, activityID string) {
 func (l *garminActivityLinks) store(ctx context.Context, params ImportParams) error {
 	var errs []error
 	for id, activity := range l.claims {
-		if _, err := params.DB.BackfillRecordingIDs(ctx, activity, &model.Activity{UserID: params.UserID, GarminActivityID: &id}); err != nil {
+		if _, _, err := params.DB.BackfillRecordingIDs(ctx, activity, &model.Activity{UserID: params.UserID, GarminActivityID: &id}); err != nil {
 			errs = append(errs, err)
 		}
 	}

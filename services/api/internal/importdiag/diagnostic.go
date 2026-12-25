@@ -29,6 +29,9 @@ var (
 	// ErrNotTrimmed marks a whole recording stored for an activity whose listed
 	// period does not fit it.
 	ErrNotTrimmed = errors.New("recording not trimmed")
+	// ErrIDTaken marks an activity stored without the ID of its service, which
+	// another activity has.
+	ErrIDTaken = errors.New("activity id taken")
 	// ErrNetworkRequest marks a failed request whose error no longer has the
 	// type of the HTTP client, because its address was removed.
 	ErrNetworkRequest = errors.New("network request failed")
@@ -44,7 +47,7 @@ func knownReason(s string) bool {
 		"file access failed", "file too large", "invalid archive", "invalid path", "invalid format",
 		"privacy zones not recognized", "database error", "storage quota exceeded", "storage maintenance active", "unsupported format", "unsupported export language",
 		"missing track data", "activity photo limit exceeded", "invalid timestamp format",
-		"some records failed", "recording not trimmed", "interrupted", "document processing failed", fallback:
+		"some records failed", "recording not trimmed", "activity id taken", "interrupted", "document processing failed", fallback:
 		return true
 	}
 	return false
