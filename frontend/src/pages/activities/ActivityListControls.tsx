@@ -5,6 +5,7 @@ import ActivityFilters from '@/components/ActivityFilters'
 import { Pill } from '@/components/ui/Pill'
 import { openPairCountLabel } from '@/lib/openFusionPairs'
 import type { useActivitiesListing } from './useActivitiesListing'
+import { fmtNumber } from '@/lib/format'
 
 const PAGE_SIZES = [20, 50, 100] as const
 
@@ -56,7 +57,7 @@ export function ActivityListHeader({ listing }: ActivityListHeaderProps) {
         <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{t('activities.page.title')}</h1>
         {total != null && (
           <span className="text-sm text-neutral-400">
-            {t('activities.page.total', { total: total.toLocaleString(i18n.language) })}
+            {t('activities.page.total', { total: fmtNumber(total, {}, i18n.language) })}
           </span>
         )}
         {openPairCount > 0 && (
@@ -212,7 +213,9 @@ export function ActivityListSentinel({ listing }: ActivityListSentinelProps) {
       )}
       {!hasNextPage && activities.length > 0 && (
         <span className="text-sm text-neutral-400">
-          {t('activities.infiniteScroll.allLoaded', { total: total?.toLocaleString(i18n.language) })}
+          {t('activities.infiniteScroll.allLoaded', {
+            total: total == null ? undefined : fmtNumber(total, {}, i18n.language),
+          })}
         </span>
       )}
     </div>

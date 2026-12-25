@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import type { Lap } from '@/api/types'
-import { fmtDuration } from '@/lib/format'
+import { fmtDuration, fmtNumber, fmtPower } from '@/lib/format'
 import { formatShortLength } from '@/lib/units'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { formatSpeedValue, fieldLabel, fieldUnit, swimStrokeLabel } from '@/lib/sportFieldLabels'
@@ -76,12 +76,10 @@ export default function LapTable({ laps, sportType, speedMode }: Props) {
                     {lap.avg_heart_rate != null ? `${Math.round(lap.avg_heart_rate)} bpm` : '--'}
                   </td>
                 )}
-                {showPower && (
-                  <td className={tdClass}>{lap.avg_power_w != null ? `${Math.round(lap.avg_power_w)} W` : '--'}</td>
-                )}
+                {showPower && <td className={tdClass}>{lap.avg_power_w != null ? fmtPower(lap.avg_power_w) : '--'}</td>}
                 {showNP && (
                   <td className={tdClass}>
-                    {lap.normalized_power_w != null ? `${Math.round(lap.normalized_power_w)} W` : '--'}
+                    {lap.normalized_power_w != null ? fmtPower(lap.normalized_power_w) : '--'}
                   </td>
                 )}
                 {showCadence && (
@@ -94,7 +92,7 @@ export default function LapTable({ laps, sportType, speedMode }: Props) {
                 {showRunDynamics && (
                   <td className={tdClass}>
                     {lap.avg_vertical_oscillation_mm != null
-                      ? `${(lap.avg_vertical_oscillation_mm / 10).toFixed(1)} cm`
+                      ? `${fmtNumber(lap.avg_vertical_oscillation_mm / 10, 1)} cm`
                       : '--'}
                   </td>
                 )}

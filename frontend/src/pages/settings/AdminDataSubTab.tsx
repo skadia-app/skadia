@@ -41,7 +41,6 @@ import {
   areaDeleteMessage,
   areaName,
   featureLabel,
-  formatBytes,
   formatDateTime,
   discardPlannedChangeErrorText,
   geodataApiErrorText,
@@ -94,6 +93,7 @@ import { featureConfigured } from '@/lib/deploymentCapabilities'
 import { describeTiming } from '@/lib/taskLabels'
 import { useActiveJobs } from '@/lib/useActiveJobs'
 import { useToast } from '@/lib/toast'
+import { fmtBytes } from '@/lib/format'
 
 /** Task keys of the geodata engine tasks. */
 export const RECONCILE_TASK = 'geodata.reconcile'
@@ -580,7 +580,7 @@ export default function AdminDataSubTab() {
           {asksRedownload && (
             <p className="text-sm text-neutral-700 dark:text-neutral-300">
               {size
-                ? t('geodata.confirm.tooOldMessage', { size: formatBytes(size), label: areaName(p.area) })
+                ? t('geodata.confirm.tooOldMessage', { size: fmtBytes(size), label: areaName(p.area) })
                 : t('geodata.confirm.tooOldMessageNoSize', { label: areaName(p.area) })}
             </p>
           )}
@@ -629,7 +629,7 @@ export default function AdminDataSubTab() {
               className="cursor-pointer rounded-lg bg-accent-DEFAULT px-4 py-2 text-sm font-medium text-white hover:bg-accent-600 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {asksRedownload && size
-                ? t('geodata.actions.redownloadSize', { size: formatBytes(size) })
+                ? t('geodata.actions.redownloadSize', { size: fmtBytes(size) })
                 : p.plan !== undefined && !p.plan.ok
                   ? t('geodata.confirm.startAnyway')
                   : t('geodata.confirm.start')}

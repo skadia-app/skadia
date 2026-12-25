@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next'
 import type { TerraIncognitaCoverage } from '@/api/terraIncognita'
 import type { ReactNode, RefObject } from 'react'
 import { type ViewMode, VIEW_MODES } from '@/lib/mapFilterState'
+import { fmtNumber } from '@/lib/format'
 
 interface ViewModePickerProps {
   viewModeGroupRef: RefObject<HTMLDivElement | null>
@@ -58,7 +59,7 @@ export function ViewModePicker({
       {viewMode === 'terra_incognita' && terraIncognitaData && !isMapTilesLoading && !terraIncognitaFetching && (
         <div className="flex justify-center px-3 py-1.5 rounded-lg bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm border border-neutral-300 dark:border-neutral-600 shadow-md">
           <span className="text-xs font-medium text-neutral-700 dark:text-neutral-200 whitespace-nowrap">
-            {t('map.terraIncognitaDiscovered', { area: terraIncognitaData.area_km2.toFixed(1) })}
+            {t('map.terraIncognitaDiscovered', { area: fmtNumber(terraIncognitaData.area_km2, 1) })}
           </span>
         </div>
       )}

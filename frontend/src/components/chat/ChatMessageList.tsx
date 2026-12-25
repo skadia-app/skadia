@@ -11,6 +11,7 @@ import type { SessionGrantChange } from './useSessionWriteTrust'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { localeForLanguage } from '@/i18n/languages'
 import { renderAgentCode, type AgentCodeParams } from './agentCodes'
+import { fmtNumber } from '@/lib/format'
 
 export interface LoadedToolsDiagnostics {
   names: string[]
@@ -301,8 +302,8 @@ export default function ChatMessageList({ messages, thinking, onSetSessionGrant 
                       <div className="mt-1 pt-1 border-t border-neutral-200 dark:border-neutral-700 text-[10px] text-neutral-400 dark:text-neutral-500 font-mono tabular-nums flex items-center gap-2 flex-wrap">
                         <span>
                           {t('chatPage.messages.tokenUsage', {
-                            used: ctxUsed.toLocaleString(locale),
-                            total: ctx.toLocaleString(locale),
+                            used: fmtNumber(ctxUsed, {}, locale),
+                            total: fmtNumber(ctx, {}, locale),
                             percent: pct,
                           })}
                         </span>
@@ -313,7 +314,7 @@ export default function ChatMessageList({ messages, thinking, onSetSessionGrant 
                           <span>
                             &middot;{' '}
                             {t('chatPage.messages.totalTokens', {
-                              total: msg.usage.total_tokens.toLocaleString(locale),
+                              total: fmtNumber(msg.usage.total_tokens, {}, locale),
                             })}
                           </span>
                         )}

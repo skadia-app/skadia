@@ -15,7 +15,7 @@ import AuthenticatedImage from '@/components/AuthenticatedImage'
 import AuthenticatedMedia from '@/components/AuthenticatedMedia'
 import PhotoGeoAssignmentOverlay from '@/components/PhotoGeoAssignmentOverlay'
 import type { StreamPoint } from '@/api/types'
-import { fmtDuration } from '@/lib/format'
+import { fmtDuration, fmtDateTimeSeconds } from '@/lib/format'
 import { isSupportedLanguage, localeForLanguage, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 
 interface Props {
@@ -305,7 +305,9 @@ export default function ActivityPhotoSection({ activityId }: Props) {
             <div className="text-sm text-neutral-300 truncate max-w-xs">
               {selectedPhoto.original_filename}
               {selectedPhoto.taken_at && (
-                <span className="ml-2 text-neutral-500">{new Date(selectedPhoto.taken_at).toLocaleString(locale)}</span>
+                <span className="ml-2 text-neutral-500">
+                  {fmtDateTimeSeconds(selectedPhoto.taken_at, undefined, locale)}
+                </span>
               )}
             </div>
             <div className="flex items-center gap-3">

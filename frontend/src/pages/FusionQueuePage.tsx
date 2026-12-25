@@ -17,7 +17,7 @@ import FusionGroupContextDialog from '@/components/fusion/FusionGroupContextDial
 import { useGroupRecordings } from '@/components/fusion/useGroupRecordings'
 import { fusionPairGroups } from '@/lib/fusionPairGroups'
 import { OPEN_PAIRS_LIMIT, openPairCountLabel } from '@/lib/openFusionPairs'
-import { fmtDateCompact } from '@/lib/format'
+import { fmtDateCompact, fmtNumber } from '@/lib/format'
 import { sportDetailLabel } from '@/lib/sportTaxonomy'
 import { isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -127,8 +127,8 @@ function CandidateRow({ c, onDismissed, grouping }: CandidateRowProps) {
           </div>
           <p className="text-xs text-neutral-400 mt-1">
             {t('workshopOperations.fusionQueue.candidateMeta', {
-              overlap: Math.round(c.overlap_percent * 10) / 10,
-              minutes: Math.round(Math.abs(c.time_diff_sec) / 60),
+              overlap: fmtNumber(c.overlap_percent, { maximumFractionDigits: 1 }),
+              minutes: fmtNumber(Math.abs(c.time_diff_sec) / 60, 0),
             })}
           </p>
         </div>

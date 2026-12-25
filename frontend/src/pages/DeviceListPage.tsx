@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { fetchDevices } from '@/api/hardware'
 import type { Device } from '@/api/hardware'
 import { connectionTypeLabel, deviceTypeBadgeLabel, cleanDisplayName, hardwareDeviceName } from '@/lib/deviceUtils'
+import { fmtDateMedium } from '@/lib/format'
 
 function DeviceCard({ device }: { device: Device }) {
   const { t, i18n } = useTranslation()
@@ -16,20 +17,8 @@ function DeviceCard({ device }: { device: Device }) {
       ? 'bg-amber-50 text-amber-700 dark:bg-amber-900/20 dark:text-amber-400'
       : 'bg-blue-50 text-blue-700 dark:bg-blue-900/20 dark:text-blue-400'
 
-  const firstSeen = device.first_seen_at
-    ? new Date(device.first_seen_at).toLocaleDateString(i18n.language, {
-        year: 'numeric',
-        month: 'short',
-        day: 'numeric',
-      })
-    : null
-  const lastSeen = device.last_seen_at
-    ? new Date(device.last_seen_at).toLocaleDateString(i18n.language, {
-        year: 'numeric',
-        month: 'short',
-        day: 'numeric',
-      })
-    : null
+  const firstSeen = device.first_seen_at ? fmtDateMedium(device.first_seen_at, undefined, i18n.language) : null
+  const lastSeen = device.last_seen_at ? fmtDateMedium(device.last_seen_at, undefined, i18n.language) : null
 
   return (
     <Link

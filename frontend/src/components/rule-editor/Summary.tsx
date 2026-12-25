@@ -19,6 +19,7 @@ import {
   formatTemperature,
   type UnitFormatOptions,
 } from '@/lib/units'
+import { fmtNumber } from '@/lib/format'
 
 function fieldLabel(field: string, t: TFunction): string {
   const key = `automationRules.summary.fields.${field}`
@@ -48,9 +49,9 @@ function formatNumericConditionValue(field: string, value: unknown, unitOptions:
   const unit = def?.unit
   if (def && unit === 'length_per_distance') {
     const display = Number(displayNumberValue(def, numeric, unitOptions))
-    return `${display.toLocaleString(unitOptions.locale)} ${unitLabel(unit, unitOptions)}`
+    return `${fmtNumber(display, {}, unitOptions.locale)} ${unitLabel(unit, unitOptions)}`
   }
-  if (field === 'moving_ratio') return `${numeric.toLocaleString(unitOptions.locale)}%`
+  if (field === 'moving_ratio') return `${fmtNumber(numeric, {}, unitOptions.locale)}%`
   if (unit === 'length') return formatUnitElevation(numeric, unitOptions)
   if (unit === 'distance') return formatUnitDistanceCompact(numeric, unitOptions)
   if (unit === 'speed') return formatUnitSpeed(numeric, unitOptions)

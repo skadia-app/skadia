@@ -6,7 +6,7 @@ import type { Activity } from '@/api/types'
 import { SportIcon } from '@/components/SportIcon'
 import SportConflictBadge from '@/components/SportConflictBadge'
 import { displayActivityTitle } from '@/lib/activityTitle'
-import { fmtActivityDateShort, fmtTimeFromDate } from '@/lib/format'
+import { fmtActivityDateShort, fmtTime } from '@/lib/format'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { formatDuration } from '@/lib/utils'
@@ -123,9 +123,7 @@ export function ActivityRow({
       </td>
       <td className="px-4 py-3 text-neutral-500 dark:text-neutral-400">
         {fmtActivityDateShort(activity.started_at, activity.timezone)}
-        <span className="ml-2 text-neutral-400 dark:text-neutral-600 text-xs">
-          {fmtTimeFromDate(date, activity.timezone)}
-        </span>
+        <span className="ml-2 text-neutral-400 dark:text-neutral-600 text-xs">{fmtTime(date, activity.timezone)}</span>
       </td>
       <td className="px-4 py-3">
         <span className="inline-flex items-center gap-1.5 text-neutral-500 dark:text-neutral-400">

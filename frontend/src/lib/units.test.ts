@@ -15,6 +15,7 @@ import {
   formatDistanceCompact,
   formatElevation,
   formatHeartRate,
+  formatMinutesSeconds,
   formatPace,
   formatPercent,
   formatPrecipitation,
@@ -146,5 +147,14 @@ describe('localized unit formatting', () => {
     expect(formatTemperature(-5, de)).toBe('\u22125 °C')
     expect(formatDistance(1500, de)).toBe('1,5 km')
     expect(formatDisplayNumber(new Intl.NumberFormat('de-DE'), -1234.5)).toBe('\u22121.234,5')
+  })
+})
+
+describe('formatMinutesSeconds', () => {
+  it('rounds to whole seconds and carries them into the minutes', () => {
+    expect(formatMinutesSeconds(359.6)).toBe('6:00')
+    expect(formatMinutesSeconds(5.999 * 60)).toBe('6:00')
+    expect(formatMinutesSeconds(65.4)).toBe('1:05')
+    expect(formatMinutesSeconds(0)).toBe('0:00')
   })
 })

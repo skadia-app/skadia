@@ -26,7 +26,6 @@ import {
   featureShortLabel,
   formatAge,
   formatApproxDuration,
-  formatBytes,
   formatDate,
   formatDateTime,
   formatPlannedChangeDay,
@@ -36,6 +35,7 @@ import {
   redownloadBytes,
   stepLabel,
 } from './geodataLabels'
+import { fmtBytes } from '@/lib/format'
 
 const thClass =
   'px-3 py-2 text-left text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400 whitespace-nowrap'
@@ -110,9 +110,7 @@ function primaryAction(area: GeoArea): PrimaryAction | null {
     const bytes = redownloadBytes(area)
     return {
       action: 'redownload',
-      label: bytes
-        ? t('geodata.actions.redownloadSize', { size: formatBytes(bytes) })
-        : t('geodata.actions.redownload'),
+      label: bytes ? t('geodata.actions.redownloadSize', { size: fmtBytes(bytes) }) : t('geodata.actions.redownload'),
     }
   }
   if (code === GEO_ERROR_CODES.failedBeforeAdoption) return { action: 'reimport', label: t('geodata.actions.reimport') }

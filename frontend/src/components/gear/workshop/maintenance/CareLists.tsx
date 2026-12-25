@@ -29,6 +29,7 @@ import type {
   TaskForecast,
   TaskStatus,
 } from '@/api/workshop'
+import { fmtNumber } from '@/lib/format'
 
 const statusIcon = {
   overdue: TriangleAlert,
@@ -277,7 +278,7 @@ export function MeasurementList({
 }) {
   const { t, i18n } = useTranslation()
   const place = usePlaceLabel(rows)
-  const format = new Intl.NumberFormat(i18n.language, { maximumSignificantDigits: 9 })
+  const format = (value: number) => fmtNumber(value, { maximumSignificantDigits: 9 }, i18n.language)
   const entries = rows
     .flatMap(row => {
       const statuses = new Map(row.care?.measurements?.map(status => [status.id, status]))

@@ -52,7 +52,7 @@ it('shows the time asleep of a night without stages', async () => {
       </MemoryRouter>
     </QueryClientProvider>,
   )
-  expect(await screen.findByText('7.5h')).toBeTruthy()
+  expect(await screen.findByText('7,5h')).toBeTruthy()
 })
 
 // The activities of a list carry no load.

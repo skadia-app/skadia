@@ -112,6 +112,34 @@ describe('special activity panels i18n and units', () => {
     expect(screen.getByText('1.30 bar @ 66 ft')).toBeInTheDocument()
   })
 
+  it('writes dive depths, loads and oxygen pressures with the decimal sign of the language', () => {
+    const activity = { max_depth_m: 10, start_cns_pct: 1.2 } as Activity
+    const diveInfo = { po2_stats: { min_po2: 0.8, max_po2: 1.3, max_po2_depth_m: 20 } } as DiveInfo
+
+    render(<DiveStats activity={activity} diveInfo={diveInfo} />)
+
+    expect(screen.getByText('10,0 m')).toBeInTheDocument()
+    expect(screen.getByText('1,2 %')).toBeInTheDocument()
+    expect(screen.getByText('0,80 bar')).toBeInTheDocument()
+    expect(screen.getByText('1,30 bar @ 20,0 m')).toBeInTheDocument()
+  })
+
+  it('shows dive entry and exit times in the time zone of the activity', async () => {
+    await i18n.changeLanguage('en')
+    mockUserPrefs.locale = 'en'
+
+    const activity = {
+      started_at: '2026-01-10T01:05:00Z',
+      ended_at: '2026-01-10T01:50:00Z',
+      timezone: 'Asia/Tokyo',
+    } as Activity
+
+    render(<DiveStats activity={activity} />)
+
+    expect(screen.getByText('10:05 AM')).toBeInTheDocument()
+    expect(screen.getByText('10:50 AM')).toBeInTheDocument()
+  })
+
   it('formats dive deco density and setpoint depths with selected user units', async () => {
     await i18n.changeLanguage('en')
     mockUserPrefs.locale = 'en'

@@ -3,7 +3,8 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { GeoStorage } from '@/api/geodata'
-import { formatBytes, volumeList } from './geodataLabels'
+import { volumeList } from './geodataLabels'
+import { fmtBytes } from '@/lib/format'
 
 export default function StorageSummary({ storage }: { storage: GeoStorage | undefined }) {
   const { t } = useTranslation()
@@ -13,8 +14,8 @@ export default function StorageSummary({ storage }: { storage: GeoStorage | unde
   const single = storage.filesystems.length === 1
   const lines = storage.filesystems.map(fs =>
     single
-      ? t('geodata.storage.freeOneDrive', { free: formatBytes(fs.free_bytes), volumes: volumeList(fs.volumes) })
-      : t('geodata.storage.freeOn', { free: formatBytes(fs.free_bytes), volumes: volumeList(fs.volumes) }),
+      ? t('geodata.storage.freeOneDrive', { free: fmtBytes(fs.free_bytes), volumes: volumeList(fs.volumes) })
+      : t('geodata.storage.freeOn', { free: fmtBytes(fs.free_bytes), volumes: volumeList(fs.volumes) }),
   )
 
   return (
@@ -37,13 +38,13 @@ export default function StorageSummary({ storage }: { storage: GeoStorage | unde
             <div key={k.kind} className="contents">
               <dt>{t(`geodata.storage.kinds.${k.kind}`, { defaultValue: k.kind })}</dt>
               <dd className="tabular-nums">
-                {t('geodata.storage.countSize', { count: k.count, size: formatBytes(k.bytes) })}
+                {t('geodata.storage.countSize', { count: k.count, size: fmtBytes(k.bytes) })}
               </dd>
             </div>
           ))}
           <dt>{t('geodata.storage.sources')}</dt>
           <dd className="tabular-nums">
-            {t('geodata.storage.countSize', { count: storage.sources.count, size: formatBytes(storage.sources.bytes) })}
+            {t('geodata.storage.countSize', { count: storage.sources.count, size: fmtBytes(storage.sources.bytes) })}
           </dd>
           {storage.extracts && storage.extracts.count > 0 && (
             <>
@@ -51,13 +52,13 @@ export default function StorageSummary({ storage }: { storage: GeoStorage | unde
               <dd className="tabular-nums">
                 {t('geodata.storage.countSize', {
                   count: storage.extracts.count,
-                  size: formatBytes(storage.extracts.bytes),
+                  size: fmtBytes(storage.extracts.bytes),
                 })}
               </dd>
             </>
           )}
           <dt>{t('geodata.storage.database')}</dt>
-          <dd className="tabular-nums">{formatBytes(storage.database.osm_bytes)}</dd>
+          <dd className="tabular-nums">{fmtBytes(storage.database.osm_bytes)}</dd>
         </dl>
       )}
     </div>

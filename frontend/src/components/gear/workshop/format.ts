@@ -2,6 +2,7 @@ import type { MetricCertainty, WorkshopCounter, WorkshopMetric, WorkshopTotals }
 import { formatUsageMetric } from '@/lib/gearUsageMetrics'
 import type { UnitFormatters } from '@/lib/useUnitFormatters'
 import { formatPercent } from '@/lib/units'
+import { fmtNumber } from '@/lib/format'
 
 export function formatWorkshopTotal(metric: WorkshopMetric, totals: WorkshopTotals, units: UnitFormatters) {
   return formatWorkshopReading(metric, totals[metric], units)
@@ -46,5 +47,5 @@ export function formatWorkshopRatio(ratio: number, units: UnitFormatters): strin
 
 /** The volume of a fill such as sealant. */
 export function formatVolume(ml: number, locale: string) {
-  return new Intl.NumberFormat(locale, { style: 'unit', unit: 'milliliter', maximumFractionDigits: 2 }).format(ml)
+  return fmtNumber(ml, { style: 'unit', unit: 'milliliter', maximumFractionDigits: 2 }, locale)
 }

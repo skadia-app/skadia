@@ -9,10 +9,12 @@ import type {
 import { parseLegacyId } from '../legacyReference'
 import type { GearDocument } from '@/api/types'
 import { formatMoney, parseCurrency } from '@/lib/currency'
+import { decimalSeparator } from '@/lib/decimalInput'
 import type { OriginalChangeTime, ResolvedChangeTime } from '../changeTimeValue'
 import { toUnits, unitsToAmount } from './costBreakdown'
 import type { CostCancellation, CostChange, CostEntry, CostPayload, CostRow } from './types'
 import { targetKey } from '../rows'
+import { fmtNumber, numberFormat } from '@/lib/format'
 
 export const stockTarget: WorkshopRef = { kind: 'account' }
 export const stockPayer = ':stock'
@@ -99,12 +101,12 @@ export function formatCostAmount(amount: string | undefined | null, code: string
   const value = typeof amount === 'string' && /^\d+(?:\.\d+)?$/.test(amount) ? amount : undefined
   if (value === undefined) return '—'
   const currency = code && parseCurrency(code)
-  const format = new Intl.NumberFormat(lang, currency ? { style: 'currency', currency } : undefined)
+  const format = numberFormat(currency ? { style: 'currency', currency } : undefined, lang)
   const minDigits = format.resolvedOptions().minimumFractionDigits ?? 0
   const [whole, fraction = ''] = value.split('.')
   const digits = fraction.padEnd(minDigits, '0')
-  const digitFormat = new Intl.NumberFormat(lang, { useGrouping: false })
-  const separator = new Intl.NumberFormat(lang).formatToParts(0.1).find(part => part.type === 'decimal')?.value ?? '.'
+  const digitFormat = numberFormat({ useGrouping: false }, lang)
+  const separator = decimalSeparator(lang)
   const localized = [...digits].map(digit => digitFormat.format(Number(digit))).join('')
   const parts = format.formatToParts(BigInt(whole))
   if (parts.some(part => part.type === 'fraction')) {
@@ -129,7 +131,7 @@ export function formatRatio(value: number | undefined, code: string | undefined,
   const currency = code ? parseCurrency(code) : undefined
   const digits: Intl.NumberFormatOptions =
     value > 0 && value < 0.01 ? { maximumSignificantDigits: 3 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 }
-  return new Intl.NumberFormat(lang, currency ? { style: 'currency', currency, ...digits } : digits).format(value)
+  return fmtNumber(value, currency ? { style: 'currency', currency, ...digits } : digits, lang)
 }
 
 export function costCommand(

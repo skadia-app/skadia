@@ -7,8 +7,8 @@ import { cancelTaskRun, cancelUserTaskRun } from '@/api/tasks'
 import { getCancelErrorToast } from '@/lib/taskLabels'
 
 function formatCount(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`
+  if (n >= 1_000_000) return `${fmtNumber(n / 1_000_000, 1)}M`
+  if (n >= 1_000) return `${fmtNumber(n / 1_000, 1)}k`
   return String(n)
 }
 import { RefreshCw, Check, X, Ban } from 'lucide-react'
@@ -24,6 +24,7 @@ import type { ActiveJob } from '@/lib/useActiveJobs'
 import { useJobStream } from '@/lib/useJobStream'
 import { useEnrichmentProgress, ENRICHMENT_MODULES, type EnrichmentActivityProgress } from '@/lib/useEnrichmentProgress'
 import { getEnrichmentModuleLabel } from '@/lib/enrichmentModuleLabels'
+import { fmtNumber } from '@/lib/format'
 
 interface JobTranslator {
   (key: string): string

@@ -10,7 +10,7 @@ import type { HealthMetric } from '@/api/analytics'
 import { useECharts } from '@/hooks/useECharts'
 import { addDays } from '@/lib/accountDay'
 import { useAccountToday } from '@/providers/UserProvider'
-import { fmtDay, fmtDurationMin } from '@/lib/format'
+import { fmtDay, fmtDurationMin, fmtNumber } from '@/lib/format'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { weightInputUnit, weightToDisplayValue, type UnitFormatOptions } from '@/lib/units'
 
@@ -69,22 +69,19 @@ const SPARKLINE_DAYS = 30
 /** The latest value and its unit. Counts and scores have none. */
 function formatMetric(metric: HealthMetric, unitOptions: UnitFormatOptions): [value: string, unit: string] {
   const { current, unit } = metric
-  const whole = new Intl.NumberFormat(unitOptions.locale, { maximumFractionDigits: 0 })
+  const whole = (value: number) => fmtNumber(value, 0, unitOptions.locale)
   switch (unit) {
     case 'kg': {
-      const oneDecimal = new Intl.NumberFormat(unitOptions.locale, {
-        minimumFractionDigits: 1,
-        maximumFractionDigits: 1,
-      })
-      return [oneDecimal.format(weightToDisplayValue(current, unitOptions.units)), weightInputUnit(unitOptions.units)]
+      const oneDecimal = (value: number) => fmtNumber(value, 1, unitOptions.locale)
+      return [oneDecimal(weightToDisplayValue(current, unitOptions.units)), weightInputUnit(unitOptions.units)]
     }
     case 'min':
       return [fmtDurationMin(Math.round(current), 'hours'), '']
     case 'bpm':
     case 'ms':
-      return [whole.format(current), unit]
+      return [whole(current), unit]
     default:
-      return [whole.format(current), '']
+      return [whole(current), '']
   }
 }
 
@@ -106,11 +103,15 @@ function MetricCard({ name, value, unit, points, trend = 0 }: MetricCardProps) {
     return points.filter(p => p.date >= from)
   }, [points, today])
   const day = points[points.length - 1].date
-  const change = new Intl.NumberFormat(i18n.language, {
-    style: 'percent',
-    maximumFractionDigits: 0,
-    signDisplay: 'exceptZero',
-  }).format(trend / 100)
+  const change = fmtNumber(
+    trend / 100,
+    {
+      style: 'percent',
+      maximumFractionDigits: 0,
+      signDisplay: 'exceptZero',
+    },
+    i18n.language,
+  )
   const trendText = t('analyticsHealthInsights.healthMetrics.trend', { value: change })
 
   return (

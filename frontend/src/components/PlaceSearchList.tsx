@@ -4,6 +4,7 @@ import { Trans, useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import type { PlaceSearchEndState, PlaceSearchResult, UsePlaceSearchResult } from '@/hooks/usePlaceSearch'
 import { placeAreaLine, placeSearchLocale } from '@/lib/placeSearchArea'
+import { fmtTime } from '@/lib/format'
 
 interface PlaceSearchListProps {
   search: UsePlaceSearchResult
@@ -47,7 +48,7 @@ function endText(t: TFunction, endState: PlaceSearchEndState | null, locale: str
     case 'rateLimited':
       return endState.resetAt
         ? t('placeSearch.rateLimitedUntil', {
-            time: endState.resetAt.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }),
+            time: fmtTime(endState.resetAt, undefined, locale),
           })
         : t('placeSearch.rateLimited')
     case 'unreachable':

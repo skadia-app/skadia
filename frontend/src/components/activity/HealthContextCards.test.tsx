@@ -38,18 +38,11 @@ describe('HealthContextCards', () => {
     }
     fetchHealthContextMock.mockResolvedValue(healthContext)
 
-    const { container } = render(<HealthContextCards activityId="activity-1" />, { wrapper })
+    const { container } = render(<HealthContextCards activityId="activity-1" timezone="Asia/Tokyo" />, { wrapper })
 
     expect(await screen.findByText('2 h 5 min')).toBeInTheDocument()
     expect(screen.getAllByText('1.234')).toHaveLength(2)
-    expect(
-      screen.getByText(
-        new Date('2026-01-01T14:05:00Z').toLocaleTimeString('de-DE', {
-          hour: '2-digit',
-          minute: '2-digit',
-        }),
-      ),
-    ).toBeInTheDocument()
+    expect(screen.getByText('23:05')).toBeInTheDocument()
     expect(screen.getByText('Ruhepuls')).toBeInTheDocument()
     expect(container.querySelector('[title="Tiefschlaf: 35 min"]')).toBeInTheDocument()
   })

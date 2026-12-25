@@ -4,7 +4,7 @@ import { AdminStorageLimitsSection } from '@/pages/settings/AdminStorageLimitsSe
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ApiError, apiClient } from '@/api/client'
 import { useToast } from '@/lib/toast'
-import { fmtBytes } from '@/lib/format'
+import { fmtBytes, fmtNumber } from '@/lib/format'
 import { isSupportedLanguage, localeForLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import {
   HardDrive,
@@ -106,7 +106,7 @@ function TypeCountCard({
       <div className="flex items-center justify-between text-sm">
         <span className="text-neutral-700 dark:text-neutral-300">{label}</span>
         <span className="tabular-nums font-medium text-neutral-900 dark:text-neutral-100">
-          {count.toLocaleString(locale)}
+          {fmtNumber(count, {}, locale)}
         </span>
       </div>
       <div className="h-2 rounded-full bg-neutral-100 dark:bg-neutral-700 overflow-hidden">
@@ -421,7 +421,7 @@ export default function AdminStorageDashboard() {
                         {fmtBytes(user.disk_usage_bytes)}
                       </td>
                       <td className="px-4 py-2.5 text-right tabular-nums text-neutral-700 dark:text-neutral-300">
-                        {user.total_files.toLocaleString(activeLocale)}
+                        {fmtNumber(user.total_files, {}, activeLocale)}
                       </td>
                       <td className="px-4 py-2.5 text-right">
                         <span

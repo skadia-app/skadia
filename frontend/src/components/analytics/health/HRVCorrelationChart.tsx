@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useCallback, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import * as echarts from 'echarts/core'
 import { ScatterChart } from 'echarts/charts'
@@ -14,6 +14,7 @@ import { pointTooltip, valueAxis } from '@/components/analytics/health/healthCha
 import { useECharts } from '@/hooks/useECharts'
 import FilterActiveBadge from '@/components/analytics/filters/FilterActiveBadge'
 import { FALLBACK_LANGUAGE } from '@/i18n/languages'
+import { fmtNumber } from '@/lib/format'
 
 echarts.use([ScatterChart, GridComponent, TooltipComponent, CanvasRenderer])
 
@@ -36,15 +37,9 @@ export default function HRVCorrelationChart() {
   const { toQueryString } = useAnalyticsFilters()
   const { from, to } = useHealthRange()
   const locale = i18n.language || FALLBACK_LANGUAGE
-  const formatNumber = useMemo(() => new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }), [locale])
-  const formatOneDecimal = useMemo(
-    () => new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
-    [locale],
-  )
-  const formatTwoDecimals = useMemo(
-    () => new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
-    [locale],
-  )
+  const formatNumber = useCallback((value: number) => fmtNumber(value, 0, locale), [locale])
+  const formatOneDecimal = useCallback((value: number) => fmtNumber(value, 1, locale), [locale])
+  const formatTwoDecimals = useCallback((value: number) => fmtNumber(value, 2, locale), [locale])
 
   const queryParams = useMemo(() => {
     const base = toQueryString()
@@ -73,8 +68,8 @@ export default function HRVCorrelationChart() {
         tooltip: pointTooltip<{ value: [number, number]; dataIndex: number }>(
           ({ dataIndex }) => data.points[dataIndex].date,
           ({ value: [tss, hrv] }) =>
-            `<div>TSS: <strong style="color:#f9fafb">${formatNumber.format(tss)}</strong></div>
-          <div>${escapeHtml(t('healthCharts.hrvKinds.weeklyAverage'))}: <strong style="color:#f9fafb">${formatOneDecimal.format(hrv)} ms</strong></div>`,
+            `<div>TSS: <strong style="color:#f9fafb">${formatNumber(tss)}</strong></div>
+          <div>${escapeHtml(t('healthCharts.hrvKinds.weeklyAverage'))}: <strong style="color:#f9fafb">${formatOneDecimal(hrv)} ms</strong></div>`,
         ),
         xAxis: {
           ...valueAxis(theme),
@@ -132,7 +127,7 @@ export default function HRVCorrelationChart() {
               style={{ backgroundColor: `${corrColor}20`, color: corrColor }}
             >
               {t('analyticsHealthInsights.hrvCorrelation.pearsonR', {
-                value: formatTwoDecimals.format(data.correlation),
+                value: formatTwoDecimals(data.correlation),
               })}
             </span>
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">

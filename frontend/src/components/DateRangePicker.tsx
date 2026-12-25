@@ -4,7 +4,7 @@ import { useClickOutside } from '@/hooks/useClickOutside'
 import { DayPicker, useDayPicker } from 'react-day-picker'
 import { presetToRange, yearOf, type RangePreset } from '@/lib/accountDay'
 import { parseLocalISO, toLocalISO } from '@/lib/dateUtils'
-import { dateFnsLocaleForLanguage } from '@/lib/format'
+import { dateFnsLocaleForLanguage, fmtDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import 'react-day-picker/style.css'
 import type { DateRange } from 'react-day-picker'
@@ -65,7 +65,7 @@ export function MonthYearCaption({ calendarMonth }: { calendarMonth: { date: Dat
             onClick={() => setMode(m => (m === 'month' ? null : 'month'))}
             className="text-sm font-semibold text-neutral-800 dark:text-neutral-200 hover:text-[var(--color-accent-DEFAULT)] cursor-pointer transition-colors"
           >
-            {new Date(year, month, 1).toLocaleDateString(locale, { month: 'long' })}
+            {fmtDate(new Date(year, month, 1), { month: 'long' }, undefined, locale)}
           </button>
           <button
             onClick={() => setMode(m => (m === 'year' ? null : 'year'))}
@@ -88,7 +88,7 @@ export function MonthYearCaption({ calendarMonth }: { calendarMonth: { date: Dat
       {mode === 'month' && (
         <div className="absolute top-7 left-0 z-30 grid grid-cols-3 gap-1 p-2 bg-white dark:bg-neutral-900 rounded-xl shadow-xl border border-neutral-200 dark:border-neutral-700 w-44">
           {Array.from({ length: 12 }, (_, i) =>
-            new Date(year, i, 1).toLocaleDateString(locale, { month: 'short' }),
+            fmtDate(new Date(year, i, 1), { month: 'short' }, undefined, locale),
           ).map((m, i) => (
             <button
               key={m}
@@ -153,7 +153,7 @@ const SHORTCUTS: { key: string; preset: RangePreset }[] = [
 function formatDisplay(from: string, to: string, t: ReturnType<typeof useTranslation>['t'], locale: string): string {
   if (!from && !to) return t('dateRangePicker.placeholder')
   const fmt = (s: string) =>
-    parseLocalISO(s).toLocaleDateString(locale, { day: '2-digit', month: '2-digit', year: '2-digit' })
+    fmtDate(parseLocalISO(s), { day: '2-digit', month: '2-digit', year: '2-digit' }, undefined, locale)
   if (from && to) return `${fmt(from)} – ${fmt(to)}`
   if (from) return t('dateRangePicker.from', { date: fmt(from) })
   return t('dateRangePicker.to', { date: fmt(to) })

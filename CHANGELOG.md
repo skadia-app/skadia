@@ -510,6 +510,10 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - A known multisport file that stays in the watched folder is no longer stored again each time the folder is read.
 - Passwords and API keys that an early version stored could in rare cases not be decrypted, although the key was right.
 - A queued mail that cannot be decrypted, for example after a change of the key, no longer holds up the other mails.
+- Detected laps and intervals, ball speeds and the cards of possible duplicates follow the units and the language of your account. Before, they always used km, km/h and a decimal point. The seconds of a pace are rounded.
+- Numbers, dates and file sizes follow the language of the app, including the axes and tooltips of charts. Before, many values had a decimal point in every language or followed the language of the browser. Large values on the axes of the training statistics have one decimal: 1,500 and 1,800 hours were both shown as 2k.
+- Entry and exit times of dives, the times of lifts, the time of the heart rate variability on the page of an activity and the heart rate chart of the activity editor use the time zone of the activity. Before, they used the one of the browser.
+- The day of a document and of a service entry of equipment is no longer shown a day early in time zones west of UTC. A service entry with a time shows its day in the time zone of your account.
 
 ### Security
 

@@ -1,9 +1,10 @@
 import { useTranslation } from 'react-i18next'
 import { parseCurrency } from '@/lib/currency'
 import { parseAmount } from './ledgerCommands'
+import { numberFormat } from '@/lib/format'
 
 function currencyDigits(code: string) {
-  return new Intl.NumberFormat('en', { style: 'currency', currency: code }).resolvedOptions().maximumFractionDigits
+  return numberFormat({ style: 'currency', currency: code }, 'en').resolvedOptions().maximumFractionDigits
 }
 
 /** A plain amount with the decimals its currency is written with, e.g. "20.5" euros as "20.50". */

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import i18n from 'i18next'
 import '@/i18n/i18n'
-import { crosshairFormat, withCrosshairFormats } from './chartCrosshair'
+import { crosshairFormat, sliderDay, withAxisFormats, withCrosshairFormats } from './chartCrosshair'
 
 type Labelled = {
   axisPointer?: { snap?: boolean; label?: { color?: string; formatter: (p: { value: unknown }) => string } }
@@ -49,5 +49,49 @@ describe('withCrosshairFormats', () => {
     expect(withCrosshairFormats({ ...cross, xAxis: names }).xAxis).toBe(names)
     const line = { tooltip: { axisPointer: { type: 'line' } }, yAxis: { type: 'value' } }
     expect(withCrosshairFormats(line)).toBe(line)
+  })
+})
+
+describe('withAxisFormats', () => {
+  const tick = (axis: unknown, value: number) =>
+    (axis as { axisLabel: { formatter: (value: number) => string } }).axisLabel.formatter(value)
+
+  it('writes the numbers at the ticks in the active language and keeps small steps apart', () => {
+    const { xAxis, yAxis } = withAxisFormats({ xAxis: { type: 'log' }, yAxis: [{ type: 'value' }] })
+    expect(tick(xAxis, 1000)).toBe('1.000')
+    const [axis] = yAxis as unknown[]
+    expect(tick(axis, 0.5)).toBe('0,5')
+    expect(tick(axis, 0.0025)).toBe('0,0025')
+    expect(tick(axis, 0.1 + 0.2)).toBe('0,3')
+    expect(tick(axis, -1234.25)).toBe('\u22121.234,25')
+  })
+
+  it('keeps a format of the axis, its other settings and axes of names', () => {
+    const formatter = (v: number) => `${v} W`
+    const names = { type: 'category', data: ['a'] }
+    const { xAxis, yAxis } = withAxisFormats({
+      xAxis: names,
+      yAxis: [
+        { type: 'value', axisLabel: { formatter } },
+        { type: 'value', axisLabel: { color: 'red' } },
+      ],
+    })
+    expect(xAxis).toBe(names)
+    const [own, plain] = yAxis as { axisLabel: Record<string, unknown> }[]
+    expect(own.axisLabel.formatter).toBe(formatter)
+    expect(plain.axisLabel.color).toBe('red')
+  })
+
+  it('leaves the coarser numbers of the crosshair as they are', () => {
+    const { yAxis } = withAxisFormats({ ...cross, yAxis: { type: 'value' } })
+    expect(at(yAxis, 53.28471)).toBe('53,3')
+    expect(tick(yAxis, 53.25)).toBe('53,25')
+  })
+})
+
+describe('sliderDay', () => {
+  it('writes the day at a handle, and nothing where there is no day', () => {
+    expect(sliderDay(0, '2020-06-27')).toBe('27. Juni 2020')
+    expect(sliderDay(0, '')).toBe('')
   })
 })

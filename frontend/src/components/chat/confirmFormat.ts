@@ -5,6 +5,7 @@ import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { renderWriteSummary } from './writeSummary'
 import type { ToolConfirmRequest } from './ChatToolConfirm'
 import { isRecord } from '@/lib/isRecord'
+import { fmtDateTimeSeconds } from '@/lib/format'
 
 // Localized summary and preview text of a confirmation card.
 export function useConfirmText(request: ToolConfirmRequest) {
@@ -42,7 +43,7 @@ function formatConfirmSummary(
 function formatLocalizedTimestamp(raw: string, locale: string): string {
   const parsed = new Date(raw)
   if (Number.isNaN(parsed.getTime())) return raw
-  return parsed.toLocaleString(locale)
+  return fmtDateTimeSeconds(parsed, undefined, locale)
 }
 
 function formatPreview(

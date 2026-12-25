@@ -1,13 +1,10 @@
 import { useState, type ComponentProps } from 'react'
 import { useTranslation } from 'react-i18next'
-import { decimalPattern, parseSignedDecimal, signedDecimalPattern } from '@/lib/decimalInput'
+import { decimalPattern, decimalSeparator, parseSignedDecimal, signedDecimalPattern } from '@/lib/decimalInput'
 import { DecimalReading } from '../inputs/DecimalReading'
+import { fmtNumber } from '@/lib/format'
 
 const plainNumber = /^-?\d+(\.\d+)?$/
-
-function decimalSeparator(language: string) {
-  return new Intl.NumberFormat(language).formatToParts(1.5).find(part => part.type === 'decimal')?.value ?? '.'
-}
 
 /**
  * A number typed in the notation of the language. Native number fields read
@@ -71,10 +68,10 @@ export function NumberField({
     if (!text.trim()) return ''
     if (exact) return exact.parse(text) === undefined ? exact.hint : ''
     const number = read(text)
-    const format = new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 6 })
+    const format = (value: number) => fmtNumber(value, { maximumFractionDigits: 6 }, i18n.language)
     if (Number.isNaN(number)) return t(whole ? 'unitNumberInput.invalidWhole' : 'unitNumberInput.invalid')
-    if (min !== undefined && number < min) return t('unitNumberInput.atLeast', { value: format.format(min) })
-    if (max !== undefined && number > max) return t('unitNumberInput.atMost', { value: format.format(max) })
+    if (min !== undefined && number < min) return t('unitNumberInput.atLeast', { value: format(min) })
+    if (max !== undefined && number > max) return t('unitNumberInput.atMost', { value: format(max) })
     return ''
   }
 

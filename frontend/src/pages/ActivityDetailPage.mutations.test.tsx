@@ -336,7 +336,7 @@ describe('ActivityDetailPage', () => {
       )
     }
     render(<ActivityDetailPage />, { wrapper: wrapper(queryClient) })
-    fireEvent.click(screen.getByText('7.0%'))
+    fireEvent.click(screen.getByText('7,0%'))
     expect(screen.getByText('act-1-highlighted')).toBeInTheDocument()
 
     const history = vi.spyOn(window.history, 'replaceState').mockImplementation(() => {})
@@ -348,7 +348,7 @@ describe('ActivityDetailPage', () => {
       history.mockRestore()
     }
     expect(screen.getByText('act-2-clear')).toBeInTheDocument()
-    fireEvent.click(screen.getByText('7.0%'))
+    fireEvent.click(screen.getByText('7,0%'))
     expect(screen.getByText('act-2-highlighted')).toBeInTheDocument()
   })
 

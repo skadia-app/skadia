@@ -16,6 +16,7 @@ import { getRouteModifierLabels } from '@/lib/routeModifierLabels'
 import type { ModifierFilters, SportPredicate } from '@/lib/sportPredicates'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { useSliderValue } from './useSliderValue'
+import { fmtNumber } from '@/lib/format'
 
 // ─── Highway cost slider definitions ──────────────────────────────────────
 
@@ -114,7 +115,7 @@ function SliderField({
 }: SliderFieldProps) {
   const { t } = useTranslation()
   const slider = useSliderValue(value, onChange)
-  const display = step < 1 ? slider.value.toFixed(2) : String(Math.round(slider.value))
+  const display = step < 1 ? fmtNumber(slider.value, 2) : fmtNumber(Math.round(slider.value), { useGrouping: false })
   const isEditing = editingField === fieldKey
   const isOverMax = slider.value > max
 
@@ -269,8 +270,8 @@ function HighwayCostSlider({
   const { t } = useTranslation()
   const slider = useSliderValue(value, onChange)
   const blocked = defaultValue === null
-  const displayVal = slider.value.toFixed(1)
-  const defaultDisplay = defaultValue !== null ? defaultValue.toFixed(1) : t('routePlanner.profileEditor.blocked')
+  const displayVal = fmtNumber(slider.value, 1)
+  const defaultDisplay = defaultValue !== null ? fmtNumber(defaultValue, 1) : t('routePlanner.profileEditor.blocked')
   const isEditing = editingField === fieldKey
   const hwMin = 0.5
   const hwMax = 10

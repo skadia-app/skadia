@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import type { Split, SplitSummary } from '@/api/types'
-import { fmtDuration } from '@/lib/format'
+import { fmtDuration, fmtNumber } from '@/lib/format'
 import { formatSpeedValue } from '@/lib/sportFieldLabels'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
@@ -193,7 +193,7 @@ function ClimbingSplits({
         </span>
         {totalCalories > 0 && (
           <span className="text-neutral-700 dark:text-neutral-300">
-            <span className="font-medium">{Math.round(totalCalories)}</span> kcal
+            <span className="font-medium">{fmtNumber(totalCalories, 0)}</span> kcal
           </span>
         )}
       </div>
@@ -236,7 +236,7 @@ function ClimbingSplits({
                   </td>
                   <td className={tdClass}>{fmtDuration(s.timer_time_s ?? s.elapsed_time_s)}</td>
                   <td className={tdClass}>{s.avg_hr != null ? `${Math.round(s.avg_hr)} bpm` : '--'}</td>
-                  <td className={tdClass}>{s.total_calories != null ? Math.round(s.total_calories) : '--'}</td>
+                  <td className={tdClass}>{s.total_calories != null ? fmtNumber(s.total_calories, 0) : '--'}</td>
                 </tr>
               )
             })}

@@ -26,6 +26,7 @@ import type { ToolConfirmRequest } from '@/components/chat/ChatToolConfirm'
 import { renderAgentCode } from '@/components/chat/agentCodes'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { localeForLanguage } from '@/i18n/languages'
+import { fmtDateNumeric } from '@/lib/format'
 
 function generateId(): string {
   return crypto.randomUUID()
@@ -632,7 +633,7 @@ export default function ChatPage() {
   const formatSessionTitle = (session: ChatSession) =>
     session.title ??
     t('chatPage.session.fallback', {
-      date: new Date(session.created_at).toLocaleDateString(locale),
+      date: fmtDateNumeric(session.created_at, undefined, locale),
     })
 
   return (

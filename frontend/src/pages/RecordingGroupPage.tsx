@@ -30,12 +30,13 @@ import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { useToast } from '@/lib/toast'
 import SportConflictBanner, { type SportConflictChoice } from '@/components/fusion/SportConflictBanner'
 import { isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
+import { fmtDateMedium } from '@/lib/format'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 function formatDate(iso: string, locale: string): string {
   const d = new Date(iso)
-  return d.toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' })
+  return fmtDateMedium(d, undefined, locale)
 }
 
 function formatFileFormat(fmt: string | null | undefined): string {

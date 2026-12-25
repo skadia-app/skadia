@@ -22,7 +22,7 @@ const PAUSE_GAP_THRESHOLD_S = 75
 interface LiftReviewModalProps {
   open: boolean
   onClose: () => void
-  activity: Pick<Activity, 'id' | 'lifts_acknowledged_at'>
+  activity: Pick<Activity, 'id' | 'lifts_acknowledged_at' | 'timezone'>
   candidates: LiftCandidate[]
   osmSnapAvailable?: boolean
 }
@@ -682,6 +682,7 @@ export default function LiftReviewModal({
       highlightedCandidateId={highlightedId}
       onCandidateClick={handleCandidateClick}
       onOpenHelp={() => setHelpOpen(true)}
+      timezone={activity.timezone}
     />
   )
 

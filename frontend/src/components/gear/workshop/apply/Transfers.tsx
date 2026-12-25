@@ -18,6 +18,7 @@ import {
   type MeasureDecision,
   type Origin,
 } from './transfer'
+import { fmtNumber } from '@/lib/format'
 
 interface TransferProps {
   result: TransferResult
@@ -55,7 +56,7 @@ export function Transfers({ result, value, onChange, integrated = false }: Trans
     return partDate(at, input.zone, language, true)
   }
   function number(n: number) {
-    return n.toLocaleString(language, { maximumFractionDigits: 8 })
+    return fmtNumber(n, { maximumFractionDigits: 8 }, language)
   }
   const fieldText = (field: Attribute, value: unknown) =>
     fieldValueText(value, field, key => optionSetOptions(schema, key), t, language)

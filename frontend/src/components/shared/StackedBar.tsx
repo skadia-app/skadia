@@ -1,6 +1,7 @@
 import type { AggregatedSurface } from '@/lib/surfaceConstants'
 import { useTranslation } from 'react-i18next'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { fmtNumber } from '@/lib/format'
 
 export interface StackedBarProps {
   aggregated: AggregatedSurface[]
@@ -76,7 +77,7 @@ export default function StackedBar({
               opacity: activeKey != null && activeKey !== s.surface_type ? 0.4 : 1,
             }}
             className={segmentCursor()}
-            title={`${label(s.surface_type)}: ${s.percentage.toFixed(0)}%`}
+            title={`${label(s.surface_type)}: ${fmtNumber(s.percentage, 0)}%`}
             onMouseEnter={!streamsLoading && onHover ? () => onHover(s.surface_type) : undefined}
             onMouseLeave={!streamsLoading && onHover ? () => onHover(null) : undefined}
             onClick={!streamsLoading && onPin ? () => onPin(s.surface_type) : undefined}
@@ -117,7 +118,7 @@ export default function StackedBar({
             >
               {label(s.surface_type)}
             </span>
-            <span className="tabular-nums">{s.percentage.toFixed(0)}%</span>
+            <span className="tabular-nums">{fmtNumber(s.percentage, 0)}%</span>
             <span className="text-neutral-400 dark:text-neutral-500">({formatDistanceCompact(s.length_m)})</span>
           </span>
         ))}

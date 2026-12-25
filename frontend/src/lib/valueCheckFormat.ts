@@ -14,6 +14,7 @@ import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { metricKey, sourceKey } from '@/lib/valueCheckLabels'
 import type { ValueReviewItem } from '@/lib/valueReview'
 import { formatDuration } from '@/lib/utils'
+import { fmtNumber } from '@/lib/format'
 
 // Formatting helpers of the source selector (data corrections) and the
 // value check summary at the activity metrics. Values are the stored totals: for
@@ -60,7 +61,7 @@ export function useValueFormatters(): ValueFormatters {
         else if (DISTANCE_PARAMS.has(name)) out[name] = fmt.formatDistance(v)
         else if (ELEVATION_PARAMS.has(name)) out[name] = fmt.formatElevation(v)
         else if (DURATION_PARAMS.has(name)) out[name] = formatDuration(Math.round(v))
-        else out[name] = Math.round(v).toLocaleString(fmt.options.locale)
+        else out[name] = fmtNumber(v, 0, fmt.options.locale)
       }
       return out
     }

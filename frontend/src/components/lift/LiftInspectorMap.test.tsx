@@ -384,6 +384,7 @@ describe('LiftInspectorMap — map-layer initialization', () => {
         streams={twoStreams}
         highlightedCandidateId={null}
         onCandidateClick={() => {}}
+        timezone="Asia/Tokyo"
       />,
       { wrapper },
     )
@@ -401,6 +402,8 @@ describe('LiftInspectorMap — map-layer initialization', () => {
     expect(html).toContain('1.0 mi')
     expect(html).toContain('+328 ft')
     expect(html).toContain('−164 ft')
+    // Lift times are in the zone of the activity, nine hours ahead of UTC.
+    expect(html).toMatch(/06:00:00 PM → 06:15:00 PM/)
     expect(html).not.toContain('1.6 km')
     expect(html).not.toContain('+100 m')
   })

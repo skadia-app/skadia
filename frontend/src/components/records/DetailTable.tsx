@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { ChevronDown, TrendingUp } from 'lucide-react'
 import { formatBestEffortDisplay, categoryLabel, categoryKeysForRecordGroup } from '@/lib/bestEffortLabels'
-import { fmtDateMedium, fmtDuration } from '@/lib/format'
+import { fmtDateMedium, fmtDuration, fmtNumber } from '@/lib/format'
 import type { BestEffortRanked } from '@/api/bestEfforts'
 import type { SupportedLanguage } from '@/i18n/languages'
 import { pickBestPerCategory } from '@/lib/bestEffortRanking'
@@ -202,7 +202,7 @@ export function DetailTable({
                       } else if (cat === 'sup_longest_duration') {
                         delta = `−${fmtDuration(diff)}`
                       } else {
-                        delta = `−${new Intl.NumberFormat(unitFormatters.options.locale, { maximumFractionDigits: 0 }).format(Math.round(diff))}`
+                        delta = `−${fmtNumber(diff, 0, unitFormatters.options.locale)}`
                       }
                     }
                     const d = formatBestEffortDisplay(

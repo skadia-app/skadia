@@ -54,6 +54,7 @@ import {
   scheduleDisplayStatus,
 } from '@/lib/taskLabels'
 import { browserTimeZone, pendingRunNowStatus, type RunNowSnapshot, type ScheduleFrequency } from '@/lib/taskSchedule'
+import { fmtDate } from '@/lib/format'
 
 /** Query key prefix of the user's own runs. */
 export const USER_TASK_RUNS_QUERY_KEY = ['user-task-runs'] as const
@@ -137,7 +138,7 @@ function useCoverage() {
     if (p.format) parts.push(p.format.toUpperCase())
     const date = (iso: string) => {
       const d = new Date(iso)
-      return Number.isNaN(d.getTime()) ? iso : new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium' }).format(d)
+      return Number.isNaN(d.getTime()) ? iso : fmtDate(d, { dateStyle: 'medium' }, undefined, i18n.language)
     }
     if (p.after) parts.push(t('workshopTasks.covers.after', { date: date(p.after) }))
     if (p.before) parts.push(t('workshopTasks.covers.before', { date: date(p.before) }))

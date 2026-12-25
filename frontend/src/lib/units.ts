@@ -1,3 +1,5 @@
+import { cachedNumberFormat } from './numberFormat'
+
 export type UnitSystem = 'metric' | 'imperial'
 
 export interface UnitFormatOptions {
@@ -28,24 +30,17 @@ export function formatDisplayNumber(format: Intl.NumberFormat, value: number): s
 }
 
 function formatNumber(value: number, locale: string, digits: number): string {
-  return formatDisplayNumber(
-    new Intl.NumberFormat(locale, {
-      minimumFractionDigits: digits,
-      maximumFractionDigits: digits,
-    }),
-    value,
-  )
+  return formatDisplayNumber(cachedNumberFormat(digits, locale), value)
 }
 
 function formatInteger(value: number, locale: string): string {
-  return formatDisplayNumber(new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }), Math.round(value))
+  return formatDisplayNumber(cachedNumberFormat({ maximumFractionDigits: 0 }, locale), Math.round(value))
 }
 
-function formatDurationMinutes(seconds: number): string {
-  const totalSeconds = Math.round(seconds)
-  const minutes = Math.floor(totalSeconds / 60)
-  const secs = String(totalSeconds % 60).padStart(2, '0')
-  return `${minutes}:${secs}`
+/** A pace as m:ss, rounded to whole seconds. */
+export function formatMinutesSeconds(seconds: number): string {
+  const total = Math.round(seconds)
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`
 }
 
 export function formatDistance(meters: number, options: UnitFormatOptions): string {
@@ -55,18 +50,19 @@ export function formatDistance(meters: number, options: UnitFormatOptions): stri
   return `${formatNumber(meters / 1000, options.locale, 1)} km`
 }
 
-export function formatDistanceCompact(meters: number, options: UnitFormatOptions): string {
+/** Short distances in m or ft, longer ones in km or mi with `digits` decimals. */
+export function formatDistanceCompact(meters: number, options: UnitFormatOptions, digits = 1): string {
   const absMeters = Math.abs(meters)
   if (options.units === 'imperial') {
     if (absMeters < METERS_PER_MILE) {
       return `${formatInteger(meters * FEET_PER_METER, options.locale)} ft`
     }
-    return `${formatNumber(meters / METERS_PER_MILE, options.locale, 1)} mi`
+    return `${formatNumber(meters / METERS_PER_MILE, options.locale, digits)} mi`
   }
   if (absMeters < 1000) {
     return `${formatInteger(meters, options.locale)} m`
   }
-  return `${formatNumber(meters / 1000, options.locale, 1)} km`
+  return `${formatNumber(meters / 1000, options.locale, digits)} km`
 }
 
 export function formatShortLength(meters: number, options: UnitFormatOptions): string {
@@ -74,6 +70,12 @@ export function formatShortLength(meters: number, options: UnitFormatOptions): s
     return `${formatNumber(meters * FEET_PER_METER, options.locale, 1)} ft`
   }
   return `${formatNumber(meters, options.locale, 2)} m`
+}
+
+/** Water depth and other heights of a few metres: one decimal in m, whole feet. */
+export function formatDepth(meters: number, options: UnitFormatOptions): string {
+  if (options.units === 'imperial') return formatElevation(meters, options)
+  return `${formatNumber(meters, options.locale, 1)} m`
 }
 
 export function distanceToDisplayValue(meters: number, units: UnitSystem): number {
@@ -185,9 +187,9 @@ export function formatSpeed(metersPerSecond: number, options: UnitFormatOptions)
 
 export function formatPace(secondsPerKm: number, options: UnitFormatOptions): string {
   if (options.units === 'imperial') {
-    return `${formatDurationMinutes(secondsPerKm * (METERS_PER_MILE / 1000))} min/mi`
+    return `${formatMinutesSeconds(secondsPerKm * (METERS_PER_MILE / 1000))} min/mi`
   }
-  return `${formatDurationMinutes(secondsPerKm)} min/km`
+  return `${formatMinutesSeconds(secondsPerKm)} min/km`
 }
 
 export function formatWeight(kg: number, options: UnitFormatOptions): string {

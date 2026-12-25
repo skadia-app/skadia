@@ -18,7 +18,7 @@ import { CanvasRenderer } from 'echarts/renderers'
 import { useECharts } from '@/hooks/useECharts'
 import { useBrushZoom } from '@/hooks/useBrushZoom'
 import { useHoverSync, type SourceGpsData } from '@/hooks/useHoverSync'
-import { fmtDuration } from '@/lib/format'
+import { fmtDuration, fmtNumber } from '@/lib/format'
 import { getSourceLineStyle, getSourceChartLineWidth } from '@/lib/comparisonColors'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { escapeHtml } from '@/lib/html'
@@ -58,10 +58,7 @@ interface StreamChartProps {
 function formatValueWithUnit(value: number, unit: string, locale: string): string {
   const wholeUnits = ['bpm', 'W', 'rpm', 'ms', 'mm', 'm', 'ft', '°C', '°F']
   const digits = wholeUnits.includes(unit) ? 0 : 1
-  const rounded = new Intl.NumberFormat(locale, {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  }).format(value)
+  const rounded = fmtNumber(value, digits, locale)
   return `${rounded} ${unit}`
 }
 

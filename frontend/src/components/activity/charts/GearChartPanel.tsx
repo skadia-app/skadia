@@ -5,6 +5,7 @@ import { useECharts } from '@/hooks/useECharts'
 import { type GearPoint, getChartAxis, buildSplitMarkLines } from './timeline'
 import { setupChartInteractions, type TimelinePanelProps } from './chartInteractions'
 import { buildTooltipPosLine, timelineOptions, axisTooltip, lineMarkers } from './chartOptions'
+import { fmtNumber } from '@/lib/format'
 
 interface GearChartPanelProps extends TimelinePanelProps {
   gearPoints: GearPoint[]
@@ -68,9 +69,9 @@ export function GearChartPanel(props: GearChartPanelProps) {
           html += `<div style="color:#888;font-size:11px;margin-bottom:1px">${posLine}</div>`
           if (activeGear) {
             html += `<div style="font-size:14px;font-weight:600;color:#6366f1">${activeGear.frontGear}\u00d7${activeGear.rearGear}</div>`
-            html += `<div style="font-size:11px;color:#888">${t('activityCharts.gearRatio')}: ${ratio.toFixed(2)}</div>`
+            html += `<div style="font-size:11px;color:#888">${t('activityCharts.gearRatio')}: ${fmtNumber(ratio, 2)}</div>`
           } else {
-            html += `<div style="font-size:13px;color:#6366f1"><strong>${t('activityCharts.gearRatio')} ${ratio.toFixed(2)}</strong></div>`
+            html += `<div style="font-size:13px;color:#6366f1"><strong>${t('activityCharts.gearRatio')} ${fmtNumber(ratio, 2)}</strong></div>`
           }
           return html + '</div>'
         }),
@@ -84,7 +85,7 @@ export function GearChartPanel(props: GearChartPanelProps) {
             fontSize: 11,
             color: '#666',
             margin: 8,
-            formatter: (v: number) => v.toFixed(1),
+            formatter: (v: number) => fmtNumber(v, 1),
           },
           splitLine: { lineStyle: { color: '#eee', type: 'dashed' } },
           axisLine: { show: false },

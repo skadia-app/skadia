@@ -44,6 +44,7 @@ vi.mock('@tanstack/react-query', async importOriginal => {
 })
 vi.mock('@/lib/analyticsFilters', () => ({
   useAnalyticsFilters: () => ({ toQueryString: () => '', setFilters: vi.fn(), filters: {} }),
+  activeFilterCount: () => 0,
 }))
 vi.mock('@/components/analytics/filters/HealthRangeContext', () => ({
   useHealthRange: () => ({ from: '2026-05-01', to: '2026-05-31' }),
@@ -60,8 +61,12 @@ vi.mock('@/components/analytics/ChangepointMarkers', () => ({
 import HRVAnalysisChart from '../health/HRVAnalysis'
 import SleepAnalysisChart from '../health/SleepAnalysis'
 import SpO2Chart from '../health/SpO2Chart'
+import FitnessProjection from '../insights/FitnessProjection'
+import RunningFormTrend from '../RunningFormTrend'
 import DistributionCharts from '../stats/DistributionCharts'
+import PMCChartExtended from '../training/PMCChartExtended'
 import PowerDurationCurve from '../training/PowerDurationCurve'
+import TrainingVolumeChart from '../training/TrainingVolumeChart'
 import YearProgressionChart from '../training/YearProgressionChart'
 import ZoneDistributionChart from '../training/ZoneDistributionChart'
 
@@ -123,6 +128,43 @@ it.each<[string, ComponentType, unknown, 'xAxis' | 'yAxis', number, string]>([
   expect(atCrosshair(name, value)).toBe(text)
 })
 
+const load = { date: '2020-06-27', ctl: 40, atl: 50, tsb: -10, tss: 60 }
+it.each<[string, ComponentType, unknown]>([
+  ['training load', PMCChartExtended, { days: [load], projection: [] }],
+  ['volume', TrainingVolumeChart, [{ period: '2020-06-27', sport_type: 'cycling', value: 1000, period_total: 1000 }]],
+  ['time in zones', ZoneDistributionChart, [{ period: '2020-06-27', zone_index: 1, total_seconds: 9000 }]],
+  ['running form', RunningFormTrend, { points: [{ activity_id: 'a', date: '2020-06-27', duty_factor: 0.3, tier: 0 }] }],
+])('writes the days of the %s in the app language', (_, Chart, data) => {
+  show(Chart, data)
+  const { axisLabel, axisPointer } = axis('xAxis') as unknown as {
+    axisLabel: { formatter: (day: string) => string }
+    axisPointer: { label: { formatter: (p: { value: string }) => string } }
+  }
+  expect(axisLabel.formatter('2020-06-27')).toBe('27. Juni 2020')
+  expect(axisPointer.label.formatter({ value: '2020-06-27' })).toBe('27. Juni 2020')
+})
+
+it('writes the numbers of the projection in the app language in its tooltip', () => {
+  show(FitnessProjection, [
+    {
+      metric: 'ctl',
+      target: 1250.5,
+      current: 42.123456,
+      predicted_date: '2020-03-14',
+      on_track: true,
+      weekly_needed: 0,
+    },
+  ])
+  const point = { axisValueLabel: 'CTL', color: '#000' }
+  const html = shown().tooltip.formatter([
+    { ...point, seriesName: 'Ist', value: 42.123456 },
+    { ...point, seriesName: 'Ziel', value: 1250.5 },
+  ])
+  expect(html).toContain('>42,1<')
+  expect(html).toContain('>1.250,5<')
+  expect(document.body.textContent).toContain('14. März 2020')
+})
+
 it('names a time of the power curve alike in the tooltip and at the crosshair', () => {
   show(PowerDurationCurve, { points: [{ duration_s: 90, power_w: 300 }] })
   expect(shown().tooltip.formatter([{ seriesName: 'x', value: [90, 300], color: '#000' }])).toContain('1m 30s')
@@ -153,6 +195,8 @@ it('names ticks between whole hours exactly', async () => {
   await userEvent.selectOptions(screen.getByRole('combobox'), 'moving_time_s')
   const { formatter } = axis('yAxis').axisLabel
   expect([0, 20_000, 36_000, 7_200_000].map(formatter)).toEqual(['0', '5,6', '10', '2k'])
+  // 1,500 h and 1,800 h are not the same.
+  expect([5_400_000, 6_480_000].map(formatter)).toEqual(['1,5k', '1,8k'])
 })
 
 it('names the values of a distribution on the axis and at the crosshair', async () => {

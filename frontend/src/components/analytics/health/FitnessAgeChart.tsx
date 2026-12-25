@@ -8,7 +8,7 @@ import { useTranslation } from 'react-i18next'
 import { fetchHealthFitnessAge } from '@/api/analytics'
 import HealthSection from '@/components/analytics/health/HealthSection'
 import { dayAxis, dayTooltip, valueAxis, valueLine } from '@/components/analytics/health/healthChart'
-import { activeLocale } from '@/lib/format'
+import { fmtNumber } from '@/lib/format'
 import { useECharts } from '@/hooks/useECharts'
 import { useHealthRange } from '@/components/analytics/filters/HealthRangeContext'
 
@@ -43,7 +43,7 @@ export default function FitnessAgeChart() {
       return {
         backgroundColor: 'transparent',
         grid: { left: 52, right: 20, top: 32, bottom: 40 },
-        tooltip: dayTooltip(({ value }) => valueLine(value.toLocaleString(activeLocale()), yearsLabel)),
+        tooltip: dayTooltip(({ value }) => valueLine(fmtNumber(value), yearsLabel)),
         xAxis: dayAxis(theme, dates),
         yAxis: {
           ...valueAxis(theme),

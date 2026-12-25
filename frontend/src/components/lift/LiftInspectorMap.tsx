@@ -15,6 +15,7 @@ import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { localeForLanguage } from '@/i18n/languages'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { liftDisplayLabel } from './liftLabel'
+import { fmtTimeSeconds } from '@/lib/format'
 
 // Pause gaps longer than this threshold are treated as hard breaks — no lift
 // candidate spanning the gap will be detected. MUST stay in sync with backend
@@ -28,6 +29,8 @@ interface LiftInspectorMapProps {
   highlightedCandidateId: string | null
   onCandidateClick: (id: string) => void
   onOpenHelp?: () => void
+  /** Time zone of the activity, for the times in the popup. */
+  timezone?: string | null
 }
 
 // Returns the map line color for a lift candidate.
@@ -163,10 +166,6 @@ function createEndpointMarkerEl(color: string): HTMLDivElement {
   return el
 }
 
-function formatTimeHMS(iso: string, locale: string): string {
-  return new Date(iso).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-}
-
 /**
  * Builds the HTML body for the popup that appears when the user clicks on a
  * lift polyline or one of its endpoint markers. Layout:
@@ -191,6 +190,7 @@ function buildLiftPopupHTML(
     start: string
     end: string
     locale: string
+    timezone?: string | null
     distance: string
     ascent: string
     descentPart: string
@@ -207,7 +207,7 @@ function buildLiftPopupHTML(
     nameAndType ? `  <div style="color:#525252; margin-bottom:4px;">${escapeHtml(nameAndType)}</div>` : '',
     `  <div style="color:#525252;">${escapeHtml(detection)} · ${escapeHtml(status)}</div>`,
     `  <div style="margin-top:4px; color:#171717;">${escapeHtml(text.distance)} · ${escapeHtml(text.ascent)}${escapeHtml(text.descentPart)}</div>`,
-    `  <div style="color:#525252; margin-top:2px;">${escapeHtml(formatTimeHMS(c.started_at, text.locale))} → ${escapeHtml(formatTimeHMS(c.ended_at, text.locale))} · ${c.duration_s}s</div>`,
+    `  <div style="color:#525252; margin-top:2px;">${escapeHtml(fmtTimeSeconds(c.started_at, text.timezone, text.locale))} → ${escapeHtml(fmtTimeSeconds(c.ended_at, text.timezone, text.locale))} · ${c.duration_s}s</div>`,
     '</div>',
   ].join('\n')
 }
@@ -218,6 +218,7 @@ export default function LiftInspectorMap({
   highlightedCandidateId,
   onCandidateClick,
   onOpenHelp,
+  timezone,
 }: LiftInspectorMapProps) {
   const { t, i18n } = useTranslation()
   const { formatDistanceCompact, formatElevation } = useUnitFormatters()
@@ -239,8 +240,8 @@ export default function LiftInspectorMap({
   // per layer add) to look up the current state for popup rendering.
   const candidatesRef = useRef<LiftCandidate[]>([])
   candidatesRef.current = candidates
-  const popupTextRef = useRef({ t, locale, formatDistanceCompact, formatElevation })
-  popupTextRef.current = { t, locale, formatDistanceCompact, formatElevation }
+  const popupTextRef = useRef({ t, locale, timezone, formatDistanceCompact, formatElevation })
+  popupTextRef.current = { t, locale, timezone, formatDistanceCompact, formatElevation }
 
   // Single popup helper — closes the previous one and opens a new one at the
   // given location with the candidate's metadata. Reuses one Popup instance
@@ -269,6 +270,7 @@ export default function LiftInspectorMap({
           start: popupText.t('lift.inspector.popup.start'),
           end: popupText.t('lift.inspector.popup.end'),
           locale: popupText.locale,
+          timezone: popupText.timezone,
           distance: popupText.formatDistanceCompact(c.distance_m),
           ascent: `+${popupText.formatElevation(c.ascent_m)}`,
           descentPart: (c.descent_m ?? 0) > 0 ? ` · −${popupText.formatElevation(c.descent_m)}` : '',

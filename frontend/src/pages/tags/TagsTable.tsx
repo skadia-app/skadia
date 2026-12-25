@@ -5,6 +5,7 @@ import type { Tag } from '@/api/tags'
 import { activitiesWithTagPath, getTagBadgeStyle } from '@/lib/tagUtils'
 import { displayTagName } from '@/lib/i18nDisplay'
 import { TagActivitiesPanel } from './TagActivitiesPanel'
+import { fmtNumber } from '@/lib/format'
 
 const knownTagCategoryKeys = new Set(['custom', 'system', 'weather', 'standort', 'orphan'])
 
@@ -22,7 +23,7 @@ function ActivityCount({ tag, onToggle }: { tag: Tag; onToggle: () => void }) {
         className="text-sm text-accent-DEFAULT hover:underline cursor-pointer tabular-nums"
         title={t('tagsPage.activities.showManage')}
       >
-        {tag.activity_count.toLocaleString(i18n.language)}
+        {fmtNumber(tag.activity_count, {}, i18n.language)}
       </button>
     )
   }

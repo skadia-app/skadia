@@ -4,6 +4,7 @@ import { escapeHtml } from '@/lib/html'
 import { getChartAxis, buildSplitMarkLines } from './timeline'
 import { setupChartInteractions, type TimelinePanelProps } from './chartInteractions'
 import { buildTooltipPosLine, timelineOptions, indexedTooltip, lineMarkers } from './chartOptions'
+import { fmtNumber } from '@/lib/format'
 
 interface PedalDualChartPanelProps extends TimelinePanelProps {
   leftValues: number[]
@@ -53,10 +54,10 @@ export function PedalDualChartPanel(props: PedalDualChartPanelProps) {
           html += `<div style="font-size:11px;color:#888;margin-bottom:2px">${escapeHtml(tooltipTitle)}</div>`
           const lv = leftValues[idx]
           if (!isNaN(lv))
-            html += `<div style="font-size:13px;color:${leftColor}"><strong>${lv.toFixed(1)}\u202f${escapeHtml(headerUnit)}</strong> ${leftTooltipSuffix}</div>`
+            html += `<div style="font-size:13px;color:${leftColor}"><strong>${fmtNumber(lv, 1)}\u202f${escapeHtml(headerUnit)}</strong> ${leftTooltipSuffix}</div>`
           const rv = rightValues[idx]
           if (!isNaN(rv))
-            html += `<div style="font-size:13px;color:${rightColor}"><strong>${rv.toFixed(1)}\u202f${escapeHtml(headerUnit)}</strong> ${rightTooltipSuffix}</div>`
+            html += `<div style="font-size:13px;color:${rightColor}"><strong>${fmtNumber(rv, 1)}\u202f${escapeHtml(headerUnit)}</strong> ${rightTooltipSuffix}</div>`
           return html + '</div>'
         }),
 
@@ -66,7 +67,7 @@ export function PedalDualChartPanel(props: PedalDualChartPanelProps) {
           max: 100,
           name: '%',
           nameTextStyle: { fontSize: 10, color: '#666' },
-          axisLabel: { fontSize: 11, color: '#666', margin: 8, formatter: (v: number) => `${v}` },
+          axisLabel: { fontSize: 11, color: '#666', margin: 8 },
           splitLine: { lineStyle: { color: '#eee', type: 'dashed' } },
           axisLine: { show: false },
           axisTick: { show: false },

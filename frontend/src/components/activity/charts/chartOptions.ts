@@ -5,6 +5,7 @@ import { type ChartData } from './chartData'
 import { type XMode, type SunMarkLine, getChartAxis } from './timeline'
 import { type TimelinePanelProps } from './chartInteractions'
 import { type TFunction } from 'i18next'
+import { fmtNumber } from '@/lib/format'
 
 export function currentLanguage(language: string): SupportedLanguage {
   const normalized = language.split('-')[0]
@@ -20,12 +21,12 @@ function formatElapsed(minutes: number, maxMinutes: number): string {
 }
 
 function formatDistanceAxisValue(kilometers: number, unitOptions?: UnitFormatOptions): string {
-  if (!unitOptions) return kilometers.toFixed(1)
-  return distanceToDisplayValue(kilometers * 1000, unitOptions.units).toFixed(1)
+  if (!unitOptions) return fmtNumber(kilometers, 1)
+  return fmtNumber(distanceToDisplayValue(kilometers * 1000, unitOptions.units), 1)
 }
 
 function formatDistancePosition(kilometers: number, unitOptions?: UnitFormatOptions): string {
-  if (!unitOptions) return `${kilometers.toFixed(1)}\u202fkm`
+  if (!unitOptions) return `${fmtNumber(kilometers, 1)}\u202fkm`
   return formatDistanceCompact(kilometers * 1000, unitOptions)
 }
 

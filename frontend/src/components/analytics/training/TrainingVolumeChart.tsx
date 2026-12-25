@@ -15,6 +15,7 @@ import { CanvasRenderer } from 'echarts/renderers'
 import { fetchTrainingVolumeSeries } from '@/api/analytics'
 import { useAnalyticsFilters } from '@/lib/analyticsFilters'
 import { useECharts } from '@/hooks/useECharts'
+import { withDayFormat } from '@/lib/chartCrosshair'
 import { sportChartColor } from '@/lib/sportColors'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import { cn } from '@/lib/utils'
@@ -154,12 +155,13 @@ export default function TrainingVolumeChart() {
             const items = params as Array<{
               seriesName: string
               value: number | null
+              axisValue: string
               axisValueLabel: string
               color: string
             }>
             if (!Array.isArray(items) || items.length === 0) return ''
             let html = `<div style="font-size:11px;color:#9ca3af;margin-bottom:4px">${escapeHtml(items[0].axisValueLabel)}</div>`
-            const total = data.find(point => point.period === items[0].axisValueLabel)?.period_total ?? 0
+            const total = data.find(point => point.period === items[0].axisValue)?.period_total ?? 0
             for (const p of items) {
               if (p.value == null || p.value <= 0) continue
               html += `<div style="display:flex;align-items:center;gap:6px;margin-bottom:2px">
@@ -174,12 +176,12 @@ export default function TrainingVolumeChart() {
             return html
           },
         },
-        xAxis: {
+        xAxis: withDayFormat({
           type: 'category',
           data: periods,
           axisLabel: { fontSize: 10, color: '#6b7280', rotate: periods.length > 12 ? 30 : 0 },
           axisLine: { lineStyle: { color: '#374151' } },
-        },
+        }),
         yAxis: metricAxis(metricDisplay),
         dataZoom: [{ type: 'inside', xAxisIndex: 0, filterMode: 'none' }],
         series,

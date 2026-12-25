@@ -10,7 +10,7 @@ import { CanvasRenderer } from 'echarts/renderers'
 import { apiClient } from '@/api/client'
 
 echarts.use([ScatterChart, LineChart, GridComponent, TooltipComponent, CanvasRenderer])
-import { fmtDuration } from '@/lib/format'
+import { fmtDuration, fmtDate, fmtDateCompact } from '@/lib/format'
 import { escapeHtml } from '@/lib/html'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import { useECharts } from '@/hooks/useECharts'
@@ -92,11 +92,7 @@ export function SegmentPerformanceChart({ segmentId, dateFrom, dateTo }: Segment
             if (params.seriesIndex !== 0) return ''
             const [ts, time] = params.data.value ?? params.data
             const perf = sorted.find((p: any) => new Date(p.started_at).getTime() === ts)
-            const dateStr = new Date(ts).toLocaleDateString(locale, {
-              day: '2-digit',
-              month: '2-digit',
-              year: 'numeric',
-            })
+            const dateStr = fmtDateCompact(ts, perf?.timezone, locale)
             const title = perf ? perf.title || sportLabel(perf.sport_type, perf.sub_type, { language }) : ''
             return `${dateStr}<br/><b>${fmtDuration(time)}</b>${title ? `<br/>${escapeHtml(title)}` : ''}`
           },
@@ -107,7 +103,7 @@ export function SegmentPerformanceChart({ segmentId, dateFrom, dateTo }: Segment
           min: minTime,
           max: maxTime,
           axisLabel: {
-            formatter: (v: number) => new Date(v).toLocaleDateString(locale, { month: 'short', year: '2-digit' }),
+            formatter: (v: number) => fmtDate(v, { month: 'short', year: '2-digit' }, undefined, locale),
             fontSize: 10,
             rotate: 30,
           },

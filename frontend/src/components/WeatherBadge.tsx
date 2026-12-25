@@ -1,6 +1,6 @@
 import type { WeatherReading } from '@/api/types'
 import { localizeString, type LocalizedString } from '@/i18n/localizedString'
-import { fmtTime } from '@/lib/format'
+import { fmtTime, fmtNumber } from '@/lib/format'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { useTranslation } from 'react-i18next'
 
@@ -323,7 +323,9 @@ function WeatherBadgeCard({ reading, displayFields, timezone, variant = 'inline'
 
       {/* UV index, only when high. */}
       {reading.uv_index != null && reading.uv_index > 5 && show('uv_index') && (
-        <div className="text-xs font-medium text-orange-500 dark:text-orange-400">UV {reading.uv_index.toFixed(0)}</div>
+        <div className="text-xs font-medium text-orange-500 dark:text-orange-400">
+          UV {fmtNumber(reading.uv_index, 0)}
+        </div>
       )}
     </div>
   )

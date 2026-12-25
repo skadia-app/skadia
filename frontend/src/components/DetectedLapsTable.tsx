@@ -2,8 +2,9 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQuery } from '@tanstack/react-query'
 import { fetchDetectedLaps } from '@/api/segments'
-import { fmtDuration, fmtDist } from '@/lib/format'
+import { fmtDuration, fmtPower } from '@/lib/format'
 import { formatSpeedValue } from '@/lib/sportFieldLabels'
+import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
 interface Props {
   activityId: string
@@ -12,6 +13,7 @@ interface Props {
 
 export default function DetectedLapsTable({ activityId, sportType }: Props) {
   const { t } = useTranslation()
+  const { formatDistanceCompact, options } = useUnitFormatters()
   const [collapsed, setCollapsed] = useState(false)
 
   const { data: laps = [], isLoading } = useQuery({
@@ -112,16 +114,16 @@ export default function DetectedLapsTable({ activityId, sportType }: Props) {
                       )}
                     </td>
                     <td className="px-3 py-2 text-right tabular-nums text-neutral-700 dark:text-neutral-300">
-                      {fmtDist(lap.distance_m)}
+                      {formatDistanceCompact(lap.distance_m, 2)}
                     </td>
                     <td className="px-3 py-2 text-right tabular-nums text-neutral-700 dark:text-neutral-300">
-                      {formatSpeedValue(lap.avg_speed_ms, sportType)}
+                      {formatSpeedValue(lap.avg_speed_ms, sportType, undefined, options)}
                     </td>
                     <td className="px-3 py-2 text-right tabular-nums text-neutral-700 dark:text-neutral-300">
                       {lap.avg_heart_rate != null ? `${Math.round(lap.avg_heart_rate)}` : '--'}
                     </td>
                     <td className="px-3 py-2 text-right tabular-nums text-neutral-700 dark:text-neutral-300">
-                      {lap.avg_power_w != null ? `${Math.round(lap.avg_power_w)} W` : '--'}
+                      {lap.avg_power_w != null ? fmtPower(lap.avg_power_w) : '--'}
                     </td>
                   </tr>
                 )

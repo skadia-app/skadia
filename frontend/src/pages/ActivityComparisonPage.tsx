@@ -3,7 +3,8 @@ import { useSearchParams, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useQueries } from '@tanstack/react-query'
 import { applyMapStyle } from '@/lib/applyMapStyle'
-import { fmtDateTime } from '@/lib/format'
+import { withAxisFormats } from '@/lib/chartCrosshair'
+import { fmtDateTime, fmtNumber, fmtPower } from '@/lib/format'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import type { SupportedLanguage } from '@/i18n/languages'
 import * as echarts from 'echarts/core'
@@ -21,6 +22,7 @@ import { formatDuration } from '@/lib/utils'
 import type { UnitFormatters } from '@/lib/useUnitFormatters'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import {
+  formatMinutesSeconds,
   distanceInputUnit,
   distanceToDisplayValue,
   elevationInputUnit,
@@ -101,13 +103,6 @@ function downsamplePairs(xs: number[], ys: number[], maxPoints: number): [number
   return out
 }
 
-function formatDecimalMinutes(value: number): string {
-  const totalSeconds = Math.round(value * 60)
-  const minutes = Math.floor(totalSeconds / 60)
-  const seconds = String(totalSeconds % 60).padStart(2, '0')
-  return `${minutes}:${seconds}`
-}
-
 function formatChartSpeedValue(
   value: number,
   speedMode: 'speed' | 'pace',
@@ -116,12 +111,9 @@ function formatChartSpeedValue(
 ): string {
   if (!isFinite(value) || value <= 0) return '\u2014'
   if (speedMode === 'pace') {
-    return `${formatDecimalMinutes(value)} ${unit}`
+    return `${formatMinutesSeconds(value * 60)} ${unit}`
   }
-  const formatted = new Intl.NumberFormat(unitFormatters.options.locale, {
-    minimumFractionDigits: 1,
-    maximumFractionDigits: 1,
-  }).format(value)
+  const formatted = fmtNumber(value, 1, unitFormatters.options.locale)
   return `${formatted} ${unit}`
 }
 
@@ -147,14 +139,9 @@ function formatHr(v: number | null | undefined): string {
   return `${Math.round(v)} bpm`
 }
 
-function formatPower(v: number | null | undefined): string {
-  if (v == null || isNaN(v)) return '\u2014'
-  return `${Math.round(v)} W`
-}
-
 function formatCalories(v: number | null | undefined): string {
   if (v == null || isNaN(v)) return '\u2014'
-  return `${Math.round(v)} kcal`
+  return `${fmtNumber(v, 0)} kcal`
 }
 
 // ── Metric row definitions ───────────────────────────────────────────────────
@@ -206,13 +193,13 @@ function metricRows(
     },
     {
       labelKey: 'power',
-      getValue: a => formatPower(a.avg_power_w),
+      getValue: a => fmtPower(a.avg_power_w),
       getRawValue: a => a.avg_power_w,
       higherIsBetter: true,
     },
     {
       labelKey: 'np',
-      getValue: a => formatPower(a.normalized_power_w),
+      getValue: a => fmtPower(a.normalized_power_w),
       getRawValue: a => a.normalized_power_w,
       higherIsBetter: true,
     },
@@ -544,6 +531,10 @@ function ComparisonChart({
     const textColor = isDark ? '#a3a3a3' : '#737373'
     const gridColor = isDark ? '#404040' : '#e5e5e5'
     const speedUnit = chartSpeedUnit(primarySport, unitFormatters)
+    const formatY = (value: number) => {
+      if (tab === 'speed') return formatChartSpeedValue(value, speedMode, speedUnit, unitFormatters)
+      return Number.isFinite(value) ? `${fmtNumber(value, 0)} ${tabDef.unit}` : '\u2014'
+    }
 
     const series = activities
       .map((a, i) => {
@@ -581,7 +572,7 @@ function ComparisonChart({
       .filter(Boolean)
 
     chartInstance.current.setOption(
-      {
+      withAxisFormats({
         animation: false,
         grid: {
           left: 50,
@@ -594,22 +585,20 @@ function ComparisonChart({
           backgroundColor: isDark ? '#262626' : '#fff',
           borderColor: isDark ? '#525252' : '#e5e5e5',
           textStyle: { color: isDark ? '#e5e5e5' : '#262626', fontSize: 12 },
-          formatter:
-            tab === 'speed'
-              ? (params: unknown) => {
-                  const items = params as { seriesName: string; value: [number, number]; color: string }[]
-                  if (!items || items.length === 0) return ''
-                  const xLabel =
-                    xMode === 'distance'
-                      ? `${items[0].value[0].toFixed(2)} ${distanceInputUnit(unitFormatters.options.units)}`
-                      : `${items[0].value[0].toFixed(1)} min`
-                  const lines = items.map(item => {
-                    const formatted = formatChartSpeedValue(item.value[1], speedMode, speedUnit, unitFormatters)
-                    return `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${item.color};margin-right:4px;"></span>${escapeHtml(item.seriesName)}: <b>${formatted}</b>`
-                  })
-                  return `${escapeHtml(xLabel)}<br/>${lines.join('<br/>')}`
-                }
-              : undefined,
+          formatter: (params: unknown) => {
+            const items = params as { seriesName: string; value: [number, number]; color: string }[]
+            if (!items || items.length === 0) return ''
+            const x = items[0].value[0]
+            const xLabel =
+              xMode === 'distance'
+                ? `${fmtNumber(x, 2)} ${distanceInputUnit(unitFormatters.options.units)}`
+                : `${fmtNumber(x, 1)} min`
+            const lines = items.map(item => {
+              const formatted = formatY(item.value[1])
+              return `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${item.color};margin-right:4px;"></span>${escapeHtml(item.seriesName)}: <b>${escapeHtml(formatted)}</b>`
+            })
+            return `${escapeHtml(xLabel)}<br/>${lines.join('<br/>')}`
+          },
         },
         legend: {
           bottom: 0,
@@ -642,7 +631,7 @@ function ComparisonChart({
           },
         ],
         series,
-      },
+      }),
       true,
     )
   }, [

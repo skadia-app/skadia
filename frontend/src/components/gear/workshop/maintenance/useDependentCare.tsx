@@ -9,6 +9,7 @@ import {
   type RemovedCare,
 } from './careDependents'
 import { measurementText } from './conditionText'
+import { fmtNumber } from '@/lib/format'
 
 const choices: DependentChoice[] = ['keep', 'cancel']
 
@@ -41,7 +42,7 @@ export function useDependentCare({
   }
   const { events, points } = dependents
   // A reading that becomes a log entry keeps all its digits.
-  const numbers = new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 6 })
+  const numbers = (value: number) => fmtNumber(value, { maximumFractionDigits: 6 }, i18n.language)
   const settled = settleDependents({
     removed,
     dependents,

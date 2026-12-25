@@ -55,7 +55,7 @@ describe('TrainingVolumeChart tooltip text', () => {
     expect(series.name).toBe(sportLabel(MARKUP_NAME))
     expect(series.name).toMatch(/<img [^>]*>.*<a [^>]*>/i)
     const html = state.option.tooltip.formatter([
-      { seriesName: series.name, value: 1000, axisValueLabel: '2026-05', color: '#000' },
+      { seriesName: series.name, value: 1000, axisValue: '2026-05', axisValueLabel: '2026-05', color: '#000' },
     ])
     expectMarkupNameAsText(html, sportLabel(MARKUP_NAME))
   })
@@ -71,8 +71,8 @@ describe('TrainingVolumeChart tooltip text', () => {
     render(<TrainingVolumeChart />)
 
     const html = state.option.tooltip.formatter([
-      { seriesName: 'Cycling', value: 10000, axisValueLabel: '2026-06-01', color: '#000' },
-      { seriesName: 'Running', value: 20000, axisValueLabel: '2026-06-01', color: '#000' },
+      { seriesName: 'Cycling', value: 10000, axisValue: '2026-06-01', axisValueLabel: 'Jun 1', color: '#000' },
+      { seriesName: 'Running', value: 20000, axisValue: '2026-06-01', axisValueLabel: 'Jun 1', color: '#000' },
     ])
     expect(html).toMatch(/31(\.0+)?\s*km/)
     expect(html).not.toMatch(/30(\.0+)?\s*km/)
@@ -85,7 +85,7 @@ describe('TrainingVolumeChart tooltip text', () => {
     render(<TrainingVolumeChart />)
 
     const { yAxis } = withCrosshairFormats(state.option) as any
-    expect(yAxis.axisLabel.formatter(1234567)).toBe('1k')
+    expect(yAxis.axisLabel.formatter(1234567)).toBe('1.2k')
     expect(yAxis.axisPointer.label.formatter({ value: 1234567 })).toBe('1,234.6 km')
   })
 })

@@ -30,7 +30,7 @@ describe('CorrelationsPanel', () => {
 
     expect(await screen.findByText('HRV, 2 days later')).toBeInTheDocument()
     expect(screen.getByText('Sleep Score')).toBeInTheDocument()
-    expect(screen.getByText(/r = -0\.62/)).toHaveTextContent('moderate negative')
+    expect(screen.getByText(/r = −0\.62/)).toHaveTextContent('moderate negative')
     expect(screen.getByText('40 days compared')).toBeInTheDocument()
   })
 

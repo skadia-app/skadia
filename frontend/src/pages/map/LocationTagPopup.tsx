@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
 import ColorPicker from '@/components/ColorPicker'
 import { activitiesWithTagPath, getTagBadgeStyle } from '@/lib/tagUtils'
-import { fmtDateCompact } from '@/lib/format'
+import { fmtDateCompact, fmtNumber } from '@/lib/format'
 import { displayActivityTitle } from '@/lib/activityTitle'
 import { useAuthImage } from '@/hooks/useAuthImage'
 import AuthenticatedImage from '@/components/AuthenticatedImage'
@@ -178,8 +178,8 @@ export function LocationTagPopup({ selectedLocationTag, onClose }: LocationTagPo
               <span className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
                 {tagActivities.length > 0 && tagActivities.length < activityCount
                   ? t('tagsPage.activities.limited', {
-                      shown: tagActivities.length.toLocaleString(i18n.language),
-                      total: activityCount.toLocaleString(i18n.language),
+                      shown: fmtNumber(tagActivities.length, {}, i18n.language),
+                      total: fmtNumber(activityCount, {}, i18n.language),
                     })
                   : t('map.locationTags.activityCount', { count: activityCount })}
               </span>

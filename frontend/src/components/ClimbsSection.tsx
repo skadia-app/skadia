@@ -5,6 +5,7 @@ import { CircleHelp } from 'lucide-react'
 import { fetchActivityClimbs } from '@/api/enrichment'
 import type { Climb } from '@/api/types'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { fmtNumber } from '@/lib/format'
 
 interface Props {
   activityId: string
@@ -74,7 +75,7 @@ function GradientBar({ pct }: { pct: number }) {
       <div className="w-16 h-2 rounded-full bg-neutral-200 dark:bg-neutral-700 overflow-hidden">
         <div className={`h-full rounded-full ${gradientColor(pct)}`} style={{ width: `${width}%` }} />
       </div>
-      <span className="tabular-nums text-neutral-700 dark:text-neutral-300">{pct.toFixed(1)}%</span>
+      <span className="tabular-nums text-neutral-700 dark:text-neutral-300">{fmtNumber(pct, 1)}%</span>
     </div>
   )
 }

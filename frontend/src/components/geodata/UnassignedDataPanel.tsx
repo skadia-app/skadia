@@ -22,7 +22,8 @@ import {
 import { useToast } from '@/lib/toast'
 import { clampBBox, validateBBox } from './BBoxPicker'
 import CleanupDialog, { type CleanupTarget, cellKindLabel, cleanupErrorText } from './CleanupDialog'
-import { formatBytes, formatDateTime } from './geodataLabels'
+import { formatDateTime } from './geodataLabels'
+import { fmtBytes, fmtNumber } from '@/lib/format'
 
 const buttonClass =
   'px-2.5 py-1 rounded-md text-xs font-medium border border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap'
@@ -90,7 +91,7 @@ export default function UnassignedDataPanel({
   const { addToast } = useToast()
   const queryClient = useQueryClient()
   const [target, setTarget] = useState<CleanupTarget | null>(null)
-  const fmt = new Intl.NumberFormat(i18n.language || 'de', { maximumFractionDigits: 3, useGrouping: false })
+  const fmt = (value: number) => fmtNumber(value, { maximumFractionDigits: 3, useGrouping: false }, i18n.language)
 
   // The storage is reloaded inside the mutation, also after a failure (the
   // request may have been carried out meanwhile): the buttons stay locked
@@ -134,10 +135,10 @@ export default function UnassignedDataPanel({
 
   const bboxText = (b: GeoBBox) =>
     t('geodata.cleanup.bbox', {
-      w: fmt.format(b.min_lon),
-      e: fmt.format(b.max_lon),
-      s: fmt.format(b.min_lat),
-      n: fmt.format(b.max_lat),
+      w: fmt(b.min_lon),
+      e: fmt(b.max_lon),
+      s: fmt(b.min_lat),
+      n: fmt(b.max_lat),
     })
 
   const cellsText = (cells: string[]) =>
@@ -177,7 +178,7 @@ export default function UnassignedDataPanel({
                     <li key={key} className="flex flex-wrap items-start justify-between gap-3 py-2">
                       <div className="min-w-0 space-y-0.5 text-xs text-neutral-600 dark:text-neutral-400">
                         <p className="text-neutral-800 dark:text-neutral-200">
-                          {t('geodata.cleanup.groupSummary', { count: g.cells.length, size: formatBytes(g.bytes) })}
+                          {t('geodata.cleanup.groupSummary', { count: g.cells.length, size: fmtBytes(g.bytes) })}
                           {' · '}
                           {bboxText(g.bbox)}
                         </p>
@@ -273,7 +274,7 @@ export default function UnassignedDataPanel({
                     <p className="text-neutral-800 dark:text-neutral-200">
                       {intermediateLabel(i)}
                       {' · '}
-                      {t('geodata.cleanup.filesSummary', { count: i.count, size: formatBytes(i.bytes) })}
+                      {t('geodata.cleanup.filesSummary', { count: i.count, size: fmtBytes(i.bytes) })}
                     </p>
                     {intermediatePurpose(i) && <p>{intermediatePurpose(i)}</p>}
                     {request && (
@@ -282,7 +283,7 @@ export default function UnassignedDataPanel({
                           <Trash2 size={12} className="shrink-0" aria-hidden="true" />
                           {t('geodata.cleanup.requestedFiles', {
                             count: request.count,
-                            size: formatBytes(request.bytes),
+                            size: fmtBytes(request.bytes),
                             time: formatDateTime(request.requested_at),
                           })}
                         </span>

@@ -9,12 +9,9 @@ import type { SupportedLanguage } from '@/i18n/languages'
 import {
   distanceInputUnit,
   elevationInputUnit,
-  formatDistance as formatUnitDistance,
-  formatElevation as formatUnitElevation,
+  formatMinutesSeconds,
   formatPace as formatUnitPace,
-  formatShortLength as formatUnitShortLength,
   formatSpeed as formatUnitSpeed,
-  formatTemperature as formatUnitTemperature,
   paceDisplayUnit,
   speedDisplayUnit,
   temperatureDisplayUnit,
@@ -55,37 +52,16 @@ export type FieldKey =
 
 // ── Pace / Speed Formatter ──────────────────────────────────────────────────────
 
-/** min/km pace for foot activities. speedMs=0 returns '—'. */
-export function formatPace(speedMs: number): string {
-  if (!speedMs || speedMs <= 0 || !isFinite(speedMs)) return '—'
-  const secPerKm = 1000 / speedMs
-  const min = Math.floor(secPerKm / 60)
-  const sec = Math.floor(secPerKm % 60)
-  return `${min}:${sec.toString().padStart(2, '0')} min/km`
-}
-
 /** min/100m pace for swimming. speedMs=0 returns '—'. */
 export function formatPace100m(speedMs: number): string {
   if (!speedMs || speedMs <= 0 || !isFinite(speedMs)) return '—'
-  const secPer100 = 100 / speedMs
-  const min = Math.floor(secPer100 / 60)
-  const sec = Math.floor(secPer100 % 60)
-  return `${min}:${sec.toString().padStart(2, '0')} min/100m`
+  return `${formatMinutesSeconds(100 / speedMs)} min/100m`
 }
 
 /** min/500m pace for rowing. speedMs=0 returns '—'. */
 export function formatPace500m(speedMs: number): string {
   if (!speedMs || speedMs <= 0 || !isFinite(speedMs)) return '—'
-  const secPer500 = 500 / speedMs
-  const min = Math.floor(secPer500 / 60)
-  const sec = Math.floor(secPer500 % 60)
-  return `${min}:${sec.toString().padStart(2, '0')} min/500m`
-}
-
-/** km/h Speed. speedMs=0 → '—' */
-export function formatSpeedKmh(speedMs: number): string {
-  if (!speedMs || speedMs <= 0 || !isFinite(speedMs)) return '—'
-  return `${(speedMs * 3.6).toFixed(1)} km/h`
+  return `${formatMinutesSeconds(500 / speedMs)} min/500m`
 }
 
 // ── Speed format per sport ──────────────────────────────────────────────────────
@@ -110,15 +86,15 @@ export function defaultSpeedMode(sportType: string): 'speed' | 'pace' {
 export function formatSpeedValue(
   speedMs: number | null | undefined,
   sportType: string,
-  mode?: 'speed' | 'pace',
-  unitOptions?: UnitFormatOptions,
+  mode: 'speed' | 'pace' | undefined,
+  unitOptions: UnitFormatOptions,
 ): string {
   if (!speedMs || speedMs <= 0 || !isFinite(speedMs)) return '—'
   const fmt = speedFormat(sportType)
   const effectiveMode = mode ?? (fmt === 'decimal' ? 'speed' : 'pace')
 
   if (effectiveMode === 'speed') {
-    return unitOptions ? formatUnitSpeed(speedMs, unitOptions) : formatSpeedKmh(speedMs)
+    return formatUnitSpeed(speedMs, unitOptions)
   }
 
   // Pace mode — use sport-appropriate pace format
@@ -126,7 +102,7 @@ export function formatSpeedValue(
   const g = getSegmentGroup(sportType)
   if (g === 'swim') return formatPace100m(speedMs)
   const secondsPerKm = 1000 / speedMs
-  return unitOptions ? formatUnitPace(secondsPerKm, unitOptions) : formatPace(speedMs)
+  return formatUnitPace(secondsPerKm, unitOptions)
 }
 
 // ── Label Maps ──────────────────────────────────────────────────────────────────
@@ -355,60 +331,6 @@ export function fieldUnit(field: FieldKey, sportType: string, unitOptions?: Unit
       return POWER_LABELS[getSegmentGroup(sportType)].unit
     default:
       return ''
-  }
-}
-
-/** Format a value for the field and sport. Speed uses formatSpeedValue(). */
-export function formatFieldValue(
-  field: FieldKey,
-  value: number | null | undefined,
-  sportType: string,
-  unitOptions?: UnitFormatOptions,
-): string {
-  if (value == null || isNaN(value)) return '—'
-
-  switch (field) {
-    case 'speed':
-      return formatSpeedValue(value, sportType, undefined, unitOptions)
-    case 'cadence':
-      return `${Math.round(value)} ${fieldUnit('cadence', sportType)}`
-    case 'power':
-      return `${Math.round(value)} W`
-    case 'heartRate':
-      return `${Math.round(value)} bpm`
-    case 'altitude':
-      return unitOptions ? formatUnitElevation(value, unitOptions) : `${Math.round(value)} m`
-    case 'temperature':
-    case 'coreTemperature':
-      return unitOptions ? formatUnitTemperature(value, unitOptions) : `${value.toFixed(1)} °C`
-    case 'groundContactTime':
-      return `${Math.round(value)} ms`
-    case 'verticalOscillation':
-      return `${(value / 10).toFixed(1)} cm`
-    case 'stepLength':
-      return unitOptions ? formatUnitShortLength(value / 1000, unitOptions) : `${(value / 1000).toFixed(2)} m`
-    case 'torqueEffectivenessL':
-    case 'torqueEffectivenessR':
-    case 'pedalSmoothnessL':
-    case 'pedalSmoothnessR':
-    case 'batteryLevel':
-      return `${value.toFixed(1)} %`
-    case 'motorPower':
-      return `${Math.round(value)} W`
-    case 'travelRange':
-      return unitOptions ? formatUnitDistance(value * 1000, unitOptions) : `${value.toFixed(1)} km`
-    case 'depth':
-      return unitOptions ? formatUnitShortLength(value, unitOptions) : `${value.toFixed(1)} m`
-    case 'grit':
-    case 'flow':
-      return value.toFixed(2)
-    case 'potentialStamina':
-    case 'staminaCurrent':
-      return `${Math.round(value)}`
-    case 'pressure':
-      return `${value.toFixed(1)} hPa`
-    default:
-      return String(value)
   }
 }
 

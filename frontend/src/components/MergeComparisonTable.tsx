@@ -3,6 +3,7 @@ import type { Activity } from '@/api/types'
 import { fieldUnit } from '@/lib/sportFieldLabels'
 import { formatHeartRate, formatPower } from '@/lib/units'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { fmtNumber } from '@/lib/format'
 
 type MergeValueKind = 'heartRate' | 'power' | 'cadence' | 'temperature' | 'distance' | 'elevation' | 'speed' | 'text'
 
@@ -48,9 +49,7 @@ export function MergeComparisonTable({ target, source, selectedFields, onToggleF
       case 'power':
         return formatPower(val, unitFormatters.options)
       case 'cadence': {
-        const cadence = new Intl.NumberFormat(unitFormatters.options.locale, { maximumFractionDigits: 0 }).format(
-          Math.round(val),
-        )
+        const cadence = fmtNumber(val, 0, unitFormatters.options.locale)
         return `${cadence} ${fieldUnit('cadence', activity.sport_type, unitFormatters.options)}`
       }
       case 'temperature':

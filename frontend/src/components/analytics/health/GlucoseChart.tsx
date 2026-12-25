@@ -10,6 +10,7 @@ import HealthSection from '@/components/analytics/health/HealthSection'
 import { dayAxis, pointTooltip, valueAxis } from '@/components/analytics/health/healthChart'
 import { useECharts } from '@/hooks/useECharts'
 import { escapeHtml } from '@/lib/html'
+import { fmtNumber } from '@/lib/format'
 
 echarts.use([ScatterChart, GridComponent, TooltipComponent, DataZoomComponent, MarkLineComponent, CanvasRenderer])
 
@@ -57,7 +58,7 @@ export default function GlucoseChart() {
           ({ value }) => value[0],
           ({ value: [, glucose] }) => {
             const zone = glucose >= 125 ? zoneHigh : glucose >= 100 ? zoneElevated : zoneNormal
-            return `<div><strong style="color:#f9fafb">${glucose} ${GLUCOSE_UNIT}</strong> <span style="color:${glucoseColor(glucose)};font-size:10px">${escapeHtml(zone)}</span></div>`
+            return `<div><strong style="color:#f9fafb">${fmtNumber(glucose, { maximumFractionDigits: 1 })} ${GLUCOSE_UNIT}</strong> <span style="color:${glucoseColor(glucose)};font-size:10px">${escapeHtml(zone)}</span></div>`
           },
         ),
         xAxis: dayAxis(theme, Array.from(new Set(points.map(p => p.value[0]))).sort()),

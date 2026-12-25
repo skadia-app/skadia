@@ -11,7 +11,7 @@ import {
 } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import { useECharts } from '@/hooks/useECharts'
-import { fmtDuration } from '@/lib/format'
+import { fmtDuration, fmtNumber } from '@/lib/format'
 import type { StreamPoint } from '@/api/types'
 
 echarts.use([
@@ -80,7 +80,7 @@ export function GlucoseChartPanel({ streams }: GlucoseChartPanelProps) {
               zoneColor = '#f59e0b'
             }
             return `<div style="font-size:11px;color:#9ca3af;margin-bottom:4px">${fmtDuration(elapsed)}</div>
-              <div><strong style="color:#f9fafb">${val.toFixed(1)} mg/dL</strong> <span style="color:${zoneColor};font-size:10px">${zone}</span></div>`
+              <div><strong style="color:#f9fafb">${fmtNumber(val, 1)} mg/dL</strong> <span style="color:${zoneColor};font-size:10px">${zone}</span></div>`
           },
         },
         xAxis: {
@@ -100,7 +100,6 @@ export function GlucoseChartPanel({ streams }: GlucoseChartPanelProps) {
           axisLabel: {
             fontSize: 10,
             color: theme.textColor,
-            formatter: (v: number) => `${v}`,
           },
           splitLine: { lineStyle: { color: theme.gridLineColor, type: 'dashed' } },
           name: 'mg/dL',

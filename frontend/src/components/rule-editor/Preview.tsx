@@ -24,6 +24,7 @@ import { useCurrentUserId } from '@/providers/UserProvider'
 import { TRIGGER_LABEL_KEYS, currentLanguage, inputClass } from './catalog'
 import { RuleSummary, actionLabel } from './Summary'
 import { effectiveBranches } from './normalize'
+import { fmtNumber } from '@/lib/format'
 
 export function reasonLabel(code: string, t: TFunction) {
   if (code === 'action_trigger' || code === 'field_trigger') return t('ruleEditor.incompatible')
@@ -396,8 +397,8 @@ export function RulePreview({
                 {result.scanned_activities != null && result.total_activities != null && (
                   <p>
                     {t(result.scan_capped ? 'automationRules.preview.scanCapped' : 'automationRules.preview.checked', {
-                      scanned: result.scanned_activities.toLocaleString(i18n.language),
-                      total: result.total_activities.toLocaleString(i18n.language),
+                      scanned: fmtNumber(result.scanned_activities, {}, i18n.language),
+                      total: fmtNumber(result.total_activities, {}, i18n.language),
                     })}
                   </p>
                 )}

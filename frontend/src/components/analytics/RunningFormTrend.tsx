@@ -14,10 +14,12 @@ import { CanvasRenderer } from 'echarts/renderers'
 import { useTranslation } from 'react-i18next'
 import { fetchRunningFormBaseline, fetchRunningFormTrend } from '@/api/analytics'
 import { useECharts } from '@/hooks/useECharts'
+import { sliderDay, withDayFormat } from '@/lib/chartCrosshair'
 import { presetToRange, type DateRange } from '@/lib/accountDay'
 import { useAccountToday } from '@/providers/UserProvider'
 import { FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { escapeHtml } from '@/lib/html'
+import { fmtNumber } from '@/lib/format'
 
 echarts.use([
   LineChart,
@@ -36,10 +38,7 @@ const TIME_RANGES: TimeRange[] = ['3m', '6m', '1y', 'all']
 
 function fmt(v: number | null | undefined, locale: string, decimals = 1): string {
   if (v == null) return '—'
-  return new Intl.NumberFormat(locale, {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  }).format(v)
+  return fmtNumber(v, decimals, locale)
 }
 
 export default function RunningFormTrend() {
@@ -175,13 +174,13 @@ export default function RunningFormTrend() {
       return {
         animation: false,
         grid: { left: 60, right: hasVerticalRatio ? 70 : 20, top: 20, bottom: 60 },
-        xAxis: {
+        xAxis: withDayFormat({
           type: 'category',
           data: dates,
           axisLabel: { color: theme.textColor, fontSize: 11, rotate: 30 },
           axisLine: { lineStyle: { color: theme.gridLineColor } },
           axisTick: { show: false },
-        },
+        }),
         yAxis: yAxes,
         series,
         tooltip: {
@@ -193,7 +192,7 @@ export default function RunningFormTrend() {
           textStyle: { color: theme.isDark ? '#e5e7eb' : '#111827', fontSize: 12 },
           formatter: (params: any) => {
             if (!Array.isArray(params) || params.length === 0) return ''
-            const date = params[0].axisValue
+            const date = escapeHtml(params[0].axisValueLabel)
             const idx = params[0].dataIndex
             const p = points[idx]
             if (!p) return date
@@ -231,6 +230,7 @@ export default function RunningFormTrend() {
                   fillerColor: 'rgba(59,130,246,0.12)',
                   handleStyle: { color: '#3b82f6' },
                   textStyle: { color: theme.textColor },
+                  labelFormatter: sliderDay,
                 },
               ]
             : [],

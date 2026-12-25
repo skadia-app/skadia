@@ -2,6 +2,7 @@ import { Activity } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { TargetActivityObservation } from '@/api/targetOverlays'
 import { observationTypeLabel } from '@/components/target-objects/targetLabels'
+import { fmtDateTimeMedium } from '@/lib/format'
 
 export default function ObservationList({
   observations,
@@ -35,17 +36,11 @@ export default function ObservationList({
               {observationTypeLabel(observation.observation_type, t)}
             </p>
             <p className="text-xs text-neutral-500 dark:text-neutral-400">
-              {formatDateTime(observation.occurred_at, i18n.language)}
+              {fmtDateTimeMedium(observation.occurred_at, undefined, i18n.language)}
             </p>
           </div>
         </div>
       ))}
     </div>
   )
-}
-
-function formatDateTime(value: string, locale: string): string {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' })
 }

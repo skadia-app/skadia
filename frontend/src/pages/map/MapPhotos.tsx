@@ -7,6 +7,7 @@ import { apiDownload } from '@/api/client'
 import AuthenticatedImage from '@/components/AuthenticatedImage'
 import { isSupportedLanguage, localeForLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import type { MapRef } from './mapRef'
+import { fmtDateTimeSeconds } from '@/lib/format'
 
 export function usePhotoMarkers(mapRef: MapRef, styleVersion: number, showPhotos: boolean) {
   const [selectedPhoto, setSelectedPhoto] = useState<MapPhotoEntry | null>(null)
@@ -95,7 +96,7 @@ export function PhotoLightbox({ selectedPhoto, onClose }: { selectedPhoto: MapPh
           )}
           {selectedPhoto.taken_at && (
             <p className="text-xs text-neutral-500 mt-1">
-              {new Date(selectedPhoto.taken_at).toLocaleString(activeLocale)}
+              {fmtDateTimeSeconds(selectedPhoto.taken_at, undefined, activeLocale)}
             </p>
           )}
           <button

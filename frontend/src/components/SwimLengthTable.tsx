@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import type { SwimLength } from '@/api/types'
-import { fmtDuration } from '@/lib/format'
+import { fmtDuration, fmtNumber } from '@/lib/format'
 import { fieldLabel, swimStrokeLabel } from '@/lib/sportFieldLabels'
 
 interface Props {
@@ -93,7 +93,7 @@ export default function SwimLengthTable({ lengths }: Props) {
                       {len.avg_swimming_cadence != null ? Math.round(len.avg_swimming_cadence) : '--'}
                     </td>
                   )}
-                  <td className={tdClass}>{len.total_calories != null ? Math.round(len.total_calories) : '--'}</td>
+                  <td className={tdClass}>{len.total_calories != null ? fmtNumber(len.total_calories, 0) : '--'}</td>
                 </tr>
               )
             })}

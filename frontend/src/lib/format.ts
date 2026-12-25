@@ -1,9 +1,11 @@
 import { i18n } from '@/i18n/i18n'
 import { parseLocalISO } from '@/lib/dateUtils'
 import { isSupportedLanguage, localeForLanguage, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
+import { cachedNumberFormat } from '@/lib/numberFormat'
+import { formatDisplayNumber } from '@/lib/units'
 import { de, enUS, es, fr, it, type Locale } from 'date-fns/locale'
 
-export type DurationStyle = 'clock' | 'hours' | 'human' | 'compact' | 'short' | 'lifetime' | 'abbr' | 'decimal'
+export type DurationStyle = 'clock' | 'hours' | 'human' | 'compact' | 'short' | 'lifetime' | 'abbr'
 export type DateFnsLocale = Locale
 
 export const DEFAULT_LOCALE = localeForLanguage(FALLBACK_LANGUAGE)
@@ -13,6 +15,28 @@ const DATE_FNS_LOCALES: Record<SupportedLanguage, Locale> = { de, en: enUS, fr, 
 export function activeLocale(): string {
   const baseLanguage = i18n.language?.split('-')[0] ?? ''
   return localeForLanguage(isSupportedLanguage(baseLanguage) ? baseLanguage : FALLBACK_LANGUAGE)
+}
+
+// ── Numbers ─────────────────────────────────────────────────────────────────
+
+/** The number format of the app language, for input fields and for parts of a number. Visible text uses fmtNumber. */
+export function numberFormat(
+  options: Intl.NumberFormatOptions | number = {},
+  locale: string = activeLocale(),
+): Intl.NumberFormat {
+  return cachedNumberFormat(options, locale)
+}
+
+/**
+ * Format a number in the app language, with the typographic minus sign. A plain number as options sets the exact
+ * number of decimals: fmtNumber(1234.5, 2) is "1,234.50" in en-US.
+ */
+export function fmtNumber(
+  value: number,
+  options: Intl.NumberFormatOptions | number = {},
+  locale: string = activeLocale(),
+): string {
+  return formatDisplayNumber(numberFormat(options, locale), value)
 }
 
 /** Join names into a list such as "a, b and c" in the active language. */
@@ -51,26 +75,18 @@ export function fmtDuration(s: number | null | undefined, style: DurationStyle =
       if (m > 0) return sec > 0 ? `${m}m ${sec}s` : `${m}m`
       return `${sec}s`
     case 'lifetime':
-      if (h >= 240) return `${(h / 24).toFixed(1)} Tage`
+      // From ten days on the total is shown in days, with the unit word of the active language.
+      if (h >= 240) {
+        const options = { style: 'unit', unit: 'day', unitDisplay: 'long' } as const
+        return fmtNumber(h / 24, { ...options, minimumFractionDigits: 1, maximumFractionDigits: 1 })
+      }
       return `${h} h`
-    case 'decimal': {
-      const hours = s / 3600
-      if (hours >= 1) return `${hours.toFixed(1)} h`
-      return `${m} min`
-    }
   }
 }
 
 /** Format minutes (not seconds) — wrapper around fmtDuration for router/planner use. */
 export function fmtDurationMin(minutes: number, style: DurationStyle = 'human'): string {
   return fmtDuration(minutes * 60, style)
-}
-
-/** Format meters as km or m. Returns '--' for null/NaN. */
-export function fmtDist(m?: number | null): string {
-  if (m == null || isNaN(m)) return '—'
-  if (m >= 1000) return `${(m / 1000).toFixed(2)} km`
-  return `${Math.round(m)} m`
 }
 
 // Old DB data may have "UTC+HH:MM" format from before the b2f4b2f6 fix.
@@ -80,105 +96,116 @@ export function normTz(tz: string | null | undefined): string | undefined {
   return tz.replace(/^UTC([+-])/, '$1')
 }
 
-/** Format an ISO date string as HH:MM. Optional timezone (IANA or UTC offset). */
-export function fmtTime(iso: string, timezone?: string | null, locale: string = activeLocale()): string {
-  const opts: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit' }
-  const tz = normTz(timezone)
-  if (tz) opts.timeZone = tz
-  return new Date(iso).toLocaleTimeString(locale, opts)
-}
+const dateFormats = new Map<string, Intl.DateTimeFormat>()
 
-/** Format a Date object as HH:MM. Optional timezone (IANA or UTC offset). */
-export function fmtTimeFromDate(date: Date, timezone?: string | null, locale: string = activeLocale()): string {
-  const opts: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit' }
-  const tz = normTz(timezone)
-  if (tz) opts.timeZone = tz
-  return date.toLocaleTimeString(locale, opts)
-}
-
-/**
- * Format an ISO date string as a full weekday+date string.
- * Optional timezone — avoids date-fns format() which ignores timezone.
- * Example in en-US: "Saturday, March 28, 2026"
- */
-export function fmtActivityDate(iso: string, timezone?: string | null, locale: string = activeLocale()): string {
-  const opts: Intl.DateTimeFormatOptions = {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
+function createDateFormat(options: Intl.DateTimeFormatOptions, timeZone: string | undefined, locale: string) {
+  if (timeZone) {
+    try {
+      return new Intl.DateTimeFormat(locale, { ...options, timeZone })
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error
+    }
   }
-  const tz = normTz(timezone)
-  if (tz) opts.timeZone = tz
-  return new Date(iso).toLocaleDateString(locale, opts)
+  return new Intl.DateTimeFormat(locale, options)
 }
 
 /**
- * Format an ISO date string as short weekday+date.
- * Example in en-US: "Sat, Mar 28, 2026"
+ * The date format of a language. Without a time zone, dates are shown in the zone of the browser, and so they are for a
+ * stored zone the browser does not know. A zone in the options is used as it is and throws when it is unknown.
  */
-export function fmtActivityDateShort(iso: string, timezone?: string | null, locale: string = activeLocale()): string {
-  const opts: Intl.DateTimeFormatOptions = {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
+export function dateFormat(
+  options: Intl.DateTimeFormatOptions,
+  timezone?: string | null,
+  locale: string = activeLocale(),
+): Intl.DateTimeFormat {
+  const timeZone = normTz(timezone)
+  const key = `${locale}|${timeZone ?? ''}|${JSON.stringify(options)}`
+  let format = dateFormats.get(key)
+  if (!format) {
+    format = createDateFormat(options, timeZone, locale)
+    dateFormats.set(key, format)
   }
-  const tz = normTz(timezone)
-  if (tz) opts.timeZone = tz
-  return new Date(iso).toLocaleDateString(locale, opts)
+  return format
 }
 
-/**
- * Format an ISO date string as date + time.
- * Example in en-US: "03/28/2026, 10:15 AM"
- */
-export function fmtDateTime(iso: string, timezone?: string | null, locale: string = activeLocale()): string {
-  const opts: Intl.DateTimeFormatOptions = {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  }
-  const tz = normTz(timezone)
-  if (tz) opts.timeZone = tz
-  return new Date(iso).toLocaleString(locale, opts)
-}
+/** An ISO date string, a time in milliseconds or a Date. */
+export type DateInput = string | number | Date
 
 /**
- * Format an ISO date string as compact numeric date.
- * Example in en-US: "03/28/2026"
+ * Format a point in time in the app language. Pass the time zone of the activity for its times (IANA or UTC offset).
+ * Returns '—' for an invalid date. For a variant with a name of its own, see the functions below.
  */
-export function fmtDateCompact(iso: string, timezone?: string | null, locale: string = activeLocale()): string {
-  const opts: Intl.DateTimeFormatOptions = { day: '2-digit', month: '2-digit', year: 'numeric' }
-  const tz = normTz(timezone)
-  if (tz) opts.timeZone = tz
-  return new Date(iso).toLocaleDateString(locale, opts)
+export function fmtDate(
+  value: DateInput,
+  options: Intl.DateTimeFormatOptions,
+  timezone?: string | null,
+  locale: string = activeLocale(),
+): string {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return '—'
+  return dateFormat(options, timezone, locale).format(date)
 }
 
-/**
- * Format an ISO date string as medium date with abbreviated month.
- * Example in en-US: "Mar 28, 2026"
- */
-export function fmtDateMedium(iso: string, timezone?: string | null, locale: string = activeLocale()): string {
-  const opts: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', year: 'numeric' }
-  const tz = normTz(timezone)
-  if (tz) opts.timeZone = tz
-  return new Date(iso).toLocaleDateString(locale, opts)
+/** Format a point in time as HH:MM. */
+export function fmtTime(value: DateInput, timezone?: string | null, locale?: string): string {
+  return fmtDate(value, { hour: '2-digit', minute: '2-digit' }, timezone, locale)
+}
+
+/** Format a point in time as HH:MM:SS. */
+export function fmtTimeSeconds(value: DateInput, timezone?: string | null, locale?: string): string {
+  return fmtDate(value, { hour: '2-digit', minute: '2-digit', second: '2-digit' }, timezone, locale)
+}
+
+/** Format a point in time as a full weekday and date. Example in en-US: "Saturday, March 28, 2026" */
+export function fmtActivityDate(value: DateInput, timezone?: string | null, locale?: string): string {
+  return fmtDate(value, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }, timezone, locale)
+}
+
+/** Format a point in time as short weekday and date. Example in en-US: "Sat, Mar 28, 2026" */
+export function fmtActivityDateShort(value: DateInput, timezone?: string | null, locale?: string): string {
+  return fmtDate(value, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }, timezone, locale)
+}
+
+/** Format a point in time as date and time. Example in en-US: "03/28/2026, 10:15 AM" */
+export function fmtDateTime(value: DateInput, timezone?: string | null, locale?: string): string {
+  const day = { year: 'numeric', month: '2-digit', day: '2-digit' } as const
+  return fmtDate(value, { ...day, hour: '2-digit', minute: '2-digit' }, timezone, locale)
+}
+
+/** Format a point in time as date and time with abbreviated month. Example in en-US: "Mar 28, 2026, 10:15 AM" */
+export function fmtDateTimeMedium(value: DateInput, timezone?: string | null, locale?: string): string {
+  return fmtDate(value, { dateStyle: 'medium', timeStyle: 'short' }, timezone, locale)
+}
+
+/** Format a point in time as date and time with seconds. Example in en-US: "3/28/2026, 10:15:30 AM" */
+export function fmtDateTimeSeconds(value: DateInput, timezone?: string | null, locale?: string): string {
+  const day = { year: 'numeric', month: 'numeric', day: 'numeric' } as const
+  return fmtDate(value, { ...day, hour: 'numeric', minute: 'numeric', second: 'numeric' }, timezone, locale)
+}
+
+/** Format a point in time as compact numeric date. Example in en-US: "03/28/2026" */
+export function fmtDateCompact(value: DateInput, timezone?: string | null, locale?: string): string {
+  return fmtDate(value, { day: '2-digit', month: '2-digit', year: 'numeric' }, timezone, locale)
+}
+
+/** Format a point in time as short numeric date. Example in en-US: "3/28/2026" */
+export function fmtDateNumeric(value: DateInput, timezone?: string | null, locale?: string): string {
+  return fmtDate(value, { year: 'numeric', month: 'numeric', day: 'numeric' }, timezone, locale)
+}
+
+/** Format a point in time as medium date with abbreviated month. Example in en-US: "Mar 28, 2026" */
+export function fmtDateMedium(value: DateInput, timezone?: string | null, locale?: string): string {
+  return fmtDate(value, { day: 'numeric', month: 'short', year: 'numeric' }, timezone, locale)
 }
 
 /**
  * Format a calendar day (YYYY-MM-DD) without a time zone. The year is only shown when it is not the current one.
  * Example in en-US: "Mar 28"
  */
-export function fmtDay(day: string, locale: string = activeLocale()): string {
+export function fmtDay(day: string, locale?: string): string {
   const date = parseLocalISO(day)
-  return date.toLocaleDateString(locale, {
-    day: 'numeric',
-    month: 'short',
-    year: date.getFullYear() === new Date().getFullYear() ? undefined : 'numeric',
-  })
+  const year = date.getFullYear() === new Date().getFullYear() ? undefined : 'numeric'
+  return fmtDate(date, { day: 'numeric', month: 'short', year }, undefined, locale)
 }
 
 /**
@@ -192,13 +219,19 @@ export function fmtLocalDateTimeInput(d: Date): string {
 
 // ── Byte / size formatters ──────────────────────────────────────────────────
 
-/** Format bytes as human-readable string (B / KB / MB / GB / TB). Returns '—' for null/NaN/0. */
-export function fmtBytes(bytes: number | null | undefined): string {
-  if (bytes == null || isNaN(bytes) || bytes <= 0) return '—'
-  const units = ['B', 'KB', 'MB', 'GB', 'TB']
-  const i = Math.floor(Math.log(bytes) / Math.log(1024))
-  const val = bytes / Math.pow(1024, i)
-  return `${val.toFixed(i === 0 ? 0 : 1)} ${units[i]}`
+const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'] as const
+
+/** Format a size in bytes, e.g. "4.4 GB". Returns '—' for null, NaN and 0, which stands for an unknown size. */
+export function fmtBytes(bytes: number | null | undefined, locale: string = activeLocale()): string {
+  if (bytes == null || !Number.isFinite(bytes) || bytes <= 0) return '—'
+  const i = Math.min(BYTE_UNITS.length - 1, Math.max(0, Math.floor(Math.log(bytes) / Math.log(1024))))
+  const digits = i === 0 ? 0 : 1
+  return `${fmtNumber(bytes / 1024 ** i, { maximumFractionDigits: digits }, locale)} ${BYTE_UNITS[i]}`
+}
+
+/** Like fmtBytes, for measured sizes: 0 is a size and not an unknown value. */
+export function fmtKnownBytes(bytes: number, locale: string = activeLocale()): string {
+  return bytes === 0 ? `0 ${BYTE_UNITS[0]}` : fmtBytes(bytes, locale)
 }
 
 // ── User-Agent parsing ─────────────────────────────────────────────────────
@@ -236,11 +269,5 @@ export function fmtHr(v: number | null | undefined): string {
 /** Format a power value in Watts. Returns '—' for null/NaN. */
 export function fmtPower(v: number | null | undefined, locale: string = activeLocale()): string {
   if (v == null || isNaN(v)) return '\u2014'
-  return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(Math.round(v))} W`
-}
-
-/** Format an elevation gain value in metres. Returns '—' for null/NaN/zero. */
-export function fmtElevation(v: number | null | undefined, locale: string = activeLocale()): string {
-  if (v == null || isNaN(v) || v <= 0) return '\u2014'
-  return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(Math.round(v))} m`
+  return `${fmtNumber(v, 0, locale)} W`
 }

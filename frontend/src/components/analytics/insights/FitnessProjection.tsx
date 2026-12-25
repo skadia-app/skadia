@@ -8,7 +8,9 @@ import { fetchInsightsProjection } from '@/api/analytics'
 import type { Projection } from '@/api/analytics'
 import { useAnalyticsFilters } from '@/lib/analyticsFilters'
 import { useECharts } from '@/hooks/useECharts'
+import { dayTooltip, seriesLine } from '@/components/analytics/health/healthChart'
 import FilterActiveBadge from '@/components/analytics/filters/FilterActiveBadge'
+import { fmtDay, fmtNumber } from '@/lib/format'
 
 echarts.use([BarChart, LineChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer])
 
@@ -55,11 +57,11 @@ function ProjectionCard({ projection }: { projection: Projection }) {
         <div className="flex justify-between text-xs text-neutral-500 dark:text-neutral-400">
           <span>
             {t('analyticsHealthInsights.projection.current')}:{' '}
-            <strong className="text-neutral-700 dark:text-neutral-200">{projection.current.toFixed(1)}</strong>
+            <strong className="text-neutral-700 dark:text-neutral-200">{fmtNumber(projection.current, 1)}</strong>
           </span>
           <span>
             {t('analyticsHealthInsights.projection.target')}:{' '}
-            <strong className="text-neutral-700 dark:text-neutral-200">{projection.target.toFixed(1)}</strong>
+            <strong className="text-neutral-700 dark:text-neutral-200">{fmtNumber(projection.target, 1)}</strong>
           </span>
         </div>
         <div className="w-full bg-neutral-200 dark:bg-neutral-700 rounded-full h-2">
@@ -74,13 +76,13 @@ function ProjectionCard({ projection }: { projection: Projection }) {
         {projection.predicted_date && (
           <span>
             {t('analyticsHealthInsights.projection.expected')}:{' '}
-            <strong className="text-neutral-700 dark:text-neutral-200">{projection.predicted_date}</strong>
+            <strong className="text-neutral-700 dark:text-neutral-200">{fmtDay(projection.predicted_date)}</strong>
           </span>
         )}
         {projection.weekly_needed > 0 && (
           <span>
             {t('analyticsHealthInsights.projection.weeklyNeeded')}:{' '}
-            <strong className="text-neutral-700 dark:text-neutral-200">{projection.weekly_needed.toFixed(1)}</strong>
+            <strong className="text-neutral-700 dark:text-neutral-200">{fmtNumber(projection.weekly_needed, 1)}</strong>
           </span>
         )}
       </div>
@@ -126,14 +128,7 @@ export default function FitnessProjection() {
         itemHeight: 8,
         itemWidth: 12,
       },
-      tooltip: {
-        confine: true,
-        trigger: 'axis',
-        axisPointer: { type: 'cross' },
-        backgroundColor: 'rgba(17,24,39,0.92)',
-        borderColor: '#374151',
-        textStyle: { color: '#f3f4f6', fontSize: 12 },
-      },
+      tooltip: dayTooltip(item => seriesLine(item, fmtNumber(item.value, 1))),
       xAxis: {
         type: 'value',
         axisLabel: { fontSize: 10, color: '#6b7280' },

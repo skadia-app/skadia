@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { getAuditLog, type AuditLogEntry } from '@/api/auth'
+import { fmtDate } from '@/lib/format'
 
 const EVENT_TYPES = [
   'login_success',
@@ -70,15 +71,19 @@ const EVENT_COLORS: Record<string, string> = {
 const PAGE_SIZE = 50
 
 function formatTimestamp(iso: string, locale: string): string {
-  const d = new Date(iso)
-  return d.toLocaleString(locale, {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  })
+  return fmtDate(
+    iso,
+    {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    },
+    undefined,
+    locale,
+  )
 }
 
 function EventBadge({ eventType, t }: { eventType: string; t: TFunction }) {

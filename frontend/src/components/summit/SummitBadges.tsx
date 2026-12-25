@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { elevationInputUnit, elevationToDisplayValue, type UnitFormatOptions } from '@/lib/units'
+import { fmtNumber } from '@/lib/format'
 
 interface Summit {
   elevation_m: number | null
@@ -39,11 +40,11 @@ function MountainIcon({ color }: { color: string }) {
 }
 
 function formatHeightClassLabel(min: number, max: number | null, options: UnitFormatOptions): string {
-  const formatter = new Intl.NumberFormat(options.locale, { maximumFractionDigits: 0 })
+  const formatter = (value: number) => fmtNumber(value, 0, options.locale)
   const unit = elevationInputUnit(options.units)
-  const minDisplay = formatter.format(Math.round(elevationToDisplayValue(min, options.units)))
+  const minDisplay = formatter(Math.round(elevationToDisplayValue(min, options.units)))
   if (max == null) return `${minDisplay}+ ${unit}`
-  const maxDisplay = formatter.format(Math.round(elevationToDisplayValue(max, options.units)))
+  const maxDisplay = formatter(Math.round(elevationToDisplayValue(max, options.units)))
   return `${minDisplay}-${maxDisplay} ${unit}`
 }
 

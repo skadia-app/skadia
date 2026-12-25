@@ -19,6 +19,7 @@ import { ApiError } from '@/api/client'
 import RuleEditor from '@/components/RuleEditor'
 import Toggle from '@/components/Toggle'
 import { useToast } from '@/lib/toast'
+import { fmtDateNumeric, fmtDateTimeMedium } from '@/lib/format'
 const READONLY_SYNC_SYSTEM_TYPES = ['electric_sync', 'virtual_sync', 'indoor_sync'] as const
 
 function isReadonlySyncRule(rule: AutomationRule): boolean {
@@ -500,7 +501,7 @@ function RuleCard({
               <span className="text-xs text-neutral-400 tabular-nums">
                 ·{' '}
                 {t('automationRules.card.lastEvaluated', {
-                  date: new Date(rule.last_evaluated_at).toLocaleDateString(i18n.language),
+                  date: fmtDateNumeric(rule.last_evaluated_at, undefined, i18n.language),
                 })}
                 {rule.last_matched_count != null && (
                   <> ({t('automationRules.card.matches', { count: rule.last_matched_count })})</>
@@ -620,10 +621,7 @@ function RuleWarning({ rule }: { rule: AutomationRule }) {
   const { t, i18n } = useTranslation()
   if (!rule.last_warning_code) return null
   const at = rule.last_warning_at ? new Date(rule.last_warning_at) : null
-  const time =
-    at && !Number.isNaN(at.getTime())
-      ? at.toLocaleString(i18n.language, { dateStyle: 'medium', timeStyle: 'short' })
-      : null
+  const time = at && !Number.isNaN(at.getTime()) ? fmtDateTimeMedium(at, undefined, i18n.language) : null
   return (
     <div
       role="status"

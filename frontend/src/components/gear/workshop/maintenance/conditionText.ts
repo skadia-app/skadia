@@ -4,6 +4,7 @@ import type { UnitFormatters } from '@/lib/useUnitFormatters'
 import { formatUsageMetric, isWholeMetric } from '@/lib/gearUsageMetrics'
 import { reminderLead, warningPercent } from './condition'
 import type { CareMetric, MeasurementSeries } from '@/api/workshop'
+import { fmtNumber } from '@/lib/format'
 
 type Rule = readonly { metric: string; limit: number; lead?: number }[]
 
@@ -13,7 +14,7 @@ const list = (items: string[], units: UnitFormatters) =>
 /** An amount for a rule. The texts of whole units name the unit themselves, which German inflects. */
 function ruleAmount(metric: string, value: number, units: UnitFormatters) {
   const text = isWholeMetric(metric)
-    ? new Intl.NumberFormat(units.options.locale).format(value)
+    ? fmtNumber(value, {}, units.options.locale)
     : formatUsageMetric(metric, value, units)
   return { count: value, value: text }
 }
@@ -47,24 +48,24 @@ export function careRule(
   return [dueRule(conditions, units, t), reminderRule(conditions, warningPercent(percent), units, t)].join(' · ')
 }
 
-/** A measured value with its unit as people write it. */
 /** How readings are written: rounded to two digits. */
 export function measurementNumber(locale: string) {
-  return new Intl.NumberFormat(locale, { maximumFractionDigits: 2 })
+  return (value: number) => fmtNumber(value, { maximumFractionDigits: 2 }, locale)
 }
 
-export function measurementText(value: number, unit: string, numbers: Intl.NumberFormat, t: TFunction) {
-  return t('workshop.care.status.measurementValue', { value: numbers.format(value), unit: unitLabel(unit, t) })
+/** A measured value with its unit as people write it. */
+export function measurementText(value: number, unit: string, numbers: (value: number) => string, t: TFunction) {
+  return t('workshop.care.status.measurementValue', { value: numbers(value), unit: unitLabel(unit, t) })
 }
 
 /** The reading at which a measurement series asks for work. */
 export function measurementLimit(
   { limit, unit, direction }: Pick<MeasurementSeries, 'limit' | 'unit' | 'direction'>,
-  numbers: Intl.NumberFormat,
+  numbers: (value: number) => string,
   t: TFunction,
 ) {
   return t(direction === 'increasing' ? 'workshop.care.status.maximum' : 'workshop.care.status.minimum', {
-    value: numbers.format(limit ?? 0),
+    value: numbers(limit ?? 0),
     unit: unitLabel(unit, t),
   })
 }

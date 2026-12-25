@@ -9,11 +9,12 @@ import { useCurrencyOrder } from './currencyOrder'
 import { formatCostAmount } from './ledgerCommands'
 import { useUsageRatio } from './usageRatio'
 import { ComparisonReading } from './WorkshopComparisonsReading'
+import { dateFormat, fmtNumber } from '@/lib/format'
 
 /** Writes out the first and last day of a period in the chosen language. */
 export function useDaySpan(dateStyle: 'medium' | 'long') {
   const { t, i18n } = useTranslation()
-  const format = new Intl.DateTimeFormat(i18n.language, { dateStyle, timeZone: 'UTC' })
+  const format = dateFormat({ dateStyle, timeZone: 'UTC' }, undefined, i18n.language)
   const day = (value: string) => format.format(new Date(`${value}T00:00:00Z`))
   return (from: string, through: string) => t('workshop.range.dateSpan', { from: day(from), through: day(through) })
 }
@@ -115,15 +116,15 @@ export function Periods({ first, second }: { first: PeriodComparison; second: Pe
   const { t, i18n } = useTranslation()
   const units = useUnitFormatters()
   const span = useDaySpan('medium')
-  const number = new Intl.NumberFormat(i18n.language)
+  const number = (value: number) => fmtNumber(value, {}, i18n.language)
   const days = first.calendarDays - second.calendarDays
   const rows: Row[] = [
     {
       key: 'days',
       label: t('workshop.care.metrics.elapsed_days'),
-      first: number.format(first.calendarDays),
-      second: number.format(second.calendarDays),
-      difference: signed(days, number.format(Math.abs(days))),
+      first: number(first.calendarDays),
+      second: number(second.calendarDays),
+      difference: signed(days, number(Math.abs(days))),
     },
     ...readingMetrics.map(metric => ({
       key: metric,

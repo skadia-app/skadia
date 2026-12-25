@@ -7,7 +7,8 @@ import { Fragment, useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import type { GeoCatalogEntry } from '@/api/geodata'
-import { formatBytes, regionName } from './geodataLabels'
+import { regionName } from './geodataLabels'
+import { fmtBytes } from '@/lib/format'
 
 const inputClass =
   'rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1 text-sm text-neutral-900 dark:text-neutral-100'
@@ -352,7 +353,7 @@ function RegionRow({
         </span>
         {entry.size_mb > 0 && (
           <span className="text-xs tabular-nums text-neutral-500 dark:text-neutral-400">
-            {formatBytes(entry.size_mb * 1024 * 1024)}
+            {fmtBytes(entry.size_mb * 1024 * 1024)}
           </span>
         )}
       </label>

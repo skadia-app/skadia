@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { i18n } from '@/i18n/i18n'
+import { fmtNumber } from '@/lib/format'
 import { buildChartData, type StreamDef } from './chartData'
 import { buildFullscreenChartOptions } from './chartOptions'
 
@@ -53,5 +54,10 @@ describe('fullscreen chart options', () => {
     expect(result.xAxis.max).toBe(2)
     expect(result.series[0].data.map(point => point[0])).toEqual([0, 2])
     expect(result.tooltip.formatter([{ dataIndex: 1 }])).toContain('2\u202fmin\u2009·\u20091000 m')
+  })
+
+  it('groups the thousands on its axes', () => {
+    const result = options() as { yAxis: { axisLabel: { formatter: (value: number) => string } }[] }
+    expect(result.yAxis[0].axisLabel.formatter(2250.4)).toBe(fmtNumber(2250))
   })
 })

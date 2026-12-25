@@ -1,3 +1,5 @@
+import { dateFormat, fmtDate, fmtDateMedium } from '@/lib/format'
+
 export function workshopDay(zone: string, time = new Date()): string {
   const fields = new Intl.DateTimeFormat('en', {
     timeZone: zone,
@@ -21,7 +23,7 @@ export function isWorkshopDay(value: string): boolean {
 /** A local date (YYYY-MM-DD) in the user's language, without moving it into another zone. */
 export function formatLocalDay(day: string, locale: string) {
   if (!isWorkshopDay(day)) return undefined
-  return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(`${day}T00:00:00Z`))
+  return fmtDate(`${day}T00:00:00Z`, { dateStyle: 'medium' }, 'UTC', locale)
 }
 
 /** Writes an instant as a sortable local reading, `YYYY-MM-DD HH:MM:SS`. */
@@ -58,12 +60,7 @@ export function atLocalMidnight(at: string, zone: string) {
 /** The date of an instant, with `time` also its clock time. Without a known zone it is the browser's. */
 export function partDate(value: string | Date, zone: string | undefined, locale: string, time = false) {
   const style = { dateStyle: 'medium', timeStyle: time ? 'short' : undefined } as const
-  const at = new Date(value)
-  try {
-    return new Intl.DateTimeFormat(locale, { ...style, timeZone: zone || undefined }).format(at)
-  } catch {
-    return new Intl.DateTimeFormat(locale, style).format(at)
-  }
+  return fmtDate(value, style, zone, locale)
 }
 
 /** Date and time of a recorded entry; an entry at exactly midnight was recorded with its date only. */
@@ -86,14 +83,10 @@ interface ChangeInstantOptions {
 export function formatChangeInstant(at: string, locale: string, timeZone: string, options: ChangeInstantOptions = {}) {
   const instant = new Date(at)
   if (!Number.isFinite(instant.getTime())) return at
-  if (options.dayAtMidnight && atLocalMidnight(at, timeZone))
-    return new Intl.DateTimeFormat(locale, { timeZone, year: 'numeric', month: 'short', day: 'numeric' }).format(
-      instant,
-    )
+  if (options.dayAtMidnight && atLocalMidnight(at, timeZone)) return fmtDateMedium(instant, timeZone, locale)
   const subSecond = /\.\d*[1-9]/.test(at)
   const seconds = !subSecond && instant.getUTCSeconds() !== 0
-  return new Intl.DateTimeFormat(locale, {
-    timeZone,
+  const style: Intl.DateTimeFormatOptions = {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
@@ -101,5 +94,6 @@ export function formatChangeInstant(at: string, locale: string, timeZone: string
     minute: '2-digit',
     ...(seconds ? { second: '2-digit' } : {}),
     ...(options.zoneName ? { timeZoneName: 'short' } : {}),
-  }).format(instant)
+  }
+  return dateFormat(style, timeZone, locale).format(instant)
 }

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { SportIcon } from '@/components/SportIcon'
+import { fmtPower } from '@/lib/format'
 import { formatDuration } from '@/lib/utils'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { sportLabel } from '@/lib/sportTaxonomy'
@@ -155,7 +156,7 @@ export default function MultisportSection({ children, onHoverChild }: Props) {
             node: (
               <span className="inline-flex items-center gap-0.5">
                 <span className="text-yellow-500">⚡</span>
-                <span>{Math.round(child.avg_power_w)}W</span>
+                <span>{fmtPower(child.avg_power_w)}</span>
               </span>
             ),
           })

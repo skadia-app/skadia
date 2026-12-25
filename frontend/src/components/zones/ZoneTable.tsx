@@ -12,6 +12,7 @@
 import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import { speedFromDisplayValue, speedToDisplayValue, type UnitSystem } from '@/lib/units'
+import { fmtNumber } from '@/lib/format'
 
 export interface ZoneRow {
   name: string
@@ -105,7 +106,7 @@ export default function ZoneTable({
   function getLow(index: number): string {
     if (index === 0) return '0'
     const prev = toDisplay(rows[index - 1].high, convertMpsToKmh, speedUnits)
-    return convertMpsToKmh ? roundDisplaySpeed(prev + 0.1).toFixed(1) : String(Math.floor(prev) + 1)
+    return convertMpsToKmh ? fmtNumber(roundDisplaySpeed(prev + 0.1), 1) : String(Math.floor(prev) + 1)
   }
 
   return (

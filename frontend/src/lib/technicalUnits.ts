@@ -1,5 +1,6 @@
 import type { TFunction } from 'i18next'
 import { type UnitSystem, weightFromDisplayValue, weightToDisplayValue } from './units'
+import { fmtNumber } from '@/lib/format'
 
 /** Size of each unit in the first unit of its kind. Only units of one kind convert into each other. */
 const kinds: readonly Readonly<Record<string, number>>[] = [
@@ -39,7 +40,7 @@ export function convertUnit(value: number, from: string, to: string): number | n
 export function technicalNumber(value: number, language: string, useGrouping = true): string {
   const entered = Math.abs(value - Number(value.toFixed(6))) <= Math.abs(value) * 1e-14
   const digits = entered ? 6 : Math.max(0, 3 - Math.floor(Math.log10(Math.abs(value))))
-  return value.toLocaleString(language, { maximumFractionDigits: Math.min(digits, 20), useGrouping })
+  return fmtNumber(value, { maximumFractionDigits: Math.min(digits, 20), useGrouping }, language)
 }
 
 /** The unit equipment and parts are weighed in: grams, or pounds for accounts with imperial units. */

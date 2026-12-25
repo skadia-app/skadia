@@ -7,6 +7,7 @@ import { mutedClass } from '../controls'
 import { forecastRangeText } from './forecastWindow'
 import type { CareRow } from './types'
 import { partDate } from '../dates'
+import { fmtNumber } from '@/lib/format'
 
 /** Names of tasks and measurement series created in the previewed request, by their new id. */
 function plannedNames(operations: readonly WorkshopOperation[] | null | undefined) {
@@ -46,7 +47,7 @@ export function MaintenanceImpact({
   const created = new Map(
     operations?.flatMap(op => (op.data?.identity ? [[op.target.id, op.data.identity] as const] : [])),
   )
-  const numbers = new Intl.NumberFormat(i18n.language, { maximumSignificantDigits: 9 })
+  const numbers = (value: number) => fmtNumber(value, { maximumSignificantDigits: 9 }, i18n.language)
   const date = (value: string, timeZone = zone) => partDate(value, timeZone, i18n.language)
   if (!impact?.length) return null
   return (

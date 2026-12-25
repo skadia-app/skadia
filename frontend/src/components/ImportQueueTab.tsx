@@ -22,7 +22,7 @@ import { importReasonLabel, importRequestReason } from '@/lib/importDiagnostics'
 import { isInvalidSportTupleError, resolveSportConflict } from '@/api/sportConflict'
 import { fetchActivities } from '@/api/activities'
 import { displayActivityTitle } from '@/lib/activityTitle'
-import { fmtBytes, fmtDateCompact, fmtDateMedium } from '@/lib/format'
+import { fmtBytes, fmtDateCompact, fmtDateMedium, fmtDateNumeric } from '@/lib/format'
 import { importSourceLabel } from '@/lib/importSource'
 import { invalidateAfterSportAnswer } from '@/lib/sportConflictInvalidation'
 import { sportLabel } from '@/lib/sportTaxonomy'
@@ -336,7 +336,7 @@ function ImageAmbiguousItem({ item, onRefresh }: ItemProps) {
               }`}
             >
               {c.activity_title}
-              <span className="ml-2 text-neutral-400">{new Date(c.started_at).toLocaleDateString(locale)}</span>
+              <span className="ml-2 text-neutral-400">{fmtDateNumeric(c.started_at, undefined, locale)}</span>
             </button>
           ))}
         </div>

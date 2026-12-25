@@ -3,19 +3,8 @@ import { useTranslation } from 'react-i18next'
 import { fetchLifetimeStats } from '@/api/analytics'
 import type { LifetimeStats as LifetimeStatsData } from '@/api/analytics'
 import { useAnalyticsFilters } from '@/lib/analyticsFilters'
-import { fmtDuration } from '@/lib/format'
+import { fmtDuration, fmtNumber } from '@/lib/format'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
-
-function fmtNum(n: number, locale: string): string {
-  return new Intl.NumberFormat(locale).format(Math.round(n))
-}
-
-function fmtDecimal(n: number, locale: string, digits: number): string {
-  return new Intl.NumberFormat(locale, {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  }).format(n)
-}
 
 interface StatCardProps {
   label: string
@@ -80,7 +69,7 @@ function StreakBadge({ label, count, isRecord }: StreakBadgeProps) {
     >
       {isFire && <span>🔥</span>}
       <span>{label}</span>
-      <span className="font-bold tabular-nums">{fmtNum(count, options.locale)}</span>
+      <span className="font-bold tabular-nums">{fmtNumber(count, 0, options.locale)}</span>
       <span className="text-xs opacity-70">{t('analyticsTrainingStats.units.day', { count })}</span>
     </div>
   )
@@ -130,7 +119,7 @@ export default function LifetimeStats() {
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         <StatCard
           label={t('analyticsTrainingStats.metrics.activities')}
-          value={fmtNum(data.total_activities, options.locale)}
+          value={fmtNumber(data.total_activities, 0, options.locale)}
           accent
         />
         <StatCard label={t('analyticsTrainingStats.metrics.distance')} value={formatDistance(data.total_distance_m)} />
@@ -148,11 +137,11 @@ export default function LifetimeStats() {
         />
         <StatCard
           label={t('analyticsTrainingStats.metrics.activeDays')}
-          value={fmtNum(data.active_days, options.locale)}
+          value={fmtNumber(data.active_days, 0, options.locale)}
         />
         <StatCard
           label={t('analyticsTrainingStats.metrics.countries')}
-          value={fmtNum(data.countries, options.locale)}
+          value={fmtNumber(data.countries, 0, options.locale)}
         />
       </div>
 
@@ -170,7 +159,7 @@ export default function LifetimeStats() {
                   <FunFact
                     emoji="🌍"
                     text={t('analyticsTrainingStats.lifetime.earthLaps', {
-                      count: fmtDecimal(earthLaps, options.locale, 3),
+                      count: fmtNumber(earthLaps, 3, options.locale),
                     })}
                   />
                 )}
@@ -178,7 +167,7 @@ export default function LifetimeStats() {
                   <FunFact
                     emoji="🌙"
                     text={t('analyticsTrainingStats.lifetime.moonTrips', {
-                      count: fmtDecimal(data.moon_trips, options.locale, 2),
+                      count: fmtNumber(data.moon_trips, 2, options.locale),
                     })}
                   />
                 )}
@@ -186,7 +175,7 @@ export default function LifetimeStats() {
                   <FunFact
                     emoji="⛰️"
                     text={t('analyticsTrainingStats.lifetime.everestAscents', {
-                      count: fmtNum(data.everest_count, options.locale),
+                      count: fmtNumber(data.everest_count, 0, options.locale),
                     })}
                   />
                 )}
@@ -194,7 +183,7 @@ export default function LifetimeStats() {
                   <FunFact
                     emoji="⛰️"
                     text={t('analyticsTrainingStats.lifetime.everestDescents', {
-                      count: fmtNum(data.everest_count_down, options.locale),
+                      count: fmtNumber(data.everest_count_down, 0, options.locale),
                     })}
                   />
                 )}
@@ -234,7 +223,7 @@ export default function LifetimeStats() {
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <StatCard
               label={t('analyticsTrainingStats.lifetime.liftRides')}
-              value={fmtNum(data.lift_ride_count, options.locale)}
+              value={fmtNumber(data.lift_ride_count, 0, options.locale)}
             />
             <StatCard label={t('analyticsTrainingStats.lifetime.liftUp')} value={formatElevation(data.lift_ascent_m)} />
             <StatCard

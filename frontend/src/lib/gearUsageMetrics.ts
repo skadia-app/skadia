@@ -6,12 +6,12 @@ import {
   elevationFromDisplayValue,
   elevationInputUnit,
   elevationToDisplayValue,
-  formatDisplayNumber,
   formatDistance,
   formatElevation,
   type UnitFormatOptions,
   type UnitSystem,
 } from '@/lib/units'
+import { fmtNumber } from '@/lib/format'
 
 type Definition = (typeof usageMetrics)[number]
 type Purpose = Definition['purposes'][number]
@@ -135,25 +135,17 @@ export function metricInput(metric: string, units: UnitSystem): MetricInput {
 /** A stored value as its field takes it, with all digits and no grouping, for a text that asks to enter it. */
 export function formatMetricInput(metric: string, value: number, { units, locale }: UnitFormatOptions): string {
   const { text, unit } = metricInput(metric, units)
-  const amount = formatDisplayNumber(
-    new Intl.NumberFormat(locale, { maximumSignificantDigits: 15, useGrouping: false }),
-    Number(text(value)),
-  )
+  const amount = fmtNumber(Number(text(value)), { maximumSignificantDigits: 15, useGrouping: false }, locale)
   return unit ? `${amount}\u00a0${unit}` : amount
 }
 
 type TimeUnit = 'second' | 'minute' | 'hour' | 'day'
 
 function formatTime(value: number, unit: TimeUnit, locale: string, decimals = 0) {
-  return formatDisplayNumber(
-    new Intl.NumberFormat(locale, {
-      style: 'unit',
-      unit,
-      unitDisplay: 'short',
-      minimumFractionDigits: decimals,
-      maximumFractionDigits: 1,
-    }),
+  return fmtNumber(
     value,
+    { style: 'unit', unit, unitDisplay: 'short', minimumFractionDigits: decimals, maximumFractionDigits: 1 },
+    locale,
   )
 }
 
@@ -185,6 +177,6 @@ export function formatUsageMetric(
     case 'days':
       return formatTime(Math.round(value), 'day', options.locale)
     default:
-      return formatDisplayNumber(new Intl.NumberFormat(options.locale), value)
+      return fmtNumber(value, {}, options.locale)
   }
 }

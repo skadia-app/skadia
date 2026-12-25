@@ -1,6 +1,5 @@
 import type { EChartsCoreOption } from 'echarts/core'
-import { activeLocale } from './format'
-import { formatDisplayNumber } from './units'
+import { fmtDay, fmtNumber } from './format'
 
 type Format = (value: number) => string
 
@@ -15,14 +14,26 @@ export function crosshairFormat(format: Format) {
   return { label: { formatter: ({ value }: { value: unknown }) => format(Number(value)) } }
 }
 
-function plainNumber(value: number): string {
-  const digits = Math.abs(value) < 100 ? 1 : 0
-  return formatDisplayNumber(new Intl.NumberFormat(activeLocale(), { maximumFractionDigits: digits }), value)
+function hasNumbers(axis: ValueAxis): boolean {
+  return axis.type === 'value' || axis.type === 'log'
 }
 
-function withFormat(axis: ValueAxis): ValueAxis {
-  if (axis.type !== 'value' && axis.type !== 'log') return axis
-  if (axis.axisPointer?.label?.formatter) return axis
+function mapAxes(option: EChartsCoreOption, map: (axis: ValueAxis) => ValueAxis): EChartsCoreOption {
+  const mapped = { ...option }
+  for (const name of ['xAxis', 'yAxis']) {
+    const axis = option[name] as ValueAxis | ValueAxis[] | undefined
+    if (axis) mapped[name] = Array.isArray(axis) ? axis.map(map) : map(axis)
+  }
+  return mapped
+}
+
+function plainNumber(value: number): string {
+  const digits = Math.abs(value) < 100 ? 1 : 0
+  return fmtNumber(value, { maximumFractionDigits: digits })
+}
+
+function withCrosshairFormat(axis: ValueAxis): ValueAxis {
+  if (!hasNumbers(axis) || axis.axisPointer?.label?.formatter) return axis
   const ofAxis = axis.axisLabel?.formatter
   const { label } = crosshairFormat(typeof ofAxis === 'function' ? (ofAxis as Format) : plainNumber)
   return { ...axis, axisPointer: { ...axis.axisPointer, label: { ...axis.axisPointer?.label, ...label } } }
@@ -38,10 +49,38 @@ export function withCrosshairFormats(option: EChartsCoreOption): EChartsCoreOpti
   const tooltip = option.tooltip as { axisPointer?: { type?: string } } | undefined
   if (tooltip?.axisPointer?.type !== 'cross') return option
 
-  const formatted = { ...option }
-  for (const name of ['xAxis', 'yAxis']) {
-    const axis = option[name] as ValueAxis | ValueAxis[] | undefined
-    if (axis) formatted[name] = Array.isArray(axis) ? axis.map(withFormat) : withFormat(axis)
+  return mapAxes(option, withCrosshairFormat)
+}
+
+/** The number at a tick, with all the decimals the step between the ticks needs. */
+function tickNumber(value: number): string {
+  return fmtNumber(value, { maximumSignificantDigits: 12 })
+}
+
+function withAxisFormat(axis: ValueAxis): ValueAxis {
+  if (!hasNumbers(axis) || axis.axisLabel?.formatter) return axis
+  return { ...axis, axisLabel: { ...axis.axisLabel, formatter: tickNumber } }
+}
+
+/**
+ * Writes all numbers on the axes of a chart in the app language: at the ticks and at the crosshair. Without a format of
+ * its own a value axis shows English decimal and grouping signs. The first option of a chart with value axes passes
+ * through here. A later update of a chart that only sets other things, such as a scale or marks, needs no formats.
+ */
+export function withAxisFormats(option: EChartsCoreOption): EChartsCoreOption {
+  return mapAxes(withCrosshairFormats(option), withAxisFormat)
+}
+
+/** Writes the calendar days (YYYY-MM-DD) of a category axis in the app language, also at the crosshair and in the heading of the tooltip. */
+export function withDayFormat<T extends { axisLabel?: object }>(axis: T) {
+  return {
+    ...axis,
+    axisLabel: { ...axis.axisLabel, formatter: (day: string) => fmtDay(day) },
+    axisPointer: { label: { formatter: ({ value }: { value: unknown }) => fmtDay(String(value)) } },
   }
-  return formatted
+}
+
+/** The labelFormatter of a zoom slider under an axis of withDayFormat. At the empty end of a slider there is no day. */
+export function sliderDay(_index: number, day: string): string {
+  return day && fmtDay(day)
 }

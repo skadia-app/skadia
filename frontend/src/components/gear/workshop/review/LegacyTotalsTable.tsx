@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next'
 import type { WorkshopLegacyTotals, WorkshopMetric, WorkshopTakeoverExplanation } from '@/api/workshop'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { formatUsageMetric, readingMetrics, usageMetricLabels } from '@/lib/gearUsageMetrics'
+import { fmtNumber } from '@/lib/format'
 
 const reviewCounts = [
   'gear',
@@ -52,7 +53,7 @@ export function changedTotals(before: WorkshopLegacyTotals, after: WorkshopLegac
 /** Formats an amount in hundredths of a currency unit. */
 function money(value: number, currency: string, locale: string) {
   try {
-    return new Intl.NumberFormat(locale, { style: 'currency', currency }).format(value / 100)
+    return fmtNumber(value / 100, { style: 'currency', currency }, locale)
   } catch {
     return `${value / 100} ${currency}`
   }
@@ -77,7 +78,7 @@ export function LegacyTotalsTable({
   const { t } = useTranslation()
   const units = useUnitFormatters()
   const locale = units.options.locale
-  const nums = new Intl.NumberFormat(locale)
+  const nums = (value: number) => fmtNumber(value, {}, locale)
   const usage = (metric: WorkshopMetric, value: number) => formatUsageMetric(metric, value, units, { fixedHours: true })
   const label = (row: Total) =>
     'count' in row
@@ -86,11 +87,7 @@ export function LegacyTotalsTable({
         ? t('workshop.review.takeover.costCurrency', { currency: row.currency })
         : t(`workshop.review.takeover.${row.scope}`, { metric: t(usageMetricLabels[row.metric]) })
   const format = (row: Total, value: number) =>
-    'count' in row
-      ? nums.format(value)
-      : 'currency' in row
-        ? money(value, row.currency, locale)
-        : usage(row.metric, value)
+    'count' in row ? nums(value) : 'currency' in row ? money(value, row.currency, locale) : usage(row.metric, value)
   const causes = (row: Total) =>
     'scope' in row
       ? (explanations ?? []).filter(

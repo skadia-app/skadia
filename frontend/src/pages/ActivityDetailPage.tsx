@@ -92,6 +92,7 @@ import StatsRow from '@/components/track-summary/StatsRow'
 import { normalizeSportTuple } from '@/lib/sportTaxonomy'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
+import { fmtNumber } from '@/lib/format'
 
 function getSportEmoji(sportType: string): string {
   const normalized = normalizeSportTuple(sportType)
@@ -739,7 +740,7 @@ export default function ActivityDetailPage() {
       {categoryForSport(activity.sport_type).key === 'game' && <BallSportStats activity={activity} />}
 
       {/* Health context from the night before (sleep, HRV, resting HR) */}
-      <HealthContextCards activityId={activity.id} />
+      <HealthContextCards activityId={activity.id} timezone={activity.timezone} />
 
       {/* Suunto-specific metrics: Peak EPOC + Recovery Time */}
       {(activity.suunto_peak_epoc != null || activity.suunto_recovery_time_h != null) && (
@@ -750,7 +751,7 @@ export default function ActivityDetailPage() {
                 Peak EPOC
               </div>
               <div className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
-                {activity.suunto_peak_epoc.toFixed(1)}
+                {fmtNumber(activity.suunto_peak_epoc, 1)}
               </div>
             </div>
           )}
@@ -852,7 +853,7 @@ export default function ActivityDetailPage() {
                 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100"
                 title={t('activityDetail.titles.variability')}
               >
-                {activity.variability_index.toFixed(2)}
+                {fmtNumber(activity.variability_index, 2)}
               </div>
             </div>
           )}
@@ -865,7 +866,7 @@ export default function ActivityDetailPage() {
                 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100"
                 title={t('activityDetail.titles.efficiencyFactor')}
               >
-                {activity.efficiency_factor.toFixed(2)}
+                {fmtNumber(activity.efficiency_factor, 2)}
               </div>
             </div>
           )}
@@ -878,7 +879,7 @@ export default function ActivityDetailPage() {
                 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100"
                 title={t('activityDetail.titles.aerobicDecoupling')}
               >
-                {activity.aerobic_decoupling.toFixed(1)}%
+                {fmtNumber(activity.aerobic_decoupling, 1)}%
               </div>
             </div>
           )}

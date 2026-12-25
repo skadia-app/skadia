@@ -4,6 +4,7 @@ import type { Activity } from '@/api/types'
 import { formatShortLength } from '@/lib/units'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { ActivityStatCard } from './ActivityStatCard'
+import { fmtNumber } from '@/lib/format'
 
 interface Props {
   activity: Activity
@@ -16,7 +17,7 @@ export function RunningDynamicsStats({ activity }: Props) {
     activity.avg_vertical_oscillation_mm != null
       ? {
           label: t('activityDetail.runningDynamics.avgVerticalOscillation'),
-          value: `${(activity.avg_vertical_oscillation_mm / 10).toFixed(1)} cm`,
+          value: `${fmtNumber(activity.avg_vertical_oscillation_mm / 10, 1)} cm`,
         }
       : null,
     activity.avg_stance_time_ms != null
@@ -34,13 +35,13 @@ export function RunningDynamicsStats({ activity }: Props) {
     activity.avg_vertical_ratio_pct != null
       ? {
           label: t('activityDetail.runningDynamics.verticalRatio'),
-          value: `${activity.avg_vertical_ratio_pct.toFixed(1)} %`,
+          value: `${fmtNumber(activity.avg_vertical_ratio_pct, 1)} %`,
         }
       : null,
     activity.avg_stance_time_balance_pct != null
       ? {
           label: 'GCT Balance',
-          value: `${activity.avg_stance_time_balance_pct.toFixed(1)} / ${(100 - activity.avg_stance_time_balance_pct).toFixed(1)} %`,
+          value: `${fmtNumber(activity.avg_stance_time_balance_pct, 1)} / ${fmtNumber(100 - activity.avg_stance_time_balance_pct, 1)} %`,
         }
       : null,
   ].filter(Boolean) as { label: string; value: string }[]

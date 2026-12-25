@@ -24,6 +24,7 @@ import { formatWorkshopReading, sumReadings } from './format'
 import { nameOf } from './rows'
 import { LoadMore, ReadState } from './readState'
 import { useAllPages } from './useRecords'
+import { dateFormat } from '@/lib/format'
 
 export interface TimelineProps {
   query: WorkshopFilters
@@ -183,12 +184,16 @@ export function Timeline({
   const window = rows.length ? timelineWindow(rows, first) : undefined
   // Up to two days the axis counts hours instead of repeating a day.
   const hours = !!window && window.duration <= 2 * DAY
-  const shortTick = new Intl.DateTimeFormat(locale, {
-    timeZone: zone,
-    ...(hours
-      ? { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }
-      : { dateStyle: 'short' as const }),
-  })
+  const shortTick = dateFormat(
+    {
+      timeZone: zone,
+      ...(hours
+        ? { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }
+        : { dateStyle: 'short' as const }),
+    },
+    undefined,
+    locale,
+  )
   const groups = new Map<string, string>()
   if (groupOf) for (const row of rows) groups.set(groupOf(row).key, groupOf(row).label)
   const filtering = groups.size > 1 && groups.has(group)

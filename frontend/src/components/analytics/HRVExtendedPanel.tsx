@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { apiClient } from '@/api/client'
 import { getCapabilities } from '@/api/routes'
+import { fmtNumber } from '@/lib/format'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -86,7 +87,7 @@ const TAB_LABELS: { id: Tab; labelKey: string }[] = [
 
 function MetricCard({ label, value, unit }: { label: string; value: number | undefined; unit: string }) {
   if (value == null) return null
-  const formatted = Number.isInteger(value) ? value.toString() : value.toFixed(2)
+  const formatted = Number.isInteger(value) ? value.toString() : fmtNumber(value, 2)
   return (
     <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800/60 px-3 py-2">
       <p className="text-xs text-neutral-500 dark:text-neutral-400 truncate">{label}</p>
@@ -173,7 +174,7 @@ function AllMetricsTable({ data }: { data: HRVExtendedResponse }) {
                     {typeof value === 'number'
                       ? Number.isInteger(value)
                         ? value
-                        : (value as number).toFixed(4)
+                        : fmtNumber(value as number, 4)
                       : String(value)}
                   </td>
                 </tr>

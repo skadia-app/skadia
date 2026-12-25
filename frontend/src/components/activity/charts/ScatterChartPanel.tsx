@@ -4,6 +4,7 @@ import { escapeHtml } from '@/lib/html'
 import { getChartAxis, buildSplitMarkLines } from './timeline'
 import { setupChartInteractions, type TimelinePanelProps } from './chartInteractions'
 import { buildTooltipPosLine, timelineOptions, itemTooltip, lineMarkers } from './chartOptions'
+import { fmtNumber } from '@/lib/format'
 
 interface ScatterChartPanelProps extends TimelinePanelProps {
   values: number[]
@@ -31,7 +32,7 @@ export function ScatterChartPanel(props: ScatterChartPanelProps) {
           label: {
             show: true,
             position: 'insideEndTop',
-            formatter: `Ø ${avg.toFixed(2)} ${unit}`,
+            formatter: `Ø ${fmtNumber(avg, 2)} ${unit}`,
             fontSize: 11,
             color,
             backgroundColor: 'rgba(255,255,255,0.88)',
@@ -51,7 +52,7 @@ export function ScatterChartPanel(props: ScatterChartPanelProps) {
           const xVal = p.data[0] as number
           const val = p.data[1] as number
           const posLine = buildTooltipPosLine(xVal, xMode, data, unitOptions)
-          return `<div style="line-height:1.75;min-width:120px"><div style="color:#888;font-size:11px;margin-bottom:1px">${posLine}</div><div style="font-size:13px;color:${color}"><strong>${!isNaN(val) ? val.toFixed(2) : '—'}\u202f${escapeHtml(unit)}</strong></div></div>`
+          return `<div style="line-height:1.75;min-width:120px"><div style="color:#888;font-size:11px;margin-bottom:1px">${posLine}</div><div style="font-size:13px;color:${color}"><strong>${!isNaN(val) ? fmtNumber(val, 2) : '—'}\u202f${escapeHtml(unit)}</strong></div></div>`
         }),
 
         yAxis: {

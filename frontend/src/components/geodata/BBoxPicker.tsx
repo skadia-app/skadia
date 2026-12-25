@@ -13,6 +13,7 @@ import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import { applyMapStyle } from '@/lib/applyMapStyle'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { localeForLanguage } from '@/i18n/languages'
+import { fmtNumber, numberFormat } from '@/lib/format'
 
 export interface BBox {
   min_lon: number
@@ -134,7 +135,8 @@ export function clampBBox(b: BBox, maxSqDeg: number): BBox | null {
 
 /** Formats a coordinate for the fields in the given locale, without grouping. */
 export function formatCoordinate(n: number, locale: string): string {
-  return new Intl.NumberFormat(locale, { maximumFractionDigits: 4, useGrouping: false }).format(n)
+  // Fills input fields, so it keeps the minus sign of the keyboard.
+  return numberFormat({ maximumFractionDigits: 4, useGrouping: false }, locale).format(n)
 }
 
 type Field = 'w' | 's' | 'e' | 'n'
@@ -693,10 +695,9 @@ export default function BBoxPicker({ value, onChange, areas, maxSqDeg, disabled 
   }
 
   // ── Messages ──────────────────────────────────────────────────────────────
-  const fmt = (n: number, digits = 2) => new Intl.NumberFormat(locale, { maximumFractionDigits: digits }).format(n)
+  const fmt = (n: number, digits = 2) => fmtNumber(n, { maximumFractionDigits: digits }, locale)
   // Small rectangles would round to "0" with one decimal; keep two significant digits below 1.
-  const fmtSize = (n: number) =>
-    n > 0 && n < 1 ? new Intl.NumberFormat(locale, { maximumSignificantDigits: 2 }).format(n) : fmt(n, 1)
+  const fmtSize = (n: number) => (n > 0 && n < 1 ? fmtNumber(n, { maximumSignificantDigits: 2 }, locale) : fmt(n, 1))
   const badFields = FIELDS.filter(f => parsed[f] === null)
   const filled = FIELDS.filter(f => parsed[f] !== undefined).length
   const violation = value ? validateBBox(value, maxSqDeg) : null

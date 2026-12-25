@@ -5,10 +5,12 @@ import type { Activity, LiftCandidate } from '@/api/types'
 import { apiFetch } from '@/lib/auth'
 import { getNetActivityTotals } from '@/lib/netActivityTotals'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { fmtTime } from '@/lib/format'
 
 type ActivityLiftProps = Pick<
   Activity,
   | 'id'
+  | 'timezone'
   | 'distance_m'
   | 'elevation_gain_m'
   | 'elevation_loss_m'
@@ -168,8 +170,6 @@ export default function LiftSection({ activity, onToggleExclude, onOpenReview }:
           {heuristicCandidates.length > 0 && (
             <div className="space-y-2 pt-2 border-t border-neutral-200 dark:border-neutral-800">
               {heuristicCandidates.map(c => {
-                const start = new Date(c.started_at)
-                const hhmm = `${start.getHours().toString().padStart(2, '0')}:${start.getMinutes().toString().padStart(2, '0')}`
                 const ascentDesc =
                   c.descent_m && c.descent_m > 0
                     ? `+${formatElevation(c.ascent_m)} / −${formatElevation(c.descent_m)}`
@@ -181,7 +181,7 @@ export default function LiftSection({ activity, onToggleExclude, onOpenReview }:
                     className="flex items-center gap-2 rounded border border-neutral-200 dark:border-neutral-800 p-2 text-sm"
                   >
                     <span className="flex-1">
-                      {hhmm} · {ascentDesc} · {Math.round(c.duration_s / 60)} min
+                      {fmtTime(c.started_at, activity.timezone)} · {ascentDesc} · {Math.round(c.duration_s / 60)} min
                       {c.confidence === 'high' && (
                         <span className="ml-1 text-xs text-green-600 dark:text-green-400">
                           {t('liftSection.highConfidence')}
@@ -234,8 +234,6 @@ export default function LiftSection({ activity, onToggleExclude, onOpenReview }:
             {t('liftSection.detectedPrompt', { count: unconfirmed.length })}
           </p>
           {unconfirmed.map(c => {
-            const start = new Date(c.started_at)
-            const hhmm = `${start.getHours().toString().padStart(2, '0')}:${start.getMinutes().toString().padStart(2, '0')}`
             const ascentDesc =
               c.descent_m && c.descent_m > 0
                 ? `+${formatElevation(c.ascent_m)} / −${formatElevation(c.descent_m)}`
@@ -246,7 +244,7 @@ export default function LiftSection({ activity, onToggleExclude, onOpenReview }:
                 className="flex items-center gap-2 rounded border border-neutral-200 dark:border-neutral-800 p-2 text-sm"
               >
                 <span className="flex-1">
-                  {hhmm} · {ascentDesc} · {Math.round(c.duration_s / 60)} min
+                  {fmtTime(c.started_at, activity.timezone)} · {ascentDesc} · {Math.round(c.duration_s / 60)} min
                   {c.confidence === 'high' && (
                     <span className="ml-1 text-xs text-green-600 dark:text-green-400">
                       {t('liftSection.highConfidence')}

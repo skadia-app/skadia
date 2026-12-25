@@ -22,7 +22,8 @@ import {
 } from '@/lib/gearUsageMetrics'
 import { displayServiceIntervalName } from '@/lib/i18nDisplay'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
-import { formatDateShort } from './formatDate'
+import { useUser } from '@/providers/UserProvider'
+import { formatDateShort, serviceDayZone } from './formatDate'
 
 const wholeUnits = { activity_count: 'gearPages.service.units.count', elapsed_days: 'gearPages.service.units.days' }
 
@@ -47,6 +48,7 @@ export default function ServiceEventsPanel({
 }) {
   const { t, i18n } = useTranslation()
   const unitFormatters = useUnitFormatters()
+  const { timezone } = useUser()
   const isActive = status === 'active'
   const queryClient = useQueryClient()
   const [adding, setAdding] = useState(false)
@@ -310,7 +312,7 @@ export default function ServiceEventsPanel({
             <div key={e.id} className="flex items-center justify-between text-xs">
               <div className="flex items-center gap-2 text-neutral-600 dark:text-neutral-400">
                 <span className="text-neutral-700 dark:text-neutral-300 font-medium">
-                  {formatDateShort(e.performed_at, i18n.language)}
+                  {formatDateShort(e.performed_at, i18n.language, serviceDayZone(e.performed_at, timezone))}
                 </span>
                 {e.description && <span>{e.description}</span>}
                 {e.cost != null && (

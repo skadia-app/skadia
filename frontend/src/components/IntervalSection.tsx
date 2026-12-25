@@ -3,8 +3,9 @@ import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { fetchActivityIntervals } from '@/api/enrichment'
 import type { ActivityInterval } from '@/api/types'
-import { fmtDuration } from '@/lib/format'
+import { fmtDuration, fmtPower } from '@/lib/format'
 import { formatSpeedValue } from '@/lib/sportFieldLabels'
+import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
 interface Props {
   activityId: string
@@ -48,6 +49,7 @@ function IntensityBadge({ intensity }: { intensity: ActivityInterval['intensity'
 
 export default function IntervalSection({ activityId, sportType }: Props) {
   const { t } = useTranslation()
+  const { options } = useUnitFormatters()
   const [collapsed, setCollapsed] = useState(false)
 
   const {
@@ -124,13 +126,13 @@ export default function IntervalSection({ activityId, sportType }: Props) {
                     {fmtDuration(iv.duration_s, 'abbr')}
                   </td>
                   <td className="px-3 py-2 text-right tabular-nums text-neutral-700 dark:text-neutral-300">
-                    {iv.avg_power_w != null ? `${Math.round(iv.avg_power_w)} W` : '--'}
+                    {iv.avg_power_w != null ? fmtPower(iv.avg_power_w) : '--'}
                   </td>
                   <td className="px-3 py-2 text-right tabular-nums text-neutral-700 dark:text-neutral-300">
                     {iv.avg_heart_rate != null ? `${iv.avg_heart_rate} bpm` : '--'}
                   </td>
                   <td className="px-3 py-2 text-right tabular-nums text-neutral-700 dark:text-neutral-300">
-                    {iv.avg_speed_ms != null ? formatSpeedValue(iv.avg_speed_ms, sportType) : '--'}
+                    {iv.avg_speed_ms != null ? formatSpeedValue(iv.avg_speed_ms, sportType, undefined, options) : '--'}
                   </td>
                   <td className="px-3 py-2 text-right tabular-nums text-neutral-700 dark:text-neutral-300">
                     {iv.avg_cadence != null ? `${Math.round(iv.avg_cadence)} rpm` : '--'}

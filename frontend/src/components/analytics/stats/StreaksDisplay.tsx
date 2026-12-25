@@ -7,7 +7,7 @@ import { CanvasRenderer } from 'echarts/renderers'
 import { fetchStreaks } from '@/api/analytics'
 import type { StreaksResponse } from '@/api/analytics'
 import { useAnalyticsFilters } from '@/lib/analyticsFilters'
-import { fmtDateMedium } from '@/lib/format'
+import { fmtDateMedium, fmtNumber } from '@/lib/format'
 import { useECharts } from '@/hooks/useECharts'
 import { FALLBACK_LANGUAGE } from '@/i18n/languages'
 
@@ -24,7 +24,7 @@ interface StreakCardProps {
 
 function StreakCard({ label, current, record, unitSingular, unitPlural, locale }: StreakCardProps) {
   const { t } = useTranslation()
-  const formatInteger = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 })
+  const formatInteger = (value: number) => fmtNumber(value, 0, locale)
   const isFire = current >= 7
   const currentUnit = current === 1 ? unitSingular : unitPlural
   const recordUnit = record === 1 ? unitSingular : unitPlural
@@ -39,7 +39,7 @@ function StreakCard({ label, current, record, unitSingular, unitPlural, locale }
         {isFire && <span className="text-xl leading-none">🔥</span>}
         <div>
           <div className="text-3xl font-bold tabular-nums text-neutral-900 dark:text-neutral-100 leading-none">
-            {formatInteger.format(current)}
+            {formatInteger(current)}
           </div>
           <div className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
             {t('analyticsTrainingStats.streaks.current', { unit: currentUnit })}

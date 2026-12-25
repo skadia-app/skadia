@@ -12,13 +12,11 @@ import { triggerNativeDownload } from '@/api/client'
 import { FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { useToast } from '@/lib/toast'
 import { abortableSleep } from './abortableSleep'
+import { fmtBytes, fmtDateTimeMedium } from '@/lib/format'
 
 function formatExportExpiry(iso: string | undefined, locale: string): string | null {
   if (!iso) return null
-  return new Intl.DateTimeFormat(locale, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(new Date(iso))
+  return fmtDateTimeMedium(new Date(iso), undefined, locale)
 }
 
 export default function DataExportControls() {
@@ -89,7 +87,7 @@ export default function DataExportControls() {
       const detailParts: string[] = []
       if (status.sha256) detailParts.push(`SHA-256: ${status.sha256}`)
       if (status.size_bytes) {
-        detailParts.push(`${(status.size_bytes / 1024 / 1024).toFixed(1)} MB`)
+        detailParts.push(fmtBytes(status.size_bytes))
       }
       addToast({
         type: 'success',
@@ -244,7 +242,7 @@ export default function DataExportControls() {
                   <div className="min-w-0">
                     <p className="truncate font-medium text-neutral-700 dark:text-neutral-300">{part.name}</p>
                     <p className="truncate text-neutral-500 dark:text-neutral-500">
-                      {part.size_bytes ? `${(part.size_bytes / 1024 / 1024).toFixed(1)} MB` : ''}
+                      {part.size_bytes ? fmtBytes(part.size_bytes) : ''}
                       {part.sha256 ? ` · SHA-256: ${part.sha256}` : ''}
                       {part.web_import_supported === false ? ` · ${t('account.dataExport.webImportCliOnly')}` : ''}
                     </p>

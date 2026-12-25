@@ -5,7 +5,7 @@ import { fetchYearlyOverview } from '@/api/analytics'
 import type { YearlyOverviewRow } from '@/api/analytics'
 import { yearOf } from '@/lib/accountDay'
 import { useAnalyticsFilters } from '@/lib/analyticsFilters'
-import { fmtDuration } from '@/lib/format'
+import { fmtDuration, fmtNumber } from '@/lib/format'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { useAccountToday } from '@/providers/UserProvider'
 
@@ -23,10 +23,6 @@ const MONTH_LABEL_KEYS = [
   'analyticsTrainingStats.months.short.nov',
   'analyticsTrainingStats.months.short.dec',
 ]
-
-function fmtNum(n: number, locale: string): string {
-  return new Intl.NumberFormat(locale).format(Math.round(n))
-}
 
 interface YearGroup {
   year: number
@@ -231,7 +227,7 @@ export default function YearlyOverview() {
                 <div className="flex items-center gap-6 text-sm text-neutral-600 dark:text-neutral-400">
                   <span>
                     <span className="font-semibold text-neutral-800 dark:text-neutral-200">
-                      {fmtNum(group.totals.count, options.locale)}
+                      {fmtNumber(group.totals.count, 0, options.locale)}
                     </span>{' '}
                     {t('analyticsTrainingStats.metrics.activities')}
                   </span>

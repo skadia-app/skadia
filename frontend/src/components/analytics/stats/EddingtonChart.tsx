@@ -10,6 +10,7 @@ import type { EddingtonResult } from '@/api/analytics'
 import { useAnalyticsFilters } from '@/lib/analyticsFilters'
 import { useECharts } from '@/hooks/useECharts'
 import { escapeHtml } from '@/lib/html'
+import { fmtNumber } from '@/lib/format'
 
 echarts.use([BarChart, GridComponent, TooltipComponent, MarkLineComponent, CanvasRenderer])
 
@@ -19,13 +20,6 @@ const METRIC_OPTIONS: { value: MetricKey; labelKey: string; apiValue: string; un
   { value: 'distance_km', labelKey: 'analyticsTrainingStats.metrics.distance', apiValue: 'km', unit: 'km' },
   { value: 'elevation_m', labelKey: 'analyticsTrainingStats.metrics.elevationGain', apiValue: 'elevation', unit: 'm' },
 ]
-
-function formatDisplayNumber(value: number, locale: string): string {
-  return new Intl.NumberFormat(locale, {
-    minimumFractionDigits: 1,
-    maximumFractionDigits: 1,
-  }).format(value)
-}
 
 export default function EddingtonChart() {
   const { t, i18n } = useTranslation()
@@ -62,7 +56,7 @@ export default function EddingtonChart() {
           const rank = item.dataIndex + 1
           return `<div style="font-size:12px">
               <div style="font-weight:600;margin-bottom:4px">${t('analyticsTrainingStats.eddington.tooltipRank', { rank })}</div>
-              <div>${formatDisplayNumber(item.value, i18n.language)} ${escapeHtml(metricOption.unit)}</div>
+              <div>${fmtNumber(item.value, 1, i18n.language)} ${escapeHtml(metricOption.unit)}</div>
               ${rank <= eddNum ? `<div style="color:#F97316;font-size:11px">${t('analyticsTrainingStats.eddington.countsToward')}</div>` : ''}
             </div>`
         },

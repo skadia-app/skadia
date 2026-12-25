@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useQueries } from '@tanstack/react-query'
 import { fetchGeoTags, fetchStops } from '@/api/enrichment'
 import { fetchActivityTrackSummary } from '@/api/trackSummary'
-import { fmtDuration, fmtTime } from '@/lib/format'
+import { fmtDuration, fmtTime, fmtNumber } from '@/lib/format'
 import type { Activity, GeoTag, ActivityStop } from '@/api/types'
 import type { TrackSummarySurfaceItem } from '@/api/trackSummary'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -526,7 +526,7 @@ function SurfacesDisplay({
             <div
               key={s.id}
               style={{ width: `${s.percentage}%`, backgroundColor: colorFor(key) }}
-              title={`${labelFor(key)}: ${s.percentage.toFixed(0)}%`}
+              title={`${labelFor(key)}: ${fmtNumber(s.percentage, 0)}%`}
             />
           )
         })}
@@ -538,7 +538,7 @@ function SurfacesDisplay({
             <span key={s.id} className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ backgroundColor: colorFor(key) }} />
               {labelFor(key)}
-              <span className="tabular-nums">{s.percentage.toFixed(0)}%</span>
+              <span className="tabular-nums">{fmtNumber(s.percentage, 0)}%</span>
               <span className="text-neutral-400">({formatDistanceCompact(s.length_m)})</span>
             </span>
           )

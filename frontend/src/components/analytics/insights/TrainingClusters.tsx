@@ -14,6 +14,7 @@ import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { useECharts } from '@/hooks/useECharts'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import { escapeHtml } from '@/lib/html'
+import { fmtNumber } from '@/lib/format'
 
 echarts.use([PieChart, TooltipComponent, LegendComponent, CanvasRenderer])
 
@@ -166,7 +167,7 @@ export default function TrainingClusters() {
         formatter: (params: unknown) => {
           const p = params as { name: string; value: number; percent: number }
           return `<div style="font-size:12px;font-weight:600;margin-bottom:2px">${escapeHtml(p.name)}</div>
-                    <div>${t('analyticsHealthInsights.clusters.tooltipActivities', { count: p.value, percent: p.percent.toFixed(1) })}</div>`
+                    <div>${t('analyticsHealthInsights.clusters.tooltipActivities', { count: p.value, percent: fmtNumber(p.percent, 1) })}</div>`
         },
       },
       legend: { show: false },
@@ -269,7 +270,7 @@ export default function TrainingClusters() {
       {/* Legend with details */}
       <div className="space-y-2">
         {clusters.map((cluster, i) => {
-          const pct = total > 0 ? ((cluster.size / total) * 100).toFixed(1) : '0'
+          const pct = total > 0 ? fmtNumber((cluster.size / total) * 100, 1) : '0'
           return (
             <div key={cluster.id} className="flex items-start gap-2 text-xs">
               <span
@@ -288,7 +289,7 @@ export default function TrainingClusters() {
                       &#8960; {formatClusterDistance(cluster.avg_distance_m, unitFormatters.formatDistanceCompact)}
                     </span>
                   )}
-                  {cluster.avg_hr && <span>&#8960; {cluster.avg_hr.toFixed(0)} bpm</span>}
+                  {cluster.avg_hr && <span>&#8960; {fmtNumber(cluster.avg_hr, 0)} bpm</span>}
                   {cluster.sport_types.length > 0 && (
                     <span className="truncate">
                       {cluster.sport_types

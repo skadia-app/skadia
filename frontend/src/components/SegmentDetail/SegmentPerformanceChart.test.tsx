@@ -78,6 +78,17 @@ describe('SegmentPerformanceChart formatting', () => {
     expect(tooltip).toContain('05/31/2026')
     expect(tick).toBe('May 26')
   })
+
+  it("shows the day of a run in the activity's time zone", async () => {
+    await i18n.changeLanguage('en')
+    state.performances = [{ ...state.performances[0], started_at: '2026-05-31T22:30:00Z', timezone: 'Asia/Tokyo' }]
+
+    render(<SegmentPerformanceChart segmentId="segment-1" />)
+
+    const timestamp = new Date('2026-05-31T22:30:00Z').getTime()
+    const tooltip = state.option.tooltip.formatter({ seriesIndex: 0, data: { value: [timestamp, 180] } })
+    expect(tooltip).toContain('06/01/2026')
+  })
 })
 
 describe('SegmentPerformanceChart tooltip text', () => {

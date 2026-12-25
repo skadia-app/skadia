@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { getDEMRegionStatus, type DEMStatusResponse } from '@/api/osm'
+import { fmtNumber } from '@/lib/format'
 
 /** Query key of the elevation status per region. */
 export const DEM_REGION_STATUS_KEY = ['dem-region-status'] as const
@@ -31,7 +32,7 @@ export function DEMSettings() {
       {hasImportedRegions ? (
         <div className="space-y-2">
           <p className="text-sm text-neutral-700 dark:text-neutral-300">
-            <span className="font-medium">{hgtPresent.toLocaleString()}</span> {t('map.dem.hgtTiles')}
+            <span className="font-medium">{fmtNumber(hgtPresent)}</span> {t('map.dem.hgtTiles')}
             <span className="text-neutral-400 ml-1">(GLO-30, 30m)</span>
           </p>
           <div className="flex flex-wrap gap-2">
@@ -85,7 +86,7 @@ export function DEMSettings() {
       {sources.length > 0 && (
         <details className="text-xs">
           <summary className="cursor-pointer text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100">
-            {t('map.dem.sourcesSummary', { count: data?.total_tiles.toLocaleString() })}
+            {t('map.dem.sourcesSummary', { count: fmtNumber(data?.total_tiles ?? 0) })}
           </summary>
           <div className="mt-2 overflow-x-auto">
             <table className="w-full text-sm">
@@ -101,7 +102,7 @@ export function DEMSettings() {
                   <tr key={s.source} className="border-b last:border-0">
                     <td className="py-2 pr-4 font-medium">{s.source}</td>
                     <td className="py-2 pr-4 text-neutral-500 dark:text-neutral-400">{s.resolution_m}m</td>
-                    <td className="py-2 text-neutral-500 dark:text-neutral-400">{s.tile_count.toLocaleString()}</td>
+                    <td className="py-2 text-neutral-500 dark:text-neutral-400">{fmtNumber(s.tile_count)}</td>
                   </tr>
                 ))}
               </tbody>

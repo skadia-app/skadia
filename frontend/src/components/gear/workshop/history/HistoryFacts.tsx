@@ -29,6 +29,7 @@ import type { HistoryRow, WorkshopHistoryProps } from './types'
 import { useLeaveDialog } from '../WorkshopDialog'
 import { partActivityHref, operationKindLabel, statusLabel, targetKindLabel } from '../partPresentation'
 import { Link } from 'react-router-dom'
+import { fmtNumber } from '@/lib/format'
 
 export type FactProps = Pick<
   WorkshopHistoryProps,
@@ -308,7 +309,7 @@ export function ServiceFacts({
 }) {
   const { t, i18n } = useTranslation()
   const service = servicePayload(operation)
-  const numbers = new Intl.NumberFormat(i18n.language, { maximumSignificantDigits: 12 })
+  const numbers = (value: number) => fmtNumber(value, { maximumSignificantDigits: 12 }, i18n.language)
   return (
     <>
       {service?.task && <p>{service.task.name}</p>}
@@ -329,8 +330,8 @@ export function ServiceFacts({
       {service?.point && (
         <p>
           {!series
-            ? t('workshop.history.event.readingValue', { value: numbers.format(service.point.value) })
-            : `${series.name} · ${series.unit === undefined ? numbers.format(service.point.value) : measurementText(service.point.value, series.unit, numbers, t)}`}
+            ? t('workshop.history.event.readingValue', { value: numbers(service.point.value) })
+            : `${series.name} · ${series.unit === undefined ? numbers(service.point.value) : measurementText(service.point.value, series.unit, numbers, t)}`}
         </p>
       )}
     </>
@@ -404,7 +405,7 @@ function RotationFact({ operation, ...props }: FactProps & { operation: Workshop
 
 function AssemblyFact({ action, ...props }: FactProps & { action: WorkshopAssemblyAction }) {
   const { t, i18n } = useTranslation()
-  const format = new Intl.NumberFormat(i18n.language, { maximumSignificantDigits: 12 })
+  const format = (value: number) => fmtNumber(value, { maximumSignificantDigits: 12 }, i18n.language)
   return (
     <li className="space-y-1 border-s-2 border-neutral-200 ps-2 dark:border-neutral-700">
       <p className="flex flex-wrap items-baseline gap-x-2">
@@ -419,7 +420,7 @@ function AssemblyFact({ action, ...props }: FactProps & { action: WorkshopAssemb
       {(action.volume !== undefined || action.count !== undefined) && (
         <p>
           {action.volume !== undefined &&
-            t('workshop.history.event.volume', { value: format.format(action.volume), unit: action.unit ?? 'ml' })}
+            t('workshop.history.event.volume', { value: format(action.volume), unit: action.unit ?? 'ml' })}
           {action.count !== undefined && t('workshop.history.event.pieces', { count: action.count })}
         </p>
       )}

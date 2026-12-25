@@ -19,6 +19,7 @@ import { useAccountToday } from '@/providers/UserProvider'
 import type { PMCDataPoint } from '@/api/stats'
 import { useECharts } from '@/hooks/useECharts'
 import { escapeHtml } from '@/lib/html'
+import { fmtNumber } from '@/lib/format'
 
 echarts.use([
   LineChart,
@@ -122,7 +123,7 @@ export default function PMCChart() {
             if (!Array.isArray(items) || items.length === 0) return ''
             let html = `<div style="font-size:12px;margin-bottom:4px">${escapeHtml(items[0].axisValueLabel)}</div>`
             for (const p of items) {
-              html += `<div style="display:flex;align-items:center;gap:6px"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${p.color}"></span>${escapeHtml(p.seriesName)}: <strong>${p.value.toFixed(1)}</strong></div>`
+              html += `<div style="display:flex;align-items:center;gap:6px"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${p.color}"></span>${escapeHtml(p.seriesName)}: <strong>${fmtNumber(p.value, 1)}</strong></div>`
             }
             return html
           },
@@ -356,13 +357,13 @@ export default function PMCChart() {
             <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">
               {t('analyticsPmc.series.ctlFitness')}
             </div>
-            <div className="text-xl font-semibold text-blue-500 tabular-nums">{latest.ctl.toFixed(1)}</div>
+            <div className="text-xl font-semibold text-blue-500 tabular-nums">{fmtNumber(latest.ctl, 1)}</div>
           </div>
           <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3">
             <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">
               {t('analyticsPmc.series.atlFatigue')}
             </div>
-            <div className="text-xl font-semibold text-accent-DEFAULT tabular-nums">{latest.atl.toFixed(1)}</div>
+            <div className="text-xl font-semibold text-accent-DEFAULT tabular-nums">{fmtNumber(latest.atl, 1)}</div>
           </div>
           <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3">
             <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">
@@ -372,7 +373,7 @@ export default function PMCChart() {
               className={`text-xl font-semibold tabular-nums ${latest.tsb >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}
             >
               {latest.tsb >= 0 ? '+' : ''}
-              {latest.tsb.toFixed(1)}
+              {fmtNumber(latest.tsb, 1)}
             </div>
           </div>
         </div>

@@ -10,6 +10,7 @@ import {
   geodataApiErrorDetails,
 } from '@/api/geodata'
 import { featureList, geodataApiErrorText, regionName } from './geodataLabels'
+import { fmtNumber } from '@/lib/format'
 
 /** What names the region of a request: the catalogue entry, or none for a rectangle. */
 type RequestSubject = Pick<GeoAreaRequest, 'kind' | 'region_id' | 'iso'> & { label: string }
@@ -29,12 +30,12 @@ export function areaRequestName(request: Pick<GeoAreaRequest, 'kind' | 'region_i
 
 /** A requested rectangle as text: west/south to east/north in degrees. */
 export function requestBBoxText(bbox: GeoBBox): string {
-  const fmt = new Intl.NumberFormat(i18n.language || 'de', { maximumFractionDigits: 3 })
+  const fmt = (value: number) => fmtNumber(value, { maximumFractionDigits: 3 })
   return i18n.t('geodata.requests.bboxText', {
-    minLon: fmt.format(bbox.min_lon),
-    minLat: fmt.format(bbox.min_lat),
-    maxLon: fmt.format(bbox.max_lon),
-    maxLat: fmt.format(bbox.max_lat),
+    minLon: fmt(bbox.min_lon),
+    minLat: fmt(bbox.min_lat),
+    maxLon: fmt(bbox.max_lon),
+    maxLat: fmt(bbox.max_lat),
   })
 }
 
