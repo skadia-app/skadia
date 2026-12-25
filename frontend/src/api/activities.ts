@@ -414,6 +414,12 @@ export async function ungroupActivity(id: string): Promise<void> {
   return apiClient<void>(`/activities/${id}/group`, { method: 'DELETE' })
 }
 
+/** Legs of a multisport activity in their order. */
+export async function fetchChildActivities(activityId: string): Promise<Activity[]> {
+  const { children } = await apiClient<{ children: Activity[] | null }>(`/activities/${activityId}/children`)
+  return children ?? []
+}
+
 export async function fetchDiveInfo(activityId: string): Promise<DiveInfo> {
   return apiClient<DiveInfo>(`/activities/${activityId}/dive`)
 }

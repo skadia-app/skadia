@@ -15,6 +15,7 @@ import {
   fetchActivityJumps,
   fetchActivityEvents,
   fetchDiveInfo,
+  fetchChildActivities,
 } from '@/api/activities'
 import { fetchWorkout } from '@/api/workouts'
 import { fetchRecordingGroup } from '@/api/recordingGroups'
@@ -211,11 +212,7 @@ export default function ActivityDetailPage() {
   // Load child activities for multisport parent
   const { data: childActivities } = useQuery<Activity[]>({
     queryKey: ['activity-children', activeActivityId],
-    queryFn: async () => {
-      const resp = await apiFetch(`/api/v1/activities/${activeActivityId}/children`)
-      const json = await resp.json()
-      return (json as { children: Activity[] }).children ?? []
-    },
+    queryFn: () => fetchChildActivities(activeActivityId!),
     enabled: !!activeActivityId && activity?.sport_type === 'multisport',
   })
 
