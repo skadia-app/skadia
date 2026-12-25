@@ -586,8 +586,8 @@ func governanceTargetRightsSQL(targetsSQL string) string {
 			WITH grants AS (
 				SELECT r.actor_type, r.actor_user_id, r.actor_ref, r.scope_id,
 				       b.target_kind, b.target_id, b.permissions_scope, p.permission,
-				       GREATEST(r.valid_from, b.valid_from) AS valid_from,
-				       LEAST(r.valid_until, b.valid_until) AS valid_until,
+				       GREATEST(r.valid_from, b.valid_from, s.valid_from) AS valid_from,
+				       LEAST(r.valid_until, b.valid_until, s.valid_until) AS valid_until,
 				       r.created_at AS granted_at, b.created_at AS bound_at, b.created_by AS bound_by,
 				       COALESCE(b.created_by = ` + governanceTargetOwnerSQL("b.target_kind", "b.target_id", false) + `, false) AS bound_by_owner
 				FROM governance_scope_target_bindings b
@@ -760,9 +760,9 @@ func governanceGrantActiveSQL(alias string) string {
 }
 
 // governanceScopeActiveSQL holds while a scope gives rights and can be
-// managed.
+// managed: it is not archived and valid now.
 func governanceScopeActiveSQL(alias string) string {
-	return targetColumnPrefix(alias) + `archived_at IS NULL`
+	return targetColumnPrefix(alias) + `archived_at IS NULL AND ` + governanceValidNowSQL(alias)
 }
 
 // governanceUserRoleSQL holds when the user has a role in the scope that
