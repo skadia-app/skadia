@@ -183,7 +183,7 @@ func TestCountingConditionsWithoutStatistics(t *testing.T) {
 	if _, err := tx.Exec(t.Context(), `UPDATE activities SET tags = '{loose}' WHERE user_id = $1`, f.userID); err != nil {
 		t.Fatal(err)
 	}
-	addPlaces(t, tx, f.userID)
+	addPlacesAndWorkout(t, tx, f.userID)
 	// TestContributionQueriesWithMergesAndGroups has the restricted roles.
 	checkContributionQueries(t, tx, f.userID, tag, activities, time.Second)
 }

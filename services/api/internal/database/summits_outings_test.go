@@ -188,3 +188,47 @@ func TestSummitYearIsThatOfTheOuting(t *testing.T) {
 		}
 	}
 }
+
+// A workout is done once per outing, by whichever device or leg it was recorded.
+func TestWorkoutsOfRecordingGroups(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	seed := testdb.SeedRecordingGroups(t, db.Pool)
+	id := seed.Activities
+	check := func(step string, want map[string][]string) {
+		t.Helper()
+		workouts, err := db.ListWorkouts(t.Context(), seed.UserID, 10, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(workouts) != len(want) {
+			t.Fatalf("%s: %d workouts, want %d", step, len(workouts), len(want))
+		}
+		for _, w := range workouts {
+			_, _, activities, err := db.GetWorkout(t.Context(), w.ID, seed.UserID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var found []string
+			for _, a := range activities {
+				found = append(found, a.ID)
+			}
+			if got := namesOf(id, found); !slices.Equal(got, want[*w.Name]) || *w.ActivityCount != len(want[*w.Name]) {
+				t.Errorf("%s: %s has %d activities: %v, want %v", step, *w.Name, *w.ActivityCount, got, want[*w.Name])
+			}
+		}
+	}
+	check("seed", map[string][]string{"W1": {"pair", "repeat", "triathlon"}, "W2": {"pair"}})
+	exclude := func(excluded bool) {
+		t.Helper()
+		if _, err := db.Pool.Exec(t.Context(), `UPDATE activities SET exclude_from_stats = $2 WHERE id = $1`, id["pair second"], excluded); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exclude(true)
+	check("second device left out", map[string][]string{"W1": {"pair", "repeat", "triathlon"}, "W2": nil})
+	exclude(false)
+	if err := db.DissolveRecordingGroup(t.Context(), seed.UserID, seed.Groups["pair"]); err != nil {
+		t.Fatal(err)
+	}
+	check("group dissolved", map[string][]string{"W1": {"pair", "repeat", "triathlon"}, "W2": {"pair second"}})
+}
