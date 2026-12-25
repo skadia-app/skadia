@@ -1,7 +1,7 @@
-import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { fetchSummitActivities, type SummitVisit } from '@/api/summits'
+import type { SummitVisit } from '@/api/summits'
+import { useSummitActivities } from '@/hooks/useSummitActivities'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import { fmtDateCompact } from '@/lib/format'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
@@ -9,19 +9,17 @@ import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
 interface SummitActivityListProps {
   summit: SummitVisit
+  /** Only the visits of this year. */
+  year?: number
 }
 
-export default function SummitActivityList({ summit }: SummitActivityListProps) {
+export default function SummitActivityList({ summit, year }: SummitActivityListProps) {
   const { t, i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
   const { formatDistance, formatElevation } = useUnitFormatters()
   const navigate = useNavigate()
 
-  const { data, isLoading, error } = useQuery({
-    queryKey: ['summit-activities', summit.osm_type, summit.osm_id, summit.name],
-    queryFn: () => fetchSummitActivities(summit.osm_type, summit.osm_id, summit.name),
-    staleTime: 5 * 60 * 1000,
-  })
+  const { data, isLoading, error } = useSummitActivities(summit, year)
 
   const activities = data ?? []
 

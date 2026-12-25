@@ -169,13 +169,14 @@ func getWorkout(ctx context.Context, q Querier, workoutID, userID string) (*mode
 
 	activityTitleSQL := activitytitle.DisplayTitleSQLWithPublicSettings("a")
 	actRows, err := q.Query(ctx, `
+		WITH `+workoutOutingsSQL("$2")+`
 		SELECT a.id,
 		       `+activityTitleSQL+`,
 		       a.started_at, a.sport_type, a.distance_m, a.elapsed_time_s
 		FROM public.activities a
-		WHERE a.workout_id = $1 AND a.user_id = $2
-		  AND `+countedActivitiesOfUserSQL(CountingTotals, "$2")+`
-		ORDER BY a.started_at DESC`,
+		WHERE a.user_id = $2
+		  AND (a.id IN (SELECT outing_id FROM workout_outings WHERE workout_id = $1)) IS TRUE
+		ORDER BY a.started_at DESC, a.id`,
 		workoutID, userID,
 	)
 	if err != nil {
@@ -201,6 +202,30 @@ func getWorkout(ctx context.Context, q Querier, workoutID, userID string) (*mode
 	return &w, steps, activities, nil
 }
 
+// workoutOutingsSQL returns the common table expressions, without WITH, that end
+// with workout_outings: workout_id and outing_id of the outings that count in the
+// totals and of which a contributing recording has the workout, once each. user is
+// the parameter of the query with the id of the user.
+//
+// The recordings and their outings are combined without a join: in a request the
+// planner expects a single row of either, right after a large import, and would
+// compare all of them with each other.
+func workoutOutingsSQL(user string) string {
+	return contributionsSQL(CountingTotals, user) + `, workout_outings AS MATERIALIZED (
+			SELECT DISTINCT workout_id, outing_id FROM (
+				SELECT (array_agg(workout_id) FILTER (WHERE workout_id IS NOT NULL))[1] AS workout_id,
+				       (array_agg(outing_id) FILTER (WHERE outing_id IS NOT NULL))[1] AS outing_id
+				FROM (
+					SELECT a.id, a.workout_id, NULL::uuid AS outing_id FROM public.activities a
+					WHERE a.user_id = ` + user + ` AND a.workout_id IS NOT NULL
+					UNION ALL
+					SELECT activity_id, NULL, outing_id FROM contributions WHERE contributes
+				) either GROUP BY id
+			) recording
+			WHERE workout_id IS NOT NULL AND outing_id IS NOT NULL
+		)`
+}
+
 // ListWorkouts reads templates and the number of counted activities in the same snapshot.
 func (db *DB) ListWorkouts(ctx context.Context, userID string, limit, offset int) ([]model.WorkoutRecord, error) {
 	var result []model.WorkoutRecord
@@ -218,16 +243,17 @@ func (db *DB) ListWorkouts(ctx context.Context, userID string, limit, offset int
 
 func listWorkouts(ctx context.Context, q Querier, userID string, limit, offset int) ([]model.WorkoutRecord, error) {
 	rows, err := q.Query(ctx, `
+		WITH `+workoutOutingsSQL("$1")+`, counts AS MATERIALIZED (
+			SELECT workout_id, count(*) AS activity_count FROM workout_outings GROUP BY workout_id
+		)
 		SELECT w.id, w.name, w.description, w.sport, w.sub_sport,
 			w.capabilities, w.num_valid_steps, w.pool_length_m, w.pool_length_unit,
 			COALESCE(w.source_hash, ''),
-			COUNT(a.id) AS activity_count
+			COALESCE(counts.activity_count, 0) AS activity_count
 		FROM public.workouts w
-		LEFT JOIN public.activities a ON a.workout_id = w.id AND a.user_id = w.user_id
-			AND `+countedActivitiesOfUserSQL(CountingTotals, "$1")+`
+		LEFT JOIN counts ON counts.workout_id = w.id
 		WHERE w.user_id = $1
-		GROUP BY w.id
-		ORDER BY w.created_at DESC
+		ORDER BY w.created_at DESC, w.id
 		LIMIT $2 OFFSET $3`,
 		userID, limit, offset,
 	)

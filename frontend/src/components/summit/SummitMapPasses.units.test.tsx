@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { i18n } from '@/i18n/i18n'
 import type { SummitVisit } from '@/api/summits'
@@ -15,9 +15,23 @@ vi.mock('@/hooks/useEscapeKey', () => ({ useEscapeKey: vi.fn() }))
 vi.mock('@/hooks/useMapLayers', () => ({ useMapLayersMerged: () => ({ base: [] }) }))
 vi.mock('@/hooks/useCapabilities', () => ({ useCapabilities: () => ({ data: { features: {} } }) }))
 vi.mock('@/hooks/useSummitCollection', () => ({
-  useSummitCollection: () => ({ displaySummits: mocks.entries, availableCountries: [], availableYears: [] }),
+  useSummitCollection: () => ({
+    displaySummits: mocks.entries,
+    availableCountries: [],
+    availableYears: ['2026', '2025'],
+  }),
 }))
-vi.mock('./SummitActivityList', () => ({ default: () => null }))
+vi.mock('@/hooks/useSummitActivities', () => ({
+  // Seven visits, one of them in 2026.
+  useSummitActivities: (_: SummitVisit, year?: number) => ({
+    data: Array.from({ length: year == null ? 7 : year === 2026 ? 1 : 0 }, () => ({})),
+  }),
+}))
+vi.mock('./SummitActivityList', () => ({
+  default: ({ summit, year }: { summit: SummitVisit; year?: number }) => (
+    <div>{`visits of ${summit.name} in ${year ?? 'all years'}`}</div>
+  ),
+}))
 
 function entry(name: string, category: 'summit' | 'pass', subtype: string): SummitVisit {
   return {
@@ -66,5 +80,18 @@ describe('summit map passes and saddles', () => {
   it('labels a selected saddle', () => {
     render(<SummitMapFullscreen initialSelected={entry('Synthetic Saddle', 'pass', 'saddle')} onClose={vi.fn()} />)
     expect(screen.getByText('Saddle')).toBeInTheDocument()
+  })
+
+  it('shows the visits of the selected year', () => {
+    render(<SummitMapFullscreen initialSelected={mocks.entries[1]} onClose={vi.fn()} />)
+    expect(screen.getByText('visits of Synthetic Saddle in all years')).toBeInTheDocument()
+    expect(screen.getByText('visited 7×')).toBeInTheDocument()
+
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: '2026' } })
+    expect(screen.getByText('visits of Synthetic Saddle in 2026')).toBeInTheDocument()
+    expect(screen.getByText('visited 1×')).toBeInTheDocument()
+
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: '2025' } })
+    expect(screen.getByText('visited 0×')).toBeInTheDocument()
   })
 })

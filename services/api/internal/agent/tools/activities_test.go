@@ -259,22 +259,24 @@ func TestActivityToolsCountMergedRecordingsOnce(t *testing.T) {
 		SELECT unnest($1::uuid[]), 'summit', 'Test Summit', 1234`, []string{merged, source, secondary}); err != nil {
 		t.Fatal(err)
 	}
-	countSQL, listSQL, params, _, _, err := buildQueryGeoFeaturesSQL(userID, queryGeoFeaturesArgs{FeatureType: "summit"}, now)
+	summits := queryGeoFeaturesArgs{FeatureType: "summit"}
+	places, err := buildGeoVisitsSQL(userID, summits, now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var features int64
-	if err := pool.QueryRow(ctx, countSQL, params...).Scan(&features); err != nil || features != 1 {
+	if err := pool.QueryRow(ctx, places.countSQL(), places.params...).Scan(&features); err != nil || features != 1 {
 		t.Fatalf("geo feature count = %d, err = %v; want one visit", features, err)
 	}
-	if rows, err := queryRowsForUser(ctx, deps, userID, listSQL, params...); err != nil || len(rows) != 1 {
+	if rows, err := queryRowsForUser(ctx, deps, userID, places.listSQL(summits), places.params...); err != nil || len(rows) != 1 {
 		t.Fatalf("geo features = %v, err = %v; want one visit", rows, err)
 	}
-	_, listSQL, params, _, _, err = buildQueryGeoFeaturesSQL(userID, queryGeoFeaturesArgs{FeatureType: "summit", ActivityIDs: []string{source}}, now)
+	summits.ActivityIDs = []string{source}
+	places, err = buildGeoVisitsSQL(userID, summits, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rows, err := queryRowsForUser(ctx, deps, userID, listSQL, params...); err != nil || len(rows) != 1 {
+	if rows, err := queryRowsForUser(ctx, deps, userID, places.listSQL(summits), places.params...); err != nil || len(rows) != 1 {
 		t.Fatalf("geo features of a named activity = %v, err = %v; want its visit", rows, err)
 	}
 	routesSQL, params, _, err := buildSearchRoutesSQL(userID, searchRoutesArgs{}, now)

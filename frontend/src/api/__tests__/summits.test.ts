@@ -16,18 +16,25 @@ describe('fetchSummitActivities', () => {
     apiClientMock.mockResolvedValue([])
   })
 
-  it('identifies the summit by OSM type and id', async () => {
-    await fetchSummitActivities('W', 42, 'Synthetic Summit')
-    expect(apiClientMock).toHaveBeenCalledWith('/summits/42/activities?osm_type=W')
+  const summit = { osm_type: 'W', osm_id: 42, category: 'summit', name: 'Synthetic Summit' } as const
+
+  it('identifies the summit by OSM type, id and category', async () => {
+    await fetchSummitActivities(summit)
+    expect(apiClientMock).toHaveBeenCalledWith('/summits/42/activities?category=summit&osm_type=W')
   })
 
   it('asks for the unknown type for summits whose OSM type is unknown', async () => {
-    await fetchSummitActivities(null, 42, 'Synthetic Summit')
-    expect(apiClientMock).toHaveBeenCalledWith('/summits/42/activities?osm_type=unknown')
+    await fetchSummitActivities({ ...summit, osm_type: null })
+    expect(apiClientMock).toHaveBeenCalledWith('/summits/42/activities?category=summit&osm_type=unknown')
   })
 
   it('falls back to the name without an OSM id', async () => {
-    await fetchSummitActivities(null, null, 'Synthetic Summit')
-    expect(apiClientMock).toHaveBeenCalledWith('/summits/by-name/activities?name=Synthetic+Summit')
+    await fetchSummitActivities({ ...summit, osm_type: null, osm_id: null, category: 'pass' })
+    expect(apiClientMock).toHaveBeenCalledWith('/summits/by-name/activities?category=pass&name=Synthetic+Summit')
+  })
+
+  it('asks for the visits of a year', async () => {
+    await fetchSummitActivities(summit, 2026)
+    expect(apiClientMock).toHaveBeenCalledWith('/summits/42/activities?category=summit&year=2026&osm_type=W')
   })
 })

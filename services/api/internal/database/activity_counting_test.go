@@ -74,7 +74,6 @@ func TestCountingConditionsWithoutStatistics(t *testing.T) {
 	check("counted, whole pool", countedActivitiesOfUserSQL(CountingLoad, "$1"))
 	check("units", CountedUnitSQL(CountingLoad))
 	check("units, whole pool", countedUnitsOfUserSQL(CountingLoad, "$1"))
-	check("contributes to places", contributesToPlacesSQL("$1"))
 
 	hrv, err := tx.Begin(t.Context())
 	if err != nil {
@@ -184,6 +183,7 @@ func TestCountingConditionsWithoutStatistics(t *testing.T) {
 	if _, err := tx.Exec(t.Context(), `UPDATE activities SET tags = '{loose}' WHERE user_id = $1`, f.userID); err != nil {
 		t.Fatal(err)
 	}
+	addPlacesAndWorkout(t, tx, f.userID)
 	// TestContributionQueriesWithMergesAndGroups has the restricted roles.
 	checkContributionQueries(t, tx, f.userID, tag, activities, time.Second)
 }

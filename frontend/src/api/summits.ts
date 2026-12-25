@@ -50,17 +50,19 @@ export async function fetchSummitTileVersion(): Promise<string> {
   return res.version
 }
 
+/** The visits of an entry of the collection, which is that of the year if one is given. */
 export async function fetchSummitActivities(
-  osmType: string | null,
-  osmId: number | null,
-  name: string,
+  summit: Pick<SummitVisit, 'osm_type' | 'osm_id' | 'category' | 'name'>,
+  year?: number,
 ): Promise<SummitActivity[]> {
-  if (osmId != null) {
+  const params = new URLSearchParams({ category: summit.category })
+  if (year != null) params.set('year', String(year))
+  if (summit.osm_id != null) {
     // 'unknown' selects visits whose OSM type could not be determined; without
     // the parameter the server would match the id across all types.
-    const qs = new URLSearchParams({ osm_type: osmType ?? 'unknown' }).toString()
-    return apiClient<SummitActivity[]>(`/summits/${osmId}/activities?${qs}`)
+    params.set('osm_type', summit.osm_type ?? 'unknown')
+    return apiClient<SummitActivity[]>(`/summits/${summit.osm_id}/activities?${params}`)
   }
-  const qs = new URLSearchParams({ name }).toString()
-  return apiClient<SummitActivity[]>(`/summits/by-name/activities?${qs}`)
+  params.set('name', summit.name)
+  return apiClient<SummitActivity[]>(`/summits/by-name/activities?${params}`)
 }

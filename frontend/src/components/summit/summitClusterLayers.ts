@@ -43,12 +43,12 @@ export interface SummitFeatureProperties {
 export type SummitFeatureCollection = GeoJSON.FeatureCollection<GeoJSON.Point, SummitFeatureProperties>
 
 /**
- * Stable identity of a collection entry: OSM type and id (node and way ids
- * overlap); entries without an OSM id fall back to name and position.
+ * Stable identity of a collection entry: category, OSM type and id (node and way
+ * ids overlap); entries without an OSM id fall back to name and position.
  */
 export function summitKey(s: SummitVisit): string {
-  if (s.osm_id != null) return `osm:${s.osm_type ?? ''}:${s.osm_id}`
-  return `name:${s.name}@${s.lat ?? ''},${s.lng ?? ''}`
+  if (s.osm_id != null) return `${s.category}:osm:${s.osm_type ?? ''}:${s.osm_id}`
+  return `${s.category}:name:${s.name}@${s.lat ?? ''},${s.lng ?? ''}`
 }
 
 /** Entries that can be placed on the map (both coordinates known). */

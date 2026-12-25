@@ -3,6 +3,7 @@ package handler
 import (
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -134,12 +135,38 @@ type summitActivityResponse struct {
 	Timezone       *string  `json:"timezone,omitempty"`
 }
 
-// GetSummitActivities returns all activities linked to a summit.
-// URL param: osm_id (int) — falls back to query param "name" when osm_id is 0.
-// Query param: osm_type, the summit's OSM type from the collection: "N", "W",
-// "R", or "unknown" for summits whose type is unknown. Without it the id
-// alone is matched.
+// GetSummitActivities returns the activities that visited a summit, one entry per
+// outing, as GET /summits/collection counts them.
+//
+// GET /api/v1/summits/{osm_id}/activities
+//
+// Query parameters: osm_type, the summit's OSM type from the collection ("N", "W",
+// "R", or "unknown" for summits whose type is unknown); without it the id alone is
+// matched. category ("summit" or "pass") and year select the visits of an entry of
+// the collection; without them all count. If osm_id is 0, name is searched.
 func (h *Handler) GetSummitActivities(w http.ResponseWriter, r *http.Request) {
+	h.writeSummitActivities(w, r, func() (database.SummitActivitiesFilter, string) {
+		// The id comes from the chi router; r.PathValue would be empty.
+		return parseSummitActivitiesFilter(chi.URLParam(r, "osm_id"), r.URL.Query())
+	})
+}
+
+// GetSummitActivitiesByName is GetSummitActivities for all summits with the name,
+// also those with an OSM id. Query parameters: name (required), category and year.
+func (h *Handler) GetSummitActivitiesByName(w http.ResponseWriter, r *http.Request) {
+	h.writeSummitActivities(w, r, func() (database.SummitActivitiesFilter, string) {
+		q := r.URL.Query()
+		if q.Get("name") == "" {
+			return database.SummitActivitiesFilter{}, "name query param required"
+		}
+		q.Del("osm_type") // it belongs to an id
+		return parseSummitActivitiesFilter("0", q)
+	})
+}
+
+// writeSummitActivities answers with the activities of the summit that parse
+// returns, or with 400 and the problem it names.
+func (h *Handler) writeSummitActivities(w http.ResponseWriter, r *http.Request, parse func() (database.SummitActivitiesFilter, string)) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
 		return
@@ -147,30 +174,17 @@ func (h *Handler) GetSummitActivities(w http.ResponseWriter, r *http.Request) {
 	if !h.requireFeatureAvailable(w, r, capabilities.KeyGeoPOIEnrichment) {
 		return
 	}
-
-	// WICHTIG: Chi-Router, NICHT r.PathValue()!
-	osmIDStr := chi.URLParam(r, "osm_id")
-	name := r.URL.Query().Get("name")
-
-	var osmID *int64
-	if osmIDStr != "" && osmIDStr != "0" {
-		if v, err := strconv.ParseInt(osmIDStr, 10, 64); err == nil {
-			osmID = &v
-		}
-	}
-	osmType, ok := parseSummitOSMType(r.URL.Query().Get("osm_type"))
-	if !ok {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "osm_type must be N, W, R or unknown", r.URL.Path)
+	f, problem := parse()
+	if problem != "" {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", problem, r.URL.Path)
 		return
 	}
-
-	acts, err := h.DB.GetSummitActivities(r.Context(), userID, osmType, osmID, name)
+	acts, err := h.DB.GetSummitActivities(r.Context(), userID, f)
 	if err != nil {
 		slog.Error("summit activities query failed", "error", err, "user_id", userID)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to query summit activities", r.URL.Path)
 		return
 	}
-
 	resp := make([]summitActivityResponse, 0, len(acts))
 	for _, a := range acts {
 		resp = append(resp, summitActivityResponse{
@@ -186,40 +200,28 @@ func (h *Handler) GetSummitActivities(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, resp)
 }
 
-// GetSummitActivitiesByName returns all activities linked to a summit by name.
-// Query param: name (required)
-func (h *Handler) GetSummitActivitiesByName(w http.ResponseWriter, r *http.Request) {
-	userID, ok := httputil.RequireUserID(w, r)
-	if !ok {
-		return
+// parseSummitActivitiesFilter reads the parameters of GetSummitActivities. The
+// second value names the problem with them, if there is one.
+func parseSummitActivitiesFilter(osmID string, q url.Values) (database.SummitActivitiesFilter, string) {
+	f := database.SummitActivitiesFilter{Name: q.Get("name"), Category: q.Get("category")}
+	if id, err := strconv.ParseInt(osmID, 10, 64); err == nil && id != 0 {
+		f.OSMID = &id
 	}
-	if !h.requireFeatureAvailable(w, r, capabilities.KeyGeoPOIEnrichment) {
-		return
+	var ok bool
+	if f.OSMType, ok = parseSummitOSMType(q.Get("osm_type")); !ok {
+		return f, "osm_type must be N, W, R or unknown"
 	}
-	name := r.URL.Query().Get("name")
-	if name == "" {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "name query param required", r.URL.Path)
-		return
+	if f.Category != "" && f.Category != "summit" && f.Category != "pass" {
+		return f, "category must be summit or pass"
 	}
-	acts, err := h.DB.GetSummitActivities(r.Context(), userID, database.SummitOSMTypeAny, nil, name)
-	if err != nil {
-		slog.Error("summit activities by name query failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to query summit activities", r.URL.Path)
-		return
+	if v := q.Get("year"); v != "" {
+		year, err := strconv.Atoi(v)
+		if err != nil || year < 1 || year > 9998 {
+			return f, "year must be a number from 1 to 9998"
+		}
+		f.Year = &year
 	}
-	resp := make([]summitActivityResponse, 0, len(acts))
-	for _, a := range acts {
-		resp = append(resp, summitActivityResponse{
-			ActivityID:     a.ActivityID,
-			Title:          a.Title,
-			StartedAt:      a.StartedAt.Format("2006-01-02T15:04:05Z"),
-			SportType:      a.SportType,
-			DistanceM:      a.DistanceM,
-			ElevationGainM: a.ElevationGainM,
-			Timezone:       a.Timezone,
-		})
-	}
-	httputil.WriteJSON(w, http.StatusOK, resp)
+	return f, ""
 }
 
 // parseSummitOSMType validates the osm_type query parameter of
