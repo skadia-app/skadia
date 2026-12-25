@@ -71,6 +71,8 @@ var contentReadersWithoutRule = map[string]contentReaderClass{
 	"internal/database/governance.go:UpdateGovernanceScope":                                    contentCheckedElsewhere,
 	"internal/database/governance.go:UpdateGovernanceScopeTargetBinding":                       contentCheckedElsewhere,
 	"internal/database/governance.go:governanceGrantedPermissionsSQL":                          contentCheckedElsewhere,
+	"internal/database/governance.go:governanceScopeOwnedByTx":                                 contentCheckedElsewhere,
+	"internal/database/governance.go:requireGovernanceRoleGrantTx":                             contentCheckedElsewhere,
 	"internal/database/segments_leaderboard.go:resolveSegmentLeaderboardGroup":                 contentCheckedElsewhere,
 	"internal/database/segments_query.go:activeSegmentVersionLateral":                          contentCheckedElsewhere,
 	"internal/database/target_collections.go:publishedCollectionMemberSQL":                     contentCheckedElsewhere,

@@ -530,7 +530,7 @@ func TestGovernanceScopeManagerAuthorizationIsScopeSpecific(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateGovernanceScope user_space: %v", err)
 	}
-	addGovernanceRoleFixture(t, db, ownerID, placeScope.ID, managerID, []string{"manage_roles"})
+	addGovernanceRoleFixture(t, db, ownerID, placeScope.ID, managerID, []string{"manage_roles", "edit_metadata"})
 	addGovernanceBindingFixture(t, db, ownerID, placeScope.ID, "place", place.ID, "metadata")
 
 	if _, err := db.AddGovernanceActorRole(ctx, managerID, placeScope.ID, model.GovernanceActorRoleCreate{
