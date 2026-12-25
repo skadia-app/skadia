@@ -278,6 +278,15 @@ func (db *DB) UpdateGovernanceScope(ctx context.Context, userID, scopeID string,
 	if err != nil {
 		return nil, err
 	}
+	if governanceEndsLater(current.ValidUntil, input.ValidUntil) || governanceStartsEarlier(current.ValidFrom, input.ValidFrom) {
+		ownsScope, err := governanceScopeOwnedByTx(ctx, tx, userID, scopeID)
+		if err != nil {
+			return nil, err
+		}
+		if !ownsScope {
+			return nil, fmt.Errorf("%w: only the owner of a scope extends its validity period", ErrTargetValidation)
+		}
+	}
 	visibility := current.Visibility
 	if input.Visibility != nil {
 		visibility = targetVisibilityOrDefault(*input.Visibility)
@@ -472,6 +481,21 @@ func (db *DB) UpdateGovernanceScopeTargetBinding(ctx context.Context, userID, sc
 	if input.PermissionsScope != nil {
 		permissionsScope = strings.TrimSpace(*input.PermissionsScope)
 	}
+	// Whoever manages the scope narrows or ends a binding. Widening it is left
+	// to its author and to the owner of the object. Leaving full for another
+	// permissions scope narrows; every other change of it counts as widening.
+	if (permissionsScope != current.PermissionsScope && current.PermissionsScope != "full") ||
+		governanceEndsLater(current.ValidUntil, input.ValidUntil) || governanceStartsEarlier(current.ValidFrom, input.ValidFrom) {
+		mayWiden := current.CreatedBy != nil && *current.CreatedBy == strings.TrimSpace(userID)
+		if !mayWiden {
+			if mayWiden, err = governanceTargetOwnedBy(ctx, tx, userID, current.TargetKind, current.TargetID); err != nil {
+				return nil, err
+			}
+		}
+		if !mayWiden {
+			return nil, fmt.Errorf("%w: only the author of a binding or the owner of its object widens its permissions scope or validity period", ErrTargetValidation)
+		}
+	}
 	source := current.Source
 	if input.Source != nil {
 		source = strings.TrimSpace(*input.Source)
@@ -592,7 +616,7 @@ func requireGovernanceRoleChangeTx(ctx context.Context, tx pgx.Tx, userID string
 		lasts = validUntil
 	}
 	added := permissions
-	if validUntil == nil || current.ValidUntil == nil || !validUntil.After(*current.ValidUntil) {
+	if !governanceEndsLater(current.ValidUntil, validUntil) {
 		// The role does not last longer than it did: only permissions it did
 		// not hold need the author's own.
 		added = nil
@@ -994,16 +1018,35 @@ func (db *DB) userCanManageGovernanceBindingTarget(ctx context.Context, userID, 
 	if !slices.Contains(governanceBindingTargetKinds, targetKind) {
 		return false, fmt.Errorf("%w: unsupported target kind %q", ErrTargetValidation, targetKind)
 	}
+	owned, err := governanceTargetOwnedBy(ctx, db.Pool, userID, targetKind, targetID)
+	if err != nil || owned {
+		return owned, err
+	}
+	return db.CanEditTarget(ctx, userID, targetKind, targetID, "manage_roles")
+}
+
+// governanceTargetOwnedBy reports whether the user owns the object now
+// (governanceTargetOwnerSQL).
+func governanceTargetOwnedBy(ctx context.Context, q rowQuerier, userID, targetKind, targetID string) (bool, error) {
 	var owned bool
-	if err := db.Pool.QueryRow(ctx, `
+	if err := q.QueryRow(ctx, `
 		SELECT COALESCE(`+governanceTargetOwnerSQL("$1::text", "$2::uuid", true)+` = $3::uuid, false)
 	`, targetKind, targetID, userID).Scan(&owned); err != nil {
 		return false, err
 	}
-	if owned {
-		return true, nil
-	}
-	return db.CanEditTarget(ctx, userID, targetKind, targetID, "manage_roles")
+	return owned, nil
+}
+
+// governanceEndsLater reports whether a change moves the end of a validity
+// period back. A change sets or moves an end and never removes one.
+func governanceEndsLater(current, change *time.Time) bool {
+	return change != nil && current != nil && change.After(*current)
+}
+
+// governanceStartsEarlier reports whether a change moves the start of a
+// validity period forward in time.
+func governanceStartsEarlier(current, change *time.Time) bool {
+	return change != nil && current != nil && change.Before(*current)
 }
 
 // governanceBindingTargetKinds are the kinds of object a binding can name.

@@ -594,6 +594,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The update removes stored API keys of AI model roles that no longer exist. No page showed them.
 - A governance binding made by someone who manages a place, region or collection without owning it gives the roles of its scope at most the rights the owner gave that manager, without the right to manage roles, and only while the owner's grant lasts. A role the owner grants later needs a new binding.
 - A role given in a governance scope by someone other than its owner holds at most the permissions the owner gave that account there, without the right to manage roles, and counts only while that account's own role does; such an account changes only the roles it gave to others.
+- Whoever manages a governance scope narrows or ends its bindings; widening the permissions scope or the validity period of a binding is left to its author and to the owner of the object, and extending the period of the scope to its owner.
 - A governance scope with a validity period gives rights only within that period, like the roles and bindings in it. Its owner manages the scope at any time until it is archived, everyone else only within the period.
 
 ---
