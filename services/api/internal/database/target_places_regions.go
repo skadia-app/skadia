@@ -46,7 +46,7 @@ func (db *DB) CreateTargetPlace(ctx context.Context, userID string, input model.
 	if err != nil {
 		return nil, err
 	}
-	if err := rebuildTargetPlaceProjectionTx(ctx, tx, place.ID); err != nil {
+	if err := rebuildTargetObjectProjectionTx(ctx, tx, targetPlaces, place.ID); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -118,7 +118,7 @@ func (db *DB) UpdateTargetPlace(ctx context.Context, userID, id string, input mo
 	if err != nil {
 		return nil, err
 	}
-	if err := rebuildTargetPlaceProjectionTx(ctx, tx, id); err != nil {
+	if err := rebuildTargetObjectProjectionTx(ctx, tx, targetPlaces, id); err != nil {
 		return nil, err
 	}
 	if err := rebuildCollectionsForMemberSourceTx(ctx, tx, "place", id); err != nil {
@@ -131,7 +131,7 @@ func (db *DB) UpdateTargetPlace(ctx context.Context, userID, id string, input mo
 }
 
 func (db *DB) ArchiveTargetPlace(ctx context.Context, userID, id string) error {
-	return db.archiveTargetObject(ctx, "target_places", "place", userID, id, rebuildTargetPlaceProjectionTx)
+	return db.archiveTargetObject(ctx, targetPlaces, userID, id)
 }
 
 func (db *DB) GetTargetPlace(ctx context.Context, userID, id string, visibleScopes []string) (*model.TargetPlace, error) {
@@ -222,7 +222,7 @@ func (db *DB) CreateTargetRegion(ctx context.Context, userID string, input model
 	if err != nil {
 		return nil, err
 	}
-	if err := rebuildTargetRegionProjectionTx(ctx, tx, region.ID); err != nil {
+	if err := rebuildTargetObjectProjectionTx(ctx, tx, targetRegions, region.ID); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -294,7 +294,7 @@ func (db *DB) UpdateTargetRegion(ctx context.Context, userID, id string, input m
 	if err != nil {
 		return nil, err
 	}
-	if err := rebuildTargetRegionProjectionTx(ctx, tx, id); err != nil {
+	if err := rebuildTargetObjectProjectionTx(ctx, tx, targetRegions, id); err != nil {
 		return nil, err
 	}
 	if err := rebuildCollectionsForMemberSourceTx(ctx, tx, "region", id); err != nil {
@@ -307,7 +307,7 @@ func (db *DB) UpdateTargetRegion(ctx context.Context, userID, id string, input m
 }
 
 func (db *DB) ArchiveTargetRegion(ctx context.Context, userID, id string) error {
-	return db.archiveTargetObject(ctx, "target_regions", "region", userID, id, rebuildTargetRegionProjectionTx)
+	return db.archiveTargetObject(ctx, targetRegions, userID, id)
 }
 
 func (db *DB) GetTargetRegion(ctx context.Context, userID, id string, visibleScopes []string) (*model.TargetRegion, error) {
@@ -507,13 +507,13 @@ func updateTargetRegionTx(ctx context.Context, tx pgx.Tx, userID, id string, inp
 		RETURNING `+targetRegionColumnsSQL(""), args...))
 }
 
-func (db *DB) archiveTargetObject(ctx context.Context, table, projectionKind, userID, id string, rebuild func(context.Context, pgx.Tx, string) error) error {
+func (db *DB) archiveTargetObject(ctx context.Context, k targetObjectKind, userID, id string) error {
 	userID = strings.TrimSpace(userID)
 	id = strings.TrimSpace(id)
 	if userID == "" || id == "" {
 		return fmt.Errorf("%w: owner user and object id are required", ErrTargetValidation)
 	}
-	canEdit, err := db.CanEditTarget(ctx, userID, projectionKind, id, "hide_or_archive")
+	canEdit, err := db.CanEditTarget(ctx, userID, k.kind, id, "hide_or_archive")
 	if err != nil {
 		return err
 	}
@@ -526,73 +526,25 @@ func (db *DB) archiveTargetObject(ctx context.Context, table, projectionKind, us
 	}
 	defer tx.Rollback(ctx)
 	tag, err := tx.Exec(ctx, `
-		UPDATE `+table+`
+		UPDATE `+k.table+`
 		SET archived_at = COALESCE(archived_at, NOW()),
 		    updated_at = NOW()
 		WHERE id = $1 AND archived_at IS NULL
 	`, id)
 	if err != nil {
-		return fmt.Errorf("archive %s: %w", projectionKind, err)
+		return fmt.Errorf("archive %s: %w", k.kind, err)
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrTargetNotFound
 	}
-	if err := rebuild(ctx, tx, id); err != nil {
+	if err := rebuildTargetObjectProjectionTx(ctx, tx, k, id); err != nil {
 		return err
 	}
-	if err := rebuildCollectionsForMemberSourceTx(ctx, tx, projectionKind, id); err != nil {
+	if err := rebuildCollectionsForMemberSourceTx(ctx, tx, k.kind, id); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit archive target object: %w", err)
-	}
-	return nil
-}
-
-func rebuildTargetPlaceProjectionTx(ctx context.Context, tx pgx.Tx, placeID string) error {
-	if _, err := tx.Exec(ctx, `DELETE FROM target_object_search_projection WHERE object_kind = 'place' AND object_id = $1`, placeID); err != nil {
-		return fmt.Errorf("delete target place projection: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO target_object_search_projection (
-			object_kind, object_id, owner_user_id, lifecycle_owner_kind, lifecycle_owner_ref,
-			name, object_subkind, visibility, access_scope_id, geom, bounds, centroid,
-			external_ref_kind, updated_at, archived_at
-		)
-		SELECT
-			'place', id, owner_user_id, lifecycle_owner_kind, lifecycle_owner_ref,
-			name, place_kind, visibility, access_scope_id, geom, geom, geom,
-			CASE WHEN external_ref_visibility IN ('shared_safe', 'public_safe') THEN external_ref_kind ELSE NULL END,
-			updated_at, archived_at
-		FROM target_places
-		WHERE id = $1
-		  AND archived_at IS NULL
-	`, placeID); err != nil {
-		return fmt.Errorf("rebuild target place projection: %w", err)
-	}
-	return nil
-}
-
-func rebuildTargetRegionProjectionTx(ctx context.Context, tx pgx.Tx, regionID string) error {
-	if _, err := tx.Exec(ctx, `DELETE FROM target_object_search_projection WHERE object_kind = 'region' AND object_id = $1`, regionID); err != nil {
-		return fmt.Errorf("delete target region projection: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO target_object_search_projection (
-			object_kind, object_id, owner_user_id, lifecycle_owner_kind, lifecycle_owner_ref,
-			name, object_subkind, visibility, access_scope_id, geom, bounds, centroid,
-			external_ref_kind, updated_at, archived_at
-		)
-		SELECT
-			'region', id, owner_user_id, lifecycle_owner_kind, lifecycle_owner_ref,
-			name, region_kind, visibility, access_scope_id, geom, ST_Envelope(geom), ST_PointOnSurface(geom),
-			CASE WHEN external_ref_visibility IN ('shared_safe', 'public_safe') THEN external_ref_kind ELSE NULL END,
-			updated_at, archived_at
-		FROM target_regions
-		WHERE id = $1
-		  AND archived_at IS NULL
-	`, regionID); err != nil {
-		return fmt.Errorf("rebuild target region projection: %w", err)
 	}
 	return nil
 }

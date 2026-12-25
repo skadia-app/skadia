@@ -5,6 +5,13 @@ import (
 	"time"
 )
 
+// TargetObjectRef names a place or region in answers about something else.
+type TargetObjectRef struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
 type TargetPlace struct {
 	ID                    string                `json:"id"`
 	OwnerUserID           *string               `json:"owner_user_id,omitempty"`

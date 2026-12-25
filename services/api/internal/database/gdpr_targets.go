@@ -15,51 +15,12 @@ import (
 // deleteUserTargetAccessTx returns the collections whose stored numbers change
 // with the account, for deleteUserTargetObjectsTx.
 func deleteUserTargetAccessTx(ctx context.Context, tx pgx.Tx, userID string, userPublicationWhere string, recordPurgeFailure func(phase, errMsg string)) (changedCollections []string, err error) {
-	for _, stmt := range []struct {
-		name string
-		sql  string
-	}{
-		{
-			name: "target_places",
-			sql: `
-				WITH affected AS (
-					UPDATE target_places
-					SET visibility = 'private', access_scope_id = NULL
-					WHERE access_scope_id IN (
-						SELECT id FROM object_access_scopes
-						WHERE owner_user_id = $1 OR created_by = $1
-					)
-					RETURNING id
-				)
-				UPDATE target_object_search_projection p
-				SET visibility = 'private', access_scope_id = NULL
-				FROM affected
-				WHERE p.object_kind = 'place' AND p.object_id = affected.id
-			`,
-		},
-		{
-			name: "target_regions",
-			sql: `
-				WITH affected AS (
-					UPDATE target_regions
-					SET visibility = 'private', access_scope_id = NULL
-					WHERE access_scope_id IN (
-						SELECT id FROM object_access_scopes
-						WHERE owner_user_id = $1 OR created_by = $1
-					)
-					RETURNING id
-				)
-				UPDATE target_object_search_projection p
-				SET visibility = 'private', access_scope_id = NULL
-				FROM affected
-				WHERE p.object_kind = 'region' AND p.object_id = affected.id
-			`,
-		},
-	} {
-		if _, err := tx.Exec(ctx, stmt.sql, userID); err != nil {
-			recordPurgeFailure("phase2_target_access_scopes", err.Error())
-			return nil, fmt.Errorf("GDPR: clear %s access scopes: %w", stmt.name, err)
-		}
+	if _, _, err := makeTargetObjectsPrivateTx(ctx, tx, `access_scope_id IN (
+		SELECT id FROM object_access_scopes
+		WHERE owner_user_id = $1 OR created_by = $1
+	)`, userID); err != nil {
+		recordPurgeFailure("phase2_target_access_scopes", err.Error())
+		return nil, fmt.Errorf("GDPR: clear access scopes of places and regions: %w", err)
 	}
 	changedCollections, err = returnedIDsTx(ctx, tx, `
 		UPDATE target_collections
