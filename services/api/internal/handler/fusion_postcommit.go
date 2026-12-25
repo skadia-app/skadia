@@ -13,7 +13,20 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
+	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
+
+func fusionCleanupTask(mergedID string) string { return "post-commit-fusion-cleanup:" + mergedID }
+
+// cancelFusionCleanup stops the work of this process on merged activities that
+// are about to be deleted. It comes before the wait for their post-process
+// locks, which that work can hold for minutes. If the deletion fails, the
+// cancelled work does not start again.
+func cancelFusionCleanup(ids ...string) {
+	for _, id := range ids {
+		shutdown.Cancel(fusionCleanupTask(id))
+	}
+}
 
 // Release the activity lock between stages so delete or revert can
 // preempt the remaining work. Each stage reloads the merged row under

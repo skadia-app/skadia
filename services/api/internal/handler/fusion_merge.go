@@ -239,7 +239,7 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// After commit, the supervisor owns cleanup independently of the request.
-	shutdown.Go("post-commit-fusion-cleanup:"+merged.ID, func(bgCtx context.Context) {
+	shutdown.Go(fusionCleanupTask(merged.ID), func(bgCtx context.Context) {
 		h.postCommitFusionCleanup(bgCtx, fp)
 	})
 

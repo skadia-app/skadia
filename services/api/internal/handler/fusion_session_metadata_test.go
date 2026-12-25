@@ -214,7 +214,7 @@ func TestFusionFITSessionMetadataSurvivesMetricsReplay(t *testing.T) {
 			if err := json.Unmarshal(rr.Body.Bytes(), &result); err != nil {
 				t.Fatal(err)
 			}
-			shutdown.Cancel("post-commit-fusion-cleanup:" + result.ID)
+			shutdown.Cancel(fusionCleanupTask(result.ID))
 			shutdown.Cancel("fusion-analytics-refresh:merge:" + result.ID)
 			unlock, err := f.h.DB.AcquireActivityPostProcessLocks(ctx, []string{result.ID})
 			if err != nil {

@@ -12,7 +12,6 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
-	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
 // RevertFusion restores the sources of a merged activity and deletes the result.
@@ -29,9 +28,8 @@ func (h *Handler) RevertFusion(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Wait for ongoing work before mutating any state. Acquire the activity
-	// lock before the user fusion lock and the stream lock, in that order. As in
-	// DeleteActivity, canceled cleanup work does not restart if the revert fails.
-	shutdown.Cancel("post-commit-fusion-cleanup:" + id)
+	// lock before the user fusion lock and the stream lock, in that order.
+	cancelFusionCleanup(id)
 	unlockPostProcess, lockErr := h.DB.AcquireActivityPostProcessLock(ctx, id)
 	if lockErr != nil {
 		slog.Error("revert-fusion: acquire postprocess lock failed", "id", id, "error", lockErr)

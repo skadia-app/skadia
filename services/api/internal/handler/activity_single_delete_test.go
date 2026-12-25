@@ -315,7 +315,7 @@ func TestSingleDeletePreemptsRegisteredFusionWork(t *testing.T) {
 				}
 			}
 			ready, finished := make(chan error, 1), make(chan struct{})
-			taskID := "post-commit-fusion-cleanup:" + heldID
+			taskID := fusionCleanupTask(heldID)
 			shutdown.Go(taskID, func(ctx context.Context) {
 				defer close(finished)
 				unlock, err := f.h.DB.AcquireActivityPostProcessLock(ctx, heldID)
