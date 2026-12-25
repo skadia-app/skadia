@@ -175,7 +175,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
-- Indoor activities and other recordings without GPS get detected intervals if they have power or heart rate or the device recorded a workout, and climbs if they have altitude and distance. Before, only single recalculations and merged activities had them.
+- Indoor activities and other recordings without GPS get detected intervals if they have power or heart rate or the device recorded a workout, and climbs if they have altitude and distance. Before, only single recalculations and merged activities had them. A background job adds them to the activities you already have.
 - Automation rules about stops, summits, lifts, borders, surfaces, detected laps, climbs or intervals are also evaluated for activities without GPS when you import, reprocess or backfill them. Before, most of them never were, so a rule such as "no stops" can now apply to an indoor activity for the first time.
 - An activity without GPS no longer shows stops, places, surfaces and detected laps of a recording it does not have: those of a file that was replaced, or, in a merged activity, those copied from its sources. The sources keep theirs.
 - The activity list keeps filters for tags, equipment and devices when you reload the page or open a link to it. Before, they stayed in the address but no longer had an effect.
