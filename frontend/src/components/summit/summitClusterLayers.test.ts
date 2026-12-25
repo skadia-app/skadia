@@ -107,12 +107,13 @@ function lastData(map: FakeMap, id = SUMMIT_COLLECTION_SOURCE): SummitFeatureCol
 }
 
 describe('summit features', () => {
-  it('keys entries by OSM identity, else by name and position', () => {
-    expect(summitKey(peakA)).toBe('osm:N:1')
-    expect(summitKey(entry('Synthetic Way Peak', 1, { osm_type: 'W' }))).toBe('osm:W:1')
+  it('keys entries by category and OSM identity, else by name and position', () => {
+    expect(summitKey(peakA)).toBe('summit:osm:N:1')
+    expect(summitKey(entry('Synthetic Way Peak', 1, { osm_type: 'W' }))).toBe('summit:osm:W:1')
     expect(summitKey(entry('Synthetic Old Peak', 0, { osm_id: null, osm_type: null, lat: 47.5, lng: 11.5 }))).toBe(
-      'name:Synthetic Old Peak@47.5,11.5',
+      'summit:name:Synthetic Old Peak@47.5,11.5',
     )
+    expect(summitKey({ ...peakA, category: 'pass' })).toBe('pass:osm:N:1')
   })
 
   it('splits the selected entry from the clustered rest and drops entries without position', () => {

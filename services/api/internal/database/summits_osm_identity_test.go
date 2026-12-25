@@ -102,7 +102,7 @@ func TestSummitsKeepNodeAndWayWithSameIDApart(t *testing.T) {
 	}
 
 	for osmType, wantTitle := range map[string]string{"N": "Node hike", "W": "Way hike"} {
-		acts, err := db.GetSummitActivities(ctx, userID, osmType, new(sharedID), "")
+		acts, err := db.GetSummitActivities(ctx, userID, SummitActivitiesFilter{OSMType: osmType, OSMID: new(sharedID)})
 		if err != nil {
 			t.Fatalf("GetSummitActivities(%s): %v", osmType, err)
 		}
@@ -112,7 +112,7 @@ func TestSummitsKeepNodeAndWayWithSameIDApart(t *testing.T) {
 	}
 	// The unknown-type filter only matches tags without a type; without a
 	// filter (clients that only send the id) every type matches.
-	acts, err := db.GetSummitActivities(ctx, userID, SummitOSMTypeUnknown, new(sharedID), "")
+	acts, err := db.GetSummitActivities(ctx, userID, SummitActivitiesFilter{OSMType: SummitOSMTypeUnknown, OSMID: new(sharedID)})
 	if err != nil {
 		t.Fatalf("GetSummitActivities(unknown type): %v", err)
 	}
@@ -131,14 +131,14 @@ func TestSummitsKeepNodeAndWayWithSameIDApart(t *testing.T) {
 		userID, sharedID); err != nil {
 		t.Fatalf("insert untyped tag: %v", err)
 	}
-	acts, err = db.GetSummitActivities(ctx, userID, SummitOSMTypeUnknown, new(sharedID), "")
+	acts, err = db.GetSummitActivities(ctx, userID, SummitActivitiesFilter{OSMType: SummitOSMTypeUnknown, OSMID: new(sharedID)})
 	if err != nil {
 		t.Fatalf("GetSummitActivities(unknown type): %v", err)
 	}
 	if len(acts) != 1 || acts[0].Title != "Untyped hike" {
 		t.Errorf("GetSummitActivities(unknown type) = %+v, want only the untyped hike", acts)
 	}
-	acts, err = db.GetSummitActivities(ctx, userID, SummitOSMTypeAny, new(sharedID), "")
+	acts, err = db.GetSummitActivities(ctx, userID, SummitActivitiesFilter{OSMType: SummitOSMTypeAny, OSMID: new(sharedID)})
 	if err != nil {
 		t.Fatalf("GetSummitActivities(any type): %v", err)
 	}

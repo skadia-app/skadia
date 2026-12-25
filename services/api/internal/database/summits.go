@@ -150,9 +150,11 @@ type SummitCollectionFilter struct {
 }
 
 // GetSummitCollection returns all summits and passes (including saddles)
-// visited by the given user, grouped by OSM identity (osm_type, osm_id) with
-// visit statistics and optional filters. Category tells them apart. Activities
-// left out of the places do not count (see contributesToPlacesSQL).
+// visited by the given user, one entry per OSM identity (osm_type, osm_id) and
+// category, with visit statistics and optional filters. An outing with several
+// recordings is one visit, at the time it began (see PlaceVisitsSQL). Recordings
+// can name a summit differently: the name is that of the map data, or else the
+// one found last.
 //
 // A summit's country comes from its import region when one of its osm_pois
 // rows has a source_region with an ISO mapping (regionToISO). A summit with
@@ -179,17 +181,34 @@ const summitKeySQL = `g.osm_type || ':' || g.osm_id::text`
 // their position (the same point on the surface the collection reports).
 // Tags without an imported POI have no row and no country, as before.
 var unmappedSummitPointsSQL = `
+	WITH ` + PlaceVisitsSQL("$1", summitTagSQL) + `
 	SELECT DISTINCT ON (g.osm_type, g.osm_id) ` + summitKeySQL + ` AS key, ST_PointOnSurface(p.geom) AS geom
-	FROM activity_geo_tags g
-	JOIN activities a ON a.id = g.activity_id
+	FROM place_visits g
 	JOIN osm_pois p ON p.osm_type = g.osm_type AND p.osm_id = g.osm_id AND p.category IN ('summit','pass')
-	WHERE a.user_id = $1 AND ` + contributesToPlacesSQL("$1") + `
-	  AND g.category IN ('summit','pass') AND g.osm_id IS NOT NULL
-	  AND NOT EXISTS (
+	WHERE NOT EXISTS (
 	      SELECT 1 FROM osm_pois pm
 	      WHERE pm.osm_type = g.osm_type AND pm.osm_id = g.osm_id AND pm.category IN ('summit','pass')
 	        AND pm.source_region = ANY($2))
 	ORDER BY g.osm_type, g.osm_id`
+
+// summitTagSQL is the condition on a place tag g that it belongs to an entry of
+// the collection.
+const summitTagSQL = `g.category IN ('summit', 'pass') AND g.osm_id IS NOT NULL`
+
+// summitYear returns the limits of a year of the collection, in UTC. A visit
+// belongs to the year in which its outing began.
+func summitYear(year int) (from, to time.Time) {
+	return time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(year+1, 1, 1, 0, 0, 0, 0, time.UTC)
+}
+
+// whereSQL joins the conditions behind the keyword, or returns nothing without
+// conditions.
+func whereSQL(keyword string, conditions []string) string {
+	if len(conditions) == 0 {
+		return ""
+	}
+	return "\n\t\t" + keyword + " " + strings.Join(conditions, " AND ")
+}
 
 func summitCollection(ctx context.Context, q countryQuerier, cols osmBoundaryColumns, userID string, f SummitCollectionFilter) ([]SummitVisit, error) {
 	// One batched boundary lookup for every summit without a mapped region.
@@ -201,7 +220,9 @@ func summitCollection(ctx context.Context, q countryQuerier, cols osmBoundaryCol
 	args := []any{userID, mappedRegions}
 	idx := 3
 
-	var filters []string
+	// The elevation is one of the summit: recordings can disagree on it, and none
+	// of its visits may get lost by that.
+	var filters, elevations []string
 
 	if len(f.Countries) > 0 {
 		// Map ISO codes to source_region values for filtering by summit location
@@ -239,8 +260,10 @@ func summitCollection(ctx context.Context, q countryQuerier, cols osmBoundaryCol
 				"EXISTS (SELECT 1 FROM osm_pois p_f WHERE p_f.osm_type = g.osm_type AND p_f.osm_id = g.osm_id AND p_f.category IN ('summit','pass') AND p_f.source_region = ANY($%d))", idx))
 			args = append(args, regions)
 		} else {
-			// Unknown country codes — fall back to activity start_country_code
-			branches = append(branches, fmt.Sprintf("a.start_country_code = ANY($%d)", idx))
+			// Unknown country codes — fall back to where the recording began.
+			// The list of the summit does not know this filter, so it can have
+			// more visits than counted here.
+			branches = append(branches, fmt.Sprintf("(SELECT a.start_country_code FROM activities a WHERE a.id = g.activity_id) = ANY($%d)", idx))
 			args = append(args, f.Countries)
 		}
 		idx++
@@ -252,23 +275,19 @@ func summitCollection(ctx context.Context, q countryQuerier, cols osmBoundaryCol
 		filters = append(filters, "("+strings.Join(branches, " OR ")+")")
 	}
 	if f.MinElevM != nil {
-		filters = append(filters, fmt.Sprintf("g.ele_m >= $%d", idx))
+		elevations = append(elevations, fmt.Sprintf("MAX(g.ele_m) >= $%d", idx))
 		args = append(args, *f.MinElevM)
 		idx++
 	}
 	if f.MaxElevM != nil {
-		filters = append(filters, fmt.Sprintf("g.ele_m <= $%d", idx))
+		elevations = append(elevations, fmt.Sprintf("MAX(g.ele_m) <= $%d", idx))
 		args = append(args, *f.MaxElevM)
 		idx++
 	}
 	if f.Year != nil {
-		filters = append(filters, fmt.Sprintf("a.started_at >= $%d AND a.started_at < $%d", idx, idx+1))
-		args = append(args, time.Date(*f.Year, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(*f.Year+1, 1, 1, 0, 0, 0, 0, time.UTC))
-	}
-
-	filterSQL := ""
-	if len(filters) > 0 {
-		filterSQL = " AND " + strings.Join(filters, " AND ")
+		from, to := summitYear(*f.Year)
+		filters = append(filters, fmt.Sprintf("w.started_at >= $%d AND w.started_at < $%d", idx, idx+1))
+		args = append(args, from, to)
 	}
 
 	// The POI position is a point on the POI's surface (way and relation
@@ -276,17 +295,21 @@ func summitCollection(ctx context.Context, q countryQuerier, cols osmBoundaryCol
 	// is unknown, fall back to the position stored on the tag. summit_region
 	// is the first mapped import region of the summit ($2), NULL when it has
 	// none.
-	query := fmt.Sprintf(`
+	query := `
+		WITH ` + PlaceVisitsSQL("$1", summitTagSQL) + `
 		SELECT
 			g.osm_type,
 			g.osm_id,
 			g.category,
 			(SELECT p4.subtype FROM osm_pois p4 WHERE p4.osm_type = g.osm_type AND p4.osm_id = g.osm_id AND p4.category = g.category LIMIT 1) AS subtype,
-			COALESCE(g.name, 'Unbekannter Gipfel') AS name,
+			COALESCE(
+				(SELECT p5.name FROM osm_pois p5 WHERE p5.osm_type = g.osm_type AND p5.osm_id = g.osm_id AND p5.category = g.category AND p5.name <> '' ORDER BY p5.source_region LIMIT 1),
+				(array_agg(g.name ORDER BY g.created_at DESC NULLS LAST, g.id) FILTER (WHERE g.name <> ''))[1],
+				'Unbekannter Gipfel') AS name,
 			MAX(g.ele_m) AS ele_m,
-			COUNT(DISTINCT g.activity_id) AS visit_count,
-			MIN(a.started_at) AS first_visit,
-			MAX(a.started_at) AS last_visit,
+			COUNT(DISTINCT g.outing_id) AS visit_count,
+			MIN(w.started_at) AS first_visit,
+			MAX(w.started_at) AS last_visit,
 			COALESCE(
 				(SELECT ST_Y(ST_PointOnSurface(p2.geom)) FROM osm_pois p2 WHERE p2.osm_type = g.osm_type AND p2.osm_id = g.osm_id AND p2.category IN ('summit','pass') LIMIT 1),
 				AVG(g.lat)) AS lat,
@@ -294,13 +317,12 @@ func summitCollection(ctx context.Context, q countryQuerier, cols osmBoundaryCol
 				(SELECT ST_X(ST_PointOnSurface(p2.geom)) FROM osm_pois p2 WHERE p2.osm_type = g.osm_type AND p2.osm_id = g.osm_id AND p2.category IN ('summit','pass') LIMIT 1),
 				AVG(g.lng)) AS lng,
 			(SELECT p3.source_region FROM osm_pois p3 WHERE p3.osm_type = g.osm_type AND p3.osm_id = g.osm_id AND p3.category IN ('summit','pass') AND p3.source_region = ANY($2) ORDER BY p3.source_region LIMIT 1) AS summit_region
-		FROM activity_geo_tags g
-		JOIN activities a ON g.activity_id = a.id
-		WHERE a.user_id = $1 AND `+contributesToPlacesSQL("$1")+`
-		  AND g.category IN ('summit', 'pass') AND g.osm_id IS NOT NULL%s
-		GROUP BY g.osm_type, g.osm_id, g.category, g.name
-		ORDER BY ele_m DESC NULLS LAST
-	`, filterSQL)
+		FROM place_visits g
+		CROSS JOIN LATERAL (SELECT started_at FROM activities WHERE id = g.outing_id OFFSET 0) w` +
+		whereSQL("WHERE", filters) + `
+		GROUP BY g.osm_type, g.osm_id, g.category` +
+		whereSQL("HAVING", elevations) + `
+		ORDER BY ele_m DESC NULLS LAST, name, g.osm_id, g.osm_type, g.category`
 
 	rows, err := q.Query(ctx, query, args...)
 	if err != nil {
@@ -357,35 +379,63 @@ const (
 	SummitOSMTypeUnknown = "unknown"
 )
 
-// GetSummitActivities returns the activities GetSummitCollection counts for a
-// summit, identified by its OSM identity (osmType, osmID) as returned by
-// GetSummitCollection. osmType is "N", "W" or "R", SummitOSMTypeUnknown for
-// tags without a type, or SummitOSMTypeAny to match the id alone.
-// Falls back to name-match when osmID is nil.
-func (db *DB) GetSummitActivities(ctx context.Context, userID string, osmType string, osmID *int64, name string) ([]SummitActivity, error) {
-	match, args := `g.name = $2`, []any{userID, name}
-	if osmID != nil {
-		match = `g.osm_id = $2
-		  AND CASE $3::text
-		          WHEN '' THEN true
-		          WHEN 'unknown' THEN g.osm_type IS NULL
-		          ELSE g.osm_type = $3::text
-		      END`
-		args = []any{userID, *osmID, osmType}
+// SummitActivitiesFilter selects a summit for GetSummitActivities by its OSM
+// identity as returned by GetSummitCollection, or by the name of a place tag if
+// OSMID is nil.
+type SummitActivitiesFilter struct {
+	// OSMType is "N", "W" or "R", SummitOSMTypeUnknown for entries without a
+	// type, or SummitOSMTypeAny to match the id alone.
+	OSMType string
+	OSMID   *int64
+	Name    string
+	// Category is "summit" or "pass", or empty for both.
+	Category string
+	// Year limits the visits like that of SummitCollectionFilter.
+	Year *int
+}
+
+// GetSummitActivities returns the outings GetSummitCollection counts as visits of
+// a summit, given its type, id and category and the same year: one entry each,
+// with the values of the activity that stands for the outing, also if only a leg
+// or another device recorded the summit.
+func (db *DB) GetSummitActivities(ctx context.Context, userID string, f SummitActivitiesFilter) ([]SummitActivity, error) {
+	args := []any{userID}
+	arg := func(value any) string {
+		args = append(args, value)
+		return "$" + strconv.Itoa(len(args))
+	}
+	tags := `g.category IN ('summit', 'pass')`
+	if f.Category != "" {
+		tags = `g.category = ` + arg(f.Category)
+	}
+	visits, outings := "TRUE", ""
+	if f.OSMID == nil {
+		tags += ` AND g.name = ` + arg(f.Name)
+	} else {
+		tags += ` AND g.osm_id = ` + arg(*f.OSMID)
+		switch f.OSMType {
+		case SummitOSMTypeAny:
+		case SummitOSMTypeUnknown:
+			visits = `g.osm_type IS NULL`
+		default:
+			visits = `g.osm_type = ` + arg(f.OSMType)
+		}
+	}
+	if f.Year != nil {
+		from, to := summitYear(*f.Year)
+		outings = ` AND a.started_at >= ` + arg(from) + ` AND a.started_at < ` + arg(to)
 	}
 
 	rows, err := db.Pool.Query(ctx, `
+		WITH `+PlaceVisitsSQL("$1", tags)+`
 		SELECT a.id,
 		       `+ActivityDisplayTitleSQL("a")+`,
 		       a.started_at,
 		       COALESCE(a.sport_type, ''), a.distance_m, a.elevation_gain_m, a.timezone
-		FROM activity_geo_tags g
-		JOIN activities a ON g.activity_id = a.id
+		FROM activities a
 		WHERE a.user_id = $1
-		  AND `+contributesToPlacesSQL("$1")+`
-		  AND `+match+`
-		  AND g.category IN ('summit', 'pass')
-		ORDER BY a.started_at DESC`, args...)
+		  AND (a.id IN (SELECT g.outing_id FROM place_visits g WHERE `+visits+`)) IS TRUE`+outings+`
+		ORDER BY a.started_at DESC, a.id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("summit activities query: %w", err)
 	}
@@ -411,7 +461,8 @@ func (db *DB) GetSummitActivities(ctx context.Context, userID string, osmType st
 // v2: summits are matched by OSM type and id, saddles are passes.
 // v3: visited summits and passes are served from zoom 7.
 // v4: activities left out of the places mark no summit.
-const summitTileContentVersion = "v4"
+// v5: activities that are no longer visible mark none either.
+const summitTileContentVersion = "v5"
 
 // GeodataVersionKey is the server_settings key of the geodata version, an
 // integer bumped by every change of the OSM tables or the geodata files. The
@@ -431,13 +482,11 @@ func (db *DB) GetSummitTileVersion(ctx context.Context, userID string) (string, 
 	var newest time.Time
 	var activities string
 	err := db.Pool.QueryRow(ctx, `
+		WITH `+PlaceVisitsSQL("$1", summitTagSQL)+`
 		SELECT COUNT(*), COALESCE(MAX(g.created_at), 'epoch'::timestamptz),
-		       left(md5(COALESCE(string_agg(DISTINCT a.id::text, ','), '')), 12),
+		       left(md5(COALESCE(string_agg(DISTINCT g.activity_id::text, ','), '')), 12),
 		       COALESCE((SELECT value::bigint FROM server_settings WHERE key = $2), 0)
-		FROM activity_geo_tags g
-		JOIN activities a ON g.activity_id = a.id
-		WHERE a.user_id = $1 AND `+contributesToPlacesSQL("$1")+`
-		  AND g.category IN ('summit', 'pass') AND g.osm_id IS NOT NULL
+		FROM place_visits g
 	`, userID, GeodataVersionKey).Scan(&count, &newest, &activities, &geodataVersion)
 	if err != nil {
 		return "", fmt.Errorf("summit tile version query: %w", err)

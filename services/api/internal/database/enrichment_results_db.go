@@ -246,25 +246,24 @@ type VisitedPOI struct {
 // serves food or drinks. It reads the type, which older stops have as well.
 const FoodStopSQL = `s.poi_type IN ('restaurant', 'cafe', 'pub', 'biergarten', 'fast_food', 'ice_cream', 'bar', 'food_court', 'alpine_hut')`
 
-// GetVisitedPOIs returns the food stops (FoodStopSQL) of at least 15 minutes, on
-// activities that count for the places (contributesToPlacesSQL).
+// GetVisitedPOIs returns the places with a food stop of at least 15 minutes
+// (FoodVisitsSQL). An outing is one visit, however many devices recorded the stop
+// and however often the user came back. The name is that of the last stop. Stops do
+// not have the OSM type, so a node and a way with the same id would be one place.
 func (db *DB) GetVisitedPOIs(ctx context.Context, userID string) ([]VisitedPOI, error) {
 	rows, err := db.Pool.Query(ctx, `
+		WITH `+FoodVisitsSQL("$1")+`
 		SELECT
-			s.poi_name,
+			(array_agg(s.poi_name ORDER BY s.started_at DESC, s.id))[1] AS name,
 			COALESCE(MIN(s.poi_type), ''),
 			AVG(ST_Y(s.location::geometry)) AS lat,
 			AVG(ST_X(s.location::geometry)) AS lng,
-			COUNT(*) AS count
-		FROM activity_stops s
-		JOIN activities a ON a.id = s.activity_id
-		WHERE a.user_id = $1
-		  AND `+contributesToPlacesSQL("$1")+`
-		  AND s.poi_name IS NOT NULL
-		  AND `+FoodStopSQL+`
+			COUNT(DISTINCT s.outing_id) AS count
+		FROM food_visits s
+		WHERE s.poi_name IS NOT NULL
 		  AND s.duration_s >= 900
-		GROUP BY s.poi_osm_id, s.poi_name
-		ORDER BY count DESC, s.poi_name
+		GROUP BY s.poi_osm_id, CASE WHEN s.poi_osm_id IS NULL THEN s.poi_name END
+		ORDER BY count DESC, name
 	`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("get visited pois: %w", err)

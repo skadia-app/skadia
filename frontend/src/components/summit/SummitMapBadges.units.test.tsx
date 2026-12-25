@@ -30,6 +30,7 @@ vi.mock('@/hooks/useSummitCollection', () => ({
   }),
 }))
 
+vi.mock('@/hooks/useSummitActivities', () => ({ useSummitActivities: () => ({ data: [{}] }) }))
 vi.mock('./SummitActivityList', () => ({
   default: () => <div data-testid="summit-activity-list" />,
 }))

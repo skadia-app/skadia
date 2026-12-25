@@ -68,8 +68,8 @@ func TestGetSummitTileVersionTracksSummitAndPassTags(t *testing.T) {
 	empty := version(userID)
 	// Tiles cached under a token from before a content change must not be
 	// reused: every token carries the current content version.
-	if !strings.HasPrefix(empty, "v4-") {
-		t.Fatalf("version %q does not start with content version v4", empty)
+	if !strings.HasPrefix(empty, "v5-") {
+		t.Fatalf("version %q does not start with content version v5", empty)
 	}
 	if again := version(userID); again != empty {
 		t.Fatalf("version changed without data change: %q -> %q", empty, again)
@@ -124,12 +124,12 @@ func TestGetSummitTileVersionTracksSummitAndPassTags(t *testing.T) {
 	}
 }
 
-// TestSummitTileVersionTokenIsV4 pins the content version in the token.
+// TestSummitTileVersionTokenIsV5 pins the content version in the token.
 // Tiles cached in browsers before the low-zoom visited summits (zoom 7 to 9)
 // were served are empty at those zooms, and those before the counting rule can
 // mark summits of excluded activities; the prefix makes the map request them
 // again.
-func TestSummitTileVersionTokenIsV4(t *testing.T) {
+func TestSummitTileVersionTokenIsV5(t *testing.T) {
 	for _, tc := range []struct {
 		count   int64
 		newest  time.Time
@@ -139,12 +139,12 @@ func TestSummitTileVersionTokenIsV4(t *testing.T) {
 		{42, time.Date(2026, 1, 2, 3, 4, 5, 6000, time.UTC), 7},
 	} {
 		token := summitTileVersionToken(tc.count, tc.newest, "0a1b2c", tc.geodata)
-		if !strings.HasPrefix(token, "v4-") {
-			t.Fatalf("token %q does not start with v4-", token)
+		if !strings.HasPrefix(token, "v5-") {
+			t.Fatalf("token %q does not start with v5-", token)
 		}
 		// The geodata version is the last part: a change of the map data
 		// changes the token.
-		want := "v4-" + strconv.FormatInt(tc.count, 10) + "-" + strconv.FormatInt(tc.newest.UnixMicro(), 10) +
+		want := "v5-" + strconv.FormatInt(tc.count, 10) + "-" + strconv.FormatInt(tc.newest.UnixMicro(), 10) +
 			"-0a1b2c-" + strconv.FormatInt(tc.geodata, 10)
 		if token != want {
 			t.Fatalf("token = %q, want %q", token, want)

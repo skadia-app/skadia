@@ -1,0 +1,190 @@
+package database
+
+import (
+	"context"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+)
+
+const (
+	peakOne   = int64(9000000001) // S1, S2 and S3 of testdb.SeedRecordingGroups
+	peakTwo   = int64(9000000002)
+	peakThree = int64(9000000003)
+)
+
+// summitVisits returns the entries of the collection and checks for each that its
+// list has as many activities as the entry has visits.
+func summitVisits(t *testing.T, db *DB, userID string, f SummitCollectionFilter) []SummitVisit {
+	t.Helper()
+	summits, err := db.GetSummitCollection(t.Context(), userID, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range summits {
+		osmType := SummitOSMTypeUnknown
+		if s.OsmType != nil {
+			osmType = *s.OsmType
+		}
+		list, err := db.GetSummitActivities(t.Context(), userID, SummitActivitiesFilter{OSMType: osmType, OSMID: s.OsmID, Category: s.Category, Year: f.Year})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(list) != s.VisitCount {
+			t.Errorf("%s (%s): %d activities in the list, %d visits", s.Name, s.Category, len(list), s.VisitCount)
+		}
+		if len(list) > 0 && (!list[0].StartedAt.Equal(s.LastVisit) || !list[len(list)-1].StartedAt.Equal(s.FirstVisit)) {
+			t.Errorf("%s: list from %v to %v, collection %v to %v", s.Name, list[len(list)-1].StartedAt, list[0].StartedAt, s.FirstVisit, s.LastVisit)
+		}
+	}
+	return summits
+}
+
+func visitsOf(summits []SummitVisit, osmID int64) []int {
+	var visits []int
+	for _, s := range summits {
+		if *s.OsmID == osmID {
+			visits = append(visits, s.VisitCount)
+		}
+	}
+	return visits
+}
+
+// A summit is visited once per outing, by whichever device or leg recorded it, and
+// has one entry even if the recordings name it differently.
+func TestSummitsOfRecordingGroups(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	seed := testdb.SeedRecordingGroups(t, db.Pool)
+	id := seed.Activities
+	check := func(step string, one, two, three []int) {
+		t.Helper()
+		summits := summitVisits(t, db, seed.UserID, SummitCollectionFilter{})
+		for osmID, want := range map[int64][]int{peakOne: one, peakTwo: two, peakThree: three} {
+			if got := visitsOf(summits, osmID); !slices.Equal(got, want) {
+				t.Errorf("%s: visits of %d = %v, want %v", step, osmID, got, want)
+			}
+		}
+	}
+	check("seed", []int{2}, []int{2}, nil)
+
+	list, err := db.GetSummitActivities(t.Context(), seed.UserID, SummitActivitiesFilter{OSMType: "N", OSMID: new(peakOne)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 || list[0].ActivityID != id["triathlon"] || *list[0].DistanceM != 51500 || list[1].ActivityID != id["pair"] || *list[1].DistanceM != 30000 {
+		t.Errorf("activities of the summit = %+v, want the triathlon and the primary of the pair with their own values", list)
+	}
+	if other := summitVisits(t, db, seed.OtherID, SummitCollectionFilter{}); len(other) != 0 {
+		t.Errorf("summits of the other account = %+v", other)
+	}
+
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := db.Pool.Exec(t.Context(), sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`UPDATE activities SET exclude_from_stats = NOT exclude_from_stats WHERE id IN ($1, $2)`, id["excluded"], id["lone second"])
+	check("exclusions swapped", []int{3}, []int{2}, []int{1})
+	if err := db.SetRecordingGroupPrimary(t.Context(), seed.UserID, seed.Groups["pair"], id["pair second"]); err != nil {
+		t.Fatal(err)
+	}
+	check("other primary", []int{3}, []int{2}, []int{1})
+	if err := db.DissolveRecordingGroup(t.Context(), seed.UserID, seed.Groups["pair"]); err != nil {
+		t.Fatal(err)
+	}
+	check("group dissolved", []int{3}, []int{3}, []int{1})
+}
+
+func TestSummitCollectionEntries(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	seed := testdb.SeedRecordingGroups(t, db.Pool)
+	id := seed.Activities
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := db.Pool.Exec(t.Context(), sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tag := func(activity, category, name string, osmType any, osmID int64, ele float64) {
+		t.Helper()
+		exec(`INSERT INTO activity_geo_tags (activity_id, category, name, osm_type, osm_id, ele_m) VALUES ($1, $2, $3, $4, $5, $6)`,
+			id[activity], category, name, osmType, osmID, ele)
+	}
+	exec(`DELETE FROM activity_geo_tags WHERE activity_id = ANY($1::uuid[])`, []string{id["pair"], id["pair second"], id["repeat"], id["triathlon bike"], id["triathlon second"]})
+
+	const both, typed, ambiguous = int64(9000000011), int64(9000000012), int64(9000000013)
+	tag("pair", "summit", "Two Kinds", "N", both, 2000)
+	tag("repeat", "pass", "Two Kinds", "N", both, 2000)
+	// A tag without a type belongs to the only entry with its id.
+	tag("pair", "summit", "Old Name", nil, typed, 1990)
+	tag("repeat", "summit", "New Name", "W", typed, 2010)
+	// With two entries it cannot be told apart, but both devices saw the same.
+	tag("pair", "summit", "Unknown", nil, ambiguous, 1500)
+	tag("pair second", "summit", "Unknown", nil, ambiguous, 1500)
+	tag("repeat", "summit", "Node", "N", ambiguous, 1500)
+	tag("triathlon run", "summit", "Way", "W", ambiguous, 1500)
+
+	summits := summitVisits(t, db, seed.UserID, SummitCollectionFilter{})
+	for osmID, want := range map[int64][]int{both: {1, 1}, typed: {2}, ambiguous: {1, 1, 1}} {
+		if got := visitsOf(summits, osmID); !slices.Equal(got, want) {
+			t.Errorf("visits of %d = %v, want %v", osmID, got, want)
+		}
+	}
+	for _, s := range summits {
+		if *s.OsmID == typed && (s.OsmType == nil || *s.OsmType != "W" || s.Name != "New Name" || *s.ElevationM != 2010) {
+			t.Errorf("entry of two recordings = %+v, want type W, the last name and the highest elevation", s)
+		}
+	}
+	// The filter tests the elevation the entry shows, and keeps all of its visits.
+	for _, tt := range []struct {
+		filter SummitCollectionFilter
+		want   []int
+	}{
+		{SummitCollectionFilter{MinElevM: new(2005.0)}, []int{2}},
+		{SummitCollectionFilter{MaxElevM: new(2005.0)}, nil},
+	} {
+		if got := visitsOf(summitVisits(t, db, seed.UserID, tt.filter), typed); !slices.Equal(got, tt.want) {
+			t.Errorf("filter %+v: visits %v, want %v", tt.filter, got, tt.want)
+		}
+	}
+
+	// The name of the map data wins, that of the same category.
+	exec(`INSERT INTO osm_pois (osm_id, osm_type, name, category, type, subtype, ele, geom) VALUES
+		($1, 'W', 'A Pass', 'pass', 'natural', 'saddle', 2010, ST_SetSRID(ST_MakePoint(-140.5, -45.5), 4326)),
+		($1, 'W', 'Map Name', 'summit', 'natural', 'peak', 2010, ST_SetSRID(ST_MakePoint(-140.5, -45.5), 4326))`, typed)
+	t.Cleanup(func() {
+		if _, err := db.Pool.Exec(context.Background(), `DELETE FROM osm_pois WHERE osm_id = $1`, typed); err != nil {
+			t.Error(err)
+		}
+	})
+	// A country without map data is that where the recording with the summit began.
+	exec(`UPDATE activities SET start_country_code = 'QQ' WHERE id = $1`, id["pair second"])
+	if got := visitsOf(summitVisits(t, db, seed.UserID, SummitCollectionFilter{Countries: []string{"QQ"}}), ambiguous); !slices.Equal(got, []int{1}) {
+		t.Errorf("visits with the country of the second device = %v, want [1]", got)
+	}
+	for _, s := range summitVisits(t, db, seed.UserID, SummitCollectionFilter{}) {
+		if *s.OsmID == typed && s.Name != "Map Name" {
+			t.Errorf("name = %q, want that of the map data", s.Name)
+		}
+	}
+}
+
+// A visit belongs to the year in which the outing began, also if a leg reached the
+// summit after midnight.
+func TestSummitYearIsThatOfTheOuting(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	seed := testdb.SeedRecordingGroups(t, db.Pool)
+	evening := time.Date(2025, 12, 31, 22, 0, 0, 0, time.UTC)
+	if _, err := db.Pool.Exec(t.Context(), `UPDATE activities SET started_at = CASE WHEN id = $1 THEN $3::timestamptz ELSE $3::timestamptz + interval '3 hours' END
+		WHERE id IN ($1, $2)`, seed.Activities["triathlon"], seed.Activities["triathlon bike"], evening); err != nil {
+		t.Fatal(err)
+	}
+	for year, want := range map[int][]int{2025: {1}, 2026: {1}, 2027: nil} {
+		if got := visitsOf(summitVisits(t, db, seed.UserID, SummitCollectionFilter{Year: &year}), peakOne); !slices.Equal(got, want) {
+			t.Errorf("%d: visits %v, want %v", year, got, want)
+		}
+	}
+}

@@ -83,6 +83,7 @@ vi.mock('maplibre-gl', () => {
 
 vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'en', units: 'metric' }) }))
 vi.mock('@/hooks/useEscapeKey', () => ({ useEscapeKey: vi.fn() }))
+vi.mock('@/hooks/useSummitActivities', () => ({ useSummitActivities: () => ({ data: [{}] }) }))
 vi.mock('./SummitActivityList', () => ({ default: () => null }))
 vi.mock('@/hooks/useSummitCollection', () => ({
   // Applies the elevation class like the server-side filter does.

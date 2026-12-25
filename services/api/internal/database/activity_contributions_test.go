@@ -309,6 +309,20 @@ func TestTagActivitiesAreLimited(t *testing.T) {
 	}
 }
 
+// addPlaces gives every activity of the user the same summit and a food stop.
+func addPlaces(t *testing.T, q Querier, userID string) {
+	t.Helper()
+	for _, sql := range []string{
+		`INSERT INTO activity_geo_tags (activity_id, category, name, osm_type, osm_id, ele_m) SELECT id, 'summit', 'Peak', 'N', 9000000009, 2100 FROM activities WHERE user_id = $1`,
+		`INSERT INTO activity_stops (activity_id, poi_name, poi_type, duration_s, location, started_at, ended_at)
+			SELECT id, 'Hut', 'alpine_hut', 1800, ST_SetSRID(ST_MakePoint(-140.5, -45.5), 4326), started_at, started_at FROM activities WHERE user_id = $1`,
+	} {
+		if _, err := q.Exec(t.Context(), sql, userID); err != nil {
+			t.Fatalf("%v\n%s", err, sql)
+		}
+	}
+}
+
 // checkContributionQueries runs each query that reads the contributions of an
 // account. All of its outings must have the tag and the name loose, and the
 // fastest of three runs has to stay below the limit.
@@ -360,6 +374,21 @@ func checkContributionQueries(t *testing.T, q Querier, userID, tag string, outin
 			}
 			tags, err := groupTags(t.Context(), q, userID, id)
 			return len(tags), err
+		}},
+		{"places", outings, func() (n int, err error) {
+			err = q.QueryRow(t.Context(), `WITH `+PlaceVisitsSQL("$1", summitTagSQL)+` SELECT count(DISTINCT outing_id) FROM place_visits`, userID).Scan(&n)
+			return n, err
+		}},
+		{"summits", outings, func() (int, error) {
+			summits, err := summitCollection(t.Context(), q, osmBoundaryColumns{}, userID, SummitCollectionFilter{MinElevM: new(1000.0)})
+			if err != nil || len(summits) != 1 {
+				return len(summits), err
+			}
+			return summits[0].VisitCount, nil
+		}},
+		{"food stops", outings, func() (n int, err error) {
+			err = q.QueryRow(t.Context(), `WITH `+FoodVisitsSQL("$1")+` SELECT count(DISTINCT outing_id) FROM food_visits`, userID).Scan(&n)
+			return n, err
 		}},
 		{"activities of a tag", min(outings, 50), func() (int, error) {
 			activities, err := tagActivities(t.Context(), q, tag, userID)
@@ -446,6 +475,7 @@ func TestContributionQueriesWithMergesAndGroups(t *testing.T) {
 			exec(`INSERT INTO activity_tags (activity_id, tag_id, assigned_by) SELECT id, $1, 'manual' FROM recorded`, tag)
 			exec(`WITH tag AS (INSERT INTO tags (user_id, name, color) VALUES ($1, 'primary only', '#333333') RETURNING id)
 				INSERT INTO activity_tags (activity_id, tag_id, assigned_by) SELECT recorded.id, tag.id, 'manual' FROM recorded, tag WHERE kind = 'primary'`, f.userID)
+			addPlaces(t, tx, f.userID)
 			exec(`SET LOCAL session_replication_role = origin`)
 			exec(`ANALYZE activities, activity_tags`)
 			if tt.analyzeGroups {
@@ -458,6 +488,9 @@ func TestContributionQueriesWithMergesAndGroups(t *testing.T) {
 					if base == dbrole.Readonly {
 						// It has no right to the settings that the titles depend on.
 						skip = []string{"activities of a tag"}
+					}
+					if base == dbrole.Request {
+						skip = []string{"summits"} // no right to the map data
 					}
 					if base != "" {
 						role := dbrole.ForDatabase(base, tx.Conn().Config().Database)

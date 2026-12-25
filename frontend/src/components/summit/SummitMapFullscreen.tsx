@@ -9,6 +9,7 @@ import { type SummitVisit } from '@/api/summits'
 import SummitActivityList from './SummitActivityList'
 import { ELEV_CLASSES, summitKind, type ElevClass } from './summitConstants'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
+import { useSummitActivities } from '@/hooks/useSummitActivities'
 import { attachSummitClusterLayers, type SummitClusterLayers } from './summitClusterLayers'
 import { useSummitCollection } from '@/hooks/useSummitCollection'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -44,7 +45,7 @@ export default function SummitMapFullscreen({
   onClose,
 }: SummitMapFullscreenProps) {
   const { t } = useTranslation()
-  const { options, formatElevation } = useUnitFormatters()
+  const { options } = useUnitFormatters()
   const mapContainer = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   const clusterLayersRef = useRef<SummitClusterLayers | null>(null)
@@ -75,7 +76,6 @@ export default function SummitMapFullscreen({
   const selectedSummitRef = useRef(selectedSummit)
   displaySummitsRef.current = displaySummits
   selectedSummitRef.current = selectedSummit
-  const selectedKind = selectedSummit ? summitKind(selectedSummit) : 'summit'
 
   const { style: mapStyle, styleKey } = useBaseMapStyle()
   const mapStyleRef = useRef(mapStyle)
@@ -221,46 +221,60 @@ export default function SummitMapFullscreen({
         {/* Summit detail area (scrollable) */}
         <div className="flex-1 overflow-y-auto p-4">
           {selectedSummit ? (
-            <div className="space-y-4">
-              {/* Summit header */}
-              <div>
-                <div className="flex items-center gap-2">
-                  <svg
-                    className="w-5 h-5 text-accent-DEFAULT shrink-0"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth={2}
-                  >
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M3 20l6.5-11L13 15l4-6 4 11H3z" />
-                  </svg>
-                  <h3 className="font-semibold text-neutral-900 dark:text-neutral-100 truncate">
-                    {selectedSummit.name}
-                  </h3>
-                  {selectedKind !== 'summit' && (
-                    <span className="rounded-full bg-orange-100 dark:bg-orange-900/40 px-2 py-0.5 text-[11px] font-medium text-orange-700 dark:text-orange-300">
-                      {t(selectedKind === 'saddle' ? 'summitCollection.kind.saddle' : 'summitCollection.kind.pass')}
-                    </span>
-                  )}
-                </div>
-                <div className="text-sm text-neutral-500 dark:text-neutral-400 mt-1 pl-7 flex gap-3">
-                  {selectedSummit.elevation_m != null && <span>{formatElevation(selectedSummit.elevation_m)}</span>}
-                  <span>{t('summitCollection.map.visitedTimes', { count: selectedSummit.visit_count })}</span>
-                </div>
-              </div>
-
-              {/* Activity list */}
-              <div>
-                <h4 className="text-xs font-medium text-neutral-500 dark:text-neutral-400 uppercase tracking-wide mb-2">
-                  {t('summitCollection.activities.title')}
-                </h4>
-                <SummitActivityList summit={selectedSummit} />
-              </div>
-            </div>
+            <SelectedSummit summit={selectedSummit} year={yearFilter ? Number(yearFilter) : undefined} />
           ) : (
             <div className="text-sm text-neutral-400 text-center mt-8">{t('summitCollection.map.clickForDetails')}</div>
           )}
         </div>
+      </div>
+    </div>
+  )
+}
+
+interface SelectedSummitProps {
+  summit: SummitVisit
+  year?: number
+}
+
+function SelectedSummit({ summit, year }: SelectedSummitProps) {
+  const { t } = useTranslation()
+  const { formatElevation } = useUnitFormatters()
+  const kind = summitKind(summit)
+  // summit.visit_count is that of the year chosen when the summit was selected.
+  const visitCount = useSummitActivities(summit, year).data?.length
+  return (
+    <div className="space-y-4">
+      {/* Summit header */}
+      <div>
+        <div className="flex items-center gap-2">
+          <svg
+            className="w-5 h-5 text-accent-DEFAULT shrink-0"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={2}
+          >
+            <path strokeLinecap="round" strokeLinejoin="round" d="M3 20l6.5-11L13 15l4-6 4 11H3z" />
+          </svg>
+          <h3 className="font-semibold text-neutral-900 dark:text-neutral-100 truncate">{summit.name}</h3>
+          {kind !== 'summit' && (
+            <span className="rounded-full bg-orange-100 dark:bg-orange-900/40 px-2 py-0.5 text-[11px] font-medium text-orange-700 dark:text-orange-300">
+              {t(kind === 'saddle' ? 'summitCollection.kind.saddle' : 'summitCollection.kind.pass')}
+            </span>
+          )}
+        </div>
+        <div className="text-sm text-neutral-500 dark:text-neutral-400 mt-1 pl-7 flex gap-3">
+          {summit.elevation_m != null && <span>{formatElevation(summit.elevation_m)}</span>}
+          {visitCount != null && <span>{t('summitCollection.map.visitedTimes', { count: visitCount })}</span>}
+        </div>
+      </div>
+
+      {/* Activity list */}
+      <div>
+        <h4 className="text-xs font-medium text-neutral-500 dark:text-neutral-400 uppercase tracking-wide mb-2">
+          {t('summitCollection.activities.title')}
+        </h4>
+        <SummitActivityList summit={summit} year={year} />
       </div>
     </div>
   )

@@ -10,7 +10,7 @@ import (
 func TestMigration_SummitsOfCountingActivities_RoundTrip(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, "summits_of_counting_activities")
 	tx := recordingsViewTx(t)
-	for _, topic := range []string{"contribution_outings", "segments_of_counting_activities"} {
+	for _, topic := range []string{"summit_tiles_of_outings", "contribution_outings", "segments_of_counting_activities"} {
 		_, later := migrationSQLFilesByTopic(t, topic)
 		recordingsViewExec(t, tx, later)
 	}

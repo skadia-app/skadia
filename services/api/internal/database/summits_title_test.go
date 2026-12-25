@@ -58,7 +58,7 @@ func TestGetSummitActivitiesUseAutoTitleForEmptySourceUnlessManual(t *testing.T)
 	}
 
 	osmID := int64(123456)
-	activities, err := db.GetSummitActivities(ctx, userID, "N", &osmID, "")
+	activities, err := db.GetSummitActivities(ctx, userID, SummitActivitiesFilter{OSMType: "N", OSMID: &osmID})
 	if err != nil {
 		t.Fatalf("GetSummitActivities: %v", err)
 	}
