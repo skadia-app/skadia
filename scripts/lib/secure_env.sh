@@ -108,6 +108,30 @@ secure_env_require_unique_keys() {
     return 1
 }
 
+# secure_env_require_readable_secrets FILE — fails when FILE defines a password or
+# key in a way that Compose reads and secure_env_get does not. A caller would take
+# it for missing, and its generated value would replace the one in use.
+secure_env_require_readable_secrets() {
+    local keys
+    [ -f "$1" ] || return 0
+    if [ "$(head -c 3 "$1")" = $'\xef\xbb\xbf' ]; then
+        echo "ERROR: ${SECURE_ENV_LABEL:-$1} starts with a byte order mark, which hides its first line from this script." >&2
+        echo "Save the file as UTF-8 without BOM, then run this script again." >&2
+        return 1
+    fi
+    keys="$(awk '
+        /^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*[[:space:]]*[=:]/ && !/^[A-Za-z_][A-Za-z0-9_]*=/ {
+            sub(/^[[:space:]]+/, "")
+            sub(/^export[[:space:]]+/, "")
+            sub(/[[:space:]]*[=:].*/, "")
+            if (/(KEY|SECRET|PASSWORD|TOKEN|ENCRYPTION_KEY_PREVIOUS)(_FILE)?$/ && !reported[$0]++) printf " %s", $0
+        }' "$1")"
+    [ -n "$keys" ] || return 0
+    echo "ERROR: ${SECURE_ENV_LABEL:-$1} defines these keys in a way this script does not read:$keys" >&2
+    echo "Write each of them as KEY=value, without spaces or \"export\" before it, then run this script again." >&2
+    return 1
+}
+
 # _secure_env_value TEXT — prints the value of the TEXT after "=". Text that is
 # not fully understood (open quote, other escapes such as \n) is printed as it is.
 _secure_env_value() {

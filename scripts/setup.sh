@@ -274,6 +274,7 @@ if [ -f .env ]; then
 fi
 
 SECURE_ENV_LABEL=".env" secure_env_require_unique_keys "$SETUP_ENV"
+SECURE_ENV_LABEL=".env" secure_env_require_readable_secrets "$SETUP_ENV"
 
 DEPLOYMENT_TARGET="${CLI_TARGET:-${SKADIA_DEPLOYMENT_TARGET:-}}"
 if [ -z "$DEPLOYMENT_TARGET" ]; then

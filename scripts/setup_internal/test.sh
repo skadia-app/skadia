@@ -3244,6 +3244,45 @@ test_setup_refuses_different_definitions_of_a_key() {
     [ ! -e "$tmp/data" ] || fail "setup created data directories"
 }
 
+test_setup_refuses_secrets_it_cannot_read() {
+    local tmp line key
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    for line in ' ENCRYPTION_KEY=original' 'export ENCRYPTION_KEY=original' 'JWT_SECRET = original' \
+        'S3_ACCESS_KEY: original' 'export ENCRYPTION_KEY_PREVIOUS=original' $'\tLLM_ENCRYPTION_KEY_FILE=original'; do
+        printf 'export OWN_SETTING=x\n# export SMTP_PASSWORD=x\nDATABASE_URL=a:b\n%s\n' "$line" > "$tmp/.env"
+        cp "$tmp/.env" "$tmp/before"
+        key="${line#export }"
+        key="$(printf '%s' "$key" | tr -d ' \t' | sed 's/[=:].*//')"
+
+        if run_setup "$tmp"; then fail "setup accepted: $line"; fi
+
+        assert_contains "in a way this script does not read: $key" "$tmp/out"
+        assert_not_contains "original" "$tmp/out"
+        cmp "$tmp/before" "$tmp/.env" || fail "setup changed .env"
+    done
+
+    printf '\xef\xbb\xbfENCRYPTION_KEY=original\n' > "$tmp/.env"
+    if run_setup "$tmp"; then fail "setup accepted a byte order mark"; fi
+    assert_contains ".env starts with a byte order mark" "$tmp/out"
+}
+
+test_init_garage_refuses_secrets_it_cannot_read() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    cp "$ROOT/scripts/init-garage.sh" "$tmp/scripts/init-garage.sh"
+    printf ' S3_SECRET_KEY=original\n' > "$tmp/.env"
+    cp "$tmp/.env" "$tmp/before"
+
+    if PATH="$tmp/bin:$PATH" bash "$tmp/scripts/init-garage.sh" > "$tmp/out" 2>&1; then
+        fail "init-garage.sh accepted a line it cannot read"
+    fi
+
+    assert_contains "in a way this script does not read: S3_SECRET_KEY" "$tmp/out"
+    cmp "$tmp/before" "$tmp/.env" || fail "init-garage.sh changed .env"
+}
+
 new_compose_fixture() {
     local tmp
     tmp="$(mktemp -d)"

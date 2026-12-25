@@ -37,6 +37,7 @@ source "$PROJECT_ROOT/scripts/lib/secret_gen.sh"
 source "$PROJECT_ROOT/scripts/lib/storage_config.sh"
 
 secure_env_require_unique_keys .env
+secure_env_require_readable_secrets .env
 
 # env_get KEY [READER] — the process environment wins over .env
 env_get() {
