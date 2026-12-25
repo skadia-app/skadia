@@ -27,7 +27,6 @@ import { DifficultyColorPicker } from './segment-editor/DifficultyColorPicker'
 import { ClimbTypePills } from './segment-editor/ClimbTypePills'
 import { MapPreview } from './segment-editor/MapPreview'
 import { SportCategoryChips } from './segment-editor/SportCategoryChips'
-import { expandCategoryToSportTypes, isCategoryFullyActive, whitelistForSegmentType } from '@/lib/sportCategoryHelpers'
 import {
   BIDIRECTIONAL_DEFAULT,
   SEGMENT_TYPES,
@@ -36,7 +35,7 @@ import {
   type SegType,
 } from './segment-editor/constants'
 import { Pill } from './ui/Pill'
-import { filterSegmentSportSelection, removeSegmentSportSelectionKeys } from './segment-editor/segmentSportSelection'
+import { sportSelectionForType, toggleSport, toggleSportCategory } from './segment-editor/segmentSportSelection'
 import { SPORT_DEFS, sportLabel } from '@/lib/sportTaxonomy'
 import { isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import {
@@ -142,12 +141,7 @@ export default function SegmentEditModal({ segment: initialSegment, onClose, foc
       setSurface(null)
       setDiffColor(null)
     }
-    const whitelist = whitelistForSegmentType(newType)
-    if (whitelist) {
-      setAllowedSportTypes(prev => {
-        return filterSegmentSportSelection(prev, whitelist)
-      })
-    }
+    setAllowedSportTypes(prev => sportSelectionForType(prev, newType))
   }
 
   const { openModal } = useModal()
@@ -388,23 +382,7 @@ export default function SegmentEditModal({ segment: initialSegment, onClose, foc
             activeTypes={allowedSportTypes}
             onToggleCategory={catKey => {
               setSportSelectionTouched(true)
-              const whitelist = whitelistForSegmentType(segType)
-              const types = expandCategoryToSportTypes(catKey, whitelist)
-              if (types.length === 0) return
-
-              const isFull = isCategoryFullyActive(catKey, allowedSportTypes, whitelist)
-              setAllowedSportTypes(prev => {
-                const current = prev ?? []
-                if (isFull) {
-                  return removeSegmentSportSelectionKeys(current, types)
-                } else {
-                  const next = [...current]
-                  types.forEach(t => {
-                    if (!next.includes(t)) next.push(t)
-                  })
-                  return next
-                }
-              })
+              setAllowedSportTypes(prev => toggleSportCategory(prev, segType, catKey))
             }}
             onSetAll={() => {
               setSportSelectionTouched(true)
@@ -414,11 +392,7 @@ export default function SegmentEditModal({ segment: initialSegment, onClose, foc
             showDetailPicker
             onToggleSportType={sportType => {
               setSportSelectionTouched(true)
-              setAllowedSportTypes(prev => {
-                if (prev === null) return [sportType]
-                const next = prev.includes(sportType) ? prev.filter(t => t !== sportType) : [...prev, sportType]
-                return next
-              })
+              setAllowedSportTypes(prev => toggleSport(prev, sportType))
             }}
           />
         </div>

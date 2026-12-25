@@ -96,9 +96,10 @@ export function expandCategoryToSportTypes(uiKey: string, whitelist?: readonly s
   return types
 }
 
+/** Without a selection (null) all sports count. That marks a category only when it is the whole choice. */
 export function isCategoryFullyActive(uiKey: string, active: string[] | null, whitelist?: readonly string[]): boolean {
-  if (active === null) return false
   const types = expandCategoryToSportTypes(uiKey, whitelist)
+  if (active === null) return types.length > 0 && types.length === whitelist?.length
   return types.length > 0 && types.every(t => active.includes(t))
 }
 
@@ -112,9 +113,7 @@ export function isCategoryPartiallyActive(
   return types.some(t => active.includes(t)) && !types.every(t => active.includes(t))
 }
 
+/** The sports that the server accepts for a segment type. A lift has no list. */
 export function whitelistForSegmentType(segType: SegType): readonly string[] | undefined {
-  if (segType === 'wintersport' || segType === 'wassersport') {
-    return segmentEligibleSelectionKeys(segType)
-  }
-  return undefined
+  return segType === 'lift' ? undefined : segmentEligibleSelectionKeys(segType)
 }
