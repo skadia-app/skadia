@@ -384,3 +384,96 @@ $$;`, tc.code)
 		})
 	}
 }
+
+// A migration that stops with advice for the operator must carry that advice
+// in its error, on both ways a migration is applied: the start log prints
+// only this error. Hints and details that the server adds to its own errors
+// stay out: they can hold stored values or advice meant for the author of
+// the migration.
+func TestApplyMigrationReportsHintAndDetail(t *testing.T) {
+	usual := embeddedMigration{version: 2, name: "000002_synthetic_topic.up.sql"}
+	atomic := embeddedMigration{version: 2, name: "000002_activity_lift_reads.up.sql"}
+	const (
+		advised = `DO $$ BEGIN
+    RAISE EXCEPTION 'Cannot apply the synthetic change' USING
+        DETAIL = 'Table synthetic_table has a rule of its own.',
+        HINT = 'Review the rule before upgrading; nothing was changed.';
+END $$;`
+		advisedInFunction = `CREATE FUNCTION synthetic_refusal() RETURNS void LANGUAGE plpgsql AS $$ BEGIN
+    RAISE EXCEPTION 'Cannot apply the synthetic change' USING
+        DETAIL = 'Table synthetic_table has a rule of its own.',
+        HINT = 'Review the rule before upgrading; nothing was changed.';
+END $$;
+SELECT synthetic_refusal();`
+		plain = `DO $$ BEGIN RAISE EXCEPTION 'Cannot apply the synthetic change'; END $$;`
+		// Raised by the migration itself, with a row key in the detail.
+		raisedConstraint = `DO $$ BEGIN
+    RAISE foreign_key_violation USING
+        MESSAGE = 'synthetic_rows names a row that does not exist',
+        DETAIL = 'Key (id)=(synthetic-row-value) is not present.',
+        HINT = 'Review synthetic_rows before upgrading; nothing was changed.';
+END $$;`
+		duplicate = `CREATE TABLE synthetic_rows (v text UNIQUE);
+INSERT INTO synthetic_rows VALUES ('synthetic-row-value'), ('synthetic-row-value');`
+		checkOption = `CREATE TABLE synthetic_rows (v text, n int);
+CREATE VIEW synthetic_view AS SELECT v, n FROM synthetic_rows WHERE n > 5 WITH CHECK OPTION;
+INSERT INTO synthetic_view VALUES ('synthetic-row-value', 2);`
+		jsonCast = `CREATE TABLE synthetic_rows (v text);
+INSERT INTO synthetic_rows VALUES ('syntheticrowvalue');
+ALTER TABLE synthetic_rows ALTER COLUMN v TYPE json USING v::json;`
+		dependent = `CREATE TABLE synthetic_rows (v text);
+CREATE VIEW synthetic_view AS SELECT v FROM synthetic_rows;
+DROP TABLE synthetic_rows;`
+	)
+	advice := []string{
+		"Cannot apply the synthetic change", "detail: Table synthetic_table has a rule of its own.",
+		"hint: Review the rule before upgrading; nothing was changed.",
+	}
+	none := []string{"detail:", "hint:"}
+	for name, tc := range map[string]struct {
+		migration embeddedMigration
+		statement string
+		code      string
+		want      []string
+		wantNot   []string
+	}{
+		"hint and detail": {usual, advised, "P0001", advice, nil},
+		"hint and detail, version in the transaction": {atomic, advised, "P0001", advice, nil},
+		"hint and detail from a function":             {usual, advisedInFunction, "P0001", advice, nil},
+		"neither":                                     {usual, plain, "P0001", advice[:1], none},
+		"raised constraint error keeps only its hint": {usual, raisedConstraint, "23503",
+			[]string{"hint: Review synthetic_rows before upgrading; nothing was changed."},
+			[]string{"synthetic-row-value", "detail:"}},
+		// The server puts values of the offending row or input into these details.
+		"unique violation of the server": {usual, duplicate, "23505",
+			[]string{"synthetic_rows_v_key"}, append([]string{"synthetic-row-value"}, none...)},
+		"check option of a view": {usual, checkOption, "44000",
+			[]string{"synthetic_view"}, append([]string{"synthetic-row-value"}, none...)},
+		"failed conversion to JSON": {usual, jsonCast, "22P02",
+			[]string{"json"}, append([]string{"syntheticrowvalue"}, none...)},
+		// The server advises the author of the statement here, not the operator.
+		"dependent object": {usual, dependent, "2BP01", []string{"synthetic_rows"}, append([]string{"CASCADE"}, none...)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			pool, _ := privateSchemaPool(t, 4)
+			if _, err := pool.Exec(ctx, `INSERT INTO schema_migrations (version, dirty) VALUES (1, false)`); err != nil {
+				t.Fatal(err)
+			}
+			err := applyMigration(ctx, pool, tc.migration, tc.statement)
+			if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != tc.code {
+				t.Fatalf("applyMigration: %v, want the database error %s", err, tc.code)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error lacks %q: %v", want, err)
+				}
+			}
+			for _, wantNot := range tc.wantNot {
+				if strings.Contains(err.Error(), wantNot) {
+					t.Errorf("error must not contain %q: %v", wantNot, err)
+				}
+			}
+		})
+	}
+}

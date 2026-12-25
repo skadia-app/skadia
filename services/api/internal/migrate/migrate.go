@@ -290,8 +290,44 @@ func applyPendingMigration(ctx context.Context, db migrationDB, m embeddedMigrat
 	return applyMigration(ctx, db, m, statement)
 }
 
-// applyMigration runs statement as migration m and records it.
+// applyMigration runs statement as migration m and records it. Every database
+// error of a migration passes through here.
 func applyMigration(ctx context.Context, db migrationDB, m embeddedMigration, statement string) error {
+	return withMigrationAdvice(runMigration(ctx, db, m, statement))
+}
+
+// raiseRoutine is the server routine that reports an error raised with the
+// PL/pgSQL statement RAISE. Errors of the server itself name other routines.
+const raiseRoutine = "exec_stmt_raise"
+
+// withMigrationAdvice appends the hint and the detail of an error that a
+// migration raised itself to err. The text of a database error holds only its
+// message and code, and the caller logs nothing else, so the advice of a
+// migration that refuses would not reach the operator.
+//
+// Hints and details that the server adds to its own errors stay out: a detail
+// can hold stored values, and a hint advises the author of the statement. A
+// raised constraint violation keeps its detail out as well, because such a
+// detail names the offending row.
+func withMigrationAdvice(err error) error {
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	if !ok || pgErr.Routine != raiseRoutine {
+		return err
+	}
+	var advice strings.Builder
+	if pgErr.Detail != "" && !strings.HasPrefix(pgErr.Code, "23") {
+		advice.WriteString("; detail: " + pgErr.Detail)
+	}
+	if pgErr.Hint != "" {
+		advice.WriteString("; hint: " + pgErr.Hint)
+	}
+	if advice.Len() == 0 {
+		return err
+	}
+	return fmt.Errorf("%w%s", err, advice.String())
+}
+
+func runMigration(ctx context.Context, db migrationDB, m embeddedMigration, statement string) error {
 	_, topic, _ := strings.Cut(m.name, "_")
 	if topic == "activity_detail_stream.up.sql" || topic == "enrichment_status_errors.up.sql" ||
 		topic == "activity_title_settings.up.sql" || topic == "activity_measurement_reads.up.sql" ||
