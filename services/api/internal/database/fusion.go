@@ -353,9 +353,13 @@ func (db *DB) GetFusionCacheState(ctx context.Context, userID string) (FusionCac
 	return state, nil
 }
 
-// GetCachedFusionCandidates liest die gecachten Fusion-Kandidaten eines Users
-// aus fusion_candidates, angereichert mit den Aktivitäts-Metadaten beider Seiten.
-// Gibt einen leeren Slice (nie nil) zurück wenn keine Einträge vorhanden sind.
+// GetCachedFusionCandidates returns the open pairs of a user from
+// fusion_candidates with the metadata of both activities: not dismissed and not
+// in one recording group. Without any it returns an empty slice, never nil.
+//
+// The order is complete, so that a pair keeps its place between requests and the
+// limit always cuts at the same one: largest overlap, then newest tour (the later
+// start of the two), then the IDs.
 func (db *DB) GetCachedFusionCandidates(ctx context.Context, userID string, limit int) ([]FusionCandidateRow, error) {
 	activityTitleASQL := ActivityDisplayTitleSQL("a1")
 	activityTitleBSQL := ActivityDisplayTitleSQL("a2")
@@ -377,7 +381,8 @@ func (db *DB) GetCachedFusionCandidates(ctx context.Context, userID string, limi
 		LEFT JOIN recording_group_members rgm_b ON rgm_b.activity_id = fc.activity_id_b
 		WHERE fc.user_id = $1 AND fc.dismissed_at IS NULL
 		AND NOT `+fusionPairInOneGroupSQL+`
-		ORDER BY fc.overlap_percent DESC
+		ORDER BY fc.overlap_percent DESC, GREATEST(a1.started_at, a2.started_at) DESC,
+			fc.activity_id_a, fc.activity_id_b
 		LIMIT $2`,
 		userID, limit,
 	)
