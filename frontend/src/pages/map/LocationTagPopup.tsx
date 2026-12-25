@@ -40,7 +40,7 @@ export function LocationTagPopup({ selectedLocationTag, onClose }: LocationTagPo
   })
   const activityCount = selectedLocationTag.activity_count
   const coverImageBlobUrl = useAuthImage(
-    selectedLocationTag.cover_file_id ? `/api/v1/tags/${selectedLocationTag.id}/cover` : undefined,
+    selectedLocationTag.cover_file_id ? `/tags/${selectedLocationTag.id}/cover` : undefined,
   )
 
   // Location tag popup: photos and gallery state

@@ -146,3 +146,22 @@ describe('fetchMaintenanceAlerts — optional scope parameter', () => {
     expect(apiClientSpy).toHaveBeenCalledWith('/gear/maintenance-alerts?scope=shoes')
   })
 })
+
+// ── downloadGearDocument ─────────────────────────────────────────────────────
+
+describe('downloadGearDocument', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('loads the document through apiDownload', async () => {
+    const blob = new Blob(['pdf-bytes'])
+    const apiDownloadSpy = vi
+      .spyOn(clientModule, 'apiDownload')
+      .mockResolvedValue({ blob, filename: 'receipt.pdf', headers: new Headers() })
+    const { downloadGearDocument } = await import('@/api/gear')
+
+    await expect(downloadGearDocument('doc-1')).resolves.toBe(blob)
+    expect(apiDownloadSpy).toHaveBeenCalledWith('/gear/documents/doc-1/download')
+  })
+})
