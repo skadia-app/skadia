@@ -149,14 +149,7 @@ func (db *DB) ValidateObjectAccessScopeForTargetOwner(ctx context.Context, scope
 			WHERE s.id = $1
 			  AND s.owner_kind = $2
 			  AND s.owner_ref = $3
-			  AND s.revoked_at IS NULL
-			  AND EXISTS (
-			      SELECT 1
-			      FROM object_access_grants g
-			      WHERE g.access_scope_id = s.id
-			        AND g.permission = 'view'
-			        AND g.revoked_at IS NULL
-			  )
+			  AND `+openAccessScopeSQL("s", "", "")+`
 		)
 	`, scopeID, ownerKind, ownerRef).Scan(&exists); err != nil {
 		return fmt.Errorf("validate target object access scope: %w", err)
