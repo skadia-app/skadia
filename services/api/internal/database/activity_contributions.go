@@ -1,5 +1,14 @@
 package database
 
+import (
+	"context"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
+)
+
 // Several recordings can belong to one outing: the legs of a multisport
 // activity and the devices of a recording group. Each may carry something the
 // others lack, such as a tag or a summit, but the outing counts once. The view
@@ -117,4 +126,66 @@ func tagNameCountsOfContributionsSQL(user, names string) string {
         )) IS TRUE
           AND named.name = ANY(` + names + `::text[])
         GROUP BY named.name`
+}
+
+// GroupTags returns the tags that other recordings of the same outing have and
+// the activity itself lacks, one entry per tag. A multisport activity shows those
+// of its legs and of the other devices of its recording group, a second device
+// those of the primary with its legs and of the other devices. A leg shows only
+// its own, and so does the hidden source of a merge.
+//
+// If several recordings have a tag, the entry names an own leg before the primary
+// and that before the others in the order of their start.
+func (db *DB) GroupTags(ctx context.Context, userID, activityID string) ([]model.GroupTag, error) {
+	return groupTags(ctx, db.Pool, userID, activityID)
+}
+
+func groupTags(ctx context.Context, q Querier, userID, activityID string) ([]model.GroupTag, error) {
+	// The view tells which recordings belong to the outing. It would have to read
+	// the whole account to find them, so the query looks up those that can: legs of
+	// the outing, and the groups of which it or one of its legs is the primary.
+	rows, err := q.Query(ctx, `
+		WITH own AS MATERIALIZED (
+			SELECT c.outing_id FROM skadia_activity_contributions c
+			WHERE c.activity_id = $1 AND c.top_id = $1 AND c.user_id IS NOT DISTINCT FROM $2::uuid
+		), outing AS MATERIALIZED (
+			SELECT outing_id AS id FROM own
+			UNION SELECT leg.id FROM own JOIN activities leg ON leg.parent_id = own.outing_id
+		), devices AS MATERIALIZED (
+			SELECT id FROM outing
+			UNION SELECT member.activity_id
+			FROM outing
+			JOIN recording_groups grp ON grp.primary_activity_id = outing.id
+			JOIN recording_group_members member ON member.group_id = grp.id
+		), candidates AS MATERIALIZED (
+			SELECT id FROM devices
+			UNION SELECT leg.id FROM devices JOIN activities leg ON leg.parent_id = devices.id
+		)
+		SELECT tag_id, name, activity_id, source FROM (
+			SELECT DISTINCT ON (t.id) t.id::text AS tag_id, t.name, recording.id::text AS activity_id,
+			       CASE WHEN c.top_id = $1 THEN 'part' ELSE 'recording' END AS source
+			FROM own
+			CROSS JOIN candidates
+			CROSS JOIN LATERAL (
+				SELECT c.top_id FROM skadia_activity_contributions c
+				WHERE c.activity_id = candidates.id AND c.outing_id = own.outing_id AND c.user_id IS NOT DISTINCT FROM $2::uuid
+				OFFSET 0
+			) c
+			JOIN activities recording ON recording.id = candidates.id
+			JOIN activity_tags at ON at.activity_id = recording.id
+			JOIN tags t ON t.id = at.tag_id
+			WHERE recording.id <> $1
+			  AND NOT EXISTS (SELECT 1 FROM activity_tags mine WHERE mine.activity_id = $1 AND mine.tag_id = t.id)
+			ORDER BY t.id, c.top_id = $1 DESC, recording.id = own.outing_id DESC, recording.started_at, recording.id
+		) tagged
+		ORDER BY lower(name), tag_id
+	`, activityID, userID)
+	if err != nil {
+		return nil, fmt.Errorf("get tags of the other recordings: %w", err)
+	}
+	tags, err := pgx.CollectRows(rows, pgx.RowToStructByPos[model.GroupTag])
+	if err != nil {
+		return nil, fmt.Errorf("get tags of the other recordings: %w", err)
+	}
+	return tags, nil
 }

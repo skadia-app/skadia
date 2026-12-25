@@ -353,6 +353,14 @@ func checkContributionQueries(t *testing.T, q Querier, userID, tag string, outin
 				OutingsWithSQL("$1", "a.id IN (SELECT at.activity_id FROM activity_tags at WHERE at.tag_id = $2)"), userID, tag).Scan(&n)
 			return n, err
 		}},
+		{"tags of the other recordings", 1, func() (int, error) {
+			var id string
+			if err := q.QueryRow(t.Context(), `SELECT id::text FROM activities WHERE user_id = $1 AND parent_id IS NULL ORDER BY is_group_secondary DESC, id LIMIT 1`, userID).Scan(&id); err != nil {
+				return 0, err
+			}
+			tags, err := groupTags(t.Context(), q, userID, id)
+			return len(tags), err
+		}},
 		{"activities of a tag", min(outings, 50), func() (int, error) {
 			activities, err := tagActivities(t.Context(), q, tag, userID)
 			return len(activities), err
@@ -436,6 +444,8 @@ func TestContributionQueriesWithMergesAndGroups(t *testing.T) {
 			exec(`INSERT INTO recording_group_members (group_id, activity_id)
 				SELECT p.grp, m.id FROM recorded p JOIN recorded m USING (n) WHERE p.kind = 'primary' AND m.kind IN ('primary', 'secondary')`)
 			exec(`INSERT INTO activity_tags (activity_id, tag_id, assigned_by) SELECT id, $1, 'manual' FROM recorded`, tag)
+			exec(`WITH tag AS (INSERT INTO tags (user_id, name, color) VALUES ($1, 'primary only', '#333333') RETURNING id)
+				INSERT INTO activity_tags (activity_id, tag_id, assigned_by) SELECT recorded.id, tag.id, 'manual' FROM recorded, tag WHERE kind = 'primary'`, f.userID)
 			exec(`SET LOCAL session_replication_role = origin`)
 			exec(`ANALYZE activities, activity_tags`)
 			if tt.analyzeGroups {
@@ -549,4 +559,83 @@ func namesOf(activities map[string]string, ids []string) []string {
 	}
 	slices.Sort(names)
 	return names
+}
+
+// Each recording shows the tags the others have, once, and a leg only its own.
+func TestGroupTags(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	seed := testdb.SeedRecordingGroups(t, db.Pool)
+	id := seed.Activities
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := db.Pool.Exec(t.Context(), sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assign := func(tag string, activities ...string) {
+		t.Helper()
+		for _, activity := range activities {
+			exec(`INSERT INTO activity_tags (activity_id, tag_id, assigned_by) VALUES ($1, $2, 'manual')`, id[activity], seed.Tags[tag])
+		}
+	}
+	check := func(user string, want map[string]string) {
+		t.Helper()
+		for activity, want := range want {
+			tags, err := db.GroupTags(t.Context(), user, id[activity])
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, tag := range tags {
+				if tag.TagID != seed.Tags[tag.Name] {
+					t.Errorf("%s: tag %s has the id of another", activity, tag.Name)
+				}
+				got = append(got, fmt.Sprintf("%s (%s %s)", tag.Name, tag.Source, strings.Join(namesOf(id, []string{tag.ActivityID}), "")))
+			}
+			if got := strings.Join(got, ", "); got != want {
+				t.Errorf("%s: %q, want %q", activity, got, want)
+			}
+		}
+	}
+	check(seed.UserID, map[string]string{
+		"pair":             "second (recording pair second)",
+		"pair second":      "",
+		"repeat":           "",
+		"fused":            "", // the tag of a merged source is gone
+		"fused source 1":   "",
+		"fused source 2":   "",
+		"excluded":         "second (recording excluded second)",
+		"triathlon":        "brick (part triathlon run), second (recording triathlon second)",
+		"triathlon run":    "",
+		"triathlon bike":   "",
+		"triathlon second": "brick (recording triathlon run)",
+		"lone":             "lone (recording lone second)",
+		"source":           "",
+		"source result":    "",
+	})
+	check(seed.OtherID, map[string]string{"pair": "", "triathlon": "", "other ride": ""})
+
+	// Several recordings have the tag: an own leg goes first, then the primary.
+	assign("lone", "triathlon second", "triathlon run")
+	assign("dropped", "triathlon", "triathlon bike", "source")
+	check(seed.UserID, map[string]string{
+		"triathlon":        "brick (part triathlon run), lone (part triathlon run), second (recording triathlon second)",
+		"triathlon second": "brick (recording triathlon run), dropped (recording triathlon)",
+		"triathlon swim":   "",
+		"source result":    "dropped (recording source)", // visible, as it is in the group
+	})
+	// A tag assigned to the activity as well is its own.
+	assign("second", "pair")
+	check(seed.UserID, map[string]string{"pair": "", "pair second": ""})
+	exec(`DELETE FROM activity_tags WHERE activity_id = $1 AND tag_id = $2`, id["pair"], seed.Tags["second"])
+	check(seed.UserID, map[string]string{"pair": "second (recording pair second)"})
+
+	if err := db.SetRecordingGroupPrimary(t.Context(), seed.UserID, seed.Groups["pair"], id["pair second"]); err != nil {
+		t.Fatal(err)
+	}
+	check(seed.UserID, map[string]string{"pair": "second (recording pair second)", "pair second": ""})
+	if err := db.DissolveRecordingGroup(t.Context(), seed.UserID, seed.Groups["pair"]); err != nil {
+		t.Fatal(err)
+	}
+	check(seed.UserID, map[string]string{"pair": "", "pair second": ""})
 }

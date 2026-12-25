@@ -4093,7 +4093,9 @@
     "searchPlaceholder": "Cerca o crea tag...",
     "create": "Crea “{{tag}}”",
     "empty": "Nessun tag trovato",
-    "remove": "Rimuovi {{tag}}"
+    "remove": "Rimuovi {{tag}}",
+    "fromRecording": "{{tag}}: da un'altra registrazione",
+    "fromPart": "{{tag}}: da una parte di questa attività"
   },
   "tagFilter": {
     "title": "Tag",
@@ -4173,7 +4175,8 @@
       "searchPlaceholder": "Cerca o crea tag...",
       "create": "Crea",
       "remove": "Rimuovi {{tag}}",
-      "removeDisablesModifier": "Rimuovi {{tag}} (disattiva {{modifier}})"
+      "removeDisablesModifier": "Rimuovi {{tag}} (disattiva {{modifier}})",
+      "foreignHint": "I tag tratteggiati appartengono a un'altra registrazione o a una parte. Puoi rimuoverli lì."
     },
     "rpe": {
       "notSet": "Non impostato",

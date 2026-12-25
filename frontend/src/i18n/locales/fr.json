@@ -4093,7 +4093,9 @@
     "searchPlaceholder": "Rechercher ou créer un tag...",
     "create": "Créer « {{tag}} »",
     "empty": "Aucun tag trouvé",
-    "remove": "Supprimer {{tag}}"
+    "remove": "Supprimer {{tag}}",
+    "fromRecording": "{{tag}} : d'un autre enregistrement",
+    "fromPart": "{{tag}} : d'une partie de cette activité"
   },
   "tagFilter": {
     "title": "Tags",
@@ -4173,7 +4175,8 @@
       "searchPlaceholder": "Rechercher ou créer un tag...",
       "create": "Créer",
       "remove": "Supprimer {{tag}}",
-      "removeDisablesModifier": "Supprimer {{tag}} (désactive {{modifier}})"
+      "removeDisablesModifier": "Supprimer {{tag}} (désactive {{modifier}})",
+      "foreignHint": "Les tags en pointillés appartiennent à un autre enregistrement ou à une partie. Tu peux les supprimer là-bas."
     },
     "rpe": {
       "notSet": "Non défini",

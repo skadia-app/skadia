@@ -349,6 +349,22 @@ type Activity struct {
 	// FusionSourceCount is how many distinct merged activities reference this activity as a source.
 	// Drives the Cross-Fusion badge. Elided when 0 (non-source activities).
 	FusionSourceCount int `json:"fusion_source_count,omitempty"`
+
+	// GroupTags are the tags of the other recordings of the same outing that this
+	// one lacks. Only GET and PATCH of a single activity return them, as an array
+	// that can be empty; nil means not read.
+	GroupTags []GroupTag `json:"group_tags,omitzero"`
+}
+
+// GroupTag is a tag that another recording of the same outing has.
+type GroupTag struct {
+	TagID string `json:"tag_id"`
+	Name  string `json:"name"`
+	// ActivityID is the recording with the tag.
+	ActivityID string `json:"activity_id"`
+	// Source is part for a leg of the activity itself, and recording for another
+	// device of its recording group or a leg of that.
+	Source string `json:"source"`
 }
 
 // FusionMembershipResponse is the API-facing projection of a fusion membership row.

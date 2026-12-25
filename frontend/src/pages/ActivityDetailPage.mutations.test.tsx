@@ -5,7 +5,7 @@ import type { ReactNode } from 'react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { Activity } from '@/api/types'
+import type { Activity, GroupTag } from '@/api/types'
 import type { Capabilities } from '@/api/routes'
 import { ToastProvider } from '@/lib/toast'
 
@@ -137,7 +137,16 @@ vi.mock('@/components/activity/RadarSummary', () => ({ RadarSummary: () => null 
 vi.mock('@/components/activity/RadarDensityChart', () => ({ RadarDensityChart: () => null }))
 vi.mock('@/components/activity/SensorList', () => ({ SensorList: () => null }))
 vi.mock('@/components/activity/TrackMap', () => ({ default: () => null }))
-vi.mock('@/components/activity/TagsBadges', () => ({ default: () => null }))
+vi.mock('@/components/activity/TagsBadges', async () => {
+  const { default: GroupTagBadges } = await vi.importActual<typeof import('@/components/activity/GroupTagBadges')>(
+    '@/components/activity/GroupTagBadges',
+  )
+  return {
+    default: ({ groupTags }: { groupTags?: GroupTag[] }) => (
+      <GroupTagBadges groupTags={groupTags} allTags={undefined} linked />
+    ),
+  }
+})
 vi.mock('@/components/activity/ZoneDistributionChart', () => ({ default: () => null }))
 vi.mock('@/components/activity/HealthContextCards', () => ({ HealthContextCards: () => null }))
 vi.mock('@/components/track-summary/StatsRow', () => ({ default: () => null }))
@@ -306,6 +315,29 @@ describe('ActivityDetailPage', () => {
         headers: { 'Content-Type': 'application/json' },
       })
     })
+  })
+
+  it('follows the tag of another recording back to the one it was opened with', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+    const others = { 'act-1': 'act-2', 'act-2': 'act-1' }
+    queryClient.setQueryData(['recording-group', 'group-1'], {
+      id: 'group-1',
+      members: Object.keys(others).map(activity_id => ({ activity_id, source_device: activity_id })),
+    })
+    for (const [id, other] of Object.entries(others)) {
+      queryClient.setQueryData(['activity', id], {
+        ...makeActivity(),
+        id,
+        recording_group_id: 'group-1',
+        group_tags: [{ tag_id: 'tag', name: `only at ${other}`, activity_id: other, source: 'recording' }],
+      })
+      queryClient.setQueryData(['activity-streams', id], [])
+    }
+    render(<ActivityDetailPage />, { wrapper: wrapper(queryClient) })
+    fireEvent.click(screen.getByRole('button', { name: 'act-2' }))
+    fireEvent.click(await screen.findByRole('link', { name: /only at act-1/ }))
+    expect(await screen.findByRole('link', { name: /only at act-2/ })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /only at act-1/ })).not.toBeInTheDocument()
   })
 
   it('clears the pinned climb when switching between cached recordings', () => {

@@ -198,7 +198,8 @@ func (h *Handler) GetActivity(w http.ResponseWriter, r *http.Request) {
 }
 
 // addRelatedRecordings adds what the answers with a single activity say about its
-// merges. If a read fails, the answer lacks that part.
+// other recordings: merges and the tags of the group. If a read fails, the answer
+// lacks that part.
 func (h *Handler) addRelatedRecordings(ctx context.Context, activity *model.Activity) {
 	if memberships, err := h.DB.GetFusionMembershipsForMerged(ctx, activity.ID); err == nil {
 		for _, m := range memberships {
@@ -212,6 +213,11 @@ func (h *Handler) addRelatedRecordings(ctx context.Context, activity *model.Acti
 		activity.FusionSourceCount = count
 	} else {
 		slog.Warn("activity detail: count fusion source memberships failed", "id", activity.ID, "error", err)
+	}
+	if tags, err := h.DB.GroupTags(ctx, activity.UserID, activity.ID); err == nil {
+		activity.GroupTags = tags
+	} else {
+		slog.Warn("activity detail: get tags of the other recordings failed", "id", activity.ID, "error", err)
 	}
 }
 

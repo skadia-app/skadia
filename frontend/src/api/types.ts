@@ -75,6 +75,16 @@ export interface FusionMembership {
   field_key: string
 }
 
+/** A tag that another recording of the same activity has. */
+export interface GroupTag {
+  tag_id: string
+  name: string
+  /** The recording with the tag. */
+  activity_id: string
+  /** `part` is a leg of the activity itself, `recording` another device or a leg of that. */
+  source: 'recording' | 'part'
+}
+
 /**
  * The values of the legs of a multisport activity that count in statistics, lifts
  * included. They differ from its own if a leg is left out. `count` is 0 if none counts.
@@ -131,6 +141,8 @@ export interface Activity {
   trimp?: number | null
   is_indoor: boolean
   tags: string[]
+  /** Tags of the other recordings that this one lacks. Only the detail has them; without the field they are unknown. */
+  group_tags?: GroupTag[]
   visibility: Visibility
   hide_map?: boolean
   data_visibility?: DataVisibility | null

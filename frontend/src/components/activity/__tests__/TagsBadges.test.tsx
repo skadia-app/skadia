@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom'
+import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import TagsBadges from '../TagsBadges'
 import { assignActivitiesToTag, createTag, fetchTags, unassignActivitiesFromTag, type Tag } from '@/api/tags'
@@ -15,7 +16,7 @@ vi.mock('@/api/tags', () => ({
 }))
 
 vi.mock('@/api/activities', () => ({
-  updateActivity: vi.fn(async () => ({ id: 'act-1', tags: ['Neu'] })),
+  updateActivity: vi.fn(async () => ({ id: 'act-1', tags: ['Neu'], group_tags: [] })),
 }))
 
 vi.mock('../CommuteModal', () => ({
@@ -33,7 +34,9 @@ function renderTags(
 ) {
   return render(
     <QueryClientProvider client={client}>
-      <TagsBadges tags={tags} activityId="act-1" {...extraProps} />
+      <MemoryRouter>
+        <TagsBadges tags={tags} activityId="act-1" {...extraProps} />
+      </MemoryRouter>
     </QueryClientProvider>,
   )
 }
@@ -251,5 +254,30 @@ describe('TagsBadges', () => {
     await waitFor(() => {
       expect(updateActivity).toHaveBeenCalledWith('act-1', { tags: ['SecondOrphan'] })
     })
+  })
+
+  it('leads from the tags of other recordings to them and offers no removal, but can add them', async () => {
+    vi.mocked(fetchTags).mockResolvedValue([
+      { id: 't-own', name: 'Tour', color: '#10b981', activity_count: 2 },
+      { id: 't-race', name: 'Rennen', color: '#dc2626', is_system: true, system_code: 'race', activity_count: 1 },
+    ] as Tag[])
+    renderTags(['Tour'], {
+      groupTags: [
+        { tag_id: 't-race', name: 'Rennen', activity_id: 'second-device', source: 'recording' },
+        { tag_id: 't-gone', name: 'Koppeltraining', activity_id: 'run-leg', source: 'part' },
+      ],
+    })
+
+    const race = await screen.findByRole('link', { name: 'Wettkampf: aus einer anderen Aufzeichnung' })
+    expect(race).toHaveAttribute('href', '/activities/second-device')
+    expect(screen.getByRole('link', { name: 'Koppeltraining: aus einem Teil dieser Aktivität' })).toHaveAttribute(
+      'href',
+      '/activities/run-leg',
+    )
+    expect(screen.getAllByRole('button', { name: /entfernen/ })).toHaveLength(1)
+
+    fireEvent.click(screen.getByTitle('Tag hinzufügen'))
+    fireEvent.click(screen.getByRole('button', { name: /Wettkampf/ }))
+    await waitFor(() => expect(assignActivitiesToTag).toHaveBeenCalledWith('t-race', ['act-1']))
   })
 })

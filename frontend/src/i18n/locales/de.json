@@ -4093,7 +4093,9 @@
     "searchPlaceholder": "Tag suchen oder erstellen...",
     "create": "„{{tag}}“ erstellen",
     "empty": "Keine Tags gefunden",
-    "remove": "{{tag}} entfernen"
+    "remove": "{{tag}} entfernen",
+    "fromRecording": "{{tag}}: aus einer anderen Aufzeichnung",
+    "fromPart": "{{tag}}: aus einem Teil dieser Aktivität"
   },
   "tagFilter": {
     "title": "Tags",
@@ -4173,7 +4175,8 @@
       "searchPlaceholder": "Tag suchen oder erstellen...",
       "create": "Erstellen",
       "remove": "{{tag}} entfernen",
-      "removeDisablesModifier": "{{tag}} entfernen (setzt {{modifier}} aus)"
+      "removeDisablesModifier": "{{tag}} entfernen (setzt {{modifier}} aus)",
+      "foreignHint": "Gestrichelte Tags gehören zu einer anderen Aufzeichnung oder einem Teil. Dort kannst du sie entfernen."
     },
     "rpe": {
       "notSet": "Nicht gesetzt",

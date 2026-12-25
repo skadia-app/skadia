@@ -17,6 +17,7 @@ function renderDeletion(response: object, ids = ['activity-a', 'activity-b']) {
   vi.stubGlobal('fetch', fetch)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   client.setQueryData(['activity', ids[0]], { id: ids[0] })
+  client.setQueryData(['activity', 'other-recording'], { id: 'other-recording' })
   client.setQueryData(['lifetime-stats', 'x'], {})
   const onDeleted = vi.fn()
   function Harness() {
@@ -58,6 +59,8 @@ describe('DeleteConfirmModal', () => {
     await waitFor(() => expect(onDeleted).toHaveBeenCalledOnce())
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(client.getQueryState(['lifetime-stats', 'x'])?.isInvalidated).toBe(true)
+    // It may show tags of the deleted activities.
+    expect(client.getQueryState(['activity', 'other-recording'])?.isInvalidated).toBe(true)
   })
 
   it('keeps single deletion successful without a bulk response', async () => {

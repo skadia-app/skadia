@@ -12,6 +12,7 @@ import { assignActivitiesToTag, createTag, fetchTags, unassignActivitiesFromTag,
 import type { Activity } from '@/api/types'
 import { ModalShell } from '@/components/ui/ModalShell'
 import Toggle from '@/components/Toggle'
+import GroupTagBadges from './GroupTagBadges'
 import SportTuplePicker from './SportTuplePicker'
 import ActivityQuickEditMiniMap, { trackCoordsFromStreams } from './ActivityQuickEditMiniMap'
 import {
@@ -299,6 +300,14 @@ export default function ActivityQuickEditModal({
         (tagObj ? displayTagName(tagObj, t).toLowerCase() === tagSearchLower : false)
       )
     })
+  // A tag that is added here is about to become one of its own.
+  const groupTags = (baseActivity.group_tags ?? []).filter(
+    groupTag =>
+      !draft.tags.some(name => {
+        const tag = resolveTagByIdOrName(allTags, draft.tagIds?.[name], name)
+        return tag?.id ? tag.id === groupTag.tag_id : name === groupTag.name
+      }),
+  )
   const recordingDeviceName = baseActivity.recording_device_name || baseActivity.source_device
   const locationText = activityPlaceText(baseActivity)
   const hasMapContext = Boolean(baseActivity.sunrise_at || baseActivity.sunset_at || locationText)
@@ -511,6 +520,16 @@ export default function ActivityQuickEditModal({
                     <span className="text-sm text-neutral-400">{t('activityQuickEdit.tags.empty')}</span>
                   )}
                 </div>
+                {groupTags.length > 0 && (
+                  <div className="mb-3">
+                    <div className="flex flex-wrap gap-2">
+                      <GroupTagBadges groupTags={groupTags} allTags={allTags} />
+                    </div>
+                    <p className="mt-1.5 text-xs text-neutral-500 dark:text-neutral-400">
+                      {t('activityQuickEdit.tags.foreignHint')}
+                    </p>
+                  </div>
+                )}
                 <div className="flex gap-2">
                   <input
                     value={tagSearch}

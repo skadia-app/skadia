@@ -111,6 +111,15 @@ describe('invalidateQueriesForCompletedJob', () => {
     },
   )
 
+  it('loads other cached activities again when they are opened after a recompute', () => {
+    const queryClient = new QueryClient()
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+    queryClient.setQueryData(['activity', 'other-recording'], {})
+    invalidateQueriesForCompletedJob(queryClient, makeJob({ entity_id: 'activity-1' }))
+    expect(queryClient.getQueryState(['activity', 'other-recording'])?.isInvalidated).toBe(true)
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity'], refetchType: 'none' })
+  })
+
   it('invalidates activity and lift candidate lookups after lift recomputes', async () => {
     const queryClient = new QueryClient()
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')

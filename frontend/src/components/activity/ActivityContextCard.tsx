@@ -233,6 +233,7 @@ export default function ActivityContextCard({
           {sectionTitle(t('activityContext.tags'))}
           <TagsBadges
             tags={activity.tags}
+            groupTags={activity.group_tags}
             activityId={activity.id}
             isVirtual={activity.is_virtual}
             commuteContext={commuteContext}
