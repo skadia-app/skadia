@@ -3,7 +3,6 @@ package handler
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -14,7 +13,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -189,29 +187,28 @@ func TestCombinedTrackReads_RequiresIdentity(t *testing.T) {
 	requireCombinedTrackProblem(t, rec, http.StatusUnauthorized, "")
 }
 
-// The synthetic test connection can fail a track statement on the same
-// server transaction. No schema or privileges are changed.
+// combinedTrackStatement accepts the statement that reads one child's track.
+func combinedTrackStatement(activityID string) func(string, []any) bool {
+	return func(sql string, args []any) bool {
+		return strings.Contains(sql, "ST_AsGeoJSON(track_full)") && len(args) > 0 && args[0] == activityID
+	}
+}
+
+// combinedTrackReadFault cancels the child list or a transaction control
+// statement. track, when set, also fails one child's track on the server.
 type combinedTrackReadFault struct {
-	activityID    string
+	track         *testdb.FailStatement
 	childList     bool
 	controlSQL    string
 	controlCalled bool
 	called        bool
-	serverErr     error
-	txStatus      byte
 }
 
 func (trace *combinedTrackReadFault) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	optionalTrack := strings.Contains(data.SQL, "ST_AsGeoJSON(track_full)") && len(data.Args) > 0 && data.Args[0] == trace.activityID
-	childList := trace.childList && (strings.Contains(data.SQL, "WHERE a.parent_id = $1") || strings.Contains(data.SQL, "WHERE parent_id = $1"))
-	if optionalTrack {
-		// Use the low-level connection to avoid re-entering the query tracer.
-		// Drain ReadyForQuery so TxStatus reflects PostgreSQL's failed state.
-		pg := conn.PgConn()
-		_, trace.serverErr = pg.Exec(ctx, "SELECT 1 / 0").ReadAll()
-		trace.txStatus = pg.TxStatus()
-		trace.called = true
+	if trace.track != nil {
+		ctx = trace.track.TraceQueryStart(ctx, conn, data)
 	}
+	childList := trace.childList && (strings.Contains(data.SQL, "WHERE a.parent_id = $1") || strings.Contains(data.SQL, "WHERE parent_id = $1"))
 	control := trace.controlSQL != "" && strings.HasPrefix(data.SQL, trace.controlSQL)
 	if control {
 		trace.controlCalled = true
@@ -264,7 +261,7 @@ func TestCombinedTrackReads_SkipsFailedTrack(t *testing.T) {
 		t.Run("transaction error "+control, func(t *testing.T) {
 			trace := &combinedTrackReadFault{controlSQL: control}
 			if control == "rollback to savepoint " {
-				trace.activityID = children[0]
+				trace.track = &testdb.FailStatement{Match: combinedTrackStatement(children[0])}
 			}
 			requireCombinedTrackProblem(t, request(t, trace), 500, "failed to load child activities")
 			if !trace.controlCalled {
@@ -272,12 +269,9 @@ func TestCombinedTrackReads_SkipsFailedTrack(t *testing.T) {
 			}
 		})
 	}
-	trace := &combinedTrackReadFault{activityID: children[0]}
+	trace := &combinedTrackReadFault{track: &testdb.FailStatement{Match: combinedTrackStatement(children[0])}}
 	rec := request(t, trace)
-	var pgErr *pgconn.PgError
-	if !errors.As(trace.serverErr, &pgErr) || pgErr.Code != "22012" || trace.txStatus != 'E' {
-		t.Fatalf("expected a server division-by-zero in the transaction, got %v and transaction status %q", trace.serverErr, trace.txStatus)
-	}
+	trace.track.Require(t)
 	var got struct {
 		Features []struct {
 			Properties struct {
@@ -286,8 +280,8 @@ func TestCombinedTrackReads_SkipsFailedTrack(t *testing.T) {
 			} `json:"properties"`
 		} `json:"features"`
 	}
-	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &got) != nil || len(got.Features) != 1 || got.Features[0].Properties.ActivityID != children[1] || got.Features[0].Properties.ChildIndex != 1 || !trace.called {
-		t.Fatalf("want second child only after failed first track, got %d: %s (trace=%v)", rec.Code, rec.Body, trace.called)
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &got) != nil || len(got.Features) != 1 || got.Features[0].Properties.ActivityID != children[1] || got.Features[0].Properties.ChildIndex != 1 {
+		t.Fatalf("want second child only after failed first track, got %d: %s", rec.Code, rec.Body)
 	}
 }
 

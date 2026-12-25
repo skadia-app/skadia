@@ -3,7 +3,6 @@ package handler
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -15,7 +14,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -240,36 +238,24 @@ func TestChildrenAccountTitlesAndFusion(t *testing.T) {
 	})
 }
 
-// Fail one statement on the synthetic test connection, without changing
-// schemas or permissions. The connection is left in PostgreSQL's failed
-// transaction state so optional reads must actually restore their savepoint.
-type childrenAccountFault struct {
-	part      string
-	called    bool
-	serverErr error
-	status    byte
-}
-
-func (trace *childrenAccountFault) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	sql := strings.Join(strings.Fields(strings.ToLower(data.SQL)), "")
-	part := ""
-	if strings.Contains(sql, "activity_fusion_memberships") {
-		part = "memberships"
-		if strings.Contains(sql, "count(distinct") {
-			part = "counts"
+// childrenAccountStatement accepts the statement that reads one part of the
+// children response. Optional reads must restore their savepoint after it
+// failed on the server.
+func childrenAccountStatement(part string) func(string, []any) bool {
+	return func(statement string, _ []any) bool {
+		sql := strings.Join(strings.Fields(strings.ToLower(statement)), "")
+		got := ""
+		if strings.Contains(sql, "activity_fusion_memberships") {
+			got = "memberships"
+			if strings.Contains(sql, "count(distinct") {
+				got = "counts"
+			}
+		} else if strings.Contains(sql, "title_auto") && strings.Contains(sql, "parent_id") && strings.Contains(sql, "orderby") {
+			got = "children"
 		}
-	} else if strings.Contains(sql, "title_auto") && strings.Contains(sql, "parent_id") && strings.Contains(sql, "orderby") {
-		part = "children"
+		return got == part
 	}
-	if !trace.called && part == trace.part {
-		trace.called = true
-		_, trace.serverErr = conn.PgConn().Exec(ctx, "SELECT 1 / 0").ReadAll()
-		trace.status = conn.PgConn().TxStatus()
-	}
-	return ctx
 }
-
-func (*childrenAccountFault) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 func TestChildrenAccountReadFailures(t *testing.T) {
 	fixture := testdb.Open(t)
@@ -282,15 +268,12 @@ func TestChildrenAccountReadFailures(t *testing.T) {
 	childrenAccountModes(t, fixture, func(t *testing.T, cfg *pgxpool.Config) {
 		for _, part := range []string{"children", "memberships", "counts"} {
 			t.Run(part, func(t *testing.T) {
-				trace := &childrenAccountFault{part: part}
+				trace := &testdb.FailStatement{Match: childrenAccountStatement(part)}
 				faultCfg := cfg.Copy()
 				faultCfg.ConnConfig.Tracer = trace
 				router := childrenAccountRouter(childrenAccountPool(t, faultCfg))
 				rec := childrenAccountGET(t, router, account, parent)
-				var pgErr *pgconn.PgError
-				if !trace.called || !errors.As(trace.serverErr, &pgErr) || pgErr.Code != "22012" || trace.status != 'E' {
-					t.Fatalf("expected injected transaction failure: called=%v status=%c error=%v", trace.called, trace.status, trace.serverErr)
-				}
+				trace.Require(t)
 				if part == "children" {
 					childrenAccountProblem(t, rec, http.StatusInternalServerError, "failed to get child activities")
 				} else {
