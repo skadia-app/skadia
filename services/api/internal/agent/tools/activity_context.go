@@ -515,7 +515,7 @@ func buildActivityTerrainSummarySQL(userID string, args queryActivityTerrainSumm
 		criteria.ActivityIDs = []string{parsed.String()}
 		criteria.AllHistory = true
 	}
-	plan, err := buildActivitySelectionPlan(userID, criteria, now)
+	plan, err := buildActivitySelectionPlan(userID, criteria, now, ownTags)
 	if err != nil {
 		return "", nil, nil, err
 	}

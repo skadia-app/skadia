@@ -126,7 +126,7 @@ func TestBuildQueryActivitiesSQLSupportsDateMaxDistanceAndTag(t *testing.T) {
 		"a.started_at >= $2",
 		"a.started_at < $3",
 		"a.distance_m <= $4",
-		"at.activity_id = a.id AND t.user_id = a.user_id AND lower(t.name) = lower($5)",
+		"t.user_id = $1 AND lower(t.name) = lower($5)",
 	} {
 		if !strings.Contains(sql, want) {
 			t.Fatalf("query SQL missing %q:\n%s", want, sql)
@@ -145,7 +145,7 @@ func TestBuildQueryActivitiesSQLSupportsDateMaxDistanceAndTag(t *testing.T) {
 }
 
 func TestActivitySelectionDefaultsToBoundedRecentWindow(t *testing.T) {
-	plan, err := buildActivitySelectionPlan("user-1", activitySelectionCriteria{SportType: "running"}, time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC))
+	plan, err := buildActivitySelectionPlan("user-1", activitySelectionCriteria{SportType: "running"}, time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC), ownTags)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func TestActivitySelectionResolvesNaturalSportQuery(t *testing.T) {
 	plan, err := buildActivitySelectionPlan("user-1", activitySelectionCriteria{
 		SportQuery: "last swim",
 		Days:       new(365),
-	}, time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC))
+	}, time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC), ownTags)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +217,7 @@ func TestActivitySelectionRejectsConflictingNaturalSportQuery(t *testing.T) {
 		SportQuery: "last swim",
 		SportType:  "running",
 		Days:       new(365),
-	}, time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC))
+	}, time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC), ownTags)
 	if err == nil || !strings.Contains(err.Error(), "resolves to sport_type") {
 		t.Fatalf("err = %v, want sport_query conflict", err)
 	}
@@ -747,7 +747,7 @@ func TestAssistantSelectsVisibleActivities(t *testing.T) {
 	sql, _, err := buildQueryActivitiesSQL("user-1", queryActivitiesArgs{}, now)
 	_, where, _ := strings.Cut(sql, "FROM activities a WHERE")
 	check("search", where, err)
-	plan, err := buildActivitySelectionPlan("user-1", activitySelectionCriteria{}, now)
+	plan, err := buildActivitySelectionPlan("user-1", activitySelectionCriteria{}, now, ownTags)
 	if err != nil {
 		t.Fatal(err)
 	}

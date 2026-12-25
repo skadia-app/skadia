@@ -47,6 +47,34 @@ func contributionsSQL(area CountingArea, user string) string {
     )`
 }
 
+// recordingsOfOutingsSQL returns a query for all recordings of the user with their
+// outings, activity_id and outing_id, also those that do not count anywhere. user
+// is the parameter of the query with the id of the user.
+func recordingsOfOutingsSQL(user string) string {
+	return `SELECT activity_id, outing_id FROM skadia_activity_contributions WHERE user_id = ` + user
+}
+
+// outingsOfRecordingsSQL returns a query for the outings of which at least one
+// recording meets the condition on its activity row a. recordings names a table
+// with the rows of recordingsOfOutingsSQL.
+//
+// Both sets and those within the condition are read once and looked up for each
+// row. IS TRUE keeps the planner from joining them, as it might compare every
+// recording with every other then, see contributionsSQL.
+func outingsOfRecordingsSQL(recordings, user, condition string) string {
+	return `SELECT r.outing_id FROM ` + recordings + ` r
+        WHERE (r.activity_id IN (SELECT a.id FROM activities a WHERE a.user_id = ` + user + ` AND (` + condition + `) IS TRUE)) IS TRUE`
+}
+
+// OutingsWithSQL is the condition that an activity stands for an outing of which
+// at least one recording meets the condition on its activity row a: itself, a leg
+// or another device of a recording group. OutingFilter.Any has the same rule. user
+// is the parameter of the query with the id of the user. The activity row must be
+// aliased as a.
+func OutingsWithSQL(user, condition string) string {
+	return `(a.id IN (` + outingsOfRecordingsSQL("("+recordingsOfOutingsSQL(user)+")", user, condition) + `)) IS TRUE`
+}
+
 // TagActivityCountsSQL returns a query for the number of activities with a tag:
 // tag_id and activity_count, without the tags that have none. A tag at any
 // recording is a tag of the outing, also at one that is itself left out of the

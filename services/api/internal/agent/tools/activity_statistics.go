@@ -94,7 +94,7 @@ func activityOutingFilter(area database.CountingArea, criteria activitySelection
 		filter.Gear([]uuid.UUID{gearID})
 	}
 	if criteria.TagName != "" {
-		filter.Any("a.id IN (SELECT at.activity_id FROM activity_tags at JOIN tags t ON t.id = at.tag_id WHERE t.user_id = $1 AND lower(t.name) = lower(" + filter.Arg(criteria.TagName) + "))")
+		filter.Any(taggedActivitySQL(filter.Arg(criteria.TagName)))
 	}
 	return filter, activitySelectionCriteriaResponse(criteria, defaultDaysApplied), nil
 }

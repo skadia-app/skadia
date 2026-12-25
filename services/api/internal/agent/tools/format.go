@@ -65,6 +65,9 @@ func formatActivityCompact(row map[string]any) map[string]any {
 	if boolValue(row["excluded_from_stats"]) {
 		result["excluded_from_stats"] = true
 	}
+	if boolValue(row["tag_only_at_other_recording"]) {
+		result["tag_only_at_other_recording"] = true
+	}
 
 	if row["sport_type"] == "running" || row["sport_type"] == "hiking" || row["sport_type"] == "walking" {
 		if speed > 0 {

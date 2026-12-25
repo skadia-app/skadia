@@ -341,6 +341,18 @@ func checkContributionQueries(t *testing.T, q Querier, userID, tag string, outin
 				SELECT activity_count FROM matches JOIN counts ON tag_id = id`, userID).Scan(&n)
 			return n, err
 		}},
+		{"outings by two filters", outings, func() (n int, err error) {
+			var filter OutingFilter
+			filter.Any("a.id IN (SELECT at.activity_id FROM activity_tags at WHERE at.tag_id = " + filter.Arg(tag) + ")")
+			filter.None("a.is_commute")
+			err = q.QueryRow(t.Context(), `WITH `+CountedOutingsSQL(CountingTotals, filter)+` SELECT count(*) FROM outings`, filter.QueryArgs(userID)...).Scan(&n)
+			return n, err
+		}},
+		{"activities found by a tag", outings, func() (n int, err error) {
+			err = q.QueryRow(t.Context(), `SELECT count(*) FROM activities a WHERE a.user_id = $1 AND `+
+				OutingsWithSQL("$1", "a.id IN (SELECT at.activity_id FROM activity_tags at WHERE at.tag_id = $2)"), userID, tag).Scan(&n)
+			return n, err
+		}},
 		{"activities of a tag", min(outings, 50), func() (int, error) {
 			activities, err := tagActivities(t.Context(), q, tag, userID)
 			return len(activities), err
@@ -349,28 +361,33 @@ func checkContributionQueries(t *testing.T, q Querier, userID, tag string, outin
 		if slices.Contains(skip, query.name) {
 			continue
 		}
-		fastest := time.Duration(0)
-		for range 3 {
-			start := time.Now()
-			n, err := query.run()
-			took := time.Since(start)
-			if err != nil {
-				t.Fatalf("%s: %v after %v", query.name, err, took)
-			}
-			if n != query.want {
-				t.Fatalf("%s: %d, want %d", query.name, n, query.want)
-			}
-			if fastest == 0 || took < fastest {
-				fastest = took
-			}
-			if took < limit {
-				break
-			}
+		checkFastQuery(t, query.name, query.want, limit, query.run)
+	}
+}
+
+// checkFastQuery compares the number a query returns. The fastest of three runs
+// has to stay below the limit.
+func checkFastQuery(t *testing.T, name string, want int, limit time.Duration, run func() (int, error)) {
+	t.Helper()
+	fastest := time.Duration(0)
+	for range 3 {
+		start := time.Now()
+		n, err := run()
+		took := time.Since(start)
+		if err != nil {
+			t.Fatalf("%s: %v after %v", name, err, took)
 		}
-		if fastest >= limit {
-			t.Errorf("%s took %v, want less than %v", query.name, fastest, limit)
+		if n != want {
+			t.Fatalf("%s: %d, want %d", name, n, want)
+		}
+		if fastest == 0 || took < fastest {
+			fastest = took
+		}
+		if took < limit {
+			return
 		}
 	}
+	t.Errorf("%s took %v, want less than %v", name, fastest, limit)
 }
 
 // Merges and groups make the plans harder than single activities. The planner
@@ -442,4 +459,94 @@ func TestContributionQueriesWithMergesAndGroups(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The statistics find an outing by what any of its recordings has, also another
+// device of a recording group, but its values stay those of the primary. The
+// recordings are those of testdb.SeedRecordingGroups.
+func TestOutingFiltersReadAllRecordings(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	seed := testdb.SeedRecordingGroups(t, db.Pool)
+	id := seed.Activities
+	for _, change := range []struct {
+		set  string
+		name string
+	}{
+		{"elapsed_time_s = 7200, moving_time_s = 6600, title = 'Morning'", "pair"},
+		{"elapsed_time_s = 7300, moving_time_s = 6700, title = 'Evening', is_commute = true, visited_country_codes = '{CH}'", "pair second"},
+		{"title = 'Evening', visited_country_codes = '{CH}'", "excluded second"},
+		{"title = 'Evening'", "fused source 1"},
+	} {
+		if _, err := db.Pool.Exec(t.Context(), `UPDATE activities SET `+change.set+` WHERE id = $1`, id[change.name]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tagged := func(f *OutingFilter, tag string) string {
+		return "a.id IN (SELECT at.activity_id FROM activity_tags at WHERE at.tag_id = " + f.Arg(seed.Tags[tag]) + ")"
+	}
+	yes, no := true, false
+	for _, tt := range []struct {
+		name   string
+		filter func(*OutingFilter)
+		want   []string
+	}{
+		{"with a tag", func(f *OutingFilter) { f.Any(tagged(f, "second")) }, []string{"pair", "triathlon"}},
+		{"without a tag", func(f *OutingFilter) { f.None(tagged(f, "second")) }, []string{"fused", "lone", "repeat", "source"}},
+		{"tag of a leg", func(f *OutingFilter) { f.Any(tagged(f, "brick")) }, []string{"triathlon"}},
+		{"tag of a device left out", func(f *OutingFilter) { f.Any(tagged(f, "lone")) }, []string{"lone"}},
+		{"tag of a merged source", func(f *OutingFilter) { f.Any(tagged(f, "dropped")) }, nil},
+		{"not the tag of a merged source", func(f *OutingFilter) { f.None(tagged(f, "dropped")) }, []string{"fused", "lone", "pair", "repeat", "source", "triathlon"}},
+		{"two tags at different recordings", func(f *OutingFilter) { f.Any(tagged(f, "second")); f.Any(tagged(f, "brick")) }, []string{"triathlon"}},
+		{"one tag without another", func(f *OutingFilter) { f.Any(tagged(f, "both")); f.None(tagged(f, "second")) }, []string{"repeat"}},
+		{"tag and a sport", func(f *OutingFilter) {
+			f.Units("a.sport_type = " + f.Arg("cycling"))
+			f.Any(tagged(f, "second"))
+		}, []string{"pair", "triathlon"}},
+		{"tag and the title of the activity", func(f *OutingFilter) {
+			f.Any(tagged(f, "second"))
+			f.Whole("a.title = " + f.Arg("Morning"))
+		}, []string{"pair"}},
+		{"title", func(f *OutingFilter) { f.Any("a.title = " + f.Arg("Evening")) }, []string{"pair"}},
+		{"country", func(f *OutingFilter) { f.Countries([]string{"CH"}) }, []string{"pair"}},
+		{"commute", func(f *OutingFilter) { f.Commute(&yes) }, []string{"pair"}},
+		{"no commute", func(f *OutingFilter) { f.Commute(&no) }, []string{"fused", "lone", "repeat", "source", "triathlon"}},
+	} {
+		var filter OutingFilter
+		tt.filter(&filter)
+		rows, err := db.Pool.Query(t.Context(), `WITH `+CountedOutingsSQL(CountingTotals, filter)+` SELECT id::text FROM outings`, filter.QueryArgs(seed.UserID)...)
+		if err != nil {
+			t.Fatalf("%s: %v", tt.name, err)
+		}
+		found, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatalf("%s: %v", tt.name, err)
+		}
+		if got := namesOf(id, found); !slices.Equal(got, tt.want) {
+			t.Errorf("%s: %v, want %v", tt.name, got, tt.want)
+		}
+	}
+
+	var pair OutingFilter
+	pair.Any(tagged(&pair, "second"))
+	pair.Units("a.sport_type = " + pair.Arg("cycling"))
+	pair.Whole("a.title = " + pair.Arg("Morning"))
+	stats, err := db.GetLifetimeStats(t.Context(), seed.UserID, pair)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.TotalActivities != 1 || stats.TotalDistanceM != 30000 || stats.TotalElapsedTimeS != 7200 || stats.TotalMovingTimeS != 6600 {
+		t.Errorf("values of the activity found by its second device = %+v, want those of the primary", stats)
+	}
+}
+
+// namesOf returns the sorted names of the activities with the ids.
+func namesOf(activities map[string]string, ids []string) []string {
+	var names []string
+	for name, id := range activities {
+		if slices.Contains(ids, id) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
 }

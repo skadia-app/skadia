@@ -363,7 +363,7 @@ func (f *AnalyticsFilter) addOutingConditions(out *database.OutingFilter) {
 	}
 	out.Commute(f.IsCommute)
 	out.Race(f.IsRace)
-	// The outing must have all of these tags, each at any of its parts.
+	// The outing must have all of these tags, each at any of its recordings.
 	for _, tag := range f.IncludeTags {
 		out.Any("a.id IN (SELECT at.activity_id FROM activity_tags at WHERE at.tag_id = " + out.Arg(tag) + ")")
 	}
