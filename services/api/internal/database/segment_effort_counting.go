@@ -7,13 +7,16 @@ package database
 // effortCountingJoin adds to each effort se, as counting, what
 // skadia_activity_contributions says about its recording: whether it counts,
 // the recording it belongs to (top_id, for a leg its multisport activity) and
-// the outing, named after its primary recording. The columns are NULL for the
-// source of a fused activity, whose result counts instead. OFFSET 0 keeps the
-// planner from joining the whole view, whose size it underestimates: the
-// recording of each effort is looked up by its id.
+// the outing, named after its primary recording. shown_to_others is false for
+// the other recordings of an outing whose primary is not public. The columns are
+// NULL for the source of a fused activity, whose result counts instead. OFFSET 0
+// keeps the planner from joining the whole view, whose size it underestimates:
+// the recording of each effort is looked up by its id.
 const effortCountingJoin = `
 	LEFT JOIN LATERAL (
-		SELECT c.in_segments, c.top_id, c.outing_id
+		SELECT c.in_segments, c.top_id, c.outing_id,
+		       c.top_id = c.outing_id
+		       OR (SELECT visibility = 'public' FROM activities WHERE id = c.outing_id) AS shown_to_others
 		FROM skadia_activity_contributions c
 		WHERE c.activity_id = se.activity_id AND c.user_id IS NOT DISTINCT FROM se.user_id
 		OFFSET 0
@@ -63,10 +66,11 @@ func effortOutsideZonesSQL(effort string) string {
 }
 
 // effortCountsPubliclySQL decides which efforts the leaderboards, the stored
-// ranks and the counts for everyone include. When an account is deleted or
-// restored, a trigger queues the segments it rode for new ranks and counts.
+// ranks and the counts for everyone include. It expects effortCountingJoin.
+// When an account is deleted or restored, a trigger queues the segments it rode
+// for new ranks and counts.
 func effortCountsPubliclySQL(effort, activity string) string {
-	return `(` + activity + `.visibility = 'public' AND ` + effortOutsideZonesSQL(effort) + ` AND ` + accountNotDeletedSQL(effort+".user_id") + `)`
+	return `(` + activity + `.visibility = 'public' AND counting.shown_to_others IS TRUE AND ` + effortOutsideZonesSQL(effort) + ` AND ` + accountNotDeletedSQL(effort+".user_id") + `)`
 }
 
 // effortNotHeldSQL holds unless the efforts of the rider wait for a check

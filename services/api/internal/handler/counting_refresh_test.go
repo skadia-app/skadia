@@ -768,6 +768,7 @@ func TestCountingRefresh_SegmentRanks(t *testing.T) {
 	// The primary has no time on the segment. Whether it counts still decides
 	// for the group.
 	primary := insertGroupRefreshGPSActivity(t, e.db, e.user, e.gear, 1000)
+	update(primary, &model.ActivityUpdate{Visibility: new("public")})
 	group, err := e.db.GroupRecordings(t.Context(), e.user, []string{primary, best})
 	if err != nil {
 		t.Fatal(err)
@@ -778,4 +779,8 @@ func TestCountingRefresh_SegmentRanks(t *testing.T) {
 	want("grouped", all, 3)
 	update(primary, &model.ActivityUpdate{ExcludeFromStats: new(true)})
 	want("primary excluded", map[string]int{best: 0, next: 1, last: 2}, 2)
+	update(primary, &model.ActivityUpdate{ExcludeFromStats: new(false)})
+	want("primary counted again", all, 3)
+	update(primary, &model.ActivityUpdate{Visibility: new("private")})
+	want("primary private", map[string]int{best: 0, next: 1, last: 2}, 2)
 }

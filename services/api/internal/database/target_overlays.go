@@ -757,7 +757,7 @@ func (db *DB) ListTargetActivityObservations(ctx context.Context, params model.L
 	where := `o.overlay_subject_kind = $1 AND o.subject_id = $2 AND o.target_version_id IS NOT DISTINCT FROM $3 AND o.superseded_at IS NULL`
 	where += overlayVisibilitySQL("o", "user_id", params.UserID, params.VisibleAccessScopeIDs, params.Admin, &args)
 	where += liveActivityAuthorizationSQL("o", params.UserID, params.Admin, &args)
-	where += observedEffortSQL("o", params.UserID, &args)
+	where += observedEffortSQL("o", params.UserID, params.Admin, &args)
 	rows, err := db.Pool.Query(ctx, `
 		SELECT id, overlay_subject_kind, subject_id, target_version_id, activity_id, user_id,
 		       observation_type, source_type, source_id, source_occurrence_key,
@@ -1436,15 +1436,21 @@ func liveActivityAuthorizationSQL(alias, userID string, admin bool, args *[]any)
 // observedEffortSQL shows the observation of an effort only while the effort
 // exists and its activity counts, and to nobody but the rider if a privacy zone
 // keeps it from others or the account is deleted. That includes admins: they
-// could otherwise tell which efforts lie in a zone. An account import stores
+// could otherwise tell which efforts lie in a zone. Whether the primary
+// recording is public does not matter to them, as in
+// liveActivityAuthorizationSQL. An account import stores
 // observations without their efforts; only the rider sees them. Observations
 // from other sources follow the account as well.
-func observedEffortSQL(alias, userID string, args *[]any) string {
+func observedEffortSQL(alias, userID string, admin bool, args *[]any) string {
 	var userArg any
 	if strings.TrimSpace(userID) != "" {
 		userArg = strings.TrimSpace(userID)
 	}
 	*args = append(*args, userArg)
+	shownToOthers := "counting.shown_to_others IS TRUE"
+	if admin {
+		shownToOthers = "true"
+	}
 	return fmt.Sprintf(` AND (
 		%[1]s.source_type <> 'segment_effort' AND (%[1]s.user_id IS NULL OR %[1]s.user_id = $%[2]d::uuid OR %[5]s)
 		OR %[1]s.source_effort_id IS NULL AND %[1]s.user_id = $%[2]d::uuid
@@ -1455,10 +1461,10 @@ func observedEffortSQL(alias, userID string, args *[]any) string {
 			  AND se.started_at = %[1]s.source_effort_started_at
 			  AND se.superseded_at IS NULL
 			  AND counting.in_segments
-			  AND (se.user_id = $%[2]d::uuid OR %[3]s AND %[4]s AND %[6]s)
+			  AND (se.user_id = $%[2]d::uuid OR %[8]s AND %[3]s AND %[4]s AND %[6]s)
 		)
 	)`, alias, len(*args), effortOutsideZonesSQL("se"), effortNotHeldSQL("se"),
-		accountNotDeletedSQL(alias+".user_id"), accountNotDeletedSQL("se.user_id"), effortCountingJoin)
+		accountNotDeletedSQL(alias+".user_id"), accountNotDeletedSQL("se.user_id"), effortCountingJoin, shownToOthers)
 }
 
 func (db *DB) userOwnsActivity(ctx context.Context, userID, activityID string) (bool, error) {

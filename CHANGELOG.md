@@ -622,6 +622,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The update removes stored API keys of AI model roles that no longer exist. No page showed them.
 - Database access for a signed-in account follows two row rules per table: one that allows its rows and one that limits access to them. If the update finds a row rule for this access that Skadia did not install, it stops without changes and says what to do.
 - Registering, listing and removing push devices now use account-bound database permissions. Each registration belongs to exactly one account.
+- If the primary recording of an activity is private, others no longer see segment times of its other recordings: not on leaderboards, not in ranks and counts and not among the rides recorded on a segment. You still see them yourself.
 
 ---
 
