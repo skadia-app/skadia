@@ -11,11 +11,14 @@ set -euo pipefail
 # Set by storage_resolve:
 #   STORAGE_STATE    local, s3-local-garage, s3-external or invalid
 #   STORAGE_PROBLEM  why the state is invalid
-#   STORAGE_IN_USE   local or s3: where existing files are. A guess for an
+#   STORAGE_IN_USE   where existing files are: STORAGE_STATE, or a guess for an
 #                    invalid state.
+# Set by storage_apply_garage:
+#   STORAGE_RESET    true if it replaced settings that may not belong to Garage
 STORAGE_STATE=""
 STORAGE_PROBLEM=""
 STORAGE_IN_USE=""
+STORAGE_RESET=false
 
 storage_default() {
     case "$1" in
@@ -66,6 +69,12 @@ storage_effective() {
     printf '%s\n' "$value"
 }
 
+# storage_location — prints the address and the buckets of S3, to compare them.
+storage_location() {
+    local key
+    for key in S3_ENDPOINT S3_BUCKET{,_EXPORTS,_IMPORTS,_OFFLINE_MAP}; do storage_effective "$key"; done
+}
+
 storage_resolve() {
     local mode backend provider endpoint
     mode="$(_storage_trim "$(env_get SKADIA_STORAGE_MODE)")"
@@ -82,6 +91,16 @@ storage_resolve() {
         *:s3:*|*:*:local-garage|*:*:external) STORAGE_IN_USE="s3" ;;
         *) STORAGE_IN_USE="local" ;;
     esac
+    if [ "$STORAGE_IN_USE" = "s3" ]; then
+        STORAGE_IN_USE="s3-external"
+        case "$mode:$provider" in
+            s3-local-garage:*) STORAGE_IN_USE="s3-local-garage" ;;
+            s3-external:*) ;;
+            *:local-garage) STORAGE_IN_USE="s3-local-garage" ;;
+            *:external) ;;
+            *) if storage_is_garage_endpoint "$endpoint"; then STORAGE_IN_USE="s3-local-garage"; fi ;;
+        esac
+    fi
 
     if [ -n "$mode" ]; then
         STORAGE_STATE="$mode"
@@ -147,7 +166,7 @@ storage_set_missing_buckets() {
 # Garage mode. An external GARAGE_ENDPOINT is kept only if Garage already uses it.
 _storage_set_garage_connection() {
     if ! env_is_set S3_ENDPOINT && env_is_set GARAGE_ENDPOINT \
-        && { [ "$STORAGE_STATE" = "s3-local-garage" ] || storage_is_garage_endpoint "$(env_get GARAGE_ENDPOINT)"; }; then
+        && { [ "$STORAGE_IN_USE" = "s3-local-garage" ] || storage_is_garage_endpoint "$(env_get GARAGE_ENDPOINT)"; }; then
         env_set S3_ENDPOINT "$(env_get_raw GARAGE_ENDPOINT)"
     fi
     storage_set_missing S3_ENDPOINT S3_REGION S3_FORCE_PATH_STYLE
@@ -156,7 +175,7 @@ _storage_set_garage_connection() {
 # storage_apply_local — a Garage installation keeps its connection in S3_*, so
 # that "migrate-storage -target=local" can still read the stored files.
 storage_apply_local() {
-    if [ "$STORAGE_STATE" = "s3-local-garage" ]; then
+    if [ "$STORAGE_IN_USE" = "s3-local-garage" ]; then
         _storage_set_garage_connection
         _storage_copy_garage_credential "$(storage_credential_key ACCESS_KEY)"
         _storage_copy_garage_credential "$(storage_credential_key SECRET_KEY)"
@@ -165,8 +184,43 @@ storage_apply_local() {
     STORAGE_STATE="local"
 }
 
+# storage_has_external — true if .env describes external S3, either as the
+# storage in use or by an address left over next to local storage. Files may
+# still be there.
+storage_has_external() {
+    local endpoint
+    [ "$STORAGE_STATE" != "s3-local-garage" ] || return 1
+    [ "$STORAGE_IN_USE" != "s3-external" ] || return 0
+    endpoint="$(storage_effective S3_ENDPOINT)"
+    [ -n "$endpoint" ] && ! storage_is_garage_endpoint "$endpoint"
+}
+
+# _storage_reset_for_garage — replaces all S3 settings with the defaults of
+# Garage, without credentials. Names of buckets and prefixes alone are kept.
+_storage_reset_for_garage() {
+    local key
+    local connection=(S3_ENDPOINT GARAGE_ENDPOINT S3_REGION S3_FORCE_PATH_STYLE
+        {S3,GARAGE}_{ACCESS,SECRET}_KEY{,_FILE})
+    for key in "${connection[@]}"; do
+        if env_is_set "$key"; then STORAGE_RESET=true; fi
+    done
+    $STORAGE_RESET || return 0
+    for key in "${connection[@]}" S3_BUCKET{,_EXPORTS,_IMPORTS,_OFFLINE_MAP,_ACTIVITY,_MEDIA} S3_{EXPORTS,IMPORTS}_PREFIX; do
+        if env_is_set "$key"; then env_set "$key" "$(storage_default "$key")"; fi
+    done
+}
+
 # storage_apply_garage — the credentials follow with storage_apply_garage_credential.
+# Settings belong to Garage if it is configured without a contradiction, if its
+# address is set or, without any address, if the mode or the provider names it.
+# Any others can be the ones of an external provider, and Garage does not get them.
 storage_apply_garage() {
+    local endpoint
+    endpoint="$(storage_effective S3_ENDPOINT)"
+    if [ "$STORAGE_STATE" != "s3-local-garage" ] && ! storage_is_garage_endpoint "$endpoint" \
+        && { [ -n "$endpoint" ] || [[ "$(env_get SKADIA_STORAGE_MODE):$(env_get SKADIA_S3_PROVIDER)" != *garage* ]]; }; then
+        _storage_reset_for_garage
+    fi
     _storage_set_garage_connection
     _storage_set_kind s3-local-garage s3 local-garage
     STORAGE_STATE="s3-local-garage"

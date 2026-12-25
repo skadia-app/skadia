@@ -7,7 +7,7 @@
 # Usage:
 #   ./scripts/setup.sh              # interactive
 #   ./scripts/setup.sh --quiet      # non-interactive (CI/automation)
-#   ./scripts/setup.sh --reconfigure  # re-ask all questions (secrets are never overwritten)
+#   ./scripts/setup.sh --reconfigure  # re-ask all questions (generated secrets are kept; no effect with --quiet)
 #   ./scripts/setup.sh --quiet --init-garage  # also initialize local Garage S3 without prompting
 
 set -euo pipefail
@@ -44,6 +44,14 @@ while [ "$#" -gt 0 ]; do
     esac
     shift
 done
+
+# A quiet run asks nothing, so there is nothing to decide again. It keeps every
+# decision in .env and only fills in what is missing.
+RECONFIG_IGNORED=false
+if $QUIET && $RECONFIG; then
+    RECONFIG=false
+    RECONFIG_IGNORED=true
+fi
 
 # Optional environment override for quiet server installs.
 SKADIA_SERVER_TLS_MODE_FROM_ENV="${SKADIA_SERVER_TLS_MODE:-}"
@@ -84,6 +92,7 @@ skipped() { echo -e "${GREEN}[OK]${NC}    $* — already configured, skipping.";
 # written to. The private draft directory is removed however the run ends.
 SETUP_ENV=".env"
 SETUP_DRAFT_DIR=""
+SUMMARY_PENDING=false
 
 # When Git Bash was launched from Explorer or PowerShell, its window closes as
 # soon as the script ends, including after an error, and the output would never
@@ -93,6 +102,10 @@ finish_setup() {
     [ -z "$SETUP_DRAFT_DIR" ] || rm -rf "$SETUP_DRAFT_DIR" || true
     if [ "$SETUP_ENV" != ".env" ]; then
         warn "Setup did not finish. .env, garage/garage.toml and the HTTPS redirect were not changed." || true
+    elif $SUMMARY_PENDING; then
+        echo ""
+        warn "Setup stopped before Garage was initialized. The configuration is saved." || true
+        print_summary "Skadia Configuration Saved" || true
     fi
     if ! $QUIET && secure_env_is_windows_bash && [ -t 0 ]; then
         echo ""
@@ -111,7 +124,9 @@ echo "Experienced users: You can skip this wizard and configure .env directly."
 echo "See .env.example for all available options."
 echo "This script is safe to re-run — it skips already-configured steps."
 if $RECONFIG; then
-    echo -e "${YELLOW}--reconfigure: all prompts will be re-asked (secrets are never overwritten).${NC}"
+    echo -e "${YELLOW}--reconfigure: all prompts will be re-asked (generated secrets are kept).${NC}"
+elif $RECONFIG_IGNORED; then
+    echo "--reconfigure has no effect with --quiet: no questions are asked, your previous choices stay."
 fi
 echo "───────────────────────────────────────────────────────────────────────────"
 echo ""
@@ -1223,19 +1238,23 @@ for key in JWT_SECRET OAUTH_ENCRYPTION_KEY LLM_ENCRYPTION_KEY KOMOOT_ENCRYPTION_
 done
 
 ensure_local_garage_s3_credentials() {
+    GARAGE_KEYS_NEW=false
     storage_apply_garage_credential ACCESS_KEY gen_garage_access_key
     require_secret "$STORAGE_CREDENTIAL" "S3_ACCESS_KEY"
     case "$STORAGE_CREDENTIAL_SOURCE" in
         generated|GARAGE_*) ok "S3_ACCESS_KEY set for local Garage." ;;
     esac
+    [ "$STORAGE_CREDENTIAL_SOURCE" != "generated" ] || GARAGE_KEYS_NEW=true
 
     storage_apply_garage_credential SECRET_KEY gen_secret
     require_secret "$STORAGE_CREDENTIAL" "S3_SECRET_KEY"
     case "$STORAGE_CREDENTIAL_SOURCE" in
-        generated|GARAGE_SECRET_KEY) GENERATED_SECRETS["S3_SECRET_KEY"]="$STORAGE_CREDENTIAL" ;;
-    esac
-    case "$STORAGE_CREDENTIAL_SOURCE" in
-        generated|GARAGE_*) ok "S3_SECRET_KEY generated for local Garage." ;;
+        generated)
+            GARAGE_KEYS_NEW=true
+            GENERATED_SECRETS["S3_SECRET_KEY"]="$STORAGE_CREDENTIAL"
+            ok "S3_SECRET_KEY generated for local Garage."
+            ;;
+        GARAGE_*) ok "S3_SECRET_KEY set for local Garage." ;;
     esac
 }
 
@@ -1465,6 +1484,7 @@ if [ "$DEPLOYMENT_MODE" = "compose-server" ]; then
             env_set "FRONTEND_URL" "https://$DOMAIN"
             render_https_redirect_config
             ok "Server Compose mode: domain=$DOMAIN, HTTPS via Let's Encrypt, DEV_AUTH disabled."
+            warn "Making Skadia reachable from the internet is not recommended at this stage, see SECURITY.md."
             ;;
         lan-http)
             env_set "TRAEFIK_ENTRYPOINT" "web"
@@ -1532,6 +1552,14 @@ fi
 step "Step 7: Database tuning"
 
 _db_tuning_done=false
+# The database values written in this run. The others may be the user's own.
+_db_written=""
+_db_type_before=""
+case "$(env_get "POSTGRES_RANDOM_PAGE_COST")" in
+    "") ;;
+    4|4.0) _db_type_before="hdd" ;;
+    *) _db_type_before="nvme" ;;
+esac
 if [ -f docker-compose.override.yml ] && grep -q "random_page_cost" docker-compose.override.yml 2>/dev/null; then
     warn "docker-compose.override.yml contains legacy PostgreSQL command tuning."
     warn "Compose replaces the whole postgres command when command is overridden;"
@@ -1548,7 +1576,7 @@ if ! $RECONFIG \
 fi
 
 if ! $_db_tuning_done; then
-    DB_STORAGE_TYPE="nvme"
+    DB_STORAGE_TYPE="${_db_type_before:-nvme}"
     if ! $QUIET; then
         echo ""
         echo "What type of storage does your database use?"
@@ -1558,7 +1586,7 @@ if ! $_db_tuning_done; then
         echo "Note: SSD/NVMe is strongly recommended. HDD could experience significant"
         echo "performance issues with OSM import and routing features."
         echo ""
-        ask_choice "Storage type" "$(case "$(env_get POSTGRES_RANDOM_PAGE_COST)" in 4|4.0) echo hdd ;; esac)" nvme hdd
+        ask_choice "Storage type" "$_db_type_before" nvme hdd
         DB_STORAGE_TYPE="$ANSWER"
     fi
 
@@ -1570,13 +1598,20 @@ if ! $_db_tuning_done; then
         _label="NVMe/SSD"
     fi
 
-    env_set "POSTGRES_RANDOM_PAGE_COST" "$_rpc"
-    env_set "POSTGRES_EFFECTIVE_IO_CONCURRENCY" "$_eic"
-    env_set "POSTGRES_EFFECTIVE_CACHE_SIZE" "$_ecs"
-    env_set "POSTGRES_MAINTENANCE_WORK_MEM" "$_mwm"
+    for _db_default in "POSTGRES_RANDOM_PAGE_COST=$_rpc" "POSTGRES_EFFECTIVE_IO_CONCURRENCY=$_eic" \
+        "POSTGRES_EFFECTIVE_CACHE_SIZE=$_ecs" "POSTGRES_MAINTENANCE_WORK_MEM=$_mwm"; do
+        _db_key="${_db_default%%=*}"
+        if ! env_is_set "$_db_key" || [ "${_db_type_before:-$DB_STORAGE_TYPE}" != "$DB_STORAGE_TYPE" ]; then
+            env_set "$_db_key" "${_db_default#*=}"
+            _db_written+=" $_db_key"
+        fi
+    done
+fi
+if [ -n "$_db_written" ]; then
     ok "Database tuning written to .env ($_label profile)."
     DB_TUNING_LABEL="$_label optimized"
 else
+    $_db_tuning_done || ok "Database tuning in .env stays unchanged ($_label)."
     DB_TUNING_LABEL="already configured"
 fi
 
@@ -1735,37 +1770,49 @@ else
 fi
 
 _pg_mem_updated=false
-if $RECONFIG || ! env_is_set "POSTGRES_SHARED_BUFFERS"; then
+if ! env_is_set "POSTGRES_SHARED_BUFFERS"; then
     env_set "POSTGRES_SHARED_BUFFERS" "$_pg_shared_buffers_default"
+    _db_written+=" POSTGRES_SHARED_BUFFERS"
     _pg_mem_updated=true
 fi
-if $RECONFIG || ! env_is_set "POSTGRES_MEM_LIMIT"; then
+if ! env_is_set "POSTGRES_MEM_LIMIT"; then
     env_set "POSTGRES_MEM_LIMIT" "$_pg_mem_limit_default"
     _pg_mem_updated=true
 fi
-_pg_sb_effective="$(env_get "POSTGRES_SHARED_BUFFERS")"
 _pg_ml_effective="$(env_get "POSTGRES_MEM_LIMIT")"
-if $_pg_mem_updated && ! $_db_tuning_done; then
-    # Keep Step 7 defaults within the selected container memory tier so
-    # CREATE INDEX / VACUUM do not OOM-kill PostgreSQL on 4-8 GiB hosts.
-    case "$_pg_ml_effective" in
-        1g)
-            env_set "POSTGRES_EFFECTIVE_CACHE_SIZE" "512MB"
-            env_set "POSTGRES_MAINTENANCE_WORK_MEM" "128MB"
-            ;;
-        1536m)
-            env_set "POSTGRES_EFFECTIVE_CACHE_SIZE" "768MB"
-            env_set "POSTGRES_MAINTENANCE_WORK_MEM" "192MB"
-            ;;
-        2g)
-            env_set "POSTGRES_EFFECTIVE_CACHE_SIZE" "1GB"
-            env_set "POSTGRES_MAINTENANCE_WORK_MEM" "256MB"
-            ;;
-        4g)
-            env_set "POSTGRES_EFFECTIVE_CACHE_SIZE" "2GB"
-            ;;
+
+# memory_mib VALUE — prints a memory size such as 1536m, 2GB or 2147483648
+# (bytes) in MiB, rounded down, or nothing if it is not one.
+memory_mib() {
+    local mib
+    [[ "${1,,}" =~ ^([0-9]{1,12})(\.[0-9]+)?(([kmgt])i?b?|b)?$ ]] || return 0
+    mib="$((10#${BASH_REMATCH[1]}))"
+    case "${BASH_REMATCH[4]}" in
+        t) mib=$((mib * 1048576)) ;;
+        g) mib=$((mib * 1024)) ;;
+        m) ;;
+        k) mib=$((mib / 1024)) ;;
+        *) mib=$((mib / 1048576)) ;;
     esac
+    if [ "$mib" -gt 0 ]; then echo "$mib"; fi
+}
+
+# New values have to fit the memory limit, which may be the user's own, or
+# CREATE INDEX / VACUUM can OOM-kill PostgreSQL.
+_pg_limit_mib="$(memory_mib "$_pg_ml_effective")"
+if [ -n "$_db_written" ] && [ -z "$_pg_limit_mib" ]; then
+    _pg_limit_mib=1024
+    warn "Setup cannot tell how much memory POSTGRES_MEM_LIMIT=$_pg_ml_effective allows and chooses new database values for 1 GiB."
 fi
+for _db_share in POSTGRES_SHARED_BUFFERS:2 POSTGRES_EFFECTIVE_CACHE_SIZE:2 POSTGRES_MAINTENANCE_WORK_MEM:8; do
+    _db_key="${_db_share%:*}"
+    [[ "$_db_written " == *" $_db_key "* ]] || continue
+    _db_max=$((_pg_limit_mib / ${_db_share#*:}))
+    if [ "$(memory_mib "$(env_get "$_db_key")")" -gt "$_db_max" ]; then
+        env_set "$_db_key" "$( ((_db_max % 1024)) && echo "${_db_max}MB" || echo "$((_db_max / 1024))GB")"
+    fi
+done
+_pg_sb_effective="$(env_get "POSTGRES_SHARED_BUFFERS")"
 if $_pg_mem_updated; then
     if [ -n "$_pg_ram_mib" ]; then
         _pg_ram_gib=$(( (_pg_ram_mib + 512) / 1024 ))
@@ -1900,6 +1947,7 @@ stop_on_storage_conflict() {
 
 GARAGE_INIT_REQUIRED=false
 STORAGE="local"
+_storage_location_before="$(storage_location)"
 _storage_kept=false
 if [ "$DEPLOYMENT_PROFILE" = "core" ]; then
     if $QUIET || ! $RECONFIG; then stop_on_storage_conflict; fi
@@ -1923,29 +1971,35 @@ else
     echo "  2) Local S3 via Garage (S3 API on this machine, included in Skadia; initialized at the end of setup)"
     echo "  3) External S3-compatible endpoint (you provide endpoint, buckets, and credentials)"
     echo ""
-    _storage_current="$STORAGE_STATE"
-    if $_new_install; then
-        _storage_current="local"
-    elif [ "$STORAGE_STATE" = "invalid" ]; then
-        case "$STORAGE_IN_USE:$(env_get "SKADIA_S3_PROVIDER"):$(env_get "SKADIA_STORAGE_MODE")" in
-            *:*:s3-local-garage|s3:local-garage:*) _storage_current="s3-local-garage" ;;
-            *:*:s3-external|s3:external:*) _storage_current="s3-external" ;;
-        esac
-    fi
-    ask_choice "Storage backend" "$_storage_current" local s3-local-garage s3-external
-    STORAGE="$ANSWER"
+    while true; do
+        ask_choice "Storage backend" "$($_new_install && echo local || echo "$STORAGE_IN_USE")" local s3-local-garage s3-external
+        STORAGE="$ANSWER"
+        if [ "$STORAGE" != "s3-local-garage" ] || $_new_install || ! storage_has_external; then break; fi
+        warn "Setup cannot switch from external S3 to Garage directly: files stored at the provider would stay there."
+        if [ "$STORAGE_IN_USE" = "local" ]; then
+            echo "  Local storage is in use, but .env still has the address of external S3."
+            echo "  1. Choose local storage now."
+            echo "  2. If no files are left at the provider, empty S3_ENDPOINT and GARAGE_ENDPOINT in .env."
+        else
+            echo "  1. Choose local storage now and follow the migration steps setup shows at the end."
+            echo "  2. After a complete migration, empty S3_ENDPOINT and GARAGE_ENDPOINT in .env."
+        fi
+        echo "  3. Run ./scripts/setup.sh --reconfigure again and choose Garage."
+        [ "$STORAGE_STATE" != "invalid" ] || echo "  If the files already are in Garage, stop here and correct .env instead: $STORAGE_PROBLEM."
+    done
 fi
 
 if ! $_storage_kept; then
     # A backend set by the user stays, unless it needs the S3 storage that is left.
     case "$(env_get "GDPR_ARTIFACT_BACKEND"):$STORAGE_IN_USE:$STORAGE" in
-        :*|s3:s3:local) env_set "GDPR_ARTIFACT_BACKEND" "auto" ;;
+        :*|s3:s3-*:local) env_set "GDPR_ARTIFACT_BACKEND" "auto" ;;
     esac
     [ "$STORAGE" = "local" ] || storage_set_missing_buckets
 fi
 case "$STORAGE" in
     s3-local-garage)
         storage_apply_garage
+        ! $STORAGE_RESET || info "The S3 settings in .env had no address of Garage and were replaced."
         ensure_local_garage_s3_credentials
         $_storage_kept || ok "Storage: Local Garage S3 selected."
         STORAGE_LABEL="Garage (local S3)"
@@ -1989,10 +2043,11 @@ case "$STORAGE" in
 esac
 
 STORAGE_BACKEND_AFTER="$(env_get "STORAGE_BACKEND")"
-if ! $_new_install && [ "$STORAGE_IN_USE" != "$STORAGE_BACKEND_AFTER" ]; then
+_storage_backend_before="${STORAGE_IN_USE%%-*}"
+if ! $_new_install && [ "$_storage_backend_before" != "$STORAGE_BACKEND_AFTER" ]; then
     STORAGE_MIGRATION_REQUIRED=true
     STORAGE_MIGRATION_TARGET="$STORAGE_BACKEND_AFTER"
-    warn "Storage backend changed from $STORAGE_IN_USE to $STORAGE_BACKEND_AFTER."
+    warn "Storage backend changed from $_storage_backend_before to $STORAGE_BACKEND_AFTER."
     warn "setup.sh updated .env only; it did not migrate existing files."
     warn "Keep the API stopped, back up the database and storage, then run migrate-storage before the next start."
 fi
@@ -2300,6 +2355,9 @@ if ! $_admin_already_set; then
             ok "Admin account set: $_admin_user — sign in with $_admin_email."
             warn "SECURITY: Remove BOOTSTRAP_ADMIN_PASSWORD from .env after first start."
             ADMIN_LABEL="login with $_admin_email (username $_admin_user)"
+        elif env_is_set "BOOTSTRAP_ADMIN_USER" || env_is_set "BOOTSTRAP_ADMIN_EMAIL"; then
+            info "Admin account skipped — the existing settings stay."
+            ADMIN_LABEL="unchanged — BOOTSTRAP_ADMIN_* in .env"
         else
             info "Admin account skipped — first user registered in browser becomes admin."
         fi
@@ -2466,11 +2524,110 @@ else
 fi
 install_setup_files
 
+# print_summary [TITLE] — also called by finish_setup if a run ends during Step 17, when
+# .env is already replaced: generated secrets are shown only here.
+print_summary() {
+    local DOMAIN_DISPLAY DOMAIN_URL key i
+    local _next_steps=() _garage_is_source=false _width=0
+    DOMAIN_DISPLAY=$(env_get "DOMAIN")
+    DOMAIN_URL=$(env_get "APP_URL")
+    if [ -z "$DOMAIN_URL" ]; then
+        [[ "$DOMAIN_DISPLAY" == "localhost" ]] && DOMAIN_URL="http://localhost:${_app_port:-8080}" || DOMAIN_URL="https://$DOMAIN_DISPLAY"
+    fi
+
+    echo ""
+    echo -e "${BOLD}${CYAN}===============================================================${NC}"
+    echo -e "${BOLD}  ${1:-Skadia Setup Complete}${NC}"
+    echo -e "${BOLD}${CYAN}===============================================================${NC}"
+    echo ""
+    printf "  %-25s %s\n" "Domain:"           "$DOMAIN_URL"
+    printf "  %-25s %s\n" "Deployment profile:" "${DEPLOYMENT_PROFILE_LABEL:-Full}"
+    printf "  %-25s %s\n" "Storage:"          "${STORAGE_LABEL:-local filesystem}"
+    printf "  %-25s %s\n" "Database:"         "${DB_TUNING_LABEL:-configured}"
+    printf "  %-25s %s\n" "SMTP:"             "${SMTP_LABEL:-not configured — use Admin UI}"
+    printf "  %-25s %s\n" "Registration:"     "${REG_LABEL:-invite}"
+    printf "  %-25s %s\n" "Profiles:"         "${PROFILES_LABEL:-none (core only)}"
+    printf "  %-25s %s\n" "Compression:"      "${TS_LABEL:-true}"
+    printf "  %-25s %s\n" "Admin account:"    "${ADMIN_LABEL:-create in browser}"
+
+    if [ ${#GENERATED_SECRETS[@]} -gt 0 ]; then
+        echo ""
+        if $QUIET; then
+            echo -e "  ${YELLOW}Generated secrets saved in .env; values suppressed in quiet mode.${NC}"
+            for key in "${!GENERATED_SECRETS[@]}"; do
+                printf "    %-30s = %s\n" "$key" "<saved in .env>"
+            done
+        else
+            echo -e "  ${YELLOW}Generated secrets (shown only once — saved in .env):${NC}"
+            for key in "${!GENERATED_SECRETS[@]}"; do
+                printf "    %-30s = %s\n" "$key" "${GENERATED_SECRETS[$key]}"
+            done
+        fi
+    fi
+
+    echo ""
+    echo "  Next steps:"
+    echo "    1. Review .env for additional settings"
+    add_next_step() { _next_steps+=("$1:" "$2"); } # LABEL COMMAND
+    if $GARAGE_INIT_REQUIRED && ! $GARAGE_INIT_DONE; then
+        add_next_step "Initialize Garage" "./scripts/init-garage.sh --start"
+        _garage_started=true
+    fi
+    if $STORAGE_MIGRATION_REQUIRED; then
+        if [ "$STORAGE_MIGRATION_TARGET" = "local" ] && storage_is_garage_endpoint "$(storage_effective S3_ENDPOINT)"; then
+            _garage_is_source=true
+        fi
+        add_next_step "Keep API stopped" "./scripts/compose.sh stop api ml"
+        # Running the API does not start Garage. As the source, Garage is no longer in
+        # COMPOSE_PROFILES either.
+        if $_garage_is_source || { $GARAGE_INIT_REQUIRED && ! $_garage_started; }; then
+            add_next_step "Start Garage" "./scripts/compose.sh --profile s3 up -d garage"
+        fi
+        add_next_step "Run storage dry-run" "./scripts/compose.sh run --rm api /api migrate-storage -target=$STORAGE_MIGRATION_TARGET --dry-run"
+        add_next_step "Run storage migration" "./scripts/compose.sh run --rm api /api migrate-storage -target=$STORAGE_MIGRATION_TARGET"
+        if $_garage_is_source; then
+            add_next_step "Disconnect Garage" "After a complete migration, empty S3_ENDPOINT and GARAGE_ENDPOINT in .env"
+            add_next_step "Stop Garage" "./scripts/compose.sh --profile s3 stop garage"
+        fi
+    fi
+    add_next_step "Start services" "./scripts/compose.sh up -d --build --remove-orphans"
+    add_next_step "Open in browser" "$DOMAIN_URL"
+    add_next_step "Verify SMTP" "Admin UI > System > Email > Send Test Email"
+    for ((i = 0; i < ${#_next_steps[@]}; i += 2)); do
+        [ "${#_next_steps[i]}" -le "$_width" ] || _width="${#_next_steps[i]}"
+    done
+    for ((i = 0; i < ${#_next_steps[@]}; i += 2)); do
+        printf '    %d. %-*s %s\n' "$((i / 2 + 2))" "$_width" "${_next_steps[i]}" "${_next_steps[i + 1]}"
+    done
+    if $LLM_ENABLED; then
+        echo ""
+        echo "  Local LLM: no model is included. After the first start, download one with"
+        echo "    ./scripts/compose.sh exec ollama ollama pull <model>"
+        echo "  and select it in the Admin UI."
+    fi
+    if ! $_new_install && [ "$STORAGE" = "s3-external" ] && [ "$_storage_backend_before" = "s3" ] \
+        && [ "$(storage_location)" != "$_storage_location_before" ]; then
+        echo ""
+        echo "  The S3 address or a bucket changed. Files stored so far stay at the old location;"
+        echo "  setup and migrate-storage do not copy them."
+    fi
+    if profile_list_contains "$_existing_profiles" "proxy" && ! profile_list_contains "$(env_get "COMPOSE_PROFILES")" "proxy"; then
+        echo ""
+        echo "  The bundled proxy is no longer used. Stop a running proxy container so it frees ports 80/443:"
+        echo "    ./scripts/compose.sh stop proxy"
+    fi
+    echo ""
+    echo -e "${BOLD}${CYAN}===============================================================${NC}"
+    echo ""
+}
+GARAGE_INIT_DONE=false
+_garage_started=false
+$QUIET || SUMMARY_PENDING=true
+
 # ─── Step 17: Local Garage initialization ─────────────────────────────────────
 
 step "Step 17: Local Garage initialization"
 
-GARAGE_INIT_DONE=false
 if ! $GARAGE_INIT_REQUIRED; then
     skipped "Garage initialization (local Garage S3 not selected)"
 else
@@ -2483,7 +2640,9 @@ else
         fi
     else
         echo ""
-        if [ -f "$DATA_ROOT/garage/meta/cluster_layout" ]; then
+        # Garage does not know a key generated in this run. Bucket names only
+        # change together with the keys.
+        if [ -f "$DATA_ROOT/garage/meta/cluster_layout" ] && ! $GARAGE_KEYS_NEW; then
             echo "Local Garage already has data. Initialization is safe to repeat (completed steps are skipped);"
             echo "run it again only if buckets or the access key changed."
             _garage_default="n"
@@ -2505,6 +2664,7 @@ else
     if $_run_garage_init; then
         if SKADIA_CONTAINER_RUNTIME="$RUNTIME" "$PROJECT_ROOT/scripts/init-garage.sh" --start; then
             GARAGE_INIT_DONE=true
+            _garage_started=true
             ok "Garage initialized."
         elif $QUIET; then
             error "Garage initialization failed — fix the error above, then run ./scripts/init-garage.sh --start."
@@ -2518,88 +2678,5 @@ fi
 # ─── Step 18: Summary ─────────────────────────────────────────────────────────
 
 step "Step 18: Summary"
-
-DOMAIN_DISPLAY=$(env_get "DOMAIN")
-DOMAIN_URL=$(env_get "APP_URL")
-if [ -z "$DOMAIN_URL" ]; then
-    [[ "$DOMAIN_DISPLAY" == "localhost" ]] && DOMAIN_URL="http://localhost:${_app_port:-8080}" || DOMAIN_URL="https://$DOMAIN_DISPLAY"
-fi
-
-echo ""
-echo -e "${BOLD}${CYAN}===============================================================${NC}"
-echo -e "${BOLD}  Skadia Setup Complete${NC}"
-echo -e "${BOLD}${CYAN}===============================================================${NC}"
-echo ""
-printf "  %-25s %s\n" "Domain:"           "$DOMAIN_URL"
-printf "  %-25s %s\n" "Deployment profile:" "${DEPLOYMENT_PROFILE_LABEL:-Full}"
-printf "  %-25s %s\n" "Storage:"          "${STORAGE_LABEL:-local filesystem}"
-printf "  %-25s %s\n" "Database:"         "${DB_TUNING_LABEL:-configured}"
-printf "  %-25s %s\n" "SMTP:"             "${SMTP_LABEL:-not configured — use Admin UI}"
-printf "  %-25s %s\n" "Registration:"     "${REG_LABEL:-invite}"
-printf "  %-25s %s\n" "Profiles:"         "${PROFILES_LABEL:-none (core only)}"
-printf "  %-25s %s\n" "Compression:"      "${TS_LABEL:-true}"
-printf "  %-25s %s\n" "Admin account:"    "${ADMIN_LABEL:-create in browser}"
-
-if [ ${#GENERATED_SECRETS[@]} -gt 0 ]; then
-    echo ""
-    if $QUIET; then
-        echo -e "  ${YELLOW}Generated secrets saved in .env; values suppressed in quiet mode.${NC}"
-        for key in "${!GENERATED_SECRETS[@]}"; do
-            printf "    %-30s = %s\n" "$key" "<saved in .env>"
-        done
-    else
-        echo -e "  ${YELLOW}Generated secrets (shown only once — saved in .env):${NC}"
-        for key in "${!GENERATED_SECRETS[@]}"; do
-            printf "    %-30s = %s\n" "$key" "${GENERATED_SECRETS[$key]}"
-        done
-    fi
-fi
-
-echo ""
-echo "  Next steps:"
-echo "    1. Review .env for additional settings"
-if $STORAGE_MIGRATION_REQUIRED; then
-    _next_step=2
-    if $GARAGE_INIT_REQUIRED && ! $GARAGE_INIT_DONE; then
-        echo "    $_next_step. Initialize Garage:      ./scripts/init-garage.sh --start"
-        _next_step=$((_next_step + 1))
-    fi
-    echo "    $_next_step. Keep API stopped:       ./scripts/compose.sh stop api ml"
-    _next_step=$((_next_step + 1))
-    echo "    $_next_step. Run storage dry-run:    ./scripts/compose.sh run --rm api /api migrate-storage -target=$STORAGE_MIGRATION_TARGET --dry-run"
-    _next_step=$((_next_step + 1))
-    echo "    $_next_step. Run storage migration: ./scripts/compose.sh run --rm api /api migrate-storage -target=$STORAGE_MIGRATION_TARGET"
-    _next_step=$((_next_step + 1))
-    if [ "$STORAGE_MIGRATION_TARGET" = "local" ] && storage_is_garage_endpoint "$(storage_effective S3_ENDPOINT)"; then
-        echo "    $_next_step. Disconnect Garage:      After a complete migration, empty S3_ENDPOINT and GARAGE_ENDPOINT in .env"
-        _next_step=$((_next_step + 1))
-    fi
-    echo "    $_next_step. Start services:         ./scripts/compose.sh up -d --build --remove-orphans"
-    _next_step=$((_next_step + 1))
-    echo "    $_next_step. Open in browser:        $DOMAIN_URL"
-    _next_step=$((_next_step + 1))
-    echo "    $_next_step. Verify SMTP:            Admin UI > System > Email > Send Test Email"
-elif $GARAGE_INIT_REQUIRED && ! $GARAGE_INIT_DONE; then
-    echo "    2. Initialize Garage: ./scripts/init-garage.sh --start"
-    echo "    3. Start services:    ./scripts/compose.sh up -d --build --remove-orphans"
-    echo "    4. Open in browser:   $DOMAIN_URL"
-    echo "    5. Verify SMTP:       Admin UI > System > Email > Send Test Email"
-else
-    echo "    2. Start services:  ./scripts/compose.sh up -d --build --remove-orphans"
-    echo "    3. Open in browser: $DOMAIN_URL"
-    echo "    4. Verify SMTP:     Admin UI > System > Email > Send Test Email"
-fi
-if $LLM_ENABLED; then
-    echo ""
-    echo "  Local LLM: no model is included. After the first start, download one with"
-    echo "    ./scripts/compose.sh exec ollama ollama pull <model>"
-    echo "  and select it in the Admin UI."
-fi
-if profile_list_contains "$_existing_profiles" "proxy" && ! profile_list_contains "$(env_get "COMPOSE_PROFILES")" "proxy"; then
-    echo ""
-    echo "  The bundled proxy is no longer used. Stop a running proxy container so it frees ports 80/443:"
-    echo "    ./scripts/compose.sh stop proxy"
-fi
-echo ""
-echo -e "${BOLD}${CYAN}===============================================================${NC}"
-echo ""
+SUMMARY_PENDING=false
+print_summary

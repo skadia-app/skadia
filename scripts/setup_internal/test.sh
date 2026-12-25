@@ -1074,6 +1074,35 @@ test_storage_rules_match_the_api_case_table() {
             fi
         done < "$ROOT/services/api/internal/config/testdata/storage_cases.tsv"
         [ "$cases" -gt 0 ] || fail "no storage cases"
+
+        # Settings the API rejects: the storage in use is still recognized, and
+        # Garage keeps its settings when it is chosen again, but gets none of a
+        # provider.
+        while IFS='|' read -r mode backend provider endpoint want; do
+            STORAGE_ENV=([SKADIA_STORAGE_MODE]="$mode" [STORAGE_BACKEND]="$backend" [SKADIA_S3_PROVIDER]="$provider"
+                [S3_ENDPOINT]="$endpoint" [S3_BUCKET]=own-bucket [S3_ACCESS_KEY]=own-key)
+            name="$mode|$backend|$provider|$endpoint"
+            storage_resolve
+            [ "$STORAGE_STATE:$STORAGE_IN_USE" = "invalid:$want" ] || fail "$name: $STORAGE_STATE:$STORAGE_IN_USE, want $want"
+            [ "$want" != "s3-external" ] || continue
+            storage_apply_garage
+            kept="own-bucket:own-key"
+            [ "$endpoint" != "https://s3.example.invalid" ] || kept="skadia-originals:"
+            [ "${STORAGE_ENV[S3_BUCKET]}:${STORAGE_ENV[S3_ACCESS_KEY]}" = "$kept" ] \
+                || fail "$name: ${STORAGE_ENV[S3_BUCKET]}:${STORAGE_ENV[S3_ACCESS_KEY]}, want $kept"
+        done <<'TXT'
+s3-local-garage|local||http://garage:3900|s3-local-garage
+s3-local-garage|local|||s3-local-garage
+s3-local-garage|s3|external|http://garage:3900|s3-local-garage
+s3-local-garage|s3|external|https://s3.example.invalid|s3-local-garage
+local|s3||http://garage:3900|local
+local|s3|local-garage||local
+garage||||local
+s3|s3|local-garage||s3-local-garage
+s3-garage|s3||http://garage:3900|s3-local-garage
+s3|s3|external||s3-external
+s3-external|s3|local-garage||s3-external
+TXT
     )
 }
 
@@ -1174,8 +1203,97 @@ test_switch_from_garage_to_local_keeps_the_migration_source() {
     assert_no_env_key "$tmp/.env" "S3_SECRET_KEY"
     assert_not_contains "own-key" "$tmp/out"
     assert_not_contains "file-secret" "$tmp/out"
+    # Garage has left COMPOSE_PROFILES but is still needed as the source.
+    assert_env "$tmp/.env" "COMPOSE_PROFILES" "full-local-data"
+    assert_next_steps "$tmp" <<'TXT'
+Keep API stopped:      ./scripts/compose.sh stop api ml
+Start Garage:          ./scripts/compose.sh --profile s3 up -d garage
+Run storage dry-run:   ./scripts/compose.sh run --rm api /api migrate-storage -target=local --dry-run
+Run storage migration: ./scripts/compose.sh run --rm api /api migrate-storage -target=local
+Disconnect Garage:     After a complete migration, empty S3_ENDPOINT and GARAGE_ENDPOINT in .env
+Stop Garage:           ./scripts/compose.sh --profile s3 stop garage
+Start services:        ./scripts/compose.sh up -d --build --remove-orphans
+Open in browser:       http://localhost:8080
+Verify SMTP:           Admin UI > System > Email > Send Test Email
+TXT
+}
+
+test_external_s3_switches_to_garage_only_through_local_storage() {
+    local tmp endpoint
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    install_fake_init_garage "$tmp"
+    write_completed_local_env "$tmp/.env"
+    sed -i 's/^SKADIA_STORAGE_MODE=.*/SKADIA_STORAGE_MODE=s3-external/; s/^STORAGE_BACKEND=.*/STORAGE_BACKEND=s3/' "$tmp/.env"
+    printf '%s\n' S3_ENDPOINT=https://s3.example.invalid S3_REGION=eu-test-1 S3_FORCE_PATH_STYLE=false \
+        S3_BUCKET=own-originals S3_ACCESS_KEY=provider-key GARAGE_SECRET_KEY=provider-secret >> "$tmp/.env"
+    cp "$tmp/.env" "$tmp/external"
+
+    # Reconfigure: mode, DB type, profile, ML n, LLM n, storage 2 (Garage) is
+    # refused and asked again; without an address external S3 stays in use.
+    for endpoint in https://s3.example.invalid ""; do
+        sed "s|^S3_ENDPOINT=.*|S3_ENDPOINT=$endpoint|" "$tmp/external" > "$tmp/.env"
+        abort_setup_at_last_question "$tmp" $'\n\n\nn\nn\n2\n' --reconfigure
+        assert_contains "Setup cannot switch from external S3 to Garage directly" "$tmp/out"
+        rm "$tmp/asked"
+    done
+
+    # Another bucket of external S3: storage, address, region, bucket, exports,
+    # imports, offline map, path style and both keys.
+    cp "$tmp/external" "$tmp/.env"
+    run_setup_interactive_input "$tmp" $'\n\n\nn\nn\n\n\n\nother-originals\n\n\n\n\n\n\n2\n\n2\n' --reconfigure
+    assert_env "$tmp/.env" "S3_BUCKET" "other-originals"
+    assert_contains "Files stored so far stay at the old location" "$tmp/out"
+
+    # Refused, then local storage; SMTP skip, registration, admin skip.
+    cp "$tmp/external" "$tmp/.env"
+    run_setup_interactive_input "$tmp" $'\n\n\nn\nn\n2\n1\n2\n\n2\n' --reconfigure
+    assert_env "$tmp/.env" "STORAGE_BACKEND" "local"
+    assert_env "$tmp/.env" "S3_ACCESS_KEY" "provider-key"
     assert_contains "migrate-storage -target=local" "$tmp/out"
-    assert_contains "After a complete migration, empty S3_ENDPOINT and GARAGE_ENDPOINT" "$tmp/out"
+    assert_not_contains "Start Garage" "$tmp/out"
+
+    # The address still points to the provider.
+    abort_setup_at_last_question "$tmp" $'\n\n\nn\nn\n2\n' --reconfigure
+    assert_contains "If no files are left at the provider, empty S3_ENDPOINT and GARAGE_ENDPOINT in .env." "$tmp/out"
+    assert_not_contains "migration steps" "$tmp/out"
+
+    # Without it, Garage gets settings of its own. Garage init n.
+    sed -i 's/^S3_ENDPOINT=.*/S3_ENDPOINT=/' "$tmp/.env"
+    run_setup_interactive_input "$tmp" $'\n\n\nn\nn\n2\n2\n\n2\nn\n' --reconfigure
+    assert_env "$tmp/.env" "S3_ENDPOINT" "http://garage:3900"
+    assert_env "$tmp/.env" "S3_REGION" "us-east-1"
+    assert_env "$tmp/.env" "S3_FORCE_PATH_STYLE" "true"
+    assert_env "$tmp/.env" "S3_BUCKET" "skadia-originals"
+    assert_env_matches "$tmp/.env" "S3_ACCESS_KEY" '^GK[0-9a-f]{24}$'
+    assert_env_matches "$tmp/.env" "GARAGE_SECRET_KEY" '^[0-9a-f]{64}$'
+    assert_not_contains "provider-" "$tmp/.env"
+}
+
+test_next_steps_start_garage_only_if_it_does_not_run() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    install_fake_init_garage "$tmp"
+    write_completed_local_env "$tmp/.env"
+    # Local storage again after an earlier time with Garage.
+    printf '%s\n' S3_ENDPOINT=http://garage:3900 S3_ACCESS_KEY=own-key S3_SECRET_KEY=own-secret >> "$tmp/.env"
+    cp "$tmp/.env" "$tmp/local"
+    mkdir -p "$tmp/data/garage/meta"
+    : > "$tmp/data/garage/meta/cluster_layout"
+    # Reconfigure: mode, DB type, profile, ML n, LLM n, storage 2 (Garage), SMTP
+    # skip, registration, admin skip; then the initialization.
+    local answers=$'\n\n\nn\nn\n2\n2\n\n2\n'
+
+    run_setup_interactive_input "$tmp" "$answers"$'n\n' --reconfigure
+    assert_contains "3. Start Garage:          ./scripts/compose.sh --profile s3 up -d garage" "$tmp/out"
+    assert_not_contains "Stop Garage" "$tmp/out"
+
+    cp "$tmp/local" "$tmp/.env"
+    run_setup_interactive_input "$tmp" "$answers"$'y\n' --reconfigure
+    assert_contains "Garage initialized." "$tmp/out"
+    assert_contains "3. Run storage dry-run:" "$tmp/out"
+    assert_not_contains "Start Garage" "$tmp/out"
 }
 
 test_reconfigure_storage_backend_change_prints_offline_migration_steps() {
@@ -1213,9 +1331,9 @@ ENV
     assert_env "$tmp/.env" "STORAGE_BACKEND" "s3"
     assert_contains "Storage backend changed from local to s3." "$tmp/out"
     assert_contains "setup.sh updated .env only; it did not migrate existing files." "$tmp/out"
-    assert_contains "Run storage dry-run:    ./scripts/compose.sh run --rm api /api migrate-storage -target=s3 --dry-run" "$tmp/out"
+    assert_contains "Run storage dry-run:   ./scripts/compose.sh run --rm api /api migrate-storage -target=s3 --dry-run" "$tmp/out"
     assert_contains "Run storage migration: ./scripts/compose.sh run --rm api /api migrate-storage -target=s3" "$tmp/out"
-    assert_contains "Start services:         ./scripts/compose.sh up -d --build --remove-orphans" "$tmp/out"
+    assert_contains "Start services:        ./scripts/compose.sh up -d --build --remove-orphans" "$tmp/out"
 }
 
 test_reconfigure_legacy_missing_storage_defaults_to_local_for_migration_warning() {
@@ -2090,6 +2208,50 @@ ENV
     assert_contains "PostgreSQL memory limits (shared_buffers=768MB, mem_limit=3g) — already configured, skipping." "$tmp/out"
 }
 
+test_reconfigure_keeps_own_database_values() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    install_ram_stub_podman "$tmp" 17179869184
+    write_completed_local_env "$tmp/.env"
+    sed -i 's/^\(POSTGRES_RANDOM_PAGE_COST\)=.*/\1=1.5/; s/^\(POSTGRES_EFFECTIVE_CACHE_SIZE\)=.*/\1=3GB/; s/^\(POSTGRES_SHARED_BUFFERS\)=.*/\1=768MB/; s/^\(POSTGRES_MEM_LIMIT\)=.*/\1=3g/' "$tmp/.env"
+    grep '^POSTGRES_.*=.*[0-9]' "$tmp/.env" > "$tmp/before"
+
+    # Reconfigure: mode, DB type Enter, profile, ML n, LLM n, storage, SMTP skip,
+    # registration, admin skip.
+    run_setup_interactive_input "$tmp" $'\n\n\nn\nn\n\n2\n\n2\n' --reconfigure
+    ! grep -vxFf "$tmp/.env" "$tmp/before" || fail "Enter changed these database values"
+
+    # Another disk type replaces its four values within the kept limit.
+    run_setup_interactive_input "$tmp" $'\n2\n\nn\nn\n\n2\n\n2\n' --reconfigure
+    assert_env "$tmp/.env" "POSTGRES_RANDOM_PAGE_COST" "4.0"
+    assert_env "$tmp/.env" "POSTGRES_EFFECTIVE_CACHE_SIZE" "1536MB"
+    assert_env "$tmp/.env" "POSTGRES_SHARED_BUFFERS" "768MB"
+    assert_env "$tmp/.env" "POSTGRES_MEM_LIMIT" "3g"
+}
+
+test_new_database_values_fit_the_kept_memory_limit() {
+    local tmp limit want_sb want_ecs want_mwm
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    install_ram_stub_podman "$tmp" 17179869184
+    while read -r limit want_sb want_ecs want_mwm; do
+        printf '%s\n' "POSTGRES_MEM_LIMIT=$limit" POSTGRES_RANDOM_PAGE_COST=4.0 > "$tmp/.env"
+        run_setup "$tmp"
+        assert_env "$tmp/.env" "POSTGRES_MEM_LIMIT" "$limit"
+        assert_env "$tmp/.env" "POSTGRES_SHARED_BUFFERS" "$want_sb"
+        assert_env "$tmp/.env" "POSTGRES_EFFECTIVE_IO_CONCURRENCY" "2"
+        assert_env "$tmp/.env" "POSTGRES_EFFECTIVE_CACHE_SIZE" "$want_ecs"
+        assert_env "$tmp/.env" "POSTGRES_MAINTENANCE_WORK_MEM" "$want_mwm"
+    done <<'TXT'
+1g 512MB 512MB 128MB
+1610612736 768MB 768MB 192MB
+2GiB 1GB 1GB 256MB
+many 512MB 512MB 128MB
+TXT
+    assert_contains "Setup cannot tell how much memory POSTGRES_MEM_LIMIT=many allows" "$tmp/out"
+}
+
 test_interactive_port_collision_offers_fallback_and_updates_urls() {
     local tmp
     tmp="$(new_fixture)"
@@ -2251,6 +2413,14 @@ setup_files_snapshot() {
 
 assert_no_setup_leftovers() {
     [ -z "$(find "$1" -name '.env.setup.*' -o -name '.*.tmp.*')" ] || fail "leftovers: $(find "$1" -name '.*')"
+}
+
+# Compares the next steps after "Review .env" with stdin and their numbers with
+# 2, 3, 4 ...
+assert_next_steps() {
+    local want
+    want="$(awk '{ printf "    %d. %s\n", NR + 1, $0 }')"
+    diff <(printf '%s\n' "$want") <(sed -n '/Review .env for/,/^$/p' "$1/out" | sed '1d;$d') || fail "unexpected next steps"
 }
 
 assert_setup_changed_nothing() {
@@ -2770,6 +2940,54 @@ test_proxy_static_config_takes_acme_email_from_env() {
     assert_not_contains ':/etc/traefik/traefik.yml' "$ROOT/docker-compose.yml"
 }
 
+test_public_domain_choice_advises_against_internet_access() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+
+    # mode 2, access mode 1 (public domain), domain, ACME email, then Enter
+    # for DB type and profile, ML n, LLM n, Enter for storage, SMTP,
+    # registration and admin.
+    run_setup_interactive_input "$tmp" $'2\n1\nskadia.example.invalid\nacme@example.invalid\n\n\nn\nn\n\n\n\n\n'
+
+    assert_env "$tmp/.env" "SKADIA_SERVER_TLS_MODE" "letsencrypt"
+    assert_contains "Making Skadia reachable from the internet is not recommended at this stage, see SECURITY.md." "$tmp/out"
+}
+
+test_quiet_public_domain_from_env_advises_against_internet_access() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    cat > "$tmp/.env" <<'ENV'
+SKADIA_DEPLOYMENT_MODE=compose-server
+SKADIA_SERVER_TLS_MODE=letsencrypt
+DOMAIN=skadia.example.invalid
+ACME_EMAIL=acme@example.invalid
+ENV
+
+    run_setup "$tmp"
+
+    assert_env "$tmp/.env" "APP_URL" "https://skadia.example.invalid"
+    assert_contains "Making Skadia reachable from the internet is not recommended at this stage, see SECURITY.md." "$tmp/out"
+}
+
+test_local_and_development_modes_do_not_mention_internet_access() {
+    local tmp
+    local mode
+    for mode in compose-local development; do
+        tmp="$(new_fixture)"
+        write_completed_local_env "$tmp/.env"
+        sed -i "s/^SKADIA_DEPLOYMENT_MODE=compose-local$/SKADIA_DEPLOYMENT_MODE=$mode/" "$tmp/.env"
+        printf 'REGISTRATION_MODE=invite\n' >> "$tmp/.env"
+
+        run_setup "$tmp"
+
+        assert_env "$tmp/.env" "SKADIA_DEPLOYMENT_MODE" "$mode"
+        assert_not_contains "reachable from the internet is not recommended" "$tmp/out"
+        rm -rf "$tmp"
+    done
+}
+
 test_compose_server_lan_http_mode_uses_plain_http_proxy() {
     local tmp
     tmp="$(new_fixture)"
@@ -2794,6 +3012,7 @@ ENV
     [ ! -f "$tmp/traefik/dynamic/redirect.yml" ] || fail "lan-http kept the HTTPS redirect"
     assert_contains "Ports 80, 8080 are free." "$tmp/out"
     assert_contains "Plain HTTP" "$tmp/out"
+    assert_not_contains "reachable from the internet is not recommended" "$tmp/out"
 }
 
 test_compose_server_external_proxy_mode_disables_bundled_proxy() {
@@ -2817,6 +3036,7 @@ ENV
     assert_env "$tmp/.env" "TRAEFIK_TLS_ENABLED" "false"
     assert_env "$tmp/.env" "COMPOSE_PROFILES" "full-local-data"
     assert_contains "Ports 8080 are free." "$tmp/out"
+    assert_not_contains "reachable from the internet is not recommended" "$tmp/out"
 }
 
 test_compose_server_rejects_unknown_tls_mode() {
@@ -3306,12 +3526,45 @@ ENV
     assert_not_contains "file-secret" "$tmp/out"
 }
 
+test_quiet_reconfigure_keeps_the_decisions() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    install_fake_init_garage "$tmp"
+    cat > "$tmp/before" <<'ENV'
+SKADIA_DEPLOYMENT_MODE=compose-server
+SKADIA_SERVER_TLS_MODE=external-proxy
+SKADIA_DEPLOYMENT_PROFILE=full
+DOMAIN=skadia.example.invalid
+COMPOSE_PROFILES=full-local-data,s3
+STORAGE_BACKEND=s3
+S3_ENDPOINT=http://garage:3900
+S3_ACCESS_KEY=own-key
+S3_SECRET_KEY=own-secret
+REGISTRATION_MODE=approval
+ENV
+    cp "$tmp/before" "$tmp/.env"
+    run_setup_args "$tmp" --quiet --reconfigure
+    ! grep -vxFf "$tmp/.env" "$tmp/before" || fail "these values were changed"
+    assert_env "$tmp/.env" "SKADIA_STORAGE_MODE" "s3-local-garage"
+    assert_not_contains "migrate-storage" "$tmp/out"
+
+    # Without a registration mode the default applies.
+    printf '%s\n' SKADIA_DEPLOYMENT_MODE=development SKADIA_DEPLOYMENT_PROFILE=full SKADIA_STORAGE_MODE=s3-external \
+        S3_ENDPOINT=https://s3.example.invalid S3_REGION=eu-test-1 S3_ACCESS_KEY=own-key S3_SECRET_KEY=own-secret > "$tmp/before"
+    cp "$tmp/before" "$tmp/.env"
+    run_setup_args "$tmp" --quiet --reconfigure
+    ! grep -vxFf "$tmp/.env" "$tmp/before" || fail "these values were changed"
+    assert_env "$tmp/.env" "REGISTRATION_MODE" "invite"
+}
+
 test_reconfigure_suggests_open_registration_and_smtp_fields() {
     local tmp
     tmp="$(new_fixture)"
     trap 'rm -rf "$tmp"' RETURN
     printf '%s\n' STORAGE_BACKEND=s3 S3_ENDPOINT=http://garage:3900 GDPR_ARTIFACT_BACKEND=s3 REGISTRATION_MODE=open \
-        SMTP_PORT=2525 SMTP_USERNAME=user SMTP_PASSWORD=mailpass1 SMTP_FROM=from@example.invalid SMTP_TLS=none > "$tmp/.env"
+        SMTP_PORT=2525 SMTP_USERNAME=user SMTP_PASSWORD=mailpass1 SMTP_FROM=from@example.invalid SMTP_TLS=none \
+        BOOTSTRAP_ADMIN_EMAIL=admin@example.invalid > "$tmp/.env"
 
     # Mode, DB type, profile, ML n, LLM n, storage 1 (local), SMTP skip,
     # registration Enter, keep open Enter, admin skip.
@@ -3327,6 +3580,8 @@ test_reconfigure_suggests_open_registration_and_smtp_fields() {
     assert_env "$tmp/.env" "SMTP_PASSWORD" "mailpass1"
     assert_env "$tmp/.env" "SMTP_FROM" "from@example.invalid"
     assert_contains "mail.example.invalid:2525 (none)" "$tmp/out"
+    assert_contains "unchanged — BOOTSTRAP_ADMIN_* in .env" "$tmp/out"
+    assert_not_contains "create in browser (first user becomes admin)" "$tmp/out"
 }
 
 test_new_secret_replaces_its_file_reference() {
@@ -3362,6 +3617,7 @@ ENV
     assert_env "$tmp/.env" "SMTP_PASSWORD_FILE" ""
     assert_env "$tmp/.env" "BOOTSTRAP_ADMIN_PASSWORD_FILE" "/run/secrets/admin"
     assert_no_env_key "$tmp/.env" "BOOTSTRAP_ADMIN_PASSWORD"
+    assert_not_contains "stay at the old location" "$tmp/out"
     for secret in file-secret external-secret new-access new-mailpass; do
         assert_not_contains "$secret" "$tmp/out"
     done
@@ -3389,6 +3645,7 @@ test_garage_keys_are_not_suggested_for_external_s3() {
     assert_env "$tmp/.env" "SMTP_PASSWORD_FILE" ""
     assert_env "$tmp/.env" "BOOTSTRAP_ADMIN_PASSWORD" "new-adminpass"
     assert_env "$tmp/.env" "BOOTSTRAP_ADMIN_PASSWORD_FILE" ""
+    assert_contains "Files stored so far stay at the old location" "$tmp/out"
 }
 
 test_interactive_local_garage_offers_init() {
@@ -3405,6 +3662,47 @@ test_interactive_local_garage_offers_init() {
 
     assert_command_log_contains "init-garage runtime=podman args=--start" "$tmp/commands.log"
     assert_env "$tmp/.env" "COMPOSE_PROFILES" "full-local-data,s3"
+}
+
+test_new_garage_keys_need_the_initialization() {
+    local tmp status key
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    install_fake_init_garage "$tmp"
+    write_completed_local_env "$tmp/.env"
+    sed -i 's/^SKADIA_STORAGE_MODE=.*/SKADIA_STORAGE_MODE=s3-local-garage/; s/^STORAGE_BACKEND=.*/STORAGE_BACKEND=s3/' "$tmp/.env"
+    printf '%s\n' REGISTRATION_MODE=invite GARAGE_ACCESS_KEY=own-key GARAGE_SECRET_KEY=own-secret >> "$tmp/.env"
+    mkdir -p "$tmp/data/garage/meta"
+    : > "$tmp/data/garage/meta/cluster_layout"
+    cp "$tmp/.env" "$tmp/own-keys"
+
+    # SMTP skip, admin skip, Garage init Enter: no for keys Garage knows. They are
+    # not shown as generated.
+    run_setup_interactive_input "$tmp" $'2\n2\n\n'
+    assert_env "$tmp/.env" "S3_SECRET_KEY" "own-secret"
+    assert_contains "Skipped — Garage was initialized before." "$tmp/out"
+    assert_not_contains "S3_SECRET_KEY  " "$tmp/out"
+    assert_not_contains "own-secret" "$tmp/out"
+
+    # New keys; n at the initialization.
+    grep -v '^GARAGE_.*_KEY=' "$tmp/own-keys" > "$tmp/.env"
+    run_setup_interactive_input "$tmp" $'2\n2\nn\n'
+    assert_contains "2. Initialize Garage: ./scripts/init-garage.sh --start" "$tmp/out"
+
+    # The answers end at the initialization, and then Ctrl+C there: .env is
+    # already replaced, so the summary still appears.
+    grep -v '^GARAGE_.*_KEY=' "$tmp/own-keys" > "$tmp/.env"
+    if run_setup_interactive_input "$tmp" $'2\n2\n'; then fail "setup succeeded without the last answer"; fi
+    assert_contains "Skadia Configuration Saved" "$tmp/out"
+    assert_not_contains "Skadia Setup Complete" "$tmp/out"
+    assert_contains "2. Initialize Garage: ./scripts/init-garage.sh --start" "$tmp/out"
+    key="$(grep '^S3_SECRET_KEY=' "$tmp/.env" | cut -d= -f2-)"
+    assert_contains "= $key" "$tmp/out"
+
+    grep -v '^GARAGE_.*_KEY=' "$tmp/own-keys" > "$tmp/.env"
+    status="$(signal_setup "$tmp" INT "the API will fail to start until this is done" $'2\n2\n')"
+    [ "$status" = 130 ] || fail "SIGINT at the initialization: exit $status"
+    assert_contains "2. Initialize Garage: ./scripts/init-garage.sh --start" "$tmp/out"
 }
 
 test_external_s3_interactive_prompts_for_settings() {
