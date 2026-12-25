@@ -80,21 +80,6 @@ func (db *DB) UpsertAnalyticsCache(ctx context.Context, userID string, cacheKey 
 	return nil
 }
 
-// GetAnalyticsCacheWithMeta reads a cache entry together with its computed_at
-// and (nullable) expires_at metadata in an account-bound read-only snapshot.
-func (db *DB) GetAnalyticsCacheWithMeta(ctx context.Context, userID, cacheKey string) (*AnalyticsCacheRow, error) {
-	var row *AnalyticsCacheRow
-	err := db.withStoredAnalyticsReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
-		var err error
-		row, err = getAnalyticsCacheWithMetaTx(ctx, tx, accountID, cacheKey)
-		return err
-	})
-	if err != nil {
-		return nil, err
-	}
-	return row, nil
-}
-
 func getAnalyticsCacheWithMetaTx(ctx context.Context, tx pgx.Tx, accountID, cacheKey string) (*AnalyticsCacheRow, error) {
 	var (
 		data       json.RawMessage

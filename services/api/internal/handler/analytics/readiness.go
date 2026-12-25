@@ -2,7 +2,6 @@ package analytics
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -10,6 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 )
 
@@ -84,12 +84,12 @@ func (h *Handler) GetReadiness(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	row, err := h.DB.GetAnalyticsCacheWithMeta(r.Context(), userID, "readiness")
+	snapshot, err := h.DB.GetReadinessSnapshot(r.Context(), userID)
 	if err != nil {
-		slog.Error("readiness cache read failed", "user_id", userID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "cache read failed", r.URL.Path)
+		writeStoredAnalyticsReadError(w, r, "Internal Error", "readiness read failed", err, "user_id", userID)
 		return
 	}
+	row := snapshot.Cache
 	if row == nil {
 		// Cache miss: trigger recompute so the worker populates the row, then
 		// serve service_unavailable rather than conflating this with a genuine
@@ -107,10 +107,11 @@ func (h *Handler) GetReadiness(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Preferences-version check (Spec §10.2): compare preferences_version
-	// embedded in the cache JSON against the current user_readiness_preferences.updated_at.
-	// If they differ the cache was computed under a stale pref — treat as degraded
-	// and trigger a fresh recompute, regardless of expires_at.
-	if mismatch := h.checkPreferencesVersionMismatch(r.Context(), userID, row.Data); mismatch {
+	// embedded in the cache JSON against the user_readiness_preferences.updated_at
+	// loaded in the same REPEATABLE READ snapshot. If they differ the cache was
+	// computed under a stale pref — treat as degraded and trigger a fresh
+	// recompute, regardless of expires_at.
+	if preferencesVersionMismatch(userID, row.Data, snapshot.Preference) {
 		slog.Info("readiness preferences_version mismatch — serving degraded, triggering recompute",
 			"user_id", userID)
 		if h.Invalidator != nil {
@@ -176,21 +177,18 @@ type cachePreferencesVersionShape struct {
 	PreferencesVersion json.RawMessage `json:"preferences_version"`
 }
 
-// checkPreferencesVersionMismatch returns true when the preferences_version
-// stored in the cache JSON no longer matches the current
-// user_readiness_preferences.updated_at. This means the cache was computed
-// under a superseded preference and must be treated as stale-degraded.
+// preferencesVersionMismatch returns true when the preferences_version stored
+// in the cache JSON no longer matches the preference row loaded in the same
+// snapshot. This means the cache was computed under a superseded preference
+// and must be treated as stale-degraded.
 //
 // Null-vs-null is explicitly treated as a match: a cache computed when no
 // pref row existed and a current state with no pref row are consistent.
 //
 // Parse-error policy (M9): if the cached preferences_version is present but
 // malformed (wrong JSON type, unparseable timestamp), treat as mismatch and
-// recompute. The conservative path is "force fresh", not "serve stale of
-// unknown vintage" — a cache row whose type-contract doesn't match the spec
-// has no trustworthy meaning. Pure DB read failures still return false: a
-// transient DB outage shouldn't snowball into recompute storms.
-func (h *Handler) checkPreferencesVersionMismatch(ctx context.Context, userID string, cacheData []byte) bool {
+// recompute.
+func preferencesVersionMismatch(userID string, cacheData []byte, pref *database.UserReadinessPreference) bool {
 	// Extract preferences_version from cache JSON.
 	var shape cachePreferencesVersionShape
 	if err := json.Unmarshal(cacheData, &shape); err != nil {
@@ -216,13 +214,6 @@ func (h *Handler) checkPreferencesVersionMismatch(ctx context.Context, userID st
 			return true
 		}
 		cachedNull = false
-	}
-
-	// Load current pref row.
-	pref, err := h.DB.GetUserReadinessPreference(ctx, userID)
-	if err != nil {
-		slog.Warn("readiness: pref-version DB read failed — skipping check", "user_id", userID, "error", err)
-		return false
 	}
 
 	// Both null → computed and current both have no pref row → consistent.

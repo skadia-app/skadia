@@ -4,13 +4,24 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 )
+
+// writeStoredAnalyticsReadError centralizes the HTTP error decision for
+// storage and permission failures across stored analytics, readiness and
+// activity feature reads.
+func writeStoredAnalyticsReadError(w http.ResponseWriter, r *http.Request, title, detail string, err error, logAttrs ...any) {
+	attrs := append([]any{"error", err}, logAttrs...)
+	slog.Error(detail, attrs...)
+	httputil.WriteError(w, http.StatusInternalServerError, title, detail, r.URL.Path)
+}
 
 // GetChangepoints reads changepoint data from analytics_cache.
 // Query params: metric (default: hrv_rmssd), days (default: 180).
@@ -42,7 +53,7 @@ func (h *Handler) GetChangepoints(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "cache read failed", r.URL.Path)
+		writeStoredAnalyticsReadError(w, r, "Internal Error", "cache read failed", err, "user_id", userID, "cache_key", cacheKey)
 		return
 	}
 
@@ -75,58 +86,25 @@ func (h *Handler) GetHRVExtended(w http.ResponseWriter, r *http.Request) {
 			"activity_id query parameter is required", r.URL.Path)
 		return
 	}
-
-	// Verify ownership
-	activity, err := h.DB.GetActivity(r.Context(), activityID)
-	if err != nil || activity == nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
-		return
-	}
-	if activity.UserID != userID {
+	if !httputil.IsDatabaseUUID(activityID) {
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
 		return
 	}
 
-	rows, err := h.DB.Pool.Query(r.Context(),
-		`SELECT feature_key, value_num, value_json
-		 FROM user_daily_features
-		 WHERE user_id = $1 AND activity_id = $2
-		   AND feature_key LIKE 'hrv.%'
-		 ORDER BY feature_key`,
-		userID, activityID,
-	)
+	result, err := h.DB.GetOwnedActivityHRVExtended(r.Context(), userID, activityID)
+	if errors.Is(err, database.ErrActivityNotFound) {
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
+		return
+	}
 	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Query Failed", err.Error(), r.URL.Path)
-		return
-	}
-	defer rows.Close()
-
-	features := map[string]any{}
-	var fullBlob json.RawMessage
-	for rows.Next() {
-		var key string
-		var numVal *float64
-		var jsonVal []byte
-		if err := rows.Scan(&key, &numVal, &jsonVal); err != nil {
-			continue
-		}
-		if key == "hrv.full_blob" {
-			fullBlob = json.RawMessage(jsonVal)
-		} else if numVal != nil {
-			// Strip the "hrv." prefix for cleaner response
-			shortKey := key[4:]
-			features[shortKey] = *numVal
-		}
-	}
-	if err := rows.Err(); err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Query Failed", err.Error(), r.URL.Path)
+		writeStoredAnalyticsReadError(w, r, "Query Failed", "feature query failed", err, "user_id", userID, "activity_id", activityID)
 		return
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"activity_id": activityID,
-		"features":    features,
-		"full_blob":   fullBlob,
+		"features":    result.Features,
+		"full_blob":   result.FullBlob,
 	})
 }
 
@@ -144,42 +122,32 @@ func (h *Handler) GetActivityFeatures(w http.ResponseWriter, r *http.Request) {
 			"activity_id query parameter is required", r.URL.Path)
 		return
 	}
-
-	// Verify ownership
-	activity, err := h.DB.GetActivity(r.Context(), activityID)
-	if err != nil || activity == nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
-		return
-	}
-	if activity.UserID != userID {
+	if !httputil.IsDatabaseUUID(activityID) {
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
 		return
 	}
 
-	// Return the compact full_blob
-	row := h.DB.Pool.QueryRow(r.Context(),
-		`SELECT value_json FROM user_daily_features
-		 WHERE user_id = $1 AND activity_id = $2 AND feature_key = 'tsfel.full_blob'`,
-		userID, activityID,
-	)
-
-	var blob []byte
-	if err := row.Scan(&blob); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			httputil.WriteJSON(w, http.StatusOK, map[string]any{
-				"activity_id": activityID,
-				"features":    map[string]any{},
-				"computed":    false,
-			})
-			return
-		}
-		httputil.WriteError(w, http.StatusInternalServerError, "Query Failed", err.Error(), r.URL.Path)
+	blob, found, err := h.DB.GetOwnedActivityFeatures(r.Context(), userID, activityID)
+	if errors.Is(err, database.ErrActivityNotFound) {
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
+		return
+	}
+	if err != nil {
+		writeStoredAnalyticsReadError(w, r, "Query Failed", "feature query failed", err, "user_id", userID, "activity_id", activityID)
+		return
+	}
+	if !found {
+		httputil.WriteJSON(w, http.StatusOK, map[string]any{
+			"activity_id": activityID,
+			"features":    map[string]any{},
+			"computed":    false,
+		})
 		return
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"activity_id": activityID,
-		"features":    json.RawMessage(blob),
+		"features":    blob,
 		"computed":    true,
 	})
 }
