@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
@@ -205,13 +204,11 @@ func (db *DB) ListImportLog(ctx context.Context, userID string, statusFilter []s
 	whereClause := "WHERE user_id = $1"
 
 	if len(statusFilter) > 0 {
-		placeholders := make([]string, len(statusFilter))
-		for i, s := range statusFilter {
-			placeholders[i] = fmt.Sprintf("$%d", paramIdx)
+		whereClause += " AND status IN (" + sqlParameters(paramIdx, len(statusFilter)) + ")"
+		for _, s := range statusFilter {
 			args = append(args, s)
-			paramIdx++
 		}
-		whereClause += " AND status IN (" + strings.Join(placeholders, ", ") + ")"
+		paramIdx += len(statusFilter)
 	}
 
 	if sourcePlatform != "" {

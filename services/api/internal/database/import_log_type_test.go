@@ -91,6 +91,22 @@ func TestListImportLog_ImportTypeFilter(t *testing.T) {
 		t.Fatalf("queued+photo: want 1 id=%s, got %d", insertedIDs["photo"], queuedTotal)
 	}
 
+	// All filters at once: two statuses move the parameters behind them.
+	filtered, filteredTotal, err := db.ListImportLog(ctx, userID, []string{"queued", "completed"}, "upload", "photo", 10, 0)
+	if err != nil {
+		t.Fatalf("two statuses+platform+photo: %v", err)
+	}
+	if filteredTotal != 1 || len(filtered) != 1 || filtered[0].ID != insertedIDs["photo"] {
+		t.Fatalf("two statuses+platform+photo: want 1 id=%s, got %d", insertedIDs["photo"], filteredTotal)
+	}
+	_, statusTotal, err := db.ListImportLog(ctx, userID, []string{"queued", "completed"}, "", "", 20, 0)
+	if err != nil {
+		t.Fatalf("two statuses: %v", err)
+	}
+	if statusTotal != 11 {
+		t.Fatalf("two statuses: want 11, got %d", statusTotal)
+	}
+
 	_, unknownTotal, err := db.ListImportLog(ctx, userID, nil, "", "unknown", 10, 0)
 	if err != nil {
 		t.Fatalf("unknown: %v", err)
