@@ -33,7 +33,7 @@ func lockPrivacyZonesTx(ctx context.Context, tx pgx.Tx, userID string, exclusive
 
 // lockZonesForNewSegmentTx keeps the zones of the owner as they are until a
 // new segment is stored and checked by confirmSegmentZoneOverlapTx. It comes
-// before the first write: creating a segment also locks rows that all accounts
+// before the first write: creating a segment can also lock rows that all accounts
 // share, and nobody may hold those while waiting for a zone.
 func lockZonesForNewSegmentTx(ctx context.Context, tx pgx.Tx, ownerID, visibility string) error {
 	if visibility == "private" {

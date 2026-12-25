@@ -367,6 +367,47 @@ func TestCourseEligibilityProjectionRowsMatchFullRebuild(t *testing.T) {
 	}
 }
 
+// Two segments can be changed at the same time, although both need the traits of
+// all activities. A stored trait that differs is still replaced.
+func TestSegmentProjectionLeavesCurrentTraitsUnlocked(t *testing.T) {
+	db, userID := segmentPRTestDB(t)
+	ctx := t.Context()
+	first, _ := insertCourseEligibilitySegmentFixture(t, db, userID, "standard", "bike", nil)
+	second, _ := insertCourseEligibilitySegmentFixture(t, db, userID, "standard", "bike", nil)
+	if err := db.RebuildActivityTraitProjection(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if outdated, err := db.Pool.Exec(ctx, `UPDATE activity_trait_projection SET source_hash = 'old' WHERE sport_type = 'cycling'`); err != nil || outdated.RowsAffected() == 0 {
+		t.Fatalf("%d traits, %v", outdated.RowsAffected(), err)
+	}
+	if err := db.RebuildActivityTraitProjection(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var old int
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM activity_trait_projection WHERE source_hash = 'old'`).Scan(&old); err != nil || old != 0 {
+		t.Fatalf("%d outdated traits, %v", old, err)
+	}
+
+	begin := func() pgx.Tx {
+		t.Helper()
+		tx, err := db.Pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+		if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout = '2s'`); err != nil {
+			t.Fatal(err)
+		}
+		return tx
+	}
+	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, begin(), first); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, begin(), second); err != nil {
+		t.Errorf("second segment while the first is being changed: %v", err)
+	}
+}
+
 func insertCourseEligibilitySegmentFixture(t *testing.T, db *DB, userID, segmentType, sportGroup string, allowedPredicatesJSON *string) (segmentID, versionID string) {
 	t.Helper()
 	ctx := context.Background()

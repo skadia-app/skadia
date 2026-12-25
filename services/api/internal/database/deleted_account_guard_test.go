@@ -101,7 +101,7 @@ var contentReadersWithoutRule = map[string]contentReaderClass{
 	"internal/database/counting_refresh.go:LoadCountingBatch":                                  contentUpkeep,
 	"internal/database/counting_refresh.go:expandAccountChanges":                               contentUpkeep,
 	"internal/database/course_eligibility.go:syncActiveSegmentVersionEligibilitySnapshotTx":    contentUpkeep,
-	"internal/database/course_eligibility.go:rebuildSegmentCourseEligibilityProjectionTx":      contentUpkeep,
+	"internal/database/course_eligibility.go:RebuildSegmentCourseEligibilityProjectionTx":      contentUpkeep,
 	"internal/database/gdpr.go:deleteUserData":                                                 contentUpkeep,
 	"internal/database/gdpr_purge_table_cleanup.go:deleteUserDataPhase1":                       contentUpkeep,
 	"internal/database/gdpr_routes.go:deleteUserRoutePublicationsTx":                           contentUpkeep,

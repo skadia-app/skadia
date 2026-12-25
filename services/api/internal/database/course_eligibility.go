@@ -50,10 +50,6 @@ func (db *DB) RebuildSegmentCourseEligibilityProjection(ctx context.Context, seg
 	return nil
 }
 
-func (db *DB) RebuildSegmentCourseEligibilityProjectionTx(ctx context.Context, tx pgx.Tx, segmentID string) error {
-	return db.rebuildSegmentCourseEligibilityProjectionTx(ctx, tx, segmentID, true)
-}
-
 func syncActiveSegmentVersionEligibilitySnapshotTx(ctx context.Context, tx pgx.Tx, segmentID string) error {
 	_, err := tx.Exec(ctx, `
 		WITH current_segment AS (
@@ -108,11 +104,9 @@ type segmentCourseEligibilitySnapshot struct {
 	ElevationKind           string
 }
 
-func (db *DB) rebuildSegmentCourseEligibilityProjectionTx(ctx context.Context, tx pgx.Tx, segmentID string, seedActivityTraits bool) error {
-	if seedActivityTraits {
-		if err := rebuildActivityTraitProjectionTx(ctx, tx); err != nil {
-			return err
-		}
+func (db *DB) RebuildSegmentCourseEligibilityProjectionTx(ctx context.Context, tx pgx.Tx, segmentID string) error {
+	if err := rebuildActivityTraitProjectionTx(ctx, tx); err != nil {
+		return err
 	}
 
 	var segmentExists bool
@@ -636,8 +630,9 @@ func courseEligibilityProjectionKey(activityTraitBucketKey, policyKey string, po
 	return fmt.Sprintf("%s|%s|%d", activityTraitBucketKey, policyKey, policyVersion)
 }
 
-// rebuildActivityTraitProjectionTx writes all rows with one statement: every
-// change of a segment comes through here, and there are more than a thousand.
+// rebuildActivityTraitProjectionTx writes the rows that are missing or differ,
+// usually none. Every change of a segment comes through here, and writing a row
+// locks it for all other segments until the transaction ends.
 func rebuildActivityTraitProjectionTx(ctx context.Context, tx pgx.Tx) error {
 	buckets, err := json.Marshal(sport.ActivityTraitBuckets())
 	if err != nil {
@@ -660,6 +655,19 @@ func rebuildActivityTraitProjectionTx(ctx context.Context, tx pgx.Tx) error {
 			movement_families text[], propulsion_modes text[], equipment_families text[],
 			activity_form text, environment_state text
 		)
+		WHERE NOT EXISTS (
+			SELECT 1 FROM activity_trait_projection stored
+			WHERE stored.activity_trait_bucket_key = bucket.key
+			  AND (stored.trait_policy_key, stored.trait_policy_version, stored.source_hash,
+			       stored.sport_type, stored.sub_type, stored.is_indoor, stored.is_virtual, stored.is_electric,
+			       stored.movement_families, stored.propulsion_modes, stored.equipment_families,
+			       stored.activity_form, stored.environment_state)
+			    = (bucket.trait_policy_key, bucket.trait_policy_version, bucket.source_hash,
+			       bucket.sport_type, bucket.sub_type, bucket.is_indoor, bucket.is_virtual, bucket.is_electric,
+			       COALESCE(bucket.movement_families, '{}'), COALESCE(bucket.propulsion_modes, '{}'), COALESCE(bucket.equipment_families, '{}'),
+			       bucket.activity_form, bucket.environment_state)
+		)
+		ORDER BY key -- the same lock order in every transaction
 		ON CONFLICT (activity_trait_bucket_key) DO UPDATE SET
 			trait_policy_key = EXCLUDED.trait_policy_key,
 			trait_policy_version = EXCLUDED.trait_policy_version,
