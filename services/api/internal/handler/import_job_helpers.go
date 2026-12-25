@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
+	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 )
 
@@ -190,6 +192,117 @@ func (h *Handler) openImportSource(w http.ResponseWriter, r *http.Request, userI
 	}
 	writeImportSourceProblem(w, r.URL.Path, err)
 	return src, false
+}
+
+// decodeImportRequest reads the user and the JSON body of an account import
+// request into req. When ok is false, the request has been answered.
+func decodeImportRequest(w http.ResponseWriter, r *http.Request, req any) (userID string, ok bool) {
+	userID, ok = httputil.RequireUserID(w, r)
+	if !ok {
+		return "", false
+	}
+	if err := json.NewDecoder(r.Body).Decode(req); err != nil {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
+		return "", false
+	}
+	return userID, true
+}
+
+// openRequestedImportSource handles the common start of the detect and scan
+// requests of account imports: it reads the user, decodes the
+// {"source_path": "..."} body, resolves the path for that user and opens it.
+// When ok is false, the request has been answered. The caller closes the
+// source.
+func (h *Handler) openRequestedImportSource(w http.ResponseWriter, r *http.Request) (userID string, source importutil.DirSource, ok bool) {
+	var req struct {
+		SourcePath string `json:"source_path"`
+	}
+	userID, ok = decodeImportRequest(w, r, &req)
+	if !ok {
+		return "", source, false
+	}
+	cleaned, isTemp, ok := h.resolveImportSourcePath(w, r, userID, req.SourcePath)
+	if !ok {
+		return "", source, false
+	}
+
+	source, ok = h.openImportSource(w, r, userID, cleaned, isTemp)
+	return userID, source, ok
+}
+
+// openUploadedImportSource stores the ZIP of an upload request in a directory
+// bound to the user and opens it. When ok is false, the request has been
+// answered. The caller closes the source.
+func (h *Handler) openUploadedImportSource(w http.ResponseWriter, r *http.Request) (userID, tmpDir string, source importutil.DirSource, ok bool) {
+	userID, ok = httputil.RequireUserID(w, r)
+	if !ok {
+		return "", "", source, false
+	}
+	tmpDir, ok = parseUploadedZIP(w, r, userID, r.URL.Path)
+	if !ok {
+		return "", "", source, false
+	}
+	source, ok = h.openImportSource(w, r, userID, tmpDir, true)
+	return userID, tmpDir, source, ok
+}
+
+// importStart is a checked request to start an account import.
+type importStart struct {
+	userID     string
+	sourcePath string
+	isTemp     bool
+	modules    []string
+	options    importer.ImportOptions
+}
+
+// readImportStart reads a request to start an account import and resolves its
+// source path for the user. When ok is false, the request has been answered.
+func (h *Handler) readImportStart(w http.ResponseWriter, r *http.Request) (start importStart, ok bool) {
+	var req struct {
+		SourcePath string                  `json:"source_path"`
+		Modules    []string                `json:"modules"`
+		Options    *importer.ImportOptions `json:"options,omitempty"`
+	}
+	userID, ok := decodeImportRequest(w, r, &req)
+	if !ok {
+		return start, false
+	}
+	cleaned, isTemp, ok := h.resolveImportSourcePath(w, r, userID, req.SourcePath)
+	if !ok {
+		return start, false
+	}
+	start = importStart{userID: userID, sourcePath: cleaned, isTemp: isTemp, modules: req.Modules}
+	if req.Options != nil {
+		start.options = *req.Options
+	}
+	return start, true
+}
+
+// newImportParams returns the parameters of an account import run that reports
+// its progress to the job.
+func newImportParams[S any](h *Handler, cb importJobCallbacks, logTag, userID, jobID string, src S) importutil.ImportParams[S] {
+	onProgress, onModuleComplete := makeProgressCallbacks(cb, logTag, jobID)
+	return importutil.ImportParams[S]{
+		Source:           src,
+		UserID:           userID,
+		DB:               h.DB,
+		ShadowFS:         h.ShadowFS,
+		ImportService:    h.ImportService,
+		JobID:            jobID,
+		OnProgress:       onProgress,
+		OnModuleComplete: onModuleComplete,
+	}
+}
+
+// availableModules returns the names of the modules an export has items for.
+func availableModules(modules []importutil.DetectedModule) []string {
+	names := make([]string, 0, len(modules))
+	for _, m := range modules {
+		if m.Available {
+			names = append(names, m.Name)
+		}
+	}
+	return names
 }
 
 func writeImportSourceProblem(w http.ResponseWriter, path string, err error) {

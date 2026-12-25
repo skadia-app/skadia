@@ -329,14 +329,7 @@ func (h *Handler) injectBRouterSummitsFromDB(ctx context.Context, gj map[string]
 	if h.DB == nil || h.DB.Pool == nil {
 		return
 	}
-	radiusM := 80.0
-	if settings, err := h.DB.GetEnrichmentSettings(ctx, userID); err == nil && settings != nil {
-		radiusM = settings.SummitDetectionRadiusM
-	} else if err != nil {
-		slog.Warn("BRouter proxy: get enrichment settings failed; falling back to default summit radius",
-			"user_id", userID, "error", err)
-	}
-
+	radiusM := h.summitDetectionRadiusM(ctx, userID, "BRouter proxy: get enrichment settings failed; falling back to default summit radius")
 	injectBRouterSummits(ctx, gj, radiusM, func(ctx context.Context, geomWKB []byte, radiusM float64) ([]database.PassedSummit, error) {
 		return database.FindSummitsAlongGeom(ctx, h.DB.Pool, geomWKB, radiusM)
 	})
@@ -380,11 +373,7 @@ func injectBRouterSummits(ctx context.Context, gj map[string]any, radiusM float6
 			props = map[string]any{}
 			feat["properties"] = props
 		}
-		resp := make([]ResponsePassedSummit, 0, len(summits))
-		for _, s := range summits {
-			resp = append(resp, toResponseSummit(s))
-		}
-		props["summits_passed"] = resp
+		props["summits_passed"] = toResponseSummits(summits)
 	}
 }
 

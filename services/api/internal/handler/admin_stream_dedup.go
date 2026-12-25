@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"runtime/debug"
 	"slices"
@@ -357,280 +358,264 @@ func appendCappedActivityID(dst *[]string, id string) {
 	*dst = append(*dst, id)
 }
 
-func (h *Handler) runAdminStreamDedupJob(ctx context.Context, jobID string, params parsedStreamDedupParams) {
-	report := StreamDedupReport{
-		JobID:        jobID,
-		Status:       "running",
-		DryRun:       params.DryRun,
-		ConflictMode: params.ConflictMode,
-		Conflicts:    []StreamDedupConflictItem{},
-		Errors:       []string{},
-	}
+// streamDedupRun is the state of one deduplication job while it runs.
+type streamDedupRun struct {
+	h      *Handler
+	jobID  string
+	params parsedStreamDedupParams
+	report StreamDedupReport
 
-	// Recover any unexpected panic so the background_jobs row is always
-	// transitioned out of 'running' instead of permanently wedging the guard.
-	defer func() {
-		if rec := recover(); rec != nil {
-			slog.Error("stream dedup: panic in background job",
-				"job_id", jobID,
-				"panic", rec,
-				"stack", string(debug.Stack()))
-			errMsg := fmt.Sprintf("internal panic: %v", rec)
-			report.Status = "failed"
-			appendStreamDedupError(&report, errMsg)
-			finishCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			_, _ = saveRunningStreamDedupReport(finishCtx, h.DB, jobID, &report)
-			_ = h.DB.CompleteBackgroundJobWithOptions(finishCtx, jobID, true, errMsg, database.CompleteJobOptions{
-				SuppressSuccessNotification: true,
-				SuppressFailureNotification: true,
-			})
-		}
-	}()
+	affectedUsers     map[string]struct{}
+	segments          database.SegmentCollector
+	fatalErr          error // ends the scan and fails the job
+	superseded        bool  // the job row was ended by someone else
+	consecutiveErrors int
+	lastProgressSave  time.Time
+}
+
+func (h *Handler) runAdminStreamDedupJob(ctx context.Context, jobID string, params parsedStreamDedupParams) {
+	run := &streamDedupRun{
+		h:      h,
+		jobID:  jobID,
+		params: params,
+		report: StreamDedupReport{
+			JobID:        jobID,
+			Status:       "running",
+			DryRun:       params.DryRun,
+			ConflictMode: params.ConflictMode,
+			Conflicts:    []StreamDedupConflictItem{},
+			Errors:       []string{},
+		},
+		affectedUsers: make(map[string]struct{}),
+	}
+	defer run.failOnPanic()
 
 	// Cross-replica advisory lock prevents concurrent dedup execution even if a
 	// peer restart marks an active job row as failed on startup.
 	unlockCluster, acquired, lockErr := h.DB.TryAcquireAdminStreamDedupLock(ctx)
 	if lockErr != nil {
-		report.Status = "failed"
-		appendStreamDedupError(&report, lockErr.Error())
-		h.finishStreamDedupJob(jobID, &report, true, lockErr.Error())
+		run.fail(lockErr.Error())
 		return
 	}
 	if !acquired {
-		errMsg := "another stream deduplication job is already running on a cluster replica"
-		report.Status = "failed"
-		appendStreamDedupError(&report, errMsg)
-		h.finishStreamDedupJob(jobID, &report, true, errMsg)
+		run.fail("another stream deduplication job is already running on a cluster replica")
 		return
 	}
 	defer unlockCluster()
 
-	affectedUsers := make(map[string]struct{})
-	var segments database.SegmentCollector
-	var fatalErr error
-	var jobSuperseded bool
-	var hitLimit bool
-	consecutiveErrors := 0
-	unboundedCount := len(params.ActivityIDs) > 0
-	lastProgressSave := time.Now()
-
-	saveProgress := func(force bool) bool {
-		if !force && report.ScannedActivities%streamDedupProgressSaveStride != 0 && time.Since(lastProgressSave) < streamDedupProgressSaveInterval {
-			return true
-		}
-		lastProgressSave = time.Now()
-		_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(report.ScannedActivities))
-		stillRunning, err := saveRunningStreamDedupReport(ctx, h.DB, jobID, &report)
-		if err != nil {
-			slog.Warn("stream dedup: update job metadata failed", "job_id", jobID, "error", err)
-			return true
-		}
-		if !stillRunning {
-			jobSuperseded = true
-			return false
-		}
-		return true
-	}
-
-	processCandidate := func(cand database.StreamDedupCandidate) (stop bool) {
-		report.ScannedActivities++
-
-		_, extraRows, err := h.DB.CountActivityStreamDuplicates(ctx, cand, unboundedCount)
-		if err != nil {
-			report.FailedActivities++
-			appendCappedActivityID(&report.FailedActivityIDs, cand.ActivityID)
-			consecutiveErrors++
-			appendStreamDedupError(&report, fmt.Sprintf("activity %s: %v", cand.ActivityID, err))
-			slog.Warn("stream dedup: duplicate count failed", "job_id", jobID, "activity_id", cand.ActivityID, "error", err)
-			if !saveProgress(false) {
-				return true
-			}
-			if consecutiveErrors >= maxStreamDedupConsecutiveDBError {
-				fatalErr = fmt.Errorf("aborted after %d consecutive database errors (last: %w)", consecutiveErrors, err)
-				return true
-			}
-			if report.ScannedActivities >= params.MaxScanned {
-				hitLimit = true
-				return true
-			}
-			return false
-		}
-		consecutiveErrors = 0
-
-		if extraRows <= 0 {
-			if ctx.Err() == nil {
-				report.NextAfterActivityID = cand.ActivityID
-			}
-			if !saveProgress(false) {
-				return true
-			}
-			if report.ScannedActivities >= params.MaxScanned {
-				hitLimit = true
-				return true
-			}
-			return false
-		}
-
-		var succeeded bool
-		if params.DryRun {
-			succeeded = h.dryRunStreamDedupActivity(ctx, jobID, cand, params.Policy, &report)
-		} else {
-			var rewritten bool
-			rewritten, succeeded = h.applyStreamDedupActivity(ctx, jobID, cand, params.Policy, &report, &segments)
-			if rewritten {
-				affectedUsers[cand.UserID] = struct{}{}
-			}
-		}
-
-		if succeeded && ctx.Err() == nil {
-			report.NextAfterActivityID = cand.ActivityID
-			consecutiveErrors = 0
-		} else if !succeeded {
-			appendCappedActivityID(&report.FailedActivityIDs, cand.ActivityID)
-			consecutiveErrors++
-			if consecutiveErrors >= maxStreamDedupConsecutiveDBError {
-				fatalErr = fmt.Errorf("aborted after %d consecutive activity errors", consecutiveErrors)
-			}
-		}
-
-		if !saveProgress(false) {
-			return true
-		}
-		if fatalErr != nil {
-			return true
-		}
-		if report.AffectedActivities >= params.Limit || report.ScannedActivities >= params.MaxScanned {
-			hitLimit = true
-			return true
-		}
-		return false
-	}
-
+	run.lastProgressSave = time.Now()
 	if len(params.ActivityIDs) > 0 {
-		cands, err := h.DB.GetStreamDedupCandidatesByIDs(ctx, params.UserID, params.ActivityIDs)
-		if err != nil {
-			fatalErr = err
-		} else {
-			foundSet := make(map[string]struct{}, len(cands))
-			for _, cand := range cands {
-				foundSet[cand.ActivityID] = struct{}{}
-			}
-			for _, requestedID := range params.ActivityIDs {
-				if _, ok := foundSet[requestedID]; !ok {
-					appendCappedActivityID(&report.NotFoundActivityIDs, requestedID)
-				}
-			}
-			stopped := false
-			for _, cand := range cands {
-				if ctx.Err() != nil {
-					fatalErr = ctx.Err()
-					stopped = true
-					break
-				}
-				if processCandidate(cand) {
-					stopped = true
-					break
-				}
-			}
-			if !stopped && fatalErr == nil && !jobSuperseded && !hitLimit {
-				report.Exhausted = true
-			}
-		}
+		run.scanRequested(ctx)
 	} else {
-		cursor := params.AfterActivityID
-		for {
-			if ctx.Err() != nil {
-				fatalErr = ctx.Err()
-				break
-			}
-			batch, err := h.DB.ListStreamDedupCandidatesBatch(ctx, params.UserID, cursor, streamDedupKeysetBatchSize)
-			if err != nil {
-				fatalErr = err
-				break
-			}
-			if len(batch) == 0 {
-				report.Exhausted = true
-				break
-			}
-			stopped := false
-			for _, cand := range batch {
-				if ctx.Err() != nil {
-					fatalErr = ctx.Err()
-					stopped = true
-					break
-				}
-				cursor = cand.ActivityID
-				if processCandidate(cand) {
-					stopped = true
-					break
-				}
-			}
-			if stopped {
-				break
-			}
-			if len(batch) < streamDedupKeysetBatchSize {
-				report.Exhausted = true
-				break
-			}
-		}
+		run.scanAll(ctx)
+	}
+	if run.fatalErr == nil && ctx.Err() != nil {
+		run.fatalErr = ctx.Err()
 	}
 
-	if fatalErr == nil && ctx.Err() != nil {
-		fatalErr = ctx.Err()
-	}
-
-	if err := segments.Refresh(ctx, h.DB); err != nil {
+	if err := run.segments.Refresh(ctx, h.DB); err != nil {
 		slog.Warn("stream dedup: refresh of the segments failed", "job_id", jobID, "error", err)
 	}
+	run.publishAnalyticsInvalidations()
 
-	// Emit at most one analytics invalidation event per affected user at job end.
-	if len(affectedUsers) > 0 && h.AnalyticsInvalidator != nil {
-		userIDs := make([]string, 0, len(affectedUsers))
-		for uid := range affectedUsers {
-			userIDs = append(userIDs, uid)
-		}
-		slices.Sort(userIDs)
-		for _, uid := range userIDs {
-			if err := h.AnalyticsInvalidator.PublishAnalyticsInvalidate(uid); err != nil {
-				slog.Warn("stream dedup: publish analytics invalidate failed", "job_id", jobID, "user_id", uid, "error", err)
-			}
-		}
-	}
-
-	if jobSuperseded {
+	if run.superseded {
 		slog.Warn("stream dedup: job no longer running (superseded externally); exiting without overwriting metadata", "job_id", jobID)
 		return
 	}
+	failed, errText := run.conclude()
 
+	// Release the cluster lock before the job is reported as finished. A
+	// caller that starts the next batch as soon as it sees the final status
+	// would otherwise still meet the lock of this run.
+	unlockCluster()
+	h.finishStreamDedupJob(jobID, &run.report, failed, errText)
+}
+
+// failOnPanic recovers any unexpected panic so the background_jobs row is always
+// transitioned out of 'running' instead of permanently wedging the guard. It
+// must be deferred directly.
+func (run *streamDedupRun) failOnPanic() {
+	if rec := recover(); rec != nil {
+		slog.Error("stream dedup: panic in background job",
+			"job_id", run.jobID,
+			"panic", rec,
+			"stack", string(debug.Stack()))
+		run.fail(fmt.Sprintf("internal panic: %v", rec))
+	}
+}
+
+// fail reports the job as failed.
+func (run *streamDedupRun) fail(errMsg string) {
+	run.report.Status = "failed"
+	appendStreamDedupError(&run.report, errMsg)
+	run.h.finishStreamDedupJob(run.jobID, &run.report, true, errMsg)
+}
+
+// scanRequested processes the activities named in the request.
+func (run *streamDedupRun) scanRequested(ctx context.Context) {
+	cands, err := run.h.DB.GetStreamDedupCandidatesByIDs(ctx, run.params.UserID, run.params.ActivityIDs)
+	if err != nil {
+		run.fatalErr = err
+		return
+	}
+	found := make(map[string]struct{}, len(cands))
+	for _, cand := range cands {
+		found[cand.ActivityID] = struct{}{}
+	}
+	for _, requestedID := range run.params.ActivityIDs {
+		if _, ok := found[requestedID]; !ok {
+			appendCappedActivityID(&run.report.NotFoundActivityIDs, requestedID)
+		}
+	}
+	if run.processCandidates(ctx, cands) {
+		run.report.Exhausted = true
+	}
+}
+
+// scanAll processes the activities in the order of their ids, beginning after
+// the one named in the request.
+func (run *streamDedupRun) scanAll(ctx context.Context) {
+	cursor := run.params.AfterActivityID
+	for {
+		if ctx.Err() != nil {
+			run.fatalErr = ctx.Err()
+			return
+		}
+		batch, err := run.h.DB.ListStreamDedupCandidatesBatch(ctx, run.params.UserID, cursor, streamDedupKeysetBatchSize)
+		if err != nil {
+			run.fatalErr = err
+			return
+		}
+		if !run.processCandidates(ctx, batch) {
+			return
+		}
+		if len(batch) < streamDedupKeysetBatchSize {
+			run.report.Exhausted = true
+			return
+		}
+		cursor = batch[len(batch)-1].ActivityID
+	}
+}
+
+// processCandidates processes the activities one after another. It returns false
+// if the scan has to stop before or after one of them.
+func (run *streamDedupRun) processCandidates(ctx context.Context, cands []database.StreamDedupCandidate) bool {
+	for _, cand := range cands {
+		if ctx.Err() != nil {
+			run.fatalErr = ctx.Err()
+			return false
+		}
+		run.report.ScannedActivities++
+		run.processCandidate(ctx, cand)
+		run.saveProgress(ctx)
+		if run.superseded || run.fatalErr != nil ||
+			run.report.AffectedActivities >= run.params.Limit || run.report.ScannedActivities >= run.params.MaxScanned {
+			return false
+		}
+	}
+	return true
+}
+
+// processCandidate looks for duplicates in one activity and, unless this is a
+// dry run, removes them. It sets fatalErr after too many errors in a row.
+func (run *streamDedupRun) processCandidate(ctx context.Context, cand database.StreamDedupCandidate) {
+	report := &run.report
+	unbounded := len(run.params.ActivityIDs) > 0
+	_, extraRows, err := run.h.DB.CountActivityStreamDuplicates(ctx, cand, unbounded)
+	if err != nil {
+		report.FailedActivities++
+		appendCappedActivityID(&report.FailedActivityIDs, cand.ActivityID)
+		run.consecutiveErrors++
+		appendStreamDedupError(report, fmt.Sprintf("activity %s: %v", cand.ActivityID, err))
+		slog.Warn("stream dedup: duplicate count failed", "job_id", run.jobID, "activity_id", cand.ActivityID, "error", err)
+		if run.consecutiveErrors >= maxStreamDedupConsecutiveDBError {
+			run.fatalErr = fmt.Errorf("aborted after %d consecutive database errors (last: %w)", run.consecutiveErrors, err)
+		}
+		return
+	}
+	run.consecutiveErrors = 0
+
+	if extraRows > 0 && !run.dedupActivity(ctx, cand) {
+		appendCappedActivityID(&report.FailedActivityIDs, cand.ActivityID)
+		run.consecutiveErrors++
+		if run.consecutiveErrors >= maxStreamDedupConsecutiveDBError {
+			run.fatalErr = fmt.Errorf("aborted after %d consecutive activity errors", run.consecutiveErrors)
+		}
+		return
+	}
+	if ctx.Err() == nil {
+		report.NextAfterActivityID = cand.ActivityID
+	}
+}
+
+// dedupActivity handles an activity with duplicates as the mode of the run says
+// and reports whether that succeeded.
+func (run *streamDedupRun) dedupActivity(ctx context.Context, cand database.StreamDedupCandidate) bool {
+	if run.params.DryRun {
+		return run.h.dryRunStreamDedupActivity(ctx, run.jobID, cand, run.params.Policy, &run.report)
+	}
+	rewritten, succeeded := run.h.applyStreamDedupActivity(ctx, run.jobID, cand, run.params.Policy, &run.report, &run.segments)
+	if rewritten {
+		run.affectedUsers[cand.UserID] = struct{}{}
+	}
+	return succeeded
+}
+
+// saveProgress stores the report in the job row from time to time. It sets
+// superseded if the job is no longer running.
+func (run *streamDedupRun) saveProgress(ctx context.Context) {
+	if run.report.ScannedActivities%streamDedupProgressSaveStride != 0 && time.Since(run.lastProgressSave) < streamDedupProgressSaveInterval {
+		return
+	}
+	run.lastProgressSave = time.Now()
+	_ = run.h.DB.UpdateBackgroundJobProgress(ctx, run.jobID, int64(run.report.ScannedActivities))
+	stillRunning, err := saveRunningStreamDedupReport(ctx, run.h.DB, run.jobID, &run.report)
+	if err != nil {
+		slog.Warn("stream dedup: update job metadata failed", "job_id", run.jobID, "error", err)
+		return
+	}
+	run.superseded = !stillRunning
+}
+
+// publishAnalyticsInvalidations emits at most one analytics invalidation event
+// per affected user.
+func (run *streamDedupRun) publishAnalyticsInvalidations() {
+	if run.h.AnalyticsInvalidator == nil {
+		return
+	}
+	for _, uid := range slices.Sorted(maps.Keys(run.affectedUsers)) {
+		if err := run.h.AnalyticsInvalidator.PublishAnalyticsInvalidate(uid); err != nil {
+			slog.Warn("stream dedup: publish analytics invalidate failed", "job_id", run.jobID, "user_id", uid, "error", err)
+		}
+	}
+}
+
+// conclude sets the final status in the report and returns the outcome of the
+// job. A job whose activities have all failed has failed as well.
+func (run *streamDedupRun) conclude() (failed bool, errText string) {
+	report := &run.report
 	if report.CleanedActivities > 0 {
 		report.Note = streamDedupRecompressNote
 	}
-
 	allFailed := report.FailedActivities > 0 &&
 		report.AffectedActivities == 0 &&
 		report.CleanedActivities == 0 &&
 		report.SkippedConflictActivities == 0 &&
 		report.AlreadyCleanActivities == 0
 
-	failed := fatalErr != nil || allFailed
-	errText := ""
-	if fatalErr != nil {
+	switch {
+	case run.fatalErr != nil:
 		report.Status = "failed"
-		errText = fatalErr.Error()
-		appendStreamDedupError(&report, errText)
-	} else if allFailed {
+		errText = run.fatalErr.Error()
+		appendStreamDedupError(report, errText)
+		return true, errText
+	case allFailed:
 		report.Status = "failed"
-		errText = fmt.Sprintf("all %d attempted activities failed", report.FailedActivities)
-	} else {
+		return true, fmt.Sprintf("all %d attempted activities failed", report.FailedActivities)
+	default:
 		report.Status = "completed"
+		return false, ""
 	}
-
-	// Release the cluster lock before the job is reported as finished. A
-	// caller that starts the next batch as soon as it sees the final status
-	// would otherwise still meet the lock of this run.
-	unlockCluster()
-	h.finishStreamDedupJob(jobID, &report, failed, errText)
 }
 
 func (h *Handler) finishStreamDedupJob(jobID string, report *StreamDedupReport, failed bool, errText string) {

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 
@@ -177,249 +178,200 @@ func computeDescriptorsFor(
 		return nil
 	}
 
-	// --- Pre-compute min/max across others ---
-	var (
-		maxOtherAscent       float64
-		minOtherAscent       float64
-		maxOtherForest       float32
-		maxOtherRiver        float32
-		maxOtherProtected    float32
-		minOtherTrafficNoise float32
-		minOtherDistDelta    float64
-	)
-
-	maxOtherAscent = others[0].AscentM
-	minOtherAscent = others[0].AscentM
-	maxOtherForest = others[0].MergedForestPct
-	maxOtherRiver = others[0].MergedRiverProximity
-	maxOtherProtected = others[0].MergedProtectedArea
-	minOtherTrafficNoise = (others[0].MergedTrafficClass + others[0].MergedNoiseScore) / 2.0
-	minOtherDistDelta = absDeltaFloat64(others[0].DistanceM, targetDistanceM)
-
-	for _, o := range others[1:] {
-		if o.AscentM > maxOtherAscent {
-			maxOtherAscent = o.AscentM
-		}
-		if o.AscentM < minOtherAscent {
-			minOtherAscent = o.AscentM
-		}
-		if o.MergedForestPct > maxOtherForest {
-			maxOtherForest = o.MergedForestPct
-		}
-		if o.MergedRiverProximity > maxOtherRiver {
-			maxOtherRiver = o.MergedRiverProximity
-		}
-		if o.MergedProtectedArea > maxOtherProtected {
-			maxOtherProtected = o.MergedProtectedArea
-		}
-		combo := (o.MergedTrafficClass + o.MergedNoiseScore) / 2.0
-		if combo < minOtherTrafficNoise {
-			minOtherTrafficNoise = combo
-		}
-		delta := absDeltaFloat64(o.DistanceM, targetDistanceM)
-		if delta < minOtherDistDelta {
-			minOtherDistDelta = delta
-		}
-	}
-
-	var out []VariantDescriptor
-
-	// --- high_ascent ---
-	ascentDelta := me.AscentM - maxOtherAscent
-	if ascentDelta >= ascentDeltaThresholdM && me.AscentM >= ascentHighRatioGate*maxOtherAscent {
-		floor := maxOtherAscent
-		if floor < ascentMagnitudeFloorM {
-			floor = ascentMagnitudeFloorM
-		}
-		out = append(out, VariantDescriptor{
-			Key:          "high_ascent",
-			Magnitude:    ascentDelta / floor,
-			DisplayValue: fmt.Sprintf("+%dm", int(ascentDelta)),
-		})
-	}
-
-	// --- low_ascent ---
-	ascentDeficit := minOtherAscent - me.AscentM
-	if ascentDeficit >= ascentDeltaThresholdM && me.AscentM <= ascentLowRatioGate*minOtherAscent {
-		floor := minOtherAscent
-		if floor < ascentMagnitudeFloorM {
-			floor = ascentMagnitudeFloorM
-		}
-		out = append(out, VariantDescriptor{
-			Key:          "low_ascent",
-			Magnitude:    ascentDeficit / floor,
-			DisplayValue: fmt.Sprintf("-%dm", int(ascentDeficit)),
-		})
-	}
-
+	out := ascentDescriptors(me, others)
 	// Coverage-gated descriptors: only when coverageAvailable AND me.HasCoverage.
 	if coverageAvailable && me.HasCoverage {
-		// --- high_forest ---
-		myForest := me.MergedForestPct
-		if myForest > 1.0 {
-			myForest = 1.0 // defensive clamp for scale-bug inheritance
-		}
-		forestDelta := myForest - maxOtherForest
-		if myForest > 0 && forestDelta >= forestPpDelta {
-			out = append(out, VariantDescriptor{
-				Key:          "high_forest",
-				Magnitude:    float64(forestDelta),
-				DisplayValue: fmt.Sprintf("%.0f%%", myForest*100),
-			})
-		}
+		out = append(out, coverageDescriptors(me, others)...)
+	}
+	out = append(out, gradeDescriptors(me, others, thresholds)...)
+	out = append(out, exposedDescriptor(me, others)...)
+	out = append(out, lowVisibilityDescriptor(me, others, thresholds)...)
+	return append(out, targetDistanceDescriptor(me, others, targetDistanceM)...)
+}
 
-		// --- high_water ---
-		riverDelta := me.MergedRiverProximity - maxOtherRiver
-		if me.MergedRiverProximity > 0 && riverDelta >= waterPpDelta {
-			out = append(out, VariantDescriptor{
-				Key:          "high_water",
-				Magnitude:    float64(riverDelta),
-				DisplayValue: fmt.Sprintf("%.0f%%", me.MergedRiverProximity*100),
-			})
-		}
+// highest returns the largest value among the routes, of which there is at
+// least one.
+func highest[T cmp.Ordered](routes []RouteCandidate, value func(*RouteCandidate) T) T {
+	best := value(&routes[0])
+	for i := 1; i < len(routes); i++ {
+		best = max(best, value(&routes[i]))
+	}
+	return best
+}
 
-		// --- high_protected ---
-		protectedDelta := me.MergedProtectedArea - maxOtherProtected
-		if me.MergedProtectedArea > 0 && protectedDelta >= protectedPpDelta {
-			out = append(out, VariantDescriptor{
-				Key:          "high_protected",
-				Magnitude:    float64(protectedDelta),
-				DisplayValue: fmt.Sprintf("%.0f%%", me.MergedProtectedArea*100),
-			})
-		}
+// lowest returns the smallest value among the routes, of which there is at
+// least one.
+func lowest[T cmp.Ordered](routes []RouteCandidate, value func(*RouteCandidate) T) T {
+	best := value(&routes[0])
+	for i := 1; i < len(routes); i++ {
+		best = min(best, value(&routes[i]))
+	}
+	return best
+}
 
-		// --- low_traffic_noise ---
-		myCombo := (me.MergedTrafficClass + me.MergedNoiseScore) / 2.0
-		comboDeficit := minOtherTrafficNoise - myCombo
-		if comboDeficit >= trafficNoiseDelta {
-			out = append(out, VariantDescriptor{
-				Key:          "low_traffic_noise",
-				Magnitude:    float64(comboDeficit),
-				DisplayValue: fmt.Sprintf("%.0f%%", myCombo*100),
-			})
-		}
+// ascentDescriptors reports a route that climbs clearly more or clearly less
+// than all others.
+func ascentDescriptors(me RouteCandidate, others []RouteCandidate) []VariantDescriptor {
+	ascent := func(c *RouteCandidate) float64 { return c.AscentM }
+	var out []VariantDescriptor
+
+	maxOther := highest(others, ascent)
+	if delta := me.AscentM - maxOther; delta >= ascentDeltaThresholdM && me.AscentM >= ascentHighRatioGate*maxOther {
+		out = append(out, VariantDescriptor{
+			Key:          "high_ascent",
+			Magnitude:    delta / max(maxOther, ascentMagnitudeFloorM),
+			DisplayValue: fmt.Sprintf("+%dm", int(delta)),
+		})
 	}
 
-	// --- F26 outdoor descriptors ---
-
-	// mtb_technical
-	if me.TaggedPctMtb >= thresholds.CoverageGatePct && me.MaxMtbScale >= thresholds.MtbTechnicalMin {
-		var maxOther uint8
-		for _, o := range others {
-			if o.MaxMtbScale > maxOther {
-				maxOther = o.MaxMtbScale
-			}
-		}
-		if me.MaxMtbScale > maxOther {
-			out = append(out, VariantDescriptor{
-				Key:          "mtb_technical",
-				Magnitude:    float64(me.MaxMtbScale),
-				DisplayValue: "bis " + graph.MtbScaleShort(me.MaxMtbScale),
-			})
-		}
-	} else if me.MaxMtbScale >= thresholds.MtbTechnicalMin {
-		routingMetricDescriptorCoverageGated.WithLabelValues("mtb_technical").Inc()
+	minOther := lowest(others, ascent)
+	if deficit := minOther - me.AscentM; deficit >= ascentDeltaThresholdM && me.AscentM <= ascentLowRatioGate*minOther {
+		out = append(out, VariantDescriptor{
+			Key:          "low_ascent",
+			Magnitude:    deficit / max(minOther, ascentMagnitudeFloorM),
+			DisplayValue: fmt.Sprintf("-%dm", int(deficit)),
+		})
 	}
-
-	// alpine_hiking
-	if me.TaggedPctSac >= thresholds.CoverageGatePct && me.MaxSacScale >= thresholds.AlpineHikingMin {
-		var maxOther uint8
-		for _, o := range others {
-			if o.MaxSacScale > maxOther {
-				maxOther = o.MaxSacScale
-			}
-		}
-		if me.MaxSacScale > maxOther {
-			out = append(out, VariantDescriptor{
-				Key:          "alpine_hiking",
-				Magnitude:    float64(me.MaxSacScale),
-				DisplayValue: "bis " + graph.SacScaleShort(me.MaxSacScale),
-			})
-		}
-	} else if me.MaxSacScale >= thresholds.AlpineHikingMin {
-		routingMetricDescriptorCoverageGated.WithLabelValues("alpine_hiking").Inc()
-	}
-
-	// exposed — binary, 1% coverage floor (threshold: exposedCoverageFloor)
-	hasMeVia := me.HasViaFerrataHighway || me.MaxViaFerrataScale > 0
-	if hasMeVia && me.TaggedPctVia >= exposedCoverageFloor {
-		hasOther := false
-		for _, o := range others {
-			if o.HasViaFerrataHighway || o.MaxViaFerrataScale > 0 {
-				hasOther = true
-				break
-			}
-		}
-		if !hasOther {
-			var display string
-			if me.MaxViaFerrataScale > 0 {
-				display = "bis " + graph.ViaFerrataScaleShort(me.MaxViaFerrataScale)
-			} else {
-				display = "Klettersteig-Abschnitt"
-			}
-			out = append(out, VariantDescriptor{
-				Key:          "exposed",
-				Magnitude:    float64(me.MaxViaFerrataScale),
-				DisplayValue: display,
-			})
-		}
-	} else if hasMeVia {
-		routingMetricDescriptorCoverageGated.WithLabelValues("exposed").Inc()
-	}
-
-	// low_visibility — two-stage trigger
-	if me.TaggedPctTv >= thresholds.CoverageGatePct {
-		maxTrigger := me.MaxTrailVisibility >= thresholds.LowVisMaxTrigger
-		intTrigger := false
-		if !maxTrigger && me.IntermediatePctTv >= thresholds.LowVisIntPct {
-			var maxOtherInt float32
-			for _, o := range others {
-				if o.IntermediatePctTv > maxOtherInt {
-					maxOtherInt = o.IntermediatePctTv
-				}
-			}
-			if me.IntermediatePctTv-maxOtherInt >= thresholds.LowVisIntDelta {
-				intTrigger = true
-			}
-		}
-		if maxTrigger || intTrigger {
-			var display string
-			if me.MaxTrailVisibility >= 4 {
-				display = "bis " + tvDisplayName(me.MaxTrailVisibility)
-			} else {
-				display = fmt.Sprintf("%.0f%% mäßig sichtbar", me.IntermediatePctTv*100)
-			}
-			out = append(out, VariantDescriptor{
-				Key:          "low_visibility",
-				Magnitude:    float64(me.MaxTrailVisibility),
-				DisplayValue: display,
-			})
-		}
-	} else {
-		wouldFireMax := me.MaxTrailVisibility >= thresholds.LowVisMaxTrigger
-		wouldFireInt := me.IntermediatePctTv >= thresholds.LowVisIntPct
-		if wouldFireMax || wouldFireInt {
-			routingMetricDescriptorCoverageGated.WithLabelValues("low_visibility").Inc()
-		}
-	}
-
-	// --- target_distance ---
-	// target_distance: only meaningful when comparing to ≥ 2 other routes
-	if targetDistanceM > 0 && len(others) >= 2 {
-		meDelta := absDeltaFloat64(me.DistanceM, targetDistanceM)
-		withinBand := meDelta <= targetDistanceWithinFraction*targetDistanceM
-		// me must be clearly closer than the nearest other candidate.
-		clearlyBetter := minOtherDistDelta > targetDistanceBestRatio*meDelta
-		if withinBand && clearlyBetter {
-			out = append(out, VariantDescriptor{
-				Key:          "target_distance",
-				Magnitude:    meDelta / targetDistanceM,
-				DisplayValue: fmt.Sprintf("%.1fkm", me.DistanceM/1000.0),
-			})
-		}
-	}
-
 	return out
+}
+
+// coverageDescriptors reports a route that has clearly more forest, water or
+// protected area, or clearly less traffic and noise, than all others.
+func coverageDescriptors(me RouteCandidate, others []RouteCandidate) []VariantDescriptor {
+	var out []VariantDescriptor
+	higher := func(key string, mine, minDelta float32, value func(*RouteCandidate) float32) {
+		delta := mine - highest(others, value)
+		if mine > 0 && delta >= minDelta {
+			out = append(out, VariantDescriptor{
+				Key:          key,
+				Magnitude:    float64(delta),
+				DisplayValue: fmt.Sprintf("%.0f%%", mine*100),
+			})
+		}
+	}
+	// The limit is a defensive clamp for scale-bug inheritance.
+	higher("high_forest", min(me.MergedForestPct, 1), forestPpDelta,
+		func(c *RouteCandidate) float32 { return c.MergedForestPct })
+	higher("high_water", me.MergedRiverProximity, waterPpDelta,
+		func(c *RouteCandidate) float32 { return c.MergedRiverProximity })
+	higher("high_protected", me.MergedProtectedArea, protectedPpDelta,
+		func(c *RouteCandidate) float32 { return c.MergedProtectedArea })
+
+	trafficNoise := func(c *RouteCandidate) float32 { return (c.MergedTrafficClass + c.MergedNoiseScore) / 2.0 }
+	mine := trafficNoise(&me)
+	if deficit := lowest(others, trafficNoise) - mine; deficit >= trafficNoiseDelta {
+		out = append(out, VariantDescriptor{
+			Key:          "low_traffic_noise",
+			Magnitude:    float64(deficit),
+			DisplayValue: fmt.Sprintf("%.0f%%", mine*100),
+		})
+	}
+	return out
+}
+
+// gradeDescriptors reports a route that is technically harder than all others,
+// first by its mountain bike scale, then by its hiking scale.
+func gradeDescriptors(me RouteCandidate, others []RouteCandidate, thresholds outdoorThresholds) []VariantDescriptor {
+	var out []VariantDescriptor
+	harder := func(key string, minGrade uint8, taggedPct float32, grade func(*RouteCandidate) uint8, name func(uint8) string) {
+		mine := grade(&me)
+		if mine < minGrade {
+			return
+		}
+		if taggedPct < thresholds.CoverageGatePct {
+			routingMetricDescriptorCoverageGated.WithLabelValues(key).Inc()
+			return
+		}
+		if mine > highest(others, grade) {
+			out = append(out, VariantDescriptor{
+				Key:          key,
+				Magnitude:    float64(mine),
+				DisplayValue: "bis " + name(mine),
+			})
+		}
+	}
+	harder("mtb_technical", thresholds.MtbTechnicalMin, me.TaggedPctMtb,
+		func(c *RouteCandidate) uint8 { return c.MaxMtbScale }, graph.MtbScaleShort)
+	harder("alpine_hiking", thresholds.AlpineHikingMin, me.TaggedPctSac,
+		func(c *RouteCandidate) uint8 { return c.MaxSacScale }, graph.SacScaleShort)
+	return out
+}
+
+// hasViaFerrata reports whether a part of the route is a via ferrata, with or
+// without a known scale.
+func (c *RouteCandidate) hasViaFerrata() bool {
+	return c.HasViaFerrataHighway || c.MaxViaFerrataScale > 0
+}
+
+// exposedDescriptor reports the only route with a via ferrata. It has a 1%
+// coverage floor (exposedCoverageFloor).
+func exposedDescriptor(me RouteCandidate, others []RouteCandidate) []VariantDescriptor {
+	if !me.hasViaFerrata() {
+		return nil
+	}
+	if me.TaggedPctVia < exposedCoverageFloor {
+		routingMetricDescriptorCoverageGated.WithLabelValues("exposed").Inc()
+		return nil
+	}
+	if slices.ContainsFunc(others, func(o RouteCandidate) bool { return o.hasViaFerrata() }) {
+		return nil
+	}
+	display := "Klettersteig-Abschnitt"
+	if me.MaxViaFerrataScale > 0 {
+		display = "bis " + graph.ViaFerrataScaleShort(me.MaxViaFerrataScale)
+	}
+	return []VariantDescriptor{{
+		Key:          "exposed",
+		Magnitude:    float64(me.MaxViaFerrataScale),
+		DisplayValue: display,
+	}}
+}
+
+// lowVisibilityDescriptor reports a route with a badly visible way, or with
+// clearly more moderately visible ways than all others.
+func lowVisibilityDescriptor(me RouteCandidate, others []RouteCandidate, thresholds outdoorThresholds) []VariantDescriptor {
+	badlyVisible := me.MaxTrailVisibility >= thresholds.LowVisMaxTrigger
+	if !badlyVisible && me.IntermediatePctTv < thresholds.LowVisIntPct {
+		return nil
+	}
+	if me.TaggedPctTv < thresholds.CoverageGatePct {
+		routingMetricDescriptorCoverageGated.WithLabelValues("low_visibility").Inc()
+		return nil
+	}
+	if !badlyVisible {
+		maxOther := highest(others, func(c *RouteCandidate) float32 { return c.IntermediatePctTv })
+		if me.IntermediatePctTv-maxOther < thresholds.LowVisIntDelta {
+			return nil
+		}
+	}
+	display := fmt.Sprintf("%.0f%% mäßig sichtbar", me.IntermediatePctTv*100)
+	if me.MaxTrailVisibility >= 4 {
+		display = "bis " + tvDisplayName(me.MaxTrailVisibility)
+	}
+	return []VariantDescriptor{{
+		Key:          "low_visibility",
+		Magnitude:    float64(me.MaxTrailVisibility),
+		DisplayValue: display,
+	}}
+}
+
+// targetDistanceDescriptor reports a route that is close to the requested
+// distance and clearly closer than all others. It is only meaningful when
+// comparing to at least two other routes.
+func targetDistanceDescriptor(me RouteCandidate, others []RouteCandidate, targetDistanceM float64) []VariantDescriptor {
+	if targetDistanceM <= 0 || len(others) < 2 {
+		return nil
+	}
+	fromTarget := func(c *RouteCandidate) float64 { return absDeltaFloat64(c.DistanceM, targetDistanceM) }
+	mine := fromTarget(&me)
+	if mine > targetDistanceWithinFraction*targetDistanceM || lowest(others, fromTarget) <= targetDistanceBestRatio*mine {
+		return nil
+	}
+	return []VariantDescriptor{{
+		Key:          "target_distance",
+		Magnitude:    mine / targetDistanceM,
+		DisplayValue: fmt.Sprintf("%.1fkm", me.DistanceM/1000.0),
+	}}
 }
 
 // absDeltaFloat64 returns |a - b|.

@@ -259,7 +259,7 @@ func waitForInvalidate(t *testing.T, fake *event.FakeInvalidator, timeout time.D
 	return false
 }
 
-// TestUploadGarminZIP_TriggersAnalyticsInvalidate verifies garmin_import.go:195
+// TestUploadGarminZIP_TriggersAnalyticsInvalidate verifies that runGarminImport
 // calls AnalyticsInvalidator.PublishAnalyticsInvalidate after a successful ZIP
 // upload job. The goroutine inside startImportAsync is async, so the test
 // polls via waitForInvalidate with a 10 s deadline.

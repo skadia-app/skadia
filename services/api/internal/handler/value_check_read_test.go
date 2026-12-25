@@ -7,17 +7,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
@@ -141,38 +137,6 @@ func TestValueCheckRead_SuggestedAndRecomputePending(t *testing.T) {
 	}
 }
 
-// vcrQueryLog records the SQL of every statement on its pool.
-type vcrQueryLog struct {
-	mu  sync.Mutex
-	sql []string
-}
-
-func (l *vcrQueryLog) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	l.mu.Lock()
-	l.sql = append(l.sql, data.SQL)
-	l.mu.Unlock()
-	return ctx
-}
-
-func (l *vcrQueryLog) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
-
-func vcrTracedDB(t *testing.T, log *vcrQueryLog) *database.DB {
-	t.Helper()
-	config, err := pgxpool.ParseConfig(testdb.RequireSafeDSN(t))
-	if err != nil {
-		t.Fatalf("parse test DSN: %v", err)
-	}
-	config.ConnConfig.Tracer = log
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	pool, err := pgxpool.NewWithConfig(ctx, config)
-	if err != nil {
-		t.Fatalf("pgxpool.NewWithConfig: %v", err)
-	}
-	t.Cleanup(pool.Close)
-	return &database.DB{Pool: pool}
-}
-
 // The status read returns the versions of the decision rows (0 without a
 // row) and reads neither streams, nor the check cache, nor the elevation
 // model tiles (no check, no DEMCoverage). A multisport parent gets null
@@ -192,14 +156,15 @@ func TestValueCheckRead_StatusIsLight(t *testing.T) {
 		t.Fatalf("status %+v, value check versions %d/%d/%d", st, vc.Distance.Version, vc.Elevation.Version, vc.MovingTime.Version)
 	}
 
-	log := &vcrQueryLog{}
-	traced := vcrTracedDB(t, log)
+	log := &statementLog{}
+	traced := &database.DB{Pool: tracedTestPool(t, log)}
 	got, err := traced.GetValueCheckStatus(e.ctx, id)
 	if err != nil || got.Metrics[valuecheck.MetricDistance].Version != vc.Distance.Version {
 		t.Fatalf("GetValueCheckStatus = %+v, %v", got, err)
 	}
 	var reads []string
-	for _, sql := range log.sql {
+	for _, statement := range log.statements() {
+		sql := statement.sql
 		low := strings.ToLower(sql)
 		for _, banned := range []string{"activity_streams", "dem.", "raster", "value_check_cache"} {
 			if strings.Contains(low, banned) {

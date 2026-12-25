@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"slices"
+	"strconv"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -197,33 +198,6 @@ type RouteSuggestion struct {
 	ElevationProfile *[]routing.ElevationPoint `json:"elevation_profile"`
 }
 
-// ResponsePassedSummit is a handler-internal DTO for database.PassedSummit.
-// It avoids serialising DB types directly (DTO-layer isolation).
-type ResponsePassedSummit struct {
-	OsmID    int64    `json:"osm_id"`
-	OsmType  string   `json:"osm_type,omitempty"` // "N", "W" or "R"; node and way ids overlap
-	Name     string   `json:"name"`
-	EleM     *float64 `json:"ele_m,omitempty"`
-	Category string   `json:"category,omitempty"`
-	DistM    float64  `json:"dist_m"`
-	Lat      float64  `json:"lat"`
-	Lng      float64  `json:"lng"`
-}
-
-// toResponseSummit maps a database.PassedSummit to a ResponsePassedSummit DTO.
-func toResponseSummit(s database.PassedSummit) ResponsePassedSummit {
-	return ResponsePassedSummit{
-		OsmID:    s.OsmID,
-		OsmType:  s.OsmType,
-		Name:     s.Name,
-		EleM:     s.EleM, // *float64 pointer copy — no precision loss
-		Category: s.Category,
-		DistM:    float64(s.DistM),
-		Lat:      s.Lat,
-		Lng:      s.Lng,
-	}
-}
-
 // RouteSuggestionResponse is the JSON response for POST /api/v1/routes/suggest.
 type RouteSuggestionResponse struct {
 	Suggestions       []RouteSuggestion `json:"suggestions"`
@@ -288,176 +262,216 @@ func (h *Handler) SuggestRoutes(w http.ResponseWriter, r *http.Request) {
 // It is used by the HTTP handler and by internal callers such as agent tools.
 func (h *Handler) SuggestRoutesForUser(ctx context.Context, userID string, req RouteSuggestionRequest) (RouteSuggestionResponse, error) {
 	if reason := h.featureUnavailableReason(capabilities.KeyRouteSuggestion); reason != "" {
-		return RouteSuggestionResponse{}, routeSuggestionError{Status: http.StatusServiceUnavailable, Title: "Feature Unavailable", Detail: "feature route_suggestion is unavailable: " + reason, Code: "feature_unavailable"}
+		return RouteSuggestionResponse{}, routeSuggestionUnavailable(reason)
 	}
-	// --- Input validation ---
-	if req.Start[0] < -180 || req.Start[0] > 180 || req.Start[1] < -90 || req.Start[1] > 90 {
-		return RouteSuggestionResponse{}, routeSuggestionError{Status: http.StatusBadRequest, Title: "Bad Request", Detail: "start coordinates out of range"}
+	if err := normalizeSuggestionRequest(&req); err != nil {
+		return RouteSuggestionResponse{}, err
 	}
-	if req.End != nil {
-		if req.End[0] < -180 || req.End[0] > 180 || req.End[1] < -90 || req.End[1] > 90 {
-			return RouteSuggestionResponse{}, routeSuggestionError{Status: http.StatusBadRequest, Title: "Bad Request", Detail: "end coordinates out of range"}
-		}
-	}
-	if req.TargetDistanceM <= 0 {
-		req.TargetDistanceM = 10000 // default 10 km
-	}
-	if req.SurfaceTendency != "" {
-		validTendencies := map[string]bool{"trails": true, "forest_roads": true, "mixed": true, "paved": true}
-		if !validTendencies[req.SurfaceTendency] {
-			return RouteSuggestionResponse{}, routeSuggestionError{Status: http.StatusBadRequest, Title: "Bad Request", Detail: "surface_tendency must be one of: trails, forest_roads, mixed, paved"}
-		}
-	}
-
-	// --- Clamp LandscapePreferences to 0–10 ---
-	if req.LandscapePrefs != nil {
-		lp := req.LandscapePrefs
-		clamp := func(v *int) {
-			if *v < 0 {
-				*v = 0
-			}
-			if *v > 10 {
-				*v = 10
-			}
-		}
-		clamp(&lp.Forest)
-		clamp(&lp.Water)
-		clamp(&lp.Protected)
-		clamp(&lp.LowNoise)
-		clamp(&lp.LowTraffic)
-	}
-
-	// --- MaxVariants default + clamp ---
-	if req.MaxVariants == nil {
-		v := 3
-		req.MaxVariants = &v
-	}
-	if *req.MaxVariants < 1 {
-		*req.MaxVariants = 1
-	}
-	if *req.MaxVariants > 5 {
-		*req.MaxVariants = 5
-	}
-
-	// --- Get UnifiedRouter ---
 	if h.GraphManager == nil {
-		return RouteSuggestionResponse{}, routeSuggestionError{Status: http.StatusServiceUnavailable, Title: "Feature Unavailable", Detail: "feature route_suggestion is unavailable: " + capabilities.ReasonMissingArtifacts, Code: "feature_unavailable"}
+		return RouteSuggestionResponse{}, routeSuggestionUnavailable(capabilities.ReasonMissingArtifacts)
 	}
 	router := h.GraphManager.UnifiedRouter()
 	if router == nil {
-		return RouteSuggestionResponse{}, routeSuggestionError{Status: http.StatusServiceUnavailable, Title: "Feature Unavailable", Detail: "feature route_suggestion is unavailable: " + capabilities.ReasonMissingArtifacts, Code: "feature_unavailable"}
+		return RouteSuggestionResponse{}, routeSuggestionUnavailable(capabilities.ReasonMissingArtifacts)
 	}
-
-	// --- Map profile ---
-	mappedProfile := profileMap[req.Profile]
-	profileCfg := routing.ProfileConfig{Profile: mappedProfile}
-	if mappedProfile != "" && !req.ProfileSportOverride && !builtinProfileMatchesSuggestionRequest(mappedProfile, req) {
-		return RouteSuggestionResponse{}, routeSuggestionError{Status: http.StatusBadRequest, Title: "Bad Request", Detail: "profile does not match requested sport tuple"}
-	}
-
-	// If profile not in system defaults, try loading custom profile from DB.
-	if mappedProfile == "" {
-		var customProfile *database.RoutingProfile
-		var dbErr error
-		if h.DB != nil {
-			customProfile, dbErr = h.DB.GetRoutingProfileByNameOrGlobal(ctx, userID, req.Profile)
-		}
-		if dbErr == nil && customProfile != nil {
-			if !req.ProfileSportOverride && !routingProfileMatchesSuggestionRequest(*customProfile, req) {
-				return RouteSuggestionResponse{}, routeSuggestionError{Status: http.StatusBadRequest, Title: "Bad Request", Detail: "profile does not match requested sport tuple"}
-			}
-			_ = json.Unmarshal(customProfile.Config, &profileCfg)
-			profileCfg.Profile = customProfile.BaseProfile
-			mappedProfile = customProfile.BaseProfile
-		} else {
-			return RouteSuggestionResponse{}, routeSuggestionError{Status: http.StatusBadRequest, Title: "Bad Request", Detail: "unknown routing profile"}
-		}
-	}
-
-	if req.MaxSacScale != nil {
-		v := max(0, min(*req.MaxSacScale, 6))
-		req.MaxSacScale = &v
-		profileCfg.MaxSacScale = req.MaxSacScale
-	}
-	if req.MaxMtbScale != nil {
-		v := max(0, min(*req.MaxMtbScale, 5))
-		req.MaxMtbScale = &v
-		profileCfg.MaxMtbScale = req.MaxMtbScale
-	}
-	routing.ApplySurfaceTendency(&profileCfg, req.SurfaceTendency)
-
-	cfg, err := routing.BuildCostConfig(profileCfg)
+	cfg, profile, err := h.suggestionCostConfig(ctx, userID, req)
 	if err != nil {
-		slog.Error("suggest routes: BuildCostConfig failed", "error", err, "profile", mappedProfile)
-		return RouteSuggestionResponse{}, routeSuggestionError{Status: http.StatusInternalServerError, Title: "Routing Error", Detail: "failed to build cost config"}
+		return RouteSuggestionResponse{}, err
 	}
-	baselineAvgFlat := routing.ProfileBaselineAvgFlat(mappedProfile)
 
-	// Start coordinates (needed for budget computation and FindReachableWithCoords)
-	startLat := req.Start[1]
-	startLon := req.Start[0]
-
-	// --- Budget ---
+	start := routing.LatLon{Lat: req.Start[1], Lon: req.Start[0]}
 	halfDistKm := (req.TargetDistanceM / 1000.0) / 2.0
 	halfBudgetCost := float32(halfDistKm) * cfg.AvgCostPerKm * 1.5
 
-	// --- Terra Incognita: load visited way IDs ---
+	// Terra Incognita: the ways the user knows.
 	var visitedWayIDs map[int64]bool
 	if req.PreferUnknown {
-		rows, dbErr := h.DB.Pool.Query(ctx,
-			`SELECT DISTINCT way_id FROM heatmap_trail_matches WHERE user_id = $1`, userID)
-		if dbErr != nil {
-			slog.Warn("suggest routes: could not load visited trail IDs", "error", dbErr)
-		} else {
-			defer rows.Close()
-			visitedWayIDs = make(map[int64]bool)
-			for rows.Next() {
-				var wayID int64
-				if scanErr := rows.Scan(&wayID); scanErr == nil {
-					visitedWayIDs[wayID] = true
-				}
-			}
-		}
+		visitedWayIDs = h.visitedWayIDs(ctx, userID)
 	}
 
 	// Step 1: Pareto findReachable
 	reachable, rs, truncated, err := router.FindReachableWithCoords(
-		ctx, startLat, startLon, cfg, halfBudgetCost, visitedWayIDs)
+		ctx, start.Lat, start.Lon, cfg, halfBudgetCost, visitedWayIDs)
 	if err != nil {
 		slog.Error("suggest routes: FindReachableWithCoords failed", "error", err, "user_id", userID)
-		return RouteSuggestionResponse{}, routeSuggestionError{Status: http.StatusInternalServerError, Title: "Routing Error", Detail: "reachability query failed"}
+		return RouteSuggestionResponse{}, routeSuggestionFailed("reachability query failed")
 	}
 
-	coverageAvailable := h.coverageLoaded()
-
+	resp := RouteSuggestionResponse{
+		Suggestions: []RouteSuggestion{}, CoverageAvailable: h.coverageLoaded(), PartialSearch: truncated,
+	}
 	if len(reachable) == 0 {
-		return RouteSuggestionResponse{
-			Suggestions: []RouteSuggestion{}, CoverageAvailable: coverageAvailable, PartialSearch: truncated,
-		}, nil
+		return resp, nil
 	}
 
-	// Step 2: Load routing state (opts + ctx are request-scoped, not part of pool helper)
-	opts := DefaultRoundTripOptions()
+	// Step 2: Build candidate pool (filter + sort + truncate + diversify)
 	maxVariants := *req.MaxVariants
-
-	// Step 3: Build candidate pool (filter + sort + truncate + diversify)
-	filtered, pool := buildCandidatePool(reachable, startLat, startLon, req.TargetDistanceM, maxVariants)
+	filtered, pool := buildCandidatePool(reachable, start.Lat, start.Lon, req.TargetDistanceM, maxVariants)
 	routingMetricDiversityPoolSize.Observe(float64(len(pool)))
 	if len(pool) == 0 {
 		return RouteSuggestionResponse{}, routeSuggestionError{Status: http.StatusNotFound, Title: "Not Found", Detail: "no candidate pool built"}
 	}
 
-	// Step 4: Build all candidates in parallel via errgroup.
+	// Step 3: Build all candidates in parallel.
 	ctx60, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
+	built := h.buildRouteCandidates(ctx60, router, rs, filtered, pool, start, cfg, routing.ProfileBaselineAvgFlat(profile))
+	if len(built) == 0 {
+		return RouteSuggestionResponse{}, routeSuggestionFailed("no routes built")
+	}
 
+	// Step 4: Derive candidate metrics (nullable GreenScore / CalmScore) and
+	// pick diverse indices.
+	selectedIdx := routing.PickDiverseIndices(deriveCandidateMetrics(built), req.TargetDistanceM, req.TargetAscentM, maxVariants)
+
+	// Lead the selected loops from the chosen start. What follows describes them
+	// as the user sees them.
+	beginAtStart(ctx60, router, rs, built, selectedIdx, start, cfg)
+
+	// Step 5: Assign labels and descriptors. The result is sorted by DistanceM.
+	labeled := assignLabels(built, selectedIdx, req.TargetDistanceM, resp.CoverageAvailable, profile)
+	countLabeledRoutes(labeled, resp.CoverageAvailable)
+
+	// Step 6: Build the response.
+	summits := h.summitsPerVariant(ctx, userID, labeled)
+	for i, lr := range labeled {
+		resp.Suggestions = append(resp.Suggestions, newRouteSuggestion(i+1, profile, req, lr, summits[i]))
+	}
+	return resp, nil
+}
+
+func routeSuggestionUnavailable(reason string) routeSuggestionError {
+	return routeSuggestionError{Status: http.StatusServiceUnavailable, Title: "Feature Unavailable", Detail: "feature route_suggestion is unavailable: " + reason, Code: "feature_unavailable"}
+}
+
+func badRouteSuggestionRequest(detail string) routeSuggestionError {
+	return routeSuggestionError{Status: http.StatusBadRequest, Title: "Bad Request", Detail: detail}
+}
+
+func routeSuggestionFailed(detail string) routeSuggestionError {
+	return routeSuggestionError{Status: http.StatusInternalServerError, Title: "Routing Error", Detail: detail}
+}
+
+// normalizeSuggestionRequest checks the request and replaces missing and
+// exaggerated values.
+func normalizeSuggestionRequest(req *RouteSuggestionRequest) error {
+	if !validLatLng(req.Start[1], req.Start[0]) {
+		return badRouteSuggestionRequest("start coordinates out of range")
+	}
+	if req.End != nil && !validLatLng(req.End[1], req.End[0]) {
+		return badRouteSuggestionRequest("end coordinates out of range")
+	}
+	if req.TargetDistanceM <= 0 {
+		req.TargetDistanceM = 10000 // default 10 km
+	}
+	switch req.SurfaceTendency {
+	case "", "trails", "forest_roads", "mixed", "paved":
+	default:
+		return badRouteSuggestionRequest("surface_tendency must be one of: trails, forest_roads, mixed, paved")
+	}
+
+	if lp := req.LandscapePrefs; lp != nil {
+		for _, weight := range []*int{&lp.Forest, &lp.Water, &lp.Protected, &lp.LowNoise, &lp.LowTraffic} {
+			*weight = max(0, min(*weight, 10))
+		}
+	}
+	if req.MaxVariants == nil {
+		req.MaxVariants = new(3)
+	}
+	*req.MaxVariants = max(1, min(*req.MaxVariants, 5))
+	return nil
+}
+
+// suggestionCostConfig returns the costs of the requested profile with the
+// limits and the surfaces of the request, and the name of its base profile.
+func (h *Handler) suggestionCostConfig(ctx context.Context, userID string, req RouteSuggestionRequest) (*routing.CostConfig, string, error) {
+	profileCfg, err := h.suggestionProfile(ctx, userID, req)
+	if err != nil {
+		return nil, "", err
+	}
+	if req.MaxSacScale != nil {
+		profileCfg.MaxSacScale = new(max(0, min(*req.MaxSacScale, 6)))
+	}
+	if req.MaxMtbScale != nil {
+		profileCfg.MaxMtbScale = new(max(0, min(*req.MaxMtbScale, 5)))
+	}
+	routing.ApplySurfaceTendency(&profileCfg, req.SurfaceTendency)
+
+	cfg, err := routing.BuildCostConfig(profileCfg)
+	if err != nil {
+		slog.Error("suggest routes: BuildCostConfig failed", "error", err, "profile", profileCfg.Profile)
+		return nil, "", routeSuggestionFailed("failed to build cost config")
+	}
+	return cfg, profileCfg.Profile, nil
+}
+
+// suggestionProfile returns the requested system profile or, if there is none
+// of that name, the custom profile of the user or of all users. The profile
+// has to suit the requested sport unless the user insists on it.
+func (h *Handler) suggestionProfile(ctx context.Context, userID string, req RouteSuggestionRequest) (routing.ProfileConfig, error) {
+	if name := profileMap[req.Profile]; name != "" {
+		if !req.ProfileSportOverride && !builtinProfileMatchesSuggestionRequest(name, req) {
+			return routing.ProfileConfig{}, badRouteSuggestionRequest("profile does not match requested sport tuple")
+		}
+		return routing.ProfileConfig{Profile: name}, nil
+	}
+
+	if h.DB == nil {
+		return routing.ProfileConfig{}, badRouteSuggestionRequest("unknown routing profile")
+	}
+	custom, err := h.DB.GetRoutingProfileByNameOrGlobal(ctx, userID, req.Profile)
+	if err != nil || custom == nil {
+		return routing.ProfileConfig{}, badRouteSuggestionRequest("unknown routing profile")
+	}
+	if !req.ProfileSportOverride && !routingProfileMatchesSuggestionRequest(*custom, req) {
+		return routing.ProfileConfig{}, badRouteSuggestionRequest("profile does not match requested sport tuple")
+	}
+	var profileCfg routing.ProfileConfig
+	_ = json.Unmarshal(custom.Config, &profileCfg)
+	profileCfg.Profile = custom.BaseProfile
+	return profileCfg, nil
+}
+
+// visitedWayIDs returns the ways the user has been on, or nil if they cannot be
+// read.
+func (h *Handler) visitedWayIDs(ctx context.Context, userID string) map[int64]bool {
+	rows, err := h.DB.Pool.Query(ctx,
+		`SELECT DISTINCT way_id FROM heatmap_trail_matches WHERE user_id = $1`, userID)
+	if err != nil {
+		slog.Warn("suggest routes: could not load visited trail IDs", "error", err)
+		return nil
+	}
+	defer rows.Close()
+	visited := make(map[int64]bool)
+	for rows.Next() {
+		var wayID int64
+		if err := rows.Scan(&wayID); err == nil {
+			visited[wayID] = true
+		}
+	}
+	return visited
+}
+
+// buildRouteCandidates builds the loops of the pool in parallel and returns
+// those that succeeded, in the order of the pool.
+func (h *Handler) buildRouteCandidates(
+	ctx context.Context,
+	router *routing.UnifiedRouter,
+	rs *routing.ReachableState,
+	reachable []routing.ReachableNode,
+	pool []routing.CandidateSelection,
+	start routing.LatLon,
+	cfg *routing.CostConfig,
+	baselineAvgFlat float32,
+) []RouteCandidate {
+	opts := DefaultRoundTripOptions()
 	candidates := make([]*RouteCandidate, len(pool))
 	var eg errgroup.Group
 	eg.SetLimit(h.GraphManager.MaxConcurrentRoutes())
 	for i, sel := range pool {
 		eg.Go(func() error {
-			c, err := h.buildRouteCandidate(ctx60, router, rs, filtered, sel,
-				startLat, startLon, cfg, opts, baselineAvgFlat)
+			c, err := h.buildRouteCandidate(ctx, router, rs, reachable, sel,
+				start.Lat, start.Lon, cfg, opts, baselineAvgFlat)
 			if err != nil {
 				slog.Warn("route candidate failed", "nodeIdx", sel.NodeIdx, "err", err)
 				routingMetricCandidatesBuiltTotal.WithLabelValues("error").Inc()
@@ -470,185 +484,137 @@ func (h *Handler) SuggestRoutesForUser(ctx context.Context, userID string, req R
 	}
 	_ = eg.Wait()
 
-	// Step 5: Collect successful candidates.
 	built := make([]RouteCandidate, 0, len(candidates))
 	for _, c := range candidates {
 		if c != nil {
 			built = append(built, *c)
 		}
 	}
-	if len(built) == 0 {
-		return RouteSuggestionResponse{}, routeSuggestionError{Status: http.StatusInternalServerError, Title: "Routing Error", Detail: "no routes built"}
-	}
+	return built
+}
 
-	// Step 6: Derive candidate metrics (nullable GreenScore / CalmScore).
-	metrics := deriveCandidateMetrics(built)
-
-	// Step 7: Pick diverse indices.
-	selectedIdx := routing.PickDiverseIndices(metrics, req.TargetDistanceM, req.TargetAscentM, maxVariants)
-
-	// Lead the selected loops from the chosen start. What follows describes them
-	// as the user sees them.
-	beginAtStart(ctx60, router, rs, built, selectedIdx, routing.LatLon{Lat: startLat, Lon: startLon}, cfg)
-
-	// Step 8: Assign labels and descriptors.
-	labeled := assignLabels(built, selectedIdx, req.TargetDistanceM, coverageAvailable, mappedProfile)
-	if coverageAvailable {
-		routingMetricCoverageAvailable.WithLabelValues("true").Inc()
-	} else {
-		routingMetricCoverageAvailable.WithLabelValues("false").Inc()
-	}
-
+// countLabeledRoutes updates the metrics of a response: the coverage, every
+// descriptor and whether any route has enough outdoor tags.
+func countLabeledRoutes(labeled []LabeledRoute, coverageAvailable bool) {
+	routingMetricCoverageAvailable.WithLabelValues(strconv.FormatBool(coverageAvailable)).Inc()
 	for _, lr := range labeled {
 		for _, d := range lr.Descriptors {
 			routingMetricDescriptorAssigned.WithLabelValues(d.Key).Inc()
 		}
 	}
 
-	// Step 9: Outdoor coverage gate (metric emit — once per response).
 	// Thresholds are centralised in route_labels.go — do not hardcode here.
 	outdoorGate := defaultOutdoorThresholds.CoverageGatePct
-	exposedGate := exposedCoverageFloor
-	anyOutdoor := false
-	for _, lr := range labeled {
+	anyOutdoor := slices.ContainsFunc(labeled, func(lr LabeledRoute) bool {
 		c := lr.Candidate
-		if c.TaggedPctMtb >= outdoorGate ||
+		return c.TaggedPctMtb >= outdoorGate ||
 			c.TaggedPctSac >= outdoorGate ||
 			c.TaggedPctTv >= outdoorGate ||
-			c.TaggedPctVia >= exposedGate {
-			anyOutdoor = true
-			break
-		}
-	}
-	label := "false"
-	if anyOutdoor {
-		label = "true"
-	}
-	routingMetricOutdoorCoverageAvailable.WithLabelValues(label).Inc()
+			c.TaggedPctVia >= exposedCoverageFloor
+	})
+	routingMetricOutdoorCoverageAvailable.WithLabelValues(strconv.FormatBool(anyOutdoor)).Inc()
+}
 
-	// Step 10: Build and write response.
-	// Load per-user summit detection radius once, before the variant loop.
-	// userID already obtained from httputil.RequireUserID above.
-	// h.DB is nil when the handler is constructed without a database (e.g. offline
-	// routing-only deployments or unit-test harnesses that do not provision DB).
-	// In that case summit detection is skipped and the default radius is used.
-	radiusM := 80.0 // Default fallback (matches Migration 000318 DEFAULT)
-	if h.DB != nil && userID != "" {
-		if settings, err := h.DB.GetEnrichmentSettings(ctx, userID); err == nil && settings != nil {
-			radiusM = settings.SummitDetectionRadiusM
-		} else if err != nil {
-			slog.Warn("get enrichment settings failed; falling back to default radius",
-				"user_id", userID, "error", err)
-		}
+// summitsPerVariant finds the summits along every route within the radius of the
+// user. The queries run in parallel so that their round trips overlap. A route
+// whose query fails has no summits.
+//
+// h.DB is nil when the handler is constructed without a database (e.g. offline
+// routing-only deployments or unit-test harnesses that do not provision DB).
+// In that case summit detection is skipped.
+func (h *Handler) summitsPerVariant(ctx context.Context, userID string, labeled []LabeledRoute) [][]database.PassedSummit {
+	radiusM := h.summitDetectionRadiusM(ctx, userID, "get enrichment settings failed; falling back to default radius")
+	perVariant := make([][]database.PassedSummit, len(labeled))
+	if h.DB == nil || h.DB.Pool == nil || radiusM <= 0 {
+		return perVariant
 	}
-
-	// Step 10a: Pre-compute summit queries in parallel (regression case).
-	// All variants' WKB encoding + PostGIS queries run concurrently before the
-	// build loop so that 3×~40ms PostGIS RTTs overlap instead of stacking.
-	// Per-variant isolation: errors are logged and produce nil (no bubble-up).
-	summitsPerVariant := make([][]database.PassedSummit, len(labeled))
-	if h.DB != nil && h.DB.Pool != nil && radiusM > 0 {
-		var sgSummits errgroup.Group
-		sgSummits.SetLimit(4) // cap at 4 concurrent PostGIS queries
-		for i, lr := range labeled {
-			merged := lr.Candidate.Merged
-			if len(merged.Coordinates) < 2 {
-				continue // approach-only or empty: skip, leave slot nil
-			}
-			sgSummits.Go(func() error {
-				wkbBytes, wkbErr := coordsToLineStringWKB(merged.Coordinates)
-				if wkbErr != nil {
-					if !errors.Is(wkbErr, errTooFewCoords) {
-						slog.Warn("summit-along-geom: WKB failed", "err", wkbErr, "variant", lr.VariantID)
-					}
-					return nil // per-variant isolation
-				}
-				summits, err := database.FindSummitsAlongGeom(ctx, h.DB.Pool, wkbBytes, radiusM)
-				if err != nil {
-					slog.Warn("summits along route failed", "variant", lr.VariantID, "error", err)
-					return nil // per-variant isolation (Spec §4.1.5)
-				}
-				summitsPerVariant[i] = summits
-				return nil
-			})
-		}
-		_ = sgSummits.Wait() // errors impossible — all goroutines return nil
-	}
-
-	suggestions := make([]RouteSuggestion, 0, len(labeled))
+	var eg errgroup.Group
+	eg.SetLimit(4) // cap at 4 concurrent PostGIS queries
 	for i, lr := range labeled {
-		c := lr.Candidate
-		merged := c.Merged
-
-		distanceAchieved := math.Abs(c.DistanceM-req.TargetDistanceM) <= 0.15*req.TargetDistanceM
-		ascentAchieved := true
-		if req.TargetAscentM != nil {
-			tolerance := 0.2
-			if req.AscentTolerancePct != nil {
-				tolerance = *req.AscentTolerancePct / 100.0
-			}
-			ascentAchieved = math.Abs(c.AscentM-*req.TargetAscentM) <= tolerance**req.TargetAscentM
+		if len(lr.Candidate.Merged.Coordinates) < 2 {
+			continue // approach-only or empty: skip, leave slot nil
 		}
-
-		descriptors := lr.Descriptors
-		if descriptors == nil {
-			descriptors = []VariantDescriptor{}
-		}
-
-		// Range computation per variant — single fused pass over edge tags (regression case).
-		allRanges := computeAllRanges(merged.EdgeCoordStart, merged.EdgeTags1, merged.EdgeTags2, len(merged.Coordinates)-1)
-		forestRanges := allRanges.Forest
-		protectedRanges := allRanges.Protected
-		sacRanges := allRanges.Sac
-		mtbRanges := allRanges.Mtb
-		vfRanges := allRanges.Vf
-		vfUnknownRanges := allRanges.VfUnknown
-
-		// Consume pre-computed summit results (regression case: parallel pre-fetch above).
-		summitsPassed := summitsPerVariant[i]
-		responseSummits := make([]ResponsePassedSummit, 0, len(summitsPassed))
-		for _, s := range summitsPassed {
-			responseSummits = append(responseSummits, toResponseSummit(s))
-		}
-
-		suggestions = append(suggestions, RouteSuggestion{
-			Variant:                i + 1,
-			Profile:                mappedProfile,
-			ViaPoint:               [2]float64{c.ViaLon, c.ViaLat},
-			VariantID:              lr.VariantID,
-			VariantLabelKey:        lr.VariantLabelKey,
-			DistanceM:              c.WaysDistanceM,
-			TotalDistanceM:         c.DistanceM,
-			AscentM:                c.AscentM,
-			DescentM:               c.DescentM,
-			AvgFlat:                float64(c.AvgFlat),
-			LoopQuality:            string(c.LoopQuality),
-			OverlapPct:             c.OverlapPct,
-			DistanceTargetAchieved: distanceAchieved,
-			AscentTargetAchieved:   ascentAchieved,
-			GeoJSON:                json.RawMessage(merged.ToGeoJSON()),
-			IsFallback:             c.LoopQuality == LoopQualityOutAndBack,
-			Descriptors:            descriptors,
-			ForestPct:              float32(c.MergedForestPct),
-			ProtectedPct:           float32(c.MergedProtectedArea),
-			ForestRanges:           forestRanges,
-			ProtectedRanges:        protectedRanges,
-			SacRanges:              sacRanges,
-			MtbRanges:              mtbRanges,
-			VfRanges:               vfRanges,
-			VfUnknownRanges:        vfUnknownRanges,
-			SummitsPassed:          responseSummits,
-			ElevationProfile:       merged.ElevationProfile,
+		eg.Go(func() error {
+			perVariant[i] = h.summitsAlongVariant(ctx, lr, radiusM)
+			return nil
 		})
 	}
+	_ = eg.Wait() // errors impossible — all goroutines return nil
+	return perVariant
+}
 
-	// assignLabels already sorts by DistanceM; no redundant sort needed here.
+// summitsAlongVariant finds the summits along one route. An error is logged and
+// leaves the route without summits.
+func (h *Handler) summitsAlongVariant(ctx context.Context, lr LabeledRoute, radiusM float64) []database.PassedSummit {
+	wkbBytes, err := coordsToLineStringWKB(lr.Candidate.Merged.Coordinates)
+	if err != nil {
+		if !errors.Is(err, errTooFewCoords) {
+			slog.Warn("summit-along-geom: WKB failed", "err", err, "variant", lr.VariantID)
+		}
+		return nil
+	}
+	summits, err := database.FindSummitsAlongGeom(ctx, h.DB.Pool, wkbBytes, radiusM)
+	if err != nil {
+		slog.Warn("summits along route failed", "variant", lr.VariantID, "error", err)
+		return nil
+	}
+	return summits
+}
 
-	return RouteSuggestionResponse{
-		Suggestions:       suggestions,
-		CoverageAvailable: coverageAvailable,
-		PartialSearch:     truncated,
-	}, nil
+// ascentTargetAchieved reports whether a climb is close enough to the requested
+// one. Without a request, every climb is.
+func ascentTargetAchieved(req RouteSuggestionRequest, ascentM float64) bool {
+	if req.TargetAscentM == nil {
+		return true
+	}
+	tolerance := 0.2
+	if req.AscentTolerancePct != nil {
+		tolerance = *req.AscentTolerancePct / 100.0
+	}
+	return math.Abs(ascentM-*req.TargetAscentM) <= tolerance**req.TargetAscentM
+}
+
+// newRouteSuggestion describes a selected route in the response.
+func newRouteSuggestion(variant int, profile string, req RouteSuggestionRequest, lr LabeledRoute, summits []database.PassedSummit) RouteSuggestion {
+	c := lr.Candidate
+	merged := c.Merged
+
+	descriptors := lr.Descriptors
+	if descriptors == nil {
+		descriptors = []VariantDescriptor{}
+	}
+	// Single fused pass over edge tags.
+	ranges := computeAllRanges(merged.EdgeCoordStart, merged.EdgeTags1, merged.EdgeTags2, len(merged.Coordinates)-1)
+
+	return RouteSuggestion{
+		Variant:                variant,
+		Profile:                profile,
+		ViaPoint:               [2]float64{c.ViaLon, c.ViaLat},
+		VariantID:              lr.VariantID,
+		VariantLabelKey:        lr.VariantLabelKey,
+		DistanceM:              c.WaysDistanceM,
+		TotalDistanceM:         c.DistanceM,
+		AscentM:                c.AscentM,
+		DescentM:               c.DescentM,
+		AvgFlat:                float64(c.AvgFlat),
+		LoopQuality:            string(c.LoopQuality),
+		OverlapPct:             c.OverlapPct,
+		DistanceTargetAchieved: math.Abs(c.DistanceM-req.TargetDistanceM) <= 0.15*req.TargetDistanceM,
+		AscentTargetAchieved:   ascentTargetAchieved(req, c.AscentM),
+		GeoJSON:                json.RawMessage(merged.ToGeoJSON()),
+		IsFallback:             c.LoopQuality == LoopQualityOutAndBack,
+		Descriptors:            descriptors,
+		ForestPct:              c.MergedForestPct,
+		ProtectedPct:           c.MergedProtectedArea,
+		ForestRanges:           ranges.Forest,
+		ProtectedRanges:        ranges.Protected,
+		SacRanges:              ranges.Sac,
+		MtbRanges:              ranges.Mtb,
+		VfRanges:               ranges.Vf,
+		VfUnknownRanges:        ranges.VfUnknown,
+		SummitsPassed:          toResponseSummits(summits),
+		ElevationProfile:       merged.ElevationProfile,
+	}
 }
 
 // beginAtStart leads the selected loops from the chosen start. The search and
