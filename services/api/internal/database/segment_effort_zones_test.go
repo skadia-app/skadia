@@ -90,7 +90,7 @@ func (f *effortCountingFixture) observations(viewerID string, admin bool) []stri
 
 func (f *effortCountingFixture) observe() {
 	f.t.Helper()
-	if _, err := f.db.RebuildTargetObservationsFromSegmentEfforts(f.t.Context(), f.segmentID, 1000); err != nil {
+	if _, err := f.db.RebuildTargetObservationsFromSegmentEfforts(f.t.Context(), f.segmentID, false); err != nil {
 		f.t.Fatal(err)
 	}
 }

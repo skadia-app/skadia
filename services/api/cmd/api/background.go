@@ -102,10 +102,8 @@ func newMaintenanceDeps(cfg *config.Config, h *handler.Handler, authHandler *aut
 }
 
 func startBackgroundJobs(ctx context.Context, cfg *config.Config, h *handler.Handler, authHandler *auth.Handler) func() {
-	// Restart the worker of segment recalculation runs left unfinished by a
-	// previous process; the runs keep their own lease, so this is safe on
-	// every instance.
-	go h.ResumeInterruptedJobs(ctx)
+	// Segment recalculations left behind by this or another process.
+	shutdown.Go("segment-recalculations", h.RunSegmentRecalculations)
 
 	// Run lease jobs (resumable, multi-process safe): claims jobs whose lease
 	// is absent or expired, including ones a dead process left behind.

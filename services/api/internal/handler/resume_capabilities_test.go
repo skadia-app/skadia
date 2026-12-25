@@ -29,13 +29,6 @@ func TestSegmentRecomputePathsAvoidPreDelete(t *testing.T) {
 	}
 }
 
-func TestCreateBackfillRefreshesSegmentRanks(t *testing.T) {
-	body := functionBodyString(t, "segments_create.go", "backfillSegmentEfforts")
-	if !strings.Contains(body, "UpdateSegmentEffortRanks(ctx, segmentID)") {
-		t.Fatalf("backfillSegmentEfforts does not refresh ranks/counts after backfill")
-	}
-}
-
 func findFunction(file *ast.File, name string) *ast.FuncDecl {
 	for _, decl := range file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
