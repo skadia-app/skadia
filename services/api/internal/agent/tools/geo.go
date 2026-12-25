@@ -133,11 +133,7 @@ func executeQueryGeoFeatures(ctx context.Context, deps *Deps, userID string, raw
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, fmt.Errorf("decode query_geo_features args: %w", err)
 	}
-	countSQL, dataSQL, params, _, featureType, err := buildQueryGeoFeaturesSQL(userID, args, time.Now().UTC())
-	if err != nil {
-		return nil, err
-	}
-	groupSQL, groupParams, err := buildQueryGeoFeatureGroupsSQL(userID, args, time.Now().UTC())
+	query, err := buildGeoVisitsSQL(userID, args, time.Now().UTC())
 	if err != nil {
 		return nil, err
 	}
@@ -145,10 +141,10 @@ func executeQueryGeoFeatures(ctx context.Context, deps *Deps, userID string, raw
 	var rows []map[string]any
 	var grouped []map[string]any
 	if err := withReadonlyUserTx(ctx, deps, userID, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, countSQL, params...).Scan(&totalCount); err != nil {
+		if err := tx.QueryRow(ctx, query.countSQL(), query.params...).Scan(&totalCount); err != nil {
 			return err
 		}
-		queryResult, err := tx.Query(ctx, dataSQL, params...)
+		queryResult, err := tx.Query(ctx, query.listSQL(args), query.params...)
 		if err != nil {
 			return err
 		}
@@ -157,8 +153,8 @@ func executeQueryGeoFeatures(ctx context.Context, deps *Deps, userID string, raw
 		if err != nil {
 			return err
 		}
-		if groupSQL != "" {
-			groupResult, err := tx.Query(ctx, groupSQL, groupParams...)
+		if args.groupBy() != "none" {
+			groupResult, err := tx.Query(ctx, query.groupsSQL(args), query.params...)
 			if err != nil {
 				return err
 			}
@@ -172,11 +168,8 @@ func executeQueryGeoFeatures(ctx context.Context, deps *Deps, userID string, raw
 	}); err != nil {
 		return nil, err
 	}
-	if grouped == nil {
-		grouped = groupGeoFeatureRows(rows, args.groupBy())
-	}
 	return map[string]any{
-		"feature_type": featureType,
+		"feature_type": query.featureType,
 		"total_count":  totalCount,
 		"features":     rows,
 		"group_by":     args.groupBy(),
@@ -217,13 +210,26 @@ func executeSearchTrailsByDifficulty(ctx context.Context, deps *Deps, _ string, 
 	return map[string]any{"trails": rows, "count": len(rows)}, nil
 }
 
-func buildQueryGeoFeaturesSQL(userID string, args queryGeoFeaturesArgs, now time.Time) (string, string, []any, int, string, error) {
-	featureType := mappedGeoFeatureType(args.FeatureType)
-	since, err := geoSinceDate(args, now)
-	if err != nil {
-		return "", "", nil, 0, "", err
+// geoVisits is a query for the places of a question. with is WITH and the common
+// table expressions, of which the last is visits: name, category, ele, duration_s,
+// lat, lng, started_at, the columns of geoActivityColumns and geoPlaceSQL.
+type geoVisits struct {
+	with        string
+	params      []any
+	featureType string
+}
+
+// buildGeoVisitsSQL selects the places. Without named activities a place counts
+// once per outing, as in the summit collection of the app: the title and the date
+// are those of the outing, the sport and the other values those of the recording
+// that has the place. If several of the selected ones do, the primary with its legs
+// goes first. Named activities are shown with their own places, as they are.
+func buildGeoVisitsSQL(userID string, args queryGeoFeaturesArgs, now time.Time) (geoVisits, error) {
+	query := geoVisits{params: []any{userID}, featureType: mappedGeoFeatureType(args.FeatureType)}
+	arg := func(value any) string {
+		query.params = append(query.params, value)
+		return "$" + strconv.Itoa(len(query.params))
 	}
-	limit := clampIntPtr(args.Limit, 20, 1, 100)
 	criteria, err := normalizeActivitySelectionCriteria(activitySelectionCriteria{
 		SportQuery:   args.SportQuery,
 		SportType:    args.SportType,
@@ -237,55 +243,37 @@ func buildQueryGeoFeaturesSQL(userID string, args queryGeoFeaturesArgs, now time
 		DateTo:       args.DateTo,
 	})
 	if err != nil {
-		return "", "", nil, 0, "", err
+		return geoVisits{}, err
 	}
-
-	if featureType == "gastronomy" {
-		conditions := []string{"a.user_id = $1", "a.started_at >= $2", database.FoodStopSQL}
-		params := []any{userID, since}
-		conditions, params, err = applyGeoDateToFilter(conditions, params, criteria.DateTo)
-		if err != nil {
-			return "", "", nil, 0, "", err
-		}
-		conditions, params, err = applyGeoActivitySelection(conditions, params, criteria, args.ActivityIDs)
-		if err != nil {
-			return "", "", nil, 0, "", err
-		}
-		where := strings.Join(conditions, " AND ")
-		join := "FROM activity_stops s JOIN activities a ON a.id = s.activity_id WHERE " + where
-		selectSQL := "SELECT s.poi_name AS name, s.poi_type AS subtype, ST_Y(s.location) AS lat, ST_X(s.location) AS lng, s.duration_s, a.id::text AS activity_id, a.started_at::date AS activity_date, a.title AS activity_title, COALESCE(a.sport_type, '') AS sport_type, COALESCE(a.sub_type, '') AS sub_type "
-		return "SELECT COUNT(*) " + join, selectSQL + join + fmt.Sprintf(" ORDER BY %s LIMIT %d", geoFeatureOrderBy(args.OrderBy, "s", "a"), limit), params, limit, featureType, nil
-	}
-
-	conditions := []string{"a.user_id = $1", "a.started_at >= $2"}
-	params := []any{userID, since}
-	conditions, params, err = applyGeoDateToFilter(conditions, params, criteria.DateTo)
+	since, err := geoSinceDate(args, now)
 	if err != nil {
-		return "", "", nil, 0, "", err
+		return geoVisits{}, err
 	}
-	if featureType != "" {
-		params = append(params, featureType)
-		conditions = append(conditions, fmt.Sprintf("gt.category = $%d", len(params)))
+	period := "w.started_at >= " + arg(since)
+	if criteria.DateTo != "" {
+		until, err := parseDateOnly(criteria.DateTo)
+		if err != nil {
+			return geoVisits{}, fmt.Errorf("invalid date_to %q: %w", criteria.DateTo, err)
+		}
+		period += " AND w.started_at < " + arg(until.AddDate(0, 0, 1))
 	}
-	if args.MinElevation != nil {
-		params = append(params, *args.MinElevation)
-		conditions = append(conditions, fmt.Sprintf("COALESCE(gt.ele, gt.ele_m) >= $%d", len(params)))
-	}
-	conditions, params, err = applyGeoActivitySelection(conditions, params, criteria, args.ActivityIDs)
-	if err != nil {
-		return "", "", nil, 0, "", err
-	}
-	where := strings.Join(conditions, " AND ")
-	join := "FROM activity_geo_tags gt JOIN activities a ON a.id = gt.activity_id WHERE " + where
-	selectSQL := "SELECT gt.name, gt.category, COALESCE(gt.ele, gt.ele_m) AS ele, gt.lat, gt.lng, a.id::text AS activity_id, a.started_at::date AS activity_date, a.title AS activity_title, COALESCE(a.sport_type, '') AS sport_type, COALESCE(a.sub_type, '') AS sub_type "
-	return "SELECT COUNT(*) " + join, selectSQL + join + fmt.Sprintf(" ORDER BY %s LIMIT %d", geoFeatureOrderBy(args.OrderBy, "gt", "a"), limit), params, limit, featureType, nil
-}
 
-// applyGeoActivitySelection limits a place query to the selected activities.
-// Without named ones it leaves out those that do not count for places.
-// The activity row must be aliased as a.
-func applyGeoActivitySelection(conditions []string, params []any, criteria activitySelectionCriteria, activityIDs []string) ([]string, []any, error) {
-	conditions, params = applyActivityFilters(conditions, params, ActivityFilters{
+	recordings := database.PlaceRecordingsSQL("$1")
+	named := len(args.ActivityIDs) > 0
+	if named {
+		ids := make([]uuid.UUID, 0, len(args.ActivityIDs))
+		for _, id := range args.ActivityIDs {
+			parsed, err := uuid.Parse(id)
+			if err != nil {
+				return geoVisits{}, fmt.Errorf("invalid activity_id %q: %w", id, err)
+			}
+			ids = append(ids, parsed)
+		}
+		recordings = `place_recordings AS (SELECT id AS activity_id, id AS outing_id FROM activities WHERE user_id = $1 AND id = ANY(` + arg(ids) + `::uuid[]))`
+	}
+
+	recording := []string{"a.id = r.activity_id", "a.user_id = $1"}
+	recording, query.params = applyActivityFilters(recording, query.params, ActivityFilters{
 		TableAlias:   "a",
 		SportType:    criteria.SportType,
 		SubType:      criteria.SubType,
@@ -295,115 +283,125 @@ func applyGeoActivitySelection(conditions []string, params []any, criteria activ
 		IsCommute:    criteria.IsCommute,
 		CountryCodes: criteria.CountryCodes,
 	})
-	if len(activityIDs) == 0 {
-		conditions = append(conditions, database.CountedActivitySQL(database.CountingPlaces))
-	}
-	if len(activityIDs) > 0 {
-		ids := make([]uuid.UUID, 0, len(activityIDs))
-		for _, id := range activityIDs {
-			parsed, err := uuid.Parse(id)
-			if err != nil {
-				return nil, nil, fmt.Errorf("invalid activity_id %q: %w", id, err)
-			}
-			ids = append(ids, parsed)
+	// An account can have hundreds of thousands of places, so the recordings are
+	// selected before their places are read. OFFSET 0 keeps the lookup per
+	// recording, as in database.PlacesOfSQL.
+	selected := `, selected AS MATERIALIZED (
+			SELECT r.activity_id, r.outing_id, w.title AS outing_title, w.started_at AS outing_started_at,
+			       (a.id = r.outing_id OR a.parent_id = r.outing_id) IS TRUE AS of_primary, a.started_at AS recorded_at,
+			       COALESCE(a.sport_type, '') AS sport_type, COALESCE(a.sub_type, '') AS sub_type
+			FROM place_recordings r
+			CROSS JOIN LATERAL (
+				SELECT a.id, a.parent_id, a.started_at, a.sport_type, a.sub_type FROM activities a WHERE ` + strings.Join(recording, " AND ") + ` OFFSET 0
+			) a
+			CROSS JOIN LATERAL (
+				SELECT w.title, w.started_at FROM activities w WHERE w.id = r.outing_id AND ` + period + ` OFFSET 0
+			) w
+		), `
+
+	// Within a recording the first stop goes first.
+	var places, source, values, order string
+	if query.featureType == "gastronomy" {
+		places, source = database.FoodStopsOfSQL("selected"), "food_visits p"
+		values = `p.poi_name AS name, p.poi_type AS category, NULL::double precision AS ele, p.duration_s, ST_Y(p.location) AS lat, ST_X(p.location) AS lng,
+			       ` + geoPlaceSQL("p.poi_osm_id", "NULL::text", "p.poi_type", "p.poi_name", "NULL::int")
+		order = "p.started_at, p.id"
+	} else {
+		tags := "TRUE"
+		if query.featureType != "" {
+			tags = "g.category = " + arg(query.featureType)
 		}
-		params = append(params, ids)
-		conditions = append(conditions, fmt.Sprintf("a.id = ANY($%d::uuid[])", len(params)))
+		places, source = database.PlacesOfSQL("selected", tags), "place_visits p"
+		if args.MinElevation != nil {
+			source += " WHERE COALESCE(p.ele, p.ele_m) >= " + arg(*args.MinElevation)
+		}
+		values = `p.name, p.category, COALESCE(p.ele, p.ele_m) AS ele, NULL::int AS duration_s, p.lat, p.lng,
+			       ` + geoPlaceSQL(geoPlaceOSMID, "p.category || coalesce(p.osm_type, '')", "p.category", "p.name", "p.admin_level")
+		order = "p.id"
 	}
-	return conditions, params, nil
+	once, ranked := "", ""
+	if !named {
+		key := "p.outing_id, " + geoPlaceKey + ", place_unnamed"
+		once = "DISTINCT ON (" + key + ")"
+		ranked = `
+			ORDER BY ` + key + `, p.of_primary DESC, p.recorded_at, p.activity_id, ` + order
+	}
+	query.with = `WITH ` + recordings + selected + places + `, visits AS (
+			SELECT ` + once + ` ` + values + `,
+			       p.outing_id::text AS activity_id, NULLIF(p.activity_id, p.outing_id)::text AS recorded_in_activity_id,
+			       p.outing_title AS activity_title, p.outing_started_at::date AS activity_date, p.outing_started_at AS started_at, p.sport_type, p.sub_type
+			FROM ` + source + ranked + `
+		)`
+	return query, nil
 }
 
-func buildQueryGeoFeatureGroupsSQL(userID string, args queryGeoFeaturesArgs, now time.Time) (string, []any, error) {
-	if args.groupBy() == "none" {
-		return "", nil, nil
+// geoPlaceKey are the columns of geoPlaceSQL that two visits of the same place
+// have in common.
+const geoPlaceKey = "place_osm_id, place_kind, place_name, place_level"
+
+// geoPlaceOSMID is the id of the OSM object that a place tag p stands for. A river
+// has none, as it consists of many ways: each recording has the one that was
+// nearest to it, so rivers are told apart by their name.
+const geoPlaceOSMID = `CASE WHEN p.category = 'flowing_water' AND p.name <> '' THEN NULL ELSE p.osm_id END`
+
+// geoPlaceSQL returns the columns that tell places apart. A place is that of its
+// OSM object, whose ids are unique per kind. Without one it is that of its name,
+// within a category and an administrative level. place_unnamed differs for each
+// place without either.
+func geoPlaceSQL(osmID, osmKind, category, name, level string) string {
+	return `CASE WHEN ` + osmID + ` IS NULL THEN ` + category + ` ELSE ` + osmKind + ` END AS place_kind, ` + osmID + ` AS place_osm_id,
+			       CASE WHEN ` + osmID + ` IS NULL THEN NULLIF(` + name + `, '') END AS place_name, CASE WHEN ` + osmID + ` IS NULL THEN ` + level + ` END AS place_level,
+			       CASE WHEN ` + osmID + ` IS NULL AND COALESCE(` + name + `, '') = '' THEN p.id END AS place_unnamed`
+}
+
+func (q geoVisits) countSQL() string { return q.with + ` SELECT COUNT(*) FROM visits` }
+
+func (q geoVisits) listSQL(args queryGeoFeaturesArgs) string {
+	values, order := "name, category, ele, lat, lng", "ele DESC NULLS LAST"
+	if q.featureType == "gastronomy" {
+		values, order = "name, category AS subtype, lat, lng, duration_s", "duration_s DESC NULLS LAST"
 	}
-	featureType := mappedGeoFeatureType(args.FeatureType)
-	since, err := geoSinceDate(args, now)
-	if err != nil {
-		return "", nil, err
+	switch args.OrderBy {
+	case "date":
+		order = "started_at DESC NULLS LAST"
+	case "name":
+		order = "name ASC NULLS LAST"
 	}
-	limit := clampIntPtr(args.Limit, 20, 1, 100)
-	criteria, err := normalizeActivitySelectionCriteria(activitySelectionCriteria{
-		SportQuery: args.SportQuery,
-		SportType:  args.SportType,
-		SubType:    args.SubType,
-		IsElectric: args.IsElectric,
-		IsIndoor:   args.IsIndoor,
-		IsVirtual:  args.IsVirtual,
-		IsCommute:  args.IsCommute,
-		DateFrom:   args.DateFrom,
-		DateTo:     args.DateTo,
-	})
-	if err != nil {
-		return "", nil, err
+	return q.with + ` SELECT ` + values + `, ` + geoActivityColumns + `
+		FROM visits ORDER BY ` + order + `, activity_id, name LIMIT ` + strconv.Itoa(geoLimit(args))
+}
+
+// groupsSQL returns the query for the number of places per group with the first of
+// each.
+func (q geoVisits) groupsSQL(args queryGeoFeaturesArgs) string {
+	label := "COALESCE(NULLIF(name, ''), category, 'unknown')"
+	same := geoPlaceKey // recordings can name a place differently
+	switch args.groupBy() {
+	case "year":
+		label = "EXTRACT(YEAR FROM started_at)::text"
+		same = label
+	case "sport":
+		label = "CASE WHEN sub_type = '' THEN sport_type ELSE sport_type || '/' || sub_type END"
+		same = label
 	}
-	nameExpr := "gt.name"
-	categoryExpr := "gt.category"
-	eleExpr := "COALESCE(gt.ele, gt.ele_m)"
-	latExpr := "gt.lat"
-	lngExpr := "gt.lng"
-	join := "FROM activity_geo_tags gt JOIN activities a ON a.id = gt.activity_id"
-	conditions := []string{"a.user_id = $1", "a.started_at >= $2"}
-	params := []any{userID, since}
-	if featureType == "gastronomy" {
-		nameExpr = "s.poi_name"
-		categoryExpr = "s.poi_type"
-		eleExpr = "NULL::double precision"
-		latExpr = "ST_Y(s.location)"
-		lngExpr = "ST_X(s.location)"
-		join = "FROM activity_stops s JOIN activities a ON a.id = s.activity_id"
-		conditions = append(conditions, database.FoodStopSQL)
-	} else if featureType != "" {
-		params = append(params, featureType)
-		conditions = append(conditions, fmt.Sprintf("gt.category = $%d", len(params)))
-	}
-	conditions, params, err = applyGeoDateToFilter(conditions, params, criteria.DateTo)
-	if err != nil {
-		return "", nil, err
-	}
-	if featureType != "gastronomy" && args.MinElevation != nil {
-		params = append(params, *args.MinElevation)
-		conditions = append(conditions, fmt.Sprintf("COALESCE(gt.ele, gt.ele_m) >= $%d", len(params)))
-	}
-	conditions, params, err = applyGeoActivitySelection(conditions, params, criteria, args.ActivityIDs)
-	if err != nil {
-		return "", nil, err
-	}
-	groupExpr := geoSQLGroupExpr(args.groupBy(), nameExpr, categoryExpr)
-	sql := fmt.Sprintf(`
-		WITH base AS (
-			SELECT %s AS name, %s AS category, %s AS ele, %s AS lat, %s AS lng,
-			       a.id::text AS activity_id, a.started_at::date AS activity_date,
-			       a.title AS activity_title, COALESCE(a.sport_type, '') AS sport_type,
-			       COALESCE(a.sub_type, '') AS sub_type, %s AS group_key
-			  %s
-			 WHERE %s
-		), ranked AS (
-			SELECT *, COUNT(*) OVER (PARTITION BY group_key) AS group_count,
-			       ROW_NUMBER() OVER (PARTITION BY group_key ORDER BY %s) AS rn
-			  FROM base
+	return q.with + `, ranked AS (
+			SELECT *, ` + label + ` AS group_key, COUNT(*) OVER same AS group_count,
+			       ROW_NUMBER() OVER (same ORDER BY ` + geoRankOrder(args.OrderBy) + `) AS rn
+			  FROM visits WINDOW same AS (PARTITION BY ` + same + `)
 		)
-		SELECT group_key AS "group", group_count AS count, name, category, ele, lat, lng,
-		       activity_id, activity_date, activity_title, sport_type, sub_type
+		SELECT group_key AS "group", group_count AS count, name, category, ele, lat, lng, ` + geoActivityColumns + `
 		  FROM ranked
 		 WHERE rn = 1
-		 ORDER BY group_key
-		 LIMIT %d`, nameExpr, categoryExpr, eleExpr, latExpr, lngExpr, groupExpr, join, strings.Join(conditions, " AND "), geoRankOrder(args.OrderBy), limit)
-	return sql, params, nil
+		 ORDER BY group_key, group_count DESC, activity_id
+		 LIMIT ` + strconv.Itoa(geoLimit(args))
 }
 
-func geoSQLGroupExpr(groupBy, nameExpr, categoryExpr string) string {
-	switch groupBy {
-	case "year":
-		return "EXTRACT(YEAR FROM a.started_at)::text"
-	case "sport":
-		return "CASE WHEN COALESCE(a.sub_type, '') = '' THEN COALESCE(a.sport_type, '') ELSE COALESCE(a.sport_type, '') || '/' || COALESCE(a.sub_type, '') END"
-	case "feature":
-		return "COALESCE(NULLIF(" + nameExpr + ", ''), " + categoryExpr + ", 'unknown')"
-	default:
-		return "'all'"
-	}
-}
+// geoActivityColumns are the columns about the activity of a place. The link, the
+// title and the date are those of the outing. recorded_in_activity_id names the
+// recording with the place, if that is not the outing itself.
+const geoActivityColumns = "activity_id, recorded_in_activity_id, activity_date, activity_title, sport_type, sub_type"
+
+func geoLimit(args queryGeoFeaturesArgs) int { return clampIntPtr(args.Limit, 20, 1, 100) }
 
 func geoRankOrder(orderBy string) string {
 	switch orderBy {
@@ -501,36 +499,6 @@ func geoSinceDate(args queryGeoFeaturesArgs, now time.Time) (time.Time, error) {
 	return sinceDate(now, clampIntPtr(args.Days, 365, 1, 36500)), nil
 }
 
-func applyGeoDateToFilter(conditions []string, params []any, dateTo string) ([]string, []any, error) {
-	if dateTo == "" {
-		return conditions, params, nil
-	}
-	parsed, err := parseDateOnly(dateTo)
-	if err != nil {
-		return nil, nil, fmt.Errorf("invalid date_to %q: %w", dateTo, err)
-	}
-	params = append(params, parsed.AddDate(0, 0, 1))
-	conditions = append(conditions, fmt.Sprintf("a.started_at < $%d", len(params)))
-	return conditions, params, nil
-}
-
-func geoFeatureOrderBy(orderBy, featureAlias, activityAlias string) string {
-	switch orderBy {
-	case "date":
-		return activityAlias + ".started_at DESC NULLS LAST"
-	case "name":
-		if featureAlias == "s" {
-			return "s.poi_name ASC NULLS LAST"
-		}
-		return featureAlias + ".name ASC NULLS LAST"
-	default:
-		if featureAlias == "s" {
-			return "s.duration_s DESC NULLS LAST"
-		}
-		return "COALESCE(" + featureAlias + ".ele, " + featureAlias + ".ele_m) DESC NULLS LAST"
-	}
-}
-
 func (a queryGeoFeaturesArgs) groupBy() string {
 	switch a.GroupBy {
 	case "year", "sport", "feature":
@@ -538,71 +506,6 @@ func (a queryGeoFeaturesArgs) groupBy() string {
 	default:
 		return "none"
 	}
-}
-
-func groupGeoFeatureRows(rows []map[string]any, groupBy string) []map[string]any {
-	if groupBy == "" || groupBy == "none" {
-		return nil
-	}
-	type aggregate struct {
-		Key          string
-		Count        int
-		MaxElevation float64
-		Top          map[string]any
-	}
-	groups := map[string]*aggregate{}
-	order := []string{}
-	for _, row := range rows {
-		key := geoGroupKey(row, groupBy)
-		if key == "" {
-			key = "unknown"
-		}
-		group := groups[key]
-		if group == nil {
-			group = &aggregate{Key: key, Top: row}
-			groups[key] = group
-			order = append(order, key)
-		}
-		group.Count++
-		ele := numberValue(row["ele"])
-		if group.Top == nil || ele > group.MaxElevation {
-			group.Top = row
-			group.MaxElevation = ele
-		}
-	}
-	out := make([]map[string]any, 0, len(order))
-	for _, key := range order {
-		group := groups[key]
-		out = append(out, map[string]any{
-			"group":         group.Key,
-			"count":         group.Count,
-			"max_elevation": group.MaxElevation,
-			"top_feature":   group.Top,
-		})
-	}
-	return out
-}
-
-func geoGroupKey(row map[string]any, groupBy string) string {
-	switch groupBy {
-	case "year":
-		date := dateString(row["activity_date"])
-		if len(date) >= 4 {
-			return date[:4]
-		}
-	case "sport":
-		sport := stringValue(row["sport_type"])
-		if sub := stringValue(row["sub_type"]); sub != "" {
-			return sport + "/" + sub
-		}
-		return sport
-	case "feature":
-		if name := stringValue(row["name"]); name != "" {
-			return name
-		}
-		return stringValue(row["category"])
-	}
-	return ""
 }
 
 func parseMTBScale(value string) (int, error) {

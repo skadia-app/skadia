@@ -3,11 +3,16 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
@@ -38,158 +43,247 @@ func TestRegisterGeoToolsOwnershipSplit(t *testing.T) {
 	}
 }
 
-func TestBuildQueryGeoFeaturesSQLKeepsGastronomyUserOwned(t *testing.T) {
-	days := 30
-	limitArg := 500
-	args := queryGeoFeaturesArgs{FeatureType: "gastronomy", Days: &days, Limit: &limitArg}
-	countSQL, dataSQL, params, limit, featureType, err := buildQueryGeoFeaturesSQL("00000000-0000-0000-0000-000000000001", args, fixedAgentToolNow())
+// geoFeatures runs the tool as the user.
+func geoFeatures(t *testing.T, deps *Deps, userID string, args queryGeoFeaturesArgs) map[string]any {
+	t.Helper()
+	raw, err := json.Marshal(args)
 	if err != nil {
-		t.Fatalf("buildQueryGeoFeaturesSQL returned error: %v", err)
+		t.Fatal(err)
+	}
+	result, err := executeQueryGeoFeatures(t.Context(), deps, userID, raw)
+	if err != nil {
+		t.Fatalf("%s: %v", raw, err)
+	}
+	return result.(map[string]any)
+}
+
+// A place counts once per outing, whichever of its recordings has it. The outing
+// gives the date, the title and the link, the recording with the place its sport
+// and the other values.
+func TestGeoFeaturesCountOutings(t *testing.T) {
+	pool := testdb.Open(t)
+	deps := &Deps{DB: &database.DB{Pool: pool}}
+	seed := testdb.SeedRecordingGroups(t, pool)
+	id := seed.Activities
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(t.Context(), sql, args...); err != nil {
+			t.Fatalf("%v\n%s", err, sql)
+		}
+	}
+	exec(`UPDATE activities SET title = 'Whole day', started_at = '2025-12-31 22:00Z' WHERE id = $1`, id["triathlon"])
+	exec(`UPDATE activities SET started_at = '2026-01-01 01:00Z', visited_country_codes = '{CH}' WHERE id = $1`, id["triathlon bike"])
+	exec(`UPDATE activity_geo_tags SET ele_m = CASE WHEN activity_id = $1 THEN 1500 ELSE 1600 END WHERE activity_id IN ($1, $2)`, id["triathlon bike"], id["triathlon second"])
+	stop := func(activity string, name, osmID any, minutes, seconds int) {
+		t.Helper()
+		exec(`INSERT INTO activity_stops (activity_id, poi_name, poi_type, poi_osm_id, duration_s, location, started_at, ended_at)
+			SELECT id, $2, 'cafe', $3, $5, ST_SetSRID(ST_MakePoint(-140.5, -45.5), 4326), started_at + $4 * interval '1 minute', started_at + $4 * interval '1 minute'
+			FROM activities WHERE id = $1`, id[activity], name, osmID, minutes, seconds)
+	}
+	stop("pair", "Cafe One", 71, 30, 600)
+	stop("pair", "Cafe One", 71, 90, 900) // on the way back
+	stop("pair second", "Cafe 1", 71, 30, 700)
+	stop("repeat", "Cafe One", 71, 30, 600)
+	stop("pair", "Kiosk", nil, 40, 300)
+	stop("pair second", "Kiosk", nil, 40, 310)
+	stop("pair second", nil, nil, 50, 200)
+	stop("pair second", nil, nil, 60, 200)
+
+	// The second device started first, but the places of the primary go first.
+	exec(`UPDATE activities AS second SET started_at = pair.started_at - interval '1 minute' FROM activities pair WHERE second.id = $1 AND pair.id = $2`, id["pair second"], id["pair"])
+	days := 36500
+	for _, tt := range []struct {
+		name string
+		args queryGeoFeaturesArgs
+		want int64
+	}{
+		{"summits", queryGeoFeaturesArgs{FeatureType: "summit"}, 4},
+		{"everything", queryGeoFeaturesArgs{}, 4},
+		{"summits of a sport", queryGeoFeaturesArgs{FeatureType: "summit", SportType: "cycling"}, 4},
+		{"summits of a sport without them", queryGeoFeaturesArgs{FeatureType: "summit", SportType: "running"}, 0},
+		{"summits in a country of the leg", queryGeoFeaturesArgs{FeatureType: "summit", CountryCodes: []string{"CH"}}, 1},
+		{"high summits", queryGeoFeaturesArgs{FeatureType: "summit", MinElevation: new(1550.0)}, 4},
+		{"summits of the year the outing began", queryGeoFeaturesArgs{FeatureType: "summit", DateFrom: "2025-01-01", DateTo: "2025-12-31"}, 1},
+		{"summits of the year after", queryGeoFeaturesArgs{FeatureType: "summit", DateFrom: "2026-01-01", DateTo: "2026-12-31"}, 3},
+		{"food stops", queryGeoFeaturesArgs{FeatureType: "gastronomy"}, 5},
+		// Named activities are shown with their own places, also those left out.
+		{"named primary", queryGeoFeaturesArgs{FeatureType: "summit", ActivityIDs: []string{id["pair"]}}, 1},
+		{"named second device", queryGeoFeaturesArgs{FeatureType: "summit", ActivityIDs: []string{id["pair second"], id["excluded second"]}}, 3},
+		{"named food stops", queryGeoFeaturesArgs{FeatureType: "gastronomy", ActivityIDs: []string{id["pair"]}}, 3},
+		{"activity of another account", queryGeoFeaturesArgs{ActivityIDs: []string{id["pair"]}}, 0},
+	} {
+		user := seed.UserID
+		if tt.name == "activity of another account" {
+			user = seed.OtherID
+		}
+		if tt.args.DateFrom == "" {
+			tt.args.Days = &days
+		}
+		for _, groupBy := range []string{"none", "year", "sport", "feature"} {
+			tt.args.GroupBy = groupBy
+			got := geoFeatures(t, deps, user, tt.args)
+			if features := got["features"].([]map[string]any); got["total_count"] != tt.want || int64(len(features)) != tt.want {
+				t.Errorf("%s: %v places, %d listed, want %d", tt.name, got["total_count"], len(features), tt.want)
+			}
+			grouped, _ := got["grouped"].([]map[string]any)
+			sum := int64(0)
+			for _, group := range grouped {
+				sum += group["count"].(int64)
+			}
+			if groupBy != "none" && sum != tt.want {
+				t.Errorf("%s by %s: %d places in groups, want %d: %v", tt.name, groupBy, sum, tt.want, grouped)
+			}
+		}
 	}
 
-	for _, sql := range []string{countSQL, dataSQL} {
-		if !strings.Contains(sql, "JOIN activities a ON a.id = s.activity_id") {
-			t.Fatalf("gastronomy SQL must join activities for ownership, got:\n%s", sql)
+	leg := geoFeatures(t, deps, seed.UserID, queryGeoFeaturesArgs{FeatureType: "summit", DateFrom: "2025-01-01", DateTo: "2025-12-31"})["features"].([]map[string]any)[0]
+	if leg["activity_id"] != id["triathlon"] || leg["activity_title"] != "Whole day" || leg["sport_type"] != "cycling" || leg["ele"] != 1500.0 || dateString(leg["activity_date"])[:10] != "2025-12-31" {
+		t.Errorf("summit of a leg = %v, want the outing with the sport and the elevation of its leg", leg)
+	}
+	if leg["recorded_in_activity_id"] != id["triathlon bike"] {
+		t.Errorf("summit of a leg = %v, want the id of the leg as well", leg)
+	}
+	cafes := geoFeatures(t, deps, seed.UserID, queryGeoFeaturesArgs{FeatureType: "gastronomy", Days: &days, OrderBy: "date"})["features"].([]map[string]any)
+	for _, cafe := range cafes {
+		if cafe["activity_id"] != id["pair"] && cafe["activity_id"] != id["repeat"] {
+			t.Errorf("food stop = %v, want the activity itself", cafe)
 		}
-		if !strings.Contains(sql, "a.user_id = $1") {
-			t.Fatalf("gastronomy SQL must filter by user_id, got:\n%s", sql)
+		if cafe["activity_id"] == id["pair"] && cafe["name"] == "Cafe One" && cafe["duration_s"] != int32(600) {
+			t.Errorf("food stop = %v, want the first one of the primary", cafe)
 		}
-	}
-	if featureType != "gastronomy" {
-		t.Fatalf("featureType = %q, want gastronomy", featureType)
-	}
-	if limit != 100 {
-		t.Fatalf("limit = %d, want clamp to 100", limit)
-	}
-	if len(params) != 2 {
-		t.Fatalf("params len = %d, want user and since params", len(params))
+		if cafe["name"] == "Cafe One" && cafe["recorded_in_activity_id"] != nil {
+			t.Errorf("food stop = %v, want no other recording", cafe)
+		}
+		if cafe["name"] == "Cafe 1" {
+			t.Error("the stop of the second device goes before that of the primary")
+		}
 	}
 }
 
-func TestBuildQueryGeoFeaturesSQLSelectsNamedStops(t *testing.T) {
-	const id = "7c0b52be-6f0c-4b8e-9a53-0e8a3a2f7d11"
-	for _, ids := range [][]string{nil, {id}} {
-		sql, _, params, _, _, err := buildQueryGeoFeaturesSQL("user-1", queryGeoFeaturesArgs{FeatureType: "gastronomy", ActivityIDs: ids}, time.Now())
+// A place is an OSM object, or else a name within its category and administrative
+// level. A river is its name, since it consists of many ways. The number of places and the groups have to agree on that.
+func TestGeoFeaturesTellPlacesApart(t *testing.T) {
+	pool := testdb.Open(t)
+	deps := &Deps{DB: &database.DB{Pool: pool}}
+	userID := insertActivityToolUser(t, pool)
+	first, second := insertActivityToolActivity(t, pool, userID, "First"), insertActivityToolActivity(t, pool, userID, "Second")
+	if _, err := pool.Exec(t.Context(), `INSERT INTO activity_geo_tags (activity_id, category, name, osm_type, osm_id, admin_level) VALUES
+		($1, 'summit', 'Old Name', 'N', 9000000021, NULL), ($2, 'summit', 'New Name', 'N', 9000000021, NULL),
+		($1, 'summit', 'Old Name', 'W', 9000000021, NULL),
+		($1, 'summit', 'Old Name', 'N', 9000000022, NULL),
+		($1, 'flowing_water', 'River', 'W', 9000000031, NULL), ($1, 'flowing_water', 'River', 'W', 9000000032, NULL), ($2, 'flowing_water', 'River', 'W', 9000000033, NULL),
+		($1, 'border', 'Same Name', NULL, NULL, 2), ($1, 'border', 'Same Name', NULL, NULL, 4), ($2, 'border', 'Same Name', NULL, NULL, 4)`, first, second); err != nil {
+		t.Fatal(err)
+	}
+	days := 36500
+	for _, tt := range []struct {
+		feature string
+		want    int64
+		groups  []int64
+	}{
+		{"summit", 4, []int64{1, 1, 2}},
+		{"border", 3, []int64{1, 2}},
+		{"river", 2, []int64{2}},
+		{"", 9, []int64{1, 1, 1, 2, 2, 2}},
+	} {
+		got := geoFeatures(t, deps, userID, queryGeoFeaturesArgs{FeatureType: tt.feature, Days: &days, GroupBy: "feature"})
+		var counts []int64
+		for _, group := range got["grouped"].([]map[string]any) {
+			counts = append(counts, group["count"].(int64))
+		}
+		slices.Sort(counts)
+		if got["total_count"] != tt.want || !slices.Equal(counts, tt.groups) {
+			t.Errorf("%q: %v places in groups %v, want %d in %v", tt.feature, got["total_count"], counts, tt.want, tt.groups)
+		}
+	}
+}
+
+func TestGeoVisitsSelection(t *testing.T) {
+	subType := "trail"
+	query, err := buildGeoVisitsSQL("user", queryGeoFeaturesArgs{FeatureType: "lake", SubType: &subType, Limit: new(500)}, fixedAgentToolNow())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if query.featureType != "still_water" || !slices.Contains(query.params, any("still_water")) || !slices.Contains(query.params, any("trail")) {
+		t.Errorf("type %q, params %v", query.featureType, query.params)
+	}
+	if got := geoLimit(queryGeoFeaturesArgs{Limit: new(500)}); got != 100 {
+		t.Errorf("limit = %d, want 100", got)
+	}
+	for _, args := range []queryGeoFeaturesArgs{{ActivityIDs: []string{"no id"}}, {DateTo: "tomorrow"}, {DateFrom: "yesterday"}} {
+		if _, err := buildGeoVisitsSQL("user", args, fixedAgentToolNow()); err == nil {
+			t.Errorf("%+v: no error", args)
+		}
+	}
+}
+
+// After a large import the activities are analyzed first (migration 000509), so
+// for a while the planner knows nothing about their places. The queries must not
+// read all of them for each activity then.
+func TestGeoFeaturesWithoutStatistics(t *testing.T) {
+	const activities = 3000
+	pool := testdb.Open(t)
+	userID := insertActivityToolUser(t, pool)
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context()) //nolint:errcheck
+	for _, sql := range []string{
+		`SET LOCAL session_replication_role = replica`, // the triggers take long for so many rows
+		`INSERT INTO activities (user_id, sport_type, started_at) SELECT $1, 'cycling', '2020-01-01Z'::timestamptz + n * interval '1 hour' FROM generate_series(1, ` + strconv.Itoa(activities) + `) n`,
+		`INSERT INTO activity_geo_tags (activity_id, category, name, osm_type, osm_id, ele_m) SELECT id, 'summit', 'Peak', 'N', 9000000009, 2100 FROM activities WHERE user_id = $1`,
+		`INSERT INTO activity_stops (activity_id, poi_name, poi_type, duration_s, started_at, ended_at) SELECT id, 'Hut', 'alpine_hut', 1800, started_at, started_at FROM activities WHERE user_id = $1`,
+		`SET LOCAL session_replication_role = origin`,
+		`ANALYZE activities`,
+		`SET LOCAL statement_timeout = '10s'`,
+		`SELECT set_config('app.current_user_id', $1, true)`,
+		`SET LOCAL ROLE ` + pgx.Identifier{dbrole.ForDatabase(dbrole.Readonly, tx.Conn().Config().Database)}.Sanitize(),
+	} {
+		var args []any
+		if strings.Contains(sql, "$1") {
+			args = append(args, userID)
+		}
+		if _, err := tx.Exec(t.Context(), sql, args...); err != nil {
+			t.Fatalf("%v\n%s", err, sql)
+		}
+	}
+	for _, args := range []queryGeoFeaturesArgs{
+		{DateFrom: "2020-01-01", GroupBy: "feature"},
+		{FeatureType: "summit", SportType: "cycling", GroupBy: "year", MinElevation: new(1000.0), DateFrom: "2020-01-01"},
+		{FeatureType: "gastronomy", SportType: "cycling", GroupBy: "year", DateFrom: "2020-01-01"},
+	} {
+		query, err := buildGeoVisitsSQL(userID, args, fixedAgentToolNow())
 		if err != nil {
 			t.Fatal(err)
 		}
-		named := len(ids) > 0
-		if strings.Contains(sql, database.CountedActivitySQL(database.CountingPlaces)) == named || strings.Contains(sql, "a.id = ANY(") != named {
-			t.Errorf("activity IDs %v: selection = %s, params = %v", ids, sql, params)
-		}
-	}
-}
-
-func TestBuildQueryGeoFeaturesSQLMapsWaterAndFiltersActivities(t *testing.T) {
-	subType := "trail"
-	virtual := false
-	args := queryGeoFeaturesArgs{
-		FeatureType: "lake",
-		SubType:     &subType,
-		IsVirtual:   &virtual,
-		ActivityIDs: []string{
-			"00000000-0000-0000-0000-0000000000a1",
-			"00000000-0000-0000-0000-0000000000a2",
-		},
-	}
-	_, dataSQL, params, _, featureType, err := buildQueryGeoFeaturesSQL("00000000-0000-0000-0000-000000000001", args, fixedAgentToolNow())
-	if err != nil {
-		t.Fatalf("buildQueryGeoFeaturesSQL returned error: %v", err)
-	}
-
-	if featureType != "still_water" {
-		t.Fatalf("featureType = %q, want still_water", featureType)
-	}
-	for _, want := range []string{
-		"JOIN activities a ON a.id = gt.activity_id",
-		"a.user_id = $1",
-		"gt.category = $3",
-		"a.sub_type = $4",
-		"a.is_virtual = $5",
-		"a.id = ANY($6::uuid[])",
-	} {
-		if !strings.Contains(dataSQL, want) {
-			t.Fatalf("SQL missing %q:\n%s", want, dataSQL)
-		}
-	}
-	if len(params) != 6 {
-		t.Fatalf("params len = %d, want 6", len(params))
-	}
-}
-
-func TestBuildQueryGeoFeaturesSQLFiltersByVisitedCountryCodes(t *testing.T) {
-	args := queryGeoFeaturesArgs{FeatureType: "summit", CountryCodes: []string{"CH", "IT"}}
-	_, dataSQL, _, _, _, err := buildQueryGeoFeaturesSQL("00000000-0000-0000-0000-000000000001", args, fixedAgentToolNow())
-	if err != nil {
-		t.Fatalf("buildQueryGeoFeaturesSQL returned error: %v", err)
-	}
-	if !strings.Contains(dataSQL, "a.visited_country_codes &&") {
-		t.Fatalf("SQL missing visited-country filter:\n%s", dataSQL)
-	}
-}
-
-// Places follow the summit collection of the app; named activities are shown as
-// they are.
-func TestGeoFeaturesLeaveOutActivitiesThatDoNotCount(t *testing.T) {
-	const user = "00000000-0000-0000-0000-000000000001"
-	counted := database.CountedActivitySQL(database.CountingPlaces)
-	for _, feature := range []string{"summit", "gastronomy"} {
-		for _, ids := range [][]string{nil, {"00000000-0000-0000-0000-0000000000a1"}} {
-			args := queryGeoFeaturesArgs{FeatureType: feature, GroupBy: "year", ActivityIDs: ids}
-			count, list, _, _, _, err := buildQueryGeoFeaturesSQL(user, args, fixedAgentToolNow())
-			if err != nil {
-				t.Fatal(err)
+		for name, sql := range map[string]string{
+			"count":  query.countSQL(),
+			"list":   `SELECT count(*) FROM (` + query.listSQL(args) + `) l`,
+			"groups": `SELECT sum(count)::bigint FROM (` + query.groupsSQL(args) + `) g`,
+		} {
+			want := int64(activities)
+			if name == "list" {
+				want = 20
 			}
-			groups, _, err := buildQueryGeoFeatureGroupsSQL(user, args, fixedAgentToolNow())
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, sql := range []string{count, list, groups} {
-				if strings.Contains(sql, counted) != (ids == nil) {
-					t.Errorf("%s with activities %v:\n%s", feature, ids, sql)
+			fastest := time.Duration(0)
+			for range 3 {
+				start := time.Now()
+				var n int64
+				if err := tx.QueryRow(t.Context(), sql, query.params...).Scan(&n); err != nil {
+					t.Fatalf("%s, %s: %v after %v", args.FeatureType, name, err, time.Since(start))
+				}
+				if n != want {
+					t.Fatalf("%s, %s: %d, want %d", args.FeatureType, name, n, want)
+				}
+				if took := time.Since(start); fastest == 0 || took < fastest {
+					fastest = took
 				}
 			}
+			if fastest > time.Second {
+				t.Errorf("%s, %s took %v", args.FeatureType, name, fastest)
+			}
 		}
-	}
-}
-
-func TestBuildQueryGeoFeatureGroupsUsesFullFilteredSet(t *testing.T) {
-	limitArg := 1
-	args := queryGeoFeaturesArgs{
-		FeatureType: "summit",
-		GroupBy:     "year",
-		Limit:       &limitArg,
-	}
-	sql, params, err := buildQueryGeoFeatureGroupsSQL("00000000-0000-0000-0000-000000000001", args, fixedAgentToolNow())
-	if err != nil {
-		t.Fatalf("buildQueryGeoFeatureGroupsSQL returned error: %v", err)
-	}
-	for _, want := range []string{
-		"COUNT(*) OVER (PARTITION BY group_key)",
-		"ROW_NUMBER() OVER (PARTITION BY group_key",
-		"FROM activity_geo_tags gt JOIN activities a ON a.id = gt.activity_id",
-		"a.user_id = $1",
-	} {
-		if !strings.Contains(sql, want) {
-			t.Fatalf("group SQL missing %q:\n%s", want, sql)
-		}
-	}
-	if strings.Contains(sql, "features") {
-		t.Fatalf("group SQL must not group over the already limited feature result:\n%s", sql)
-	}
-	if len(params) != 3 {
-		t.Fatalf("params len = %d, want user, since, feature_type", len(params))
-	}
-}
-
-func TestBuildQueryGeoFeatureGroupsByFeatureUsesSourceExpressions(t *testing.T) {
-	args := queryGeoFeaturesArgs{FeatureType: "gastronomy", GroupBy: "feature"}
-	sql, _, err := buildQueryGeoFeatureGroupsSQL("00000000-0000-0000-0000-000000000001", args, fixedAgentToolNow())
-	if err != nil {
-		t.Fatalf("buildQueryGeoFeatureGroupsSQL returned error: %v", err)
-	}
-	if !strings.Contains(sql, "COALESCE(NULLIF(s.poi_name, ''), s.poi_type, 'unknown') AS group_key") {
-		t.Fatalf("feature group must use source columns, got:\n%s", sql)
 	}
 }
 
