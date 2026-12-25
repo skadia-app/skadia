@@ -97,20 +97,7 @@ func (h *Handler) UpdateActivity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Populate fusion membership fields.
-	if memberships, fusionErr := h.DB.GetFusionMembershipsForMerged(r.Context(), id); fusionErr == nil {
-		for _, m := range memberships {
-			activity.FusionMemberships = append(activity.FusionMemberships,
-				model.FusionMembershipResponse{SourceID: m.SourceID, FieldKey: m.FieldKey})
-		}
-	} else {
-		slog.Warn("update activity: get fusion memberships failed", "id", id, "error", fusionErr)
-	}
-	if count, fusionErr := h.DB.CountFusionMembershipsAsSource(r.Context(), id); fusionErr == nil {
-		activity.FusionSourceCount = count
-	} else {
-		slog.Warn("update activity: count fusion source memberships failed", "id", id, "error", fusionErr)
-	}
+	h.addRelatedRecordings(r.Context(), activity)
 
 	httputil.WriteJSON(w, http.StatusOK, activity)
 }
