@@ -11,6 +11,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 func TestUpdateSegmentVersionValidityRequiresBothBoundKeys_DB(t *testing.T) {
@@ -114,6 +116,44 @@ func TestUpdateSegmentVersionValidityCanScheduleAndListRevision_DB(t *testing.T)
 	}
 	if !bytes.Contains(detailRec.Body.Bytes(), []byte("before_snapshot")) || !bytes.Contains(detailRec.Body.Bytes(), []byte("after_snapshot")) {
 		t.Fatalf("detail response missing snapshots: %s", detailRec.Body.String())
+	}
+}
+
+// Revisions stored by the former rollback of a revision stay readable.
+func TestSegmentVersionRevisionNamesRevertedRevision_DB(t *testing.T) {
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	userID := insertTestUser(t, pool)
+	segmentID := insertTestSegment(t, pool, userID, TestSegmentOpts{})
+	reverted, err := h.DB.UpdateSegmentVersionValidity(t.Context(), segmentID, segmentCurrentVersionID(t, pool, segmentID), userID, false,
+		model.SegmentVersionValidityUpdate{OperationID: "reverted-" + segmentID, Recalculate: true})
+	if err != nil {
+		t.Fatalf("UpdateSegmentVersionValidity: %v", err)
+	}
+	var rollbackID string
+	if err := pool.QueryRow(t.Context(), `
+		INSERT INTO segment_version_revisions (
+			segment_id, actor_user_id, operation, snapshot_schema_key, snapshot_schema_version,
+			before_snapshot, after_snapshot, before_snapshot_sha256, after_snapshot_sha256, rollback_of_revision_id
+		)
+		SELECT segment_id, actor_user_id, 'rollback_revision', snapshot_schema_key, snapshot_schema_version,
+		       after_snapshot, before_snapshot, after_snapshot_sha256, before_snapshot_sha256, id
+		FROM segment_version_revisions
+		WHERE id = $1
+		RETURNING id`, reverted.ID).Scan(&rollbackID); err != nil {
+		t.Fatalf("insert rollback revision: %v", err)
+	}
+
+	r := chi.NewRouter()
+	r.Get("/api/v1/segments/{id}/versions/revisions", h.ListSegmentVersionRevisions)
+	r.Get("/api/v1/segments/{id}/versions/revisions/{revision_id}", h.GetSegmentVersionRevision)
+	for _, path := range []string{"", "/" + rollbackID} {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/segments/"+segmentID+"/versions/revisions"+path, nil)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req.WithContext(withUserAndAdmin(req.Context(), userID, false)))
+		if want := `"rollback_of_revision_id":"` + reverted.ID + `"`; rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("GET revisions%s = %d, want %s in %s", path, rec.Code, want, rec.Body.String())
+		}
 	}
 }
 

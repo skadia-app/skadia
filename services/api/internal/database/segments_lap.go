@@ -30,16 +30,6 @@ func checkSegmentTypeChange(from, to string) error {
 	return nil
 }
 
-// fixLapFields gives the snapshot of a lap course the values that every one has,
-// see segmentChanges.fixLapFields.
-func (s *SegmentVersionSnapshot) fixLapFields() {
-	s.Segment.Bidirectional = false
-	s.Segment.SegmentTypeMeta = lapTypeMeta(s.Segment.SegmentTypeMeta)
-	for i := range s.Versions {
-		s.Versions[i].EligibilityBidirectional = false
-	}
-}
-
 // lapTypeMeta drops a finish point: a lap course finishes at the start of its line.
 func lapTypeMeta(raw json.RawMessage) json.RawMessage {
 	var meta map[string]json.RawMessage

@@ -376,79 +376,6 @@ func TestUpdateSegmentGeometryValidatesProvidedEndpoints(t *testing.T) {
 	}
 }
 
-func TestRollbackSegmentVersionRevisionRestoresBoundsGeometryAndSchedulesRun(t *testing.T) {
-	db, userID := segmentPRTestDB(t)
-	ctx := context.Background()
-	segmentID, versionID := insertVersioningTestSegment(t, db, userID, "Rollback Bounds")
-	from := time.Date(2025, 7, 1, 0, 0, 0, 0, time.UTC)
-	revision, err := db.UpdateSegmentVersionValidity(ctx, segmentID, versionID, userID, false, model.SegmentVersionValidityUpdate{
-		OperationID: "rollback-source-" + uuid.NewString(),
-		ValidFromAt: &from,
-		Recalculate: true,
-	})
-	if err != nil {
-		t.Fatalf("UpdateSegmentVersionValidity: %v", err)
-	}
-
-	rollback, err := db.RollbackSegmentVersionRevision(ctx, segmentID, revision.ID, userID, false, "test rollback", false)
-	if err != nil {
-		t.Fatalf("RollbackSegmentVersionRevision: %v", err)
-	}
-	if rollback.Operation != "rollback_revision" || rollback.RollbackOfRevisionID == nil || *rollback.RollbackOfRevisionID != revision.ID {
-		t.Fatalf("rollback revision = %#v, want rollback of %s", rollback, revision.ID)
-	}
-	var restoredFrom *time.Time
-	if err := db.Pool.QueryRow(ctx, `SELECT valid_from_at FROM segment_versions WHERE id = $1`, versionID).Scan(&restoredFrom); err != nil {
-		t.Fatalf("query restored bound: %v", err)
-	}
-	if restoredFrom != nil {
-		t.Fatalf("restored valid_from_at = %v, want nil", restoredFrom)
-	}
-}
-
-func TestRollbackSegmentVersionRevisionRetiresVersionsAbsentFromSnapshot(t *testing.T) {
-	db, userID := segmentPRTestDB(t)
-	ctx := context.Background()
-	segmentID, versionID := insertVersioningTestSegment(t, db, userID, "Rollback Retire Absent")
-
-	revision, err := db.UpdateSegmentVersionGeometry(ctx, segmentID, versionID, userID, false, model.SegmentGeometryUpdate{
-		OperationID:         "rollback-retire-source-" + uuid.NewString(),
-		TrackGeoJSON:        json.RawMessage(`{"type":"LineString","coordinates":[[8,49],[8.03,49.03]]}`),
-		EquivalenceDecision: "new_group",
-	})
-	if err != nil {
-		t.Fatalf("UpdateSegmentVersionGeometry: %v", err)
-	}
-	var after SegmentVersionSnapshot
-	if err := json.Unmarshal(revision.AfterSnapshot, &after); err != nil {
-		t.Fatalf("decode geometry snapshot: %v", err)
-	}
-	var newVersionID string
-	for _, version := range after.Versions {
-		if version.ID != versionID {
-			newVersionID = version.ID
-		}
-	}
-	if newVersionID == "" {
-		t.Fatal("new version not found")
-	}
-
-	if _, err := db.RollbackSegmentVersionRevision(ctx, segmentID, revision.ID, userID, false, "test rollback", false); err != nil {
-		t.Fatalf("RollbackSegmentVersionRevision: %v", err)
-	}
-	var restoredFrom *time.Time
-	var retiredBasis string
-	if err := db.Pool.QueryRow(ctx, `SELECT valid_from_at FROM segment_versions WHERE id = $1`, versionID).Scan(&restoredFrom); err != nil {
-		t.Fatalf("query restored version: %v", err)
-	}
-	if err := db.Pool.QueryRow(ctx, `SELECT validity_basis FROM segment_versions WHERE id = $1`, newVersionID).Scan(&retiredBasis); err != nil {
-		t.Fatalf("query retired version: %v", err)
-	}
-	if restoredFrom != nil || retiredBasis != "rollback_retired" {
-		t.Fatalf("restored_from/retired_basis = %v/%q, want nil/rollback_retired", restoredFrom, retiredBasis)
-	}
-}
-
 func TestSegmentVersionOperationIDRejectsDifferentReplayPayload(t *testing.T) {
 	db, userID := segmentPRTestDB(t)
 	ctx := context.Background()
@@ -578,7 +505,7 @@ func activeTestLeaderboardEquivalenceGroup(t *testing.T, db *DB, segmentID, vers
 }
 
 func TestImportSegmentComparesActiveVersion(t *testing.T) {
-	for i, versionState := range []string{"rolled back", "scheduled future"} {
+	for i, versionState := range []string{"withdrawn", "scheduled future"} {
 		t.Run(versionState, func(t *testing.T) {
 			// Keep both courses away from other public segment fixtures.
 			lon := 31 + float64(i)
@@ -604,8 +531,8 @@ func TestImportSegmentComparesActiveVersion(t *testing.T) {
 				}
 			})
 
-			if versionState == "rolled back" {
-				revision, err := db.UpdateSegmentVersionGeometry(ctx, segmentID, versionID, userID, false, model.SegmentGeometryUpdate{
+			if versionState == "withdrawn" {
+				_, err := db.UpdateSegmentVersionGeometry(ctx, segmentID, versionID, userID, false, model.SegmentGeometryUpdate{
 					OperationID:         "import-version-" + uuid.NewString(),
 					TrackGeoJSON:        json.RawMessage(laterTrack),
 					EquivalenceDecision: "new_group",
@@ -613,7 +540,11 @@ func TestImportSegmentComparesActiveVersion(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if _, err := db.RollbackSegmentVersionRevision(ctx, segmentID, revision.ID, userID, false, "restore course geometry", false); err != nil {
+				// The periods may overlap only after the new version is withdrawn.
+				if _, err := db.Pool.Exec(ctx, `UPDATE segment_versions SET validity_basis = 'rollback_retired' WHERE segment_id = $1 AND id <> $2`, segmentID, versionID); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := db.Pool.Exec(ctx, `UPDATE segment_versions SET valid_until_at = NULL WHERE id = $1`, versionID); err != nil {
 					t.Fatal(err)
 				}
 			} else {

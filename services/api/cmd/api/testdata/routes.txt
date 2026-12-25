@@ -623,7 +623,6 @@ required      POST   /api/v1/segments/{id}/favorite
 required      POST   /api/v1/segments/{id}/publish
 required      POST   /api/v1/segments/{id}/recompute
 required      POST   /api/v1/segments/{id}/reverse
-required      POST   /api/v1/segments/{id}/versions/revisions/{revision_id}/rollback
 required      POST   /api/v1/settings/file-schemas/{type}/rename-execute
 required      POST   /api/v1/settings/file-schemas/{type}/rename-preview
 required      POST   /api/v1/shadow-fs/execute-rename

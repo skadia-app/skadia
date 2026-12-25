@@ -496,18 +496,6 @@ export async function fetchSegmentVersionRevision(
   return apiClient<SegmentVersionRevision>(`/segments/${segmentId}/versions/revisions/${revisionId}`)
 }
 
-export async function rollbackSegmentVersionRevision(
-  segmentId: string,
-  revisionId: string,
-  reason?: string,
-  privacyZoneConfirmed?: boolean,
-): Promise<SegmentVersionRevision> {
-  return apiClient<SegmentVersionRevision>(`/segments/${segmentId}/versions/revisions/${revisionId}/rollback`, {
-    method: 'POST',
-    body: { reason, privacy_zone_confirmed: privacyZoneConfirmed },
-  })
-}
-
 export async function exportSegment(id: string, format: 'gpx' | 'geojson'): Promise<{ blob: Blob; filename?: string }> {
   return apiDownload(`/segments/${id}/export?format=${format}`)
 }

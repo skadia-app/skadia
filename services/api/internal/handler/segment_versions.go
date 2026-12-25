@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -82,41 +81,6 @@ func (h *Handler) UpdateSegmentVersionGeometry(w http.ResponseWriter, r *http.Re
 	}
 	if revision.RecalculationRunID != nil {
 		h.startSegmentRecalculationRuns("segment-version-geometry")
-	}
-	httputil.WriteJSON(w, http.StatusOK, revision)
-}
-
-func (h *Handler) RollbackSegmentVersionRevision(w http.ResponseWriter, r *http.Request) {
-	if !h.requireFeatureAvailable(w, r, capabilities.KeySegmentVersionWorkflow) {
-		return
-	}
-	userID, ok := httputil.RequireUserID(w, r)
-	if !ok {
-		return
-	}
-	var body struct {
-		Reason               string `json:"reason"`
-		PrivacyZoneConfirmed bool   `json:"privacy_zone_confirmed"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
-		return
-	}
-	revision, err := h.DB.RollbackSegmentVersionRevision(
-		r.Context(),
-		chi.URLParam(r, "id"),
-		chi.URLParam(r, "revision_id"),
-		userID,
-		middleware.GetIsAdmin(r.Context()),
-		body.Reason,
-		body.PrivacyZoneConfirmed,
-	)
-	if err != nil {
-		writeSegmentVersionChangeError(w, r, err)
-		return
-	}
-	if revision.RecalculationRunID != nil {
-		h.startSegmentRecalculationRuns("segment-version-rollback")
 	}
 	httputil.WriteJSON(w, http.StatusOK, revision)
 }
@@ -283,7 +247,7 @@ func parseBoundedIntQuery(r *http.Request, key string, fallback, min, max int) i
 // writeSegmentVersionChangeError is writeSegmentVersionWorkflowError for a step
 // that changes the course people see.
 func writeSegmentVersionChangeError(w http.ResponseWriter, r *http.Request, err error) {
-	if !writeSegmentExposureError(w, r, err) && !writeSegmentTypeChangeError(w, r, err) {
+	if !writeSegmentExposureError(w, r, err) {
 		writeSegmentVersionWorkflowError(w, r, err)
 	}
 }
