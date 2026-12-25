@@ -34,6 +34,7 @@
     "back": "Zurück",
     "next": "Weiter",
     "reset": "Zurücksetzen",
+    "undo": "Rückgängig",
     "dialog": "Dialog",
     "closeEsc": "Schließen (Esc)",
     "untitled": "Ohne Titel"
@@ -11972,8 +11973,11 @@
       "loadFailed": "Die Liste ließ sich nicht laden.",
       "rescan": "Alle Aufnahmen neu vergleichen",
       "toasts": {
+        "dismissed": "Getrennt gelassen",
         "dismissFailedTitle": "Nicht gespeichert",
         "dismissFailedMessage": "Die Entscheidung ließ sich nicht speichern. Versuche es noch einmal.",
+        "restoreFailedTitle": "Nicht zurückgenommen",
+        "restoreFailedMessage": "Die Entscheidung ließ sich nicht zurücknehmen.",
         "rescanFailedTitle": "Vergleich nicht gestartet",
         "rescanFailedMessage": "Die Aufnahmen konnten nicht neu verglichen werden. Versuche es später noch einmal."
       }

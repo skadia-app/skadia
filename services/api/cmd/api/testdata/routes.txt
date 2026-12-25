@@ -535,6 +535,7 @@ required      POST   /api/v1/elevation/profile
 required      POST   /api/v1/elevation/query
 required      POST   /api/v1/enrichment/geocoding-backfill
 required      POST   /api/v1/fusion-candidates/dismiss
+required      POST   /api/v1/fusion-candidates/restore
 required      POST   /api/v1/fusion-merge
 required      POST   /api/v1/fusion-queue/rescan
 required      POST   /api/v1/gear

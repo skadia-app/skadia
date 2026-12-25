@@ -790,16 +790,8 @@ func (db *DB) DissolveRecordingGroup(ctx context.Context, userID, groupID string
 
 	// Step 2: Dismiss candidate pairs whose two activities were both members,
 	// so clique integration does not recreate the group.
-	if _, err := tx.Exec(ctx, `
-		UPDATE fusion_candidates fc
-		   SET dismissed_at = NOW()
-		 WHERE fc.user_id = $2
-		   AND fc.dismissed_at IS NULL
-		   AND fc.activity_id_a IN (SELECT activity_id FROM recording_group_members WHERE group_id = $1)
-		   AND fc.activity_id_b IN (SELECT activity_id FROM recording_group_members WHERE group_id = $1)`,
-		groupID, userID,
-	); err != nil {
-		return fmt.Errorf("dismiss recording group fusion candidates: %w", err)
+	if err := DismissFusionCandidates(ctx, tx, userID, formerMembers); err != nil {
+		return err
 	}
 
 	// Step 3: Delete the group (CASCADE removes members, trigger won't find IDs anymore).

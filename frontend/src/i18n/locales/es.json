@@ -34,6 +34,7 @@
     "back": "Atrás",
     "next": "Siguiente",
     "reset": "Restablecer",
+    "undo": "Deshacer",
     "dialog": "Diálogo",
     "closeEsc": "Cerrar (Esc)",
     "untitled": "Sin título"
@@ -11972,8 +11973,11 @@
       "loadFailed": "No se pudo cargar la lista.",
       "rescan": "Volver a comparar todas las grabaciones",
       "toasts": {
+        "dismissed": "Quedan separadas",
         "dismissFailedTitle": "No guardado",
         "dismissFailedMessage": "No se pudo guardar la decisión. Inténtalo de nuevo.",
+        "restoreFailedTitle": "No deshecho",
+        "restoreFailedMessage": "No se pudo deshacer la decisión.",
         "rescanFailedTitle": "Comparación no iniciada",
         "rescanFailedMessage": "No se pudieron volver a comparar las grabaciones. Inténtalo de nuevo más tarde."
       }

@@ -9,30 +9,49 @@ package handler
 //   - TestDismissFusionCandidate_CanonicalOrdering — sending B,A normalises to A,B
 //   - TestDismissFusionCandidate_Idempotent — second dismiss → 204, dismissed_at unchanged
 //   - TestDismissFusionCandidate_FilteredFromQueue — dismissed pair absent from GetCachedFusionCandidates
+//   - TestFusionPairRequest_Invalid — status and text for every broken request
+//   - TestDissolveRecordingGroup_DismissesWithTheGroup — a failed dissolve dismisses no pair
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
+	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
+
+// postFusionPair sends body to a handler for one pair of recordings.
+func postFusionPair(serve http.HandlerFunc, userID, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, "/fusion-candidates", strings.NewReader(body))
+	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
+	rr := httptest.NewRecorder()
+	serve(rr, req)
+	return rr
+}
+
+func fusionPairBody(a, b string) string {
+	return `{"activity_id_a":"` + a + `","activity_id_b":"` + b + `"}`
+}
+
+// insertFusionPair stores two recordings of a user as an open pair.
+func insertFusionPair(t *testing.T, db *database.DB, userID, a, b string) {
+	t.Helper()
+	execFusionTestSQL(t, db, `INSERT INTO fusion_candidates (user_id, activity_id_a, activity_id_b, overlap_percent)
+		VALUES ($1, $2, $3, 85)`, userID, min(a, b), max(a, b))
+}
 
 // dismissRequest calls DismissFusionCandidate with the given IDs and returns the response code.
 func dismissRequest(t *testing.T, h *Handler, userID, a, b string) int {
 	t.Helper()
-	body, _ := json.Marshal(map[string]string{"activity_id_a": a, "activity_id_b": b})
-	req := httptest.NewRequest(http.MethodPost, "/fusion-candidates/dismiss", bytes.NewReader(body))
-	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
-	rr := httptest.NewRecorder()
-	h.DismissFusionCandidate(rr, req)
-	return rr.Code
+	return postFusionPair(h.DismissFusionCandidate, userID, fusionPairBody(a, b)).Code
 }
 
 // TestDismissFusionCandidate verifies the happy path: POST with A,B → 204
@@ -126,7 +145,7 @@ func TestDismissFusionCandidate_CanonicalOrdering(t *testing.T) {
 }
 
 // TestDismissFusionCandidate_Idempotent verifies that calling dismiss twice
-// returns 204 both times and doesn't error.
+// returns 204 both times and keeps the time of the first dismissal.
 func TestDismissFusionCandidate_Idempotent(t *testing.T) {
 	pool := fusionTestPool(t)
 	ctx := context.Background()
@@ -171,6 +190,18 @@ func TestDismissFusionCandidate_Idempotent(t *testing.T) {
 	code2 := dismissRequest(t, h, userID, cA, cB)
 	if code2 != http.StatusNoContent {
 		t.Fatalf("second dismiss (idempotent): expected 204, got %d", code2)
+	}
+
+	var secondDismissedAt time.Time
+	err = pool.QueryRow(ctx, `
+		SELECT dismissed_at FROM fusion_candidates
+		WHERE user_id = $1 AND activity_id_a = $2 AND activity_id_b = $3
+	`, userID, cA, cB).Scan(&secondDismissedAt)
+	if err != nil {
+		t.Fatalf("query dismissed_at after second dismiss: %v", err)
+	}
+	if !secondDismissedAt.Equal(firstDismissedAt) {
+		t.Fatalf("second dismiss changed dismissed_at from %v to %v", firstDismissedAt, secondDismissedAt)
 	}
 }
 
@@ -232,84 +263,35 @@ func TestDismissFusionCandidate_FilteredFromQueue(t *testing.T) {
 	}
 }
 
-// TestDismissFusionCandidate_MissingIDs verifies that an empty body returns 400.
-func TestDismissFusionCandidate_MissingIDs(t *testing.T) {
-	pool := fusionTestPool(t)
-	db := &database.DB{Pool: pool}
-	userID := uuid.New().String()
-
-	h := &Handler{DB: db}
-
-	body := `{"activity_id_a": "", "activity_id_b": ""}`
-	req := httptest.NewRequest(http.MethodPost, "/fusion-candidates/dismiss", bytes.NewReader([]byte(body)))
-	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
-	rr := httptest.NewRecorder()
-	h.DismissFusionCandidate(rr, req)
-
-	if rr.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 for empty IDs, got %d", rr.Code)
-	}
-}
-
-// TestDismissFusionCandidate_BodyTooLarge verifies that a body exceeding 1 KiB returns 413.
-func TestDismissFusionCandidate_BodyTooLarge(t *testing.T) {
-	pool := fusionTestPool(t)
-	db := &database.DB{Pool: pool}
-	userID := uuid.New().String()
-
-	h := &Handler{DB: db}
-
-	// Build a body that exceeds 1024 bytes.
-	padding := make([]byte, 1024)
-	for i := range padding {
-		padding[i] = 'x'
-	}
-	bigBody := `{"activity_id_a":"` + string(padding) + `"}`
-	req := httptest.NewRequest(http.MethodPost, "/fusion-candidates/dismiss", bytes.NewReader([]byte(bigBody)))
-	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
-	rr := httptest.NewRecorder()
-	h.DismissFusionCandidate(rr, req)
-
-	if rr.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("expected 413 for body > 1 KiB, got %d", rr.Code)
-	}
-}
-
-// TestDismissFusionCandidate_InvalidUUID_A verifies that a non-UUID activity_id_a returns 400.
-func TestDismissFusionCandidate_InvalidUUID_A(t *testing.T) {
-	pool := fusionTestPool(t)
-	db := &database.DB{Pool: pool}
-	userID := uuid.New().String()
-
-	h := &Handler{DB: db}
-
-	body := `{"activity_id_a":"not-a-uuid","activity_id_b":"` + uuid.New().String() + `"}`
-	req := httptest.NewRequest(http.MethodPost, "/fusion-candidates/dismiss", bytes.NewReader([]byte(body)))
-	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
-	rr := httptest.NewRecorder()
-	h.DismissFusionCandidate(rr, req)
-
-	if rr.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 for invalid UUID in activity_id_a, got %d", rr.Code)
-	}
-}
-
-// TestDismissFusionCandidate_InvalidUUID_B verifies that a non-UUID activity_id_b returns 400.
-func TestDismissFusionCandidate_InvalidUUID_B(t *testing.T) {
-	pool := fusionTestPool(t)
-	db := &database.DB{Pool: pool}
-	userID := uuid.New().String()
-
-	h := &Handler{DB: db}
-
-	body := `{"activity_id_a":"` + uuid.New().String() + `","activity_id_b":"not-a-uuid"}`
-	req := httptest.NewRequest(http.MethodPost, "/fusion-candidates/dismiss", bytes.NewReader([]byte(body)))
-	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
-	rr := httptest.NewRecorder()
-	h.DismissFusionCandidate(rr, req)
-
-	if rr.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 for invalid UUID in activity_id_b, got %d", rr.Code)
+// TestFusionPairRequest_Invalid checks status and text of the answer to every
+// broken request. None of them reaches the database.
+func TestFusionPairRequest_Invalid(t *testing.T) {
+	h := &Handler{}
+	id := uuid.NewString()
+	for _, tc := range []struct {
+		name, body    string
+		status        int
+		title, detail string
+	}{
+		{"both IDs empty", fusionPairBody("", ""), http.StatusBadRequest, "Bad Request", "activity_id_a and activity_id_b required"},
+		{"one ID missing", `{"activity_id_a":"` + id + `"}`, http.StatusBadRequest, "Bad Request", "activity_id_a and activity_id_b required"},
+		{"first ID invalid", fusionPairBody("not-a-uuid", id), http.StatusBadRequest, "Bad Request", "activity_id_a not a valid UUID"},
+		{"second ID invalid", fusionPairBody(id, "not-a-uuid"), http.StatusBadRequest, "Bad Request", "activity_id_b not a valid UUID"},
+		{"broken JSON", `{"activity_id_a":`, http.StatusBadRequest, "Bad Request", "invalid JSON body"},
+		{"too large", fusionPairBody(strings.Repeat("x", 1024), id), http.StatusRequestEntityTooLarge, "Too Large", "body exceeds 1 KiB limit"},
+	} {
+		for route, serve := range map[string]http.HandlerFunc{"dismiss": h.DismissFusionCandidate, "restore": h.RestoreFusionCandidate} {
+			t.Run(route+"/"+tc.name, func(t *testing.T) {
+				rr := postFusionPair(serve, uuid.NewString(), tc.body)
+				var problem model.ProblemDetail
+				if err := json.Unmarshal(rr.Body.Bytes(), &problem); err != nil {
+					t.Fatalf("decode answer %q: %v", rr.Body, err)
+				}
+				if rr.Code != tc.status || problem.Title != tc.title || problem.Detail != tc.detail {
+					t.Errorf("answer = %d %q %q, want %d %q %q", rr.Code, problem.Title, problem.Detail, tc.status, tc.title, tc.detail)
+				}
+			})
+		}
 	}
 }
 
@@ -362,5 +344,44 @@ func TestDismissFusionCandidate_CrossUser(t *testing.T) {
 	}
 	if dismissedAt != nil {
 		t.Fatal("cross-user isolation violated: user A's row was dismissed by user B")
+	}
+}
+
+// Dissolving a group dismisses the pairs of its members in the transaction that
+// deletes the group: when that fails, the pairs stay open.
+func TestDissolveRecordingGroup_DismissesWithTheGroup(t *testing.T) {
+	pool := fusionTestPool(t)
+	t.Cleanup(shutdown.Reset)
+	db := &database.DB{Pool: pool}
+	userID := insertTestUser(t, pool)
+	members := []string{insertMinimalActivity(t, db, userID), insertMinimalActivity(t, db, userID), insertMinimalActivity(t, db, userID)}
+	insertFusionPair(t, db, userID, members[0], members[1])
+	insertFusionPair(t, db, userID, members[1], members[2])
+	group, err := db.CreateRecordingGroup(t.Context(), userID, members, members[0], "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	failing := &database.DB{Pool: hookedTestPool(t, queryHook{
+		text: "DELETE FROM recording_groups",
+		fail: func(string) bool { return true },
+	})}
+
+	for _, tc := range []struct {
+		name      string
+		db        *database.DB
+		dismissed bool
+	}{{"failed", failing, false}, {"done", db, true}} {
+		if err := tc.db.DissolveRecordingGroup(t.Context(), userID, group.ID); (err == nil) != tc.dismissed {
+			t.Fatalf("%s: err = %v", tc.name, err)
+		}
+		pairs := storedFusionCandidates(t, db, userID)
+		if len(pairs) != 2 {
+			t.Fatalf("%s: pairs = %v, want both", tc.name, pairs)
+		}
+		for key, pair := range pairs {
+			if pair.Dismissed != tc.dismissed {
+				t.Errorf("%s: pair %s dismissed = %v", tc.name, key, pair.Dismissed)
+			}
+		}
 	}
 }

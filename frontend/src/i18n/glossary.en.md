@@ -39,3 +39,4 @@
 - Drawing (segment editor, route planner): undo, redo, placed point, round / corner (kind of a point), done, continue drawing. segment details (name, type, visibility), selection (part of a track).
 - Private zones: private zone = private zone, hidden by a private zone = hidden by a private zone (the segment was made private because it touched a zone), keep private = keep private, share again = share again.
 - Lap course (segment editor): lap course (segment of the type “Lap”), lap (once around the course), finish, create lap, laps detected.
+- Recording groups (open pairs): keep separate, kept separate, undo (a decision; button and text).

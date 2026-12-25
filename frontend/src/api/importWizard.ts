@@ -156,3 +156,11 @@ export async function dismissFusionCandidate(activityIdA: string, activityIdB: s
     body: { activity_id_a: activityIdA, activity_id_b: activityIdB },
   })
 }
+
+/** Takes back `dismissFusionCandidate`: the pair is open again. */
+export async function restoreFusionCandidate(activityIdA: string, activityIdB: string): Promise<void> {
+  return apiClient<void>('/fusion-candidates/restore', {
+    method: 'POST',
+    body: { activity_id_a: activityIdA, activity_id_b: activityIdB },
+  })
+}

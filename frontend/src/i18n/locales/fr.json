@@ -34,6 +34,7 @@
     "back": "Retour",
     "next": "Suivant",
     "reset": "Réinitialiser",
+    "undo": "Annuler",
     "dialog": "Dialogue",
     "closeEsc": "Fermer (Esc)",
     "untitled": "Sans titre"
@@ -11972,8 +11973,11 @@
       "loadFailed": "La liste n’a pas pu être chargée.",
       "rescan": "Comparer à nouveau tous les enregistrements",
       "toasts": {
+        "dismissed": "Laissés séparés",
         "dismissFailedTitle": "Non enregistré",
         "dismissFailedMessage": "La décision n’a pas pu être enregistrée. Réessaie.",
+        "restoreFailedTitle": "Non annulé",
+        "restoreFailedMessage": "La décision n’a pas pu être annulée.",
         "rescanFailedTitle": "Comparaison non lancée",
         "rescanFailedMessage": "Les enregistrements n'ont pas pu être comparés à nouveau. Réessaie plus tard."
       }
