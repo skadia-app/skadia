@@ -64,6 +64,9 @@ const FusionFormProbe = () => <div data-testid="fusion-form">{useLocation().sear
 const queueText = (key: string) => i18n.t(`workshopOperations.fusionQueue.${key}`)
 const queueButton = (key: string) => screen.getByRole('button', { name: queueText(key) })
 const groupOnly = () => queueText('groupOnly')
+/** The buttons of the open pairs, without those of the whole page. */
+const pairButtons = () =>
+  within(screen.getByRole('region', { name: new RegExp(queueText('gpsSimilarityPairs')) })).queryAllByRole('button')
 
 describe('FusionQueuePage grouping', () => {
   beforeEach(() => vi.clearAllMocks())
@@ -121,8 +124,7 @@ describe('FusionQueuePage grouping', () => {
 
   it('offers nothing for a pair within one group', async () => {
     await renderQueue({ group_id_a: 'group-1', group_id_b: 'group-1' })
-    const rescan = screen.getByRole('button', { name: i18n.t('workshopOperations.fusionQueue.rescan') })
-    expect(screen.getAllByRole('button')).toEqual([rescan])
+    expect(pairButtons()).toEqual([])
   })
 
   it('adds the other activity to an existing group', async () => {
@@ -162,7 +164,7 @@ describe('FusionQueuePage answers', () => {
     ['they are in the same group', { group_id_a: 'group-1', group_id_b: 'group-1' }, []],
   ])('offers what fits when %s', async (_name, groups, answers) => {
     await renderQueue(groups)
-    const [, ...buttons] = screen.getAllByRole('button') // the first one compares all recordings again
+    const buttons = pairButtons()
     expect(buttons.map(button => button.textContent)).toEqual(answers.map(queueText))
     expect(buttons.filter(filled).map(button => button.textContent)).toEqual(
       answers.includes('groupOnly') ? [groupOnly()] : [],

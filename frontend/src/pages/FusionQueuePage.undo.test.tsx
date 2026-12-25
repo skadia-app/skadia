@@ -14,6 +14,7 @@ import { queueEntry } from './fusionQueue.test-support'
 import FusionQueuePage from './FusionQueuePage'
 
 vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'en', units: 'metric' }) }))
+vi.mock('@/components/fusion/QueueMiniMap', () => ({ default: () => null }))
 vi.mock('@/api/client', async importOriginal => ({
   ...(await importOriginal<typeof import('@/api/client')>()),
   apiClient: vi.fn(),
@@ -24,8 +25,9 @@ const pairs: FusionQueueEntry[] = [
   { ...queueEntry, activity_id_a: 'activity-c', activity_id_b: 'activity-d', title_a: 'Second Ride' },
 ]
 
-/** The server: which pairs are dismissed, and what happens to the next request for a path. */
+/** The server: which pairs are dismissed, the groups, and what happens to the next request for a path. */
 const dismissed = new Set<string>()
+let groups: { id: string; members: [] }[] = []
 const next = new Map<string, () => Promise<unknown>>()
 
 async function serve(path: string, options?: { body?: unknown }): Promise<unknown> {
@@ -44,6 +46,10 @@ function answerOf(path: string, body: { activity_id_a: string }): () => unknown 
   if (path.startsWith('/fusion-queue')) {
     const items = pairs.filter(pair => !dismissed.has(pair.activity_id_a))
     return () => ({ items, computing: false })
+  }
+  if (path.startsWith('/recording-groups')) {
+    const current = groups
+    return () => current
   }
   if (path.startsWith('/activities?')) return () => ({ activities: [], next_cursor: null, total: 0 })
   return () => []
@@ -95,6 +101,7 @@ describe('FusionQueuePage undo', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     dismissed.clear()
+    groups = []
     next.clear()
     vi.mocked(apiClient).mockImplementation(serve as typeof apiClient)
   })
@@ -266,6 +273,76 @@ describe('FusionQueuePage undo', () => {
     undo()
     expect(await screen.findByText(badge(2))).toBeInTheDocument()
     expect([...dismissed]).toEqual([])
+  })
+
+  describe('with the button that reloads the page', () => {
+    beforeEach(() => {
+      vi.stubGlobal(
+        'IntersectionObserver',
+        class {
+          observe() {}
+          disconnect() {}
+        },
+      )
+      groups = [{ id: 'group-1', members: [] }]
+    })
+    afterEach(() => {
+      vi.unstubAllGlobals()
+    })
+
+    const reloadLists = async () =>
+      fireEvent.click(
+        await screen.findByRole('button', { name: i18n.t('workshopOperations.duplicateReview.refreshList') }),
+      )
+    const heading = () => screen.getByRole('heading', { name: new RegExp(queueText('gpsSimilarityPairs')) })
+    const groupCards = () =>
+      screen.queryAllByRole('button', { name: i18n.t('workshopOperations.duplicateReview.viewGroup') })
+
+    it('shows the current pairs, their number and the current groups', async () => {
+      const queryClient = await renderQueue()
+      queryClient.setQueryData(['recording-groups-badge'], 2)
+      await waitFor(() => expect(groupCards()).toHaveLength(1))
+      expect(heading()).toHaveTextContent(/2$/)
+
+      // Another tab grouped the first pair.
+      dismissed.add('activity-a')
+      groups = [...groups, { id: 'group-2', members: [] }]
+      await reloadLists()
+      await gone('First Ride')
+      expect(heading()).toHaveTextContent(/1$/)
+      await waitFor(() => expect(groupCards()).toHaveLength(2))
+      expect(queryClient.getQueryState(['recording-groups-badge'])?.isInvalidated).toBe(true)
+    })
+
+    it('is there without a group too', async () => {
+      groups = []
+      await renderQueue()
+      expect(await screen.findByText(i18n.t('workshopOperations.duplicateReview.empty'))).toBeInTheDocument()
+
+      dismissed.add('activity-a')
+      groups = [{ id: 'group-1', members: [] }]
+      await reloadLists()
+      await gone('First Ride')
+      await waitFor(() => expect(groupCards()).toHaveLength(1))
+    })
+
+    it('keeps the rows locked until the list shows the stored decision', async () => {
+      await renderQueue()
+      next.set('/fusion-queue', () => new Promise<void>(() => {}))
+      keepSeparate()
+      await waitFor(() => expect(undoButtons()).toHaveLength(1))
+
+      let reload = () => {}
+      next.set('/fusion-queue', () => new Promise<void>(resolve => (reload = resolve)))
+      await reloadLists()
+      await waitFor(() => expect(next.size).toBe(0))
+      await act(async () => {})
+      for (const button of answers('dismiss')) expect(button).toBeDisabled()
+
+      reload()
+      await gone('First Ride')
+      await waitFor(() => expect(answers('dismiss')[0]).toBeEnabled())
+    })
   })
 
   it('offers no undo when the decision could not be stored', async () => {

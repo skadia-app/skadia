@@ -18,7 +18,6 @@ import { fmtDate } from '@/lib/format'
 
 interface DuplicateReviewPanelProps {
   groups: RecordingGroup[]
-  onDone: () => void
 }
 
 function sportBadgeClass(sportType: string): string {
@@ -302,7 +301,7 @@ function GroupItem({ group, onDissolved }: GroupItemProps) {
   )
 }
 
-export default function DuplicateReviewPanel({ groups, onDone }: DuplicateReviewPanelProps) {
+export default function DuplicateReviewPanel({ groups }: DuplicateReviewPanelProps) {
   const { t } = useTranslation()
   const [dissolved, setDissolved] = useState<Set<string>>(new Set())
 
@@ -331,15 +330,6 @@ export default function DuplicateReviewPanel({ groups, onDone }: DuplicateReview
           onDissolved={() => setDissolved(prev => new Set([...prev, group.id]))}
         />
       ))}
-
-      <div className="pt-2 mb-8">
-        <button
-          onClick={onDone}
-          className="cursor-pointer w-full border border-neutral-200 dark:border-neutral-700 hover:bg-neutral-50 dark:hover:bg-neutral-800 rounded-lg px-4 py-2 text-sm font-medium text-neutral-600 dark:text-neutral-400 transition-colors"
-        >
-          {t('workshopOperations.duplicateReview.refreshList')}
-        </button>
-      </div>
     </div>
   )
 }

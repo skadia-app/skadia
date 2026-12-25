@@ -10,6 +10,7 @@ import DuplicateReviewPanel from '@/components/DuplicateReviewPanel'
 import FusionGroupContextDialog from '@/components/fusion/FusionGroupContextDialog'
 import { useGroupRecordings } from '@/components/fusion/useGroupRecordings'
 import { useKeepSeparate } from '@/components/fusion/useKeepSeparate'
+import { invalidateOpenPairs } from '@/lib/fusionCacheInvalidation'
 import { fusionPairGroups } from '@/lib/fusionPairGroups'
 import { OPEN_PAIRS_LIMIT, openPairCountLabel } from '@/lib/openFusionPairs'
 import { fmtDateCompact, fmtNumber } from '@/lib/format'
@@ -227,6 +228,11 @@ export default function FusionQueuePage() {
     prevComputingRef.current = queueComputing
   }, [queueComputing, queryClient])
 
+  function reloadLists() {
+    refetch()
+    invalidateOpenPairs(queryClient)
+  }
+
   const rescan = useMutation({
     mutationFn: rescanFusionQueue,
     onSuccess: ({ computing }) => {
@@ -317,10 +323,18 @@ export default function FusionQueuePage() {
           <div className="flex items-center justify-center py-12 text-neutral-400 text-sm">{t('common.loading')}</div>
         )}
         {groupsFailed && <LoadFailed />}
-        {groups && !(groupsFailed && groups.length === 0) && (
-          <DuplicateReviewPanel groups={groups} onDone={() => refetch()} />
-        )}
+        {groups && !(groupsFailed && groups.length === 0) && <DuplicateReviewPanel groups={groups} />}
       </section>
+
+      {/* For the whole page, so it is there without any group too. */}
+      <div className="mb-8">
+        <button
+          onClick={reloadLists}
+          className="cursor-pointer w-full border border-neutral-200 dark:border-neutral-700 hover:bg-neutral-50 dark:hover:bg-neutral-800 rounded-lg px-4 py-2 text-sm font-medium text-neutral-600 dark:text-neutral-400 transition-colors"
+        >
+          {t('workshopOperations.duplicateReview.refreshList')}
+        </button>
+      </div>
     </div>
   )
 }
