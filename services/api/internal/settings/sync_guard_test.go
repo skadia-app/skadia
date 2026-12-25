@@ -151,10 +151,11 @@ func TestEnvVarSync_SecretsInSetupScript(t *testing.T) {
 		"GARAGE_ACCESS_KEY":    true,
 		"GARAGE_SECRET_KEY":    true,
 		"SMTP_PASSWORD":        true,
-		// Optional while setup.sh generates the older variables.
-		"ENCRYPTION_KEY": true,
-		// An older variable, optional since there is ENCRYPTION_KEY.
+		// Older variables, optional since there is ENCRYPTION_KEY.
 		"SETTINGS_ENCRYPTION_KEY": true,
+		"OAUTH_ENCRYPTION_KEY":    true,
+		"LLM_ENCRYPTION_KEY":      true,
+		"KOMOOT_ENCRYPTION_KEY":   true,
 		// Has a dev default in .env.example — user must change for production.
 		"POSTGRES_PASSWORD": true,
 	}

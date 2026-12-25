@@ -201,6 +201,18 @@ env_is_set_or_file() {
     env_is_set "$key" || env_is_set "${key}_FILE"
 }
 
+# encryption_key_variable — prints which variable holds the key the API encrypts
+# with, empty if none does. Same order as services/api/internal/secretstore/ring.go.
+encryption_key_variable() {
+    local key
+    for key in ENCRYPTION_KEY {SETTINGS,OAUTH,LLM,KOMOOT}_ENCRYPTION_KEY; do
+        if env_is_set_or_file "$key"; then
+            printf '%s\n' "$key"
+            return 0
+        fi
+    done
+}
+
 # env_set_secret KEY VALUE — also removes a KEY_FILE reference, which the API
 # would prefer to the new value.
 env_set_secret() {
@@ -274,6 +286,7 @@ if [ -f .env ]; then
 fi
 
 SECURE_ENV_LABEL=".env" secure_env_require_unique_keys "$SETUP_ENV"
+SECURE_ENV_LABEL=".env" secure_env_require_readable_secrets "$SETUP_ENV"
 
 DEPLOYMENT_TARGET="${CLI_TARGET:-${SKADIA_DEPLOYMENT_TARGET:-}}"
 if [ -z "$DEPLOYMENT_TARGET" ]; then
@@ -1077,8 +1090,7 @@ if ! $QUIET && ! $RECONFIG \
     && env_matches_example_value "COMPOSE_PROFILES" \
     && { [ "$(env_get "POSTGRES_PASSWORD")" = "skadia_dev_password" ] || [ -z "$(env_get "POSTGRES_PASSWORD")" ]; } \
     && { [ "$(env_get "READONLY_PASSWORD")" = "skadia_readonly_password" ] || [ -z "$(env_get "READONLY_PASSWORD")" ]; } \
-    && ! env_is_set_or_file "JWT_SECRET" \
-    && ! env_is_set_or_file "OAUTH_ENCRYPTION_KEY"; then
+    && ! env_is_set_or_file "JWT_SECRET"; then
     _env_looks_like_fresh_example=true
 fi
 
@@ -1091,7 +1103,7 @@ should_prompt_fresh_example_decision() {
 # migration: either .env still holds the template defaults, or a previous run
 # was aborted before any database was initialized.
 _new_install=false
-if $_env_looks_like_fresh_example || { $SETUP_RESUMED_INCOMPLETE && ! postgres_cluster_initialized; }; then
+if { $_env_looks_like_fresh_example || $SETUP_RESUMED_INCOMPLETE; } && ! postgres_cluster_initialized; then
     _new_install=true
 fi
 if $SETUP_RESUMED_INCOMPLETE; then
@@ -1217,8 +1229,66 @@ else
     ok "TILES_DB_PASSWORD already set."
 fi
 
+generate_secret() {
+    local value
+    value="$(gen_secret)"
+    require_secret "$value" "$1"
+    env_set "$1" "$value"
+    GENERATED_SECRETS["$1"]="$value"
+    ok "$1 generated."
+}
+
+# encryption_key_outside_env — prints an encryption key variable that this shell
+# sets and .env does not set to the same value. Compose prefers the shell.
+encryption_key_outside_env() {
+    local key
+    for key in {,SETTINGS_,OAUTH_,LLM_,KOMOOT_}ENCRYPTION_KEY{,_FILE}; do
+        if [ -n "${!key:-}" ] && [ "${!key}" != "$(env_get "$key")" ]; then
+            printf '%s\n' "$key"
+            return 0
+        fi
+    done
+}
+
+# An installation from before there was one key keeps encrypting with the same key.
+# The older variables stay: values can still depend on each of them. Without
+# ENCRYPTION_KEY the API uses them, so an unclear case is left to the administrator.
+ensure_encryption_key() {
+    local from outside
+    from="$(encryption_key_variable)"
+    outside="$(encryption_key_outside_env)"
+    if [ -n "$outside" ]; then
+        warn "$outside is set in this shell, but not with the same value in .env. The encryption keys in .env were not changed."
+        warn "Enter the key Skadia uses as ENCRYPTION_KEY in .env."
+        return 0
+    fi
+    if [ "$from" = "ENCRYPTION_KEY" ]; then
+        ok "ENCRYPTION_KEY already set."
+        return 0
+    fi
+    if [ -z "$from" ]; then
+        if postgres_cluster_initialized && ! env_is_set_or_file "ENCRYPTION_KEY_PREVIOUS"; then
+            warn "There is a database, but no encryption key in .env. If Skadia has stored passwords or API keys, it needs the earlier key to read them: add it as ENCRYPTION_KEY_PREVIOUS."
+        fi
+        generate_secret ENCRYPTION_KEY
+        return 0
+    fi
+    # The API prefers the file as well.
+    if env_is_set "${from}_FILE"; then from="${from}_FILE"; fi
+    # A reference depends on its place in .env and on the variable it names.
+    if [[ "$(env_get "$from")" == *'$'* ]]; then
+        warn "$from refers to another variable. ENCRYPTION_KEY was not written, so nothing changes for Skadia."
+        warn "Enter the key itself as ENCRYPTION_KEY in .env, or the path of its file as ENCRYPTION_KEY_FILE."
+        return 0
+    fi
+    env_set "ENCRYPTION_KEY${from#*ENCRYPTION_KEY}" "$(env_get_raw "$from")"
+    ok "ENCRYPTION_KEY${from#*ENCRYPTION_KEY} taken over from $from."
+    info "Keep the older encryption keys in .env until the system settings show that no value needs them."
+}
+ensure_encryption_key
+
 # Secrets that are never overwritten
-for key in JWT_SECRET OAUTH_ENCRYPTION_KEY LLM_ENCRYPTION_KEY KOMOOT_ENCRYPTION_KEY SETTINGS_ENCRYPTION_KEY ML_CALLBACK_SECRET GARAGE_RPC_SECRET GARAGE_ADMIN_TOKEN; do
+for key in JWT_SECRET ML_CALLBACK_SECRET GARAGE_RPC_SECRET GARAGE_ADMIN_TOKEN; do
     if [[ "$key" == "GARAGE_RPC_SECRET" || "$key" == "GARAGE_ADMIN_TOKEN" ]]; then
         _secret_present=false
         env_is_set "$key" && _secret_present=true
@@ -1227,11 +1297,7 @@ for key in JWT_SECRET OAUTH_ENCRYPTION_KEY LLM_ENCRYPTION_KEY KOMOOT_ENCRYPTION_
         env_is_set_or_file "$key" && _secret_present=true
     fi
     if ! $_secret_present; then
-        _val=$(gen_secret)
-        require_secret "$_val" "$key"
-        env_set "$key" "$_val"
-        GENERATED_SECRETS["$key"]="$_val"
-        ok "$key generated."
+        generate_secret "$key"
     else
         ok "$key already set."
     fi
