@@ -57,11 +57,11 @@ func TestImportSplitTiming(t *testing.T) {
 			extra["files/original/section.fit"] = []byte("hello")
 		}
 		path := buildExportZip(t, zipBuildOpts{sourceUserID: src, schemaMigration: currentSchemaMigration(t, pool), columns: map[string][]string{
-			"activities":     {"id", "user_id", "title", "sport_type", "started_at", "file_id"},
+			"activities":     {"id", "user_id", "title", "sport_type", "started_at", "file_id", "import_pending_hash"},
 			"activity_edits": {"id", "user_id", "activity_id", "edit_type", "edit_data"}},
 			activities: []map[string]any{
 				{"id": first, "user_id": src, "title": "Source", "sport_type": "cycling", "started_at": "2033-06-08T09:30:00Z", "file_id": original},
-				{"id": second, "user_id": src, "title": "Part", "sport_type": "cycling", "started_at": "2033-06-08T09:40:00Z"},
+				{"id": second, "user_id": src, "title": "Part", "sport_type": "cycling", "started_at": "2033-06-08T09:40:00Z", "import_pending_hash": "abc"},
 			}, extraFiles: extra})
 		engine := &Engine{DB: pool, ShadowFS: newDBMockShadowFS(pool)}
 		result, err := engine.RunImport(t.Context(), ImportInput{Source: openZipSource(t, path), TargetUserID: user})
@@ -69,7 +69,8 @@ func TestImportSplitTiming(t *testing.T) {
 			t.Fatal(err)
 		}
 		var ok bool
-		err = pool.QueryRow(t.Context(), `SELECT e1.edit_data->>'new_activity_id'=b.id::text
+		err = pool.QueryRow(t.Context(), `SELECT b.import_pending_hash='abc'
+    AND e1.edit_data->>'new_activity_id'=b.id::text
     AND e2.edit_data->>'original_activity_id'=a.id::text
     AND e2.edit_data->>'source_activity_id'=a.id::text
     AND e2.edit_data->>'source_file_id'=COALESCE(a.file_id::text,'')

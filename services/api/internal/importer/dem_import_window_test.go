@@ -122,7 +122,7 @@ func TestImportValueDecisions_StreamWriteDecidesElevationSource(t *testing.T) {
 	// fallback.
 	remove()
 	data, recorded := e.iwdReimport(id, ref)
-	if err := e.svc.replaceParsedStreams(e.ctx, id, e.user, data); err != nil {
+	if err := e.svc.replaceParsedStreams(e.ctx, id, e.user, data, data.Streams); err != nil {
 		t.Fatalf("replaceParsedStreams: %v", err)
 	}
 	e.iwdWantRecorded(id, "stream write without coverage, no totals call", recorded, ref)
@@ -142,7 +142,7 @@ func TestImportValueDecisions_StreamWriteDecidesElevationSource(t *testing.T) {
 	// cleared fallback.
 	e.irdTile(demElev, 60)
 	data, _ = e.iwdReimport(id, ref)
-	if err := e.svc.replaceParsedStreams(e.ctx, id, e.user, data); err != nil {
+	if err := e.svc.replaceParsedStreams(e.ctx, id, e.user, data, data.Streams); err != nil {
 		t.Fatalf("replaceParsedStreams: %v", err)
 	}
 	e.iwdWantModel(id, "stream write with coverage, no totals call", demElev)
@@ -172,14 +172,14 @@ func TestImportValueDecisions_TotalsCallAfterInterleavedStreamWrite(t *testing.T
 	// coverage.
 	{
 		data, _ := e.iwdReimport(id, ref)
-		if err := e.svc.replaceParsedStreams(e.ctx, id, e.user, data); err != nil {
+		if err := e.svc.replaceParsedStreams(e.ctx, id, e.user, data, data.Streams); err != nil {
 			t.Fatalf("replaceParsedStreams: %v", err)
 		}
 		// A reprocess with coverage rewrites the stream before the
 		// import's totals call.
 		remove = e.irdTile(demElev, 60)
 		other := e.hikeData(ivStart, ref, ref.GPS, "iwd-"+uuid.NewString())
-		if err := e.svc.replaceParsedStreams(e.ctx, id, e.user, other); err != nil {
+		if err := e.svc.replaceParsedStreams(e.ctx, id, e.user, other, other.Streams); err != nil {
 			t.Fatalf("interleaved stream write: %v", err)
 		}
 		if err := e.svc.applyImportedTotals(e.ctx, id, data); err != nil {
@@ -201,7 +201,7 @@ func TestImportValueDecisions_TotalsCallAfterInterleavedStreamWrite(t *testing.T
 	// model.
 	{
 		data, _ := e.iwdReimport(id, ref)
-		if err := e.svc.replaceParsedStreams(e.ctx, id, e.user, data); err != nil {
+		if err := e.svc.replaceParsedStreams(e.ctx, id, e.user, data, data.Streams); err != nil {
 			t.Fatalf("replaceParsedStreams: %v", err)
 		}
 		e.iwdWantModel(id, "after the import's stream write", demElev)
@@ -213,7 +213,7 @@ func TestImportValueDecisions_TotalsCallAfterInterleavedStreamWrite(t *testing.T
 		for i := range other.Streams {
 			recorded[i] = *other.Streams[i].AltitudeM
 		}
-		if err := e.svc.replaceParsedStreams(e.ctx, id, e.user, other); err != nil {
+		if err := e.svc.replaceParsedStreams(e.ctx, id, e.user, other, other.Streams); err != nil {
 			t.Fatalf("interleaved stream write: %v", err)
 		}
 		if err := e.svc.applyImportedTotals(e.ctx, id, data); err != nil {
@@ -252,7 +252,7 @@ func TestImportValueDecisions_DEMTotalsFailureStoresRecordedAltitude(t *testing.
 	t.Cleanup(func() { replaceStreamsTotalsFault = nil })
 
 	data, recorded := e.iwdReimport(id, ref)
-	if err := e.svc.replaceParsedStreams(e.ctx, id, e.user, data); err != nil {
+	if err := e.svc.replaceParsedStreams(e.ctx, id, e.user, data, data.Streams); err != nil {
 		t.Fatalf("replaceParsedStreams: %v", err)
 	}
 	if want := []database.DEMStreamState{database.DEMStreamApplied, database.DEMStreamUncorrected}; !slices.Equal(calls, want) {
@@ -265,7 +265,7 @@ func TestImportValueDecisions_DEMTotalsFailureStoresRecordedAltitude(t *testing.
 	fail[database.DEMStreamUncorrected] = true
 	data, _ = e.iwdReimport(id, ref)
 	revBefore := e.iwdStreamsRev(id)
-	if err := e.svc.replaceParsedStreams(e.ctx, id, e.user, data); err == nil {
+	if err := e.svc.replaceParsedStreams(e.ctx, id, e.user, data, data.Streams); err == nil {
 		t.Fatal("replaceParsedStreams succeeded although every totals call failed")
 	}
 	if want := []database.DEMStreamState{database.DEMStreamApplied, database.DEMStreamUncorrected}; !slices.Equal(calls, want) {

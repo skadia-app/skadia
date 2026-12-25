@@ -143,9 +143,18 @@ func getActivityEvents(ctx context.Context, tx pgx.Tx, activityID string, limit,
 }
 
 // ReplaceTimerEventsTx synchronizes the timer transitions without disturbing
-// other details. A split stores at most one carried stop at its start and
-// the transitions inside its own interval. The caller applies totals in tx.
+// other details. A split stores those of TimerEventsDuring its own interval.
+// The caller applies totals in tx.
 func ReplaceTimerEventsTx(ctx context.Context, tx pgx.Tx, id string, events []model.EventRecord, from, to time.Time) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM activity_events WHERE activity_id=$1 AND event=$2`, id, valueCheckEventTimer); err != nil {
+		return fmt.Errorf("replace timer events: %w", err)
+	}
+	return insertActivityEvents(ctx, tx, id, TimerEventsDuring(events, from, to))
+}
+
+// TimerEventsDuring returns the timer transitions between from and to, and at
+// most one stop carried to the start. A zero to is open.
+func TimerEventsDuring(events []model.EventRecord, from, to time.Time) []model.EventRecord {
 	var filtered []model.EventRecord
 	var last *model.EventRecord
 	atStart := false
@@ -170,8 +179,5 @@ func ReplaceTimerEventsTx(ctx context.Context, tx pgx.Tx, id string, events []mo
 	if !atStart && last != nil && last.EventType != valueCheckEventTypeStart {
 		filtered = append(filtered, model.EventRecord{Timestamp: from, Event: valueCheckEventTimer, EventType: last.EventType})
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM activity_events WHERE activity_id=$1 AND event=$2`, id, valueCheckEventTimer); err != nil {
-		return fmt.Errorf("replace timer events: %w", err)
-	}
-	return insertActivityEvents(ctx, tx, id, filtered)
+	return filtered
 }

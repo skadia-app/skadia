@@ -186,7 +186,7 @@ var streamConsumers = map[string]streamConsumer{
 	"internal/importer/duplicate_detector.go:checkTier1:GetActivityGPSStream":                         {consumerRaw, "compares recordings"},
 	"internal/importer/duplicate_detector.go:MatchesActivityRecording:GetActivityGPSStream":           {consumerRaw, "proves an original recording independently of its edited display window"},
 	"internal/importer/duplicate_detector.go:loadFusionRoute:GetActivityGPSStream":                    {consumerRaw, "compares recordings"},
-	"internal/importer/service.go:PostProcess:GetEffectiveStreamPoints":                               {consumerEffective, "best efforts on import"},
+	"internal/importer/service.go:postProcess:GetEffectiveStreamPoints":                               {consumerEffective, "best efforts on import"},
 	"internal/pmc/service.go:loadTSSStreams:GetEffectiveStreamPointsPMC":                              {consumerEffective, "training load uses effective speed and grade"},
 
 	"internal/database/effective_streams.go:GetEffectiveStreamPointsLightweight:getWindowStreamPointsLightweight": {consumerEffective, "effective loader for an activity whose values are the stored ones"},
