@@ -35,6 +35,22 @@ func (f *OutingFilter) Sports(sports []sport.Predicate) {
 	}
 }
 
+// SportTypes is Sports for sports without a sub type.
+func (f *OutingFilter) SportTypes(sportTypes []string) {
+	var sports []sport.Predicate
+	for _, sportType := range sportTypes {
+		sports = append(sports, sport.Predicate{Sport: sportType})
+	}
+	f.Sports(sports)
+}
+
+// SubTypes keeps the units with one of the sub types, of whatever sport.
+func (f *OutingFilter) SubTypes(subTypes []string) {
+	if len(subTypes) > 0 {
+		f.Units("a.sub_type = ANY(" + f.Arg(subTypes) + ")")
+	}
+}
+
 // Gear keeps the units done with one of the gear items (UnitGearSQL).
 func (f *OutingFilter) Gear(items []uuid.UUID) {
 	if len(items) > 0 {
@@ -59,6 +75,24 @@ func (f *OutingFilter) Modifiers(electric, indoor, virtual *bool) {
 			f.Units("a." + flag.column + " = " + f.Arg(*flag.want))
 		}
 	}
+}
+
+// AnyTag keeps the outings that have one of the tags at any of their recordings.
+func (f *OutingFilter) AnyTag(tags []uuid.UUID) {
+	if len(tags) > 0 {
+		f.Any(f.taggedSQL(tags))
+	}
+}
+
+// NoTag keeps the outings that have none of the tags at any of their recordings.
+func (f *OutingFilter) NoTag(tags []uuid.UUID) {
+	if len(tags) > 0 {
+		f.None(f.taggedSQL(tags))
+	}
+}
+
+func (f *OutingFilter) taggedSQL(tags []uuid.UUID) string {
+	return "a.id IN (SELECT at.activity_id FROM activity_tags at WHERE at.tag_id = ANY(" + f.Arg(tags) + "::uuid[]))"
 }
 
 // Commute keeps the outings that are a commute at any of their recordings, or at
