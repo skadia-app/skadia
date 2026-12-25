@@ -588,6 +588,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Security
 
+- The answers to changes of places, areas and collections now follow the same rules as reading them for the signed-in account.
 - The progress of a segment recalculation shows numbers only when it covers just your own activities. For all others, the job list shows only that they are running or have ended, in steps of ten seconds. Publishing a segment no longer returns `total_activities`.
 - Similar routes now use the shared ownership rules for the signed-in account.
 - Merging gear now uses the shared ownership rules for the signed-in account. Unknown items return `404 Not Found`.

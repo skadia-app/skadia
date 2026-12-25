@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -232,6 +233,19 @@ func TestTargetObjectExternalRefsAreViewerRedacted(t *testing.T) {
 	}
 	if ownerPlace.ExternalRefKind == nil || ownerPlace.ExternalRefID == nil || ownerPlace.ExternalRef == nil {
 		t.Fatalf("owner place refs were redacted: %#v", ownerPlace)
+	}
+
+	editorID := insertObjectAccessTestUser(t, db)
+	createTargetObjectGovernanceGrant(t, db, ownerID, editorID, "place", place.ID, []string{"edit_metadata"}, "metadata")
+	for range 2 { // the second time nothing changes
+		changed, err := db.UpdateTargetPlace(ctx, editorID, place.ID, model.TargetPlaceUpdate{Name: new("renamed place")})
+		if err != nil {
+			t.Fatalf("UpdateTargetPlace: %v", err)
+		}
+		read, err := db.GetTargetPlace(ctx, editorID, place.ID, nil)
+		if err != nil || !reflect.DeepEqual(changed, read) || changed.Name != "renamed place" {
+			t.Fatalf("answer to the change = %#v\nread %#v, %v", changed, read, err)
+		}
 	}
 }
 

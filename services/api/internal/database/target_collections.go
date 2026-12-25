@@ -195,6 +195,11 @@ func (db *DB) UpdateTargetCollection(ctx context.Context, userID, id string, inp
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit update target collection: %w", err)
 	}
+	// The answer holds what a following read would return.
+	if collection.OwnerUserID == nil || *collection.OwnerUserID != userID {
+		collection.EffectivePermissions = rights
+	}
+	redactTargetCollectionForViewer(collection, model.ListTargetCollectionsParams{UserID: userID})
 	return collection, nil
 }
 

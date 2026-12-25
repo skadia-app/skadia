@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -250,6 +251,17 @@ func TestTargetCollectionExternalRefsAreViewerRedacted(t *testing.T) {
 	}
 	if ownerDetail.ExternalRefKind == nil || ownerDetail.ExternalRefID == nil || ownerDetail.ExternalRef == nil {
 		t.Fatalf("owner collection refs were redacted: %#v", ownerDetail.TargetCollection)
+	}
+
+	editorID := insertObjectAccessTestUser(t, db)
+	createTargetObjectGovernanceGrant(t, db, ownerID, editorID, "collection", collection.ID, []string{"edit_metadata"}, "metadata")
+	changed, err := db.UpdateTargetCollection(ctx, editorID, collection.ID, model.TargetCollectionUpdate{Name: new("renamed collection")})
+	if err != nil {
+		t.Fatalf("UpdateTargetCollection: %v", err)
+	}
+	read, err := db.GetTargetCollection(ctx, editorID, collection.ID, nil, false)
+	if err != nil || !reflect.DeepEqual(*changed, read.TargetCollection) || changed.Name != "renamed collection" {
+		t.Fatalf("answer to the change = %#v\nread %#v, %v", changed, read, err)
 	}
 }
 

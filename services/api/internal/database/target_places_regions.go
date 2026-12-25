@@ -175,6 +175,7 @@ func (db *DB) updateTargetObject(ctx context.Context, k targetObjectKind, userID
 	if err != nil {
 		return err
 	}
+	defer answerTargetObjectUpdate(out, rights, userID)
 	if err := validateTargetObjectFields(k, subkind, input.GeometryGeoJSON, input.ExternalRefVisibility); err != nil {
 		return err
 	}
@@ -232,6 +233,14 @@ func (db *DB) updateTargetObject(ctx context.Context, k targetObjectKind, userID
 		return fmt.Errorf("commit update target %s: %w", k.kind, err)
 	}
 	return nil
+}
+
+// answerTargetObjectUpdate makes the answer what a following read would return.
+func answerTargetObjectUpdate(out *model.TargetObject, rights []string, userID string) {
+	if out.OwnerUserID == nil || *out.OwnerUserID != userID {
+		out.EffectivePermissions = rights
+	}
+	redactTargetObjectForViewer(out, model.ListTargetObjectsParams{UserID: userID})
 }
 
 // applyTargetObjectUpdate puts the changed fields into next, except the shape:
