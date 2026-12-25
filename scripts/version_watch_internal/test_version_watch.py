@@ -181,7 +181,7 @@ class RepoCase(TestCase):
             watch.ML_REQUIREMENTS: REQUIREMENTS,
             watch.DEPENDABOT_FILE: DEPENDABOT,
             watch.COMPOSE_FILE: compose(),
-            watch.ENV_EXAMPLE: "ML_TORCH_PACKAGE=torch==2.10.0+cpu\n",
+            watch.ENV_EXAMPLE: "# ML_TORCH_PACKAGE=torch==2.10.0+cpu\n",
         }
 
     def ml_repo(self):
@@ -646,12 +646,15 @@ class MLTests(RepoCase):
         self.assertEqual(watch.torch_pins(self.repo(files))[0], "2.10.0")
         bad = {
             watch.COMPOSE_FILE: compose().replace("torch==2.10.0", "torch==2.10.1"),
-            watch.ENV_EXAMPLE: "ML_TORCH_PACKAGE=torch==2.11.0+cpu\n",
+            watch.ENV_EXAMPLE: "# ML_TORCH_PACKAGE=torch==2.11.0+cpu\n",
             watch.ML_REQUIREMENTS: REQUIREMENTS.replace("<2.11", "<2.10"),
         }
         for path, text in bad.items():
             with self.assertRaises(watch.WatchError, msg=path):
                 watch.torch_pins(self.repo({**files, path: text}))
+        active = files[watch.ENV_EXAMPLE] + "ML_TORCH_PACKAGE=torch==2.10.0+cpu\n"
+        with self.assertRaisesRegex(watch.WatchError, "must not set"):
+            watch.torch_pins(self.repo({**files, watch.ENV_EXAMPLE: active}))
 
     def test_index_answer_older_than_the_pin_is_a_failure(self):
         answers = python_answers()

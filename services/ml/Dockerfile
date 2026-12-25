@@ -16,7 +16,7 @@ RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY requirements.txt .
-ARG TORCH_PACKAGE="torch==2.10.0+cpu"
+ARG TORCH_PACKAGE="torch==2.16.0+cpu"
 ARG TORCH_INDEX_URL="https://download.pytorch.org/whl/cpu"
 ARG SKADIA_GIT_COMMIT=unknown
 ARG SKADIA_GIT_COMMIT_TIME=unknown
@@ -27,7 +27,7 @@ ENV SKADIA_GIT_COMMIT_TIME=${SKADIA_GIT_COMMIT_TIME}
 ENV SKADIA_BUILD_TIME=${SKADIA_BUILD_TIME}
 ENV SKADIA_IMAGE_DIGEST=${SKADIA_IMAGE_DIGEST}
 ENV SKADIA_CONFIG_VERSION=1
-# TORCH_PACKAGE defaults to a pinned version (torch==2.10.0+cpu) via ARG so
+# TORCH_PACKAGE defaults to a pinned version via ARG so
 # builds can override the accelerator wheel without duplicating the Dockerfile.
 # hadolint ignore=DL3013
 RUN pip install --no-cache-dir --index-url "$TORCH_INDEX_URL" "$TORCH_PACKAGE" \

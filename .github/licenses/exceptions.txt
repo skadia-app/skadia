@@ -53,3 +53,10 @@ pkg:golang/github.com/fatih/structtag BSD-3-Clause (CC-BY-3.0 only for artwork t
 # from the re module of CPython under CNRI's Python 1.6 licence, which is
 # part of the allowed Python-2.0 licence stack.
 pkg:pypi/regex Apache-2.0 and CNRI-Python (code derived from CPython)
+
+# Only for the dependency review, which gets a licence for this package from
+# the dependency data. Every licence the package declares is allowed, but the
+# review does not match "Apache-2.0 WITH LLVM-exception" with Apache-2.0; the
+# LLVM exception only grants more. The scheduled check reads the licences of
+# the installed build (2.16.0+cpu), so this entry does not exempt it there.
+pkg:pypi/torch@2.16.0 Apache-2.0, partly with the LLVM exception, and other allowed licences

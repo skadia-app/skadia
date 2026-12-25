@@ -1944,6 +1944,32 @@ ENV
     assert_env "$tmp/.env" "S3_SECRET_KEY" 'abc&def|ghi\jkl'
 }
 
+test_outdated_torch_template_value_is_cleared() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    printf 'ML_TORCH_PACKAGE=torch==2.10.0+cpu\r\n' > "$tmp/.env"
+
+    run_setup "$tmp"
+
+    grep -Eq $'^ML_TORCH_PACKAGE=\r?$' "$tmp/.env" || fail "outdated torch default kept"
+    assert_contains "Cleared the outdated ML_TORCH_PACKAGE" "$tmp/out"
+}
+
+test_own_torch_build_is_kept() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    printf '%s\n' 'ML_TORCH_PACKAGE=torch==2.10.0+example' \
+        'ML_TORCH_INDEX_URL=https://example.org/whl' > "$tmp/.env"
+
+    run_setup "$tmp"
+
+    assert_env "$tmp/.env" "ML_TORCH_PACKAGE" "torch==2.10.0+example"
+    assert_env "$tmp/.env" "ML_TORCH_INDEX_URL" "https://example.org/whl"
+    assert_not_contains "Cleared the outdated ML_TORCH_PACKAGE" "$tmp/out"
+}
+
 test_timescale_compression_is_admin_managed_not_setup_managed() {
     local tmp
     tmp="$(new_fixture)"
