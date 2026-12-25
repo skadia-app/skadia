@@ -165,24 +165,25 @@ func TestUserReadinessPreferenceNoRow(t *testing.T) {
 	}
 }
 
-// TestAnalyticsCacheWithMetaRoundTrip covers the new Get/Upsert helpers:
-// insert with TTL, update with different data + TTL, Get for missing key.
-func TestAnalyticsCacheWithMetaRoundTrip(t *testing.T) {
+// TestReadinessSnapshotRoundTrip covers the readiness snapshot reader together
+// with UpsertAnalyticsCacheWithExpiry: insert with TTL, update with different
+// data + TTL, and GetReadinessSnapshot for missing rows.
+func TestReadinessSnapshotRoundTrip(t *testing.T) {
 	db := readinessTestDB(t)
 	ctx := context.Background()
 	userID := seedReadinessUser(t, db)
 
-	cacheKey := "readiness_test_" + uuid.New().String()[:8]
+	const cacheKey = "readiness"
 	dataA := json.RawMessage(`{"score":42}`)
 	dataB := json.RawMessage(`{"score":77}`)
 
-	// 1. Missing key.
-	row, err := db.GetAnalyticsCacheWithMeta(ctx, userID, cacheKey)
+	// 1. Missing readiness cache and preference rows.
+	snap, err := db.GetReadinessSnapshot(ctx, userID)
 	if err != nil {
-		t.Fatalf("Get(missing): %v", err)
+		t.Fatalf("GetReadinessSnapshot(missing): %v", err)
 	}
-	if row != nil {
-		t.Fatalf("Get(missing): expected nil, got %+v", row)
+	if snap.Cache != nil || snap.Preference != nil {
+		t.Fatalf("GetReadinessSnapshot(missing): expected nil cache and preference, got %+v", snap)
 	}
 
 	// 2. Insert with 6h TTL.
@@ -190,12 +191,13 @@ func TestAnalyticsCacheWithMetaRoundTrip(t *testing.T) {
 	if err := db.UpsertAnalyticsCacheWithExpiry(ctx, userID, cacheKey, dataA, 6*time.Hour); err != nil {
 		t.Fatalf("Upsert(6h): %v", err)
 	}
-	row, err = db.GetAnalyticsCacheWithMeta(ctx, userID, cacheKey)
+	snap, err = db.GetReadinessSnapshot(ctx, userID)
 	if err != nil {
-		t.Fatalf("Get after first Upsert: %v", err)
+		t.Fatalf("GetReadinessSnapshot after first Upsert: %v", err)
 	}
+	row := snap.Cache
 	if row == nil {
-		t.Fatalf("Get after first Upsert: row missing")
+		t.Fatalf("GetReadinessSnapshot after first Upsert: cache row missing")
 	}
 	if !jsonEqual(t, row.Data, dataA) {
 		t.Errorf("Data mismatch: got %s want %s", row.Data, dataA)
@@ -215,12 +217,13 @@ func TestAnalyticsCacheWithMetaRoundTrip(t *testing.T) {
 	if err := db.UpsertAnalyticsCacheWithExpiry(ctx, userID, cacheKey, dataB, 2*time.Hour); err != nil {
 		t.Fatalf("Upsert(2h update): %v", err)
 	}
-	row, err = db.GetAnalyticsCacheWithMeta(ctx, userID, cacheKey)
+	snap, err = db.GetReadinessSnapshot(ctx, userID)
 	if err != nil {
-		t.Fatalf("Get after second Upsert: %v", err)
+		t.Fatalf("GetReadinessSnapshot after second Upsert: %v", err)
 	}
+	row = snap.Cache
 	if row == nil {
-		t.Fatalf("Get after second Upsert: row missing")
+		t.Fatalf("GetReadinessSnapshot after second Upsert: cache row missing")
 	}
 	if !jsonEqual(t, row.Data, dataB) {
 		t.Errorf("Data after update: got %s want %s", row.Data, dataB)
