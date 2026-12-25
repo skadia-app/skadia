@@ -201,6 +201,12 @@ func TestRecomputeClearsLiftsWithoutGPS(t *testing.T) {
 	var segments database.SegmentCollector
 	run := activityRecompute{h: e.h, activityID: e.activityID, userID: e.userID, scope: recomputeScopeFlags{doGeo: true, doLifts: true}, segments: &segments}
 	for _, hasGPS := range []bool{true, false} {
+		if _, err := e.h.DB.Pool.Exec(t.Context(), `UPDATE activities SET has_gps = $2 WHERE id = $1`, e.activityID, hasGPS); err != nil {
+			t.Fatalf("has_gps: %v", err)
+		}
+		// With GPS only the detection replaces lifts. It is left out here, as it
+		// finds none in the fixture: nothing else may remove them.
+		run.scope.doStreamEnrichment = !hasGPS
 		if err := run.enrichActivity(t.Context(), &model.ActivityData{HasGPS: hasGPS}, 0); err != nil {
 			t.Fatalf("enrichActivity: %v", err)
 		}

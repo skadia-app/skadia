@@ -98,7 +98,8 @@ func TestTrackRebuild_RenewsTrackResultsOnce(t *testing.T) {
 	}
 }
 
-// Without positions nothing that needs a track is left.
+// Without positions nothing that needs a track is left. Climbs and intervals
+// come from the remaining altitude, distance and heart rate.
 func TestTrackRebuild_WithoutPositions(t *testing.T) {
 	e, id := newTREnv(t)
 	e.ecSegment(300, 1200)
@@ -113,8 +114,12 @@ func TestTrackRebuild_WithoutPositions(t *testing.T) {
 	e.trQueueRebuild(id)
 	e.srDrain()
 
-	if got := e.srSnapshot(id); len(got.Efforts)+len(got.Stops)+len(got.Climbs)+len(got.Laps)+len(got.Intervals) != 0 {
+	got := e.srSnapshot(id)
+	if len(got.Efforts)+len(got.Stops)+len(got.Laps) != 0 {
 		t.Errorf("results without a track: %+v", got)
+	}
+	if len(got.Climbs) == 0 {
+		t.Error("no climbs from the remaining altitude and distance")
 	}
 	if n := e.trLeft(id); n != 0 {
 		t.Errorf("%d stale results left", n)

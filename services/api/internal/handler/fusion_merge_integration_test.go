@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,11 +23,22 @@ import (
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
-// insertStreams inserts the given stream rows for activityID.
+// hasPositions tells whether a stream carries positions.
+func hasPositions(streams []model.StreamPoint) bool {
+	return slices.ContainsFunc(streams, func(p model.StreamPoint) bool { return p.Lat != nil && p.Lng != nil })
+}
+
+// insertStreams inserts the given stream rows for activityID and, as an import
+// does, marks an activity with positions.
 func insertStreams(t *testing.T, db *database.DB, activityID string, streams []model.StreamPoint) {
 	t.Helper()
 	if err := db.InsertStreams(context.Background(), activityID, streams); err != nil {
 		t.Fatalf("insertStreams(%s): %v", activityID, err)
+	}
+	if hasPositions(streams) {
+		if _, err := db.Pool.Exec(context.Background(), `UPDATE activities SET has_gps = true WHERE id = $1`, activityID); err != nil {
+			t.Fatalf("insertStreams(%s): %v", activityID, err)
+		}
 	}
 }
 

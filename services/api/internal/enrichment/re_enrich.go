@@ -12,7 +12,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
-	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
 const reEnrichWorkers = 3
@@ -138,16 +137,14 @@ func reEnrichActivity(ctx context.Context, db *database.DB, userID, activityID s
 
 	// Run stream modules — skip entirely for water-category sports (diving, swimming, etc.)
 	// where altitude/speed data is meaningless underwater.
-	isWaterSport := false
+	waterSport := false
 	if hasStream {
 		if act, err := db.GetActivity(ctx, activityID); err == nil {
-			if def, ok := sport.GetSportDef(act.SportType); ok {
-				isWaterSport = def.CategoryKey == "water"
-			}
+			waterSport = isWaterSport(act.SportType)
 		}
 	}
 
-	if hasStream && len(stream) > 0 && !isWaterSport {
+	if hasStream && len(stream) > 0 && !waterSport {
 		// Lift detection reads the stored stream and runs before the other
 		// modules (as in RunStreamEnrichment): its result is a check input,
 		// so the totals are re-evaluated first, and stops, ascents and

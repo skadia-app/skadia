@@ -234,20 +234,42 @@ func (h *Handler) backfillActivity(ctx context.Context, userID, id string, allRu
 		return err
 	}
 
+	parent, err := h.DB.IsMultisportParent(ctx, id)
+	if err != nil {
+		return err
+	}
+	settings, settingsErr := h.DB.GetEnrichmentSettings(ctx, userID)
+	var stream enrichment.StreamEnrichmentSettings
+	if settingsErr == nil {
+		stream = enrichment.StreamSettingsFromModel(settings)
+	}
+	runStream := !info.TotalsUnavailable && settingsErr == nil
+	var pending []string
+	switch {
+	case data.HasGPS:
+		pending = []string{"light", "geo", "weather", "summits", "borders", "surfaces", "ascents", "intervals", "stops", "lift"}
+	case !parent:
+		// What does not run here must not block a source for good.
+		pending = []string{"summits", "borders", "surfaces", "stops"}
+		if runStream {
+			pending = append(append(pending, "lift"), stream.PointSources(data.SportType)...)
+		}
+	}
+	if err := h.DB.SetRuleSourcesUnavailable(ctx, userID, id, true, pending...); err != nil {
+		return err
+	}
 	var failures error
+	publish := func(source string, err error) {
+		if err == nil {
+			err = h.DB.SetRuleSourcesUnavailable(ctx, userID, id, false, source)
+		}
+		if err != nil {
+			failures = errors.Join(failures, fmt.Errorf("%s: %w", source, err))
+		}
+	}
+	// Light, place names and weather of an activity without GPS can come from
+	// its location tag.
 	if data.HasGPS {
-		pending := []string{"light", "geo", "weather", "summits", "borders", "surfaces", "ascents", "intervals", "stops", "lift"}
-		if err := h.DB.SetRuleSourcesUnavailable(ctx, userID, id, true, pending...); err != nil {
-			return err
-		}
-		publish := func(source string, err error) {
-			if err == nil {
-				err = h.DB.SetRuleSourcesUnavailable(ctx, userID, id, false, source)
-			}
-			if err != nil {
-				failures = errors.Join(failures, fmt.Errorf("%s: %w", source, err))
-			}
-		}
 		publish("light", enrichment.RefreshImportLight(ctx, h.DB, id, &data))
 		if !data.IsVirtual && (data.StartLat != 0 || data.StartLng != 0) {
 			if zone := enrichment.DetermineTimezone(data.StartLat, data.StartLng); zone != "" {
@@ -255,24 +277,28 @@ func (h *Handler) backfillActivity(ctx context.Context, userID, id string, allRu
 			}
 		}
 		publish("geo", enrichment.RefreshImportLocations(ctx, h.DB, userID, id, &data, h.Stage1Deps))
+	}
+	if runStream {
+		stream.PublishRuleSources = true
+		stream.FailOnModuleError = true
+		stream.Bulk = true
+		stream.Segments = segments
+		stream.ForceDisableOSMSnap = h.featureNotAvailableReasonWithContext(ctx, capabilities.KeyOSMLiftSnap) != ""
+		failures = errors.Join(failures, enrichment.RunStreamEnrichment(ctx, h.DB, userID, id, stream))
+	} else {
 		if !info.TotalsUnavailable {
-			settings, err := h.DB.GetEnrichmentSettings(ctx, userID)
-			if err == nil {
-				stream := enrichment.StreamSettingsFromModel(settings)
-				stream.PublishRuleSources = true
-				stream.FailOnModuleError = true
-				stream.Bulk = true
-				stream.Segments = segments
-				stream.ForceDisableOSMSnap = h.featureNotAvailableReasonWithContext(ctx, capabilities.KeyOSMLiftSnap) != ""
-				err = enrichment.RunStreamEnrichment(ctx, h.DB, userID, id, stream)
-			}
-			failures = errors.Join(failures, err)
+			failures = errors.Join(failures, settingsErr)
 		}
-		var gr routing.GraphReader
-		if h.GraphManager != nil {
-			gr = h.GraphManager.Reader()
-		}
-		failures = errors.Join(failures, enrichment.RunImportGeo(ctx, h.DB, userID, id, data.SportType, data.IsVirtual, gr))
+		// Lifts stay: the totals follow from them.
+		_, err := enrichment.SettleWithoutPositions(ctx, h.DB, userID, id, "stops", "laps", "segments")
+		failures = errors.Join(failures, err)
+	}
+	var gr routing.GraphReader
+	if h.GraphManager != nil {
+		gr = h.GraphManager.Reader()
+	}
+	failures = errors.Join(failures, enrichment.RunImportGeo(ctx, h.DB, userID, id, data.SportType, data.IsVirtual, gr))
+	if data.HasGPS {
 		publish("weather", enrichment.RefreshImportWeather(ctx, h.DB, userID, id, &data, h.Stage1Deps))
 	}
 	failures = errors.Join(failures, enrichment.RunAutoTitle(ctx, h.DB, userID, id))

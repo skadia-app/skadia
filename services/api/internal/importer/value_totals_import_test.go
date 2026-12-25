@@ -711,6 +711,8 @@ func TestImportReconcilesVirtualSportOnceAfterMatching(t *testing.T) {
 	}
 }
 
+// The missing sensor link blocks only its own source: without positions and
+// points there is nothing to detect.
 func TestImportIncompleteSensorLinkStaysBlockedUntilReplacement(t *testing.T) {
 	e := newIVEnv(t)
 	d := &model.ActivityData{
@@ -720,8 +722,8 @@ func TestImportIncompleteSensorLinkStaysBlockedUntilReplacement(t *testing.T) {
 	for i, strategy := range []ConflictStrategy{StrategySkip, StrategyReplaceAll} {
 		id, _ := e.importNew(d, strategy)
 		var sensors, stream, segments bool
-		err := e.db.Pool.QueryRow(e.ctx, `SELECT 'sensors'=ANY(rule_unavailable_sources), rule_unavailable_sources @> ARRAY['stops','ascents','intervals'], 'segments'=ANY(rule_unavailable_sources) FROM activities WHERE id=$1`, id).Scan(&sensors, &stream, &segments)
-		if err != nil || sensors != (i == 0) || !stream || segments {
+		err := e.db.Pool.QueryRow(e.ctx, `SELECT 'sensors'=ANY(rule_unavailable_sources), rule_unavailable_sources && ARRAY['stops','ascents','intervals'], 'segments'=ANY(rule_unavailable_sources) FROM activities WHERE id=$1`, id).Scan(&sensors, &stream, &segments)
+		if err != nil || sensors != (i == 0) || stream || segments {
 			t.Fatalf("pass %d sensors=%t stream=%t segments=%t err=%v", i, sensors, stream, segments, err)
 		}
 		d.Sensors = nil

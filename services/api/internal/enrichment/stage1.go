@@ -90,6 +90,9 @@ func formatStage1TimezoneOffset(minutes int) string {
 // This is a separate function from RunStage1 so that the import path (service.go)
 // can defer geo work to Phase 2 while still running scalar enrichment in Phase 0.
 func RunImportGeo(ctx context.Context, db *database.DB, userID, activityID string, sportType string, isVirtual bool, graphReader routing.GraphReader) error {
+	if settled, err := SettlePlacesWithoutPositions(ctx, db, userID, activityID); err != nil || settled {
+		return err
+	}
 	enrichSettings, settingsErr := db.GetEnrichmentSettings(ctx, userID)
 	if settingsErr != nil {
 		return settingsErr
@@ -107,12 +110,7 @@ func RunImportGeo(ctx context.Context, db *database.DB, userID, activityID strin
 
 	// Skip surface detection for virtual/indoor activities and water sports —
 	// OSM road surface matching produces nonsensical results for these.
-	skipSurfaces := isVirtual
-	if !skipSurfaces {
-		if def, ok := sport.GetSportDef(sportType); ok {
-			skipSurfaces = def.CategoryKey == "water"
-		}
-	}
+	skipSurfaces := isVirtual || isWaterSport(sportType)
 	if !skipSurfaces {
 		trackSettings := enrichSettings
 		if trackSettings == nil {

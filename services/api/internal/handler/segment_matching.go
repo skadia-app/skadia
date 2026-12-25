@@ -10,6 +10,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/geo"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -30,6 +31,9 @@ func MatchActivitySegments(ctx context.Context, db *database.DB, activityID, use
 }
 
 func matchActivitySegments(ctx context.Context, db *database.DB, activityID, userID string, segments *database.SegmentCollector) error {
+	if settled, err := enrichment.SettleWithoutPositions(ctx, db, userID, activityID, "segments"); err != nil || settled {
+		return err
+	}
 	if err := db.SetRuleSourcesUnavailable(ctx, userID, activityID, true, "segments"); err != nil {
 		return err
 	}

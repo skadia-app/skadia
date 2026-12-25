@@ -53,8 +53,8 @@ func TestDetectAndStoreLaps(t *testing.T) {
 		winStart, winEnd := start.Add(1000*time.Second), start.Add(2000*time.Second)
 		var id string
 		if err := pool.QueryRow(ctx, `
-			INSERT INTO activities (user_id, sport_type, started_at, ended_at, distance_m)
-			VALUES ($1, 'running', $2, $3, 6280) RETURNING id`, userID, winStart, winEnd).Scan(&id); err != nil {
+			INSERT INTO activities (user_id, sport_type, started_at, ended_at, distance_m, has_gps)
+			VALUES ($1, 'running', $2, $3, 6280, true) RETURNING id`, userID, winStart, winEnd).Scan(&id); err != nil {
 			t.Fatalf("insert activity: %v", err)
 		}
 		if err := db.InsertStreams(ctx, id, lapLoopStream(start, 400, 3600, lapS)); err != nil {

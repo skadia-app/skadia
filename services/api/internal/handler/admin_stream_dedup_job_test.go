@@ -21,7 +21,7 @@ import (
 var dedupSteps = []struct{ name, sql string }{
 	{"lock", "pg_try_advisory_lock"},
 	{"unlock", "pg_advisory_unlock"},
-	{"by id", "WHERE a.id = ANY($1::uuid[])"},
+	{"by id", "WHERE a.id = ANY($1::uuid[])\n\t\t  AND u.deleted_at IS NULL"},
 	{"batch", "ORDER BY a.id ASC LIMIT"},
 	{"count", "count(*) - count(DISTINCT time)"},
 	{"progress", "SET progress_current"},
@@ -96,6 +96,10 @@ func (e *dedupJobEnv) steps() []string {
 	var steps []string
 	for _, statement := range e.log.statements() {
 		for _, step := range dedupSteps {
+			// The recompute of an activity takes locks of its own.
+			if strings.Contains(step.sql, "advisory") && !slices.Contains(statement.args, any(database.LockAdminStreamDedup)) {
+				continue
+			}
 			if strings.Contains(statement.sql, step.sql) {
 				steps = append(steps, step.name)
 			}

@@ -30,8 +30,8 @@ func insertActivityWithTrackAt(t *testing.T, pool *database.DB, userID, sportTyp
 	base := startedAt.UTC().Truncate(time.Second)
 	var activityID string
 	err := pool.Pool.QueryRow(ctx,
-		`INSERT INTO activities (id, user_id, sport_type, started_at)
-		 VALUES (gen_random_uuid(), $1, $2, $3)
+		`INSERT INTO activities (id, user_id, sport_type, started_at, has_gps)
+		 VALUES (gen_random_uuid(), $1, $2, $3, true)
 		 RETURNING id`,
 		userID, sportType, base).Scan(&activityID)
 	if err != nil {
