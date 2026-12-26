@@ -6,13 +6,8 @@ import { apiClient, apiDownload } from '@/api/client'
 import type { GeoTag } from '@/api/types'
 import type { UseBaseMapStyleResult } from '@/hooks/useBaseMapStyle'
 import type { UnitFormatOptions } from '@/lib/units'
-import {
-  addHeatmapLayers,
-  removeHeatmapLayers,
-  buildHeatmapTileUrl,
-  loadHeatmapColor,
-  saveHeatmapColor,
-} from '@/lib/mapHeatmap'
+import { useHeatmapOverlay } from '@/hooks/useHeatmapTiles'
+import { loadHeatmapColor, saveHeatmapColor } from '@/lib/mapHeatmap'
 import { normaliseSummitProperties, TRACK_SUMMIT_ICON_IMAGE_EXPRESSION } from '@/lib/summitMarkers'
 import {
   applySummitLabelStyle,
@@ -76,15 +71,7 @@ export function useFullscreenOverlays({
     [resolvedBaseLayer, baseFlavor],
   )
 
-  // ── Heatmap effect ────────────────────────────────────────────────────────
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || styleVersion === 0) return
-    removeHeatmapLayers(map)
-    if (showHeatmap && userId) {
-      addHeatmapLayers(map, buildHeatmapTileUrl(userId), heatmapColor, 'track-line')
-    }
-  }, [showHeatmap, heatmapColor, styleVersion, userId])
+  useHeatmapOverlay({ mapRef, styleVersion, userId, enabled: showHeatmap, before: 'track-line', color: heatmapColor })
 
   // ── Heatmap color save handler ────────────────────────────────────────────
   const handleHeatmapColorChange = (hex: string) => {

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEnrichmentSettings } from '@/lib/useEnrichmentSettings'
-import { getHeatmapSettings, type HeatmapSettings, updateHeatmapSettings } from '@/api/settings'
+import { type HeatmapSettings, updateHeatmapSettings } from '@/api/settings'
 import { useMapLayersMerged } from '@/hooks/useMapLayers'
 import { type BaseMapChoice, baseMapChoices } from '@/lib/baseMapChoices'
 import { mapLayerPickerText } from '@/lib/i18nDisplay'
@@ -10,6 +10,7 @@ import { loadDefaultBaseStyle, resolveBaseMapLayer, saveDefaultBaseStyle } from 
 import { groupByCategory } from '@/lib/mapLayerCategory'
 import Toggle from '@/components/Toggle'
 import { SettingsSection } from '@/components/ui/SettingsSection'
+import { heatmapSettingsQuery } from '@/hooks/useHeatmapTiles'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { isOwnBaseMapKey } from '@/lib/userMapLayer'
 
@@ -47,10 +48,7 @@ export function HeatmapSettingsSection() {
   const listLoaded = layersLoaded && (userLayersLoaded || !isOwnBaseMapKey(defaultBaseStyle, raw))
   const replacement = listLoaded && !defaultIsAvailable ? resolveBaseMapLayer(baseLayers, defaultBaseStyle) : null
 
-  const heatmapSettings = useQuery({
-    queryKey: ['heatmap-settings'],
-    queryFn: getHeatmapSettings,
-  })
+  const heatmapSettings = useQuery(heatmapSettingsQuery)
 
   // Terra Incognita Radius aus Enrichment-Settings
   const { settings: enrichSettings, mutation: enrichMutation } = useEnrichmentSettings()
@@ -196,7 +194,7 @@ function TrackDisplaySettings({ stored }: { stored: HeatmapSettings }) {
   const updateHeatmapMut = useMutation({
     mutationFn: updateHeatmapSettings,
     onSuccess: saved => {
-      queryClient.setQueryData(['heatmap-settings'], saved)
+      queryClient.setQueryData(heatmapSettingsQuery.queryKey, saved)
       setLocalInterval(null)
       setLocalThreshold(null)
       setLocalFilterMap(null)

@@ -110,12 +110,6 @@ vi.mock('@/providers/UserProvider', () => ({
   useCurrentUserId: vi.fn(() => 'user-abc'),
 }))
 
-vi.mock('@/lib/mapHeatmap', () => ({
-  addHeatmapLayers: vi.fn(),
-  removeHeatmapLayers: vi.fn(),
-  buildHeatmapTileUrl: vi.fn((uid: string) => `https://tiles.example/${uid}`),
-}))
-
 import { apiFetch } from '@/lib/auth'
 import { fetchActivityStreams } from '@/api/activities'
 const mockApiFetch = apiFetch as ReturnType<typeof vi.fn>

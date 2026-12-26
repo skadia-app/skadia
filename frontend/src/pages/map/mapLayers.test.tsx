@@ -1,3 +1,5 @@
+import * as settings from '@/api/settings'
+import { testHeatmapLoads } from '@/test/heatmapTiles'
 import type { ReactNode } from 'react'
 import { createPropertyExpression, latest, type StylePropertySpecification } from '@maplibre/maplibre-gl-style-spec'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -6,6 +8,8 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { MapFilterState, ViewMode } from '@/lib/mapFilterState'
 import { addHeatmapLayers, buildHeatmapTileUrl } from '@/lib/mapHeatmap'
+import { useFullscreenMapState } from '@/components/mapFullscreen/useFullscreenMap'
+import { useFullscreenOverlays } from '@/components/mapFullscreen/useFullscreenOverlays'
 import { ModalProvider } from '@/lib/modal'
 import type { RouteSuggestion } from '@/api/routes'
 import type { MapLayer } from '@/api/mapLayers'
@@ -51,6 +55,8 @@ function expectZoomPaint(
     expect(parsed.value.evaluate({ zoom }), `${property} at zoom ${zoom}`).toBeCloseTo(expected, 8)
   }
 }
+
+const noSportColors = {}
 
 function mapFixture() {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } })
@@ -103,7 +109,129 @@ function mapFixture() {
   return { client, map, mapRef, layers, sources, wrapper, linePaint }
 }
 
+describe('fullscreen heatmap', () => {
+  function openFullscreen() {
+    const { client, map, mapRef, wrapper, layers } = mapFixture()
+    client.removeQueries({ queryKey: ['heatmap-settings'] })
+    client.setQueryData(['me'], { user_id: 'first' })
+    layers.add('track-line')
+    const unitOptions = { locale: 'en', units: 'metric' as const }
+    const { result } = renderHook(
+      () => {
+        const state = useFullscreenMapState()
+        return useFullscreenOverlays({
+          mapState: { ...state, mapRef, styleVersion: 1 },
+          resolvedBaseLayer: null,
+          baseFlavor: 'light',
+          unitOptions,
+        })
+      },
+      { wrapper },
+    )
+    act(() => result.current.setShowHeatmap(true))
+    return { client, userId: 'first', sourceCalls: map.addSource.mock.calls }
+  }
+
+  testHeatmapLoads(openFullscreen)
+})
+
 describe('map page layers', () => {
+  function openHeatmap(retry = false) {
+    const { client, map, mapRef, wrapper } = mapFixture()
+    client.removeQueries({ queryKey: ['heatmap-settings'] })
+    if (retry) client.setQueryDefaults(['heatmap-settings'], { retry: 1 })
+    const applyOrderRef = { current: vi.fn() }
+    const { result } = renderHook(
+      () => {
+        const { filters } = useMapFilters()
+        return useActivityLayers({
+          mapRef,
+          applyOrderRef,
+          filters,
+          styleVersion: 1,
+          currentUserId: 'first',
+          viewMode: 'heatmap',
+          highlightedTrackIds: [],
+          globalSportColors: noSportColors,
+        })
+      },
+      { wrapper },
+    )
+    return { client, userId: 'first', sourceCalls: map.addSource.mock.calls, result }
+  }
+
+  testHeatmapLoads(openHeatmap)
+
+  it('waits for the initial retry instead of loading the default tiles first', async () => {
+    const get = vi
+      .spyOn(settings, 'getHeatmapSettings')
+      .mockRejectedValueOnce(new Error('try again'))
+      .mockResolvedValueOnce({
+        teleport_filter_map: true,
+        teleport_filter_activity: false,
+        teleport_threshold_m: 300,
+        sampling_interval_m: 10,
+      })
+    try {
+      const { sourceCalls, result } = openHeatmap(true)
+      expect(result.current.waitingForTiles).toBe(true)
+      await waitFor(() => expect(get).toHaveBeenCalledTimes(2))
+      await waitFor(() => expect(sourceCalls).toHaveLength(1))
+      expect(sourceCalls[0][1].tiles).toEqual([buildHeatmapTileUrl('first', 300)])
+      expect(result.current.waitingForTiles).toBe(false)
+    } finally {
+      get.mockRestore()
+    }
+  })
+
+  it('keeps the default address for a disabled, missing or high threshold', () => {
+    const { client, map, mapRef, wrapper } = mapFixture()
+    const applyOrderRef = { current: vi.fn() }
+    const set = (enabled: boolean, meters?: number) =>
+      client.setQueryData(['heatmap-settings'], {
+        teleport_filter_map: enabled,
+        teleport_threshold_m: meters,
+      })
+    set(false, 300)
+    const { rerender } = renderHook(
+      () => {
+        const { filters } = useMapFilters()
+        useActivityLayers({
+          mapRef,
+          applyOrderRef,
+          filters,
+          styleVersion: 1,
+          currentUserId: 'first',
+          viewMode: 'tracks',
+          highlightedTrackIds: [],
+          globalSportColors: noSportColors,
+        })
+      },
+      { wrapper },
+    )
+    for (const threshold of [undefined, 2000, 5000]) {
+      set(true, threshold)
+      rerender()
+      expect(map.getSource('heatmap')?.tiles).toEqual([buildHeatmapTileUrl('first')])
+    }
+    expect(map.addSource).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the address when the same values are selected in another order', () => {
+    const { wrapper } = mapFixture()
+    const { result } = renderHook(() => useMapFilters().filters, { wrapper })
+    const address = (values: string[]) =>
+      buildHeatmapTileUrl('first', 0, {
+        ...result.current,
+        sportTypes: new Set(values),
+        countryCodes: values,
+        tagFilters: values.map(id => ({ id, name: id, color: '#123456', state: 'include' })),
+        gearFilters: values.map(id => ({ id, name: id, type: 'bike', state: 'exclude' })),
+      })
+    expect(address(['b', 'c', 'a'])).toBe(address(['a', 'b', 'c']))
+    expect(new URL(address(['b', 'a'])).searchParams.get('exclude_gear')).toBe('a,b')
+  })
+
   it('narrows and brightens all five heatmap layers when zoomed out', () => {
     const { mapRef, linePaint } = mapFixture()
     addHeatmapLayers(mapRef.current!, buildHeatmapTileUrl('first'), '#123456')
@@ -246,6 +374,7 @@ describe('map page layers', () => {
     expect(layers.has('heatmap-base')).toBe(true)
     expect(sources.get('heatmap')).toMatchObject({ maxzoom: 16 })
     const url = new URL(sources.get('heatmap')!.tiles![0])
+    expect(url.searchParams.has('sample_interval_m')).toBe(false)
     expect(url.origin).toBe(window.location.origin)
     expect(Object.fromEntries(url.searchParams)).toMatchObject({
       user_id: 'second',
@@ -253,7 +382,6 @@ describe('map page layers', () => {
       date_from: selected.dateFrom,
       date_to: selected.dateTo,
       teleport_threshold_m: '600',
-      sample_interval_m: '30',
       include_tags: 'one',
       exclude_gear: 'two',
       country_codes: 'DE,FR',

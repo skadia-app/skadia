@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { getHeatmapSettings } from '@/api/settings'
+import { useHeatmapTiles } from '@/hooks/useHeatmapTiles'
 import { fetchTerraIncognita } from '@/api/terraIncognita'
 import { removeTerraIncognitaLayers, addTerraIncognitaLayers } from '@/lib/mapTerraIncognita'
 import type { MapFilterState, ViewMode } from '@/lib/mapFilterState'
@@ -29,14 +29,11 @@ export function useActivityLayers({
   highlightedTrackIds,
   globalSportColors,
 }: ActivityLayerOptions) {
-  // Load heatmap settings (teleport filter)
-  const { data: heatmapSettings } = useQuery({
-    queryKey: ['heatmap-settings'],
-    queryFn: getHeatmapSettings,
-  })
-  const teleportThresholdM = heatmapSettings?.teleport_filter_map ? (heatmapSettings.teleport_threshold_m ?? 2000) : 0
-
-  const samplingIntervalM = heatmapSettings?.sampling_interval_m ?? 20
+  const { tileUrl, teleportThresholdM, waiting } = useHeatmapTiles(
+    currentUserId,
+    viewMode === 'tracks' || viewMode === 'heatmap',
+    filters,
+  )
   const { data: terraIncognitaData, isFetching: terraIncognitaFetching } = useQuery({
     queryKey: ['terra-incognita'],
     queryFn: () => fetchTerraIncognita(),
@@ -54,42 +51,23 @@ export function useActivityLayers({
     removeTerraIncognitaLayers(map)
     if (viewMode === 'terra_incognita') {
       if (rings?.length) addTerraIncognitaLayers(map, rings)
-    } else if (viewMode !== 'off') {
-      addActivityLayers(map, {
-        filters,
-        viewMode,
-        teleportThresholdM,
-        samplingIntervalM,
-        userId: currentUserId,
-        globalSportColors,
-        highlightedTrackIds,
-      })
+    } else if (viewMode !== 'off' && tileUrl) {
+      addActivityLayers(map, { filters, viewMode, tileUrl, globalSportColors, highlightedTrackIds })
     }
-
     reconcileMapLayerOrder(map, applyOrderRef.current)
   }, [
     mapRef,
     applyOrderRef,
+    styleVersion,
     rings,
-    filters.sportTypes,
-    filters.dateFrom,
-    filters.dateTo,
+    viewMode,
+    tileUrl,
     filters.opacity,
     filters.colorConfig,
     filters.heatmapColor,
-    filters.tagFilters,
-    filters.gearFilters,
-    filters.countryCodes,
-    filters.isElectric,
-    filters.isCommute,
-    viewMode,
-    heatmapSettings,
-    teleportThresholdM,
-    samplingIntervalM,
-    styleVersion,
-    currentUserId,
     globalSportColors,
   ])
+
   // Reactive highlight & dimming for Track Inspector
   useEffect(() => {
     const map = mapRef.current
@@ -105,6 +83,6 @@ export function useActivityLayers({
       map.setPaintProperty('heatmap-tracks-glow', 'line-opacity', glowOpacity)
     }
     applyTrackHighlight(map, highlightedTrackIds)
-  }, [highlightedTrackIds, viewMode, filters.opacity, styleVersion])
-  return { teleportThresholdM, terraIncognitaData, terraIncognitaFetching }
+  }, [mapRef, highlightedTrackIds, viewMode, filters.opacity, styleVersion])
+  return { teleportThresholdM, waitingForTiles: waiting, terraIncognitaData, terraIncognitaFetching }
 }

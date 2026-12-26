@@ -1,60 +1,16 @@
 import type * as maplibregl from '@/lib/maplibre'
-import { getAllSportKeys } from '@/lib/sportOptions'
 import { buildMapLineColor } from '@/lib/mapSportColors'
 import { opacityPercentToFloat } from '@/lib/mapStyles'
-import { getTileBaseUrl } from '@/lib/mapRequestTransform'
 import {
   HEATMAP_MAX_ZOOM,
   HEATMAP_SOURCE_ID,
-  HEATMAP_TILE_VERSION,
   addHeatmapLayers as addHeatmapGlowLayers,
   heatmapLineOpacity,
   heatmapLineSize,
   removeHeatmapLayers,
 } from '@/lib/mapHeatmap'
-import { applyMapModifierParams } from '@/lib/mapFilterUrl'
 import type { MapFilterState } from '@/lib/mapFilterState'
 
-const ALL_SPORT_KEYS = getAllSportKeys()
-function buildTileUrl(
-  filters: MapFilterState,
-  teleportThresholdM: number, // 0 = no filter
-  samplingIntervalM: number,
-  userId: string, // privacy: filter by current user
-): string {
-  // Tile workers require an absolute URL.
-  const base = `${getTileBaseUrl()}/heatmap_lines/{z}/{x}/{y}`
-  const params = new URLSearchParams()
-
-  params.set('user_id', userId)
-
-  const allSelected = filters.sportTypes === null || filters.sportTypes.size === ALL_SPORT_KEYS.length
-  if (!allSelected && filters.sportTypes !== null && filters.sportTypes.size > 0) {
-    params.set('sport_type', Array.from(filters.sportTypes).join(','))
-  }
-  if (filters.dateFrom) params.set('date_from', filters.dateFrom)
-  if (filters.dateTo) params.set('date_to', filters.dateTo)
-  if (teleportThresholdM > 0) {
-    params.set('teleport_threshold_m', String(teleportThresholdM))
-  }
-  if (samplingIntervalM > 0) {
-    params.set('sample_interval_m', String(samplingIntervalM))
-  }
-  const effectiveIncludeTags = new Set((filters.tagFilters ?? []).filter(f => f.state === 'include').map(f => f.id))
-  const effectiveExcludeTags = new Set((filters.tagFilters ?? []).filter(f => f.state === 'exclude').map(f => f.id))
-  applyMapModifierParams(params, filters)
-  const includeGear = (filters.gearFilters ?? []).filter(f => f.state === 'include').map(f => f.id)
-  const excludeGear = (filters.gearFilters ?? []).filter(f => f.state === 'exclude').map(f => f.id)
-  if (effectiveIncludeTags.size) params.set('include_tags', Array.from(effectiveIncludeTags).join(','))
-  if (effectiveExcludeTags.size) params.set('exclude_tags', Array.from(effectiveExcludeTags).join(','))
-  if (includeGear.length) params.set('include_gear', includeGear.join(','))
-  if (excludeGear.length) params.set('exclude_gear', excludeGear.join(','))
-  if (filters.countryCodes.length) params.set('country_codes', filters.countryCodes.join(','))
-
-  params.set('_v', HEATMAP_TILE_VERSION)
-
-  return `${base}?${params}`
-}
 const TRACKS_LAYER_IDS = [
   'heatmap-tracks-glow',
   'heatmap-lines',
@@ -119,24 +75,17 @@ export function addActivityLayers(
   {
     filters,
     viewMode,
-    teleportThresholdM,
-    samplingIntervalM,
-    userId,
+    tileUrl,
     globalSportColors,
     highlightedTrackIds,
   }: {
     filters: MapFilterState
     viewMode: 'tracks' | 'heatmap'
-    teleportThresholdM: number
-    samplingIntervalM: number
-    userId: string
+    tileUrl: string
     globalSportColors: Record<string, string>
     highlightedTrackIds: readonly string[]
   },
 ) {
-  if (!userId || filters.sportTypes?.size === 0) return
-  const tileUrl = buildTileUrl(filters, teleportThresholdM, samplingIntervalM, userId)
-
   if (viewMode === 'tracks') {
     map.addSource(HEATMAP_SOURCE_ID, {
       type: 'vector',

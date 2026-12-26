@@ -1,10 +1,14 @@
 import type { ExpressionSpecification, Map as MaplibreMap } from 'maplibre-gl'
+import { applyMapModifierParams } from '@/lib/mapFilterUrl'
+import type { MapFilterState } from '@/lib/mapFilterState'
+import { getAllSportKeys } from '@/lib/sportOptions'
 import { getTileBaseUrl } from '@/lib/mapRequestTransform'
 
 export const HEATMAP_SOURCE_ID = 'heatmap'
 export const HEATMAP_MAX_ZOOM = 16
+export const HEATMAP_MAX_GAP_M = 2000
 // Bump with every tile function change or browsers can show old tiles for up to an hour.
-export const HEATMAP_TILE_VERSION = '2'
+const HEATMAP_TILE_VERSION = '2'
 
 export const HEATMAP_LAYER_IDS = [
   'heatmap-glow-outer',
@@ -60,10 +64,39 @@ export function deriveHeatmapGlowColors(hex: string): [string, string, string, s
   ]
 }
 
-/** Builds the Martin tile URL for one user's heatmap_lines tiles. */
-export function buildHeatmapTileUrl(userID: string): string {
+const ALL_SPORT_KEYS = getAllSportKeys()
+
+// Sorted, so the same selection in another order keeps the address.
+function joinSorted(values: Iterable<string>) {
+  return Array.from(values).sort().join(',')
+}
+
+function applyHeatmapFilters(params: URLSearchParams, filters: MapFilterState) {
+  const allSelected = filters.sportTypes === null || filters.sportTypes.size === ALL_SPORT_KEYS.length
+  if (!allSelected && filters.sportTypes !== null && filters.sportTypes.size > 0) {
+    params.set('sport_type', joinSorted(filters.sportTypes))
+  }
+  if (filters.dateFrom) params.set('date_from', filters.dateFrom)
+  if (filters.dateTo) params.set('date_to', filters.dateTo)
+  const effectiveIncludeTags = new Set((filters.tagFilters ?? []).filter(f => f.state === 'include').map(f => f.id))
+  const effectiveExcludeTags = new Set((filters.tagFilters ?? []).filter(f => f.state === 'exclude').map(f => f.id))
+  applyMapModifierParams(params, filters)
+  const includeGear = (filters.gearFilters ?? []).filter(f => f.state === 'include').map(f => f.id)
+  const excludeGear = (filters.gearFilters ?? []).filter(f => f.state === 'exclude').map(f => f.id)
+  if (effectiveIncludeTags.size) params.set('include_tags', joinSorted(effectiveIncludeTags))
+  if (effectiveExcludeTags.size) params.set('exclude_tags', joinSorted(effectiveExcludeTags))
+  if (includeGear.length) params.set('include_gear', joinSorted(includeGear))
+  if (excludeGear.length) params.set('exclude_gear', joinSorted(excludeGear))
+  if (filters.countryCodes.length) params.set('country_codes', joinSorted(filters.countryCodes))
+}
+
+export function buildHeatmapTileUrl(userID: string, teleportThresholdM = 0, filters?: MapFilterState): string {
   const params = new URLSearchParams({ user_id: userID, _v: HEATMAP_TILE_VERSION })
-  return `${getTileBaseUrl()}/heatmap_lines/{z}/{x}/{y}?${params.toString()}`
+  if (teleportThresholdM > 0 && teleportThresholdM < HEATMAP_MAX_GAP_M) {
+    params.set('teleport_threshold_m', String(teleportThresholdM))
+  }
+  if (filters) applyHeatmapFilters(params, filters)
+  return `${getTileBaseUrl()}/heatmap_lines/{z}/{x}/{y}?${params}`
 }
 
 // Joined lines look wider and softer at low zooms.

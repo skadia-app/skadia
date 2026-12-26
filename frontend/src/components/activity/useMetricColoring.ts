@@ -20,7 +20,8 @@ import {
   type ScaleDefinition,
 } from '@/lib/mapColorUtils'
 import { fetchTrainingZones } from '@/api/trainingZones'
-import { getHeatmapSettings } from '@/api/settings'
+import { heatmapSettingsQuery } from '@/hooks/useHeatmapTiles'
+import { HEATMAP_MAX_GAP_M } from '@/lib/mapHeatmap'
 import { metricCoverage, motionProfileForSport, METRIC_AVAILABILITY_THRESHOLDS } from '@/lib/colorScaleRanges'
 import { sportChartColor } from '@/lib/sportColors'
 
@@ -330,14 +331,10 @@ export function useMetricColoring(args: UseMetricColoringArgs): UseMetricColorin
     staleTime: 1000 * 60 * 10,
   })
 
-  const { data: heatmapSettings } = useQuery({
-    queryKey: ['heatmap-settings'],
-    queryFn: getHeatmapSettings,
-    staleTime: 60_000,
-  })
+  const { data: heatmapSettings } = useQuery({ ...heatmapSettingsQuery, staleTime: 60_000 })
 
   const teleportThresholdM = heatmapSettings?.teleport_filter_activity
-    ? (heatmapSettings.teleport_threshold_m ?? 2000)
+    ? (heatmapSettings.teleport_threshold_m ?? HEATMAP_MAX_GAP_M)
     : 0
 
   // IMPORTANT: depend on scalar activity fields, not the activity object itself.
