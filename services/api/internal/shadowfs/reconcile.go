@@ -43,7 +43,6 @@ type ReconcileResult struct {
 	ArchivedCleaned int      `json:"archived_cleaned"`
 	TempCleaned     int      `json:"temp_cleaned"`
 	DuplicatePaths  int      `json:"duplicate_paths"`
-	PurgingCleaned  int      `json:"purging_cleaned"`
 	RenameFixed     int      `json:"rename_fixed"`
 	OrphanWarnings  int      `json:"orphan_warnings"`            // S3 objects with no registry entry
 	UnknownAccounts int      `json:"unknown_account_objects"`    // those of OrphanWarnings whose account does not exist
@@ -68,7 +67,7 @@ func NewReconcileJob(pool *pgxpool.Pool, local, s3 StorageBackend, basePath stri
 }
 
 // ReconcileChecks is the number of checks Run executes.
-const ReconcileChecks = 11
+const ReconcileChecks = 10
 
 // Run executes all reconciliation checks and returns the combined result.
 // A failed check does not stop the others; its error is part of the returned
@@ -90,7 +89,6 @@ func (j *ReconcileJob) Run(ctx context.Context, progressFn func(current int)) (R
 		{"archived_cleanup", j.checkArchivedVersionCleanup},
 		{"temp_cleanup", j.checkTempCleanup},
 		{"duplicate_paths", j.checkDuplicatePaths},
-		{"purging_cleanup", j.checkPurgingCleanup},
 		{"rename_cleanup", j.checkRenameCleanup},
 		{"archive_warnings", j.checkArchiveWarnings},
 		{"s3_dangling", j.checkS3Dangling},
@@ -121,7 +119,6 @@ func (j *ReconcileJob) Run(ctx context.Context, progressFn func(current int)) (R
 		"archived_cleaned", result.ArchivedCleaned,
 		"temp_cleaned", result.TempCleaned,
 		"duplicate_paths", result.DuplicatePaths,
-		"purging_cleaned", result.PurgingCleaned,
 		"rename_fixed", result.RenameFixed,
 		"orphan_warnings", result.OrphanWarnings,
 		"unknown_account_objects", result.UnknownAccounts,
@@ -191,7 +188,7 @@ func (j *ReconcileJob) checkOrphanedFiles(ctx context.Context, r *ReconcileResul
 			// NOTE: _edits is NOT skipped — edit sidecars are tracked in user_files
 			// (file_type='edit') and must be included in orphan detection so that
 			// edits whose parent activity was deleted are caught and logged.
-			if name == "_temp" || name == "_cache" {
+			if path == filepath.Join(j.basePath, ".skadia") || name == "_temp" || name == "_cache" {
 				return fs.SkipDir
 			}
 			return nil
@@ -263,7 +260,7 @@ func (j *ReconcileJob) deleteMissing(ctx context.Context, backend string, f miss
 	// deletion if the id column ever has an unexpected collision.
 	tag, err := j.pool.Exec(ctx,
 		`DELETE FROM user_files WHERE id = $1 AND user_id = $2 AND storage_backend = $3
-		    AND storage_path = $4 AND updated_at = $5 AND NOT is_renaming`,
+		    AND storage_path = $4 AND updated_at = $5 AND NOT is_renaming AND `+AvailableFileSQL,
 		f.id, f.userID, backend, f.path, f.updatedAt)
 	if err != nil {
 		return false, err
@@ -279,7 +276,7 @@ func (j *ReconcileJob) checkDanglingRecords(ctx context.Context, r *ReconcileRes
 	}
 	rows, err := j.pool.Query(ctx,
 		`SELECT id, storage_path, user_id, updated_at FROM user_files
-		 WHERE storage_backend = 'local' AND status != 'purging'
+		 WHERE storage_backend = 'local' AND `+AvailableFileSQL+`
 		   AND is_renaming = false
 		   AND updated_at < NOW() - INTERVAL '1 hour'`)
 	if err != nil {
@@ -320,7 +317,7 @@ func (j *ReconcileJob) checkDanglingRecords(ctx context.Context, r *ReconcileRes
 
 	var totalLocal int
 	if countErr := j.pool.QueryRow(ctx,
-		`SELECT COUNT(*) FROM user_files WHERE storage_backend = 'local' AND status != 'purging'`,
+		`SELECT COUNT(*) FROM user_files WHERE storage_backend = 'local' AND `+AvailableFileSQL,
 	).Scan(&totalLocal); countErr != nil {
 		return fmt.Errorf("count local records for safety check: %w", countErr)
 	}
@@ -328,6 +325,10 @@ func (j *ReconcileJob) checkDanglingRecords(ctx context.Context, r *ReconcileRes
 		return err
 	}
 
+	return j.removeDanglingLocal(ctx, r, toDelete)
+}
+
+func (j *ReconcileJob) removeDanglingLocal(ctx context.Context, r *ReconcileResult, toDelete []missingFile) error {
 	for _, d := range toDelete {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -356,7 +357,7 @@ func (j *ReconcileJob) checkSizeMismatches(ctx context.Context, r *ReconcileResu
 	}
 	rows, err := j.pool.Query(ctx,
 		`SELECT id, storage_path, size_bytes FROM user_files
-		 WHERE storage_backend = 'local' AND status = 'active'`)
+		 WHERE storage_backend = 'local' AND status = 'active' AND `+AvailableFileSQL)
 	if err != nil {
 		return fmt.Errorf("query records: %w", err)
 	}
@@ -563,6 +564,9 @@ func walkExpiredTemp(ctx context.Context, base string, cutoff time.Time, visit f
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		if d.IsDir() && path == filepath.Join(base, ".skadia") {
+			return fs.SkipDir
+		}
 		relPath, info, err := expiredTempFile(base, path, d, cutoff)
 		if err != nil {
 			failures = append(failures, err)
@@ -670,62 +674,7 @@ func (j *ReconcileJob) checkDuplicatePaths(ctx context.Context, r *ReconcileResu
 	return rows.Err()
 }
 
-// ---------- Check 7: Purging cleanup ----------
-// Records with status='purging' where the physical file is already gone. DELETE record.
-func (j *ReconcileJob) checkPurgingCleanup(ctx context.Context, r *ReconcileResult) error {
-	if j.local == nil {
-		return nil
-	}
-	rows, err := j.pool.Query(ctx,
-		`SELECT id, storage_path, user_id FROM user_files
-		 WHERE storage_backend = 'local' AND status = 'purging'`)
-	if err != nil {
-		return fmt.Errorf("query purging records: %w", err)
-	}
-	defer rows.Close()
-
-	type entry struct {
-		id, path, userID string
-	}
-	var toDelete []entry
-
-	for rows.Next() {
-		var e entry
-		if err := rows.Scan(&e.id, &e.path, &e.userID); err != nil {
-			return fmt.Errorf("scan purging record: %w", err)
-		}
-		rel, ok := libraryPath(j.basePath, e.path, "local")
-		if !ok {
-			continue
-		}
-		fullPath := filepath.Join(j.basePath, rel)
-		if _, err := os.Stat(fullPath); os.IsNotExist(err) {
-			toDelete = append(toDelete, e)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("iterate purging records: %w", err)
-	}
-
-	for _, e := range toDelete {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		slog.Info("shadowfs reconcile: cleaning purging record (file already deleted)",
-			"file_id", e.id, "path", e.path)
-		// L60: Include user_id as defense-in-depth to prevent accidental cross-user deletion.
-		if _, err := j.pool.Exec(ctx,
-			`DELETE FROM user_files WHERE id = $1 AND user_id = $2`, e.id, e.userID); err != nil {
-			slog.Error("shadowfs reconcile: failed to delete purging record",
-				"file_id", e.id, "error", err)
-			continue
-		}
-		r.PurgingCleaned++
-	}
-	return nil
-}
-
-// ---------- Check 8: Rename cleanup ----------
+// ---------- Check 7: Rename cleanup ----------
 // Records with is_renaming=true: re-render the path from current schema,
 // retry the rename, or finalize if already at target.
 // NOTE: Crashed renames may leave a second name of a file. These are detected
@@ -735,11 +684,11 @@ func (j *ReconcileJob) checkRenameCleanup(ctx context.Context, r *ReconcileResul
 		return nil
 	}
 	rows, err := j.pool.Query(ctx,
-		`SELECT uf.id, uf.user_id, uf.storage_path, uf.file_type, uf.file_name,
-		        COALESCE(u.library_dir_name, uf.user_id::text) AS user_dir
-		 FROM user_files uf
-		 JOIN users u ON u.id = uf.user_id
-		 WHERE uf.is_renaming = true AND uf.storage_backend = 'local'`)
+		`SELECT user_files.id, user_files.user_id, user_files.storage_path, user_files.file_type, user_files.file_name,
+		        COALESCE(u.library_dir_name, user_files.user_id::text) AS user_dir
+		 FROM user_files
+		 JOIN users u ON u.id = user_files.user_id
+		 WHERE `+AvailableFileSQL+` AND user_files.is_renaming = true AND user_files.storage_backend = 'local'`)
 	if err != nil {
 		return fmt.Errorf("query renaming records: %w", err)
 	}
@@ -845,7 +794,7 @@ func (j *ReconcileJob) checkRenameCleanup(ctx context.Context, r *ReconcileResul
 	return nil
 }
 
-// ---------- Check 9: Archive size warning ----------
+// ---------- Check 8: Archive size warning ----------
 // Per-user SUM(size_bytes) WHERE status='archived'. Warn if >1GB.
 func (j *ReconcileJob) checkArchiveWarnings(ctx context.Context, r *ReconcileResult) error {
 	const warnThreshold int64 = 1024 * 1024 * 1024 // 1 GB
@@ -878,7 +827,7 @@ func (j *ReconcileJob) checkArchiveWarnings(ctx context.Context, r *ReconcileRes
 	return rows.Err()
 }
 
-// ---------- Check 10: S3 dangling records ----------
+// ---------- Check 9: S3 dangling records ----------
 // Registry entries with storage_backend='s3' where the S3 object no longer exists.
 // DELETE the record, unless the bucket itself cannot be read or most files of
 // the type are missing.
@@ -887,7 +836,7 @@ func (j *ReconcileJob) checkS3Dangling(ctx context.Context, r *ReconcileResult) 
 		return nil
 	}
 	rows, err := j.pool.Query(ctx,
-		`SELECT id, storage_path, user_id, updated_at, file_type FROM user_files WHERE storage_backend = 's3' AND status IN ('active', 'archived')`)
+		`SELECT id, storage_path, user_id, updated_at, file_type FROM user_files WHERE storage_backend = 's3' AND `+AvailableFileSQL)
 	if err != nil {
 		return fmt.Errorf("query s3 records: %w", err)
 	}
@@ -969,7 +918,7 @@ func (j *ReconcileJob) checkS3Dangling(ctx context.Context, r *ReconcileResult) 
 		}
 		bucketErr, seen := buckets[d.bucket]
 		if !seen {
-			if bucketErr = j.checkS3BucketReadable(ctx, d.bucket); bucketErr != nil {
+			if bucketErr = checkS3BucketReadable(ctx, j.s3, d.bucket); bucketErr != nil {
 				errs = append(errs, fmt.Errorf("bucket %s, records kept: %w", d.bucket, bucketErr))
 			}
 			buckets[d.bucket] = bucketErr
@@ -994,9 +943,9 @@ func (j *ReconcileJob) checkS3Dangling(ctx context.Context, r *ReconcileResult) 
 // checkS3BucketReadable fails unless the bucket exists and can be listed. A
 // request for an object gets the same answer 404 from a missing bucket as for
 // a missing object.
-func (j *ReconcileJob) checkS3BucketReadable(ctx context.Context, bucket string) error {
+func checkS3BucketReadable(ctx context.Context, be StorageBackend, bucket string) error {
 	errFound := errors.New("found")
-	err := j.s3.ListFunc(ctx, "", &BackendOpts{Bucket: bucket}, func(string) error { return errFound })
+	err := be.ListFunc(ctx, "", &BackendOpts{Bucket: bucket}, func(string) error { return errFound })
 	if errors.Is(err, errFound) {
 		return nil
 	}

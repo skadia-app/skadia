@@ -25,7 +25,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
@@ -259,18 +258,6 @@ func (u *UnifiedShadowFS) getUserDir(ctx context.Context, userID string) (string
 	return ResolveLibraryDirName(ctx, u.pool, userID)
 }
 
-// getUserDirOrFallback returns the user's library directory name, falling back to the
-// raw userID if the user row is gone (e.g. CASCADE delete already ran). Used by
-// DeleteAllForUser for the safety-net local RemoveAll.
-func (u *UnifiedShadowFS) getUserDirOrFallback(ctx context.Context, userID string) string {
-	dir, err := u.getUserDir(ctx, userID)
-	if err == nil {
-		return dir
-	}
-	slog.Warn("shadowfs: getUserDir failed, falling back to userID", "userID", userID, "reason", importdiag.LogReason(err))
-	return userID // User row gone (CASCADE) — fall back to UUID
-}
-
 // DistinctBuckets returns the S3 buckets bucketFn names for the library files.
 func DistinctBuckets(bucketFn func(string) string) []string {
 	if bucketFn == nil {
@@ -290,6 +277,7 @@ func DistinctBuckets(bucketFn func(string) string) []string {
 // "{user_id}/".
 var legacyUserRoots = []string{
 	"_cache", "_temp", "activity-photos", "gear", "route-photos", "marker-images", "tag-covers", "edits",
+	"gear-component", "import-queue", "media-temp",
 }
 
 func readerWithContentPeek(data io.Reader) (io.Reader, []byte, error) {
@@ -593,24 +581,32 @@ func s3UploadPath(entry FileEntry, dir, fileHash, ext string) string {
 	return prefix + fileHash + ext
 }
 
+// Keep legacy paths inside the configured library and use the same claim
+// check for main files and companions.
+func (u *UnifiedShadowFS) availableFile(ctx context.Context, userID, fileID string) (StorageBackend, string, *BackendOpts, error) {
+	var backend, storagePath, fileType string
+	err := u.pool.QueryRow(ctx,
+		`SELECT storage_backend, storage_path, file_type FROM user_files WHERE id = $1 AND user_id = $2 AND `+AvailableFileSQL,
+		fileID, userID).Scan(&backend, &storagePath, &fileType)
+	if err != nil {
+		return nil, "", nil, fmt.Errorf("shadowfs: file not found: %w", err)
+	}
+	path, ok := libraryPath(u.basePath, storagePath, backend)
+	if !ok {
+		return nil, "", nil, errors.New("shadowfs: invalid registered path")
+	}
+	be, err := u.backendFor(backend)
+	return be, path, u.bucketOpts(fileType), err
+}
+
 // Get returns an io.ReadCloser for the file identified by fileID.
 // Dispatches to the correct backend based on the file's storage_backend.
 func (u *UnifiedShadowFS) Get(ctx context.Context, userID, fileID string) (io.ReadCloser, error) {
-	var backend, storagePath, fileType, status string
-	err := u.pool.QueryRow(ctx,
-		`SELECT storage_backend, storage_path, file_type, status FROM user_files WHERE id = $1 AND user_id = $2`,
-		fileID, userID).Scan(&backend, &storagePath, &fileType, &status)
-	if err != nil {
-		return nil, fmt.Errorf("shadowfs: file not found: %w", err)
-	}
-	if status == "purging" {
-		return nil, fmt.Errorf("shadowfs: file is being purged")
-	}
-	be, err := u.backendFor(backend)
+	be, path, opts, err := u.availableFile(ctx, userID, fileID)
 	if err != nil {
 		return nil, err
 	}
-	return be.Read(ctx, storagePath, u.bucketOpts(fileType))
+	return be.Read(ctx, path, opts)
 }
 
 // Delete removes a file record and its physical storage.
@@ -733,7 +729,7 @@ func (u *UnifiedShadowFS) Resolve(ctx context.Context, userID, fileID string) (R
 		`SELECT id, user_id, file_type, storage_backend, storage_path, content_type,
 			file_name, size_bytes, file_hash, parent_type, parent_id, has_sidecar,
 			is_renaming, status, replaced_by, created_at, updated_at
-		FROM user_files WHERE id = $1 AND user_id = $2 AND status != 'purging'`, fileID, userID,
+		FROM user_files WHERE id = $1 AND user_id = $2 AND `+AvailableFileSQL, fileID, userID,
 	).Scan(&rec.ID, &rec.UserID, &rec.FileType, &rec.StorageBackend, &rec.StoragePath,
 		&rec.ContentType, &rec.FileName, &rec.SizeBytes, &rec.FileHash, &rec.ParentType,
 		&rec.ParentID, &rec.HasSidecar, &rec.IsRenaming, &rec.Status, &rec.ReplacedBy,
@@ -742,6 +738,11 @@ func (u *UnifiedShadowFS) Resolve(ctx context.Context, userID, fileID string) (R
 		return ResolvedFile{}, fmt.Errorf("shadowfs: file not found: %w", err)
 	}
 
+	path, ok := libraryPath(u.basePath, rec.StoragePath, rec.StorageBackend)
+	if !ok {
+		return ResolvedFile{}, errors.New("shadowfs: invalid registered path")
+	}
+	rec.StoragePath = path
 	switch rec.StorageBackend {
 	case "local":
 		if err := ValidateRelPath(u.basePath, rec.StoragePath); err != nil {
@@ -989,101 +990,6 @@ func (s *limitedExportFileSink) AddExportFile(ctx context.Context, file ExportFi
 }
 
 // ---------------------------------------------------------------------------
-// DeleteAllForUser — advisory lock, per-file delete, safety-net
-// ---------------------------------------------------------------------------
-
-// DeleteAllForUser purges all files (physical + registry) for a user.
-// Uses an advisory lock to prevent concurrent purges.
-func (u *UnifiedShadowFS) DeleteAllForUser(ctx context.Context, userID string) error {
-	if err := u.ensureWritableStorage(ctx); err != nil {
-		return err
-	}
-
-	// The purge waits for another purge of the same account. Its statements
-	// on user_files run on the connection of the lock and fail when that
-	// session is gone; the deletes in the storage and the lookup of the
-	// account's directory do not depend on it.
-	lock, err := dbutil.AcquireSessionLock(ctx, u.pool, dbutil.AdvisoryLockKey("shadowfs:"+userID), "file purge of user "+userID)
-	if err != nil {
-		return fmt.Errorf("shadowfs: %w", err)
-	}
-	defer lock.Unlock()
-	conn := lock.Conn()
-
-	// Mark all as purging.
-	_, err = conn.Exec(ctx, `UPDATE user_files SET status = 'purging' WHERE user_id = $1`, userID)
-	if err != nil {
-		return fmt.Errorf("shadowfs: mark purging: %w", err)
-	}
-
-	// Per-file delete with correct backend + bucket.
-	rows, err := conn.Query(ctx,
-		`SELECT id, storage_backend, storage_path, file_type, has_sidecar FROM user_files WHERE user_id = $1`, userID)
-	if err != nil {
-		return fmt.Errorf("shadowfs: query files: %w", err)
-	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var id, backend, path, fileType string
-		var hasSidecar bool
-		if err := rows.Scan(&id, &backend, &path, &fileType, &hasSidecar); err != nil {
-			slog.Error("shadowfs: scan file for deletion", "err", err)
-			continue
-		}
-		be, beErr := u.backendFor(backend)
-		if beErr != nil {
-			slog.Warn("shadowfs: skip cleanup (backend unavailable)", "backend", backend)
-			continue
-		}
-		if delErr := be.Delete(ctx, path, u.bucketOpts(fileType)); delErr != nil {
-			slog.Warn("shadowfs: delete failed during purge", "path", path, "err", delErr)
-		}
-		if hasSidecar {
-			_ = deleteInlineCompanions(ctx, be, path, fileType, u.bucketOpts(fileType))
-		}
-	}
-	if err := rows.Err(); err != nil {
-		slog.Error("shadowfs: iterate files for deletion", "err", err)
-	}
-
-	// Safety-Net Local: RemoveAll user directory.
-	if u.local != nil {
-		userDir := u.getUserDirOrFallback(ctx, userID)
-		if localBE, ok := u.local.(*LocalBackend); ok {
-			userFullPath := filepath.Join(localBE.BasePath(), userDir)
-			if err := os.RemoveAll(userFullPath); err != nil {
-				slog.Warn("shadowfs: removeAll user dir", "path", userFullPath, "err", err)
-			}
-		}
-	}
-
-	// Safety-Net S3: legacy prefixes on all configured buckets.
-	if u.s3 != nil {
-		if s3be, ok := u.s3.(*S3Backend); ok {
-			prefixes := []string{userID + "/"}
-			for _, root := range legacyUserRoots {
-				prefixes = append(prefixes, root+"/"+userID+"/")
-			}
-			for _, bkt := range DistinctBuckets(u.bucketFor) {
-				for _, prefix := range prefixes {
-					if delErr := s3be.DeletePrefix(ctx, prefix, &BackendOpts{Bucket: bkt}); delErr != nil {
-						slog.Error("shadowfs: deletePrefix failed", "bucket", bkt, "prefix", prefix, "err", delErr)
-					}
-				}
-			}
-		}
-	}
-
-	// Delete all registry entries.
-	_, err = conn.Exec(ctx, `DELETE FROM user_files WHERE user_id = $1`, userID)
-	if err != nil {
-		return fmt.Errorf("shadowfs: delete records: %w", err)
-	}
-	return nil
-}
-
-// ---------------------------------------------------------------------------
 // Companion file methods (PutCompanion / GetCompanion / DeleteCompanions)
 // ---------------------------------------------------------------------------
 
@@ -1107,19 +1013,11 @@ func (u *UnifiedShadowFS) PutCompanion(ctx context.Context, userID, fileID, suff
 	if err := validateCompanionSuffix(suffix); err != nil {
 		return err
 	}
-	var backend, storagePath, fileType string
-	err := u.pool.QueryRow(ctx,
-		`SELECT storage_backend, storage_path, file_type FROM user_files WHERE id = $1 AND user_id = $2`,
-		fileID, userID).Scan(&backend, &storagePath, &fileType)
+	be, storagePath, opts, err := u.availableFile(ctx, userID, fileID)
 	if err != nil {
-		return fmt.Errorf("shadowfs: companion lookup: %w", err)
+		return err
 	}
 	companionPath := storagePath + suffix
-	be, err := u.backendFor(backend)
-	if err != nil {
-		return fmt.Errorf("shadowfs: companion backend: %w", err)
-	}
-	opts := u.bucketOpts(fileType)
 	// exclusive=false: companions are intentionally overwritten on update (not O_EXCL)
 	_, _, err = be.Write(ctx, companionPath, bytes.NewReader(data), "application/json", false, opts)
 	if err != nil {
@@ -1138,18 +1036,11 @@ func (u *UnifiedShadowFS) GetCompanion(ctx context.Context, userID, fileID, suff
 	if err := validateCompanionSuffix(suffix); err != nil {
 		return nil, err
 	}
-	var backend, storagePath, fileType string
-	err := u.pool.QueryRow(ctx,
-		`SELECT storage_backend, storage_path, file_type FROM user_files WHERE id = $1 AND user_id = $2`,
-		fileID, userID).Scan(&backend, &storagePath, &fileType)
-	if err != nil {
-		return nil, fmt.Errorf("shadowfs: companion lookup: %w", err)
-	}
-	be, err := u.backendFor(backend)
+	be, storagePath, opts, err := u.availableFile(ctx, userID, fileID)
 	if err != nil {
 		return nil, err
 	}
-	rc, err := be.Read(ctx, storagePath+suffix, u.bucketOpts(fileType))
+	rc, err := be.Read(ctx, storagePath+suffix, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -1194,6 +1085,21 @@ func (u *UnifiedShadowFS) DeleteCompanions(ctx context.Context, userID, fileID s
 
 const fusionCompanionFileType = "activity"
 
+func (u *UnifiedShadowFS) checkCompanionOwner(ctx context.Context, key string) error {
+	owner, _, ok := strings.Cut(key, "/")
+	if !ok || !isUUID(owner) || !filepath.IsLocal(key) || filepath.Clean(key) != key {
+		return errors.New("invalid companion path")
+	}
+	var allowed bool
+	if err := u.pool.QueryRow(ctx, `SELECT $1::uuid NOT IN (`+claimedAccountsSQL+`)`, owner).Scan(&allowed); err != nil {
+		return err
+	}
+	if !allowed {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // PutCompanionAt writes raw bytes to a caller-supplied path without touching
 // user_files. path is a relative ShadowFS key (e.g. "{user_id}/activity-{id}.meta").
 func (u *UnifiedShadowFS) PutCompanionAt(ctx context.Context, path string, data []byte) error {
@@ -1201,6 +1107,9 @@ func (u *UnifiedShadowFS) PutCompanionAt(ctx context.Context, path string, data 
 		return err
 	}
 
+	if err := u.checkCompanionOwner(ctx, path); err != nil {
+		return err
+	}
 	be, _, err := u.targetBackend()
 	if err != nil {
 		return fmt.Errorf("shadowfs: PutCompanionAt backend: %w", err)
@@ -1216,6 +1125,9 @@ func (u *UnifiedShadowFS) PutCompanionAt(ctx context.Context, path string, data 
 // GetCompanionAt reads raw bytes from a caller-supplied path.
 // Returns (nil, ErrNotFound) if the object does not exist.
 func (u *UnifiedShadowFS) GetCompanionAt(ctx context.Context, path string) ([]byte, error) {
+	if err := u.checkCompanionOwner(ctx, path); err != nil {
+		return nil, err
+	}
 	be, _, err := u.targetBackend()
 	if err != nil {
 		return nil, fmt.Errorf("shadowfs: GetCompanionAt backend: %w", err)

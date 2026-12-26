@@ -182,9 +182,6 @@ func (b *recordingStreamingBackend) Delete(_ context.Context, path string, _ *Ba
 func (b *recordingStreamingBackend) Exists(context.Context, string, *BackendOpts) (bool, error) {
 	return false, nil
 }
-func (b *recordingStreamingBackend) DeletePrefix(context.Context, string, *BackendOpts) error {
-	return nil
-}
 func (b *recordingStreamingBackend) ListFunc(context.Context, string, *BackendOpts, func(string) error) error {
 	return nil
 }

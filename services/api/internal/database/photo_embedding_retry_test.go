@@ -68,3 +68,41 @@ func TestRetryPhotoEmbeddingsScopesActiveSourcesAndAccounts(t *testing.T) {
 		t.Fatalf("cleared inactive/other-account state: remaining=%d", remaining)
 	}
 }
+
+func TestClaimedPhotosSkipBackfills(t *testing.T) {
+	db, user := photoImportTitleTestDB(t)
+	file, photo := uuid.NewString(), uuid.NewString()
+	ctx := t.Context()
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO user_files(id,user_id,file_type,storage_backend,storage_path,content_type,file_name,size_bytes,parent_type,parent_id)
+  VALUES($1,$2,'media','local',$3,'image/jpeg','synthetic.jpg',4,'photo',$4)`, file, user, "synthetic/"+file, photo); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO activity_photos(id,user_id,file_id,original_filename,content_type,file_size_bytes)
+  VALUES($1,$2,$3,'synthetic.jpg','image/jpeg',4)`, photo, user, file); err != nil {
+		t.Fatal(err)
+	}
+	for _, claimed := range []bool{false, true} {
+		if claimed {
+			if _, err := db.Pool.Exec(ctx, `UPDATE users SET is_active=false,deleted_at=now(),purge_started_at=now() WHERE id=$1`, user); err != nil {
+				t.Fatal(err)
+			}
+		}
+		photos, err := db.RetryPhotosWithoutEmbedding(ctx, user)
+		if err != nil || (len(photos) == 0) != claimed {
+			t.Fatalf("claimed=%t photos=%d error=%v", claimed, len(photos), err)
+		}
+		rows, err := db.PhotosWithoutThumb(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, row := range rows {
+			if row.FileID == file {
+				found = true
+			}
+		}
+		if found == claimed {
+			t.Fatalf("claimed=%t thumbnail source=%t", claimed, found)
+		}
+	}
+}

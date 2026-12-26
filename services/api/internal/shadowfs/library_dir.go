@@ -13,7 +13,7 @@ type LibraryDirs []string
 
 func (dirs LibraryDirs) Reserved(name string) bool {
 	key := libraryKey(name)
-	if key == ".skadia" || slices.Contains(legacyUserRoots, key) || slices.Contains(moreLegacyRoots, key) {
+	if key == ".skadia" || slices.Contains(legacyUserRoots, key) {
 		return true
 	}
 	for _, prefix := range dirs {

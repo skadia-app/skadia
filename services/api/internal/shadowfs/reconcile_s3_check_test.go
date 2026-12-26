@@ -128,7 +128,7 @@ func TestS3OrphansOfUnknownAccounts(t *testing.T) {
 		},
 		"files": {
 			"activity-photos/" + gone + "/p.jpg", "media-temp/" + gone2 + "/t.jpg",
-			".skadia/status-probe/" + uuid.NewString(), "gdpr/exports/" + gone + "/job/export.zip", "other-app/file", "file",
+			".skadia/status-probe/" + uuid.NewString(), ".skadia/purge/" + gone + "/media", "gdpr/exports/" + gone + "/job/export.zip", "other-app/file", "file",
 		},
 	}}
 	r, log, err := runS3Check(t, pool, store)
@@ -149,7 +149,7 @@ func TestS3OrphansOfUnknownAccounts(t *testing.T) {
 		"bucket=tracks prefix=" + gone + "/ objects=3":                true,
 		"bucket=files prefix=activity-photos/" + gone + "/ objects=1": true,
 		"bucket=files prefix=media-temp/" + gone2 + "/ objects=1":     true,
-		"outside the library not checked\" bucket=files objects=4":    true,
+		"outside the library not checked\" bucket=files objects=3":    true,
 		"other-app": false, "gdpr": false, "status-probe": false,
 	})
 }

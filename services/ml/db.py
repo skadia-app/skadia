@@ -2,6 +2,9 @@ import os
 
 import asyncpg
 
+# Queries using this condition alias the file registry as uf.
+ACTIVE_FILE_SQL = "uf.status = 'active' AND uf.user_id NOT IN (SELECT id FROM users WHERE purge_started_at IS NOT NULL)"
+
 _pool: asyncpg.Pool | None = None
 
 

@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/imageutil"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -435,7 +436,7 @@ func (h *Handler) BackfillMetaSidecars(w http.ResponseWriter, r *http.Request) {
 		SELECT uf.id, uf.user_id, a.id AS activity_id
 		FROM user_files uf
 		JOIN activities a ON a.file_id = uf.id
-		WHERE uf.file_type = 'activity' AND uf.status = 'active'
+		WHERE uf.file_type = 'activity' AND `+database.ActiveFileSQL+`
 		  AND uf.has_sidecar = false
 		ORDER BY a.started_at`)
 	if err != nil {
@@ -476,7 +477,7 @@ func (h *Handler) BackfillMetaSidecars(w http.ResponseWriter, r *http.Request) {
 		WHERE ap.lat IS NOT NULL
 		  AND ap.location_source = 'manual'
 		  AND uf.has_sidecar = false
-		  AND uf.status = 'active'`)
+		  AND `+database.ActiveFileSQL)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "could not query photos", r.URL.Path)
 		return

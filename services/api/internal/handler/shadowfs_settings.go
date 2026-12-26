@@ -313,7 +313,7 @@ func (h *Handler) PreviewFileRename(w http.ResponseWriter, r *http.Request) {
 	// Query all active files of this type.
 	rows, err := h.DB.Pool.Query(r.Context(),
 		`SELECT id, storage_path, file_name FROM user_files
-		 WHERE user_id = $1 AND file_type = $2 AND status = 'active'`,
+		 WHERE user_id = $1 AND file_type = $2 AND status = 'active' AND `+shadowfs.AvailableFileSQL,
 		userID, fileType,
 	)
 	if err != nil {
@@ -574,7 +574,7 @@ func (h *Handler) executeFileRenameBackground(ctx context.Context, userID, fileT
 	fileRows, queryErr := h.DB.Pool.Query(ctx,
 		`SELECT id, storage_path, file_name
 		 FROM user_files
-		 WHERE user_id = $1 AND file_type = $2 AND storage_backend = 'local' AND status = 'active' AND NOT is_renaming`,
+		 WHERE user_id = $1 AND file_type = $2 AND storage_backend = 'local' AND status = 'active' AND NOT is_renaming AND `+shadowfs.AvailableFileSQL,
 		userID, fileType,
 	)
 	if queryErr != nil {

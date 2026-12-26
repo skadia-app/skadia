@@ -7,6 +7,7 @@ from typing import Any
 
 import nats
 
+from db import ACTIVE_FILE_SQL
 from enrichment.document_vlm import RetryableDocumentError, _PDFPageCache
 from nats_runtime import (
     MAX_RETRIES,
@@ -33,14 +34,14 @@ async def _load_document_file_metadata(pool, file_id: str, user_id: str, doc_id:
         return None
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
-            """
+            f"""
             SELECT uf.storage_backend, uf.storage_path, uf.file_type, uf.content_type, uf.size_bytes
             FROM user_files uf
             JOIN gear_documents gd
               ON gd.file_id = uf.id
              AND gd.user_id = uf.user_id
              AND gd.id = $3
-            WHERE uf.id = $1 AND uf.user_id = $2 AND uf.status = 'active'
+            WHERE uf.id = $1 AND uf.user_id = $2 AND {ACTIVE_FILE_SQL}
             """,
             file_id,
             user_id,

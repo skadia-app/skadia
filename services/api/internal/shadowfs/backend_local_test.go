@@ -128,32 +128,3 @@ func TestLocalBackend_ListFunc(t *testing.T) {
 		t.Errorf("expected 2 paths under a/, got %d", len(paths))
 	}
 }
-
-func TestLocalBackend_DeletePrefix(t *testing.T) {
-	dir := t.TempDir()
-	be := shadowfs.NewLocalBackend(dir)
-	ctx := context.Background()
-
-	if _, _, err := be.Write(ctx, "pfx/a.txt", bytes.NewReader([]byte("a")), "", false, nil); err != nil {
-		t.Fatalf("write pfx/a.txt: %v", err)
-	}
-	if _, _, err := be.Write(ctx, "pfx/b.txt", bytes.NewReader([]byte("b")), "", false, nil); err != nil {
-		t.Fatalf("write pfx/b.txt: %v", err)
-	}
-	if _, _, err := be.Write(ctx, "other/c.txt", bytes.NewReader([]byte("c")), "", false, nil); err != nil {
-		t.Fatalf("write other/c.txt: %v", err)
-	}
-
-	if err := be.DeletePrefix(ctx, "pfx/", nil); err != nil {
-		t.Fatalf("delete prefix: %v", err)
-	}
-
-	exists, _ := be.Exists(ctx, "pfx/a.txt", nil)
-	if exists {
-		t.Error("pfx/a.txt should be deleted")
-	}
-	exists, _ = be.Exists(ctx, "other/c.txt", nil)
-	if !exists {
-		t.Error("other/c.txt should still exist")
-	}
-}

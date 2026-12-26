@@ -39,6 +39,8 @@ func libraryPath(base, name, backend string) (string, bool) {
 	return name, true
 }
 
+var errParent = errors.New("library parent is not a directory")
+
 func checkParents(root *os.Root, path string) error {
 	for i, c := range path {
 		if c != '/' {
@@ -49,7 +51,7 @@ func checkParents(root *os.Root, path string) error {
 			return err
 		}
 		if !info.IsDir() {
-			return errors.New("library parent is not a directory")
+			return errParent
 		}
 	}
 	return nil
@@ -87,7 +89,7 @@ func (names registeredNames) matches(root *os.Root, path, key, suffix string) (b
 			return true, nil
 		}
 		a, err := localFileInfo(root, candidate)
-		if errors.Is(err, fs.ErrNotExist) {
+		if absent(err, suffix) {
 			continue
 		}
 		if err != nil {

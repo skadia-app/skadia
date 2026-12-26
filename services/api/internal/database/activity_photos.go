@@ -178,7 +178,7 @@ func (db *DB) RetryPhotosWithoutEmbedding(ctx context.Context, userID string) ([
 		WITH runnable AS MATERIALIZED (
 			SELECT ap.id, ap.file_id, ap.created_at
 			FROM activity_photos ap JOIN user_files uf
-				ON uf.id = ap.file_id AND uf.user_id = ap.user_id AND uf.status = 'active'
+				ON uf.id = ap.file_id AND uf.user_id = ap.user_id AND `+ActiveFileSQL+`
 			WHERE ap.user_id = $1 AND ap.clip_embedding IS NULL
 				AND COALESCE((SELECT enable_photo_clip_embedding FROM user_enrichment_settings WHERE user_id = $1), true)
 		), cleared AS (
@@ -609,7 +609,7 @@ func (db *DB) PhotosWithoutThumb(ctx context.Context) ([]ThumbnailBackfillRow, e
 		FROM user_files uf
 		WHERE uf.file_type = 'media'
 		  AND uf.parent_type = 'photo'
-		  AND uf.status = 'active'
+		  AND `+ActiveFileSQL+`
 		  AND NOT EXISTS (
 			SELECT 1 FROM user_files t
 			WHERE t.parent_type = uf.parent_type

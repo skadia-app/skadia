@@ -118,7 +118,7 @@ func TestStorageConfirmsUnmigratedInventory(t *testing.T) {
 	storageSQL(t, p, `ALTER TABLE user_files RENAME TO registered;
  CREATE TEMP SEQUENCE inventory_reads;
  CREATE TEMP VIEW user_files AS
- SELECT id, storage_path, file_type, updated_at, created_at, status, is_renaming,
+ SELECT id, user_id, storage_path, file_type, updated_at, created_at, status, is_renaming,
  CASE WHEN nextval('inventory_reads') = 1 THEN 's3' ELSE 'local' END AS storage_backend
  FROM registered;
  INSERT INTO registered (user_id,file_type,file_name,content_type,storage_backend,storage_path,size_bytes)

@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/activitytitle"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
@@ -206,7 +207,7 @@ func loadActivityFileRefreshRow(ctx context.Context, pool *pgxpool.Pool, userID,
 		FROM activities a
 		JOIN user_files uf ON uf.id = a.file_id
 		JOIN users u ON u.id = a.user_id
-		WHERE a.user_id = $1 AND uf.user_id = a.user_id AND uf.file_type = 'activity' AND uf.status = 'active' AND `
+		WHERE a.user_id = $1 AND uf.user_id = a.user_id AND uf.file_type = 'activity' AND ` + database.ActiveFileSQL + ` AND `
 
 	query := baseQuery + "a.id = $2"
 	arg := activityID

@@ -108,8 +108,13 @@ func runMigrateStorage(
 	batchSize, workers int,
 	cleanupSource bool,
 	scope migrateScope,
-) error {
+) (result error) {
 	sourceName := otherBackend(targetName)
+	defer func() {
+		if result != nil {
+			result = errors.Join(result, reportMigrationSource(ctx, pool, sourceName, scope, false))
+		}
+	}()
 
 	if workers > 1 {
 		fmt.Fprintf(os.Stderr, "WARNING: running %d migration workers in parallel; ensure the source backend, target backend, and database can handle the load\n", workers)
@@ -117,7 +122,10 @@ func runMigrateStorage(
 
 	// ── Dry-Run ──────────────────────────────────────────────────────────────
 	if dryRun {
-		return runDryRun(ctx, pool, source, target, sourceName, targetName, bucketFn, renderer, store, scope)
+		if err := runDryRun(ctx, pool, source, target, sourceName, targetName, bucketFn, renderer, store, scope); err != nil {
+			return err
+		}
+		return reportMigrationSource(ctx, pool, sourceName, scope, false)
 	}
 
 	// ── Set maintenance mode ──────────────────────────────────────────────────
@@ -162,7 +170,7 @@ func runMigrateStorage(
 	var grandTotal int64
 	_ = pool.QueryRow(ctx,
 		`SELECT COUNT(*) FROM user_files
-		 WHERE storage_backend = $1 AND status != 'purging'
+		 WHERE storage_backend = $1 AND `+AvailableFileSQL+`
 		   AND ($2::uuid IS NULL OR user_id = $2::uuid)`,
 		sourceName, scope.arg()).Scan(&grandTotal)
 
@@ -199,12 +207,8 @@ func runMigrateStorage(
 		return fmt.Errorf("migrate-storage: %d files failed — check logs", totalErrors)
 	}
 
-	// ── Cleanup-Source pass ────────────────────────────────────────────────────
-	if cleanupSource {
-		fmt.Fprintf(os.Stderr, "migrate-storage: starting source cleanup pass...\n")
-		if err := cleanupSourceFiles(ctx, pool, sourceName, scope); err != nil {
-			return fmt.Errorf("migrate-storage: cleanup-source: %w", err)
-		}
+	if err := reportMigrationSource(ctx, pool, sourceName, scope, cleanupSource); err != nil {
+		return err
 	}
 
 	success = true
@@ -227,7 +231,7 @@ func runDryRun(
 	err := pool.QueryRow(ctx,
 		`SELECT COUNT(*), COALESCE(SUM(size_bytes), 0)
 		 FROM user_files
-		 WHERE storage_backend = $1 AND status != 'purging'
+		 WHERE storage_backend = $1 AND `+AvailableFileSQL+`
 		   AND ($2::uuid IS NULL OR user_id = $2::uuid)`,
 		sourceName, scope.arg()).Scan(&count, &totalBytes)
 	if err != nil {
@@ -286,7 +290,7 @@ func fillNullHashes(
 		rows, err := pool.Query(ctx,
 			`SELECT id, file_type, storage_path
 			 FROM user_files
-			 WHERE storage_backend = $1 AND file_hash IS NULL AND status != 'purging'
+			 WHERE storage_backend = $1 AND file_hash IS NULL AND `+AvailableFileSQL+`
 			   AND ($3::uuid IS NULL OR user_id = $3::uuid)
 			 LIMIT $2`,
 			sourceName, batchSize, scope.arg())
@@ -335,7 +339,7 @@ func fillNullHashes(
 
 			hash := hex.EncodeToString(h.Sum(nil))
 			if _, err := pool.Exec(ctx,
-				`UPDATE user_files SET file_hash = $1 WHERE id = $2`,
+				`UPDATE user_files SET file_hash = $1 WHERE id = $2 AND `+AvailableFileSQL,
 				hash, rec.id); err != nil {
 				return fmt.Errorf("fillNullHashes: update row %s: %w", rec.id, err)
 			}
@@ -358,7 +362,7 @@ func fetchMigrateBatch(ctx context.Context, pool *pgxpool.Pool, sourceName strin
 		 file_name, size_bytes, COALESCE(file_hash, ''),
 		 COALESCE(parent_type, ''), parent_id, has_sidecar
 		 FROM user_files
-		 WHERE storage_backend = $1 AND status != 'purging'
+		 WHERE storage_backend = $1 AND `+AvailableFileSQL+`
 		   AND ($3::uuid IS NULL OR user_id = $3::uuid)
 		 ORDER BY size_bytes ASC
 		 LIMIT $2`,
@@ -546,14 +550,8 @@ func migrateFile(
 		finalHash = computedHash
 	}
 
-	if _, err := pool.Exec(ctx,
-		`UPDATE user_files SET storage_backend = $1, storage_path = $2, file_hash = $3, updated_at = NOW()
-		 WHERE id = $4`,
-		targetName, targetPath, finalHash, rec.ID); err != nil {
+	if err := updateMigrRecord(ctx, pool, rec.ID, targetName, targetPath, finalHash); err != nil {
 		cleanupMigrateTargetAfterFailure(ctx, pool, target, targetName, targetPath, targetOpts, rec.HasSidecar)
-		if isUniqueViolation(err) {
-			return fmt.Errorf("target registry path already exists for %s:%s: %w", targetName, targetPath, err)
-		}
 		return fmt.Errorf("update DB record: %w", err)
 	}
 
@@ -645,10 +643,13 @@ func computeTargetPath(
 }
 
 func updateMigrRecord(ctx context.Context, pool *pgxpool.Pool, id, targetName, targetPath, fileHash string) error {
-	_, err := pool.Exec(ctx,
+	tag, err := pool.Exec(ctx,
 		`UPDATE user_files SET storage_backend = $1, storage_path = $2, file_hash = $3, updated_at = NOW()
-		 WHERE id = $4`,
+		 WHERE id = $4 AND `+AvailableFileSQL,
 		targetName, targetPath, fileHash, id)
+	if err == nil && tag.RowsAffected() != 1 {
+		return errors.New("registration no longer available for migration")
+	}
 	if isUniqueViolation(err) {
 		return fmt.Errorf("target registry path already exists for %s:%s: %w", targetName, targetPath, err)
 	}
@@ -670,7 +671,7 @@ func validateDryRunFiles(
 		 file_name, size_bytes, COALESCE(file_hash, ''),
 		 COALESCE(parent_type, ''), parent_id, has_sidecar
 		 FROM user_files
-		 WHERE storage_backend = $1 AND status != 'purging'
+		 WHERE storage_backend = $1 AND `+AvailableFileSQL+`
 		   AND ($2::uuid IS NULL OR user_id = $2::uuid)
 		 ORDER BY size_bytes ASC`,
 		sourceName, scope.arg())
@@ -740,7 +741,7 @@ func dryRunTargetProbeFileTypes(ctx context.Context, pool *pgxpool.Pool, sourceN
 	rows, err := pool.Query(ctx,
 		`SELECT DISTINCT file_type
 		 FROM user_files
-		 WHERE storage_backend = $1 AND status != 'purging'
+		 WHERE storage_backend = $1 AND `+AvailableFileSQL+`
 		   AND ($2::uuid IS NULL OR user_id = $2::uuid)
 		 ORDER BY file_type`,
 		sourceName, scope.arg())
@@ -765,7 +766,7 @@ func dryRunTargetProbeFileTypes(ctx context.Context, pool *pgxpool.Pool, sourceN
 
 func validateDryRunPathOnlySidecars(ctx context.Context, pool *pgxpool.Pool, source, target StorageBackend, bucketFn func(string) string, scope migrateScope) (int64, error) {
 	var count int64
-	err := forEachPathOnlySidecar(ctx, pool, scope, nil, func(path string) error {
+	err := forEachPathOnlySidecar(ctx, pool, scope, nil, true, func(path string) error {
 		opts := migrBucketOpts(bucketFn, fusionCompanionFileType)
 		exists, err := source.Exists(ctx, path, opts)
 		if err != nil {
@@ -796,7 +797,7 @@ func validateDryRunPathOnlySidecars(ctx context.Context, pool *pgxpool.Pool, sou
 func migratePathOnlySidecars(ctx context.Context, pool *pgxpool.Pool, source, target StorageBackend, bucketFn func(string) string, scope migrateScope) (int64, error) {
 	var migrated int64
 	opts := migrBucketOpts(bucketFn, fusionCompanionFileType)
-	err := forEachPathOnlySidecar(ctx, pool, scope, nil, func(path string) error {
+	err := forEachPathOnlySidecar(ctx, pool, scope, nil, true, func(path string) error {
 		exists, err := source.Exists(ctx, path, opts)
 		if err != nil {
 			return fmt.Errorf("check path-only sidecar source %s: %w", path, err)
@@ -832,14 +833,15 @@ func migratePathOnlySidecars(ctx context.Context, pool *pgxpool.Pool, source, ta
 // forEachPathOnlySidecar calls fn with the sidecar path of every activity
 // without a file of its own, whether or not the sidecar exists. A list limits
 // it to these activities, nil does not.
-func forEachPathOnlySidecar(ctx context.Context, pool *pgxpool.Pool, scope migrateScope, activityIDs []string, fn func(path string) error) error {
+func forEachPathOnlySidecar(ctx context.Context, pool *pgxpool.Pool, scope migrateScope, activityIDs []string, migrating bool, fn func(path string) error) error {
 	rows, err := pool.Query(ctx,
 		`SELECT id::text, user_id::text
 		 FROM activities
 		 WHERE file_id IS NULL
 		   AND ($1::uuid IS NULL OR user_id = $1::uuid)
 		   AND ($2::uuid[] IS NULL OR id = ANY($2::uuid[]))
-		 ORDER BY user_id, id`, scope.arg(), activityIDs)
+		   AND (NOT $3 OR activities.user_id NOT IN (`+claimedAccountsSQL+`))
+		 ORDER BY user_id, id`, scope.arg(), activityIDs, migrating)
 	if err != nil {
 		return fmt.Errorf("list path-only sidecar candidates: %w", err)
 	}
@@ -1024,24 +1026,20 @@ func isUniqueViolation(err error) bool {
 	return false
 }
 
-// cleanupSourceFiles verifies all files have been migrated away from sourceName.
-// Physical deletion of objects must be done via the storage backend's own tooling
-// (e.g., `garage bucket purge` or `find /data/library -delete`) since the DB
-// records have already been updated to the target backend.
-func cleanupSourceFiles(ctx context.Context, pool *pgxpool.Pool, sourceName string, scope migrateScope) error {
-	var count int64
-	if err := pool.QueryRow(ctx,
-		`SELECT COUNT(*) FROM user_files
-		 WHERE storage_backend = $1 AND status != 'purging'
-		   AND ($2::uuid IS NULL OR user_id = $2::uuid)`,
-		sourceName, scope.arg()).Scan(&count); err != nil {
-		return fmt.Errorf("cleanup: count remaining: %w", err)
+// A claimed account can still have active and archived registrations.
+// Keep the original storage available until the purge has finished.
+func reportMigrationSource(ctx context.Context, pool *pgxpool.Pool, source string, scope migrateScope, cleanup bool) error {
+	var pending, remaining int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE NOT (`+AvailableFileSQL+`)), count(*)
+ FROM user_files WHERE storage_backend=$1 AND ($2::uuid IS NULL OR user_id=$2)`, source, scope.arg()).Scan(&pending, &remaining); err != nil {
+		return fmt.Errorf("migrate-storage: check source: %w", err)
 	}
-	if count > 0 {
-		fmt.Fprintf(os.Stderr, "cleanup-source: WARNING: %d files still registered on %s backend — migration may be incomplete\n", count, sourceName)
-	} else {
-		fmt.Fprintf(os.Stderr, "cleanup-source: all files migrated from %s backend\n", sourceName)
-		fmt.Fprintf(os.Stderr, "cleanup-source: physical objects can now be removed from %s using native tooling\n", sourceName)
+	if pending > 0 {
+		slog.Warn("migrate-storage: keep the original storage accessible until account deletion finishes", "backend", source, "files", pending)
+	} else if cleanup && remaining == 0 {
+		fmt.Fprintf(os.Stderr, "cleanup-source: physical objects can now be removed from %s using native tooling\n", source)
+	} else if cleanup {
+		fmt.Fprintf(os.Stderr, "cleanup-source: WARNING: %d files still registered on %s backend\n", remaining, source)
 	}
 	return nil
 }

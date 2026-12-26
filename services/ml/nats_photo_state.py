@@ -3,10 +3,12 @@
 import json
 from typing import Any
 
+from db import ACTIVE_FILE_SQL
+
 # Service-tier pool, like the existing catch-up: scans span accounts. Each work
 # query and write still binds the photo and source to the same explicit account.
 # Legacy activity-wide errors are retained, but cannot identify a failed photo.
-_PHOTO_STATE_QUERY = """
+_PHOTO_STATE_QUERY = f"""
 SELECT ap.id, ap.user_id, ap.file_id, ap.created_at,
        COALESCE(uf.content_type, ap.content_type) AS content_type,
        uf.storage_backend, uf.storage_path, uf.file_type, uf.size_bytes,
@@ -14,7 +16,7 @@ SELECT ap.id, ap.user_id, ap.file_id, ap.created_at,
        COALESCE(ues.video_clip_frames, 4) AS video_clip_frames,
        CASE
          WHEN ap.clip_embedding IS NOT NULL THEN 'succeeded'
-         WHEN uf.id IS NULL OR uf.status <> 'active'
+         WHEN uf.id IS NULL
            OR NOT COALESCE(ues.enable_photo_clip_embedding, true) THEN 'skipped'
          WHEN ap.clip_embedding_error IS NOT NULL
            AND ap.clip_embedding_error_file_id = ap.file_id
@@ -22,7 +24,7 @@ SELECT ap.id, ap.user_id, ap.file_id, ap.created_at,
          ELSE 'pending'
        END AS state
 FROM activity_photos ap
-LEFT JOIN user_files uf ON uf.id = ap.file_id AND uf.user_id = ap.user_id
+LEFT JOIN user_files uf ON uf.id = ap.file_id AND uf.user_id = ap.user_id AND {ACTIVE_FILE_SQL}
 LEFT JOIN user_enrichment_settings ues ON ues.user_id = ap.user_id
 """
 PHOTO_WORK = _PHOTO_STATE_QUERY + " WHERE ap.user_id = $1::uuid"
