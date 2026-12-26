@@ -1,3 +1,4 @@
+import { useSportColor } from '@/lib/globalSportSettings'
 import { useRef, useState, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useClickOutside } from '@/hooks/useClickOutside'
@@ -15,7 +16,7 @@ import {
   MoreVertical,
 } from 'lucide-react'
 import { deleteRoute, exportRouteGPX, type PlannedRoute } from '@/api/routes'
-import { sportLabel, sportColor } from '@/lib/sportTaxonomy'
+import { sportLabel } from '@/lib/sportTaxonomy'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { useToast } from '@/lib/toast'
 import { useModal } from '@/lib/modal'
@@ -166,6 +167,7 @@ interface RouteCardProps {
 }
 
 export default function RouteCard({ route, onDeleted }: RouteCardProps) {
+  const sportColor = useSportColor()
   const { t, i18n } = useTranslation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()

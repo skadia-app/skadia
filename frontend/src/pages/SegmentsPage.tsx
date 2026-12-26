@@ -17,6 +17,7 @@ import { getMe } from '@/api/auth'
 import { useModal } from '@/lib/modal'
 import { useToast } from '@/lib/toast'
 import { useActiveJobs } from '@/lib/useActiveJobs'
+import { segmentGroupColor } from '@/lib/sportGroupColors'
 import { useGlobalSportSettings } from '@/lib/globalSportSettings'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
@@ -204,7 +205,7 @@ export default function SegmentsPage() {
   const { openModal } = useModal()
   const { addToast } = useToast()
   const { isJobActiveForEntity } = useActiveJobs()
-  const { hideUnused } = useGlobalSportSettings()
+  const { hideUnused, getSportColor } = useGlobalSportSettings()
   const { data: capabilities } = useCapabilities()
   const [localPendingIds, setLocalPendingIds] = useState<Set<string>>(new Set())
   const [searchInput, setSearchInput] = useState(search)
@@ -1029,7 +1030,7 @@ export default function SegmentsPage() {
                   <svg
                     className={`w-5 h-5 flex-shrink-0 ${SPORT_GROUP_COLORS[segment.sport_group] ?? 'text-neutral-500'}`}
                     viewBox="0 0 24 24"
-                    fill="currentColor"
+                    fill={segmentGroupColor(segment.sport_group, getSportColor, 'currentColor')}
                   >
                     <path d={SPORT_GROUP_ICONS[segment.sport_group] ?? SPORT_GROUP_ICONS.generic} />
                   </svg>

@@ -3,12 +3,15 @@ import { useQuery } from '@tanstack/react-query'
 import * as maplibregl from '@/lib/maplibre'
 import { fetchSegments, type Segment } from '@/api/segments'
 import { segmentNamePopupHtml } from '@/components/map/SegmentsOverlay'
+import { useSportColor } from '@/lib/globalSportSettings'
+import { segmentGroupColor } from '@/lib/sportGroupColors'
 import { enforceRouteLayersOnTop } from '@/lib/mapRouteLayers'
 import type { MapRef } from './mapRef'
 
 // The toolbar shows segment starts and direction arrows. The separate
 // SegmentsOverlay component handles the filter panel's course geometry.
 export function useSegmentLayer(mapRef: MapRef, styleVersion: number, showSegments: boolean) {
+  const getSportColor = useSportColor()
   const [segmentBbox, setSegmentBbox] = useState<string>('')
   // Segments
   const { data: segmentRaw } = useQuery({
@@ -57,9 +60,9 @@ export function useSegmentLayer(mapRef: MapRef, styleVersion: number, showSegmen
     if (features.length === 0) return
 
     const SEGMENT_COLORS: Record<string, string> = {
-      bike: '#F97316',
+      bike: segmentGroupColor('bike', getSportColor, '#F97316'),
       foot: '#22C55E',
-      swim: '#06B6D4',
+      swim: segmentGroupColor('swim', getSportColor, '#06B6D4'),
       ski: '#3B82F6',
       paddle: '#3B82F6',
       generic: '#6B7280',
@@ -190,7 +193,7 @@ export function useSegmentLayer(mapRef: MapRef, styleVersion: number, showSegmen
       map.off('mouseleave', 'segments-lines', onLeave)
       onLeave()
     }
-  }, [showSegments, segmentData, styleVersion])
+  }, [showSegments, segmentData, styleVersion, getSportColor])
 
   // Update segment bbox on map move
   useEffect(() => {

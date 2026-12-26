@@ -1,3 +1,4 @@
+import { useSportColor } from '@/lib/globalSportSettings'
 // frontend/src/components/activity/useMetricColoring.ts
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as maplibregl from '@/lib/maplibre'
@@ -252,6 +253,7 @@ export function resolveEffectiveTrackBounds(
 }
 
 export function useMetricColoring(args: UseMetricColoringArgs): UseMetricColoringResult {
+  const sportColor = useSportColor()
   const { streams, activity, hasGps, zoomRange, map, highRateCoordinates, styleVersion } = args
 
   const [metric, setMetric] = useState<Metric>('sport')
@@ -377,9 +379,9 @@ export function useMetricColoring(args: UseMetricColoringArgs): UseMetricColorin
   const scale = useMemo<ScaleDefinition | null>(() => {
     if (!hasGps) return null
     return resolveScale(metric, motionProfile, streams, sportZones, effectiveMode, {
-      sportColor: sportChartColor(activity.sport_type),
+      sportColor: sportColor(activity.sport_type, sportChartColor(activity.sport_type)),
     })
-  }, [metric, motionProfile, streams, sportZones, effectiveMode, activity.sport_type, hasGps])
+  }, [metric, motionProfile, streams, sportZones, effectiveMode, activity.sport_type, hasGps, sportColor])
 
   // Viewport bounds tracking
   const [viewportBoundsKey, setViewportBoundsKey] = useState<string | null>(null)

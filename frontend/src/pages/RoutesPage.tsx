@@ -1,3 +1,4 @@
+import { useSportColor } from '@/lib/globalSportSettings'
 import { useState, useMemo, useCallback, useRef, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -65,17 +66,19 @@ function SportIcon({
   subType?: string | null
   className?: string
 }) {
+  const sportColor = useSportColor()
   const tuple = normalizeSportTuple(sportType, subType)
   const color =
     SPORT_TYPE_COLORS[tuple.subType ? `${tuple.sportType}:${tuple.subType}` : tuple.sportType] ??
     SPORT_TYPE_COLORS[tuple.sportType] ??
     'text-neutral-500'
   const cls = `${color} ${className ?? ''}`
+  const stroke = sportColor(tuple.sportType, 'currentColor')
 
   // Bike-family
   if (tuple.sportType === 'cycling') {
     return (
-      <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
+      <svg className={cls} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth={1.5}>
         <circle cx="5.5" cy="17.5" r="3.5" />
         <circle cx="18.5" cy="17.5" r="3.5" />
         <path
@@ -89,7 +92,7 @@ function SportIcon({
   // Run-family
   if (tuple.sportType === 'running') {
     return (
-      <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
+      <svg className={cls} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth={1.5}>
         <path
           strokeLinecap="round"
           strokeLinejoin="round"
@@ -101,7 +104,7 @@ function SportIcon({
   // Ski
   if (['skiing', 'cross_country_skiing'].includes(sportType)) {
     return (
-      <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
+      <svg className={cls} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth={1.5}>
         <path strokeLinecap="round" strokeLinejoin="round" d="M3 18l18-6M8 15l3-9 3 3 4-5" />
       </svg>
     )
@@ -109,7 +112,7 @@ function SportIcon({
   // Swimming
   if (sportType === 'swimming') {
     return (
-      <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
+      <svg className={cls} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth={1.5}>
         <path
           strokeLinecap="round"
           strokeLinejoin="round"
@@ -120,7 +123,7 @@ function SportIcon({
   }
   // Default: hiking/map pin
   return (
-    <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
+    <svg className={cls} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth={1.5}>
       <path strokeLinecap="round" strokeLinejoin="round" d="M15 10.5a3 3 0 11-6 0 3 3 0 016 0z" />
       <path
         strokeLinecap="round"

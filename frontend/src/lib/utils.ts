@@ -1,7 +1,7 @@
 import { clsx, type ClassValue } from 'clsx'
 import { twMerge } from 'tailwind-merge'
 import { fmtDuration } from '@/lib/format'
-export { sportColor, sportLabel } from '@/lib/sportTaxonomy'
+export { sportLabel } from '@/lib/sportTaxonomy'
 
 /** Backwards-compatible re-export — defaults to 'human' style (was the old utils.ts format). */
 export const formatDuration = (s: number) => fmtDuration(s, 'human')

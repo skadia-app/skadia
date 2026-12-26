@@ -1,7 +1,7 @@
+import { useSportColor } from '@/lib/globalSportSettings'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { StreamPoint } from '@/api/types'
-import { sportColor } from '@/lib/sportTaxonomy'
 
 interface Props {
   streams: StreamPoint[]
@@ -12,6 +12,7 @@ interface Props {
 }
 
 export function PiPMap({ streams, sportType, hoverIndex, visible, onClickScrollToMap }: Props) {
+  const sportColor = useSportColor()
   const { t } = useTranslation()
   const [dismissed, setDismissed] = useState(false)
 
@@ -68,7 +69,7 @@ export function PiPMap({ streams, sportType, hoverIndex, visible, onClickScrollT
     const polyline = coords.map(c => `${toX(c.lng)},${toY(c.lat)}`).join(' ')
 
     return { toX, toY, polyline, color: sportColor(sportType), width, height }
-  }, [coords, sportType])
+  }, [coords, sportType, sportColor])
 
   if (dismissed || !visible || !projection) return null
 

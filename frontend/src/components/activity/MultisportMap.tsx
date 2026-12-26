@@ -1,3 +1,4 @@
+import { useSportColor } from '@/lib/globalSportSettings'
 import { useRef, useEffect, useImperativeHandle, forwardRef, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Mountain } from 'lucide-react'
@@ -55,6 +56,10 @@ export const MultisportMap = forwardRef<MultisportMapHandle, Props>(function Mul
   { activityId, className, hoveredActivityId, summits = EMPTY_SUMMITS },
   ref,
 ) {
+  const sportColor = useSportColor()
+  const trackColor = (sport: string) => sportColor(sport, sportChartColor(sport))
+  const trackColorRef = useRef(trackColor)
+  trackColorRef.current = trackColor
   const { t } = useTranslation()
   const { formatDistanceCompact, formatElevation, options: unitOptions } = useUnitFormatters()
   const containerRef = useRef<HTMLDivElement>(null)
@@ -156,7 +161,7 @@ export const MultisportMap = forwardRef<MultisportMapHandle, Props>(function Mul
       featureIdsRef.current = []
       data.features.forEach((feature, i) => {
         const sourceId = `ms-track-${i}`
-        const color = sportChartColor(feature.properties.sport_type)
+        const color = trackColorRef.current(feature.properties.sport_type)
 
         if (!map.getSource(sourceId)) {
           map.addSource(sourceId, {
@@ -243,6 +248,17 @@ export const MultisportMap = forwardRef<MultisportMapHandle, Props>(function Mul
       map.remove()
     }
   }, [activityId, hasStyle])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !styleVersion) return
+    combinedDataRef.current?.features.forEach((feature, i) => {
+      const color = trackColorRef.current(feature.properties.sport_type)
+      for (const id of [`ms-track-${i}-line`, `ms-track-${i}-glow`]) {
+        if (map.getLayer(id)) map.setPaintProperty(id, 'line-color', color)
+      }
+    })
+  }, [sportColor, styleVersion])
 
   useEffect(() => {
     applyMapStyle(mapRef.current, resolvedStyle, resolvedStyleKey, appliedStyleKeyRef)

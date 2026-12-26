@@ -9,7 +9,9 @@ import GearAssignmentBlocked from '@/components/activity/GearAssignmentBlocked'
 import { useDuplicateNameDetails } from '@/components/gear/workshop/equipmentNames'
 import { fetchTags } from '@/api/tags'
 import { invalidateAfterCountingChange } from '@/lib/countingInvalidation'
-import { CATEGORIES, SPORT_DEFS, manualActivitySportOptions } from '@/lib/sportTaxonomy'
+import { useSportColor } from '@/lib/globalSportSettings'
+import { singleSportColor } from '@/lib/sportGroupColors'
+import { CATEGORIES, SPORT_DEFS, manualActivitySportOptions, sportsInCategory } from '@/lib/sportTaxonomy'
 import { localizeString, supportedLanguageFrom } from '@/i18n/localizedString'
 import { useUser } from '@/providers/UserProvider'
 import { useToast } from '@/lib/toast'
@@ -48,6 +50,7 @@ const FEEL_OPTIONS = [
 // ── Component ─────────────────────────────────────────────────────────────────
 
 export default function ManualActivityPage() {
+  const getSportColor = useSportColor()
   const { t, i18n } = useTranslation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -220,8 +223,10 @@ export default function ManualActivityPage() {
                   return (
                     <details key={cat.key} open={sports.some(s => s.sportType === sportType)}>
                       <summary
-                        className="flex cursor-pointer select-none items-center gap-2 px-3 py-2.5 text-sm font-medium text-neutral-700 transition-colors hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
-                        style={{ borderLeft: `3px solid ${cat.color}` }}
+                        className="flex cursor-pointer select-none items-center gap-2 border-l-[3px] px-3 py-2.5 text-sm font-medium text-neutral-700 transition-colors hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                        style={{
+                          borderLeftColor: singleSportColor(sportsInCategory(cat.key), getSportColor, cat.color),
+                        }}
                       >
                         <span className="flex-1">{localizeString(cat.labels, language) || cat.label}</span>
                         <svg

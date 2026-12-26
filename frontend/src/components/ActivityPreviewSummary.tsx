@@ -1,3 +1,4 @@
+import { useSportColor } from '@/lib/globalSportSettings'
 import { ExternalLink, MapPin } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
@@ -8,7 +9,6 @@ import { activityFacts, activityPlaceText } from '@/lib/activityFacts'
 import { displayActivityTitle } from '@/lib/activityTitle'
 import { fmtDateTime } from '@/lib/format'
 import { activitySportTuple, sportConflictTupleLabel } from '@/lib/sportConflict'
-import { sportColor } from '@/lib/sportTaxonomy'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
 interface ActivityPreviewSummaryProps {
@@ -21,6 +21,7 @@ interface ActivityPreviewSummaryProps {
 
 /** Tells which activity something is about: title, time, place, key figures and the shape of the track. */
 export function ActivityPreviewSummary({ activity, showSport, linked }: ActivityPreviewSummaryProps) {
+  const sportColor = useSportColor()
   const { t, i18n } = useTranslation()
   const units = useUnitFormatters()
   const title = displayActivityTitle(activity, t('activities.row.noTitle'))
