@@ -254,30 +254,14 @@ func (db *DB) validateTargetOverlayAccessScopeForSubject(ctx context.Context, ac
 			FROM object_access_scopes s
 			WHERE s.id = $1
 			  AND s.owner_kind = 'user'
-			  AND `+noDeletedAccountSQL("s.owner_user_id")+`
 			  AND (
 			      s.owner_user_id = $2::uuid
 			      OR (
 			          s.owner_user_id = NULLIF($3, '')::uuid
-			          AND EXISTS (
-			              SELECT 1
-			              FROM object_access_grants actor_grant
-			              WHERE actor_grant.access_scope_id = s.id
-			                AND actor_grant.permission = 'view'
-			                AND actor_grant.revoked_at IS NULL
-			                AND actor_grant.principal_kind = 'user'
-			                AND actor_grant.principal_user_id = $2::uuid
-			          )
+			          AND `+activeViewGrantSQL("s.id", userPrincipalSQL("$2::uuid"))+`
 			      )
 			  )
-			  AND s.revoked_at IS NULL
-			  AND EXISTS (
-			      SELECT 1
-			      FROM object_access_grants g
-			      WHERE g.access_scope_id = s.id
-			        AND g.permission = 'view'
-			        AND g.revoked_at IS NULL
-			  )
+			  AND `+openAccessScopeSQL("s", noDeletedAccountSQL("s.owner_user_id"), "")+`
 		)
 	`, *accessScopeID, strings.TrimSpace(actorUserID), strings.TrimSpace(ownerUserID)).Scan(&exists); err != nil {
 		return fmt.Errorf("validate target overlay access scope: %w", err)

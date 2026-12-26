@@ -209,17 +209,11 @@ func (db *DB) RevokeObjectAccessGrants(ctx context.Context, scopeID, ownerUserID
 	if tag.RowsAffected() != int64(len(grantIDs)) {
 		return ErrObjectAccessNotFound
 	}
-	var liveGrantCount int
-	if err := tx.QueryRow(ctx, `
-		SELECT COUNT(*)
-		FROM object_access_grants
-		WHERE access_scope_id = $1
-		  AND permission = 'view'
-		  AND revoked_at IS NULL
-	`, scopeID).Scan(&liveGrantCount); err != nil {
-		return fmt.Errorf("count live object access grants: %w", err)
+	var hasLiveGrant bool
+	if err := tx.QueryRow(ctx, `SELECT `+activeViewGrantSQL("$1", ""), scopeID).Scan(&hasLiveGrant); err != nil {
+		return fmt.Errorf("check live object access grants: %w", err)
 	}
-	if liveGrantCount == 0 {
+	if !hasLiveGrant {
 		if err := db.demoteSharedObjectsForScopeTx(ctx, tx, scopeID); err != nil {
 			return err
 		}
@@ -395,14 +389,7 @@ func validateObjectAccessScopeForShare(ctx context.Context, q rowQuerier, scopeI
 			WHERE s.id = $1
 			  AND s.owner_kind = 'user'
 			  AND s.owner_user_id = $2
-			  AND s.revoked_at IS NULL
-			  AND EXISTS (
-			      SELECT 1
-			      FROM object_access_grants g
-			      WHERE g.access_scope_id = s.id
-			        AND g.permission = 'view'
-			        AND g.revoked_at IS NULL
-			  )
+			  AND `+openAccessScopeSQL("s", "", "")+`
 		)
 	`, scopeID, ownerUserID).Scan(&exists); err != nil {
 		return fmt.Errorf("validate object access scope: %w", err)
@@ -422,18 +409,18 @@ func (db *DB) ResolveVisibleAccessScopes(ctx context.Context, viewerUserID strin
 
 	if strings.TrimSpace(viewerUserID) != "" {
 		args = append(args, viewerUserID)
-		clauses = append(clauses, fmt.Sprintf("(g.principal_kind = 'user' AND g.principal_user_id = $%d::uuid)", len(args)))
+		clauses = append(clauses, userPrincipalSQL(fmt.Sprintf("$%d::uuid", len(args))))
 	}
 	if linkTokenHash != nil && strings.TrimSpace(*linkTokenHash) != "" {
 		args = append(args, *linkTokenHash)
-		clauses = append(clauses, fmt.Sprintf("(g.principal_kind = 'link_token' AND g.link_token_hash = $%d)", len(args)))
+		clauses = append(clauses, fmt.Sprintf("(oag.principal_kind = 'link_token' AND oag.link_token_hash = $%d)", len(args)))
 	}
 	for _, ref := range dynamicRefs {
 		if ref.PrincipalKind == "" || ref.PrincipalRef == "" {
 			continue
 		}
 		args = append(args, ref.PrincipalKind, ref.PrincipalRef, ref.PrincipalSelectorHash)
-		clauses = append(clauses, fmt.Sprintf("(g.principal_kind = $%d AND g.principal_ref = $%d AND g.principal_selector_hash = $%d)", len(args)-2, len(args)-1, len(args)))
+		clauses = append(clauses, fmt.Sprintf("(oag.principal_kind = $%d AND oag.principal_ref = $%d AND oag.principal_selector_hash = $%d)", len(args)-2, len(args)-1, len(args)))
 	}
 	if len(clauses) == 0 {
 		return nil, nil
@@ -442,16 +429,7 @@ func (db *DB) ResolveVisibleAccessScopes(ctx context.Context, viewerUserID strin
 	rows, err := db.Pool.Query(ctx, `
 		SELECT s.id
 		FROM object_access_scopes s
-		WHERE s.revoked_at IS NULL
-		  AND `+keptForViewerSQL("$1::boolean", noDeletedAccountSQL("s.owner_user_id"))+`
-		  AND EXISTS (
-			SELECT 1
-			FROM object_access_grants g
-			WHERE g.access_scope_id = s.id
-			  AND g.permission = 'view'
-			  AND g.revoked_at IS NULL
-			  AND (`+strings.Join(clauses, " OR ")+`)
-		  )
+		WHERE `+openAccessScopeSQL("s", keptForViewerSQL("$1::boolean", noDeletedAccountSQL("s.owner_user_id")), strings.Join(clauses, " OR "))+`
 	`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("resolve visible access scopes: %w", err)
@@ -479,15 +457,50 @@ func viewGrantSQL(scopeExpr, userExpr, seesDeletedExpr string) string {
 	return fmt.Sprintf(`EXISTS (
 		SELECT 1
 		FROM object_access_scopes oas
-		JOIN object_access_grants oag ON oag.access_scope_id = oas.id
 		WHERE oas.id = %s
-		  AND oas.revoked_at IS NULL
-		  AND oag.revoked_at IS NULL
-		  AND oag.permission = 'view'
-		  AND oag.principal_kind = 'user'
-		  AND oag.principal_user_id = %s
 		  AND %s
-	)`, scopeExpr, userExpr, keptForViewerSQL(seesDeletedExpr, noDeletedAccountSQL("oas.owner_user_id")))
+	)`, scopeExpr, openAccessScopeSQL("oas",
+		keptForViewerSQL(seesDeletedExpr, noDeletedAccountSQL("oas.owner_user_id")), userPrincipalSQL(userExpr)))
+}
+
+// openAccessScopeSQL is the rule for a share that is in force, for the queries
+// of the application: the access scope behind alias is not revoked and has a
+// view grant that is not revoked. ownerKeptSQL adds what must hold for the
+// owner of the scope; readers pass the rule for deleted accounts, checks
+// limited to the owner's own scopes pass nothing. principalSQL narrows the
+// grant as in activeViewGrantSQL. Who owns the scope is for the caller to say.
+//
+// The restricted database roles get the same conditions from the view
+// skadia_view_grants (migration share_view_grants). A change of the rule
+// belongs in both.
+func openAccessScopeSQL(alias, ownerKeptSQL, principalSQL string) string {
+	sql := alias + ".revoked_at IS NULL"
+	if ownerKeptSQL != "" {
+		sql += " AND " + ownerKeptSQL
+	}
+	return sql + " AND " + activeViewGrantSQL(alias+".id", principalSQL)
+}
+
+// activeViewGrantSQL holds if the access scope has a view grant that is not
+// revoked. principalSQL, if not empty, limits it to the grants of the
+// principals it names; it refers to the grant as oag.
+func activeViewGrantSQL(scopeExpr, principalSQL string) string {
+	if principalSQL != "" {
+		principalSQL = " AND (" + principalSQL + ")"
+	}
+	return fmt.Sprintf(`EXISTS (
+		SELECT 1
+		FROM object_access_grants oag
+		WHERE oag.access_scope_id = %s
+		  AND oag.permission = 'view'
+		  AND oag.revoked_at IS NULL%s
+	)`, scopeExpr, principalSQL)
+}
+
+// userPrincipalSQL names the grants given to one account, for
+// activeViewGrantSQL.
+func userPrincipalSQL(userExpr string) string {
+	return fmt.Sprintf("(oag.principal_kind = 'user' AND oag.principal_user_id = %s)", userExpr)
 }
 
 func visibleSegmentAccessSQL(alias, userExpr, adminExpr string) string {

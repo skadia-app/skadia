@@ -58,6 +58,7 @@ var contentReadersWithoutRule = map[string]contentReaderClass{
 	"internal/database/segments_leaderboard.go:leaderboardSQL":                                 contentCheckedElsewhere,
 	"internal/database/checkpoint_courses.go:GetCheckpointCourseExportMetadata":                contentCheckedElsewhere,
 	"internal/database/target_collections.go:UpdateTargetCollection":                           contentCheckedElsewhere,
+	"internal/database/object_access.go:activeViewGrantSQL":                                    contentCheckedElsewhere,
 	"internal/database/target_overlays.go:validateTargetOverlayVersion":                        contentCheckedElsewhere,
 	"internal/database/target_overlays.go:CanManageTargetReports":                              contentCheckedElsewhere,
 	"internal/database/target_overlays.go:targetOverlaySubjectOwnerUserID":                     contentCheckedElsewhere,
