@@ -63,7 +63,7 @@ func TestMigration_DropUnusedTileFunctions_SQLStructure(t *testing.T) {
 }
 
 func TestMigration_DropUnusedTileFunctions_RoundTrip(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 	up, down := readDropUnusedTileFunctionsMigration(t)
 

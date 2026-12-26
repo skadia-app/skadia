@@ -13,6 +13,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/event"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
@@ -71,10 +72,26 @@ func TestFusionMergeAndRevertRefreshTrainingLoad(t *testing.T) {
 		}
 	}
 	body := fusionGearUsageJSON(t, FusionMergeRequest{Sources: []string{first, second}, FieldMap: map[string]string{"hr": first}})
+	interrupt := interruptFusionCleanup(t)
 	rr := request(h.FusionMerge, "/fusion-merge", "/fusion-merge", body, http.StatusCreated)
 	var merged fusionMergeResponse
 	if err := json.Unmarshal(rr.Body.Bytes(), &merged); err != nil {
 		t.Fatal(err)
+	}
+	// The merge marks the values that the work after the commit still has to
+	// compute, and each step clears its own once it has succeeded. Until then
+	// the load of a source counts.
+	computed := func() (done bool) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT enrichment_status <> 'pending' AND rule_unavailable_sources = '{}'
+			FROM activities WHERE id = $1`, merged.ID).Scan(&done); err != nil {
+			t.Fatal(err)
+		}
+		return done
+	}
+	interrupt(merged.ID)
+	if computed() {
+		t.Fatal("the merged activity was computed although its work was interrupted")
 	}
 	var mergedLoad float64
 	if err := pool.QueryRow(ctx, `SELECT COALESCE(computed_tss, 0) FROM activities WHERE id = $1`, merged.ID).Scan(&mergedLoad); err != nil {
@@ -84,6 +101,20 @@ func TestFusionMergeAndRevertRefreshTrainingLoad(t *testing.T) {
 		t.Fatalf("merged load = %.0f, fixture cannot show double counting", mergedLoad)
 	}
 	refreshed(mergedLoad)
+
+	h.postCommitFusionCleanup(ctx, fusionFinalizeParams{
+		userID: user, merged: &model.Activity{ID: merged.ID}, allSourceIDs: []string{first, second},
+	})
+	if !computed() {
+		t.Fatal("the work after the merge did not succeed")
+	}
+	if err := pool.QueryRow(ctx, `SELECT COALESCE(computed_tss, 0) FROM activities WHERE id = $1`, merged.ID).Scan(&mergedLoad); err != nil {
+		t.Fatal(err)
+	}
+	// The recordings have no measurements, so the result has no load of its own.
+	if got := storedTrainingLoad(t, pool, user); mergedLoad != 0 || got != 0 {
+		t.Fatalf("after the work of the merge: load = %.0f, stored load = %.0f, want 0", mergedLoad, got)
+	}
 
 	request(h.RevertFusion, "/activities/{id}/revert-fusion", "/activities/"+merged.ID+"/revert-fusion", "", http.StatusNoContent)
 	refreshed(100)

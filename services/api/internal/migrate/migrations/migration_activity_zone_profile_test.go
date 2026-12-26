@@ -13,7 +13,7 @@ import (
 func TestMigration_ActivityZoneProfile_RoundTrip(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, "activity_zone_profile")
 	ctx := t.Context()
-	tx, err := testdb.Open(t).Begin(ctx)
+	tx, err := testdb.OpenOwn(t).Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

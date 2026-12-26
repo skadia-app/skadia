@@ -66,7 +66,7 @@ func columnExists(t *testing.T, tx pgx.Tx, table, column string) bool {
 // the system base maps, the default on user layers, the URL guard, and the
 // down/up round trip.
 func TestMigration_MapLayersLabelsPeaks_SeedAndGuard(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 
 	want := map[string]bool{

@@ -284,7 +284,7 @@ func asTileServerRole(ctx context.Context, t *testing.T, tx pgx.Tx, tileServerRo
 }
 
 func TestMigration_TileServerRole_DirectTableAccessDenied(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 	tileServerRole := scopedTileRole(t, ctx, pool)
 
@@ -333,7 +333,7 @@ func TestMigration_TileServerRole_DirectTableAccessDenied(t *testing.T) {
 // temporary objects of the calling session cannot shadow the tables the
 // definer functions read.
 func TestMigration_TileServerRole_PerUserTilesThroughDefiner(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 	tileServerRole := scopedTileRole(t, ctx, pool)
 
@@ -513,7 +513,7 @@ func readTileFunctionState(ctx context.Context, t *testing.T, tx pgx.Tx, oid uin
 }
 
 func TestMigration_TileServerRole_DownRestoresAndUpReapplies(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 	upSQL, downSQL := findTileServerRoleMigrationFiles(t)
 

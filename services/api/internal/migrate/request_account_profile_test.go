@@ -44,7 +44,7 @@ func TestRequestAccountProfileRunnerRefusalAndRetry(t *testing.T) {
 		t.Fatal("finalize the account profile migration number before running database tests")
 	}
 
-	admin := testdb.Open(t)
+	admin := testdb.OpenOwn(t)
 	var suffix [6]byte
 	if _, err := rand.Read(suffix[:]); err != nil {
 		t.Fatal(err)

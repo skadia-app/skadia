@@ -48,7 +48,7 @@ func TestHealthRequestReadsRunnerRefusalAndRetry(t *testing.T) {
 		t.Fatal("finalize Health migration numbering before database tests")
 	}
 
-	admin := testdb.Open(t)
+	admin := testdb.OpenOwn(t)
 	// The wrapper has already migrated its ordinary stock database. Legacy
 	// bootstrap names must exist: this test must not leave new global roles.
 	var legacyReady bool

@@ -109,7 +109,7 @@ func TestJWTAuthKeepsClosedRequestOutOfErrorLog(t *testing.T) {
 }
 
 func TestJWTAuthReturnsServiceUnavailableWhenStateStoreUnavailable(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	db := &database.DB{Pool: pool}
 	secret := []byte(strings.Repeat("a", 32))
 	userID := uuid.NewString()

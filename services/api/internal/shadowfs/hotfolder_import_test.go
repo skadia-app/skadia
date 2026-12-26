@@ -17,7 +17,7 @@ func TestHotfolderFileClaimAcrossInstances(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	first := &database.DB{Pool: testdb.Open(t)}
-	second := &database.DB{Pool: testdb.Open(t)}
+	second := &database.DB{Pool: testdb.OpenOwn(t)}
 	const userID = "00000000-0000-0000-0000-000000000001"
 	path := filepath.Join(t.TempDir(), "example.fit")
 	other := filepath.Join(t.TempDir(), "example.fit")

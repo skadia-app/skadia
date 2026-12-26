@@ -31,7 +31,7 @@ func readSaddlesAsPassesMigration(t *testing.T) (up, down string) {
 // transaction, seeds saddles in the old summit category, applies it again and
 // checks POIs, geo tags, stops, the summit tiles and the down migration.
 func TestMigration_SaddlesAsPasses_Reclassifies(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 	up, down := readSaddlesAsPassesMigration(t)
 

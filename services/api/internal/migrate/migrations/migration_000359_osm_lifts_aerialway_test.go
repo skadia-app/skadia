@@ -11,7 +11,7 @@ import (
 // osm_lifts, that the column is nullable, and that re-applying the
 // up-migration is a no-op (IF NOT EXISTS guard).
 func TestMigration_OsmLiftsAerialway_AddsColumn(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 
 	// Drop the column if a prior test left it (this test runs against the

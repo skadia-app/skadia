@@ -345,7 +345,7 @@ func TestRunBackgroundJobRetentionSkipsWhileAnotherInstanceHoldsTheLock(t *testi
 // then, and a waiter that gives up with its context leaves nothing behind.
 func TestAcquireSessionAdvisoryLockWaitsAndReleases(t *testing.T) {
 	ctx := context.Background()
-	db := &DB{Pool: testdb.Open(t)}
+	db := &DB{Pool: testdb.OpenOwn(t)}
 	key := int64(uuid.New().ID())<<8 | 0x5a
 
 	unlock, err := db.AcquireSessionAdvisoryLock(ctx, key, "test")

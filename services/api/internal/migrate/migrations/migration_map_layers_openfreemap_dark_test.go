@@ -42,7 +42,7 @@ func readDarkMigrationSQL(t *testing.T, direction string) string {
 }
 
 func TestMigration_MapLayersOpenFreeMapDark_AndHTTPSLayers(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 
 	// 1. Verify migrated system 'dark' layer points to OpenFreeMap Dark vector style.

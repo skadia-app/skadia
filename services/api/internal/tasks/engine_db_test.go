@@ -639,6 +639,9 @@ func TestEngine_ReaperEndsMarkedRunAsShutdown(t *testing.T) {
 		t.Fatalf("schedule = %+v", s)
 	}
 	close(b.release)
+	// The late end of the old run locks the schedule for a moment, and a single
+	// pass skips a locked one.
+	waitFor(t, "end of the old run", func() bool { return a.localJob(jobID) == nil })
 	peer.claimPass(ctx)
 	b.waitStart(t)
 }

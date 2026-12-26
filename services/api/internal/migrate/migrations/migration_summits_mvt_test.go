@@ -302,7 +302,7 @@ func mvtFeatureProps(t *testing.T, tile []byte, layerName string) []map[string]a
 }
 
 func TestMigration_SummitsMvt_LiveMVT(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 
 	upPath, downPath := findSummitsMvtMigrationFiles(t)
@@ -485,7 +485,7 @@ func TestMigration_SummitsMvt_LiveMVT(t *testing.T) {
 // migrated database that every function tile source published by the tile
 // server resolves to an existing function that can serve a tile.
 func TestMigration_SummitsMvt_MartinFunctionSourcesCallable(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 
 	for name, src := range readMartinFunctionSources(t) {

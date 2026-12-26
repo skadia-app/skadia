@@ -12,7 +12,7 @@ import (
 )
 
 func TestMigration_GearLiftNetUsageTotals_RecomputesNetGearTotals(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 
 	sqlBytes, err := os.ReadFile("000360_gear_lift_net_usage_totals.up.sql")

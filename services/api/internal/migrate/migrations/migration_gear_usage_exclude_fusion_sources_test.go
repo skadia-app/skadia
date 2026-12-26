@@ -14,7 +14,7 @@ import (
 
 func TestMigration_GearUsageExcludeFusionSources_OwnerRoundTrip(t *testing.T) {
 	ctx := t.Context()
-	tx, err := testdb.Open(t).Begin(ctx)
+	tx, err := testdb.OpenOwn(t).Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +304,7 @@ func readGearFusionUsageMigrationSQL(t *testing.T, pattern string) string {
 
 func TestMigration_GearUsageExcludeFusionSources_VisibilityAndWindows(t *testing.T) {
 	ctx := t.Context()
-	tx, err := testdb.Open(t).Begin(ctx)
+	tx, err := testdb.OpenOwn(t).Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

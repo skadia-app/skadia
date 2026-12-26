@@ -29,7 +29,7 @@ func tryLock(t *testing.T, pool *pgxpool.Pool) *dbutil.SessionLock {
 }
 
 func TestTrySessionLock(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	lock := tryLock(t, pool)
 	if lock == nil {
 		t.Fatal("free lock not acquired")
@@ -98,7 +98,7 @@ func TestTrySessionLockClosesTheSessionAfterAFailedQuery(t *testing.T) {
 // A caller that tells a missing connection from a failed lock statement
 // relies on the marker error. The cause must stay visible next to it.
 func TestSessionLockReportsAMissingConnection(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	for name, take := range map[string]func(context.Context, *pgxpool.Pool, int64, string) (*dbutil.SessionLock, error){
@@ -118,7 +118,7 @@ func TestSessionLockReportsAMissingConnection(t *testing.T) {
 // A release that the server does not confirm is reported, and the session
 // that may still hold the lock does not go back to the pool.
 func TestUnlockReportsAnUnconfirmedRelease(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	lock := tryLock(t, pool)
 	if lock == nil {
 		t.Fatal("free lock not acquired")
@@ -210,13 +210,13 @@ func TestUnlockAfterTheCallerGaveUp(t *testing.T) {
 	if after == before {
 		t.Fatal("the session of the failed release serves the next caller")
 	}
-	testdb.WaitAdvisoryLockFree(t, testdb.Open(t), testLockKey)
+	testdb.WaitAdvisoryLockFree(t, testdb.OpenOwn(t), testLockKey)
 }
 
 // Held follows what the server lists for the session of the lock, not what
 // the caller once got.
 func TestSessionLockHeld(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	lock := tryLock(t, pool)
 	if lock == nil {
 		t.Fatal("free lock not acquired")
@@ -275,7 +275,7 @@ func TestSessionLockHeld(t *testing.T) {
 // Advisory locks are kept apart per database: a lock on the same key in
 // another database of the server is not a lock of this one.
 func TestAnySessionLockHeld(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	keys := []int64{testLockKey, -testLockKey}
 	anyHeld := func() bool {
 		t.Helper()
@@ -331,7 +331,7 @@ func TestAnySessionLockHeld(t *testing.T) {
 // The list of held keys contains the key of another session's lock for as
 // long as it is held.
 func TestHeldSessionLockKeysSQL(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	listed := func(key int64) bool {
 		t.Helper()
 		var found bool
@@ -366,7 +366,7 @@ func TestHeldSessionLockKeysSQL(t *testing.T) {
 // The work that a lock protects runs on its connection, so it must fail as
 // soon as the session is gone and the lock is free for others.
 func TestSessionLockEndsWithItsSession(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	lock := tryLock(t, pool)
 	if lock == nil {
 		t.Fatal("free lock not acquired")
@@ -401,7 +401,7 @@ func TestSessionLockEndsWithItsSession(t *testing.T) {
 }
 
 func TestWaitSessionLock(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	holder := tryLock(t, pool)
 	if holder == nil {
 		t.Fatal("free lock not acquired")
@@ -508,7 +508,7 @@ func TestTrySessionLockWithin(t *testing.T) {
 	}
 
 	t.Run("free", func(t *testing.T) {
-		pool := testdb.Open(t)
+		pool := testdb.OpenOwn(t)
 		lock, err := dbutil.TrySessionLockWithin(ctx, pool, testLockKey, "test", within(0))
 		if err != nil {
 			t.Fatal(err)
@@ -517,7 +517,7 @@ func TestTrySessionLockWithin(t *testing.T) {
 	})
 
 	t.Run("released during the wait", func(t *testing.T) {
-		pool := testdb.Open(t)
+		pool := testdb.OpenOwn(t)
 		holder := tryLock(t, pool)
 		if holder == nil {
 			t.Fatal("holder got no lock")
@@ -555,7 +555,7 @@ func TestTrySessionLockWithin(t *testing.T) {
 	})
 
 	t.Run("kept by another session", func(t *testing.T) {
-		pool := testdb.Open(t)
+		pool := testdb.OpenOwn(t)
 		holder := tryLock(t, pool)
 		if holder == nil {
 			t.Fatal("holder got no lock")

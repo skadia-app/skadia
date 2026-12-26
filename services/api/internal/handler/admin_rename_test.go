@@ -166,6 +166,7 @@ func TestAdminRenameBulkAdvisoryLockSerializes(t *testing.T) {
 		t.Fatalf("acquire conn: %v", err)
 	}
 	defer conn.Release()
+	defer conn.Exec(ctx, `SELECT pg_advisory_unlock_all()`) //nolint:errcheck
 
 	var locked bool
 	if err := conn.QueryRow(ctx,
@@ -189,10 +190,6 @@ func TestAdminRenameBulkAdvisoryLockSerializes(t *testing.T) {
 		t.Fatalf("expected bulk_rename_in_progress, got %q", resp["status"])
 	}
 
-	// Release the lock so subsequent callers can acquire.
-	if _, err := conn.Exec(ctx, `SELECT pg_advisory_unlock($1)`, bulkRenameAdvisoryLockKey); err != nil {
-		t.Fatalf("unlock: %v", err)
-	}
 	_ = userID
 }
 

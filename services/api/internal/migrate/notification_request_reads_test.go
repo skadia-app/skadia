@@ -52,7 +52,7 @@ func TestNotificationRequestReadsRunnerRefusalAndRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	admin := testdb.Open(t)
+	admin := testdb.OpenOwn(t)
 	var suffix [6]byte
 	if _, err := rand.Read(suffix[:]); err != nil {
 		t.Fatal(err)

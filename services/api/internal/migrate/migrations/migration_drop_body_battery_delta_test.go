@@ -13,7 +13,7 @@ import (
 
 // Most stored samples are compressed when the column goes.
 func TestMigration_DropBodyBatteryDelta_KeepsCompressedSamples(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := t.Context()
 	read := func(direction string) string {
 		files, err := filepath.Glob("*_drop_body_battery_delta." + direction + ".sql")

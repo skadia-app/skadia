@@ -32,7 +32,7 @@ const routeRequestReadsOtherRoles = `
 func TestMigration_RouteRequestReads_RoundTrip(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, "route_request_reads")
 	ctx := t.Context()
-	tx, err := testdb.Open(t).Begin(ctx)
+	tx, err := testdb.OpenOwn(t).Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +226,7 @@ func TestMigration_RouteRequestReads_EveryRefusalHasAHint(t *testing.T) {
 
 func TestMigration_RouteRequestReads_RefusesOtherStartingStates(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, "route_request_reads")
-	fixture := testdb.Open(t)
+	fixture := testdb.OpenOwn(t)
 	var request string
 	if err := fixture.QueryRow(t.Context(), `SELECT public.skadia_db_role('skadia_request')::text`).Scan(&request); err != nil {
 		t.Fatal(err)
@@ -294,7 +294,7 @@ func TestMigration_RouteRequestReads_RefusesOtherStartingStates(t *testing.T) {
 
 func TestMigration_RouteRequestReads_RollbackRefusesChanges(t *testing.T) {
 	_, down := migrationSQLFilesByTopic(t, "route_request_reads")
-	fixture := testdb.Open(t)
+	fixture := testdb.OpenOwn(t)
 	var request string
 	if err := fixture.QueryRow(t.Context(), `SELECT public.skadia_db_role('skadia_request')::text`).Scan(&request); err != nil {
 		t.Fatal(err)
@@ -336,7 +336,7 @@ func TestMigration_RouteRequestReads_RollbackRefusesChanges(t *testing.T) {
 // that reaches no rows is not affected.
 func TestMigration_RouteRequestReads_KeepsHarmlessPhotoGrants(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, "route_request_reads")
-	fixture := testdb.Open(t)
+	fixture := testdb.OpenOwn(t)
 	other := pgx.Identifier{"synthetic_route_other_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]}.Sanitize()
 	for name, c := range map[string]struct{ setup, kept string }{
 		"reader that bypasses row security": {
@@ -378,7 +378,7 @@ func TestMigration_RouteRequestReads_KeepsHarmlessPhotoGrants(t *testing.T) {
 func TestMigration_RouteRequestReads_KeepsOtherReaderOfRoutes(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, "route_request_reads")
 	ctx := t.Context()
-	tx, err := testdb.Open(t).Begin(ctx)
+	tx, err := testdb.OpenOwn(t).Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -436,7 +436,7 @@ func TestMigration_RouteRequestReads_KeepsOtherReaderOfRoutes(t *testing.T) {
 func TestMigration_RouteRequestReads_OrdinaryOwner(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, "route_request_reads")
 	ctx := t.Context()
-	tx, err := testdb.Open(t).Begin(ctx)
+	tx, err := testdb.OpenOwn(t).Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -525,7 +525,7 @@ func TestMigration_RouteRequestReads_OrdinaryOwner(t *testing.T) {
 // upgrade and roll back again afterwards.
 func TestMigration_RouteRequestReads_UndoByHandAsHinted(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, "route_request_reads")
-	fixture := testdb.Open(t)
+	fixture := testdb.OpenOwn(t)
 	var request string
 	if err := fixture.QueryRow(t.Context(), `SELECT public.skadia_db_role('skadia_request')::text`).Scan(&request); err != nil {
 		t.Fatal(err)
@@ -592,7 +592,7 @@ func TestMigration_RouteRequestReads_UndoByHandAsHinted(t *testing.T) {
 // stops it like an added one, and the hint covers both.
 func TestMigration_RouteRequestReads_RollbackRefusesRemovedPhotoGrant(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, "route_request_reads")
-	tx, err := testdb.Open(t).Begin(t.Context())
+	tx, err := testdb.OpenOwn(t).Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

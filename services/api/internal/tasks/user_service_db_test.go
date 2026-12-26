@@ -265,7 +265,7 @@ func TestUserService_ConcurrentCreatesRespectLimit(t *testing.T) {
 	env := newEngineTestEnv(t)
 	def := env.registerUserTask("race", noop)
 	a := env.engine("a")
-	b, err := New(testdb.Open(t), Config{WorkerID: env.prefix + "-b", Catalog: env.cat, Settings: env.set}, Hooks{})
+	b, err := New(testdb.OpenOwn(t), Config{WorkerID: env.prefix + "-b", Catalog: env.cat, Settings: env.set}, Hooks{})
 	if err != nil {
 		t.Fatal(err)
 	}

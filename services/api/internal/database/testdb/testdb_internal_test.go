@@ -3,6 +3,7 @@ package testdb
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestBuildReadonlyDSNRewritesCredentialsAndStripsQueryCreds(t *testing.T) {
@@ -37,5 +38,76 @@ func TestBuildReadonlyDSNRejectsNonURIDSN(t *testing.T) {
 	)
 	if err == nil || !strings.Contains(err.Error(), "URI scheme") {
 		t.Fatalf("expected URI scheme error for libpq key-value DSN, got %v", err)
+	}
+}
+
+func TestWaitReleasedCountsHeldConnections(t *testing.T) {
+	pool := OpenOwn(t)
+	conn, err := pool.Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	if held := waitReleased(pool, 1, 0); held != 0 {
+		t.Errorf("%d connections counted next to one held before", held)
+	}
+	if held := waitReleased(pool, 0, 0); held != 1 {
+		t.Errorf("%d connections counted, want the one held", held)
+	}
+	time.AfterFunc(20*time.Millisecond, conn.Release)
+	if held := waitReleased(pool, 0, 10*time.Second); held != 0 {
+		t.Errorf("%d connections counted after the release", held)
+	}
+}
+
+// recordingTB collects the cleanups and errors of a test that must fail.
+type recordingTB struct {
+	testing.TB
+	cleanups []func()
+	errors   int
+}
+
+func (r *recordingTB) Cleanup(f func())      { r.cleanups = append(r.cleanups, f) }
+func (r *recordingTB) Errorf(string, ...any) { r.errors++ }
+
+func TestWatchReleasedFailsATestThatKeepsAConnection(t *testing.T) {
+	pool := OpenOwn(t)
+	surrounding, err := pool.Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer surrounding.Release()
+	for _, keeps := range []bool{false, true} {
+		rec := &recordingTB{TB: t}
+		watchReleased(rec, pool, 0)
+		watchReleased(rec, pool, 0)
+		if len(rec.cleanups) != 1 {
+			t.Fatalf("%d cleanups registered, want one", len(rec.cleanups))
+		}
+		if keeps {
+			conn, err := pool.Acquire(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Release()
+		}
+		rec.cleanups[0]()
+		if failed := rec.errors > 0; failed != keeps {
+			t.Errorf("test that keeps a connection = %v: failed = %v", keeps, failed)
+		}
+	}
+}
+
+// Without the wait a test could keep connections of the shared pool unnoticed.
+func TestOpenWaitsOncePerTest(t *testing.T) {
+	rec := &recordingTB{TB: t}
+	Open(rec)
+	Open(rec)
+	if len(rec.cleanups) != 1 {
+		t.Fatalf("two calls of Open registered %d cleanups, want 1", len(rec.cleanups))
+	}
+	rec.cleanups[0]()
+	if rec.errors != 0 {
+		t.Errorf("a test that keeps no connection failed %d times", rec.errors)
 	}
 }

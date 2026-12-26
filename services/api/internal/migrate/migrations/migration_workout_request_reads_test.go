@@ -12,7 +12,7 @@ import (
 func TestMigration_WorkoutRequestReads_RoundTrip(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, "workout_request_reads")
 	ctx := t.Context()
-	tx, err := testdb.Open(t).Begin(ctx)
+	tx, err := testdb.OpenOwn(t).Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestMigration_WorkoutRequestReads_RoundTrip(t *testing.T) {
 
 func TestMigration_WorkoutRequestReads_PreservesExistingGrant(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, "workout_request_reads")
-	tx, err := testdb.Open(t).Begin(t.Context())
+	tx, err := testdb.OpenOwn(t).Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestMigration_WorkoutRequestReads_PreservesExistingGrant(t *testing.T) {
 
 func TestMigration_WorkoutRequestReads_PreservesChangedPolicy(t *testing.T) {
 	_, down := migrationSQLFilesByTopic(t, "workout_request_reads")
-	tx, err := testdb.Open(t).Begin(t.Context())
+	tx, err := testdb.OpenOwn(t).Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestMigration_WorkoutRequestReads_RequiresLegacyReads(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
-			tx, err := testdb.Open(t).Begin(ctx)
+			tx, err := testdb.OpenOwn(t).Begin(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -199,7 +199,7 @@ func TestMigration_WorkoutRequestReads_RequiresLegacyReads(t *testing.T) {
 func TestMigration_WorkoutRequestReads_PreservesLegacyDeny(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, "workout_request_reads")
 	ctx := t.Context()
-	tx, err := testdb.Open(t).Begin(ctx)
+	tx, err := testdb.OpenOwn(t).Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +240,7 @@ func TestMigration_WorkoutRequestReads_RejectsStepRollbackDrift(t *testing.T) {
 	} {
 		t.Run(change, func(t *testing.T) {
 			ctx := t.Context()
-			tx, err := testdb.Open(t).Begin(ctx)
+			tx, err := testdb.OpenOwn(t).Begin(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -318,7 +318,7 @@ func TestMigration_WorkoutRequestReads_PreservesChangedColumnGrant(t *testing.T)
 	} {
 		t.Run(tc.table, func(t *testing.T) {
 			ctx := t.Context()
-			tx, err := testdb.Open(t).Begin(ctx)
+			tx, err := testdb.OpenOwn(t).Begin(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}

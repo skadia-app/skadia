@@ -19,9 +19,7 @@ var testOutboxSecrets = secretstoretest.Ring(1)
 
 func testMailDB(t *testing.T) *database.DB {
 	t.Helper()
-	pool := testdb.Open(t)
-	t.Cleanup(pool.Close)
-	return &database.DB{Pool: pool}
+	return &database.DB{Pool: testdb.Open(t)}
 }
 
 func cleanupMailTables(t *testing.T, db *database.DB) {

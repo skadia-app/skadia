@@ -13,7 +13,7 @@ import (
 // only with its servers and for maps the server loads, and that the migration can
 // be undone and applied again.
 func TestMigration_MapLayersAuth_ConstraintsAndRoundTrip(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 	tx, err := pool.Begin(ctx)
 	if err != nil {

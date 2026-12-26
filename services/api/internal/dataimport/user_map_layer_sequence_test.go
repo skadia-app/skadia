@@ -5,11 +5,12 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 func TestRestoreOwnMapLayerAfterExplicitLegacyID(t *testing.T) {
-	pool := testDB(t)
+	pool := testdb.OpenOwn(t)
 	conn, err := pool.Acquire(t.Context())
 	if err != nil {
 		t.Fatal(err)
