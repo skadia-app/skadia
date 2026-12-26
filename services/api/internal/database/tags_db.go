@@ -265,6 +265,32 @@ func (db *DB) CreateTagTx(ctx context.Context, q Querier, userID, name, color, t
 	return &t, nil
 }
 
+// $1 is the tag and $2 the owner. Count recordings, including each linked
+// member of a group, without consulting the denormalized name list.
+const directTagAssignmentsSQL = `(
+	SELECT COUNT(*) FROM activity_tags at
+	JOIN activities a ON a.id = at.activity_id AND a.user_id = $2
+	WHERE at.tag_id = $1)`
+
+// TagUpdateTarget reads only the information needed for a proposed change.
+// During a write the caller holds the lifecycle lock. Do not lock the tag
+// here: UpdateTagTx must lock affected activities first for a rename.
+func TagUpdateTarget(ctx context.Context, q Querier, tagID, userID string, location bool) (name string, assignments int, err error) {
+	var system bool
+	err = q.QueryRow(ctx, `SELECT name, is_system, CASE WHEN $3 THEN `+directTagAssignmentsSQL+` ELSE 0 END
+		FROM tags WHERE id = $1 AND user_id = $2`, tagID, userID, location).Scan(&name, &system, &assignments)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", 0, ErrNotFound
+	}
+	if err != nil {
+		return "", 0, fmt.Errorf("read tag update target: %w", err)
+	}
+	if location && system {
+		return "", 0, ErrSystemTagFieldImmutable
+	}
+	return name, assignments, nil
+}
+
 // UpdateTag updates an existing tag inside a transaction serialized by the
 // per-user tag/automation lifecycle lock and deadlock-free lock ordering
 // (activities before tags).

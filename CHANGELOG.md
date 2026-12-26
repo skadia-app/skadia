@@ -73,6 +73,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
+- The chat assistant asks you to confirm a location change or removal for a tag linked to activities, even when automatic confirmation is on. If the first activity is linked while the request is open, ask again to review the change.
 - Map imports can run faster and use less temporary database space when the file fits in memory. The in-memory mode accounts for container limits and database buffers, reserves 2 GiB and sets a hard limit on the importer’s data allocations. If it runs out of memory, the import retries once using database storage. Cancelling the job stops either mode.
 - When a map feature is tagged as both a road and a ferry, importing both categories keeps the ferry.
 - On a segment page you choose one sport and one direction for your rides and the trend, and each choice shows how many times you have. Directions are called uphill and downhill if the segment has such an elevation profile, otherwise course direction and opposite direction. If your times cannot be loaded, the page says so and offers to try again.

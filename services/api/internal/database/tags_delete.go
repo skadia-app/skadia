@@ -162,10 +162,7 @@ func (db *DB) GetTagDeleteImpact(ctx context.Context, userID, tagID string) (*Ta
 	err = tx.QueryRow(ctx, `
 		SELECT
 			EXISTS (SELECT 1 FROM tags WHERE id = $1 AND user_id = $2) AS owned,
-			(SELECT COUNT(*)
-			 FROM activity_tags at
-			 JOIN activities a ON a.id = at.activity_id AND a.user_id = $2
-			 WHERE at.tag_id = $1) AS activity_assignments,
+			`+directTagAssignmentsSQL+` AS activity_assignments,
 			EXISTS (
 			 SELECT 1
 			 FROM tag_zones tz

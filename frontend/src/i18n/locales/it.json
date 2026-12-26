@@ -10774,7 +10774,7 @@
         "failed": "Impossibile salvare l’impostazione."
       },
       "autoReasons": {
-        "sensitive_action": "Questa regola contiene azioni sensibili. Conferma la modifica manualmente.",
+        "sensitive_action": "Conferma la modifica manualmente.",
         "model_not_trusted": "La conferma automatica non è attivata per questo modello.",
         "instance_limit": "Ti viene chiesto perché questa istanza non consente modifiche automatiche.",
         "foreign_content": "Ti viene chiesto perché in questa sessione l’assistente ha letto testi di terzi (per esempio da documenti, foto o mappe). Per questo chiede per ogni modifica fino alla fine della sessione.",

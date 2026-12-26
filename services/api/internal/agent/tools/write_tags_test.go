@@ -242,7 +242,7 @@ func TestTagWriteToolColorsUseTheTagAPICheck(t *testing.T) {
 	if in.Color != "#aabbcc" || in.TextColor != "#FFFFFF" {
 		t.Fatalf("create colors = %q %q, want #aabbcc #FFFFFF", in.Color, in.TextColor)
 	}
-	up, err := decodeUpdateTagArgs([]byte(`{"tag_id":"synthetic","fields":{"text_color":"#0f0"}}`))
+	up, err := decodeUpdateTagArgs([]byte(`{"tag_id":"00000000-0000-4000-8000-0000000000ab","fields":{"text_color":"#0f0"}}`))
 	if err != nil {
 		t.Fatalf("update args: %v", err)
 	}
@@ -250,7 +250,7 @@ func TestTagWriteToolColorsUseTheTagAPICheck(t *testing.T) {
 		t.Fatalf("update colors = %v %v, want unchanged color and text_color #00ff00", up.Fields.Color, up.Fields.TextColor)
 	}
 	// An empty color leaves the stored color unchanged, as in the tag API.
-	up, err = decodeUpdateTagArgs([]byte(`{"tag_id":"synthetic","fields":{"name":"Renamed","color":"","text_color":" "}}`))
+	up, err = decodeUpdateTagArgs([]byte(`{"tag_id":"00000000-0000-4000-8000-0000000000ab","fields":{"name":"Renamed","color":"","text_color":" "}}`))
 	if err != nil {
 		t.Fatalf("update args with empty colors: %v", err)
 	}
@@ -261,8 +261,8 @@ func TestTagWriteToolColorsUseTheTagAPICheck(t *testing.T) {
 		t.Fatalf("updated fields = %q, want name", got)
 	}
 	for _, args := range []string{
-		`{"tag_id":"synthetic","fields":{"color":"red;background-image:url(https://example.invalid/x)"}}`,
-		`{"tag_id":"synthetic","fields":{"text_color":"#12345"}}`,
+		`{"tag_id":"00000000-0000-4000-8000-0000000000ab","fields":{"color":"red;background-image:url(https://example.invalid/x)"}}`,
+		`{"tag_id":"00000000-0000-4000-8000-0000000000ab","fields":{"text_color":"#12345"}}`,
 	} {
 		if _, err := decodeUpdateTagArgs([]byte(args)); err == nil || !strings.Contains(err.Error(), "must be a hex color") {
 			t.Errorf("update %s: err = %v, want color validation", args, err)

@@ -10774,7 +10774,7 @@
         "failed": "Die Einstellung konnte nicht gespeichert werden."
       },
       "autoReasons": {
-        "sensitive_action": "Diese Regel enthält sensible Aktionen. Bestätige die Änderung von Hand.",
+        "sensitive_action": "Bestätige die Änderung von Hand.",
         "model_not_trusted": "Automatische Bestätigung ist für dieses Modell nicht eingeschaltet.",
         "instance_limit": "Du wirst gefragt, weil diese Instanz keine automatischen Änderungen erlaubt.",
         "foreign_content": "Du wirst gefragt, weil der Assistent in dieser Sitzung Texte von Dritten gelesen hat (zum Beispiel aus Dokumenten, Fotos oder Karten). Bis zum Ende der Sitzung fragt er deshalb bei jeder Änderung nach.",

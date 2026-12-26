@@ -35,6 +35,7 @@ var updateTagInputSchema = json.RawMessage(`{
   "type": "object",
   "properties": {
     "tag_id": {"type": "string", "minLength": 1},
+    "prepared_assignments": {"type": "integer", "description": "Set by the server. Omit this field."},
     "fields": {
       "type": "object",
       "properties": {
@@ -103,6 +104,7 @@ func UpdateTagTool() *Tool {
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
+		PrepareWrite:         prepareUpdateTag,
 		SummaryForUser:       summarizeUpdateTag,
 		SummaryParams:        []string{"fields", "tag"},
 		ExecuteWrite:         executeUpdateTag,
@@ -138,15 +140,16 @@ type createTagArgs struct {
 }
 
 type updateTagArgs struct {
-	TagID  string `json:"tag_id"`
-	Fields struct {
+	PreparedAssignments json.RawMessage `json:"prepared_assignments"`
+	TagID               string          `json:"tag_id"`
+	Fields              struct {
 		Name            *string         `json:"name"`
 		Color           *string         `json:"color"`
 		TextColor       *string         `json:"text_color"`
 		Description     *string         `json:"description"`
 		Conditions      json.RawMessage `json:"conditions,omitempty"`
 		ConditionGroups json.RawMessage `json:"condition_groups,omitempty"`
-		ConditionsLogic *string         `json:"conditions_logic,omitempty"`
+		ConditionsLogic *string         `json:"conditions_logic"`
 		Lat             json.RawMessage `json:"lat"`
 		Lng             json.RawMessage `json:"lng"`
 	} `json:"fields"`
@@ -168,6 +171,19 @@ func executeCreateTag(ctx context.Context, deps *WriteExecutionDeps, userID stri
 	return map[string]any{"affected_id": tag.ID, "tag_id": tag.ID, "status": "ok"}, nil
 }
 
+// tagUpdateError gives the assistant the same fixed reasons during preparation
+// and execution.
+func tagUpdateError(err error) error {
+	switch {
+	case errors.Is(err, database.ErrNotFound):
+		return fmt.Errorf("FORBIDDEN")
+	case errors.Is(err, database.ErrSystemTagFieldImmutable):
+		return agent.ToolInputError(database.ErrSystemTagFieldImmutable.Error())
+	default:
+		return err
+	}
+}
+
 func executeUpdateTag(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
 	in, err := decodeUpdateTagArgs(args)
 	if err != nil {
@@ -177,6 +193,23 @@ func executeUpdateTag(ctx context.Context, deps *WriteExecutionDeps, userID stri
 	if err != nil {
 		return nil, err
 	}
+	if locationPresent {
+		var prepared *int
+		if json.Unmarshal(in.PreparedAssignments, &prepared) != nil || prepared == nil || *prepared < 0 {
+			return nil, agent.ToolInputError("Location change needs a new request.")
+		}
+		// Acquire the same transaction lock as UpdateTagTx before counting.
+		if err := database.LockUserTagAutomationLifecycleTx(ctx, deps.Tx, userID); err != nil {
+			return nil, err
+		}
+		_, current, err := database.TagUpdateTarget(ctx, deps.Tx, in.TagID, userID, true)
+		if err != nil {
+			return nil, tagUpdateError(err)
+		}
+		if *prepared == 0 && current > 0 {
+			return nil, agent.ToolInputError("Tag now has linked activities. Ask for a new request.")
+		}
+	}
 	conditions, conditionGroups := rawPointerBytes(in.Fields.Conditions), rawPointerBytes(in.Fields.ConditionGroups)
 	var isAuto *bool
 	if conditions != nil && bytes.Equal(bytes.TrimSpace(*conditions), []byte("null")) {
@@ -185,7 +218,7 @@ func executeUpdateTag(ctx context.Context, deps *WriteExecutionDeps, userID stri
 	}
 	tag, err := deps.DB.UpdateTagTx(ctx, deps.Tx, in.TagID, userID, trimmedStringValue(in.Fields.Name), tagColorValue(in.Fields.Color), tagColorValue(in.Fields.TextColor), isAuto, conditions, conditionGroups, in.Fields.ConditionsLogic, in.Fields.Description, lat, lng, locationPresent)
 	if err != nil {
-		return nil, err
+		return nil, tagUpdateError(err)
 	}
 	if tag == nil {
 		return nil, fmt.Errorf("FORBIDDEN")
@@ -251,21 +284,45 @@ func summarizeCreateTag(_ context.Context, _ *Deps, _ string, args json.RawMessa
 }
 
 func summarizeUpdateTag(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
+	prepared, err := prepareUpdateTag(ctx, deps, userID, args)
+	if err != nil {
+		return WriteSummary{}, err
+	}
+	return WriteSummary{Text: prepared.Summary, Params: prepared.SummaryParams}, nil
+}
+
+func prepareUpdateTag(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (*PreparedWrite, error) {
 	in, err := decodeUpdateTagArgs(args)
 	if err != nil {
-		return WriteSummary{}, err
+		return nil, err
 	}
-	tag, err := deps.DB.GetTagByID(ctx, in.TagID, userID)
+	location := len(in.Fields.Lat) > 0
+	name, count, err := database.TagUpdateTarget(ctx, deps.DB.Pool, in.TagID, userID, location)
 	if err != nil {
-		return WriteSummary{}, err
+		return nil, tagUpdateError(err)
 	}
-	if tag == nil {
-		return WriteSummary{}, fmt.Errorf("FORBIDDEN")
+	// Bind the exact proposed fields, including explicit nulls, before
+	// normalization for storage. Never carry a caller-supplied count forward.
+	var raw struct {
+		Fields json.RawMessage `json:"fields"`
+	}
+	if err := json.Unmarshal(args, &raw); err != nil {
+		return nil, err
+	}
+	proposal := map[string]any{"tag_id": in.TagID, "fields": raw.Fields}
+	if location {
+		proposal["prepared_assignments"] = count
+	}
+	pinned, err := json.Marshal(proposal)
+	if err != nil {
+		return nil, err
 	}
 	fields := strings.Join(updateTagFieldNames(in), ", ")
-	return WriteSummary{
-		Text:   fmt.Sprintf("Update tag '%s': %s", tag.Name, fields),
-		Params: map[string]any{"tag": tag.Name, "fields": fields},
+	return &PreparedWrite{
+		Args:                 pinned,
+		RequireManualConfirm: count > 0,
+		Summary:              fmt.Sprintf("Update tag '%s': %s", name, fields),
+		SummaryParams:        map[string]any{"tag": name, "fields": fields},
 	}, nil
 }
 
@@ -346,9 +403,10 @@ func decodeUpdateTagArgs(args json.RawMessage) (updateTagArgs, error) {
 	if err := json.Unmarshal(args, &in); err != nil {
 		return in, err
 	}
-	if strings.TrimSpace(in.TagID) == "" {
-		return in, fmt.Errorf("INVALID_ARGUMENT")
+	if !model.IsCanonicalUUID(in.TagID) {
+		return in, agent.ToolInputError("tag_id must be a UUID")
 	}
+	in.TagID = strings.ToLower(in.TagID)
 	if in.Fields.Name != nil && strings.TrimSpace(*in.Fields.Name) == "" {
 		return in, fmt.Errorf("INVALID_ARGUMENT")
 	}
@@ -375,7 +433,7 @@ func updateTagLocation(in updateTagArgs) (*float64, *float64, bool, error) {
 		return nil, nil, false, nil
 	}
 	if !hasLat || !hasLng {
-		return nil, nil, false, fmt.Errorf("lat and lng must be provided together")
+		return nil, nil, false, agent.ToolInputError("lat and lng must be provided together")
 	}
 	latNull := bytes.Equal(bytes.TrimSpace(in.Fields.Lat), []byte("null"))
 	lngNull := bytes.Equal(bytes.TrimSpace(in.Fields.Lng), []byte("null"))
@@ -383,14 +441,14 @@ func updateTagLocation(in updateTagArgs) (*float64, *float64, bool, error) {
 		return nil, nil, true, nil
 	}
 	if latNull || lngNull {
-		return nil, nil, false, fmt.Errorf("lat and lng must be both numbers or both null")
+		return nil, nil, false, agent.ToolInputError("lat and lng must be both numbers or both null")
 	}
 	var lat, lng float64
 	if err := json.Unmarshal(in.Fields.Lat, &lat); err != nil {
-		return nil, nil, false, fmt.Errorf("decode lat: %w", err)
+		return nil, nil, false, agent.ToolInputError("lat must be a number")
 	}
 	if err := json.Unmarshal(in.Fields.Lng, &lng); err != nil {
-		return nil, nil, false, fmt.Errorf("decode lng: %w", err)
+		return nil, nil, false, agent.ToolInputError("lng must be a number")
 	}
 	return &lat, &lng, true, nil
 }
