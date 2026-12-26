@@ -7,7 +7,10 @@ import {
   type SegmentPerformance,
   type SegmentVersions,
 } from '@/api/segments'
+import { addDays, knownZone } from '@/lib/accountDay'
+import { normTz } from '@/lib/format'
 import { segmentHasDirection } from '@/lib/segmentDirection'
+import { browserTimeZone, zonedLocalToInstant } from '@/lib/taskSchedule'
 
 export type PerformanceDirection = 'forward' | 'reverse'
 
@@ -50,18 +53,6 @@ export interface UseSegmentPerformancesResult {
   refetch: () => void
 }
 
-function parseDateBound(value: string, endOfDay: boolean): number | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim())
-  const date = match ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])) : new Date(value)
-  if (Number.isNaN(date.getTime())) return null
-  if (endOfDay) {
-    date.setHours(23, 59, 59, 999)
-  } else {
-    date.setHours(0, 0, 0, 0)
-  }
-  return date.getTime()
-}
-
 function performanceSportKey(perf: Pick<SegmentPerformance, 'leaderboard_sport_type' | 'sport_type'>): string {
   return perf.leaderboard_sport_type || perf.sport_type
 }
@@ -70,17 +61,26 @@ function performanceDirection(perf: Pick<SegmentPerformance, 'is_reverse'>): Per
   return perf.is_reverse ? 'reverse' : 'forward'
 }
 
+/** The dates are days of the activity, as the list shows them, not of the browser. */
 function filterByDateRange(
   performances: ComparedPerformance[],
   dateFrom?: string,
   dateTo?: string,
 ): ComparedPerformance[] {
-  const fromMs = dateFrom ? parseDateBound(dateFrom, false) : null
-  const toMs = dateTo ? parseDateBound(dateTo, true) : null
-  if (fromMs === null && toMs === null) return performances
+  if (!dateFrom && !dateTo) return performances
+  const boundsByZone = new Map<string, [from: number, until: number]>()
   return performances.filter(p => {
-    const ts = new Date(p.started_at).getTime()
-    return (fromMs === null || ts >= fromMs) && (toMs === null || ts <= toMs)
+    const zone = knownZone(normTz(p.timezone)) ?? browserTimeZone()
+    let bounds = boundsByZone.get(zone)
+    if (!bounds) {
+      bounds = [
+        dateFrom ? zonedLocalToInstant(dateFrom, '00:00', zone).getTime() : -Infinity,
+        dateTo ? zonedLocalToInstant(addDays(dateTo, 1), '00:00', zone).getTime() : Infinity,
+      ]
+      boundsByZone.set(zone, bounds)
+    }
+    const ts = Date.parse(p.started_at)
+    return ts >= bounds[0] && ts < bounds[1]
   })
 }
 

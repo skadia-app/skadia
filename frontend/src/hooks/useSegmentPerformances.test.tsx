@@ -176,6 +176,21 @@ describe('useSegmentPerformances + SegmentPerformanceFilters', () => {
     expect(screen.getByTestId('comparable')).toHaveTextContent(/^same$/)
   })
 
+  it('filters by the day the ride shows, whatever zone the browser is in', async () => {
+    fetchPerformancesMock.mockResolvedValue({
+      performances: [
+        perf({ id: 'may-east', started_at: '2026-05-31T09:59:59Z', timezone: 'Pacific/Kiritimati' }),
+        perf({ id: 'june-east', started_at: '2026-05-31T10:00:00Z', timezone: 'Pacific/Kiritimati' }),
+        perf({ id: 'june-west', started_at: '2026-06-02T09:59:59Z', timezone: 'Pacific/Honolulu' }),
+        perf({ id: 'june-old-format', started_at: '2026-05-31T18:30:00Z', timezone: 'UTC+06:00' }),
+        perf({ id: 'later-west', started_at: '2026-06-02T10:00:00Z', timezone: 'Pacific/Honolulu' }),
+      ],
+    })
+    renderHarness({ dateFrom: '2026-06-01', dateTo: '2026-06-01' })
+    await screen.findByText('Fahrt june-east')
+    expect(screen.getByTestId('comparable')).toHaveTextContent(/^june-east,june-west,june-old-format$/)
+  })
+
   it('compares every ride when an older server does not say', async () => {
     fetchPerformancesMock.mockResolvedValue({ performances: [perf({ id: 'plain', comparable: undefined })] })
     renderHarness()
