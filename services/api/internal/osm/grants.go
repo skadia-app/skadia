@@ -8,43 +8,33 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
+	"github.com/skadia-app/skadia/services/api/internal/osm/osmtables"
 )
 
-// tileServerOSMTables are the OSM tables the tile server role may read
-// directly. It gets SELECT on them from the tile-server-role migration and
-// needs it again whenever the table is rebuilt. Every table source in
-// services/martin/config.yaml must be listed. osm_pois is published through
-// the function pois_mvt and stays readable for a tile server that still runs
-// with an older configuration. A later migration can revoke it.
-var tileServerOSMTables = map[string]bool{
-	"osm_pois": true,
-}
-
-// sqlAgentOSMTables are the public OSM tables whitelisted for the SQL Agent
-// (skadia_sql_agent). Their SELECT grants must also be restored after an OSM
-// table rebuild so TableWhitelist and DB privileges stay in sync.
-var sqlAgentOSMTables = map[string]bool{
-	"osm_pois":           true,
-	"osm_ways":           true,
-	"osm_pistes":         true,
-	"osm_glaciers":       true,
-	"osm_wetlands":       true,
-	"osm_routes":         true,
-	"osm_import_regions": true,
-}
-
-// Recreating a table drops all of its grants. Restore only the scoped roles
-// provisioned for the current database.
+// If repair cannot read the original grants, restore only the explicitly
+// configured roles. The region log is readable but is not an import table.
 func osmTableGrantStmts(table, database string) []string {
 	grant := func(base string) string {
 		return "GRANT SELECT ON " + table + " TO " + pgx.Identifier{dbrole.ForDatabase(base, database)}.Sanitize()
 	}
-	stmts := []string{grant(dbrole.Readonly)}
-	if tileServerOSMTables[table] {
-		stmts = append(stmts, grant(dbrole.Tiles))
+	if table == "osm_import_regions" {
+		return []string{grant(dbrole.Readonly), grant(dbrole.SQLAgent)}
 	}
-	if sqlAgentOSMTables[table] {
-		stmts = append(stmts, grant(dbrole.SQLAgent))
+	var stmts []string
+	for _, entry := range osmtables.All() {
+		if entry.Name != table {
+			continue
+		}
+		if entry.RepairReadonly {
+			stmts = append(stmts, grant(dbrole.Readonly))
+		}
+		if entry.TileServer {
+			stmts = append(stmts, grant(dbrole.Tiles))
+		}
+		if entry.SQLAgent {
+			stmts = append(stmts, grant(dbrole.SQLAgent))
+		}
+		break
 	}
 	return stmts
 }

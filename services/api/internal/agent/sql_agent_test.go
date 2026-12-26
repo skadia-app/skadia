@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"sort"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/osm/osmtables"
 )
 
 func TestValidateSQLRejectsUnsafeQueries(t *testing.T) {
@@ -184,6 +186,25 @@ func TestTableWhitelistExcludesUngrantedOSMTables(t *testing.T) {
 		if TableWhitelist[table] {
 			t.Fatalf("TableWhitelist[%q] = true, want false", table)
 		}
+	}
+}
+
+func TestTableWhitelistMatchesOSMGrants(t *testing.T) {
+	// The import log has a separate grant and is never loaded from staging.
+	want := map[string]bool{"osm_import_regions": true}
+	for _, table := range osmtables.All() {
+		if table.SQLAgent {
+			want[table.Name] = true
+		}
+	}
+	got := make(map[string]bool)
+	for name, allowed := range TableWhitelist {
+		if strings.HasPrefix(name, "osm_") {
+			got[name] = allowed
+		}
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("OSM whitelist = %v, want granted tables %v", got, want)
 	}
 }
 
