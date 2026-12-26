@@ -80,6 +80,8 @@ func extendCandidate(rows []StreamPoint, start, initialEnd int, kind string, ws 
 	// non-lift terrain before the trim/validate stage runs.
 	const bidirSinCheckEvery = 30
 	bidirSinLastCheckEnd := initialEnd
+	// ws covers exactly [start, initialEnd], so the probes only add what follows.
+	bidirPath := ws.windowPath
 
 	for end+1 < len(rows) {
 		cur := rows[end]
@@ -283,7 +285,7 @@ func extendCandidate(rows []StreamPoint, start, initialEnd int, kind string, ws 
 			}
 		}
 		if kind == "bidir" && (end-bidirSinLastCheckEnd) >= bidirSinCheckEvery {
-			sin := windowSinuosity(rows, start, end)
+			sin := bidirPath.probe(rows, start, end, bidirSinLastCheckEnd+1)
 			if sin > cfg.BidirSinuosityMax {
 				dprintf("BREAK bidir-sin sin=%.3f at end=%d t=%s\n",
 					sin, end, rows[end].Time.Format("15:04:05"))
