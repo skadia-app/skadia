@@ -5975,6 +5975,7 @@
       "hideTeleportGaps": "Ocultar saltos de teletransporte",
       "teleportDescription": "Filtra líneas rectas que aparecen cuando la grabación GPS se detuvo y se reinició en otro lugar.",
       "mapTracks": "Mapa (Heatmap & tracks)",
+      "mapGapLimit": "En el mapa nunca se unen los extremos de los saltos de más de {{distance}}, aunque el filtro esté desactivado.",
       "activityDetailView": "Vista de detalle de actividad",
       "minGapLength": "Longitud mínima del salto"
     },
@@ -10883,9 +10884,6 @@
     "noTimeSeriesData": "No hay datos de series temporales disponibles",
     "selectedRangeStats": "Estadísticas para el intervalo seleccionado",
     "loadingGpsData": "Cargando datos GPS…",
-    "showHeatmap": "Mostrar heatmap",
-    "hideHeatmap": "Ocultar heatmap",
-    "heatmap": "Heatmap",
     "metrics": {
       "heartRate": "Frecuencia cardiaca",
       "power": "Power",

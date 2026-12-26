@@ -8,6 +8,7 @@
  * lines, bridge gaps, and display direction arrows at bounded intervals.
  * The legend covers candidate types, confidence signals, tooltips, and help.
  */
+import { testHeatmapLoads } from '@/test/heatmapTiles'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, act, fireEvent } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -16,6 +17,8 @@ import { ToastProvider } from '@/lib/toast'
 import { ToastContainer } from '@/components/Toast'
 import type { LiftCandidate, StreamPoint } from '@/api/types'
 import { i18n } from '@/i18n/i18n'
+// Loaded up front: otherwise the first test pays for it within its time limit.
+import './LiftInspectorMap'
 
 const mockUserPrefs = vi.hoisted((): { locale: 'de' | 'en'; units: 'metric' | 'imperial' } => ({
   locale: 'de',
@@ -213,14 +216,6 @@ vi.mock('@/providers/UserProvider', () => ({
   useUser: () => mockUserPrefs,
   useCurrentUserId: vi.fn(() => 'user-abc'),
 }))
-
-const heatmapMock = vi.hoisted(() => ({
-  addHeatmapLayers: vi.fn(),
-  removeHeatmapLayers: vi.fn(),
-  buildHeatmapTileUrl: vi.fn((uid: string) => `https://tiles.example/${uid}`),
-  loadHeatmapColor: vi.fn(() => '#F97316'),
-}))
-vi.mock('@/lib/mapHeatmap', () => heatmapMock)
 
 function wrapper({ children }: { children: ReactNode }) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -907,34 +902,45 @@ describe('LiftInspectorMap — heatmap toggle', () => {
     expect(btn.title).toBe('Heatmap ausblenden')
   })
 
-  it('adds heatmap below the activity stream when activated', async () => {
+  testHeatmapLoads(async () => {
     const { default: LiftInspectorMap } = await import('./LiftInspectorMap')
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
-      <LiftInspectorMap
-        candidates={[makeCandidate()]}
-        streams={twoStreams}
-        highlightedCandidateId={null}
-        onCandidateClick={() => {}}
-      />,
-      { wrapper },
+      <QueryClientProvider client={client}>
+        <LiftInspectorMap
+          candidates={[makeCandidate()]}
+          streams={twoStreams}
+          highlightedCandidateId={null}
+          onCandidateClick={() => {}}
+        />
+      </QueryClientProvider>,
     )
-
     await act(async () => {
       await new Promise(resolve => setTimeout(resolve, 0))
     })
-
     fireEvent.click(screen.getByTestId('heatmap-toggle'))
+    return { client, userId: 'user-abc', sourceCalls: maplibreMock.instances[0].addSource.mock.calls }
+  })
 
+  it('keeps the heatmap below the activity stream', async () => {
+    const { default: LiftInspectorMap } = await import('./LiftInspectorMap')
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } })
+    client.setQueryData(['heatmap-settings'], { teleport_filter_map: false })
+    render(
+      <QueryClientProvider client={client}>
+        <LiftInspectorMap
+          candidates={[]}
+          streams={twoStreams}
+          highlightedCandidateId={null}
+          onCandidateClick={() => {}}
+        />
+      </QueryClientProvider>,
+    )
     await act(async () => {
       await new Promise(resolve => setTimeout(resolve, 0))
     })
-
-    expect(heatmapMock.addHeatmapLayers).toHaveBeenLastCalledWith(
-      maplibreMock.instances[0],
-      'https://tiles.example/user-abc',
-      expect.any(String),
-      'inspector-track-line',
-    )
+    fireEvent.click(screen.getByTestId('heatmap-toggle'))
+    expect(maplibreMock.layersMap['heatmap-base']).toMatchObject({ beforeId: 'inspector-track-line' })
   })
 })
 

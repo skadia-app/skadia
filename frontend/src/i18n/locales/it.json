@@ -5975,6 +5975,7 @@
       "hideTeleportGaps": "Nascondi interruzioni di teletrasporto",
       "teleportDescription": "Filtra le linee dritte che compaiono quando la registrazione GPS viene fermata e riavviata altrove.",
       "mapTracks": "Mappa (Heatmap & tracks)",
+      "mapGapLimit": "Sulla mappa, le interruzioni superiori a {{distance}} non vengono mai collegate, anche se il filtro è disattivato.",
       "activityDetailView": "Vista dettaglio attività",
       "minGapLength": "Lunghezza minima interruzione"
     },
@@ -10883,9 +10884,6 @@
     "noTimeSeriesData": "Nessun dato temporale disponibile",
     "selectedRangeStats": "Statistiche per l’intervallo selezionato",
     "loadingGpsData": "Caricamento dati GPS…",
-    "showHeatmap": "Mostra heatmap",
-    "hideHeatmap": "Nascondi heatmap",
-    "heatmap": "Heatmap",
     "metrics": {
       "heartRate": "Frequenza cardiaca",
       "power": "Power",

@@ -104,7 +104,7 @@ function LoadedMapPage() {
   const { initialMapStyle, handleMapStyleLoad } = useMapStyle(mapRef, catalog, onStyleReady)
 
   const [highlightedTrackIds, setHighlightedTrackIds] = useState<readonly string[]>([])
-  const { teleportThresholdM, terraIncognitaData, terraIncognitaFetching } = useActivityLayers({
+  const { teleportThresholdM, waitingForTiles, terraIncognitaData, terraIncognitaFetching } = useActivityLayers({
     mapRef,
     styleVersion,
     applyOrderRef,
@@ -189,7 +189,7 @@ function LoadedMapPage() {
               raised={viewModesRaised}
               viewMode={viewMode}
               setViewMode={setViewMode}
-              isMapTilesLoading={isMapTilesLoading}
+              isMapTilesLoading={isMapTilesLoading || waitingForTiles}
               terraIncognitaFetching={terraIncognitaFetching}
               terraIncognitaData={terraIncognitaData}
             >

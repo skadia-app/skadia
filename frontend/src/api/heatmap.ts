@@ -1,25 +1,5 @@
 import type { ActivitySummary } from './activitySummary'
 import { apiClient } from './client'
-import { getTileBaseUrl } from '@/lib/mapRequestTransform'
-
-export function getHeatmapTileUrl(params?: {
-  user_id?: string
-  sport_type?: string
-  date_from?: string
-  date_to?: string
-}): string {
-  const base = `${getTileBaseUrl()}/heatmap_lines/{z}/{x}/{y}`
-  if (!params) return base
-
-  const qs = new URLSearchParams()
-  if (params.user_id) qs.set('user_id', params.user_id)
-  if (params.sport_type) qs.set('sport_type', params.sport_type)
-  if (params.date_from) qs.set('date_from', params.date_from)
-  if (params.date_to) qs.set('date_to', params.date_to)
-
-  const str = qs.toString()
-  return str ? `${base}?${str}` : base
-}
 
 export interface TrackPreviewTag {
   id: string

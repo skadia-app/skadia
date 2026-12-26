@@ -5,7 +5,7 @@ import { apiClient } from '@/api/client'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import { applyMapStyle } from '@/lib/applyMapStyle'
 import { loadDefaultBaseStyle } from '@/lib/mapDefaults'
-import { addHeatmapLayers, removeHeatmapLayers, buildHeatmapTileUrl, loadHeatmapColor } from '@/lib/mapHeatmap'
+import { useHeatmapOverlay } from '@/hooks/useHeatmapTiles'
 import { DRAG_TOLERANCE_PX } from '@/lib/mapPointDrag'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import type { SegmentEditorModalProps } from '../SegmentEditorModal'
@@ -226,18 +226,7 @@ export function useSegmentEditorMap({ mode, trackPoints }: SegmentEditorMapOptio
     if ((mode === 'track' || mode === 'lap') && trackPoints.length >= 2) showActivityTrack(map, trackPoints)
   }, [mode, trackPoints, styleVersion])
 
-  // ── Heatmap toggle useEffect ──────────────────────────────────────────────
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || styleVersion === 0) return
-    if (heatmapOn && currentUserId) {
-      // Below what is being edited. Layers that are not there yet are added on top later.
-      const lowestOverlay = OVERLAY_LAYERS.find(id => map.getLayer(id))
-      addHeatmapLayers(map, buildHeatmapTileUrl(currentUserId), loadHeatmapColor(), lowestOverlay)
-    } else {
-      removeHeatmapLayers(map)
-    }
-  }, [heatmapOn, currentUserId, styleVersion])
+  useHeatmapOverlay({ mapRef, styleVersion, userId: currentUserId, enabled: heatmapOn, before: OVERLAY_LAYERS })
 
   return {
     mapContainerRef,

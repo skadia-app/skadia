@@ -1,3 +1,4 @@
+import { testHeatmapLoads } from '@/test/heatmapTiles'
 import { readFileSync } from 'node:fs'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -222,6 +223,7 @@ function openWithDeferredStyle(
   act(() => map.emit('load'))
   return {
     map,
+    queryClient,
     replaceStyle() {
       baseMap.style = { ...mapStyle, name: 'replacement' }
       rerender(editor())
@@ -1156,8 +1158,16 @@ describe('Drawing a segment', () => {
     expect(document.activeElement).toBe(first)
   })
 
+  testHeatmapLoads(() => {
+    const { map, queryClient } = openWithDeferredStyle('draw')
+    const addSource = vi.spyOn(map, 'addSource')
+    fireEvent.click(button('Heatmap'))
+    return { client: queryClient, userId: 'test-user', sourceCalls: addSource.mock.calls }
+  })
+
   it('shows the heatmap below the line, whichever comes first', () => {
-    const { map, changeStyle } = openWithDeferredStyle('draw')
+    const { map, changeStyle, queryClient } = openWithDeferredStyle('draw')
+    queryClient.setQueryData(['heatmap-settings'], { teleport_filter_map: false })
     const order = () => map.getStyle().layers.map(layer => layer.id.replace(/-.*/, ''))
     const heatmapFirst = [...Array(5).fill('heatmap'), ...Array(7).fill('drawn')]
     fireEvent.click(button('Heatmap'))

@@ -1,12 +1,20 @@
-import { useEffect } from 'react'
+import { useEffect, useEffectEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { getHeatmapSettings } from '@/api/settings'
+import { useHeatmapTiles } from '@/hooks/useHeatmapTiles'
+import { updateHeatmapPaint } from '@/lib/mapHeatmap'
+import { buildMapLineColor } from '@/lib/mapSportColors'
 import { fetchTerraIncognita } from '@/api/terraIncognita'
 import { removeTerraIncognitaLayers, addTerraIncognitaLayers } from '@/lib/mapTerraIncognita'
 import type { MapFilterState, ViewMode } from '@/lib/mapFilterState'
 import type { MapRef } from './mapRef'
 import { reconcileMapLayerOrder, type LayerOrderRef } from './mapLayerOrder'
-import { removeOverlayLayers, addActivityLayers, computeTracksOpacity, applyTrackHighlight } from './activityLayers'
+import {
+  activityOpacityScale,
+  removeOverlayLayers,
+  addActivityLayers,
+  computeTracksOpacity,
+  applyTrackHighlight,
+} from './activityLayers'
 
 interface ActivityLayerOptions {
   mapRef: MapRef
@@ -29,14 +37,11 @@ export function useActivityLayers({
   highlightedTrackIds,
   globalSportColors,
 }: ActivityLayerOptions) {
-  // Load heatmap settings (teleport filter)
-  const { data: heatmapSettings } = useQuery({
-    queryKey: ['heatmap-settings'],
-    queryFn: getHeatmapSettings,
-  })
-  const teleportThresholdM = heatmapSettings?.teleport_filter_map ? (heatmapSettings.teleport_threshold_m ?? 2000) : 0
-
-  const samplingIntervalM = heatmapSettings?.sampling_interval_m ?? 20
+  const { tileUrl, teleportThresholdM, waiting } = useHeatmapTiles(
+    currentUserId,
+    viewMode === 'tracks' || viewMode === 'heatmap',
+    filters,
+  )
   const { data: terraIncognitaData, isFetching: terraIncognitaFetching } = useQuery({
     queryKey: ['terra-incognita'],
     queryFn: () => fetchTerraIncognita(),
@@ -45,8 +50,11 @@ export function useActivityLayers({
 
   // Late coverage responses should only rebuild the fog in discovery mode.
   const rings = viewMode === 'terra_incognita' ? terraIncognitaData?.rings : undefined
-  // Only this effect creates activity sources. Changing the highlighted track
-  // or toggling location pins must not discard already loaded tiles.
+  // A new source needs the latest paint and highlight, but neither should replace it.
+  const addLayers = useEffectEvent((map: NonNullable<MapRef['current']>, mode: 'tracks' | 'heatmap', url: string) => {
+    addActivityLayers(map, { filters, viewMode: mode, tileUrl: url, globalSportColors, highlightedTrackIds })
+  })
+
   useEffect(() => {
     const map = mapRef.current
     if (!map || !styleVersion) return
@@ -54,42 +62,26 @@ export function useActivityLayers({
     removeTerraIncognitaLayers(map)
     if (viewMode === 'terra_incognita') {
       if (rings?.length) addTerraIncognitaLayers(map, rings)
-    } else if (viewMode !== 'off') {
-      addActivityLayers(map, {
-        filters,
-        viewMode,
-        teleportThresholdM,
-        samplingIntervalM,
-        userId: currentUserId,
-        globalSportColors,
-        highlightedTrackIds,
-      })
+    } else if (viewMode !== 'off' && tileUrl) {
+      addLayers(map, viewMode, tileUrl)
     }
-
     reconcileMapLayerOrder(map, applyOrderRef.current)
-  }, [
-    mapRef,
-    applyOrderRef,
-    rings,
-    filters.sportTypes,
-    filters.dateFrom,
-    filters.dateTo,
-    filters.opacity,
-    filters.colorConfig,
-    filters.heatmapColor,
-    filters.tagFilters,
-    filters.gearFilters,
-    filters.countryCodes,
-    filters.isElectric,
-    filters.isCommute,
-    viewMode,
-    heatmapSettings,
-    teleportThresholdM,
-    samplingIntervalM,
-    styleVersion,
-    currentUserId,
-    globalSportColors,
-  ])
+  }, [mapRef, applyOrderRef, styleVersion, rings, viewMode, tileUrl])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !styleVersion || viewMode !== 'heatmap') return
+    updateHeatmapPaint(map, filters.heatmapColor, activityOpacityScale(filters.opacity))
+  }, [mapRef, styleVersion, viewMode, filters.heatmapColor, filters.opacity])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !styleVersion || viewMode !== 'tracks' || !map.getLayer('heatmap-lines')) return
+    const color = buildMapLineColor(filters.colorConfig, globalSportColors)
+    map.setPaintProperty('heatmap-lines', 'line-color', color)
+    map.setPaintProperty('heatmap-track-highlight-line', 'line-color', color)
+  }, [mapRef, styleVersion, viewMode, filters.colorConfig, globalSportColors])
+
   // Reactive highlight & dimming for Track Inspector
   useEffect(() => {
     const map = mapRef.current
@@ -105,6 +97,6 @@ export function useActivityLayers({
       map.setPaintProperty('heatmap-tracks-glow', 'line-opacity', glowOpacity)
     }
     applyTrackHighlight(map, highlightedTrackIds)
-  }, [highlightedTrackIds, viewMode, filters.opacity, styleVersion])
-  return { teleportThresholdM, terraIncognitaData, terraIncognitaFetching }
+  }, [mapRef, highlightedTrackIds, viewMode, filters.opacity, styleVersion])
+  return { teleportThresholdM, waitingForTiles: waiting, terraIncognitaData, terraIncognitaFetching }
 }

@@ -8,7 +8,7 @@ import { escapeHtml } from '@/lib/html'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import { MapLayerButtons } from '@/components/MapLayerGroups'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
-import { addHeatmapLayers, removeHeatmapLayers, buildHeatmapTileUrl, loadHeatmapColor } from '@/lib/mapHeatmap'
+import { useHeatmapOverlay } from '@/hooks/useHeatmapTiles'
 import { useCurrentUserId } from '@/providers/UserProvider'
 import type { LiftCandidate, StreamPoint } from '@/api/types'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
@@ -706,21 +706,14 @@ export default function LiftInspectorMap({
     m.moveLayer(layerId)
   }, [highlightedCandidateId, candidates, candidateCoords, mapReady, styleVersion])
 
-  // ── Effect 4: heatmap — adds / removes heatmap layers when toggle changes ─────
-  // styleVersion in deps ensures the heatmap is re-added after a style switch
-  // (style.load wipes all custom layers). Gate on mapReady, see Effect 2 rationale.
-  useEffect(() => {
-    const m = mapRef.current
-    if (!m || !mapReady) return
-    removeHeatmapLayers(m)
-    if (showHeatmap && userId && userId !== 'anon') {
-      // Match MapFullscreen: insert heatmap below the activity track so the
-      // stream and lift overlays stay readable above it.
-      // Reuse the user's persisted heatmap color from MapPage (localStorage)
-      // so the inspector view stays consistent with the global map.
-      addHeatmapLayers(m, buildHeatmapTileUrl(userId), loadHeatmapColor(), 'inspector-track-line')
-    }
-  }, [showHeatmap, mapReady, styleVersion, userId])
+  useHeatmapOverlay({
+    mapRef,
+    styleVersion,
+    ready: mapReady,
+    userId,
+    enabled: showHeatmap && userId !== 'anon',
+    before: 'inspector-track-line',
+  })
 
   // ── Effect 5: direction arrows — HTML Marker arrows along the continuous track ──
   // Markers are DOM elements and survive style switches, but we include styleVersion

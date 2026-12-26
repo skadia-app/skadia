@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEnrichmentSettings } from '@/lib/useEnrichmentSettings'
-import { getHeatmapSettings, type HeatmapSettings, updateHeatmapSettings } from '@/api/settings'
+import { type HeatmapSettings, updateHeatmapSettings } from '@/api/settings'
 import { useMapLayersMerged } from '@/hooks/useMapLayers'
 import { type BaseMapChoice, baseMapChoices } from '@/lib/baseMapChoices'
 import { mapLayerPickerText } from '@/lib/i18nDisplay'
@@ -10,6 +10,8 @@ import { loadDefaultBaseStyle, resolveBaseMapLayer, saveDefaultBaseStyle } from 
 import { groupByCategory } from '@/lib/mapLayerCategory'
 import Toggle from '@/components/Toggle'
 import { SettingsSection } from '@/components/ui/SettingsSection'
+import { heatmapSettingsQuery } from '@/hooks/useHeatmapTiles'
+import { HEATMAP_MAX_GAP_M } from '@/lib/mapHeatmap'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { isOwnBaseMapKey } from '@/lib/userMapLayer'
 
@@ -47,10 +49,7 @@ export function HeatmapSettingsSection() {
   const listLoaded = layersLoaded && (userLayersLoaded || !isOwnBaseMapKey(defaultBaseStyle, raw))
   const replacement = listLoaded && !defaultIsAvailable ? resolveBaseMapLayer(baseLayers, defaultBaseStyle) : null
 
-  const heatmapSettings = useQuery({
-    queryKey: ['heatmap-settings'],
-    queryFn: getHeatmapSettings,
-  })
+  const heatmapSettings = useQuery(heatmapSettingsQuery)
 
   // Terra Incognita Radius aus Enrichment-Settings
   const { settings: enrichSettings, mutation: enrichMutation } = useEnrichmentSettings()
@@ -187,7 +186,7 @@ export function HeatmapSettingsSection() {
 function TrackDisplaySettings({ stored }: { stored: HeatmapSettings }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const { formatDistanceCompact: fmtDistance } = useUnitFormatters()
+  const { formatDistanceCompact: fmtDistance, options } = useUnitFormatters()
   const [localInterval, setLocalInterval] = useState<number | null>(null)
   const [localThreshold, setLocalThreshold] = useState<number | null>(null)
   const [localFilterMap, setLocalFilterMap] = useState<boolean | null>(null)
@@ -196,7 +195,7 @@ function TrackDisplaySettings({ stored }: { stored: HeatmapSettings }) {
   const updateHeatmapMut = useMutation({
     mutationFn: updateHeatmapSettings,
     onSuccess: saved => {
-      queryClient.setQueryData(['heatmap-settings'], saved)
+      queryClient.setQueryData(heatmapSettingsQuery.queryKey, saved)
       setLocalInterval(null)
       setLocalThreshold(null)
       setLocalFilterMap(null)
@@ -269,12 +268,18 @@ function TrackDisplaySettings({ stored }: { stored: HeatmapSettings }) {
           <label className="flex items-center gap-2 cursor-pointer">
             <input
               type="checkbox"
+              aria-describedby="heatmap-map-gap-limit"
               checked={currentFilterMap}
               onChange={e => setLocalFilterMap(e.target.checked)}
               className="h-4 w-4 rounded accent-accent-DEFAULT cursor-pointer"
             />
             <span className="text-sm text-neutral-700 dark:text-neutral-300">{t('settingsPage.map.mapTracks')}</span>
           </label>
+          <p id="heatmap-map-gap-limit" className="ml-6 text-xs text-neutral-500 dark:text-neutral-400">
+            {t('settingsPage.map.mapGapLimit', {
+              distance: fmtDistance(HEATMAP_MAX_GAP_M, options.units === 'imperial' ? 1 : 0),
+            })}
+          </p>
           <label className="flex items-center gap-2 cursor-pointer">
             <input
               type="checkbox"
