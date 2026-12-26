@@ -572,11 +572,9 @@ func (db *DB) CountPendingValueTransitions(ctx context.Context, userID string) (
 	return n, nil
 }
 
-// InsertValueTransitionJob inserts the user's value_transition lease job
-// and returns its id. started = false: a value_transition job is already
-// running for the user and drains the queue (it re-checks the queue when
-// it completes); jobID is then the running job's id ("" when it completed
-// in between). The caller wakes the lease runner.
+// InsertValueTransitionJob inserts the user's value_transition lease job.
+// See insertUserLeaseJob for when the job is skipped.
+// If a job is already running, the caller gets its ID while it is still active.
 func (db *DB) InsertValueTransitionJob(ctx context.Context, userID string) (jobID string, started bool, err error) {
 	id, started, err := db.insertUserLeaseJob(ctx, userID, JobTypeValueTransition)
 	if err != nil {

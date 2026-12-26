@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -112,13 +111,6 @@ func (h *Handler) CreatePrivacyZone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Recompute all tracks async (detached context, request may be done)
-	go func() {
-		if err := h.DB.RecomputeAllTrackPublic(context.Background(), userID); err != nil {
-			slog.Error("recompute tracks after zone create failed", "error", err)
-		}
-	}()
-
 	httputil.WriteJSON(w, http.StatusCreated, newPrivacyZoneChange(zone, hidden))
 }
 
@@ -148,13 +140,6 @@ func (h *Handler) UpdatePrivacyZone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Recompute all tracks async
-	go func() {
-		if err := h.DB.RecomputeAllTrackPublic(context.Background(), userID); err != nil {
-			slog.Error("recompute tracks after zone update failed", "error", err)
-		}
-	}()
-
 	httputil.WriteJSON(w, http.StatusOK, newPrivacyZoneChange(zone, hidden))
 }
 
@@ -174,13 +159,6 @@ func (h *Handler) DeletePrivacyZone(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to delete privacy zone", r.URL.Path)
 		return
 	}
-
-	// Recompute all tracks async
-	go func() {
-		if err := h.DB.RecomputeAllTrackPublic(context.Background(), userID); err != nil {
-			slog.Error("recompute tracks after zone delete failed", "error", err)
-		}
-	}()
 
 	w.WriteHeader(http.StatusNoContent)
 }

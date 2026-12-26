@@ -1545,6 +1545,7 @@
       "streamRecompute": "Recompute stream data",
       "valueTransition": "Change value",
       "valueBulk": "Bulk value changes",
+      "privacyTracks": "Apply private zones to tracks and heatmap",
       "segmentEffortZones": "Check segment times against private zones"
     },
     "status": {

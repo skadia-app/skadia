@@ -3,18 +3,20 @@ package dataimport
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // A zone that comes with an account hides what the account already shows, as a
 // new zone does.
-func TestImportedPrivacyZoneHidesPlacesAndRegions(t *testing.T) {
+func TestImportedPrivacyZoneHidesPlacesAndRegionsAndQueuesTracks(t *testing.T) {
 	pool := testDB(t)
 	userID := createTestUser(t, pool)
 	db := &database.DB{Pool: pool}
@@ -30,6 +32,7 @@ func TestImportedPrivacyZoneHidesPlacesAndRegions(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	ctx := t.Context()
 	sourceUserID := uuid.NewString()
 	zipPath := buildExportZip(t, zipBuildOpts{
 		sourceUserID: sourceUserID,
@@ -39,9 +42,61 @@ func TestImportedPrivacyZoneHidesPlacesAndRegions(t *testing.T) {
 			"center": map[string]any{"type": "Point", "coordinates": []any{9.5, 46.5}}, "radius_m": 150,
 		}})},
 	})
-	if _, err := newEngine(pool).RunImport(t.Context(), ImportInput{Source: openZipSource(t, zipPath), TargetUserID: userID}); err != nil {
+	// The account must be empty at validation. A recording arrives after
+	// that check, before the import writes the zones.
+	var activityID string
+	onProgress := func(e ProgressEvent) {
+		if e.Table != "user_privacy_zones" || activityID != "" {
+			return
+		}
+		activityID = uuid.NewString()
+		if _, err := pool.Exec(ctx, `INSERT INTO activities(id,user_id,sport_type,started_at,has_gps) VALUES ($1,$2,'cycling',now(),true)`, activityID, userID); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.InsertTrack(ctx, activityID, []model.TrackPoint{{Lat: 46.5, Lng: 9.5}, {Lat: 46.5, Lng: 9.501}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.RebuildActivityHeatmapAtomic(ctx, userID, activityID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := newEngine(pool).RunImport(ctx, ImportInput{Source: openZipSource(t, zipPath), TargetUserID: userID, OnProgress: onProgress}); err != nil {
 		t.Fatalf("RunImport: %v", err)
 	}
+	testdb.AssertTrackMasked(t, pool, activityID, false)
+	// The import writes the request in its transaction. The sweep starts the job.
+	claim := func() *database.LeaseJob {
+		job, err := db.ClaimUserLeaseJob(ctx, "test", userID, []string{database.JobTypePrivacyTracks}, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return job
+	}
+	if claim() != nil {
+		t.Fatal("account import started a track job before the sweep")
+	}
+	if _, err := db.EnsurePrivacyTrackJobs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	job := claim()
+	if job == nil {
+		t.Fatal("sweep did not start a track job for imported zones")
+	}
+	at, _, err := db.PrivacyTrackRequest(ctx, userID)
+	if err != nil || at.IsZero() {
+		t.Fatalf("request %v, %v", at, err)
+	}
+	if err := db.RecomputeAllTrackPublic(ctx, userID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.FinishPrivacyTrackRefresh(ctx, job, job.LockedBy, at, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CompleteLeaseJob(ctx, job.ID, job.LockedBy, database.LeaseJobCompletion{Notify: database.CompleteJobOptions{SuppressSuccessNotification: true}}); err != nil {
+		t.Fatal(err)
+	}
+	assertRowCount(t, pool, "privacy_track_refreshes", userID, 0)
+	testdb.AssertTrackMasked(t, pool, activityID, true)
 	var visible int
 	if err := pool.QueryRow(t.Context(), `
 		SELECT count(*) FROM target_object_search_projection WHERE object_id = ANY($1::uuid[]) AND visibility <> 'private'`,

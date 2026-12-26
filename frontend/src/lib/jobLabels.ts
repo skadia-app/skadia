@@ -74,6 +74,7 @@ export const JOB_TYPE_LABEL_KEYS: Record<string, string> = {
   value_transition: 'valueTransition',
   value_bulk: 'valueBulk',
   segment_effort_zones: 'segmentEffortZones',
+  privacy_tracks: 'privacyTracks',
 }
 
 const JOB_STATUS_LABEL_KEYS = new Set(['running', 'completed', 'failed', 'cancelled'])

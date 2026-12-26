@@ -136,6 +136,11 @@ export function invalidateQueriesForCompletedJob(
     return
   }
 
+  if (job.job_type === 'privacy_tracks') {
+    queryClient.invalidateQueries({ queryKey: ['terra-incognita'] })
+    return
+  }
+
   if (job.job_type === 'segment_effort_zones') {
     for (const key of SEGMENT_RESULT_QUERY_KEYS) {
       queryClient.invalidateQueries({ queryKey: [key] })
@@ -267,6 +272,7 @@ const SILENT_REFRESH_JOB_TYPES: ReadonlySet<string> = new Set([
   'recompute_all_tss',
   'recompute_multisport',
   'segment_effort_zones',
+  'privacy_tracks',
 ])
 
 /** Jobs that save step by step: a failed one may have changed activities or results before. */
@@ -274,11 +280,12 @@ const PARTIAL_RESULT_JOB_TYPES: ReadonlySet<string> = new Set([
   'counting_refresh',
   'recompute_all_tss',
   'segment_effort_zones',
+  'privacy_tracks',
   'stream_recompute',
 ])
 
 /** Follow-up work of the server that it starts again after a failure. */
-const RESTARTED_JOB_TYPES: ReadonlySet<string> = new Set(['counting_refresh', 'segment_effort_zones'])
+const RESTARTED_JOB_TYPES: ReadonlySet<string> = new Set(['counting_refresh', 'segment_effort_zones', 'privacy_tracks'])
 
 /**
  * Follow-up work of the server is no news for the user when it is done, and no

@@ -461,8 +461,7 @@ func (db *DB) wakeLeaseJobRunner(userID string) {
 }
 
 // InsertStreamRecomputeJob inserts the user's stream_recompute lease job.
-// started = false: a stream_recompute job is already running for the user
-// and drains the queue (it re-checks the queue when it completes).
+// See insertUserLeaseJob for when the job is skipped.
 func (db *DB) InsertStreamRecomputeJob(ctx context.Context, userID string) (bool, error) {
 	_, started, err := db.insertUserLeaseJob(ctx, userID, JobTypeStreamRecompute)
 	return started, err

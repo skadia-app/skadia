@@ -143,12 +143,23 @@ func (r *LeaseRun) Stopped() error {
 // ended, else LeaseJobLoopError (a transient failure releases the job for a
 // retry, any other fails it with notify).
 func (r *LeaseRun) Error(err error, notify CompleteJobOptions) error {
+	return r.loopError(err, notify, &r.retries)
+}
+
+// SingleItemError handles a job with no intermediate progress. Begin and
+// heartbeats renew its lease, but do not complete any part of the work.
+func (r *LeaseRun) SingleItemError(err error, notify CompleteJobOptions) error {
+	retries := LeaseJobRetries(r.job.Metadata)
+	return r.loopError(err, notify, &retries)
+}
+
+func (r *LeaseRun) loopError(err error, notify CompleteJobOptions, retries *int) error {
 	if r.runCtx.Err() != nil {
 		return r.Stopped()
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.db.LeaseJobLoopError(r.ctx, r.job, r.workerID, &r.retries, err, notify)
+	return r.db.LeaseJobLoopError(r.ctx, r.job, r.workerID, retries, err, notify)
 }
 
 // heartbeat renews the lease every third of its length while no other

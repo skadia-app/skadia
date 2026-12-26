@@ -212,6 +212,7 @@ var GDPRRegistry = map[string]TableCategory{
 	"segment_zone_confirmations": System,
 	// Pending checks of efforts against the privacy zones, regenerable.
 	"segment_effort_zone_checks": Derived,
+	"privacy_track_refreshes":    Derived,
 	// Non-portable route publication/access/governance state. Primary route,
 	// course, and target objects are exportable separately; these rows are
 	// local access-control, audit, immutable snapshot, or derived projection

@@ -1545,6 +1545,7 @@
       "streamRecompute": "Verlaufsdaten neu berechnen",
       "valueTransition": "Wert umstellen",
       "valueBulk": "Werte gesammelt bearbeiten",
+      "privacyTracks": "Private Zonen auf Tracks und Heatmap anwenden",
       "segmentEffortZones": "Segmentzeiten mit privaten Zonen abgleichen"
     },
     "status": {

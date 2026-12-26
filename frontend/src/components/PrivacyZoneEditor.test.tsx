@@ -349,7 +349,35 @@ describe('PrivacyZoneEditor save requests', () => {
     })
   })
 
-  it.each([false, true])('preserves polygon geometry and centroid when editing=%s', async editing => {
+  it('resets the point to the center when the offset pin is explicitly switched off', async () => {
+    const polygon = JSON.stringify({
+      type: 'Polygon',
+      coordinates: [
+        [
+          [20, 10],
+          [22, 10],
+          [22, 12],
+          [20, 12],
+          [20, 10],
+        ],
+      ],
+    })
+    editor({ ...zone, zone_type: 'polygon', polygon, lat: 10.5, lng: 20.5 })
+    load()
+    const offsetPin = screen.getByRole('switch', { name: 'privacyZones.editor.enableOffsetPin' })
+    fireEvent.click(offsetPin)
+    expect(offsetPin).toBeChecked()
+    fireEvent.click(offsetPin)
+    expect(offsetPin).not.toBeChecked()
+    save()
+    await waitFor(() => expect(mocks.apiClient).toHaveBeenCalledOnce())
+    expect(mocks.apiClient).toHaveBeenCalledWith('/privacy-zones/synthetic-zone', {
+      method: 'PUT',
+      body: { name: zone.name, color: zone.color, lat: 11, lng: 21 },
+    })
+  })
+
+  it.each([false, true])('sends the polygon and centroid only when drawing a new shape (editing=%s)', async editing => {
     const ring = [
       [20, 10],
       [22, 10],
@@ -375,15 +403,17 @@ describe('PrivacyZoneEditor save requests', () => {
     await waitFor(() => expect(mocks.apiClient).toHaveBeenCalledOnce())
     expect(mocks.apiClient).toHaveBeenCalledWith(editing ? '/privacy-zones/synthetic-zone' : '/privacy-zones', {
       method: editing ? 'PUT' : 'POST',
-      body: {
-        name: 'Polygon',
-        lat: 11,
-        lng: 21,
-        radius_m: 200,
-        color: editing ? '#123456' : '#F97316',
-        zone_type: 'polygon',
-        polygon,
-      },
+      body: editing
+        ? { name: 'Polygon', color: zone.color }
+        : {
+            name: 'Polygon',
+            lat: 11,
+            lng: 21,
+            radius_m: 200,
+            color: '#F97316',
+            zone_type: 'polygon',
+            polygon,
+          },
     })
   })
 })

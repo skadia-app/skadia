@@ -60,6 +60,7 @@ func insertStravaTestUser(t *testing.T, db *database.DB) string {
 	t.Cleanup(func() {
 		db.Pool.Exec(context.Background(), "DELETE FROM users WHERE id = $1", uid) //nolint:errcheck
 	})
+	testdb.CleanupUserJobs(t, db.Pool, uid)
 	return uid
 }
 

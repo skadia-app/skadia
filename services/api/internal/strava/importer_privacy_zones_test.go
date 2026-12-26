@@ -227,18 +227,25 @@ func TestPrivacyZonesImportRunsBeforeActivitiesAndMasksTracks(t *testing.T) {
 	if !zonesExistBeforeFirstActivity {
 		t.Fatal("privacy zones were not created before activities module started")
 	}
-	if !existingMaskedBeforeFirstActivity {
-		t.Fatal("pre-existing activity was not masked before activities module started")
+	if existingMaskedBeforeFirstActivity {
+		t.Fatal("import refreshed old tracks synchronously")
 	}
-
-	// Both pre-existing and newly imported activities must be masked in track_public and heatmap_lines.
-	assertTrackAndHeatmapMasked(t, ctx, db, existingID, 46.0, 8.000, 8.015, 8.030)
+	var pending bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM privacy_track_refreshes WHERE user_id=$1)`, userID).Scan(&pending); err != nil || !pending {
+		t.Fatalf("pending track refresh = %t, %v", pending, err)
+	}
 
 	var importedID string
 	if err := pool.QueryRow(ctx, `SELECT id::text FROM activities WHERE user_id = $1 AND id <> $2`, userID, existingID).Scan(&importedID); err != nil {
 		t.Fatalf("find imported activity: %v", err)
 	}
 	assertTrackAndHeatmapMasked(t, ctx, db, importedID, 46.0, 8.000, 8.015, 8.030)
+
+	// New tracks use the zones at write time. Old tracks follow in the job.
+	if err := db.RecomputeAllTrackPublic(ctx, userID); err != nil {
+		t.Fatal(err)
+	}
+	assertTrackAndHeatmapMasked(t, ctx, db, existingID, 46.0, 8.000, 8.015, 8.030)
 
 	// Another user's track must remain untouched (track_public still NULL).
 	var otherPublicIsNull bool
@@ -250,165 +257,65 @@ func TestPrivacyZonesImportRunsBeforeActivitiesAndMasksTracks(t *testing.T) {
 	}
 }
 
-func TestPrivacyZonesDuplicateRetryRepairsUnmaskedTracks(t *testing.T) {
+func TestPrivacyZonesDuplicateImportKeepsPendingRequest(t *testing.T) {
 	pool := testdb.Open(t)
 	db := &database.DB{Pool: pool}
-	ctx := context.Background()
-
-	userID := insertStravaTestUser(t, db)
-	svc := newTestImportService(t, db)
-	start := time.Date(2026, 6, 10, 8, 0, 0, 0, time.UTC)
-
-	activityID := seedUnmaskedActivity(t, ctx, svc, userID, "Existing Ride", start, 46.0, 8.000, 8.030)
-	zonesCSV := "Adresse,Radius,Breitengrad & Längengrad\n" +
-		"Start Zone,\"0,40 Kilometer\",\"46.000000, 8.000000\"\n" +
-		"End Zone,\"0,40 Kilometer\",\"46.000000, 8.030000\"\n"
-	src := writeTestStravaExport(t, "", zonesCSV, nil)
-
-	// First import creates the zones and masks the track.
-	res1, err := (&PrivacyZonesImporter{}).Import(ctx, ImportParams{Source: src, UserID: userID, DB: db})
-	if err != nil || res1.Imported != 2 {
-		t.Fatalf("first import = (%+v, %v), want Imported=2", res1, err)
+	ctx := t.Context()
+	uid := insertStravaTestUser(t, db)
+	params := ImportParams{UserID: uid, DB: db, Source: writeTestStravaExport(t, "", "Adresse,Radius,Breitengrad & Längengrad\nStart Zone,0.40 km,\"46,8\"\n", nil)}
+	var first time.Time
+	for i := range 2 {
+		res, err := (&PrivacyZonesImporter{}).Import(ctx, params)
+		if err != nil || res.Imported != 1-i || res.Skipped != i {
+			t.Fatalf("import %d: %+v, %v", i, res, err)
+		}
+		at, _, err := db.PrivacyTrackRequest(ctx, uid)
+		if err != nil || at.IsZero() || (i == 1 && !at.Equal(first)) {
+			t.Fatalf("request changed on import %d: %v, %v", i, at, err)
+		}
+		first = at
 	}
-	assertTrackAndHeatmapMasked(t, ctx, db, activityID, 46.0, 8.000, 8.015, 8.030)
+}
 
-	// Simulate an interrupted import with committed zones but a stale track.
-	if _, err := pool.Exec(ctx, `UPDATE activity_tracks SET track_public=NULL WHERE activity_id=$1`, activityID); err != nil {
+func TestPrivacyZonesInsertFailureRollsBackBatch(t *testing.T) {
+	pool := testdb.Open(t)
+	db := &database.DB{Pool: pool}
+	ctx := t.Context()
+	uid := insertStravaTestUser(t, db)
+	first := "Adresse,Radius,Breitengrad & Längengrad\nFirst,0.40 km,\"46,8\"\n"
+	src := writeTestStravaExport(t, "", first, nil)
+	params := ImportParams{Source: src, DB: db, UserID: uid}
+	if _, err := (&PrivacyZonesImporter{}).Import(ctx, params); err != nil {
 		t.Fatal(err)
 	}
-	res2, err := (&PrivacyZonesImporter{}).Import(ctx, ImportParams{Source: src, UserID: userID, DB: db})
-	if err != nil {
-		t.Fatalf("retry PrivacyZonesImporter.Import: %v", err)
+	params.Source = writeTestStravaExport(t, "", first+"Second,0.25 mi,\"46,8.03\"\nThird,0.10 km,\"45,8.2\"\n", nil)
+	fn := "fail_zone_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
+	condition := "NEW.user_id='" + uid + "'::uuid AND NEW.name='Third'"
+	if _, err := pool.Exec(ctx, `CREATE FUNCTION `+fn+`() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic secret'; END; $$;
+ CREATE TRIGGER `+fn+` BEFORE INSERT ON user_privacy_zones FOR EACH ROW WHEN (`+condition+`) EXECUTE FUNCTION `+fn+`();`); err != nil {
+		t.Fatal(err)
 	}
-	if res2.Imported != 0 || res2.Skipped != 2 {
-		t.Fatalf("retry result = %+v, want Imported=0 Skipped=2", res2)
-	}
-	assertTrackAndHeatmapMasked(t, ctx, db, activityID, 46.0, 8.000, 8.015, 8.030)
-}
-
-func TestPrivacyZonesRecomputeFailureAbortsRunModules(t *testing.T) {
-	pool := testdb.Open(t)
-	db := &database.DB{Pool: pool}
-	ctx := context.Background()
-
-	userID := insertStravaTestUser(t, db)
-	svc := newTestImportService(t, db)
-	start := time.Date(2026, 6, 10, 8, 0, 0, 0, time.UTC)
-
-	seedID := seedUnmaskedActivity(t, ctx, svc, userID, "Existing Ride", start.Add(-time.Hour), 46.0, 8.000, 8.030)
-
-	gpx := buildSyntheticGPX(46.0, 8.000, 8.030, 11, start)
-	activitiesCSV := "Aktivitäts-ID,Aktivitätsdatum,Name der Aktivität,Aktivitätsart,Verstrichene Zeit,Distanz,Dateiname\n" +
-		"900099,\"10.06.2026, 08:00:00\",Should Not Import,Radfahrt,100,2.3,activities/900099.gpx\n"
-	zonesCSV := "Adresse,Radius,Breitengrad & Längengrad\n" +
-		"Start Zone,\"0,40 Kilometer\",\"46.000000, 8.000000\"\n"
-	src := writeTestStravaExport(t, activitiesCSV, zonesCSV, map[string]string{
-		"activities/900099.gpx": gpx,
-	})
-
-	// Force RecomputeAllTrackPublic's UPDATE on activity_tracks to fail.
-	fn := "fail_track_public_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
-	_, err := pool.Exec(ctx, `
-		CREATE FUNCTION `+fn+`() RETURNS trigger LANGUAGE plpgsql AS $$
-		BEGIN
-			RAISE EXCEPTION 'simulated track_public recompute failure';
-		END;
-		$$;
-		CREATE TRIGGER `+fn+` BEFORE UPDATE OF track_public ON activity_tracks
-		FOR EACH ROW WHEN (NEW.activity_id='`+seedID+`'::uuid) EXECUTE FUNCTION `+fn+`();`)
-	if err != nil {
-		t.Fatalf("install failure trigger: %v", err)
-	}
-	t.Cleanup(func() {
-		if _, err := pool.Exec(context.Background(), `DROP TRIGGER IF EXISTS `+fn+` ON activity_tracks; DROP FUNCTION IF EXISTS `+fn+`();`); err != nil {
-			t.Error(err)
+	drop := func() {
+		if _, err := pool.Exec(context.Background(), "DROP TRIGGER IF EXISTS "+fn+" ON user_privacy_zones; DROP FUNCTION IF EXISTS "+fn+"()"); err != nil {
+			t.Fatal(err)
 		}
-	})
-
+	}
+	t.Cleanup(drop)
 	reg := NewRegistry()
 	reg.Register(&PrivacyZonesImporter{})
-	reg.Register(&ActivitiesImporter{})
-
-	_, runErr := reg.RunModules(ctx, []string{"privacy_zones", "activities"}, ImportParams{
-		Source:        src,
-		UserID:        userID,
-		DB:            db,
-		ImportService: svc,
-		Options:       importer.ImportOptions{ConflictStrategy: importer.StrategySkip},
-	})
-	if !errors.Is(runErr, importutil.ErrFatalImport) {
-		t.Fatalf("RunModules error = %v, want wrapped importutil.ErrFatalImport", runErr)
+	report, err := reg.RunModules(ctx, []string{"privacy_zones"}, params)
+	diagnostics := report.Errors
+	if !errors.Is(err, importutil.ErrFatalImport) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		len(diagnostics) != 1 || diagnostics[0] != "privacy_zones: database error" || strings.Contains(err.Error(), "synthetic secret") {
+		t.Fatalf("diagnostics=%v err=%v", diagnostics, err)
 	}
-
-	// Activities must not have run after privacy_zones recompute failed.
 	var count int
-	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM activities WHERE user_id = $1`, userID).Scan(&count); err != nil {
-		t.Fatalf("count activities: %v", err)
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM user_privacy_zones WHERE user_id=$1`, uid).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("batch rollback left %d zones, want one preexisting zone, err=%v", count, err)
 	}
-	if count != 1 {
-		t.Fatalf("activities count = %d, want 1 (only pre-existing; new activity must not import after fatal zone failure)", count)
-	}
-}
-
-func TestPrivacyZonesInsertAndPointFailure(t *testing.T) {
-	for _, table := range []string{"user_privacy_zones", "heatmap_points"} {
-		t.Run(table, func(t *testing.T) {
-			pool := testdb.Open(t)
-			db := &database.DB{Pool: pool}
-			ctx := t.Context()
-			uid := insertStravaTestUser(t, db)
-			svc := newTestImportService(t, db)
-			id := seedUnmaskedActivity(t, ctx, svc, uid, "Sample", time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC), 46, 8, 8.03)
-			first := "Adresse,Radius,Breitengrad & Längengrad\nFirst,0.40 km,\"46,8\"\n"
-			src := writeTestStravaExport(t, "", first, nil)
-			params := ImportParams{Source: src, DB: db, UserID: uid}
-			if _, err := (&PrivacyZonesImporter{}).Import(ctx, params); err != nil {
-				t.Fatal(err)
-			}
-			params.Source = writeTestStravaExport(t, "", first+"Second,0.25 mi,\"46,8.03\"\nThird,0.10 km,\"45,8.2\"\n", nil)
-			fn := "fail_zone_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
-			condition := "NEW.user_id='" + uid + "'::uuid"
-			if table == "heatmap_points" {
-				condition += " AND NEW.activity_id='" + id + "'::uuid"
-			} else {
-				condition += " AND NEW.name='Third'"
-			}
-			if _, err := pool.Exec(ctx, `CREATE FUNCTION `+fn+`() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic secret'; END; $$;
- CREATE TRIGGER `+fn+` BEFORE INSERT ON `+table+` FOR EACH ROW WHEN (`+condition+`) EXECUTE FUNCTION `+fn+`();`); err != nil {
-				t.Fatal(err)
-			}
-			drop := func() {
-				if _, err := pool.Exec(context.Background(), "DROP TRIGGER IF EXISTS "+fn+" ON "+table+"; DROP FUNCTION IF EXISTS "+fn+"()"); err != nil {
-					t.Fatal(err)
-				}
-			}
-			t.Cleanup(drop)
-			reg := NewRegistry()
-			reg.Register(&PrivacyZonesImporter{})
-			report, err := reg.RunModules(ctx, []string{"privacy_zones"}, params)
-			diagnostics := report.Errors
-			if !errors.Is(err, importutil.ErrFatalImport) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
-				len(diagnostics) != 1 || diagnostics[0] != "privacy_zones: database error" || strings.Contains(err.Error(), "synthetic secret") {
-				t.Fatalf("diagnostics=%v err=%v", diagnostics, err)
-			}
-			if table == "user_privacy_zones" {
-				var count int
-				if err := pool.QueryRow(ctx, `SELECT count(*) FROM user_privacy_zones WHERE user_id=$1`, uid).Scan(&count); err != nil || count != 1 {
-					t.Fatalf("batch rollback left %d zones, want one preexisting zone, err=%v", count, err)
-				}
-			}
-			drop()
-			res, err := (&PrivacyZonesImporter{}).Import(ctx, params)
-			if err != nil || (table == "heatmap_points" && res.Imported != 0) || (table == "user_privacy_zones" && res.Imported != 2) {
-				t.Fatalf("retry=%+v err=%v", res, err)
-			}
-			assertTrackAndHeatmapMasked(t, ctx, db, id, 46, 8, 8.015, 8.03)
-			var count int
-			var masked bool
-			if err := pool.QueryRow(ctx, `SELECT count(*),bool_and(NOT ST_DWithin(geom::geography,ST_SetSRID(ST_Point(8.03,46),4326)::geography,350))
- FROM heatmap_points WHERE user_id=$1 AND activity_id=$2`, uid, id).Scan(&count, &masked); err != nil || count == 0 || !masked {
-				t.Fatalf("points=%d masked=%t err=%v", count, masked, err)
-			}
-		})
+	drop()
+	res, err := (&PrivacyZonesImporter{}).Import(ctx, params)
+	if err != nil || res.Imported != 2 {
+		t.Fatalf("retry=%+v err=%v", res, err)
 	}
 }

@@ -85,14 +85,24 @@ func (db *DB) InsertLeaseJob(ctx context.Context, userID, jobType string, params
 // InsertLeaseJobWithPhase is InsertLeaseJob that stores phase ("" = none)
 // in the same INSERT, so the job never shows without it.
 func (db *DB) InsertLeaseJobWithPhase(ctx context.Context, userID, jobType, phase string, params []byte) (string, bool, error) {
+	return db.insertLeaseJob(ctx, userID, jobType, phase, params, false)
+}
+
+func (db *DB) insertLeaseJob(ctx context.Context, userID, jobType, phase string, params []byte, requireAccount bool) (string, bool, error) {
 	if len(params) == 0 {
 		params = []byte("{}")
 	}
 	id := uuid.New().String()
+	// A sweep can race account removal. DeleteUserData takes FOR UPDATE
+	// before deleting jobs. System jobs have no account to lock.
+	guard := ""
+	if requireAccount {
+		guard = ` WHERE EXISTS (SELECT FROM users WHERE id=$2::text::uuid AND purge_started_at IS NULL FOR KEY SHARE)`
+	}
 	// Predicate matches idx_bg_jobs_one_running (migration 000358_lift_review_state.up.sql).
 	tag, err := db.Pool.Exec(ctx, `
 		INSERT INTO background_jobs (id, user_id, job_type, status, phase, run_params, updated_at)
-		VALUES ($1, $2, $3, 'running', NULLIF($5, ''), $4::jsonb, NOW())
+		SELECT $1, $2, $3, 'running', NULLIF($5, ''), $4::jsonb, NOW()`+guard+`
 		ON CONFLICT (user_id, job_type) WHERE status = 'running' AND job_type <> 'lift_recompute' DO NOTHING
 	`, id, userID, jobType, string(params), phase)
 	if err != nil {
@@ -114,13 +124,14 @@ type UserLeaseJobParams struct {
 	UserID string `json:"user_id"`
 }
 
-// insertUserLeaseJob is InsertLeaseJob with UserLeaseJobParams.
+// insertUserLeaseJob starts a queued job with UserLeaseJobParams. It returns
+// started=false when a job is running or the account is gone or being purged.
 func (db *DB) insertUserLeaseJob(ctx context.Context, userID, jobType string) (string, bool, error) {
 	params, err := json.Marshal(UserLeaseJobParams{UserID: userID})
 	if err != nil {
 		return "", false, err
 	}
-	id, started, err := db.InsertLeaseJob(ctx, userID, jobType, params)
+	id, started, err := db.insertLeaseJob(ctx, userID, jobType, "", params, true)
 	if err != nil {
 		return "", false, fmt.Errorf("insert %s job: %w", jobType, err)
 	}

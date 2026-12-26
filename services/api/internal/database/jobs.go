@@ -630,7 +630,7 @@ const SystemJobUserID = "system"
 // counts. workshop_takeover runs once per account and
 // changed revision without the user asking for it. segment_effort_zones follows
 // changed zones and GPS points.
-var collapsedCompletionJobTypes = []string{"fusion_queue_compute", JobTypeStreamRecompute, JobTypeCountingRefresh, JobTypeValueTransition, JobTypeWorkshopTakeover, JobTypeSegmentEffortZones}
+var collapsedCompletionJobTypes = []string{"fusion_queue_compute", JobTypeStreamRecompute, JobTypeCountingRefresh, JobTypeValueTransition, JobTypeWorkshopTakeover, JobTypeSegmentEffortZones, JobTypePrivacyTracks}
 
 // listedBackgroundJobsSQL selects the background jobs of the @owners that a
 // job list may show: running ones and those that ended within their display

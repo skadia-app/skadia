@@ -284,3 +284,26 @@ func SetRequestAccount(t testing.TB, tx pgx.Tx, userID string) {
 		t.Fatalf("set request account: %v", err)
 	}
 }
+
+// CleanupUserJobs removes rows that have no foreign key to the test account.
+func CleanupUserJobs(t testing.TB, pool *pgxpool.Pool, userID string) {
+	t.Helper()
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), `DELETE FROM background_jobs WHERE user_id=$1`, userID); err != nil {
+			t.Errorf("delete test jobs: %v", err)
+		}
+	})
+}
+
+// AssertTrackMasked checks both the track and its heatmap for a recording
+// that is either fully inside a zone or entirely outside all zones.
+func AssertTrackMasked(t testing.TB, pool *pgxpool.Pool, id string, masked bool) {
+	t.Helper()
+	var empty, lines, points bool
+	if err := pool.QueryRow(t.Context(), `SELECT COALESCE(ST_IsEmpty(track_public),false),
+  EXISTS(SELECT FROM heatmap_lines WHERE activity_id=$1),
+  EXISTS(SELECT FROM heatmap_points WHERE activity_id=$1)
+  FROM activity_tracks WHERE activity_id=$1`, id).Scan(&empty, &lines, &points); err != nil || empty != masked || lines == masked || points == masked {
+		t.Fatalf("want masked %t: empty %t, lines %t, points %t, error %v", masked, empty, lines, points, err)
+	}
+}

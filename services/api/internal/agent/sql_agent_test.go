@@ -168,6 +168,7 @@ func TestTableWhitelistExcludesKnownUnscopedTables(t *testing.T) {
 		"activity_value_transitions",
 		// Would tell that a rider just changed a privacy zone.
 		"segment_effort_zone_checks",
+		"privacy_track_refreshes",
 		// The user's configuration of the check (device value rules), not
 		// data an answer evaluates.
 		"device_value_rules",

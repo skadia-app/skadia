@@ -76,6 +76,7 @@ func privacyTrackTestFixture(t *testing.T, trackWKT string) ptFixture {
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, f.userID)
 	})
+	testdb.CleanupUserJobs(t, pool, f.userID)
 	if _, err := pool.Exec(ctx,
 		`INSERT INTO activities (id, user_id, sport_type, title, started_at, has_gps, exclude_from_heatmap, is_group_secondary)
 		 VALUES ($1, $2, 'cycling', 'Privacy split test', $3, true, false, false)`,
@@ -401,6 +402,8 @@ func TestPrivacyMaskTrack_Cases(t *testing.T) {
 		zones     string // SQL geometry expression
 		wantParts int
 	}{
+		{"identical points inside zone", "'LINESTRING(11.01 47,11.01 47,11.01 47)'", circleSQL("11.01", "200"), 0},
+		{"identical points outside zone", "'LINESTRING(11 47,11 47)'", circleSQL("11.01", "200"), 1},
 		{"polygon zone across the middle", straight,
 			`ST_GeomFromText('POLYGON((11.009 46.99,11.011 46.99,11.011 47.01,11.009 47.01,11.009 46.99))', 4326)`, 2},
 		{"union of two zones", straight,
@@ -678,4 +681,96 @@ func TestTrackPublic_ZoneChangeWaitingForWriteMasksNewTrack(t *testing.T) {
 			f.assertSplitAroundZone(t)
 		})
 	}
+}
+
+// The first track has no row to lock. Both writers must still see the
+// preceding transaction, whichever one starts first.
+func TestTrackPublic_FirstTrackAndZone(t *testing.T) {
+	for _, first := range []string{"track", "zone"} {
+		t.Run(first+" first", func(t *testing.T) {
+			f := privacyTrackTestFixture(t, ptStraightTrackWKT())
+			ctx := t.Context()
+			if _, err := f.pool.Exec(ctx, "DELETE FROM activity_tracks WHERE activity_id=$1", f.activityID); err != nil {
+				t.Fatal(err)
+			}
+			points := make([]model.TrackPoint, 21)
+			for i := range points {
+				points[i] = model.TrackPoint{Lat: ptTrackLat, Lng: ptTrackLonFrom + float64(i)*0.001}
+			}
+			track := func(tx pgx.Tx) error { return insertTrack(ctx, tx, f.activityID, points, false) }
+			zone := func(tx pgx.Tx) error {
+				_, err := ChangePrivacyZonesTx(ctx, tx, f.userID, func(tx pgx.Tx) error {
+					_, err := createPrivacyZoneOn(ctx, tx, f.userID, "Zone", ptTrackLat, ptZoneLon, ptZoneRadiusM, model.DefaultPrivacyZoneColor, "circle", nil)
+					return err
+				})
+				return err
+			}
+			start, wait := track, zone
+			if first == "zone" {
+				start, wait = zone, track
+			}
+			tx, err := f.pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(ctx) //nolint:errcheck
+			if err := start(tx); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- pgx.BeginFunc(ctx, f.pool, wait) }()
+			f.waitUntilBlocked(t, `$1 = ANY(pg_blocking_pids(pid))`, int32(tx.Conn().PgConn().PID()))
+			if err := tx.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			if first == "zone" {
+				// Verify the write itself, before the queued job could repair it.
+				err = f.db.RebuildActivityHeatmapAtomic(ctx, f.userID, f.activityID)
+			} else {
+				err = f.db.RecomputeAllTrackPublic(ctx, f.userID)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.assertSplitAroundZone(t)
+		})
+	}
+}
+
+// A backfill selected the unmasked track, then waited while the refresh
+// committed the mask. Stop the refresh before it could repair a stale backfill.
+func TestTrackPublic_BackfillDuringRefresh(t *testing.T) {
+	f := privacyTrackTestFixture(t, ptStraightTrackWKT())
+	ctx := t.Context()
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('skadia_heatmap_activity'), hashtext($1::text))`, f.activityID); err != nil {
+		t.Fatal(err)
+	}
+	pid := int32(tx.Conn().PgConn().PID())
+	done := make(chan error, 2)
+	go func() { _, err := f.db.BackfillHeatmapAll(ctx, f.userID); done <- err }()
+	f.waitUntilBlocked(t, `$1 = ANY(pg_blocking_pids(pid))`, pid)
+	f.addCircleZone(t, ptZoneLon, ptZoneRadiusM)
+	work, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() { done <- f.db.RecomputeAllTrackPublic(work, f.userID) }()
+	f.waitUntilBlocked(t, `$1 = ANY(pg_blocking_pids(pid)) AND EXISTS (SELECT FROM pg_stat_activity other WHERE other.pid <> pg_stat_activity.pid AND $1 = ANY(pg_blocking_pids(other.pid)))`, pid)
+	cancel()
+	if err := <-done; err == nil {
+		t.Fatal("refresh did not stop at the heatmap lock")
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	f.assertSplitAroundZone(t)
 }
