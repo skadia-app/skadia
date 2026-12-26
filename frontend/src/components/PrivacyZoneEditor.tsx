@@ -53,6 +53,8 @@ export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
   //                              zone center/polygon = visual masking boundary
   // When offsetPinEnabled=false: zone center == pin (legacy behaviour)
   const [offsetPinEnabled, setOffsetPinEnabled] = useState(false)
+  // An untouched disabled toggle preserves the stored point; an explicit switch-off resets it.
+  const [resetPinToCenter, setResetPinToCenter] = useState(false)
   // Pin position (true location); defaults to zone center when toggled on
   const [pinLat, setPinLat] = useState(zone?.lat ?? 51.16)
   const [pinLng, setPinLng] = useState(zone?.lng ?? 10.45)
@@ -204,21 +206,14 @@ export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
       // Polygon mode
       if (polygonPoints.length < 3 || !polygonClosed) return
       const polygonGeoJSON = buildPolygonGeoJSON(polygonPoints)
+      // If no offset pin, use centroid as the stored lat/lng.
+      const [finalLng, finalLat] = offsetPinEnabled ? [saveLng, saveLat] : centroid(polygonPoints)
       // The response can round the vertices. Sending them back would move the boundary.
       if (zone?.zone_type === 'polygon' && polygonGeoJSON === buildPolygonGeoJSON(parseInitialPolygon())) {
-        const pin = offsetPinEnabled ? { lat: saveLat, lng: saveLng } : {}
+        const pin = offsetPinEnabled || resetPinToCenter ? { lat: finalLat, lng: finalLng } : {}
         updateMut.mutate({ id: zone.id, data: { name: trimmed, color, ...pin } })
         return
       }
-      // If no offset pin, use centroid as the stored lat/lng
-      const [cLng, cLat] = offsetPinEnabled
-        ? [saveLng, saveLat]
-        : (() => {
-            const c = centroid(polygonPoints)
-            return c
-          })()
-      const finalLat = offsetPinEnabled ? saveLat : cLat
-      const finalLng = offsetPinEnabled ? saveLng : cLng
       if (zone) {
         updateMut.mutate({
           id: zone.id,
@@ -904,7 +899,10 @@ export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
         <div className="flex items-center gap-3">
           <Toggle
             checked={offsetPinEnabled}
-            onChange={() => setOffsetPinEnabled(v => !v)}
+            onChange={enabled => {
+              setOffsetPinEnabled(enabled)
+              setResetPinToCenter(!enabled)
+            }}
             color="#3B82F6"
             aria-label={t('privacyZones.editor.enableOffsetPin')}
           />
