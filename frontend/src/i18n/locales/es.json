@@ -6358,6 +6358,7 @@
       "publishSuccessTitle": "Segmento publicado",
       "publishSuccessMessage": "Se inició el recálculo.",
       "publishFailed": "Error al publicar",
+      "recomputeFailed": "No se ha podido iniciar el recálculo",
       "deleteFailed": "Error al eliminar",
       "exportFailedTitle": "Error al exportar",
       "exportFailedMessage": "No se pudo crear el archivo de exportación."

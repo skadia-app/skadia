@@ -203,6 +203,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- When you start recalculating a segment from the list, the button follows your own job and results refresh even if the run finishes in a few seconds. If it cannot start, you now see an error.
 - Segment leaderboards across all versions now award each place once per sport and direction, including when a course has been reversed.
 - The segment leaderboard keeps keyboard focus inside the dialog. Escape closes it and returns focus to the button that opened it.
 - Segment times, leaderboards and personal records refresh after a recalculation, even when it finishes between updates or only some activities are processed successfully.

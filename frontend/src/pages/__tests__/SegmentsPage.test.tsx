@@ -9,6 +9,8 @@ import SegmentsPage, { shouldFetchNextSegmentPage } from '../SegmentsPage'
 
 const mocks = vi.hoisted(() => ({
   fetchSegments: vi.fn(),
+  recompute: vi.fn(),
+  jobs: vi.fn(),
   editorProps: null as SegmentEditorModalProps | null,
   hideUnused: false,
   capabilities: {
@@ -32,7 +34,7 @@ vi.mock('@/api/segments', async () => {
     fetchSegmentLeaderboard: vi.fn().mockResolvedValue([]),
     deleteSegment: vi.fn().mockResolvedValue(undefined),
     deleteSegments: vi.fn().mockResolvedValue({ deleted: 0 }),
-    recomputeSegment: vi.fn().mockResolvedValue(undefined),
+    recomputeSegment: mocks.recompute,
     exportSegments: vi.fn(),
   }
 })
@@ -62,8 +64,7 @@ vi.mock('@/lib/globalSportSettings', () => ({
 
 vi.mock('@/lib/useActiveJobs', () => ({
   useActiveJobs: () => ({
-    jobs: [],
-    isJobActiveForEntity: () => false,
+    jobs: mocks.jobs(),
   }),
 }))
 
@@ -129,6 +130,8 @@ function renderSegmentsPage(initialEntry: string, onRender?: ProfilerOnRenderCal
 
 describe('SegmentsPage filters', () => {
   beforeEach(() => {
+    mocks.jobs.mockReset().mockReturnValue([])
+    mocks.recompute.mockReset()
     mocks.fetchSegments.mockReset()
     mocks.fetchSegments.mockResolvedValue({ segments: [], has_more: false })
     mocks.capabilities = {
@@ -549,6 +552,46 @@ describe('SegmentsPage filters', () => {
     await waitFor(() => {
       expect(screen.getByTestId('location-search')).not.toHaveTextContent('elevation_kind')
     })
+  })
+
+  it('refreshes jobs after each confirmed start and tracks concurrent requests and own jobs separately', async () => {
+    const card = { sport_group: 'bike', segment_type: 'trail', segment_type_meta: {}, created_by: 'user-1' }
+    mocks.fetchSegments.mockResolvedValue({
+      segments: ['a', 'b', 'c'].map(id => ({ ...card, id, name: id })),
+      has_more: false,
+    })
+    const job = { entity_id: 'c', user_id: 'user-1', status: 'running', job_type: 'segment_recalculation' }
+    mocks.jobs.mockReturnValue([job, { ...job, entity_id: 'a', user_id: 'another' }])
+    let first!: (run: object) => void
+    let second!: (run: object) => void
+    mocks.recompute
+      .mockReturnValueOnce(
+        new Promise<object>(resolve => {
+          first = resolve
+        }),
+      )
+      .mockReturnValueOnce(
+        new Promise<object>(resolve => {
+          second = resolve
+        }),
+      )
+    const { queryClient } = renderSegmentsPage('/segments')
+    const refresh = vi.spyOn(queryClient, 'invalidateQueries')
+    const [a, b, c] = await screen.findAllByTitle('Matching neu berechnen')
+    await waitFor(() => expect(c).toBeDisabled())
+    expect(a).toBeEnabled()
+    fireEvent.click(a)
+    fireEvent.click(b)
+    await waitFor(() => expect(mocks.recompute).toHaveBeenCalledTimes(2))
+    expect(refresh).not.toHaveBeenCalled()
+    second({})
+    await waitFor(() => expect(b).toBeEnabled())
+    expect(a).toBeDisabled()
+    expect(refresh).toHaveBeenCalledWith({ queryKey: ['active-jobs'] })
+    first({})
+    await waitFor(() => expect(a).toBeEnabled())
+    expect(refresh).toHaveBeenCalledTimes(2)
+    expect(c).toBeDisabled()
   })
 
   it('opens the leaderboard and returns focus to the trigger on Escape', async () => {

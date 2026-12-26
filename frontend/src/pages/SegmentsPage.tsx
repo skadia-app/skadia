@@ -6,7 +6,6 @@ import {
   fetchSegments,
   deleteSegment,
   deleteSegments,
-  recomputeSegment,
   exportSegments,
   isImportedLift,
   type Segment,
@@ -14,7 +13,7 @@ import {
 import { getMe } from '@/api/auth'
 import { useModal } from '@/lib/modal'
 import { useToast } from '@/lib/toast'
-import { useActiveJobs } from '@/lib/useActiveJobs'
+import { useSegmentRecalculation } from '@/hooks/useSegmentRecalculation'
 import { segmentGroupColor } from '@/lib/sportGroupColors'
 import { useGlobalSportSettings } from '@/lib/globalSportSettings'
 import { useCapabilities } from '@/hooks/useCapabilities'
@@ -33,7 +32,6 @@ import {
 } from '@/components/segment-editor/constants'
 import { LeaderboardModal } from '@/components/LeaderboardModal'
 import { Pill } from '@/components/ui/Pill'
-import { hasOwnSegmentRecalculation } from '@/lib/jobLabels'
 
 const SPORT_GROUP_ICONS: Record<string, string> = {
   bike: 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2z',
@@ -201,10 +199,8 @@ export default function SegmentsPage() {
   const navigate = useNavigate()
   const { openModal } = useModal()
   const { addToast } = useToast()
-  const { jobs, isJobActiveForEntity } = useActiveJobs()
   const { hideUnused, getSportColor } = useGlobalSportSettings()
   const { data: capabilities } = useCapabilities()
-  const [localPendingIds, setLocalPendingIds] = useState<Set<string>>(new Set())
   const [searchInput, setSearchInput] = useState(search)
   const [editorMode, setEditorMode] = useState<'draw' | 'checkpoint' | null>(null)
   const [editingSegment, setEditingSegment] = useState<Segment | null>(null)
@@ -414,30 +410,7 @@ export default function SegmentsPage() {
     },
   })
 
-  const recomputeMut = useMutation({
-    mutationFn: recomputeSegment,
-    onMutate: segmentId => {
-      setLocalPendingIds(prev => new Set(prev).add(segmentId))
-      queryClient.invalidateQueries({ queryKey: ['active-jobs'] })
-    },
-    onSuccess: (_data, segmentId) => {
-      setTimeout(() => queryClient.invalidateQueries({ queryKey: ['segments'] }), 3000)
-      setTimeout(() => {
-        setLocalPendingIds(prev => {
-          const s = new Set(prev)
-          s.delete(segmentId)
-          return s
-        })
-      }, 10000)
-    },
-    onError: (_err, segmentId) => {
-      setLocalPendingIds(prev => {
-        const s = new Set(prev)
-        s.delete(segmentId)
-        return s
-      })
-    },
-  })
+  const { start, hasOwnRun, isRecomputing: isSegmentRecomputing } = useSegmentRecalculation(me?.user_id)
 
   const toggleSelect = (id: string) => {
     setSelectedIds(prev => {
@@ -495,15 +468,7 @@ export default function SegmentsPage() {
 
   const handleRecompute = (e: React.MouseEvent, id: string) => {
     e.stopPropagation()
-    recomputeMut.mutate(id)
-  }
-
-  function isSegmentRecomputing(segId: string): boolean {
-    return (
-      (recomputeMut.isPending && recomputeMut.variables === segId) ||
-      localPendingIds.has(segId) ||
-      isJobActiveForEntity(segId)
-    )
+    start(id)
   }
 
   if (isLoading) {
@@ -1173,7 +1138,7 @@ export default function SegmentsPage() {
         <LeaderboardModal
           segment={selectedSegment}
           viewerId={me?.user_id}
-          ownRun={hasOwnSegmentRecalculation(jobs, selectedSegment.id, me?.user_id)}
+          ownRun={hasOwnRun(selectedSegment.id)}
           onClose={() => setOpenedSegment(null)}
         />
       )}

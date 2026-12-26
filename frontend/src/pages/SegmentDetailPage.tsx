@@ -4,18 +4,10 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Lock, Map as MapIcon, Pencil, RefreshCw, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { getMe } from '@/api/auth'
-import {
-  fetchSegment,
-  recomputeSegment,
-  deleteSegment,
-  exportSegment,
-  isImportedLift,
-  type Segment,
-} from '@/api/segments'
+import { fetchSegment, deleteSegment, exportSegment, isImportedLift, type Segment } from '@/api/segments'
 import { useModal } from '@/lib/modal'
 import { useToast } from '@/lib/toast'
-import { useActiveJobs } from '@/lib/useActiveJobs'
-import { hasOwnSegmentRecalculation } from '@/lib/jobLabels'
+import { useSegmentRecalculation } from '@/hooks/useSegmentRecalculation'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { usePublishSegment } from '@/hooks/usePublishSegment'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
@@ -67,7 +59,6 @@ export default function SegmentDetailPage() {
   const [dateTo, setDateTo] = useState<string | undefined>(undefined)
 
   const queryClient = useQueryClient()
-  const { jobs } = useActiveJobs()
   const { openModal } = useModal()
   const { addToast } = useToast()
   const { data: capabilities } = useCapabilities()
@@ -91,13 +82,9 @@ export default function SegmentDetailPage() {
     onError: () => addToast({ type: 'error', title: t('segmentDetail.toasts.deleteFailed'), duration: 0 }),
   })
 
-  const recomputeMut = useMutation({
-    mutationFn: () => recomputeSegment(id!),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['active-jobs'] }),
-  })
-
-  const ownRun = hasOwnSegmentRecalculation(jobs, id, me?.user_id)
-  const isRecomputing = recomputeMut.isPending || ownRun
+  const recalculation = useSegmentRecalculation(me?.user_id)
+  const ownRun = recalculation.hasOwnRun(id)
+  const isRecomputing = recalculation.isRecomputing(id)
 
   const handleExport = async (format: 'gpx' | 'geojson') => {
     try {
@@ -175,7 +162,7 @@ export default function SegmentDetailPage() {
           {segmentRecomputeAvailable && !isImportedLift(segment) && (
             <button
               onClick={() => {
-                if (!isRecomputing) recomputeMut.mutate()
+                if (!isRecomputing) recalculation.start(segment.id)
               }}
               disabled={isRecomputing}
               className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
