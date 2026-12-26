@@ -68,6 +68,7 @@ func TestMigration_DeletedAccountSegments_RowSecurity(t *testing.T) {
 	active("active")
 	exec(`UPDATE users SET deleted_at = now() WHERE id = $1`, owner)
 	want("deleted", map[string][]string{granted: {"imported lift"}, stranger: {"imported lift"}, "": {"imported lift"}})
+	rollBackLaterRequestMigrations(t, tx, "deleted_account_segments")
 	exec(zoneMigrationSQL(t, "deleted_account_segments.down"))
 	active("deleted, without the migration")
 	exec(zoneMigrationSQL(t, "deleted_account_segments.up"))
@@ -173,6 +174,7 @@ func TestMigration_DeletedAccountSegments_ActivityLifts(t *testing.T) {
 	liftReadsExec(t, tx, `UPDATE users SET deleted_at = now() WHERE id = $1`, owner)
 	hidden := map[string]bool{drawn: false, own: true, imported: true}
 	check("deleted", hidden)
+	rollBackLaterRequestMigrations(t, tx, "deleted_account_segments")
 	liftReadsExec(t, tx, zoneMigrationSQL(t, "deleted_account_segments.down"))
 	check("deleted, without the migration", all)
 	liftReadsExec(t, tx, zoneMigrationSQL(t, "deleted_account_segments.up"))
