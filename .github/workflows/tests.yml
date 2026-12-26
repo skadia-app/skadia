@@ -337,7 +337,8 @@ jobs:
           exit "$status"
 
       - name: Verify account reads across a normal API restart
-        if: ${{ matrix.group == 'rest' }}
+        # In the job with the shortest tests.
+        if: ${{ matrix.group == 'database' }}
         timeout-minutes: 10
         run: |
           set -euo pipefail
