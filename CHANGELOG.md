@@ -173,6 +173,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Stored passwords and API keys belong to their place, for example a setting, a user or a server. Copied to another place in the database, they cannot be decrypted. The update converts everything stored so far, and earlier versions of Skadia cannot read it after that. If several servers run, stop all of them for the update. If you go back to an earlier version, restore a database backup from before the update or enter all passwords and keys again; mails that are still queued are not sent.
 - The database column `tags.activity_count` is no longer maintained and no longer part of the data export. Skadia calculates the number from the assignments. If you read the column in your own queries, count the rows in `activity_tags` instead.
 - On every run that sets up a public domain with HTTPS, also with `--quiet`, `scripts/setup.sh` points out that making Skadia reachable from the internet is not recommended at this stage and refers to `SECURITY.md`. The other modes print nothing new.
+- The API sends `Cache-Control: no-store` by default, including for JSON responses and exports.
 - The API sends gear documents, route photos and import previews with `Cache-Control: no-store`. Activity photos, tag covers and other files of yours carry `private, no-cache` and an `ETag` that names one version of the file, so a browser asks before it reuses its stored copy; they carry no `Last-Modified`.
 
 ### Removed

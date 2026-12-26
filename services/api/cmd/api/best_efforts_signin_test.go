@@ -95,6 +95,9 @@ func bestEffortsWebRouter(t *testing.T, db *database.DB) bestEffortsWebRequest {
 		}
 		res := httptest.NewRecorder()
 		router.ServeHTTP(res, req)
+		if got := res.Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("%s %s: Cache-Control = %q, want no-store", method, path, got)
+		}
 		if res.Code != status {
 			t.Fatalf("%s %s: got HTTP %d, want %d", method, path, res.Code, status)
 		}

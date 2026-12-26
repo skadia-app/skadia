@@ -88,9 +88,9 @@ func TestMapViewportLiveSessionAndCacheContract(t *testing.T) {
 	if me.Code != http.StatusOK || strings.Contains(me.Body.String(), "map_viewport") {
 		t.Fatal("profile key contract changed")
 	}
-	// The new path-scoped header must not change unrelated authentication errors.
+	// The API default also covers authentication failures on other routes.
 	other := call(http.MethodGet, "/api/v1/settings/limits", "", "")
-	if other.Code != http.StatusUnauthorized || other.Header().Get("Cache-Control") != "" {
-		t.Fatal("unrelated route cache behavior changed")
+	if other.Code != http.StatusUnauthorized || other.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("limits: got %d, Cache-Control %q, want 401, no-store", other.Code, other.Header().Get("Cache-Control"))
 	}
 }

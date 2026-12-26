@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
 
@@ -22,10 +23,11 @@ func (e *rvtEnv) zipReq(ids []string, format string) *httptest.ResponseRecorder 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/activities/export-zip", bytes.NewReader(payload))
 	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, e.userID))
 	rec := httptest.NewRecorder()
-	e.h.ExportActivitiesZip(rec, req)
+	httpcache.DefaultNoStore(http.HandlerFunc(e.h.ExportActivitiesZip)).ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		e.t.Fatalf("export-zip: %d %s", rec.Code, rec.Body.String())
 	}
+	assertCachePolicy(e.t, rec.Header(), httpcache.NoStore)
 	return rec
 }
 
