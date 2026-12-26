@@ -340,9 +340,8 @@ func (c *Tier2Comparer) Compare(ctx context.Context, idA, idB string) (*FusionCa
 	// Route coverage against the full polyline, so long tracks are not
 	// penalised for sparse subsampling (50 m radius). A pair is a candidate
 	// when either track lies on the other (max); the stored value is the
-	// mutual coverage (min), so only recordings of the same route reach
-	// the threshold for automatic grouping, while a partial recording
-	// stays in the queue for the user to decide.
+	// mutual coverage (min). Automatic grouping also checks distances
+	// because one leg of a return trip can cover the entire route.
 	// The projection depends on the order of the tracks, so the order is fixed.
 	first, second := c.lastRoute, routeB
 	if idA > idB {

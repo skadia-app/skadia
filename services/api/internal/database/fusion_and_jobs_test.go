@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 func seedFusionTestUser(t *testing.T, pool *pgxpool.Pool) string {
@@ -223,6 +224,9 @@ func TestApplyFusionPass_PreservesDismissedAndMonotonicSeq(t *testing.T) {
 		low, high = high, low
 	}
 
+	if _, err := pool.Exec(ctx, `UPDATE activities SET distance_m = 5000 WHERE user_id = $1`, userID); err != nil {
+		t.Fatal(err)
+	}
 	// First discovery: 1 new candidate.
 	newCount, err := applyFusionMatches(ctx, db, userID, 5,
 		FusionCandidateInsert{
@@ -285,7 +289,7 @@ func TestApplyFusionPass_PreservesDismissedAndMonotonicSeq(t *testing.T) {
 	}
 
 	// GetAllFusionCandidatePairs (used by clique integration) must exclude dismissed pairs.
-	cliquePairs, err := db.GetAllFusionCandidatePairs(ctx, userID)
+	cliquePairs, err := db.GetAllFusionCandidatePairs(ctx, userID, NewRecordingMatchRules(75, model.DefaultFusionTimeWindowMin, nil))
 	if err != nil {
 		t.Fatalf("GetAllFusionCandidatePairs: %v", err)
 	}

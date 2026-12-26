@@ -25,8 +25,8 @@ const matchingGroupLockWait = time.Minute
 // It is for background jobs. Every group is changed in its own transaction
 // under the per-user fusion lock, which it waits for. The sets may be older
 // than that: activities that were deleted, merged or grouped otherwise in the
-// meantime are left out, and so is a set in which a pair was dismissed.
-func (db *DB) GroupMatchingRecordings(ctx context.Context, userID string, sets [][]string) (int, error) {
+// meantime are left out. Every addition must still match all its peers.
+func (db *DB) GroupMatchingRecordings(ctx context.Context, userID string, sets [][]string, rules RecordingMatchRules) (int, error) {
 	var ids []string
 	for _, set := range sets {
 		ids = append(ids, set...)
@@ -47,7 +47,7 @@ func (db *DB) GroupMatchingRecordings(ctx context.Context, userID string, sets [
 		if len(set) < 2 || !slices.ContainsFunc(set, func(id string) bool { return grouped[id] == nil }) {
 			continue
 		}
-		setChanged, err := db.groupMatchingSet(ctx, userID, set)
+		setChanged, err := db.groupMatchingSet(ctx, userID, set, rules)
 		switch {
 		case err == nil:
 			if setChanged {
@@ -55,7 +55,7 @@ func (db *DB) GroupMatchingRecordings(ctx context.Context, userID string, sets [
 			}
 		case ctx.Err() != nil:
 			return changed, ctx.Err()
-		case errors.Is(err, ErrFusionOperationInProgress):
+		case IsRecordingGroupBusy(err):
 			return changed, err
 		case errors.Is(err, ErrActivityNotFound), errors.Is(err, ErrNotFound), errors.Is(err, ErrFusionSource),
 			errors.Is(err, ErrMultisportLeg), errors.Is(err, ErrInOtherRecordingGroup):
@@ -69,17 +69,23 @@ func (db *DB) GroupMatchingRecordings(ctx context.Context, userID string, sets [
 	return changed, nil
 }
 
+// IsRecordingGroupBusy identifies contention that warrants another attempt,
+// both within a group transaction retry loop and after its deadline expires.
+func IsRecordingGroupBusy(err error) bool {
+	return errors.Is(err, ErrFusionOperationInProgress) || isTransientPgError(err)
+}
+
 // groupMatchingSet applies one set of GroupMatchingRecordings. It waits for
 // the fusion lock without a transaction or connection of its own, and starts
 // over after a deadlock, for example with the deletion of a member.
-func (db *DB) groupMatchingSet(ctx context.Context, userID string, set []string) (bool, error) {
+func (db *DB) groupMatchingSet(ctx context.Context, userID string, set []string, rules RecordingMatchRules) (bool, error) {
 	deadline := time.Now().Add(matchingGroupLockWait)
 	pause := 100 * time.Millisecond
 	for {
 		changed, err := db.changeRecordingGroupMembers(ctx, userID, func(tx pgx.Tx) (bool, error) {
-			return db.groupMatchingSetTx(ctx, tx, userID, set)
+			return db.groupMatchingSetTx(ctx, tx, userID, set, rules)
 		})
-		again := errors.Is(err, ErrFusionOperationInProgress) || isTransientPgError(err)
+		again := IsRecordingGroupBusy(err)
 		if !again || time.Now().After(deadline) {
 			return changed, err
 		}
@@ -94,7 +100,7 @@ func (db *DB) groupMatchingSet(ctx context.Context, userID string, set []string)
 	}
 }
 
-func (db *DB) groupMatchingSetTx(ctx context.Context, tx pgx.Tx, userID string, set []string) (bool, error) {
+func (db *DB) groupMatchingSetTx(ctx context.Context, tx pgx.Tx, userID string, set []string, rules RecordingMatchRules) (bool, error) {
 	excluded, err := ungroupableActivityIDs(ctx, tx, set)
 	if err != nil {
 		return false, err
@@ -108,7 +114,7 @@ func (db *DB) groupMatchingSetTx(ctx context.Context, tx pgx.Tx, userID string, 
 	if err != nil {
 		return false, fmt.Errorf("load recordings to group: %w", err)
 	}
-	var usable, ungrouped []string
+	var ungrouped []string
 	var groupID string
 	var id string
 	var memberOf *string
@@ -116,7 +122,6 @@ func (db *DB) groupMatchingSetTx(ctx context.Context, tx pgx.Tx, userID string, 
 		if excluded[id] {
 			return nil
 		}
-		usable = append(usable, id)
 		switch {
 		case memberOf == nil:
 			ungrouped = append(ungrouped, id)
@@ -127,27 +132,25 @@ func (db *DB) groupMatchingSetTx(ctx context.Context, tx pgx.Tx, userID string, 
 	}); err != nil {
 		return false, fmt.Errorf("load recordings to group: %w", err)
 	}
-	if len(ungrouped) == 0 || len(usable) < 2 {
+	if len(ungrouped) == 0 || (groupID == "" && len(ungrouped) < 2) {
 		return false, nil
 	}
 
-	// The sets were built without dismissed pairs, so this one is new.
-	dismissed, err := dismissedPairs(ctx, tx, userID, usable)
+	members, err := db.lockMatchingPeers(ctx, tx, userID, groupID)
 	if err != nil {
 		return false, err
 	}
-	for pair := range dismissed {
-		if slices.Contains(ungrouped, pair.a) || slices.Contains(ungrouped, pair.b) {
-			return false, nil
-		}
-	}
-
-	if groupID != "" {
-		if err := lockOwnedRecordingGroupAndMembersTx(ctx, tx, userID, groupID, false); err != nil {
-			return false, err
-		}
-	}
 	if err := lockRecordingGroupCandidatesTx(ctx, tx, userID, ungrouped); err != nil {
+		return false, err
+	}
+	ungrouped, err = rules.matchingAdditions(ctx, tx, userID, members, ungrouped)
+	if err != nil || len(ungrouped) == 0 || len(members)+len(ungrouped) < 2 {
+		return false, err
+	}
+	// A settings change schedules a new pass, but no pass splits a group. Do
+	// not group by the old threshold or time window after a long lock wait.
+	settings, err := importSettingsOn(ctx, tx, userID, true)
+	if err != nil || !rules.current(settings) {
 		return false, err
 	}
 	if groupID == "" {
@@ -161,6 +164,49 @@ func (db *DB) groupMatchingSetTx(ctx context.Context, tx pgx.Tx, userID string, 
 		}
 	}
 	return true, nil
+}
+
+// A fusion result represents its hidden sources. The search never compares
+// those sources separately, so only eligible peers need a direct match.
+func (db *DB) lockMatchingPeers(ctx context.Context, tx pgx.Tx, userID, groupID string) ([]string, error) {
+	if groupID == "" {
+		return nil, nil
+	}
+	if err := lockOwnedRecordingGroupAndMembersTx(ctx, tx, userID, groupID, false); err != nil {
+		return nil, err
+	}
+	members, err := db.recordingGroupMemberIDs(ctx, tx, groupID)
+	if err != nil {
+		return nil, err
+	}
+	excluded, err := ungroupableActivityIDs(ctx, tx, members)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(members, func(id string) bool { return excluded[id] }), nil
+}
+
+// matchingAdditions checks the locked group, including members outside the
+// proposed clique. Existing members need not match each other in a manual
+// group. Each accepted addition becomes a peer for the remaining candidates.
+func (r RecordingMatchRules) matchingAdditions(ctx context.Context, tx pgx.Tx, userID string, members, candidates []string) ([]string, error) {
+	pairs, err := r.pairs(ctx, tx, userID, slices.Concat(members, candidates))
+	if err != nil {
+		return nil, err
+	}
+	matches := make(map[fusionPairKey]bool, len(pairs))
+	for _, p := range pairs {
+		matches[fusionPairKey{p.ActivityIDA, p.ActivityIDB}] = true
+	}
+	first := len(members)
+	for _, id := range candidates {
+		if !slices.ContainsFunc(members, func(peer string) bool {
+			return !matches[fusionPairKey{min(peer, id), max(peer, id)}]
+		}) {
+			members = append(members, id)
+		}
+	}
+	return members[first:], nil
 }
 
 // dismissedPairs returns the pairs of the given activities that the user

@@ -43,6 +43,7 @@ func (p FusionPair) key() fusionPairKey { return fusionPairKey{p.ActivityIDA, p.
 type FusionPass struct {
 	InvalidationSeq int64
 	Threshold       float64
+	TimeWindowMin   int
 	// Pairs lists all pairs, ordered by ActivityIDA.
 	Pairs []FusionPair
 }
@@ -109,13 +110,14 @@ func (db *DB) LoadFusionPass(ctx context.Context, userID string, compareVersion 
 		if err != nil {
 			return fmt.Errorf("load fusion sequence: %w", err)
 		}
-		settings, err := importSettingsOn(ctx, tx, userID)
+		settings, err := importSettingsOn(ctx, tx, userID, false)
 		if err != nil {
 			return err
 		}
 		pass.Threshold = float64(settings.GPSDuplicateThreshold)
+		pass.TimeWindowMin = settings.FusionTimeWindowMin
 
-		keys, err := listFusionPairs(ctx, tx, userID, settings.FusionTimeWindowMin)
+		keys, err := listFusionPairs(ctx, tx, userID, pass.TimeWindowMin)
 		if err != nil {
 			return err
 		}

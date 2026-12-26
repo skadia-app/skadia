@@ -13,6 +13,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
@@ -89,12 +90,12 @@ func TestRunCliqueIntegration_NewGroupPrimaryByCoveredTime(t *testing.T) {
 	db := &database.DB{Pool: pool}
 	userID := insertTestUser(t, pool)
 
-	partial := insertPrimaryChoiceActivity(t, db, userID, 600, 20000, 6)
+	partial := insertPrimaryChoiceActivity(t, db, userID, 600, 145000, 6)
 	full := insertPrimaryChoiceActivity(t, db, userID, 900, 150000, 3)
 	insertPrimaryChoiceCandidate(t, pool, userID, partial, full, 99, 8, 3)
 
 	h := &Handler{DB: db}
-	if err := h.runCliqueIntegration(ctx, userID, 75, nil); err != nil {
+	if err := h.runCliqueIntegration(ctx, userID, 75, model.DefaultFusionTimeWindowMin, nil); err != nil {
 		t.Fatalf("runCliqueIntegration: %v", err)
 	}
 	g, err := db.GetRecordingGroupForActivity(ctx, full)
@@ -159,7 +160,7 @@ func TestRunCliqueIntegration_JoinKeepsUserAndLegacyPrimary(t *testing.T) {
 			insertPrimaryChoiceCandidate(t, pool, userID, b, joiner, 97, 5, 2)
 
 			h := &Handler{DB: db}
-			if err := h.runCliqueIntegration(ctx, userID, 75, nil); err != nil {
+			if err := h.runCliqueIntegration(ctx, userID, 75, model.DefaultFusionTimeWindowMin, nil); err != nil {
 				t.Fatalf("runCliqueIntegration: %v", err)
 			}
 			if jg, err := db.GetRecordingGroupForActivity(ctx, joiner); err != nil || jg == nil || jg.ID != g.ID {
