@@ -529,81 +529,133 @@ func (j *ReconcileJob) checkArchivedVersionCleanup(ctx context.Context, r *Recon
 }
 
 // ---------- Check 5: Temp cleanup ----------
-// Files in _temp/ directories older than 30 days with no import_queue entry.
+// Files in _temp/ directories older than 30 days without a registration or pending import.
 func (j *ReconcileJob) checkTempCleanup(ctx context.Context, r *ReconcileResult) error {
 	if j.local == nil {
 		return nil
 	}
 	cutoff := time.Now().Add(-30 * 24 * time.Hour)
+	var names registeredNames
+	var root *os.Root
+	defer func() {
+		if root != nil {
+			root.Close()
+		}
+	}()
 
-	err := filepath.WalkDir(j.basePath, func(path string, d fs.DirEntry, walkErr error) error {
+	var failures []error
+	err := walkExpiredTemp(ctx, j.basePath, cutoff, func(path, relPath string, mtime time.Time) error {
+		// Load the registry only when the walk finds an expired file.
+		if names == nil {
+			var err error
+			names, err = j.tempRegistrations(ctx)
+			if err != nil {
+				return err
+			}
+			root, err = os.OpenRoot(j.basePath)
+			if err != nil {
+				return err
+			}
+		}
+		registered, err := names.contains(root, relPath)
+		if err == nil && !registered {
+			err = j.removeStaleTemp(ctx, r, path, relPath, mtime)
+		}
+		if err != nil {
+			failures = append(failures, err)
+		}
+		return nil
+	})
+	return errors.Join(append(failures, err)...)
+}
+
+func walkExpiredTemp(ctx context.Context, base string, cutoff time.Time, visit func(string, string, time.Time) error) error {
+	var failures []error
+	err := filepath.WalkDir(base, func(path string, d fs.DirEntry, walkErr error) error {
+		if errors.Is(walkErr, fs.ErrNotExist) {
+			return nil
+		}
 		if walkErr != nil {
+			failures = append(failures, walkErr)
 			return nil
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-
-		// We only care about entries inside _temp/ directories.
-		relPath, err := filepath.Rel(j.basePath, path)
+		relPath, info, err := expiredTempFile(base, path, d, cutoff)
 		if err != nil {
+			failures = append(failures, err)
 			return nil
 		}
-		if !strings.Contains(relPath, "/_temp/") && !strings.HasPrefix(relPath, "_temp/") {
+		if info == nil {
 			return nil
 		}
-		if d.IsDir() {
-			return nil
-		}
-
-		info, err := d.Info()
-		if err != nil {
-			return nil
-		}
-		if info.ModTime().After(cutoff) {
-			return nil // not old enough
-		}
-
-		// Check if this file is referenced by an active import_queue entry.
-		// import_queue only stores original_filename (no storage_path column),
-		// so we match by bare filename. The match is NOT user-scoped: two users
-		// with identically-named temp files produce a false positive (we skip
-		// deletion). This is safe-side: conservative skip beats accidental removal.
-		// Future: add a storage_path column to import_queue for exact matching.
-		var exists bool
-		if err := j.pool.QueryRow(ctx,
-			`SELECT EXISTS(
-				SELECT 1 FROM import_queue
-				WHERE status IN ('pending', 'processing')
-				  AND original_filename = $1
-			)`, filepath.Base(path)).Scan(&exists); err != nil {
-			slog.Error("shadowfs reconcile: import_queue check failed",
-				"file", relPath, "error", err)
-			return nil
-		}
-		if exists {
-			return nil // still referenced
-		}
-
-		// M12: Validate path is not a symlink escaping basePath before removal.
-		if err := validateWatcherPath(path, j.basePath); err != nil {
-			slog.Warn("shadowfs reconcile: temp file path validation failed — skipping",
-				"path", path, "error", err)
-			return nil
-		}
-
-		slog.Info("shadowfs reconcile: removing stale temp file",
-			"path", relPath, "mtime", info.ModTime())
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			slog.Error("shadowfs reconcile: failed to remove temp file",
-				"path", path, "error", err)
-			return nil
-		}
-		cleanEmptyDirs(filepath.Dir(path), j.basePath)
-		r.TempCleaned++
-		return nil
+		return visit(path, relPath, info.ModTime())
 	})
-	return err
+	return errors.Join(append(failures, err)...)
+}
+
+func expiredTempFile(base, path string, d fs.DirEntry, cutoff time.Time) (string, fs.FileInfo, error) {
+	if d.IsDir() {
+		return "", nil, nil
+	}
+	rel, err := filepath.Rel(base, path)
+	if err != nil || !isTempPath(rel) {
+		return "", nil, err
+	}
+	info, err := d.Info()
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil, nil
+	}
+	if err != nil || info.ModTime().After(cutoff) {
+		return "", nil, err
+	}
+	return rel, info, nil
+}
+
+func (j *ReconcileJob) removeStaleTemp(ctx context.Context, r *ReconcileResult, path, relPath string, mtime time.Time) error {
+	// Check if this file is referenced by an active import_queue entry.
+	// import_queue only stores original_filename (no storage_path column),
+	// so we match by bare filename. The match is NOT user-scoped: two users
+	// with identically-named temp files produce a false positive (we skip
+	// deletion). This is safe-side: conservative skip beats accidental removal.
+	// Future: add a storage_path column to import_queue for exact matching.
+	var exists bool
+	if err := j.pool.QueryRow(ctx,
+		`SELECT EXISTS(
+			SELECT 1 FROM import_queue
+			WHERE status IN ('pending', 'processing')
+			  AND original_filename = $1
+		)`, filepath.Base(path)).Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		return nil // still referenced
+	}
+
+	// M12: Validate path is not a symlink escaping basePath before removal.
+	if err := validateWatcherPath(path, j.basePath); err != nil {
+		info, statErr := os.Lstat(path)
+		if errors.Is(statErr, fs.ErrNotExist) {
+			return nil
+		}
+		if statErr == nil && info.Mode()&fs.ModeSymlink != 0 {
+			slog.Warn("shadowfs reconcile: keeping temp link without a target in the library", "path", relPath)
+			return nil
+		}
+		return err
+	}
+
+	slog.Info("shadowfs reconcile: removing stale temp file",
+		"path", relPath, "mtime", mtime)
+	if err := os.Remove(path); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	cleanEmptyDirs(filepath.Dir(path), j.basePath)
+	r.TempCleaned++
+	return nil
 }
 
 // ---------- Check 6: Duplicate storage_path ----------
