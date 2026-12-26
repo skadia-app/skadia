@@ -1,0 +1,135 @@
+-- Run the actual import callbacks. Only the table writer and geometry
+-- constructors are stand-ins. No import flags means all categories.
+local rows
+local function define_table()
+    return {insert = function(_, row) rows[#rows + 1] = row end}
+end
+osm2pgsql = {
+    define_table = define_table, define_area_table = define_table,
+    define_way_table = define_table, define_relation_table = define_table,
+}
+local script = 'skadia-osm.lua'
+assert(loadfile(script, 't', setmetatable({
+    os = {getenv = function() return nil end},
+}, {__index = _G})))()
+
+local function process(callback, tags, closed)
+    rows = {}
+    callback({
+        id = 1, tags = tags, is_closed = closed, members = {{type='w', ref=2}},
+        as_point = function() return 'point' end,
+        as_polygon = function() return 'polygon' end,
+        as_multipolygon = function() return 'multipolygon' end,
+        as_linestring = function() return 'line' end,
+        as_multilinestring = function() return 'multiline' end,
+    })
+    return rows
+end
+
+local function check_way(tags, category)
+    local matches = process(osm2pgsql.process_way, tags, true)
+    assert(#matches == 1, category .. ': expected one row, got ' .. #matches)
+    local row = matches[1]
+    assert(row.osm_type == 'W' and row.geom == 'polygon' and row.category == category)
+    return row
+end
+
+check_way({amenity='restaurant', name='Zzfork'}, 'gastronomy')
+assert(#process(osm2pgsql.process_node, {landuse='cemetery', name='Zzgarden'}) == 1)
+for _, access in ipairs({'private', 'no', 'customers'}) do
+    assert(check_way({amenity='parking', access=access}, 'parking').tags.access == access)
+end
+check_way({amenity='parking'}, 'parking')
+local airfield = check_way({aeroway='aerodrome', ['aerodrome:type']='gliding'}, 'aerodrome')
+assert(airfield.subtype == 'gliding')
+check_way({aeroway='aerodrome', area='no'}, 'aerodrome')
+local mixed = process(osm2pgsql.process_way, {aeroway='aerodrome', place='town', name='Zzfield'}, true)
+assert(#mixed == 2 and mixed[1].category == 'aerodrome' and mixed[2].category == 'settlement')
+
+-- Derive the inputs from the importer, never from the filter. Probe every
+-- tag access with both forms of classifier values: string literals and
+-- bare keys in sets (e.g. restaurant=true). Keep only objects for which
+-- the real callback inserted a row. A new Lua-only value must reach the
+-- filter test without anyone also adding it to a fixture.
+local file = assert(io.open(script))
+local source = file:read('a'):gsub('%-%-[^\n]*', '')
+file:close()
+local keys, values = {}, {synthetic=true}
+for key in source:gmatch('tags%.([%w_]+)') do keys[key] = true end
+for key in source:gmatch([=[tags%[['"]([^'"]+)['"]%]]=]) do keys[key] = true end
+for _, value in source:gmatch("(['\"])([^'\"\n]+)%1") do values[value] = true end
+for value in source:gmatch('([%w_]+)%s*=%s*true') do values[value] = true end
+
+local function sorted(set)
+    local list = {}
+    for k in pairs(set) do list[#list + 1] = k end
+    table.sort(list)
+    return list
+end
+local function opl(text)
+    return text:gsub('[%% ,=@]', function(c) return string.format('%%%x%%', c:byte()) end)
+end
+
+-- Derive compound predicates from the same source. Test every combination
+-- of literal comparisons in one condition, including alternatives for
+-- a tag. Do not rely on an unrelated tag to carry a single-tag rule.
+local relation_types, compounds = {}, {}
+local normalized = source:gsub([=[tags%[['"]([^'"]+)['"]%]]=], 'tags.%1')
+for condition in normalized:gmatch('if%s+(.-)%f[%a]then%f[%A]') do
+    local choices = {}
+    for key, value in condition:gmatch([=[tags%.([%w_:]+)%s*==%s*['"]([^'"]+)['"]]=]) do
+        if key == 'type' then
+            relation_types[value] = true
+        else
+            choices[key] = choices[key] or {}
+            choices[key][value] = true
+        end
+    end
+    if #sorted(choices) > 1 then compounds[#compounds + 1] = choices end
+end
+assert(next(relation_types), 'no relation types found')
+
+local tag_keys, tag_values = sorted(keys), sorted(values)
+local id = 0
+local function emit(kind, callback, closed, relation_type)
+    local before = id
+    local geometry = ({n='x1 y2', w=closed and 'Nn1,n2,n3,n1' or 'Nn1,n2', r='Mw1@outer'})[kind]
+    local function probe(input)
+        local tags = {name='Synthetic', admin_level='6', type=relation_type}
+        for key, value in pairs(input) do tags[key] = value end
+        if #process(callback, tags, closed) == 0 then return end
+        local fields = {}
+        for _, k in ipairs(sorted(tags)) do fields[#fields + 1] = opl(k) .. '=' .. opl(tags[k]) end
+        id = id + 1
+        print(kind .. id .. ' v1 T' .. table.concat(fields, ',') .. ' ' .. geometry)
+    end
+    for _, key in ipairs(tag_keys) do
+        for _, value in ipairs(tag_values) do probe({[key]=value}) end
+    end
+    for _, choices in ipairs(compounds) do
+        local names, tags = sorted(choices), {}
+        local function vary(i, count)
+            local key = names[i]
+            if not key then
+                if count >= 2 then probe(tags) end -- single tags were probed above
+                return
+            end
+            -- For A or (B and C), probe B and C without A as well.
+            tags[key] = nil
+            vary(i + 1, count)
+            for _, value in ipairs(sorted(choices[key])) do
+                tags[key] = value
+                vary(i + 1, count + 1)
+            end
+        end
+        vary(1, 0)
+    end
+    assert(id > before, 'no accepted cases for ' .. (relation_type or kind))
+end
+
+emit('n', osm2pgsql.process_node)
+emit('w', osm2pgsql.process_way, false)
+emit('w', osm2pgsql.process_way, true)
+for _, relation_type in ipairs(sorted(relation_types)) do
+    emit('r', osm2pgsql.process_relation, false, relation_type)
+end

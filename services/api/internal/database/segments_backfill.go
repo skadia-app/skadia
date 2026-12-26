@@ -18,7 +18,7 @@ func (db *DB) ListActivityIDsForSegmentBackfill(ctx context.Context, userID, seg
 		WHERE at.track_full IS NOT NULL
 		  AND sv.track IS NOT NULL
 		  AND `+segmentVersionsNearSQL("at.track_full", "$1")+`
-		  AND `+segmentTracksNearSQL("at.track_full", "sv.track")+`
+		  AND `+Within100MetersSQL("at.track_full", "sv.track")+`
 		  AND a.user_id = $2
 		ORDER BY a.started_at, at.activity_id`, segmentID, userID)
 	if err != nil {

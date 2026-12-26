@@ -70,8 +70,8 @@ func TestSegmentTrackNearSQL(t *testing.T) {
 			// Both directions of the per-row predicate, and the box of the
 			// segment's versions as used for the activity index probe.
 			for _, pred := range []string{
-				segmentTracksNearSQL("sv.track", "at.track_full"),
-				segmentTracksNearSQL("at.track_full", "sv.track"),
+				Within100MetersSQL("sv.track", "at.track_full"),
+				Within100MetersSQL("at.track_full", "sv.track"),
 				// As in segmentVersionsNearSQL, with the extent of the one
 				// segment track.
 				segmentExtentNearSQL("at.track_full", "SELECT sv.track::box2d AS e") +

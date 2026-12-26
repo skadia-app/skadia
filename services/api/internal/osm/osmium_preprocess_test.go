@@ -2,9 +2,16 @@ package osm
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"google.golang.org/protobuf/encoding/protowire"
 )
 
 type nopProgress struct{}
@@ -21,6 +28,9 @@ func fakeOsmium(t *testing.T, failFlag string) {
 	t.Helper()
 	bin := t.TempDir()
 	script := `#!/bin/sh
+if [ "$1" = "tags-filter" ]; then
+  printf '%s\n' "$@" > "$2.args"
+fi
 out=""
 while [ $# -gt 0 ]; do
   if [ "$1" = "-o" ]; then out="$2"; shift; fi
@@ -102,5 +112,129 @@ func TestOsmiumPreprocessMergesSeveralSources(t *testing.T) {
 	}
 	if _, err := os.Stat(got + ".merge.tmp"); !os.IsNotExist(err) {
 		t.Fatalf("merge temp left behind (stat err %v)", err)
+	}
+}
+
+func TestOsmiumPreprocessChecksFilterAndTime(t *testing.T) {
+	dir := t.TempDir()
+	fakeOsmium(t, filepath.Join(dir, "fail"))
+	raw := filepath.Join(dir, "area.osm.pbf")
+	if err := os.WriteFile(raw, []byte("raw"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Truncate(time.Second)
+	if err := os.Chtimes(raw, now, now); err != nil {
+		t.Fatal(err)
+	}
+	marker := fmt.Sprintf("skadia-%x", sha256.Sum256([]byte(osmiumFilterExpressions)))
+	header := func(generator string) []byte {
+		block := protowire.AppendTag(nil, 4, protowire.BytesType)
+		block = protowire.AppendString(block, "OsmSchema-V0.6")
+		if generator != "" {
+			block = protowire.AppendTag(block, 16, protowire.BytesType)
+			block = protowire.AppendString(block, generator)
+		}
+		return pbfFile("OSMHeader", lz4Blob(block))
+	}
+	for _, tc := range []struct {
+		name  string
+		data  []byte
+		age   time.Duration
+		reuse bool
+	}{
+		{"older", header(marker), -time.Minute, false},
+		{"same time", header(marker), 0, false},
+		{"current", header(marker), time.Minute, true},
+		{"other filter", header("skadia-old"), time.Minute, false},
+		{"no generator", header(""), time.Minute, false},
+		{"unreadable", []byte("broken header"), time.Minute, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := FilteredPath(raw)
+			if err := os.WriteFile(path, tc.data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			mod := now.Add(tc.age)
+			if err := os.Chtimes(path, mod, mod); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := OsmiumPreprocess(t.Context(), dir, []string{raw}, nopProgress{}); err != nil || got != path {
+				t.Fatalf("got %q, %v", got, err)
+			}
+			if b, err := os.ReadFile(path); err != nil || (string(b) == "filtered") == tc.reuse {
+				t.Errorf("want reuse %t, got %d bytes, err %v", tc.reuse, len(b), err)
+			}
+		})
+	}
+	args, err := os.ReadFile(raw + ".args")
+	if err != nil || !strings.Contains(string(args), "--output-header=generator="+marker+"\n") {
+		t.Errorf("filter ID missing in %q: %v", args, err)
+	}
+}
+
+func TestOsmiumPreprocessOwnsExpressions(t *testing.T) {
+	dir := t.TempDir()
+	failFlag := filepath.Join(dir, "fail")
+	fakeOsmium(t, failFlag)
+	temp := t.TempDir()
+	t.Setenv("TMPDIR", temp)
+	var previous string
+	for i := range 2 {
+		raw := filepath.Join(dir, fmt.Sprintf("area%d.osm.pbf", i))
+		if err := os.WriteFile(raw, []byte("raw"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if i == 1 {
+			if err := os.WriteFile(failFlag, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := OsmiumPreprocess(t.Context(), dir, []string{raw}, nopProgress{}); (err != nil) != (i == 1) {
+			t.Fatalf("run %d: %v", i, err)
+		}
+		args, err := os.ReadFile(raw + ".args")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, rest, ok := strings.Cut(string(args), "--expressions\n")
+		path, _, _ := strings.Cut(rest, "\n")
+		if !ok || path == "" || path == previous {
+			t.Errorf("expected a separate filter file, got %q", path)
+		}
+		if filepath.Dir(path) != temp {
+			t.Errorf("filter stored with durable input: %q", path)
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("filter %q not cleaned up: %v", path, err)
+		}
+		previous = path
+	}
+}
+
+// Stop at the importer and check which file it received.
+func TestRunPerRegionWithoutOsmium(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	t.Setenv("IMPORT_INPUT", filepath.Join(dir, "input"))
+	raw := filepath.Join(dir, "raw.osm.pbf")
+	if err := os.WriteFile(raw, testPBF(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "osm2pgsql"), []byte(`#!/bin/sh
+for last do :; done
+printf '%s' "$last" > "$IMPORT_INPUT"
+exit 1
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	pool := testdb.Open(t)
+	reg := Region{ID: "test-source-only", Label: "Test"}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), "DELETE FROM osm_import_regions WHERE region_id=$1", reg.ID)
+	})
+	p := Pipeline{Pool: pool, DataDir: dir}
+	p.RunPerRegion(t.Context(), reg, PipelineConfig{LocalPBFOnly: true, SourcePath: raw, Categories: []string{"summits"}}, nopProgress{})
+	if data, err := os.ReadFile(os.Getenv("IMPORT_INPUT")); err != nil || string(data) != raw {
+		t.Fatalf("importer read %q, want %q, err %v", data, raw, err)
 	}
 }

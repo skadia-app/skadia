@@ -350,7 +350,7 @@ candidate_activity AS (
     WHERE at.track_full IS NOT NULL
       AND sv.track IS NOT NULL
       AND ` + segmentVersionsNearSQL("at.track_full", "$2") + `
-      AND ` + segmentTracksNearSQL("at.track_full", "sv.track") + `
+      AND ` + Within100MetersSQL("at.track_full", "sv.track") + `
 
     UNION
 

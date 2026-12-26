@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/osm"
+	"github.com/skadia-app/skadia/services/api/internal/osm/pois"
 )
 
 // regionToISO maps OSM import regions (source_region values) to the ISO
@@ -182,7 +183,7 @@ const summitKeySQL = `g.osm_type || ':' || g.osm_id::text`
 // Tags without an imported POI have no row and no country, as before.
 var unmappedSummitPointsSQL = `
 	WITH ` + PlaceVisitsSQL("$1", summitTagSQL) + `
-	SELECT DISTINCT ON (g.osm_type, g.osm_id) ` + summitKeySQL + ` AS key, ST_PointOnSurface(p.geom) AS geom
+	SELECT DISTINCT ON (g.osm_type, g.osm_id) ` + summitKeySQL + ` AS key, ` + pois.PointSQL + ` AS geom
 	FROM place_visits g
 	JOIN osm_pois p ON p.osm_type = g.osm_type AND p.osm_id = g.osm_id AND p.category IN ('summit','pass')
 	WHERE NOT EXISTS (
@@ -311,10 +312,10 @@ func summitCollection(ctx context.Context, q countryQuerier, cols osmBoundaryCol
 			MIN(w.started_at) AS first_visit,
 			MAX(w.started_at) AS last_visit,
 			COALESCE(
-				(SELECT ST_Y(ST_PointOnSurface(p2.geom)) FROM osm_pois p2 WHERE p2.osm_type = g.osm_type AND p2.osm_id = g.osm_id AND p2.category IN ('summit','pass') LIMIT 1),
+				(SELECT ST_Y(` + pois.PointSQL + `) FROM osm_pois p WHERE p.osm_type = g.osm_type AND p.osm_id = g.osm_id AND p.category IN ('summit','pass') LIMIT 1),
 				AVG(g.lat)) AS lat,
 			COALESCE(
-				(SELECT ST_X(ST_PointOnSurface(p2.geom)) FROM osm_pois p2 WHERE p2.osm_type = g.osm_type AND p2.osm_id = g.osm_id AND p2.category IN ('summit','pass') LIMIT 1),
+				(SELECT ST_X(` + pois.PointSQL + `) FROM osm_pois p WHERE p.osm_type = g.osm_type AND p.osm_id = g.osm_id AND p.category IN ('summit','pass') LIMIT 1),
 				AVG(g.lng)) AS lng,
 			(SELECT p3.source_region FROM osm_pois p3 WHERE p3.osm_type = g.osm_type AND p3.osm_id = g.osm_id AND p3.category IN ('summit','pass') AND p3.source_region = ANY($2) ORDER BY p3.source_region LIMIT 1) AS summit_region
 		FROM place_visits g

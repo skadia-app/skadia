@@ -33,6 +33,7 @@ type LocalityCandidate struct {
 	Lat, Lng   float64
 	Population int64
 	OsmID      int64
+	DistanceM  *float64 // from the original search reference to the settlement geometry
 }
 
 // LocalityCandidates are the settlements found for a locality name.
@@ -56,7 +57,7 @@ type AreaResolver interface {
 	// LocalityCandidates returns the settlements named name (case
 	// insensitive), or, when there are none, the settlements of the only
 	// name that starts with name.
-	LocalityCandidates(ctx context.Context, name string) (LocalityCandidates, error)
+	LocalityCandidates(ctx context.Context, name string, near *Point) (LocalityCandidates, error)
 	// LocalityArea returns the area the places cover, as WKB in EPSG:4326:
 	// per place its municipality of the same name, or a circle around it.
 	LocalityArea(ctx context.Context, places []LocalityCandidate) ([]byte, error)

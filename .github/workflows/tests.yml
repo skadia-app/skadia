@@ -149,6 +149,17 @@ jobs:
             exit 1
           fi
 
+      - name: Check OSM import callbacks and prefilter coverage
+        working-directory: services/api/internal/osm
+        run: |
+          sudo apt-get update -o Acquire::Retries=3
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -o Acquire::Retries=3 --no-install-recommends lua5.4 osmium-tool
+          lua5.4 testdata/import_cases.lua > "$RUNNER_TEMP/accepted.opl"
+          osmium cat "$RUNNER_TEMP/accepted.opl" -f opl > "$RUNNER_TEMP/expected.opl"
+          # Each object must match on its own, even if another refers to it.
+          osmium tags-filter "$RUNNER_TEMP/accepted.opl" --omit-referenced --expressions osmium_filter.txt -f opl > "$RUNNER_TEMP/filtered.opl"
+          diff -u "$RUNNER_TEMP/expected.opl" "$RUNNER_TEMP/filtered.opl"
+
       - name: Restore Go caches
         # actions/cache v6.1.0 - pinned by SHA. Only this job saves the Go
         # caches, and only on pushes to main. Pull requests and the full

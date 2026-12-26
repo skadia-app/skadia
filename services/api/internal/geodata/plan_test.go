@@ -1072,3 +1072,28 @@ func TestPlanFeatureEditSources(t *testing.T) {
 	in = planTestInputs(false)
 	check(a, FetchDownload, false)
 }
+
+func TestPlan_ReplacesNewerCopyWithoutFilterID(t *testing.T) {
+	env := PlanEnv{Volumes: Volumes{Dirs: Dirs{OSM: t.TempDir()}}}
+	raw, err := env.Volumes.Dirs.SourcePath("tl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{raw, osm.FilteredPath(raw)} {
+		if err := os.WriteFile(path, []byte("old"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(raw, old, old); err != nil {
+		t.Fatal(err)
+	}
+	reimport := adoptedArea(FeatureOSMData)
+	reimport.RequestedOps, reimport.DesiredRev = []Op{OpReimport}, reimport.AppliedRev+1
+	in := planTestInputs(true)
+	in.filtered = map[string]filteredCopy{"tl": env.filteredCopy("tl")}
+	p, _ := planSteps(reimport, in, rates{filteredPerByte: 0.5}, nil)
+	if got := findStep(t, p, StepOSMImport).Volumes[0]; got.Transient != 50*mb || got.Persistent != 0 {
+		t.Errorf("replacement space: %+v", got)
+	}
+}

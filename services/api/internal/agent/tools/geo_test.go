@@ -335,11 +335,39 @@ func TestBuildSearchPOIsNearbySQLDoesNotUseUserFilter(t *testing.T) {
 	if strings.Contains(sql, "user_id") {
 		t.Fatalf("shared OSM POI SQL must not use user_id:\n%s", sql)
 	}
-	if !strings.Contains(sql, "FROM osm_pois") || !strings.Contains(sql, "category = $4") {
+	if !strings.Contains(sql, "ST_PointOnSurface(p.geom)") || !strings.Contains(sql, "FROM osm_pois") || !strings.Contains(sql, "category = $4") {
 		t.Fatalf("unexpected POI SQL:\n%s", sql)
 	}
 	if params[len(params)-1] != 100 {
 		t.Fatalf("limit param = %v, want clamp to 100", params[len(params)-1])
+	}
+}
+
+func TestBuildSearchPOIsNearbyFindsPrivateParkingAtItsEdge(t *testing.T) {
+	ctx := t.Context()
+	tx, err := testdb.Open(t).Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO osm_pois (osm_id, osm_type, name, category, type, tags, geom)
+		VALUES (9811008,'W','Zzlot','parking','amenity','{"access":"private"}',
+		        ST_GeomFromText('POLYGON((20 20,24 20,24 21,21 21,21 24,20 24,20 20))',4326))`); err != nil {
+		t.Fatal(err)
+	}
+	radius := 1
+	query, params, err := buildSearchPOIsNearbySQL(searchPOIsNearbyArgs{
+		Lat: 20, Lng: 24, RadiusM: &radius, Category: "parking",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var name string
+	var lat, lng, distance float64
+	err = tx.QueryRow(ctx, query, params...).Scan(&name, nil, nil, nil, &lat, &lng, &distance)
+	if err != nil || name != "Zzlot" || lat != 22.5 || lng != 20.5 || distance != 0 {
+		t.Errorf("nearby parking: %s (%g, %g) %gm, %v", name, lat, lng, distance, err)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/osm/pois"
 )
 
 // PassedSummit describes a named summit or pass encountered within a given
@@ -85,8 +86,7 @@ func findSummitsQuery(routeCTE string, radiusArgIdx, expandArgIdx int) string {
 		SELECT DISTINCT ON (%s)
 		       p.osm_id, p.osm_type, p.name, p.ele, p.category,
 		       ROUND(ST_Distance(route.geom::geography, p.geom::geography))::int AS dist_m,
-		       ST_Y(ST_Centroid(p.geom)) AS lat,
-		       ST_X(ST_Centroid(p.geom)) AS lng
+		       `+pois.CoordinatesSQL+`
 		FROM osm_pois p, route
 		WHERE p.geom && ST_Expand(route.geom, $%d)
 		  AND ST_DWithin(route.geom::geography, p.geom::geography, $%d)
