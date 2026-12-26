@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Activity } from '@/api/types'
 import type { Capabilities } from '@/api/routes'
+import { valueCheckQueryKey } from '@/lib/valueCheckQueryKeys'
 import { ToastProvider } from '@/lib/toast'
 
 const activityDetailMocks = vi.hoisted(() => ({
@@ -237,11 +238,11 @@ function Address() {
   return <output data-testid="address">{useLocation().pathname}</output>
 }
 
-function wrapper(queryClient: QueryClient) {
+function wrapper(queryClient: QueryClient, id = 'act-1') {
   return ({ children }: { children: ReactNode }) => (
     <ToastProvider>
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={['/activities/act-1']}>
+        <MemoryRouter initialEntries={[`/activities/${id}`]}>
           <Address />
           <Routes>
             <Route path="/activities/:id" element={children} />
@@ -336,6 +337,27 @@ describe('ActivityDetailPage', () => {
       expect(mockFetchActivityStreams).not.toHaveBeenCalledWith('act-2')
     },
   )
+
+  it('observes the canonical correction keys and only prefetches siblings on an uppercase route', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const id = 'abcdef00-0000-4000-8000-000000000001'
+    const sibling = 'abcdef00-0000-4000-8000-000000000002'
+    client.setQueryData(['activity', id], { ...makeActivity(), id, recording_group_id: 'pair' })
+    client.setQueryData(['activity-streams', id], [])
+    client.setQueryData(['recording-group', 'pair'], {
+      id: 'pair',
+      user_id: 'user-1',
+      members: [{ activity_id: id, source_device: 'Watch' }, { activity_id: sibling }],
+    })
+    render(<ActivityDetailPage />, { wrapper: wrapper(client, id.toUpperCase()) })
+    expect(screen.getByRole('button', { name: 'Watch' })).toHaveAttribute('aria-current', 'page')
+    for (const key of [['activity', id], valueCheckQueryKey(id)]) {
+      expect(client.getQueryCache().find({ queryKey: key })?.isActive()).toBe(true)
+      expect(client.getQueryState([key[0], id.toUpperCase()])).toBeUndefined()
+    }
+    expect(mockFetchActivity.mock.calls).toEqual([[sibling]])
+    expect(mockFetchActivityStreams.mock.calls).toEqual([[sibling]])
+  })
 
   it('follows the tag of another recording back to the one it was opened with', async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })

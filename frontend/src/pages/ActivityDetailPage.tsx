@@ -1,3 +1,4 @@
+import { canonicalUuid } from '@/lib/uuid'
 import { ACTIVITY_DETAIL_FRESH_MS, matchesRecording, matchingGroup } from '@/lib/recordingLabels'
 import { useCurrentUserId } from '@/providers/UserProvider'
 import { useSportColor } from '@/lib/globalSportSettings'
@@ -128,7 +129,7 @@ export default function ActivityDetailPage() {
   const { formatDistance, formatElevation } = useUnitFormatters()
   // The address alone says which recording is shown, also after a switch between
   // the recordings of a group. A link to any of them works then.
-  const activeActivityId = useParams<{ id: string }>().id!
+  const activeActivityId = canonicalUuid(useParams<{ id: string }>().id!)
   const navigate = useNavigate()
   const [hoveredClimbRange, setHoveredClimbRange] = useState<{ startKm: number; endKm: number } | null>(null)
   const queryClient = useQueryClient()
