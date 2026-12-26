@@ -89,6 +89,7 @@ var activityStores = map[string]struct {
 	"best_effort_exclusions":               {notDerived, "user exclusions of best efforts"},
 	"best_efforts":                         {derivedByQueue, "best efforts (recomputeBestEffortsAndRunningForm)"},
 	"counting_changes":                     {notDerived, "pending refreshes of stored results, written by triggers"},
+	"counting_companion_changes":           {notDerived, "pending writes of counting settings to companion files"},
 	"enrichment_errors":                    {notDerived, "enrichment error log"},
 	"fusion_candidates":                    {derivedFromGeometry, "time overlap and field richness of two recordings"},
 	"fusion_pair_checks":                   {derivedFromGeometry, "pairs compared for fusion_candidates, keyed by a fingerprint of their inputs"},

@@ -156,6 +156,9 @@ func (h *Handler) AddBestEffortExclusion(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	if body.Category == database.AllEffortCategories {
+		h.refreshActivityMetaCompanion(r.Context(), userID, body.ActivityID)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -176,11 +179,18 @@ func (h *Handler) RemoveBestEffortExclusion(w http.ResponseWriter, r *http.Reque
 	}
 
 	if err := h.DB.DeleteBestEffortExclusion(r.Context(), userID, activityID, category); err != nil {
+		if errors.Is(err, database.ErrActivityNotFound) {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		slog.Error("delete best effort exclusion failed", "user_id", userID, "activity_id", activityID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to remove exclusion", r.URL.Path)
 		return
 	}
 
+	if category == database.AllEffortCategories {
+		h.refreshActivityMetaCompanion(r.Context(), userID, activityID)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

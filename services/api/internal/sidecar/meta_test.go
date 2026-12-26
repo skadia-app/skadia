@@ -113,6 +113,33 @@ func setGeneratedModifierFields(t *testing.T, value any, selected bool) {
 	}
 }
 
+func TestMetaCountingRoundTrip(t *testing.T) {
+	activity := &model.Activity{ExcludeFromStats: true, Counting: model.Counting{
+		"totals": false, "load": true, "records": false, "segments": true,
+		"places": false, "heatmap": true, "gear": false,
+	}}
+	raw, err := GenerateMetaFull("recording", nil, activity).Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, err := ReadMeta(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := meta.CountingSettings(); !reflect.DeepEqual(got, activity.Counting) {
+		t.Errorf("restored choices = %v, want %v", got, activity.Counting)
+	}
+
+	legacy, err := ReadMeta([]byte(`{"exclude_from_stats":true,"exclude_from_heatmap":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := model.Counting{"totals": false, "load": false, "records": false, "segments": false, "places": false, "heatmap": false, "gear": true}
+	if got := legacy.CountingSettings(); !reflect.DeepEqual(got, want) {
+		t.Errorf("legacy choices = %v, want %v", got, want)
+	}
+}
+
 func TestMetaValueDecisionsRoundTrip(t *testing.T) {
 	m := &MetaFile{SchemaVersion: 2, SkadiaID: "act-1", ValueDecisions: []MetaValueDecision{
 		{Metric: "distance", Source: "gps"},

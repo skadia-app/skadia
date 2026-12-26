@@ -45,6 +45,15 @@ func normalizeRecordingGroupImportRow(row map[string]any, targetCols []targetCol
 	}
 }
 
+// Temporary primaries during group and member restore must not transfer
+// their own exclusions to other imported recordings.
+func setRestoringCountingTx(ctx context.Context, tx pgx.Tx, restoring bool) error {
+	if _, err := tx.Exec(ctx, "SELECT set_config('skadia.restore_counting', $1::boolean::text, true)", restoring); err != nil {
+		return fmt.Errorf("set recording group counting restore mode: %w", err)
+	}
+	return nil
+}
+
 // settleImportedRecordingGroupPrimariesTx runs after the deferred
 // primary_activity_id references of imported recording groups are resolved
 // (phase 8). The membership trigger already chose a primary with the

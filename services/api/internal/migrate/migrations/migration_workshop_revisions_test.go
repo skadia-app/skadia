@@ -82,6 +82,8 @@ func TestMigration_WorkshopRevisions_Sources(t *testing.T) {
 	check(true, `UPDATE activities SET moving_time_s=30 WHERE id=$1`, activity)
 	check(true, `UPDATE activities SET elapsed_time_s=60 WHERE id=$1`, activity)
 	check(true, `UPDATE activities SET timer_time_s=45 WHERE id=$1`, activity)
+	check(true, `UPDATE activities SET exclude_from_gear=true WHERE id=$1`, activity)
+	check(false, `UPDATE activities SET exclude_from_load=true WHERE id=$1`, activity)
 	check(true, `UPDATE activities SET is_group_secondary=true WHERE id=$1`, activity)
 	check(true, `UPDATE activities SET parent_id=(SELECT id FROM activities WHERE user_id=$2 AND id<>$1) WHERE id=$1`, activity, owner)
 	check(true, `UPDATE activities SET rule_pending_gear_ids=ARRAY[$1::uuid] WHERE id=$2`, gear, activity)

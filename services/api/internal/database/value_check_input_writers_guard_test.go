@@ -115,6 +115,7 @@ var checkInputWriterExceptions = map[string]string{
 	"internal/handler/fusion_revert.go:RevertFusion": "unlinks the sources (parent_id, memberships) and deletes the fusion result's streams and row; neither is a check input of a source (they decide the multisport flag of the fusion result only), and the database delete queues the activities whose group decision used the fusion result",
 
 	// Not a check input after all.
+	"internal/database/counting_settings.go:buildParentCountingSQL":            "only exclusion flags, never inputs to a value check (TestTotalsWriteGuardCountingColumns)",
 	"internal/database/activity_country_backfill.go:backfillActivityCountries": "dynamic SET list of geocoded place-name columns only",
 
 	// Re-check on demand, by design.

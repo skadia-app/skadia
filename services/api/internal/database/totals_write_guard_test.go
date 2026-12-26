@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // governedTotalsColumns are the activity columns only the totals write path
@@ -70,6 +72,8 @@ var totalsWriterExceptions = []totalsWriterException{
 
 	// Dynamic SET lists: the scanner cannot see the column names, another
 	// guard keeps the governed columns out.
+	{"internal/database/counting_settings.go", "buildParentCountingSQL",
+		"only boolean flags from model.CountingColumn; TestTotalsWriteGuardCountingColumns"},
 	{"internal/database/enrichment_db.go", "updateEnrichmentFieldsExec",
 		"dynamic SET list from validEnrichmentCols; TestValidEnrichmentColsExcludeGovernedTotals"},
 	{"internal/database/enrichment_db.go", "updateEnrichmentFieldsSafeExec",
@@ -377,4 +381,13 @@ func splitSetItems(set string) []string {
 
 func isIdentByte(c byte) bool {
 	return c == '_' || c == '.' || c == '$' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+func TestTotalsWriteGuardCountingColumns(t *testing.T) {
+	for _, area := range model.CountingAreas {
+		col := model.CountingColumn(area)
+		if !strings.HasPrefix(col, "exclude_from_") || slices.Contains(governedTotalsColumns, col) || slices.Contains(checkInputActivityColumns(), col) {
+			t.Errorf("counting area %q cannot write %q", area, col)
+		}
+	}
 }

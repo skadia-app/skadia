@@ -72,6 +72,19 @@ func TestChangeDetectors_NoOpAndFields(t *testing.T) {
 		t.Fatalf("ExcludeFromStats must not trigger best efforts, heatmap or file path")
 	}
 
+	// All independent area changes belong in the companion, even when
+	// neither of the old switches changes.
+	counting := clone
+	counting.Counting = model.LegacyCounting(false, false)
+	for _, area := range model.CountingAreas {
+		changed := clone
+		changed.Counting = model.LegacyCounting(false, false)
+		changed.Counting[area] = false
+		if !SidecarInputChanged(&counting, &changed) {
+			t.Errorf("changing %s must refresh the companion", area)
+		}
+	}
+
 	// Settings that limit what others see belong in the companion file only.
 	mapHidden, dataHidden := clone, clone
 	mapHidden.HideMap = true

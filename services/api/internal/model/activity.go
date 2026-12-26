@@ -13,21 +13,24 @@ import (
 
 // Activity is the DB/API representation of an activity.
 type Activity struct {
-	ID                 string     `json:"id"`
-	UserID             string     `json:"user_id"`
-	FileHash           *string    `json:"file_hash,omitempty"`
-	ImportPendingHash  *string    `json:"-"`
-	Title              *string    `json:"title"`
-	DisplayTitle       *string    `json:"display_title,omitempty"`
-	TitleAuto          *string    `json:"title_auto,omitempty"`
-	Description        *string    `json:"description,omitempty"`
-	SportType          string     `json:"sport_type"`
-	SubType            *string    `json:"sub_type,omitempty"`
-	FitSportID         *int16     `json:"fit_sport_id,omitempty"`
-	FitSubSportID      *int16     `json:"fit_sub_sport_id,omitempty"`
-	IsElectric         bool       `json:"is_electric"`
-	IsVirtual          bool       `json:"is_virtual"`
-	IsCommute          bool       `json:"is_commute"`
+	ID                string              `json:"id"`
+	UserID            string              `json:"user_id"`
+	FileHash          *string             `json:"file_hash,omitempty"`
+	ImportPendingHash *string             `json:"-"`
+	Title             *string             `json:"title"`
+	DisplayTitle      *string             `json:"display_title,omitempty"`
+	TitleAuto         *string             `json:"title_auto,omitempty"`
+	Description       *string             `json:"description,omitempty"`
+	SportType         string              `json:"sport_type"`
+	SubType           *string             `json:"sub_type,omitempty"`
+	FitSportID        *int16              `json:"fit_sport_id,omitempty"`
+	FitSubSportID     *int16              `json:"fit_sub_sport_id,omitempty"`
+	IsElectric        bool                `json:"is_electric"`
+	IsVirtual         bool                `json:"is_virtual"`
+	IsCommute         bool                `json:"is_commute"`
+	Counting          Counting            `json:"counting,omitempty"`
+	CountingInherited map[string][]string `json:"counting_inherited,omitempty"`
+	// Transitional aliases for clients that still use the two original switches.
 	ExcludeFromHeatmap bool       `json:"exclude_from_heatmap"`
 	ExcludeFromStats   bool       `json:"exclude_from_stats"`
 	IsManualEntry      bool       `json:"is_manual_entry"`
@@ -440,6 +443,7 @@ type ActivityUpdate struct {
 	ClearWorkoutFeel       *bool    `json:"clear_workout_feel,omitempty"`
 	WorkoutRpe             *int     `json:"workout_rpe,omitempty"`
 	ClearWorkoutRpe        *bool    `json:"clear_workout_rpe,omitempty"`
+	Counting               Counting `json:"counting,omitempty"`
 	ExcludeFromHeatmap     *bool    `json:"exclude_from_heatmap,omitempty"`
 	ExcludeFromStats       *bool    `json:"exclude_from_stats,omitempty"`
 }

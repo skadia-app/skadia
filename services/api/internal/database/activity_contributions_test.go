@@ -76,8 +76,9 @@ func TestContributionsMatchCountedOutings(t *testing.T) {
 		}},
 		{"all legs excluded, second device counts", 0, func(insert func(any) string, group func(string, ...string), merge func(string, string)) {
 			whole, second := insert(nil), insert(nil)
+			// Replication mode also disables the trigger that expands the legacy statistics flag.
 			for range 2 {
-				exec(`UPDATE activities SET exclude_from_stats = true WHERE id = $1`, insert(whole))
+				exec(`UPDATE activities SET exclude_from_totals = true, exclude_from_places = true WHERE id = $1`, insert(whole))
 			}
 			group(whole, second)
 		}},

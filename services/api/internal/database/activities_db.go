@@ -18,13 +18,15 @@ func (db *DB) GetActivity(ctx context.Context, id string) (*model.Activity, erro
 func getActivity(ctx context.Context, q rowQuerier, id string) (*model.Activity, error) {
 	var a model.Activity
 	var sportConflictMeta []byte
+	var flags countingFlags
+	var inherited []countingSource
 
 	activityTitleSQL := ActivityDisplayTitleSQL("a")
 	err := q.QueryRow(ctx, `
 		SELECT
 			a.id, a.user_id, a.file_hash, a.import_pending_hash, a.file_id, a.title, NULLIF(`+activityTitleSQL+`, ''), a.title_auto, NULLIF(a.description, ''),
 			a.sport_type, a.sub_type, a.fit_sport_id, a.fit_sub_sport_id, a.is_electric,
-			a.is_virtual, a.is_commute, a.exclude_from_heatmap, a.exclude_from_stats,
+			a.is_virtual, a.is_commute, `+countingFlagsSQL("a")+`, `+inheritedCountingSQL+`,
 			a.started_at, a.ended_at, a.elapsed_time_s, a.timer_time_s, a.moving_time_s,
 				a.distance_m, a.elevation_gain_m, a.elevation_loss_m,
 				a.max_elevation_m, a.min_elevation_m,
@@ -133,7 +135,7 @@ func getActivity(ctx context.Context, q rowQuerier, id string) (*model.Activity,
 	).Scan(
 		&a.ID, &a.UserID, &a.FileHash, &a.ImportPendingHash, &a.FileID, &a.Title, &a.DisplayTitle, &a.TitleAuto, &a.Description,
 		&a.SportType, &a.SubType, &a.FitSportID, &a.FitSubSportID, &a.IsElectric,
-		&a.IsVirtual, &a.IsCommute, &a.ExcludeFromHeatmap, &a.ExcludeFromStats,
+		&a.IsVirtual, &a.IsCommute, &flags, &inherited,
 		&a.StartedAt, &a.EndedAt, &a.ElapsedTimeS, &a.TimerTimeS, &a.MovingTimeS,
 		&a.DistanceM, &a.ElevationGainM, &a.ElevationLossM,
 		&a.MaxElevationM, &a.MinElevationM,
@@ -229,6 +231,8 @@ func getActivity(ctx context.Context, q rowQuerier, id string) (*model.Activity,
 	if err != nil {
 		return nil, fmt.Errorf("get activity: %w", err)
 	}
+	flags.apply(&a)
+	applyCountingSources(&a, inherited)
 	a.NeedsClassification = a.SportType == "unknown"
 	if a.Tags == nil {
 		a.Tags = []string{}

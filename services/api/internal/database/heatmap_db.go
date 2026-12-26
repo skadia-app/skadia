@@ -25,8 +25,8 @@ const heatmapTrackLinesSQL = `FROM activity_tracks t
 // StaleHeatmapActivities returns those of the user's activities ids whose
 // heatmap rows do not match their settings: rows of an activity that does not
 // belong there, or missing rows of one that is drawn. Recordings that became
-// secondaries of a group keep their rows: all recordings of a group may be
-// drawn, and counting each group once is tracked in #181.
+// secondaries keep their rows only while both the recording and the primary
+// permit the heatmap. Counting each group once is tracked in #181.
 func (db *DB) StaleHeatmapActivities(ctx context.Context, userID string, ids []string) ([]string, error) {
 	rows, err := db.Pool.Query(ctx, `
 		SELECT a.id::text
@@ -41,7 +41,12 @@ func (db *DB) StaleHeatmapActivities(ctx context.Context, userID string, ids []s
 		                AND EXISTS (SELECT `+heatmapTrackLinesSQL+` AND t.activity_id = a.id)
 		           WHEN a.has_gps AND NOT a.is_virtual AND EXISTS (
 		               SELECT FROM skadia_activity_recordings r
-		               WHERE r.activity_id = a.id AND r.user_id IS NOT DISTINCT FROM a.user_id AND r.is_secondary AND NOT r.excluded_heatmap
+		               JOIN skadia_activity_contributions c ON c.activity_id = r.activity_id
+		                   AND c.user_id IS NOT DISTINCT FROM r.user_id
+		               JOIN skadia_activity_recordings main ON main.activity_id = c.outing_id
+		                   AND main.user_id IS NOT DISTINCT FROM r.user_id
+		               WHERE r.activity_id = a.id AND r.user_id IS NOT DISTINCT FROM a.user_id
+		                 AND r.is_secondary AND NOT r.excluded_heatmap AND NOT main.excluded_heatmap
 		           ) THEN false
 		           ELSE stored.lines OR stored.points END
 		ORDER BY a.id`, userID, ids)

@@ -60,6 +60,12 @@ func (e *Engine) runSingleTXPhase(
 		return fmt.Errorf("phase %d set RLS context: %w", phase, err)
 	}
 
+	if phase == 2 || phase == 6 {
+		if err := setRestoringCountingTx(ctx, tx, true); err != nil {
+			return err
+		}
+	}
+
 	if phase == 4 && result.gear != nil {
 		// Capture the destination allocator before the archive restores its
 		// own in this phase.
@@ -198,6 +204,9 @@ func (e *Engine) runPhase5b(ctx context.Context, userID string, idMap *IDMap, de
 		return fmt.Errorf("phase5b set RLS context: %w", err)
 	}
 
+	if err := setRestoringCountingTx(ctx, tx, true); err != nil {
+		return err
+	}
 	refs, err := resolveDeferredFKsTx(ctx, tx, idMap, deferredFKs)
 	if err != nil {
 		return err
@@ -214,6 +223,11 @@ func (e *Engine) runPhase5b(ctx context.Context, userID string, idMap *IDMap, de
 		return fmt.Errorf("phase5b: %w", err)
 	}
 
+	// A real automatic change from the exported primary carries its
+	// exclusions forward, unlike the temporary choices during import.
+	if err := setRestoringCountingTx(ctx, tx, false); err != nil {
+		return err
+	}
 	if err := settleImportedRecordingGroupPrimariesTx(ctx, tx, refs.groupIDs, refs.unresolvedGroupIDs); err != nil {
 		return fmt.Errorf("phase5b: %w", err)
 	}

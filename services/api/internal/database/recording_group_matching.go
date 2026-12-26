@@ -136,11 +136,8 @@ func (db *DB) groupMatchingSetTx(ctx context.Context, tx pgx.Tx, userID string, 
 		return false, nil
 	}
 
-	members, err := db.lockMatchingPeers(ctx, tx, userID, groupID)
+	members, err := db.lockMatchingPeers(ctx, tx, userID, groupID, ungrouped)
 	if err != nil {
-		return false, err
-	}
-	if err := lockRecordingGroupCandidatesTx(ctx, tx, userID, ungrouped); err != nil {
 		return false, err
 	}
 	ungrouped, err = rules.matchingAdditions(ctx, tx, userID, members, ungrouped)
@@ -166,13 +163,14 @@ func (db *DB) groupMatchingSetTx(ctx context.Context, tx pgx.Tx, userID string, 
 	return true, nil
 }
 
-// A fusion result represents its hidden sources. The search never compares
-// those sources separately, so only eligible peers need a direct match.
-func (db *DB) lockMatchingPeers(ctx context.Context, tx pgx.Tx, userID, groupID string) ([]string, error) {
+// lockMatchingPeers locks candidates and existing members together in ID
+// order, then returns the members that need a direct match. A fusion result
+// represents its hidden sources, which the search never compares separately.
+func (db *DB) lockMatchingPeers(ctx context.Context, tx pgx.Tx, userID, groupID string, candidates []string) ([]string, error) {
 	if groupID == "" {
-		return nil, nil
+		return nil, lockRecordingGroupCandidatesTx(ctx, tx, userID, candidates)
 	}
-	if err := lockOwnedRecordingGroupAndMembersTx(ctx, tx, userID, groupID, false); err != nil {
+	if err := lockRecordingGroupJoinTx(ctx, tx, userID, groupID, candidates); err != nil {
 		return nil, err
 	}
 	members, err := db.recordingGroupMemberIDs(ctx, tx, groupID)

@@ -690,7 +690,7 @@ func TestLegsKeepTheExclusionsOfTheirParent(t *testing.T) {
 			}
 		},
 	} {
-		for _, column := range []string{"exclude_from_stats", "exclude_from_heatmap"} {
+		for _, column := range []string{"exclude_from_totals", "exclude_from_load", "exclude_from_gear", "exclude_from_heatmap"} {
 			t.Run(name+" "+column, func(t *testing.T) {
 				h, userID, ids := multisportGroupTestHandler(t)
 				w := requestMultisportGroup(t, h, userID, ids)
@@ -704,7 +704,7 @@ func TestLegsKeepTheExclusionsOfTheirParent(t *testing.T) {
 				remove(t, h, userID, parent.ID)
 				var alone, excluded, other int
 				if err := h.DB.Pool.QueryRow(t.Context(), `SELECT count(*) FILTER (WHERE parent_id IS NULL),
-					count(*) FILTER (WHERE `+column+`), count(*) FILTER (WHERE exclude_from_stats AND exclude_from_heatmap)
+					count(*) FILTER (WHERE `+column+`), count(*) FILTER (WHERE exclude_from_totals AND exclude_from_heatmap)
 					FROM activities WHERE id = ANY($1::uuid[])`, ids).Scan(&alone, &excluded, &other); err != nil {
 					t.Fatal(err)
 				}
@@ -758,7 +758,7 @@ func TestMultisportGroupTakesExclusionsOfAllLegs(t *testing.T) {
 				t.Fatalf("create: status = %d, err = %v", w.Code, err)
 			}
 			var stats, heatmap bool
-			if err := h.DB.Pool.QueryRow(t.Context(), `SELECT exclude_from_stats, exclude_from_heatmap FROM activities WHERE id = $1`,
+			if err := h.DB.Pool.QueryRow(t.Context(), `SELECT exclude_from_totals, exclude_from_heatmap FROM activities WHERE id = $1`,
 				parent.ID).Scan(&stats, &heatmap); err != nil {
 				t.Fatal(err)
 			}

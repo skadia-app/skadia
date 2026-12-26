@@ -877,8 +877,10 @@ func restoreOne(
 	// The display settings come first and on their own, so another field that
 	// cannot be stored does not take them along. The heatmap follows them.
 	var settingsErr error
-	if meta.SchemaVersion > 0 {
+	if meta.SchemaVersion > 0 || meta.Counting != nil || meta.ExcludeFromStats || meta.ExcludeFromHeatmap {
 		settingsErr = applyMetaDisplaySettings(ctx, db, activityID, meta, inserted)
+	}
+	if meta.SchemaVersion > 0 {
 		applyMetaUserFields(ctx, db, activityID, meta)
 	}
 	if settingsErr != nil {
@@ -920,12 +922,10 @@ func applyMetaDisplaySettings(ctx context.Context, db *database.DB, activityID s
 			SET visibility = NULLIF($2, ''),
 			    hide_map = COALESCE(hide_map, false) OR $3,
 			    data_visibility = $4,
-			    is_virtual = is_virtual OR $5,
-			    exclude_from_heatmap = exclude_from_heatmap OR $6,
-			    exclude_from_stats = exclude_from_stats OR $7
+			    is_virtual = is_virtual OR $5`+database.AddCountingExclusionsSQL(meta.CountingSettings())+`
 			WHERE id = $1`,
 			activityID, visibility, meta.HideMap, model.CombineDataVisibility(stored, meta.DataVisibility),
-			meta.IsVirtual, meta.ExcludeFromHeatmap, meta.ExcludeFromStats)
+			meta.IsVirtual)
 		return err
 	})
 }

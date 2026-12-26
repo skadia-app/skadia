@@ -42,16 +42,17 @@ func loadWorkshopAssignments(ctx context.Context, q Querier, userID string, gear
 // Keep hidden assignments in the snapshot so an approval cannot replace an
 // existing primary. Both saved rows and proposals use the secondary flag to
 // exclude all hidden sources and their legs from usage and lifecycle checks.
-const workshopActivityColumns = `COALESCE(p.id::text, ''),
+// A visible assignment excluded from usage still participates in lifecycle checks.
+var workshopActivityColumns = `COALESCE(p.id::text, ''),
 		       a.started_at, coalesce(a.ended_at, '0001-01-01 00:00:00+00'::timestamptz),
-		       NOT (` + visibleActivityFilter + `), COALESCE(a.exclude_lift_subtraction, false),
+		       NOT (` + visibleActivityFilter + `), NOT (` + CountedActivitySQL(CountingGear) + `), COALESCE(a.exclude_lift_subtraction, false),
 		       a.distance_m, a.elevation_gain_m, a.elevation_loss_m,
 		       a.lift_distance_m, a.lift_ascent_m, a.lift_descent_m,
 		       a.moving_time_s, ` + gearOperatingTimeSQL
 
 func workshopActivityValues(r *workshop.Assignment) []any {
 	return []any{&r.ParentID,
-		&r.StartedAt, &r.EndedAt, &r.IsGroupSecondary, &r.ExcludeLiftSubtraction,
+		&r.StartedAt, &r.EndedAt, &r.IsGroupSecondary, &r.ExcludeFromUsage, &r.ExcludeLiftSubtraction,
 		&r.DistanceM, &r.ElevationGainM, &r.ElevationLossM,
 		&r.LiftDistanceM, &r.LiftAscentM, &r.LiftDescentM,
 		&r.MovingTimeS, &r.ElapsedTimeS}

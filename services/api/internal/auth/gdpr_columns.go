@@ -32,7 +32,8 @@ var ExportDenyColumns = map[string][]string{
 		"fusion_computed_seq",
 		"fusion_invalidated_at",
 	},
-	"activities":           {"rule_pending_gear_ids", "rule_unavailable_sources", "rule_gear_handoff_until"},
+	// Only the individual counting areas describe the current settings.
+	"activities":           {"exclude_from_stats", "rule_pending_gear_ids", "rule_unavailable_sources", "rule_gear_handoff_until"},
 	"automation_rules":     {"gear_delivery_digest", "version"},
 	"agent_audit_log":      {"args", "result_detail"},
 	"agent_confirmations":  {"args", "metadata"},

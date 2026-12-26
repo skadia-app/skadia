@@ -90,7 +90,7 @@ func (db *DB) updateComponentUsageStatsOwnerVerifiedOn(ctx context.Context, q Qu
 			LEFT JOIN component_assignments ca ON ca.component_id = gc.id AND ca.removed_at IS NULL
 			LEFT JOIN activity_gear_assignments aga ON aga.gear_id = gc.gear_id
 			LEFT JOIN activities a ON a.id = aga.activity_id
-				AND `+visibleActivityFilter+`
+				AND `+CountedActivitySQL(CountingGear)+`
 				AND a.started_at >= COALESCE(ca.installed_at, gc.installed_at, '-infinity'::timestamptz)
 				AND a.started_at < COALESCE(ca.removed_at, gc.removed_at, 'infinity'::timestamptz)
 			WHERE gc.id = $1
@@ -174,7 +174,7 @@ func (db *DB) updateChainRotationMemberStatsOwnerVerifiedOn(ctx context.Context,
 			JOIN activity_gear_assignments aga ON aga.gear_id = crg.gear_id
 			JOIN activities a ON a.id = aga.activity_id
 			WHERE cm.id = $1
-			  AND `+visibleActivityFilter+`
+			  AND `+CountedActivitySQL(CountingGear)+`
 			  AND a.started_at >= COALESCE(cm.last_swapped_at, crg.created_at)
 			  AND a.started_at >= COALESCE(gc.installed_at, '-infinity'::timestamptz)
 			  AND a.started_at < COALESCE(gc.removed_at, 'infinity'::timestamptz)
@@ -470,7 +470,7 @@ func readGearSummary(ctx context.Context, q Querier, userID string, filter GearS
 		JOIN activity_gear_assignments aga ON aga.activity_id = a.id AND aga.role_key = 'primary' AND aga.user_id = $1
 		JOIN gear g ON g.id = aga.gear_id AND g.user_id = a.user_id
 		WHERE a.user_id = $1
-		  AND `+visibleActivityFilter+`
+		  AND `+CountedActivitySQL(CountingGear)+`
 		  AND ($2::text IS NULL OR g.scope = $2)
 		  AND ($3::text IS NULL OR g.type = $3)
 		  AND ($4::date IS NULL OR a.started_at >= $4)

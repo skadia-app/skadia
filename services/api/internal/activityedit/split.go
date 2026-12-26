@@ -175,7 +175,7 @@ func SplitTx(ctx context.Context, db *database.DB, tx pgx.Tx, s Split) (ch1, ch2
 	// checked alike, and all settings that limit where and to whom it is
 	// shown. The governed totals of the INSERT are its initial values;
 	// applyWindowTotals stores them as file values below.
-	_, err = tx.Exec(ctx, `
+	_, err = tx.Exec(ctx, fmt.Sprintf(`
 		INSERT INTO activities (
 			id, user_id,
 			sport_type, sub_type, parsed_sport_type, parsed_sub_type, sport_type_is_manual, sport_conflict_pending,
@@ -183,7 +183,7 @@ func SplitTx(ctx context.Context, db *database.DB, tx pgx.Tx, s Split) (ch1, ch2
 			title, description,
 			is_indoor, is_electric, is_virtual, is_manual_entry,
 			recording_device_id,
-			visibility, hide_map, data_visibility, exclude_from_heatmap, exclude_from_stats,
+			visibility, hide_map, data_visibility, %[1]s,
 			enrichment_status,
 			source, source_device,
 			original_filename, original_file_format,
@@ -203,7 +203,7 @@ func SplitTx(ctx context.Context, db *database.DB, tx pgx.Tx, s Split) (ch1, ch2
 			$3, description,
 			is_indoor, is_electric, is_virtual, is_manual_entry,
 			recording_device_id,
-			visibility, hide_map, data_visibility, exclude_from_heatmap, exclude_from_stats,
+			visibility, hide_map, data_visibility, %[1]s,
 			'pending',
 			source, source_device,
 			original_filename, original_file_format,
@@ -220,7 +220,7 @@ func SplitTx(ctx context.Context, db *database.DB, tx pgx.Tx, s Split) (ch1, ch2
 			CASE WHEN $19::float8 IS NULL THEN NULL
 			     ELSE ST_SetSRID(ST_MakePoint($20::float8, $19::float8), 4326) END,
 			true, $22, $23
-		FROM activities WHERE id = $1`,
+		FROM activities WHERE id = $1`, database.CountingColumnsSQL("")),
 		s.ActivityID, s.NewID, origTitle,
 		p.metrics2.StartedAt,
 		p.metrics2.EndedAt,

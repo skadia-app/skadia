@@ -50,11 +50,11 @@ type countingRefreshState struct {
 
 // retryAfter counts a failed attempt with the errors of its steps and returns
 // the pause before the next one; again is false when the batch is given up. A
-// curve that another recalculation holds is no failure of the batch.
+// busy curve or a file changed by a concurrent edit is no failure of the batch.
 func (s *countingRefreshState) retryAfter(failed []error) (delay time.Duration, again bool) {
 	limit := countingRefreshAttempts
 	for _, err := range failed {
-		if errors.Is(err, pmc.ErrRecalcLockTimeout) {
+		if errors.Is(err, pmc.ErrRecalcLockTimeout) || errors.Is(err, errCompanionChanged) {
 			return countingRefreshRetryDelay, true
 		}
 		if database.IsTransientDBError(err) {
@@ -199,6 +199,13 @@ func (c *countingRun) step(item string, fn func() []error) (err error) {
 func (c *countingRun) refresh(batch database.CountingBatch) error {
 	ctx, userID, db := c.run.Ctx(), c.job.UserID, c.h.DB
 	c.failed = nil
+	for _, id := range batch.CompanionActivities {
+		if err := c.step("companion "+id, func() []error {
+			return wrapStep("companion of "+id, c.h.writeActivityMetaCompanion(ctx, userID, id))
+		}); err != nil {
+			return err
+		}
+	}
 	stale, err := db.StaleHeatmapActivities(ctx, userID, batch.ActivityIDs)
 	if err != nil {
 		c.failed = append(c.failed, err)
