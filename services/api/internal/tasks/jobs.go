@@ -170,6 +170,7 @@ type runReporter struct {
 	progress     int64
 	progressSet  bool
 	lastProgress time.Time
+	lastWritten  int64
 }
 
 func (r *runReporter) exec(sql string, args ...any) {
@@ -195,9 +196,12 @@ func (r *runReporter) SetProgress(current int64) {
 	r.mu.Lock()
 	r.progress, r.progressSet = current, true
 	now := r.e.now()
-	write := now.Sub(r.lastProgress) >= r.e.t.ProgressEvery
+	// A retry or new phase must clear a visible count immediately, even
+	// if the next progress update is minutes away.
+	write := (current == 0 && r.lastWritten > 0) || now.Sub(r.lastProgress) >= r.e.t.ProgressEvery
 	if write {
 		r.lastProgress = now
+		r.lastWritten = current
 	}
 	r.mu.Unlock()
 	if write {

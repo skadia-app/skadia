@@ -22,9 +22,9 @@ func TestComputeOSMImportPGTuning(t *testing.T) {
 		{
 			name: "small 1g container keeps maintenance_work_mem at 128MB",
 			in: pgTuningInput{
-				AvailRAMMB: 32768, HasSharedBuffers: true, PGSharedBuffersMB: 256,
-				HasMaintWorkMem: true, PGMaintWorkMemMB: 128,
-				HasMaxParallelMaint: true, PGMaxParallelMaint: 2,
+				AvailRAMMB: 32768, PGSharedBuffersBytes: 256 * mib,
+				PGMaintWorkMemMB:   128,
+				PGMaxParallelMaint: 2,
 			},
 			wantMaintMB: 128,
 			wantWorkers: 2,
@@ -32,9 +32,9 @@ func TestComputeOSMImportPGTuning(t *testing.T) {
 		{
 			name: "2g container with 512MB shared_buffers keeps 256MB",
 			in: pgTuningInput{
-				AvailRAMMB: 16384, HasSharedBuffers: true, PGSharedBuffersMB: 512,
-				HasMaintWorkMem: true, PGMaintWorkMemMB: 256,
-				HasMaxParallelMaint: true, PGMaxParallelMaint: 2,
+				AvailRAMMB: 16384, PGSharedBuffersBytes: 512 * mib,
+				PGMaintWorkMemMB:   256,
+				PGMaxParallelMaint: 2,
 			},
 			wantMaintMB: 256,
 			wantWorkers: 2,
@@ -42,9 +42,9 @@ func TestComputeOSMImportPGTuning(t *testing.T) {
 		{
 			name: "default 8g Compose with 4GB shared_buffers stays OOM-safe across 4 sessions",
 			in: pgTuningInput{
-				AvailRAMMB: 32768, HasSharedBuffers: true, PGSharedBuffersMB: 4096,
-				HasMaintWorkMem: true, PGMaintWorkMemMB: 512,
-				HasMaxParallelMaint: true, PGMaxParallelMaint: 2,
+				AvailRAMMB: 32768, PGSharedBuffersBytes: 4096 * mib,
+				PGMaintWorkMemMB:   512,
+				PGMaxParallelMaint: 2,
 			},
 			wantMaintMB: 682,
 			wantWorkers: 4,
@@ -52,9 +52,9 @@ func TestComputeOSMImportPGTuning(t *testing.T) {
 		{
 			name: "explicit 0 parallel workers is preserved",
 			in: pgTuningInput{
-				AvailRAMMB: 32768, HasSharedBuffers: true, PGSharedBuffersMB: 4096,
-				HasMaintWorkMem: true, PGMaintWorkMemMB: 512,
-				HasMaxParallelMaint: true, PGMaxParallelMaint: 0,
+				AvailRAMMB: 32768, PGSharedBuffersBytes: 4096 * mib,
+				PGMaintWorkMemMB:   512,
+				PGMaxParallelMaint: 0,
 			},
 			wantMaintMB: 682,
 			wantWorkers: 0,
@@ -62,9 +62,9 @@ func TestComputeOSMImportPGTuning(t *testing.T) {
 		{
 			name: "tiny shared_buffers (<1MB) does not fall back to large values",
 			in: pgTuningInput{
-				AvailRAMMB: 32768, HasSharedBuffers: true, PGSharedBuffersMB: 0,
-				HasMaintWorkMem: true, PGMaintWorkMemMB: 32,
-				HasMaxParallelMaint: true, PGMaxParallelMaint: 1,
+				AvailRAMMB: 32768, PGSharedBuffersBytes: 8192,
+				PGMaintWorkMemMB:   32,
+				PGMaxParallelMaint: 1,
 			},
 			wantMaintMB: 64,
 			wantWorkers: 1,
@@ -72,9 +72,9 @@ func TestComputeOSMImportPGTuning(t *testing.T) {
 		{
 			name: "never drops below operator-configured maintenance_work_mem",
 			in: pgTuningInput{
-				AvailRAMMB: 1024, HasSharedBuffers: true, PGSharedBuffersMB: 2048,
-				HasMaintWorkMem: true, PGMaintWorkMemMB: 512,
-				HasMaxParallelMaint: true, PGMaxParallelMaint: 4,
+				AvailRAMMB: 1024, PGSharedBuffersBytes: 2048 * mib,
+				PGMaintWorkMemMB:   512,
+				PGMaxParallelMaint: 4,
 			},
 			wantMaintMB: 512,
 			wantWorkers: 4,
@@ -100,30 +100,20 @@ func TestComputeOSMImportPGTuning(t *testing.T) {
 	}
 }
 
-func TestPGSettingToMB(t *testing.T) {
-	cases := []struct {
-		val    int64
-		unit   string
-		wantMB int64
-		wantOK bool
-	}{
-		{524288, "8kB", 4096, true},
-		{262144, "16kB", 4096, true},
-		{131072, "32kB", 4096, true},
-		{524288, "kB", 512, true},
-		{10485760, "B", 10, true},
-		{256, "MB", 256, true},
-		{2, "GB", 2048, true},
-		{1, "TB", 1048576, true},
-		{999, "ms", 0, false},
-		{999, "", 0, false},
+func TestReadPGSettings(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	pg := readPGSettings(ctx, pool)
+	var shared, maintenance int64
+	var workers int
+	if err := pool.QueryRow(ctx, `SELECT
+		(SELECT setting::bigint FROM pg_settings WHERE name='shared_buffers') * current_setting('block_size')::bigint,
+		(SELECT setting::bigint FROM pg_settings WHERE name='maintenance_work_mem') / 1024,
+		(SELECT setting::int FROM pg_settings WHERE name='max_parallel_maintenance_workers')`).Scan(&shared, &maintenance, &workers); err != nil {
+		t.Fatal(err)
 	}
-	for _, tc := range cases {
-		got, ok := pgSettingToMB(tc.val, tc.unit)
-		if got != tc.wantMB || ok != tc.wantOK {
-			t.Errorf("pgSettingToMB(%d, %q) = (%d, %v), want (%d, %v)",
-				tc.val, tc.unit, got, ok, tc.wantMB, tc.wantOK)
-		}
+	if pg.PGSharedBuffersBytes != shared || pg.PGMaintWorkMemMB != maintenance || pg.PGMaxParallelMaint != workers {
+		t.Fatalf("settings %+v, want %d bytes, %d MiB, %d workers", pg, shared, maintenance, workers)
 	}
 }
 
@@ -271,8 +261,8 @@ func TestImportRegionFromStaging_HandlesDuplicateStagingIDsAndMultiRegionMerge(t
 			(424242, 424242, 'N', 'Summit A', 'summit', 'peak', ST_SetSRID(ST_MakePoint(7.5, 46.5), 4326)),
 			(424242, 424242, 'N', 'Viewpoint A', 'viewpoint', 'viewpoint', ST_SetSRID(ST_MakePoint(7.5, 46.5), 4326))`,
 		`INSERT INTO ` + schemaA + `.osm_ways (way_id, osm_id, name, highway, geom) VALUES
+			(555001, 555001, 'Border Ferry', 'ferry', ST_GeomFromText('LINESTRING(7.5 46.5, 7.6 46.6)', 4326)),
 			(555001, 555001, 'Border Path Old', 'path', ST_GeomFromText('LINESTRING(7.5 46.5, 7.6 46.6)', 4326)),
-			(555001, 555001, 'Border Path Latest', 'ferry', ST_GeomFromText('LINESTRING(7.5 46.5, 7.6 46.6)', 4326)),
 			(555002, 555002, 'Exclusive A', 'track', ST_GeomFromText('LINESTRING(7.4 46.4, 7.5 46.5)', 4326))`,
 		`INSERT INTO ` + schemaA + `.osm_routes (relation_id, osm_id, name, route, geom) VALUES
 			(999001, 999001, 'Border Trail', 'hiking', ST_GeomFromText('MULTILINESTRING((7.5 46.5, 7.6 46.6))', 4326))`,
@@ -318,13 +308,13 @@ func TestImportRegionFromStaging_HandlesDuplicateStagingIDsAndMultiRegionMerge(t
 		t.Fatalf("importRegionFromStaging(reg_a) failed: %v", err)
 	}
 
-	// Verify last intra-staging duplicate row won for osm_ways 555001.
+	// The ferry wins even when the path is physically last.
 	var wayNameA string
 	if err := tx.QueryRow(ctx, `SELECT name FROM public.osm_ways WHERE osm_id = 555001`).Scan(&wayNameA); err != nil {
 		t.Fatalf("query way 555001 after A: %v", err)
 	}
-	if wayNameA != "Border Path Latest" {
-		t.Errorf("way 555001 name after A = %q, want %q", wayNameA, "Border Path Latest")
+	if wayNameA != "Border Ferry" {
+		t.Errorf("way 555001 name after A = %q, want %q", wayNameA, "Border Ferry")
 	}
 
 	// Verify osm_route_way_members preserved distinct roles from region A (2 rows: forward & backward).

@@ -2,17 +2,69 @@ package osm
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
+
+type settingsTimeout struct{ err error }
+
+func (s *settingsTimeout) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.Contains(data.SQL, "current_setting('shared_buffers')") {
+		// Expire a query in flight, so the driver discards this session.
+		short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+		defer cancel()
+		_, s.err = conn.PgConn().Exec(short, "SELECT pg_sleep(10)").ReadAll()
+	}
+	return ctx
+}
+
+func (*settingsTimeout) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func TestRouteWorkMemSettingsTimeout(t *testing.T) {
+	ctx := t.Context()
+	cfg := testdb.Open(t).Config()
+	cfg.MaxConns = 1
+	probe := &settingsTimeout{}
+	cfg.ConnConfig.Tracer = probe
+	cfg.ConnConfig.RuntimeParams["work_mem"] = "7MB"
+	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+		_, err := conn.Exec(ctx, `
+			CREATE TEMP TABLE osm_ways (osm_id bigint, is_cycleroute boolean CHECK(current_setting('work_mem')='7MB'),
+				is_hikeroute boolean, cycleroute_network text, hikeroute_network text);
+			CREATE TEMP TABLE osm_routes (osm_id bigint, route text, network text);
+			CREATE TEMP TABLE osm_route_way_members (route_osm_id bigint, way_osm_id bigint);
+			INSERT INTO osm_ways(osm_id) VALUES (1);
+			INSERT INTO osm_routes VALUES (1,'bicycle','lcn');
+			INSERT INTO osm_route_way_members VALUES (1,1)`)
+		return err
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := EnrichRouteMembership(ctx, pool, ""); err != nil {
+		t.Fatal(err)
+	}
+	var cycle bool
+	err = pool.QueryRow(ctx, "SELECT is_cycleroute FROM osm_ways").Scan(&cycle)
+	if !errors.Is(probe.err, context.DeadlineExceeded) || err != nil || !cycle {
+		t.Fatalf("settings=%v, cycle=%v, err=%v", probe.err, cycle, err)
+	}
+}
 
 // Temporary tables on one connection keep measurements independent of imports.
 func TestSpatialEnrichmentOnlyWritesChanges(t *testing.T) {
 	ctx := context.Background()
 	cfg := testdb.Open(t).Config()
 	cfg.MaxConns = 1
+	cfg.ConnConfig.RuntimeParams["work_mem"] = "7MB"
 	cfg.ConnConfig.RuntimeParams["search_path"] = "pg_temp,pg_catalog"
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
@@ -36,9 +88,9 @@ func TestSpatialEnrichmentOnlyWritesChanges(t *testing.T) {
  INSERT INTO osm_ways(osm_id,landuse_class) VALUES (1,2),(2,NULL),(3,NULL);
  INSERT INTO osm_routes VALUES (1,'bicycle','lcn'),(2,'bicycle','ncn'),(3,'foot',NULL);
  INSERT INTO osm_route_way_members VALUES (1,1),(2,1),(3,1);
- CREATE TEMP TABLE writes (id bigint);
+ CREATE TEMP TABLE writes (id bigint, memory bigint DEFAULT pg_size_bytes(current_setting('work_mem')));
  CREATE FUNCTION pg_temp.capture() RETURNS trigger LANGUAGE plpgsql AS $$
- BEGIN INSERT INTO writes VALUES (NEW.osm_id); RETURN NEW; END $$;
+ BEGIN INSERT INTO writes(id) VALUES (NEW.osm_id); RETURN NEW; END $$;
  CREATE TRIGGER capture AFTER UPDATE ON osm_ways FOR EACH ROW EXECUTE FUNCTION pg_temp.capture();`)
 	t.Setenv("SKADIA_WRITE_COVERAGE_TO_DB", "")
 	check := func(want int, predicate string) {
@@ -53,10 +105,21 @@ func TestSpatialEnrichmentOnlyWritesChanges(t *testing.T) {
 		}
 		exec("TRUNCATE writes")
 	}
+	checkMemory := func() {
+		t.Helper()
+		var restored, bounded bool
+		err := pool.QueryRow(ctx, `SELECT current_setting('work_mem')='7MB',
+			NOT EXISTS (SELECT FROM writes WHERE memory !=
+				GREATEST(32, LEAST(128, pg_size_bytes(current_setting('shared_buffers'))/33554432))*1048576)`).Scan(&restored, &bounded)
+		if err != nil || !restored || !bounded {
+			t.Errorf("work_mem restored=%v, bounded during update=%v, err=%v", restored, bounded, err)
+		}
+	}
 	for _, want := range []int{1, 0} {
 		if err := RunSpatialEnrichment(ctx, pool, "", nil); err != nil {
 			t.Fatal(err)
 		}
+		checkMemory()
 		check(want, "landuse_class=2 AND is_cycleroute AND cycleroute_network='ncn' AND is_hikeroute AND hikeroute_network IS NULL")
 	}
 	exec("DELETE FROM osm_route_way_members WHERE route_osm_id != 1")
@@ -81,4 +144,22 @@ func TestSpatialEnrichmentOnlyWritesChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(0, "landuse_class IS NULL")
+	exec("DROP TABLE osm_routes")
+	if err := EnrichRouteMembership(ctx, pool, ""); err == nil {
+		t.Fatal("expected update failure without routes")
+	}
+	checkMemory()
+}
+
+func TestRouteWorkMem(t *testing.T) {
+	for shared, want := range map[int64]string{
+		0:         "",
+		512 * mib: "SET LOCAL work_mem = '32MB';",
+		2 * gib:   "SET LOCAL work_mem = '64MB';",
+		8 * gib:   "SET LOCAL work_mem = '128MB';",
+	} {
+		if got := routeWorkMem(shared); got != want {
+			t.Errorf("shared_buffers=%d: got %q, want %q", shared, got, want)
+		}
+	}
 }

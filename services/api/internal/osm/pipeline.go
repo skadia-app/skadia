@@ -250,16 +250,11 @@ func (p *Pipeline) RunPerRegion(ctx context.Context, reg Region, config Pipeline
 	reporter.SetPhase("import")
 	reporter.SetProgress(0)
 
-	if _, err := p.Pool.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS "+stagingSchema); err != nil {
-		reportPipelineFailure(reporter, "osm.import.staging_schema_create_failed", map[string]any{
-			"region_id":      regionID,
-			"staging_schema": stagingSchema,
-			"error":          err.Error(),
-		}, "Staging-Schema konnte nicht erstellt werden: "+err.Error())
+	if !p.prepareStaging(ctx, regionID, stagingSchema, reporter) {
 		return false
 	}
 	defer func() {
-		_, _ = p.Pool.Exec(context.Background(), "DROP SCHEMA IF EXISTS "+stagingSchema+" CASCADE")
+		_ = p.DropStagingSchema(context.Background(), regionID)
 	}()
 
 	importStart, ok := p.runStagingImport(ctx, regionID, config, stagingSchema, importPBF, luaTmp.Name(), reporter)
@@ -306,4 +301,21 @@ func writePipelineLuaScript(luaTmp io.WriteCloser, regionID string, reporter Pro
 		return false
 	}
 	return true
+}
+
+// prepareStaging is called under the region lock, both after an interrupted
+// worker and before retrying a failed in-memory import. A failed reset must
+// never allow the merge to see a previous attempt's rows.
+func (p *Pipeline) prepareStaging(ctx context.Context, regionID, schema string, reporter ProgressReporter) bool {
+	err := p.DropStagingSchema(ctx, regionID)
+	if err == nil {
+		_, err = p.Pool.Exec(ctx, "CREATE SCHEMA "+schema)
+	}
+	if err == nil {
+		return true
+	}
+	reportPipelineFailure(reporter, "osm.import.staging_schema_create_failed", map[string]any{
+		"region_id": regionID, "staging_schema": schema, "error": err.Error(),
+	}, "Staging-Schema konnte nicht erstellt werden: "+err.Error())
+	return false
 }

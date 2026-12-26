@@ -5,9 +5,12 @@
 -- Table definitions
 -- ============================================================
 
+-- The merge scans the staging tables without needing spatial indexes.
+-- It sorts ways by geometry after resolving duplicate IDs.
 tables = {}
 
 tables.pois = osm2pgsql.define_table({
+    indexes = {},
     name = 'osm_pois',
     ids = { type = 'any', id_column = 'id' },
     columns = {
@@ -67,21 +70,21 @@ tables.ways = osm2pgsql.define_way_table('osm_ways', {
     { column = 'operator',         type = 'text' },
     { column = 'tags',             type = 'jsonb' },
     { column = 'geom',             type = 'linestring', projection = 4326, not_null = true },
-})
+}, { indexes = {}, cluster = 'no' })
 
 tables.lifts = osm2pgsql.define_way_table('osm_lifts', {
     { column = 'osm_id',    type = 'int8',    not_null = true },
     { column = 'name',      type = 'text' },
     { column = 'aerialway', type = 'text' },
     { column = 'geom',      type = 'linestring', projection = 4326, not_null = true },
-})
+}, { indexes = {} })
 
 tables.waterways = osm2pgsql.define_way_table('osm_waterways', {
     { column = 'osm_id',    type = 'int8',    not_null = true },
     { column = 'name',      type = 'text' },
     { column = 'waterway',  type = 'text' },
     { column = 'geom',      type = 'linestring', projection = 4326, not_null = true },
-})
+}, { indexes = {} })
 
 tables.pistes = osm2pgsql.define_way_table('osm_pistes', {
     { column = 'osm_id',     type = 'int8',    not_null = true },
@@ -92,34 +95,34 @@ tables.pistes = osm2pgsql.define_way_table('osm_pistes', {
     { column = 'lit',        type = 'boolean' },
     { column = 'tags',       type = 'jsonb' },
     { column = 'geom',       type = 'linestring', projection = 4326, not_null = true },
-})
+}, { indexes = {} })
 
 tables.forests = osm2pgsql.define_area_table('osm_forests', {
     { column = 'osm_id',    type = 'int8',    not_null = true },
     { column = 'name',      type = 'text' },
     { column = 'landuse',   type = 'text' },
     { column = 'geom',      type = 'geometry', projection = 4326, not_null = true },
-})
+}, { indexes = {} })
 
 tables.waters = osm2pgsql.define_area_table('osm_waters', {
     { column = 'osm_id',    type = 'int8',    not_null = true },
     { column = 'name',      type = 'text' },
     { column = 'water',     type = 'text' },
     { column = 'geom',      type = 'geometry', projection = 4326, not_null = true },
-})
+}, { indexes = {} })
 
 tables.glaciers = osm2pgsql.define_area_table('osm_glaciers', {
     { column = 'osm_id',    type = 'int8',    not_null = true },
     { column = 'name',      type = 'text' },
     { column = 'geom',      type = 'geometry', projection = 4326, not_null = true },
-})
+}, { indexes = {} })
 
 tables.wetlands = osm2pgsql.define_area_table('osm_wetlands', {
     { column = 'osm_id',       type = 'int8',    not_null = true },
     { column = 'name',         type = 'text' },
     { column = 'wetland_type', type = 'text' },
     { column = 'geom',         type = 'geometry', projection = 4326, not_null = true },
-})
+}, { indexes = {} })
 
 tables.boundaries = osm2pgsql.define_area_table('osm_boundaries', {
     { column = 'osm_id',         type = 'int8',    not_null = true },
@@ -130,7 +133,7 @@ tables.boundaries = osm2pgsql.define_area_table('osm_boundaries', {
     -- ISO 3166-1 alpha-2 code; only set on country boundaries (admin_level 2)
     { column = 'country_code',   type = 'text' },
     { column = 'geom',           type = 'geometry', projection = 4326, not_null = true },
-})
+}, { indexes = {} })
 
 tables.routes = osm2pgsql.define_relation_table('osm_routes', {
     { column = 'osm_id',      type = 'int8',    not_null = true },
@@ -148,12 +151,13 @@ tables.routes = osm2pgsql.define_relation_table('osm_routes', {
     { column = 'website',     type = 'text' },
     { column = 'tags',        type = 'jsonb' },
     { column = 'geom',        type = 'multilinestring', projection = 4326, not_null = true },
-})
+}, { indexes = {} })
 
 -- Route-Membership Junction-Table (non-geometry, populated via process_relation)
 -- In --create mode osm2pgsql drops/recreates this table; migration 000157/000158
 -- ensures it exists between imports for queries.
 tables.route_members = osm2pgsql.define_table({
+    indexes = {},
     name = 'osm_route_way_members',
     columns = {
         { column = 'route_osm_id', type = 'int8',  not_null = true },
@@ -168,14 +172,14 @@ tables.landuse = osm2pgsql.define_area_table('osm_landuse', {
     { column = 'name',     type = 'text' },
     { column = 'landuse',  type = 'text',     not_null = true },
     { column = 'geom',     type = 'geometry', projection = 4326, not_null = true },
-})
+}, { indexes = {} })
 
 tables.railways = osm2pgsql.define_way_table('osm_railways', {
     { column = 'osm_id',   type = 'int8',       not_null = true },
     { column = 'name',     type = 'text' },
     { column = 'railway',  type = 'text',       not_null = true },
     { column = 'geom',     type = 'linestring', projection = 4326, not_null = true },
-})
+}, { indexes = {} })
 
 tables.piste_areas = osm2pgsql.define_area_table('osm_piste_areas', {
     { column = 'osm_id',     type = 'int8',     not_null = true },
@@ -186,7 +190,7 @@ tables.piste_areas = osm2pgsql.define_area_table('osm_piste_areas', {
     { column = 'lit',        type = 'boolean' },
     { column = 'tags',       type = 'jsonb' },
     { column = 'geom',       type = 'geometry', projection = 4326, not_null = true },
-})
+}, { indexes = {} })
 
 -- ============================================================
 -- Import flags (env vars)

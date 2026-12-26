@@ -204,6 +204,21 @@ func (env *engineTestEnv) insertStampedJob(worker, jobType string, cancellable b
 	return id
 }
 
+func TestReporterPersistsProgressReset(t *testing.T) {
+	env := newEngineTestEnv(t)
+	e := env.engine("reset", func(c *Config) { c.Timing.ProgressEvery = time.Hour })
+	id := env.insertStampedJob(e.WorkerID(), env.key("progress"), false)
+	r := &runReporter{e: e.Engine, jobID: id}
+	for _, step := range []struct{ report, persisted int64 }{{10, 10}, {20, 10}, {0, 0}, {1, 0}} {
+		r.SetProgress(step.report)
+		var got int64
+		err := env.pool.QueryRow(t.Context(), "SELECT progress_current FROM background_jobs WHERE id = $1", id).Scan(&got)
+		if err != nil || got != step.persisted {
+			t.Fatalf("after reporting %d: stored %d, want %d, err=%v", step.report, got, step.persisted, err)
+		}
+	}
+}
+
 func (env *engineTestEnv) jobStatus(id string) (string, *string, *string) {
 	env.t.Helper()
 	var st string

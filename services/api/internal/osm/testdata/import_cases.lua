@@ -1,7 +1,14 @@
 -- Run the actual import callbacks. Only the table writer and geometry
 -- constructors are stand-ins. No import flags means all categories.
 local rows
-local function define_table()
+local function define_table(name, columns, options)
+    if type(name) == 'table' then
+        options, name = name, name.name
+    end
+    assert(options and options.indexes and next(options.indexes) == nil,
+           name .. ': staging tables need no indexes')
+    assert((options.cluster == 'no') == (name == 'osm_ways'),
+           name .. ': only ways are sorted during the merge')
     return {insert = function(_, row) rows[#rows + 1] = row end}
 end
 osm2pgsql = {

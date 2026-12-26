@@ -211,27 +211,36 @@ func RunSpatialEnrichmentOpts(ctx context.Context, pool *pgxpool.Pool, regionFil
 	return nil
 }
 
+func routeWorkMem(sharedBytes int64) string {
+	if sharedBytes <= 0 {
+		return ""
+	}
+	mb := min(128, max(32, sharedBytes/32/mib))
+	return fmt.Sprintf("SET LOCAL work_mem = '%dMB';", mb)
+}
+
 // EnrichRouteMembership sets is_cycleroute/is_hikeroute flags with network level
 // on osm_ways by joining through the osm_route_way_members junction table
 // (populated by the Lua import script) and osm_routes.
 func EnrichRouteMembership(ctx context.Context, pool *pgxpool.Pool, bboxClause string) error {
 	slog.Info("enrichment: starting route_membership")
 
+	// A timed-out settings query can close its connection. Let the pool
+	// replace it before acquiring the session for the actual updates.
+	tuning := routeWorkMem(readPGSettings(ctx, pool).PGSharedBuffersBytes)
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
 		return fmt.Errorf("enrichment route_membership: acquire conn: %w", err)
 	}
 	defer conn.Release()
 
-	workMemMB := max(min(availableRAMMB()*10/100, 512), 64)
-	if _, err := conn.Exec(ctx, fmt.Sprintf("SET work_mem = '%dMB'", workMemMB)); err != nil {
-		slog.Warn("enrichment route_membership: SET work_mem failed (non-fatal)", "error", err)
-	}
-
+	// Each argument-free Exec sends one simple query. SET LOCAL lasts only
+	// for that query's implicit transaction, including on error or cancel.
+	// Keep orphan cleanup and the update in separate transactions.
 	// Clean up orphan members (way_osm_ids not in osm_ways due to tag filtering).
 	// Uses LEFT JOIN instead of NOT EXISTS — PostgreSQL can hash-join which is
 	// faster than nested-loop NOT EXISTS on large tables.
-	tag, err := conn.Exec(ctx, `
+	tag, err := conn.Exec(ctx, tuning+`
 		DELETE FROM osm_route_way_members m
 		USING (
 			SELECT m2.route_osm_id, m2.way_osm_id FROM osm_route_way_members m2
@@ -247,7 +256,7 @@ func EnrichRouteMembership(ctx context.Context, pool *pgxpool.Pool, bboxClause s
 
 	// Include previous members so removing the last route clears the flag.
 	// Membership and network are independent: an unranked route still counts.
-	_, err = conn.Exec(ctx, `
+	_, err = conn.Exec(ctx, tuning+`
 		WITH memberships AS (
 			SELECT m.way_osm_id, r.route, r.network
 			FROM osm_route_way_members m

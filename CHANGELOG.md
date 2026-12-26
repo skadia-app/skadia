@@ -73,6 +73,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
+- Map imports can run faster and use less temporary database space when the file fits in memory. The in-memory mode accounts for container limits and database buffers, reserves 2 GiB and sets a hard limit on the importer’s data allocations. If it runs out of memory, the import retries once using database storage. Cancelling the job stops either mode.
+- When a map feature is tagged as both a road and a ferry, importing both categories keeps the ferry.
 - On a segment page you choose one sport and one direction for your rides and the trend, and each choice shows how many times you have. Directions are called uphill and downhill if the segment has such an elevation profile, otherwise course direction and opposite direction. If your times cannot be loaded, the page says so and offers to try again.
 - The direction of a segment time now refers to the course as it is today, also for rides from before the segment was reversed. In the API this applies to `is_reverse`, as a filter and in the answers, of `GET /api/v1/segments/{id}/leaderboard`, `GET /api/v1/segments/{id}/performances`, `GET /api/v1/activities/{id}/segments` and the lists of personal and overall best times. The history of an activity on a segment keeps the direction on the version it names. `performances` also returns `leaderboard_sport_type`, and the segments of an activity return `segment_type`.
 - Reversing a segment switches its elevation profile between uphill and downhill, and the dialog says so beforehand. Lifts and flat or mixed segments keep theirs. Segments reversed before this update are not changed: if uphill and downhill are the wrong way round there, change the elevation profile by hand. After reversing or saving a segment, its times and lists reload at once.
@@ -194,6 +196,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Removed
 
+- The standalone OSM import script has been removed. Use the map data import in the administration area to update regions.
 - `GET` and `PUT /api/v1/chat/preferences` are gone. `GET` and `PUT /api/v1/agent/accesses/assistant` replace them. Account exports contain `agent_accesses.json` instead of `chat_user_preferences.json`; an import still reads the old file, but only for an account without saved assistant rights.
 - The ML service settings no longer show switches for nightly jobs. The switches had no effect because Skadia has no scheduler for these jobs. `GET /api/v1/admin/settings/ml` and `PUT /api/v1/admin/settings/ml/{key}` are gone with them.
 - The ML service no longer includes the time series models and their internal endpoints under `/ml/forecast`, which no part of Skadia used. `GET /ml/models` no longer returns `tsfm`. Readiness, change points, clustering and photo search are unchanged.
@@ -210,6 +213,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The date range on the segment page uses the days shown in the list. Before, rides recorded in another time zone could be missing on the first or last day.
 - The page of a checkpoint course without a version valid today opens again. Before, it said that the segment was not found.
 - The activity map keeps short sections of the track visible when you zoom out, both in the activity details and in full screen.
+- Updating cycle and hiking routes no longer leaves a high memory allowance on database connections used by later jobs. When the database buffer size is available, the update sets a working memory allowance of 32 to 128 MiB per operation. Otherwise it keeps the server setting.
 - Lift segments no longer show an unknown elevation profile on the segment page.
 - The performance trend of a segment no longer has bright grid lines in the dark theme. Over less than half a year its axis shows days instead of repeating the same month.
 - When importing activities, the wizard now respects your choice to skip, fill in or replace existing activities. The date filter includes both selected days in your account time zone.
