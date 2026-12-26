@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
@@ -236,5 +237,14 @@ exit 1
 	p.RunPerRegion(t.Context(), reg, PipelineConfig{LocalPBFOnly: true, SourcePath: raw, Categories: []string{"summits"}}, nopProgress{})
 	if data, err := os.ReadFile(os.Getenv("IMPORT_INPUT")); err != nil || string(data) != raw {
 		t.Fatalf("importer read %q, want %q, err %v", data, raw, err)
+	} else {
+		root := fstest.MapFS{
+			"proc/meminfo":     {Data: []byte("MemAvailable: 8388608 kB")},
+			"proc/self/cgroup": {},
+		}
+		plan := planImportFile(root, string(data), pgTuningInput{PGSharedBuffersBytes: gib})
+		if want := int64(1280*mib + (7*len(testPBF())+3)/4); plan.dataLimit != want {
+			t.Fatalf("limit for unfiltered file = %d, want %d", plan.dataLimit, want)
+		}
 	}
 }

@@ -38,7 +38,7 @@ func TestOSM2PGSQLArgs(t *testing.T) {
 				"--schema=staging_area", "--middle-schema=staging_area", "--slim", "--drop"}
 			want = append(want, tc.flags...)
 			want = append(want, "area.pbf")
-			got := osm2pgsqlArgs("test-database", "import.lua", "staging_area", "area.pbf", "nodes.bin", tc.cache)
+			got := osm2pgsqlArgs("test-database", "import.lua", "staging_area", "area.pbf", "nodes.bin", importMemory{cacheMB: tc.cache})
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("args = %q, want %q", got, want)
 			}
@@ -83,9 +83,9 @@ printf 'new nodes' > "$flat"
 			p := &Pipeline{DataDir: dir, DBURL: "test-database"}
 			r := &capturingReporter{PhaseReporter: &processPhaseRecorder{}}
 			before := time.Now()
-			started, ok := p.runStagingImportWithCache(context.Background(), "area", PipelineConfig{
+			started, ok := p.runStagingPlan(context.Background(), "area", PipelineConfig{
 				Categories: []string{"summits", "ways", "unknown"},
-			}, "staging_area", "area.pbf", "import.lua", 0, r)
+			}, "staging_area", "area.pbf", "import.lua", importMemory{}, r)
 			if ok == fail || started.Before(before) || started.After(time.Now()) {
 				t.Fatalf("started=%v, ok=%v, fail=%v", started, ok, fail)
 			}
@@ -351,7 +351,7 @@ printf 'final diagnostic' >&2
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	start := time.Now()
-	_, ok := (&Pipeline{DataDir: dir}).runStagingImportWithCache(ctx, "area", PipelineConfig{}, "staging_area", "area.pbf", "import.lua", 0, r)
+	_, ok := (&Pipeline{DataDir: dir}).runStagingPlan(ctx, "area", PipelineConfig{}, "staging_area", "area.pbf", "import.lua", importMemory{}, r)
 	assertNoImportScratch(t, dir)
 	if ok || r.params["error"] != exec.ErrWaitDelay.Error() || r.params["last_output"] != "final diagnostic" {
 		t.Fatalf("ok=%v, error=%v, output=%v", ok, r.params["error"], r.params["last_output"])
@@ -388,7 +388,7 @@ wait
 	defer cancel()
 	r := &capturingReporter{PhaseReporter: &cancellingImportProgress{cancel: cancel}}
 	start := time.Now()
-	_, ok := (&Pipeline{DataDir: dir}).runStagingImportWithCache(ctx, "area", PipelineConfig{}, "staging_area", "area.pbf", "import.lua", 0, r)
+	_, ok := (&Pipeline{DataDir: dir}).runStagingPlan(ctx, "area", PipelineConfig{}, "staging_area", "area.pbf", "import.lua", importMemory{}, r)
 	assertNoImportScratch(t, dir)
 	if ok || ctx.Err() != context.Canceled || deadline.Err() != nil || !r.failed {
 		t.Fatalf("cancellation: ok=%v, context=%v, fallback=%v, failed=%v", ok, ctx.Err(), deadline.Err(), r.failed)
@@ -519,7 +519,7 @@ IFS= read -r owner < "$flat" || exit 72
 				started := time.Now()
 				go func() {
 					defer close(done)
-					_, ok := p.runStagingImportWithCache(ctx, region, PipelineConfig{}, schema, "area.pbf", "import.lua", 0, r)
+					_, ok := p.runStagingPlan(ctx, region, PipelineConfig{}, schema, "area.pbf", "import.lua", importMemory{}, r)
 					result <- ok
 				}()
 				t.Cleanup(func() {
@@ -585,7 +585,7 @@ func TestRunStagingImportFlatNodeStartFailureCleansScratch(t *testing.T) {
 	t.Setenv("PATH", dir)
 	t.Setenv("SKADIA_OSM_DISABLE_PGOPTIONS", "1")
 	r := &capturingReporter{PhaseReporter: &processPhaseRecorder{}}
-	_, ok := (&Pipeline{DataDir: dir}).runStagingImportWithCache(context.Background(), "area", PipelineConfig{}, "staging_area", "area.pbf", "import.lua", 0, r)
+	_, ok := (&Pipeline{DataDir: dir}).runStagingPlan(context.Background(), "area", PipelineConfig{}, "staging_area", "area.pbf", "import.lua", importMemory{}, r)
 	if ok || r.code != "osm.import.osm2pgsql_start_failed" || !r.failed {
 		t.Fatalf("start failure: ok=%v, report=%+v", ok, r)
 	}
@@ -601,7 +601,7 @@ func TestRunStagingImportFlatNodeWorkspaceFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := &capturingReporter{PhaseReporter: &processPhaseRecorder{}}
-	_, ok := (&Pipeline{DataDir: badDataDir}).runStagingImportWithCache(context.Background(), "area", PipelineConfig{}, "staging_area", "area.pbf", "import.lua", 0, r)
+	_, ok := (&Pipeline{DataDir: badDataDir}).runStagingPlan(context.Background(), "area", PipelineConfig{}, "staging_area", "area.pbf", "import.lua", importMemory{}, r)
 	if ok || r.code != "osm.import.osm2pgsql_start_failed" || !r.failed {
 		t.Fatalf("workspace failure: ok=%v, report=%+v", ok, r)
 	}
@@ -614,7 +614,7 @@ func TestRunStagingImportMemoryCacheNeedsNoScratch(t *testing.T) {
 	dir := installImportCommand(t, "exit 0\n")
 	absentDir := filepath.Join(dir, "no-scratch-needed")
 	r := &capturingReporter{PhaseReporter: &processPhaseRecorder{}}
-	_, ok := (&Pipeline{DataDir: absentDir}).runStagingImportWithCache(context.Background(), "area", PipelineConfig{}, "staging_area", "area.pbf", "import.lua", 256, r)
+	_, ok := (&Pipeline{DataDir: absentDir}).runStagingPlan(context.Background(), "area", PipelineConfig{}, "staging_area", "area.pbf", "import.lua", importMemory{cacheMB: 256}, r)
 	if !ok {
 		t.Fatalf("memory-cache import: %+v", r)
 	}

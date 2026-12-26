@@ -276,6 +276,14 @@ jobs:
             sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -o Acquire::Retries=3 --no-install-recommends postgresql-client
           fi
 
+      - name: Install tools for the OSM import tests
+        if: ${{ matrix.group == 'rest' }}
+        run: |
+          sudo apt-get update -o Acquire::Retries=3
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -o Acquire::Retries=3 --no-install-recommends osmium-tool osm2pgsql
+          osmium --version
+          osm2pgsql --version
+
       - name: Compile the test binaries
         # In parallel and without running them (-exec /bin/true), so it
         # needs no database and overlaps with the image download; the test
@@ -303,6 +311,7 @@ jobs:
         # one shard goes on when the other one fails.
         env:
           GROUP: ${{ matrix.group }}
+          SKADIA_REQUIRE_OSM_TOOLS: ${{ matrix.group == 'rest' && '1' || '0' }}
         run: |
           set -o pipefail
           # Historical migrations touch cluster-wide roles. Finish both

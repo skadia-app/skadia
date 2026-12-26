@@ -168,20 +168,9 @@ func TestMergeLatestWithOsmium(t *testing.T) {
 		t.Skip("osmium not installed")
 	}
 	dir := t.TempDir()
-	write := func(name, opl string) string {
-		src := filepath.Join(dir, name+".opl")
-		if err := os.WriteFile(src, []byte(opl), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		out := filepath.Join(dir, name+".osm.pbf")
-		if b, err := exec.Command("osmium", "cat", src, "-o", out, "--overwrite").CombinedOutput(); err != nil {
-			t.Fatalf("osmium cat: %v: %s", err, b)
-		}
-		return out
-	}
 	nodes := "n1 v1 dV c1 t2026-01-01T00:00:00Z i1 uu T x1 y1\nn2 v1 dV c1 t2026-01-01T00:00:00Z i1 uu T x1.1 y1\n"
-	a := write("a", nodes+"w10 v22 dV c1 t2026-01-01T00:00:00Z i1 uu Thighway=track Nn1,n2\n")
-	b := write("b", nodes+"w10 v23 dV c2 t2026-02-01T00:00:00Z i1 uu Thighway=track,surface=gravel Nn1,n2\n")
+	a := writeExtractSource(t, dir, "a", nodes+"w10 v22 dV c1 t2026-01-01T00:00:00Z i1 uu Thighway=track Nn1,n2\n")
+	b := writeExtractSource(t, dir, "b", nodes+"w10 v23 dV c2 t2026-02-01T00:00:00Z i1 uu Thighway=track,surface=gravel Nn1,n2\n")
 	out := filepath.Join(dir, "merged.osm.pbf")
 	if err := mergeLatest(context.Background(), []string{a, b}, out, "pbf"); err != nil {
 		t.Fatal(err)
@@ -202,4 +191,17 @@ func TestMergeLatestWithOsmium(t *testing.T) {
 	if _, err := os.Stat(out + ".merge.tmp"); !os.IsNotExist(err) {
 		t.Fatalf("merge temp left behind: %v", err)
 	}
+}
+
+func writeExtractSource(t *testing.T, dir, name, opl string) string {
+	t.Helper()
+	src := filepath.Join(dir, name+".opl")
+	if err := os.WriteFile(src, []byte(opl), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, name+".osm.pbf")
+	if b, err := exec.Command("osmium", "cat", src, "-o", out, "--overwrite").CombinedOutput(); err != nil {
+		t.Fatalf("osmium cat: %v: %s", err, b)
+	}
+	return out
 }

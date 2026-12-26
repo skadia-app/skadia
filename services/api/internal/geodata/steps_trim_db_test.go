@@ -35,10 +35,11 @@ func TestTrimRectanglePointsDB(t *testing.T) {
 		insertPOI(t, tx, p.area, p.osmID, p.lon, p.lat)
 	}
 	insertWayRegion(t, tx, a.ID, 9_200_001)
-	// An aerodrome polygon reaching into the margin stays.
+	// Keep a polygon reaching into the margin, drop a distant outline.
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO osm_pois (osm_id, osm_type, category, type, geom, source_region)
-		VALUES (9_100_007, 'W', 'aerodrome', 'aeroway', ST_MakeEnvelope(6.58, 49.0, 6.7, 49.35, 4326), $1)`, a.ID); err != nil {
+		VALUES (9_100_007, 'W', 'aerodrome', 'aeroway', ST_MakeEnvelope(6.58, 49.0, 6.7, 49.35, 4326), $1),
+			(9_100_008, 'W', 'parking', 'parking', ST_MakeEnvelope(8.5, 47.0, 8.6, 47.1, 4326), $1)`, a.ID); err != nil {
 		t.Fatal(err)
 	}
 
