@@ -32,19 +32,19 @@ func CatalogAttributeKeys(gear bool) []string {
 // validateCatalogAttribute checks the values of the catalog-wide
 // attributes beyond their value type; other keys pass.
 func validateCatalogAttribute(key string, val any, now time.Time) *ValidationError {
-	invalid := func(format string, args ...any) *ValidationError {
-		return &ValidationError{Field: key, Code: "gear.schema_validation_failed", Message: fmt.Sprintf(format, args...)}
+	invalid := func(safeReason, format string, args ...any) *ValidationError {
+		return &ValidationError{Field: key, Code: "gear.schema_validation_failed", Message: fmt.Sprintf(format, args...), SafeReason: safeReason}
 	}
 	switch key {
 	case AttributeGTIN:
 		s, _ := val.(string)
 		if !ValidGTIN(s) {
-			return invalid("attribute %q expects 8, 12, 13 or 14 digits with a valid check digit", key)
+			return invalid("must be a valid 8, 12, 13, or 14 digit GTIN", "attribute %q expects 8, 12, 13 or 14 digits with a valid check digit", key)
 		}
 	case AttributeManufacturerPartNumber:
 		s, _ := val.(string)
 		if s != strings.TrimSpace(s) || s == "" || utf8.RuneCountInString(s) > maxManufacturerPartNumber {
-			return invalid("attribute %q expects trimmed text of 1 to %d characters", key, maxManufacturerPartNumber)
+			return invalid("must be non-empty trimmed text", "attribute %q expects trimmed text of 1 to %d characters", key, maxManufacturerPartNumber)
 		}
 	case AttributeModelYear:
 		var n float64
@@ -60,7 +60,7 @@ func validateCatalogAttribute(key string, val any, now time.Time) *ValidationErr
 			ok = false
 		}
 		if !ok || n != math.Trunc(n) || n < 1900 || n > float64(now.Year()+1) {
-			return invalid("attribute %q expects a year from 1900 to %d", key, now.Year()+1)
+			return invalid("must be a valid model year", "attribute %q expects a year from 1900 to %d", key, now.Year()+1)
 		}
 	}
 	return nil

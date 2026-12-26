@@ -94,7 +94,7 @@ func (h *Handler) CreateGear(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	gt, known := schema.GearTypeByKey(create.Type)
-	if !known && !gearTypeLegacyAllowList[create.Type] {
+	if !known && !gearpkg.IsLegacyGearType(create.Type) {
 		// Deterministic 4xx: store so replays return 400 without re-validating.
 		errBody := httputil.MachineError{Error: "gear.unknown_gear_type", Message: "unknown gear type",
 			Details: map[string]any{"type": create.Type}}
@@ -125,7 +125,7 @@ func (h *Handler) CreateGear(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Attributes validation against schema.
-	if verr := validateGearFields(schema, create.Type, create.Attributes); verr != nil {
+	if verr := gearpkg.ValidateGearFields(schema, create.Type, create.Attributes); verr != nil {
 		// Deterministic 4xx: store so replays return 400 without re-validating.
 		errBody := httputil.MachineError{Error: verr.Code, Message: verr.Message,
 			Details: map[string]any{"attribute": verr.Field, "reason": verr.Message}}
@@ -260,7 +260,7 @@ func (h *Handler) UpdateGear(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if update.Type != nil {
-		if _, known := schema.GearTypeByKey(*update.Type); !known && !gearTypeLegacyAllowList[*update.Type] {
+		if _, known := schema.GearTypeByKey(*update.Type); !known && !gearpkg.IsLegacyGearType(*update.Type) {
 			httputil.WriteMachineError(w, http.StatusBadRequest, "gear.unknown_gear_type",
 				"unknown gear type",
 				map[string]any{"type": *update.Type})
@@ -283,7 +283,7 @@ func (h *Handler) UpdateGear(w http.ResponseWriter, r *http.Request) {
 		typeKey = *update.Type
 	}
 	if update.Attributes != nil {
-		if verr := validateGearFields(schema, typeKey, update.Attributes); verr != nil {
+		if verr := gearpkg.ValidateGearFields(schema, typeKey, update.Attributes); verr != nil {
 			httputil.WriteMachineError(w, http.StatusBadRequest, verr.Code, verr.Message,
 				map[string]any{"attribute": verr.Field, "reason": verr.Message})
 			return
@@ -291,7 +291,7 @@ func (h *Handler) UpdateGear(w http.ResponseWriter, r *http.Request) {
 	} else if update.Type != nil && *update.Type != existing.Type {
 		// Type is changing but no new attributes were provided: re-validate the
 		// existing attributes against the new type so stale keys are rejected.
-		if verr := validateGearFields(schema, typeKey, existing.Attributes); verr != nil {
+		if verr := gearpkg.ValidateGearFields(schema, typeKey, existing.Attributes); verr != nil {
 			httputil.WriteMachineError(w, http.StatusUnprocessableEntity, verr.Code, verr.Message,
 				map[string]any{"attribute": verr.Field, "reason": verr.Message})
 			return
@@ -458,13 +458,6 @@ func (h *Handler) UpdateGearStatus(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, gear)
 }
 
-// gearTypeLegacyAllowList contains gear type keys that are not in the current
-// schema but exist in production data from before the schema was formalized.
-// Legacy allow-list per Plan 2026-05-08 §10 (gear-rebuild on taxonomy) — backfill migration removes it.
-var gearTypeLegacyAllowList = map[string]bool{
-	"e_bike": true, // legacy electric bike type; maps to scope='bike' via migration backfill
-}
-
 func (h *Handler) gearRequestSchema(w http.ResponseWriter, r *http.Request, userID string) (gearpkg.GearSchema, bool) {
 	schema, err := h.DB.GetEffectiveGearSchema(r.Context(), userID)
 	if err != nil {
@@ -472,13 +465,6 @@ func (h *Handler) gearRequestSchema(w http.ResponseWriter, r *http.Request, user
 		return gearpkg.GearSchema{}, false
 	}
 	return schema, true
-}
-
-func validateGearFields(schema gearpkg.GearSchema, key string, fields map[string]any) *gearpkg.ValidationError {
-	if gearTypeLegacyAllowList[key] {
-		return gearpkg.ValidateAttributes(key, fields)
-	}
-	return (gearpkg.AccountCatalog{GearSchema: schema}).ValidateGearAttributes(key, fields)
 }
 
 func invalidPurchaseDateBody() httputil.MachineError {

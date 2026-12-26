@@ -9,13 +9,62 @@ import (
 
 // ValidationError is a structured error from gear attribute/modifier/scope/predicate validation.
 type ValidationError struct {
-	Field   string
-	Code    string
-	Message string
+	Field        string
+	Code         string
+	Message      string
+	SafeField    string
+	SafeReason   string
+	UnknownField bool
 }
 
 func (e *ValidationError) Error() string {
 	return e.Message
+}
+
+// SafeMessage returns a fixed, value-free description naming only
+// schema-defined field keys and a static reason. It never includes stored or
+// supplied values or unknown caller-supplied key names.
+func (e *ValidationError) SafeMessage() string {
+	if e == nil {
+		return ""
+	}
+	reason := e.SafeReason
+	if reason == "" {
+		reason = "has an invalid value"
+	}
+	if e.UnknownField {
+		return reason
+	}
+	field := e.SafeField
+	if field == "" {
+		field = e.Field
+	}
+	if field == "" || field == "typeKey" {
+		return reason
+	}
+	return field + " " + reason
+}
+
+// legacyGearTypes contains gear type keys that are not in the current schema
+// but exist in stored records from before the schema was formalized.
+var legacyGearTypes = map[string]bool{
+	"e_bike": true,
+}
+
+// IsLegacyGearType reports whether key is a legacy gear type allowed outside
+// the current schema.
+func IsLegacyGearType(key string) bool {
+	return legacyGearTypes[key]
+}
+
+// ValidateGearFields validates gear attributes against schema, including
+// legacy gear types kept for backward compatibility. Both the HTTP API and the
+// chat assistant use this entry point.
+func ValidateGearFields(schema GearSchema, key string, fields map[string]any) *ValidationError {
+	if legacyGearTypes[key] {
+		return ValidateAttributes(key, fields)
+	}
+	return (AccountCatalog{GearSchema: schema}).ValidateGearAttributes(key, fields)
 }
 
 // ValidateAttributes checks that every key/value pair in attrs is allowed for
@@ -82,10 +131,20 @@ func (s GearSchema) validateWithShowWhen(allowedAttrs []Attribute, vals map[stri
 				// Key is defined but inactive — silently ignore.
 				continue
 			}
+			if _, known := s.attribute(attrKey); known {
+				return &ValidationError{
+					Field:      attrKey,
+					Code:       "gear.schema_validation_failed",
+					Message:    fmt.Sprintf("attribute %q is not allowed", attrKey),
+					SafeReason: "is not allowed for this gear type",
+				}
+			}
 			return &ValidationError{
-				Field:   attrKey,
-				Code:    "gear.schema_validation_failed",
-				Message: fmt.Sprintf("attribute %q is not allowed", attrKey),
+				Field:        attrKey,
+				Code:         "gear.schema_validation_failed",
+				Message:      fmt.Sprintf("attribute %q is not allowed", attrKey),
+				SafeReason:   "an unknown attribute is not allowed for this gear type",
+				UnknownField: true,
 			}
 		}
 		if !activeKeys[attrKey] {
@@ -137,9 +196,10 @@ func validateRequiredAttributes(attrs []Attribute, vals map[string]any) *Validat
 		}
 		if _, present := vals[a.Key]; !present {
 			return &ValidationError{
-				Field:   a.Key,
-				Code:    "gear.schema_validation_failed",
-				Message: fmt.Sprintf("required attribute %q is missing", a.Key),
+				Field:      a.Key,
+				Code:       "gear.schema_validation_failed",
+				Message:    fmt.Sprintf("required attribute %q is missing", a.Key),
+				SafeReason: "is required",
 			}
 		}
 	}
@@ -151,9 +211,11 @@ func ValidateModifiers(mods map[string]any) *ValidationError {
 	for key := range mods {
 		if !IsApplicableModifier(key) {
 			return &ValidationError{
-				Field:   key,
-				Code:    "gear.unknown_modifier",
-				Message: fmt.Sprintf("modifier %q is not applicable to gear", key),
+				Field:        key,
+				Code:         "gear.unknown_modifier",
+				Message:      fmt.Sprintf("modifier %q is not applicable to gear", key),
+				SafeReason:   "contains an unknown modifier",
+				UnknownField: true,
 			}
 		}
 	}
@@ -204,9 +266,10 @@ func (s GearSchema) validateAttributeValue(attr Attribute, val any) *ValidationE
 		strVal, ok := val.(string)
 		if !ok {
 			return &ValidationError{
-				Field:   attr.Key,
-				Code:    "gear.schema_validation_failed",
-				Message: fmt.Sprintf("attribute %q expects a string value", attr.Key),
+				Field:      attr.Key,
+				Code:       "gear.schema_validation_failed",
+				Message:    fmt.Sprintf("attribute %q expects a string value", attr.Key),
+				SafeReason: "must be a string",
 			}
 		}
 		os, ok := s.optionSet(attr.OptionSetKey)
@@ -228,15 +291,17 @@ func (s GearSchema) validateAttributeValue(attr Attribute, val any) *ValidationE
 			Code:  "gear.schema_validation_failed",
 			Message: fmt.Sprintf("attribute %q has unknown %s option %q (valid: %s)",
 				attr.Key, attr.OptionSetKey, strVal, strings.Join(validKeys, ", ")),
+			SafeReason: "must be a listed option",
 		}
 	case "search_enum", "enum_with_freetext":
 		// Autocomplete-or-freetext: any string is accepted — the UI provides
 		// suggestions but does not constrain the value to the option set.
 		if _, ok := val.(string); !ok {
 			return &ValidationError{
-				Field:   attr.Key,
-				Code:    "gear.schema_validation_failed",
-				Message: fmt.Sprintf("attribute %q expects a string value", attr.Key),
+				Field:      attr.Key,
+				Code:       "gear.schema_validation_failed",
+				Message:    fmt.Sprintf("attribute %q expects a string value", attr.Key),
+				SafeReason: "must be a string",
 			}
 		}
 	case "multi_enum":
@@ -249,34 +314,38 @@ func (s GearSchema) validateAttributeValue(attr Attribute, val any) *ValidationE
 			// valid
 		default:
 			return &ValidationError{
-				Field:   attr.Key,
-				Code:    "gear.schema_validation_failed",
-				Message: fmt.Sprintf("attribute %q expects a numeric value", attr.Key),
+				Field:      attr.Key,
+				Code:       "gear.schema_validation_failed",
+				Message:    fmt.Sprintf("attribute %q expects a numeric value", attr.Key),
+				SafeReason: "must be a number",
 			}
 		}
 	case "string":
 		if _, ok := val.(string); !ok {
 			return &ValidationError{
-				Field:   attr.Key,
-				Code:    "gear.schema_validation_failed",
-				Message: fmt.Sprintf("attribute %q expects a string value", attr.Key),
+				Field:      attr.Key,
+				Code:       "gear.schema_validation_failed",
+				Message:    fmt.Sprintf("attribute %q expects a string value", attr.Key),
+				SafeReason: "must be a string",
 			}
 		}
 	case "boolean":
 		if _, ok := val.(bool); !ok {
 			return &ValidationError{
-				Field:   attr.Key,
-				Code:    "gear.schema_validation_failed",
-				Message: fmt.Sprintf("attribute %q expects a boolean value", attr.Key),
+				Field:      attr.Key,
+				Code:       "gear.schema_validation_failed",
+				Message:    fmt.Sprintf("attribute %q expects a boolean value", attr.Key),
+				SafeReason: "must be a boolean",
 			}
 		}
 	case "geometry", "object":
 		return s.validateObjectAttribute(attr, val)
 	default:
 		return &ValidationError{
-			Field:   attr.Key,
-			Code:    "gear.schema_validation_failed",
-			Message: fmt.Sprintf("attribute %q has unsupported value_type %q", attr.Key, attr.ValueType),
+			Field:      attr.Key,
+			Code:       "gear.schema_validation_failed",
+			Message:    fmt.Sprintf("attribute %q has unsupported value_type %q", attr.Key, attr.ValueType),
+			SafeReason: "has an unsupported value type",
 		}
 	}
 	return nil
@@ -302,25 +371,28 @@ func validateUnitNumberValue(attr Attribute, val any) *ValidationError {
 	objVal, ok := val.(map[string]any)
 	if !ok {
 		return &ValidationError{
-			Field:   attr.Key,
-			Code:    "gear.schema_validation_failed",
-			Message: fmt.Sprintf("attribute %q (unit_number) expects an object {value, unit} or a plain number", attr.Key),
+			Field:      attr.Key,
+			Code:       "gear.schema_validation_failed",
+			Message:    fmt.Sprintf("attribute %q (unit_number) expects an object {value, unit} or a plain number", attr.Key),
+			SafeReason: "must be a number or {value, unit}",
 		}
 	}
 
 	rawValue, hasValue := objVal["value"]
 	if !hasValue {
 		return &ValidationError{
-			Field:   attr.Key,
-			Code:    "gear.schema_validation_failed",
-			Message: fmt.Sprintf("attribute %q (unit_number) object is missing required key \"value\"", attr.Key),
+			Field:      attr.Key,
+			Code:       "gear.schema_validation_failed",
+			Message:    fmt.Sprintf("attribute %q (unit_number) object is missing required key \"value\"", attr.Key),
+			SafeReason: "is missing value",
 		}
 	}
 	if !isNumeric(rawValue) {
 		return &ValidationError{
-			Field:   attr.Key,
-			Code:    "gear.schema_validation_failed",
-			Message: fmt.Sprintf("attribute %q (unit_number) \"value\" must be numeric", attr.Key),
+			Field:      attr.Key,
+			Code:       "gear.schema_validation_failed",
+			Message:    fmt.Sprintf("attribute %q (unit_number) \"value\" must be numeric", attr.Key),
+			SafeReason: "value must be a number",
 		}
 	}
 
@@ -332,9 +404,10 @@ func validateUnitNumberValue(attr Attribute, val any) *ValidationError {
 	unitStr, ok := unitVal.(string)
 	if !ok {
 		return &ValidationError{
-			Field:   attr.Key,
-			Code:    "gear.schema_validation_failed",
-			Message: fmt.Sprintf("attribute %q (unit_number) \"unit\" must be a string", attr.Key),
+			Field:      attr.Key,
+			Code:       "gear.schema_validation_failed",
+			Message:    fmt.Sprintf("attribute %q (unit_number) \"unit\" must be a string", attr.Key),
+			SafeReason: "unit must be a string",
 		}
 	}
 
@@ -350,6 +423,7 @@ func validateUnitNumberValue(attr Attribute, val any) *ValidationError {
 		Code:  "gear.schema_validation_failed",
 		Message: fmt.Sprintf("attribute %q (unit_number) unit %q is not in allowed units [%s]",
 			attr.Key, unitStr, strings.Join(attr.AllowedUnits, ", ")),
+		SafeReason: "has an unsupported unit",
 	}
 }
 
@@ -360,9 +434,10 @@ func (s GearSchema) validateMultiEnumValue(attr Attribute, val any) *ValidationE
 	arrVal, ok := val.([]any)
 	if !ok {
 		return &ValidationError{
-			Field:   attr.Key,
-			Code:    "gear.schema_validation_failed",
-			Message: fmt.Sprintf("attribute %q (multi_enum) expects an array value", attr.Key),
+			Field:      attr.Key,
+			Code:       "gear.schema_validation_failed",
+			Message:    fmt.Sprintf("attribute %q (multi_enum) expects an array value", attr.Key),
+			SafeReason: "must be an array",
 		}
 	}
 
@@ -373,16 +448,18 @@ func (s GearSchema) validateMultiEnumValue(attr Attribute, val any) *ValidationE
 		strItem, ok := item.(string)
 		if !ok {
 			return &ValidationError{
-				Field:   attr.Key,
-				Code:    "gear.schema_validation_failed",
-				Message: fmt.Sprintf("attribute %q (multi_enum) element at index %d is not a string", attr.Key, i),
+				Field:      attr.Key,
+				Code:       "gear.schema_validation_failed",
+				Message:    fmt.Sprintf("attribute %q (multi_enum) element at index %d is not a string", attr.Key, i),
+				SafeReason: "entries must be strings",
 			}
 		}
 		if seen[strItem] {
 			return &ValidationError{
-				Field:   attr.Key,
-				Code:    "gear.schema_validation_failed",
-				Message: fmt.Sprintf("attribute %q (multi_enum) contains duplicate value %q", attr.Key, strItem),
+				Field:      attr.Key,
+				Code:       "gear.schema_validation_failed",
+				Message:    fmt.Sprintf("attribute %q (multi_enum) contains duplicate value %q", attr.Key, strItem),
+				SafeReason: "contains duplicate entries",
 			}
 		}
 		seen[strItem] = true
@@ -405,6 +482,7 @@ func (s GearSchema) validateMultiEnumValue(attr Attribute, val any) *ValidationE
 					Code:  "gear.schema_validation_failed",
 					Message: fmt.Sprintf("attribute %q (multi_enum) has unknown option %q (valid: %s)",
 						attr.Key, strItem, strings.Join(validKeys, ", ")),
+					SafeReason: "contains an unknown option",
 				}
 			}
 		}
@@ -420,9 +498,10 @@ func (s GearSchema) validateObjectAttribute(attr Attribute, val any) *Validation
 	objVal, ok := val.(map[string]any)
 	if !ok {
 		return &ValidationError{
-			Field:   attr.Key,
-			Code:    "gear.schema_validation_failed",
-			Message: fmt.Sprintf("attribute %q expects an object value", attr.Key),
+			Field:      attr.Key,
+			Code:       "gear.schema_validation_failed",
+			Message:    fmt.Sprintf("attribute %q expects an object value", attr.Key),
+			SafeReason: "must be an object",
 		}
 	}
 
@@ -445,9 +524,10 @@ func (s GearSchema) validateObjectAttribute(attr Attribute, val any) *Validation
 		if sf.Required {
 			if _, present := objVal[sf.Key]; !present {
 				return &ValidationError{
-					Field:   attr.Key + "." + sf.Key,
-					Code:    "gear.schema_validation_failed",
-					Message: fmt.Sprintf("attribute %q has missing required subfield %q", attr.Key, sf.Key),
+					Field:      attr.Key + "." + sf.Key,
+					Code:       "gear.schema_validation_failed",
+					Message:    fmt.Sprintf("attribute %q has missing required subfield %q", attr.Key, sf.Key),
+					SafeReason: "is required",
 				}
 			}
 		}
@@ -457,9 +537,11 @@ func (s GearSchema) validateObjectAttribute(attr Attribute, val any) *Validation
 	for k := range objVal {
 		if !declared[k] {
 			return &ValidationError{
-				Field:   attr.Key + "." + k,
-				Code:    "gear.schema_validation_failed",
-				Message: fmt.Sprintf("attribute %q has unknown subfield %q", attr.Key, k),
+				Field:      attr.Key + "." + k,
+				Code:       "gear.schema_validation_failed",
+				Message:    fmt.Sprintf("attribute %q has unknown subfield %q", attr.Key, k),
+				SafeField:  attr.Key,
+				SafeReason: "contains an unknown subfield",
 			}
 		}
 	}
