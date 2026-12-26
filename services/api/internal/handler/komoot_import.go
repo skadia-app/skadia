@@ -12,7 +12,6 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
-	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/komoot"
 	"github.com/skadia-app/skadia/services/api/internal/secretstore"
 )
@@ -34,12 +33,12 @@ type KomootScanResult struct {
 }
 
 type KomootStartRequest struct {
-	ImportRecorded         bool                   `json:"import_recorded"`
-	ImportPlanned          bool                   `json:"import_planned"`
-	ImportPhotos           bool                   `json:"import_photos"`
-	TourIDs                []int64                `json:"tour_ids,omitempty"` // empty = all new
-	Options                importer.ImportOptions `json:"options"`
-	DeleteCredentialsAfter bool                   `json:"delete_credentials_after"` // delete stored credentials after import completes
+	ImportRecorded         bool                 `json:"import_recorded"`
+	ImportPlanned          bool                 `json:"import_planned"`
+	ImportPhotos           bool                 `json:"import_photos"`
+	TourIDs                []int64              `json:"tour_ids,omitempty"` // empty = all new
+	Options                importOptionsRequest `json:"options"`
+	DeleteCredentialsAfter bool                 `json:"delete_credentials_after"` // delete stored credentials after import completes
 }
 
 // --- Handlers ---
@@ -232,6 +231,11 @@ func (h *Handler) KomootStartImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	options, ok := h.resolveImportOptions(w, r, userID, req.Options)
+	if !ok {
+		return
+	}
+
 	creds, err := h.DB.GetKomootCredentials(r.Context(), userID)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load credentials", r.URL.Path)
@@ -301,7 +305,7 @@ func (h *Handler) KomootStartImport(w http.ResponseWriter, r *http.Request) {
 			UserID:        userID,
 			BatchID:       jobID,
 			TourIDs:       req.TourIDs,
-			Options:       req.Options,
+			Options:       options,
 			OnProgress: func(current, total int, msg string) {
 				updateKomootImportProgress(bgCtx, h.DB, jobID, current, total)
 				slog.Debug("komoot import progress", "job_id", jobID, "current", current, "total", total, "msg", msg)

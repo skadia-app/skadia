@@ -340,7 +340,7 @@ func TestPeriodOfRecordingsWithLegs(t *testing.T) {
 	if result := i.run(importer.StrategyEnrichMissing, rows...); result.Imported != 0 || result.Skipped != 3 || i.stored() != "" {
 		t.Errorf("recording that began before the period: %+v\n%s", result, i.stored())
 	}
-	i.options = importer.ImportOptions{DateTo: &before}
+	i.options = importer.ImportOptions{DateUntil: &before}
 	if result := i.run(importer.StrategyEnrichMissing, rows...); result.Imported != 3 {
 		t.Errorf("recording that ended after the period: %+v", result)
 	}

@@ -92,7 +92,7 @@ func TestDateFilterOfADividedRecording(t *testing.T) {
 	if result := i.runWith(i.threeRows(), from, track); result.Imported != 0 || result.Skipped != 3 || len(i.stored()) != 0 {
 		t.Errorf("first one filtered: %+v", result)
 	}
-	to := importer.ImportOptions{DateTo: new(planStart.Add(time.Minute))}
+	to := importer.ImportOptions{DateUntil: new(planStart.Add(time.Minute))}
 	if result := i.runWith(i.threeRows(), to, track); result.Imported != 3 {
 		t.Errorf("others filtered: %+v", result)
 	}

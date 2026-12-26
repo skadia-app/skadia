@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"syscall"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -259,9 +260,9 @@ type importStart struct {
 // source path for the user. When ok is false, the request has been answered.
 func (h *Handler) readImportStart(w http.ResponseWriter, r *http.Request) (start importStart, ok bool) {
 	var req struct {
-		SourcePath string                  `json:"source_path"`
-		Modules    []string                `json:"modules"`
-		Options    *importer.ImportOptions `json:"options,omitempty"`
+		SourcePath string               `json:"source_path"`
+		Modules    []string             `json:"modules"`
+		Options    importOptionsRequest `json:"options"`
 	}
 	userID, ok := decodeImportRequest(w, r, &req)
 	if !ok {
@@ -271,11 +272,15 @@ func (h *Handler) readImportStart(w http.ResponseWriter, r *http.Request) (start
 	if !ok {
 		return start, false
 	}
-	start = importStart{userID: userID, sourcePath: cleaned, isTemp: isTemp, modules: req.Modules}
-	if req.Options != nil {
-		start.options = *req.Options
+	// Older wizards can still submit hidden dates after deselecting activities.
+	if len(req.Modules) > 0 && !slices.Contains(req.Modules, "activities") {
+		req.Options.From, req.Options.Through = nil, nil
 	}
-	return start, true
+	options, ok := h.resolveImportOptions(w, r, userID, req.Options)
+	if !ok {
+		return start, false
+	}
+	return importStart{userID: userID, sourcePath: cleaned, isTemp: isTemp, modules: req.Modules, options: options}, true
 }
 
 // newImportParams returns the parameters of an account import run that reports
