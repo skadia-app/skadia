@@ -297,6 +297,24 @@ describe('SegmentDetailPage publish privacy gate', () => {
     expect(document.body).not.toHaveTextContent('mystery_climb')
   })
 
+  it.each(['bergfahrt', 'talfahrt'])(
+    'shows no unknown elevation profile for a lift with climb_type %s',
+    async climbType => {
+      mocks.fetchSegment.mockResolvedValue(
+        segmentFixture({
+          segment_type: 'lift',
+          climb_type: climbType,
+        }),
+      )
+
+      renderPage()
+
+      expect(await screen.findByText('Testsegment')).toBeInTheDocument()
+      expect(screen.getByText('Lift')).toBeInTheDocument()
+      expect(screen.queryByText('Unbekanntes Höhenprofil')).not.toBeInTheDocument()
+    },
+  )
+
   it('formats segment distance and elevation with the selected user units', async () => {
     mockUserPrefs.locale = 'en'
     mockUserPrefs.units = 'imperial'

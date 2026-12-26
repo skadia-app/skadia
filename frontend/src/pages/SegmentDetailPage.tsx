@@ -267,7 +267,7 @@ export default function SegmentDetailPage() {
           {segment.elevation_gain_m != null && segment.elevation_gain_m > 0 && (
             <span>+{formatElevation(segment.elevation_gain_m)}</span>
           )}
-          {segment.climb_type && segment.climb_type !== 'standard' && (
+          {segment.segment_type !== 'lift' && segment.climb_type && segment.climb_type !== 'standard' && (
             <span>{t(climbTypeLabelKey(segment.climb_type))}</span>
           )}
         </div>
