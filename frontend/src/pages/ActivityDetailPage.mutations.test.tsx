@@ -431,6 +431,41 @@ describe('ActivityDetailPage', () => {
     expect(legs()?.data).toBeUndefined()
   })
 
+  it.each([
+    ['multisport', mockFetchChildActivities, 'The disciplines could not be loaded.'],
+    ['diving', mockFetchDiveInfo, 'The dive details could not be loaded.'],
+    ['cycling', mockGetZoneDistribution, 'The heart rate and power zones could not be loaded.'],
+    ['cycling', mockFetchActivityBestEfforts, 'The best efforts could not be loaded.'],
+  ] as const)(
+    'shows an optional section error without losing the %s activity',
+    async (sport, failedRequest, message) => {
+      await i18n.changeLanguage('en')
+      mockFetchActivity.mockResolvedValue({ ...makeActivity(), sport_type: sport, lift_count: 0 })
+      failedRequest.mockRejectedValue(new Error('Request failed'))
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+      render(<ActivityDetailPage />, { wrapper: wrapper(queryClient) })
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(message)
+      expect(queryClient.getQueryData<Activity>(['activity', 'act-1'])?.title).toBe('Lift Test')
+      expect(screen.getByRole('link', { name: /all activities/i })).toBeInTheDocument()
+    },
+  )
+
+  it.each(['multisport', 'diving'])(
+    'does not report successfully loaded empty optional sections for %s',
+    async sport => {
+      mockFetchActivity.mockResolvedValue({ ...makeActivity(), sport_type: sport, lift_count: 0 })
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+      render(<ActivityDetailPage />, { wrapper: wrapper(queryClient) })
+
+      await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+      expect(queryClient.getQueryData(['activity', 'act-1'])).toBeDefined()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    },
+  )
+
   it('does not leave TrackSummary in loading state when geodata capabilities are unavailable', async () => {
     activityDetailMocks.capabilities = {
       features: {

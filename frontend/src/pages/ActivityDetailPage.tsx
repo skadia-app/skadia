@@ -52,6 +52,7 @@ import type { GeoTag, ActivityStop, LiftCandidate } from '@/api/types'
 import { fetchActivityBestEfforts } from '@/api/bestEfforts'
 import { useActivityTrackSummaries, useActivityTrackSummary } from '@/api/trackSummary'
 import MultisportSection from '@/components/MultisportSection'
+import { ActivityPartLoadError } from '@/components/activity/ActivityPartLoadError'
 import { MultisportMap, type MultisportMapHandle } from '@/components/activity/MultisportMap'
 import MultisportEnrichments from '@/components/activity/MultisportEnrichments'
 import { PiPMap } from '@/components/activity/PiPMap'
@@ -163,7 +164,7 @@ export default function ActivityDetailPage() {
     enabled: !!activeActivityId,
   })
 
-  const { data: zoneDistribution } = useQuery({
+  const { data: zoneDistribution, isError: zonesError } = useQuery({
     queryKey: ['zone-distribution', activeActivityId],
     queryFn: () => getZoneDistribution(activeActivityId!),
     enabled: !!activeActivityId,
@@ -210,13 +211,13 @@ export default function ActivityDetailPage() {
   const trackSummaryQuery = useActivityTrackSummary(activeActivityId, trackSummaryEnabled)
 
   // Load child activities for multisport parent
-  const { data: childActivities } = useQuery<Activity[]>({
+  const { data: childActivities, isError: childrenError } = useQuery<Activity[]>({
     queryKey: ['activity-children', activeActivityId],
     queryFn: () => fetchChildActivities(activeActivityId!),
     enabled: !!activeActivityId && activity?.sport_type === 'multisport',
   })
 
-  const { data: diveInfo } = useQuery({
+  const { data: diveInfo, isError: diveError } = useQuery({
     queryKey: ['dive-info', activeActivityId],
     queryFn: () => fetchDiveInfo(activeActivityId!),
     enabled: !!activeActivityId && activity?.sport_type === 'diving',
@@ -607,7 +608,7 @@ export default function ActivityDetailPage() {
     parentId: activity?.parent_id,
   })
 
-  const { data: bestEffortsData } = useQuery({
+  const { data: bestEffortsData, isError: bestEffortsError } = useQuery({
     queryKey: ['activity-best-efforts', activeActivityId],
     queryFn: () => fetchActivityBestEfforts(activeActivityId!),
     enabled: !!activeActivityId,
@@ -704,6 +705,8 @@ export default function ActivityDetailPage() {
         weatherDisplayFields={weatherDisplayFields}
       />
 
+      {bestEffortsError && <ActivityPartLoadError part="bestEfforts" />}
+
       {/* Description */}
       {activity.description && (
         <p className="text-sm text-neutral-600 dark:text-neutral-400 whitespace-pre-wrap leading-relaxed">
@@ -720,6 +723,7 @@ export default function ActivityDetailPage() {
       {activity.sport_type !== 'multisport' &&
         getSegmentGroup(activity.sport_type) === 'foot' &&
         activity.avg_vertical_oscillation_mm != null && <RunningDynamicsStats activity={activity} />}
+      {activity.sport_type === 'diving' && diveError && <ActivityPartLoadError part="diving" />}
       {activity.sport_type === 'diving' && <DiveStats activity={activity} diveInfo={diveInfo} />}
       {activity.sport_type === 'diving' && diveInfo && diveInfo.gases.length > 0 && (
         <DiveGasTable gases={diveInfo.gases} />
@@ -808,6 +812,7 @@ export default function ActivityDetailPage() {
           </div>
 
           {/* Discipline list + ungroup */}
+          {childrenError && <ActivityPartLoadError part="children" />}
           {childActivities && childActivities.length > 0 && (
             <MultisportSectionWithUngroup children={childActivities} onHoverChild={setHoveredChildId} />
           )}
@@ -1169,6 +1174,7 @@ export default function ActivityDetailPage() {
       {activity.has_gps && <RouteSimilarityCard activityId={activity.id} />}
 
       {/* Zone distribution */}
+      {zonesError && <ActivityPartLoadError part="zones" />}
       {zoneDistribution && (zoneDistribution.hr_zones.length > 0 || zoneDistribution.power_zones.length > 0) && (
         <ZoneDistributionChart distribution={zoneDistribution} />
       )}

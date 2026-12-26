@@ -4795,6 +4795,13 @@
     }
   },
   "activityDetail": {
+    "partLoadErrors": {
+      "children": "No se han podido cargar las disciplinas.",
+      "combinedTrack": "No se ha podido cargar el track combinado.",
+      "diving": "No se han podido cargar los detalles de la inmersión.",
+      "zones": "No se han podido cargar las zonas de frecuencia cardíaca y de Power.",
+      "bestEfforts": "No se han podido cargar las mejores marcas."
+    },
     "loading": "Cargando actividad...",
     "notFound": "Actividad no encontrada",
     "backToList": "Volver a la lista",
