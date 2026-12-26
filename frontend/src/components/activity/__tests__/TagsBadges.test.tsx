@@ -201,25 +201,25 @@ describe('TagsBadges', () => {
       commuteContext: { hasGps: true, distanceM: 5000, startLat: 48.1, startLon: 11.5, endLat: 48.2, endLon: 11.6 },
     })
 
+    // Assigned names render before the tag catalog can distinguish system and custom tags.
+    fireEvent.click(screen.getByTitle('Add tag'))
+    const customFrost = await screen.findByRole('button', { name: /frost/ })
+
     // Custom 'indoor' and custom 'virtuell' must stay removable (not hijacked as system modifiers).
-    expect(await screen.findByTitle('Remove indoor')).toBeInTheDocument()
+    expect(screen.getByTitle('Remove indoor')).toBeInTheDocument()
     expect(screen.getByTitle('Remove virtuell')).toBeInTheDocument()
     expect(screen.getByTitle('Remove Frost')).toBeInTheDocument()
 
     // Adding custom 'frost' while system 'Frost' is assigned must mutate 'cust-frost', not 'sys-frost'.
-    fireEvent.click(screen.getByTitle('Add tag'))
-    fireEvent.click(screen.getByRole('button', { name: /frost/ }))
-
-    await waitFor(() => {
-      expect(assignActivitiesToTag).toHaveBeenCalledWith('cust-frost', ['act-1'])
-    })
+    fireEvent.click(customFrost)
+    await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull())
+    expect(assignActivitiesToTag).toHaveBeenCalledWith('cust-frost', ['act-1'])
 
     // Adding custom 'Pendeln' without is_system/system_code must not open the commute modal.
     fireEvent.click(screen.getByTitle('Add tag'))
-    fireEvent.click(screen.getByRole('button', { name: /Pendeln/ }))
-    await waitFor(() => {
-      expect(assignActivitiesToTag).toHaveBeenCalledWith('cust-commute', ['act-1'])
-    })
+    fireEvent.click(await screen.findByRole('button', { name: /Pendeln/ }))
+    await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull())
+    expect(assignActivitiesToTag).toHaveBeenCalledWith('cust-commute', ['act-1'])
     expect(screen.queryByTestId('commute-modal')).toBeNull()
 
     // Removing custom 'indoor' must unassign 'cust-indoor', not 'sys-indoor'.

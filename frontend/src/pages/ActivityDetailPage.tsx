@@ -1,3 +1,5 @@
+import { ACTIVITY_DETAIL_FRESH_MS, matchesRecording, matchingGroup } from '@/lib/recordingLabels'
+import { useCurrentUserId } from '@/providers/UserProvider'
 import { useSportColor } from '@/lib/globalSportSettings'
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { useNavigate, useParams, Link } from 'react-router-dom'
@@ -140,12 +142,15 @@ export default function ActivityDetailPage() {
     setHoveredClimbRange(null)
   }, [activeActivityId])
 
-  const { data: activity, isLoading } = useQuery({
+  const userId = useCurrentUserId()
+  const { data: loadedActivity, isLoading } = useQuery({
     queryKey: ['activity', activeActivityId],
     queryFn: () => fetchActivity(activeActivityId!),
     enabled: !!activeActivityId,
-    staleTime: 5 * 60 * 1000,
+    staleTime: ACTIVITY_DETAIL_FRESH_MS,
   })
+
+  const activity = matchesRecording(loadedActivity, activeActivityId, userId) ? loadedActivity : undefined
 
   const { data: weatherPrefs } = useQuery({
     queryKey: ['weatherSettings'],
@@ -595,12 +600,14 @@ export default function ActivityDetailPage() {
     enabled: !!activity && activity.has_gps && getSegmentGroup(activity.sport_type) === 'bike',
   })
 
-  const { data: recordingGroup } = useQuery({
+  const { data: loadedGroup } = useQuery({
     queryKey: ['recording-group', activity?.recording_group_id],
     queryFn: () => fetchRecordingGroup(activity!.recording_group_id!),
     enabled: !!activity?.recording_group_id,
     staleTime: 5 * 60 * 1000,
   })
+
+  const recordingGroup = matchingGroup(activity, loadedGroup)
 
   // The value check lives in its own query (never read from the detail) and
   // is passed down; settle edges refresh everything computed from it.
@@ -626,7 +633,7 @@ export default function ActivityDetailPage() {
       queryClient.prefetchQuery({
         queryKey: ['activity', member.activity_id],
         queryFn: () => fetchActivity(member.activity_id),
-        staleTime: 5 * 60 * 1000,
+        staleTime: ACTIVITY_DETAIL_FRESH_MS,
       })
       queryClient.prefetchQuery({
         queryKey: ['activity-streams', member.activity_id],
@@ -695,6 +702,7 @@ export default function ActivityDetailPage() {
       </div>
 
       <ActivityOverview
+        key={userId}
         activity={activity}
         streams={streams}
         recordingGroup={recordingGroup}

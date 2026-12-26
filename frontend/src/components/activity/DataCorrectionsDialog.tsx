@@ -1,3 +1,4 @@
+import type { RecordingContext } from '@/lib/valueCheckOrigins'
 import { X } from 'lucide-react'
 import { useEffect, useId } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -8,6 +9,7 @@ import { ModalShell } from '@/components/ui/ModalShell'
 import { valueReviewGroupId } from '@/lib/valueReview'
 
 interface DataCorrectionsDialogProps {
+  recordings: RecordingContext
   activity: Activity
   valueCheck: ValueCheck
   recordingGroup?: RecordingGroup | null
@@ -22,6 +24,7 @@ interface DataCorrectionsDialogProps {
  * markers at the metric tiles and the summary line below the metrics heading.
  */
 export function DataCorrectionsDialog({
+  recordings,
   activity,
   valueCheck,
   recordingGroup,
@@ -69,7 +72,12 @@ export function DataCorrectionsDialog({
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
-        <DataCorrectionsSection activity={activity} valueCheck={valueCheck} recordingGroup={recordingGroup} />
+        <DataCorrectionsSection
+          recordings={recordings}
+          activity={activity}
+          valueCheck={valueCheck}
+          recordingGroup={recordingGroup}
+        />
       </div>
     </ModalShell>
   )

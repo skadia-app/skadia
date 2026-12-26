@@ -1,3 +1,4 @@
+import { importDescription, recordingContext, siblingLabel, type RecordingContext } from '@/lib/valueCheckOrigins'
 import { AlertTriangle, Info, RefreshCw, Sparkles } from 'lucide-react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -22,14 +23,12 @@ import { cn } from '@/lib/utils'
 import {
   findCandidate,
   findingHeading,
-  groupMemberName,
   offeredDevicePolicy,
   type UserDecisionAction,
   useValueFormatters,
 } from '@/lib/valueCheckFormat'
 import {
   demReasonKey,
-  fileOriginKey,
   metricKey,
   qualityReasonKey,
   reasonKey,
@@ -55,6 +54,7 @@ import {
 
 interface DataCorrectionsSectionProps {
   activity: Activity
+  recordings?: RecordingContext
   /** From useActivityValueCheck; null for a multisport parent, undefined while loading. */
   valueCheck?: ValueCheck | null
   /** Names the group candidates (values of the matching recordings). */
@@ -78,11 +78,18 @@ const blockList =
  * altitude change the stored altitude in a background job. Values are the
  * stored totals (lift distance and ascent included).
  */
-export function DataCorrectionsSection({ activity, valueCheck, recordingGroup }: DataCorrectionsSectionProps) {
+export function DataCorrectionsSection({
+  activity,
+  valueCheck,
+  recordingGroup,
+  recordings,
+}: DataCorrectionsSectionProps) {
+  const { t } = useTranslation()
   if (!valueCheck) return null
   return (
     <SourceSelector
       key={activity.id}
+      recordings={recordings ?? recordingContext(t, activity, recordingGroup)}
       activity={activity}
       valueCheck={valueCheck}
       recordingGroup={recordingGroup ?? null}
@@ -93,8 +100,6 @@ export function DataCorrectionsSection({ activity, valueCheck, recordingGroup }:
 interface SourceOptionRowProps {
   metric: ValueMetricName
   option: SourceOption
-  /** Origin of the imported value; null when it is unknown. */
-  fileOrigin: string | null
   /** Radio state: the marked option, else the effective source. */
   selected: boolean
   /** A request or transition of the metric is running: the radios ignore changes. */
@@ -105,18 +110,10 @@ interface SourceOptionRowProps {
   onToggle: () => void
 }
 
-function SourceOptionRow({
-  metric,
-  option: o,
-  fileOrigin,
-  selected,
-  locked,
-  spinning,
-  onToggle,
-}: SourceOptionRowProps) {
+function SourceOptionRow({ metric, option: o, selected, locked, spinning, onToggle }: SourceOptionRowProps) {
   const { t } = useTranslation()
   const fmt = useValueFormatters()
-  const label = t(sourceKey(metric, o.source, fileOrigin))
+  const label = o.label ?? t(sourceKey(metric, o.source, null))
   const reasonId = o.disabledReason ? `value-source-${metric}-${o.key}-reason` : undefined
   // An option with a note has no value yet; the note sits under the label so
   // it never squeezes the label on narrow screens.
@@ -169,7 +166,7 @@ function SourceOptionRow({
               </span>
             )}
           </span>
-          {o.sub && <span className="block text-xs text-neutral-500 dark:text-neutral-400">{o.sub}</span>}
+          {o.sub && <span className="block wrap-anywhere text-xs text-neutral-500 dark:text-neutral-400">{o.sub}</span>}
           {o.reasons && o.reasons.length > 0 && (
             <span className="block text-xs text-neutral-500 dark:text-neutral-400">{o.reasons.join(' · ')}</span>
           )}
@@ -206,12 +203,14 @@ function omit<K extends string, V>(record: Partial<Record<K, V>>, keys: readonly
 }
 
 function SourceSelector({
+  recordings,
   activity,
   valueCheck,
   recordingGroup,
 }: {
   activity: Activity
   valueCheck: ValueCheck
+  recordings: RecordingContext
   recordingGroup: RecordingGroup | null
 }) {
   const { t } = useTranslation()
@@ -273,10 +272,10 @@ function SourceSelector({
   }, [offers])
 
   const text = {
-    groupName: (aid: string | undefined) =>
-      groupMemberName(recordingGroup?.members, aid) ?? t('valueCheck.selector.groupMember'),
+    groupName: (aid: string | undefined) => siblingLabel(recordings, id, aid) ?? t('valueCheck.selector.groupMember'),
     method: (m: string) => t(`valueCheck.movingMethod.${m}`),
-    fileOrigin: (o: string) => t(fileOriginKey(o)),
+    fileDescription: (metric: ValueMetricName, state: ValueMetricState) =>
+      importDescription(t, recordings, metric, state),
     qualityReason: (code: string) => t(qualityReasonKey(code)),
     demReason: (da: DEMAvailability) =>
       t(demReasonKey(da.reason), { pct: da.coverage_pct != null ? Math.round(da.coverage_pct) : undefined }),
@@ -681,7 +680,6 @@ function SourceSelector({
                           key={o.key}
                           metric={metric}
                           option={o}
-                          fileOrigin={state.file_value == null ? null : state.file_origin}
                           selected={markedOption ? markedOption.key === o.key : isSelected(state, o)}
                           locked={locked}
                           spinning={spinnerKey === o.key}

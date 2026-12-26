@@ -3,11 +3,19 @@ import type { DEMAvailability, QualityTier, ValueMetricName, ValueMetricState, V
 // Options of the source selection (data corrections): which sources a metric
 // offers, which one is in effect, and the request body a source stands for.
 
+/** Only an effective group decision identifies a sibling. */
+export function effectiveSibling(state: ValueMetricState) {
+  return state.effective_source === 'group' && state.decision?.source === 'group' && !state.fallback
+    ? state.decision.source_activity_id
+    : undefined
+}
+
 /** One selectable source of a metric. */
 export interface SourceOption {
   /** Unique within the metric (group options by sibling id). */
   key: string
   source: ValueSource
+  label?: string
   sourceActivityId?: string
   /** Gain (elevation) or the value; null renders as a dash. */
   value: number | null
@@ -38,7 +46,7 @@ function demVisible(metric: ValueMetricName, state: ValueMetricState, da: DEMAva
 export function isSelected(state: ValueMetricState, o: SourceOption): boolean {
   if (state.effective_source !== o.source) return false
   if (o.source !== 'group') return true
-  return state.decision?.source_activity_id === o.sourceActivityId
+  return !!o.sourceActivityId && effectiveSibling(state) === o.sourceActivityId
 }
 
 /**
@@ -53,21 +61,22 @@ export function sourceOptions(
   text: {
     groupName: (activityId: string | undefined) => string
     method: (method: string) => string
-    fileOrigin: (origin: string) => string
+    fileDescription: (metric: ValueMetricName, state: ValueMetricState) => { label: string; sub: string | null }
     qualityReason: (code: string) => string
     demReason: (da: DEMAvailability) => string
     demAfterApply: string
     switchBack: string
   },
 ): SourceOption[] {
-  const fileKnown = state.file_value != null && state.file_origin != null
+  const file = text.fileDescription(metric, state)
   const out: SourceOption[] = [
     {
       key: 'file',
       source: 'file',
       value: state.file_value,
       lossValue: state.file_loss_value,
-      sub: fileKnown && state.file_origin ? text.fileOrigin(state.file_origin) : null,
+      label: file.label,
+      sub: file.sub,
       disabled: false,
     },
   ]

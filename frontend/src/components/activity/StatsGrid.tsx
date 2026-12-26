@@ -1,3 +1,5 @@
+import type { TFunction } from 'i18next'
+import type { TotalOrigins } from '@/lib/valueCheckOrigins'
 import { useMemo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Activity, StreamPoint } from '@/api/types'
@@ -23,6 +25,7 @@ interface StatsGridProps {
   activity: Activity
   /** The recording, once loaded: provides the average power while pedalling. */
   streams?: StreamPoint[]
+  origins?: TotalOrigins
   variant?: 'default' | 'overview'
   /** From useActivityValueCheck: marks values from another source than the imported one, and open findings. */
   valueCheck?: ValueCheck | null
@@ -35,6 +38,8 @@ interface StatItem {
   value: ReactNode
   /** Smaller secondary value shown below the primary (e.g. speed below pace) */
   secondary?: string
+  origin?: string
+  lift?: boolean
   /** Value check marker next to the label. */
   marker?: ReactNode
   /** Value check metric the label opens in the corrections dialog. */
@@ -63,24 +68,14 @@ function formatSignedElevation(
   return `${sign}${formatElevation(meters, options)}`
 }
 
-export function StatsGrid({ activity, streams, variant = 'default', valueCheck, onOpenValueReview }: StatsGridProps) {
-  const { t } = useTranslation()
-  const { locale, units } = useUser()
-  const unitOptions = { locale: localeForLanguage(locale), units }
-  const sport = activity.sport_type
+function totalStats(
+  { activity, origins, valueCheck, onOpenValueReview }: StatsGridProps,
+  t: TFunction,
+  unitOptions: UnitFormatOptions,
+): (StatItem | null)[] {
   const net = getNetActivityTotals(activity)
   const gain = formatSignedElevation(net.elevationGainM, '+', unitOptions)
   const loss = formatSignedElevation(net.elevationLossM, '−', unitOptions)
-
-  // Shown only next to an average that is lower because it counts coasting.
-  const pedallingPower = useMemo(
-    () => (streams && isPedalled(sport, activity.sub_type) ? meanPedallingPower(streams) : null),
-    [streams, sport, activity.sub_type],
-  )
-  const showPedallingPower =
-    pedallingPower != null &&
-    activity.avg_power_w != null &&
-    Math.round(pedallingPower) > Math.round(activity.avg_power_w)
 
   // Value check marker of a metric: an open finding or running change, or the
   // source of a value that does not come from the imported file. The reasons
@@ -88,17 +83,20 @@ export function StatsGrid({ activity, streams, variant = 'default', valueCheck, 
   const valueMarker = (metric: ValueMetricName): ReactNode => {
     const state = valueCheck?.[metric]
     return state && hasValueTileMarker(metric, state) ? (
-      <ValueTileMarker metric={metric} state={state} onOpen={onOpenValueReview} />
+      <ValueTileMarker reviewOnly={!!origins} metric={metric} state={state} onOpen={onOpenValueReview} />
     ) : undefined
   }
 
   const elevationMarker = valueMarker('elevation')
   const ascent = gain ?? (loss == null && elevationMarker ? `+${formatElevation(0, unitOptions)}` : null)
 
-  const stats: (StatItem | null)[] = [
+  const deducted = (raw: number | null, value: number) => !!origins && raw != null && value < raw
+  return [
     {
       label: t('activityStats.distance'),
       value: formatDistance(net.distanceM, unitOptions),
+      origin: origins?.distance,
+      lift: deducted(activity.distance_m, net.distanceM),
       marker: valueMarker('distance'),
       metric: 'distance',
     },
@@ -113,6 +111,7 @@ export function StatsGrid({ activity, streams, variant = 'default', valueCheck, 
     {
       label: t('activityStats.movingTime'),
       value: activity.moving_time_s != null ? formatDuration(activity.moving_time_s) : null,
+      origin: origins?.moving_time,
       marker: valueMarker('moving_time'),
       metric: 'moving_time',
     },
@@ -123,14 +122,46 @@ export function StatsGrid({ activity, streams, variant = 'default', valueCheck, 
     {
       label: t('activityStats.ascent'),
       value: ascent,
+      origin: origins?.elevation,
+      lift: deducted(activity.elevation_gain_m, net.elevationGainM),
       marker: ascent ? elevationMarker : undefined,
       metric: 'elevation',
     },
     {
       label: t('activityStats.descent'),
       value: loss,
+      origin: origins?.descent,
+      lift: deducted(activity.elevation_loss_m, net.elevationLossM),
       marker: ascent ? undefined : elevationMarker,
+      metric: !ascent && origins ? 'elevation' : undefined,
     },
+  ]
+}
+
+export function StatsGrid({
+  activity,
+  streams,
+  variant = 'default',
+  origins,
+  valueCheck,
+  onOpenValueReview,
+}: StatsGridProps) {
+  const { t } = useTranslation()
+  const { locale, units } = useUser()
+  const unitOptions = { locale: localeForLanguage(locale), units }
+  const sport = activity.sport_type
+  // Shown only next to an average that is lower because it counts coasting.
+  const pedallingPower = useMemo(
+    () => (streams && isPedalled(sport, activity.sub_type) ? meanPedallingPower(streams) : null),
+    [streams, sport, activity.sub_type],
+  )
+  const showPedallingPower =
+    pedallingPower != null &&
+    activity.avg_power_w != null &&
+    Math.round(pedallingPower) > Math.round(activity.avg_power_w)
+
+  const stats: (StatItem | null)[] = [
+    ...totalStats({ activity, origins, valueCheck, onOpenValueReview }, t, unitOptions),
 
     // Pace-native sports show pace primary plus speed secondary.
     activity.avg_speed_ms != null
@@ -399,8 +430,11 @@ export function StatsGrid({ activity, streams, variant = 'default', valueCheck, 
           : 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4'
       }
     >
-      {visible.map(({ label, value, secondary, marker, metric, title }) => (
-        <div key={label} className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3">
+      {visible.map(({ label, value, secondary, marker, metric, title, origin, lift }) => (
+        <div
+          key={label}
+          className="min-w-0 wrap-anywhere rounded-lg border border-neutral-200 dark:border-neutral-800 p-3"
+        >
           <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1 flex items-center gap-1.5">
             {metric && onOpenValueReview && valueCheck?.[metric] ? (
               <button
@@ -418,6 +452,12 @@ export function StatsGrid({ activity, streams, variant = 'default', valueCheck, 
             {marker}
           </div>
           <div className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 tabular-nums">{value}</div>
+          {origin && <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-300">{origin}</p>}
+          {lift && (
+            <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-300">
+              {t('activityDetail.overview.withoutLift')}
+            </p>
+          )}
           {secondary && (
             <div className="text-xs text-neutral-400 dark:text-neutral-500 tabular-nums mt-0.5">{secondary}</div>
           )}
