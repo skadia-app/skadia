@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/santhosh-tekuri/jsonschema/v6"
+	"github.com/santhosh-tekuri/jsonschema/v6/kind"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
@@ -295,9 +296,56 @@ func validateArgs(toolName string, schema json.RawMessage, args json.RawMessage)
 	instance, err := jsonschema.UnmarshalJSON(bytes.NewReader(args))
 	if err == nil {
 		err = compiled.Validate(instance)
+		if invalid, ok := errors.AsType[*jsonschema.ValidationError](err); ok {
+			switch toolName {
+			case "query_activities", "aggregate_stats", "aggregate_time_series", "query_records", "compare_periods":
+				return activitySchemaError(compiled, invalid)
+			}
+		}
 	}
 	if toolName == "run_sql" && (err != nil || agent.SQLArgument(args) == "") {
 		return agent.ErrSQLArguments
 	}
 	return err
+}
+
+// Report one correction at a time. Only schema-defined names and constraints
+// may reach the model, never a supplied property name or rejected value.
+func activitySchemaError(schema *jsonschema.Schema, invalid *jsonschema.ValidationError) agent.ToolInputError {
+	for len(invalid.Causes) > 0 {
+		invalid = invalid.Causes[0]
+	}
+	if required, ok := invalid.ErrorKind.(*kind.Required); ok && len(required.Missing) > 0 {
+		return agent.ToolInputError(required.Missing[0] + " is required")
+	}
+	if _, ok := invalid.ErrorKind.(*kind.AdditionalProperties); ok {
+		return "arguments contain an unknown field"
+	}
+	if len(invalid.InstanceLocation) == 0 {
+		return "arguments must be an object"
+	}
+	field := invalid.InstanceLocation[0]
+	if schema.Properties[field] == nil {
+		return "arguments contain an unknown field"
+	}
+	if field == "country_codes" {
+		if len(invalid.InstanceLocation) == 1 {
+			return "country_codes must be an array of two-letter codes"
+		}
+		return "country_codes must contain two-letter codes"
+	}
+	switch rule := invalid.ErrorKind.(type) {
+	case *kind.Type:
+		return agent.ToolInputError(field + " must be " + rule.Want[0])
+	case *kind.Enum:
+		return agent.ToolInputError(field + " must be a listed value")
+	case *kind.Minimum:
+		if rule.Want.Sign() == 0 {
+			return agent.ToolInputError(field + " must be non-negative")
+		}
+		return agent.ToolInputError(field + " must be positive")
+	case *kind.Maximum:
+		return agent.ToolInputError(field + " must be at most " + rule.Want.RatString())
+	}
+	return agent.ToolInputError(field + " has an invalid value")
 }

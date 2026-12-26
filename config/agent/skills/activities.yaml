@@ -33,19 +33,19 @@ tools:
   - query_records
   - compare_periods
 few_shot_examples:
-  - q: "How far did I run this week?"
+  - q: "How far did I run this week (6–12 April 2026)?"
     tool: aggregate_stats
-    args: '{"metric": "total_distance", "sport_type": "running", "days": 7}'
-    answer: "This week: 3 runs, 28.4 km total. Longest: 12.1 km on Monday."
-  - q: "What was my fastest 10k?"
+    args: '{"metric": "total_distance", "sport_type": "running", "date_from": "2026-04-06", "date_to": "2026-04-12"}'
+    answer: "You ran 28.4 km this week."
+  - q: "Which runs took the longest in the last 30 days?"
     tool: query_activities
-    args: '{"sport_type": "running", "sort_by": "duration", "limit": 10}'
-    answer: "Fastest run of about 10 km: 48:12 min on 15 Jan (pace 4:49 min/km)."
-  - q: "How often did I go cycling last year?"
+    args: '{"sport_type": "running", "days": 30, "sort_by": "duration", "limit": 2}'
+    answer: "Your longest runs by time in the last 30 days took 1 h 12 min and 58 min, including pauses."
+  - q: "How often did I go cycling last calendar year (2025)?"
     tool: aggregate_stats
-    args: '{"metric": "count", "sport_type": "cycling", "days": 365}'
-    answer: "42 rides in the last 12 months, 1,847 km total."
+    args: '{"metric": "count", "sport_type": "cycling", "date_from": "2025-01-01", "date_to": "2025-12-31"}'
+    answer: "You went cycling 42 times in 2025."
   - q: "How many kilometers did I ride gravel per year?"
     tool: aggregate_time_series
     args: '{"metric": "total_distance", "bucket": "year", "sport_query": "Gravel", "days": 3650}'
-    answer: "Gravel per year: 2024 420 km, 2025 1,180 km, 2026 so far 390 km."
+    answer: "Over the last 3,650 days the recorded totals are 420 km in 2024, 1,180 km in 2025 and 390 km in 2026 so far. The first and last years are partial."

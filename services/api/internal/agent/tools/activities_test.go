@@ -53,17 +53,17 @@ func TestActivityToolsMetadata(t *testing.T) {
 
 func TestBuildQueryActivitiesSQLFiltersByUserFirst(t *testing.T) {
 	gearID := uuid.New().String()
-	sql, params, err := buildQueryActivitiesSQL("user-1", queryActivitiesArgs{
-		SportType:     "running",
-		Days:          new(14),
-		Limit:         new(99),
-		SortBy:        "distance",
-		MinDistanceKM: new(5.5),
-		TitleSearch:   "trail",
-		GearID:        gearID,
-		IsVirtual:     new(false),
-		IsCommute:     new(true),
-	}, time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC))
+	var input queryActivitiesArgs
+	input.SportType = "running"
+	input.IsVirtual = new(false)
+	input.IsCommute = new(true)
+	input.Days = new(14)
+	input.MinDistanceKM = new(5.5)
+	input.TitleSearch = "trail"
+	input.GearID = gearID
+	input.Limit = new(99)
+	input.SortBy = "distance"
+	sql, params, _, err := buildQueryActivitiesSQL("user-1", input, time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,9 +96,9 @@ func TestBuildQueryActivitiesSQLFiltersByUserFirst(t *testing.T) {
 }
 
 func TestBuildQueryActivitiesSQLFiltersByVisitedCountryCodes(t *testing.T) {
-	sql, params, err := buildQueryActivitiesSQL("user-1", queryActivitiesArgs{
-		CountryCodes: []string{"ch", "IT", "bad"},
-	}, time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC))
+	var input queryActivitiesArgs
+	input.CountryCodes = []string{"ch", "IT", "bad"}
+	sql, params, _, err := buildQueryActivitiesSQL("user-1", input, time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,12 +111,12 @@ func TestBuildQueryActivitiesSQLFiltersByVisitedCountryCodes(t *testing.T) {
 }
 
 func TestBuildQueryActivitiesSQLSupportsDateMaxDistanceAndTag(t *testing.T) {
-	sql, params, err := buildQueryActivitiesSQL("user-1", queryActivitiesArgs{
-		DateFrom:      "2026-01-01",
-		DateTo:        "2026-01-31",
-		MaxDistanceKM: new(12.5),
-		TagName:       "Intervalle",
-	}, time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC))
+	var input queryActivitiesArgs
+	input.DateFrom = "2026-01-01"
+	input.DateTo = "2026-01-31"
+	input.MaxDistanceKM = new(12.5)
+	input.TagName = "Intervalle"
+	sql, params, _, err := buildQueryActivitiesSQL("user-1", input, time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,14 +186,18 @@ func TestActivitySelectionResolvesNaturalSportQuery(t *testing.T) {
 
 func TestStatisticsResolveNaturalSportQueryAndDefaultPeriod(t *testing.T) {
 	now := time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC)
-	_, params, err := buildAggregateStatsSQL("user-1", aggregateStatsArgs{SportQuery: "Freiwasserschwimmen"}, now)
+	var stats aggregateStatsArgs
+	stats.SportQuery = "Freiwasserschwimmen"
+	_, params, _, err := stats.aggregate().query("user-1", now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := []any{"user-1", dateOnly(2026, 4, 12), "swimming", "open_water"}; !reflect.DeepEqual(params, want) {
 		t.Errorf("aggregate params = %#v, want %#v", params, want)
 	}
-	_, params, criteria, err := buildAggregateTimeSeriesSQL("user-1", aggregateTimeSeriesArgs{SportQuery: "Gravel"}, now)
+	var series aggregateTimeSeriesArgs
+	series.SportQuery = "Gravel"
+	_, params, criteria, err := series.aggregate().query("user-1", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +207,10 @@ func TestStatisticsResolveNaturalSportQueryAndDefaultPeriod(t *testing.T) {
 	if criteria["days"] != 365 {
 		t.Errorf("time series days = %#v, want 365 by default", criteria["days"])
 	}
-	_, params, criteria, err = buildQueryRecordsSQL("user-1", queryRecordsArgs{SportQuery: "MTB", AllHistory: true}, now)
+	var records queryRecordsArgs
+	records.SportQuery = "MTB"
+	records.AllHistory = true
+	_, params, criteria, err = buildQueryRecordsSQL("user-1", records, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +225,7 @@ func TestActivitySelectionRejectsConflictingNaturalSportQuery(t *testing.T) {
 		SportType:  "running",
 		Days:       new(365),
 	}, time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC), ownTags)
-	if err == nil || !strings.Contains(err.Error(), "resolves to sport_type") {
+	if err == nil || !strings.Contains(err.Error(), "sport_query conflicts with sport_type") {
 		t.Fatalf("err = %v, want sport_query conflict", err)
 	}
 }
@@ -239,7 +246,7 @@ func TestActivityToolsCountMergedRecordingsOnce(t *testing.T) {
 	deps := &Deps{Readonly: pool}
 	now := time.Now().UTC()
 
-	sql, params, err := buildAggregateStatsSQL(userID, aggregateStatsArgs{Metric: "count"}, now)
+	sql, params, _, err := aggregateStatsArgs{Metric: "count"}.aggregate().query(userID, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +254,7 @@ func TestActivityToolsCountMergedRecordingsOnce(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0]["activity_count"] != int64(1) {
 		t.Fatalf("aggregate = %v, err = %v; want one activity", rows, err)
 	}
-	period, err := queryPeriodStats(ctx, deps, userID, now.AddDate(0, 0, -30).Format(time.DateOnly), now.AddDate(0, 0, 1).Format(time.DateOnly), comparePeriodsArgs{})
+	period, err := queryPeriodStats(ctx, deps, userID, activityDates{new(sinceDate(now, 30)), new(sinceDate(now, -1))}, activitySelectionCriteria{})
 	if err != nil || period["count"] != int64(1) {
 		t.Fatalf("period = %v, err = %v; want one activity", period, err)
 	}
@@ -334,8 +341,12 @@ func TestActivityArgDefaults(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{}`), &args); err != nil {
 		t.Fatal(err)
 	}
-	if got := args.days(); got != 30 {
-		t.Fatalf("default days = %d, want 30", got)
+	_, _, criteria, err := buildQueryActivitiesSQL("user-1", args, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := criteria["days"]; got != 30 {
+		t.Fatalf("default days = %v, want 30", got)
 	}
 	if got := args.limit(); got != 10 {
 		t.Fatalf("default limit = %d, want 10", got)
@@ -697,7 +708,7 @@ func TestDurationAndBatchSelectionKeepParentAndLeg(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	query, args, err := buildAggregateStatsSQL(user, aggregateStatsArgs{Metric: "total_duration", AllHistory: true}, now)
+	query, args, _, err := aggregateStatsArgs{Metric: "total_duration", AllHistory: true}.aggregate().query(user, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -731,7 +742,7 @@ func TestAssistantSelectsVisibleActivities(t *testing.T) {
 			t.Errorf("%s selects the wrong activities:\n%s", name, conditions)
 		}
 	}
-	sql, _, err := buildQueryActivitiesSQL("user-1", queryActivitiesArgs{}, now)
+	sql, _, _, err := buildQueryActivitiesSQL("user-1", queryActivitiesArgs{}, now)
 	_, where, _ := strings.Cut(sql, "FROM activities a WHERE")
 	check("search", where, err)
 	plan, err := buildActivitySelectionPlan("user-1", activitySelectionCriteria{}, now, ownTags)
@@ -756,7 +767,7 @@ func TestActivityToolSumsLeaveOutExcludedActivities(t *testing.T) {
 	}
 	deps := &Deps{Readonly: testdb.OpenReadonly(t)}
 	now := time.Now().UTC()
-	sql, params, err := buildAggregateStatsSQL(userID, aggregateStatsArgs{Metric: "count"}, now)
+	sql, params, _, err := aggregateStatsArgs{Metric: "count"}.aggregate().query(userID, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -764,7 +775,7 @@ func TestActivityToolSumsLeaveOutExcludedActivities(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0]["activity_count"] != int64(1) {
 		t.Errorf("aggregate = %v, err = %v; want one activity", rows, err)
 	}
-	period, err := queryPeriodStats(ctx, deps, userID, now.AddDate(0, 0, -30).Format(time.DateOnly), now.AddDate(0, 0, 1).Format(time.DateOnly), comparePeriodsArgs{})
+	period, err := queryPeriodStats(ctx, deps, userID, activityDates{new(sinceDate(now, 30)), new(sinceDate(now, -1))}, activitySelectionCriteria{})
 	if err != nil || period["count"] != int64(1) {
 		t.Errorf("period = %v, err = %v; want one activity", period, err)
 	}
@@ -776,7 +787,7 @@ func TestActivityToolSumsLeaveOutExcludedActivities(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0]["title"] != "Counted ride" {
 		t.Errorf("records = %v, err = %v; want the counted ride", rows, err)
 	}
-	sql, params, err = buildQueryActivitiesSQL(userID, queryActivitiesArgs{}, now)
+	sql, params, _, err = buildQueryActivitiesSQL(userID, queryActivitiesArgs{}, now)
 	if err != nil {
 		t.Fatal(err)
 	}

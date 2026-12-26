@@ -49,11 +49,11 @@
     },
     "aggregate_stats": {
       "area": "activities",
-      "summary": "Aggregate activity metrics, optionally grouped by time or sport."
+      "summary": "Activity stats (default 30 days)."
     },
     "aggregate_time_series": {
       "area": "activities",
-      "summary": "Aggregate activity metrics into day, week, month, or year buckets for trend questions."
+      "summary": "Activity trends (default 365 days)."
     },
     "analyze_route_points": {
       "area": "routing",
@@ -89,7 +89,7 @@
     },
     "compare_periods": {
       "area": "activities",
-      "summary": "Compare count, distance, duration, heart rate, and elevation of two date ranges."
+      "summary": "Compare count, distance, duration, heart rate and ascent of two UTC date ranges."
     },
     "create_automation_rule": {
       "area": "automation_tags",
@@ -262,7 +262,7 @@
     },
     "query_activities": {
       "area": "activities",
-      "summary": "List recent activities with optional date, sport, modifier, distance, title, gear, tag…"
+      "summary": "List recordings (default 30 days)."
     },
     "query_activity_geo_context": {
       "area": "geo",
@@ -286,7 +286,7 @@
     },
     "query_records": {
       "area": "activities",
-      "summary": "Find top activities by distance, duration, elevation, speed, power, or heart rate with…"
+      "summary": "Rank activities (default 365 days)."
     },
     "query_segments": {
       "area": "segments",

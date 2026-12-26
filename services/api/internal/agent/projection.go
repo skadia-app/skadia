@@ -124,13 +124,11 @@ func (p toolProjection) fitBudget(tool string, budget int) toolProjection {
 			return p
 		}
 	case tool == "run_sql" && obj["rows"] != nil:
-		rows, _ := obj["rows"].([]any)
-		page := maps.Clone(obj)
-		if fitPrefix(len(rows), 0, func(n int) bool {
-			page["rows"] = rows[:n]
-			page["visible_count"] = n
-			return try(page)
-		}) {
+		if fitCountedRows(obj, "rows", "visible_count", 0, try) {
+			return p
+		}
+	case tool == "query_records" && obj["records"] != nil:
+		if fitCountedRows(obj, "records", "count", 1, try) {
 			return p
 		}
 	default:
@@ -141,6 +139,16 @@ func (p toolProjection) fitBudget(tool string, budget int) toolProjection {
 	p.Coverage = "unknown"
 	p.Data = nil
 	return p
+}
+
+func fitCountedRows(obj map[string]any, key, count string, minimum int, try func(any) bool) bool {
+	rows, _ := obj[key].([]any)
+	page := maps.Clone(obj)
+	return fitPrefix(len(rows), minimum, func(n int) bool {
+		page[key] = rows[:n]
+		page[count] = n
+		return try(page)
+	})
 }
 
 // fitPrefix tests complete elements only, then installs the longest prefix

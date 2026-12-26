@@ -56,7 +56,7 @@
   },
   "aggregate_stats": {
     "name": "aggregate_stats",
-    "description": "Aggregate activity metrics, optionally grouped by time or sport. Leaves out activities excluded from statistics; a multisport activity counts once.",
+    "description": "Activity stats (default 30 days). all_history for lifetime. Skips excluded activities. Counts multisport once per group. total_duration in hours including pauses.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -151,7 +151,7 @@
   },
   "aggregate_time_series": {
     "name": "aggregate_time_series",
-    "description": "Aggregate activity metrics into day, week, month, or year buckets for trend questions. Leaves out activities excluded from statistics; a multisport activity counts once.",
+    "description": "Activity trends (default 365 days). Skips excluded activities. Counts multisport once per day, week, month or year. total_duration in hours including pauses.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -506,7 +506,7 @@
   },
   "compare_periods": {
     "name": "compare_periods",
-    "description": "Compare count, distance, duration, heart rate, and elevation of two date ranges. Leaves out activities excluded from statistics; a multisport activity counts once.",
+    "description": "Compare count, distance, duration, heart rate and ascent of two UTC date ranges. Both ranges are required and include their end dates. Skips excluded activities. Counts multisport once. total_duration_s in seconds including pauses.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -2133,7 +2133,7 @@
   },
   "query_activities": {
     "name": "query_activities",
-    "description": "List recent activities with optional date, sport, modifier, distance, title, gear, tag, and sort filters. For totals use aggregate_stats: rows include multisport legs and those marked excluded_from_stats.",
+    "description": "List recordings (default 30 days). Duration includes pauses, longest first when sorted by duration, in whole minutes. For totals use aggregate_stats as rows include multisport legs and excluded_from_stats.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -2541,7 +2541,7 @@
   },
   "query_records": {
     "name": "query_records",
-    "description": "Find top activities by distance, duration, elevation, speed, power, or heart rate with sport/date/gear/tag filters. Leaves out activities excluded from statistics; ranks the legs of a multisport activity, not the whole.",
+    "description": "Rank activities (default 365 days). Use all_history for lifetime records. Skips excluded activities. Ranks multisport legs separately. Duration includes pauses. count covers visible records.",
     "input_schema": {
       "type": "object",
       "properties": {

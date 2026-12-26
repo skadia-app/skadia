@@ -329,13 +329,15 @@ func TestQuerySegmentsDefaultsToLeaderboardEfforts(t *testing.T) {
 }
 
 func TestQuerySegmentsResolvesSportQuery(t *testing.T) {
-	sql, params, err := buildQuerySegmentsSQL("00000000-0000-0000-0000-0000000bb103", querySegmentsArgs{
+	args := querySegmentsArgs{
 		SportQuery: "Gravel",
 		Limit:      5,
-	})
+	}
+	filters, err := args.effortFilters()
 	if err != nil {
 		t.Fatal(err)
 	}
+	sql, params := buildQuerySegmentsSQL("00000000-0000-0000-0000-0000000bb103", args, filters)
 	for _, want := range []string{"se.sport_type = $3", "se.sub_type = $4"} {
 		if !strings.Contains(sql, want) {
 			t.Fatalf("segment SQL missing %q:\n%s", want, sql)

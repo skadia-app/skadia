@@ -8,17 +8,19 @@ import (
 )
 
 type ActivityFilters struct {
-	TableAlias   string
-	SportType    string
-	SubType      *string
-	IsElectric   *bool
-	IsIndoor     *bool
-	IsVirtual    *bool
-	IsCommute    *bool
-	CountryCodes []string
+	TableAlias        string
+	matchEmptySubtype bool
+	SportType         string
+	SubType           *string
+	IsElectric        *bool
+	IsIndoor          *bool
+	IsVirtual         *bool
+	IsCommute         *bool
+	CountryCodes      []string
 }
 
 type SegmentEffortFilters struct {
+	Period        []periodBound
 	SportType     string
 	SubType       *string
 	IsElectric    *bool
@@ -48,7 +50,9 @@ func applyActivityFilters(conditions []string, params []any, filters ActivityFil
 		conditions = append(conditions, fmt.Sprintf("%ssport_type = $%d", prefix, len(params)))
 	}
 	if filters.SubType != nil {
-		if *filters.SubType == "" {
+		if *filters.SubType == "" && filters.matchEmptySubtype {
+			conditions = append(conditions, "COALESCE("+prefix+"sub_type, '') = ''")
+		} else if *filters.SubType == "" {
 			conditions = append(conditions, prefix+"sub_type IS NULL")
 		} else {
 			params = append(params, *filters.SubType)
@@ -92,6 +96,10 @@ func normalizeAgentCountryCodes(in []string) []string {
 }
 
 func applySegmentEffortFilters(conditions []string, params []any, filters SegmentEffortFilters) ([]string, []any) {
+	for _, bound := range filters.Period {
+		params = append(params, bound.at)
+		conditions = append(conditions, fmt.Sprintf("se.started_at %s $%d", bound.operator, len(params)))
+	}
 	if filters.SportType != "" {
 		params = append(params, filters.SportType)
 		conditions = append(conditions, fmt.Sprintf("se.sport_type = $%d", len(params)))

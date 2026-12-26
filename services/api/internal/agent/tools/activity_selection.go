@@ -17,6 +17,7 @@ import (
 
 const (
 	defaultActivitySelectionDays = 30
+	defaultActivityTrendDays     = 365
 	defaultActivitySampleLimit   = 10
 	maxActivitySampleLimit       = 50
 	maxBulkTagActivityIDs        = 5000
@@ -49,24 +50,27 @@ var previewActivitySelectionInputSchema = json.RawMessage(`{
 }`)
 
 type activitySelectionCriteria struct {
-	ActivityIDs   []string `json:"activity_ids,omitempty"`
-	SportQuery    string   `json:"sport_query,omitempty"`
-	SportType     string   `json:"sport_type,omitempty"`
-	SubType       *string  `json:"sub_type,omitempty"`
-	Days          *int     `json:"days,omitempty"`
-	DateFrom      string   `json:"date_from,omitempty"`
-	DateTo        string   `json:"date_to,omitempty"`
-	MinDistanceKM *float64 `json:"min_distance_km,omitempty"`
-	MaxDistanceKM *float64 `json:"max_distance_km,omitempty"`
-	TitleSearch   string   `json:"title_search,omitempty"`
-	GearID        string   `json:"gear_id,omitempty"`
-	TagName       string   `json:"tag_name,omitempty"`
-	IsElectric    *bool    `json:"is_electric,omitempty"`
-	IsIndoor      *bool    `json:"is_indoor,omitempty"`
-	IsVirtual     *bool    `json:"is_virtual,omitempty"`
-	IsCommute     *bool    `json:"is_commute,omitempty"`
-	CountryCodes  []string `json:"country_codes,omitempty"`
-	AllHistory    bool     `json:"all_history,omitempty"`
+	ActivityIDs    []string `json:"activity_ids,omitempty"`
+	SportQuery     string   `json:"sport_query,omitempty"`
+	SportType      string   `json:"sport_type,omitempty"`
+	SubType        *string  `json:"sub_type,omitempty"`
+	Days           *int     `json:"days,omitempty"`
+	DateFrom       string   `json:"date_from,omitempty"`
+	DateTo         string   `json:"date_to,omitempty"`
+	MinDistanceKM  *float64 `json:"min_distance_km,omitempty"`
+	MaxDistanceKM  *float64 `json:"max_distance_km,omitempty"`
+	TitleSearch    string   `json:"title_search,omitempty"`
+	GearID         string   `json:"gear_id,omitempty"`
+	TagName        string   `json:"tag_name,omitempty"`
+	IsElectric     *bool    `json:"is_electric,omitempty"`
+	IsIndoor       *bool    `json:"is_indoor,omitempty"`
+	IsVirtual      *bool    `json:"is_virtual,omitempty"`
+	IsCommute      *bool    `json:"is_commute,omitempty"`
+	CountryCodes   []string `json:"country_codes,omitempty"`
+	AllHistory     bool     `json:"all_history,omitempty"`
+	dates          activityDates
+	gear           uuid.UUID
+	statisticsRead bool
 }
 
 type previewActivitySelectionArgs struct {
@@ -75,11 +79,9 @@ type previewActivitySelectionArgs struct {
 }
 
 type activitySelectionPlan struct {
-	Criteria            activitySelectionCriteria
 	CriteriaForResponse map[string]any
 	Conditions          []string
 	Params              []any
-	DefaultDaysApplied  bool
 	// OwnTag is the condition that the activity itself has the tag of the criteria,
 	// empty without one.
 	OwnTag string
@@ -238,24 +240,22 @@ func buildActivitySelectionPlan(userID string, criteria activitySelectionCriteri
 		params = append(params, normalized.ActivityIDs)
 		conditions = append(conditions, fmt.Sprintf("a.id::text = ANY($%d)", len(params)))
 	}
-	period, defaultDaysApplied, err := resolveActivityPeriod(&normalized, now)
-	if err != nil {
-		return nil, err
-	}
+	period, defaultDaysApplied := resolveActivityPeriod(&normalized, now, defaultActivitySelectionDays)
 	for _, bound := range period {
 		params = append(params, bound.at)
 		conditions = append(conditions, fmt.Sprintf("a.started_at %s $%d", bound.operator, len(params)))
 	}
 
 	conditions, params = applyActivityFilters(conditions, params, ActivityFilters{
-		TableAlias:   "a",
-		SportType:    normalized.SportType,
-		SubType:      normalized.SubType,
-		IsElectric:   normalized.IsElectric,
-		IsIndoor:     normalized.IsIndoor,
-		IsVirtual:    normalized.IsVirtual,
-		IsCommute:    normalized.IsCommute,
-		CountryCodes: normalized.CountryCodes,
+		TableAlias:        "a",
+		SportType:         normalized.SportType,
+		SubType:           normalized.SubType,
+		matchEmptySubtype: normalized.statisticsRead,
+		IsElectric:        normalized.IsElectric,
+		IsIndoor:          normalized.IsIndoor,
+		IsVirtual:         normalized.IsVirtual,
+		IsCommute:         normalized.IsCommute,
+		CountryCodes:      normalized.CountryCodes,
 	})
 	if normalized.MinDistanceKM != nil {
 		params = append(params, *normalized.MinDistanceKM*1000)
@@ -270,11 +270,7 @@ func buildActivitySelectionPlan(userID string, criteria activitySelectionCriteri
 		conditions = append(conditions, fmt.Sprintf("a.title ILIKE $%d", len(params)))
 	}
 	if normalized.GearID != "" {
-		gearID, err := uuid.Parse(normalized.GearID)
-		if err != nil {
-			return nil, fmt.Errorf("invalid gear_id: %w", err)
-		}
-		params = append(params, gearID)
+		params = append(params, normalized.gear)
 		conditions = append(conditions, fmt.Sprintf("EXISTS (SELECT 1 FROM activity_gear_assignments aga WHERE aga.activity_id = a.id AND aga.user_id = a.user_id AND aga.role_key = 'primary' AND aga.gear_id = $%d)", len(params)))
 	}
 	ownTag := ""
@@ -288,11 +284,9 @@ func buildActivitySelectionPlan(userID string, criteria activitySelectionCriteri
 		conditions = append(conditions, tagged)
 	}
 	return &activitySelectionPlan{
-		Criteria:            normalized,
 		CriteriaForResponse: activitySelectionCriteriaResponse(normalized, defaultDaysApplied),
 		Conditions:          visibleUnlessNamed(conditions, len(normalized.ActivityIDs) > 0),
 		Params:              params,
-		DefaultDaysApplied:  defaultDaysApplied,
 		OwnTag:              ownTag,
 	}, nil
 }
@@ -313,31 +307,69 @@ type periodBound struct {
 // resolveActivityPeriod returns the limits of the criteria on the start. Without
 // any it sets the default number of days, unless activities are named or the
 // whole history is wanted.
-func resolveActivityPeriod(criteria *activitySelectionCriteria, now time.Time) (bounds []periodBound, defaultDaysApplied bool, err error) {
+func resolveActivityPeriod(criteria *activitySelectionCriteria, now time.Time, defaultDays int) (bounds []periodBound, defaultDaysApplied bool) {
 	hasExplicitTimeBound := criteria.Days != nil || criteria.DateFrom != "" || criteria.DateTo != ""
-	if len(criteria.ActivityIDs) == 0 && !hasExplicitTimeBound && !criteria.AllHistory {
-		defaultDays := defaultActivitySelectionDays
+	if hasExplicitTimeBound {
+		criteria.AllHistory = false
+	} else if len(criteria.ActivityIDs) == 0 && !criteria.AllHistory && defaultDays > 0 {
 		criteria.Days = &defaultDays
 		defaultDaysApplied = true
 	}
 	if criteria.Days != nil {
-		bounds = append(bounds, periodBound{">=", sinceDate(now, *criteria.Days)})
+		bounds = append(bounds, periodBound{">=", sinceDate(now.UTC(), *criteria.Days)})
 	}
-	if criteria.DateFrom != "" {
-		from, err := parseDateOnly(criteria.DateFrom)
-		if err != nil {
-			return nil, false, fmt.Errorf("invalid date_from %q: %w", criteria.DateFrom, err)
+	return criteria.dates.bounds(bounds), defaultDaysApplied
+}
+
+// Place and segment searches retain a lower bound even with only an end date.
+func (dates activityDates) withDefaultStart(now time.Time, days int) []periodBound {
+	if dates.start == nil {
+		dates.start = new(sinceDate(now, days))
+	}
+	return dates.bounds(nil)
+}
+
+func (dates activityDates) bounds(bounds []periodBound) []periodBound {
+	if dates.start != nil {
+		bounds = append(bounds, periodBound{">=", *dates.start})
+	}
+	if dates.end != nil {
+		bounds = append(bounds, periodBound{"<", dates.end.AddDate(0, 0, 1)})
+	}
+	return bounds
+}
+
+type activityDates struct {
+	start, end *time.Time
+}
+
+func parseActivityDates(start, end, startField, endField string, required bool) (activityDates, error) {
+	parse := func(value, field string) (*time.Time, error) {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			if required {
+				return nil, agent.ToolInputError(field + " is required")
+			}
+			return nil, nil
 		}
-		bounds = append(bounds, periodBound{">=", from})
-	}
-	if criteria.DateTo != "" {
-		to, err := parseDateOnly(criteria.DateTo)
+		date, err := parseDateOnly(value)
 		if err != nil {
-			return nil, false, fmt.Errorf("invalid date_to %q: %w", criteria.DateTo, err)
+			return nil, agent.ToolInputError(field + " must be YYYY-MM-DD")
 		}
-		bounds = append(bounds, periodBound{"<", to.AddDate(0, 0, 1)})
+		return &date, nil
 	}
-	return bounds, defaultDaysApplied, nil
+	from, err := parse(start, startField)
+	if err != nil {
+		return activityDates{}, err
+	}
+	to, err := parse(end, endField)
+	if err != nil {
+		return activityDates{}, err
+	}
+	if from != nil && to != nil && from.After(*to) {
+		return activityDates{}, agent.ToolInputError(endField + " precedes " + startField)
+	}
+	return activityDates{from, to}, nil
 }
 
 func normalizeActivitySelectionCriteria(criteria activitySelectionCriteria) (activitySelectionCriteria, error) {
@@ -351,46 +383,30 @@ func normalizeActivitySelectionCriteria(criteria activitySelectionCriteria) (act
 	criteria.CountryCodes = normalizeAgentCountryCodes(criteria.CountryCodes)
 
 	if criteria.Days != nil && *criteria.Days <= 0 {
-		return criteria, fmt.Errorf("days must be positive")
+		return criteria, agent.ToolInputError("days must be positive")
 	}
 	if criteria.MinDistanceKM != nil && *criteria.MinDistanceKM < 0 {
-		return criteria, fmt.Errorf("min_distance_km must be non-negative")
+		return criteria, agent.ToolInputError("min_distance_km must be non-negative")
 	}
 	if criteria.MaxDistanceKM != nil && *criteria.MaxDistanceKM < 0 {
-		return criteria, fmt.Errorf("max_distance_km must be non-negative")
+		return criteria, agent.ToolInputError("max_distance_km must be non-negative")
 	}
 	if criteria.MinDistanceKM != nil && criteria.MaxDistanceKM != nil && *criteria.MinDistanceKM > *criteria.MaxDistanceKM {
-		return criteria, fmt.Errorf("min_distance_km must be <= max_distance_km")
+		return criteria, agent.ToolInputError("min_distance_km exceeds max_distance_km")
 	}
-	if criteria.DateFrom != "" && criteria.DateTo != "" {
-		from, err := parseDateOnly(criteria.DateFrom)
+	dates, err := parseActivityDates(criteria.DateFrom, criteria.DateTo, "date_from", "date_to", false)
+	if err != nil {
+		return criteria, err
+	}
+	criteria.dates = dates
+	if criteria.GearID != "" {
+		criteria.gear, err = uuid.Parse(criteria.GearID)
 		if err != nil {
-			return criteria, fmt.Errorf("invalid date_from %q: %w", criteria.DateFrom, err)
-		}
-		to, err := parseDateOnly(criteria.DateTo)
-		if err != nil {
-			return criteria, fmt.Errorf("invalid date_to %q: %w", criteria.DateTo, err)
-		}
-		if from.After(to) {
-			return criteria, fmt.Errorf("date_from must be <= date_to")
+			return criteria, agent.ToolInputError("gear_id must be a UUID")
 		}
 	}
-	if criteria.SportQuery != "" {
-		match, ok := sport.ResolveNaturalSportQuery(criteria.SportQuery)
-		if !ok {
-			return criteria, fmt.Errorf("unknown sport_query %q", criteria.SportQuery)
-		}
-		if criteria.SportType != "" && criteria.SportType != match.Tuple.SportType {
-			return criteria, fmt.Errorf("sport_query %q resolves to sport_type %q but sport_type %q was provided", criteria.SportQuery, match.Tuple.SportType, criteria.SportType)
-		}
-		criteria.SportType = match.Tuple.SportType
-		if match.Tuple.SubType != "" && criteria.SubType != nil && *criteria.SubType != match.Tuple.SubType {
-			return criteria, fmt.Errorf("sport_query %q resolves to sub_type %q but sub_type %q was provided", criteria.SportQuery, match.Tuple.SubType, *criteria.SubType)
-		}
-		if match.Tuple.SubType != "" && criteria.SubType == nil {
-			criteria.SubType = &match.Tuple.SubType
-		}
-		applySportQueryModifierPatch(&criteria, match.Patch)
+	if err := resolveSelectionSport(&criteria); err != nil {
+		return criteria, err
 	}
 	activityIDs := make([]string, 0, len(criteria.ActivityIDs))
 	seen := make(map[string]bool, len(criteria.ActivityIDs))
@@ -401,7 +417,7 @@ func normalizeActivitySelectionCriteria(criteria activitySelectionCriteria) (act
 		}
 		parsed, err := uuid.Parse(id)
 		if err != nil {
-			return criteria, fmt.Errorf("invalid activity_id %q: %w", raw, err)
+			return criteria, agent.ToolInputError("activity_ids must contain UUIDs")
 		}
 		canonical := parsed.String()
 		if seen[canonical] {
@@ -412,6 +428,27 @@ func normalizeActivitySelectionCriteria(criteria activitySelectionCriteria) (act
 	}
 	criteria.ActivityIDs = activityIDs
 	return criteria, nil
+}
+
+func resolveSelectionSport(criteria *activitySelectionCriteria) error {
+	if criteria.SportQuery != "" {
+		match, ok := sport.ResolveNaturalSportQuery(criteria.SportQuery)
+		if !ok {
+			return agent.ToolInputError("unknown sport_query")
+		}
+		if criteria.SportType != "" && criteria.SportType != match.Tuple.SportType {
+			return agent.ToolInputError("sport_query conflicts with sport_type")
+		}
+		criteria.SportType = match.Tuple.SportType
+		if match.Tuple.SubType != "" && criteria.SubType != nil && *criteria.SubType != match.Tuple.SubType {
+			return agent.ToolInputError("sport_query conflicts with sub_type")
+		}
+		if match.Tuple.SubType != "" && criteria.SubType == nil {
+			criteria.SubType = &match.Tuple.SubType
+		}
+		return applySportQueryModifierPatch(criteria, match.Patch)
+	}
+	return nil
 }
 
 func activitySelectionSelectSQL(conditions []string, limit int) string {
@@ -497,20 +534,25 @@ func activitySelectionCriteriaResponse(criteria activitySelectionCriteria, defau
 	return out
 }
 
-func applySportQueryModifierPatch(criteria *activitySelectionCriteria, patch sport.ModifierPatch) {
-	if criteria == nil {
-		return
+func applySportQueryModifierPatch(criteria *activitySelectionCriteria, patch sport.ModifierPatch) error {
+	for _, m := range []struct {
+		field    string
+		selected **bool
+		implied  *bool
+	}{
+		{"is_electric", &criteria.IsElectric, patch.IsElectric},
+		{"is_indoor", &criteria.IsIndoor, patch.IsIndoor},
+		{"is_virtual", &criteria.IsVirtual, patch.IsVirtual},
+		{"is_commute", &criteria.IsCommute, patch.IsCommute},
+	} {
+		if m.implied == nil {
+			continue
+		}
+		if *m.selected == nil {
+			*m.selected = m.implied
+		} else if criteria.statisticsRead && **m.selected != *m.implied {
+			return agent.ToolInputError("sport_query conflicts with " + m.field)
+		}
 	}
-	if patch.IsElectric != nil && criteria.IsElectric == nil {
-		criteria.IsElectric = patch.IsElectric
-	}
-	if patch.IsIndoor != nil && criteria.IsIndoor == nil {
-		criteria.IsIndoor = patch.IsIndoor
-	}
-	if patch.IsVirtual != nil && criteria.IsVirtual == nil {
-		criteria.IsVirtual = patch.IsVirtual
-	}
-	if patch.IsCommute != nil && criteria.IsCommute == nil {
-		criteria.IsCommute = patch.IsCommute
-	}
+	return nil
 }

@@ -61,10 +61,11 @@ func executeQuerySegments(ctx context.Context, deps *Deps, userID string, raw js
 }
 
 func querySegments(ctx context.Context, pool *pgxpool.Pool, userID string, args querySegmentsArgs) (map[string]any, error) {
-	sql, params, err := buildQuerySegmentsSQL(userID, args)
+	filters, err := args.effortFilters()
 	if err != nil {
 		return nil, err
 	}
+	sql, params := buildQuerySegmentsSQL(userID, args, filters)
 	rows, err := queryRowsFromPoolForUser(ctx, pool, userID, sql, params...)
 	if err != nil {
 		return nil, err
@@ -87,7 +88,7 @@ func querySegments(ctx context.Context, pool *pgxpool.Pool, userID string, args 
 		segmentIDs = append(segmentIDs, stringValue(row["id"]))
 	}
 	if args.includeEfforts() && len(segmentIDs) > 0 {
-		effortsBySegment, err := queryRecentSegmentEfforts(ctx, pool, userID, segmentIDs, args)
+		effortsBySegment, err := queryRecentSegmentEfforts(ctx, pool, userID, segmentIDs, filters)
 		if err != nil {
 			return nil, err
 		}
@@ -110,7 +111,7 @@ func querySegments(ctx context.Context, pool *pgxpool.Pool, userID string, args 
 	}, nil
 }
 
-func buildQuerySegmentsSQL(userID string, args querySegmentsArgs) (string, []any, error) {
+func (args querySegmentsArgs) effortFilters() (SegmentEffortFilters, error) {
 	criteria, err := normalizeActivitySelectionCriteria(activitySelectionCriteria{
 		SportQuery: args.SportQuery,
 		SportType:  args.SportType,
@@ -123,8 +124,21 @@ func buildQuerySegmentsSQL(userID string, args querySegmentsArgs) (string, []any
 		DateTo:     args.DateTo,
 	})
 	if err != nil {
-		return "", nil, err
+		return SegmentEffortFilters{}, err
 	}
+	return SegmentEffortFilters{
+		SportType:     criteria.SportType,
+		SubType:       criteria.SubType,
+		IsElectric:    criteria.IsElectric,
+		IsIndoor:      criteria.IsIndoor,
+		IsVirtual:     criteria.IsVirtual,
+		IsCommute:     criteria.IsCommute,
+		InLeaderboard: args.inLeaderboard(),
+		Period:        criteria.dates.withDefaultStart(time.Now().UTC(), args.days()),
+	}, nil
+}
+
+func buildQuerySegmentsSQL(userID string, args querySegmentsArgs, filters SegmentEffortFilters) (string, []any) {
 	// Of what the account may see, only its own and public segments.
 	segmentConditions := []string{
 		"(s.created_by = $1::uuid OR s.visibility = 'public')",
@@ -136,23 +150,7 @@ func buildQuerySegmentsSQL(userID string, args querySegmentsArgs) (string, []any
 		params = append(params, "%"+args.Query+"%")
 		segmentConditions = append(segmentConditions, fmt.Sprintf("s.name ILIKE $%d", len(params)))
 	}
-	if criteria.DateFrom == "" {
-		params = append(params, sinceDate(time.Now().UTC(), args.days()))
-		effortConditions = append(effortConditions, fmt.Sprintf("se.started_at >= $%d", len(params)))
-	}
-	effortConditions, params, err = applySegmentDateFilters(effortConditions, params, criteria.DateFrom, criteria.DateTo)
-	if err != nil {
-		return "", nil, err
-	}
-	effortConditions, params = applySegmentEffortFilters(effortConditions, params, SegmentEffortFilters{
-		SportType:     criteria.SportType,
-		SubType:       criteria.SubType,
-		IsElectric:    criteria.IsElectric,
-		IsIndoor:      criteria.IsIndoor,
-		IsVirtual:     criteria.IsVirtual,
-		IsCommute:     criteria.IsCommute,
-		InLeaderboard: args.inLeaderboard(),
-	})
+	effortConditions, params = applySegmentEffortFilters(effortConditions, params, filters)
 	having := ""
 	if args.includeEfforts() {
 		having = "HAVING COUNT(se.id) > 0\n"
@@ -179,43 +177,13 @@ func buildQuerySegmentsSQL(userID string, args querySegmentsArgs) (string, []any
 			` + having + `
 			ORDER BY MAX(se.started_at) DESC NULLS LAST, s.name ASC
 			LIMIT ` + fmt.Sprint(args.limit())
-	return sql, params, nil
+	return sql, params
 }
 
-func queryRecentSegmentEfforts(ctx context.Context, pool *pgxpool.Pool, userID string, segmentIDs []string, args querySegmentsArgs) (map[string][]map[string]any, error) {
-	criteria, err := normalizeActivitySelectionCriteria(activitySelectionCriteria{
-		SportQuery: args.SportQuery,
-		SportType:  args.SportType,
-		SubType:    args.SubType,
-		IsElectric: args.IsElectric,
-		IsIndoor:   args.IsIndoor,
-		IsVirtual:  args.IsVirtual,
-		IsCommute:  args.IsCommute,
-		DateFrom:   args.DateFrom,
-		DateTo:     args.DateTo,
-	})
-	if err != nil {
-		return nil, err
-	}
+func queryRecentSegmentEfforts(ctx context.Context, pool *pgxpool.Pool, userID string, segmentIDs []string, filters SegmentEffortFilters) (map[string][]map[string]any, error) {
 	conditions := []string{"se.segment_id = ANY($2::uuid[])"}
 	params := []any{userID, segmentIDs}
-	if criteria.DateFrom == "" {
-		params = append(params, sinceDate(time.Now().UTC(), args.days()))
-		conditions = append(conditions, fmt.Sprintf("se.started_at >= $%d", len(params)))
-	}
-	conditions, params, err = applySegmentDateFilters(conditions, params, criteria.DateFrom, criteria.DateTo)
-	if err != nil {
-		return nil, err
-	}
-	conditions, params = applySegmentEffortFilters(conditions, params, SegmentEffortFilters{
-		SportType:     criteria.SportType,
-		SubType:       criteria.SubType,
-		IsElectric:    criteria.IsElectric,
-		IsIndoor:      criteria.IsIndoor,
-		IsVirtual:     criteria.IsVirtual,
-		IsCommute:     criteria.IsCommute,
-		InLeaderboard: args.inLeaderboard(),
-	})
+	conditions, params = applySegmentEffortFilters(conditions, params, filters)
 	rows, err := queryRowsFromPoolForUser(ctx, pool, userID, `SELECT se.segment_id::text AS segment_id, se.started_at::date AS date, se.elapsed_time_s, se.avg_heart_rate
 		FROM `+database.CountedEffortsOfUserSQL("$1::uuid")+` se
 		JOIN activities a ON a.id = se.activity_id AND a.user_id = se.user_id
@@ -245,26 +213,6 @@ func (a querySegmentsArgs) inLeaderboard() *bool {
 	}
 	v := true
 	return &v
-}
-
-func applySegmentDateFilters(conditions []string, params []any, dateFrom, dateTo string) ([]string, []any, error) {
-	if strings.TrimSpace(dateFrom) != "" {
-		from, err := parseDateOnly(dateFrom)
-		if err != nil {
-			return nil, nil, fmt.Errorf("invalid date_from %q: %w", dateFrom, err)
-		}
-		params = append(params, from)
-		conditions = append(conditions, fmt.Sprintf("se.started_at >= $%d", len(params)))
-	}
-	if strings.TrimSpace(dateTo) != "" {
-		to, err := parseDateOnly(dateTo)
-		if err != nil {
-			return nil, nil, fmt.Errorf("invalid date_to %q: %w", dateTo, err)
-		}
-		params = append(params, to.AddDate(0, 0, 1))
-		conditions = append(conditions, fmt.Sprintf("se.started_at < $%d", len(params)))
-	}
-	return conditions, params, nil
 }
 
 func (a querySegmentsArgs) days() int {
