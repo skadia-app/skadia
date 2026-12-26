@@ -267,7 +267,7 @@ func TestCoursesImporterImportPreservesSameNameCoursesRoadBikingAndWaypoints(t *
 		t.Fatalf("first import = %+v, want imported=3 skipped=0 errors=0", res)
 	}
 
-	routes, err := db.ListRoutes(ctx, userID, 50, 0)
+	routes, _, err := db.ListRoutes(ctx, userID, 50, 0, database.RouteListFilters{})
 	if err != nil {
 		t.Fatalf("ListRoutes: %v", err)
 	}
@@ -323,7 +323,7 @@ func TestCourseFITKeepsMarkers(t *testing.T) {
 	if _, err := processCourseFIT(ctx, db, &archiveOnly{}, syntheticCourseFIT(t), userID); err != nil {
 		t.Fatal(err)
 	}
-	routes, err := db.ListRoutes(ctx, userID, 10, 0)
+	routes, _, err := db.ListRoutes(ctx, userID, 10, 0, database.RouteListFilters{})
 	if err != nil || len(routes) != 1 {
 		t.Fatalf("routes = %d, %v", len(routes), err)
 	}

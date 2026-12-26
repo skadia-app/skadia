@@ -400,7 +400,7 @@ func TestListRoutes_ReturnsSchemaVersion(t *testing.T) {
 		t.Fatalf("CreateRoute v=1: %v", err)
 	}
 
-	routes, err := db.ListRoutes(ctx, userID, 10, 0)
+	routes, _, err := db.ListRoutes(ctx, userID, 10, 0, RouteListFilters{})
 	if err != nil {
 		t.Fatalf("ListRoutes: %v", err)
 	}

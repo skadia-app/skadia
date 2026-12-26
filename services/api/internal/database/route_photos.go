@@ -7,12 +7,12 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-// GetRoutePhotos returns all photos for a route owned by the given user, ordered by sort_order.
-func (db *DB) GetRoutePhotos(ctx context.Context, routeID, userID string) ([]model.RoutePhoto, error) {
-	rows, err := db.Pool.Query(ctx, `
+// getRoutePhotos returns all photos for a route owned by the given user, ordered by sort_order.
+func getRoutePhotos(ctx context.Context, q Querier, routeID, userID string) ([]model.RoutePhoto, error) {
+	rows, err := q.Query(ctx, `
 		SELECT id, route_id, user_id, COALESCE(file_id::text, ''), file_hash,
 			original_name, width, height, sort_order, created_at
-		FROM route_photos
+		FROM public.route_photos
 		WHERE route_id = $1 AND user_id = $2
 		ORDER BY sort_order ASC, created_at ASC
 	`, routeID, userID)

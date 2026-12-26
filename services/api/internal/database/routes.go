@@ -230,12 +230,36 @@ func (db *DB) createRouteOn(ctx context.Context, q Querier, route *model.Planned
 	return id, nil
 }
 
-// GetRoute fetches a single route by ID. Returns pgx.ErrNoRows if not found or ownership check fails.
+// ReadRoute reads a route and its photos for a response to its owner, in one
+// account-bound, read-only snapshot. It returns pgx.ErrNoRows when the account
+// has no such route. Nothing is returned before the snapshot has committed.
+func (db *DB) ReadRoute(ctx context.Context, id, userID string) (*model.PlannedRoute, error) {
+	var route *model.PlannedRoute
+	err := db.withRequestReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
+		var err error
+		route, err = getRoute(ctx, tx, id, accountID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return route, nil
+}
+
+// GetRoute loads a route over the pool. The write paths of routes use it for
+// their ownership check, and the handlers that serve a route's photos still
+// do until those reads are bound to the account. Responses that return the
+// route to its owner use ReadRoute.
+// Returns pgx.ErrNoRows if not found or ownership check fails.
 func (db *DB) GetRoute(ctx context.Context, id, userID string) (*model.PlannedRoute, error) {
+	return getRoute(ctx, db.Pool, id, userID)
+}
+
+func getRoute(ctx context.Context, q Querier, id, userID string) (*model.PlannedRoute, error) {
 	route := &model.PlannedRoute{}
 	var waypointsJSON, segmentsJSON []byte
 
-	err := db.Pool.QueryRow(ctx, `
+	err := q.QueryRow(ctx, `
 		SELECT id, user_id, name, description, sport_type, sub_type,
 			is_electric, is_indoor, is_virtual, is_commute,
 			difficulty, profile,
@@ -246,7 +270,7 @@ func (db *DB) GetRoute(ctx context.Context, id, userID string) (*model.PlannedRo
 			created_at, updated_at,
 			elevation_profile, enrichment, routing_engine,
 			route_schema_version, version
-		FROM planned_routes
+		FROM public.planned_routes
 		WHERE id = $1 AND user_id = $2
 	`, id, userID).Scan(
 		&route.ID, &route.UserID, &route.Name, &route.Description,
@@ -271,7 +295,7 @@ func (db *DB) GetRoute(ctx context.Context, id, userID string) (*model.PlannedRo
 	if err := json.Unmarshal(segmentsJSON, &route.Segments); err != nil {
 		return nil, fmt.Errorf("unmarshal segments: %w", err)
 	}
-	photos, err := db.GetRoutePhotos(ctx, route.ID, userID)
+	photos, err := getRoutePhotos(ctx, q, route.ID, userID)
 	if err != nil {
 		return nil, fmt.Errorf("get route photos: %w", err)
 	}
@@ -279,18 +303,34 @@ func (db *DB) GetRoute(ctx context.Context, id, userID string) (*model.PlannedRo
 	return route, nil
 }
 
-// ListRoutes returns paginated routes for a user, with simplified geometry for mini-map display.
+// ListRoutes returns one page of an account's routes, with simplified geometry
+// for mini-map display, and the number of all its routes that match the
+// filter. Both come from one account-bound, read-only snapshot; nothing is
+// returned before it has committed.
 // E13: geometry_simplified uses ST_Simplify(geometry, 0.001) to reduce payload size.
-func (db *DB) ListRoutes(ctx context.Context, userID string, limit, offset int, filters ...RouteListFilters) ([]model.PlannedRoute, error) {
+func (db *DB) ListRoutes(ctx context.Context, userID string, limit, offset int, filter RouteListFilters) ([]model.PlannedRoute, int, error) {
+	var routes []model.PlannedRoute
+	var total int
+	err := db.withRequestReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
+		var err error
+		if routes, err = listRoutes(ctx, tx, accountID, limit, offset, filter); err != nil {
+			return err
+		}
+		total, err = countRoutes(ctx, tx, accountID, filter)
+		return err
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	return routes, total, nil
+}
+
+func listRoutes(ctx context.Context, q Querier, userID string, limit, offset int, filter RouteListFilters) ([]model.PlannedRoute, error) {
 	if limit <= 0 {
 		limit = 50
 	}
 	if offset < 0 {
 		offset = 0
-	}
-	filter := RouteListFilters{}
-	if len(filters) > 0 {
-		filter = filters[0]
 	}
 	orderBy := "updated_at DESC"
 	switch filter.Sort {
@@ -319,12 +359,12 @@ func (db *DB) ListRoutes(ctx context.Context, userID string, limit, offset int, 
 			estimated_time_min, time_override, auto_tag,
 			created_at, updated_at,
 			route_schema_version, version
-		FROM planned_routes
+		FROM public.planned_routes
 		WHERE %s
 		ORDER BY %s
 		LIMIT $2 OFFSET $3
 	`, strings.Join(where, " AND "), orderBy)
-	rows, err := db.Pool.Query(ctx, query, args...)
+	rows, err := q.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list routes: %w", err)
 	}
@@ -519,23 +559,16 @@ func (db *DB) DuplicateRoute(ctx context.Context, id, userID string) (string, er
 	return newID, nil
 }
 
-// CountRoutes returns the total number of routes for a user (for pagination metadata).
-func (db *DB) CountRoutes(ctx context.Context, userID string, filters ...RouteListFilters) (int, error) {
-	filter := RouteListFilters{}
-	if len(filters) > 0 {
-		filter = filters[0]
-	}
+// countRoutes returns how many routes of a user match the filter (for
+// pagination metadata).
+func countRoutes(ctx context.Context, q Querier, userID string, filter RouteListFilters) (int, error) {
 	var count int
-	where := []string{"user_id = $1"}
-	args := []any{userID}
-	var err error
-	where, args, err = appendRouteListWhere(where, args, filter)
+	where, args, err := appendRouteListWhere([]string{"user_id = $1"}, []any{userID}, filter)
 	if err != nil {
 		return 0, fmt.Errorf("normalize route filters: %w", err)
 	}
-	query := fmt.Sprintf(`SELECT COUNT(*) FROM planned_routes WHERE %s`, strings.Join(where, " AND "))
-	err = db.Pool.QueryRow(ctx, query, args...).Scan(&count)
-	if err != nil {
+	query := fmt.Sprintf(`SELECT COUNT(*) FROM public.planned_routes WHERE %s`, strings.Join(where, " AND "))
+	if err := q.QueryRow(ctx, query, args...).Scan(&count); err != nil {
 		return 0, fmt.Errorf("count routes: %w", err)
 	}
 	return count, nil
