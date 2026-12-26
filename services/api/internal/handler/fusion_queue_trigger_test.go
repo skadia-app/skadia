@@ -174,13 +174,31 @@ func TestFusionQueue_RecordingGroupsDefersDuringDebounceWindow(t *testing.T) {
 	h := &Handler{DB: db, FusionQueueDebounce: 5 * time.Minute}
 	t.Cleanup(func() { h.StopPendingTimers() })
 
-	// GET /recording-groups while fusion_invalidated_at is fresh must defer, not start a job.
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/recording-groups", nil)
-	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
-	rr := httptest.NewRecorder()
-	h.GetRecordingGroups(rr, req)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("GET /recording-groups status = %d", rr.Code)
+	// Both group lists defer when fusion_invalidated_at is fresh.
+	for path, read := range map[string]http.HandlerFunc{
+		"/api/v1/recording-groups":          h.GetRecordingGroups,
+		"/api/v1/recording-groups/overview": h.GetRecordingGroupOverview,
+	} {
+		h.cancelPendingFusionQueueTimer(userID)
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
+		rr := httptest.NewRecorder()
+		read(rr, req)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d", path, rr.Code)
+		}
+		h.fusionQueueMu.Lock()
+		armed := h.fusionQueueTimers[userID] != nil
+		h.fusionQueueMu.Unlock()
+		if !armed {
+			t.Errorf("GET %s did not schedule the deferred comparison", path)
+		}
+		if path == "/api/v1/recording-groups/overview" {
+			var page database.RecordingGroupPage
+			if err := json.Unmarshal(rr.Body.Bytes(), &page); err != nil || page.Total != 0 || page.Groups == nil || len(page.Groups) != 0 {
+				t.Fatalf("unexpected empty overview: %s, %v", rr.Body, err)
+			}
+		}
 	}
 	if jobs := countUserRows(t, db, "background_jobs", userID); jobs != 0 {
 		t.Fatalf("background_jobs during debounce window = %d, want 0", jobs)

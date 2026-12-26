@@ -17,6 +17,7 @@ func mountRecordingGroupRoutes(r chi.Router, h *handler.Handler) {
 
 	// Recording Groups
 	r.Get("/recording-groups", h.GetRecordingGroups)
+	r.Get("/recording-groups/overview", h.GetRecordingGroupOverview)
 	r.Post("/recording-groups", h.CreateRecordingGroup)
 	r.Get("/recording-groups/{id}", h.GetRecordingGroup)
 	r.Get("/recording-groups/{id}/members", h.GetRecordingGroupMembers)

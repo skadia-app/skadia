@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math"
 	"net/http"
 	"slices"
 	"strconv"
@@ -49,29 +50,9 @@ func (h *Handler) GetRecordingGroups(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	limit := 50
-	if l := r.URL.Query().Get("limit"); l != "" {
-		if parsed, err := strconv.Atoi(l); err == nil && parsed > 0 && parsed <= 1000 {
-			limit = parsed
-		}
-	}
-
-	offset := 0
-	if o := r.URL.Query().Get("offset"); o != "" {
-		if parsed, err := strconv.Atoi(o); err == nil && parsed >= 0 {
-			offset = parsed
-		}
-	}
-
-	// Trigger clique integration if the fusion cache is stale and the trailing
-	// debounce window has elapsed. This ensures recording_groups is populated
-	// without firing prematurely in the middle of an active upload batch.
-	state, err := h.DB.GetFusionCacheState(r.Context(), userID)
-	if err != nil {
-		slog.Warn("get recording groups: cache staleness check failed", "error", err)
-	} else if state.Stale {
-		h.triggerFusionQueueCompute(r.Context(), userID, state, false)
-	}
+	limit := recordingQueryInt(r, "limit", 50, 1, 1000)
+	offset := recordingQueryInt(r, "offset", 0, 0, math.MaxInt)
+	h.MaybeTriggerFusionQueueCompute(r.Context(), userID)
 
 	groups, err := h.DB.GetRecordingGroupsForUser(r.Context(), userID, limit, offset)
 	if err != nil {
@@ -81,6 +62,35 @@ func (h *Handler) GetRecordingGroups(w http.ResponseWriter, r *http.Request) {
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, groups)
+}
+
+// Out-of-range values use the same defaults as missing parameters.
+func recordingQueryInt(r *http.Request, key string, fallback, low, high int) int {
+	value, err := strconv.Atoi(r.URL.Query().Get(key))
+	if err != nil || value < low || value > high {
+		return fallback
+	}
+	return value
+}
+
+// GetRecordingGroupOverview returns groups by trip date, including the total
+// when the requested page is empty.
+func (h *Handler) GetRecordingGroupOverview(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	limit := recordingQueryInt(r, "limit", 50, 1, 100)
+	offset := recordingQueryInt(r, "offset", 0, 0, math.MaxInt)
+	h.MaybeTriggerFusionQueueCompute(r.Context(), userID)
+
+	page, err := h.DB.GetRecordingGroupOverview(r.Context(), userID, limit, offset)
+	if err != nil {
+		slog.Error("get recording group overview", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get recording group overview", r.URL.Path)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, page)
 }
 
 // GetRecordingGroup godoc

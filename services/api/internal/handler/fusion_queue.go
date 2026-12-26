@@ -272,10 +272,11 @@ func (h *Handler) cancelPendingFusionQueueTimer(userID string) {
 // the user's fusion cache is stale and the trailing debounce window has elapsed.
 func (h *Handler) MaybeTriggerFusionQueueCompute(ctx context.Context, userID string) {
 	state, err := h.DB.GetFusionCacheState(ctx, userID)
-	if err != nil || !state.Stale {
-		return
+	if err != nil {
+		slog.Warn("fusion queue: cache staleness check failed", "error", err)
+	} else if state.Stale {
+		h.triggerFusionQueueCompute(ctx, userID, state, false)
 	}
-	h.triggerFusionQueueCompute(ctx, userID, state, false)
 }
 
 // triggerFusionQueueCompute enqueues a background fusion-queue recompute job using an

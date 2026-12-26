@@ -243,6 +243,7 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 		"/api/v1/running-form/baseline",
 		"/api/v1/running-form/trend",
 		"/api/v1/recording-groups",
+		"/api/v1/recording-groups/overview",
 		"/api/v1/recording-groups/{id}",
 		"/api/v1/recording-groups/{id}/members",
 		"/api/v1/fusion-queue",

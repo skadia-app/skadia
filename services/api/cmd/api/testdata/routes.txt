@@ -279,6 +279,7 @@ required      GET    /api/v1/photos/{photoID}/preview
 required      GET    /api/v1/photos/{photoID}/thumb
 required      GET    /api/v1/privacy-zones
 required      GET    /api/v1/recording-groups
+required      GET    /api/v1/recording-groups/overview
 required      GET    /api/v1/recording-groups/{id}
 required      GET    /api/v1/recording-groups/{id}/members
 optional      GET    /api/v1/route-publications
