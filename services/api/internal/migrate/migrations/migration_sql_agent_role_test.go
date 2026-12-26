@@ -59,43 +59,7 @@ func TestMigration_SQLAgentRole_PrivilegesRLSAndRoundTrip(t *testing.T) {
 	}
 
 	// Verify exact 1:1 SELECT grant set across all non-extension public tables.
-	rows, err := pool.Query(ctx, `
-		SELECT c.relname, c.relrowsecurity
-		FROM pg_class c
-		JOIN pg_namespace n ON n.oid = c.relnamespace
-		WHERE n.nspname = 'public'
-		  AND c.relkind IN ('r', 'p')
-		  AND NOT EXISTS (
-			  SELECT 1 FROM pg_depend d
-			  WHERE d.objid = c.oid AND d.deptype = 'e'
-		  )
-		ORDER BY c.relname
-	`)
-	if err != nil {
-		t.Fatalf("query public tables: %v", err)
-	}
-	defer rows.Close()
-
-	granted := map[string]bool{}
-	rlsEnabled := map[string]bool{}
-	for rows.Next() {
-		var name string
-		var hasRLS bool
-		if err := rows.Scan(&name, &hasRLS); err != nil {
-			t.Fatalf("scan table row: %v", err)
-		}
-		var hasSelect bool
-		if err := pool.QueryRow(ctx, `SELECT has_table_privilege(public.skadia_db_role('skadia_sql_agent'), $1, 'SELECT')`, "public."+name).Scan(&hasSelect); err != nil {
-			t.Fatalf("check SELECT privilege on %s: %v", name, err)
-		}
-		if hasSelect {
-			granted[name] = true
-		}
-		rlsEnabled[name] = hasRLS
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("iterate public tables: %v", err)
-	}
+	granted, rlsEnabled := testdb.ReaderGrants(t, pool, "skadia_sql_agent")
 
 	var extra, missing []string
 	for tbl := range granted {

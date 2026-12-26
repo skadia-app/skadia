@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
 func TestMigration_AgentReadonlyRLSGrants_PrivilegesAndIsolation(t *testing.T) {
@@ -27,29 +29,15 @@ func TestMigration_AgentReadonlyRLSGrants_PrivilegesAndIsolation(t *testing.T) {
 		"gear_service_events",
 		"gear_service_intervals",
 	}
+	tables := append(userOwnedTables, "osm_pois", "osm_ways", "osm_routes")
+	granted, protected := testdb.ReaderGrants(t, pool, "skadia_readonly", tables...)
 	for _, table := range userOwnedTables {
-		var hasSelect bool
-		if err := pool.QueryRow(ctx, `SELECT has_table_privilege(public.skadia_db_role('skadia_readonly'), $1, 'SELECT')`, table).Scan(&hasSelect); err != nil {
-			t.Fatalf("check SELECT privilege on %s: %v", table, err)
-		}
-		if !hasSelect {
-			t.Errorf("skadia_readonly lacks SELECT on %s", table)
-		}
-		var rlsEnabled bool
-		if err := pool.QueryRow(ctx, `SELECT rowsecurity FROM pg_tables WHERE schemaname = 'public' AND tablename = $1`, table).Scan(&rlsEnabled); err != nil {
-			t.Fatalf("check RLS on %s: %v", table, err)
-		}
-		if !rlsEnabled {
+		if !protected[table] {
 			t.Errorf("RLS not enabled on %s", table)
 		}
 	}
-
-	for _, table := range []string{"osm_pois", "osm_ways", "osm_routes"} {
-		var hasSelect bool
-		if err := pool.QueryRow(ctx, `SELECT has_table_privilege(public.skadia_db_role('skadia_readonly'), $1, 'SELECT')`, table).Scan(&hasSelect); err != nil {
-			t.Fatalf("check SELECT privilege on %s: %v", table, err)
-		}
-		if !hasSelect {
+	for _, table := range tables {
+		if !granted[table] {
 			t.Errorf("skadia_readonly lacks SELECT on %s", table)
 		}
 	}
