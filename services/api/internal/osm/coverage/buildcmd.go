@@ -205,28 +205,27 @@ func coverageBBoxClause(opts BuildCoverageOptions) string {
 		bbox[1], bbox[0], bbox[3], bbox[2])
 }
 
+var coverageTileSources = []struct {
+	table string
+	where string // extra WHERE conditions (appended with AND)
+}{
+	{"osm_ways", "highway IS NOT NULL"},
+	{"osm_forests", ""},
+	{"osm_waters", ""},
+	{"osm_waterways", ""},
+	{"osm_landuse", ""},
+	{"osm_boundaries", ""},
+	{"osm_pois", ""},
+	{"osm_railways", ""},
+}
+
 // discoverCoverageTiles finds all 1°×1° tiles that have ANY OSM data relevant
 // for coverage grids. Unlike discoverActiveTiles (which only checks osm_ways),
 // this queries all tables used by the coverage builder: forests, waters,
 // waterways, landuse, boundaries, pois, railways, and ways.
 func discoverCoverageTiles(ctx context.Context, pool *pgxpool.Pool, bboxClause string) ([]uint32, error) {
-	type tableSpec struct {
-		table string
-		where string // extra WHERE conditions (appended with AND)
-	}
-	tables := []tableSpec{
-		{"osm_ways", "highway IS NOT NULL"},
-		{"osm_forests", ""},
-		{"osm_waters", ""},
-		{"osm_waterways", ""},
-		{"osm_landuse", ""},
-		{"osm_boundaries", ""},
-		{"osm_pois", ""},
-		{"osm_railways", ""},
-	}
-
 	var unions []string
-	for _, t := range tables {
+	for _, t := range coverageTileSources {
 		extra := ""
 		if t.where != "" {
 			extra = " AND " + t.where

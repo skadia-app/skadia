@@ -1,6 +1,6 @@
 -- Run the actual import callbacks. Only the table writer and geometry
 -- constructors are stand-ins. No import flags means all categories.
-local rows
+local rows, targets
 local function define_table(name, columns, options)
     if type(name) == 'table' then
         options, name = name, name.name
@@ -9,16 +9,23 @@ local function define_table(name, columns, options)
            name .. ': staging tables need no indexes')
     assert((options.cluster == 'no') == (name == 'osm_ways'),
            name .. ': only ways are sorted during the merge')
-    return {insert = function(_, row) rows[#rows + 1] = row end}
+    return {insert = function(_, row)
+        rows[#rows + 1] = row
+        if targets then targets[name] = true end
+    end}
 end
 osm2pgsql = {
     define_table = define_table, define_area_table = define_table,
     define_way_table = define_table, define_relation_table = define_table,
 }
 local script = 'skadia-osm.lua'
-assert(loadfile(script, 't', setmetatable({
-    os = {getenv = function() return nil end},
-}, {__index = _G})))()
+local function load_importer(flag)
+    local function getenv(key)
+        if key == flag then return '1' end
+    end
+    assert(loadfile(script, 't', setmetatable({os = {getenv = getenv}}, {__index = _G})))()
+end
+load_importer()
 
 local function process(callback, tags, closed)
     rows = {}
@@ -97,6 +104,7 @@ end
 assert(next(relation_types), 'no relation types found')
 
 local tag_keys, tag_values = sorted(keys), sorted(values)
+local accepted = arg[1] == '--tables' and {}
 local id = 0
 local function emit(kind, callback, closed, relation_type)
     local before = id
@@ -105,9 +113,13 @@ local function emit(kind, callback, closed, relation_type)
         local tags = {name='Synthetic', admin_level='6', type=relation_type}
         for key, value in pairs(input) do tags[key] = value end
         if #process(callback, tags, closed) == 0 then return end
+        id = id + 1
+        if accepted then
+            accepted[id] = {kind=kind, tags=tags, closed=closed}
+            return
+        end
         local fields = {}
         for _, k in ipairs(sorted(tags)) do fields[#fields + 1] = opl(k) .. '=' .. opl(tags[k]) end
-        id = id + 1
         print(kind .. id .. ' v1 T' .. table.concat(fields, ',') .. ' ' .. geometry)
     end
     for _, key in ipairs(tag_keys) do
@@ -139,4 +151,17 @@ emit('w', osm2pgsql.process_way, false)
 emit('w', osm2pgsql.process_way, true)
 for _, relation_type in ipairs(sorted(relation_types)) do
     emit('r', osm2pgsql.process_relation, false, relation_type)
+end
+
+-- Replay the same accepted inputs with each pipeline switch in isolation.
+if accepted then
+    for i = 2, #arg do
+        load_importer(arg[i])
+        targets = {}
+        local callbacks = {n=osm2pgsql.process_node, w=osm2pgsql.process_way, r=osm2pgsql.process_relation}
+        for _, case in ipairs(accepted) do
+            process(callbacks[case.kind], case.tags, case.closed)
+        end
+        print(table.concat(sorted(targets), ' '))
+    end
 end

@@ -280,7 +280,7 @@ jobs:
         if: ${{ matrix.group == 'rest' }}
         run: |
           sudo apt-get update -o Acquire::Retries=3
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -o Acquire::Retries=3 --no-install-recommends osmium-tool osm2pgsql
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -o Acquire::Retries=3 --no-install-recommends lua5.4 osmium-tool osm2pgsql
           osmium --version
           osm2pgsql --version
 
