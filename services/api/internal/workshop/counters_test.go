@@ -391,7 +391,7 @@ func TestDaysOfUse(t *testing.T) {
 		"larger balance":  {CounterQuery{Target: rope, Mode: Lifetime, End: at(4, 0), Openings: opening(9)}, 2, 2, CertaintyMinimum},
 		"unproven share":  {CounterQuery{Target: rope, Mode: Running, Start: at(1, 0), End: at(4, 0), Openings: opening(9)}, 2, 2, CertaintyMinimum},
 		"explained share": {CounterQuery{Target: rope, Mode: Running, Start: at(1, 0), End: at(4, 0), Openings: opening(2)}, 2, 2, CertaintyExact},
-		"unknown history": {CounterQuery{Target: rope, Mode: Period, End: at(4, 0), Gaps: usageGaps()}, 2, 2, CertaintyMinimum},
+		"unknown history": {CounterQuery{Target: rope, Mode: Period, End: at(4, 0), StartUnknown: true}, 2, 2, CertaintyMinimum},
 		"unused":          {CounterQuery{Target: Target{GearTarget, "other"}, Mode: Lifetime}, 0, 0, CertaintyExact},
 	} {
 		got := countFor(t, x, tc.q)[UseDays]

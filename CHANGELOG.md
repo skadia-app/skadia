@@ -448,6 +448,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Webhooks, downloads from a file link and language model endpoints reach a server with several addresses even if the first address does not answer.
 - Activity duration now includes pauses from start to finish, including long breaks between recorded sections. Trimming, splitting, merging and recalculating activities use the same time boundaries. Generated FIT and TCX files keep the full duration.
 - Operating hours of gear and components now count the device timer, or moving time when no timer was recorded, instead of the duration with its pauses. Totals can therefore drop the next time an item is updated, which also affects cost per hour and automation rules. Service reminders based on operating hours can appear later.
+- The usage of a part since mounting is shown as a minimum if its mounting date is not known. Rides before its position was recorded count as well if it stayed mounted, so a reminder to change the chain can come earlier.
 - Deleting a leg of a multisport activity updates the totals of the whole activity. Recalculating a manually entered multisport activity keeps its values.
 - Discarding the edits of an activity restores its trimmed parts even when the original file is no longer available.
 - Trimming or splitting an activity that was itself split off another one takes the timer and its pauses from the original file also if that file was stored only after the split.

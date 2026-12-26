@@ -152,10 +152,7 @@ func (x UsageIndex) taskStatus(a MaintenanceTask, asOf, deadline time.Time, zone
 		s.State = dueState(float64(days), 0, true, days >= -a.LeadDays)
 		return s, nil
 	}
-	q := CounterQuery{Target: a.Target, Mode: Running, Start: s.Since, End: asOf.Add(time.Nanosecond), Openings: e.Openings}
-	if e.UnknownStart {
-		q.Gaps = usageGaps()
-	}
+	q := CounterQuery{Target: a.Target, Mode: Running, Start: s.Since, End: asOf.Add(time.Nanosecond), Openings: e.Openings, StartUnknown: e.UnknownStart}
 	if e.ConfirmedStart.Equal(s.Since) {
 		q.Confirmed = e.Confirmed
 	}

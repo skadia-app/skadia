@@ -29,8 +29,7 @@ func (x *workshopSelection) today() error {
 	if err != nil {
 		return err
 	}
-	registry := x.catalog.WorkshopCatalog()
-	groups, err := x.rotationViews(p, x.usage, p.Rotations, registry, p.Definitions, service.Measurements, v.Now)
+	groups, err := x.rotationViews(service.Measurements)
 	if err != nil {
 		return err
 	}
@@ -76,7 +75,7 @@ func (x *workshopSelection) today() error {
 		if t.Kind == workshop.PartTarget && loc.GearID == "" {
 			if d := p.Definitions[t].Defaults; d != nil {
 				here.Categories = d.Scopes
-			} else if d, ok := registry.Part(item.TypeKey); ok {
+			} else if d, ok := x.registry.Part(item.TypeKey); ok {
 				here.Categories = d.Scopes
 			}
 		} else {
@@ -86,7 +85,7 @@ func (x *workshopSelection) today() error {
 			}
 			scope := root.Scope
 			if scope == "" {
-				scope = registry.GearTypes[root.TypeKey].Scope
+				scope = x.registry.GearTypes[root.TypeKey].Scope
 			}
 			if scope != "" {
 				here.Categories = []string{scope}

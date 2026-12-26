@@ -33,6 +33,8 @@ type Opening struct {
 // Openings are never credited to a Period, but usage they hold without a known
 // time may belong to one that begins before them.
 // Gaps marks unresolved history in the selected window, per metric.
+// StartUnknown marks an interval whose first evidence may postdate its start;
+// every metric then has a gap.
 type CounterQuery struct {
 	Target           Target
 	Mode             CounterMode
@@ -41,6 +43,7 @@ type CounterQuery struct {
 	Openings         map[Metric]Opening
 	Confirmed        map[Metric]float64
 	Gaps             map[Metric]bool
+	StartUnknown     bool
 }
 
 // Matches includes evidence covered by an opening for individual inspection.
@@ -139,15 +142,6 @@ func (x UsageIndex) Uses(q CounterQuery) iter.Seq[*Use] {
 
 var usageMetrics = gearmetrics.For(gearmetrics.Counter)
 
-// usageGaps marks every additive metric as unresolved.
-func usageGaps() map[Metric]bool {
-	gaps := make(map[Metric]bool, len(usageMetrics))
-	for _, m := range usageMetrics {
-		gaps[m] = true
-	}
-	return gaps
-}
-
 // Counters reports every additive metric and the days of use, including
 // measured zeroes for targets with no eligible activity and no unresolved
 // history. A balance for usage without activities leaves every metric without
@@ -181,7 +175,7 @@ func (x UsageIndex) Counters(q CounterQuery) (map[Metric]Counter, error) {
 	out := make(map[Metric]Counter, len(usageMetrics)+1)
 	for i, metric := range usageMetrics {
 		c := totals[i]
-		c.resolve(q.Mode, q.End, q.Gaps[metric] || q.Mode == Period && untimed[metric])
+		c.resolve(q.Mode, q.End, q.gap(metric) || q.Mode == Period && untimed[metric])
 		if !validAmount(c.Value) || !validAmount(c.Minimum) {
 			return nil, fmt.Errorf("overflow in %s counter", metric)
 		}
@@ -199,9 +193,11 @@ func (x UsageIndex) Counters(q CounterQuery) (map[Metric]Counter, error) {
 			}
 		}
 	}
-	out[UseDays] = x.useDays(q, q.Gaps[Uses] || unproven)
+	out[UseDays] = x.useDays(q, q.gap(Uses) || unproven)
 	return out, nil
 }
+
+func (q CounterQuery) gap(metric Metric) bool { return q.StartUnknown || q.Gaps[metric] }
 
 // opened reports whether the interval begins before the metric's balance.
 func (q CounterQuery) opened(metric Metric) bool {
