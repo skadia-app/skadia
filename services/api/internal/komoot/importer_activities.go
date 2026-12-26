@@ -60,15 +60,7 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 		TourActivityMap: make(map[int64]string),
 	}
 
-	// Build knownIDs set for incremental sync optimization (skip API pages with all-known tours)
-	knownIDs, err := buildKnownKomootIDs(ctx, p.DB, p.UserID)
-	if err != nil {
-		slog.Warn("komoot activities: cannot build known IDs set", "error", err)
-		knownIDs = map[int64]bool{}
-	}
-
-	// Fetch tour list from Komoot API
-	tours, err := i.Client.ListTours(ctx, knownIDs)
+	tours, err := i.listActivityTours(ctx, p)
 	if err != nil {
 		return result, fmt.Errorf("komoot activities: list tours: %w", err)
 	}
@@ -395,6 +387,20 @@ func reportedSport(mapping SportMapping) *importer.PlatformSport {
 		Sport: mapping.SportType, SubType: mapping.SubType,
 		IsElectric: mapping.IsElectric, IsIndoor: mapping.IsIndoor, IsVirtual: mapping.IsVirtual,
 	}}
+}
+
+// A replacement or an explicit selection can need tours beyond a page
+// of known recordings. Only an ordinary sync can stop at that page.
+func (i *ActivitiesImporter) listActivityTours(ctx context.Context, p KomootImportParams) ([]Tour, error) {
+	if p.Options.ConflictStrategy == importer.StrategyReplaceAll || p.Options.DateFrom != nil || p.Options.DateUntil != nil || len(p.TourIDs) > 0 {
+		return i.Client.ListTours(ctx, nil)
+	}
+	knownIDs, err := buildKnownKomootIDs(ctx, p.DB, p.UserID)
+	if err != nil {
+		slog.Warn("komoot activities: cannot build known IDs set", "error", err)
+		knownIDs = nil
+	}
+	return i.Client.ListTours(ctx, knownIDs)
 }
 
 // buildKnownKomootIDs fetches all known komoot_tour_ids for a user (for incremental sync).
