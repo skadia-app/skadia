@@ -653,6 +653,9 @@ jobs:
           scripts/setup_internal/test.sh
           scripts/init_garage_internal/test.sh
 
+      - name: Test desktop import registration
+        run: python3 -m unittest discover -s scripts -p 'test_skadia_url_handler.py'
+
       - name: Test the coverage report
         run: python3 -m unittest discover -s scripts -p 'test_coverage_report.py'
 
