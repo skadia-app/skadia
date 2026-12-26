@@ -1169,7 +1169,7 @@ test_server_up_starts_and_records() {
       "--tmpfs /home/postgres/wal:rw,size=1g,mode=1777" \
       "POSTGRES_INITDB_WALDIR=/home/postgres/wal/pg_wal" "--memory 3g" \
       "POSTGRES_PASSWORD=skadia_dev_password" \
-      "fsync=off" "full_page_writes=off" "timescaledb.telemetry_level=off"; do
+      "fsync=off" "full_page_writes=off" "timescaledb.telemetry_level=off" "vacuum_truncate=off"; do
     case "$run" in
       *"$want"*) ;;
       *) echo "  FAIL: the start lacks '$want': $run"; return 1 ;;
