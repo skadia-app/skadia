@@ -209,6 +209,9 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Readiness answers `500` when your source setting cannot be read. Before, it could show an outdated result.
 - The chat assistant can read the service history of gear and parts again. After the workshop was set up for an account, reading it failed with a permission error.
 - Health routes that need the time zone or the height of your account answer `500` when the account profile cannot be read. Before, they used UTC as the time zone.
+- Restaurants, huts, parking lots and other places mapped as outlines appear after the next import of a region, including automatic updates. The map, search and reachable area use the same point inside each outline. Airfields mapped as closed ways are imported once. Existing stops and places on activities change when you reprocess those activities.
+- Parking lots marked as private or closed to access are hidden on the map and in reachable areas. Search and the assistant can still find them.
+- Place searches filtered by amenity now find restaurants, parking lots and other matching places. Reachable areas list only places inside the displayed boundary.
 - The pages for places and areas offer editing and archiving only to accounts that may do it, and saving a place or area sends only what you changed. Before, someone who may only change the name of an area could not save it. An area whose outline is not closed is refused with `400` instead of `500`.
 - Activity details now show a message when disciplines, the combined track, dive details, heart rate and power zones, or best efforts cannot be loaded. The activity list also reports a failed discipline load when a multisport row is expanded; reopening the row tries again. Empty results are not shown as errors.
 
