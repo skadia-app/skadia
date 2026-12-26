@@ -56,7 +56,7 @@ def render(state, failures, limit=BODY_LIMIT):
             rows.append("| " + " | ".join(v.replace("|", "\\|") for v in row) + " |")
     if rows:
         lines += [
-            "| Component | Current | Available | Pinned in | Why it is not updated |",
+            "| Component | Current | Available | Where | Notes |",
             "|---|---|---|---|---|",
         ]
     elif not failures:
@@ -99,6 +99,21 @@ def previous_state(issue):
     return state if well_formed else {}
 
 
+def signals(key, signal):
+    return signal if isinstance(signal, dict) else {key: signal}
+
+
+def new_items(items, previous):
+    """Match individual candidates even when they move into or out of a summary."""
+    known = {}
+    for key, entry in previous.items():
+        known.update(signals(key, entry[0]))
+    for item in items:
+        current = signals(item.key, item.signal)
+        if any(known.get(key) != value for key, value in current.items()):
+            yield item
+
+
 def sync(net, repository, results, failures):
     """Bring the single tracking issue up to date and return what was done."""
     url = f"https://api.github.com/repos/{repository}/issues"
@@ -117,10 +132,7 @@ def sync(net, repository, results, failures):
 
     number = issue["number"]
     fresh = [
-        item
-        for name, items in results.items()
-        for item in items
-        if previous.get(name, {}).get(item.key, [None])[0] != item.signal
+        item for name, items in results.items() for item in new_items(items, previous.get(name, {}))
     ]
     fields = {}
     if body != (issue.get("body") or "").replace("\r\n", "\n"):

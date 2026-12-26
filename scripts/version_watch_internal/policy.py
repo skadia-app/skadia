@@ -171,7 +171,8 @@ class Item:
     # a change of its LTS status, a new Python minor or a change in which minors
     # the ML image could use, and a newer torch build within the allowed range.
     # The table always shows the current available version.
-    signal: str = ""
+    # Summary rows carry the signals of the individual items they replace.
+    signal: str | dict[str, str] = ""
 
     def entry(self):
         row = [self.component, self.current, self.available, self.where, self.why]

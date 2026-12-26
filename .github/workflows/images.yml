@@ -199,6 +199,12 @@ jobs:
         if: ${{ steps.inputs.outputs.changed != 'false' }}
         run: scripts/brouter_stack_internal/test.sh skadia-api:ci "$RUNNER_TEMP/brouter-stack"
 
+      - name: Collect Debian package versions
+        if: github.event_name == 'schedule'
+        uses: ./.github/actions/image-packages
+        with:
+          service: api
+
   frontend-image:
     name: Images / frontend
     needs: [reuse]
@@ -304,6 +310,12 @@ jobs:
       - name: Build ml image
         if: ${{ steps.inputs.outputs.changed != 'false' }}
         run: docker build --file services/ml/Dockerfile --tag skadia-ml:ci services/ml
+
+      - name: Collect Debian package versions
+        if: github.event_name == 'schedule'
+        uses: ./.github/actions/image-packages
+        with:
+          service: ml
 
   report:
     name: Report a failed scheduled run

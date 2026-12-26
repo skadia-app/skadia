@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Report version pins that Dependabot does not update or deliberately holds.
 
-Current versions are read from the tracked repository files; this script holds
-no second list of them. Without --update-issue it only prints the report. A pin
+Versions come from tracked files and optional package inventories from the
+weekly image builds. Without --update-issue it only prints the report. A pin
 that can no longer be found, or a lookup that fails, makes the run exit
 non-zero; it is never reported as "up to date".
 
@@ -24,6 +24,7 @@ if str(Path(__file__).resolve().parent) not in sys.path:
 from version_watch_internal import (
     checks as _checks,
     image_checks as _image_checks,
+    image_packages as _image_packages,
     ml_checks as _ml_checks,
     policy as _policy,
     report as _report,
@@ -157,10 +158,14 @@ def main(argv=None):
         "--update-issue",
         action="store_true",
         help=(
-            "create or update the tracking issue (needs GITHUB_TOKEN and GITHUB_REPOSITORY); "
-            f"the issue is found by its marker and its creator {ISSUE_AUTHOR}, so another "
-            "token creates a separate issue"
+            f"update the issue by {ISSUE_AUTHOR} (another token creates a separate issue). "
+            "Requires GITHUB_TOKEN, GITHUB_REPOSITORY and --image-packages"
         ),
+    )
+    parser.add_argument(
+        "--image-packages",
+        type=Path,
+        help="directory with api.txt and ml.txt from the scheduled image builds",
     )
     args = parser.parse_args(argv)
 
@@ -171,7 +176,12 @@ def main(argv=None):
 
     net = Net(token)
     net.deadline = time.monotonic() + LOOKUP_BUDGET_SECONDS
-    results, failures = run_checks(Repo(Path(__file__).resolve().parent.parent), net)
+    repo = Repo(Path(__file__).resolve().parent.parent)
+    if args.image_packages or args.update_issue:
+        checks = [*CHECKS, *_image_packages.checks(args.image_packages)]
+        results, failures = run_checks(repo, net, checks)
+    else:
+        results, failures = run_checks(repo, net)
     net.deadline = None
     for name, problem in failures.items():
         print(f"::error::version watch check '{name}' failed: {problem}", file=sys.stderr)
