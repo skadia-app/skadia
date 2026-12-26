@@ -116,6 +116,29 @@ func deleteUserTargetAccessTx(ctx context.Context, tx pgx.Tx, userID string, use
 		recordPurgeFailure("phase2_target_collection_reverse_index", err.Error())
 		return nil, fmt.Errorf("GDPR: delete target collection reverse index: %w", err)
 	}
+	// Bindings and roles of the account also carry rights in scopes of
+	// others. The objects they name are derived anew once they are gone. The
+	// caller holds the lock for that (lockGovernanceDerivationTx).
+	var governedKinds, governedIDs []string
+	if err := tx.QueryRow(ctx, `
+		SELECT COALESCE(array_agg(named.target_kind), '{}'), COALESCE(array_agg(named.target_id::text), '{}')
+		FROM (
+			SELECT DISTINCT b.target_kind, b.target_id
+			FROM governance_scope_target_bindings b
+			WHERE b.created_by = $1
+			   OR b.scope_id IN (
+				   SELECT id FROM governance_scopes
+				   WHERE owner_scope = 'user' AND owner_user_id = $1
+			   )
+			   OR b.scope_id IN (
+				   SELECT scope_id FROM governance_actor_roles
+				   WHERE actor_user_id = $1 OR created_by = $1
+			   )
+		) named
+	`, userID).Scan(&governedKinds, &governedIDs); err != nil {
+		recordPurgeFailure("phase2_governance_targets", err.Error())
+		return nil, fmt.Errorf("GDPR: list governed objects: %w", err)
+	}
 	if _, err := tx.Exec(ctx, `
 		DELETE FROM governance_actor_target_projection
 		WHERE actor_user_id = $1
@@ -160,6 +183,11 @@ func deleteUserTargetAccessTx(ctx context.Context, tx pgx.Tx, userID string, use
 	if _, err := tx.Exec(ctx, `UPDATE governance_scopes SET created_by = NULL WHERE created_by = $1`, userID); err != nil {
 		recordPurgeFailure("phase2_governance_creator", err.Error())
 		return nil, fmt.Errorf("GDPR: anonymize governance scope creators: %w", err)
+	}
+	if err := rebuildGovernanceTargetRightsTx(ctx, tx,
+		`SELECT * FROM unnest($1::text[], $2::uuid[]) AS named(target_kind, target_id)`, governedKinds, governedIDs); err != nil {
+		recordPurgeFailure("phase2_governance_rights", err.Error())
+		return nil, fmt.Errorf("GDPR: %w", err)
 	}
 	return changedCollections, nil
 }
