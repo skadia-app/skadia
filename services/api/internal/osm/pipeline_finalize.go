@@ -30,7 +30,7 @@ func (p *Pipeline) finalizeRegionImport(ctx context.Context, regionID string, re
 			continue
 		}
 		_, err := p.Pool.Exec(ctx, fmt.Sprintf(
-			"UPDATE %s SET geom = ST_MakeValid(geom) WHERE NOT ST_IsValid(geom) AND source_region = $1", table.Name), regionID)
+			"UPDATE %s SET geom = "+makeValidArea+" WHERE "+invalidArea+" AND source_region = $1", table.Name), regionID)
 		if err != nil {
 			slog.Warn("osm import: ST_MakeValid failed (non-fatal)", "table", table.Name, "error", err)
 		}

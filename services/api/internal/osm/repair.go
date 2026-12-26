@@ -278,9 +278,8 @@ type ownedSequence struct{ seq, col string }
 
 type tableConstraint struct{ name, def string }
 
-func readTableSnapshot(ctx context.Context, conn *pgxpool.Conn, schema, table string) (tableSnapshot, error) {
+func readTableSnapshot(ctx context.Context, conn indexExecer, schema, table string) (tableSnapshot, error) {
 	var snap tableSnapshot
-	qualified := schema + "." + table
 	rel := `to_regclass(quote_ident($1) || '.' || quote_ident($2))`
 	if err := conn.QueryRow(ctx, `
 		SELECT quote_ident(pg_get_userbyid(c.relowner)), c.relrowsecurity, c.relforcerowsecurity,
@@ -289,17 +288,6 @@ func readTableSnapshot(ctx context.Context, conn *pgxpool.Conn, schema, table st
 		&snap.owner, &snap.rowSecurity, &snap.forceRLS, &snap.reloptions, &snap.comment); err != nil {
 		return snap, fmt.Errorf("read table properties: %w", err)
 	}
-
-	grants, err := tableGrantStmts(ctx, conn, qualified)
-	if err != nil {
-		slog.Warn("repair: reading table grants failed; restoring the default OSM grants", "table", qualified, "error", err)
-		if schema == "public" {
-			grants = osmTableGrantStmts(table, conn.Conn().Config().Database)
-		} else {
-			grants = osmTableGrantStmts(qualified, conn.Conn().Config().Database)
-		}
-	}
-	snap.grants = grants
 
 	rows, err := conn.Query(ctx, `
 		SELECT d.objid::regclass::text, quote_ident(a.attname)
@@ -340,7 +328,7 @@ func readTableSnapshot(ctx context.Context, conn *pgxpool.Conn, schema, table st
 		FROM pg_index i
 		WHERE i.indrelid = `+rel+`
 		  AND NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conindid = i.indexrelid AND c.conrelid = i.indrelid)
-		ORDER BY i.indexrelid`, schema, table)
+		ORDER BY pg_get_indexdef(i.indexrelid)`, schema, table)
 	if err != nil {
 		return snap, fmt.Errorf("read indexes: %w", err)
 	}
@@ -348,20 +336,6 @@ func readTableSnapshot(ctx context.Context, conn *pgxpool.Conn, schema, table st
 		return snap, fmt.Errorf("read indexes: %w", err)
 	}
 
-	// Properties the replacement does not carry over; none exist on the
-	// OSM tables today.
-	var policies, triggers int
-	var replIdent string
-	if err := conn.QueryRow(ctx, `
-		SELECT (SELECT count(*) FROM pg_policy WHERE polrelid = `+rel+`),
-		       (SELECT count(*) FROM pg_trigger WHERE tgrelid = `+rel+` AND NOT tgisinternal),
-		       (SELECT relreplident::text FROM pg_class WHERE oid = `+rel+`)`, schema, table).Scan(&policies, &triggers, &replIdent); err != nil {
-		return snap, fmt.Errorf("read policies and triggers: %w", err)
-	}
-	if policies > 0 || triggers > 0 || replIdent != "d" {
-		slog.Warn("repair: the replaced table loses its row security policies, triggers and replica identity; restore them by hand",
-			"table", qualified, "policies", policies, "triggers", triggers, "replica_identity", replIdent)
-	}
 	return snap, nil
 }
 
@@ -387,6 +361,33 @@ func replaceWithRepairCopy(ctx context.Context, conn *pgxpool.Conn, schema, tabl
 	snap, err := readTableSnapshot(ctx, conn, schema, table)
 	if err != nil {
 		return snap, fmt.Errorf("repair of %s: %w", qualified, err)
+	}
+
+	grants, err := tableGrantStmts(ctx, conn, qualified)
+	if err != nil {
+		slog.Warn("repair: reading table grants failed; restoring the default OSM grants", "table", qualified, "error", err)
+		if schema == "public" {
+			grants = osmTableGrantStmts(table, conn.Conn().Config().Database)
+		} else {
+			grants = osmTableGrantStmts(qualified, conn.Conn().Config().Database)
+		}
+	}
+	snap.grants = grants
+
+	rel := `to_regclass(quote_ident($1) || '.' || quote_ident($2))`
+	// Properties the replacement does not carry over; none exist on the
+	// OSM tables today.
+	var policies, triggers int
+	var replIdent string
+	if err := conn.QueryRow(ctx, `
+		SELECT (SELECT count(*) FROM pg_policy WHERE polrelid = `+rel+`),
+		       (SELECT count(*) FROM pg_trigger WHERE tgrelid = `+rel+` AND NOT tgisinternal),
+		       (SELECT relreplident::text FROM pg_class WHERE oid = `+rel+`)`, schema, table).Scan(&policies, &triggers, &replIdent); err != nil {
+		return snap, fmt.Errorf("read policies and triggers: %w", err)
+	}
+	if policies > 0 || triggers > 0 || replIdent != "d" {
+		slog.Warn("repair: the replaced table loses its row security policies, triggers and replica identity; restore them by hand",
+			"table", qualified, "policies", policies, "triggers", triggers, "replica_identity", replIdent)
 	}
 
 	stmts := []string{

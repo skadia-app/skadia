@@ -207,37 +207,6 @@ func importRegionFromStaging(ctx context.Context, q querier, stagingSchema, regi
 		return fmt.Errorf("invalid staging schema name: %q", stagingSchema)
 	}
 
-	// getStagingColumns returns the intersection of columns in both staging and public schemas.
-	// Sequence-backed (nextval) and identity columns on public (e.g. public.osm_pois.id,
-	// public.osm_ways.way_id) are always excluded so PostgreSQL generates fresh PK/sequence values
-	// instead of copying non-unique osm2pgsql staging IDs (e.g. osm_pois type='any' node/way IDs).
-	// excludeCols provides explicit defense-in-depth exclusions (e.g. way_id on osm_ways).
-	getStagingColumns := func(table string, excludeCols ...string) ([]string, error) {
-		rows, err := q.Query(ctx, `
-			SELECT s.column_name
-			FROM information_schema.columns s
-			JOIN information_schema.columns p
-			  ON p.table_schema = 'public' AND p.table_name = s.table_name AND p.column_name = s.column_name
-			WHERE s.table_schema = $1 AND s.table_name = $2
-			  AND ($3::text[] IS NULL OR s.column_name != ALL($3))
-			  AND COALESCE(p.column_default, '') NOT LIKE 'nextval(%'
-			  AND p.is_identity = 'NO'
-			ORDER BY s.ordinal_position`, stagingSchema, table, excludeCols)
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
-		var cols []string
-		for rows.Next() {
-			var col string
-			if err := rows.Scan(&col); err != nil {
-				return nil, err
-			}
-			cols = append(cols, col)
-		}
-		return cols, rows.Err()
-	}
-
 	// === osm_ways: dynamic columns, ON CONFLICT to enforce unique osm_id ===
 	// Migration 000195 added a UNIQUE constraint on osm_id. Border ways from
 	// multi-region imports are resolved by keeping the latest import (DO UPDATE).
@@ -246,7 +215,7 @@ func importRegionFromStaging(ctx context.Context, q querier, stagingSchema, regi
 	// The outer ORDER BY geom restores the spatial order that the deduplication
 	// destroys: neighbouring ways share heap pages, so bounding-box and
 	// nearest-way reads touch fewer of them.
-	wayCols, err := getStagingColumns("osm_ways", "way_id")
+	wayCols, err := commonColumns(ctx, q, stagingSchema, "osm_ways")
 	if err != nil {
 		return fmt.Errorf("get way columns: %w", err)
 	}
@@ -265,15 +234,9 @@ func importRegionFromStaging(ctx context.Context, q querier, stagingSchema, regi
 
 		_, err = q.Exec(ctx, fmt.Sprintf(`
 			INSERT INTO public.osm_ways (%s, length_m)
-			SELECT %s, ST_Length(geom::geography)
-			FROM (
-				SELECT DISTINCT ON (osm_id) %s
-				FROM %s.osm_ways
-				ORDER BY osm_id, (highway = 'ferry') DESC, ctid DESC
-			) latest
-			ORDER BY geom
+			%s
 			ON CONFLICT (osm_id) DO UPDATE SET %s
-		`, colList, colList, colList, stagingSchema, onConflict))
+		`, colList, wayRows(stagingSchema, colList, false), onConflict))
 		if err != nil {
 			return fmt.Errorf("import osm_ways: %w", err)
 		}
@@ -281,16 +244,16 @@ func importRegionFromStaging(ctx context.Context, q querier, stagingSchema, regi
 		// Register region ownership in the junction table.
 		_, err = q.Exec(ctx, fmt.Sprintf(`
 			INSERT INTO public.osm_way_regions (osm_id, region_id)
-			SELECT DISTINCT osm_id, $1 FROM %s.osm_ways
+			%s
 			ON CONFLICT DO NOTHING
-		`, stagingSchema), regionID)
+		`, regionRows(stagingSchema, "osm_ways")), regionID)
 		if err != nil {
 			return fmt.Errorf("import osm_way_regions: %w", err)
 		}
 	}
 
 	// === osm_routes: dynamic columns, NO ON CONFLICT ===
-	routeCols, err := getStagingColumns("osm_routes")
+	routeCols, err := commonColumns(ctx, q, stagingSchema, "osm_routes")
 	if err != nil {
 		return fmt.Errorf("get route columns: %w", err)
 	}
@@ -298,17 +261,17 @@ func importRegionFromStaging(ctx context.Context, q querier, stagingSchema, regi
 		routeColList := strings.Join(routeCols, ", ")
 
 		_, err = q.Exec(ctx, fmt.Sprintf(`
-			INSERT INTO public.osm_routes (%s) SELECT %s FROM %s.osm_routes
-		`, routeColList, routeColList, stagingSchema))
+			INSERT INTO public.osm_routes (%s) %s
+		`, routeColList, routeRows(stagingSchema, routeColList)))
 		if err != nil {
 			return fmt.Errorf("import osm_routes: %w", err)
 		}
 
 		_, err = q.Exec(ctx, fmt.Sprintf(`
 			INSERT INTO public.osm_route_regions (osm_id, region_id)
-			SELECT DISTINCT osm_id, $1 FROM %s.osm_routes
+			%s
 			ON CONFLICT DO NOTHING
-		`, stagingSchema), regionID)
+		`, regionRows(stagingSchema, "osm_routes")), regionID)
 		if err != nil {
 			return fmt.Errorf("import osm_route_regions: %w", err)
 		}
@@ -317,7 +280,7 @@ func importRegionFromStaging(ctx context.Context, q querier, stagingSchema, regi
 	// [C2] osm_route_way_members: clean stale memberships for this region's routes,
 	// then re-insert current memberships from staging.
 	// Routes were just cleared and re-inserted above, so staging contains the authoritative set.
-	routeMemberCols, err := getStagingColumns("osm_route_way_members")
+	routeMemberCols, err := commonColumns(ctx, q, stagingSchema, "osm_route_way_members")
 	if err != nil {
 		return fmt.Errorf("get osm_route_way_members columns: %w", err)
 	}
@@ -353,15 +316,15 @@ func importRegionFromStaging(ctx context.Context, q querier, stagingSchema, regi
 		rmColList := strings.Join(routeMemberCols, ", ")
 		if _, err := q.Exec(ctx, fmt.Sprintf(`
 			INSERT INTO public.osm_route_way_members (%s)
-			SELECT DISTINCT %s FROM %s.osm_route_way_members
-		`, rmColList, rmColList, stagingSchema)); err != nil {
+			%s
+		`, rmColList, memberRows(stagingSchema, rmColList, false))); err != nil {
 			return fmt.Errorf("import osm_route_way_members: %w", err)
 		}
 	}
 
 	// === All other tables: dynamic columns + source_region ===
 	for _, table := range osmtables.Names(osmtables.SourceRegion) {
-		cols, err := getStagingColumns(table)
+		cols, err := commonColumns(ctx, q, stagingSchema, table)
 		if err != nil {
 			return fmt.Errorf("get %s columns: %w", table, err)
 		}
@@ -370,8 +333,8 @@ func importRegionFromStaging(ctx context.Context, q querier, stagingSchema, regi
 		}
 		cl := strings.Join(cols, ", ")
 		if _, err := q.Exec(ctx, fmt.Sprintf(
-			"INSERT INTO public.%s (%s, source_region) SELECT %s, $1 FROM %s.%s",
-			table, cl, cl, stagingSchema, table), regionID); err != nil {
+			"INSERT INTO public.%s (%s, source_region) %s",
+			table, cl, sourceRows(stagingSchema, table, cols, false)), regionID); err != nil {
 			return fmt.Errorf("import %s: %w", table, err)
 		}
 	}
