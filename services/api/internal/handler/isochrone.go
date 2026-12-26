@@ -154,11 +154,49 @@ func (h *Handler) Isochrone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	polygons, hullRing := isochroneBands(reachable, sortedMinutes, budget)
+
+	// ----- POI search -----
+	pois := make([]IsochronePOI, 0)
+
+	if len(req.POITypes) > 0 && hullRing != nil {
+		found, poiErr := h.queryPOIsInHull(r, hullRing, req.POITypes)
+		if poiErr != nil {
+			slog.Warn("isochrone: POI lookup failed",
+				"error", poiErr, "user_id", userID)
+		} else {
+			// Build spatial grid once; then estimate minutes per POI via
+			// 3×3 cell neighbourhood lookup instead of O(N) linear scan.
+			grid := buildReachableGrid(reachable)
+			for i := range found {
+				found[i].Minutes = estimatePOIMinutes(
+					found[i].Lat, found[i].Lng,
+					reachable, grid, budget, float64(maxMinutes),
+				)
+			}
+			pois = found
+		}
+	}
+
+	httputil.WriteJSON(w, http.StatusOK, IsochroneResponse{
+		Polygons:  polygons,
+		POIs:      pois,
+		Truncated: truncated,
+	})
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+// isochroneBands uses the displayed outer ring for the POI query, including any indentations.
+func isochroneBands(reachable []routing.ReachableNode, sortedMinutes []int, budget float32) ([]IsochronePolygon, orb.Ring) {
+	maxMinutes := sortedMinutes[0]
 	// ----- Build polygons per time band -----
 	polygons := make([]IsochronePolygon, 0, len(sortedMinutes))
-	var largestBandPoints []orb.Point // for POI bounding hull
+	var outer orb.Ring
 
-	for _, mins := range sortedMinutes {
+	for i, mins := range sortedMinutes {
 		// Proportional cost threshold for this band.
 		bandBudget := budget * (float32(mins) / float32(maxMinutes))
 
@@ -167,10 +205,6 @@ func (h *Handler) Isochrone(w http.ResponseWriter, r *http.Request) {
 			if rn.States[0].Cost <= bandBudget {
 				points = append(points, orb.Point{rn.Lon, rn.Lat})
 			}
-		}
-
-		if largestBandPoints == nil {
-			largestBandPoints = points // first iteration = largest band
 		}
 
 		if len(points) < 3 {
@@ -207,6 +241,9 @@ func (h *Handler) Isochrone(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
+		if i == 0 {
+			outer = ring
+		}
 		polygons = append(polygons, IsochronePolygon{
 			Minutes:  mins,
 			Geometry: gjBytes,
@@ -218,41 +255,8 @@ func (h *Handler) Isochrone(w http.ResponseWriter, r *http.Request) {
 		polygons[i], polygons[j] = polygons[j], polygons[i]
 	}
 
-	// ----- POI search -----
-	pois := make([]IsochronePOI, 0)
-
-	if len(req.POITypes) > 0 && len(largestBandPoints) >= 3 {
-		hullRing := routing.ConvexHull(largestBandPoints)
-		if hullRing != nil {
-			found, poiErr := h.queryPOIsInHull(r, hullRing, req.POITypes)
-			if poiErr != nil {
-				slog.Warn("isochrone: POI lookup failed",
-					"error", poiErr, "user_id", userID)
-			} else {
-				// Build spatial grid once; then estimate minutes per POI via
-				// 3×3 cell neighbourhood lookup instead of O(N) linear scan.
-				grid := buildReachableGrid(reachable)
-				for i := range found {
-					found[i].Minutes = estimatePOIMinutes(
-						found[i].Lat, found[i].Lng,
-						reachable, grid, budget, float64(maxMinutes),
-					)
-				}
-				pois = found
-			}
-		}
-	}
-
-	httputil.WriteJSON(w, http.StatusOK, IsochroneResponse{
-		Polygons:  polygons,
-		POIs:      pois,
-		Truncated: truncated,
-	})
+	return polygons, outer
 }
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 // isochroneSpeed returns the expected average speed (km/h) for a profile.
 func isochroneSpeed(profile string) float64 {
@@ -268,8 +272,8 @@ func isochroneSpeed(profile string) float64 {
 	}
 }
 
-// queryPOIsInHull queries osm_pois within the convex hull polygon, filtered
-// by the requested POI categories.
+// queryPOIsInHull finds places of the requested categories whose markers
+// fall within the outermost displayed time band.
 func (h *Handler) queryPOIsInHull(r *http.Request, hull orb.Ring, poiTypes []string) ([]IsochronePOI, error) {
 	poly := orb.Polygon{hull}
 	wkbBytes, err := wkb.Marshal(poly)
