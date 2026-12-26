@@ -611,7 +611,7 @@ export default function FusionPage() {
       {selectedSources.length >= 2 && (
         <SourcesProvider sources={sources}>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <MultiTrackMap height="16rem" showHeatmap={false} />
+            <MultiTrackMap height="16rem" />
             <StreamChartContainer chartHeight={140} />
           </div>
         </SourcesProvider>

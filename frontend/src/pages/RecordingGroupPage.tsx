@@ -466,7 +466,7 @@ export default function RecordingGroupPage() {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6 items-stretch">
           {/* Map — stretches to full grid row height */}
           <div className="h-full min-h-[288px]">
-            <MultiTrackMap height="100%" showHeatmap={false} />
+            <MultiTrackMap height="100%" />
           </div>
 
           {/* Stream chart — same height as map, maximize button in header */}
@@ -501,12 +501,7 @@ export default function RecordingGroupPage() {
             <div className="fixed inset-0 z-50 flex flex-col bg-black">
               {/* Map fills top */}
               <div className="relative flex-1 min-h-0">
-                <MultiTrackMap
-                  height="100%"
-                  className="!rounded-none !border-0"
-                  showHeatmap={false}
-                  onClose={closeFullscreen}
-                />
+                <MultiTrackMap height="100%" className="!rounded-none !border-0" onClose={closeFullscreen} />
               </div>
               {/* Chart strip at bottom */}
               <div className="flex-none bg-white/90 dark:bg-neutral-900/90 backdrop-blur-sm border-t border-neutral-200/50 dark:border-neutral-700/50">

@@ -8,21 +8,11 @@ import { applyMapStyle } from '@/lib/applyMapStyle'
 import * as maplibregl from '@/lib/maplibre'
 import type { LngLatLike } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
-import { useQuery } from '@tanstack/react-query'
-import { apiClient } from '@/api/client'
-import ColorPicker from '@/components/ColorPicker'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import { loadDefaultBaseStyle } from '@/lib/mapDefaults'
 import { MapLayerButtons } from '@/components/MapLayerGroups'
 import { MapCloseButton, MapToolbar } from '@/components/MapToolbar'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
-import {
-  addHeatmapLayers,
-  removeHeatmapLayers,
-  buildHeatmapTileUrl,
-  loadHeatmapColor,
-  saveHeatmapColor,
-} from '@/lib/mapHeatmap'
 import { getSourceLineStyle, type SourceLineStyle } from '@/lib/comparisonColors'
 import { useSources } from './SourcesContext'
 import { useComparisonStore } from './useComparisonStore'
@@ -31,7 +21,6 @@ import { useComparisonStore } from './useComparisonStore'
 
 interface MultiTrackMapProps {
   showStyleSwitcher?: boolean
-  showHeatmap?: boolean
   height?: string
   className?: string
   /** Set in full screen: shows a button that closes the map. */
@@ -42,7 +31,6 @@ interface MultiTrackMapProps {
 
 export default function MultiTrackMap({
   showStyleSwitcher = true,
-  showHeatmap: showHeatmapProp = true,
   height = '100%',
   className,
   onClose,
@@ -56,7 +44,6 @@ export default function MultiTrackMap({
   const hoverMarkersRef = useRef<maplibregl.Marker[]>([])
   const pendingCameraRestoreRef = useRef<{ center: LngLatLike; zoom: number } | null>(null)
   const visibleSourcesRef = useRef(visibleSources)
-  const [styleVersion, setStyleVersion] = useState(0)
 
   const [baseStyle, setBaseStyle] = useState<string>(loadDefaultBaseStyle)
   const {
@@ -73,16 +60,6 @@ export default function MultiTrackMap({
   resolvedStyleKeyRef.current = resolvedStyleKey
   const hasStyle = resolvedStyle !== null
   const appliedStyleKeyRef = useRef<string | null>(null)
-  const [showHeatmapState, setShowHeatmapState] = useState(false)
-  const [heatmapColor, setHeatmapColor] = useState<string>(loadHeatmapColor)
-
-  const { data: meData } = useQuery({
-    queryKey: ['me'],
-    queryFn: () => apiClient<{ user_id: string }>('/me'),
-    staleTime: Infinity,
-  })
-  const userId = meData?.user_id ?? ''
-
   // Keep ref in sync
   useEffect(() => {
     visibleSourcesRef.current = visibleSources
@@ -118,7 +95,6 @@ export default function MultiTrackMap({
         pendingCameraRestoreRef.current = null
       }
       visibleSourcesRef.current.forEach((src, idx) => addTrackLayer(map, src.id, src.color, buildCoords(src), idx))
-      setStyleVersion(v => v + 1)
     })
 
     return () => {
@@ -142,18 +118,6 @@ export default function MultiTrackMap({
       }
     })
   }, [resolvedStyle, resolvedStyleKey])
-
-  // ── Heatmap ─────────────────────────────────────────────────────────────────
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || styleVersion === 0) return
-    removeHeatmapLayers(map)
-    if (showHeatmapState && userId) {
-      const firstLayerId =
-        visibleSourcesRef.current.length > 0 ? `track-line-${visibleSourcesRef.current[0].id}` : undefined
-      addHeatmapLayers(map, buildHeatmapTileUrl(userId), heatmapColor, firstLayerId)
-    }
-  }, [showHeatmapState, heatmapColor, styleVersion, userId])
 
   // ── Track updates ───────────────────────────────────────────────────────────
   useEffect(() => {
@@ -222,11 +186,6 @@ export default function MultiTrackMap({
     })
   }, [hoverPoints])
 
-  const handleHeatmapColorChange = (hex: string) => {
-    setHeatmapColor(hex)
-    saveHeatmapColor(hex)
-  }
-
   const hasData = visibleSources.some(s => (s.streams?.length ?? 0) > 0)
 
   return (
@@ -236,30 +195,9 @@ export default function MultiTrackMap({
     >
       <div ref={containerRef} className="w-full h-full" />
 
-      {/* Style switcher + heatmap */}
       {showStyleSwitcher && (
         <MapToolbar buttons={onClose ? 1 : 0}>
           <MapLayerButtons layers={base} selectedKey={selectedKey} onSelect={setBaseStyle} />
-          {showHeatmapProp && (
-            <div className="flex items-center gap-1 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm rounded-lg shadow-md px-2 py-1">
-              <button
-                onClick={() => setShowHeatmapState(v => !v)}
-                title={showHeatmapState ? t('comparisonCharts.hideHeatmap') : t('comparisonCharts.showHeatmap')}
-                className={[
-                  'flex items-center gap-1.5 text-xs font-medium rounded-md px-1.5 py-0.5 transition-colors cursor-pointer',
-                  showHeatmapState
-                    ? 'text-accent-DEFAULT'
-                    : 'text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white',
-                ].join(' ')}
-              >
-                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M12 2C8.5 6 6 9 6 13a6 6 0 0012 0c0-2.5-1-4.5-2.5-6.5C14.5 8.5 13.5 10 13 12c-.5-1.5-.5-3 0-5.5C12.5 5 12.2 3.5 12 2z" />
-                </svg>
-                {t('comparisonCharts.heatmap')}
-              </button>
-              {showHeatmapState && <ColorPicker value={heatmapColor} onChange={handleHeatmapColorChange} />}
-            </div>
-          )}
         </MapToolbar>
       )}
       {onClose && <MapCloseButton title={t('workshopOperations.recordingGroup.closeEsc')} onClose={onClose} />}

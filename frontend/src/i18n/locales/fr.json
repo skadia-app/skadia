@@ -10883,9 +10883,6 @@
     "noTimeSeriesData": "Aucune donnée de série temporelle disponible",
     "selectedRangeStats": "Statistiques pour la plage sélectionnée",
     "loadingGpsData": "Chargement des données GPS…",
-    "showHeatmap": "Afficher la heatmap",
-    "hideHeatmap": "Masquer la heatmap",
-    "heatmap": "Heatmap",
     "metrics": {
       "heartRate": "Fréquence cardiaque",
       "power": "Power",
