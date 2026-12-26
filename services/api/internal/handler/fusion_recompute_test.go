@@ -175,19 +175,30 @@ func (g *fuGate) wait() string {
 	}
 }
 
+// interruptFusionCleanup makes the process of the next merge end before it
+// recomputes anything. Call the result with the merged activity: it waits for
+// that end. postCommitFusionCleanup then runs the work in the test itself.
+func interruptFusionCleanup(t *testing.T) func(mergedID string) {
+	gate := fuHold(t, "step")
+	return func(mergedID string) {
+		t.Helper()
+		if held := gate.wait(); held != mergedID {
+			t.Fatalf("held %s, merged %s", held, mergedID)
+		}
+		cancelFusionCleanup(mergedID)
+		gate.resume <- errors.New("the process ended")
+		shutdown.Reset()
+		streamRecomputeFaultHook = nil
+	}
+}
+
 // merge merges the recordings in a process that ends before it recomputes
 // anything. The queue row and what the merge itself stored are left.
 func (e *fuEnv) merge(req FusionMergeRequest) string {
 	e.t.Helper()
-	gate := fuHold(e.t, "step")
+	interrupt := interruptFusionCleanup(e.t)
 	id := e.startMerge(req)
-	if held := gate.wait(); held != id {
-		e.t.Fatalf("held %s, merged %s", held, id)
-	}
-	cancelFusionCleanup(id)
-	gate.resume <- errors.New("the process ended")
-	shutdown.Reset()
-	streamRecomputeFaultHook = nil
+	interrupt(id)
 	return id
 }
 
