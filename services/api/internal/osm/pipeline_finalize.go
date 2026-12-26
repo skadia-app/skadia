@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+
+	"github.com/skadia-app/skadia/services/api/internal/osm/osmtables"
 )
 
 // finalizeRegionImport refreshes statistics and derived geometry state.
@@ -13,26 +15,24 @@ func (p *Pipeline) finalizeRegionImport(ctx context.Context, regionID string, re
 	// [I4] Without ANALYZE the query planner uses stale statistics -> bad query plans
 	reporter.SetPhase("analyze")
 	reporter.SetProgress(0)
-	analyzeTables := []string{
-		"osm_ways", "osm_pois", "osm_forests", "osm_boundaries", "osm_landuse",
-		"osm_railways", "osm_waterways", "osm_waters", "osm_glaciers",
-		"osm_wetlands", "osm_pistes", "osm_piste_areas", "osm_lifts",
-		"osm_routes", "osm_way_regions", "osm_route_regions", "osm_route_way_members",
-	}
-	for i, table := range analyzeTables {
-		if _, err := p.Pool.Exec(ctx, "ANALYZE "+table); err != nil {
-			slog.Warn("osm import: analyze failed", "table", table, "error", err)
+	tables := osmtables.All()
+	for i, table := range tables {
+		if _, err := p.Pool.Exec(ctx, "ANALYZE "+table.Name); err != nil {
+			slog.Warn("osm import: analyze failed", "table", table.Name, "error", err)
 		}
 		reporter.SetProgress(int64(i + 1))
 	}
 
 	// Validate polygon geometries once instead of during each enrichment join.
 	slog.Info("osm import: validating polygon geometries")
-	for _, table := range []string{"osm_forests", "osm_boundaries", "osm_landuse", "osm_waters", "osm_wetlands", "osm_glaciers", "osm_piste_areas"} {
+	for _, table := range tables {
+		if !table.ValidateArea {
+			continue
+		}
 		_, err := p.Pool.Exec(ctx, fmt.Sprintf(
-			"UPDATE %s SET geom = ST_MakeValid(geom) WHERE NOT ST_IsValid(geom) AND source_region = $1", table), regionID)
+			"UPDATE %s SET geom = ST_MakeValid(geom) WHERE NOT ST_IsValid(geom) AND source_region = $1", table.Name), regionID)
 		if err != nil {
-			slog.Warn("osm import: ST_MakeValid failed (non-fatal)", "table", table, "error", err)
+			slog.Warn("osm import: ST_MakeValid failed (non-fatal)", "table", table.Name, "error", err)
 		}
 	}
 

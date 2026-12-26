@@ -12,6 +12,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
+	"github.com/skadia-app/skadia/services/api/internal/osm/osmtables"
 )
 
 // adoptTestTx returns a transaction that is rolled back when the test ends,
@@ -360,5 +361,40 @@ func TestAdopt_SkipsScanWhenAdopted(t *testing.T) {
 	res, err := Adopt(ctx, tx, AdoptEnv{Dirs: d})
 	if err != nil || !res.Already {
 		t.Fatalf("adopted installation = %+v %v", res, err)
+	}
+}
+
+// Older schemas may have a different set of source_region columns.
+// As before, route ownership alone does not count as map data here.
+func TestRegionHasRowsLegacySchema(t *testing.T) {
+	tx := adoptTestTx(t)
+	ctx := t.Context()
+	for _, stmt := range []string{
+		"ALTER TABLE osm_forests RENAME COLUMN source_region TO old_region",
+		"CREATE TABLE public.osm_legacy_feature (source_region text)",
+		"INSERT INTO public.osm_legacy_feature VALUES ('legacy')",
+		"INSERT INTO osm_route_regions (osm_id, region_id) VALUES (710001, 'routes-only')",
+	} {
+		if _, err := tx.Exec(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tables, err := sourceRegionTables(ctx, tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantTables := slices.DeleteFunc(osmtables.Names(osmtables.SourceRegion), func(name string) bool {
+		return name == "osm_forests"
+	})
+	wantTables = append(wantTables, "osm_legacy_feature")
+	if !slices.Equal(tables, wantTables) {
+		t.Errorf("region tables = %v, want %v", tables, wantTables)
+	}
+	insertWayRegion(t, tx, "ways-only", 710002)
+	insertPOI(t, tx, "points", 710003, 1, 1)
+	for id, want := range map[string]bool{"points": true, "ways-only": true, "legacy": true, "routes-only": false, "empty": false} {
+		if got, err := regionHasRows(ctx, tx, tables, id); err != nil || got != want {
+			t.Errorf("regionHasRows(%q) = %v, %v, want %v", id, got, err, want)
+		}
 	}
 }

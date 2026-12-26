@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/osm"
+	"github.com/skadia-app/skadia/services/api/internal/osm/osmtables"
 )
 
 // AdoptionVersion is the value recorded in geodata.adopted: the version of
@@ -377,7 +378,9 @@ func readLegacyRegions(ctx context.Context, q Querier) ([]legacyRegion, error) {
 	return out, rows.Err()
 }
 
-// sourceRegionTables lists the public tables with a source_region column.
+// sourceRegionTables checks the import tables first. Older installations
+// can lack a source_region column or still have one on a legacy table.
+// Keep those differences for adoption, removal and the storage summary.
 func sourceRegionTables(ctx context.Context, q Querier) ([]string, error) {
 	rows, err := q.Query(ctx, `
 		SELECT c.table_name FROM information_schema.columns c
@@ -387,16 +390,19 @@ func sourceRegionTables(ctx context.Context, q Querier) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list region tables: %w", err)
 	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
-			return nil, err
-		}
-		out = append(out, n)
+	present, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("list region tables: %w", err)
 	}
-	return out, rows.Err()
+	var tables []string
+	for _, name := range osmtables.Names(osmtables.SourceRegion) {
+		if i := slices.Index(present, name); i >= 0 {
+			tables = append(tables, name)
+			present = slices.Delete(present, i, i+1)
+		}
+	}
+	// Retain additional legacy tables after the current import tables.
+	return append(tables, present...), nil
 }
 
 // regionHasRows reports whether any source_region table or osm_way_regions

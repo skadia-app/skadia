@@ -120,6 +120,27 @@ func (r *jobReporter) SetMessageCode(code string, params map[string]any) {
 	}
 }
 
+type osmStatusCounts struct {
+	ways, lifts, pistes, pisteAreas, waterways, forests       int64
+	glaciers, wetlands, routes, boundaries, landuse, railways int64
+}
+
+type osmTableCount struct {
+	table string
+	ptr   *int64
+}
+
+func (c *osmStatusCounts) tables() []osmTableCount {
+	return []osmTableCount{
+		{"osm_ways", &c.ways}, {"osm_lifts", &c.lifts}, {"osm_pistes", &c.pistes},
+		{"osm_piste_areas", &c.pisteAreas},
+		{"osm_waterways", &c.waterways}, {"osm_forests", &c.forests},
+		{"osm_glaciers", &c.glaciers}, {"osm_wetlands", &c.wetlands},
+		{"osm_routes", &c.routes}, {"osm_boundaries", &c.boundaries},
+		{"osm_landuse", &c.landuse}, {"osm_railways", &c.railways},
+	}
+}
+
 // GetOSMStatus returns counts from OSM tables.
 // GET /api/v1/admin/osm-status
 func (h *Handler) GetOSMStatus(w http.ResponseWriter, r *http.Request) {
@@ -143,20 +164,8 @@ func (h *Handler) GetOSMStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Non-POI table counts (approximate via pg_class.reltuples — instant, no sequential scan)
-	var ways, lifts, pistes, pisteAreas, waterways, forests, glaciers, wetlands, routes, boundaries, landuse, railways int64
-	type tableCount struct {
-		table string
-		ptr   *int64
-	}
-	approxCounts := []tableCount{
-		{"osm_ways", &ways}, {"osm_lifts", &lifts}, {"osm_pistes", &pistes},
-		{"osm_piste_areas", &pisteAreas},
-		{"osm_waterways", &waterways}, {"osm_forests", &forests},
-		{"osm_glaciers", &glaciers}, {"osm_wetlands", &wetlands},
-		{"osm_routes", &routes}, {"osm_boundaries", &boundaries},
-		{"osm_landuse", &landuse}, {"osm_railways", &railways},
-	}
-	for _, tc := range approxCounts {
+	var counts osmStatusCounts
+	for _, tc := range counts.tables() {
 		if err := h.DB.Pool.QueryRow(ctx,
 			`SELECT COALESCE(reltuples, 0)::bigint FROM pg_class WHERE relname = $1`,
 			tc.table).Scan(tc.ptr); err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -164,21 +173,21 @@ func (h *Handler) GetOSMStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	hasData := len(categories) > 0 || ways > 0 || lifts > 0 || routes > 0
+	hasData := len(categories) > 0 || counts.ways > 0 || counts.lifts > 0 || counts.routes > 0
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"categories": categories,
-		"ways":       ways,
-		"lifts":      lifts,
-		"pistes":     pistes + pisteAreas,
-		"waterways":  waterways,
-		"forests":    forests,
-		"glaciers":   glaciers,
-		"wetlands":   wetlands,
-		"routes":     routes,
-		"boundaries": boundaries,
-		"landuse":    landuse,
-		"railways":   railways,
+		"ways":       counts.ways,
+		"lifts":      counts.lifts,
+		"pistes":     counts.pistes + counts.pisteAreas,
+		"waterways":  counts.waterways,
+		"forests":    counts.forests,
+		"glaciers":   counts.glaciers,
+		"wetlands":   counts.wetlands,
+		"routes":     counts.routes,
+		"boundaries": counts.boundaries,
+		"landuse":    counts.landuse,
+		"railways":   counts.railways,
 		"has_data":   hasData,
 		// Legacy fields
 		"summits":     categories["summit"],
@@ -248,6 +257,16 @@ func (h *Handler) GetOSMRegionStatus(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"regions": regions})
 }
 
+var osmDiskTables = []string{
+	"osm_pois", "osm_ways", "osm_lifts", "osm_waterways", "osm_waters",
+	"osm_forests", "osm_glaciers", "osm_wetlands", "osm_boundaries",
+	"osm_pistes", "osm_piste_areas", "osm_routes", "osm_import_regions",
+	"osm_landuse", "osm_railways",
+	"enrichment.raster_tiles",
+	// Importer staging tables may still be present after an import.
+	"planet_osm_ways", "planet_osm_nodes", "planet_osm_rels",
+}
+
 // GetOSMDiskUsage returns estimated disk usage of OSM tables.
 // Uses direct query instead of view for robustness (view may not exist or have permission issues).
 // GET /api/v1/admin/osm-disk-usage
@@ -255,17 +274,6 @@ func (h *Handler) GetOSMDiskUsage(w http.ResponseWriter, r *http.Request) {
 	if !h.requireFeatureConfigured(w, r, capabilities.KeyOSMImport) {
 		return
 	}
-	// Bekannte OSM-Tabellen direkt abfragen — vermeidet Abhängigkeit auf osm_disk_usage View
-	osmTables := []string{
-		"osm_pois", "osm_ways", "osm_lifts", "osm_waterways", "osm_waters",
-		"osm_forests", "osm_glaciers", "osm_wetlands", "osm_boundaries",
-		"osm_pistes", "osm_piste_areas", "osm_routes", "osm_import_regions",
-		"osm_landuse", "osm_railways",
-		"enrichment.raster_tiles",
-		// osm2pgsql-interne Staging-Tabellen (während und nach Import vorhanden)
-		"planet_osm_ways", "planet_osm_nodes", "planet_osm_rels",
-	}
-
 	type tableSize struct {
 		Tablename  string `json:"tablename"`
 		TotalBytes int64  `json:"total_bytes"`
@@ -273,7 +281,7 @@ func (h *Handler) GetOSMDiskUsage(w http.ResponseWriter, r *http.Request) {
 	var tables []tableSize
 	var totalBytes int64
 
-	for _, tbl := range osmTables {
+	for _, tbl := range osmDiskTables {
 		var size int64
 		err := h.DB.Pool.QueryRow(r.Context(),
 			`SELECT COALESCE(pg_total_relation_size($1::regclass), 0)`, tbl).Scan(&size)

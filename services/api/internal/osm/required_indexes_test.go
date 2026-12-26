@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/osm/osmtest"
 )
 
 var (
@@ -601,4 +604,17 @@ func TestEnsureRequiredIndexes_PinsSearchPath(t *testing.T) {
 	if path != "pg_catalog" {
 		t.Errorf("pooled connection search_path = %q, want pg_catalog", path)
 	}
+}
+
+func TestRequiredIndexesCoverImportTables(t *testing.T) {
+	tables := map[string]bool{}
+	for _, index := range requiredIndexes {
+		switch index.Table {
+		case "osm_country_boundary_edges", "osm_country_boundary_cells":
+			// Derived country lookups, built after the merge.
+		default:
+			tables[index.Table] = true
+		}
+	}
+	osmtest.CheckImportTables(t, slices.Collect(maps.Keys(tables)))
 }
