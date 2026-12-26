@@ -407,6 +407,7 @@ func processBatch(
 
 	var wg sync.WaitGroup
 	var batchErrors atomic.Int64
+	var names localNames
 	for range workers {
 		wg.Go(func() {
 			for rec := range ch {
@@ -414,7 +415,7 @@ func processBatch(
 					return
 				}
 				if err := migrateFile(ctx, pool, rec, source, target, targetName,
-					bucketFn, basePath, renderer, store); err != nil {
+					bucketFn, basePath, renderer, store, &names); err != nil {
 					slog.Error("migrate-storage: file failed",
 						"id", rec.ID, "path", rec.StoragePath, "error", err)
 					atomic.AddInt64(totalErrors, 1)
@@ -438,6 +439,16 @@ func processBatch(
 	return nil
 }
 
+// localNames keeps the workers of a migration from choosing the same free name
+// in local storage. The registry shows that a name is taken only once the file
+// is registered, and the disk only once it is written.
+type localNames struct{ owners sync.Map }
+
+func (n *localNames) take(path, fileID string) bool {
+	owner, _ := n.owners.LoadOrStore(path, fileID)
+	return owner == fileID
+}
+
 // migrateFile copies one file from source to target and updates user_files.
 func migrateFile(
 	ctx context.Context,
@@ -449,6 +460,7 @@ func migrateFile(
 	basePath string,
 	renderer *SchemaRenderer,
 	store *settings.SettingsStore,
+	names *localNames,
 ) error {
 	srcOpts := migrBucketOpts(bucketFn, rec.FileType)
 	if rec.FileHash == "" {
@@ -466,7 +478,7 @@ func migrateFile(
 	}
 
 	if targetName == "local" {
-		targetPath, err = resolveMigrateLocalTargetPath(ctx, pool, target, rec.ID, targetName, targetPath, targetOpts, rec.FileHash)
+		targetPath, err = resolveMigrateLocalTargetPath(ctx, pool, target, rec.ID, targetName, targetPath, targetOpts, rec.FileHash, names)
 		if err != nil {
 			return err
 		}
@@ -667,6 +679,7 @@ func validateDryRunFiles(
 	}
 	defer rows.Close()
 
+	var names localNames
 	for rows.Next() {
 		var rec migrateRecord
 		var parentType string
@@ -699,7 +712,7 @@ func validateDryRunFiles(
 			return fmt.Errorf("dry-run: compute target path for file %s: %w", rec.ID, err)
 		}
 		if targetName == "local" {
-			if _, err := resolveMigrateLocalTargetPath(ctx, pool, target, rec.ID, targetName, targetPath, targetOpts, rec.FileHash); err != nil {
+			if _, err := resolveMigrateLocalTargetPath(ctx, pool, target, rec.ID, targetName, targetPath, targetOpts, rec.FileHash, &names); err != nil {
 				return fmt.Errorf("dry-run: resolve local target path for file %s: %w", rec.ID, err)
 			}
 			continue
@@ -926,7 +939,7 @@ func verifyExistingMigrateTarget(ctx context.Context, target StorageBackend, tar
 	return nil
 }
 
-func resolveMigrateLocalTargetPath(ctx context.Context, pool *pgxpool.Pool, target StorageBackend, currentID, targetName, initialPath string, opts *BackendOpts, expectedHash string) (string, error) {
+func resolveMigrateLocalTargetPath(ctx context.Context, pool *pgxpool.Pool, target StorageBackend, currentID, targetName, initialPath string, opts *BackendOpts, expectedHash string, names *localNames) (string, error) {
 	for attempt := range 1000 {
 		candidate := numberedName(initialPath, attempt)
 
@@ -941,13 +954,9 @@ func resolveMigrateLocalTargetPath(ctx context.Context, pool *pgxpool.Pool, targ
 		if err != nil {
 			return "", fmt.Errorf("check local target %q: %w", candidate, err)
 		}
-		if !exists {
+		usable := !exists || verifyExistingMigrateTarget(ctx, target, candidate, opts, expectedHash) == nil
+		if usable && names.take(candidate, currentID) {
 			return candidate, nil
-		}
-		if expectedHash != "" {
-			if err := verifyExistingMigrateTarget(ctx, target, candidate, opts, expectedHash); err == nil {
-				return candidate, nil
-			}
 		}
 	}
 	return "", fmt.Errorf("exhausted local target collision candidates for %q", initialPath)

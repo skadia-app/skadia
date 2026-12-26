@@ -190,7 +190,7 @@ func TestMigrateFileFailsIfDeclaredSidecarCannotBeCopied(t *testing.T) {
 	}
 	rec.ID = insertMigrateUserFile(t, pool, userID, rec)
 
-	err := migrateFile(ctx, pool, rec, source, target, "s3", func(string) string { return "" }, targetDir, nil, nil)
+	err := migrateFile(ctx, pool, rec, source, target, "s3", func(string) string { return "" }, targetDir, nil, nil, new(localNames))
 	if err == nil {
 		t.Fatal("migrateFile succeeded without copying declared sidecar")
 	}
@@ -318,7 +318,7 @@ func TestMigrateFileRejectsExistingTargetHashMismatch(t *testing.T) {
 		t.Fatalf("write target file: %v", err)
 	}
 
-	err := migrateFile(ctx, pool, rec, source, target, "s3", func(string) string { return "" }, targetDir, nil, nil)
+	err := migrateFile(ctx, pool, rec, source, target, "s3", func(string) string { return "" }, targetDir, nil, nil, new(localNames))
 	if err == nil {
 		t.Fatal("migrateFile accepted existing target with mismatched hash")
 	}
@@ -380,7 +380,7 @@ func TestMigrateFileDoesNotDeleteTargetClaimedDuringDBRace(t *testing.T) {
 		})
 	}
 
-	err := migrateFile(ctx, pool, rec, source, target, "s3", func(string) string { return "" }, targetDir, nil, nil)
+	err := migrateFile(ctx, pool, rec, source, target, "s3", func(string) string { return "" }, targetDir, nil, nil, new(localNames))
 	if err == nil {
 		t.Fatal("migrateFile succeeded despite target path being claimed during DB update")
 	}
@@ -429,7 +429,7 @@ func TestMigrateFileHashesSourceBeforeS3PathWhenFileHashMissing(t *testing.T) {
 	}
 	rec.ID = insertMigrateUserFile(t, pool, userID, rec)
 
-	if err := migrateFile(ctx, pool, rec, source, target, "s3", func(string) string { return "" }, targetDir, nil, nil); err != nil {
+	if err := migrateFile(ctx, pool, rec, source, target, "s3", func(string) string { return "" }, targetDir, nil, nil, new(localNames)); err != nil {
 		t.Fatalf("migrateFile: %v", err)
 	}
 
@@ -624,7 +624,7 @@ func TestMigrateFileResolvesLocalPhysicalTargetCollision(t *testing.T) {
 	}
 	rec.ID = insertMigrateUserFile(t, pool, userID, rec)
 
-	if err := migrateFile(ctx, pool, rec, source, target, "local", func(string) string { return "" }, targetDir, nil, nil); err != nil {
+	if err := migrateFile(ctx, pool, rec, source, target, "local", func(string) string { return "" }, targetDir, nil, nil, new(localNames)); err != nil {
 		t.Fatalf("migrateFile: %v", err)
 	}
 
@@ -676,7 +676,7 @@ func TestMigrateFileUsesStreamingTargetWhenAvailable(t *testing.T) {
 	}
 	rec.ID = insertMigrateUserFile(t, pool, userID, rec)
 
-	if err := migrateFile(ctx, pool, rec, source, target, "s3", func(string) string { return "" }, target.BasePath(), nil, nil); err != nil {
+	if err := migrateFile(ctx, pool, rec, source, target, "s3", func(string) string { return "" }, target.BasePath(), nil, nil, new(localNames)); err != nil {
 		t.Fatalf("migrateFile: %v", err)
 	}
 	if !target.usedStream {
@@ -1019,6 +1019,58 @@ func TestRunMigrateStorageKeepsIdenticalFilesApart(t *testing.T) {
 		paths[path] = true
 		if got := readAllAndClose(t, mustReadBackend(t, target, path)); !bytes.Equal(got, content) {
 			t.Errorf("content at %q = %q", path, got)
+		}
+	}
+}
+
+// Files of one activity get the same name in local storage. Workers that look
+// for a free one at the same time must neither replace the file of another
+// worker nor stop the move.
+func TestRunMigrateStorageToLocalKeepsFilesApart(t *testing.T) {
+	pool := testdb.Open(t)
+	userID := createShadowFSTestUser(t, pool)
+	source, target := NewLocalBackend(t.TempDir()), NewLocalBackend(t.TempDir())
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM system_flags WHERE key = 'maintenance_mode'`)
+	})
+	var activityID string
+	if err := pool.QueryRow(t.Context(), `INSERT INTO activities (user_id, sport_type, started_at)
+		VALUES ($1, 'cycling', NOW()) RETURNING id::text`, userID).Scan(&activityID); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]byte{}
+	for i := range 40 {
+		// Different photos of the activity, then equal files without an item.
+		rec := migrateRecord{FileType: "media", FileName: "photo.jpg", ParentType: "activity", ParentID: &activityID}
+		content := fmt.Appendf(nil, "photo %d", i)
+		if i >= 20 {
+			rec.ParentType, rec.ParentID = "", nil
+			content = []byte("same content")
+		}
+		rec.StoragePath, rec.StorageBackend, rec.ContentType = fmt.Sprintf("source/%d.jpg", i), "s3", "image/jpeg"
+		rec.SizeBytes, rec.FileHash = int64(len(content)), migrateTestSHA256Hex(content)
+		if _, _, err := source.Write(t.Context(), rec.StoragePath, bytes.NewReader(content), rec.ContentType, false, nil); err != nil {
+			t.Fatal(err)
+		}
+		want[insertMigrateUserFile(t, pool, userID, rec)] = content
+	}
+
+	if err := runMigrateStorage(t.Context(), pool, source, target, "local", func(string) string { return "" },
+		target.BasePath(), NewSchemaRenderer(), nil, false, 100, 8, false, migrateScope{userID: userID}); err != nil {
+		t.Error(err)
+	}
+
+	for id, content := range want {
+		var backend, path string
+		if err := pool.QueryRow(t.Context(), `SELECT storage_backend, storage_path FROM user_files WHERE id = $1`, id).Scan(&backend, &path); err != nil {
+			t.Fatal(err)
+		}
+		if backend != "local" {
+			t.Errorf("file %s stayed in %s", id, backend)
+			continue
+		}
+		if got := readAllAndClose(t, mustReadBackend(t, target, path)); !bytes.Equal(got, content) {
+			t.Errorf("content at %q = %q, want %q", path, got, content)
 		}
 	}
 }
