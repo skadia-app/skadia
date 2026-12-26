@@ -244,40 +244,74 @@ type FusionCandidateInsert struct {
 	TimeDiffSec    float64
 }
 
-// GetAllFusionCandidatePairs returns the pairs of fusion_candidates for a user
-// that can be grouped automatically, ordered by overlap_percent DESC. Pairs the
-// user dismissed are left out, also those with the result of a merge for one of
-// its sources (dismissedPairs).
-func (db *DB) GetAllFusionCandidatePairs(ctx context.Context, userID string) ([]model.PairData, error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT activity_id_a, activity_id_b, overlap_percent, field_richness_a, field_richness_b, time_diff_sec
-		FROM fusion_candidates
-		WHERE user_id = $1
-		  AND dismissed_at IS NULL
-		ORDER BY overlap_percent DESC`,
-		userID,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("get all fusion candidate pairs: %w", err)
-	}
-	defer rows.Close()
+// RecordingMatchRules apply the same settings and pending comparisons
+// when finding groups and when checking their current members under lock.
+type RecordingMatchRules struct {
+	threshold     float64
+	timeWindowMin int
+	unsettled     map[fusionPairKey]bool
+}
 
+// NewRecordingMatchRules takes the settings the pass has read. The time window
+// decided which pairs it compared.
+func NewRecordingMatchRules(threshold float64, timeWindowMin int, unsettled []FusionPair) RecordingMatchRules {
+	rules := RecordingMatchRules{threshold: threshold, timeWindowMin: timeWindowMin, unsettled: make(map[fusionPairKey]bool, len(unsettled))}
+	for _, p := range unsettled {
+		rules.unsettled[p.key()] = true
+	}
+	return rules
+}
+
+// current reports whether the user still has the settings of the pass.
+func (r RecordingMatchRules) current(s *model.ImportSettings) bool {
+	return float64(s.GPSDuplicateThreshold) == r.threshold && s.FusionTimeWindowMin == r.timeWindowMin
+}
+
+// GetAllFusionCandidatePairs returns the pairs eligible for automatic grouping.
+// The queue still offers partial recordings for a manual decision.
+func (db *DB) GetAllFusionCandidatePairs(ctx context.Context, userID string, rules RecordingMatchRules) ([]model.PairData, error) {
+	return rules.pairs(ctx, db.Pool, userID, nil)
+}
+
+// On an out-and-back route a single leg can cover the entire track. Require
+// comparable positive distances as well as mutual coverage. A non-nil subset
+// limits the final check to the proposed group and holds the matches until commit.
+func (r RecordingMatchRules) pairs(ctx context.Context, q Querier, userID string, subset []string) ([]model.PairData, error) {
+	query := `
+		SELECT fc.activity_id_a, fc.activity_id_b, fc.overlap_percent
+		  FROM fusion_candidates fc
+		  JOIN activities a ON a.id = fc.activity_id_a AND a.user_id = $1::text::uuid
+		  JOIN activities b ON b.id = fc.activity_id_b AND b.user_id = a.user_id
+		 WHERE fc.user_id = $1 AND fc.dismissed_at IS NULL
+		   AND fc.overlap_percent >= $2
+		   AND a.distance_m > 0 AND b.distance_m > 0
+		   AND GREATEST(a.distance_m, b.distance_m) < 'Infinity'::float8
+		   AND LEAST(a.distance_m, b.distance_m) * 100 >= GREATEST(a.distance_m, b.distance_m) * $2`
+	args := []any{userID, r.threshold}
+	if subset != nil {
+		query += ` AND fc.activity_id_a = ANY($3::uuid[]) AND fc.activity_id_b = ANY($3::uuid[])
+			ORDER BY fc.activity_id_a, fc.activity_id_b FOR SHARE`
+		args = append(args, subset)
+	}
+	rows, err := q.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("load matching recordings: %w", err)
+	}
 	var pairs []model.PairData
-	for rows.Next() {
-		var p model.PairData
-		if err := rows.Scan(&p.ActivityIDA, &p.ActivityIDB, &p.OverlapPercent, &p.FieldRichnessA, &p.FieldRichnessB, &p.TimeDiffSec); err != nil {
-			return nil, fmt.Errorf("scan fusion candidate pair: %w", err)
+	var ids []string
+	var p model.PairData
+	_, err = pgx.ForEachRow(rows, []any{&p.ActivityIDA, &p.ActivityIDB, &p.OverlapPercent}, func() error {
+		if !r.unsettled[fusionPairKey{p.ActivityIDA, p.ActivityIDB}] {
+			pairs = append(pairs, p)
+			ids = append(ids, p.ActivityIDA, p.ActivityIDB)
 		}
-		pairs = append(pairs, p)
+		return nil
+	})
+	if err != nil || len(pairs) == 0 {
+		return nil, err
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate fusion candidate pairs: %w", err)
-	}
-	ids := make([]string, 0, 2*len(pairs))
-	for _, p := range pairs {
-		ids = append(ids, p.ActivityIDA, p.ActivityIDB)
-	}
-	dismissed, err := dismissedPairs(ctx, db.Pool, userID, ids)
+	// A dismissal of a merge source also applies to the result.
+	dismissed, err := dismissedPairs(ctx, q, userID, ids)
 	if err != nil {
 		return nil, err
 	}

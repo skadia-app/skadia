@@ -7,7 +7,21 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
+
+var matchingShort = primaryRuleActivity{spanS: 3600, distanceM: 145000, richness: 6}
+
+// seedRecordingMatches gives the proposed set complete pair evidence.
+func seedRecordingMatches(t *testing.T, db *DB, userID string, ids ...string) {
+	t.Helper()
+	if _, err := db.Pool.Exec(t.Context(), `
+		INSERT INTO fusion_candidates (user_id, activity_id_a, activity_id_b, overlap_percent, field_richness_a, field_richness_b)
+		SELECT $1, a, b, 99, 1, 1 FROM unnest($2::uuid[]) a CROSS JOIN unnest($2::uuid[]) b WHERE a < b`, userID, ids); err != nil {
+		t.Fatal(err)
+	}
+}
 
 // holdFusionLock keeps the fusion lock of the user as a running merge does.
 func holdFusionLock(t *testing.T, db *DB, userID string) pgx.Tx {
@@ -31,7 +45,7 @@ type groupMatchingResult struct {
 func startGroupMatching(ctx context.Context, db *DB, userID string, sets [][]string) <-chan groupMatchingResult {
 	done := make(chan groupMatchingResult, 1)
 	go func() {
-		changed, err := db.GroupMatchingRecordings(ctx, userID, sets)
+		changed, err := db.GroupMatchingRecordings(ctx, userID, sets, NewRecordingMatchRules(75, model.DefaultFusionTimeWindowMin, nil))
 		done <- groupMatchingResult{changed, err}
 	}()
 	return done
@@ -53,13 +67,17 @@ func TestGroupMatchingRecordings_WaitsAndChecksAgain(t *testing.T) {
 	ctx := t.Context()
 	userID := insertGroupRefreshTestUser(t, db)
 	pair := func() []string {
-		return []string{insertPrimaryRuleActivity(t, db, userID, shortRich), insertPrimaryRuleActivity(t, db, userID, longPoor)}
+		return []string{insertPrimaryRuleActivity(t, db, userID, matchingShort), insertPrimaryRuleActivity(t, db, userID, longPoor)}
 	}
 	merged, joined, deleted, dismissed, unchanged := pair(), pair(), pair(), pair(), pair()
 	result, partner := insertPrimaryRuleActivity(t, db, userID, longest), insertPrimaryRuleActivity(t, db, userID, longest)
 	// A set of three keeps the two that can still be grouped.
 	merged = append(merged, insertPrimaryRuleActivity(t, db, userID, longPoor))
 
+	seedRecordingMatches(t, db, userID, joined[0], joined[1], partner)
+	for _, set := range [][]string{merged, deleted, dismissed, unchanged} {
+		seedRecordingMatches(t, db, userID, set...)
+	}
 	tx := holdFusionLock(t, db, userID)
 	done := startGroupMatching(ctx, db, userID, [][]string{merged, joined, deleted, dismissed, unchanged})
 	assertGroupMatchingWaits(t, done)
@@ -75,10 +93,7 @@ func TestGroupMatchingRecordings_WaitsAndChecksAgain(t *testing.T) {
 	if _, err := tx.Exec(ctx, `DELETE FROM activities WHERE id = $1`, deleted[0]); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO fusion_candidates
-		(user_id, activity_id_a, activity_id_b, overlap_percent, field_richness_a, field_richness_b, dismissed_at)
-		VALUES ($1, LEAST($2::uuid, $3::uuid), GREATEST($2::uuid, $3::uuid), 99, 1, 1, NOW())`,
-		userID, dismissed[0], dismissed[1]); err != nil {
+	if err := DismissFusionCandidates(ctx, tx, userID, dismissed); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -117,7 +132,7 @@ func TestGroupMatchingRecordings_WaitsAndChecksAgain(t *testing.T) {
 	}
 
 	// Nothing is left to do for the same sets.
-	if changed, err := db.GroupMatchingRecordings(ctx, userID, [][]string{merged[1:], joined, unchanged}); err != nil || changed != 0 {
+	if changed, err := db.GroupMatchingRecordings(ctx, userID, [][]string{merged[1:], joined, unchanged}, NewRecordingMatchRules(75, model.DefaultFusionTimeWindowMin, nil)); err != nil || changed != 0 {
 		t.Errorf("second run: changed = %d, err %v", changed, err)
 	}
 }
@@ -126,7 +141,8 @@ func TestGroupMatchingRecordings_WaitsAndChecksAgain(t *testing.T) {
 func TestGroupMatchingRecordings_RepeatsAfterDeadlock(t *testing.T) {
 	db := primaryChoiceTestDB(t)
 	userID := insertGroupRefreshTestUser(t, db)
-	set := []string{insertPrimaryRuleActivity(t, db, userID, shortRich), insertPrimaryRuleActivity(t, db, userID, longPoor)}
+	set := []string{insertPrimaryRuleActivity(t, db, userID, matchingShort), insertPrimaryRuleActivity(t, db, userID, longPoor)}
+	seedRecordingMatches(t, db, userID, set...)
 	exec := func(ctx context.Context, sql string) {
 		t.Helper()
 		if _, err := db.Pool.Exec(ctx, sql); err != nil {
@@ -148,7 +164,7 @@ func TestGroupMatchingRecordings_RepeatsAfterDeadlock(t *testing.T) {
 		END $$`)
 	exec(t.Context(), `CREATE TRIGGER test_deadlock_once BEFORE INSERT ON recording_groups
 		FOR EACH ROW EXECUTE FUNCTION test_deadlock_once()`)
-	if changed, err := db.GroupMatchingRecordings(t.Context(), userID, [][]string{set}); err != nil || changed != 1 {
+	if changed, err := db.GroupMatchingRecordings(t.Context(), userID, [][]string{set}, NewRecordingMatchRules(75, model.DefaultFusionTimeWindowMin, nil)); err != nil || changed != 1 {
 		t.Errorf("changed = %d, err %v; want the group after a second attempt", changed, err)
 	}
 }
@@ -156,7 +172,7 @@ func TestGroupMatchingRecordings_RepeatsAfterDeadlock(t *testing.T) {
 func TestGroupMatchingRecordings_StopsWithContext(t *testing.T) {
 	db := primaryChoiceTestDB(t)
 	userID := insertGroupRefreshTestUser(t, db)
-	set := []string{insertPrimaryRuleActivity(t, db, userID, shortRich), insertPrimaryRuleActivity(t, db, userID, longPoor)}
+	set := []string{insertPrimaryRuleActivity(t, db, userID, matchingShort), insertPrimaryRuleActivity(t, db, userID, longPoor)}
 	holdFusionLock(t, db, userID)
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -178,8 +194,74 @@ func TestGroupMatchingRecordings_StopsWithContext(t *testing.T) {
 func TestGroupMatchingRecordings_OtherUser(t *testing.T) {
 	db := primaryChoiceTestDB(t)
 	userID, other := insertGroupRefreshTestUser(t, db), insertGroupRefreshTestUser(t, db)
-	set := []string{insertPrimaryRuleActivity(t, db, userID, shortRich), insertPrimaryRuleActivity(t, db, other, longPoor)}
-	if changed, err := db.GroupMatchingRecordings(t.Context(), userID, [][]string{set}); err != nil || changed != 0 {
+	set := []string{insertPrimaryRuleActivity(t, db, userID, matchingShort), insertPrimaryRuleActivity(t, db, other, longPoor)}
+	seedRecordingMatches(t, db, userID, set...)
+	if changed, err := db.GroupMatchingRecordings(t.Context(), userID, [][]string{set}, NewRecordingMatchRules(75, model.DefaultFusionTimeWindowMin, nil)); err != nil || changed != 0 {
 		t.Errorf("changed = %d, err %v; want nothing grouped", changed, err)
+	}
+}
+
+// A manual group can gain another member between finding the pairs and
+// acquiring the lock. Check each addition against that member independently.
+func TestGroupMatchingRecordings_NewPeerDuringWait(t *testing.T) {
+	db := primaryChoiceTestDB(t)
+	ctx := t.Context()
+	userID := insertGroupRefreshTestUser(t, db)
+	record := func() string { return insertPrimaryRuleActivity(t, db, userID, longPoor) }
+	a, b, c, d := record(), record(), record(), record()
+	seedRecordingMatches(t, db, userID, a, c, d)
+	seedRecordingMatches(t, db, userID, b, d)
+
+	tx := holdFusionLock(t, db, userID)
+	done := startGroupMatching(ctx, db, userID, [][]string{{a, c, d}})
+	assertGroupMatchingWaits(t, done)
+	groupID, err := createRecordingGroupTx(ctx, tx, userID, []string{a, b}, a, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r := <-done; r.err != nil || r.changed != 1 {
+		t.Fatalf("want one group extended, got %+v", r)
+	}
+	groups, err := db.GetRecordingGroupsForActivities(ctx, []string{c, d})
+	if err != nil || groups[c] != nil || groups[d] == nil || groups[d].ID != groupID {
+		t.Fatalf("only D should join the manual group: %v, err %v", groups, err)
+	}
+}
+
+func TestGroupMatchingRecordings_SettingsChangedWhileWaiting(t *testing.T) {
+	db := primaryChoiceTestDB(t)
+	for name, change := range map[string]func(*model.ImportSettings){
+		"GPS threshold": func(s *model.ImportSettings) { s.GPSDuplicateThreshold = 90 },
+		"time window":   func(s *model.ImportSettings) { s.FusionTimeWindowMin = 5 },
+	} {
+		t.Run(name, func(t *testing.T) { testGroupMatchingSettingsChange(t, db, change) })
+	}
+}
+
+func testGroupMatchingSettingsChange(t *testing.T, db *DB, change func(*model.ImportSettings)) {
+	t.Helper()
+	ctx := t.Context()
+	userID := insertGroupRefreshTestUser(t, db)
+	set := []string{insertPrimaryRuleActivity(t, db, userID, longPoor), insertPrimaryRuleActivity(t, db, userID, longest)}
+	seedRecordingMatches(t, db, userID, set...)
+	tx := holdFusionLock(t, db, userID)
+	done := startGroupMatching(ctx, db, userID, [][]string{set})
+	assertGroupMatchingWaits(t, done)
+	settings, err := db.GetImportSettings(ctx, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change(settings)
+	if err := db.UpdateImportSettings(ctx, userID, settings); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r := <-done; r.err != nil || r.changed != 0 {
+		t.Fatalf("the old settings must not group this pair: %+v", r)
 	}
 }
