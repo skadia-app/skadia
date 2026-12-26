@@ -40,7 +40,10 @@
     "untitled": "Untitled"
   },
   "app": {
-    "importingActivity": "Importing activity..."
+    "importLinkTitle": "Import a file from a link?",
+    "importLinkMessage": "Skadia will download the file from the link and import it into your account. Continue only if you trust the source.",
+    "invalidImportLink": "Invalid import link",
+    "importingFile": "Importing file…"
   },
   "devicePages": {
     "recorders": "Recording devices",

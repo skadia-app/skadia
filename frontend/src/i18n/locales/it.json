@@ -40,7 +40,10 @@
     "untitled": "Senza titolo"
   },
   "app": {
-    "importingActivity": "Importazione attività..."
+    "importLinkTitle": "Importare un file da un link?",
+    "importLinkMessage": "Skadia scaricherà il file dal link e lo importerà nel tuo account. Continua solo se ti fidi della fonte.",
+    "invalidImportLink": "Link di importazione non valido",
+    "importingFile": "Importazione del file in corso…"
   },
   "devicePages": {
     "recorders": "Dispositivi di registrazione",

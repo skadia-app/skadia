@@ -1,7 +1,8 @@
 import '@testing-library/jest-dom/vitest'
-import { render, screen } from '@testing-library/react'
-import { MemoryRouter, Outlet, useLocation } from 'react-router-dom'
-import { describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { StrictMode } from 'react'
+import { Link, MemoryRouter, Outlet, useLocation } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '@/App'
 import { ApiError } from '@/api/client'
 
@@ -10,6 +11,7 @@ vi.mock('@/api/client', async importOriginal => ({
   ...(await importOriginal<typeof import('@/api/client')>()),
   apiClient,
 }))
+vi.mock('@/pages/ActivityDetailPage', () => ({ default: () => <div>Activity</div> }))
 vi.mock('@/pages/DashboardPage', () => ({ default: () => <div>Dashboard</div> }))
 
 vi.mock('@/lib/theme', () => ({ ThemeProvider: ({ children }: { children: React.ReactNode }) => children }))
@@ -50,10 +52,88 @@ function renderAppAt(path: string) {
   )
 }
 
+const source = 'https://example.invalid/private?part=a+b&other=%2F#private'
+const importPath = '/import/url?' + new URLSearchParams({ url: source })
+const confirmImport = () => screen.getByRole('button', { name: 'Importieren' })
+
 describe('legacy import routes', () => {
+  beforeEach(() => {
+    apiClient.mockReset()
+    addToast.mockClear()
+  })
+
+  it('waits for confirmation across renders and leaves without importing on cancel', async () => {
+    apiClient.mockResolvedValue({})
+    const app = () => (
+      <StrictMode>
+        <MemoryRouter initialEntries={[importPath]}>
+          <App />
+        </MemoryRouter>
+      </StrictMode>
+    )
+    const view = render(app())
+    view.rerender(app())
+    expect(apiClient).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog')).toHaveTextContent('https://example.invalid')
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('private')
+    fireEvent.click(screen.getByRole('button', { name: 'Abbrechen' }))
+    await screen.findByText('Dashboard')
+    expect(addToast).not.toHaveBeenCalled()
+    expect(apiClient).not.toHaveBeenCalled()
+  })
+
+  it('imports only the confirmed URL once and ignores stale results after navigation', async () => {
+    let finishFirst!: () => void
+    const first = new Promise<void>(resolve => {
+      finishFirst = resolve
+    })
+    apiClient.mockReturnValueOnce(first).mockResolvedValueOnce({ activity: { id: 'test' } })
+    const next = 'https://example.invalid/next'
+    render(
+      <MemoryRouter initialEntries={[importPath]}>
+        <Link to={'/import/url?' + new URLSearchParams({ url: next })}>Next</Link>
+        <App />
+      </MemoryRouter>,
+    )
+    fireEvent.click(confirmImport())
+    const pending = screen.getByRole('button', { name: 'Datei wird importiert …' })
+    expect(pending).toBeDisabled()
+    fireEvent.click(pending)
+    expect(apiClient).toHaveBeenCalledWith(
+      '/import/from-url',
+      expect.objectContaining({ method: 'POST', body: { url: source } }),
+    )
+    fireEvent.click(screen.getByText('Next'))
+    await act(async () => finishFirst())
+    expect(apiClient).toHaveBeenCalledTimes(1)
+    fireEvent.click(confirmImport())
+    await screen.findByText('Activity')
+    expect(apiClient).toHaveBeenCalledTimes(2)
+    expect(apiClient).toHaveBeenLastCalledWith(
+      '/import/from-url',
+      expect.objectContaining({ method: 'POST', body: { url: next } }),
+    )
+  })
+
+  it.each([
+    '',
+    '?url=',
+    '?url=file:///private',
+    '?url=https://example.invalid/%25zz',
+    '?url=https://example.invalid/%00',
+    '?url=https://example.invalid&url=https://example.invalid',
+  ])('leaves invalid or ambiguous links without importing (%s)', async search => {
+    renderAppAt('/import/url' + search)
+    await screen.findByText('Dashboard')
+    expect(addToast).toHaveBeenCalledTimes(1)
+    expect(addToast).toHaveBeenCalledWith({ type: 'error', title: 'Ungültiger Importlink', duration: 0 })
+    expect(apiClient).not.toHaveBeenCalled()
+  })
+
   it('reports a URL import failure without showing the URL or provider response', async () => {
     apiClient.mockRejectedValueOnce(new ApiError(400, 'private response', { detail: 'network request failed' }))
-    renderAppAt('/import/url?url=https%3A%2F%2Fexample.invalid%2Fprivate.fit')
+    renderAppAt(importPath)
+    fireEvent.click(confirmImport())
     await screen.findByText('Dashboard')
     expect(addToast).toHaveBeenCalledWith({
       type: 'error',

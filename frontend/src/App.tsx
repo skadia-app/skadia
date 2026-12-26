@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useEffectEvent } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Routes, Route, Navigate, useNavigate, useSearchParams, useLocation } from 'react-router-dom'
 import { apiClient } from '@/api/client'
@@ -8,6 +8,7 @@ import { GlobalSportSettingsProvider } from '@/lib/globalSportSettings'
 import { importReasonLabel, importRequestReason } from '@/lib/importDiagnostics'
 import { ToastProvider, useToast } from '@/lib/toast'
 import { ModalProvider } from '@/lib/modal'
+import ConfirmModal from '@/components/ConfirmModal'
 import Layout from '@/components/Layout'
 import AuthGuard from '@/components/AuthGuard'
 import { AdminGuard } from '@/components/AdminGuard'
@@ -75,47 +76,82 @@ const WorkoutDetailPage = lazy(() => import('@/pages/WorkoutDetailPage'))
 const RecordingGroupPage = lazy(() => import('@/pages/RecordingGroupPage'))
 const PersonalRecordsTab = lazy(() => import('@/pages/analytics/PersonalRecordsTab'))
 
-function ImportRedirect() {
+function InvalidImportLink() {
   const { t } = useTranslation()
-  const [searchParams] = useSearchParams()
-  const navigate = useNavigate()
-  const url = searchParams.get('url')
   const { addToast } = useToast()
-  const showError = useEffectEvent((error: unknown) => {
-    addToast({
-      type: 'error',
-      title: t('importsPage.log.importFailed'),
-      message: importReasonLabel(importRequestReason(error), t),
-      duration: 0,
-    })
-  })
-
+  const reported = useRef(false)
   useEffect(() => {
-    if (!url) {
-      navigate('/')
-      return
+    if (reported.current) return
+    reported.current = true
+    addToast({ type: 'error', title: t('app.invalidImportLink'), duration: 0 })
+  }, [addToast, t])
+  return <Navigate to="/" replace />
+}
+
+function ImportRedirect() {
+  const [params] = useSearchParams()
+  const url = params.get('url')
+  if (
+    params.size !== 1 ||
+    !url ||
+    !/^https?:\/\/[^/?#]/i.test(url) ||
+    /[\s\\\p{Cc}]|%(?![\da-f]{2})/iu.test(url) ||
+    !URL.canParse(url)
+  ) {
+    return <InvalidImportLink />
+  }
+  const source = new URL(url)
+  if (source.username || source.password || source.port === '0') return <InvalidImportLink />
+  return <ImportConfirmation key={url} url={url} origin={source.origin} />
+}
+
+function ImportConfirmation({ url, origin }: { url: string; origin: string }) {
+  const { t } = useTranslation()
+  const navigate = useNavigate()
+  const { addToast } = useToast()
+  const [pending, setPending] = useState(false)
+  const request = useRef<AbortController | null>(null)
+  useEffect(() => () => request.current?.abort(), [])
+
+  async function confirmImport() {
+    if (request.current) return
+    const controller = new AbortController()
+    request.current = controller
+    setPending(true)
+    try {
+      const result = await apiClient<{ activity?: { id: string } }>('/import/from-url', {
+        method: 'POST',
+        body: { url },
+        signal: controller.signal,
+      })
+      if (controller.signal.aborted) return
+      navigate(result?.activity?.id ? `/activities/${result.activity.id}` : '/', { replace: true })
+    } catch (error) {
+      if (controller.signal.aborted) return
+      addToast({
+        type: 'error',
+        title: t('importsPage.log.importFailed'),
+        message: importReasonLabel(importRequestReason(error), t),
+        duration: 0,
+      })
+      navigate('/', { replace: true })
     }
-    apiClient<{ activity?: { id: string } }>('/import/from-url', {
-      method: 'POST',
-      body: { url },
-    })
-      .then(result => {
-        if (result?.activity?.id) {
-          navigate(`/activities/${result.activity.id}`)
-        } else {
-          navigate('/')
-        }
-      })
-      .catch(error => {
-        showError(error)
-        navigate('/')
-      })
-  }, [url, navigate])
+  }
 
   return (
-    <div className="flex items-center justify-center h-64">
-      <p className="text-neutral-500">{t('app.importingActivity')}</p>
-    </div>
+    <ConfirmModal
+      title={t('app.importLinkTitle')}
+      message={t('app.importLinkMessage')}
+      confirmLabel={pending ? t('app.importingFile') : t('importsPage.steps.import')}
+      confirmClass="bg-accent-DEFAULT hover:bg-accent-600"
+      isPending={pending}
+      onConfirm={confirmImport}
+      onClose={() => {
+        if (!request.current) navigate('/', { replace: true })
+      }}
+    >
+      <bdi className="block break-all text-sm font-medium">{origin}</bdi>
+    </ConfirmModal>
   )
 }
 
