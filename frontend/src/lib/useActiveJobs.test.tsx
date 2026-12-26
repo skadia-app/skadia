@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { act, render, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import ActiveJobsIndicator from '@/components/ActiveJobsIndicator'
@@ -234,7 +234,8 @@ describe('invalidateQueriesForCompletedJob', () => {
 
   it('invalidates segment lookups after visible segment recalculation jobs finish', async () => {
     const queryClient = new QueryClient()
-    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+    const keys = [['segment', 'segment-1'], ['segment-performances', 'segment-1'], ['segments']]
+    for (const key of keys) queryClient.setQueryData(key, {})
 
     invalidateQueriesForCompletedJob(
       queryClient,
@@ -244,9 +245,7 @@ describe('invalidateQueriesForCompletedJob', () => {
       }),
     )
 
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['segment', 'segment-1'] })
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['segment-performances', 'segment-1'] })
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['segments'] })
+    for (const key of keys) expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true)
   })
 
   it('invalidates fusion queue, recording groups, and notifications after fusion_queue_compute finishes', async () => {
@@ -715,6 +714,72 @@ describe('useActiveJobs job transitions', () => {
       expect(notification).not.toHaveBeenCalled()
     },
   )
+
+  describe.each(['segment_recompute', 'segment_recalculation'])('%s', job_type => {
+    it.each(['completed', 'failed'] as const)('refreshes open results when %s even between snapshots', async status => {
+      const job = makeJob({ job_type, entity_id: 'segment-1', status: 'running' })
+      const { push, queryClient } = await setupHook([])
+      const load = vi.fn(async () => 'new')
+      const { result } = renderHook(
+        () =>
+          useQuery({
+            queryKey: ['segment-leaderboard', job.entity_id, 'cycling'],
+            queryFn: load,
+            initialData: 'old',
+            staleTime: Infinity,
+          }),
+        { wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider> },
+      )
+      const keys = ['segment-performances', 'segment-prs', 'segment-prs-global-top', 'activity-segments']
+      for (const key of keys) queryClient.setQueryData([key, 'id'], {})
+      await push([{ ...job, status }])
+      await waitFor(() => expect(result.current.data).toBe('new'))
+      for (const key of keys) expect(queryClient.getQueryState([key, 'id'])?.isInvalidated).toBe(true)
+      expect(notification).not.toHaveBeenCalled()
+
+      const next = { ...job, id: 'next' }
+      await push([next, { ...next, id: 'parallel' }])
+      await push([
+        { ...next, status },
+        { ...next, id: 'parallel', status },
+      ])
+      await waitFor(() => expect(result.current.isFetching).toBe(false))
+      expect(load).toHaveBeenCalledTimes(2)
+    })
+
+    it('does not keep the answer of a first load that started before the run ended', async () => {
+      const { push, queryClient } = await setupHook([])
+      const answers: ((value: string) => void)[] = []
+      const { result } = renderHook(
+        () =>
+          useQuery({
+            queryKey: ['segment-performances', 'segment-1'],
+            queryFn: () => new Promise<string>(resolve => answers.push(resolve)),
+            staleTime: Infinity,
+          }),
+        { wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider> },
+      )
+      await waitFor(() => expect(answers).toHaveLength(1))
+      await push([makeJob({ job_type, entity_id: 'segment-1', status: 'completed' })])
+      await waitFor(() => expect(answers).toHaveLength(2))
+      answers[0]('old')
+      answers[1]('new')
+      await waitFor(() => expect(result.current.data).toBe('new'))
+    })
+
+    it('keeps results stale when a run ends during a reload nobody watches any more', async () => {
+      const { push, queryClient } = await setupHook([])
+      const queryKey = ['segment-performances', 'segment-1']
+      let answer!: (value: string) => void
+      queryClient.setQueryData(queryKey, 'old')
+      const load = queryClient.prefetchQuery({ queryKey, queryFn: () => new Promise<string>(r => (answer = r)) })
+      await push([makeJob({ job_type, entity_id: 'segment-1', status: 'completed' })])
+      answer('old')
+      await load
+      await waitFor(() => expect(queryClient.isFetching({ queryKey })).toBe(0))
+      expect(queryClient.getQueryState(queryKey)?.isInvalidated).toBe(true)
+    })
+  })
 
   it('jobs already completed at the first snapshot refresh nothing', async () => {
     const { invalidateSpy, push } = await setupHook([

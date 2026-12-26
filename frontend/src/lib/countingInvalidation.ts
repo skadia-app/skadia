@@ -5,20 +5,20 @@ import { invalidateGearReads } from '@/lib/queryKeys'
 import {
   ACTIVITY_LIST_QUERY_KEYS,
   CROSS_ACTIVITY_QUERY_KEYS,
+  invalidateSegmentResults,
   SEGMENT_RESULT_QUERY_KEYS,
 } from '@/lib/valueCheckInvalidation'
 
 /**
- * Everything that counts activities: lists, statistics, records, segment
- * ranks, summits, tiles, tags, devices and workouts. Gear is added by
- * `invalidateGearReads`. Which activities count changes when one is entered by
+ * Everything that counts activities: lists, statistics, records, summits,
+ * tiles, tags, devices and workouts. Segment results are added by
+ * `invalidateSegmentResults`, gear by `invalidateGearReads`. Which activities count changes when one is entered by
  * hand, excluded, deleted, grouped, merged or made the primary recording of its
  * group.
  */
 const COUNTED_ACTIVITY_KEYS: readonly string[] = [
   ...ACTIVITY_LIST_QUERY_KEYS,
   ...CROSS_ACTIVITY_QUERY_KEYS.filter(key => !SEGMENT_RESULT_QUERY_KEYS.includes(key)),
-  ...SEGMENT_RESULT_QUERY_KEYS,
   'recording-group',
   'recording-groups',
   'recording-groups-badge',
@@ -62,6 +62,7 @@ export function invalidateAfterCountingChange(qc: QueryClient): void {
   for (const key of COUNTED_ACTIVITY_KEYS) {
     qc.invalidateQueries({ queryKey: [key] })
   }
+  invalidateSegmentResults(qc)
   invalidateGearReads(qc)
 }
 

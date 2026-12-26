@@ -122,6 +122,10 @@ export function getJobTypeLabel(jobType: string): string {
   return i18n.t(`jobs.type.${labelKey}`)
 }
 
+export function isSegmentRecalculationJob(job: Pick<ActiveJob, 'job_type'>): boolean {
+  return job.job_type === 'segment_recompute' || job.job_type === 'segment_recalculation'
+}
+
 export function isRuleApplyJob(job: Pick<ActiveJob, 'job_type'>): boolean {
   return job.job_type === 'rule_apply' || job.job_type === 'apply_rules'
 }

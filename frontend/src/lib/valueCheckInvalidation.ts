@@ -161,7 +161,14 @@ export const SEGMENT_RESULT_QUERY_KEYS: readonly string[] = [
 /** Marks every cached segment detail, list, map, rank and time query stale. */
 export function invalidateSegmentResults(qc: QueryClient): void {
   for (const key of SEGMENT_RESULT_QUERY_KEYS) {
-    qc.invalidateQueries({ queryKey: [key] })
+    const filters = { queryKey: [key] }
+    if (qc.isFetching(filters) === 0) {
+      qc.invalidateQueries(filters)
+      continue
+    }
+    // The answer of a load that is still running may have been read before the
+    // change, and would count as fresh.
+    void qc.cancelQueries(filters).then(() => qc.invalidateQueries(filters))
   }
 }
 

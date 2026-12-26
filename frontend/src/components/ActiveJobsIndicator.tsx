@@ -18,6 +18,7 @@ import {
   getJobRowPhaseLabel,
   getJobStatusLabel,
   getJobTypeLabel,
+  isSegmentRecalculationJob,
 } from '@/lib/jobLabels'
 import { useActiveJobs, useActiveJobTransitions } from '@/lib/useActiveJobs'
 import type { ActiveJob } from '@/lib/useActiveJobs'
@@ -72,7 +73,7 @@ export function JobRow({ job, viewer }: { job: ActiveJob; viewer: JobViewer }) {
   const isDataImport =
     job.job_type === 'garmin_import' || job.job_type === 'strava_import' || job.job_type === 'komoot_import'
   const isGDPRImport = job.job_type === 'data_import'
-  const isSegmentRecalculation = job.job_type === 'segment_recompute' || job.job_type === 'segment_recalculation'
+  const isSegmentRecalculation = isSegmentRecalculationJob(job)
 
   const label = isSegmentRecalculation
     ? t('jobs.segmentEntity', { name: job.entity_name ?? t('jobs.segmentFallback') })
