@@ -283,6 +283,17 @@ local routable_highways = {
     motorway=true, motorway_link=true,
 }
 
+local function add_aerodrome(tags, results)
+    if (import_all or import_transport) and tags.aeroway == 'aerodrome' then
+        table.insert(results, {
+            category = 'aerodrome',
+            poi_type = 'aeroway',
+            subtype = tags['aerodrome:type'] or 'unknown',
+            extra_tags = build_tags(tags, {'iata','icao','operator','aerodrome:type'}),
+        })
+    end
+end
+
 -- ============================================================
 -- classify_poi: shared POI classification for nodes, ways, relations
 -- Returns a list of match tables: { {category, poi_type, subtype, ele_val, extra_tags}, ... }
@@ -293,8 +304,15 @@ local routable_highways = {
 -- Alle übrigen Kategorien → separate if-Blöcke, können mehrfach matchen
 -- ============================================================
 
-function classify_poi(tags)
+function classify_poi(tags, closed_way)
     local results = {}
+
+    -- Closed ways have always contributed an airfield even when area=no
+    -- or an exclusive POI category below suppresses other matches.
+    if closed_way then
+        add_aerodrome(tags, results)
+        if tags.area == 'no' then return results end
+    end
 
     -- Peaks (natural=peak/volcano) — no name required
     if (import_all or import_peaks) and
@@ -451,16 +469,8 @@ function classify_poi(tags)
         end
     end
 
-    -- Flughäfen/Flugplätze inkl. Segelflugplätze (als Node-POI)
-    if (import_all or import_transport) then
-        if tags.aeroway == 'aerodrome' then
-            table.insert(results, {
-                category = 'aerodrome',
-                poi_type = 'aeroway',
-                subtype  = tags['aerodrome:type'] or 'unknown',
-                extra_tags = build_tags(tags, {'iata','icao','operator','aerodrome:type'}),
-            })
-        end
+    if not closed_way then
+        add_aerodrome(tags, results)
     end
 
     -- Parking
@@ -907,9 +917,9 @@ function osm2pgsql.process_way(object)
         end
     end
 
-    -- POIs als geschlossene Ways (Gebäude, Flächen)
-    if object.is_closed and object.tags.area ~= 'no' then
-        local matches = classify_poi(object.tags)
+    -- Closed ways can contribute POI outlines.
+    if object.is_closed then
+        local matches = classify_poi(tags, true)
         if #matches > 0 then
             insert_poi_matches(matches, 'W', object.id, object.tags.name, object:as_polygon())
         end
@@ -936,22 +946,6 @@ function osm2pgsql.process_way(object)
                 name    = tags.name,
                 railway = tags.railway,
                 geom    = object:as_linestring(),
-            })
-        end
-    end
-
-    -- Flughäfen als Flächen (geschlossene Ways)
-    if (import_all or import_transport) then
-        if tags.aeroway == 'aerodrome' and object.is_closed then
-            tables.pois:insert({
-                osm_id   = object.id,
-                osm_type = 'W',
-                name     = tags.name,
-                category = 'aerodrome',
-                type     = 'aeroway',
-                subtype  = tags['aerodrome:type'] or 'unknown',
-                tags     = build_tags(tags, {'iata','icao','operator','aerodrome:type'}),
-                geom     = object:as_polygon(),
             })
         end
     end
