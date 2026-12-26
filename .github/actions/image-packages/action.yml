@@ -1,0 +1,25 @@
+name: Image package inventory
+description: Record installed packages and Debian candidates for the weekly version watch.
+inputs:
+  service:
+    description: Built service name
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Read the built image with fresh package lists
+      shell: bash
+      env:
+        SERVICE: ${{ inputs.service }}
+      run: |
+        docker run --rm --pull=never --user 0 --entrypoint /bin/sh -i "skadia-$SERVICE:ci" -s \
+          < "$GITHUB_ACTION_PATH/collect.sh" > "$RUNNER_TEMP/$SERVICE.txt"
+
+    - name: Keep the package inventory
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: debian-${{ inputs.service }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/${{ inputs.service }}.txt
+        if-no-files-found: error
+        retention-days: 10
+        overwrite: true

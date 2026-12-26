@@ -8,8 +8,8 @@ name: Version watch
 
 on:
   schedule:
-    # Weekly, after the Dependabot run of the day.
-    - cron: "47 6 * * 1"
+    # Tuesday leaves room for delays in Monday's scheduled image builds.
+    - cron: "47 6 * * 2"
   workflow_dispatch:
 
 permissions:
@@ -28,6 +28,7 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
+      actions: read # inventories from the scheduled image builds
       issues: write # create, edit and comment on the tracking issue
     steps:
       - name: Check out repository
@@ -36,7 +37,35 @@ jobs:
         with:
           persist-credentials: false
 
+      # Never substitute a previous build or a pull request artifact. Missing
+      # snapshots are reported as incomplete by the issue update below.
+      - name: Read the latest scheduled image inventories
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          days=2
+          if [[ "$EVENT" == workflow_dispatch ]]; then days=8; fi
+          cutoff=$(date -u -d "$days days ago" +%FT%TZ)
+          build=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/images.yml/runs?event=schedule&branch=main&per_page=1" \
+            | jq -er --arg cutoff "$cutoff" '.workflow_runs[0]
+                | select(.created_at >= $cutoff and .status == "completed")
+                | [.id, .run_attempt] | @tsv')
+          read -r run attempt <<< "$build"
+          [[ "$run" =~ ^[0-9]+$ && "$attempt" =~ ^[0-9]+$ ]]
+          echo "Reading inventories from Images run $run, attempt $attempt"
+          mkdir "$RUNNER_TEMP/packages"
+          for service in api ml; do
+            # A partial rerun may have no inventory for one of the images.
+            if ! gh run download "$run" -n "debian-$service-$attempt" -D "$RUNNER_TEMP/$service" ||
+               ! mv "$RUNNER_TEMP/$service/$service.txt" "$RUNNER_TEMP/packages/"; then
+              echo "::warning::Missing $service inventory for this build attempt"
+            fi
+          done
+
       - name: Update the tracking issue
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python3 scripts/version_watch.py --update-issue
+        run: python3 scripts/version_watch.py --update-issue --image-packages "$RUNNER_TEMP/packages"
