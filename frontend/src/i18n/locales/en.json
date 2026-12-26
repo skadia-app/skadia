@@ -12099,6 +12099,7 @@
       "groupBadge": "Group",
       "candidateMeta": "{{overlap}}% overlap · {{minutes}} min time difference",
       "merge": "Fuse",
+      "mergeGroups": "Yes, merge groups",
       "groupOnly": "Yes, group",
       "dismiss": "No, keep separate",
       "dismissTitle": "Do not suggest this pair again",
@@ -13334,6 +13335,19 @@
     },
     "ariaLabel": "Legend for {{title}}",
     "unscaled": "unscaled"
+  },
+  "groupMerge": {
+    "question": "Merge recording groups?",
+    "explanation": "All recordings will be kept. Only one will count. You cannot restore the two original groups later.",
+    "group": "Group {{number}}",
+    "loadFailed": "Could not load all recordings from both groups.",
+    "changed": "The recordings have changed. Check the updated list and confirm again.",
+    "hidden": "The primary recording would be hidden as a fusion source. Choose a different primary recording on the group page.",
+    "busy": "The groups are busy. Try again in a moment.",
+    "gone": "One group is no longer available.",
+    "failed": "Could not merge the groups. Try again.",
+    "success": "Groups merged",
+    "counts": "“{{name}}” now counts."
   },
   "fusionGroupContext": {
     "title": "Linked to group",

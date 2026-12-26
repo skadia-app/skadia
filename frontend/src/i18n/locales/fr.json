@@ -12099,6 +12099,7 @@
       "groupBadge": "Groupe",
       "candidateMeta": "{{overlap}} % de chevauchement · {{minutes}} min de différence",
       "merge": "Fusionner",
+      "mergeGroups": "Oui, réunir les groupes",
       "groupOnly": "Oui, grouper",
       "dismiss": "Non, laisser séparés",
       "dismissTitle": "Ne plus proposer cette paire",
@@ -13334,6 +13335,19 @@
     },
     "ariaLabel": "Légende pour {{title}}",
     "unscaled": "sans échelle"
+  },
+  "groupMerge": {
+    "question": "Réunir les groupes d’enregistrements ?",
+    "explanation": "Tous les enregistrements seront conservés. Un seul comptera. Tu ne pourras pas rétablir les deux groupes d’origine.",
+    "group": "Groupe {{number}}",
+    "loadFailed": "Impossible de charger tous les enregistrements des deux groupes.",
+    "changed": "Les enregistrements ont changé. Vérifie la nouvelle liste et confirme à nouveau.",
+    "hidden": "L’enregistrement primaire serait masqué car il est la source d’une fusion. Choisis un autre enregistrement primaire sur la page du groupe.",
+    "busy": "Les groupes ne peuvent pas être modifiés pour le moment. Réessaie dans un instant.",
+    "gone": "Un groupe n’est plus disponible.",
+    "failed": "Impossible de réunir les groupes. Réessaie.",
+    "success": "Groupes réunis",
+    "counts": "« {{name}} » compte désormais."
   },
   "fusionGroupContext": {
     "title": "Lié à un groupe",

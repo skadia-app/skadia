@@ -8,6 +8,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Added
 
+- You can combine two recording groups for the same trip. Review every recording before you confirm. All recordings stay available and only one counts. The new primary keeps the exclusions from both previous primary recordings, except for the heatmap exclusion of a virtual recording. The API accepts `POST /api/v1/recording-groups/{id}/merge` with `group_id` and the confirmed `activity_ids`.
 - Open the leaderboard from a segment or the segment list and choose a sport, period and direction. You can compare all versions or see your own times, including private rides. `GET /api/v1/segments/{id}/versions` now lists sports, public directions and your own counts for each comparison group.
 - The segment history shows when the course changed. Your best time, average and trend use only comparable times. Other rides stay visible and are marked in the list. `GET /api/v1/segments/{id}/versions` lists the periods and comparison groups, and `GET /api/v1/segments/{id}/performances` now returns `comparable` for each time.
 - Changes to your private zones update your tracks and heatmap in the background, including zones imported with your account. The job appears in the jobs list and starts again after a server restart. Renaming a zone or changing its color leaves the map alone.

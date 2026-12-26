@@ -12099,6 +12099,7 @@
       "groupBadge": "Gruppe",
       "candidateMeta": "{{overlap}}% Überlappung · {{minutes}} min Zeitdifferenz",
       "merge": "Fusionieren",
+      "mergeGroups": "Ja, zusammenlegen",
       "groupOnly": "Ja, gruppieren",
       "dismiss": "Nein, getrennt lassen",
       "dismissTitle": "Dieses Paar nicht mehr vorschlagen",
@@ -13334,6 +13335,19 @@
     },
     "ariaLabel": "Legende für {{title}}",
     "unscaled": "ohne Skala"
+  },
+  "groupMerge": {
+    "question": "Aufnahmegruppen zusammenlegen?",
+    "explanation": "Alle Aufnahmen bleiben erhalten. Danach zählt nur noch eine. Du kannst die beiden bisherigen Gruppen später nicht wiederherstellen.",
+    "group": "Gruppe {{number}}",
+    "loadFailed": "Die Aufnahmen beider Gruppen konnten nicht vollständig geladen werden.",
+    "changed": "Die Aufnahmen haben sich geändert. Prüfe die neue Liste und bestätige noch einmal.",
+    "hidden": "Die primäre Aufnahme wäre als Quelle einer Fusion verborgen. Wähle auf der Gruppenseite eine andere primäre Aufnahme.",
+    "busy": "Die Gruppen können gerade nicht geändert werden. Versuche es gleich noch einmal.",
+    "gone": "Eine Gruppe ist nicht mehr verfügbar.",
+    "failed": "Die Gruppen konnten nicht zusammengelegt werden. Versuche es noch einmal.",
+    "success": "Gruppen zusammengelegt",
+    "counts": "Jetzt zählt „{{name}}“."
   },
   "fusionGroupContext": {
     "title": "Mit Gruppe verknüpft",

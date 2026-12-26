@@ -76,3 +76,11 @@ export async function addGroupMember(groupId: string, activityId: string): Promi
     body: { activity_id: activityId },
   })
 }
+
+/** Keep the first group and confirm the exact set shown in the dialog. */
+export function mergeRecordingGroups(target: string, source: string, activityIds: string[]) {
+  return apiClient<Pick<RecordingGroup, 'id' | 'primary_activity_id'>>(`/recording-groups/${target}/merge`, {
+    method: 'POST',
+    body: { group_id: source, activity_ids: activityIds },
+  })
+}

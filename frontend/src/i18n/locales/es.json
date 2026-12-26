@@ -12099,6 +12099,7 @@
       "groupBadge": "Grupo",
       "candidateMeta": "{{overlap}}% de solapamiento · {{minutes}} min de diferencia",
       "merge": "Fusionar",
+      "mergeGroups": "Sí, unir grupos",
       "groupOnly": "Sí, agrupar",
       "dismiss": "No, dejar separadas",
       "dismissTitle": "No volver a sugerir este par",
@@ -13334,6 +13335,19 @@
     },
     "ariaLabel": "Leyenda de {{title}}",
     "unscaled": "sin escala"
+  },
+  "groupMerge": {
+    "question": "¿Unir los grupos de grabaciones?",
+    "explanation": "Se conservarán todas las grabaciones. Solo contará una. No podrás recuperar los dos grupos originales.",
+    "group": "Grupo {{number}}",
+    "loadFailed": "No se han podido cargar todas las grabaciones de los dos grupos.",
+    "changed": "Las grabaciones han cambiado. Revisa la nueva lista y vuelve a confirmar.",
+    "hidden": "La grabación primaria quedaría oculta porque es la fuente de una fusión. Elige otra grabación primaria en la página del grupo.",
+    "busy": "Ahora no se pueden modificar los grupos. Vuelve a intentarlo en unos instantes.",
+    "gone": "Un grupo ya no está disponible.",
+    "failed": "No se han podido unir los grupos. Inténtalo de nuevo.",
+    "success": "Grupos unidos",
+    "counts": "Ahora cuenta «{{name}}»."
   },
   "fusionGroupContext": {
     "title": "Vinculada a un grupo",

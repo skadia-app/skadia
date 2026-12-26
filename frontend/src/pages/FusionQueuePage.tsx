@@ -7,6 +7,7 @@ import { type RecordingGroup } from '@/api/types'
 import { getFusionQueue, rescanFusionQueue, type FusionQueueEntry, type FusionQueueResponse } from '@/api/importWizard'
 import { useToast } from '@/lib/toast'
 import DuplicateReviewPanel from '@/components/DuplicateReviewPanel'
+import MergeRecordingGroupsDialog from '@/components/fusion/MergeRecordingGroupsDialog'
 import FusionGroupContextDialog from '@/components/fusion/FusionGroupContextDialog'
 import { useGroupRecordings } from '@/components/fusion/useGroupRecordings'
 import { useKeepSeparate } from '@/components/fusion/useKeepSeparate'
@@ -14,12 +15,13 @@ import { invalidateOpenPairs } from '@/lib/fusionCacheInvalidation'
 import { fusionPairGroups } from '@/lib/fusionPairGroups'
 import { OPEN_PAIRS_LIMIT, openPairCountLabel } from '@/lib/openFusionPairs'
 import { fmtDateCompact, fmtNumber } from '@/lib/format'
-import { sportDetailLabel } from '@/lib/sportTaxonomy'
+import { sportConflictTupleLabel } from '@/lib/sportConflict'
 import { isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
 interface CandidateRowProps {
   c: FusionQueueEntry
+  onMergeGroups: (target: string, source: string) => void
   onKeepSeparate: (activityIdA: string, activityIdB: string) => void
   /** Shared by all rows: grouping one pair can settle others of the same trip. */
   grouping: ReturnType<typeof useGroupRecordings>
@@ -27,7 +29,7 @@ interface CandidateRowProps {
   locked: boolean
 }
 
-function CandidateRow({ c, onKeepSeparate, grouping, locked }: CandidateRowProps) {
+function CandidateRow({ c, onMergeGroups, onKeepSeparate, grouping, locked }: CandidateRowProps) {
   const { addToast } = useToast()
   const { t, i18n } = useTranslation()
   const { formatDistanceCompact } = useUnitFormatters()
@@ -46,6 +48,10 @@ function CandidateRow({ c, onKeepSeparate, grouping, locked }: CandidateRowProps
 
   // Neither activity in a group: a new one. One in a group: the other joins it.
   async function handleGroupOnly() {
+    if (pair.relation === 'different-groups') {
+      if (c.group_id_a && c.group_id_b) onMergeGroups(c.group_id_a, c.group_id_b)
+      return
+    }
     const grouped =
       pair.relation === 'one-grouped'
         ? await joinGroup(pair.groupId, pair.externalActivityId)
@@ -54,12 +60,7 @@ function CandidateRow({ c, onKeepSeparate, grouping, locked }: CandidateRowProps
   }
 
   function sportMeta(sportType: string, subType: string, isElectric: boolean, isIndoor: boolean, isVirtual: boolean) {
-    const modifiers = [
-      isElectric ? t('workshopOperations.activityModifiers.electric') : '',
-      isIndoor ? t('workshopOperations.activityModifiers.indoor') : '',
-      isVirtual ? t('workshopOperations.activityModifiers.virtual') : '',
-    ].filter(Boolean)
-    return [sportDetailLabel(sportType, subType || null, language), ...modifiers].join(' · ')
+    return sportConflictTupleLabel({ sportType, subType, isElectric, isIndoor, isVirtual }, language)
   }
 
   function handleFusionClick() {
@@ -126,16 +127,16 @@ function CandidateRow({ c, onKeepSeparate, grouping, locked }: CandidateRowProps
         {/* A pair within one group is settled; only an outdated list shows it. */}
         {pair.relation !== 'same-group' && (
           <div className="flex flex-wrap items-center gap-2 sm:flex-shrink-0">
-            {pair.relation !== 'different-groups' && (
-              <button
-                onClick={handleGroupOnly}
-                disabled={locked}
-                className="cursor-pointer px-3 py-1.5 text-xs font-medium rounded-lg bg-accent-DEFAULT text-white hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                title={t('fusionGroupContext.groupOnlyHint')}
-              >
-                {t('workshopOperations.fusionQueue.groupOnly')}
-              </button>
-            )}
+            <button
+              onClick={handleGroupOnly}
+              disabled={locked}
+              className="cursor-pointer px-3 py-1.5 text-xs font-medium rounded-lg bg-accent-DEFAULT text-white hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              title={pair.relation === 'different-groups' ? undefined : t('fusionGroupContext.groupOnlyHint')}
+            >
+              {pair.relation === 'different-groups'
+                ? t('workshopOperations.fusionQueue.mergeGroups')
+                : t('workshopOperations.fusionQueue.groupOnly')}
+            </button>
             <button
               onClick={() => onKeepSeparate(c.activity_id_a, c.activity_id_b)}
               disabled={locked}
@@ -185,7 +186,17 @@ export default function FusionQueuePage() {
   const { addToast } = useToast()
   const queryClient = useQueryClient()
   const grouping = useGroupRecordings()
+  const [merging, setMerging] = useState<{ target: string; source: string } | null>(null)
   const { isSaving, keepSeparate } = useKeepSeparate()
+  const pairsHeading = useRef<HTMLHeadingElement>(null)
+  const focusAfterMerge = useRef<'pair' | 'queue' | null>(null)
+  useEffect(() => {
+    if (merging || !focusAfterMerge.current) return
+    // The modal restores focus to its button. After a merge or a 404
+    // the pair may disappear even after the dialog has closed.
+    if (focusAfterMerge.current === 'queue' || document.activeElement === document.body) pairsHeading.current?.focus()
+    focusAfterMerge.current = null
+  }, [merging])
 
   const {
     data: groups,
@@ -275,7 +286,12 @@ export default function FusionQueuePage() {
         className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-5"
       >
         <div className="flex items-center justify-between gap-4">
-          <h2 id="open-pairs-heading" className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
+          <h2
+            ref={pairsHeading}
+            tabIndex={-1}
+            id="open-pairs-heading"
+            className="text-base font-semibold text-neutral-900 dark:text-neutral-100"
+          >
             {t('workshopOperations.fusionQueue.gpsSimilarityPairs')}{' '}
             {queueItems.length > 0 && (
               <span className="ml-1 text-sm font-normal text-neutral-500 dark:text-neutral-400">
@@ -308,6 +324,7 @@ export default function FusionQueuePage() {
                 c={c}
                 onKeepSeparate={keepSeparate}
                 grouping={grouping}
+                onMergeGroups={(target, source) => setMerging({ target, source })}
                 locked={grouping.isGrouping || isSaving}
               />
             ))}
@@ -335,6 +352,18 @@ export default function FusionQueuePage() {
           {t('workshopOperations.duplicateReview.refreshList')}
         </button>
       </div>
+
+      {merging && (
+        <MergeRecordingGroupsDialog
+          {...merging}
+          mergeGroups={grouping.mergeGroups}
+          locked={grouping.isGrouping || isSaving}
+          onClose={focus => {
+            focusAfterMerge.current = focus
+            setMerging(null)
+          }}
+        />
+      )}
     </div>
   )
 }
