@@ -73,6 +73,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
+- When a map feature is tagged as both a road and a ferry, importing both categories keeps the ferry.
 - On a segment page you choose one sport and one direction for your rides and the trend, and each choice shows how many times you have. Directions are called uphill and downhill if the segment has such an elevation profile, otherwise course direction and opposite direction. If your times cannot be loaded, the page says so and offers to try again.
 - The direction of a segment time now refers to the course as it is today, also for rides from before the segment was reversed. In the API this applies to `is_reverse`, as a filter and in the answers, of `GET /api/v1/segments/{id}/leaderboard`, `GET /api/v1/segments/{id}/performances`, `GET /api/v1/activities/{id}/segments` and the lists of personal and overall best times. The history of an activity on a segment keeps the direction on the version it names. `performances` also returns `leaderboard_sport_type`, and the segments of an activity return `segment_type`.
 - Reversing a segment switches its elevation profile between uphill and downhill, and the dialog says so beforehand. Lifts and flat or mixed segments keep theirs. Segments reversed before this update are not changed: if uphill and downhill are the wrong way round there, change the elevation profile by hand. After reversing or saving a segment, its times and lists reload at once.

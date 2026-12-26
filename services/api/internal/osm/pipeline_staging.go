@@ -240,9 +240,8 @@ func importRegionFromStaging(ctx context.Context, q querier, stagingSchema, regi
 	// === osm_ways: dynamic columns, ON CONFLICT to enforce unique osm_id ===
 	// Migration 000195 added a UNIQUE constraint on osm_id. Border ways from
 	// multi-region imports are resolved by keeping the latest import (DO UPDATE).
-	// DISTINCT ON (osm_id) ... ORDER BY osm_id, ctid DESC collapses any
-	// intra-staging Lua duplicates (e.g. highway+ferry on the same osm_id)
-	// before ON CONFLICT DO UPDATE so PostgreSQL never raises SQLSTATE 21000.
+	// DISTINCT ON collapses duplicates before ON CONFLICT DO UPDATE (SQLSTATE
+	// 21000). Prefer the ferry over the road regardless of physical order.
 	// The outer ORDER BY geom restores the spatial order that the deduplication
 	// destroys: neighbouring ways share heap pages, so bounding-box and
 	// nearest-way reads touch fewer of them.
@@ -269,7 +268,7 @@ func importRegionFromStaging(ctx context.Context, q querier, stagingSchema, regi
 			FROM (
 				SELECT DISTINCT ON (osm_id) %s
 				FROM %s.osm_ways
-				ORDER BY osm_id, ctid DESC
+				ORDER BY osm_id, (highway = 'ferry') DESC, ctid DESC
 			) latest
 			ORDER BY geom
 			ON CONFLICT (osm_id) DO UPDATE SET %s

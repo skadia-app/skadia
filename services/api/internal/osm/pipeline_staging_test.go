@@ -271,8 +271,8 @@ func TestImportRegionFromStaging_HandlesDuplicateStagingIDsAndMultiRegionMerge(t
 			(424242, 424242, 'N', 'Summit A', 'summit', 'peak', ST_SetSRID(ST_MakePoint(7.5, 46.5), 4326)),
 			(424242, 424242, 'N', 'Viewpoint A', 'viewpoint', 'viewpoint', ST_SetSRID(ST_MakePoint(7.5, 46.5), 4326))`,
 		`INSERT INTO ` + schemaA + `.osm_ways (way_id, osm_id, name, highway, geom) VALUES
+			(555001, 555001, 'Border Ferry', 'ferry', ST_GeomFromText('LINESTRING(7.5 46.5, 7.6 46.6)', 4326)),
 			(555001, 555001, 'Border Path Old', 'path', ST_GeomFromText('LINESTRING(7.5 46.5, 7.6 46.6)', 4326)),
-			(555001, 555001, 'Border Path Latest', 'ferry', ST_GeomFromText('LINESTRING(7.5 46.5, 7.6 46.6)', 4326)),
 			(555002, 555002, 'Exclusive A', 'track', ST_GeomFromText('LINESTRING(7.4 46.4, 7.5 46.5)', 4326))`,
 		`INSERT INTO ` + schemaA + `.osm_routes (relation_id, osm_id, name, route, geom) VALUES
 			(999001, 999001, 'Border Trail', 'hiking', ST_GeomFromText('MULTILINESTRING((7.5 46.5, 7.6 46.6))', 4326))`,
@@ -318,13 +318,13 @@ func TestImportRegionFromStaging_HandlesDuplicateStagingIDsAndMultiRegionMerge(t
 		t.Fatalf("importRegionFromStaging(reg_a) failed: %v", err)
 	}
 
-	// Verify last intra-staging duplicate row won for osm_ways 555001.
+	// The ferry wins even when the path is physically last.
 	var wayNameA string
 	if err := tx.QueryRow(ctx, `SELECT name FROM public.osm_ways WHERE osm_id = 555001`).Scan(&wayNameA); err != nil {
 		t.Fatalf("query way 555001 after A: %v", err)
 	}
-	if wayNameA != "Border Path Latest" {
-		t.Errorf("way 555001 name after A = %q, want %q", wayNameA, "Border Path Latest")
+	if wayNameA != "Border Ferry" {
+		t.Errorf("way 555001 name after A = %q, want %q", wayNameA, "Border Ferry")
 	}
 
 	// Verify osm_route_way_members preserved distinct roles from region A (2 rows: forward & backward).
