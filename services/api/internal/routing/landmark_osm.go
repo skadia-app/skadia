@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
 )
@@ -15,6 +16,13 @@ type OSMLandmark struct {
 	Lat   float64 // degrees
 	Lon   float64 // degrees
 	Ele   float64 // meters (from osm_pois.ele, NOT decimeters)
+}
+
+func collectLandmarks(rows pgx.Rows, err error) ([]OSMLandmark, error) {
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[OSMLandmark])
 }
 
 // QueryOSMPassLandmarks returns top-N highest passes/saddles within bbox.
@@ -31,19 +39,7 @@ func QueryOSMPassLandmarks(ctx context.Context, pool *pgxpool.Pool,
 		ORDER BY ele DESC
 		LIMIT $5
 	`, west, south, east, north, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var results []OSMLandmark
-	for rows.Next() {
-		var lm OSMLandmark
-		if err := rows.Scan(&lm.OSMID, &lm.Name, &lm.Lat, &lm.Lon, &lm.Ele); err != nil {
-			return nil, err
-		}
-		results = append(results, lm)
-	}
-	return results, rows.Err()
+	return collectLandmarks(rows, err)
 }
 
 // QueryOutdoorCrossings returns all outdoor crossings (passes, saddles, named cols)
@@ -77,19 +73,7 @@ func QueryOutdoorCrossings(ctx context.Context, pool *pgxpool.Pool,
 	// (a) geom && BBox narrows to ~1-5K rows before ILIKE runs
 	// (b) this runs only during preprocessing (~1/month), not in hot path
 	// If query exceeds 1s on large BBoxes, consider pg_trgm GIN index on osm_pois.name
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var results []OSMLandmark
-	for rows.Next() {
-		var lm OSMLandmark
-		if err := rows.Scan(&lm.OSMID, &lm.Name, &lm.Lat, &lm.Lon, &lm.Ele); err != nil {
-			return nil, err
-		}
-		results = append(results, lm)
-	}
-	return results, rows.Err()
+	return collectLandmarks(rows, err)
 }
 
 // SelectCrossingSeedsSQL selects up to 4 crossing seeds (one per quadrant) using
@@ -141,19 +125,7 @@ func SelectCrossingSeedsSQL(ctx context.Context, pool *pgxpool.Pool,
 		FROM ranked WHERE rn = 1
 		ORDER BY major_roads DESC, ele DESC
 	`, west, south, east, north)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var results []OSMLandmark
-	for rows.Next() {
-		var lm OSMLandmark
-		if err := rows.Scan(&lm.OSMID, &lm.Name, &lm.Lat, &lm.Lon, &lm.Ele); err != nil {
-			return nil, err
-		}
-		results = append(results, lm)
-	}
-	return results, rows.Err()
+	return collectLandmarks(rows, err)
 }
 
 // SnappedLandmark holds a graph-snapped landmark candidate with its snap distance.
