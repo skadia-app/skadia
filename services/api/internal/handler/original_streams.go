@@ -1,10 +1,8 @@
 package handler
 
 import (
-	"bytes"
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -12,28 +10,14 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/skadia-app/skadia/services/api/internal/gpximport"
+	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/skadia-app/skadia/services/api/internal/tcximport"
 )
 
-// errOriginalWithoutStreams reports that the stored original of an activity
-// is a format without stream points (a sidecar such as a manual entry).
-var errOriginalWithoutStreams = errors.New("original file carries no stream points")
+var errOriginalWithoutStreams = importutil.ErrOriginalWithoutStreams
 
-// parseOriginalStreams parses a stored original that carries stream points
-// (fit, gpx, tcx) as the reprocess does; any other format returns
-// errOriginalWithoutStreams.
 func parseOriginalStreams(info *database.ReprocessInfo, raw []byte) (*model.ActivityData, error) {
-	switch info.FileFormat {
-	case "fit":
-		return parseFITForReprocess(raw, info.OriginalFilename)
-	case "gpx":
-		return gpximport.ParseGPX(bytes.NewReader(raw), info.OriginalFilename)
-	case "tcx":
-		return tcximport.ParseTCX(bytes.NewReader(raw), info.OriginalFilename)
-	}
-	return nil, fmt.Errorf("%w (format %q)", errOriginalWithoutStreams, info.FileFormat)
+	return importutil.ParseOriginalStreams(info, raw)
 }
 
 // replaceStreamsAndTrackTx stores the parsed stream points and track of an
