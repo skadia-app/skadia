@@ -73,7 +73,7 @@ func (b *S3Backend) Read(ctx context.Context, path string, opts *BackendOpts) (i
 }
 
 func (b *S3Backend) Write(ctx context.Context, path string, data io.Reader, contentType string, exclusive bool, opts *BackendOpts) (int64, string, error) {
-	// exclusive flag is ignored for S3 — hash-based keys are inherently unique.
+	// exclusive is ignored for S3: except for sidecars, equal keys mean equal content.
 	// Buffer entire upload (S3 PutObject needs Content-Length).
 	buf, err := io.ReadAll(io.LimitReader(data, s3MaxUploadBytes+1))
 	if err != nil {
@@ -105,7 +105,7 @@ func (b *S3Backend) Write(ctx context.Context, path string, data io.Reader, cont
 }
 
 func (b *S3Backend) WriteStream(ctx context.Context, path string, data io.Reader, contentType string, exclusive bool, expectedHash string, opts *BackendOpts) (int64, string, error) {
-	// exclusive flag is ignored for S3 — hash-based keys are inherently unique.
+	// exclusive is ignored for S3: except for sidecars, equal keys mean equal content.
 	ct := contentType
 	if ct == "" {
 		ct = "application/octet-stream"

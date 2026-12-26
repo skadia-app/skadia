@@ -98,7 +98,8 @@ type FileEntry struct {
 	HasSidecar  bool              // true if .meta sidecar will follow
 	Tags        map[string]string // Metadata for schema rendering
 	// DistinctUpload gives each write its own object and record, even when
-	// their contents and parent are identical. Use for independently deleted revisions.
+	// their contents and parent are identical. Use for files that are deleted
+	// independently of each other. Media and documents always are.
 	DistinctUpload bool
 	// OncePerContent returns the record of an active file of the same user and
 	// type with the same content, if there is one, instead of storing it again.
@@ -106,6 +107,13 @@ type FileEntry struct {
 	// QuotaCreditFileID lets callers replace/assign one already-active file
 	// without temporarily mutating its status just to pass the quota precheck.
 	QuotaCreditFileID string
+}
+
+// hasOwnObject reports whether the upload never shares its object and record
+// with another upload of the same content. Whoever stores a photo or document
+// also deletes it by its ID, so a shared one would take the other's file along.
+func (e FileEntry) hasOwnObject() bool {
+	return e.DistinctUpload || e.FileType == "media" || e.FileType == "document"
 }
 
 // FileRecord is a registry entry returned from Put()/List().

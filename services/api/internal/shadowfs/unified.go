@@ -475,7 +475,7 @@ func (u *UnifiedShadowFS) PutStream(ctx context.Context, entry FileEntry, data i
 		FileHash:       &fileHash,
 	}, maxUserBytes)
 	discard := func() {
-		discardUnregistered(ctx, u.pool, be, targetName, entry.UserID, storagePath, targetName == "s3" && !entry.DistinctUpload, opts)
+		discardUnregistered(ctx, u.pool, be, targetName, entry.UserID, storagePath, targetName == "s3" && !entry.hasOwnObject(), opts)
 	}
 	if err != nil {
 		discard()
@@ -563,7 +563,8 @@ func insertFile(ctx context.Context, q database.Querier, entry FileEntry, file F
 			    storage_path = EXCLUDED.storage_path,
 			    updated_at = NOW()`
 	} else if file.StorageBackend == "s3" {
-		// S3: content-addressed — upsert by (storage_backend, storage_path).
+		// S3: files without an object of their own have the same key when their
+		// content is stored again for the same parent.
 		onConflict = `
 			 ON CONFLICT (storage_backend, storage_path)
 			 DO UPDATE SET file_name = EXCLUDED.file_name, content_type = EXCLUDED.content_type,
@@ -583,7 +584,7 @@ func s3UploadPath(entry FileEntry, dir, fileHash, ext string) string {
 	if entry.ParentType != nil && *entry.ParentType != "" && entry.ParentID != nil && *entry.ParentID != "" {
 		prefix += *entry.ParentType + "/" + *entry.ParentID + "/"
 	}
-	if entry.DistinctUpload {
+	if entry.hasOwnObject() {
 		prefix += uuid.NewString() + "/"
 	}
 	return prefix + fileHash + ext

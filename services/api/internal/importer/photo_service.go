@@ -343,6 +343,8 @@ func (s *Service) ProcessOrphanPhoto(ctx context.Context, userID string, photoBy
 				SizeBytes:   int64(len(thumbData)),
 				FileHash:    fileHash + "_thumb",
 				Tags:        map[string]string{"queue_type": "image_no_match_thumb"},
+				// Another queued photo can have the same thumbnail.
+				DistinctUpload: true,
 			}, bytes.NewReader(thumbData))
 			if thumbErr == nil {
 				queueMeta["file_store_id_thumb"] = thumbRec.ID
