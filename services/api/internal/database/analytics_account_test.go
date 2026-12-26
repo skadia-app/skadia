@@ -17,20 +17,30 @@ import (
 )
 
 type analyticsReadTrace struct {
-	mu       sync.Mutex
-	begins   []string
-	cancelAt string
-	cancel   context.CancelFunc
+	mu          sync.Mutex
+	begins      []string
+	cancelAt    string
+	cancel      context.CancelFunc
+	onQueryOnce string
+	onQueryFn   func()
 }
 
 func (tr *analyticsReadTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
 	tr.mu.Lock()
-	defer tr.mu.Unlock()
 	if strings.HasPrefix(data.SQL, "begin") {
 		tr.begins = append(tr.begins, data.SQL)
 	}
 	if tr.cancel != nil && tr.cancelAt != "" && strings.Contains(data.SQL, tr.cancelAt) {
 		tr.cancel()
+	}
+	var hook func()
+	if tr.onQueryFn != nil && tr.onQueryOnce != "" && strings.Contains(data.SQL, tr.onQueryOnce) {
+		hook = tr.onQueryFn
+		tr.onQueryFn = nil
+	}
+	tr.mu.Unlock()
+	if hook != nil {
+		hook()
 	}
 	return ctx
 }
@@ -43,6 +53,8 @@ func (tr *analyticsReadTrace) reset() {
 	tr.begins = nil
 	tr.cancelAt = ""
 	tr.cancel = nil
+	tr.onQueryOnce = ""
+	tr.onQueryFn = nil
 }
 
 func (tr *analyticsReadTrace) assertSingleRRO(t *testing.T, op string) {

@@ -87,13 +87,31 @@ func (db *DB) withUnknownZones(ctx context.Context, userID string, query func(br
 
 // unknownStoredZones returns those of the user's activity zones, the account
 // zone and more that the database does not know.
-func unknownStoredZones(ctx context.Context, q interface {
-	Querier
-	txBeginner
-}, userID string, more ...string) ([]string, error) {
-	rows, err := q.Query(ctx, `
+func unknownStoredZones(ctx context.Context, q zoneChecker, userID string, more ...string) ([]string, error) {
+	return unknownZonesOf(ctx, q, more, `
 		SELECT timezone FROM activities WHERE user_id = $1 AND timezone <> ''
 		UNION SELECT timezone FROM users WHERE id = $1`, userID)
+}
+
+// unknownActivityZonesTx is unknownStoredZones for the activity zones alone,
+// for a reader of outingDaysSQL in a request transaction: the days of outings
+// do not depend on the account zone, and the request role cannot read users.
+func unknownActivityZonesTx(ctx context.Context, tx pgx.Tx, accountID string) ([]string, error) {
+	return unknownZonesOf(ctx, tx, nil, `
+		SELECT DISTINCT timezone FROM activities
+		WHERE user_id = $1 AND timezone <> ''`, accountID)
+}
+
+// zoneChecker reads stored zones and checks each in a savepoint.
+type zoneChecker interface {
+	Querier
+	txBeginner
+}
+
+// unknownZonesOf returns those of the zones that query selects and of more
+// that the database does not know.
+func unknownZonesOf(ctx context.Context, q zoneChecker, more []string, query string, args ...any) ([]string, error) {
+	rows, err := q.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

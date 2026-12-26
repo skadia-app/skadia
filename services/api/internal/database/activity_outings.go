@@ -3,9 +3,12 @@ package database
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // An outing is what the user did as one activity: a multisport activity with
@@ -84,18 +87,36 @@ func (f OutingFilter) QueryArgs(userID string, more ...any) []any {
 
 func (f OutingFilter) nextArg() int { return len(f.args) + 2 }
 
-// withKnownZones runs query, which reads the local days of outings, with the
-// filter. If the database does not know a stored zone, query runs again with a
-// filter that ignores such zones (withUnknownZones).
-func (db *DB) withKnownZones(ctx context.Context, userID string, filter OutingFilter, query func(OutingFilter) error) error {
-	return db.withUnknownZones(ctx, userID, func(broken []string) error {
-		known := filter
-		if len(broken) > 0 {
-			known.args = slices.Clone(filter.args)
-			known.unknownZones = known.Arg(broken)
-		}
-		return query(known)
+// withKnownActivityZonesTx runs query, which reads the local days of outings
+// from activities.timezone via outingDaysSQL, inside an already-bound request
+// transaction. It wraps the initial query in a savepoint so a PostgreSQL
+// unknown-time-zone error (SQLSTATE 22023) can be recovered within the same
+// REPEATABLE READ / READ ONLY snapshot without querying public.users.
+func withKnownActivityZonesTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	accountID string,
+	filter OutingFilter,
+	query func(Querier, OutingFilter) error,
+) error {
+	err := pgx.BeginFunc(ctx, tx, func(sp pgx.Tx) error {
+		return query(sp, filter)
 	})
+	if !isUnknownZoneError(err) {
+		return err
+	}
+	broken, findErr := unknownActivityZonesTx(ctx, tx, accountID)
+	if findErr != nil {
+		return findErr
+	}
+	if len(broken) == 0 {
+		return err
+	}
+	slog.Warn("activities have an unknown time zone", "user_id", accountID, "zones", broken)
+	known := filter
+	known.args = slices.Clone(filter.args)
+	known.unknownZones = known.Arg(broken)
+	return query(tx, known)
 }
 
 // UnitGearSQL returns the id of the primary gear a unit was done with: its own,
@@ -310,7 +331,7 @@ func (f OutingFilter) ListedSQL() string {
 // several days count on their own days, also a change between the disciplines. The
 // zone is that of the part, else of the whole, else of the first part that has
 // one, and at last UTC. Active days, streaks and Eddington numbers read this, in
-// withKnownZones. The day of a training load has its own rule
+// withKnownActivityZonesTx. The day of a training load has its own rule
 // (activityLoadDaySQL). Weeks, months, years and the period of a filter go by the
 // start of the outing.
 //
