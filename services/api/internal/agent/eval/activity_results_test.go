@@ -1,0 +1,96 @@
+package eval
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
+	"github.com/skadia-app/skadia/services/api/internal/agent/tools"
+)
+
+// Capture the first tool result in the next model request, through the real gateway.
+func activityReply(t *testing.T, runtime *tools.AgentToolRuntime, user, name, args string, limit int) (string, agent.SSEEvent) {
+	t.Helper()
+	model := newScriptedModel([][]scriptedCall{{{Tool: name, Args: json.RawMessage(args)}}}, "done")
+	setting := fmt.Appendf(nil, `{"base_profile":"custom","overrides":{"tool_exposure":"full","tool_result_limit":%d}}`, limit)
+	var reply string
+	a := agent.New(agent.Config{
+		LLMResolver:  harnessResolver(harnessConnection{BaseURL: "http://llm.test/v1", ModelName: "model", ContextWindow: 1_000_000}),
+		ProfileStore: fixtureProfileStore{setting: setting}, Tools: runtime,
+		StreamChat: func(ctx context.Context, cfg agent.LLMConfig, params llmwire.ChatRequest) agent.ChatStream {
+			for _, m := range params.Messages {
+				if m.Role == "tool" && m.ToolCallID == "call_1" {
+					reply = m.Content
+				}
+			}
+			return model.stream(ctx, cfg, params)
+		},
+	})
+	sink := &captureSink{}
+	if err := a.Stream(t.Context(), agent.ChatRequest{UserID: user, SessionID: harnessSessionID, MessageID: "m", Message: "Show my activity statistics.", Locale: "en"}, sink); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range sink.events {
+		if e.Type == agent.EventToolResult && e.Tool == name && reply != "" {
+			return reply, e
+		}
+	}
+	t.Fatalf("no %s reply: %s", name, reply)
+	return "", agent.SSEEvent{}
+}
+
+func TestActivityInputErrorsReachModel(t *testing.T) {
+	// Without a reader an early query would return unavailable instead.
+	reg := newFixtureRegistry()
+	runtime := productionRuntime(reg, agent.DefaultAccessSettings())
+	const periods = `{"period1_start":"2025-01-02","period1_end":"2025-01-03","period2_start":"2025-02-02","period2_end":"2025-02-03"}`
+	for _, tc := range []struct{ name, args, hint string }{
+		{"compare_periods", strings.TrimSuffix(periods, `,"period2_end":"2025-02-03"}`) + "}", "period2_end is required"},
+		{"aggregate_stats", `{"days":0}`, "days must be positive"},
+		{"aggregate_time_series", `{"days":-5}`, "days must be positive"},
+		{"query_activities", `{"min_distance_km":-1}`, "min_distance_km must be non-negative"},
+		{"query_records", `{"max_distance_km":-1}`, "max_distance_km must be non-negative"},
+		{"aggregate_stats", `{"country_codes":["private"]}`, "country_codes must contain two-letter codes"},
+		{"aggregate_stats", `{"country_codes":"DE"}`, "country_codes must be an array of two-letter codes"},
+		{"aggregate_stats", `{"metric":"private"}`, "metric must be a listed value"},
+		{"query_records", `{"limit":21}`, "limit must be at most 20"},
+		{"query_activities", `{"is_indoor":"private"}`, "is_indoor must be boolean"},
+		{"aggregate_stats", `{"private":1}`, "arguments contain an unknown field"},
+		{"compare_periods", strings.Replace(periods, "01-03", "01-01", 1), "period1_end precedes period1_start"},
+		{"compare_periods", strings.Replace(periods, "02-03", "02-01", 1), "period2_end precedes period2_start"},
+		{"compare_periods", strings.Replace(periods, "2025-02-02", "  ", 1), "period2_start is required"},
+		{"compare_periods", strings.Replace(periods, "2025-02-03", "private", 1), "period2_end must be YYYY-MM-DD"},
+		{"query_records", `{"date_from":"2025-01-02","date_to":"2025-01-01"}`, "date_to precedes date_from"},
+		{"aggregate_stats", `{"sport_query":"cycling","sport_type":"running"}`, "sport_query conflicts with sport_type"},
+		{"query_activities", `{"sport_query":"Gravel","sub_type":"road"}`, "sport_query conflicts with sub_type"},
+		{"aggregate_time_series", `{"sport_query":"private"}`, "unknown sport_query"},
+		{"aggregate_stats", `{"min_distance_km":3,"max_distance_km":2}`, "min_distance_km exceeds max_distance_km"},
+		{"query_activities", `{"sport_query":"E-Bike","is_electric":false}`, "sport_query conflicts with is_electric"},
+		{"aggregate_stats", `{"sport_query":"E-Bike","is_electric":false}`, "sport_query conflicts with is_electric"},
+		{"aggregate_time_series", `{"sport_query":"virtual_ride","is_virtual":false}`, "sport_query conflicts with is_virtual"},
+		{"query_records", `{"sport_query":"treadmill_running","is_indoor":false}`, "sport_query conflicts with is_indoor"},
+		{"compare_periods", strings.TrimSuffix(periods, "}") + `,"sport_query":"E-Bike","is_electric":false}`, "sport_query conflicts with is_electric"},
+		{"query_records", `{"gear_id":"private"}`, "gear_id must be a UUID"},
+	} {
+		t.Run(tc.hint, func(t *testing.T) {
+			reply, event := activityReply(t, runtime, harnessUserID, tc.name, tc.args, 1)
+			if event.ReasonCode != "invalid_input" || event.Outcome != "failed" || !strings.Contains(reply, tc.hint) || !strings.Contains(reply, `"reason_code":"invalid_input"`) || strings.Contains(reply, "private") || utf8.RuneCountInString(reply) > 200 {
+				t.Errorf("model saw %s", reply)
+			}
+		})
+	}
+	tool, _ := reg.Get("aggregate_stats")
+	tool.ExecuteRead = func(context.Context, *tools.Deps, string, json.RawMessage) (any, error) {
+		return nil, errors.New("private: date_to precedes date_from")
+	}
+	reply, event := activityReply(t, runtime, harnessUserID, tool.Name, "{}", 1)
+	if event.ReasonCode != "execution_failed" || strings.Contains(reply, "private") || strings.Contains(reply, "date_to") {
+		t.Errorf("internal failure: %s", reply)
+	}
+}

@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"slices"
 	"strings"
@@ -99,23 +98,7 @@ func (a *Agent) executeToolCall(ctx context.Context, req ChatRequest, call pendi
 	}
 	if err != nil {
 		slog.Warn("agent tool execution failed", "tool", call.Name, "error", err)
-		result.Summary = safeToolErrorSummary(err)
-		if result.Outcome != OutcomeBlocked {
-			result.Outcome = OutcomeFailed
-			result.ReasonCode = "execution_failed"
-		}
-		_, denied := errors.AsType[*AccessDeniedError](err)
-		_, noReader := errors.AsType[ReaderUnavailableError](err)
-		switch {
-		case denied, noReader:
-			result.Outcome, result.ReasonCode = OutcomeBlocked, "unavailable"
-		case errors.Is(err, ErrReadAuditConflict):
-			result.Outcome, result.ReasonCode = OutcomeBlocked, "call_conflict"
-		case errors.Is(err, context.DeadlineExceeded):
-			result.ReasonCode = "timeout"
-		case errors.Is(err, context.Canceled):
-			result.ReasonCode = "cancelled"
-		}
+		result.setFailure(err)
 	}
 	if call.Name == "run_sql" && err != nil && result.Outcome == OutcomeFailed {
 		result.Summary = "The query failed."

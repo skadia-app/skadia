@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -113,6 +114,12 @@ func prepareBulkTagActivities(ctx context.Context, deps *Deps, userID string, ra
 		PreparedActivityIDs: selection.IDs,
 		PreparedCount:       selection.Count,
 		PreparedCriteria:    selection.Criteria,
+	}
+	// Pending actions compare their original arguments exactly, including
+	// all_history even when explicit bounds supersede it in the preview.
+	if in.Selection.AllHistory {
+		prepared.PreparedCriteria = maps.Clone(selection.Criteria)
+		prepared.PreparedCriteria["all_history"] = true
 	}
 	preparedRaw, err := json.Marshal(prepared)
 	if err != nil {
