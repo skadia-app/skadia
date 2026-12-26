@@ -594,6 +594,23 @@ func routeBetweenCoverageBlock(ctx context.Context, deps *Deps, userID string, p
 	}, true
 }
 
+func routePOISQL(distance, category, bbox string) string {
+	return fmt.Sprintf(`
+SELECT category AS kind, name, category, subtype,
+       id::text AS source_id, osm_id::text AS source_osm_id,
+       ST_Y(ST_Centroid(geom)) AS lat, ST_X(ST_Centroid(geom)) AS lng,
+       similarity(name, $1) AS similarity, %s AS distance_m, 'osm_pois' AS source,
+       ele AS ele_m,
+       CASE WHEN GeometryType(geom) IN ('LINESTRING','MULTILINESTRING') THEN 'line'
+            WHEN GeometryType(geom) IN ('POLYGON','MULTIPOLYGON') THEN 'polygon'
+            ELSE 'point' END AS geometry_kind,
+       jsonb_build_object('min_lat', ST_YMin(ST_Envelope(geom)), 'min_lng', ST_XMin(ST_Envelope(geom)), 'max_lat', ST_YMax(ST_Envelope(geom)), 'max_lng', ST_XMax(ST_Envelope(geom))) AS bbox,
+       CASE WHEN GeometryType(geom) IN ('LINESTRING','MULTILINESTRING') THEN ST_Length(geom::geography) ELSE NULL::float8 END AS length_m,
+       CASE WHEN GeometryType(geom) IN ('POLYGON','MULTIPOLYGON') THEN ST_Area(geom::geography) ELSE NULL::float8 END AS area_m
+FROM osm_pois
+WHERE name %% $1 AND name IS NOT NULL%s%s`, distance, category, bbox)
+}
+
 func buildResolveRoutePlaceSQL(query, kind string, near *routePoint, bbox *routeBBox, limit int) (string, []any) {
 	params := []any{query}
 	nearClause, nearOrder := routeNearSQL(near, &params)
@@ -618,20 +635,7 @@ WHERE name %% $1 AND name IS NOT NULL%s`, nearOrder.distanceExpr, bboxClause))
 		if kind == "place" {
 			categoryFilter = " AND category IN ('settlement','summit','pass')"
 		}
-		selects = append(selects, fmt.Sprintf(`
-SELECT category AS kind, name, category, subtype,
-       id::text AS source_id, osm_id::text AS source_osm_id,
-       ST_Y(ST_Centroid(geom)) AS lat, ST_X(ST_Centroid(geom)) AS lng,
-       similarity(name, $1) AS similarity, %s AS distance_m, 'osm_pois' AS source,
-       ele AS ele_m,
-       CASE WHEN GeometryType(geom) IN ('LINESTRING','MULTILINESTRING') THEN 'line'
-            WHEN GeometryType(geom) IN ('POLYGON','MULTIPOLYGON') THEN 'polygon'
-            ELSE 'point' END AS geometry_kind,
-       jsonb_build_object('min_lat', ST_YMin(ST_Envelope(geom)), 'min_lng', ST_XMin(ST_Envelope(geom)), 'max_lat', ST_YMax(ST_Envelope(geom)), 'max_lng', ST_XMax(ST_Envelope(geom))) AS bbox,
-       CASE WHEN GeometryType(geom) IN ('LINESTRING','MULTILINESTRING') THEN ST_Length(geom::geography) ELSE NULL::float8 END AS length_m,
-       CASE WHEN GeometryType(geom) IN ('POLYGON','MULTIPOLYGON') THEN ST_Area(geom::geography) ELSE NULL::float8 END AS area_m
-FROM osm_pois
-WHERE name %% $1 AND name IS NOT NULL%s%s`, nearOrder.distanceExpr, categoryFilter, bboxClause))
+		selects = append(selects, routePOISQL(nearOrder.distanceExpr, categoryFilter, bboxClause))
 	}
 	sql := "SELECT * FROM (" + strings.Join(selects, "\nUNION ALL\n") + ") r" + nearClause + fmt.Sprintf(" ORDER BY %s, similarity DESC LIMIT %s", nearOrder.orderExpr, limitParam)
 	return sql, params
@@ -645,20 +649,7 @@ func buildResolveRouteFeatureSQL(query, featureKind string, near *routePoint, bb
 	limitParam := addParam(&params, limit)
 	selects := []string{}
 	if featureKind != "trail" {
-		selects = append(selects, fmt.Sprintf(`
-  SELECT category AS kind, name, category, subtype,
-         id::text AS source_id, osm_id::text AS source_osm_id,
-         ST_Y(ST_Centroid(geom)) AS lat, ST_X(ST_Centroid(geom)) AS lng,
-         similarity(name, $1) AS similarity, %s AS distance_m, 'osm_pois' AS source,
-         ele AS ele_m,
-         CASE WHEN GeometryType(geom) IN ('LINESTRING','MULTILINESTRING') THEN 'line'
-              WHEN GeometryType(geom) IN ('POLYGON','MULTIPOLYGON') THEN 'polygon'
-              ELSE 'point' END AS geometry_kind,
-         jsonb_build_object('min_lat', ST_YMin(ST_Envelope(geom)), 'min_lng', ST_XMin(ST_Envelope(geom)), 'max_lat', ST_YMax(ST_Envelope(geom)), 'max_lng', ST_XMax(ST_Envelope(geom))) AS bbox,
-         CASE WHEN GeometryType(geom) IN ('LINESTRING','MULTILINESTRING') THEN ST_Length(geom::geography) ELSE NULL::float8 END AS length_m,
-         CASE WHEN GeometryType(geom) IN ('POLYGON','MULTIPOLYGON') THEN ST_Area(geom::geography) ELSE NULL::float8 END AS area_m
-  FROM osm_pois
-  WHERE name %% $1 AND name IS NOT NULL%s%s`, nearOrder.distanceExpr, categoryClause, bboxClause))
+		selects = append(selects, routePOISQL(nearOrder.distanceExpr, categoryClause, bboxClause))
 	}
 	if featureKind == "all" || featureKind == "trail" {
 		selects = append(selects, fmt.Sprintf(`

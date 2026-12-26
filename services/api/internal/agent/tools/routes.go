@@ -547,18 +547,7 @@ func buildSearchPOIsOnRouteSQL(args searchPOIsOnRouteArgs) (string, []any, int, 
 	buffer := clampIntPtr(args.BufferM, 500, 1, maxRoutePOIBufferM)
 	limit := clampIntPtr(args.Limit, 50, 1, 50)
 	params := []any{args.RouteGeometry, buffer}
-	sql := `
-SELECT name, category, subtype, ele,
-       ST_Y(ST_Centroid(geom)) AS lat, ST_X(ST_Centroid(geom)) AS lng,
-       ST_Distance(geom::geography, ST_GeomFromGeoJSON($1)::geography) AS dist_m
-FROM osm_pois
-WHERE ST_DWithin(geom::geography, ST_GeomFromGeoJSON($1)::geography, $2)`
-	if args.Category != "" {
-		params = append(params, args.Category)
-		sql += fmt.Sprintf(" AND category = $%d", len(params))
-	}
-	params = append(params, limit)
-	sql += fmt.Sprintf(" ORDER BY dist_m LIMIT $%d", len(params))
+	sql, params := poiProximitySQL("ST_GeomFromGeoJSON($1)", params, args.Category, limit)
 	return sql, params, limit, nil
 }
 

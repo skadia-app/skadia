@@ -421,19 +421,27 @@ func buildSearchPOIsNearbySQL(args searchPOIsNearbyArgs) (string, []any, error) 
 	radius := clampIntPtr(args.RadiusM, 5000, 1, 100000)
 	limit := clampIntPtr(args.Limit, 20, 1, 100)
 	params := []any{args.Lng, args.Lat, radius}
+	sql, params := poiProximitySQL("ST_Point($1,$2)", params, args.Category, limit)
+	return sql, params, nil
+}
+
+// target is a SQL expression built by the caller. The last parameter
+// always holds the radius, after the target coordinates or route.
+func poiProximitySQL(target string, params []any, category string, limit int) (string, []any) {
+	radiusParam := "$" + strconv.Itoa(len(params))
 	sql := `
 SELECT name, category, subtype, ele,
        ST_Y(ST_Centroid(geom)) AS lat, ST_X(ST_Centroid(geom)) AS lng,
-       ST_Distance(geom::geography, ST_Point($1,$2)::geography) AS dist_m
+       ST_Distance(geom::geography, ` + target + `::geography) AS dist_m
 FROM osm_pois
-WHERE ST_DWithin(geom::geography, ST_Point($1,$2)::geography, $3)`
-	if args.Category != "" {
-		params = append(params, args.Category)
+WHERE ST_DWithin(geom::geography, ` + target + `::geography, ` + radiusParam + `)`
+	if category != "" {
+		params = append(params, category)
 		sql += fmt.Sprintf(" AND category = $%d", len(params))
 	}
 	params = append(params, limit)
 	sql += fmt.Sprintf(" ORDER BY dist_m LIMIT $%d", len(params))
-	return sql, params, nil
+	return sql, params
 }
 
 func buildSearchTrailsByDifficultySQL(args searchTrailsByDifficultyArgs) (string, []any, error) {
