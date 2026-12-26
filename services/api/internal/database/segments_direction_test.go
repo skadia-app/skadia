@@ -2,6 +2,9 @@ package database
 
 import (
 	"context"
+	"fmt"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -253,6 +256,92 @@ func TestEffortDirectionRelativeToReferenceVersionAcrossAllReaders(t *testing.T)
 	if len(history) != 1 || history[0].IsReverse {
 		t.Fatalf("history for v1 activity = %+v, want 1 row with stored is_reverse=false", history)
 	}
+
+	t.Run("overall ranks cross groups but stored ranks stay local", func(t *testing.T) {
+		if err := db.UpdateSegmentEffortRanks(ctx, segID); err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []string{effortBefore, effortAfter} {
+			var rank int
+			if err := db.Pool.QueryRow(ctx, `SELECT rank_overall FROM segment_efforts WHERE id=$1`, id).Scan(&rank); err != nil || rank != 1 {
+				t.Fatalf("stored group rank = %d, want 1: %v", rank, err)
+			}
+		}
+		check := func(e model.SegmentEffort, id string, rank int) {
+			t.Helper()
+			if e.ID != id || e.RankOverall == nil || *e.RankOverall != rank || e.PersonalRank == nil || *e.PersonalRank != rank ||
+				e.IsPersonalBest != (rank == 1) || e.IsSegmentRecord != (rank == 1) {
+				t.Fatalf("want rank %d for %s, got %+v", rank, id, e)
+			}
+		}
+		current, err := db.GetSegmentLeaderboard(ctx, segID, "cycling", nil, "", "")
+		if err != nil || len(current) != 1 {
+			t.Fatalf("current leaderboard = %v, %v", current, err)
+		}
+		check(current[0], effortAfter, 1)
+		for _, direction := range []*bool{nil, &revTrue} {
+			overall, err := db.GetSegmentLeaderboardWithQuery(ctx, model.SegmentLeaderboardQuery{
+				SegmentID: segID, SportType: "cycling", Scope: "sport_overall", IsReverse: direction,
+			})
+			if err != nil || len(overall) != 2 {
+				t.Fatalf("overall leaderboard = %v, %v", overall, err)
+			}
+			check(overall[0], effortAfter, 1)
+			check(overall[1], effortBefore, 2)
+		}
+
+		// Another rider in the other direction, once in public and once faster in private.
+		var other string
+		if err := db.Pool.QueryRow(ctx, `INSERT INTO users (username, email, registration_source) VALUES ($1, $1 || '@test.localhost', 'test') RETURNING id`,
+			"seg-dir-other-"+segID).Scan(&other); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _, _ = db.Pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, other) })
+		add := func(rider, versionID, visibility string, reverse bool, at time.Time, seconds int) {
+			t.Helper()
+			if _, err := db.Pool.Exec(ctx, `
+				WITH ride AS (
+					INSERT INTO activities (user_id, title, sport_type, sub_type, started_at, moving_time_s, visibility, file_hash, enrichment_status)
+					VALUES ($1, 'Other Ride', 'cycling', 'road', $2, 3600, $3, gen_random_uuid()::text, 'complete')
+					RETURNING id
+				)
+				INSERT INTO segment_efforts (segment_id, segment_version_id, activity_id, user_id, started_at, elapsed_time_s, is_reverse, sport_type, sub_type, in_leaderboard)
+				SELECT $4, $5, id, $1, $2, $6, $7, 'cycling', 'road', true FROM ride
+			`, rider, at, visibility, segID, versionID, seconds, reverse); err != nil {
+				t.Fatal(err)
+			}
+		}
+		add(other, v1ID, "public", true, tBefore.Add(24*time.Hour), 200)
+		add(other, v2ID, "private", false, tAfter.Add(24*time.Hour), 100)
+		add(userID, v1ID, "public", true, tBefore.Add(48*time.Hour), 150)
+		query := model.SegmentLeaderboardQuery{SegmentID: segID, SportType: "cycling", Scope: "sport_overall"}
+		places := func(onlyUser string) string {
+			t.Helper()
+			query.OnlyUserID = onlyUser
+			efforts, err := db.GetSegmentLeaderboardWithQuery(ctx, query)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, e := range efforts {
+				place := "-"
+				if e.RankOverall != nil {
+					place = strconv.Itoa(*e.RankOverall)
+				}
+				got = append(got, fmt.Sprintf("%d:%s:%v", e.ElapsedTimeS, place, e.IsReverse))
+			}
+			return strings.Join(got, " ")
+		}
+		if got := places(""); got != "150:1:false 200:2:false 290:1:true 300:2:true" {
+			t.Errorf("places per direction: %s", got)
+		}
+		if got := places(other); got != "100:-:false 200:2:false" {
+			t.Errorf("own places: %s", got)
+		}
+		if _, err := db.Pool.Exec(ctx, `DELETE FROM segment_efforts WHERE segment_id = $1 AND elapsed_time_s <= 200`, segID); err != nil {
+			t.Fatal(err)
+		}
+	})
 
 	// The same traversal stored on both versions counts once, but each copy has
 	// its own direction, so a filter must not lose the copy it asks for.

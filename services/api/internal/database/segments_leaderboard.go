@@ -192,7 +192,7 @@ func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQu
 		WHERE se.segment_id = $1 AND se.superseded_at IS NULL
 		),
 		ranked AS (
-			SELECT *,` + effortRanksSQL + `
+			SELECT *,` + effortRanksSQL(q.Scope != "sport_overall") + `
 			FROM matching
 			WHERE matches
 		)
@@ -329,7 +329,7 @@ func UpdateSegmentEffortRanksTx(ctx context.Context, tx pgx.Tx, segmentID string
 			WHERE se.segment_id = $1
 			  AND se.superseded_at IS NULL
 		), ranked AS (
-			SELECT *,`+effortRanksSQL+`
+			SELECT *,`+effortRanksSQL(true)+`
 			FROM canonical
 		), changed AS MATERIALIZED (
 			SELECT id, started_at, public_rank, own_rank
