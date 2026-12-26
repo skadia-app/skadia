@@ -73,7 +73,7 @@ const (
 		    FROM public.best_efforts be
 		    JOIN public.activities a ON a.id = be.activity_id
 		    WHERE be.user_id = $2
-		      AND NOT COALESCE(a.exclude_from_stats, false)
+		      AND NOT COALESCE(a.exclude_from_records, false)
 		      AND NOT COALESCE(a.is_group_secondary, false)
 		      AND NOT EXISTS (SELECT 1 FROM public.activity_fusion_memberships m WHERE m.source_id = a.id)
 		      AND (a.num_sessions IS NULL OR a.num_sessions <= 1)
@@ -81,7 +81,7 @@ const (
 		          SELECT 1 FROM public.best_effort_exclusions exc
 		          WHERE exc.user_id = be.user_id
 		            AND exc.activity_id = be.activity_id
-		            AND (exc.category = '__all__' OR exc.category = be.category)
+		            AND exc.category = be.category
 		      )`
 
 	referenceRankedSQL = `

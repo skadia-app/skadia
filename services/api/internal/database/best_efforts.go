@@ -299,14 +299,14 @@ const bestEffortUntimedRankingOrderSQL = bestEffortValueOrderSQL + bestEffortTie
 const bestEffortSingleSportSQL = `
 		      AND (a.num_sessions IS NULL OR a.num_sessions <= 1)`
 
-// bestEffortNotExcludedSQL drops efforts "be" that the user has excluded, alone
-// or with '__all__'.
+// bestEffortNotExcludedSQL handles individual categories. Whole recordings
+// are filtered by the records area, also for the other record queries.
 const bestEffortNotExcludedSQL = `
 		      AND NOT EXISTS (
 		          SELECT 1 FROM public.best_effort_exclusions exc
 		          WHERE exc.user_id     = be.user_id
 		            AND exc.activity_id = be.activity_id
-		            AND (exc.category   = '__all__' OR exc.category = be.category)
+		            AND exc.category = be.category
 		      )`
 
 // bestEffortActivityFilterSQL limits activities "a" to those that count in
@@ -569,10 +569,36 @@ func getBestEffortPersonalRecords(ctx context.Context, q dbQueryer, userID strin
 	return scanBestEffortRanked(rows)
 }
 
+// AllEffortCategories is the existing API spelling for the records area.
+const AllEffortCategories = "__all__"
+
+// setRecordsExcluded keeps both the ownership check and the write in the
+// request transaction. The usual counting trigger schedules the refresh.
+func (db *DB) setRecordsExcluded(ctx context.Context, userID, activityID string, excluded bool) error {
+	err := db.withRequestTx(ctx, userID, func(tx pgx.Tx, accountID string) error {
+		tag, err := tx.Exec(ctx, `UPDATE public.activities SET exclude_from_records = $3
+			WHERE user_id = $1 AND id = $2`, accountID, activityID, excluded)
+		if err != nil {
+			return fmt.Errorf("set records exclusion: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrActivityNotFound
+		}
+		return nil
+	})
+	if err == nil {
+		db.StartCountingRefresh(ctx, userID)
+	}
+	return err
+}
+
 // UpsertBestEffortExclusion marks an activity's best effort (or all efforts if
 // category is "__all__") as excluded from ranking for the given user.
 // Duplicate inserts are silently ignored.
 func (db *DB) UpsertBestEffortExclusion(ctx context.Context, userID, activityID, category string) error {
+	if category == AllEffortCategories {
+		return db.setRecordsExcluded(ctx, userID, activityID, true)
+	}
 	return db.withRequestTx(ctx, userID, func(tx pgx.Tx, accountID string) error {
 		return readOwnedActivity(ctx, activityID, func(tx pgx.Tx) error {
 			if _, err := tx.Exec(ctx, `INSERT INTO public.best_effort_exclusions (user_id, activity_id, category)
@@ -586,12 +612,14 @@ func (db *DB) UpsertBestEffortExclusion(ctx context.Context, userID, activityID,
 
 // BestEffortExclusion represents a single exclusion record for the authenticated user.
 type BestEffortExclusion struct {
-	ActivityID string    `json:"activity_id"`
-	Category   string    `json:"category"`
-	CreatedAt  time.Time `json:"created_at"`
+	ActivityID string     `json:"activity_id"`
+	Category   string     `json:"category"`
+	CreatedAt  *time.Time `json:"created_at,omitempty"`
+	StartedAt  time.Time  `json:"started_at"`
 }
 
-// GetBestEffortExclusions returns all exclusion records for a user, newest first.
+// GetBestEffortExclusions lists exclusions in descending order of activity date.
+// The recording switch has no creation timestamp, only categories do.
 func (db *DB) GetBestEffortExclusions(ctx context.Context, userID string) ([]BestEffortExclusion, error) {
 	var result []BestEffortExclusion
 	err := db.withRequestTxOptions(ctx, userID, pgx.TxOptions{AccessMode: pgx.ReadOnly}, "", func(tx pgx.Tx, accountID string) error {
@@ -607,10 +635,15 @@ func (db *DB) GetBestEffortExclusions(ctx context.Context, userID string) ([]Bes
 
 func getBestEffortExclusions(ctx context.Context, q dbQueryer, userID string) ([]BestEffortExclusion, error) {
 	rows, err := q.Query(ctx,
-		`SELECT activity_id, category, created_at
-		 FROM public.best_effort_exclusions
-		 WHERE user_id = $1
-		 ORDER BY created_at DESC`,
+		`SELECT e.activity_id, e.category, e.created_at, a.started_at
+		 FROM public.best_effort_exclusions e
+		 JOIN public.activities a ON a.id = e.activity_id AND a.user_id = e.user_id
+		 WHERE e.user_id = $1
+		 UNION ALL
+		 SELECT a.id, '__all__', NULL, a.started_at
+		 FROM public.activities a
+		 WHERE a.user_id = $1 AND a.exclude_from_records
+		 ORDER BY started_at DESC, activity_id, category`,
 		userID,
 	)
 	if err != nil {
@@ -621,7 +654,7 @@ func getBestEffortExclusions(ctx context.Context, q dbQueryer, userID string) ([
 	var results []BestEffortExclusion
 	for rows.Next() {
 		var e BestEffortExclusion
-		if err := rows.Scan(&e.ActivityID, &e.Category, &e.CreatedAt); err != nil {
+		if err := rows.Scan(&e.ActivityID, &e.Category, &e.CreatedAt, &e.StartedAt); err != nil {
 			return nil, fmt.Errorf("scan best effort exclusion: %w", err)
 		}
 		results = append(results, e)
@@ -634,6 +667,9 @@ func getBestEffortExclusions(ctx context.Context, q dbQueryer, userID string) ([
 
 // DeleteBestEffortExclusion removes an exclusion so the effort is ranked again.
 func (db *DB) DeleteBestEffortExclusion(ctx context.Context, userID, activityID, category string) error {
+	if category == AllEffortCategories {
+		return db.setRecordsExcluded(ctx, userID, activityID, false)
+	}
 	return db.withRequestTx(ctx, userID, func(tx pgx.Tx, accountID string) error {
 		if _, err := tx.Exec(ctx, `DELETE FROM public.best_effort_exclusions
 		 WHERE user_id = $1 AND activity_id = $2 AND category = $3`, accountID, activityID, category); err != nil {

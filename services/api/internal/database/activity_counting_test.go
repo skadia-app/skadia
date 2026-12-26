@@ -249,3 +249,62 @@ func TestOutingFiltersWithoutStatistics(t *testing.T) {
 		check(name, "SELECT count(*) FROM activities a WHERE "+listed.ListedSQL(), listed.QueryArgs(f.userID)...)
 	}
 }
+
+func TestCountingOwnAndInheritedGroupChoices(t *testing.T) {
+	f := newVisibilityFixture(t)
+	first, second, leg := f.activity(t, 1200), f.activity(t, 1100), f.activity(t, 500)
+	f.exec(t, `UPDATE activities SET sport_type='multisport', num_sessions=2 WHERE id=$1`, second)
+	f.exec(t, `UPDATE activities SET parent_id=$1 WHERE id=$2`, second, leg)
+	f.group(t, first, second)
+	f.exec(t, `UPDATE activities SET exclude_from_places=true, exclude_from_load=id=$1,
+		exclude_from_records=id=$2 WHERE id IN ($1,$2)`, first, second)
+	a, err := f.db.GetActivity(t.Context(), leg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inherited := a.CountingInherited
+	if len(inherited["places"]) != 2 || inherited["places"][0] != second || inherited["places"][1] != first ||
+		len(inherited["load"]) != 1 || inherited["load"][0] != first ||
+		len(inherited["records"]) != 1 || inherited["records"][0] != second || !a.Counting["places"] {
+		t.Fatalf("inherited = %v, own = %v", inherited, a.Counting)
+	}
+}
+
+func TestCountingRecordSwitchPreservesCategories(t *testing.T) {
+	f := newVisibilityFixture(t)
+	ctx := t.Context()
+	old, recent := f.activity(t, 1000), f.activity(t, 1200)
+	f.exec(t, `UPDATE activities SET started_at = started_at - interval '1 day' WHERE id=$1`, old)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkWake := func() {
+		t.Helper()
+		tag, err := f.db.Pool.Exec(ctx, `DELETE FROM background_jobs
+			WHERE user_id = $1 AND job_type = $2 AND status = 'running'`, f.userID, JobTypeCountingRefresh)
+		must(err)
+		if tag.RowsAffected() != 1 {
+			t.Fatal("no refresh job scheduled after changing the records switch")
+		}
+	}
+	must(f.db.UpsertBestEffortExclusion(ctx, f.userID, recent, "dist_5km"))
+	must(f.db.UpsertBestEffortExclusion(ctx, f.userID, old, AllEffortCategories))
+	must(f.db.UpsertBestEffortExclusion(ctx, f.userID, recent, AllEffortCategories))
+	checkWake()
+	all, err := f.db.GetBestEffortExclusions(ctx, f.userID)
+	must(err)
+	if len(all) != 3 || all[0].ActivityID != recent || all[1].ActivityID != recent || all[2].ActivityID != old {
+		t.Fatalf("exclusions by activity date: %v", all)
+	}
+	must(f.db.DeleteBestEffortExclusion(ctx, f.userID, recent, AllEffortCategories))
+	checkWake()
+	all, err = f.db.GetBestEffortExclusions(ctx, f.userID)
+	must(err)
+	if len(all) != 2 || all[0].Category != "dist_5km" || all[1].Category != AllEffortCategories ||
+		all[0].CreatedAt == nil || all[1].CreatedAt != nil {
+		t.Fatalf("remaining categories: %v", all)
+	}
+}

@@ -714,7 +714,7 @@ func LockAdHocFusionSourcesTx(ctx context.Context, tx pgx.Tx, userID string, sou
 	return nil
 }
 
-func lockOwnedRecordingGroupAndMembersTx(ctx context.Context, tx pgx.Tx, userID, groupID string, forFusion bool) error {
+func lockOwnedRecordingGroupAndMembersTx(ctx context.Context, tx pgx.Tx, userID, groupID string, forFusion bool, joining ...string) error {
 	groupLock, memberLock := "FOR UPDATE", "FOR UPDATE OF a"
 	if forFusion {
 		groupLock, memberLock = "FOR NO KEY UPDATE", "FOR UPDATE OF a NOWAIT"
@@ -730,14 +730,24 @@ func lockOwnedRecordingGroupAndMembersTx(ctx context.Context, tx pgx.Tx, userID,
 		return fmt.Errorf("lock recording group: %w", err)
 	}
 
-	if _, err := tx.Exec(ctx, `
-		SELECT a.id
-		  FROM recording_group_members rgm
-		  JOIN activities a ON a.id = rgm.activity_id
-		 WHERE rgm.group_id = $1
-		   AND a.user_id = $2
-		 ORDER BY a.id `+memberLock, groupID, userID); err != nil {
+	// The primary choice at commit may update every member, including new
+	// ones. Lock them together in the same order as tag edits. A recording
+	// already in the group still counts once towards the ownership check.
+	var owned int
+	if err := tx.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE candidate) FROM (
+			SELECT a.id = ANY($3::uuid[]) AS candidate
+			  FROM activities a
+			 WHERE a.user_id = $2 AND a.id = ANY(ARRAY(
+				SELECT activity_id FROM recording_group_members WHERE group_id = $1
+				UNION ALL SELECT unnest($3::uuid[])
+			 ))
+			 ORDER BY a.id `+memberLock+`
+		) locked`, groupID, userID, joining).Scan(&owned); err != nil {
 		return fmt.Errorf("lock recording group members: %w", err)
+	}
+	if owned != len(joining) {
+		return ErrActivityNotFound
 	}
 	return nil
 }

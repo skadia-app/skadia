@@ -265,6 +265,12 @@ func validateRuleActionParams(action ruleActionMap, surface string) error {
 		if !nonEmptyStringParam(params, "intensity") {
 			return invalidParams("%s: set_intensity requires params.intensity", surface)
 		}
+	case "set_counting":
+		c, ok := NewCountingChange(params["areas"], params["counts"])
+		if !ok {
+			return invalidParams("%s: set_counting requires distinct known areas and a boolean counts value", surface)
+		}
+		params["areas"] = c.areas
 	case "set_field":
 		if !nonEmptyStringParam(params, "field") {
 			return invalidParams("%s: set_field requires params.field", surface)

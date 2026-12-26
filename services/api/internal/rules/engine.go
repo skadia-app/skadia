@@ -431,102 +431,110 @@ func ParseBranches(raw json.RawMessage) []ParsedBranch {
 // actionParams is the consolidated struct for all action parameter fields.
 // A single Unmarshal covers all action types, eliminating repeated per-case allocations.
 type actionParams struct {
-	GearID          string `json:"gear_id"`
-	TagID           string `json:"tag_id"`
-	Visibility      string `json:"visibility"`
-	SportType       string `json:"sport_type"`
-	SubType         string `json:"sub_type"`
-	Template        string `json:"template"`
-	OverwriteManual bool   `json:"overwrite_manual"`
-	OnlyIfEmpty     *bool  `json:"only_if_empty"`
-	Intensity       string `json:"intensity"`
-	Field           string `json:"field"`
-	Value           any    `json:"value"`
-	URL             string `json:"url,omitempty"`
-	ScheduleID      string `json:"schedule_id,omitempty"`
+	GearID          string   `json:"gear_id"`
+	TagID           string   `json:"tag_id"`
+	Visibility      string   `json:"visibility"`
+	SportType       string   `json:"sport_type"`
+	SubType         string   `json:"sub_type"`
+	Template        string   `json:"template"`
+	OverwriteManual bool     `json:"overwrite_manual"`
+	OnlyIfEmpty     *bool    `json:"only_if_empty"`
+	Intensity       string   `json:"intensity"`
+	Field           string   `json:"field"`
+	Areas           []string `json:"areas"`
+	Counts          any      `json:"counts"`
+	Value           any      `json:"value"`
+	URL             string   `json:"url,omitempty"`
+	ScheduleID      string   `json:"schedule_id,omitempty"`
 }
 
+// Apply returns one change per affected field, in action order.
 func Apply(actions []Action) []ActivityChange {
 	var changes []ActivityChange
-	for _, a := range actions {
-		var p actionParams
-		if err := json.Unmarshal(a.Params, &p); err != nil {
-			continue
-		}
-		switch a.Action {
-		case "set_gear":
-			if p.GearID != "" {
-				changes = append(changes, ActivityChange{Field: "gear_id", Value: p.GearID})
-			}
-		case "add_tag":
-			if p.TagID != "" {
-				changes = append(changes, ActivityChange{Field: "add_tag", Value: p.TagID})
-			}
-		case "remove_tag":
-			if p.TagID != "" {
-				changes = append(changes, ActivityChange{Field: "remove_tag", Value: p.TagID})
-			}
-		case "set_visibility":
-			if p.Visibility != "" {
-				changes = append(changes, ActivityChange{Field: "visibility", Value: p.Visibility})
-			}
-		case "set_sport_type":
-			if p.SportType != "" {
-				changes = append(changes, ActivityChange{Field: "sport_tuple", Value: SportTupleChange{SportType: p.SportType, SubType: p.SubType}})
-			}
-		case "prepend_title", "append_title", "set_description":
-			if p.Template != "" {
-				changes = append(changes, ActivityChange{Field: a.Action, Value: TextEdit{Text: p.Template, OverwriteManual: p.OverwriteManual, OnlyIfEmpty: p.OnlyIfEmpty == nil || *p.OnlyIfEmpty}})
-			}
-		case "set_name":
-			if p.Template != "" {
-				changes = append(changes, ActivityChange{Field: "set_name_template", Value: p.Template})
-			}
-		case "set_intensity":
-			if p.Intensity != "" {
-				changes = append(changes, ActivityChange{Field: "intensity", Value: p.Intensity})
-			}
-		case "set_indoor", "set_electric", "set_virtual", "set_commute":
-			var params map[string]any
-			if err := json.Unmarshal(a.Params, &params); err != nil {
-				continue
-			}
-			m, ok := modifierForAction(a.Action)
-			if !ok {
-				continue
-			}
-			if value, ok := modifierBool(params, m.Param); ok {
-				changes = append(changes, ActivityChange{Field: m.Field, Value: value})
-			}
-		case "set_field":
-			// Defense for rules stored before save-time validation: only
-			// whitelisted columns with a strict bool value are written.
-			if _, allowed := AllowedSetFieldBoolColumns[p.Field]; !allowed {
-				continue
-			}
-			if b, isBool := p.Value.(bool); isBool {
-				changes = append(changes, ActivityChange{Field: p.Field, Value: b})
-			}
-		case "notify":
-			if p.Template != "" {
-				changes = append(changes, ActivityChange{Field: "notify", Value: p.Template})
-			}
-		case "webhook":
-			if p.URL != "" {
-				changes = append(changes, ActivityChange{Field: "webhook", Value: p.URL})
-			}
-		case "run_task":
-			// Value is the id of the owner's schedule to start.
-			if p.ScheduleID != "" {
-				changes = append(changes, ActivityChange{Field: "run_task", Value: p.ScheduleID})
-			}
+	for _, write := range ActionWrites(actions) {
+		changes = append(changes, write.Fields()...)
+	}
+	return changes
+}
+
+func (w ActivityChange) Fields() []ActivityChange {
+	if c, ok := w.Value.(CountingChange); ok {
+		return c.Fields()
+	}
+	return []ActivityChange{w}
+}
+
+// ActionWrites keeps all fields of one action together for persistence.
+func ActionWrites(actions []Action) []ActivityChange {
+	var changes []ActivityChange
+	for _, action := range actions {
+		if write, ok := action.write(); ok {
+			changes = append(changes, write)
 		}
 	}
 	return changes
 }
 
-// AllowedSetFieldBoolColumns lists the activity columns a set_field action may
-// write. All of them are boolean columns.
+func (a Action) write() (ActivityChange, bool) {
+	var p actionParams
+	if err := json.Unmarshal(a.Params, &p); err != nil {
+		return ActivityChange{}, false
+	}
+	switch a.Action {
+	case "set_gear":
+		return ActivityChange{Field: "gear_id", Value: p.GearID}, p.GearID != ""
+	case "add_tag", "remove_tag":
+		return ActivityChange{Field: a.Action, Value: p.TagID}, p.TagID != ""
+	case "set_visibility":
+		return ActivityChange{Field: "visibility", Value: p.Visibility}, p.Visibility != ""
+	case "set_sport_type":
+		tuple := SportTupleChange{SportType: p.SportType, SubType: p.SubType}
+		return ActivityChange{Field: "sport_tuple", Value: tuple}, p.SportType != ""
+	case "prepend_title", "append_title", "set_description":
+		edit := TextEdit{Text: p.Template, OverwriteManual: p.OverwriteManual, OnlyIfEmpty: p.OnlyIfEmpty == nil || *p.OnlyIfEmpty}
+		return ActivityChange{Field: a.Action, Value: edit}, p.Template != ""
+	case "set_name":
+		return ActivityChange{Field: "set_name_template", Value: p.Template}, p.Template != ""
+	case "set_intensity":
+		return ActivityChange{Field: "intensity", Value: p.Intensity}, p.Intensity != ""
+	case "set_indoor", "set_electric", "set_virtual", "set_commute":
+		var params map[string]any
+		if err := json.Unmarshal(a.Params, &params); err != nil {
+			return ActivityChange{}, false
+		}
+		m, ok := modifierForAction(a.Action)
+		if !ok {
+			return ActivityChange{}, false
+		}
+		value, valid := modifierBool(params, m.Param)
+		return ActivityChange{Field: m.Field, Value: value}, valid
+	case "set_counting":
+		c, ok := NewCountingChange(p.Areas, p.Counts)
+		return ActivityChange{Field: "counting", Value: c}, ok
+	case "set_field":
+		// Rules stored before save-time validation still need an allowed
+		// column and a strict boolean value.
+		b, isBool := p.Value.(bool)
+		if _, allowed := AllowedSetFieldBoolColumns[p.Field]; !allowed || !isBool {
+			return ActivityChange{}, false
+		}
+		if c, legacy := LegacyCountingChange(p.Field, b); legacy {
+			return ActivityChange{Field: "counting", Value: c}, true
+		}
+		return ActivityChange{Field: p.Field, Value: b}, true
+	case "notify":
+		return ActivityChange{Field: "notify", Value: p.Template}, p.Template != ""
+	case "webhook":
+		return ActivityChange{Field: "webhook", Value: p.URL}, p.URL != ""
+	case "run_task":
+		return ActivityChange{Field: "run_task", Value: p.ScheduleID}, p.ScheduleID != ""
+	default:
+		return ActivityChange{}, false
+	}
+}
+
+// AllowedSetFieldBoolColumns includes legacy exclusion aliases. The engine
+// translates them into a counting write before touching activity columns.
 var AllowedSetFieldBoolColumns = map[string]struct{}{
 	"is_round_trip":        {},
 	"is_indoor":            {},

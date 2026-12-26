@@ -88,6 +88,7 @@ func buildActions() []ActionDefinition {
 		add(m.Action, m.Param+" value", "", false)
 	}
 	add("set_field", "field value", "", false)
+	add("set_counting", "areas counts", "", false)
 	add("notify", "template", "", true)
 	add("webhook", "url", "", true)
 	add("run_task", "schedule_id", "schedule", true)

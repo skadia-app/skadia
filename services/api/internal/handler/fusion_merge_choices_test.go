@@ -13,7 +13,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -450,11 +449,15 @@ func (tx *fusionGearEditBarrierTx) QueryRow(ctx context.Context, sql string, arg
 	if strings.Contains(sql, "FROM recording_groups") && strings.HasSuffix(sql, "FOR NO KEY UPDATE") {
 		tx.groupLockIssued = true
 	}
+	if err := tx.releaseEditAtMemberLock(ctx, sql); err != nil {
+		return mockErrRow{err: err}
+	}
 	return tx.Tx.QueryRow(ctx, sql, args...)
 }
 
 func (tx *fusionGearEditBarrierTx) releaseEditAtMemberLock(ctx context.Context, sql string) error {
-	if tx.editCommitted || !strings.HasSuffix(sql, "FOR UPDATE OF a NOWAIT") {
+	// Grouped fusion counts the locked candidates in an outer query.
+	if tx.editCommitted || !strings.Contains(sql, "FOR UPDATE OF a NOWAIT") {
 		return nil
 	}
 	if !tx.groupLockIssued {
@@ -475,13 +478,6 @@ func (tx *fusionGearEditBarrierTx) Query(ctx context.Context, sql string, args .
 		return nil, err
 	}
 	return tx.Tx.Query(ctx, sql, args...)
-}
-
-func (tx *fusionGearEditBarrierTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	if err := tx.releaseEditAtMemberLock(ctx, sql); err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return tx.Tx.Exec(ctx, sql, args...)
 }
 
 func TestFusionMerge_CopiesCommittedConcurrentPrimaryGearEdit(t *testing.T) {

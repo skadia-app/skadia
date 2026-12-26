@@ -269,9 +269,11 @@ func (db *DB) deleteUserData(ctx context.Context, userID string, storageCleanup 
 		slog.Warn("GDPR: delete user_daily_features failed", "error", err)
 	}
 
-	// counting_changes: no FK constraint.
-	if _, err := tx.Exec(ctx, `DELETE FROM counting_changes WHERE user_id = $1`, userID); err != nil {
-		slog.Warn("GDPR: delete counting_changes failed", "error", err)
+	// Neither counting queue has a foreign key.
+	if _, err := tx.Exec(ctx, `
+		WITH removed AS (DELETE FROM counting_companion_changes WHERE user_id = $1)
+		DELETE FROM counting_changes WHERE user_id = $1`, userID); err != nil {
+		slog.Warn("GDPR: delete counting changes failed", "error", err)
 	}
 
 	// llm_user_config: no FK constraint at all.

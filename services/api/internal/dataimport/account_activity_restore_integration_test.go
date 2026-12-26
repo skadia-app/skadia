@@ -168,6 +168,11 @@ func TestPersonalRestoreActivityReadsAfterExplicitOriginalRebuild(t *testing.T) 
 			if len(sourceEfforts.BestEfforts) == 0 {
 				t.Fatal("sourceEfforts.BestEfforts is empty")
 			}
+			var sourceExclusions []database.BestEffortExclusion
+			readRestoreResponse(t, router, sourceID, "/best-effort-exclusions", http.StatusOK, &sourceExclusions)
+			if len(sourceExclusions) != 1 || sourceExclusions[0].StartedAt.IsZero() || sourceExclusions[0].CreatedAt == nil {
+				t.Fatal("expected one source category exclusion with both timestamps")
+			}
 
 			var exportFS shadowfs.ShadowFS = fs
 			if mode.legacy {
@@ -246,6 +251,12 @@ func TestPersonalRestoreActivityReadsAfterExplicitOriginalRebuild(t *testing.T) 
 			if archiveExclusions[0].ActivityID != sourceRun {
 				t.Fatal("archiveExclusions[0].ActivityID differs from sourceRun")
 			}
+			// Only the API joins the activity's start time to the category row.
+			wantArchived := sourceExclusions[0]
+			wantArchived.StartedAt = time.Time{}
+			if !reflect.DeepEqual(archiveExclusions[0], wantArchived) {
+				t.Fatal("archive differs from the stored source exclusion")
+			}
 
 			result, err := (&dataimport.Engine{DB: pool, ShadowFS: fs}).RunImport(ctx, dataimport.ImportInput{Source: export, TargetUserID: targetID})
 			mustRestoreNoError(t, err)
@@ -313,6 +324,9 @@ func TestPersonalRestoreActivityReadsAfterExplicitOriginalRebuild(t *testing.T) 
 			}
 			if exclusions[0].Category != "dist_1km" {
 				t.Fatal("exclusions[0].Category differs from \"dist_1km\"")
+			}
+			if !exclusions[0].StartedAt.Equal(sourceExclusions[0].StartedAt) {
+				t.Fatal("restored exclusion has a different activity start time")
 			}
 
 			// Derived tables are intentionally absent immediately after RunImport.
@@ -395,8 +409,8 @@ func TestPersonalRestoreActivityReadsAfterExplicitOriginalRebuild(t *testing.T) 
 			}
 			var unchanged []database.BestEffortExclusion
 			readRestoreResponse(t, router, sourceID, "/best-effort-exclusions", http.StatusOK, &unchanged)
-			if !reflect.DeepEqual(archiveExclusions, unchanged) {
-				t.Fatal("unchanged differs from archiveExclusions")
+			if !reflect.DeepEqual(sourceExclusions, unchanged) {
+				t.Fatal("restore changed the source exclusions")
 			}
 		})
 	}

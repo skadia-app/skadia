@@ -32,6 +32,7 @@ var purgeSeedValues = map[string]map[string]string{
 	"activity_value_transitions":           {"metric": "'elevation'", "target_source": "'dem'", "split_at": "now()"},
 	"agent_accesses":                       {"kind": "'assistant'", "read_scopes": "'[]'"},
 	"api_idempotency_keys":                 {"request_hash": "repeat('b', 64)"},
+	"best_effort_exclusions":               {"category": "'dist_5km'"}, // The default __all__ moves to the activity on insert.
 	"chat_write_trust":                     {"identity_hash": "repeat('a', 64)"},
 	"course_version_controls":              {"primitive": "'point'", "geometry_shape": "'point'", "geom": "ST_GeomFromText('POINT(8 49)', 4326)", "hit_radius_m": "10"},
 	"fusion_candidates":                    {"activity_id_b": "{second activities}"},

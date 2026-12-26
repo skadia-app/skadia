@@ -170,12 +170,10 @@ func activityEditColumns(before *model.Activity, update *model.ActivityUpdate, p
 		virtual = *update.IsVirtual
 		b.Set("is_virtual", virtual)
 	}
-	if update.ExcludeFromHeatmap != nil {
-		if virtual && !*update.ExcludeFromHeatmap {
-			return nil, ErrVirtualHeatmapRequired
-		}
-		b.Set("exclude_from_heatmap", *update.ExcludeFromHeatmap)
-	} else if update.IsVirtual != nil {
+	if err := setCountingColumns(b, update, virtual); err != nil {
+		return nil, err
+	}
+	if _, explicit := update.Counting["heatmap"]; !explicit && update.ExcludeFromHeatmap == nil && update.IsVirtual != nil {
 		b.SetExpr("exclude_from_heatmap = " + HeatmapExclusionSQL("", strconv.FormatBool(virtual)))
 	}
 	if update.Visibility != nil {
@@ -205,9 +203,6 @@ func activityEditColumns(before *model.Activity, update *model.ActivityUpdate, p
 		b.SetExpr("workout_rpe = NULL")
 	} else if update.WorkoutRpe != nil {
 		b.Set("workout_rpe", *update.WorkoutRpe)
-	}
-	if update.ExcludeFromStats != nil {
-		b.Set("exclude_from_stats", *update.ExcludeFromStats)
 	}
 	return b, nil
 }

@@ -104,8 +104,7 @@ func loadAndLockTagSnapshotsTx(ctx context.Context, tx pgx.Tx, userID, sourceNam
 			COALESCE(a.is_commute, false),
 			COALESCE(a.has_gps, false),
 			COALESCE(a.is_group_secondary, false),
-			COALESCE(a.exclude_from_heatmap, false),
-			COALESCE(a.exclude_from_stats, false),
+			`+countingFlagsSQL("a")+`,
 			COALESCE(a.exclude_lift_subtraction, false),
 			a.title,
 			COALESCE(a.title_is_manual, false),
@@ -145,6 +144,7 @@ func loadAndLockTagSnapshotsTx(ctx context.Context, tx pgx.Tx, userID, sourceNam
 	snapshots := make(map[string]*model.Activity)
 	for rows.Next() {
 		var a model.Activity
+		var flags countingFlags
 		if err := rows.Scan(
 			&a.ID,
 			&a.UserID,
@@ -156,8 +156,7 @@ func loadAndLockTagSnapshotsTx(ctx context.Context, tx pgx.Tx, userID, sourceNam
 			&a.IsCommute,
 			&a.HasGPS,
 			&a.IsGroupSecondary,
-			&a.ExcludeFromHeatmap,
-			&a.ExcludeFromStats,
+			&flags,
 			&a.ExcludeLiftSubtraction,
 			&a.Title,
 			&a.TitleIsManual,
@@ -178,6 +177,7 @@ func loadAndLockTagSnapshotsTx(ctx context.Context, tx pgx.Tx, userID, sourceNam
 		); err != nil {
 			return nil, nil, fmt.Errorf("merge tags: scan affected activity: %w", err)
 		}
+		flags.apply(&a)
 		affected = append(affected, a.ID)
 		snap := a
 		snapshots[a.ID] = &snap

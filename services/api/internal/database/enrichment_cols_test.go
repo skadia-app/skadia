@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/rules"
 )
 
@@ -51,11 +52,20 @@ func TestValidEnrichmentColsExcludeGovernedTotals(t *testing.T) {
 }
 
 // TestRuleBoolColumnsExcludeGovernedTotals keeps the governed totals out of
-// the columns a rule's set_field action writes by name (ApplyRuleChange).
+// the columns set_field and set_counting write by name (ApplyRuleChange).
 func TestRuleBoolColumnsExcludeGovernedTotals(t *testing.T) {
 	for _, col := range governedTotalsColumns {
 		if _, ok := rules.AllowedSetFieldBoolColumns[col]; ok {
 			t.Errorf("rules.AllowedSetFieldBoolColumns allows governed column %q; write it through ApplyActivityTotals", col)
+		}
+	}
+	counting, ok := rules.NewCountingChange(model.CountingAreas[:], false)
+	if !ok {
+		t.Fatal("cannot build a rule targeting every counting area")
+	}
+	for _, change := range counting.Fields() {
+		if slices.Contains(governedTotalsColumns, change.Field) {
+			t.Errorf("set_counting allows governed column %q", change.Field)
 		}
 	}
 }

@@ -2,6 +2,7 @@ package sidecar
 
 import (
 	"encoding/json"
+	"maps"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -74,6 +75,9 @@ type MetaFile struct {
 	LocationLng            *float64 `json:"location_lng,omitempty"`
 	TitleIsManual          bool     `json:"title_is_manual,omitempty"`
 
+	// The separate flags remain readable by older versions.
+	Counting model.Counting `json:"counting,omitempty"`
+
 	// ValueDecisions holds the user's value source decisions. Files written
 	// before this field existed parse with it empty.
 	ValueDecisions []MetaValueDecision `json:"value_decisions,omitempty"`
@@ -83,6 +87,14 @@ type MetaFile struct {
 	Fusion        bool                   `json:"fusion,omitempty"`
 	FusionRequest json.RawMessage        `json:"fusion_request,omitempty"` // copy of activity_edits.edit_data
 	FusionMembers []FusionMemberSnapshot `json:"fusion_members,omitempty"`
+}
+
+// CountingSettings translates older companions and respects explicit
+// choices in newer files, even when their legacy flags disagree.
+func (m *MetaFile) CountingSettings() model.Counting {
+	counts := model.LegacyCounting(m.ExcludeFromStats, m.ExcludeFromHeatmap)
+	maps.Copy(counts, m.Counting)
+	return counts
 }
 
 // GenerateMeta creates a MetaFile from ActivityData (FIT-parsed import data).
@@ -151,6 +163,7 @@ func GenerateMetaFull(activityID string, data *model.ActivityData, activity *mod
 		m.UserID = activity.UserID
 		m.ExcludeFromHeatmap = activity.ExcludeFromHeatmap
 		m.ExcludeFromStats = activity.ExcludeFromStats
+		m.Counting = maps.Clone(activity.Counting)
 		m.IsIndoor = activity.IsIndoor
 		m.IsCommute = activity.IsCommute
 		m.ExcludeLiftSubtraction = activity.ExcludeLiftSubtraction

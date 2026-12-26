@@ -1,5 +1,7 @@
 package database
 
+import "github.com/skadia-app/skadia/services/api/internal/model"
+
 // CountingArea names one of the places where an activity can count. An activity
 // left out of an area stays visible.
 type CountingArea int
@@ -25,15 +27,13 @@ const (
 )
 
 // countingAreaColumns are the columns of skadia_counted_activities.
-var countingAreaColumns = [...]string{
-	CountingTotals:   "in_totals",
-	CountingLoad:     "in_load",
-	CountingRecords:  "in_records",
-	CountingSegments: "in_segments",
-	CountingPlaces:   "in_places",
-	CountingHeatmap:  "in_heatmap",
-	CountingGear:     "in_gear",
-}
+var countingAreaColumns = func() [len(model.CountingAreas)]string {
+	var columns [len(model.CountingAreas)]string
+	for i, area := range model.CountingAreas {
+		columns[i] = "in_" + area
+	}
+	return columns
+}()
 
 // CountedActivitySQL returns the condition that an activity counts in an area:
 // it is visible (see VisibleActivitySQL) and neither it nor its multisport
