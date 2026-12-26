@@ -1,7 +1,8 @@
 package fusion
 
 import (
-	"sort"
+	"cmp"
+	"slices"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -17,34 +18,21 @@ func pairKey(a, b string) string {
 	return b + "\x00" + a
 }
 
-// BuildCliques gruppiert Aktivitäten in Cliquen basierend auf paarweisem Overlap.
-//
-// Algorithmus (Clique-based, NICHT transitiv/Union-Find):
-// Jedes Mitglied einer Gruppe muss paarweisen Overlap ≥ threshold mit ALLEN anderen Mitgliedern haben.
-//
-//  1. Overlap-Lookup-Map aufbauen: sortierter Paar-Key → Overlap-Prozent
-//  2. Paare nach Overlap DESC sortieren
-//  3. Für jedes Paar über threshold:
-//     - Beide bereits in verschiedenen Cliquen → überspringen (keine Cliquen-Verschmelzung)
-//     - Eines in Clique → prüfen ob das andere passt (Overlap mit ALLEN Mitgliedern ≥ threshold) → hinzufügen oder überspringen
-//     - Keines in Clique → neue Clique {A, B} erstellen
-//  4. Liste der Cliquen zurückgeben
-//
-// OverlapPercent is the mutual route coverage of a pair, so a partial
-// recording (a short track inside a long one) stays below the threshold and
-// neither starts a clique nor joins one.
+// BuildCliques greedily groups pairs with enough mutual coverage. A recording
+// must match every member, and two cliques are never joined. Callers supply
+// eligible pairs in canonical order (the smaller activity ID first).
 func BuildCliques(pairs []model.PairData, threshold float64) []Clique {
-	// 1. Overlap-Lookup aufbauen
+	// Look up coverage in either direction.
 	overlapMap := make(map[string]float64, len(pairs))
 	for _, p := range pairs {
 		overlapMap[pairKey(p.ActivityIDA, p.ActivityIDB)] = p.OverlapPercent
 	}
 
-	// 2. Paare nach Overlap DESC sortieren
-	sorted := make([]model.PairData, len(pairs))
-	copy(sorted, pairs)
-	sort.Slice(sorted, func(i, j int) bool {
-		return sorted[i].OverlapPercent > sorted[j].OverlapPercent
+	// The first competing pair wins. Resolve ties independently of row order.
+	sorted := slices.Clone(pairs)
+	slices.SortFunc(sorted, func(a, b model.PairData) int {
+		return cmp.Or(cmp.Compare(b.OverlapPercent, a.OverlapPercent),
+			cmp.Compare(a.ActivityIDA, b.ActivityIDA), cmp.Compare(a.ActivityIDB, b.ActivityIDB))
 	})
 
 	// Zuordnung: Aktivitäts-ID → Clique-Index
@@ -69,7 +57,7 @@ func BuildCliques(pairs []model.PairData, threshold float64) []Clique {
 		return true
 	}
 
-	// 3. Paare verarbeiten
+	// Visit the strongest pairs first.
 	for _, p := range sorted {
 		if p.OverlapPercent < threshold {
 			break // Liste ist sortiert, alle folgenden liegen darunter

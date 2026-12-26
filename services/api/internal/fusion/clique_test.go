@@ -78,3 +78,16 @@ func TestBuildCliques_SixDevices(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildCliques_TiedPairsUseActivityIDs(t *testing.T) {
+	ab := model.PairData{ActivityIDA: "A", ActivityIDB: "B", OverlapPercent: 100}
+	bc := model.PairData{ActivityIDA: "B", ActivityIDB: "C", OverlapPercent: 100}
+	ac := model.PairData{ActivityIDA: "A", ActivityIDB: "C", OverlapPercent: 100}
+	for _, pairs := range [][]model.PairData{{bc, ab}, {ab, bc}, {ac, ab}, {ab, ac}} {
+		before := slices.Clone(pairs)
+		got := BuildCliques(pairs, 75)
+		if len(got) != 1 || !slices.Equal(got[0], Clique{"A", "B"}) || !slices.Equal(before, pairs) {
+			t.Errorf("BuildCliques(%v) = %v, want only A and B and unchanged input", before, got)
+		}
+	}
+}
