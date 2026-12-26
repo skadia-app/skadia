@@ -30,6 +30,7 @@ const (
 	CellsPerAxis = 1 << CellZoom
 	// OverviewID is the geo_offline_cells.cell value of the overview.
 	OverviewID = "overview"
+	cellsDir   = "cells"
 	// MaxTileZoom is the highest zoom an archive holds.
 	MaxTileZoom = 15
 	// ManifestCheckInterval is how often a ManifestLoader asks for the
@@ -110,7 +111,7 @@ func (k Key) String() string {
 	if k.Overview {
 		b.WriteString(OverviewID)
 	} else {
-		b.WriteString("cells/6-")
+		b.WriteString(cellsDir + "/6-")
 		b.WriteString(strconv.FormatUint(uint64(k.Cell.X), 10))
 		b.WriteByte('-')
 		b.WriteString(strconv.FormatUint(uint64(k.Cell.Y), 10))
@@ -165,7 +166,7 @@ func ParseKey(s string) (Key, error) {
 		k.Overview = true
 	} else {
 		// "cells/6-<x>-<y>/<file>": the cell is the second path segment.
-		if dir != "cells" {
+		if dir != cellsDir {
 			return invalid()
 		}
 		seg, rest, ok := strings.Cut(file, "/")

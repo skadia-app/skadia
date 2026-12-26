@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/dbutil"
@@ -265,73 +264,7 @@ func (h *Handler) UpdateLibraryDir(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Pointer body: null → explicit reset (MED #18 — match admin-endpoint semantics).
-	body, ok := httputil.DecodeJSON[struct {
-		LibraryDirName *string `json:"library_dir_name"`
-	}](w, r)
-	if !ok {
-		return
-	}
-
-	// Null → reset to NULL (UUID default will be used on read)
-	if body.LibraryDirName == nil {
-		_, err := h.DB.Pool.Exec(r.Context(),
-			`UPDATE users SET library_dir_name = NULL WHERE id = $1`,
-			userID,
-		)
-		if err != nil {
-			slog.Error("failed to reset library_dir_name", "error", err, "user_id", userID)
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "database error", r.URL.Path)
-			return
-		}
-		httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-		return
-	}
-
-	name := strings.TrimSpace(*body.LibraryDirName)
-
-	// Empty string after trim → treat as reset.
-	if name == "" {
-		_, err := h.DB.Pool.Exec(r.Context(),
-			`UPDATE users SET library_dir_name = NULL WHERE id = $1`,
-			userID,
-		)
-		if err != nil {
-			slog.Error("failed to reset library_dir_name", "error", err, "user_id", userID)
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "database error", r.URL.Path)
-			return
-		}
-		httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-		return
-	}
-
-	// Shared validation: path-safety + clash-before-uuid-format-reject (HIGH #7+#8).
-	if validateLibraryDirName(r.Context(), w, r, h.DB.Pool, name, userID) {
-		return
-	}
-
-	_, err := h.DB.Pool.Exec(r.Context(),
-		`UPDATE users SET library_dir_name = $1 WHERE id = $2`,
-		name, userID,
-	)
-	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-			// HTTP-Fehlerkonvention: 200 OK + status body for app-logic conflicts
-			httputil.WriteJSON(w, http.StatusOK, map[string]string{
-				"status": "library_dir_name_taken",
-			})
-			return
-		}
-		slog.Error("failed to update library_dir_name", "error", err, "user_id", userID)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "database error", r.URL.Path)
-		return
-	}
-
-	// Return status-only (consistent with reset paths + admin endpoint).
-	// Frontend calls invalidateQueries(['library-dir']) on success to re-fetch
-	// the full LibraryDirResponse shape from GET — no body consumption needed (R2 MED #7).
-	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	h.updateLibraryDir(w, r, userID)
 }
 
 // PreviewFileRename computes which active files would be moved when the user's

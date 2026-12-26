@@ -89,10 +89,13 @@ func TestStorageBackendsKeepOptionalStorageAndBucketRouting(t *testing.T) {
 
 func TestStorageReconcileOverride(t *testing.T) {
 	for _, allow := range []bool{false, true} {
-		cfg := &config.Config{LibraryBasePath: t.TempDir(), AllowStorageMismatch: allow, StorageBackend: "local", MLCallbackSecret: "test"}
+		cfg := &config.Config{LibraryBasePath: t.TempDir(), S3ExportsPrefix: "outgoing/files", S3ImportsPrefix: "incoming/files", AllowStorageMismatch: allow, StorageBackend: "local", MLCallbackSecret: "test"}
 		backends := newStorageBackends(cfg)
 		store := backends.store(nil, cfg, "local", nil)
 		h := &handler.Handler{DB: &database.DB{}, Config: newHandlerConfig(cfg, backends, store)}
+		if !store.LibraryDirs.Reserved("outgoing") || !store.LibraryDirs.Reserved("incoming") || store.AllowStorageMismatch != allow {
+			t.Fatal("library cleanup did not inherit storage settings")
+		}
 		if h.NewStorageReconcileJob().KeepMissing != allow {
 			t.Fatalf("reconcile did not inherit override %t", allow)
 		}

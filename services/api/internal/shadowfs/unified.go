@@ -36,18 +36,21 @@ var ErrStorageMaintenance = importdiag.ErrStorageMaintenance
 // UnifiedShadowFS implements ShadowFS with per-file backend dispatch.
 // Replaces LocalShadowFS + S3ShadowFS.
 type UnifiedShadowFS struct {
-	pool             *pgxpool.Pool
-	local            StorageBackend // nil when no local path configured
-	s3               StorageBackend // nil when no S3 credentials configured
-	target           atomic.Value   // stores string: "local" or "s3"
-	basePath         string         // LIBRARY_BASE_PATH (for getUserDir, schema rendering)
-	renderer         *SchemaRenderer
-	settings         *settings.SettingsStore
-	keepVersions     int
-	maxUserBytes     int64
-	s3BucketDefault  string
-	s3BucketActivity string
-	s3BucketMedia    string
+	// Library cleanup uses the same reserved names and override as startup.
+	LibraryDirs          LibraryDirs
+	AllowStorageMismatch bool
+	pool                 *pgxpool.Pool
+	local                StorageBackend // nil when no local path configured
+	s3                   StorageBackend // nil when no S3 credentials configured
+	target               atomic.Value   // stores string: "local" or "s3"
+	basePath             string         // LIBRARY_BASE_PATH (for getUserDir, schema rendering)
+	renderer             *SchemaRenderer
+	settings             *settings.SettingsStore
+	keepVersions         int
+	maxUserBytes         int64
+	s3BucketDefault      string
+	s3BucketActivity     string
+	s3BucketMedia        string
 	// S3 ping cache — avoids a HeadBucket call on every readiness probe.
 	s3PingOK atomic.Bool
 	s3PingAt atomic.Int64 // unix timestamp of last ping attempt

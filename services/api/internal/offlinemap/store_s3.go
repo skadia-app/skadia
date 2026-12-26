@@ -31,6 +31,9 @@ const (
 	s3AbortTimeout     = 30 * time.Second
 )
 
+// StoragePrefixes are the top-level names used in a shared bucket.
+func StoragePrefixes() []string { return []string{OverviewID, cellsDir, s3ProbePrefix} }
+
 // S3Config configures the bucket store.
 type S3Config struct {
 	Endpoint       string
