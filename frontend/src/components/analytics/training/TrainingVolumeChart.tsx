@@ -1,3 +1,4 @@
+import { useSportColor } from '@/lib/globalSportSettings'
 import { useState, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
@@ -16,7 +17,6 @@ import { fetchTrainingVolumeSeries } from '@/api/analytics'
 import { useAnalyticsFilters } from '@/lib/analyticsFilters'
 import { useECharts } from '@/hooks/useECharts'
 import { withDayFormat } from '@/lib/chartCrosshair'
-import { sportChartColor } from '@/lib/sportColors'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import { cn } from '@/lib/utils'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -54,6 +54,7 @@ function getMetricField(metric: VolumeMetric): 'distance_m' | 'moving_time_s' | 
 }
 
 export default function TrainingVolumeChart() {
+  const sportColor = useSportColor()
   const { t } = useTranslation()
   const unitFormatters = useUnitFormatters()
   const { toQueryString } = useAnalyticsFilters()
@@ -97,7 +98,7 @@ export default function TrainingVolumeChart() {
           const match = data.find(d => d.period === period && d.sport_type === sport)
           return match ? (match.value > 0 ? match.value : null) : null
         })
-        const color = sportChartColor(sport)
+        const color = sportColor(sport)
         if (chartType === 'line') {
           return {
             name: label,
@@ -187,7 +188,7 @@ export default function TrainingVolumeChart() {
         series,
       }
     },
-    [data, volumeMetric, chartType, unitFormatters, t],
+    [data, volumeMetric, chartType, unitFormatters, t, sportColor],
     chart => {
       const periodCount = new Set((data ?? []).map(point => point.period)).size
       return bindLineXBrushZoom(chart, { dataZoomIndexes: [0], maxValue: Math.max(0, periodCount - 1) })

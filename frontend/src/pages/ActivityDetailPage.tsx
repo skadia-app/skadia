@@ -1,3 +1,4 @@
+import { useSportColor } from '@/lib/globalSportSettings'
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { useNavigate, useParams, Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -25,7 +26,7 @@ import ActivityLocationTagSection from '@/components/ActivityLocationTagSection'
 import type { Activity, StreamPoint, ActivitySet, ActivityJump, ActivityEvent, Workout } from '@/api/types'
 import ActivityCharts, { type ZoomRange, type SplitMarker } from '@/components/ActivityCharts'
 import MapFullscreen from '@/components/MapFullscreen'
-import { formatDuration, sportColor } from '@/lib/utils'
+import { formatDuration } from '@/lib/utils'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { getSegmentGroup, categoryForSport } from '@/lib/sportTaxonomy'
 import { defaultSpeedMode } from '@/lib/sportFieldLabels'
@@ -119,6 +120,7 @@ export function shouldRenderLiftSection(
 }
 
 export default function ActivityDetailPage() {
+  const sportColor = useSportColor()
   const { t } = useTranslation()
   const { formatDistance, formatElevation } = useUnitFormatters()
   // The address alone says which recording is shown, also after a switch between

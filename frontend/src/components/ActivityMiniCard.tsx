@@ -1,6 +1,7 @@
+import { useSportColor } from '@/lib/globalSportSettings'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { sportLabel, sportColor } from '@/lib/sportTaxonomy'
+import { sportLabel } from '@/lib/sportTaxonomy'
 import StaticTrackMap from '@/components/StaticTrackMap'
 import type { PhotoFeedActivitySummary } from '@/api/photos'
 import { fmtDuration, fmtDateMedium } from '@/lib/format'
@@ -12,6 +13,7 @@ interface Props {
 }
 
 export default function ActivityMiniCard({ activity, photoCount }: Props) {
+  const sportColor = useSportColor()
   const { t } = useTranslation()
   const { formatDistance, formatElevation } = useUnitFormatters()
   const color = sportColor(activity.sport_type)
@@ -43,9 +45,10 @@ export default function ActivityMiniCard({ activity, photoCount }: Props) {
       {/* Activity info */}
       <div className="flex flex-col gap-1.5 min-w-0">
         <div
-          className="text-xs font-medium px-1.5 py-0.5 rounded-full self-start"
-          style={{ backgroundColor: color + '22', color }}
+          className="text-xs font-medium px-1.5 py-0.5 rounded-full self-start text-neutral-800 dark:text-neutral-100"
+          style={{ backgroundColor: color + '22' }}
         >
+          <span className="inline-block size-2 rounded-full me-1" style={{ backgroundColor: color }} />
           {label}
         </div>
 

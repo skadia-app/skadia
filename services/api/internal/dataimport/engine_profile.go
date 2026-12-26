@@ -66,6 +66,15 @@ func (e *Engine) runPhase1(ctx context.Context, input ImportInput, manifest *Man
 		}
 	}
 
+	// An archive contains the complete map. Older archives without this
+	// field leave the target account's overrides unchanged.
+	if value, present := profile["sport_colors"]; present {
+		colors, _ := value.(map[string]any)
+		if err := model.ValidateSportColors(colors, false); err != nil {
+			return nil, fmt.Errorf("invalid sport colors in profile: %w", err)
+		}
+	}
+
 	// An unknown zone would break every query that groups by local day.
 	if zone, present := profile["timezone"]; present {
 		name, _ := zone.(string)

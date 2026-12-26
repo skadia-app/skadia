@@ -20,7 +20,7 @@
             "required": ["token", "light_hex"],
             "properties": {
               "token": { "type": "string", "minLength": 1 },
-              "light_hex": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
+              "light_hex": { "$ref": "#/$defs/hexColor" }
             }
           }
         }
@@ -46,6 +46,7 @@
         "properties": {
           "sport_type": { "type": "string", "minLength": 1 },
           "category_key": { "type": "string", "minLength": 1 },
+          "color": { "$ref": "#/$defs/hexColor" },
           "labels": { "$ref": "#/$defs/localeMap" },
           "auto_titles": { "$ref": "#/$defs/localeMap" },
           "segment_group": {
@@ -91,6 +92,7 @@
     }
   },
   "$defs": {
+    "hexColor": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
     "localeMap": {
       "type": "object",
       "additionalProperties": { "type": "string" },

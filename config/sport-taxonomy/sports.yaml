@@ -113,6 +113,7 @@ categories:
 sports:
 - sport_type: running
   category_key: run
+  color: '#22C55E'
   labels:
     de: Laufen
     en: Running
@@ -318,6 +319,7 @@ sports:
 
 - sport_type: walking
   category_key: run
+  color: '#EAB308'
   labels:
     de: Gehen
     en: "Walking"
@@ -414,6 +416,7 @@ sports:
 
 - sport_type: hiking
   category_key: run
+  color: '#84CC16'
   labels:
     de: Wandern
     en: "Hiking"
@@ -1119,6 +1122,7 @@ sports:
 
 - sport_type: cross_country_skiing
   category_key: winter
+  color: '#93C5FD'
   labels:
     de: Langlauf
     en: "Cross-country skiing"
@@ -1422,6 +1426,7 @@ sports:
 
 - sport_type: paddling
   category_key: water
+  color: '#0EA5E9'
   labels:
     de: Paddeln (allgemein)
     en: "Paddling (general)"
@@ -1504,6 +1509,7 @@ sports:
 
 - sport_type: stand_up_paddleboarding
   category_key: water
+  color: '#38BDF8'
   labels:
     de: SUP
     en: "SUP"
@@ -3529,6 +3535,7 @@ sports:
 
 - sport_type: rock_climbing
   category_key: climb
+  color: '#EF4444'
   labels:
     de: Klettern
     en: "Climbing"
@@ -4400,6 +4407,7 @@ sports:
 
 - sport_type: transition
   category_key: multi
+  color: '#A855F7'
   labels:
     de: Wechselzone
     en: "Transition zone"
@@ -4553,6 +4561,7 @@ sports:
 
 - sport_type: skiing
   category_key: winter
+  color: '#60A5FA'
   labels:
     de: Skifahren
     en: "Skiing"

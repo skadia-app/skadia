@@ -38,8 +38,17 @@ vi.mock('echarts/components', () => ({
 }))
 vi.mock('echarts/renderers', () => ({ CanvasRenderer: {} }))
 
+const chartOptions = vi.fn()
 vi.mock('@/hooks/useECharts', () => ({
-  useECharts: () => useRef<HTMLDivElement>(null),
+  useECharts: (options: () => unknown) => {
+    chartOptions(options())
+    return useRef<HTMLDivElement>(null)
+  },
+}))
+
+const sportColors: Record<string, string> = {}
+vi.mock('@/lib/globalSportSettings', () => ({
+  useSportColor: () => (sport: string, fallback: string) => sportColors[sport] ?? fallback,
 }))
 
 // ── Changepoints mock ─────────────────────────────────────────────────────────
@@ -113,6 +122,7 @@ describe('PMCChartExtended — pure-aggregate filter isolation', () => {
     mockFetchAnalyticsPMC.mockResolvedValue(makePMCResponse())
     mockFetchAnalyticsPMCSplit.mockResolvedValue({ series: {}, ...makePMCResponse() })
     localStorage.clear()
+    for (const sport of Object.keys(sportColors)) delete sportColors[sport]
   })
 
   it('does not pass sport_type or tags from URL to the API call', async () => {
@@ -172,6 +182,35 @@ describe('PMCChartExtended — pure-aggregate filter isolation', () => {
       expect(params['sport_type']).toBeUndefined()
       expect(params['tags']).toBeUndefined()
     }
+  })
+
+  it('uses a personal color only for the cycling split and keeps the combined metric independent', async () => {
+    Object.assign(sportColors, { cycling: '#FFFFFF', running: '#112233', swimming: '#445566' })
+    localStorage.setItem('pmc_selected_sport_groups', JSON.stringify(['cycling', 'running', 'swimming']))
+    mockFetchAnalyticsPMCSplit.mockResolvedValue({
+      ...makePMCResponse(),
+      series: {
+        __combined__: makePMCDays(6),
+        cycling: makePMCDays(6),
+        running: makePMCDays(6),
+        swimming: makePMCDays(6),
+      },
+    })
+    renderWithProviders()
+    const chip = await screen.findByRole('button', { name: 'Radfahren' })
+    expect(chip).toHaveStyle({ borderColor: '#FFFFFF' })
+    expect(chip.style.backgroundColor).toBe('')
+    const { series } = chartOptions.mock.lastCall![0]
+    for (const [label, color] of [
+      ['Radfahren', '#FFFFFF'],
+      ['Laufen', '#10b981'],
+      ['Schwimmen', '#06b6d4'],
+    ]) {
+      expect(series).toContainEqual(
+        expect.objectContaining({ name: expect.stringContaining(label), itemStyle: { color } }),
+      )
+    }
+    expect(series).toContainEqual(expect.objectContaining({ itemStyle: { color: '#3b82f6', opacity: 0.5 } }))
   })
 
   it('uses localized sport-group labels and hides unknown raw split keys', async () => {

@@ -1,50 +1,42 @@
+import {
+  Color,
+  createPropertyExpression,
+  latest,
+  type StylePropertySpecification,
+} from '@maplibre/maplibre-gl-style-spec'
 import { describe, expect, it } from 'vitest'
-
 import { buildMapLineColor } from '../mapSportColors'
+import { sportColor } from '../sportTaxonomy'
 
 describe('mapSportColors', () => {
-  it('uses global sport colors for subtype track tuples', () => {
-    const expression = buildMapLineColor(
-      {
-        mode: 'per-type',
-        uniformColor: '#F97316',
-        colors: {},
-      },
-      { cycling: '#123456' },
-    )
+  const config = { mode: 'per-type' as const, uniformColor: '#ABCDEF', colors: { cycling: '#654321' } }
 
-    expect(expression).toContain('cycling:mountain')
-    expect(expression).toContain('#123456')
+  it('uses the running color for generic, known and missing subtypes on track tiles', () => {
+    const colors = { running: '#2040FF', cycling: '#FF8000' }
+    const spec = latest.paint_line['line-color'] as StylePropertySpecification
+    const paint = createPropertyExpression(buildMapLineColor(config, colors), 'line-color', spec)
+    if (paint.result !== 'success') throw new Error(JSON.stringify(paint.value))
+    const line = (properties: Record<string, string>) => {
+      return paint.value.evaluate({ zoom: 15 }, { type: 'LineString', properties })
+    }
+    for (const sub_type of ['generic', 'trail', 'unknown']) {
+      expect(line({ sport_type: 'running', sub_type })).toEqual(Color.parse(colors.running))
+    }
+    expect(line({ sport_type: 'running' })).toEqual(Color.parse(colors.running))
+    expect(line({ sport_type: 'cycling' })).toEqual(Color.parse(colors.cycling))
+    expect(line({ sport_type: 'not_in_taxonomy' })).toEqual(Color.parse(config.uniformColor))
   })
 
-  it('ignores stale subtype-specific map colors in favor of sport colors', () => {
-    const expression = buildMapLineColor(
-      {
-        mode: 'per-type',
-        uniformColor: '#F97316',
-        colors: {
-          'cycling:mountain': '#654321',
-          cycling: '#123456',
-        },
-      },
-      {},
-    )
-
-    expect(expression).toContain('cycling:mountain')
-    expect(expression).toContain('#123456')
-    expect(expression).not.toContain('#654321')
+  it('colors every subtype by the base sport and never falls back to browser overrides after reset', () => {
+    const expression = [...buildMapLineColor(config, { cycling: '#123456' })]
+    expect(expression[1]).toEqual(['get', 'sport_type'])
+    expect(expression[expression.indexOf('cycling') + 1]).toBe('#123456')
+    const reset = [...buildMapLineColor(config, {})]
+    expect(reset[reset.indexOf('cycling') + 1]).toBe(sportColor('cycling'))
+    expect(reset).not.toContain('#654321')
   })
 
   it('keeps uniform mode independent from per-sport colors', () => {
-    expect(
-      buildMapLineColor(
-        {
-          mode: 'uniform',
-          uniformColor: '#ABCDEF',
-          colors: {},
-        },
-        { cycling: '#123456' },
-      ),
-    ).toBe('#ABCDEF')
+    expect(buildMapLineColor({ ...config, mode: 'uniform' }, { cycling: '#123456' })).toBe('#ABCDEF')
   })
 })

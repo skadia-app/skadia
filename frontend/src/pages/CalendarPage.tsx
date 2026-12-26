@@ -1,3 +1,4 @@
+import { useSportColor } from '@/lib/globalSportSettings'
 import { useState, useMemo, useRef, useEffect } from 'react'
 import { useClickOutside } from '@/hooks/useClickOutside'
 import { useTranslation } from 'react-i18next'
@@ -28,7 +29,7 @@ import type { HealthDailySummary, HealthSleep, HealthHRVEntry } from '@/api/heal
 import { hrvEntryByDay, readHrvEntry } from '@/lib/healthHrv'
 import type { Activity } from '@/api/types'
 import type { PMCDataPoint } from '@/api/stats'
-import { sportColor, sportLabel } from '@/lib/sportTaxonomy'
+import { sportLabel } from '@/lib/sportTaxonomy'
 import { displayActivityTitle } from '@/lib/activityTitle'
 import { sumActivities } from '@/lib/activityTotals'
 import {
@@ -893,6 +894,7 @@ interface ActivityCardProps {
 }
 
 function ActivityCard({ activity, onClick }: ActivityCardProps) {
+  const sportColor = useSportColor()
   const { formatDistance } = useUnitFormatters()
   const color = sportColor(activity.sport_type)
   const label = sportLabel(activity.sport_type, activity.sub_type)
@@ -1114,6 +1116,7 @@ function MonthDayCell({
   onFreezeToggle,
   locale,
 }: MonthDayCellProps) {
+  const sportColor = useSportColor()
   const { formatDistance } = useUnitFormatters()
   const today = isToday(day)
   const hasActivities = activities.length > 0
@@ -1231,9 +1234,7 @@ function MonthDayCell({
                   style={{ borderLeft: `3px solid ${color}` }}
                 >
                   <div className="min-w-0 flex-1">
-                    <div className="font-medium text-neutral-800 dark:text-neutral-100 truncate" style={{ color }}>
-                      {title}
-                    </div>
+                    <div className="font-medium text-neutral-800 dark:text-neutral-100 truncate">{title}</div>
                     <div className="text-neutral-500 dark:text-neutral-400 flex gap-2 tabular-nums text-[9px]">
                       <span>{label}</span>
                       {(a.moving_time_s ?? a.elapsed_time_s) > 0 && (

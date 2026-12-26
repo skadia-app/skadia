@@ -53,7 +53,10 @@ vi.mock('@/api/auth', () => ({
 }))
 
 vi.mock('@/lib/globalSportSettings', () => ({
-  useGlobalSportSettings: () => ({ hideUnused: mocks.hideUnused }),
+  useGlobalSportSettings: () => ({
+    hideUnused: mocks.hideUnused,
+    getSportColor: (_sport: string, fallback: string) => fallback,
+  }),
 }))
 
 vi.mock('@/lib/useActiveJobs', () => ({

@@ -1,3 +1,4 @@
+import { useSportColor } from '@/lib/globalSportSettings'
 import { useState, useRef, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQueries } from '@tanstack/react-query'
@@ -5,7 +6,7 @@ import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { type RecordingGroup, type RecordingGroupMember } from '@/api/types'
 import { fetchActivityStreams } from '@/api/activities'
-import { sportDetailLabel, sportColor } from '@/lib/sportTaxonomy'
+import { sportDetailLabel } from '@/lib/sportTaxonomy'
 import { sportModifierSuffix } from '@/lib/sportModifiers'
 import { isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -18,22 +19,6 @@ import { fmtDate } from '@/lib/format'
 
 interface DuplicateReviewPanelProps {
   groups: RecordingGroup[]
-}
-
-function sportBadgeClass(sportType: string): string {
-  const color = sportColor(sportType)
-  // Map known sport colors to Tailwind badge classes
-  const map: Record<string, string> = {
-    '#F97316': 'bg-orange-100 text-orange-700',
-    '#3B82F6': 'bg-blue-100 text-blue-700',
-    '#22C55E': 'bg-green-100 text-green-700',
-    '#EF4444': 'bg-red-100 text-red-700',
-    '#8B5CF6': 'bg-purple-100 text-purple-700',
-    '#EC4899': 'bg-pink-100 text-pink-700',
-    '#06B6D4': 'bg-cyan-100 text-cyan-700',
-    '#6B7280': 'bg-gray-100 text-gray-700',
-  }
-  return map[color] ?? 'bg-gray-100 text-gray-700'
 }
 
 function overlapBadgeText(members: RecordingGroupMember[], t: TFunction): string {
@@ -75,6 +60,8 @@ function uniqueSportChoices(members: RecordingGroupMember[]): SportConflictChoic
 }
 
 function SportBadge({ member }: { member: RecordingGroupMember }) {
+  const getSportColor = useSportColor()
+  const color = getSportColor(member.sport_type)
   const { i18n } = useTranslation()
   const language = isSupportedLanguage(i18n.language) ? i18n.language : FALLBACK_LANGUAGE
   const suffix = sportModifierSuffix(
@@ -86,7 +73,13 @@ function SportBadge({ member }: { member: RecordingGroupMember }) {
     language,
   )
   return (
-    <span className={`text-xs px-1.5 py-0.5 rounded font-medium ${sportBadgeClass(member.sport_type)}`}>
+    <span
+      className="text-xs px-1.5 py-0.5 rounded font-medium text-neutral-800 dark:text-neutral-100"
+      style={{
+        backgroundColor: color + '26',
+        borderLeft: '3px solid ' + color,
+      }}
+    >
       {sportDetailLabel(member.sport_type, member.sub_type, language)}
       {suffix && <span className="ml-1 uppercase">{suffix}</span>}
     </span>

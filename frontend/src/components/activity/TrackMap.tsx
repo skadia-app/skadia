@@ -477,6 +477,11 @@ export default function TrackMap({
 
   // Re-style main track map when base layer / theme / language changes.
   useEffect(() => {
+    const map = mapRef.current
+    if (mapLoaded && map?.getLayer('highlight-line')) map.setPaintProperty('highlight-line', 'line-color', sportColor)
+  }, [mapLoaded, sportColor, styleVersion])
+
+  useEffect(() => {
     applyMapStyle(mapRef.current, resolvedStyle, resolvedStyleKey, appliedStyleKeyRef)
   }, [resolvedStyle, resolvedStyleKey])
 

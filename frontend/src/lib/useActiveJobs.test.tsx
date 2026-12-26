@@ -200,6 +200,8 @@ describe('invalidateQueriesForCompletedJob', () => {
 
     invalidateQueriesForCompletedJob(queryClient, makeJob({ job_type: 'backfill_activity_enrichments' }))
     invalidateQueriesForCompletedJob(queryClient, makeJob({ job_type: 'data_import' }))
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['sport-colors'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['sport-type-stats'] })
 
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity-track-summary'] })
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activities'] })
@@ -528,6 +530,23 @@ describe('useActiveJobs job transitions', () => {
     for (const key of ['devices', 'device', 'device-activities', 'devices-recorders', 'devices-all']) {
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: [key] })
     }
+  })
+
+  it.each([
+    ['running', 'failed'],
+    ['unseen', 'completed'],
+    ['unseen', 'failed'],
+    ['unseen', 'cancelled'],
+  ] as const)('refreshes restored colors once for an import that was %s and %s', async (before, status) => {
+    const job = makeJob({ job_type: 'data_import', status: 'running' })
+    const { invalidateSpy, push } = await setupHook(before === 'running' ? [job] : [])
+    invalidateSpy.mockClear()
+    await push([{ ...job, status }])
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['sport-colors'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['sport-type-stats'] })
+    invalidateSpy.mockClear()
+    await push([{ ...job, status }])
+    expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ['sport-colors'] })
   })
 
   it('refreshes the training load after a partially failed recompute', async () => {

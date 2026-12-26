@@ -1,7 +1,7 @@
 // Shared sport-option types and constants used by MapPage filters and activity filters.
 // Filter option trees come from the generated activity-filter projection.
 
-import { SPORT_DEFS, sportColor } from '@/lib/sportTaxonomy'
+import { SPORT_DEFS } from '@/lib/sportTaxonomy'
 import { GENERATED_ACTIVITY_FILTER_PRESETS } from '@/lib/generatedSportFilterProjections'
 import { GENERATED_GEAR_DEFAULT_MANUAL_OPTIONS } from '@/lib/generatedGearDefaultProjections'
 import { localizeString, type LocalizedString } from '@/i18n/localizedString'
@@ -18,17 +18,12 @@ export interface SportOption {
   groupKey?: string
 }
 
-/** Default-Farben pro Sportart fuer den Tracks-Overlay */
-export const DEFAULT_SPORT_COLORS: Record<string, string> = Object.fromEntries(
-  SPORT_DEFS.map(s => [s.sportType, sportColor(s.sportType)]),
-)
-
 /**
  * Returns the composite filter key for a leaf option.
  * Options without a subType use the plain sport value (e.g. "cycling").
  * Options with a subType use "sport:subType" (e.g. "cycling:mountain").
  */
-export function getOptionKey(opt: SportOption): string {
+export function getOptionKey(opt: Pick<SportOption, 'value' | 'subType'>): string {
   return opt.subType ? `${opt.value}:${opt.subType}` : opt.value
 }
 

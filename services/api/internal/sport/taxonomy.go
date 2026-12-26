@@ -369,6 +369,12 @@ func CategoryForSport(sportType string) Category {
 	return c
 }
 
+// HasCategory reports whether key names a category in the current taxonomy.
+func HasCategory(key string) bool {
+	_, ok := categoryByKey[key]
+	return ok
+}
+
 // AllCategories returns all categories in display order.
 func AllCategories() []Category {
 	result := make([]Category, len(categories))

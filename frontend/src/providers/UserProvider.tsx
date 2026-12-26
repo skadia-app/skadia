@@ -1,3 +1,4 @@
+import { AccountSportColorsProvider } from '@/lib/globalSportSettings'
 import { createContext, useContext, useEffect } from 'react'
 import { Outlet } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -112,8 +113,17 @@ function SessionUserProvider({ children }: { children: React.ReactNode }) {
 export function UserProviderLayout() {
   return (
     <UserProvider>
-      <Outlet />
+      <AccountRoutes />
     </UserProvider>
+  )
+}
+
+function AccountRoutes() {
+  const { user, mustChangePassword } = useUser()
+  return (
+    <AccountSportColorsProvider userId={mustChangePassword ? undefined : user?.user_id}>
+      <Outlet />
+    </AccountSportColorsProvider>
   )
 }
 

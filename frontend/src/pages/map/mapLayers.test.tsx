@@ -1,3 +1,4 @@
+import * as sportSettings from '@/lib/globalSportSettings'
 import * as settings from '@/api/settings'
 import { testHeatmapLoads } from '@/test/heatmapTiles'
 import type { ReactNode } from 'react'
@@ -256,7 +257,7 @@ describe('map page layers', () => {
             ...filters,
             opacity,
             heatmapColor: color,
-            colorConfig: { mode: bySport ? 'per-type' : 'uniform', uniformColor: color, colors: {} },
+            colorConfig: { mode: bySport ? 'per-type' : 'uniform', uniformColor: color },
           },
         })
       },
@@ -484,7 +485,7 @@ describe('map page layers', () => {
   it('switches the highlight by feature state only and keeps it on a rebuilt source', () => {
     const { map, mapRef, layers, wrapper } = mapFixture()
     const applyOrderRef = { current: vi.fn() }
-    const uniform = { mode: 'uniform' as const, uniformColor: '#123456', colors: {} }
+    const uniform = { mode: 'uniform' as const, uniformColor: '#123456' }
     const globalSportColors = {}
     const initialProps = { highlightedTrackIds: [] as string[], colorConfig: uniform, dateFrom: '' }
     const { rerender } = renderHook(
@@ -536,6 +537,32 @@ describe('map page layers', () => {
       [{ ...target, id: 'three' }, { highlighted: true }],
     ])
     expect(map.setFilter).not.toHaveBeenCalled()
+  })
+
+  it('recolors segment markers without replacing their sources or hover handlers', () => {
+    const { mapRef, map, client, wrapper } = mapFixture()
+    const segments = [{ id: 'sample', sport_group: 'bike', segment_type_meta: { start_lat: 2, start_lng: 1 } }]
+    for (const bbox of ['', '1.000000,2.000000,3.000000,4.000000']) {
+      client.setQueryData(['map-segments', bbox], { segments })
+    }
+    const palette = vi.spyOn(sportSettings, 'useSportColor').mockReturnValue((_, fallback) => fallback ?? '')
+    try {
+      const { rerender } = renderHook(() => useSegmentLayer(mapRef, 1, true), { wrapper })
+      map.addSource.mockClear()
+      map.on.mockClear()
+      map.setPaintProperty.mockClear()
+      palette.mockReturnValue((sport, fallback) => (sport === 'cycling' ? '#123456' : (fallback ?? '')))
+      rerender()
+      expect(map.setPaintProperty).toHaveBeenCalledWith(
+        'segments-lines',
+        'circle-color',
+        expect.arrayContaining(['#123456']),
+      )
+      expect(map.addSource).not.toHaveBeenCalled()
+      expect(map.on).not.toHaveBeenCalled()
+    } finally {
+      palette.mockRestore()
+    }
   })
 
   it('detaches segment and custom marker handlers on toggles, style changes and unmount', () => {

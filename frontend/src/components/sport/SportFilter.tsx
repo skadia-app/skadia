@@ -1,9 +1,8 @@
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useQuery } from '@tanstack/react-query'
-import { fetchSportTypeStats } from '@/api/stats'
+import { useVisibleSportOptions } from '@/hooks/useSportTypeStats'
 import { useGlobalSportSettings } from '@/lib/globalSportSettings'
-import { filterToExistingSports, getAllSportKeys, getOptionKey, type SportOption } from '@/lib/sportOptions'
+import { getAllSportKeys, getOptionKey, type SportOption } from '@/lib/sportOptions'
 import { sportFilterOptionsForPreset, type SportFilterPreset } from '@/lib/sportFilterPresets'
 import { modifierKeysForCapability, modifierLabel } from '@/lib/sportModifiers'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
@@ -61,23 +60,8 @@ export function SportFilter({
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set())
   const { hideUnused: hideUnusedGlobal } = useGlobalSportSettings()
   const hideUnused = hideUnusedOverride ?? hideUnusedGlobal
-  const rangeKey = `${dateRange?.from ?? ''}|${dateRange?.to ?? ''}`
-  const { data: statsData } = useQuery({
-    queryKey: ['sport-type-stats', rangeKey],
-    queryFn: () => fetchSportTypeStats(dateRange),
-    enabled: hideUnused,
-  })
   const baseOptions = useMemo(() => sportFilterOptionsForPreset(preset, language), [language, preset])
-  const existingSportKeys = useMemo(
-    () => new Set((statsData ?? []).map(s => (s.sub_type ? `${s.sport_type}:${s.sub_type}` : s.sport_type))),
-    [statsData],
-  )
-  const options = useMemo(() => {
-    if (hideUnused && existingSportKeys.size > 0) {
-      return filterToExistingSports(baseOptions, existingSportKeys)
-    }
-    return baseOptions
-  }, [baseOptions, existingSportKeys, hideUnused])
+  const options = useVisibleSportOptions(baseOptions, hideUnused, { range: dateRange })
   const allKeys = useMemo(() => getAllSportKeys(options), [options])
   const selected = useMemo(() => new Set(value.sportTypes ?? allKeys), [allKeys, value.sportTypes])
   const allSelected = allKeys.length > 0 && allKeys.every(key => selected.has(key))

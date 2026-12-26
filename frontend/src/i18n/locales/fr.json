@@ -6197,7 +6197,11 @@
       "hideUnused": "Masquer les types de sport inutilisés dans les filtres",
       "hideUnusedDescription": "Afficher seulement les types de sport pour lesquels des activités ont déjà été uploadées.",
       "loadingStats": "Chargement des statistiques de types de sport…",
-      "applyColorToCategory": "— appliquer cette couleur à tous",
+      "loadFailed": "Impossible de charger les couleurs des sports.",
+      "saveFailed": "Impossible d’enregistrer les couleurs des sports.",
+      "statsFailed": "Impossible de charger les sports que tu pratiques.",
+      "applyColorToCategory": "Choisir une couleur pour les sports affichés et à venir",
+      "categorySaved": "S’applique aussi aux nouveaux sports",
       "previewSuffix": "(Aperçu)",
       "reset": "Réinitialiser",
       "resetAll": "Réinitialiser toutes les couleurs"

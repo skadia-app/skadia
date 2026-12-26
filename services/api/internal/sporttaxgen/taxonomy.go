@@ -30,6 +30,7 @@ type LocaleMap map[string]string
 type Sport struct {
 	SportType             string                 `yaml:"sport_type"`
 	CategoryKey           string                 `yaml:"category_key"`
+	Color                 *string                `yaml:"color"`
 	Labels                LocaleMap              `yaml:"labels"`
 	AutoTitles            LocaleMap              `yaml:"auto_titles"`
 	SegmentGroup          string                 `yaml:"segment_group"`
@@ -140,6 +141,9 @@ func validateTaxonomy(t Taxonomy) error {
 		sportTypes[s.SportType] = struct{}{}
 		if _, ok := categoryKeys[s.CategoryKey]; !ok {
 			return fmt.Errorf("sport %q: unknown category_key %q", s.SportType, s.CategoryKey)
+		}
+		if s.Color != nil && !validHex.MatchString(*s.Color) {
+			return fmt.Errorf("sport %q: invalid color %q", s.SportType, *s.Color)
 		}
 		if s.Labels["de"] == "" {
 			return fmt.Errorf("sport %q: missing labels.de", s.SportType)

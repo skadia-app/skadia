@@ -16,6 +16,9 @@ import { CanvasRenderer } from 'echarts/renderers'
 import { useTranslation } from 'react-i18next'
 import { fetchAnalyticsPMC, fetchAnalyticsPMCSplit, type PMCDay } from '@/api/analytics'
 import { presetToRange, yearOf } from '@/lib/accountDay'
+import { useSportColor } from '@/lib/globalSportSettings'
+import { singleSportColor } from '@/lib/sportGroupColors'
+import { sportsInCategory } from '@/lib/sportTaxonomy'
 import { parseLocalISO } from '@/lib/dateUtils'
 import { useAccountToday } from '@/providers/UserProvider'
 import { useChangepoints, changepointsToMarkLines } from '@/components/analytics/ChangepointMarkers'
@@ -59,13 +62,28 @@ const SPARSE_THRESHOLD = 5
 
 const STORAGE_KEY_SPORT_GROUPS = 'pmc_selected_sport_groups'
 
+function sportChipStyle(sparse: boolean, active: boolean, color: string, custom: boolean) {
+  if (sparse)
+    return {
+      classes:
+        'opacity-40 cursor-not-allowed border-neutral-200 dark:border-neutral-700 text-neutral-500 dark:text-neutral-400 bg-transparent',
+    }
+  if (!active)
+    return {
+      classes:
+        'border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 bg-transparent hover:border-neutral-300 dark:hover:border-neutral-600',
+    }
+  if (custom)
+    return {
+      classes: 'bg-neutral-100 dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 shadow-sm',
+      style: { borderColor: color },
+    }
+  return { classes: 'border-transparent text-white shadow-sm', style: { backgroundColor: color, borderColor: color } }
+}
+
 function getSportGroupLabel(key: string, t: ReturnType<typeof useTranslation>['t']): string {
   if (!KNOWN_SPORT_GROUPS.has(key)) return t('analyticsPmc.sportGroups.unknown')
   return t(`analyticsPmc.sportGroups.${key}`)
-}
-
-function getSportGroupColor(key: string): string {
-  return SPORT_GROUP_COLORS[key] ?? '#6b7280'
 }
 
 function acwrStatusColor(status: string): string {
@@ -128,6 +146,18 @@ function buildDateMap(days: PMCDay[]): Map<string, PMCDay> {
 
 export default function PMCChartExtended() {
   const { t, i18n } = useTranslation()
+  const getSportColor = useSportColor()
+  // DeterminePMCSportGroup uses the bike category for cycling. The other
+  // PMC series combine multiple sports, even when named after one of them.
+  const cyclingColor = singleSportColor(sportsInCategory('bike'), getSportColor, SPORT_GROUP_COLORS.cycling)
+  const getSportGroupColor = useCallback(
+    (key: string) => {
+      const fallback = SPORT_GROUP_COLORS[key] ?? '#6b7280'
+      const color = key === 'cycling' ? cyclingColor : fallback
+      return { color, custom: color !== fallback }
+    },
+    [cyclingColor],
+  )
   const locale = i18n.language || FALLBACK_LANGUAGE
   const formatZeroDecimals = useCallback((value: number) => fmtNumber(value, 0, locale), [locale])
   const formatOneDecimal = useCallback((value: number) => fmtNumber(value, 1, locale), [locale])
@@ -325,7 +355,7 @@ export default function PMCChartExtended() {
           if (!sportDays) continue
           const dateMap = buildDateMap(sportDays)
           const ctlValues = allDates.map(d => dateMap.get(d)?.ctl ?? null)
-          activeSportGroupSeries.push(buildSportGroupSeries(key, ctlValues, t))
+          activeSportGroupSeries.push(buildSportGroupSeries(key, ctlValues, t, getSportGroupColor(key).color))
         }
       }
 
@@ -533,6 +563,7 @@ export default function PMCChartExtended() {
       effectiveCombinedData,
       splitData,
       selectedSportGroups,
+      getSportGroupColor,
       hasSportGroupsActive,
       changepoints,
       ctlCombinedLabel,
@@ -694,7 +725,8 @@ export default function PMCChartExtended() {
           {availableSportGroups.map(({ key, count }) => {
             const isSparse = count < SPARSE_THRESHOLD
             const isActive = selectedSportGroups.has(key)
-            const color = getSportGroupColor(key)
+            const { color, custom } = getSportGroupColor(key)
+            const chip = sportChipStyle(isSparse, isActive, color, custom)
             const label = getSportGroupLabel(key, t)
             return (
               <button
@@ -704,13 +736,9 @@ export default function PMCChartExtended() {
                 disabled={isSparse}
                 className={[
                   'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium transition-all border cursor-pointer',
-                  isSparse
-                    ? 'opacity-40 cursor-not-allowed border-neutral-200 dark:border-neutral-700 text-neutral-500 dark:text-neutral-400 bg-transparent'
-                    : isActive
-                      ? 'border-transparent text-white shadow-sm'
-                      : 'border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 bg-transparent hover:border-neutral-300 dark:hover:border-neutral-600',
+                  chip.classes,
                 ].join(' ')}
-                style={isActive && !isSparse ? { backgroundColor: color, borderColor: color } : {}}
+                style={chip.style}
               >
                 <span
                   className="w-2 h-2 rounded-full inline-block flex-shrink-0"
@@ -886,8 +914,12 @@ export default function PMCChartExtended() {
 }
 
 // Helper: build a single sport-group CTL series config
-function buildSportGroupSeries(key: string, ctlValues: (number | null)[], t: ReturnType<typeof useTranslation>['t']) {
-  const color = getSportGroupColor(key)
+function buildSportGroupSeries(
+  key: string,
+  ctlValues: (number | null)[],
+  t: ReturnType<typeof useTranslation>['t'],
+  color: string,
+) {
   const label = getSportGroupLabel(key, t)
   return {
     name: `${t('analyticsPmc.series.ctl')} ${label}`,

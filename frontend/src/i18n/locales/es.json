@@ -6197,7 +6197,11 @@
       "hideUnused": "Ocultar tipos de deporte no usados en filtros",
       "hideUnusedDescription": "Mostrar solo tipos de deporte para los que ya se han subido actividades.",
       "loadingStats": "Cargando estadísticas de tipos de deporte…",
-      "applyColorToCategory": "— aplicar este color a todos",
+      "loadFailed": "No se pudieron cargar los colores de los deportes.",
+      "saveFailed": "No se pudieron guardar los colores de los deportes.",
+      "statsFailed": "No se han podido cargar los deportes que practicas.",
+      "applyColorToCategory": "Elige un color para los deportes visibles y los nuevos",
+      "categorySaved": "También se aplica a los deportes nuevos",
       "previewSuffix": "(Vista previa)",
       "reset": "Restablecer",
       "resetAll": "Restablecer todos los colores"

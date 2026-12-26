@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
@@ -25,8 +25,10 @@ import {
   getMainCategoryLabel,
   getSubFilters,
   matchesSportGroup,
+  recordGroupColor,
   type MainCategory,
 } from '@/lib/recordsConstants'
+import { useSportColor } from '@/lib/globalSportSettings'
 import { yearOf } from '@/lib/accountDay'
 import { useAccountToday } from '@/providers/UserProvider'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
@@ -293,6 +295,13 @@ export default function PersonalRecordsTab() {
     return (effort: { sport_type: string; sub_type?: string }) => groups.some(g => matchesSportGroup(g, effort))
   }, [mainCategory, subFilter])
 
+  const getSportColor = useSportColor()
+  const categoryColor = useCallback(
+    (category: MainCategory, groups = MAIN_CATEGORIES[category], fallback = MAIN_CATEGORY_COLORS[category]) =>
+      recordGroupColor(groups, getSportColor, fallback),
+    [getSportColor],
+  )
+
   // Power series for detail mode
   const detailPowerSeries = useMemo(() => {
     if (!mainCategory) return []
@@ -301,19 +310,19 @@ export default function PersonalRecordsTab() {
     return [
       {
         name: getMainCategoryLabel(mainCategory, language),
-        color: MAIN_CATEGORY_COLORS[mainCategory],
+        color: categoryColor(mainCategory, groups),
         sportGroups: groups,
       },
     ]
-  }, [mainCategory, language])
+  }, [mainCategory, language, categoryColor])
 
   const overviewPowerSeries = useMemo(() => {
     return MAIN_CATEGORY_ORDER.filter(category => POWER_CURVE_GROUPS[category]?.length).map(category => ({
       name: getMainCategoryLabel(category, language),
-      color: MAIN_CATEGORY_COLORS[category],
+      color: categoryColor(category, POWER_CURVE_GROUPS[category]),
       sportGroups: POWER_CURVE_GROUPS[category]!,
     }))
-  }, [language])
+  }, [language, categoryColor])
 
   // ── Render ────────────────────────────────────────────────────────────────
   return (
@@ -374,8 +383,13 @@ export default function PersonalRecordsTab() {
               )}
             >
               <span
-                className="w-2 h-2 rounded-full shrink-0"
-                style={{ backgroundColor: mainCategory === cat ? 'white' : MAIN_CATEGORY_COLORS[cat] }}
+                className={cn(
+                  'w-2 h-2 rounded-full shrink-0',
+                  mainCategory === cat && 'ring-1 ring-inset ring-current',
+                )}
+                style={{
+                  backgroundColor: categoryColor(cat, MAIN_CATEGORIES[cat], mainCategory === cat ? 'white' : undefined),
+                }}
               />
               {getMainCategoryLabel(cat, language)}
             </button>
@@ -440,7 +454,7 @@ export default function PersonalRecordsTab() {
                   key={cat}
                   mainCategory={cat}
                   records={catRecords}
-                  color={MAIN_CATEGORY_COLORS[cat]}
+                  color={categoryColor(cat)}
                   onNavigate={() => setMainCategory(cat)}
                   language={language}
                 />

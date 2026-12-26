@@ -1,4 +1,4 @@
-import { useRef, useState, useCallback } from 'react'
+import { useRef, useState, useCallback, useMemo } from 'react'
 import { useAccountMapViewport } from '@/hooks/useAccountMapViewport'
 import { useCurrentUserId, ANONYMOUS_USER_ID } from '@/providers/UserProvider'
 import { Spinner } from '@/components/ui/Spinner'
@@ -90,6 +90,11 @@ function LoadedMapPage() {
   } = useMapLayout()
 
   const { customColors: globalSportColors, getSportColor } = useGlobalSportSettings()
+  const [previewColors, setPreviewColors] = useState<Record<string, string> | null>(null)
+  const trackColors = useMemo(
+    () => (previewColors ? { ...globalSportColors, ...previewColors } : globalSportColors),
+    [globalSportColors, previewColors],
+  )
   const [showCustomMaps, setShowCustomMaps] = useState(false)
   const [showPhotos, setShowPhotos] = useState(false)
   const [showSegments, setShowSegments] = useState(false)
@@ -112,7 +117,7 @@ function LoadedMapPage() {
     filters,
     viewMode,
     highlightedTrackIds,
-    globalSportColors,
+    globalSportColors: trackColors,
   })
   const { addMarkerModeMapID, setAddMarkerModeMapID } = useCustomMapMarkers(mapRef, styleVersion, showCustomMaps)
   const { selectedPhoto, setSelectedPhoto } = usePhotoMarkers(mapRef, styleVersion, showPhotos)
@@ -343,10 +348,16 @@ function LoadedMapPage() {
             </span>
           </button>
           {/* Panel content — always rendered so transform animation works in both directions */}
-          <div className="flex-1 border-l border-neutral-200 dark:border-neutral-800 bg-white/95 dark:bg-neutral-900/95 overflow-y-auto">
+          <div
+            inert={!filterPanelVisible}
+            className="flex-1 border-l border-neutral-200 dark:border-neutral-800 bg-white/95 dark:bg-neutral-900/95 overflow-y-auto"
+          >
             <MapFilters
               filters={filters}
               onChange={handleFilterChange}
+              panelVisible={filterPanelVisible}
+              previewColors={previewColors}
+              onColorPreview={setPreviewColors}
               forceDark={selectedBaseLayer?.key === 'dark' || (!selectedBaseLayer && baseStyle === 'dark')}
               viewMode={viewMode}
               docked

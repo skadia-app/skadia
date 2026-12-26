@@ -1,3 +1,4 @@
+import { useSportColor } from '@/lib/globalSportSettings'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQuery } from '@tanstack/react-query'
@@ -106,6 +107,7 @@ interface DistChartProps {
 }
 
 function DistChartCard({ type, label, metric, params, onLabelClick }: DistChartProps) {
+  const sportColor = useSportColor()
   const { t } = useTranslation()
   const { options: unitOptions } = useUnitFormatters()
   const [chartType, setChartType] = useState<ChartType>('pie')
@@ -124,6 +126,10 @@ function DistChartCard({ type, label, metric, params, onLabelClick }: DistChartP
       if (!data || data.length === 0) return {}
 
       const topData = data.slice(0, 10)
+      function itemColor(label: string, index: number) {
+        const fallback = CHART_COLORS[index % CHART_COLORS.length]
+        return type === 'sport' ? sportColor(label, fallback) : fallback
+      }
 
       if (chartType === 'pie') {
         return {
@@ -159,7 +165,7 @@ function DistChartCard({ type, label, metric, params, onLabelClick }: DistChartP
                 // reads this field so the filter receives the raw key, never the
                 // localized display label.
                 sport_type: d.label,
-                itemStyle: { color: CHART_COLORS[i % CHART_COLORS.length] },
+                itemStyle: { color: itemColor(d.label, i) },
               })),
               label: { show: false },
               emphasis: {
@@ -217,14 +223,14 @@ function DistChartCard({ type, label, metric, params, onLabelClick }: DistChartP
               // Canonical raw key — read by the click handler so the filter
               // receives the backend token, not the localized display label.
               sport_type: d.label,
-              itemStyle: { color: CHART_COLORS[i % CHART_COLORS.length] },
+              itemStyle: { color: itemColor(d.label, i) },
             })),
             barCategoryGap: '30%',
           },
         ],
       }
     },
-    [data, chartType, metric, unitOptions, percentFormatter, t],
+    [data, chartType, metric, unitOptions, percentFormatter, t, type, sportColor],
     chart => {
       const handler = (params: unknown) => {
         const p = params as { name?: string; data?: { sport_type?: string } }

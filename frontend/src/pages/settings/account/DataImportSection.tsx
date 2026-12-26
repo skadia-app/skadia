@@ -1,3 +1,5 @@
+import { useQueryClient } from '@tanstack/react-query'
+import { invalidateImportedSportSettings } from '@/lib/queryKeys'
 import { useState, useRef, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -32,6 +34,7 @@ export default function DataImportSection({
   resolveMultipartParts: (manifest: MultipartManifest) => MultipartManifestPart[]
 }) {
   const { t } = useTranslation()
+  const queryClient = useQueryClient()
   const { addToast } = useToast()
   const [phase, setPhase] = useState<ImportPhase>('upload')
   const [importMode, setImportMode] = useState<ImportMode>('single')
@@ -107,6 +110,10 @@ export default function DataImportSection({
         })
       }
 
+      // The profile is committed before later import phases can fail.
+      if (status.status === 'completed' || status.status === 'failed') {
+        invalidateImportedSportSettings(queryClient)
+      }
       if (status.status === 'completed') {
         const parsed = parseImportResult(status)
         setResult(parsed)

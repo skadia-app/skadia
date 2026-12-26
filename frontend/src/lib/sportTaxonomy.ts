@@ -52,6 +52,7 @@ export interface SubTypeDef {
 }
 
 export interface SportDef {
+  color?: string
   sportType: string
   categoryKey: string
   segmentGroup: 'bike' | 'foot' | 'swim' | 'ski' | 'paddle' | 'generic'
@@ -126,6 +127,7 @@ export const SPORT_DEFS: SportDef[] = [
 ].map(s => ({
   sportType: s.sportType,
   categoryKey: s.categoryKey,
+  color: 'color' in s ? s.color : undefined,
   segmentGroup: s.segmentGroup,
   label: s.label,
   labels: s.labels,
@@ -346,13 +348,9 @@ function subTypeLabelCanStandAlone(d: SportDef): boolean {
   return d.sportType === 'training' || d.sportType === 'fitness_equipment' || d.sportType === 'racket'
 }
 
-/**
- * Category color for a sport type. Returns gray (#6B7280) for unknown types.
- */
-export function sportColor(sportType: string): string {
-  const d = getSportDef(sportType)
-  if (!d) return '#6B7280'
-  return categoryMap.get(d.categoryKey)?.color ?? '#6B7280'
+export function sportColor(sportType: string, fallback = UNKNOWN_CATEGORY.color): string {
+  const sport = getSportDef(sportType)
+  return sport?.color ?? (sport && categoryMap.get(sport.categoryKey)?.color) ?? fallback
 }
 
 /**

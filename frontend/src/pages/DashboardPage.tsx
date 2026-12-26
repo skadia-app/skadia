@@ -1,3 +1,4 @@
+import { useSportColor } from '@/lib/globalSportSettings'
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
@@ -6,7 +7,7 @@ import { useTranslation } from 'react-i18next'
 import { fetchActivities } from '@/api/activities'
 import type { Activity } from '@/api/types'
 import { SportIcon } from '@/components/SportIcon'
-import { sportLabel, sportColor } from '@/lib/sportTaxonomy'
+import { sportLabel } from '@/lib/sportTaxonomy'
 import { displayActivityTitle } from '@/lib/activityTitle'
 import { sumActivities } from '@/lib/activityTotals'
 import { formatDuration } from '@/lib/utils'
@@ -31,6 +32,7 @@ function startOfWeek(day: string): string {
 // ── Component ────────────────────────────────────────────────────────────────────
 
 export default function DashboardPage() {
+  const sportColor = useSportColor()
   const { t, i18n } = useTranslation()
   const { formatDistance, formatDistanceCompact, formatElevation, formatElevationGain } = useUnitFormatters()
   const navigate = useNavigate()
