@@ -1,6 +1,7 @@
 package elevfilter
 
 import (
+	"cmp"
 	"math"
 	"slices"
 )
@@ -9,10 +10,35 @@ const (
 	resampleIntervalM = 5.0 // uniform resampling distance in meters
 	sgWindowResampled = 21  // SG window size in resampled points = 105m
 	sgPolyResampled   = 2   // quadratic polynomial (not cubic — avoids overfitting)
+
+	// One extra centre for interpolation, plus half a filter window at each end.
+	gridBlockSize = 256
+
+	// Keep global index arithmetic (including the window) safe on 32-bit hosts.
+	// Only the block, never the entire logical grid, is allocated.
+	maxGridIndex = 1 << 30
 )
+
+func resampleCount(distances []float64) int {
+	if len(distances) < 3 {
+		return 0
+	}
+	start := distances[0]
+	span := distances[len(distances)-1] - start
+	if !(span > 0 && span <= maxGridIndex*resampleIntervalM) {
+		return 0
+	}
+	for _, d := range distances[1 : len(distances)-1] {
+		if !(math.Abs(d-start) <= maxGridIndex*resampleIntervalM) {
+			return 0
+		}
+	}
+	return max(2, int(span/resampleIntervalM)+1)
+}
 
 // SmoothElevation resamples elevation to uniform 5m distance intervals,
 // applies a Savitzky-Golay filter, and maps results back to original indices.
+// When the distances cannot be resampled, it returns an unchanged copy.
 //
 // The resampling step solves the fundamental problem that SG filters assume
 // uniform point spacing. GPS data has variable spacing (1Hz Garmin vs. Smart
@@ -25,40 +51,14 @@ const (
 //	Phase 3: Linear interpolation back to original distance positions
 func SmoothElevation(altitudes, distances []float64) []float64 {
 	n := len(altitudes)
-	if n < 3 {
+	if len(distances) != n {
 		return slices.Clone(altitudes)
 	}
-	totalDist := distances[n-1] - distances[0]
-	if totalDist <= 0 {
+	numResampled := resampleCount(distances)
+	if numResampled == 0 {
 		return slices.Clone(altitudes)
 	}
 
-	// Phase 1: Resample to uniform 5m intervals.
-	numResampled := max(2, int(totalDist/resampleIntervalM)+1)
-	resampled := make([]float64, numResampled)
-	origIdx := 0
-	dist0 := distances[0]
-
-	for i := range numResampled {
-		targetDist := dist0 + float64(i)*resampleIntervalM
-
-		// Advance origIdx to bracket targetDist (monotonic distances -> linear scan O(n))
-		for origIdx < n-2 && distances[origIdx+1] < targetDist {
-			origIdx++
-		}
-
-		// Linear interpolation between origIdx and origIdx+1
-		segLen := distances[origIdx+1] - distances[origIdx]
-		if segLen <= 0 {
-			resampled[i] = altitudes[origIdx]
-		} else {
-			t := (targetDist - distances[origIdx]) / segLen
-			t = max(0, min(1, t)) // clamp
-			resampled[i] = altitudes[origIdx]*(1-t) + altitudes[origIdx+1]*t
-		}
-	}
-
-	// Phase 2: Apply SG filter on uniformly-spaced data.
 	window := min(sgWindowResampled, numResampled)
 	if window%2 == 0 {
 		window--
@@ -66,26 +66,75 @@ func SmoothElevation(altitudes, distances []float64) []float64 {
 	if window < 3 {
 		return slices.Clone(altitudes)
 	}
-	smoothedResampled := sgFilter(resampled, window, sgPolyResampled)
 
-	// Phase 3: Map back to original point positions.
-	// Position in resampled array = (dist - dist0) / resampleIntervalM
-	// -> direct calculation, O(n), no binary search needed.
+	// Process requested grid positions in order even for a counter that went
+	// backwards. Keep the original interpolation source and result order.
+	var order []int
+	if !slices.IsSorted(distances) {
+		order = make([]int, n)
+		for i := range order {
+			order[i] = i
+		}
+		slices.SortFunc(order, func(a, b int) int { return cmp.Compare(distances[a], distances[b]) })
+	}
+
+	last := numResampled - 1
+	coeffs := sgCoefficients(window, sgPolyResampled)
+	var filtered [gridBlockSize + 1]float64
 	result := make([]float64, n)
-	lastResampled := numResampled - 1
-	for i := range n {
-		rPos := (distances[i] - dist0) / resampleIntervalM
-		lo := int(rPos)
-		if lo >= lastResampled {
-			result[i] = smoothedResampled[lastResampled]
-		} else if lo < 0 {
-			result[i] = smoothedResampled[0]
+	first, source := -gridBlockSize, 0
+	for k := range n {
+		i := k
+		if order != nil {
+			i = order[k]
+		}
+		pos := (distances[i] - distances[0]) / resampleIntervalM
+		index := int(pos)
+		lo := min(last, max(0, index))
+		if lo >= first+gridBlockSize {
+			// Start at the next requested sample, skipping any empty blocks.
+			first = lo
+			source = filterBlock(altitudes, distances, coeffs, source, first, last, filtered[:])
+		}
+		j := lo - first
+		if index < 0 || index >= last {
+			result[i] = filtered[j]
 		} else {
-			frac := rPos - float64(lo)
-			result[i] = smoothedResampled[lo]*(1-frac) + smoothedResampled[lo+1]*frac
+			frac := pos - float64(lo)
+			result[i] = filtered[j]*(1-frac) + filtered[j+1]*frac
 		}
 	}
 	return result
+}
+
+// filterBlock includes the neighbours of every requested centre, so reflection
+// applies only at the two ends of the full track. Grid indices stay global.
+func filterBlock(altitudes, distances, coeffs []float64, source, first, last int, filtered []float64) int {
+	half := len(coeffs) / 2
+	end := min(first+gridBlockSize, last)
+	left, right := max(0, first-half), min(last, end+half)
+	var grid [gridBlockSize + sgWindowResampled]float64
+	nextSource := source
+	for i := left; i <= right; i++ {
+		target := distances[0] + float64(i)*resampleIntervalM
+		for source < len(distances)-2 && distances[source+1] < target {
+			source++
+		}
+		// The next block can reuse the cursor at the start of the overlap.
+		if i == end-half {
+			nextSource = source
+		}
+		segLen := distances[source+1] - distances[source]
+		if segLen <= 0 {
+			grid[i-left] = altitudes[source]
+		} else {
+			t := (target - distances[source]) / segLen
+			t = max(0, min(1, t))
+			grid[i-left] = altitudes[source]*(1-t) + altitudes[source+1]*t
+		}
+	}
+	sgFilter(grid[:right-left+1], coeffs, first-left, filtered[:end-first+1])
+	return nextSource
 }
 
 // DetectElevationSource estimates whether altitude data is from a barometric
@@ -204,37 +253,24 @@ func hysteresisCumulative(smoothed []float64, threshold float64, gain, loss []fl
 	}
 }
 
-// sgFilter applies a Savitzky-Golay filter with arbitrary odd window and polynomial order.
-// It computes the center-point coefficient vector once and applies it with edge reflection.
-func sgFilter(data []float64, window, polyOrder int) []float64 {
+// sgFilter evaluates the centres starting at offset, reflecting at the edges.
+func sgFilter(data, coeffs []float64, offset int, result []float64) {
 	n := len(data)
-	coeffs := sgCoefficients(window, polyOrder)
-	half := window / 2
-	result := make([]float64, n)
-
-	for i := range n {
+	half := len(coeffs) / 2
+	for i := range result {
 		val := 0.0
 		for j, c := range coeffs {
-			idx := i - half + j
-			// Reflect at boundaries.
+			idx := offset + i - half + j
 			if idx < 0 {
 				idx = -idx - 1
 			}
 			if idx >= n {
 				idx = 2*(n-1) - idx
 			}
-			// Clamp as fallback.
-			if idx < 0 {
-				idx = 0
-			}
-			if idx >= n {
-				idx = n - 1
-			}
 			val += c * data[idx]
 		}
 		result[i] = val
 	}
-	return result
 }
 
 // sgCoefficients computes the Savitzky-Golay convolution coefficients for the
