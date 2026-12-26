@@ -342,10 +342,9 @@ const (
 // ActivityBestEffortDetail contains the ranked and near-miss results.
 // Percentiles covers the ranked results.
 type ActivityBestEffortDetail struct {
-	Ranked          []BestEffortRanked
-	NearMisses      []NearMiss
-	Percentiles     map[string]float64
-	PercentileError error
+	Ranked      []BestEffortRanked
+	NearMisses  []NearMiss
+	Percentiles map[string]float64
 }
 
 // GetOwnedActivityBestEffortDetail reads the same account's ranking pool and
@@ -363,15 +362,7 @@ func (db *DB) GetOwnedActivityBestEffortDetail(ctx context.Context, userID, acti
 		if len(result.Ranked) == 0 {
 			return nil
 		}
-		var percentiles map[string]float64
-		result.PercentileError, err = RunOptionalStep(ctx, tx, func(sp pgx.Tx) error {
-			var readErr error
-			percentiles, readErr = getEffortPercentiles(ctx, sp, placed, accountID)
-			return readErr
-		})
-		if err == nil && result.PercentileError == nil {
-			result.Percentiles = percentiles
-		}
+		result.Percentiles, err = getEffortPercentiles(ctx, tx, placed, accountID)
 		return err
 	})
 	if err != nil {

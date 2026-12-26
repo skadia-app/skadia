@@ -4795,6 +4795,13 @@
     }
   },
   "activityDetail": {
+    "partLoadErrors": {
+      "children": "The disciplines could not be loaded.",
+      "combinedTrack": "The combined track could not be loaded.",
+      "diving": "The dive details could not be loaded.",
+      "zones": "The heart rate and power zones could not be loaded.",
+      "bestEfforts": "The best efforts could not be loaded."
+    },
     "loading": "Loading activity...",
     "notFound": "Activity not found",
     "backToList": "Back to list",

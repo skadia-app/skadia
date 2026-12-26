@@ -4795,6 +4795,13 @@
     }
   },
   "activityDetail": {
+    "partLoadErrors": {
+      "children": "Die Disziplinen konnten nicht geladen werden.",
+      "combinedTrack": "Der gemeinsame Track konnte nicht geladen werden.",
+      "diving": "Die Tauchdaten konnten nicht geladen werden.",
+      "zones": "Die Herzfrequenz- und Power-Zonen konnten nicht geladen werden.",
+      "bestEfforts": "Die Bestleistungen konnten nicht geladen werden."
+    },
     "loading": "Lade Aktivität...",
     "notFound": "Aktivität nicht gefunden",
     "backToList": "Zurück zur Liste",

@@ -2,11 +2,14 @@ package testdb
 
 import (
 	"context"
+	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -25,6 +28,52 @@ func (text FailQueries) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data p
 }
 
 func (FailQueries) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// FailStatement is a pgx tracer that lets one statement fail on the server,
+// where FailQueries ends statements before they are sent. Before the first
+// Query, QueryRow or Exec that Match accepts, it runs a failing statement on
+// the same connection. In a transaction PostgreSQL then refuses the matched
+// statement and every later one until a rollback, of the transaction or to a
+// savepoint. Schemas, privileges and stored rows stay as they are. Batches
+// and copies are not affected.
+type FailStatement struct {
+	Match func(sql string, args []any) bool
+
+	mu        sync.Mutex
+	reached   bool
+	serverErr error
+	txStatus  byte
+}
+
+func (f *FailStatement) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.reached || !f.Match(data.SQL, data.Args) {
+		return ctx
+	}
+	f.reached = true
+	// The low-level connection does not pass through the tracer again. Reading
+	// the result to its end lets TxStatus show the state after the error.
+	pg := conn.PgConn()
+	_, f.serverErr = pg.Exec(ctx, "SELECT 1 / 0").ReadAll()
+	f.txStatus = pg.TxStatus()
+	return ctx
+}
+
+func (*FailStatement) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// Require fails the test unless a statement was matched and the server
+// refused the injected statement in an open transaction.
+func (f *FailStatement) Require(t testing.TB) {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var pgErr *pgconn.PgError
+	if !f.reached || !errors.As(f.serverErr, &pgErr) || pgErr.Code != "22012" || f.txStatus != 'E' {
+		t.Fatalf("testdb.FailStatement: reached=%v, transaction status %q, error %v; want a division by zero in an open transaction",
+			f.reached, f.txStatus, f.serverErr)
+	}
+}
 
 // OpenFailing is Open with a pool on which the statements containing text fail
 // (FailQueries). All others work.

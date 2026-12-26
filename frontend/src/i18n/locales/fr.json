@@ -4795,6 +4795,13 @@
     }
   },
   "activityDetail": {
+    "partLoadErrors": {
+      "children": "Les disciplines n’ont pas pu être chargées.",
+      "combinedTrack": "La trace combinée n’a pas pu être chargée.",
+      "diving": "Les détails de la plongée n’ont pas pu être chargés.",
+      "zones": "Les zones de fréquence cardiaque et de Power n’ont pas pu être chargées.",
+      "bestEfforts": "Les meilleures performances n’ont pas pu être chargées."
+    },
     "loading": "Chargement de l'activité...",
     "notFound": "Activité introuvable",
     "backToList": "Retour à la liste",

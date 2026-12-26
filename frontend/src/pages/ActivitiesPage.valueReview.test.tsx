@@ -222,13 +222,10 @@ describe('ActivitiesPage table interactions', () => {
           ],
         })
       }
-      return route(path)
-    })
-    mocks.apiFetch.mockImplementation((path: string) => {
-      if (path === '/api/v1/activities/act-multi/children') {
-        return Promise.resolve(Response.json({ children: [activity('act-child', 'Synthetic discipline')] }))
+      if (path === '/activities/act-multi/children') {
+        return Promise.resolve({ children: [activity('act-child', 'Synthetic discipline')] })
       }
-      return Promise.resolve(Response.json([]))
+      return route(path)
     })
     renderPage('')
     await screen.findByText('Synthetic multisport')
@@ -254,9 +251,7 @@ describe('ActivitiesPage table interactions', () => {
     expect(screen.getByText('Synthetic recorder')).toBeInTheDocument()
     fireEvent.click(expandDisciplines)
     expect(screen.getByText('Synthetic discipline')).toBeInTheDocument()
-    expect(mocks.apiFetch.mock.calls.filter(([path]) => path === '/api/v1/activities/act-multi/children')).toHaveLength(
-      1,
-    )
+    expect(mocks.apiClient.mock.calls.filter(([path]) => path === '/activities/act-multi/children')).toHaveLength(1)
   })
 })
 

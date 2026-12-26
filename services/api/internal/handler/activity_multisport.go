@@ -24,7 +24,7 @@ func (h *Handler) GetChildActivities(w http.ResponseWriter, r *http.Request) {
 	}
 	id := chi.URLParam(r, "id")
 
-	result, err := h.DB.GetOwnedChildActivities(r.Context(), userID, id)
+	children, err := h.DB.GetOwnedChildActivities(r.Context(), userID, id)
 	if errors.Is(err, database.ErrActivityNotFound) {
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
 		return
@@ -39,16 +39,8 @@ func (h *Handler) GetChildActivities(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load parent activity", r.URL.Path)
 		return
 	}
-	children := result.Children
 	if children == nil {
 		children = []model.Activity{}
-	}
-	if result.FusionError != nil {
-		slog.Error("fusion_memberships batch fetch failed — child-activities endpoint returning partial data",
-			"action", "fusion_memberships_batch_error",
-			"parent_id", id,
-			"activity_count", len(children),
-			"error", result.FusionError)
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"children": children})
@@ -65,13 +57,17 @@ func (h *Handler) GetCombinedTrack(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
 	tracks, err := h.DB.GetOwnedCombinedTracks(ctx, userID, activityID)
-	if errors.Is(err, database.ErrActivityDetailRead) {
-		slog.Error("get combined track: failed to load child activities", "activity_id", activityID, "err", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load child activities", r.URL.Path)
+	if errors.Is(err, database.ErrActivityNotFound) {
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "multisport activity not found", r.URL.Path)
 		return
 	}
 	if err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "multisport activity not found", r.URL.Path)
+		detail := "failed to load multisport activity"
+		if errors.Is(err, database.ErrActivityDetailRead) {
+			detail = "failed to load child activities"
+		}
+		slog.Error("get combined track failed", "activity_id", activityID, "detail", detail, "err", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", detail, r.URL.Path)
 		return
 	}
 

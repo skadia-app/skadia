@@ -11,6 +11,7 @@ import { sportChartColor } from '@/lib/sportColors'
 import { registerSummitMarkerImages } from '@/lib/summitMarkers'
 import { applySummitLabelStyle, summitLabelColors, summitLabelMode, summitTextField } from '@/lib/summitLabels'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { ActivityPartLoadError } from './ActivityPartLoadError'
 import type { MultisportSummitPoi } from './highlightedPois'
 import { mapToolbarButtonClass } from './mapToolbarButton'
 import { addTrackSummitLayer, mapStyleReady, trackPoiPopupHtml, trackSummitFeature } from './trackSummitLayer'
@@ -92,6 +93,7 @@ export const MultisportMap = forwardRef<MultisportMapHandle, Props>(function Mul
   // Bumped whenever a (new) style has loaded and the tracks are drawn, so
   // style-dependent layers are re-added after setStyle.
   const [styleVersion, setStyleVersion] = useState(0)
+  const [trackLoadError, setTrackLoadError] = useState(false)
   const [showSummits, setShowSummits] = useState(true)
   const showSummitsRef = useRef(showSummits)
   showSummitsRef.current = showSummits
@@ -116,6 +118,7 @@ export const MultisportMap = forwardRef<MultisportMapHandle, Props>(function Mul
   useEffect(() => {
     const el = containerRef.current
     const initStyle = resolvedStyleRef.current
+    setTrackLoadError(false)
     if (!el || !initStyle) return
     appliedStyleKeyRef.current = resolvedStyleKeyRef.current
     // A new map has no style yet: keep style-dependent effects off until it loads.
@@ -214,9 +217,13 @@ export const MultisportMap = forwardRef<MultisportMapHandle, Props>(function Mul
       let data: FeatureCollection
       try {
         const res = await apiFetch(`/api/v1/activities/${activityId}/combined-track`)
-        if (!res.ok) return
+        if (!res.ok) {
+          if (!disposed) setTrackLoadError(true)
+          return
+        }
         data = (await res.json()) as FeatureCollection
       } catch {
+        if (!disposed) setTrackLoadError(true)
         return
       }
       if (disposed) return
@@ -328,6 +335,11 @@ export const MultisportMap = forwardRef<MultisportMapHandle, Props>(function Mul
   return (
     <div className={`relative ${className ?? 'h-80 w-full rounded-lg overflow-hidden'}`}>
       <div ref={containerRef} className="h-full w-full" />
+      {trackLoadError && (
+        <div className="absolute inset-x-3 bottom-10 z-10 rounded-lg bg-white/95 dark:bg-neutral-900/95 p-3 shadow-md">
+          <ActivityPartLoadError part="combinedTrack" />
+        </div>
+      )}
       {summits.length > 0 && (
         <div className="absolute top-3 left-3 z-10 flex gap-2">
           <button

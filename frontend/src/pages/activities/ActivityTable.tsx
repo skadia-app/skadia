@@ -2,6 +2,7 @@ import { Fragment } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate } from 'react-router-dom'
 import type { Activity } from '@/api/types'
+import { ActivityPartLoadError } from '@/components/activity/ActivityPartLoadError'
 import { SportIcon } from '@/components/SportIcon'
 import { displayActivityTitle } from '@/lib/activityTitle'
 import { getSourceColor } from '@/lib/comparisonColors'
@@ -52,7 +53,15 @@ export function ActivityTable({
   const { formatDistance, formatElevationGain, formatElevationLoss } = useUnitFormatters()
 
   const { selectedIds, selectAll, clearSelection, toggleSelect } = selection
-  const { expandedIds, childrenMap, toggleExpand, expandedGroupIds, groupMembersMap, toggleGroupExpand } = expansions
+  const {
+    expandedIds,
+    childrenMap,
+    childrenErrors,
+    toggleExpand,
+    expandedGroupIds,
+    groupMembersMap,
+    toggleGroupExpand,
+  } = expansions
 
   // Sortable column headers.
   const sortableHeaderClass = (column: SortColumn) => {
@@ -283,6 +292,13 @@ export function ActivityTable({
                     </>
                   )
                 })()}
+              {activity.sport_type === 'multisport' && expandedIds.has(activity.id) && childrenErrors[activity.id] && (
+                <tr>
+                  <td colSpan={8} className="py-2 px-4">
+                    <ActivityPartLoadError part="children" />
+                  </td>
+                </tr>
+              )}
               {activity.sport_type === 'multisport' &&
                 expandedIds.has(activity.id) &&
                 (childrenMap[activity.id] ?? []).map(child => (

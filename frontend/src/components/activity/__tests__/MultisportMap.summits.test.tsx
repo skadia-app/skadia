@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MultisportMap } from '../MultisportMap'
 import type { MultisportSummitPoi } from '../highlightedPois'
 import { i18n } from '@/i18n/i18n'
+import { apiFetch } from '@/lib/auth'
 
 const mapMocks = vi.hoisted(() => {
   const instances: FakeMap[] = []
@@ -206,13 +207,79 @@ describe('MultisportMap summits', () => {
   beforeEach(async () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
     mapMocks.popupSetHtml.mockClear()
+    vi.mocked(apiFetch).mockReset()
+    vi.mocked(apiFetch).mockImplementation(async () => new Response(JSON.stringify(combinedTrack)))
     await i18n.changeLanguage('en')
   })
 
   afterEach(() => {
+    vi.mocked(apiFetch).mockReset()
+    vi.mocked(apiFetch).mockImplementation(async () => new Response(JSON.stringify(combinedTrack)))
     mapMocks.baseStyleState.styleKey = 'osm'
     mapMocks.baseStyleState.style = { version: 8, sources: {}, layers: [] }
     mapMocks.baseStyleState.layer = null
+  })
+
+  it.each(['http', 'network'] as const)('shows a track error for a generic %s failure', async failure => {
+    if (failure === 'http') vi.mocked(apiFetch).mockResolvedValue(new Response('', { status: 500 }))
+    else vi.mocked(apiFetch).mockRejectedValue(new Error('Network unavailable'))
+
+    await renderLoaded()
+
+    expect(screen.getByRole('alert')).toHaveTextContent('The combined track could not be loaded.')
+  })
+
+  it('does not turn a successfully loaded empty track into a load error', async () => {
+    vi.mocked(apiFetch).mockResolvedValue(new Response(JSON.stringify({ type: 'FeatureCollection', features: [] })))
+
+    await renderLoaded()
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('clears the previous track error when another activity is loaded', async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce(new Response('', { status: 500 }))
+    const { rerender } = await renderLoaded()
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+
+    rerender(<MultisportMap activityId="parent-2" />)
+    const nextMap = mapMocks.instances.at(-1) as FakeMapInstance
+    await act(async () => {
+      await nextMap.trigger('style.load')
+      await nextMap.trigger('load')
+    })
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(nextMap.getSource('ms-track-0')).toBeDefined()
+  })
+
+  it('ignores a late failure after the activity changes', async () => {
+    let rejectOld: (error: Error) => void = () => {}
+    vi.mocked(apiFetch).mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectOld = reject
+        }),
+    )
+    mapMocks.instances.length = 0
+    const { rerender } = render(<MultisportMap activityId="parent-1" />)
+    const oldMap = mapMocks.instances[0] as FakeMapInstance
+    let oldLoad: Promise<void>
+    act(() => {
+      oldLoad = oldMap.trigger('load')
+    })
+
+    rerender(<MultisportMap activityId="parent-2" />)
+    const nextMap = mapMocks.instances.at(-1) as FakeMapInstance
+    await act(async () => {
+      await nextMap.trigger('style.load')
+      await nextMap.trigger('load')
+      rejectOld(new Error('Network unavailable'))
+      await oldLoad
+    })
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(nextMap.getSource('ms-track-0')).toBeDefined()
   })
 
   it('draws the summits of all sub-activities with the shared track marker look', async () => {

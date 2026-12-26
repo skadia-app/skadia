@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { fetchChildActivities } from '@/api/activities'
 import { fetchRecordingGroup } from '@/api/recordingGroups'
 import type { Activity, RecordingGroupMember } from '@/api/types'
-import { apiFetch } from '@/lib/auth'
 
 interface RecordingGroupRows {
   members: RecordingGroupMember[]
@@ -13,6 +13,8 @@ export function useActivityExpansions() {
   // Expanded multisport disciplines.
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set())
   const [childrenMap, setChildrenMap] = useState<Record<string, Activity[]>>({})
+  const [childrenErrors, setChildrenErrors] = useState<Record<string, boolean>>({})
+  const pendingChildren = useRef(new Set<string>())
 
   const toggleExpand = async (id: string) => {
     setExpandedIds(prev => {
@@ -24,11 +26,16 @@ export function useActivityExpansions() {
       }
       return next
     })
-    if (!childrenMap[id]) {
-      const resp = await apiFetch(`/api/v1/activities/${id}/children`)
-      if (resp.ok) {
-        const json = (await resp.json()) as { children: Activity[] }
-        setChildrenMap(prev => ({ ...prev, [id]: json.children ?? [] }))
+    if (!expandedIds.has(id) && !childrenMap[id] && !pendingChildren.current.has(id)) {
+      pendingChildren.current.add(id)
+      setChildrenErrors(prev => ({ ...prev, [id]: false }))
+      try {
+        const children = await fetchChildActivities(id)
+        setChildrenMap(prev => ({ ...prev, [id]: children }))
+      } catch {
+        setChildrenErrors(prev => ({ ...prev, [id]: true }))
+      } finally {
+        pendingChildren.current.delete(id)
       }
     }
   }
@@ -60,5 +67,13 @@ export function useActivityExpansions() {
     }
   }
 
-  return { expandedIds, childrenMap, toggleExpand, expandedGroupIds, groupMembersMap, toggleGroupExpand }
+  return {
+    expandedIds,
+    childrenMap,
+    childrenErrors,
+    toggleExpand,
+    expandedGroupIds,
+    groupMembersMap,
+    toggleGroupExpand,
+  }
 }

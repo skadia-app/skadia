@@ -3,7 +3,6 @@ package handler
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -14,7 +13,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -189,54 +187,25 @@ func TestCombinedTrackReads_RequiresIdentity(t *testing.T) {
 	requireCombinedTrackProblem(t, rec, http.StatusUnauthorized, "")
 }
 
-// The synthetic test connection can fail a track statement on the same
-// server transaction. No schema or privileges are changed.
-type combinedTrackReadFault struct {
-	activityID    string
-	childList     bool
-	controlSQL    string
-	controlCalled bool
-	called        bool
-	serverErr     error
-	txStatus      byte
+// combinedTrackStatement accepts the statement that reads one child's track.
+func combinedTrackStatement(activityID string) func(string, []any) bool {
+	return func(sql string, args []any) bool {
+		return strings.Contains(sql, "ST_AsGeoJSON(track_full)") && len(args) > 0 && args[0] == activityID
+	}
 }
 
-func (trace *combinedTrackReadFault) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	optionalTrack := strings.Contains(data.SQL, "ST_AsGeoJSON(track_full)") && len(data.Args) > 0 && data.Args[0] == trace.activityID
-	childList := trace.childList && (strings.Contains(data.SQL, "WHERE a.parent_id = $1") || strings.Contains(data.SQL, "WHERE parent_id = $1"))
-	if optionalTrack {
-		// Use the low-level connection to avoid re-entering the query tracer.
-		// Drain ReadyForQuery so TxStatus reflects PostgreSQL's failed state.
-		pg := conn.PgConn()
-		_, trace.serverErr = pg.Exec(ctx, "SELECT 1 / 0").ReadAll()
-		trace.txStatus = pg.TxStatus()
-		trace.called = true
-	}
-	control := trace.controlSQL != "" && strings.HasPrefix(data.SQL, trace.controlSQL)
-	if control {
-		trace.controlCalled = true
-	}
-	if childList || control {
-		trace.called = true
-		canceled, cancel := context.WithCancel(ctx)
-		cancel()
-		return canceled
-	}
-	return ctx
-}
-
-func (*combinedTrackReadFault) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {
-}
-
-func TestCombinedTrackReads_SkipsFailedTrack(t *testing.T) {
-	fixture := testdb.Open(t)
-	account := combinedTrackReadAccount(t, fixture)
+// combinedTrackFailureFixture is a multisport activity of one account with
+// two legs that each have a stored track.
+func combinedTrackFailureFixture(t *testing.T) (fixture *pgxpool.Pool, account, parent string, children []string) {
+	t.Helper()
+	fixture = testdb.Open(t)
+	account = combinedTrackReadAccount(t, fixture)
 	base := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	parent := combinedTrackReadActivity(t, fixture, account, base)
+	parent = combinedTrackReadActivity(t, fixture, account, base)
 	if _, err := fixture.Exec(t.Context(), `UPDATE activities SET sport_type='multisport' WHERE id=$1`, parent); err != nil {
 		t.Fatal(err)
 	}
-	children := make([]string, 2)
+	children = make([]string, 2)
 	for i := range children {
 		children[i] = combinedTrackReadActivity(t, fixture, account, base.Add(time.Duration(i)*time.Minute))
 		if _, err := fixture.Exec(t.Context(), `UPDATE activities SET parent_id=$1 WHERE id=$2`, parent, children[i]); err != nil {
@@ -246,70 +215,61 @@ func TestCombinedTrackReads_SkipsFailedTrack(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	request := func(t *testing.T, trace *combinedTrackReadFault) *httptest.ResponseRecorder {
-		t.Helper()
-		cfg := fixture.Config()
-		cfg.MaxConns = 1
-		cfg.ConnConfig.Tracer = trace
-		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer pool.Close()
-		rec := httptest.NewRecorder()
-		combinedTrackRouter(pool).ServeHTTP(rec, combinedTrackRequest(t.Context(), parent, account))
-		return rec
-	}
-	for _, control := range []string{"savepoint ", "rollback to savepoint ", "release savepoint ", "commit"} {
-		t.Run("transaction error "+control, func(t *testing.T) {
-			trace := &combinedTrackReadFault{controlSQL: control}
-			if control == "rollback to savepoint " {
-				trace.activityID = children[0]
-			}
-			requireCombinedTrackProblem(t, request(t, trace), 500, "failed to load child activities")
-			if !trace.controlCalled {
-				t.Fatal("transaction control was not reached")
-			}
-		})
-	}
-	trace := &combinedTrackReadFault{activityID: children[0]}
-	rec := request(t, trace)
-	var pgErr *pgconn.PgError
-	if !errors.As(trace.serverErr, &pgErr) || pgErr.Code != "22012" || trace.txStatus != 'E' {
-		t.Fatalf("expected a server division-by-zero in the transaction, got %v and transaction status %q", trace.serverErr, trace.txStatus)
-	}
-	var got struct {
-		Features []struct {
-			Properties struct {
-				ActivityID string `json:"activity_id"`
-				ChildIndex int    `json:"child_index"`
-			} `json:"properties"`
-		} `json:"features"`
-	}
-	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &got) != nil || len(got.Features) != 1 || got.Features[0].Properties.ActivityID != children[1] || got.Features[0].Properties.ChildIndex != 1 || !trace.called {
-		t.Fatalf("want second child only after failed first track, got %d: %s (trace=%v)", rec.Code, rec.Body, trace.called)
-	}
+	return fixture, account, parent, children
 }
 
-func TestCombinedTrackReads_ChildListFailure(t *testing.T) {
-	fixture := testdb.Open(t)
-	account := combinedTrackReadAccount(t, fixture)
-	id := combinedTrackReadActivity(t, fixture, account, time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
-	if _, err := fixture.Exec(t.Context(), `UPDATE activities SET sport_type='multisport' WHERE id=$1`, id); err != nil {
-		t.Fatal(err)
-	}
+// A track statement the server refuses ends the whole transaction.
+func TestCombinedTrackReads_TrackFailure(t *testing.T) {
+	fixture, account, parent, children := combinedTrackFailureFixture(t)
 	cfg := fixture.Config()
-	trace := &combinedTrackReadFault{childList: true}
-	cfg.ConnConfig.Tracer = trace
+	cfg.MaxConns = 1
+	fault := &testdb.FailStatement{Match: combinedTrackStatement(children[0])}
+	cfg.ConnConfig.Tracer = fault
 	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	rec := httptest.NewRecorder()
-	combinedTrackRouter(pool).ServeHTTP(rec, combinedTrackRequest(t.Context(), id, account))
+	request := func() *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		combinedTrackRouter(pool).ServeHTTP(rec, combinedTrackRequest(t.Context(), parent, account))
+		return rec
+	}
+	rec := request()
+	fault.Require(t)
 	requireCombinedTrackProblem(t, rec, 500, "failed to load child activities")
-	if !trace.called {
-		t.Fatal("child-list query was not reached")
+
+	// The same connection serves the next request with both tracks.
+	var got struct {
+		Features []struct {
+			Properties struct {
+				ActivityID string `json:"activity_id"`
+			} `json:"properties"`
+		} `json:"features"`
+	}
+	rec = request()
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &got) != nil || len(got.Features) != 2 ||
+		got.Features[0].Properties.ActivityID != children[0] || got.Features[1].Properties.ActivityID != children[1] {
+		t.Fatalf("want both tracks after the failed request, got %d: %s", rec.Code, rec.Body)
+	}
+}
+
+// A statement that ends before it is sent leaves the transaction usable: only
+// the error of the read itself can fail the response. A parent that cannot be
+// looked up is a server error, not a missing activity. After the parent was
+// found, every failure is a read error, the commit included.
+func TestCombinedTrackReads_CanceledStatement(t *testing.T) {
+	_, account, parent, _ := combinedTrackFailureFixture(t)
+	for _, tc := range []struct{ name, text, detail string }{
+		{"parent lookup", "sport_type = 'multisport'", "failed to load multisport activity"},
+		{"child list", "WHERE parent_id = $1", "failed to load child activities"},
+		{"track", "ST_AsGeoJSON(track_full)", "failed to load child activities"},
+		{"commit", "commit", "failed to load child activities"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			combinedTrackRouter(testdb.OpenFailing(t, tc.text)).ServeHTTP(rec, combinedTrackRequest(t.Context(), parent, account))
+			requireCombinedTrackProblem(t, rec, 500, tc.detail)
+		})
 	}
 }

@@ -1,10 +1,12 @@
 package migrations_test
 
 import (
+	"context"
 	"errors"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -21,7 +23,13 @@ func requestAccountScopeTx(t *testing.T) (tx pgx.Tx, role string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = tx.Rollback(t.Context()) })
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
+			t.Errorf("rollback fixture transaction: %v", err)
+		}
+	})
 	return tx, pgx.Identifier{dbrole.ForDatabase(dbrole.Request, pool.Config().ConnConfig.Database)}.Sanitize()
 }
 

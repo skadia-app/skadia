@@ -18,13 +18,12 @@ var ErrDiveSettingsRead = errors.New("get dive settings")
 // transaction failures.
 var ErrDiveGasesRead = errors.New("get dive gases")
 
-// ActivityDiveRead combines the required data and optional pO₂ statistics.
-// Po2Error reports an optional read failure recovered within the transaction.
+// ActivityDiveRead combines the dive data of an activity. Po2Stats is nil
+// for an activity without pO₂ samples.
 type ActivityDiveRead struct {
 	Settings *model.DiveSettings
 	Gases    []model.DiveGas
 	Po2Stats *model.DivePo2Stats
-	Po2Error error
 }
 
 // GetOwnedActivityDiveInfo reads the visible activity and its dive data in one
@@ -42,17 +41,11 @@ func (db *DB) GetOwnedActivityDiveInfo(ctx context.Context, userID, activityID s
 		if err != nil {
 			return err
 		}
-
-		var stats *model.DivePo2Stats
-		result.Po2Error, err = RunOptionalStep(ctx, tx, func(savepoint pgx.Tx) error {
-			var readErr error
-			stats, readErr = getDivePo2StatsFrom(ctx, savepoint, rootID, "FROM public.skadia_activity_measurement_stream")
-			return readErr
-		})
-		if err == nil && result.Po2Error == nil {
-			result.Po2Stats = stats
+		result.Po2Stats, err = getDivePo2StatsFrom(ctx, tx, rootID, "FROM public.skadia_activity_measurement_stream")
+		if err != nil {
+			return fmt.Errorf("get dive po2 stats: %w", err)
 		}
-		return err
+		return nil
 	})
 	if err != nil {
 		return ActivityDiveRead{}, err

@@ -45,9 +45,6 @@ func (h *Handler) GetActivityBestEfforts(w http.ResponseWriter, r *http.Request)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get best efforts", r.URL.Path)
 		return
 	}
-	if result.PercentileError != nil {
-		slog.Warn("get effort percentiles failed", "activity_id", activityID, "error", result.PercentileError)
-	}
 	// No percentile is returned for a category with fewer than five eligible efforts.
 	for i := range result.Ranked {
 		key := database.EffortPercentileKey(result.Ranked[i].Category, result.Ranked[i].SportGroup)

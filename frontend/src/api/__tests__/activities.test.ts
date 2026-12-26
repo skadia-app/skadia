@@ -14,7 +14,7 @@ vi.mock('@/lib/utils', () => ({
   triggerBlobDownload: vi.fn(),
 }))
 
-import { fetchActivities, fetchRecomputeStatus, startRecomputeAll } from '@/api/activities'
+import { fetchActivities, fetchChildActivities, fetchRecomputeStatus, startRecomputeAll } from '@/api/activities'
 
 describe('activities API filters', () => {
   it('preserves composite sport selection keys in sport_type', async () => {
@@ -89,5 +89,21 @@ describe('activities recompute API', () => {
     apiClientMock.mockResolvedValueOnce({ status: 'waiting', schedule_id: 's1' })
     expect(await fetchRecomputeStatus('s1')).toEqual({ status: 'waiting', schedule_id: 's1' })
     expect(apiClientMock).toHaveBeenLastCalledWith('/activities/recompute-status?schedule_id=s1')
+  })
+})
+
+describe('legs of a multisport activity', () => {
+  it('returns the legs in the order of the response', async () => {
+    apiClientMock.mockResolvedValueOnce({ children: [{ id: 'leg-1' }, { id: 'leg-2' }] })
+
+    await expect(fetchChildActivities('act-1')).resolves.toEqual([{ id: 'leg-1' }, { id: 'leg-2' }])
+    expect(apiClientMock).toHaveBeenCalledWith('/activities/act-1/children')
+  })
+
+  it('fails when the request fails, so that no empty list stands for the legs', async () => {
+    const failure = new Error('API error 500')
+    apiClientMock.mockRejectedValueOnce(failure)
+
+    await expect(fetchChildActivities('act-1')).rejects.toBe(failure)
   })
 })
