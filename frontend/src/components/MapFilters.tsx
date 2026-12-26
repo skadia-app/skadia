@@ -7,10 +7,12 @@ import type { DateRange } from 'react-day-picker'
 import { MonthYearCaption } from '@/components/DateRangePicker'
 import type { MapFilterState, ViewMode } from '@/lib/mapFilterState'
 import type { SportOption } from '@/lib/sportOptions'
+import { categoryColorKey } from '@/lib/sportColors'
+import { sportsInCategory } from '@/lib/sportTaxonomy'
 import { filterToExistingSports, getAllSportKeys, getOptionKey } from '@/lib/sportOptions'
 import { useSportColorEditor } from '@/components/useSportColorEditor'
 import { sportFilterOptionsForPreset } from '@/lib/sportFilterPresets'
-import { useVisibleSportOptions } from '@/hooks/useSportTypeStats'
+import { filterBySportStats } from '@/hooks/useSportTypeStats'
 import ColorPicker from '@/components/ColorPicker'
 import TagFilterInput from '@/components/TagFilterInput'
 import GearFilterInput, { gearTypeIcon } from '@/components/GearFilterInput'
@@ -24,8 +26,20 @@ import type { SegmentColorConfig, SegmentsOverlayFilters } from '@/components/ma
 import { DEFAULT_SEGMENT_COLORS } from '@/components/map/SegmentsOverlay'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 
-function uniqueSportTypes(options: SportOption[]): string[] {
-  return [...new Set(options.flatMap(option => (option.children ?? [option]).map(leaf => leaf.value)))]
+// Some map groups split a category (e.g. swimming) or combine several.
+// Only a complete, selected taxonomy category may set an inheritable color.
+function colorTarget(group: SportOption, used: SportOption[], full: SportOption[]) {
+  const sports = [...new Set((group.children ?? [group]).map(leaf => leaf.value))]
+  const usedGroup = used.find(option => option.value === group.value)
+  const members = sportsInCategory(group.value)
+  const leaves = full.find(option => option.value === group.value)?.children ?? []
+  const projected = new Set(leaves.map(leaf => leaf.value))
+  const complete =
+    group.children?.length === usedGroup?.children?.length &&
+    members.length > 0 &&
+    members.length === projected.size &&
+    members.every(member => projected.has(member.sportType))
+  return { group, sports, category: complete ? group.value : undefined }
 }
 
 function parseCountryCodes(value: string): string[] {
@@ -83,12 +97,13 @@ function MapFilters({
   const [countryInput, setCountryInput] = useState(countryCodesValue)
   const previousCountryCodesValue = useRef(countryCodesValue)
   const datePickerRef = useRef<HTMLDivElement>(null)
-  const { colorPicker, setSportColors, hideUnused } = useSportColorEditor(previewColors, onColorPreview)
-  const usedOptions = useVisibleSportOptions(mapFilterOptions, hideUnused, { empty: 'show-none' })
-  const visibleOptions = useMemo(
-    () => (filters.sportTypes === null ? usedOptions : filterToExistingSports(usedOptions, filters.sportTypes)),
-    [usedOptions, filters.sportTypes],
-  )
+  const { colorPicker, setSportColors, stats, statsHint } = useSportColorEditor(previewColors, onColorPreview)
+  const colorTargets = useMemo(() => {
+    const usedOptions = filterBySportStats(mapFilterOptions, stats)
+    const selected = filters.sportTypes
+    const visible = selected ? filterToExistingSports(usedOptions, selected) : usedOptions
+    return visible.map(group => colorTarget(group, usedOptions, mapFilterOptions))
+  }, [stats, filters.sportTypes, mapFilterOptions])
   const allSelected = filters.sportTypes === null || allSportKeys.every(k => filters.sportTypes!.has(k))
 
   // Close date picker on click outside
@@ -423,14 +438,17 @@ function MapFilters({
                           </div>
                         )}
 
-                        {panelVisible && filters.colorConfig.mode === 'per-type' && visibleOptions.length > 0 && (
+                        {panelVisible && filters.colorConfig.mode === 'per-type' && statsHint && (
+                          <p className="text-xs text-neutral-500 dark:text-neutral-400">{t(statsHint)}</p>
+                        )}
+                        {panelVisible && filters.colorConfig.mode === 'per-type' && colorTargets.length > 0 && (
                           <div className="space-y-1">
-                            {visibleOptions.map(opt => {
+                            {colorTargets.map(({ group: opt, sports, category }) => {
                               const isExpanded = expandedColorGroups.has(opt.value)
                               return (
                                 <div key={opt.value}>
                                   <div className="flex items-center gap-1.5">
-                                    {colorPicker(uniqueSportTypes([opt]), '#888888')}
+                                    {colorPicker(sports, category)}
                                     <span className="flex-1 text-xs text-neutral-700 dark:text-neutral-300 truncate">
                                       {opt.label}
                                     </span>
@@ -485,7 +503,14 @@ function MapFilters({
                             })}
                             <div className="flex gap-2 mt-1">
                               <button
-                                onClick={() => setSportColors(uniqueSportTypes(visibleOptions), null)}
+                                onClick={() =>
+                                  setSportColors(
+                                    colorTargets.flatMap(({ sports, category }) =>
+                                      category ? [...sports, categoryColorKey(category)] : sports,
+                                    ),
+                                    null,
+                                  )
+                                }
                                 className="flex-1 text-xs text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 cursor-pointer"
                               >
                                 {t('map.filters.reset')}

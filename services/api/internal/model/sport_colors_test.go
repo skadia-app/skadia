@@ -8,6 +8,9 @@ import (
 
 func TestSportColorsTaxonomyAndRemoval(t *testing.T) {
 	colors := map[string]any{}
+	for _, category := range sport.AllCategories() {
+		colors["category:"+category.Key] = "#001122"
+	}
 	for _, def := range sport.AllSports() {
 		colors[def.SportType] = "#aBc123"
 	}

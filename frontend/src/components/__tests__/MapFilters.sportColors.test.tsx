@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fetchSportTypeStats } from '@/api/stats'
 import { i18n } from '@/i18n/i18n'
 import { useMapFilters } from '@/pages/map/useMapFilters'
 import { SportSettingsSection } from '@/pages/settings/SportSettingsSection'
@@ -20,11 +21,7 @@ vi.mock('@/lib/globalSportSettings', () => ({
 }))
 vi.mock('@/components/TagFilterInput', () => ({ default: () => null }))
 vi.mock('@/components/GearFilterInput', () => ({ default: () => null }))
-vi.mock('@/api/stats', () => ({
-  fetchSportTypeStats: () => {
-    throw new Error('Expected cached statistics')
-  },
-}))
+vi.mock('@/api/stats', () => ({ fetchSportTypeStats: vi.fn() }))
 
 function statistics(keys: string[]) {
   return keys.map(key => {
@@ -33,9 +30,9 @@ function statistics(keys: string[]) {
   })
 }
 
-function renderEditor(selection: string[] | null, existing: string[], settings = false) {
+function renderEditor(selection: string[] | null, existing: string[] | null, settings = false) {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } })
-  client.setQueryData(['sport-type-stats'], statistics(existing))
+  if (existing) client.setQueryData(['sport-type-stats'], statistics(existing))
   const preview = vi.fn()
   function MapPanel() {
     const { filters, handleFilterChange } = useMapFilters()
@@ -74,6 +71,30 @@ async function startPreview(swatch: HTMLElement) {
 beforeEach(() => vi.clearAllMocks())
 
 describe('sport color editors', () => {
+  it.each([false, true])(
+    'protects hidden exceptions until statistics load and after failure (settings %s)',
+    async settings => {
+      let reject!: (err: Error) => void
+      vi.mocked(fetchSportTypeStats).mockReturnValueOnce(
+        new Promise((_, fail) => {
+          reject = fail
+        }),
+      )
+      renderEditor(null, null, settings)
+      if (settings) fireEvent.click(screen.getByText(i18n.t('settingsPage.sports.title')))
+      const expectLocked = () => {
+        expect(screen.queryByTitle('#123456')).toBeNull()
+        expect(screen.queryByTitle('#888888')).toBeNull()
+        expect(screen.queryByRole('button', { name: i18n.t('map.filters.reset') })).toBeNull()
+        expect(screen.queryByRole('button', { name: i18n.t('settingsPage.sports.resetAll') })).toBeNull()
+      }
+      expectLocked()
+      reject(new Error('offline'))
+      await screen.findByText(i18n.t('settingsPage.sports.statsFailed'))
+      expectLocked()
+    },
+  )
+
   it('previews, saves and resets exactly the active, used sports once per base sport', async () => {
     const { preview } = renderEditor(
       ['running', 'running:trail', 'hiking'],
@@ -82,7 +103,7 @@ describe('sport color editors', () => {
     const user = await startPreview(screen.getByTitle('#123456'))
     expect(preview).toHaveBeenLastCalledWith({ running: '#ABCDEF' })
     await user.click(screen.getByRole('button', { name: i18n.t('common.save') }))
-    expect(setSportColors).toHaveBeenCalledExactlyOnceWith(['running'], '#ABCDEF')
+    expect(setSportColors).toHaveBeenCalledExactlyOnceWith(['running'], '#ABCDEF', undefined)
     expect(preview).toHaveBeenLastCalledWith(null)
     await user.click(screen.getByRole('button', { name: i18n.t('map.filters.reset') }))
     expect(setSportColors).toHaveBeenLastCalledWith(['running'], null)
@@ -95,6 +116,46 @@ describe('sport color editors', () => {
   ])('offers no color reset when the intersection is empty (%j)', ({ selection, existing }) => {
     renderEditor(selection, existing)
     expect(screen.queryByRole('button', { name: i18n.t('map.filters.reset') })).toBeNull()
+  })
+
+  it.each([{ selection: null }, { selection: ['running', 'walking', 'running:trail'] }])(
+    'saves and resets a fully selected category independently of other map filters (%j)',
+    async ({ selection }) => {
+      renderEditor(selection, ['running', 'running:trail', 'walking', 'cycling'])
+      const user = await startPreview(screen.getByTitle('#888888'))
+      await user.click(screen.getByRole('button', { name: i18n.t('common.save') }))
+      expect(setSportColors).toHaveBeenCalledExactlyOnceWith(['running', 'walking'], '#ABCDEF', 'run')
+      await user.click(screen.getByRole('button', { name: i18n.t('map.filters.reset') }))
+      expect(setSportColors).toHaveBeenLastCalledWith(
+        selection
+          ? ['running', 'walking', 'category:run']
+          : ['running', 'walking', 'category:run', 'cycling', 'category:bike'],
+        null,
+      )
+    },
+  )
+
+  it('does not turn a swimming group into a color for all water sports', async () => {
+    renderEditor(null, ['swimming'])
+    const user = await startPreview(screen.getByTitle('#654321'))
+    await user.click(screen.getByRole('button', { name: i18n.t('common.save') }))
+    expect(setSportColors).toHaveBeenCalledExactlyOnceWith(['swimming'], '#ABCDEF', undefined)
+  })
+
+  it('keeps mixed sport choices intact when a hex color is incomplete', async () => {
+    renderEditor(null, ['running', 'walking'])
+    const user = userEvent.setup()
+    await user.click(screen.getByTitle('#888888'))
+    const input = screen.getByPlaceholderText('#RRGGBB')
+    expect(screen.getByRole('button', { name: i18n.t('common.save') })).toBeDisabled()
+    await user.type(input, '#abcd{Enter}')
+    expect(setSportColors).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: i18n.t('common.save') }))
+    expect(setSportColors).not.toHaveBeenCalled()
+    expect(input).toHaveValue('#abcd')
+    await user.type(input, 'ef{Enter}')
+    expect(setSportColors).toHaveBeenCalledTimes(1)
+    expect(setSportColors.mock.calls[0][1]).toBe('#ABCDEF')
   })
 
   it('discards the preview when the filter section collapses without an outside mouse event', async () => {
@@ -117,13 +178,13 @@ describe('sport color editors', () => {
     expect(setSportColors).not.toHaveBeenCalled()
   })
 
-  it('limits settings category edits to displayed sports while retaining the account-wide reset', async () => {
+  it('saves a settings category even when only one member has activities', async () => {
     renderEditor(null, ['running:trail'], true)
     fireEvent.click(screen.getByText(i18n.t('settingsPage.sports.title')))
     const user = await startPreview(screen.getAllByTitle('#123456')[0])
     expect(screen.getAllByTitle('#ABCDEF')).toHaveLength(2)
     await user.click(screen.getByRole('button', { name: i18n.t('common.save') }))
-    expect(setSportColors).toHaveBeenCalledExactlyOnceWith(['running'], '#ABCDEF')
+    expect(setSportColors).toHaveBeenCalledExactlyOnceWith(['running'], '#ABCDEF', 'run')
     await user.click(screen.getByRole('button', { name: i18n.t('settingsPage.sports.resetAll') }))
     expect(resetAllColors).toHaveBeenCalledOnce()
   })

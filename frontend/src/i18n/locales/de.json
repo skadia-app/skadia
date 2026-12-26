@@ -6199,7 +6199,9 @@
       "loadingStats": "Lade Sportarten-Statistiken…",
       "loadFailed": "Sportfarben konnten nicht geladen werden.",
       "saveFailed": "Sportfarben konnten nicht gespeichert werden.",
-      "applyColorToCategory": "— alle auf diese Farbe setzen",
+      "statsFailed": "Die verwendeten Sportarten konnten nicht geladen werden.",
+      "applyColorToCategory": "Farbe für angezeigte und neue Sportarten festlegen",
+      "categorySaved": "Gilt auch für neue Sportarten",
       "previewSuffix": "(Vorschau)",
       "reset": "Zurücksetzen",
       "resetAll": "Alle Farben zurücksetzen"

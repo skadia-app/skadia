@@ -1,33 +1,51 @@
+import type { SportTypeStatItem } from '@/api/stats'
+import { useSportTypeStats } from '@/hooks/useSportTypeStats'
 import ColorPicker from '@/components/ColorPicker'
 import { useGlobalSportSettings } from '@/lib/globalSportSettings'
-import { colorsForSports, type SportColors } from '@/lib/sportColors'
+import { categoryColorKey, colorsForSports, resolveCategoryColor, type SportColors } from '@/lib/sportColors'
+
+const NO_TARGETS: SportTypeStatItem[] = []
 
 export function useSportColorEditor(preview: SportColors | null, onPreview: (colors: SportColors | null) => void) {
   const settings = useGlobalSportSettings()
+  const { data, isError } = useSportTypeStats(settings.hideUnused)
+  // Only an explicit choice to show unused sports permits unfiltered writes.
+  const statsHint =
+    settings.hideUnused && (isError || !data)
+      ? isError
+        ? 'settingsPage.sports.statsFailed'
+        : 'settingsPage.sports.loadingStats'
+      : null
+  const stats = settings.hideUnused ? (isError ? NO_TARGETS : (data ?? NO_TARGETS)) : null
 
   function displayColor(sport: string) {
     return preview?.[sport] ?? settings.getSportColor(sport)
   }
 
-  function colorPicker(sports: string[], mixedColor?: string) {
+  function colorPicker(sports: string[], category?: string) {
     if (!sports.length) return null
     const first = displayColor(sports[0])
-    const value = mixedColor && sports.some(sport => displayColor(sport) !== first) ? mixedColor : first
+    const mixed = sports.some(sport => displayColor(sport) !== first)
+    const swatch = mixed ? '#888888' : first
+    const value = category
+      ? (preview?.[categoryColorKey(category)] ?? resolveCategoryColor(settings.customColors, category, swatch))
+      : swatch
 
     // Changing the target set unmounts the old picker and discards its draft.
     return (
       <ColorPicker
-        key={sports.join(',')}
+        key={`${category ?? ''}/${sports.join(',')}`}
         value={value}
-        onChange={hex => onPreview(colorsForSports(sports, hex))}
+        mixed={mixed}
+        onChange={hex => onPreview(colorsForSports(category ? [...sports, categoryColorKey(category)] : sports, hex))}
         onCancel={() => onPreview(null)}
         onConfirm={hex => {
           onPreview(null)
-          settings.setSportColors(sports, hex)
+          settings.setSportColors(sports, hex, category)
         }}
       />
     )
   }
 
-  return { ...settings, colorPicker }
+  return { ...settings, colorPicker, stats, statsHint }
 }

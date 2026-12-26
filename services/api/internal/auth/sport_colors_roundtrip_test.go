@@ -12,7 +12,7 @@ func TestSportColorsPersonalExportRestore(t *testing.T) {
 	pool := openGearExportDB(t)
 	db := &database.DB{Pool: pool}
 	source, target := createUserForGearTest(t, pool), createUserForGearTest(t, pool)
-	want, err := db.PatchUserSportColors(t.Context(), source, map[string]any{"hiking": "#aBc123"}, false)
+	want, err := db.PatchUserSportColors(t.Context(), source, map[string]any{"category:run": "#123456", "hiking": "#aBc123"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

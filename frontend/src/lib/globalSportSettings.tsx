@@ -5,7 +5,7 @@ import { apiClient } from '@/api/client'
 import { SPORT_COLORS_KEY } from './queryKeys'
 import { authSession } from './authSession'
 import { useToast } from './toast'
-import { colorsForSports, resolveSportColor, type SportColors } from './sportColors'
+import { categoryColorKey, colorsForSports, resolveSportColor, type SportColors } from './sportColors'
 
 const HIDE_UNUSED_KEY = 'skadia-hide-unused-sports'
 const ENDPOINT = '/settings/sport-colors'
@@ -76,8 +76,12 @@ export function AccountSportColorsProvider({ userId, children }: { userId?: stri
   return <ColorContext.Provider value={value}>{children}</ColorContext.Provider>
 }
 
+export function useSportPalette() {
+  return useContext(ColorContext)?.colors ?? EMPTY
+}
+
 export function useSportColor() {
-  const colors = useContext(ColorContext)?.colors ?? EMPTY
+  const colors = useSportPalette()
   return useCallback((sport: string, fallback?: string) => resolveSportColor(colors, sport, fallback), [colors])
 }
 
@@ -112,8 +116,13 @@ export function useGlobalSportSettings() {
     ...visibility,
     getSportColor,
     customColors: account?.colors ?? EMPTY,
-    setSportColors(sports: string[], color: string | null) {
-      account?.save({ colors: colorsForSports(sports, color) })
+    setSportColors(sports: string[], color: string | null, category?: string) {
+      // Apply a category to the displayed sports in the same write. Hidden
+      // exceptions survive, and future sports inherit without a backfill.
+      const colors = category
+        ? { ...colorsForSports(sports, null), [categoryColorKey(category)]: color }
+        : colorsForSports(sports, color)
+      account?.save({ colors })
     },
     resetAllColors: () => account?.save({ colors: {}, reset: true }),
   }

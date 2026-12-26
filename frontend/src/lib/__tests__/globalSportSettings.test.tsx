@@ -57,6 +57,38 @@ describe('account sport colors', () => {
     expect(api).toHaveBeenCalledTimes(1)
   })
 
+  it('saves a durable category and clears only the targeted sport exceptions atomically', async () => {
+    const original = { running: '#111111', walking: '#222222' }
+    const saved = { 'category:run': '#AABBCC', walking: original.walking }
+    api.mockResolvedValueOnce(original).mockResolvedValueOnce(saved)
+    const { result } = openAccount()
+    await waitFor(() => expect(result.current.customColors).toEqual(original))
+    act(() => result.current.setSportColors(['running'], '#AABBCC', 'run'))
+    await waitFor(() => expect(api).toHaveBeenCalledTimes(2))
+    expect(api.mock.calls[1][1]?.body).toEqual({ colors: { 'category:run': '#AABBCC', running: null } })
+    await waitFor(() => expect(result.current.customColors).toEqual(saved))
+    expect(result.current.getSportColor('running')).toBe('#AABBCC')
+    expect(result.current.getSportColor('walking')).toBe(original.walking)
+    expect(result.current.getSportColor('hiking')).toBe('#AABBCC')
+  })
+
+  it('restores inheritance on a sport reset and preserves exceptions on a category reset', async () => {
+    const group = { 'category:run': '#112233' }
+    const exception = { hiking: '#ABCDEF' }
+    api
+      .mockResolvedValueOnce({ ...group, ...exception, running: '#222222' })
+      .mockResolvedValueOnce({ ...group, ...exception })
+      .mockResolvedValueOnce(exception)
+    const { result } = openAccount()
+    await waitFor(() => expect(result.current.getSportColor('running')).toBe('#222222'))
+    act(() => result.current.setSportColors(['running'], null))
+    await waitFor(() => expect(result.current.getSportColor('running')).toBe(group['category:run']))
+    act(() => result.current.setSportColors(['category:run'], null))
+    await waitFor(() => expect(result.current.getSportColor('running')).toBe(sportColor('running')))
+    expect(result.current.getSportColor('hiking')).toBe(exception.hiking)
+    expect(api.mock.calls[2][1]?.body).toEqual({ colors: { 'category:run': null } })
+  })
+
   it('saves a group in one patch, then removes a single sport and resets the account', async () => {
     const group = { hiking: '#ABCDEF', walking: '#ABCDEF' }
     api

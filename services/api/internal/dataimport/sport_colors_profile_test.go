@@ -24,7 +24,7 @@ func TestSportColorsProfileRestore(t *testing.T) {
 		}
 	}
 
-	original := map[string]string{"running": "#abcdef"}
+	original := map[string]string{"running": "#abcdef", "category:run": "#002233"}
 	if err := apply(map[string]any{"sport_colors": original}); err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +33,7 @@ func TestSportColorsProfileRestore(t *testing.T) {
 	}
 	check(original)
 	for _, invalid := range []any{
-		nil, []any{}, map[string]any{"running": nil}, map[string]any{"running": "#abc"},
+		nil, []any{}, map[string]any{"category:invalid": "#ffffff"}, map[string]any{"running": nil}, map[string]any{"running": "#abc"},
 		map[string]any{"running": "#000000", "invalid": "#ffffff"},
 	} {
 		if err := apply(map[string]any{"display_name": "Rejected", "sport_colors": invalid}); err == nil {

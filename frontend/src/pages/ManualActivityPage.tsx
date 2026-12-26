@@ -9,7 +9,8 @@ import GearAssignmentBlocked from '@/components/activity/GearAssignmentBlocked'
 import { useDuplicateNameDetails } from '@/components/gear/workshop/equipmentNames'
 import { fetchTags } from '@/api/tags'
 import { invalidateAfterCountingChange } from '@/lib/countingInvalidation'
-import { useSportColor } from '@/lib/globalSportSettings'
+import { useSportColor, useSportPalette } from '@/lib/globalSportSettings'
+import { resolveCategoryColor } from '@/lib/sportColors'
 import { singleSportColor } from '@/lib/sportGroupColors'
 import { CATEGORIES, SPORT_DEFS, manualActivitySportOptions, sportsInCategory } from '@/lib/sportTaxonomy'
 import { localizeString, supportedLanguageFrom } from '@/i18n/localizedString'
@@ -51,6 +52,7 @@ const FEEL_OPTIONS = [
 
 export default function ManualActivityPage() {
   const getSportColor = useSportColor()
+  const palette = useSportPalette()
   const { t, i18n } = useTranslation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -225,7 +227,11 @@ export default function ManualActivityPage() {
                       <summary
                         className="flex cursor-pointer select-none items-center gap-2 border-l-[3px] px-3 py-2.5 text-sm font-medium text-neutral-700 transition-colors hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
                         style={{
-                          borderLeftColor: singleSportColor(sportsInCategory(cat.key), getSportColor, cat.color),
+                          borderLeftColor: singleSportColor(
+                            sportsInCategory(cat.key),
+                            getSportColor,
+                            resolveCategoryColor(palette, cat.key, cat.color),
+                          ),
                         }}
                       >
                         <span className="flex-1">{localizeString(cat.labels, language) || cat.label}</span>

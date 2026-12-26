@@ -6199,7 +6199,9 @@
       "loadingStats": "Cargando estadísticas de tipos de deporte…",
       "loadFailed": "No se pudieron cargar los colores de los deportes.",
       "saveFailed": "No se pudieron guardar los colores de los deportes.",
-      "applyColorToCategory": "— aplicar este color a todos",
+      "statsFailed": "No se han podido cargar los deportes que practicas.",
+      "applyColorToCategory": "Elige un color para los deportes visibles y los nuevos",
+      "categorySaved": "También se aplica a los deportes nuevos",
       "previewSuffix": "(Vista previa)",
       "reset": "Restablecer",
       "resetAll": "Restablecer todos los colores"

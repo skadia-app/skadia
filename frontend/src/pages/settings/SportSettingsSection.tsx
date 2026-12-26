@@ -3,28 +3,23 @@ import { ChevronDown } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useSportColorEditor } from '@/components/useSportColorEditor'
 import { CATEGORIES, sportsInCategory } from '@/lib/sportTaxonomy'
-import type { SportColors } from '@/lib/sportColors'
-import { useSportTypeStats } from '@/hooks/useSportTypeStats'
+import { categoryColorKey, type SportColors } from '@/lib/sportColors'
 import { localizeString } from '@/i18n/localizedString'
 
 export function SportSettingsSection() {
   const { t } = useTranslation()
   const [colorsOpen, setColorsOpen] = useState(false)
   const [preview, setPreview] = useState<SportColors | null>(null)
-  const { colorPicker, setSportColors, customColors, resetAllColors, hideUnused, setHideUnused } = useSportColorEditor(
-    preview,
-    setPreview,
-  )
-
-  const { data: statsData, isLoading: statsLoading } = useSportTypeStats(hideUnused)
+  const { colorPicker, setSportColors, customColors, resetAllColors, hideUnused, setHideUnused, stats, statsHint } =
+    useSportColorEditor(preview, setPreview)
 
   const categoryGroups = useMemo(() => {
-    const existing = hideUnused && statsData ? new Set(statsData.map(s => s.sport_type)) : null
+    const existing = stats && new Set(stats.map(s => s.sport_type))
     return CATEGORIES.map(cat => {
       const sports = sportsInCategory(cat.key)
       return { cat, sports: existing ? sports.filter(s => existing.has(s.sportType)) : sports }
     }).filter(g => g.sports.length > 0)
-  }, [hideUnused, statsData])
+  }, [stats])
 
   const hasCustomColors = Object.keys(customColors).length > 0
 
@@ -71,24 +66,36 @@ export function SportSettingsSection() {
             </div>
           </label>
 
-          {/* Loading hint only during the initial load */}
-          {hideUnused && statsLoading && (
-            <p className="text-xs text-neutral-400">{t('settingsPage.sports.loadingStats')}</p>
-          )}
+          {statsHint && <p className="text-xs text-neutral-500 dark:text-neutral-400">{t(statsHint)}</p>}
 
           {/* Color list */}
           <div className="space-y-5">
             {categoryGroups.map(({ cat, sports }) => (
               <div key={cat.key}>
                 {/* Category header with category color picker */}
-                <div className="flex items-center gap-2 mb-2">
-                  {colorPicker(sports.map(s => s.sportType))}
+                <div className="flex flex-wrap items-center gap-2 mb-2">
+                  {colorPicker(
+                    sports.map(s => s.sportType),
+                    cat.key,
+                  )}
                   <span className="text-xs font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-wide">
                     {localizeString(cat.labels)}
                   </span>
                   <span className="text-xs text-neutral-400 dark:text-neutral-600 font-normal normal-case tracking-normal">
-                    {t('settingsPage.sports.applyColorToCategory')}
+                    {t(
+                      customColors[categoryColorKey(cat.key)]
+                        ? 'settingsPage.sports.categorySaved'
+                        : 'settingsPage.sports.applyColorToCategory',
+                    )}
                   </span>
+                  {customColors[categoryColorKey(cat.key)] && (
+                    <button
+                      onClick={() => setSportColors([categoryColorKey(cat.key)], null)}
+                      className="ml-auto text-xs text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-200 cursor-pointer"
+                    >
+                      {t('settingsPage.sports.reset')}
+                    </button>
+                  )}
                 </div>
 
                 <div className="space-y-1.5 pl-2 border-l-2 border-neutral-100 dark:border-neutral-800">
@@ -123,7 +130,7 @@ export function SportSettingsSection() {
             ))}
           </div>
 
-          {hasCustomColors && (
+          {!statsHint && hasCustomColors && (
             <button
               onClick={resetAllColors}
               className="text-sm text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 underline transition-colors cursor-pointer"

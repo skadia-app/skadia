@@ -13,6 +13,16 @@ describe('sport colors', () => {
     expect(resolveSportColor({}, 'not_in_taxonomy', 'currentColor')).toBe('currentColor')
   })
 
+  it('inherits a saved category even for sports absent from the saved palette', () => {
+    const colors = { 'category:run': '#123456', hiking: '#ABCDEF' }
+    expect(resolveSportColor(colors, 'running')).toBe('#123456')
+    expect(resolveSportColor(colors, 'trail_running')).toBe('#123456')
+    expect(resolveSportColor(colors, 'mountaineering')).toBe('#123456')
+    expect(resolveSportColor(colors, 'hiking')).toBe('#ABCDEF')
+    expect(resolveSportColor(colors, 'cycling')).toBe(sportColor('cycling'))
+    expect(resolveSportColor({ 'category:other': '#111111' }, 'not_in_taxonomy', 'currentColor')).toBe('currentColor')
+  })
+
   it('uses the base sport for legacy aliases with or without a personal color', () => {
     expect(resolveSportColor({}, 'mountain_biking')).toBe(sportColor('cycling'))
     expect(resolveSportColor({}, 'open_water_swimming')).toBe(sportColor('swimming'))

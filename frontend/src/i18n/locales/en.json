@@ -6199,7 +6199,9 @@
       "loadingStats": "Loading sport type statistics…",
       "loadFailed": "Could not load sport colors.",
       "saveFailed": "Could not save sport colors.",
-      "applyColorToCategory": "— apply this color to all",
+      "statsFailed": "Could not load the sports you use.",
+      "applyColorToCategory": "Set a color for the sports shown and for new sports",
+      "categorySaved": "Also applies to new sports",
       "previewSuffix": "(Preview)",
       "reset": "Reset",
       "resetAll": "Reset all colors"
