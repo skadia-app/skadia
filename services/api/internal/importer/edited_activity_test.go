@@ -446,11 +446,14 @@ func TestRestoreFunctionsKeepTheEditedPart(t *testing.T) {
 			if after := e.editedState(id); after != before {
 				t.Errorf("enriching changed the part:\n%s\n\nwant\n%s", after, before)
 			}
-			if err := ReplaceActivity(e.ctx, e.db, id, data()); err != nil {
+			if err := RestoreActivity(e.ctx, e.db, e.user, id, data()); err != nil {
 				t.Fatal(err)
 			}
 			if after := e.editedState(id); after != before {
 				t.Errorf("replacing changed the part:\n%s\n\nwant\n%s", after, before)
+			}
+			if info, err := e.db.GetActivityReprocessInfo(e.ctx, id); err != nil || info == nil || info.ImportPending || info.TotalsUnavailable {
+				t.Fatalf("restore left edited activity unavailable: %+v, %v", info, err)
 			}
 		})
 	}

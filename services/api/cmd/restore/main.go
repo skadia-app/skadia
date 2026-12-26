@@ -38,7 +38,7 @@ var (
 	libraryBase      = flag.String("library", "", "Library-Basisverzeichnis (data/library)")
 	dbURL            = flag.String("db-url", os.Getenv("DATABASE_URL"), "PostgreSQL Connection String")
 	dryRun           = flag.Bool("dry-run", true, "Nur prüfen, nicht importieren (Standard: true)")
-	conflictStrategy = flag.String("conflict", "skip", "Duplikat-Strategie: skip|replace|enrich_missing")
+	conflictStrategy = flag.String("conflict", "skip", "Duplikat-Strategie: skip|replace_all|enrich_missing")
 	// userDir may be specified to restrict the scan to one user's directory.
 	userDir = flag.String("user-dir", "", "Optionaler User-Verzeichnisname (z.B. 'alice'); leer = alle User scannen")
 
@@ -81,7 +81,7 @@ func main() {
 	switch *backendMode {
 	case "local":
 		if *libraryBase == "" {
-			fmt.Fprintln(os.Stderr, "Usage: skadia-restore -library <data/library> [-user-dir <name>] [-dry-run=false] [-conflict skip|replace|enrich_missing]")
+			fmt.Fprintln(os.Stderr, "Usage: skadia-restore -library <data/library> [-user-dir <name>] [-dry-run=false] [-conflict skip|replace_all|enrich_missing]")
 			os.Exit(1)
 		}
 	case "s3":
@@ -658,21 +658,20 @@ func restoreOne(
 		if stored == nil || stored.UserID != userID {
 			return "", "", fmt.Errorf("duplicate no longer available")
 		}
-		if stored.ParentID != nil || stored.SportType == "multisport" || stored.ImportPendingHash != nil {
-			return "SKIP (recording managed by activity import)", stored.ID, nil
+		const managed = "SKIP (recording managed by activity import)"
+		if !stored.CanRestoreStandalone() {
+			return managed, stored.ID, nil
 		}
 		switch strategy {
 		case importer.StrategySkip:
 			return fmt.Sprintf("SKIP (duplicate, id=%s, confidence=%s)", match.ExistingActivityID, match.Confidence), match.ExistingActivityID, nil
 
 		case importer.StrategyReplaceAll:
-			if replaceErr := importer.ReplaceActivity(ctx, db, match.ExistingActivityID, actData); replaceErr != nil {
+			if replaceErr := importer.RestoreActivity(ctx, db, userID, match.ExistingActivityID, actData); replaceErr != nil {
+				if errors.Is(replaceErr, database.ErrRestoreManaged) {
+					return managed, stored.ID, nil
+				}
 				return "", "", fmt.Errorf("replace activity %s: %w", match.ExistingActivityID, replaceErr)
-			}
-			// ReplaceActivity stores the file values without a check; the
-			// restore keeps the stored streams, so re-evaluate against them.
-			if _, applyErr := db.ApplyActivityTotals(ctx, match.ExistingActivityID, database.TotalsOptions{}); applyErr != nil {
-				return "", "", fmt.Errorf("apply activity totals %s: %w", match.ExistingActivityID, applyErr)
 			}
 			activityID = match.ExistingActivityID
 

@@ -254,11 +254,16 @@ func (db *DB) applyParserMetricsTx(ctx context.Context, tx pgx.Tx, activityID st
 	return db.writeParserMetricsTx(ctx, tx, activityID, data, parserMetricsOptions{includeSportAndModifiers: includeSportAndModifiers})
 }
 
-func (db *DB) writeParserMetricsTx(ctx context.Context, tx pgx.Tx, activityID string, data *model.ActivityData, opts parserMetricsOptions) (TotalsChange, error) {
+func parserWindowChangedTx(ctx context.Context, tx pgx.Tx, activityID string, data *model.ActivityData) (bool, error) {
 	var changed bool
 	err := tx.QueryRow(ctx, `SELECT started_at IS DISTINCT FROM $2 OR ended_at IS DISTINCT FROM $3
 		OR elapsed_time_s IS DISTINCT FROM $4 OR timer_time_s IS DISTINCT FROM $5
 		FROM activities WHERE id=$1 FOR UPDATE`, activityID, data.StartedAt, nilIfZeroTime(data.EndedAt), nilIfZeroInt(data.ElapsedTimeS), data.TimerTimeS).Scan(&changed)
+	return changed, err
+}
+
+func (db *DB) writeParserMetricsTx(ctx context.Context, tx pgx.Tx, activityID string, data *model.ActivityData, opts parserMetricsOptions) (TotalsChange, error) {
+	changed, err := parserWindowChangedTx(ctx, tx, activityID, data)
 	if err != nil {
 		return TotalsChange{}, err
 	}
