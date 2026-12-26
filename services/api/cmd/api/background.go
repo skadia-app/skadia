@@ -87,8 +87,7 @@ func newMaintenanceDeps(cfg *config.Config, h *handler.Handler, authHandler *aut
 	maintenance.jobRetention = runJobRetention(db, jobRetention)
 	maintenance.jobRetentionEnabled = jobRetention.Days != 0 || jobRetention.ReportDays != 0
 	if cfg.LibraryBasePath != "" {
-		reconcileJob := shadowfs.NewReconcileJob(db.Pool, h.Config.LocalBE, h.Config.S3BE, cfg.LibraryBasePath, h.Config.BucketFn, shadowfs.NewSchemaRenderer(), h.Settings, cfg.LibraryKeepVersions)
-		maintenance.shadowfsReconcile = runShadowfsReconcile(reconcileJob)
+		maintenance.shadowfsReconcile = runShadowfsReconcile(h.NewStorageReconcileJob())
 	}
 	// Readiness reconcile needs NATS; its cadence stays env-driven
 	// (RECONCILE_TICK_INTERVAL_HOURS, see analytics.LoadReconcileConfig).

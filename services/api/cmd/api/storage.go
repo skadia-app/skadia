@@ -2,14 +2,17 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
-	"time"
+	"slices"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/config"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 type storageBackends struct {
@@ -46,20 +49,26 @@ func seedLibraryDefaults(ctx context.Context, settingsStore *settings.SettingsSt
 	}
 }
 
-// Fail before imports can write to an unreachable target and lose media.
-func storageReady(cfg *config.Config, store *shadowfs.UnifiedShadowFS) bool {
-	slog.Info("shadowfs: unified backend active", "target", cfg.StorageBackend)
-	if cfg.StorageBackend == "s3" && store.S3Configured() {
-		pingCtx, pingCancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer pingCancel()
-		if err := store.PingS3(pingCtx); err != nil {
-			slog.Error("STORAGE_BACKEND=s3 but S3 is unreachable — refusing to start (would cause silent data loss on imports)", "error", err)
-			if cfg.StorageMode == "s3-local-garage" {
-				slog.Error("local Garage S3 is selected: a fresh Garage has no layout, buckets, or access key until it is initialized — run ./scripts/init-garage.sh --start, then restart the api service")
-			}
-			return false
-		}
-		slog.Info("shadowfs: S3 connectivity verified", "endpoint", cfg.S3Endpoint, "bucket", cfg.S3Bucket)
+func storageCheckOptions(cfg *config.Config) (shadowfs.StorageCheck, error) {
+	volumes, err := tasks.ParseVolumes(cfg.TaskVolumes)
+	if err != nil {
+		return shadowfs.StorageCheck{}, err
 	}
-	return true
+	return shadowfs.StorageCheck{SkipLocal: !slices.Contains(volumes, tasks.VolumeLibrary), AllowMismatch: cfg.AllowStorageMismatch}, nil
+}
+
+// The server and offline import must agree before either can write files.
+func storageReady(ctx context.Context, cfg *config.Config, store *shadowfs.UnifiedShadowFS) error {
+	opts, err := storageCheckOptions(cfg)
+	if err != nil {
+		return err
+	}
+	return store.CheckStorage(ctx, opts)
+}
+
+func storageFailure(cfg *config.Config, err error, retry string) error {
+	if !errors.Is(err, shadowfs.ErrBucketUnreachable) || cfg.StorageMode != "s3-local-garage" {
+		return err
+	}
+	return fmt.Errorf("%w. For a fresh bundled installation, run ./scripts/init-garage.sh --start, then %s", err, retry)
 }

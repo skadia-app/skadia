@@ -169,6 +169,16 @@ func (h *Handler) hasRunningShadowfsJob(ctx context.Context) (bool, error) {
 	return false, nil
 }
 
+// NewStorageReconcileJob gives scheduled and administrator-triggered runs
+// the same storage backends, bucket routing and retention policy.
+func (h *Handler) NewStorageReconcileJob() *shadowfs.ReconcileJob {
+	cfg := h.Config
+	job := shadowfs.NewReconcileJob(h.DB.Pool, cfg.LocalBE, cfg.S3BE, cfg.LibraryBasePath,
+		cfg.BucketFn, shadowfs.NewSchemaRenderer(), h.Settings, cfg.KeepVersions)
+	job.KeepMissing = cfg.AllowStorageMismatch
+	return job
+}
+
 // StartReconciliation triggers a one-off shadowfs reconciliation job that
 // checks consistency between the filesystem and the user_files registry.
 //
@@ -221,8 +231,7 @@ func (h *Handler) StartReconciliation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	renderer := shadowfs.NewSchemaRenderer()
-	job := shadowfs.NewReconcileJob(h.DB.Pool, h.Config.LocalBE, h.Config.S3BE, h.Config.LibraryBasePath, h.Config.BucketFn, renderer, h.Settings, h.Config.KeepVersions)
+	job := h.NewStorageReconcileJob()
 
 	db := h.DB
 	shutdown.Go(jobID, func(ctx context.Context) {

@@ -215,3 +215,45 @@ func TestReconcileFailsWhenMostLocalFilesAreMissing(t *testing.T) {
 		t.Errorf("%d records deleted", result.DanglingRecords)
 	}
 }
+
+func TestReconcileKeepsMissingWithOverride(t *testing.T) {
+	for _, backend := range []string{"s3", "local"} {
+		for _, present := range []int{0, 6} {
+			t.Run(fmt.Sprintf("%s/%d-present", backend, present), func(t *testing.T) {
+				p := storageTestPool(t)
+				user := storageFiles(t, p, backend, "activity", 11)
+				base := t.TempDir()
+				remote := &bucketStore{userID: user}
+				if err := os.Mkdir(filepath.Join(base, user), 0700); err != nil {
+					t.Fatal(err)
+				}
+				for i := 12 - present; i <= 11; i++ {
+					path := fmt.Sprintf("%s/private-key-%d", user, i)
+					if backend == "local" {
+						if err := os.WriteFile(filepath.Join(base, path), []byte("x"), 0600); err != nil {
+							t.Fatal(err)
+						}
+					} else {
+						remote.stored = append(remote.stored, "files/"+path)
+					}
+				}
+				job := NewReconcileJob(p, NewLocalBackend(base), remote, base, func(string) string { return "files" }, NewSchemaRenderer(), nil, 1)
+				job.KeepMissing = true
+				log := storageLog(t)
+				before := storageSnapshot(t, p)
+				result, err := job.Run(t.Context(), nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if result.MissingKept != 11-present || result.DanglingCleaned+result.DanglingRecords != 0 || storageSnapshot(t, p) != before {
+					t.Fatalf("unexpected reconciliation: %+v", result)
+				}
+				_, summary, ok := strings.Cut(log.String(), "shadowfs reconcile: complete")
+				if !ok || !strings.Contains(summary, fmt.Sprintf("missing_kept=%d", 11-present)) {
+					t.Fatalf("missing total in %q", summary)
+				}
+				wantLog(t, log.String(), map[string]bool{"SKADIA_ALLOW_STORAGE_MISMATCH=true": true, fmt.Sprintf("missing=%d", 11-present): true, user: false, "private-key": false})
+			})
+		}
+	}
+}

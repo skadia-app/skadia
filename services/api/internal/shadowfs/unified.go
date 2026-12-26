@@ -90,11 +90,7 @@ func NewUnifiedShadowFS(
 // spike will therefore not immediately flip the pod out of the load balancer.
 // All configured unique buckets (default, activity, media) are checked.
 func (u *UnifiedShadowFS) PingS3(ctx context.Context) error {
-	if u.s3 == nil {
-		return nil
-	}
-	s3be, ok := u.s3.(*S3Backend)
-	if !ok {
+	if _, ok := u.s3.(*S3Backend); !ok {
 		return nil
 	}
 
@@ -103,30 +99,17 @@ func (u *UnifiedShadowFS) PingS3(ctx context.Context) error {
 		return nil
 	}
 
-	// Collect unique buckets to check.
-	seen := make(map[string]struct{})
+	return u.checkBuckets(ctx)
+}
+
+func (u *UnifiedShadowFS) configuredBuckets() []string {
 	buckets := []string{u.s3BucketDefault}
-	seen[u.s3BucketDefault] = struct{}{}
-	for _, bkt := range []string{u.s3BucketActivity, u.s3BucketMedia} {
-		if bkt != "" {
-			if _, dup := seen[bkt]; !dup {
-				buckets = append(buckets, bkt)
-				seen[bkt] = struct{}{}
-			}
+	for _, name := range []string{u.s3BucketActivity, u.s3BucketMedia} {
+		if name != "" && !slices.Contains(buckets, name) {
+			buckets = append(buckets, name)
 		}
 	}
-
-	for _, bkt := range buckets {
-		if err := s3be.PingBucket(ctx, bkt); err != nil {
-			u.s3PingOK.Store(false)
-			u.s3PingAt.Store(time.Now().Unix())
-			return err
-		}
-	}
-
-	u.s3PingOK.Store(true)
-	u.s3PingAt.Store(time.Now().Unix())
-	return nil
+	return buckets
 }
 
 // S3Configured reports whether an S3 backend is wired up.
@@ -159,19 +142,36 @@ func (u *UnifiedShadowFS) targetBackend() (StorageBackend, string, error) {
 	return be, t, err
 }
 
-// bucketFor returns the S3 bucket for a given file type (Spec §2.2).
-func (u *UnifiedShadowFS) bucketFor(fileType string) string {
+type bucketGroup string
+
+const (
+	activityGroup bucketGroup = "activities and health"
+	mediaGroup    bucketGroup = "media and documents"
+	otherGroup    bucketGroup = "other files"
+)
+
+// Keep the group even if its dedicated bucket is unset. Otherwise files
+// from another group in the default bucket can mask a configuration change.
+func (u *UnifiedShadowFS) bucketAndGroup(fileType string) (string, bucketGroup) {
 	switch fileType {
 	case "activity", "health":
 		if u.s3BucketActivity != "" {
-			return u.s3BucketActivity
+			return u.s3BucketActivity, activityGroup
 		}
+		return u.s3BucketDefault, activityGroup
 	case "media", "document", "thumb", "preview":
 		if u.s3BucketMedia != "" {
-			return u.s3BucketMedia
+			return u.s3BucketMedia, mediaGroup
 		}
+		return u.s3BucketDefault, mediaGroup
+	default:
+		return u.s3BucketDefault, otherGroup
 	}
-	return u.s3BucketDefault
+}
+
+func (u *UnifiedShadowFS) bucketFor(fileType string) string {
+	bucket, _ := u.bucketAndGroup(fileType)
+	return bucket
 }
 
 // BucketFor returns the S3 bucket for a given file type. Exported for Reconciler + admin_storage.

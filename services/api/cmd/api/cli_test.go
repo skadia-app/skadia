@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/config"
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/handler"
 )
 
 func TestCommandExitCodesWithoutDatabase(t *testing.T) {
@@ -15,6 +17,8 @@ func TestCommandExitCodesWithoutDatabase(t *testing.T) {
 	}{
 		{"migrate-storage", []string{"-help"}, 0},
 		{"migrate-storage", []string{"-target=unknown"}, 1},
+		{"migrate-storage", []string{"-target=s3", "-batch-size=0"}, 1},
+		{"migrate-storage", []string{"-target=local", "-workers=-1"}, 1},
 		{"repair-registry", nil, 1},
 		{"ensure-osm-indexes", []string{"-print-sql"}, 0},
 		{"ensure-osm-indexes", []string{"-unknown"}, 2},
@@ -79,6 +83,18 @@ func TestStorageBackendsKeepOptionalStorageAndBucketRouting(t *testing.T) {
 	for kind, want := range map[string]string{"activity": "activities", "document": "media", "route": "default"} {
 		if got := store.BucketFor(kind); got != want {
 			t.Errorf("bucket for %s = %q, want %q", kind, got, want)
+		}
+	}
+}
+
+func TestStorageReconcileOverride(t *testing.T) {
+	for _, allow := range []bool{false, true} {
+		cfg := &config.Config{LibraryBasePath: t.TempDir(), AllowStorageMismatch: allow, StorageBackend: "local", MLCallbackSecret: "test"}
+		backends := newStorageBackends(cfg)
+		store := backends.store(nil, cfg, "local", nil)
+		h := &handler.Handler{DB: &database.DB{}, Config: newHandlerConfig(cfg, backends, store)}
+		if h.NewStorageReconcileJob().KeepMissing != allow {
+			t.Fatalf("reconcile did not inherit override %t", allow)
 		}
 	}
 }

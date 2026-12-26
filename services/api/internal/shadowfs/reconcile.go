@@ -28,12 +28,14 @@ type ReconcileJob struct {
 	renderer     *SchemaRenderer
 	settings     *settings.SettingsStore
 	keepVersions int
+	KeepMissing  bool // Keep records of missing files during a storage override.
 }
 
 // ReconcileResult summarises all findings from a reconciliation run.
 type ReconcileResult struct {
 	OrphanedFiles   int      `json:"orphaned_files"`
 	DanglingRecords int      `json:"dangling_records"`
+	MissingKept     int      `json:"missing_kept,omitempty"`
 	DanglingCleaned int      `json:"dangling_cleaned"` // S3 records with missing objects
 	SizeMismatches  int      `json:"size_mismatches"`
 	ArchivedCleaned int      `json:"archived_cleaned"`
@@ -112,6 +114,7 @@ func (j *ReconcileJob) Run(ctx context.Context, progressFn func(current int)) (R
 		"orphaned_files", result.OrphanedFiles,
 		"dangling_records", result.DanglingRecords,
 		"dangling_cleaned", result.DanglingCleaned,
+		"missing_kept", result.MissingKept,
 		"size_mismatches", result.SizeMismatches,
 		"archived_cleaned", result.ArchivedCleaned,
 		"temp_cleaned", result.TempCleaned,
@@ -231,6 +234,17 @@ func keepIfMostMissing(missing, total int, what string) error {
 	return fmt.Errorf("%d of %d %s not found, records kept: check the storage settings", missing, total, what)
 }
 
+func (j *ReconcileJob) retainMissing(r *ReconcileResult, backend string, missing int) bool {
+	if !j.KeepMissing {
+		return false
+	}
+	if missing > 0 {
+		r.MissingKept += missing
+		slog.Warn("reconcile: keeping records of missing files because SKADIA_ALLOW_STORAGE_MISMATCH=true", "backend", backend, "missing", missing)
+	}
+	return true
+}
+
 // missingFile is a registry record whose file was not found.
 type missingFile struct {
 	id, path, userID string
@@ -290,6 +304,10 @@ func (j *ReconcileJob) checkDanglingRecords(ctx context.Context, r *ReconcileRes
 	if scanned > 100_000 {
 		slog.Warn("shadowfs reconcile: checkDanglingRecords scanned large number of records — consider batched approach",
 			"scanned", scanned, "dangling", len(toDelete))
+	}
+
+	if j.retainMissing(r, "local", len(toDelete)) {
+		return nil
 	}
 
 	var totalLocal int
@@ -869,7 +887,7 @@ func (j *ReconcileJob) checkS3Dangling(ctx context.Context, r *ReconcileResult) 
 	// The file type decides about the bucket, so each type is judged on its own:
 	// other types in the same bucket must not hide that one is looked for in the
 	// wrong place. Only files the store gave an answer for count.
-	failed := 0
+	failed, totalMissing := 0, 0
 	missing, checked := map[string]int{}, map[string]int{}
 	for _, e := range entries {
 		switch {
@@ -877,6 +895,7 @@ func (j *ReconcileJob) checkS3Dangling(ctx context.Context, r *ReconcileResult) 
 			failed++
 			continue
 		case e.missing:
+			totalMissing++
 			missing[e.fileType]++
 		}
 		checked[e.fileType]++
@@ -884,6 +903,9 @@ func (j *ReconcileJob) checkS3Dangling(ctx context.Context, r *ReconcileResult) 
 	var errs []error
 	if failed > 0 {
 		errs = append(errs, fmt.Errorf("%d of %d files not checked", failed, len(entries)))
+	}
+	if j.retainMissing(r, "s3", totalMissing) {
+		return errors.Join(errs...)
 	}
 	keep := map[string]bool{}
 	for fileType, n := range missing {

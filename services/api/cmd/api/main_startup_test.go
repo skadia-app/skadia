@@ -36,3 +36,18 @@ func TestStartupBackfillsCourseEligibilityAfterMigrationsWithoutBlockingHealthz(
 		t.Fatalf("course eligibility startup order invalid: migrate=%d readyGate=%d router=%d backfill=%d server=%d", migrateIdx, readyGateIdx, routerIdx, backfillIdx, serverIdx)
 	}
 }
+
+func TestStorageCheckBeforeWorkerAndDatabasePreparation(t *testing.T) {
+	source, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(source)
+	migrations := strings.Index(text, "migrate.Run(ctx, db.Pool)")
+	check := strings.Index(text, "storageReady(ctx, cfg, store)")
+	worker := strings.Index(text, "taskEngine.RegisterWorker(ctx)")
+	prepare := strings.Index(text, "prepareDatabase(ctx, db, cfg)")
+	if migrations < 0 || check <= migrations || check >= worker || check >= prepare {
+		t.Fatalf("unsafe startup order: migrations=%d storage=%d worker=%d preparation=%d", migrations, check, worker, prepare)
+	}
+}
