@@ -24,6 +24,7 @@ import { heatmapSettingsQuery } from '@/hooks/useHeatmapTiles'
 import { HEATMAP_MAX_GAP_M } from '@/lib/mapHeatmap'
 import { metricCoverage, motionProfileForSport, METRIC_AVAILABILITY_THRESHOLDS } from '@/lib/colorScaleRanges'
 import { sportChartColor } from '@/lib/sportColors'
+import { setActivityTrackData } from './activityTrackLayer'
 
 const MAX_MAP_SEGMENTS = 2000
 const MAX_MAP_SEGMENTS_MOBILE_FACTOR = 1.5
@@ -496,7 +497,7 @@ export function useMetricColoring(args: UseMetricColoringArgs): UseMetricColorin
       }
       // Source available — reset counter so future scale/features updates start fresh.
       retriesRef.current = 0
-      src.setData({ type: 'FeatureCollection', features: featuresWithInside })
+      void setActivityTrackData(src, featuresWithInside)
       if (map.getLayer('track-line')) {
         map.setPaintProperty(
           'track-line',
