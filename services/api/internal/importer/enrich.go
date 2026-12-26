@@ -107,6 +107,16 @@ func (s *Service) reconcileStoredActivity(ctx context.Context, stored *model.Act
 // holding the activity lock use replaceActivityLocked directly. A trimmed or
 // split activity keeps its part, and its recording if newData has another one.
 func ReplaceActivity(ctx context.Context, db *database.DB, existingID string, newData *model.ActivityData) error {
+	return replaceActivity(ctx, db, existingID, newData, nil)
+}
+
+// RestoreActivity replaces metrics synchronously. A library restore keeps
+// the stored streams and has no PostProcess phase to finish an import.
+func RestoreActivity(ctx context.Context, db *database.DB, userID, existingID string, newData *model.ActivityData) error {
+	return replaceActivity(ctx, db, existingID, newData, &userID)
+}
+
+func replaceActivity(ctx context.Context, db *database.DB, existingID string, newData *model.ActivityData, restoreOwner *string) error {
 	if newData == nil {
 		return nil
 	}
@@ -120,8 +130,23 @@ func ReplaceActivity(ctx context.Context, db *database.DB, existingID string, ne
 	if err != nil {
 		return err
 	}
-	if existing == nil {
+	if existing == nil || restoreOwner != nil && existing.UserID != *restoreOwner {
 		return fmt.Errorf("activity no longer exists")
+	}
+	// A regular import can have started while the restore waited for the lock.
+	if restoreOwner != nil {
+		if !existing.CanRestoreStandalone() {
+			return database.ErrRestoreManaged
+		}
+		// Earlier replacements could leave unfinished processing without a
+		// pending hash. Only the regular import can safely finish that work.
+		info, err := db.GetActivityReprocessInfo(ctx, existingID)
+		if err != nil {
+			return err
+		}
+		if info == nil || info.UserID != *restoreOwner || info.ImportPending || info.TotalsUnavailable || info.GearProcessing {
+			return database.ErrRestoreManaged
+		}
 	}
 	shown, keepsRecording, err := s.shownRecording(ctx, existing, newData, false)
 	if err != nil {
@@ -130,6 +155,9 @@ func ReplaceActivity(ctx context.Context, db *database.DB, existingID string, ne
 	if keepsRecording {
 		_, err := db.EnrichImportedActivity(ctx, existing.UserID, existingID, shown, false)
 		return err
+	}
+	if restoreOwner != nil {
+		return db.RestoreActivityMetrics(ctx, existing.UserID, existingID, shown, isDifferentFile(existing, shown))
 	}
 	if err := s.replaceActivityLocked(ctx, existing, shown, false); err != nil {
 		return err

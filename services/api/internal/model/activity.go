@@ -358,6 +358,12 @@ type Activity struct {
 	GroupTags []GroupTag `json:"group_tags,omitzero"`
 }
 
+// CanRestoreStandalone excludes recordings that need session context or
+// belong to an unfinished import, even when the file hash matches.
+func (a *Activity) CanRestoreStandalone() bool {
+	return a.ParentID == nil && a.SportType != "multisport" && a.ImportPendingHash == nil
+}
+
 // GroupTag is a tag that another recording of the same outing has.
 type GroupTag struct {
 	TagID string `json:"tag_id"`

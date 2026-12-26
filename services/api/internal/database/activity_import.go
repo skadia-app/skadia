@@ -120,13 +120,13 @@ func (db *DB) FindActivitiesByTimeRange(ctx context.Context, userID string, from
 // links the newly stored original (LinkActivityOriginalFile). Empty values
 // keep the stored ones.
 func (db *DB) SetReplacedFileIdentity(ctx context.Context, id, fileHash, format, filename string) error {
-	return setReplacedFileIdentity(ctx, db.Pool, id, fileHash, format, filename)
+	return setReplacedFileIdentity(ctx, db.Pool, id, fileHash, format, filename, fileHash)
 }
 
-func setReplacedFileIdentity(ctx context.Context, q Querier, id, fileHash, format, filename string) error {
+func setReplacedFileIdentity(ctx context.Context, q Querier, id, fileHash, format, filename, pendingHash string) error {
 	_, err := q.Exec(ctx, `
-  UPDATE activities a SET
-   import_pending_hash = $2,
+		UPDATE activities a SET
+			import_pending_hash = $5,
 			file_hash = CASE
 				WHEN $2::text IS NULL THEN a.file_hash
 				WHEN EXISTS (SELECT 1 FROM activities o
@@ -137,7 +137,7 @@ func setReplacedFileIdentity(ctx context.Context, q Querier, id, fileHash, forma
 			original_filename = CASE WHEN a.file_id IS NULL
 				THEN COALESCE($4, a.original_filename) ELSE a.original_filename END
 		WHERE a.id = $1`,
-		id, nilIfEmpty(fileHash), nilIfEmpty(format), nilIfEmpty(filename),
+		id, nilIfEmpty(fileHash), nilIfEmpty(format), nilIfEmpty(filename), nilIfEmpty(pendingHash),
 	)
 	if err != nil {
 		return fmt.Errorf("set replaced file identity: %w", err)

@@ -28,6 +28,7 @@ type ReprocessInfo struct {
 	ParentFilename    string
 	ImportPending     bool
 	TotalsUnavailable bool   `json:"-"`
+	GearProcessing    bool   `json:"-"`
 	UserID            string // activity owner
 
 	// Stored sport state. A re-parse whose file carries no sport keeps it
@@ -107,7 +108,7 @@ func getActivityReprocessInfo(ctx context.Context, q Querier, activityID string)
 		        COALESCE(a.file_id::text, ''), COALESCE(a.file_hash, ''), a.user_id,
 		        COALESCE(p.id::text, ''), COALESCE(p.file_id::text, ''), COALESCE(p.file_hash, ''), COALESCE(p.original_filename, ''),
 		        a.import_pending_hash IS NOT NULL OR p.import_pending_hash IS NOT NULL,
-                'totals'=ANY(a.rule_unavailable_sources),
+                'totals'=ANY(a.rule_unavailable_sources), 'processing'=ANY(a.rule_unavailable_sources),
 		        COALESCE(a.sport_type, ''), COALESCE(a.sub_type, ''),
 		        COALESCE(a.parsed_sport_type, ''), COALESCE(a.parsed_sub_type, ''),
 		        COALESCE(a.is_electric, false), COALESCE(a.is_indoor, false), COALESCE(a.is_virtual, false),
@@ -121,7 +122,7 @@ func getActivityReprocessInfo(ctx context.Context, q Querier, activityID string)
 		 WHERE a.id = $1`,
 		activityID,
 	).Scan(&info.FileFormat, &info.SportTypeIsManual, &info.OriginalFilename, &info.FileID, &info.FileHash, &info.UserID,
-		&info.ParentID, &info.ParentFileID, &info.ParentFileHash, &info.ParentFilename, &info.ImportPending, &info.TotalsUnavailable,
+		&info.ParentID, &info.ParentFileID, &info.ParentFileHash, &info.ParentFilename, &info.ImportPending, &info.TotalsUnavailable, &info.GearProcessing,
 		&info.SportType, &info.SubType,
 		&info.ParsedSportType, &info.ParsedSubType,
 		&info.IsElectric, &info.IsIndoor, &info.IsVirtual, &info.IsCommute,
