@@ -71,7 +71,7 @@ func activityUpdateIsEmpty(update *model.ActivityUpdate) bool {
 		update.WorkoutRpe == nil &&
 		update.ClearWorkoutRpe == nil &&
 		update.ExcludeFromHeatmap == nil &&
-		update.ExcludeFromStats == nil
+		update.ExcludeFromStats == nil && update.Counting == nil
 }
 
 func (h *Handler) refreshActivityFilePath(ctx context.Context, userID, activityID, fileID string) error {

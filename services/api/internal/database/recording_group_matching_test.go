@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -43,6 +44,76 @@ func assertGroupMatchingWaits(t *testing.T, done <-chan groupMatchingResult) {
 	case r := <-done:
 		t.Fatalf("finished while the fusion lock was held: %+v", r)
 	case <-time.After(400 * time.Millisecond):
+	}
+}
+
+// A tag edit already holds one activity. Once a join waits for it, the edit
+// must still be able to lock every higher ID. In a batch, candidates can
+// fall on either side of an existing member.
+func TestRecordingGroupJoinLockOrder(t *testing.T) {
+	db := primaryChoiceTestDB(t)
+	for _, tc := range []struct {
+		name     string
+		matching bool
+		held     int
+	}{
+		{"direct join waits for candidate", false, 0},
+		{"batch waits for candidate", true, 0},
+		{"batch waits for member", true, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			userID := insertGroupRefreshTestUser(t, db)
+			ids := make([]string, 4)
+			for i := range ids {
+				ids[i] = insertPrimaryRuleActivity(t, db, userID, longPoor)
+			}
+			slices.Sort(ids)
+			group, err := db.CreateRecordingGroup(ctx, userID, []string{ids[1], ids[3]}, "", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			tags, err := db.Pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tags.Rollback(context.Background()) //nolint:errcheck
+			if _, err := tags.Exec(ctx, `SELECT id FROM activities WHERE id = $1 FOR NO KEY UPDATE`, ids[tc.held]); err != nil {
+				t.Fatal(err)
+			}
+
+			var done <-chan groupMatchingResult
+			if tc.matching {
+				done = startGroupMatching(ctx, db, userID, [][]string{{ids[2], ids[3], ids[0]}})
+			} else {
+				result := make(chan groupMatchingResult, 1)
+				done = result
+				go func() {
+					joined, err := db.JoinRecordingGroup(ctx, userID, group.ID, ids[0])
+					r := groupMatchingResult{err: err}
+					if joined {
+						r.changed = 1
+					}
+					result <- r
+				}()
+			}
+			waitForBlockedBackend(t, db, tags.Conn().PgConn().PID())
+			_, lockErr := tags.Exec(ctx, `SELECT id FROM activities WHERE id = ANY($1::uuid[])
+				ORDER BY id FOR NO KEY UPDATE NOWAIT`, ids[tc.held+1:])
+			if err := tags.Rollback(ctx); err != nil {
+				t.Fatal(err)
+			}
+			r := <-done
+			if lockErr != nil {
+				t.Fatalf("join locked a higher ID first: %v", lockErr)
+			}
+			if r.err != nil || r.changed != 1 {
+				t.Fatalf("expected one successful join, got %+v", r)
+			}
+			if got := loadGroupPrimaryState(t, db, group.ID); got.primary != ids[0] {
+				t.Fatalf("primary = %s, want new member %s", got.primary, ids[0])
+			}
+		})
 	}
 }
 

@@ -19,6 +19,7 @@ type Assignment struct {
 	GearID, ActivityID, ParentID              string
 	StartedAt, EndedAt                        time.Time
 	IsGroupSecondary, ExcludeLiftSubtraction  bool
+	ExcludeFromUsage                          bool
 	DistanceM, ElevationGainM, ElevationLossM *float64
 	LiftDistanceM, LiftAscentM, LiftDescentM  *float64
 	MovingTimeS, ElapsedTimeS                 *int64
@@ -163,7 +164,7 @@ func resolveRoles(rows []Assignment) ([]*ActivityUsage, map[string]bool, error) 
 	assignedLegs := make(map[assignmentKey]bool)
 	firstRow := make(map[string]int, len(rows))
 	for i, r := range rows {
-		if r.IsGroupSecondary {
+		if r.IsGroupSecondary || r.ExcludeFromUsage {
 			continue
 		}
 		if r.GearID == "" || r.ActivityID == "" || r.StartedAt.IsZero() || r.ParentID == r.ActivityID || !r.validMeasurements() {

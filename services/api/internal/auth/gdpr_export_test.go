@@ -43,6 +43,23 @@ func TestBuildExportQuery_DeniedColumns(t *testing.T) {
 	}
 }
 
+func TestExportActivityCounting(t *testing.T) {
+	columns := []columnInfo{{Name: "exclude_from_stats", UDTName: "bool"}}
+	want := []string{"exclude_from_totals", "exclude_from_load", "exclude_from_records", "exclude_from_segments",
+		"exclude_from_places", "exclude_from_heatmap", "exclude_from_gear"}
+	for _, name := range want {
+		columns = append(columns, columnInfo{Name: name, UDTName: "bool"})
+	}
+	query, active := buildExportQuery(columns, "activities", "user_id = $1")
+	if strings.Contains(query, "exclude_from_stats") || !slices.Equal(active, columns[1:]) {
+		t.Errorf("activity projection = %s (%v)", query, active)
+	}
+	names := columnsMapToExported(map[string][]columnInfo{"activities": columns})["activities"]
+	if !slices.Equal(names, want) {
+		t.Errorf("activity export columns = %v, want %v", names, want)
+	}
+}
+
 func TestPhotoExportOmitsEmbeddingAttemptState(t *testing.T) {
 	const table = "activity_photos"
 	cols := []columnInfo{

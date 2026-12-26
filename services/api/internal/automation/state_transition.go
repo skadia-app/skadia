@@ -132,28 +132,39 @@ func (s *RuleEvalState) syncModifierTag(sync tags.SystemTagSync) {
 	}
 }
 
+func (s *RuleEvalState) projectSportTuple(tuple rules.SportTupleChange) {
+	normalized, _, err := sport.NormalizeSelectableSportTuple(tuple.SportType, tuple.SubType)
+	if err != nil {
+		return
+	}
+	previous := s.values["sport_type"]
+	s.values["sport_type"], s.values["sub_type"] = normalized.SportType, nil
+	if normalized.SubType != "" {
+		s.values["sub_type"] = normalized.SubType
+	}
+	for _, sync := range tags.SystemTagSyncs {
+		if sync.OnlySportType != "" && (previous == sync.OnlySportType) != (normalized.SportType == sync.OnlySportType) {
+			s.syncModifierTag(sync)
+		}
+	}
+}
+
 func ApplyOutcomeToRuleState(s *RuleEvalState, outcome CommittedChangeOutcome) {
 	field, value := outcome.Field, outcome.Value
 	switch field {
+	case "counting":
+		c, _ := value.(rules.CountingChange)
+		for _, change := range c.Fields() {
+			if s.fieldReason(change.Field, change.Value) == "" {
+				s.values[change.Field] = change.Value
+			}
+		}
 	case "sport_tuple":
 		tuple, ok := value.(rules.SportTupleChange)
 		if !ok {
 			return
 		}
-		normalized, _, err := sport.NormalizeSelectableSportTuple(tuple.SportType, tuple.SubType)
-		if err != nil {
-			return
-		}
-		previous := s.values["sport_type"]
-		s.values["sport_type"], s.values["sub_type"] = normalized.SportType, nil
-		if normalized.SubType != "" {
-			s.values["sub_type"] = normalized.SubType
-		}
-		for _, sync := range tags.SystemTagSyncs {
-			if sync.OnlySportType != "" && (previous == sync.OnlySportType) != (normalized.SportType == sync.OnlySportType) {
-				s.syncModifierTag(sync)
-			}
-		}
+		s.projectSportTuple(tuple)
 	case "add_tag", "remove_tag", "remove_tag_retract":
 		id := strings.ToLower(strings.TrimSpace(value.(string)))
 		tag := s.lookup.tags[id]

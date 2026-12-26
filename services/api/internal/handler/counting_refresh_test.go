@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -805,4 +806,109 @@ func TestCountingRefresh_SegmentRanks(t *testing.T) {
 		t.Fatal(err)
 	}
 	want("two devices dissolved", all, 3)
+}
+
+func TestCountingRefresh_AreasOfGroup(t *testing.T) {
+	e := newCountingEnv(t)
+	primary, secondary := e.activity(1, 40, 100), e.activity(1, 60, 100)
+	group, err := e.db.GroupRecordings(t.Context(), e.user, []string{primary, secondary})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.SetRecordingGroupPrimary(t.Context(), e.user, group.ID, primary); err != nil {
+		t.Fatal(err)
+	}
+	e.settle()
+	edit := func(c model.Counting) {
+		t.Helper()
+		if _, err := e.db.UpdateActivity(t.Context(), primary, e.user, &model.ActivityUpdate{Counting: c}); err != nil {
+			t.Fatal(err)
+		}
+		drainCountingRefresh(t, e.h, e.user)
+	}
+	if !e.heat(primary) || !e.heat(secondary) {
+		t.Fatal("expected both devices to start with a stored track")
+	}
+	edit(model.Counting{"totals": false, "heatmap": false})
+	if e.heat(primary) || e.heat(secondary) || e.load() != 40 || groupRefreshGearActivities(t, e.db.Pool, e.gear) != 1 {
+		t.Fatal("heatmap exclusion must clear both tracks but leave load and usage intact")
+	}
+	edit(model.Counting{"gear": false})
+	if groupRefreshGearActivities(t, e.db.Pool, e.gear) != 0 || e.load() != 40 {
+		t.Fatal("turning off usage should only remove the gear contribution")
+	}
+	edit(model.Counting{"load": false, "heatmap": true, "gear": true})
+	if !e.heat(primary) || e.load() != 0 || groupRefreshGearActivities(t, e.db.Pool, e.gear) != 1 {
+		t.Fatal("restoring usage and the primary track must not restore load")
+	}
+}
+
+// The first storage call lets an independent writer finish before the
+// pending file lands. This forces the race without relying on timings.
+type interleavedCompanionFS struct {
+	sportFlowShadowFS
+	beforeWrite func() error
+}
+
+func (fs *interleavedCompanionFS) PutCompanion(ctx context.Context, userID, fileID, suffix string, data []byte) error {
+	if change := fs.beforeWrite; change != nil {
+		fs.beforeWrite = nil
+		if err := change(); err != nil {
+			return err
+		}
+	}
+	return fs.sportFlowShadowFS.PutCompanion(ctx, userID, fileID, suffix, data)
+}
+
+// A worker from before automatic exclusions can acknowledge all ordinary
+// counting changes. Its successor must still find and rewrite the companion.
+func TestCountingRefresh_AutomaticPrimaryCompanion(t *testing.T) {
+	e := newCountingEnv(t)
+	fs := sportFlowShadowFS{mu: &sync.Mutex{}, blobs: map[string][]byte{}, metas: map[string][]byte{}}
+	e.h.ShadowFS = fs
+	ids := []string{e.activity(1, 50, 100), e.activity(1, 50, 100)}
+	files := make(map[string]string)
+	for i, id := range ids {
+		fileID := uuid.NewString()
+		files[id] = fileID
+		e.exec(`INSERT INTO user_files (id, user_id, file_type, file_name, content_type,
+			storage_backend, storage_path, size_bytes, file_hash, has_sidecar, status)
+			VALUES ($1, $2, 'activity', 'ride.fit', 'application/octet-stream', 'local', $3, 1, $3, false, 'active')`, fileID, e.user, "ride-"+fileID)
+		e.exec(`UPDATE activities SET file_id=$1, exclude_from_load=$2, exclude_from_gear=$3, exclude_from_records=true WHERE id=$4`, fileID, i == 0, i == 1, id)
+	}
+	group, err := e.db.GroupRecordings(t.Context(), e.user, ids)
+	if err != nil || group.PrimaryActivityID == nil {
+		t.Fatalf("group recordings: %v, %v", group, err)
+	}
+	e.exec(`DELETE FROM counting_changes WHERE user_id=$1`, e.user)
+	e.exec(`DELETE FROM background_jobs WHERE user_id=$1 AND job_type='counting_refresh'`, e.user)
+	if n, err := e.db.CountCountingChanges(t.Context(), e.user); err != nil || n != 1 {
+		t.Fatalf("pending: %d, %v", n, err)
+	}
+	primary := *group.PrimaryActivityID
+	other := &Handler{DB: e.db, ShadowFS: fs}
+	e.h.ShadowFS = &interleavedCompanionFS{sportFlowShadowFS: fs, beforeWrite: func() error {
+		if err := e.db.DeleteBestEffortExclusion(t.Context(), e.user, primary, database.AllEffortCategories); err != nil {
+			return err
+		}
+		return other.writeActivityMetaCompanion(t.Context(), e.user, primary)
+	}}
+	if _, err := e.db.EnsureCountingRefreshJobs(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if drainCountingRefresh(t, e.h, e.user) != 1 {
+		t.Fatal("missing companion refresh")
+	}
+	if n, err := e.db.CountCountingChanges(t.Context(), e.user); err != nil || n != 0 {
+		t.Fatalf("left: %d, %v", n, err)
+	}
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	var meta struct {
+		Counting model.Counting `json:"counting"`
+	}
+	raw := fs.metas[files[*group.PrimaryActivityID]+".meta"]
+	if err := json.Unmarshal(raw, &meta); err != nil || !meta.Counting["records"] || !meta.Counting["totals"] || meta.Counting["load"] || meta.Counting["gear"] || len(fs.metas) != 1 {
+		t.Fatalf("companion: %s, %v", raw, err)
+	}
 }

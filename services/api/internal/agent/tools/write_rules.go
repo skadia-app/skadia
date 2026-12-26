@@ -72,6 +72,8 @@ func automationRuleSchema(update bool) json.RawMessage {
 	for _, key := range []string{"indoor", "electric", "commute", "virtual", "value", "overwrite_manual", "only_if_empty"} {
 		params[key] = boolean
 	}
+	params["areas"] = schema{"type": "array", "items": enum(model.CountingAreas[:]), "minItems": 1, "uniqueItems": true}
+	params["counts"] = schema{"type": "boolean", "description": "For set_counting, true includes the activity in the selected areas and false excludes it."}
 	params["schedule_id"] = schema{"type": "string", "description": "An owned manual, interval or calendar schedule UUID. If the ID is unavailable, ask the user for it."}
 	params["field"] = enum(slices.Sorted(maps.Keys(rules.AllowedSetFieldBoolColumns)))
 	conds := array("condition", false)

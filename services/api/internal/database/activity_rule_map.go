@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/rules"
 )
 
@@ -58,7 +59,7 @@ type activityRuleInput struct {
 	fields     map[string]any
 }
 
-const activityRuleMapSQL = `
+var activityRuleMapSQL = `
 		SELECT
 			a.id, a.user_id,
 			a.sport_type, a.sub_type, a.source, a.intensity, a.title, NULLIF(a.description, ''),
@@ -71,7 +72,7 @@ const activityRuleMapSQL = `
 			a.avg_heart_rate, a.max_heart_rate, a.min_heart_rate,
 			a.avg_cadence, a.max_cadence,
 			a.avg_power_w, a.max_power_w, a.min_power_w, a.normalized_power_w, a.tss, a.computed_tss, a.trimp, a.rule_unavailable_sources, a.import_pending_hash IS NOT NULL,
-            COALESCE(a.exclude_from_heatmap,false), COALESCE(a.exclude_from_stats,false),
+            ` + countingFlagsSQL("a") + `,
             COALESCE(ARRAY(SELECT t.name FROM tags t WHERE t.user_id=a.user_id AND t.is_system AND (t.category='weather' OR COALESCE(t.system_code, '') LIKE 'weather_%') ORDER BY 1), '{}'::text[]),
             COALESCE(ARRAY(SELECT lower(t.id::text) FROM tags t WHERE t.user_id=a.user_id AND t.is_system AND (t.category='weather' OR COALESCE(t.system_code, '') LIKE 'weather_%') ORDER BY 1), '{}'::text[]),
 			a.avg_temperature_c, a.min_temperature_c, a.max_temperature_c,
@@ -194,7 +195,8 @@ const activityRuleMapSQL = `
 func scanActivityRuleMap(row pgx.Row) (activityRuleInput, error) {
 	var (
 		input                                                                 activityRuleInput
-		pendingImport, excludeHeatmap, excludeStats                           bool
+		excluded                                                              countingFlags
+		pendingImport                                                         bool
 		updatedAt                                                             pgtype.Timestamptz
 		timezone, fileFormat, gearName, highestSummit                         *string
 		deviceID, deviceName, manufacturer                                    *string
@@ -265,7 +267,7 @@ func scanActivityRuleMap(row pgx.Row) (activityRuleInput, error) {
 		&elevGainM, &elevLossM, &maxElevM, &minElevM,
 		&avgHR, &maxHR, &minHR,
 		&avgCadence, &maxCadence,
-		&avgPowerW, &maxPowerW, &minPowerW, &normPowerW, &tss, &computedTSS, &trimp, &unavailable, &pendingImport, &excludeHeatmap, &excludeStats, &weatherTags, &weatherTagIDs,
+		&avgPowerW, &maxPowerW, &minPowerW, &normPowerW, &tss, &computedTSS, &trimp, &unavailable, &pendingImport, &excluded, &weatherTags, &weatherTagIDs,
 		&avgTempC, &minTempC, &maxTempC,
 		&startCity, &startState, &startCountry, &startCountryCode, &endCity,
 		&gearID, &gearName, &tags, &tagIDs,
@@ -317,8 +319,9 @@ func scanActivityRuleMap(row pgx.Row) (activityRuleInput, error) {
 	}
 	m["rule_unavailable_sources"] = unavailable
 	m["rule_pending_import"] = pendingImport
-	m["exclude_from_heatmap"] = excludeHeatmap
-	m["exclude_from_stats"] = excludeStats
+	for i, area := range model.CountingAreas {
+		m[model.CountingColumn(area)] = excluded[i]
+	}
 	m["rule_weather_tags"] = weatherTags
 	if weatherTagIDs == nil {
 		weatherTagIDs = []string{}

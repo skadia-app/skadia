@@ -13,6 +13,8 @@ import (
 func TestMigration_ContributionOutings_RoundTrip(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, "contribution_outings")
 	tx := recordingsViewTx(t)
+	_, areas := migrationSQLFilesByTopic(t, "activity_counting_areas")
+	recordingsViewExec(t, tx, areas) // Compare the definitions before the per-area flags.
 	state := func() []string {
 		t.Helper()
 		rows, err := tx.Query(t.Context(), `

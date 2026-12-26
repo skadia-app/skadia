@@ -57,55 +57,14 @@ func activityFieldRichness(a *model.Activity) int {
 	return score
 }
 
-// createMergedActivity seeds the new row from the metadata source. Keep
-// the explicit projection in sync with the INSERT. The stream merge fills
-// the initially empty time range in the same transaction.
+// createMergedActivity seeds the new row from the metadata source. The
+// stream merge fills the time range in the same transaction.
 func createMergedActivity(ctx context.Context, q database.Querier, src *model.Activity) (*model.Activity, error) {
 	newID := uuid.New().String()
 	var createdAt, updatedAt time.Time
-	err := q.QueryRow(ctx, `
-		INSERT INTO activities (
-			id, user_id,
-			sport_type, sub_type, parsed_sport_type, parsed_sub_type,
-			fit_sport_id, fit_sub_sport_id,
-			title, title_auto, title_is_manual, description,
-			started_at, ended_at, elapsed_time_s, moving_time_s,
-			distance_m, elevation_gain_m, elevation_loss_m,
-			max_elevation_m, min_elevation_m,
-			avg_speed_ms, max_speed_ms, min_speed_ms,
-			avg_heart_rate, max_heart_rate, min_heart_rate,
-			avg_power_w, max_power_w, min_power_w, normalized_power_w,
-			avg_cadence, max_cadence,
-			avg_temperature_c, min_temperature_c, max_temperature_c,
-			tss, trimp,
-			is_indoor, has_gps,
-			start_location, end_location,
-			source, source_device,
-			visibility, enrichment_status, has_edits,
-			original_file_format, original_filename,
-			tags,
-			hide_map, data_visibility,
-			start_city, end_city, start_state, start_country, start_country_code,
-			end_country, end_country_code, location_country, location_country_code, visited_country_codes,
-			is_round_trip, intensity, time_of_day,
-			sport_type_is_manual,
-			sunrise_at, sunset_at,
-			total_calories,
-				aerobic_training_effect, anaerobic_training_effect,
-			training_load_peak,
-			avg_spo2_pct, avg_respiration_rate, max_respiration_rate, min_respiration_rate,
-			avg_stress_level,
-			workout_rpe, workout_feel,
-			session_rmssd_ms, sdrr_hrv_ms,
-			avg_core_temperature_c, min_core_temperature_c, max_core_temperature_c,
-			threshold_power_w,
-			variability_index, efficiency_factor, aerobic_decoupling,
-			lift_count, lift_distance_m, lift_ascent_m, lift_descent_m, lift_duration_s,
-			net_distance_m, net_ascent_m, net_descent_m, exclude_lift_subtraction,
-			location_lat, location_lng,
-			weather_temp_min_c, weather_temp_max_c, weather_wind_speed_max_ms,
-			garmin_activity_id, strava_activity_id, komoot_tour_id,
-			is_commute,
+	// After the external IDs every remaining column is copied unchanged.
+	// Keep the destination and source in the same order by construction.
+	copied := `is_commute,
 			elevation_source, distance_source,
 			is_electric,
 			sport_conflict_pending,
@@ -153,12 +112,55 @@ func createMergedActivity(ctx context.Context, q database.Querier, src *model.Ac
 			nec_lat, nec_lng, swc_lat, swc_lng,
 			workout_id,
 			is_manual_entry, is_virtual,
-			exclude_from_heatmap, exclude_from_stats,
+			` + database.CountingColumnsSQL("") + `,
 			computed_tss, computed_np_w, computed_ngp_mps, tss_method, computed_if,
 			timezone,
 			num_sessions,
 			vo2max_ml_kg_min, vo2max_calibrated, vo2max_hr_source, vo2max_speed_source,
-			gps_accuracy_m
+			gps_accuracy_m`
+	err := q.QueryRow(ctx, fmt.Sprintf(`
+		INSERT INTO activities (
+			id, user_id,
+			sport_type, sub_type, parsed_sport_type, parsed_sub_type,
+			fit_sport_id, fit_sub_sport_id,
+			title, title_auto, title_is_manual, description,
+			started_at, ended_at, elapsed_time_s, moving_time_s,
+			distance_m, elevation_gain_m, elevation_loss_m,
+			max_elevation_m, min_elevation_m,
+			avg_speed_ms, max_speed_ms, min_speed_ms,
+			avg_heart_rate, max_heart_rate, min_heart_rate,
+			avg_power_w, max_power_w, min_power_w, normalized_power_w,
+			avg_cadence, max_cadence,
+			avg_temperature_c, min_temperature_c, max_temperature_c,
+			tss, trimp,
+			is_indoor, has_gps,
+			start_location, end_location,
+			source, source_device,
+			visibility, enrichment_status, has_edits,
+			original_file_format, original_filename,
+			tags,
+			hide_map, data_visibility,
+			start_city, end_city, start_state, start_country, start_country_code,
+			end_country, end_country_code, location_country, location_country_code, visited_country_codes,
+			is_round_trip, intensity, time_of_day,
+			sport_type_is_manual,
+			sunrise_at, sunset_at,
+			total_calories,
+				aerobic_training_effect, anaerobic_training_effect,
+			training_load_peak,
+			avg_spo2_pct, avg_respiration_rate, max_respiration_rate, min_respiration_rate,
+			avg_stress_level,
+			workout_rpe, workout_feel,
+			session_rmssd_ms, sdrr_hrv_ms,
+			avg_core_temperature_c, min_core_temperature_c, max_core_temperature_c,
+			threshold_power_w,
+			variability_index, efficiency_factor, aerobic_decoupling,
+			lift_count, lift_distance_m, lift_ascent_m, lift_descent_m, lift_duration_s,
+			net_distance_m, net_ascent_m, net_descent_m, exclude_lift_subtraction,
+			location_lat, location_lng,
+			weather_temp_min_c, weather_temp_max_c, weather_wind_speed_max_ms,
+			garmin_activity_id, strava_activity_id, komoot_tour_id,
+			%[1]s
 		)
 		SELECT
 			$2, user_id,
@@ -201,62 +203,9 @@ func createMergedActivity(ctx context.Context, q database.Querier, src *model.Ac
 			location_lat, location_lng,
 			weather_temp_min_c, weather_temp_max_c, weather_wind_speed_max_ms,
 			NULL::bigint, NULL::bigint, NULL::bigint,
-			is_commute,
-			elevation_source, distance_source,
-			is_electric,
-			sport_conflict_pending,
-			recording_device_id,
-			total_cycles, total_work_j, total_fat_calories, metabolic_calories,
-			total_moving_time_s,
-			swim_stroke, pool_length_m, pool_length_unit,
-			num_lengths, num_active_lengths,
-			avg_stroke_count, avg_stroke_distance_m, stroke_count,
-			zone_count,
-			avg_fractional_cadence, max_fractional_cadence, total_fractional_cycles,
-			avg_vertical_oscillation_mm,
-			avg_stance_time_ms, avg_stance_time_pct, avg_stance_time_balance_pct,
-			avg_step_length_mm, avg_vertical_ratio_pct,
-			avg_grade_pct, avg_pos_grade_pct, avg_neg_grade_pct,
-			max_pos_grade_pct, max_neg_grade_pct,
-			avg_pos_vertical_speed_ms, avg_neg_vertical_speed_ms,
-			max_pos_vertical_speed_ms, max_neg_vertical_speed_ms,
-			avg_vam_ms, avg_altitude_m,
-			total_fractional_ascent_m, total_fractional_descent_m,
-			avg_left_torque_effectiveness_pct, avg_right_torque_effectiveness_pct,
-			avg_left_pedal_smoothness_pct, avg_right_pedal_smoothness_pct,
-			avg_combined_pedal_smoothness_pct,
-			avg_left_pco_mm, avg_right_pco_mm,
-			avg_left_power_phase_start_deg, avg_left_power_phase_end_deg,
-			avg_left_power_phase_peak_start_deg, avg_left_power_phase_peak_end_deg,
-			avg_right_power_phase_start_deg, avg_right_power_phase_end_deg,
-			avg_right_power_phase_peak_start_deg, avg_right_power_phase_peak_end_deg,
-			avg_power_position_w, max_power_position_w,
-			avg_cadence_position, max_cadence_position,
-			time_standing_s, stand_count,
-			avg_lev_motor_power_w, max_lev_motor_power_w, lev_battery_consumption_pct,
-			total_grit, total_flow, avg_grit, avg_flow,
-			jump_count,
-			max_ball_speed_ms, avg_ball_speed_ms,
-			player_score, opponent_score, opponent_name,
-			avg_total_hemoglobin_conc, min_total_hemoglobin_conc, max_total_hemoglobin_conc,
-			avg_saturated_hemoglobin_pct, min_saturated_hemoglobin_pct, max_saturated_hemoglobin_pct,
-			avg_depth_m, max_depth_m,
-			surface_interval_s, dive_number,
-			start_cns_pct, end_cns_pct, start_n2_pct, end_n2_pct, o2_toxicity_otu,
-			avg_lap_time_s, best_lap_index, num_laps, first_lap_index,
-			intensity_factor, left_right_balance,
-			sport_profile_name, sport_index,
-			nec_lat, nec_lng, swc_lat, swc_lng,
-			workout_id,
-			is_manual_entry, is_virtual,
-			exclude_from_heatmap, exclude_from_stats,
-			computed_tss, computed_np_w, computed_ngp_mps, tss_method, computed_if,
-			timezone,
-			num_sessions,
-			vo2max_ml_kg_min, vo2max_calibrated, vo2max_hr_source, vo2max_speed_source,
-			gps_accuracy_m
+			%[1]s
 		FROM activities WHERE id = $1
-		RETURNING created_at, updated_at`,
+		RETURNING created_at, updated_at`, copied),
 		src.ID, newID,
 	).Scan(&createdAt, &updatedAt)
 	if err != nil {
@@ -568,22 +517,29 @@ func applyFusionSportSelection(ctx context.Context, q database.Querier, db *data
 // that exclusion no longer counts.
 func applyFusionDisplaySettings(ctx context.Context, tx pgx.Tx, mergedID string, ids []string, sportChosen bool) error {
 	rows, err := tx.Query(ctx, `
-		SELECT COALESCE(visibility, ''), COALESCE(hide_map, false), data_visibility, exclude_from_stats, exclude_from_heatmap AND NOT ($2 AND is_virtual)
-		FROM activities WHERE id = ANY($1::uuid[])`, ids, sportChosen)
+		SELECT COALESCE(visibility, ''), COALESCE(hide_map, false), data_visibility, is_virtual,
+		       ARRAY[`+database.CountingColumnsSQL("")+`]
+		FROM activities WHERE id = ANY($1::uuid[])`, ids)
 	if err != nil {
 		return fmt.Errorf("load display settings: %w", err)
 	}
 	narrowest := "public"
-	var hideMap, excludeStats, excludeHeatmap bool
+	var hideMap bool
+	counts := model.Counting{}
 	dataVisibility := map[string]any{}
 	var visibility string
-	var hide, noStats, noHeatmap bool
+	var hide, virtual bool
+	var exclusions [len(model.CountingAreas)]bool
 	var data map[string]any
-	if _, err := pgx.ForEachRow(rows, []any{&visibility, &hide, &data, &noStats, &noHeatmap}, func() error {
+	if _, err := pgx.ForEachRow(rows, []any{&visibility, &hide, &data, &virtual, &exclusions}, func() error {
 		narrowest = model.NarrowestVisibility(narrowest, visibility)
 		hideMap = hideMap || hide
-		excludeStats = excludeStats || noStats
-		excludeHeatmap = excludeHeatmap || noHeatmap
+		for i, excluded := range exclusions {
+			area := model.CountingAreas[i]
+			if excluded && (area != "heatmap" || !virtual || !sportChosen) {
+				counts[area] = false
+			}
+		}
 		dataVisibility = model.CombineDataVisibility(dataVisibility, data)
 		data = nil
 		return nil
@@ -594,11 +550,9 @@ func applyFusionDisplaySettings(ctx context.Context, tx pgx.Tx, mergedID string,
 		UPDATE activities
 		SET visibility = $2,
 		    hide_map = $3,
-		    data_visibility = $4,
-		    exclude_from_stats = $5,
-		    exclude_from_heatmap = exclude_from_heatmap OR $6
+		    data_visibility = $4`+database.AddCountingExclusionsSQL(counts)+`
 		WHERE id = $1`,
-		mergedID, narrowest, hideMap, dataVisibility, excludeStats, excludeHeatmap,
+		mergedID, narrowest, hideMap, dataVisibility,
 	); err != nil {
 		return fmt.Errorf("apply display settings: %w", err)
 	}
