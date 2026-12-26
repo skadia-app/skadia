@@ -191,6 +191,59 @@ describe('ChatPage', () => {
     await check()
   })
 
+  it('shows the localized invalid_input reason live and in reloaded history', async () => {
+    const base = { tool: 'bulk_tag_activities', tool_call_id: 'call-invalid', call_index: 1 }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([
+          { type: 'chat.tool_call', ...base },
+          {
+            type: 'chat.tool_result',
+            ...base,
+            outcome: 'failed',
+            reason_code: 'invalid_input',
+            summary: 'selection requires at least one filter',
+          },
+          { type: 'chat.chunk', delta: 'Bitte grenze die Auswahl ein.' },
+          { type: 'chat.done' },
+        ]),
+      ),
+    )
+
+    async function check() {
+      expect(await screen.findByText('Bitte grenze die Auswahl ein.')).toBeInTheDocument()
+      const card = screen.getByRole('button', { name: /bulk_tag_activities.*Fehlgeschlagen/ })
+      fireEvent.click(card)
+      expect(screen.getByText('Die Angaben für das Tool sind ungültig oder fehlen.')).toBeInTheDocument()
+      expect(screen.queryByText(/selection requires/)).not.toBeInTheDocument()
+    }
+
+    const live = renderPage()
+    await sendMessage()
+    await check()
+    live.unmount()
+
+    vi.mocked(getMessages).mockResolvedValueOnce([
+      {
+        ...reply,
+        content: 'Bitte grenze die Auswahl ein.',
+        tool_calls: [
+          {
+            tool: base.tool,
+            id: base.tool_call_id,
+            call_index: base.call_index,
+            outcome: 'failed',
+            reason_code: 'invalid_input',
+            result: 'selection requires at least one filter',
+          },
+        ],
+      },
+    ])
+    renderPage()
+    await check()
+  })
+
   it('shows a corrected read beside a failed attempt and distinguishes counts from limited details', async () => {
     vi.stubGlobal(
       'fetch',

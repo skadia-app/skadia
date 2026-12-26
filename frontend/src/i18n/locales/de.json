@@ -10795,6 +10795,7 @@
       },
       "reason": {
         "execution_failed": "Das Tool konnte den Vorgang nicht abschließen.",
+        "invalid_input": "Die Angaben für das Tool sind ungültig oder fehlen.",
         "call_conflict": "Die Aufrufkennung war bereits vergeben.",
         "timeout": "Das Zeitlimit wurde erreicht.",
         "cancelled": "Der Vorgang wurde abgebrochen.",
