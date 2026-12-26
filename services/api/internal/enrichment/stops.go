@@ -18,11 +18,10 @@ import (
 )
 
 const (
-	stopFallbackSpeedMS   = 0.3   // m/s for speed-based fallback (stricter than old 0.5)
-	stopFallbackMinDurS   = 180   // 3 min for unnamed stops (was 60s)
-	stopFallbackConfinM   = 20.0  // max spatial spread for fallback stops
-	stopGastronomyMinDurS = 600   // 10 min for gastronomy geo-tag
-	stopPOISearchRadiusM  = 100.0 // outer SQL search radius (covers all categories)
+	stopFallbackSpeedMS   = 0.3  // m/s for speed-based fallback (stricter than old 0.5)
+	stopFallbackMinDurS   = 180  // 3 min for unnamed stops (was 60s)
+	stopFallbackConfinM   = 20.0 // max spatial spread for fallback stops
+	stopGastronomyMinDurS = 600  // 10 min for gastronomy geo-tag
 	degreesToMetersLat    = geo.MetersPerDegreeLat
 )
 
@@ -150,7 +149,7 @@ func equirectDist(lat1, lng1, lat2, lng2 float64) float64 {
 // Uses the simplified track + partial GIST indexes per category for performance.
 func fetchPOICandidates(ctx context.Context, db *database.DB, activityID string) ([]poiCandidate, error) {
 	rows, err := db.Pool.Query(ctx, `
-		WITH route AS (
+		WITH route AS MATERIALIZED (
 			SELECT ST_Simplify(track_full, 0.00005) AS geom
 			FROM activity_tracks WHERE activity_id = $1
 		)
@@ -158,8 +157,7 @@ func fetchPOICandidates(ctx context.Context, db *database.DB, activityID string)
 		       `+pois.CoordinatesSQL+`,
 		       CASE WHEN ST_Dimension(p.geom)=2 THEN ST_AsBinary(ST_Multi(p.geom)) END
 		FROM osm_pois p, route
-		WHERE p.geom && ST_Expand(route.geom, 0.002)
-		  AND ST_DWithin(route.geom::geography, p.geom::geography, $2)
+		WHERE `+database.Within100MetersSQL("p.geom", "route.geom")+`
 		  AND p.category IN (
 		      'gastronomy', 'accommodation', 'shelter', 'summit', 'pass',
 		      'viewpoint', 'transport', 'water_supply', 'camping',
@@ -167,7 +165,7 @@ func fetchPOICandidates(ctx context.Context, db *database.DB, activityID string)
 		  )
 		  AND p.name IS NOT NULL
 		ORDER BY p.category, p.name
-	`, activityID, stopPOISearchRadiusM)
+	`, activityID)
 	if err != nil {
 		return nil, fmt.Errorf("stops: poi query: %w", err)
 	}
