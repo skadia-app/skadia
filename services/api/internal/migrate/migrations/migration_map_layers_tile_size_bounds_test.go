@@ -16,7 +16,7 @@ import (
 // defaults of existing layers, the rules of the new columns and that the
 // migration can be undone and applied again.
 func TestMigration_MapLayersTileSizeBounds_ConstraintsAndRoundTrip(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 	tx, err := pool.Begin(ctx)
 	if err != nil {

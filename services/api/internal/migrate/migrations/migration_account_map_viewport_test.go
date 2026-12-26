@@ -10,7 +10,7 @@ import (
 )
 
 func TestMigration_AccountMapViewport_Reversible(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := t.Context()
 	tx, err := pool.Begin(ctx)
 	if err != nil {

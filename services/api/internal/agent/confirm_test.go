@@ -197,7 +197,7 @@ func TestConfirmationManagerRunGCAndRegisterNoDeadlock(t *testing.T) {
 
 func confirmTestPGPool(t *testing.T) (*pgxpool.Pool, string) {
 	t.Helper()
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 
 	userID := uuid.NewString()

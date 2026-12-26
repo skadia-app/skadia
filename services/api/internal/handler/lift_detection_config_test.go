@@ -678,6 +678,7 @@ func TestRecalculateActivityLifts_RequestCancelAfterJobInsertDoesNotStrandJob(t 
 		t.Fatalf("acquire listen conn: %v", err)
 	}
 	defer listenConn.Release()
+	defer listenConn.Exec(context.Background(), `UNLISTEN *`) //nolint:errcheck
 	if _, err := listenConn.Exec(context.Background(), `LISTEN `+notifyChannel); err != nil {
 		t.Fatalf("listen for job insert: %v", err)
 	}

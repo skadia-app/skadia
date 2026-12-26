@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -77,14 +78,97 @@ func isTestDatabaseName(name string) bool {
 	return true
 }
 
+// sharedPoolConns is the size of the pool Open returns. It is fixed, so that
+// a test does not run out of connections only on machines with few cores.
+const sharedPoolConns = 16
+
+// releaseWait is how long a test may take after its end to give back the
+// connections it took from the shared pool. Background work that holds one may
+// compute for a long time, above all under the race detector.
+const releaseWait = 5 * time.Minute
+
+var shared struct {
+	once sync.Once
+	pool *pgxpool.Pool
+	err  error
+	// watched holds the running tests that already wait for their
+	// connections at the end.
+	watched sync.Map
+}
+
 // Open returns a connected pool to the per-worktree test database or skips the
 // test if TEST_DATABASE_URL is unset.
+//
+// All tests of a package share the pool: a new connection has empty caches,
+// and filling them often takes longer than the test. Do not close it, and
+// leave nothing behind in a session: set roles and settings with SET LOCAL,
+// and release session locks also when the test fails.
+//
+// Use OpenOwn for a test that needs a session for itself, counts connections,
+// commits changes to the columns of existing tables, or hides tables behind
+// temporary ones.
+//
+// The test fails if it still holds a connection of the pool after its end.
+// Background work that holds none at that moment is not noticed and runs on
+// into the next test, so a test that starts some must wait for it.
 func Open(t testing.TB) *pgxpool.Pool {
 	t.Helper()
 	dsn := RequireSafeDSN(t)
-	pool, err := pgxpool.New(context.Background(), dsn)
+	shared.once.Do(func() {
+		cfg, err := pgxpool.ParseConfig(dsn)
+		if err != nil {
+			shared.err = err
+			return
+		}
+		cfg.MaxConns = sharedPoolConns
+		shared.pool, shared.err = pgxpool.NewWithConfig(context.Background(), cfg)
+	})
+	if shared.err != nil {
+		t.Fatalf("testdb.Open: %v", shared.err)
+	}
+	pool := shared.pool
+	watchReleased(t, pool, releaseWait)
+	return pool
+}
+
+// watchReleased fails t if it keeps connections of pool for longer than wait
+// after its end.
+func watchReleased(t testing.TB, pool *pgxpool.Pool, wait time.Duration) {
+	// Only the first call of a test waits. Its cleanup runs last, after those
+	// that stop what the test started in between.
+	if _, again := shared.watched.LoadOrStore(t, struct{}{}); again {
+		return
+	}
+	// A surrounding test may hold connections of its own.
+	before := pool.Stat().AcquiredConns()
+	t.Cleanup(func() {
+		shared.watched.Delete(t)
+		if held := waitReleased(pool, before, wait); held > 0 {
+			t.Errorf("testdb.Open: %d connections of the shared pool are still in use after the test", held)
+		}
+	})
+}
+
+// waitReleased waits until no more than before connections of pool are in use
+// and returns how many are above that after the given time.
+func waitReleased(pool *pgxpool.Pool, before int32, wait time.Duration) int32 {
+	deadline := time.Now().Add(wait)
+	for {
+		held := pool.Stat().AcquiredConns() - before
+		if held <= 0 || time.Now().After(deadline) {
+			return max(held, 0)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// OpenOwn is Open with a pool that belongs to the test alone. It is closed
+// when the test ends.
+func OpenOwn(t testing.TB) *pgxpool.Pool {
+	t.Helper()
+	pool, err := pgxpool.New(context.Background(), RequireSafeDSN(t))
 	if err != nil {
-		t.Fatalf("testdb.Open: pgxpool.New: %v", err)
+		t.Fatalf("testdb.OpenOwn: pgxpool.New: %v", err)
 	}
 	t.Cleanup(pool.Close)
 	return pool

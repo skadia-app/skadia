@@ -13,7 +13,7 @@ import (
 // maps can be loaded through the server, that maps stored before are corrected
 // and that the migration can be undone and applied again.
 func TestMigration_MapLayersProxy_ConstraintsAndRoundTrip(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 	tx, err := pool.Begin(ctx)
 	if err != nil {

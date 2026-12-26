@@ -53,7 +53,7 @@ func emailTemplateLocales(t *testing.T, ctx context.Context, tx pgx.Tx, key stri
 }
 
 func TestMigration_EmailTemplatesLocale_Schema(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -105,7 +105,7 @@ func TestMigration_EmailTemplatesLocale_Schema(t *testing.T) {
 
 // The locale CHECK constraints must list exactly the languages users can pick.
 func TestMigration_EmailTemplatesLocale_CheckMatchesSupportedLocales(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 	quoted := regexp.MustCompile(`'([^']*)'`)
 	want := append([]string(nil), model.SupportedUserLocales...)
@@ -129,7 +129,7 @@ func TestMigration_EmailTemplatesLocale_CheckMatchesSupportedLocales(t *testing.
 }
 
 func TestMigration_EmailTemplatesLocale_RoundTrip(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 	up, down := readEmailTemplatesLocaleMigration(t)
 

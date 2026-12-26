@@ -12,7 +12,7 @@ import (
 func TestMigration_BestEffortRequestRules_RoundTrip(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, "best_effort_request_rules")
 	ctx := t.Context()
-	tx, err := testdb.Open(t).Begin(ctx)
+	tx, err := testdb.OpenOwn(t).Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestMigration_BestEffortRequestRules_RoundTrip(t *testing.T) {
 func TestMigration_BestEffortRequestRules_PreservesExistingDirectGrant(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, "best_effort_request_rules")
 	ctx := t.Context()
-	tx, err := testdb.Open(t).Begin(ctx)
+	tx, err := testdb.OpenOwn(t).Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestMigration_BestEffortRequestRules_PreservesExistingDirectGrant(t *testin
 func TestMigration_BestEffortRequestRules_PreservesChangedPolicyOnRollback(t *testing.T) {
 	_, down := migrationSQLFilesByTopic(t, "best_effort_request_rules")
 	ctx := t.Context()
-	tx, err := testdb.Open(t).Begin(ctx)
+	tx, err := testdb.OpenOwn(t).Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -138,7 +138,7 @@ func detailStreamMigrationAbsent(t *testing.T, tx pgx.Tx) {
 }
 
 func TestMigration_ActivityDetailStream_RoundTrip(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	up, down := migrationSQLFilesByTopic(t, "activity_detail_stream")
 	for _, defaults := range []bool{false, true} {
 		name := "ordinary_defaults"
@@ -189,7 +189,7 @@ func TestMigration_ActivityDetailStream_RoundTrip(t *testing.T) {
 }
 
 func TestMigration_ActivityDetailStream_RejectsStreamPolicies(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	up, down := migrationSQLFilesByTopic(t, "activity_detail_stream")
 	for _, tc := range []struct {
 		name, ddl            string
@@ -253,7 +253,7 @@ func TestMigration_ActivityDetailStream_RejectsStreamPolicies(t *testing.T) {
 // Exercise the real runner's bookkeeping, not just the guarded SQL in a savepoint.
 func TestMigration_ActivityDetailStream_RefusalKeepsVersionClean(t *testing.T) {
 	ctx := t.Context()
-	admin := testdb.Open(t)
+	admin := testdb.OpenOwn(t)
 	var suffix [6]byte
 	if _, err := rand.Read(suffix[:]); err != nil {
 		t.Fatal(err)

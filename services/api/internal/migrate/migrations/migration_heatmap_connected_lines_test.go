@@ -280,7 +280,7 @@ func heatmapConnectedReadMercLines(ctx context.Context, t *testing.T, tx pgx.Tx,
 
 // Verifies jump threshold just below and above the limit at latitudes 0, 48 and 70.
 func TestMigration_HeatmapConnectedLines_JumpThresholdAtLatitudes(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := t.Context()
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -422,7 +422,7 @@ func TestMigration_HeatmapConnectedLines_JumpThresholdAtLatitudes(t *testing.T) 
 
 // Verifies a jump-free line stays one polyline and checks extent, properties and id ordering.
 func TestMigration_HeatmapConnectedLines_JoinedSinglePolylineAndProperties(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := t.Context()
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -542,7 +542,7 @@ func TestMigration_HeatmapConnectedLines_JoinedSinglePolylineAndProperties(t *te
 
 // Verifies jumps spanning a whole tile vanish and border-crossing segments below the limit stay.
 func TestMigration_HeatmapConnectedLines_JumpAcrossWholeTile(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := t.Context()
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -674,7 +674,7 @@ func TestMigration_HeatmapConnectedLines_JumpAcrossWholeTile(t *testing.T) {
 
 // Verifies clipping before jump detection matches splitting the whole track.
 func TestMigration_HeatmapConnectedLines_ClipFirstEqualsWholeLine(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := t.Context()
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -858,7 +858,7 @@ func TestMigration_HeatmapConnectedLines_ClipFirstEqualsWholeLine(t *testing.T) 
 
 // Verifies a line crossing tile borders continues within the zoom simplification bound.
 func TestMigration_HeatmapConnectedLines_NeighbouringTilesContinuity(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := t.Context()
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -1003,7 +1003,7 @@ func TestMigration_HeatmapConnectedLines_NeighbouringTilesContinuity(t *testing.
 
 // Verifies lines inside the 32 px tile buffer are included and farther lines are omitted.
 func TestMigration_HeatmapConnectedLines_TileBuffer(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := t.Context()
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -1078,7 +1078,7 @@ func TestMigration_HeatmapConnectedLines_TileBuffer(t *testing.T) {
 
 // Verifies small recordings and small pieces between jumps stay visible where extent >= 1/8 px.
 func TestMigration_HeatmapConnectedLines_SmallRecordingsAndSmallPieces(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := t.Context()
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -1259,7 +1259,7 @@ func TestMigration_HeatmapConnectedLines_SmallRecordingsAndSmallPieces(t *testin
 
 // Verifies MultiLineString parts are never joined across gaps and SRID 4326 matches 3857.
 func TestMigration_HeatmapConnectedLines_TrackLinesMultiLineAndSRID(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := t.Context()
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -1362,7 +1362,7 @@ func TestMigration_HeatmapConnectedLines_TrackLinesMultiLineAndSRID(t *testing.T
 
 // Verifies date-line tracks across latitudes and zooms, with a negative control against down.sql.
 func TestMigration_HeatmapConnectedLines_DateLine(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := t.Context()
 	_, downSQL := migrationSQLFilesByTopic(t, "heatmap_connected_lines")
 
@@ -1583,7 +1583,7 @@ func TestMigration_HeatmapConnectedLines_DateLine(t *testing.T) {
 
 // Verifies consecutive jumps drop isolated points without creating false connections.
 func TestMigration_HeatmapConnectedLines_ConsecutiveJumpsAndIsolatedPoints(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := t.Context()
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -1724,7 +1724,7 @@ func TestMigration_HeatmapConnectedLines_ConsecutiveJumpsAndIsolatedPoints(t *te
 
 // Verifies repeated points, zero-length lines, empty tiles, and threshold parsing and clamping.
 func TestMigration_HeatmapConnectedLines_EdgeInputsAndThresholdParsing(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := t.Context()
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -1916,7 +1916,7 @@ func TestMigration_HeatmapConnectedLines_EdgeInputsAndThresholdParsing(t *testin
 
 // Verifies a 200 000-point line with jumps finishes within a 30s statement_timeout.
 func TestMigration_HeatmapConnectedLines_VeryLongLinePerformance(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := t.Context()
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -1987,7 +1987,7 @@ func TestMigration_HeatmapConnectedLines_VeryLongLinePerformance(t *testing.T) {
 
 // Verifies tile server role access, user isolation, SECURITY DEFINER, search_path and PUBLIC revoke.
 func TestMigration_HeatmapConnectedLines_AccessAndSecurity(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := t.Context()
 	tileRole := scopedTileRole(t, ctx, pool)
 
@@ -2078,7 +2078,7 @@ func TestMigration_HeatmapConnectedLines_AccessAndSecurity(t *testing.T) {
 
 // Verifies every tile filter matches the activity_id set of the previous function.
 func TestMigration_HeatmapConnectedLines_FiltersMatchPreviousFunction(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := t.Context()
 	_, downSQL := migrationSQLFilesByTopic(t, "heatmap_connected_lines")
 
@@ -2242,7 +2242,7 @@ func TestMigration_HeatmapConnectedLines_FiltersMatchPreviousFunction(t *testing
 
 // Verifies down restores previous functions and drops helpers, and up reapplies twice cleanly.
 func TestMigration_HeatmapConnectedLines_DownAndUpIdempotent(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := t.Context()
 	tileRole := scopedTileRole(t, ctx, pool)
 	upSQL, downSQL := migrationSQLFilesByTopic(t, "heatmap_connected_lines")
@@ -2373,7 +2373,7 @@ func TestMigration_HeatmapConnectedLines_DownAndUpIdempotent(t *testing.T) {
 
 // Verifies two-point lines and lines lying directly on a tile border.
 func TestMigration_HeatmapConnectedLines_TwoPointLineAndBorderLine(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := t.Context()
 	tx, err := pool.Begin(ctx)
 	if err != nil {

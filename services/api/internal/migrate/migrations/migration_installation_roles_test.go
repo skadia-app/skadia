@@ -18,7 +18,7 @@ import (
 )
 
 func TestMigration_InstallationRoles_NameParity(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	for _, name := range []string{"skadia", "staging_12", "_hidden", "QuÖted", strings.Repeat("x", 46), strings.Repeat("x", 63)} {
 		for _, base := range []string{dbrole.Readonly, dbrole.Tiles, dbrole.SQLAgent} {
 			var got string
@@ -36,7 +36,7 @@ func TestMigration_InstallationRoles_NameParity(t *testing.T) {
 // never change a password on an existing role. The shared test database is
 // used solely as the administrative connection.
 func TestMigration_InstallationRoles_SideBySide(t *testing.T) {
-	admin := testdb.Open(t)
+	admin := testdb.OpenOwn(t)
 	ctx := t.Context()
 	up, down := migrationSQLFilesByTopic(t, "installation_roles")
 	type installation struct {
@@ -196,7 +196,7 @@ func TestMigration_InstallationRoles_SideBySide(t *testing.T) {
 // A fresh installation uses the legacy names only as temporary grant
 // targets. Downgrading one database must never activate cluster-wide logins.
 func TestMigration_InstallationRoles_RollbackKeepsClusterAttributes(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := t.Context()
 	tx, err := pool.Begin(ctx)
 	if err != nil {

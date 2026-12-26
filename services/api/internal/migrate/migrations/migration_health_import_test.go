@@ -13,7 +13,7 @@ import (
 func checkHealthMigration(t *testing.T, name, probe string) {
 	t.Helper()
 	ctx := t.Context()
-	tx, err := testdb.Open(t).Begin(ctx)
+	tx, err := testdb.OpenOwn(t).Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

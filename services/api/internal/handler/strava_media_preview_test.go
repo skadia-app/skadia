@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/strava"
 )
@@ -289,7 +290,7 @@ func TestStravaMediaPreviewDatabaseFailureReturnsNoPartialCount(t *testing.T) {
 	h, user, _ := mediaPreviewTestHandler(t)
 	storePreviewPhoto(t, h, user, "photo", 5)
 	// A separate ordinary lookup pool can close without affecting fixture cleanup.
-	lookupPool := fusionTestPool(t)
+	lookupPool := testdb.OpenOwn(t)
 	h.DB = &database.DB{Pool: lookupPool}
 	src := &observedPreviewSource{DirSource: previewSource(t, "Media Filename\nfirst.jpg\nlast.jpg\n", map[string]string{"first.jpg": "photo", "last.jpg": "photo"}), opens: map[string]int{}, opened: func(name string, n int) {
 		if name == "last.jpg" && n == 2 {

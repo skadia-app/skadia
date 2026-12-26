@@ -10,7 +10,7 @@ import (
 
 func TestMigration_AutomationRuleExecutionState_RoundTrip(t *testing.T) {
 	ctx := t.Context()
-	tx, err := testdb.Open(t).Begin(ctx)
+	tx, err := testdb.OpenOwn(t).Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

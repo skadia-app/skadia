@@ -84,7 +84,7 @@ func TestForbidsDirectDatabaseURLInTests(t *testing.T) {
 	}
 	if len(hits) > 0 {
 		sort.Strings(hits)
-		t.Errorf("forbidden direct database env access in %d test file(s):\n  %s\n\nUse services/api/internal/database/testdb.Open(t) or testdb.RequireSafeDSN(t) instead.",
+		t.Errorf("forbidden direct database env access in %d test file(s):\n  %s\n\nUse services/api/internal/database/testdb.OpenOwn(t) or testdb.RequireSafeDSN(t) instead.",
 			len(hits), strings.Join(hits, "\n  "))
 	}
 }

@@ -107,8 +107,11 @@ func TestRuleInputBatch(t *testing.T) {
 }
 
 func TestRuleInputBatchOptionalSources(t *testing.T) {
-	db, user := activitiesParentTestDB(t)
+	_, user := activitiesParentTestDB(t)
 	ctx := t.Context()
+	// A connection that has prepared the queries and used temporary tables
+	// before would keep reading the real relations.
+	db := &DB{Pool: testdb.OpenOwn(t)}
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)

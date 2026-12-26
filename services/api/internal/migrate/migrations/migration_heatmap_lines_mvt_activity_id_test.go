@@ -76,7 +76,7 @@ func TestMigration_HeatmapLinesMvtActivityID_SQLStructure(t *testing.T) {
 }
 
 func TestMigration_HeatmapLinesMvtActivityID_LiveMVT(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 
 	upPath, downPath := findHeatmapLinesMvtActivityIDMigrationFiles(t)

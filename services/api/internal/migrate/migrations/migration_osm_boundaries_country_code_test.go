@@ -43,7 +43,7 @@ func osmBoundariesHasCountryCode(t *testing.T, ctx context.Context, q osmBoundar
 }
 
 func TestMigration_OsmBoundariesCountryCode_RestoresDroppedColumn(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 	upSQL := osmBoundariesCountryCodeUpSQL(t)
 
@@ -74,7 +74,7 @@ func TestMigration_OsmBoundariesCountryCode_RestoresDroppedColumn(t *testing.T) 
 }
 
 func TestMigration_OsmBoundariesCountryCode_ToleratesMissingTable(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 	upSQL := osmBoundariesCountryCodeUpSQL(t)
 

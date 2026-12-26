@@ -57,7 +57,7 @@ func TestMigration_GeoTagOsmType_SQLStructure(t *testing.T) {
 // inside a transaction, seeds the pre-migration shape (no osm_type), applies
 // it again and checks the backfill, the unique index and the summit tiles.
 func TestMigration_GeoTagOsmType_BackfillAndVisited(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 	up, down := readGeoTagOsmTypeMigration(t)
 

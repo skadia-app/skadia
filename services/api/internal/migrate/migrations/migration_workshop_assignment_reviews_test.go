@@ -9,7 +9,7 @@ import (
 
 func TestMigration_WorkshopAssignmentReviews(t *testing.T) {
 	ctx := t.Context()
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)

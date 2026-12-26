@@ -24,7 +24,7 @@ func titleSettingsExec(t *testing.T, tx pgx.Tx, sql string, args ...any) {
 
 func titleSettingsTx(t *testing.T) pgx.Tx {
 	t.Helper()
-	tx, err := testdb.Open(t).Begin(t.Context())
+	tx, err := testdb.OpenOwn(t).Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -402,7 +402,7 @@ func TestMigration_ActivityTitleSettings_NonSuperuserOwner(t *testing.T) {
 // The actual runner must keep the previous version clean when preflight refuses.
 func TestMigration_ActivityTitleSettings_RefusalKeepsVersionClean(t *testing.T) {
 	ctx := t.Context()
-	admin := testdb.Open(t)
+	admin := testdb.OpenOwn(t)
 	name := "skadia_test_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	ident := pgx.Identifier{name}.Sanitize()
 	if _, err := admin.Exec(ctx, "CREATE DATABASE "+ident); err != nil {

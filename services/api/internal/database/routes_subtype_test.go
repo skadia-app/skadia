@@ -7,21 +7,15 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
 func routeSubTypeTestDB(t *testing.T) (*DB, string) {
 	t.Helper()
-	dsn := testdb.RequireSafeDSN(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	pool, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		t.Fatalf("pgxpool.New: %v", err)
-	}
-	t.Cleanup(func() { pool.Close() })
+	pool := testdb.Open(t)
 
 	var hasColumn bool
 	if err := pool.QueryRow(ctx, `

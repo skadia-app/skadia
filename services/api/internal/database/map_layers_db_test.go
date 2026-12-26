@@ -23,13 +23,7 @@ import (
 // mapLayerTestPool returns a pool connected to TEST_DATABASE_URL or skips the test.
 func mapLayerTestPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	dsn := testdb.RequireSafeDSN(t)
-	pool, err := pgxpool.New(context.Background(), dsn)
-	if err != nil {
-		t.Fatalf("connect: %v", err)
-	}
-	t.Cleanup(pool.Close)
-	return pool
+	return testdb.Open(t)
 }
 
 // mapLayerTestDB wraps a pool as a *DB (the type expected by CRUD functions).

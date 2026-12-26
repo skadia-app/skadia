@@ -676,7 +676,7 @@ func TestRefreshCountryBoundaryIndex_RewriteMovesRowsWithSameXmin(t *testing.T) 
 
 func TestRefreshCountryBoundaryIndex_ConcurrentProcessesBuildOnce(t *testing.T) {
 	ctx, pool := countryIndexTestPool(t)
-	pools := []*pgxpool.Pool{pool, testdb.Open(t), testdb.Open(t)}
+	pools := []*pgxpool.Pool{pool, testdb.OpenOwn(t), testdb.OpenOwn(t)}
 
 	var wg sync.WaitGroup
 	stats := make([]CountryBoundaryIndexStats, len(pools))
@@ -715,6 +715,9 @@ func TestRefreshCountryBoundaryIndex_SkipsWithoutWait(t *testing.T) {
 			if _, err := holder.Exec(context.Background(), `SELECT pg_advisory_unlock($1)`, CountryBoundaryIndexLockKey); err != nil {
 				t.Errorf("release advisory lock: %v", err)
 			}
+			// The session of the cancelled refresh may still get the lock until
+			// its cancellation has reached the server.
+			testdb.WaitAdvisoryLockFree(t, pool, CountryBoundaryIndexLockKey)
 		}()
 
 		start := time.Now()
@@ -749,6 +752,7 @@ func TestRefreshCountryBoundaryIndex_SkipsWithoutWait(t *testing.T) {
 			t.Fatalf("acquire: %v", err)
 		}
 		defer holder.Release()
+		defer holder.Exec(context.Background(), `SELECT pg_advisory_unlock_all()`) //nolint:errcheck
 		if _, err := holder.Exec(ctx, `SELECT pg_advisory_lock($1)`, regionImportLockKey(region)); err != nil {
 			t.Fatalf("hold region lock: %v", err)
 		}

@@ -60,7 +60,7 @@ func measurementMigrationACL(t *testing.T, tx pgx.Tx) {
 
 func TestMigration_ActivityMeasurementReads_RoundTrip(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, "activity_measurement_reads")
-	tx, err := testdb.Open(t).Begin(t.Context())
+	tx, err := testdb.OpenOwn(t).Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestMigration_ActivityMeasurementReads_RoundTrip(t *testing.T) {
 func TestMigration_ActivityMeasurementReads_NonSuperuserOwner(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, "activity_measurement_reads")
 	ctx := t.Context()
-	tx, err := testdb.Open(t).Begin(ctx)
+	tx, err := testdb.OpenOwn(t).Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +256,7 @@ func TestMigration_ActivityMeasurementReads_NonSuperuserOwner(t *testing.T) {
 }
 
 func TestMigration_ActivityMeasurementReads_FieldProjection(t *testing.T) {
-	tx, err := testdb.Open(t).Begin(t.Context())
+	tx, err := testdb.OpenOwn(t).Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

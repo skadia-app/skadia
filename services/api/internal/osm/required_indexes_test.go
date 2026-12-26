@@ -278,6 +278,7 @@ func TestEnsureRequiredIndexes_SkipsWhileLockHeld(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer holder.Release()
+	defer holder.Exec(context.Background(), "SELECT pg_advisory_unlock_all()") //nolint:errcheck
 	if _, err := holder.Exec(ctx, "SELECT pg_advisory_lock($1)", cfg.lockKey); err != nil {
 		t.Fatal(err)
 	}

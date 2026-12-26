@@ -11,7 +11,7 @@ import (
 )
 
 func TestMigration_AutoTitleDisplayPolicy_AddsDefaultAndCheck(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 
 	sqlBytes, err := os.ReadFile("000361_auto_title_display_policy.up.sql")
