@@ -15,18 +15,12 @@ func countingFlagsSQL(alias string) string {
 	return "ARRAY[" + CountingColumnsSQL(alias) + "]"
 }
 
-func (flags countingFlags) counting() model.Counting {
+func (flags countingFlags) apply(a *model.Activity) {
 	counts := make(model.Counting, len(flags))
 	for i, excluded := range flags {
 		counts[model.CountingAreas[i]] = !excluded
 	}
-	return counts
-}
-
-func (flags countingFlags) apply(a *model.Activity) {
-	a.Counting = flags.counting()
-	a.ExcludeFromStats = flags[CountingTotals]
-	a.ExcludeFromHeatmap = flags[CountingHeatmap]
+	a.Counting = counts
 }
 
 // Use the same parent and primary as the contribution views. A leg of a
@@ -65,24 +59,7 @@ func applyCountingSources(a *model.Activity, sources []countingSource) {
 
 var ErrInvalidCounting = errors.New("invalid or conflicting activity counting settings")
 
-// Support clients with the former switches until they have been replaced.
-// Mixing both representations in one patch would make precedence ambiguous.
-func setCountingColumns(b *setBuilder, update *model.ActivityUpdate, virtual bool) error {
-	counts := update.Counting
-	if update.ExcludeFromStats != nil || update.ExcludeFromHeatmap != nil {
-		if counts != nil {
-			return ErrInvalidCounting
-		}
-		counts = model.Counting{}
-		if update.ExcludeFromStats != nil {
-			for _, area := range model.LegacyStatsAreas {
-				counts[area] = !*update.ExcludeFromStats
-			}
-		}
-		if update.ExcludeFromHeatmap != nil {
-			counts["heatmap"] = !*update.ExcludeFromHeatmap
-		}
-	}
+func setCountingColumns(b *setBuilder, counts model.Counting, virtual bool) error {
 	if virtual && counts["heatmap"] {
 		return ErrVirtualHeatmapRequired
 	}

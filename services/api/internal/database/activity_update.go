@@ -170,10 +170,10 @@ func activityEditColumns(before *model.Activity, update *model.ActivityUpdate, p
 		virtual = *update.IsVirtual
 		b.Set("is_virtual", virtual)
 	}
-	if err := setCountingColumns(b, update, virtual); err != nil {
+	if err := setCountingColumns(b, update.Counting, virtual); err != nil {
 		return nil, err
 	}
-	if _, explicit := update.Counting["heatmap"]; !explicit && update.ExcludeFromHeatmap == nil && update.IsVirtual != nil {
+	if _, explicit := update.Counting["heatmap"]; !explicit && update.IsVirtual != nil {
 		b.SetExpr("exclude_from_heatmap = " + HeatmapExclusionSQL("", strconv.FormatBool(virtual)))
 	}
 	if update.Visibility != nil {

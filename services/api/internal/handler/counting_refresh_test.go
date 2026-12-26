@@ -162,31 +162,28 @@ func TestCountingRefresh_Exclusions(t *testing.T) {
 		t.Fatalf("fixture: load %v, heat %v, cached %v", e.load(), e.heat(toggled), e.cached())
 	}
 
-	set := func(column string, value bool) {
+	set := func(area string, counts bool) {
 		t.Helper()
-		update := &model.ActivityUpdate{ExcludeFromStats: &value}
-		if column == "exclude_from_heatmap" {
-			update = &model.ActivityUpdate{ExcludeFromHeatmap: &value}
-		}
+		update := &model.ActivityUpdate{Counting: model.Counting{area: counts}}
 		if _, err := e.db.UpdateActivity(t.Context(), toggled, e.user, update); err != nil {
 			t.Fatal(err)
 		}
 		if e.pending() != 1 || e.runningJobs() != 1 {
-			t.Fatalf("%s: %d changes, %d jobs; want one each", column, e.pending(), e.runningJobs())
+			t.Fatalf("%s: %d changes, %d jobs; want one each", area, e.pending(), e.runningJobs())
 		}
 		if n := drainCountingRefresh(t, e.h, e.user); n != 1 || e.pending() != 0 {
-			t.Fatalf("%s: %d runs, %d changes left", column, n, e.pending())
+			t.Fatalf("%s: %d runs, %d changes left", area, n, e.pending())
 		}
 	}
-	set("exclude_from_stats", true)
+	set("load", false)
 	if e.load() != 40 || !e.heat(toggled) || e.cached() {
-		t.Fatalf("excluded from statistics: load %v, heat %v, cached %v", e.load(), e.heat(toggled), e.cached())
+		t.Fatalf("excluded from load: load %v, heat %v, cached %v", e.load(), e.heat(toggled), e.cached())
 	}
-	set("exclude_from_stats", false)
+	set("load", true)
 	if e.load() != 100 {
 		t.Fatalf("counted again: load %v", e.load())
 	}
-	set("exclude_from_heatmap", true)
+	set("heatmap", false)
 	if e.heat(toggled) || !e.heat(kept) || e.load() != 100 {
 		t.Fatalf("excluded from the heatmap: heat %v, other %v, load %v", e.heat(toggled), e.heat(kept), e.load())
 	}
@@ -271,7 +268,7 @@ func TestCountingRefresh_BusyCurveKeepsChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.db.UpdateActivity(t.Context(), id, e.user, &model.ActivityUpdate{ExcludeFromStats: new(true)}); err != nil {
+	if _, err := e.db.UpdateActivity(t.Context(), id, e.user, &model.ActivityUpdate{Counting: model.Counting{"load": false}}); err != nil {
 		t.Fatal(err)
 	}
 	for run := range countingRefreshAttempts + 1 {
@@ -528,7 +525,7 @@ func TestCountingRefresh_ToggleDuringParentDelete(t *testing.T) {
 		for _, id := range []string{first, second} {
 			go func() {
 				<-start
-				_, err := e.db.UpdateActivity(context.Background(), id, e.user, &model.ActivityUpdate{ExcludeFromStats: new(true)})
+				_, err := e.db.UpdateActivity(context.Background(), id, e.user, &model.ActivityUpdate{Counting: model.Counting{"load": false}})
 				errs <- err
 			}()
 		}
@@ -757,9 +754,9 @@ func TestCountingRefresh_SegmentRanks(t *testing.T) {
 	}
 	all := map[string]int{best: 1, next: 2, last: 3}
 	want("fixture", all, 3)
-	update(best, &model.ActivityUpdate{ExcludeFromStats: new(true)})
+	update(best, &model.ActivityUpdate{Counting: model.Counting{"segments": false}})
 	want("excluded", map[string]int{best: 0, next: 1, last: 2}, 2)
-	update(best, &model.ActivityUpdate{ExcludeFromStats: new(false)})
+	update(best, &model.ActivityUpdate{Counting: model.Counting{"segments": true}})
 	want("counted again", all, 3)
 	update(best, &model.ActivityUpdate{Visibility: new("private")})
 	want("private", map[string]int{best: 0, next: 1, last: 2}, 2)
@@ -778,9 +775,9 @@ func TestCountingRefresh_SegmentRanks(t *testing.T) {
 		t.Fatal(err)
 	}
 	want("grouped", all, 3)
-	update(primary, &model.ActivityUpdate{ExcludeFromStats: new(true)})
+	update(primary, &model.ActivityUpdate{Counting: model.Counting{"segments": false}})
 	want("primary excluded", map[string]int{best: 0, next: 1, last: 2}, 2)
-	update(primary, &model.ActivityUpdate{ExcludeFromStats: new(false)})
+	update(primary, &model.ActivityUpdate{Counting: model.Counting{"segments": true}})
 	want("primary counted again", all, 3)
 	update(primary, &model.ActivityUpdate{Visibility: new("private")})
 	want("primary private", map[string]int{best: 0, next: 1, last: 2}, 2)
