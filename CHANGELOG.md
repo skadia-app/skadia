@@ -529,6 +529,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Equipment with components that have a purchase date or a mounting time loads again on the equipment detail pages and when a setup is captured, instead of failing.
 - When you look at your parts on an earlier day and add an entry to one of them, the form starts with that day instead of today.
 - The maintenance filters of the parts list also find parts that were mounted earlier but no longer are.
+- When you record maintenance, the choice of tasks no longer offers chain rotations.
 - Opening a PDF receipt or document in the gear documents no longer reloads the preview over and over. If a preview cannot be loaded, it now says so and the document can still be deleted.
 - Replacing a component through `POST /api/v1/gear/{id}/components/swap` mounts the new component in the named position.
 - Repeating a request with an `Idempotency-Key` no longer creates a second item when the earlier request cannot be checked; the request is rejected instead.

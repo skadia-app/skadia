@@ -768,15 +768,31 @@ it('announces loading instead of an empty detail', () => {
   expect(screen.getByRole('status').textContent).toMatch(/loading parts/i)
 })
 
+it('keeps rotation available separately and opens unassigned work when it is the only reminder', async () => {
+  respond()
+  const onChange = vi.fn()
+  const onOpen = vi.fn()
+  const user = userEvent.setup()
+  show('', {
+    onChange,
+    maintenance: { tasks: [{ id: 'group', label: 'Rotate chains', state: 'due', kind: 'rotation', onOpen }] },
+  })
+  await user.click(screen.getByRole('button', { name: 'Rotate chains' }))
+  expect(onOpen).toHaveBeenCalledOnce()
+  await user.click(screen.getByRole('button', { name: /^log maintenance$/i }))
+  expect(onChange).toHaveBeenCalledExactlyOnceWith('service', tire, undefined)
+})
+
 it('gets the service action by keyboard, choosing the task explicitly when there are several', async () => {
   respond()
   const onChange = vi.fn()
   const user = userEvent.setup()
   const maintenance: WorkshopPartMaintenance = {
     tasks: [
-      { id: 'check', label: 'Inspect tread', state: 'overdue' },
-      { id: 'replace', label: 'Replace tire', state: 'upcoming' },
-      { id: 'tread', label: 'Tread depth', state: 'measurement' },
+      { id: 'check', label: 'Inspect tread', state: 'overdue', kind: 'maintenance' },
+      { id: 'replace', label: 'Replace tire', state: 'upcoming', kind: 'maintenance' },
+      { id: 'tread', label: 'Tread depth', state: 'measurement', kind: 'measurement' },
+      { id: 'group', label: 'Rotate chains', state: 'due', kind: 'rotation' },
     ],
   }
   show('', { onChange, maintenance })
@@ -801,7 +817,10 @@ it('offers the single open task directly and keeps the other actions in the labe
   respond()
   const onChange = vi.fn()
   const user = userEvent.setup()
-  show('', { onChange, maintenance: { tasks: [{ id: 'check', label: 'Inspect tread', state: 'due' }] } })
+  show('', {
+    onChange,
+    maintenance: { tasks: [{ id: 'check', label: 'Inspect tread', state: 'due', kind: 'maintenance' }] },
+  })
   await user.click(screen.getByRole('button', { name: /^log maintenance$/i }))
   expect(onChange).toHaveBeenLastCalledWith('service', expect.objectContaining({ name: 'Front tire' }), 'check')
   const more = screen.getByRole('button', { name: 'More actions for Front tire' })

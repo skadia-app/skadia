@@ -333,7 +333,7 @@ export function PartDetail({
               )}
               <ServiceAction
                 className={`${swaps ? primaryClass : secondaryClass} ${mainAction}`}
-                tasks={maintenance?.tasks.filter(task => task.state !== 'measurement') ?? []}
+                tasks={maintenance?.tasks.filter(task => task.kind === 'maintenance') ?? []}
                 onService={taskId => onChange?.('service', row, taskId)}
               />
             </div>
