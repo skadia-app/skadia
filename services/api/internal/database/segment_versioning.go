@@ -546,6 +546,22 @@ func (db *DB) ReverseActiveSegmentVersionTx(ctx context.Context, tx pgx.Tx, segm
 	if err != nil {
 		return "", "", err
 	}
+	// Swap uphill and downhill after capturing the before-snapshot and before
+	// inserting the reversed version, so both the revision log and the new
+	// version's eligibility_elevation_kind reflect the flipped course. Lifts
+	// keep their default climb_type because users never chose it.
+	if _, err := tx.Exec(ctx, `
+		UPDATE segments
+		SET climb_type = CASE climb_type
+			WHEN 'bergauf' THEN 'bergab'
+			WHEN 'bergab' THEN 'bergauf'
+		END
+		WHERE id = $1
+		  AND segment_type <> 'lift'
+		  AND climb_type IN ('bergauf', 'bergab')
+	`, segmentID); err != nil {
+		return "", "", fmt.Errorf("swap segment climb type on reverse: %w", err)
+	}
 	boundary := time.Now().UTC()
 	var versionID string
 	if err := tx.QueryRow(ctx, `

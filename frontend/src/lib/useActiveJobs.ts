@@ -11,8 +11,8 @@ import { getJobNotificationTitle, isRuleApplyJob, selectDisplayJobs } from '@/li
 import {
   ACTIVITY_LIST_QUERY_KEYS,
   invalidateForFinishedValueJob,
+  invalidateSegmentResults,
   invalidateValueCheck,
-  SEGMENT_RESULT_QUERY_KEYS,
 } from '@/lib/valueCheckInvalidation'
 import { VALUE_CHECK_ROOT, VALUE_CHECK_STATUS_ROOT } from '@/lib/valueCheckQueryKeys'
 import { authSession } from './authSession'
@@ -142,9 +142,7 @@ export function invalidateQueriesForCompletedJob(
   }
 
   if (job.job_type === 'segment_effort_zones') {
-    for (const key of SEGMENT_RESULT_QUERY_KEYS) {
-      queryClient.invalidateQueries({ queryKey: [key] })
-    }
+    invalidateSegmentResults(queryClient)
     return
   }
 

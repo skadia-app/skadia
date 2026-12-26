@@ -6422,7 +6422,9 @@
     "modals": {
       "reverseTitle": "Reverse direction?",
       "reverseWithEfforts": "The direction will be stored as a new segment version. Existing efforts stay assigned to their original version. This action cannot be undone.",
-      "reverseMessage": "Store the segment direction as a new version?"
+      "reverseMessage": "Store the segment direction as a new version?",
+      "reverseMessageAndSwap": "Store the segment direction as a new version? The elevation profile will switch from {{from}} to {{to}}.",
+      "reverseWithEffortsAndSwap": "The direction will be stored as a new segment version. The elevation profile will switch from {{from}} to {{to}}. Existing efforts stay assigned to their original version. This action cannot be undone."
     },
     "change": {
       "noValue": "not set",

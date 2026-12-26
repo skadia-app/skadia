@@ -6422,7 +6422,9 @@
     "modals": {
       "reverseTitle": "Inverser le sens ?",
       "reverseWithEfforts": "Le sens sera enregistré comme nouvelle version du segment. Les efforts existants restent liés à leur version d'origine. Cette action est irréversible.",
-      "reverseMessage": "Enregistrer le sens du segment comme nouvelle version ?"
+      "reverseMessage": "Enregistrer le sens du segment comme nouvelle version ?",
+      "reverseMessageAndSwap": "Enregistrer le sens du segment comme nouvelle version ? Le profil d’altitude passera de {{from}} à {{to}}.",
+      "reverseWithEffortsAndSwap": "Le sens sera enregistré comme nouvelle version du segment. Le profil d’altitude passera de {{from}} à {{to}}. Les efforts existants restent liés à leur version d’origine. Cette action est irréversible."
     },
     "change": {
       "noValue": "non renseigné",

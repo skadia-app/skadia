@@ -18,6 +18,7 @@ import { ModalShell } from '@/components/ui/ModalShell'
 import { AUTH_INPUT_CLASS } from '@/pages/auth/styles'
 import { useModal } from '@/lib/modal'
 import { useToast } from '@/lib/toast'
+import { invalidateSegmentResults } from '@/lib/valueCheckInvalidation'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { usePublishSegment } from '@/hooks/usePublishSegment'
 import { useZoneConfirmation } from '@/hooks/useZoneConfirmation'
@@ -69,6 +70,15 @@ function isSegType(value: unknown): value is SegType {
 
 function isClimbType(value: unknown): value is ClimbType {
   return typeof value === 'string' && CLIMB_TYPES.includes(value as ClimbType)
+}
+
+function swappedClimbTypeOnReverse(
+  segment: Pick<Segment, 'segment_type' | 'climb_type'>,
+): { from: 'bergauf' | 'bergab'; to: 'bergauf' | 'bergab' } | null {
+  if (segment.segment_type === 'lift') return null
+  if (segment.climb_type === 'bergauf') return { from: 'bergauf', to: 'bergab' }
+  if (segment.climb_type === 'bergab') return { from: 'bergab', to: 'bergauf' }
+  return null
 }
 
 /** An admin may only withdraw the segment of someone else. */
@@ -222,8 +232,7 @@ export default function SegmentEditModal({ segment: initialSegment, onClose, foc
         title: t('segmentEdit.toasts.updated'),
         ...(updated.recalculation_run_id ? { message: t('segmentEdit.toasts.recalculating') } : {}),
       })
-      qc.invalidateQueries({ queryKey: ['segments'] })
-      qc.invalidateQueries({ queryKey: ['segment', initialSegment.id] })
+      invalidateSegmentResults(qc)
       finish(publish)
     },
     onError: (error, { payload, publish }) => {
@@ -257,8 +266,7 @@ export default function SegmentEditModal({ segment: initialSegment, onClose, foc
         title: t('segmentEdit.toasts.reversedTitle'),
         message: t('segmentEdit.toasts.reversedMessage'),
       })
-      qc.invalidateQueries({ queryKey: ['segment', initialSegment.id] })
-      qc.invalidateQueries({ queryKey: ['segments'] })
+      invalidateSegmentResults(qc)
       onClose()
     },
     onError: () => {
@@ -279,8 +287,20 @@ export default function SegmentEditModal({ segment: initialSegment, onClose, foc
   }
 
   function handleReverse() {
-    const effortMsg =
-      segment.effort_count > 0 ? t('segmentEdit.modals.reverseWithEfforts') : t('segmentEdit.modals.reverseMessage')
+    const swap = swappedClimbTypeOnReverse(segment)
+    const effortMsg = swap
+      ? t(
+          segment.effort_count > 0
+            ? 'segmentEdit.modals.reverseWithEffortsAndSwap'
+            : 'segmentEdit.modals.reverseMessageAndSwap',
+          {
+            from: t(`segmentDetail.climbTypes.${swap.from}`),
+            to: t(`segmentDetail.climbTypes.${swap.to}`),
+          },
+        )
+      : segment.effort_count > 0
+        ? t('segmentEdit.modals.reverseWithEfforts')
+        : t('segmentEdit.modals.reverseMessage')
     openModal({
       title: t('segmentEdit.modals.reverseTitle'),
       message: effortMsg,

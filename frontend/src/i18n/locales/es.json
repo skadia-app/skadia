@@ -6422,7 +6422,9 @@
     "modals": {
       "reverseTitle": "¿Invertir dirección?",
       "reverseWithEfforts": "El cambio de sentido se guardará como una nueva versión del segmento. Los intentos anteriores seguirán asignados a su versión original. Esta acción no se puede deshacer.",
-      "reverseMessage": "¿Guardar la dirección del segmento como nueva versión?"
+      "reverseMessage": "¿Guardar la dirección del segmento como nueva versión?",
+      "reverseMessageAndSwap": "¿Guardar la dirección del segmento como nueva versión? El perfil de elevación cambiará de {{from}} a {{to}}.",
+      "reverseWithEffortsAndSwap": "El cambio de sentido se guardará como una nueva versión del segmento. El perfil de elevación cambiará de {{from}} a {{to}}. Los intentos anteriores seguirán asignados a su versión original. Esta acción no se puede deshacer."
     },
     "change": {
       "noValue": "sin indicar",

@@ -6422,7 +6422,9 @@
     "modals": {
       "reverseTitle": "Invertire la direzione?",
       "reverseWithEfforts": "La direzione verrà salvata come nuova versione del segmento. Gli effort esistenti restano assegnati alla loro versione originale. Questa azione non può essere annullata.",
-      "reverseMessage": "Salvare la direzione del segmento come nuova versione?"
+      "reverseMessage": "Salvare la direzione del segmento come nuova versione?",
+      "reverseMessageAndSwap": "Salvare la direzione del segmento come nuova versione? Il profilo altimetrico cambierà da {{from}} a {{to}}.",
+      "reverseWithEffortsAndSwap": "La direzione verrà salvata come nuova versione del segmento. Il profilo altimetrico cambierà da {{from}} a {{to}}. Gli effort esistenti restano assegnati alla loro versione originale. Questa azione non può essere annullata."
     },
     "change": {
       "noValue": "non indicato",

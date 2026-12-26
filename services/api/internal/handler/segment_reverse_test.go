@@ -323,3 +323,164 @@ func TestReverseSegmentConcurrentCallsSerialize_DB(t *testing.T) {
 		t.Errorf("track = %q, want LINESTRING(0 0,1 1)", track)
 	}
 }
+
+func TestReverseSegmentSwapsClimbTypeAndRecordsRevision_DB(t *testing.T) {
+	pool := fusionTestPool(t)
+	ctx := context.Background()
+	userID := insertTestUser(t, pool)
+
+	h := newTestHandler(t, pool)
+	r := chi.NewRouter()
+	r.Post("/api/v1/segments/{id}/reverse", h.ReverseSegment)
+
+	reverseOnce := func(segID string) {
+		t.Helper()
+		req := httptest.NewRequest("POST", "/api/v1/segments/"+segID+"/reverse", nil)
+		req = req.WithContext(withUserAndAdmin(req.Context(), userID, false))
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("POST reverse status = %d, want 200; body: %s", rec.Code, rec.Body.String())
+		}
+	}
+
+	readProfile := func(segID string) (climbType, elevationKind, versionElevKind string) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `
+			SELECT COALESCE(s.climb_type, ''), s.elevation_kind, sv.eligibility_elevation_kind
+			FROM segments s
+			JOIN segment_versions sv ON sv.segment_id = s.id
+			WHERE s.id = $1
+			ORDER BY sv.version_number DESC
+			LIMIT 1
+		`, segID).Scan(&climbType, &elevationKind, &versionElevKind); err != nil {
+			t.Fatalf("read segment profile: %v", err)
+		}
+		return climbType, elevationKind, versionElevKind
+	}
+
+	cases := []struct {
+		name              string
+		segmentType       string
+		initialClimbType  string
+		wantFirstClimb    string
+		wantFirstElevKind string
+		wantSecondClimb   string
+		wantSecondElev    string
+	}{
+		{
+			name:              "uphill swaps to downhill and back",
+			segmentType:       "standard",
+			initialClimbType:  "bergauf",
+			wantFirstClimb:    "bergab",
+			wantFirstElevKind: "downhill",
+			wantSecondClimb:   "bergauf",
+			wantSecondElev:    "uphill",
+		},
+		{
+			name:              "downhill swaps to uphill and back",
+			segmentType:       "trail",
+			initialClimbType:  "bergab",
+			wantFirstClimb:    "bergauf",
+			wantFirstElevKind: "uphill",
+			wantSecondClimb:   "bergab",
+			wantSecondElev:    "downhill",
+		},
+		{
+			name:              "flat/mixed stays unchanged",
+			segmentType:       "standard",
+			initialClimbType:  "standard",
+			wantFirstClimb:    "standard",
+			wantFirstElevKind: "flat",
+			wantSecondClimb:   "standard",
+			wantSecondElev:    "flat",
+		},
+		{
+			name:              "drawn lift stays unchanged",
+			segmentType:       "lift",
+			initialClimbType:  "bergfahrt",
+			wantFirstClimb:    "bergfahrt",
+			wantFirstElevKind: "uphill",
+			wantSecondClimb:   "bergfahrt",
+			wantSecondElev:    "uphill",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			segID := insertTestSegment(t, pool, userID, TestSegmentOpts{
+				SegmentType: tc.segmentType,
+				Track:       "LINESTRING(8.0 49.0, 8.01 49.01)",
+			})
+			if _, err := pool.Exec(ctx, `UPDATE segments SET climb_type = $2 WHERE id = $1`, segID, tc.initialClimbType); err != nil {
+				t.Fatalf("set initial climb_type: %v", err)
+			}
+			// Sync v1's eligibility_elevation_kind to the initial profile.
+			if _, err := pool.Exec(ctx, `
+				UPDATE segment_versions sv
+				SET eligibility_elevation_kind = s.elevation_kind
+				FROM segments s
+				WHERE sv.segment_id = s.id AND s.id = $1
+			`, segID); err != nil {
+				t.Fatalf("sync initial version elevation_kind: %v", err)
+			}
+
+			reverseOnce(segID)
+			gotClimb, gotElev, gotVerElev := readProfile(segID)
+			if gotClimb != tc.wantFirstClimb || gotElev != tc.wantFirstElevKind || gotVerElev != tc.wantFirstElevKind {
+				t.Fatalf("after 1st reverse = (%q, %q, ver=%q), want (%q, %q, ver=%q)",
+					gotClimb, gotElev, gotVerElev, tc.wantFirstClimb, tc.wantFirstElevKind, tc.wantFirstElevKind)
+			}
+
+			// Verify revision log records before and after snapshots accurately.
+			var beforeRaw, afterRaw []byte
+			if err := pool.QueryRow(ctx, `
+				SELECT before_snapshot, after_snapshot
+				FROM segment_version_revisions
+				WHERE segment_id = $1 AND operation = 'reverse'
+				ORDER BY created_at DESC
+				LIMIT 1
+			`, segID).Scan(&beforeRaw, &afterRaw); err != nil {
+				t.Fatalf("load reverse revision: %v", err)
+			}
+			var beforeSnap, afterSnap struct {
+				Segment struct {
+					ClimbType     string `json:"climb_type"`
+					ElevationKind string `json:"elevation_kind"`
+				} `json:"segment"`
+				Versions []struct {
+					VersionNumber            int    `json:"version_number"`
+					EligibilityElevationKind string `json:"eligibility_elevation_kind"`
+				} `json:"versions"`
+			}
+			if err := json.Unmarshal(beforeRaw, &beforeSnap); err != nil {
+				t.Fatalf("unmarshal before_snapshot: %v", err)
+			}
+			if err := json.Unmarshal(afterRaw, &afterSnap); err != nil {
+				t.Fatalf("unmarshal after_snapshot: %v", err)
+			}
+			if beforeSnap.Segment.ClimbType != tc.initialClimbType {
+				t.Errorf("before_snapshot climb_type = %q, want %q", beforeSnap.Segment.ClimbType, tc.initialClimbType)
+			}
+			if afterSnap.Segment.ClimbType != tc.wantFirstClimb || afterSnap.Segment.ElevationKind != tc.wantFirstElevKind {
+				t.Errorf("after_snapshot segment = (%q, %q), want (%q, %q)",
+					afterSnap.Segment.ClimbType, afterSnap.Segment.ElevationKind, tc.wantFirstClimb, tc.wantFirstElevKind)
+			}
+			if len(afterSnap.Versions) < 2 {
+				t.Fatalf("after_snapshot versions len = %d, want >= 2", len(afterSnap.Versions))
+			}
+			latestVer := afterSnap.Versions[len(afterSnap.Versions)-1]
+			if latestVer.EligibilityElevationKind != tc.wantFirstElevKind {
+				t.Errorf("after_snapshot latest version eligibility_elevation_kind = %q, want %q",
+					latestVer.EligibilityElevationKind, tc.wantFirstElevKind)
+			}
+
+			reverseOnce(segID)
+			gotClimb2, gotElev2, gotVerElev2 := readProfile(segID)
+			if gotClimb2 != tc.wantSecondClimb || gotElev2 != tc.wantSecondElev || gotVerElev2 != tc.wantSecondElev {
+				t.Fatalf("after 2nd reverse = (%q, %q, ver=%q), want (%q, %q, ver=%q)",
+					gotClimb2, gotElev2, gotVerElev2, tc.wantSecondClimb, tc.wantSecondElev, tc.wantSecondElev)
+			}
+		})
+	}
+}
