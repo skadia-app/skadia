@@ -2,10 +2,13 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/paulmach/orb"
+
+	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
@@ -91,5 +94,35 @@ func TestPOIAreaPassLandmarks(t *testing.T) {
 	check(routing.QueryOSMPassLandmarks(ctx, pool, 20, 22, 21, 23, 10))
 	if rows, err := routing.QueryOutdoorCrossings(ctx, pool, 22, 20, 23, 21); err != nil || len(rows) != 0 {
 		t.Errorf("pass point outside box: %+v, %v", rows, err)
+	}
+}
+
+func TestPOIFilteredSearchIncludesOutlines(t *testing.T) {
+	pool := testdb.Open(t)
+	seedActivityStopsTestWay(t, pool)
+	capabilities.InvalidateCache()
+	t.Cleanup(capabilities.InvalidateCache)
+	h := &Handler{Config: &HandlerConfig{DeploymentProfile: "full"}, DB: &database.DB{Pool: pool}}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO osm_pois(osm_id,osm_type,name,category,type,subtype,tags,geom)
+		VALUES (9811010,'W','Zzfiltered','gastronomy','amenity','restaurant',NULL,ST_MakeEnvelope(20,20,21,21,4326)),
+		       (9811011,'W','Zzfiltered','parking','amenity','surface','{"access":"private"}',ST_MakeEnvelope(21,21,22,22,4326))`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), "DELETE FROM osm_pois WHERE osm_id IN (9811010,9811011)")
+	})
+	for _, tc := range []struct {
+		filter string
+		count  int
+		id     int64
+	}{{"", 2, 0}, {"amenities", 2, 0}, {"restaurant", 1, 9811010}, {"parking", 1, 9811011}, {"cafe", 0, 0}} {
+		req := httptest.NewRequest("GET", "/api/v1/search/pois?q=Zzfiltered&types="+tc.filter, nil)
+		req = req.WithContext(withUserAndAdmin(req.Context(), "00000000-0000-0000-0000-000000000022", false))
+		rec := httptest.NewRecorder()
+		h.SearchPOIs(rec, req)
+		var rows []POIResult
+		if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil || rec.Code != 200 || len(rows) != tc.count || tc.id != 0 && rows[0].OsmID != tc.id {
+			t.Errorf("filter %q: %d %s", tc.filter, rec.Code, rec.Body.String())
+		}
 	}
 }
