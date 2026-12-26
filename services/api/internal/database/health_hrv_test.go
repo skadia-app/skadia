@@ -369,12 +369,12 @@ func TestHRVNightValuesInEveryReader(t *testing.T) {
 		t.Fatal(err)
 	}
 	got["evaluations"] = new(recent[day])
-	chart, err := db.GetHRVAnalysis(t.Context(), uid, today, today)
+	chart, err := db.GetHRVAnalysis(t.Context(), uid, today, &today)
 	if err != nil || len(chart) != 1 || chart[0].RMSSD != nil {
 		t.Fatalf("chart: %+v %v; want one day without a weekly mean", chart, err)
 	}
 	got["chart"] = chart[0].DayRMSSD
-	if metrics, err := db.GetHealthMetrics(t.Context(), uid, today, today); err != nil || len(metrics) != 1 || metrics[0].Name != "hrv_day" {
+	if metrics, err := db.GetHealthMetrics(t.Context(), uid, today, &today); err != nil || len(metrics) != 1 || metrics[0].Name != "hrv_day" {
 		t.Errorf("metrics: %+v %v; want only the value of the day", metrics, err)
 	} else {
 		got["metrics"] = &metrics[0].Current

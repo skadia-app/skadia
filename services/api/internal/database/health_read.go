@@ -69,6 +69,20 @@ func (r *healthRead) dateRange(ctx context.Context, from, to string) (first, las
 	return cmp.Or(from, now.AddDate(0, -1, 0).Format(time.DateOnly)), cmp.Or(to, now.Format(time.DateOnly)), nil
 }
 
+// lastDay returns an explicit upper bound unchanged, including 0001-01-01.
+// Only nil defaults to the present day of the account in this snapshot.
+func (r *healthRead) lastDay(ctx context.Context, to *time.Time) (time.Time, error) {
+	if to != nil {
+		return *to, nil
+	}
+	profile, err := r.accountProfile(ctx)
+	if err != nil {
+		return time.Time{}, err
+	}
+	now := time.Now().In(profile.Location)
+	return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC), nil
+}
+
 // listHealth returns the rows of one health table between two bounds.
 func listHealth[T any](ctx context.Context, r *healthRead, h healthRows[T], from, to string) ([]T, error) {
 	from, to, err := r.dateRange(ctx, from, to)

@@ -1,6 +1,7 @@
 package analytics
 
 import (
+	"log/slog"
 	"math"
 	"net/http"
 
@@ -8,21 +9,24 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 )
 
+// healthReadFailed answers a failed read of health values. The cause goes to
+// the log only: it can describe the database, which the client need not know.
+func healthReadFailed(w http.ResponseWriter, r *http.Request, title string, err error) {
+	slog.Error("health analytics read failed", "path", r.URL.Path, "error", err)
+	httputil.WriteError(w, http.StatusInternalServerError, title, "failed to read health values", r.URL.Path)
+}
+
 // GetHRV returns HRV chart data with baseline statistics and anomaly detection.
 func (h *Handler) GetHRV(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
 		return
 	}
-	from, to, ok := h.accountDates(w, r, userID)
-	if !ok {
-		return
-	}
+	from, to := parseDateOnlyBounds(r)
 
 	points, err := h.DB.GetHRVAnalysis(r.Context(), userID, from, to)
 	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "HRV Query Failed",
-			err.Error(), r.URL.Path)
+		healthReadFailed(w, r, "HRV Query Failed", err)
 		return
 	}
 
@@ -74,15 +78,11 @@ func (h *Handler) GetHRVCorrelation(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	from, to, ok := h.accountDates(w, r, userID)
-	if !ok {
-		return
-	}
+	from, to := parseDateOnlyBounds(r)
 
 	pts, err := h.DB.GetHRVCorrelation(r.Context(), userID, from, to)
 	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "HRV Correlation Query Failed",
-			err.Error(), r.URL.Path)
+		healthReadFailed(w, r, "HRV Correlation Query Failed", err)
 		return
 	}
 
@@ -161,15 +161,11 @@ func (h *Handler) GetSleep(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	from, to, ok := h.accountDates(w, r, userID)
-	if !ok {
-		return
-	}
+	from, to := parseDateOnlyBounds(r)
 
 	pts, err := h.DB.GetSleepAnalytics(r.Context(), userID, from, to)
 	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Sleep Query Failed",
-			err.Error(), r.URL.Path)
+		healthReadFailed(w, r, "Sleep Query Failed", err)
 		return
 	}
 
@@ -218,15 +214,11 @@ func (h *Handler) GetWeight(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	from, to, ok := h.accountDates(w, r, userID)
-	if !ok {
-		return
-	}
+	from, to := parseDateOnlyBounds(r)
 
 	pts, err := h.DB.GetWeightAnalytics(r.Context(), userID, from, to)
 	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Weight Query Failed",
-			err.Error(), r.URL.Path)
+		healthReadFailed(w, r, "Weight Query Failed", err)
 		return
 	}
 
@@ -284,15 +276,11 @@ func (h *Handler) GetHealthMetrics(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	from, to, ok := h.accountDates(w, r, userID)
-	if !ok {
-		return
-	}
+	from, to := parseDateOnlyBounds(r)
 
 	metrics, err := h.DB.GetHealthMetrics(r.Context(), userID, from, to)
 	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Health Metrics Query Failed",
-			err.Error(), r.URL.Path)
+		healthReadFailed(w, r, "Health Metrics Query Failed", err)
 		return
 	}
 

@@ -31,7 +31,7 @@ func TestGetHRVCorrelation(t *testing.T) {
 	}
 
 	day := time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC)
-	got, err := db.GetHRVCorrelation(ctx, uid, day, day.AddDate(0, 0, 1))
+	got, err := db.GetHRVCorrelation(ctx, uid, day, new(day.AddDate(0, 0, 1)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func TestGetWeightAnalyticsUsesLocalDays(t *testing.T) {
 		t.Fatal(err)
 	}
 	day := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
-	got, err := db.GetWeightAnalytics(ctx, uid, day, day.AddDate(0, 0, 1))
+	got, err := db.GetWeightAnalytics(ctx, uid, day, new(day.AddDate(0, 0, 1)))
 	if err != nil {
 		t.Fatal(err)
 	}

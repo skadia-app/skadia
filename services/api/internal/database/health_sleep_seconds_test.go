@@ -48,19 +48,23 @@ func TestSleepDurationInEveryReader(t *testing.T) {
 			}
 			check("latest night", wholeMinutes(latest.SleepSeconds))
 
-			points, err := db.GetSleepAnalytics(t.Context(), uid, day, day)
+			points, err := db.GetSleepAnalytics(t.Context(), uid, day, &day)
 			if err != nil || len(points) != 1 {
 				t.Fatalf("sleep analysis = %v, %v", points, err)
 			}
 			check("sleep analysis", points[0].DurationMin)
 
-			duration, score, err := db.healthMetricsFromSleep(t.Context(), uid, day, day)
-			if err != nil || score == nil {
-				t.Fatalf("health metrics: score %v, %v", score, err)
+			type sleepMetrics struct{ duration, score *HealthMetric }
+			metrics, err := healthValue(t.Context(), db, uid, func(r *healthRead) (sleepMetrics, error) {
+				duration, score, err := healthMetricsFromSleep(t.Context(), r, day, day)
+				return sleepMetrics{duration, score}, err
+			})
+			if err != nil || metrics.score == nil {
+				t.Fatalf("health metrics: score %v, %v", metrics.score, err)
 			}
 			var minutes *int
-			if duration != nil {
-				minutes = new(int(duration.Current))
+			if metrics.duration != nil {
+				minutes = new(int(metrics.duration.Current))
 			}
 			check("health metrics", minutes)
 

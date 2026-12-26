@@ -6,7 +6,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"golang.org/x/sync/errgroup"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // HRVPoint is the HRV on one day, for chart rendering: the weekly mean, and the
@@ -17,14 +18,26 @@ type HRVPoint struct {
 	DayRMSSD *float64 `json:"day_rmssd"`
 }
 
+// The health analytics below answer a request in one account-bound snapshot.
+// from and to are whole calendar days; a nil to ends on the present day of
+// the account, which the reader takes from the profile in the same snapshot.
+
 // GetHRVAnalysis returns the weekly mean that the platform or the device
 // reports and the value of the day for each day of a time range, see HRVDays.
-func (db *DB) GetHRVAnalysis(ctx context.Context, userID string, from, to time.Time) ([]HRVPoint, error) {
-	zone, err := db.AccountTimeZone(ctx, userID)
+func (db *DB) GetHRVAnalysis(ctx context.Context, userID string, from time.Time, to *time.Time) ([]HRVPoint, error) {
+	return healthValue(ctx, db, userID, func(r *healthRead) ([]HRVPoint, error) { return hrvAnalysis(ctx, r, from, to) })
+}
+
+func hrvAnalysis(ctx context.Context, r *healthRead, from time.Time, end *time.Time) ([]HRVPoint, error) {
+	to, err := r.lastDay(ctx, end)
 	if err != nil {
 		return nil, err
 	}
-	days, err := HRVDays(ctx, db.Pool, userID, from.Format(time.DateOnly), to.Format(time.DateOnly), zone, nil)
+	profile, err := r.accountProfile(ctx)
+	if err != nil {
+		return nil, err
+	}
+	days, err := HRVDays(ctx, r.tx, r.userID, from.Format(time.DateOnly), to.Format(time.DateOnly), profile.TimeZone, nil)
 	if err != nil {
 		return nil, fmt.Errorf("get hrv analysis: %w", err)
 	}
@@ -51,7 +64,7 @@ func hrvCorrelationQuery() string {
 	return `
 		WITH load AS MATERIALIZED (
 			SELECT ` + activityLocalDateSQL("a") + ` AS day, SUM(a.tss) AS tss
-			FROM activities a
+			FROM public.activities a
 			WHERE a.user_id = $1::uuid
 			  AND a.started_at >= ($2::date - 2)::timestamp AT TIME ZONE 'UTC'
 			  AND a.started_at < ($3::date + 1)::timestamp AT TIME ZONE 'UTC'
@@ -59,7 +72,7 @@ func hrvCorrelationQuery() string {
 			GROUP BY day
 		)
 		SELECT h.calendar_date, h.weekly_avg_ms, COALESCE(load.tss, 0)
-		FROM health_hrv_days($1::uuid, $2::date, $3::date, $4) h
+		FROM public.health_hrv_days($1::uuid, $2::date, $3::date, $4) h
 		LEFT JOIN load ON load.day = h.calendar_date - 1
 		WHERE h.weekly_avg_ms IS NOT NULL
 		ORDER BY h.calendar_date
@@ -69,31 +82,34 @@ func hrvCorrelationQuery() string {
 // GetHRVCorrelation loads paired HRV/TSS data for Pearson-correlation analysis.
 // TSS is summed from activities on the day *before* the HRV measurement.
 // The HRV is the weekly mean of the day, as in GetHRVAnalysis.
-func (db *DB) GetHRVCorrelation(ctx context.Context, userID string, from, to time.Time) ([]HRVCorrelationPoint, error) {
-	zone, err := db.AccountTimeZone(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := db.Pool.Query(ctx, hrvCorrelationQuery(), userID, from.Format("2006-01-02"), to.Format("2006-01-02"), zone)
-	if err != nil {
-		return nil, fmt.Errorf("get hrv correlation: %w", err)
-	}
-	defer rows.Close()
-
-	var result []HRVCorrelationPoint
-	for rows.Next() {
-		var p HRVCorrelationPoint
-		var date time.Time
-		if err := rows.Scan(&date, &p.RMSSD, &p.DailyTSS); err != nil {
-			return nil, fmt.Errorf("scan hrv correlation point: %w", err)
+func (db *DB) GetHRVCorrelation(ctx context.Context, userID string, from time.Time, to *time.Time) ([]HRVCorrelationPoint, error) {
+	return healthValue(ctx, db, userID, func(r *healthRead) ([]HRVCorrelationPoint, error) {
+		to, err := r.lastDay(ctx, to)
+		if err != nil {
+			return nil, err
 		}
-		p.Date = date.Format(time.DateOnly)
-		result = append(result, p)
-	}
-	if result == nil {
-		result = []HRVCorrelationPoint{}
-	}
-	return result, rows.Err()
+		profile, err := r.accountProfile(ctx)
+		if err != nil {
+			return nil, err
+		}
+		rows, err := r.tx.Query(ctx, hrvCorrelationQuery(), r.userID, from.Format(time.DateOnly), to.Format(time.DateOnly), profile.TimeZone)
+		if err != nil {
+			return nil, fmt.Errorf("get hrv correlation: %w", err)
+		}
+		result, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (p HRVCorrelationPoint, err error) {
+			var date time.Time
+			err = row.Scan(&date, &p.RMSSD, &p.DailyTSS)
+			p.Date = date.Format(time.DateOnly)
+			return p, err
+		})
+		if err != nil {
+			return nil, fmt.Errorf("read hrv correlation: %w", err)
+		}
+		if result == nil {
+			result = []HRVCorrelationPoint{}
+		}
+		return result, nil
+	})
 }
 
 // GetRRIntervals loads raw R-R interval values for an activity (for DFA-alpha1).
@@ -164,8 +180,21 @@ type SleepAnalyticsPoint struct {
 }
 
 // GetSleepAnalytics returns sleep metrics per day for the given time range.
-func (db *DB) GetSleepAnalytics(ctx context.Context, userID string, from, to time.Time) ([]SleepAnalyticsPoint, error) {
-	nights, err := db.GetHealthSleep(ctx, userID, from.Format(time.DateOnly), to.Format(time.DateOnly))
+func (db *DB) GetSleepAnalytics(ctx context.Context, userID string, from time.Time, to *time.Time) ([]SleepAnalyticsPoint, error) {
+	return healthValue(ctx, db, userID, func(r *healthRead) ([]SleepAnalyticsPoint, error) { return sleepAnalytics(ctx, r, from, to) })
+}
+
+// healthNights returns the stored nights of whole calendar days.
+func healthNights(ctx context.Context, r *healthRead, from time.Time, end *time.Time) ([]model.HealthSleep, error) {
+	to, err := r.lastDay(ctx, end)
+	if err != nil {
+		return nil, err
+	}
+	return listHealth(ctx, r, sleepRecords, from.Format(time.DateOnly), to.Format(time.DateOnly))
+}
+
+func sleepAnalytics(ctx context.Context, r *healthRead, from time.Time, to *time.Time) ([]SleepAnalyticsPoint, error) {
+	nights, err := healthNights(ctx, r, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("get sleep analytics: %w", err)
 	}
@@ -191,8 +220,16 @@ type WeightPoint struct {
 }
 
 // GetWeightAnalytics returns the weight entries of whole calendar days in kg.
-func (db *DB) GetWeightAnalytics(ctx context.Context, userID string, from, to time.Time) ([]WeightPoint, error) {
-	entries, err := db.GetHealthWeight(ctx, userID, from.Format(time.DateOnly), to.Format(time.DateOnly))
+func (db *DB) GetWeightAnalytics(ctx context.Context, userID string, from time.Time, to *time.Time) ([]WeightPoint, error) {
+	return healthValue(ctx, db, userID, func(r *healthRead) ([]WeightPoint, error) { return weightAnalytics(ctx, r, from, to) })
+}
+
+func weightAnalytics(ctx context.Context, r *healthRead, from time.Time, end *time.Time) ([]WeightPoint, error) {
+	to, err := r.lastDay(ctx, end)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := listHealth(ctx, r, weightRecords, from.Format(time.DateOnly), to.Format(time.DateOnly))
 	if err != nil {
 		return nil, fmt.Errorf("get weight analytics: %w", err)
 	}
@@ -220,45 +257,31 @@ type HealthMetric struct {
 
 // GetHealthMetrics returns aggregated health metric grid values for the given period.
 // Included metrics: RHR, HRV of the day and weekly mean, sleep duration, sleep score, weight, steps, stress, body battery.
-// Four source-table queries run via errgroup, capped at three concurrent queries.
-func (db *DB) GetHealthMetrics(ctx context.Context, userID string, from, to time.Time) ([]HealthMetric, error) {
-	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(3) // cap parallel DB queries to avoid pgxpool starvation under burst load
+// The four source readers run one after another in the same snapshot: a
+// transaction serves one query at a time.
+func (db *DB) GetHealthMetrics(ctx context.Context, userID string, from time.Time, to *time.Time) ([]HealthMetric, error) {
+	return healthValue(ctx, db, userID, func(r *healthRead) ([]HealthMetric, error) { return healthMetrics(ctx, r, from, to) })
+}
 
-	var (
-		rhrMetric        *HealthMetric
-		hrvDayMetric     *HealthMetric
-		hrvMetric        *HealthMetric
-		sleepDurMetric   *HealthMetric
-		sleepScoreMetric *HealthMetric
-		weightMetric     *HealthMetric
-		stepsMetric      *HealthMetric
-		stressMetric     *HealthMetric
-		bbMetric         *HealthMetric
-	)
-
-	g.Go(func() error {
-		var err error
-		hrvDayMetric, hrvMetric, err = db.healthMetricsFromHRV(gctx, userID, from, to)
-		return err
-	})
-	g.Go(func() error {
-		var err error
-		sleepDurMetric, sleepScoreMetric, err = db.healthMetricsFromSleep(gctx, userID, from, to)
-		return err
-	})
-	g.Go(func() error {
-		var err error
-		weightMetric, err = db.healthMetricFromWeight(gctx, userID, from, to)
-		return err
-	})
-	g.Go(func() error {
-		var err error
-		rhrMetric, stepsMetric, stressMetric, bbMetric, err = db.healthMetricsFromDailySummary(gctx, userID, from, to)
-		return err
-	})
-
-	if err := g.Wait(); err != nil {
+func healthMetrics(ctx context.Context, r *healthRead, from time.Time, end *time.Time) ([]HealthMetric, error) {
+	to, err := r.lastDay(ctx, end)
+	if err != nil {
+		return nil, err
+	}
+	hrvDayMetric, hrvMetric, err := healthMetricsFromHRV(ctx, r, from, to)
+	if err != nil {
+		return nil, err
+	}
+	sleepDurMetric, sleepScoreMetric, err := healthMetricsFromSleep(ctx, r, from, to)
+	if err != nil {
+		return nil, err
+	}
+	weightMetric, err := healthMetricFromWeight(ctx, r, from, to)
+	if err != nil {
+		return nil, err
+	}
+	rhrMetric, stepsMetric, stressMetric, bbMetric, err := healthMetricsFromDailySummary(ctx, r, from, to)
+	if err != nil {
 		return nil, err
 	}
 
@@ -274,8 +297,8 @@ func (db *DB) GetHealthMetrics(ctx context.Context, userID string, from, to time
 
 // healthMetricsFromHRV builds the series of the daily values and of the weekly
 // means of the HRV.
-func (db *DB) healthMetricsFromHRV(ctx context.Context, userID string, from, to time.Time) (day, weekly *HealthMetric, err error) {
-	days, err := db.GetHRVAnalysis(ctx, userID, from, to)
+func healthMetricsFromHRV(ctx context.Context, r *healthRead, from, to time.Time) (day, weekly *HealthMetric, err error) {
+	days, err := hrvAnalysis(ctx, r, from, &to)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -293,8 +316,8 @@ func (db *DB) healthMetricsFromHRV(ctx context.Context, userID string, from, to 
 
 // healthMetricsFromSleep builds the series of the sleep duration and of the
 // sleep score. A night without one of them has no point in that series.
-func (db *DB) healthMetricsFromSleep(ctx context.Context, userID string, from, to time.Time) (duration, score *HealthMetric, err error) {
-	nights, err := db.GetHealthSleep(ctx, userID, from.Format(time.DateOnly), to.Format(time.DateOnly))
+func healthMetricsFromSleep(ctx context.Context, r *healthRead, from, to time.Time) (duration, score *HealthMetric, err error) {
+	nights, err := healthNights(ctx, r, from, &to)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -311,8 +334,8 @@ func (db *DB) healthMetricsFromSleep(ctx context.Context, userID string, from, t
 }
 
 // healthMetricFromWeight builds a HealthMetric from the weight entries.
-func (db *DB) healthMetricFromWeight(ctx context.Context, userID string, from, to time.Time) (*HealthMetric, error) {
-	entries, err := db.GetWeightAnalytics(ctx, userID, from, to)
+func healthMetricFromWeight(ctx context.Context, r *healthRead, from, to time.Time) (*HealthMetric, error) {
+	entries, err := weightAnalytics(ctx, r, from, &to)
 	if err != nil {
 		return nil, err
 	}
@@ -325,20 +348,20 @@ func (db *DB) healthMetricFromWeight(ctx context.Context, userID string, from, t
 
 // healthMetricsFromDailySummary reads RHR, steps, stress, and body battery together.
 // Rows where a column is NULL are excluded from the respective metric's point series.
-func (db *DB) healthMetricsFromDailySummary(ctx context.Context, userID string, from, to time.Time) (rhr, steps, stress, bb *HealthMetric, err error) {
-	rows, err := db.Pool.Query(ctx, `
+func healthMetricsFromDailySummary(ctx context.Context, r *healthRead, from, to time.Time) (rhr, steps, stress, bb *HealthMetric, err error) {
+	rows, err := r.tx.Query(ctx, `
 		SELECT
 			calendar_date::text,
 			resting_heart_rate::float,
 			total_steps::float,
 			stress_avg::float,
 			body_battery_max::float
-		FROM health_daily_summary
+		FROM public.health_daily_summary
 		WHERE user_id = $1
 		  AND (resting_heart_rate IS NOT NULL OR total_steps IS NOT NULL OR stress_avg IS NOT NULL OR body_battery_max IS NOT NULL)
 		  AND calendar_date BETWEEN $2::date AND $3::date
 		ORDER BY calendar_date
-	`, userID, from.Format("2006-01-02"), to.Format("2006-01-02"))
+	`, r.userID, from.Format("2006-01-02"), to.Format("2006-01-02"))
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
