@@ -236,12 +236,13 @@ printf 'Node(2k)\nWay(3k)\nfinal diagnostic' >&2
 	r := &capturingReporter{PhaseReporter: phase}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
+	closed := make(chan struct{})
 	returned := make(chan bool, 1)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_, ok := (&Pipeline{DataDir: dir}).runStagingImport(ctx, "area", PipelineConfig{}, "staging_area", "area.pbf", "import.lua", r)
-		returned <- ok
+		result := runImporter(extproc.Command(ctx, "osm2pgsql"), r, func() { close(closed) })
+		returned <- result.err == nil
 	}()
 	t.Cleanup(func() {
 		release()
@@ -291,6 +292,11 @@ printf 'Node(2k)\nWay(3k)\nfinal diagnostic' >&2
 	case <-ctx.Done():
 		t.Fatal("timed out while holding progress callback")
 	case <-time.After(extproc.WaitDelay + time.Second):
+	}
+	select {
+	case <-closed:
+	default:
+		t.Fatal("memory read still marked active after the process exited")
 	}
 	release()
 	select {

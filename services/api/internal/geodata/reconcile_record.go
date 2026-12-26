@@ -103,6 +103,10 @@ func (r *Reconciler) recordStep(ctx context.Context, run *areaRun, step StepID) 
 				return lostOr(err, "record import of area %s", a.ID)
 			}
 			a.OSMImportedSources, a.OSMSourceTimestamp = imported, oldest
+			a.Import = ImportState{Generation: a.OSMGeneration, Latest: a.Import.Latest}
+			if err := saveImportState(ctx, tx, run, a.Import); err != nil {
+				return err
+			}
 		case StepOSMEnrich:
 			if err := tx.QueryRow(ctx, `
 				UPDATE geo_areas SET enriched_generation = osm_generation, updated_at = now()
@@ -133,7 +137,8 @@ func (r *Reconciler) recordStep(ctx context.Context, run *areaRun, step StepID) 
 			if run.work.HasOp(OpRemoveOSM) && !run.work.HasOp(OpDelete) {
 				tag, err := tx.Exec(ctx, `
 					UPDATE geo_areas SET osm_generation = 0, enriched_generation = 0, osm_imported_sources = '{}',
-					       osm_source_timestamp = NULL, derived_generation = '{}', updated_at = now()
+					       osm_source_timestamp = NULL, derived_generation = '{}',
+					       last_run_stats = last_run_stats - 'osm_read', updated_at = now()
 					 WHERE id = $1 AND working_job_id = $2::uuid`, a.ID, run.jobID)
 				if err != nil {
 					return fmt.Errorf("reset map data of area %s: %w", a.ID, err)
@@ -142,6 +147,7 @@ func (r *Reconciler) recordStep(ctx context.Context, run *areaRun, step StepID) 
 					return errAreaLost
 				}
 				a.OSMGeneration, a.EnrichedGeneration = 0, 0
+				a.Import = ImportState{}
 				a.OSMImportedSources, a.OSMSourceTimestamp, a.DerivedGeneration = map[string]ImportedSource{}, nil, map[Feature]int64{}
 			}
 		}

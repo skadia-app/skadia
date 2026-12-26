@@ -69,6 +69,11 @@ func (e *Engine) startRun(cr claimedRun) {
 			slog.Warn("tasks: run failed", "task", cr.def.Key, "job_id", cr.jobID, "error", runErr)
 		}
 		meta := map[string]any{}
+		// A live worker that fenced itself can still complete its job. A
+		// peer ending an orphan uses the same error code without this mark.
+		if out.code == CodeInterrupted {
+			meta["ownership_lost"] = true
+		}
 		if peak > 0 {
 			meta["db_size_peak_bytes"] = peak
 		}

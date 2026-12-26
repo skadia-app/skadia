@@ -1036,6 +1036,11 @@ func TestReconcile_RemoveOSMResetsAndKeepsTheArea(t *testing.T) {
 	h := newRecHarness(t)
 	h.addArea("rc-rmosm", FeatureOSMData, FeatureElevation, FeatureCoverage)
 	h.settle("rc-rmosm")
+	h.exec(`UPDATE geo_areas SET last_run_stats = jsonb_set(last_run_stats, '{osm_read}',
+		'{"generation":1,"latest":{"reason":"memory"},"interrupted":true}') WHERE id='rc-rmosm'`)
+	if a := h.area("rc-rmosm"); !a.Import.Interrupted || a.Import.Latest == nil {
+		t.Fatalf("missing prior interruption: %+v", a.Import)
+	}
 	if _, err := PatchArea(context.Background(), h.tx, "rc-rmosm",
 		AreaPatch{Features: []Feature{FeatureElevation}, ConfirmRemoveOSM: true}, ActionOptions{}); err != nil {
 		t.Fatal(err)
@@ -1051,6 +1056,18 @@ func TestReconcile_RemoveOSMResetsAndKeepsTheArea(t *testing.T) {
 	if a.OSMGeneration != 0 || a.EnrichedGeneration != 0 || len(a.OSMImportedSources) != 0 || a.OSMSourceTimestamp != nil ||
 		len(a.DerivedGeneration) != 0 || a.Pending() || len(a.RequestedOps) != 0 {
 		t.Fatalf("after remove_osm: %+v", a)
+	}
+	if _, err := PatchArea(t.Context(), h.tx, a.ID,
+		AreaPatch{Features: []Feature{FeatureElevation, FeatureOSMData}}, ActionOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.area(a.ID).Import; got != (ImportState{}) {
+		t.Fatalf("old read after adding map data again: %+v", got)
+	}
+	// An older importer can reuse generation one without writing its path.
+	h.exec(`UPDATE geo_areas SET osm_generation = 1 WHERE id=$1`, a.ID)
+	if got := h.area(a.ID).Import; got != (ImportState{}) {
+		t.Fatalf("old read revived by a legacy import: %+v", got)
 	}
 }
 

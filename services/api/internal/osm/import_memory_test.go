@@ -115,3 +115,27 @@ func TestHostAvailable(t *testing.T) {
 		}
 	}
 }
+
+func TestImportReadDecision(t *testing.T) {
+	const host = 12 * gib
+	for _, tc := range []struct {
+		size, available, shared, group int64
+		reason                         string
+	}{
+		{gib, host, gib, host, ReadMemory},
+		{gib, -1, gib, host, ReadMemoryUnknown},
+		{gib, host, 0, host, ReadMemoryUnknown},
+		{gib, host, gib, -1, ReadLimitUnknown},
+		{0, host, gib, host, ReadSizeUnknown},
+	} {
+		if read := planImport(tc.size, tc.available, tc.shared, tc.group).read; read.Reason != tc.reason || read.AvailableBytes != nil {
+			t.Errorf("read %+v, want %s without budget", read, tc.reason)
+		}
+	}
+	for _, budget := range []int64{0, gib, 3*gib - 1} {
+		read := planImport(gib, host, gib, budget+2*gib).read
+		if read.Reason != ReadBudget || read.NeededBytes != 3*gib || read.AvailableBytes == nil || *read.AvailableBytes != budget {
+			t.Errorf("budget %d: read %+v", budget, read)
+		}
+	}
+}

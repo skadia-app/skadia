@@ -131,10 +131,13 @@ type GeodataAreaView struct {
 
 // GeodataAreaOSM is the map data part of an area.
 type GeodataAreaOSM struct {
-	HasData          bool       `json:"has_data"`
-	SourceTimestamp  *time.Time `json:"source_timestamp"`
-	Generation       int64      `json:"generation"`
-	LastImportFailed bool       `json:"last_import_failed"`
+	HasData           bool            `json:"has_data"`
+	SourceTimestamp   *time.Time      `json:"source_timestamp"`
+	Generation        int64           `json:"generation"`
+	LastImportFailed  bool            `json:"last_import_failed"`
+	CurrentRead       *osm.ImportRead `json:"current_read,omitempty"`
+	LastRead          *osm.ImportRead `json:"last_read,omitempty"`
+	MemoryInterrupted bool            `json:"memory_interrupted,omitempty"`
 }
 
 // GeodataAreaSource is one source file of an area.
@@ -576,6 +579,7 @@ func buildAreaView(a geodata.Area, in areaViewInputs) GeodataAreaView {
 		LastImportFailed: a.LastError != nil && (a.LastError.Code == geodata.CodeFailedBeforeAdoption ||
 			a.LastError.Step == string(geodata.StepOSMImport)),
 	}
+	v.OSM.CurrentRead, v.OSM.LastRead, v.OSM.MemoryInterrupted = a.ImportReads(working)
 	for _, id := range a.SourceIDs {
 		s, ok := in.sources[id]
 		if !ok {

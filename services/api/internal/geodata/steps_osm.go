@@ -725,6 +725,7 @@ func (s *steps) osmImport(ctx context.Context, in StepInput) (StepResult, error)
 	}
 	err = s.cfg.Pipeline.RunPerRegionErr(ctx, reg, osm.PipelineConfig{
 		Categories: a.EffectiveCategories(), LocalPBFOnly: true, SkipDiskCheck: true, SourcePath: path,
+		MemoryInterrupted: a.Import.Interrupted, RecordRead: in.RecordRead,
 	}, prog)
 	peak := stopSampling()
 	if err != nil {

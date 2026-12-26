@@ -1260,3 +1260,21 @@ func TestEngine_ReaperWakesAtLeaseEnd(t *testing.T) {
 		t.Fatalf("row of a live worker = %s, want running", st)
 	}
 }
+
+func TestEngine_LocalOwnershipLossMarksCompletion(t *testing.T) {
+	env := newEngineTestEnv(t)
+	def := env.register("lost", func(ctx context.Context, rc RunContext) error {
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	id := env.insertSchedule(def.Key, Timing{}, dueNow())
+	a := env.engine("a")
+	a.claimPass(t.Context())
+	waitFor(t, "own run", func() bool { return a.LocalJobCount() == 1 })
+	a.cancelAllLocal(ErrCauseOwnershipLost)
+	waitFor(t, "local completion", func() bool { rows := env.runs(id); return len(rows) == 1 && rows[0].status == "failed" })
+	row := env.runs(id)[0]
+	if row.err == nil || *row.err != CodeInterrupted || row.meta["ownership_lost"] != true {
+		t.Fatalf("live worker did not distinguish its own stop: %+v", row)
+	}
+}

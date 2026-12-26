@@ -78,7 +78,9 @@ func reconcileNow(ctx context.Context, q Querier) (time.Time, error) {
 func ReleaseStaleAreas(ctx context.Context, q Querier) (int64, error) {
 	tag, err := q.Exec(ctx, `
 		WITH stale AS (
-			SELECT a.id, a.working_step,
+			SELECT a.id, a.working_step, `+lostImportWorker+` AS lost_worker,
+			       a.last_run_stats #>> '{osm_read,job_id}' = a.working_job_id::text
+			         AND a.last_run_stats #>> '{osm_read,reading_memory}' = 'true' AS reading_memory,
 			       j.error IS NOT DISTINCT FROM 'shutdown' OR a.working_step IS NOT DISTINCT FROM $2 AS released,
 			       j.started_at
 			  FROM geo_areas a
@@ -88,7 +90,12 @@ func ReleaseStaleAreas(ctx context.Context, q Querier) (int64, error) {
 			   FOR UPDATE OF a
 		)
 		UPDATE geo_areas a
-		   SET last_error = CASE WHEN s.released THEN a.last_error
+		   SET last_run_stats = CASE
+		                WHEN s.reading_memory AND s.lost_worker AND s.working_step = $3
+		                    THEN jsonb_set(a.last_run_stats, '{osm_read,interrupted}', 'true') #- '{osm_read,reading_memory}'
+		                WHEN s.reading_memory THEN a.last_run_stats #- '{osm_read,reading_memory}'
+		                ELSE a.last_run_stats END,
+		       last_error = CASE WHEN s.released THEN a.last_error
 		                         ELSE jsonb_strip_nulls(jsonb_build_object('code', $1::text, 'step', s.working_step, 'at', now())) END,
 		       next_attempt_at = CASE WHEN s.released THEN a.next_attempt_at ELSE NULL END,
 		       manual_requested_at = CASE WHEN NOT s.released AND (s.started_at IS NULL OR a.manual_requested_at <= s.started_at)
@@ -97,7 +104,7 @@ func ReleaseStaleAreas(ctx context.Context, q Querier) (int64, error) {
 		                                 THEN false ELSE a.manual_ignore_disk END,
 		       working_job_id = NULL, working_step = NULL, updated_at = now()
 		  FROM stale s
-		 WHERE a.id = s.id`, CodeInterrupted, workingWaiting)
+		 WHERE a.id = s.id`, CodeInterrupted, workingWaiting, string(StepOSMImport))
 	if err != nil {
 		return 0, fmt.Errorf("release stale areas: %w", err)
 	}

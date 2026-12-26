@@ -13,31 +13,64 @@ const (
 	gib = 1 << 30
 )
 
+// ImportRead identifies the path actually selected for one pass. Only the
+// budget decision has byte counts: the estimated need and the budget left
+// after the reserve, which can be zero.
+type ImportRead struct {
+	Reason         string `json:"reason"`
+	NeededBytes    uint64 `json:"needed_bytes,omitempty"`
+	AvailableBytes *int64 `json:"available_bytes,omitempty"`
+}
+
+const (
+	ReadMemory           = "memory"
+	ReadBudget           = "budget"
+	ReadLimitUnknown     = "limit_unknown"
+	ReadMemoryUnknown    = "memory_unknown"
+	ReadSizeUnknown      = "size_unknown"
+	ReadLimitUnavailable = "limit_unavailable"
+	ReadMemoryRetry      = "memory_retry"
+	ReadProcessRetry     = "process_retry"
+	ReadInterrupted      = "interrupted"
+)
+
 // A positive dataLimit selects an in-memory middle. cacheMB is for the
 // database-backed middle only, including the single retry. Zero means flat nodes.
 type importMemory struct {
 	dataLimit int64
 	cacheMB   int
 	pg        pgTuningInput
+	read      ImportRead
 }
 
 func planImport(size, host, shared, group int64) importMemory {
+	plan := importMemory{cacheMB: 256}
 	// Only a known low host reading justifies the large flat-node file.
 	if host >= 0 && host < gib {
-		return importMemory{}
+		plan.cacheMB = 0
 	}
-	if host < 0 || shared <= 0 || group < 0 || size <= 0 {
-		return importMemory{cacheMB: 256}
-	}
-	budget := max(0, min(host-shared, group)-2*gib)
-	cache := min(host/mib*40/100, size/(mib/2), budget/mib)
-	plan := importMemory{cacheMB: int(max(256, cache))}
-	// Reserve 1.25 GiB plus 1.75 times the file size. Subtracting the
-	// truncated quarter rounds up. Check the budget before the final
-	// addition so even a file near MaxInt64 cannot wrap the estimate.
-	extra := size - size/4 + 1280*mib
-	if size <= budget-extra {
-		plan.dataLimit = size + extra
+	switch {
+	case group < 0:
+		plan.read.Reason = ReadLimitUnknown
+	case host < 0 || shared <= 0:
+		plan.read.Reason = ReadMemoryUnknown
+	case size <= 0:
+		plan.read.Reason = ReadSizeUnknown
+	default:
+		budget := max(0, min(host-shared, group)-2*gib)
+		if plan.cacheMB != 0 {
+			cache := min(host/mib*40/100, size/(mib/2), budget/mib)
+			plan.cacheMB = int(max(256, cache))
+		}
+		// 1.25 GiB plus 1.75 times the file size, rounded up. The full
+		// estimate fits uint64 even when the file is near MaxInt64.
+		need := uint64(size) + uint64(size-size/4) + 1280*mib
+		if need <= uint64(budget) {
+			plan.dataLimit = int64(need)
+			plan.read.Reason = ReadMemory
+		} else {
+			plan.read = ImportRead{Reason: ReadBudget, NeededBytes: need, AvailableBytes: &budget}
+		}
 	}
 	return plan
 }

@@ -19,20 +19,25 @@ const areaCols = `a.id, a.kind, a.label, a.min_lon, a.min_lat, a.max_lon, a.max_
 	a.source_ids, a.auto_update, a.desired_rev, a.applied_rev, a.refresh_requested_at, a.requested_ops,
 	a.manual_requested_at, a.manual_ignore_disk, a.attempt, a.osm_generation, a.enriched_generation,
 	a.osm_source_timestamp, a.osm_imported_sources, a.derived_generation, a.working_job_id::text,
-	a.working_step, a.next_attempt_at, a.last_error, a.last_run_stats, a.offline_max_zoom,
+	a.working_step, a.next_attempt_at, a.last_error, a.last_run_stats - 'osm_read', a.last_run_stats->'osm_read',
+	CASE WHEN a.last_run_stats #>> '{osm_read,reading_memory}' = 'true' THEN
+	    COALESCE((SELECT ` + lostImportWorker + ` FROM background_jobs j
+	               WHERE j.id = (a.last_run_stats #>> '{osm_read,job_id}')::uuid), true)
+	ELSE false END, a.offline_max_zoom,
 	a.offline_refresh_requested_at, a.created_at, a.updated_at`
 
 func scanArea(row pgx.Row) (Area, error) {
 	var (
-		a                                          Area
-		features, ops                              []string
-		attempt, imported, derived, lastErr, stats []byte
+		a                                                Area
+		features, ops                                    []string
+		attempt, imported, derived, lastErr, stats, read []byte
+		lostRead                                         bool
 	)
 	err := row.Scan(&a.ID, &a.Kind, &a.Label, &a.BBox.MinLon, &a.BBox.MinLat, &a.BBox.MaxLon, &a.BBox.MaxLat,
 		&features, &a.Categories, &a.SourceIDs, &a.AutoUpdate, &a.DesiredRev, &a.AppliedRev,
 		&a.RefreshRequestedAt, &ops, &a.ManualRequestedAt, &a.ManualIgnoreDisk, &attempt,
 		&a.OSMGeneration, &a.EnrichedGeneration, &a.OSMSourceTimestamp, &imported, &derived,
-		&a.WorkingJobID, &a.WorkingStep, &a.NextAttemptAt, &lastErr, &stats, &a.OfflineMaxZoom,
+		&a.WorkingJobID, &a.WorkingStep, &a.NextAttemptAt, &lastErr, &stats, &read, &lostRead, &a.OfflineMaxZoom,
 		&a.OfflineRefreshRequestedAt, &a.CreatedAt, &a.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Area{}, ErrNotFound
@@ -64,6 +69,10 @@ func scanArea(row pgx.Row) (Area, error) {
 	if err := unmarshalJSON(stats, &a.LastRunStats); err != nil {
 		return Area{}, fmt.Errorf("area %s last_run_stats: %w", a.ID, err)
 	}
+	if err := unmarshalJSON(read, &a.Import); err != nil {
+		return Area{}, fmt.Errorf("area %s import read: %w", a.ID, err)
+	}
+	a.Import.resolve(a.OSMGeneration, lostRead)
 	if a.Categories == nil {
 		a.Categories = []string{}
 	}

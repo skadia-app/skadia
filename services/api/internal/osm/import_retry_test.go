@@ -71,7 +71,19 @@ sys.exit(2)'
 	progress := &attemptProgress{}
 	r := &capturingReporter{PhaseReporter: progress}
 	before := time.Now()
-	started, ok := p.runStagingPlan(ctx, id, PipelineConfig{}, schema, "raw.pbf", "import.lua", importMemory{dataLimit: 32 * mib, cacheMB: 256}, r)
+	var reads []string
+	cfg := PipelineConfig{RecordRead: func(read ImportRead, active bool) error {
+		reads = append(reads, read.Reason)
+		if active != (len(reads) == 1) {
+			t.Fatalf("unexpected memory window: %v, active=%v", reads, active)
+		}
+		return nil
+	}}
+	plan := importMemory{dataLimit: 32 * mib, cacheMB: 256, read: ImportRead{Reason: ReadMemory}}
+	started, ok := p.runStagingPlan(ctx, id, cfg, schema, "raw.pbf", "import.lua", plan, r)
+	if !slices.Equal(reads, []string{ReadMemory, ReadMemory, ReadMemoryRetry}) {
+		t.Fatalf("read transitions: %v", reads)
+	}
 	if !ok || r.failed || started.Before(before) || !slices.Equal(progress.values, []int64{1000, 0, 2000}) {
 		t.Fatalf("ok=%v progress=%v failure=%+v", ok, progress.values, r)
 	}
@@ -112,7 +124,10 @@ func TestImportRetrySignalsAndErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := limitedImporter(t, tc.script)
 			p := Pipeline{DataDir: dir}
-			result := p.importAttempt(t.Context(), "staging_retry", "raw.pbf", "import.lua", os.Environ(), importMemory{dataLimit: 64 * mib}, &processPhaseRecorder{})
+			result := p.importAttempt(t.Context(), "staging_retry", "raw.pbf", "import.lua", os.Environ(), importMemory{dataLimit: 64 * mib}, &processPhaseRecorder{}, nil)
+			if tc.name == "signal after diagnostic" && result.retryReason() != ReadProcessRetry {
+				t.Fatal("signal alone must not claim memory exhaustion")
+			}
 			if result.retryable() != tc.retry || result.startFailed {
 				t.Fatalf("result %+v, want retry=%v", result, tc.retry)
 			}
@@ -126,7 +141,7 @@ func TestImportMissingExecutable(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := Pipeline{DataDir: dir}
-	result := p.importAttempt(t.Context(), "staging_retry", "raw.pbf", "import.lua", os.Environ(), importMemory{dataLimit: 64 * mib}, nopProgress{})
+	result := p.importAttempt(t.Context(), "staging_retry", "raw.pbf", "import.lua", os.Environ(), importMemory{dataLimit: 64 * mib}, nopProgress{}, nil)
 	if result.err == nil || result.retryable() {
 		t.Fatalf("missing executable: %+v", result)
 	}
@@ -153,8 +168,13 @@ while :; do :; done`)
 func TestImportMissingLimiterUsesSlim(t *testing.T) {
 	dir := installImportCommand(t, `case " $* " in *" --slim --drop --cache 256 "*) exit 0 ;; *) exit 1 ;; esac`)
 	p := Pipeline{DataDir: dir}
-	_, ok := p.runStagingPlan(t.Context(), "retry", PipelineConfig{}, "staging_retry", "raw.pbf", "import.lua", importMemory{dataLimit: gib, cacheMB: 256}, nopProgress{})
-	if !ok {
+	var reason string
+	cfg := PipelineConfig{RecordRead: func(read ImportRead, _ bool) error {
+		reason = read.Reason
+		return nil
+	}}
+	_, ok := p.runStagingPlan(t.Context(), "retry", cfg, "staging_retry", "raw.pbf", "import.lua", importMemory{dataLimit: gib, cacheMB: 256}, nopProgress{})
+	if !ok || reason != ReadLimitUnavailable {
 		t.Fatal("missing limiter did not select database storage")
 	}
 }
@@ -198,5 +218,39 @@ exit 1`)
 	data, err := os.ReadFile(os.Getenv("ATTEMPTS"))
 	if ok || !r.failed || r.code != "osm.import.osm2pgsql_failed" || ctx.Err() != nil || err != nil || string(data) != "started\nstarted\n" {
 		t.Fatalf("ok=%v err=%v attempts=%q failure=%+v", ok, err, data, r)
+	}
+}
+
+func TestImportInterruptedUsesDatabaseDespiteBudget(t *testing.T) {
+	dir := limitedImporter(t, `echo "$*" >>"$ATTEMPTS"`)
+	p := Pipeline{DataDir: dir}
+	plan := planImport(gib, 12*gib, gib, 10*gib)
+	// The same input on a worker with enough visible memory formerly
+	// repeated the in-memory read on every manual retry.
+	for _, interrupted := range []bool{false, true} {
+		cfg := PipelineConfig{MemoryInterrupted: interrupted}
+		if _, ok := p.runStagingPlan(t.Context(), "retry", cfg, "staging_retry", "raw.pbf", "import.lua", plan, nopProgress{}); !ok {
+			t.Fatal("import failed")
+		}
+	}
+	data, err := os.ReadFile(os.Getenv("ATTEMPTS"))
+	attempts := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if err != nil || len(attempts) != 2 || strings.Contains(attempts[0], "--slim") || !strings.Contains(attempts[1], "--slim --drop --cache 2048") {
+		t.Fatalf("want memory, then database under the same budget: %q, err=%v", attempts, err)
+	}
+}
+
+func TestImportRequiresRecordedPathBeforeLaunch(t *testing.T) {
+	dir := limitedImporter(t, `echo started >>"$ATTEMPTS"`)
+	p := Pipeline{DataDir: dir}
+	cfg := PipelineConfig{RecordRead: func(read ImportRead, active bool) error {
+		if !active || read.Reason != ReadMemory {
+			t.Fatalf("before launch: %+v active=%v", read, active)
+		}
+		return errors.New("area no longer owned")
+	}}
+	_, ok := p.runStagingPlan(t.Context(), "retry", cfg, "staging_retry", "raw.pbf", "import.lua", planImport(gib, 12*gib, gib, 10*gib), nopProgress{})
+	if _, err := os.Stat(os.Getenv("ATTEMPTS")); ok || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("importer started despite recording failure: ok=%v err=%v", ok, err)
 	}
 }

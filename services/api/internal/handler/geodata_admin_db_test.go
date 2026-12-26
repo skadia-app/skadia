@@ -1414,3 +1414,31 @@ func TestGeodataVersionKeysAgree(t *testing.T) {
 		t.Fatalf("database.GeodataVersionKey = %q, geodata.VersionKey = %q", database.GeodataVersionKey, geodata.VersionKey)
 	}
 }
+
+func TestGeodataAPI_ImportReads(t *testing.T) {
+	e := newGeoTestEnv(t)
+	e.create("liechtenstein", "osm_data")
+	e.settle("liechtenstein")
+	if v := e.area("liechtenstein").OSM; v.CurrentRead != nil || v.LastRead != nil || v.MemoryInterrupted {
+		t.Fatalf("legacy area: %+v", v)
+	}
+	jobID := uuid.NewString()
+	e.exec(`INSERT INTO background_jobs (id,user_id,job_type,status) VALUES ($1,'system','geodata.reconcile','running')`, jobID)
+	e.exec(`UPDATE geo_areas SET working_job_id=$1, working_step='osm_import',
+        last_run_stats=jsonb_set('{"osm_import":{"seconds":14},"osm_read":{"generation":1,
+            "latest":{"reason":"memory"},"reading_memory":true,"previous":{"reason":"budget",
+            "needed_bytes":3221225472,"available_bytes":0}}}', '{osm_read,job_id}', to_jsonb($1::uuid))
+        WHERE id='liechtenstein'`, jobID)
+	v := e.area("liechtenstein").OSM
+	if v.CurrentRead == nil || v.CurrentRead.Reason != osm.ReadMemory || v.LastRead == nil || v.LastRead.Reason != osm.ReadBudget ||
+		v.LastRead.AvailableBytes == nil || *v.LastRead.AvailableBytes != 0 || v.LastRead.NeededBytes != 3221225472 {
+		t.Fatalf("current=%+v last=%+v", v.CurrentRead, v.LastRead)
+	}
+	e.exec(`UPDATE background_jobs SET status='failed',error='interrupted' WHERE id=$1`, jobID)
+	if _, err := geodata.ReleaseStaleAreas(t.Context(), e.tx); err != nil {
+		t.Fatal(err)
+	}
+	if v := e.area("liechtenstein").OSM; v.CurrentRead != nil || v.LastRead == nil || v.LastRead.Reason != osm.ReadMemory || !v.MemoryInterrupted {
+		t.Fatalf("interrupted read: %+v", v)
+	}
+}
