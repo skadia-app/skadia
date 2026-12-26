@@ -401,6 +401,8 @@ func TestPrivacyMaskTrack_Cases(t *testing.T) {
 		zones     string // SQL geometry expression
 		wantParts int
 	}{
+		{"identical points inside zone", "'LINESTRING(11.01 47,11.01 47,11.01 47)'", circleSQL("11.01", "200"), 0},
+		{"identical points outside zone", "'LINESTRING(11 47,11 47)'", circleSQL("11.01", "200"), 1},
 		{"polygon zone across the middle", straight,
 			`ST_GeomFromText('POLYGON((11.009 46.99,11.011 46.99,11.011 47.01,11.009 47.01,11.009 46.99))', 4326)`, 2},
 		{"union of two zones", straight,
