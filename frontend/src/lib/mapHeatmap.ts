@@ -1,7 +1,10 @@
-import type { Map as MaplibreMap } from 'maplibre-gl'
+import type { ExpressionSpecification, Map as MaplibreMap } from 'maplibre-gl'
 import { getTileBaseUrl } from '@/lib/mapRequestTransform'
 
 export const HEATMAP_SOURCE_ID = 'heatmap'
+export const HEATMAP_MAX_ZOOM = 16
+// Bump with every tile function change or browsers can show old tiles for up to an hour.
+export const HEATMAP_TILE_VERSION = '2'
 
 export const HEATMAP_LAYER_IDS = [
   'heatmap-glow-outer',
@@ -38,10 +41,7 @@ export function saveHeatmapColor(hex: string): void {
   }
 }
 
-/**
- * Derives the five glow levels for heatmap mode from a hex color.
- * Exact same logic as MapPage.tsx deriveHeatmapGlowColors.
- */
+/** Derives the five glow levels for heatmap mode from a hex color. */
 export function deriveHeatmapGlowColors(hex: string): [string, string, string, string, string] {
   const r = parseInt(hex.slice(1, 3), 16)
   const g = parseInt(hex.slice(3, 5), 16)
@@ -62,8 +62,21 @@ export function deriveHeatmapGlowColors(hex: string): [string, string, string, s
 
 /** Builds the Martin tile URL for one user's heatmap_lines tiles. */
 export function buildHeatmapTileUrl(userID: string): string {
-  const params = new URLSearchParams({ user_id: userID, _v: '125' })
+  const params = new URLSearchParams({ user_id: userID, _v: HEATMAP_TILE_VERSION })
   return `${getTileBaseUrl()}/heatmap_lines/{z}/{x}/{y}?${params.toString()}`
+}
+
+// Joined lines look wider and softer at low zooms.
+function heatmapZoomCurve(low: number, high: number): ExpressionSpecification {
+  return ['interpolate', ['linear'], ['zoom'], 8, low, 11, high]
+}
+
+export function heatmapLineSize(pixels: number): ExpressionSpecification {
+  return heatmapZoomCurve(pixels * 0.75, pixels)
+}
+
+export function heatmapLineOpacity(opacity: number): ExpressionSpecification {
+  return heatmapZoomCurve(Math.min(1, opacity * 1.3), Math.min(1, opacity))
 }
 
 /**
@@ -87,7 +100,7 @@ export function addHeatmapLayers(
     type: 'vector',
     tiles: [tileUrl],
     minzoom: 0,
-    maxzoom: 14,
+    maxzoom: HEATMAP_MAX_ZOOM,
   })
 
   const [cOuter, cMid, cBase, cBright, cHot] = deriveHeatmapGlowColors(colorHex)
@@ -109,9 +122,9 @@ export function addHeatmapLayers(
         'source-layer': 'heatmap_lines',
         paint: {
           'line-color': l.color,
-          'line-width': l.width,
-          'line-opacity': l.opacity,
-          'line-blur': l.blur,
+          'line-width': heatmapLineSize(l.width),
+          'line-opacity': heatmapLineOpacity(l.opacity),
+          'line-blur': l.blur ? heatmapLineSize(l.blur) : 0,
         },
       },
       safeBeforeId,

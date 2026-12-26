@@ -1,15 +1,18 @@
 import type { ReactNode } from 'react'
+import { createPropertyExpression, latest, type StylePropertySpecification } from '@maplibre/maplibre-gl-style-spec'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { MapFilterState, ViewMode } from '@/lib/mapFilterState'
+import { addHeatmapLayers, buildHeatmapTileUrl } from '@/lib/mapHeatmap'
 import { ModalProvider } from '@/lib/modal'
 import type { RouteSuggestion } from '@/api/routes'
 import type { MapLayer } from '@/api/mapLayers'
 import { useSuggestionLayers } from './useSuggestionLayers'
 import { useLayerPanel } from './useLayerPanel'
 import type { MapRef } from './mapRef'
+import { computeTracksOpacity } from './activityLayers'
 import { useActivityLayers } from './useActivityLayers'
 import { useMapFilters } from './useMapFilters'
 import { useSegmentLayer } from './useSegmentLayer'
@@ -29,6 +32,26 @@ vi.mock('@/api/customMaps', async importOriginal => ({
   ]),
 }))
 
+function expectZoomPaint(
+  property: 'line-width' | 'line-blur' | 'line-opacity',
+  value: unknown,
+  low: number,
+  high: number,
+) {
+  const parsed = createPropertyExpression(value, property, latest.paint_line[property] as StylePropertySpecification)
+  if (parsed.result !== 'success') throw new Error(JSON.stringify(parsed.value))
+  expect(parsed.value.kind).toBe('camera')
+  for (const [zoom, expected] of [
+    [6, low],
+    [8, low],
+    [9.5, (low + high) / 2],
+    [11, high],
+    [16, high],
+  ]) {
+    expect(parsed.value.evaluate({ zoom }), `${property} at zoom ${zoom}`).toBeCloseTo(expected, 8)
+  }
+}
+
 function mapFixture() {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } })
   client.setQueryData(['heatmap-settings'], {
@@ -43,7 +66,7 @@ function mapFixture() {
   const map = {
     getLayer: (id: string) => layers.has(id),
     getLayersOrder: () => [...layers],
-    addLayer: vi.fn(({ id }: { id: string }) => layers.add(id)),
+    addLayer: vi.fn(({ id }: { id: string; paint?: Record<string, unknown>; layout?: unknown }) => layers.add(id)),
     setLayoutProperty: vi.fn(),
     getLayoutProperty: vi.fn(),
     moveLayer: vi.fn(),
@@ -74,10 +97,93 @@ function mapFixture() {
       </QueryClientProvider>
     )
   }
-  return { client, map, mapRef, layers, sources, wrapper }
+  function linePaint(id: string) {
+    return map.addLayer.mock.calls.find(([layer]) => layer.id === id)![0].paint!
+  }
+  return { client, map, mapRef, layers, sources, wrapper, linePaint }
 }
 
 describe('map page layers', () => {
+  it('narrows and brightens all five heatmap layers when zoomed out', () => {
+    const { mapRef, linePaint } = mapFixture()
+    addHeatmapLayers(mapRef.current!, buildHeatmapTileUrl('first'), '#123456')
+    for (const [id, width, blur, opacity] of [
+      ['heatmap-glow-outer', 16, 8, 0.1],
+      ['heatmap-glow-mid', 9, 4, 0.15],
+      ['heatmap-base', 4, 0, 0.28],
+      ['heatmap-bright', 2, 0, 0.2],
+      ['heatmap-hot', 1, 0, 0.12],
+    ] as const) {
+      const paint = linePaint(id)
+      expectZoomPaint('line-width', paint['line-width'], width * 0.75, width)
+      if (blur) expectZoomPaint('line-blur', paint['line-blur'], blur * 0.75, blur)
+      else expect(paint['line-blur']).toBe(0)
+      expectZoomPaint('line-opacity', paint['line-opacity'], opacity * 1.3, opacity)
+    }
+  })
+
+  it('caps track opacity at the low zoom stop before interpolating', () => {
+    expectZoomPaint('line-opacity', computeTracksOpacity(100, false).lineOpacity, 1, 1)
+    expectZoomPaint('line-opacity', computeTracksOpacity(90, false).lineOpacity, 1, 0.81)
+  })
+
+  it.each([
+    { percent: 30, normal: 0.09, dimmed: 0.08 },
+    { percent: 100, normal: 1, dimmed: 0.22 },
+  ])(
+    'keeps the same zoom curve on creation and highlight changes at $percent% opacity',
+    ({ percent, normal, dimmed }) => {
+      const { map, mapRef, wrapper, linePaint } = mapFixture()
+      const applyOrderRef = { current: vi.fn() }
+      const globalSportColors = {}
+      const { rerender } = renderHook(
+        ({ styleVersion, highlightedTrackIds }) => {
+          const { filters } = useMapFilters()
+          useActivityLayers({
+            mapRef,
+            applyOrderRef,
+            globalSportColors,
+            styleVersion,
+            highlightedTrackIds,
+            currentUserId: 'first',
+            viewMode: 'tracks',
+            filters: { ...filters, opacity: percent },
+          })
+        },
+        { wrapper, initialProps: { styleVersion: 1, highlightedTrackIds: [] as string[] } },
+      )
+
+      function checkCreatedLayers(opacity: number) {
+        const line = linePaint('heatmap-lines')
+        const glow = linePaint('heatmap-tracks-glow')
+        expectZoomPaint('line-width', line['line-width'], 1.5, 2)
+        expectZoomPaint('line-width', glow['line-width'], 3.75, 5)
+        expectZoomPaint('line-blur', glow['line-blur'], 1.5, 2)
+        expectZoomPaint('line-opacity', line['line-opacity'], Math.min(1, opacity * 1.3), opacity)
+        expectZoomPaint('line-opacity', glow['line-opacity'], opacity * 0.35 * 1.3, opacity * 0.35)
+        return [
+          ['heatmap-lines', 'line-opacity', line['line-opacity']],
+          ['heatmap-tracks-glow', 'line-opacity', glow['line-opacity']],
+        ]
+      }
+
+      const initial = checkCreatedLayers(normal)
+      expect(map.setPaintProperty.mock.calls).toEqual(initial)
+      map.setPaintProperty.mockClear()
+      rerender({ styleVersion: 1, highlightedTrackIds: ['track'] })
+      const dimming = map.setPaintProperty.mock.calls.slice()
+      expect(map.addSource).toHaveBeenCalledTimes(1)
+      map.setPaintProperty.mockClear()
+      map.addLayer.mockClear()
+      rerender({ styleVersion: 2, highlightedTrackIds: ['track'] })
+      expect(dimming).toEqual(checkCreatedLayers(dimmed))
+      expect(map.setPaintProperty.mock.calls).toEqual(dimming)
+      map.setPaintProperty.mockClear()
+      rerender({ styleVersion: 2, highlightedTrackIds: [] })
+      expect(map.setPaintProperty.mock.calls).toEqual(initial)
+    },
+  )
+
   it('waits for the style and user, carries filters to the next mode and avoids tile reloads on highlight', () => {
     const { map, mapRef, layers, sources, wrapper } = mapFixture()
     const applyOrderRef = { current: vi.fn() }
@@ -118,7 +224,6 @@ describe('map page layers', () => {
       highlightedTrackIds: ['track', 'other'],
       selection: { ...selected, showLocationTags: false },
     })
-    // Feature state only: a filter or data-driven paint change would parse every loaded tile again.
     const target = { source: 'heatmap', sourceLayer: 'heatmap_lines' }
     expect(map.addSource).toHaveBeenCalledWith(
       'heatmap',
@@ -130,16 +235,16 @@ describe('map page layers', () => {
     ])
     expect(map.addSource).toHaveBeenCalledTimes(1)
     expect(map.setFilter).not.toHaveBeenCalled()
-    expect(map.setPaintProperty.mock.calls.slice(-2)).toEqual([
-      ['heatmap-lines', 'line-opacity', expect.any(Number)],
-      ['heatmap-tracks-glow', 'line-opacity', expect.any(Number)],
-    ])
-    expect(map.setPaintProperty.mock.calls.every(([, , value]) => typeof value === 'number')).toBe(true)
+    const version = new URL(buildHeatmapTileUrl('first')).searchParams.get('_v')
+    expect(version).toBeTruthy()
+    expect(new URL(sources.get('heatmap')!.tiles![0]).searchParams.get('_v')).toBe(version)
+    expect(sources.get('heatmap')).toMatchObject({ maxzoom: 16 })
 
     rerender({ ...active, viewMode: 'heatmap', currentUserId: 'second' })
     expect(map.addSource).toHaveBeenCalledTimes(2)
     expect(layers.has('heatmap-lines')).toBe(false)
     expect(layers.has('heatmap-base')).toBe(true)
+    expect(sources.get('heatmap')).toMatchObject({ maxzoom: 16 })
     const url = new URL(sources.get('heatmap')!.tiles![0])
     expect(url.origin).toBe(window.location.origin)
     expect(Object.fromEntries(url.searchParams)).toMatchObject({
@@ -195,15 +300,10 @@ describe('map page layers', () => {
     for (const id of ['heatmap-track-highlight-halo', 'heatmap-track-highlight-line']) {
       const [spec] = map.addLayer.mock.calls.find(([layer]) => layer.id === id)!
       expect(spec).not.toHaveProperty('filter')
-      expect(JSON.stringify((spec as { paint?: unknown }).paint)).toContain('["feature-state","highlighted"]')
+      expect(JSON.stringify(spec.paint)).toContain('["feature-state","highlighted"]')
     }
     // One shared (default) layout keeps all tracks layers in one bucket per tile.
-    expect(map.addLayer.mock.calls.map(([layer]) => (layer as { layout?: unknown }).layout)).toEqual([
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-    ])
+    expect(map.addLayer.mock.calls.map(([layer]) => layer.layout)).toEqual([undefined, undefined, undefined, undefined])
 
     const target = { source: 'heatmap', sourceLayer: 'heatmap_lines' }
     rerender({ ...initialProps, highlightedTrackIds: ['one', 'two'] })
