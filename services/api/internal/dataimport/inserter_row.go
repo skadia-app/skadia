@@ -118,13 +118,7 @@ func (e *Engine) prepareRow(
 		out["deleted_at"] = nil
 	}
 
-	// 7. oauth_connections: sanitise sensitive fields.
-	if spec.Name == "oauth_connections" {
-		out["access_token"] = nil
-		out["refresh_token"] = nil
-		out["token_expiry"] = nil
-		out["status"] = "reconnection_required"
-	}
+	// 7. Table-specific overrides.
 	switch spec.Name {
 	case "activity_photos":
 		// Imported originals get a fresh local processing attempt. A previous

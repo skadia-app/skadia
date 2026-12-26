@@ -126,17 +126,11 @@ func TestProfileImportLeavesOutUnknownTimeZone(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Test 6: TestOAuthReconnect
-// ---------------------------------------------------------------------------
-
-// TestOAuthReconnect verifies that imported oauth_connections have their
-// access_token, refresh_token, and token_expiry nulled out.
-func TestOAuthReconnect(t *testing.T) {
+func TestOAuthConnectionFromArchiveWithObsoleteTokenColumns(t *testing.T) {
 	pool := testDB(t)
 	userID := createTestUser(t, pool)
 
-	connOldID := uuid.New().String()
+	providerID := uuid.NewString()
 
 	zipPath := buildExportZip(t, zipBuildOpts{
 		columns: map[string][]string{
@@ -147,10 +141,10 @@ func TestOAuthReconnect(t *testing.T) {
 		},
 		oauthConnections: []map[string]any{
 			{
-				"id":            connOldID,
+				"id":            uuid.NewString(),
 				"user_id":       uuid.New().String(),
 				"provider":      "strava",
-				"provider_id":   "strava-123",
+				"provider_id":   providerID,
 				"access_token":  "super_secret_token",
 				"refresh_token": "super_secret_refresh",
 				"token_expiry":  time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
@@ -168,23 +162,14 @@ func TestOAuthReconnect(t *testing.T) {
 		t.Fatalf("RunImport: %v", err)
 	}
 
-	// access_token and refresh_token must be NULL.
-	var accessToken, refreshToken *string
-	var tokenExpiry *time.Time
-	if err := pool.QueryRow(context.Background(),
-		"SELECT access_token, refresh_token, token_expiry FROM oauth_connections WHERE user_id = $1",
+	var gotProviderID string
+	if err := pool.QueryRow(t.Context(),
+		"SELECT provider_id FROM oauth_connections WHERE user_id = $1 AND provider = 'strava'",
 		userID,
-	).Scan(&accessToken, &refreshToken, &tokenExpiry); err != nil {
+	).Scan(&gotProviderID); err != nil {
 		t.Fatalf("select oauth_connection: %v", err)
 	}
-
-	if accessToken != nil {
-		t.Errorf("access_token should be NULL, got %q", *accessToken)
-	}
-	if refreshToken != nil {
-		t.Errorf("refresh_token should be NULL, got %q", *refreshToken)
-	}
-	if tokenExpiry != nil {
-		t.Errorf("token_expiry should be NULL, got %v", *tokenExpiry)
+	if gotProviderID != providerID {
+		t.Error("import changed the linked provider identity")
 	}
 }
