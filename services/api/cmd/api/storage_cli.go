@@ -31,8 +31,9 @@ func runMigrateStorageCLI(args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return flagExitCode(err)
 	}
-	if *workers > 16 {
-		fmt.Fprintf(os.Stderr, "migrate-storage: max 16 workers supported, got %d\n", *workers)
+	options := shadowfs.MigrationOptions{BatchSize: *batchSize, Workers: *workers, DryRun: *dryRun, CleanupSource: *cleanupSource}
+	if err := options.Validate(); err != nil {
+		fmt.Fprintf(os.Stderr, "migrate-storage: %v\n", err)
 		return 1
 	}
 	if *target == "" {
@@ -53,42 +54,15 @@ func runMigrateStorageCLI(args []string) int {
 	}
 	defer db.Close()
 
-	if err := shadowfs.CanonicalizeParentTypes(ctx, db.Pool); err != nil {
-		fmt.Fprintf(os.Stderr, "migrate-storage: canonicalize parent_type failed: %v\n", err)
+	check, err := storageCheckOptions(cfg)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "migrate-storage: %v\n", err)
 		return 1
 	}
-
-	backends := newStorageBackends(cfg)
-	// Determine source/target backends.
-	var srcBE, tgtBE shadowfs.StorageBackend
-	switch *target {
-	case "s3":
-		srcBE, tgtBE = backends.local, backends.s3
-	case "local":
-		srcBE, tgtBE = backends.s3, backends.local
-	}
-	if srcBE == nil {
-		fmt.Fprintf(os.Stderr, "migrate-storage: source backend not configured\n")
-		return 1
-	}
-	if tgtBE == nil {
-		fmt.Fprintf(os.Stderr, "migrate-storage: target backend not configured\n")
-		return 1
-	}
-
-	store := backends.store(db.Pool, cfg, *target, nil)
-	migrSettingsStore := settings.NewSettingsStore(db, cfg.Secrets, cfg.StorageBackend)
-
-	if err := shadowfs.RunMigrateStorage(
-		ctx, db.Pool,
-		srcBE, tgtBE, *target,
-		store.BucketFor,
-		cfg.LibraryBasePath,
-		shadowfs.NewSchemaRenderer(),
-		migrSettingsStore,
-		*dryRun, *batchSize, *workers, *cleanupSource,
-	); err != nil {
-		fmt.Fprintf(os.Stderr, "migrate-storage: FAILED: %v\n", err)
+	settingsStore := settings.NewSettingsStore(db, cfg.Secrets, cfg.StorageBackend)
+	store := newStorageBackends(cfg).store(db.Pool, cfg, *target, settingsStore)
+	if err := store.RunMigrateStorage(ctx, options, check); err != nil {
+		fmt.Fprintf(os.Stderr, "migrate-storage: aborted: %v\n", storageFailure(cfg, err, "retry migrate-storage"))
 		return 1
 	}
 	return 0

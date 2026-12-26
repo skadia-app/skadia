@@ -21,9 +21,9 @@ type storageLocation struct {
 
 type registryInventory map[storageLocation][]string
 
-func (u *UnifiedShadowFS) inventory(ctx context.Context) (registryInventory, error) {
+func (u *UnifiedShadowFS) inventory(ctx context.Context, onlyBackend string) (registryInventory, error) {
 	rows, err := u.pool.Query(ctx, `SELECT DISTINCT storage_backend, file_type
-		FROM user_files WHERE status <> 'purging'`)
+		FROM user_files WHERE status <> 'purging' AND ($1 = '' OR storage_backend = $1)`, onlyBackend)
 	if err != nil {
 		return nil, err
 	}

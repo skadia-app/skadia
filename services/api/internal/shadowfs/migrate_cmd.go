@@ -54,24 +54,45 @@ func (s migrateScope) arg() any {
 	return s.userID
 }
 
-// RunMigrateStorage is the entry point for the migrate-storage subcommand.
-// It migrates all user_files rows whose storage_backend differs from targetName
-// from source to target backend, verifying checksums after copy.
-func RunMigrateStorage(
-	ctx context.Context,
-	pool *pgxpool.Pool,
-	source, target StorageBackend,
-	targetName string,
-	bucketFn func(string) string,
-	basePath string,
-	renderer *SchemaRenderer,
-	store *settings.SettingsStore,
-	dryRun bool,
-	batchSize, workers int,
-	cleanupSource bool,
-) error {
-	return runMigrateStorage(ctx, pool, source, target, targetName, bucketFn, basePath,
-		renderer, store, dryRun, batchSize, workers, cleanupSource, migrateScope{})
+type MigrationOptions struct {
+	BatchSize, Workers    int
+	DryRun, CleanupSource bool
+}
+
+func (opts MigrationOptions) Validate() error {
+	switch {
+	case opts.BatchSize < 1:
+		return fmt.Errorf("-batch-size must be at least 1, got %d", opts.BatchSize)
+	case opts.Workers < 1:
+		return fmt.Errorf("-workers must be at least 1, got %d", opts.Workers)
+	case opts.Workers > 16:
+		return fmt.Errorf("max 16 workers supported, got %d", opts.Workers)
+	}
+	return nil
+}
+
+// RunMigrateStorage verifies the configured destination even on a dry run.
+// No registry repair, maintenance flag or copy may precede the check.
+func (u *UnifiedShadowFS) RunMigrateStorage(ctx context.Context, opts MigrationOptions, check StorageCheck) error {
+	if err := opts.Validate(); err != nil {
+		return err
+	}
+	target, name, err := u.targetBackend()
+	if err != nil {
+		return errors.New("target backend not configured")
+	}
+	source, err := u.backendFor(otherBackend(name))
+	if err != nil {
+		return errors.New("source backend not configured")
+	}
+	if err := u.checkStorage(ctx, check, name); err != nil {
+		return err
+	}
+	if err := CanonicalizeParentTypes(ctx, u.pool); err != nil {
+		return err
+	}
+	return runMigrateStorage(ctx, u.pool, source, target, name, u.bucketFor, u.basePath, u.renderer, u.settings,
+		opts.DryRun, opts.BatchSize, opts.Workers, opts.CleanupSource, migrateScope{})
 }
 
 func runMigrateStorage(
@@ -88,11 +109,7 @@ func runMigrateStorage(
 	cleanupSource bool,
 	scope migrateScope,
 ) error {
-	// Determine source backend name.
-	sourceName := "local"
-	if targetName == "local" {
-		sourceName = "s3"
-	}
+	sourceName := otherBackend(targetName)
 
 	if workers > 1 {
 		fmt.Fprintf(os.Stderr, "WARNING: running %d migration workers in parallel; ensure the source backend, target backend, and database can handle the load\n", workers)

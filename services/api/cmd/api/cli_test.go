@@ -15,6 +15,8 @@ func TestCommandExitCodesWithoutDatabase(t *testing.T) {
 	}{
 		{"migrate-storage", []string{"-help"}, 0},
 		{"migrate-storage", []string{"-target=unknown"}, 1},
+		{"migrate-storage", []string{"-target=s3", "-batch-size=0"}, 1},
+		{"migrate-storage", []string{"-target=local", "-workers=-1"}, 1},
 		{"repair-registry", nil, 1},
 		{"ensure-osm-indexes", []string{"-print-sql"}, 0},
 		{"ensure-osm-indexes", []string{"-unknown"}, 2},

@@ -166,22 +166,28 @@ func bucketFailure(err error) string {
 
 // CheckStorage checks bucket reachability before interpreting any object
 // misses. The write target gets the full budget before any secondary reads.
-func (u *UnifiedShadowFS) CheckStorage(parent context.Context, opts StorageCheck) error {
+func (u *UnifiedShadowFS) CheckStorage(ctx context.Context, opts StorageCheck) error {
+	return u.checkStorage(ctx, opts, "")
+}
+
+// Both migration directions need S3 connectivity. Only the destination
+// participates in sampling and an empty destination is allowed.
+func (u *UnifiedShadowFS) checkStorage(parent context.Context, opts StorageCheck, onlyBackend string) error {
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	target := u.target.Load().(string)
-	if target == "s3" {
+	if target == "s3" || onlyBackend != "" {
 		if err := u.checkBuckets(ctx); err != nil {
 			return err
 		}
 	}
-	inventory, err := u.inventory(ctx)
+	inventory, err := u.inventory(ctx, onlyBackend)
 	if err != nil {
 		return registryUnavailable()
 	}
 	if opts.unmigrated(inventory, target) {
 		// Confirm that the last record did not move between locations.
-		inventory, err = u.inventory(ctx)
+		inventory, err = u.inventory(ctx, onlyBackend)
 		if err != nil {
 			return registryUnavailable()
 		}
@@ -303,7 +309,7 @@ func (u *UnifiedShadowFS) checkSample(ctx context.Context, be StorageBackend, lo
 		if counts.older > 0 || attempt == 1 {
 			return counts, nil
 		}
-		inventory, err := u.inventory(ctx)
+		inventory, err := u.inventory(ctx, loc.backend)
 		if err != nil {
 			return sampleCounts{}, err
 		}
