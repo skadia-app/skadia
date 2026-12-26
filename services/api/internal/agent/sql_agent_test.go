@@ -113,6 +113,11 @@ func TestSQLDiagnostic(t *testing.T) {
 		{ValidateSQL("SELECT * FROM users"), "sql_source", true},
 		{ValidateSQL("SELECT * FROM information_schema.columns"), "sql_catalog", true},
 		{ValidateSQL("SELECT * FROM pg_catalog.pg_tables"), "sql_catalog", true},
+		{ValidateSQL("SELECT * FROM _timescaledb_internal.activities"), "sql_catalog", true},
+		{ValidateSQL(`SELECT * FROM "_TiMeScAlEdB_Catalog"."activities"`), "sql_catalog", true},
+		{ValidateSQL("WITH x AS (SELECT * FROM _timescaledb_config.activities) SELECT * FROM x"), "sql_catalog", true},
+		{ValidateSQL("SELECT _timescaledb_functions.example()"), "sql_catalog", true},
+		{ValidateSQL("SELECT * FROM _timescaledb_cache.activities"), "sql_catalog", true},
 		{ValidateSQL("SELECT 1;"), "sql_statement", true},
 		{ValidateSQL("SELECT 1; SELECT 2"), "sql_statement", true},
 		{ValidateSQL("SELECT (1"), "sql_statement", true},
@@ -451,43 +456,7 @@ func TestSQLAgentRolePrivilegesMatchWhitelistAndRLS(t *testing.T) {
 
 	// 1. Verify skadia_sql_agent SELECT privileges across all non-extension
 	// tables in public match TableWhitelist 1:1 (0 extra, 0 missing).
-	rows, err := db.Pool.Query(ctx, `
-		SELECT c.relname, c.relrowsecurity
-		FROM pg_class c
-		JOIN pg_namespace n ON n.oid = c.relnamespace
-		WHERE n.nspname = 'public'
-		  AND c.relkind IN ('r', 'p')
-		  AND NOT EXISTS (
-			  SELECT 1 FROM pg_depend d
-			  WHERE d.objid = c.oid AND d.deptype = 'e'
-		  )
-		ORDER BY c.relname
-	`)
-	if err != nil {
-		t.Fatalf("query public tables: %v", err)
-	}
-	defer rows.Close()
-
-	grantedTables := map[string]bool{}
-	rlsEnabled := map[string]bool{}
-	for rows.Next() {
-		var name string
-		var hasRLS bool
-		if err := rows.Scan(&name, &hasRLS); err != nil {
-			t.Fatalf("scan table row: %v", err)
-		}
-		var hasSelect bool
-		if err := db.Pool.QueryRow(ctx, `SELECT has_table_privilege(public.skadia_db_role('skadia_sql_agent'), $1, 'SELECT')`, "public."+name).Scan(&hasSelect); err != nil {
-			t.Fatalf("check has_table_privilege on %s: %v", name, err)
-		}
-		if hasSelect {
-			grantedTables[name] = true
-		}
-		rlsEnabled[name] = hasRLS
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("iterate public tables: %v", err)
-	}
+	grantedTables, rlsEnabled := testdb.ReaderGrants(t, db.Pool, "skadia_sql_agent")
 
 	var extra, missing []string
 	for tbl := range grantedTables {

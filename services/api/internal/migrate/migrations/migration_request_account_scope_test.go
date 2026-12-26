@@ -190,9 +190,23 @@ func TestMigration_RequestAccountScope_UpgradeWithExistingRows(t *testing.T) {
 	_, first := migrationSQLFilesByTopic(t, chain[0])
 	requestAccountScopeExec(t, tx, first)
 	a, b := requestAccountScopeAccounts(t, tx)
+	for _, account := range []string{a, b} {
+		testdb.SeedSeries(t, tx, account, "2037-01-03")
+	}
+	requestAccountScopeExec(t, tx, "SET CONSTRAINTS ALL IMMEDIATE")
 	var firstInstalled string
 	for _, topic := range chain {
-		up, _ := migrationSQLFilesByTopic(t, topic)
+		up, down := migrationSQLFilesByTopic(t, topic)
+		if topic == seriesTopic {
+			checkSeriesRequestReads(t, tx, a, b, a)
+			requestAccountScopeExec(t, tx, up)
+			testdb.CheckSeriesGrants(t, tx)
+			requestAccountScopeExec(t, tx, down)
+			if got := requestChunkRights(t, tx, []string{"segment_efforts"}); len(got) > 0 {
+				t.Fatalf("unexpected request grants after rollback: %v", got)
+			}
+			checkSeriesRequestReads(t, tx, a, b, a)
+		}
 		requestAccountScopeExec(t, tx, up)
 		if topic == chain[0] {
 			if err := tx.QueryRow(t.Context(), `SELECT prosrc FROM pg_proc
@@ -201,6 +215,8 @@ func TestMigration_RequestAccountScope_UpgradeWithExistingRows(t *testing.T) {
 			}
 		}
 	}
+	testdb.CheckSeriesGrants(t, tx)
+	checkSeriesRequestReads(t, tx, a, b, a)
 	requestAccountScopeReads(t, tx, a, b, a)
 	var gaps int
 	if err := tx.QueryRow(t.Context(), `SELECT count(*) FROM public.skadia_request_rule_gaps()`).Scan(&gaps); err != nil || gaps != 0 {

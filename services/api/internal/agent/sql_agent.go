@@ -12,7 +12,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 )
 
-var sqlCatalogNames = regexp.MustCompile(`(?i)\b(pg_catalog|pg_stat|information_schema)\b`)
+var sqlCatalogNames = regexp.MustCompile(`(?i)\b(pg_catalog|pg_stat|information_schema|_timescaledb_[a-z0-9_]+)\b`)
 var sqlBlocklist = regexp.MustCompile(`(?i)\b(pg_read_file|lo_import|COPY|DO\s+\$|pg_sleep|set\s+role|set\s+session)\b`)
 var sqlPlaceholder = regexp.MustCompile(`\$\d+`)
 var sqlUserIDFilter = regexp.MustCompile(`(?i)\buser_id\s*=`)

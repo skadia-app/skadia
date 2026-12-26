@@ -99,6 +99,14 @@ func TestBootstrapRollbackRestoresOriginalConnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	seriesPaths, err := filepath.Glob("migrations/*_time_series_read_grants.down.sql")
+	if err != nil || len(seriesPaths) != 1 {
+		t.Fatalf("find time series grants down migration: %v, %v", seriesPaths, err)
+	}
+	seriesDown, err := os.ReadFile(seriesPaths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
 	areaDownPaths, err := filepath.Glob("migrations/*_sql_agent_data_areas.down.sql")
 	if err != nil || len(areaDownPaths) != 1 {
 		t.Fatalf("find SQL agent data areas down migration: %v, %v", areaDownPaths, err)
@@ -120,6 +128,10 @@ func TestBootstrapRollbackRestoresOriginalConnect(t *testing.T) {
 		}
 		defer tx.Rollback(ctx)
 		testdb.LockForRoleReplay(ctx, t, tx)
+		// The historical transfer expects table grants.
+		if _, err := tx.Exec(ctx, string(seriesDown)); err != nil {
+			t.Fatalf("roll back time series grants: %v", err)
+		}
 		// The data area policies call the role naming function.
 		if _, err := tx.Exec(ctx, string(areaDown)); err != nil {
 			t.Fatalf("roll back SQL agent data areas: %v", err)

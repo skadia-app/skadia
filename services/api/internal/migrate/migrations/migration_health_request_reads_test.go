@@ -89,6 +89,7 @@ func healthRequestFixture(t *testing.T, down string) (pgx.Tx, [2]string, string)
 	})
 	// The ordinary test runner installs the branch tip. Restore pre-topic
 	// state in this transaction only, never on a shared/live database.
+	rollBackLaterRequestMigrations(t, tx, healthRequestTopic)
 	healthRequestExec(t, tx, down)
 	healthRequestExec(t, tx, "SET LOCAL TIME ZONE 'UTC'")
 	healthRequestAssertStock(t, tx)
