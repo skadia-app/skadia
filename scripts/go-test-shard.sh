@@ -19,8 +19,11 @@
 # does not, so every test runs in exactly one part, also one added later,
 # and it changes its part only when it is renamed.
 #
-# The other packages are split in two halves by their position in
-# `go list`. The migrations package is left out: it has its own job.
+# The other packages are split in two halves of about the same run time:
+# the packages listed in rest_seconds first, longest first, then all others,
+# each to the half with less time so far. A new or removed package without an
+# entry moves only packages that take no time worth mentioning. The
+# migrations package is left out: it has its own job.
 # Every package of services/api except that one lands in exactly one shard
 # of each workflow.
 
@@ -28,10 +31,36 @@ set -euo pipefail
 
 # Tests of the package matching the expression run in part 1. The
 # handler expression halves the run time of the package, whose slowest
-# tests start with V; the database expression halves the number of tests.
+# tests start with F and S; the database expression halves the number of
+# tests.
 # Change them when the run times of the two parts drift apart.
-handler_split='^Test[A-FV]'
+handler_split='^Test[A-FTV]'
 database_split='^Test[A-K]'
+
+# Seconds in the test workflow of the other packages that take five or more,
+# longest first. A package without an entry counts as one second. Update the
+# numbers when the run times of the two halves drift apart.
+rest_seconds='
+internal/importer 155
+internal/strava 67
+internal/dataimport 42
+cmd/api 40
+internal/garmin 36
+internal/osm 34
+internal/agent/eval 33
+internal/auth 21
+internal/agent/tools 20
+internal/enrichment 19
+internal/migrate 18
+internal/geodata 17
+internal/agent/llmstate 16
+internal/shadowfs 16
+internal/enrichment/geocoding 15
+internal/tasks 15
+internal/workshop 15
+internal/valuecheck 8
+internal/automation 7
+'
 
 usage() {
     echo "usage: $0 [--test-flags] <handler[-1|-2]|database[-1|-2]|rest-1|rest-2>" >&2
@@ -76,32 +105,64 @@ if [ "$test_flags" -eq 1 ]; then
 fi
 
 cd "$(dirname "$0")/../services/api"
-internal="$(go list -m)/internal"
+module="$(go list -m)"
 # Assigned first, so a failing `go list` stops the script.
 list="$(go list ./...)"
 
-rest=0
-count=0
+rest=()
+selected=()
 while IFS= read -r pkg; do
     case "$pkg" in
-        "$internal/migrate/migrations") continue ;;
-        "$internal/handler") group=handler ;;
-        "$internal/database") group=database ;;
-        *)
-            group="rest-$((rest % 2 + 1))"
-            rest=$((rest + 1))
+        "$module/internal/migrate/migrations") ;;
+        "$module/internal/handler")
+            if [ "$packages" = handler ]; then selected+=("$pkg"); fi
             ;;
+        "$module/internal/database")
+            if [ "$packages" = database ]; then selected+=("$pkg"); fi
+            ;;
+        *) rest+=("$pkg") ;;
     esac
-    if [ "$group" = "$packages" ]; then
-        printf '%s\n' "$pkg"
-        count=$((count + 1))
-    fi
 done <<<"$list"
 
-if [ "$count" -eq 0 ]; then
+# Sets half[<package>] to 1 or 2 for every package in rest.
+declare -A half=()
+split_rest() {
+    local pkg name seconds total1=0 total2=0
+    local -A present=()
+    for pkg in "${rest[@]}"; do present["$pkg"]=1; done
+    assign() {
+        if [ "$total1" -le "$total2" ]; then
+            half["$1"]=1
+            total1=$((total1 + $2))
+        else
+            half["$1"]=2
+            total2=$((total2 + $2))
+        fi
+    }
+    while read -r name seconds; do
+        if [ -n "$name" ] && [ -n "${present["$module/$name"]:-}" ]; then
+            assign "$module/$name" "$seconds"
+        fi
+    done <<<"$rest_seconds"
+    for pkg in "${rest[@]}"; do
+        if [ -z "${half["$pkg"]:-}" ]; then assign "$pkg" 1; fi
+    done
+}
+
+case "$packages" in
+    rest-*)
+        split_rest
+        for pkg in "${rest[@]}"; do
+            if [ "rest-${half["$pkg"]}" = "$packages" ]; then selected+=("$pkg"); fi
+        done
+        ;;
+esac
+
+if [ "${#selected[@]}" -eq 0 ]; then
     if [ -n "${GITHUB_ACTIONS:-}" ]; then
         echo "::error::go-test-shard: no packages for shard $shard"
     fi
     echo "go-test-shard: no packages for shard $shard" >&2
     exit 1
 fi
+printf '%s\n' "${selected[@]}"
