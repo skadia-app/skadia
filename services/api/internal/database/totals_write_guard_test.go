@@ -85,7 +85,7 @@ var totalsWriterExceptions = []totalsWriterException{
 	{"internal/database/activity_parser_metrics.go", "buildParserMetricsSQL",
 		"dynamic SET list of parser metrics; its literal Set/SetExpr columns are scanned"},
 	{"internal/database/rule_changes.go", "applyRuleActivityChangeTx",
-		"column from rules.AllowedSetFieldBoolColumns (boolean activity flags only); TestRuleBoolColumnsExcludeGovernedTotals"},
+		"boolean activity flags from rules.AllowedSetFieldBoolColumns or model.CountingColumn; TestRuleBoolColumnsExcludeGovernedTotals"},
 	{"internal/database/tags_modifiers.go", "applyModifierFlagToActivities",
 		"column from the modifier registry (boolean modifier flags only)"},
 	{"internal/database/tags_merge.go", "mergeTagActivitiesTx",

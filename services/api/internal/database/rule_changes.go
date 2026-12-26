@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -142,6 +143,11 @@ func (db *DB) ApplyRuleChangeWithOptions(ctx context.Context, userID, activityID
 // applyRuleActivityChangeTx writes a rule change other than gear_id to the
 // user's activity in tx and reports whether any row actually changed.
 func applyRuleActivityChangeTx(ctx context.Context, tx pgx.Tx, userID, activityID, field string, value any, opts RuleChangeOptions) (bool, error) {
+	if excluded, ok := value.(bool); ok {
+		if c, legacy := rules.LegacyCountingChange(field, excluded); legacy {
+			field, value = "counting", c
+		}
+	}
 	switch field {
 	case "add_tag":
 		tagID, ok := value.(string)
@@ -160,7 +166,74 @@ func applyRuleActivityChangeTx(ctx context.Context, tx pgx.Tx, userID, activityI
 			`UPDATE activities SET visibility = $1 WHERE id = $2 AND user_id = $3 AND visibility IS DISTINCT FROM $1`,
 			value, activityID, userID)
 		return ct.RowsAffected() > 0, err
-	case "sport_type":
+	case "sport_type", "sport_tuple":
+		return applyRuleSportChangeTx(ctx, tx, userID, activityID, field, value)
+	case "sub_type":
+		ct, err := tx.Exec(ctx,
+			`UPDATE activities SET sub_type = $1 WHERE id = $2 AND user_id = $3 AND sub_type IS DISTINCT FROM $1`,
+			value, activityID, userID)
+		return ct.RowsAffected() > 0, err
+	case "intensity":
+		ct, err := tx.Exec(ctx,
+			`UPDATE activities SET intensity = $1 WHERE id = $2 AND user_id = $3 AND intensity IS DISTINCT FROM $1`,
+			value, activityID, userID)
+		return ct.RowsAffected() > 0, err
+	case "counting":
+		c, ok := value.(rules.CountingChange)
+		fields := c.Fields()
+		if !ok || len(fields) == 0 {
+			return false, errors.New("counting requires a nonempty counting change")
+		}
+		sets, changed := ruleCountingClauses(fields)
+		ct, err := tx.Exec(ctx,
+			`UPDATE activities SET `+sets+`
+			 WHERE id = $2 AND user_id = $3 AND (`+changed+`)`,
+			fields[0].Value, activityID, userID)
+		return ct.RowsAffected() > 0, err
+	case "is_indoor", "is_electric", "is_virtual", "is_commute", "is_round_trip", "hide_map":
+		if _, allowed := rules.AllowedSetFieldBoolColumns[field]; !allowed {
+			return false, fmt.Errorf("%s rule change: column is not writable by rules", field)
+		}
+		b, ok := value.(bool)
+		if !ok {
+			return false, fmt.Errorf("%s rule change: value must be a bool, got %T", field, value)
+		}
+		if field == "is_virtual" && b {
+			ct, err := tx.Exec(ctx,
+				`UPDATE activities SET is_virtual = true, exclude_from_heatmap = true
+				 WHERE id = $1 AND user_id = $2
+				   AND (is_virtual IS DISTINCT FROM true OR exclude_from_heatmap IS DISTINCT FROM true)`,
+				activityID, userID)
+			return ct.RowsAffected() > 0, err
+		}
+		col := pgx.Identifier{field}.Sanitize()
+		ct, err := tx.Exec(ctx,
+			`UPDATE activities SET `+col+` = $1 WHERE id = $2 AND user_id = $3 AND `+col+` IS DISTINCT FROM $1`,
+			b, activityID, userID)
+		return ct.RowsAffected() > 0, err
+	default:
+		return false, fmt.Errorf("unknown field: %s", field)
+	}
+}
+
+func ruleCountingClauses(fields []rules.ActivityChange) (string, string) {
+	// All selected areas share one value. Protect virtual recordings
+	// within the heatmap expression, leaving the other areas writable.
+	var sets, changed []string
+	for _, change := range fields {
+		col := pgx.Identifier{change.Field}.Sanitize()
+		expr := "$1::boolean"
+		if change.Field == "exclude_from_heatmap" {
+			expr = "($1::boolean OR COALESCE(is_virtual, false))"
+		}
+		sets = append(sets, col+" = "+expr)
+		changed = append(changed, col+" IS DISTINCT FROM "+expr)
+	}
+	return strings.Join(sets, ", "), strings.Join(changed, " OR ")
+}
+
+func applyRuleSportChangeTx(ctx context.Context, tx pgx.Tx, userID, activityID, field string, value any) (bool, error) {
+	if field == "sport_type" {
 		rawSportType, ok := value.(string)
 		if !ok {
 			return false, fmt.Errorf("sport_type value must be a string")
@@ -178,67 +251,23 @@ func applyRuleActivityChangeTx(ctx context.Context, tx pgx.Tx, userID, activityI
 			`UPDATE activities SET sport_type = $1, sub_type = NULL WHERE id = $2 AND user_id = $3 AND (sport_type IS DISTINCT FROM $1 OR sub_type IS NOT NULL)`,
 			tuple.SportType, activityID, userID)
 		return ct.RowsAffected() > 0, err
-	case "sub_type":
-		ct, err := tx.Exec(ctx,
-			`UPDATE activities SET sub_type = $1 WHERE id = $2 AND user_id = $3 AND sub_type IS DISTINCT FROM $1`,
-			value, activityID, userID)
-		return ct.RowsAffected() > 0, err
-	case "sport_tuple":
-		tuple, ok := value.(rules.SportTupleChange)
-		if !ok {
-			return false, fmt.Errorf("sport_tuple value must be a SportTupleChange")
-		}
-		isManual, found, err := ruleSportTypeIsManual(ctx, tx, userID, activityID)
-		if err != nil || !found || isManual {
-			return false, err
-		}
-		normalized, _, err := sport.NormalizeSelectableSportTuple(tuple.SportType, tuple.SubType)
-		if err != nil {
-			return false, err
-		}
-		ct, err := tx.Exec(ctx,
-			`UPDATE activities SET sport_type = $1, sub_type = NULLIF($2, '') WHERE id = $3 AND user_id = $4 AND (sport_type IS DISTINCT FROM $1 OR sub_type IS DISTINCT FROM NULLIF($2, ''))`,
-			normalized.SportType, normalized.SubType, activityID, userID)
-		return ct.RowsAffected() > 0, err
-	case "intensity":
-		ct, err := tx.Exec(ctx,
-			`UPDATE activities SET intensity = $1 WHERE id = $2 AND user_id = $3 AND intensity IS DISTINCT FROM $1`,
-			value, activityID, userID)
-		return ct.RowsAffected() > 0, err
-	case "is_indoor", "is_electric", "is_virtual", "is_commute", "is_round_trip",
-		"exclude_from_stats", "exclude_from_heatmap", "hide_map":
-		if _, allowed := rules.AllowedSetFieldBoolColumns[field]; !allowed {
-			return false, fmt.Errorf("%s rule change: column is not writable by rules", field)
-		}
-		b, ok := value.(bool)
-		if !ok {
-			return false, fmt.Errorf("%s rule change: value must be a bool, got %T", field, value)
-		}
-		if field == "is_virtual" && b {
-			ct, err := tx.Exec(ctx,
-				`UPDATE activities SET is_virtual = true, exclude_from_heatmap = true
-				 WHERE id = $1 AND user_id = $2
-				   AND (is_virtual IS DISTINCT FROM true OR exclude_from_heatmap IS DISTINCT FROM true)`,
-				activityID, userID)
-			return ct.RowsAffected() > 0, err
-		}
-		if field == "exclude_from_heatmap" && !b {
-			ct, err := tx.Exec(ctx,
-				`UPDATE activities SET exclude_from_heatmap = false
-				 WHERE id = $1 AND user_id = $2
-				   AND exclude_from_heatmap IS DISTINCT FROM false
-				   AND NOT COALESCE(is_virtual, false)`,
-				activityID, userID)
-			return ct.RowsAffected() > 0, err
-		}
-		col := pgx.Identifier{field}.Sanitize()
-		ct, err := tx.Exec(ctx,
-			`UPDATE activities SET `+col+` = $1 WHERE id = $2 AND user_id = $3 AND `+col+` IS DISTINCT FROM $1`,
-			b, activityID, userID)
-		return ct.RowsAffected() > 0, err
-	default:
-		return false, fmt.Errorf("unknown field: %s", field)
 	}
+	tuple, ok := value.(rules.SportTupleChange)
+	if !ok {
+		return false, fmt.Errorf("sport_tuple value must be a SportTupleChange")
+	}
+	isManual, found, err := ruleSportTypeIsManual(ctx, tx, userID, activityID)
+	if err != nil || !found || isManual {
+		return false, err
+	}
+	normalized, _, err := sport.NormalizeSelectableSportTuple(tuple.SportType, tuple.SubType)
+	if err != nil {
+		return false, err
+	}
+	ct, err := tx.Exec(ctx,
+		`UPDATE activities SET sport_type = $1, sub_type = NULLIF($2, '') WHERE id = $3 AND user_id = $4 AND (sport_type IS DISTINCT FROM $1 OR sub_type IS DISTINCT FROM NULLIF($2, ''))`,
+		normalized.SportType, normalized.SubType, activityID, userID)
+	return ct.RowsAffected() > 0, err
 }
 
 // RuleSportTypeProtected applies to the sport at the time of the write.

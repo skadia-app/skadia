@@ -40,6 +40,9 @@ export interface RuleActionDefinition {
   external: boolean
 }
 
+export const COUNTING_AREAS = ['totals', 'load', 'records', 'segments', 'places', 'heatmap', 'gear'] as const
+export const LEGACY_STATS_AREAS = ['totals', 'load', 'records', 'segments', 'places'] as const
+
 export const RULE_SET_FIELD_COLUMNS: readonly string[] = [
   'exclude_from_heatmap',
   'exclude_from_stats',
@@ -3715,6 +3718,14 @@ export const RULE_ACTIONS: readonly RuleActionDefinition[] = [
     action: 'set_field',
     label: 'set_field',
     params: ['field', 'value'],
+    triggers: ['on_import', 'on_enrichment_complete', 'on_manual_apply'],
+    reference: '',
+    external: false,
+  },
+  {
+    action: 'set_counting',
+    label: 'set_counting',
+    params: ['areas', 'counts'],
     triggers: ['on_import', 'on_enrichment_complete', 'on_manual_apply'],
     reference: '',
     external: false,

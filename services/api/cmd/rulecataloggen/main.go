@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/rules"
 )
 
@@ -94,6 +95,10 @@ func generate() []byte {
 	}
 	list := func(key string, values []string) { array("    "+key+": ", values, "    "); b.WriteString(",\n") }
 	b.WriteString(header)
+	array("export const COUNTING_AREAS = ", model.CountingAreas[:], "")
+	b.WriteString(" as const\n")
+	array("export const LEGACY_STATS_AREAS = ", model.LegacyStatsAreas, "")
+	b.WriteString(" as const\n\n")
 	array("export const RULE_SET_FIELD_COLUMNS: readonly string[] = ", slices.Sorted(maps.Keys(rules.AllowedSetFieldBoolColumns)), "")
 	b.WriteString("\n\nexport const RULE_FIELDS: readonly RuleField[] = [\n")
 	for _, f := range rules.Fields {

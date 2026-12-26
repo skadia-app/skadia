@@ -42,7 +42,12 @@ func (e previewEffect) hit(ruleName string, userTags map[string]tagInfo) map[str
 		}
 	}
 	hit := map[string]any{"rule_name": ruleName, "action": label, "suppressed": !e.Executable}
-	if e.Type == "retraction" && e.Action == "set_field" {
+	if area, ok := strings.CutPrefix(e.Target, "exclude_from_"); ok && model.CountingColumn(area) != "" {
+		hit["area"] = area
+		if e.Type == "retraction" {
+			hit["retracted_field"] = e.Target
+		}
+	} else if e.Type == "retraction" && e.Action == "set_field" {
 		if _, ok := systemRuleRetractionDefault(e.Target); ok {
 			hit["retracted_field"] = e.Target
 		}
@@ -198,12 +203,16 @@ func (g *RuleEvalState) state(r model.AutomationRule, d rules.Decision, input ma
 		}
 		add("retraction", "remove_tag", "tag", reason, id)
 		for _, a := range spec.Actions {
-			if field, v, ok := systemRuleRetractionField(a); ok {
-				why := g.fieldReason(field, v)
+			write, ok := systemRuleRetraction(a)
+			if !ok {
+				continue
+			}
+			for _, change := range write.Fields() {
+				why := g.fieldReason(change.Field, change.Value)
 				if g.assigned[id] == "manual" {
 					why = "manual_assignment"
 				}
-				add("retraction", "set_field", field, why, v)
+				add("retraction", a["action"].(string), change.Field, why, change.Value)
 			}
 		}
 	}
@@ -213,72 +222,78 @@ func (g *RuleEvalState) state(r model.AutomationRule, d rules.Decision, input ma
 			add("action", a.Action, "activity", "invalid_params", nil)
 			continue
 		}
-		change := changes[0]
-		target, reason := change.Field, d.Suppressed[i]
-		if reason != "" {
-			reason = "external_suppressed"
+		for _, change := range changes {
+			target, reason, value := g.previewChange(change, d.Suppressed[i], input)
+			add("action", a.Action, target, reason, value)
 		}
-		value := change.Value
-		switch change.Field {
-		case "add_tag", "remove_tag":
-			target = "tag"
-			id, _ := value.(string)
-			id = strings.ToLower(strings.TrimSpace(id))
-			value = id
-			tag, ok := g.lookup.tags[id]
-			sportType, _ := g.values["sport_type"].(string)
-			isVirtual, _ := g.values["is_virtual"].(bool)
-			allowed, modReason := tags.ModifierTagActionAllowed(change.Field, tag.system, tag.systemCode, tags.ModifierActivityState{
-				SportType: sportType,
-				IsVirtual: isVirtual,
-			})
-			switch {
-			case !ok:
-				reason = "missing_target"
-			case !allowed:
-				reason = modReason
-			case (change.Field == "add_tag") == (g.assigned[id] != ""):
-				reason = "unchanged"
-			case change.Field == "add_tag" && !g.overrideTagRemovals && slices.Contains(g.removed, id):
-				reason = "removed_by_user"
-			}
-		case "gear_id":
-			target = "gear"
-			id, _ := value.(string)
-			if block, exists := g.gearBlocks[strings.ToLower(id)]; !exists {
-				reason = string(database.GearMissing)
-			} else if block != "" {
-				reason = string(block)
-			} else if g.gearProtected {
-				reason = "manual_assignment"
-			} else if g.values["gear_id"] == value {
-				reason = "unchanged"
-			} else if slices.Contains(g.gearKept, strings.ToLower(id)) {
-				reason = "gear_assigned"
-			}
-		case "set_name_template", "prepend_title", "append_title", "set_description":
-			field, edit := renderTextChange(change, input, g.templateOptions)
-			target = field
-			current, _ := g.values[target].(string)
-			value, reason = edit.Resolve(change.Field, current, g.titleManual)
-		case "sport_tuple":
-			sportType, _ := g.values["sport_type"].(string)
-			if database.RuleSportTypeProtected(g.sportManual, sportType, g.values["is_multisport_child"] == true) {
-				reason = "manual_assignment"
-			} else if tuple, ok := value.(rules.SportTupleChange); ok {
-				sub, _ := g.values["sub_type"].(string)
-				if g.values["sport_type"] == tuple.SportType && sub == tuple.SubType {
-					reason = "unchanged"
-				}
-			}
-		default:
-			if reason == "" {
-				reason = g.fieldReason(change.Field, value)
-			}
-		}
-		add("action", a.Action, target, reason, value)
 	}
 	return s
+}
+
+func (g *RuleEvalState) previewChange(change rules.ActivityChange, reason string, input map[string]any) (string, string, any) {
+	target := change.Field
+	if reason != "" {
+		reason = "external_suppressed"
+	}
+	value := change.Value
+	switch change.Field {
+	case "add_tag", "remove_tag":
+		target = "tag"
+		id, _ := value.(string)
+		id = strings.ToLower(strings.TrimSpace(id))
+		value = id
+		tag, ok := g.lookup.tags[id]
+		sportType, _ := g.values["sport_type"].(string)
+		isVirtual, _ := g.values["is_virtual"].(bool)
+		allowed, modReason := tags.ModifierTagActionAllowed(change.Field, tag.system, tag.systemCode, tags.ModifierActivityState{
+			SportType: sportType,
+			IsVirtual: isVirtual,
+		})
+		switch {
+		case !ok:
+			reason = "missing_target"
+		case !allowed:
+			reason = modReason
+		case (change.Field == "add_tag") == (g.assigned[id] != ""):
+			reason = "unchanged"
+		case change.Field == "add_tag" && !g.overrideTagRemovals && slices.Contains(g.removed, id):
+			reason = "removed_by_user"
+		}
+	case "gear_id":
+		target = "gear"
+		id, _ := value.(string)
+		if block, exists := g.gearBlocks[strings.ToLower(id)]; !exists {
+			reason = string(database.GearMissing)
+		} else if block != "" {
+			reason = string(block)
+		} else if g.gearProtected {
+			reason = "manual_assignment"
+		} else if g.values["gear_id"] == value {
+			reason = "unchanged"
+		} else if slices.Contains(g.gearKept, strings.ToLower(id)) {
+			reason = "gear_assigned"
+		}
+	case "set_name_template", "prepend_title", "append_title", "set_description":
+		field, edit := renderTextChange(change, input, g.templateOptions)
+		target = field
+		current, _ := g.values[target].(string)
+		value, reason = edit.Resolve(change.Field, current, g.titleManual)
+	case "sport_tuple":
+		sportType, _ := g.values["sport_type"].(string)
+		if database.RuleSportTypeProtected(g.sportManual, sportType, g.values["is_multisport_child"] == true) {
+			reason = "manual_assignment"
+		} else if tuple, ok := value.(rules.SportTupleChange); ok {
+			sub, _ := g.values["sub_type"].(string)
+			if g.values["sport_type"] == tuple.SportType && sub == tuple.SubType {
+				reason = "unchanged"
+			}
+		}
+	default:
+		if reason == "" {
+			reason = g.fieldReason(change.Field, value)
+		}
+	}
+	return target, reason, value
 }
 
 func uncertainEfforts(r model.AutomationRule, input map[string]any) bool {
