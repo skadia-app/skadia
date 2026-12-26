@@ -1131,6 +1131,23 @@ describe('Workshop care view with an earlier reminder', () => {
     expect(dialog().getByRole('checkbox', { name: 'Beginn ist noch unbekannt' })).not.toBeChecked()
   })
 
+  it('keeps an event-derived start open on rename but records a deliberate start', () => {
+    const derived = { ...old, unknownStart: false }
+    const rows = [{ ...row, care: { ...care, definitions: [derived] } }]
+    render(<WorkshopMaintenance {...props} rows={rows} />)
+    fireEvent.click(button('Bearbeiten'))
+    enter('Name der Aufgabe', 'Kette tauschen')
+    fireEvent.click(button('Änderungen prüfen'))
+    expect(onReview.mock.lastCall?.[0][0].data).toMatchObject({
+      service: { task: { start, unknownStart: true }, legacy: { id: 'worn' } },
+    })
+    enterStart()
+    fireEvent.click(button('Änderungen prüfen'))
+    expect(onReview.mock.lastCall?.[0][0].data).toMatchObject({
+      service: { task: { start: enteredStart, startStated: true, unknownStart: undefined } },
+    })
+  })
+
   it('leaves the start open when another field of the task is changed', () => {
     render(<WorkshopMaintenance {...props} rows={[oldRow]} />)
     fireEvent.click(within(careItem(old.id) as HTMLElement).getByRole('button', { name: 'Bearbeiten' }))

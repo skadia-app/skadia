@@ -396,3 +396,39 @@ func TestServiceRenameKeepsImportedCompletion(t *testing.T) {
 		t.Fatalf("cancelling later work lost the original completion: %+v", a)
 	}
 }
+
+func TestServiceRenameDoesNotPinCancelledWork(t *testing.T) {
+	part := Target{PartTarget, "chain"}
+	legacy := LegacyServices{Intervals: []LegacyServiceInterval{
+		{ID: "check", PartID: part.ID, Name: "Check", Metric: Uses, Limit: 5, Recurring: new(true)},
+	}}
+	task := serviceLedgerFor(t, nil, legacy).Tasks[0]
+	work := serviceOp(t, 1, "work", part, 7, ServiceChange{Event: &ServiceWork{TaskIDs: []string{task.ID}}}, "")
+	done := serviceLedgerFor(t, []Operation{work}, legacy).Tasks[0]
+	if done.StartStated || done.UnknownStart || !done.Start.Equal(work.At) {
+		t.Errorf("expected a start derived from work: %+v", done)
+	}
+	d := done.Definition()
+	d.Name = "Inspect"
+	edit := func(seq int, prev string) Operation {
+		return serviceOp(t, seq, fmt.Sprint(seq), part, 8, ServiceChange{Task: &d, Legacy: task.Source()}, prev)
+	}
+	rename := edit(2, "")
+	renamed := serviceLedgerFor(t, []Operation{work, rename}, legacy).Tasks[0]
+	if renamed.StartStated || renamed.UnknownStart || !renamed.Start.Equal(work.At) {
+		t.Errorf("rename changed start provenance: %+v", renamed)
+	}
+	cancel := serviceOp(t, 4, "cancel", part, 9, ServiceChange{}, work.ID)
+	view := func(history ...Operation) TaskStatus {
+		l := serviceLedgerFor(t, history, legacy)
+		return serviceViewFor(t, l, Projection{Zone: "UTC"}, NewUsageIndex(nil, time.UTC)).Tasks[0]
+	}
+	if a := view(work, rename, cancel); a.State != Unclear || !a.Since.Equal(task.Start) || a.LastServiceID != "" {
+		t.Errorf("cancelled work still defines the interval: %+v", a)
+	}
+	// The same instant, deliberately chosen as the start, survives cancellation.
+	d.Start, d.StartStated, d.UnknownStart = work.At, true, false
+	if a := view(work, rename, edit(3, rename.ID), cancel); a.State != Current || !a.Since.Equal(work.At) {
+		t.Fatalf("explicit start lost: %+v", a)
+	}
+}
