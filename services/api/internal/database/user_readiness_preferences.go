@@ -24,27 +24,41 @@ var validReadinessSources = map[string]struct{}{
 	"skadia":       {},
 }
 
-// GetUserReadinessPreference returns the preference row for a user.
+// GetUserReadinessPreference returns the preference row for an account in an
+// account-bound REPEATABLE READ / READ ONLY request transaction.
 // Returns (nil, nil) if no row exists (no preference == automatic).
 func (db *DB) GetUserReadinessPreference(ctx context.Context, userID string) (*UserReadinessPreference, error) {
+	var pref *UserReadinessPreference
+	err := db.withStoredAnalyticsReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
+		var err error
+		pref, err = getUserReadinessPreferenceTx(ctx, tx, accountID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return pref, nil
+}
+
+func getUserReadinessPreferenceTx(ctx context.Context, tx pgx.Tx, accountID string) (*UserReadinessPreference, error) {
 	var (
 		source    *string
 		updatedAt time.Time
 	)
-	err := db.Pool.QueryRow(ctx,
+	err := tx.QueryRow(ctx,
 		`SELECT preferred_source, updated_at
-		 FROM user_readiness_preferences
+		 FROM public.user_readiness_preferences
 		 WHERE user_id = $1`,
-		userID,
+		accountID,
 	).Scan(&source, &updatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("get user readiness preference %s: %w", userID, err)
+		return nil, fmt.Errorf("get user readiness preference %s: %w", accountID, err)
 	}
 	return &UserReadinessPreference{
-		UserID:          userID,
+		UserID:          accountID,
 		PreferredSource: source,
 		UpdatedAt:       updatedAt,
 	}, nil

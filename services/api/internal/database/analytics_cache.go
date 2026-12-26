@@ -19,19 +19,48 @@ type AnalyticsCacheRow struct {
 	ExpiresAt  *time.Time
 }
 
-// GetAnalyticsCache liest einen Cache-Eintrag und gibt die JSONB-Daten zurück.
-// Gibt pgx.ErrNoRows zurück wenn kein Eintrag vorhanden.
+// ReadinessSnapshot holds the readiness cache row and current readiness
+// preference read from one account-bound REPEATABLE READ / READ ONLY snapshot.
+type ReadinessSnapshot struct {
+	Cache      *AnalyticsCacheRow
+	Preference *UserReadinessPreference
+}
+
+// withStoredAnalyticsReadSnapshot runs fn in one account-bound
+// REPEATABLE READ / READ ONLY request transaction.
+func (db *DB) withStoredAnalyticsReadSnapshot(ctx context.Context, userID string, fn func(pgx.Tx, string) error) error {
+	return db.withRequestTxOptions(ctx, userID, pgx.TxOptions{
+		IsoLevel:   pgx.RepeatableRead,
+		AccessMode: pgx.ReadOnly,
+	}, "", fn)
+}
+
+// GetAnalyticsCache reads one cache entry in an account-bound read-only
+// snapshot. Returns pgx.ErrNoRows when no row exists for the account and key.
 func (db *DB) GetAnalyticsCache(ctx context.Context, userID string, cacheKey string) (json.RawMessage, error) {
-	var data json.RawMessage
-	err := db.Pool.QueryRow(ctx,
-		`SELECT data FROM analytics_cache WHERE user_id = $1 AND cache_key = $2`,
-		userID, cacheKey,
-	).Scan(&data)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, pgx.ErrNoRows
-	}
+	var (
+		data  json.RawMessage
+		found bool
+	)
+	err := db.withStoredAnalyticsReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
+		err := tx.QueryRow(ctx,
+			`SELECT data FROM public.analytics_cache WHERE user_id = $1 AND cache_key = $2`,
+			accountID, cacheKey,
+		).Scan(&data)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		found = true
+		return nil
+	})
 	if err != nil {
 		return nil, fmt.Errorf("get analytics cache %s: %w", cacheKey, err)
+	}
+	if !found {
+		return nil, pgx.ErrNoRows
 	}
 	return data, nil
 }
@@ -51,19 +80,17 @@ func (db *DB) UpsertAnalyticsCache(ctx context.Context, userID string, cacheKey 
 	return nil
 }
 
-// GetAnalyticsCacheWithMeta reads a cache entry together with its computed_at
-// and (nullable) expires_at metadata. Returns (nil, nil) when no row exists.
-func (db *DB) GetAnalyticsCacheWithMeta(ctx context.Context, userID, cacheKey string) (*AnalyticsCacheRow, error) {
+func getAnalyticsCacheWithMetaTx(ctx context.Context, tx pgx.Tx, accountID, cacheKey string) (*AnalyticsCacheRow, error) {
 	var (
 		data       json.RawMessage
 		computedAt time.Time
 		expiresAt  sql.NullTime
 	)
-	err := db.Pool.QueryRow(ctx,
+	err := tx.QueryRow(ctx,
 		`SELECT data, computed_at, expires_at
-		 FROM analytics_cache
+		 FROM public.analytics_cache
 		 WHERE user_id = $1 AND cache_key = $2`,
-		userID, cacheKey,
+		accountID, cacheKey,
 	).Scan(&data, &computedAt, &expiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -80,6 +107,31 @@ func (db *DB) GetAnalyticsCacheWithMeta(ctx context.Context, userID, cacheKey st
 		row.ExpiresAt = &t
 	}
 	return row, nil
+}
+
+// GetReadinessSnapshot reads the readiness cache row and the account's current
+// readiness preference in one REPEATABLE READ / READ ONLY request transaction.
+func (db *DB) GetReadinessSnapshot(ctx context.Context, userID string) (*ReadinessSnapshot, error) {
+	var snapshot ReadinessSnapshot
+	err := db.withStoredAnalyticsReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
+		cacheRow, err := getAnalyticsCacheWithMetaTx(ctx, tx, accountID, "readiness")
+		if err != nil {
+			return err
+		}
+		pref, err := getUserReadinessPreferenceTx(ctx, tx, accountID)
+		if err != nil {
+			return err
+		}
+		snapshot = ReadinessSnapshot{
+			Cache:      cacheRow,
+			Preference: pref,
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &snapshot, nil
 }
 
 // UpsertAnalyticsCacheWithExpiry stores a cache entry with an explicit TTL.

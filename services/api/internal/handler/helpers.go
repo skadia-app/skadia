@@ -57,18 +57,11 @@ func requireActivityRequestIDs(w http.ResponseWriter, r *http.Request) (userID, 
 	if !ok {
 		return "", "", false
 	}
-	if !databaseID(activityID) {
+	if !httputil.IsDatabaseUUID(activityID) {
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
 		return "", "", false
 	}
 	return userID, activityID, true
-}
-
-// databaseID reports whether the database can read id as a record ID. Its
-// codec accepts canonical and undashed IDs, not the other forms the UUID
-// parser allows.
-func databaseID(id string) bool {
-	return (len(id) == 32 || len(id) == 36) && uuid.Validate(id) == nil
 }
 
 // RequireRecordIDs answers a request with a malformed ID in its path like one
@@ -78,7 +71,7 @@ func RequireRecordIDs(next http.Handler) http.Handler {
 		params := chi.RouteContext(r.Context()).URLParams
 		for i, key := range params.Keys {
 			// The wildcard belongs to the mounted router.
-			if key != "*" && !databaseID(params.Values[i]) {
+			if key != "*" && !httputil.IsDatabaseUUID(params.Values[i]) {
 				httputil.WriteError(w, http.StatusNotFound, "Not Found", "not found", r.URL.Path)
 				return
 			}
