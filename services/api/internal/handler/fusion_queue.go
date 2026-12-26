@@ -20,7 +20,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/fusion"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
-	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
@@ -654,15 +653,15 @@ func (h *Handler) runFusionPass(ctx context.Context, jobID, userID string) error
 		return err
 	}
 
-	// Clique integration: automatically group duplicate cliques into RecordingGroups.
+	// Group settled matches even when another pair needs a later pass.
 	if outcome.Applied && len(pass.Pairs) > 0 {
-		if err := h.runCliqueIntegration(ctx, userID, pass.Threshold, outcome.Unsettled); err != nil {
+		if err := h.runCliqueIntegration(ctx, userID, pass.Threshold, pass.TimeWindowMin, outcome.Unsettled); err != nil {
 			if ctx.Err() != nil {
 				return err
 			}
 			// Non-fatal: clique integration does not fail the job.
 			slog.Warn("fusion queue compute: clique integration failed", "error", err)
-			if errors.Is(err, database.ErrFusionOperationInProgress) {
+			if database.IsRecordingGroupBusy(err) {
 				// The pass counts as computed, so nothing would group the rest.
 				if err := h.DB.InvalidateFusionCache(ctx, userID); err != nil {
 					slog.Warn("fusion queue compute: repeat of the grouping not requested", "error", err)
@@ -768,21 +767,13 @@ func (h *Handler) runFusionQueueCompute(ctx context.Context, jobID, userID strin
 	}
 }
 
-// runCliqueIntegration lädt alle Fusion-Kandidatenpaare, baut Cliquen und
-// legt für jede Clique eine RecordingGroup an (oder erweitert eine bestehende).
-// The pairs in unsettled are left out: their stored coverage may be outdated.
-func (h *Handler) runCliqueIntegration(ctx context.Context, userID string, threshold float64, unsettled []database.FusionPair) error {
-	pairs, err := h.DB.GetAllFusionCandidatePairs(ctx, userID)
+// runCliqueIntegration proposes groups from the settled pairs of this pass.
+func (h *Handler) runCliqueIntegration(ctx context.Context, userID string, threshold float64, timeWindowMin int, unsettled []database.FusionPair) error {
+	rules := database.NewRecordingMatchRules(threshold, timeWindowMin, unsettled)
+	pairs, err := h.DB.GetAllFusionCandidatePairs(ctx, userID, rules)
 	if err != nil {
 		return fmt.Errorf("load fusion candidate pairs: %w", err)
 	}
-	outdated := make(map[[2]string]bool, len(unsettled))
-	for _, p := range unsettled {
-		outdated[[2]string{p.ActivityIDA, p.ActivityIDB}] = true
-	}
-	pairs = slices.DeleteFunc(pairs, func(p model.PairData) bool {
-		return outdated[[2]string{p.ActivityIDA, p.ActivityIDB}]
-	})
 	if len(pairs) == 0 {
 		return nil
 	}
@@ -823,7 +814,7 @@ func (h *Handler) runCliqueIntegration(ctx context.Context, userID string, thres
 	for i, clique := range cliques {
 		sets[i] = clique
 	}
-	if _, err := h.DB.GroupMatchingRecordings(ctx, userID, sets); err != nil {
+	if _, err := h.DB.GroupMatchingRecordings(ctx, userID, sets, rules); err != nil {
 		return fmt.Errorf("group matching recordings: %w", err)
 	}
 	return nil

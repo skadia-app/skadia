@@ -13,6 +13,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/event"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
@@ -106,7 +107,7 @@ func TestRecordingGroupChangesRefreshTrainingLoad(t *testing.T) {
 	load := map[string]float64{}
 	ids := make([]string, 4)
 	for i := range ids {
-		ids[i] = insertFusionGearUsageActivity(t, db, user)
+		ids[i] = insertPrimaryChoiceActivity(t, db, user, 30, 5000, 3)
 		load[ids[i]] = float64(10 * (i + 1))
 		if _, err := pool.Exec(ctx, `UPDATE activities SET computed_tss = $2 WHERE id = $1`, ids[i], load[ids[i]]); err != nil {
 			t.Fatal(err)
@@ -134,7 +135,7 @@ func TestRecordingGroupChangesRefreshTrainingLoad(t *testing.T) {
 	insertGroupRefreshCandidate(t, pool, user, ids[0], ids[1])
 	insertGroupRefreshCandidate(t, pool, user, ids[0], ids[2])
 	insertGroupRefreshCandidate(t, pool, user, ids[1], ids[2])
-	if err := h.runCliqueIntegration(ctx, user, 75, nil); err != nil {
+	if err := h.runCliqueIntegration(ctx, user, 75, model.DefaultFusionTimeWindowMin, nil); err != nil {
 		t.Fatal(err)
 	}
 	groups, err := db.GetRecordingGroupsForActivities(ctx, ids[:1])
@@ -143,7 +144,7 @@ func TestRecordingGroupChangesRefreshTrainingLoad(t *testing.T) {
 	}
 	groupID, primary := groups[ids[0]].ID, *groups[ids[0]].PrimaryActivityID
 	refreshed(1, load[primary]+load[ids[3]])
-	if err := h.runCliqueIntegration(ctx, user, 75, nil); err != nil {
+	if err := h.runCliqueIntegration(ctx, user, 75, model.DefaultFusionTimeWindowMin, nil); err != nil {
 		t.Fatal(err)
 	}
 	refreshed(0, load[primary]+load[ids[3]])
