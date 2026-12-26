@@ -3,7 +3,15 @@ import { getAllSportKeys } from '@/lib/sportOptions'
 import { buildMapLineColor } from '@/lib/mapSportColors'
 import { opacityPercentToFloat } from '@/lib/mapStyles'
 import { getTileBaseUrl } from '@/lib/mapRequestTransform'
-import { HEATMAP_SOURCE_ID, addHeatmapLayers as addHeatmapGlowLayers, removeHeatmapLayers } from '@/lib/mapHeatmap'
+import {
+  HEATMAP_MAX_ZOOM,
+  HEATMAP_SOURCE_ID,
+  HEATMAP_TILE_VERSION,
+  addHeatmapLayers as addHeatmapGlowLayers,
+  heatmapLineOpacity,
+  heatmapLineSize,
+  removeHeatmapLayers,
+} from '@/lib/mapHeatmap'
 import { applyMapModifierParams } from '@/lib/mapFilterUrl'
 import type { MapFilterState } from '@/lib/mapFilterState'
 
@@ -43,9 +51,7 @@ function buildTileUrl(
   if (excludeGear.length) params.set('exclude_gear', excludeGear.join(','))
   if (filters.countryCodes.length) params.set('country_codes', filters.countryCodes.join(','))
 
-  // Cache buster: forces fresh tiles after MVT function changes.
-  // Bump after every heatmap_lines_mvt / heatmap_points_mvt migration.
-  params.set('_v', '000387-1')
+  params.set('_v', HEATMAP_TILE_VERSION)
 
   return `${base}?${params}`
 }
@@ -83,11 +89,12 @@ export function applyTrackHighlight(map: maplibregl.Map, trackIds: readonly stri
   appliedTrackHighlights.set(source, next)
 }
 
-export function computeTracksOpacity(
-  opacityPercent: number,
-  dimmed: boolean,
-): { lineOpacity: number; glowOpacity: number } {
-  const baseOpacity = Math.pow(opacityPercentToFloat(opacityPercent), 2)
+function activityOpacityScale(opacityPercent: number) {
+  return Math.pow(opacityPercentToFloat(opacityPercent), 2)
+}
+
+export function computeTracksOpacity(opacityPercent: number, dimmed: boolean) {
+  const baseOpacity = activityOpacityScale(opacityPercent)
   const lineOpacity =
     dimmed && baseOpacity > 0
       ? baseOpacity <= 0.08
@@ -95,8 +102,8 @@ export function computeTracksOpacity(
         : Math.max(0.08, baseOpacity * 0.22)
       : baseOpacity
   return {
-    lineOpacity,
-    glowOpacity: lineOpacity * 0.35,
+    lineOpacity: heatmapLineOpacity(lineOpacity),
+    glowOpacity: heatmapLineOpacity(lineOpacity * 0.35),
   }
 }
 
@@ -135,16 +142,15 @@ export function addActivityLayers(
       type: 'vector',
       tiles: [tileUrl],
       minzoom: 0,
-      maxzoom: 14,
+      maxzoom: HEATMAP_MAX_ZOOM,
       promoteId: { heatmap_lines: 'activity_id' },
     })
 
     const lineColor = buildMapLineColor(filters.colorConfig, globalSportColors)
     const { lineOpacity, glowOpacity } = computeTracksOpacity(filters.opacity, highlightedTrackIds.length > 0)
 
-    // No layer sets a layout, so all four share one bucket per tile. Round caps
-    // would also overlap at every vertex of the two-point track segments and
-    // draw beads into the semi-transparent lines.
+    // No layer sets a layout, so all four share one bucket per tile.
+    // Round caps would extend the lines into privacy gaps.
 
     // Subtle glow layer below the actual tracks
     map.addLayer({
@@ -154,9 +160,9 @@ export function addActivityLayers(
       'source-layer': 'heatmap_lines',
       paint: {
         'line-color': '#F97316',
-        'line-width': 5,
+        'line-width': heatmapLineSize(5),
         'line-opacity': glowOpacity,
-        'line-blur': 2,
+        'line-blur': heatmapLineSize(2),
       },
     })
 
@@ -168,7 +174,7 @@ export function addActivityLayers(
       'source-layer': 'heatmap_lines',
       paint: {
         'line-color': lineColor,
-        'line-width': 2,
+        'line-width': heatmapLineSize(2),
         'line-opacity': lineOpacity,
       },
     })
@@ -203,12 +209,6 @@ export function addActivityLayers(
   } else {
     // Heatmap: 5 stacked glow layers — alpha compositing creates natural
     // brightness differences: heavily used routes glow brighter/warmer.
-    addHeatmapGlowLayers(
-      map,
-      tileUrl,
-      filters.heatmapColor,
-      undefined,
-      Math.pow(opacityPercentToFloat(filters.opacity), 2),
-    )
+    addHeatmapGlowLayers(map, tileUrl, filters.heatmapColor, undefined, activityOpacityScale(filters.opacity))
   }
 }

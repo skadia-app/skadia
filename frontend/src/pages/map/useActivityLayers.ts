@@ -95,8 +95,7 @@ export function useActivityLayers({
     const map = mapRef.current
     if (!map || styleVersion === 0 || viewMode !== 'tracks') return
 
-    // Constant paint values and feature state only: a filter or data-driven
-    // paint change would make MapLibre parse every loaded tile again.
+    // Zoom-only opacity and feature state avoid reparsing loaded tiles on highlight changes.
     const { lineOpacity, glowOpacity } = computeTracksOpacity(filters.opacity, highlightedTrackIds.length > 0)
 
     if (map.getLayer('heatmap-lines')) {
