@@ -27,7 +27,7 @@ describe('usage metrics', () => {
     expect(formatUsageMetric('use_days', 12, metric)).toBe('12 days')
   })
 
-  it('counts hours as moving time and keeps recorded elapsed time readable', () => {
+  it('counts hours as moving time and keeps recorded operating time readable', () => {
     for (const offered of [intervalMetrics, rotationMetrics, balanceMetrics]) {
       expect(offered).toContain('moving_time_s')
       expect(offered).not.toContain('elapsed_time_s')

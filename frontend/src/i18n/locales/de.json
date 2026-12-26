@@ -3747,7 +3747,7 @@
         "gear_id": "Ausrüstung",
         "gear_total_distance_m": "Gesamtdistanz",
         "gear_total_moving_time_s": "Gesamt-Bewegungszeit",
-        "gear_total_time_s": "Verstrichene Zeit gesamt",
+        "gear_total_time_s": "Betriebszeit gesamt",
         "gear_total_elevation_gain_m": "Höhenmeter gesamt",
         "gear_total_elevation_loss_m": "Höhenverlust gesamt",
         "gear_total_activities": "Aktivitäten gesamt",
@@ -7912,7 +7912,7 @@
       "metrics": {
         "distance_m": "Distanz",
         "moving_time_s": "Bewegungszeit",
-        "elapsed_time_s": "Verstrichene Zeit",
+        "elapsed_time_s": "Betriebszeit",
         "activity_count": "Einsätze",
         "elevation_gain_m": "Höhenmeter",
         "elevation_loss_m": "Abstieg",
@@ -9282,7 +9282,7 @@
       "elevationGain": "Höhenmeter",
       "elevationLoss": "Abstieg",
       "elevationShort": "Höhe",
-      "time": "Zeit"
+      "time": "Betriebszeit"
     },
     "costs": {
       "mixedCurrencies": "Die Kosten liegen in mehreren Währungen vor. Deshalb gibt es keine gemeinsame Summe.",

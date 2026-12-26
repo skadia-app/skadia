@@ -3747,7 +3747,7 @@
         "gear_id": "Équipement",
         "gear_total_distance_m": "Distance totale",
         "gear_total_moving_time_s": "Temps en mouvement total",
-        "gear_total_time_s": "Temps écoulé total",
+        "gear_total_time_s": "Temps d’utilisation total",
         "gear_total_elevation_gain_m": "Dénivelé positif total",
         "gear_total_elevation_loss_m": "Dénivelé négatif total",
         "gear_total_activities": "Activités totales",
@@ -7912,7 +7912,7 @@
       "metrics": {
         "distance_m": "Distance",
         "moving_time_s": "Temps en mouvement",
-        "elapsed_time_s": "Temps écoulé",
+        "elapsed_time_s": "Temps d’utilisation",
         "activity_count": "Utilisations",
         "elevation_gain_m": "Dénivelé positif",
         "elevation_loss_m": "Dénivelé négatif",
@@ -9282,7 +9282,7 @@
       "elevationGain": "Dénivelé positif",
       "elevationLoss": "Dénivelé négatif",
       "elevationShort": "Dénivelé",
-      "time": "Temps"
+      "time": "Temps d’utilisation"
     },
     "costs": {
       "mixedCurrencies": "Les coûts sont dans plusieurs devises, il n’y a donc pas de total commun.",
