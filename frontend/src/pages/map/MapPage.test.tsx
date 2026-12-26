@@ -150,8 +150,7 @@ async function renderPage({ retryProfile = false, withPin = false } = {}) {
     })),
     system_visibility: {},
   })
-  client.setQueryData(['sport-type-stats', ''], [])
-  client.setQueryData(['sport-type-stats', '|'], [])
+  client.setQueryData(['sport-type-stats'], [])
   client.setQueryData(['tags'], withPin ? [pin] : [])
   vi.mocked(apiClient).mockImplementation(async <T,>(path: string, options?: { method?: string; body?: unknown }) => {
     if (path === '/settings/map-viewport') {

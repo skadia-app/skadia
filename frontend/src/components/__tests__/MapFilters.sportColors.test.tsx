@@ -36,7 +36,6 @@ function statistics(keys: string[]) {
 function renderEditor(selection: string[] | null, existing: string[], settings = false) {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } })
   client.setQueryData(['sport-type-stats'], statistics(existing))
-  client.setQueryData(['sport-type-stats', '|'], statistics(existing))
   const preview = vi.fn()
   function MapPanel() {
     const { filters, handleFilterChange } = useMapFilters()

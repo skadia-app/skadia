@@ -4,8 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { useSportColorEditor } from '@/components/useSportColorEditor'
 import { CATEGORIES, sportsInCategory } from '@/lib/sportTaxonomy'
 import type { SportColors } from '@/lib/sportColors'
-import { useQuery } from '@tanstack/react-query'
-import { fetchSportTypeStats } from '@/api/stats'
+import { useSportTypeStats } from '@/hooks/useSportTypeStats'
 import { localizeString } from '@/i18n/localizedString'
 
 export function SportSettingsSection() {
@@ -17,10 +16,7 @@ export function SportSettingsSection() {
     setPreview,
   )
 
-  const { data: statsData, isLoading: statsLoading } = useQuery({
-    queryKey: ['sport-type-stats'],
-    queryFn: () => fetchSportTypeStats(),
-  })
+  const { data: statsData, isLoading: statsLoading } = useSportTypeStats(hideUnused)
 
   const categoryGroups = useMemo(() => {
     const existing = hideUnused && statsData ? new Set(statsData.map(s => s.sport_type)) : null

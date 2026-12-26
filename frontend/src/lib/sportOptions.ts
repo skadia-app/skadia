@@ -23,7 +23,7 @@ export interface SportOption {
  * Options without a subType use the plain sport value (e.g. "cycling").
  * Options with a subType use "sport:subType" (e.g. "cycling:mountain").
  */
-export function getOptionKey(opt: SportOption): string {
+export function getOptionKey(opt: Pick<SportOption, 'value' | 'subType'>): string {
   return opt.subType ? `${opt.value}:${opt.subType}` : opt.value
 }
 

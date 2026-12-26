@@ -1,12 +1,11 @@
 import { useState, useMemo, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
 import { useAnalyticsFilters, getPresets, savePreset, deletePreset, activeFilterCount } from '@/lib/analyticsFilters'
 import type { AnalyticsFilterState, FilterPreset } from '@/lib/analyticsFilters'
-import { generateActivityFilterOptions, getOptionKey, filterToExistingSports } from '@/lib/sportOptions'
+import { generateActivityFilterOptions, getOptionKey } from '@/lib/sportOptions'
 import type { SportOption } from '@/lib/sportOptions'
-import { fetchSportTypeStats } from '@/api/stats'
+import { useVisibleSportOptions } from '@/hooks/useSportTypeStats'
 import { useGlobalSportSettings } from '@/lib/globalSportSettings'
 import TagFilterInput from '@/components/TagFilterInput'
 import type { TagFilter } from '@/components/TagFilterInput'
@@ -87,22 +86,8 @@ function SportTypeSelector({ selected, onChange }: SportTypeSelectorProps) {
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set())
   const [sportSearch, setSportSearch] = useState('')
   const { hideUnused } = useGlobalSportSettings()
-  const { data: statsData } = useQuery({
-    queryKey: ['sport-type-stats'],
-    queryFn: () => fetchSportTypeStats(),
-    enabled: hideUnused,
-  })
-  const existingSportKeys = useMemo<Set<string>>(() => {
-    if (!statsData) return new Set()
-    return new Set(statsData.map(s => (s.sub_type ? `${s.sport_type}:${s.sub_type}` : s.sport_type)))
-  }, [statsData])
   const sportOptions = useMemo(() => generateActivityFilterOptions(language), [language])
-  const visibleOptions = useMemo(() => {
-    if (hideUnused && existingSportKeys.size > 0) {
-      return filterToExistingSports(sportOptions, existingSportKeys)
-    }
-    return sportOptions
-  }, [hideUnused, existingSportKeys, sportOptions])
+  const visibleOptions = useVisibleSportOptions(sportOptions, hideUnused)
 
   const selectedSet = useMemo(() => new Set(selected), [selected])
 

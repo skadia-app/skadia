@@ -1,6 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useQuery } from '@tanstack/react-query'
 import { useClickOutside } from '@/hooks/useClickOutside'
 import { DayPicker } from 'react-day-picker'
 import 'react-day-picker/style.css'
@@ -11,7 +10,7 @@ import type { SportOption } from '@/lib/sportOptions'
 import { filterToExistingSports, getAllSportKeys, getOptionKey } from '@/lib/sportOptions'
 import { useSportColorEditor } from '@/components/useSportColorEditor'
 import { sportFilterOptionsForPreset } from '@/lib/sportFilterPresets'
-import { fetchSportTypeStats } from '@/api/stats'
+import { useVisibleSportOptions } from '@/hooks/useSportTypeStats'
 import ColorPicker from '@/components/ColorPicker'
 import TagFilterInput from '@/components/TagFilterInput'
 import GearFilterInput, { gearTypeIcon } from '@/components/GearFilterInput'
@@ -85,20 +84,11 @@ function MapFilters({
   const previousCountryCodesValue = useRef(countryCodesValue)
   const datePickerRef = useRef<HTMLDivElement>(null)
   const { colorPicker, setSportColors, hideUnused } = useSportColorEditor(previewColors, onColorPreview)
-  const { data: statsData } = useQuery({
-    // Share the unbounded statistics with the sport selector.
-    queryKey: ['sport-type-stats', '|'],
-    queryFn: () => fetchSportTypeStats(),
-    enabled: hideUnused,
-  })
-  const visibleOptions = useMemo(() => {
-    let options = mapFilterOptions
-    if (hideUnused && statsData) {
-      const existing = new Set(statsData.map(s => (s.sub_type ? `${s.sport_type}:${s.sub_type}` : s.sport_type)))
-      options = filterToExistingSports(options, existing)
-    }
-    return filters.sportTypes === null ? options : filterToExistingSports(options, filters.sportTypes)
-  }, [statsData, hideUnused, mapFilterOptions, filters.sportTypes])
+  const usedOptions = useVisibleSportOptions(mapFilterOptions, hideUnused, { empty: 'show-none' })
+  const visibleOptions = useMemo(
+    () => (filters.sportTypes === null ? usedOptions : filterToExistingSports(usedOptions, filters.sportTypes)),
+    [usedOptions, filters.sportTypes],
+  )
   const allSelected = filters.sportTypes === null || allSportKeys.every(k => filters.sportTypes!.has(k))
 
   // Close date picker on click outside
