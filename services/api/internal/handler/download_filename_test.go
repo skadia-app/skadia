@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -67,7 +68,8 @@ func TestExportRouteGPXEncodesRouteName(t *testing.T) {
 			routeCtx.URLParams.Add("id", routeID)
 			req = req.WithContext(withUserAndAdmin(context.WithValue(req.Context(), chi.RouteCtxKey, routeCtx), userID, false))
 			rr := httptest.NewRecorder()
-			h.ExportRouteGPX(rr, req)
+			httpcache.DefaultNoStore(http.HandlerFunc(h.ExportRouteGPX)).ServeHTTP(rr, req)
+			assertCachePolicy(t, rr.Header(), httpcache.NoStore)
 			if rr.Code != http.StatusOK {
 				t.Fatalf("status = %d; body=%s", rr.Code, rr.Body.String())
 			}
@@ -80,6 +82,8 @@ func TestExportSegmentEncodesSegmentName(t *testing.T) {
 	pool := fusionTestPool(t)
 	h := newTestHandler(t, pool)
 	r := chi.NewRouter()
+	r.Use(httpcache.DefaultNoStore)
+	r.Post("/api/v1/segments/export", h.ExportSegments)
 	r.Post("/api/v1/segments", h.CreateSegment)
 	r.Get("/api/v1/segments/{id}/export", h.ExportSegment)
 	userID := insertTestUser(t, pool)
@@ -106,6 +110,12 @@ func TestExportSegmentEncodesSegmentName(t *testing.T) {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM segments WHERE id = $1`, seg.ID)
 	})
 
+	zip := performSegmentRequest(t, r, http.MethodPost, "/api/v1/segments/export", `{"ids":["`+seg.ID+`"],"format":"geojson"}`, userID)
+	if zip.Code != http.StatusOK || zip.Header().Get("Content-Type") != "application/zip" {
+		t.Fatalf("segment archive: %d %q", zip.Code, zip.Header().Get("Content-Type"))
+	}
+	assertCachePolicy(t, zip.Header(), httpcache.NoStore)
+
 	for _, tc := range downloadNameCases {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := pool.Exec(context.Background(), `UPDATE segments SET name = $1 WHERE id = $2`, tc.stored, seg.ID); err != nil {
@@ -115,6 +125,7 @@ func TestExportSegmentEncodesSegmentName(t *testing.T) {
 			if rec.Code != http.StatusOK {
 				t.Fatalf("export status = %d; body: %s", rec.Code, rec.Body.String())
 			}
+			assertCachePolicy(t, rec.Header(), httpcache.NoStore)
 			assertAttachmentName(t, rec.Header().Get("Content-Disposition"), tc.wantBase+".geojson")
 		})
 	}
@@ -146,7 +157,8 @@ func TestHandleExportProfileEncodesProfileName(t *testing.T) {
 			routeCtx.URLParams.Add("id", profileID)
 			req = req.WithContext(withUserAndAdmin(context.WithValue(req.Context(), chi.RouteCtxKey, routeCtx), userID, false))
 			rr := httptest.NewRecorder()
-			h.HandleExportProfile(rr, req)
+			httpcache.DefaultNoStore(http.HandlerFunc(h.HandleExportProfile)).ServeHTTP(rr, req)
+			assertCachePolicy(t, rr.Header(), httpcache.NoStore)
 			if rr.Code != http.StatusOK {
 				t.Fatalf("status = %d; body=%s", rr.Code, rr.Body.String())
 			}

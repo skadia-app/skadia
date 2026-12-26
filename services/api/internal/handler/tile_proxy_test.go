@@ -15,6 +15,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
 
@@ -146,6 +147,7 @@ func TestResolveTileProxyBaseURL_TrustedProxyGating(t *testing.T) {
 func newTileProxyRouter(upstream, userID string) http.Handler {
 	h := &Handler{MartinBaseURL: upstream}
 	r := chi.NewRouter()
+	r.Use(httpcache.DefaultNoStore)
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			if userID != "" {
@@ -317,6 +319,9 @@ func TestProxyMartinTile_Allowlist(t *testing.T) {
 			req.Host = "skadia.local"
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, req)
+			if p == "/api/v1/tiles/catalog" {
+				assertCachePolicy(t, rec.Header(), httpcache.PrivateRevalidate)
+			}
 			if rec.Code != http.StatusOK {
 				t.Fatalf("GET %s = %d, want 200", p, rec.Code)
 			}

@@ -47,12 +47,14 @@ func mountAPIRoutes(
 	analyticsHandler *analyticshandler.Handler,
 	shutdownCtx context.Context,
 ) {
-	// This private preference must not be cached even when authentication or
-	// the API-key scope gate rejects the request before its handler is reached.
+	// Cover early rejections too. The frontend shares this router and
+	// keeps its own policy for the application shell and static assets.
 	r.Use(func(next http.Handler) http.Handler {
+		api := httpcache.DefaultNoStore(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/api/v1/settings/map-viewport" {
-				httpcache.Set(w.Header(), httpcache.NoStore)
+			if isBackendPath(r.URL.Path) {
+				api.ServeHTTP(w, r)
+				return
 			}
 			next.ServeHTTP(w, r)
 		})

@@ -2,6 +2,7 @@
 // headers. Handlers pick a named policy. A Policy cannot be built outside
 // this package, and TestCacheControlIsSetThroughHTTPCache reads the API
 // sources for the ways around it.
+// The API defaults to NoStore and the guard lists explicit policy writers in policyWriters.
 //
 // Which policy fits:
 //

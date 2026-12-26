@@ -62,7 +62,9 @@ func TestServeResolvedFileCachePolicy(t *testing.T) {
 		if prepare != nil {
 			prepare(rr.Header(), req)
 		}
-		serveResolvedFile(rr, req, resolved)
+		httpcache.DefaultNoStore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			serveResolvedFile(w, r, resolved)
+		})).ServeHTTP(rr, req)
 		return rr
 	}
 	ifNoneMatch := func(version string) func(http.Header, *http.Request) {

@@ -195,6 +195,13 @@ func TestLiveRouterSendsSecurityHeadersForFrontendFiles(t *testing.T) {
 		if got := rec.Header().Get("Content-Type"); !strings.Contains(got, tc.contentType) {
 			t.Errorf("%s Content-Type = %q, want %q", tc.path, got, tc.contentType)
 		}
+		wantCache := ""
+		if strings.HasPrefix(tc.path, "/assets/") {
+			wantCache = "public, max-age=31536000, immutable"
+		}
+		if got := rec.Header().Get("Cache-Control"); got != wantCache {
+			t.Errorf("%s Cache-Control = %q, want %q", tc.path, got, wantCache)
+		}
 		if got := rec.Header().Get("Content-Security-Policy"); got != wantCSP {
 			t.Errorf("%s Content-Security-Policy = %q, want %q", tc.path, got, wantCSP)
 		}

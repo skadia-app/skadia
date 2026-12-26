@@ -18,6 +18,7 @@ import (
 	"github.com/muktihari/fit/profile/typedef"
 
 	"github.com/skadia-app/skadia/services/api/internal/fitimport"
+	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
 
@@ -28,6 +29,7 @@ import (
 func (e *rvtEnv) exportReq(id, format string) *httptest.ResponseRecorder {
 	e.t.Helper()
 	r := chi.NewRouter()
+	r.Use(httpcache.DefaultNoStore)
 	r.Get("/api/v1/activities/{id}/export", e.h.ExportActivity)
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/activities/"+id+"/export?format="+format, nil)
 	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, e.userID))
@@ -36,6 +38,7 @@ func (e *rvtEnv) exportReq(id, format string) *httptest.ResponseRecorder {
 	if rec.Code != http.StatusOK {
 		e.t.Fatalf("export %s: %d %s", format, rec.Code, rec.Body.String())
 	}
+	assertCachePolicy(e.t, rec.Header(), httpcache.NoStore)
 	return rec
 }
 
