@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type pgTuningInput struct {
@@ -22,14 +22,12 @@ type pgTuningInput struct {
 
 // Read sizes in bytes on the server, including its actual block size.
 // A zero shared buffer size marks an unavailable measurement.
-func readPGSettings(ctx context.Context, q interface {
-	QueryRow(context.Context, string, ...any) pgx.Row
-}) pgTuningInput {
+func readPGSettings(ctx context.Context, pool *pgxpool.Pool) pgTuningInput {
 	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var in pgTuningInput
 	var maintenance int64
-	err := q.QueryRow(queryCtx, `SELECT pg_size_bytes(current_setting('shared_buffers')),
+	err := pool.QueryRow(queryCtx, `SELECT pg_size_bytes(current_setting('shared_buffers')),
 		pg_size_bytes(current_setting('maintenance_work_mem')),
 		current_setting('max_parallel_maintenance_workers')::integer`).Scan(
 		&in.PGSharedBuffersBytes, &maintenance, &in.PGMaxParallelMaint)

@@ -80,11 +80,3 @@ func hostAvailable(root fs.FS) int64 {
 	}
 	return -1
 }
-
-func availableRAMMB() int64 {
-	host := hostAvailable(os.DirFS("/"))
-	if host < 0 {
-		return 2048
-	}
-	return host / mib
-}
