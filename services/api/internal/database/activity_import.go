@@ -207,7 +207,7 @@ func (db *DB) LinkActivityOriginalFile(ctx context.Context, id, fileID, format, 
 
 // GetImportSettings falls back to defaults if the settings cannot be read.
 func (db *DB) GetImportSettings(ctx context.Context, userID string) (*model.ImportSettings, error) {
-	s, err := importSettingsOn(ctx, db.Pool, userID)
+	s, err := importSettingsOn(ctx, db.Pool, userID, false)
 	if err != nil {
 		s = &model.ImportSettings{}
 		s.Normalize()
@@ -215,14 +215,18 @@ func (db *DB) GetImportSettings(ctx context.Context, userID string) (*model.Impo
 	return s, nil
 }
 
-func importSettingsOn(ctx context.Context, q Querier, userID string) (*model.ImportSettings, error) {
-	var s model.ImportSettings
-	err := q.QueryRow(ctx,
-		`SELECT COALESCE(import_conflict_strategy, 'enrich_missing'),
+func importSettingsOn(ctx context.Context, q Querier, userID string, lock bool) (*model.ImportSettings, error) {
+	query := `SELECT COALESCE(import_conflict_strategy, 'enrich_missing'),
 		        COALESCE(gps_duplicate_threshold, $2),
 		        COALESCE(fusion_time_window_min, $3)
-		 FROM users WHERE id = $1`, userID, model.DefaultGPSDuplicateThreshold, model.DefaultFusionTimeWindowMin,
-	).Scan(&s.ConflictStrategy, &s.GPSDuplicateThreshold, &s.FusionTimeWindowMin)
+		 FROM users WHERE id = $1`
+	if lock {
+		// Grouping already holds activity locks. Retry the transaction instead
+		// of waiting on a writer that might need one of those activities.
+		query += " FOR SHARE NOWAIT"
+	}
+	var s model.ImportSettings
+	err := q.QueryRow(ctx, query, userID, model.DefaultGPSDuplicateThreshold, model.DefaultFusionTimeWindowMin).Scan(&s.ConflictStrategy, &s.GPSDuplicateThreshold, &s.FusionTimeWindowMin)
 	if err != nil {
 		return nil, fmt.Errorf("load import settings: %w", err)
 	}
