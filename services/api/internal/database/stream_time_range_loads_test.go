@@ -122,7 +122,7 @@ func loadRemainingStreamLoads(t *testing.T, db *DB, q Querier, userID, id string
 	if out.gps, err = getActivityGPSStream(ctx, q, id); err != nil {
 		t.Fatal(err)
 	}
-	if out.has, err = hasStreamPoints(ctx, q, id); err != nil {
+	if out.has, err = HasStreamPointsTx(ctx, q, id); err != nil {
 		t.Fatal(err)
 	}
 	out.effective, out.effUnwindowed = loadEffectiveFallback(t, q, farEffectiveSource(id, start))

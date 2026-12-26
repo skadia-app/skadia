@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/activitytime"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/geo"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -27,6 +28,12 @@ func (db *DB) InsertTrackWithRate(ctx context.Context, activityID string, trackP
 // transaction as the stream rewrite, including removal for non-GPS files. data
 // is a whole recording; a trimmed or split activity gets its part of it.
 func (db *DB) ReplaceTrackTx(ctx context.Context, tx pgx.Tx, activityID, userID string, data *model.ActivityData) error {
+	return db.ReplaceTrackWithinTx(ctx, tx, activityID, userID, data, activitytime.Window{})
+}
+
+// ReplaceTrackWithinTx also bounds the high-rate positions by the part stored
+// in the streams. Older splits may lack the part's end in the edit log.
+func (db *DB) ReplaceTrackWithinTx(ctx context.Context, tx pgx.Tx, activityID, userID string, data *model.ActivityData, bounds activitytime.Window) error {
 	// Point geofences and sun elevation use the stored endpoints, not
 	// track_full. Retire the previous file's points in this transaction too.
 	tag, err := tx.Exec(ctx, `
@@ -52,6 +59,7 @@ func (db *DB) ReplaceTrackTx(ctx context.Context, tx pgx.Tx, activityID, userID 
 	}
 	var recording []editor.StreamPoint
 	if w.edited && data.HasHighRateTrack {
+		w.window = w.window.Within(bounds)
 		recording = recordedPositions(data.Streams)
 	}
 	if err := w.insertTx(ctx, tx, data.TrackPoints, data.HasHighRateTrack, recording); err != nil || !w.edited {

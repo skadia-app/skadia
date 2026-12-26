@@ -44,7 +44,7 @@ import (
 )
 
 // This is personal export/import, not a database backup or an API restart test.
-// RunImport queues enrichment but does not itself replay original recordings.
+// For unsplit activities RunImport queues enrichment without replaying the original.
 // The two stages below deliberately distinguish that gap from an explicit,
 // supported importer rebuild using each restored account's remapped file.
 func TestPersonalRestoreActivityReadsAfterExplicitOriginalRebuild(t *testing.T) {
@@ -651,6 +651,10 @@ func exportRestoreRecordings(t *testing.T, ctx context.Context, db *database.DB,
 }
 
 func restoreRecordingFIT(t *testing.T, dive bool) []byte {
+	return makeRestoreFIT(t, dive, false)
+}
+
+func makeRestoreFIT(t *testing.T, dive, highRate bool) []byte {
 	t.Helper()
 	start := time.Date(2026, 1, 5, 12, 0, 0, 0, time.UTC)
 	if dive {
@@ -681,6 +685,12 @@ func restoreRecordingFIT(t *testing.T, dive bool) []byte {
 		for i := 0; i <= duration; i++ {
 			record := mesgdef.NewRecord(nil)
 			record.Timestamp, record.Distance, record.Speed, record.HeartRate = start.Add(time.Duration(i)*time.Second), uint32(i*400), 4000, 120
+			if highRate {
+				record.PositionLat, record.PositionLong = 100000000+int32(i*400), 200000000
+				if i == 150 || i == 300 {
+					messages = append(messages, restoreGPSBurst(record.Timestamp, record.PositionLat+200, record.PositionLong))
+				}
+			}
 			messages = append(messages, record.ToMesg(nil))
 		}
 	}

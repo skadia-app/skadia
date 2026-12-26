@@ -354,6 +354,9 @@ func (e *Engine) RunImport(ctx context.Context, input ImportInput) (*ImportResul
 	if input.OnProgress != nil {
 		input.OnProgress(ProgressEvent{Phase: 10, PhasesTotal: totalPhases, Message: "Triggering enrichment..."})
 	}
+	if err := e.restoreSplitStreams(ctx, input.TargetUserID, idMap, result); err != nil {
+		return result, fmt.Errorf("restore split recordings: %w", err)
+	}
 	if err := triggerEnrichment(ctx, e.DB, input.TargetUserID, activityCount, idMap); err != nil {
 		result.warnFailure("recalculation of the imported data not started", err)
 	}
