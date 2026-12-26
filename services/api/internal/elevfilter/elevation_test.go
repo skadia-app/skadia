@@ -2,8 +2,93 @@ package elevfilter
 
 import (
 	"math"
+	"slices"
 	"testing"
 )
+
+func TestValidImportDistance(t *testing.T) {
+	const limit = 1_000_000_000
+	if !ValidImportDistance(0) || !ValidImportDistance(limit) {
+		t.Fatal("expected inclusive import bounds")
+	}
+	for _, d := range []float64{-1, math.Nextafter(limit, math.Inf(1)), math.Inf(1), math.Inf(-1), math.NaN()} {
+		if ValidImportDistance(d) {
+			t.Errorf("accepted invalid distance %g", d)
+		}
+	}
+}
+
+func TestResampleCountBounds(t *testing.T) {
+	// Test the logical grid without allocating it.
+	const limit = maxGridIndex * resampleIntervalM
+	if got := resampleCount([]float64{0, 5, limit}); got != maxGridIndex+1 {
+		t.Fatalf("grid size at limit = %d", got)
+	}
+	if got := resampleCount([]float64{limit, limit + 5, limit + 20}); got != 5 {
+		t.Fatalf("grid size for offset segment = %d", got)
+	}
+	for _, span := range []float64{math.Nextafter(limit, math.Inf(1)), math.MaxFloat64, math.Inf(1), math.Inf(-1), math.NaN(), -1, 0} {
+		if got := resampleCount([]float64{0, 5, span}); got != 0 {
+			t.Errorf("span %g produced %d grid points", span, got)
+		}
+	}
+}
+
+func TestSmoothElevation_InvalidInteriorDistance(t *testing.T) {
+	alt := []float64{100, 150, 100}
+	got := SmoothElevation(alt, []float64{0, math.MaxFloat64, 100})
+	if !slices.Equal(got, alt) || &got[0] == &alt[0] {
+		t.Fatalf("want independent copy of original heights, got %v", got)
+	}
+}
+
+func TestSmoothElevation_BlockBoundariesMatchFullGrid(t *testing.T) {
+	// Use a small known 5 m grid as the full-track reference. Include a short
+	// final block, repeated positions and midpoints on both sides of each seam.
+	grid := make([]float64, 2*gridBlockSize+4)
+	for i := range grid {
+		grid[i] = float64(100 + i*i%47)
+	}
+	full := make([]float64, len(grid))
+	sgFilter(grid, sgCoefficients(sgWindowResampled, sgPolyResampled), 0, full)
+	const origin = 25.25
+	var alt, dist, want []float64
+	for i, h := range grid {
+		d := origin + float64(i)*5
+		alt, dist, want = append(alt, h), append(dist, d), append(want, full[i])
+		if i%gridBlockSize == 0 {
+			alt, dist, want = append(alt, h), append(dist, d), append(want, full[i])
+		}
+		if i == gridBlockSize {
+			// A repeated reading from the previous block still maps to its
+			// original grid position without reordering the returned heights.
+			alt, dist, want = append(alt, grid[1]), append(dist, origin+5), append(want, full[1])
+		}
+		if i+1 < len(grid) {
+			alt = append(alt, (h+grid[i+1])/2)
+			dist = append(dist, d+2.5)
+			want = append(want, (full[i]+full[i+1])/2)
+		}
+	}
+	got := SmoothElevation(alt, dist)
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("distance %g: got %g, full grid %g", dist[i], got[i], want[i])
+		}
+	}
+}
+
+func TestSmoothElevation_LongTrackKeepsResolution(t *testing.T) {
+	// Extending the flat section cannot change either peak's window.
+	alt := []float64{100, 150, 100, 100, 140, 100}
+	short := SmoothElevation(alt, []float64{0, 75, 150, 250, 325, 400})
+	long := SmoothElevation(alt, []float64{0, 75, 150, 11_000_250, 11_000_325, 11_000_400})
+	for _, i := range []int{1, 4} {
+		if short[i] == alt[i] || short[i] != long[i] {
+			t.Fatalf("peak changed with track length: short %v, long %v", short, long)
+		}
+	}
+}
 
 func TestSmoothElevation_Flat(t *testing.T) {
 	// Flat data -> output identical (within tolerance)

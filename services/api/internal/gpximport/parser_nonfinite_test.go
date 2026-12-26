@@ -2,12 +2,34 @@ package gpximport
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
+
+func TestParseGPX_CumulativeDistanceLimits(t *testing.T) {
+	// Each leg is about 5,565 km. Check both sides of the limit without
+	// providing any elevation data.
+	var track strings.Builder
+	track.WriteString("<gpx><trk><trkseg>")
+	for i := range 181 {
+		fmt.Fprintf(&track, `<trkpt lat="1" lon="%d"><time>2026-01-01T00:%02d:%02dZ</time></trkpt>`, 10+50*(i%2), i/60, i%60)
+		if i == 179 {
+			data, err := ParseGPX(strings.NewReader(track.String()+"</trkseg></trk></gpx>"), "synthetic.gpx")
+			if err != nil || data.DistanceM < 990_000_000 || data.DistanceM > 1_000_000_000 {
+				t.Fatalf("expected long track below limit, got %v", err)
+			}
+		}
+	}
+	track.WriteString("</trkseg></trk></gpx>")
+	data, err := ParseGPX(strings.NewReader(track.String()), "synthetic.gpx")
+	if data != nil || err == nil || !strings.Contains(err.Error(), "distance") {
+		t.Fatalf("want distance error without activity, got %v", err)
+	}
+}
 
 // requireFiniteStreams fails when a parsed stream value is NaN or ±Inf.
 func requireFiniteStreams(t *testing.T, pts []model.StreamPoint) {

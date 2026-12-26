@@ -187,6 +187,9 @@ func ParseGPX(r io.Reader, filename string) (*model.ActivityData, error) {
 			if hasPrevGPS {
 				d := activityutil.HaversineMeters(prevLat, prevLon, *sp.Lat, *sp.Lng)
 				totalDistance += d
+				if !elevfilter.ValidImportDistance(totalDistance) {
+					return nil, fmt.Errorf("invalid GPX track distance")
+				}
 
 				dist := totalDistance
 				sp.DistanceM = &dist
