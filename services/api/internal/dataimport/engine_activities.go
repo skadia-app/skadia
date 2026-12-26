@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // runPhase5Activities imports activities with per-activity transactions.
@@ -75,6 +77,7 @@ func (e *Engine) runPhase5Activities(
 		}
 
 		rawRow = applyTransformers(exportMigration, "activities", rawRow)
+		normalizeActivityCounting(rawRow)
 
 		oldID := extractOldID(rawRow, activitySpec)
 		var normalizeErr error
@@ -213,6 +216,43 @@ func (e *Engine) runPhase5Activities(
 	result.flushClearedRefWarnings()
 
 	return activityCount, nil
+}
+
+// A mixed-version archive can contain the obsolete flag alongside newer
+// settings. Explicit areas take precedence. Never pass the flag to INSERT,
+// which would make the compatibility trigger overwrite those settings.
+func normalizeActivityCounting(row map[string]any) {
+	stats, ok := row["exclude_from_stats"]
+	if !ok {
+		return
+	}
+	delete(row, "exclude_from_stats")
+	for _, area := range model.LegacyStatsAreas {
+		col := model.CountingColumn(area)
+		if _, present := row[col]; !present {
+			row[col] = stats
+		}
+	}
+}
+
+// Old archives use a category marker for a whole recording. Check its
+// owner before remapping and update only the destination account's row.
+func restoreRecordExclusion(ctx context.Context, tx pgx.Tx, row map[string]any, ids *IDMap, userID string) (insertResult, error) {
+	owner, _ := stringVal(row["user_id"])
+	old, _ := stringVal(row["activity_id"])
+	id, ok := ids.GetIfExists(old)
+	if !ok || owner == "" || normalizeIDKey(owner) != ids.sourceUserID {
+		return skippedWithWarning, nil
+	}
+	tag, err := tx.Exec(ctx, `UPDATE activities SET exclude_from_records = true
+		WHERE id = $1 AND user_id = $2`, id, userID)
+	if err != nil {
+		return failed, err
+	}
+	if tag.RowsAffected() == 0 {
+		return skippedWithWarning, nil
+	}
+	return inserted, nil
 }
 
 // activityZones checks the time zones of imported activities, each zone once.

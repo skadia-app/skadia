@@ -10,6 +10,41 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
+// Standalone recordings and multisport legs use the same positions for
+// these measurements, initial counting flags and file metadata.
+const recordingMetricAndSourceColumns = `avg_heart_rate, max_heart_rate,
+			avg_power_w, max_power_w, normalized_power_w,
+			avg_cadence, avg_temperature_c,
+			tss, trimp, is_indoor, is_electric, has_gps,
+			is_virtual, exclude_from_heatmap, exclude_from_totals,
+			start_location, end_location,
+			original_filename, original_file_format,
+			source, source_device`
+
+// Both INSERTs bind the same first 40 values, including the initial
+// heatmap exclusion for a virtual recording. Only the leg has a parent ID.
+func recordingInsertArgs(userID string, data *model.ActivityData, extra ...any) []any {
+	args := make([]any, 0, 40+len(extra))
+	args = append(args,
+		userID, nilIfEmpty(data.FileHash), data.SportType, nilIfEmpty(data.SubType), // $1-$4
+		nilIfZeroI16(data.FitSportID), nilIfZeroI16(data.FitSubSportID), // $5-$6
+		data.StartedAt, nilIfZeroTime(data.EndedAt), nilIfZeroInt(data.ElapsedTimeS), nilIfZeroInt(data.MovingTimeS), // $7-$10
+		nilIfZeroF64(data.DistanceM), nilIfZeroF64(data.ElevationGainM), nilIfZeroF64(data.ElevationLossM), // $11-$13
+		nilIfZeroF64(data.MaxElevationM), nilIfZeroF64(data.MinElevationM), // $14-$15
+		nilIfZeroF64(data.AvgSpeedMS), nilIfZeroF64(data.MaxSpeedMS), // $16-$17
+		nilIfZeroF64(data.AvgHeartRate), nilIfZeroInt(data.MaxHeartRate), // $18-$19
+		nilIfZeroF64(data.AvgPowerW), nilIfZeroInt(data.MaxPowerW), nilIfZeroF64(data.NormalizedPowerW), // $20-$22
+		nilIfZeroF64(data.AvgCadence), nilIfZeroF64(data.AvgTemperatureC), // $23-$24
+		nilIfZeroF64(data.TSS), nilIfZeroF64(data.TRIMP), data.IsIndoor, data.IsElectric, data.HasGPS, // $25-$29
+		data.IsVirtual, data.IsVirtual, false, // $30-$32 (is_virtual, exclude_from_heatmap=is_virtual, exclude_from_totals=false)
+		data.StartLat, data.StartLng, // $33-$34
+		data.EndLat, data.EndLng, // $35-$36
+		nilIfEmpty(data.OriginalName), nilIfEmpty(data.FileFormat), // $37-$38
+		nilIfEmpty(data.Source), nilIfEmpty(data.SourceDevice), // $39-$40
+	)
+	return append(args, extra...)
+}
+
 // InsertActivityTx inserts an activity using an existing pgx.Tx.
 // Use this when the insert must participate in a caller-managed transaction.
 func (db *DB) InsertActivityTx(ctx context.Context, tx pgx.Tx, userID string, data *model.ActivityData) (*model.Activity, error) {
@@ -25,7 +60,7 @@ func insertActivityOnQuerier(ctx context.Context, q rowQuerier, userID string, d
 	var createdAt, updatedAt time.Time
 	var isElectric, isVirtual bool
 
-	err := q.QueryRow(ctx, `
+	err := q.QueryRow(ctx, fmt.Sprintf(`
 		INSERT INTO activities (
 			user_id, file_hash, sport_type, sub_type,
 			parsed_sport_type, parsed_sub_type,
@@ -34,14 +69,7 @@ func insertActivityOnQuerier(ctx context.Context, q rowQuerier, userID string, d
 			distance_m, elevation_gain_m, elevation_loss_m,
 			max_elevation_m, min_elevation_m,
 			avg_speed_ms, max_speed_ms,
-			avg_heart_rate, max_heart_rate,
-			avg_power_w, max_power_w, normalized_power_w,
-			avg_cadence, avg_temperature_c,
-			tss, trimp, is_indoor, is_electric, has_gps,
-			is_virtual, exclude_from_heatmap, exclude_from_stats,
-			start_location, end_location,
-			original_filename, original_file_format,
-			source, source_device,
+			%s,
 			visibility,
 			sport_conflict_pending,
 			-- FIT SDK new fields below
@@ -200,70 +228,57 @@ func insertActivityOnQuerier(ctx context.Context, q rowQuerier, userID string, d
 			-- Importer/runtime modifier ($162)
 			$162, $163, $164, $165, $166
 		)
-		RETURNING id, is_electric, is_virtual, created_at, updated_at`,
-		userID, nilIfEmpty(data.FileHash), data.SportType, nilIfEmpty(data.SubType), // $1-$4
-		nilIfZeroI16(data.FitSportID), nilIfZeroI16(data.FitSubSportID), // $5-$6
-		data.StartedAt, nilIfZeroTime(data.EndedAt), nilIfZeroInt(data.ElapsedTimeS), nilIfZeroInt(data.MovingTimeS), // $7-$10
-		nilIfZeroF64(data.DistanceM), nilIfZeroF64(data.ElevationGainM), nilIfZeroF64(data.ElevationLossM), // $11-$13
-		nilIfZeroF64(data.MaxElevationM), nilIfZeroF64(data.MinElevationM), // $14-$15
-		nilIfZeroF64(data.AvgSpeedMS), nilIfZeroF64(data.MaxSpeedMS), // $16-$17
-		nilIfZeroF64(data.AvgHeartRate), nilIfZeroInt(data.MaxHeartRate), // $18-$19
-		nilIfZeroF64(data.AvgPowerW), nilIfZeroInt(data.MaxPowerW), nilIfZeroF64(data.NormalizedPowerW), // $20-$22
-		nilIfZeroF64(data.AvgCadence), nilIfZeroF64(data.AvgTemperatureC), // $23-$24
-		nilIfZeroF64(data.TSS), nilIfZeroF64(data.TRIMP), data.IsIndoor, data.IsElectric, data.HasGPS, // $25-$29
-		data.IsVirtual, data.IsVirtual, false, // $30-$32 (is_virtual, exclude_from_heatmap=is_virtual, exclude_from_stats=false)
-		data.StartLat, data.StartLng, // $33-$34
-		data.EndLat, data.EndLng, // $35-$36
-		nilIfEmpty(data.OriginalName), nilIfEmpty(data.FileFormat), // $37-$38
-		nilIfEmpty(data.Source), nilIfEmpty(data.SourceDevice), // $39-$40
-		visibilityOrDefault(data.Visibility), // $41
-		data.SportConflictPending,            // $42
-		// FIT SDK new fields
-		data.WorkoutID,                                                                                          // $43
-		data.TotalCycles, data.TotalWorkJ, data.TotalFatCalories, data.MetabolicCalories, data.TotalMovingTimeS, // $44-$48
-		data.SwimStroke, data.PoolLengthM, data.PoolLengthUnit, // $49-$51
-		data.NumLengths, data.NumActiveLengths, data.AvgStrokeCount, data.AvgStrokeDistanceM, // $52-$55
-		data.StrokeCount, data.ZoneCount, // $56-$57
-		data.AvgFractionalCadence, data.MaxFractionalCadence, data.TotalFractionalCycles, // $58-$60
-		data.AvgVerticalOscillationMm, data.AvgStanceTimeMs, data.AvgStanceTimePct, // $61-$63
-		data.AvgStanceTimeBalancePct, data.AvgStepLengthMm, data.AvgVerticalRatioPct, // $64-$66
-		data.AvgGradePct, data.AvgPosGradePct, data.AvgNegGradePct, data.MaxPosGradePct, data.MaxNegGradePct, // $67-$71
-		data.AvgPosVerticalSpeedMs, data.AvgNegVerticalSpeedMs, // $72-$73
-		data.MaxPosVerticalSpeedMs, data.MaxNegVerticalSpeedMs, data.AvgVamMs, // $74-$76
-		data.AvgAltitudeM, data.TotalFractionalAscentM, data.TotalFractionalDescentM, // $77-$79
-		data.AvgLeftTorqueEffectivenessPct, data.AvgRightTorqueEffectivenessPct, // $80-$81
-		data.AvgLeftPedalSmoothnessPct, data.AvgRightPedalSmoothnessPct, // $82-$83
-		data.AvgCombinedPedalSmoothnessPct,    // $84
-		data.AvgLeftPcoMm, data.AvgRightPcoMm, // $85-$86
-		data.AvgLeftPowerPhaseStartDeg, data.AvgLeftPowerPhaseEndDeg, // $87-$88
-		data.AvgLeftPowerPhasePeakStartDeg, data.AvgLeftPowerPhasePeakEndDeg, // $89-$90
-		data.AvgRightPowerPhaseStartDeg, data.AvgRightPowerPhaseEndDeg, // $91-$92
-		data.AvgRightPowerPhasePeakStartDeg, data.AvgRightPowerPhasePeakEndDeg, // $93-$94
-		data.AvgPowerPositionW, data.MaxPowerPositionW, // $95-$96
-		data.AvgCadencePosition, data.MaxCadencePosition, // $97-$98
-		data.TimeStandingS, data.StandCount, // $99-$100
-		data.AvgLevMotorPowerW, data.MaxLevMotorPowerW, data.LevBatteryConsumptionPct, // $101-$103
-		data.TotalGrit, data.TotalFlow, data.AvgGrit, data.AvgFlow, // $104-$107
-		data.JumpCount,                                                                                    // $108
-		data.MaxBallSpeedMs, data.AvgBallSpeedMs, data.PlayerScore, data.OpponentScore, data.OpponentName, // $109-$113
-		data.AvgTotalHemoglobinConc, data.MinTotalHemoglobinConc, data.MaxTotalHemoglobinConc, // $114-$116
-		data.AvgSaturatedHemoglobinPct, data.MinSaturatedHemoglobinPct, data.MaxSaturatedHemoglobinPct, // $117-$119
-		data.AvgDepthM, data.MaxDepthM, data.SurfaceIntervalS, data.DiveNumber, // $120-$123
-		data.StartCnsPct, data.EndCnsPct, data.StartN2Pct, data.EndN2Pct, data.O2ToxicityOtu, // $124-$128
-		data.MaxRespirationRate, data.MinRespirationRate, data.SdrrHrvMs, // $129-$131
-		data.MinCoreTemperatureC, data.MaxCoreTemperatureC, // $132-$133
-		data.AvgLapTimeS, data.BestLapIndex, data.NumLaps, data.FirstLapIndex, // $134-$137
-		data.IntensityFactor, data.LeftRightBalance, data.SportProfileName, data.SportIndex, // $138-$141
-		data.NecLat, data.NecLng, data.SwcLat, data.SwcLng, // $142-$145
-		data.IsManualEntry, nilIfZeroInt(data.WorkoutFeel), nilIfZeroInt(data.WorkoutRpe), // $146-$148
-		nilIfEmpty(data.Timezone),                                                 // $149
-		nilIfZeroInt(data.MaxCadence), data.MinTemperatureC, data.MaxTemperatureC, // $150-$152
-		nilIfZeroInt(data.NumSessions),                                                         // $153
-		data.Vo2MaxMlKgMin, data.Vo2MaxCalibrated, data.Vo2MaxHrSource, data.Vo2MaxSpeedSource, // $154-$157
-		nilIfZeroInt(data.GpsAccuracyM),                                  // $158
-		data.SuuntoVO2max, data.SuuntoPeakEPOC, data.SuuntoRecoveryTimeH, // $159-$161
-		data.IsCommute, nilIfEmpty(data.ImportPendingHash), initialRuleSources(data.ImportPendingHash), // $162-$164
-		data.TimerTimeS, nilIfEmpty(data.Description), // $165-$166
+		RETURNING id, is_electric, is_virtual, created_at, updated_at`, recordingMetricAndSourceColumns),
+		recordingInsertArgs(userID, data,
+			visibilityOrDefault(data.Visibility), // $41
+			data.SportConflictPending,            // $42
+			// FIT SDK new fields
+			data.WorkoutID,                                                                                          // $43
+			data.TotalCycles, data.TotalWorkJ, data.TotalFatCalories, data.MetabolicCalories, data.TotalMovingTimeS, // $44-$48
+			data.SwimStroke, data.PoolLengthM, data.PoolLengthUnit, // $49-$51
+			data.NumLengths, data.NumActiveLengths, data.AvgStrokeCount, data.AvgStrokeDistanceM, // $52-$55
+			data.StrokeCount, data.ZoneCount, // $56-$57
+			data.AvgFractionalCadence, data.MaxFractionalCadence, data.TotalFractionalCycles, // $58-$60
+			data.AvgVerticalOscillationMm, data.AvgStanceTimeMs, data.AvgStanceTimePct, // $61-$63
+			data.AvgStanceTimeBalancePct, data.AvgStepLengthMm, data.AvgVerticalRatioPct, // $64-$66
+			data.AvgGradePct, data.AvgPosGradePct, data.AvgNegGradePct, data.MaxPosGradePct, data.MaxNegGradePct, // $67-$71
+			data.AvgPosVerticalSpeedMs, data.AvgNegVerticalSpeedMs, // $72-$73
+			data.MaxPosVerticalSpeedMs, data.MaxNegVerticalSpeedMs, data.AvgVamMs, // $74-$76
+			data.AvgAltitudeM, data.TotalFractionalAscentM, data.TotalFractionalDescentM, // $77-$79
+			data.AvgLeftTorqueEffectivenessPct, data.AvgRightTorqueEffectivenessPct, // $80-$81
+			data.AvgLeftPedalSmoothnessPct, data.AvgRightPedalSmoothnessPct, // $82-$83
+			data.AvgCombinedPedalSmoothnessPct,    // $84
+			data.AvgLeftPcoMm, data.AvgRightPcoMm, // $85-$86
+			data.AvgLeftPowerPhaseStartDeg, data.AvgLeftPowerPhaseEndDeg, // $87-$88
+			data.AvgLeftPowerPhasePeakStartDeg, data.AvgLeftPowerPhasePeakEndDeg, // $89-$90
+			data.AvgRightPowerPhaseStartDeg, data.AvgRightPowerPhaseEndDeg, // $91-$92
+			data.AvgRightPowerPhasePeakStartDeg, data.AvgRightPowerPhasePeakEndDeg, // $93-$94
+			data.AvgPowerPositionW, data.MaxPowerPositionW, // $95-$96
+			data.AvgCadencePosition, data.MaxCadencePosition, // $97-$98
+			data.TimeStandingS, data.StandCount, // $99-$100
+			data.AvgLevMotorPowerW, data.MaxLevMotorPowerW, data.LevBatteryConsumptionPct, // $101-$103
+			data.TotalGrit, data.TotalFlow, data.AvgGrit, data.AvgFlow, // $104-$107
+			data.JumpCount,                                                                                    // $108
+			data.MaxBallSpeedMs, data.AvgBallSpeedMs, data.PlayerScore, data.OpponentScore, data.OpponentName, // $109-$113
+			data.AvgTotalHemoglobinConc, data.MinTotalHemoglobinConc, data.MaxTotalHemoglobinConc, // $114-$116
+			data.AvgSaturatedHemoglobinPct, data.MinSaturatedHemoglobinPct, data.MaxSaturatedHemoglobinPct, // $117-$119
+			data.AvgDepthM, data.MaxDepthM, data.SurfaceIntervalS, data.DiveNumber, // $120-$123
+			data.StartCnsPct, data.EndCnsPct, data.StartN2Pct, data.EndN2Pct, data.O2ToxicityOtu, // $124-$128
+			data.MaxRespirationRate, data.MinRespirationRate, data.SdrrHrvMs, // $129-$131
+			data.MinCoreTemperatureC, data.MaxCoreTemperatureC, // $132-$133
+			data.AvgLapTimeS, data.BestLapIndex, data.NumLaps, data.FirstLapIndex, // $134-$137
+			data.IntensityFactor, data.LeftRightBalance, data.SportProfileName, data.SportIndex, // $138-$141
+			data.NecLat, data.NecLng, data.SwcLat, data.SwcLng, // $142-$145
+			data.IsManualEntry, nilIfZeroInt(data.WorkoutFeel), nilIfZeroInt(data.WorkoutRpe), // $146-$148
+			nilIfEmpty(data.Timezone),                                                 // $149
+			nilIfZeroInt(data.MaxCadence), data.MinTemperatureC, data.MaxTemperatureC, // $150-$152
+			nilIfZeroInt(data.NumSessions),                                                         // $153
+			data.Vo2MaxMlKgMin, data.Vo2MaxCalibrated, data.Vo2MaxHrSource, data.Vo2MaxSpeedSource, // $154-$157
+			nilIfZeroInt(data.GpsAccuracyM),                                  // $158
+			data.SuuntoVO2max, data.SuuntoPeakEPOC, data.SuuntoRecoveryTimeH, // $159-$161
+			data.IsCommute, nilIfEmpty(data.ImportPendingHash), initialRuleSources(data.ImportPendingHash), // $162-$164
+			data.TimerTimeS, nilIfEmpty(data.Description), // $165-$166
+		)...,
 	).Scan(&id, &isElectric, &isVirtual, &createdAt, &updatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("insert activity: %w", err)
@@ -283,7 +298,7 @@ func insertActivityOnQuerier(ctx context.Context, q rowQuerier, userID string, d
 		IsVirtual:            isVirtual,
 		IsCommute:            data.IsCommute,
 		ExcludeFromHeatmap:   isVirtual,
-		ExcludeFromStats:     false,
+		Counting:             model.LegacyCounting(false, isVirtual),
 		IsIndoor:             data.IsIndoor,
 		IsManualEntry:        data.IsManualEntry,
 		HasGPS:               data.HasGPS,

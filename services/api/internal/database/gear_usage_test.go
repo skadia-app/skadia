@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
 // insertGearForUsageTest inserts a minimal gear row (type='bike', scope='bike')
@@ -2062,6 +2063,21 @@ func TestWorkshopAssignmentsPreserveAccountEvidence(t *testing.T) {
 		r.DistanceM == nil || *r.DistanceM != 0 || r.LiftDistanceM == nil || *r.LiftDistanceM != 0 ||
 		r.ElapsedTimeS != nil || r.MovingTimeS != nil || r.ElevationLossM != nil || r.ExcludeLiftSubtraction {
 		t.Errorf("unexpected assignment evidence: %+v", r)
+	}
+	if _, err := db.Pool.Exec(ctx, `UPDATE activities SET exclude_from_gear=true WHERE id=$1`, parent); err != nil {
+		t.Fatal(err)
+	}
+	excluded, err := loadWorkshopAssignments(ctx, db.Pool, owner, nil)
+	if err != nil || len(excluded) != 2 {
+		t.Fatalf("excluded parent and leg must keep their assignments: %+v, %v", excluded, err)
+	}
+	for _, entry := range excluded {
+		if entry.IsGroupSecondary || !entry.ExcludeFromUsage {
+			t.Fatalf("gear exclusion must not hide an assignment: %+v", entry)
+		}
+	}
+	if usage, err := workshop.ResolveUsage(excluded, nil); err != nil || len(usage) != 0 {
+		t.Fatalf("excluded gear must not contribute usage: %+v, %v", usage, err)
 	}
 	if _, err := db.Pool.Exec(ctx, `UPDATE activities SET is_group_secondary=true WHERE id=$1`, parent); err != nil {
 		t.Fatal(err)

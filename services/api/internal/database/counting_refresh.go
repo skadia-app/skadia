@@ -9,15 +9,18 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// CountingBatch is a set of counting_changes read together and what they
-// affect. The triggers of the table record every change of what counts; the
-// counting_refresh job refreshes the stored results and then deletes exactly
-// these rows (FinishCountingBatch).
+// CountingBatch holds the changes to acknowledge after refreshing stored
+// results and file companions. Separate markers let a worker from before
+// companion refresh finish its own work without losing a pending file write.
 type CountingBatch struct {
-	changeIDs []int64
+	changeIDs    []int64
+	companionIDs []int64
+	// CompanionActivities are automatic primaries that took over exclusions.
+	CompanionActivities []string
 	// ActivityIDs are the changed activities that still exist, the sources
 	// of changed fusion results, the results of changed sources, and the
-	// multisport legs of all of them.
+	// multisport legs of all of them. Include group peers and their legs so
+	// a primary heatmap exclusion also clears existing tracks of secondaries.
 	ActivityIDs []string
 	// SegmentIDs have efforts of these activities or of other recordings in
 	// their groups, lost those of a deleted one, or were ridden by an account
@@ -54,7 +57,7 @@ func (s CountingSummary) String() string {
 }
 
 // Changes is the number of changes in the batch.
-func (b CountingBatch) Changes() int { return len(b.changeIDs) }
+func (b CountingBatch) Changes() int { return len(b.changeIDs) + len(b.companionIDs) }
 
 // LoadCountingBatch reads the oldest limit changes of the user. It first
 // replaces the marks of a deleted or restored account (expandAccountChanges).
@@ -67,9 +70,12 @@ func (db *DB) LoadCountingBatch(ctx context.Context, userID string, limit int) (
 	// sources count. When sources stop counting, their result takes their
 	// place. Whether the primary of a group counts decides for the whole group.
 	err := db.Pool.QueryRow(ctx, `
-		WITH changes AS (
-			SELECT id, activity_id, segment_ids, gear_ids FROM counting_changes
+		WITH companions AS (
+			SELECT id, activity_id FROM counting_companion_changes
 			WHERE user_id = $1 ORDER BY id LIMIT $2
+		), changes AS (
+			SELECT id, activity_id, segment_ids, gear_ids FROM counting_changes
+			WHERE user_id = $1 ORDER BY id LIMIT ($2 - (SELECT count(*) FROM companions))
 		), roots AS (
 			SELECT activity_id AS id FROM changes
 			UNION
@@ -85,24 +91,26 @@ func (db *DB) LoadCountingBatch(ctx context.Context, userID string, limit int) (
 			SELECT other.activity_id AS id FROM recording_group_members changed
 			JOIN recording_group_members other ON other.group_id = changed.group_id
 			WHERE changed.activity_id IN (SELECT id FROM affected)
+		), recordings AS (
+			SELECT id FROM affected
+			UNION
+			SELECT id FROM activities
+			WHERE user_id = $1 AND (id IN (SELECT id FROM grouped) OR parent_id IN (SELECT id FROM grouped))
 		), segments AS (
 			SELECT unnest(segment_ids) AS id FROM changes
 			UNION
 			SELECT segment_id FROM segment_efforts
-			WHERE superseded_at IS NULL AND activity_id IN (
-				SELECT id FROM affected
-				UNION
-				SELECT id FROM activities
-				WHERE user_id = $1 AND (id IN (SELECT id FROM grouped) OR parent_id IN (SELECT id FROM grouped))
-			)
+			WHERE superseded_at IS NULL AND activity_id IN (SELECT id FROM recordings)
 		)
-		SELECT EXISTS (SELECT FROM changes WHERE activity_id IS NOT NULL),
+		SELECT COALESCE((SELECT array_agg(id) FROM companions), '{}'),
+		       COALESCE((SELECT array_agg(DISTINCT activity_id::text ORDER BY activity_id::text) FROM companions), '{}'),
+		       EXISTS (SELECT FROM changes WHERE activity_id IS NOT NULL),
 		       COALESCE((SELECT array_agg(id ORDER BY id) FROM changes), '{}'),
-		       COALESCE((SELECT array_agg(id::text ORDER BY id) FROM affected), '{}'),
+		       COALESCE((SELECT array_agg(id::text ORDER BY id) FROM recordings), '{}'),
 		       COALESCE((SELECT array_agg(id::text ORDER BY id) FROM segments), '{}'),
 		       COALESCE((SELECT array_agg(id::text ORDER BY id) FROM gear
 		                 WHERE user_id = $1 AND id IN (SELECT unnest(gear_ids) FROM changes)), '{}')`,
-		userID, limit).Scan(&b.CurveDue, &b.changeIDs, &b.ActivityIDs, &b.SegmentIDs, &b.gearIDs)
+		userID, limit).Scan(&b.companionIDs, &b.CompanionActivities, &b.CurveDue, &b.changeIDs, &b.ActivityIDs, &b.SegmentIDs, &b.gearIDs)
 	if err != nil {
 		return CountingBatch{}, fmt.Errorf("load counting changes: %w", err)
 	}
@@ -186,7 +194,9 @@ func (db *DB) expandAccountChanges(ctx context.Context, userID string) error {
 // FinishCountingBatch deletes the batch's changes. Changes committed since the
 // batch was read stay for the next one.
 func (db *DB) FinishCountingBatch(ctx context.Context, b CountingBatch) error {
-	if _, err := db.Pool.Exec(ctx, `DELETE FROM counting_changes WHERE id = ANY($1)`, b.changeIDs); err != nil {
+	if _, err := db.Pool.Exec(ctx, `
+		WITH finished AS (DELETE FROM counting_companion_changes WHERE id = ANY($2))
+		DELETE FROM counting_changes WHERE id = ANY($1)`, b.changeIDs, b.companionIDs); err != nil {
 		return fmt.Errorf("finish counting changes: %w", err)
 	}
 	return nil
@@ -223,10 +233,14 @@ func (db *DB) RefreshCountingGear(ctx context.Context, userID string, b Counting
 	return db.refreshUsage(ctx, userID, "", gear, false)
 }
 
+// countingQueues includes both kinds of work even when a previous worker
+// already handled all the changes to stored results.
+const countingQueues = `(SELECT user_id FROM counting_changes UNION ALL SELECT user_id FROM counting_companion_changes)`
+
 // CountCountingChanges returns the number of the user's pending changes.
 func (db *DB) CountCountingChanges(ctx context.Context, userID string) (int64, error) {
 	var n int64
-	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM counting_changes WHERE user_id = $1`, userID).Scan(&n); err != nil {
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM `+countingQueues+` q WHERE user_id = $1`, userID).Scan(&n); err != nil {
 		return 0, fmt.Errorf("count counting changes: %w", err)
 	}
 	return n, nil
@@ -247,7 +261,7 @@ func (db *DB) InsertCountingRefreshJob(ctx context.Context, userID string) (bool
 func (db *DB) StartCountingRefresh(ctx context.Context, userID string) {
 	ctx = context.WithoutCancel(ctx)
 	var pending, started bool
-	err := db.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM counting_changes WHERE user_id = $1)`, userID).Scan(&pending)
+	err := db.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM `+countingQueues+` q WHERE user_id = $1)`, userID).Scan(&pending)
 	if err == nil && pending {
 		started, err = db.InsertCountingRefreshJob(ctx, userID)
 	}
@@ -264,9 +278,12 @@ func (db *DB) StartCountingRefresh(ctx context.Context, userID string) {
 // a job for every user with pending changes and no running job. It returns how
 // many it started (startUserJobs).
 func (db *DB) EnsureCountingRefreshJobs(ctx context.Context) (int, error) {
-	_, orphanErr := db.Pool.Exec(ctx, `DELETE FROM counting_changes c
+	_, orphanErr := db.Pool.Exec(ctx, `
+		WITH removed AS (DELETE FROM counting_companion_changes c
+		                 WHERE NOT EXISTS (SELECT FROM users u WHERE u.id = c.user_id))
+		DELETE FROM counting_changes c
 		WHERE NOT EXISTS (SELECT FROM users u WHERE u.id = c.user_id)`)
-	users, err := db.usersWithoutRunningJob(ctx, "counting_changes", "EXISTS (SELECT FROM users u WHERE u.id = q.user_id)", JobTypeCountingRefresh)
+	users, err := db.usersWithoutRunningJob(ctx, countingQueues, "EXISTS (SELECT FROM users u WHERE u.id = q.user_id)", JobTypeCountingRefresh)
 	if err != nil {
 		return 0, errors.Join(orphanErr, fmt.Errorf("users with counting changes: %w", err))
 	}

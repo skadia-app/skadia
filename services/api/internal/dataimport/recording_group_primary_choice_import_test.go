@@ -67,22 +67,24 @@ func TestRecordingGroupPrimaryChoiceImport(t *testing.T) {
 			zipPath := buildExportZip(t, zipBuildOpts{
 				columns: map[string][]string{
 					"recording_groups":        groupCols,
-					"activities":              {"id", "user_id", "title", "sport_type", "started_at", "ended_at"},
+					"activities":              {"id", "user_id", "title", "sport_type", "started_at", "ended_at", "exclude_from_places", "exclude_from_load"},
 					"recording_group_members": {"group_id", "activity_id", "is_fused"},
 				},
 				activities: []map[string]any{
 					{
-						"id":         longOldID,
-						"user_id":    srcUser,
-						"title":      "Long recording",
+						"id":                  longOldID,
+						"user_id":             srcUser,
+						"title":               "Long recording",
+						"exclude_from_places": true, "exclude_from_load": false,
 						"sport_type": "cycling",
 						"started_at": start.Format(time.RFC3339),
 						"ended_at":   start.Add(5 * time.Hour).Format(time.RFC3339),
 					},
 					{
-						"id":         shortOldID,
-						"user_id":    srcUser,
-						"title":      "Short recording",
+						"id":                  shortOldID,
+						"user_id":             srcUser,
+						"title":               "Short recording",
+						"exclude_from_places": false, "exclude_from_load": true,
 						"sport_type": "cycling",
 						"started_at": start.Format(time.RFC3339),
 						"ended_at":   start.Add(time.Hour).Format(time.RFC3339),
@@ -124,6 +126,19 @@ func TestRecordingGroupPrimaryChoiceImport(t *testing.T) {
 			}
 			if choice != tc.wantChoice {
 				t.Errorf("imported primary_choice = %q, want %q", choice, tc.wantChoice)
+			}
+			var shortPlaces, longLoad bool
+			if err := pool.QueryRow(t.Context(), `
+				SELECT bool_or(exclude_from_places) FILTER (WHERE title = 'Short recording'),
+				       bool_or(exclude_from_load) FILTER (WHERE title = 'Long recording')
+				FROM activities WHERE user_id = $1`, userID).Scan(&shortPlaces, &longLoad); err != nil {
+				t.Fatal(err)
+			}
+			// Only a real change away from the exported automatic primary
+			// transfers the short recording's load exclusion.
+			wantTransfer := tc.primary == "short" && tc.wantChoice == "auto"
+			if shortPlaces || longLoad != wantTransfer {
+				t.Errorf("short places exclusion = %v, long load exclusion = %v, want false and %v", shortPlaces, longLoad, wantTransfer)
 			}
 			wantShortSecondary := tc.wantPrimary != "Short recording"
 			if shortSecondary != wantShortSecondary || longSecondary == wantShortSecondary {

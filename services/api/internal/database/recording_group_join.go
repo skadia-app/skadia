@@ -42,10 +42,8 @@ func requireFusionLockTx(ctx context.Context, tx pgx.Tx, userID string) error {
 	return nil
 }
 
-// lockRecordingGroupCandidatesTx keeps activities from being deleted and checks
-// that they belong to the user, are not fusion sources and are not legs of a
-// multisport activity. The caller holds the per-user fusion lock. A merge takes
-// it too, so none of them can become a source before the transaction ends.
+// lockRecordingGroupCandidatesTx checks ownership and keeps the recordings
+// of a new group from being deleted.
 func lockRecordingGroupCandidatesTx(ctx context.Context, tx pgx.Tx, userID string, activityIDs []string) error {
 	// The foreign key of the membership takes the same row lock.
 	rows, err := tx.Query(ctx, `SELECT id::text FROM activities
@@ -60,6 +58,19 @@ func lockRecordingGroupCandidatesTx(ctx context.Context, tx pgx.Tx, userID strin
 	if len(owned) != len(activityIDs) {
 		return ErrActivityNotFound
 	}
+	return checkRecordingGroupCandidatesTx(ctx, tx, activityIDs)
+}
+
+func lockRecordingGroupJoinTx(ctx context.Context, tx pgx.Tx, userID, groupID string, activityIDs []string) error {
+	if err := lockOwnedRecordingGroupAndMembersTx(ctx, tx, userID, groupID, false, activityIDs...); err != nil {
+		return err
+	}
+	return checkRecordingGroupCandidatesTx(ctx, tx, activityIDs)
+}
+
+// The caller holds the per-user fusion lock. A merge takes it too, so no
+// candidate can become a source before the transaction ends.
+func checkRecordingGroupCandidatesTx(ctx context.Context, tx pgx.Tx, activityIDs []string) error {
 	var isSource bool
 	if err := tx.QueryRow(ctx,
 		`SELECT EXISTS (SELECT 1 FROM activity_fusion_memberships WHERE source_id = ANY($1::uuid[]))`,
@@ -133,10 +144,7 @@ func (db *DB) GroupRecordings(ctx context.Context, userID string, activityIDs []
 // ErrMultisportLeg or ErrInOtherRecordingGroup when the activity cannot join.
 func (db *DB) JoinRecordingGroup(ctx context.Context, userID, groupID, activityID string) (bool, error) {
 	joined, err := db.changeRecordingGroupMembers(ctx, userID, func(tx pgx.Tx) (bool, error) {
-		if err := lockOwnedRecordingGroupAndMembersTx(ctx, tx, userID, groupID, false); err != nil {
-			return false, err
-		}
-		if err := lockRecordingGroupCandidatesTx(ctx, tx, userID, []string{activityID}); err != nil {
+		if err := lockRecordingGroupJoinTx(ctx, tx, userID, groupID, []string{activityID}); err != nil {
 			return false, err
 		}
 		var isMember bool

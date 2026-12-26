@@ -142,17 +142,15 @@ func (db *DB) groupMatchingSetTx(ctx context.Context, tx pgx.Tx, userID string, 
 		}
 	}
 
-	if groupID != "" {
-		if err := lockOwnedRecordingGroupAndMembersTx(ctx, tx, userID, groupID, false); err != nil {
+	if groupID == "" {
+		if err := lockRecordingGroupCandidatesTx(ctx, tx, userID, ungrouped); err != nil {
 			return false, err
 		}
-	}
-	if err := lockRecordingGroupCandidatesTx(ctx, tx, userID, ungrouped); err != nil {
-		return false, err
-	}
-	if groupID == "" {
 		_, err := createRecordingGroupTx(ctx, tx, userID, ungrouped, "", "")
 		return err == nil, err
+	}
+	if err := lockRecordingGroupJoinTx(ctx, tx, userID, groupID, ungrouped); err != nil {
+		return false, err
 	}
 	slices.Sort(ungrouped)
 	for _, activityID := range ungrouped {

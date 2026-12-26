@@ -326,7 +326,9 @@ func (e *Engine) importTable(
 		var res insertResult
 		var insertErr error
 		var targetLayerID int64
-		if spec.Name == "user_map_layers" {
+		if spec.Name == "best_effort_exclusions" && rawRow["category"] == "__all__" {
+			res, insertErr = restoreRecordExclusion(ctx, tx, rawRow, idMap, userID)
+		} else if spec.Name == "user_map_layers" {
 			res, targetLayerID, insertErr = e.insertUserMapLayer(ctx, tx, rowSpec, prepared, userID, insertCols, geometryCols, targetCols)
 		} else {
 			res, insertErr = e.insertRowWithState(ctx, tx, rowSpec, prepared, rowIDMap, oldID, userID, insertCols, geometryCols, targetCols, result.restoredTags)

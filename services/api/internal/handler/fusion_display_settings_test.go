@@ -21,9 +21,9 @@ func TestApplyFusionDisplaySettings(t *testing.T) {
 	db := &database.DB{Pool: pool}
 	userID := insertTestUser(t, pool)
 	type source struct {
-		visibility                                    string
-		hideMap, virtual, excludeHeatmap, excludeStat bool
-		data                                          map[string]any
+		visibility                                      string
+		hideMap, virtual, excludeHeatmap, excludeTotals bool
+		data                                            map[string]any
 	}
 	open := source{visibility: "public"}
 	for name, tt := range map[string]struct {
@@ -34,7 +34,7 @@ func TestApplyFusionDisplaySettings(t *testing.T) {
 		"nothing limited": {first: open, second: open, want: `["public", false, {}, false, false]`},
 		"second is stricter": {
 			first:  open,
-			second: source{visibility: "instanz", hideMap: true, excludeHeatmap: true, excludeStat: true, data: map[string]any{"power": false}},
+			second: source{visibility: "instanz", hideMap: true, excludeHeatmap: true, excludeTotals: true, data: map[string]any{"power": false}},
 			want:   `["instanz", true, {"power": false}, true, true]`,
 		},
 		"each limits something else": {
@@ -62,8 +62,8 @@ func TestApplyFusionDisplaySettings(t *testing.T) {
 				}
 				if _, err := pool.Exec(ctx, `
 					UPDATE activities SET visibility = $2, hide_map = $3, is_virtual = $4,
-					       exclude_from_heatmap = $5, exclude_from_stats = $6, data_visibility = $7
-					WHERE id = $1`, id, s.visibility, s.hideMap, s.virtual, s.excludeHeatmap, s.excludeStat, s.data); err != nil {
+					       exclude_from_heatmap = $5, exclude_from_totals = $6, data_visibility = $7
+					WHERE id = $1`, id, s.visibility, s.hideMap, s.virtual, s.excludeHeatmap, s.excludeTotals, s.data); err != nil {
 					t.Fatal(err)
 				}
 				ids = append(ids, id)
@@ -89,7 +89,7 @@ func TestApplyFusionDisplaySettings(t *testing.T) {
 			}
 			var got string
 			if err := tx.QueryRow(ctx, `
-				SELECT jsonb_build_array(visibility, hide_map, data_visibility, exclude_from_heatmap, exclude_from_stats)::text
+				SELECT jsonb_build_array(visibility, hide_map, data_visibility, exclude_from_heatmap, exclude_from_totals)::text
 				FROM activities WHERE id = $1`, merged.ID).Scan(&got); err != nil {
 				t.Fatal(err)
 			}
@@ -118,10 +118,10 @@ func testFusionMergeStrictest(t *testing.T, multisport bool) {
 	a := insertMinimalActivity(t, db, userID)
 	b := insertMinimalActivity(t, db, userID)
 	// The richer recording supplies the metadata, the other one is limited.
-	if _, err := pool.Exec(ctx, `UPDATE activities SET visibility = 'public', title = 'Synthetic', avg_heart_rate = 120, max_heart_rate = 150 WHERE id = $1`, a); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE activities SET visibility = 'public', title = 'Synthetic', exclude_from_records = true, exclude_from_places = true, avg_heart_rate = 120, max_heart_rate = 150 WHERE id = $1`, a); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE activities SET visibility = 'private', hide_map = true, data_visibility = '{"power": false}', exclude_from_heatmap = true WHERE id = $1`, b); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE activities SET visibility = 'private', hide_map = true, data_visibility = '{"power": false}', exclude_from_heatmap = true, exclude_from_gear = true, exclude_from_load = true WHERE id = $1`, b); err != nil {
 		t.Fatal(err)
 	}
 	if multisport {
@@ -151,11 +151,13 @@ func testFusionMergeStrictest(t *testing.T, multisport bool) {
 	}
 	var got string
 	if err := pool.QueryRow(ctx, `
-		SELECT jsonb_build_array(title, visibility, hide_map, data_visibility, exclude_from_heatmap)::text
+		SELECT jsonb_build_array(title, visibility, hide_map, data_visibility,
+		       exclude_from_totals, exclude_from_load, exclude_from_records, exclude_from_segments,
+		       exclude_from_places, exclude_from_heatmap, exclude_from_gear)::text
 		FROM activities WHERE id = $1`, resp.ID).Scan(&got); err != nil {
 		t.Fatal(err)
 	}
-	if want := `["Synthetic", "private", true, {"power": false}, true]`; got != want {
+	if want := `["Synthetic", "private", true, {"power": false}, false, true, true, false, true, true, true]`; got != want {
 		t.Errorf("merged settings = %s, want %s", got, want)
 	}
 }

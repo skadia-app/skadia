@@ -358,7 +358,7 @@ func insertActivityWithParent(ctx context.Context, q rowQuerier, userID string, 
 	var isElectric bool
 
 	// Re-use the same column set as InsertActivity, adding parent_id.
-	err := q.QueryRow(ctx, `
+	err := q.QueryRow(ctx, fmt.Sprintf(`
 		INSERT INTO activities (
 			user_id, file_hash, sport_type, sub_type,
 			parsed_sport_type, parsed_sub_type,
@@ -367,14 +367,7 @@ func insertActivityWithParent(ctx context.Context, q rowQuerier, userID string, 
 			distance_m, elevation_gain_m, elevation_loss_m,
 			max_elevation_m, min_elevation_m,
 			avg_speed_ms, max_speed_ms,
-			avg_heart_rate, max_heart_rate,
-			avg_power_w, max_power_w, normalized_power_w,
-			avg_cadence, avg_temperature_c,
-			tss, trimp, is_indoor, is_electric, has_gps,
-			is_virtual, exclude_from_heatmap, exclude_from_stats,
-			start_location, end_location,
-			original_filename, original_file_format,
-			source, source_device,
+			%s,
 			parent_id,
 			visibility,
 			sport_conflict_pending,
@@ -436,7 +429,7 @@ func insertActivityWithParent(ctx context.Context, q rowQuerier, userID string, 
 			$23, $24,
 			-- TSS / TRIMP / Flags ($25-$29)
 			$25, $26, $27, $28, $29,
-			-- Virtual / stats flags ($30-$32)
+			-- Virtual / counting flags ($30-$32)
 			$30, $31, $32,
 			-- Start/End Location ($33-$36)
 			CASE WHEN ($33::float8 != 0 OR $34::float8 != 0) THEN ST_SetSRID(ST_MakePoint($34::float8, $33::float8), 4326) ELSE NULL END,
@@ -509,63 +502,50 @@ func insertActivityWithParent(ctx context.Context, q rowQuerier, userID string, 
 			-- Bounding Box ($143-$146)
 			$143, $144, $145, $146, $147, $148, $149, $150, $151
 		)
-		RETURNING id, is_electric, created_at, updated_at`,
-		userID, nilIfEmpty(data.FileHash), data.SportType, nilIfEmpty(data.SubType), // $1-$4
-		nilIfZeroI16(data.FitSportID), nilIfZeroI16(data.FitSubSportID), // $5-$6
-		data.StartedAt, nilIfZeroTime(data.EndedAt), nilIfZeroInt(data.ElapsedTimeS), nilIfZeroInt(data.MovingTimeS), // $7-$10
-		nilIfZeroF64(data.DistanceM), nilIfZeroF64(data.ElevationGainM), nilIfZeroF64(data.ElevationLossM), // $11-$13
-		nilIfZeroF64(data.MaxElevationM), nilIfZeroF64(data.MinElevationM), // $14-$15
-		nilIfZeroF64(data.AvgSpeedMS), nilIfZeroF64(data.MaxSpeedMS), // $16-$17
-		nilIfZeroF64(data.AvgHeartRate), nilIfZeroInt(data.MaxHeartRate), // $18-$19
-		nilIfZeroF64(data.AvgPowerW), nilIfZeroInt(data.MaxPowerW), nilIfZeroF64(data.NormalizedPowerW), // $20-$22
-		nilIfZeroF64(data.AvgCadence), nilIfZeroF64(data.AvgTemperatureC), // $23-$24
-		nilIfZeroF64(data.TSS), nilIfZeroF64(data.TRIMP), data.IsIndoor, data.IsElectric, data.HasGPS, // $25-$29
-		data.IsVirtual, data.IsVirtual, false, // $30-$32
-		data.StartLat, data.StartLng, // $33-$34
-		data.EndLat, data.EndLng, // $35-$36
-		nilIfEmpty(data.OriginalName), nilIfEmpty(data.FileFormat), // $37-$38
-		nilIfEmpty(data.Source), nilIfEmpty(data.SourceDevice), // $39-$40
-		parentID,                             // $41
-		visibilityOrDefault(data.Visibility), // $42
-		data.SportConflictPending,            // $43
-		// FIT SDK new fields
-		data.WorkoutID,                                                                                          // $44
-		data.TotalCycles, data.TotalWorkJ, data.TotalFatCalories, data.MetabolicCalories, data.TotalMovingTimeS, // $45-$49
-		data.SwimStroke, data.PoolLengthM, data.PoolLengthUnit, // $50-$52
-		data.NumLengths, data.NumActiveLengths, data.AvgStrokeCount, data.AvgStrokeDistanceM, // $53-$56
-		data.StrokeCount, data.ZoneCount, // $57-$58
-		data.AvgFractionalCadence, data.MaxFractionalCadence, data.TotalFractionalCycles, // $59-$61
-		data.AvgVerticalOscillationMm, data.AvgStanceTimeMs, data.AvgStanceTimePct, // $62-$64
-		data.AvgStanceTimeBalancePct, data.AvgStepLengthMm, data.AvgVerticalRatioPct, // $65-$67
-		data.AvgGradePct, data.AvgPosGradePct, data.AvgNegGradePct, data.MaxPosGradePct, data.MaxNegGradePct, // $68-$72
-		data.AvgPosVerticalSpeedMs, data.AvgNegVerticalSpeedMs, // $73-$74
-		data.MaxPosVerticalSpeedMs, data.MaxNegVerticalSpeedMs, data.AvgVamMs, // $75-$77
-		data.AvgAltitudeM, data.TotalFractionalAscentM, data.TotalFractionalDescentM, // $78-$80
-		data.AvgLeftTorqueEffectivenessPct, data.AvgRightTorqueEffectivenessPct, // $81-$82
-		data.AvgLeftPedalSmoothnessPct, data.AvgRightPedalSmoothnessPct, // $83-$84
-		data.AvgCombinedPedalSmoothnessPct,    // $85
-		data.AvgLeftPcoMm, data.AvgRightPcoMm, // $86-$87
-		data.AvgLeftPowerPhaseStartDeg, data.AvgLeftPowerPhaseEndDeg, // $88-$89
-		data.AvgLeftPowerPhasePeakStartDeg, data.AvgLeftPowerPhasePeakEndDeg, // $90-$91
-		data.AvgRightPowerPhaseStartDeg, data.AvgRightPowerPhaseEndDeg, // $92-$93
-		data.AvgRightPowerPhasePeakStartDeg, data.AvgRightPowerPhasePeakEndDeg, // $94-$95
-		data.AvgPowerPositionW, data.MaxPowerPositionW, // $96-$97
-		data.AvgCadencePosition, data.MaxCadencePosition, // $98-$99
-		data.TimeStandingS, data.StandCount, // $100-$101
-		data.AvgLevMotorPowerW, data.MaxLevMotorPowerW, data.LevBatteryConsumptionPct, // $102-$104
-		data.TotalGrit, data.TotalFlow, data.AvgGrit, data.AvgFlow, // $105-$108
-		data.JumpCount,                                                                                    // $109
-		data.MaxBallSpeedMs, data.AvgBallSpeedMs, data.PlayerScore, data.OpponentScore, data.OpponentName, // $110-$114
-		data.AvgTotalHemoglobinConc, data.MinTotalHemoglobinConc, data.MaxTotalHemoglobinConc, // $115-$117
-		data.AvgSaturatedHemoglobinPct, data.MinSaturatedHemoglobinPct, data.MaxSaturatedHemoglobinPct, // $118-$120
-		data.AvgDepthM, data.MaxDepthM, data.SurfaceIntervalS, data.DiveNumber, // $121-$124
-		data.StartCnsPct, data.EndCnsPct, data.StartN2Pct, data.EndN2Pct, data.O2ToxicityOtu, // $125-$129
-		data.MaxRespirationRate, data.MinRespirationRate, data.SdrrHrvMs, // $130-$132
-		data.MinCoreTemperatureC, data.MaxCoreTemperatureC, // $133-$134
-		data.AvgLapTimeS, data.BestLapIndex, data.NumLaps, data.FirstLapIndex, // $135-$138
-		data.IntensityFactor, data.LeftRightBalance, data.SportProfileName, data.SportIndex, // $139-$142
-		data.NecLat, data.NecLng, data.SwcLat, data.SwcLng, nilIfEmpty(data.ImportPendingHash), initialRuleSources(data.ImportPendingHash), // $143-$148
-		data.TimerTimeS, data.IsCommute, nilIfEmpty(data.Description), // $149-$151
+		RETURNING id, is_electric, created_at, updated_at`, recordingMetricAndSourceColumns),
+		recordingInsertArgs(userID, data,
+			parentID,                             // $41
+			visibilityOrDefault(data.Visibility), // $42
+			data.SportConflictPending,            // $43
+			// FIT SDK new fields
+			data.WorkoutID,                                                                                          // $44
+			data.TotalCycles, data.TotalWorkJ, data.TotalFatCalories, data.MetabolicCalories, data.TotalMovingTimeS, // $45-$49
+			data.SwimStroke, data.PoolLengthM, data.PoolLengthUnit, // $50-$52
+			data.NumLengths, data.NumActiveLengths, data.AvgStrokeCount, data.AvgStrokeDistanceM, // $53-$56
+			data.StrokeCount, data.ZoneCount, // $57-$58
+			data.AvgFractionalCadence, data.MaxFractionalCadence, data.TotalFractionalCycles, // $59-$61
+			data.AvgVerticalOscillationMm, data.AvgStanceTimeMs, data.AvgStanceTimePct, // $62-$64
+			data.AvgStanceTimeBalancePct, data.AvgStepLengthMm, data.AvgVerticalRatioPct, // $65-$67
+			data.AvgGradePct, data.AvgPosGradePct, data.AvgNegGradePct, data.MaxPosGradePct, data.MaxNegGradePct, // $68-$72
+			data.AvgPosVerticalSpeedMs, data.AvgNegVerticalSpeedMs, // $73-$74
+			data.MaxPosVerticalSpeedMs, data.MaxNegVerticalSpeedMs, data.AvgVamMs, // $75-$77
+			data.AvgAltitudeM, data.TotalFractionalAscentM, data.TotalFractionalDescentM, // $78-$80
+			data.AvgLeftTorqueEffectivenessPct, data.AvgRightTorqueEffectivenessPct, // $81-$82
+			data.AvgLeftPedalSmoothnessPct, data.AvgRightPedalSmoothnessPct, // $83-$84
+			data.AvgCombinedPedalSmoothnessPct,    // $85
+			data.AvgLeftPcoMm, data.AvgRightPcoMm, // $86-$87
+			data.AvgLeftPowerPhaseStartDeg, data.AvgLeftPowerPhaseEndDeg, // $88-$89
+			data.AvgLeftPowerPhasePeakStartDeg, data.AvgLeftPowerPhasePeakEndDeg, // $90-$91
+			data.AvgRightPowerPhaseStartDeg, data.AvgRightPowerPhaseEndDeg, // $92-$93
+			data.AvgRightPowerPhasePeakStartDeg, data.AvgRightPowerPhasePeakEndDeg, // $94-$95
+			data.AvgPowerPositionW, data.MaxPowerPositionW, // $96-$97
+			data.AvgCadencePosition, data.MaxCadencePosition, // $98-$99
+			data.TimeStandingS, data.StandCount, // $100-$101
+			data.AvgLevMotorPowerW, data.MaxLevMotorPowerW, data.LevBatteryConsumptionPct, // $102-$104
+			data.TotalGrit, data.TotalFlow, data.AvgGrit, data.AvgFlow, // $105-$108
+			data.JumpCount,                                                                                    // $109
+			data.MaxBallSpeedMs, data.AvgBallSpeedMs, data.PlayerScore, data.OpponentScore, data.OpponentName, // $110-$114
+			data.AvgTotalHemoglobinConc, data.MinTotalHemoglobinConc, data.MaxTotalHemoglobinConc, // $115-$117
+			data.AvgSaturatedHemoglobinPct, data.MinSaturatedHemoglobinPct, data.MaxSaturatedHemoglobinPct, // $118-$120
+			data.AvgDepthM, data.MaxDepthM, data.SurfaceIntervalS, data.DiveNumber, // $121-$124
+			data.StartCnsPct, data.EndCnsPct, data.StartN2Pct, data.EndN2Pct, data.O2ToxicityOtu, // $125-$129
+			data.MaxRespirationRate, data.MinRespirationRate, data.SdrrHrvMs, // $130-$132
+			data.MinCoreTemperatureC, data.MaxCoreTemperatureC, // $133-$134
+			data.AvgLapTimeS, data.BestLapIndex, data.NumLaps, data.FirstLapIndex, // $135-$138
+			data.IntensityFactor, data.LeftRightBalance, data.SportProfileName, data.SportIndex, // $139-$142
+			data.NecLat, data.NecLng, data.SwcLat, data.SwcLng, nilIfEmpty(data.ImportPendingHash), initialRuleSources(data.ImportPendingHash), // $143-$148
+			data.TimerTimeS, data.IsCommute, nilIfEmpty(data.Description), // $149-$151
+		)...,
 	).Scan(&id, &isElectric, &createdAt, &updatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("insert activity with parent: %w", err)
@@ -586,6 +566,7 @@ func insertActivityWithParent(ctx context.Context, q rowQuerier, userID string, 
 		IsCommute:            data.IsCommute,
 		Description:          ptrString(data.Description),
 		ExcludeFromHeatmap:   data.IsVirtual,
+		Counting:             model.LegacyCounting(false, data.IsVirtual),
 		IsIndoor:             data.IsIndoor,
 		HasGPS:               data.HasGPS,
 		NeedsClassification:  data.SportType == "unknown",
@@ -621,7 +602,7 @@ func getChildActivities(ctx context.Context, q dbQueryer, parentID, accountID st
 		SELECT a.id, a.user_id, a.sport_type, a.sub_type, a.title, NULLIF(`+activityTitleSQL+`, ''), a.title_auto, COALESCE(a.title_is_manual, false), a.started_at, a.ended_at,
 		       a.elapsed_time_s, a.timer_time_s, a.moving_time_s, a.distance_m, a.elevation_gain_m,
 		       a.elevation_loss_m, a.avg_heart_rate, a.avg_power_w, a.parent_id,
-		       a.is_indoor, a.is_electric, a.is_virtual, a.is_commute, a.exclude_from_heatmap, a.has_gps, a.enrichment_status, a.visibility,
+		       a.is_indoor, a.is_electric, a.is_virtual, a.is_commute, `+countingFlagsSQL("a")+`, `+inheritedCountingSQL+`, a.has_gps, a.enrichment_status, a.visibility,
 		       COALESCE(a.tags, '{}'),
 		       a.file_hash, a.import_pending_hash, a.file_id, a.original_filename, a.original_file_format,
 		       a.strava_activity_id, COALESCE(a.sport_type_is_manual, false), COALESCE(a.sport_conflict_pending, false)
@@ -636,17 +617,21 @@ func getChildActivities(ctx context.Context, q dbQueryer, parentID, accountID st
 	var activities []model.Activity
 	for rows.Next() {
 		var a model.Activity
+		var flags countingFlags
+		var inherited []countingSource
 		if err := rows.Scan(
 			&a.ID, &a.UserID, &a.SportType, &a.SubType, &a.Title, &a.DisplayTitle, &a.TitleAuto, &a.TitleIsManual, &a.StartedAt, &a.EndedAt,
 			&a.ElapsedTimeS, &a.TimerTimeS, &a.MovingTimeS, &a.DistanceM, &a.ElevationGainM,
 			&a.ElevationLossM, &a.AvgHeartRate, &a.AvgPowerW, &a.ParentID,
-			&a.IsIndoor, &a.IsElectric, &a.IsVirtual, &a.IsCommute, &a.ExcludeFromHeatmap, &a.HasGPS, &a.EnrichmentStatus, &a.Visibility,
+			&a.IsIndoor, &a.IsElectric, &a.IsVirtual, &a.IsCommute, &flags, &inherited, &a.HasGPS, &a.EnrichmentStatus, &a.Visibility,
 			&a.Tags,
 			&a.FileHash, &a.ImportPendingHash, &a.FileID, &a.OriginalFilename, &a.OriginalFileFormat,
 			&a.StravaActivityID, &a.SportTypeIsManual, &a.SportConflictPending,
 		); err != nil {
 			return nil, fmt.Errorf("scan child activity: %w", err)
 		}
+		flags.apply(&a)
+		applyCountingSources(&a, inherited)
 		if a.Tags == nil {
 			a.Tags = []string{}
 		}
@@ -791,15 +776,11 @@ func (db *DB) CreateMultisportGroup(ctx context.Context, parent *model.Activity,
 	}
 	// The sums count the parent. It takes an exclusion that all legs have:
 	// what did not count before must not count as part of a whole.
-	if err := tx.QueryRow(ctx, `UPDATE activities parent
-		SET exclude_from_stats = legs.stats, exclude_from_heatmap = parent.exclude_from_heatmap OR legs.heatmap
-		FROM (SELECT bool_and(exclude_from_stats) AS stats, bool_and(exclude_from_heatmap) AS heatmap
-		      FROM activities WHERE id = ANY($2::uuid[]) AND user_id = $3) legs
-		WHERE parent.id = $1 AND parent.user_id = $3
-		RETURNING parent.exclude_from_stats, parent.exclude_from_heatmap`, parent.ID, activityIDs, parent.UserID,
-	).Scan(&parent.ExcludeFromStats, &parent.ExcludeFromHeatmap); err != nil {
+	var flags countingFlags
+	if err := tx.QueryRow(ctx, parentCountingSQL, parent.ID, activityIDs, parent.UserID).Scan(&flags); err != nil {
 		return err
 	}
+	flags.apply(parent)
 	tag, err := tx.Exec(ctx, `UPDATE activities SET parent_id = $1
 		WHERE id = ANY($2::uuid[]) AND user_id = $3`, parent.ID, activityIDs, parent.UserID)
 	if err != nil {
@@ -828,8 +809,7 @@ func detachMultisportLegs(ctx context.Context, q Querier, userID string, parentI
 	rows, err := q.Query(ctx, `
 		UPDATE activities a
 		SET parent_id = NULL,
-		    exclude_from_stats = a.exclude_from_stats OR parent.exclude_from_stats,
-		    exclude_from_heatmap = a.exclude_from_heatmap OR (parent.exclude_from_heatmap AND NOT parent.is_virtual)
+		    `+detachedCountingSQL+`
 		FROM activities parent
 		WHERE parent.id = a.parent_id AND parent.user_id = a.user_id
 		  AND a.user_id = $1 AND a.parent_id = ANY($2::uuid[])

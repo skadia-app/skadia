@@ -268,6 +268,7 @@ func SidecarInputChanged(before, after *model.Activity) bool {
 		!samePtr(before.Source, after.Source) ||
 		before.ExcludeFromHeatmap != after.ExcludeFromHeatmap ||
 		before.ExcludeFromStats != after.ExcludeFromStats ||
+		!maps.Equal(before.Counting, after.Counting) ||
 		before.IsCommute != after.IsCommute ||
 		before.ExcludeLiftSubtraction != after.ExcludeLiftSubtraction ||
 		!samePtr(before.LocationLat, after.LocationLat) ||

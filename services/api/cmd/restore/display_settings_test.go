@@ -42,6 +42,7 @@ func TestRestoreOne_DisplaySettings(t *testing.T) {
 			raw, err := sidecar.GenerateMetaFull("synthetic", nil, &model.Activity{
 				SportType: "hiking", StartedAt: start, Visibility: "public", HideMap: true,
 				DataVisibility: map[string]any{"heart_rate": false}, ExcludeFromHeatmap: excluded,
+				Counting: model.Counting{"totals": true, "load": false, "records": true, "segments": false, "places": true, "heatmap": !excluded, "gear": false},
 			}).Marshal()
 			if err != nil {
 				t.Fatal(err)
@@ -49,6 +50,10 @@ func TestRestoreOne_DisplaySettings(t *testing.T) {
 			var meta sidecar.MetaFile
 			if err := json.Unmarshal(raw, &meta); err != nil {
 				t.Fatal(err)
+			}
+			if excluded {
+				// Older companions may have no schema version.
+				meta.SchemaVersion = 0
 			}
 			hash := sha256.Sum256([]byte(gpx.String()))
 
@@ -62,7 +67,8 @@ func TestRestoreOne_DisplaySettings(t *testing.T) {
 			var masked, heatmapInZone bool
 			var lines int
 			if err := db.Pool.QueryRow(ctx, `
-				SELECT jsonb_build_array(a.visibility, a.hide_map, a.data_visibility, a.exclude_from_heatmap)::text,
+				SELECT jsonb_build_array(a.visibility, a.hide_map, a.data_visibility, a.exclude_from_heatmap,
+					a.exclude_from_totals, a.exclude_from_load, a.exclude_from_records, a.exclude_from_segments, a.exclude_from_places, a.exclude_from_gear)::text,
 				       t.track_public IS NOT NULL,
 				       (SELECT count(*) FROM heatmap_lines h WHERE h.activity_id = a.id),
 				       EXISTS (SELECT 1 FROM heatmap_lines h WHERE h.activity_id = a.id
@@ -71,7 +77,7 @@ func TestRestoreOne_DisplaySettings(t *testing.T) {
 				Scan(&settings, &masked, &lines, &heatmapInZone); err != nil {
 				t.Fatal(err)
 			}
-			if want := fmt.Sprintf(`["public", true, {"heart_rate": false}, %t]`, excluded); settings != want {
+			if want := fmt.Sprintf(`["public", true, {"heart_rate": false}, %t, false, true, false, true, false, true]`, excluded); settings != want {
 				t.Errorf("settings = %s, want %s", settings, want)
 			}
 			if !masked || heatmapInZone {
@@ -105,7 +111,7 @@ func TestApplyMetaDisplaySettings_KeepsStoredLimits(t *testing.T) {
 			id, _ := newWalk(t, ctx, db, user)
 			if _, err := db.Pool.Exec(ctx, `
 				UPDATE activities SET visibility = 'instanz', hide_map = true, data_visibility = '{"power": false}',
-				       exclude_from_heatmap = true, exclude_from_stats = true WHERE id = $1`, id); err != nil {
+				       exclude_from_heatmap = true, exclude_from_records = true WHERE id = $1`, id); err != nil {
 				t.Fatal(err)
 			}
 			if err := applyMetaDisplaySettings(ctx, db, id, tt.meta, false); err != nil {
@@ -113,7 +119,7 @@ func TestApplyMetaDisplaySettings_KeepsStoredLimits(t *testing.T) {
 			}
 			var got string
 			if err := db.Pool.QueryRow(ctx, `
-				SELECT jsonb_build_array(visibility, hide_map, data_visibility, exclude_from_heatmap, exclude_from_stats)::text
+				SELECT jsonb_build_array(visibility, hide_map, data_visibility, exclude_from_heatmap, exclude_from_records)::text
 				FROM activities WHERE id = $1`, id).Scan(&got); err != nil {
 				t.Fatal(err)
 			}

@@ -2,7 +2,9 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
 	"time"
 
@@ -70,21 +72,45 @@ func (h *Handler) ResetActivityDistance(w http.ResponseWriter, r *http.Request) 
 }
 
 // refreshActivityMetaCompanion rewrites the activity's .meta companion so it
-// lists the current user value decisions. Best effort: activities without a
+// reflects the current settings and user value decisions. Best effort: activities without a
 // stored file have no companion.
 func (h *Handler) refreshActivityMetaCompanion(ctx context.Context, userID, activityID string) {
+	if err := h.writeActivityMetaCompanion(ctx, userID, activityID); err != nil {
+		slog.Warn("refresh activity companion failed", "activity_id", activityID, "error", err)
+	}
+}
+
+var errCompanionChanged = errors.New("activity changed while writing companion")
+
+func (h *Handler) writeActivityMetaCompanion(ctx context.Context, userID, activityID string) error {
 	if h.ShadowFS == nil {
-		return
+		return nil
 	}
 	act, err := h.DB.GetActivity(ctx, activityID)
 	if err != nil {
-		slog.Warn("value decision: load activity for meta failed", "activity_id", activityID, "error", err)
-		return
+		return err
 	}
-	if act == nil || act.FileID == nil || *act.FileID == "" {
-		return
+	// Storage can be remote. Do not hold a row lock across the write.
+	// If a concurrent edit wrote its newer file first, repair our stale
+	// write before acknowledging the marker. Defer sustained contention
+	// to the job's retry cycle.
+	for range 2 {
+		if act == nil || act.UserID != userID || act.ParentID != nil || act.FileID == nil || *act.FileID == "" {
+			return nil
+		}
+		if err := sidecar.WriteMetaCompanionErr(ctx, h.ShadowFS, h.DB, userID, activityID, *act.FileID, nil, act); err != nil {
+			return err
+		}
+		latest, err := h.DB.GetActivity(ctx, activityID)
+		if err != nil {
+			return err
+		}
+		if latest == nil || (latest.UpdatedAt.Equal(act.UpdatedAt) && maps.Equal(latest.Counting, act.Counting)) {
+			return nil
+		}
+		act = latest
 	}
-	sidecar.WriteMetaCompanion(ctx, h.ShadowFS, h.DB, userID, activityID, *act.FileID, nil, act)
+	return errCompanionChanged
 }
 
 // refreshReleasedMetaCompanions rewrites the .meta companions of activities that

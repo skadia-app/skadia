@@ -10,6 +10,8 @@ import (
 func TestMigration_ActivityRecordingsViewJoins_RoundTrip(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, "activity_recordings_view_joins")
 	tx := recordingsViewTx(t)
+	_, areas := migrationSQLFilesByTopic(t, "activity_counting_areas")
+	recordingsViewExec(t, tx, areas) // Compare the definitions before the per-area flags.
 	state := func() (definition, privileges, statistics string) {
 		if err := tx.QueryRow(t.Context(), `SELECT pg_get_viewdef(oid), relacl::text || reloptions::text,
 			(SELECT COALESCE(reloptions::text, '') FROM pg_class WHERE oid = 'public.activities'::regclass) FROM pg_class
