@@ -1131,6 +1131,23 @@ describe('Workshop care view with an earlier reminder', () => {
     expect(dialog().getByRole('checkbox', { name: 'Beginn ist noch unbekannt' })).not.toBeChecked()
   })
 
+  it('allows work before takeover only when every selected task has an open start', () => {
+    const dated = { ...task, name: 'Kette prüfen', startStated: true }
+    const rows = [{ ...row, care: { ...care, definitions: [old, dated] } }]
+    render(<WorkshopMaintenance {...props} rows={rows} />)
+    fireEvent.click(button('Wartung erfassen'))
+    enterStart()
+    fireEvent.click(dialog().getByRole('checkbox', { name: old.name }))
+    const explicit = dialog().getByRole('checkbox', { name: dated.name })
+    fireEvent.click(explicit)
+    expect(button('Änderungen prüfen')).toBeDisabled()
+    fireEvent.click(explicit)
+    fireEvent.click(button('Änderungen prüfen'))
+    expect(onReview.mock.lastCall?.[0]).toMatchObject([
+      { at: enteredStart, data: { service: { event: { taskIds: [old.id] } } } },
+    ])
+  })
+
   it('keeps an event-derived start open on rename but records a deliberate start', () => {
     const derived = { ...old, unknownStart: false }
     const rows = [{ ...row, care: { ...care, definitions: [derived] } }]
