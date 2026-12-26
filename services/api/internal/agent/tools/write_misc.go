@@ -256,59 +256,14 @@ func executeMergeTags(ctx context.Context, deps *WriteExecutionDeps, userID stri
 		if reconciler == nil {
 			reconciler = &activitysync.Reconciler{DB: db}
 		}
-		affectedIDs := append([]string(nil), res.AffectedIDs...)
-		beforeSnapshots := res.BeforeSnapshots
-		if err := appendAfterCommitSync(deps, func(postCtx context.Context) error {
-			return reconcileMergeTagActivities(postCtx, db, reconciler, userID, affectedIDs, beforeSnapshots)
+		if err := appendAfterCommit(deps, func(postCtx context.Context) {
+			// Failures are logged per activity. The merge has already been saved.
+			_ = reconciler.ReconcileSnapshots(postCtx, db, userID, res.AffectedIDs, res.BeforeSnapshots, activitysync.SnapshotOptions{SyncBestEfforts: true})
 		}); err != nil {
 			return nil, err
 		}
 	}
 	return map[string]any{"status": "ok", "target_tag_id": res.Tag.ID, "source_tag_id": args.SourceTagID}, nil
-}
-
-func reconcileMergeTagActivities(
-	ctx context.Context,
-	db *database.DB,
-	reconciler *activitysync.Reconciler,
-	userID string,
-	affectedIDs []string,
-	beforeSnapshots map[string]*model.Activity,
-) error {
-	var errs []error
-	for _, activityID := range affectedIDs {
-		before := beforeSnapshots[activityID]
-		if before == nil {
-			before = beforeSnapshots[strings.ToLower(activityID)]
-		}
-		if before == nil {
-			err := fmt.Errorf("missing before-snapshot for activity %s", activityID)
-			slog.Warn("agent merge tags: missing before-snapshot for activity", "activity_id", activityID)
-			errs = append(errs, err)
-			continue
-		}
-		after, getErr := db.GetActivity(ctx, activityID)
-		if getErr != nil {
-			slog.Warn("agent merge tags: reload activity after tag merge failed", "activity_id", activityID, "error", getErr)
-			errs = append(errs, fmt.Errorf("reload activity %s after tag merge: %w", activityID, getErr))
-			continue
-		}
-		if after == nil || after.UserID != userID {
-			slog.Warn("agent merge tags: activity missing after tag merge", "activity_id", activityID)
-			errs = append(errs, fmt.Errorf("reload activity %s after tag merge: %w", activityID, database.ErrNotFound))
-			continue
-		}
-		if _, recErr := reconciler.ReconcileAfterChange(ctx, before, after, activitysync.ReconcileOptions{
-			SyncBestEfforts: true,
-		}); recErr != nil {
-			slog.Warn("agent merge tags: reconcile activity side effects failed", "activity_id", activityID, "error", recErr)
-			errs = append(errs, fmt.Errorf("reconcile activity %s: %w", activityID, recErr))
-		}
-	}
-	if err := errors.Join(errs...); err != nil {
-		return fmt.Errorf("tags merged, but side-effect reconciliation failed: %w", err)
-	}
-	return nil
 }
 
 func prepareApplyAutomationRuleRetroactively(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (*PreparedWrite, error) {
@@ -632,14 +587,6 @@ func appendAfterCommit(deps *WriteExecutionDeps, fn func(context.Context)) error
 		return fmt.Errorf("after-commit hooks are not configured")
 	}
 	*deps.AfterCommit = append(*deps.AfterCommit, fn)
-	return nil
-}
-
-func appendAfterCommitSync(deps *WriteExecutionDeps, fn func(context.Context) error) error {
-	if deps == nil || deps.AfterCommitSync == nil {
-		return fmt.Errorf("synchronous after-commit hooks are not configured")
-	}
-	*deps.AfterCommitSync = append(*deps.AfterCommitSync, fn)
 	return nil
 }
 

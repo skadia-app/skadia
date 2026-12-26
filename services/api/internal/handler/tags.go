@@ -999,48 +999,9 @@ func (h *Handler) MergeTag(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) reconcileActivitySnapshots(ctx context.Context, userID string, ids []string, beforeByID map[string]*model.Activity, skipFilePath bool) error {
-	if len(ids) == 0 {
-		return nil
-	}
-	syncBestEfforts := len(ids) > 1
-	reconciler := h.activitySync()
-	var errs []error
-	for _, id := range ids {
-		before := beforeByID[id]
-		if before == nil {
-			before = beforeByID[strings.ToLower(id)]
-		}
-		if before == nil {
-			err := fmt.Errorf("missing before-snapshot for activity %s", id)
-			slog.Warn("reconcile activities: missing before-snapshot for accepted activity", "activity_id", id)
-			errs = append(errs, err)
-			continue
-		}
-		after, err := h.DB.GetActivity(ctx, id)
-		if err != nil {
-			slog.Warn("reconcile activities: reload activity after the change failed", "activity_id", id, "error", err)
-			errs = append(errs, fmt.Errorf("reload activity %s after the change: %w", id, err))
-			continue
-		}
-		if after == nil {
-			// Deleted since the change: nothing left to bring in line.
-			slog.Info("reconcile activities: activity deleted after the change", "activity_id", id)
-			continue
-		}
-		if after.UserID != userID {
-			slog.Warn("reconcile activities: activity missing after the change", "activity_id", id)
-			errs = append(errs, fmt.Errorf("reload activity %s after the change: %w", id, database.ErrNotFound))
-			continue
-		}
-		if _, recErr := reconciler.ReconcileAfterChange(ctx, before, after, activitysync.ReconcileOptions{
-			SyncBestEfforts: syncBestEfforts,
-			SkipFilePath:    skipFilePath,
-		}); recErr != nil {
-			slog.Warn("reconcile activities: reconcile activity side effects failed", "activity_id", id, "error", recErr)
-			errs = append(errs, fmt.Errorf("reconcile activity %s: %w", id, recErr))
-		}
-	}
-	return errors.Join(errs...)
+	return h.activitySync().ReconcileSnapshots(ctx, h.DB, userID, ids, beforeByID, activitysync.SnapshotOptions{
+		SkipDeleted: true, SkipFilePath: skipFilePath,
+	})
 }
 
 // SyncTagLocation sets location_lat/location_lng on all activities linked to this tag,

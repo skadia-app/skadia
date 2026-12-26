@@ -150,9 +150,10 @@ type PreparedWrite struct {
 
 type WriteExecutionDeps struct {
 	*Deps
-	Tx              pgx.Tx
-	AfterCommit     *[]func(context.Context)
-	AfterCommitSync *[]func(context.Context) error
+	Tx pgx.Tx
+	// AfterCommit work runs on its own once the action is recorded as executed.
+	// Its failures cannot change the outcome of the saved write.
+	AfterCommit *[]func(context.Context)
 }
 
 type PreviewExecutionDeps struct {
