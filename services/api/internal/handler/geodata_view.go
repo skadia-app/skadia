@@ -138,6 +138,7 @@ type GeodataAreaOSM struct {
 	CurrentRead       *osm.ImportRead `json:"current_read,omitempty"`
 	LastRead          *osm.ImportRead `json:"last_read,omitempty"`
 	MemoryInterrupted bool            `json:"memory_interrupted,omitempty"`
+	OlderContent      bool            `json:"older_content,omitempty"`
 }
 
 // GeodataAreaSource is one source file of an area.
@@ -580,6 +581,10 @@ func buildAreaView(a geodata.Area, in areaViewInputs) GeodataAreaView {
 			a.LastError.Step == string(geodata.StepOSMImport)),
 	}
 	v.OSM.CurrentRead, v.OSM.LastRead, v.OSM.MemoryInterrupted = a.ImportReads(working)
+	// Even an empty import advances the generation. Until the area is
+	// finalized its no-data result still lives in the attempt.
+	emptyImport := a.Attempt.NoData || (a.LastError != nil && a.LastError.Code == geodata.CodeNoData)
+	v.OSM.OlderContent = v.OSM.HasData && !working && !emptyImport && a.Import.ContentVersion < geodata.ImportContentVersion
 	for _, id := range a.SourceIDs {
 		s, ok := in.sources[id]
 		if !ok {

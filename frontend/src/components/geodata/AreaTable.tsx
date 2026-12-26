@@ -324,6 +324,34 @@ function RowMenu({
   )
 }
 
+function areaImportHints(
+  area: GeoArea,
+  primary: PrimaryAction | null,
+  disabled: boolean,
+  onAction: AreaTableProps['onAction'],
+): ReactNode[] {
+  const t = i18n.t.bind(i18n)
+  const hints: ReactNode[] = importReadHints(area.osm)
+  if (area.osm.older_content && area.state !== 'working' && area.state !== 'deleting') {
+    hints.push(
+      <span key="older-content">
+        {t('geodata.hints.olderContent')}{' '}
+        {primary?.action !== 'reimport' && (
+          <button
+            type="button"
+            className={linkButtonClass}
+            disabled={disabled || area.requested_ops.includes('reimport')}
+            onClick={() => onAction(area, 'reimport')}
+          >
+            {t('geodata.actions.reimport')}
+          </button>
+        )}
+      </span>,
+    )
+  }
+  return hints
+}
+
 interface RowProps extends Omit<AreaTableProps, 'areas'> {
   area: GeoArea
   now: Date
@@ -413,7 +441,9 @@ function AreaRow({
       </button>
     </>
   ) : null
-  const hints: ReactNode[] = hasOSM ? importReadHints(area.osm) : []
+  const primary = primaryAction(area)
+  const busy = busyAreaId === area.id
+  const hints = hasOSM ? areaImportHints(area, primary, actionsDisabled || busy, onAction) : []
   if (hasOSM && !autoOn) {
     hints.push(
       old && age != null ? (
@@ -492,8 +522,6 @@ function AreaRow({
     )
   }
 
-  const primary = primaryAction(area)
-  const busy = busyAreaId === area.id
   const planned = sortPlannedChanges(area.planned_changes ?? [])
 
   return (

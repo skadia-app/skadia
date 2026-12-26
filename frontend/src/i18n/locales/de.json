@@ -14398,6 +14398,7 @@
       "failedNoStep": "Fehlgeschlagen: {{reason}}"
     },
     "hints": {
+      "olderContent": "Dieses Gebiet wurde noch nicht mit der aktuellen Version importiert. Ein neuer Import kann zum Beispiel Hütten, Gaststätten und Läden ergänzen, die als Gebäude eingetragen sind.",
       "autoOff": "automatische Updates aus",
       "scheduleOff": "automatische Updates aus (Zeitplan ausgeschaltet)",
       "oldAutoOff": "Kartendaten {{age}} alt, automatische Updates aus",

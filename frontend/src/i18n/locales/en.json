@@ -14398,6 +14398,7 @@
       "derivedOutdated": "Derived data outdated"
     },
     "hints": {
+      "olderContent": "This area has not been imported with the current version yet. A new import can add places mapped as buildings, such as huts, restaurants and shops.",
       "autoOff": "automatic updates off",
       "scheduleOff": "automatic updates off (schedule switched off)",
       "oldAutoOff": "Map data {{age}} old, automatic updates off",

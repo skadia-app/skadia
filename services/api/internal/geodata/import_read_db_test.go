@@ -222,3 +222,44 @@ func TestImportReadAcrossConnections(t *testing.T) {
 		t.Fatalf("legacy success: %+v, %v", a.Import, err)
 	}
 }
+
+func TestImportContentVersionFollowsSuccessfulStep(t *testing.T) {
+	h := newRecHarness(t)
+	ctx := t.Context()
+	const id = "read-content"
+	h.addArea(id, FeatureOSMData)
+	// A newer peer imported the area. A failed import must neither
+	// downgrade its version nor turn it into an unversioned area.
+	const previous = ImportContentVersion + 1
+	h.exec(`UPDATE geo_areas SET osm_generation=1, requested_ops='{reimport}',
+        last_run_stats=jsonb_build_object('osm_read',jsonb_build_object('generation',1,'content_version',$2::int))
+        WHERE id=$1`, id, previous)
+	h.override[StepOSMImport] = func(_ context.Context, in StepInput) (StepResult, error) {
+		if err := in.RecordRead(osm.ImportRead{Reason: osm.ReadMemory}, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := in.RecordRead(osm.ImportRead{Reason: osm.ReadMemory}, false); err != nil {
+			t.Fatal(err)
+		}
+		return StepResult{}, errors.New("import failed")
+	}
+	if err := h.run(ctx, tasks.TriggerManual); err == nil {
+		t.Fatal("expected import failure")
+	}
+	if a := h.area(id); a.Import.ContentVersion != previous || a.OSMGeneration != 1 || a.Import.Latest == nil {
+		t.Fatalf("failed import changed content: %+v", a.Import)
+	}
+	delete(h.override, StepOSMImport)
+	h.override[StepOSMEnrich] = func(context.Context, StepInput) (StepResult, error) {
+		return StepResult{}, errors.New("later step failed")
+	}
+	if _, err := Retry(ctx, h.tx, id, ActionOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.run(ctx, tasks.TriggerManual); err == nil {
+		t.Fatal("expected enrichment failure")
+	}
+	if a := h.area(id); a.OSMGeneration != 2 || a.Import.ContentVersion != ImportContentVersion {
+		t.Fatalf("committed import: generation=%d, state=%+v", a.OSMGeneration, a.Import)
+	}
+}

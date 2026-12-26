@@ -103,7 +103,9 @@ func (r *Reconciler) recordStep(ctx context.Context, run *areaRun, step StepID) 
 				return lostOr(err, "record import of area %s", a.ID)
 			}
 			a.OSMImportedSources, a.OSMSourceTimestamp = imported, oldest
-			a.Import = ImportState{Generation: a.OSMGeneration, Latest: a.Import.Latest}
+			a.Import = ImportState{
+				Generation: a.OSMGeneration, Latest: a.Import.Latest, ContentVersion: ImportContentVersion,
+			}
 			if err := saveImportState(ctx, tx, run, a.Import); err != nil {
 				return err
 			}

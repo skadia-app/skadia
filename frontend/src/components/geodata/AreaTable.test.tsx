@@ -108,6 +108,23 @@ describe('AreaTable', () => {
     expect(row('Region A')).toHaveTextContent('Das Einlesen im Arbeitsspeicher wurde unterbrochen.')
   })
 
+  it('offers the existing reimport action for older content without changing the state', async () => {
+    const osm = { ...makeArea().osm, older_content: true }
+    const h = renderTable([
+      makeArea({ osm }),
+      makeArea({ id: 'region-b', label: 'Region B', state: 'working', osm }),
+      makeArea({ id: 'region-c', label: 'Region C' }),
+    ])
+    const area = row('Region A')
+    expect(area).toHaveTextContent('aktuell')
+    expect(area).toHaveTextContent(/Hütten, Gaststätten und Läden/)
+    expect(row('Region B')).not.toHaveTextContent(/aktuellen Version/)
+    expect(row('Region C')).not.toHaveTextContent(/aktuellen Version/)
+    expect(h.onAction).not.toHaveBeenCalled()
+    await userEvent.click(within(area).getByRole('button', { name: 'Neu importieren' }))
+    expect(h.onAction).toHaveBeenCalledWith(expect.objectContaining({ id: 'region-a' }), 'reimport')
+  })
+
   describe('offline map', () => {
     const mapOnly = (overrides: Partial<GeoArea> = {}) =>
       makeArea({

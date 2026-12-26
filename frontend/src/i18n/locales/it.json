@@ -14398,6 +14398,7 @@
       "derivedOutdated": "Dati derivati obsoleti"
     },
     "hints": {
+      "olderContent": "Questa zona non è ancora stata importata con la versione attuale. Una nuova importazione può aggiungere, per esempio, rifugi, ristoranti e negozi segnati come edifici.",
       "autoOff": "aggiornamenti automatici disattivati",
       "scheduleOff": "aggiornamenti automatici disattivati (pianificazione disattivata)",
       "oldAutoOff": "Dati cartografici vecchi di {{age}}, aggiornamenti automatici disattivati",

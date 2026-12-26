@@ -1442,3 +1442,34 @@ func TestGeodataAPI_ImportReads(t *testing.T) {
 		t.Fatalf("interrupted read: %+v", v)
 	}
 }
+
+func TestGeodataAPI_OlderImportContent(t *testing.T) {
+	e := newGeoTestEnv(t)
+	const id = "liechtenstein"
+	e.create(id, "osm_data")
+	if e.area(id).OSM.OlderContent {
+		t.Fatal("no map data")
+	}
+	e.settle(id)
+	if a := e.area(id); !a.OSM.OlderContent || a.State != areaStateOK || a.OSM.LastRead != nil {
+		t.Fatalf("unversioned import: %s %+v", a.State, a.OSM)
+	}
+	e.exec(`UPDATE geo_areas SET last_error='{"code":"no_data"}' WHERE id=$1`, id)
+	if e.area(id).OSM.OlderContent {
+		t.Fatal("import produced no rows")
+	}
+	e.exec(`UPDATE geo_areas SET last_error=NULL WHERE id=$1`, id)
+	for _, v := range []int{geodata.ImportContentVersion - 1, geodata.ImportContentVersion, geodata.ImportContentVersion + 1} {
+		e.exec(`UPDATE geo_areas SET last_run_stats=jsonb_build_object('osm_read',
+            jsonb_build_object('generation', osm_generation, 'content_version', $2::int)) WHERE id=$1`, id, v)
+		if got := e.area(id).OSM.OlderContent; got != (v < geodata.ImportContentVersion) {
+			t.Fatalf("import version %d: older=%v", v, got)
+		}
+	}
+	jobID := uuid.NewString()
+	e.exec(`INSERT INTO background_jobs (id,user_id,job_type,status) VALUES ($1,'system','geodata.reconcile','running')`, jobID)
+	e.exec(`UPDATE geo_areas SET last_run_stats='{}',working_job_id=$2,working_step='osm_import' WHERE id=$1`, id, jobID)
+	if e.area(id).OSM.OlderContent {
+		t.Fatal("suggestion during import")
+	}
+}

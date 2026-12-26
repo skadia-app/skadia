@@ -162,6 +162,7 @@ export interface GeoAreaOSM {
   current_read?: GeoImportRead
   last_read?: GeoImportRead
   memory_interrupted?: boolean
+  older_content?: boolean
 }
 
 export interface GeoAreaSource {

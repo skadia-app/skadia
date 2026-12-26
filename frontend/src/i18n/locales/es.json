@@ -14398,6 +14398,7 @@
       "derivedOutdated": "Datos derivados desactualizados"
     },
     "hints": {
+      "olderContent": "Esta zona aún no se ha importado con la versión actual. Una nueva importación puede añadir, por ejemplo, refugios, restaurantes y tiendas que figuran como edificios.",
       "autoOff": "actualizaciones automáticas desactivadas",
       "scheduleOff": "actualizaciones automáticas desactivadas (programación desactivada)",
       "oldAutoOff": "Datos cartográficos de hace {{age}}, actualizaciones automáticas desactivadas",

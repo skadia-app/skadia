@@ -14398,6 +14398,7 @@
       "derivedOutdated": "Données dérivées obsolètes"
     },
     "hints": {
+      "olderContent": "Cette zone n’a pas encore été importée avec la version actuelle. Un nouvel import peut ajouter par exemple des refuges, des restaurants et des magasins cartographiés comme bâtiments.",
       "autoOff": "mises à jour automatiques désactivées",
       "scheduleOff": "mises à jour automatiques désactivées (planification désactivée)",
       "oldAutoOff": "Données cartographiques vieilles de {{age}}, mises à jour automatiques désactivées",
