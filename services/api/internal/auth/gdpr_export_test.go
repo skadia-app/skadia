@@ -172,8 +172,6 @@ func TestIsDenied(t *testing.T) {
 		{"users", "totp_secret", false},    // not in schema yet, not in deny-list
 		{"users", "recovery_codes", false}, // not in schema yet, not in deny-list
 		{"users", "username", false},
-		{"oauth_connections", "access_token", true},
-		{"oauth_connections", "refresh_token", true},
 		{"oauth_connections", "provider", false},
 		{"tags", "activity_count", true},
 		{"tags", "name", false},

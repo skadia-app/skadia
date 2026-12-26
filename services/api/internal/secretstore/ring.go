@@ -3,7 +3,6 @@
 package secretstore
 
 import (
-	"cmp"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hkdf"
@@ -16,8 +15,6 @@ import (
 	"slices"
 	"strings"
 	"unicode"
-
-	"github.com/skadia-app/skadia/services/api/internal/crypto"
 )
 
 var (
@@ -31,8 +28,6 @@ var (
 	ErrMisplaced = fmt.Errorf("%w at this place", ErrUnreadable)
 )
 
-// boundPrefix starts a value of the form "v2:<key ID>:<base64>". The older
-// format is plain base64, which has no colon.
 const boundPrefix = "v2:"
 
 // What is derived from a configured key. The texts are part of the stored format.
@@ -46,12 +41,6 @@ const (
 type Keys struct {
 	Current  string   // ENCRYPTION_KEY
 	Previous []string // ENCRYPTION_KEY_PREVIOUS
-
-	// The variables that were used before there was one key for everything.
-	Settings string // SETTINGS_ENCRYPTION_KEY
-	OAuth    string // OAUTH_ENCRYPTION_KEY
-	LLM      string // LLM_ENCRYPTION_KEY
-	Komoot   string // KOMOOT_ENCRYPTION_KEY
 }
 
 // KeysFrom reads the keys of the configuration. get returns the value of a
@@ -62,10 +51,6 @@ func KeysFrom(get func(variable string) string) Keys {
 		Previous: strings.FieldsFunc(get("ENCRYPTION_KEY_PREVIOUS"), func(r rune) bool {
 			return r == ',' || unicode.IsSpace(r)
 		}),
-		Settings: get("SETTINGS_ENCRYPTION_KEY"),
-		OAuth:    get("OAUTH_ENCRYPTION_KEY"),
-		LLM:      get("LLM_ENCRYPTION_KEY"),
-		Komoot:   get("KOMOOT_ENCRYPTION_KEY"),
 	}
 }
 
@@ -89,7 +74,6 @@ type key struct {
 	// variables are all that hold this key.
 	variables []Variable
 
-	hex    string
 	secret []byte
 	id     string
 	aead   cipher.AEAD
@@ -125,19 +109,6 @@ func NewRing(keys Keys) (*Ring, error) {
 			return nil, err
 		}
 	}
-	for _, variable := range []struct{ name, value string }{
-		// The first one that is set takes the place of ENCRYPTION_KEY.
-		{"SETTINGS_ENCRYPTION_KEY", keys.Settings},
-		{"OAUTH_ENCRYPTION_KEY", keys.OAuth},
-		{"LLM_ENCRYPTION_KEY", keys.LLM},
-		{"KOMOOT_ENCRYPTION_KEY", keys.Komoot},
-	} {
-		older, err := add(variable.value, Variable{Name: variable.name})
-		if err != nil {
-			return nil, err
-		}
-		ring.current = cmp.Or(ring.current, older)
-	}
 	if len(ring.read) == 0 {
 		return nil, nil
 	}
@@ -165,7 +136,7 @@ func newKey(value string) (*key, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &key{hex: value, secret: secret, id: hex.EncodeToString(id), aead: aead}, nil
+	return &key{secret: secret, id: hex.EncodeToString(id), aead: aead}, nil
 }
 
 func derive(secret []byte, purpose string, length int) ([]byte, error) {
@@ -243,19 +214,10 @@ func (r *Ring) open(place Binding, stored string) (string, int, error) {
 	if !r.CanOpen() {
 		return "", 0, ErrNoKey
 	}
-	if bound, ok := strings.CutPrefix(stored, boundPrefix); ok {
-		return r.openBound(place, bound)
+	bound, ok := strings.CutPrefix(stored, boundPrefix)
+	if !ok {
+		return "", 0, ErrUnreadable
 	}
-	// The older format names neither key nor place.
-	for i, k := range r.read {
-		if plaintext, err := crypto.Decrypt(stored, k.hex); err == nil {
-			return plaintext, i, nil
-		}
-	}
-	return "", 0, ErrUnreadable
-}
-
-func (r *Ring) openBound(place Binding, bound string) (string, int, error) {
 	id, encoded, _ := strings.Cut(bound, ":")
 	i := slices.IndexFunc(r.read, func(k *key) bool { return k.id == id })
 	if i < 0 {

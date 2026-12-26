@@ -37,7 +37,6 @@ var ExportDenyColumns = map[string][]string{
 	"agent_audit_log":      {"args", "result_detail"},
 	"agent_confirmations":  {"args", "metadata"},
 	"object_access_grants": {"link_token_hash"},
-	"oauth_connections":    {"access_token", "refresh_token"},
 	"user_api_keys":        {"key_hash"},
 	"tags":                 {"activity_count"}, // not maintained, the number is calculated
 	"user_map_layers":      {"auth_secret_enc"},

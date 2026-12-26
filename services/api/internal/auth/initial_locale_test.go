@@ -280,14 +280,14 @@ func socialCallbackResult(t *testing.T, localeCookie *http.Cookie) (string, *htt
 	if err != nil {
 		t.Fatalf("get social user: %v", err)
 	}
-	var storedTokens bool
+	var providerID string
 	if err := db.Pool.QueryRow(ctx, `
-		SELECT access_token IS NOT NULL OR refresh_token IS NOT NULL OR token_expiry IS NOT NULL
-		FROM oauth_connections WHERE user_id = $1`, user.ID).Scan(&storedTokens); err != nil {
+		SELECT provider_id FROM oauth_connections
+		WHERE user_id = $1 AND provider = 'google'`, user.ID).Scan(&providerID); err != nil {
 		t.Fatalf("read oauth connection: %v", err)
 	}
-	if storedTokens {
-		t.Error("the tokens of the login provider were stored")
+	if providerID != "google-"+suffix {
+		t.Error("social login linked the wrong provider identity")
 	}
 	return user.Locale, res
 }

@@ -674,27 +674,26 @@ func TestLoadEncryptionKeys(t *testing.T) {
 		}
 		return path
 	}
+	retired := []string{"SETTINGS_ENCRYPTION_KEY", "OAUTH_ENCRYPTION_KEY", "LLM_ENCRYPTION_KEY", "KOMOOT_ENCRYPTION_KEY"}
+	for _, variable := range append(retired, "ENCRYPTION_KEY", "ENCRYPTION_KEY_PREVIOUS") {
+		t.Setenv(variable, "")
+		t.Setenv(variable+"_FILE", "")
+	}
 	for name, tc := range map[string]struct {
 		env     map[string]string
 		reads   []string
 		canSeal bool
 	}{
-		"none":             {nil, nil, false},
-		"the key":          {map[string]string{"ENCRYPTION_KEY": key("01")}, []string{"01"}, true},
-		"from a file":      {map[string]string{"ENCRYPTION_KEY_FILE": file(key("01") + "\n")}, []string{"01"}, true},
-		"previous":         {map[string]string{"ENCRYPTION_KEY": key("01"), "ENCRYPTION_KEY_PREVIOUS": key("02") + ", " + key("03") + ","}, []string{"01", "02", "03"}, true},
-		"previous, file":   {map[string]string{"ENCRYPTION_KEY": key("01"), "ENCRYPTION_KEY_PREVIOUS_FILE": file(key("02") + "\n" + key("03") + "\n")}, []string{"01", "02", "03"}, true},
-		"only previous":    {map[string]string{"ENCRYPTION_KEY_PREVIOUS": key("02")}, []string{"02"}, false},
-		"older settings":   {map[string]string{"SETTINGS_ENCRYPTION_KEY": key("01")}, []string{"01"}, true},
-		"older sign-in":    {map[string]string{"OAUTH_ENCRYPTION_KEY": key("01")}, []string{"01"}, true},
-		"older models":     {map[string]string{"LLM_ENCRYPTION_KEY": key("01")}, []string{"01"}, true},
-		"older Komoot":     {map[string]string{"KOMOOT_ENCRYPTION_KEY": key("01")}, []string{"01"}, true},
-		"older, from file": {map[string]string{"SETTINGS_ENCRYPTION_KEY_FILE": file(key("01")), "ENCRYPTION_KEY": key("02")}, []string{"01", "02"}, true},
+		"none":           {nil, nil, false},
+		"the key":        {map[string]string{"ENCRYPTION_KEY": key("01")}, []string{"01"}, true},
+		"from a file":    {map[string]string{"ENCRYPTION_KEY_FILE": file(key("01") + "\n")}, []string{"01"}, true},
+		"previous":       {map[string]string{"ENCRYPTION_KEY": key("01"), "ENCRYPTION_KEY_PREVIOUS": key("02") + ", " + key("03") + ","}, []string{"01", "02", "03"}, true},
+		"previous, file": {map[string]string{"ENCRYPTION_KEY": key("01"), "ENCRYPTION_KEY_PREVIOUS_FILE": file(key("02") + "\n" + key("03") + "\n")}, []string{"01", "02", "03"}, true},
+		"only previous":  {map[string]string{"ENCRYPTION_KEY_PREVIOUS": key("02")}, []string{"02"}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			for _, variable := range []string{"ENCRYPTION_KEY", "ENCRYPTION_KEY_PREVIOUS", "SETTINGS_ENCRYPTION_KEY", "OAUTH_ENCRYPTION_KEY", "LLM_ENCRYPTION_KEY", "KOMOOT_ENCRYPTION_KEY"} {
-				t.Setenv(variable, tc.env[variable])
-				t.Setenv(variable+"_FILE", tc.env[variable+"_FILE"])
+			for variable, value := range tc.env {
+				t.Setenv(variable, value)
 			}
 			cfg, err := Load()
 			if err != nil {
@@ -710,6 +709,36 @@ func TestLoadEncryptionKeys(t *testing.T) {
 				}
 			}
 		})
+	}
+	for _, name := range retired {
+		for _, variable := range []string{name, name + "_FILE"} {
+			t.Run(variable, func(t *testing.T) {
+				t.Setenv("ENCRYPTION_KEY_PREVIOUS", key("03"))
+				target, value := "ENCRYPTION_KEY", key("01")
+				if strings.HasSuffix(variable, "_FILE") {
+					target = "ENCRYPTION_KEY_FILE"
+					value = filepath.Join(t.TempDir(), "not-mounted")
+					t.Setenv(name, key("01"))
+				}
+				t.Setenv(variable, value)
+				_, err := Load()
+				want := "set " + target + " to the value of " + variable
+				if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), value) {
+					t.Fatal("expected an upgrade instruction without the retired variable's value")
+				}
+				t.Setenv("ENCRYPTION_KEY_FILE", file(key("02")))
+				cfg, err := Load()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !cfg.Secrets.CanSeal() || len(cfg.Secrets.Keys()) != 2 {
+					t.Fatal("expected only the current and previous keys")
+				}
+				if _, err := cfg.Secrets.Open(place, sealed("01")); err == nil {
+					t.Fatal("read with a retired key")
+				}
+			})
+		}
 	}
 	t.Setenv("ENCRYPTION_KEY", "not a key")
 	if _, err := Load(); err == nil || !strings.HasPrefix(err.Error(), "ENCRYPTION_KEY must be") {

@@ -368,7 +368,7 @@ func Load() (*Config, error) {
 	}
 
 	var err error
-	cfg.Secrets, err = secretstore.NewRing(secretstore.KeysFrom(func(variable string) string { return getSecret(variable, "") }))
+	cfg.Secrets, err = loadEncryptionKeys()
 	if err != nil {
 		return nil, err
 	}
@@ -768,6 +768,22 @@ func validateLibraryBasePath(p string) error {
 		return fmt.Errorf("LIBRARY_BASE_PATH must be under /data/, /srv/ or /var/lib/, got %q", p)
 	}
 	return nil
+}
+
+func loadEncryptionKeys() (*secretstore.Ring, error) {
+	keys := secretstore.KeysFrom(func(variable string) string { return getSecret(variable, "") })
+	if keys.Current == "" {
+		// Check only for presence. Retired secret files need not be mounted.
+		for _, name := range []string{"SETTINGS_ENCRYPTION_KEY", "OAUTH_ENCRYPTION_KEY", "LLM_ENCRYPTION_KEY", "KOMOOT_ENCRYPTION_KEY"} {
+			for _, suffix := range []string{"_FILE", ""} {
+				if os.Getenv(name+suffix) != "" {
+					return nil, fmt.Errorf("%[1]s is retired: set ENCRYPTION_KEY%[2]s to the value of %[1]s or run scripts/setup.sh. "+
+						"Before upgrading, convert older values with all original keys using a compatible revision such as d80cdfd79c", name+suffix, suffix)
+				}
+			}
+		}
+	}
+	return secretstore.NewRing(keys)
 }
 
 // getSecret reads a secret from either KEY_FILE (file path) or KEY (direct value).

@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/skadia-app/skadia/services/api/internal/crypto"
 	"github.com/skadia-app/skadia/services/api/internal/reencrypt"
 	"github.com/skadia-app/skadia/services/api/internal/secretstore"
 )
@@ -18,7 +17,11 @@ func TestGetAdminEncryption(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stored, err := crypto.Encrypt("unique-password", earlier)
+	before, err := secretstore.NewRing(secretstore.Keys{Current: earlier})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := before.Seal(secretstore.KomootPassword(userID), "unique-password")
 	if err != nil {
 		t.Fatal(err)
 	}

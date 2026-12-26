@@ -62,8 +62,8 @@ func (s *Service) Run(ctx context.Context) {
 	s.settled.Store(true)
 }
 
-// runOnce converts every value that is not stored with the current key in the
-// current format. What cannot be read stays as it is. It returns how many values
+// runOnce converts every value that is not stored with the current key.
+// What cannot be read stays as it is. It returns how many values
 // could not be updated, which is no reason to run again and again.
 func (s *Service) runOnce(ctx context.Context) (int, error) {
 	lock, err := dbutil.WaitSessionLock(ctx, s.pool, LockKey, "reencrypt credentials", s.wait)

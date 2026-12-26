@@ -62,7 +62,7 @@ var GDPRRegistry = map[string]TableCategory{
 	"gear_service_intervals":       Export,
 	"llm_user_config":              Export,
 	"ml_user_settings":             Export,
-	"oauth_connections":            Export, // Metadaten; Tokens in Deny-List
+	"oauth_connections":            Export,
 	"planned_routes":               Export,
 	"recording_group_members":      Export,
 	"recording_groups":             Export,

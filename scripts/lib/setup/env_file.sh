@@ -213,30 +213,41 @@ generate_secret() {
 }
 
 # encryption_key_outside_env — prints an encryption key variable that this shell
-# sets and .env does not set to the same value. Compose prefers the shell.
+# sets and .env does not set to the same value. Compose prefers the shell,
+# even if it explicitly sets a variable to an empty string.
 encryption_key_outside_env() {
-    local key
-    for key in {,SETTINGS_,OAUTH_,LLM_,KOMOOT_}ENCRYPTION_KEY{,_FILE}; do
-        if [ -n "${!key:-}" ] && [ "${!key}" != "$(env_get "$key")" ]; then
-            printf '%s\n' "$key"
-            return 0
-        fi
+    local key name
+    local keys=(ENCRYPTION_KEY)
+    if ! env_is_set_or_file ENCRYPTION_KEY; then
+        keys+=("${OLDER_ENCRYPTION_KEYS[@]}")
+    fi
+    for key in "${keys[@]}"; do
+        for name in "$key" "${key}_FILE"; do
+            if [ -n "${!name+x}" ] && [ "${!name}" != "$(env_get "$name")" ]; then
+                printf '%s\n' "$name"
+                return 0
+            fi
+        done
     done
 }
 
-# An installation from before there was one key keeps encrypting with the same key.
-# The older variables stay: values can still depend on each of them. Without
-# ENCRYPTION_KEY the API uses them, so an unclear case is left to the administrator.
+# Copy the active key without removing keys needed by an earlier version or backup.
 ensure_encryption_key() {
     local from outside
-    from="$(encryption_key_variable)"
+    from="$(older_encryption_key_variable)"
     outside="$(encryption_key_outside_env)"
+    if [ -n "$from" ] || [[ "$outside" == *_ENCRYPTION_KEY* ]]; then
+        warn "The API no longer uses the older encryption variables. Setup does not convert stored values."
+        warn "Before upgrading, convert older encrypted values with a compatible revision such as d80cdfd79c."
+        warn "Use all original keys and check System > Encryption there. Keep those keys with your backups."
+        warn "Remove the older variables only after verification and once no configuration refers to them."
+    fi
     if [ -n "$outside" ]; then
         warn "$outside is set in this shell, but not with the same value in .env. The encryption keys in .env were not changed."
-        warn "Enter the key Skadia uses as ENCRYPTION_KEY in .env."
+        warn "Check the shell overrides and set the active key as ENCRYPTION_KEY or ENCRYPTION_KEY_FILE before starting the API."
         return 0
     fi
-    if [ "$from" = "ENCRYPTION_KEY" ]; then
+    if env_is_set_or_file ENCRYPTION_KEY; then
         ok "ENCRYPTION_KEY already set."
         return 0
     fi
@@ -251,13 +262,12 @@ ensure_encryption_key() {
     if env_is_set "${from}_FILE"; then from="${from}_FILE"; fi
     # A reference depends on its place in .env and on the variable it names.
     if [[ "$(env_get "$from")" == *'$'* ]]; then
-        warn "$from refers to another variable. ENCRYPTION_KEY was not written, so nothing changes for Skadia."
+        warn "$from refers to another variable. The API cannot start until you set ENCRYPTION_KEY or ENCRYPTION_KEY_FILE."
         warn "Enter the key itself as ENCRYPTION_KEY in .env, or the path of its file as ENCRYPTION_KEY_FILE."
         return 0
     fi
     env_set "ENCRYPTION_KEY${from#*ENCRYPTION_KEY}" "$(env_get_raw "$from")"
     ok "ENCRYPTION_KEY${from#*ENCRYPTION_KEY} taken over from $from."
-    info "Keep the older encryption keys in .env until the system settings show that no value needs them."
 }
 ensure_encryption_key
 

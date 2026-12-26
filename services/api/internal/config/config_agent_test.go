@@ -9,7 +9,6 @@ func TestLoadAgentDefaults(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://skadia:secret@localhost:5432/skadia_test_abcdef123456?sslmode=disable")
 	t.Setenv("READONLY_DATABASE_URL", "postgres://skadia_readonly:secret@localhost:5432/skadia_test_abcdef123456?sslmode=disable")
 	t.Setenv("LLM_CONTEXT_WINDOW", "")
-	t.Setenv("LLM_ENCRYPTION_KEY", "")
 	t.Setenv("LLM_ALLOWED_ENDPOINTS", "")
 
 	cfg, err := Load()

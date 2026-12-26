@@ -3,6 +3,8 @@
 #
 # Run before first `podman compose up -d`.
 # Safe to re-run — skips already-configured steps.
+# On upgrade, setup copies the active encryption key to ENCRYPTION_KEY.
+# Convert older stored values with a version that reads both formats first.
 #
 # Usage:
 #   ./scripts/setup.sh              # interactive

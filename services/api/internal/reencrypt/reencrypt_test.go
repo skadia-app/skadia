@@ -14,7 +14,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/skadia-app/skadia/services/api/internal/crypto"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/dbutil"
@@ -33,9 +32,9 @@ func ringOf(t *testing.T, keys secretstore.Keys) *secretstore.Ring {
 	return ring
 }
 
-func older(t *testing.T, key, value string) string {
+func seal(t *testing.T, key string, c cell, value string) string {
 	t.Helper()
-	stored, err := crypto.Encrypt(value, key)
+	stored, err := ringOf(t, secretstore.Keys{Current: key}).Seal(c.place, value)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +172,7 @@ func (f *fixture) waitBlocked(tx pgx.Tx, done chan error) {
 func (f *fixture) setAll(key string) {
 	f.Helper()
 	for _, c := range f.stored {
-		f.set(c, older(f.T, key, "secret"))
+		f.set(c, seal(f.T, key, c, "secret"))
 	}
 }
 
@@ -190,45 +189,30 @@ func (f *fixture) current(ring *secretstore.Ring) (n int) {
 
 func TestRun_ConvertsEveryColumn(t *testing.T) {
 	f := newFixture(t)
-	before := ringOf(t, secretstore.Keys{Current: oldKey})
 	changing, after := ringOf(t, secretstore.Keys{Current: newKey, Previous: []string{oldKey}}), ringOf(t, secretstore.Keys{Current: newKey})
 	if len(f.stored) != len(columns) {
 		t.Fatalf("%d values for %d columns", len(f.stored), len(columns))
 	}
-	for name, store := range map[string]func(c cell) string{
-		"older format, earlier key": func(cell) string { return older(t, oldKey, "secret") },
-		"older format, current key": func(cell) string { return older(t, newKey, "secret") },
-		"earlier key": func(c cell) string {
-			stored, err := before.Seal(c.place, "secret")
-			if err != nil {
-				t.Fatal(err)
-			}
-			return stored
-		},
-	} {
-		for _, c := range f.stored {
-			f.set(c, store(c))
+	f.setAll(oldKey)
+	if usage := f.usage(changing); usage.Outdated != len(columns) || len(usage.Unusable) != 0 {
+		t.Errorf("before the run %+v", usage)
+	}
+	f.run(changing)
+	var converted []string
+	for _, c := range f.stored {
+		stored := f.get(c)
+		if got, err := after.Open(c.place, stored); err != nil || got != "secret" || !strings.HasPrefix(stored, after.CurrentPrefix()) {
+			t.Errorf("%s.%s is %q, %v", c.table, c.column, got, err)
 		}
-		if usage := f.usage(changing); usage.Outdated != len(columns) || len(usage.Unusable) != 0 {
-			t.Errorf("%s: before the run %+v", name, usage)
-		}
-		f.run(changing)
-		var converted []string
-		for _, c := range f.stored {
-			stored := f.get(c)
-			if got, err := after.Open(c.place, stored); err != nil || got != "secret" || !strings.HasPrefix(stored, after.CurrentPrefix()) {
-				t.Errorf("%s: %s.%s is %q, %v", name, c.table, c.column, got, err)
-			}
-			converted = append(converted, stored)
-		}
-		if usage := f.usage(changing); usage.Outdated != 0 || usage.Keys[0].Values != len(columns) || usage.Keys[1].Values != 0 {
-			t.Errorf("%s: after the run %+v", name, usage)
-		}
-		f.run(changing)
-		for i, c := range f.stored {
-			if f.get(c) != converted[i] {
-				t.Errorf("%s: %s.%s was stored again", name, c.table, c.column)
-			}
+		converted = append(converted, stored)
+	}
+	if usage := f.usage(changing); usage.Outdated != 0 || usage.Keys[0].Values != len(columns) || usage.Keys[1].Values != 0 {
+		t.Errorf("after the run %+v", usage)
+	}
+	f.run(changing)
+	for i, c := range f.stored {
+		if f.get(c) != converted[i] {
+			t.Errorf("%s.%s was stored again", c.table, c.column)
 		}
 	}
 }
@@ -236,19 +220,19 @@ func TestRun_ConvertsEveryColumn(t *testing.T) {
 // What cannot be read stays and does not hold up the rest.
 func TestRun_Unusable(t *testing.T) {
 	f := newFixture(t)
-	ring := ringOf(t, secretstore.Keys{Current: newKey, Previous: []string{oldKey, lostKey}, LLM: oldKey})
+	ring := ringOf(t, secretstore.Keys{Current: newKey, Previous: []string{oldKey, lostKey}})
 	elsewhere, err := ring.Seal(secretstore.KomootPassword(uuid.NewString()), "secret")
 	if err != nil {
 		t.Fatal(err)
 	}
-	readable := older(t, oldKey, "secret")
-	kept := map[string]string{
-		"server_settings": older(t, strings.Repeat("0d", 32), "secret"), "map_layers": "damaged", "llm_system_config": older(t, oldKey, "secret"),
-		"komoot_credentials": elsewhere, "recipient_ciphertext": "v2:0000000000000000:AAAA",
-	}
-	stays := func(c cell) string { return cmp.Or(kept[c.table], kept[c.column]) }
-	for _, c := range f.stored {
-		f.set(c, cmp.Or(stays(c), readable))
+	f.setAll(oldKey)
+	f.set(f.stored[0], seal(t, strings.Repeat("0d", 32), f.stored[0], "secret"))
+	f.set(f.stored[1], "damaged")
+	f.set(f.stored[4], elsewhere)
+	f.set(f.stored[5], "v2:0000000000000000:AAAA")
+	before := make([]string, len(f.stored))
+	for i, c := range f.stored {
+		before[i] = f.get(c)
 	}
 	if _, err := f.pool.Exec(t.Context(), `UPDATE llm_system_config SET api_base = NULL WHERE role = 'tool_agent'`); err != nil {
 		t.Fatal(err)
@@ -263,13 +247,14 @@ func TestRun_Unusable(t *testing.T) {
 			t.Errorf("run %d: %+v", i, usage)
 		}
 		if len(usage.Keys) != 3 || !usage.Keys[0].Current || usage.Keys[1].Current || usage.Keys[1].Values != want.earlier || usage.Keys[2].Values != 0 ||
-			!slices.Equal(usage.Keys[1].Variables, []secretstore.Variable{{Name: "ENCRYPTION_KEY_PREVIOUS", Position: 1}, {Name: "LLM_ENCRYPTION_KEY"}}) {
+			!slices.Equal(usage.Keys[1].Variables, []secretstore.Variable{{Name: "ENCRYPTION_KEY_PREVIOUS", Position: 1}}) {
 			t.Errorf("run %d: keys %+v", i, usage.Keys)
 		}
 		f.run(ring)
 	}
-	for _, c := range f.stored {
-		if (f.get(c) == cmp.Or(stays(c), readable)) != (stays(c) != "") {
+	for i, c := range f.stored {
+		shouldChange := c.table == "user_map_layers" || c.column == "payload_ciphertext"
+		if (f.get(c) != before[i]) != shouldChange {
 			t.Errorf("%s.%s: changed or kept wrongly", c.table, c.column)
 		}
 	}
@@ -285,7 +270,7 @@ func TestRun_KeepsNewerValue(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(t.Context()) }()
-	newer := older(t, oldKey, "newer")
+	newer := seal(t, oldKey, komoot, "newer")
 	if _, err := tx.Exec(t.Context(), `UPDATE komoot_credentials SET encrypted_password = $1 WHERE user_id = $2`, newer, komoot.row); err != nil {
 		t.Fatal(err)
 	}
@@ -410,7 +395,7 @@ func TestRun_TwiceAfterStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
-	if _, err := tx.Exec(t.Context(), late.update(), older(t, oldKey, "late"), late.row); err != nil {
+	if _, err := tx.Exec(t.Context(), late.update(), seal(t, oldKey, late, "late"), late.row); err != nil {
 		t.Fatal(err)
 	}
 	ring := ringOf(t, secretstore.Keys{Current: newKey, Previous: []string{oldKey}})

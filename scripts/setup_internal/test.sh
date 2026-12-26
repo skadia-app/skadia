@@ -3311,7 +3311,9 @@ test_new_install_gets_one_encryption_key() {
     run_setup "$tmp"
 
     assert_env_matches "$tmp/.env" "ENCRYPTION_KEY" '^[0-9a-f]{64}$'
-    for key in OAUTH LLM KOMOOT SETTINGS; do assert_env "$tmp/.env" "${key}_ENCRYPTION_KEY" ""; done
+    for key in {OAUTH,LLM,KOMOOT,SETTINGS}_ENCRYPTION_KEY{,_FILE}; do
+        assert_no_env_key "$tmp/.env" "$key"
+    done
     assert_env "$tmp/.env" "ENCRYPTION_KEY_PREVIOUS" ""
 
     cp "$tmp/.env" "$tmp/before"
@@ -3333,15 +3335,15 @@ check_encryption_keys() {
 }
 
 test_older_encryption_key_in_use_is_taken_over() {
-    local order lines i
-    # The API tries the older variables in this order.
-    mapfile -t order < <(sed -nE 's/^\t\t\{"([A-Z]+_ENCRYPTION_KEY)", keys\..*/\1/p' "$ROOT/services/api/internal/secretstore/ring.go")
-    [ "${#order[@]}" -eq 4 ] || fail "older variables in ring.go: ${order[*]}"
+    local lines i
+    local order=(SETTINGS_ENCRYPTION_KEY OAUTH_ENCRYPTION_KEY LLM_ENCRYPTION_KEY KOMOOT_ENCRYPTION_KEY)
     lines=""
     for ((i = 3; i >= 0; i--)); do
         lines+="${order[i]}=key$i"$'\n'
         check_encryption_keys "${lines%$'\n'}" "${lines}ENCRYPTION_KEY=key$i"
         assert_contains "ENCRYPTION_KEY taken over from ${order[i]}." "$TMPDIR/out"
+        assert_contains "convert older encrypted values" "$TMPDIR/out"
+        assert_not_contains "key$i" "$TMPDIR/out"
         assert_not_contains "ENCRYPTION_KEY already set" "$TMPDIR/out"
     done
     check_encryption_keys $'OAUTH_ENCRYPTION_KEY=oauth\r\nLLM_ENCRYPTION_KEY=llm\r' \
@@ -3353,6 +3355,8 @@ test_encryption_key_file_is_taken_over_as_file() {
     # As in the API, a file counts before the value next to it.
     check_encryption_keys $'OAUTH_ENCRYPTION_KEY=oauth\nOAUTH_ENCRYPTION_KEY_FILE=/run/oauth\nLLM_ENCRYPTION_KEY=llm' \
         $'OAUTH_ENCRYPTION_KEY=oauth\nOAUTH_ENCRYPTION_KEY_FILE=/run/oauth\nLLM_ENCRYPTION_KEY=llm\nENCRYPTION_KEY_FILE=/run/oauth'
+    check_encryption_keys $'SETTINGS_ENCRYPTION_KEY=settings\nOAUTH_ENCRYPTION_KEY_FILE=/run/oauth' \
+        $'SETTINGS_ENCRYPTION_KEY=settings\nOAUTH_ENCRYPTION_KEY_FILE=/run/oauth\nENCRYPTION_KEY=settings'
     check_encryption_keys 'KOMOOT_ENCRYPTION_KEY_FILE=/run/komoot' $'KOMOOT_ENCRYPTION_KEY_FILE=/run/komoot\nENCRYPTION_KEY_FILE=/run/komoot'
 }
 
@@ -3376,6 +3380,16 @@ test_unclear_encryption_key_is_left_to_the_administrator() {
     assert_contains "SETTINGS_ENCRYPTION_KEY is set in this shell" "$TMPDIR/out"
     assert_not_contains "from-shell" "$TMPDIR/out"
     check_encryption_keys 'ENCRYPTION_KEY=own' 'ENCRYPTION_KEY=own'
+    assert_not_contains "SETTINGS_ENCRYPTION_KEY is set in this shell" "$TMPDIR/out"
+    assert_contains "ENCRYPTION_KEY already set." "$TMPDIR/out"
+    export ENCRYPTION_KEY_FILE=/run/other
+    check_encryption_keys 'ENCRYPTION_KEY=own' 'ENCRYPTION_KEY=own'
+    assert_contains "ENCRYPTION_KEY_FILE is set in this shell" "$TMPDIR/out"
+    unset ENCRYPTION_KEY_FILE
+    # An empty override can change which of the older keys was in use.
+    export SETTINGS_ENCRYPTION_KEY=""
+    lines=$'SETTINGS_ENCRYPTION_KEY=unused\nOAUTH_ENCRYPTION_KEY=active'
+    check_encryption_keys "$lines" "$lines"
     assert_contains "SETTINGS_ENCRYPTION_KEY is set in this shell" "$TMPDIR/out"
     export SETTINGS_ENCRYPTION_KEY=same
     check_encryption_keys 'SETTINGS_ENCRYPTION_KEY=same' $'SETTINGS_ENCRYPTION_KEY=same\nENCRYPTION_KEY=same'
