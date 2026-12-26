@@ -19,7 +19,7 @@ type StorageBackend interface {
 
 	// Write stores data, returns bytes written + SHA256 hex hash.
 	// When exclusive is true, LocalBackend uses O_EXCL (fail if file exists).
-	// S3Backend ignores the exclusive flag (hash-based keys are unique).
+	// S3Backend ignores the exclusive flag (except for sidecars, equal keys mean equal content).
 	// S3Backend buffers entire stream in memory (up to 500 MB) — known limitation.
 	// NOTE: Content-type detection (first 512 bytes) is the CALLER's responsibility.
 	Write(ctx context.Context, path string, data io.Reader, contentType string, exclusive bool, opts *BackendOpts) (written int64, hash string, err error)
