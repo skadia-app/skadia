@@ -728,3 +728,54 @@ func TestValueCheckJob_TransientBudgetExhaustedFails(t *testing.T) {
 		t.Fatalf("non-transient: %+v", r)
 	}
 }
+
+// A sweep can have read the queue before account deletion removed its jobs.
+func TestLeaseJob_AccountDeletedAfterSweep(t *testing.T) {
+	e := newVTEnv(t)
+	tx, err := e.pool.Begin(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(e.ctx) //nolint:errcheck
+	if _, err := tx.Exec(e.ctx, `DELETE FROM users WHERE id=$1`, e.user); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, started, err := e.db.insertUserLeaseJob(e.ctx, e.user, JobTypeCountingRefresh)
+		if err == nil && started {
+			err = errors.New("started a job for a deleted account")
+		}
+		done <- err
+	}()
+	waitUntilBlocked(t, e.pool, int32(tx.Conn().PgConn().PID()), "")
+	if err := tx.Commit(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A sweep skips an account marked for purge without waiting for the
+// transaction removing its data.
+func TestLeaseJob_SweepSkipsPurgingAccount(t *testing.T) {
+	e := newVTEnv(t)
+	e.exec(`UPDATE users SET deleted_at=now(), is_active=false WHERE id=$1`, e.user)
+	if err := claimUserPurge(e.ctx, e.pool, e.user, false); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := e.pool.Begin(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(e.ctx) //nolint:errcheck
+	if _, err := tx.Exec(e.ctx, `SELECT FROM users WHERE id=$1 FOR UPDATE`, e.user); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(e.ctx, 2*time.Second)
+	defer cancel()
+	if _, started, err := e.db.insertUserLeaseJob(ctx, e.user, JobTypeCountingRefresh); err != nil || started {
+		t.Fatalf("job started %t, %v", started, err)
+	}
+}

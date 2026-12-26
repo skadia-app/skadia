@@ -233,8 +233,7 @@ func (db *DB) CountCountingChanges(ctx context.Context, userID string) (int64, e
 }
 
 // InsertCountingRefreshJob inserts the user's counting_refresh lease job.
-// started = false: one is already running for the user and reads the pending
-// changes (it checks for new ones when it completes).
+// See insertUserLeaseJob for when the job is skipped.
 func (db *DB) InsertCountingRefreshJob(ctx context.Context, userID string) (bool, error) {
 	_, started, err := db.insertUserLeaseJob(ctx, userID, JobTypeCountingRefresh)
 	return started, err

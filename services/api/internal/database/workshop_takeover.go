@@ -541,8 +541,8 @@ func recordWorkshopTakeoverActivation(ctx context.Context, tx pgx.Tx, userID str
 	return err
 }
 
-// InsertWorkshopTakeoverJob inserts the user's workshop_takeover lease job;
-// started is false when one is already running.
+// InsertWorkshopTakeoverJob inserts the user's workshop_takeover lease job.
+// See insertUserLeaseJob for when the job is skipped.
 func (db *DB) InsertWorkshopTakeoverJob(ctx context.Context, userID string) (bool, error) {
 	_, started, err := db.insertUserLeaseJob(ctx, userID, JobTypeWorkshopTakeover)
 	return started, err

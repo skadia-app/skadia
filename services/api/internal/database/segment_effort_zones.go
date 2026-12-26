@@ -393,8 +393,8 @@ func (db *DB) CountEffortZoneChecks(ctx context.Context, userID string) (int64, 
 	return n, nil
 }
 
-// InsertEffortZoneJob inserts the user's segment_effort_zones job. started =
-// false: one is running and drains the queue.
+// InsertEffortZoneJob inserts the user's segment_effort_zones job.
+// See insertUserLeaseJob for when the job is skipped.
 func (db *DB) InsertEffortZoneJob(ctx context.Context, userID string) (bool, error) {
 	_, started, err := db.insertUserLeaseJob(ctx, userID, JobTypeSegmentEffortZones)
 	return started, err
