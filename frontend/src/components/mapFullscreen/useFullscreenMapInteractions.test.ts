@@ -40,6 +40,7 @@ const mocks = vi.hoisted(() => {
     addControl = vi.fn()
     resize = vi.fn()
     addLayer = vi.fn()
+    getLayer = vi.fn()
     addSource = (id: string) => this.sources.add(id)
     getSource = (id: string) => this.sources.has(id)
     cameraForBounds = vi.fn((bounds: { coordinates: [number, number][] }, { padding }: { padding: number }) => {

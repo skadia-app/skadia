@@ -8,6 +8,7 @@ import type { UnitFormatters } from '@/lib/useUnitFormatters'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import { registerSummitMarkerImages } from '@/lib/summitMarkers'
 import { escapeHtml } from '@/lib/html'
+import { ensureActivityTrackLayer } from '../activity/activityTrackLayer'
 import { FULLSCREEN_SUMMITS_LAYER } from './summitConstants'
 
 const BASE_LAYER_GAP_THRESHOLD_M = 100
@@ -171,17 +172,7 @@ export function useFullscreenMapLifecycle(
         })),
       }
 
-      m.addSource('track', {
-        type: 'geojson',
-        data: initialData,
-      })
-      m.addLayer({
-        id: 'track-line',
-        type: 'line',
-        source: 'track',
-        layout: { 'line-join': 'round', 'line-cap': 'round' },
-        paint: { 'line-color': sportColor, 'line-width': 3, 'line-opacity': 0.85 },
-      })
+      ensureActivityTrackLayer(m, sportColor, initialData)
 
       if (!initialFitDoneRef.current) {
         const bounds = new maplibregl.LngLatBounds()
