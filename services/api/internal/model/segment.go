@@ -377,8 +377,24 @@ type SegmentLeaderboardQuery struct {
 	LeaderboardEquivalenceGroupID string
 }
 
+// SegmentVersionPeriod is the public part of a version used to compare times.
+type SegmentVersionPeriod struct {
+	ID                 string     `json:"id"`
+	Position           int        `json:"position"`
+	ValidFromAt        *time.Time `json:"valid_from_at"`
+	ValidUntilAt       *time.Time `json:"valid_until_at"`
+	IsCurrent          bool       `json:"is_current"`
+	LeaderboardGroupID string     `json:"leaderboard_group_id"`
+}
+
+type SegmentVersions struct {
+	ReferenceVersionID string                 `json:"reference_version_id,omitempty"`
+	Versions           []SegmentVersionPeriod `json:"versions"`
+}
+
 // SegmentPerformance represents a single effort on a segment with associated activity metadata.
-// IsReverse is relative to the segment's reference version.
+// IsReverse is relative to the segment's reference version. Comparable says that
+// the effort's version shares today's leaderboard group with that version.
 type SegmentPerformance struct {
 	SegmentEffortID      string    `json:"id"`
 	ActivityID           string    `json:"activity_id"`
@@ -388,6 +404,7 @@ type SegmentPerformance struct {
 	SportType            string    `json:"sport_type"`
 	SubType              *string   `json:"sub_type,omitempty"`
 	LeaderboardSportType string    `json:"leaderboard_sport_type"`
+	Comparable           bool      `json:"comparable"`
 	Title                string    `json:"title"`
 	IsReverse            bool      `json:"is_reverse"`
 	GearID               *string   `json:"gear_id,omitempty"`

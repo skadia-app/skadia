@@ -13,6 +13,42 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
+func (h *Handler) visibleSegmentForResults(w http.ResponseWriter, r *http.Request, id, userID string) *model.Segment {
+	isAdmin := middleware.GetIsAdmin(r.Context())
+	scopes := h.resolveVisibleAccessScopesForRequest(w, r, userID)
+	if scopes == nil {
+		return nil
+	}
+
+	// Verify segment is visible to the requesting user (prevents private segment data leak via UUID).
+	seg, err := h.DB.GetSegmentWithOptions(r.Context(), id, userID, isAdmin, database.GetSegmentOptions{VisibleAccessScopeIDs: scopes})
+	if err != nil {
+		slog.Error("segment access check failed", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get segment", r.URL.Path)
+		return nil
+	}
+	if seg == nil {
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "segment not found", r.URL.Path)
+		return nil
+	}
+	return seg
+}
+
+// GetSegmentVersions lists the periods visible to a leaderboard viewer.
+func (h *Handler) GetSegmentVersions(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if h.visibleSegmentForResults(w, r, id, middleware.GetUserID(r.Context())) == nil {
+		return
+	}
+	versions, err := h.DB.GetSegmentVersions(r.Context(), id)
+	if err != nil {
+		slog.Error("get segment versions failed", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get segment versions", r.URL.Path)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, versions)
+}
+
 // GetSegmentLeaderboard returns ranked efforts for a segment.
 // The is_reverse query parameter and response field are relative to the
 // segment's reference version (current version, else last past, else first
@@ -20,21 +56,8 @@ import (
 func (h *Handler) GetSegmentLeaderboard(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	userID := middleware.GetUserID(r.Context())
-	isAdmin, _ := r.Context().Value(middleware.IsAdminKey).(bool)
-	scopes := h.resolveVisibleAccessScopesForRequest(w, r, userID)
-	if scopes == nil {
-		return
-	}
-
-	// Verify segment is visible to the requesting user (prevents private segment data leak via UUID).
-	seg, err := h.DB.GetSegmentWithOptions(r.Context(), id, userID, isAdmin, database.GetSegmentOptions{VisibleAccessScopeIDs: scopes})
-	if err != nil {
-		slog.Error("get segment leaderboard: get segment failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get segment", r.URL.Path)
-		return
-	}
+	seg := h.visibleSegmentForResults(w, r, id, userID)
 	if seg == nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "segment not found", r.URL.Path)
 		return
 	}
 
@@ -146,27 +169,14 @@ func (h *Handler) GetActivityDetectedLaps(w http.ResponseWriter, r *http.Request
 
 // GetSegmentPerformances retrieves all efforts on a segment from the user's activities.
 // The is_reverse query parameter and response field are relative to the
-// segment's reference version. Each row includes leaderboard_sport_type.
+// segment's reference version. Each row says whether its time compares with that version.
 func (h *Handler) GetSegmentPerformances(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
 		return
 	}
 	segmentID := chi.URLParam(r, "id")
-	isAdmin, _ := r.Context().Value(middleware.IsAdminKey).(bool)
-	scopes := h.resolveVisibleAccessScopesForRequest(w, r, userID)
-	if scopes == nil {
-		return
-	}
-
-	seg, err := h.DB.GetSegmentWithOptions(r.Context(), segmentID, userID, isAdmin, database.GetSegmentOptions{VisibleAccessScopeIDs: scopes})
-	if err != nil {
-		slog.Error("segment access check failed", "handler", "GetSegmentPerformances", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get segment", r.URL.Path)
-		return
-	}
-	if seg == nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "segment not found", r.URL.Path)
+	if h.visibleSegmentForResults(w, r, segmentID, userID) == nil {
 		return
 	}
 

@@ -451,6 +451,7 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 		"/api/v1/segments",
 		"/api/v1/segments/{id}",
 		"/api/v1/segments/{id}/leaderboard",
+		"/api/v1/segments/{id}/versions",
 		"/api/v1/segments/{id}/export",
 		"/api/v1/target-places",
 		"/api/v1/target-places/{id}",

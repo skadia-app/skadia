@@ -198,3 +198,72 @@ func segmentCurrentVersionID(t *testing.T, pool *pgxpool.Pool, segmentID string)
 	}
 	return versionID
 }
+
+func TestSegmentVersionsVisibilityAndFields(t *testing.T) {
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	owner, viewer, stranger := insertTestUser(t, pool), insertTestUser(t, pool), insertTestUser(t, pool)
+	id := insertTestSegment(t, pool, owner, TestSegmentOpts{})
+	version := segmentCurrentVersionID(t, pool, id)
+	r := chi.NewRouter()
+	r.Get("/api/v1/segments/{id}/versions", h.GetSegmentVersions)
+	get := func(user string, admin bool, query string, want int) []byte {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/segments/"+id+"/versions"+query, nil)
+		if user != "" {
+			req = req.WithContext(withUserAndAdmin(req.Context(), user, admin))
+		}
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("versions for %q (admin %t, %q): %d, want %d: %s", user, admin, query, rec.Code, want, rec.Body.String())
+		}
+		return rec.Body.Bytes()
+	}
+	body := get("", false, "", http.StatusOK)
+	get(stranger, false, "", http.StatusOK)
+	var response struct {
+		ReferenceVersionID string           `json:"reference_version_id"`
+		Versions           []map[string]any `json:"versions"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&response); err != nil || len(response.Versions) != 1 || response.ReferenceVersionID != version {
+		t.Fatalf("public periods: %s, %v", body, err)
+	}
+	row := response.Versions[0]
+	group, _ := row["leaderboard_group_id"].(string)
+	_, from := row["valid_from_at"]
+	_, until := row["valid_until_at"]
+	if len(row) != 6 || row["id"] != version || row["is_current"] != true || row["position"] != float64(1) || group == "" || !from || !until {
+		t.Fatalf("unexpected public fields: %v", row)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE segments SET visibility='private' WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	get("", false, "", http.StatusNotFound)
+	get(stranger, false, "", http.StatusNotFound)
+	get(owner, false, "", http.StatusOK)
+	get(stranger, true, "", http.StatusOK)
+
+	input := routeObjectAccessScopeInput(owner, viewer)
+	linkHash := hashObjectAccessLinkToken("period-link")
+	input.Grants = append(input.Grants, model.ObjectAccessGrantInput{PrincipalKind: "link_token", LinkTokenHash: &linkHash, Permission: "view"})
+	scope, err := h.DB.CreateObjectAccessScope(t.Context(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE segments SET visibility='shared', access_scope_id=$2 WHERE id=$1`, id, scope.ID); err != nil {
+		t.Fatal(err)
+	}
+	get(viewer, false, "", http.StatusOK)
+	get(stranger, false, "", http.StatusNotFound)
+	get("", false, "?link_token=wrong", http.StatusNotFound)
+	get("", false, "?link_token=period-link", http.StatusOK)
+	if _, err := pool.Exec(t.Context(), `UPDATE segment_versions SET validity_basis='rollback_retired' WHERE id=$1`, version); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(owner, false, "", http.StatusOK); string(bytes.TrimSpace(got)) != `{"versions":[]}` {
+		t.Fatalf("retired version: %s", got)
+	}
+}

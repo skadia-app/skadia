@@ -149,3 +149,36 @@ func (db *DB) GetSegmentsForExportWithAccess(ctx context.Context, ids []string, 
 	}
 	return result, nil
 }
+
+// GetSegmentVersions reads the reference and the periods in one snapshot.
+// The caller checks visibility with GetSegmentWithOptions as for the leaderboard.
+func (db *DB) GetSegmentVersions(ctx context.Context, segmentID string) (model.SegmentVersions, error) {
+	result := model.SegmentVersions{Versions: []model.SegmentVersionPeriod{}}
+	rows, err := db.Pool.Query(ctx, `
+		SELECT ref_sv.id, sv.id, sv.valid_from_at, sv.valid_until_at,
+		       (`+segmentVersionValidAtSQL("NOW()")+`) AS is_current,
+		       COALESCE(current_gv.group_id::text, '')
+		FROM segments s
+		`+referenceSegmentCourseVersionLateral("JOIN", "s.id", "s.course_kind", "NOW()", "ref_sv", "id")+`
+		JOIN segment_versions sv ON sv.segment_id = s.id
+		`+currentLeaderboardGroupJoin("sv.id", "current_gv")+`
+		WHERE s.id = $1
+		  AND sv.matching_contract_key = `+segmentCourseContractSQL("s.course_kind")+`
+		  AND sv.matching_contract_version = 1
+		  AND sv.validity_basis <> 'rollback_retired'
+		ORDER BY sv.valid_from_at NULLS FIRST, sv.version_number`, segmentID)
+	if err != nil {
+		return result, fmt.Errorf("get segment versions: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var v model.SegmentVersionPeriod
+		if err := rows.Scan(&result.ReferenceVersionID, &v.ID, &v.ValidFromAt, &v.ValidUntilAt,
+			&v.IsCurrent, &v.LeaderboardGroupID); err != nil {
+			return result, fmt.Errorf("scan segment version: %w", err)
+		}
+		v.Position = len(result.Versions) + 1
+		result.Versions = append(result.Versions, v)
+	}
+	return result, rows.Err()
+}

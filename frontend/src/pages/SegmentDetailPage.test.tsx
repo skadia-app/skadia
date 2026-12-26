@@ -9,6 +9,8 @@ import SegmentDetailPage from './SegmentDetailPage'
 const mocks = vi.hoisted(() => ({
   fetchSegment: vi.fn(),
   fetchSegmentPerformances: vi.fn(),
+  fetchSegmentVersions: vi.fn(),
+  jobs: vi.fn(),
   publishSegment: vi.fn(),
   updateSegment: vi.fn(),
   getMe: vi.fn(),
@@ -30,6 +32,7 @@ vi.mock('@/api/segments', async () => {
     ...actual,
     fetchSegment: mocks.fetchSegment,
     fetchSegmentPerformances: mocks.fetchSegmentPerformances,
+    fetchSegmentVersions: mocks.fetchSegmentVersions,
     publishSegment: mocks.publishSegment,
     updateSegment: mocks.updateSegment,
     recomputeSegment: vi.fn(),
@@ -55,7 +58,7 @@ vi.mock('@/providers/UserProvider', () => ({
 }))
 
 vi.mock('@/lib/useActiveJobs', () => ({
-  useActiveJobs: () => ({ isJobActiveForEntity: () => false }),
+  useActiveJobs: () => ({ jobs: mocks.jobs() }),
 }))
 
 vi.mock('@/hooks/useCapabilities', () => ({
@@ -71,8 +74,16 @@ vi.mock('@/components/SegmentDetail/SegmentActivityList', () => ({
   ),
 }))
 vi.mock('@/components/SegmentDetail/SegmentPerformanceChart', () => ({
-  SegmentPerformanceChart: ({ performances }: { performances: { id: string }[] }) => (
-    <div data-testid="segment-performance-chart">{performances.map(p => p.id).join(' ')}</div>
+  SegmentPerformanceChart: ({
+    performances,
+    dateFiltered,
+  }: {
+    performances: { id: string }[]
+    dateFiltered: boolean
+  }) => (
+    <div data-testid="segment-performance-chart" data-date-filtered={dateFiltered}>
+      {performances.map(p => p.id).join(' ')}
+    </div>
   ),
 }))
 vi.mock('@/components/SegmentDetail/FavoriteButton', () => ({
@@ -90,7 +101,11 @@ vi.mock('@/components/DifficultyBadge', () => ({
   default: () => <span data-testid="difficulty-badge" />,
 }))
 vi.mock('@/components/DateRangePicker', () => ({
-  default: () => <div data-testid="date-range-picker" />,
+  default: ({ onChange }: { onChange: (from: string, to: string) => void }) => (
+    <button type="button" data-testid="date-range-picker" onClick={() => onChange('2026-01-01', '2026-12-31')}>
+      2026
+    </button>
+  ),
 }))
 
 function segmentFixture(overrides: Record<string, unknown> = {}) {
@@ -133,6 +148,8 @@ describe('SegmentDetailPage publish privacy gate', () => {
   beforeEach(() => {
     mocks.fetchSegment.mockReset()
     mocks.fetchSegmentPerformances.mockReset()
+    mocks.fetchSegmentVersions.mockReset().mockResolvedValue({ versions: [] })
+    mocks.jobs.mockReset().mockReturnValue([])
     mocks.publishSegment.mockReset()
     mocks.getMe.mockReset()
     mocks.openModal.mockReset()
@@ -361,6 +378,49 @@ describe('SegmentDetailPage publish privacy gate', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Privat lassen' }))
     await waitFor(() => expect(screen.queryByText(/weil es eine deiner privaten Zonen/)).not.toBeInTheDocument())
     expect(mocks.updateSegment).toHaveBeenLastCalledWith('seg-1', { visibility: 'private' })
+  })
+
+  it.each(['segment_recompute', 'segment_recalculation'])(
+    'shows only an own running %s for this segment',
+    async job_type => {
+      const own = { user_id: 'user-1', entity_id: 'seg-1', status: 'running', job_type }
+      mocks.jobs.mockReturnValue([
+        { ...own, user_id: 'other' },
+        { ...own, user_id: 'system' },
+        { ...own, status: 'completed' },
+        { ...own, entity_id: 'other' },
+        { ...own, job_type: 'segment_publish' },
+      ])
+      mocks.getMe.mockResolvedValue({ user_id: 'user-1', is_admin: true })
+      renderPage()
+      await screen.findByRole('button', { name: 'Löschen' })
+      expect(screen.queryByText('Zeiten werden gerade neu ausgewertet')).toBeNull()
+      cleanup()
+      mocks.jobs.mockReturnValue([own])
+      renderPage()
+      expect(await screen.findByRole('status')).toHaveTextContent('Zeiten werden gerade neu ausgewertet')
+    },
+  )
+
+  it('tells the trend whether a date range is selected', async () => {
+    mocks.fetchSegmentPerformances.mockResolvedValue({
+      performances: [
+        {
+          id: 'ride',
+          activity_id: 'a',
+          started_at: '2026-05-10T10:00:00Z',
+          sport_type: 'cycling',
+          leaderboard_sport_type: 'cycling',
+          comparable: false,
+        },
+      ],
+      count: 1,
+    })
+    renderPage()
+    expect(await screen.findByTestId('segment-performance-chart')).toHaveAttribute('data-date-filtered', 'false')
+    fireEvent.click(screen.getByTestId('date-range-picker'))
+    expect(screen.getByTestId('segment-performance-chart')).toHaveAttribute('data-date-filtered', 'true')
+    expect(screen.getByTestId('segment-activity-list')).toHaveTextContent('ride')
   })
 
   it('applies one selection to the ride list and the trend', async () => {

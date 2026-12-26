@@ -27,6 +27,15 @@ func segmentVersionValidAtSQL(atExpr string) string {
 			  AND (valid_until_at IS NULL OR %s < valid_until_at)`, atExpr, atExpr)
 }
 
+// Only the live membership counts for comparisons, even for an older effort.
+func currentLeaderboardGroupJoin(versionIDExpr, alias string) string {
+	return fmt.Sprintf(`
+		LEFT JOIN segment_leaderboard_equivalence_group_versions %[2]s
+		       ON %[2]s.segment_version_id = %[1]s
+		      AND %[2]s.leaderboard_surface = 'default'
+		      AND %[2]s.retired_at IS NULL`, versionIDExpr, alias)
+}
+
 func activeCourseGPSV1VersionLateral(joinKind, segmentIDExpr, atExpr, selectList string) string {
 	return activeSegmentVersionLateral(joinKind, segmentIDExpr, "'course_gps_v1'", atExpr, selectList)
 }

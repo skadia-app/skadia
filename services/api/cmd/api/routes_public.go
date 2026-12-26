@@ -25,6 +25,7 @@ func mountPublicRoutes(r chi.Router, optionalJWTAuth func(http.Handler) http.Han
 	r.With(optionalJWTAuth).Post("/api/v1/segments/export", h.ExportSegments)
 	r.With(optionalJWTAuth).Get("/api/v1/segments/{id}", h.GetSegment)
 	r.With(optionalJWTAuth).Get("/api/v1/segments/{id}/leaderboard", h.GetSegmentLeaderboard)
+	r.With(optionalJWTAuth).Get("/api/v1/segments/{id}/versions", h.GetSegmentVersions)
 	r.With(optionalJWTAuth).Get("/api/v1/segments/{id}/export", h.ExportSegment)
 	r.With(optionalJWTAuth).Get("/api/v1/target-places", h.ListTargetPlaces)
 	r.With(optionalJWTAuth).Get("/api/v1/target-places/{id}", h.GetTargetPlace)

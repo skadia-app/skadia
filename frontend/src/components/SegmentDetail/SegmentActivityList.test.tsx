@@ -3,10 +3,10 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { i18n } from '@/i18n/i18n'
-import type { SegmentPerformance } from '@/api/segments'
+import type { ComparedPerformance } from '@/hooks/useSegmentPerformances'
 import { SegmentActivityList } from './SegmentActivityList'
 
-const performance = (id: string, activityId: string): SegmentPerformance => ({
+const performance = (id: string, activityId: string): ComparedPerformance => ({
   id,
   activity_id: activityId,
   elapsed_time_s: 600,
@@ -14,6 +14,7 @@ const performance = (id: string, activityId: string): SegmentPerformance => ({
   started_at: '2026-05-20T12:00:00Z',
   sport_type: 'cycling',
   leaderboard_sport_type: 'cycling',
+  comparable: true,
   title: `Fahrt ${id}`,
   is_reverse: false,
 })

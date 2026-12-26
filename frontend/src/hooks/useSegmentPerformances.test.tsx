@@ -9,6 +9,7 @@ import { SegmentActivityList } from '@/components/SegmentDetail/SegmentActivityL
 import { SegmentPerformanceFilters } from '@/components/SegmentDetail/SegmentPerformanceFilters'
 import { useSegmentPerformances } from './useSegmentPerformances'
 
+const fetchVersionsMock = vi.hoisted(() => vi.fn())
 const fetchPerformancesMock = vi.hoisted(() => vi.fn())
 
 vi.mock('@/api/segments', async () => {
@@ -16,12 +17,14 @@ vi.mock('@/api/segments', async () => {
   return {
     ...actual,
     fetchSegmentPerformances: fetchPerformancesMock,
+    fetchSegmentVersions: fetchVersionsMock,
   }
 })
 
 function perf(overrides: Partial<SegmentPerformance> & { id: string }): SegmentPerformance {
   return {
     activity_id: `act-${overrides.id}`,
+    comparable: true,
     elapsed_time_s: 300,
     moving_time_s: 300,
     started_at: '2026-05-10T10:00:00Z',
@@ -64,6 +67,13 @@ function Harness({
           onSelectDirection={state.selectDirection}
         />
       )}
+      <output data-testid="changes">{state.versionChanges.join(',')}</output>
+      <output data-testid="comparable">
+        {state.visiblePerformances
+          .filter(p => p.comparable)
+          .map(p => p.id)
+          .join(',')}
+      </output>
       <SegmentActivityList
         performances={state.visiblePerformances}
         totalActivitiesInSelection={state.totalActivitiesInSelection}
@@ -92,7 +102,86 @@ function renderHarness(props: Parameters<typeof Harness>[0] = {}) {
 describe('useSegmentPerformances + SegmentPerformanceFilters', () => {
   beforeEach(async () => {
     fetchPerformancesMock.mockReset()
+    fetchVersionsMock.mockReset().mockResolvedValue({
+      reference_version_id: 'ref',
+      versions: [{ id: 'ref', leaderboard_group_id: 'group' }],
+    })
     await i18n.changeLanguage('de')
+  })
+
+  it('marks rides that do not compare and draws lines only between groups', async () => {
+    const change = '2026-03-01T00:00:00Z'
+    fetchVersionsMock.mockResolvedValue({
+      reference_version_id: 'ref',
+      versions: [
+        { id: 'first', leaderboard_group_id: 'other', valid_from_at: null },
+        { id: 'changed', leaderboard_group_id: 'group', valid_from_at: change },
+        { id: 'ref', leaderboard_group_id: 'group', valid_from_at: '2026-04-01T00:00:00Z', is_current: false },
+        { id: 'future', leaderboard_group_id: 'future', valid_from_at: null },
+      ],
+    })
+    fetchPerformancesMock.mockResolvedValue({
+      performances: [
+        perf({ id: 'old', comparable: false }),
+        perf({ id: 'older', comparable: false }),
+        perf({ id: 'same' }),
+        perf({ id: 'ref' }),
+        perf({ id: 'run', sport_type: 'running' }),
+        perf({ id: 'run2', sport_type: 'running' }),
+        perf({ id: 'run3', sport_type: 'running' }),
+      ],
+    })
+    renderHarness()
+    expect(await screen.findByRole('radio', { name: 'Radfahren (4)' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByTestId('comparable')).toHaveTextContent(/^same,ref$/)
+    expect(screen.getByTestId('changes')).toHaveTextContent(new RegExp('^' + Date.parse(change) + '$'))
+    expect(screen.getAllByRole('button', { name: /Andere Version/ })).toHaveLength(2)
+  })
+
+  it('keeps the comparison while both reads reload and after a failed reload', async () => {
+    fetchPerformancesMock.mockResolvedValue({
+      performances: [perf({ id: 'same' }), perf({ id: 'other', comparable: false })],
+    })
+    const { queryClient } = renderHarness()
+    const expectCompared = () => {
+      expect(screen.getByRole('button', { name: /Fahrt other.*Andere Version/ })).toBeInTheDocument()
+      expect(screen.getByTestId('comparable')).toHaveTextContent(/^same$/)
+    }
+    await screen.findByText('Fahrt same')
+    expectCompared()
+
+    // The rides arrive first.
+    let fail!: (error: Error) => void
+    fetchPerformancesMock.mockResolvedValue({ performances: [perf({ id: 'same' })] })
+    fetchVersionsMock.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        fail = reject
+      }),
+    )
+    const reload = queryClient.invalidateQueries({ queryKey: ['segment-performances', 'seg-1'] })
+    await waitFor(() => expect(fetchVersionsMock).toHaveBeenCalledTimes(2))
+    expectCompared()
+    fail(new Error('unavailable'))
+    await reload
+    await screen.findByRole('alert')
+    expectCompared()
+
+    fetchVersionsMock.mockResolvedValue({
+      reference_version_id: 'next',
+      versions: [{ id: 'next', leaderboard_group_id: 'new' }],
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Erneut versuchen' }))
+    await waitFor(() => expect(screen.queryByText('Fahrt other')).toBeNull())
+    expect(screen.queryByText('Andere Version')).toBeNull()
+    expect(screen.getByTestId('comparable')).toHaveTextContent(/^same$/)
+  })
+
+  it('compares every ride when an older server does not say', async () => {
+    fetchPerformancesMock.mockResolvedValue({ performances: [perf({ id: 'plain', comparable: undefined })] })
+    renderHarness()
+    await screen.findByText('Fahrt plain')
+    expect(screen.getByTestId('comparable')).toHaveTextContent(/^plain$/)
+    expect(screen.queryByText('Andere Version')).toBeNull()
   })
 
   it('offers both directions even on a one-way segment with old reverse rides, and none on a lap course', async () => {

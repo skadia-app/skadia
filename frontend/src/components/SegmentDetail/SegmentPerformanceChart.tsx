@@ -4,11 +4,11 @@ import { useTranslation } from 'react-i18next'
 import * as echarts from 'echarts/core'
 import type { EChartsCoreOption } from 'echarts/core'
 import { ScatterChart, LineChart } from 'echarts/charts'
-import { GridComponent, TooltipComponent } from 'echarts/components'
+import { GridComponent, MarkLineComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
-import type { SegmentPerformance } from '@/api/segments'
+import type { ComparedPerformance } from '@/hooks/useSegmentPerformances'
 
-echarts.use([ScatterChart, LineChart, GridComponent, TooltipComponent, CanvasRenderer])
+echarts.use([ScatterChart, LineChart, GridComponent, MarkLineComponent, TooltipComponent, CanvasRenderer])
 import { fmtDuration, fmtDate, fmtDateCompact } from '@/lib/format'
 import { escapeHtml } from '@/lib/html'
 import { sportLabel } from '@/lib/sportTaxonomy'
@@ -17,10 +17,48 @@ import { localeForLanguage } from '@/i18n/languages'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 
 interface SegmentPerformanceChartProps {
-  performances: SegmentPerformance[]
+  performances: ComparedPerformance[]
+  versionChanges: number[]
+  dateFiltered: boolean
 }
 
-export function SegmentPerformanceChart({ performances }: SegmentPerformanceChartProps) {
+function averageTime(rides: ComparedPerformance[]) {
+  return rides.reduce((sum, p) => sum + p.elapsed_time_s, 0) / rides.length
+}
+
+function timeTrend(rides: ComparedPerformance[]) {
+  if (rides.length < 3) return null
+  const split = rides.length - Math.min(5, Math.ceil(rides.length / 2))
+  const change = averageTime(rides.slice(split)) - averageTime(rides.slice(0, split))
+  if (change === 0) return null
+  return change < 0 ? 'improving' : 'declining'
+}
+
+function isBestTime(ride: ComparedPerformance, best: number | null) {
+  return ride.comparable && ride.elapsed_time_s === best
+}
+
+function performancePoint(p: ComparedPerformance, bestTime: number | null, textColor: string) {
+  const isBest = isBestTime(p, bestTime)
+  return {
+    value: [new Date(p.started_at).getTime(), p.elapsed_time_s],
+    symbol: 'circle',
+    symbolSize: isBest ? 12 : 10,
+    itemStyle: p.comparable
+      ? { color: isBest ? '#FFD700' : textColor }
+      : { color: 'transparent', borderColor: textColor, borderWidth: 2 },
+    emphasis: {
+      symbolSize: isBest ? 15 : 13,
+      itemStyle: {
+        color: isBest ? '#FFD700' : '#ef4444',
+        borderWidth: isBest ? 1.5 : 0,
+        borderColor: isBest ? '#d97706' : 'transparent',
+      },
+    },
+  }
+}
+
+export function SegmentPerformanceChart({ performances, versionChanges, dateFiltered }: SegmentPerformanceChartProps) {
   const navigate = useNavigate()
   const { t, i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
@@ -30,41 +68,22 @@ export function SegmentPerformanceChart({ performances }: SegmentPerformanceChar
     return [...performances].sort((a, b) => new Date(a.started_at).getTime() - new Date(b.started_at).getTime())
   }, [performances])
 
-  const trend = useMemo(() => {
-    if (sorted.length < 3) return null
-    const recent = sorted.slice(-Math.min(5, Math.ceil(sorted.length / 2)))
-    const older = sorted.slice(0, sorted.length - recent.length)
-    if (older.length === 0) return null
-    const avgRecent = recent.reduce((s, p) => s + p.elapsed_time_s, 0) / recent.length
-    const avgOlder = older.reduce((s, p) => s + p.elapsed_time_s, 0) / older.length
-    return avgRecent < avgOlder ? 'improving' : 'declining'
-  }, [sorted])
-
-  const bestTime = sorted.length > 0 ? Math.min(...sorted.map(p => p.elapsed_time_s)) : 0
-  const avgTime = sorted.length > 0 ? sorted.reduce((s, p) => s + p.elapsed_time_s, 0) / sorted.length : 0
+  const comparable = useMemo(() => sorted.filter(p => p.comparable), [sorted])
+  const bestTime = comparable.length ? Math.min(...comparable.map(p => p.elapsed_time_s)) : null
+  const avgTime = comparable.length ? Math.round(averageTime(comparable)) : null
+  const trend = timeTrend(comparable)
+  const changes = useMemo(() => {
+    const [first, last] = [sorted.at(0), sorted.at(-1)].map(p => Date.parse(p?.started_at ?? ''))
+    return versionChanges.filter(ts => ts >= first && ts <= last)
+  }, [sorted, versionChanges])
 
   const containerRef = useECharts(
     theme => {
       if (sorted.length === 0) return {}
 
-      const timeData = sorted.map(p => {
-        const isBest = p.elapsed_time_s === bestTime
-        return {
-          value: [new Date(p.started_at).getTime(), p.elapsed_time_s],
-          symbolSize: isBest ? 12 : 10,
-          itemStyle: { color: isBest ? '#FFD700' : '#888', borderWidth: 0 },
-          emphasis: {
-            symbolSize: isBest ? 15 : 13,
-            itemStyle: {
-              color: isBest ? '#FFD700' : '#ef4444',
-              borderWidth: isBest ? 1.5 : 0,
-              borderColor: isBest ? '#d97706' : 'transparent',
-            },
-          },
-        }
-      })
-      const minTime = timeData.length > 0 ? Math.min(...timeData.map(d => (d.value as number[])[0])) : 0
-      const maxTime = timeData.length > 0 ? Math.max(...timeData.map(d => (d.value as number[])[0])) : 0
+      const timeData = sorted.map(p => performancePoint(p, bestTime, theme.textColor))
+      const minTime = timeData[0].value[0]
+      const maxTime = timeData[timeData.length - 1].value[0]
       // Within half a year several ticks fall into the same month.
       const tickFormat: Intl.DateTimeFormatOptions =
         maxTime - minTime < 180 * 24 * 60 * 60 * 1000
@@ -74,13 +93,21 @@ export function SegmentPerformanceChart({ performances }: SegmentPerformanceChar
       return {
         tooltip: {
           trigger: 'item',
-          formatter: (params: any) => {
+          confine: true,
+          formatter: (params: { seriesIndex: number; dataIndex: number }) => {
             if (params.seriesIndex !== 0) return ''
-            const [ts, time] = params.data.value ?? params.data
-            const perf = sorted.find(p => new Date(p.started_at).getTime() === ts)
-            const dateStr = fmtDateCompact(ts, perf?.timezone, locale)
-            const title = perf ? perf.title || sportLabel(perf.sport_type, perf.sub_type, { language }) : ''
-            return `${dateStr}<br/><b>${fmtDuration(time)}</b>${title ? `<br/>${escapeHtml(title)}` : ''}`
+            const perf = sorted[params.dataIndex]
+            if (!perf) return ''
+            const dateStr = fmtDateCompact(perf.started_at, perf.timezone, locale)
+            const title = perf.title || sportLabel(perf.sport_type, perf.sub_type, { language })
+            const label = !perf.comparable
+              ? t('segmentDetail.comparison.otherVersion')
+              : isBestTime(perf, bestTime)
+                ? t('segmentsList.performance.best')
+                : ''
+            return [dateStr, `<b>${fmtDuration(perf.elapsed_time_s)}</b>`, escapeHtml(title), escapeHtml(label)]
+              .filter(Boolean)
+              .join('<br/>')
           },
         },
         grid: { left: 60, right: 20, top: 20, bottom: 50 },
@@ -92,6 +119,7 @@ export function SegmentPerformanceChart({ performances }: SegmentPerformanceChar
             formatter: (v: number) => fmtDate(v, tickFormat, undefined, locale),
             fontSize: 10,
             rotate: 30,
+            hideOverlap: true,
           },
         },
         yAxis: {
@@ -104,15 +132,25 @@ export function SegmentPerformanceChart({ performances }: SegmentPerformanceChar
           {
             type: 'scatter',
             data: timeData,
+            markLine: {
+              symbol: 'none',
+              silent: true,
+              lineStyle: { type: 'dashed', color: theme.textColor },
+              label: { show: false },
+              data: changes.map(ts => ({ xAxis: ts })),
+            },
             symbolSize: 10,
             emphasis: { scale: false },
           },
           {
             type: 'line',
-            data: [
-              [minTime, Math.round(avgTime)],
-              [maxTime, Math.round(avgTime)],
-            ],
+            data:
+              avgTime === null
+                ? []
+                : [
+                    [minTime, avgTime],
+                    [maxTime, avgTime],
+                  ],
             lineStyle: {
               type: 'dashed',
               color:
@@ -126,12 +164,11 @@ export function SegmentPerformanceChart({ performances }: SegmentPerformanceChar
         ],
       } as EChartsCoreOption
     },
-    [sorted, bestTime, avgTime, locale, language, t],
+    [sorted, bestTime, avgTime, changes, locale, language, t],
     chart => {
       const handler = (params: any) => {
         if (params.seriesIndex === 0) {
-          const [ts] = params.data.value ?? params.data
-          const perf = sorted.find(p => new Date(p.started_at).getTime() === ts)
+          const perf = sorted[params.dataIndex]
           if (perf) navigate(`/activities/${perf.activity_id}`)
         }
       }
@@ -140,31 +177,53 @@ export function SegmentPerformanceChart({ performances }: SegmentPerformanceChar
     },
   )
 
-  if (sorted.length === 0) return null
-
   return (
     <div className="border border-neutral-200 dark:border-neutral-800 rounded-lg p-4">
       <div className="flex flex-wrap justify-between items-center gap-2 mb-4">
         <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
           {t('segmentsList.performance.title')}
         </h3>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-neutral-500 dark:text-neutral-400">
-          {trend === 'improving' && (
-            <span className="text-green-600 dark:text-green-400">
-              &#8599; {t('segmentsList.performance.improving')}
+        {bestTime !== null && avgTime !== null ? (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-neutral-500 dark:text-neutral-400">
+            {trend === 'improving' && (
+              <span className="text-green-600 dark:text-green-400">
+                &#8599; {t('segmentsList.performance.improving')}
+              </span>
+            )}
+            {trend === 'declining' && (
+              <span className="text-orange-500">&#8600; {t('segmentsList.performance.declining')}</span>
+            )}
+            <span>
+              {t('segmentsList.performance.best')}:{' '}
+              <b className="text-yellow-600 dark:text-yellow-400">{fmtDuration(bestTime)}</b>
+            </span>
+            <span>&#216; {fmtDuration(avgTime)}</span>
+          </div>
+        ) : (
+          <p className="text-sm text-neutral-500 dark:text-neutral-400">
+            {dateFiltered ? t('segmentDetail.comparison.emptyInRange') : t('segmentDetail.comparison.empty')}
+          </p>
+        )}
+      </div>
+      {sorted.length > 0 && <div ref={containerRef} style={{ height: '320px', width: '100%' }} />}
+      {(changes.length > 0 || comparable.length < sorted.length) && (
+        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-neutral-500 dark:text-neutral-400">
+          {comparable.length < sorted.length && (
+            <span className="inline-flex items-center gap-1.5">
+              <span aria-hidden className="h-2.5 w-2.5 rounded-full border-2 border-current" />
+              {t('segmentDetail.comparison.otherVersion')}
             </span>
           )}
-          {trend === 'declining' && (
-            <span className="text-orange-500">&#8600; {t('segmentsList.performance.declining')}</span>
+          {changes.length > 0 && (
+            <span className="inline-flex items-center gap-1.5">
+              <span aria-hidden className="h-3 border-l border-dashed border-current" />
+              {t('segmentDetail.comparison.change', {
+                date: changes.map(ts => fmtDateCompact(ts, undefined, locale)).join(', '),
+              })}
+            </span>
           )}
-          <span>
-            {t('segmentsList.performance.best')}:{' '}
-            <b className="text-yellow-600 dark:text-yellow-400">{fmtDuration(bestTime)}</b>
-          </span>
-          <span>&#216; {fmtDuration(Math.round(avgTime))}</span>
         </div>
-      </div>
-      <div ref={containerRef} style={{ height: '320px', width: '100%' }} />
+      )}
     </div>
   )
 }
