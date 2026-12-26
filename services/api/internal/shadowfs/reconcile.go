@@ -11,7 +11,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"golang.org/x/sync/errgroup"
 )
@@ -439,107 +441,72 @@ func (j *ReconcileJob) checkSizeMismatches(ctx context.Context, r *ReconcileResu
 // If keepVersions >= 0, delete oldest archived versions beyond the limit per
 // (user_id, file_type, parent_id) group.
 func (j *ReconcileJob) checkArchivedVersionCleanup(ctx context.Context, r *ReconcileResult) error {
-	if j.keepVersions < 0 {
-		return nil // -1 means keep all
+	if j.keepVersions < 0 || j.local == nil {
+		return nil
 	}
-
-	// Find groups that exceed the version limit.
 	rows, err := j.pool.Query(ctx, `
-		SELECT user_id, file_type, parent_id, COUNT(*) as cnt
-		FROM user_files
-		WHERE status = 'archived' AND storage_backend = 'local' AND parent_id IS NOT NULL
-		GROUP BY user_id, file_type, parent_id
-		HAVING COUNT(*) > $1`, j.keepVersions)
+		SELECT id, user_id, storage_path FROM (
+			SELECT id, user_id, storage_path, row_number() OVER (
+				PARTITION BY user_id, file_type, parent_id ORDER BY created_at DESC, id DESC
+			) AS version
+			FROM user_files WHERE status='archived' AND storage_backend='local'
+				AND parent_id IS NOT NULL AND NOT is_renaming AND `+database.AvailableFileSQL+`
+		) AS archives WHERE version > $1`, j.keepVersions)
 	if err != nil {
-		return fmt.Errorf("query archived groups: %w", err)
+		return fmt.Errorf("query excess archives: %w", err)
 	}
-	defer rows.Close()
-
-	type group struct {
-		userID, fileType string
-		parentID         *string
-		count            int
+	files, err := pgx.CollectRows(rows, pgx.RowToStructByPos[archiveFile])
+	if err != nil || len(files) == 0 {
+		return err
 	}
-	var groups []group
-
-	for rows.Next() {
-		var g group
-		if err := rows.Scan(&g.userID, &g.fileType, &g.parentID, &g.count); err != nil {
-			return fmt.Errorf("scan group: %w", err)
-		}
-		groups = append(groups, g)
+	root, err := os.OpenRoot(j.basePath)
+	if err != nil {
+		return err
 	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("iterate groups: %w", err)
-	}
-
-	for _, g := range groups {
+	defer root.Close()
+	var failures []error
+	for _, f := range files {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		// Get the IDs to delete: oldest first, skip keepVersions newest.
-		excess, err := j.pool.Query(ctx, `
-			SELECT id, storage_path FROM user_files
-			WHERE user_id = $1 AND file_type = $2 AND parent_id = $3 AND status = 'archived'
-				AND storage_backend = 'local'
-			ORDER BY created_at ASC
-			LIMIT $4`,
-			g.userID, g.fileType, g.parentID, g.count-j.keepVersions)
-		if err != nil {
-			slog.Error("shadowfs reconcile: failed to query excess archives",
-				"user_id", g.userID, "error", err)
+		if err := j.removeArchive(ctx, root, f); errors.Is(err, pgx.ErrNoRows) {
+			continue
+		} else if err != nil {
+			failures = append(failures, fmt.Errorf("remove archived version: %w", err))
 			continue
 		}
-
-		type entry struct {
-			id, path string
-		}
-		var toRemove []entry
-		for excess.Next() {
-			var e entry
-			if err := excess.Scan(&e.id, &e.path); err != nil {
-				slog.Error("shadowfs reconcile: scan excess archive", "error", err)
-				continue
-			}
-			toRemove = append(toRemove, e)
-		}
-		excess.Close()
-		if err := excess.Err(); err != nil {
-			slog.Error("shadowfs reconcile: archived cleanup scan", "err", err)
-		}
-
-		for _, e := range toRemove {
-			rel, ok := libraryPath(j.basePath, e.path, "local")
-			if !ok {
-				continue
-			}
-			fullPath := filepath.Join(j.basePath, rel)
-
-			// M12: Validate path is not a symlink escaping basePath before removal.
-			if err := validateWatcherPath(fullPath, j.basePath); err != nil {
-				slog.Warn("shadowfs reconcile: archived file path validation failed — skipping",
-					"file_id", e.id, "path", fullPath, "error", err)
-				continue
-			}
-
-			// M42/L45: Delete DB record first, then file.
-			// A dangling file is safe (reconciler catches orphans);
-			// a dangling DB record pointing at a deleted file is worse.
-			if _, err := j.pool.Exec(ctx,
-				`DELETE FROM user_files WHERE id = $1`, e.id); err != nil {
-				slog.Error("shadowfs reconcile: failed to delete archive record",
-					"file_id", e.id, "error", err)
-				continue
-			}
-			if err := os.Remove(fullPath); err != nil && !os.IsNotExist(err) {
-				slog.Error("shadowfs reconcile: failed to remove archived file",
-					"file_id", e.id, "path", fullPath, "error", err)
-			}
-			cleanEmptyDirs(filepath.Dir(fullPath), j.basePath)
-			r.ArchivedCleaned++
-		}
+		r.ArchivedCleaned++
 	}
-	return nil
+	return errors.Join(failures...)
+}
+
+type archiveFile struct{ ID, UserID, Path string }
+
+func (j *ReconcileJob) removeArchive(ctx context.Context, root *os.Root, f archiveFile) error {
+	rel, ok := libraryPath(j.basePath, f.Path, "local")
+	if !ok {
+		return errors.New("invalid archive path")
+	}
+	err := pgx.BeginFunc(ctx, j.pool, func(tx pgx.Tx) error {
+		// Lock the selected version until its file and registration are gone.
+		var one int
+		if err := tx.QueryRow(ctx, `SELECT 1 FROM user_files WHERE id=$1 AND user_id=$2
+			AND storage_backend='local' AND storage_path=$3 AND status='archived'
+			AND NOT is_renaming AND `+database.AvailableFileSQL+` FOR UPDATE`, f.ID, f.UserID, f.Path).Scan(&one); err != nil {
+			return err
+		}
+		if err := checkParents(root, rel); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if err := root.Remove(rel); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return tx.QueryRow(ctx, `DELETE FROM user_files WHERE id=$1 AND user_id=$2 AND `+database.AvailableFileSQL+` RETURNING 1`, f.ID, f.UserID).Scan(&one)
+	})
+	if err == nil {
+		cleanEmptyDirs(filepath.Dir(filepath.Join(j.basePath, rel)), j.basePath)
+	}
+	return err
 }
 
 // ---------- Check 5: Temp cleanup ----------
