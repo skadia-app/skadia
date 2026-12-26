@@ -321,6 +321,7 @@ required      GET    /api/v1/settings/ml/chat-profile-defaults
 required      GET    /api/v1/settings/ml/user
 required      GET    /api/v1/settings/profile
 required      GET    /api/v1/settings/shadow-fs
+session       GET    /api/v1/settings/sport-colors
 required      GET    /api/v1/settings/weather
 none          GET    /api/v1/sports/taxonomy
 required      GET    /api/v1/stats/pmc
@@ -393,6 +394,7 @@ required      PATCH  /api/v1/routes/{id}
 required      PATCH  /api/v1/segments/{id}/versions/{version_id}/geometry
 required      PATCH  /api/v1/segments/{id}/versions/{version_id}/validity
 required      PATCH  /api/v1/settings/profile
+session       PATCH  /api/v1/settings/sport-colors
 required      PATCH  /api/v1/settings/weather
 required      PATCH  /api/v1/tags/{id}
 required      PATCH  /api/v1/target-collections/{id}

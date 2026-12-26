@@ -19,6 +19,9 @@ func mountSettingsRoutes(r chi.Router, h *handler.Handler) {
 	r.With(middleware.RequireSessionJWT()).Get("/settings/map-viewport", h.GetMapViewport)
 	r.With(middleware.RequireSessionJWT()).Put("/settings/map-viewport", h.PutMapViewport)
 
+	r.With(middleware.RequireSessionJWT()).Get("/settings/sport-colors", h.GetSportColors)
+	r.With(middleware.RequireSessionJWT()).Patch("/settings/sport-colors", h.PatchSportColors)
+
 	r.Get("/settings/profile", h.GetProfile)
 	r.Patch("/settings/profile", h.PatchProfile)
 

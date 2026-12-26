@@ -67,15 +67,23 @@ func TestMapViewportLiveSessionAndCacheContract(t *testing.T) {
 	if err := json.Unmarshal(login.Body.Bytes(), &session); err != nil || session.Token == "" {
 		t.Fatal("login returned no session")
 	}
-	for _, method := range []string{http.MethodGet, http.MethodPut} {
+	for _, request := range []struct{ method, path, body, want string }{
+		{http.MethodGet, "map-viewport", "", ""},
+		{http.MethodPut, "map-viewport", "null", ""},
+		{http.MethodGet, "sport-colors", "", "{}"},
+		{http.MethodPatch, "sport-colors", `{"colors":{"hiking":"#123456"}}`, `{"hiking":"#123456"}`},
+	} {
 		for _, tc := range []struct {
 			name, credential string
 			status           int
 		}{{"anonymous", "", 401}, {"profile_key", key, 403}, {"session", session.Token, 200}} {
-			t.Run(method+"_"+tc.name, func(t *testing.T) {
-				rr := call(method, "/api/v1/settings/map-viewport", "null", tc.credential)
+			t.Run(request.path+"_"+request.method+"_"+tc.name, func(t *testing.T) {
+				rr := call(request.method, "/api/v1/settings/"+request.path, request.body, tc.credential)
 				if rr.Code != tc.status {
 					t.Fatalf("status=%d,want%d", rr.Code, tc.status)
+				}
+				if request.want != "" && rr.Code == http.StatusOK && strings.TrimSpace(rr.Body.String()) != request.want {
+					t.Fatalf("unexpected palette: %s", rr.Body)
 				}
 				if rr.Header().Get("Cache-Control") != "no-store" {
 					t.Fatal("private preference response can be cached")
@@ -83,9 +91,9 @@ func TestMapViewportLiveSessionAndCacheContract(t *testing.T) {
 			})
 		}
 	}
-	// An ordinary profile key remains valid for /me, without exposing this value.
+	// An ordinary profile key remains valid for /me, without exposing session preferences.
 	me := call(http.MethodGet, "/api/v1/me", "", key)
-	if me.Code != http.StatusOK || strings.Contains(me.Body.String(), "map_viewport") {
+	if me.Code != http.StatusOK || strings.Contains(me.Body.String(), "map_viewport") || strings.Contains(me.Body.String(), "sport_colors") {
 		t.Fatal("profile key contract changed")
 	}
 	// The API default also covers authentication failures on other routes.
