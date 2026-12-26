@@ -148,7 +148,7 @@ describe('SegmentDetailPage publish privacy gate', () => {
   beforeEach(() => {
     mocks.fetchSegment.mockReset()
     mocks.fetchSegmentPerformances.mockReset()
-    mocks.fetchSegmentVersions.mockReset().mockResolvedValue({ versions: [] })
+    mocks.fetchSegmentVersions.mockReset().mockResolvedValue({ versions: [], sports: [] })
     mocks.jobs.mockReset().mockReturnValue([])
     mocks.publishSegment.mockReset()
     mocks.getMe.mockReset()
@@ -160,6 +160,13 @@ describe('SegmentDetailPage publish privacy gate', () => {
     mocks.fetchSegment.mockResolvedValue(segmentFixture())
     mocks.fetchSegmentPerformances.mockResolvedValue({ performances: [], count: 0 })
     mocks.getMe.mockResolvedValue({ user_id: 'user-1', is_admin: false })
+  })
+
+  it('opens the same leaderboard from the detail page', async () => {
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Bestenliste' }))
+    expect(await screen.findByRole('dialog', { name: 'Bestenliste' })).toBeInTheDocument()
+    expect(await screen.findByText('Noch keine Einträge')).toBeInTheDocument()
   })
 
   it('confirms a privacy-zone publish conflict and retries with privacy_zone_confirmed', async () => {
@@ -271,6 +278,7 @@ describe('SegmentDetailPage publish privacy gate', () => {
     expect(await screen.findByRole('button', { name: 'Veröffentlichen' })).toBeInTheDocument()
     expect(screen.queryAllByRole('button', { name: 'Bearbeiten' })).toHaveLength(actions)
     expect(screen.queryAllByRole('button', { name: 'Löschen' })).toHaveLength(actions)
+    expect(screen.queryAllByRole('button', { name: 'Bestenliste' })).toHaveLength(actions)
     expect(screen.queryAllByTitle('Matching neu berechnen')).toHaveLength(actions)
   })
 

@@ -6358,6 +6358,7 @@
       "publishSuccessTitle": "Segmento publicado",
       "publishSuccessMessage": "Se inició el recálculo.",
       "publishFailed": "Error al publicar",
+      "recomputeFailed": "No se ha podido iniciar el recálculo",
       "deleteFailed": "Error al eliminar",
       "exportFailedTitle": "Error al exportar",
       "exportFailedMessage": "No se pudo crear el archivo de exportación."
@@ -11195,14 +11196,19 @@
     "leaderboard": {
       "title": "Clasificación",
       "onlyMine": "Solo yo",
-      "scopeAria": "Ámbito de la clasificación",
       "loading": "Cargando clasificación...",
       "empty": "Aún no hay entradas",
-      "scopes": {
-        "currentVersion": "Versión actual",
-        "equivalenceGroup": "Grupo de equivalencia",
-        "overall": "Total"
-      },
+      "period": "Período",
+      "current": "Actual",
+      "overall": "Todas las versiones",
+      "from": "desde el {{date}}",
+      "until": "hasta el {{date}}",
+      "range": "del {{start}} al {{end}}",
+      "caution": "Los tiempos de distintas versiones del recorrido solo son comparables en parte.",
+      "emptyPeriod": "Todavía no hay tiempos en este período",
+      "privateOnly": "Solo tú puedes ver tus tiempos.",
+      "showMine": "Ver mis tiempos",
+      "failed": "No se ha podido cargar la clasificación.",
       "columns": {
         "rank": "Puesto",
         "athlete": "Atleta",

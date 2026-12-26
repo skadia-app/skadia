@@ -4,23 +4,16 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Lock, Map as MapIcon, Pencil, RefreshCw, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { getMe } from '@/api/auth'
-import {
-  fetchSegment,
-  recomputeSegment,
-  deleteSegment,
-  exportSegment,
-  isImportedLift,
-  type Segment,
-} from '@/api/segments'
+import { fetchSegment, deleteSegment, exportSegment, isImportedLift, type Segment } from '@/api/segments'
 import { useModal } from '@/lib/modal'
 import { useToast } from '@/lib/toast'
-import { useActiveJobs } from '@/lib/useActiveJobs'
-import { hasOwnSegmentRecalculation } from '@/lib/jobLabels'
+import { useSegmentRecalculation } from '@/hooks/useSegmentRecalculation'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { usePublishSegment } from '@/hooks/usePublishSegment'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { triggerBlobDownload } from '@/lib/utils'
+import { LeaderboardModal } from '@/components/LeaderboardModal'
 import { SegmentMinimap } from '@/components/SegmentDetail/SegmentMinimap'
 import { SegmentActivityList } from '@/components/SegmentDetail/SegmentActivityList'
 import { SegmentPerformanceChart } from '@/components/SegmentDetail/SegmentPerformanceChart'
@@ -60,12 +53,12 @@ export default function SegmentDetailPage() {
   const navigate = useNavigate()
   const { t } = useTranslation()
   const { formatDistance, formatElevation } = useUnitFormatters()
+  const [showLeaderboard, setShowLeaderboard] = useState(false)
   const [showEdit, setShowEdit] = useState<'all' | 'visibility' | null>(null)
   const [dateFrom, setDateFrom] = useState<string | undefined>(undefined)
   const [dateTo, setDateTo] = useState<string | undefined>(undefined)
 
   const queryClient = useQueryClient()
-  const { jobs } = useActiveJobs()
   const { openModal } = useModal()
   const { addToast } = useToast()
   const { data: capabilities } = useCapabilities()
@@ -89,13 +82,9 @@ export default function SegmentDetailPage() {
     onError: () => addToast({ type: 'error', title: t('segmentDetail.toasts.deleteFailed'), duration: 0 }),
   })
 
-  const recomputeMut = useMutation({
-    mutationFn: () => recomputeSegment(id!),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['active-jobs'] }),
-  })
-
-  const ownRun = hasOwnSegmentRecalculation(jobs, id, me?.user_id)
-  const isRecomputing = recomputeMut.isPending || ownRun
+  const recalculation = useSegmentRecalculation(me?.user_id)
+  const ownRun = recalculation.hasOwnRun(id)
+  const isRecomputing = recalculation.isRecomputing(id)
 
   const handleExport = async (format: 'gpx' | 'geojson') => {
     try {
@@ -153,6 +142,15 @@ export default function SegmentDetailPage() {
               setDateTo(to || undefined)
             }}
           />
+          {!isImportedLift(segment) && (
+            <button
+              type="button"
+              onClick={() => setShowLeaderboard(true)}
+              className="px-3 py-1.5 text-xs font-medium rounded-lg border border-neutral-300 dark:border-neutral-600 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
+            >
+              {t('segmentsList.leaderboard.title')}
+            </button>
+          )}
           {!isImportedLift(segment) && canManageSegment && (
             <button
               onClick={() => setShowEdit('all')}
@@ -164,7 +162,7 @@ export default function SegmentDetailPage() {
           {segmentRecomputeAvailable && !isImportedLift(segment) && (
             <button
               onClick={() => {
-                if (!isRecomputing) recomputeMut.mutate()
+                if (!isRecomputing) recalculation.start(segment.id)
               }}
               disabled={isRecomputing}
               className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
@@ -238,6 +236,15 @@ export default function SegmentDetailPage() {
         </div>
       </div>
 
+      {showLeaderboard && !isImportedLift(segment) && (
+        <LeaderboardModal
+          key={segment.id}
+          segment={segment}
+          viewerId={me?.user_id}
+          ownRun={ownRun}
+          onClose={() => setShowLeaderboard(false)}
+        />
+      )}
       {segment.zone_hidden_at && <ZoneHiddenNotice segmentId={segment.id} onShare={() => setShowEdit('visibility')} />}
 
       {/* Title + Metadata */}

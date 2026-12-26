@@ -569,7 +569,7 @@ func TestCheckpointLeaderboardSupportsEquivalenceGroupScope(t *testing.T) {
 		t.Fatalf("load checkpoint version: %v", err)
 	}
 	groupID := leaderboardGroupForVersion(t, db, versionID)
-	periods, err := db.GetSegmentVersions(ctx, course.ID)
+	periods, err := db.GetSegmentVersions(ctx, course.ID, "")
 	if err != nil || len(periods.Versions) != 1 || periods.ReferenceVersionID != versionID || periods.Versions[0].LeaderboardGroupID != groupID {
 		t.Fatalf("checkpoint periods: %+v, %v", periods, err)
 	}
@@ -587,6 +587,13 @@ func TestCheckpointLeaderboardSupportsEquivalenceGroupScope(t *testing.T) {
 	}
 	if len(efforts) != 1 || efforts[0].SegmentVersionID != versionID || efforts[0].LeaderboardEquivalenceGroupID != groupID {
 		t.Fatalf("checkpoint equivalence-group leaderboard = %#v, want version %s group %s", efforts, versionID, groupID)
+	}
+	periods, err = db.GetSegmentVersions(ctx, course.ID, "")
+	if err != nil || len(periods.Sports) != 1 || periods.Sports[0].SportType != "cycling" || len(periods.Sports[0].Groups) != 1 {
+		t.Fatalf("checkpoint sports: %+v, %v", periods.Sports, err)
+	}
+	if g := periods.Sports[0].Groups[0]; g.LeaderboardGroupID != groupID || !g.Public.Forward || g.Public.Reverse {
+		t.Fatalf("checkpoint group: %+v", g)
 	}
 }
 
@@ -822,9 +829,12 @@ func TestSegmentVersionsAndPerformancesUseLiveMembership(t *testing.T) {
 	if frozen != old || frozen == live {
 		t.Fatalf("membership: stored %s, original %s, live %s", frozen, old, live)
 	}
-	periods, err := db.GetSegmentVersions(ctx, id)
+	periods, err := db.GetSegmentVersions(ctx, id, "")
 	if err != nil || periods.ReferenceVersionID != second || len(periods.Versions) != 2 {
 		t.Fatalf("versions: %+v, %v", periods, err)
+	}
+	if len(periods.Sports) != 1 || len(periods.Sports[0].Groups) != 1 || periods.Sports[0].Groups[0].LeaderboardGroupID != live {
+		t.Fatalf("sports must use live membership: %+v", periods.Sports)
 	}
 	a, b := periods.Versions[0], periods.Versions[1]
 	if a.ID != first || a.LeaderboardGroupID != live || a.IsCurrent || !b.IsCurrent || b.LeaderboardGroupID == live || a.ValidUntilAt == nil || b.ValidFromAt == nil || !a.ValidUntilAt.Equal(*b.ValidFromAt) {
@@ -865,7 +875,7 @@ func TestSegmentVersionsAndPerformancesUseLiveMembership(t *testing.T) {
 	if _, err := db.Pool.Exec(ctx, `UPDATE segment_versions SET validity_basis='rollback_retired' WHERE id=$1`, first); err != nil {
 		t.Fatal(err)
 	}
-	periods, err = db.GetSegmentVersions(ctx, id)
+	periods, err = db.GetSegmentVersions(ctx, id, "")
 	if err != nil || len(periods.Versions) != 1 || periods.Versions[0].ID != second || periods.Versions[0].Position != 1 {
 		t.Fatalf("remaining period: %+v, %v", periods, err)
 	}

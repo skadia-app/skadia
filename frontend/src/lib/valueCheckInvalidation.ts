@@ -146,6 +146,7 @@ const SEGMENT_RANK_QUERY_KEYS: readonly string[] = [
   'segment-prs',
   'segment-prs-global-top',
   'segment-leaderboard',
+  'segment-versions',
 ]
 
 /** Everything that shows ranks, times or counts of segments. */

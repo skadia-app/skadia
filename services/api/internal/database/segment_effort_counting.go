@@ -86,6 +86,12 @@ func CountedEffortsOfUserSQL(user string) string {
 	)`
 }
 
+// effortEligibleSQL holds for an effort its segment lets into the leaderboards.
+// It expects the segment as s.
+func effortEligibleSQL(effort string) string {
+	return effort + `.in_leaderboard AND ` + effort + `.leaderboard_contract_key = ` + segmentCourseContractSQL("s.course_kind")
+}
+
 // effortOutsideZonesSQL holds for an effort that no privacy zone keeps from
 // others. Each recording counts by its own points.
 func effortOutsideZonesSQL(effort string) string {
@@ -120,15 +126,21 @@ const effortOrderSQL = `elapsed_time_s, started_at, id`
 //
 // Ranking takes a single pass. If the ranks were joined to the efforts, the
 // planner would misjudge the size and take minutes for a large segment.
-const effortRanksSQL = `
+func effortRanksSQL(byGroup bool) string {
+	partition := "leaderboard_sport_type, leaderboard_direction, "
+	if byGroup {
+		partition = "equivalence_group_id, " + partition
+	}
+	return `
 	CASE WHEN counts AND counts_publicly THEN ROW_NUMBER() OVER (
-		PARTITION BY equivalence_group_id, leaderboard_sport_type, leaderboard_direction, counts AND counts_publicly
+		PARTITION BY ` + partition + `counts AND counts_publicly
 		ORDER BY ` + effortOrderSQL + `
 	) END AS public_rank,
 	CASE WHEN counts THEN ROW_NUMBER() OVER (
-		PARTITION BY equivalence_group_id, leaderboard_sport_type, leaderboard_direction, counts, user_id
+		PARTITION BY ` + partition + `counts, user_id
 		ORDER BY ` + effortOrderSQL + `
 	) END AS own_rank`
+}
 
 // ownEffortCountsSQL is a lateral subquery with the efforts of one user on one
 // segment that count: ridden_count is their number, private_ridden_count the

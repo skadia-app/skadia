@@ -254,9 +254,10 @@ func TestDeletedAccountInLeaderboardScopes(t *testing.T) {
 	check("sport", model.SegmentLeaderboardQuery{Scope: "sport_overall", SportType: "cycling"})
 	check("not electric", model.SegmentLeaderboardQuery{ElectricMode: "exclude_electric"})
 
+	f.exec(`UPDATE segments SET course_kind = 'checkpoint_sequence' WHERE id = $1`, f.segmentID)
 	f.exec(`UPDATE segment_efforts SET leaderboard_contract_key = 'checkpoint_sequence_v1', matching_contract_key = 'checkpoint_sequence_v1',
 		leaderboard_version_policy_key = 'checkpoint_sequence_current_version' WHERE segment_id = $1`, f.segmentID)
-	query, args := segmentLeaderboardScope{checkpoint: true, versionID: f.versionID}.leaderboardSQL(model.SegmentLeaderboardQuery{SegmentID: f.segmentID})
+	query, args := segmentLeaderboardScope{versionID: f.versionID}.leaderboardSQL(model.SegmentLeaderboardQuery{SegmentID: f.segmentID})
 	var riders []string
 	if err := f.db.Pool.QueryRow(t.Context(), `SELECT array_agg(user_id::text) FROM (`+query+`) shown`, args...).Scan(&riders); err != nil {
 		t.Fatal(err)
@@ -411,6 +412,7 @@ const (
 var effortReaders = map[string]effortReaderClass{
 	"internal/database/segments_leaderboard.go:UpdateSegmentEffortRanksTx":             effortsOfOthers,
 	"internal/database/segments_leaderboard.go:leaderboardSQL":                         effortsOfOthers,
+	"internal/database/segments_detail.go:leaderboardSportsSQL":                        effortsOfOthers,
 	"internal/database/target_overlays.go:observedEffortSQL":                           effortsOfOthers,
 	"internal/database/lift_stats_db.go:recomputeLiftStatsTx":                          effortsOwn,
 	"internal/database/rule_input_batch.go:getRuleSegmentEfforts":                      effortsOwn,

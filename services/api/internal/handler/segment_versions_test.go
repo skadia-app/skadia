@@ -223,12 +223,13 @@ func TestSegmentVersionsVisibilityAndFields(t *testing.T) {
 	body := get("", false, "", http.StatusOK)
 	get(stranger, false, "", http.StatusOK)
 	var response struct {
-		ReferenceVersionID string           `json:"reference_version_id"`
-		Versions           []map[string]any `json:"versions"`
+		ReferenceVersionID string                          `json:"reference_version_id"`
+		Versions           []map[string]any                `json:"versions"`
+		Sports             []model.SegmentLeaderboardSport `json:"sports"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&response); err != nil || len(response.Versions) != 1 || response.ReferenceVersionID != version {
+	if err := decoder.Decode(&response); err != nil || response.Sports == nil || len(response.Sports) != 0 || len(response.Versions) != 1 || response.ReferenceVersionID != version {
 		t.Fatalf("public periods: %s, %v", body, err)
 	}
 	row := response.Versions[0]
@@ -237,6 +238,18 @@ func TestSegmentVersionsVisibilityAndFields(t *testing.T) {
 	_, until := row["valid_until_at"]
 	if len(row) != 6 || row["id"] != version || row["is_current"] != true || row["position"] != float64(1) || group == "" || !from || !until {
 		t.Fatalf("unexpected public fields: %v", row)
+	}
+	effort := insertTestEffort(t, pool, id, viewer, true)
+	if _, err := pool.Exec(t.Context(), `UPDATE segment_efforts SET in_leaderboard=true, in_privacy_zone=true WHERE id=$1`, effort); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(viewer, false, "", http.StatusOK); !bytes.Contains(got, []byte(`"own":{"forward":0,"reverse":1}`)) {
+		t.Fatalf("own directions: %s", got)
+	}
+	for _, other := range []string{"", owner, stranger} {
+		if got := get(other, false, "", http.StatusOK); !bytes.Contains(got, []byte(`"sports":[]`)) {
+			t.Fatalf("other viewer: %s", got)
+		}
 	}
 	if _, err := pool.Exec(t.Context(), `UPDATE segments SET visibility='private' WHERE id=$1`, id); err != nil {
 		t.Fatal(err)
@@ -263,7 +276,7 @@ func TestSegmentVersionsVisibilityAndFields(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), `UPDATE segment_versions SET validity_basis='rollback_retired' WHERE id=$1`, version); err != nil {
 		t.Fatal(err)
 	}
-	if got := get(owner, false, "", http.StatusOK); string(bytes.TrimSpace(got)) != `{"versions":[]}` {
+	if got := get(owner, false, "", http.StatusOK); string(bytes.TrimSpace(got)) != `{"versions":[],"sports":[]}` {
 		t.Fatalf("retired version: %s", got)
 	}
 }

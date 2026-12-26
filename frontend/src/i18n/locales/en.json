@@ -6358,6 +6358,7 @@
       "publishSuccessTitle": "Segment published",
       "publishSuccessMessage": "Recompute started.",
       "publishFailed": "Publishing failed",
+      "recomputeFailed": "Could not start the recalculation",
       "deleteFailed": "Delete failed",
       "exportFailedTitle": "Export failed",
       "exportFailedMessage": "The export could not be created."
@@ -11195,14 +11196,19 @@
     "leaderboard": {
       "title": "Leaderboard",
       "onlyMine": "Only me",
-      "scopeAria": "Leaderboard scope",
       "loading": "Loading leaderboard...",
       "empty": "No entries yet",
-      "scopes": {
-        "currentVersion": "Current version",
-        "equivalenceGroup": "Equivalence group",
-        "overall": "Overall"
-      },
+      "period": "Period",
+      "current": "Current",
+      "overall": "All versions",
+      "from": "from {{date}}",
+      "until": "through {{date}}",
+      "range": "{{start}} – {{end}}",
+      "caution": "Times on different versions of the course are only partly comparable.",
+      "emptyPeriod": "No times in this period yet",
+      "privateOnly": "Your times are visible only under “Only me”.",
+      "showMine": "Show my times",
+      "failed": "Could not load the leaderboard.",
       "columns": {
         "rank": "Rank",
         "athlete": "Athlete",

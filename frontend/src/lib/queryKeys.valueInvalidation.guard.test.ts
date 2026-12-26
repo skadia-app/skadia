@@ -130,6 +130,7 @@ const ACCOUNT_WIDE = [
   'pr-history',
   'rule-preview',
   'segment-leaderboard',
+  'segment-versions',
   'segment-performances',
   'segment-prs',
   'segment-prs-global-top',

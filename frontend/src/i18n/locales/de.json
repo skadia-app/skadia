@@ -6358,6 +6358,7 @@
       "publishSuccessTitle": "Segment veröffentlicht",
       "publishSuccessMessage": "Recompute gestartet.",
       "publishFailed": "Veröffentlichung fehlgeschlagen",
+      "recomputeFailed": "Die Neuberechnung konnte nicht gestartet werden",
       "deleteFailed": "Löschen fehlgeschlagen",
       "exportFailedTitle": "Export fehlgeschlagen",
       "exportFailedMessage": "Der Export konnte nicht erstellt werden."
@@ -11195,14 +11196,19 @@
     "leaderboard": {
       "title": "Bestenliste",
       "onlyMine": "Nur ich",
-      "scopeAria": "Bestenlisten-Bereich",
       "loading": "Lade Bestenliste...",
       "empty": "Noch keine Einträge",
-      "scopes": {
-        "currentVersion": "Aktuelle Version",
-        "equivalenceGroup": "Äquivalenzgruppe",
-        "overall": "Gesamt"
-      },
+      "period": "Zeitraum",
+      "current": "Aktuell",
+      "overall": "Alle Versionen",
+      "from": "ab {{date}}",
+      "until": "bis {{date}}",
+      "range": "{{start}} – {{end}}",
+      "caution": "Zeiten auf verschiedenen Versionen der Strecke sind nur bedingt vergleichbar.",
+      "emptyPeriod": "In diesem Zeitraum noch keine Zeiten",
+      "privateOnly": "Deine Zeiten sind nur unter „Nur ich“ sichtbar.",
+      "showMine": "Zu „Nur ich“",
+      "failed": "Die Bestenliste konnte nicht geladen werden.",
       "columns": {
         "rank": "Rang",
         "athlete": "Athlet",

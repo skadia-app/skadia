@@ -60,6 +60,7 @@ var contentReadersWithoutRule = map[string]contentReaderClass{
 	"internal/database/segments_list.go:selectFrom":                                         contentCheckedElsewhere,
 	"internal/database/segments_leaderboard.go:segmentLeaderboardScope":                     contentCheckedElsewhere,
 	"internal/database/segments_leaderboard.go:leaderboardSQL":                              contentCheckedElsewhere,
+	"internal/database/segments_detail.go:leaderboardSportsSQL":                             contentCheckedElsewhere,
 	"internal/database/checkpoint_courses.go:GetCheckpointCourseExportMetadata":             contentCheckedElsewhere,
 	"internal/database/target_collections.go:CanEditTarget":                                 contentCheckedElsewhere,
 	"internal/database/target_places_regions.go:updateTargetObject":                         contentCheckedElsewhere,

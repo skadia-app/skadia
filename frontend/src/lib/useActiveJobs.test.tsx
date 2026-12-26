@@ -715,7 +715,14 @@ describe('useActiveJobs job transitions', () => {
       const { invalidateSpy, push } = await setupHook([job])
       invalidateSpy.mockClear()
       await push([{ ...job, status }])
-      for (const key of ['segment', 'segment-leaderboard', 'segment-prs', 'activity-segments', 'map-segments']) {
+      for (const key of [
+        'segment',
+        'segment-leaderboard',
+        'segment-versions',
+        'segment-prs',
+        'activity-segments',
+        'map-segments',
+      ]) {
         expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: [key] })
       }
       expect(notification).not.toHaveBeenCalled()

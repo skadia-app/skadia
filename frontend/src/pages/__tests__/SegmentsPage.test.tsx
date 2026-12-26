@@ -9,6 +9,8 @@ import SegmentsPage, { shouldFetchNextSegmentPage } from '../SegmentsPage'
 
 const mocks = vi.hoisted(() => ({
   fetchSegments: vi.fn(),
+  recompute: vi.fn(),
+  jobs: vi.fn(),
   editorProps: null as SegmentEditorModalProps | null,
   hideUnused: false,
   capabilities: {
@@ -28,10 +30,11 @@ vi.mock('@/api/segments', async () => {
   return {
     ...actual,
     fetchSegments: mocks.fetchSegments,
+    fetchSegmentVersions: vi.fn().mockResolvedValue({ versions: [], sports: [] }),
     fetchSegmentLeaderboard: vi.fn().mockResolvedValue([]),
     deleteSegment: vi.fn().mockResolvedValue(undefined),
     deleteSegments: vi.fn().mockResolvedValue({ deleted: 0 }),
-    recomputeSegment: vi.fn().mockResolvedValue(undefined),
+    recomputeSegment: mocks.recompute,
     exportSegments: vi.fn(),
   }
 })
@@ -61,7 +64,7 @@ vi.mock('@/lib/globalSportSettings', () => ({
 
 vi.mock('@/lib/useActiveJobs', () => ({
   useActiveJobs: () => ({
-    isJobActiveForEntity: () => false,
+    jobs: mocks.jobs(),
   }),
 }))
 
@@ -99,7 +102,7 @@ function renderSegmentsPage(initialEntry: string, onRender?: ProfilerOnRenderCal
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
-  return render(
+  const rendered = render(
     <MemoryRouter initialEntries={[initialEntry]}>
       <QueryClientProvider client={queryClient}>
         <Routes>
@@ -122,10 +125,13 @@ function renderSegmentsPage(initialEntry: string, onRender?: ProfilerOnRenderCal
       </QueryClientProvider>
     </MemoryRouter>,
   )
+  return { ...rendered, queryClient }
 }
 
 describe('SegmentsPage filters', () => {
   beforeEach(() => {
+    mocks.jobs.mockReset().mockReturnValue([])
+    mocks.recompute.mockReset()
     mocks.fetchSegments.mockReset()
     mocks.fetchSegments.mockResolvedValue({ segments: [], has_more: false })
     mocks.capabilities = {
@@ -548,59 +554,66 @@ describe('SegmentsPage filters', () => {
     })
   })
 
-  it('passes version and equivalence scope to leaderboard requests', async () => {
-    const leaderboardMock = (await import('@/api/segments')).fetchSegmentLeaderboard as unknown as ReturnType<
-      typeof vi.fn
-    >
+  it('refreshes jobs after each confirmed start and tracks concurrent requests and own jobs separately', async () => {
+    const card = { sport_group: 'bike', segment_type: 'trail', segment_type_meta: {}, created_by: 'user-1' }
     mocks.fetchSegments.mockResolvedValue({
-      segments: [
-        {
-          id: 'seg-versioned',
-          name: 'Versioniertes Segment',
-          sport_group: 'bike',
-          segment_type: 'trail',
-          segment_type_meta: {},
-          effort_count: 1,
-          athlete_count: 1,
-          ridden_count: 1,
-          is_favorite: false,
-          visibility: 'public',
-          created_by: 'user-1',
-          created_at: '2026-05-07T00:00:00Z',
-          bidirectional: true,
-          segment_version_id: 'version-2',
-          leaderboard_equivalence_group_id: 'equiv-1',
-        },
-      ],
+      segments: ['a', 'b', 'c'].map(id => ({ ...card, id, name: id })),
       has_more: false,
     })
-
-    renderSegmentsPage('/segments')
-
-    expect(await screen.findByText('Versioniertes Segment')).toBeInTheDocument()
-    fireEvent.click(screen.getByTitle('Bestenliste'))
-
-    await waitFor(() => {
-      expect(leaderboardMock).toHaveBeenCalledWith(
-        'seg-versioned',
-        expect.objectContaining({
-          scope: 'current_version',
-          version_id: 'version-2',
+    const job = { entity_id: 'c', user_id: 'user-1', status: 'running', job_type: 'segment_recalculation' }
+    mocks.jobs.mockReturnValue([job, { ...job, entity_id: 'a', user_id: 'another' }])
+    let first!: (run: object) => void
+    let second!: (run: object) => void
+    mocks.recompute
+      .mockReturnValueOnce(
+        new Promise<object>(resolve => {
+          first = resolve
         }),
       )
-    })
-
-    fireEvent.change(screen.getByLabelText('Bestenlisten-Bereich'), { target: { value: 'equivalence_group' } })
-
-    await waitFor(() => {
-      expect(leaderboardMock).toHaveBeenLastCalledWith(
-        'seg-versioned',
-        expect.objectContaining({
-          scope: 'equivalence_group',
-          leaderboard_equivalence_group_id: 'equiv-1',
+      .mockReturnValueOnce(
+        new Promise<object>(resolve => {
+          second = resolve
         }),
       )
+    const { queryClient } = renderSegmentsPage('/segments')
+    const refresh = vi.spyOn(queryClient, 'invalidateQueries')
+    const [a, b, c] = await screen.findAllByTitle('Matching neu berechnen')
+    await waitFor(() => expect(c).toBeDisabled())
+    expect(a).toBeEnabled()
+    fireEvent.click(a)
+    fireEvent.click(b)
+    await waitFor(() => expect(mocks.recompute).toHaveBeenCalledTimes(2))
+    expect(refresh).not.toHaveBeenCalled()
+    second({})
+    await waitFor(() => expect(b).toBeEnabled())
+    expect(a).toBeDisabled()
+    expect(refresh).toHaveBeenCalledWith({ queryKey: ['active-jobs'] })
+    first({})
+    await waitFor(() => expect(a).toBeEnabled())
+    expect(refresh).toHaveBeenCalledTimes(2)
+    expect(c).toBeDisabled()
+  })
+
+  it('opens the leaderboard and returns focus to the trigger on Escape', async () => {
+    mocks.fetchSegments.mockResolvedValue({
+      segments: [{ id: 'course', name: 'Course', sport_group: 'bike', segment_type: 'trail', segment_type_meta: {} }],
+      has_more: false,
     })
+    const { queryClient } = renderSegmentsPage('/segments')
+    const trigger = await screen.findByTitle('Bestenliste')
+    trigger.focus()
+    fireEvent.click(trigger)
+    const dialog = screen.getByRole('dialog', { name: 'Bestenliste' })
+    expect(dialog).toContainElement(document.activeElement as HTMLElement)
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(dialog).not.toBeInTheDocument()
+    expect(trigger).toHaveFocus()
+
+    fireEvent.click(trigger)
+    mocks.fetchSegments.mockResolvedValue({ segments: [], has_more: false })
+    await act(() => queryClient.invalidateQueries({ queryKey: ['segments'] }))
+    await waitFor(() => expect(screen.queryByTitle('Bestenliste')).not.toBeInTheDocument())
+    expect(within(screen.getByRole('dialog', { name: 'Bestenliste' })).getByText('Course')).toBeInTheDocument()
   })
 
   it('exposes checkpoint course edit and delete actions in the list', async () => {
@@ -663,42 +676,10 @@ describe('SegmentsPage filters', () => {
     expect((await card('Drawn lift')).getByRole('button', { name: 'Löschen' })).toBeInTheDocument()
     expect((await card('Imported lift')).queryByRole('button', { name: 'Bearbeiten' })).not.toBeInTheDocument()
     expect((await card('Imported lift')).queryByRole('button', { name: 'Löschen' })).not.toBeInTheDocument()
+    expect((await card('Drawn lift')).getByTitle('Bestenliste')).toBeInTheDocument()
+    expect((await card('Imported lift')).queryByTitle('Bestenliste')).not.toBeInTheDocument()
     expect((await card('Drawn lift')).getByTitle('Matching neu berechnen')).toBeInTheDocument()
     expect((await card('Imported lift')).queryByTitle('Matching neu berechnen')).not.toBeInTheDocument()
-  })
-
-  it('does not offer reverse leaderboard direction for checkpoint courses', async () => {
-    mocks.fetchSegments.mockResolvedValue({
-      segments: [
-        {
-          id: 'checkpoint-leaderboard',
-          name: 'Checkpoint-Bestenliste',
-          sport_group: 'bike',
-          segment_type: 'standard',
-          segment_type_meta: {},
-          effort_count: 1,
-          athlete_count: 1,
-          ridden_count: 1,
-          is_favorite: false,
-          visibility: 'public',
-          created_by: 'user-1',
-          created_at: '2026-05-22T00:00:00Z',
-          bidirectional: false,
-          course_kind: 'checkpoint_sequence',
-          control_summary: { control_count: 2, required_control_count: 2, primitive_kinds: ['point'] },
-        },
-      ],
-      has_more: false,
-    })
-
-    renderSegmentsPage('/segments?checkpoint_courses=true')
-
-    expect(await screen.findByText('Checkpoint-Bestenliste')).toBeInTheDocument()
-    fireEvent.click(screen.getByTitle('Bestenliste'))
-
-    expect(screen.getAllByRole('button', { name: 'Alle' }).length).toBeGreaterThan(0)
-    expect(screen.getByRole('button', { name: '→' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '←' })).not.toBeInTheDocument()
   })
 })
 
