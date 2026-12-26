@@ -117,16 +117,17 @@ func ValueCheckInputColumns() []string {
 // The same locked reads also reveal changes made by modifier triggers.
 // Only the totals projection determines whether to enqueue a value check.
 type activityWriteInputs struct {
-	totals, heatmap             string
-	electric, excluded, running bool
-	onFoot                      bool
+	totals, heatmap   string
+	electric, running bool
+	excluded          countingFlags
+	onFoot            bool
 }
 
 type activityWriteObserver func(before, after activityWriteInputs)
 
 var valueCheckInputsSQL = `SELECT id::text, ROW(` + strings.Join(valueCheckInputColumns, ", ") + `)::text,
     ROW(sport_type, sub_type, is_virtual, exclude_from_heatmap)::text,
-    COALESCE(is_electric, false), COALESCE(exclude_from_stats, false), COALESCE(sport_type = 'running', false),
+    COALESCE(is_electric, false), ` + countingFlagsSQL("activities") + `, COALESCE(sport_type = 'running', false),
     COALESCE(sport_type, '')
 	FROM activities WHERE id = ANY($1::uuid[]) AND user_id = $2
 	ORDER BY id FOR NO KEY UPDATE`

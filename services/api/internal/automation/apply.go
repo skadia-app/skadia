@@ -337,7 +337,7 @@ func retractSystemRule(ctx context.Context, db *database.DB, activityID, userID 
 		}
 	}
 	for _, action := range spec.Actions {
-		field, defVal, ok := systemRuleRetractionField(action)
+		write, ok := systemRuleRetraction(action)
 		if !ok {
 			continue
 		}
@@ -350,14 +350,31 @@ func retractSystemRule(ctx context.Context, db *database.DB, activityID, userID 
 				continue
 			}
 		}
-		changed, err := db.ApplyRuleChangeWithOptions(ctx, userID, activityID, field, defVal, database.RuleChangeOptions{Changes: ac.changes})
-		ac.record(changed, field, defVal)
+		changed, err := db.ApplyRuleChangeWithOptions(ctx, userID, activityID, write.Field, write.Value, database.RuleChangeOptions{Changes: ac.changes})
+		ac.record(changed, write.Field, write.Value)
 		mutated = mutated || changed
 		if err != nil {
-			return mutated, fmt.Errorf("retract field %s: %w", field, err)
+			return mutated, fmt.Errorf("retract field %s: %w", write.Field, err)
 		}
 	}
 	return mutated, nil
+}
+
+// A retraction restores counting regardless of the original direction.
+func systemRuleRetraction(action map[string]any) (rules.ActivityChange, bool) {
+	if action["action"] == "set_counting" {
+		params, _ := action["params"].(map[string]any)
+		c, ok := rules.NewCountingChange(params["areas"], true)
+		return rules.ActivityChange{Field: "counting", Value: c}, ok
+	}
+	field, value, ok := systemRuleRetractionField(action)
+	if !ok {
+		return rules.ActivityChange{}, false
+	}
+	if c, legacy := rules.LegacyCountingChange(field, false); legacy {
+		return rules.ActivityChange{Field: "counting", Value: c}, true
+	}
+	return rules.ActivityChange{Field: field, Value: value}, true
 }
 
 func systemRuleRetractionField(action map[string]any) (string, any, bool) {
@@ -371,19 +388,10 @@ func systemRuleRetractionField(action map[string]any) (string, any, bool) {
 }
 
 func systemRuleRetractionDefault(field string) (any, bool) {
-	switch field {
-	case "is_round_trip",
-		"is_indoor",
-		"is_electric",
-		"is_virtual",
-		"is_commute",
-		"exclude_from_stats",
-		"exclude_from_heatmap",
-		"hide_map":
+	if _, ok := rules.AllowedSetFieldBoolColumns[field]; ok {
 		return false, true
-	default:
-		return nil, false
 	}
+	return nil, false
 }
 
 // EvaluateRule returns the common matcher's decision for a complete rule.
@@ -412,7 +420,7 @@ func applyChanges(ctx context.Context, db *database.DB, activityID, userID strin
 	}()
 	var templateInput map[string]any
 	anyMutated := false
-	for _, change := range rules.Apply(ruleActions) {
+	for _, change := range rules.ActionWrites(ruleActions) {
 		if !ac.external() && (change.Field == "webhook" || change.Field == "run_task" || change.Field == "notify") {
 			suppressed++
 			continue

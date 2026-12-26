@@ -565,9 +565,11 @@ func newRemovalPreviewFixture(t *testing.T) (*database.DB, string, string) {
 		userID, "ovr_"+userID[:8], "ovr_"+userID[:8]+"@example.test"); err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
+	testdb.CleanupUserJobs(t, pool, userID)
 	t.Cleanup(func() {
 		for _, query := range []string{
 			`DELETE FROM activities WHERE user_id = $1`,
+			`DELETE FROM counting_changes WHERE user_id = $1`,
 			`UPDATE tags SET is_system = false, system_code = NULL WHERE user_id = $1`,
 			`DELETE FROM users WHERE id = $1`,
 		} {
@@ -920,5 +922,57 @@ func TestRulesAndPreviewRespectFusionPrimaryGear(t *testing.T) {
 	}
 	if input["title"] != "Switched to Rule Bike" {
 		t.Fatalf("rule activity title = %v, want Switched to Rule Bike", input["title"])
+	}
+}
+
+func TestCountingRulePreviewAndApply(t *testing.T) {
+	db, userID, _ := newRemovalPreviewFixture(t)
+	ctx := t.Context()
+	id := uuid.NewString()
+	if _, err := db.Pool.Exec(ctx, `
+		INSERT INTO activities (id, user_id, sport_type, is_virtual, exclude_from_heatmap, exclude_from_gear, started_at)
+		VALUES ($1, $2, 'cycling', true, true, true, now())`, id, userID); err != nil {
+		t.Fatal(err)
+	}
+	rule, err := db.CreateRule(ctx, userID, &model.AutomationRuleCreate{
+		Name: "Count virtual rides selectively", TriggerEvent: "on_manual_apply",
+		Conditions: json.RawMessage(`[{"field":"is_virtual","op":"eq","value":true}]`),
+		Actions: json.RawMessage(`[
+			{"action":"set_field","params":{"field":"exclude_from_stats","value":true}},
+			{"action":"set_counting","params":{"areas":["load","heatmap","gear"],"counts":true}}
+		]`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := SimulateSavedRules(ctx, db, userID, rule.ID, true, 0, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	matches := preview["matches"].([]map[string]any)
+	if len(matches) != 1 {
+		t.Fatalf("matches = %+v", matches)
+	}
+	hits := matches[0]["rules"].([]map[string]any)
+	if len(hits) != 8 || hits[5]["suppressed"] != false || hits[6]["reason"] != "protected_modifier" || hits[7]["suppressed"] != false {
+		t.Fatalf("preview = %+v", hits)
+	}
+
+	var changes database.RuleChanges
+	changed, err := ApplyRulesToActivityWithOptions(ctx, db, id, userID, []model.AutomationRule{*rule}, Manual, ApplyOptions{Changes: &changes})
+	if err != nil || !changed || changes != (database.RuleChanges{Sidecar: true}) {
+		t.Fatalf("changed = %v, changes = %+v, error = %v", changed, changes, err)
+	}
+	var expected bool
+	var queued int
+	if err := db.Pool.QueryRow(ctx, `
+		SELECT exclude_from_totals AND NOT exclude_from_load AND exclude_from_records
+		       AND exclude_from_segments AND exclude_from_places AND exclude_from_heatmap AND NOT exclude_from_gear,
+		       (SELECT count(*) FROM counting_changes WHERE activity_id = $1 AND user_id = $2)
+		FROM activities WHERE id = $1 AND user_id = $2`, id, userID).Scan(&expected, &queued); err != nil {
+		t.Fatal(err)
+	}
+	if !expected || queued != 2 {
+		t.Fatalf("expected exclusions = %v, queued rows = %d, want one row per action", expected, queued)
 	}
 }

@@ -52,7 +52,7 @@ func CollectSensitiveActions(rule model.AutomationRule) []SensitiveActionInfo {
 			case "webhook":
 				raw, _ := params["url"].(string)
 				info.URL, info.Redacted = PreviewWebhookURL(raw)
-			case "set_visibility", "remove_tag", "run_task":
+			case "set_visibility", "remove_tag", "run_task", "set_counting":
 			case "set_field":
 				info.Field, _ = params["field"].(string)
 				switch info.Field {
