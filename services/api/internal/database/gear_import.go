@@ -38,7 +38,7 @@ type ImportMatch struct {
 	ID string
 	// Created means that the import has just created the record.
 	Created bool
-	// Candidates are several records the row can stand for.
+	// Candidates are possible matches, including a single record shared by competing rows.
 	Candidates []string
 	// Converted means that a matching record became something else, so
 	// nothing can be assigned to it.
@@ -78,81 +78,98 @@ func matchImportedRows(userID string, rows []ImportedEquipment, records []import
 	for _, r := range records {
 		byID[r.id] = r
 	}
-	// claimed holds the records that rows stand for or can stand for.
-	claimed := map[string]bool{}
-	settle := func(m *ImportMatch, r importedRecord) {
-		claimed[r.id] = true
-		if r.converted() {
-			target, ok := byID[r.mergedInto]
-			if !ok {
-				m.Converted = true
-				return
-			}
-			r = target
+	// An alias can match by its old description or source ID, but only
+	// the surviving record counts towards the number of copies.
+	targetID := func(r importedRecord) string {
+		if !r.converted() {
+			return r.id
 		}
+		return byID[r.mergedInto].id
+	}
+	settle := func(m *ImportMatch, r importedRecord) {
 		m.ID, m.Type, m.Review, m.Unproven = r.id, r.typeKey, r.review, r.unproven
 	}
 
+	// Reserve all source matches before matching any row by description.
+	claimed := map[string]bool{}
+	claimedAs := map[string][][3]string{}
 	occurrences := map[string]int{}
 	names := map[string]int{}
-	groups := map[[3]string][]int{}
-	var order [][3]string
+	groups := map[[3]string]*importGroup{}
 	for i, row := range rows {
 		key := strings.Join(row.Source, "\x00")
 		out[i].SourceID = importedRowID(userID, row.Source, occurrences[key])
 		occurrences[key]++
 		names[row.Name]++
 		if r, ok := byID[out[i].SourceID]; ok {
-			settle(&out[i], r)
+			if id := targetID(r); id != "" {
+				claimed[id] = true
+				claimedAs[id] = append(claimedAs[id], row.description())
+				settle(&out[i], byID[id])
+			} else {
+				claimed[r.id] = true
+				out[i].Converted = true
+			}
 			continue
 		}
 		d := row.description()
 		if groups[d] == nil {
-			order = append(order, d)
+			groups[d] = &importGroup{}
 		}
-		groups[d] = append(groups[d], i)
+		groups[d].rows = append(groups[d].rows, i)
 	}
 
-	assign := func(indexes []int, same func(importedRecord) bool) bool {
-		var found []importedRecord
-		var targets []string
-		lost := false
+	// Collect every description before reserving any more targets. An alias
+	// can make the same target a candidate under two different descriptions.
+	collect := func(g *importGroup, same func(importedRecord) bool) {
 		for _, r := range records {
 			if claimed[r.id] || !here(r) || !same(r) {
 				continue
 			}
-			found = append(found, r)
-			target := r.id
-			if r.converted() {
-				target = byID[r.mergedInto].id
-			}
-			if target == "" {
-				lost = true
-			} else if !slices.Contains(targets, target) {
-				targets = append(targets, target)
+			if id := targetID(r); id == "" {
+				g.lost = true
+			} else if !claimed[id] {
+				g.targets = append(g.targets, id)
 			}
 		}
-		// More records than rows do not tell which of them is meant.
-		if !lost && (len(found) <= len(indexes) || len(targets) == 1) {
-			for n, r := range found[:min(len(found), len(indexes))] {
-				settle(&out[indexes[n]], r)
-			}
-			return len(found) > 0
-		}
-		for _, r := range found {
-			claimed[r.id] = true
-		}
-		for _, i := range indexes {
-			out[i].Candidates, out[i].Converted = targets, lost
-		}
-		return true
+		slices.Sort(g.targets)
+		g.targets = slices.Compact(g.targets)
 	}
-	for _, d := range order {
-		if assign(groups[d], func(r importedRecord) bool { return [3]string{r.name, r.brand, r.model} == d }) {
-			continue
+	for d, g := range groups {
+		same := func(r importedRecord) bool { return [3]string{r.name, r.brand, r.model} == d }
+		collect(g, same)
+		if len(g.targets) == 0 && !g.lost {
+			// The export still lists an item that was merged into one with
+			// its own row. Creating it again would undo the merge.
+			for _, r := range records {
+				if id := targetID(r); r.converted() && here(r) && same(r) && claimed[id] && !slices.Contains(claimedAs[id], d) {
+					g.merged = append(g.merged, id)
+				}
+			}
+			slices.Sort(g.merged)
+			g.merged = slices.Compact(g.merged)
 		}
-		if i := groups[d][0]; names[rows[i].Name] == 1 && imported(rows[i].Name) {
-			assign(groups[d], func(r importedRecord) bool { return r.name == rows[i].Name })
+		if len(g.targets) == 0 && !g.lost && len(g.merged) == 0 && names[d[0]] == 1 && imported(d[0]) {
+			collect(g, func(r importedRecord) bool { return r.name == d[0] })
+		}
+	}
+
+	fixed := definiteImportTargets(groups)
+	for _, g := range groups {
+		slices.SortStableFunc(g.rows, func(i, j int) int { return slices.Compare(rows[i].Source, rows[j].Source) })
+		open := g.merged
+		for _, id := range g.targets {
+			claimed[id] = true
+			switch fixed[id] {
+			case g:
+				settle(&out[g.rows[0]], byID[id])
+				g.rows = g.rows[1:]
+			case nil:
+				open = append(open, id)
+			}
+		}
+		for _, i := range g.rows {
+			out[i].Candidates, out[i].Converted = open, g.lost
 		}
 	}
 	for i, row := range rows {
@@ -161,6 +178,81 @@ func matchImportedRows(userID string, rows []ImportedEquipment, records []import
 		})
 	}
 	return out
+}
+
+// Rows with the same description are interchangeable. Each surviving
+// target can fill one row, even when several aliases led to it.
+type importGroup struct {
+	rows    []int
+	targets []string
+	merged  []string // Targets that only rows of other descriptions already stand for.
+	lost    bool
+}
+
+// definiteImportTargets keeps only assignments shared by every matching
+// that accounts for as many existing items as possible. Removing such an
+// assignment necessarily reduces the number of matches.
+func definiteImportTargets(groups map[[3]string]*importGroup) map[string]*importGroup {
+	uses := map[string]int{}
+	for _, g := range groups {
+		if !g.lost {
+			for _, id := range g.targets {
+				uses[id]++
+			}
+		}
+	}
+	fixed := map[string]*importGroup{}
+	var competing []*importGroup
+	for _, g := range groups {
+		if g.lost {
+			continue // A missing destination always needs a decision.
+		}
+		if slices.ContainsFunc(g.targets, func(id string) bool { return uses[id] > 1 }) {
+			competing = append(competing, g)
+		} else if len(g.targets) <= len(g.rows) {
+			for _, id := range g.targets {
+				fixed[id] = g
+			}
+		}
+	}
+	best := matchCompetingImports(competing, nil, "")
+	for id, g := range best {
+		if len(matchCompetingImports(competing, g, id)) < len(best) {
+			fixed[id] = g
+		}
+	}
+	return fixed
+}
+
+// matchCompetingImports finds a maximum matching without one group-target
+// pair. A row can take an occupied target if its owner can move elsewhere.
+func matchCompetingImports(groups []*importGroup, omit *importGroup, target string) map[string]*importGroup {
+	owner := map[string]*importGroup{}
+	var place func(*importGroup, map[*importGroup]bool) bool
+	place = func(g *importGroup, seen map[*importGroup]bool) bool {
+		if seen[g] {
+			return false
+		}
+		seen[g] = true
+		for _, id := range g.targets {
+			if g == omit && id == target {
+				continue
+			}
+			if owner[id] == nil || place(owner[id], seen) {
+				owner[id] = g
+				return true
+			}
+		}
+		return false
+	}
+	for _, g := range groups {
+		for range g.rows {
+			if !place(g, map[*importGroup]bool{}) {
+				break
+			}
+		}
+	}
+	return owner
 }
 
 func importedRowID(userID string, source []string, occurrence int) string {
