@@ -3,8 +3,10 @@
 # Git pre-commit hook: scan staged changes before allowing the commit.
 #
 # Detects:
-#   0. TypeScript baseline regressions in frontend/  (blocks new tsc errors
-#                                                     beyond frontend/.tsc-baseline)
+#   0. TypeScript errors in frontend/              (compiles the work tree,
+#                                                   only when *.ts / *.tsx
+#                                                   files are staged; skipped
+#                                                   if tsc is not installed)
 #   1-9. served by the kit's scan engine (.githooks/guard-scan --staged), one
 #        pass over the staged diff with rename detection off:
 #   1. Unusually large files                       (configurable threshold,
@@ -81,11 +83,11 @@
 #
 # This hook fires on `git commit` and `git commit --amend` (the latter scans
 # only the new content being added by the amendment, since `git diff --cached`
-# returns just that). Replay-style operations (rebase, cherry-pick, merge)
-# skip the hook automatically — those commits already passed (or did not pass)
-# the hook on their original creation, and re-checking them adds friction
-# without security value. History rewriters such as `git filter-repo` and BFG
-# bypass the commit machinery entirely and never reach this hook.
+# returns just that). While a rebase, cherry-pick or merge is in progress, all
+# checks except check 0 are skipped: the pre-push hook scans the content of
+# every commit before it is published, and CI runs the linters. History
+# rewriters such as `git filter-repo` and BFG bypass the commit machinery
+# entirely and never reach this hook.
 
 set -uo pipefail
 
@@ -110,7 +112,7 @@ fi
 # ----------------------------------------------------------------------------
 # Required tools. Fail-closed if any is missing rather than silently passing.
 # ----------------------------------------------------------------------------
-for tool in git grep awk sed timeout stat tr xargs; do
+for tool in git grep awk sed timeout stat; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         echo "pre-commit: required tool '$tool' not found in PATH." >&2
         exit 2
@@ -150,15 +152,7 @@ unset GIT_REPLACE_REF_BASE
 unset GIT_COMMON_DIR
 
 # ----------------------------------------------------------------------------
-# Check 0: TypeScript baseline gate for frontend/
-#
-# Blocks commits that introduce new TypeScript errors beyond the current
-# baseline (frontend/.tsc-baseline). Auto-lowers the baseline when errors
-# decrease. Only runs when .ts/.tsx files under frontend/ are staged. Runs
-# before the heavier secret/PII scans so a TS regression aborts early.
-# A failed git query, a compiler run whose exit status does not match its
-# counted errors (a crash, a broken project) and an unreadable baseline stop
-# the commit; only a consistent run lowers the baseline.
+# Staged files for the language checks (check 0 and checks 11-15)
 # ----------------------------------------------------------------------------
 # fail_closed <message>: stop the commit as a hook error.
 fail_closed() {
@@ -215,76 +209,6 @@ staged_matching() {
         esac
     done
 }
-# Refuse links before invoking anything in frontend and check again after
-# the compiler runs. A dangling link is unsafe even when -e is false.
-check_baseline_path() {
-    if [ -L "$REPO_ROOT_FOR_TSC/frontend" ] || [ -L "$BASELINE_FILE" ] \
-        || { [ -e "$BASELINE_FILE" ] && [ ! -f "$BASELINE_FILE" ]; }; then
-        fail_closed "unsafe frontend/.tsc-baseline. Restore a regular file in the work tree's frontend directory"
-    fi
-}
-# Replace the directory entry, never truncate its target. Pin the physical
-# directory while writing so a moved link cannot redirect the temporary file.
-write_baseline() (
-    cd -P -- "$REPO_ROOT_FOR_TSC/frontend" || exit 1
-    [ "$PWD" = "$REPO_ROOT_FOR_TSC/frontend" ] && [ ! -L .tsc-baseline ] \
-        && [ -f .tsc-baseline ] && [ -w .tsc-baseline ] || exit 1
-    tmp=$(mktemp .tsc-baseline.XXXXXXXX) || exit 1
-    trap 'rm -f -- "$tmp"' EXIT
-    printf '%s\n' "$TSC_ERRORS" > "$tmp" && chmod --reference=.tsc-baseline "$tmp" \
-        && mv -fT -- "$tmp" .tsc-baseline
-)
-staged_matching STAGED_NAMES_FOR_TSC '^frontend/.*\.(ts|tsx)$'
-if [ ${#STAGED_NAMES_FOR_TSC[@]} -gt 0 ]; then
-    REPO_ROOT_FOR_TSC=$(git rev-parse --show-toplevel) || fail_closed "cannot find the work tree"
-    BASELINE_FILE="$REPO_ROOT_FOR_TSC/frontend/.tsc-baseline"
-    TSC_BIN="$REPO_ROOT_FOR_TSC/frontend/node_modules/.bin/tsc"
-
-    check_baseline_path
-    if [ ! -x "$TSC_BIN" ]; then
-        echo "pre-commit: local frontend tsc not found, skipping tsc baseline gate (run 'cd frontend && npm ci' to enable)" >&2
-    else
-        TSC_OUTPUT=$(cd "$REPO_ROOT_FOR_TSC/frontend" && "$TSC_BIN" -b --pretty false 2>&1)
-        TSC_STATUS=$?
-        TSC_ERRORS=$(printf '%s\n' "$TSC_OUTPUT" | grep -c "error TS")
-        case "$?" in
-            0|1) ;;
-            *) fail_closed "cannot count the tsc errors" ;;
-        esac
-        # tsc exits 0 without errors and 1 or 2 with reported errors; any
-        # other combination is a failed run.
-        case "$TSC_STATUS" in
-            0) [ "$TSC_ERRORS" -eq 0 ] || fail_closed "tsc reported $TSC_ERRORS error(s) but exited 0" ;;
-            1|2) [ "$TSC_ERRORS" -gt 0 ] || { printf '%s\n' "$TSC_OUTPUT" | head -15 >&2; fail_closed "tsc failed (exit $TSC_STATUS) without reporting errors"; } ;;
-            *) printf '%s\n' "$TSC_OUTPUT" | head -15 >&2; fail_closed "tsc failed (exit $TSC_STATUS)" ;;
-        esac
-        check_baseline_path
-        if [ -e "$BASELINE_FILE" ]; then
-            TSC_BASELINE=$(tr -d '[:space:]' < "$BASELINE_FILE") || fail_closed "cannot read $BASELINE_FILE"
-            [[ "$TSC_BASELINE" =~ ^[0-9]+$ ]] || fail_closed "frontend/.tsc-baseline holds no number"
-        else
-            TSC_BASELINE=0
-        fi
-
-        if [ "$TSC_ERRORS" -gt "$TSC_BASELINE" ]; then
-            echo "" >&2
-            echo "pre-commit: tsc errors $TSC_ERRORS > baseline $TSC_BASELINE — commit blocked" >&2
-            echo "" >&2
-            printf '%s\n' "$TSC_OUTPUT" | grep "error TS" | head -15 >&2
-            echo "" >&2
-            echo "If the increase is intentional (e.g. you accept a new error):" >&2
-            echo "  echo $TSC_ERRORS > frontend/.tsc-baseline && git add frontend/.tsc-baseline" >&2
-            echo "" >&2
-            exit 1
-        fi
-
-        if [ "$TSC_ERRORS" -lt "$TSC_BASELINE" ]; then
-            write_baseline || fail_closed "cannot write $BASELINE_FILE"
-            git add "$BASELINE_FILE" || fail_closed "cannot stage $BASELINE_FILE"
-            echo "pre-commit: tsc baseline lowered $TSC_BASELINE -> $TSC_ERRORS" >&2
-        fi
-    fi
-fi
 
 # ----------------------------------------------------------------------------
 # Implementation
@@ -295,6 +219,56 @@ REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || {
     exit 2
 }
 cd "$REPO_ROOT" || exit 2
+
+# ---- Check 0: TypeScript errors in frontend/ --------------------------------
+# Runs before the heavier scans, so a type error aborts early, and before the
+# exit for replay-style operations: git calls this hook there for commits with
+# new content, such as the resolution of a merge conflict. The compiler needs
+# the whole project with its installed packages and therefore reads the work
+# tree, not the index: unstaged changes can add or hide an error. CI compiles
+# the committed state. A compiler run whose exit status does not match its
+# counted errors (a crash, a broken project) stops the commit.
+staged_matching STAGED_TS '^frontend/.*\.(ts|tsx)$'
+if [ ${#STAGED_TS[@]} -gt 0 ]; then
+    FRONTEND_DIR="$REPO_ROOT/frontend"
+    [ ! -L "$FRONTEND_DIR" ] || fail_closed "frontend is a symbolic link in the work tree"
+    if [ ! -x "$FRONTEND_DIR/node_modules/.bin/tsc" ]; then
+        echo "pre-commit: local frontend tsc not found, skipping the type check (run 'cd frontend && npm ci' to enable)" >&2
+    else
+        TSC_OUTPUT=$(cd "$FRONTEND_DIR" && node_modules/.bin/tsc -b --pretty false 2>&1)
+        TSC_STATUS=$?
+        TSC_ERRORS=$(printf '%s\n' "$TSC_OUTPUT" | grep -c "error TS")
+        case "$?" in
+            0|1) ;;
+            *) fail_closed "cannot count the tsc errors" ;;
+        esac
+        # tsc exits 0 without errors and 1 or 2 with reported errors; any
+        # other combination is a failed run.
+        case "$TSC_STATUS" in
+            0) [ "$TSC_ERRORS" -eq 0 ] || fail_closed "tsc reported $TSC_ERRORS error(s) but exited 0" ;;
+            1|2)
+                if [ "$TSC_ERRORS" -eq 0 ]; then
+                    printf '%s\n' "$TSC_OUTPUT" | head -15 >&2
+                    fail_closed "tsc failed (exit $TSC_STATUS) without reporting errors"
+                fi
+                {
+                    echo ""
+                    echo "pre-commit: $TSC_ERRORS TypeScript error(s) in frontend/ — commit blocked"
+                    echo ""
+                    printf '%s\n' "$TSC_OUTPUT" | grep "error TS" | head -15
+                    echo ""
+                    echo "The check compiles the work tree, so unstaged changes count as well."
+                    echo ""
+                } >&2
+                exit 1
+                ;;
+            *)
+                printf '%s\n' "$TSC_OUTPUT" | head -15 >&2
+                fail_closed "tsc failed (exit $TSC_STATUS)"
+                ;;
+        esac
+    fi
+fi
 
 # Skip during replay-style operations: rebase, cherry-pick, merge. The hook is
 # meant to catch fresh content the user is about to introduce, not to

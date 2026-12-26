@@ -15,7 +15,7 @@
 # ---------------------------------------------------------------------------
 PW_DIR="$TMP/pwrap"
 mkdir -p "$PW_DIR"
-for _t in git awk sort grep tr; do
+for _t in git awk sort grep; do
     _real="$(type -P "$_t")"
     cat > "$PW_DIR/$_t" <<EOF
 #!/bin/sh
@@ -461,23 +461,23 @@ ro_push 1 "pre-push: text inside the signature of a tag" refs/tags/ro15 "$RO"
 expect_out "[tag-header] tag $RO" "pre-push: tag signature finding"
 
 # ---------------------------------------------------------------------------
-# pre-commit, checks outside the scan engine: a failed git query or a
-# compiler run that fails without counted errors stops the commit and never
-# lowers the error baseline.
+# pre-commit, checks outside the scan engine: every compiler error blocks; a
+# failed git query or a compiler run that fails without counted errors stops
+# the commit.
 # ---------------------------------------------------------------------------
 pc_fixture() {
     PC=$(mktemp -d "$TMP/compiler.XXXXXXXX") || exit 2
     (set -e
         new_repo "$PC"
         mkdir -p "$PC/frontend/node_modules/.bin" "$PC/frontend/src"
-        printf '%s\n' "${1:-5}" > "$PC/frontend/.tsc-baseline"
         printf 'frontend/node_modules/\n' > "$PC/.gitignore"
-        git -C "$PC" add .gitignore frontend/.tsc-baseline
-        git -C "$PC" commit -q -m "chore: baseline"
-        # The compiler stand-in prints TSC_STUB_ERRORS error lines and exits with
-        # TSC_STUB_EXIT.
+        git -C "$PC" add .gitignore
+        git -C "$PC" commit -q -m "chore: ignore packages"
+        # The compiler stand-in leaves a mark, prints TSC_STUB_ERRORS error lines
+        # and exits with TSC_STUB_EXIT.
         cat > "$PC/frontend/node_modules/.bin/tsc" <<'EOF'
 #!/bin/sh
+: > node_modules/ran
 i=0
 while [ "$i" -lt "${TSC_STUB_ERRORS:-0}" ]; do
     i=$((i + 1)); echo "src/a.ts($i,1): error TS2322: synthetic"
@@ -494,86 +494,92 @@ pc_run() { # <tsc errors> <tsc exit> [PATH prefix]
     OUT="$(cd "$PC" && TSC_STUB_ERRORS="$1" TSC_STUB_EXIT="$2" PATH="${3:-}${3:+:}$PATH" "$KIT/pre-commit" 2>&1)"
     ST=$?
 }
-pc_baseline() { # <index> <work tree> <description>
-    if git -C "$PC" show :frontend/.tsc-baseline | cmp -s - <(printf '%s\n' "$1"); then
-        ok
-    else bad "$3: unexpected staged baseline"; fi
-    if printf '%s\n' "$2" | cmp -s - "$PC/frontend/.tsc-baseline"; then
-        ok
-    else bad "$3: unexpected worktree baseline"; fi
+pc_ran() { # <yes|no> <description>
+    local ran=no
+    if [ -e "$PC/frontend/node_modules/ran" ]; then ran=yes; fi
+    if [ "$ran" = "$1" ]; then ok; else bad "$2: compiler ran: $ran"; fi
 }
-pc_case() {
-    pc_fixture "${6:-5}"
+pc_case() { # <tsc errors> <tsc exit> <status> <output> <description>
+    pc_fixture
     pc_run "$1" "$2"
     expect_status "$3" "pre-commit: $5"
     if [ -n "$4" ]; then expect_out "$4" "pre-commit: $5"; fi
-    pc_baseline "${6:-5}" "${6:-5}" "$5"
+    pc_ran yes "pre-commit: $5"
 }
-pc_case 5 2 0 '' 'compiler errors at the baseline pass'
-pc_case 6 2 1 'tsc errors 6 > baseline 5' 'compiler errors above the baseline block'
+pc_case 0 0 0 '' 'no compiler errors pass'
+pc_case 1 1 1 '1 TypeScript error(s) in frontend/' 'one compiler error blocks'
+pc_case 6 2 1 '6 TypeScript error(s) in frontend/' 'several compiler errors block'
+expect_out 'src/a.ts(6,1): error TS2322: synthetic' "pre-commit: compiler errors are listed"
+expect_out 'unstaged changes count as well' "pre-commit: compiler errors name the work tree"
 pc_case 0 2 2 'tsc failed (exit 2) without reporting errors' 'no counted errors'
 pc_case 0 134 2 'tsc failed (exit 134)' 'compiler crash'
+pc_case 3 134 2 'tsc failed (exit 134)' 'compiler crash after some errors'
 pc_case 3 0 2 'tsc reported 3 error(s) but exited 0' 'inconsistent compiler output'
-pc_case 3 2 2 'frontend/.tsc-baseline holds no number' 'nonnumeric baseline' zz
+# An error allowance left over from an older checkout allows nothing and is
+# not rewritten.
 pc_fixture
+printf '5\n' > "$PC/frontend/.tsc-baseline"
+git -C "$PC" add frontend/.tsc-baseline || exit 2
+tree=$(git -C "$PC" write-tree) || exit 2
 pc_run 1 2
-expect_status 0 "pre-commit: lower error count passes"
-expect_out 'tsc baseline lowered 5 -> 1' "pre-commit: lower error count"
-pc_baseline 1 1 "lower error count"
-pc_fixture
-PW_TOOL=tr PW_PAT='-d \[\:space\:\]' PW_EXIT=1 PW_HIT="$PC/read-hit" pc_run 1 2 "$PW_DIR"
-expect_status 2 "pre-commit: failed baseline read"
-if [ -f "$PC/read-hit" ]; then ok; else bad "baseline read was not attempted"; fi
-expect_out "cannot read $PC/frontend/.tsc-baseline" "pre-commit: failed baseline read"
-pc_baseline 5 5 "failed baseline read"
-pc_fixture
-chmod 444 "$PC/frontend/.tsc-baseline" || exit 2
-if [ ! -w "$PC/frontend/.tsc-baseline" ]; then
-    pc_run 1 2
-    expect_status 2 "pre-commit: failed baseline write"
-    expect_out "cannot write $PC/frontend/.tsc-baseline" "pre-commit: failed baseline write"
-    pc_baseline 5 5 "failed baseline write"
-fi
-pc_fixture
-: > "$PC/.git/index.lock" || exit 2
-pc_run 1 2
-expect_status 2 "pre-commit: failed baseline staging"
-expect_out "cannot stage $PC/frontend/.tsc-baseline" "pre-commit: failed baseline staging"
-# Staging follows the write. Record the current split state independently.
-pc_baseline 5 1 "failed baseline staging"
-pc_fixture
-# A link at either level must be refused before the compiler or baseline
-# writes can touch a target outside the work tree.
-for link in file dangling directory; do
+expect_status 1 "pre-commit: old error allowance"
+if [ "$tree" = "$(git -C "$PC" write-tree)" ] && printf '5\n' | cmp -s - "$PC/frontend/.tsc-baseline"; then
+    ok
+else bad "pre-commit: old error allowance was changed"; fi
+# While a rebase, cherry-pick or merge is in progress, git calls the hook for
+# commits with new content, such as a resolved conflict: they are compiled.
+for state in rebase-merge rebase-apply CHERRY_PICK_HEAD MERGE_HEAD; do
     pc_fixture
-    outside="$PC.outside"
-    case "$link" in
-        directory)
-            mv "$PC/frontend" "$outside" || exit 2
-            ln -s "$outside" "$PC/frontend" || exit 2
-            target="$outside/.tsc-baseline" ;;
-        file|dangling)
-            target="$outside"
-            if [ "$link" = file ]; then printf '8\n' > "$target" || exit 2; fi
-            ln -sf "$target" "$PC/frontend/.tsc-baseline" || exit 2 ;;
+    case "$state" in
+        rebase-*) mkdir "$PC/.git/$state" || exit 2 ;;
+        *) git -C "$PC" rev-parse HEAD > "$PC/.git/$state" || exit 2 ;;
     esac
-    tree=$(git -C "$PC" write-tree) || exit 2
     pc_run 1 2
-    label="pre-commit: $link baseline link"
-    expect_status 2 "$label"
-    expect_out "unsafe frontend/.tsc-baseline" "$label"
-    if [ "$tree" = "$(git -C "$PC" write-tree)" ]; then ok; else bad "$label: index changed"; fi
-    case "$link" in
-        dangling) if [ ! -e "$target" ]; then ok; else bad "$label: created target"; fi ;;
-        *)
-            before=8
-            if [ "$link" = directory ]; then before=5; fi
-            if printf '%s\n' "$before" | cmp -s - "$target"; then ok; else bad "$label: target changed"; fi ;;
-    esac
+    expect_status 1 "pre-commit: compiler errors with $state"
+    pc_run 0 0
+    expect_status 0 "pre-commit: no compiler errors with $state"
 done
+# CDPATH must not lead the compiler into another tree.
+pc_fixture
+other="$PC"
+pc_fixture
+CDPATH="$other" pc_run 1 2
+expect_status 1 "pre-commit: compiler errors with CDPATH set"
+pc_ran yes "pre-commit: CDPATH set"
+if [ -e "$other/frontend/node_modules/ran" ]; then bad "pre-commit: CDPATH led to another tree"; else ok; fi
+# A failed count of the errors is not a clean result.
+pc_fixture
+PW_TOOL=grep PW_PAT='-c error TS' PW_EXIT=2 PW_HIT="$PC/count-hit" pc_run 1 2 "$PW_DIR"
+expect_status 2 "pre-commit: failed count of the compiler errors"
+expect_out 'cannot count the tsc errors' "pre-commit: failed count of the compiler errors"
+# Only staged .ts and .tsx files start the compiler; a missing compiler is
+# reported.
+pc_fixture
+git -C "$PC" mv -f frontend/src/a.ts frontend/src/a.tsx || exit 2
+pc_run 1 2
+expect_status 1 "pre-commit: staged .tsx file"
+pc_fixture
+git -C "$PC" mv -f frontend/src/a.ts frontend/src/a.txt || exit 2
+pc_run 1 2
+expect_status 0 "pre-commit: no staged TypeScript file"
+pc_ran no "pre-commit: no staged TypeScript file"
+pc_fixture
+rm "$PC/frontend/node_modules/.bin/tsc" || exit 2
+pc_run 1 2
+expect_status 0 "pre-commit: compiler not installed"
+expect_out 'skipping the type check' "pre-commit: compiler not installed"
+# A linked frontend directory must not run a compiler outside the work tree.
+pc_fixture
+mv "$PC/frontend" "$PC.outside" || exit 2
+ln -s "$PC.outside" "$PC/frontend" || exit 2
+pc_run 1 2
+expect_status 2 "pre-commit: linked frontend directory"
+expect_out "frontend is a symbolic link" "pre-commit: linked frontend directory"
+pc_ran no "pre-commit: linked frontend directory"
 
-# a failed query of the staged files (one query serves the compiler gate and
+# a failed query of the staged files (one query serves the compiler check and
 # the linters) must not skip them
+pc_fixture
 rm -f "$TMP/pw.hit"
 OUT="$(cd "$PC" && TSC_STUB_ERRORS=9 TSC_STUB_EXIT=2 PW_TOOL=git PW_PAT="diff --cached --raw -z --no-abbrev --no-renames --diff-filter=AMT" \
     PW_EXIT=128 PW_HIT="$TMP/pw.hit" PATH="$PW_DIR:$PATH" "$KIT/pre-commit" 2>&1)"
@@ -590,7 +596,7 @@ pc_workflow() {
 pc_workflow
 printf '#!/bin/sh\necho "%s:1:1: synthetic issue"\nexit 1\n' ".github/workflows/ci.yml" > "$TMP/stubs-al55/actionlint"
 chmod +x "$TMP/stubs-al55/actionlint"
-pc_run 5 2 "$TMP/stubs-al55"
+pc_run 0 0 "$TMP/stubs-al55"
 expect_status 1 "pre-commit: workflow linter issue blocks (control)"
 
 # A staged submodule entry on its own is a staged change, also when the
