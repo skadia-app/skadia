@@ -129,9 +129,9 @@ func getRuleSegmentEfforts(ctx context.Context, q dbQueryer, userID string, ids 
 			WHERE user_id = $1 AND activity_id = ANY($2::uuid[]) AND superseded_at IS NULL
 		), efforts AS (
 			SELECT se.activity_id, se.segment_id, se.elapsed_time_s, se.started_at, se.id,
-			       counting.main_activity_id, counting.top_id,
+			       counting.outing_id, counting.top_id,
 			       `+effortCountsSQL("")+` AS counts,
-			       `+effortCountsSQL("counting.top_id")+` AS counts_in_top,
+			       `+distinctCountingEffortSQL("")+` AS counts_in_top,
 			       `+distinctEffortSQL+` AS is_distinct
 			FROM segment_efforts se
 			JOIN chunk_segments cs ON cs.segment_id = se.segment_id`+effortCountingJoin+`
@@ -139,8 +139,8 @@ func getRuleSegmentEfforts(ctx context.Context, q dbQueryer, userID string, ids 
 		), ranked AS (
 			SELECT activity_id, segment_id, elapsed_time_s, started_at, id,
 			       1 + COUNT(*) FILTER (WHERE counts) OVER (PARTITION BY segment_id `+fasterEffortsFrame+`)
-			         - COUNT(*) FILTER (WHERE counts) OVER (PARTITION BY segment_id, main_activity_id `+fasterEffortsFrame+`)
-			         + COUNT(*) FILTER (WHERE counts_in_top) OVER (PARTITION BY segment_id, main_activity_id, top_id `+fasterEffortsFrame+`)
+			         - COUNT(*) FILTER (WHERE counts) OVER (PARTITION BY segment_id, outing_id `+fasterEffortsFrame+`)
+			         + COUNT(*) FILTER (WHERE counts_in_top) OVER (PARTITION BY segment_id, outing_id, top_id `+fasterEffortsFrame+`)
 			         + COALESCE(SUM(is_distinct::int - counts_in_top::int) OVER (PARTITION BY segment_id, activity_id `+fasterEffortsFrame+`), 0) AS position
 			FROM efforts
 		)

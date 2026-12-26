@@ -468,7 +468,6 @@ func TestQuerySegmentsReturnsCountingEfforts(t *testing.T) {
 		role AS (UPDATE activities SET is_group_secondary = true WHERE id = $3)
 		INSERT INTO recording_group_members (group_id, activity_id) SELECT grp.id, m.id FROM grp, unnest(ARRAY[$2, $3]::uuid[]) m(id)`, ownerID, primary, secondary)
 	effort(primary, 280, nil)
-	effort(secondary, 280, nil)
 	effort(secondary, 270, nil)
 	effort(primary, 200, &at)
 
@@ -480,9 +479,10 @@ func TestQuerySegmentsReturnsCountingEfforts(t *testing.T) {
 	if len(segments) != 1 {
 		t.Fatalf("segments = %#v", got)
 	}
-	// The fixture has another time of 300.
+	// The fixture has another time of 300. The faster time of the second device
+	// does not count.
 	seg := segments[0]
-	if fmt.Sprint(seg["pr_seconds"]) != "270" || seg["effort_count"] != int64(3) || len(seg["recent_efforts"].([]map[string]any)) != 3 {
-		t.Errorf("record %v, %v efforts, recent %v; want 270, 3 and three", seg["pr_seconds"], seg["effort_count"], seg["recent_efforts"])
+	if fmt.Sprint(seg["pr_seconds"]) != "280" || seg["effort_count"] != int64(2) || len(seg["recent_efforts"].([]map[string]any)) != 2 {
+		t.Errorf("record %v, %v efforts, recent %v; want 280, 2 and two", seg["pr_seconds"], seg["effort_count"], seg["recent_efforts"])
 	}
 }

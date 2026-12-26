@@ -124,7 +124,45 @@ func (db *DB) segmentLeaderboardScope(ctx context.Context, q model.SegmentLeader
 	return scope, nil
 }
 
+// conditions selects the efforts q asks for, of all efforts of the segment.
+func (scope segmentLeaderboardScope) conditions(q model.SegmentLeaderboardQuery, args *segmentQueryArgs) string {
+	conditions := []string{"se.in_leaderboard"}
+	if scope.versionID != "" {
+		conditions = append(conditions, "se.segment_version_id = "+args.bind(scope.versionID))
+	} else if scope.groupID != "" {
+		conditions = append(conditions, "COALESCE(current_gv.group_id, se.leaderboard_equivalence_group_id) = "+args.bind(scope.groupID)+"::uuid")
+	}
+	if scope.checkpoint {
+		conditions = append(conditions, "se.leaderboard_contract_key = 'checkpoint_sequence_v1'")
+	} else {
+		conditions = append(conditions, "se.leaderboard_contract_key = 'course_gps_v1'")
+	}
+	if q.SportType != "" {
+		conditions = append(conditions, "se.leaderboard_sport_type = "+args.bind(q.SportType))
+	}
+	if q.IsReverse != nil {
+		direction := "forward"
+		if *q.IsReverse {
+			direction = "reverse"
+		}
+		conditions = append(conditions, "se.leaderboard_direction = "+args.bind(direction))
+	}
+	if q.GearID != "" {
+		conditions = append(conditions, "se.gear_id = "+args.bind(q.GearID))
+	}
+	switch q.ElectricMode {
+	case "exclude_electric":
+		conditions = append(conditions, "COALESCE(act.is_electric, false) = false")
+	case "only_electric":
+		conditions = append(conditions, "COALESCE(act.is_electric, false) = true")
+	}
+	return strings.Join(conditions, " AND ")
+}
+
 func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQuery) (string, []any) {
+	args := segmentQueryArgs{q.SegmentID}
+	// The recording that counts is chosen before the conditions apply.
+	matches := "(" + scope.conditions(q, &args) + ") IS TRUE"
 	query := `
 		WITH matching AS (
 			SELECT se.id, se.segment_id, se.segment_version_id, se.activity_id,
@@ -145,7 +183,8 @@ func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQu
 		       u.display_name,
 		       g.name AS gear_name,
 		       ` + effortCountsPubliclySQL("se", "act") + ` AND ` + effortNotHeldSQL("se") + ` AS counts_publicly,
-		       ` + effortCountsSQL("") + ` AS counts
+		       ` + effortCountsSQL(matches) + ` AS counts,
+		       ` + matches + ` AS matches
 		FROM segment_efforts se
 		JOIN segments s ON s.id = se.segment_id
 		JOIN segment_versions sv ON sv.id = se.segment_version_id
@@ -156,44 +195,12 @@ func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQu
 			       ON current_gv.segment_version_id = se.segment_version_id
 			      AND current_gv.leaderboard_surface = 'default'
 			      AND current_gv.retired_at IS NULL` + effortCountingJoin + `
-		WHERE se.segment_id = $1 AND se.in_leaderboard = true
-		  AND se.superseded_at IS NULL`
-	args := segmentQueryArgs{q.SegmentID}
-	if scope.versionID != "" {
-		query += " AND se.segment_version_id = " + args.bind(scope.versionID)
-	} else if scope.groupID != "" {
-		query += " AND COALESCE(current_gv.group_id, se.leaderboard_equivalence_group_id) = " + args.bind(scope.groupID) + "::uuid"
-	}
-	if scope.checkpoint {
-		query += " AND se.leaderboard_contract_key = 'checkpoint_sequence_v1'"
-	} else {
-		query += " AND se.leaderboard_contract_key = 'course_gps_v1'"
-	}
-	if q.SportType != "" {
-		query += " AND se.leaderboard_sport_type = " + args.bind(q.SportType)
-	}
-	if q.IsReverse != nil {
-		direction := "forward"
-		if *q.IsReverse {
-			direction = "reverse"
-		}
-		query += " AND se.leaderboard_direction = " + args.bind(direction)
-	}
-	if q.GearID != "" {
-		query += " AND se.gear_id = " + args.bind(q.GearID)
-	}
-	switch q.ElectricMode {
-	case "exclude_electric":
-		query += " AND COALESCE(act.is_electric, false) = false"
-	case "only_electric":
-		query += " AND COALESCE(act.is_electric, false) = true"
-	}
-
-	query += `
+		WHERE se.segment_id = $1 AND se.superseded_at IS NULL
 		),
 		ranked AS (
 			SELECT *,` + effortRanksSQL + `
 			FROM matching
+			WHERE matches
 		)
 		SELECT id, segment_id, segment_version_id, activity_id,
 		       user_id, started_at, elapsed_time_s,
@@ -320,7 +327,8 @@ func UpdateSegmentEffortRanksTx(ctx context.Context, tx pgx.Tx, segmentID string
 			       COALESCE(current_gv.group_id, se.leaderboard_equivalence_group_id) AS equivalence_group_id,
 			       se.leaderboard_sport_type, se.leaderboard_direction,
 			       `+effortCountsPubliclySQL("se", "a")+` AS counts_publicly,
-			       `+effortCountsSQL("COALESCE(current_gv.group_id, se.leaderboard_equivalence_group_id)")+` AS counts
+			       se.in_leaderboard IS TRUE
+			         AND `+effortCountsSQL("COALESCE(current_gv.group_id, se.leaderboard_equivalence_group_id)")+` AS counts
 			FROM segment_efforts se
 			JOIN activities a ON a.id = se.activity_id
 			LEFT JOIN segment_leaderboard_equivalence_group_versions current_gv
@@ -328,7 +336,6 @@ func UpdateSegmentEffortRanksTx(ctx context.Context, tx pgx.Tx, segmentID string
 			      AND current_gv.leaderboard_surface = 'default'
 			      AND current_gv.retired_at IS NULL`+effortCountingJoin+`
 			WHERE se.segment_id = $1
-			  AND se.in_leaderboard = true
 			  AND se.superseded_at IS NULL
 		), ranked AS (
 			SELECT *,`+effortRanksSQL+`

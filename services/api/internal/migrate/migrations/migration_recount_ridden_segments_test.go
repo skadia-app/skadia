@@ -7,10 +7,16 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Every ridden segment is due once after the migration, and after going back,
-// however many riders and efforts it has.
+// Every ridden segment is due once after each of these migrations, and after
+// going back, however many riders and efforts it has.
 func TestMigration_RecountRiddenSegments_QueuesEachOnce(t *testing.T) {
-	up, down := migrationSQLFilesByTopic(t, "recount_ridden_segments")
+	for _, topic := range []string{"recount_ridden_segments", "recount_outing_segments"} {
+		t.Run(topic, func(t *testing.T) { testRecountsRiddenSegments(t, topic) })
+	}
+}
+
+func testRecountsRiddenSegments(t *testing.T, topic string) {
+	up, down := migrationSQLFilesByTopic(t, topic)
 	tx := recordingsViewTx(t)
 	riders := []string{recordingsViewUser(t, tx), recordingsViewUser(t, tx)}
 	var segments []string

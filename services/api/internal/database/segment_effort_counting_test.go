@@ -3,6 +3,7 @@ package database
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -185,6 +186,43 @@ func TestSegmentCountsFollowTheCountingRecording(t *testing.T) {
 	}
 	f.wantCounts(f.ownerID, 1, 1, 0)
 	f.wantCounts(riderID, 1, 1, 1)
+}
+
+// Others see the time of another device only if the primary recording is public
+// too, whether or not that has a time of its own.
+func TestPrimaryDecidesWhoSeesOtherRecordings(t *testing.T) {
+	for _, primaryRode := range []bool{true, false} {
+		t.Run(fmt.Sprintf("primary rode %v", primaryRode), func(t *testing.T) {
+			f := newEffortCountingFixture(t)
+			riderID := f.user()
+			primary, second := f.activity(riderID, "private", effortTestStart), f.activity(riderID, "public", effortTestStart)
+			f.group(riderID, primary, second)
+			if primaryRode {
+				f.effort(primary, effortTestStart, 61)
+			}
+			f.effort(second, effortTestStart, 60)
+			f.observe()
+			f.rank()
+			if got := f.leaderboard(); len(got) != 0 {
+				t.Errorf("leaderboard shows %v", got)
+			}
+			if efforts, athletes, _ := f.counts(f.ownerID); efforts != 0 || athletes != 0 {
+				t.Errorf("counts show %d efforts of %d athletes", efforts, athletes)
+			}
+			if got := f.observations(f.ownerID, false); len(got) != 0 {
+				t.Errorf("observations show %v", got)
+			}
+			if len(f.observations(riderID, false)) == 0 || len(f.observations(f.ownerID, true)) == 0 || len(f.ownTimes(riderID)) == 0 {
+				t.Error("the rider or an admin sees nothing")
+			}
+
+			f.exec(`UPDATE activities SET visibility = 'public' WHERE id = $1`, primary)
+			f.rank()
+			if len(f.leaderboard()) == 0 || len(f.observations(f.ownerID, false)) == 0 {
+				t.Error("a public primary still hides its group")
+			}
+		})
+	}
 }
 
 // Leaderboard and stored ranks agree with counting by hand, per direction:
