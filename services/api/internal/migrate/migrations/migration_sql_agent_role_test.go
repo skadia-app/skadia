@@ -363,6 +363,9 @@ func restoreHistoricalRoleGrants(ctx context.Context, t *testing.T, tx pgx.Tx) {
 	if _, err := tx.Exec(ctx, readMigrationFileBySuffix(t, "_segments_of_counting_activities.down.sql")); err != nil {
 		t.Fatalf("apply segments of counting activities down: %v", err)
 	}
+	if _, err := tx.Exec(ctx, readMigrationFileBySuffix(t, "_workshop_receipt_times_reader.down.sql")); err != nil {
+		t.Fatalf("apply workshop receipt times reader down: %v", err)
+	}
 	if _, err := tx.Exec(ctx, readMigrationFileBySuffix(t, "_workshop_maintenance_reader.down.sql")); err != nil {
 		t.Fatalf("apply workshop maintenance reader down: %v", err)
 	}
