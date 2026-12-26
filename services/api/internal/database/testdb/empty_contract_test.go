@@ -51,7 +51,7 @@ func TestEmptyDSNCleanupContract(t *testing.T) {
 		t.Fatalf("cleanup needs a role-identity snapshot and a separate name lookup; got %d queries", len(roleQueries))
 	}
 	capture, resolve := roleQueries[0], roleQueries[1]
-	if !(capture.call.Pos() < dropDatabase && dropDatabase < resolve.call.Pos() && resolve.call.Pos() < dropRole) {
+	if capture.call.Pos() >= dropDatabase || dropDatabase >= resolve.call.Pos() || resolve.call.Pos() >= dropRole {
 		t.Fatal("capture role identities before dropping the database, then resolve and remove only those roles")
 	}
 	for _, required := range []string{
