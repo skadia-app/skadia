@@ -3060,14 +3060,14 @@
     "excluded": {
       "empty": "No hay actividades excluidas",
       "activityShort": "Actividad {{id}}…",
-      "reincluding": "Reincluyendo…",
-      "reinclude": "Reincluir",
-      "description": "Estas actividades se excluyeron del cálculo de récords personales."
+      "reincluding": "Eliminando…",
+      "reinclude": "Quitar exclusión",
+      "description": "Puedes volver a incluir una categoría o todo el ámbito. Las demás exclusiones se mantienen."
     },
     "toasts": {
-      "reincluded": "Actividad reincluida",
-      "reincludeErrorTitle": "No se pudo reincluir la actividad",
-      "reincludeErrorMessage": "No se pudo volver a incluir la actividad",
+      "reincluded": "Se ha quitado la exclusión de {{category}}",
+      "reincludeErrorTitle": "No se pudo quitar la exclusión",
+      "reincludeErrorMessage": "Vuelve a intentarlo.",
       "recalcAlreadyRunning": "El recálculo ya está en curso",
       "recalcStarted": "Recálculo iniciado",
       "recalcStartedMessage": "Los récords personales se recalculan en segundo plano",
@@ -3515,8 +3515,6 @@
       "setModifier": "Definir {{label}}",
       "setName": "Definir título",
       "setIntensity": "Definir intensidad",
-      "setExcludeFromStats": "Excluir de estadísticas",
-      "setExcludeFromHeatmap": "Excluir de Heatmap",
       "setHideMap": "Ocultar mapa",
       "runTask": "Iniciar tarea"
     },
@@ -3533,8 +3531,6 @@
       "noWithoutLabel": "No (sin {{label}})",
       "newTitle": "Nuevo título",
       "chooseIntensity": "Elegir intensidad...",
-      "yesExclude": "Sí (excluir)",
-      "noInclude": "No (incluir)",
       "yesHideMap": "Sí (ocultar mapa)",
       "noShowMap": "No (mostrar mapa)",
       "hideMapWarning": "Atención: esta acción oculta el mapa de forma permanente. Comprueba que las condiciones sean correctas.",
@@ -3704,7 +3700,8 @@
         "set_field": "Definir campo",
         "run_task": "Iniciar tarea",
         "notify": "Enviar notificación",
-        "webhook": "Enviar webhook"
+        "webhook": "Enviar webhook",
+        "set_counting": "Definir dónde cuenta"
       },
       "fields": {
         "sport_type": "Tipo de deporte",
@@ -4167,17 +4164,12 @@
     },
     "sections": {
       "sportType": "Tipo de deporte",
-      "privacy": "Privacidad",
-      "statistics": "Estadísticas"
+      "privacy": "Privacidad"
     },
     "privacy": {
       "hideMap": "Ocultar mapa",
       "hideHeartRate": "Ocultar frecuencia cardíaca",
       "hidePower": "Ocultar Power"
-    },
-    "statistics": {
-      "excludeFromHeatmap": "Excluir de Heatmap",
-      "excludeFromStats": "Excluir de estadísticas"
     },
     "tags": {
       "title": "Tags",
@@ -15588,6 +15580,52 @@
       "timeout": "El índice no ha respondido a tiempo. Inténtalo de nuevo más tarde.",
       "too_large": "El índice es más grande de lo esperado y no se ha cargado.",
       "changed": "El índice responde de forma inesperada. Aun así puedes introducir el mapa a mano."
+    }
+  },
+  "counting": {
+    "title": "¿Dónde cuenta esta actividad?",
+    "master": "Incluir en los análisis",
+    "partial": "parcialmente",
+    "masterHint": "Al desactivar esta opción, el equipamiento no cambia. Al activarla, se incluyen todos los ámbitos disponibles.",
+    "virtual": "Las actividades virtuales nunca aparecen en la Heatmap.",
+    "parent": "Excluida en la actividad multideporte",
+    "primary": "Excluida en la grabación principal",
+    "excluded": "No cuenta para {{areas}}.",
+    "areas": {
+      "totals": {
+        "label": "Totales y gráficos",
+        "description": "Cuenta para las estadísticas, los resúmenes anuales y las rachas."
+      },
+      "load": {
+        "label": "Carga de entrenamiento",
+        "description": "Se incluye en la curva de carga y en la comparación de HRV."
+      },
+      "records": {
+        "label": "Récords personales y frecuencia cardíaca máxima",
+        "description": "Cuenta para los récords, la curva de potencia y la frecuencia cardíaca máxima detectada."
+      },
+      "segments": {
+        "label": "Clasificaciones de segmentos",
+        "description": "Cuenta para las clasificaciones y los tiempos personales en segmentos."
+      },
+      "places": {
+        "label": "Cumbres y lugares",
+        "description": "Cuenta para las cumbres y los países visitados."
+      },
+      "heatmap": {
+        "label": "Heatmap",
+        "description": "Muestra el recorrido en la Heatmap y lo incluye en la cobertura."
+      },
+      "gear": {
+        "label": "Distancia del equipamiento",
+        "description": "Suma el uso del equipamiento, las piezas y las cadenas."
+      }
+    },
+    "rule": {
+      "areas": "Ámbitos",
+      "counts": "Cuenta",
+      "excluded": "No cuenta",
+      "required": "Elige al menos un ámbito e indica si la actividad cuenta."
     }
   }
 }

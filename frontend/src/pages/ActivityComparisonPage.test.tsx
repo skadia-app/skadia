@@ -76,8 +76,6 @@ function activity(id: string, overrides: Partial<Activity> = {}): Activity {
     is_electric: false,
     is_virtual: false,
     is_commute: false,
-    exclude_from_heatmap: false,
-    exclude_from_stats: false,
     started_at: '2026-05-31T08:00:00Z',
     created_at: '2026-05-31T08:00:00Z',
     updated_at: '2026-05-31T08:00:00Z',

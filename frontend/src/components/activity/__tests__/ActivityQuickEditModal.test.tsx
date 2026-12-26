@@ -1,5 +1,6 @@
+import { allCounted } from '@/test/activityCounting'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom'
 import { readFileSync } from 'node:fs'
@@ -8,6 +9,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ActivityQuickEditModal from '../ActivityQuickEditModal'
 import { fetchActivity, updateActivity } from '@/api/activities'
+import { ApiError } from '@/api/client'
 import { assignActivitiesToTag, fetchTags, unassignActivitiesFromTag, type Tag } from '@/api/tags'
 import type { Activity } from '@/api/types'
 import { i18n } from '@/i18n/i18n'
@@ -51,8 +53,7 @@ function activity(overrides: Partial<Activity> = {}): Activity {
     is_electric: false,
     is_virtual: false,
     is_commute: false,
-    exclude_from_heatmap: false,
-    exclude_from_stats: false,
+    counting: allCounted,
     started_at: '2026-05-01T10:00:00Z',
     elapsed_time_s: 3600,
     distance_m: 10000,
@@ -73,11 +74,12 @@ function activity(overrides: Partial<Activity> = {}): Activity {
 function renderModal(
   activityValue: Activity,
   client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }),
+  onSaved = vi.fn(),
 ) {
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <ActivityQuickEditModal activity={activityValue} open onClose={vi.fn()} onSaved={vi.fn()} />
+        <ActivityQuickEditModal activity={activityValue} open onClose={vi.fn()} onSaved={onSaved} />
       </MemoryRouter>
     </QueryClientProvider>,
   )
@@ -180,27 +182,154 @@ describe('ActivityQuickEditModal', () => {
     expect(source).not.toMatch(/defaultValue:\s*fallback/)
   })
 
-  it('preserves typed draft fields when the full activity refresh resolves mid-edit', async () => {
+  it('preserves a typed title and applies independent tag changes on a real detail refresh', async () => {
     const user = userEvent.setup()
-    let resolveActivity: (value: Activity) => void = () => {}
-    vi.mocked(fetchActivity).mockImplementation(
-      () =>
-        new Promise<Activity>(resolve => {
-          resolveActivity = resolve
-        }),
-    )
+    const initial = activity({ tags: ['Custom', 'Old'] })
+    const refreshed = activity({ title: 'Updated', tags: ['Custom', 'New'] })
+    vi.mocked(fetchActivity).mockResolvedValueOnce(initial).mockResolvedValue(refreshed)
+    vi.mocked(fetchTags).mockResolvedValue([tag(), tag({ id: 'old', name: 'Old' }), tag({ id: 'new', name: 'New' })])
+    vi.mocked(updateActivity).mockResolvedValue({ ...refreshed, tags: ['New'] })
+    const client = new QueryClient()
+    renderModal(initial, client)
+    const title = await screen.findByLabelText('Titel')
+    await user.clear(title)
+    await user.type(title, 'User typed')
+    await user.click(screen.getByRole('button', { name: 'Custom entfernen' }))
 
-    renderModal(activity({ title: 'List row' }))
-    resolveActivity(activity({ title: 'Full row' }))
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['activity', initial.id] })
+    })
 
-    const titleInput = await screen.findByLabelText('Titel')
-    await user.clear(titleInput)
-    await user.type(titleInput, 'User typed')
+    expect(await screen.findByRole('button', { name: 'New entfernen' })).toBeInTheDocument()
+    expect(title).toHaveValue('User typed')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(assignActivitiesToTag).not.toHaveBeenCalled()
+    expect(unassignActivitiesFromTag).toHaveBeenCalledExactlyOnceWith('tag-1', [initial.id], {
+      deferActivityFileRefresh: true,
+    })
+    expect(updateActivity).toHaveBeenLastCalledWith(initial.id, { title: 'User typed' })
+  })
 
-    resolveActivity(activity({ title: 'Later full row' }))
+  it('keeps only the gear edit when a rule changes the detail and locks heatmap and load', async () => {
+    const user = userEvent.setup()
+    const initial = activity({ tags: ['Old'], visibility: 'public' })
+    const refreshed = activity({
+      title: 'Updated',
+      tags: ['New'],
+      is_virtual: true,
+      counting: { ...allCounted, heatmap: false },
+      counting_inherited: { load: ['primary'] },
+    })
+    vi.mocked(fetchActivity).mockResolvedValueOnce(initial).mockResolvedValue(refreshed)
+    vi.mocked(fetchTags).mockResolvedValue([tag({ id: 'old', name: 'Old' }), tag({ id: 'new', name: 'New' })])
+    vi.mocked(updateActivity).mockResolvedValue(refreshed)
+    const client = new QueryClient()
+    renderModal(initial, client)
+    await user.click(await screen.findByRole('switch', { name: i18n.t('counting.areas.gear.label') }))
+    await user.click(screen.getByRole('switch', { name: i18n.t('counting.areas.load.label') }))
 
-    expect(await screen.findByDisplayValue('User typed')).toBeInTheDocument()
-    expect(screen.queryByDisplayValue('Later full row')).not.toBeInTheDocument()
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['activity', initial.id] })
+    })
+
+    expect(await screen.findByDisplayValue('Updated')).toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: i18n.t('counting.areas.load.label') })).toBeDisabled()
+    expect(screen.getByRole('switch', { name: i18n.t('counting.areas.heatmap.label') })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(updateActivity).toHaveBeenCalledExactlyOnceWith(initial.id, { counting: { gear: false } })
+    expect(assignActivitiesToTag).not.toHaveBeenCalled()
+    expect(unassignActivitiesFromTag).not.toHaveBeenCalled()
+  })
+
+  it('reads back a counting update after a file refresh error and can undo the saved choice', async () => {
+    const user = userEvent.setup()
+    const initial = activity({ group_tags: [] })
+    const saved = activity({ group_tags: [], counting: { ...allCounted, gear: false } })
+    vi.mocked(fetchActivity).mockResolvedValueOnce(initial).mockResolvedValue(saved)
+    const failure = new ApiError(500, 'File refresh failed')
+    vi.mocked(updateActivity).mockRejectedValueOnce(failure).mockResolvedValue(initial)
+    const client = new QueryClient()
+    client.setQueryData(['lifetime-stats'], {})
+    const onSaved = vi.fn()
+    renderModal(initial, client, onSaved)
+    const gear = await screen.findByRole('switch', { name: i18n.t('counting.areas.gear.label') })
+    await user.click(gear)
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    expect(await screen.findByText(i18n.t('activityQuickEdit.errors.partialSave'))).toBeInTheDocument()
+    expect(screen.getByText(failure.message)).toBeInTheDocument()
+    expect(client.getQueryData(['activity', initial.id])).toEqual(saved)
+    expect(client.getQueryState(['lifetime-stats'])?.isInvalidated).toBe(true)
+    expect(onSaved).not.toHaveBeenCalled()
+    expect(gear).not.toBeChecked()
+    await user.click(gear)
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(updateActivity).toHaveBeenNthCalledWith(2, initial.id, { counting: { gear: true } })
+    expect(onSaved).toHaveBeenCalledTimes(1)
+  })
+
+  it('retries file synchronization after a committed edit even when no field changed again', async () => {
+    const user = userEvent.setup()
+    const initial = activity({ group_tags: [] })
+    const saved = activity({ group_tags: [], counting: { ...allCounted, gear: false } })
+    vi.mocked(fetchActivity).mockResolvedValueOnce(initial).mockResolvedValue(saved)
+    const failure = new ApiError(500, 'File refresh failed')
+    vi.mocked(updateActivity).mockRejectedValueOnce(failure).mockRejectedValueOnce(failure).mockResolvedValue(saved)
+    const onSaved = vi.fn()
+    renderModal(initial, new QueryClient(), onSaved)
+    await user.click(await screen.findByRole('switch', { name: i18n.t('counting.areas.gear.label') }))
+    const save = screen.getByRole('button', { name: 'Speichern' })
+    for (const attempt of [1, 2]) {
+      await user.click(save)
+      expect(await screen.findByText(i18n.t('activityQuickEdit.errors.partialSave'))).toBeInTheDocument()
+      expect(onSaved).not.toHaveBeenCalled()
+      expect(updateActivity).toHaveBeenCalledTimes(attempt)
+    }
+    await user.click(save)
+    expect(updateActivity).toHaveBeenNthCalledWith(2, initial.id, {})
+    expect(updateActivity).toHaveBeenNthCalledWith(3, initial.id, {})
+    expect(onSaved).toHaveBeenCalledWith(saved)
+  })
+
+  it('keeps the edit for retry without claiming partial success for an unrelated server change', async () => {
+    const user = userEvent.setup()
+    const initial = activity({ group_tags: [] })
+    const refreshed = activity({ group_tags: [], counting: { ...allCounted, totals: false } })
+    vi.mocked(fetchActivity).mockResolvedValueOnce(initial).mockResolvedValue(refreshed)
+    vi.mocked(updateActivity).mockRejectedValueOnce(new Error('Save failed')).mockResolvedValue(refreshed)
+    renderModal(initial)
+    const gear = await screen.findByRole('switch', { name: i18n.t('counting.areas.gear.label') })
+    await user.click(gear)
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    expect(await screen.findByText('Save failed')).toBeInTheDocument()
+    expect(screen.queryByText(i18n.t('activityQuickEdit.errors.partialSave'))).not.toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: i18n.t('counting.areas.totals.label') })).not.toBeChecked()
+    expect(gear).not.toBeChecked()
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(updateActivity).toHaveBeenNthCalledWith(2, initial.id, { counting: { gear: false } })
+  })
+
+  it('requires a fresh detail on retry if the failed write could not be verified', async () => {
+    const user = userEvent.setup()
+    const initial = activity({ group_tags: [] })
+    const saved = activity({ group_tags: [], counting: { ...allCounted, gear: false } })
+    vi.mocked(fetchActivity).mockResolvedValueOnce(initial).mockRejectedValue(new Error('Offline'))
+    vi.mocked(updateActivity).mockRejectedValueOnce(new Error('Write failed')).mockResolvedValue(initial)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    client.setQueryData(['lifetime-stats'], {})
+    renderModal(initial, client)
+    const gear = await screen.findByRole('switch', { name: i18n.t('counting.areas.gear.label') })
+    await user.click(gear)
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    expect(await screen.findByText('Write failed')).toBeInTheDocument()
+    expect(screen.queryByText(i18n.t('activityQuickEdit.errors.partialSave'))).not.toBeInTheDocument()
+    expect(client.getQueryState(['lifetime-stats'])?.isInvalidated).toBe(true)
+    vi.mocked(fetchActivity).mockResolvedValue(saved)
+    await user.click(gear)
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(updateActivity).toHaveBeenNthCalledWith(2, initial.id, { counting: { gear: true } })
   })
 
   it('resets the draft to the refreshed activity after a partial save error', async () => {
@@ -233,7 +362,7 @@ describe('ActivityQuickEditModal', () => {
     const user = userEvent.setup()
     const loaded = activity()
     vi.mocked(fetchActivity).mockResolvedValue(loaded)
-    vi.mocked(updateActivity).mockResolvedValue({ ...loaded, exclude_from_stats: excluded })
+    vi.mocked(updateActivity).mockResolvedValue({ ...loaded, counting: { ...allCounted, totals: !excluded } })
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
     client.setQueryData(['activities', 'x'], {})
     client.setQueryData(['lifetime-stats', 'x'], {})
@@ -244,6 +373,58 @@ describe('ActivityQuickEditModal', () => {
 
     await vi.waitFor(() => expect(client.getQueryState(['activities', 'x'])?.isInvalidated).toBe(true))
     expect(client.getQueryState(['lifetime-stats', 'x'])?.isInvalidated).toBe(excluded)
+  })
+
+  it('edits available areas only, keeping both sources of an inherited exclusion and the virtual lock', async () => {
+    const user = userEvent.setup()
+    const loaded = activity({
+      parent_id: 'multisport',
+      is_virtual: true,
+      counting: { ...allCounted, records: false, heatmap: false, gear: false },
+      counting_inherited: { load: ['multisport', 'primary'] },
+    })
+    vi.mocked(fetchActivity).mockResolvedValue(loaded)
+    vi.mocked(updateActivity).mockResolvedValue(loaded)
+    renderModal(loaded)
+    const master = await screen.findByRole('switch', { name: i18n.t('counting.master') })
+    expect(master).toHaveAccessibleDescription(expect.stringContaining(i18n.t('counting.partial')))
+    const load = screen.getByRole('switch', { name: i18n.t('counting.areas.load.label') })
+    expect(load).toBeDisabled()
+    expect(load).not.toBeChecked()
+    expect(screen.getByRole('link', { name: i18n.t('counting.parent') })).toHaveAttribute(
+      'href',
+      '/activities/multisport',
+    )
+    expect(screen.getByRole('link', { name: i18n.t('counting.primary') })).toHaveAttribute(
+      'href',
+      '/activities/primary',
+    )
+    expect(screen.getByRole('switch', { name: i18n.t('counting.areas.heatmap.label') })).toBeDisabled()
+    await user.click(master)
+    expect(master).toBeChecked()
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await vi.waitFor(() =>
+      expect(updateActivity).toHaveBeenCalledWith(loaded.id, { counting: { records: true, gear: true } }),
+    )
+  })
+
+  it('leaves gear as chosen when switching off all other areas by keyboard', async () => {
+    const user = userEvent.setup()
+    const loaded = activity()
+    vi.mocked(fetchActivity).mockResolvedValue(loaded)
+    vi.mocked(updateActivity).mockResolvedValue(loaded)
+    renderModal(loaded)
+    const master = await screen.findByRole('switch', { name: i18n.t('counting.master') })
+    master.focus()
+    await user.keyboard(' ')
+    expect(master).not.toBeChecked()
+    expect(screen.getByRole('switch', { name: i18n.t('counting.areas.gear.label') })).toBeChecked()
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await vi.waitFor(() =>
+      expect(updateActivity).toHaveBeenCalledWith(loaded.id, {
+        counting: { totals: false, load: false, records: false, segments: false, places: false, heatmap: false },
+      }),
+    )
   })
 
   it('defers tag endpoint path refresh and relies on one final activity refresh', async () => {

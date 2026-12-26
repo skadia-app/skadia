@@ -1,5 +1,8 @@
 import type { QueryClient } from '@tanstack/react-query'
 import type { Activity } from '@/api/types'
+import { ALL_RECORDS } from '@/api/bestEfforts'
+import { COUNTING_AREAS } from '@/lib/ruleCatalog.generated'
+import { refreshHeatmapTiles } from '@/lib/heatmapRevision'
 import { createInvalidationThrottle } from '@/lib/invalidationThrottle'
 import { invalidateGearReads } from '@/lib/queryKeys'
 import {
@@ -58,22 +61,50 @@ const COUNTED_ACTIVITY_KEYS: readonly string[] = [
  * ranks, gear totals) follow with the `counting_refresh` job, whose end
  * invalidates the same list again.
  */
-export function invalidateAfterCountingChange(qc: QueryClient): void {
+export function invalidateAfterCountingChange(qc: QueryClient, regroupedIds: readonly string[] | 'all' = []): void {
+  refreshHeatmapTiles(qc)
   for (const key of COUNTED_ACTIVITY_KEYS) {
     qc.invalidateQueries({ queryKey: [key] })
   }
+  // A leg or secondary recording can gain or lose an inherited exclusion
+  // without a change to its own choices.
+  qc.invalidateQueries({
+    queryKey: ['activity'],
+    predicate: ({ state, queryKey }) => {
+      // Before a join the cached activity still looks like a standalone one.
+      if (regroupedIds === 'all' || regroupedIds.includes(String(queryKey[1]))) return true
+      const row = state.data as Activity | undefined
+      return !!(row?.parent_id || row?.is_group_secondary || row?.counting_inherited)
+    },
+  })
   invalidateGearReads(qc)
 }
 
-/** Fields that decide where an activity counts; the visibility does for the public ranks of segments. */
-const COUNTING_FIELDS = ['exclude_from_stats', 'exclude_from_heatmap', 'visibility'] as const
+type CountingFields = Pick<Activity, 'counting' | 'visibility'> & Partial<Pick<Activity, 'is_virtual'>>
 
-type CountingFields = Pick<Activity, (typeof COUNTING_FIELDS)[number]>
-
-/** After an edit of an activity: the same, if it changed one of these fields. */
+/** The visibility decides whether the activity counts for public segment ranks. */
 export function invalidateAfterCountingEdit(qc: QueryClient, before: CountingFields, after: CountingFields): void {
-  if (COUNTING_FIELDS.some(field => before[field] !== after[field])) invalidateAfterCountingChange(qc)
+  if (
+    before.visibility !== after.visibility ||
+    before.is_virtual !== after.is_virtual ||
+    COUNTING_AREAS.some(area => before.counting?.[area] !== after.counting?.[area])
+  ) {
+    invalidateAfterCountingChange(qc)
+  }
+}
+
+/** A category affects ranks across activities, while the records switch also affects the activity itself. */
+export function invalidateAfterRecordExclusion(qc: QueryClient, activityId: string, category: string): void {
+  if (category === ALL_RECORDS) {
+    invalidateAfterCountingChange(qc)
+    qc.invalidateQueries({ queryKey: ['activity', activityId] })
+    return
+  }
+  for (const key of ['activity-best-efforts', 'best-effort-exclusions', 'personal-records', 'pr-history']) {
+    qc.invalidateQueries({ queryKey: [key] })
+  }
 }
 
 /** The end of `counting_refresh` jobs: an import or a new time zone can end many in a row. */
-export const countingRefreshInvalidation = createInvalidationThrottle(invalidateAfterCountingChange)
+// Jobs can include automatic group changes and carry no membership list.
+export const countingRefreshInvalidation = createInvalidationThrottle(qc => invalidateAfterCountingChange(qc, 'all'))

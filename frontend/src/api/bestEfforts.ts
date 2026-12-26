@@ -40,10 +40,13 @@ export interface PersonalRecordsParams {
   year?: number | string
 }
 
+export const ALL_RECORDS = '__all__'
+
 export interface BestEffortExclusion {
   activity_id: string
   category: string
-  created_at: string
+  started_at: string
+  created_at?: string
 }
 
 // ── API functions ──────────────────────────────────────────────────────────

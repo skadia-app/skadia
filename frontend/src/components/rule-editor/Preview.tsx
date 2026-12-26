@@ -2,7 +2,8 @@ import { useId, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
-import type { AutomationRule } from '@/api/types'
+import type { AutomationRule, CountingArea } from '@/api/types'
+import { COUNTING_AREAS } from '@/lib/ruleCatalog.generated'
 import {
   applyRules,
   applySingleRule,
@@ -13,7 +14,6 @@ import {
   type ComparisonState,
   type RuleComparison,
   type DryRunSingleResult,
-  type DryRunAllMatch,
 } from '@/api/rules'
 import { fetchTags, type Tag } from '@/api/tags'
 import { ModalShell } from '@/components/ui/ModalShell'
@@ -22,7 +22,7 @@ import { canonicalSportOptions, sportLabel } from '@/lib/sportTaxonomy'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { useCurrentUserId } from '@/providers/UserProvider'
 import { TRIGGER_LABEL_KEYS, currentLanguage, inputClass } from './catalog'
-import { RuleSummary, actionLabel } from './Summary'
+import { RuleSummary, actionLabel, formatCountingParams } from './Summary'
 import { effectiveBranches } from './normalize'
 import { fmtNumber } from '@/lib/format'
 
@@ -33,6 +33,30 @@ export function reasonLabel(code: string, t: TFunction) {
   if (code === 'invalid_action') return t('automationRules.summary.unknownAction')
   if (code === 'unknown_field') return t('automationRules.summary.unknownField')
   return t(`automationRules.reasons.${code}`, { defaultValue: t('automationRules.reasons.invalid') })
+}
+
+// Comparisons carry a column target, while matches name the expanded area.
+function effectLabel(
+  action: string,
+  t: TFunction,
+  {
+    target,
+    area,
+    counts,
+    retracted_field,
+  }: { target?: string; area?: CountingArea; counts?: boolean; retracted_field?: string },
+) {
+  const field = retracted_field ?? target
+  const key = COUNTING_AREAS.find(key => area === key || field === `exclude_from_${key}`)
+  if (key && typeof counts === 'boolean') return formatCountingParams({ areas: [key], counts }, t)
+  if (key) return `${actionLabel('set_counting', t)} · ${t(`counting.areas.${key}.label`)}`
+  if (field && (action === 'set_field' || retracted_field)) {
+    const label = t(`automationRules.summary.fields.${field}`, {
+      defaultValue: t('automationRules.summary.unknownField'),
+    })
+    return retracted_field ? label : `${actionLabel(action, t)} ${label}`
+  }
+  return actionLabel(action, t)
 }
 
 function Side({ value, title }: { value: ComparisonState; title: string }) {
@@ -59,11 +83,7 @@ function Side({ value, title }: { value: ComparisonState; title: string }) {
                   : 'text-neutral-500 dark:text-neutral-400'
             }
           >
-            {e.type === 'retraction' && t('automationRules.comparison.retraction')} {actionLabel(e.action, t)}{' '}
-            {e.action === 'set_field' &&
-              t(`automationRules.summary.fields.${e.target}`, {
-                defaultValue: t('automationRules.summary.unknownField'),
-              })}{' '}
+            {e.type === 'retraction' && t('automationRules.comparison.retraction')} {effectLabel(e.action, t, e)}{' '}
             {e.reason
               ? reasonLabel(e.reason, t)
               : t(e.executable ? 'automationRules.comparison.planned' : 'automationRules.comparison.suppressed')}
@@ -136,7 +156,7 @@ function ActivityMatches({
             : t('automationRules.preview.matchCount', { count: result.total_matches })}
       </p>
       <ul className="divide-y divide-neutral-200 dark:divide-neutral-700">
-        {result.matches.map((m: Partial<DryRunAllMatch> & { activity_id: string }) => (
+        {result.matches.map(m => (
           <li key={m.activity_id} className="py-1">
             <a href={`/activities/${m.activity_id}`} className="text-accent-DEFAULT hover:underline">
               {m.activity_title || m.activity_id}
@@ -150,14 +170,8 @@ function ActivityMatches({
               const [action, ...parts] = match.action.split(': ')
               const tag = (action === 'add_tag' || action === 'remove_tag') && parts.join(': ')
               const matchedRule = rules.find(r => r.name === match.rule_name)
-              const effect = match.retracted_field
-                ? `${t('automationRules.comparison.retraction')}: ${t(
-                    `automationRules.summary.fields.${match.retracted_field}`,
-                    {
-                      defaultValue: t('automationRules.summary.unknownField'),
-                    },
-                  )}`
-                : actionLabel(action, t)
+              const label = effectLabel(action, t, match)
+              const effect = match.retracted_field ? `${t('automationRules.comparison.retraction')}: ${label}` : label
               const matchedTag = tag
                 ? (tags?.find(item => item.name === tag) ??
                   tags?.find(item => item.name.toLowerCase() === tag.toLowerCase()))

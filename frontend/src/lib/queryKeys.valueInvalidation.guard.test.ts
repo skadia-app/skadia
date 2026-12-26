@@ -402,6 +402,8 @@ describe('query keys vs. value invalidation guard', () => {
       ...Object.values(COUNTS_ACTIVITIES).flat(),
       ...ACTIVITY_LIST_QUERY_KEYS,
       ...CROSS_ACTIVITY_QUERY_KEYS,
+      // Details of legs and secondary recordings reflect inherited exclusions.
+      'activity',
       // ranks among all activities, and the members of a group
       'activity-best-efforts',
       'activity-segments',

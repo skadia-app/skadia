@@ -3060,14 +3060,14 @@
     "excluded": {
       "empty": "Keine ausgeschlossenen Aktivitäten",
       "activityShort": "Aktivität {{id}}…",
-      "reincluding": "Wird eingeschlossen…",
-      "reinclude": "Wieder einschließen",
-      "description": "Diese Aktivitäten wurden von der Bestleistungs-Wertung ausgeschlossen."
+      "reincluding": "Wird aufgehoben…",
+      "reinclude": "Ausschluss aufheben",
+      "description": "Du kannst eine einzelne Kategorie oder den gesamten Bereich wieder einschließen. Andere Ausschlüsse bleiben bestehen."
     },
     "toasts": {
-      "reincluded": "Aktivität wieder eingeschlossen",
-      "reincludeErrorTitle": "Fehler beim Einschließen",
-      "reincludeErrorMessage": "Die Aktivität konnte nicht wieder eingeschlossen werden",
+      "reincluded": "Ausschluss für {{category}} aufgehoben",
+      "reincludeErrorTitle": "Ausschluss konnte nicht aufgehoben werden",
+      "reincludeErrorMessage": "Versuche es erneut.",
       "recalcAlreadyRunning": "Neuberechnung läuft bereits",
       "recalcStarted": "Neuberechnung gestartet",
       "recalcStartedMessage": "Die Bestleistungen werden im Hintergrund neu berechnet",
@@ -3515,8 +3515,6 @@
       "setModifier": "{{label}} setzen",
       "setName": "Titel setzen",
       "setIntensity": "Intensität setzen",
-      "setExcludeFromStats": "Aus Statistiken ausschließen",
-      "setExcludeFromHeatmap": "Aus Heatmap ausschließen",
       "setHideMap": "Karte verstecken",
       "runTask": "Aufgabe starten"
     },
@@ -3533,8 +3531,6 @@
       "noWithoutLabel": "Nein (kein {{label}})",
       "newTitle": "Neuer Titel",
       "chooseIntensity": "Intensität wählen...",
-      "yesExclude": "Ja (ausschließen)",
-      "noInclude": "Nein (einschließen)",
       "yesHideMap": "Ja (Karte verstecken)",
       "noShowMap": "Nein (Karte anzeigen)",
       "hideMapWarning": "Achtung: Diese Aktion versteckt die Karte dauerhaft. Prüfe ob die Bedingungen korrekt sind.",
@@ -3704,7 +3700,8 @@
         "set_field": "Feld setzen",
         "run_task": "Aufgabe starten",
         "notify": "Benachrichtigung senden",
-        "webhook": "Webhook senden"
+        "webhook": "Webhook senden",
+        "set_counting": "Zählen festlegen"
       },
       "fields": {
         "sport_type": "Sportart",
@@ -4167,17 +4164,12 @@
     },
     "sections": {
       "sportType": "Sportart",
-      "privacy": "Privatsphäre",
-      "statistics": "Statistik"
+      "privacy": "Privatsphäre"
     },
     "privacy": {
       "hideMap": "Karte ausblenden",
       "hideHeartRate": "Herzfrequenz ausblenden",
       "hidePower": "Leistung ausblenden"
-    },
-    "statistics": {
-      "excludeFromHeatmap": "Von Heatmap ausschließen",
-      "excludeFromStats": "Von Statistik ausschließen"
     },
     "tags": {
       "title": "Tags",
@@ -15588,6 +15580,52 @@
       "timeout": "Das Verzeichnis hat nicht rechtzeitig geantwortet. Versuche es später noch einmal.",
       "too_large": "Das Verzeichnis ist größer als erwartet und wurde nicht geladen.",
       "changed": "Das Verzeichnis antwortet anders als erwartet. Du kannst die Karte trotzdem von Hand eintragen."
+    }
+  },
+  "counting": {
+    "title": "Wo zählt diese Aktivität?",
+    "master": "Zählt in Auswertungen",
+    "partial": "teilweise",
+    "masterHint": "Ausschalten lässt die Ausrüstung unverändert. Einschalten aktiviert alle verfügbaren Bereiche.",
+    "virtual": "Virtuelle Aktivitäten erscheinen nie auf der Heatmap.",
+    "parent": "In der Multisport-Aktivität ausgeschlossen",
+    "primary": "In der Hauptaufzeichnung ausgeschlossen",
+    "excluded": "Zählt nicht für {{areas}}.",
+    "areas": {
+      "totals": {
+        "label": "Summen und Diagramme",
+        "description": "Zählt für Statistiken, Jahresübersichten und Serien."
+      },
+      "load": {
+        "label": "Trainingsbelastung",
+        "description": "Fließt in die Belastungskurve und den HRV-Vergleich ein."
+      },
+      "records": {
+        "label": "Bestleistungen und Maximalpuls",
+        "description": "Zählt für Rekorde, Leistungskurve und erkannten Maximalpuls."
+      },
+      "segments": {
+        "label": "Segment-Ranglisten",
+        "description": "Zählt für Ranglisten und persönliche Segmentzeiten."
+      },
+      "places": {
+        "label": "Gipfel und Orte",
+        "description": "Zählt für besuchte Gipfel und Länder."
+      },
+      "heatmap": {
+        "label": "Heatmap",
+        "description": "Zeigt die Strecke auf der Heatmap und zählt sie zur Abdeckung."
+      },
+      "gear": {
+        "label": "Ausrüstungs-Kilometer",
+        "description": "Zählt die Nutzung von Ausrüstung, Bauteilen und Ketten."
+      }
+    },
+    "rule": {
+      "areas": "Bereiche",
+      "counts": "Zählt",
+      "excluded": "Zählt nicht",
+      "required": "Wähle mindestens einen Bereich und lege fest, ob die Aktivität zählt."
     }
   }
 }

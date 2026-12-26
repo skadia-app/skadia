@@ -12,6 +12,7 @@ import {
   operatorLabel,
   TRIGGER_LABEL_KEYS,
 } from '../rule-editor/catalog'
+import { countingAreaLabels, legacyCountingAreas } from '../rule-editor/counting'
 import { effectiveBranches, validGeofence } from '../rule-editor/normalize'
 import { isRecord } from '@/lib/isRecord'
 import { textValue } from './confirmFormat'
@@ -172,6 +173,22 @@ export default function RuleConfirmationPreview({ preview }: { preview: Record<s
     return [label, detail].filter(Boolean).join(' · ')
   }
 
+  function sensitiveAction(item: Record<string, unknown>) {
+    const name = textValue(item.action)
+    const areas = name === 'set_field' && legacyCountingAreas(item.field)
+    const label = actionLabel(areas ? 'set_counting' : name, t)
+    let detail = ''
+    if (areas) {
+      detail = countingAreaLabels(areas, t)
+    } else if (name === 'webhook') {
+      detail = destination(item.url) || unknown
+    } else if (name === 'set_field' && textValue(item.field)) {
+      detail = t(`automationRules.summary.fields.${textValue(item.field)}`, { defaultValue: unknown })
+    }
+    const hidden = item.redacted === true ? t('chatPage.confirm.preview.rule.hidden') : ''
+    return [label, detail, hidden].filter(Boolean).join(' · ')
+  }
+
   function branchPrefix(branch: RuleBranch) {
     return t(
       branch.type === 'if'
@@ -222,26 +239,9 @@ export default function RuleConfirmationPreview({ preview }: { preview: Record<s
           <div>
             <p className="font-semibold">{t('chatPage.confirm.preview.rule.warning')}</p>
             <ul>
-              {warnings.map((item, i) => {
-                const name = textValue(item.action)
-                const detail =
-                  name === 'webhook'
-                    ? destination(item.url) || unknown
-                    : name === 'set_field' && textValue(item.field)
-                      ? t(`automationRules.summary.fields.${textValue(item.field)}`, { defaultValue: unknown })
-                      : ''
-                return (
-                  <li key={i}>
-                    {[
-                      actionLabel(name, t),
-                      detail,
-                      item.redacted === true ? t('chatPage.confirm.preview.rule.hidden') : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </li>
-                )
-              })}
+              {warnings.map((item, i) => (
+                <li key={i}>{sensitiveAction(item)}</li>
+              ))}
             </ul>
           </div>
         </div>

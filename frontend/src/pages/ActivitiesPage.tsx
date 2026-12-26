@@ -131,7 +131,7 @@ function ActivitiesList({ userId }: { userId: string | undefined }) {
           onClose={() => setGroupModalIds(null)}
           onGrouped={parentId => {
             clearSelection()
-            invalidateAfterCountingChange(queryClient)
+            invalidateAfterCountingChange(queryClient, groupModalIds)
             navigate(`/activities/${parentId}`)
           }}
         />

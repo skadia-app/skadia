@@ -4,7 +4,7 @@ import '@testing-library/jest-dom'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { RulePreview } from '../Preview'
-import { applyRules, applySingleRule, dryRunAllRules, dryRunSingleRule } from '@/api/rules'
+import { applyRules, applySingleRule, dryRunAllRules, dryRunSingleRule, type DryRunAllMatch } from '@/api/rules'
 import { fetchTags, type Tag } from '@/api/tags'
 import type { AutomationRule } from '@/api/types'
 import { i18n } from '@/i18n/i18n'
@@ -130,6 +130,111 @@ describe('RulePreview', () => {
     expect(screen.getAllByText('Manually removed')).toHaveLength(count)
     expect(screen.queryByText(/activit(?:y|ies) would be affected/)).not.toBeInTheDocument()
     expect(screen.getByText(summary)).toBeInTheDocument()
+  })
+
+  it.each(['all', 'rule-1'])('shows opposite branches for the same area in preview %s', async selected => {
+    const rule = makeRule({
+      name: 'Load',
+      branches: [
+        {
+          type: 'if',
+          condition_groups: [{ logic: 'and', conditions: [{ field: 'sport_type', op: 'eq', value: 'running' }] }],
+          actions: [{ action: 'set_counting', params: { areas: ['load'], counts: true } }],
+        },
+        {
+          type: 'else',
+          condition_groups: [],
+          actions: [{ action: 'set_counting', params: { areas: ['load'], counts: false } }],
+        },
+      ],
+    })
+    const result = {
+      matches: [true, false].map<DryRunAllMatch>((counts, index) => ({
+        activity_id: `act-${index}`,
+        activity_title: `Activity ${index}`,
+        rules: [{ rule_name: rule.name, action: 'set_counting', area: 'load', counts, suppressed: false }],
+      })),
+      total_matches: 2,
+      truncated: false,
+    }
+    if (selected === 'all') vi.mocked(dryRunAllRules).mockResolvedValueOnce(result)
+    else vi.mocked(dryRunSingleRule).mockResolvedValueOnce(result)
+    renderPreview(selected, [rule])
+    const area = i18n.t('counting.areas.load.label')
+    const hits = await screen.findAllByText(/^Load →/)
+    expect(hits[0]).toHaveTextContent(`${i18n.t('counting.rule.counts')} · ${area}`)
+    expect(hits[1]).toHaveTextContent(`${i18n.t('counting.rule.excluded')} · ${area}`)
+  })
+
+  it('identifies each area in legacy and current effects, including suppressed changes and retractions', async () => {
+    vi.mocked(dryRunAllRules).mockResolvedValueOnce({
+      matches: [
+        {
+          activity_id: 'act-1',
+          activity_title: 'Morning Run',
+          rules: [
+            { rule_name: 'Load', action: 'set_field', area: 'load', suppressed: false },
+            {
+              rule_name: 'Map',
+              action: 'set_counting',
+              area: 'heatmap',
+              counts: true,
+              suppressed: true,
+              reason: 'protected_modifier',
+            },
+            {
+              rule_name: 'Mileage',
+              action: 'set_counting',
+              area: 'gear',
+              counts: true,
+              retracted_field: 'exclude_from_gear',
+              suppressed: false,
+            },
+          ],
+        },
+      ],
+      total_matches: 1,
+      truncated: false,
+      comparison: {
+        added_count: 1,
+        removed_count: 0,
+        changed_count: 0,
+        skipped_count: 0,
+        truncated: false,
+        items: [
+          {
+            activity_id: 'act-1',
+            rule_id: 'rule-1',
+            kind: 'added',
+            before: { status: 'no_match', branch_index: null, effects: [], reasons: [] },
+            after: {
+              status: 'matched',
+              branch_index: null,
+              reasons: [],
+              effects: [
+                {
+                  type: 'action',
+                  action: 'set_field',
+                  target: 'exclude_from_records',
+                  counts: false,
+                  executable: true,
+                },
+              ],
+            },
+          },
+        ],
+      },
+    })
+    renderPreview('all')
+    const action = i18n.t('automationRules.summary.actions.set_counting')
+    expect(await screen.findByText(`Load → ${action} · ${i18n.t('counting.areas.load.label')}`)).toBeInTheDocument()
+    const counts = i18n.t('counting.rule.counts')
+    expect(screen.getByText(/^Map →/)).toHaveTextContent(`${counts} · ${i18n.t('counting.areas.heatmap.label')}`)
+    expect(screen.getByText(/^Map →/)).toHaveTextContent(i18n.t('automationRules.reasons.protected_modifier'))
+    expect(screen.getByText(/^Mileage → Undo/)).toHaveTextContent(`${counts} · ${i18n.t('counting.areas.gear.label')}`)
+    expect(screen.getByRole('article')).toHaveTextContent(
+      `${i18n.t('counting.rule.excluded')} · ${i18n.t('counting.areas.records.label')}`,
+    )
   })
 
   it('names the field reset by a system rule even without a comparison difference', async () => {

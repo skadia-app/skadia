@@ -21,12 +21,53 @@ func TestCountingPreviewAndCommittedState(t *testing.T) {
 		effects[6].Reason != "protected_modifier" || effects[6].hit("rule", nil)["area"] != "heatmap" || !effects[7].Executable {
 		t.Fatalf("effects: %+v", effects)
 	}
+	data, err := json.Marshal(effects)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var comparison []map[string]any
+	if err := json.Unmarshal(data, &comparison); err != nil {
+		t.Fatal(err)
+	}
+	for i, effect := range effects {
+		// The legacy action excludes five areas before the next action includes three.
+		want := i >= len(model.LegacyStatsAreas)
+		hit := effect.hit("rule", nil)
+		if hit["counts"] != want || comparison[i]["counts"] != want {
+			t.Errorf("effect %d: hit = %v, comparison = %v, want counts = %t", i, hit, comparison[i], want)
+		}
+	}
 	for _, w := range rules.ActionWrites(d.Actions) {
 		ApplyOutcomeToRuleState(live, CommittedChangeOutcome{Field: w.Field, Value: w.Value})
 	}
 	if !maps.Equal(preview.values, live.values) || live.values["exclude_from_heatmap"] != true ||
 		live.values["exclude_from_gear"] != false || live.values["exclude_from_load"] != false || live.values["exclude_from_places"] != true {
 		t.Fatalf("preview = %+v, committed = %+v", preview.values, live.values)
+	}
+}
+
+func TestCountingPreviewKeepsOtherOperandsPrivate(t *testing.T) {
+	for _, effect := range []previewEffect{
+		newPreviewEffect("action", "set_field", "is_round_trip", "", true),
+		newPreviewEffect("action", "set_field", "exclude_from_unknown", "", false),
+		newPreviewEffect("action", "set_name", "title", "", "private operand"),
+	} {
+		data, err := json.Marshal(effect)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got map[string]any
+		if err := json.Unmarshal(data, &got); err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]any{"type": "action", "action": effect.Action, "target": effect.Target, "executable": true}
+		if !maps.Equal(got, want) {
+			t.Errorf("comparison = %v, want %v", got, want)
+		}
+		want = map[string]any{"rule_name": "rule", "action": effect.Action, "suppressed": false}
+		if hit := effect.hit("rule", nil); !maps.Equal(hit, want) {
+			t.Errorf("hit = %v, want %v", hit, want)
+		}
 	}
 }
 
@@ -46,9 +87,9 @@ func TestCountingSystemRetraction(t *testing.T) {
 			t.Fatalf("retraction for %v = %+v, %v", tc.params, write, ok)
 		}
 		for _, change := range write.Fields() {
-			effect := previewEffect{Type: "retraction", Action: tc.action, Target: change.Field, Executable: true}
+			effect := newPreviewEffect("retraction", tc.action, change.Field, "", change.Value)
 			hit := effect.hit("rule", nil)
-			if hit["retracted_field"] != change.Field || hit["area"] == nil {
+			if hit["retracted_field"] != change.Field || hit["area"] == nil || hit["counts"] != true {
 				t.Errorf("missing retraction details: %+v", hit)
 			}
 			if change.Value != false {

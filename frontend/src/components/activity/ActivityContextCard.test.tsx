@@ -90,8 +90,6 @@ function activity(): Activity {
     garmin_activity_id: '123',
     strava_activity_id: '456',
     komoot_tour_id: '789',
-    exclude_from_heatmap: false,
-    exclude_from_stats: false,
     weather_readings: [],
   } as unknown as Activity
 }

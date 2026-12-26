@@ -2,23 +2,27 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { setActivityDetail } from '@/lib/activityDetailCache'
-import { invalidateAfterCountingEdit } from '@/lib/countingInvalidation'
+import { invalidateAfterCountingChange, invalidateAfterCountingEdit } from '@/lib/countingInvalidation'
 import { invalidateAfterTagAssignment } from '@/lib/tagInvalidation'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { Loader2, Pencil, Save, X } from 'lucide-react'
 import { fetchActivity, fetchActivityStreams, updateActivity } from '@/api/activities'
+import { ApiError } from '@/api/client'
 import { assignActivitiesToTag, createTag, fetchTags, unassignActivitiesFromTag, type Tag } from '@/api/tags'
 import type { Activity } from '@/api/types'
 import { ModalShell } from '@/components/ui/ModalShell'
 import Toggle from '@/components/Toggle'
 import GroupTagBadges from './GroupTagBadges'
+import { CountingControls } from './CountingControls'
 import SportTuplePicker from './SportTuplePicker'
 import ActivityQuickEditMiniMap, { trackCoordsFromStreams } from './ActivityQuickEditMiniMap'
 import {
   activityQuickEditDraftFromActivity,
   buildActivityQuickEditPatch,
   diffQuickEditTags,
+  quickEditPatchObserved,
+  rebaseQuickEditDraft,
   quickEditTagDraftAfterModifier,
   quickEditTagDraftAfterToggle,
   quickEditModifierSelected,
@@ -26,6 +30,7 @@ import {
   quickEditTagSuggestions,
   quickEditSyncedModifierForTag,
   type ActivityQuickEditDraft,
+  type ActivityQuickEditPatch,
   type QuickEditTagInput,
 } from './quickEdit'
 import { formatDuration } from '@/lib/utils'
@@ -52,8 +57,15 @@ const FEEL_OPTIONS = ['😫', '😕', '😐', '🙂', '😄'] as const
 
 const FALLBACK_TAG_COLORS = ['#F97316', '#3B82F6', '#22C55E', '#A855F7', '#F43F5E', '#06B6D4']
 
-function hasPatchValues(patch: Record<string, unknown>): boolean {
-  return Object.keys(patch).length > 0
+function shouldPatch(patch: ActivityQuickEditPatch, syncPending: boolean, savedTags: boolean): boolean {
+  // An empty PATCH retries file synchronization after a partial save.
+  // A tag change has already sent that request.
+  return Object.keys(patch).length > 0 || (syncPending && !savedTags)
+}
+
+function patchMayHaveApplied(err: unknown, attempted?: ActivityQuickEditPatch): boolean {
+  // The file refresh can fail after the database write. A rejection alone does not confirm a change.
+  return attempted !== undefined && !(err instanceof ApiError && err.status < 500)
 }
 
 function currentLanguage(language: string): SupportedLanguage {
@@ -99,17 +111,19 @@ export default function ActivityQuickEditModal({
   const language = currentLanguage(i18n.language)
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const [draft, setDraft] = useState<ActivityQuickEditDraft>(() => activityQuickEditDraftFromActivity(activity))
+  const [edits, setEdits] = useState<{ base: ActivityQuickEditDraft; draft: ActivityQuickEditDraft } | null>(null)
   const [tagSearch, setTagSearch] = useState('')
   const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [draftDirty, setDraftDirty] = useState(false)
+  const [error, setError] = useState<{ message: string; partial: boolean } | null>(null)
+  const [needsReload, setNeedsReload] = useState(false)
+  const [syncPending, setSyncPending] = useState(false)
   const [privacyDetailsOpen, setPrivacyDetailsOpen] = useState(false)
 
   useEffect(() => {
     if (open) {
-      setDraft(activityQuickEditDraftFromActivity(activity))
-      setDraftDirty(false)
+      setEdits(null)
+      setNeedsReload(false)
+      setSyncPending(false)
       setTagSearch('')
       setError(null)
       setPrivacyDetailsOpen(false)
@@ -131,11 +145,8 @@ export default function ActivityQuickEditModal({
     enabled: open,
   })
 
-  useEffect(() => {
-    if (open && fullActivity && !draftDirty) {
-      setDraft(activityQuickEditDraftFromActivity(fullActivity, allTags))
-    }
-  }, [allTags, draftDirty, fullActivity, open])
+  const base = useMemo(() => activityQuickEditDraftFromActivity(baseActivity, allTags), [baseActivity, allTags])
+  const draft = useMemo(() => (edits ? rebaseQuickEditDraft(edits.base, edits.draft, base) : base), [base, edits])
 
   const { data: streams = [], isLoading: streamsLoading } = useQuery({
     queryKey: ['activity-streams', activity.id],
@@ -163,26 +174,19 @@ export default function ActivityQuickEditModal({
   }
 
   function patchDraft(patch: Partial<ActivityQuickEditDraft>) {
-    setDraftDirty(true)
-    setDraft(prev => ({ ...prev, ...patch }))
+    setEdits({ base, draft: { ...draft, ...patch } })
   }
 
   function toggleTag(tag: QuickEditTagInput, selected: boolean) {
-    setDraftDirty(true)
-    setDraft(prev => quickEditTagDraftAfterToggle(prev, tag, selected, allTags))
+    setEdits({ base, draft: quickEditTagDraftAfterToggle(draft, tag, selected, allTags) })
   }
 
   function toggleModifier(modifier: SportModifierKey, selected: boolean) {
-    setDraftDirty(true)
-    setDraft(prev => quickEditTagDraftAfterModifier(prev, modifier, selected, allTags))
+    setEdits({ base, draft: quickEditTagDraftAfterModifier(draft, modifier, selected, allTags) })
   }
 
   function toggleDataVisibility(key: keyof ActivityQuickEditDraft['dataVisibility']) {
-    setDraftDirty(true)
-    setDraft(prev => ({
-      ...prev,
-      dataVisibility: { ...prev.dataVisibility, [key]: !prev.dataVisibility[key] },
-    }))
+    patchDraft({ dataVisibility: { ...draft.dataVisibility, [key]: !draft.dataVisibility[key] } })
   }
 
   function tagStyle(tagName: string, index: number) {
@@ -230,57 +234,80 @@ export default function ActivityQuickEditModal({
     return updated
   }
 
+  async function reloadDetail() {
+    await queryClient.cancelQueries({ queryKey: ['activity', activity.id], exact: true })
+    const current = await fetchActivity(activity.id)
+    setActivityDetail(queryClient, activity.id, current)
+    setNeedsReload(false)
+    return current
+  }
+
+  function invalidateSavedChanges(before: Activity, current: Activity, savedTags: boolean) {
+    if (savedTags) invalidateAfterTagAssignment(queryClient, activity.id)
+    invalidateAfterCountingEdit(queryClient, before, current)
+  }
+
+  function invalidateUnconfirmedChanges(savedTags: boolean, attempted?: ActivityQuickEditPatch) {
+    if (savedTags) invalidateAfterTagAssignment(queryClient)
+    if (attempted?.counting || attempted?.visibility || attempted?.is_virtual != null) {
+      invalidateAfterCountingChange(queryClient)
+    }
+    queryClient.invalidateQueries({ queryKey: ['activity', activity.id] })
+  }
+
+  async function recoverFailedSave(
+    err: unknown,
+    before: Activity,
+    savedTags: boolean,
+    attempted?: ActivityQuickEditPatch,
+  ) {
+    let partial = savedTags || !!error?.partial
+    if (!savedTags && !patchMayHaveApplied(err, attempted)) return partial
+    setSyncPending(true)
+    try {
+      const current = await reloadDetail()
+      invalidateSavedChanges(before, current, savedTags)
+      if (attempted && quickEditPatchObserved(attempted, current)) partial = true
+      if (partial) setEdits(null)
+    } catch {
+      setNeedsReload(true)
+      invalidateUnconfirmedChanges(savedTags, attempted)
+    }
+    queryClient.invalidateQueries({ queryKey: ['activities'] })
+    return partial
+  }
+
   async function handleSave() {
     setSaving(true)
     setError(null)
-    let savedAny = false
     let savedTags = false
+    let attempted: ActivityQuickEditPatch | undefined
+    let before = baseActivity
     try {
-      const patch = buildActivityQuickEditPatch(baseActivity, draft)
+      // If the previous write and its read-back both failed, never compare a retry with a stale detail.
+      if (needsReload) before = await reloadDetail()
+      const pending = needsReload
+        ? rebaseQuickEditDraft(base, draft, activityQuickEditDraftFromActivity(before, allTags))
+        : draft
+      const patch = buildActivityQuickEditPatch(before, pending)
       const knownTags: Tag[] =
         allTags ?? (await queryClient.fetchQuery<Tag[]>({ queryKey: ['tags'], queryFn: fetchTags }))
-      let updated = await syncTagDiffs(
-        baseActivity.tags ?? [],
-        draft.tags,
-        baseActivity,
-        knownTags,
-        draft.tagIds,
-        () => {
-          savedAny = true
-          savedTags = true
-        },
-      )
-      if (hasPatchValues(patch)) {
+      let updated = await syncTagDiffs(before.tags ?? [], pending.tags, before, knownTags, pending.tagIds, () => {
+        savedTags = true
+      })
+      if (shouldPatch(patch, syncPending, savedTags)) {
+        attempted = patch
         updated = await updateActivity(activity.id, patch)
-        savedAny = true
       }
       setActivityDetail(queryClient, activity.id, updated)
-      if (savedTags) invalidateAfterTagAssignment(queryClient, activity.id)
-      invalidateAfterCountingEdit(queryClient, baseActivity, updated)
+      invalidateSavedChanges(before, updated, savedTags)
       queryClient.invalidateQueries({ queryKey: ['activities'] })
       queryClient.invalidateQueries({ queryKey: ['activity', activity.id] })
       onSaved(updated)
       onClose()
     } catch (err) {
-      if (savedAny) {
-        try {
-          const current = await fetchActivity(activity.id)
-          setActivityDetail(queryClient, activity.id, current)
-          if (savedTags) invalidateAfterTagAssignment(queryClient, activity.id)
-          invalidateAfterCountingEdit(queryClient, baseActivity, current)
-          queryClient.invalidateQueries({ queryKey: ['activities'] })
-          setDraft(activityQuickEditDraftFromActivity(current, allTags))
-          setDraftDirty(false)
-          onSaved(current)
-        } catch {
-          if (savedTags) invalidateAfterTagAssignment(queryClient)
-          queryClient.invalidateQueries({ queryKey: ['activities'] })
-          queryClient.invalidateQueries({ queryKey: ['activity', activity.id] })
-        }
-        setError(t('activityQuickEdit.errors.partialSave'))
-      } else {
-        setError(err instanceof Error ? err.message : t('activityQuickEdit.errors.saveFailed'))
-      }
+      const partial = await recoverFailedSave(err, before, savedTags, attempted)
+      setError({ partial, message: err instanceof Error ? err.message : t('activityQuickEdit.errors.saveFailed') })
     } finally {
       setSaving(false)
     }
@@ -458,30 +485,16 @@ export default function ActivityQuickEditModal({
               )}
             </QuickEditSection>
 
-            <QuickEditSection title={t('activityQuickEdit.sections.statistics')}>
-              <div className="grid gap-2 md:grid-cols-2">
-                {(
-                  [
-                    ['excludeFromHeatmap', t('activityQuickEdit.statistics.excludeFromHeatmap')],
-                    ['excludeFromStats', t('activityQuickEdit.statistics.excludeFromStats')],
-                  ] as const
-                ).map(([key, label]) => (
-                  <ToggleRow key={key} label={label}>
-                    <Toggle
-                      checked={
-                        key === 'excludeFromHeatmap' && quickEditModifierSelected(draft, 'is_virtual')
-                          ? true
-                          : draft[key]
-                      }
-                      onChange={checked => patchDraft({ [key]: checked })}
-                      size="sm"
-                      disabled={key === 'excludeFromHeatmap' && quickEditModifierSelected(draft, 'is_virtual')}
-                      aria-label={label}
-                    />
-                  </ToggleRow>
-                ))}
-              </div>
-            </QuickEditSection>
+            {baseActivity.counting && (
+              <QuickEditSection title={t('counting.title')}>
+                <CountingControls
+                  activity={baseActivity}
+                  isVirtual={quickEditModifierSelected(draft, 'is_virtual')}
+                  changes={draft.counting}
+                  onChange={counting => patchDraft({ counting })}
+                />
+              </QuickEditSection>
+            )}
 
             <div>
               <span className="mb-1 block text-xs font-medium text-neutral-500 dark:text-neutral-400">
@@ -730,7 +743,8 @@ export default function ActivityQuickEditModal({
 
         {error && (
           <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">
-            {error}
+            {error.partial && <p>{t('activityQuickEdit.errors.partialSave')}</p>}
+            <p>{error.message}</p>
           </div>
         )}
 
