@@ -189,10 +189,8 @@ func (db *DB) FindFusionCandidates(ctx context.Context, userID string, activityI
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
-// fusionPairInOneGroupSQL is the condition for the two activities of the
-// candidate fc to belong to the same recording group. Nothing is left to decide
-// for such a pair.
-const fusionPairInOneGroupSQL = `EXISTS (
+// openFusionPairSQL selects candidates still awaiting a decision.
+const openFusionPairSQL = `fc.dismissed_at IS NULL AND NOT EXISTS (
 	SELECT 1 FROM recording_group_members ga
 	JOIN recording_group_members gb ON gb.group_id = ga.group_id
 	WHERE ga.activity_id = fc.activity_id_a AND gb.activity_id = fc.activity_id_b)`
@@ -328,16 +326,17 @@ func (db *DB) GetMultisportChildIDs(ctx context.Context, activityIDs []string) (
 	return ungroupableActivityIDs(ctx, db.Pool, activityIDs)
 }
 
+// A standalone recording cannot join a group if it has a parent or is
+// the source of a fusion. An existing group can already contain sources.
+var ungroupableActivitySQL = `(a.parent_id IS NOT NULL OR NOT (` + NotFusionSourceSQL("a") + `))`
+
 // ungroupableActivityIDs implements GetMultisportChildIDs on q.
 func ungroupableActivityIDs(ctx context.Context, q Querier, activityIDs []string) (map[string]bool, error) {
 	if len(activityIDs) == 0 {
 		return map[string]bool{}, nil
 	}
 	rows, err := q.Query(ctx,
-		`SELECT a.id FROM activities a WHERE a.id = ANY($1) AND (
-		    a.parent_id IS NOT NULL
-		    OR EXISTS (SELECT 1 FROM activity_fusion_memberships m WHERE m.source_id = a.id)
-		)`,
+		`SELECT a.id FROM activities a WHERE a.id = ANY($1) AND `+ungroupableActivitySQL,
 		activityIDs,
 	)
 	if err != nil {
@@ -413,8 +412,7 @@ func (db *DB) GetCachedFusionCandidates(ctx context.Context, userID string, limi
 		JOIN activities a2 ON a2.id = fc.activity_id_b
 		LEFT JOIN recording_group_members rgm_a ON rgm_a.activity_id = fc.activity_id_a
 		LEFT JOIN recording_group_members rgm_b ON rgm_b.activity_id = fc.activity_id_b
-		WHERE fc.user_id = $1 AND fc.dismissed_at IS NULL
-		AND NOT `+fusionPairInOneGroupSQL+`
+		WHERE fc.user_id = $1 AND `+openFusionPairSQL+`
 		ORDER BY fc.overlap_percent DESC, GREATEST(a1.started_at, a2.started_at) DESC,
 			fc.activity_id_a, fc.activity_id_b
 		LIMIT $2`,

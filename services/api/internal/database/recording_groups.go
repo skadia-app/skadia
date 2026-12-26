@@ -220,7 +220,7 @@ func (db *DB) GetRecordingGroup(ctx context.Context, groupID string) (*Recording
 		`SELECT id, user_id, primary_activity_id, sport_type, sub_type, is_electric, is_indoor, is_virtual, created_at, confirmed, primary_choice
 		 FROM recording_groups WHERE id = $1`,
 		groupID,
-	).Scan(&g.ID, &g.UserID, &g.PrimaryActivityID, &g.SportType, &g.SubType, &g.IsElectric, &g.IsIndoor, &g.IsVirtual, &g.CreatedAt, &g.Confirmed, &g.PrimaryChoice)
+	).Scan(recordingGroupDest(&g)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -240,7 +240,7 @@ func (db *DB) GetRecordingGroupForActivity(ctx context.Context, activityID strin
 		 JOIN recording_group_members rgm ON rgm.group_id = rg.id
 		 WHERE rgm.activity_id = $1`,
 		activityID,
-	).Scan(&g.ID, &g.UserID, &g.PrimaryActivityID, &g.SportType, &g.SubType, &g.IsElectric, &g.IsIndoor, &g.IsVirtual, &g.CreatedAt, &g.Confirmed, &g.PrimaryChoice)
+	).Scan(recordingGroupDest(&g)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -274,7 +274,7 @@ func (db *DB) GetRecordingGroupsForActivities(ctx context.Context, activityIDs [
 	for rows.Next() {
 		var actID string
 		var g RecordingGroup
-		if err := rows.Scan(&actID, &g.ID, &g.UserID, &g.PrimaryActivityID, &g.SportType, &g.SubType, &g.IsElectric, &g.IsIndoor, &g.IsVirtual, &g.CreatedAt, &g.Confirmed, &g.PrimaryChoice); err != nil {
+		if err := rows.Scan(append([]any{&actID}, recordingGroupDest(&g)...)...); err != nil {
 			return nil, fmt.Errorf("scan recording group for activity: %w", err)
 		}
 		result[actID] = &g
@@ -283,6 +283,23 @@ func (db *DB) GetRecordingGroupsForActivities(ctx context.Context, activityIDs [
 		return nil, fmt.Errorf("iterate recording groups for activities: %w", err)
 	}
 	return result, nil
+}
+
+func recordingGroupDest(g *RecordingGroup) []any {
+	return []any{
+		&g.ID, &g.UserID, &g.PrimaryActivityID, &g.SportType, &g.SubType,
+		&g.IsElectric, &g.IsIndoor, &g.IsVirtual, &g.CreatedAt, &g.Confirmed, &g.PrimaryChoice,
+	}
+}
+
+func recordingMemberDest(m *RecordingGroupMemberDetail) []any {
+	return []any{
+		&m.ActivityID, &m.IsFused, &m.FusionSourceCount, &m.IsPrimary,
+		&m.Title, &m.DisplayTitle, &m.TitleAuto, &m.TitleIsManual, &m.StartedAt, &m.SportType, &m.SubType,
+		&m.IsElectric, &m.IsIndoor, &m.IsVirtual,
+		&m.SourceDevice, &m.Source, &m.RecordingDeviceName, &m.OriginalFileFormat, &m.DistanceM, &m.ElapsedTimeS, &m.TimerTimeS,
+		&m.FieldRichness, &m.HasGPS, &m.ElevationGainM, &m.ElevationLossM,
+	}
 }
 
 func recordingMemberActivityColumns() string {
@@ -354,14 +371,8 @@ func (db *DB) GetRecordingGroupsForUser(ctx context.Context, userID string, limi
 			g      RecordingGroup
 			member RecordingGroupMemberDetail
 		)
-		if err := rows.Scan(
-			&g.ID, &g.UserID, &g.PrimaryActivityID, &g.SportType, &g.SubType, &g.IsElectric, &g.IsIndoor, &g.IsVirtual, &g.CreatedAt, &g.Confirmed, &g.PrimaryChoice,
-			&member.ActivityID, &member.IsFused, &member.FusionSourceCount, &member.IsPrimary,
-			&member.Title, &member.DisplayTitle, &member.TitleAuto, &member.TitleIsManual, &member.StartedAt, &member.SportType, &member.SubType,
-			&member.IsElectric, &member.IsIndoor, &member.IsVirtual,
-			&member.SourceDevice, &member.Source, &member.RecordingDeviceName, &member.OriginalFileFormat, &member.DistanceM, &member.ElapsedTimeS, &member.TimerTimeS,
-			&member.FieldRichness, &member.HasGPS, &member.ElevationGainM, &member.ElevationLossM,
-		); err != nil {
+		dest := append(recordingGroupDest(&g), recordingMemberDest(&member)...)
+		if err := rows.Scan(dest...); err != nil {
 			return nil, fmt.Errorf("scan recording group row: %w", err)
 		}
 
@@ -852,13 +863,7 @@ func (db *DB) GetRecordingGroupMembers(ctx context.Context, groupID string) ([]R
 	result := make([]RecordingGroupMemberDetail, 0)
 	for rows.Next() {
 		var m RecordingGroupMemberDetail
-		if err := rows.Scan(
-			&m.ActivityID, &m.IsFused, &m.FusionSourceCount, &m.IsPrimary,
-			&m.Title, &m.DisplayTitle, &m.TitleAuto, &m.TitleIsManual, &m.StartedAt, &m.SportType, &m.SubType,
-			&m.IsElectric, &m.IsIndoor, &m.IsVirtual,
-			&m.SourceDevice, &m.Source, &m.RecordingDeviceName, &m.OriginalFileFormat, &m.DistanceM, &m.ElapsedTimeS, &m.TimerTimeS,
-			&m.FieldRichness, &m.HasGPS, &m.ElevationGainM, &m.ElevationLossM,
-		); err != nil {
+		if err := rows.Scan(recordingMemberDest(&m)...); err != nil {
 			return nil, fmt.Errorf("scan recording group member: %w", err)
 		}
 		result = append(result, m)

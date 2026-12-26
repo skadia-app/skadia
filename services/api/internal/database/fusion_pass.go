@@ -681,7 +681,7 @@ func (db *DB) AnnounceNewFusionCandidates(ctx context.Context, userID string, no
 					WHERE user_id = $1 AND NOT announced
 					FOR UPDATE SKIP LOCKED
 				))
-				RETURNING dismissed_at IS NULL AND NOT `+fusionPairInOneGroupSQL+` AS shown
+				RETURNING `+openFusionPairSQL+` AS shown
 			)
 			SELECT count(*) FROM taken WHERE shown`, userID).Scan(&n); err != nil {
 			return fmt.Errorf("count new fusion candidates: %w", err)
