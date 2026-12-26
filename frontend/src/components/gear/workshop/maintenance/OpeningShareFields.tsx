@@ -5,7 +5,7 @@ import { isWholeMetric, metricInput } from '@/lib/gearUsageMetrics'
 import type { UnitSystem } from '@/lib/units'
 import { NumberField } from '../NumberField'
 import { compareChangeInstants } from '../changeTimeValue'
-import { misfittingShare } from '../openingShare'
+import { validShare } from '../openingShare'
 import { targetKey } from '../rows'
 import { fieldClass, inputClass, mutedClass } from '../controls'
 import type { CareChange, CareRow } from './types'
@@ -61,10 +61,11 @@ export function openingShares({ row, conditions, since, units, operations }: Sha
 
 type Shares = ReturnType<typeof openingShares>
 
+/** A recorded share that later entries contradict must not block a change of another one. */
 export function validShares(shares: Shares) {
   return shares.every(
-    ({ metric, value, opening }) =>
-      value === undefined || !misfittingShare({ [metric]: value }, { [metric]: opening.value }),
+    ({ metric, value, recorded, opening }) =>
+      value === undefined || value === recorded || validShare(metric, value, opening.value),
   )
 }
 
@@ -118,7 +119,7 @@ export function OpeningShareFields({
         {t('workshop.care.opening.title')}
       </summary>
       <p className={mutedClass}>{t('workshop.care.opening.help')}</p>
-      {shares.map(({ metric, opening, text }) => {
+      {shares.map(({ metric, opening, recorded, text }) => {
         const { unit, text: fieldText } = metricInput(metric, units)
         return (
           <label key={metric} className={fieldClass}>
@@ -128,7 +129,7 @@ export function OpeningShareFields({
             <NumberField
               className={inputClass}
               whole={isWholeMetric(metric)}
-              max={Number(fieldText(opening.value))}
+              max={Number(fieldText(Math.max(opening.value, recorded ?? 0)))}
               value={text}
               onChange={value => onChange(metric, value)}
             />

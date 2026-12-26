@@ -342,10 +342,15 @@ func (p *Projection) settlePlaces(recorded []Operation, effects map[string]Effec
 	})
 }
 
-// CheckShares refuses entries about to be saved that leave a share above the
-// opening it is a part of. A counter with such a share contradicts itself. The
-// error names the share, also when only its opening is corrected.
-func (p Projection) CheckShares(added []Operation) error {
+// CheckShares checks only shares whose value or effective opening changes for
+// a metric. Corrections restate the whole entry, including any older
+// discrepancies, and cancelling an opening can bring back an earlier one.
+func (p Projection) CheckShares(before Projection, added []Operation, usage UsageIndex) error {
+	if len(p.shares) == 0 || !slices.ContainsFunc(added, func(op Operation) bool {
+		return op.Kind == "share" || op.Kind == "opening" || op.Kind == "cancel"
+	}) {
+		return nil
+	}
 	for _, share := range p.Operations {
 		if share.Kind != "share" {
 			continue
@@ -354,14 +359,15 @@ func (p Projection) CheckShares(added []Operation) error {
 		for _, m := range slices.Sorted(maps.Keys(e.Balances)) {
 			opening, value := p.Openings[target][m], e.Balances[m]
 			kept, ok := p.Confirmed(target, e.Since)[m]
-			if !ok || kept != value || value <= opening.Value {
+			if !ok || kept != value {
 				continue
 			}
-			if slices.ContainsFunc(added, func(op Operation) bool {
-				_, states := p.journal.effects[op.ID].Balances[m]
-				return op.ID == share.ID || op.Kind == "opening" && states && p.holder(op.Target) == target
-			}) {
-				return &DependentOperationError{OperationID: share.ID, Reason: fmt.Sprintf("share for %s on %s exceeds its opening", m, target.ID)}
+			previous, existed := before.Confirmed(target, e.Since)[m]
+			if existed && previous == value && sameOpening(before.Openings[target][m], opening) {
+				continue
+			}
+			if usage.coveredUsage(opening, m, e.Since, &value).conflict {
+				return &DependentOperationError{OperationID: share.ID, Reason: fmt.Sprintf("share for %s on %s conflicts with its opening or recorded usage", m, target.ID)}
 			}
 		}
 	}

@@ -170,17 +170,20 @@ func (x UsageIndex) Counters(q CounterQuery) (map[Metric]Counter, error) {
 			e.add(u.Reading(metric), u.Provisional)
 		}
 	}
-	untimed := x.untimed(q)
 	unproven := false
 	out := make(map[Metric]Counter, len(usageMetrics)+1)
 	for i, metric := range usageMetrics {
 		c := totals[i]
-		c.resolve(q.Mode, q.End, q.gap(metric) || q.Mode == Period && untimed[metric])
+		var covered openingUsage
+		if q.opened(metric) {
+			covered = x.coveredUsage(q.Openings[metric], metric, q.Start, c.Confirmed)
+		}
+		c.resolve(q.Mode, q.End, q.gap(metric) || q.Mode == Period && covered.untimed, covered)
 		if !validAmount(c.Value) || !validAmount(c.Minimum) {
 			return nil, fmt.Errorf("overflow in %s counter", metric)
 		}
 		// A confirmed share says how much of the balance the interval holds.
-		unproven = unproven || untimed[metric] && (c.Source != FromConfirmation || c.Unattributed > 0)
+		unproven = unproven || covered.untimed && (c.Source != FromConfirmation || c.Unattributed > 0)
 		out[metric] = c
 	}
 	if unproven {
@@ -205,28 +208,100 @@ func (q CounterQuery) opened(metric Metric) bool {
 	return ok && q.Start.Before(opening.At)
 }
 
-// untimed marks the metrics of an interval that begins before an opening whose
-// balance exceeds the uses known until then. Any part of the excess can lie
-// in the interval, wherever the target was at that time.
-func (x UsageIndex) untimed(q CounterQuery) map[Metric]bool {
-	var out map[Metric]bool
-	for _, metric := range usageMetrics {
-		if !q.opened(metric) {
+// openingUsage includes the whole target, even when the displayed counter
+// selects a particular gear or position. A share splits this same balance.
+type openingUsage struct {
+	untimed  bool // Any excess may belong to a period beginning before the opening.
+	conflict bool
+	credit   float64
+}
+
+func (x UsageIndex) coveredUsage(opening Opening, metric Metric, since time.Time, share *float64) openingUsage {
+	var total, earlier, within Evidence
+	for u := range x.Uses(CounterQuery{Target: opening.Target, End: opening.At}) {
+		r := u.Reading(metric)
+		total.add(r, u.Provisional)
+		if share == nil {
 			continue
 		}
-		opening := q.Openings[metric]
-		var known Evidence
-		for u := range x.Uses(CounterQuery{Target: q.Target, End: opening.At}) {
-			known.add(u.Reading(metric), u.Provisional)
-		}
-		if opening.Value > known.Value && !sameLegacyTotal(opening.Value, known.Value) {
-			if out == nil {
-				out = map[Metric]bool{}
-			}
-			out[metric] = true
+		if u.StartedAt.Before(since) {
+			earlier.add(r, u.Provisional)
+		} else {
+			within.add(r, u.Provisional)
 		}
 	}
-	return out
+	usage := openingUsage{
+		untimed: opening.Value > total.Value && !sameCounterAmount(metric, opening.Value, total.Value),
+		credit:  opening.Value,
+	}
+	if share != nil {
+		usage.credit, usage.conflict = checkedShare(metric, *share, opening.Value, earlier.Minimum, within.Minimum)
+	} else if total.Value > opening.Value {
+		usage.conflict = !sameCounterAmount(metric, opening.Value, total.Value)
+		if !usage.conflict {
+			usage.credit = total.Value
+		}
+	}
+	return usage
+}
+
+// Compare the residual to zero so the legacy roundoff allowance stays at
+// one millionth of a base unit instead of growing with a lifetime total.
+func sameCounterAmount(metric Metric, a, b float64) bool {
+	return a == b || !metric.Whole() && sameLegacyTotal(0, a-b)
+}
+
+// Missing and provisional readings cannot disprove either amount. A field
+// rounded to a proven boundary credits that boundary, never less than the
+// evidence or more than the remaining balance.
+func checkedShare(metric Metric, share, balance, earlier, within float64) (float64, bool) {
+	remaining := balance - earlier
+	if metric.Whole() {
+		return share, share < within || share > remaining
+	}
+	if remaining < within && !sameCounterAmount(metric, remaining, within) {
+		return 0, true
+	}
+	boundary := max(within, min(share, remaining))
+	if sameCounterAmount(metric, share, boundary) || displayedBoundary(metric, share, boundary) {
+		return boundary, false
+	}
+	return 0, true
+}
+
+// The journal stores base units without the input unit. Accept only the
+// actual round trip of a boundary through a supported field, not arbitrary
+// nearby values. Keep in sync with metricInput and misfittingShare.
+func displayedBoundary(metric Metric, share, boundary float64) bool {
+	matches := func(display float64, toBase func(float64) float64) bool {
+		if display <= 0 {
+			return false
+		}
+		// Three decimals, or three significant digits below 0.1. Round
+		// the original float, including halfway cases, as the field does.
+		scale := 1000.
+		if display < 0.1 {
+			scale = math.Pow10(2 - int(math.Floor(math.Log10(display))))
+		}
+		n := math.Floor(display * scale)
+		if math.FMA(display, scale, -n) >= 0.5 {
+			n++
+		}
+		return sameCounterAmount(metric, share, toBase(n/scale))
+	}
+	inUnits := func(unit float64) bool {
+		return matches(boundary/unit, func(v float64) float64 { return v * unit })
+	}
+	switch metric {
+	case DistanceM:
+		return inUnits(1000) || inUnits(1609.344)
+	case MovingTimeS, ElapsedTimeS:
+		return inUnits(3600)
+	case ElevationGainM, ElevationLossM:
+		const feetPerMeter = 3.280839895
+		return inUnits(1) || matches(boundary*feetPerMeter, func(v float64) float64 { return v / feetPerMeter })
+	}
+	return false
 }
 
 // useDays counts the local dates with at least one use. A balance carries
@@ -248,7 +323,7 @@ func (x UsageIndex) useDays(q CounterQuery, gap bool) Counter {
 		}
 	}
 	c.After.Provisional = c.After.Minimum < c.After.Value
-	c.resolve(q.Mode, q.End, gap)
+	c.resolve(q.Mode, q.End, gap, openingUsage{})
 	return c
 }
 
@@ -267,7 +342,7 @@ func (e *Evidence) add(r Reading, provisional bool) {
 	}
 }
 
-func (c *Counter) resolve(mode CounterMode, end time.Time, gap bool) {
+func (c *Counter) resolve(mode CounterMode, end time.Time, gap bool, covered openingUsage) {
 	c.Source = FromActivities
 	c.Value = c.Before.Value + c.After.Value
 	c.Minimum = c.Before.Minimum + c.After.Minimum
@@ -281,15 +356,15 @@ func (c *Counter) resolve(mode CounterMode, end time.Time, gap bool) {
 		case mode == Lifetime:
 			c.Source = FromOpening
 			c.Estimated = c.Opening.Estimated
-			c.Conflict = c.Conflict || c.Before.Value > c.Opening.Value
-			c.credit(c.Opening.Value)
+			c.Conflict = c.Conflict || covered.conflict
+			c.credit(covered.credit)
 		case c.Confirmed == nil:
 			gap = true
-		case c.Before.Value > *c.Confirmed || *c.Confirmed > c.Opening.Value:
+		case covered.conflict:
 			c.Conflict = true
 		default:
 			c.Source = FromConfirmation
-			c.credit(*c.Confirmed)
+			c.credit(covered.credit)
 		}
 	}
 	c.qualify(gap)
