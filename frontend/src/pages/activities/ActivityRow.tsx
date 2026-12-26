@@ -162,6 +162,7 @@ export function ActivityRow({
                 onExpand?.(activity.id)
               }}
               className="text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 cursor-pointer transition-colors shrink-0"
+              aria-expanded={!!isExpanded}
               title={t('activities.row.showDisciplines')}
             >
               <svg

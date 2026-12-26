@@ -104,6 +104,20 @@ describe('activity discipline rows', () => {
     },
   )
 
+  it('exposes whether the disciplines are expanded to assistive technology', async () => {
+    render(
+      <MemoryRouter>
+        <Table />
+      </MemoryRouter>,
+    )
+    const toggle = screen.getByTitle(i18n.t('activities.row.showDisciplines'))
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await act(async () => fireEvent.click(toggle))
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  })
+
   it('keeps one pending discipline request when a row is quickly collapsed and reopened', async () => {
     let finish: (response: Response) => void = () => {}
     fetchMock.mockImplementationOnce(
