@@ -334,16 +334,22 @@ func executeComparePeriods(ctx context.Context, deps *Deps, userID string, raw j
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, fmt.Errorf("decode compare_periods args: %w", err)
 	}
-	p1, err := queryPeriodStats(ctx, deps, userID, args.Period1Start, args.Period1End, args)
+	first, err := parseActivityDates(args.Period1Start, args.Period1End, "period1_start", "period1_end", true)
 	if err != nil {
 		return nil, err
 	}
-	p2, err := queryPeriodStats(ctx, deps, userID, args.Period2Start, args.Period2End, args)
+	second, err := parseActivityDates(args.Period2Start, args.Period2End, "period2_start", "period2_end", true)
 	if err != nil {
 		return nil, err
 	}
-	p1["range"] = args.Period1Start + " - " + args.Period1End
-	p2["range"] = args.Period2Start + " - " + args.Period2End
+	p1, err := queryPeriodStats(ctx, deps, userID, first, args)
+	if err != nil {
+		return nil, err
+	}
+	p2, err := queryPeriodStats(ctx, deps, userID, second, args)
+	if err != nil {
+		return nil, err
+	}
 	return map[string]any{"period1": p1, "period2": p2}, nil
 }
 
@@ -445,8 +451,8 @@ func buildActivityDetailSQL(userID string, args getActivityDetailArgs) (string, 
 	return sql, []any{userID, activityID, enrichment.WeatherConditionLabels()}, nil
 }
 
-func queryPeriodStats(ctx context.Context, deps *Deps, userID, start, end string, args comparePeriodsArgs) (map[string]any, error) {
-	sql, params, err := buildComparePeriodSQL(userID, start, end, args)
+func queryPeriodStats(ctx context.Context, deps *Deps, userID string, period activityDates, args comparePeriodsArgs) (map[string]any, error) {
+	sql, params, err := buildComparePeriodSQL(userID, period, args)
 	if err != nil {
 		return nil, err
 	}
@@ -457,6 +463,7 @@ func queryPeriodStats(ctx context.Context, deps *Deps, userID, start, end string
 	if len(rows) == 0 {
 		return map[string]any{}, nil
 	}
+	rows[0]["range"] = period.start.Format(time.DateOnly) + " - " + period.end.Format(time.DateOnly)
 	return rows[0], nil
 }
 

@@ -57,10 +57,7 @@ func activityOutingFilter(area database.CountingArea, criteria activitySelection
 	if err != nil {
 		return filter, nil, err
 	}
-	period, defaultDaysApplied, err := resolveActivityPeriod(&criteria, now)
-	if err != nil {
-		return filter, nil, err
-	}
+	period, defaultDaysApplied := resolveActivityPeriod(&criteria, now)
 	for _, bound := range period {
 		filter.Whole("a.started_at " + bound.operator + " " + filter.Arg(bound.at))
 	}
@@ -87,11 +84,7 @@ func activityOutingFilter(area database.CountingArea, criteria activitySelection
 		filter.Any("a.title ILIKE " + filter.Arg("%"+criteria.TitleSearch+"%"))
 	}
 	if criteria.GearID != "" {
-		gearID, err := uuid.Parse(criteria.GearID)
-		if err != nil {
-			return filter, nil, fmt.Errorf("invalid gear_id: %w", err)
-		}
-		filter.Gear([]uuid.UUID{gearID})
+		filter.Gear([]uuid.UUID{criteria.gear})
 	}
 	if criteria.TagName != "" {
 		filter.Any(taggedActivitySQL(filter.Arg(criteria.TagName)))
@@ -207,15 +200,7 @@ func buildQueryRecordsSQL(userID string, args queryRecordsArgs, now time.Time) (
 	return sql, filter.QueryArgs(userID), criteria, nil
 }
 
-func buildComparePeriodSQL(userID, start, end string, args comparePeriodsArgs) (string, []any, error) {
-	startDate, err := parseDateOnly(start)
-	if err != nil {
-		return "", nil, fmt.Errorf("invalid period start %q: %w", start, err)
-	}
-	endDate, err := parseDateOnly(end)
-	if err != nil {
-		return "", nil, fmt.Errorf("invalid period end %q: %w", end, err)
-	}
+func buildComparePeriodSQL(userID string, period activityDates, args comparePeriodsArgs) (string, []any, error) {
 	filter, _, err := activityOutingFilter(database.CountingTotals, activitySelectionCriteria{
 		SportQuery:   args.SportQuery,
 		SportType:    args.SportType,
@@ -230,7 +215,7 @@ func buildComparePeriodSQL(userID, start, end string, args comparePeriodsArgs) (
 	if err != nil {
 		return "", nil, err
 	}
-	filter.Whole("a.started_at::date BETWEEN " + filter.Arg(startDate) + " AND " + filter.Arg(endDate))
+	filter.Whole("a.started_at::date BETWEEN " + filter.Arg(*period.start) + " AND " + filter.Arg(*period.end))
 	sql := "WITH " + database.CountedOutingsSQL(database.CountingTotals, filter) + " SELECT COUNT(*) AS count, " +
 		"ROUND((COALESCE(SUM(o.distance_m), 0) / 1000.0)::numeric, 1)::float8 AS total_distance_km, " +
 		"COALESCE(SUM(o.elapsed_time_s), 0)::bigint AS total_duration_s, " +

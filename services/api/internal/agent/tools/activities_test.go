@@ -218,7 +218,7 @@ func TestActivitySelectionRejectsConflictingNaturalSportQuery(t *testing.T) {
 		SportType:  "running",
 		Days:       new(365),
 	}, time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC), ownTags)
-	if err == nil || !strings.Contains(err.Error(), "resolves to sport_type") {
+	if err == nil || !strings.Contains(err.Error(), "sport_query conflicts with sport_type") {
 		t.Fatalf("err = %v, want sport_query conflict", err)
 	}
 }
@@ -247,7 +247,7 @@ func TestActivityToolsCountMergedRecordingsOnce(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0]["activity_count"] != int64(1) {
 		t.Fatalf("aggregate = %v, err = %v; want one activity", rows, err)
 	}
-	period, err := queryPeriodStats(ctx, deps, userID, now.AddDate(0, 0, -30).Format(time.DateOnly), now.AddDate(0, 0, 1).Format(time.DateOnly), comparePeriodsArgs{})
+	period, err := queryPeriodStats(ctx, deps, userID, activityDates{new(sinceDate(now, 30)), new(sinceDate(now, -1))}, comparePeriodsArgs{})
 	if err != nil || period["count"] != int64(1) {
 		t.Fatalf("period = %v, err = %v; want one activity", period, err)
 	}
@@ -764,7 +764,7 @@ func TestActivityToolSumsLeaveOutExcludedActivities(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0]["activity_count"] != int64(1) {
 		t.Errorf("aggregate = %v, err = %v; want one activity", rows, err)
 	}
-	period, err := queryPeriodStats(ctx, deps, userID, now.AddDate(0, 0, -30).Format(time.DateOnly), now.AddDate(0, 0, 1).Format(time.DateOnly), comparePeriodsArgs{})
+	period, err := queryPeriodStats(ctx, deps, userID, activityDates{new(sinceDate(now, 30)), new(sinceDate(now, -1))}, comparePeriodsArgs{})
 	if err != nil || period["count"] != int64(1) {
 		t.Errorf("period = %v, err = %v; want one activity", period, err)
 	}

@@ -154,6 +154,35 @@ func (a *Agent) historyHasForeignText(history []ChatHistoryMessage) bool {
 	return false
 }
 
+// ToolInputError is a model-visible correction. Construct it only from fixed
+// field names and reasons, never from an underlying error or raw arguments.
+type ToolInputError string
+
+func (e ToolInputError) Error() string { return string(e) }
+
+func (r *ToolRuntimeResult) setFailure(err error) {
+	r.Summary = safeToolErrorSummary(err)
+	if r.Outcome != OutcomeBlocked {
+		r.Outcome = OutcomeFailed
+		r.ReasonCode = "execution_failed"
+	}
+	_, denied := errors.AsType[*AccessDeniedError](err)
+	_, noReader := errors.AsType[ReaderUnavailableError](err)
+	input, invalid := errors.AsType[ToolInputError](err)
+	switch {
+	case denied, noReader:
+		r.Outcome, r.ReasonCode = OutcomeBlocked, "unavailable"
+	case errors.Is(err, ErrReadAuditConflict):
+		r.Outcome, r.ReasonCode = OutcomeBlocked, "call_conflict"
+	case errors.Is(err, context.DeadlineExceeded):
+		r.ReasonCode = "timeout"
+	case errors.Is(err, context.Canceled):
+		r.ReasonCode = "cancelled"
+	case invalid && r.Outcome == OutcomeFailed:
+		r.ReasonCode, r.Summary = "invalid_input", input.Error()
+	}
+}
+
 func safeToolErrorSummary(err error) string {
 	if err == nil {
 		return "Error: tool execution failed"
