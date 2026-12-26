@@ -62,7 +62,11 @@ func TestUpdateTagLocationFirstLinkBeforeWrite(t *testing.T) {
 			execute := tool.ExecuteWrite
 			tool.ExecuteWrite = func(ctx context.Context, d *WriteExecutionDeps, u string, args json.RawMessage) (any, error) {
 				writes++
-				return execute(ctx, d, u, args)
+				result, err := execute(ctx, d, u, args)
+				if len(*d.AfterCommit) != 0 {
+					t.Fatal("registered a refresh for a rejected change")
+				}
+				return result, err
 			}
 			sink := &locationSink{onEvent: func(e agent.SSEEvent) {
 				switch e.Type {
@@ -271,5 +275,99 @@ func TestUpdateTagLocationRejectsInvalidRequests(t *testing.T) {
 		if _, err := decodeUpdateTagArgs(locationRequest(t, user, id, `"lat":1,"lng":2`).Args); !errors.As(err, new(agent.ToolInputError)) {
 			t.Errorf("invalid ID: %v", err)
 		}
+	}
+}
+
+func TestUpdateTagLocationHooks(t *testing.T) {
+	for _, tc := range []struct {
+		name, fields string
+		manual, run  bool
+	}{
+		{"same", `"lat":11,"lng":12`, true, true},
+		{"rename and move", `"name":"New","lat":21,"lng":22`, true, true},
+		{"clear", `"lat":null,"lng":null`, true, false},
+		{"rename", `"name":"New"`, false, false},
+		{"first link after commit", `"lat":21,"lng":22`, false, false},
+		{"last link removed", `"lat":21,"lng":22`, true, false},
+		{"decline", `"lat":21,"lng":22`, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			pool := testdb.Open(t)
+			user := insertActivityToolUser(t, pool)
+			tag := insertActivityToolTag(t, pool, user, "Studio")
+			act := insertActivityToolActivity(t, pool, user, "Ride")
+			env := tagWriteEnvelope(t, pool, user, "update_tag")
+			if _, err := pool.Exec(ctx, "UPDATE tags SET lat=11,lng=12 WHERE id=$1", tag); err != nil {
+				t.Fatal(err)
+			}
+			link := func() {
+				if _, err := env.Deps.DB.AssignActivitiesToTag(ctx, tag, user, []string{act}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.name != "first link after commit" {
+				link()
+			}
+			req := locationRequest(t, user, tag, tc.fields)
+			started := make(chan bool, 1)
+			env.Deps.StartTagLocationBackfill = func(u, id string) {
+				row, err := env.Deps.DB.GetTagByID(ctx, id, u)
+				started <- err == nil && u == user && id == tag && row != nil && row.Lat != nil && (tc.name == "same" || *row.Lat == 21)
+			}
+			hooks := 0
+			tool, _ := env.Registry.Get("update_tag")
+			execute := tool.ExecuteWrite
+			tool.ExecuteWrite = func(ctx context.Context, d *WriteExecutionDeps, u string, args json.RawMessage) (any, error) {
+				result, err := execute(ctx, d, u, args)
+				hooks += len(*d.AfterCommit)
+				return result, err
+			}
+			sink := &locationSink{onEvent: func(e agent.SSEEvent) {
+				if e.Type != agent.EventToolConfirmRequest {
+					return
+				}
+				if tc.name == "last link removed" {
+					if _, err := pool.Exec(ctx, "DELETE FROM activity_tags WHERE tag_id=$1", tag); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if !env.Deps.Confirm.ResolveForUser(ctx, user, req.SessionID, req.ToolCallID, agent.ConfirmResponse{Confirmed: tc.name != "decline"}) {
+					t.Fatal("resolution failed")
+				}
+			}}
+			result, err := NewAgentToolRuntime(NewGateway(env.Registry, env.Deps)).Execute(ctx, req, sink)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.name == "first link after commit" {
+				link()
+			}
+			first := sink.events[0]
+			if tc.manual && (first.Type != agent.EventToolConfirmRequest || first.AutoConfirmReason != agent.AutoConfirmSensitiveAction) || !tc.manual && first.Type != agent.EventToolAutoConfirmed {
+				t.Fatal("wrong confirmation decision")
+			}
+			if tc.name == "decline" {
+				row, err := env.Deps.DB.GetTagByID(ctx, tag, user)
+				if err != nil || row.Lat == nil || *row.Lat != 11 || result.Outcome != agent.OutcomeDeclined {
+					t.Fatal("decline not respected")
+				}
+			} else if result.Outcome != agent.OutcomeSucceeded {
+				t.Fatal(result)
+			}
+			if tc.run {
+				select {
+				case ok := <-started:
+					if !ok {
+						t.Fatal("refresh did not observe committed change")
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("missing refresh")
+				}
+			}
+			if tc.run && hooks != 1 || !tc.run && hooks != 0 {
+				t.Fatalf("registered %d hooks", hooks)
+			}
+		})
 	}
 }

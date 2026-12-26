@@ -272,7 +272,7 @@ func (h *Handler) UpdateTag(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if locationPresent && lat != nil && lng != nil {
-		h.startLocationBackfill(userID, tagID, nil, true, nil)
+		h.StartTagLocationBackfill(userID, tagID)
 	}
 
 	h.writeTag(w, r, userID, *tag)
@@ -719,6 +719,12 @@ func (h *Handler) AssignActivitiesToTag(w http.ResponseWriter, r *http.Request) 
 	}
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// StartTagLocationBackfill refreshes eligible linked recordings after a
+// committed change to the coordinates, even if the pair stayed the same.
+func (h *Handler) StartTagLocationBackfill(userID, tagID string) {
+	h.startLocationBackfill(userID, tagID, nil, true, nil)
 }
 
 func (h *Handler) startLocationBackfill(userID, tagID string, ids []string, recompute bool, metadata map[string]bool) {

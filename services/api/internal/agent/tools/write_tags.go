@@ -184,6 +184,25 @@ func tagUpdateError(err error) error {
 	}
 }
 
+func checkTagLocationChange(ctx context.Context, deps *WriteExecutionDeps, userID string, in updateTagArgs) (int, error) {
+	var prepared *int
+	if json.Unmarshal(in.PreparedAssignments, &prepared) != nil || prepared == nil || *prepared < 0 {
+		return 0, agent.ToolInputError("Location change needs a new request.")
+	}
+	// Acquire the same transaction lock as UpdateTagTx before counting.
+	if err := database.LockUserTagAutomationLifecycleTx(ctx, deps.Tx, userID); err != nil {
+		return 0, err
+	}
+	_, current, err := database.TagUpdateTarget(ctx, deps.Tx, in.TagID, userID, true)
+	if err != nil {
+		return 0, tagUpdateError(err)
+	}
+	if *prepared == 0 && current > 0 {
+		return 0, agent.ToolInputError("Tag now has linked activities. Ask for a new request.")
+	}
+	return current, nil
+}
+
 func executeUpdateTag(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
 	in, err := decodeUpdateTagArgs(args)
 	if err != nil {
@@ -193,21 +212,11 @@ func executeUpdateTag(ctx context.Context, deps *WriteExecutionDeps, userID stri
 	if err != nil {
 		return nil, err
 	}
+	var assignments int
 	if locationPresent {
-		var prepared *int
-		if json.Unmarshal(in.PreparedAssignments, &prepared) != nil || prepared == nil || *prepared < 0 {
-			return nil, agent.ToolInputError("Location change needs a new request.")
-		}
-		// Acquire the same transaction lock as UpdateTagTx before counting.
-		if err := database.LockUserTagAutomationLifecycleTx(ctx, deps.Tx, userID); err != nil {
-			return nil, err
-		}
-		_, current, err := database.TagUpdateTarget(ctx, deps.Tx, in.TagID, userID, true)
+		assignments, err = checkTagLocationChange(ctx, deps, userID, in)
 		if err != nil {
-			return nil, tagUpdateError(err)
-		}
-		if *prepared == 0 && current > 0 {
-			return nil, agent.ToolInputError("Tag now has linked activities. Ask for a new request.")
+			return nil, err
 		}
 	}
 	conditions, conditionGroups := rawPointerBytes(in.Fields.Conditions), rawPointerBytes(in.Fields.ConditionGroups)
@@ -222,6 +231,15 @@ func executeUpdateTag(ctx context.Context, deps *WriteExecutionDeps, userID stri
 	}
 	if tag == nil {
 		return nil, fmt.Errorf("FORBIDDEN")
+	}
+	if lat != nil && assignments > 0 {
+		start := deps.StartTagLocationBackfill
+		if start == nil {
+			return nil, errors.New("tag location refresh is not configured")
+		}
+		if err := appendAfterCommit(deps, func(context.Context) { start(userID, in.TagID) }); err != nil {
+			return nil, err
+		}
 	}
 	return map[string]any{"affected_id": tag.ID, "tag_id": tag.ID, "status": "ok"}, nil
 }
