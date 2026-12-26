@@ -66,7 +66,8 @@ func (db *DB) ListServiceIntervals(ctx context.Context, owner, part string) ([]m
 			if err != nil {
 				return err
 			}
-			if s.LastServiceID != "" {
+			// An imported one-off can have a completion date without a log entry.
+			if s.LastServiceID != "" || s.State == workshop.Completed {
 				i.LastServiceAt = new(s.Since.In(zone).Format(time.RFC3339Nano))
 			}
 			if !s.DueAt.IsZero() {

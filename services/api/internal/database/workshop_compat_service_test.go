@@ -167,3 +167,50 @@ func TestWorkshopCompatDeleteServiceEvent(t *testing.T) {
 		t.Fatalf("amounts left: %+v", left)
 	}
 }
+
+func completedOneOffTasks(t *testing.T) (f takeoverFixture, part, imported, native string) {
+	t.Helper()
+	db := mapLayerTestDB(t)
+	f = newTakeoverFixture(t, db)
+	part = insertComponentForUsageTest(t, db, f.gear, "Chain")
+	create := func(name, start string) string {
+		t.Helper()
+		task, err := db.CreateServiceInterval(t.Context(), part, &model.GearServiceIntervalCreate{
+			Name: name, MetricKey: "distance_m", IntervalValue: 10000, IsRecurring: new(false), LastServiceAt: &start,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return task.ID
+	}
+	const done = "2024-01-02T07:00:00Z"
+	imported = create("Initial", done)
+	if r := f.run(t, WorkshopTakeoverOptions{}); r.Outcome != WorkshopTakeoverActivated {
+		t.Fatalf("takeover: %+v", r)
+	}
+	native = create("Check", "2024-01-02T01:00:00Z")
+	if _, err := db.CreateServiceEvent(t.Context(), part, &ServiceEventCreate{IntervalID: &native, PerformedAt: done}); err != nil {
+		t.Fatal(err)
+	}
+	return f, part, imported, native
+}
+
+func TestWorkshopCompatOneOffLastServiceRoundTrip(t *testing.T) {
+	f, part, imported, native := completedOneOffTasks(t)
+	for _, id := range []string{imported, native} {
+		read := f.intervals(t, part)[id]
+		if read.LastServiceAt == nil {
+			t.Errorf("%s: last service missing", read.Name)
+			continue
+		}
+		at, err := time.Parse(time.RFC3339Nano, *read.LastServiceAt)
+		if err != nil || !at.Equal(time.Date(2024, 1, 2, 7, 0, 0, 0, time.UTC)) {
+			t.Errorf("%s: last service %q, want completion at 07:00 UTC", read.Name, *read.LastServiceAt)
+		}
+		before := f.operations(t)
+		_, err = f.db.UpdateServiceInterval(t.Context(), f.owner, id, &model.GearServiceIntervalUpdate{LastServiceAt: read.LastServiceAt})
+		if err != nil || f.operations(t) != before {
+			t.Errorf("%s: unchanged last service must be a no-op: %v", read.Name, err)
+		}
+	}
+}

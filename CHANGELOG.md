@@ -284,6 +284,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - After you cancel the maintenance entry a task's start came from, the start is unknown again, also if you renamed the task in between.
 - You can record maintenance done before your equipment moved to the workshop if the start of the task is unknown. Before, the form refused the date.
 - After you correct the start of a maintenance task, usage from before that start no longer marks it as overdue, also if a later activity lacks a value.
+- `GET /api/v1/gear/components/{id}/service-intervals` returns the completion time of a one-off task in `last_service_at`, also if there is no maintenance entry for it.
 - Changing equipment through the API with a part that belongs to other equipment answers `400` instead of `500`.
 - Restored workout templates without a source hash can be listed and opened again.
 - An import no longer changes training zones you entered yourself. Before, a device file replaced the values, and the zones were still marked as manual. Values replaced this way cannot be recovered, so check your own zones once. Saving zones also keeps the thresholds a device stored with them.
