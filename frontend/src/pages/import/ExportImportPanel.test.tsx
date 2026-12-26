@@ -17,19 +17,17 @@ vi.mock('./useImportJobLifecycle', () => ({ useImportJobCompletion: () => {}, us
 vi.mock('./ImportJobLog', () => ({
   useImportJobLog: () => ({ log: [], appendLog: () => {}, clearLog: () => {} }),
 }))
-vi.mock('./ExportImportPhases', () => ({
-  StepIndicator: () => null,
-  ScanResultsView: () => null,
-  ConfigPhase: ({ onStart }: { onStart: () => void }) => <button onClick={onStart}>Start selected import</button>,
-}))
 vi.mock('./ExportImportProgress', () => ({
   ExportImportProgress: ({ importError }: { importError: string | null }) => <p>{importError}</p>,
 }))
 
-async function selectUpload(platform: 'garmin' | 'strava') {
+async function configureUpload(platform: 'garmin' | 'strava', withProfile = false) {
   source.uploadZip.mockResolvedValue({
     source_path: '/synthetic-upload',
-    scan_result: { activities: { found: 1, existing: 0, new: 1 } },
+    scan_result: {
+      activities: { found: 1, existing: 0, new: 1 },
+      profile: withProfile ? { found: 1, existing: 0, new: 1 } : undefined,
+    },
   })
   const view = render(
     <QueryClientProvider client={new QueryClient()}>
@@ -38,7 +36,11 @@ async function selectUpload(platform: 'garmin' | 'strava') {
   )
   const input = view.container.querySelector('input[type="file"]') as HTMLInputElement
   fireEvent.change(input, { target: { files: [new File(['fixture'], 'export.zip', { type: 'application/zip' })] } })
-  fireEvent.click(await screen.findByText('Start selected import'))
+  return screen.findByText('importsPage.startImport')
+}
+
+async function selectUpload(platform: 'garmin' | 'strava') {
+  fireEvent.click(await configureUpload(platform))
 }
 
 describe('uploaded export start retry', () => {
@@ -46,6 +48,38 @@ describe('uploaded export start retry', () => {
   afterEach(() => {
     cleanup()
     localStorage.clear()
+  })
+
+  it('blocks reversed dates only while activities are selected and omits hidden dates', async () => {
+    source.start.mockResolvedValue('job-1')
+    const start = await configureUpload('garmin', true)
+    fireEvent.change(screen.getByLabelText('importsPage.dateFrom'), { target: { value: '2026-03-02' } })
+    fireEvent.change(screen.getByLabelText('importsPage.dateTo'), { target: { value: '2026-03-01' } })
+    expect(screen.getByRole('alert').textContent).toBe('importsPage.diagnostics.invalidDateRange')
+    fireEvent.click(start)
+    expect(source.start).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('importsPage.categories.activities'))
+    fireEvent.click(start)
+    expect(source.start).toHaveBeenCalledWith('/synthetic-upload', ['profile'], {
+      conflict_strategy: 'enrich_missing',
+      categories: ['profile'],
+    })
+  })
+
+  it('submits the selected day and duplicate policy together', async () => {
+    source.start.mockResolvedValue('job-1')
+    const start = await configureUpload('strava')
+    for (const key of ['dateFrom', 'dateTo']) {
+      fireEvent.change(screen.getByLabelText('importsPage.' + key), { target: { value: '2026-03-02' } })
+    }
+    fireEvent.click(screen.getByText('importsPage.conflict.replaceAll.label'))
+    fireEvent.click(start)
+    expect(source.start).toHaveBeenCalledWith('/synthetic-upload', ['activities'], {
+      conflict_strategy: 'replace_all',
+      categories: ['activities'],
+      date_from: '2026-03-02',
+      date_to: '2026-03-02',
+    })
   })
 
   it.each(['garmin', 'strava'] as const)('keeps the %s upload and selection for a normal retry', async platform => {
@@ -69,7 +103,7 @@ describe('uploaded export start retry', () => {
     await screen.findByText('importsPage.diagnostics.uploadUnavailable')
     expect(screen.queryByText('common.retry')).toBeNull()
     fireEvent.click(screen.getByText('importsPage.startNewImport'))
-    expect(screen.queryByText('Start selected import')).toBeNull()
+    expect(screen.queryByText('importsPage.startImport')).toBeNull()
     expect(screen.getByText('importsPage.uploadZip')).toBeTruthy()
     expect(source.start).toHaveBeenCalledTimes(1)
   })
@@ -111,7 +145,7 @@ describe('export language', () => {
     fireEvent.click(screen.getByText('common.close'))
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.getByText('importsPage.diagnostics.unsupportedLanguage')).toBeTruthy()
-    expect(screen.queryByText('Start selected import')).toBeNull()
+    expect(screen.queryByText('importsPage.startImport')).toBeNull()
   })
 
   it('explains a rejected directory in a dialog, but no other scan error', async () => {

@@ -4302,6 +4302,7 @@
       "fileAccess": "Impossibile accedere al file",
       "fileTooLarge": "File troppo grande",
       "invalidArchive": "Archivio non valido",
+      "invalidDateRange": "La data di inizio non può essere successiva alla data di fine.",
       "invalidPath": "Percorso di importazione non valido",
       "privacyZonesUnreadable": "Il file delle zone privacy è illeggibile o ambiguo. Nessuna attività è stata importata. Controlla gli indirizzi, i raggi e le coordinate oppure crea una nuova esportazione e riprova.",
       "invalidFormat": "Formato di file non valido",
@@ -4496,6 +4497,8 @@
     "noImportableData": "Nessun dato importabile trovato.",
     "continueToConfig": "Vai alla configurazione →",
     "whatToImport": "Cosa importare?",
+    "dateFrom": "Data di inizio",
+    "dateTo": "Data di fine",
     "dateRangeOptional": "Intervallo date (opzionale)",
     "conflict": {
       "title": "Per attività già esistenti:",

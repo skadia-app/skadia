@@ -18,6 +18,7 @@ const reasonKeys = new Map([
   ['file too large', 'fileTooLarge'],
   ['invalid archive', 'invalidArchive'],
   ['invalid path', 'invalidPath'],
+  ['invalid import date range', 'invalidDateRange'],
   ['invalid format', 'invalidFormat'],
   ['privacy zones not recognized', 'privacyZonesUnreadable'],
   ['database error', 'database'],
