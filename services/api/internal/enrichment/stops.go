@@ -9,8 +9,12 @@ import (
 	"slices"
 	"time"
 
+	"github.com/paulmach/orb"
+	"github.com/paulmach/orb/planar"
+	"github.com/paulmach/orb/project"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/geo"
+	"github.com/skadia-app/skadia/services/api/internal/osm/pois"
 )
 
 const (
@@ -56,6 +60,57 @@ type poiCandidate struct {
 	Lat, Lng float64
 	Ele      *float64
 	Config   poiStopConfig
+	outline  *stopOutline
+}
+
+// Project each outline once into the same local metre scale as the
+// point check. Most track samples miss even the expanded bounds.
+type stopOutline struct {
+	area     orb.MultiPolygon
+	near     orb.Bound
+	lngScale float64
+}
+
+func (a *stopOutline) metres(p orb.Point) orb.Point {
+	return orb.Point{p.Lon() * a.lngScale, p.Lat() * degreesToMetersLat}
+}
+
+func (p *poiCandidate) setOutline(data []byte) error {
+	if data == nil {
+		return nil
+	}
+	g, err := geo.UnmarshalWKB(data)
+	if err != nil {
+		return err
+	}
+	area, ok := g.(orb.MultiPolygon)
+	if !ok {
+		return fmt.Errorf("unexpected stop area %T", g)
+	}
+	a := &stopOutline{lngScale: math.Cos(p.Lat*math.Pi/180) * degreesToMetersLat}
+	a.area = project.MultiPolygon(area, a.metres)
+	a.near = a.area.Bound().Pad(p.Config.SearchRadiusM)
+	p.outline = a
+	return nil
+}
+
+func (p *poiCandidate) distanceM(lat, lng float64) float64 {
+	a := p.outline
+	if a == nil {
+		return equirectDist(lat, lng, p.Lat, p.Lng)
+	}
+	pt := a.metres(orb.Point{lng, lat})
+	if planar.MultiPolygonContains(a.area, pt) {
+		return 0
+	}
+	return planar.DistanceFrom(a.area, pt)
+}
+
+func (p *poiCandidate) nearby(lat, lng float64) bool {
+	if a := p.outline; a != nil && !a.near.Contains(a.metres(orb.Point{lng, lat})) {
+		return false
+	}
+	return p.distanceM(lat, lng) <= p.Config.SearchRadiusM
 }
 
 // confirmedStop is a stop confirmed by the spatial confinement algorithm.
@@ -100,8 +155,8 @@ func fetchPOICandidates(ctx context.Context, db *database.DB, activityID string)
 			FROM activity_tracks WHERE activity_id = $1
 		)
 		SELECT p.osm_id, p.osm_type, p.name, p.category, p.subtype, p.ele,
-		       ST_Y(ST_Centroid(p.geom)) AS lat,
-		       ST_X(ST_Centroid(p.geom)) AS lng
+		       `+pois.CoordinatesSQL+`,
+		       CASE WHEN ST_Dimension(p.geom)=2 THEN ST_AsBinary(ST_Multi(p.geom)) END
 		FROM osm_pois p, route
 		WHERE p.geom && ST_Expand(route.geom, 0.002)
 		  AND ST_DWithin(route.geom::geography, p.geom::geography, $2)
@@ -121,8 +176,9 @@ func fetchPOICandidates(ctx context.Context, db *database.DB, activityID string)
 	var pois []poiCandidate
 	for rows.Next() {
 		var p poiCandidate
+		var outline []byte
 		if err := rows.Scan(&p.OsmID, &p.OsmType, &p.Name, &p.Category, &p.Subtype,
-			&p.Ele, &p.Lat, &p.Lng); err != nil {
+			&p.Ele, &p.Lat, &p.Lng, &outline); err != nil {
 			return nil, fmt.Errorf("stops: poi scan: %w", err)
 		}
 		cfg, ok := poiThresholds[p.Category]
@@ -130,6 +186,9 @@ func fetchPOICandidates(ctx context.Context, db *database.DB, activityID string)
 			continue // unknown category, skip
 		}
 		p.Config = cfg
+		if err := p.setOutline(outline); err != nil {
+			return nil, fmt.Errorf("stops: poi outline: %w", err)
+		}
 		pois = append(pois, p)
 	}
 	return pois, rows.Err()
@@ -153,7 +212,7 @@ func detectPOIStops(points []streamPoint, pois []poiCandidate) []confirmedStop {
 		// Step 1: Find all points within POI search radius
 		var nearIndices []int
 		for i := range points {
-			if equirectDist(points[i].Lat, points[i].Lng, poi.Lat, poi.Lng) <= poi.Config.SearchRadiusM {
+			if poi.nearby(points[i].Lat, points[i].Lng) {
 				nearIndices = append(nearIndices, i)
 			}
 		}
@@ -283,9 +342,8 @@ func deduplicateStops(stops []confirmedStop) []confirmedStop {
 				overlapping = true
 				// Keep the one closer to its POI
 				if s.POI != nil && result[j].POI != nil {
-					distJ := equirectDist(result[j].CenterLat, result[j].CenterLng,
-						result[j].POI.Lat, result[j].POI.Lng)
-					distI := equirectDist(s.CenterLat, s.CenterLng, s.POI.Lat, s.POI.Lng)
+					distJ := result[j].POI.distanceM(result[j].CenterLat, result[j].CenterLng)
+					distI := s.POI.distanceM(s.CenterLat, s.CenterLng)
 					if distI < distJ {
 						result[j] = s // replace with closer match
 					}
@@ -468,7 +526,7 @@ func enrichStreamStops(ctx context.Context, db *database.DB, _ string, activityI
 				VALUES ($1, 'gastronomy', $2, $3, $4, 'point', $5, $6, $7, $8, $9, $10)
 				ON CONFLICT DO NOTHING
 			`, activityID, stop.POI.Name, stop.POI.OsmType, poiOsmID,
-				stop.CenterLat, stop.CenterLng, stop.CenterLat, stop.CenterLng, durationMin, metaBytes,
+				stop.POI.Lat, stop.POI.Lng, stop.POI.Lat, stop.POI.Lng, durationMin, metaBytes,
 			); err != nil {
 				slog.Warn("stops: insert gastronomy tag failed",
 					"activity_id", activityID,

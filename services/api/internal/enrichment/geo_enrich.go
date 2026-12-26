@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/osm/pois"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -184,7 +185,7 @@ func enrichGeoTagsSummits(ctx context.Context, db *database.DB, activityID strin
 // enrichGeoTagsSettlements finds settlements using a hybrid approach:
 // 1. Administrative boundaries currently indexed at admin_level=8 with >=200m track overlap.
 // 2. POI fallback (500m ST_DWithin) for places not covered by those boundaries.
-// Deduplication is geometry-based: a POI is excluded if its centroid falls inside an
+// Deduplication is geometry-based: a POI is excluded if its marker falls inside an
 // admin_level=8 boundary. Do not derive a user-facing type label from this level:
 // OSM admin_level semantics are country-specific.
 func enrichGeoTagsSettlements(ctx context.Context, db *database.DB, activityID string) error {
@@ -220,8 +221,8 @@ func enrichGeoTagsSettlements(ctx context.Context, db *database.DB, activityID s
 		),
 		from_poi AS (
 			SELECT DISTINCT ON (p.osm_type, p.osm_id) p.osm_id, p.osm_type, p.name, 'poi'::text AS source, NULL::smallint AS admin_level,
-			       ST_Y(ST_Centroid(p.geom)) AS center_lat,
-			       ST_X(ST_Centroid(p.geom)) AS center_lon
+			       ST_Y(`+pois.PointSQL+`) AS center_lat,
+			       ST_X(`+pois.PointSQL+`) AS center_lon
 			FROM osm_pois p, route
 			WHERE p.geom && ST_Expand(route.geom, 0.007)
 			  AND ST_DWithin(route.geom::geography, p.geom::geography, 500)
@@ -230,7 +231,7 @@ func enrichGeoTagsSettlements(ctx context.Context, db *database.DB, activityID s
 			      SELECT 1 FROM osm_boundaries b
 			      WHERE b.admin_level = 8
 			        AND b.boundary_type = 'administrative'
-			        AND ST_Contains(b.geom, ST_Centroid(p.geom))
+			        AND ST_Contains(b.geom, `+pois.PointSQL+`)
 			  )
 			ORDER BY p.osm_type, p.osm_id
 		)

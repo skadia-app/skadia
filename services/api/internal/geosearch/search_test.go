@@ -49,7 +49,7 @@ func TestSearchServiceBuildsLocalQueriesWithProximity(t *testing.T) {
 	in.area = []byte{1}
 	in.near = nil
 	names := buildPlaceNameQuery(in)
-	if len(names.args) != 3 || strings.Count(names.sql, "ST_Intersects(geom, ST_GeomFromWKB($3::bytea, 4326))") != 3 {
+	if len(names.args) != 3 || strings.Count(names.sql, "ST_Intersects(ST_PointOnSurface(p.geom), ST_GeomFromWKB($3::bytea, 4326))") != 3 {
 		t.Fatalf("place name query with area: args %#v\n%s", names.args, names.sql)
 	}
 }

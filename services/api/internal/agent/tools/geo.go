@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/osm/pois"
 )
 
 var geoFeatureCategoryMap = map[string]string{
@@ -431,9 +432,9 @@ func poiProximitySQL(target string, params []any, category string, limit int) (s
 	radiusParam := "$" + strconv.Itoa(len(params))
 	sql := `
 SELECT name, category, subtype, ele,
-       ST_Y(ST_Centroid(geom)) AS lat, ST_X(ST_Centroid(geom)) AS lng,
+       ` + pois.CoordinatesSQL + `,
        ST_Distance(geom::geography, ` + target + `::geography) AS dist_m
-FROM osm_pois
+FROM osm_pois p
 WHERE ST_DWithin(geom::geography, ` + target + `::geography, ` + radiusParam + `)`
 	if category != "" {
 		params = append(params, category)

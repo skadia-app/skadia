@@ -203,7 +203,7 @@ func TestLocalSearchUnresolvedLocality(t *testing.T) {
 // prefix.
 func TestLocalityPrefixIgnoresCase(t *testing.T) {
 	tx := testTx(t)
-	found, err := testResolver(tx).LocalityCandidates(context.Background(), "Wzcase")
+	found, err := testResolver(tx).LocalityCandidates(context.Background(), "Wzcase", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,5 +241,41 @@ func TestLocalSearchReportsDistanceFromReference(t *testing.T) {
 	}
 	if len(res.Results) != 1 || res.Results[0].DistanceM == nil || *res.Results[0].DistanceM < 150000 {
 		t.Fatalf("results %+v, want the street near Wzbig about 170 km from the reference point", res.Results)
+	}
+}
+
+func TestLocalSearchUsesPlacePointInMunicipality(t *testing.T) {
+	tx := testTx(t)
+	if _, err := tx.Exec(t.Context(), `
+        INSERT INTO osm_pois (osm_id, name, category, type, subtype, geom, osm_type) VALUES
+        (-1200301,'Zzinside','settlement','place','village',
+            ST_GeomFromText('POLYGON((10 47,10.12 47,10.12 47.01,10.01 47.01,10.01 47.06,10 47.06,10 47))',4326),'W'),
+        (-1200302,'Zzoutside','settlement','place','village',ST_MakeEnvelope(10.04,47,10.15,47.02,4326),'W')`); err != nil {
+		t.Fatal(err)
+	}
+	found, err := testResolver(tx).LocalityCandidates(t.Context(), "Zzinside", nil)
+	if err != nil || len(found.Places) != 1 || math.Abs(found.Places[0].Lng-10.005) > 1e-8 {
+		t.Errorf("locality: %+v, %v", found, err)
+	}
+	res := search(t, tx, "Zz, Wztown")
+	if res.LocalityUnresolved || len(res.Results) != 1 || res.Results[0].Name != "Zzinside" || math.Abs(res.Results[0].Lng-10.005) > 1e-8 {
+		t.Fatalf("municipality results: %+v", res)
+	}
+}
+
+func TestLocalSearchReportsDistanceToOutline(t *testing.T) {
+	tx := testTx(t)
+	if _, err := tx.Exec(t.Context(), `INSERT INTO osm_pois(osm_id,osm_type,name,category,type,subtype,geom)
+		VALUES (-1200303,'W','Zzflat','settlement','place','village',ST_MakeEnvelope(10,47,10.04,47.02,4326))`); err != nil {
+		t.Fatal(err)
+	}
+	s := geosearch.NewLocalDBSearcher(tx)
+	s.Areas = testResolver(tx)
+	ref := geosearch.Point{Lat: 47.001, Lng: 10.001}
+	for _, query := range []string{"Zzflat", "Zzflat, Wztown", "12345 Zzflat"} {
+		res, err := s.SearchLocal(t.Context(), geosearch.SearchOptions{Query: query, Type: "place", Limit: 10, Near: &ref})
+		if err != nil || len(res.Results) != 1 || res.Results[0].DistanceM == nil || *res.Results[0].DistanceM != 0 {
+			t.Errorf("%s: want distance zero inside the outline, got %+v, %v", query, res.Results, err)
+		}
 	}
 }

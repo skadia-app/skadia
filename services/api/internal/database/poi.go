@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/osm/pois"
 )
 
 // POIRow is a generic point-of-interest result from OSM tables.
@@ -24,9 +25,9 @@ func (db *DB) SearchSummits(ctx context.Context, query string, limit int) ([]POI
 		SELECT name,
 			COALESCE(type, 'peak') AS type,
 			ele,
-			ST_Y(ST_Centroid(geom)) AS lat, ST_X(ST_Centroid(geom)) AS lng,
+			`+pois.CoordinatesSQL+`,
 			osm_id
-		FROM osm_pois
+		FROM osm_pois p
 		WHERE category IN ('summit', 'pass') AND name IS NOT NULL AND name % $1
 		ORDER BY similarity(name, $1) DESC
 		LIMIT $2
@@ -52,9 +53,9 @@ func (db *DB) SearchAmenities(ctx context.Context, query, types string, limit in
 		SELECT name,
 			COALESCE(type, 'amenity') AS type,
 			NULL::double precision AS ele,
-			ST_Y(ST_Centroid(geom)) AS lat, ST_X(ST_Centroid(geom)) AS lng,
+			`+pois.CoordinatesSQL+`,
 			osm_id
-		FROM osm_pois
+		FROM osm_pois p
 		WHERE category NOT IN ('summit', 'pass', 'settlement')
 		  AND name IS NOT NULL AND name % $1
 		  AND ($3::text[] IS NULL OR type = ANY($3))

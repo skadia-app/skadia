@@ -7,7 +7,8 @@ schema_excerpt: |
     poi_name TEXT, category TEXT, poi_osm_id BIGINT
   # Summits & passes are in osm_pois (category='summit' / category='pass')
   # osm_peaks/osm_passes no longer exist (consolidated into osm_pois since migration 000151)
-  osm_pois: name TEXT, category TEXT, elevation REAL, geom GEOMETRY(POINT)
+  osm_pois: id, osm_id, name TEXT, category TEXT, subtype, ele REAL, geom GEOMETRY(Geometry,4326) -- Point, Polygon or MultiPolygon
+  # Use ST_PointOnSurface(geom) for POI coordinates and the full geom for distances and areas.
 domain_knowledge: |
   - "Summit climbed" = activity_geo_tags WHERE category='summit'
     Relevant sports: hiking, running + sub_type trail, mountaineering, walking

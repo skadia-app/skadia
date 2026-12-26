@@ -18,6 +18,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/dem"
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
+	"github.com/skadia-app/skadia/services/api/internal/osm/pois"
 	graphpkg "github.com/skadia-app/skadia/services/api/internal/routing/graph"
 )
 
@@ -598,7 +599,7 @@ func routePOISQL(distance, category, bbox string) string {
 	return fmt.Sprintf(`
 SELECT category AS kind, name, category, subtype,
        id::text AS source_id, osm_id::text AS source_osm_id,
-       ST_Y(ST_Centroid(geom)) AS lat, ST_X(ST_Centroid(geom)) AS lng,
+       `+pois.CoordinatesSQL+`,
        similarity(name, $1) AS similarity, %s AS distance_m, 'osm_pois' AS source,
        ele AS ele_m,
        CASE WHEN GeometryType(geom) IN ('LINESTRING','MULTILINESTRING') THEN 'line'
@@ -607,7 +608,7 @@ SELECT category AS kind, name, category, subtype,
        jsonb_build_object('min_lat', ST_YMin(ST_Envelope(geom)), 'min_lng', ST_XMin(ST_Envelope(geom)), 'max_lat', ST_YMax(ST_Envelope(geom)), 'max_lng', ST_XMax(ST_Envelope(geom))) AS bbox,
        CASE WHEN GeometryType(geom) IN ('LINESTRING','MULTILINESTRING') THEN ST_Length(geom::geography) ELSE NULL::float8 END AS length_m,
        CASE WHEN GeometryType(geom) IN ('POLYGON','MULTIPOLYGON') THEN ST_Area(geom::geography) ELSE NULL::float8 END AS area_m
-FROM osm_pois
+FROM osm_pois p
 WHERE name %% $1 AND name IS NOT NULL%s%s`, distance, category, bbox)
 }
 
