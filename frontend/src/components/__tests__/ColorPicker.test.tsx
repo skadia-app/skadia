@@ -1,0 +1,91 @@
+import { useState } from 'react'
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+import { i18n } from '@/i18n/i18n'
+import ColorPicker from '../ColorPicker'
+
+function renderPicker(confirm = true) {
+  const change = vi.fn()
+  const save = vi.fn()
+  const cancel = vi.fn()
+  function Editor() {
+    const [value, setValue] = useState('#123456')
+    return (
+      <ColorPicker
+        value={value}
+        onChange={hex => {
+          change(hex)
+          setValue(hex)
+        }}
+        onConfirm={confirm ? save : undefined}
+        onCancel={cancel}
+      />
+    )
+  }
+  const { unmount } = render(<Editor />)
+  const user = userEvent.setup()
+  const swatch = screen.getByTitle('#123456')
+  async function typeColor(color: string) {
+    await user.click(swatch)
+    const input = screen.getByRole('textbox')
+    await user.clear(input)
+    await user.type(input, color)
+  }
+  return { user, change, save, cancel, unmount, swatch, typeColor }
+}
+
+describe('ColorPicker', () => {
+  it('lets a controlled preview accept all six digits before saving', async () => {
+    const { user, save, cancel, typeColor, unmount } = renderPicker()
+    await typeColor('#abcdef')
+    await user.click(screen.getByRole('button', { name: i18n.t('common.save') }))
+    unmount()
+    expect(save).toHaveBeenCalledExactlyOnceWith('#ABCDEF')
+    expect(cancel).not.toHaveBeenCalled()
+  })
+
+  it('keeps the open draft when refreshed colors become mixed', async () => {
+    const user = userEvent.setup()
+    const props = { onChange: vi.fn(), onConfirm: vi.fn() }
+    const { rerender } = render(<ColorPicker {...props} value="#123456" />)
+    await user.click(screen.getByTitle('#123456'))
+    const input = screen.getByRole('textbox')
+    await user.clear(input)
+    await user.type(input, '#abcd')
+    rerender(<ColorPicker {...props} value="#888888" mixed />)
+    expect(input).toHaveValue('#abcd')
+    await user.keyboard('{Enter}')
+    expect(props.onConfirm).not.toHaveBeenCalled()
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByTitle('#888888'))
+    expect(screen.getByRole('textbox')).toHaveValue('')
+  })
+
+  it.each(['#abc', 'abc'])('expands %s when submitted with Enter', async color => {
+    const { user, save, typeColor } = renderPicker()
+    await typeColor(color)
+    await user.keyboard('{Enter}')
+    expect(save).toHaveBeenCalledExactlyOnceWith('#AABBCC')
+  })
+
+  it('never applies an intermediate shorthand color in immediate mode', async () => {
+    const { user, change, typeColor } = renderPicker(false)
+    await typeColor('#abcdef')
+    expect(change).toHaveBeenCalledExactlyOnceWith('#ABCDEF')
+    await user.clear(screen.getByRole('textbox'))
+    await user.keyboard('#123')
+    await user.click(document.body)
+    expect(change).toHaveBeenLastCalledWith('#112233')
+  })
+
+  it.each(['Escape', 'swatch', 'unmount'])('discards the preview exactly once on %s', async action => {
+    const { user, cancel, swatch, save, typeColor, unmount } = renderPicker()
+    await typeColor('#ABCDEF')
+    if (action === 'Escape') await user.keyboard('{Escape}')
+    if (action === 'swatch') await user.click(swatch)
+    unmount()
+    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(save).not.toHaveBeenCalled()
+  })
+})

@@ -1,4 +1,4 @@
-import { memo, useRef, useState, useEffect } from 'react'
+import { memo, useRef, useState, useEffect, useEffectEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 
@@ -10,19 +10,18 @@ export interface ColorPickerProps {
   onConfirm?: (hex: string) => void
   /** Called when the popover closes without saving. */
   onCancel?: () => void
+  /** A mixed selection has a display swatch but no initial color to save. */
+  mixed?: boolean
   className?: string
 }
 
+const SHORT_HEX = /^#?([0-9a-f]{3})$/i
+
 function normalizeHex(raw: string): string | null {
   const trimmed = raw.trim()
-  const full = /^#([0-9a-fA-F]{6})$/.test(trimmed)
-    ? trimmed
-    : /^([0-9a-fA-F]{6})$/.test(trimmed)
-      ? `#${trimmed}`
-      : /^#([0-9a-fA-F]{3})$/.test(trimmed)
-        ? `#${trimmed[1]}${trimmed[1]}${trimmed[2]}${trimmed[2]}${trimmed[3]}${trimmed[3]}`
-        : null
-  return full ? full.toUpperCase() : null
+  const short = SHORT_HEX.exec(trimmed)
+  const digits = short ? short[1].replace(/./g, digit => digit + digit) : trimmed.replace(/^#/, '')
+  return /^[0-9a-f]{6}$/i.test(digits) ? `#${digits.toUpperCase()}` : null
 }
 
 function hsvToHex(h: number, s: number, v: number): string {
@@ -63,11 +62,13 @@ const GH = 150 // gradient height
  * - Normal view: only a colored swatch button.
  * - Click: opens a popover with hue/saturation gradient, hue slider and hex input.
  */
-function ColorPicker({ value, onChange, onConfirm, onCancel, className }: ColorPickerProps) {
+function ColorPicker({ value, onChange, onConfirm, onCancel, mixed, className }: ColorPickerProps) {
   const { t } = useTranslation()
   const confirmMode = !!onConfirm
   const swatchRef = useRef<HTMLButtonElement>(null)
   const popoverRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const confirmed = useRef(false)
   const gradientRef = useRef<HTMLDivElement>(null)
   const hueRef = useRef<HTMLDivElement>(null)
 
@@ -76,16 +77,20 @@ function ColorPicker({ value, onChange, onConfirm, onCancel, className }: ColorP
   const [textValue, setTextValue] = useState<string>(() => (normalizeHex(value) ?? value).toUpperCase())
   const [hsv, setHsv] = useState<[number, number, number]>(() => hexToHsv(value))
 
-  // Sync when external value changes
+  // Only live controls follow external updates. Drafts start fresh in openPicker.
   useEffect(() => {
+    if (confirmMode) return
     const norm = normalizeHex(value)
     if (norm) {
       setTextValue(norm)
       setHsv(hexToHsv(norm))
     }
-  }, [value])
+  }, [confirmMode, value])
 
-  // Close on outside mousedown
+  // A disappearing editor cancels its preview just like an explicit dismissal.
+  const discardPreview = useEffectEvent(() => {
+    if (confirmMode && !confirmed.current) onCancel?.()
+  })
   useEffect(() => {
     if (!open) return
     function handle(e: MouseEvent) {
@@ -95,15 +100,23 @@ function ColorPicker({ value, onChange, onConfirm, onCancel, className }: ColorP
         swatchRef.current &&
         !swatchRef.current.contains(e.target as Node)
       ) {
+        // The popover can disappear before the browser dispatches blur.
+        if (!confirmMode) inputRef.current?.blur()
         setOpen(false)
-        if (confirmMode) onCancel?.()
       }
     }
     document.addEventListener('mousedown', handle)
-    return () => document.removeEventListener('mousedown', handle)
+    return () => {
+      document.removeEventListener('mousedown', handle)
+      discardPreview()
+    }
   }, [open])
 
   function openPicker() {
+    if (open) {
+      setOpen(false)
+      return
+    }
     if (!swatchRef.current) return
     const rect = swatchRef.current.getBoundingClientRect()
     const popW = GW + 16
@@ -113,7 +126,10 @@ function ColorPicker({ value, onChange, onConfirm, onCancel, className }: ColorP
     let top = rect.bottom + 4
     if (top + popH > window.innerHeight - 8) top = rect.top - popH - 4
     setPopoverPos({ top, left })
-    setOpen(o => !o)
+    confirmed.current = false
+    setTextValue(mixed ? '' : (normalizeHex(value) ?? value))
+    setHsv(hexToHsv(value))
+    setOpen(true)
   }
 
   function emit(h: number, s: number, v: number) {
@@ -144,6 +160,8 @@ function ColorPicker({ value, onChange, onConfirm, onCancel, className }: ColorP
   function handleTextChange(e: React.ChangeEvent<HTMLInputElement>) {
     const raw = e.target.value
     setTextValue(raw)
+    // #RGB is also the prefix of #RRGGBB. Expand it only when editing ends.
+    if (SHORT_HEX.test(raw.trim())) return
     const norm = normalizeHex(raw)
     if (norm) {
       setHsv(hexToHsv(norm))
@@ -153,8 +171,20 @@ function ColorPicker({ value, onChange, onConfirm, onCancel, className }: ColorP
 
   function handleTextBlur() {
     const norm = normalizeHex(textValue)
-    if (norm) setTextValue(norm)
-    else setTextValue((normalizeHex(value) ?? value).toUpperCase())
+    if (!norm && confirmMode) return
+    setTextValue(norm ?? normalizeHex(value) ?? value)
+    if (norm && SHORT_HEX.test(textValue.trim())) {
+      setHsv(hexToHsv(norm))
+      onChange(norm)
+    }
+  }
+
+  const draft = normalizeHex(textValue)
+  function save() {
+    if (!draft) return
+    confirmed.current = true
+    onConfirm?.(draft)
+    setOpen(false)
   }
 
   const [h, s, v] = hsv
@@ -267,22 +297,19 @@ function ColorPicker({ value, onChange, onConfirm, onCancel, className }: ColorP
 
             {/* Hex input */}
             <input
+              ref={inputRef}
               type="text"
               value={textValue}
               onChange={handleTextChange}
+              aria-invalid={textValue.length > 0 && !draft}
               onBlur={handleTextBlur}
               onKeyDown={e => {
                 if (e.key === 'Enter') {
+                  e.preventDefault()
                   handleTextBlur()
-                  if (confirmMode) {
-                    onConfirm?.(normalizeHex(textValue) ?? value)
-                  }
-                  setOpen(false)
+                  save()
                 }
-                if (e.key === 'Escape') {
-                  setOpen(false)
-                  if (confirmMode) onCancel?.()
-                }
+                if (e.key === 'Escape') setOpen(false)
               }}
               maxLength={7}
               spellCheck={false}
@@ -295,20 +322,15 @@ function ColorPicker({ value, onChange, onConfirm, onCancel, className }: ColorP
               <div className="flex gap-2 pt-1">
                 <button
                   type="button"
-                  onClick={() => {
-                    onConfirm?.(normalizeHex(textValue) ?? hsvToHex(h, s, v))
-                    setOpen(false)
-                  }}
-                  className="flex-1 py-1 text-xs rounded bg-[color:var(--color-accent-DEFAULT,#F97316)] text-white font-medium hover:opacity-90 transition-opacity cursor-pointer"
+                  disabled={!draft}
+                  onClick={save}
+                  className="flex-1 py-1 text-xs rounded bg-[color:var(--color-accent-DEFAULT,#F97316)] text-white font-medium hover:opacity-90 transition-opacity cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {t('common.save')}
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setOpen(false)
-                    onCancel?.()
-                  }}
+                  onClick={() => setOpen(false)}
                   className="flex-1 py-1 text-xs rounded border border-neutral-300 dark:border-neutral-600 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
                 >
                   {t('common.cancel')}
