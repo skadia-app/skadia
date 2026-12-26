@@ -86,7 +86,7 @@ func TestComputeTargetPathS3UsesParentScopedKey(t *testing.T) {
 		t.Fatalf("computeTargetPath: %v", err)
 	}
 
-	want := "user-id/activities/activity/" + parentID + "/" + strings.Repeat("a", 64) + ".fit"
+	want := "user-id/activities/activity/" + parentID + "/file-id/" + strings.Repeat("a", 64) + ".fit"
 	if got != want {
 		t.Fatalf("path = %q, want %q", got, want)
 	}
@@ -263,12 +263,8 @@ func TestRunDryRunFailsOnExistingTargetHashMismatch(t *testing.T) {
 	if _, _, err := source.Write(ctx, sourcePath, bytes.NewReader(content), "application/octet-stream", false, nil); err != nil {
 		t.Fatalf("write source file: %v", err)
 	}
-	targetPath := filepath.Join(userID, DirForType("activity"), hash+".fit")
-	if _, _, err := target.Write(ctx, targetPath, bytes.NewReader([]byte("wrong target bytes")), "application/octet-stream", false, nil); err != nil {
-		t.Fatalf("write target file: %v", err)
-	}
 
-	insertMigrateUserFile(t, pool, userID, migrateRecord{
+	id := insertMigrateUserFile(t, pool, userID, migrateRecord{
 		FileType:       "activity",
 		FileName:       "activity.fit",
 		ContentType:    "application/octet-stream",
@@ -277,6 +273,10 @@ func TestRunDryRunFailsOnExistingTargetHashMismatch(t *testing.T) {
 		SizeBytes:      int64(len(content)),
 		FileHash:       hash,
 	})
+	targetPath := filepath.Join(userID, DirForType("activity"), id, hash+".fit")
+	if _, _, err := target.Write(ctx, targetPath, bytes.NewReader([]byte("wrong target bytes")), "application/octet-stream", false, nil); err != nil {
+		t.Fatalf("write target file: %v", err)
+	}
 
 	err := runDryRun(ctx, pool, source, target, "local", "s3", func(string) string { return "" }, nil, nil, migrateScope{userID: userID})
 	if err == nil {
@@ -301,10 +301,6 @@ func TestMigrateFileRejectsExistingTargetHashMismatch(t *testing.T) {
 	if _, _, err := source.Write(ctx, sourcePath, bytes.NewReader(content), "application/octet-stream", false, nil); err != nil {
 		t.Fatalf("write source file: %v", err)
 	}
-	targetPath := filepath.Join(userID, DirForType("activity"), hash+".fit")
-	if _, _, err := target.Write(ctx, targetPath, bytes.NewReader([]byte("wrong target bytes")), "application/octet-stream", false, nil); err != nil {
-		t.Fatalf("write target file: %v", err)
-	}
 
 	rec := migrateRecord{
 		UserID:         userID,
@@ -317,6 +313,10 @@ func TestMigrateFileRejectsExistingTargetHashMismatch(t *testing.T) {
 		FileHash:       hash,
 	}
 	rec.ID = insertMigrateUserFile(t, pool, userID, rec)
+	targetPath := filepath.Join(userID, DirForType("activity"), rec.ID, hash+".fit")
+	if _, _, err := target.Write(ctx, targetPath, bytes.NewReader([]byte("wrong target bytes")), "application/octet-stream", false, nil); err != nil {
+		t.Fatalf("write target file: %v", err)
+	}
 
 	err := migrateFile(ctx, pool, rec, source, target, "s3", func(string) string { return "" }, targetDir, nil, nil)
 	if err == nil {
@@ -385,7 +385,7 @@ func TestMigrateFileDoesNotDeleteTargetClaimedDuringDBRace(t *testing.T) {
 		t.Fatal("migrateFile succeeded despite target path being claimed during DB update")
 	}
 
-	targetPath := filepath.Join(userID, DirForType("activity"), hash+".fit")
+	targetPath := filepath.Join(userID, DirForType("activity"), rec.ID, hash+".fit")
 	got := readAllAndClose(t, mustReadBackend(t, target.StorageBackend, targetPath))
 	if !bytes.Equal(got, content) {
 		t.Fatalf("claimed target content = %q, want %q", got, content)
@@ -433,7 +433,7 @@ func TestMigrateFileHashesSourceBeforeS3PathWhenFileHashMissing(t *testing.T) {
 		t.Fatalf("migrateFile: %v", err)
 	}
 
-	wantPath := filepath.Join(userID, DirForType("activity"), hash+".fit")
+	wantPath := filepath.Join(userID, DirForType("activity"), rec.ID, hash+".fit")
 	got := readAllAndClose(t, mustReadBackend(t, target, wantPath))
 	if !bytes.Equal(got, content) {
 		t.Fatalf("target content = %q, want %q", got, content)
@@ -969,5 +969,56 @@ func TestRunMigrateStorageScopeIgnoresForeignUnreadableRow(t *testing.T) {
 	}
 	if !seen[ownUser] || !seen[foreignUser] {
 		t.Fatalf("unscoped batch users = own:%v foreign:%v, want both", seen[ownUser], seen[foreignUser])
+	}
+}
+
+// Equal files of one item are separate files in local storage and stay so in
+// S3, also when several workers copy them at once.
+func TestRunMigrateStorageKeepsIdenticalFilesApart(t *testing.T) {
+	pool := testdb.Open(t)
+	userID := createShadowFSTestUser(t, pool)
+	source, target := NewLocalBackend(t.TempDir()), NewLocalBackend(t.TempDir())
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM system_flags WHERE key = 'maintenance_mode'`)
+	})
+	content := []byte("same content")
+	parentID := "e0e0e0e0-0008-4000-9000-000000000008"
+	var ids []string
+	for i, rec := range []migrateRecord{
+		{FileType: "media", FileName: "photo.jpg"},
+		{FileType: "edit", FileName: "edits.meta"},
+		{FileType: "document", FileName: "receipt.pdf", ParentType: "gear", ParentID: &parentID},
+		{FileType: "thumb", FileName: "thumb.jpg", ParentType: "photo", ParentID: &parentID},
+		{FileType: "activity", FileName: "ride.fit", ParentType: "activity", ParentID: &parentID},
+	} {
+		for copyNo := range 2 {
+			rec.StoragePath = fmt.Sprintf("source/%d-%d%s", i, copyNo, filepath.Ext(rec.FileName))
+			rec.StorageBackend, rec.ContentType = "local", "application/octet-stream"
+			rec.SizeBytes, rec.FileHash = int64(len(content)), migrateTestSHA256Hex(content)
+			if _, _, err := source.Write(t.Context(), rec.StoragePath, bytes.NewReader(content), rec.ContentType, false, nil); err != nil {
+				t.Fatal(err)
+			}
+			ids = append(ids, insertMigrateUserFile(t, pool, userID, rec))
+		}
+	}
+
+	if err := runMigrateStorage(t.Context(), pool, source, target, "s3", func(string) string { return "" },
+		t.TempDir(), nil, nil, false, 10, 4, false, migrateScope{userID: userID}); err != nil {
+		t.Fatal(err)
+	}
+
+	paths := map[string]bool{}
+	for _, id := range ids {
+		var backend, path string
+		if err := pool.QueryRow(t.Context(), `SELECT storage_backend, storage_path FROM user_files WHERE id = $1`, id).Scan(&backend, &path); err != nil {
+			t.Fatal(err)
+		}
+		if backend != "s3" || paths[path] {
+			t.Errorf("file %s is in %s at %q, want a path of its own in s3", id, backend, path)
+		}
+		paths[path] = true
+		if got := readAllAndClose(t, mustReadBackend(t, target, path)); !bytes.Equal(got, content) {
+			t.Errorf("content at %q = %q", path, got)
+		}
 	}
 }
