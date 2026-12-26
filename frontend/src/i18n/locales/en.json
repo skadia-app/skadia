@@ -14459,6 +14459,22 @@
       "cleanup": "Delete cells",
       "cleanup_intermediate": "Delete intermediate files"
     },
+    "importRead": {
+      "current": "Current import {{path}}",
+      "last": "Last import attempt {{path}}",
+      "memory": "in memory.",
+      "budget": "via the database. The import needed an estimated {{needed}} GB of memory and had {{available}} GB available after the safety reserve.",
+      "shortfall": "via the database. After the safety reserve, the import was {{missing}} short of the estimated {{needed}} GB it needed.",
+      "limit_unknown": "via the database. The memory limit could not be read.",
+      "memory_unknown": "via the database. The amount of available memory was unknown.",
+      "size_unknown": "via the database. The file size was unknown.",
+      "limit_unavailable": "via the database. Memory use could not be limited.",
+      "memory_retry": "via the database. The first attempt in memory stopped with a memory error.",
+      "process_retry": "via the database. The first attempt to read in memory stopped unexpectedly.",
+      "interrupted": "via the database. An earlier import was interrupted while reading in memory.",
+      "next": "Reading in memory was interrupted. Skadia will read the data via the database on the next attempt.",
+      "advice": "If this happens repeatedly, give the API container its own memory limit."
+    },
     "planSteps": {
       "source_fetch": "Load map file",
       "osm_extract": "Create the section",

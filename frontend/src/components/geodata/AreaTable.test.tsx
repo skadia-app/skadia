@@ -37,6 +37,77 @@ describe('AreaTable', () => {
     expect(h.onAction).toHaveBeenCalledWith(expect.objectContaining({ id: 'region-a' }), 'refresh')
   })
 
+  it('distinguishes the current and previous map import and leaves older areas blank', () => {
+    const osm = makeArea().osm
+    renderTable([
+      makeArea({
+        state: 'working',
+        osm: {
+          ...osm,
+          current_read: { reason: 'memory' },
+          last_read: { reason: 'budget', needed_bytes: 3.5 * 1024 ** 3, available_bytes: 0 },
+        },
+      }),
+      makeArea({ id: 'region-b', label: 'Region B' }),
+    ])
+    expect(row('Region A')).toHaveTextContent('Laufender Import im Arbeitsspeicher.')
+    expect(row('Region A')).toHaveTextContent(
+      'Letzter Importversuch über die Datenbank. Geschätzt 3,5 GB Arbeitsspeicher nötig, abzüglich Reserve 0 GB verfügbar.',
+    )
+    expect(row('Region B')).not.toHaveTextContent(/Import/)
+  })
+
+  it('explains a shortfall even when both sizes round to the same value', () => {
+    const bytes = 3 * 1024 ** 3
+    renderTable([
+      makeArea({
+        osm: { ...makeArea().osm, last_read: { reason: 'budget', needed_bytes: bytes, available_bytes: bytes - 1 } },
+      }),
+    ])
+    expect(row('Region A')).toHaveTextContent(
+      'Für die geschätzt nötigen 3 GB Arbeitsspeicher fehlten nach Abzug der Reserve 1 B.',
+    )
+  })
+
+  it('explains an interrupted memory read before the retry and gives the limit advice once', () => {
+    renderTable([
+      makeArea({
+        state: 'attention',
+        last_error: { code: 'interrupted', step: 'osm_import' },
+        osm: { ...makeArea().osm, last_read: { reason: 'memory' }, memory_interrupted: true },
+      }),
+    ])
+    expect(row('Region A')).toHaveTextContent('Beim nächsten Versuch liest Skadia die Daten über die Datenbank ein.')
+    expect(within(row('Region A')).getByText(/API-Container/)).toBeInTheDocument()
+  })
+
+  it('keeps the limit advice next to the interrupted read during a retry', () => {
+    renderTable([
+      makeArea({
+        state: 'working',
+        osm: {
+          ...makeArea().osm,
+          current_read: { reason: 'interrupted' },
+          last_read: { reason: 'memory' },
+          memory_interrupted: true,
+        },
+      }),
+    ])
+    const hints = within(row('Region A')).getAllByRole('listitem')
+    expect(hints.map(hint => hint.textContent)).toEqual([
+      expect.stringContaining('Das Einlesen im Arbeitsspeicher wurde zuvor unterbrochen.'),
+      expect.stringContaining('API-Container'),
+      'Letzter Importversuch im Arbeitsspeicher.',
+    ])
+  })
+
+  it('explains the pending database retry after the admin clears the error', () => {
+    renderTable([
+      makeArea({ state: 'pending', last_error: null, osm: { ...makeArea().osm, memory_interrupted: true } }),
+    ])
+    expect(row('Region A')).toHaveTextContent('Das Einlesen im Arbeitsspeicher wurde unterbrochen.')
+  })
+
   describe('offline map', () => {
     const mapOnly = (overrides: Partial<GeoArea> = {}) =>
       makeArea({

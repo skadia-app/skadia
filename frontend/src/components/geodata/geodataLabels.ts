@@ -5,9 +5,11 @@ import {
   GEO_ERROR_CODES,
   type GeoArea,
   type GeoAreaNaming,
+  type GeoAreaOSM,
   type GeoBRouterMode,
   type GeoErrorInfo,
   type GeoFeature,
+  type GeoImportRead,
   type GeoPlanOffline,
   type GeoPlanWarning,
   geodataApiErrorCode,
@@ -15,10 +17,47 @@ import {
   geodataApiStatus,
 } from '@/api/geodata'
 import { addDays, dayIn, knownZone } from '@/lib/accountDay'
-import { fmtBytes, formatList, activeLocale, fmtDate, fmtDateCompact } from '@/lib/format'
+import { fmtBytes, fmtKnownBytes, fmtNumber, formatList, activeLocale, fmtDate, fmtDateCompact } from '@/lib/format'
 
 function textOr(key: string, fallback: string, params?: Record<string, unknown>): string {
   return i18n.exists(key) ? i18n.t(key, params ?? {}) : fallback
+}
+
+function importReadPath(read: GeoImportRead): string {
+  const key = `geodata.importRead.${read.reason}`
+  if (read.reason !== 'budget') return textOr(key, '')
+  const gb = (bytes: number) => fmtNumber(bytes / 1024 ** 3, { maximumFractionDigits: 2 })
+  const needed = gb(read.needed_bytes)
+  const available = gb(read.available_bytes)
+  if (needed === available) {
+    return i18n.t('geodata.importRead.shortfall', {
+      needed,
+      missing: fmtKnownBytes(read.needed_bytes - read.available_bytes),
+    })
+  }
+  return i18n.t(key, { needed, available })
+}
+
+/** Older servers and imports may have no path to show. */
+export function importReadHints(osm: GeoAreaOSM): string[] {
+  const hints: string[] = []
+  let advised = false
+  for (const [when, read] of [
+    ['current', osm.current_read],
+    ['last', osm.last_read],
+  ] as const) {
+    if (!read) continue
+    const path = importReadPath(read)
+    if (!path) continue
+    hints.push(i18n.t(`geodata.importRead.${when}`, { path }))
+    if (read.reason === 'interrupted' && !advised) {
+      hints.push(i18n.t('geodata.importRead.advice'))
+      advised = true
+    }
+  }
+  if (osm.memory_interrupted && !osm.current_read) hints.push(i18n.t('geodata.importRead.next'))
+  if (osm.memory_interrupted && !advised) hints.push(i18n.t('geodata.importRead.advice'))
+  return hints
 }
 
 // ── Dates, durations ─────────────────────────────────────────

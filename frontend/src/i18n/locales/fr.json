@@ -14459,6 +14459,22 @@
       "cleanup": "Supprimer les cellules",
       "cleanup_intermediate": "Supprimer les fichiers intermédiaires"
     },
+    "importRead": {
+      "current": "Import en cours {{path}}",
+      "last": "Dernière tentative d’import {{path}}",
+      "memory": "en mémoire vive.",
+      "budget": "via la base de données. Mémoire nécessaire estimée à {{needed}} Go, pour {{available}} Go disponibles après déduction de la réserve.",
+      "shortfall": "via la base de données. Après déduction de la réserve, il manquait {{missing}} pour atteindre les {{needed}} Go estimés nécessaires.",
+      "limit_unknown": "via la base de données. Impossible de lire la limite de mémoire.",
+      "memory_unknown": "via la base de données. Impossible de déterminer la mémoire disponible.",
+      "size_unknown": "via la base de données. Impossible de déterminer la taille du fichier.",
+      "limit_unavailable": "via la base de données. Impossible de limiter la mémoire utilisée.",
+      "memory_retry": "via la base de données. La première tentative en mémoire vive s’est arrêtée sur une erreur de mémoire.",
+      "process_retry": "via la base de données. La première tentative de lecture en mémoire vive a échoué.",
+      "interrupted": "via la base de données. Une lecture en mémoire vive a été interrompue auparavant.",
+      "next": "La lecture en mémoire vive a été interrompue. À la prochaine tentative, Skadia lira les données via la base de données.",
+      "advice": "Si cela se répète, fixe une limite de mémoire propre au conteneur de l’API."
+    },
     "planSteps": {
       "source_fetch": "Charger le fichier cartographique",
       "osm_extract": "Créer l'extrait",

@@ -138,12 +138,30 @@ export interface GeoErrorInfo {
   at?: string | null
 }
 
+/** One decision by the map importer. Only a budget decision carries byte counts: the estimated need and what is left after the reserve. */
+export type GeoImportRead =
+  | { reason: 'budget'; needed_bytes: number; available_bytes: number }
+  | {
+      reason:
+        | 'memory'
+        | 'limit_unknown'
+        | 'memory_unknown'
+        | 'size_unknown'
+        | 'limit_unavailable'
+        | 'memory_retry'
+        | 'process_retry'
+        | 'interrupted'
+    }
+
 export interface GeoAreaOSM {
   has_data: boolean
   /** Data timestamp of the oldest source the last import used ("Stand"). */
   source_timestamp: string | null
   generation: number
   last_import_failed: boolean
+  current_read?: GeoImportRead
+  last_read?: GeoImportRead
+  memory_interrupted?: boolean
 }
 
 export interface GeoAreaSource {
