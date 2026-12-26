@@ -381,17 +381,41 @@ func TestRunStreamEnrichment_LiftsReevaluateExistingOnly(t *testing.T) {
 	}
 }
 
+func (e *seEnv) stopTrack(wkt string) string {
+	e.t.Helper()
+	var id string
+	if err := e.db.Pool.QueryRow(e.ctx, `INSERT INTO activities(user_id, sport_type, started_at)
+		VALUES ($1,'hiking',$2) RETURNING id`, e.user, seStart).Scan(&id); err != nil {
+		e.t.Fatal(err)
+	}
+	e.exec(`INSERT INTO activity_tracks(activity_id,track_full,point_count)
+		VALUES ($1,ST_GeomFromText($2,4326),2)`, id, wkt)
+	return id
+}
+
+// At 75 degrees north, 0.0024 degrees east is only about 69 metres.
+// The first pass is within the stop radius. The second is over 100 m away.
+func TestStreamStopAtHighLatitude(t *testing.T) {
+	e := newSEEnv(t)
+	id := e.stopTrack("LINESTRING(12 74.999,12 75.001)")
+	e.exec(`INSERT INTO osm_pois(osm_id,osm_type,name,category,type,subtype,geom)
+		VALUES (9813103,'W','Zznear','pass','natural','saddle',ST_MakeEnvelope(12.0024,74.9998,12.004,75.0002,4326)),
+		       (9813104,'W','Zzfar','pass','natural','saddle',ST_MakeEnvelope(12.0036,74.9998,12.005,75.0002,4326))`)
+	t.Cleanup(func() { e.exec("DELETE FROM osm_pois WHERE osm_id IN (9813103,9813104)") })
+	places, err := fetchPOICandidates(e.ctx, e.db, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(places) != 1 || places[0].OsmID != 9813103 || !places[0].nearby(75, 12) {
+		t.Errorf("expected only the nearby pass, got %+v", places)
+	}
+}
+
 // A stop may be near the edge of a building but far from its marker.
 // The stop retains its measured location while the tag describes the POI.
 func TestStreamStopAtBuildingEdge(t *testing.T) {
 	e := newSEEnv(t)
-	var id string
-	if err := e.db.Pool.QueryRow(e.ctx, `INSERT INTO activities(user_id, sport_type, started_at)
-		VALUES ($1,'hiking',$2) RETURNING id`, e.user, seStart).Scan(&id); err != nil {
-		t.Fatal(err)
-	}
-	e.exec(`INSERT INTO activity_tracks(activity_id,track_full,point_count)
-		VALUES ($1,ST_GeomFromText('LINESTRING(31 -31,31.004 -31)',4326),2)`, id)
+	id := e.stopTrack("LINESTRING(31 -31,31.004 -31)")
 	e.exec(`INSERT INTO osm_pois(osm_id,osm_type,name,category,type,subtype,geom)
 		VALUES (-9813101,'R','Zzfork','gastronomy','amenity','restaurant',
 		        ST_Multi(ST_MakeEnvelope(31,-31,31.004,-30.999,4326))),

@@ -227,7 +227,7 @@ func similarSegmentExistsTx(ctx context.Context, tx pgx.Tx, userID, sportGroup, 
 		SELECT EXISTS (
 			SELECT 1
 			FROM imported
-			JOIN segment_versions candidate ON `+segmentTracksNearSQL("candidate.track", "imported.track")+`
+			JOIN segment_versions candidate ON `+Within100MetersSQL("candidate.track", "imported.track")+`
 			JOIN segments s ON s.id = candidate.segment_id
 			`+activeCourseGPSV1VersionLateral("JOIN", "s.id", "CURRENT_TIMESTAMP", "id, track")+`
 			WHERE `+visibleSegmentAccessSQL("s", "$1", "false")+`
